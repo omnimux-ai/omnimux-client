@@ -7,7 +7,7 @@ import {
   hashPackagedArtifact,
   readPackagedSmokeSource,
   verifyWindowsBuildReceipt,
-  type GeneratedMarket,
+  type GeneratedPlugins,
   type PackagedSmokeSource,
 } from './packaged-windows-build-receipt.ts'
 
@@ -55,7 +55,7 @@ async function main(): Promise<void> {
   const repoRoot = resolve(desktopRoot, '../..')
   let stage = 'read-build-identity'
   let failure: string | undefined
-  let identity: (PackagedSmokeSource & { artifactSha256: string; generatedMarket?: GeneratedMarket }) | undefined
+  let identity: (PackagedSmokeSource & { artifactSha256: string; generatedPlugins?: GeneratedPlugins }) | undefined
   let nsisPayload: { fileCount: number; sha256: string } | undefined
   let scenarios: PackagedProfileScenario[] | undefined
   let dispose: (() => Promise<void> | void) | undefined

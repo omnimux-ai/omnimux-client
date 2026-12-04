@@ -21,6 +21,10 @@ function fixture({ precheck = true } = {}) {
   const inputPath = join(desktopRoot, 'input.ts')
   const marketDir = join(repoRoot, 'plugins', 'plugins', 'omnimux-market', 'lib')
   const marketOutputPath = join(marketDir, 'index.js')
+  const omnimuxDir = join(repoRoot, 'plugins', 'plugins', 'omnimux', 'lib')
+  const omnimuxFilenames = ['generation-core.js', 'mediabunny-LICENSE.txt', 'video-inspect.js']
+  const omnimuxOutputPaths = omnimuxFilenames.map(file => join(omnimuxDir, file))
+  const omnimuxSibling = join(omnimuxDir, 'unrecognized-sibling.js')
   const precheckPath = join(repoRoot, 'precheck.json')
   const receiptPath = join(repoRoot, 'receipt.json')
   const run = { id: '1234', attempt: '1' }
@@ -29,6 +33,7 @@ function fixture({ precheck = true } = {}) {
   mkdirSync(desktopRoot, { recursive: true })
   mkdirSync(verifierRoot, { recursive: true })
   mkdirSync(marketDir, { recursive: true })
+  mkdirSync(omnimuxDir, { recursive: true })
   copyFileSync(
     fileURLToPath(new URL('../../../scripts/verify-desktop-acceptance.mjs', import.meta.url)),
     join(verifierRoot, 'verify-desktop-acceptance.mjs'),
@@ -37,6 +42,7 @@ function fixture({ precheck = true } = {}) {
   writeFileSync(join(desktopRoot, 'package.json'), '{ "version": "2.1.0" }')
   writeFileSync(inputPath, 'export const edition = 1\n')
   writeFileSync(marketOutputPath, 'export const market = 1\n')
+  for (const path of [...omnimuxOutputPaths, omnimuxSibling]) writeFileSync(path, 'fixture bytes\n')
   const git = (...args: string[]) => execFileSync('git', [
     '-c', 'user.name=Smoke Fixture', '-c', 'user.email=smoke@example.invalid',
     '-c', 'commit.gpgsign=false', '-c', `core.hooksPath=${join(repoRoot, '.git', 'disabled-hooks')}`, ...args,
@@ -51,7 +57,8 @@ function fixture({ precheck = true } = {}) {
     writeFileSync(installer, installBytes)
   })
   const options = {
-    repoRoot, desktopRoot, precheckPath, receiptPath, installer, inputPath, marketOutputPath, git, expectedCommit, build, installBytes, run,
+    repoRoot, desktopRoot, precheckPath, receiptPath, installer, inputPath, marketOutputPath, omnimuxOutputPaths,
+    omnimuxFilenames, omnimuxSibling, git, expectedCommit, build, installBytes, run,
   }
   if (precheck) recordWindowsSourcePrecheck(options)
   return options
@@ -84,13 +91,13 @@ describe('Windows packaged smoke build receipt', () => {
     await buildWindowsSmokeInstaller(options)
 
     const identity = await verifyWindowsBuildReceipt(options.receiptPath, options.installer, options)
-    const { artifactSha256, generatedMarket } = identity
+    const { artifactSha256, generatedPlugins } = identity
     expect(artifactSha256).toMatch(/^[a-f0-9]{64}$/u)
-    expect(generatedMarket).toEqual({ fileCount: 1, sha256: expect.stringMatching(/^[a-f0-9]{64}$/u) })
+    expect(generatedPlugins).toEqual({ fileCount: 4, sha256: expect.stringMatching(/^[a-f0-9]{64}$/u) })
     expect(JSON.parse(readFileSync(options.receiptPath, 'utf8'))).toEqual({
-      schemaVersion: 2,
+      schemaVersion: 3,
       precheck: { schemaVersion: 1, run: options.run, source },
-      generatedMarket,
+      generatedPlugins,
       artifact: { fileName: 'OmniMux-2.1.0-x64-Setup.exe', sha256: artifactSha256 },
     })
   })
@@ -191,7 +198,7 @@ describe('Windows packaged smoke build receipt', () => {
     expect(log).toHaveBeenCalledWith(expect.stringContaining('1\t1\tplugins/plugins/omnimux-market/lib/index.js'))
     expect(log).toHaveBeenCalledWith(expect.stringContaining('ignoring end-of-line CR:\n(empty)'))
     await expect(verifyWindowsBuildReceipt(options.receiptPath, options.installer, options))
-      .resolves.toMatchObject({ generatedMarket: { fileCount: 1, sha256: expect.stringMatching(/^[a-f0-9]{64}$/u) } })
+      .resolves.toMatchObject({ generatedPlugins: { fileCount: 4, sha256: expect.stringMatching(/^[a-f0-9]{64}$/u) } })
   })
 
   it('rejects prepared Market edits once staged', async () => {
@@ -219,7 +226,7 @@ describe('Windows packaged smoke build receipt', () => {
         options.build()
         writeFileSync(options.marketOutputPath, 'export const market = 3\n')
       },
-    })).rejects.toThrow('Generated Market output changed during Windows packaging')
+    })).rejects.toThrow('Generated plugin output changed during Windows packaging')
     expect(existsSync(options.receiptPath)).toBe(false)
   })
 
@@ -230,6 +237,33 @@ describe('Windows packaged smoke build receipt', () => {
     writeFileSync(options.marketOutputPath, 'export const market = 3\n')
 
     await expect(verifyWindowsBuildReceipt(options.receiptPath, options.installer, options))
-      .rejects.toThrow('Generated Market SHA-256 differs from the Windows build receipt')
+      .rejects.toThrow('Generated plugin SHA-256 differs from the Windows build receipt')
+  })
+
+  it('allows and fingerprints the three specific generated OmniMux files', async () => {
+    const options = fixture()
+    for (const path of options.omnimuxOutputPaths) writeFileSync(path, 'prepared Windows bytes\n')
+    const log = vi.fn()
+    await buildWindowsSmokeInstaller({ ...options, log })
+
+    for (const path of options.omnimuxFilenames) {
+      expect(log).toHaveBeenCalledWith(expect.stringContaining(`plugins/plugins/omnimux/lib/${path}`))
+    }
+    await expect(verifyWindowsBuildReceipt(options.receiptPath, options.installer, options))
+      .resolves.toMatchObject({ generatedPlugins: { fileCount: 4, sha256: expect.stringMatching(/^[a-f0-9]{64}$/u) } })
+    for (const path of options.omnimuxOutputPaths) {
+      writeFileSync(path, 'replacement Windows bytes\n')
+      await expect(verifyWindowsBuildReceipt(options.receiptPath, options.installer, options))
+        .rejects.toThrow('Generated plugin SHA-256 differs from the Windows build receipt')
+      writeFileSync(path, 'prepared Windows bytes\n')
+    }
+  })
+
+  it('rejects a tracked sibling not emitted by the allowed OmniMux build paths', async () => {
+    const options = fixture()
+    writeFileSync(options.omnimuxSibling, 'unexpected modification\n')
+
+    await expect(buildWindowsSmokeInstaller(options)).rejects.toThrow(/omnimux\/lib\/unrecognized-sibling\.js/u)
+    expect(options.build).not.toHaveBeenCalled()
   })
 })

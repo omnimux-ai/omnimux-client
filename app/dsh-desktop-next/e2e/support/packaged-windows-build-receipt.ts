@@ -13,7 +13,7 @@ export interface PackagedSmokeSource {
 
 type WindowsSmokeRun = { id: string; attempt: string }
 type Checkout = { repoRoot: string; desktopRoot: string }
-export type GeneratedMarket = { fileCount: number; sha256: string }
+export type GeneratedPlugins = { fileCount: number; sha256: string }
 
 interface WindowsSourcePrecheck {
   schemaVersion: 1
@@ -22,9 +22,9 @@ interface WindowsSourcePrecheck {
 }
 
 interface WindowsBuildReceipt {
-  schemaVersion: 2
+  schemaVersion: 3
   precheck: WindowsSourcePrecheck
-  generatedMarket: GeneratedMarket
+  generatedPlugins: GeneratedPlugins
   artifact: { fileName: string; sha256: string }
 }
 
@@ -32,6 +32,13 @@ const usage = 'Usage: packaged-windows-build-receipt.ts --expected-commit <SHA> 
 const sha256Pattern = /^[a-f0-9]{64}$/u
 const diagnosticLimit = 12
 const marketOutput = 'plugins/plugins/omnimux-market/lib/'
+// Other platform-generated files emitted by OmniMux build-client and build-media-inspect.
+const omnimuxOutputs = [
+  'plugins/plugins/omnimux/lib/generation-core.js',
+  'plugins/plugins/omnimux/lib/mediabunny-LICENSE.txt',
+  'plugins/plugins/omnimux/lib/video-inspect.js',
+]
+const generatedPluginPathspecs = [marketOutput, ...omnimuxOutputs]
 
 function git(repoRoot: string, args: string[]): string {
   return execFileSync('git', ['--no-replace-objects', ...args], { cwd: repoRoot, encoding: 'utf8' })
@@ -66,14 +73,18 @@ function collectTrackedChanges(repoRoot: string, status: string[], changes: stri
   }
 }
 
-function acceptsGeneratedMarketChange(entry: string): boolean {
-  const path = entry.slice(3)
-  return entry.startsWith(' M ') && path.startsWith(marketOutput) && safeRelativePath(path)
+function isGeneratedPluginPath(path: string): boolean {
+  return safeRelativePath(path) && (path.startsWith(marketOutput) || omnimuxOutputs.includes(path))
 }
 
-function assertTrackedSource(repoRoot: string, { allowGeneratedMarket = false } = {}): string[] {
+function acceptsGeneratedPluginChange(entry: string): boolean {
+  const path = entry.slice(3)
+  return entry.startsWith(' M ') && isGeneratedPluginPath(path)
+}
+
+function assertTrackedSource(repoRoot: string, { allowGeneratedPlugins = false } = {}): string[] {
   const status = trackedStatus(repoRoot)
-  const rejected = allowGeneratedMarket ? status.filter(entry => !acceptsGeneratedMarketChange(entry)) : status
+  const rejected = allowGeneratedPlugins ? status.filter(entry => !acceptsGeneratedPluginChange(entry)) : status
   if (rejected.length > 0) {
     const changes: string[] = []
     collectTrackedChanges(repoRoot, rejected, changes)
@@ -141,7 +152,7 @@ function matchesPrecheck(
     && precheck.run.attempt === run.attempt && sameSource(precheck.source, source)
 }
 
-/** Record a clean checkout before dependency preparation generates tracked Market outputs. */
+/** Record a clean checkout before dependency preparation generates the tracked plugin outputs. */
 export function recordWindowsSourcePrecheck(options: Checkout & {
   run: WindowsSmokeRun
   expectedCommit: string
@@ -154,33 +165,35 @@ export function recordWindowsSourcePrecheck(options: Checkout & {
   writeFileSync(precheckPath, `${JSON.stringify(precheck, null, 2)}\n`, { flag: 'wx' })
 }
 
-async function fingerprintMarketOutput(repoRoot: string): Promise<GeneratedMarket> {
+async function fingerprintGeneratedPlugins(repoRoot: string): Promise<GeneratedPlugins> {
   const root = realpathSync(repoRoot)
-  const files = git(root, ['ls-files', '-z', '--', marketOutput]).split('\0').filter(Boolean).sort()
-  if (files.length === 0) throw new Error('Expected tracked Market build outputs')
+  const files = git(root, ['ls-files', '-z', '--', ...generatedPluginPathspecs]).split('\0').filter(Boolean).sort()
+  if (!files.some(file => file.startsWith(marketOutput)) || !omnimuxOutputs.every(file => files.includes(file))) {
+    throw new Error('Expected tracked plugin build outputs')
+  }
   const hash = createHash('sha256')
   for (const file of files) {
     const path = resolve(root, file)
-    if (!safeRelativePath(file) || realpathSync(path) !== path || !lstatSync(path).isFile()) {
-      throw new Error('Expected regular tracked Market build outputs in the checkout')
+    if (!isGeneratedPluginPath(file) || realpathSync(path) !== path || !lstatSync(path).isFile()) {
+      throw new Error('Expected regular tracked plugin build outputs in the checkout')
     }
     hash.update(JSON.stringify([file, await hashPackagedArtifact(path)])).update('\n')
   }
   return { fileCount: files.length, sha256: hash.digest('hex') }
 }
 
-function sameMarketOutput(actual: Partial<GeneratedMarket> | undefined, expected: GeneratedMarket): boolean {
+function sameGeneratedPlugins(actual: Partial<GeneratedPlugins> | undefined, expected: GeneratedPlugins): boolean {
   return actual?.fileCount === expected.fileCount && actual.sha256 === expected.sha256
 }
 
-function marketNumstat(repoRoot: string, ignoreCarriageReturn: boolean): string[] {
+function generatedPluginNumstat(repoRoot: string, ignoreCarriageReturn: boolean): string[] {
   const numstat = git(repoRoot, [
     'diff', '--numstat', '-z', '--no-ext-diff', '--no-renames',
-    ...(ignoreCarriageReturn ? ['--ignore-cr-at-eol'] : []), '--', marketOutput,
+    ...(ignoreCarriageReturn ? ['--ignore-cr-at-eol'] : []), '--', ...generatedPluginPathspecs,
   ])
   return numstat.split('\0').filter(Boolean).flatMap(row => {
     const [added, removed, path] = row.split('\t')
-    if (path?.startsWith(marketOutput) && safeRelativePath(path)
+    if (path && isGeneratedPluginPath(path)
       && /^(?:\d+|-)$/u.test(added ?? '') && /^(?:\d+|-)$/u.test(removed ?? '')) {
       return [`${added}\t${removed}\t${path}`]
     }
@@ -188,7 +201,7 @@ function marketNumstat(repoRoot: string, ignoreCarriageReturn: boolean): string[
   })
 }
 
-/** Record the installer produced by one build using the prechecked commit and prepared Market bytes. */
+/** Record the installer produced by one build using the prechecked commit and prepared plugin bytes. */
 export async function buildWindowsSmokeInstaller(options: Checkout & {
   run: WindowsSmokeRun
   expectedCommit: string
@@ -198,7 +211,7 @@ export async function buildWindowsSmokeInstaller(options: Checkout & {
   log?: (line: string) => void
 }): Promise<void> {
   const { repoRoot, desktopRoot, run, expectedCommit, precheckPath, receiptPath, build, log } = options
-  const changed = assertTrackedSource(repoRoot, { allowGeneratedMarket: true })
+  const changed = assertTrackedSource(repoRoot, { allowGeneratedPlugins: true })
   const source = readPackagedSmokeSource(repoRoot, desktopRoot)
   if (source.commit !== expectedCommit) throw new Error('Before building Windows, the checkout must match the requested commit')
   const precheck = JSON.parse(readFileSync(precheckPath, 'utf8')) as Partial<WindowsSourcePrecheck> | null
@@ -210,23 +223,23 @@ export async function buildWindowsSmokeInstaller(options: Checkout & {
     throw new Error('Windows packaged smoke requires an unused output directory and receipt path')
   }
   if (changed.length > 0 && log) {
-    log(`Generated Market Git numstat (added, removed, path):\n${marketNumstat(repoRoot, false).join('\n')}`)
-    log(`Generated Market Git numstat ignoring end-of-line CR:\n${marketNumstat(repoRoot, true).join('\n') || '(empty)'}`)
+    log(`Generated plugin Git numstat (added, removed, path):\n${generatedPluginNumstat(repoRoot, false).join('\n')}`)
+    log(`Generated plugin Git numstat ignoring end-of-line CR:\n${generatedPluginNumstat(repoRoot, true).join('\n') || '(empty)'}`)
   }
-  const generatedMarket = await fingerprintMarketOutput(repoRoot)
+  const generatedPlugins = await fingerprintGeneratedPlugins(repoRoot)
   build()
-  assertTrackedSource(repoRoot, { allowGeneratedMarket: true })
+  assertTrackedSource(repoRoot, { allowGeneratedPlugins: true })
   if (!sameSource(readPackagedSmokeSource(repoRoot, desktopRoot), source)) {
     throw new Error('Windows package source changed during the build')
   }
-  if (!sameMarketOutput(await fingerprintMarketOutput(repoRoot), generatedMarket)) {
-    throw new Error('Generated Market output changed during Windows packaging')
+  if (!sameGeneratedPlugins(await fingerprintGeneratedPlugins(repoRoot), generatedPlugins)) {
+    throw new Error('Generated plugin output changed during Windows packaging')
   }
   const fileName = expectedInstallerName(source.version)
   const installer = resolve(dist, fileName)
   assertInstallerFile(installer)
   const receipt: WindowsBuildReceipt = {
-    schemaVersion: 2, precheck, generatedMarket, artifact: { fileName, sha256: await hashPackagedArtifact(installer) },
+    schemaVersion: 3, precheck, generatedPlugins, artifact: { fileName, sha256: await hashPackagedArtifact(installer) },
   }
   writeFileSync(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`, { flag: 'wx' })
 }
@@ -236,16 +249,16 @@ export async function verifyWindowsBuildReceipt(
   path: string,
   installer: string,
   { repoRoot, desktopRoot, run }: Checkout & { run: WindowsSmokeRun },
-): Promise<PackagedSmokeSource & { artifactSha256: string; generatedMarket: GeneratedMarket }> {
-  assertTrackedSource(repoRoot, { allowGeneratedMarket: true })
+): Promise<PackagedSmokeSource & { artifactSha256: string; generatedPlugins: GeneratedPlugins }> {
+  assertTrackedSource(repoRoot, { allowGeneratedPlugins: true })
   const source = readPackagedSmokeSource(repoRoot, desktopRoot)
   const receipt = JSON.parse(readFileSync(path, 'utf8')) as Partial<WindowsBuildReceipt> | null
-  if (receipt?.schemaVersion !== 2 || !matchesPrecheck(receipt.precheck, run, source)) {
+  if (receipt?.schemaVersion !== 3 || !matchesPrecheck(receipt.precheck, run, source)) {
     throw new Error('Windows installer build receipt does not match the prechecked run and source checkout')
   }
-  const generatedMarket = await fingerprintMarketOutput(repoRoot)
-  if (!sameMarketOutput(receipt.generatedMarket, generatedMarket)) {
-    throw new Error('Generated Market SHA-256 differs from the Windows build receipt')
+  const generatedPlugins = await fingerprintGeneratedPlugins(repoRoot)
+  if (!sameGeneratedPlugins(receipt.generatedPlugins, generatedPlugins)) {
+    throw new Error('Generated plugin SHA-256 differs from the Windows build receipt')
   }
   const fileName = expectedInstallerName(source.version)
   if (receipt.artifact?.fileName !== fileName || basename(installer) !== fileName || !sha256Pattern.test(receipt.artifact.sha256)) {
@@ -254,7 +267,7 @@ export async function verifyWindowsBuildReceipt(
   assertInstallerFile(installer)
   const hash = await hashPackagedArtifact(installer)
   if (hash !== receipt.artifact.sha256) throw new Error('Windows installer SHA-256 differs from its build receipt')
-  return { ...source, artifactSha256: hash, generatedMarket }
+  return { ...source, artifactSha256: hash, generatedPlugins }
 }
 
 async function main(): Promise<void> {
