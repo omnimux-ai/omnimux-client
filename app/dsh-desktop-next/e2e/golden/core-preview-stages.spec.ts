@@ -152,17 +152,20 @@ async function assertClipAndGeneration(page: Page): Promise<void> {
 }
 
 async function assertLocalHostEntries(page: Page): Promise<void> {
-  const { skills, browser } = await page.evaluate(async () => {
-    // The Plaza opens remote Discover by default. Verify its local inventory.
-    const [skillsResponse, browserResponse] = await Promise.all([
-      fetch('/omnimux-market', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ method: 'list' }),
-      }),
+  const { skills, plugins, browser } = await page.evaluate(async () => {
+    // The Plaza opens remote Discover by default. Use its local inventory endpoints.
+    const market = (method: 'list' | 'installedPlugins') => fetch('/omnimux-market', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ method }),
+    })
+    const [skillsResponse, pluginsResponse, browserResponse] = await Promise.all([
+      market('list'),
+      market('installedPlugins'),
       fetch('/ext/bridge-status'),
     ])
     const skills = await skillsResponse.json()
+    const plugins = await pluginsResponse.json()
     const browser = await browserResponse.json()
     return {
       skills: {
@@ -170,6 +173,12 @@ async function assertLocalHostEntries(page: Page): Promise<void> {
         ok: skills.ok,
         itemsList: Array.isArray(skills.items),
         providersList: Array.isArray(skills.providerSlugs),
+      },
+      plugins: {
+        status: pluginsResponse.status,
+        ok: plugins.ok,
+        installedIds: Array.isArray(plugins.items) ? plugins.items.flatMap((item: { id?: unknown; installed?: unknown }) =>
+          item.installed === true && typeof item.id === 'string' ? [item.id] : []) : [],
       },
       browser: {
         status: browserResponse.status,
@@ -179,6 +188,11 @@ async function assertLocalHostEntries(page: Page): Promise<void> {
     }
   })
   expect(skills).toEqual({ status: 200, ok: true, itemsList: true, providersList: true })
+  expect(plugins).toMatchObject({
+    status: 200,
+    ok: true,
+    installedIds: expect.arrayContaining(['omnimux-assets', 'omnimux-inspiration']),
+  })
   // The bridge is serving, with no external browser extension in this fixture.
   expect(browser).toEqual({ status: 200, connected: false, loopbackBridge: true })
 }
