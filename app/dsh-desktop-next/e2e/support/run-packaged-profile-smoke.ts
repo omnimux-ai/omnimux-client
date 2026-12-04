@@ -3,9 +3,11 @@ import { dirname, extname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import type { LaunchPackagedProfile, PackagedProfileScenario } from './packaged-profile-smoke.ts'
 import {
+  currentWindowsSmokeRun,
   hashPackagedArtifact,
   readPackagedSmokeSource,
   verifyWindowsBuildReceipt,
+  type GeneratedMarket,
   type PackagedSmokeSource,
 } from './packaged-windows-build-receipt.ts'
 
@@ -53,18 +55,17 @@ async function main(): Promise<void> {
   const repoRoot = resolve(desktopRoot, '../..')
   let stage = 'read-build-identity'
   let failure: string | undefined
-  let identity: (PackagedSmokeSource & { artifactSha256: string }) | undefined
+  let identity: (PackagedSmokeSource & { artifactSha256: string; generatedMarket?: GeneratedMarket }) | undefined
   let nsisPayload: { fileCount: number; sha256: string } | undefined
   let scenarios: PackagedProfileScenario[] | undefined
   let dispose: (() => Promise<void> | void) | undefined
   try {
-    const source = readPackagedSmokeSource(repoRoot, desktopRoot, { requireClean: windows })
-
+    let source: PackagedSmokeSource
     let launch: LaunchPackagedProfile
     if (windows && receiptPath) {
       stage = 'verify-windows-build-receipt'
-      const artifactSha256 = await verifyWindowsBuildReceipt(receiptPath, artifactPath, source)
-      identity = { ...source, artifactSha256 }
+      identity = await verifyWindowsBuildReceipt(receiptPath, artifactPath, { repoRoot, desktopRoot, run: currentWindowsSmokeRun() })
+      source = identity
       stage = 'prepare-artifact'
       const { preparePackagedWindowsInstaller, launchPackagedWindowsApp } = await import('./packaged-windows-harness.ts')
       const installation = await preparePackagedWindowsInstaller(artifactPath)
@@ -72,6 +73,7 @@ async function main(): Promise<void> {
       nsisPayload = installation.payload
       launch = (sandbox, options) => launchPackagedWindowsApp(sandbox, { executablePath: installation.executablePath, ...options })
     } else {
+      source = readPackagedSmokeSource(repoRoot, desktopRoot)
       stage = 'prepare-artifact'
       const { resolvePackagedAppBundle, launchPackagedMacApp } = await import('./packaged-mac-harness.ts')
       const mount = resolvePackagedAppBundle(artifactPath)

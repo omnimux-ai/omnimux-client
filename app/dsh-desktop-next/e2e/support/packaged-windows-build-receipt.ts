@@ -11,30 +11,48 @@ export interface PackagedSmokeSource {
   version: string
 }
 
-interface WindowsBuildReceipt {
+type WindowsSmokeRun = { id: string; attempt: string }
+type Checkout = { repoRoot: string; desktopRoot: string }
+export type GeneratedMarket = { fileCount: number; sha256: string }
+
+interface WindowsSourcePrecheck {
   schemaVersion: 1
+  run: WindowsSmokeRun
   source: PackagedSmokeSource
+}
+
+interface WindowsBuildReceipt {
+  schemaVersion: 2
+  precheck: WindowsSourcePrecheck
+  generatedMarket: GeneratedMarket
   artifact: { fileName: string; sha256: string }
 }
 
-const usage = 'Usage: packaged-windows-build-receipt.ts --expected-commit <SHA> --receipt <JSON>'
+const usage = 'Usage: packaged-windows-build-receipt.ts --expected-commit <SHA> --precheck <JSON> [--receipt <JSON>]'
 const sha256Pattern = /^[a-f0-9]{64}$/u
 const diagnosticLimit = 12
+const marketOutput = 'plugins/plugins/omnimux-market/lib/'
 
 function git(repoRoot: string, args: string[]): string {
   return execFileSync('git', ['--no-replace-objects', ...args], { cwd: repoRoot, encoding: 'utf8' })
 }
 
-function collectTrackedChanges(repoRoot: string, changes: string[], prefix = ''): void {
+function trackedStatus(repoRoot: string): string[] {
   // Git's --untracked-files=no does not exclude untracked files inside a submodule.
-  const status = git(repoRoot, [
+  return git(repoRoot, [
     'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=no', '--ignore-submodules=untracked',
-  ])
-  for (const entry of status.split('\0').filter(Boolean)) {
+  ]).split('\0').filter(Boolean)
+}
+
+function safeRelativePath(path: string): boolean {
+  return path.split('/').every(segment => /^[a-z0-9_.+() -]+$/iu.test(segment) && segment !== '.' && segment !== '..')
+}
+
+function collectTrackedChanges(repoRoot: string, status: string[], changes: string[], prefix = ''): void {
+  for (const entry of status) {
     if (changes.length >= diagnosticLimit) return
     const path = entry.slice(3)
-    const safePath = path.split('/').every(segment => /^[a-z0-9_.+() -]+$/iu.test(segment) && segment !== '.' && segment !== '..')
-    if (!safePath) {
+    if (!safeRelativePath(path)) {
       changes.push('<path omitted>')
       continue
     }
@@ -43,9 +61,25 @@ function collectTrackedChanges(repoRoot: string, changes: string[], prefix = '')
     if (lstatSync(checkout, { throwIfNoEntry: false })?.isDirectory()
       && existsSync(resolve(checkout, '.git'))
       && git(repoRoot, ['ls-files', '--stage', '--', path]).startsWith('160000 ')) {
-      collectTrackedChanges(checkout, changes, `${prefix}${path}/`)
+      collectTrackedChanges(checkout, trackedStatus(checkout), changes, `${prefix}${path}/`)
     }
   }
+}
+
+function acceptsGeneratedMarketChange(entry: string): boolean {
+  const path = entry.slice(3)
+  return entry.startsWith(' M ') && path.startsWith(marketOutput) && safeRelativePath(path)
+}
+
+function assertTrackedSource(repoRoot: string, { allowGeneratedMarket = false } = {}): string[] {
+  const status = trackedStatus(repoRoot)
+  const rejected = allowGeneratedMarket ? status.filter(entry => !acceptsGeneratedMarketChange(entry)) : status
+  if (rejected.length > 0) {
+    const changes: string[] = []
+    collectTrackedChanges(repoRoot, rejected, changes)
+    throw new Error(`Windows packaged smoke requires clean tracked source and submodules:\n${changes.join('\n')}`)
+  }
+  return status
 }
 
 /** Capture the same committed input fingerprint used by desktop acceptance. */
@@ -55,13 +89,7 @@ export function readPackagedSmokeSource(
   { requireClean = false }: { requireClean?: boolean } = {},
 ): PackagedSmokeSource {
   const commit = git(repoRoot, ['rev-parse', '--verify', 'HEAD']).trim()
-  if (requireClean) {
-    const changes: string[] = []
-    collectTrackedChanges(repoRoot, changes)
-    if (changes.length > 0) {
-      throw new Error(`Windows packaged smoke requires clean tracked source and submodules:\n${changes.join('\n')}`)
-    }
-  }
+  if (requireClean) assertTrackedSource(repoRoot)
   const { version } = JSON.parse(readFileSync(resolve(desktopRoot, 'package.json'), 'utf8')) as { version: string }
   const verifier = realpathSync(resolve(repoRoot, 'app/scripts/verify-desktop-acceptance.mjs'))
   const inputs = JSON.parse(execFileSync(process.execPath, [verifier, '--print-inputs', commit], {
@@ -95,30 +123,110 @@ function assertInstallerFile(path: string): void {
   if (!stat?.isFile() || stat.size === 0) throw new Error('Expected a fresh, nonempty Windows installer file')
 }
 
-/** Record the installer produced by a single successful build on unchanged, clean tracked inputs. */
-export async function buildWindowsSmokeInstaller(options: {
-  repoRoot: string
-  desktopRoot: string
+export function currentWindowsSmokeRun(): WindowsSmokeRun {
+  const id = process.env.GITHUB_RUN_ID ?? ''
+  const attempt = process.env.GITHUB_RUN_ATTEMPT ?? ''
+  if (!/^[1-9]\d*$/u.test(id) || !/^[1-9]\d*$/u.test(attempt)) {
+    throw new Error('Windows packaged smoke requires a GitHub Actions run and attempt')
+  }
+  return { id, attempt }
+}
+
+function matchesPrecheck(
+  precheck: Partial<WindowsSourcePrecheck> | null | undefined,
+  run: WindowsSmokeRun,
+  source: PackagedSmokeSource,
+): precheck is WindowsSourcePrecheck {
+  return precheck?.schemaVersion === 1 && precheck.run?.id === run.id
+    && precheck.run.attempt === run.attempt && sameSource(precheck.source, source)
+}
+
+/** Record a clean checkout before dependency preparation generates tracked Market outputs. */
+export function recordWindowsSourcePrecheck(options: Checkout & {
+  run: WindowsSmokeRun
   expectedCommit: string
+  precheckPath: string
+}): void {
+  const { repoRoot, desktopRoot, run, expectedCommit, precheckPath } = options
+  const source = readPackagedSmokeSource(repoRoot, desktopRoot, { requireClean: true })
+  if (source.commit !== expectedCommit) throw new Error('Before Windows dependency preparation, the checkout must match the requested commit')
+  const precheck: WindowsSourcePrecheck = { schemaVersion: 1, run, source }
+  writeFileSync(precheckPath, `${JSON.stringify(precheck, null, 2)}\n`, { flag: 'wx' })
+}
+
+async function fingerprintMarketOutput(repoRoot: string): Promise<GeneratedMarket> {
+  const root = realpathSync(repoRoot)
+  const files = git(root, ['ls-files', '-z', '--', marketOutput]).split('\0').filter(Boolean).sort()
+  if (files.length === 0) throw new Error('Expected tracked Market build outputs')
+  const hash = createHash('sha256')
+  for (const file of files) {
+    const path = resolve(root, file)
+    if (!safeRelativePath(file) || realpathSync(path) !== path || !lstatSync(path).isFile()) {
+      throw new Error('Expected regular tracked Market build outputs in the checkout')
+    }
+    hash.update(JSON.stringify([file, await hashPackagedArtifact(path)])).update('\n')
+  }
+  return { fileCount: files.length, sha256: hash.digest('hex') }
+}
+
+function sameMarketOutput(actual: Partial<GeneratedMarket> | undefined, expected: GeneratedMarket): boolean {
+  return actual?.fileCount === expected.fileCount && actual.sha256 === expected.sha256
+}
+
+function marketNumstat(repoRoot: string, ignoreCarriageReturn: boolean): string[] {
+  const numstat = git(repoRoot, [
+    'diff', '--numstat', '-z', '--no-ext-diff', '--no-renames',
+    ...(ignoreCarriageReturn ? ['--ignore-cr-at-eol'] : []), '--', marketOutput,
+  ])
+  return numstat.split('\0').filter(Boolean).flatMap(row => {
+    const [added, removed, path] = row.split('\t')
+    if (path?.startsWith(marketOutput) && safeRelativePath(path)
+      && /^(?:\d+|-)$/u.test(added ?? '') && /^(?:\d+|-)$/u.test(removed ?? '')) {
+      return [`${added}\t${removed}\t${path}`]
+    }
+    return []
+  })
+}
+
+/** Record the installer produced by one build using the prechecked commit and prepared Market bytes. */
+export async function buildWindowsSmokeInstaller(options: Checkout & {
+  run: WindowsSmokeRun
+  expectedCommit: string
+  precheckPath: string
   receiptPath: string
   build(): void
+  log?: (line: string) => void
 }): Promise<void> {
-  const { repoRoot, desktopRoot, expectedCommit, receiptPath, build } = options
-  const source = readPackagedSmokeSource(repoRoot, desktopRoot, { requireClean: true })
+  const { repoRoot, desktopRoot, run, expectedCommit, precheckPath, receiptPath, build, log } = options
+  const changed = assertTrackedSource(repoRoot, { allowGeneratedMarket: true })
+  const source = readPackagedSmokeSource(repoRoot, desktopRoot)
   if (source.commit !== expectedCommit) throw new Error('Before building Windows, the checkout must match the requested commit')
+  const precheck = JSON.parse(readFileSync(precheckPath, 'utf8')) as Partial<WindowsSourcePrecheck> | null
+  if (!matchesPrecheck(precheck, run, source)) {
+    throw new Error('Windows installer build requires a clean-source precheck for this run and commit')
+  }
   const dist = resolve(desktopRoot, 'dist')
   if (lstatSync(dist, { throwIfNoEntry: false }) || lstatSync(receiptPath, { throwIfNoEntry: false })) {
     throw new Error('Windows packaged smoke requires an unused output directory and receipt path')
   }
+  if (changed.length > 0 && log) {
+    log(`Generated Market Git numstat (added, removed, path):\n${marketNumstat(repoRoot, false).join('\n')}`)
+    log(`Generated Market Git numstat ignoring end-of-line CR:\n${marketNumstat(repoRoot, true).join('\n') || '(empty)'}`)
+  }
+  const generatedMarket = await fingerprintMarketOutput(repoRoot)
   build()
-  if (!sameSource(readPackagedSmokeSource(repoRoot, desktopRoot, { requireClean: true }), source)) {
+  assertTrackedSource(repoRoot, { allowGeneratedMarket: true })
+  if (!sameSource(readPackagedSmokeSource(repoRoot, desktopRoot), source)) {
     throw new Error('Windows package source changed during the build')
+  }
+  if (!sameMarketOutput(await fingerprintMarketOutput(repoRoot), generatedMarket)) {
+    throw new Error('Generated Market output changed during Windows packaging')
   }
   const fileName = expectedInstallerName(source.version)
   const installer = resolve(dist, fileName)
   assertInstallerFile(installer)
   const receipt: WindowsBuildReceipt = {
-    schemaVersion: 1, source, artifact: { fileName, sha256: await hashPackagedArtifact(installer) },
+    schemaVersion: 2, precheck, generatedMarket, artifact: { fileName, sha256: await hashPackagedArtifact(installer) },
   }
   writeFileSync(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`, { flag: 'wx' })
 }
@@ -127,11 +235,17 @@ export async function buildWindowsSmokeInstaller(options: {
 export async function verifyWindowsBuildReceipt(
   path: string,
   installer: string,
-  source: PackagedSmokeSource,
-): Promise<string> {
+  { repoRoot, desktopRoot, run }: Checkout & { run: WindowsSmokeRun },
+): Promise<PackagedSmokeSource & { artifactSha256: string; generatedMarket: GeneratedMarket }> {
+  assertTrackedSource(repoRoot, { allowGeneratedMarket: true })
+  const source = readPackagedSmokeSource(repoRoot, desktopRoot)
   const receipt = JSON.parse(readFileSync(path, 'utf8')) as Partial<WindowsBuildReceipt> | null
-  if (receipt?.schemaVersion !== 1 || !sameSource(receipt.source, source)) {
-    throw new Error('Windows installer build receipt does not match the clean source checkout')
+  if (receipt?.schemaVersion !== 2 || !matchesPrecheck(receipt.precheck, run, source)) {
+    throw new Error('Windows installer build receipt does not match the prechecked run and source checkout')
+  }
+  const generatedMarket = await fingerprintMarketOutput(repoRoot)
+  if (!sameMarketOutput(receipt.generatedMarket, generatedMarket)) {
+    throw new Error('Generated Market SHA-256 differs from the Windows build receipt')
   }
   const fileName = expectedInstallerName(source.version)
   if (receipt.artifact?.fileName !== fileName || basename(installer) !== fileName || !sha256Pattern.test(receipt.artifact.sha256)) {
@@ -140,20 +254,29 @@ export async function verifyWindowsBuildReceipt(
   assertInstallerFile(installer)
   const hash = await hashPackagedArtifact(installer)
   if (hash !== receipt.artifact.sha256) throw new Error('Windows installer SHA-256 differs from its build receipt')
-  return hash
+  return { ...source, artifactSha256: hash, generatedMarket }
 }
 
 async function main(): Promise<void> {
   const { values } = parseArgs({ options: {
     'expected-commit': { type: 'string' },
+    precheck: { type: 'string' },
     receipt: { type: 'string' },
   } })
-  if (!values['expected-commit'] || !values.receipt) throw new Error(usage)
+  if (!values['expected-commit'] || !values.precheck) throw new Error(usage)
   if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('Windows smoke builds require a native x64 Windows runner')
   const desktopRoot = resolve(import.meta.dirname, '../..')
   const repoRoot = resolve(desktopRoot, '../..')
+  const precheck = {
+    repoRoot, desktopRoot, run: currentWindowsSmokeRun(),
+    expectedCommit: values['expected-commit'], precheckPath: resolve(values.precheck),
+  }
+  if (!values.receipt) {
+    recordWindowsSourcePrecheck(precheck)
+    return
+  }
   await buildWindowsSmokeInstaller({
-    repoRoot, desktopRoot, expectedCommit: values['expected-commit'], receiptPath: resolve(values.receipt),
+    ...precheck, receiptPath: resolve(values.receipt), log: console.log,
     build() {
       execFileSync(process.env.ComSpec ?? 'cmd.exe', [
         '/d', '/s', '/c', 'corepack yarn workspace dsh-desktop-next dist:win',

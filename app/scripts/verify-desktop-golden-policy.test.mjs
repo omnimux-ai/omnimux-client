@@ -154,6 +154,26 @@ test('keeps all Golden runtime cases discoverable without configured filters', (
   }
 })
 
+test('allows only declared Golden configuration options and preserves runtime failures', () => {
+  const ignoredErrors = config.replace('test: {', 'test: { dangerouslyIgnoreUnhandledErrors: true,')
+  assert.match(errorsFor({ config: ignoredErrors }).join('\n'), /dangerouslyIgnoreUnhandledErrors.*suppress runtime failures/)
+  const rootPlugin = config.replace('defineConfig({', `defineConfig({
+    plugins: [{ name: 'change-runner', config() { return { test: { dangerouslyIgnoreUnhandledErrors: true } } } }],`)
+  assert.match(errorsFor({ config: rootPlugin }).join('\n'), /plugins is outside the Golden root config allowlist/)
+
+  for (const opaque of [
+    config.replace('defineConfig({', 'defineConfig({ ...extra,'),
+    config.replace('test: {', 'test: { ...extra,'),
+    config.replace("from 'vitest/config'", "from './wrapper.ts'"),
+    config.replace('export default', "import './extra.ts'; export default"),
+  ]) assert.match(errorsFor({ config: opaque }).join('\n'), /Vitest defineConfig with unique literal options/)
+
+  const timing = config.replace('test: {', 'test: { testTimeout: 90_000, hookTimeout: 60_000, maxConcurrency: 1,')
+  assert.deepEqual(errorsFor({ config: timing }), [])
+  assert.match(errorsFor({ config: timing.replace('testTimeout: 90_000', 'testTimeout: configureTimeout()') }).join('\n'),
+    /testTimeout.*numeric literal/)
+})
+
 test('detects bridge fakes and removal of the product bundle contract', () => {
   for (const code of [
     'await page.addInitScript(() => {})',

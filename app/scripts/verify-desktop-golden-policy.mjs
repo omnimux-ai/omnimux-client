@@ -23,11 +23,9 @@ const TEST_FUNCTIONS = new Set(['test', 'it', 'describe', 'suite'])
 const TEST_SELECTION = new Set(['only', 'skip', 'todo', 'fails'])
 const TEST_MODIFIERS = new Set([...TEST_SELECTION, 'skipIf', 'runIf'])
 const SAFE_CASE_OPTIONS = new Set(['timeout', 'concurrent', 'sequential', 'shuffle', 'meta'])
-const TEST_FILTER_OPTIONS = new Set([
-  'bail', 'benchmark', 'changed', 'cliExclude', 'dir', 'exclude', 'filters', 'includeSource',
-  'listTags', 'mergeReports', 'project', 'projects', 'related', 'root', 'runner', 'shard',
-  'standalone', 'tagsFilter', 'testNamePattern', 'typecheck',
-])
+const CONFIG_FALSE_OPTIONS = ['allowOnly', 'passWithNoTests', 'fileParallelism']
+const CONFIG_NUMERIC_OPTIONS = ['maxConcurrency', 'testTimeout', 'hookTimeout']
+const CONFIG_TEST_OPTIONS = new Set(['include', 'retry', ...CONFIG_FALSE_OPTIONS, ...CONFIG_NUMERIC_OPTIONS])
 const DESTRUCTIVE_ARRAY_METHODS = new Set(['copyWithin', 'fill', 'pop', 'shift', 'splice'])
 
 function unwrap(node) {
@@ -58,9 +56,16 @@ function accessPath(node) {
   return target.length > 0 ? [...target, name] : []
 }
 
-function hasExplicitKeys(object) {
-  return object && ts.isObjectLiteralExpression(object)
-    && object.properties.every(property => keyName(property.name) !== undefined)
+function hasLiteralAssignments(object) {
+  if (!object || !ts.isObjectLiteralExpression(object)) return false
+  const names = new Set()
+  for (const property of object.properties) {
+    if (!ts.isPropertyAssignment(property)) return false
+    const name = keyName(property.name)
+    if (name === undefined || name === '__proto__' || names.has(name)) return false
+    names.add(name)
+  }
+  return true
 }
 
 function vitestTestReferences(ast) {
@@ -320,19 +325,34 @@ function configPolicyErrors(text) {
   const ast = ts.createSourceFile(CONFIG, text, ts.ScriptTarget.Latest, true)
   const result = ast.statements.find(statement => ts.isExportAssignment(statement) && !statement.isExportEquals)
   const call = unwrap(result?.expression)
-  const options = call && ts.isCallExpression(call) && accessPath(call.expression).join('.') === 'defineConfig'
+  const options = call && ts.isCallExpression(call) && call.arguments.length === 1
+    && accessPath(call.expression).join('.') === 'defineConfig'
     ? unwrap(call.arguments[0]) : undefined
   const test = propertyValue(options, 'test')
   const retry = propertyValue(test, 'retry')
   const errors = []
-  if (!hasExplicitKeys(options) || !hasExplicitKeys(test)) {
-    errors.push(`${CONFIG}: Golden configuration must define literal options without spreads or dynamic keys`)
+  if (ast.statements.length !== 2 || !importsNamed(ast, 'vitest/config', ['defineConfig'])
+    || !hasLiteralAssignments(options) || !hasLiteralAssignments(test)) {
+    errors.push(`${CONFIG}: Golden configuration must use Vitest defineConfig with unique literal options and no extra module code`)
   } else {
-    for (const property of [...options.properties, ...test.properties]) {
+    for (const property of options.properties) {
       const key = keyName(property.name)
-      if (key === 'plugins' || TEST_FILTER_OPTIONS.has(key)) {
-        errors.push(`${CONFIG}: ${key} must not select, replace or disable Golden cases`)
+      if (key !== 'test') errors.push(`${CONFIG}: ${key} is outside the Golden root config allowlist`)
+    }
+    for (const property of test.properties) {
+      const key = keyName(property.name)
+      if (!CONFIG_TEST_OPTIONS.has(key)) {
+        errors.push(`${CONFIG}: ${key} must not select, replace or disable Golden cases or suppress runtime failures (outside the allowed options)`)
       }
+    }
+  }
+  for (const option of CONFIG_NUMERIC_OPTIONS) {
+    const value = propertyValue(test, option)
+    if (value === undefined) continue
+    const number = ts.isNumericLiteral(value) ? Number(value.text) : NaN
+    if (!Number.isFinite(number) || number < 0
+      || (option === 'maxConcurrency' && (!Number.isInteger(number) || number === 0))) {
+      errors.push(`${CONFIG}: set ${option} to a valid numeric literal`)
     }
   }
   const include = propertyValue(test, 'include')
@@ -343,7 +363,7 @@ function configPolicyErrors(text) {
   if (ast.parseDiagnostics.length || !retry || !ts.isNumericLiteral(retry) || Number(retry.text) !== 0) {
     errors.push(`${CONFIG}: set the effective Golden retry to literal 0`)
   }
-  for (const option of ['allowOnly', 'passWithNoTests', 'fileParallelism']) {
+  for (const option of CONFIG_FALSE_OPTIONS) {
     if (propertyValue(test, option)?.kind !== ts.SyntaxKind.FalseKeyword) errors.push(`${CONFIG}: set ${option} to literal false`)
   }
   return errors
