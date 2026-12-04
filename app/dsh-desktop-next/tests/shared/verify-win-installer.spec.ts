@@ -1,16 +1,17 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { verifyWindowsInstaller } from '../../scripts/verify-win-installer.ts'
+import { compareInstalledPayload, verifyWindowsInstaller } from '../../scripts/verify-win-installer.ts'
 
 const temporaryRoots: string[] = []
 
 function portableExecutable(): Buffer {
-  const executable = Buffer.alloc(132)
+  const executable = Buffer.alloc(134)
   executable.write('MZ', 0, 'ascii')
   executable.writeUInt32LE(128, 0x3c)
   executable.write('PE\0\0', 128, 'binary')
+  executable.writeUInt16LE(0x8664, 132)
   return executable
 }
 
@@ -29,6 +30,20 @@ function fixture(version = '2.0.0'): {
   writeFileSync(installer, portableExecutable())
   writeFileSync(application, portableExecutable())
   return { root, installer, application }
+}
+
+function installedPayloadFixture() {
+  const { root, application } = fixture()
+  const unpacked = dirname(application)
+  const installed = join(root, 'installed')
+  const sourceIcon = join(root, 'app-icon.ico')
+  mkdirSync(join(unpacked, 'resources'))
+  writeFileSync(join(unpacked, 'resources', 'app.asar'), Buffer.from([4, 0, 0, 0, 20, 0, 0, 0]))
+  cpSync(unpacked, installed, { recursive: true })
+  writeFileSync(sourceIcon, Buffer.from([0, 0, 1, 0]))
+  cpSync(sourceIcon, join(installed, 'uninstallerIcon.ico'))
+  writeFileSync(join(installed, 'Uninstall OmniMux.exe'), portableExecutable())
+  return { unpacked, installed, sourceIcon }
 }
 
 afterEach(() => {
@@ -70,5 +85,21 @@ describe('Windows installer artifact verification', () => {
 
     expect(() => verifyWindowsInstaller({ desktopRoot: value.root, version: '2.0.0' }))
       .toThrow('does not have a Windows PE signature')
+  })
+
+  it('rejects a 32-bit application beside the x64 NSIS installer', () => {
+    const value = fixture()
+    const wrongArchitecture = portableExecutable()
+    wrongArchitecture.writeUInt16LE(0x014c, 132)
+    writeFileSync(value.application, wrongArchitecture)
+
+    expect(() => verifyWindowsInstaller({ desktopRoot: value.root, version: '2.0.0' }))
+      .toThrow('does not have a Windows x64 PE machine header')
+  })
+
+  it('rejects a same-length app.asar changed during install', async () => {
+    const { unpacked, installed, sourceIcon } = installedPayloadFixture()
+    writeFileSync(join(installed, 'resources', 'app.asar'), Buffer.from([4, 0, 0, 0, 24, 0, 0, 0]))
+    await expect(compareInstalledPayload(unpacked, installed, sourceIcon)).rejects.toThrow(/changed the contents of resources[/\\]app\.asar/u)
   })
 })

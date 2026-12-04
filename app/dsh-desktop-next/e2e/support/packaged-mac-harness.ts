@@ -1,5 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { chromium, type Browser, type Page } from 'playwright'
@@ -143,6 +143,15 @@ async function waitFor<T>(
   )
 }
 
+function detachPackagedDmg(mountPoint: string): void {
+  try {
+    execFileSync('hdiutil', ['detach', mountPoint], { stdio: 'ignore' })
+  } catch {
+    execFileSync('hdiutil', ['detach', mountPoint, '-force'], { stdio: 'ignore' })
+  }
+  if (existsSync(mountPoint)) rmdirSync(mountPoint)
+}
+
 export function resolvePackagedAppBundle(appOrDmgPath: string): MountedAppBundle {
   const resolved = resolve(appOrDmgPath)
   if (!existsSync(resolved)) {
@@ -150,60 +159,47 @@ export function resolvePackagedAppBundle(appOrDmgPath: string): MountedAppBundle
   }
 
   let mountPoint: string | undefined
+  let attached = false
   let appPath = resolved
-  if (resolved.endsWith('.dmg')) {
-    mountPoint = mkdtempSync(join(tmpdir(), 'omnimux-dmg-mount-'))
-    execFileSync('hdiutil', ['attach', resolved, '-mountpoint', mountPoint, '-nobrowse', '-readonly'], {
-      stdio: 'ignore',
-    })
-    const entries = readdirSync(mountPoint)
-    const appDirName = entries.find(entry => entry.endsWith('.app'))
-    if (!appDirName) {
-      try {
-        execFileSync('hdiutil', ['detach', mountPoint, '-force'], { stdio: 'ignore' })
-      } catch {
-        // Ignore cleanup failure while throwing.
-      }
-      rmSync(mountPoint, { recursive: true, force: true })
-      throw new Error(`Mounted DMG ${resolved} contained no .app bundle`)
+  try {
+    if (resolved.toLowerCase().endsWith('.dmg')) {
+      mountPoint = mkdtempSync(join(tmpdir(), 'omnimux-dmg-mount-'))
+      execFileSync('hdiutil', ['attach', resolved, '-mountpoint', mountPoint, '-nobrowse', '-readonly'], {
+        stdio: 'ignore',
+      })
+      attached = true
+      const apps = readdirSync(mountPoint).filter(entry => entry.endsWith('.app'))
+      if (apps.length !== 1) throw new Error(`Expected one app bundle inside the DMG, found ${String(apps.length)}`)
+      appPath = join(mountPoint, apps[0]!)
     }
-    appPath = join(mountPoint, appDirName)
-  }
 
-  const executable = join(appPath, 'Contents', 'MacOS', 'OmniMux')
-  if (!existsSync(executable)) {
+    const executable = join(appPath, 'Contents', 'MacOS', 'OmniMux')
+    if (!existsSync(executable)) throw new Error(`Packaged executable not found at ${executable}`)
+    const buildInfoPath = join(appPath, 'Contents', 'Resources', 'build-info.json')
+    const buildInfo = existsSync(buildInfoPath)
+      ? (JSON.parse(readFileSync(buildInfoPath, 'utf8')) as PackagedBuildInfo)
+      : {}
+
+    let disposed = false
+    return {
+      appPath,
+      buildInfo,
+      dispose() {
+        if (disposed) return
+        if (mountPoint) detachPackagedDmg(mountPoint)
+        disposed = true
+      },
+    }
+  } catch (error) {
     if (mountPoint) {
       try {
-        execFileSync('hdiutil', ['detach', mountPoint, '-force'], { stdio: 'ignore' })
-      } catch {
-        // Ignore cleanup failure while throwing.
+        if (attached) detachPackagedDmg(mountPoint)
+        else rmdirSync(mountPoint)
+      } catch (cleanupError) {
+        throw new AggregateError([error, cleanupError], 'Failed to resolve the packaged application and clean up its mount')
       }
-      rmSync(mountPoint, { recursive: true, force: true })
     }
-    throw new Error(`Packaged executable not found at ${executable}`)
-  }
-
-  const buildInfoPath = join(appPath, 'Contents', 'Resources', 'build-info.json')
-  const buildInfo = existsSync(buildInfoPath)
-    ? (JSON.parse(readFileSync(buildInfoPath, 'utf8')) as PackagedBuildInfo)
-    : {}
-
-  let disposed = false
-  return {
-    appPath,
-    buildInfo,
-    dispose() {
-      if (disposed) return
-      disposed = true
-      if (mountPoint) {
-        try {
-          execFileSync('hdiutil', ['detach', mountPoint, '-force'], { stdio: 'ignore' })
-        } catch {
-          // Best-effort detach.
-        }
-        rmSync(mountPoint, { recursive: true, force: true })
-      }
-    },
+    throw error
   }
 }
 
@@ -255,12 +251,15 @@ export async function launchPackagedMacApp(
     if (capturedStderr.length > 100) capturedStderr.shift()
   })
 
+  let spawnError: Error | undefined
+  child.once('error', error => { spawnError = error })
   const mainPid = child.pid
   let browser: Browser | undefined
   let closed = false
 
   try {
     const portFile = await waitFor('DevToolsActivePort', launchTimeoutMs, () => {
+      if (spawnError) throw new FatalWaitError(`Packaged OmniMux could not start: ${spawnError.message}`)
       if (child.exitCode !== null) {
         throw new FatalWaitError(
           `Packaged OmniMux exited early (${String(child.exitCode)}): stdout=${capturedStdout.join('').slice(-500)} stderr=${capturedStderr.join('').slice(-500)} logs=${readPackagedLogsTail(sandbox.desktopNextHome)}`,
@@ -458,7 +457,7 @@ export async function launchPackagedMacApp(
         }
       }
 
-      const leftover = await waitForProcessesToExit(trackedPids, sandbox.rootDir, 8_000)
+      let leftover = await waitForProcessesToExit(trackedPids, sandbox.rootDir, 8_000)
       if (leftover.length > 0) {
         for (const pid of trackedPids) {
           if (isPidAlive(pid)) {
@@ -469,10 +468,13 @@ export async function launchPackagedMacApp(
             }
           }
         }
-        await waitForProcessesToExit(trackedPids, sandbox.rootDir, 3_000)
+        leftover = await waitForProcessesToExit(trackedPids, sandbox.rootDir, 3_000)
       }
 
       mounted.dispose()
+      if (leftover.length > 0) {
+        throw new Error(`Orphan packaged OmniMux process(es) survived shutdown: ${leftover.join(', ')}`)
+      }
 
       if (!closeOptions.skipOracleAssert) {
         oracle.assertClean(`packaged session ${sandbox.name}`)
@@ -499,19 +501,26 @@ export async function launchPackagedMacApp(
       close,
     }
   } catch (error) {
+    const trackedPids = mainPid ? collectDescendantPids(mainPid) : []
     try {
-      await browser?.close()
+      await Promise.race([browser?.close(), new Promise(resolveTimeout => setTimeout(resolveTimeout, 2_000))])
     } catch {
-      // Ignore cleanup error.
+      // The process-tree cleanup below is authoritative.
     }
-    if (child.exitCode === null) {
-      try {
-        child.kill('SIGKILL')
-      } catch {
-        // Ignore.
+    for (const pid of trackedPids) {
+      if (isPidAlive(pid)) {
+        try {
+          process.kill(pid, 'SIGKILL')
+        } catch {
+          // Already dead.
+        }
       }
     }
+    const leftover = await waitForProcessesToExit(trackedPids, sandbox.rootDir, 8_000)
     mounted.dispose()
+    if (leftover.length > 0) {
+      throw new AggregateError([error], `Orphan packaged OmniMux process(es) survived failed launch: ${leftover.join(', ')}`)
+    }
     throw error
   }
 }

@@ -4,7 +4,6 @@ import { dirname, join } from 'node:path'
 export const RETIRED_LEGACY_BUNDLE = 'omnimux-publish'
 export const RETIRED_LEGACY_BUNDLES = ['omnimux-accounts', RETIRED_LEGACY_BUNDLE] as const
 export const LEGACY_PROFILE_LOCALE = 'zh'
-const LOCALE_PATCH = `- id: locale\n  config:\n    preference: ${LEGACY_PROFILE_LOCALE}\n`
 
 // The production preset's selected bundles before #468 retired the legacy shell.
 // See app/dsh-plugin-desktop/preset/skeleton/package.json at 1c7cc00e.
@@ -30,7 +29,7 @@ export const SUPPORTED_LEGACY_BUNDLES = [
   'omnimux-analytics',
 ] as const
 
-export function seedLegacyOmnimuxProfile(desktopNextHome: string) {
+export function seedLegacyOmnimuxProfile(desktopNextHome: string, locale: 'en' | 'zh' = LEGACY_PROFILE_LOCALE) {
   const selectionPath = join(desktopNextHome, 'desktop-next.json')
   if (existsSync(selectionPath)) throw new Error('Legacy profile fixture requires a home without a Next selection')
 
@@ -52,6 +51,6 @@ export function seedLegacyOmnimuxProfile(desktopNextHome: string) {
       },
     },
   }, null, 2) + '\n')
-  writeFileSync(patchPath, LOCALE_PATCH)
+  writeFileSync(patchPath, `- id: locale\n  config:\n    preference: ${locale}\n`)
   return { manifestPath, patchPath, selectionPath }
 }

@@ -4,7 +4,8 @@ import { createRequire } from 'node:module'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright'
-import { OMNIMUX_PRODUCT_BUNDLES } from '../../src/profiles.ts'
+import { LEGACY_OMNIMUX_PROFILE, NextProfiles, OMNIMUX_PRODUCT_BUNDLES } from '../../src/profiles.ts'
+import { RETIRED_LEGACY_BUNDLES, SUPPORTED_LEGACY_BUNDLES } from './legacy-profile-fixture.ts'
 import {
   attachRuntimeOracle,
   assertDiagnosticsClean,
@@ -23,6 +24,8 @@ export interface GoldenSandbox {
 }
 
 export interface LaunchGoldenOptions {
+  /** Reserved for the fixed historical adoption fixture. */
+  profileMode?: 'historical-upgrade'
   gatewayBaseUrl?: string
   env?: Record<string, string | undefined>
   args?: readonly string[]
@@ -327,6 +330,52 @@ export function buildIsolatedSandboxEnv(
   return env
 }
 
+function readActiveProfile(sandbox: GoldenSandbox): {
+  name: string
+  bundles: string[]
+  dependencies: Record<string, unknown>
+} {
+  try {
+    const profiles = new NextProfiles(sandbox.desktopNextHome)
+    const name = profiles.active
+    const activePackage = join(profiles.directory(name), 'package.json')
+    const parsed = JSON.parse(readFileSync(activePackage, 'utf8')) as {
+      dsh?: { profile?: { bundles?: unknown } }
+      dependencies?: Record<string, unknown>
+    }
+    const bundles = parsed.dsh?.profile?.bundles
+    if (!Array.isArray(bundles) || bundles.some(bundle => typeof bundle !== 'string')) {
+      throw new Error('Invalid bundle list')
+    }
+    return { name, bundles, dependencies: parsed.dependencies ?? {} }
+  } catch {
+    throw new Error('Unable to read the bundle list from the active Desktop profile')
+  }
+}
+
+function assertHistoricalProfile(sandbox: GoldenSandbox, stage: 'before' | 'after'): void {
+  const { name, bundles, dependencies } = readActiveProfile(sandbox)
+  const persisted = existsSync(join(sandbox.desktopNextHome, 'desktop-next.json'))
+  if (name !== LEGACY_OMNIMUX_PROFILE || (stage === 'after' && !persisted)) {
+    throw new Error('Historical Golden launch must use the adopted legacy OmniMux profile')
+  }
+
+  if (stage === 'before' && !persisted) {
+    const original = [...SUPPORTED_LEGACY_BUNDLES, ...RETIRED_LEGACY_BUNDLES]
+    const hasHistoricalBundles = bundles.length === original.length && original.every(bundle => bundles.includes(bundle))
+    if (!hasHistoricalBundles || RETIRED_LEGACY_BUNDLES.some(bundle => !Object.hasOwn(dependencies, bundle))) {
+      throw new Error('Historical Golden launch requires the original selected bundles and retired dependency declarations')
+    }
+    return
+  }
+
+  const keepsSupportedSelection = bundles.length === SUPPORTED_LEGACY_BUNDLES.length
+    && SUPPORTED_LEGACY_BUNDLES.every((bundle, index) => bundles[index] === bundle)
+  if (!keepsSupportedSelection || RETIRED_LEGACY_BUNDLES.some(bundle => Object.hasOwn(dependencies, bundle))) {
+    throw new Error('Historical Golden launch must preserve the supported selection and retire obsolete dependencies')
+  }
+}
+
 export async function launchGoldenElectron(
   sandbox: GoldenSandbox,
   options: LaunchGoldenOptions = {},
@@ -346,6 +395,12 @@ export async function launchGoldenElectron(
       `Refusing to launch golden Electron while manual location override file exists at ${LOCATION_OVERRIDE_RECORD}`,
     )
   }
+
+  if (env.DSH_DESKTOP_NEXT_HOME !== sandbox.desktopNextHome) {
+    throw new Error('Golden Electron must use the isolated Desktop profile home')
+  }
+  const historicalUpgrade = options.profileMode === 'historical-upgrade'
+  if (historicalUpgrade) assertHistoricalProfile(sandbox, 'before')
 
   rmSync(LAST_HOME_RECORD, { force: true })
 
@@ -481,28 +536,7 @@ export async function launchGoldenElectron(
       )
     }
 
-    const pkgPaths = findProfilePackageJsons([sandbox.desktopNextHome, sandbox.dshHome])
-    let observedBundles: string[] | null = null
-    for (const pkgPath of pkgPaths) {
-      try {
-        const parsed = JSON.parse(readFileSync(pkgPath, 'utf8')) as {
-          dsh?: { profile?: { bundles?: unknown } }
-        }
-        if (Array.isArray(parsed.dsh?.profile?.bundles)) {
-          observedBundles = parsed.dsh.profile.bundles.filter((item): item is string => typeof item === 'string')
-          break
-        }
-      } catch {
-        // Ignore unrelated package.json files.
-      }
-    }
-
-    if (!observedBundles) {
-      throw new Error(
-        `Unable to locate materialized profile package.json with dsh.profile.bundles inside ${sandbox.desktopNextHome} or ${sandbox.dshHome}`,
-      )
-    }
-
+    const { bundles: observedBundles } = readActiveProfile(sandbox)
     const missingInRuntime = OMNIMUX_PRODUCT_BUNDLES.filter(pkg => !observedBundles.includes(pkg))
     if (missingInRuntime.length > 0) {
       throw new Error(
@@ -678,6 +712,18 @@ export async function launchGoldenElectron(
     if (leftover.length > 0) {
       throw new Error(`Orphan Electron/Host process(es) survived SIGKILL: ${leftover.join(', ')}`)
     }
+  }
+
+  try {
+    if (historicalUpgrade) assertHistoricalProfile(sandbox, 'after')
+    else await assertAllProductBundlesPresent()
+  } catch (error) {
+    try {
+      await close({ skipOracleAssert: true, skipDiagnosticsAssert: true })
+    } catch (closeError) {
+      throw new AggregateError([error, closeError], 'Golden profile validation and Electron cleanup failed')
+    }
+    throw error
   }
 
   return {

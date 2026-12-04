@@ -1,0 +1,366 @@
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import { chromium, type Browser, type Page } from 'playwright'
+import { installAndVerifyWindowsPayload } from '../../scripts/verify-win-installer.ts'
+import { assertSandboxIsolation, buildIsolatedSandboxEnv, type GoldenSandbox } from './electron-harness.ts'
+import { attachRuntimeOracle, readDiagnosticsSummary, type RuntimeOracle, type RuntimeOracleOptions } from './runtime-oracle.ts'
+
+interface LaunchPackagedWindowsOptions {
+  readonly executablePath: string
+  readonly gatewayBaseUrl: string
+  readonly env?: Record<string, string | undefined>
+  readonly oracleOptions?: RuntimeOracleOptions
+  readonly launchTimeoutMs?: number
+}
+
+interface PackagedWindowsSession {
+  readonly page: Page
+  dismissPreviewNoticeIfPresent(timeoutMs?: number): Promise<boolean>
+  close(options?: {
+    skipOracleAssert?: boolean
+    skipDiagnosticsAssert?: boolean
+    allowedDiagnosticPatterns?: readonly RegExp[]
+    requireDiagnosticsNonEmpty?: boolean
+  }): Promise<void>
+}
+
+interface WindowsProcess {
+  pid: number
+  parentPid: number
+  creationTime: string
+  path: string | null
+}
+
+const preparedExecutables = new Map<string, { active: boolean }>()
+const QUIT_GRACE_MS = 18_000
+const PROCESS_QUERY = String.raw`
+  $ErrorActionPreference = 'Stop'
+  $OutputEncoding = [Console]::OutputEncoding = [Text.Encoding]::UTF8
+  $rows = @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,ExecutablePath | ForEach-Object {
+    @{
+      pid = $_.ProcessId
+      parentPid = $_.ParentProcessId
+      creationTime = [string]$_.CreationDate.Ticks
+      path = $_.ExecutablePath
+    }
+  })
+  ConvertTo-Json -InputObject $rows -Compress
+`
+
+function assertNativeHostedRunner(): string {
+  const scratch = process.env.RUNNER_TEMP
+  if (process.platform !== 'win32' || process.arch !== 'x64'
+    || process.env.GITHUB_ACTIONS !== 'true' || process.env.RUNNER_ENVIRONMENT !== 'github-hosted'
+    || !scratch || !isAbsolute(scratch)) {
+    throw new Error('Windows packaged smoke requires a disposable GitHub-hosted Windows x64 runner')
+  }
+  return scratch
+}
+
+/** Verify the live installation against the build's physical win-unpacked payload. */
+export async function preparePackagedWindowsInstaller(installerPath: string): Promise<Awaited<ReturnType<typeof installAndVerifyWindowsPayload>>> {
+  const scratch = assertNativeHostedRunner()
+  const installer = resolve(installerPath)
+  const unpacked = join(dirname(installer), 'win-unpacked')
+  const icon = fileURLToPath(new URL('../../build/app-icon.ico', import.meta.url))
+  const installed = await installAndVerifyWindowsPayload(installer, unpacked, icon, scratch)
+  try {
+    const asar = statSync(join(installed.appPath, 'resources', 'app.asar'))
+    if (!asar.isFile() || asar.size === 0) {
+      throw new Error('Installed Windows app.asar is not a non-empty file')
+    }
+    const executablePath = realpathSync.native(installed.executablePath)
+    const state = { active: false }
+    preparedExecutables.set(executablePath, state)
+    return {
+      ...installed,
+      executablePath,
+      dispose() {
+        if (state.active) throw new Error('Cannot remove the installed Windows app before it has stopped')
+        installed.dispose()
+        preparedExecutables.delete(executablePath)
+      },
+    }
+  } catch (error) {
+    installed.dispose()
+    throw error
+  }
+}
+
+function windowsTool(path: string): string {
+  const root = process.env.SystemRoot ?? process.env.WINDIR
+  if (!root || !isAbsolute(root)) throw new Error('Cannot locate the Windows system tools directory')
+  return join(root, 'System32', path)
+}
+
+function listWindowsProcesses(): WindowsProcess[] {
+  let output: string
+  try {
+    output = execFileSync(windowsTool('WindowsPowerShell/v1.0/powershell.exe'), [
+      '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', PROCESS_QUERY,
+    ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000, windowsHide: true })
+  } catch {
+    throw new Error('Unable to inventory owned Windows smoke processes')
+  }
+  return JSON.parse(output.replace(/^\uFEFF/u, '')) as WindowsProcess[]
+}
+
+function isInside(path: string, directory: string): boolean {
+  const suffix = relative(directory, path)
+  return suffix !== '' && suffix !== '..' && !suffix.startsWith(`..${sep}`) && !isAbsolute(suffix)
+}
+
+function ownedWindowsProcesses(appPath: string, tracked: Map<number, string>): WindowsProcess[] {
+  const processes = listWindowsProcesses()
+  const owned = new Map<number, WindowsProcess>()
+  for (const entry of processes) {
+    if (tracked.get(entry.pid) === entry.creationTime || (entry.path && isInside(entry.path, appPath))) {
+      owned.set(entry.pid, entry)
+    }
+  }
+  for (const parent of owned.values()) {
+    for (const child of processes) {
+      if (child.parentPid === parent.pid && child.creationTime >= parent.creationTime && !owned.has(child.pid)) {
+        owned.set(child.pid, child)
+      }
+    }
+  }
+  for (const entry of owned.values()) tracked.set(entry.pid, entry.creationTime)
+  return [...owned.values()]
+}
+
+function hasExited(child: ChildProcess): boolean {
+  return child.exitCode !== null || child.signalCode !== null
+}
+
+async function waitForMainExit(child: ChildProcess, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (!hasExited(child) && Date.now() < deadline) await delay(100)
+}
+
+async function stopOwnedWindowsApp(
+  child: ChildProcess,
+  appPath: string,
+  tracked: Map<number, string>,
+  browser?: Browser,
+  page?: Page,
+): Promise<boolean> {
+  try {
+    ownedWindowsProcesses(appPath, tracked)
+
+    if (!hasExited(child) && page && !page.isClosed()) {
+      // This is the existing renderer command used by the desktop's Quit action.
+      void page.evaluate(() => window.desktopNext?.command({ type: 'quit' })).catch(() => {})
+      await waitForMainExit(child, QUIT_GRACE_MS)
+    }
+
+    // Retain descendants which are already reparented after the app exits.
+    let remaining = ownedWindowsProcesses(appPath, tracked)
+    if (hasExited(child) && remaining.length > 0) {
+      await delay(1_000)
+      remaining = ownedWindowsProcesses(appPath, tracked)
+    }
+    if (remaining.length === 0 && hasExited(child)) return false
+
+    if (child.pid && !hasExited(child)) {
+      killOwnedWindowsTree(child.pid)
+      await waitForMainExit(child, 3_000)
+    }
+    for (const entry of ownedWindowsProcesses(appPath, tracked)) killOwnedWindowsTree(entry.pid)
+    if (!hasExited(child) || ownedWindowsProcesses(appPath, tracked).length > 0) {
+      throw new Error('Owned Windows smoke processes survived shutdown')
+    }
+    return true
+  } catch (error) {
+    if (child.pid && !hasExited(child)) {
+      // A live ChildProcess handle identifies the launch root when process inventory fails.
+      killOwnedWindowsTree(child.pid)
+      await waitForMainExit(child, 3_000)
+    }
+    throw error
+  } finally {
+    const closing = browser?.close().catch(() => {})
+    if (closing) await Promise.race([closing, delay(2_000, undefined, { ref: false })])
+  }
+}
+
+function killOwnedWindowsTree(pid: number): void {
+  try {
+    execFileSync(windowsTool('taskkill.exe'), ['/PID', String(pid), '/T', '/F'], {
+      timeout: 5_000, windowsHide: true, stdio: 'ignore',
+    })
+  } catch {
+    // The next process inventory verifies whether its owned targets still exist.
+  }
+}
+
+function buildWindowsSandboxEnv(sandbox: GoldenSandbox, options: LaunchPackagedWindowsOptions): Record<string, string> {
+  const gateway = new URL(options.gatewayBaseUrl)
+  if (gateway.protocol !== 'http:' || gateway.hostname !== '127.0.0.1' || !gateway.port
+    || gateway.username || gateway.password || gateway.pathname !== '/' || gateway.search || gateway.hash) {
+    throw new Error('Windows packaged smoke requires the local scripted gateway')
+  }
+  const env = buildIsolatedSandboxEnv(sandbox, { env: options.env })
+  const roaming = join(sandbox.homeDir, 'AppData', 'Roaming')
+  const local = join(sandbox.homeDir, 'AppData', 'Local')
+  const drive = parse(sandbox.homeDir).root
+  for (const path of [roaming, local]) mkdirSync(path, { recursive: true })
+  const overrides = {
+    HOME: sandbox.homeDir,
+    HOMEDRIVE: drive.slice(0, -1),
+    HOMEPATH: sandbox.homeDir.slice(drive.length - 1),
+    USERPROFILE: sandbox.homeDir,
+    APPDATA: roaming,
+    LOCALAPPDATA: local,
+    TEMP: sandbox.tmpDir,
+    TMP: sandbox.tmpDir,
+    TMPDIR: sandbox.tmpDir,
+    DSH_HOME: sandbox.dshHome,
+    DSH_DESKTOP_NEXT_HOME: sandbox.desktopNextHome,
+    DSH_DESKTOP_NEXT_LOCATION_ROOT: join(sandbox.rootDir, 'location-root'),
+    OMNIMUX_SITE_URL: gateway.origin,
+    OMNIMUX_BASE_URL: `${gateway.origin}/v1`,
+  }
+  // Windows environment keys are case insensitive, including names inherited from the runner.
+  const removed = new Set([
+    ...Object.keys(overrides), 'ELECTRON_RUN_AS_NODE', 'OMNIMUX_ACCESS_TOKEN', 'OMNIMUX_API_KEY',
+    'OMNIMUX_TOKEN', 'OMNIMUX_BYOK_API_KEY', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY',
+  ])
+  for (const key of Object.keys(env)) if (removed.has(key.toUpperCase())) delete env[key]
+  return Object.assign(env, overrides)
+}
+
+function readCdpPort(portFile: string): number | undefined {
+  if (!existsSync(portFile)) return undefined
+  const firstLine = readFileSync(portFile, 'utf8').split(/\r?\n/u, 1)[0]
+  if (firstLine === undefined || !/^\d+$/u.test(firstLine)) return undefined
+  const port = Number(firstLine)
+  return port > 0 && port <= 65535 ? port : undefined
+}
+
+async function waitForPage(
+  child: ChildProcess,
+  spawnFailure: () => boolean,
+  portFile: string,
+  timeoutMs: number,
+  setBrowser: (browser: Browser) => void,
+): Promise<Page> {
+  const deadline = Date.now() + timeoutMs
+  let browser: Browser | undefined
+  while (Date.now() < deadline) {
+    if (spawnFailure()) throw new Error('Unable to spawn the installed Windows application')
+    if (hasExited(child)) throw new Error(`Installed Windows application exited before CDP was ready (${String(child.exitCode)})`)
+    const port = readCdpPort(portFile)
+    if (!browser && port !== undefined) {
+      try {
+        browser = await chromium.connectOverCDP(`http://127.0.0.1:${String(port)}`, { timeout: 1_000 })
+        setBrowser(browser)
+      } catch {
+        // The port file can appear before Electron accepts a CDP connection.
+      }
+    }
+    for (const context of browser?.contexts() ?? []) {
+      const page = context.pages().find(candidate => candidate.url().startsWith('dsh-app://app/'))
+      if (page) return page
+    }
+    await delay(100)
+  }
+  throw new Error(`Installed Windows app did not expose its dsh-app renderer over CDP after ${String(timeoutMs)} ms`)
+}
+
+export async function launchPackagedWindowsApp(
+  sandbox: GoldenSandbox,
+  options: LaunchPackagedWindowsOptions,
+): Promise<PackagedWindowsSession> {
+  assertNativeHostedRunner()
+  assertSandboxIsolation(sandbox)
+  const executablePath = realpathSync.native(options.executablePath)
+  const installation = preparedExecutables.get(executablePath)
+  if (!installation) throw new Error('Windows packaged smoke requires a verified NSIS installation')
+  if (installation.active) throw new Error('The verified Windows installation already has an active smoke session')
+  const appPath = dirname(executablePath)
+  const portFile = join(sandbox.desktopNextHome, 'electron-user-data', 'DevToolsActivePort')
+  rmSync(portFile, { force: true })
+  const child = spawn(executablePath, ['--remote-debugging-port=0'], {
+    cwd: sandbox.tmpDir,
+    env: buildWindowsSandboxEnv(sandbox, options),
+    stdio: 'ignore',
+  })
+  installation.active = true
+  let spawnFailed = false
+  child.on('error', () => { spawnFailed = true })
+  const mainPid = child.pid
+  const timeoutMs = options.launchTimeoutMs ?? 50_000
+  let browser: Browser | undefined
+  let page: Page | undefined
+  let oracle: RuntimeOracle | undefined
+  const tracked = new Map<number, string>()
+  const closeApp = async () => {
+    const forced = await stopOwnedWindowsApp(child, appPath, tracked, browser, page)
+    installation.active = false
+    return forced
+  }
+
+  try {
+    page = await waitForPage(child, () => spawnFailed, portFile, timeoutMs, value => { browser = value })
+    if (!browser || !mainPid) throw new Error('Installed Windows app has no owned CDP session')
+    const target = page
+    const sessionOracle = attachRuntimeOracle(target, options.oracleOptions)
+    oracle = sessionOracle
+    await target.waitForFunction(() => (
+      location.protocol === 'dsh-app:' && location.hostname === 'app' && document.readyState !== 'loading'
+      && typeof window.desktopNext?.state === 'function' && typeof window.desktopNext.command === 'function'
+    ), undefined, { timeout: timeoutMs })
+
+    let closed = false
+    return {
+      page: target,
+      async dismissPreviewNoticeIfPresent(timeout = 3_000) {
+        const notice = target.locator('[role="dialog"], dialog')
+          .filter({ hasText: /内测声明|预览版说明|Preview Notice|Beta Notice/u })
+          .getByRole('button', { name: /^(?:继续|Continue)$/u })
+        try { await notice.waitFor({ state: 'visible', timeout }) } catch (error) {
+          if (error instanceof Error && error.name === 'TimeoutError') return false
+          throw error
+        }
+        await notice.click({ timeout })
+        return true
+      },
+      async close(closeOptions = {}) {
+        if (closed) return
+        sessionOracle.detach()
+        const forced = await closeApp()
+        closed = true
+        if (forced) throw new Error('Windows smoke required forced process cleanup after the app failed to quit')
+        if (child.exitCode !== 0) throw new Error(`Windows packaged app exited with code ${String(child.exitCode)}`)
+        if (!closeOptions.skipOracleAssert) {
+          try { sessionOracle.assertClean() } catch {
+            throw new Error('Windows renderer runtime oracle reported an unexpected error')
+          }
+        }
+        if (!closeOptions.skipDiagnosticsAssert) {
+          const summary = readDiagnosticsSummary(sandbox.desktopNextHome, { allowedPatterns: closeOptions.allowedDiagnosticPatterns })
+          if ((closeOptions.requireDiagnosticsNonEmpty ?? true) && summary.totalEntries === 0) {
+            throw new Error('Expected diagnostics entries from the installed Windows app')
+          }
+          if (summary.errors.length > 0) {
+            throw new Error(`Installed Windows app diagnostics reported ${String(summary.errors.length)} unexpected error(s)`)
+          }
+        }
+      },
+    }
+  } catch (error) {
+    oracle?.detach()
+    if (mainPid && !spawnFailed) {
+      try { await closeApp() } catch (cleanupError) {
+        throw new AggregateError([error, cleanupError], 'Windows packaged app launch and shutdown failed')
+      }
+    } else {
+      installation.active = false
+    }
+    throw error
+  }
+}

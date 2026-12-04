@@ -47,3 +47,9 @@ node app/scripts/verify-desktop-acceptance.mjs \
 结果为 `verified` 时，构建输入、用例、步骤和文件指纹齐全。合入前仍须核对记录中的实际结果是否满足工单判定条件。换用新候选提交后，核对构建输入或重新实测。
 
 已明确授权提前合入的 P0，在需求文件中以 `emergency` 记录 `priority: "P0"`、待验的 `cases` 与 `authorization`。运行报告保留对应 `id`、`verdict: "pending"`、原因 `reason` 和已执行步骤。脚本用退出码 2 保留待验状态，合入后复走相同操作并更新报告。
+
+## Golden 和安装包检查
+
+[Desktop Golden E2E](../../.github/workflows/desktop-e2e.yml) 从隔离的真实 Electron 运行用例。PR 只改已知 Golden 用例时执行对应文件。仅修改匹配的文档时跳过。共享代码、未识别路径、主干推送和手动运行执行全套。可在 `app/` 执行 `corepack yarn e2e:golden`，或在命令末尾附用例的相对路径。
+
+[Desktop Packaged Smoke](../../.github/workflows/desktop-packaged-smoke.yml) 每日及按需运行。macOS 从实际 DMG 启动，Windows 从 NSIS 安装目录启动。两者各验证新旧 Profile 的首启、重启、宿主就绪和清理。Windows 托管运行器在准备依赖前验证指定提交，构建时记录指定插件生成文件及安装包指纹，启动安装前逐一核对。工作流留存提交、构建输入和产物指纹以及各场景结果。
