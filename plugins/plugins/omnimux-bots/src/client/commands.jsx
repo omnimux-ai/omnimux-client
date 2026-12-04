@@ -11,6 +11,7 @@ import {
   SECTION_COLORS,
   SECTION_NAME_MAX,
 } from '../protocol.js'
+import { isNeverPermissionPreset } from './store.js'
 
 export function useBotCommand(run) {
   const inFlight = useRef(false)
@@ -80,6 +81,8 @@ export function BotFormModal({
   isMain = false,
   hasOtherMain = false,
   hasAnyBot = false,
+  bots = [],
+  rooms = [],
   workspaces = [],
   sections = [],
   readCatalogs,
@@ -99,10 +102,15 @@ export function BotFormModal({
   const instructionsField = useId()
   const briefField = useId()
 
+  const [isPrivate, setIsPrivate] = useState(Boolean(bot?.private))
+
   const workspaceOptions = useMemo(() => {
-    const base = normalizeWorkspaces(workspaces)
+    const base = normalizeWorkspaces(workspaces).map(item => ({
+      ...item,
+      disabled: isPrivate,
+    }))
     return [...base, { value: '__custom__', label: t('workspaceCustom') }]
-  }, [workspaces, t])
+  }, [workspaces, isPrivate, t])
 
   const initialWorkspace = !isEdit
     ? (normalizeWorkspaces(workspaces)[0]?.value ?? '__custom__')
@@ -219,13 +227,21 @@ export function BotFormModal({
     for (const item of raw) {
       if (!item?.value || seen.has(item.value)) continue
       seen.add(item.value)
-      opts.push({ value: item.value, label: item.name || item.value })
+      opts.push({
+        value: item.value,
+        label: item.name || item.value,
+        disabled: isPrivate && isNeverPermissionPreset(item),
+      })
     }
     if (permission && !seen.has(permission)) {
-      opts.push({ value: permission, label: permission })
+      opts.push({
+        value: permission,
+        label: permission,
+        disabled: isPrivate && isNeverPermissionPreset(permission),
+      })
     }
     return opts
-  }, [catalogs.permissions, permission, t])
+  }, [catalogs.permissions, permission, isPrivate, t])
 
   const sectionOptions = useMemo(() => [
     { value: '', label: t('sectionNone') },
@@ -236,15 +252,48 @@ export function BotFormModal({
     { value: '__new__', label: t('sectionNewOption') },
   ], [sections, t])
 
-  const customDirMode = !isEdit && workspaceChoice === '__custom__'
+  const isFirstCreate = !isEdit && !hasAnyBot && bots.length === 0
+  const inGroup = isEdit && Boolean(bot?.id) && rooms.some(r => Array.isArray(r.members) && r.members.includes(bot.id))
+  const editPrivateBlocker = isEdit && !isPrivate
+    ? (main || isMain
+        ? t('privacyMainBlocked')
+        : (inGroup
+            ? t('privacyGroupBlocked')
+            : (extraDirs.length > 0
+                ? t('privacyExtraDirsBlocked')
+                : (workDir.trim() === '' ? t('privacyWorkDirRequired') : undefined))))
+    : undefined
+  const privateSwitchDisabled = busy || isFirstCreate || Boolean(editPrivateBlocker)
+  const privateSwitchHint = isFirstCreate
+    ? t('privacyFirstBotBlocked')
+    : (editPrivateBlocker ?? t('privacyBoundaryHint'))
+
+  const customDirMode = !isEdit && (isPrivate || workspaceChoice === '__custom__')
   const hasDirForCreate = customDirMode ? workDir.trim() !== '' : Boolean(workspaceChoice)
-  const hasDirForEdit = workDir.trim() !== '' || Boolean(bot?.workspaceId)
+  const hasDirForEdit = isPrivate ? workDir.trim() !== '' : (workDir.trim() !== '' || Boolean(bot?.workspaceId))
   const validSection = sectionChoice !== '__new__' || newSectionName.trim() !== ''
   const canSave = name.trim() !== '' && (isEdit ? hasDirForEdit : hasDirForCreate) && validSection
   const soleMainLocked = isEdit && isMain && !hasOtherMain
-  const mainSwitchDisabled = busy || Boolean(bot?.private) || soleMainLocked
+  const mainSwitchDisabled = busy || isPrivate || soleMainLocked
 
   const close = () => { if (!busy) onClose() }
+
+  function handlePrivateToggle(next) {
+    if (next && (isFirstCreate || editPrivateBlocker)) return
+    setIsPrivate(next)
+    if (next) {
+      setMain(false)
+      if (!isEdit) {
+        setWorkspaceChoice('__custom__')
+        setExtraDirs([])
+        setExtraDirInput('')
+      }
+      const selectedOpt = (catalogs.permissions?.options ?? []).find(opt => opt?.value === permission)
+      if (isNeverPermissionPreset(selectedOpt ?? permission)) {
+        setPermission('')
+      }
+    }
+  }
 
   function addExtraDir() {
     const clean = extraDirInput.trim()
@@ -277,6 +326,10 @@ export function BotFormModal({
       : { sectionId: sectionChoice || null }
 
     if (!isEdit) {
+      const selectedOpt = (catalogs.permissions?.options ?? []).find(opt => opt?.value === permission)
+      const safePermission = permission && !(isPrivate && isNeverPermissionPreset(selectedOpt ?? permission))
+        ? permission
+        : ''
       const primary = {
         action: 'createBot',
         name: cleanName,
@@ -287,10 +340,11 @@ export function BotFormModal({
         ...(model ? { model } : {}),
         ...(model && effort ? { effort } : {}),
         ...(agentPreset ? { agentPreset } : {}),
-        ...(permission ? { permission } : {}),
-        ...(extraDirs.length > 0 ? { extraDirs } : {}),
+        ...(safePermission ? { permission: safePermission } : {}),
+        ...(!isPrivate && extraDirs.length > 0 ? { extraDirs } : {}),
         ...(sectionChoice === '__new__' ? { section: newSectionName.trim() } : (sectionChoice ? { sectionId: sectionChoice } : {})),
-        ...(main ? { main: true } : {}),
+        ...(!isPrivate && main ? { main: true } : {}),
+        ...(isPrivate ? { private: true } : {}),
         ...(brief.trim() ? { brief: brief.trim() } : {}),
       }
       void submit({ primary }, result => onSaved?.(result))
@@ -300,6 +354,11 @@ export function BotFormModal({
     const workDirTrimmed = workDir.trim()
     const prevWorkDir = bot.workDir ?? ''
     const workDirChanged = workDirTrimmed !== prevWorkDir
+    const privateChanged = isPrivate !== Boolean(bot.private)
+    const selectedOpt = (catalogs.permissions?.options ?? []).find(opt => opt?.value === permission)
+    const safePermission = (isPrivate && isNeverPermissionPreset(selectedOpt ?? permission))
+      ? null
+      : (permission || null)
     const primary = {
       action: 'updateBot',
       botId: bot.id,
@@ -310,12 +369,13 @@ export function BotFormModal({
       model: model || null,
       effort: model ? (effort || null) : null,
       agentPreset: agentPreset || null,
-      permission: permission || null,
+      permission: safePermission,
       ...(workDirChanged ? { workDir: workDirTrimmed || null } : {}),
-      extraDirs,
+      extraDirs: isPrivate ? [] : extraDirs,
       ...sectionPayload,
+      ...(privateChanged ? { private: isPrivate } : {}),
     }
-    const setMainPayload = main !== Boolean(isMain)
+    const setMainPayload = !isPrivate && main !== Boolean(isMain)
       ? { action: 'setMain', botId: bot.id, main }
       : undefined
     void submit({ primary, setMain: setMainPayload }, result => onSaved?.(result))
@@ -361,12 +421,13 @@ export function BotFormModal({
         <DropdownSelect
           id={workspaceField}
           aria-label={t('workspace')}
-          value={workspaceChoice}
+          value={isPrivate ? '__custom__' : workspaceChoice}
           options={workspaceOptions}
           onChange={setWorkspaceChoice}
           placeholder={t('chooseWorkspace')}
-          disabled={busy}
+          disabled={busy || isPrivate}
         />
+        {isPrivate && <span className="omx-bot-caption">{t('privacyWorkspaceDisabledHint')}</span>}
       </div>}
 
       {(isEdit || customDirMode) && <InputField
@@ -374,7 +435,7 @@ export function BotFormModal({
         placeholder={t('workDirPlaceholder')}
         value={workDir}
         disabled={busy}
-        required={customDirMode}
+        required={customDirMode || (isEdit && isPrivate)}
         onChange={event => setWorkDir(event.target.value)}
       />}
 
@@ -387,7 +448,7 @@ export function BotFormModal({
               size="xs"
               variant="ghost"
               aria-label={t('removeDir', { path: dir })}
-              disabled={busy}
+              disabled={busy || isPrivate}
               onClick={() => setExtraDirs(extraDirs.filter(item => item !== dir))}
             >
               <IconCloseOutline16 size={12} />
@@ -399,16 +460,16 @@ export function BotFormModal({
             <InputField
               aria-label={t('extraDirs')}
               placeholder={t('extraDirsPlaceholder')}
-              hint={t('extraDirsHint', { max: MAX_EXTRA_DIRS })}
+              hint={isPrivate ? t('privacyExtraDirsDisabledHint') : t('extraDirsHint', { max: MAX_EXTRA_DIRS })}
               value={extraDirInput}
-              disabled={busy || extraDirs.length >= MAX_EXTRA_DIRS}
+              disabled={busy || isPrivate || extraDirs.length >= MAX_EXTRA_DIRS}
               onChange={event => setExtraDirInput(event.target.value)}
             />
           </div>
           <Button
             size="sm"
             variant="outline"
-            disabled={busy || !extraDirInput.trim() || extraDirs.length >= MAX_EXTRA_DIRS}
+            disabled={busy || isPrivate || !extraDirInput.trim() || extraDirs.length >= MAX_EXTRA_DIRS}
             onClick={addExtraDir}
           >
             {t('addDir')}
@@ -474,6 +535,7 @@ export function BotFormModal({
             onChange={setPermission}
             disabled={busy}
           />
+          {isPrivate && <span className="omx-bot-caption">{t('privacyPermissionHint')}</span>}
         </div>
       </div>
 
@@ -519,13 +581,30 @@ export function BotFormModal({
       <div className="omx-bot-switch-row">
         <div className="omx-bot-switch-meta">
           <span className="omx-bot-switch-title">{t('mainBot')}</span>
-          <span className="omx-bot-switch-hint">{soleMainLocked ? t('mainBotSoleHint') : t('mainBotHint')}</span>
+          <span className="omx-bot-switch-hint">
+            {isPrivate
+              ? t('privacyMainDisabledHint')
+              : (soleMainLocked ? t('mainBotSoleHint') : t('mainBotHint'))}
+          </span>
         </div>
         <Switch
           checked={main}
           onChange={setMain}
           label={t('mainBot')}
           disabled={mainSwitchDisabled}
+        />
+      </div>
+
+      <div className="omx-bot-switch-row">
+        <div className="omx-bot-switch-meta">
+          <span className="omx-bot-switch-title">{t('privacyMode')}</span>
+          <span className="omx-bot-switch-hint">{privateSwitchHint}</span>
+        </div>
+        <Switch
+          checked={isPrivate}
+          onChange={handlePrivateToggle}
+          label={t('privacyMode')}
+          disabled={privateSwitchDisabled}
         />
       </div>
 
@@ -554,7 +633,7 @@ export function DeleteBotConfirmModal({ open, bot, run, t, onClose, onDeleted })
       open={open}
       onClose={onClose}
       title={t('deleteBotTitle', { name: bot.name })}
-      message={t('deleteBotConfirm')}
+      message={bot.private ? t('deletePrivateBotConfirm') : t('deleteBotConfirm')}
       confirmLabel={t('deleteBot')}
       cancelLabel={t('cancel')}
       confirmVariant="danger"
@@ -624,7 +703,7 @@ export function SectionFormModal({ open = true, mode = 'create', section, run, t
   </ModalDialog>
 }
 
-export function CreateDialog({ target, t, workspaces = [], sections = [], readCatalogs, run, onClose, onCreated }) {
+export function CreateDialog({ target, t, hasAnyBot = false, bots = [], rooms = [], workspaces = [], sections = [], readCatalogs, run, onClose, onCreated }) {
   const [name, setName] = useState('')
   const [brief, setBrief] = useState('')
   const { busy, error, dismissError, submit } = useBotCommand(run)
@@ -633,6 +712,9 @@ export function CreateDialog({ target, t, workspaces = [], sections = [], readCa
     return <BotFormModal
       open
       mode="create"
+      hasAnyBot={hasAnyBot}
+      bots={bots}
+      rooms={rooms}
       workspaces={workspaces}
       sections={sections}
       readCatalogs={readCatalogs}

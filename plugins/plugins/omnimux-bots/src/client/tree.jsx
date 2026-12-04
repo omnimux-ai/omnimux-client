@@ -4,9 +4,11 @@ import {
   IconAgentPresetOutlineRegular, IconChecklistOutlineRegular,
   IconChevronDownOutlineRegular, IconChevronRightOutlineRegular,
   IconInfoOutlineRegular, IconNewChatOutlineRegular, IconPlusOutlineRegular,
-  IconProjectAddOutlineRegular, IconUsersOutlineRegular,
+  IconProjectAddOutlineRegular, IconSettingsOutlineRegular, IconShieldOutlineRegular,
+  IconUsersOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { BotFormModal, CommandError, CreateDialog, GroupFormModal, SectionFormModal, useBotCommand } from './commands.jsx'
+import { TeamSettingsDialog } from './TeamSettingsDialog.jsx'
 import { activeSpeakersForRoom, approvalsForRoom, pausedWorksForRoom } from './store.js'
 
 const EMPTY_SUB = () => () => {}
@@ -64,11 +66,17 @@ function BotRow({ bot, isMain, selected, t, createTask, openSession, statuses, a
     ? 'waitingApproval'
     : (botHasRunningTask && nativeBotStatus === 'idle' ? 'running' : nativeBotStatus)
   const avatar = <span className="omx-bot-avatar" data-color={bot.color || 'green'} aria-hidden="true">
-    <IconAgentPresetOutlineRegular size={13} />
+    {bot.private === true
+      ? <IconShieldOutlineRegular size={13} />
+      : <IconAgentPresetOutlineRegular size={13} />}
   </span>
   const mainBadge = isMain
     ? <Badge variant="brand" size="sm" className="omx-bot-main-badge">{t('mainBotBadge')}</Badge>
     : null
+  const privateBadge = bot.private === true
+    ? <Badge variant="warning" size="sm" className="omx-bot-private-badge">{t('privacyBadge')}</Badge>
+    : null
+  const rowBadges = (mainBadge || privateBadge) ? <>{mainBadge}{privateBadge}</> : null
 
   return <div>
     <div className="omx-bot-line">
@@ -81,7 +89,7 @@ function BotRow({ bot, isMain, selected, t, createTask, openSession, statuses, a
         openSession={openSession}
         leading={avatar}
         label={bot.name}
-        badge={mainBadge}
+        badge={rowBadges}
         state={liveStatus}
         t={t}
       />
@@ -126,7 +134,10 @@ export function BotTree({
   const botsClient = botsClientProp ?? hooks?.bots
   const resolvedCreateGroup = createGroup ?? botsClient?.createGroup
   const snapshot = useBots(state => state)
-  const { phase, bots = [], mainBotIds = [], sections = [], rooms = [], activeRoomId, approvals = [], pausedWorks = [] } = snapshot
+  const {
+    phase, bots = [], mainBotIds = [], sections = [], rooms = [], activeRoomId,
+    privateArchives = [], readOnly = false, approvals = [], pausedWorks = [],
+  } = snapshot
   const activePanelId = useResolvedPanelId(usePanelInfo, panelBridge ?? hooks?.panelInfo)
   const isRoomActive = activePanelId === 'omnimux-bots:room'
   const rawSelected = useSessions(state => state.ids.find(id => state.byId[id]?.retainedBy.mainView > 0))
@@ -211,6 +222,19 @@ export function BotTree({
       </button>
       {ready && visibleBots.length > 0 && <IconButton variant="ghost" size="xs" title={t('createSection')} aria-label={t('createSection')}
         onClick={() => { setExpanded(true); setForm({ kind: 'createSection' }) }}><IconProjectAddOutlineRegular size={14} /></IconButton>}
+      <IconButton
+        variant="ghost"
+        size="xs"
+        title={privateArchives.length > 0 ? `${t('teamSettings')} (${privateArchives.length})` : t('teamSettings')}
+        aria-label={t('teamSettings')}
+        disabled={!ready}
+        onClick={() => setForm({ kind: 'teamSettings' })}
+      >
+        <IconSettingsOutlineRegular size={14} />
+      </IconButton>
+      {ready && privateArchives.length > 0 && (
+        <Badge size="sm" variant="warning" className="omx-team-archives-badge">{privateArchives.length}</Badge>
+      )}
       <IconButton variant="ghost" size="xs" title={t('createBot')} aria-label={t('createBot')} disabled={!ready}
         onClick={() => { setExpanded(true); setForm({ kind: 'createBot' }) }}><IconPlusOutlineRegular size={14} /></IconButton>
     </div>
@@ -312,6 +336,8 @@ export function BotTree({
       open
       mode="create"
       hasAnyBot={visibleBots.length > 0}
+      bots={bots}
+      rooms={rooms}
       workspaces={workspaceOptions}
       sections={sections}
       readCatalogs={readCatalogs}
@@ -323,6 +349,15 @@ export function BotTree({
         if (result?.sessionId) openSession(result.sessionId)
       }}
     />}
+
+    <TeamSettingsDialog
+      open={form?.kind === 'teamSettings'}
+      onClose={() => setForm(undefined)}
+      privateArchives={privateArchives}
+      botsClient={botsClient}
+      readOnly={readOnly}
+      t={t}
+    />
 
     {form?.kind === 'createTask' && <CreateDialog
       target={form}

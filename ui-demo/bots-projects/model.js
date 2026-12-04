@@ -618,8 +618,13 @@ export function createBot(state, input = {}, time = '09:45') {
   const isPrivate = Boolean(input.private)
   const isFirst = Object.keys(state.bots ?? {}).length === 0
   if (isFirst && isPrivate) return '首个 Bot 会自动设为 Main Bot，不能设为隐私 Bot。'
+  if (isPrivate && input.isMain) return 'Main Bot 不可设为隐私 Bot。'
+  if (isPrivate && Array.isArray(input.extraDirs) && input.extraDirs.length > 0) {
+    return '隐私 Bot 不能配置额外可读目录。'
+  }
   const id = String(input.id || `bot-${Date.now().toString(36)}-${Object.keys(state.bots ?? {}).length + 1}`)
   const workDir = String(input.workDir ?? (isPrivate ? `private/${id}` : 'projects/lantern-launch')).trim()
+  if (isPrivate && !workDir) return '隐私 Bot 必须指定独占工作目录。'
   const extraDirs = isPrivate ? [] : (Array.isArray(input.extraDirs) ? input.extraDirs : [])
   if (isPrivate && hasOverlapPath(state, workDir, id)) {
     return '隐私 Bot 目录不能与团队、群聊或其他 Bot 目录重叠。'
@@ -983,17 +988,33 @@ function hasPrivateOverlap(state, candidateDirs, selfBotId) {
   return false
 }
 
+export function getPrivacyBlocker(state, botId) {
+  const botsById = state.botsById ?? state.bots ?? {}
+  const bot = botsById[botId]
+  if (!bot || bot.private) return ''
+  if (isMainBot(state, botId)) return 'Main Bot 不可设为隐私 Bot。'
+  const rooms = Array.isArray(state.rooms) ? state.rooms : Object.values(state.rooms ?? {})
+  if (rooms.some(room => Array.isArray(room?.members) && room.members.includes(botId))) {
+    return '群聊成员不可设为隐私 Bot，请先移出群聊。'
+  }
+  if (Array.isArray(bot.extraDirs) && bot.extraDirs.length > 0) {
+    return '隐私 Bot 不能配置额外可读目录，请先移除附加目录。'
+  }
+  if (!String(bot.workDir ?? '').trim()) {
+    return '隐私 Bot 必须指定独占工作目录。'
+  }
+  if (hasOverlapPath(state, bot.workDir, botId)) {
+    return `当前目录「${bot.workDir}」与其他 Bot 或归档保护目录重叠，请先指定独占目录。`
+  }
+  return ''
+}
+
 export function togglePrivacy(state, botId) {
   const bot = state.bots?.[botId]
   if (!bot) return '找不到指定 Bot。'
   if (!bot.private) {
-    if (isMainBot(state, botId)) return 'Main Bot 不可设为隐私 Bot。'
-    if (Object.values(state.rooms ?? {}).some(room => room.members.includes(botId))) {
-      return '群聊成员不可设为隐私 Bot，请先移出群聊。'
-    }
-    if (hasOverlapPath(state, bot.workDir, botId)) {
-      return `当前目录「${bot.workDir}」与其他 Bot 或归档保护目录重叠，请先指定独占目录。`
-    }
+    const blocker = getPrivacyBlocker(state, botId)
+    if (blocker) return blocker
     bot.private = true
     bot.extraDirs = []
     bot.sectionId = 'private-team'

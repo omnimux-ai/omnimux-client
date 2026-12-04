@@ -3433,8 +3433,13 @@ function createBot(state, input = {}, time = '09:45') {
   const isPrivate = Boolean(input.private)
   const isFirst = Object.keys(state.bots ?? {}).length === 0
   if (isFirst && isPrivate) return '首个 Bot 会自动设为 Main Bot，不能设为隐私 Bot。'
+  if (isPrivate && input.isMain) return 'Main Bot 不可设为隐私 Bot。'
+  if (isPrivate && Array.isArray(input.extraDirs) && input.extraDirs.length > 0) {
+    return '隐私 Bot 不能配置额外可读目录。'
+  }
   const id = String(input.id || `bot-${Date.now().toString(36)}-${Object.keys(state.bots ?? {}).length + 1}`)
   const workDir = String(input.workDir ?? (isPrivate ? `private/${id}` : 'projects/lantern-launch')).trim()
+  if (isPrivate && !workDir) return '隐私 Bot 必须指定独占工作目录。'
   const extraDirs = isPrivate ? [] : (Array.isArray(input.extraDirs) ? input.extraDirs : [])
   if (isPrivate && hasOverlapPath(state, workDir, id)) {
     return '隐私 Bot 目录不能与团队、群聊或其他 Bot 目录重叠。'
@@ -3798,17 +3803,33 @@ function hasPrivateOverlap(state, candidateDirs, selfBotId) {
   return false
 }
 
+function getPrivacyBlocker(state, botId) {
+  const botsById = state.botsById ?? state.bots ?? {}
+  const bot = botsById[botId]
+  if (!bot || bot.private) return ''
+  if (isMainBot(state, botId)) return 'Main Bot 不可设为隐私 Bot。'
+  const rooms = Array.isArray(state.rooms) ? state.rooms : Object.values(state.rooms ?? {})
+  if (rooms.some(room => Array.isArray(room?.members) && room.members.includes(botId))) {
+    return '群聊成员不可设为隐私 Bot，请先移出群聊。'
+  }
+  if (Array.isArray(bot.extraDirs) && bot.extraDirs.length > 0) {
+    return '隐私 Bot 不能配置额外可读目录，请先移除附加目录。'
+  }
+  if (!String(bot.workDir ?? '').trim()) {
+    return '隐私 Bot 必须指定独占工作目录。'
+  }
+  if (hasOverlapPath(state, bot.workDir, botId)) {
+    return `当前目录「${bot.workDir}」与其他 Bot 或归档保护目录重叠，请先指定独占目录。`
+  }
+  return ''
+}
+
 function togglePrivacy(state, botId) {
   const bot = state.bots?.[botId]
   if (!bot) return '找不到指定 Bot。'
   if (!bot.private) {
-    if (isMainBot(state, botId)) return 'Main Bot 不可设为隐私 Bot。'
-    if (Object.values(state.rooms ?? {}).some(room => room.members.includes(botId))) {
-      return '群聊成员不可设为隐私 Bot，请先移出群聊。'
-    }
-    if (hasOverlapPath(state, bot.workDir, botId)) {
-      return `当前目录「${bot.workDir}」与其他 Bot 或归档保护目录重叠，请先指定独占目录。`
-    }
+    const blocker = getPrivacyBlocker(state, botId)
+    if (blocker) return blocker
     bot.private = true
     bot.extraDirs = []
     bot.sectionId = 'private-team'
@@ -3879,11 +3900,11 @@ function releasePrivateArchive(state, archiveId, confirmed = false) {
   return ''
 }
 
-return { INSPECTOR_TABS, LOCAL_ENGINES, createDemo, isMainBot, viewModel, selectNode, selectVariant, newSession, sendDraft, chooseOpening, nextPart, createDefaultMainBot, createBot, assembleContentTeam, delegateWork, answerWork, resumeStalledWork, sendNote, resolveApproval, stopRoomBots, advanceGroupGoal, toggleGroupTodo, addGroupTodo, rememberItem, forgetItem, undoMemoryChange, undoTidyBatch, readOwnChat, togglePrivacy, setBotEngine, deleteBot, releasePrivateArchive }
+return { INSPECTOR_TABS, LOCAL_ENGINES, createDemo, isMainBot, viewModel, selectNode, selectVariant, newSession, sendDraft, chooseOpening, nextPart, createDefaultMainBot, createBot, assembleContentTeam, delegateWork, answerWork, resumeStalledWork, sendNote, resolveApproval, stopRoomBots, advanceGroupGoal, toggleGroupTodo, addGroupTodo, rememberItem, forgetItem, undoMemoryChange, undoTidyBatch, readOwnChat, getPrivacyBlocker, togglePrivacy, setBotEngine, deleteBot, releasePrivateArchive }
 })()
 // ./view.js
 const __demoModule4 = (() => {
-const { INSPECTOR_TABS, LOCAL_ENGINES, isMainBot } = __demoModule3
+const { INSPECTOR_TABS, LOCAL_ENGINES, getPrivacyBlocker, isMainBot } = __demoModule3
 const { mentionSpans } = __demoModule1
 
 
@@ -4399,7 +4420,7 @@ function inspectorSegments(vm) {
 function inspectorSettings(vm) {
   const bot = vm.activeBot ?? vm.bots[0]
   if (!bot) return ''
-  const mainFlag = isMainBot(vm, bot.id)
+  const blocker = getPrivacyBlocker(vm, bot.id)
   return `<div class="wb-insp-group">
     <section class="wb-subsec">
       <h4>模型与本地 CLI</h4>
@@ -4411,16 +4432,17 @@ function inspectorSettings(vm) {
     </section>
     <section class="wb-subsec">
       <h4>隐私隔离边界</h4>
-      <p class="wb-muted">团队内 Agent 隔离边界（非 OS 级沙箱），开启后禁任 Main Bot 与入群。</p>
+      <p class="wb-muted">团队内 Agent 隔离边界（非 OS 级沙箱），开启后禁任 Main Bot、禁入群并禁用额外目录。</p>
       <div class="wb-kv"><span>当前状态</span><strong>${bot.private ? '已开启隐私隔离' : '普通团队成员'}</strong></div>
-      <button ${action('toggle-privacy', bot.id)} class="wb-btn-secondary" ${mainFlag ? 'disabled title="Main Bot 不可设为隐私 Bot"' : ''}>${bot.private ? '关闭隐私模式' : '开启隐私模式'}</button>
+      <button ${action('toggle-privacy', bot.id)} class="wb-btn-secondary" ${blocker ? `disabled title="${html(blocker)}"` : ''}>${bot.private ? '关闭隐私模式' : '开启隐私模式'}</button>
+      ${blocker ? `<p class="wb-muted">${html(blocker)}</p>` : ''}
     </section>
     <section class="wb-subsec">
-      <h4>隐私目录保护</h4>
-      ${vm.privateArchives.map(a => `<div class="wb-work-row">
-        <div class="wb-work-top"><strong>${html(a.botName)}</strong><button ${action('open-modal', `release:${a.id}`)} class="wb-link-btn">解除保护</button></div>
-        <small>${html(a.workDir)}（${html(a.sessionIds.length)} 个历史会话）</small>
-      </div>`).join('') || '<p class="wb-muted">暂无已删隐私保护记录。</p>'}
+      <div class="wb-subsec-head">
+        <h4>隐私目录保护</h4>
+        <button ${action('open-modal', 'team-settings')} class="wb-mini-btn">打开团队设置</button>
+      </div>
+      <p class="wb-muted">${vm.privateArchives.length ? `当前有 ${html(vm.privateArchives.length)} 条隐私保护记录，请在团队设置中二次确认解除。` : '暂无已删隐私保护记录。'}</p>
     </section>
     <section class="wb-subsec">
       <button ${action('open-modal', `delete-bot:${bot.id}`)} class="wb-btn-danger-outline">删除 ${html(bot.name)}</button>
@@ -4476,14 +4498,30 @@ function portalOverlay(vm) {
   if (vm.modal) {
     let dialog = ''
     if (vm.modal.type === 'create-bot') {
+      const isFirst = vm.bots.length === 0
+      const form = vm.createForm ?? {
+        name: '数据复盘',
+        role: '复盘',
+        workDir: 'projects/lantern-launch',
+        extraDirsText: '',
+        instructions: '追踪上线首周点击与转化数据，产出日报。',
+        isMain: isFirst,
+        isPrivate: false,
+      }
+      const isPriv = !isFirst && Boolean(form.isPrivate)
+      const isMain = isFirst ? true : (!isPriv && Boolean(form.isMain))
       dialog = `<div class="wb-modal" role="dialog" aria-modal="true" aria-label="自定义创建 Bot">
         <div class="wb-modal-head"><h3>自定义创建 Bot</h3>${iconButton('close-modal', '', 'close', '关闭弹窗')}</div>
         <div class="wb-modal-body">
-          <label class="wb-field"><span>名称</span><input id="form-bot-name" type="text" value="数据复盘" placeholder="输入 Bot 名称"></label>
-          <label class="wb-field"><span>角色短标</span><input id="form-bot-role" type="text" value="复盘" placeholder="2 到 4 字角色"></label>
-          <label class="wb-field"><span>工作目录</span><input id="form-bot-dir" type="text" value="projects/lantern-launch"></label>
-          <label class="wb-field"><span>指令</span><textarea id="form-bot-inst" rows="2">追踪上线首周点击与转化数据，产出日报。</textarea></label>
-          <label class="wb-check"><input id="form-bot-priv" type="checkbox"><span>启用隐私隔离模式</span></label>
+          <label class="wb-field"><span>名称</span><input id="form-bot-name" type="text" value="${html(form.name)}" placeholder="输入 Bot 名称"></label>
+          <label class="wb-field"><span>角色短标</span><input id="form-bot-role" type="text" value="${html(form.role)}" placeholder="2 到 4 字角色"></label>
+          <label class="wb-field"><span>工作目录</span><input id="form-bot-dir" type="text" value="${html(form.workDir)}" placeholder="${isPriv ? '输入独立隐私目录路径' : '输入工作目录路径'}"></label>
+          <label class="wb-field"><span>额外可读目录</span><input id="form-bot-extra" type="text" value="${html(isPriv ? '' : form.extraDirsText)}" placeholder="多个目录用逗号分隔" ${isPriv ? 'disabled' : ''}>${isPriv ? '<small class="wb-muted">隐私模式禁用额外可读目录</small>' : ''}</label>
+          <label class="wb-field"><span>指令</span><textarea id="form-bot-inst" rows="2">${html(form.instructions)}</textarea></label>
+          <label class="wb-check"><input id="form-bot-main" type="checkbox" data-action="toggle-create-main" ${isMain ? 'checked' : ''} ${(isFirst || isPriv) ? 'disabled' : ''}><span>设为团队 Main Bot</span></label>
+          ${isFirst ? '<p class="wb-muted">首个 Bot 自动设为 Main Bot，不能设为隐私模式。</p>' : ''}
+          <label class="wb-check"><input id="form-bot-priv" type="checkbox" data-action="toggle-create-priv" ${isPriv ? 'checked' : ''} ${isFirst ? 'disabled' : ''}><span>启用隐私隔离模式</span></label>
+          ${isPriv ? '<p class="wb-muted">已锁定专属目录模式，禁用 Main Bot、入群与额外可读目录。</p>' : ''}
         </div>
         <div class="wb-modal-foot">
           <button ${action('close-modal')} class="wb-btn-secondary">取消</button>
@@ -4559,6 +4597,7 @@ const systemTheme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' 
 const transient = {
   drawer: null,
   modal: null,
+  createForm: null,
   mentionOpen: false,
   mentionQuery: '',
   mentionIndex: 0,
@@ -4822,22 +4861,69 @@ function act(action, id = '') {
       break
     }
     case 'open-modal':
-      if (id === 'create-bot') transient.modal = { type: 'create-bot' }
-      else if (id === 'team-settings') transient.modal = { type: 'team-settings' }
+      if (id === 'create-bot') {
+        const isFirst = Object.keys(state.bots ?? {}).length === 0
+        transient.createForm = {
+          name: '数据复盘',
+          role: '复盘',
+          workDir: 'projects/lantern-launch',
+          extraDirsText: '',
+          instructions: '追踪上线首周点击与转化数据，产出日报。',
+          isMain: isFirst,
+          isPrivate: false,
+        }
+        transient.modal = { type: 'create-bot' }
+      } else if (id === 'team-settings') transient.modal = { type: 'team-settings' }
       else if (id.startsWith('release:')) transient.modal = { type: 'confirm-release', archiveId: id.slice(8) }
       else if (id.startsWith('delete-bot:')) transient.modal = { type: 'confirm-delete-bot', botId: id.slice(11) }
       break
+    case 'toggle-create-main': {
+      const form = transient.createForm ??= {}
+      form.name = root.querySelector('#form-bot-name')?.value ?? form.name ?? ''
+      form.role = root.querySelector('#form-bot-role')?.value ?? form.role ?? ''
+      form.workDir = root.querySelector('#form-bot-dir')?.value ?? form.workDir ?? ''
+      form.extraDirsText = root.querySelector('#form-bot-extra')?.value ?? form.extraDirsText ?? ''
+      form.instructions = root.querySelector('#form-bot-inst')?.value ?? form.instructions ?? ''
+      form.isMain = Boolean(root.querySelector('#form-bot-main')?.checked)
+      if (form.isMain) form.isPrivate = false
+      break
+    }
+    case 'toggle-create-priv': {
+      const form = transient.createForm ??= {}
+      form.name = root.querySelector('#form-bot-name')?.value ?? form.name ?? ''
+      form.role = root.querySelector('#form-bot-role')?.value ?? form.role ?? ''
+      form.workDir = root.querySelector('#form-bot-dir')?.value ?? form.workDir ?? ''
+      form.extraDirsText = root.querySelector('#form-bot-extra')?.value ?? form.extraDirsText ?? ''
+      form.instructions = root.querySelector('#form-bot-inst')?.value ?? form.instructions ?? ''
+      const nextPriv = Boolean(root.querySelector('#form-bot-priv')?.checked)
+      form.isPrivate = nextPriv
+      if (nextPriv) {
+        form.isMain = false
+        form.extraDirsText = ''
+        if (form.workDir === 'projects/lantern-launch') form.workDir = 'private/data-review'
+      } else if (form.workDir === 'private/data-review') {
+        form.workDir = 'projects/lantern-launch'
+      }
+      break
+    }
     case 'close-modal':
       transient.modal = null
+      transient.createForm = null
       break
     case 'submit-create-bot': {
       const name = root.querySelector('#form-bot-name')?.value ?? ''
       const role = root.querySelector('#form-bot-role')?.value ?? ''
       const workDir = root.querySelector('#form-bot-dir')?.value ?? ''
+      const extraRaw = root.querySelector('#form-bot-extra')?.value ?? ''
       const instructions = root.querySelector('#form-bot-inst')?.value ?? ''
       const priv = Boolean(root.querySelector('#form-bot-priv')?.checked)
-      transient.error = createBot(state, { name, role, workDir, instructions, private: priv }, time)
-      if (!transient.error) transient.modal = null
+      const isMain = Boolean(root.querySelector('#form-bot-main')?.checked)
+      const extraDirs = priv ? [] : extraRaw.split(',').map(s => s.trim()).filter(Boolean)
+      transient.error = createBot(state, { name, role, workDir, extraDirs, instructions, isMain, private: priv }, time)
+      if (!transient.error) {
+        transient.modal = null
+        transient.createForm = null
+      }
       break
     }
     case 'confirm-delete-bot':
@@ -4890,6 +4976,14 @@ root.addEventListener('change', event => {
 
 root.addEventListener('input', event => {
   const target = event.target
+  if (transient.createForm && target.id?.startsWith('form-bot-')) {
+    if (target.id === 'form-bot-name') transient.createForm.name = target.value
+    else if (target.id === 'form-bot-role') transient.createForm.role = target.value
+    else if (target.id === 'form-bot-dir') transient.createForm.workDir = target.value
+    else if (target.id === 'form-bot-extra') transient.createForm.extraDirsText = target.value
+    else if (target.id === 'form-bot-inst') transient.createForm.instructions = target.value
+    return
+  }
   if (target.id === 'memory-search') {
     const pos = target.selectionStart
     state.memoryQuery = target.value

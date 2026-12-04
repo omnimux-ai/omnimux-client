@@ -30,7 +30,8 @@ async function compileClientUiBundle() {
         export { BotTree } from './tree.jsx'
         export { BotInspector } from './inspector.jsx'
         export { TaskHeaderBar, TaskActionDock } from './TaskHeaderBar.jsx'
-        export { BotFormModal, DeleteBotConfirmModal, errorKey } from './commands.jsx'
+        export { BotFormModal, DeleteBotConfirmModal, GroupFormModal, errorKey } from './commands.jsx'
+        export { TeamSettingsDialog } from './TeamSettingsDialog.jsx'
         export { zh, en } from './locales.js'
         export { default as stylesCss } from './styles.css'
       `,
@@ -53,7 +54,7 @@ async function compileClientUiBundle() {
 
 const BUNDLE_CODE = await compileClientUiBundle()
 
-function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'Lantern' }], initialSnapshot } = {}) {
+function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'Lantern' }], initialSnapshot, locale = 'zh' } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
     url: 'http://127.0.0.1/',
     pretendToBeVisual: true,
@@ -254,6 +255,7 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
         { value: 'read-only', name: 'Read only' },
         { value: 'ask', name: 'Ask' },
         { value: 'review', name: 'Review' },
+        { value: 'danger-full-access', name: 'Full access (never)', approval: 'never' },
       ],
       defaultPreset: 'ask',
     },
@@ -464,6 +466,25 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
       events.emit('omnimux:bots-approval')
       return Response.json({ ok: true, result: { approvalId, outcome: parsedBody.decision } })
     }
+    if (pathStr === '/omnimux/bots/private-archives' && (options.method ?? 'GET') === 'GET') {
+      return Response.json({ ok: true, result: { archives: structuredClone(db.privateArchives ?? []) } })
+    }
+    const archiveReleaseMatch = /^\/omnimux\/bots\/private-archives\/([^/]+)\/release$/.exec(pathStr)
+    if (archiveReleaseMatch && options.method === 'POST') {
+      const archiveId = decodeURIComponent(archiveReleaseMatch[1])
+      if (parsedBody?.confirmed !== true) {
+        return Response.json({ ok: false, code: 'forbidden' }, { status: 403 })
+      }
+      const archives = db.privateArchives ?? []
+      const idx = archives.findIndex(a => a.id === archiveId)
+      if (idx === -1) {
+        return Response.json({ ok: false, code: 'not-found' }, { status: 404 })
+      }
+      const [removed] = archives.splice(idx, 1)
+      db.privateArchives = archives
+      events.emit('omnimux:bots-changed')
+      return Response.json({ ok: true, result: { releasedId: archiveId, archive: removed } })
+    }
     if (pathStr === '/omnimux/bots' && !options.body) {
       return Response.json({ ok: true, snapshot: structuredClone(db) })
     }
@@ -481,26 +502,31 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
           sectionId = `sec-${++seq}`
           db.sections.push({ id: sectionId, name: parsedBody.section, order: db.sections.length, color: 'blue' })
         }
+        const isPrivate = parsedBody.private === true
+        if (isPrivate && (parsedBody.main === true || (parsedBody.extraDirs?.length ?? 0) > 0 || !parsedBody.workDir)) {
+          return Response.json({ ok: false, code: 'forbidden' }, { status: 403 })
+        }
         const created = {
           id,
           name: parsedBody.name,
           role: parsedBody.role,
           instructions: parsedBody.instructions,
-          workspaceId: parsedBody.workspaceId,
+          workspaceId: isPrivate ? undefined : parsedBody.workspaceId,
           workDir: parsedBody.workDir ?? '/tmp/ws',
-          extraDirs: parsedBody.extraDirs ?? [],
+          extraDirs: isPrivate ? [] : (parsedBody.extraDirs ?? []),
           model: parsedBody.model,
           effort: parsedBody.effort,
           agentPreset: parsedBody.agentPreset,
           permission: parsedBody.permission,
           color: parsedBody.color,
+          ...(isPrivate ? { private: true } : {}),
           sectionId,
           sessionId,
           segments: [{ sessionId: `${sessionId}-p0`, endedAt: 1700000000000 }],
           tasks: [],
         }
         db.bots.push(created)
-        if (parsedBody.main || db.mainBotIds.length === 0) {
+        if (!isPrivate && (parsedBody.main || db.mainBotIds.length === 0)) {
           db.mainBotIds.push(id)
         }
         recomputeOwned()
@@ -510,15 +536,37 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
       if (parsedBody.action === 'updateBot') {
         const bot = db.bots.find(b => b.id === parsedBody.botId)
         assert.ok(bot)
+        const turningPrivate = parsedBody.private === true && bot.private !== true
+        if (turningPrivate) {
+          if (db.mainBotIds.includes(bot.id)) return Response.json({ ok: false, code: 'forbidden' }, { status: 403 })
+          if ((db.rooms ?? []).some(r => (r.members ?? []).includes(bot.id))) return Response.json({ ok: false, code: 'forbidden' }, { status: 403 })
+          const nextExtras = parsedBody.extraDirs !== undefined ? parsedBody.extraDirs : (bot.extraDirs ?? [])
+          if (Array.isArray(nextExtras) && nextExtras.length > 0) return Response.json({ ok: false, code: 'forbidden' }, { status: 403 })
+          const nextWorkDir = parsedBody.workDir !== undefined ? parsedBody.workDir : bot.workDir
+          if (!nextWorkDir) return Response.json({ ok: false, code: 'forbidden' }, { status: 403 })
+        }
         for (const [k, v] of Object.entries(parsedBody)) {
           if (k === 'action' || k === 'botId' || k === 'requestId') continue
-          if (v === null) delete bot[k]
+          if (v === null || (k === 'private' && v === false)) delete bot[k]
           else bot[k] = v
+        }
+        if (turningPrivate) {
+          bot.segments = [...(bot.segments ?? []), { sessionId: bot.sessionId, endedAt: Date.now() }]
+          bot.sessionId = `session-${bot.id}-priv-${++seq}`
+          delete bot.workspaceId
+          recomputeOwned()
         }
         events.emit('omnimux:bots-changed')
         return Response.json({ ok: true, result: { bot } })
       }
       if (parsedBody.action === 'deleteBot') {
+        const target = db.bots.find(b => b.id === parsedBody.botId)
+        if (target?.private === true) {
+          db.privateArchives = [
+            ...(db.privateArchives ?? []),
+            { id: `arch-${++seq}`, name: target.name, workDir: target.workDir, archivedAt: Date.now() },
+          ]
+        }
         db.bots = db.bots.filter(b => b.id !== parsedBody.botId)
         db.mainBotIds = db.mainBotIds.filter(id => id !== parsedBody.botId)
         recomputeOwned()
@@ -581,14 +629,17 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
   const statusStore = makeStore(new Map())
   const tabStore = makeStore({ tab: { navigation: { params: { sessionId: undefined } } } })
   const openedSessions = []
+  const openSessionCalls = []
 
-  const openSession = sid => {
+  const openSession = (sid, opts) => {
     openedSessions.push(sid)
+    openSessionCalls.push({ sessionId: sid, opts })
     sessionsStore.set({ ids: [sid], byId: { [sid]: { retainedBy: { mainView: 1 } } } })
     tabStore.set({ tab: { navigation: { params: { sessionId: sid } } } })
   }
 
-  const translate = (key, params = {}) => String(ui.zh[key] ?? ui.en[key] ?? key).replace(/\{(\w+)\}/g, (_, k) => params[k] ?? '')
+  const dict = locale === 'en' ? ui.en : ui.zh
+  const translate = (key, params = {}) => String(dict[key] ?? ui.en[key] ?? key).replace(/\{(\w+)\}/g, (_, k) => params[k] ?? '')
 
   function App() {
     const useBots = sel => sel(React.useSyncExternalStore(client.subscribe, client.getSnapshot))
@@ -632,6 +683,9 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
         useSessions,
         useWorkspaces,
         useSessionStatus,
+        hooks: { bots: client },
+        botsClient: client,
+        createGroup: client.createGroup,
         run: client.run,
         refresh: client.refresh,
         openSession,
@@ -682,6 +736,7 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
     db,
     requests,
     openedSessions,
+    openSessionCalls,
     openSession,
     reportContents,
     workspacesStore,
@@ -852,7 +907,7 @@ test('custom creation modal loads catalogs, disables broken/unselectable options
   assert.equal(saveSecReq.body.collapsed, true)
 })
 
-test('5-tab BotInspector switches tabs, honors M4/M5/M6 placeholders, protects Main Bot deletion, and deletes via ConfirmModal', async t => {
+test('5-tab BotInspector switches tabs, renders M4/M5 live controls and M6 placeholder, protects Main Bot deletion, and deletes via ConfirmModal', async t => {
   const h = mountHarness(t, {
     initialSnapshot: {
       revision: 1,
@@ -944,10 +999,12 @@ test('5-tab BotInspector switches tabs, honors M4/M5/M6 placeholders, protects M
   assert.match(h.container.textContent, /第 1 段/)
   assert.match(h.container.textContent, /第 2 段/)
 
-  // Check Settings tab -> M5/M6 placeholders & stopBot
+  // Check Settings tab -> live M5 privacy controls & M6 placeholder
   await h.act(async () => { tabs[4].click() })
   await h.flush()
-  assert.match(h.container.textContent, /M5 阶段接入/)
+  assert.equal(h.container.textContent.includes('M5 阶段接入'), false)
+  assert.match(h.container.textContent, /隐私隔离/)
+  assert.match(h.container.textContent, /团队设置/)
   assert.match(h.container.textContent, /M6 阶段启用/)
 
   // Error key coverage check
@@ -2807,4 +2864,321 @@ test('M4 MemoryPanel waitFor handles delayed POST /memory/add without act warnin
   assert.match(h.container.textContent, /竞态写入的新条目/)
   assert.match(h.container.textContent, /延迟保存的首条记忆/)
   assert.equal(h.container.textContent.includes('0 / 8000'), false)
+})
+
+test('M5 BotFormModal locks privacy mode on first-Bot creation', async t => {
+  const h0 = mountHarness(t)
+  await h0.mount()
+  const customBtn = [...h0.container.querySelectorAll('.omx-bot-onboard-actions button')][1]
+  await h0.act(async () => { customBtn.click() })
+  await h0.flush()
+  const firstDialog = h0.dom.window.document.querySelector('[role="dialog"]')
+  const firstPrivSwitch = firstDialog.querySelector('[role="switch"][aria-label="隐私模式"]')
+  assert.equal(firstPrivSwitch?.disabled, true)
+  assert.match(firstDialog.textContent, /首个创建的 Bot 会自动成为 Main Bot/)
+})
+
+test('M5 BotFormModal enforces dedicated workDir, extraDirs/main disable, and never-preset filtering', async t => {
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [{ id: 'bot-main', name: '主助理', sessionId: 's-main', workDir: '/projects/launch', segments: [], tasks: [] }],
+      mainBotIds: ['bot-main'],
+      sections: [],
+      rooms: [],
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-main'],
+      blockedSessionIds: [],
+    },
+  })
+  await h.mount()
+  const createBtn = h.container.querySelector('button[aria-label="新建 Bot"]')
+  await h.act(async () => { createBtn.click() })
+  await h.flush()
+
+  const dialog = h.dom.window.document.querySelector('[role="dialog"]')
+  const nameInput = dialog.querySelector('input[placeholder="输入 Bot 名称"]')
+  const extraInput = dialog.querySelector('input[placeholder="输入附加目录绝对路径"]')
+  const addDirBtn = [...dialog.querySelectorAll('button')].find(b => b.textContent.trim() === '添加目录')
+  const setVal = (el, val) => {
+    const proto = el.tagName === 'TEXTAREA' ? h.dom.window.HTMLTextAreaElement.prototype : h.dom.window.HTMLInputElement.prototype
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value').set
+    setter.call(el, val)
+    el.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }))
+    el.dispatchEvent(new h.dom.window.Event('change', { bubbles: true }))
+  }
+
+  await h.act(async () => {
+    setVal(nameInput, '法务审校')
+    setVal(extraInput, '/projects/extra')
+  })
+  await h.act(async () => { addDirBtn.click() })
+  await h.flush()
+  assert.equal(dialog.querySelectorAll('.omx-bot-dir-chip').length, 1)
+
+  const privSwitch = dialog.querySelector('[role="switch"][aria-label="隐私模式"]')
+  const mainSwitch = dialog.querySelector('[role="switch"][aria-label="设为团队主 Bot"]')
+  assert.equal(privSwitch?.disabled, false)
+
+  // Select 'danger-full-access' before toggling private -> should be cleared & disabled on private toggle
+  const permTrigger = dialog.querySelector('[aria-label="权限预设"]')
+  await h.act(async () => { permTrigger.click() })
+  await h.flush()
+  const neverItem = [...h.dom.window.document.querySelectorAll('[role="menu"] button, [role="menu"] [role="menuitem"], [role="listbox"] [role="option"]')].find(el => el.textContent.includes('Full access'))
+  assert.ok(neverItem)
+  await h.act(async () => { neverItem.click() })
+  await h.flush()
+
+  await h.act(async () => { privSwitch.click() })
+  await h.flush()
+  assert.equal(privSwitch.getAttribute('aria-checked'), 'true')
+  assert.equal(mainSwitch.disabled, true)
+  assert.equal(mainSwitch.getAttribute('aria-checked'), 'false')
+  assert.equal(extraInput.disabled, true)
+  assert.equal(dialog.querySelectorAll('.omx-bot-dir-chip').length, 0)
+  const wsTrigger = dialog.querySelector('[aria-label="工作目录"]')
+  assert.equal(wsTrigger.disabled, true)
+
+  // Permission dropdown now disables 'danger-full-access'
+  await h.act(async () => { permTrigger.click() })
+  await h.flush()
+  const disabledNeverItem = [...h.dom.window.document.querySelectorAll('[role="menu"] button, [role="menu"] [role="menuitem"], [role="listbox"] [role="option"]')].find(el => el.textContent.includes('Full access'))
+  assert.equal(disabledNeverItem?.getAttribute('aria-disabled') === 'true' || disabledNeverItem?.disabled === true, true)
+  const askItem = [...h.dom.window.document.querySelectorAll('[role="menu"] button, [role="menu"] [role="menuitem"], [role="listbox"] [role="option"]')].find(el => el.textContent.includes('Ask'))
+  await h.act(async () => { askItem.click() })
+  await h.flush()
+
+  const workDirInput = dialog.querySelector('input[placeholder="输入本地目录绝对路径"]')
+  assert.ok(workDirInput)
+  const submitBtn = h.dom.window.document.querySelector('button[type="submit"]')
+  assert.equal(submitBtn.disabled, true)
+
+  await h.act(async () => { setVal(workDirInput, '/private/legal-vault') })
+  await h.flush()
+  assert.equal(submitBtn.disabled, false)
+
+  await h.act(async () => { submitBtn.click() })
+  await h.flush()
+
+  const createReq = h.requests.find(r => r.method === 'POST' && r.body?.action === 'createBot')
+  assert.equal(createReq.body.private, true)
+  assert.equal(createReq.body.workDir, '/private/legal-vault')
+  assert.equal(createReq.body.workspaceId, undefined)
+  assert.equal(createReq.body.extraDirs, undefined)
+  assert.equal(createReq.body.main, undefined)
+  assert.equal(createReq.body.permission, 'ask')
+})
+
+test('M5 BotInspector enforces privacy blockers, rotates sessionId via openSession, disables never permission, and isolates Tree/Group', async t => {
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        { id: 'bot-main', name: '主助理', sessionId: 's-main', workDir: '/projects/launch', segments: [], tasks: [] },
+        { id: 'bot-group', name: '群成员', sessionId: 's-group', workDir: '/projects/group-member', segments: [], tasks: [] },
+        { id: 'bot-extra', name: '多目录', sessionId: 's-extra', workDir: '/projects/extra-owner', extraDirs: ['/projects/shared'], segments: [], tasks: [] },
+        { id: 'bot-nodir', name: '无目录', sessionId: 's-nodir', workspaceId: 'ws-1', segments: [], tasks: [] },
+        { id: 'bot-ready', name: '可隔离', sessionId: 's-ready', workDir: '/private/ready-vault', segments: [], tasks: [] },
+        { id: 'bot-priv', name: '已隐私', private: true, sessionId: 's-priv', workDir: '/private/vault-1', permission: 'ask', segments: [], tasks: [] },
+      ],
+      mainBotIds: ['bot-main'],
+      sections: [],
+      rooms: [{ id: 'room-1', name: '内容群', members: ['bot-main', 'bot-group'], seq: 0 }],
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-main', 's-group', 's-extra', 's-nodir', 's-ready', 's-priv'],
+      blockedSessionIds: [],
+    },
+  })
+  await h.mount()
+
+  // BotTree shows privacy badge on bot-priv and GroupFormModal excludes bot-priv
+  const privTreeRow = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes('已隐私'))
+  assert.ok(privTreeRow)
+  assert.match(privTreeRow.textContent, /隐私/)
+
+  const createGroupBtn = h.container.querySelector('button[aria-label="新建群聊"]')
+  await h.act(async () => { createGroupBtn.click() })
+  await h.flush()
+  const groupDialog = h.dom.window.document.querySelector('[role="dialog"]')
+  assert.equal(groupDialog.textContent.includes('已隐私'), false)
+  const closeGroupBtn = groupDialog.querySelector('button[aria-label="关闭"]')
+  await h.act(async () => { closeGroupBtn.click() })
+  await h.flush()
+
+  // Check private Bot inspector: badge in header, extraDirs disabled note, Main disabled, never permission disabled
+  await h.act(async () => { privTreeRow.click() })
+  await h.flush()
+  assert.match(h.container.querySelector('.omx-bot-inspector-title-row').textContent, /隐私/)
+  assert.match(h.container.textContent, /隐私模式禁用/)
+  const settingsTab = () => [...h.container.querySelectorAll('[role="tab"]')][4]
+  await h.act(async () => { settingsTab().click() })
+  await h.flush()
+  const mainSwitch = h.container.querySelector('.omx-bot-switch-row [role="switch"]')
+  assert.equal(mainSwitch?.disabled, true)
+  assert.match(h.container.textContent, /隐私 Bot 不可设为团队主 Bot/)
+  const permTrigger = h.container.querySelector('.omx-bot-inspector [aria-label="权限预设"]')
+  await h.act(async () => { permTrigger.click() })
+  await h.flush()
+  const neverOpt = [...h.dom.window.document.querySelectorAll('[role="menu"] button, [role="menu"] [role="menuitem"], [role="listbox"] [role="option"]')].find(el => el.textContent.includes('Full access'))
+  assert.equal(neverOpt?.getAttribute('aria-disabled') === 'true' || neverOpt?.disabled === true, true)
+  await h.act(async () => { permTrigger.click() })
+  await h.flush()
+
+  // Check each blocker in inspector Settings tab (Main, Group, ExtraDirs, NoWorkDir)
+  for (const [label, expectedRegex] of [
+    ['主助理', /Main Bot 不可设为隐私 Bot/],
+    ['群成员', /群聊成员不可设为隐私 Bot/],
+    ['多目录', /隐私 Bot 不能配置附加目录/],
+    ['无目录', /隐私 Bot 必须指定独立于团队根目录的自定义目录/],
+  ]) {
+    const row = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes(label))
+    await h.act(async () => { row.click() })
+    await h.flush()
+    await h.act(async () => { settingsTab().click() })
+    await h.flush()
+    const toggleBtn = [...h.container.querySelectorAll('.omx-privacy-card button')].find(b => b.textContent.includes('开启隐私'))
+    assert.equal(toggleBtn?.disabled, true, `Expected toggle disabled for ${label}`)
+    assert.match(h.container.querySelector('.omx-privacy-card').textContent, expectedRegex)
+  }
+
+  // Eligible bot enables privacy -> rotates sessionId and calls openSession(newId, { details: true, from: 's-ready' })
+  const readyRow = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes('可隔离'))
+  await h.act(async () => { readyRow.click() })
+  await h.flush()
+  await h.act(async () => { settingsTab().click() })
+  await h.flush()
+  const enablePrivBtn = [...h.container.querySelectorAll('.omx-privacy-card button')].find(b => b.textContent.includes('开启隐私'))
+  assert.equal(enablePrivBtn?.disabled, false)
+  await h.act(async () => { enablePrivBtn.click() })
+  await h.waitFor(() => h.openSessionCalls.some(c => c.opts?.from === 's-ready'))
+  const rotatedCall = h.openSessionCalls.find(c => c.opts?.from === 's-ready')
+  assert.ok(rotatedCall.sessionId.startsWith('session-bot-ready-priv-'))
+  assert.deepEqual(rotatedCall.opts, { details: true, from: 's-ready' })
+  assert.equal(h.dom.window.document.body.querySelectorAll('[role="status"]').length <= 1, true)
+})
+
+test('M5 delete private Bot retains archive and TeamSettingsDialog enforces two-step confirmation without toast spam', async t => {
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        { id: 'bot-main', name: '主助理', sessionId: 's-main', workDir: '/projects/launch', segments: [], tasks: [] },
+        { id: 'bot-priv', name: '法务审校', private: true, sessionId: 's-priv', workDir: '/private/legal-vault', segments: [], tasks: [] },
+      ],
+      mainBotIds: ['bot-main'],
+      sections: [],
+      rooms: [],
+      privateArchives: [
+        { id: 'arch-existing', name: '旧归档', workDir: '/private/old-vault', archiving: true },
+      ],
+      prefs: {},
+      ownedSessionIds: ['s-main', 's-priv'],
+      blockedSessionIds: [],
+    },
+  })
+  await h.mount()
+
+  // Delete bot-priv -> privacy-aware delete confirm copy -> adds to privateArchives
+  const privRow = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes('法务审校'))
+  await h.act(async () => { privRow.click() })
+  await h.flush()
+  const deleteBtn = h.container.querySelector('.omx-bot-inspector-header [aria-label="删除 Bot"]')
+  await h.act(async () => { deleteBtn.click() })
+  await h.flush()
+  const delDialog = h.dom.window.document.querySelector('[role="dialog"]')
+  assert.match(delDialog.textContent, /原目录与历史会话 ID 将继续保留在团队隐私保护中/)
+  const confirmDelBtn = [...delDialog.querySelectorAll('button')].find(b => b.textContent.trim() === '删除 Bot')
+  await h.act(async () => { confirmDelBtn.click() })
+  await h.waitFor(() => h.db.privateArchives.length === 2)
+
+  // Open TeamSettingsDialog from BotTree header icon
+  const teamSettingsBtn = h.container.querySelector('button[aria-label="团队设置"]')
+  assert.ok(teamSettingsBtn)
+  await h.act(async () => { teamSettingsBtn.click() })
+  await h.waitFor(() => Boolean(h.dom.window.document.querySelector('[role="dialog"]')))
+  const tsDialog = h.dom.window.document.querySelector('[role="dialog"]')
+  assert.match(tsDialog.textContent, /旧归档/)
+  assert.match(tsDialog.textContent, /归档中/)
+  assert.match(tsDialog.textContent, /法务审校/)
+  assert.match(tsDialog.textContent, /\/private\/legal-vault/)
+
+  // Archiving item release button is disabled; released item triggers step-1 confirm
+  const releaseButtons = [...tsDialog.querySelectorAll('button')].filter(b => b.textContent.trim() === '解除保护')
+  assert.equal(releaseButtons.length, 2)
+  assert.equal(releaseButtons[0].disabled, true)
+  assert.equal(releaseButtons[1].disabled, false)
+
+  // Step 1 click shows double confirmation box without sending POST release
+  await h.act(async () => { releaseButtons[1].click() })
+  await h.flush()
+  assert.equal(h.requests.some(r => r.path.includes('/release')), false)
+  const confirmRegion = tsDialog.querySelector('.omx-team-confirm-box')
+  assert.ok(confirmRegion)
+  assert.match(confirmRegion.textContent, /解除「法务审校」目录保护/)
+
+  // Step 2 cancel aborts without sending POST release
+  const cancelStep2Btn = [...confirmRegion.querySelectorAll('button')].find(b => b.textContent.trim() === '取消')
+  await h.act(async () => { cancelStep2Btn.click() })
+  await h.flush()
+  assert.equal(tsDialog.querySelector('.omx-team-confirm-box'), null)
+  assert.equal(h.requests.some(r => r.path.includes('/release')), false)
+
+  // Re-open step 2 and confirm -> sends { confirmed: true } and removes archive without success toast
+  const releaseBtnAgain = [...tsDialog.querySelectorAll('button')].filter(b => b.textContent.trim() === '解除保护')[1]
+  await h.act(async () => { releaseBtnAgain.click() })
+  await h.flush()
+  const confirmBtn = [...tsDialog.querySelectorAll('.omx-team-confirm-box button')].find(b => b.textContent.trim() === '确认解除')
+  await h.act(async () => { confirmBtn.click() })
+  await h.waitFor(() => !tsDialog.textContent.includes('法务审校'))
+
+  const releaseReq = h.requests.find(r => r.method === 'POST' && r.path.includes('/release'))
+  assert.ok(releaseReq)
+  assert.deepEqual(releaseReq.body, { confirmed: true })
+  assert.equal(tsDialog.textContent.includes('法务审校'), false)
+  assert.equal(h.dom.window.document.body.textContent.includes('·'), false)
+})
+
+test('M5 privacy locales (en + zh) contain zero middle dots and render cleanly in English', async t => {
+  const h = mountHarness(t, {
+    locale: 'en',
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        { id: 'bot-main', name: 'Chief', sessionId: 's-main', workDir: '/projects/launch', segments: [], tasks: [] },
+        { id: 'bot-priv', name: 'Legal', private: true, sessionId: 's-priv', workDir: '/private/legal', segments: [], tasks: [] },
+      ],
+      mainBotIds: ['bot-main'],
+      sections: [],
+      rooms: [],
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-main', 's-priv'],
+      blockedSessionIds: [],
+    },
+  })
+  for (const [key, val] of Object.entries(h.ui.zh)) {
+    assert.equal(String(val).includes('·'), false, `zh.${key} must not contain middle dot`)
+  }
+  for (const [key, val] of Object.entries(h.ui.en)) {
+    assert.equal(String(val).includes('·'), false, `en.${key} must not contain middle dot`)
+  }
+  await h.mount()
+  const privRow = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes('Legal'))
+  await h.act(async () => { privRow.click() })
+  await h.flush()
+  const settingsTab = [...h.container.querySelectorAll('[role="tab"]')][4]
+  await h.act(async () => { settingsTab.click() })
+  await h.flush()
+  assert.match(h.container.textContent, /Privacy isolation/)
+  assert.match(h.container.textContent, /Private isolation enabled/)
+  assert.match(h.container.textContent, /Team settings/)
+
+  const tsBtn = h.container.querySelector('button[aria-label="Team settings"]')
+  await h.act(async () => { tsBtn.click() })
+  await h.waitFor(() => Boolean(h.dom.window.document.querySelector('[role="dialog"]')))
+  const dialog = h.dom.window.document.querySelector('[role="dialog"]')
+  assert.match(dialog.textContent, /No protected archives/)
+  assert.equal(h.dom.window.document.body.textContent.includes('·'), false)
 })

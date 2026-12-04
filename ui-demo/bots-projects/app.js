@@ -35,6 +35,7 @@ const systemTheme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' 
 const transient = {
   drawer: null,
   modal: null,
+  createForm: null,
   mentionOpen: false,
   mentionQuery: '',
   mentionIndex: 0,
@@ -298,22 +299,69 @@ function act(action, id = '') {
       break
     }
     case 'open-modal':
-      if (id === 'create-bot') transient.modal = { type: 'create-bot' }
-      else if (id === 'team-settings') transient.modal = { type: 'team-settings' }
+      if (id === 'create-bot') {
+        const isFirst = Object.keys(state.bots ?? {}).length === 0
+        transient.createForm = {
+          name: '数据复盘',
+          role: '复盘',
+          workDir: 'projects/lantern-launch',
+          extraDirsText: '',
+          instructions: '追踪上线首周点击与转化数据，产出日报。',
+          isMain: isFirst,
+          isPrivate: false,
+        }
+        transient.modal = { type: 'create-bot' }
+      } else if (id === 'team-settings') transient.modal = { type: 'team-settings' }
       else if (id.startsWith('release:')) transient.modal = { type: 'confirm-release', archiveId: id.slice(8) }
       else if (id.startsWith('delete-bot:')) transient.modal = { type: 'confirm-delete-bot', botId: id.slice(11) }
       break
+    case 'toggle-create-main': {
+      const form = transient.createForm ??= {}
+      form.name = root.querySelector('#form-bot-name')?.value ?? form.name ?? ''
+      form.role = root.querySelector('#form-bot-role')?.value ?? form.role ?? ''
+      form.workDir = root.querySelector('#form-bot-dir')?.value ?? form.workDir ?? ''
+      form.extraDirsText = root.querySelector('#form-bot-extra')?.value ?? form.extraDirsText ?? ''
+      form.instructions = root.querySelector('#form-bot-inst')?.value ?? form.instructions ?? ''
+      form.isMain = Boolean(root.querySelector('#form-bot-main')?.checked)
+      if (form.isMain) form.isPrivate = false
+      break
+    }
+    case 'toggle-create-priv': {
+      const form = transient.createForm ??= {}
+      form.name = root.querySelector('#form-bot-name')?.value ?? form.name ?? ''
+      form.role = root.querySelector('#form-bot-role')?.value ?? form.role ?? ''
+      form.workDir = root.querySelector('#form-bot-dir')?.value ?? form.workDir ?? ''
+      form.extraDirsText = root.querySelector('#form-bot-extra')?.value ?? form.extraDirsText ?? ''
+      form.instructions = root.querySelector('#form-bot-inst')?.value ?? form.instructions ?? ''
+      const nextPriv = Boolean(root.querySelector('#form-bot-priv')?.checked)
+      form.isPrivate = nextPriv
+      if (nextPriv) {
+        form.isMain = false
+        form.extraDirsText = ''
+        if (form.workDir === 'projects/lantern-launch') form.workDir = 'private/data-review'
+      } else if (form.workDir === 'private/data-review') {
+        form.workDir = 'projects/lantern-launch'
+      }
+      break
+    }
     case 'close-modal':
       transient.modal = null
+      transient.createForm = null
       break
     case 'submit-create-bot': {
       const name = root.querySelector('#form-bot-name')?.value ?? ''
       const role = root.querySelector('#form-bot-role')?.value ?? ''
       const workDir = root.querySelector('#form-bot-dir')?.value ?? ''
+      const extraRaw = root.querySelector('#form-bot-extra')?.value ?? ''
       const instructions = root.querySelector('#form-bot-inst')?.value ?? ''
       const priv = Boolean(root.querySelector('#form-bot-priv')?.checked)
-      transient.error = createBot(state, { name, role, workDir, instructions, private: priv }, time)
-      if (!transient.error) transient.modal = null
+      const isMain = Boolean(root.querySelector('#form-bot-main')?.checked)
+      const extraDirs = priv ? [] : extraRaw.split(',').map(s => s.trim()).filter(Boolean)
+      transient.error = createBot(state, { name, role, workDir, extraDirs, instructions, isMain, private: priv }, time)
+      if (!transient.error) {
+        transient.modal = null
+        transient.createForm = null
+      }
       break
     }
     case 'confirm-delete-bot':
@@ -366,6 +414,14 @@ root.addEventListener('change', event => {
 
 root.addEventListener('input', event => {
   const target = event.target
+  if (transient.createForm && target.id?.startsWith('form-bot-')) {
+    if (target.id === 'form-bot-name') transient.createForm.name = target.value
+    else if (target.id === 'form-bot-role') transient.createForm.role = target.value
+    else if (target.id === 'form-bot-dir') transient.createForm.workDir = target.value
+    else if (target.id === 'form-bot-extra') transient.createForm.extraDirsText = target.value
+    else if (target.id === 'form-bot-inst') transient.createForm.instructions = target.value
+    return
+  }
   if (target.id === 'memory-search') {
     const pos = target.selectionStart
     state.memoryQuery = target.value
