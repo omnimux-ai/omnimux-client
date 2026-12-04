@@ -91,6 +91,27 @@ it('verifies signed Manifest v2 for stable 2.0.25 -> 2.0.26 and maps Rosetta x64
   })
 })
 
+it.each(['https://example.test/release-notes', 'release-notes.txt'])(
+  'falls back to the official notes when the signed manifest has an unusable optional URL (%s)',
+  async releaseNotesUrl => {
+    const { pair, raw, sig } = makeSignedManifest({ releaseNotesUrl })
+    const result = await checkOmniMuxManifest({
+      currentVersion: '2.0.25',
+      channel: 'stable',
+      platform: 'darwin',
+      arch: 'arm64',
+      osVersion: '14.5',
+      manual: true,
+      publicKeys: { k1: pair.publicKeyBase64 },
+      request: async url => url.endsWith('.sig') ? Response.json(sig) : new Response(raw),
+    })
+    expect(result).toMatchObject({
+      status: 'update-available',
+      releaseNotesUrl: 'https://github.com/omnimux-ai/omnimux-client/releases/tag/v2.0.26',
+    })
+  },
+)
+
 it('rejects tampered signature and blocks downgrade to unsigned legacy v1 once keys are configured', async () => {
   const { pair, raw, sig } = makeSignedManifest()
   const tampered = Buffer.from(raw.toString('utf8').replace('2.0.26', '2.0.27'), 'utf8')

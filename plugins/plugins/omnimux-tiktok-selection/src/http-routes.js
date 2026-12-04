@@ -3,6 +3,9 @@ import { SelectionError, httpStatusForError } from './errors.js'
 
 export const ROUTE_PREFIX = '/omnimux/tiktok-selection'
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
+const MAX_JSON_BODY_BYTES = 4 * 1024 * 1024
+const SNAPSHOT_IMPORT_PATH = '/discovery/import'
+const MAX_SNAPSHOT_IMPORT_BODY_BYTES = 16 * 1024 * 1024
 // Block actual secret values without false-positiving on ordinary product titles
 // or TikTok Shop URL slugs such as "...mask-hyaluronic-acid-serum..." or "sk-ii-facial-treatment-...".
 export const SECRET_PATTERNS = [
@@ -132,12 +135,22 @@ export function sendMediaStream(res, status, stream) {
   }
 }
 
-export async function readJsonBody(req) {
+export async function readJsonBody(req, maxBytes = MAX_JSON_BODY_BYTES) {
+  const tooLarge = () => new SelectionError('payload-too-large', `request body exceeds ${maxBytes} bytes`)
+  if (Number(headerOf(req, 'content-length')) > maxBytes) throw tooLarge()
+
   const chunks = []
-  for await (const chunk of req) chunks.push(chunk)
-  if (chunks.length === 0) return {}
+  let bytes = 0
+  // Keep the socket open long enough to send a 413 when the limit is reached.
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    bytes += buffer.length
+    if (bytes > maxBytes) throw tooLarge()
+    chunks.push(buffer)
+  }
+  if (bytes === 0) return {}
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
+    return JSON.parse(Buffer.concat(chunks, bytes).toString('utf8'))
   } catch (err) {
     throw new SelectionError('invalid-json', `Malformed JSON request body: ${err.message}`)
   }
@@ -153,15 +166,20 @@ function queryToObject(searchParams) {
   return out
 }
 
+function parseRouteUrl(url) {
+  const { pathname, searchParams } = new URL(url || `${ROUTE_PREFIX}/overview`, 'http://127.0.0.1')
+  return {
+    pathname: pathname.startsWith(ROUTE_PREFIX) ? pathname.slice(ROUTE_PREFIX.length) || '/' : pathname,
+    searchParams,
+  }
+}
+
 export function createHttpHandler(dispatcher, logger) {
   async function dispatch(req) {
     try {
       const method = String(req.method || 'GET').toUpperCase()
-      const parsedUrl = new URL(req.url || `${ROUTE_PREFIX}/overview`, 'http://127.0.0.1')
-      const pathname = parsedUrl.pathname.startsWith(ROUTE_PREFIX)
-        ? parsedUrl.pathname.slice(ROUTE_PREFIX.length) || '/'
-        : parsedUrl.pathname
-      const query = queryToObject(parsedUrl.searchParams)
+      const { pathname, searchParams } = parseRouteUrl(req.url)
+      const query = queryToObject(searchParams)
       const body = req.body && typeof req.body === 'object' ? req.body : {}
 
       if (method !== 'GET' && method !== 'HEAD') {
@@ -177,7 +195,7 @@ export function createHttpHandler(dispatcher, logger) {
       if (method === 'POST' && pathname === '/discovery/search') {
         return { status: 200, body: await dispatcher.searchProducts(body) }
       }
-      if (method === 'POST' && pathname === '/discovery/import') {
+      if (method === 'POST' && pathname === SNAPSHOT_IMPORT_PATH) {
         return { status: 200, body: await dispatcher.importSnapshot(body) }
       }
       if (method === 'POST' && pathname === '/discovery/detail') {
@@ -304,18 +322,24 @@ export function registerSelectionRoutes(webServer, dispatcher, logger, deps = {}
           sendJson(res, rejection, { error: 'request-denied', message: 'Host authentication required' })
           return
         }
-        const method = String(req.method || 'GET').toUpperCase()
-        const body = method === 'POST' || method === 'PUT' || method === 'DELETE' ? await readJsonBody(req) : undefined
-        const result = await handler.dispatch({
-          method,
-          url: req.url || `${ROUTE_PREFIX}/overview`,
+        const request = {
+          method: String(req.method || 'GET').toUpperCase(),
+          url: req.url,
           origin: headerOf(req, 'origin'),
           referer: headerOf(req, 'referer'),
           secFetchSite: headerOf(req, 'sec-fetch-site'),
           host: headerOf(req, 'host'),
           secure: Boolean(req.socket?.encrypted),
-          body,
-        })
+        }
+        let maxBytes = MAX_JSON_BODY_BYTES
+        if (request.method === 'POST' && parseRouteUrl(request.url).pathname === SNAPSHOT_IMPORT_PATH) {
+          // Snapshot files are sent as a string inside JSON, which adds escaping overhead.
+          assertLocalWrite(request)
+          maxBytes = MAX_SNAPSHOT_IMPORT_BODY_BYTES
+        }
+        const readsBody = request.method === 'POST' || request.method === 'PUT' || request.method === 'DELETE'
+        const body = readsBody ? await readJsonBody(req, maxBytes) : undefined
+        const result = await handler.dispatch({ ...request, body })
         if (clientClosed || req?.aborted || res.destroyed || res.writableEnded || res.closed) {
           if (result.stream?.fileHandle && typeof result.stream.fileHandle.close === 'function') {
             await result.stream.fileHandle.close().catch(() => {})
@@ -329,12 +353,20 @@ export function registerSelectionRoutes(webServer, dispatcher, logger, deps = {}
           sendJson(res, result.status, result.body)
         }
       } catch (err) {
-        logger?.warn?.('omnimux-tiktok-selection: request failed', { error: err?.message })
+        const bodyTooLarge = err instanceof SelectionError && err.code === 'payload-too-large'
+        const localWriteDenied = err instanceof SelectionError && err.code === 'not-local'
+        if (!bodyTooLarge && !localWriteDenied) {
+          logger?.warn?.('omnimux-tiktok-selection: request failed', { error: err?.message })
+        }
         if (!clientClosed && !res.destroyed && !res.writableEnded && !res.closed) {
           if (res.headersSent) {
             res.destroy?.()
           } else {
-            sendJson(res, httpStatusForError(err), { error: err?.code || 'internal', message: err?.message || 'internal error' })
+            if (bodyTooLarge || localWriteDenied) res.setHeader('Connection', 'close')
+            sendJson(res, bodyTooLarge ? 413 : httpStatusForError(err), {
+              error: err?.code || 'internal',
+              message: err?.message || 'internal error',
+            })
           }
         }
       } finally {

@@ -5,6 +5,8 @@
   "ciRequired": [
     "desktop-plugin-specs.mjs",
     "verify-app-local-plugins.mjs",
+    "verify-public-boundaries.mjs",
+    "verify-public-boundaries.test.mjs",
     "workspace-check.mjs"
   ],
   "localRequired": [

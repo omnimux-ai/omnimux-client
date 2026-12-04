@@ -403,6 +403,18 @@ it('names the OmniMux release notes page safely and encodes untrusted versions',
   expect(hostile.pathname).toMatch(/^\/omnimux-ai\/omnimux-client\/releases\/tag\/v[^/]+$/)
 })
 
+it('uses a release notes override only for the official release pages', () => {
+  const releases = 'https://github.com/omnimux-ai/omnimux-client/releases'
+  const fallback = `${releases}/tag/v2.0.26`
+  const official = `${releases}/tag/v2.0.26-beta.1#changes`
+  expect(releaseNotesUrl('2.0.26', official)).toBe(official)
+  for (const override of [
+    'https://example.test/notes',
+    'https://github.com/example/another-project/releases',
+    'https://github.com:8443/omnimux-ai/omnimux-client/releases',
+  ]) expect(releaseNotesUrl('2.0.26', override)).toBe(fallback)
+})
+
 it('links the OmniMux release notes beside update controls in both languages', () => {
   const releases = 'https://github.com/omnimux-ai/omnimux-client/releases'
   const installed = baseState.version

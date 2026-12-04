@@ -132,7 +132,11 @@ export function releaseNotesUrl(version?: string, overrideUrl?: string): string 
   if (overrideUrl !== undefined && overrideUrl.trim().length > 0) {
     try {
       const parsed = new URL(overrideUrl)
-      if (parsed.protocol === 'https:') return parsed.href
+      const official = new URL(OMNIMUX_RELEASES_URL)
+      const officialReleasePath = parsed.pathname === official.pathname || parsed.pathname.startsWith(`${official.pathname}/`)
+      if (parsed.origin === official.origin && !parsed.username && !parsed.password && officialReleasePath) {
+        return parsed.href
+      }
     } catch { /* fall back to canonical tag URL */ }
   }
   return version ? `${OMNIMUX_RELEASES_URL}/tag/v${encodeURIComponent(version)}` : OMNIMUX_RELEASES_URL

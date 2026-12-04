@@ -4,12 +4,15 @@
  * 自动化从 Creatify 162 套原始工作流中提取 7 大分类王牌爆款，
  * 转译为 OmniMux 标准不可变工作流快照（CanvasWorkspaceSnapshot）
  * 并生成对应的 ApplicationManifest 标准清单。
+ * 将 CREATIFY_BASE 设置为含有 full-catalog.json 的原始工作流目录。
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 
-const CREATIFY_BASE = '/Users/example/Desktop/Project/OPC/资产库/素材库/gxgen-data/inspiration-library/creatify/adflow-templates-20260917';
+const inputDir = process.env.CREATIFY_BASE;
+if (!inputDir) throw new Error('Set CREATIFY_BASE to the directory containing full-catalog.json');
+const CREATIFY_BASE = path.resolve(inputDir);
 const CATALOG_PATH = path.join(CREATIFY_BASE, 'full-catalog.json');
 
 const APP_SPECS = [

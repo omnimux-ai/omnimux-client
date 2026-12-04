@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
+import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib'
 import { publicFetch, publicLookup } from './public-fetch.js'
 import { isSyntheticProxyIpv4 } from './public-host.js'
 
@@ -113,6 +114,31 @@ test('bodyless asynchronous responses never decode their content-encoding header
       // Flush asynchronous stream/decompress work so any uncaught error fails this test.
       await new Promise(resolve => setImmediate(resolve))
     }
+  }
+})
+
+test('compressed response bodies enforce the decoded-byte quota', async () => {
+  const sample = Buffer.from('Example compressed response')
+  for (const [encoding, compress] of [['gzip', gzipSync], ['deflate', deflateSync], ['br', brotliCompressSync]]) {
+    const encoded = compress(sample)
+    const request = (_target, _options, done) => {
+      const req = new EventEmitter()
+      req.destroy = () => { req.destroyed = true }
+      req.end = () => {
+        const incoming = Readable.from([encoded], { objectMode: false })
+        incoming.statusCode = 200
+        incoming.headers = { 'content-encoding': encoding, 'content-length': String(encoded.length) }
+        done(incoming)
+      }
+      return req
+    }
+    const accepted = await publicFetch('https://cdn.example/a', {}, { request, maxDecodedBytes: sample.length })
+    assert.equal(accepted.headers.get('content-encoding'), null)
+    assert.equal(accepted.headers.get('content-length'), null)
+    assert.deepEqual(Buffer.from(await accepted.arrayBuffer()), sample)
+
+    const rejected = await publicFetch('https://cdn.example/a', {}, { request, maxDecodedBytes: sample.length - 1 })
+    await assert.rejects(rejected.arrayBuffer(), /decoded response exceeds byte limit/, encoding)
   }
 })
 

@@ -12,6 +12,7 @@ import { mediaDirOf } from './paths.js'
 
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
 const PREFIX = '/omnimux/products'
+const MAX_JSON_BODY_BYTES = 4 * 1024 * 1024
 
 const STATUS_BY_CODE = {
   'invalid-json': 400,
@@ -94,11 +95,21 @@ export function sendJson(res, status, body) {
  * @param {import('node:http').IncomingMessage} req
  */
 export async function readJsonBody(req) {
+  const tooLarge = () => new ProductsError('payload-too-large', `request body exceeds ${MAX_JSON_BODY_BYTES} bytes`)
+  if (Number(header(req, 'content-length')) > MAX_JSON_BODY_BYTES) throw tooLarge()
+
   const chunks = []
-  for await (const chunk of req) chunks.push(chunk)
-  if (chunks.length === 0) return {}
+  let bytes = 0
+  // Keep the socket open long enough to send a 413 when the limit is reached.
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    bytes += buffer.length
+    if (bytes > MAX_JSON_BODY_BYTES) throw tooLarge()
+    chunks.push(buffer)
+  }
+  if (bytes === 0) return {}
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
+    return JSON.parse(Buffer.concat(chunks, bytes).toString('utf8'))
   } catch {
     return null
   }
@@ -594,7 +605,12 @@ export function registerProductsRoutes(webServer, dispatcher, deps = {}) {
         sendJson(res, result.status, result.body)
       } catch (error) {
         if (!res.writableEnded && !res.destroyed) {
-          sendJson(res, 500, { error: 'internal', message: 'internal error' })
+          if (error instanceof ProductsError && error.code === 'payload-too-large') {
+            res.setHeader('Connection', 'close')
+            sendJson(res, 413, { error: error.code, message: error.message })
+          } else {
+            sendJson(res, 500, { error: 'internal', message: 'internal error' })
+          }
         } else {
           console.warn('[omnimux-products] request failed after close:', error?.message || error)
         }

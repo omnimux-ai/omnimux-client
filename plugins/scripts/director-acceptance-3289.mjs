@@ -18,8 +18,8 @@
  * outputs (build artifacts are produced in the private stage).
  *
  * Usage:
- *   DIRECTOR_EGO_BROWSER=/Users/example/.local/bin/ego-browser \
- *   DIRECTOR_FFMPEG=/Users/example/.local/bin/ffmpeg \
+ *   DIRECTOR_EGO_BROWSER="$EGO_BROWSER_BIN" \
+ *   DIRECTOR_FFMPEG="$FFMPEG_BIN" \
  *   node scripts/director-acceptance-3289.mjs
  *
  * Measurement variant (#3682): add DIRECTOR_MEASURE=1 to also assert the #3646 layout
