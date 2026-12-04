@@ -1,4 +1,4 @@
-<!-- reviewed-through: 96d244f7d0042c4913bcb0fd32d2113a6529c120 (2026-11-27) -->
+<!-- reviewed-through: a5d55898e7517daeda43887e98cf0a132ae52539 (2026-12-03) -->
 # Lessons from merged work
 
 改动源码或评审 PR 前先读本页活跃条目。本页只留可公开的工程反模式与正反例，**严禁写入密钥、内部地址、本机绝对路径或未公开信息**。
@@ -36,15 +36,17 @@
   - 递归删除期间继续写入会让最后的 `rmdir` 报 `ENOTEMPTY`。#298 与 #312 的首次队列 CI 均因此出队，归为同一清理竞态。 [#298 的 CI](https://github.com/omnimux-ai/omnimux-client/actions/runs/45745200645) [#312 的 CI](https://github.com/omnimux-ai/omnimux-client/actions/runs/45749401355)
   - #313 汇总 73 处清理到有限重试的 `fs.rm`。持续写入对照中旧路径 3/3 失败，新路径 3/3 清理成功。 [#313](https://github.com/omnimux-ai/omnimux-client/pull/313)
 
-- **测试汇总必须把 skip 当作独立判定维度：环境性 skip 必须显式标记并判非通过，设计性 skip 只能显示类别；非 TAP runner（Vitest）必须单独解析，任何未分类 skip 都按 fail-closed 处理**（`seen 1` · 最近 `2026-11-25`）
+- **测试汇总必须把 skip 当作独立判定维度：环境性 skip 必须显式标记并判非通过，设计性 skip 只能显示类别；须按测试运行器及报告格式解析，任何未分类 skip 都按 fail-closed 处理**（`seen 2` · 最近 `2026-11-28`）
   - 为什么：`judge()` 只统计 `fail`/`cancelled` 时，探针缺失或 Vitest skip 会以 `ok` 收场，直接违反「环境不可用不得伪装成 pass」；只用自由文本猜原因又会误伤合法平台跳过。
   - #284 `4002111a` 的 runner 在无 Chrome 时仍汇总通过。#298 已合入 `c5d64961`，补齐 `[environment-unavailable]`、suite skip 与 Vitest summary 解析，延续 #286 同一事件。
   - 正例：#298 的 `parseTap()` 将 `describe.skip` 的 `type:'suite'` 单独计数，`parseVitestSummary()` 对 `Tests ... skipped/todo` fail-closed；真实无 Chrome 运行 `omnimux-analytics` 为 `skip=3 (environment=3, by-design=0)` exit 1，真实 Chrome 为 136/136 exit 0。
+  - #419 补齐 Vitest TAP 的嵌套 `SKIP`/`TODO`，单独覆盖缺少汇总数的报告。关联回归由 Quality Gate 执行。 [#419](https://github.com/omnimux-ai/omnimux-client/pull/419)
 
-- **脚本/物化夹具必须复现生产目录布局与最低运行时（含 macOS bash 3.2），不能只用扁平夹具或 CI 默认 bash 版本**（`seen 1` · 最近 `2026-11-25`）
+- **脚本/物化夹具必须复现生产目录布局与最低运行时（含 macOS bash 3.2），不能只用扁平夹具或 CI 默认 bash 版本**（`seen 2` · 最近 `2026-12-02`）
   - 为什么：扁平 `plugins/<name>` 夹具会把真实单仓 `plugins/plugins/<name>` 的解析错误藏到运行时；CI bash 5 也会掩盖 `set -u` 空数组在 bash 3.2 的崩溃。
   - 反例：#269 `121cb7bc` 合入 #268 后触发 `materialize=failed`；#272 `22bc22e1` 在 0.4h 内修 B1 混合改动漏装、B2 macOS bash 3.2 空数组、B3 `plugins/.agents` 等目录误判，旧 worktree.sh 在新增 3 条用例上 8 pass / 3 fail。
   - 正例：#272 使用真实 `plugins/plugins/<name>` 路径、`/bin/bash` 3.2 与混合改动用例，`worktree-primary-cleanliness 12/12`、`worktree-delivery + cleanup 62/62`。
+  - #578、#582、#586 先后为同一隔离环境补齐桌面归档布局、单仓插件定位和包内置插件读取。宿主布局及隔离启动的现有回归接入本地与 CI 门禁。 [#578](https://github.com/omnimux-ai/omnimux-client/pull/578) [#582](https://github.com/omnimux-ai/omnimux-client/pull/582) [#586](https://github.com/omnimux-ai/omnimux-client/pull/586)
 
 - **公开仓每个合并 PR 必须绑定可追踪 Issue（`Closes/Fixes #...`）或在正文记录明确豁免；完整新插件、发布链与大范围改动不得以无 Issue 状态进入合并队列**（`seen 2` · 最近 `2026-11-26`）
   - 为什么：无 Issue 时无法回溯需求、验收边界、责任与回滚决定。

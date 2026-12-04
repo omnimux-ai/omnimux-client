@@ -123,7 +123,7 @@ function pinnedHostFixture(t, { beta = ['omnimux-bots'], preview = [] } = {}) {
     dependencies: { '@deepseek-ai/cordis': '4.2.0-alpha.1', '@deepseek-ai/schemastery': '3.20.0-alpha.1' },
   }))
   writeFileSync(join(config, 'plugin-tiers.json'), JSON.stringify({
-    tiers: { infrastructure: [], preview, beta, retired: [] },
+    tiers: { infrastructure: [], preview, beta, alpha: [], retired: [] },
   }))
 
   function writePlugin(name, peerDependencies, { engines, listedByDefault = false } = {}) {

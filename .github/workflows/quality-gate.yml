@@ -241,6 +241,7 @@ jobs:
       - name: Run regression tests
         run: |
           node --test ../app/scripts/verify-desktop-acceptance.test.mjs
+          node --test scripts/host-runtime-layout.test.mjs scripts/test-env-bootstrap.test.mjs scripts/test-env-bootstrap-fresh.test.mjs scripts/test-env-bootstrap-inputs.test.mjs scripts/test-env-bootstrap-observability.test.mjs
           node --test scripts/video-param-normalization.test.mjs
           node --test scripts/windows-build-portability.test.mjs
           node --test scripts/input-capability.test.mjs
@@ -255,6 +256,7 @@ jobs:
           node scripts/verify-skill-hygiene.mjs
           node scripts/verify-global-skills.mjs
           node scripts/verify-dsh-lockfile-uniform.mjs
+          node --test scripts/verify-dsh-declaration-range.test.mjs
           node scripts/verify-dsh-declaration-range.mjs
           node --test scripts/verify-dsh-lockfile-uniform.test.mjs
           node --test scripts/verify-modality-matrix.test.mjs
