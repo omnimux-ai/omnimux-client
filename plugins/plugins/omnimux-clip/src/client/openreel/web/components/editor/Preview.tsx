@@ -153,6 +153,9 @@ import { captureNativeVideoFrame, decodeFrameWithWebCodecs } from "./preview/vid
 import { cacheProjectPreview } from "../../services/project-preview-cache";
 import { seekVideoFrame, waitForVideoMetadata } from "./preview/native-video-ready";
 import { ScrubFrameCache, blobIdentity, scrubCacheSize, scrubFrameKey } from "./preview/scrub-frame-cache";
+import { PersistentScrubCache, scrubMediaIdentity } from "./preview/persistent-scrub-cache";
+import { IndexedDbChunkStore, MemoryChunkStore } from "../../../core/render-cache/chunk-store";
+import { sharedPlaybackGate } from "../../../core/playback/playback-gate";
 import { getSeekAnchorService } from "./preview/seek-anchor-service";
 import { createScrubVideoReleaser } from "./preview/scrub-video-release";
 import { createBitmapCache, followBitmapBudget, type PreviewBitmapCache } from "./preview/bitmap-cache";
@@ -185,7 +188,12 @@ import {
 } from "@openreel/core";
 import { useMemoryPolicy } from "../../hooks/use-memory-policy";
 import { FrameDecodeTimeoutError, withDecodeDeadline } from "./preview/decode-deadline";
-import { recordPlaybackEvent, startFrameWatchdog } from "./preview/playback-watchdog";
+import {
+  recordPlaybackEvent,
+  STALL_THRESHOLD_MS,
+  startFrameWatchdog,
+  type StallGuard,
+} from "./preview/playback-watchdog";
 import { sameProjectForPlayback, useStablePlaybackProject } from "./preview/playback-project";
 import type {
   GSAPMotionPathPoint,
@@ -1187,6 +1195,14 @@ export const Preview: React.FC = () => {
   // Downscaled frames decoded while dragging the playhead; revisiting a frame
   // skips the ~100 ms long-GOP seek. 96 MB budget (~46 frames at 960x540).
   const scrubFrameCacheRef = useRef(new ScrubFrameCache(getMediaMemoryBudget().scrubFrameBytes));
+  const persistentScrubCacheRef = useRef<PersistentScrubCache | null>(null);
+  if (!persistentScrubCacheRef.current) {
+    persistentScrubCacheRef.current = new PersistentScrubCache({
+      maxMemoryBytes: 16 * 1024 * 1024,
+      store: typeof indexedDB !== "undefined" ? new IndexedDbChunkStore("openreel-scrub-cache") : new MemoryChunkStore(),
+      gate: sharedPlaybackGate,
+    });
+  }
   useEffect(() => {
     const apply = (budget: MediaMemoryBudget): void => {
       scrubFrameCacheRef.current.setMaxBytes(budget.scrubFrameBytes);
@@ -1366,6 +1382,7 @@ export const Preview: React.FC = () => {
   useEffect(() => {
     pausedFrames.cancel();
     releaseScrubVideoElements();
+    persistentScrubCacheRef.current?.cancelWarming();
     scrubFrameCacheRef.current.clear();
     for (const entry of decoderCacheRef.current.values()) entry.input[Symbol.dispose]?.();
     decoderCacheRef.current.clear();
@@ -1775,6 +1792,8 @@ export const Preview: React.FC = () => {
       decoderCacheRef.current.clear();
 
       releaseScrubVideoElements();
+      persistentScrubCacheRef.current?.dispose();
+      persistentScrubCacheRef.current = null;
       scrubFrameCacheRef.current.clear();
 
       if (videoElementRef.current) {
@@ -2681,21 +2700,37 @@ export const Preview: React.FC = () => {
       decodeDebounceResolveRef.current = null;
 
       // While the playhead is being dragged, answer from the scrub cache when
-      // this exact source frame was already decoded.
+      // this exact source frame was already decoded (L1 memory or L2 IndexedDB).
       let scrubKey: string | null = null;
+      let scrubSourceTime = 0;
       if (useTimelineStore.getState().isScrubbing && !vidstab.hasStabilized(clip.id)) {
-        const sourceTime =
+        scrubSourceTime =
           (clip.inPoint || 0) +
           getSpeedEngine().getSourceTimeAtPlaybackTime(clip.id, time - clip.startTime);
         scrubKey = scrubFrameKey(
           blobIdentity(mediaBlob),
-          sourceTime,
+          scrubSourceTime,
           mediaItem.metadata?.frameRate || 30,
         );
         const hit = scrubFrameCacheRef.current.get(scrubKey);
         if (hit) {
           try {
             const copy = await createImageBitmap(hit);
+            if (isStaleRequest()) { copy.close(); return null; }
+            return copy;
+          } catch {
+            // Fall through to persistent L2 lookup or a real decode.
+          }
+        }
+        const persistentHit = await persistentScrubCacheRef.current?.getNearest(
+          scrubMediaIdentity(mediaItem),
+          scrubSourceTime,
+          undefined,
+          signal,
+        );
+        if (persistentHit) {
+          try {
+            const copy = await createImageBitmap(persistentHit.frame);
             if (isStaleRequest()) { copy.close(); return null; }
             return copy;
           } catch {
@@ -2804,9 +2839,52 @@ export const Preview: React.FC = () => {
                   resizeHeight: target.height,
                   resizeQuality: "low",
                 });
+                // Start persistBucket first so defaultEncodeFrame draws `small` before L1 takes ownership.
+                const persistTask = persistentScrubCacheRef.current?.persistBucket(
+                  scrubMediaIdentity(mediaItem),
+                  scrubSourceTime,
+                  small,
+                );
                 scrubFrameCacheRef.current.set(scrubKey, small);
+                void persistTask?.catch(() => {});
               } catch {
                 // Caching is best-effort.
+              }
+            }
+            if (!useTimelineStore.getState().isScrubbing && Number.isFinite(video.duration) && video.duration > 0.5) {
+              const warmIdentity = scrubMediaIdentity(mediaItem);
+              const warmCache = persistentScrubCacheRef.current;
+              if (warmCache) {
+                let warmVideo: HTMLVideoElement | null = null;
+                let warmUrl: string | null = null;
+                void warmCache.warmMediaSequentially({
+                  mediaIdentity: warmIdentity,
+                  durationSec: video.duration,
+                  decodeAt: async (t, warmSignal) => {
+                    if (!warmVideo) {
+                      warmUrl = URL.createObjectURL(mediaBlob);
+                      warmVideo = document.createElement("video");
+                      warmVideo.src = warmUrl;
+                      warmVideo.muted = true;
+                      warmVideo.playsInline = true;
+                      warmVideo.preload = "auto";
+                      warmVideo.crossOrigin = "anonymous";
+                      await waitForVideoMetadata(warmVideo, warmSignal);
+                    }
+                    await seekVideoFrame(warmVideo, t, warmSignal);
+                    return captureNativeVideoFrame(warmVideo);
+                  },
+                }).catch(() => {}).finally(() => {
+                  if (warmVideo) {
+                    warmVideo.src = "";
+                    warmVideo.load();
+                    warmVideo = null;
+                  }
+                  if (warmUrl) {
+                    URL.revokeObjectURL(warmUrl);
+                    warmUrl = null;
+                  }
+                });
               }
             }
             scheduleScrubVideoRelease();
@@ -5101,6 +5179,7 @@ export const Preview: React.FC = () => {
 
     let isActive = true;
     let nativeCleanup: ((preserveCaches?: boolean) => void) | null = null;
+    let stopLoopWatchdog: (() => void) | null = null;
     {
       // Which dependency restarted playback (a restart mid-play is where a silent freeze can start).
       const now: Record<string, unknown> = {
@@ -5825,6 +5904,12 @@ export const Preview: React.FC = () => {
       // What the frame in flight is waiting on and since when: the watchdog below names it if the frame never ends.
       let frameStartedAt = 0;
       let frameStage = "idle";
+      let lastPaintedAt = performance.now();
+      let stallGuard: StallGuard | null = null;
+      const markFramePainted = () => {
+        lastPaintedAt = performance.now();
+        stallGuard?.markFramePainted(lastPaintedAt);
+      };
       let lastCachedFrameIndex = -1;
 
       const processMultiTrackFrame = async () => {
@@ -5879,6 +5964,7 @@ export const Preview: React.FC = () => {
           const cachedFrameIndex = renderCacheService.cachedFrameIndex(currentPlayhead);
           if (cachedFrameIndex !== null) {
             if (cachedFrameIndex === lastCachedFrameIndex) {
+              markFramePainted();
               isProcessingFrame = false;
               if (isActive) animationRef.current = requestAnimationFrame(processMultiTrackFrame);
               return;
@@ -5899,6 +5985,7 @@ export const Preview: React.FC = () => {
               renderCacheService.logFrame(currentPlayhead, "cache");
               frameCount++;
           presentCadence.presented(performance.now(), rateRef.current);
+              markFramePainted();
               masterClock.reportVideoTime(currentPlayhead);
               lastFrameTimestamp = performance.now();
               isProcessingFrame = false;
@@ -5944,6 +6031,7 @@ export const Preview: React.FC = () => {
               // Skipping to later content could jump beyond the loop's out point.
               fillPreviewBackground(mainCtx, currentPlayhead, canvas.width, canvas.height);
               masterClock.reportVideoTime(currentPlayhead);
+              markFramePainted();
               isProcessingFrame = false;
               animationRef.current = requestAnimationFrame(processMultiTrackFrame);
               return;
@@ -5967,6 +6055,7 @@ export const Preview: React.FC = () => {
             if (nextTime !== null) {
               masterClock.seek(nextTime);
               audioGraph.seekTo(nextTime);
+              markFramePainted();
               isProcessingFrame = false;
               animationRef.current = requestAnimationFrame(
                 processMultiTrackFrame,
@@ -5999,6 +6088,7 @@ export const Preview: React.FC = () => {
             await renderFrameDirectlyRef.current(currentPlayhead);
             frameCount++;
           presentCadence.presented(performance.now(), rateRef.current);
+            markFramePainted();
             masterClock.reportVideoTime(currentPlayhead);
             const now = performance.now();
             const elapsed = now - lastFrameTimestamp;
@@ -6228,6 +6318,7 @@ export const Preview: React.FC = () => {
 
                   frameCount++;
           presentCadence.presented(performance.now(), rateRef.current);
+                  markFramePainted();
                   masterClock.reportVideoTime(currentPlayhead);
                   const nowTr = performance.now();
                   if (
@@ -6710,6 +6801,7 @@ export const Preview: React.FC = () => {
 
           frameCount++;
           presentCadence.presented(performance.now(), rateRef.current);
+          markFramePainted();
           masterClock.reportVideoTime(currentPlayhead);
           const now = performance.now();
           const elapsed = now - lastFrameTimestamp;
@@ -6746,8 +6838,9 @@ export const Preview: React.FC = () => {
       };
 
       // A frame that never ends would freeze the preview for good (docs/known-limitations.md, Memory): after
-      // FRAME_STALL_MS drop every layer decoder, restart the loop and record where it was waiting.
+      // STALL_THRESHOLD_MS drop every layer decoder, restart the loop, or escalate/pause after 3 consecutive stalls.
       const stopWatchdog = startFrameWatchdog({
+        stallMs: STALL_THRESHOLD_MS,
         isProcessing: () => {
           if (!isActive) {
             stopWatchdog();
@@ -6756,11 +6849,16 @@ export const Preview: React.FC = () => {
           return isProcessingFrame;
         },
         frameStartedAt: () => frameStartedAt,
+        lastPaintedAt: () => lastPaintedAt,
+        isClockAdvancing: () => isActive && masterClock.isPlaying,
         stage: () => frameStage,
         playhead: () => masterClock.currentTime,
+        onGuard: (guard) => {
+          stallGuard = guard;
+        },
         recover: (stall) => {
           console.warn(
-            `[Preview] Playback frame stalled ${stall.stalledMs} ms waiting on "${stall.stage}" at ${stall.atPlayhead.toFixed(2)} s; rebuilding the layer decoders and restarting the frame loop`,
+            `[Preview] Playback frame stalled ${stall.stalledMs} ms (${stall.kind ?? "frame-hang"}) waiting on "${stall.stage}" at ${stall.atPlayhead.toFixed(2)} s; rebuilding the layer decoders and restarting the frame loop`,
           );
           for (const [, resource] of playbackResourcesRef.current) {
             try {
@@ -6773,7 +6871,19 @@ export const Preview: React.FC = () => {
           isProcessingFrame = false;
           animationRef.current = requestAnimationFrame(processMultiTrackFrame);
         },
+        onEscalate: (stall) => {
+          console.warn(
+            `[Preview] Playback stalled ${stall.consecutive ?? 3} consecutive times (${stall.kind ?? "frame-hang"} at ${stall.atPlayhead.toFixed(2)} s); pausing playback to prevent stall loop`,
+          );
+          isProcessingFrame = false;
+          stopWatchdog();
+          cleanupPlaybackResources();
+          cleanupAudioResources();
+          masterClock.pause();
+          pause();
+        },
       });
+      stopLoopWatchdog = stopWatchdog;
 
       recordPlaybackEvent("loop-armed", playbackStartPosition);
       animationRef.current = requestAnimationFrame(processMultiTrackFrame);
@@ -6888,6 +6998,8 @@ export const Preview: React.FC = () => {
 
     return () => {
       isActive = false;
+      stopLoopWatchdog?.();
+      stopLoopWatchdog = null;
       nativePlaybackActiveRef.current = false;
       const masterClock = getMasterClock();
       recordPlaybackEvent("effect-cleanup", masterClock.currentTime);

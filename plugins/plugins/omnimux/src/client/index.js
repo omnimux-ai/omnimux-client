@@ -25,6 +25,7 @@ import { installStatsLineShadow } from './stats-line-shadow.js'
 import { registerSocialToolViews } from './social-toolview/index.js'
 import { AttachmentTray } from './attachments/AttachmentTray.tsx'
 import { createClipComposer } from './attachments/clipComposer.js'
+import { registerClipMentionSource } from './attachments/clipMentionSource.ts'
 import { getGlobalAttachmentStore } from './attachments/store.ts'
 import { registerMaterialMentionSource } from './attachments/materialMentionSource.ts'
 import { createEventsClient, installHubEventsGlobal } from './events-client.js'
@@ -221,6 +222,7 @@ export function apply(ctx) {
   const workbench = installWorkbenchGlobal()
   const clipComposer = typeof window !== 'undefined' ? createClipComposer(window, workbench) : undefined
   if (clipComposer) ctx.effect(() => clipComposer.install(), 'omnimux: Clip Composer context')
+  registerClipMentionSource(ctx, { workbench, clipComposer, t })
   installGlobalReferenceApi()
   let guideSessions = null
   // Reliable Host `sessions` handle for attachment admission + submit-bridge session
@@ -291,7 +293,7 @@ export function apply(ctx) {
     inject: (sessionId) => ({
       // 附件提交桥的归属判定走统一读数口（#3806）：直读 list.current 在 rc.3 恒 undefined，
       // 会让 `getCurrentSessionId() === sessionId` 永远为假、提交桥静默失效。
-      attachmentStore, attachmentAdmission, getCurrentSessionId: () => currentSessionId(hostSessions || guideSessions),
+      attachmentStore, attachmentAdmission, clipComposer, getCurrentSessionId: () => currentSessionId(hostSessions || guideSessions),
       insertText: (text, span) => {
         const scope = sessionId && guideSessions?.scope(sessionId)
         return scope?.bail(scope, 'slash/input-insert-text', { text, span }) === true

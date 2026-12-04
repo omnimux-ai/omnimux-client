@@ -5,7 +5,8 @@ import { cssClass } from "../internal/cssClass.ts";
 import { cx } from "../internal/cx.ts";
 import css from "./MediaCard.module.css";
 
-export type MediaAspectRatio = "16:9" | "4:3" | "1:1" | "9:16";
+export type MediaAspectRatio = "16:9" | "4:3" | "1:1" | "9:16" | "16:10";
+export type MediaCardVariant = "boxed" | "tray";
 
 export interface MediaCardProps {
   /** Card title text or node. */
@@ -16,10 +17,16 @@ export interface MediaCardProps {
   coverNode?: ReactNode;
   /** Display aspect ratio, defaults to '16:9'. */
   aspectRatio?: MediaAspectRatio;
+  /** Visual card presentation: boxed (default) or frameless tray. */
+  variant?: MediaCardVariant;
   /** Secondary subtitle or description. */
   subtitle?: ReactNode;
   /** Top-right badge slot (typically a Badge component). */
   badge?: ReactNode;
+  /** Top-right interactive actions rendered beside the badge slot. */
+  cornerActions?: ReactNode;
+  /** Right-aligned action control in the title row (e.g. ellipsis menu trigger). */
+  titleActions?: ReactNode;
   /** Bottom footer metadata node. */
   footer?: ReactNode;
   /** Quick action buttons revealed on hover. */
@@ -41,11 +48,12 @@ const ASPECT_CLASS: Record<MediaAspectRatio, string> = {
   "4:3": cssClass(css.aspect4x3, "aspect4x3"),
   "1:1": cssClass(css.aspect1x1, "aspect1x1"),
   "9:16": cssClass(css.aspect9x16, "aspect9x16"),
+  "16:10": cssClass(css.aspect16x10, "aspect16x10"),
 };
 
 /**
  * Media display card with aspect ratio constraints, top-right badge,
- * hover actions overlay, and footer metadata slot.
+ * hover actions overlay, optional tray presentation, and footer metadata slot.
  */
 export const MediaCard = forwardRef<HTMLDivElement, MediaCardProps>(
   function MediaCard(
@@ -54,8 +62,11 @@ export const MediaCard = forwardRef<HTMLDivElement, MediaCardProps>(
       coverUrl,
       coverNode,
       aspectRatio = "16:9",
+      variant = "boxed",
       subtitle,
       badge,
+      cornerActions,
+      titleActions,
       footer,
       actions,
       selected = false,
@@ -69,10 +80,16 @@ export const MediaCard = forwardRef<HTMLDivElement, MediaCardProps>(
   ) {
     const isInteractive = !disabled && !loading && Boolean(onClick);
 
+    const isNestedAction = (target: HTMLElement | null) =>
+      Boolean(
+        target?.closest?.(`.${cssClass(css.actionsOverlay, "actionsOverlay")}`) ||
+        target?.closest?.(`.${cssClass(css.titleActions, "titleActions")}`) ||
+        target?.closest?.(`.${cssClass(css.cornerActions, "cornerActions")}`),
+      );
+
     const handleClick = (e: MouseEvent<HTMLDivElement>) => {
-      // Don't trigger card onClick if clicking inside actions overlay
-      const target = e.target as HTMLElement | null;
-      if (target?.closest?.(`.${cssClass(css.actionsOverlay, "actionsOverlay")}`)) {
+      // Don't trigger card onClick if clicking inside overlay, corner, or title actions
+      if (isNestedAction(e.target as HTMLElement | null)) {
         return;
       }
       if (!disabled && !loading) {
@@ -81,8 +98,7 @@ export const MediaCard = forwardRef<HTMLDivElement, MediaCardProps>(
     };
 
     const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-      const target = e.target as HTMLElement | null;
-      if (target?.closest?.(`.${cssClass(css.actionsOverlay, "actionsOverlay")}`)) {
+      if (isNestedAction(e.target as HTMLElement | null)) {
         return;
       }
       if (isInteractive && (e.key === " " || e.key === "Enter")) {
@@ -103,6 +119,7 @@ export const MediaCard = forwardRef<HTMLDivElement, MediaCardProps>(
         onKeyDown={handleKeyDown}
         className={cx(
           cssClass(css.card, "card"),
+          variant === "tray" && cssClass(css.tray, "tray"),
           selected && cssClass(css.selected, "selected"),
           disabled && cssClass(css.disabled, "disabled"),
           loading && cssClass(css.loading, "loading"),
@@ -134,8 +151,21 @@ export const MediaCard = forwardRef<HTMLDivElement, MediaCardProps>(
             </div>
           )}
 
-          {badge != null ? (
+          {badge != null || cornerActions != null ? (
             <div className={cssClass(css.badgeSlot, "badgeSlot")}>
+              {cornerActions != null ? (
+                <div
+                  className={cssClass(css.cornerActions, "cornerActions")}
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.stopPropagation();
+                    }
+                  }}
+                >
+                  {cornerActions}
+                </div>
+              ) : null}
               {badge}
             </div>
           ) : null}
@@ -151,7 +181,24 @@ export const MediaCard = forwardRef<HTMLDivElement, MediaCardProps>(
         </div>
 
         <div className={cssClass(css.body, "body")}>
-          <div className={cssClass(css.title, "title")}>{title}</div>
+          {titleActions != null ? (
+            <div className={cssClass(css.titleRow, "titleRow")}>
+              <div className={cssClass(css.title, "title")}>{title}</div>
+              <div
+                className={cssClass(css.titleActions, "titleActions")}
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.stopPropagation();
+                  }
+                }}
+              >
+                {titleActions}
+              </div>
+            </div>
+          ) : (
+            <div className={cssClass(css.title, "title")}>{title}</div>
+          )}
           {subtitle != null && subtitle !== "" ? (
             <div className={cssClass(css.subtitle, "subtitle")}>{subtitle}</div>
           ) : null}

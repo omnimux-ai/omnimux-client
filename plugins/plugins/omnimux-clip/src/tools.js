@@ -9,7 +9,7 @@ import { authorizeClipEditOperations } from './media/authorizeToolMedia.js'
 import { generateMediaContactSheet } from './media/contactSheet.js'
 import { ASPECT_SHAPES, validateExportRangeRequest, validateExportReframeOptions } from './media/exportPostProcess.js'
 import { validateLoudnessOptions } from './media/loudness.js'
-import { createMediaIndexStore, indexMediaFile, searchProjectMedia, validateMediaIndexOptions } from './media/mediaIndex.js'
+import { createMediaIndexStore, indexMediaFile, indexProjectMedia, searchProjectMedia, validateMediaIndexOptions } from './media/mediaIndex.js'
 import { compactNoteProjection, createMediaNotesStore } from './media/mediaNotes.js'
 import { resolveAuthorizedMediaDigest, resolveAuthorizedMediaFile } from './media/resolveToolMedia.js'
 import { reconcileProjectMedia } from './media/reconcile.js'
@@ -23,9 +23,16 @@ import { runRecipeExportFromProject } from './recipes/extract.js'
 import { BATCH_MAX_PRODUCTS, createRecipeBatchService, runRecipeBatch } from './recipes/batch.js'
 import { createMotionClipService, runMotionClipAction } from './motion/service.js'
 import { analyzeProjectTranscript } from './timeline/analyzeTranscript.js'
+import { IMPROVE_FOCUS_AREAS, PLAN_STYLES, buildRoughCutPlan, buildTimelineImprovements } from './timeline/autoPlanner.js'
 import { projectEditResult, readFields } from './timeline/editProjection.js'
 import { TRACK_TYPES, isRecord, isReferenceId, safeText, sourceProjection } from './timeline/nativeProjectFields.js'
 import { diagnoseNativeProject, enrichDiagnosticsWithReconcile, nativeProjectView } from './timeline/nativeProjectView.js'
+import {
+  SHADOW_DRAFT_ACTIONS,
+  isValidDraftId,
+  sanitizeDraftSummary,
+  validateDraftOption,
+} from './timeline/shadowDraft.js'
 
 const DIMENSIONS = { landscape: [1920, 1080, '16:9'], portrait: [1080, 1920, '9:16'], square: [1080, 1080, '1:1'] }
 
@@ -64,7 +71,12 @@ const bindingArgs = {
   nodeId: string(256),
 }
 const viewArgs = { view: choices('summary', 'tracks', 'clips', 'full'), trackId: string(256), clipId: string(256),
-  fromSec: seconds, toSec: seconds }
+  fromSec: seconds, toSec: seconds,
+  draftId: { ...string(128), description: 'Read uncommitted timeline state from an open clip_edit shadow draft.' } }
+const draftArgs = objectParams({
+  action: required(choices(...SHADOW_DRAFT_ACTIONS)),
+  draftId: string(128),
+})
 const revisionArgs = {
   baseRevision: { ...integer, description: 'Expected revision from clip_get. Defaults to the active editor lease revision.' },
   baseRevisionEpoch: { ...integer, description: 'Expected revisionEpoch from a live clip_get for this project and window. For a new epoch, pass it explicitly or read the target editor again.' },
@@ -516,6 +528,15 @@ function validateRead(result, command) {
     || revisionEpoch !== (command.revisionEpoch ?? 0) || !Number.isFinite(result.durationSec) || !Number.isFinite(result.playheadSec)) {
     throw new ClipDomainError('INVALID_RECEIPT', 'The editor did not return the requested native Clip projection.')
   }
+  if (command.args?.draftId !== undefined) {
+    if (!isRecord(result.draft) || result.draft.draftId !== command.args.draftId
+      || !isClipRevision(result.draft.baseRevision)
+      || !Number.isInteger(result.draft.stagedBatchCount) || result.draft.stagedBatchCount < 0
+      || !Number.isInteger(result.draft.stagedOperationCount) || result.draft.stagedOperationCount < 0
+      || typeof result.draft.isNoop !== 'boolean') {
+      throw new ClipDomainError('INVALID_RECEIPT', 'The editor did not return the requested shadow draft projection.')
+    }
+  }
   const snapshot = { ...readFields(result, 'title durationSec fps width height aspectRatio backgroundFillMode backgroundColor playheadSec isPlaying trackCount clipCount mediaCount missingMediaCount subtitleCount markerCount graphicInstanceCount'),
     view, revision, revisionEpoch, mode: command.mode, selectedClips: readItems(result.selectedClips, 'id name trackId startSec endSec').slice(0, 3) }
   if (isRecord(result.inOut) && Number.isFinite(result.inOut.inSec) && Number.isFinite(result.inOut.outSec) && result.inOut.outSec > result.inOut.inSec) {
@@ -523,6 +544,15 @@ function validateRead(result, command) {
   }
   if (Number.isFinite(result.updatedAt)) snapshot.updatedAt = result.updatedAt
   if (command.binding) Object.assign(snapshot, { workspaceId: command.binding.workspaceId, nodeId: command.binding.nodeId })
+  if (command.args?.draftId !== undefined && isRecord(result.draft)) {
+    snapshot.draft = {
+      draftId: result.draft.draftId,
+      baseRevision: result.draft.baseRevision,
+      stagedBatchCount: result.draft.stagedBatchCount,
+      stagedOperationCount: result.draft.stagedOperationCount,
+      isNoop: result.draft.isNoop,
+    }
+  }
   if (view === 'summary') return snapshot
   if (view === 'tracks') return { ...snapshot, tracks: readItems(result.tracks, TRACK_FIELDS) }
   const clips = readItems(result.clips, CLIP_FIELDS, true)
@@ -572,17 +602,62 @@ function validateView(result, command) {
 }
 
 function validateEdit(result, command) {
-  const { operations, validateOnly } = command.args
+  const { operations, validateOnly, draft } = command.args
+  const expectedOps = Array.isArray(operations) ? operations : []
+  const draftAction = draft?.action
+  const expectsNoCommit = validateOnly === true
+    || (Boolean(draftAction) && (draftAction !== 'commit' || result.compactedNoop === true))
+  const validCommitState = expectsNoCommit
+    ? result.revision === command.baseRevision && result.undoStep === false && !result.persisted
+    : result.revision > command.baseRevision && result.undoStep === true
   if (result.projectId !== command.projectId || !isClipRevision(result.revision)
-    || !Array.isArray(result.results) || result.results.length !== operations.length
-    || !result.results.every((row, index) => isRecord(row) && row.type === operations[index].type)
+    || !Array.isArray(result.results) || result.results.length !== expectedOps.length
+    || !result.results.every((row, index) => isRecord(row) && row.type === expectedOps[index].type)
     || typeof result.persisted !== 'boolean' || (result.synchronized === true && !result.persisted)
-    || (validateOnly ? result.revision !== command.baseRevision || result.undoStep !== false || result.persisted
-      : result.revision <= command.baseRevision || result.undoStep !== true)) {
+    || !validCommitState) {
     throw new ClipDomainError('INVALID_RECEIPT', 'The editor did not report the expected revision and batch result.')
   }
-  return { ...readFields(result, 'description durationSec revision undoStep persisted synchronized conflict actionId'),
-    validateOnly, results: result.results.map(projectEditResult) }
+  const projected = {
+    ...readFields(result, 'description durationSec revision undoStep persisted synchronized conflict actionId'),
+    validateOnly: validateOnly === true,
+    results: result.results.map(projectEditResult),
+  }
+  if (draftAction) {
+    if (!isRecord(result.draft) || result.draft.action !== draftAction) {
+      throw new ClipDomainError('INVALID_RECEIPT', 'The editor did not report the expected shadow draft receipt.')
+    }
+    const expectedStatus = validateOnly && (draftAction === 'stage' || draftAction === 'commit')
+      ? 'preview'
+      : draftAction === 'stage' || draftAction === 'inspect'
+        ? 'open'
+        : draftAction === 'discard'
+          ? 'discarded'
+          : (result.compactedNoop === true ? 'committed_noop' : 'committed')
+    const draftIdOptional = Boolean(validateOnly && draftAction === 'stage' && !draft.draftId)
+    const validDraftId = draftIdOptional
+      ? (result.draft.draftId === null || isValidDraftId(result.draft.draftId))
+      : isValidDraftId(result.draft.draftId) && (!draft.draftId || result.draft.draftId === draft.draftId)
+    if (
+      result.draft.status !== expectedStatus
+      || !validDraftId
+      || !isClipRevision(result.draft.baseRevision)
+      || !Number.isInteger(result.draft.stagedBatchCount) || result.draft.stagedBatchCount < 0
+      || !Number.isInteger(result.draft.stagedOperationCount) || result.draft.stagedOperationCount < 0
+      || !isRecord(result.draft.netDiff) || typeof result.draft.netDiff.isNoop !== 'boolean'
+    ) {
+      throw new ClipDomainError('INVALID_RECEIPT', 'The editor returned an invalid shadow draft receipt.')
+    }
+    if (draftAction === 'commit') {
+      if (typeof result.compactedNoop !== 'boolean' || typeof result.compactedIntoSingleUndo !== 'boolean'
+        || result.compactedIntoSingleUndo === result.compactedNoop) {
+        throw new ClipDomainError('INVALID_RECEIPT', 'The editor returned inconsistent commit compaction flags.')
+      }
+      projected.compactedNoop = result.compactedNoop
+      projected.compactedIntoSingleUndo = result.compactedIntoSingleUndo
+    }
+    projected.draft = sanitizeDraftSummary(result.draft)
+  }
+  return projected
 }
 
 function exportResult(jobs, id) {
@@ -609,6 +684,7 @@ export function createClipTools({
   mediaTransfers,
   mediaNotes,
   mediaIndex,
+  autoIndexer,
   mediaFfmpeg,
   getAttachments,
 }) {
@@ -692,7 +768,21 @@ export function createClipTools({
     getAssetLibrary,
     getMotionService,
     mediaTransfers,
+    ...(autoIndexer ? { onMediaImported: (job) => autoIndexer.enqueue(job) } : {}),
   })
+
+  function loadAuthorizedProject(projectId, exec) {
+    const cleanId = assertProjectId(projectId)
+    const loaded = store.load(cleanId)
+    if (loaded.binding) {
+      const sessionId = sessionOf(exec)?.id
+      if (typeof sessionId !== 'string' || !sessionId || sessionId === 'default') {
+        throw new ClipDomainError('SESSION_REQUIRED', 'This Clip operation requires a trusted tool conversation.')
+      }
+      resolveWorkflowBinding(getWorkflowClip?.(), loaded.binding, sessionId)
+    }
+    return loaded
+  }
 
   function openProject(args, exec) {
     if (!broker) throw new ClipDomainError('EDITOR_OFFLINE', 'The Clip Host cannot open the live editor.')
@@ -955,11 +1045,11 @@ export function createClipTools({
         validateOnly: boolean,
         limit: { ...integer, minimum: 1, maximum: 100 },
       }, (args, exec) => runMotionClipAction(getMotionService(), args, { sessionId: sessionOf(exec)?.id, signal: exec?.signal })),
-    tool('clip_analyze', 'Analyze project subtitles/transcript (sentences, pauses, filler words, search matches), live editor audio (BPM beats or energetic highlights), local SHA-256 media index (scene cuts, exposure, motion, pass-1 audio loudness; mode: "media_index"), or cross-modal project search across transcripts, visual notes, and indexed media (mode: "search").', 90_000,
+    tool('clip_analyze', 'Analyze project subtitles/transcript (sentences, pauses, filler words, search matches), live editor audio (BPM beats or energetic highlights), local SHA-256 media index (scene cuts, exposure, motion, pass-1 loudness; mode: "media_index"), cross-modal project search (mode: "search"), deterministic rough-cut assembly plan (mode: "plan"), or timeline improvement diagnostics and fix ops (mode: "improve").', 90_000,
       {
         ...mediaSourceFields,
         ...targetArgs,
-        mode: required(choices('transcript', 'beats', 'highlights', 'media_index', 'search')),
+        mode: required(choices('transcript', 'beats', 'highlights', 'media_index', 'search', 'plan', 'improve')),
         captionTrackId: string(256),
         minPauseSec: { type: 'number', minimum: 0.05, maximum: 60 },
         keepPauseSec: { type: 'number', minimum: 0, maximum: 60 },
@@ -979,10 +1069,21 @@ export function createClipTools({
         sceneThreshold: { type: 'number', minimum: 0.05, maximum: 0.95 },
         maxSceneCuts: { type: 'integer', minimum: 1, maximum: 500 },
         force: boolean,
+        style: choices(...PLAN_STYLES),
+        targetDurationSec: { type: 'number', minimum: 1, maximum: 3600 },
+        aspectRatio: choices('16:9', '9:16', '1:1', '4:5', '21:9'),
+        beats: arrayOf(seconds, 1000, 2),
+        maxClips: { ...integer, minimum: 1, maximum: 60 },
+        targetLufs: { type: 'number', minimum: -36, maximum: -5 },
+        maxStaticShotSec: { type: 'number', minimum: 2, maximum: 60 },
+        focus: arrayOf(choices(...IMPROVE_FOCUS_AREAS), 6, 1),
       }, async (args, exec) => {
         const mediaIndexOnlyKeys = ['path', 'sourceUrl', 'libraryAssetId', 'fileId', 'canvasNodeId', 'outputIndex', 'projectAssetId', 'workspaceId', 'motionClipId', 'sceneThreshold', 'maxSceneCuts', 'force']
+        const singleMediaIndexKeys = ['mediaId', 'path', 'sourceUrl', 'libraryAssetId', 'fileId', 'canvasNodeId', 'outputIndex', 'projectAssetId', 'workspaceId', 'motionClipId']
+        const plannerOnlyKeys = ['style', 'targetDurationSec', 'aspectRatio', 'beats', 'maxClips', 'targetLufs', 'maxStaticShotSec', 'focus']
+
         if (args.mode === 'media_index') {
-          for (const key of ['captionTrackId', 'minPauseSec', 'keepPauseSec', 'fillerPhrases', 'query', 'clipId', 'minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'limit', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec', 'windowInstanceId', 'nodeId']) {
+          for (const key of ['captionTrackId', 'minPauseSec', 'keepPauseSec', 'fillerPhrases', 'query', 'clipId', 'minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec', 'windowInstanceId', 'nodeId', ...plannerOnlyKeys]) {
             if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in media_index analysis mode.`)
           }
           validateMediaIndexOptions({
@@ -991,6 +1092,47 @@ export function createClipTools({
             force: args.force,
           })
           const session = sessionOf(exec)
+          const hasSingleSelector = singleMediaIndexKeys.some((key) => args[key] !== undefined)
+          if (!hasSingleSelector && args.projectId !== undefined) {
+            if (args.limit !== undefined && (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > 25)) {
+              throw ClipDomainError.invalidJson('limit must be an integer between 1 and 25 in project media_index mode.')
+            }
+            const loaded = loadAuthorizedProject(args.projectId, exec)
+            const indexed = await indexProjectMedia({
+              project: loaded.project,
+              paths: store.paths,
+              indexStore,
+              sceneThreshold: args.sceneThreshold,
+              maxSceneCuts: args.maxSceneCuts,
+              force: args.force,
+              ...(args.limit !== undefined ? { limit: args.limit } : {}),
+              signal: exec?.signal,
+              bin: mediaFfmpeg?.bin,
+              runChild: mediaFfmpeg?.runChild,
+              resolveMedia: (media) => resolveAuthorizedMediaFile(
+                { projectId: loaded.projectId, mediaId: media.id },
+                {
+                  store,
+                  paths: store.paths,
+                  sessionId: session?.id,
+                  cwd: session?.header?.cwd,
+                  getMediaResolver,
+                  getWorkflowClip,
+                  getAssetLibrary,
+                  getMotionService,
+                  signal: exec?.signal,
+                },
+              ),
+            })
+            return {
+              mode: 'media_index',
+              scope: 'project',
+              ...indexed,
+            }
+          }
+          if (args.limit !== undefined) {
+            throw ClipDomainError.invalidJson('limit is only supported when indexing a whole project in media_index mode.')
+          }
           const resolved = await resolveAuthorizedMediaFile(args, {
             store,
             paths: store.paths,
@@ -1033,6 +1175,45 @@ export function createClipTools({
         for (const key of mediaIndexOnlyKeys) {
           if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is only supported in media_index analysis mode.`)
         }
+        if (args.mode === 'plan') {
+          for (const key of ['captionTrackId', 'minPauseSec', 'keepPauseSec', 'fillerPhrases', 'query', 'clipId', 'mediaId', 'minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'limit', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec', 'windowInstanceId', 'nodeId', 'maxStaticShotSec', 'focus']) {
+            if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in plan analysis mode.`)
+          }
+          if (!args.projectId) throw ClipDomainError.invalidJson('projectId is required in plan analysis mode.')
+          const loaded = loadAuthorizedProject(args.projectId, exec)
+          return buildRoughCutPlan({
+            project: loaded.project,
+            style: args.style,
+            targetDurationSec: args.targetDurationSec,
+            aspectRatio: args.aspectRatio,
+            beats: args.beats,
+            maxClips: args.maxClips,
+            targetLufs: args.targetLufs,
+            notesStore,
+            indexStore,
+          })
+        }
+        if (args.mode === 'improve') {
+          for (const key of ['captionTrackId', 'fillerPhrases', 'query', 'clipId', 'mediaId', 'minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'limit', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec', 'windowInstanceId', 'nodeId', 'style', 'targetDurationSec', 'aspectRatio', 'beats', 'maxClips']) {
+            if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in improve analysis mode.`)
+          }
+          if (!args.projectId) throw ClipDomainError.invalidJson('projectId is required in improve analysis mode.')
+          const loaded = loadAuthorizedProject(args.projectId, exec)
+          return buildTimelineImprovements({
+            project: loaded.project,
+            revision: loaded.revision,
+            targetLufs: args.targetLufs,
+            maxStaticShotSec: args.maxStaticShotSec,
+            minPauseSec: args.minPauseSec,
+            keepPauseSec: args.keepPauseSec,
+            focus: args.focus,
+            notesStore,
+            indexStore,
+          })
+        }
+        for (const key of plannerOnlyKeys) {
+          if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is only supported in plan/improve analysis modes.`)
+        }
         if (args.mode === 'search') {
           for (const key of ['captionTrackId', 'minPauseSec', 'keepPauseSec', 'fillerPhrases', 'clipId', 'mediaId', 'minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec', 'windowInstanceId', 'nodeId']) {
             if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in search analysis mode.`)
@@ -1044,7 +1225,7 @@ export function createClipTools({
           if (args.limit !== undefined && (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > 100)) {
             throw ClipDomainError.invalidJson('limit must be an integer between 1 and 100 in search mode.')
           }
-          const loaded = store.load(assertProjectId(args.projectId))
+          const loaded = loadAuthorizedProject(args.projectId, exec)
           return {
             mode: 'search',
             ...await searchProjectMedia({
@@ -1110,19 +1291,40 @@ export function createClipTools({
       }),
     tool('clip_open', 'Open a specific Clip project in its native standalone tab or canvas node. Use only when the user requests opening it.', 25_000,
       { ...targetArgs, ...bindingArgs, projectId: required(projectIdArg) }, (args, exec) => openProject(args, exec)),
-    tool('clip_get', 'Read a native Clip snapshot with revision and revisionEpoch. Prefers the visible editor, or reads a saved project by ID. A live read also returns windowInstanceId. Views: summary, tracks, clips, full. Times are seconds.', 15_000,
+    tool('clip_get', 'Read a native Clip snapshot with revision and revisionEpoch. Prefers the visible editor, or reads a saved project by ID (or an open shadow draft via draftId). A live read also returns windowInstanceId. Views: summary, tracks, clips, full. Times are seconds.', 15_000,
       { ...targetArgs, ...viewArgs }, async (args, exec) => {
         if (args.fromSec !== undefined && args.toSec !== undefined && args.toSec < args.fromSec) {
           throw ClipDomainError.invalidJson('toSec must be at least fromSec.')
         }
+        if (args.draftId !== undefined && !isValidDraftId(args.draftId)) {
+          throw ClipDomainError.invalidJson('draftId must be a valid draft identifier.')
+        }
         targetFor(args)
         const liveResult = await live('clip_get', 10_000, { ...args, view: args.view ?? 'summary' }, exec, { savedFallback: true, validateResult: validateRead })
         const envelope = liveResult ? null : store.load(assertProjectId(args.projectId))
-        const snapshot = liveResult ?? JSON.parse(JSON.stringify(nativeProjectView(envelope, args)))
+        let snapshot
+        let mediaSourceItems = envelope?.project?.mediaLibrary?.items
+        if (liveResult) {
+          snapshot = liveResult
+        } else if (args.draftId !== undefined) {
+          const sessionId = sessionOf(exec)?.id
+          const draftView = headlessEdit.getShadowDraft(envelope.projectId, args.draftId, {
+            sessionId,
+            expectedRevision: envelope.revision,
+            envelope,
+          })
+          mediaSourceItems = draftView.project?.mediaLibrary?.items
+          snapshot = {
+            ...JSON.parse(JSON.stringify(nativeProjectView({ ...envelope, project: draftView.project }, args))),
+            draft: draftView.draft,
+          }
+        } else {
+          snapshot = JSON.parse(JSON.stringify(nativeProjectView(envelope, args)))
+        }
         if (snapshot?.view === 'full' && Array.isArray(snapshot.media) && snapshot.media.length > 0) {
           return {
             ...snapshot,
-            media: await notesStore.enrichMediaList(snapshot.media, envelope?.project?.mediaLibrary?.items),
+            media: await notesStore.enrichMediaList(snapshot.media, mediaSourceItems),
           }
         }
         return snapshot
@@ -1138,15 +1340,20 @@ export function createClipTools({
           required: ['revision', 'revisionEpoch'],
         },
       }),
-    tool('clip_edit', 'Apply an atomic OpenReel edit batch. Routes through the visible editor when it holds an active lease; executes headlessly on saved projectId when no live editor holds a lease or retained canvas. All times are seconds. validateOnly checks a batch without saving. Set confirmDestructive only with explicit user intent to delete a populated track or clear the timeline.', 180_000,
-      { ...targetArgs, ...revisionArgs, description: required(string(300)), operations: required(arrayOf(editUnion, 100, 1)),
-        validateOnly: boolean, confirmDestructive: boolean }, (args, exec) => {
+    tool('clip_edit', 'Apply an atomic OpenReel edit batch or manage a multi-turn shadow draft transaction (draft: { action: stage | inspect | commit | discard, draftId? }). Routes through the visible editor when it holds an active lease; executes headlessly on saved projectId when no live editor holds a lease or retained canvas. All times are seconds. validateOnly checks a batch without saving. Set confirmDestructive only with explicit user intent to delete a populated track or clear the timeline.', 180_000,
+      { ...targetArgs, ...revisionArgs, description: required(string(300)), operations: arrayOf(editUnion, 100, 0),
+        draft: draftArgs, validateOnly: boolean, confirmDestructive: boolean }, (args, exec) => {
         if (!args.description.trim()) throw ClipDomainError.invalidJson('description is required.')
+        const draftOption = validateDraftOption(args.draft, {
+          operations: args.operations,
+          validateOnly: args.validateOnly === true,
+        })
         const normalized = {
           ...args,
           description: args.description.trim(),
           validateOnly: args.validateOnly === true,
           confirmDestructive: args.confirmDestructive === true,
+          ...(draftOption ? { draft: draftOption } : {}),
         }
         const session = sessionOf(exec)
         const cwd = session?.header?.cwd
@@ -1315,7 +1522,7 @@ export function registerClipTools(ctx, tools) {
   else register()
 }
 
-export const CLIP_PROMPT = `Use OmniMux Clip tools to read or operate the right-side OpenReel editor. Before editing, read the target with live or saved clip_get and reuse its revision and revisionEpoch as baseRevision and baseRevisionEpoch for the same project and window. All tool times are seconds.
-Use clip_look_media to inspect unplaced or project video/image assets via timestamped JPEG contact sheets before editing, and clip_note_media to cache concise SHA-256 visual notes (auto-surfaced in clip_get and invalidated if bytes change). Use clip_get or clip_diagnostics to read saved projects and diagnose offline/drifted media reasons. Use clip_templates to discover built-in or asset-library graphic templates, editing templates, text animation presets, and color look presets (kind: "look") before applying them. Use clip_recipes to list, read or validate saved replication recipes, clip_recipe_save to create or update one, clip_recipe_export to reverse-extract a recipe from a saved project timeline, and clip_recipe_batch to replicate one recipe across multiple products sequentially (see skills/clip-recreate/SKILL.md). Use clip_analyze to inspect subtitles/pauses/filler words (mode: "transcript", supports live or saved projects), run local BPM beat and highlight analysis on open editor audio (mode: "beats" | "highlights"), build cached SHA-256 scene/signal/loudness indexes for media assets (mode: "media_index"), or search across project transcripts, visual notes, and indexed media (mode: "search"). When AMBIGUOUS_TARGET lists multiple projects or windows, resolve the target from the user's instruction or ask which one they mean. Use clip_open when asked to open a specific editor, or pass autoOpen=true with projectId on clip_snapshot/clip_export when the target project is not yet open.
-Use clip_edit for the requested changes (including import_media, relink_media, set_speed_ramp, set_transform, set_grade, freeze_frame, reverse_clip, detach_audio, duplicate_clip, add_solid, set_sequence, set_in_out, set_track_state with solo/gainDb, set_volume with fadeInSec/fadeOutSec/voiceIsolation, add_graphic_instance/update_graphic_params/remove_graphic_instance, apply_editing_template, set_keyframes, set_text_animation, import_subtitles, set_caption_style, cut_transcript_ranges, set_marker, remove_marker, set_audio_ducking, and sync_clips_to_beats), optionally with validateOnly first. When a saved projectId has no active live editor lease or retained canvas, clip_edit executes deterministically headlessly against the saved Host project (note sync_clips_to_beats requires explicit beats[] when headless); when a live editor holds the project, it routes exclusively to the live editor. Set confirmDestructive only with explicit user intent to delete a populated track or clear the timeline. Use clip_motion_clip for sandboxed code-driven shots (charts/UI/3D), then import_media or relink_media(allowVersionUpdate=true) via motionClipId (see skills/clip-motion-code/SKILL.md). Use clip_export only on an explicit export request, with confirm=true (optionally passing aspectShape such as 9:16/1:1/4:5 with reframe { x, y }, rangeOnly/fromSec/toSec, and loudnessTargetLufs such as -14 with truePeakLimitDbtp such as -1.5).
+export const CLIP_PROMPT = `Use OmniMux Clip tools to read or operate the right-side OpenReel editor. Before editing, read the target with live or saved clip_get and reuse its revision and revisionEpoch as baseRevision and baseRevisionEpoch for the same project and window. When <ui_context> includes mentionedClipEntities or frozen: true (playheadSec, inOut, selectedClips), treat those resolved IDs and timecodes as the user's primary target instead of guessing. All tool times are seconds.
+Use clip_look_media to inspect unplaced or project video/image assets via timestamped JPEG contact sheets before editing, and clip_note_media to cache concise SHA-256 visual notes (auto-surfaced in clip_get and invalidated if bytes change). Use clip_get or clip_diagnostics to read saved projects and diagnose offline/drifted media reasons. Use clip_templates to discover built-in or asset-library graphic templates, editing templates, text animation presets, and color look presets (kind: "look") before applying them. Use clip_recipes to list, read or validate saved replication recipes, clip_recipe_save to create or update one, clip_recipe_export to reverse-extract a recipe from a saved project timeline, and clip_recipe_batch to replicate one recipe across multiple products sequentially (see skills/clip-recreate/SKILL.md). Use clip_analyze to inspect subtitles/pauses/filler words (mode: "transcript", supports live or saved projects), run local BPM beat and highlight analysis on open editor audio (mode: "beats" | "highlights"), build cached SHA-256 scene/signal/loudness indexes for a single asset or an entire project (mode: "media_index", with visualTags + bilingual search via mode: "search"), synthesize a deterministic zero-LLM rough-cut assembly batch (mode: "plan", returning ready clip_edit operations), or self-audit an existing timeline into an ordered non-destructive fix plan (mode: "improve"). When AMBIGUOUS_TARGET lists multiple projects or windows, resolve the target from the user's instruction or ask which one they mean. Use clip_open when asked to open a specific editor, or pass autoOpen=true with projectId on clip_snapshot/clip_export when the target project is not yet open.
+Use clip_edit for the requested changes (including import_media, relink_media, set_speed_ramp, set_transform, set_grade, freeze_frame, reverse_clip, detach_audio, duplicate_clip, add_solid, set_sequence, set_in_out, set_track_state with solo/gainDb, set_volume with fadeInSec/fadeOutSec/voiceIsolation, add_graphic_instance/update_graphic_params/remove_graphic_instance, apply_editing_template, set_keyframes, set_text_animation, import_subtitles, set_caption_style, cut_transcript_ranges, set_marker, remove_marker, set_audio_ducking, and sync_clips_to_beats), optionally with validateOnly first, or pass draft: { action: "stage" | "inspect" | "commit" | "discard", draftId? } to stage multi-turn edits off-store (readable via clip_get({ draftId })) and compact all net non-noop changes into a single undo entry on commit (no-op commits skip saving and undo history). When a saved projectId has no active live editor lease or retained canvas, clip_edit executes deterministically headlessly against the saved Host project (note sync_clips_to_beats requires explicit beats[] when headless); when a live editor holds the project, it routes exclusively to the live editor. Set confirmDestructive only with explicit user intent to delete a populated track or clear the timeline. Use clip_motion_clip for sandboxed code-driven shots (charts/UI/3D), then import_media or relink_media(allowVersionUpdate=true) via motionClipId (see skills/clip-motion-code/SKILL.md). Use clip_export only on an explicit export request, with confirm=true (optionally passing aspectShape such as 9:16/1:1/4:5 with reframe { x, y }, rangeOnly/fromSec/toSec, and loudnessTargetLufs such as -14 with truePeakLimitDbtp such as -1.5).
 On REVISION_CONFLICT, read the current revision and reconsider the edit. For outcome-unknown, recheck the same request ID. Follow skills/clip-craft/SKILL.md for editing decisions and skills/clip-recreate/SKILL.md for reference recreation workflows.`

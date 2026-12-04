@@ -11,6 +11,7 @@ const built = await build({
   stdin: {
     contents: `export { executeNativeAnalyze } from './live/native-analyze';
       export { executeNativeEdit } from './live/native-edit';
+      export { clearLiveShadowDrafts, liveShadowDrafts } from './live/live-shadow-drafts';
       export { captureNativeFrames, executeNativeView, readNativeSnapshot } from './live/native-view';
       export { useProjectStore } from './openreel/web/stores/project-store';
       export { useTimelineStore } from './openreel/web/stores/timeline-store';
@@ -59,7 +60,7 @@ globalThis.OffscreenCanvas = TestCanvas
 globalThis.self = {}
 const module = { exports: {} }
 new Function('require', 'module', 'exports', built.outputFiles[0].text)(require, module, module.exports)
-const { BeatDetectionEngine, executeNativeAnalyze, executeNativeEdit, captureNativeFrames, executeNativeView, readNativeSnapshot, useProjectStore,
+const { BeatDetectionEngine, clearLiveShadowDrafts, executeNativeAnalyze, executeNativeEdit, captureNativeFrames, executeNativeView, readNativeSnapshot, liveShadowDrafts, useProjectStore,
   useTimelineStore, useUIStore, useEngineStore, getMediaEngine, EffectsBridge, getMediaBridge,
   shouldProbeAudioStreamsWithFfmpeg, projectAssetUrlFromHandle } = module.exports
 mock.method(EffectsBridge.prototype, 'initialize', async () => {})
@@ -79,6 +80,7 @@ const undoCount = () => store().actionHistory.getUndoStackSize()
 const clipOn = (trackId, clipId, startSec = 0, durationSec = 4) => ({ type: 'add_clip', trackId, clipId, mediaId: 'source', startSec, durationSec })
 
 beforeEach(() => {
+  clearLiveShadowDrafts()
   store().createNewProject('Native test', { width: 320, height: 180, frameRate: 30 })
   const project = store().project
   useProjectStore.setState({ project: { ...project, mediaLibrary: { ingestPreset: 'proxy', items: [media] } } })
@@ -1337,4 +1339,158 @@ test('R1.5 beat detection: compressed commercial audio with continuous bed, ster
   assert.ok(Number.isFinite(directStereoNaN.bpm) && Math.abs(directStereoNaN.bpm - 128) <= 4 && directStereoNaN.confidence > 0.3)
   assert.ok(directStereoNaN.beats.every((b) => Number.isFinite(b.time) && Number.isFinite(b.strength)))
   assert.ok(directStereoNaN.downbeats.every((d) => Number.isFinite(d)))
+})
+
+test('P3-D live shadow draft stages multi-turn edits off-store, compacts into ONE Undo entry, and skips empty/no-op commits', async () => {
+  const seed = await edit([
+    { type: 'add_track', trackType: 'video', trackId: 'video-main', name: 'Main' },
+    { type: 'add_track', trackType: 'text', trackId: 'text-main', name: 'Captions' },
+    clipOn('video-main', 'hero', 0, 6),
+  ], {}, { assertCurrent })
+  assert.equal(seed.undoStep, true)
+  assert.equal(undoCount(), 1)
+  const baselineProject = state()
+  const rawStoreProject = store().project
+  let rev = 1
+
+  // Stage 1: speed + marker off-store
+  const stage1 = await edit(
+    [
+      { type: 'set_speed', clipId: 'hero', speed: 2 },
+      { type: 'set_marker', timeSec: 1.5, label: 'Beat' },
+    ],
+    { description: 'P3-D Stage 1', draft: { action: 'stage' } },
+    { revision: () => rev },
+  )
+  assert.equal(stage1.undoStep, false)
+  assert.equal(stage1.persisted, false)
+  assert.equal(undoCount(), 1)
+  assert.equal(clip('hero').speed ?? 1, 1)
+  assert.equal(store().project, rawStoreProject)
+  assert.deepEqual(state(), baselineProject)
+  const draftId = stage1.draft.draftId
+
+  // Stage 2: add text overlay + adjust volume
+  const stage2 = await edit(
+    [
+      { type: 'add_text', trackId: 'text-main', clipId: 'title-p3d', content: 'Shadow Hook', startSec: 0, durationSec: 2 },
+      { type: 'set_volume', clipId: 'hero', volume: 0.7 },
+    ],
+    { description: 'P3-D Stage 2', draft: { action: 'stage', draftId } },
+    { revision: () => rev },
+  )
+  assert.equal(stage2.undoStep, false)
+  assert.equal(undoCount(), 1)
+  assert.equal(state().textClips.length, 0)
+  assert.equal(stage2.draft.stagedBatchCount, 2)
+
+  // Live draft projection via readNativeSnapshot sees uncommitted edits without mutating UI
+  const draftSnap = readNativeSnapshot({ draftId, view: 'full', revision: rev, revisionEpoch: 0 })
+  assert.equal(draftSnap.clips.find((c) => c.id === 'hero').speed, 2)
+  assert.equal(draftSnap.clips.find((c) => c.id === 'hero').volume, 0.7)
+  assert.equal(draftSnap.markers.length, 1)
+  assert.equal(draftSnap.textClips === undefined ? draftSnap.clips.some((c) => c.id === 'title-p3d') : false, true)
+  assert.equal(draftSnap.draft.draftId, draftId)
+  assert.equal(draftSnap.draft.isNoop, false)
+
+  // Commit with trailing set_in_out compacts all 3 staged turns into ONE single Undo step
+  const committed = await edit(
+    [{ type: 'set_in_out', inSec: 0.25, outSec: 2.5 }],
+    { description: 'Compacted 3-turn shadow draft', draft: { action: 'commit', draftId } },
+    { revision: () => rev },
+  )
+  rev += 1
+  assert.equal(committed.undoStep, true)
+  assert.equal(committed.compactedIntoSingleUndo, true)
+  assert.equal(committed.compactedNoop, false)
+  assert.equal(committed.draft.status, 'committed')
+  assert.equal(undoCount(), 2)
+  assert.equal(undoLabel(), 'Compacted 3-turn shadow draft')
+  assert.equal(clip('hero').speed, 2)
+  assert.equal(clip('hero').volume, 0.7)
+  assert.equal(timeline().loopStart, 0.25)
+  assert.equal(timeline().loopEnd, 2.5)
+  assert.equal(liveShadowDrafts.stats().size, 0)
+
+  // ONE single undo() reverts every staged change (including useTimelineStore loopRange!) back to pre-draft state
+  await store().undo()
+  assert.equal(undoCount(), 1)
+  assert.equal(clip('hero').speed ?? 1, 1)
+  assert.equal(clip('hero').volume ?? 1, 1)
+  assert.equal(state().timeline.markers?.length ?? 0, 0)
+  assert.equal(state().textClips.length, 0)
+  assert.equal(state().timeline.inOut, undefined)
+  assert.equal(timeline().loopEnabled, false)
+  assert.equal(timeline().loopStart, 0)
+  assert.equal(timeline().loopEnd, 0)
+
+  // Single redo() brings all 3 staged turns and loopRange back together
+  await store().redo()
+  assert.equal(undoCount(), 2)
+  assert.equal(clip('hero').speed, 2)
+  assert.equal(clip('hero').volume, 0.7)
+  assert.equal(timeline().loopEnabled, true)
+  assert.equal(timeline().loopStart, 0.25)
+  assert.equal(timeline().loopEnd, 2.5)
+
+  // Direct set_in_out clear + undo restores loopEnabled=true on useTimelineStore
+  const clearedLoop = await edit(
+    [{ type: 'set_in_out', clear: true }],
+    { description: 'Clear inOut range' },
+    { revision: () => rev },
+  )
+  assert.equal(clearedLoop.undoStep, true)
+  assert.equal(timeline().loopEnabled, false)
+  await store().undo()
+  assert.equal(timeline().loopEnabled, true)
+  assert.equal(timeline().loopStart, 0.25)
+  assert.equal(timeline().loopEnd, 2.5)
+
+  // Live round-trip no-op commit skips commitEditSnapshot & Undo stack completely
+  const noop1 = await edit(
+    [{ type: 'set_marker', timeSec: 1.0, label: 'Tmp' }],
+    { description: 'Live noop stage 1', draft: { action: 'stage' } },
+    { revision: () => rev },
+  )
+  const tempMarkerId = noop1.results[0].markerId
+  await edit(
+    [{ type: 'remove_marker', markerId: tempMarkerId }],
+    { description: 'Live noop stage 2', draft: { action: 'stage', draftId: noop1.draft.draftId } },
+    { revision: () => rev },
+  )
+  const noopCommit = await edit(
+    [],
+    { description: 'Live noop commit', draft: { action: 'commit', draftId: noop1.draft.draftId } },
+    { revision: () => rev },
+  )
+  assert.equal(noopCommit.undoStep, false)
+  assert.equal(noopCommit.persisted, false)
+  assert.equal(noopCommit.compactedNoop, true)
+  assert.equal(undoCount(), 2)
+  assert.equal(liveShadowDrafts.stats().size, 0)
+
+  // Live store change invalidates open draft with REVISION_CONFLICT while discard stays allowed
+  const openBeforeManual = await edit(
+    [{ type: 'set_marker', timeSec: 0.5, label: 'StaleLive' }],
+    { description: 'Stage before manual edit', draft: { action: 'stage' } },
+    { revision: () => rev },
+  )
+  const staleLiveId = openBeforeManual.draft.draftId
+  await store().undo()
+  rev += 1
+  await assert.rejects(
+    edit(
+      [],
+      { description: 'Stale commit', draft: { action: 'commit', draftId: staleLiveId } },
+      { revision: () => rev },
+    ),
+    (e) => e.code === 'REVISION_CONFLICT',
+  )
+  const discarded = await edit(
+    [],
+    { description: 'Discard stale live draft', draft: { action: 'discard', draftId: staleLiveId } },
+    { revision: () => rev },
+  )
+  assert.equal(discarded.draft.status, 'discarded')
+  assert.equal(liveShadowDrafts.stats().size, 0)
 })

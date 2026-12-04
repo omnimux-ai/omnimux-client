@@ -14,6 +14,7 @@ import { analyzeProjectTranscript } from '../timeline/analyzeTranscript.js'
 import { items, mediaContentDigest, sha256Digest } from '../timeline/nativeProjectFields.js'
 import { probeMediaStreams } from './contactSheet.js'
 import { parseLoudnormJson } from './loudness.js'
+import { deriveVisualTagsFromIndex, expandQueryWithSynonyms } from './visualSynonyms.js'
 
 const INDEX_SCHEMA_VERSION = 1
 const DEFAULT_SCENE_THRESHOLD = 0.3
@@ -117,7 +118,7 @@ function sanitizeStoredIndex(raw) {
   const displayName = cleanText(raw.displayName, MAX_DISPLAY_NAME_CHARS)
   const videoQuality = sanitizeVideoQuality(raw.videoQuality)
   const audio = sanitizeAudioSummary(raw.audio)
-  return {
+  const baseRecord = {
     schemaVersion: INDEX_SCHEMA_VERSION,
     sha256: raw.sha256,
     ...(displayName ? { displayName } : {}),
@@ -135,6 +136,14 @@ function sanitizeStoredIndex(raw) {
     ...(videoQuality ? { videoQuality } : {}),
     ...(audio ? { audio } : {}),
     indexedAt: Number.isFinite(raw.indexedAt) ? raw.indexedAt : 0,
+  }
+  const storedTags = Array.isArray(raw.visualTags)
+    ? raw.visualTags.map((t) => cleanText(t, 40)).filter(Boolean).slice(0, 24)
+    : []
+  const visualTags = storedTags.length > 0 ? storedTags : deriveVisualTagsFromIndex(baseRecord)
+  return {
+    ...baseRecord,
+    ...(visualTags.length > 0 ? { visualTags } : {}),
   }
 }
 
@@ -513,7 +522,7 @@ export async function indexMediaFile({
     audio = summarizeAudioLoudness(audioRun.stderr)
   }
 
-  const saved = await store.set(digest, {
+  const draftPayload = {
     schemaVersion: INDEX_SCHEMA_VERSION,
     sha256: digest,
     ...(displayName ? { displayName: cleanText(displayName, MAX_DISPLAY_NAME_CHARS) } : {}),
@@ -530,13 +539,18 @@ export async function indexMediaFile({
     sceneCutsTruncated,
     ...(videoQuality ? { videoQuality } : {}),
     ...(audio ? { audio } : {}),
+  }
+  const visualTags = deriveVisualTagsFromIndex(draftPayload)
+  const saved = await store.set(digest, {
+    ...draftPayload,
+    ...(visualTags.length > 0 ? { visualTags } : {}),
   })
 
   return { ...saved, cached: false }
 }
 
 const CJK_RUN_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/gu
-const ASCII_TOKEN_RE = /[a-z0-9_]+/g
+const ASCII_TOKEN_RE = /[a-z0-9_:-]+/g
 
 export function tokenizeSearchQuery(rawQuery) {
   const normalized = cleanText(rawQuery, 160).normalize('NFKC').toLowerCase()
@@ -545,7 +559,14 @@ export function tokenizeSearchQuery(rawQuery) {
   }
   const tokens = new Set()
   for (const m of normalized.matchAll(ASCII_TOKEN_RE)) {
-    if (m[0]) tokens.add(m[0])
+    const cleaned = m[0]?.replace(/^[:-]+|[:-]+$/g, '')
+    if (!cleaned) continue
+    tokens.add(cleaned)
+    if (cleaned.includes('-') || cleaned.includes(':')) {
+      for (const part of cleaned.split(/[:-]+/)) {
+        if (part) tokens.add(part)
+      }
+    }
   }
   for (const m of normalized.matchAll(CJK_RUN_RE)) {
     const run = m[0]
@@ -560,9 +581,12 @@ export function tokenizeSearchQuery(rawQuery) {
     }
   }
   if (tokens.size === 0) tokens.add(normalized)
+  const tokenList = [...tokens]
+  const syn = expandQueryWithSynonyms({ phrase: normalized, tokens: tokenList })
   return {
     phrase: normalized,
-    tokens: [...tokens],
+    tokens: tokenList,
+    expandedTokens: syn.expandedTokens,
   }
 }
 
@@ -573,9 +597,18 @@ function scoreText(text, queryInfo, weight = 1) {
   for (const token of queryInfo.tokens) {
     if (raw.includes(token)) hits += 1
   }
+  let synHits = 0
+  if (Array.isArray(queryInfo.expandedTokens) && queryInfo.expandedTokens.length > 0) {
+    for (const syn of queryInfo.expandedTokens) {
+      if (raw.includes(syn)) {
+        synHits += 1
+        if (synHits >= 4) break
+      }
+    }
+  }
   const exactBonus = raw.includes(queryInfo.phrase) ? 6 : 0
-  if (hits === 0 && exactBonus === 0) return 0
-  return Number(((hits * 2 + exactBonus) * weight).toFixed(2))
+  if (hits === 0 && synHits === 0 && exactBonus === 0) return 0
+  return Number(((hits * 2 + synHits * 0.9 + exactBonus) * weight).toFixed(2))
 }
 
 function mediaFacetText(entry) {
@@ -583,6 +616,12 @@ function mediaFacetText(entry) {
     entry.displayName ?? '',
     entry.mediaKind,
   ]
+  const derivedTags = Array.isArray(entry.visualTags) && entry.visualTags.length > 0
+    ? entry.visualTags
+    : deriveVisualTagsFromIndex(entry)
+  if (derivedTags.length > 0) {
+    parts.push(derivedTags.join(' '))
+  }
   const q = entry.videoQuality
   if (q) {
     parts.push(q.exposure)
@@ -705,7 +744,11 @@ export async function searchProjectMedia({
     const note = notesStore ? await notesStore.get(sha256) : null
     if (note) {
       notedMediaCount += 1
-      const summaryText = [note.displayName ?? primaryRef.displayName ?? '', note.summary, ...(note.tags ?? [])].join(' ')
+      const summaryText = [
+        note.displayName ?? primaryRef.displayName ?? '',
+        note.summary,
+        ...(note.tags ?? []),
+      ].join(' ')
       const summaryScore = scoreText(summaryText, queryInfo, 1.25)
       if (summaryScore > 0) {
         matches.push({
@@ -756,6 +799,7 @@ export async function searchProjectMedia({
           mediaKind: idx.mediaKind,
           sceneCutCount: Array.isArray(idx.sceneCuts) ? idx.sceneCuts.length : 0,
           sceneCuts: Array.isArray(idx.sceneCuts) ? idx.sceneCuts.slice(0, 12) : [],
+          ...(Array.isArray(idx.visualTags) && idx.visualTags.length > 0 ? { visualTags: idx.visualTags } : {}),
           ...(idx.videoQuality ? { videoQuality: idx.videoQuality } : {}),
           ...(idx.audio ? { audio: idx.audio } : {}),
           timelineClips,
@@ -777,10 +821,278 @@ export async function searchProjectMedia({
   return {
     projectId: project.id,
     query: cleanText(query, 160),
+    ...(queryInfo.expandedTokens.length > 0 ? { expandedTerms: queryInfo.expandedTokens.slice(0, 16) } : {}),
     totalMatches: matches.length,
     count: sliced.length,
     indexedMediaCount,
     notedMediaCount,
     matches: sliced,
   }
+}
+
+/**
+ * Deduplicate and index unindexed media assets in a project (up to `limit`).
+ */
+export async function indexProjectMedia({
+  project,
+  paths,
+  indexStore,
+  resolveMedia,
+  sceneThreshold,
+  maxSceneCuts,
+  force = false,
+  limit = 12,
+  signal,
+  bin,
+  runChild,
+}) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 25) {
+    throw ClipDomainError.invalidJson('limit must be an integer between 1 and 25 when indexing project media.')
+  }
+  const opts = validateMediaIndexOptions({ sceneThreshold, maxSceneCuts, force })
+  const store = indexStore ?? createMediaIndexStore({ paths })
+  const rawItems = items(project?.mediaLibrary?.items)
+  const uniqueBySha = new Map()
+  let skippedNoDigest = 0
+
+  for (const media of rawItems) {
+    if (!media || media.isPlaceholder === true || media.missing === true) {
+      skippedNoDigest += 1
+      continue
+    }
+    const sha256 = digestOfMediaItem(media)
+    if (!sha256) {
+      skippedNoDigest += 1
+      continue
+    }
+    if (!uniqueBySha.has(sha256)) {
+      uniqueBySha.set(sha256, { media, sha256 })
+    }
+  }
+
+  let indexedCount = 0
+  let cachedCount = 0
+  let failedCount = 0
+  const uncachedTargets = []
+  const processedItems = []
+
+  // Partition cached vs uncached entries first so already-cached items never consume `limit` for new assets.
+  for (const entry of uniqueBySha.values()) {
+    const { media, sha256 } = entry
+    const displayName = cleanText(media.name, MAX_DISPLAY_NAME_CHARS)
+    if (!opts.force) {
+      const existing = await store.get(sha256)
+      if (existing
+        && Math.abs(existing.sceneThreshold - opts.sceneThreshold) < 1e-6
+        && existing.maxSceneCuts === opts.maxSceneCuts) {
+        cachedCount += 1
+        processedItems.push({
+          mediaId: media.id,
+          sha256,
+          ...(displayName ? { displayName } : {}),
+          status: 'cached',
+          cached: true,
+          visualTags: existing.visualTags ?? [],
+        })
+        continue
+      }
+    }
+    uncachedTargets.push(entry)
+  }
+
+  const skippedOverLimit = Math.max(0, uncachedTargets.length - limit)
+  const selected = uncachedTargets.slice(0, limit)
+  for (const { media, sha256 } of selected) {
+    if (signal?.aborted) {
+      throw new ClipDomainError('canceled', 'Project media indexing was canceled.')
+    }
+    const displayName = cleanText(media.name, MAX_DISPLAY_NAME_CHARS)
+    if (typeof resolveMedia !== 'function') {
+      failedCount += 1
+      processedItems.push({
+        mediaId: media.id,
+        sha256,
+        ...(displayName ? { displayName } : {}),
+        status: 'failed',
+        error: 'Media resolver is unavailable for indexing.',
+      })
+      continue
+    }
+    let resolved
+    try {
+      resolved = await resolveMedia(media)
+      const indexed = await indexMediaFile({
+        paths,
+        indexStore: store,
+        filePath: resolved.filePath,
+        sha256,
+        mimeType: resolved.mimeType ?? media.sourceFile?.type,
+        displayName: displayName || resolved.displayName,
+        sceneThreshold: opts.sceneThreshold,
+        maxSceneCuts: opts.maxSceneCuts,
+        force: opts.force,
+        signal,
+        bin,
+        runChild,
+      })
+      indexedCount += 1
+      processedItems.push({
+        mediaId: media.id,
+        sha256,
+        ...(displayName ? { displayName } : {}),
+        status: indexed.cached ? 'cached' : 'indexed',
+        cached: indexed.cached,
+        visualTags: indexed.visualTags ?? [],
+        sceneCutCount: indexed.sceneCuts?.length ?? 0,
+      })
+    } catch (error) {
+      if (error?.code === 'canceled' || signal?.aborted) throw error
+      failedCount += 1
+      processedItems.push({
+        mediaId: media.id,
+        sha256,
+        ...(displayName ? { displayName } : {}),
+        status: 'failed',
+        error: cleanText(error?.message ?? 'Media indexing failed.', 160) || 'Media indexing failed.',
+      })
+    } finally {
+      await resolved?.cleanup?.().catch(() => {})
+    }
+  }
+
+  return {
+    projectId: project.id,
+    totalMedia: rawItems.length,
+    uniqueMediaCount: uniqueBySha.size,
+    processedCount: processedItems.length,
+    indexedCount,
+    cachedCount,
+    skippedCount: skippedNoDigest + skippedOverLimit,
+    failedCount,
+    items: processedItems,
+  }
+}
+
+/**
+ * Non-blocking single-worker SHA-256 deduplicated background auto-indexer.
+ */
+export function createProjectAutoIndexer({
+  paths,
+  indexStore,
+  resolveMedia,
+  maxQueue = 32,
+  bin,
+  runChild,
+} = {}) {
+  const store = indexStore ?? createMediaIndexStore({ paths })
+  const pending = new Map()
+  let activeSha = null
+  let running = false
+  let disposed = false
+  let controller = null
+  const waiters = new Set()
+  const counters = { indexed: 0, cached: 0, failed: 0, dropped: 0 }
+
+  const notifyIdle = () => {
+    if (!running && pending.size === 0) {
+      const copy = [...waiters]
+      waiters.clear()
+      for (const resolve of copy) resolve()
+    }
+  }
+
+  async function drain() {
+    if (running || disposed) return
+    running = true
+    try {
+      while (!disposed && pending.size > 0) {
+        const nextEntry = pending.entries().next().value
+        if (!nextEntry) break
+        const [sha256, job] = nextEntry
+        pending.delete(sha256)
+        activeSha = sha256
+        controller = new AbortController()
+        let resolved
+        try {
+          const existing = await store.get(sha256)
+          if (existing) {
+            counters.cached += 1
+            continue
+          }
+          if (typeof resolveMedia !== 'function') {
+            counters.failed += 1
+            continue
+          }
+          resolved = await resolveMedia(job, controller.signal)
+          if (disposed || controller.signal.aborted) break
+          const indexed = await indexMediaFile({
+            paths,
+            indexStore: store,
+            filePath: resolved.filePath,
+            sha256,
+            mimeType: resolved.mimeType ?? job.mimeType,
+            displayName: job.displayName ?? resolved.displayName,
+            signal: controller.signal,
+            bin,
+            runChild,
+          })
+          if (indexed.cached) counters.cached += 1
+          else counters.indexed += 1
+        } catch (error) {
+          if (!disposed && error?.code !== 'canceled') {
+            counters.failed += 1
+            console.warn('[omnimux-clip] Background auto-index skipped:', sha256, error?.message ?? error)
+          }
+        } finally {
+          await resolved?.cleanup?.().catch(() => {})
+          activeSha = null
+          controller = null
+        }
+      }
+    } finally {
+      running = false
+      notifyIdle()
+    }
+  }
+
+  function enqueue(job) {
+    if (disposed) return { queued: false, reason: 'disposed' }
+    const digest = sha256Digest(job?.sha256)
+    if (!digest) return { queued: false, reason: 'invalid-sha256' }
+    if (pending.has(digest) || activeSha === digest) {
+      return { queued: false, reason: 'deduped', sha256: digest }
+    }
+    if (pending.size >= maxQueue) {
+      counters.dropped += 1
+      return { queued: false, reason: 'queue-full' }
+    }
+    pending.set(digest, { ...job, sha256: digest })
+    queueMicrotask(() => { void drain() })
+    return { queued: true, sha256: digest }
+  }
+
+  function flush() {
+    if (!running && pending.size === 0) return Promise.resolve()
+    return new Promise((resolve) => { waiters.add(resolve) })
+  }
+
+  function stats() {
+    return {
+      queued: pending.size,
+      running,
+      activeSha,
+      disposed,
+      ...counters,
+    }
+  }
+
+  function dispose() {
+    disposed = true
+    pending.clear()
+    controller?.abort()
+    controller = null
+    notifyIdle()
+  }
+
+  return { enqueue, flush, stats, dispose }
 }

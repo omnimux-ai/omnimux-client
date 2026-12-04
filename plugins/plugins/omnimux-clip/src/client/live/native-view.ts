@@ -1,5 +1,7 @@
 import { ClipDomainError } from '../../errors.js'
 import { nativeProjectView } from '../../timeline/nativeProjectView.js'
+import { computeProjectNetDiff, isValidDraftId } from '../../timeline/shadowDraft.js'
+import { liveShadowDrafts } from './live-shadow-drafts'
 import { calculateProjectDuration } from '../openreel/core/timeline/project-duration'
 import { getTimelineItems, resolveTimelineItem, getCompoundClipId } from '../openreel/core/timeline/timeline-items'
 import type { Project } from '../openreel/core/types/project'
@@ -31,6 +33,7 @@ function viewState() {
 
 interface NativeSnapshotOptions {
   revision?: number
+  revisionEpoch?: number
   updatedAt?: number
   binding?: { workspaceId: string; nodeId: string }
   view?: 'summary' | 'tracks' | 'clips' | 'full'
@@ -39,16 +42,57 @@ interface NativeSnapshotOptions {
   trackIndex?: number
   fromSec?: number
   toSec?: number
+  draftId?: string
 }
 
 /** Both saved and live projects use the same path- and Blob-free tool projection. */
 export function readNativeSnapshot(options: NativeSnapshotOptions = {}) {
-  const project = openProject().getFullProject()
+  const store = openProject()
+  const liveProject = store.getFullProject()
+  if (options.draftId !== undefined) {
+    if (!isValidDraftId(options.draftId)) {
+      throw ClipDomainError.invalidJson('draftId must be a valid draft identifier.')
+    }
+    const entry = liveShadowDrafts.get(options.draftId, { projectId: liveProject.id, sessionKey: 'live' })
+    const expectedRevision = options.revision ?? 0
+    const expectedEpoch = options.revisionEpoch ?? 0
+    if (
+      entry.baseRevision !== expectedRevision
+      || entry.baseRevisionEpoch !== expectedEpoch
+      || entry.baseProjectRef !== store.project
+      || entry.baseActionExecutorRef !== store.actionExecutor
+    ) {
+      throw ClipDomainError.revisionConflict(
+        expectedRevision,
+        'The live timeline changed after this shadow draft was opened. Re-read with clip_get and stage a new draft.',
+        expectedEpoch,
+      )
+    }
+    const draftProject = entry.workingProject
+    const netDiff = computeProjectNetDiff(entry.baseProject, draftProject)
+    const projection = nativeProjectView({
+      projectId: draftProject.id,
+      project: { ...draftProject, timeline: { ...draftProject.timeline, duration: calculateProjectDuration(draftProject) } },
+      revision: options.revision,
+      updatedAt: options.updatedAt ?? entry.updatedAt,
+      binding: options.binding,
+    }, { view: 'full', ...options, ...viewState() })
+    return {
+      ...projection,
+      draft: {
+        draftId: entry.draftId,
+        baseRevision: entry.baseRevision,
+        stagedBatchCount: entry.stagedBatchCount,
+        stagedOperationCount: entry.stagedOperationCount,
+        isNoop: netDiff.isNoop,
+      },
+    }
+  }
   return nativeProjectView({
-    projectId: project.id,
-    project: { ...project, timeline: { ...project.timeline, duration: calculateProjectDuration(project) } },
+    projectId: liveProject.id,
+    project: { ...liveProject, timeline: { ...liveProject.timeline, duration: calculateProjectDuration(liveProject) } },
     revision: options.revision,
-    updatedAt: options.updatedAt ?? project.modifiedAt,
+    updatedAt: options.updatedAt ?? liveProject.modifiedAt,
     binding: options.binding,
   }, { view: 'full', ...options, ...viewState() })
 }

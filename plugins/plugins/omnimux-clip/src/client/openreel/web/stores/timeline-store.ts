@@ -5,6 +5,7 @@ import {
   subscribeWithSelector,
   type PersistStorage,
 } from "zustand/middleware";
+import { sharedPlaybackGate } from "../../core/playback/playback-gate";
 
 export const TIMELINE_WORKSPACE_STORAGE_KEY = "openreel-timeline-workspace";
 
@@ -454,4 +455,19 @@ export const useTimelineStore = create<TimelineState>()(
       },
     ),
   ),
+);
+
+useTimelineStore.subscribe(
+  (state) => ({ playing: state.playbackState === "playing", scrubbing: state.isScrubbing }),
+  (next, prev) => {
+    if (next.playing !== prev.playing) {
+      sharedPlaybackGate.setReason("playback", next.playing);
+    }
+    if (next.scrubbing !== prev.scrubbing) {
+      sharedPlaybackGate.setReason("scrub", next.scrubbing);
+    }
+  },
+  {
+    equalityFn: (a, b) => a.playing === b.playing && a.scrubbing === b.scrubbing,
+  },
 );

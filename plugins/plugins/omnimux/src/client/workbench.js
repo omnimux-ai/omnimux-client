@@ -44,11 +44,18 @@ import {
   workbenchSplitMaxPanelPx,
 } from './workbench/geometry.js'
 import {
+  consumeClipTurnFreeze,
   formatCompactContextBlock,
   getActiveSurface,
+  getClipMentionCatalog,
   getUiContext,
+  notifyClipContextChanged,
+  registerClipMentionCatalog,
   registerContextContributor,
   resetWorkbenchContextContributors,
+  setClipContextOverrideProvider,
+  subscribeClipContextChanged,
+  subscribeClipMentionCatalog,
   unregisterContextContributor,
 } from './workbench/context.js'
 import {
@@ -299,6 +306,13 @@ function createApi() {
     hydrateConversationCollapsed,
     registerContextContributor,
     unregisterContextContributor,
+    registerClipMentionCatalog,
+    getClipMentionCatalog,
+    subscribeClipMentionCatalog,
+    notifyClipContextChanged,
+    subscribeClipContextChanged,
+    setClipContextOverrideProvider,
+    consumeClipTurnFreeze,
     getActiveSurface,
     getUiContext,
     formatCompactContextBlock,

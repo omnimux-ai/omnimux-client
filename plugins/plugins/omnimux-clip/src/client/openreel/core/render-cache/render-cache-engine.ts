@@ -410,6 +410,9 @@ export class RenderCache {
       }
       return finish("completed");
     } catch (error) {
+      if (abort.signal.aborted || this.disposed) {
+        return finish("canceled");
+      }
       return finish("failed", error instanceof Error ? error.message : String(error));
     }
   }

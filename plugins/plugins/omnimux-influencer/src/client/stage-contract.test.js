@@ -7,6 +7,11 @@ import { fileURLToPath } from 'node:url'
 import { buildSync } from 'esbuild'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
+import {
+  formatHistoryTaskTitle,
+  formatHistoryTimeAgo,
+  taskProgressPercent,
+} from './domain/history-helpers.js'
 import { clampMotionParams, resolveEffectiveRoleConfig } from './domain/model-eligibility.js'
 import { zh, en } from './locales.js'
 import { STYLES } from './styles.js'
@@ -87,6 +92,8 @@ const { registerMoreMenuEntry, INFLUENCER_EXPLORE_ITEM_ID, INFLUENCER_TAB_ID } =
 
 const taxonomy = JSON.parse(readFileSync(join(pkgRoot, 'data', 'taxonomy.json'), 'utf8'))
 const tZh = (k) => (typeof zh[k] === 'string' ? zh[k] : k)
+const enLookup = new Map(Object.entries(en))
+const tEn = (k) => (typeof enLookup.get(k) === 'string' ? enLookup.get(k) : k)
 
 describe('omnimux-influencer client bundle & stage contract', () => {
   it('contains zero middle-dot separators in bilingual locales, covers conflict/status keys, and builds bundle', () => {
@@ -112,6 +119,22 @@ describe('omnimux-influencer client bundle & stage contract', () => {
       'composing',
       'ready',
       'Upload file',
+      'View details',
+      'More actions',
+      'Cat character',
+      'Dog character',
+      'Reference character',
+      'Character replace',
+      'Portrait',
+      'Edit',
+      'Just now',
+      '{{n}} minutes ago',
+      '{{n}} hours ago',
+      '{{n}} days ago',
+      '{{n}} months ago',
+      '{{n}} years ago',
+      'Video file',
+      'Viral Recreate',
     ]
     for (const key of dynamicKeys) {
       assert.equal(typeof zh[key], 'string', `zh missing dynamic key "${key}"`)
@@ -1627,6 +1650,253 @@ describe('omnimux-influencer client bundle & stage contract', () => {
       else window.__omnimuxQuota = prevQuota
       if (prevAuth === undefined) delete window.__omnimuxAuth
       else window.__omnimuxAuth = prevAuth
+      host.remove()
+    }
+  })
+
+  it('formats Asset-Library-aligned history titles, relative times, and progress percentages without middle dots', () => {
+    const humanTask = {
+      task_id: 'inf_aaa111',
+      kind: 'sheet',
+      properties: {
+        input: JSON.stringify({
+          tier: 'normal',
+          selection: { gender: ['non_binary'], age: ['adult'], ethnicity_origin_base: ['european'] },
+          brief: '',
+        }),
+      },
+    }
+    assert.equal(formatHistoryTaskTitle(humanTask, { taxonomy, t: tZh }), '角色 非二元性别 成年 欧洲裔')
+    assert.equal(formatHistoryTaskTitle(humanTask, { taxonomy, t: tEn }), 'Character Non-binary Adult European')
+
+    const catTask = {
+      task_id: 'inf_cat222',
+      kind: 'sheet',
+      properties: {
+        input: JSON.stringify({
+          tier: 'cats',
+          selection: { animal_breed: ['cat_british_shorthair'], coat_color: ['coat_white'] },
+        }),
+      },
+    }
+    assert.equal(formatHistoryTaskTitle(catTask, { taxonomy, t: tZh }), '猫咪角色 英国短毛猫 白色')
+
+    const editTask = {
+      task_id: 'inf_edit999111',
+      kind: 'sheet',
+      properties: { input: JSON.stringify({ tier: 'normal', image_mode: 'edit', selection: {} }) },
+    }
+    assert.equal(formatHistoryTaskTitle(editTask, { taxonomy, t: tZh }), '参考角色 999111')
+
+    const videoTask = {
+      task_id: 'inf_vid888222',
+      kind: 'motion',
+      prompt: 'Streetwear run\nwith smooth tracking',
+    }
+    assert.equal(formatHistoryTaskTitle(videoTask, { taxonomy, t: tZh }), 'Streetwear run with smooth tracking')
+    assert.equal(
+      formatHistoryTaskTitle({ task_id: 'inf_rec123456', kind: 'recreate' }, { taxonomy, t: tZh }),
+      '爆款复刻 123456',
+    )
+
+    const now = Date.UTC(2026, 11, 3, 12, 0, 0)
+    assert.equal(formatHistoryTimeAgo(now - 20_000, tZh, now), '刚刚')
+    assert.equal(formatHistoryTimeAgo(now - 3 * 60_000, tZh, now), '3分钟前')
+    assert.equal(formatHistoryTimeAgo(now - 2 * 3600_000, tZh, now), '2小时前')
+    assert.equal(formatHistoryTimeAgo(now - 5 * 86400_000, tZh, now), '5天前')
+    assert.equal(formatHistoryTimeAgo(now - 62 * 86400_000, tZh, now), '2个月前')
+    assert.equal(formatHistoryTimeAgo(now - 400 * 86400_000, tZh, now), '1年前')
+    assert.equal(formatHistoryTimeAgo(null, tZh, now), '—')
+
+    assert.equal(taskProgressPercent({ progress: '65%' }), 65)
+    assert.equal(taskProgressPercent({ progress: '0%' }), 1)
+    assert.equal(taskProgressPercent({ progress: '' }), 10)
+  })
+
+  it('renders HistoryPanel using shared 16:10 tray MediaCard with menu, quick actions, and isolated clicks', async () => {
+    const prevFetch = globalThis.fetch
+    const prevQuota = window.__omnimuxQuota
+    const postCalls = []
+    const now = Date.now()
+    const historyTaxonomy = {
+      categories: [
+        { id: 'gender', options: [{ id: 'non_binary', label_en: 'Non-binary' }] },
+        { id: 'age', options: [{ id: 'adult', label_en: 'Adult' }] },
+        { id: 'ethnicity_origin_base', options: [{ id: 'european', label_en: 'European' }] },
+      ],
+    }
+
+    const mockOverview = {
+      auth: { authenticated: true, logged_in: true },
+      taxonomy: historyTaxonomy,
+      presets: { categories: [], presets: [] },
+      motionExplore: { presets: [] },
+      localPresets: [],
+      references: { uploaded: [], library: [] },
+      modelConfig: { roles: { sheetImage: { model: 'gpt-image-2.6', group: 'default' } } },
+      tasks: [
+        {
+          id: 10,
+          task_id: 'inf_sheet_with_mv',
+          kind: 'sheet',
+          status: 'SUCCESS',
+          progress: '100%',
+          outputUrl: '/omnimux/influencer/media/outputs/sheet-mv.png',
+          created_at: now - 3 * 3600_000,
+          properties: {
+            input: JSON.stringify({
+              tier: 'normal',
+              selection: { gender: ['non_binary'], age: ['adult'], ethnicity_origin_base: ['european'] },
+            }),
+          },
+        },
+        {
+          id: 11,
+          task_id: 'inf_mv_child',
+          parent_task_id: 'inf_sheet_with_mv',
+          kind: 'multiview',
+          status: 'SUCCESS',
+          progress: '100%',
+          outputUrl: '/omnimux/influencer/media/outputs/mv-child.png',
+          created_at: now - 2 * 3600_000,
+        },
+        {
+          id: 12,
+          task_id: 'inf_sheet_plain',
+          kind: 'sheet',
+          status: 'SUCCESS',
+          progress: '100%',
+          outputUrl: '/omnimux/influencer/media/outputs/sheet-plain.png',
+          created_at: now - 25 * 60_000,
+          properties: { input: JSON.stringify({ tier: 'normal', brief: '都市女摄影师' }) },
+        },
+        {
+          id: 13,
+          task_id: 'inf_motion_ready',
+          kind: 'motion',
+          status: 'SUCCESS',
+          progress: '100%',
+          prompt: '复古街头穿搭快剪变装视频',
+          outputUrl: '/omnimux/influencer/media/outputs/motion-ready.mp4',
+          created_at: now - 10 * 60_000,
+        },
+        {
+          id: 14,
+          task_id: 'inf_running_ring',
+          kind: 'sheet',
+          status: 'RUNNING',
+          progress: '65%',
+          created_at: now - 10_000,
+          properties: { input: JSON.stringify({ tier: 'normal', brief: '队列生成角色' }) },
+        },
+        {
+          id: 15,
+          task_id: 'inf_failed_plinth',
+          kind: 'sheet',
+          status: 'FAILED',
+          progress: '10%',
+          created_at: now - 86400_000,
+          properties: { input: JSON.stringify({ tier: 'normal', brief: '重试测试角色' }) },
+        },
+      ],
+    }
+
+    globalThis.fetch = async (url, init = {}) => {
+      const s = String(url)
+      if (s.includes('/overview')) {
+        return { ok: true, status: 200, json: async () => mockOverview }
+      }
+      if ((init?.method || 'GET').toUpperCase() === 'POST') {
+        postCalls.push({ url: s, body: init.body })
+        return { ok: true, status: 200, json: async () => ({ ok: true, task: { task_id: 'inf_new_job' } }) }
+      }
+      return { ok: true, status: 200, json: async () => ({}) }
+    }
+    window.__omnimuxQuota = {
+      getSnapshot: () => ({ phase: 'closed' }),
+      notify: () => {},
+      ensureQuota: async () => ({ ok: true }),
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(h(InfluencerStage, { t: tZh, visible: true }))
+      })
+      await act(async () => { await new Promise((r) => setTimeout(r, 25)) })
+
+      const historyTab = [...host.querySelectorAll('.inf-tabs-bar [role="tab"]')].find((el) => el.textContent?.includes('历史记录'))
+      assert.ok(historyTab)
+      await act(async () => { historyTab.click() })
+
+      const grid = host.querySelector('[data-history-grid="true"]')
+      assert.ok(grid, 'must render CardGrid history container')
+      const cards = [...grid.querySelectorAll('.inf-history-card')]
+      assert.equal(cards.length, 5, 'must show 5 root tasks and fold child multiview into inf-mv-tile')
+      assert.equal(grid.querySelector('.inf-card-status-overlay'), null, 'legacy dark overlay must be removed')
+      assert.equal(grid.querySelector('.inf-card-hover-bar'), null, 'legacy bottom scrim bar must be removed')
+      assert.equal((grid.textContent || '').includes('·'), false, 'history grid must never contain middle dots')
+
+      const mvCard = cards[0]
+      assert.match(mvCard.className, /MediaCard-tray/, 'history card must use dsh-ui-kit MediaCard tray variant')
+      assert.ok(mvCard.querySelector('[class*="aspect16x10"]'), 'history card must use 16:10 tray cover ratio')
+      assert.match(mvCard.textContent || '', /角色 非二元性别 成年 欧洲裔/)
+      assert.match(mvCard.textContent || '', /3小时前/)
+
+      const plainCard = cards[1]
+      assert.match(plainCard.textContent || '', /都市女摄影师/)
+      assert.match(plainCard.textContent || '', /25分钟前/)
+
+      const videoCard = cards[2]
+      assert.ok(videoCard.querySelector('.inf-history-video-play'), 'ready video card must render centered play badge')
+      assert.match(videoCard.textContent || '', /视频/)
+
+      const runningCard = cards[3]
+      assert.equal(runningCard.querySelector('.inf-history-progress-pct')?.textContent?.trim(), '65%')
+      assert.match(runningCard.textContent || '', /生成中/)
+
+      const failedCard = cards[4]
+      assert.ok(failedCard.querySelector('.inf-history-placeholder-icon--error'), 'failed card must render clean alert plinth')
+      assert.match(failedCard.textContent || '', /失败/)
+
+      // Clicking "..." button opens Menu WITHOUT opening preview dialog; selecting 生成多视角 calls /multiview
+      const moreBtn = plainCard.querySelector('.inf-history-more-btn')
+      assert.ok(moreBtn, 'card must render ... actions trigger button')
+      await act(async () => { moreBtn.click() })
+      assert.equal(document.querySelector('[role="dialog"]'), null, 'opening ... menu must not trigger card preview')
+      const menu = plainCard.querySelector('[role="menu"]')
+      assert.ok(menu, 'Menu popover must open when clicking ... button')
+      const mvMenuItem = [...menu.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent?.includes('生成多视角'))
+      assert.ok(mvMenuItem, 'eligible sheet without multiview must expose Generate multi-view menu item')
+      await act(async () => { mvMenuItem.click() })
+      assert.equal(postCalls.some((c) => c.url.includes('/generate/multiview') && String(c.body || '').includes('inf_sheet_plain')), true, 'Menu Generate multi-view must call /generate/multiview API with parentTaskId')
+      assert.equal(document.querySelector('[role="dialog"]'), null, 'Menu Generate multi-view must not open preview dialog')
+
+      // Direct Retry button on failed card triggers /retry without opening preview dialog
+      const directRetryBtn = [...failedCard.querySelectorAll('button')].find((b) => b.textContent?.includes('重试'))
+      assert.ok(directRetryBtn)
+      await act(async () => { directRetryBtn.click() })
+      assert.equal(postCalls.some((c) => c.url.includes('/inf_failed_plinth/retry')), true, 'direct Retry must call /retry API')
+      assert.equal(document.querySelector('[role="dialog"]'), null, 'direct Retry must not open preview dialog')
+
+      // Clicking multi-view corner tile opens MultiViewDialog without opening HistoryPreviewDialog
+      const mvTileBtn = mvCard.querySelector('.inf-mv-tile')
+      assert.ok(mvTileBtn)
+      await act(async () => { mvTileBtn.click() })
+      const mvDialog = document.querySelector('[role="dialog"]')
+      assert.ok(mvDialog && (mvDialog.getAttribute('aria-label') || '').includes('多视角'), 'mv tile click must open MultiViewDialog')
+
+      // Corner quick button Turn to motion switches sidebar to Motion without opening preview dialog
+      const quickMotionBtn = plainCard.querySelector('.inf-history-quick-btn')
+      assert.ok(quickMotionBtn, 'ready character sheet must expose hover quick action for Turn to motion')
+      await act(async () => { quickMotionBtn.click() })
+      assert.match(host.querySelector('.inf-seg-btn[data-active="true"]')?.textContent || '', /动态视频/)
+    } finally {
+      act(() => { root.unmount() })
+      globalThis.fetch = prevFetch
+      window.__omnimuxQuota = prevQuota
       host.remove()
     }
   })

@@ -50,6 +50,7 @@ import {
 export interface HeadlessEditCallbacks {
   stageHeadlessMedia: (project: Project, operation: Fields) => Promise<{ item: MediaItem; reused: boolean }>
   relinkHeadlessMedia: (project: Project, operation: Fields) => Promise<{ project: Project; result: Fields }>
+  skipClearConfirmation?: boolean
 }
 
 const edits = {
@@ -202,7 +203,9 @@ export async function executeHeadlessNativeEdit(
   }
   draft.replace(reconcileMulticamAudio(draft.project))
   draft.replace(reconcileGraphicInstances(draft.project))
-  requireClearConfirmation(initial, draft)
+  if (!callbacks.skipClearConfirmation) {
+    requireClearConfirmation(initial, draft)
+  }
   return {
     project: draft.project,
     description,
@@ -212,5 +215,7 @@ export async function executeHeadlessNativeEdit(
   }
 }
 
+export { calculateProjectDuration } from '../client/openreel/core/timeline/project-duration'
+export { NativeDraft, requireClearConfirmation } from '../client/live/native-timeline'
 export { SpeedEngine } from '../client/openreel/core/video/speed-engine'
 export { syncSpeedEngineForProject } from '../client/live/speed-sync'

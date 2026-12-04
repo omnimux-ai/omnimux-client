@@ -60,7 +60,7 @@ export type {
 } from "./table/DataTable.tsx";
 
 export { MediaCard } from "./card/MediaCard.tsx";
-export type { MediaAspectRatio, MediaCardProps } from "./card/MediaCard.tsx";
+export type { MediaAspectRatio, MediaCardProps, MediaCardVariant } from "./card/MediaCard.tsx";
 
 export { CardGrid } from "./card/CardGrid.tsx";
 export type { CardGridProps } from "./card/CardGrid.tsx";

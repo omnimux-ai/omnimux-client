@@ -891,7 +891,7 @@ function DataTable({ data, columns, rowKey, selectedRowKeys = [], onSelectionCha
 	});
 }
 // \0dsh-ui-kit-css:src/card/MediaCard.module.css.mjs
-injectCss("MediaCard.module.css", ".dshUk-MediaCard-card {\n  display: flex;\n  flex-direction: column;\n  box-sizing: border-box;\n  width: 100%;\n  border: 1px solid var(--dsw-alias-border-l1);\n  border-radius: 8px;\n  background-color: var(--dsw-alias-bg-layer-1);\n  color: var(--dsw-alias-label-primary);\n  overflow: hidden;\n  user-select: none;\n  cursor: pointer;\n  transition:\n    background-color var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),\n    border-color var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),\n    box-shadow var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),\n    transform var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),\n    opacity var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));\n}\n\n.dshUk-MediaCard-card:hover:not(.dshUk-MediaCard-disabled):not(.dshUk-MediaCard-loading) {\n  border-color: var(--dsw-alias-border-l3);\n  box-shadow: 0 4px 12px var(--dsw-alias-border-l1);\n}\n\n.dshUk-MediaCard-card:active:not(.dshUk-MediaCard-disabled):not(.dshUk-MediaCard-loading) {\n  transform: scale(var(--omnimux-motion-press-scale-subtle, 0.985));\n}\n\n.dshUk-MediaCard-card:focus {\n  outline: none;\n}\n\n.dshUk-MediaCard-card:focus-visible {\n  outline: 2px solid var(--dsw-alias-brand-primary);\n  outline-offset: 2px;\n}\n\n.dshUk-MediaCard-selected {\n  border-color: var(--dsw-alias-brand-primary);\n  box-shadow: inset 0 0 0 1px var(--dsw-alias-brand-primary);\n  background-color: var(--dsw-alias-interactive-bg-active);\n}\n\n.dshUk-MediaCard-disabled {\n  cursor: not-allowed;\n  opacity: 0.45;\n}\n\n.dshUk-MediaCard-loading {\n  cursor: wait;\n  opacity: 0.8;\n}\n\n/* Media cover wrapper */\n.dshUk-MediaCard-coverWrapper {\n  position: relative;\n  width: 100%;\n  overflow: hidden;\n  background-color: var(--dsw-alias-bg-layer-2);\n}\n\n.dshUk-MediaCard-aspect16x9 {\n  aspect-ratio: 16 / 9;\n}\n\n.dshUk-MediaCard-aspect4x3 {\n  aspect-ratio: 4 / 3;\n}\n\n.dshUk-MediaCard-aspect1x1 {\n  aspect-ratio: 1 / 1;\n}\n\n.dshUk-MediaCard-aspect9x16 {\n  aspect-ratio: 9 / 16;\n}\n\n.dshUk-MediaCard-coverImage {\n  width: 100%;\n  height: 100%;\n  object-fit: cover;\n  display: block;\n  transition: transform var(--omnimux-motion-dur-base, 200ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));\n}\n\n.dshUk-MediaCard-card:hover:not(.dshUk-MediaCard-disabled):not(.dshUk-MediaCard-loading) .dshUk-MediaCard-coverImage {\n  transform: scale(1.03);\n}\n\n.dshUk-MediaCard-coverPlaceholder {\n  width: 100%;\n  height: 100%;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  color: var(--dsw-alias-label-tertiary);\n}\n\n.dshUk-MediaCard-badgeSlot {\n  position: absolute;\n  top: 8px;\n  right: 8px;\n  z-index: 2;\n  pointer-events: none;\n}\n\n/* Hover overlay actions */\n.dshUk-MediaCard-actionsOverlay {\n  position: absolute;\n  bottom: 8px;\n  right: 8px;\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  padding: 4px 6px;\n  border-radius: 6px;\n  background-color: var(--dsw-alias-bg-layer-1);\n  border: 1px solid var(--dsw-alias-border-l2);\n  opacity: 0;\n  transform: translateY(4px);\n  pointer-events: none;\n  transition:\n    opacity var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),\n    transform var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));\n  z-index: 3;\n}\n\n.dshUk-MediaCard-card:hover:not(.dshUk-MediaCard-disabled):not(.dshUk-MediaCard-loading) .dshUk-MediaCard-actionsOverlay,\n.dshUk-MediaCard-card:focus-within .dshUk-MediaCard-actionsOverlay {\n  opacity: 1;\n  transform: translateY(0);\n  pointer-events: auto;\n}\n\n/* Body */\n.dshUk-MediaCard-body {\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n  padding: 10px 12px 12px;\n  flex: 1;\n}\n\n.dshUk-MediaCard-title {\n  font-size: 13px;\n  font-weight: 500;\n  line-height: 18px;\n  color: var(--dsw-alias-label-primary);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.dshUk-MediaCard-subtitle {\n  font-size: 12px;\n  line-height: 16px;\n  color: var(--dsw-alias-label-secondary);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.dshUk-MediaCard-footer {\n  margin-top: auto;\n  padding-top: 8px;\n  font-size: 11px;\n  line-height: 14px;\n  color: var(--dsw-alias-label-tertiary);\n  border-top: 1px solid var(--dsw-alias-border-l1);\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .dshUk-MediaCard-card,\n  .dshUk-MediaCard-coverImage,\n  .dshUk-MediaCard-actionsOverlay {\n    transition: none;\n  }\n\n  .dshUk-MediaCard-card:active:not(.dshUk-MediaCard-disabled):not(.dshUk-MediaCard-loading),\n  .dshUk-MediaCard-card:hover:not(.dshUk-MediaCard-disabled):not(.dshUk-MediaCard-loading) .dshUk-MediaCard-coverImage {\n    transform: none;\n  }\n}\n");
+injectCss("MediaCard.module.css", ".dshUk-MediaCard-card {\n  display: flex;\n  flex-direction: column;\n  box-sizing: border-box;\n  width: 100%;\n  border: 1px solid var(--dsw-alias-border-l1);\n  border-radius: 8px;\n  background-color: var(--dsw-alias-bg-layer-1);\n  color: var(--dsw-alias-label-primary);\n  overflow: hidden;\n  user-select: none;\n  cursor: pointer;\n  transition:\n    background-color var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),\n    border-color var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),\n    box-shadow var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),\n    transform var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),\n    opacity var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));\n}\n\n.dshUk-MediaCard-card:hover:not(.dshUk-MediaCard-disabled):not(.dshUk-MediaCard-loading) {\n  border-color: var(--dsw-alias-border-l3);\n  box-shadow: 0 4px 12px var(--dsw-alias-border-l1);\n}\n\n.dshUk-MediaCard-card:active:not(.dshUk-MediaCard-disabled):not(.dshUk-MediaCard-loading) {\n  transform: scale(var(--omnimux-motion-press-scale-subtle, 0.985));\n}\n\n.dshUk-MediaCard-card:focus {\n  outline: none;\n}\n\n.dshUk-MediaCard-card:focus-visible {\n  outline: 2px solid var(--dsw-alias-brand-primary);\n  outline-offset: 2px;\n}\n\n.dshUk-MediaCard-selected {\n  border-color: var(--dsw-alias-brand-primary);\n  box-shadow: inset 0 0 0 1px var(--dsw-alias-brand-primary);\n  background-color: var(--dsw-alias-interactive-bg-active);\n}\n\n.dshUk-MediaCard-disabled {\n  cursor: not-allowed;\n  opacity: 0.45;\n}\n\n.dshUk-MediaCard-loading {\n  cursor: wait;\n  opacity: 0.8;\n}\n\n/* Media cover wrapper */\n.dshUk-MediaCard-coverWrapper {\n  position: relative;\n  width: 100%;\n  overflow: hidden;\n  background-color: var(--dsw-alias-bg-layer-2);\n}\n\n.dshUk-MediaCard-aspect16x9 {\n  aspect-ratio: 16 / 9;\n}\n\n.dshUk-MediaCard-aspect4x3 {\n  aspect-ratio: 4 / 3;\n}\n\n.dshUk-MediaCard-aspect1x1 {\n  aspect-ratio: 1 / 1;\n}\n\n.dshUk-MediaCard-aspect9x16 {\n  aspect-ratio: 9 / 16;\n}\n\n.dshUk-MediaCard-aspect16x10 {\n  aspect-ratio: 16 / 10;\n}\n\n.dshUk-MediaCard-coverImage {\n  width: 100%;\n  height: 100%;\n  object-fit: cover;\n  display: block;\n  transition: transform var(--omnimux-motion-dur-base, 200ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));\n}\n\n.dshUk-MediaCard-card:hover:not(.dshUk-MediaCard-disabled):not(.dshUk-MediaCard-loading) .dshUk-MediaCard-coverImage {\n  transform: scale(1.03);\n}\n\n.dshUk-MediaCard-coverPlaceholder {\n  width: 100%;\n  height: 100%;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  color: var(--dsw-alias-label-tertiary);\n}\n\n.dshUk-MediaCard-badgeSlot {\n  position: absolute;\n  top: 8px;\n  right: 8px;\n  z-index: 2;\n  pointer-events: none;\n}\n\n/* Hover overlay actions */\n.dshUk-MediaCard-actionsOverlay {\n  position: absolute;\n  bottom: 8px;\n  right: 8px;\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  padding: 4px 6px;\n  border-radius: 6px;\n  background-color: var(--dsw-alias-bg-layer-1);\n  border: 1px solid var(--dsw-alias-border-l2);\n  opacity: 0;\n  transform: translateY(4px);\n  pointer-events: none;\n  transition:\n    opacity var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),\n    transform var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));\n  z-index: 3;\n}\n\n.dshUk-MediaCard-card:hover:not(.dshUk-MediaCard-disabled):not(.dshUk-MediaCard-loading) .dshUk-MediaCard-actionsOverlay,\n.dshUk-MediaCard-card:focus-within .dshUk-MediaCard-actionsOverlay {\n  opacity: 1;\n  transform: translateY(0);\n  pointer-events: auto;\n}\n\n/* Body */\n.dshUk-MediaCard-body {\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n  padding: 10px 12px 12px;\n  flex: 1;\n}\n\n.dshUk-MediaCard-title {\n  font-size: 13px;\n  font-weight: 500;\n  line-height: 18px;\n  color: var(--dsw-alias-label-primary);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.dshUk-MediaCard-subtitle {\n  font-size: 12px;\n  line-height: 16px;\n  color: var(--dsw-alias-label-secondary);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.dshUk-MediaCard-footer {\n  margin-top: auto;\n  padding-top: 8px;\n  font-size: 11px;\n  line-height: 14px;\n  color: var(--dsw-alias-label-tertiary);\n  border-top: 1px solid var(--dsw-alias-border-l1);\n}\n\n/* Frameless matte tray variant (aligned with Asset Library cards) */\n.dshUk-MediaCard-card.dshUk-MediaCard-tray {\n  border: none;\n  border-radius: 12px;\n  overflow: visible;\n  background-color: transparent;\n  box-shadow: none;\n  gap: 8px;\n  min-width: 0;\n}\n\n.dshUk-MediaCard-card.dshUk-MediaCard-tray:hover:not(.dshUk-MediaCard-disabled):not(.dshUk-MediaCard-loading),\n.dshUk-MediaCard-card.dshUk-MediaCard-tray:focus-within:not(.dshUk-MediaCard-disabled):not(.dshUk-MediaCard-loading),\n.dshUk-MediaCard-card.dshUk-MediaCard-tray.dshUk-MediaCard-selected {\n  border: none;\n  border-color: transparent;\n  box-shadow: none;\n  background-color: transparent;\n}\n\n.dshUk-MediaCard-card.dshUk-MediaCard-tray:active:not(.dshUk-MediaCard-disabled):not(.dshUk-MediaCard-loading) {\n  transform: none;\n}\n\n.dshUk-MediaCard-card.dshUk-MediaCard-tray .dshUk-MediaCard-coverWrapper {\n  padding: 8px;\n  box-sizing: border-box;\n  border-radius: 12px;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  background-color: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-1));\n  box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l1);\n  transition: box-shadow var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));\n}\n\n.dshUk-MediaCard-card.dshUk-MediaCard-tray:hover:not(.dshUk-MediaCard-disabled):not(.dshUk-MediaCard-loading) .dshUk-MediaCard-coverWrapper,\n.dshUk-MediaCard-card.dshUk-MediaCard-tray:focus-within:not(.dshUk-MediaCard-disabled):not(.dshUk-MediaCard-loading) .dshUk-MediaCard-coverWrapper {\n  box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l3);\n}\n\n.dshUk-MediaCard-card.dshUk-MediaCard-tray.dshUk-MediaCard-selected .dshUk-MediaCard-coverWrapper {\n  box-shadow: inset 0 0 0 2px var(--dsw-alias-brand-primary);\n}\n\n.dshUk-MediaCard-card.dshUk-MediaCard-tray .dshUk-MediaCard-coverImage {\n  max-width: 100%;\n  max-height: 100%;\n  width: auto;\n  height: auto;\n  object-fit: contain;\n  object-position: center;\n  border-radius: 8px;\n  outline: 1px solid var(--dsw-alias-border-l1);\n  outline-offset: -1px;\n}\n\n.dshUk-MediaCard-card.dshUk-MediaCard-tray:hover:not(.dshUk-MediaCard-disabled):not(.dshUk-MediaCard-loading) .dshUk-MediaCard-coverImage {\n  transform: scale(1.015);\n}\n\n.dshUk-MediaCard-card.dshUk-MediaCard-tray .dshUk-MediaCard-badgeSlot {\n  top: 10px;\n  right: 10px;\n  display: flex;\n  align-items: center;\n  gap: 6px;\n}\n\n.dshUk-MediaCard-cornerActions {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  pointer-events: auto;\n}\n\n.dshUk-MediaCard-card.dshUk-MediaCard-tray .dshUk-MediaCard-body {\n  padding: 0 2px;\n  gap: 2px;\n  background-color: transparent;\n  flex: 0 0 auto;\n}\n\n.dshUk-MediaCard-titleRow {\n  display: flex;\n  align-items: center;\n  gap: 4px;\n  min-width: 0;\n  min-height: 24px;\n}\n\n.dshUk-MediaCard-titleRow .dshUk-MediaCard-title {\n  flex: 1 1 auto;\n  min-width: 0;\n}\n\n.dshUk-MediaCard-card.dshUk-MediaCard-tray .dshUk-MediaCard-title {\n  font-size: 13px;\n  font-weight: 500;\n  line-height: 20px;\n}\n\n.dshUk-MediaCard-titleActions {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n}\n\n.dshUk-MediaCard-card.dshUk-MediaCard-tray .dshUk-MediaCard-subtitle {\n  font-size: 12px;\n  line-height: 16px;\n  color: var(--dsw-alias-label-tertiary);\n  font-variant-numeric: tabular-nums;\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .dshUk-MediaCard-card,\n  .dshUk-MediaCard-card.dshUk-MediaCard-tray .dshUk-MediaCard-coverWrapper,\n  .dshUk-MediaCard-coverImage,\n  .dshUk-MediaCard-actionsOverlay {\n    transition: none;\n  }\n\n  .dshUk-MediaCard-card:active:not(.dshUk-MediaCard-disabled):not(.dshUk-MediaCard-loading),\n  .dshUk-MediaCard-card:hover:not(.dshUk-MediaCard-disabled):not(.dshUk-MediaCard-loading) .dshUk-MediaCard-coverImage,\n  .dshUk-MediaCard-card.dshUk-MediaCard-tray:hover:not(.dshUk-MediaCard-disabled):not(.dshUk-MediaCard-loading) .dshUk-MediaCard-coverImage {\n    transform: none;\n  }\n}\n");
 var MediaCard_module_css_default = {
 	"card": "dshUk-MediaCard-card",
 	"disabled": "dshUk-MediaCard-disabled",
@@ -902,6 +902,7 @@ var MediaCard_module_css_default = {
 	"aspect4x3": "dshUk-MediaCard-aspect4x3",
 	"aspect1x1": "dshUk-MediaCard-aspect1x1",
 	"aspect9x16": "dshUk-MediaCard-aspect9x16",
+	"aspect16x10": "dshUk-MediaCard-aspect16x10",
 	"coverImage": "dshUk-MediaCard-coverImage",
 	"coverPlaceholder": "dshUk-MediaCard-coverPlaceholder",
 	"badgeSlot": "dshUk-MediaCard-badgeSlot",
@@ -909,27 +910,33 @@ var MediaCard_module_css_default = {
 	"body": "dshUk-MediaCard-body",
 	"title": "dshUk-MediaCard-title",
 	"subtitle": "dshUk-MediaCard-subtitle",
-	"footer": "dshUk-MediaCard-footer"
+	"footer": "dshUk-MediaCard-footer",
+	"tray": "dshUk-MediaCard-tray",
+	"cornerActions": "dshUk-MediaCard-cornerActions",
+	"titleRow": "dshUk-MediaCard-titleRow",
+	"titleActions": "dshUk-MediaCard-titleActions"
 };
 // src/card/MediaCard.tsx
 const ASPECT_CLASS = {
 	"16:9": cssClass(MediaCard_module_css_default.aspect16x9, "aspect16x9"),
 	"4:3": cssClass(MediaCard_module_css_default.aspect4x3, "aspect4x3"),
 	"1:1": cssClass(MediaCard_module_css_default.aspect1x1, "aspect1x1"),
-	"9:16": cssClass(MediaCard_module_css_default.aspect9x16, "aspect9x16")
+	"9:16": cssClass(MediaCard_module_css_default.aspect9x16, "aspect9x16"),
+	"16:10": cssClass(MediaCard_module_css_default.aspect16x10, "aspect16x10")
 };
 /**
 * Media display card with aspect ratio constraints, top-right badge,
-* hover actions overlay, and footer metadata slot.
+* hover actions overlay, optional tray presentation, and footer metadata slot.
 */
-const MediaCard = forwardRef(function MediaCard({ title, coverUrl, coverNode, aspectRatio = "16:9", subtitle, badge, footer, actions, selected = false, disabled = false, loading = false, onClick, className, ...rest }, ref) {
+const MediaCard = forwardRef(function MediaCard({ title, coverUrl, coverNode, aspectRatio = "16:9", variant = "boxed", subtitle, badge, cornerActions, titleActions, footer, actions, selected = false, disabled = false, loading = false, onClick, className, ...rest }, ref) {
 	const isInteractive = !disabled && !loading && Boolean(onClick);
+	const isNestedAction = (target) => Boolean(target?.closest?.(`.${cssClass(MediaCard_module_css_default.actionsOverlay, "actionsOverlay")}`) || target?.closest?.(`.${cssClass(MediaCard_module_css_default.titleActions, "titleActions")}`) || target?.closest?.(`.${cssClass(MediaCard_module_css_default.cornerActions, "cornerActions")}`));
 	const handleClick = (e) => {
-		if (e.target?.closest?.(`.${cssClass(MediaCard_module_css_default.actionsOverlay, "actionsOverlay")}`)) return;
+		if (isNestedAction(e.target)) return;
 		if (!disabled && !loading) onClick?.();
 	};
 	const handleKeyDown = (e) => {
-		if (e.target?.closest?.(`.${cssClass(MediaCard_module_css_default.actionsOverlay, "actionsOverlay")}`)) return;
+		if (isNestedAction(e.target)) return;
 		if (isInteractive && (e.key === " " || e.key === "Enter")) {
 			e.preventDefault();
 			onClick?.();
@@ -944,7 +951,7 @@ const MediaCard = forwardRef(function MediaCard({ title, coverUrl, coverNode, as
 		"aria-selected": selected || void 0,
 		onClick: handleClick,
 		onKeyDown: handleKeyDown,
-		className: cx(cssClass(MediaCard_module_css_default.card, "card"), selected && cssClass(MediaCard_module_css_default.selected, "selected"), disabled && cssClass(MediaCard_module_css_default.disabled, "disabled"), loading && cssClass(MediaCard_module_css_default.loading, "loading"), className),
+		className: cx(cssClass(MediaCard_module_css_default.card, "card"), variant === "tray" && cssClass(MediaCard_module_css_default.tray, "tray"), selected && cssClass(MediaCard_module_css_default.selected, "selected"), disabled && cssClass(MediaCard_module_css_default.disabled, "disabled"), loading && cssClass(MediaCard_module_css_default.loading, "loading"), className),
 		children: [/* @__PURE__ */ jsxs("div", {
 			className: cx(cssClass(MediaCard_module_css_default.coverWrapper, "coverWrapper"), ASPECT_CLASS[aspectRatio]),
 			children: [
@@ -979,9 +986,16 @@ const MediaCard = forwardRef(function MediaCard({ title, coverUrl, coverNode, as
 						]
 					})
 				}),
-				badge != null ? /* @__PURE__ */ jsx("div", {
+				badge != null || cornerActions != null ? /* @__PURE__ */ jsxs("div", {
 					className: cssClass(MediaCard_module_css_default.badgeSlot, "badgeSlot"),
-					children: badge
+					children: [cornerActions != null ? /* @__PURE__ */ jsx("div", {
+						className: cssClass(MediaCard_module_css_default.cornerActions, "cornerActions"),
+						onClick: (e) => e.stopPropagation(),
+						onKeyDown: (e) => {
+							if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+						},
+						children: cornerActions
+					}) : null, badge]
 				}) : null,
 				actions != null ? /* @__PURE__ */ jsx("div", {
 					className: cssClass(MediaCard_module_css_default.actionsOverlay, "actionsOverlay"),
@@ -992,7 +1006,20 @@ const MediaCard = forwardRef(function MediaCard({ title, coverUrl, coverNode, as
 		}), /* @__PURE__ */ jsxs("div", {
 			className: cssClass(MediaCard_module_css_default.body, "body"),
 			children: [
-				/* @__PURE__ */ jsx("div", {
+				titleActions != null ? /* @__PURE__ */ jsxs("div", {
+					className: cssClass(MediaCard_module_css_default.titleRow, "titleRow"),
+					children: [/* @__PURE__ */ jsx("div", {
+						className: cssClass(MediaCard_module_css_default.title, "title"),
+						children: title
+					}), /* @__PURE__ */ jsx("div", {
+						className: cssClass(MediaCard_module_css_default.titleActions, "titleActions"),
+						onClick: (e) => e.stopPropagation(),
+						onKeyDown: (e) => {
+							if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+						},
+						children: titleActions
+					})]
+				}) : /* @__PURE__ */ jsx("div", {
 					className: cssClass(MediaCard_module_css_default.title, "title"),
 					children: title
 				}),

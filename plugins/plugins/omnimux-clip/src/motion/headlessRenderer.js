@@ -11,7 +11,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { ClipDomainError } from '../errors.js'
-import { openFfmpegPngEncoder, probeRenderedMp4, resolveFfmpegBinAsync } from './ffmpegPipe.js'
+import { defaultFfmpegPool, openFfmpegPngEncoder, probeRenderedMp4, resolveFfmpegBinAsync } from './ffmpegPipe.js'
 import { buildMotionRuntimeScript } from './motionRuntimeScript.js'
 import { createAirgapGuardProxy, createSceneServer } from './sandboxServer.js'
 
@@ -556,54 +556,71 @@ export async function renderHeadlessMotionClip({
       throw new ClipDomainError('motion-render-failed', `Motion scene initialization error: ${String(detail).slice(0, 600)}`)
     }
 
-    encoder = openFfmpegPngEncoder({
-      bin: ff,
-      fps: spec.fps,
-      outputPath: outputMp4Path,
-      timeoutMs: totalTimeoutMs,
-      signal: renderAbort.signal,
-      procs,
-      spawnImpl,
-    })
-
     const midIndex = Math.floor((spec.totalFrames - 1) / 2)
     const endIndex = spec.totalFrames - 1
     const previewBuffers = { start: null, mid: null, end: null }
+    let releaseEncodeSlot = null
 
-    for (let frame = 0; frame < spec.totalFrames; frame += 1) {
-      if (renderAbort.signal.aborted) {
-        throw renderAbort.signal.reason instanceof ClipDomainError
-          ? renderAbort.signal.reason
-          : new ClipDomainError('motion-canceled', 'Motion rendering canceled.')
-      }
-      const perStepTimeout = frame === 0 && spec.webgl ? Math.max(frameTimeoutMs, 15_000) : frameTimeoutMs
-      const stepRes = await cdp.send('Runtime.evaluate', {
-        expression: `window.__OMNIMUX_MOTION__.__step(${frame})`,
-        awaitPromise: true,
-        returnByValue: true,
-      }, sessionId, perStepTimeout)
+    try {
+      releaseEncodeSlot = await defaultFfmpegPool.acquire({
+        lane: 'media',
+        signal: renderAbort.signal,
+        errorCodes: { canceled: 'motion-canceled', failed: 'motion-render-failed' },
+      })
+      encoder = openFfmpegPngEncoder({
+        bin: ff,
+        fps: spec.fps,
+        outputPath: outputMp4Path,
+        timeoutMs: totalTimeoutMs,
+        signal: renderAbort.signal,
+        procs,
+        spawnImpl,
+      })
 
-      if (stepRes?.exceptionDetails || pageException) {
-        const msg = pageException || stepRes?.exceptionDetails?.exception?.description || stepRes?.exceptionDetails?.text || 'Frame error'
-        throw new ClipDomainError('motion-render-failed', `Motion scene failed at frame ${frame}: ${String(msg).slice(0, 600)}`, { frameIndex: frame })
+      for (let frame = 0; frame < spec.totalFrames; frame += 1) {
+        if (renderAbort.signal.aborted) {
+          throw renderAbort.signal.reason instanceof ClipDomainError
+            ? renderAbort.signal.reason
+            : new ClipDomainError('motion-canceled', 'Motion rendering canceled.')
+        }
+        const perStepTimeout = frame === 0 && spec.webgl ? Math.max(frameTimeoutMs, 15_000) : frameTimeoutMs
+        const stepRes = await cdp.send('Runtime.evaluate', {
+          expression: `window.__OMNIMUX_MOTION__.__step(${frame})`,
+          awaitPromise: true,
+          returnByValue: true,
+        }, sessionId, perStepTimeout)
+
+        if (stepRes?.exceptionDetails || pageException) {
+          const msg = pageException || stepRes?.exceptionDetails?.exception?.description || stepRes?.exceptionDetails?.text || 'Frame error'
+          throw new ClipDomainError('motion-render-failed', `Motion scene failed at frame ${frame}: ${String(msg).slice(0, 600)}`, { frameIndex: frame })
+        }
+
+        const shot = await cdp.send('Page.captureScreenshot', {
+          format: 'png',
+          fromSurface: true,
+        }, sessionId, perStepTimeout)
+        if (!shot?.data) {
+          throw new ClipDomainError('motion-render-failed', `Empty screenshot returned at frame ${frame}.`, { frameIndex: frame })
+        }
+        const pngBuffer = Buffer.from(shot.data, 'base64')
+        if (frame === 0) previewBuffers.start = pngBuffer
+        if (frame === midIndex) previewBuffers.mid = pngBuffer
+        if (frame === endIndex) previewBuffers.end = pngBuffer
+        await encoder.writeFrame(pngBuffer)
       }
 
-      const shot = await cdp.send('Page.captureScreenshot', {
-        format: 'png',
-        fromSurface: true,
-      }, sessionId, perStepTimeout)
-      if (!shot?.data) {
-        throw new ClipDomainError('motion-render-failed', `Empty screenshot returned at frame ${frame}.`, { frameIndex: frame })
+      await encoder.finish()
+      encoder = null
+    } finally {
+      if (encoder) {
+        await encoder.abort().catch((err) => {
+          console.warn('[omnimux-clip] Motion encoder abort cleanup error:', err?.message ?? err)
+        })
+        encoder = null
       }
-      const pngBuffer = Buffer.from(shot.data, 'base64')
-      if (frame === 0) previewBuffers.start = pngBuffer
-      if (frame === midIndex) previewBuffers.mid = pngBuffer
-      if (frame === endIndex) previewBuffers.end = pngBuffer
-      await encoder.writeFrame(pngBuffer)
+      releaseEncodeSlot?.()
+      releaseEncodeSlot = null
     }
-
-    await encoder.finish()
-    encoder = null
 
     const probe = await probeRenderedMp4({
       bin: ff,

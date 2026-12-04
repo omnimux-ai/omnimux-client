@@ -42,13 +42,14 @@ export class LiveClipError extends Error {
 export function liveError(error) {
   const fallback = 'The editor operation failed.'
   if (typeof error?.code !== 'string') return { code: 'EDIT_FAILED', message: fallback }
-  const { currentRevision, operationIndex } = error.details ?? {}
+  const { currentRevision, operationIndex, draftId } = error.details ?? {}
   return {
     code: error.code,
     message: safeClipLabel(error.message, fallback),
     details: {
       ...(Number.isSafeInteger(currentRevision) ? { currentRevision } : {}),
       ...(Number.isSafeInteger(operationIndex) ? { operationIndex } : {}),
+      ...(typeof draftId === 'string' && /^[A-Za-z0-9._:-]{1,160}$/.test(draftId) ? { draftId } : {}),
     },
   }
 }

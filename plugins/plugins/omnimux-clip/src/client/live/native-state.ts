@@ -11,6 +11,7 @@ import { saveMediaBlob } from '../openreel/web/services/media-storage'
 import { getOpenReelRoute, resetOpenReelRouter } from '../openreel/web/hooks/use-router'
 import { createMissingMediaItem, restoreMediaItem } from '../openreel/web/utils/media-recovery'
 import { fetchHostMediaBlob, hasAuthenticatedClipHost } from './host-media'
+import { clearLiveShadowDrafts } from './live-shadow-drafts'
 import { mediaDigest, verifiedMediaBlob } from './media-source'
 import { createStoredMediaRecovery } from './media-recovery'
 
@@ -157,7 +158,8 @@ export const nativeEditorState = {
   },
   subscribeContext(callback: () => void) {
     const timeline = useTimelineStore.subscribe((next, old) => {
-      if (next.playheadPosition !== old.playheadPosition || next.playbackState !== old.playbackState) callback()
+      if (next.playheadPosition !== old.playheadPosition || next.playbackState !== old.playbackState
+        || next.loopEnabled !== old.loopEnabled || next.loopStart !== old.loopStart || next.loopEnd !== old.loopEnd) callback()
     })
     const selection = useUIStore.subscribe((next, old) => {
       if (next.selectedItems !== old.selectedItems) callback()
@@ -172,6 +174,7 @@ export const nativeEditorState = {
     const generation = ++loadGeneration
     await waitForSharedRenderer()
     if (generation !== loadGeneration || !stillCurrent()) return
+    clearLiveShadowDrafts()
     suspend()
     useProjectStore.setState({ hasOpenProject: false })
     resetOpenReelRouter()
@@ -182,6 +185,7 @@ export const nativeEditorState = {
     const isCurrent = () => generation === loadGeneration && stillCurrent()
     await loadEngineModules()
     if (!isCurrent()) return
+    clearLiveShadowDrafts()
     const readStored = createStoredMediaRecovery(record.project.id, record.binding, isCurrent)
     const sourceItems = record.project.mediaLibrary.items
     const items: MediaItem[] = []
@@ -221,11 +225,92 @@ export const nativeEditorState = {
     }
   },
   isEditorReady: () => getOpenReelRoute().route === 'editor' && useEngineStore.getState().initialized,
+  clearShadowDrafts: clearLiveShadowDrafts,
   projection(revision: number) {
     const project = useProjectStore.getState().getFullProject()
-    const playheadSec = useTimelineStore.getState().playheadPosition
+    const timelineState = useTimelineStore.getState()
+    const playheadSec = timelineState.playheadPosition
     const selectedClipIds = useUIStore.getState().selectedItems.map(item => item.id)
-    const { projectId, title, selectedClips } = nativeProjectView({ project, projectId: project.id, revision }, { selectedClipIds })
-    return { projectId, title, revision, playheadSec, durationSec: calculateProjectDuration(project), selectedClips }
+    const { projectId, title, selectedClips, inOut: projectInOut } = nativeProjectView({ project, projectId: project.id, revision }, { selectedClipIds })
+    const inOut = activeInOut(projectInOut, timelineState)
+    return {
+      projectId, title, revision, playheadSec, durationSec: calculateProjectDuration(project),
+      ...(inOut ? { inOut } : {}),
+      selectedClips,
+    }
   },
+  mentionCatalog(revision: number) {
+    const project = useProjectStore.getState().getFullProject()
+    const timelineState = useTimelineStore.getState()
+    const playheadSec = timelineState.playheadPosition
+    const selectedClipIds = useUIStore.getState().selectedItems.map(item => item.id)
+    const snapshot = nativeProjectView(
+      { project: { ...project, timeline: { ...project.timeline, duration: calculateProjectDuration(project) } }, projectId: project.id, revision },
+      { view: 'full', playheadSec, selectedClipIds },
+    )
+    const inOut = activeInOut(snapshot.inOut, timelineState)
+    const trackMeta = new Map((snapshot.tracks || []).map(track => [track.id, track]))
+    return {
+      projectId: snapshot.projectId,
+      title: snapshot.title,
+      revision: snapshot.revision,
+      playheadSec: snapshot.playheadSec,
+      durationSec: snapshot.durationSec,
+      ...(inOut ? { inOut } : {}),
+      selectedClips: snapshot.selectedClips || [],
+      clips: (snapshot.clips || []).slice(0, 24).map(clip => {
+        const track = trackMeta.get(clip.trackId)
+        return {
+          id: clip.id,
+          name: clip.name || clip.id,
+          trackId: clip.trackId,
+          ...(track?.name ? { trackName: track.name } : {}),
+          trackType: clip.trackType || track?.type || 'video',
+          kind: clip.kind || 'media',
+          startSec: clip.startSec,
+          endSec: clip.endSec,
+        }
+      }),
+      media: (snapshot.media || []).slice(0, 12).map(item => ({
+        id: item.id,
+        name: item.name || item.id,
+        type: item.type,
+        ...(item.durationSec !== undefined ? { durationSec: item.durationSec } : {}),
+        missing: item.missing === true,
+      })),
+      tracks: (snapshot.tracks || []).slice(0, 8).map(track => ({
+        id: track.id,
+        name: track.name || track.id,
+        type: track.type,
+        index: track.index,
+        clipCount: track.clipCount,
+      })),
+      markers: (snapshot.markers || []).slice(0, 12).map(marker => ({
+        id: marker.id,
+        label: marker.label || marker.id,
+        timeSec: marker.timeSec,
+      })),
+    }
+  },
+}
+
+function activeInOut(
+  projectInOut: { inSec: number; outSec: number } | undefined,
+  timelineState: { loopEnabled?: boolean; loopStart?: number; loopEnd?: number },
+): { inSec: number; outSec: number } | undefined {
+  if (
+    timelineState.loopEnabled
+    && typeof timelineState.loopStart === 'number' && Number.isFinite(timelineState.loopStart) && timelineState.loopStart >= 0
+    && typeof timelineState.loopEnd === 'number' && Number.isFinite(timelineState.loopEnd) && timelineState.loopEnd > timelineState.loopStart
+  ) {
+    return { inSec: timelineState.loopStart, outSec: timelineState.loopEnd }
+  }
+  if (
+    projectInOut
+    && Number.isFinite(projectInOut.inSec) && projectInOut.inSec >= 0
+    && Number.isFinite(projectInOut.outSec) && projectInOut.outSec > projectInOut.inSec
+  ) {
+    return { inSec: projectInOut.inSec, outSec: projectInOut.outSec }
+  }
+  return undefined
 }

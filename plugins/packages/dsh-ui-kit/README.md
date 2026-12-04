@@ -351,6 +351,30 @@ import { MediaPickerDialog } from 'dsh-ui-kit/picker-dialog'
 
 ---
 
+### 14. 媒体卡片（`MediaCard` / `CardGrid`）
+
+`MediaCard` 默认提供 `variant="boxed"` 框式卡片（兼容现有产品与资源视图），并支持 `variant="tray"` 与 `aspectRatio="16:10"` 无外框托盘样式（同款于资产库 16:10 圆角展台 + 无框标题行与相对时间底栏）：
+
+```tsx
+import { Badge, CardGrid, IconButton, MediaCard } from 'dsh-ui-kit'
+
+<CardGrid minItemWidth="min(220px, 100%)" gap="16px">
+  <MediaCard
+    variant="tray"
+    aspectRatio="16:10"
+    coverNode={mediaNode}
+    cornerActions={quickActionBtn}
+    badge={<Badge size="sm" shape="capsule">角色</Badge>}
+    title="角色 非二元性别 成年 欧洲裔"
+    titleActions={moreMenu}
+    subtitle="3小时前"
+    onClick={handlePreview}
+  />
+</CardGrid>
+```
+
+---
+
 ## 本地开发与构建
 
 ```bash
