@@ -4,11 +4,11 @@ import { createHash } from 'node:crypto'
 import {
   OMNIMUX_ALLOWED_UPDATE_HOSTS,
   OMNIMUX_DOWNLOAD_URL,
-  OMNIMUX_RELEASES_URL,
   OMNIMUX_UPDATE_MANIFEST_BASE,
   OMNIMUX_UPDATE_VERIFICATION_KEYS,
 } from '../product-identity.ts'
 import type { UpdateArch } from '../update-arch.ts'
+import { releaseNotesUrl } from '../update-state.ts'
 import { compareDottedOsVersion, compareSemVer, isChannelCompatibleVersion, parseCanonicalSemVer } from './semver.ts'
 import { verifyManifestSignature } from './signature.ts'
 import type {
@@ -180,10 +180,6 @@ export function parseManifestV2(
       salt = parsed.rollout.salt.trim()
     }
   }
-  let releaseNotesUrl = `${OMNIMUX_RELEASES_URL}/tag/v${encodeURIComponent(parsed.version)}`
-  if (typeof parsed.releaseNotesUrl === 'string' && parsed.releaseNotesUrl.trim().length > 0) {
-    releaseNotesUrl = assertSecureHttpsUrl(parsed.releaseNotesUrl.trim()).href
-  }
   if (!isRecord(parsed.artifacts)) {
     throw new OmniMuxUpdateError('MANIFEST_INVALID', 'Manifest artifacts object is missing')
   }
@@ -196,6 +192,7 @@ export function parseManifestV2(
     }
     artifacts[target] = entry
   }
+  const releaseNotesOverride = typeof parsed.releaseNotesUrl === 'string' ? parsed.releaseNotesUrl : undefined
   return {
     schemaVersion: 2,
     product: 'omnimux',
@@ -206,7 +203,7 @@ export function parseManifestV2(
     ...(minSupportedVersion === undefined ? {} : { minSupportedVersion }),
     urgency,
     rollout: { percentage, salt },
-    releaseNotesUrl,
+    releaseNotesUrl: releaseNotesUrl(parsed.version, releaseNotesOverride),
     notes: parseNotes(parsed.notes),
     artifacts,
   }
@@ -342,7 +339,7 @@ export async function checkOmniMuxManifest(options: CheckOmniMuxManifestOptions)
       latestVersion: parsedV1.version,
       channel: options.channel,
       mandatory: false,
-      releaseNotesUrl: `${OMNIMUX_RELEASES_URL}/tag/v${encodeURIComponent(parsedV1.version)}`,
+      releaseNotesUrl: releaseNotesUrl(parsedV1.version),
       notes: { zh: [], en: [] },
       ...(artifact === undefined ? {} : { artifact }),
       ...(target === undefined ? {} : { target }),
