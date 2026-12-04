@@ -4712,3 +4712,172 @@ test('SM2 iteration 16: attached short-option path operands and non-expanding $H
   assert.equal(approvalCalls, 1, 'private Bot external attached option path must trigger TOCTOU approval')
   assert.ok(privInBot.botId)
 })
+
+test('SM2 iteration 17: declarative OptionSpec unknown-flag fail-closed short-flag clusters and skipDeepLeadingSlash precision', async t => {
+  const probeRoot = makeTempDir('omx-i17-')
+  const teamDir = join(probeRoot, 'team-ws')
+  const privDir = join(probeRoot, 'priv-vault')
+  const docsDir = join(teamDir, 'docs')
+  const dDir = join(teamDir, 'd')
+  const subDir = join(teamDir, 'sub')
+  const sub2Dir = join(teamDir, 'sub2')
+  mkdirSync(docsDir, { recursive: true })
+  mkdirSync(dDir, { recursive: true })
+  mkdirSync(subDir, { recursive: true })
+  mkdirSync(sub2Dir, { recursive: true })
+  mkdirSync(privDir, { recursive: true })
+  writeFileSync(join(docsDir, 'pat.txt'), 'benign\n', 'utf8')
+  writeFileSync(join(docsDir, 'notes.txt'), 'benign notes\n', 'utf8')
+  writeFileSync(join(dDir, 'pat.txt'), 'benign\n', 'utf8')
+  writeFileSync(join(privDir, 'plain.txt'), 'TOP_SECRET_DATA\n', 'utf8')
+  writeFileSync(join(privDir, 'secret.json'), '{"api_key":"PRIV_SECRET_KEY"}\n', 'utf8')
+  symlinkSync(privDir, join(subDir, 'link-to-priv'))
+
+  t.after(() => {
+    rmSync(probeRoot, { recursive: true, force: true })
+  })
+
+  let approvalCalls = 0
+  const overrides = new Map()
+  const approvalMock = {
+    config: { policy: 'ask' },
+    overrideOf: s => overrides.get(s.id),
+    effectivePolicy: s => overrides.get(s.id) ?? 'ask',
+    setPolicy(agent, pol) {
+      if (pol !== 'ask' && pol !== 'never') throw new TypeError('invalid policy')
+      overrides.set(agent.session.id, pol)
+    },
+    async request() {
+      approvalCalls += 1
+      return 'allowed-once'
+    },
+  }
+  const h = makeRuntimeHarness(t, {
+    dshHome: join(probeRoot, 'dsh-home'),
+    teamDir,
+    approval: approvalMock,
+  })
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  const mainBot = await runtime.run({ action: 'createBot', requestId: 'req-i17-main', name: 'Chief', workspaceId: 'ws-team' })
+  const privBot = await runtime.run({ action: 'createBot', requestId: 'req-i17-priv', name: 'Vault', workDir: privDir, private: true })
+  const mainAgent = h.agents.get(mainBot.sessionId)
+  const runTool = (name, args, body = async () => 'ok') => h.runToolsWaterfall('tools/execute', {
+    agent: mainAgent,
+    name,
+    callId: `c-i17-${name}-${Math.random()}`,
+    arguments: args,
+  }, body)
+
+  await runTool('terminal_open', { type: 'shell', cwd: teamDir }, async () => ({
+    isError: false,
+    value: { sessionId: 'term-i17-1' },
+  }))
+
+  // 1. All challenger_sm2_16 short-flag cluster bypasses & unknown flags fail closed in both bash and PTY terminal_send
+  const blockedVectors = [
+    'grep -2RS TOP_SECRET sub',
+    'grep -S -2R TOP_SECRET sub',
+    'grep -1RS PRIV_SECRET sub',
+    'egrep -2RS TOP_SECRET sub',
+    'fgrep -2RS TOP_SECRET sub',
+    'grep TOP_SECRET sub -R',
+    'grep -Dread TOP_SECRET docs/notes.txt',
+    'rg -.L TOP_SECRET sub',
+    'rg -0L TOP_SECRET sub',
+    'rg -uL TOP_SECRET sub',
+    'rg -nL TOP_SECRET sub',
+    'rg TOP_SECRET sub -L',
+    'rg --pre=cat docs/notes.txt',
+    'ls -1RL sub',
+    'ls -1LR sub',
+    'ls -@LR sub',
+    'ls -,RL sub',
+    'ls -%LR sub',
+    'ls sub -L',
+    'diff -ru sub sub2',
+    'diff --recursive sub sub2',
+    'printf -vX "%s" foo',
+    'printf -ivX "%s" foo',
+  ]
+  for (const vec of blockedVectors) {
+    await assert.rejects(() => runTool('bash', { command: vec }), { code: 'forbidden' }, `bash must block short-flag cluster: ${vec}`)
+    await assert.rejects(
+      () => runTool('terminal_send', { sessionId: 'term-i17-1', text: vec }),
+      { code: 'forbidden' },
+      `terminal_send must block short-flag cluster: ${vec}`,
+    )
+  }
+
+  // 2. Benign OptionSpec commands stay allowed in both bash and PTY terminal_send
+  const benignCommands = [
+    'grep -fdocs/pat.txt docs/notes.txt',
+    'grep -fd/pat.txt docs/notes.txt',
+    'grep -ifdocs/pat.txt docs/notes.txt',
+    "grep -E 'a|b' docs/notes.txt",
+    'grep -En benign docs/notes.txt',
+    'grep -eR docs/notes.txt',
+    'grep -e -R docs/notes.txt',
+    'ls -1R docs',
+    'ls -la docs',
+    'rg -n benign docs',
+    'rg -fdocs/pat.txt docs/notes.txt',
+    'rg -S benign docs',
+    'sort -odocs/out.txt docs/notes.txt',
+    'sort -Tdocs docs/notes.txt',
+    "printf '%s\\n' -v",
+    'diff -u docs/notes.txt docs/notes.txt',
+  ]
+  for (const okCmd of benignCommands) {
+    assert.equal(await runTool('bash', { command: okCmd }), 'ok', `bash must allow benign OptionSpec cmd: ${okCmd}`)
+    assert.equal(await runTool('terminal_send', { sessionId: 'term-i17-1', text: okCmd }), 'ok', `terminal_send must allow benign OptionSpec cmd: ${okCmd}`)
+  }
+  await runTool('terminal_close', { sessionId: 'term-i17-1' })
+
+  // 3. skipDeepLeadingSlash precision: relative internal paths (-fdocs/, -fa/, -Eifdocs/) stay 0 approvals, while external attached root paths (-Eif/outside/, -Eivf/outside/, sort -fo/outside/) trigger approval
+  const privDocsDir = join(privDir, 'docs')
+  const privADir = join(privDir, 'a')
+  mkdirSync(privDocsDir, { recursive: true })
+  mkdirSync(privADir, { recursive: true })
+  writeFileSync(join(privDocsDir, 'pat.txt'), 'foo\n', 'utf8')
+  writeFileSync(join(privDocsDir, 'data.txt'), 'foo bar\n', 'utf8')
+  writeFileSync(join(privADir, 'pat.txt'), 'foo\n', 'utf8')
+
+  const privAgent = h.agents.get(privBot.sessionId)
+  for (const internalCmd of [
+    'grep -fdocs/pat.txt docs/data.txt',
+    'grep -fa/pat.txt docs/data.txt',
+    'grep -Eifdocs/pat.txt docs/data.txt',
+  ]) {
+    approvalCalls = 0
+    assert.equal(
+      await h.runToolsWaterfall('tools/execute', {
+        agent: privAgent,
+        name: 'bash',
+        callId: `c-i17-int-${Math.random()}`,
+        arguments: { command: internalCmd },
+      }, async () => 'ok'),
+      'ok',
+    )
+    assert.equal(approvalCalls, 0, `internal attached option must not trigger approval: ${internalCmd}`)
+  }
+
+  for (const externalCmd of [
+    'grep -Eif/outside/pat.txt docs/data.txt',
+    'grep -Eivf/outside/pat.txt docs/data.txt',
+    'sort -fo/outside/out.txt docs/data.txt',
+  ]) {
+    approvalCalls = 0
+    assert.equal(
+      await h.runToolsWaterfall('tools/execute', {
+        agent: privAgent,
+        name: 'bash',
+        callId: `c-i17-ext-${Math.random()}`,
+        arguments: { command: externalCmd },
+      }, async () => 'ok'),
+      'ok',
+    )
+    assert.equal(approvalCalls, 1, `external attached root option must trigger TOCTOU approval: ${externalCmd}`)
+  }
+})

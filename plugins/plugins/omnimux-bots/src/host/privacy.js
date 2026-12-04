@@ -122,7 +122,7 @@ const PROTECTED_BASENAMES = new Set([
   'host.lock', 'journal.jsonl', 'pending.json', 'mcp.json', 'telemetry.json',
 ])
 
-export function extractAttachedOptionPathTails(raw, { skipDeepLeadingSlash = false } = {}) {
+export function extractAttachedOptionPathTails(raw, { skipDeepLeadingSlash = false, argShortFlags = null } = {}) {
   if (typeof raw !== 'string' || raw.length <= 2) return []
   if (!raw.startsWith('-') || raw.startsWith('--')) return []
   const hasPathSignal = raw.includes('/') || raw.includes('\\') || raw.includes('~') || raw.includes('..')
@@ -135,11 +135,26 @@ export function extractAttachedOptionPathTails(raw, { skipDeepLeadingSlash = fal
     }
   }
   const limit = Math.min(stopIdx, 64)
+  let firstArgOptIdx = -1
+  if (skipDeepLeadingSlash && argShortFlags) {
+    for (let j = 1; j < limit; j += 1) {
+      if (argShortFlags.has(raw[j])) {
+        firstArgOptIdx = j
+        break
+      }
+    }
+  }
   const out = []
   for (let k = 1; k <= limit; k += 1) {
     const tail = raw.slice(k)
     if (!tail || tail === '.') continue
-    if (skipDeepLeadingSlash && (tail.startsWith('/') || tail.startsWith('\\')) && k > 4) continue
+    if (skipDeepLeadingSlash && (tail.startsWith('/') || tail.startsWith('\\'))) {
+      if (firstArgOptIdx !== -1) {
+        if (k > firstArgOptIdx + 1) continue
+      } else if (/[foTeP]/.test(raw.slice(1, k - 1))) {
+        continue
+      }
+    }
     out.push(tail)
   }
   return out
@@ -1233,6 +1248,248 @@ const WRAPPER_SPECS = {
   },
 }
 
+const GREP_OPTION_SPEC = {
+  name: 'grep',
+  boolShort: new Set(['n', 'i', 'v', 'c', 'l', 'q', 'w', 'x', 'E', 'F', 'G', 'H', 'h', 's', 'a', 'b', 'I', 'L', 'o', 'u', 'z', 'Z']),
+  argShort: new Set(['e', 'f', 'm', 'A', 'B', 'C']),
+  forbiddenShort: new Set(['r', 'R', 'd', 'D']),
+  boolLong: new Set([
+    '--extended-regexp', '--fixed-strings', '--basic-regexp', '--ignore-case',
+    '--invert-match', '--word-regexp', '--line-regexp', '--count',
+    '--files-with-matches', '--files-without-match', '--line-number',
+    '--with-filename', '--no-filename', '--quiet', '--silent', '--no-messages',
+    '--only-matching', '--text', '--null', '--line-buffered', '--help', '--version',
+  ]),
+  argLong: new Set(['--regexp', '--file', '--max-count', '--after-context', '--before-context', '--context', '--binary-files']),
+  optArgLong: new Set(['--color', '--colour']),
+  forbiddenLong: new Set(['--recursive', '--dereference-recursive', '--directories', '--devices']),
+  stopOnPositional: false,
+}
+
+const LS_OPTION_SPEC = {
+  name: 'ls',
+  boolShort: new Set(['a', 'A', 'l', 'h', '1', 'd', 'F', 't', 'r', 'S', 'i', 'n', 'R', 'C', 'm', 'p', 'q', 's', 'u', 'U', 'x', 'c', 'g', 'o', 'B', 'f', 'k']),
+  argShort: new Set(),
+  forbiddenShort: new Set(['L', 'H']),
+  boolLong: new Set([
+    '--all', '--almost-all', '--classify', '--directory', '--human-readable',
+    '--inode', '--numeric-uid-gid', '--recursive', '--reverse', '--size', '--help', '--version',
+  ]),
+  argLong: new Set(),
+  optArgLong: new Set(['--color']),
+  forbiddenLong: new Set(['--dereference', '--dereference-command-line', '--dereference-command-line-symlink-to-dir']),
+  stopOnPositional: false,
+}
+
+const STRICT_CORE_OPTION_SPECS = {
+  grep: GREP_OPTION_SPEC,
+  egrep: GREP_OPTION_SPEC,
+  fgrep: GREP_OPTION_SPEC,
+  rg: {
+    name: 'rg',
+    boolShort: new Set(['n', 'N', 'i', 'v', 'c', 'l', 'q', 'w', 'x', 'F', 'S', 's', 'H', 'I', 'o', 'a', 'b', 'h', 'V']),
+    argShort: new Set(['e', 'f', 't', 'T', 'g', 'm', 'A', 'B', 'C', 'd', 'j', 'M', 'E']),
+    forbiddenShort: new Set(['L', 'z']),
+    boolLong: new Set([
+      '--line-number', '--no-line-number', '--ignore-case', '--invert-match',
+      '--count', '--files-with-matches', '--quiet', '--word-regexp', '--line-regexp',
+      '--fixed-strings', '--smart-case', '--case-sensitive', '--with-filename',
+      '--no-filename', '--only-matching', '--text', '--byte-offset', '--files',
+      '--heading', '--no-heading', '--json', '--vimgrep', '--help', '--version',
+    ]),
+    argLong: new Set([
+      '--regexp', '--file', '--type', '--type-not', '--glob', '--iglob',
+      '--max-count', '--after-context', '--before-context', '--context',
+      '--max-depth', '--threads', '--max-columns', '--encoding', '--color', '--sort', '--sortr',
+    ]),
+    forbiddenLong: new Set(['--follow', '--search-zip', '--pre', '--pre-glob']),
+    stopOnPositional: false,
+  },
+  ls: LS_OPTION_SPEC,
+  dir: LS_OPTION_SPEC,
+  sort: {
+    name: 'sort',
+    boolShort: new Set(['b', 'c', 'C', 'd', 'f', 'g', 'h', 'i', 'M', 'n', 'r', 'R', 's', 'u', 'V', 'z']),
+    argShort: new Set(['k', 't', 'o', 'T', 'S']),
+    forbiddenShort: new Set(),
+    boolLong: new Set([
+      '--ignore-leading-blanks', '--check', '--dictionary-order', '--ignore-case',
+      '--general-numeric-sort', '--human-numeric-sort', '--ignore-nonprinting',
+      '--month-sort', '--numeric-sort', '--reverse', '--random-sort', '--stable',
+      '--unique', '--version-sort', '--zero-terminated', '--help', '--version',
+    ]),
+    argLong: new Set(['--key', '--field-separator', '--output', '--temporary-directory', '--buffer-size']),
+    forbiddenLong: new Set(['--compress-program', '--files0-from']),
+    stopOnPositional: false,
+  },
+  printf: {
+    name: 'printf',
+    boolShort: new Set(),
+    argShort: new Set(),
+    forbiddenShort: new Set(['v']),
+    boolLong: new Set(),
+    argLong: new Set(),
+    forbiddenLong: new Set(),
+    stopOnPositional: true,
+  },
+  diff: {
+    name: 'diff',
+    boolShort: new Set(['a', 'B', 'b', 'c', 'd', 'e', 'f', 'i', 'l', 'N', 'n', 'p', 'P', 'q', 's', 'T', 't', 'u', 'w', 'y']),
+    argShort: new Set(['A', 'C', 'D', 'F', 'I', 'L', 'U']),
+    forbiddenShort: new Set(['r']),
+    boolLong: new Set([
+      '--brief', '--context', '--ed', '--expand-tabs', '--forward-ed',
+      '--ignore-all-space', '--ignore-blank-lines', '--ignore-case',
+      '--ignore-space-change', '--initial-tab', '--minimal', '--new-file',
+      '--no-dereference', '--normal', '--paginate', '--rcs',
+      '--report-identical-files', '--show-c-function', '--side-by-side',
+      '--speed-large-files', '--strip-trailing-cr', '--suppress-common-lines',
+      '--text', '--unidirectional-new-file', '--unified', '--help', '--version',
+    ]),
+    argLong: new Set([
+      '--algorithm', '--context', '--from-file', '--to-file', '--ifdef',
+      '--ignore-matching-lines', '--label', '--show-function-line',
+      '--tabsize', '--unified', '--width',
+    ]),
+    optArgLong: new Set(['--color']),
+    forbiddenLong: new Set(['--recursive']),
+    stopOnPositional: false,
+  },
+}
+
+const AWK_ATTACHED_ARG_SHORT = new Set(['f', 'F', 'v'])
+
+export function getSegmentAttachedArgShortFlags(seg, dialect = 'posix') {
+  const tokens = seg?.tokens
+  if (!Array.isArray(tokens) || tokens.length === 0) return null
+  const { cmdIndex } = skipCommandPrefixes(tokens, dialect, { strictShell: false })
+  if (cmdIndex >= tokens.length) return null
+  const baseName = tokens[cmdIndex].dequoted.split(/[\\/]/).pop()?.toLowerCase() ?? ''
+  if (STRICT_CORE_OPTION_SPECS[baseName]) {
+    return STRICT_CORE_OPTION_SPECS[baseName].argShort
+  }
+  if (AWK_CMD_RE.test(baseName)) {
+    return AWK_ATTACHED_ARG_SHORT
+  }
+  return null
+}
+
+function validateStrictCoreOptionToken(optStr, idx, argTokens, spec, displayName, { allowConsumeNext = true } = {}) {
+  if (optStr.startsWith('--')) {
+    const eqIdx = optStr.indexOf('=')
+    const optName = eqIdx === -1 ? optStr : optStr.slice(0, eqIdx)
+    const hasEq = eqIdx !== -1
+    if (spec.forbiddenLong?.has(optName)) {
+      return { violation: `Option "${optName}" in "${displayName}" is blocked near protected scope.` }
+    }
+    if (spec.boolLong?.has(optName)) {
+      if (hasEq) {
+        return { violation: `Unexpected value for option "${optName}" in "${displayName}" near protected scope.` }
+      }
+      return { consumeNext: false }
+    }
+    if (spec.optArgLong?.has(optName)) {
+      return { consumeNext: false }
+    }
+    if (spec.argLong?.has(optName)) {
+      if (!hasEq) {
+        if (!allowConsumeNext) {
+          return { violation: `Ambiguous multi-branch option "${optName}" in "${displayName}" is blocked near protected scope.` }
+        }
+        if (idx + 1 >= argTokens.length) {
+          return { violation: `Missing argument for "${optName}" in "${displayName}" near protected scope.` }
+        }
+        return { consumeNext: true }
+      }
+      return { consumeNext: false }
+    }
+    return { violation: `Unrecognized option "${optStr}" in "${displayName}" is blocked near protected scope.` }
+  }
+
+  for (let pos = 1; pos < optStr.length; pos += 1) {
+    const ch = optStr[pos]
+    const shortOpt = `-${ch}`
+    if (spec.forbiddenShort?.has(ch)) {
+      return { violation: `Option "${shortOpt}" in "${displayName}" is blocked near protected scope.` }
+    }
+    if (spec.argShort?.has(ch)) {
+      if (pos + 1 < optStr.length) {
+        return { consumeNext: false }
+      }
+      if (!allowConsumeNext) {
+        return { violation: `Ambiguous multi-branch option "${shortOpt}" in "${displayName}" is blocked near protected scope.` }
+      }
+      if (idx + 1 >= argTokens.length) {
+        return { violation: `Missing argument for "${shortOpt}" in "${displayName}" near protected scope.` }
+      }
+      return { consumeNext: true }
+    }
+    if (spec.boolShort?.has(ch)) {
+      continue
+    }
+    return { violation: `Unrecognized option "${shortOpt}" in "${displayName}" is blocked near protected scope.` }
+  }
+  return { consumeNext: false }
+}
+
+function checkStrictCoreOptions(argTokens, spec, displayName, { dialect = 'posix' } = {}) {
+  const tokenBranches = (tok) => {
+    if (!tok) return []
+    const ifs = dialect === 'posix' && tok.hasUnquotedDollar && Array.isArray(tok.ifsWords)
+      ? tok.ifsWords
+      : []
+    return [...new Set([tok.dequoted, ...(tok.braceBranches ?? []), ...ifs].filter(Boolean))]
+  }
+
+  let endOfFlags = false
+  for (let i = 0; i < argTokens.length; i += 1) {
+    const tok = argTokens[i]
+    const val = tok.dequoted
+    if (!val && !(dialect === 'posix' && tok.hasUnquotedDollar)) continue
+    if (!endOfFlags && val === '--' && !tok.hasNonSystemDollar && !tok.hasUnquotedDollar && (tok.braceBranches?.length ?? 1) <= 1) {
+      endOfFlags = true
+      continue
+    }
+    if (endOfFlags) continue
+
+    const cands = tokenBranches(tok)
+    if (
+      dialect === 'posix'
+      && tok.hasUnquotedDollar
+      && cands.some(c => c.startsWith('-') && c !== '-')
+    ) {
+      return `Dynamic flag "${val}" in "${displayName}" is blocked near protected scope.`
+    }
+
+    const flagCands = cands.filter(c => c.startsWith('-') && c !== '-')
+    if (flagCands.length === 0) {
+      if (spec.stopOnPositional) {
+        endOfFlags = true
+      }
+      continue
+    }
+
+    if (cands.length > 1) {
+      if (tok.hasNonSystemDollar) {
+        return `Dynamic flag "${val}" in "${displayName}" is blocked near protected scope.`
+      }
+      if (flagCands.length !== cands.length) {
+        return `Ambiguous multi-branch flag "${val}" in "${displayName}" is blocked near protected scope.`
+      }
+      for (const branch of flagCands) {
+        const res = validateStrictCoreOptionToken(branch, i, argTokens, spec, displayName, { allowConsumeNext: false })
+        if (res.violation) return res.violation
+      }
+      continue
+    }
+
+    const res = validateStrictCoreOptionToken(flagCands[0], i, argTokens, spec, displayName, { allowConsumeNext: true })
+    if (res.violation) return res.violation
+    if (res.consumeNext) i += 1
+  }
+  return null
+}
+
 function skipCommandPrefixes(tokens, dialect = 'posix', { strictShell = false } = {}) {
   let i = 0
   let wrapperViolation = null
@@ -1911,9 +2168,15 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
         continue
       }
 
-      // Class C: closed core utilities with per-tool flag guards
+      // Class C: closed core utilities with declarative OptionSpec / per-tool flag guards
       const coreSet = dialect === 'pwsh' ? SAFE_PWSH_CORE_COMMANDS : SAFE_CORE_COMMANDS
       if (coreSet.has(baseName)) {
+        const optionSpec = STRICT_CORE_OPTION_SPECS[baseName]
+        if (optionSpec) {
+          const specErr = checkStrictCoreOptions(argTokens, optionSpec, baseName, { dialect })
+          if (specErr) return specErr
+          continue
+        }
         let endOfFlags = false
         for (let aIdx = 0; aIdx < argTokens.length; aIdx += 1) {
           const arg = argTokens[aIdx]
@@ -1932,32 +2195,6 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
             && argCands.some(a => a.startsWith('-') && a !== '-')
           ) {
             return `Dynamic flag "${val}" in "${baseName}" is blocked near protected scope.`
-          }
-          if (baseName === 'printf' && argCands.some(a => /^-[A-Za-z]*v/.test(a))) {
-            return 'printf -v dynamic variable assignment is blocked near protected scope.'
-          }
-          if (baseName === 'sort' && argCands.some(a => a === '--compress-program' || a.startsWith('--compress-program='))) {
-            return 'sort --compress-program is blocked near protected scope.'
-          }
-          if ((baseName === 'grep' || baseName === 'egrep' || baseName === 'fgrep') && argCands.some(a => (
-            a === '--recursive' || a === '--dereference-recursive'
-            || a === '-d' || a === '--directories' || a.startsWith('--directories=')
-            || /^-[D-Za-dg-ln-z]*[rRd]/.test(a)
-          ))) {
-            return `Recursive or directory flag "${val}" in "${baseName}" is blocked near protected scope.`
-          }
-          if (baseName === 'rg' && argCands.some(a => (
-            a === '--pre' || a.startsWith('--pre=')
-            || a === '--pre-glob' || a.startsWith('--pre-glob=')
-            || a === '--follow' || a === '--search-zip'
-            || /^-[DF-LN-SU-Za-dhik-ln-su-z]*[Lz]/.test(a)
-          ))) {
-            return `Flag "${val}" in "rg" is blocked near protected scope.`
-          }
-          if ((baseName === 'ls' || baseName === 'dir') && argCands.some(a => (
-            a === '--dereference' || a === '--dereference-command-line' || /^-[A-Za-z]*[LH]/.test(a)
-          ))) {
-            return `Symlink-dereferencing flag "${val}" in "${baseName}" is blocked near protected scope.`
           }
         }
         continue
@@ -2005,7 +2242,7 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
             c === '-L' || c === '-H' || c === '-follow'
             || /^-[EHLPXdsxf]*[LH][EHLPXdsxf]*$/.test(c)
             || /^-[EHLPXdsx]*[LH](?:$|[EHLPXdsx]|f)/.test(c)
-            || (inPrePathOptions && /^-[A-Za-z0-9]*[LH]/.test(c))
+            || (inPrePathOptions && !/^-[EHLPXdsx]*f/.test(c) && !/^-D/.test(c) && /^-[^-\s]*[LH]/.test(c))
           ))) {
             return `Symlink-following flag "${a}" in "find" is blocked near protected scope.`
           }

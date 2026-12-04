@@ -14,6 +14,7 @@ import {
   extractCommandSubstitutionScripts,
   extractSubshellScriptsFromSegment,
   findInteractiveHistexpandReason,
+  getSegmentAttachedArgShortFlags,
   isAssignPartUnquotedTilde,
   isFormUnquotedTilde,
   normalizeCodeExpressions,
@@ -212,6 +213,7 @@ function extractCommandPaths(command, { isCode = false, dialect = 'posix', depth
         }
       }
 
+      const segArgShortFlags = getSegmentAttachedArgShortFlags(seg, dialect)
       for (const tok of [...seg.tokens, ...seg.redirects]) {
         const forms = [...new Set([
           ...(tok.braceBranches ?? []),
@@ -244,7 +246,7 @@ function extractCommandPaths(command, { isCode = false, dialect = 'posix', depth
             }
           }
           for (const optSource of cleaned !== form ? [form, cleaned] : [cleaned]) {
-            for (const optTail of extractAttachedOptionPathTails(optSource, { skipDeepLeadingSlash: true })) {
+            for (const optTail of extractAttachedOptionPathTails(optSource, { skipDeepLeadingSlash: true, argShortFlags: segArgShortFlags })) {
               const safeOptTail = optTail.startsWith('~') ? `./${optTail}` : optTail
               rawTokens.add(safeOptTail)
               for (const vRel of virtualRels) {
