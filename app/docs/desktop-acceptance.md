@@ -52,4 +52,4 @@ node app/scripts/verify-desktop-acceptance.mjs \
 
 [Desktop Golden E2E](../../.github/workflows/desktop-e2e.yml) 从隔离的真实 Electron 运行用例。PR 只改已知 Golden 用例时执行对应文件。仅修改匹配的文档时跳过。共享代码、未识别路径、主干推送和手动运行执行全套。可在 `app/` 执行 `corepack yarn e2e:golden`，或在命令末尾附用例的相对路径。
 
-[Desktop Packaged Smoke](../../.github/workflows/desktop-packaged-smoke.yml) 每日及按需运行。macOS 从实际 DMG 启动，Windows 从 NSIS 安装目录启动。两者各验证新旧 Profile 的首启、重启、宿主就绪和清理。Windows 测试在可清理的托管运行器上执行。工作流留存提交、构建输入和产物指纹以及各场景结果。
+[Desktop Packaged Smoke](../../.github/workflows/desktop-packaged-smoke.yml) 每日及按需运行。macOS 从实际 DMG 启动，Windows 从 NSIS 安装目录启动。两者各验证新旧 Profile 的首启、重启、宿主就绪和清理。Windows 托管运行器从干净的指定提交构建，在启动安装前核对该次构建记录的安装包指纹。工作流留存提交、构建输入和产物指纹以及各场景结果。

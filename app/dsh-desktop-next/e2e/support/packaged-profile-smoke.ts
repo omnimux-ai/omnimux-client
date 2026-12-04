@@ -37,6 +37,9 @@ export interface PackagedProfileScenario {
     readonly selectedProfile: string
     readonly runtimeGuide: 'skipped' | 'absent'
     readonly bundleCount: number
+    readonly documentLanguage: string
+    readonly expectedDocumentLanguage?: 'en' | 'zh-CN'
+    readonly catalogPricingRequests: number
   }>
 }
 
@@ -70,14 +73,21 @@ export async function runPackagedProfileSmoke(
   expectedVersion: string,
 ): Promise<PackagedProfileScenario[]> {
   const gateway = await ScriptedGateway.start()
+  const countCatalogPricingRequests = () => gateway.getRequests().filter(({ method, pathname }) => (
+    method === 'GET' && pathname === '/api/pricing'
+  )).length
   const results: PackagedProfileScenario[] = []
+  let freshDocumentLanguage: string | undefined
   try {
     for (const profile of ['fresh', 'upgraded'] as const) {
       const sandbox = createGoldenSandbox(`packaged-profile-${profile}`)
       const launches: PackagedProfileScenario['launches'] = []
       const selectedProfile = profile === 'fresh' ? DEFAULT_PROFILE : LEGACY_OMNIMUX_PROFILE
       try {
-        const legacy = profile === 'upgraded' ? seedLegacyOmnimuxProfile(sandbox.desktopNextHome) : undefined
+        // The fixture's explicit language must differ from the same machine's Fresh UI.
+        const legacyLocale = freshDocumentLanguage === 'zh-CN' ? 'en' : LEGACY_PROFILE_LOCALE
+        const legacy = profile === 'upgraded' ? seedLegacyOmnimuxProfile(sandbox.desktopNextHome, legacyLocale) : undefined
+        const expectedDocumentLanguage = legacy ? (legacyLocale === 'zh' ? 'zh-CN' : 'en') : undefined
         for (const boot of ['first', 'restart'] as const) {
           let session: PackagedProfileSession | undefined
           let stage = 'launch'
@@ -125,15 +135,58 @@ export async function runPackagedProfileSmoke(
               const dependencies = manifest.dependencies ?? {}
               for (const retired of RETIRED_LEGACY_BUNDLES) assert.ok(!Object.hasOwn(dependencies, retired))
               const patches = parse(readFileSync(legacy.patchPath, 'utf8')) as Array<{ id?: string; config?: { preference?: string } }>
-              assert.deepEqual(patches.filter(row => row.id === 'locale').map(row => row.config?.preference), [LEGACY_PROFILE_LOCALE])
+              assert.deepEqual(patches.filter(row => row.id === 'locale').map(row => row.config?.preference), [legacyLocale])
             }
+
+            stage = 'profile-language'
+            if (expectedDocumentLanguage) {
+              assert.ok(freshDocumentLanguage)
+              assert.notEqual(expectedDocumentLanguage, freshDocumentLanguage)
+              // The official Client locale service updates the root language after adopting the Host preference.
+              await page.locator(`html[lang="${expectedDocumentLanguage}"]`).waitFor({ state: 'attached', timeout: 15_000 })
+            }
+            const documentLanguage = await page.locator('html').getAttribute('lang')
+            assert.ok(documentLanguage)
+            if (expectedDocumentLanguage) assert.equal(documentLanguage, expectedDocumentLanguage)
+            else {
+              freshDocumentLanguage ??= documentLanguage
+              assert.equal(documentLanguage, freshDocumentLanguage)
+            }
+
+            stage = 'catalog-refresh'
+            if (countCatalogPricingRequests() === 0) {
+              // A warm cache may omit the startup request. Use the Models Settings refresh action through the Host.
+              const catalog = await page.evaluate(async () => {
+                const response = await fetch('/omnimux/model-catalog/refresh', {
+                  method: 'POST',
+                  headers: { 'content-type': 'application/json' },
+                  body: '{}',
+                  signal: AbortSignal.timeout(15_000),
+                })
+                const result = await response.json() as { status?: unknown; reason?: unknown }
+                return { httpStatus: response.status, status: result.status, reason: result.reason }
+              })
+              assert.equal(catalog.httpStatus, 200)
+              // The small pricing fixture must not replace a larger bundled catalog.
+              assert.ok(catalog.status === 'ok' || (catalog.status === 'failed' && catalog.reason === 'disappearance-guard'))
+            }
+            const catalogPricingRequests = countCatalogPricingRequests()
+            assert.ok(catalogPricingRequests > 0, 'Scripted gateway did not receive the catalog pricing request')
 
             stage = 'shutdown'
             await session.close()
             session = undefined
             stage = 'scripted-gateway'
             assert.equal(gateway.getUnexpectedRequests().length, 0)
-            launches.push({ boot, selectedProfile, runtimeGuide: guideSkipped ? 'skipped' : 'absent', bundleCount: bundles.length })
+            launches.push({
+              boot,
+              selectedProfile,
+              runtimeGuide: guideSkipped ? 'skipped' : 'absent',
+              bundleCount: bundles.length,
+              documentLanguage,
+              expectedDocumentLanguage,
+              catalogPricingRequests,
+            })
           } catch (error) {
             try {
               await session?.close({ skipOracleAssert: true, skipDiagnosticsAssert: true })

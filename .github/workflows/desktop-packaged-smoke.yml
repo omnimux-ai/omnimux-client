@@ -95,13 +95,19 @@ jobs:
         env:
           DSH_PACKAGING_ARCH: x64
           DSH_DESKTOP_PACKAGING_RUN_DIR: ${{ runner.temp }}/desktop-packaging
-        run: corepack yarn workspace dsh-desktop-next dist:win
+          PACKAGED_SMOKE_SOURCE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          node --experimental-transform-types dsh-desktop-next/e2e/support/packaged-windows-build-receipt.ts `
+            --expected-commit $env:PACKAGED_SMOKE_SOURCE_COMMIT `
+            --receipt (Join-Path $env:RUNNER_TEMP 'packaged-windows-build-receipt.json')
       - name: Boot fresh and legacy Profiles from the installed executable
         run: |
           $installers = @(Get-ChildItem -Path dsh-desktop-next/dist -File -Filter 'OmniMux-*-x64-Setup.exe')
           if ($installers.Count -ne 1) { throw 'Expected exactly one x64 NSIS installer' }
           node --experimental-transform-types dsh-desktop-next/e2e/support/run-packaged-profile-smoke.ts `
-            --artifact $installers[0].FullName --output (Join-Path $env:RUNNER_TEMP 'packaged-profile-smoke.json')
+            --artifact $installers[0].FullName `
+            --windows-build-receipt (Join-Path $env:RUNNER_TEMP 'packaged-windows-build-receipt.json') `
+            --output (Join-Path $env:RUNNER_TEMP 'packaged-profile-smoke.json')
       - name: Upload sanitized packaged smoke evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4

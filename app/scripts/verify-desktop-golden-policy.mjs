@@ -20,7 +20,13 @@ const BRIDGES = new Set([
 ])
 const RENDERER_INJECTION = new Set(['addInitScript', 'exposeBinding', 'exposeFunction', 'routeFromHAR'])
 const TEST_FUNCTIONS = new Set(['test', 'it', 'describe', 'suite'])
-const TEST_SELECTION = new Set(['only', 'skip', 'todo'])
+const TEST_SELECTION = new Set(['only', 'skip', 'todo', 'fails'])
+const TEST_MODIFIERS = new Set([...TEST_SELECTION, 'skipIf', 'runIf'])
+const TEST_FILTER_OPTIONS = new Set([
+  'bail', 'benchmark', 'changed', 'cliExclude', 'dir', 'exclude', 'filters', 'includeSource',
+  'listTags', 'mergeReports', 'project', 'projects', 'related', 'root', 'runner', 'shard',
+  'standalone', 'tagsFilter', 'testNamePattern', 'typecheck',
+])
 const DESTRUCTIVE_ARRAY_METHODS = new Set(['copyWithin', 'fill', 'pop', 'shift', 'splice'])
 
 function unwrap(node) {
@@ -43,6 +49,50 @@ function accessPath(node) {
     return [...accessPath(value.expression), value.argumentExpression.text]
   }
   return []
+}
+
+function hasExplicitKeys(object) {
+  return object && ts.isObjectLiteralExpression(object)
+    && object.properties.every(property => keyName(property.name) !== undefined)
+}
+
+function vitestTestReferences(ast) {
+  const names = new Set(TEST_FUNCTIONS)
+  const namespaces = new Set()
+  for (const statement of ast.statements) {
+    if (!ts.isImportDeclaration(statement) || statement.moduleSpecifier.text !== 'vitest') continue
+    const bindings = statement.importClause?.namedBindings
+    if (bindings && ts.isNamespaceImport(bindings)) namespaces.add(bindings.name.text)
+    else if (bindings && ts.isNamedImports(bindings)) {
+      for (const binding of bindings.elements) {
+        if (TEST_FUNCTIONS.has(binding.propertyName?.text ?? binding.name.text)) names.add(binding.name.text)
+      }
+    }
+  }
+  function referenceLength(path) {
+    if (names.has(path[0])) return 1
+    if (namespaces.has(path[0]) && TEST_FUNCTIONS.has(path[1])) return 2
+    return 0
+  }
+
+  // Track direct declaration aliases, without evaluating helper code.
+  function collect(node) {
+    if (ts.isVariableDeclaration(node)) {
+      const path = accessPath(node.initializer)
+      if (ts.isIdentifier(node.name) && path.length > 0 && path.length === referenceLength(path)) {
+        names.add(node.name.text)
+      } else if (ts.isObjectBindingPattern(node.name) && path.length === 1 && namespaces.has(path[0])) {
+        for (const binding of node.name.elements) {
+          if (ts.isIdentifier(binding.name) && TEST_FUNCTIONS.has(keyName(binding.propertyName ?? binding.name))) {
+            names.add(binding.name.text)
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, collect)
+  }
+  collect(ast)
+  return referenceLength
 }
 
 function propertyValue(object, name) {
@@ -118,12 +168,29 @@ function sourcePolicyErrors(file, text) {
   const ast = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
   if (ast.parseDiagnostics.length) return [`${file}: unable to parse Golden source`]
   const errors = []
+  const testReferenceLength = vitestTestReferences(ast)
   function fail(node, message) {
     const { line } = ast.getLineAndCharacterOfPosition(node.getStart(ast))
     errors.push(`${file}:${line + 1}: ${message}`)
   }
 
   function visit(node) {
+    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+      const path = accessPath(node)
+      const registrationSize = testReferenceLength(path)
+      const dynamic = ts.isElementAccessExpression(node) && !ts.isStringLiteralLike(node.argumentExpression)
+        && testReferenceLength(accessPath(node.expression)) > 0
+      if (dynamic || (registrationSize > 0 && path.slice(registrationSize).some(method => TEST_MODIFIERS.has(method)))) {
+        fail(node, 'Golden E2E cases must run without selection or expected failures')
+      }
+    }
+
+    if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name)
+      && testReferenceLength(accessPath(node.initializer)) > 0
+      && node.name.elements.some(binding => TEST_MODIFIERS.has(keyName(binding.propertyName ?? binding.name)))) {
+      fail(node, 'Golden E2E cases must run without selection or expected failures')
+    }
+
     if (ts.isCallExpression(node)) {
       const path = accessPath(node.expression)
       const target = path.slice(0, -1)
@@ -160,16 +227,17 @@ function sourcePolicyErrors(file, text) {
         && (target.at(-1) === 'bundles' || target.at(-1) === 'OMNIMUX_PRODUCT_BUNDLES')) {
         fail(node, 'Golden E2E must preserve the full product bundle set')
       }
-      if (TEST_FUNCTIONS.has(path[0])) {
-        if (TEST_SELECTION.has(method)) fail(node, 'Golden E2E cases must run without skip, only or todo')
+      if (testReferenceLength(path) > 0) {
         for (const argument of node.arguments.slice(1)) {
-          const retry = propertyValue(argument, 'retry')
+          const options = unwrap(argument)
+          if (!ts.isObjectLiteralExpression(options)) continue
+          const retry = propertyValue(options, 'retry')
           const selectsCases = [...TEST_SELECTION].some(option => {
-            const value = propertyValue(argument, option)
+            const value = propertyValue(options, option)
             return value && value.kind !== ts.SyntaxKind.FalseKeyword
           })
-          if ((retry && (!ts.isNumericLiteral(retry) || Number(retry.text) !== 0)) || selectsCases) {
-            fail(node, 'Golden E2E cases must not select cases or override retry: 0')
+          if (!hasExplicitKeys(options) || selectsCases || (retry && (!ts.isNumericLiteral(retry) || Number(retry.text) !== 0))) {
+            fail(node, 'Golden E2E cases must use explicit options without case selection or retry overrides')
           }
         }
       }
@@ -226,10 +294,21 @@ function configPolicyErrors(text) {
   const ast = ts.createSourceFile(CONFIG, text, ts.ScriptTarget.Latest, true)
   const result = ast.statements.find(statement => ts.isExportAssignment(statement) && !statement.isExportEquals)
   const call = unwrap(result?.expression)
-  const test = call && ts.isCallExpression(call) && accessPath(call.expression).join('.') === 'defineConfig'
-    ? propertyValue(call.arguments[0], 'test') : undefined
+  const options = call && ts.isCallExpression(call) && accessPath(call.expression).join('.') === 'defineConfig'
+    ? unwrap(call.arguments[0]) : undefined
+  const test = propertyValue(options, 'test')
   const retry = propertyValue(test, 'retry')
   const errors = []
+  if (!hasExplicitKeys(options) || !hasExplicitKeys(test)) {
+    errors.push(`${CONFIG}: Golden configuration must define literal options without spreads or dynamic keys`)
+  } else {
+    for (const property of [...options.properties, ...test.properties]) {
+      const key = keyName(property.name)
+      if (key === 'plugins' || TEST_FILTER_OPTIONS.has(key)) {
+        errors.push(`${CONFIG}: ${key} must not select, replace or disable Golden cases`)
+      }
+    }
+  }
   const include = propertyValue(test, 'include')
   if (!include || !ts.isArrayLiteralExpression(include) || include.elements.length !== 1
     || !ts.isStringLiteralLike(include.elements[0]) || include.elements[0].text !== 'e2e/golden/**/*.spec.ts') {

@@ -72,6 +72,60 @@ test('rejects retry, empty-run or selection overrides in config, commands and ca
   ]) assert.match(errorsFor({ sources: new Map([[launcher, harness], [spec, code]]) }).join('\n'), /cases must/)
 })
 
+test('rejects selection methods on conditional, aliased and extracted Vitest registrations', () => {
+  for (const source of [
+    "test.skipIf(true)('skipped case', () => {})",
+    "it.runIf(false)('disabled case', () => {})",
+    "describe.concurrent['skipIf'](true)('disabled suite', () => {})",
+    "import { test as scenario } from 'vitest'; scenario.skip('alias', () => {})",
+    "import * as vt from 'vitest'; vt.it.runIf(false)('namespace', () => {})",
+    "import * as vt from 'vitest'; const { test: scenario } = vt; scenario.skip('alias', () => {})",
+    "const scenario = it; scenario.skip('registration alias', () => {})",
+    "const omit = test.skip; omit('method alias', () => {})",
+    "const { skip: omit } = test; omit('destructured method alias', () => {})",
+    "test[condition ? 'skip' : 'only']('dynamic case', () => {})",
+    "it.fails('inverted outcome', () => {})",
+    "it('hidden option', { ...selection }, () => {})",
+  ]) {
+    const sources = new Map([[launcher, harness], [spec, source]])
+    assert.match(errorsFor({ sources }).join('\n'), /cases must/, source)
+  }
+
+  const sources = new Map([[launcher, harness], [spec, `
+    import { it as scenario } from 'vitest'
+    const register = scenario
+    const reporter = { skip: () => undefined }
+    register('skip is ordinary text here', { timeout: 2_000 }, () => reporter.skip())
+  `]])
+  assert.deepEqual(errorsFor({ sources }), [])
+})
+
+test('keeps all Golden runtime cases discoverable without configured filters', () => {
+  for (const [key, value] of [
+    ['exclude', "['e2e/golden/**/legacy-profile-upgrade.spec.ts']"],
+    ['testNamePattern', "'one case'"],
+    ['projects', "['./separate.config.ts']"],
+    ['shard', "'1/2'"],
+    ['changed', 'true'],
+    ['related', "['a-file.ts']"],
+    ['tagsFilter', "['smoke']"],
+    ['typecheck', '{ enabled: true, only: true }'],
+    ['standalone', 'true'],
+    ['listTags', 'true'],
+    ['mergeReports', "'reports'"],
+  ]) {
+    const changed = config.replace('test: {', `test: { ${key}: ${value},`)
+    assert.match(errorsFor({ config: changed }).join('\n'), new RegExp(`${key} must not select`))
+  }
+  for (const changed of [
+    config.replace('test: {', 'test: { ...filter,'),
+    config.replace('test: {', 'test: { [key]: value,'),
+    config.replace('defineConfig({', 'defineConfig({ ...filter,'),
+  ]) {
+    assert.match(errorsFor({ config: changed }).join('\n'), /literal options/)
+  }
+})
+
 test('detects bridge fakes and removal of the product bundle contract', () => {
   for (const code of [
     'await page.addInitScript(() => {})',
