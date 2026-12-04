@@ -25,6 +25,7 @@ export interface GoldenSandbox {
 export interface LaunchGoldenOptions {
   gatewayBaseUrl?: string
   env?: Record<string, string | undefined>
+  args?: readonly string[]
   oracleOptions?: RuntimeOracleOptions
   launchTimeoutMs?: number
   readyTimeoutMs?: number
@@ -354,6 +355,7 @@ export async function launchGoldenElectron(
       ? ['-AppleLanguages', '(en)']
       : []),
     ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-dev-shm-usage'] : []),
+    ...(options.args ?? []),
   ]
 
   const app = await _electron.launch({
@@ -363,9 +365,10 @@ export async function launchGoldenElectron(
     timeout: launchTimeoutMs,
   })
 
-  const mainPid = app.process()?.pid
+  const childProc = app.process()
+  const mainPid = childProc.pid
   const capturedStderr: string[] = []
-  app.process()?.stderr?.on('data', chunk => {
+  childProc.stderr?.on('data', chunk => {
     capturedStderr.push(String(chunk))
     if (capturedStderr.length > 100) capturedStderr.shift()
   })
@@ -578,9 +581,8 @@ export async function launchGoldenElectron(
       // Page may already be closing or closed.
     }
 
-    const childProc = app.process()
     const exitPromise =
-      childProc && childProc.exitCode === null
+      childProc.exitCode === null && childProc.signalCode === null
         ? new Promise<boolean>(resolveExit => {
             childProc.once('exit', () => {
               resolveExit(true)

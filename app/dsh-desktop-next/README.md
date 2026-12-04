@@ -34,8 +34,10 @@ The macOS sidebar and titlebar regression runs the official frontend's Desktop b
 ```sh
 corepack yarn workspace dsh-desktop-next exec playwright install chromium
 corepack yarn workspace dsh-desktop-next verify:window-controls
-corepack yarn workspace dsh-desktop-next verify:onboarding
+corepack yarn workspace dsh-desktop-next verify:upstream-wizard
 ```
+
+`verify:upstream-wizard` runs the upstream setup wizard in Chromium with a simulated native bridge. The OmniMux onboarding Golden test runs separately in Electron through `corepack yarn e2e:golden 01-fresh-onboarding-login` from `app/`.
 
 Set `DSH_NEXT_TEST_BROWSER_CHANNEL=chrome` to use an installed Google Chrome instead. Screenshots are saved under `dsh-desktop-next/.desktop-next/verification/`. Native macOS window movement still needs manual verification. Next uses the official frontend's window drag ownership, interactive-control exclusions, modal portal geometry, and Electron region-recall watcher. The conversation header and plugin page headers own their draggable boxes. The official frame places the sidebar and new-session controls beside the macOS traffic lights. Next adds no title-row drag override, fixed caption band, sidebar-control positioning, or modal/fullscreen drag override.
 
