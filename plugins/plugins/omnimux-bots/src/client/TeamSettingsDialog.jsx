@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Badge, Button, Divider, EmptyState, ModalDialog } from 'dsh-ui-kit'
 import { IconSettingsOutlineRegular, IconShieldOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { errorKey } from './commands.jsx'
@@ -19,14 +19,39 @@ export function TeamSettingsDialog({
   readOnly = false,
   t,
 }) {
+  const propList = Array.isArray(privateArchives) ? privateArchives : []
+  const propSignature = JSON.stringify(propList.map(item => ({
+    id: item?.id ?? '',
+    name: item?.name ?? '',
+    workDir: item?.workDir ?? '',
+    archivedAt: item?.archivedAt ?? null,
+    archiving: Boolean(item?.archiving),
+  })))
+
   const [loadedArchives, setLoadedArchives] = useState(null)
   const [confirmArchive, setConfirmArchive] = useState()
   const [busyId, setBusyId] = useState()
   const [errorCode, setErrorCode] = useState()
   const confirmHeadingId = useId()
 
+  const mountedRef = useRef(true)
+  const openRef = useRef(open)
+  openRef.current = open
+  const latestPropListRef = useRef(propList)
+  latestPropListRef.current = propList
+  const syncSeqRef = useRef(0)
+  const lastOpenRef = useRef(false)
+  const lastPropSigRef = useRef(propSignature)
+  const inFlightRef = useRef(false)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+
   useEffect(() => {
     if (!open) {
+      syncSeqRef.current += 1
       setLoadedArchives(null)
       setConfirmArchive(undefined)
       setBusyId(undefined)
@@ -35,33 +60,87 @@ export function TeamSettingsDialog({
     }
     if (typeof botsClient?.readPrivateArchives !== 'function') return
     let cancelled = false
+    const fetchSeq = ++syncSeqRef.current
     botsClient.readPrivateArchives().then(list => {
-      if (!cancelled && Array.isArray(list)) setLoadedArchives(list)
+      if (!cancelled && syncSeqRef.current === fetchSeq && Array.isArray(list)) {
+        setLoadedArchives(list)
+      }
     }).catch(err => {
       if (!cancelled) console.debug?.('omnimux-bots: private archives fetch skipped', err?.code ?? err?.message)
     })
     return () => { cancelled = true }
   }, [open, botsClient])
 
-  const archives = loadedArchives ?? (Array.isArray(privateArchives) ? privateArchives : [])
+  useEffect(() => {
+    if (!open) {
+      lastOpenRef.current = false
+      lastPropSigRef.current = propSignature
+      return
+    }
+    if (!lastOpenRef.current) {
+      lastOpenRef.current = true
+      lastPropSigRef.current = propSignature
+      return
+    }
+    if (propSignature === lastPropSigRef.current) return
+    lastPropSigRef.current = propSignature
+    syncSeqRef.current += 1
+    setLoadedArchives(null)
+  }, [open, propSignature])
+
+  const archives = loadedArchives ?? propList
+
+  useEffect(() => {
+    if (!confirmArchive) return
+    const nextMatch = archives.find(item => item.id === confirmArchive.id)
+    if (!nextMatch || nextMatch.archiving) {
+      setConfirmArchive(undefined)
+      return
+    }
+    if (
+      nextMatch.name !== confirmArchive.name
+      || nextMatch.workDir !== confirmArchive.workDir
+      || nextMatch.archivedAt !== confirmArchive.archivedAt
+    ) {
+      setConfirmArchive(nextMatch)
+    }
+  }, [archives, confirmArchive])
 
   async function handleConfirmRelease(entry) {
-    if (!entry?.id || readOnly || busyId || typeof botsClient?.releasePrivateArchive !== 'function') return
+    if (
+      inFlightRef.current
+      || !entry?.id
+      || readOnly
+      || busyId
+      || entry.archiving
+      || typeof botsClient?.releasePrivateArchive !== 'function'
+    ) {
+      return
+    }
+    inFlightRef.current = true
+    syncSeqRef.current += 1
     setBusyId(entry.id)
     setErrorCode(undefined)
     try {
       await botsClient.releasePrivateArchive(entry.id, { confirmed: true })
-      setLoadedArchives(prev => (Array.isArray(prev) ? prev.filter(item => item.id !== entry.id) : null))
-      setConfirmArchive(undefined)
+      if (mountedRef.current && openRef.current) {
+        setLoadedArchives(prev => (Array.isArray(prev) ? prev : latestPropListRef.current).filter(item => item.id !== entry.id))
+        setConfirmArchive(undefined)
+      }
     } catch (cause) {
-      setErrorCode(cause?.code ?? 'internal')
+      if (mountedRef.current && openRef.current) {
+        setErrorCode(cause?.code ?? 'internal')
+      }
     } finally {
-      setBusyId(undefined)
+      inFlightRef.current = false
+      if (mountedRef.current) {
+        setBusyId(undefined)
+      }
     }
   }
 
   const close = () => {
-    if (!busyId) onClose?.()
+    if (!busyId && !inFlightRef.current) onClose?.()
   }
 
   return <ModalDialog
@@ -109,7 +188,7 @@ export function TeamSettingsDialog({
               size="sm"
               variant="danger"
               loading={busyId === confirmArchive.id}
-              disabled={readOnly || Boolean(busyId) || !botsClient?.releasePrivateArchive}
+              disabled={readOnly || Boolean(busyId) || Boolean(confirmArchive.archiving) || !botsClient?.releasePrivateArchive}
               onClick={() => void handleConfirmRelease(confirmArchive)}
             >
               {t('privateArchiveConfirmBtn')}

@@ -51,7 +51,7 @@ export function SessionRow({ sessionId, selected, openSession, label, icon: Icon
   </button>
 }
 
-function BotRow({ bot, isMain, selected, t, createTask, openSession, statuses, approvals = [], pausedWorks = [] }) {
+function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSession, statuses, approvals = [], pausedWorks = [] }) {
   const ownsSelection = bot.sessionId === selected || (bot.tasks ?? []).some(task => task.sessionId === selected
     || (task.segments ?? []).some(part => part.sessionId === selected))
   const [expanded, setExpanded] = useState()
@@ -94,6 +94,7 @@ function BotRow({ bot, isMain, selected, t, createTask, openSession, statuses, a
         t={t}
       />
       <IconButton size="xs" variant="ghost" title={t('createTask')} aria-label={t('createTask')}
+        disabled={readOnly}
         onClick={() => createTask(() => setExpanded(true))}><IconPlusOutlineRegular size={14} /></IconButton>
     </div>
     <div id={childrenId} hidden={!open}>
@@ -188,7 +189,7 @@ export function BotTree({
   const GroupsChevron = groupsExpanded ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular
   const ready = phase === 'ready'
   const firstWorkspaceId = workspaces[0]?.workspaceId
-  const canCreateGroup = ready && eligibleGroupBots.length >= 2 && typeof resolvedCreateGroup === 'function'
+  const canCreateGroup = ready && !readOnly && eligibleGroupBots.length >= 2 && typeof resolvedCreateGroup === 'function'
 
   function handleCreateDefaultMain() {
     if (!firstWorkspaceId) return
@@ -221,6 +222,7 @@ export function BotTree({
         {visibleBots.length > 0 && <Badge size="sm" variant="neutral">{visibleBots.length}</Badge>}
       </button>
       {ready && visibleBots.length > 0 && <IconButton variant="ghost" size="xs" title={t('createSection')} aria-label={t('createSection')}
+        disabled={readOnly}
         onClick={() => { setExpanded(true); setForm({ kind: 'createSection' }) }}><IconProjectAddOutlineRegular size={14} /></IconButton>}
       <IconButton
         variant="ghost"
@@ -235,7 +237,7 @@ export function BotTree({
       {ready && privateArchives.length > 0 && (
         <Badge size="sm" variant="warning" className="omx-team-archives-badge">{privateArchives.length}</Badge>
       )}
-      <IconButton variant="ghost" size="xs" title={t('createBot')} aria-label={t('createBot')} disabled={!ready}
+      <IconButton variant="ghost" size="xs" title={t('createBot')} aria-label={t('createBot')} disabled={!ready || readOnly}
         onClick={() => { setExpanded(true); setForm({ kind: 'createBot' }) }}><IconPlusOutlineRegular size={14} /></IconButton>
     </div>
 
@@ -250,7 +252,7 @@ export function BotTree({
           <Button
             size="sm"
             variant="primary"
-            disabled={!firstWorkspaceId || cmdBusy}
+            disabled={!firstWorkspaceId || cmdBusy || readOnly}
             loading={cmdBusy}
             onClick={handleCreateDefaultMain}
           >
@@ -259,7 +261,7 @@ export function BotTree({
           <Button
             size="sm"
             variant="outline"
-            disabled={cmdBusy}
+            disabled={cmdBusy || readOnly}
             onClick={() => setForm({ kind: 'createBot' })}
           >
             {t('customCreate')}
@@ -286,10 +288,12 @@ export function BotTree({
             </button>
             <div className="omx-bot-section-actions">
               <IconButton size="xs" variant="ghost" aria-label={t('renameSection')} title={t('renameSection')}
+                disabled={readOnly}
                 onClick={() => setForm({ kind: 'renameSection', section: sec })}>
                 <IconEditOutline16 size={12} />
               </IconButton>
               <IconButton size="xs" variant="ghost" aria-label={t('deleteSection')} title={t('deleteSection')}
+                disabled={readOnly}
                 onClick={() => setDeleteSectionTarget(sec)}>
                 <IconTrashOutline16 size={12} />
               </IconButton>
@@ -300,6 +304,7 @@ export function BotTree({
               key={bot.id}
               bot={bot}
               isMain={mainBotIds.includes(bot.id)}
+              readOnly={readOnly}
               selected={selected}
               t={t}
               statuses={statuses}
@@ -320,6 +325,7 @@ export function BotTree({
         key={bot.id}
         bot={bot}
         isMain={mainBotIds.includes(bot.id)}
+        readOnly={readOnly}
         selected={selected}
         t={t}
         statuses={statuses}

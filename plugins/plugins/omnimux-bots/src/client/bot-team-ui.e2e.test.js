@@ -3182,3 +3182,211 @@ test('M5 privacy locales (en + zh) contain zero middle dots and render cleanly i
   assert.match(dialog.textContent, /No protected archives/)
   assert.equal(h.dom.window.document.body.textContent.includes('·'), false)
 })
+
+test('M5 TeamSettingsDialog syncs live privateArchives updates while open, ignores stale fetch, and reconciles confirmArchive', async t => {
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [{ id: 'bot-main', name: '主助理', sessionId: 's-main', workDir: '/projects/launch', segments: [], tasks: [] }],
+      mainBotIds: ['bot-main'],
+      sections: [],
+      rooms: [],
+      privateArchives: [
+        { id: 'arch-1', name: 'JustDeleted', workDir: '/private/jd', archiving: true },
+      ],
+      prefs: {},
+      ownedSessionIds: ['s-main'],
+      blockedSessionIds: [],
+    },
+  })
+  let resolveStaleFetch
+  const staleFetchGate = new Promise(resolve => { resolveStaleFetch = resolve })
+  let fetchCount = 0
+  h.setFetchInterceptor(async (url, options = {}) => {
+    const pathStr = new URL(url, 'http://127.0.0.1').pathname
+    if (pathStr === '/omnimux/bots/private-archives' && (options.method ?? 'GET') === 'GET') {
+      fetchCount += 1
+      if (fetchCount === 1) {
+        await staleFetchGate
+        return Response.json({
+          ok: true,
+          result: { archives: [{ id: 'arch-1', name: 'JustDeleted', workDir: '/private/jd', archiving: true }] },
+        })
+      }
+    }
+    return null
+  })
+  await h.mount()
+
+  const tsBtn = h.container.querySelector('button[aria-label="团队设置"]')
+  await h.act(async () => { tsBtn.click() })
+  await h.waitFor(() => Boolean(h.dom.window.document.querySelector('[role="dialog"]')))
+  const dialog = h.dom.window.document.querySelector('[role="dialog"]')
+  assert.match(dialog.textContent, /归档中/)
+  const releaseBtnBefore = [...dialog.querySelectorAll('button')].find(b => b.textContent.trim() === '解除保护')
+  assert.equal(releaseBtnBefore?.disabled, true)
+
+  // Live omnimux:bots-changed clears archiving while dialog stays open and initial fetch is still pending
+  h.db.privateArchives = [
+    { id: 'arch-1', name: 'JustDeleted', workDir: '/private/jd', archivedAt: 1700000000000 },
+  ]
+  await h.act(async () => { h.events.emit('omnimux:bots-changed') })
+  await h.waitFor(() => {
+    const btn = [...dialog.querySelectorAll('button')].find(b => b.textContent.trim() === '解除保护')
+    return btn && btn.disabled === false
+  })
+  assert.equal(dialog.textContent.includes('归档中'), false)
+
+  // Stale initial readPrivateArchives resolution must NOT revert live prop update
+  await h.act(async () => { resolveStaleFetch() })
+  await h.flush()
+  const releaseBtnAfterStale = [...dialog.querySelectorAll('button')].find(b => b.textContent.trim() === '解除保护')
+  assert.equal(releaseBtnAfterStale?.disabled, false)
+  assert.equal(dialog.textContent.includes('归档中'), false)
+
+  // Open confirmation box, then mark archive archiving again -> confirm box reconciles/clears
+  await h.act(async () => { releaseBtnAfterStale.click() })
+  await h.flush()
+  assert.ok(dialog.querySelector('.omx-team-confirm-box'))
+  h.db.privateArchives = [
+    { id: 'arch-1', name: 'JustDeleted', workDir: '/private/jd', archiving: true },
+  ]
+  await h.act(async () => { h.events.emit('omnimux:bots-changed') })
+  await h.waitFor(() => !dialog.querySelector('.omx-team-confirm-box'))
+})
+
+test('M5 TeamSettingsDialog synchronous inFlightRef blocks same-frame double click on confirm release', async t => {
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [{ id: 'bot-main', name: '主助理', sessionId: 's-main', workDir: '/projects/launch', segments: [], tasks: [] }],
+      mainBotIds: ['bot-main'],
+      sections: [],
+      rooms: [],
+      privateArchives: [
+        { id: 'arch-1', name: '法务归档', workDir: '/private/legal-vault', archivedAt: 1700000000000 },
+      ],
+      prefs: {},
+      ownedSessionIds: ['s-main'],
+      blockedSessionIds: [],
+    },
+  })
+  let releaseGate
+  const pendingRelease = new Promise(resolve => { releaseGate = resolve })
+  h.setFetchInterceptor(async (url, options = {}) => {
+    const pathStr = new URL(url, 'http://127.0.0.1').pathname
+    if (pathStr === '/omnimux/bots/private-archives/arch-1/release' && options.method === 'POST') {
+      await pendingRelease
+      return null
+    }
+    return null
+  })
+  await h.mount()
+
+  const tsBtn = h.container.querySelector('button[aria-label="团队设置"]')
+  await h.act(async () => { tsBtn.click() })
+  await h.waitFor(() => Boolean(h.dom.window.document.querySelector('[role="dialog"]')))
+  const dialog = h.dom.window.document.querySelector('[role="dialog"]')
+  const releaseBtn = [...dialog.querySelectorAll('button')].find(b => b.textContent.trim() === '解除保护')
+  await h.act(async () => { releaseBtn.click() })
+  await h.flush()
+
+  const confirmBtn = [...dialog.querySelectorAll('.omx-team-confirm-box button')].find(b => b.textContent.trim() === '确认解除')
+  assert.ok(confirmBtn)
+  await h.act(async () => {
+    confirmBtn.click()
+    confirmBtn.click()
+  })
+  await h.flush()
+
+  const releasePostsWhilePending = h.requests.filter(r => r.method === 'POST' && r.path.includes('/private-archives/arch-1/release'))
+  assert.equal(releasePostsWhilePending.length, 1)
+
+  await h.act(async () => { releaseGate() })
+  await h.waitFor(() => !dialog.textContent.includes('法务归档'))
+  const releasePostsAfter = h.requests.filter(r => r.method === 'POST' && r.path.includes('/private-archives/arch-1/release'))
+  assert.equal(releasePostsAfter.length, 1)
+})
+
+test('M5 BotInspector and BotTree keep Overview createTask/editBot and mutating buttons disabled in readOnly window', async t => {
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      readOnly: true,
+      bots: [
+        {
+          id: 'bot-main',
+          name: '主助理',
+          sessionId: 's-main',
+          workDir: '/projects/launch',
+          segments: [],
+          tasks: [{ id: 'task-1', botId: 'bot-main', sessionId: 's-task-1', title: '巡检任务', status: 'idle', origin: 'task', segments: [] }],
+        },
+        {
+          id: 'bot-priv',
+          name: '法务审校',
+          private: true,
+          sessionId: 's-priv',
+          workDir: '/private/legal-vault',
+          permission: 'ask',
+          segments: [],
+          tasks: [],
+        },
+      ],
+      mainBotIds: ['bot-main'],
+      sections: [{ id: 'sec-1', name: '法务组', order: 0 }],
+      rooms: [],
+      privateArchives: [{ id: 'arch-1', name: '旧归档', workDir: '/private/old-vault', archivedAt: 1700000000000 }],
+      prefs: {},
+      ownedSessionIds: ['s-main', 's-task-1', 's-priv'],
+      blockedSessionIds: [],
+    },
+  })
+  await h.mount()
+
+  const mainRow = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes('主助理'))
+  assert.ok(mainRow)
+  await h.act(async () => { mainRow.click() })
+  await h.flush()
+
+  // BotInspector Overview tab createTask and editBot buttons are disabled in readOnly
+  const overviewPanel = h.container.querySelector('[role="tabpanel"][aria-label="概览"]')
+  assert.ok(overviewPanel)
+  const overviewCreateTaskBtn = [...overviewPanel.querySelectorAll('button')].find(b => b.textContent.trim() === '新建任务')
+  const overviewEditBotBtn = [...overviewPanel.querySelectorAll('button')].find(b => b.textContent.trim() === '编辑 Bot')
+  assert.equal(overviewCreateTaskBtn?.disabled, true)
+  assert.equal(overviewEditBotBtn?.disabled, true)
+
+  // Clicking disabled buttons does not open any modal
+  await h.act(async () => {
+    overviewCreateTaskBtn.click()
+    overviewEditBotBtn.click()
+  })
+  await h.flush()
+  assert.equal(h.dom.window.document.querySelector('[role="dialog"]'), null)
+
+  // Tasks tab createTask button is also disabled in readOnly
+  const tasksTab = [...h.container.querySelectorAll('[role="tab"]')][1]
+  await h.act(async () => { tasksTab.click() })
+  await h.flush()
+  const tasksPanel = h.container.querySelector('[role="tabpanel"][aria-label="任务"]')
+  const tasksCreateBtn = [...tasksPanel.querySelectorAll('button')].find(b => b.textContent.trim() === '新建任务')
+  assert.equal(tasksCreateBtn?.disabled, true)
+
+  // BotTree mutating controls (createBot, createSection, createGroup, BotRow createTask) are disabled in readOnly
+  assert.equal(h.container.querySelector('button[aria-label="新建 Bot"]')?.disabled, true)
+  assert.equal(h.container.querySelector('button[aria-label="新建分组"]')?.disabled, true)
+  assert.equal(h.container.querySelector('button[aria-label="新建群聊"]')?.disabled, true)
+  const treeCreateTaskBtns = [...h.container.querySelectorAll('.omx-bot-line button[aria-label="新建任务"]')]
+  assert.ok(treeCreateTaskBtns.length >= 1)
+  for (const btn of treeCreateTaskBtns) assert.equal(btn.disabled, true)
+
+  // TeamSettings remains viewable in readOnly, with release disabled
+  const tsBtn = h.container.querySelector('button[aria-label="团队设置"]')
+  assert.equal(tsBtn?.disabled, false)
+  await h.act(async () => { tsBtn.click() })
+  await h.waitFor(() => Boolean(h.dom.window.document.querySelector('[role="dialog"]')))
+  const tsDialog = h.dom.window.document.querySelector('[role="dialog"]')
+  const releaseBtn = [...tsDialog.querySelectorAll('button')].find(b => b.textContent.trim() === '解除保护')
+  assert.equal(releaseBtn?.disabled, true)
+})

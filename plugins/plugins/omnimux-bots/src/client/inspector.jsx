@@ -312,8 +312,8 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
     {activeTab === 'overview' && <div className="omx-bot-tab-panel" role="tabpanel" aria-label={t('tabOverview')}>
       {task && <div className="omx-bot-card">
         {current && !TERMINAL_TASK_STATUSES.has(task.status) && <div className="omx-bot-inspector-actions">
-          <Button size="sm" disabled={!canChangeTask || busy} onClick={() => changeTask('nextPart')}>{t('nextPart')}</Button>
-          <Button size="sm" variant="outline" disabled={!canChangeTask || busy} onClick={() => changeTask('finishTask')}>{t('finish')}</Button>
+          <Button size="sm" disabled={!canChangeTask || busy || readOnly} onClick={() => changeTask('nextPart')}>{t('nextPart')}</Button>
+          <Button size="sm" variant="outline" disabled={!canChangeTask || busy || readOnly} onClick={() => changeTask('finishTask')}>{t('finish')}</Button>
         </div>}
         <SessionRow
           sessionId={bot.sessionId}
@@ -360,14 +360,14 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
       </div>
 
       <div className="omx-bot-inspector-actions">
-        <Button size="sm" variant="primary" onClick={() => setNewTask(true)}>{t('createTask')}</Button>
-        <Button size="sm" variant="outline" onClick={() => setEditing(true)}>{t('editBot')}</Button>
+        <Button size="sm" variant="primary" disabled={busy || readOnly} onClick={() => setNewTask(true)}>{t('createTask')}</Button>
+        <Button size="sm" variant="outline" disabled={busy || readOnly} onClick={() => setEditing(true)}>{t('editBot')}</Button>
       </div>
     </div>}
 
     {activeTab === 'tasks' && <div className="omx-bot-tab-panel" role="tabpanel" aria-label={t('tabTasks')}>
       <div className="omx-bot-inspector-actions">
-        <Button size="sm" variant="primary" onClick={() => setNewTask(true)}>{t('createTask')}</Button>
+        <Button size="sm" variant="primary" disabled={busy || readOnly} onClick={() => setNewTask(true)}>{t('createTask')}</Button>
         {isForegroundRunning && botsClient?.fgHandoff && <Button
           size="sm"
           variant="outline"
