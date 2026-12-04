@@ -100,6 +100,34 @@ test('rejects selection methods on conditional, aliased and extracted Vitest reg
   assert.deepEqual(errorsFor({ sources }), [])
 })
 
+test('requires inspectable case options without rejecting valid callback overloads', () => {
+  for (const source of [
+    "const skip = true; const fn = () => {}; it('Desktop', { skip }, fn)",
+    "const opts = { skip: true }; const fn = () => {}; it('Desktop', opts, fn)",
+    "function callback() {}; const opts = { skip: true }; it('Desktop', opts, callback)",
+    "const opts = { skip: true }; it('Desktop', opts)",
+    "const retry = 2; test('Desktop', { retry }, () => {})",
+    "it('Desktop', { get skip() { return true } }, () => {})",
+    "it('Desktop', { ...options }, () => {})",
+    "it('Desktop', { ['skip']: true }, () => {})",
+  ]) {
+    const sources = new Map([[launcher, harness], [spec, source]])
+    assert.match(errorsFor({ sources }).join('\n'), /cases must/, source)
+  }
+
+  for (const source of [
+    "it('Desktop', async () => /expected/.test('expected'))",
+    "it('Desktop', function callback() {})",
+    "it('Desktop', () => {}, 90_000)",
+    "it('Desktop', { timeout: 90_000, retry: 0, skip: false }, async () => {})",
+    "function callback() {}; describe('Desktop', {}, callback)",
+    "const callback = async () => {}; test('Desktop', callback, 90_000)",
+  ]) {
+    const sources = new Map([[launcher, harness], [spec, source]])
+    assert.deepEqual(errorsFor({ sources }), [], source)
+  }
+})
+
 test('keeps all Golden runtime cases discoverable without configured filters', () => {
   for (const [key, value] of [
     ['exclude', "['e2e/golden/**/legacy-profile-upgrade.spec.ts']"],

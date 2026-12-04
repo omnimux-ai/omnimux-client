@@ -22,6 +22,7 @@ const RENDERER_INJECTION = new Set(['addInitScript', 'exposeBinding', 'exposeFun
 const TEST_FUNCTIONS = new Set(['test', 'it', 'describe', 'suite'])
 const TEST_SELECTION = new Set(['only', 'skip', 'todo', 'fails'])
 const TEST_MODIFIERS = new Set([...TEST_SELECTION, 'skipIf', 'runIf'])
+const SAFE_CASE_OPTIONS = new Set(['timeout', 'concurrent', 'sequential', 'shuffle', 'meta'])
 const TEST_FILTER_OPTIONS = new Set([
   'bail', 'benchmark', 'changed', 'cliExclude', 'dir', 'exclude', 'filters', 'includeSource',
   'listTags', 'mergeReports', 'project', 'projects', 'related', 'root', 'runner', 'shard',
@@ -40,15 +41,21 @@ function keyName(node) {
   if (node && ts.isComputedPropertyName(node) && ts.isStringLiteralLike(node.expression)) return node.expression.text
 }
 
+function memberName(node) {
+  if (ts.isPropertyAccessExpression(node)) return node.name.text
+  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
+    return node.argumentExpression.text
+  }
+}
+
 function accessPath(node) {
   const value = unwrap(node)
   if (!value) return []
   if (ts.isIdentifier(value)) return [value.text]
-  if (ts.isPropertyAccessExpression(value)) return [...accessPath(value.expression), value.name.text]
-  if (ts.isElementAccessExpression(value) && ts.isStringLiteralLike(value.argumentExpression)) {
-    return [...accessPath(value.expression), value.argumentExpression.text]
-  }
-  return []
+  const name = memberName(value)
+  if (name === undefined) return []
+  const target = accessPath(value.expression)
+  return target.length > 0 ? [...target, name] : []
 }
 
 function hasExplicitKeys(object) {
@@ -105,6 +112,36 @@ function propertyValue(object, name) {
     if (property.name && ts.isComputedPropertyName(property.name) && key === undefined) return undefined
     if (key === name) return ts.isPropertyAssignment(property) ? unwrap(property.initializer) : undefined
   }
+}
+
+function isInlineCallback(node) {
+  return node && (ts.isArrowFunction(node) || ts.isFunctionExpression(node))
+}
+
+function isCallbackReference(node) {
+  return isInlineCallback(node) || accessPath(node).length > 0
+}
+
+function safeCaseOptions(object) {
+  return object.properties.every(property => {
+    if (!ts.isPropertyAssignment(property)) return false
+    const key = keyName(property.name)
+    const value = unwrap(property.initializer)
+    if (TEST_SELECTION.has(key)) return value.kind === ts.SyntaxKind.FalseKeyword
+    if (key === 'retry') return ts.isNumericLiteral(value) && Number(value.text) === 0
+    return SAFE_CASE_OPTIONS.has(key)
+  })
+}
+
+function validCaseRegistration(args) {
+  const first = unwrap(args[1])
+  const second = unwrap(args[2])
+  if (!first || args.length > 3) return false
+  if (second && ts.isNumericLiteral(second)) return isCallbackReference(first)
+  if (ts.isObjectLiteralExpression(first)) return safeCaseOptions(first) && isCallbackReference(second)
+  // Without a literal options object or timeout, a bare identifier could be
+  // Vitest's options overload rather than a callback.
+  return second === undefined && isInlineCallback(first)
 }
 
 function trueBridge(path) {
@@ -194,7 +231,7 @@ function sourcePolicyErrors(file, text) {
     if (ts.isCallExpression(node)) {
       const path = accessPath(node.expression)
       const target = path.slice(0, -1)
-      const method = path.at(-1)
+      const method = memberName(unwrap(node.expression)) ?? path.at(-1)
       if (method === 'launchGoldenElectron') {
         const options = node.arguments[1]
         const inline = options && ts.isObjectLiteralExpression(options)
@@ -227,19 +264,8 @@ function sourcePolicyErrors(file, text) {
         && (target.at(-1) === 'bundles' || target.at(-1) === 'OMNIMUX_PRODUCT_BUNDLES')) {
         fail(node, 'Golden E2E must preserve the full product bundle set')
       }
-      if (testReferenceLength(path) > 0) {
-        for (const argument of node.arguments.slice(1)) {
-          const options = unwrap(argument)
-          if (!ts.isObjectLiteralExpression(options)) continue
-          const retry = propertyValue(options, 'retry')
-          const selectsCases = [...TEST_SELECTION].some(option => {
-            const value = propertyValue(options, option)
-            return value && value.kind !== ts.SyntaxKind.FalseKeyword
-          })
-          if (!hasExplicitKeys(options) || selectsCases || (retry && (!ts.isNumericLiteral(retry) || Number(retry.text) !== 0))) {
-            fail(node, 'Golden E2E cases must use explicit options without case selection or retry overrides')
-          }
-        }
+      if (testReferenceLength(path) > 0 && !validCaseRegistration(node.arguments)) {
+        fail(node, 'Golden E2E cases must use an inline callback, explicit safe options, or a callback with a literal timeout')
       }
     }
 

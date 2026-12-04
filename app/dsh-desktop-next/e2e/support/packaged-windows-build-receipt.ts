@@ -19,6 +19,34 @@ interface WindowsBuildReceipt {
 
 const usage = 'Usage: packaged-windows-build-receipt.ts --expected-commit <SHA> --receipt <JSON>'
 const sha256Pattern = /^[a-f0-9]{64}$/u
+const diagnosticLimit = 12
+
+function git(repoRoot: string, args: string[]): string {
+  return execFileSync('git', ['--no-replace-objects', ...args], { cwd: repoRoot, encoding: 'utf8' })
+}
+
+function collectTrackedChanges(repoRoot: string, changes: string[], prefix = ''): void {
+  // Git's --untracked-files=no does not exclude untracked files inside a submodule.
+  const status = git(repoRoot, [
+    'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=no', '--ignore-submodules=untracked',
+  ])
+  for (const entry of status.split('\0').filter(Boolean)) {
+    if (changes.length >= diagnosticLimit) return
+    const path = entry.slice(3)
+    const safePath = path.split('/').every(segment => /^[a-z0-9_.+() -]+$/iu.test(segment) && segment !== '.' && segment !== '..')
+    if (!safePath) {
+      changes.push('<path omitted>')
+      continue
+    }
+    changes.push(`${entry.slice(0, 2)} ${prefix}${path}`)
+    const checkout = resolve(repoRoot, path)
+    if (lstatSync(checkout, { throwIfNoEntry: false })?.isDirectory()
+      && existsSync(resolve(checkout, '.git'))
+      && git(repoRoot, ['ls-files', '--stage', '--', path]).startsWith('160000 ')) {
+      collectTrackedChanges(checkout, changes, `${prefix}${path}/`)
+    }
+  }
+}
 
 /** Capture the same committed input fingerprint used by desktop acceptance. */
 export function readPackagedSmokeSource(
@@ -26,10 +54,13 @@ export function readPackagedSmokeSource(
   desktopRoot: string,
   { requireClean = false }: { requireClean?: boolean } = {},
 ): PackagedSmokeSource {
-  const git = (args: string[]) => execFileSync('git', ['--no-replace-objects', ...args], { cwd: repoRoot, encoding: 'utf8' }).trim()
-  const commit = git(['rev-parse', '--verify', 'HEAD'])
-  if (requireClean && git(['status', '--porcelain=v1', '--untracked-files=no', '--ignore-submodules=none'])) {
-    throw new Error('Windows packaged smoke requires clean tracked source and submodules')
+  const commit = git(repoRoot, ['rev-parse', '--verify', 'HEAD']).trim()
+  if (requireClean) {
+    const changes: string[] = []
+    collectTrackedChanges(repoRoot, changes)
+    if (changes.length > 0) {
+      throw new Error(`Windows packaged smoke requires clean tracked source and submodules:\n${changes.join('\n')}`)
+    }
   }
   const { version } = JSON.parse(readFileSync(resolve(desktopRoot, 'package.json'), 'utf8')) as { version: string }
   const verifier = realpathSync(resolve(repoRoot, 'app/scripts/verify-desktop-acceptance.mjs'))

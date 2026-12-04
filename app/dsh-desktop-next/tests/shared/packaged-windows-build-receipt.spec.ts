@@ -46,6 +46,20 @@ function fixture() {
   return { repoRoot, desktopRoot, receiptPath, installer, inputPath, git, expectedCommit, build, installBytes }
 }
 
+function fixtureWithSubmodule() {
+  const options = fixture()
+  const upstream = mkdtempSync(join(tmpdir(), 'windows-smoke-submodule-'))
+  roots.push(upstream)
+  options.git('-C', upstream, 'init', '--quiet')
+  writeFileSync(join(upstream, 'source.ts'), 'export const revision = 1\n')
+  options.git('-C', upstream, 'add', 'source.ts')
+  options.git('-C', upstream, 'commit', '--quiet', '-m', 'Submodule source')
+  const path = 'app/harness-fixture'
+  options.git('-c', 'protocol.file.allow=always', 'submodule', 'add', upstream, path)
+  options.git('commit', '--quiet', '-m', 'Pin submodule source')
+  return { ...options, expectedCommit: options.git('rev-parse', 'HEAD'), checkout: join(options.repoRoot, path) }
+}
+
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
@@ -117,5 +131,31 @@ describe('Windows packaged smoke build receipt', () => {
       },
     })).rejects.toThrow('requires clean tracked source')
     expect(existsSync(options.receiptPath)).toBe(false)
+  })
+
+  it('accepts a pinned submodule with untracked build output', async () => {
+    const options = fixtureWithSubmodule()
+    writeFileSync(join(options.checkout, 'generated.js'), 'export const buildOutput = true\n')
+
+    await buildWindowsSmokeInstaller(options)
+
+    expect(existsSync(options.receiptPath)).toBe(true)
+  })
+
+  it('rejects and identifies changed tracked source inside a submodule', async () => {
+    const options = fixtureWithSubmodule()
+    writeFileSync(join(options.checkout, 'source.ts'), 'export const revision = 2\n')
+
+    await expect(buildWindowsSmokeInstaller(options)).rejects.toThrow(/app\/harness-fixture\/source\.ts/u)
+    expect(options.build).not.toHaveBeenCalled()
+  })
+
+  it('rejects a changed submodule commit even when its checkout is clean', async () => {
+    const options = fixtureWithSubmodule()
+    writeFileSync(join(options.checkout, 'source.ts'), 'export const revision = 2\n')
+    options.git('-C', options.checkout, 'commit', '--quiet', '-am', 'Advance the submodule without updating its pin')
+
+    await expect(buildWindowsSmokeInstaller(options)).rejects.toThrow(/app\/harness-fixture/u)
+    expect(options.build).not.toHaveBeenCalled()
   })
 })
