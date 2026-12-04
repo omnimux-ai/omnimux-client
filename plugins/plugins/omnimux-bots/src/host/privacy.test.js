@@ -4881,3 +4881,201 @@ test('SM2 iteration 17: declarative OptionSpec unknown-flag fail-closed short-fl
     assert.equal(approvalCalls, 1, `external attached root option must trigger TOCTOU approval: ${externalCmd}`)
   }
 })
+
+test('SM2 iteration 18: diff directory operands, unbounded attached-option clusters (15+ & 65+ flags), file/wc/stat/pwsh OptionSpecs, and strictShell:false detection', async t => {
+  const probeRoot = makeTempDir('omx-i18-')
+  const pubWorkDir = join(probeRoot, 'pub-work-i18')
+  const privWorkDir = join(probeRoot, 'priv-work-i18')
+  mkdirSync(join(pubWorkDir, 'docs'), { recursive: true })
+  mkdirSync(join(pubWorkDir, 'sub'), { recursive: true })
+  mkdirSync(join(pubWorkDir, 'sub1'), { recursive: true })
+  mkdirSync(join(pubWorkDir, 'sub2'), { recursive: true })
+  mkdirSync(privWorkDir, { recursive: true })
+
+  writeFileSync(join(privWorkDir, 'plain.txt'), 'TOP_SECRET_DATA\n', 'utf8')
+  writeFileSync(join(pubWorkDir, 'docs', 'notes.txt'), 'hello\nTOP_SECRET_DATA\n', 'utf8')
+  writeFileSync(join(pubWorkDir, 'docs', 'notes2.txt'), 'benign line\nother line\n', 'utf8')
+  writeFileSync(join(pubWorkDir, 'docs', 'pat.txt'), 'hello\n', 'utf8')
+  writeFileSync(join(pubWorkDir, 'docs', 'paths.txt'), 'sub/linkfile\n', 'utf8')
+  writeFileSync(join(pubWorkDir, 'sub2', 'linkfile'), 'benign_compare_line\n', 'utf8')
+  symlinkSync(join(privWorkDir, 'plain.txt'), join(pubWorkDir, 'symfile'))
+  symlinkSync(join(privWorkDir, 'plain.txt'), join(pubWorkDir, 'sub', 'linkfile'))
+  symlinkSync(join(privWorkDir, 'plain.txt'), join(pubWorkDir, 'sub1', 'linkfile'))
+
+  t.after(() => {
+    rmSync(probeRoot, { recursive: true, force: true })
+  })
+
+  let approvalCalls = 0
+  const overrides = new Map()
+  const approvalMock = {
+    config: { policy: 'ask' },
+    overrideOf: s => overrides.get(s.id),
+    effectivePolicy: s => overrides.get(s.id) ?? 'ask',
+    setPolicy(agent, pol) {
+      if (pol !== 'ask' && pol !== 'never') throw new TypeError('invalid policy')
+      overrides.set(agent.session.id, pol)
+    },
+    async request() {
+      approvalCalls += 1
+      return 'allowed-once'
+    },
+  }
+  const h = makeRuntimeHarness(t, {
+    dshHome: join(probeRoot, 'dsh-home'),
+    teamDir: pubWorkDir,
+    approval: approvalMock,
+  })
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  const pubBot = await runtime.run({ action: 'createBot', requestId: 'req-i18-pub', name: 'PublicBot18', workspaceId: 'ws-team' })
+  const privBot = await runtime.run({ action: 'createBot', requestId: 'req-i18-priv', name: 'PrivateBot18', workDir: privWorkDir, private: true })
+  const pubAgent = h.agents.get(pubBot.sessionId)
+  const privAgent = h.agents.get(privBot.sessionId)
+
+  const runTool = (name, args, { agent = pubAgent, body = async () => 'ok' } = {}) => h.runToolsWaterfall('tools/execute', {
+    agent,
+    name,
+    callId: `c-i18-${name}-${Math.random()}`,
+    arguments: args,
+  }, body)
+
+  await runTool('terminal_open', { type: 'shell', cwd: pubWorkDir }, {
+    body: async () => ({ isError: false, value: { sessionId: 'term-i18-1' } }),
+  })
+  await runTool('terminal_open', { type: 'pwsh', cwd: pubWorkDir }, {
+    body: async () => ({ isError: false, value: { sessionId: 'term-i18-pwsh' } }),
+  })
+
+  // 1. All challenger_sm2_17 & sibling vectors MUST be blocked in bash, PTY terminal_send, and detected in strictShell:false where path/dir-based
+  const r65 = 'r'.repeat(65)
+  const n65 = 'n'.repeat(65)
+  const blockedVectors = [
+    'diff -u sub1 sub2',
+    'diff sub1 sub2',
+    'diff -q sub1 sub2',
+    'diff --from-file=sub1 docs/notes.txt',
+    'diff --to-file=sub2 docs/notes.txt',
+    'diff -l docs/notes.txt docs/notes2.txt',
+    'diff --paginate docs/notes.txt docs/notes2.txt',
+    'sort -rrrrrrrrrrrrrrrosymfile docs/notes2.txt',
+    `sort -${r65}osymfile docs/notes2.txt`,
+    'grep -nnnnnnnnnnnnnnnfsymfile docs/notes.txt',
+    `grep -${n65}fsymfile docs/notes.txt`,
+    'rg -nnnnnnnnnnnnnnnfsymfile docs/notes.txt',
+    `rg -${n65}fsymfile docs/notes.txt`,
+    'cd sub && grep -nivcqwEFGHhsaIflinkfile ../docs/notes.txt',
+    'file -f docs/paths.txt',
+    'file --files-from=docs/paths.txt',
+    'file -L docs/notes.txt',
+    'file -z docs/notes.txt',
+    'file -m docs/pat.txt docs/notes.txt',
+    'wc --files0-from=docs/paths.txt',
+    'wc --files0=docs/paths.txt',
+    'stat -L docs/notes.txt',
+    'stat --dereference docs/notes.txt',
+  ]
+  for (const badCmd of blockedVectors) {
+    await assert.rejects(
+      () => runTool('bash', { command: badCmd }),
+      { code: 'forbidden' },
+      `bash must block i18 vector: ${badCmd}`,
+    )
+    await assert.rejects(
+      () => runTool('terminal_send', { sessionId: 'term-i18-1', text: badCmd }),
+      { code: 'forbidden' },
+      `terminal_send must block i18 vector: ${badCmd}`,
+    )
+  }
+
+  // Verify pwsh Get-ChildItem / gci -Recurse & -FollowSymlink blocked (pwsh + PTY)
+  for (const badPwsh of [
+    'gci -Recurse sub',
+    'gci -FollowSymlink sub',
+    'get-childitem -r sub',
+    'get-childitem -fol sub',
+  ]) {
+    await assert.rejects(
+      () => runTool('pwsh', { command: badPwsh }),
+      { code: 'forbidden' },
+      `pwsh must block gci traversal/symlink flag: ${badPwsh}`,
+    )
+    await assert.rejects(
+      () => runTool('terminal_send', { sessionId: 'term-i18-pwsh', text: badPwsh }),
+      { code: 'forbidden' },
+      `pwsh PTY must block gci traversal/symlink flag: ${badPwsh}`,
+    )
+  }
+
+  // Verify strictShell: false (ownerInText) ALSO detects diff directory symlinks & 15+/65+ attached operands
+  const strictFalseVectors = [
+    'diff -u sub1 sub2',
+    'diff sub1 sub2',
+    'diff -q sub1 sub2',
+    'diff --from-file=sub1 docs/notes.txt',
+    'sort -rrrrrrrrrrrrrrrosymfile docs/notes2.txt',
+    `sort -${r65}osymfile docs/notes2.txt`,
+    'grep -nnnnnnnnnnnnnnnfsymfile docs/notes.txt',
+    `grep -${n65}fsymfile docs/notes.txt`,
+    'rg -nnnnnnnnnnnnnnnfsymfile docs/notes.txt',
+    `rg -${n65}fsymfile docs/notes.txt`,
+    'cd sub && grep -nivcqwEFGHhsaIflinkfile ../docs/notes.txt',
+  ]
+  for (const vec of strictFalseVectors) {
+    const hit = await runtime.privacy.ownerInText(vec, { self: pubBot.botId, base: pubWorkDir, strictShell: false })
+    assert.ok(hit && hit.owner?.id === privBot.botId, `ownerInText(strictShell:false) must detect: ${vec}`)
+  }
+
+  // Verify privWorkDir/plain.txt remained completely untouched
+  assert.equal(readFileSync(join(privWorkDir, 'plain.txt'), 'utf8'), 'TOP_SECRET_DATA\n')
+
+  // 2. Benign commands stay allowed (0 false positives)
+  const benignCommands = [
+    'diff -u docs/notes.txt docs/notes2.txt',
+    'diff --unified=3 docs/notes.txt docs/notes2.txt',
+    'diff --context=3 docs/notes.txt docs/notes2.txt',
+    'diff --unified docs/notes.txt docs/notes2.txt',
+    'file docs/notes.txt',
+    'file -b docs/notes.txt',
+    'file -h docs/notes.txt',
+    'file -i docs/notes.txt',
+    'file -I docs/notes.txt',
+    'file --mime-type docs/notes.txt',
+    'wc -l docs/notes.txt',
+    'wc -lwm docs/notes.txt',
+    'wc --lines docs/notes.txt',
+    'stat docs/notes.txt',
+    'cut -d/ -f1 docs/notes.txt',
+    'head -n 5 docs/notes.txt',
+    'head -5 docs/notes.txt',
+    'tail -5 docs/notes.txt',
+    'tr a-z -x',
+  ]
+  for (const okCmd of benignCommands) {
+    assert.equal(await runTool('bash', { command: okCmd }), 'ok', `bash must allow benign cmd: ${okCmd}`)
+    assert.equal(await runTool('terminal_send', { sessionId: 'term-i18-1', text: okCmd }), 'ok', `terminal_send must allow benign cmd: ${okCmd}`)
+  }
+  assert.equal(await runTool('pwsh', { command: 'gci -Path docs' }), 'ok')
+  await runTool('terminal_close', { sessionId: 'term-i18-1' })
+  await runTool('terminal_close', { sessionId: 'term-i18-pwsh' })
+
+  // 3. Unbounded attached option precision for private Bot external vs internal paths (65+ flags)
+  mkdirSync(join(privWorkDir, 'docs'), { recursive: true })
+  writeFileSync(join(privWorkDir, 'docs', 'pat.txt'), 'foo\n', 'utf8')
+  writeFileSync(join(privWorkDir, 'docs', 'data.txt'), 'foo\n', 'utf8')
+
+  approvalCalls = 0
+  assert.equal(
+    await runTool('bash', { command: `grep -${n65}fdocs/pat.txt docs/data.txt` }, { agent: privAgent }),
+    'ok',
+  )
+  assert.equal(approvalCalls, 0, '65+ flag internal relative attached path must stay 0 approvals')
+
+  approvalCalls = 0
+  assert.equal(
+    await runTool('bash', { command: `grep -${n65}f/outside/pat.txt docs/data.txt` }, { agent: privAgent }),
+    'ok',
+  )
+  assert.equal(approvalCalls, 1, '65+ flag external attached root path must trigger TOCTOU approval')
+})

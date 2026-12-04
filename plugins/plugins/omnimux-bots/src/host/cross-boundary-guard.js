@@ -14,7 +14,7 @@ import {
   extractCommandSubstitutionScripts,
   extractSubshellScriptsFromSegment,
   findInteractiveHistexpandReason,
-  getSegmentAttachedArgShortFlags,
+  getSegmentAttachedPathArgSpecs,
   isAssignPartUnquotedTilde,
   isFormUnquotedTilde,
   normalizeCodeExpressions,
@@ -213,8 +213,21 @@ function extractCommandPaths(command, { isCode = false, dialect = 'posix', depth
         }
       }
 
-      const segArgShortFlags = getSegmentAttachedArgShortFlags(seg, dialect)
-      for (const tok of [...seg.tokens, ...seg.redirects]) {
+      const segAttachedSpecs = getSegmentAttachedPathArgSpecs(seg, dialect)
+      const allSegTokens = [...seg.tokens, ...seg.redirects]
+      for (let tokIdx = 0; tokIdx < allSegTokens.length; tokIdx += 1) {
+        const tok = allSegTokens[tokIdx]
+        const isCmdTok = tokIdx < seg.tokens.length
+        const tokArgShort = isCmdTok && segAttachedSpecs
+          ? (tokIdx < segAttachedSpecs.cmdIndex
+            ? (segAttachedSpecs.wrapperArgShorts.get(tokIdx) ?? null)
+            : (tokIdx > segAttachedSpecs.cmdIndex ? segAttachedSpecs.cmdArgShort : null))
+          : null
+        const tokPathArgShort = isCmdTok && segAttachedSpecs
+          ? (tokIdx < segAttachedSpecs.cmdIndex
+            ? (segAttachedSpecs.wrapperPathArgShorts.get(tokIdx) ?? null)
+            : (tokIdx > segAttachedSpecs.cmdIndex ? segAttachedSpecs.cmdPathArgShort : null))
+          : null
         const forms = [...new Set([
           ...(tok.braceBranches ?? []),
           ...(dialect === 'posix' && tok.hasUnquotedDollar ? (tok.ifsWords ?? []) : []),
@@ -246,7 +259,11 @@ function extractCommandPaths(command, { isCode = false, dialect = 'posix', depth
             }
           }
           for (const optSource of cleaned !== form ? [form, cleaned] : [cleaned]) {
-            for (const optTail of extractAttachedOptionPathTails(optSource, { skipDeepLeadingSlash: true, argShortFlags: segArgShortFlags })) {
+            for (const optTail of extractAttachedOptionPathTails(optSource, {
+              skipDeepLeadingSlash: true,
+              argShortFlags: tokArgShort,
+              pathArgShortFlags: tokPathArgShort,
+            })) {
               const safeOptTail = optTail.startsWith('~') ? `./${optTail}` : optTail
               rawTokens.add(safeOptTail)
               for (const vRel of virtualRels) {

@@ -122,9 +122,31 @@ const PROTECTED_BASENAMES = new Set([
   'host.lock', 'journal.jsonl', 'pending.json', 'mcp.json', 'telemetry.json',
 ])
 
-export function extractAttachedOptionPathTails(raw, { skipDeepLeadingSlash = false, argShortFlags = null } = {}) {
+export function extractAttachedOptionPathTails(raw, {
+  skipDeepLeadingSlash = false,
+  argShortFlags = null,
+  pathArgShortFlags = null,
+} = {}) {
   if (typeof raw !== 'string' || raw.length <= 2) return []
   if (!raw.startsWith('-') || raw.startsWith('--')) return []
+  let firstArgOptIdx = -1
+  if (argShortFlags) {
+    for (let j = 1; j < raw.length - 1; j += 1) {
+      if (argShortFlags.has(raw[j])) {
+        firstArgOptIdx = j
+        break
+      }
+    }
+  }
+  const effectivePathFlags = pathArgShortFlags ?? argShortFlags
+  if (firstArgOptIdx !== -1) {
+    const flagCh = raw[firstArgOptIdx]
+    if (effectivePathFlags && !effectivePathFlags.has(flagCh)) {
+      return []
+    }
+    const tail = raw.slice(firstArgOptIdx + 1)
+    return tail && tail !== '.' ? [tail] : []
+  }
   const hasPathSignal = raw.includes('/') || raw.includes('\\') || raw.includes('~') || raw.includes('..')
   if (!hasPathSignal) return []
   let stopIdx = raw.length - 1
@@ -134,26 +156,12 @@ export function extractAttachedOptionPathTails(raw, { skipDeepLeadingSlash = fal
       break
     }
   }
-  const limit = Math.min(stopIdx, 64)
-  let firstArgOptIdx = -1
-  if (skipDeepLeadingSlash && argShortFlags) {
-    for (let j = 1; j < limit; j += 1) {
-      if (argShortFlags.has(raw[j])) {
-        firstArgOptIdx = j
-        break
-      }
-    }
-  }
   const out = []
-  for (let k = 1; k <= limit; k += 1) {
+  for (let k = 1; k <= stopIdx; k += 1) {
     const tail = raw.slice(k)
     if (!tail || tail === '.') continue
-    if (skipDeepLeadingSlash && (tail.startsWith('/') || tail.startsWith('\\'))) {
-      if (firstArgOptIdx !== -1) {
-        if (k > firstArgOptIdx + 1) continue
-      } else if (/[foTeP]/.test(raw.slice(1, k - 1))) {
-        continue
-      }
+    if (skipDeepLeadingSlash && (tail.startsWith('/') || tail.startsWith('\\')) && /[foTeP]/.test(raw.slice(1, k - 1))) {
+      continue
     }
     out.push(tail)
   }
@@ -1252,6 +1260,7 @@ const GREP_OPTION_SPEC = {
   name: 'grep',
   boolShort: new Set(['n', 'i', 'v', 'c', 'l', 'q', 'w', 'x', 'E', 'F', 'G', 'H', 'h', 's', 'a', 'b', 'I', 'L', 'o', 'u', 'z', 'Z']),
   argShort: new Set(['e', 'f', 'm', 'A', 'B', 'C']),
+  pathArgShort: new Set(['f']),
   forbiddenShort: new Set(['r', 'R', 'd', 'D']),
   boolLong: new Set([
     '--extended-regexp', '--fixed-strings', '--basic-regexp', '--ignore-case',
@@ -1270,6 +1279,7 @@ const LS_OPTION_SPEC = {
   name: 'ls',
   boolShort: new Set(['a', 'A', 'l', 'h', '1', 'd', 'F', 't', 'r', 'S', 'i', 'n', 'R', 'C', 'm', 'p', 'q', 's', 'u', 'U', 'x', 'c', 'g', 'o', 'B', 'f', 'k']),
   argShort: new Set(),
+  pathArgShort: new Set(),
   forbiddenShort: new Set(['L', 'H']),
   boolLong: new Set([
     '--all', '--almost-all', '--classify', '--directory', '--human-readable',
@@ -1289,6 +1299,7 @@ const STRICT_CORE_OPTION_SPECS = {
     name: 'rg',
     boolShort: new Set(['n', 'N', 'i', 'v', 'c', 'l', 'q', 'w', 'x', 'F', 'S', 's', 'H', 'I', 'o', 'a', 'b', 'h', 'V']),
     argShort: new Set(['e', 'f', 't', 'T', 'g', 'm', 'A', 'B', 'C', 'd', 'j', 'M', 'E']),
+    pathArgShort: new Set(['f']),
     forbiddenShort: new Set(['L', 'z']),
     boolLong: new Set([
       '--line-number', '--no-line-number', '--ignore-case', '--invert-match',
@@ -1311,6 +1322,7 @@ const STRICT_CORE_OPTION_SPECS = {
     name: 'sort',
     boolShort: new Set(['b', 'c', 'C', 'd', 'f', 'g', 'h', 'i', 'M', 'n', 'r', 'R', 's', 'u', 'V', 'z']),
     argShort: new Set(['k', 't', 'o', 'T', 'S']),
+    pathArgShort: new Set(['o', 'T']),
     forbiddenShort: new Set(),
     boolLong: new Set([
       '--ignore-leading-blanks', '--check', '--dictionary-order', '--ignore-case',
@@ -1326,6 +1338,7 @@ const STRICT_CORE_OPTION_SPECS = {
     name: 'printf',
     boolShort: new Set(),
     argShort: new Set(),
+    pathArgShort: new Set(),
     forbiddenShort: new Set(['v']),
     boolLong: new Set(),
     argLong: new Set(),
@@ -1334,30 +1347,365 @@ const STRICT_CORE_OPTION_SPECS = {
   },
   diff: {
     name: 'diff',
-    boolShort: new Set(['a', 'B', 'b', 'c', 'd', 'e', 'f', 'i', 'l', 'N', 'n', 'p', 'P', 'q', 's', 'T', 't', 'u', 'w', 'y']),
+    boolShort: new Set(['a', 'B', 'b', 'c', 'd', 'e', 'f', 'i', 'N', 'n', 'p', 'P', 'q', 's', 'T', 't', 'u', 'w', 'y']),
     argShort: new Set(['A', 'C', 'D', 'F', 'I', 'L', 'U']),
-    forbiddenShort: new Set(['r']),
+    pathArgShort: new Set(),
+    forbiddenShort: new Set(['r', 'l']),
     boolLong: new Set([
-      '--brief', '--context', '--ed', '--expand-tabs', '--forward-ed',
+      '--brief', '--ed', '--expand-tabs', '--forward-ed',
       '--ignore-all-space', '--ignore-blank-lines', '--ignore-case',
       '--ignore-space-change', '--initial-tab', '--minimal', '--new-file',
-      '--no-dereference', '--normal', '--paginate', '--rcs',
+      '--no-dereference', '--normal', '--rcs',
       '--report-identical-files', '--show-c-function', '--side-by-side',
       '--speed-large-files', '--strip-trailing-cr', '--suppress-common-lines',
-      '--text', '--unidirectional-new-file', '--unified', '--help', '--version',
+      '--text', '--unidirectional-new-file', '--help', '--version',
     ]),
     argLong: new Set([
-      '--algorithm', '--context', '--from-file', '--to-file', '--ifdef',
-      '--ignore-matching-lines', '--label', '--show-function-line',
-      '--tabsize', '--unified', '--width',
+      '--algorithm', '--ifdef', '--ignore-matching-lines',
+      '--label', '--show-function-line', '--tabsize', '--width',
     ]),
-    optArgLong: new Set(['--color']),
-    forbiddenLong: new Set(['--recursive']),
+    optArgLong: new Set(['--color', '--context', '--unified']),
+    forbiddenLong: new Set(['--recursive', '--paginate', '--from-file', '--to-file']),
+    stopOnPositional: false,
+  },
+  file: {
+    name: 'file',
+    boolShort: new Set(['b', 'E', 'h', 'i', 'I', 'k', 'n', 'N', 'p', 'r', 's', 'v']),
+    argShort: new Set(),
+    pathArgShort: new Set(),
+    forbiddenShort: new Set(['f', 'L', 'm', 'M', 'C', 'S', 'z', 'Z']),
+    boolLong: new Set([
+      '--brief', '--mime', '--mime-type', '--mime-encoding', '--no-dereference',
+      '--keep-going', '--no-buffer', '--no-pad', '--preserve-date',
+      '--raw', '--special-files', '--version', '--help',
+    ]),
+    argLong: new Set(),
+    forbiddenLong: new Set([
+      '--files-from', '--dereference', '--magic-file', '--compile',
+      '--no-sandbox', '--uncompress', '--uncompress-noreport',
+    ]),
+    stopOnPositional: false,
+  },
+  wc: {
+    name: 'wc',
+    boolShort: new Set(['c', 'l', 'm', 'w', 'L']),
+    argShort: new Set(),
+    pathArgShort: new Set(),
+    forbiddenShort: new Set(),
+    boolLong: new Set([
+      '--bytes', '--chars', '--lines', '--words',
+      '--max-line-length', '--help', '--version',
+    ]),
+    argLong: new Set(['--total']),
+    forbiddenLong: new Set(['--files0-from']),
+    stopOnPositional: false,
+  },
+  stat: {
+    name: 'stat',
+    boolShort: new Set(['F', 'l', 'n', 'q', 'r', 's', 'x']),
+    argShort: new Set(['f', 't', 'c']),
+    pathArgShort: new Set(),
+    forbiddenShort: new Set(['L']),
+    boolLong: new Set(['--file-system', '--terse', '--help', '--version']),
+    argLong: new Set(['--format', '--printf']),
+    forbiddenLong: new Set(['--dereference']),
+    stopOnPositional: false,
+  },
+  readlink: {
+    name: 'readlink',
+    boolShort: new Set(['f', 'e', 'm', 'n', 'q', 's', 'v', 'z']),
+    argShort: new Set(),
+    pathArgShort: new Set(),
+    boolLong: new Set([
+      '--canonicalize', '--canonicalize-existing', '--canonicalize-missing',
+      '--no-newline', '--quiet', '--silent', '--verbose', '--zero', '--help', '--version',
+    ]),
+    stopOnPositional: false,
+  },
+  realpath: {
+    name: 'realpath',
+    boolShort: new Set(['q', 'e', 'E', 'L', 'm', 'P', 's', 'z']),
+    argShort: new Set(),
+    pathArgShort: new Set(),
+    boolLong: new Set([
+      '--canonicalize-existing', '--canonicalize-missing', '--logical',
+      '--physical', '--quiet', '--no-symlinks', '--zero', '--help', '--version',
+    ]),
+    argLong: new Set(['--relative-to', '--relative-base']),
+    stopOnPositional: false,
+  },
+  cat: {
+    name: 'cat',
+    boolShort: new Set(['A', 'b', 'e', 'E', 'l', 'n', 's', 't', 'T', 'u', 'v']),
+    argShort: new Set(),
+    pathArgShort: new Set(),
+    boolLong: new Set([
+      '--show-all', '--number-nonblank', '--show-ends', '--number',
+      '--squeeze-blank', '--show-tabs', '--show-nonprinting', '--help', '--version',
+    ]),
+    stopOnPositional: false,
+  },
+  head: {
+    name: 'head',
+    specialSingleDashRe: /^-\d+[bckmwKMGTPEZY]?$/,
+    boolShort: new Set(['q', 'v', 'z']),
+    argShort: new Set(['n', 'c']),
+    pathArgShort: new Set(),
+    boolLong: new Set(['--quiet', '--silent', '--verbose', '--zero-terminated', '--help', '--version']),
+    argLong: new Set(['--lines', '--bytes']),
+    stopOnPositional: false,
+  },
+  tail: {
+    name: 'tail',
+    specialSingleDashRe: /^-\d+[bckmwKMGTPEZY]?$/,
+    boolShort: new Set(['f', 'F', 'q', 'r', 'v', 'z']),
+    argShort: new Set(['b', 'c', 'n']),
+    pathArgShort: new Set(),
+    boolLong: new Set(['--follow', '--quiet', '--silent', '--verbose', '--zero-terminated', '--help', '--version']),
+    argLong: new Set(['--bytes', '--lines']),
+    stopOnPositional: false,
+  },
+  nl: {
+    name: 'nl',
+    boolShort: new Set(['p']),
+    argShort: new Set(['b', 'd', 'f', 'h', 'i', 'l', 'n', 's', 'v', 'w']),
+    pathArgShort: new Set(),
+    boolLong: new Set(['--no-renumber', '--help', '--version']),
+    argLong: new Set([
+      '--body-numbering', '--section-delimiter', '--footer-numbering',
+      '--header-numbering', '--line-increment', '--join-blank-lines',
+      '--number-format', '--number-separator', '--starting-line-number', '--number-width',
+    ]),
+    stopOnPositional: false,
+  },
+  uniq: {
+    name: 'uniq',
+    specialSingleDashRe: /^-\d+$/,
+    boolShort: new Set(['c', 'd', 'D', 'i', 'u', 'z']),
+    argShort: new Set(['f', 's', 'w']),
+    pathArgShort: new Set(),
+    boolLong: new Set([
+      '--count', '--repeated', '--ignore-case', '--unique',
+      '--zero-terminated', '--help', '--version',
+    ]),
+    optArgLong: new Set(['--all-repeated', '--group']),
+    argLong: new Set(['--skip-fields', '--skip-chars', '--check-chars']),
+    stopOnPositional: false,
+  },
+  cut: {
+    name: 'cut',
+    boolShort: new Set(['n', 's', 'w', 'z']),
+    argShort: new Set(['b', 'c', 'd', 'f']),
+    pathArgShort: new Set(),
+    boolLong: new Set(['--complement', '--only-delimited', '--zero-terminated', '--help', '--version']),
+    argLong: new Set(['--bytes', '--characters', '--fields', '--delimiter', '--output-delimiter']),
+    stopOnPositional: false,
+  },
+  paste: {
+    name: 'paste',
+    boolShort: new Set(['s', 'z']),
+    argShort: new Set(['d']),
+    pathArgShort: new Set(),
+    boolLong: new Set(['--serial', '--zero-terminated', '--help', '--version']),
+    argLong: new Set(['--delimiters']),
+    stopOnPositional: false,
+  },
+  comm: {
+    name: 'comm',
+    boolShort: new Set(['1', '2', '3', 'i', 'z']),
+    argShort: new Set(),
+    pathArgShort: new Set(),
+    boolLong: new Set(['--check-order', '--nocheck-order', '--total', '--zero-terminated', '--help', '--version']),
+    argLong: new Set(['--output-delimiter']),
+    stopOnPositional: false,
+  },
+  cmp: {
+    name: 'cmp',
+    boolShort: new Set(['b', 'h', 'l', 's', 'x', 'z']),
+    argShort: new Set(['i', 'n']),
+    pathArgShort: new Set(),
+    boolLong: new Set(['--print-bytes', '--verbose', '--quiet', '--silent', '--help', '--version']),
+    argLong: new Set(['--ignore-initial', '--bytes']),
+    stopOnPositional: false,
+  },
+  tr: {
+    name: 'tr',
+    boolShort: new Set(['c', 'C', 'd', 's', 'u']),
+    argShort: new Set(),
+    pathArgShort: new Set(),
+    boolLong: new Set(['--complement', '--delete', '--squeeze-repeats', '--truncate-set1', '--help', '--version']),
+    stopOnPositional: true,
+  },
+  rev: {
+    name: 'rev',
+    boolShort: new Set(['0', 'h', 'V']),
+    argShort: new Set(),
+    pathArgShort: new Set(),
+    boolLong: new Set(['--zero', '--help', '--version']),
+    stopOnPositional: false,
+  },
+  fold: {
+    name: 'fold',
+    specialSingleDashRe: /^-\d+$/,
+    boolShort: new Set(['b', 's']),
+    argShort: new Set(['w']),
+    pathArgShort: new Set(),
+    boolLong: new Set(['--bytes', '--spaces', '--help', '--version']),
+    argLong: new Set(['--width']),
+    stopOnPositional: false,
+  },
+  fmt: {
+    name: 'fmt',
+    specialSingleDashRe: /^-\d+$/,
+    boolShort: new Set(['c', 'm', 'n', 'p', 's', 'u']),
+    argShort: new Set(['d', 'g', 'l', 't', 'w']),
+    pathArgShort: new Set(),
+    boolLong: new Set(['--crown-margin', '--split-only', '--tagged-paragraph', '--uniform-spacing', '--help', '--version']),
+    argLong: new Set(['--prefix', '--width', '--goal']),
+    stopOnPositional: false,
+  },
+  column: {
+    name: 'column',
+    boolShort: new Set(['t', 'x', 'n', 'L']),
+    argShort: new Set(['c', 's', 'o']),
+    pathArgShort: new Set(),
+    boolLong: new Set(['--table', '--fillrows', '--keep-empty-lines', '--help', '--version']),
+    argLong: new Set(['--columns', '--separator', '--output-separator']),
+    stopOnPositional: false,
+  },
+  which: {
+    name: 'which',
+    boolShort: new Set(['a', 's']),
+    argShort: new Set(),
+    pathArgShort: new Set(),
+    boolLong: new Set(['--all', '--skip-alias', '--help', '--version']),
+    stopOnPositional: true,
+  },
+  type: {
+    name: 'type',
+    boolShort: new Set(['a', 'f', 'p', 't', 'P']),
+    argShort: new Set(),
+    pathArgShort: new Set(),
+    stopOnPositional: true,
+  },
+  pwd: {
+    name: 'pwd',
+    boolShort: new Set(['L', 'P']),
+    argShort: new Set(),
+    pathArgShort: new Set(),
+    boolLong: new Set(['--logical', '--physical', '--help', '--version']),
+    stopOnPositional: true,
+  },
+  basename: {
+    name: 'basename',
+    boolShort: new Set(['a', 'z']),
+    argShort: new Set(['s']),
+    pathArgShort: new Set(),
+    boolLong: new Set(['--multiple', '--zero', '--help', '--version']),
+    argLong: new Set(['--suffix']),
+    stopOnPositional: false,
+  },
+  dirname: {
+    name: 'dirname',
+    boolShort: new Set(['z']),
+    argShort: new Set(),
+    pathArgShort: new Set(),
+    boolLong: new Set(['--zero', '--help', '--version']),
     stopOnPositional: false,
   },
 }
 
+const STRICT_PWSH_CMDLET_SPECS = {
+  'get-childitem': {
+    forbiddenExact: new Set(['r', 's']),
+    forbiddenPrefixes: ['followsymlink', 'recurse'],
+    allowedParams: [
+      'path', 'literalpath', 'filter', 'include', 'exclude', 'depth',
+      'directory', 'file', 'hidden', 'name', 'attributes', 'force',
+      'readonly', 'erroraction', 'ea',
+    ],
+  },
+  'get-content': {
+    forbiddenExact: new Set(),
+    forbiddenPrefixes: ['followsymlink', 'recurse'],
+    allowedParams: [
+      'path', 'literalpath', 'filter', 'include', 'exclude', 'totalcount',
+      'head', 'first', 'tail', 'last', 'readcount', 'raw', 'encoding',
+      'delimiter', 'wait', 'asbytestream', 'force', 'erroraction', 'ea',
+    ],
+  },
+  'select-string': {
+    forbiddenExact: new Set(),
+    forbiddenPrefixes: ['followsymlink', 'recurse'],
+    allowedParams: [
+      'path', 'literalpath', 'pattern', 'simplematch', 'casesensitive',
+      'quiet', 'list', 'notmatch', 'allmatches', 'context', 'encoding',
+      'include', 'exclude', 'raw', 'noemphasis', 'culture', 'ordinal',
+      'erroraction', 'ea',
+    ],
+  },
+  'resolve-path': {
+    forbiddenExact: new Set(),
+    forbiddenPrefixes: ['followsymlink', 'recurse'],
+    allowedParams: ['path', 'literalpath', 'relative', 'relativebasepath', 'erroraction', 'ea'],
+  },
+  'test-path': {
+    forbiddenExact: new Set(),
+    forbiddenPrefixes: ['followsymlink', 'recurse'],
+    allowedParams: ['path', 'literalpath', 'filter', 'include', 'exclude', 'pathtype', 'isvalid', 'newerthan', 'olderthan', 'erroraction', 'ea'],
+  },
+  'get-location': {
+    forbiddenExact: new Set(),
+    forbiddenPrefixes: ['followsymlink', 'recurse'],
+    allowedParams: ['stack', 'stackname', 'erroraction', 'ea'],
+  },
+}
+STRICT_PWSH_CMDLET_SPECS.gci = STRICT_PWSH_CMDLET_SPECS['get-childitem']
+STRICT_PWSH_CMDLET_SPECS.gc = STRICT_PWSH_CMDLET_SPECS['get-content']
+STRICT_PWSH_CMDLET_SPECS.sls = STRICT_PWSH_CMDLET_SPECS['select-string']
+STRICT_PWSH_CMDLET_SPECS.rvpa = STRICT_PWSH_CMDLET_SPECS['resolve-path']
+STRICT_PWSH_CMDLET_SPECS.gl = STRICT_PWSH_CMDLET_SPECS['get-location']
+
+function checkStrictPwshCmdletOptions(argTokens, spec, displayName) {
+  let endOfFlags = false
+  for (const tok of argTokens) {
+    const val = tok.dequoted
+    if (!val && !tok.hasUnquotedDollar) continue
+    if (!endOfFlags && (val === '--' || val === '--%') && !tok.hasNonSystemDollar && !tok.hasUnquotedDollar) {
+      if (val === '--%') {
+        return `PowerShell stop-parsing token "--%" in "${displayName}" is blocked near protected scope.`
+      }
+      endOfFlags = true
+      continue
+    }
+    if (endOfFlags) continue
+    const cands = [...new Set([val, ...(tok.braceBranches ?? [])].filter(Boolean))]
+    for (const c of cands) {
+      if (!c.startsWith('-') || c === '-') continue
+      if (tok.hasNonSystemDollar || tok.hasUnquotedDollar) {
+        return `Dynamic flag "${c}" in "${displayName}" is blocked near protected scope.`
+      }
+      const rawParam = c.replace(/^-+/, '').split(':')[0].toLowerCase()
+      if (!rawParam) continue
+      if (spec.forbiddenExact?.has(rawParam) || spec.forbiddenPrefixes?.some(fp => fp.startsWith(rawParam) || rawParam.startsWith(fp))) {
+        return `Option "${c}" in "${displayName}" is blocked near protected scope.`
+      }
+      const matches = spec.allowedParams.filter(ap => ap.startsWith(rawParam))
+      if (matches.length !== 1) {
+        return `Unrecognized or ambiguous option "${c}" in "${displayName}" is blocked near protected scope.`
+      }
+    }
+  }
+  return null
+}
+
 const AWK_ATTACHED_ARG_SHORT = new Set(['f', 'F', 'v'])
+const AWK_PATH_ARG_SHORT = new Set(['f'])
+const WRAPPER_PATH_ARG_SHORTS = {
+  env: new Set(['P']),
+  time: new Set(['o']),
+  script: new Set(['t', 'T', 'O', 'I', 'B', 'o']),
+}
 
 export function getSegmentAttachedArgShortFlags(seg, dialect = 'posix') {
   const tokens = seg?.tokens
@@ -1372,6 +1720,37 @@ export function getSegmentAttachedArgShortFlags(seg, dialect = 'posix') {
     return AWK_ATTACHED_ARG_SHORT
   }
   return null
+}
+
+export function getSegmentAttachedPathArgSpecs(seg, dialect = 'posix') {
+  const tokens = seg?.tokens
+  if (!Array.isArray(tokens) || tokens.length === 0) return null
+  const { cmdIndex } = skipCommandPrefixes(tokens, dialect, { strictShell: false })
+  let cmdArgShort = null
+  let cmdPathArgShort = null
+  if (cmdIndex < tokens.length) {
+    const baseName = tokens[cmdIndex].dequoted.split(/[\\/]/).pop()?.toLowerCase() ?? ''
+    if (STRICT_CORE_OPTION_SPECS[baseName]) {
+      cmdArgShort = STRICT_CORE_OPTION_SPECS[baseName].argShort ?? null
+      cmdPathArgShort = STRICT_CORE_OPTION_SPECS[baseName].pathArgShort ?? cmdArgShort
+    } else if (AWK_CMD_RE.test(baseName)) {
+      cmdArgShort = AWK_ATTACHED_ARG_SHORT
+      cmdPathArgShort = AWK_PATH_ARG_SHORT
+    }
+  }
+  const wrapperArgShorts = new Map()
+  const wrapperPathArgShorts = new Map()
+  let activeWrapper = null
+  for (let i = 0; i < Math.min(cmdIndex, tokens.length); i += 1) {
+    const baseLow = tokens[i].dequoted.split(/[\\/]/).pop()?.toLowerCase() ?? ''
+    if (WRAPPER_SPECS[baseLow]) {
+      activeWrapper = baseLow
+    } else if (activeWrapper && WRAPPER_SPECS[activeWrapper]?.argShort) {
+      wrapperArgShorts.set(i, WRAPPER_SPECS[activeWrapper].argShort)
+      wrapperPathArgShorts.set(i, WRAPPER_PATH_ARG_SHORTS[activeWrapper] ?? new Set())
+    }
+  }
+  return { cmdIndex, cmdArgShort, cmdPathArgShort, wrapperArgShorts, wrapperPathArgShorts }
 }
 
 function validateStrictCoreOptionToken(optStr, idx, argTokens, spec, displayName, { allowConsumeNext = true } = {}) {
@@ -1404,6 +1783,10 @@ function validateStrictCoreOptionToken(optStr, idx, argTokens, spec, displayName
       return { consumeNext: false }
     }
     return { violation: `Unrecognized option "${optStr}" in "${displayName}" is blocked near protected scope.` }
+  }
+
+  if (spec.specialSingleDashRe?.test(optStr)) {
+    return { consumeNext: false }
   }
 
   for (let pos = 1; pos < optStr.length; pos += 1) {
@@ -2171,6 +2554,11 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
       // Class C: closed core utilities with declarative OptionSpec / per-tool flag guards
       const coreSet = dialect === 'pwsh' ? SAFE_PWSH_CORE_COMMANDS : SAFE_CORE_COMMANDS
       if (coreSet.has(baseName)) {
+        if (dialect === 'pwsh' && STRICT_PWSH_CMDLET_SPECS[baseName]) {
+          const pwshErr = checkStrictPwshCmdletOptions(argTokens, STRICT_PWSH_CMDLET_SPECS[baseName], baseName)
+          if (pwshErr) return pwshErr
+          continue
+        }
         const optionSpec = STRICT_CORE_OPTION_SPECS[baseName]
         if (optionSpec) {
           const specErr = checkStrictCoreOptions(argTokens, optionSpec, baseName, { dialect })
@@ -2382,6 +2770,58 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
   }
 
   return checkCommandAt(tokens[cmdIndex], tokens.slice(cmdIndex + 1), { isNested: sawWrapper })
+}
+
+function extractDiffOperandTokens(argTokens) {
+  const spec = STRICT_CORE_OPTION_SPECS.diff
+  const operandTokens = []
+  const extraArgStrings = []
+  let hasNoDereference = false
+  let hasRecursive = false
+  let endOfFlags = false
+  for (let i = 0; i < argTokens.length; i += 1) {
+    const tok = argTokens[i]
+    const val = tok.dequoted
+    if (!val && !(tok.braceBranches?.length > 0) && !tok.hasUnquotedDollar) continue
+    if (!endOfFlags && val === '--' && !tok.hasNonSystemDollar && !tok.hasUnquotedDollar && (tok.braceBranches?.length ?? 1) <= 1) {
+      endOfFlags = true
+      continue
+    }
+    if (!endOfFlags && val.startsWith('--')) {
+      const eqIdx = val.indexOf('=')
+      const optName = eqIdx === -1 ? val : val.slice(0, eqIdx)
+      if (optName === '--no-dereference') hasNoDereference = true
+      if (optName === '--recursive') hasRecursive = true
+      if (optName === '--from-file' || optName === '--to-file') {
+        if (eqIdx !== -1) {
+          extraArgStrings.push(val.slice(eqIdx + 1))
+        } else if (i + 1 < argTokens.length) {
+          operandTokens.push(argTokens[i + 1])
+          i += 1
+        }
+      } else if (eqIdx === -1 && spec.argLong?.has(optName) && i + 1 < argTokens.length) {
+        i += 1
+      }
+      continue
+    }
+    if (!endOfFlags && val.startsWith('-') && val !== '-') {
+      let consumedNext = false
+      for (let pos = 1; pos < val.length; pos += 1) {
+        const ch = val[pos]
+        if (ch === 'r') hasRecursive = true
+        if (spec.argShort?.has(ch)) {
+          if (pos + 1 === val.length && i + 1 < argTokens.length) {
+            consumedNext = true
+          }
+          break
+        }
+      }
+      if (consumedNext) i += 1
+      continue
+    }
+    operandTokens.push(tok)
+  }
+  return { operandTokens, extraArgStrings, hasNoDereference, hasRecursive }
 }
 
 export function expandShellTilde(raw, {
@@ -5119,6 +5559,7 @@ export function createPrivacyService(ctx, {
       const segCmdName = segCmdInfo.cmdIndex < seg.tokens.length
         ? (seg.tokens[segCmdInfo.cmdIndex].dequoted.split(/[\\/]/).pop()?.toLowerCase() ?? '')
         : ''
+      const segAttachedSpecs = getSegmentAttachedPathArgSpecs(seg, dialect)
 
       if (strict && typeof checkGlobPattern === 'function') {
         for (const tok of [...seg.tokens, ...seg.redirects]) {
@@ -5155,6 +5596,63 @@ export function createPrivacyService(ctx, {
         }
       }
 
+      if (segCmdName === 'diff') {
+        const diffArgs = seg.tokens.slice(segCmdInfo.cmdIndex + 1)
+        const { operandTokens, extraArgStrings, hasNoDereference, hasRecursive } = extractDiffOperandTokens(diffArgs)
+        const diffOps = []
+        for (const opTok of operandTokens) {
+          const dynOp = expandDynamicToken(opTok)
+          const forms = [...new Set([
+            opTok.dequoted,
+            ...(opTok.braceBranches ?? []),
+            ...(dialect === 'posix' && opTok.hasUnquotedDollar ? (opTok.ifsWords ?? []) : []),
+            ...dynOp.forms,
+            ...dynOp.ifsWords,
+          ].filter(Boolean))]
+          for (const form of forms) {
+            const allowTilde = isFormUnquotedTilde(opTok, form) || dynOp.unquotedTildeForms.has(form)
+            if (allowTilde && form.startsWith('~')) {
+              for (const exp of expandShellTilde(form, {
+                allowTilde: true,
+                home: homeVal,
+                curDirs: curBases,
+                prevDirs: prevBases,
+                dirStack,
+              })) {
+                diffOps.push(exp)
+              }
+            } else if (!allowTilde && form.startsWith('~')) {
+              diffOps.push(`./${form}`)
+            } else {
+              diffOps.push(form)
+            }
+          }
+        }
+        for (const extraStr of extraArgStrings) {
+          if (extraStr) diffOps.push(extraStr)
+        }
+        for (const rawOp of diffOps) {
+          for (const checkBase of checkBases) {
+            const expandedOp = expandHome(rawOp)
+            const resolvedOp = checkBase ? resolve(checkBase, expandedOp) : resolve(expandedOp)
+            if (await safeStatDir(resolvedOp, warn)) {
+              if (strict) {
+                throw new BotError('forbidden', 'Directory diff is blocked near protected scope.')
+              }
+              if (!hasNoDereference || hasRecursive) {
+                const syms = hasRecursive
+                  ? (await collectNestedSymlinks(resolvedOp, { maxDepth: 16, maxDirs: 4096, memo })).map(s => s.fullPath)
+                  : (await symlinkNamesInBase(resolvedOp, memo)).map(name => join(resolvedOp, name))
+                for (const symFullPath of syms) {
+                  const symHit = await ownerOfPath(symFullPath, { self, search: true, base: checkBase, memo })
+                  if (symHit) return symHit
+                }
+              }
+            }
+          }
+        }
+      }
+
       if (segCmdName === 'find') {
         for (let k = segCmdInfo.cmdIndex + 1; k < seg.tokens.length; k += 1) {
           const ft = seg.tokens[k]
@@ -5169,7 +5667,20 @@ export function createPrivacyService(ctx, {
           }
         }
       }
-      for (const tok of [...seg.tokens, ...seg.redirects]) {
+      const allSegTokens = [...seg.tokens, ...seg.redirects]
+      for (let tokIdx = 0; tokIdx < allSegTokens.length; tokIdx += 1) {
+        const tok = allSegTokens[tokIdx]
+        const isCmdTok = tokIdx < seg.tokens.length
+        const tokArgShort = isCmdTok && segAttachedSpecs
+          ? (tokIdx < segAttachedSpecs.cmdIndex
+            ? (segAttachedSpecs.wrapperArgShorts.get(tokIdx) ?? null)
+            : (tokIdx > segAttachedSpecs.cmdIndex ? segAttachedSpecs.cmdArgShort : null))
+          : null
+        const tokPathArgShort = isCmdTok && segAttachedSpecs
+          ? (tokIdx < segAttachedSpecs.cmdIndex
+            ? (segAttachedSpecs.wrapperPathArgShorts.get(tokIdx) ?? null)
+            : (tokIdx > segAttachedSpecs.cmdIndex ? segAttachedSpecs.cmdPathArgShort : null))
+          : null
         const dynTokenRes = expandDynamicToken(tok)
         const forms = [...new Set([
           ...(tok.braceBranches ?? []),
@@ -5212,7 +5723,10 @@ export function createPrivacyService(ctx, {
           const stripped = form.replace(/^["'`]+|["'`,;)}\]]+$/g, '').trim()
           if (stripped) addExpandedForm(stripped, allowFormTilde)
           for (const optSource of stripped && stripped !== form ? [form, stripped] : [form]) {
-            for (const optTail of extractAttachedOptionPathTails(optSource)) {
+            for (const optTail of extractAttachedOptionPathTails(optSource, {
+              argShortFlags: tokArgShort,
+              pathArgShortFlags: tokPathArgShort,
+            })) {
               addExpandedForm(optTail, false)
             }
           }
@@ -5263,8 +5777,7 @@ export function createPrivacyService(ctx, {
             const hit = await matchProtectedCandidate(variant, checkBase, symSet, baseHasProtectedChild, false)
             if (hit) return hit
             if (variant.startsWith('-') && !variant.startsWith('--') && variant.length > 2) {
-              const tailLimit = Math.min(variant.length, 16)
-              for (let k = 1; k < tailLimit; k += 1) {
+              for (let k = 1; k < variant.length; k += 1) {
                 const tail = variant.slice(k)
                 const foldedTail = foldPath(tail)
                 if (
@@ -5285,7 +5798,10 @@ export function createPrivacyService(ctx, {
               const suf = lastBrace !== -1 && lastBrace + 1 < variant.length ? variant.slice(lastBrace + 1) : ''
               const extraParts = [
                 pre,
-                ...extractAttachedOptionPathTails(pre),
+                ...extractAttachedOptionPathTails(pre, {
+                  argShortFlags: segAttachedSpecs?.cmdArgShort ?? null,
+                  pathArgShortFlags: segAttachedSpecs?.cmdPathArgShort ?? null,
+                }),
                 suf.replace(/^[\\/]+/, ''),
                 ...variant.split(/[{} ,]+/),
               ].filter(Boolean)
