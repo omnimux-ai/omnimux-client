@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, expect, it } from 'vitest'
 import { parse } from 'yaml'
-import { LEGACY_OMNIMUX_PROFILE, WEB_BUNDLES } from '../../src/profiles.ts'
+import { LEGACY_OMNIMUX_PROFILE } from '../../src/profiles.ts'
 import { createGoldenSandbox, launchGoldenElectron, type GoldenElectronSession, type GoldenSandbox } from '../support/electron-harness.ts'
-import { LEGACY_PROFILE_LOCALE, RETIRED_LEGACY_BUNDLE, seedLegacyOmnimuxProfile } from '../support/legacy-profile-fixture.ts'
+import { LEGACY_PROFILE_LOCALE, seedLegacyOmnimuxProfile, SUPPORTED_LEGACY_BUNDLES } from '../support/legacy-profile-fixture.ts'
 import { ScriptedGateway } from '../support/scripted-gateway.ts'
 
 let sandbox: GoldenSandbox | undefined
@@ -33,6 +33,8 @@ async function verifySelectedProfile(openSession: GoldenElectronSession): Promis
   // An unconfigured model source may still show the product guide after the native Profile is adopted.
   await rail.or(skip).filter({ visible: true }).first().waitFor({ timeout: 30_000 })
   if (await skip.isVisible()) await skip.click({ timeout: 10_000 })
+  await rail.locator('[data-omnimux-rail-item="projects"]').waitFor({ timeout: 15_000 })
+  await rail.locator('[data-omnimux-rail-item="assets"]').waitFor({ timeout: 15_000 })
   await rail.locator('[data-omnimux-rail-item="settings"]').click({ timeout: 15_000 })
   await page.getByRole('menuitem').filter({ hasText: /^(?:设置|Settings)/u }).first().click({ timeout: 10_000 })
 
@@ -64,11 +66,10 @@ it('adopts and migrates the legacy OmniMux Profile and keeps it selected after r
       })
       const manifest = JSON.parse(readFileSync(fixture.manifestPath, 'utf8'))
       expect(manifest.dsh.desktopNextOnboarding).toEqual({ version: 1, outcome: 'skipped' })
-      expect(manifest.dsh.profile.bundles).toEqual(WEB_BUNDLES)
-      expect(manifest.dependencies).not.toHaveProperty(RETIRED_LEGACY_BUNDLE)
+      expect(manifest.dsh.profile.bundles).toEqual(SUPPORTED_LEGACY_BUNDLES)
+      expect(manifest.dependencies).toEqual({})
       const patches = parse(readFileSync(fixture.patchPath, 'utf8')) as Array<{ id?: string; config?: { preference?: string } }>
       expect(patches.filter(row => row.id === 'locale').map(row => row.config?.preference)).toEqual([LEGACY_PROFILE_LOCALE])
-      await session.assertAllProductBundlesPresent()
       await verifySelectedProfile(session)
       expect(gateway.getUnexpectedRequests()).toEqual([])
     } catch (error) {

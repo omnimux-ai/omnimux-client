@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { Browser, Page } from 'playwright'
 import { expect, it } from 'vitest'
 import { DEFAULT_PROFILE } from '../../src/desktop-contract.ts'
-import { SHELL_URL } from '../../src/ipc.ts'
+import { APP_URL, SHELL_URL } from '../../src/ipc.ts'
 import { historyFiles } from '../../src/log-history.ts'
 import type { LogRecord } from '../../src/log-record.ts'
 import {
@@ -11,9 +12,11 @@ import {
   isPidAlive,
   launchGoldenElectron,
   waitForProcessesToExit,
+  type GoldenSandbox,
   type GoldenElectronSession,
 } from '../support/electron-harness.ts'
-import { readDiagnosticsSummary } from '../support/runtime-oracle.ts'
+import { observeElectronRelaunch } from '../support/electron-relaunch.ts'
+import { attachRuntimeOracle, readDiagnosticsSummary, type RuntimeOracle } from '../support/runtime-oracle.ts'
 import { ScriptedGateway } from '../support/scripted-gateway.ts'
 
 const oracleOptions = {
@@ -33,24 +36,22 @@ function history(desktopHome: string): LogRecord[] {
   })
 }
 
-async function readyHost(session: GoldenElectronSession, previousRunId?: string): Promise<LogRecord> {
-  await session.dismissPreviewNoticeIfPresent()
-  await session.page.getByRole('button', { name: /^(?:跳过|Skip)$/u }).click({ timeout: 15_000 })
-  await session.page.locator('#omnimux-nav-rail[data-omnimux-nav-rail="1"]').waitFor({ state: 'visible', timeout: 20_000 })
-  const state = await session.page.evaluate(async () => {
+async function readyHost(page: Page, sandbox: GoldenSandbox, mainPid: number): Promise<LogRecord> {
+  await page.getByRole('button', { name: /^(?:跳过|Skip)$/u }).click({ timeout: 15_000 })
+  await page.locator('#omnimux-nav-rail[data-omnimux-nav-rail="1"]').waitFor({ state: 'visible', timeout: 20_000 })
+  const state = await page.evaluate(async () => {
     const desktop = await window.desktopNext?.state()
     return { phase: desktop?.phase, home: desktop?.home, selected: desktop?.selected, closeToTray: desktop?.preferences.closeToTray }
   })
-  expect(state).toEqual({ phase: 'ready', home: session.sandbox.desktopNextHome, selected: DEFAULT_PROFILE, closeToTray: false })
+  expect(state).toEqual({ phase: 'ready', home: sandbox.desktopNextHome, selected: DEFAULT_PROFILE, closeToTray: false })
 
-  const mainPid = session.mainPid
-  if (mainPid === undefined) throw new Error('The isolated Electron main PID is unavailable')
   let host: LogRecord | undefined
   await expect.poll(() => {
     const processes = collectDescendantPids(mainPid)
-    const records = history(session.sandbox.desktopNextHome)
+    const records = history(sandbox.desktopNextHome)
+    const run = records.findLast(entry => entry.source === 'electron' && entry.event === 'run.start' && entry.pid === mainPid)
     const spawn = records.findLast(entry => entry.source === 'host.process' && entry.event === 'spawn'
-      && entry.runId !== previousRunId && entry.pid > 1 && entry.pid !== mainPid && processes.includes(entry.pid))
+      && entry.runId === run?.runId && entry.pid > 1 && entry.pid !== mainPid && processes.includes(entry.pid))
     host = spawn
     return Boolean(spawn && records.some(entry => entry.runId === spawn.runId && entry.sequence > spawn.sequence
       && entry.source === 'desktop.backend' && entry.event === 'phase' && entry.fields?.phase === 'ready'))
@@ -59,18 +60,28 @@ async function readyHost(session: GoldenElectronSession, previousRunId?: string)
   return host
 }
 
-it('shows native recovery after an isolated Host crash and reopens the same profile with a new Host', async () => {
+it('restarts from native recovery after an isolated Host crash and opens the same profile with a new Host', async () => {
   const sandbox = createGoldenSandbox('host-crash-recovery', { initialPreferences: { closeToTray: false } })
   const gateway = await ScriptedGateway.start()
-  const launchOptions = { gatewayBaseUrl: gateway.baseUrl, env: { OMNIMUX_BASE_URL: `${gateway.baseUrl}/v1` }, oracleOptions }
-  let current: GoldenElectronSession | undefined
+  const relaunch = observeElectronRelaunch(sandbox)
+  let original: GoldenElectronSession | undefined
+  let replacement: { browser: Browser; mainPid: number } | undefined
+  let replacementOracle: RuntimeOracle | undefined
+  let clickedRestart = false
   try {
-    const first = current = await launchGoldenElectron(sandbox, launchOptions)
-    const initialHost = await readyHost(first)
+    const first = original = await launchGoldenElectron(sandbox, {
+      gatewayBaseUrl: gateway.baseUrl,
+      env: { OMNIMUX_BASE_URL: `${gateway.baseUrl}/v1` },
+      args: relaunch.args,
+      oracleOptions,
+    })
+    const child = first.app.process()
+    const mainPid = child.pid
+    if (mainPid === undefined) throw new Error('The isolated Electron main PID is unavailable')
+    await first.dismissPreviewNoticeIfPresent()
+    const initialHost = await readyHost(first.page, sandbox, mainPid)
     expect(await first.assertAllProductBundlesPresent()).toContain('omnimux')
     first.oracle.assertClean('before Host crash')
-    const mainPid = first.mainPid
-    if (mainPid === undefined) throw new Error('The isolated Electron main PID is unavailable')
     const initialProcesses = collectDescendantPids(mainPid)
     expect(initialHost.pid).not.toBe(mainPid)
     expect(initialProcesses).toContain(initialHost.pid)
@@ -86,7 +97,8 @@ it('shows native recovery after an isolated Host crash and reopens the same prof
     }).toBe(true)
     const recovery = recoveryWindow()
     if (!recovery) throw new Error('The native recovery window disappeared')
-    await recovery.locator('a[href="dsh-recovery://restart"]').waitFor({ state: 'visible', timeout: 10_000 })
+    const restart = recovery.locator('a[href="dsh-recovery://restart"]')
+    await restart.waitFor({ state: 'visible', timeout: 10_000 })
     expect(first.page.isClosed()).toBe(true)
     expect(isPidAlive(mainPid)).toBe(true)
     const failure = await recovery.evaluate(async () => {
@@ -108,17 +120,41 @@ it('shows native recovery after an isolated Host crash and reopens the same prof
       fields: expect.objectContaining({ signal: 'SIGKILL', expected: false }),
     }))
 
-    // Quit through native Recovery and start a new Electron process with the same isolated data.
-    await recovery.locator('a[href="dsh-recovery://quit"]').click()
-    await first.close({ skipDiagnosticsAssert: true })
-    expect(await waitForProcessesToExit(initialProcesses, sandbox.rootDir)).toEqual([])
+    const originalProcesses = [...new Set([...initialProcesses, ...collectDescendantPids(mainPid)])]
+    relaunch.forgetEndpoint()
+    clickedRestart = true
+    await restart.click()
+    await expect.poll(() => child.exitCode, {
+      timeout: 15_000, message: 'native Restart exits the original Electron main process cleanly',
+    }).toBe(0)
+    await expect.poll(async () => Boolean(replacement ??= await relaunch.connect(mainPid)), {
+      timeout: 20_000, message: 'native Restart starts a new owned Electron process',
+    }).toBe(true)
+    if (!replacement) throw new Error('Could not attach to the relaunched Electron')
+    await expect.poll(() => originalProcesses.filter(isPidAlive), {
+      timeout: 8_000, message: 'the original Electron and its descendants exit after Restart',
+    }).toEqual([])
 
-    const second = current = await launchGoldenElectron(sandbox, launchOptions)
-    const replacementHost = await readyHost(second, initialHost.runId)
+    const workbench = () => replacement?.browser.contexts().flatMap(context => context.pages())
+      .find(page => page.url().startsWith(APP_URL))
+    await expect.poll(() => Boolean(workbench()), {
+      timeout: 25_000, message: 'the relaunched Electron opens the normal workbench',
+    }).toBe(true)
+    const page = workbench()
+    if (!page) throw new Error('The relaunched workbench disappeared')
+    replacementOracle = attachRuntimeOracle(page, oracleOptions)
+    const replacementHost = await readyHost(page, sandbox, replacement.mainPid)
     expect(replacementHost.pid).not.toBe(initialHost.pid)
     expect(replacementHost.runId).not.toBe(initialHost.runId)
-    expect(await second.assertAllProductBundlesPresent()).toContain('omnimux')
-    await second.close({ skipDiagnosticsAssert: true })
+    expect(await first.assertAllProductBundlesPresent()).toContain('omnimux')
+    replacementOracle.assertClean('after native Restart')
+    const replacementProcesses = collectDescendantPids(replacement.mainPid)
+    await page.evaluate(() => { void window.desktopNext?.command({ type: 'quit' }) })
+    expect(await waitForProcessesToExit(replacementProcesses, sandbox.rootDir, 12_000)).toEqual([])
+    const records = history(sandbox.desktopNextHome)
+    for (const runId of [initialHost.runId, replacementHost.runId]) {
+      expect(records.some(entry => entry.runId === runId && entry.source === 'electron' && entry.event === 'run.end')).toBe(true)
+    }
 
     const { errors } = readDiagnosticsSummary(sandbox.desktopNextHome)
     const unexpected = errors.filter(({ entry }) => {
@@ -140,14 +176,19 @@ it('shows native recovery after an isolated Host crash and reopens the same prof
     })
     expect(unexpected.map(({ entry }) => ({ source: entry.source, event: entry.event, level: entry.level }))).toEqual([])
     expect(gateway.getUnexpectedRequests()).toEqual([])
-    current = undefined
   } catch (error) {
-    if (!current) throw error
-    const artifactDir = await current.captureFailureArtifacts('host-crash-recovery')
+    if (!original) throw error
+    const artifactDir = await original.captureFailureArtifacts('host-crash-recovery')
     throw new Error(`${String(error)}\nFailure artifacts saved to: ${artifactDir}`, { cause: error })
   } finally {
     try {
-      await current?.close({ skipOracleAssert: true, skipDiagnosticsAssert: true })
+      replacementOracle?.detach()
+      await replacement?.browser.close()
+      if (clickedRestart) {
+        const live = relaunch.killRemaining()
+        expect(await waitForProcessesToExit(live, sandbox.rootDir)).toEqual([])
+      }
+      await original?.close({ skipOracleAssert: true, skipDiagnosticsAssert: true })
     } finally {
       await gateway.close()
       await sandbox.cleanup()
