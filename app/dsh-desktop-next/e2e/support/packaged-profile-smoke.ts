@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict'
+import { readFileSync, realpathSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Page } from 'playwright'
+import { parse } from 'yaml'
+import { DEFAULT_PROFILE } from '../../src/desktop-contract.ts'
+import { LEGACY_OMNIMUX_PROFILE, WEB_BUNDLES } from '../../src/profiles.ts'
+import { createGoldenSandbox, type GoldenSandbox } from './electron-harness.ts'
+import {
+  LEGACY_PROFILE_LOCALE,
+  RETIRED_LEGACY_BUNDLES,
+  SUPPORTED_LEGACY_BUNDLES,
+  seedLegacyOmnimuxProfile,
+} from './legacy-profile-fixture.ts'
+import type { RuntimeOracleOptions } from './runtime-oracle.ts'
+import { ScriptedGateway } from './scripted-gateway.ts'
+
+interface PackagedProfileSession {
+  readonly page: Page
+  dismissPreviewNoticeIfPresent(timeoutMs?: number): Promise<boolean>
+  close(options?: { skipOracleAssert?: boolean; skipDiagnosticsAssert?: boolean }): Promise<void>
+}
+
+export type LaunchPackagedProfile = (
+  sandbox: GoldenSandbox,
+  options: {
+    gatewayBaseUrl: string
+    env: Record<string, string>
+    oracleOptions: RuntimeOracleOptions
+  },
+) => Promise<PackagedProfileSession>
+
+export interface PackagedProfileScenario {
+  readonly profile: 'fresh' | 'upgraded'
+  readonly launches: Array<{
+    readonly boot: 'first' | 'restart'
+    readonly selectedProfile: string
+    readonly runtimeGuide: 'skipped' | 'absent'
+    readonly bundleCount: number
+  }>
+}
+
+export class PackagedProfileSmokeError extends Error {
+  constructor(readonly stage: string, cause: unknown) {
+    super(`Packaged profile smoke failed at ${stage}`, { cause })
+  }
+}
+
+const RUNTIME_ORACLE_OPTIONS: RuntimeOracleOptions = {
+  allowConsolePatterns: [/status of 401 \(Unauthorized\).*dsh-app:\/\/app\/omnimux\/inspiration\b/u],
+  allowHttpClientErrorPatterns: [/^401 dsh-app:\/\/app\/omnimux\/inspiration\b/u],
+}
+
+function readProfileManifest(sandbox: GoldenSandbox, selectedProfile: string): {
+  dsh: { profile: { bundles: unknown[] }; desktopNextOnboarding?: unknown }
+  dependencies?: Record<string, unknown>
+} {
+  const path = join(sandbox.desktopNextHome, 'profiles', selectedProfile, 'package.json')
+  return JSON.parse(readFileSync(path, 'utf8'))
+}
+
+function canonicalPath(path: string): string {
+  const real = realpathSync.native(path)
+  return process.platform === 'win32' ? real.toLowerCase() : real
+}
+
+/** Exercise both profile states against the real packaged renderer and Host. */
+export async function runPackagedProfileSmoke(
+  launch: LaunchPackagedProfile,
+  expectedVersion: string,
+): Promise<PackagedProfileScenario[]> {
+  const gateway = await ScriptedGateway.start()
+  const results: PackagedProfileScenario[] = []
+  try {
+    for (const profile of ['fresh', 'upgraded'] as const) {
+      const sandbox = createGoldenSandbox(`packaged-profile-${profile}`)
+      const launches: PackagedProfileScenario['launches'] = []
+      const selectedProfile = profile === 'fresh' ? DEFAULT_PROFILE : LEGACY_OMNIMUX_PROFILE
+      try {
+        const legacy = profile === 'upgraded' ? seedLegacyOmnimuxProfile(sandbox.desktopNextHome) : undefined
+        for (const boot of ['first', 'restart'] as const) {
+          let session: PackagedProfileSession | undefined
+          let stage = 'launch'
+          try {
+            gateway.clearLogs()
+            session = await launch(sandbox, {
+              gatewayBaseUrl: gateway.baseUrl,
+              env: { OMNIMUX_BASE_URL: `${gateway.baseUrl}/v1` },
+              oracleOptions: RUNTIME_ORACLE_OPTIONS,
+            })
+            stage = 'onboarding'
+            await session.dismissPreviewNoticeIfPresent()
+            const { page } = session
+            const rail = page.locator('#omnimux-nav-rail[data-omnimux-nav-rail="1"]')
+            const guide = page.locator('[data-omnimux-native-runtime]')
+            const skip = page.getByRole('button', { name: /^(?:跳过|Skip)$/u })
+            if (profile === 'fresh') {
+              // With no configured account, Golden 01 expects the guide on every launch.
+              await guide.waitFor({ state: 'visible', timeout: 30_000 })
+            } else {
+              await rail.or(skip).filter({ visible: true }).first().waitFor({ timeout: 30_000 })
+            }
+            const guideSkipped = profile === 'fresh' || await skip.isVisible()
+            if (guideSkipped) await skip.click({ timeout: 10_000 })
+            await rail.waitFor({ state: 'visible', timeout: 25_000 })
+            await guide.waitFor({ state: 'hidden', timeout: 10_000 })
+
+            stage = 'host-ready'
+            await page.waitForFunction(async () => (await window.desktopNext?.state())?.phase === 'ready', undefined, { timeout: 45_000 })
+            const state = await page.evaluate(() => window.desktopNext?.state())
+            assert.equal(state?.selected, selectedProfile)
+            assert.equal(state?.version, expectedVersion)
+            assert.equal(state?.platform, process.platform)
+            assert.equal(state?.dataDirectory?.source, 'environment')
+            assert.ok(state?.home)
+            assert.equal(canonicalPath(state.home), canonicalPath(sandbox.desktopNextHome))
+
+            stage = 'profile-state'
+            const manifest = readProfileManifest(sandbox, selectedProfile)
+            const bundles = manifest.dsh.profile.bundles
+            assert.deepEqual(bundles, legacy ? SUPPORTED_LEGACY_BUNDLES : WEB_BUNDLES)
+            if (legacy) {
+              assert.deepEqual(JSON.parse(readFileSync(legacy.selectionPath, 'utf8')), { version: 1, active: LEGACY_OMNIMUX_PROFILE })
+              assert.deepEqual(manifest.dsh.desktopNextOnboarding, { version: 1, outcome: 'skipped' })
+              const dependencies = manifest.dependencies ?? {}
+              for (const retired of RETIRED_LEGACY_BUNDLES) assert.ok(!Object.hasOwn(dependencies, retired))
+              const patches = parse(readFileSync(legacy.patchPath, 'utf8')) as Array<{ id?: string; config?: { preference?: string } }>
+              assert.deepEqual(patches.filter(row => row.id === 'locale').map(row => row.config?.preference), [LEGACY_PROFILE_LOCALE])
+            }
+
+            stage = 'shutdown'
+            await session.close()
+            session = undefined
+            stage = 'scripted-gateway'
+            assert.equal(gateway.getUnexpectedRequests().length, 0)
+            launches.push({ boot, selectedProfile, runtimeGuide: guideSkipped ? 'skipped' : 'absent', bundleCount: bundles.length })
+          } catch (error) {
+            try {
+              await session?.close({ skipOracleAssert: true, skipDiagnosticsAssert: true })
+            } catch (cleanupError) {
+              throw new PackagedProfileSmokeError(`${profile}:${boot}:${stage}-and-cleanup`, new AggregateError([error, cleanupError]))
+            }
+            throw new PackagedProfileSmokeError(`${profile}:${boot}:${stage}`, error)
+          }
+        }
+        results.push({ profile, launches })
+      } finally {
+        await sandbox.cleanup()
+      }
+    }
+  } finally {
+    await gateway.close()
+  }
+  return results
+}

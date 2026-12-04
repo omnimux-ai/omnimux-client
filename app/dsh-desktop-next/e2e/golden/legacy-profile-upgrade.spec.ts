@@ -52,6 +52,7 @@ it('adopts and migrates the legacy OmniMux Profile and keeps it selected after r
 
   for (const boot of ['first-launch', 'restart']) {
     session = await launchGoldenElectron(sandbox, {
+      profileMode: 'historical-upgrade',
       gatewayBaseUrl: gateway.baseUrl,
       env: { OMNIMUX_BASE_URL: `${gateway.baseUrl}/v1` },
       oracleOptions: {

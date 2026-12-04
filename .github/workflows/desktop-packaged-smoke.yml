@@ -1,0 +1,112 @@
+name: Desktop Packaged Smoke
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/desktop-packaged-smoke.yml'
+      - '.github/actions/prepare-desktop-package/**'
+      - 'app/dsh-desktop-next/e2e/support/*packaged*'
+      - 'app/dsh-desktop-next/e2e/support/legacy-profile-fixture.ts'
+      - 'app/dsh-desktop-next/scripts/verify-win-installer.ts'
+  schedule:
+    # 03:20 Asia/Taipei.
+    - cron: '20 19 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-packaged-smoke-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DSH_AA_USE_VENDORED: '1'
+  DSH_MARKET_USE_VENDORED: '1'
+  OMNIMUX_E2E_LOCALE: en
+
+jobs:
+  mac:
+    name: Packaged macOS (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-26
+            timeout: 45
+          - arch: x64
+            runner: macos-26-intel
+            timeout: 75
+    defaults:
+      run:
+        working-directory: app
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          submodules: recursive
+          persist-credentials: false
+      - uses: ./.github/actions/prepare-desktop-package
+      - name: Build and verify unsigned DMG
+        env:
+          DSH_MAC_RELEASE_ARCH: ${{ matrix.arch }}
+          DSH_MAC_SMOKE_ARCH: ${{ matrix.arch }}
+          DSH_MAC_SMOKE_TARGET: dmg
+          DSH_PACKAGING_ARCH: ${{ matrix.arch }}
+          DSH_DESKTOP_PACKAGING_RUN_DIR: ${{ runner.temp }}/desktop-packaging
+        run: corepack yarn workspace dsh-desktop-next dist:mac-smoke
+      - name: Boot fresh and legacy Profiles from the DMG
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          artifacts=(dsh-desktop-next/dist/mac-smoke/*.dmg)
+          test "${#artifacts[@]}" -eq 1
+          node --experimental-transform-types dsh-desktop-next/e2e/support/run-packaged-profile-smoke.ts \
+            --artifact "${artifacts[0]}" --output "$RUNNER_TEMP/packaged-profile-smoke.json"
+      - name: Upload sanitized packaged smoke evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: packaged-mac-${{ matrix.arch }}-evidence
+          path: ${{ runner.temp }}/packaged-profile-smoke.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  windows:
+    name: Installed Windows (x64)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: app
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          submodules: recursive
+          persist-credentials: false
+      - uses: ./.github/actions/prepare-desktop-package
+      - name: Build and verify unsigned NSIS installer
+        env:
+          DSH_PACKAGING_ARCH: x64
+          DSH_DESKTOP_PACKAGING_RUN_DIR: ${{ runner.temp }}/desktop-packaging
+        run: corepack yarn workspace dsh-desktop-next dist:win
+      - name: Boot fresh and legacy Profiles from the installed executable
+        run: |
+          $installers = @(Get-ChildItem -Path dsh-desktop-next/dist -File -Filter 'OmniMux-*-x64-Setup.exe')
+          if ($installers.Count -ne 1) { throw 'Expected exactly one x64 NSIS installer' }
+          node --experimental-transform-types dsh-desktop-next/e2e/support/run-packaged-profile-smoke.ts `
+            --artifact $installers[0].FullName --output (Join-Path $env:RUNNER_TEMP 'packaged-profile-smoke.json')
+      - name: Upload sanitized packaged smoke evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: packaged-win-x64-evidence
+          path: ${{ runner.temp }}/packaged-profile-smoke.json
+          if-no-files-found: ignore
+          retention-days: 7
