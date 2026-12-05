@@ -162,6 +162,7 @@ async function mountReconcileRetryFixture({ legacy = false, failFirstSave = fals
   return {
     inspect: () => request('POST', '/media/reconcile', { mode: 'inspect' }),
     apply: (...actions) => request('POST', '/media/reconcile', { mode: 'apply', actions }),
+    applyUpgrades: () => request('POST', '/media/reconcile', { mode: 'apply' }),
     saveProject: (project, expectedRevision) => request('PUT', '', {
       project, expectedRevision, revision: expectedRevision + 1,
     }),
@@ -382,6 +383,45 @@ describe('Clip Host media reconcile and verified HTTP byte streaming (AC-CMU-01 
         assert.deepEqual(synced.unimportedUpstreams, reloaded.unimportedUpstreams)
         assert.deepEqual(reloaded.unimportedUpstreams.map(source => source.sourceNodeId), [first.sourceNodeId])
       }
+    })
+  }
+
+  for (const scenario of [
+    { oldAssetChanged: false, repeatImport: false, name: 'auto-recovers while the old path still matches' },
+    { oldAssetChanged: true, repeatImport: false, name: 'auto-recovers after the old path changes' },
+    { oldAssetChanged: true, repeatImport: true, name: 'reuses the original media when imported again' },
+  ]) {
+    it(`${scenario.name} for a relocated canvas output with matching bytes`, async () => {
+      const h = await mountReconcileRetryFixture()
+      const oldHandle = { v: 1, scope: 'project-asset', workspaceId: 'ws_retry', rel: 'assets/shared.mp4' }
+      const bytes = Buffer.from('original shared bytes')
+      h.replaceSource(bytes, h.sourceNodeId, oldHandle)
+      const second = h.replaceSource(bytes, 'second', oldHandle)
+      const imported = await (await h.apply({ action: 'import_upstream', sourceNodeId: second.sourceNodeId })).json()
+      const [mediaId] = imported.importedMediaIds
+      const relocated = h.replaceSource(bytes, second.sourceNodeId, { ...oldHandle, rel: 'assets/relocated.mp4' })
+      if (scenario.oldAssetChanged) {
+        h.replaceSource(Buffer.from('new bytes on first output'), h.sourceNodeId, oldHandle)
+      }
+
+      if (!scenario.repeatImport) {
+        const inspected = await (await h.inspect()).json()
+        const [item] = inspected.items
+        assert.equal(item.reconcileState, 'online_exact')
+        assert.equal(item.suggestedSourceNodeId, second.sourceNodeId)
+        assert.equal(item.currentSha256, relocated.currentSha256)
+        assert.deepEqual(item.canonicalHandle, relocated.canonicalHandle)
+      }
+      const upgraded = scenario.repeatImport
+        ? await h.apply({ action: 'import_upstream', sourceNodeId: second.sourceNodeId })
+        : await h.applyUpgrades()
+      assert.equal(upgraded.status, 200)
+      const result = await upgraded.json()
+      if (scenario.repeatImport) assert.deepEqual(result.importedMediaIds, [mediaId])
+      assert.deepEqual(result.upgradedMediaIds, [mediaId])
+      const saved = h.load().project.mediaLibrary.items
+      assert.equal(saved.length, 1)
+      assert.deepEqual(saved[0].omnimuxSource.handle, relocated.canonicalHandle)
     })
   }
 

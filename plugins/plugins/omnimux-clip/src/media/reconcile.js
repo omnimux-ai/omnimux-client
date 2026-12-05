@@ -310,35 +310,36 @@ export async function reconcileProjectMedia(
     })
     const matchedSource = candidates.length === 1 ? candidates[0] : undefined
     const suggestedSource = upstreamSuggestion(matchedSource)
-    const driftedSource = expectedDigest && matchedSource && matchedSource.currentSha256 !== expectedDigest
-      ? matchedSource
-      : st?.status === 'digest_mismatch' && st.currentSha256 ? st : undefined
-
-    const verified = st?.status === 'ok' && st.canonicalHandle && st.currentSha256 ? st : matchedSource
+    // The old handle may still point to a file used by a different output.
+    const localSource = st?.status === 'ok' || st?.status === 'digest_mismatch' ? st : undefined
+    const current = matchedSource ?? localSource
+    const drifted = current?.currentSha256 && (matchedSource
+      ? expectedDigest && current.currentSha256 !== expectedDigest
+      : localSource.status === 'digest_mismatch')
     const ambiguous = candidates.length > 1 || (matchedSource && !durationCompatible(item, matchedSource))
     let report
-    if (driftedSource) {
+    if (drifted) {
       report = {
         reconcileState: 'source_drifted',
         recoverable: false,
         expectedSha256: expectedDigest,
-        currentSha256: driftedSource.currentSha256,
-        canonicalHandle: driftedSource.canonicalHandle,
+        currentSha256: current.currentSha256,
+        canonicalHandle: current.canonicalHandle,
         ...suggestedSource,
       }
-    } else if (verified && (expectedDigest || !ambiguous)) {
+    } else if (current?.canonicalHandle && current.currentSha256 && (expectedDigest || !ambiguous)) {
       report = {
         reconcileState: expectedDigest ? 'online_exact' : 'legacy_unsigned_exact',
         recoverable: true,
-        currentSha256: verified.currentSha256,
-        canonicalHandle: verified.canonicalHandle,
+        currentSha256: current.currentSha256,
+        canonicalHandle: current.canonicalHandle,
         ...suggestedSource,
       }
-      if (!expectedDigest || !sameHandle(explicitHandle, verified.canonicalHandle)) {
+      if (!expectedDigest || !sameHandle(explicitHandle, current.canonicalHandle)) {
         upgradeProposals.set(item.id, {
           reason: expectedDigest ? 'persist_handle' : 'legacy_unsigned_exact',
-          canonicalHandle: verified.canonicalHandle,
-          currentSha256: verified.currentSha256,
+          canonicalHandle: current.canonicalHandle,
+          currentSha256: current.currentSha256,
           suggestedSourceNodeId: matchedSource?.sourceNodeId,
           outputIndex: matchedSource?.outputIndex,
         })
@@ -450,6 +451,19 @@ export async function reconcileProjectMedia(
     })
     if (imported) {
       importedMediaIds.push(imported.id)
+      continue
+    }
+    const relocatedIndex = nextItems.findIndex((item) => {
+      const proposal = upgradeProposals.get(item.id)
+      return !updates.has(item.id) && proposal?.reason === 'persist_handle'
+        && proposal.suggestedSourceNodeId === source.sourceNodeId && proposal.outputIndex === source.outputIndex
+    })
+    if (relocatedIndex >= 0) {
+      const item = nextItems[relocatedIndex]
+      const proposal = upgradeProposals.get(item.id)
+      nextItems[relocatedIndex] = buildUpgradedMediaItem(item, proposal)
+      updates.set(item.id, proposal)
+      importedMediaIds.push(item.id)
       continue
     }
     const mediaId = `media_${randomUUID().replace(/-/g, '').slice(0, 16)}`
