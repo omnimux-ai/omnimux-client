@@ -752,14 +752,27 @@ check_cleanup_index_entries() {
       [a-z]' '*) : ;; # Git reports assume-unchanged entries with lowercase tags.
       'S '*)
         path="${wt}/${entry:2}"
-        # A sparse checkout intentionally leaves excluded entries absent.
-        if [ "${sparse}" = true ] && [ ! -e "${path}" ] && [ ! -L "${path}" ]; then continue; fi
+        if [ "${sparse}" = true ] && [ ! -e "${path}" ] && [ ! -L "${path}" ]; then
+          printf '%s\0' "${entry:2}"
+          continue
+        fi
         ;;
       *) continue ;;
     esac
     printf 'worktree.sh: index flag prevents checking %s\n' "${entry:2}" >&2
     return 1
   done
+}
+
+check_cleanup_sparse_omissions() {
+  local wt="$1" path
+  IFS= read -r -d '' path || return 0
+  # Only omissions outside the checkout's active sparse rules are intentional.
+  { printf '%s\0' "${path}"; cat; } | git -C "${wt}" sparse-checkout check-rules -z |
+    while IFS= read -r -d '' path; do
+      printf 'worktree.sh: sparse rules include the missing index path %s\n' "${path}" >&2
+      return 1
+    done
 }
 
 require_clean_task_worktree() {
@@ -923,7 +936,8 @@ remove_verified_task_worktree() {
   local wt="$1" branch="$2" head="$3" checkout="$4" observed attached registered nested sparse
   require_clean_task_worktree "${wt}" remove || return 1
   if ! sparse=$(git -C "${wt}" config --bool --default=false --get core.sparseCheckout) ||
-     ! git -C "${wt}" ls-files -v -z | check_cleanup_index_entries "${wt}" "${sparse}"; then
+     ! git -C "${wt}" ls-files -v -z | check_cleanup_index_entries "${wt}" "${sparse}" |
+          check_cleanup_sparse_omissions "${wt}"; then
     echo "worktree.sh: cannot verify the Git index for ${wt}; worktree and branch retained" >&2
     return 1
   fi

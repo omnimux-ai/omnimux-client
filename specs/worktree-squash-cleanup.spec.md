@@ -80,6 +80,14 @@
 - 撤回后失败：在 `6be2792b` 运行 `preserves tracked edits hidden` 两个用例。普通 Git 删除对两种标记都返回成功，触发退出码断言失败。
 - 恢复后通过：两个任务均保留，原分支 SHA 和本地修改可读。干净稀疏检出的正向用例仍可清理。
 
+### 稀疏检出误把规则范围内的本地删除当作省略
+
+- 输入范围：稀疏检出包含的文件被标记 `skip-worktree` 后在本地删除。另保留一条正向用例，验证按当前规则正常省略的路径。[Git 稀疏检出文档](https://git-scm.com/docs/git-sparse-checkout)
+- 性质：只允许清理按当前稀疏规则省略文件的干净任务。规则范围内的本地删除被索引隐藏时，应保留工作树及本地分支。
+- 属性用例：`plugins/scripts/worktree-primary-cleanliness.test.mjs`
+- 撤回后失败：在 `9188105d` 运行 `hidden deletion inside its cone` 用例。`remove` 误把本地删除当作规则省略并返回成功。
+- 恢复后通过：`check-rules` 确认缺失路径应在检出中，`remove` 返回失败并保留工作树与分支，正常省略用例仍成功。
+
 ### 批量清理回收离线的分离工作树索引
 
 - 输入范围：启用 SAG 回收，Git 仍登记的分离 HEAD 工作树暂时离线，另有一份归属本仓且未登记的孤儿索引。

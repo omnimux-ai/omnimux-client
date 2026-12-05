@@ -570,6 +570,23 @@ test('verified squash cleanup: preserves tracked edits hidden by assume-unchange
 test('verified squash cleanup: preserves tracked edits hidden by skip-worktree', (t) =>
   assertIndexFlagPreserved(t, '--skip-worktree'))
 
+test('verified squash cleanup: retains a sparse checkout with a hidden deletion inside its cone', (t) => {
+  const { git, worktree, head, filename, run } = squashedCleanupFixture(t, 'sparse checkout')
+  git('-C', worktree, 'sparse-checkout', 'set', '--cone', 'scripts')
+  assert.match(git('-C', worktree, 'ls-files', '-v', '--', filename), /^H /)
+  git('-C', worktree, 'update-index', '--skip-worktree', '--', filename)
+  rmSync(join(worktree, filename))
+  assert.equal(git('-C', worktree, 'status', '--porcelain'), '')
+  assert.match(git('-C', worktree, 'ls-files', '-v', '--', filename), /^S /)
+
+  const result = run('remove')
+  assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
+  assert.match(result.stderr, /sparse rules include the missing index path/)
+  assert.match(git('worktree', 'list', '--porcelain'), /squashed-feature/)
+  assert.equal(git('rev-parse', `refs/heads/${cleanupBranch}`), head)
+  assert.equal(existsSync(join(worktree, filename)), false)
+})
+
 test('verified squash cleanup: removes a clean sparse checkout with omitted files', (t) => {
   const { git, worktree, run } = squashedCleanupFixture(t, 'sparse checkout')
   git('-C', worktree, 'sparse-checkout', 'set', '--cone', 'scripts')
