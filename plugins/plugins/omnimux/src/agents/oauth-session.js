@@ -23,7 +23,10 @@ function publicViewOf(attempt) {
     agentId: attempt.agentId,
     providerId: attempt.providerId,
     mode: attempt.mode,
+    composerOnly: attempt.composerOnly,
+    onboarding: attempt.onboarding,
     status: attempt.status,
+    cancellable: ACTIVE_STATUSES.has(attempt.status) && !attempt.committing,
     notice: attempt.notice ? { ...attempt.notice } : null,
     pendingPrompt: attempt.pendingPrompt
       ? {
@@ -48,7 +51,7 @@ function publicViewOf(attempt) {
  * @param {{
  *   getAuthorization: () => any,
  *   hubEvents?: { emit?: (event: object) => void },
- *   onAuthorized?: (info: { agentId: string, providerId: string, model: string, setAsDefault: boolean }) => Promise<{ ok: boolean, models?: string[], defaultModel?: string, error?: string }>,
+ *   onAuthorized?: (info: { agentId: string, providerId: string, model: string, composerOnly: boolean, onboarding: boolean, setAsDefault: boolean, signal: AbortSignal, beginCommit: () => void }) => Promise<{ ok: boolean, models?: string[], defaultModel?: string, error?: string }>,
  *   attemptTimeoutMs?: number,
  *   initialWaitMs?: number,
  *   retainSettledMs?: number,
@@ -107,7 +110,7 @@ export function createAgentOAuthManager(deps = {}) {
   }
 
   async function cancelAttempt(attempt) {
-    if (!attempt || !ACTIVE_STATUSES.has(attempt.status)) return publicViewOf(attempt)
+    if (!attempt || attempt.committing || !ACTIVE_STATUSES.has(attempt.status)) return publicViewOf(attempt)
     attempt.cancelledByUser = true
     attempt.controller.abort()
     clearPrompt(attempt, Object.assign(new Error('OAuth cancelled'), { name: 'AbortError' }))
@@ -130,7 +133,7 @@ export function createAgentOAuthManager(deps = {}) {
 
   /**
    * Start an OAuth authorization attempt for one subscription agent.
-   * @param {{ agentId: string, mode?: string, model?: string, setAsDefault?: boolean }} input
+   * @param {{ agentId: string, mode?: string, model?: string, composerOnly?: boolean, onboarding?: boolean, setAsDefault?: boolean }} input
    */
   async function start(input) {
     const spec = subscriptionSpecFor(input?.agentId)
@@ -150,12 +153,20 @@ export function createAgentOAuthManager(deps = {}) {
     const requestedMode = typeof input?.mode === 'string' && spec.oauthMethods.includes(input.mode)
       ? input.mode
       : spec.oauthMethods[0]
+    const requestedModel = typeof input?.model === 'string' ? input.model.trim() : ''
+    const composerOnly = input?.composerOnly === true
+    const onboarding = input?.onboarding === true
+    const setAsDefault = input?.setAsDefault !== false
     const existing = latestByAgent.get(spec.agentId)
     if (existing && ACTIVE_STATUSES.has(existing.status)) {
-      if (existing.mode === requestedMode) {
+      if (existing.mode === requestedMode && existing.model === requestedModel
+        && existing.composerOnly === composerOnly && existing.onboarding === onboarding
+        && existing.setAsDefault === setAsDefault) {
         return { ok: true, ...publicViewOf(existing) }
       }
+      if (existing.committing) return { ok: false, error: 'composer-default-in-progress' }
       await cancelAttempt(existing)
+      return start(input)
     }
 
     const controller = new AbortController()
@@ -170,8 +181,10 @@ export function createAgentOAuthManager(deps = {}) {
       providerId: spec.providerId,
       recordKey: spec.recordKey,
       mode: requestedMode,
-      model: typeof input?.model === 'string' ? input.model.trim() : '',
-      setAsDefault: input?.setAsDefault !== false,
+      model: requestedModel,
+      composerOnly,
+      onboarding,
+      setAsDefault,
       status: 'starting',
       notice: null,
       pendingPrompt: null,
@@ -180,6 +193,7 @@ export function createAgentOAuthManager(deps = {}) {
       defaultModel: '',
       error: '',
       cancelledByUser: false,
+      committing: false,
       controller,
       resolveInitial,
       settledPromise,
@@ -288,8 +302,18 @@ export function createAgentOAuthManager(deps = {}) {
             agentId: spec.agentId,
             providerId: spec.providerId,
             model: attempt.model,
+            composerOnly: attempt.composerOnly,
+            onboarding: attempt.onboarding,
             setAsDefault: attempt.setAsDefault,
+            signal: controller.signal,
+            beginCommit() {
+              controller.signal.throwIfAborted()
+              attempt.committing = true
+              clearTimeout(attempt.timeoutTimer)
+              emitUpdate(attempt)
+            },
           })
+          controller.signal.throwIfAborted()
           if (!activated || activated.ok !== true) {
             attempt.status = 'failed'
             attempt.error = sanitizeErrorMessage(activated?.error || '路由激活失败')
@@ -362,7 +386,7 @@ export function createAgentOAuthManager(deps = {}) {
       || null
     if (!attempt) return { ok: true, cancelled: false }
     const view = await cancelAttempt(attempt)
-    return { ok: true, cancelled: true, ...view }
+    return { ok: true, cancelled: view?.status === 'cancelled', ...view }
   }
 
   /** Cancel every active attempt on Host shutdown. */
@@ -370,7 +394,7 @@ export function createAgentOAuthManager(deps = {}) {
     for (const attempt of byAttemptId.values()) {
       if (attempt.timeoutTimer) clearTimeout(attempt.timeoutTimer)
       if (attempt.cleanupTimer) clearTimeout(attempt.cleanupTimer)
-      if (ACTIVE_STATUSES.has(attempt.status)) {
+      if (ACTIVE_STATUSES.has(attempt.status) && !attempt.committing) {
         attempt.cancelledByUser = true
         attempt.controller.abort()
         clearPrompt(attempt, Object.assign(new Error('disposed'), { name: 'AbortError' }))

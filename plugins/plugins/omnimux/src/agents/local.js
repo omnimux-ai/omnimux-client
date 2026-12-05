@@ -5,7 +5,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { probeClaudeCliModels, probeKimiCliModels } from './cli-subscription-models.js'
 import { KIMI_CREDENTIAL_FILE } from './cli-credential-import.js'
-import { probeQwenCliModels } from './qwen-cli.js'
+import { probeQwenCliModels, runQwenCliText } from './qwen-cli.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -152,7 +152,7 @@ export function buildAugmentedPath(binPath = '', options = {}) {
  * Resolve an executable name to the absolute path PATH would pick. A missing
  * name is an empty string, never a guess; an explicit path is resolved as-is.
  * @param {string} bin
- * @param {{ env?: Record<string, string|undefined>, fsImpl?: typeof fs, platform?: string }} [options]
+ * @param {{ home?: string, env?: Record<string, string|undefined>, fsImpl?: typeof fs, platform?: string }} [options]
  */
 export function resolveBinPath(bin, options = {}) {
   const env = options.env || process.env
@@ -184,7 +184,7 @@ export function resolveBinPath(bin, options = {}) {
     }
     return executable(raw) ? realpath(raw) : ''
   }
-  const home = env.HOME || os.homedir()
+  const home = options.home || env.HOME || os.homedir()
   const pathDirs = String(env.PATH || '').split(platform === 'win32' ? ';' : ':').filter(Boolean)
   const dirs = [...new Set([...pathDirs, ...extraBinDirs(home, fsImpl)])]
   const extensions = platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : ['']
@@ -223,13 +223,22 @@ export function isSafeAgentModel(model) {
 const MODEL_CACHE_TTL_MS = 5 * 60 * 1000
 const CODEX_MODELS_MAX_BUFFER = 8 * 1024 * 1024
 
-/** Resolve the same executable and environment for discovery and native chat. */
+function resolveCliLaunch(bin, options) {
+  const binPath = options.binPath || resolveBinPath(bin, options)
+  const env = options.env || process.env
+  return {
+    binPath,
+    bin: binPath || bin,
+    env: { ...env, HOME: options.home || env.HOME || os.homedir(), PATH: buildAugmentedPath(binPath, options) },
+  }
+}
+
+/** Resolve the same executable and environment for discovery, sign-in and execution. */
 export function resolveAgentCliCommand(id, options = {}) {
   const agent = KNOWN_AGENTS.find((candidate) => candidate.id === id)
   if (!agent) return null
-  const bin = options.binPath || resolveBinPath(agent.bin, options)
-  if (!bin) return null
-  return { bin, env: { ...(options.env || process.env), PATH: buildAugmentedPath(bin, options) } }
+  const { binPath, bin, env } = resolveCliLaunch(agent.bin, options)
+  return binPath || options.allowUnresolved === true ? { bin, env } : null
 }
 
 function codexVisibleModels(payload) {
@@ -322,9 +331,13 @@ export function getAgentCliCatalog(id, options = {}) {
  * @param {string} bin
  * @param {(file: string, args: string[], opts: object) => Promise<{ stdout: string, stderr: string }>} [run]
  */
-export async function probeAgentBin(bin, run = execFileAsync) {
+export function probeAgentBin(bin, run = execFileAsync, options = {}) {
+  return probeAgentVersion(resolveCliLaunch(bin, options), run)
+}
+
+async function probeAgentVersion({ bin, env }, run) {
   try {
-    const { stdout, stderr } = await run(bin, ['--version'], { timeout: PROBE_TIMEOUT_MS })
+    const { stdout, stderr } = await run(bin, ['--version'], { timeout: PROBE_TIMEOUT_MS, env })
     const line = `${stdout || stderr || ''}`.trim().split('\n')[0] ?? ''
     return { installed: true, version: line.slice(0, 120) }
   } catch {
@@ -336,10 +349,10 @@ export async function probeAgentBin(bin, run = execFileAsync) {
 export async function scanLocalAgents(run = execFileAsync, options = {}) {
   const resolver = options.resolveModels ?? defaultModelResolver
   return Promise.all(KNOWN_AGENTS.map(async (agent) => {
-    const command = resolveAgentCliCommand(agent.id, options)
-    const probe = await probeAgentBin(command?.bin || agent.bin, (bin, args, opts) =>
-      run(bin, args, { ...opts, ...(command ? { env: command.env } : {}) }))
-    const models = probe.installed && command
+    const { binPath, bin, env } = resolveCliLaunch(agent.bin, options)
+    const command = { bin, env }
+    const probe = await probeAgentVersion(command, run)
+    const models = probe.installed && binPath
       ? await resolver.resolve(agent.id, { command, refresh: options.refresh === true })
       : []
     return {
@@ -372,7 +385,7 @@ export function agentTextCommand(id, prompt, model = '') {
       return { bin: 'claude', args }
     }
     case 'codex': {
-      const args = ['exec']
+      const args = ['exec', '--skip-git-repo-check']
       if (chosenModel) args.push('-m', chosenModel)
       args.push('--', prompt)
       return { bin: 'codex', args }
@@ -399,14 +412,27 @@ export function agentTextCommand(id, prompt, model = '') {
  * sign-in is the user's responsibility — a non-zero exit surfaces its error
  * text; the hub never retries it against the official route.
  * @param {{ id: string, prompt: string, model?: string, timeoutMs?: number, run?: Function }} input
+ * @param {{ useQwenAcp?: boolean, system?: string, signal?: AbortSignal, spawnProcess?: typeof import('node:child_process').spawn }} [options]
  */
-export async function runAgentText({ id, prompt, model = '', timeoutMs = 120000, run = execFileAsync }) {
+export async function runAgentText(
+  { id, prompt, model = '', timeoutMs = 120000, run = execFileAsync, ...launchOptions },
+  { useQwenAcp = false, system, signal, spawnProcess } = {},
+) {
   const command = agentTextCommand(id, prompt, model)
   if (!command) {
     throw Object.assign(new Error(`unknown agent '${id}'`), { code: 'unknown-agent' })
   }
+  const launch = resolveAgentCliCommand(id, { ...launchOptions, allowUnresolved: true })
+  let cwd
   try {
-    const { stdout } = await run(command.bin, command.args, { timeout: timeoutMs })
+    if (useQwenAcp && id === 'qwen' && model) {
+      return await runQwenCliText({ ...launch, signal, spawnProcess }, { model, prompt, system })
+    }
+    if (id === 'codex') cwd = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'omnimux-codex-text-'))
+    const execution = run(launch.bin, command.args, { timeout: timeoutMs, env: launch.env, cwd, signal })
+    // Codex reads from piped stdin even when the prompt is already in argv.
+    execution.child?.stdin?.end()
+    const { stdout } = await execution
     const text = String(stdout ?? '').trim()
     if (!text) {
       throw Object.assign(new Error('agent produced no text'), { code: 'agent-empty' })
@@ -416,5 +442,11 @@ export async function runAgentText({ id, prompt, model = '', timeoutMs = 120000,
     if (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string') throw error
     const detail = String(error?.stderr || error?.message || error).trim().slice(0, 300)
     throw Object.assign(new Error(`agent failed: ${detail || 'unknown'}`), { code: 'agent-failed' })
+  } finally {
+    if (cwd) {
+      await fs.promises.rm(cwd, { recursive: true, force: true }).catch(() => {
+        console.warn('[omnimux] could not remove the temporary CLI working directory')
+      })
+    }
   }
 }

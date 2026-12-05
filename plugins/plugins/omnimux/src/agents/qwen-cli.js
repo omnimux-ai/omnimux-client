@@ -271,6 +271,20 @@ async function* promptQwen(client, session, model, text) {
   return { kind: reason === 'max_tokens' ? 'max-tokens' : 'stop' }
 }
 
+/** Run a saved ACP model directly without registering a Host model provider. */
+export async function runQwenCliText(launch, { model, prompt, system }) {
+  const text = textPrompt({
+    system,
+    messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+  })
+  const reply = withQwenSession(launch, (client, session) => promptQwen(client, session, model, text))
+  let answer = ''
+  for await (const chunk of reply) {
+    if (chunk.type === 'block-end') answer = chunk.block.text
+  }
+  return answer.trim()
+}
+
 export class QwenCliAdapter extends LlmAdapter {
   constructor({ listModels, resolveCommand, spawnProcess }) {
     super()

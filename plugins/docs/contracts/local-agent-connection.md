@@ -1,0 +1,37 @@
+# 本机 CLI 接入
+
+## CLI 启动
+
+Host 从当前 PATH 和常见的用户安装目录解析 CLI。版本检查、授权探测、CLI 模型探测、登录和文字执行使用相同的可执行文件解析与扩展 PATH。macOS 后台登录直接传递程序和参数。 [启动配置](../../plugins/omnimux/src/agents/local.js) [登录启动](../../plugins/omnimux/src/agents/auth.js)
+
+Terminal 回退沿用 Host HOME 和 CLI Profile 设置，清除 Host 未设置的 Profile 覆盖项。Codex 文字执行在临时工作目录启动，关闭标准输入，完成后清理工作目录。
+
+## 授权和主聊天连接
+
+首次引导可以复用本机 CLI 授权，也可以在应用内登录。复用授权时先注册对应账号的 CLI 模型。Hub 读取 DSH `sessionController.modelCatalog()`，核对目标渠道至少有一个可选模型后才完成连接。 [Host 模型目录](../../plugins/omnimux/src/host/http.js) [CLI 模型来源](../../../specs/cli-model-catalog.spec.md)
+
+| 入口 | 成功结果 | 可恢复失败 |
+| --- | --- | --- |
+| `POST /omnimux/agents/import-auth` | 返回 `connected: true`、渠道和可选模型 | CLI 未报告有效账号模型时返回 HTTP 422 `cli-models-unavailable`。已注册模型尚未出现在主聊天时返回 HTTP 503 `composer-models-unavailable` |
+| `POST /omnimux/agents/oauth/start` 与状态查询 | 授权尝试完成为 `authorized` 和 `connected: true` | 目标目录为空时，尝试进入 `failed` 并带 `composer-models-unavailable` |
+| `POST /omnimux/agents/select`，`requireComposer: true` | 保存本机助手设置并返回 `composerConnected: true` | 目标目录为空时返回 HTTP 503 `composer-models-unavailable` |
+
+目录未就绪时保留已保存的授权，界面显示「待连接」，用户可通过 `agents/select` 重试。Qwen Code 先启用 ACP 路由，等相应模型可选时才完成连接。设置发生版本冲突时保留原主聊天默认模型，HTTP 写入口返回 409，OAuth 尝试报告失败。
+
+连接入口在助手设置保存后更新主聊天默认模型，可通过 `setAsDefault: false` 关闭该更新。默认模型开始写入后，OAuth 等待写入结果，状态返回 `cancellable: false`。写入失败时返回 `composer-default-unavailable`，首次引导保留重试入口。 [Agent 路由](../../plugins/omnimux/src/agents/http.js)
+
+OAuth 按发起入口恢复。切换入口并发起新授权时，替换仍可取消的旧尝试。旧尝试正在保存默认模型时，新请求返回 409，允许稍后重试。
+
+首次引导写入助手设置时记录待完成状态。返回上一步或重开界面仍可继续，直到运行模式保存成功。此前已配置的档案仍按已有配置进入主界面。 [首次引导](../../plugins/omnimux/src/client/NativeRuntimeSetup.jsx)
+
+## 文字工具的 CLI 设置
+
+已安装的 CLI 可以独立保存为文字工具。设置页选择器读取 `GET /omnimux/agents` 返回的 `cliModels`，使用 `agents/select` 与 `requireComposer: false` 保存。指定模型须在当前 CLI 目录中可选，模型为空时由 CLI 自选默认值。
+
+已授权主聊天时，设置页仍查询本机 CLI 的登录状态。CLI 已退出且提供登录入口时，先完成本机登录，再保存文字线路。
+
+设置页的授权导入、应用内登录和主聊天默认使用 `composerOnly: true`，保留文字工具已保存的设置。重新授权或重试时，同渠道的主聊天默认模型仍可选就继续使用。扫描返回的 `subscription.isChatDefault` 指示该渠道是否已是主聊天的有效默认渠道。 [设置面板](../../plugins/omnimux/src/client/RuntimeModeSection.jsx) [文字工具契约](plugin-agent-tools-inventory.md#31-omnimux执行中枢-hub)
+
+只有账号授权的助手在设置页显示主聊天模型。默认使用自动选择，同渠道的当前默认模型仍可选时继续沿用。用户也可显式选择聊天默认模型，重扫后选中的模型不可用时提示重新选择，提交后由 Host 返回 422 `composer-model-unavailable` 并保留原默认。
+
+从仓库根运行 `corepack pnpm --filter omnimux test` 验证启动、授权和连接状态。 [隔离桌面验收](../../../specs/fix-cli-launch-composer-readiness.spec.md#验收)

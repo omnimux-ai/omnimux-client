@@ -37,6 +37,14 @@ function register(deps) {
   registerAgentRoutes({ register(route) { handlers.set(route.path, route.handler); return () => handlers.delete(route.path) } }, Object.assign({
     authProbe: async () => ({ state: 'unknown', method: 'none' }),
     getConnection: () => ({ requestRejection: () => undefined }),
+    async getComposerCatalog() {
+      const ids = deps.llm?.listProviders?.().map((provider) => provider.id)
+        ?? ['openai-codex', 'anthropic', 'kimi-coding', 'qwen-cli']
+      return {
+        default: deps.agentDefaultModel?.currentSelection?.(),
+        groups: await Promise.all(ids.map(async (id) => ({ id, models: await deps.llm?.listModels?.(id) ?? [] }))),
+      }
+    },
   }, deps))
   return handlers
 }
@@ -424,6 +432,7 @@ function createFusionHarness({ initialSettings = {}, initialPiAi = {}, initialCr
   }
   const agentDefaultModel = {
     selections: defaultSelections,
+    currentSelection: () => defaultSelections.at(-1),
     saveSelection: async (sel) => { defaultSelections.push(sel) },
   }
   const authorization = authImpl || {
@@ -439,6 +448,236 @@ function createFusionHarness({ initialSettings = {}, initialPiAi = {}, initialCr
 }
 
 describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
+  it('keeps imported authorization recoverable until the real composer offers its models', async () => {
+    const providerId = 'openai-codex'
+    const model = { id: 'fixture-chat-model' }
+    const grant = { kind: 'grant', payload: { accountId: 'cli-fixture' } }
+    const harness = createFusionHarness({ liveModelsByProvider: { 'openai-codex': [model] } })
+    let visibleModels = []
+    const handlers = register({
+      ...harness,
+      probe: installedProbe(),
+      readCliGrant: () => ({ ok: true, grant }),
+      scan: async () => [agentRow({ id: 'codex', models: [model.id], modelsSource: 'live' })],
+      getComposerCatalog: async () => ({ groups: [
+        { id: providerId, models: visibleModels },
+        { id: 'unrelated', models: [{ id: 'different-provider-model' }] },
+      ] }),
+    })
+    const imported = fakeRes()
+    await handlers.get('/omnimux/agents/import-auth')(fakeReq('POST', { id: 'codex', onboarding: true }), imported)
+    assert.equal(imported.status, 503)
+    assert.equal(imported.body().error, 'composer-models-unavailable')
+    assert.equal(harness.credentials.records.has('llm-pi-ai/openai-codex'), true)
+    assert.equal(harness.settings.omnimuxValue.runtimeAgentSetupPending, true)
+    assert.deepEqual(harness.agentDefaultModel.selections, [])
+    const scan = fakeRes()
+    await handlers.get('/omnimux/agents')(fakeReq('GET'), scan)
+    assert.equal(scan.body().agents[0].subscription.connected, false)
+    assert.deepEqual(scan.body().agents[0].models, [])
+    assert.deepEqual(scan.body().agents[0].cliModels, [model.id])
+    assert.equal(scan.body().agents[0].cliModelsSource, 'live')
+
+    visibleModels = [model]
+    const retried = fakeRes()
+    await handlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'codex', requireComposer: true, onboarding: true }), retried)
+    assert.equal(retried.body().composerConnected, true)
+    assert.deepEqual(retried.body().models, [model.id])
+    assert.deepEqual(harness.agentDefaultModel.selections, [{ provider: providerId, model: model.id }])
+  })
+
+  it('keeps the chosen CLI tool when chat authorization comes from Settings', async () => {
+    for (const path of ['/omnimux/agents/import-auth', '/omnimux/agents/oauth/start']) {
+      const key = 'llm-pi-ai/openai-codex'
+      const grant = { kind: 'grant', payload: { accountId: 'fixture' } }
+      const harness = createFusionHarness({
+        liveModelsByProvider: { 'openai-codex': [{ id: 'chat-model' }] },
+        authImpl: {
+          describe: () => ({ methods: [{ id: 'oauth' }] }),
+          begin: async () => {
+            harness.credentials.records.set(key, grant)
+            return { status: 'authorized' }
+          },
+        },
+      })
+      const handlers = register({ ...harness, probe: installedProbe(), readCliGrant: () => ({ ok: true, grant }) })
+      const saved = fakeRes()
+      await handlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'qwen', requireComposer: false, model: '' }), saved)
+      assert.equal(saved.body().saved, true)
+      assert.equal(harness.settings.omnimuxValue.qwenCliConnected, false)
+      assert.equal(harness.settings.omnimuxValue.runtimeAgentUseCli, true)
+      const result = fakeRes()
+      await handlers.get(path)(fakeReq('POST', { id: 'codex', composerOnly: true }), result)
+      assert.equal(result.body().connected, true, path)
+      assert.equal(harness.settings.omnimuxValue.runtimeAgentId, 'qwen', path)
+      assert.equal(harness.settings.omnimuxValue.runtimeAgentModel, '', path)
+      assert.equal(harness.settings.omnimuxValue.runtimeAgentUseCli, true, path)
+      assert.ok(harness.settings.omnimuxValue.cliCatalogSources.codex)
+    }
+  })
+
+  it('requires an installed program for an explicitly local text binding even with a subscription grant', async () => {
+    const harness = createFusionHarness({
+      initialCreds: [['llm-pi-ai/openai-codex', { kind: 'grant', payload: { accountId: 'fixture' } }]],
+      liveModelsByProvider: { 'openai-codex': [{ id: 'chat-model' }] },
+    })
+    const handlers = register({ ...harness, probe: async () => ({ installed: false, version: '' }) })
+    const response = fakeRes()
+    await handlers.get('/omnimux/agents/select')(fakeReq('POST', {
+      id: 'codex', requireComposer: false, model: '',
+    }), response)
+    assert.deepEqual(response.body(), { ok: false, error: 'not-installed' })
+    assert.equal(harness.settings.omnimuxValue.runtimeAgentId, '')
+    assert.deepEqual(harness.agentDefaultModel.selections, [])
+  })
+
+  it('keeps a selectable current chat default when Settings authorizes or retries without a model choice', async () => {
+    const key = 'llm-pi-ai/openai-codex'
+    const grant = { kind: 'grant', payload: { accountId: 'fixture' } }
+    const chatDefault = { provider: 'openai-codex', model: 'current-chat-model' }
+    for (const path of ['/omnimux/agents/import-auth', '/omnimux/agents/oauth/start', '/omnimux/agents/select']) {
+      const harness = createFusionHarness({
+        initialSettings: { runtimeAgentId: 'codex', runtimeAgentModel: 'first-cli-model', runtimeAgentUseCli: true },
+        initialCreds: [[key, grant]],
+        liveModelsByProvider: { 'openai-codex': [{ id: 'first-cli-model' }, { id: chatDefault.model }] },
+      })
+      await harness.agentDefaultModel.saveSelection(chatDefault)
+      const handlers = register({ ...harness, probe: installedProbe(), readCliGrant: () => ({ ok: true, grant }) })
+      const result = fakeRes()
+      await handlers.get(path)(fakeReq('POST', { id: 'codex', composerOnly: true }), result)
+      assert.equal(result.body().defaultModel, chatDefault.model, path)
+      assert.deepEqual(harness.agentDefaultModel.selections, [chatDefault], path)
+      assert.equal(harness.settings.omnimuxValue.runtimeAgentModel, 'first-cli-model', path)
+    }
+  })
+
+  it('leaves the previous default when an explicit Settings chat model has disappeared', async () => {
+    const chatDefault = { provider: 'openai-codex', model: 'current-chat-model' }
+    const harness = createFusionHarness({
+      initialCreds: [['llm-pi-ai/openai-codex', { kind: 'grant', payload: { accountId: 'fixture' } }]],
+      liveModelsByProvider: { 'openai-codex': [{ id: 'selected-chat-model' }, { id: chatDefault.model }] },
+    })
+    await harness.agentDefaultModel.saveSelection(chatDefault)
+    const handlers = register({ ...harness, probe: async () => ({ installed: false, version: '' }) })
+    const withdrawn = fakeRes()
+    await handlers.get('/omnimux/agents/select')(fakeReq('POST', {
+      id: 'codex', composerOnly: true, model: 'withdrawn-chat-model',
+    }), withdrawn)
+    assert.equal(withdrawn.status, 422)
+    assert.equal(withdrawn.body().error, 'composer-model-unavailable')
+    assert.deepEqual(harness.agentDefaultModel.selections, [chatDefault])
+    const selected = fakeRes()
+    await handlers.get('/omnimux/agents/select')(fakeReq('POST', {
+      id: 'codex', composerOnly: true, model: 'selected-chat-model',
+    }), selected)
+    assert.equal(selected.body().defaultModel, 'selected-chat-model')
+    assert.deepEqual(harness.agentDefaultModel.selections.at(-1), { provider: 'openai-codex', model: 'selected-chat-model' })
+  })
+
+  it('saves only a currently selectable model for explicitly local text', async () => {
+    const selected = 'working-model'
+    const harness = createFusionHarness()
+    const handlers = register({
+      ...harness, probe: installedProbe(), probeModels: async () => [{ id: selected }],
+    })
+    for (const model of ['retired-model', 'invalid model']) {
+      const result = fakeRes()
+      await handlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'codex', requireComposer: false, model }), result)
+      assert.equal(result.status, 422)
+      assert.equal(result.body().error, 'cli-model-unavailable')
+      assert.equal(harness.settings.omnimuxValue.runtimeAgentVerified, false)
+    }
+    const saved = fakeRes()
+    await handlers.get('/omnimux/agents/select')(fakeReq('POST', {
+      id: 'codex', requireComposer: false, model: selected,
+    }), saved)
+    assert.equal(saved.body().saved, true)
+    assert.equal(harness.settings.omnimuxValue.runtimeAgentModel, selected)
+  })
+
+  it('leaves setup recoverable when saving the default model fails', async () => {
+    const harness = createFusionHarness({
+      initialCreds: [['llm-pi-ai/openai-codex', { kind: 'grant', payload: { accountId: 'oauth-fixture' } }]],
+      liveModelsByProvider: { 'openai-codex': [{ id: 'chat-model' }] },
+    })
+    const save = harness.agentDefaultModel.saveSelection
+    harness.agentDefaultModel.saveSelection = async () => { throw new Error('fixture write rejection') }
+    const handlers = register({ ...harness, probe: installedProbe() })
+    const request = { id: 'codex', requireComposer: true, onboarding: true }
+    const failed = fakeRes()
+    await handlers.get('/omnimux/agents/select')(fakeReq('POST', request), failed)
+    assert.equal(failed.status, 503)
+    assert.equal(failed.body().error, 'composer-default-unavailable')
+    assert.equal(harness.settings.omnimuxValue.runtimeAgentSetupPending, true)
+    harness.agentDefaultModel.saveSelection = save
+    const retried = fakeRes()
+    await handlers.get('/omnimux/agents/select')(fakeReq('POST', request), retried)
+    assert.equal(retried.body().composerConnected, true)
+  })
+
+  it('reports a setup settings conflict without changing the previous authorization or default model', async () => {
+    const key = 'llm-pi-ai/openai-codex'
+    const previousGrant = { kind: 'grant', payload: { accountId: 'previous-account' } }
+    const cliGrant = { kind: 'grant', payload: { accountId: 'cli-fixture' } }
+    const originalDefault = { provider: 'omnimux', model: 'current-default' }
+    const harness = createFusionHarness({
+      initialCreds: [[key, previousGrant]],
+      liveModelsByProvider: { 'openai-codex': [{ id: 'chat-model' }] },
+    })
+    await harness.agentDefaultModel.saveSelection(originalDefault)
+    harness.settings.update = async () => {
+      throw Object.assign(new Error('fixture settings conflict'), { code: 'SETTINGS_CONFLICT' })
+    }
+    const handlers = register({ ...harness, readCliGrant: () => ({ ok: true, grant: cliGrant }) })
+    const imported = fakeRes()
+    await handlers.get('/omnimux/agents/import-auth')(fakeReq('POST', { id: 'codex' }), imported)
+    assert.equal(imported.status, 409)
+    assert.equal(imported.body().error, 'runtime-settings-conflict')
+    assert.deepEqual(harness.credentials.records.get(key), previousGrant)
+    assert.deepEqual(harness.agentDefaultModel.selections, [originalDefault])
+  })
+
+  it('returns the active OAuth attempt when cancellation arrives during the default model write', async () => {
+    const key = 'llm-pi-ai/openai-codex'
+    const startedWrite = Promise.withResolvers()
+    const finishWrite = Promise.withResolvers()
+    const harness = createFusionHarness({
+      liveModelsByProvider: { 'openai-codex': [{ id: 'chat-model' }] },
+      authImpl: {
+        begin: async () => {
+          harness.credentials.records.set(key, { kind: 'grant', payload: { accountId: 'fixture-account' } })
+          return { status: 'authorized' }
+        },
+      },
+    })
+    const save = harness.agentDefaultModel.saveSelection
+    harness.agentDefaultModel.saveSelection = async (selection) => {
+      startedWrite.resolve()
+      await finishWrite.promise
+      return save(selection)
+    }
+    const handlers = register(harness)
+    const started = fakeRes()
+    try {
+      const starting = handlers.get('/omnimux/agents/oauth/start')(fakeReq('POST', { id: 'codex' }), started)
+      await Promise.race([startedWrite.promise, deadline(2000, 'the default model write did not start')])
+      await starting
+      const cancelled = fakeRes()
+      await handlers.get('/omnimux/agents/oauth/cancel')(fakeReq('POST', { attemptId: started.body().attemptId }), cancelled)
+      assert.equal(cancelled.body().status, 'exchanging')
+      assert.equal(cancelled.body().cancelled, false)
+      assert.equal(cancelled.body().cancellable, false)
+    } finally {
+      finishWrite.resolve()
+    }
+    await new Promise((resolve) => setImmediate(resolve))
+    const status = fakeRes()
+    const request = withUrl(fakeReq('GET'), `/omnimux/agents/oauth/status?attemptId=${started.body().attemptId}`)
+    await handlers.get('/omnimux/agents/oauth/status')(request, status)
+    assert.equal(status.body().attempt.status, 'authorized')
+    assert.deepEqual(harness.agentDefaultModel.selections, [{ provider: 'openai-codex', model: 'chat-model' }])
+  })
+
   it('shares only the actual CLI catalogue between setup and the composer after import and reselection', async () => {
     const cases = [
       ['codex', 'openai-codex', 'gpt-6.2-sol'],
@@ -545,7 +784,7 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
       await handlers.get('/omnimux/agents')(withUrl(fakeReq('GET'), '/omnimux/agents?refresh=1'), response)
       assert.deepEqual(response.body().agents[0].models, available)
       assert.deepEqual((await harness.llm.listModels(providerId)).map(({ id }) => id), available)
-      assert.equal(response.body().agents[0].subscription.connected, true)
+      assert.equal(response.body().agents[0].subscription.connected, available.length > 0)
       assert.deepEqual(harness.credentials.records.get('llm-pi-ai/openai-codex'), grant)
     }
     assert.deepEqual(harness.agentDefaultModel.selections, [])
@@ -745,7 +984,9 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
   })
 
   it('restores settings and route when the prepared CLI grant cannot be stored', async () => {
-    const harness = createFusionHarness({ initialSettings: { runtimeAgentId: 'qwen', qwenCliConnected: true } })
+    const harness = createFusionHarness({
+      initialSettings: { runtimeAgentId: 'qwen', qwenCliConnected: true, runtimeAgentUseCli: true },
+    })
     const previous = harness.settings.omnimuxValue
     const handlers = register({
       ...harness,
@@ -945,16 +1186,32 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
     assert.deepEqual(response.body().models, [cliModel])
     assert.deepEqual(harness.agentDefaultModel.selections, [{ provider: 'qwen-cli', model: cliModel }])
     assert.equal(harness.settings.omnimuxValue.qwenCliConnected, true)
+    assert.deepEqual(notifications, ['qwen-cli'])
     const scan = fakeRes()
     await handlers.get('/omnimux/agents')(withUrl(fakeReq('GET'), '/omnimux/agents?refresh=1'), scan)
     assert.deepEqual(scan.body().agents[0].subscription.liveModels, [cliModel])
-    assert.deepEqual(notifications, ['qwen-cli'])
+    assert.deepEqual(notifications, ['qwen-cli', 'qwen-cli'])
     const disconnected = fakeRes()
     await handlers.get('/omnimux/agents/disconnect')(fakeReq('POST', { id: 'qwen' }), disconnected)
     assert.equal(disconnected.body().connected, false)
     assert.equal(harness.settings.omnimuxValue.qwenCliConnected, false)
     assert.equal(harness.settings.omnimuxValue.scenarioBindings.text.channel, 'pending')
     assert.equal(harness.credentials.records.size, 0)
+  })
+
+  it('keeps the explicitly saved Qwen tool when disconnecting main chat', async () => {
+    const selected = 'fixture-chat(openai)'
+    const harness = createFusionHarness({
+      initialSettings: { runtimeAgentId: 'qwen', qwenCliConnected: true, runtimeAgentUseCli: true, runtimeAgentModel: selected },
+    })
+    const handlers = register(harness)
+    const response = fakeRes()
+    await handlers.get('/omnimux/agents/disconnect')(fakeReq('POST', { id: 'qwen' }), response)
+    assert.equal(response.body().connected, false)
+    assert.equal(harness.settings.omnimuxValue.qwenCliConnected, false)
+    assert.equal(harness.settings.omnimuxValue.runtimeAgentId, 'qwen')
+    assert.equal(harness.settings.omnimuxValue.runtimeAgentUseCli, true)
+    assert.equal(harness.settings.omnimuxValue.runtimeAgentModel, selected)
   })
 
   it('POST /omnimux/agents/import-auth imports Codex grant, sets transport=sse, binds default model, and never leaks tokens', async () => {
