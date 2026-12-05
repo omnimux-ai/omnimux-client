@@ -208,6 +208,8 @@ export function createRosterService(ctx, {
 
       const botId = mintId('bot')
       const sessionId = mintId('session-bot')
+      // Validate before provisioning so a malformed code can never leave an orphan session behind.
+      const avatar = input.avatar ? cleanAvatarInput(input.avatar) : { shape: encodeAvatarShape(avatarFromSeed(botId)) }
       await provisionSession(ctx, {
         sessionId,
         workspaceId: input.workspaceId,
@@ -246,7 +248,7 @@ export function createRosterService(ctx, {
         ...(input.role !== undefined ? { role: String(input.role).trim().slice(0, BOT_ROLE_MAX) } : {}),
         ...(input.instructions !== undefined ? { instructions: String(input.instructions).trim() } : {}),
         ...(color ? { color } : {}),
-        avatar: input.avatar ? cleanAvatarInput(input.avatar) : { shape: encodeAvatarShape(avatarFromSeed(botId)) },
+        avatar,
         ...(modelRef ? { model: modelRef } : {}),
         ...(effortId ? { effort: effortId } : {}),
         ...(presetId ? { agentPreset: presetId } : {}),

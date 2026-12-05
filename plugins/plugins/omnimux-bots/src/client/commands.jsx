@@ -124,6 +124,8 @@ export function BotFormModal({
   const [color, setColor] = useState(isEdit ? (bot.color ?? 'green') : 'green')
   const [avatarDna, setAvatarDna] = useState(() => (isEdit ? resolveAvatarDna(bot) : randomAvatarDna()))
   const [avatarTab, setAvatarTab] = useState('variant')
+  // Compared at submit time so an avatar changed elsewhere while this dialog is open is never overwritten by a stale value.
+  const initialAvatarShape = useRef(isEdit ? encodeAvatarShape(resolveAvatarDna(bot)) : undefined)
   const [sectionChoice, setSectionChoice] = useState(isEdit ? (bot.sectionId ?? '') : '')
   const [newSectionName, setNewSectionName] = useState('')
   const [main, setMain] = useState(isEdit ? Boolean(isMain) : !hasAnyBot)
@@ -303,7 +305,7 @@ export function BotFormModal({
     }
 
     const avatarShape = encodeAvatarShape(avatarDna)
-    const avatarChanged = avatarShape !== encodeAvatarShape(resolveAvatarDna(bot))
+    const avatarChanged = avatarShape !== initialAvatarShape.current
     const workDirTrimmed = workDir.trim()
     const prevWorkDir = bot.workDir ?? ''
     const workDirChanged = workDirTrimmed !== prevWorkDir

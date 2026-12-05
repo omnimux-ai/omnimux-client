@@ -151,7 +151,7 @@ export function BotAvatar({ bot, dna: dnaProp, size = 20, className = '', label 
   const accessory = compact && !COMPACT_ACCESSORIES.includes(dna.accessory) ? 'none' : dna.accessory
   const outfit = compact ? 'none' : dna.outfit
   return <span
-    className={`omx-bot-avatar omx-avatar ${className}`.trim()}
+    className={`omx-avatar ${className}`.trim()}
     data-color={bot?.color || 'green'}
     data-shape={dna.variant}
     data-compact={compact || undefined}

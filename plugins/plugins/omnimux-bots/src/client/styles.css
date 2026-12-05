@@ -99,9 +99,10 @@
   --omx-avatar-ink: var(--dsw-alias-label-on-color, var(--dsw-static-neutral-00));
   display: inline-flex;
   flex: none;
-  width: auto;
-  height: auto;
   overflow: hidden;
+  border-radius: var(--dsw-radius-xs, 6px);
+  color: var(--omnimux-bots-tint, var(--dsw-static-green-500));
+  background: color-mix(in srgb, var(--omnimux-bots-tint, var(--dsw-static-green-500)) 16%, transparent);
 }
 .omx-avatar[data-color='yellow'],
 .omx-avatar[data-color='orange'],

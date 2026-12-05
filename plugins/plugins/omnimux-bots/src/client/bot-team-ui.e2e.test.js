@@ -2811,6 +2811,13 @@ test('M4 MemoryPanel waitFor handles delayed POST /memory/add without act warnin
   assert.equal(h.container.textContent.includes('0 / 8000'), false)
 })
 
+function typeInto(win, el, text) {
+  // The assignment also updates React's value tracker; reset it afterwards so the change reads as a user edit.
+  el.value = text
+  el._valueTracker?.setValue('')
+  el.dispatchEvent(new win.Event('input', { bubbles: true }))
+}
+
 function avatarFixtureSnapshot(bots) {
   return {
     revision: 1,
@@ -2856,11 +2863,7 @@ test('create dialog previews a random avatar, lets every trait be picked, and su
   await press('开心')
 
   const nameInput = dialog.querySelector('input[placeholder="输入 Bot 名称"]')
-  await h.act(async () => {
-    const setter = Object.getOwnPropertyDescriptor(h.dom.window.HTMLInputElement.prototype, 'value').set
-    setter.call(nameInput, '头像测试员')
-    nameInput.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }))
-  })
+  await h.act(async () => { typeInto(h.dom.window, nameInput, '头像测试员') })
   await h.act(async () => { doc.querySelector('button[type="submit"]').click() })
   await h.flush()
 
@@ -2879,6 +2882,10 @@ test('create dialog shuffle button replaces the whole avatar and always yields a
   const dialog = h.dom.window.document.querySelector('[role="dialog"]')
   const shuffle = [...dialog.querySelectorAll('.omx-avatar-picker-head button')].find(b => b.textContent.trim() === '随机')
   assert.ok(shuffle)
+  const realRandom = Math.random
+  t.after(() => { Math.random = realRandom })
+  let tick = 0
+  Math.random = () => { tick += 0.0618; return tick % 1 }
   const seen = new Set()
   for (let i = 0; i < 12; i += 1) {
     await h.act(async () => { shuffle.click() })
@@ -2931,7 +2938,7 @@ test('inspector header shows the avatar and the Overview shuffle button saves a 
   await h.flush()
   assert.ok(h.container.querySelector('.omx-bot-inspector-header .omx-avatar'), 'header avatar')
 
-  const settingsTab = [...h.container.querySelectorAll('[role="tab"]')][4]
+  const settingsTab = [...h.container.querySelectorAll('[role="tab"]')].find(tab => tab.textContent.includes('设置'))
   await h.act(async () => { settingsTab.click() })
   await h.flush()
   const shuffle = [...h.container.querySelectorAll('.omx-bot-inspector .omx-avatar-picker-head button')].find(b => b.textContent.trim() === '随机')
@@ -2941,4 +2948,43 @@ test('inspector header shows the avatar and the Overview shuffle button saves a 
   const req = h.requests.filter(r => r.method === 'POST' && r.body?.action === 'updateBot').at(-1)
   assert.ok(parseAvatarShape(req.body.avatar.shape))
   assert.equal(h.db.bots[0].avatar.shape, req.body.avatar.shape)
+})
+
+test('inspector shuffle is disabled in a read-only window and never posts', async t => {
+  const bot = { id: 'bot-ro', name: '只读成员', sessionId: 's-ro', segments: [], tasks: [] }
+  const h = mountHarness(t, { initialSnapshot: { ...avatarFixtureSnapshot([bot]), readOnly: true } })
+  await h.mount()
+  const row = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes('只读成员'))
+  await h.act(async () => { row.click() })
+  await h.flush()
+  const settingsTab = [...h.container.querySelectorAll('[role="tab"]')].find(tab => tab.textContent.includes('设置'))
+  await h.act(async () => { settingsTab.click() })
+  await h.flush()
+  const shuffle = [...h.container.querySelectorAll('.omx-bot-inspector .omx-avatar-picker-head button')].find(b => b.textContent.trim() === '随机')
+  assert.equal(shuffle.disabled, true)
+  await h.act(async () => { shuffle.click() })
+  assert.equal(h.requests.some(r => r.method === 'POST' && r.body?.action === 'updateBot'), false)
+})
+
+test('edit dialog does not overwrite an avatar changed elsewhere while it is open', async t => {
+  const bot = { id: 'bot-stale', name: '并发成员', sessionId: 's-stale', workDir: '/projects/launch', avatar: { shape: 'g1:classic.none.none.pill' }, segments: [], tasks: [] }
+  const h = mountHarness(t, { initialSnapshot: avatarFixtureSnapshot([bot]) })
+  await h.mount()
+  const row = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes('并发成员'))
+  await h.act(async () => { row.click() })
+  await h.flush()
+  const editBtn = h.container.querySelector('.omx-bot-inspector-header [aria-label="编辑 Bot"]')
+  await h.act(async () => { editBtn.click() })
+  await h.flush()
+
+  // Another actor (an inspector shuffle or a tool call) changes the avatar while the dialog is open.
+  h.db.bots[0].avatar = { shape: 'g1:octo.crown.bowtie.focus' }
+  await h.act(async () => { h.events.emit('omnimux:bots-changed') })
+  await h.flush()
+
+  await h.act(async () => { h.dom.window.document.querySelector('button[type="submit"]').click() })
+  await h.flush()
+  const save = h.requests.find(r => r.method === 'POST' && r.body?.action === 'updateBot')
+  assert.equal(Object.hasOwn(save.body, 'avatar'), false, 'an untouched avatar must not be written back')
+  assert.equal(h.db.bots[0].avatar.shape, 'g1:octo.crown.bowtie.focus')
 })

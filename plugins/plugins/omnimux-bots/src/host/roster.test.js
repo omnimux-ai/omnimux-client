@@ -401,10 +401,11 @@ test('updateBot accepts permission: null, deletes bot.permission, and reapplies 
 
 test('every new Bot gets a persisted silhouette avatar, explicit codes win, and invalid codes are rejected', async t => {
   const f = makeRosterFixture(t)
+  const stored = id => Object.values(f.getState().bots).find(bot => bot.id === id)
 
   const auto = await f.roster.createBot({ name: 'Auto', workspaceId: 'ws-team' })
   assert.equal(auto.avatar.shape, encodeAvatarShape(avatarFromSeed(auto.id)), 'default avatar derives from the Bot id')
-  assert.ok(parseAvatarShape(f.getState().bots[auto.id].avatar.shape), 'default avatar is persisted in state')
+  assert.ok(parseAvatarShape(stored(auto.id).avatar.shape), 'default avatar is persisted in state')
 
   const picked = await f.roster.createBot({
     name: 'Picked',
@@ -416,6 +417,7 @@ test('every new Bot gets a persisted silhouette avatar, explicit codes win, and 
   const fromTool = await f.roster.createBot({ name: 'ToolMade', workspaceId: 'ws-team', avatar: 'g1:octo.crown.none.focus' })
   assert.equal(fromTool.avatar.shape, 'g1:octo.crown.none.focus')
 
+  const provisionedBefore = f.calls.filter(call => call[0] === 'provision').length
   for (const bad of ['g1:ghost.none.none.pill', 'classic', { shape: 'g1:cat.halo' }, { image: 'data:image/png;base64,AAAA' }]) {
     await assert.rejects(
       () => f.roster.createBot({ name: `Bad-${Math.random()}`, workspaceId: 'ws-team', avatar: bad }),
@@ -423,21 +425,28 @@ test('every new Bot gets a persisted silhouette avatar, explicit codes win, and 
       JSON.stringify(bad),
     )
   }
+  assert.equal(
+    f.calls.filter(call => call[0] === 'provision').length,
+    provisionedBefore,
+    'a rejected avatar must not provision a native session',
+  )
+  assert.equal(Object.values(f.getState().bots).length, 3, 'rejected creations leave no Bot behind')
 })
 
 test('updateBot changes or resets the avatar and rejects malformed codes without side effects', async t => {
   const f = makeRosterFixture(t)
   const bot = await f.roster.createBot({ name: 'Shifty', workspaceId: 'ws-team' })
+  const stored = () => Object.values(f.getState().bots).find(item => item.id === bot.id)
 
   const changed = await f.roster.updateBot({ botId: bot.id, avatar: { shape: 'g1:horn.antenna.stripe.sparkle' } })
   assert.equal(changed.avatar.shape, 'g1:horn.antenna.stripe.sparkle')
 
   await assert.rejects(() => f.roster.updateBot({ botId: bot.id, avatar: { shape: 'g1:horn.none' } }), { code: 'invalid' })
-  assert.equal(f.getState().bots[bot.id].avatar.shape, 'g1:horn.antenna.stripe.sparkle')
+  assert.equal(stored().avatar.shape, 'g1:horn.antenna.stripe.sparkle')
 
   const reset = await f.roster.updateBot({ botId: bot.id, avatar: null })
   assert.equal(reset.avatar, undefined)
-  assert.equal(f.getState().bots[bot.id].avatar, undefined)
+  assert.equal(stored().avatar, undefined)
 })
 
 test('cleanAvatarInput normalizes strings and objects and drops legacy image payloads', () => {

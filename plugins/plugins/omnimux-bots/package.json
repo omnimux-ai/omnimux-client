@@ -43,6 +43,7 @@
     "!src/host/scope.test.js",
     "!src/host/state.test.js",
     "!src/host/tools.test.js",
+    "!src/host/tools-avatar.test.js",
     "!src/vendor/coordination-db.test.js",
     "!src/vendor/handoff-budget.test.js",
     "!src/vendor/m3-vendor.test.js",

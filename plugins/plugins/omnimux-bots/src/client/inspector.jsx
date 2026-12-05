@@ -240,7 +240,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
     <div className="omx-bot-inspector-header">
       <div className="omx-bot-inspector-title-wrap">
         <div className="omx-bot-inspector-title-row">
-          <BotAvatar bot={bot} size={28} label={t('avatar')} />
+          <BotAvatar bot={bot} size={28} />
           <h2>{task?.title ?? bot.name}</h2>
           {isMain && <Badge variant="brand" size="sm">{t('mainBotBadge')}</Badge>}
           {bot.role && <Badge variant="neutral" size="sm">{bot.role}</Badge>}
