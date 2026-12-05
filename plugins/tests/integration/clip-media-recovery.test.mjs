@@ -33,7 +33,8 @@ const vendor = join(directory, 'openreel')
 const built = await build({
   stdin: {
     contents: `export { useCanvasIngestion } from './hooks/useCanvasIngestion';
-      export { ClipStage } from './ClipStage.jsx';
+      export { ClipErrorBoundary, ClipStage } from './ClipStage.jsx';
+      export { OpenReelEditor } from './OpenReelEditor.jsx';
       export { createStageStore } from './stage-store.js';
       export { CANVAS_TAB, createEditorSession } from './live/editor-session.js';
       export { serveFile } from '../../../omnimux-workflow/src/workflow/routes/serveFile.ts';
@@ -78,6 +79,7 @@ const built = await build({
           else reactEffect(effect, keys);
         }`,
       'app': `import { createElement } from 'react';
+        globalThis.initializeClipMediaEditor?.();
         export default function App() { return createElement('div', { 'data-media-recovery-editor': true }); }`,
       'ui-kit': `import { createElement } from 'react';
         export function Button({ variant, ...props }) { return createElement('button', props); }`,
@@ -108,7 +110,8 @@ const draftDatabase = {
 }
 const module = { exports: {} }
 const requireFixture = specifier => specifier === 'idb-keyval' ? draftDatabase : requireClip(specifier)
-new Function('require', 'module', 'exports', built.outputFiles[0].text)(requireFixture, module, module.exports)
+const evaluateFixture = new Function('require', 'module', 'exports', built.outputFiles[0].text)
+evaluateFixture(requireFixture, module, module.exports)
 const { ClipStage, createStageStore, CANVAS_TAB, createEditorSession, serveFile,
   nativeEditorState, createClipPersistence, fromHost, executeNativeEdit, useProjectStore, useCanvasIngestion, getMediaEngine, StorageEngine,
   EffectsBridge, FFmpegFallback, restoreProjectPlaceholders } = module.exports
@@ -939,6 +942,57 @@ test('Use saved version retries the connected local-file in the already mounted 
       if (descriptor) Object.defineProperty(globalThis, key, descriptor)
       else delete globalThis[key]
     }
+  }
+})
+
+test('a hidden editor defers initialization and startup failures offer a workspace restart', async t => {
+  const { JSDOM } = createRequire(new URL('../../plugins/omnimux/package.json', import.meta.url))('jsdom')
+  const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true })
+  const initialize = t.mock.fn(() => { throw new Error('OpenReel initialization failed') })
+  const previousWindow = globalThis.window
+  const previousDocument = globalThis.document
+  const previousActEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document,
+    IS_REACT_ACT_ENVIRONMENT: true, initializeClipMediaEditor: initialize })
+  t.mock.method(console, 'error', () => {})
+  const root = createRoot(document.getElementById('root'))
+  try {
+    const fixture = { exports: {} }
+    evaluateFixture(requireFixture, fixture, fixture.exports)
+    const { ClipErrorBoundary, OpenReelEditor } = fixture.exports
+    const element = React.createElement
+    const showEditor = (active, key) => act(async () => root.render(element(ClipErrorBoundary, { key }, element(OpenReelEditor, { active }))))
+    const alert = () => document.querySelector('[role="alert"]')
+    await showEditor(false, 'studio')
+    assert.equal(initialize.mock.callCount(), 0)
+    for (const seat of ['studio', 'canvas']) {
+      await showEditor(true, seat)
+      assert.match(alert().textContent, /重启工作区后恢复本地草稿/)
+      assert.match(alert().textContent, /OpenReel initialization failed/)
+      assert.equal(alert().querySelectorAll('button').length, 0)
+    }
+    assert.equal(initialize.mock.callCount(), 1)
+
+    let failRender = true
+    function RenderError() {
+      if (failRender) throw new Error('OpenReel render failed')
+      return element('div', { 'data-render-recovered': true })
+    }
+    await act(async () => root.render(element(ClipErrorBoundary, { key: 'render' }, element(RenderError))))
+    const retry = alert().querySelector('button')
+    assert.equal(retry.textContent, '重试加载')
+    failRender = false
+    await act(async () => retry.click())
+    assert.ok(document.querySelector('[data-render-recovered]'))
+  } finally {
+    await act(async () => root.unmount())
+    globalThis.window = previousWindow
+    if (previousDocument === undefined) delete globalThis.document
+    else globalThis.document = previousDocument
+    if (previousActEnvironment === undefined) delete globalThis.IS_REACT_ACT_ENVIRONMENT
+    else globalThis.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment
+    delete globalThis.initializeClipMediaEditor
+    dom.window.close()
   }
 })
 

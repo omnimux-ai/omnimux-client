@@ -21,7 +21,7 @@ describe('UX overhaul regression: omnimux-clip', () => {
       assert.doesNotMatch(entry, /openreel\/web\/App/)
       assert.match(entry, /<ClipErrorBoundary>\s*<OpenReelEditor\b/)
     }
-    assert.match(editor, /lazy\(\(\) => import\('\.\/openreel\/web\/App\.tsx'\)\)/)
+    assert.match(editor, /lazy\(\(\) => import\('\.\/openreel\/web\/App\.tsx'\)/)
     assert.match(editor, /<Suspense fallback=\{fallback\}>\s*<OpenReelApp\b/)
   })
 
