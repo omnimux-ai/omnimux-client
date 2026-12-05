@@ -59,7 +59,7 @@ describe('工作树删除时清理隔离索引 (#4060)', () => {
 
   it('ship、remove 与 batch clean 同走包含索引清理的路径', () => {
     for (const body of [cmdShip, cmdRemove, cleanOne]) {
-      assert.match(body, /remove_verified_task_worktree "\$\{wt\}" "\$\{branch\}"/)
+      assert.match(body, /remove_verified_task_worktree "\$\{wt\}" "\$\{(?:verified_)?branch\}"/)
     }
   })
 

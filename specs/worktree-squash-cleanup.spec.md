@@ -4,7 +4,7 @@
 
 整树有差异时，在实际合入提交第一父提交上无冲突重放最终 PR head，比较重放与合入的树 ID。沿共同基线至该第一父提交的第一父链，对每笔提交查询关联 PR，核对其已合入状态、实际合入 SHA、目标仓库及目标分支。[GitHub 提交关联 PR 接口](https://docs.github.com/en/rest/commits/commits#list-pull-requests-associated-with-a-commit)
 
-清理核对失败时保留工作树和分支，批量 `clean` 只处理可直接证明属于远端提交历史的任务。实际删除使用 Git 的普通命令，Git 拒绝时报告仍保留的资源。
+清理核对失败时保留工作树和分支。批量 `clean` 和未指定 PR 的 `remove` 先查找与本地任务分支和最终 head 唯一匹配的已合入 PR，再复用同一套合入核对。实际删除使用 Git 的普通命令，Git 拒绝时报告仍保留的资源。
 
 ## 回归验证
 
@@ -23,6 +23,22 @@
 - 属性用例：`plugins/scripts/worktree-primary-cleanliness.test.mjs`
 - 撤回后失败：在 `67177b98` 上运行 `foreign PR only` 与 `merge only on a side parent` 两个用例。两个命令均返回 0 并清理，触发预期退出码为 1 的断言失败。
 - 恢复后通过：同一组用例中，外仓 PR 查询和旁支合入检查分别返回 1，原工作树目录、Git 登记与分支 SHA 均保留。
+
+### 远端主干上的未提交任务误删
+
+- 输入范围：刚从远端目标分支顶端创建的工作树和本地分支。该任务没有推送、没有打开 PR，工作树状态干净。
+- 性质：`remove` 和批量 `clean` 都应保留该任务。仅有祖先关系无法证明存在对应的已合入 PR。
+- 属性用例：`plugins/scripts/worktree-primary-cleanliness.test.mjs`
+- 撤回后失败：在 `86217e4c` 运行 `unsubmitted task at the remote tip` 两个用例。`remove` 返回成功，`clean` 删除了目录，均触发任务应保留的断言失败。
+- 恢复后通过：同一组用例中，`remove` 返回失败，`clean` 跳过该任务。两者均保留原目录和分支 SHA。
+
+### GitHub SSH 443 远端误拒绝
+
+- 输入范围：采用 GitHub 官方 `ssh.github.com:443` 克隆地址配置远端，且合入证据完整的任务。测试通过 Git 的 URL 重写使用本地裸远端，GitHub 回应用夹具生成。
+- 性质：该远端的 PR 查询应绑定到同一个 `github.com` 仓库，已核验的任务可用 Git 普通命令清理。[GitHub 的 SSH 443 克隆格式](https://docs.github.com/en/authentication/troubleshooting-ssh/using-ssh-over-the-https-port)
+- 属性用例：`plugins/scripts/worktree-primary-cleanliness.test.mjs`
+- 撤回后失败：在 `86217e4c` 运行 `valid SSH over 443` 用例，脚本因无法识别仓库返回 1，触发预期成功的断言失败。
+- 恢复后通过：同一用例中，正确的目标仓库通过合入核对并返回 0，工作树登记、目录和本地分支均移除。
 
 ## 旧标准变更
 

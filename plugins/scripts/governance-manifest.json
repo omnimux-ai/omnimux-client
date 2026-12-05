@@ -128,6 +128,7 @@
     "test-env-bootstrap.test.mjs",
     "test-env-credentials.mjs",
     "test-fixtures/live-evidence.mjs",
+    "test-fixtures/worktree-merged-pr.mjs",
     "verify-agent-note-format.mjs",
     "verify-agent-presets.test.mjs",
     "verify-agents-skills-symlinks.mjs",

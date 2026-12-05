@@ -176,13 +176,13 @@ audit_worktrees() {
     else
       ahead=$(git -C "${PRIMARY_ROOT}" rev-list --count "${remote_branch}..${branch}" 2>/dev/null || echo "?")
       if [ "${ahead}" = "0" ]; then
-        verdict="可清理"
+        verdict="待核对合入 PR"
       else
         verdict="保留：ahead=${ahead}"
       fi
     fi
     printf '%-46s %-46s %s\n' "${name}" "${branch}" "${verdict}"
-    if [ "${verdict}" = "可清理" ]; then
+    if [ "${verdict}" = "待核对合入 PR" ]; then
       printf '    清理: bash scripts/worktree.sh remove %s --pr <n>\n' "${name}"
     fi
   done
@@ -776,6 +776,7 @@ cleanup_github_repository() {
   url="${urls%%$'\n'*}"
   case "${url}" in
     https://*) repository="${url#https://}" ;;
+    ssh://git@ssh.github.com:443/*) repository="github.com/${url#ssh://git@ssh.github.com:443/}" ;;
     ssh://git@*) repository="${url#ssh://git@}" ;;
     git@*:*) url="${url#git@}"; repository="${url%%:*}/${url#*:}" ;;
     *) die "remote ${REMOTE} needs a GitHub URL to verify merged PRs" ;;
@@ -785,6 +786,21 @@ cleanup_github_repository() {
   [[ "${repository}" =~ ^[a-zA-Z0-9.-]+/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]] \
     || die "cannot identify the GitHub repository for remote ${REMOTE}"
   printf '%s\n' "${repository}"
+}
+
+find_merged_cleanup_pr() {
+  local repository="$1" branch="$2" head="$3" records number
+  records=$(gh pr list --repo "${repository}" --state merged --base "${DEFAULT_BRANCH}" --head "${branch}" \
+    --limit 100 --json headRefOid,number --jq '.[] | [.headRefOid, .number] | @tsv') || {
+    echo "worktree.sh: cannot discover merged PR for ${branch}; worktree and branch retained" >&2
+    return 1
+  }
+  number=$(awk -F '\t' -v head="${head}" '$1 == head {print $2}' <<< "${records}")
+  if ! [[ "${number}" =~ ^[1-9][0-9]*$ ]]; then
+    echo "worktree.sh: no unique merged PR matches ${branch} at ${head}; supply --pr for an explicit check" >&2
+    return 2
+  fi
+  printf '%s\n' "${number}"
 }
 
 verified_pr_checkout() {
@@ -975,7 +991,7 @@ cmd_ship() {
 cmd_remove() {
   local task="$1"
   shift || true
-  local pr_number=""
+  local pr_number="" sync_dev=0
 
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -984,6 +1000,7 @@ cmd_remove() {
         shift
         [[ "${1:-}" =~ ^[1-9][0-9]*$ ]] || die "--pr requires a merged PR number"
         pr_number="$1"
+        sync_dev=1
         ;;
       *) die "unknown flag: $1" ;;
     esac
@@ -994,26 +1011,23 @@ cmd_remove() {
   validate_task "${task}"
   wt="$(resolve_worktree_dir "${task}")" || exit 1
   require_clean_task_worktree "${wt}" || exit 1
+  github_repo=$(cleanup_github_repository) || exit 1
   target=$(fetch_cleanup_target) || exit 1
-  if [ -n "${pr_number}" ]; then
-    github_repo=$(cleanup_github_repository) || exit 1
-    record=$(verified_pr_checkout "${wt}" "${task}" "${pr_number}" "${github_repo}") || exit 1
-    IFS=$'\t' read -r branch pr_head pr_merge checkout <<< "${record}"
-    verify_cleanup_landing "${pr_number}" "${pr_head}" "${pr_merge}" "${target}" "${github_repo}"
-  else
+  if [ -z "${pr_number}" ]; then
     branch=$(git -C "${wt}" symbolic-ref --quiet --short HEAD) \
       || die "a detached worktree requires --pr <merged-pr-number>"
     [ "${branch}" != "${DEFAULT_BRANCH}" ] || die "cannot remove the default branch"
     pr_head=$(git -C "${wt}" rev-parse --verify HEAD) || die "cannot read task checkout"
-    checkout="${pr_head}"
-    git -C "${PRIMARY_ROOT}" merge-base --is-ancestor "${pr_head}" "${target}" \
-      || die "branch ${branch} is not an ancestor of ${REMOTE}/${DEFAULT_BRANCH}; supply --pr for a squash merge"
+    pr_number=$(find_merged_cleanup_pr "${github_repo}" "${branch}" "${pr_head}") || exit 1
   fi
+  record=$(verified_pr_checkout "${wt}" "${task}" "${pr_number}" "${github_repo}") || exit 1
+  IFS=$'\t' read -r branch pr_head pr_merge checkout <<< "${record}"
+  verify_cleanup_landing "${pr_number}" "${pr_head}" "${pr_merge}" "${target}" "${github_repo}"
 
   # 同步先于删除，让 Git 用已快进的主分支判断 branch -d。主检出与
   # 物化门禁使用同一洁净度口径，不覆盖主检出已有改动。
   local primary_state=2
-  if [ -n "${pr_number}" ]; then
+  if [ "${sync_dev}" -eq 1 ]; then
     primary_state=0
     omnimux_primary_is_clean "${ROOT}" || primary_state=$?
     if [ "${primary_state}" -eq 2 ]; then
@@ -1051,7 +1065,7 @@ cmd_prune() {
   git worktree prune
   sag_collect_orphans
   echo
-  echo "local branches merged into ${DEFAULT_BRANCH} (safe to delete):"
+  echo "local branches reachable from ${DEFAULT_BRANCH} (verify their merged PRs before deletion):"
   if git rev-parse --verify --quiet "${DEFAULT_BRANCH}" >/dev/null 2>&1; then
     git for-each-ref --merged="${DEFAULT_BRANCH}" --format='%(refname:short)' \
       refs/heads/feat refs/heads/fix refs/heads/chore refs/heads/agent refs/heads/codex 2>/dev/null \
@@ -1065,7 +1079,8 @@ cmd_clean() {
   [ $# -eq 0 ] || die "clean takes no flags; use remove <task> --pr <num> to verify a squash merge"
 
   say "fetch ${REMOTE} (sweep against default branch: ${DEFAULT_BRANCH})"
-  local target listed failures=0
+  local github_repo target listed failures=0
+  github_repo=$(cleanup_github_repository) || exit 1
   target=$(fetch_cleanup_target) || exit 1
   listed=$(git -C "${PRIMARY_ROOT}" worktree list --porcelain) || die "cannot list registered worktrees"
 
@@ -1073,7 +1088,7 @@ cmd_clean() {
   while IFS= read -r line; do
     case "${line}" in
       worktree*)
-        if [ -n "${wt}" ]; then clean_one "${wt}" "${branch}" "${target}" || failures=$((failures+1)); fi
+        if [ -n "${wt}" ]; then clean_one "${wt}" "${branch}" "${target}" "${github_repo}" || failures=$((failures+1)); fi
         wt="${line#worktree }"
         branch=""
         ;;
@@ -1085,7 +1100,7 @@ cmd_clean() {
         ;;
     esac
   done <<< "${listed}"
-  if [ -n "${wt}" ]; then clean_one "${wt}" "${branch}" "${target}" || failures=$((failures+1)); fi
+  if [ -n "${wt}" ]; then clean_one "${wt}" "${branch}" "${target}" "${github_repo}" || failures=$((failures+1)); fi
 
   # Check orphans in .worktrees
   local registered="" orphans=0
@@ -1112,7 +1127,7 @@ cmd_clean() {
 }
 
 clean_one() {
-  local wt="$1" branch="$2" target="$3" head status
+  local wt="$1" branch="$2" target="$3" github_repo="$4" head status
   if [ "${wt}" = "${ROOT}" ] || [ "${wt}" = "${PRIMARY_ROOT}" ]; then return 0; fi
 
   # Limit the sweep to the task paths owned by this repository.
@@ -1122,8 +1137,6 @@ clean_one() {
   esac
 
   if [ -z "${branch}" ] || [ "${branch}" = "${DEFAULT_BRANCH}" ]; then return 0; fi
-  head=$(git -C "${PRIMARY_ROOT}" rev-parse --verify "refs/heads/${branch}^{commit}") || return 1
-  git -C "${PRIMARY_ROOT}" merge-base --is-ancestor "${head}" "${target}" || return 0
 
   if ! status=$(cleanup_worktree_status "${wt}"); then
     echo "worktree.sh: cannot read ${wt}; worktree and branch retained" >&2
@@ -1134,8 +1147,18 @@ clean_one() {
     return 0
   fi
 
-  say "removing merged worktree: ${wt} (branch: ${branch})"
-  remove_verified_task_worktree "${wt}" "${branch}" "${head}" "${head}"
+  local number discovery_status=0 record verified_branch pr_head pr_merge checkout
+  head=$(git -C "${PRIMARY_ROOT}" rev-parse --verify "refs/heads/${branch}^{commit}") || return 1
+  number=$(find_merged_cleanup_pr "${github_repo}" "${branch}" "${head}") || discovery_status=$?
+  case "${discovery_status}" in
+    0) : ;;
+    2) return 0 ;;
+    *) return 1 ;;
+  esac
+  record=$(verified_pr_checkout "${wt}" "$(basename "${wt}")" "${number}" "${github_repo}") || return 1
+  IFS=$'\t' read -r verified_branch pr_head pr_merge checkout <<< "${record}"
+  (verify_cleanup_landing "${number}" "${pr_head}" "${pr_merge}" "${target}" "${github_repo}") || return 1
+  remove_verified_task_worktree "${wt}" "${verified_branch}" "${pr_head}" "${checkout}"
 }
 
 cmd_rescue_primary() {
@@ -1855,7 +1878,7 @@ Usage:
   worktree.sh ship <task> --pr <num> [--keep-worktree] verify matching PR MERGED, sync ${DEFAULT_BRANCH}, materialize Dev, and clean worktree
   worktree.sh remove <task> [--pr <num>]     safely remove a merged worktree and its local branch
   worktree.sh prune                          drop stale worktree records & list safe-to-delete branches
-  worktree.sh clean                         batch clean worktrees whose heads are ancestors of remote ${DEFAULT_BRANCH}
+  worktree.sh clean                         batch clean worktrees with a unique verified merged PR
   worktree.sh help
 
 Flags (rescue-primary):
@@ -1866,7 +1889,7 @@ Flags (ship):
   --keep-worktree  preserve worktree directory and branch after successful merge and materialization
 
 Flags (remove):
-  --pr <num>  verify the exact merged PR and its landed change before removal (required for squash merges)
+  --pr <num>  verify the specified merged PR (required for detached worktrees)
 EOF
 }
 

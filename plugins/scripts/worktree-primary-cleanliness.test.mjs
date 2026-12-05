@@ -311,8 +311,10 @@ function squashedCleanupFixture(t, scenario) {
   } else if (scenario !== 'merge absent from remote target') {
     git('push', 'origin', 'main')
   }
-  if (scenario === 'valid SSH remote') {
-    const sshUrl = 'git@github.com:example/fixture.git'
+  if (scenario === 'valid SSH remote' || scenario === 'valid SSH over 443') {
+    const sshUrl = scenario === 'valid SSH over 443'
+      ? 'ssh://git@ssh.github.com:443/example/fixture.git'
+      : 'git@github.com:example/fixture.git'
     git('config', '--add', `url.${join(fixture, 'origin.git')}.insteadOf`, sshUrl)
     git('remote', 'set-url', 'origin', sshUrl)
   }
@@ -387,6 +389,8 @@ test('verified squash cleanup (remove): valid same-file parallel PR', (t) =>
   assertSquashCleanup(t, 'remove', 'valid same-file parallel PR'))
 test('verified squash cleanup (remove): valid SSH remote', (t) =>
   assertSquashCleanup(t, 'remove', 'valid SSH remote'))
+test('verified squash cleanup (remove): valid SSH over 443', (t) =>
+  assertSquashCleanup(t, 'remove', 'valid SSH over 443'))
 test('verified squash cleanup (remove): detached at landed commit', (t) =>
   assertSquashCleanup(t, 'remove', 'detached at landed commit'))
 test('verified squash cleanup (ship): wrong landed patch', (t) =>
@@ -423,16 +427,25 @@ test('verified squash cleanup (remove): dirty worktree', (t) =>
   assertSquashCleanup(t, 'remove', 'dirty worktree', /uncommitted changes/))
 
 test('verified squash cleanup: clean retains locked work and continues with other merged tasks', (t) => {
-  const { repo, git } = createFixture(t, { withContract: false })
+  const { repo, bin, git } = createFixture(t, { withContract: false })
   const locked = join(repo, '.worktrees/a-locked')
   const ready = join(repo, '.worktrees/b-ready')
-  git('worktree', 'add', '-b', 'agent/a-locked', locked)
-  git('worktree', 'add', '-b', 'agent/b-ready', ready)
+  const prs = []
+  for (const [number, branch, path] of [[83, 'agent/a-locked', locked], [84, 'agent/b-ready', ready]]) {
+    git('worktree', 'add', '-b', branch, path)
+    writeFileSync(join(path, 'feature.txt'), `${branch}\n`)
+    git('-C', path, 'add', 'feature.txt')
+    git('-C', path, 'commit', '-m', branch)
+    git('merge', '--ff-only', branch)
+    prs.push({ number, branch, head: git('rev-parse', 'HEAD') })
+  }
+  git('push', 'origin', 'main')
+  mockCleanupPr(bin, prs)
   git('worktree', 'lock', locked)
   const result = spawnSync('/bin/bash', ['scripts/worktree.sh', 'clean'], {
     cwd: repo,
     encoding: 'utf8',
-    env: Object.assign({}, process.env, { OMNIMUX_SAG_INDEX: '0' }),
+    env: Object.assign({}, process.env, { PATH: `${bin}:${process.env.PATH}`, OMNIMUX_SAG_INDEX: '0' }),
   })
   assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
   assert.equal(existsSync(locked), true)
@@ -441,13 +454,37 @@ test('verified squash cleanup: clean retains locked work and continues with othe
   assert.equal(git('branch', '--list', 'agent/b-ready'), '')
 })
 
-test('verified squash cleanup: batch clean leaves squash merges for explicit PR verification', (t) => {
-  const { git, worktree, head, run } = squashedCleanupFixture(t, 'valid same-file parallel PR')
+test('verified squash cleanup: batch clean discovers and verifies an actual squash merge', (t) => {
+  const { git, worktree, run } = squashedCleanupFixture(t, 'valid same-file parallel PR')
   const result = run('clean', [])
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
-  assert.equal(existsSync(worktree), true)
-  assert.equal(git('rev-parse', `refs/heads/${cleanupBranch}`), head)
+  assert.match(result.stdout, /replay matches the landed tree/)
+  assert.equal(existsSync(worktree), false)
+  assert.equal(git('branch', '--list', cleanupBranch), '')
 })
+
+function assertUnsubmittedWorktreePreserved(t, action) {
+  const { repo, bin, git } = createFixture(t, { withContract: false })
+  const worktree = join(repo, '.worktrees/unsubmitted')
+  git('worktree', 'add', '-b', 'agent/unsubmitted', worktree)
+  const head = git('rev-parse', 'origin/main')
+  mockCleanupPr(bin, [])
+  const args = action === 'remove' ? ['unsubmitted'] : []
+  const result = spawnSync('/bin/bash', ['scripts/worktree.sh', action].concat(args), {
+    cwd: repo,
+    encoding: 'utf8',
+    env: Object.assign({}, process.env, { PATH: `${bin}:${process.env.PATH}`, OMNIMUX_SAG_INDEX: '0' }),
+  })
+  assert.equal(result.status, action === 'remove' ? 1 : 0, `${result.stdout}\n${result.stderr}`)
+  assert.equal(existsSync(worktree), true)
+  assert.equal(git('rev-parse', 'refs/heads/agent/unsubmitted'), head)
+  assert.match(result.stderr, /no unique merged PR/)
+}
+
+test('verified squash cleanup: unsubmitted task at the remote tip survives remove', (t) =>
+  assertUnsubmittedWorktreePreserved(t, 'remove'))
+test('verified squash cleanup: unsubmitted task at the remote tip survives batch clean', (t) =>
+  assertUnsubmittedWorktreePreserved(t, 'clean'))
 
 test('verified squash cleanup: a Git branch -d refusal leaves the branch and reports incomplete cleanup', (t) => {
   const { git, worktree, head, run } = squashedCleanupFixture(t, 'Git refuses branch deletion')

@@ -1052,6 +1052,7 @@ function sagFixture(prefix) {
     `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\n[ -n "\${SAG_STUB_EXIT:-}" ] && exit "\${SAG_STUB_EXIT}"\nexit 0\n`,
     { mode: 0o755 },
   )
+  const mergedPrs = []
   const worktree = (name) => {
     const dir = join(repo, '.worktrees', name)
     git('worktree', 'add', '-b', `agent/${name}`, dir)
@@ -1060,6 +1061,8 @@ function sagFixture(prefix) {
     git('-C', dir, 'commit', '-m', name)
     git('merge', '--ff-only', `agent/${name}`)
     git('push', 'origin', 'main')
+    mergedPrs.push({ number: 9200 + mergedPrs.length, branch: `agent/${name}`, head: git('rev-parse', 'HEAD') })
+    mockCleanupPr(bin, mergedPrs)
     return dir
   }
   // 隔离 SAG 三个开关：开发机导出 OMNIMUX_SAG_GC / OMNIMUX_SAG_INDEX / SAG_WORKTREE_BIN
@@ -1125,8 +1128,10 @@ test('本机没有 sag-worktree 时删除工作树照常完成且不输出 SAG �
   const f = sagFixture('omnimux-sag-absent')
   try {
     const dir = f.worktree('no-tool')
-    // 只把桩目录从 PATH 移除，保留 git/bash 等系统命令。
-    const result = f.run(['remove', 'no-tool'], { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' })
+    const ghOnly = join(f.fixture, 'gh-only')
+    mkdirSync(ghOnly)
+    copyFileSync(join(f.fixture, 'bin/gh'), join(ghOnly, 'gh'))
+    const result = f.run(['remove', 'no-tool'], { PATH: `${ghOnly}:/usr/bin:/bin:/usr/sbin:/sbin` })
     assert.equal(result.status, 0, `缺工具不得阻断交付：${result.stdout}\n${result.stderr}`)
     assert.equal(existsSync(dir), false, '工作树仍要被删掉')
     assert.doesNotMatch(`${result.stdout}${result.stderr}`, /SAG/, '缺工具时不得输出任何 SAG 相关行')
