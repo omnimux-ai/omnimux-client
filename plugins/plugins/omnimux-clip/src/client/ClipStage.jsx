@@ -2,7 +2,7 @@ import { Component, useCallback, useEffect, useLayoutEffect, useRef, useState, u
 import { Button } from 'dsh-ui-kit'
 import { useHostLocale } from './useHostLocale.js'
 import { createPortal } from 'react-dom'
-import OpenReelApp from './openreel/web/App.tsx'
+import { OpenReelEditor } from './OpenReelEditor.jsx'
 import { ClipEditorActions, EditorOpening, EditorSyncNotice, useEditorInert, useEditorSeat } from './live/EditorSeat.jsx'
 import { injectClipStyles } from './styles.js'
 import { computeHeaderPadLeft, computeStandaloneBox, readHostSidebarInset } from './stage-box.js'
@@ -229,6 +229,7 @@ export function ClipStage({ t, stage, locale, runtime }) {
   const isMac = typeof navigator !== 'undefined' && /Macintosh|Mac OS X/i.test(navigator.userAgent)
   const headerPadLeft = computeHeaderPadLeft({ isCanvasMode, boxLeft: box.left, isMac })
   const portalTarget = isCanvasMode ? canvasHost : null
+  const editorActive = visible && (!runtime || view.phase === 'editing')
 
   const stageNode = (
     <div
@@ -264,7 +265,12 @@ export function ClipStage({ t, stage, locale, runtime }) {
         }}>
           <ClipEditorActions onExit={runtime ? closeCanvas : null} runtime={runtime} view={view} canvasImport={canvasImport}>
             <ClipErrorBoundary>
-              <OpenReelApp active={visible && (!runtime || view.phase === 'editing')} canvasMode={isCanvasMode} managed={Boolean(runtime)} />
+              <OpenReelEditor
+                active={editorActive}
+                canvasMode={isCanvasMode}
+                managed={Boolean(runtime)}
+                fallback={editorActive && !view.ingesting && <EditorOpening view={view} runtime={runtime} t={t} />}
+              />
             </ClipErrorBoundary>
           </ClipEditorActions>
         </div>

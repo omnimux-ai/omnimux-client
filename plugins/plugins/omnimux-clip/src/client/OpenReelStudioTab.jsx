@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, DropdownSelect } from 'dsh-ui-kit'
 import { useHostLocale } from './useHostLocale.js'
-import OpenReelApp from './openreel/web/App.tsx'
+import { OpenReelEditor } from './OpenReelEditor.jsx'
 import { useProjectStore } from './openreel/web/stores/project-store.ts'
 import { resetOpenReelRouter } from './openreel/web/hooks/use-router.ts'
 import { ClipEditorActions, EditorOpening, EditorSyncNotice, useEditorInert, useEditorSeat } from './live/EditorSeat.jsx'
@@ -107,7 +107,7 @@ export function OpenReelStudioTab({ t, store, tab, sessionId, locale, runtime, v
         <div ref={editorRootRef} style={{ height: '100%', display: active ? undefined : 'none' }}>
           <ClipEditorActions runtime={runtime} view={view}>
             <ClipErrorBoundary>
-              <OpenReelApp active={active} managed />
+              <OpenReelEditor active={active} managed fallback={active && <EditorOpening view={view} runtime={runtime} t={t} />} />
             </ClipErrorBoundary>
           </ClipEditorActions>
         </div>
