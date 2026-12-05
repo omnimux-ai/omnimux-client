@@ -842,6 +842,34 @@ test('local settings save the CLI default separately from retrying chat readines
   }
 })
 
+test('settings chat retry without a local binary leaves the selected CLI tool alone', async () => {
+  const row = {
+    id: 'codex', name: 'Codex', installed: false,
+    subscription: { supported: true, credentialStored: true, connected: false, liveModels: [] },
+  }
+  const calls = installFetch({
+    onAgentsRequest: () => Response.json({ agents: [row] }),
+    onAgentSelect: () => Response.json({ ok: false, error: 'composer-models-unavailable' }, { status: 503 }),
+  })
+  const value = { runtimeAgentId: 'qwen', runtimeAgentModel: 'qwen-plus' }
+  const noop = () => {}
+  const { document, root } = await mountElement(React.createElement(AgentPanel, {
+    t, value, scope: createScope(value), busy: false, active: true,
+    error: '', notice: '', setError: noop, setNotice: noop, setBusy: noop,
+  }))
+  try {
+    await click(document.querySelector('.omx-agent-card'))
+    await click(byText(document, '重试连接'))
+    const saved = calls.find(call => call.path === '/omnimux/agents/select' && !call.body.checkOnly)
+    assert.deepEqual(saved.body, { id: 'codex', requireComposer: true, composerOnly: true })
+    row.subscription.connected = true
+    await click(byText(document, '扫描'))
+    assert.ok(byText(document, '设为聊天默认'))
+  } finally {
+    await act(async () => { root.unmount() })
+  }
+})
+
 test('initial pending agent scan renders 4 skeleton cards instead of empty state and converges once resolved', async () => {
   const firstScan = Promise.withResolvers()
   installFetch({

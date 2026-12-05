@@ -778,7 +778,8 @@ function AgentPanel({
   const footerPlan = resolveAgentFooterPlan({ selected, selectedOAuth })
   const canSaveLocalTool = !isOnboarding && selected?.installed === true && !selectedOAuth
   const showLocalSave = canSaveLocalTool && footerPlan.primary?.kind !== 'continue'
-  const showChatAction = canSaveLocalTool && subAuthorized && selectedSub?.isChatDefault !== true
+  const retryInSettings = !isOnboarding && selected?.installed !== true && subAuthorized && !subConnected
+  const showChatAction = !isOnboarding && !selectedOAuth && !retryInSettings && subAuthorized && selectedSub?.isChatDefault !== true
   const continueLabel = subAuthorized && !subConnected && !canSaveLocalTool
     ? 'runtime.retryConnection'
     : isOnboarding ? 'runtime.continue' : 'runtime.save'
@@ -1114,7 +1115,7 @@ function AgentPanel({
               className="omx-agent-footer-primary"
               data-agent-footer-primary="continue"
               disabled={busy || scanning || !selected || (!selected.installed && !subAuthorized)}
-              onClick={() => { void continueWithAgent() }}
+              onClick={() => { void continueWithAgent({ connectComposer: retryInSettings }) }}
             >
               {t(continueLabel)}
             </Button>
