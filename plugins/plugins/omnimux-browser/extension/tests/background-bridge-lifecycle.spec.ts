@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 class FakeWebSocket extends EventTarget {
   static readonly CONNECTING = 0
@@ -133,7 +133,15 @@ function mockChrome(options: {
   return { alarms, onConnect, tabs: chrome.tabs }
 }
 
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+})
+
 afterEach(() => {
+  // A discarded worker can still have an ack timeout or backoff scheduled.
+  // Drop those callbacks before the next worker installs its own globals.
+  vi.clearAllTimers()
+  vi.useRealTimers()
   vi.resetModules()
   vi.unstubAllGlobals()
   FakeWebSocket.instances = []
@@ -237,7 +245,7 @@ describe('background bridge lifecycle', () => {
 
     panel.onDisconnect.emit()
     finishDiscovery(new Response(null, { status: 503 }))
-    await new Promise((resolve) => { setTimeout(resolve, 0) })
+    await vi.advanceTimersByTimeAsync(0)
 
     // Closing the panel no longer abandons the bridge claim: the keepalive
     // stays armed so queued submissions and turn/end notifications keep a path
@@ -271,7 +279,7 @@ describe('background bridge lifecycle', () => {
     socket.close(4000, 'replaced')
 
     chromeMock.alarms.onAlarm.emit({ name: 'bridge-keepalive', scheduledTime: Date.now() })
-    await new Promise((resolve) => { setTimeout(resolve, 0) })
+    await vi.advanceTimersByTimeAsync(0)
 
     expect(FakeWebSocket.instances).toHaveLength(1)
   })
@@ -350,7 +358,7 @@ describe('background bridge lifecycle', () => {
       id: 'settings-2',
       settings: { approvalNotifications: false },
     })
-    await new Promise((resolve) => { setTimeout(resolve, 0) })
+    await vi.advanceTimersByTimeAsync(0)
     expect(chrome.storage.local.set).toHaveBeenCalledOnce()
     expect(panel.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({
       type: 'settings.result',
@@ -520,13 +528,13 @@ describe('background bridge lifecycle', () => {
       type: 'settings',
       settings: { unrestrictedBrowserAccess: false },
     })
-    await new Promise((resolve) => { setTimeout(resolve, 0) })
+    await vi.advanceTimersByTimeAsync(0)
     expect(chrome.storage.local.set).not.toHaveBeenCalled()
     panel.onMessage.emit({
       type: 'settings',
       settings: { approvalNotifications: false },
     })
-    await new Promise((resolve) => { setTimeout(resolve, 0) })
+    await vi.advanceTimersByTimeAsync(0)
     expect(chrome.storage.local.set).not.toHaveBeenCalled()
 
     finishTabLookup({ id: 1, windowId: 1, title: 'Tab', url: 'https://example.com/' } as chrome.tabs.Tab)
@@ -656,7 +664,7 @@ describe('background bridge lifecycle', () => {
 
     panel.onMessage.emit({ type: 'settings', id: 'disable-fast', settings: { unrestrictedBrowserAccess: false } })
     panel.onMessage.emit({ type: 'settings', id: 'enable-fast', settings: { unrestrictedBrowserAccess: true } })
-    await new Promise((resolve) => { setTimeout(resolve, 0) })
+    await vi.advanceTimersByTimeAsync(0)
     socket.receive({
       t: 'tool.call',
       id: 'close-during-revocation',
@@ -745,7 +753,7 @@ describe('background bridge lifecycle', () => {
       id: 'disable-after-reconnect',
       settings: { unrestrictedBrowserAccess: false },
     })
-    await new Promise((resolve) => { setTimeout(resolve, 0) })
+    await vi.advanceTimersByTimeAsync(0)
     const savedBeforeClose = vi.mocked(chrome.storage.local.set).mock.calls.some(([items]) => (
       (items.dshSettings as { unrestrictedBrowserAccess?: boolean }).unrestrictedBrowserAccess === false
     ))
@@ -808,7 +816,7 @@ describe('background bridge lifecycle', () => {
     replacement.receive({ t: 'hello.ok', caps: { textOnly: true, snapshotMaxChars: 32_000, maxInteractiveItems: 60 } })
     await Promise.resolve()
     finishCheckpoint(tab)
-    await new Promise((resolve) => { setTimeout(resolve, 0) })
+    await vi.advanceTimersByTimeAsync(0)
     for (const socket of [original, replacement]) {
       expect(socket.sent).not.toContainEqual(expect.objectContaining({ t: 'tool.result', id: 'old-reload' }))
     }
@@ -859,7 +867,7 @@ describe('background bridge lifecycle', () => {
       type: 'settings',
       settings: { unrestrictedBrowserAccess: false },
     })
-    await new Promise((resolve) => { setTimeout(resolve, 0) })
+    await vi.advanceTimersByTimeAsync(0)
     expect(chrome.storage.local.set).not.toHaveBeenCalled()
 
     finishInjection()
@@ -907,7 +915,7 @@ describe('background bridge lifecycle', () => {
       t: 'hello.ok',
       caps: { textOnly: true, snapshotMaxChars: 32_000, maxInteractiveItems: 60 },
     })
-    await new Promise((resolve) => { setTimeout(resolve, 0) })
+    await vi.advanceTimersByTimeAsync(0)
     holdTarget = true
     socket.receive({
       t: 'tool.call',
@@ -995,7 +1003,7 @@ describe('background bridge lifecycle', () => {
       id: 'disable-refresh',
       settings: { unrestrictedBrowserAccess: false },
     })
-    await new Promise((resolve) => { setTimeout(resolve, 0) })
+    await vi.advanceTimersByTimeAsync(0)
     expect(chrome.storage.local.set).not.toHaveBeenCalled()
 
     finishSnapshot({ ok: true, result: { text: 'private page snapshot' } })
@@ -1045,14 +1053,15 @@ describe('background bridge lifecycle', () => {
     const panel = panelPort()
     chromeMock.onConnect.emit(panel.port)
     await vi.waitFor(() => { expect(fetchMock).toHaveBeenCalled() })
-    await new Promise((resolve) => { setTimeout(resolve, 20) })
+    await vi.advanceTimersByTimeAsync(20)
 
     expect(FakeWebSocket.instances).toHaveLength(0)
   })
 
-  it('reconnects an evicted bridge when the existing panel saves a new ordinary endpoint (#535)', async () => {
-    // For an evicted bridge and an explicit endpoint change in its own panel, exactly one fresh socket opens on the selected endpoint.
-    for (const endpoint of ['alpha', 'beta', 'gamma']) {
+  // For an evicted bridge and an explicit endpoint change in its own panel, exactly one fresh socket opens on the selected endpoint.
+  it.each(['alpha', 'beta', 'gamma'])(
+    'reconnects an evicted bridge when the existing panel saves a new ordinary endpoint (#535, %s)',
+    async (endpoint) => {
       const initial = 'wss://bridge.example/ext/bridge'
       const next = `wss://${endpoint}.example/ext/bridge`
       const chromeMock = mockChrome({ localGet: async () => ({ dshSettings: { bridgeUrl: initial } }) })
@@ -1060,25 +1069,19 @@ describe('background bridge lifecycle', () => {
       await import('../src/background/index.ts')
       const panel = panelPort()
       chromeMock.onConnect.emit(panel.port)
-      try {
-        await vi.waitFor(() => { expect(FakeWebSocket.instances).toHaveLength(1) })
-        const first = FakeWebSocket.instances.at(0)!
-        first.open()
-        await Promise.resolve()
-        first.close(4000, 'replaced')
-        await Promise.resolve()
-        expect(FakeWebSocket.instances).toHaveLength(1)
 
-        panel.onMessage.emit({ type: 'settings', settings: { bridgeUrl: next } })
-        await vi.waitFor(() => { expect(FakeWebSocket.instances.map((socket) => socket.url)).toEqual([initial, next]) })
-      } finally {
-        panel.onDisconnect.emit()
-        FakeWebSocket.instances = []
-        vi.resetModules()
-        vi.unstubAllGlobals()
-      }
-    }
-  })
+      await vi.waitFor(() => { expect(FakeWebSocket.instances).toHaveLength(1) })
+      const first = FakeWebSocket.instances.at(0)!
+      first.open()
+      await Promise.resolve()
+      first.close(4000, 'replaced')
+      await Promise.resolve()
+      expect(FakeWebSocket.instances).toHaveLength(1)
+
+      panel.onMessage.emit({ type: 'settings', settings: { bridgeUrl: next } })
+      await vi.waitFor(() => { expect(FakeWebSocket.instances.map((socket) => socket.url)).toEqual([initial, next]) })
+    },
+  )
 
   it('rejects foreign sender on SWITCH_DSH_PORT and resets evicted state on trusted port switch', async () => {
     const setMock = vi.fn(async () => {})
