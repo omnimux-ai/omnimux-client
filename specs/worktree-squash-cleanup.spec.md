@@ -72,6 +72,14 @@
 - 撤回后失败：在 `c291711c` 运行 `batch clean retains an independently landed nested task`。`clean` 保留了父工作树，却单独删除了子工作树，草稿存在性断言失败。
 - 恢复后通过：同一夹具中，`clean` 不把嵌套路径列为独立任务，草稿、Git 登记和两条分支均保留。
 
+### Git 索引标记遮蔽已跟踪文件的本地修改
+
+- 输入范围：已合入的工作树有已跟踪文件被 `assume-unchanged` 或 `skip-worktree` 遮蔽，另测试正常省略文件的干净稀疏检出。[Git 索引标记文档](https://git-scm.com/docs/git-update-index)
+- 性质：索引标记使 Git 无法验证已跟踪路径时，应保留工作树、分支和文件内容。常规稀疏检出省略的文件仍允许清理。
+- 属性用例：`plugins/scripts/worktree-primary-cleanliness.test.mjs`
+- 撤回后失败：在 `6be2792b` 运行 `preserves tracked edits hidden` 两个用例。普通 Git 删除对两种标记都返回成功，触发退出码断言失败。
+- 恢复后通过：两个任务均保留，原分支 SHA 和本地修改可读。干净稀疏检出的正向用例仍可清理。
+
 ### 批量清理回收离线的分离工作树索引
 
 - 输入范围：启用 SAG 回收，Git 仍登记的分离 HEAD 工作树暂时离线，另有一份归属本仓且未登记的孤儿索引。

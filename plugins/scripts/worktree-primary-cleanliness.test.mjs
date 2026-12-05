@@ -267,6 +267,11 @@ function squashedCleanupFixture(t, scenario) {
   const original = Array.from({ length: 24 }, (_, index) => `line ${index}\n`)
   writeFileSync(join(repo, filename), original.join(''))
   git('add', filename)
+  if (scenario === 'sparse checkout') {
+    mkdirSync(join(repo, 'excluded'))
+    writeFileSync(join(repo, 'excluded', 'tracked.txt'), 'outside the sparse checkout\n')
+    git('add', 'excluded/tracked.txt')
+  }
   if (scenario === 'omitted gitlink') {
     git('update-index', '--add', '--cacheinfo', `160000,${git('rev-parse', 'HEAD')},vendor`)
     git('config', 'diff.ignoreSubmodules', 'all')
@@ -544,6 +549,37 @@ test('verified squash cleanup: batch clean retains an independently landed neste
     assert.ok(registered.includes(`worktree ${realpathSync(path)}`))
     assert.equal(git('rev-parse', `refs/heads/${branch}`), head)
   }
+})
+
+function assertIndexFlagPreserved(t, flag) {
+  const { git, worktree, head, filename, run } = squashedCleanupFixture(t, 'valid same-file parallel PR')
+  git('-C', worktree, 'update-index', flag, '--', filename)
+  writeFileSync(join(worktree, filename), 'local edit hidden by Git status\n')
+  assert.equal(git('-C', worktree, 'status', '--porcelain'), '')
+
+  const result = run('remove')
+  assert.equal(result.status, 1, `${flag}: ${result.stdout}\n${result.stderr}`)
+  assert.match(result.stderr, /index flag prevents checking/)
+  assert.equal(readFileSync(join(worktree, filename), 'utf8'), 'local edit hidden by Git status\n')
+  assert.match(git('worktree', 'list', '--porcelain'), /squashed-feature/)
+  assert.equal(git('rev-parse', `refs/heads/${cleanupBranch}`), head)
+}
+
+test('verified squash cleanup: preserves tracked edits hidden by assume-unchanged', (t) =>
+  assertIndexFlagPreserved(t, '--assume-unchanged'))
+test('verified squash cleanup: preserves tracked edits hidden by skip-worktree', (t) =>
+  assertIndexFlagPreserved(t, '--skip-worktree'))
+
+test('verified squash cleanup: removes a clean sparse checkout with omitted files', (t) => {
+  const { git, worktree, run } = squashedCleanupFixture(t, 'sparse checkout')
+  git('-C', worktree, 'sparse-checkout', 'set', '--cone', 'scripts')
+  assert.equal(existsSync(join(worktree, 'excluded', 'tracked.txt')), false)
+  assert.match(git('-C', worktree, 'ls-files', '-v', '--', 'excluded/tracked.txt'), /^S /)
+
+  const result = run('remove')
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+  assert.equal(existsSync(worktree), false)
+  assert.equal(git('branch', '--list', cleanupBranch), '')
 })
 
 test('verified squash cleanup: batch clean preserves the index of an unavailable worktree', (t) => {
