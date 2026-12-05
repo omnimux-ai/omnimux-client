@@ -303,18 +303,32 @@ function squashedCleanupFixture(t, scenario) {
   const secondParallelCommit = git('rev-parse', 'HEAD')
   const mergedLines = mainLines.slice()
   mergedLines[2] = taskLines[2]
-  if (scenario === 'wrong landed patch') mergedLines[2] = 'actual landing omitted the task change\n'
+  if (scenario === 'wrong landed patch' || scenario === 'locally replaced landing') {
+    mergedLines[2] = 'actual landing omitted the task change\n'
+  }
   writeFileSync(join(repo, filename), mergedLines.join(''))
   git('add', filename)
   git('commit', '-m', 'squashed task PR')
   const merge = git('rev-parse', 'HEAD')
-  if (scenario === 'merge only on a side parent') {
+  if (scenario === 'merge only on a side parent' || scenario === 'locally grafted first parent') {
     const sideTarget = join(repo, '.worktrees/side-target')
     git('worktree', 'add', '-b', 'agent/side-target', sideTarget, base)
     git('-C', sideTarget, 'merge', '--no-ff', '--no-edit', '--strategy=ours', merge)
     git('-C', sideTarget, 'push', 'origin', 'HEAD:main')
+    if (scenario === 'locally grafted first parent') {
+      const tip = git('-C', sideTarget, 'rev-parse', 'HEAD')
+      const graftFile = git('rev-parse', '--path-format=absolute', '--git-path', 'info/grafts')
+      mkdirSync(dirname(graftFile), { recursive: true })
+      writeFileSync(graftFile, `${tip} ${merge} ${base}\n`)
+      assert.equal(git('rev-parse', `${tip}^1`), merge)
+    }
   } else if (scenario !== 'merge absent from remote target') {
     git('push', 'origin', 'main')
+  }
+  if (scenario === 'locally replaced landing') {
+    const expectedTree = git('merge-tree', '--write-tree', secondParallelCommit, head)
+    const localReplacement = git('commit-tree', expectedTree, '-p', secondParallelCommit, '-m', 'local replacement')
+    git('replace', merge, localReplacement)
   }
   if (scenario === 'valid SSH remote' || scenario === 'valid SSH over 443') {
     const sshUrl = scenario === 'valid SSH over 443'
@@ -402,6 +416,8 @@ test('verified squash cleanup (ship): wrong landed patch', (t) =>
   assertSquashCleanup(t, 'ship', 'wrong landed patch', /landed tree does not match its replay/))
 test('verified squash cleanup (remove): wrong landed patch', (t) =>
   assertSquashCleanup(t, 'remove', 'wrong landed patch', /landed tree does not match its replay/))
+test('verified squash cleanup (remove): checks actual landing despite local Git replacements', (t) =>
+  assertSquashCleanup(t, 'remove', 'locally replaced landing', /landed tree does not match its replay/))
 test('verified squash cleanup (ship): conflicting replay', (t) =>
   assertSquashCleanup(t, 'ship', 'conflicting replay', /cannot replay .* without conflicts/))
 test('verified squash cleanup (remove): omitted gitlink', (t) =>
@@ -420,6 +436,8 @@ test('verified squash cleanup (remove): merge absent from remote target', (t) =>
   assertSquashCleanup(t, 'remove', 'merge absent from remote target', /not in origin\/main/))
 test('verified squash cleanup (remove): merge only on a side parent', (t) =>
   assertSquashCleanup(t, 'remove', 'merge only on a side parent', /outside the target first-parent history/))
+test('verified squash cleanup (remove): rejects locally grafted first-parent history', (t) =>
+  assertSquashCleanup(t, 'remove', 'locally grafted first parent', /local Git grafts prevent verification/))
 test('verified squash cleanup (remove): foreign PR only', (t) =>
   assertSquashCleanup(t, 'remove', 'foreign PR only', /cannot read PR #82/))
 test('verified squash cleanup (remove): branch checked out elsewhere', (t) =>
@@ -571,27 +589,52 @@ test('verified squash cleanup: retains changes held by an in-progress merge auto
   assert.equal(readFileSync(join(worktree, filename), 'utf8'), localEdit)
 })
 
-test('verified squash cleanup: preserves an unresolved Git notes merge', (t) => {
-  const { git, worktree, head, run } = squashedCleanupFixture(t, 'valid same-file parallel PR')
+function prepareNotesMerge({ git, worktree, head }) {
   git('-C', worktree, 'notes', '--ref=commits', 'add', '-m', 'shared note', head)
   git('update-ref', 'refs/notes/parallel', git('rev-parse', 'refs/notes/commits'))
   git('-C', worktree, 'notes', '--ref=commits', 'add', '-f', '-m', 'task note', head)
   git('-C', worktree, 'notes', '--ref=parallel', 'add', '-f', '-m', 'parallel note', head)
-  const conflict = spawnSync('git', ['-C', worktree, 'notes', '--ref=commits', 'merge', 'parallel'], { encoding: 'utf8' })
-  assert.equal(conflict.status, 1, `${conflict.stdout}\n${conflict.stderr}`)
   const notes = git('-C', worktree, 'rev-parse', '--path-format=absolute', '--git-path', 'NOTES_MERGE_WORKTREE')
-  const resolution = join(notes, head)
-  assert.equal(existsSync(resolution), true)
-  writeFileSync(resolution, 'manually resolved note\n')
-  assert.equal(git('-C', worktree, 'status', '--porcelain'), '')
+  return join(notes, head)
+}
 
-  const result = run('remove')
+function assertNotesMergeRetained({ git, worktree, head }, result, resolution) {
   assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
   assert.match(result.stderr, /in-progress git operation \(NOTES_MERGE_/)
   assert.equal(readFileSync(resolution, 'utf8'), 'manually resolved note\n')
   assert.equal(git('rev-parse', `refs/heads/${cleanupBranch}`), head)
   git('-C', worktree, 'notes', '--ref=commits', 'merge', '--commit')
   assert.equal(git('-C', worktree, 'notes', '--ref=commits', 'show', head), 'manually resolved note')
+}
+
+test('verified squash cleanup: preserves an unresolved Git notes merge', (t) => {
+  const f = squashedCleanupFixture(t, 'valid same-file parallel PR')
+  const { git, worktree, run } = f
+  const resolution = prepareNotesMerge(f)
+  const conflict = spawnSync('git', ['-C', worktree, 'notes', '--ref=commits', 'merge', 'parallel'], { encoding: 'utf8' })
+  assert.equal(conflict.status, 1, `${conflict.stdout}\n${conflict.stderr}`)
+  assert.equal(existsSync(resolution), true)
+  writeFileSync(resolution, 'manually resolved note\n')
+  assert.equal(git('-C', worktree, 'status', '--porcelain'), '')
+  assertNotesMergeRetained(f, run('remove'), resolution)
+})
+
+test('verified squash cleanup: rechecks Git operation state after scanning the worktree', (t) => {
+  const f = squashedCleanupFixture(t, 'valid same-file parallel PR')
+  const resolution = prepareNotesMerge(f)
+  const findExecutable = execFileSync('/bin/sh', ['-c', 'command -v find'], { encoding: 'utf8' }).trim()
+  const shim = `#!/bin/sh
+"$WORKTREE_TEST_REAL_FIND" "$@" || exit $?
+git -C "$1" notes --ref=commits merge parallel >/dev/null 2>&1
+[ "$?" -eq 1 ] || exit 2
+printf '%s\\n' 'manually resolved note' > "$WORKTREE_TEST_NOTES_RESOLUTION"
+`
+  writeFileSync(join(f.bin, 'find'), shim, { mode: 0o755 })
+  const result = f.run('remove', undefined, {
+    WORKTREE_TEST_REAL_FIND: findExecutable,
+    WORKTREE_TEST_NOTES_RESOLUTION: resolution,
+  })
+  assertNotesMergeRetained(f, result, resolution)
 })
 
 function assertIndexFlagPreserved(t, flag) {

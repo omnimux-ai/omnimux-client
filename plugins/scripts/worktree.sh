@@ -927,7 +927,14 @@ verified_pr_checkout() {
 
 verify_cleanup_landing() {
   local number="$1" head="$2" merge="$3" target="$4" github_repo="$5"
-  local head_tree landed_tree parent replay base history next_on_target
+  local head_tree landed_tree parent replay base history next_on_target graft_file
+  local -x GIT_NO_REPLACE_OBJECTS=1
+  graft_file=$(git -C "${PRIMARY_ROOT}" rev-parse --path-format=absolute --git-path info/grafts) \
+    || die "cannot locate the Git graft file"
+  graft_file="${GIT_GRAFT_FILE:-${graft_file}}"
+  case "${graft_file}" in /*) : ;; *) graft_file="${PRIMARY_ROOT}/${graft_file}" ;; esac
+  [ ! -s "${graft_file}" ] || die "local Git grafts prevent verification of the landing history; worktree and branch retained"
+
   git -C "${PRIMARY_ROOT}" merge-base --is-ancestor "${merge}" "${target}" \
     || die "merge commit ${merge} of PR #${number} is not in ${REMOTE}/${DEFAULT_BRANCH}; worktree and branch retained"
   if [ "${merge}" != "${target}" ]; then
@@ -981,14 +988,6 @@ verify_cleanup_landing() {
 remove_verified_task_worktree() {
   local wt="$1" branch="$2" head="$3" checkout="$4" observed attached registered nested sparse operation
   require_clean_task_worktree "${wt}" remove || return 1
-  if ! operation=$(worktree_git_operation "${wt}"); then
-    echo "worktree.sh: cannot inspect Git operation state for ${wt}; worktree and branch retained" >&2
-    return 1
-  fi
-  if [ -n "${operation}" ]; then
-    echo "worktree.sh: ${wt} has an in-progress git operation (${operation}); worktree and branch retained" >&2
-    return 1
-  fi
   if ! sparse=$(git -C "${wt}" config --bool --default=false --get core.sparseCheckout) ||
      ! git -C "${wt}" ls-files -v -z | check_cleanup_index_entries "${wt}" "${sparse}" |
           check_cleanup_sparse_omissions "${wt}"; then
@@ -1019,6 +1018,15 @@ remove_verified_task_worktree() {
     fi
   fi
 
+  # The scan can take time. Inspect private Git state immediately before removing it.
+  if ! operation=$(worktree_git_operation "${wt}"); then
+    echo "worktree.sh: cannot inspect Git operation state for ${wt}; worktree and branch retained" >&2
+    return 1
+  fi
+  if [ -n "${operation}" ]; then
+    echo "worktree.sh: ${wt} has an in-progress git operation (${operation}); worktree and branch retained" >&2
+    return 1
+  fi
   say "git worktree remove ${wt}"
   if ! git -C "${PRIMARY_ROOT}" worktree remove -- "${wt}"; then
     echo "worktree.sh: Git could not remove ${wt}; retained branch ${branch}" >&2

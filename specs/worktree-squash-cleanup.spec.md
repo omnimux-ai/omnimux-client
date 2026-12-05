@@ -2,7 +2,7 @@
 
 [收尾规则 #670](https://github.com/omnimux-ai/omnimux-client/pull/670) 来自 [#665 的实际交付](https://github.com/omnimux-ai/omnimux-client/pull/665)。`ship` 和 `remove --pr` 共用核对逻辑。PR 查询以 Git 配置的目标远端仓库为准。先确认本地任务分支与最终 PR head 一致，并核实实际合入提交位于最新远端目标的第一父提交链上，再比较 Git 树 ID。
 
-整树有差异时，在实际合入提交第一父提交上无冲突重放最终 PR head，比较重放与合入的树 ID。沿共同基线至该第一父提交的第一父链，对每笔提交查询关联 PR，核对其已合入状态、实际合入 SHA、目标仓库及目标分支。[GitHub 提交关联 PR 接口](https://docs.github.com/en/rest/commits/commits#list-pull-requests-associated-with-a-commit)
+整树有差异时，在实际合入提交第一父提交上无冲突重放最终 PR head，比较重放与合入的树 ID。沿共同基线至该第一父提交的第一父链，对每笔提交查询关联 PR，核对其已合入状态、实际合入 SHA、目标仓库及目标分支。核对使用实际 Git 对象，存在本地 grafts 时保留任务。[GitHub 提交关联 PR 接口](https://docs.github.com/en/rest/commits/commits#list-pull-requests-associated-with-a-commit)
 
 清理核对失败时保留工作树和分支。批量 `clean` 和未指定 PR 的 `remove` 先查找与本地任务分支和最终 head 唯一匹配的已合入 PR，再复用同一套合入核对。实际删除使用 Git 的普通命令，Git 拒绝时报告仍保留的资源。
 
@@ -111,6 +111,22 @@
 - 属性用例：`plugins/scripts/worktree-primary-cleanliness.test.mjs`
 - 撤回后失败：在 `421ce615` 运行 `unresolved Git notes merge`，任务被错误删除，触发退出码断言失败。
 - 恢复后通过：脚本拒绝清理，原分支和 notes 解决内容保留，`git notes merge --commit` 提交的备注与原内容一致。
+
+### 工作树扫描期间启动 Git 操作
+
+- 输入范围：开始时任务洁净。在扫描嵌套工作树期间，以同步夹具启动 Git notes 合并并写入解决内容。
+- 性质：执行删除前应重新确认当前 Git 操作状态，保留扫描期间产生的待完成操作及内容。
+- 属性用例：`plugins/scripts/worktree-primary-cleanliness.test.mjs`
+- 撤回后失败：在 `04ffeb28` 运行 `rechecks Git operation state`，扫描前的状态检查通过，随后清理误删工作树及解决内容。
+- 恢复后通过：扫描结束后检查到新操作，任务保留，备注仍可完成提交。
+
+### 本地历史改写误充实际合入证据
+
+- 输入范围：一个任务的实际合入树遗漏了补丁，但本地 Git 替换对象把它显示为正确树。另一个任务的合入提交只从第二父链可达，本地 graft 把它显示在第一父链。
+- 性质：合入核对只接受目标分支的真实对象与提交关系。未经远端合入的本地改写无法让任务通过清理。
+- 属性用例：`plugins/scripts/worktree-primary-cleanliness.test.mjs`
+- 撤回后失败：在 `04ffeb28` 运行 `actual landing despite local Git replacements` 和 `locally grafted first-parent`，本地改写让两个无充分证据的任务均被删除。
+- 恢复后通过：替换对象无法遮掩实际树差异。检测到 graft 时拒绝使用本地改写后的历史，两个任务的目录、登记和分支均保留。
 
 ### 批量清理回收离线的分离工作树索引
 
