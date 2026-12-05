@@ -20,6 +20,14 @@
 - 撤回后失败：运行 `node --test --test-name-pattern 'materializes the Host and compiled' plugins/scripts/sync-release-policy.test.mjs`，副本前端实际值为 `development`，断言预期为 `production`，命令退出 1。
 - 恢复后通过：同一命令通过，物化副本的两处渠道均为 `production`，原客户端未被改写。
 
+### 打包阶段的插件构建环境
+
+- 输入范围：在正式包和 Dev 包的打包进程中设置一个只用于测试的公证变量，让真实中枢构建入口由子进程执行。
+- 性质：载荷编译继承打包所需环境，签名与公证变量限于其原有步骤。
+- 属性用例：`app/dsh-desktop-next/tests/prepare-payload.spec.ts`
+- 撤回后失败：运行 `corepack yarn vitest run tests/prepare-payload.spec.ts -t 'keeps the Host and More menu'`，两个渠道的真实编译子进程均观察到测试变量，预期为缺失，退出 1。
+- 恢复后通过：同一测试的两个渠道均通过，编译子进程只报告变量不存在。
+
 ### 升级时残留旧中枢安装
 
 - 输入范围：正式桌面包升级后，Profile 中仍安装同版本或更早的中枢，包含旧版受管依赖声明、模块链接和按包名保存的配置补丁。

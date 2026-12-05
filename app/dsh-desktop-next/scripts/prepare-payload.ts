@@ -14,6 +14,7 @@ import { packagingStep, packagingStepSync } from './packaging-step.ts'
 import { windowsCodePayload, writeWindowsCodeFiles } from './windows-asar-unpack.ts'
 import { windowsArchitecture } from './windows-architecture.ts'
 import { pluginReleaseChannel } from './build-info.mjs'
+import { withoutMacReleaseSecrets } from './release-preflight.ts'
 
 /**
  * Shell entries copied beside the dependency tree; `package.json` is written separately. OmniMux ships
@@ -461,7 +462,9 @@ export async function preparePayload(options: PreparePayloadOptions): Promise<De
     packagingStepSync('payload:build-omnimux-client', () => {
       const channel = pluginReleaseChannel(options.buildChannel)
       const result = spawnSync(process.execPath, [join(hub.source, 'scripts', 'build-client.mjs'),
-        '--package-dir', join(modules, hub.destination), '--release-channel', channel], { stdio: 'inherit' })
+        '--package-dir', join(modules, hub.destination), '--release-channel', channel], {
+        env: withoutMacReleaseSecrets(process.env), stdio: 'inherit',
+      })
       if (result.error) throw result.error
       if (result.status !== 0) throw new Error(`Next payload: OmniMux ${channel} client build exited with ${String(result.status)}`)
     })

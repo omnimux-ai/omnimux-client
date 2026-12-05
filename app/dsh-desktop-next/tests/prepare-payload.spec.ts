@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
@@ -15,7 +15,10 @@ import { DESKTOP_RUNTIME_FILE, physicalPayload, readDesktopRuntime, verifyPayloa
 import { completeApplication, FIXTURE_RELEASE, writeApplication, writePackage } from './runtime-fixture.ts'
 
 const roots: string[] = []
-afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
+afterEach(() => {
+  vi.unstubAllEnvs()
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
+})
 const unix = process.platform !== 'win32'
 const target = nextPackagingTarget(process.platform, process.arch)
 
@@ -132,7 +135,15 @@ it.each([
     mkdirSync(join(hub, path, '..'), { recursive: true })
     copyFileSync(join(hubSource, path), join(hub, path))
   }
-  symlinkSync(join(hubSource, 'scripts'), join(hub, 'scripts'), 'junction')
+  const compilerEnvironment = join(root, 'compiler-environment.txt')
+  const builder = pathToFileURL(join(hubSource, 'scripts/build-client.mjs')).href
+  mkdirSync(join(hub, 'scripts'))
+  writeFileSync(join(hub, 'scripts/build-client.mjs'), [
+    "import { writeFileSync } from 'node:fs'",
+    `writeFileSync(${JSON.stringify(compilerEnvironment)}, String(Object.hasOwn(process.env, 'APPLE_KEYCHAIN_PROFILE')))`,
+    `await import(${JSON.stringify(builder)})`,
+  ].join('\n'))
+  vi.stubEnv('APPLE_KEYCHAIN_PROFILE', 'fixture-not-a-credential')
   const manifestPath = join(desktop, 'package.json')
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
   manifest.dependencies.omnimux = '*'
@@ -140,6 +151,7 @@ it.each([
 
   const output = join(root, 'payload')
   await preparePayload({ desktopRoot: desktop, output, target, electronVersion: '44.0.0', buildChannel })
+  expect(readFileSync(compilerEnvironment, 'utf8')).toBe('false')
   const preparedHub = join(output, 'node_modules', 'omnimux')
   const bundle = readFileSync(join(preparedHub, client), 'utf8')
   // Evaluate the packaged menu with an empty registration list, before any profile overrides.
