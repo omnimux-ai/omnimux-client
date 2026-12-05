@@ -1056,6 +1056,32 @@ test('settings chat retry without a local binary leaves the selected CLI tool al
   }
 })
 
+test('an OAuth-only chat choice starts independently from the saved local model', async () => {
+  const value = { runtimeAgentId: 'codex', runtimeAgentModel: 'saved-local-model' }
+  const models = ['saved-local-model', 'current-chat-model']
+  const noop = () => {}
+  const calls = installFetch({
+    agents: [{
+      id: 'codex', name: 'Codex', installed: false, models,
+      subscription: { supported: true, connected: true, credentialStored: true, liveModels: models, isChatDefault: true },
+    }],
+    onAgentSelect: () => Response.json({ ok: true, composerConnected: true }),
+  })
+  const { document, root } = await mountElement(React.createElement(AgentPanel, {
+    t, value, scope: createScope(value), busy: false, active: true,
+    error: '', notice: '', setError: noop, setNotice: noop, setBusy: noop,
+  }))
+  try {
+    const selector = document.querySelector('#omx-agent-model-codex')
+    assert.equal(selector.value, '')
+    await click(byText(document, '设为聊天默认'))
+    const saved = calls.find((call) => call.path === '/omnimux/agents/select' && !call.body.checkOnly)
+    assert.deepEqual(saved.body, { id: 'codex', requireComposer: true, composerOnly: true })
+  } finally {
+    await act(async () => { root.unmount() })
+  }
+})
+
 test('Qwen settings keep the opaque ACP model ID on the local tool path', async () => {
   const modelId = 'qwen-route:v1:synthetic-model'
   const row = {

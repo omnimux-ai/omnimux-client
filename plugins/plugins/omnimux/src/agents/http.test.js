@@ -551,6 +551,29 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
     }
   })
 
+  it('leaves the previous default when an explicit Settings chat model has disappeared', async () => {
+    const chatDefault = { provider: 'openai-codex', model: 'current-chat-model' }
+    const harness = createFusionHarness({
+      initialCreds: [['llm-pi-ai/openai-codex', { kind: 'grant', payload: { accountId: 'fixture' } }]],
+      liveModelsByProvider: { 'openai-codex': [{ id: 'selected-chat-model' }, { id: chatDefault.model }] },
+    })
+    await harness.agentDefaultModel.saveSelection(chatDefault)
+    const handlers = register({ ...harness, probe: async () => ({ installed: false, version: '' }) })
+    const withdrawn = fakeRes()
+    await handlers.get('/omnimux/agents/select')(fakeReq('POST', {
+      id: 'codex', composerOnly: true, model: 'withdrawn-chat-model',
+    }), withdrawn)
+    assert.equal(withdrawn.status, 422)
+    assert.equal(withdrawn.body().error, 'composer-model-unavailable')
+    assert.deepEqual(harness.agentDefaultModel.selections, [chatDefault])
+    const selected = fakeRes()
+    await handlers.get('/omnimux/agents/select')(fakeReq('POST', {
+      id: 'codex', composerOnly: true, model: 'selected-chat-model',
+    }), selected)
+    assert.equal(selected.body().defaultModel, 'selected-chat-model')
+    assert.deepEqual(harness.agentDefaultModel.selections.at(-1), { provider: 'openai-codex', model: 'selected-chat-model' })
+  })
+
   it('saves only a currently selectable model for explicitly local text', async () => {
     const selected = 'working-model'
     const harness = createFusionHarness()

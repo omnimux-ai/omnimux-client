@@ -31,6 +31,7 @@ const COMPOSER_CATALOG_RETRIES = [0, 30, 150, 400, 800, 1000]
 function sendConnectionError(res, result) {
   const statuses = {
     'composer-models-unavailable': 503,
+    'composer-model-unavailable': 422,
     'composer-default-unavailable': 503,
     'cli-models-not-registered': 503,
     'cli-models-unavailable': 422,
@@ -256,7 +257,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
   }
 
   async function finishComposerConnection(agentId, activated, {
-    setAsDefault = true, matchModels = false, preserveDefault = false, signal, beginCommit,
+    setAsDefault = true, matchModels = false, composerOnly = false, requestedModel = '', signal, beginCommit,
   } = {}) {
     if (!activated.ok) return activated
     signal?.throwIfAborted()
@@ -288,9 +289,14 @@ export function registerAgentRoutes(webServer, deps = {}) {
     }
     signal?.throwIfAborted()
     if (!models.length) return { ok: false, error: 'composer-models-unavailable', providerId }
+    const explicitModel = composerOnly ? requestedModel : ''
+    if (explicitModel && !models.some(({ id }) => id === explicitModel)) {
+      return { ok: false, error: 'composer-model-unavailable', providerId }
+    }
+    const preserveDefault = composerOnly && !explicitModel
     const defaults = setAsDefault || preserveDefault ? getAgentDefaultModel() : undefined
     const current = preserveDefault ? defaults?.currentSelection?.() : undefined
-    const preferred = current?.provider === providerId ? current.model : activated.defaultModel
+    const preferred = explicitModel || (current?.provider === providerId ? current.model : activated.defaultModel)
     const result = { ...activated, models: models.map((item) => item.id), defaultModel: pickSubscriptionModel(spec, models, preferred) }
     if (setAsDefault) {
       beginCommit?.()
@@ -357,7 +363,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
         },
       })
       return finishComposerConnection(agentId, activated, {
-        setAsDefault, signal, beginCommit, preserveDefault: composerOnly && !model,
+        setAsDefault, signal, beginCommit, composerOnly, requestedModel: model,
       })
     }),
   })
@@ -655,7 +661,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
             },
           })
           const activated = await finishComposerConnection(agent.id, prepared, {
-            setAsDefault, matchModels: true, preserveDefault: composerOnly && !model,
+            setAsDefault, matchModels: true, composerOnly, requestedModel: model,
           })
           if (!activated.ok) {
             sendConnectionError(res, activated)
@@ -963,7 +969,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
           }
           const activated = await finishComposerConnection(agent.id, {
             ok: true, providerId: QWEN_CLI_PROVIDER, models: modelIds, defaultModel,
-          }, { setAsDefault, matchModels: true, preserveDefault: composerOnly && !model })
+          }, { setAsDefault, matchModels: true, composerOnly, requestedModel: model })
           if (!activated.ok) {
             sendConnectionError(res, activated)
             return
@@ -1038,7 +1044,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
                   },
                 })
                 activated = await finishComposerConnection(agent.id, prepared, {
-                  setAsDefault, matchModels: Boolean(cliModels), preserveDefault: composerOnly && !model,
+                  setAsDefault, matchModels: Boolean(cliModels), composerOnly, requestedModel: model,
                 })
               }
             })

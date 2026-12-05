@@ -46,6 +46,7 @@ function formatAgentError(t, errorOrCode) {
     case 'credentials-unavailable':
       return t('runtime.credentialsUnavailable')
     case 'cli-model-unavailable':
+    case 'composer-model-unavailable':
       return t('runtime.cliModelUnavailable')
     case 'cli-models-unavailable':
     case 'cli-models-not-registered':
@@ -246,6 +247,7 @@ function AgentPanel({
     ? value.runtimeAgentModel
     : ''
   const [agentModel, setAgentModel] = useState(initialAgentModel)
+  const [chatOnlyModel, setChatOnlyModel] = useState('')
   const [testedId, setTestedId] = useState('')
   const [updates, setUpdates] = useState({})
   const [updatingId, setUpdatingId] = useState('')
@@ -426,7 +428,7 @@ function AgentPanel({
     const code = error instanceof Error ? error.message : error
     if ([
       'cli-account-changed', 'cli-model-unavailable', 'cli-models-unavailable', 'cli-models-not-registered',
-      'composer-models-unavailable', 'composer-default-unavailable', 'credential-missing',
+      'composer-models-unavailable', 'composer-model-unavailable', 'composer-default-unavailable', 'credential-missing',
       'runtime-settings-conflict', 'runtime-settings-unavailable',
     ].includes(code)) {
       void refreshAgents({ silent: true })
@@ -780,7 +782,8 @@ function AgentPanel({
 
   const handleModelChange = (nextModel) => {
     if (busy) return
-    setAgentModel(nextModel)
+    if (chatOnlyFooter) setChatOnlyModel(nextModel)
+    else setAgentModel(nextModel)
     setTestedId('')
   }
 
@@ -838,9 +841,10 @@ function AgentPanel({
   const agentModels = Array.isArray(selectorCatalog?.models)
     ? [...new Set(selectorCatalog.models.filter((model) => typeof model === 'string' && model.trim()))]
     : []
-  const visibleModel = agentModels.includes(agentModel) ? agentModel : ''
+  const selectedModel = chatOnlyFooter ? chatOnlyModel : agentModel
+  const visibleModel = agentModels.includes(selectedModel) ? selectedModel : ''
   const modelOptions = [
-    { value: '', label: t('runtime.cliDefaultSetting') },
+    { value: '', label: t(chatOnlyFooter ? 'runtime.chatModelAutomatic' : 'runtime.cliDefaultSetting') },
     ...agentModels.map((model) => ({ value: model, label: model })),
   ]
 
@@ -936,6 +940,7 @@ function AgentPanel({
                     if (!selectable) return
                     if (row.id !== selectedAgent) {
                       setAgentModel(row.id === value.runtimeAgentId ? (value.runtimeAgentModel || '') : '')
+                      setChatOnlyModel('')
                     }
                     setSelectedAgent(row.id)
                     setTestedId('')
