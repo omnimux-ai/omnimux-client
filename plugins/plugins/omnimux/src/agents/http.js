@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { sendJson, readJsonBody } from '../auth/http-routes.js'
 import { assertLocalWrite, readOriginHeaders } from '../apps/origin.js'
 import { requestRejection } from '../host/request-authorization.js'
@@ -76,6 +77,33 @@ async function readId(req) {
   return body && typeof body.id === 'string' ? body.id.trim() : ''
 }
 
+function settingAt(value, [field, key]) {
+  return key === undefined ? value?.[field] : value?.[field]?.[key]
+}
+
+async function restoreAgentTextBinding(settings, previous, applied, agentId, source) {
+  const bindingPaths = [['runtimeAgentId'], ['runtimeAgentModel'], ['runtimeAgentVerified'], ['scenarioBindings', 'text']]
+  const sourcePath = ['cliCatalogSources', agentId]
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const latest = findDescriptor(settings.describe(), NAMESPACE)
+    if (!latest) throw new Error('settings-unavailable')
+    const stillApplied = (path) => isDeepStrictEqual(settingAt(latest.value, path), settingAt(applied, path))
+    const paths = bindingPaths.every(stillApplied) ? [...bindingPaths] : []
+    if (source !== undefined && stillApplied(sourcePath)) paths.push(sourcePath)
+    const ops = paths.map((path) => {
+      const value = settingAt(previous, path)
+      return value === undefined ? { op: 'unset', path } : { op: 'set', path, value }
+    })
+    if (!ops.length) return
+    try {
+      await settings.mutate(NAMESPACE, ops, latest.revision)
+      return
+    } catch (error) {
+      if (error?.code !== 'SETTINGS_CONFLICT' || attempt > 0) throw error
+    }
+  }
+}
+
 async function bindAgentTextSettings(settings, agentId, model = '', { source, expectedRevision } = {}) {
   if (!settings || typeof settings.describe !== 'function' || typeof settings.update !== 'function') {
     return false
@@ -111,15 +139,7 @@ async function bindAgentTextSettings(settings, agentId, model = '', { source, ex
     }
     try {
       await settings.update(NAMESPACE, patch, descriptor.revision)
-      return async () => {
-        const latest = findDescriptor(settings.describe(), NAMESPACE)
-        if (latest?.revision !== descriptor.revision + 1) return
-        try {
-          await settings.replace(NAMESPACE, descriptor.user ?? current, latest.revision)
-        } catch (error) {
-          if (error?.code !== 'SETTINGS_CONFLICT') throw error
-        }
-      }
+      return () => restoreAgentTextBinding(settings, descriptor.user ?? current, patch, agentId, source)
     } catch (error) {
       if (error && typeof error === 'object' && error.code === 'SETTINGS_CONFLICT' && attempt === 0) {
         if (expectedRevision !== undefined) throw Object.assign(new Error('配置已变化，请重新检查'), { status: 409 })
@@ -302,16 +322,16 @@ export function registerAgentRoutes(webServer, deps = {}) {
       const credentialStored = await hasStoredSubscriptionRecord(credentials, spec.recordKey)
       const cliOwned = findDescriptor(settings?.describe?.(), NAMESPACE)?.value?.cliCatalogSources?.[agent.id] === 'cli'
       const catalogScan = catalogScans.get(agent.id)
-      if (catalogScan && cliOwned && credentialStored && row.installed) {
+      if (catalogScan && cliOwned && credentialStored) {
         const changed = await withConnectionMutation(agent.id, async () => {
           const active = findDescriptor(settings?.describe?.(), NAMESPACE)?.value?.cliCatalogSources?.[agent.id] === 'cli'
           const cli = readCliGrant(agent.id, { cliSignedIn: auth.state === 'signed-in' })
-          if (!active || !cli?.ok || !sameCliAccount(catalogScan.grant, cli.grant)
-            || !sameCliAccount(await credentials?.readRecord?.(spec.recordKey), cli.grant)
-            || latestCatalogScans.get(agent.id) !== catalogScan.token) return false
+          const matchedAccount = cli?.ok && sameCliAccount(catalogScan.grant, cli.grant)
+            && sameCliAccount(await credentials?.readRecord?.(spec.recordKey), cli.grant)
+          if (!active || latestCatalogScans.get(agent.id) !== catalogScan.token) return false
           const profile = readPiAiProviderProfile(settings, configEditor, spec.providerId)
           if (profile?.apiKeyEnv) return false
-          const models = modelEntries ?? (row.models ?? []).map((id) => ({ id }))
+          const models = row.installed && matchedAccount ? (modelEntries ?? (row.models ?? []).map((id) => ({ id }))) : []
           if (!models.length) {
             if (!profile) return false
             const removed = await deactivateSubscriptionRoute({ settings, configEditor, credentials, agentId: agent.id, deleteCredential: false })
@@ -384,7 +404,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
             if (sources?.[id] !== 'cli') continue
             latestCatalogScans.set(id, token)
             const before = readCliGrant(id, { cliSignedIn: false })
-            if (before?.ok) catalogScans.set(id, { grant: before.grant, token })
+            catalogScans.set(id, { grant: before?.ok ? before.grant : null, token })
           }
         }
         const agents = await withAuthAndSubscription(await scan({ refresh }), catalogScans)

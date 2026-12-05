@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
+import { isDeepStrictEqual, promisify } from 'node:util'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
@@ -244,32 +244,8 @@ function codexVisibleModels(payload) {
   return [...models.values()]
 }
 
-async function readCodexModelCache(env) {
-  const codexHome = env.CODEX_HOME || path.join(env.HOME || os.homedir(), '.codex')
-  if (!path.isAbsolute(codexHome)) return null
-  let file
-  try {
-    file = await fs.promises.open(path.join(codexHome, 'models_cache.json'), 'r')
-    const info = await file.stat()
-    if (!info.isFile() || info.size > CODEX_MODELS_MAX_BUFFER) return null
-    const buffer = Buffer.alloc(info.size)
-    const { bytesRead } = await file.read(buffer)
-    return JSON.parse(buffer.toString('utf8', 0, bytesRead))
-  } catch {
-    // Missing or malformed cache cannot corroborate the CLI's catalogue.
-    return null
-  } finally {
-    await file?.close()
-  }
-}
-
-function sameModelIds(first, second) {
-  const ids = new Set(second.map((row) => row.id))
-  return first.length === ids.size && first.every((row) => ids.has(row.id))
-}
-
 /** Codex may return the bundled catalogue with exit 0 when online resolution fails. */
-async function probeCodexCliModels({ bin, env }, { run = execFileAsync, readCache = readCodexModelCache } = {}) {
+async function probeCodexCliModels({ bin, env }, { run = execFileAsync } = {}) {
   const query = async (args) => {
     const { stdout } = await run(bin, args, {
       timeout: 10000,
@@ -277,19 +253,16 @@ async function probeCodexCliModels({ bin, env }, { run = execFileAsync, readCach
       encoding: 'utf8',
       env,
     })
-    return codexVisibleModels(JSON.parse(stdout))
+    return JSON.parse(stdout)
   }
   try {
     const reported = await query(['debug', 'models'])
-    if (reported.length === 0) return []
+    const models = codexVisibleModels(reported)
+    if (models.length === 0) return []
     const bundled = await query(['debug', 'models', '--bundled'])
-    if (!sameModelIds(reported, bundled)) return reported
-
-    const cache = await readCache(env)
-    const age = Date.now() - Date.parse(cache?.fetched_at)
-    return age >= 0 && age < MODEL_CACHE_TTL_MS && sameModelIds(reported, codexVisibleModels(cache))
-      ? reported
-      : []
+    // The raw command strips catalogue provenance. Let Codex validate its own
+    // account-scoped cache and treat indistinguishable bundled output as unavailable.
+    return Array.isArray(bundled?.models) && !isDeepStrictEqual(reported.models, bundled.models) ? models : []
   } catch {
     // An older CLI or a failed query does not establish a model catalogue.
     return []

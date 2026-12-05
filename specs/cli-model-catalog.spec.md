@@ -7,7 +7,7 @@
 - 基线查验中，Codex CLI 输出的 8 个可见模型与安装包带的 9 个模型仅有 5 个重合。设置页的扫描结果会被已接通的宿主目录覆盖，主对话框读 DSH 的模型目录。
 - 复用主对话框的宿主目录与模型变更事件。CLI 接入用 CLI 返回的模型替换该线路的内置目录，独立的应用内 OAuth 沿用其本身的模型目录。已选模型必须存在于对应线路的有效清单。 [DSH LLM 适配契约](https://deepseek-harness.github.io/deepseek-harness/develop/practice/llm-adapter)
 - Codex CLI 提供可见的模型 slug。Claude Code 的 Agent SDK 初始化响应提供模型选择值，也可提供实际请求 ID。Kimi Code CLI 提供配置中的模型别名和请求 ID。Qwen Code 的 ACP 会话提供可用模型和原生选择标识。后者应由 Qwen CLI 自身分派，现有宿主无 Qwen CLI 授权适配器。 [Claude ModelInfo](https://code.claude.com/docs/en/agent-sdk/typescript#modelinfo) [Kimi provider list](https://github.com/MoonshotAI/kimi-code/blob/1c142a007c/apps/kimi-code/src/cli/sub/provider.ts#L128-L139) [Qwen ACP 模型标识](https://github.com/QwenLM/qwen-code/blob/v0.26.9/packages/cli/src/utils/acpModelUtils.ts#L52-L94)
-- 在隔离 Electron 冷启动观察到 Codex CLI 成功退出并只返回随 CLI 发布的清单。对照 CLI 的 `--bundled` 输出区分该情况。若两个可见清单相同，只有同一 CLI 目录中最近获取的清单能佐证时才接入。 [Codex CLI 实现](https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/cli/src/main.rs)
+- 在隔离 Electron 冷启动观察到 Codex CLI 成功退出并只返回随 CLI 发布的清单。若原始模型清单与 `--bundled` 输出一致，则显示为暂不可用。Codex CLI 自己按当前授权验证内部缓存，应用不再单独读取缓存判断。 [Codex CLI 实现](https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/cli/src/main.rs) [Codex 目录来源及缓存](https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/models-manager/src/manager.rs)
 - 宿主记录订阅接入来源。重扫只更新同账号的 CLI 接入，目录为空时保留授权并撤下宿主模型，下一次有效重扫可恢复。原有连接可以通过明确复用本机登录接入此流程。
 - Kimi 的受管目录与可导入授权使用同一 `KIMI_CODE_HOME`。只接入与宿主订阅对应的文件凭据，Claude 文件授权跟随 `CLAUDE_CONFIG_DIR`。 [Kimi 数据目录](https://github.com/MoonshotAI/kimi-code/blob/1c142a007c/docs/en/configuration/data-locations.md#data-root-directory) [Claude 配置目录](https://code.claude.com/docs/en/settings)
 
@@ -42,11 +42,11 @@
 
 ### Codex CLI 随包回退
 
-- 输入范围：CLI 默认输出与 `--bundled` 的可见模型相同，CLI 缓存缺失、过期或为近期取得的同一清单。
-- 性质：随包回退时返回空清单。近期缓存能确认模型来源时保留 CLI 实际返回的清单。
+- 输入范围：CLI 默认输出与随包清单相同，旁观缓存来自旧账号。另有 ID 相同但模型元数据不同的 CLI 输出。
+- 性质：无法区分来源的随包清单返回空。CLI 输出具备不同元数据时保留其目录，即使模型 ID 相同。
 - 属性用例：`plugins/plugins/omnimux/src/agents/model-source.test.js`
-- 撤回后失败：保持三种缓存输入，未区分随包回退时首个没有缓存的样本仍返回 `same-visible-id`。
-- 恢复后通过：当前实现仅在近期缓存能佐证时保留相同清单，专项和接入用例共 38 项通过。
+- 撤回后失败：对照旧提交，上一账号近期缓存使同值随包目录返回 `same-visible-id`，元数据不同的真实 CLI 结果被误判为空。2 项失败。
+- 恢复后通过：2 项均通过，产品只消费 CLI 的输出，不读旧缓存作佐证。
 
 ### 已连接线路目录为空
 
@@ -58,19 +58,19 @@
 
 ### CLI 连接重扫与来源隔离
 
-- 输入范围：同账号和不同账号的 CLI 授权，来自 CLI 或应用内 OAuth 的宿主连接，旧连接未记录来源，以及非空或空的模型探测结果。
-- 性质：匹配的 CLI 接入重扫同步新增和撤下的模型，失败时保留已绑定账号供恢复。应用内 OAuth 与未知来源的旧线路需要显式选择本机登录才采用 CLI 清单。
+- 输入范围：同账号和不同账号的 CLI 授权，来自 CLI 或应用内 OAuth 的宿主连接，旧连接未记录来源，非空或空的模型探测结果，以及本机 CLI 已退出授权。
+- 性质：匹配的 CLI 接入重扫同步新增和撤下的模型。退出本机授权也撤下目录，保留宿主凭据以便重新接入。应用内 OAuth 与未知来源的旧线路需要显式选择本机登录才采用 CLI 清单。
 - 属性用例：`plugins/plugins/omnimux/src/agents/http.test.js`
-- 撤回后失败：在初次候选实现上，重扫返回退役模型，已连接的同账号 OAuth 路线被 CLI 模型覆盖。
-- 恢复后通过：相同输入的重扫和重新选择用例均通过，连接恢复时保留原凭据和选择偏好。
+- 撤回后失败：在初次候选实现上，重扫返回退役模型，已连接的同账号 OAuth 路线被 CLI 模型覆盖。退出本机登录后重扫仍返回 `live`。
+- 恢复后通过：重扫和重新选择用例均通过。退出本机登录时两处清单均为空且保留宿主凭据。
 
 ### CLI 注册失败后的授权状态
 
-- 输入范围：已存在的或全新的订阅、宿主目录注册失败、凭据写入失败，以及导入期间另一授权提交新凭据。
-- 性质：先验证目录，再持凭据锁核对原记录并提交授权。失败恢复线路及本次写入的绑定，保留其他授权提交的凭据。
+- 输入范围：已存在的或全新的订阅、宿主目录注册失败、凭据写入失败，以及导入期间另一授权提交新凭据、保存无关设置或配置 API 渠道。
+- 性质：先验证目录，再持凭据锁核对原记录并提交授权。失败恢复线路及仍由本次导入持有的绑定字段，保留其他授权、无关的设置变更及新写入的显式 API 渠道。
 - 属性用例：`plugins/plugins/omnimux/src/agents/http.test.js`
-- 撤回后失败：原有实现的失败注册留下本次导入凭据和线路。先写凭据再删除的候选实现会删除并发提交的 OAuth 凭据。
-- 恢复后通过：失败注册保留原值及并发授权。配套用例覆盖提交前凭据已变化时返回 409，以及提交失败时恢复绑定和线路。
+- 撤回后失败：原有实现的失败注册留下本次导入凭据和线路。先写凭据再删除的候选实现会删除并发提交的 OAuth 凭据。只按整个设置版本回滚的候选在并发保存无关设置时留下绑定。无条件撤下线路会删除并发配置的 API 渠道。
+- 恢复后通过：失败注册保留原值及并发授权。提交前凭据变化时返回 409，写入失败时恢复文本绑定并且保留新设置和显式 API 渠道。
 
 ### Qwen Code 探测期间断开
 
@@ -144,7 +144,7 @@
 - `plugins/plugins/omnimux/src/agents/model-source.test.js` :: `scanLocalAgents model provenance`
 - `plugins/plugins/omnimux/src/agents/model-source.test.js` :: `names live and preset sources per row`
 
-原有 Codex 用例从文件读取模型，命令失效时仍预期缓存或预设 ID。现由 CLI 命令决定目录，成功结果仍过滤隐藏、未标记、重复及不安全的 ID。缓存仅在命令返回的可见集合与随包目录相同且近期缓存能够佐证时使用，命令失败或输出无效返回空列表。Kimi 改用实际 CLI 返回的受管目录，Claude 改用初始化协议报告的具体模型 ID。
+原有 Codex 用例从文件读取模型，命令失效时仍预期缓存或预设 ID。现由 CLI 命令决定目录，成功结果仍过滤隐藏、未标记、重复及不安全的 ID。命令失败、输出无效或与随包目录完全一致时返回空列表。Kimi 改用实际 CLI 返回的受管目录，Claude 改用初始化协议报告的具体模型 ID。
 
 - `plugins/plugins/omnimux/src/agents/local.test.js` :: `probeAgentModels isolated file coverage`
 - `plugins/plugins/omnimux/src/agents/local.test.js` :: `correctly extracts visibility === "list" models and filters out "hide" models`

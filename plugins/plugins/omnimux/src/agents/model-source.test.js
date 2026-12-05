@@ -114,16 +114,28 @@ describe('CLI model discovery and cache', () => {
     assert.equal(cacheReads, 0)
   })
 
-  it('distinguishes native bundled fallback from a matching verified CLI cache', async () => {
+  it('leaves an identical bundled response unavailable despite a recent cache for an earlier account', async () => {
     const models = [{ slug: 'same-visible-id', visibility: 'list' }]
     const run = async () => ({ stdout: JSON.stringify({ models }) })
-    for (const { cache, expected } of [
-      { cache: null, expected: [] },
-      { cache: { models, fetched_at: '2000-01-01T00:00:00.000Z' }, expected: [] },
-      { cache: { models, fetched_at: new Date().toISOString() }, expected: [{ id: 'same-visible-id' }] },
-    ]) {
-      assert.deepEqual(await probeAgentModelsDetailed('codex', { command, run, readCache: async () => cache }), expected)
-    }
+    let cacheReads = 0
+    const result = await probeAgentModelsDetailed('codex', {
+      command,
+      run,
+      readCache: async () => {
+        cacheReads += 1
+        return { models, identity: 'previous-account-fixture', fetched_at: new Date().toISOString() }
+      },
+    })
+    assert.deepEqual(result, [])
+    assert.equal(cacheReads, 0)
+  })
+
+  it('preserves a CLI response with the same IDs and different metadata from the bundle', async () => {
+    const run = async (_bin, args) => ({ stdout: JSON.stringify({ models: [
+      { slug: 'same-visible-id', visibility: 'list', display_name: args.includes('--bundled') ? 'Bundled' : 'CLI returned' },
+    ] }) })
+    const result = await probeAgentModelsDetailed('codex', { command, run, readCache: async () => null })
+    assert.deepEqual(result, [{ id: 'same-visible-id', name: 'CLI returned' }])
   })
 
   it('reports an unavailable list when a command fails or returns unusable data', async () => {

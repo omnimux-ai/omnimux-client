@@ -59,6 +59,15 @@ function findPiAiConfigEntry(configEditor) {
   }
 }
 
+function profileFromDescriptor(descriptor, routeId) {
+  const effective = descriptor.value?.providers?.[routeId]
+  if (isPlainObject(effective)) return effective
+  const base = descriptor.base?.providers?.[routeId]
+  const user = descriptor.user?.providers?.[routeId]
+  if (!isPlainObject(base) && !isPlainObject(user)) return null
+  return { ...(isPlainObject(base) ? base : {}), ...(isPlainObject(user) ? user : {}) }
+}
+
 /**
  * Read the effective `llm-pi-ai` provider profile for one route id without
  * throwing when the settings service is unavailable.
@@ -72,21 +81,7 @@ export function readPiAiProviderProfile(settings, configEditor, routeId) {
   if (settings && typeof settings.describe === 'function') {
     try {
       const descriptor = findDescriptor(settings.describe(), PI_AI_NAMESPACE)
-      if (descriptor) {
-        const effectiveProviders = isPlainObject(descriptor.value?.providers) ? descriptor.value.providers : null
-        if (effectiveProviders && isPlainObject(effectiveProviders[routeId])) {
-          return effectiveProviders[routeId]
-        }
-        const userProviders = isPlainObject(descriptor.user?.providers) ? descriptor.user.providers : null
-        const baseProviders = isPlainObject(descriptor.base?.providers) ? descriptor.base.providers : null
-        if (userProviders?.[routeId] || baseProviders?.[routeId]) {
-          return {
-            ...(isPlainObject(baseProviders?.[routeId]) ? baseProviders[routeId] : {}),
-            ...(isPlainObject(userProviders?.[routeId]) ? userProviders[routeId] : {}),
-          }
-        }
-        return null
-      }
+      if (descriptor) return profileFromDescriptor(descriptor, routeId)
     } catch (error) {
       if (process.env.OMNIMUX_DEBUG) console.debug('[omnimux] llm-route-sync describe failed:', error?.message || 'error')
     }
@@ -99,12 +94,13 @@ export function readPiAiProviderProfile(settings, configEditor, routeId) {
 /**
  * Atomically set or unset one `providers.<routeId>` entry in `llm-pi-ai` while
  * preserving `providers.omnimux` and every unrelated route untouched.
- * @param {{ settings?: any, configEditor?: any, routeId: string, value: Record<string, unknown> | undefined }} input
+ * @param {{ settings?: any, configEditor?: any, routeId: string, value: Record<string, unknown> | undefined, protectApiKey?: boolean }} input
  * @returns {Promise<{ ok: boolean, changed: boolean, reason: string, error?: unknown }>}
  */
-export async function mutatePiAiProviderRoute({ settings, configEditor, routeId, value }) {
+export async function mutatePiAiProviderRoute({ settings, configEditor, routeId, value, protectApiKey = false }) {
   if (!routeId) return { ok: false, changed: false, reason: 'invalid-route' }
 
+  const apiKeyRoute = { ok: false, changed: false, reason: 'api-key-route-exists' }
   const op = value === undefined
     ? { op: 'unset', path: ['providers', routeId] }
     : { op: 'set', path: ['providers', routeId], value }
@@ -119,6 +115,7 @@ export async function mutatePiAiProviderRoute({ settings, configEditor, routeId,
         return { ok: false, changed: false, reason: 'describe-failed', error }
       }
       if (!descriptor) break
+      if (protectApiKey && nonEmptyString(profileFromDescriptor(descriptor, routeId)?.apiKeyEnv)) return apiKeyRoute
       if (value === undefined) {
         const userHas = isPlainObject(descriptor.user?.providers) && Object.prototype.hasOwnProperty.call(descriptor.user.providers, routeId)
         const baseHas = isPlainObject(descriptor.base?.providers) && Object.prototype.hasOwnProperty.call(descriptor.base.providers, routeId)
@@ -152,6 +149,7 @@ export async function mutatePiAiProviderRoute({ settings, configEditor, routeId,
         return { ok: false, changed: false, reason: 'describe-failed', error }
       }
       if (!descriptor) break
+      if (protectApiKey && nonEmptyString(profileFromDescriptor(descriptor, routeId)?.apiKeyEnv)) return apiKeyRoute
       try {
         await settings.update(PI_AI_NAMESPACE, { providers: { [routeId]: value } }, descriptor.revision)
         return { ok: true, changed: true, reason: 'updated' }
@@ -170,13 +168,19 @@ export async function mutatePiAiProviderRoute({ settings, configEditor, routeId,
     const entry = findPiAiConfigEntry(configEditor)
     if (!entry) return { ok: false, changed: false, reason: 'namespace-absent' }
     try {
-      await configEditor.edit(entry, (raw) => {
+      let blocked = false
+      await configEditor.edit(entry, (raw, inherited) => {
         const config = isPlainObject(raw) ? raw : {}
         const providers = isPlainObject(config.providers) ? { ...config.providers } : {}
+        if (protectApiKey && nonEmptyString(profileFromDescriptor({ user: config, base: inherited }, routeId)?.apiKeyEnv)) {
+          blocked = true
+          return raw
+        }
         if (value === undefined) delete providers[routeId]
         else providers[routeId] = value
         return { ...config, providers }
       })
+      if (blocked) return apiKeyRoute
       return { ok: true, changed: true, reason: value === undefined ? 'unset-config-editor' : 'set-config-editor' }
     } catch (error) {
       console.warn('[omnimux] llm-route-sync configEditor edit failed:', error instanceof Error ? error.message : String(error))
@@ -319,7 +323,7 @@ export async function activateSubscriptionRoute({
   let rollbackBinding
   let routeWritten = false
   let complete = false
-  const route = { settings, configEditor, routeId: spec.providerId }
+  const route = { settings, configEditor, routeId: spec.providerId, protectApiKey: true }
   try {
     const written = await mutatePiAiProviderRoute({ ...route, value: profile })
     if (!written.ok) return { ok: false, error: written.reason || 'route-write-failed', providerId: spec.providerId }
@@ -359,7 +363,7 @@ export async function activateSubscriptionRoute({
       } finally {
         if (routeWritten) {
           const restored = await mutatePiAiProviderRoute({ ...route, value: existing ?? undefined })
-          if (!restored.ok) throw new Error('cli-catalog-rollback-failed')
+          if (!restored.ok && restored.reason !== 'api-key-route-exists') throw new Error('cli-catalog-rollback-failed')
         }
       }
     }
@@ -401,7 +405,9 @@ export async function deactivateSubscriptionRoute({
     configEditor,
     routeId: spec.providerId,
     value: undefined,
+    protectApiKey: true,
   })
+  if (removed.reason === 'api-key-route-exists') return { ok: true, providerId: spec.providerId, routeRemoved: false }
   return {
     ok: removed.ok,
     providerId: spec.providerId,
@@ -429,6 +435,7 @@ export async function reconcileSubscriptionRoutes({ settings, configEditor, cred
       configEditor,
       routeId: spec.providerId,
       value: undefined,
+      protectApiKey: true,
     })
     if (res.ok && res.changed) removed.push(spec.providerId)
   }
