@@ -77,7 +77,7 @@ function createFixture(t, { withContract }) {
     git('-C', worktree, 'add', '.')
     git('-C', worktree, 'commit', '-m', 'feat: fixture')
     const head = git('-C', worktree, 'rev-parse', 'HEAD')
-    git('push', 'origin', `agent/${name}`)
+    git('push', '--set-upstream', 'origin', `agent/${name}`)
     execFileSync('git', ['--git-dir', remote, 'update-ref', 'refs/heads/main', head], { encoding: 'utf8' })
     writeFileSync(
       join(bin, 'gh'),
@@ -139,7 +139,6 @@ test('remove cleans the worktree and reports why materialization was skipped', (
   const { worktree } = f.mergeFeature('plugin-feature')
   mkdirSync(join(f.repo, 'plugins/plugins/omnimux'), { recursive: true })
   writeFileSync(join(f.repo, 'plugins/plugins/omnimux/stray.js'), 'export const stray = 1\n')
-  writeFileSync(join(f.bin, 'gh'), '#!/bin/sh\necho MERGED\n', { mode: 0o755 })
 
   const result = spawnSync('bash', ['scripts/worktree.sh', 'remove', 'plugin-feature', '--pr', '9105'], {
     cwd: f.repo,

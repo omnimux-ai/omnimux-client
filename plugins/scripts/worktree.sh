@@ -6,7 +6,7 @@
 # Implements standardized worktree contracts:
 #   1. Primary checkout stays clean on default branch (main/master/omnimux).
 #   2. Task work lives strictly in <repo>/.worktrees/<task>.
-#   3. Remove task worktrees only after merge and applicable acceptance, or abandon.
+#   3. Remove task worktrees only after merge and applicable acceptance, using Git's normal deletion checks.
 #   4. Worktrees MUST NOT be created as repository siblings or long-lived in /tmp.
 #   5. Task naming strictly conforms to ASCII kebab-case (^[a-z0-9][a-z0-9-]*$).
 #
@@ -93,47 +93,6 @@ die() { echo "worktree.sh: ❌ $*" >&2; exit 1; }
 say() { echo "==> $*"; }
 
 # -----------------------------------------------------------------------------
-# Worktree evidence archive (#3820)
-# -----------------------------------------------------------------------------
-
-# Fixed destination for evidence taken from a worktree right before it is removed.
-# Kept inside the repo's .tmp/ (an existing scratch allowlist) so the data survives
-# the task and can be inspected later.
-ARCHIVE_ROOT="${ROOT}/.tmp/worktree-archive"
-
-# Copy a worktree's task-owned, never-committed evidence somewhere durable before
-# the directory disappears. Only the task's own untracked specs and its tracked diff
-# are kept — never the whole specs/ tree, which every worktree carries from main.
-# Failure is reported loudly but does not block removal: losing the archive is worse
-# than a noisy line, but blocking delivery on it would be worse still.
-archive_worktree_evidence() {
-  local wt="$1" task="$2"
-  [ -d "${wt}" ] || return 0
-  local dest="${ARCHIVE_ROOT}/${task}"
-  local specs tracked
-  specs=$(git -C "${wt}" status --porcelain -uall 2>/dev/null \
-    | awk '$1=="??"{print $2}' | grep -E '^specs/.*\.md$' || true)
-  tracked=$(git -C "${wt}" diff --stat 2>/dev/null | tail -1)
-  if [ -z "${specs}" ] && [ -z "${tracked}" ]; then
-    return 0
-  fi
-  mkdir -p "${dest}" 2>/dev/null || {
-    echo "worktree.sh: ⚠️  无法创建证据归档目录 ${dest}；继续删除 worktree，未归档内容将丢失。" >&2
-    return 0
-  }
-  local f
-  for f in ${specs}; do
-    local base
-    base=$(basename "${f}")
-    cp "${wt}/${f}" "${dest}/${base}" 2>/dev/null \
-      || echo "worktree.sh: ⚠️  归档失败 ${f}" >&2
-  done
-  git -C "${wt}" diff > "${dest}/tracked-changes.patch" 2>/dev/null || true
-  printf '%s\n' "${tracked}" > "${dest}/tracked-changes.summary" 2>/dev/null || true
-  say "已归档本任务证据 → ${dest} ($(ls -1 "${dest}" 2>/dev/null | wc -l | tr -d ' ') 个文件)"
-}
-
-# -----------------------------------------------------------------------------
 # 可选：SAG 语义索引随任务工作树清理（#4060）
 # -----------------------------------------------------------------------------
 # 本仓的开发都在 .worktrees/<task> 里进行，而 SAG 的根是「父目录吸收子目录」，
@@ -198,29 +157,22 @@ sag_collect_orphans() {
 audit_worktrees() {
   local remote_branch="${REMOTE}/${DEFAULT_BRANCH}"
   say "巡检 worktree（基线 ${remote_branch}）"
-  local name wt branch ahead tracked untracked verdict
+  local name wt branch ahead status verdict
   for wt in "${PRIMARY_WT_DIR}"/*; do
     [ -d "${wt}" ] || continue
     name=$(basename "${wt}")
     branch=$(git -C "${wt}" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
     [ -n "${branch}" ] || continue
-    # ahead 只覆盖已提交差异；本仓允许改动以未提交形式留在 worktree，
-    # 所以还要看工作区本身，否则会把「做了一半、没提交」的任务判成可清理（#3829）。
-    # 注意 `grep -vE` 无匹配时退出码为 1，pipefail 下会中断整个脚本，故加 `|| true`。
-    tracked=$(git -C "${wt}" diff --name-only 2>/dev/null | wc -l | tr -d ' ' || true)
-    untracked=$(git -C "${wt}" status --porcelain -uall 2>/dev/null \
-      | awk '$1=="??"{print $2}' | grep -vE '^specs/.*\.md$' | wc -l | tr -d ' ' || true)
-    tracked=${tracked:-0}
-    untracked=${untracked:-0}
     if [ "${branch}" = "${DEFAULT_BRANCH}" ]; then
       verdict="保留：分支是 ${DEFAULT_BRANCH}，需人工判断"
     elif [ "${wt}" = "${ROOT}" ]; then
-      # 当前所在的 worktree 还没提交时 ahead 也是 0，不能据此判可清理。
       verdict="保留：这是当前所在 worktree"
-    elif [ "${tracked}" -gt 0 ] || [ "${untracked}" -gt 0 ]; then
-      # 已跟踪文件被改 = 真实未交付工作；未跟踪的非 spec 文件同样保守保留。
-      # 只有未跟踪的 specs/*.md 不算「有活」——那是契约要求的常态，ship 会归档。
-      verdict="保留：有未提交改动（tracked=${tracked} untracked=${untracked}）"
+    elif [ "${branch}" = "HEAD" ]; then
+      verdict="保留：分离 HEAD，需要本次合入的 PR"
+    elif ! status="$(cleanup_worktree_status "${wt}")"; then
+      verdict="保留：无法读取工作树状态"
+    elif [ -n "${status}" ]; then
+      verdict="保留：有未提交改动"
     else
       ahead=$(git -C "${PRIMARY_ROOT}" rev-list --count "${remote_branch}..${branch}" 2>/dev/null || echo "?")
       if [ "${ahead}" = "0" ]; then
@@ -323,30 +275,19 @@ validate_task() {
 
 resolve_worktree_dir() {
   local task="$1"
-  # 1. Canonical path: inside .worktrees/
-  if [ -d "${WT_DIR}/${task}" ]; then
-    echo "${WT_DIR}/${task}"
+  if [ -d "${PRIMARY_WT_DIR}/${task}" ]; then
+    echo "${PRIMARY_WT_DIR}/${task}"
     return 0
   fi
 
-  # 2. Backward compatibility: check legacy sibling directories
-  local parent_dir="$(cd "${ROOT}/.." && pwd)"
-  local sibling_dir="${parent_dir}/$(basename "${ROOT}")-wt-${task}"
+  local parent_dir="$(dirname "${PRIMARY_ROOT}")"
+  local sibling_dir="${parent_dir}/$(basename "${PRIMARY_ROOT}")-wt-${task}"
   if [ -d "${sibling_dir}" ]; then
     echo "${sibling_dir}"
     return 0
   fi
 
-  # 3. Fuzzy prefix match in sibling directories
-  local matched
-  matched=$(ls -d "${parent_dir}/$(basename "${ROOT}")-wt-${task}"* 2>/dev/null | head -n 1 || true)
-  if [ -n "${matched}" ] && [ -d "${matched}" ]; then
-    echo "${matched}"
-    return 0
-  fi
-
-  # Fallback to standard path
-  echo "${WT_DIR}/${task}"
+  die "no worktree found for task: ${task}"
 }
 
 # -----------------------------------------------------------------------------
@@ -785,32 +726,183 @@ auto_materialize_and_reload() {
   fi
 }
 
+cleanup_worktree_status() {
+  git -C "$1" status --porcelain --untracked-files=normal --ignore-submodules=none
+}
+
+require_clean_task_worktree() {
+  local wt="$1" registered status
+  if [ "${wt}" = "${ROOT}" ] || [ "${wt}" = "${PRIMARY_ROOT}" ]; then
+    echo "worktree.sh: cannot remove the current or primary checkout" >&2
+    return 1
+  fi
+  if ! registered=$(git -C "${PRIMARY_ROOT}" worktree list --porcelain) ||
+     ! grep -Fxq "worktree ${wt}" <<< "${registered}"; then
+    echo "worktree.sh: cannot confirm the registered task worktree ${wt}" >&2
+    return 1
+  fi
+  if ! status=$(cleanup_worktree_status "${wt}"); then
+    echo "worktree.sh: cannot read worktree status; worktree and branch retained" >&2
+    return 1
+  fi
+  if [ -n "${status}" ]; then
+    echo "worktree.sh: worktree has uncommitted changes; save them before cleanup" >&2
+    return 1
+  fi
+}
+
+fetch_cleanup_target() {
+  local ref="refs/remotes/${REMOTE}/${DEFAULT_BRANCH}"
+  # Keep the task's existing tracking ref for Git's branch -d check after a squash.
+  git -C "${PRIMARY_ROOT}" fetch --no-prune -- "${REMOTE}" "refs/heads/${DEFAULT_BRANCH}:${ref}" >&2 \
+    || die "cannot refresh ${REMOTE}/${DEFAULT_BRANCH}; worktree and branch retained"
+  git -C "${PRIMARY_ROOT}" rev-parse --verify "${ref}^{commit}" \
+    || die "cannot resolve ${REMOTE}/${DEFAULT_BRANCH}; worktree and branch retained"
+}
+
+sync_cleanup_primary() {
+  local target="$1"
+  git -C "${ROOT}" merge --ff-only "${target}" &&
+    [ "$(git -C "${ROOT}" rev-parse --verify HEAD)" = "${target}" ] \
+    || die "primary checkout could not align with the verified target; worktree and branch retained"
+}
+
+verified_pr_checkout() {
+  local wt="$1" task="$2" number="$3"
+  local info state branch head base merge url checkout attached branch_tip
+  command -v gh >/dev/null 2>&1 || die "gh is required to verify PR #${number}; worktree and branch retained"
+  say "verifying GitHub PR #${number} merge state and task revision..." >&2
+  info=$(gh pr view "${number}" --json state,headRefName,headRefOid,baseRefName,mergeCommit,url \
+    --jq '[.state, .headRefName, .headRefOid, .baseRefName, (.mergeCommit.oid // ""), .url] | @tsv') \
+    || die "cannot read PR #${number}; worktree and branch retained"
+  IFS=$'\t' read -r state branch head base merge url <<< "${info}"
+  [ "${state}" = "MERGED" ] || die "PR #${number} is [${state}], not MERGED"
+  [ "${base}" = "${DEFAULT_BRANCH}" ] || die "PR #${number} does not target ${DEFAULT_BRANCH}"
+  [[ "${head}" =~ ^[0-9a-f]{40}$ && "${merge}" =~ ^[0-9a-f]{40}$ ]] \
+    || die "PR #${number} has no valid head or merge commit; worktree and branch retained"
+  [ -n "${branch}" ] && [ "${branch}" != "${DEFAULT_BRANCH}" ] \
+    || die "PR #${number} has no task branch"
+
+  branch_tip=$(git -C "${PRIMARY_ROOT}" rev-parse --verify "refs/heads/${branch}^{commit}") \
+    || die "cannot resolve local PR branch ${branch}"
+  checkout=$(git -C "${wt}" rev-parse --verify HEAD) || die "cannot read task checkout"
+  attached=$(git -C "${wt}" symbolic-ref --quiet --short HEAD) || attached=""
+  [ "${branch_tip}" = "${head}" ] || die "local branch ${branch} does not match the final head of PR #${number}"
+  if [ -n "${attached}" ]; then
+    [ "${attached}" = "${branch}" ] && [ "${checkout}" = "${head}" ] \
+      || die "PR #${number} does not match this task branch and checkout"
+  else
+    local task_branch="^${task}(-issue-[0-9]+)?$"
+    [[ "${branch##*/}" =~ ${task_branch} ]] && { [ "${checkout}" = "${head}" ] || [ "${checkout}" = "${merge}" ]; } \
+      || die "PR #${number} does not match this detached task checkout"
+  fi
+  printf '%s\t%s\t%s\t%s\t%s\n' "${branch}" "${head}" "${merge}" "${checkout}" "${url}"
+}
+
+verify_cleanup_landing() {
+  local number="$1" head="$2" merge="$3" target="$4" url="$5"
+  local head_tree landed_tree parent replay base history
+  git -C "${PRIMARY_ROOT}" merge-base --is-ancestor "${merge}" "${target}" \
+    || die "merge commit ${merge} of PR #${number} is not in ${REMOTE}/${DEFAULT_BRANCH}; worktree and branch retained"
+  head_tree=$(git -C "${PRIMARY_ROOT}" rev-parse --verify "${head}^{tree}") || die "cannot read PR head tree"
+  landed_tree=$(git -C "${PRIMARY_ROOT}" rev-parse --verify "${merge}^{tree}") || die "cannot read landed tree"
+  if [ "${head_tree}" = "${landed_tree}" ]; then
+    say "PR #${number}: task and landed tree IDs match"
+    return 0
+  fi
+
+  parent=$(git -C "${PRIMARY_ROOT}" rev-parse --verify "${merge}^1") || die "cannot read first parent of ${merge}"
+  replay=$(git -C "${PRIMARY_ROOT}" merge-tree --write-tree "${parent}" "${head}") \
+    || die "cannot replay PR #${number} without conflicts on its landed first parent; worktree and branch retained"
+  [ "${replay}" = "${landed_tree}" ] \
+    || die "PR #${number} landed tree does not match its replay; worktree and branch retained"
+  base=$(git -C "${PRIMARY_ROOT}" merge-base --all "${head}" "${parent}") \
+    || die "cannot determine the common base of PR #${number}"
+  [[ "${base}" =~ ^[0-9a-f]{40}$ ]] || die "PR #${number} has no unique common base"
+
+  # The replay proves the task delta. Attribute every first-parent commit between
+  # its base and the landed parent to a merged PR in the same target repository.
+  history=$(git -C "${PRIMARY_ROOT}" rev-list --first-parent --reverse "${base}..${parent}") \
+    || die "cannot read the first-parent history for PR #${number}"
+  local previous="${base}" commit first matches response
+  if [ -n "${history}" ]; then
+    local github_pr_url='^https://([a-zA-Z0-9.-]+)/([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+)/pull/([1-9][0-9]*)$'
+    [[ "${url}" =~ ${github_pr_url} ]] && [ "${BASH_REMATCH[3]}" = "${number}" ] \
+      || die "cannot identify the target repository of PR #${number}"
+    local host="${BASH_REMATCH[1]}" repository="${BASH_REMATCH[2]}"
+    while IFS= read -r commit; do
+      first=$(git -C "${PRIMARY_ROOT}" rev-parse --verify "${commit}^1") \
+        || die "cannot verify first parent of ${commit}"
+      [ "${first}" = "${previous}" ] || die "common base is outside the target first-parent chain"
+      response=$(gh api --hostname "${host}" --paginate "repos/${repository}/commits/${commit}/pulls" \
+        --jq '.[] | select(.merged_at != null) | [.merge_commit_sha, .base.repo.full_name, .base.ref, .number] | @tsv') \
+        || die "cannot verify merged parallel PR for ${commit}; worktree and branch retained"
+      matches=$(awk -F '\t' -v commit="${commit}" -v repo="${repository}" -v base="${DEFAULT_BRANCH}" \
+        '$1 == commit && tolower($2) == tolower(repo) && $3 == base {print $4}' <<< "${response}")
+      [[ "${matches}" =~ ^[1-9][0-9]*$ ]] \
+        || die "cannot attribute first-parent commit ${commit} to one merged PR targeting ${DEFAULT_BRANCH}; worktree and branch retained"
+      say "parallel PR #${matches} accounts for ${commit}"
+      previous="${commit}"
+    done <<< "${history}"
+  fi
+  [ "${previous}" = "${parent}" ] || die "incomplete first-parent history for PR #${number}"
+  say "PR #${number}: replay matches the landed tree and the target history is verified"
+}
+
+remove_verified_task_worktree() {
+  local wt="$1" branch="$2" head="$3" checkout="$4" observed attached registered
+  require_clean_task_worktree "${wt}" || return 1
+  observed=$(git -C "${wt}" rev-parse --verify HEAD) || return 1
+  attached=$(git -C "${wt}" symbolic-ref --quiet --short HEAD) || attached=""
+  if [ "${observed}" != "${checkout}" ] || { [ -n "${attached}" ] && [ "${attached}" != "${branch}" ]; } ||
+     [ "$(git -C "${PRIMARY_ROOT}" show-ref --verify --hash "refs/heads/${branch}")" != "${head}" ]; then
+    echo "worktree.sh: task revisions changed after verification; worktree and branch retained" >&2
+    return 1
+  fi
+  if [ -z "${attached}" ]; then
+    if ! registered=$(git -C "${PRIMARY_ROOT}" worktree list --porcelain) ||
+       grep -Fxq "branch refs/heads/${branch}" <<< "${registered}"; then
+      echo "worktree.sh: cannot confirm the detached task owns ${branch}; worktree and branch retained" >&2
+      return 1
+    fi
+  fi
+
+  say "git worktree remove ${wt}"
+  if ! git -C "${PRIMARY_ROOT}" worktree remove -- "${wt}"; then
+    echo "worktree.sh: Git could not remove ${wt}; retained branch ${branch}" >&2
+    return 1
+  fi
+  if [ -e "${wt}" ] || ! registered=$(git -C "${PRIMARY_ROOT}" worktree list --porcelain) ||
+     grep -Fxq "worktree ${wt}" <<< "${registered}"; then
+    echo "worktree.sh: cannot confirm worktree removal; retained branch ${branch}" >&2
+    return 1
+  fi
+  sag_forget_worktree "${wt}"
+  if [ "$(git -C "${PRIMARY_ROOT}" show-ref --verify --hash "refs/heads/${branch}")" != "${head}" ] ||
+     ! git -C "${PRIMARY_ROOT}" branch -d -- "${branch}"; then
+    echo "worktree.sh: removed worktree; retained branch ${branch}" >&2
+    return 1
+  fi
+}
+
 cmd_ship() {
   local task="$1"
   shift || true
   local pr_number="" keep_worktree=0
   while [ $# -gt 0 ]; do
     case "$1" in
-      --pr) shift; pr_number="${1:-}" ;;
+      --pr) [ $# -ge 2 ] || die "missing argument for --pr"; shift; pr_number="$1" ;;
       --keep-worktree) keep_worktree=1 ;;
       *) die "unknown flag: $1" ;;
     esac
     shift
   done
-  [[ "${pr_number}" =~ ^[0-9]+$ ]] || die "ship requires --pr <merged-pr-number>; merge through GitHub Merge Queue first"
-  command -v gh >/dev/null 2>&1 || die "gh is required to verify the merged PR"
+  [[ "${pr_number}" =~ ^[1-9][0-9]*$ ]] || die "ship requires --pr <merged-pr-number>; merge through GitHub Merge Queue first"
+  validate_task "${task}"
 
   local wt
-  wt="$(resolve_worktree_dir "${task}")"
-  [ -d "${wt}" ] || die "no worktree found for task: ${task}"
-
-  local branch
-  branch="$(git -C "${wt}" symbolic-ref --short HEAD 2>/dev/null || true)"
-  [ -n "${branch}" ] || die "worktree is in detached HEAD state; cannot ship automatically"
-
-  if [ -n "$(git -C "${wt}" status --porcelain 2>/dev/null)" ]; then
-    die "worktree has uncommitted changes; commit or stash them first"
-  fi
+  wt="$(resolve_worktree_dir "${task}")" || exit 1
+  require_clean_task_worktree "${wt}" || exit 1
 
   # Primary checkout check
   local primary_branch
@@ -830,18 +922,12 @@ cmd_ship() {
     die "primary checkout is not clean for materialization (paths above); run: bash plugins/scripts/worktree.sh rescue-primary to move them into an isolated worktree before shipping"
   fi
 
-  say "verifying GitHub PR #${pr_number} merge state and task revision..."
-  local pr_info pr_state pr_branch pr_head pr_base pr_merge
-  pr_info=$(gh pr view "${pr_number}" --json state,headRefName,headRefOid,baseRefName,mergeCommit \
-    -q '[.state, .headRefName, .headRefOid, .baseRefName, (.mergeCommit.oid // "")] | @tsv') || die "cannot read PR #${pr_number}"
-  IFS=$'\t' read -r pr_state pr_branch pr_head pr_base pr_merge <<< "${pr_info}"
-  [ "${pr_state}" = "MERGED" ] || die "PR #${pr_number} is [${pr_state}], not MERGED"
-  [ "${pr_branch}" = "${branch}" ] && [ "${pr_head}" = "$(git -C "${wt}" rev-parse HEAD)" ] \
-    && [ "${pr_base}" = "${DEFAULT_BRANCH}" ] || die "PR #${pr_number} does not match this task branch, HEAD and base"
-  [ -n "${pr_merge}" ] || die "PR #${pr_number} has no merge commit; cannot determine the materialization range (rebase-merge is not supported here)"
-  git -C "${ROOT}" pull --ff-only "${REMOTE}" "${DEFAULT_BRANCH}"
-  git -C "${ROOT}" merge-base --is-ancestor "${pr_merge}" "${REMOTE}/${DEFAULT_BRANCH}" \
-    || die "merge commit ${pr_merge} of PR #${pr_number} is not an ancestor of ${REMOTE}/${DEFAULT_BRANCH}"
+  local record branch pr_head pr_merge checkout pr_url target
+  record=$(verified_pr_checkout "${wt}" "${task}" "${pr_number}") || exit 1
+  IFS=$'\t' read -r branch pr_head pr_merge checkout pr_url <<< "${record}"
+  target=$(fetch_cleanup_target) || exit 1
+  verify_cleanup_landing "${pr_number}" "${pr_head}" "${pr_merge}" "${target}" "${pr_url}"
+  sync_cleanup_primary "${target}"
 
   # 物化范围必须跟随本 PR 的合并提交，且只取相对第一父提交的差异：同一次 Merge
   # Queue 批次可能合入多个 PR，后 ship 较早的 PR 时 HEAD~1..HEAD 只剩最后一个 PR，
@@ -849,112 +935,58 @@ cmd_ship() {
   # 改动也纳入。squash 提交与 merge 提交的 ^1..merge 都恰好是本 PR 的增量。
   auto_materialize_and_reload "${pr_merge}^1" "${pr_merge}" 1
 
-  if [ "${keep_worktree}" -eq 1 ]; then
-    if [ "${MATERIALIZE_STATUS}" = "failed" ]; then
-      say "⚠️ 交付未闭环：PR 已合入、主干已同步、工作树按 --keep-worktree 保留在 ${wt}，但$(materialize_dev_state)。[materialize=failed]"
-    else
-      say "PR MERGED; Dev materialization status: ${MATERIALIZE_STATUS} ($(materialize_dev_state)). Worktree retained (--keep-worktree): ${wt}"
-    fi
-  else
-    # 规格草稿按契约留在任务 worktree、不进提交，所以交付时 worktree 必然是脏的；
-    # `git worktree remove` 会以 "contains modified or untracked files" 直接拒绝，
-    # 旧写法只靠 `|| rm -rf` 兜底，一旦没跑 ship 或兜底未生效就会永久堆积（#3820）。
-    # 先归档本任务证据，再 force 删除。
-    archive_worktree_evidence "${wt}" "${task}"
-    say "git worktree remove --force ${wt}"
-    git worktree remove --force "${wt}" 2>/dev/null || rm -rf "${wt}"
-    if [ -n "${branch}" ] && git show-ref --verify --quiet "refs/heads/${branch}"; then
-      git branch -d "${branch}" 2>/dev/null || git branch -D "${branch}" 2>/dev/null || true
-    fi
-    git worktree prune
-    sag_forget_worktree "${wt}"
-    if [ "${MATERIALIZE_STATUS}" = "failed" ]; then
-      # 合并与清理确实完成了，但开发版没更新——不能宣告「交付闭环完成」。
-      say "⚠️ 交付未闭环：PR 已合入、主干已同步、临时工作树 [${task}] 与分支已清理，但$(materialize_dev_state)。[materialize=failed]"
-    else
-      say "✅ 交付全链路闭环完成：PR 已合入、主干已同步、$(materialize_dev_state)、临时工作树 [${task}] 与分支已清理。[materialize=${MATERIALIZE_STATUS}]"
-    fi
-  fi
   if [ "${MATERIALIZE_STATUS}" = "failed" ]; then
+    say "⚠️ 交付未闭环：PR 已合入、主干已同步，工作树和分支保留在 ${wt}，$(materialize_dev_state)。[materialize=failed]"
     say "⚠️ 开发版仍是旧版本：请按上面的补救命令同步后自行确认版本；退出码 3 = 已合入但未物化（1 = 硬失败）。"
     exit 3
+  fi
+  if [ "${keep_worktree}" -eq 1 ]; then
+    say "PR MERGED; Dev materialization status: ${MATERIALIZE_STATUS} ($(materialize_dev_state)). Worktree retained (--keep-worktree): ${wt}"
+  else
+    remove_verified_task_worktree "${wt}" "${branch}" "${pr_head}" "${checkout}" || exit 1
+    say "✅ 交付全链路闭环完成：PR 已合入、主干已同步、$(materialize_dev_state)、临时工作树 [${task}] 与分支已清理。[materialize=${MATERIALIZE_STATUS}]"
   fi
 }
 
 cmd_remove() {
   local task="$1"
   shift || true
-  local discard=0 abandon=0 pr_number="" force=0 flags=""
+  local pr_number=""
 
   while [ $# -gt 0 ]; do
     case "$1" in
-      --discard) discard=1 ;;
-      --abandon) abandon=1 ;;
-      --force) force=1; discard=1; abandon=1 ;;
-      --pr) shift; pr_number="${1:-}" ;;
+      --discard | --abandon | --force) die "${1} is not supported; cleanup uses Git's normal deletion checks" ;;
+      --pr)
+        shift
+        [[ "${1:-}" =~ ^[1-9][0-9]*$ ]] || die "--pr requires a merged PR number"
+        pr_number="$1"
+        ;;
       *) die "unknown flag: $1" ;;
     esac
     shift
   done
 
-  local wt
-  wt="$(resolve_worktree_dir "${task}")"
-  [ -d "${wt}" ] || die "no worktree found for task: ${task}"
-
-  local branch
-  branch="$(git -C "${wt}" symbolic-ref --short HEAD 2>/dev/null || true)"
-
-  # PR guard check if specified
-  if [ -n "${pr_number}" ] && command -v gh >/dev/null 2>&1 && [ "${force}" -ne 1 ]; then
-    say "verifying PR #${pr_number} merge state..."
-    local pr_state
-    pr_state=$(gh pr view "${pr_number}" --json state -q '.state' 2>/dev/null || true)
-    if [ "${pr_state}" != "MERGED" ]; then
-      die "PR #${pr_number} is [${pr_state}], not MERGED. Worktree deletion blocked to protect unmerged work."
-    fi
-    say "PR #${pr_number} confirmed MERGED."
+  local wt branch pr_head pr_merge checkout pr_url target record
+  validate_task "${task}"
+  wt="$(resolve_worktree_dir "${task}")" || exit 1
+  require_clean_task_worktree "${wt}" || exit 1
+  target=$(fetch_cleanup_target) || exit 1
+  if [ -n "${pr_number}" ]; then
+    record=$(verified_pr_checkout "${wt}" "${task}" "${pr_number}") || exit 1
+    IFS=$'\t' read -r branch pr_head pr_merge checkout pr_url <<< "${record}"
+    verify_cleanup_landing "${pr_number}" "${pr_head}" "${pr_merge}" "${target}" "${pr_url}"
+  else
+    branch=$(git -C "${wt}" symbolic-ref --quiet --short HEAD) \
+      || die "a detached worktree requires --pr <merged-pr-number>"
+    [ "${branch}" != "${DEFAULT_BRANCH}" ] || die "cannot remove the default branch"
+    pr_head=$(git -C "${wt}" rev-parse --verify HEAD) || die "cannot read task checkout"
+    checkout="${pr_head}"
+    git -C "${PRIMARY_ROOT}" merge-base --is-ancestor "${pr_head}" "${target}" \
+      || die "branch ${branch} is not an ancestor of ${REMOTE}/${DEFAULT_BRANCH}; supply --pr for a squash merge"
   fi
 
-  if [ -n "$(git -C "${wt}" status --porcelain 2>/dev/null)" ]; then
-    if [ "${discard}" -eq 1 ]; then
-      say "discarding uncommitted changes in ${wt}"
-    else
-      die "worktree has uncommitted changes; use --discard to force remove"
-    fi
-  fi
-
-  # Merge check if not abandoned/forced
-  if [ -n "${branch}" ] && [ "${abandon}" -ne 1 ] && [ "${force}" -ne 1 ]; then
-    git fetch "${REMOTE}" --prune 2>/dev/null || true
-    local merged=""
-    merged="$(git for-each-ref --merged="${REMOTE}/${DEFAULT_BRANCH}" --format='%(refname:short)' refs/heads 2>/dev/null | grep -x "${branch}" || true)"
-    if [ -z "${merged}" ] && git rev-parse --verify --quiet "${DEFAULT_BRANCH}" >/dev/null 2>&1; then
-      merged="$(git for-each-ref --merged="${DEFAULT_BRANCH}" --format='%(refname:short)' refs/heads 2>/dev/null | grep -x "${branch}" || true)"
-    fi
-    if [ -z "${merged}" ] && [ -z "${pr_number}" ]; then
-      die "branch ${branch} is not merged into ${DEFAULT_BRANCH}; use --abandon to drop"
-    fi
-  fi
-
-  [ "${discard}" -eq 1 ] && flags="--force"
-  say "git worktree remove ${flags} ${wt}"
-  git worktree remove ${flags} "${wt}" 2>/dev/null || rm -rf "${wt}"
-
-  if [ -n "${branch}" ] && git show-ref --verify --quiet "refs/heads/${branch}"; then
-    if [ "${abandon}" -eq 1 ] || [ "${force}" -eq 1 ]; then
-      git branch -D "${branch}" 2>/dev/null || true
-    else
-      git branch -d "${branch}" 2>/dev/null || git branch -D "${branch}" 2>/dev/null || true
-    fi
-  fi
-
-  git worktree prune
-  sag_forget_worktree "${wt}"
-  say "done: ${task} removed"
-
-  # 合并确认后必装开发版。正式版本落后时先快进再装这次拉进来的范围；
-  # 已经拉齐时也不能跳过——这次合并可能走了别的收尾，开发版还停在上一版。
-  # 洁净度与物化门禁同一口径：只有「会进产物的改动」才跳过，并且必须说清原因与路径。
+  # 同步先于删除，让 Git 用已快进的主分支判断 branch -d。主检出与
+  # 物化门禁使用同一洁净度口径，不覆盖主检出已有改动。
   local primary_state=2
   if [ -n "${pr_number}" ]; then
     primary_state=0
@@ -970,27 +1002,23 @@ cmd_remove() {
     local cur_branch
     cur_branch="$(git -C "${ROOT}" symbolic-ref --short HEAD 2>/dev/null || true)"
     if [ "${cur_branch}" = "${DEFAULT_BRANCH}" ]; then
-      git -C "${ROOT}" fetch "${REMOTE}" "${DEFAULT_BRANCH}" 2>/dev/null || true
-      local local_head remote_head
-      local_head="$(git -C "${ROOT}" rev-parse HEAD 2>/dev/null || true)"
-      remote_head="$(git -C "${ROOT}" rev-parse "${REMOTE}/${DEFAULT_BRANCH}" 2>/dev/null || true)"
-      if [ -n "${local_head}" ] && [ -n "${remote_head}" ] && [ "${local_head}" != "${remote_head}" ]; then
-        say "🔄 自动同步：主工作区落后于远端主干，正在自动拉取最新代码并物化..."
-        if git -C "${ROOT}" pull --ff-only "${REMOTE}" "${DEFAULT_BRANCH}" 2>/dev/null; then
-          auto_materialize_and_reload "${local_head}" "HEAD"
-        fi
-      elif [ -n "${remote_head}" ]; then
-        local first_parent
-        first_parent="$(git -C "${ROOT}" rev-parse "${remote_head}^1" 2>/dev/null || true)"
-        if [ -n "${first_parent}" ]; then
-          auto_materialize_and_reload "${first_parent}" "${remote_head}"
-        else
-          MATERIALIZE_STATUS="failed"
-          say "⚠️ 无法确定本次合并的起点，开发版未更新。请在主检出运行: plugins/scripts/sync-to-app.sh"
-        fi
+      local local_head
+      local_head=$(git -C "${ROOT}" rev-parse --verify HEAD) || die "cannot read primary HEAD"
+      if [ "${local_head}" != "${target}" ]; then
+        say "🔄 自动同步：主工作区落后于远端主干，正在快进并物化..."
+        sync_cleanup_primary "${target}"
+        auto_materialize_and_reload "${local_head}" "${target}"
+      else
+        auto_materialize_and_reload "${pr_merge}^1" "${pr_merge}"
+      fi
+      if [ "${MATERIALIZE_STATUS}" = "failed" ]; then
+        say "⚠️ 开发版物化失败，保留工作树和分支。[materialize=failed]"
+        exit 3
       fi
     fi
   fi
+  remove_verified_task_worktree "${wt}" "${branch}" "${pr_head}" "${checkout}" || exit 1
+  say "done: ${task} removed"
 }
 
 cmd_prune() {
@@ -1009,32 +1037,18 @@ cmd_prune() {
 }
 
 cmd_clean() {
-  local force=0 pr_number=""
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --force) force=1 ;;
-      --pr) shift; pr_number="${1:-}" ;;
-    esac
-    shift
-  done
+  [ $# -eq 0 ] || die "clean takes no flags; use remove <task> --pr <num> to verify a squash merge"
 
   say "fetch ${REMOTE} (sweep against default branch: ${DEFAULT_BRANCH})"
-  git fetch "${REMOTE}" --prune 2>/dev/null || true
-
-  local merged=""
-  if git rev-parse --verify --quiet "${REMOTE}/${DEFAULT_BRANCH}" >/dev/null 2>&1; then
-    merged="$(git for-each-ref --merged="${REMOTE}/${DEFAULT_BRANCH}" --format='%(refname:short)' refs/heads)"
-  elif git rev-parse --verify --quiet "${DEFAULT_BRANCH}" >/dev/null 2>&1; then
-    merged="$(git for-each-ref --merged="${DEFAULT_BRANCH}" --format='%(refname:short)' refs/heads)"
-  else
-    die "cannot resolve default branch: ${DEFAULT_BRANCH}"
-  fi
+  local target listed failures=0
+  target=$(fetch_cleanup_target) || exit 1
+  listed=$(git -C "${PRIMARY_ROOT}" worktree list --porcelain) || die "cannot list registered worktrees"
 
   local wt="" branch=""
   while IFS= read -r line; do
     case "${line}" in
       worktree*)
-        if [ -n "${wt}" ]; then clean_one "${wt}" "${branch}" "${merged}"; fi
+        if [ -n "${wt}" ]; then clean_one "${wt}" "${branch}" "${target}" || failures=$((failures+1)); fi
         wt="${line#worktree }"
         branch=""
         ;;
@@ -1045,19 +1059,19 @@ cmd_clean() {
         branch=""
         ;;
     esac
-  done < <(git worktree list --porcelain)
-  if [ -n "${wt}" ]; then clean_one "${wt}" "${branch}" "${merged}"; fi
+  done <<< "${listed}"
+  if [ -n "${wt}" ]; then clean_one "${wt}" "${branch}" "${target}" || failures=$((failures+1)); fi
 
   # Check orphans in .worktrees
   local registered="" orphans=0
-  if [ -d "${WT_DIR}" ]; then
+  if [ -d "${PRIMARY_WT_DIR}" ]; then
     while IFS= read -r line; do
       case "${line}" in
         worktree*) registered="${registered}${line#worktree }
 " ;;
       esac
     done < <(git worktree list --porcelain)
-    for d in "${WT_DIR}"/*; do
+    for d in "${PRIMARY_WT_DIR}"/*; do
       [ -e "${d}" ] || continue
       if ! printf '%s\n' "${registered}" | grep -Fqx "${d}"; then
         echo "  - orphan directory: ${d#${ROOT}/}"
@@ -1068,36 +1082,35 @@ cmd_clean() {
 
   git worktree prune
   sag_collect_orphans
-  say "clean sweep finished. Orphan directories: ${orphans}"
+  say "clean sweep finished. Incomplete removals: ${failures}. Orphan directories: ${orphans}"
+  [ "${failures}" -eq 0 ]
 }
 
 clean_one() {
-  local wt="$1" branch="$2" merged_list="$3"
-  if [ "${wt}" = "${ROOT}" ]; then return 0; fi
+  local wt="$1" branch="$2" target="$3" head status
+  if [ "${wt}" = "${ROOT}" ] || [ "${wt}" = "${PRIMARY_ROOT}" ]; then return 0; fi
 
-  # Clean inside .worktrees/ OR legacy sibling directories
-  local is_canonical=0
+  # Limit the sweep to the task paths owned by this repository.
   case "${wt}" in
-    "${WT_DIR}"/*) is_canonical=1 ;;
-    *"$(basename "${ROOT}")-wt-"*) is_canonical=0 ;;
+    "${PRIMARY_WT_DIR}"/* | "$(dirname "${PRIMARY_ROOT}")/$(basename "${PRIMARY_ROOT}")-wt-"*) : ;;
     *) return 0 ;;
   esac
 
-  if [ -z "${branch}" ]; then return 0; fi
+  if [ -z "${branch}" ] || [ "${branch}" = "${DEFAULT_BRANCH}" ]; then return 0; fi
+  head=$(git -C "${PRIMARY_ROOT}" rev-parse --verify "refs/heads/${branch}^{commit}") || return 1
+  git -C "${PRIMARY_ROOT}" merge-base --is-ancestor "${head}" "${target}" || return 0
 
-  if ! printf '%s\n' "${merged_list}" | grep -qx "${branch}"; then
-    return 0
+  if ! status=$(cleanup_worktree_status "${wt}"); then
+    echo "worktree.sh: cannot read ${wt}; worktree and branch retained" >&2
+    return 1
   fi
-
-  if [ -n "$(git -C "${wt}" status --porcelain 2>/dev/null)" ]; then
-    say "skip ${wt}: uncommitted changes (use: worktree.sh remove <task> --discard)"
+  if [ -n "${status}" ]; then
+    say "skip ${wt}: uncommitted changes"
     return 0
   fi
 
   say "removing merged worktree: ${wt} (branch: ${branch})"
-  git worktree remove "${wt}" 2>/dev/null || rm -rf "${wt}"
-  git branch -d "${branch}" 2>/dev/null || true
-  sag_forget_worktree "${wt}"
+  remove_verified_task_worktree "${wt}" "${branch}" "${head}" "${head}"
 }
 
 cmd_rescue_primary() {
@@ -1732,13 +1745,13 @@ cmd_rescue_primary() {
     # If aborted before producing any rescue commit and worktree is empty, remove the empty shell cleanly.
     if [ -d "${wt}" ]; then
       local wt_head wt_dirty
-      wt_head="$(git -C "${wt}" rev-parse HEAD 2>/dev/null || true)"
-      wt_dirty="$(git -C "${wt}" status --porcelain 2>/dev/null || true)"
-      if [ "${wt_head}" = "${primary_head}" ] && [ -z "${wt_dirty}" ]; then
-        git -C "${rescue_primary_root}" worktree remove --force "${wt}" 2>/dev/null || rm -rf "${wt}"
-        git -C "${rescue_primary_root}" branch -D "${branch}" 2>/dev/null || true
-        git -C "${rescue_primary_root}" worktree prune 2>/dev/null || true
-        die "rescue-primary aborted before cleaning primary checkout (cleaned empty shell worktree)"
+      if wt_head="$(git -C "${wt}" rev-parse --verify HEAD)" && [ "${wt_head}" = "${primary_head}" ] &&
+         wt_dirty="$(cleanup_worktree_status "${wt}")" && [ -z "${wt_dirty}" ]; then
+        if git -C "${rescue_primary_root}" worktree remove -- "${wt}"; then
+          git -C "${rescue_primary_root}" branch -d -- "${branch}" \
+            || die "rescue-primary removed the empty shell but retained branch ${branch}"
+          die "rescue-primary aborted before cleaning primary checkout (cleaned empty shell worktree)"
+        fi
       fi
     fi
     die "rescue-primary aborted before cleaning primary checkout; inspect preserved worktree at ${wt#${rescue_primary_root}/}"
@@ -1815,9 +1828,9 @@ Usage:
   worktree.sh audit                          list merged worktrees safe to clean (read-only)
   worktree.sh rescue-primary [--task <name>] [--no-sync] atomically move blocking primary dirty changes into an isolated worktree, verify, clean primary, and ff-only sync
   worktree.sh ship <task> --pr <num> [--keep-worktree] verify matching PR MERGED, sync ${DEFAULT_BRANCH}, materialize Dev, and clean worktree
-  worktree.sh remove <task> [flags]          safely remove worktree (--discard, --abandon, --pr <num>)
+  worktree.sh remove <task> [--pr <num>]     safely remove a merged worktree and its local branch
   worktree.sh prune                          drop stale worktree records & list safe-to-delete branches
-  worktree.sh clean                          batch clean merged & clean worktrees
+  worktree.sh clean                         batch clean worktrees whose heads are ancestors of remote ${DEFAULT_BRANCH}
   worktree.sh help
 
 Flags (rescue-primary):
@@ -1827,11 +1840,8 @@ Flags (rescue-primary):
 Flags (ship):
   --keep-worktree  preserve worktree directory and branch after successful merge and materialization
 
-Flags (remove / clean):
-  --discard   drop uncommitted dirty changes
-  --abandon   drop unmerged branch
-  --force     combine --discard and --abandon
-  --pr <num>  verify GitHub PR is MERGED before removal
+Flags (remove):
+  --pr <num>  verify the exact merged PR and its landed change before removal (required for squash merges)
 EOF
 }
 
@@ -1850,7 +1860,7 @@ case "${cmd}" in
   rescue-primary) cmd_rescue_primary "$@" ;;
   ship)           [ "$#" -ge 1 ] || die "usage: worktree.sh ship <task> --pr <num> [--keep-worktree]"; cmd_ship "$@" ;;
   finish)         [ "$#" -ge 1 ] || die "usage: worktree.sh ship <task> --pr <num> [--keep-worktree]"; cmd_ship "$@" ;;
-  remove)         [ "$#" -ge 1 ] || die "usage: worktree.sh remove <task> [--discard] [--abandon] [--pr <num>]"; cmd_remove "$@" ;;
+  remove)         [ "$#" -ge 1 ] || die "usage: worktree.sh remove <task> [--pr <num>]"; cmd_remove "$@" ;;
   prune)          cmd_prune ;;
   clean)          cmd_clean "$@" ;;
   help | -h | --help) usage ;;

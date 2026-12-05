@@ -211,7 +211,12 @@ test('ship 对双父合并提交只物化 PR 分支相对第一父的改动', ()
     assert.equal(git('rev-parse', `${mergeCommit}^2`), prHead)
     git('push', 'origin', 'main')
 
-    writeFileSync(join(bin, 'gh'), `#!/bin/sh\ncase "$*" in\n  *) printf 'MERGED\\tagent/plugin-feature\\t${prHead}\\tmain\\t${mergeCommit}\\n' ;;\nesac\n`, { mode: 0o755 })
+    mockCleanupPr(bin, {
+      head: prHead,
+      merge: mergeCommit,
+      number: 3002,
+      parallel: [[git('-C', other, 'rev-parse', 'HEAD'), 'example/fixture', 'main', 3003]],
+    })
 
     const result = spawnSync('bash', ['scripts/worktree.sh', 'ship', 'plugin-feature', '--pr', '3002'], {
       cwd: repo,
@@ -497,6 +502,213 @@ function mergedRepo(label) {
   return { fixture, repo, bin, git }
 }
 
+function mockCleanupPr(bin, { head, merge = head, branch = 'agent/plugin-feature', number = 2539, parallel = [], apiStatus = 0 }) {
+  const metadata = ['MERGED', branch, head, 'main', merge].join('\t')
+  const associations = parallel.map((entry) => entry.join('\t')).join('\n')
+  writeFileSync(join(bin, 'gh'), `#!/bin/sh
+case "$*" in
+  *'--json state -q .state'*) printf '%s\\n' MERGED ;;
+  'pr view ${number} '*mergeCommit,url*) printf '%s\\t%s\\n' '${metadata}' 'https://github.com/example/fixture/pull/${number}' ;;
+  'pr view ${number} '*) printf '%s\\n' '${metadata}' ;;
+  api\\ *) printf '%s\\n' '${associations}'; exit ${apiStatus} ;;
+  *) exit 70 ;;
+esac
+`, { mode: 0o755 })
+}
+
+const cleanupBranch = 'agent/squashed-feature'
+
+function squashedCleanupFixture(t, scenario) {
+  const f = mergedRepo('verified-cleanup')
+  const { fixture, repo, bin, git } = f
+  t.after(() => rmSync(fixture, { recursive: true, force: true }))
+  const filename = 'shared.txt'
+  const original = Array.from({ length: 24 }, (_, index) => `line ${index}\n`)
+  writeFileSync(join(repo, filename), original.join(''))
+  git('add', filename)
+  if (scenario === 'omitted gitlink') {
+    git('update-index', '--add', '--cacheinfo', `160000,${git('rev-parse', 'HEAD')},vendor`)
+    git('config', 'diff.ignoreSubmodules', 'all')
+  }
+  git('commit', '-m', 'shared base')
+  git('push', 'origin', 'main')
+  const base = git('rev-parse', 'HEAD')
+  const worktree = join(repo, '.worktrees/squashed-feature')
+  git('worktree', 'add', '-b', cleanupBranch, worktree)
+  const taskLines = original.slice()
+  taskLines[2] = 'this PR edited line 2\n'
+  writeFileSync(join(worktree, filename), taskLines.join(''))
+  git('-C', worktree, 'add', filename)
+  if (scenario === 'omitted gitlink') git('-C', worktree, 'update-index', '--cacheinfo', `160000,${base},vendor`)
+  git('-C', worktree, 'commit', '-m', 'task PR head')
+  git('-C', worktree, 'push', '-u', 'origin', cleanupBranch)
+  const head = git('-C', worktree, 'rev-parse', 'HEAD')
+
+  const mainLines = original.slice()
+  mainLines[20] = 'parallel PR edited line 20\n'
+  if (scenario === 'conflicting replay') mainLines[2] = 'parallel PR also edited line 2\n'
+  writeFileSync(join(repo, filename), mainLines.join(''))
+  git('add', filename)
+  git('commit', '-m', 'parallel PR landed')
+  const parallelCommit = git('rev-parse', 'HEAD')
+  writeFileSync(join(repo, 'parallel.txt'), 'second parallel PR\n')
+  git('add', 'parallel.txt')
+  git('commit', '-m', 'second parallel PR landed')
+  const secondParallelCommit = git('rev-parse', 'HEAD')
+  const mergedLines = mainLines.slice()
+  mergedLines[2] = taskLines[2]
+  if (scenario === 'wrong landed patch') mergedLines[2] = 'actual landing omitted the task change\n'
+  writeFileSync(join(repo, filename), mergedLines.join(''))
+  git('add', filename)
+  git('commit', '-m', 'squashed task PR')
+  const merge = git('rev-parse', 'HEAD')
+  if (scenario !== 'merge absent from remote target') git('push', 'origin', 'main')
+
+  const parallel = [[parallelCommit, 'example/fixture', 'main', 80]]
+  if (scenario !== 'missing parallel PR') {
+    const targetRepository = scenario === 'parallel PR in another repository' ? 'other/fixture' : 'example/fixture'
+    const targetBranch = scenario === 'parallel PR on another base' ? 'release' : 'main'
+    parallel.push([secondParallelCommit, targetRepository, targetBranch, 81])
+  }
+  mockCleanupPr(bin, {
+    branch: cleanupBranch,
+    head: scenario === 'wrong PR head' ? base : head,
+    merge,
+    parallel,
+    apiStatus: scenario === 'parallel lookup failed' ? 42 : 0,
+    number: 82,
+  })
+
+  if (scenario === 'detached at landed commit' || scenario === 'branch checked out elsewhere') {
+    git('-C', worktree, 'switch', '--detach', merge)
+    if (scenario === 'branch checked out elsewhere') {
+      git('worktree', 'add', join(repo, '.worktrees/branch-in-use'), cleanupBranch)
+    }
+  }
+  if (scenario === 'locked worktree') git('worktree', 'lock', worktree)
+  if (scenario === 'dirty worktree') {
+    git('config', 'status.showUntrackedFiles', 'no')
+    writeFileSync(join(worktree, 'unsaved.md'), 'retain this draft\n')
+  }
+  if (scenario === 'Git refuses branch deletion') git('branch', '--unset-upstream', cleanupBranch)
+
+  const run = (action, flags = ['--pr', '82']) => {
+    const args = ['scripts/worktree.sh', action]
+    if (action !== 'clean') args.push('squashed-feature')
+    return spawnSync('/bin/bash', args.concat(flags), {
+      cwd: repo,
+      encoding: 'utf8',
+      env: Object.assign({}, process.env, {
+        PATH: `${bin}:${process.env.PATH}`,
+        OMNIMUX_SAG_INDEX: '0',
+        OMNIMUX_DEV_SNAPSHOT: join(fixture, 'absent-dev'),
+      }),
+    })
+  }
+  return { git, worktree, head, filename, run }
+}
+
+function assertSquashCleanup(t, action, scenario, rejection) {
+  const { git, worktree, head, filename, run } = squashedCleanupFixture(t, scenario)
+  const result = run(action)
+  assert.equal(result.status, rejection ? 1 : 0, `${result.stdout}\n${result.stderr}`)
+  if (!rejection) {
+    assert.equal(existsSync(worktree), false)
+    assert.equal(git('branch', '--list', cleanupBranch), '')
+    assert.doesNotMatch(git('worktree', 'list', '--porcelain'), /squashed-feature/)
+  } else {
+    assert.match(result.stderr, rejection)
+    assert.equal(existsSync(join(worktree, filename)), true)
+    assert.equal(git('rev-parse', `refs/heads/${cleanupBranch}`), head)
+    assert.match(git('worktree', 'list', '--porcelain'), /squashed-feature/)
+    assert.doesNotMatch(result.stdout, /全链路闭环完成|done: squashed-feature removed/)
+  }
+}
+
+test('verified squash cleanup (ship): valid same-file parallel PR', (t) =>
+  assertSquashCleanup(t, 'ship', 'valid same-file parallel PR'))
+test('verified squash cleanup (remove): valid same-file parallel PR', (t) =>
+  assertSquashCleanup(t, 'remove', 'valid same-file parallel PR'))
+test('verified squash cleanup (remove): detached at landed commit', (t) =>
+  assertSquashCleanup(t, 'remove', 'detached at landed commit'))
+test('verified squash cleanup (ship): wrong landed patch', (t) =>
+  assertSquashCleanup(t, 'ship', 'wrong landed patch', /landed tree does not match its replay/))
+test('verified squash cleanup (remove): wrong landed patch', (t) =>
+  assertSquashCleanup(t, 'remove', 'wrong landed patch', /landed tree does not match its replay/))
+test('verified squash cleanup (ship): conflicting replay', (t) =>
+  assertSquashCleanup(t, 'ship', 'conflicting replay', /cannot replay .* without conflicts/))
+test('verified squash cleanup (remove): omitted gitlink', (t) =>
+  assertSquashCleanup(t, 'remove', 'omitted gitlink', /landed tree does not match its replay/))
+test('verified squash cleanup (ship): missing parallel PR', (t) =>
+  assertSquashCleanup(t, 'ship', 'missing parallel PR', /cannot attribute first-parent commit/))
+test('verified squash cleanup (remove): parallel PR on another base', (t) =>
+  assertSquashCleanup(t, 'remove', 'parallel PR on another base', /cannot attribute first-parent commit/))
+test('verified squash cleanup (remove): parallel PR in another repository', (t) =>
+  assertSquashCleanup(t, 'remove', 'parallel PR in another repository', /cannot attribute first-parent commit/))
+test('verified squash cleanup (remove): parallel lookup failed', (t) =>
+  assertSquashCleanup(t, 'remove', 'parallel lookup failed', /cannot verify merged parallel PR/))
+test('verified squash cleanup (remove): wrong PR head', (t) =>
+  assertSquashCleanup(t, 'remove', 'wrong PR head', /does not match the final head of PR/))
+test('verified squash cleanup (remove): merge absent from remote target', (t) =>
+  assertSquashCleanup(t, 'remove', 'merge absent from remote target', /not in origin\/main/))
+test('verified squash cleanup (remove): branch checked out elsewhere', (t) =>
+  assertSquashCleanup(t, 'remove', 'branch checked out elsewhere', /cannot confirm the detached task owns/))
+test('verified squash cleanup (ship): locked worktree', (t) =>
+  assertSquashCleanup(t, 'ship', 'locked worktree', /Git could not remove/))
+test('verified squash cleanup (remove): locked worktree', (t) =>
+  assertSquashCleanup(t, 'remove', 'locked worktree', /Git could not remove/))
+test('verified squash cleanup (remove): dirty worktree', (t) =>
+  assertSquashCleanup(t, 'remove', 'dirty worktree', /uncommitted changes/))
+
+test('verified squash cleanup: clean retains locked work and continues with other merged tasks', (t) => {
+  const { fixture, repo, git } = mergedRepo('cleanup-sweep')
+  t.after(() => rmSync(fixture, { recursive: true, force: true }))
+  const locked = join(repo, '.worktrees/a-locked')
+  const ready = join(repo, '.worktrees/b-ready')
+  git('worktree', 'add', '-b', 'agent/a-locked', locked)
+  git('worktree', 'add', '-b', 'agent/b-ready', ready)
+  git('worktree', 'lock', locked)
+  const result = spawnSync('/bin/bash', ['scripts/worktree.sh', 'clean'], {
+    cwd: repo,
+    encoding: 'utf8',
+    env: Object.assign({}, process.env, { OMNIMUX_SAG_INDEX: '0' }),
+  })
+  assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
+  assert.equal(existsSync(locked), true)
+  assert.match(git('branch', '--list', 'agent/a-locked'), /agent\/a-locked/)
+  assert.equal(existsSync(ready), false)
+  assert.equal(git('branch', '--list', 'agent/b-ready'), '')
+})
+
+test('verified squash cleanup: batch clean leaves squash merges for explicit PR verification', (t) => {
+  const { git, worktree, head, run } = squashedCleanupFixture(t, 'valid same-file parallel PR')
+  const result = run('clean', [])
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+  assert.equal(existsSync(worktree), true)
+  assert.equal(git('rev-parse', `refs/heads/${cleanupBranch}`), head)
+})
+
+test('verified squash cleanup: a Git branch -d refusal leaves the branch and reports incomplete cleanup', (t) => {
+  const { git, worktree, head, run } = squashedCleanupFixture(t, 'Git refuses branch deletion')
+  const result = run('remove')
+  assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
+  assert.equal(existsSync(worktree), false)
+  assert.equal(git('rev-parse', `refs/heads/${cleanupBranch}`), head)
+  assert.match(result.stderr, /retained branch|branch.*retained/i)
+})
+
+function assertDestructiveFlagRejected(t, flag) {
+  const { git, worktree, head, filename, run } = squashedCleanupFixture(t, 'valid same-file parallel PR')
+  const result = run('remove', [flag])
+  assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
+  assert.equal(existsSync(join(worktree, filename)), true)
+  assert.equal(git('rev-parse', `refs/heads/${cleanupBranch}`), head)
+}
+
+test('verified squash cleanup: rejects destructive --force', (t) => assertDestructiveFlagRejected(t, '--force'))
+test('verified squash cleanup: rejects destructive --discard', (t) => assertDestructiveFlagRejected(t, '--discard'))
+test('verified squash cleanup: rejects destructive --abandon', (t) => assertDestructiveFlagRejected(t, '--abandon'))
+
 test('remove 在正式版本已拉齐时仍把本次合并的插件装进开发版', () => {
   const { fixture, repo, bin, git } = mergedRepo('remove-caught-up')
   try {
@@ -510,7 +722,11 @@ test('remove 在正式版本已拉齐时仍把本次合并的插件装进开发�
     git('push', 'origin', 'agent/plugin-feature:main')
     git('pull', '--ff-only', 'origin', 'main')
     assert.equal(git('rev-parse', 'HEAD'), git('rev-parse', 'origin/main'))
-    writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho MERGED\n', { mode: 0o755 })
+    mockCleanupPr(bin, {
+      branch: `agent/${basename(worktree)}`,
+      head: git('-C', worktree, 'rev-parse', 'HEAD'),
+      merge: git('rev-parse', 'origin/main'),
+    })
 
     const result = spawnSync('bash', ['scripts/worktree.sh', 'remove', 'plugin-feature', '--pr', '2539'], {
       cwd: repo,
@@ -540,7 +756,11 @@ test('开发版已经和这次提交一致时不重复安装', () => {
     const snapshot = join(fixture, 'dev-snapshot/omnimux')
     mkdirSync(join(snapshot, 'src'), { recursive: true })
     writeFileSync(join(snapshot, 'src/panel.jsx'), 'export const panel = 2\n')
-    writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho MERGED\n', { mode: 0o755 })
+    mockCleanupPr(bin, {
+      branch: `agent/${basename(worktree)}`,
+      head: git('-C', worktree, 'rev-parse', 'HEAD'),
+      merge: git('rev-parse', 'origin/main'),
+    })
 
     const result = spawnSync('bash', ['scripts/worktree.sh', 'remove', 'plugin-feature', '--pr', '2539'], {
       cwd: repo,
@@ -569,7 +789,11 @@ test('双父合并提交在正式版本已拉齐时也会装进开发版', () =>
     assert.equal(git('rev-parse', `${head}^2`), git('-C', worktree, 'rev-parse', 'HEAD'))
     git('push', 'origin', 'main')
     assert.equal(git('rev-parse', 'HEAD'), git('rev-parse', 'origin/main'))
-    writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho MERGED\n', { mode: 0o755 })
+    mockCleanupPr(bin, {
+      branch: `agent/${basename(worktree)}`,
+      head: git('-C', worktree, 'rev-parse', 'HEAD'),
+      merge: git('rev-parse', 'origin/main'),
+    })
 
     const result = spawnSync('bash', ['scripts/worktree.sh', 'remove', 'plugin-feature', '--pr', '2539'], {
       cwd: repo,
@@ -602,7 +826,11 @@ test('一次落后多次提交时，最新提交没改插件也会补装更早�
     const snapshot = join(fixture, 'dev/omnimux')
     mkdirSync(join(snapshot, 'src'), { recursive: true })
     writeFileSync(join(snapshot, 'src/panel.jsx'), 'export const panel = 1\n')
-    writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho MERGED\n', { mode: 0o755 })
+    mockCleanupPr(bin, {
+      branch: `agent/${basename(worktree)}`,
+      head: git('-C', worktree, 'rev-parse', 'HEAD'),
+      merge: git('rev-parse', 'origin/main'),
+    })
 
     const result = spawnSync('bash', ['scripts/worktree.sh', 'remove', 'plugin-feature', '--pr', '2539'], {
       cwd: repo,
@@ -633,7 +861,11 @@ test('范围内删除了插件文件且开发版还留着旧文件时会补装',
     const snapshot = join(fixture, 'dev/omnimux')
     mkdirSync(join(snapshot, 'src'), { recursive: true })
     writeFileSync(join(snapshot, 'src/panel.jsx'), 'export const panel = 2\n')
-    writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho MERGED\n', { mode: 0o755 })
+    mockCleanupPr(bin, {
+      branch: `agent/${basename(worktree)}`,
+      head: git('-C', worktree, 'rev-parse', 'HEAD'),
+      merge: git('rev-parse', 'origin/main'),
+    })
 
     const result = spawnSync('bash', ['scripts/worktree.sh', 'remove', 'plugin-feature', '--pr', '2539'], {
       cwd: repo,
@@ -658,7 +890,11 @@ test('只有文档改动时不安装开发版', () => {
     git('-C', worktree, 'commit', '-m', 'docs: note')
     git('push', 'origin', 'agent/docs-feature:main')
     git('pull', '--ff-only', 'origin', 'main')
-    writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho MERGED\n', { mode: 0o755 })
+    mockCleanupPr(bin, {
+      branch: `agent/${basename(worktree)}`,
+      head: git('-C', worktree, 'rev-parse', 'HEAD'),
+      merge: git('rev-parse', 'origin/main'),
+    })
 
     const result = spawnSync('bash', ['scripts/worktree.sh', 'remove', 'docs-feature', '--pr', '2539'], {
       cwd: repo,
@@ -683,7 +919,11 @@ test('只改插件根目录文档与 docs/ 时不安装开发版也不重启', (
     git('-C', worktree, 'commit', '-m', 'docs(hub): rules')
     git('push', 'origin', 'agent/plugin-docs:main')
     git('pull', '--ff-only', 'origin', 'main')
-    writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho MERGED\n', { mode: 0o755 })
+    mockCleanupPr(bin, {
+      branch: `agent/${basename(worktree)}`,
+      head: git('-C', worktree, 'rev-parse', 'HEAD'),
+      merge: git('rev-parse', 'origin/main'),
+    })
 
     const result = spawnSync('bash', ['scripts/worktree.sh', 'remove', 'plugin-docs', '--pr', '2539'], {
       cwd: repo,
@@ -709,7 +949,11 @@ test('插件文档与源码同时改时只安装有源码改动的插件', () =>
     git('-C', worktree, 'commit', '-m', 'feat: panel + readme')
     git('push', 'origin', 'agent/plugin-mixed:main')
     git('pull', '--ff-only', 'origin', 'main')
-    writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho MERGED\n', { mode: 0o755 })
+    mockCleanupPr(bin, {
+      branch: `agent/${basename(worktree)}`,
+      head: git('-C', worktree, 'rev-parse', 'HEAD'),
+      merge: git('rev-parse', 'origin/main'),
+    })
 
     const result = spawnSync('bash', ['scripts/worktree.sh', 'remove', 'plugin-mixed', '--pr', '2539'], {
       cwd: repo,
@@ -734,7 +978,11 @@ test('只改插件测试文件时不安装开发版也不重启', () => {
     git('-C', worktree, 'commit', '-m', 'test: add coverage')
     git('push', 'origin', 'agent/plugin-tests:main')
     git('pull', '--ff-only', 'origin', 'main')
-    writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho MERGED\n', { mode: 0o755 })
+    mockCleanupPr(bin, {
+      branch: `agent/${basename(worktree)}`,
+      head: git('-C', worktree, 'rev-parse', 'HEAD'),
+      merge: git('rev-parse', 'origin/main'),
+    })
 
     const result = spawnSync('bash', ['scripts/worktree.sh', 'remove', 'plugin-tests', '--pr', '2539'], {
       cwd: repo,
@@ -762,7 +1010,11 @@ test('测试文件与源码同时改时照常安装有源码改动的插件', ()
     git('-C', worktree, 'commit', '-m', 'feat: panel + test')
     git('push', 'origin', 'agent/plugin-mixed2:main')
     git('pull', '--ff-only', 'origin', 'main')
-    writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho MERGED\n', { mode: 0o755 })
+    mockCleanupPr(bin, {
+      branch: `agent/${basename(worktree)}`,
+      head: git('-C', worktree, 'rev-parse', 'HEAD'),
+      merge: git('rev-parse', 'origin/main'),
+    })
 
     const result = spawnSync('bash', ['scripts/worktree.sh', 'remove', 'plugin-mixed2', '--pr', '2539'], {
       cwd: repo,
@@ -1005,6 +1257,8 @@ function sagFixture(prefix) {
     writeFileSync(join(dir, 'f.txt'), `${name}\n`)
     git('-C', dir, 'add', 'f.txt')
     git('-C', dir, 'commit', '-m', name)
+    git('merge', '--ff-only', `agent/${name}`)
+    git('push', 'origin', 'main')
     return dir
   }
   // 隔离 SAG 三个开关：开发机导出 OMNIMUX_SAG_GC / OMNIMUX_SAG_INDEX / SAG_WORKTREE_BIN
@@ -1030,7 +1284,7 @@ test('remove 删除工作树后清理该工作树的 SAG 隔离索引（Issue #4
   const f = sagFixture('omnimux-sag-remove')
   try {
     const dir = f.worktree('removable')
-    const result = f.run(['remove', 'removable', '--abandon'])
+    const result = f.run(['remove', 'removable'])
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
     assert.equal(existsSync(dir), false)
     assert.equal(f.calls().filter((line) => /^remove .*\/\.worktrees\/removable$/.test(line)).length, 1, `实际调用：${JSON.stringify(f.calls())}`)
@@ -1041,12 +1295,7 @@ test('clean 批量删除后先逐个清理索引、最后回收孤儿（Issue #4
   const f = sagFixture('omnimux-sag-clean')
   try {
     f.worktree('sweep-one')
-    // 两个分支都合进 origin/main 才会被判为可清理；第二个必须基于更新后的 main。
-    f.git('push', 'origin', 'agent/sweep-one:main')
-    f.git('fetch', 'origin')
-    f.git('merge', '--ff-only', 'origin/main')
     f.worktree('sweep-two')
-    f.git('push', 'origin', 'agent/sweep-two:main')
     const result = f.run(['clean'], { OMNIMUX_SAG_GC: '1' })
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
     const removes = f.calls().filter((line) => /^remove .*\/\.worktrees\/sweep-/.test(line))
@@ -1076,7 +1325,7 @@ test('本机没有 sag-worktree 时删除工作树照常完成且不输出 SAG �
   try {
     const dir = f.worktree('no-tool')
     // 只把桩目录从 PATH 移除，保留 git/bash 等系统命令。
-    const result = f.run(['remove', 'no-tool', '--force'], { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' })
+    const result = f.run(['remove', 'no-tool'], { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' })
     assert.equal(result.status, 0, `缺工具不得阻断交付：${result.stdout}\n${result.stderr}`)
     assert.equal(existsSync(dir), false, '工作树仍要被删掉')
     assert.doesNotMatch(`${result.stdout}${result.stderr}`, /SAG/, '缺工具时不得输出任何 SAG 相关行')
@@ -1088,7 +1337,7 @@ test('OMNIMUX_SAG_INDEX=0 时完全不调用 sag-worktree（Issue #4060）', () 
   const f = sagFixture('omnimux-sag-off')
   try {
     const dir = f.worktree('opt-out')
-    const result = f.run(['remove', 'opt-out', '--force'], { OMNIMUX_SAG_INDEX: '0', OMNIMUX_SAG_GC: '1' })
+    const result = f.run(['remove', 'opt-out'], { OMNIMUX_SAG_INDEX: '0', OMNIMUX_SAG_GC: '1' })
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
     assert.equal(existsSync(dir), false, '关闭索引不影响工作树删除')
     assert.deepEqual(f.calls(), [], '关闭后连探测都不该调用工具')
@@ -1284,7 +1533,7 @@ test('仓内 sag-worktree.mjs 优先于 PATH 里的旧脚本（Issue #4068）', 
     const dir = f.worktree('prefer-repo')
     // 不设 SAG_WORKTREE_BIN，解析应落到仓内 scripts/sag-worktree.mjs；SAG_WT_HOME 指向
     // 临时目录，保证绝不碰本机真实索引。
-    const result = f.run(['remove', 'prefer-repo', '--force'], {
+    const result = f.run(['remove', 'prefer-repo'], {
       SAG_WORKTREE_BIN: '',
       SAG_WT_HOME: join(f.fixture, 'sag-home'),
     })
@@ -1300,14 +1549,14 @@ test('清理失败与「索引不属于该路径」必须给出不同输出（Is
   try {
     const failed = f.worktree('will-fail')
     // 3 已保留给「本机没有 sag」的 blocked 语义（worktree.sh 静默跳过），通用失败用 4。
-    const failRun = f.run(['remove', 'will-fail', '--force'], { SAG_STUB_EXIT: '4' })
+    const failRun = f.run(['remove', 'will-fail'], { SAG_STUB_EXIT: '4' })
     assert.equal(failRun.status, 0, '清理失败不得阻断交付')
     assert.equal(existsSync(failed), false, '工作树仍要被删掉')
     assert.match(failRun.stderr, /SAG 索引清理失败（退出码 4/, `失败必须留 stderr 警告：${failRun.stderr}`)
     assert.doesNotMatch(failRun.stdout, /已清理该工作树的隔离索引/, '失败不得报成功')
 
     const skipped = f.worktree('will-skip')
-    const skipRun = f.run(['remove', 'will-skip', '--force'], { SAG_STUB_EXIT: '2' })
+    const skipRun = f.run(['remove', 'will-skip'], { SAG_STUB_EXIT: '2' })
     assert.equal(skipRun.status, 0)
     assert.equal(existsSync(skipped), false)
     assert.match(skipRun.stdout, /跳过清理/, '工具拒绝删除时必须说「跳过」，不能报成功')
