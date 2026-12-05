@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import fc from 'fast-check'
 import { resolveActiveProfileDirAsync, resolveRuntimeReleaseChannelAsync, listInstalledProductPlugins } from '../builtin-plugins.js'
 import { withDefaults } from '../config-store.js'
 import { apply } from '../host.js'
@@ -108,6 +109,43 @@ test('listInstalledProductPlugins reads brand-new Prod profiles/desktop bundles 
   assert.equal(res.items.find((it) => it.id === 'omnimux-market')?.isProtected, true)
   assert.equal(res.items.find((it) => it.id === 'omnimux-browser')?.isProtected, false)
   assert.equal(res.items.find((it) => it.id === 'omnimux-viewer')?.isProtected, false)
+})
+
+test('#533 property: active production profiles report the union of installed preview bundles and dependencies', async () => {
+  const plugin = fc.constantFrom(...PREVIEW_IDS, 'omnimux-social', 'dsh-better-sidebar')
+  const manifest = fc.record({
+    bundles: fc.uniqueArray(plugin, { maxLength: 6 }),
+    dependencies: fc.uniqueArray(plugin, { maxLength: 6 }),
+  })
+  await fc.assert(fc.asyncProperty(manifest, async ({ bundles, dependencies }) => {
+    const tempHome = mkdtempSync(join(tmpdir(), 'omnimux-market-profiles-'))
+    try {
+      const active = join(tempHome, 'profiles', 'desktop')
+      const sibling = join(tempHome, 'profiles', 'omnimux')
+      const pkgRoot = join(sibling, 'node_modules', 'omnimux-market')
+      mkdirSync(active, { recursive: true })
+      mkdirSync(pkgRoot, { recursive: true })
+      writeFileSync(join(sibling, 'package.json'), JSON.stringify({ dependencies: { 'omnimux-market': '9.9.9' } }))
+      writeFileSync(join(active, 'package.json'), JSON.stringify({
+        dependencies: Object.fromEntries(dependencies.map((id) => [id, '1.2.3'])),
+        dsh: { profile: { bundles } },
+      }))
+
+      const result = await listInstalledProductPlugins(withDefaults({}), {
+        ctxProfileDir: active, pkgRoot, home: tempHome, env: {},
+      })
+      const expected = PREVIEW_IDS.filter((id) => bundles.includes(id) || dependencies.includes(id)).sort()
+      assert.equal(result.profileName, 'desktop')
+      assert.deepEqual(result.items.map((item) => item.id).sort(), expected)
+      assert.equal(result.items.every((item) => item.version === null), true, 'sibling and requested versions are not installed versions')
+    } finally {
+      rmSync(tempHome, { recursive: true, force: true })
+    }
+  }), {
+    seed: 533,
+    numRuns: 24,
+    examples: [[{ bundles: ['omnimux-browser', 'dsh-better-sidebar'], dependencies: ['omnimux'] }]],
+  })
 })
 
 test('listInstalledProductPlugins fail-closed strips Alpha plugins when production profile has no development marker', async (t) => {

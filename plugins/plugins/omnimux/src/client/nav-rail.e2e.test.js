@@ -672,50 +672,55 @@ test('Chromium E2E：「更多」菜单固定按钮对齐/分隔线保留、左�
 })
 
 test('Chromium E2E: onboarding hides the navigation rail until the workbench opens', () => {
-  const metrics = runStyleDomProbe({
-    name: 'nav-rail-onboarding-e2e',
-    styles: HOST_CSS,
-    html: buildE2eHtml(),
-    waitForCompletion: true,
-    measure: () => {
-      const root = document.getElementById('root')
-      const rail = document.getElementById('omnimux-nav-rail')
-      const home = rail.querySelector('[data-omnimux-rail-item="home"]')
-      const edgeY = home.getBoundingClientRect().top + 8
-      const measureRail = () => {
-        home.focus()
-        return {
-          hidden: rail.hidden,
-          display: getComputedStyle(rail).display,
-          homeWidth: home.getBoundingClientRect().width,
-          homeFocusable: document.activeElement === home,
-          hitsRail: rail.contains(document.elementFromPoint(1, edgeY)),
-          rootLeft: root.getBoundingClientRect().left,
+  // For tall and short workbenches, entering onboarding removes rail geometry, focus, and hit targets, and leaving restores them.
+  const heights = [800, 580, 1000]
+  for (const viewportHeight of heights) {
+    const metrics = runStyleDomProbe({
+      name: 'nav-rail-onboarding-e2e',
+      viewportHeight,
+      styles: HOST_CSS,
+      html: buildE2eHtml(),
+      waitForCompletion: true,
+      measure: () => {
+        const root = document.getElementById('root')
+        const rail = document.getElementById('omnimux-nav-rail')
+        const home = rail.querySelector('[data-omnimux-rail-item="home"]')
+        const edgeY = home.getBoundingClientRect().top + 8
+        const measureRail = () => {
+          home.focus()
+          return {
+            hidden: rail.hidden,
+            display: getComputedStyle(rail).display,
+            homeWidth: home.getBoundingClientRect().width,
+            homeFocusable: document.activeElement === home,
+            hitsRail: rail.contains(document.elementFromPoint(1, edgeY)),
+            rootLeft: root.getBoundingClientRect().left,
+          }
         }
-      }
 
-      const guide = document.createElement('div')
-      guide.setAttribute('data-omnimux-native-runtime', '')
-      document.body.append(guide)
-      root.inert = true
-      queueMicrotask(() => {
-        const onboarding = measureRail()
-        guide.remove()
-        root.inert = false
+        const guide = document.createElement('div')
+        guide.setAttribute('data-omnimux-native-runtime', '')
+        document.body.append(guide)
+        root.inert = true
         queueMicrotask(() => {
-          document.title = 'RESULT:' + JSON.stringify({ done: true, onboarding, workbench: measureRail() })
+          const onboarding = measureRail()
+          guide.remove()
+          root.inert = false
+          queueMicrotask(() => {
+            document.title = 'RESULT:' + JSON.stringify({ done: true, onboarding, workbench: measureRail() })
+          })
         })
-      })
-      return { done: false }
-    },
-  })
+        return { done: false }
+      },
+    })
 
-  assert.deepEqual(metrics.onboarding, {
-    hidden: true, display: 'none', homeWidth: 0, homeFocusable: false, hitsRail: false, rootLeft: 0,
-  })
-  assert.deepEqual(metrics.workbench, {
-    hidden: false, display: 'flex', homeWidth: 36, homeFocusable: true, hitsRail: true, rootLeft: 52,
-  })
+    assert.deepEqual(metrics.onboarding, {
+      hidden: true, display: 'none', homeWidth: 0, homeFocusable: false, hitsRail: false, rootLeft: 0,
+    })
+    assert.deepEqual(metrics.workbench, {
+      hidden: false, display: 'flex', homeWidth: 36, homeFocusable: true, hitsRail: true, rootLeft: 52,
+    })
+  }
 })
 
 test('Chromium E2E：动态检测到更新时显现更新按钮并更新文案，更新消失后恢复隐藏', () => {
@@ -866,9 +871,36 @@ test('Chromium E2E：business 全屏即便缺 data-omnimux-left-collapsed 也零
         stripPadLeft: parseFloat(getComputedStyle(tabStrip).paddingLeft),
       }
 
-      return { withoutCollapsed, withCollapsedFrame }
+      // For every combination of stale sidebar width, split maximum and remembered collapsed state,
+      // fullscreen must abut the rail and fill the remaining workbench viewport.
+      const generatedLayouts = []
+      for (const sidebarWidth of [280, 240, 360]) {
+        root.style.setProperty('--omnimux-sidebar-width', `${sidebarWidth}px`)
+        for (const splitMaximum of [1100, 640, 1280]) {
+          root.style.setProperty('--omnimux-workbench-split-max', `${splitMaximum}px`)
+          for (const collapsed of [false, true]) {
+            root.toggleAttribute('data-omnimux-left-collapsed', collapsed)
+            frame.toggleAttribute('data-sidebar-collapsed', collapsed)
+            const measured = rect(panel)
+            generatedLayouts.push({
+              sidebarWidth, splitMaximum, collapsed,
+              panelLeft: measured.left, panelRight: measured.right,
+              railRight: rect(rail).right, viewportWidth: window.innerWidth,
+            })
+          }
+        }
+      }
+
+      return { withoutCollapsed, withCollapsedFrame, generatedLayouts }
     },
   })
+
+  assert.equal(metrics.generatedLayouts.length, 18)
+  for (const layout of metrics.generatedLayouts) {
+    const input = `sidebar=${layout.sidebarWidth}, split max=${layout.splitMaximum}, collapsed=${layout.collapsed}`
+    assert.equal(layout.panelLeft, layout.railRight, `fullscreen must touch the rail (${input})`)
+    assert.equal(layout.panelRight, layout.viewportWidth, `split maximum must not narrow fullscreen (${input})`)
+  }
 
   for (const [label, m] of [
     ['未带 left-collapsed 属性', metrics.withoutCollapsed],

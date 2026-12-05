@@ -152,4 +152,51 @@ describe('virtual reference resolution via domain Cordis seats', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+  it('for supported local or virtual video references, either registered tool submits exactly the resolved local path (#547)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'omnimux-video-ref-property-'))
+    const videoPath = tinyMp4(dir)
+    const registered = new Map()
+    const seen = []
+    const refs = []
+    const resolver = (seat) => ({
+      resolveLocalVideo(ref) {
+        refs.push({ ref, seat })
+        return { ok: true, path: videoPath }
+      },
+    })
+    try {
+      apply(guardedCordisContext({
+        tools: { register(tool) { registered.set(tool.name, tool) } },
+        seats: {
+          inspirationLibrary: resolver('inspirationLibrary'),
+          assetLibrary: resolver('assetLibrary'),
+          headlessSkill: {
+            async run(request) {
+              seen.push(request.references)
+              return { mode: 'live', data: request.skillName === 'video-analyze' ? ANALYZE_DATA : REVERSE_DATA }
+            },
+          },
+        },
+      }))
+      const references = [
+        ['@inspiration/insp_1.mp4', 'inspirationLibrary'],
+        ['@inspiration/insp_29', 'inspirationLibrary'],
+        ['@inspiration/videos/video_insp_29.mp4', 'inspirationLibrary'],
+        ['@asset/ast_1', 'assetLibrary'],
+        [videoPath, undefined],
+      ]
+      for (const toolName of ['video_analyze', 'video_reverse_prompt']) {
+        for (const [video, seat] of references) {
+          refs.length = 0
+          seen.length = 0
+          await registered.get(toolName).execute({ video })
+          assert.deepEqual(refs, seat ? [{ ref: video, seat }] : [])
+          assert.deepEqual(seen, [[{ type: 'video', pathOrUrl: videoPath }]])
+        }
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
 })

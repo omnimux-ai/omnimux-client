@@ -3,6 +3,8 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { setImmediate as nextTurn } from 'node:timers/promises'
+import fc from 'fast-check'
 import { build as esbuild } from 'esbuild'
 import { ClipDomainError } from '../errors.js'
 import {
@@ -25,6 +27,7 @@ import {
   STALL_THRESHOLD_MS,
   STALL_WINDOW_MS,
   createStallGuard,
+  startFrameWatchdog,
 } from '../client/openreel/web/components/editor/preview/playback-watchdog.ts'
 
 function waitMs(ms) {
@@ -138,6 +141,87 @@ describe('P3-C PlaybackGate, StallGuard, bounded FFmpeg pool & numerical media r
     assert.equal(spawned, 2)
     assert.equal(pool.stats().media.active, 0)
     assert.equal(pool.stats().rejected, 1)
+  })
+
+  it('FFmpeg pool property: submitted render batches honor the media limit while probe tasks complete (#647)', async () => {
+    const batches = fc.record({
+      limit: fc.integer({ min: 1, max: 4 }),
+      extraJobs: fc.integer({ min: 1, max: 5 }),
+      probeCount: fc.integer({ min: 1, max: 3 }),
+    })
+    await fc.assert(fc.asyncProperty(batches, async ({ limit, extraJobs, probeCount }) => {
+      const pool = createFfmpegPool({ maxConcurrency: limit, probeConcurrency: 1, maxQueued: 20 })
+      const mediaGate = Promise.withResolvers()
+      const success = { code: 0, stdout: '', stderr: '' }
+      let mediaStarted = 0
+      const renders = Array.from({ length: limit + extraJobs }, (_, index) => runControlled({
+        cmd: 'ffmpeg',
+        args: ['-i', `in-${index}.mp4`, `out-${index}.mp4`],
+        pool,
+        runChild() {
+          mediaStarted++
+          return { child: { kill() {} }, done: mediaGate.promise.then(() => success) }
+        },
+      }))
+      const completed = []
+      const renderResults = Promise.allSettled(renders)
+      let probeResults = Promise.resolve([])
+      try {
+        await nextTurn()
+        assert.equal(mediaStarted, limit, 'only the bounded media batch may start before release')
+        const probes = Array.from({ length: probeCount }, () => runControlled({
+          cmd: 'ffprobe',
+          args: ['-version'],
+          pool,
+          runChild: () => ({ child: { kill() {} }, done: Promise.resolve(success) }),
+        }).then(result => { completed.push(result.code) }))
+        probeResults = Promise.allSettled(probes)
+        await nextTurn()
+        assert.deepEqual(completed, Array(probeCount).fill(0))
+        assert.equal(mediaStarted, limit, 'probes finish while the render batch still holds the media slots')
+      } finally {
+        mediaGate.resolve()
+        await Promise.all([renderResults, probeResults])
+      }
+      assert.ok((await renderResults).every(result => result.status === 'fulfilled'))
+      assert.equal(mediaStarted, limit + extraJobs)
+      assert.equal(pool.stats().media.active, 0)
+      assert.equal(pool.stats().media.queued, 0)
+    }), { seed: 647, numRuns: 20, examples: [[{ limit: 2, extraJobs: 6, probeCount: 1 }]] })
+  })
+
+  it('watchdog property: consecutive decoder hangs and paint freezes reach escalation and stop rebuilding (#647)', (t) => {
+    t.mock.timers.enable({ apis: ['setInterval'] })
+    for (const kind of ['frame-hang', 'paint-freeze']) {
+      for (const ticks of [1, 2, 3, 5, 8]) {
+        let clock = 1000
+        const recovered = []
+        const escalated = []
+        const stop = startFrameWatchdog({
+          now: () => clock,
+          stallMs: STALL_THRESHOLD_MS,
+          intervalMs: STALL_THRESHOLD_MS,
+          isProcessing: () => kind === 'frame-hang',
+          frameStartedAt: () => 1000,
+          isClockAdvancing: () => true,
+          lastPaintedAt: () => 1000,
+          stage: () => 'decode-frames',
+          playhead: () => 4.25,
+          recover: stall => recovered.push(stall),
+          onEscalate: stall => escalated.push(stall),
+        })
+        try {
+          for (let index = 0; index < ticks; index++) {
+            clock += STALL_THRESHOLD_MS
+            t.mock.timers.tick(STALL_THRESHOLD_MS)
+          }
+          assert.equal(recovered.length, Math.min(ticks, MAX_CONSECUTIVE_STALLS - 1), `${kind} rebuilds at tick ${ticks}`)
+          assert.equal(escalated.length, Number(ticks >= MAX_CONSECUTIVE_STALLS), `${kind} escalation at tick ${ticks}`)
+        } finally {
+          stop()
+        }
+      }
+    }
   })
 
   it('PlaybackGate holds cooldown debounce across pause/scrub bursts and aborts waiters cleanly', async () => {
@@ -330,40 +414,52 @@ describe('P3-C PlaybackGate, StallGuard, bounded FFmpeg pool & numerical media r
       useTimelineStore.getState().endScrubbing()
       assert.equal(sharedPlaybackGate.getState().reasons.includes('scrub'), false)
 
-      // 2. Canceling RenderCache while blocked on sharedPlaybackGate yields "canceled", not "failed"
-      let waitCtrl = null
-      let gateWaitEntered
-      const enteredPromise = new Promise((resolve) => { gateWaitEntered = resolve })
-      const cache = new RenderCache({
-        store: new MemoryChunkStore(),
-        createCodec: async () => ({
-          id: 'stub-codec',
-          width: 320,
-          height: 180,
-          encode: async () => ({ frame: 0, width: 320, height: 180, byteLength: 4, data: new Uint8Array(4) }),
-          decode: async () => ({ close() {} }),
-          dispose() {},
-        }),
-        renderFrame: async () => {
-          waitCtrl = new AbortController()
-          gateWaitEntered()
-          await sharedPlaybackGate.waitUntilClear(waitCtrl.signal)
-          return { close() {} }
-        },
-      })
-      cache.setProject({
-        id: 'proj-gate-cancel',
-        settings: { width: 1280, height: 720, frameRate: 24 },
-        timeline: { tracks: [], duration: 1 },
-        mediaLibrary: { items: [] },
-      })
+      // A legal render blocked by playback reports cancellation if stopped before the wait rejects, and still reports an uncanceled rejection as failure.
+      for (const range of [{ start: 0, end: 1 }, { start: 0.25, end: 0.75 }]) {
+        for (const stopBy of ['cancelRender', 'caller signal', 'dispose', 'uncanceled failure']) {
+          const entered = Promise.withResolvers()
+          const waiter = new AbortController()
+          const caller = new AbortController()
+          const cache = new RenderCache({
+            store: new MemoryChunkStore(),
+            createCodec: async () => ({
+              id: 'stub-codec',
+              width: 320,
+              height: 180,
+              encode: async () => ({ frame: 0, width: 320, height: 180, byteLength: 4, data: new Uint8Array(4) }),
+              decode: async () => ({ close() {} }),
+              dispose() {},
+            }),
+            renderFrame: async () => {
+              entered.resolve()
+              await sharedPlaybackGate.waitUntilClear(waiter.signal)
+              return { close() {} }
+            },
+          })
+          cache.setProject({
+            id: 'proj-gate-cancel',
+            settings: { width: 1280, height: 720, frameRate: 24 },
+            timeline: { tracks: [], duration: 1 },
+            mediaLibrary: { items: [] },
+          })
 
-      const rangePromise = cache.renderRange({ start: 0, end: 1 })
-      await enteredPromise
-      cache.cancelRender()
-      waitCtrl.abort()
-      const summary = await rangePromise
-      assert.equal(summary.status, 'canceled')
+          const render = cache.renderRange(range, { signal: caller.signal })
+          try {
+            await entered.promise
+            if (stopBy === 'cancelRender') cache.cancelRender()
+            if (stopBy === 'caller signal') caller.abort()
+            if (stopBy === 'dispose') cache.dispose()
+            waiter.abort()
+            const summary = await render
+            if (stopBy === 'uncanceled failure') assert.equal(summary.status, 'failed')
+            else assert.equal(summary.status, 'canceled')
+            assert.equal(summary.framesRendered, 0)
+            assert.equal(Boolean(summary.message), stopBy === 'uncanceled failure')
+          } finally {
+            cache.dispose()
+          }
+        }
+      }
     } finally {
       useTimelineStore.getState().pause()
       sharedPlaybackGate.reset()

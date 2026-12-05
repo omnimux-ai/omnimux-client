@@ -65,7 +65,7 @@ body[data-ds-dark-theme] {
 }
 `
 
-test('Chromium E2E：PluginsColumnTab 真实渲染在亮/暗双主题、宽/窄视口、四档徽标、骨架与错误重试态均合规', async () => {
+test('#533 property: ready Market columns display precisely the installed items from each active profile snapshot', async () => {
   const marketBootStubPlugin = {
     name: 'market-plugins-column-probe-stub',
     setup(pluginBuild) {
@@ -190,6 +190,20 @@ test('Chromium E2E：PluginsColumnTab 真实渲染在亮/暗双主题、宽/窄�
         return r.width > 12 && r.height > 10
       })
 
+      const catalog = window.__PROBE_DEV_CATALOG
+      const snapshots = [
+        [catalog.find((entry) => entry.id === 'omnimux')],
+        [],
+        ...catalog.map((_, index) => catalog.slice(index, index + 2)),
+      ]
+      const profiles = snapshots.map((installedPlugins) => {
+        render({ searchQuery: '', tr: zhTr, isEn: false, pluginsStatus: 'ready', releaseChannel: 'development', installedPlugins })
+        return {
+          expected: installedPlugins.map((entry) => entry.id).sort(),
+          actual: [...stage.querySelectorAll('.sh-plugin-card')].map((el) => el.getAttribute('data-plugin-id')).sort(),
+        }
+      })
+
       // 3. Narrow 720px (<860px CSS breakpoint uses viewport resize OR check real viewport width below)
       // Note: CSS media query responds to viewport width; check both container box-sizing & zero overflow at 720px width.
       shell.style.width = '720px'
@@ -246,10 +260,14 @@ test('Chromium E2E：PluginsColumnTab 真实渲染在亮/暗双主题、宽/窄�
         errRole,
         retryUsedForwardRef,
         retried,
+        profiles,
       }
     },
   })
 
+  for (const profile of metrics.profiles) {
+    assert.deepEqual(profile.actual, profile.expected, 'Market cards must match the active profile')
+  }
   assert.ok(metrics.prodLightContrast.title >= 7, `亮色标题对比度不足: ${metrics.prodLightContrast.title}`)
   assert.ok(metrics.prodLightContrast.desc >= 4.5, `亮色描述对比度不足: ${metrics.prodLightContrast.desc}`)
   assert.ok(metrics.prodDarkContrast.title >= 7, `暗色标题对比度不足: ${metrics.prodDarkContrast.title}`)

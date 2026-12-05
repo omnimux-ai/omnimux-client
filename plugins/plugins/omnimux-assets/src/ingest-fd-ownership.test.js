@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
-import { closeSync, constants, fstatSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, fstatSync, mkdirSync, mkdtempSync, openSync, readSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Writable } from 'node:stream'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import fc from 'fast-check'
 import { copyIntoVault } from './ingest.js'
 
 const ASYNC_CLOSE_FLUSH_MS = 60
@@ -53,6 +54,35 @@ afterEach(() => {
 })
 
 describe('copyIntoVault borrowed-fd ownership', () => {
+  it('keeps a caller-owned descriptor readable across failed nonempty copies (#529 property)', async () => {
+    const copies = fc.record({
+      bytes: fc.uint8Array({ minLength: 1, maxLength: 256 }),
+      failureStage: fc.constantFrom('write', 'publish'),
+    })
+    await fc.assert(fc.asyncProperty(copies, async ({ bytes, failureStage }) => {
+      writeFileSync(srcFile, bytes)
+      const srcFd = openSync(srcFile, 'r')
+      const fs = failureStage === 'write'
+        ? { createWriteStream: () => new Writable({
+            write(_chunk, _encoding, callback) { callback(new Error('simulated disk error')) },
+          }) }
+        : { linkSync() { throw Object.assign(new Error('destination already exists'), { code: 'EEXIST' }) } }
+      try {
+        await assert.rejects(() => copyIntoVault({
+          sourceAbs: srcFile, sourceFd: srcFd, destDir, vaultRoot, originalName: 'sample.png', fs,
+        }), { code: failureStage === 'write' ? 'internal' : 'path-denied' })
+        await delay(ASYNC_CLOSE_FLUSH_MS)
+        const actual = new Uint8Array(bytes.length)
+        assert.equal(readSync(srcFd, actual, 0, actual.length, 0), bytes.length)
+        assert.deepEqual(actual, bytes)
+      } finally {
+        closeBestEffort(srcFd)
+      }
+    }), {
+      seed: 529, numRuns: 10,
+      examples: [[{ bytes: new TextEncoder().encode('trusted-bytes'), failureStage: 'write' }]],
+    })
+  })
   it('does not async-close a reused fd slot after temp publish failure', async () => {
     let capturedTmpFd = null
     let probeFd = null

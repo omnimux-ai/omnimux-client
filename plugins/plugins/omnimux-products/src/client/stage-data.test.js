@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import test from 'node:test'
 import { build } from 'esbuild'
+import fc from 'fast-check'
 import { createProductsDispatcher } from '../http-routes.js'
 import { createLibraryStore } from '../library.js'
 import { buildPayload, getInitialMedia } from './useProductFormState.js'
@@ -247,6 +248,37 @@ test('polling reuses identical rows and sees disk changes within the same produc
   })
 })
 
+test('product cover polls reflect file availability even without a revision change (#494 cover property)', async () => {
+  const diskStates = fc.array(fc.boolean(), { minLength: 2, maxLength: 6 })
+  await fc.assert(fc.asyncProperty(diskStates, async (states) => {
+    await withStore(async ({ library, dispatcher, realPath }) => {
+      const product = library.add({ name: '样品', kind: 'physical', media: [{ real_path: realPath }] })
+      const revision = library.revision()
+      const mounted = mount(dispatcher)
+      const rows = () => find(mounted.render(false), component('ProductGrid')).props.products
+      try {
+        await mounted.flush()
+        let previousAvailability = true
+        let previousRows = rows()
+        for (const exists of states) {
+          if (exists) writeFileSync(realPath, 'png')
+          else rmSync(realPath, { force: true })
+          mounted.refresh()
+          await mounted.flush()
+          const currentRows = rows()
+          assert.equal(currentRows[0].cover?.id ?? null, exists ? product.media[0].id : null)
+          assert.equal(library.revision(), revision)
+          if (exists === previousAvailability) assert.strictEqual(currentRows, previousRows)
+          previousAvailability = exists
+          previousRows = currentRows
+        }
+      } finally {
+        mounted.unmount()
+      }
+    })
+  }), { seed: 494, numRuns: 6, examples: [[[true, false, true]]] })
+})
+
 test('saving refreshes the list even while a prior poll is pending', async () => {
   await withStore(async ({ library, dispatcher }) => {
     const product = library.add({ name: '原商品' })
@@ -288,6 +320,66 @@ test('saving refreshes the list even while a prior poll is pending', async () =>
     await mounted.flush()
     assert.equal(grid().props.products[0].name, '刚保存的名称')
     mounted.unmount()
+  })
+})
+
+test('the freshest product list remains visible when an earlier poll resolves after save or reopen (#494 refresh property)', async () => {
+  const operations = fc.record({ trigger: fc.constantFrom('save', 'reopen'), name: fc.constantFrom('新名称', 'Updated name', '样品 2') })
+  await fc.assert(fc.asyncProperty(operations, async ({ trigger, name }) => {
+    await withStore(async ({ library, dispatcher }) => {
+      const product = library.add({ name: '原商品' })
+      let delayPoll = false
+      const started = Promise.withResolvers()
+      const release = Promise.withResolvers()
+      const visibility = { visible: true }
+      const mounted = mount({
+        async dispatch(req) {
+          const result = await dispatcher.dispatch(req)
+          if (req.url.startsWith('/omnimux/products/state') && delayPoll) {
+            delayPoll = false
+            started.resolve()
+            await release.promise
+          }
+          return result
+        },
+      }, visibility)
+      const grid = () => find(mounted.render(false), component('ProductGrid'))
+      try {
+        await mounted.flush()
+        let form
+        if (trigger === 'save') {
+          grid().props.onOpen(product)
+          await mounted.flush()
+          form = find(mounted.render(), component('ProductFormPage'))
+          assert.ok(form, 'the product form must open before delaying the poll')
+          await mounted.flush()
+        }
+        library.update(product.id, { name: '轮询中的旧名称' })
+        delayPoll = true
+        mounted.refresh()
+        await started.promise
+        if (trigger === 'save') {
+          assert.equal(await form.props.onSubmit({ name }), true)
+        } else {
+          visibility.visible = false
+          mounted.render()
+          library.update(product.id, { name })
+          visibility.visible = true
+          mounted.render()
+          await mounted.flush()
+        }
+        assert.equal(grid().props.products[0].name, name)
+        release.resolve()
+        await mounted.flush()
+        assert.equal(grid().props.products[0].name, name)
+      } finally {
+        release.resolve()
+        mounted.unmount()
+      }
+    })
+  }), {
+    seed: 495, numRuns: 6,
+    examples: [[{ trigger: 'save', name: '刚保存的名称' }], [{ trigger: 'reopen', name: '重开看到的新名称' }]],
   })
 })
 

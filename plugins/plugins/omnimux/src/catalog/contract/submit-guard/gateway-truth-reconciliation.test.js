@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import fc from 'fast-check'
+import { readBundledSnapshot } from '../../cloud/bundled.js'
+import { getRuntimeContractIndex } from '../../runtime-index.js'
 import { getContractIndex, loadAdapterProfiles } from '../index.js'
 import { mapOpenAiImageSize, mapValidatedPlanToVendor } from './map.js'
 import { assertGuardSubmit, guardSubmit } from './index.js'
@@ -176,6 +179,37 @@ describe('Gateway Truth Reconciliation (SPEC-GATEWAY-TRUTH-001) Tests', () => {
       assert.equal(mapped.ok, true)
       assert.equal(mapped.vendorPayload.image, 'https://img1.png')
       assert.deepEqual(mapped.vendorPayload.image_urls, ['https://img1.png', 'https://img2.png'])
+    })
+
+    it('#585 property: admitted single and multiple image references use mutually exclusive fields and keep order', () => {
+      const snapshot = readBundledSnapshot().snapshot
+      const { index: runtimeIndex } = getRuntimeContractIndex({ snapshot })
+      for (const model of ['muse-image', 'nano-banana-2-lite', 'grok-imagine-image-2-0']) {
+        const group = snapshot.models.find((entry) => entry.id === model)?.defaultGroup
+        const operation = runtimeIndex.get(model).operations.find((entry) =>
+          entry.inputs.some((slot) => slot.role === 'reference' && slot.type === 'image'))
+        const max = operation.inputs.find((slot) => slot.role === 'reference').max
+        assert.ok(max >= 2, `${model} fixture must admit multiple reference images`)
+        const orderedReferences = fc.uniqueArray(fc.nat(9999), { minLength: 1, maxLength: max })
+        fc.assert(fc.property(orderedReferences, (ids) => {
+          const urls = ids.map((id) => `https://media.example.test/reference-${id}.png`)
+          const assets = urls.map((pathOrUrl) => ({
+            role: 'reference', type: 'image', pathOrUrl, mimeType: 'image/png', sizeBytes: 512,
+          }))
+          const mapped = assertGuardSubmit({
+            model, group, operation: operation.id, prompt: 'Produce a turnaround sheet', assets,
+          }, { index: runtimeIndex, snapshot, seam: 'imageGenerate', outputType: 'image', requireListed: false })
+          const payload = mapped.vendorPayload
+          const fields = Object.fromEntries(
+            Object.entries(payload).filter(([key]) => ['image', 'images', 'image_urls', 'references'].includes(key)),
+          )
+          assert.deepEqual(fields, urls.length === 1 ? { image: urls[0] } : { images: urls }, model)
+        }), {
+          seed: 585,
+          numRuns: 24,
+          examples: [[[1, 2]], [[0]], [Array.from({ length: max }, (_, i) => max - i)]],
+        })
+      }
     })
   })
 

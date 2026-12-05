@@ -246,3 +246,39 @@ test('workflow STT verbose_json forwards sanitized optional language, duration, 
     },
   });
 });
+
+test('workflow STT property: verbose results preserve valid timing order and other formats omit timing metadata (#584)', async (t) => {
+  let seamResult;
+  const h = harness(t, async () => seamResult);
+  const invalid = { word: 'bad order', start: 1.5, end: 1 };
+  for (const count of [1, 2, 5]) {
+    const words = Array.from({ length: count }, (_, index) => ({ word: `词${index}`, start: index, end: index + 0.4 }));
+    const segment = { id: 0, start: 0, end: count, text: '语音转写', words };
+    for (const format of ['verbose_json', 'json', 'srt']) {
+      for (const hasMetadata of [true, false]) {
+        seamResult = {
+          mode: 'live',
+          model,
+          text: segment.text,
+          ...(hasMetadata ? {
+            language: 'zh',
+            duration: count,
+            words: [invalid, ...words, invalid],
+            segments: [
+              { start: 0, end: -1, text: 'bad order' },
+              { ...segment, words: [invalid, ...words] },
+            ],
+          } : {}),
+        };
+        const response = await h.dispatch({ ...request, responseFormat: format });
+        assert.equal(response.status, 200);
+        assert.equal(h.calls.at(-1).response_format, format);
+        const expected = { model, text: segment.text };
+        if (format === 'verbose_json' && hasMetadata) {
+          Object.assign(expected, { language: 'zh', duration: count, words, segments: [segment] });
+        }
+        assert.deepEqual(response.body.data, expected, `format=${format} hasMetadata=${hasMetadata} words=${count}`);
+      }
+    }
+  }
+});

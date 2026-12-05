@@ -2,7 +2,9 @@
 
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
+import fc from 'fast-check'
 import type { BridgeState } from '../src/background/bridge.ts'
 import type { PanelApi } from '../src/panel/api.ts'
 import { type ServerFrame } from 'omnimux-browser/src/protocol.ts'
@@ -14,6 +16,8 @@ vi.mock('../src/panel/api.ts', () => ({
 }))
 
 import { App } from '../src/panel/App.tsx'
+import { QuestionCard } from '../src/panel/QuestionCard.tsx'
+import { PANEL_COPY } from '../src/panel/strings.ts'
 
 describe('panel session transitions', () => {
   let root: Root
@@ -96,6 +100,54 @@ describe('panel session transitions', () => {
       onResumeHint?.(hint)
     })
   }
+
+  it('lets an empty provisional panel open its icon picker and change each admitted preset (#568)', async () => {
+    // For each ordinary initial permission preset of a connected provisional session, the empty composer shows an enabled icon picker and clicking the other preset updates the choice before any prompt.
+    const presets = [
+      { value: 'read-only', name: 'Read only' },
+      { value: 'workspace-write', name: 'Workspace' },
+    ]
+    const original = rpc.getMockImplementation()!
+    panelApi.setActiveSession = vi.fn(async () => {})
+    for (const initial of presets) {
+      let current = initial.value
+      const other = presets.find(({ value }) => value !== initial.value)!
+      rpc.mockClear()
+      rpc.mockImplementation(async (method, payload) => {
+        if (method === 'session.permissions') {
+          return { current, routable: true, provisional: true, options: presets, defaultOptions: presets }
+        }
+        if (method === 'session.setPermission') {
+          current = (payload as { preset: string }).preset
+          return { preset: current, result: { kind: 'success' } }
+        }
+        return original(method, payload)
+      })
+      await renderConnected('session-current')
+      try {
+        await vi.waitFor(() => {
+          expect(rpc).toHaveBeenCalledWith('session.permissions', { sessionId: 'session-current' })
+        })
+        const trigger = document.querySelector<HTMLButtonElement>('.composer-chip-trigger')!
+        expect(trigger).not.toBeNull()
+        expect(trigger.disabled).toBe(false)
+        expect(trigger.querySelector('svg')).not.toBeNull()
+        expect(trigger.textContent?.trim()).toBe('')
+        expect(trigger.dataset.preset).toBe(current)
+        await act(async () => { trigger.click() })
+        const button = document.querySelector<HTMLButtonElement>(
+          `.composer-chip-menu [role="option"]:has([data-preset="${other.value}"])`,
+        )!
+        expect(button).not.toBeNull()
+        await act(async () => { button.click() })
+        expect(trigger.dataset.preset).toBe(other.value)
+        expect(rpc).toHaveBeenCalledWith('session.setPermission', { sessionId: 'session-current', preset: other.value })
+        expect(rpc.mock.calls.some(([method]) => method === 'session.prompt')).toBe(false)
+      } finally {
+        await act(async () => { root.render(null) })
+      }
+    }
+  })
 
   it('keeps the reconnect stream suffix when history resolves late, then shows only the durable settlement', async () => {
     let finishHistory: ((history: unknown) => void) | undefined
@@ -463,6 +515,80 @@ describe('panel session transitions', () => {
     expect(messages.scrollTo).toHaveBeenLastCalledWith({ top: scrollHeight, behavior: 'smooth' })
   })
 
+  it('preserves reader position through generated transcript updates (#535)', async () => {
+    // For successive transcript rows and reader positions on either side of the follow threshold, incoming rows move a follower to the bottom and preserve a reader's position while scrolled farther up.
+    const updates = fc.array(fc.record({
+      rowHeight: fc.integer({ min: 16, max: 280 }),
+      distanceFromBottom: fc.integer({ min: 0, max: 240 }),
+    }), { minLength: 1, maxLength: 5 })
+    panelApi.setActiveSession = vi.fn(async () => {})
+    await fc.assert(fc.asyncProperty(
+      fc.integer({ min: 320, max: 720 }), updates, async (clientHeight, changes) => {
+        await renderConnected(null)
+        const messages = document.querySelector<HTMLDivElement>('.messages')!
+        let scrollHeight = 1000
+        let scrollTop = scrollHeight - clientHeight
+        Object.defineProperties(messages, {
+          scrollHeight: { get: () => scrollHeight, configurable: true },
+          clientHeight: { get: () => clientHeight, configurable: true },
+          scrollTop: { get: () => scrollTop, configurable: true },
+        })
+        messages.scrollTo = vi.fn((options?: ScrollToOptions | number) => {
+          const top = typeof options === 'object' ? options.top ?? 0 : 0
+          scrollTop = Math.min(top, scrollHeight - clientHeight)
+          messages.dispatchEvent(new Event('scroll'))
+        }) as typeof messages.scrollTo
+
+        try {
+          for (const [index, { rowHeight, distanceFromBottom }] of changes.entries()) {
+            scrollTop = scrollHeight - clientHeight - distanceFromBottom
+            await act(async () => { messages.dispatchEvent(new Event('scroll')) })
+            const readingPosition = scrollTop
+            const seq = index + 1
+            await act(async () => {
+              scrollHeight += rowHeight
+              onEvent?.({
+                t: 'event',
+                frame: {
+                  rpcId: `generated-row-${seq}`,
+                  method: 'session/event',
+                  payload: {
+                    sessionId: 'session-current',
+                    event: {
+                      type: 'assistant/message',
+                      seq,
+                      surfaceOp: 'append',
+                      data: {
+                        turn: seq,
+                        step: 0,
+                        message: { content: [{ type: 'text', text: `Message ${seq}` }] },
+                      },
+                    },
+                  },
+                },
+              })
+            })
+            const follows = distanceFromBottom <= 48
+            expect(messages.textContent).toContain(`Message ${seq}`)
+            expect(scrollTop).toBe(follows ? scrollHeight - clientHeight : readingPosition)
+            expect(Boolean(document.querySelector('.scroll-to-bottom'))).toBe(!follows)
+          }
+        } finally {
+          await act(async () => { root.render(null) })
+        }
+      },
+    ), {
+      seed: 535,
+      numRuns: 16,
+      examples: [[600, [
+        { rowHeight: 200, distanceFromBottom: 0 },
+        { rowHeight: 200, distanceFromBottom: 200 },
+        { rowHeight: 50, distanceFromBottom: 48 },
+        { rowHeight: 50, distanceFromBottom: 49 },
+      ]]],
+    })
+  })
+
   it('renders QuestionCard legend for screen readers and prompt in normal flow', async () => {
     await renderConnected(null)
     await act(async () => {
@@ -494,6 +620,43 @@ describe('panel session transitions', () => {
     expect(legend?.textContent).toBe('Tab Which tab should the assistant use? Choose carefully')
     expect(prompt?.getAttribute('aria-hidden')).toBe('true')
     expect(prompt?.textContent).toContain('Which tab should the assistant use?')
+  })
+
+  it('keeps generated question names accessible with a separate visible prompt (#535)', () => {
+    // For one or more questions with optional headers and details, every fieldset has the full ordered legend and a separately rendered prompt hidden from duplicate screen reader announcement.
+    const shape = fc.array(fc.record({ hasHeader: fc.boolean(), hasDetail: fc.boolean() }), { minLength: 1, maxLength: 4 })
+    fc.assert(fc.property(shape, (items) => {
+      const questions = items.map(({ hasHeader, hasDetail }, index) => ({
+        id: `question-${index}`,
+        question: `Which tab ${index + 1}?`,
+        ...(hasHeader ? { header: 'Tab' } : {}),
+        ...(hasDetail ? { detail: 'Choose carefully' } : {}),
+        options: [{ label: 'Current tab' }, { label: 'Background tab' }],
+      }))
+      const container = document.createElement('div')
+      container.innerHTML = renderToStaticMarkup(createElement(QuestionCard, {
+        question: { rpcId: 'question-rpc', sessionId: 'session-current', questions },
+        copy: PANEL_COPY.en,
+        submitting: false,
+        onAnswer() {},
+        onDismiss() {},
+      }))
+      const fieldsets = [...container.querySelectorAll('fieldset')]
+      expect(fieldsets).toHaveLength(questions.length)
+      for (const [index, item] of questions.entries()) {
+        const expectedName = [
+          ...(questions.length > 1 ? [String(index + 1)] : []),
+          ...(item.header ? [item.header] : []),
+          item.question,
+          ...(item.detail ? [item.detail] : []),
+        ].join(' ')
+        const fieldset = fieldsets.at(index)!
+        expect(fieldset.querySelector('legend')?.textContent).toBe(expectedName)
+        const prompt = fieldset.querySelector('.question-prompt')
+        expect(prompt?.textContent ?? '').toContain(item.question)
+        expect(prompt?.getAttribute('aria-hidden')).toBe('true')
+      }
+    }), { seed: 535, numRuns: 20, examples: [[[{ hasHeader: true, hasDetail: true }]]] })
   })
 
   it('shows Continue generating when session/state and conversationContinuation are idle and resumes with empty queue prompt', async () => {

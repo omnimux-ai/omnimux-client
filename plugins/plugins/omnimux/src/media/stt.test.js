@@ -364,23 +364,26 @@ test('STT verbose_json preserves sanitized language, duration, segments, and wor
   assert.deepEqual(wrappedVerbose, verbose)
 })
 
-test('STT sends word and segment timestamp_granularities only for verbose_json', async () => {
-  const verboseCapture = {}
-  await executeOmnimuxSpeechToText({
-    ...request,
-    response_format: 'verbose_json',
-    fetcher: sttFetcher(verboseCapture, { text: 'word timed', words: [], segments: [] }),
-  })
-  assert.deepEqual(verboseCapture.init.body.getAll('timestamp_granularities[]'), ['word', 'segment'])
-
-  for (const response_format of ['json', 'text', 'srt', 'vtt']) {
-    const captured = {}
-    const payload = response_format === 'json' ? { text: 'plain' } : 'plain'
-    await executeOmnimuxSpeechToText({
-      ...request,
-      response_format,
-      fetcher: sttFetcher(captured, payload),
-    })
-    assert.deepEqual(captured.init.body.getAll('timestamp_granularities[]'), [], response_format)
+test('#584 property: a multipart STT request asks for word and segment timing exactly when its output is verbose JSON', async () => {
+  for (const response_format of ['verbose_json', 'json', 'text', 'srt', 'vtt', undefined]) {
+    for (const language of [undefined, 'en', 'zh']) {
+      for (const audio of [dataAudio, `data:audio/m4a;base64,${M4A_BYTES.toString('base64')}`]) {
+        const captured = {}
+        const envelope = [undefined, 'json', 'verbose_json'].includes(response_format)
+        const payload = envelope ? { text: 'word timed', words: [], segments: [] } : 'plain'
+        await executeOmnimuxSpeechToText({
+          ...request,
+          audio,
+          response_format,
+          language,
+          fetcher: sttFetcher(captured, payload),
+        })
+        assert.deepEqual(
+          captured.init.body.getAll('timestamp_granularities[]'),
+          response_format === 'verbose_json' ? ['word', 'segment'] : [],
+          `${response_format} ${language} ${audio.split(';')[0]}`,
+        )
+      }
+    }
   }
 })

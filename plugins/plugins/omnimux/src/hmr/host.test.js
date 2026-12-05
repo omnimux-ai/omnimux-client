@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import fc from 'fast-check'
 import { mountWebSocketHmr, REBUILT_EVENT, SNAPSHOT_PATH } from './host.js'
 import { createHubEventBus } from '../events/hub-event-bus.js'
 import { parseHubConfig } from '../config.js'
@@ -147,4 +148,71 @@ test('HMR epoch remains stable across plugin remounts on the same underlying cli
   const restartedClientModules = { graph: () => ({ entries: [] }), onRebuilt: () => () => {} }
   const restartedEpoch = mountAndReadEpoch(wrapCordisProxy(restartedClientModules))
   assert.notEqual(restartedEpoch, firstMountEpoch)
+})
+
+const cordisOriginal = Symbol.for('cordis.original')
+
+function wrapCordisProxy(target) {
+  return Object.assign(
+    {
+      graph: () => target.graph(),
+      onRebuilt: listener => target.onRebuilt(listener),
+    },
+    Object.fromEntries([[cordisOriginal, target]]),
+  )
+}
+
+function mountAndReadEpoch(clientModules) {
+  const bus = createHubEventBus()
+  const cleanups = []
+  const routes = []
+  const ctx = {
+    effect(factory) { cleanups.push(factory()) },
+    clientModules,
+    webServer: { register(route) { routes.push(route); return () => {} } },
+    connection: {},
+  }
+  mountWebSocketHmr(ctx, bus, () => {})
+  const route = routes.find(row => row.path === SNAPSHOT_PATH)
+  const response = {}
+  route.handler(
+    { headers: { origin: 'http://127.0.0.1' }, method: 'GET' },
+    { writeHead(s) { response.status = s }, end(b) { response.body = b } },
+    { id: 'peer-1' },
+  )
+  assert.equal(response.status, 200)
+  const epoch = JSON.parse(response.body).epoch
+  assert.equal(typeof epoch, 'string')
+  assert.ok(epoch.length > 0)
+  for (const cleanup of cleanups.reverse()) cleanup()
+  return epoch
+}
+
+test('snapshot epoch tracks underlying Host service across generated remount sequences', () => {
+  // For every mount sequence, the snapshot epoch identifies the underlying Host service across fresh wrappers.
+  const mounts = fc.array(fc.record({
+    service: fc.integer({ min: 0, max: 3 }),
+    wrappers: fc.integer({ min: 0, max: 3 }),
+  }), { minLength: 2, maxLength: 10 })
+  fc.assert(fc.property(mounts, sequence => {
+    const services = Array.from({ length: 4 }, () => ({
+      graph: () => ({ entries: [] }), onRebuilt: () => () => {},
+    }))
+    const seen = new Map()
+    for (const { service, wrappers } of sequence) {
+      let clientModules = services.at(service)
+      for (let level = 0; level < wrappers; level++) clientModules = wrapCordisProxy(clientModules)
+      const epoch = mountAndReadEpoch(clientModules)
+      if (seen.has(service)) {
+        assert.equal(epoch, seen.get(service), 'remounts over one service must share the epoch')
+      } else {
+        assert.ok(!Array.from(seen.values()).includes(epoch), 'replacement services need a fresh epoch')
+        seen.set(service, epoch)
+      }
+    }
+  }), {
+    seed: 531,
+    numRuns: 50,
+    examples: [[[{ service: 0, wrappers: 1 }, { service: 0, wrappers: 1 }, { service: 1, wrappers: 1 }]]],
+  })
 })

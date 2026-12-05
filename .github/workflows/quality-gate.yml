@@ -242,6 +242,7 @@ jobs:
         run: |
           node --test ../app/scripts/verify-desktop-acceptance.test.mjs
           node --test scripts/host-runtime-layout.test.mjs scripts/test-env-bootstrap.test.mjs scripts/test-env-bootstrap-fresh.test.mjs scripts/test-env-bootstrap-inputs.test.mjs scripts/test-env-bootstrap-observability.test.mjs
+          node --test scripts/sync-repeat-install.test.mjs scripts/sync-retired-prune.test.mjs scripts/sync-targets.test.mjs
           node --test scripts/video-param-normalization.test.mjs
           node --test scripts/windows-build-portability.test.mjs
           node --test scripts/input-capability.test.mjs
@@ -369,6 +370,11 @@ jobs:
 
       # The workspace runner invokes omnimux-browser's test script, which
       # includes the browser extension's Vitest suite.
+      - name: Viewer thumbnail and drawer browser regressions
+        if: matrix.shard == 'rest'
+        env:
+          OMNIMUX_STYLE_PROBE_RETRY: '1'
+        run: node --test plugins/omnimux-viewer/src/media-viewer/session-highlights-lineage.e2e.test.js
 
       - name: Stage plugin test logs for artifact upload
         if: ${{ always() }}

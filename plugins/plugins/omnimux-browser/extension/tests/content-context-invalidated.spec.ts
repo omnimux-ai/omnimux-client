@@ -10,6 +10,7 @@
  * failure shapes and fails without the fix.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import fc from 'fast-check'
 import {
   CONTENT_SCRIPT_LISTENER,
   CONTENT_SELECTION_WATCHER,
@@ -83,6 +84,76 @@ afterEach(() => {
 })
 
 describe('extension context invalidated guards', () => {
+  it('stops forwarding selections exactly at the invalidating Chrome callback (#558)', async () => {
+    // For a listener that sees a finite sequence of selections and a Chrome context invalidation, each earlier selection is forwarded and every later selection is ignored.
+    const eventCounts = fc.record({
+      liveSelections: fc.integer({ min: 0, max: 4 }),
+      laterSelections: fc.integer({ min: 1, max: 4 }),
+    })
+    vi.useFakeTimers()
+    await fc.assert(fc.asyncProperty(eventCounts, async ({ liveSelections, laterSelections }) => {
+      const sendMessage = vi.fn((message: { type?: string }) => {
+        if (message.type === 'DSH_CONTENT_READY') {
+          return Promise.resolve({ selectionWatch: true, selectionWatchRevision: 1, selectionWatchEpoch: 'e1' })
+        }
+        if (sendMessage.mock.calls.length > liveSelections + 1) throw invalidContextError()
+        return Promise.resolve(undefined)
+      })
+      vi.stubGlobal('chrome', {
+        runtime: {
+          id: 'ext-1',
+          sendMessage,
+          onMessage: { addListener: vi.fn(), removeListener: vi.fn() },
+        },
+      })
+      let selectedText = ''
+      window.getSelection = (() => ({ toString: () => selectedText })) as unknown as typeof window.getSelection
+      const watcher = createContentSelectionWatcher()
+      const dispose = vi.spyOn(watcher, 'dispose')
+      const handle = registerContentScript({ onMessage: vi.fn(), selectionWatcher: watcher })
+      try {
+        await vi.advanceTimersByTimeAsync(0)
+        expect(sendMessage).toHaveBeenCalledWith({ type: 'DSH_CONTENT_READY' })
+        for (let i = 0; i <= liveSelections + laterSelections; i += 1) {
+          selectedText = `Selection ${i}`
+          document.dispatchEvent(new Event('selectionchange'))
+          await vi.advanceTimersByTimeAsync(300)
+        }
+        expect(sendMessage.mock.calls.map(([message]) => message.type))
+          .toEqual(['DSH_CONTENT_READY', ...Array(liveSelections + 1).fill('DSH_SELECTION')])
+        expect(dispose).toHaveBeenCalledOnce()
+      } finally {
+        handle.dispose()
+        vi.clearAllTimers()
+      }
+    }), {
+      seed: 558,
+      numRuns: 18,
+      examples: [[{ liveSelections: 0, laterSelections: 1 }]],
+    })
+  })
+
+  it('keeps the companion absent for every unusable Chrome entry URL (#558)', () => {
+    // If Chrome no longer supplies a usable extension page URL, loading a new companion should leave the DOM without an iframe.
+    for (const failure of ['synchronous-exception', 'invalid-url']) {
+      for (const runtimeId of ['ext-1', undefined]) {
+        vi.stubGlobal('chrome', {
+          runtime: {
+            id: runtimeId,
+            getURL: (path: string) => {
+              if (failure === 'synchronous-exception') throw invalidContextError()
+              return `chrome-extension://invalid/${path}`
+            },
+            sendMessage: vi.fn(),
+            onMessage: { addListener: vi.fn(), removeListener: vi.fn() },
+          },
+        })
+        expect(() => initFabCompanion()).not.toThrow()
+        expect(document.getElementById('omnimux-companion-root')).toBeNull()
+      }
+    }
+  })
+
   it('swallows synchronous Extension context invalidated. on DSH_SELECTION and disposes the watcher', async () => {
     vi.useFakeTimers()
     let throwInvalid = false

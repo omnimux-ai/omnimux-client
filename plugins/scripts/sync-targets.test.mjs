@@ -55,6 +55,7 @@ describe('OmniMux Profile Target Selection Matrix', () => {
   before(() => {
     assertCorepackOnPath()
     copySyncScripts(fakeHome)
+    cpSync(join(root, 'scripts/sidebar-support-identity.json'), join(fakeHome, 'scripts/sidebar-support-identity.json'))
     syncStableScript = join(fakeHome, 'scripts/sync-stable.sh')
     gitPath = fakeGitPath(fakeHome, fakeHome, '')
     // Keep the real preset implementation, but never address installed Apps.
@@ -662,33 +663,19 @@ describe('OmniMux Profile Target Selection Matrix', () => {
     }
   })
 
+  // Property #527: invalid selected dependency declarations fail before writing Profile or snapshot files.
   it('fails closed before writing when a selected plugin has malformed dependencies or invalid dsh-ui-kit specs', () => {
     const cases = [
-      {
-        label: 'array dependencies',
-        dependencies: [],
+      ...[[], 'dsh-ui-kit', true].map(dependencies => ({
+        label: JSON.stringify(dependencies),
+        dependencies,
         expectedLine: (manifestFile) => `Error: Invalid dependencies field in ${manifestFile}`,
-      },
-      {
-        label: 'empty file spec',
-        dependencies: { 'dsh-ui-kit': 'file:' },
-        expectedLine: (manifestFile) => `Error: Invalid dsh-ui-kit dependency spec in ${manifestFile}: "file:"`,
-      },
-      {
-        label: 'invalid semver spec',
-        dependencies: { 'dsh-ui-kit': '^not-a-version' },
-        expectedLine: (manifestFile) => `Error: Invalid dsh-ui-kit dependency spec in ${manifestFile}: "^not-a-version"`,
-      },
-      {
-        label: 'overflow semver major',
-        dependencies: { 'dsh-ui-kit': '9007199254740992.0.0' },
-        expectedLine: (manifestFile) => `Error: Invalid dsh-ui-kit dependency spec in ${manifestFile}: "9007199254740992.0.0"`,
-      },
-      {
-        label: 'workspace protocol spec',
-        dependencies: { 'dsh-ui-kit': 'workspace:*' },
-        expectedLine: (manifestFile) => `Error: Invalid dsh-ui-kit dependency spec in ${manifestFile}: "workspace:*"`,
-      },
+      })),
+      ...['file:', '^not-a-version', '9007199254740992.0.0', 'workspace:*', 'latest'].map(spec => ({
+        label: spec,
+        dependencies: { 'dsh-ui-kit': spec },
+        expectedLine: (manifestFile) => `Error: Invalid dsh-ui-kit dependency spec in ${manifestFile}: ${JSON.stringify(spec)}`,
+      })),
     ]
     for (const testCase of cases) {
       const invalidHome = join(tmpdir(), 'test-invalid-kit-spec-' + Date.now() + '-' + Math.random().toString(16).slice(2))
@@ -817,8 +804,11 @@ describe('OmniMux Profile Target Selection Matrix', () => {
     }
   })
 
+  // Property #527: named sync rejects every non-canonical retained UI kit range with or without an installed kit.
   it('rejects a named sync that would retain a non-canonical semver dsh-ui-kit snapshot', () => {
-    for (const withManagedKit of [false, true]) {
+    const cases = ['^0.1.0', '~0.1.0', '>=0.1.0 <0.2.0']
+      .flatMap(spec => [false, true].map(withManagedKit => ({ spec, withManagedKit })))
+    for (const { spec, withManagedKit } of cases) {
       const retainedHome = join(tmpdir(), 'test-retained-semver-kit-' + Date.now() + '-' + Math.random().toString(16).slice(2))
       const retainedPlugins = join(retainedHome, 'plugins')
       const profile = join(retainedHome, '.omnimux-dev', 'profiles', 'omnimux')
@@ -831,7 +821,7 @@ describe('OmniMux Profile Target Selection Matrix', () => {
         name: 'omnimux-assets',
         version: '1.0.0',
         main: 'index.js',
-        dependencies: { 'dsh-ui-kit': '^0.1.0' },
+        dependencies: { 'dsh-ui-kit': spec },
       }, null, 2) + '\n')
       writeFileSync(join(retainedAssets, 'index.js'), "module.exports = { revision: 'retained-semver' }\n")
       if (withManagedKit) {
@@ -1098,7 +1088,8 @@ describe('OmniMux Profile Target Selection Matrix', () => {
       dsh: { profile: { bundles: [] } },
     }
     writeFileSync(join(profile, 'package.json'), JSON.stringify(manifest, null, 2) + '\n')
-    writeFileSync(join(sidebar, 'package.json'), JSON.stringify({ name: 'dsh-better-sidebar', version: '1.0.0', main: 'index.js' }) + '\n')
+    const identity = JSON.parse(readFileSync(join(root, 'scripts/sidebar-support-identity.json'), 'utf8'))
+    writeFileSync(join(sidebar, 'package.json'), JSON.stringify({ name: identity.name, version: identity.version, main: 'index.js' }) + '\n')
     writeFileSync(join(sidebar, 'index.js'), "module.exports = { revision: 'profile-sidebar' }\n")
 
     try {

@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
+import fc from 'fast-check'
 import { createLoginFlowManager } from '../accounts/login-flow.js'
 import { createAccountsStore } from '../accounts/store.js'
 import { createSocialDispatcher } from '../dispatcher.js'
@@ -24,7 +25,10 @@ afterEach(async () => {
   }
 })
 
-function makeDriverFixtures(dir, { knownProjects = new Set(), onProfileLaunch, onPageNavigate, onCdpCall, cdpSessionFactory: customCdpFactory, WebSocketImpl } = {}) {
+function makeDriverFixtures(dir, {
+  knownProjects = new Set(), onProfileLaunch, onPageNavigate, onCdpCall,
+  cdpSessionFactory: customCdpFactory, WebSocketImpl, reuseResponse = 'this profile is already open',
+} = {}) {
   const profiles = []
   const ipcCalls = []
   const paths = {
@@ -71,7 +75,7 @@ function makeDriverFixtures(dir, { knownProjects = new Set(), onProfileLaunch, o
         const p = profiles.find((x) => x.id === params.id)
         if (p) {
           if (p.running) {
-            throw new SocialError('ipc-error', 'this profile is already open', {
+            throw new SocialError('ipc-error', reuseResponse, {
               method,
               upstreamCode: 'ipc-error',
             })
@@ -147,6 +151,73 @@ function makeDriverFixtures(dir, { knownProjects = new Set(), onProfileLaunch, o
 }
 
 describe('Login chain regression fixes: FK 787 decoupling, explicit timezone/languages & non-blocking login nav', () => {
+  it('only project identifiers change project membership for valid profile changes (#627 project property)', () => {
+    const profiles = fc.record({
+      group: fc.constantFrom('default', 'us-ops', '创作者', 'campaign-a'),
+      projectKey: fc.constantFrom(null, 'project_id', 'projectId', 'group_id', 'groupId'),
+      updating: fc.boolean(),
+    })
+    fc.assert(fc.property(profiles, ({ group, projectKey, updating }) => {
+      const existing = updating ? { id: 'prof_existing', project_id: 'current' } : null
+      const project = projectKey ? Object.fromEntries([[projectKey, 'project_1']]) : {}
+      const body = { name: 'Generated profile', group, persona_id: 'macos-m1-1440x900', ...project }
+      assert.equal(normalizeProfilePayload(body, existing).project_id,
+        projectKey ? 'project_1' : (existing?.project_id ?? null))
+    }), { seed: 627, examples: [[{ group: 'default', projectKey: null, updating: false }]] })
+  })
+
+  it('defaults locale only for new no-proxy profiles and preserves explicit or existing values (#627 locale property)', () => {
+    const locales = fc.record({
+      updating: fc.boolean(),
+      hasProxy: fc.boolean(),
+      explicit: fc.option(fc.constantFrom({ timezone: 'Asia/Taipei', languages: ['zh-TW', 'en-US'] },
+        { timezone: null, languages: null }), { nil: undefined }),
+    })
+    fc.assert(fc.property(locales, ({ updating, hasProxy, explicit }) => {
+      const existing = updating ? { id: 'prof_existing', timezone: 'Europe/Berlin', languages: ['de-DE'] } : null
+      const body = {
+        name: 'Generated profile', persona_id: 'macos-m1-1440x900',
+        proxyId: hasProxy ? 'configured_proxy' : null, ...explicit,
+      }
+      const result = normalizeProfilePayload(body, existing)
+      if (explicit || existing || hasProxy) {
+        assert.equal(result.timezone, (explicit ?? existing)?.timezone ?? null)
+        assert.deepEqual(result.languages, (explicit ?? existing)?.languages ?? null)
+      } else {
+        assert.ok(result.timezone?.length, 'new profile needs a default timezone')
+        assert.ok(result.languages?.length, 'new profile needs default languages')
+      }
+    }), { seed: 628, examples: [[{ updating: false, hasProxy: false, explicit: undefined }]] })
+  })
+
+  it('allows slow profile launch and submits interactive navigation without waiting for page load (#627 navigation property)', async () => {
+    const navigation = fc.record({ section: fc.constantFrom('login', 'creator', 'settings'), background: fc.boolean() })
+    await fc.assert(fc.asyncProperty(navigation, async ({ section, background }) => {
+      const launchOpts = []
+      const loadedPages = []
+      const cdpCalls = []
+      const { driver } = makeDriverFixtures(await makeDir(), {
+        onProfileLaunch: ({ callOpts }) => launchOpts.push(callOpts),
+        onPageNavigate: ({ params }) => loadedPages.push(params.url),
+        onCdpCall: ({ method, params }) => cdpCalls.push([method, params]),
+      })
+      try {
+        const { id: profileId } = await driver.upsertProfile({ name: 'Generated profile' })
+        const url = `https://www.tiktok.com/${section}`
+        const opened = await driver.openUrl({ profileId, url, background, waitUntilLoad: false })
+        assert.equal(opened.ok, true)
+        assert.ok(launchOpts[0]?.timeoutMs >= 45_000, 'launch must accommodate the 15-second exit-IP probe')
+        assert.deepEqual(loadedPages, [])
+        assert.equal(cdpCalls.find(([method]) => method === 'Target.createTarget')?.[1].url, url)
+        const blocking = await driver.openUrl({ profileId, url, background, waitUntilLoad: true })
+        assert.equal(blocking.ok, true)
+        assert.deepEqual(loadedPages, [url])
+      } finally {
+        await driver.dispose()
+      }
+    }), { seed: 629, numRuns: 8, examples: [[{ section: 'login', background: false }]] })
+  })
+
   it('decouples social group from project_id and defaults timezone/languages only for new no-proxy profiles', () => {
     const noProxy = normalizeProfilePayload({
       name: 'tt-no-proxy',
@@ -275,11 +346,23 @@ describe('Login chain regression fixes: FK 787 decoupling, explicit timezone/lan
     }
   })
 
+  // For recognized stale-session outcomes during a login probe, the flow must
+  // retire the old session immediately and finish on the new page.
   it('reconnects CDP session when cross-origin navigation invalidates session (-32001) and completes auto-import', async () => {
+    const staleOutcomes = fc.constantFrom(
+      'Session with given id not found. (-32001)', 'CDP WebSocket is already closed', 'Detached from target',
+    )
+    await fc.assert(fc.asyncProperty(staleOutcomes, assertStaleSessionRecovery), {
+      seed: 627, numRuns: 5, examples: [['Session with given id not found. (-32001)']],
+    })
+  })
+
+  async function assertStaleSessionRecovery(staleOutcome) {
     const dir = await makeDir()
     let attachCount = 0
     let staleSessionId = null
     let staleDisposed = 0
+    let failedProbes = 0
     let reattachedEvalCount = 0
     const accountsStore = createAccountsStore({ accountsFile: join(dir, 'accounts.json') })
     const { driver } = makeDriverFixtures(dir, {
@@ -294,7 +377,8 @@ describe('Login chain regression fixes: FK 787 decoupling, explicit timezone/lan
           evalMain: async () => {
             if (staleSessionId === null || staleSessionId === sessionIdNum) {
               staleSessionId = sessionIdNum
-              throw new SocialError('runtime-unavailable', 'Session with given id not found. (-32001)')
+              failedProbes += 1
+              throw new SocialError('runtime-unavailable', staleOutcome)
             }
             reattachedEvalCount += 1
             return {
@@ -341,13 +425,14 @@ describe('Login chain regression fixes: FK 787 decoupling, explicit timezone/lan
       assert.equal(session.account?.handle, '@reconnected_creator')
       assert.equal(session.detected?.staleCdp, undefined, 'internal staleCdp flag must never leak into public session.detected')
       assert.equal(staleDisposed, 1, 'stale CDP session must be disposed before re-attaching')
+      assert.equal(failedProbes, 1, 'a recognized stale session must be retired after the first probe')
       assert.ok(attachCount >= 3, `expected openCdpPage re-attach after stale session, attachCount=${attachCount}`)
       assert.ok(reattachedEvalCount >= 1)
     } finally {
       await loginFlow.dispose()
       await driver.dispose()
     }
-  })
+  }
 
   it('reuses profile on "this profile is already open" during forceReauth and skips dying fury.invalid target in CDP attach', async () => {
     const dir = await makeDir()
@@ -459,6 +544,62 @@ describe('Login chain regression fixes: FK 787 decoupling, explicit timezone/lan
       await loginFlow.dispose()
       await driver.dispose()
     }
+  })
+
+  it('reuses the bound container and polls the new login tab after ordinary forced reauthentication (#627 reauth property)', { timeout: 10_000 }, async () => {
+    const reauthInputs = fc.record({
+      platform: fc.constantFrom('tiktok', 'x'),
+      previousHandle: fc.constantFrom('@force_reauth_user', '@existing_creator'),
+      reuseResponse: fc.constantFrom('this profile is already open', 'profile is already running'),
+    })
+    await fc.assert(fc.asyncProperty(reauthInputs, async ({ platform, previousHandle, reuseResponse }) => {
+      const dir = await makeDir()
+      const accountsStore = createAccountsStore({ accountsFile: join(dir, 'accounts.json') })
+      const firstPoll = Promise.withResolvers()
+      const events = []
+      const { driver, configStore, profiles } = makeDriverFixtures(dir, {
+        reuseResponse,
+        cdpSessionFactory: async ({ targetId }) => {
+          let clearingSession = false
+          return {
+            targetId: targetId || 'probe',
+            call: async (method, params) => {
+              if (method !== 'Target.createTarget') return {}
+              return { targetId: params.url === 'about:blank' ? 'blank' : 'login' }
+            },
+            clearCookies: async () => {
+              clearingSession = true
+              events.push(['clear', targetId])
+            },
+            dispose: async () => {
+              if (clearingSession) events.push(['dispose-clearing-session', targetId])
+            },
+            evalMain: async () => {
+              events.push(['poll', targetId])
+              firstPoll.resolve()
+              return { url: 'about:blank', bodyText: 'Log in' }
+            },
+            getCookies: async () => [],
+          }
+        },
+      })
+      const loginFlow = createLoginFlowManager({ driver, accountsStore, pollIntervalMs: 100, settleDelayMs: 5 })
+      const dispatcher = createSocialDispatcher({ driver, accountsStore, loginFlow, configStore })
+      try {
+        const account = await dispatcher.manageAccount({ action: 'create', platform, handle: previousHandle, group: 'default' }, { caller: 'ui' })
+        const bound = await dispatcher.manageAccount({ action: 'bind_profile', accountId: account.account.id }, { caller: 'ui' })
+        const result = await loginFlow.startLogin({ accountId: bound.account.id, forceReauth: true, autoClose: true }, { caller: 'ui' })
+        await firstPoll.promise
+        assert.equal(result.session.profileId, bound.account.profileId)
+        assert.equal(profiles.length, 1)
+        assert.deepEqual(events.slice(0, 3), [['clear', 'blank'], ['dispose-clearing-session', 'blank'], ['poll', 'login']])
+      } finally {
+        await loginFlow.dispose()
+        await driver.dispose()
+      }
+    }), { seed: 627, numRuns: 8, examples: [[{
+      platform: 'tiktok', previousHandle: '@force_reauth_user', reuseResponse: 'this profile is already open',
+    }]] })
   })
 
   it('reconnects when CDP WebSocket closes between polls ("CDP WebSocket is already closed") and sends browser-level Target.*', async () => {

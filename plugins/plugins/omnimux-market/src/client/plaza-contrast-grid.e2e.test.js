@@ -118,7 +118,7 @@ test('PlazaCardGrid 移除误导的查看全部按钮 (.see-all-btn)', () => {
   assert.doesNotMatch(plazaGridSource, /viewAllText/, 'PlazaCardGrid 不得保留无用 viewAllText')
 })
 
-test('Chromium E2E：亮/暗双主题 WCAG 对比度 >= 4.5:1、标题字阶有序、1440/1280 五列无截断且 <1060px 置顶单行横滚零孤卡', () => {
+test('#504 property: featured cards stay in one row at desktop and split widths while Market text stays legible in both themes', () => {
   const metrics = runStyleDomProbe({
     name: 'market-plaza-contrast-grid-e2e',
     viewportHeight: 900,
@@ -207,22 +207,15 @@ test('Chromium E2E：亮/暗双主题 WCAG 对比度 >= 4.5:1、标题字阶有�
       document.body.setAttribute('data-ds-dark-theme', '')
       const darkContrast = measureContrast('#151517', '#1b1b1d', '#212124')
 
-      // 3. 1440px 桌面全屏等效容器宽度（1388px = 1440 - 52）
-      bodyWrap.style.width = '1388px'
-      featuredGrid.getBoundingClientRect()
-      const at1440 = measureGrid(featuredGrid)
-
-      // 4. 1280px 桌面全屏等效容器宽度（1228px = 1280 - 52）
-      bodyWrap.style.width = '1228px'
-      featuredGrid.getBoundingClientRect()
-      const at1280 = measureGrid(featuredGrid)
-
-      // 5. 窄分屏容器宽度（960px < 1060px）
-      bodyWrap.style.width = '960px'
-      featuredGrid.getBoundingClientRect()
-      const at960Featured = measureGrid(featuredGrid)
-      const at960Regular = measureGrid(regularGrid)
-      const bodyOverflowAt960 = bodyWrap.scrollWidth > bodyWrap.clientWidth + 1
+      const layouts = [1388, 1228, 1290, 1450, 960, 900, 1000].map((width) => {
+        bodyWrap.style.width = `${width}px`
+        return {
+          width,
+          featured: measureGrid(featuredGrid),
+          regular: measureGrid(regularGrid),
+          bodyOverflow: bodyWrap.scrollWidth > bodyWrap.clientWidth + 1,
+        }
+      })
 
       return {
         featuredTitleSizePx,
@@ -232,11 +225,7 @@ test('Chromium E2E：亮/暗双主题 WCAG 对比度 >= 4.5:1、标题字阶有�
         countSizePx,
         lightContrast,
         darkContrast,
-        at1440,
-        at1280,
-        at960Featured,
-        at960Regular,
-        bodyOverflowAt960,
+        layouts,
       }
     },
   })
@@ -259,16 +248,16 @@ test('Chromium E2E：亮/暗双主题 WCAG 对比度 >= 4.5:1、标题字阶有�
     assert.ok(bag.cardCategoryContrast >= 4.5, `${themeName} 卡片分类标签对比度不足 4.5:1 (实测 ${bag.cardCategoryContrast})`)
   }
 
-  for (const [label, grid] of [['1440px (1388px 容器)', metrics.at1440], ['1280px (1228px 容器)', metrics.at1280]]) {
-    assert.equal(grid.uniqueRows, 1, `${label} 下 5 张置顶卡必须排成严格单行，禁止 4+1 孤卡`)
-    assert.deepEqual(grid.rowCounts, [5], `${label} 下置顶首行应满 5 列`)
-    assert.equal(grid.descTruncated, false, `${label} 下火柴人视频导演简介不得出现 2 行省略号截断`)
-    assert.ok(grid.maxCardHeight < 160, `${label} 下卡片应保持紧凑高度 (< 160px, 实测 ${grid.maxCardHeight}px)`)
+  for (const { width, featured, regular, bodyOverflow } of metrics.layouts) {
+    assert.deepEqual(featured.rowCounts, [5], `${width}px featured cards must occupy one row`)
+    if (width < 1060) {
+      assert.equal(featured.gridAutoFlow, 'column')
+      assert.ok(featured.scrollWidth > featured.clientWidth, `${width}px featured rail must scroll`)
+      assert.deepEqual(regular.rowCounts, [3, 2], `${width}px Explorer grid must use three columns`)
+      assert.equal(bodyOverflow, false, `${width}px page must not overflow`)
+    } else {
+      assert.equal(featured.descTruncated, false, `${width}px featured description must fit`)
+      assert.ok(featured.maxCardHeight < 160, `${width}px featured card is ${featured.maxCardHeight}px tall`)
+    }
   }
-
-  assert.equal(metrics.at960Featured.uniqueRows, 1, '< 1060px 下置顶 5 卡应保持单行横向滚动，不得折行产生孤卡')
-  assert.equal(metrics.at960Featured.gridAutoFlow, 'column')
-  assert.ok(metrics.at960Featured.scrollWidth > metrics.at960Featured.clientWidth, '< 1060px 下置顶轨道应可横向滚动')
-  assert.deepEqual(metrics.at960Regular.rowCounts, [3, 2], '< 1060px 下常规探索区应按 3 列排布')
-  assert.equal(metrics.bodyOverflowAt960, false, '< 1060px 下页面容器不得发生整体横向溢出')
 })

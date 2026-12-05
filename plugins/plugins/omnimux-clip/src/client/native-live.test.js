@@ -19,6 +19,7 @@ const built = await build({
       export { useProjectStore } from './openreel/web/stores/project-store';
       export { useTimelineStore } from './openreel/web/stores/timeline-store';
       export { useUIStore } from './openreel/web/stores/ui-store';
+      export { loadEngineModules } from './openreel/web/services/lazy-engines';
       export { useEngineStore } from './openreel/web/stores/engine-store';
       export { getMediaEngine } from './openreel/core/media/mediabunny-engine';
       export { EffectsBridge } from './openreel/web/bridges/effects-bridge';
@@ -65,7 +66,7 @@ globalThis.self = {}
 const module = { exports: {} }
 new Function('require', 'module', 'exports', built.outputFiles[0].text)(require, module, module.exports)
 const { BeatDetectionEngine, clearLiveShadowDrafts, executeNativeAnalyze, executeNativeEdit, captureNativeFrames, executeNativeView, readNativeSnapshot, liveShadowDrafts, useProjectStore,
-  useTimelineStore, useUIStore, useEngineStore, getMediaEngine, EffectsBridge, getMediaBridge,
+  useTimelineStore, useUIStore, useEngineStore, loadEngineModules, getMediaEngine, EffectsBridge, getMediaBridge,
   shouldProbeAudioStreamsWithFfmpeg, hydrateProjectMediaFromHost, projectAssetUrlFromHandle, nativeEditorState } = module.exports
 mock.method(EffectsBridge.prototype, 'initialize', async () => {})
 const store = () => useProjectStore.getState()
@@ -1501,6 +1502,116 @@ test('Phase 2 real BeatDetectionEngine, extractHighlights, and sync_clips_to_bea
   )
 })
 
+const makeBuffer = (channels, sampleRate = 44100) => ({
+  sampleRate,
+  length: channels[0].length,
+  numberOfChannels: channels.length,
+  duration: channels[0].length / sampleRate,
+  getChannelData: (ch) => channels.at(ch),
+  copyFromChannel: (dest, ch, start = 0) => {
+    dest.set(channels.at(ch).subarray(start, start + dest.length))
+  },
+  copyToChannel: () => {},
+})
+const makeCompressedBeatBed = (bpm, durationSec = 12, bgFloor = 0.28) => {
+  const sampleRate = 44100
+  const len = Math.floor(durationSec * sampleRate)
+  const interval = 60 / bpm
+  return Float32Array.from({ length: len }, (_, i) => {
+    const t = i / sampleRate
+    let v = bgFloor * Math.sin(2 * Math.PI * 220 * t) + (bgFloor * 0.7) * Math.sin(2 * Math.PI * 330 * t)
+    const bi = Math.floor(t / interval)
+    const dt = t - bi * interval
+    if (dt >= 0 && dt < 0.06) {
+      v += (bi % 4 === 0 ? 0.85 : 0.45) * Math.exp(-dt * 45) * Math.sin(2 * Math.PI * 140 * dt)
+    }
+    return Math.tanh(v)
+  })
+}
+
+test('live edit property: undo and redo restore playback loop boundaries along with the project range (#649)', async () => {
+  await edit([{ type: 'add_track', trackType: 'video', trackId: 'loop-track' }, clipOn('loop-track', 'source-clip', 0, 6)])
+  const toEdit = range => range
+    ? { type: 'set_in_out', inSec: range.inSec, outSec: range.outSec }
+    : { type: 'set_in_out', clear: true }
+  const assertRange = (range, enabled) => {
+    assert.deepEqual(state().timeline.inOut, range)
+    assert.deepEqual(
+      { loopEnabled: timeline().loopEnabled, loopStart: timeline().loopStart, loopEnd: timeline().loopEnd },
+      { loopEnabled: enabled, loopStart: range?.inSec ?? 0, loopEnd: range?.outSec ?? 0 },
+      'playback loop must match the restored project range',
+    )
+  }
+  const ranges = [undefined, { inSec: 0.25, outSec: 2.5 }, { inSec: 1, outSec: 4 }]
+  for (const before of ranges) {
+    for (const after of ranges) {
+      if (before === after) continue
+      if (before) await edit([toEdit(before)])
+      timeline().setLoopEnabled(Boolean(before))
+      assertRange(before, Boolean(before))
+      await edit([toEdit(after)])
+      assertRange(after, Boolean(before && after))
+      assert.equal((await store().undo()).success, true)
+      assertRange(before, Boolean(before))
+      assert.equal((await store().redo()).success, true)
+      assertRange(after, Boolean(after))
+      if (after) await edit([toEdit(undefined)])
+    }
+  }
+})
+
+test('project-load property: saved legacy speed ramps, pitch settings, and freezes hydrate the playback engine (#600)', async () => {
+  const { getSpeedEngine } = await loadEngineModules()
+  await edit([{ type: 'add_track', trackType: 'video', trackId: 'speed-track' }, clipOn('speed-track', 'saved-clip')])
+  const savedProject = state()
+  const engine = getSpeedEngine()
+  for (const endSpeed of [2, 4]) {
+    for (const pitchCorrection of [false, true]) {
+      for (const withFreeze of [true, false]) {
+        const project = structuredClone(savedProject)
+        const savedClip = project.timeline.tracks.find(item => item.id === 'speed-track').clips[0]
+        savedClip.speedKeyframes = [
+          { id: 'speed-start', time: 0, speed: 1, easing: 'linear' },
+          { id: 'speed-end', time: 4, speed: endSpeed, easing: 'linear' },
+        ]
+        savedClip.pitchCorrection = pitchCorrection
+        savedClip.freezeFrames = withFreeze
+          ? [{ id: 'freeze-1', clipId: savedClip.id, sourceTime: 1.5, startTime: 0.5, duration: 0.4 }]
+          : []
+        engine.removeClip(savedClip.id)
+        store().loadProject(project)
+        assert.deepEqual(
+          engine.getSpeedKeyframes(savedClip.id).map(({ time, speed }) => ({ time, speed })),
+          [{ time: 0, speed: 1 }, { time: 4, speed: endSpeed }],
+          'loaded project must restore the speed curve',
+        )
+        assert.equal(engine.isPitchCorrectionEnabled(savedClip.id), pitchCorrection)
+        assert.deepEqual(
+          engine.getFreezeFrames(savedClip.id).map(({ sourceTime, startTime, duration }) => ({ sourceTime, startTime, duration })),
+          withFreeze ? [{ sourceTime: 1.5, startTime: 0.5, duration: 0.4 }] : [],
+        )
+      }
+    }
+  }
+})
+
+test('beat property: compressed periodic decoded PCM yields its tempo within four BPM for each signal-channel placement (#507)', async () => {
+  const engine = new BeatDetectionEngine({ minBpm: 60, maxBpm: 200, sensitivity: 0.5 })
+  for (const bpm of [140, 104, 128]) {
+    for (const bedLevel of [0.28, 0.25, 0.22]) {
+      const signal = makeCompressedBeatBed(bpm, 12, bedLevel)
+      const silence = new Float32Array(signal.length)
+      for (const channels of [[signal], [signal, silence], [silence, signal]]) {
+        const context = `tempo=${bpm} background=${bedLevel} signalChannel=${channels.indexOf(signal)} channels=${channels.length}`
+        const result = await engine.analyzeAudioBuffer(makeBuffer(channels))
+        assert.ok(Math.abs(result.bpm - bpm) <= 4, `${context}: got ${result.bpm} BPM`)
+        assert.ok(result.confidence > 0.4, `${context}: got confidence ${result.confidence}`)
+        assert.ok(result.beats.length > 0, context)
+      }
+    }
+  }
+})
+
 test('R1.5 beat detection: compressed commercial audio with continuous bed, stereo right-only, white noise, and pure silence (#507)', async () => {
   const bgmFile = new File(['pcm synth'], 'bgm-r15.wav', { type: 'audio/wav' })
   const bgmItem = {
@@ -1517,33 +1628,6 @@ test('R1.5 beat detection: compressed commercial audio with continuous bed, ster
   useProjectStore.setState({
     project: { ...currentProject, mediaLibrary: { ...currentProject.mediaLibrary, items: [...currentProject.mediaLibrary.items, bgmItem] } },
   })
-
-  const makeBuffer = (channels, sampleRate = 44100) => ({
-    sampleRate,
-    length: channels[0].length,
-    numberOfChannels: channels.length,
-    duration: channels[0].length / sampleRate,
-    getChannelData: (ch) => channels.at(ch),
-    copyFromChannel: (dest, ch, start = 0) => {
-      dest.set(channels.at(ch).subarray(start, start + dest.length))
-    },
-    copyToChannel: () => {},
-  })
-  const makeCompressedBeatBed = (bpm, durationSec = 12, bgFloor = 0.28) => {
-    const sampleRate = 44100
-    const len = Math.floor(durationSec * sampleRate)
-    const interval = 60 / bpm
-    return Float32Array.from({ length: len }, (_, i) => {
-      const t = i / sampleRate
-      let v = bgFloor * Math.sin(2 * Math.PI * 220 * t) + (bgFloor * 0.7) * Math.sin(2 * Math.PI * 330 * t)
-      const bi = Math.floor(t / interval)
-      const dt = t - bi * interval
-      if (dt >= 0 && dt < 0.06) {
-        v += (bi % 4 === 0 ? 0.85 : 0.45) * Math.exp(-dt * 45) * Math.sin(2 * Math.PI * 140 * dt)
-      }
-      return Math.tanh(v)
-    })
-  }
 
   // 1) Compressed 140 BPM bed (old RMS-slope detector returned 120 BPM with confidence 0)
   const buf140 = makeBuffer([makeCompressedBeatBed(140, 12, 0.28)])
