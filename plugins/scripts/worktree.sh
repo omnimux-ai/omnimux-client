@@ -844,7 +844,8 @@ require_clean_task_worktree() {
 fetch_cleanup_target() {
   local ref="refs/remotes/${REMOTE}/${DEFAULT_BRANCH}"
   # Keep the task's existing tracking ref for Git's branch -d check after a squash.
-  git -C "${PRIMARY_ROOT}" fetch --no-prune -- "${REMOTE}" "refs/heads/${DEFAULT_BRANCH}:${ref}" >&2 \
+  # Automatic maintenance may prune the registration of an unavailable worktree.
+  git -C "${PRIMARY_ROOT}" fetch --no-prune --no-auto-maintenance -- "${REMOTE}" "refs/heads/${DEFAULT_BRANCH}:${ref}" >&2 \
     || die "cannot refresh ${REMOTE}/${DEFAULT_BRANCH}; worktree and branch retained"
   git -C "${PRIMARY_ROOT}" rev-parse --verify "${ref}^{commit}" \
     || die "cannot resolve ${REMOTE}/${DEFAULT_BRANCH}; worktree and branch retained"
@@ -852,7 +853,7 @@ fetch_cleanup_target() {
 
 sync_cleanup_primary() {
   local target="$1"
-  git -C "${ROOT}" merge --ff-only "${target}" &&
+  git -C "${ROOT}" -c maintenance.auto=false merge --ff-only "${target}" &&
     [ "$(git -C "${ROOT}" rev-parse --verify HEAD)" = "${target}" ] \
     || die "primary checkout could not align with the verified target; worktree and branch retained"
 }

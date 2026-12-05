@@ -715,11 +715,11 @@ exec "$WORKTREE_TEST_REAL_GIT" "$@"
   }
 })
 
-test('verified squash cleanup: batch clean preserves the index of an unavailable worktree', (t) => {
-  const { fixture, repo, bin, git } = createFixture(t, { withContract: false })
+function parkWorktreeWithIndex({ fixture, repo, git }) {
   const worktree = join(repo, '.worktrees/temporarily-unavailable')
   const parked = join(fixture, 'parked-worktree')
   git('worktree', 'add', '-b', 'agent/temporarily-unavailable', worktree)
+  const head = git('-C', worktree, 'rev-parse', 'HEAD')
   const gitdir = git('-C', worktree, 'rev-parse', '--absolute-git-dir')
   writeFileSync(join(worktree, 'saved.txt'), 'staged content\n')
   git('-C', worktree, 'add', 'saved.txt')
@@ -727,18 +727,70 @@ test('verified squash cleanup: batch clean preserves the index of an unavailable
   renameSync(worktree, parked)
   const expired = new Date('2020-01-01T00:00:00Z')
   utimesSync(join(gitdir, 'gitdir'), expired, expired)
+  utimesSync(join(gitdir, 'index'), expired, expired)
+  return { worktree, parked, gitdir, head }
+}
+
+function assertParkedWorktreeRetained(git, { worktree, parked, gitdir, head }) {
+  assert.match(git('worktree', 'list', '--porcelain'), /temporarily-unavailable/)
+  assert.equal(existsSync(join(gitdir, 'index')), true, 'the registered staging index must survive')
+  assert.equal(git('rev-parse', 'refs/heads/agent/temporarily-unavailable'), head)
+  renameSync(parked, worktree)
+  assert.equal(git('-C', worktree, 'show', ':saved.txt'), 'staged content')
+  assert.equal(readFileSync(join(worktree, 'saved.txt'), 'utf8'), 'unstaged content\n')
+}
+
+function runCleanWithoutPr({ repo, bin }) {
   mockCleanupPr(bin, [])
-  const result = spawnSync('/bin/bash', ['scripts/worktree.sh', 'clean'], {
+  return spawnSync('/bin/bash', ['scripts/worktree.sh', 'clean'], {
     cwd: repo,
     encoding: 'utf8',
     env: Object.assign({}, process.env, { PATH: `${bin}:${process.env.PATH}`, OMNIMUX_SAG_INDEX: '0' }),
   })
+}
+
+test('verified squash cleanup: batch clean preserves the index of an unavailable worktree', (t) => {
+  const f = createFixture(t, { withContract: false })
+  const parked = parkWorktreeWithIndex(f)
+  const result = runCleanWithoutPr(f)
   assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
-  assert.match(git('worktree', 'list', '--porcelain'), /temporarily-unavailable/)
-  assert.equal(existsSync(join(gitdir, 'index')), true, 'the registered staging index must survive')
-  renameSync(parked, worktree)
-  assert.equal(git('-C', worktree, 'show', ':saved.txt'), 'staged content')
-  assert.equal(readFileSync(join(worktree, 'saved.txt'), 'utf8'), 'unstaged content\n')
+  assertParkedWorktreeRetained(f.git, parked)
+})
+
+function enableCleanupAutoMaintenance({ repo, git }) {
+  git('config', 'gc.auto', '1')
+  git('config', 'gc.autoDetach', 'false')
+  git('config', 'gc.worktreePruneExpire', '3.months.ago')
+  git('config', 'maintenance.auto', 'true')
+  git('config', 'maintenance.gc.enabled', 'true')
+  // Git samples loose objects in the 17 fanout to decide whether to run auto-GC.
+  for (const sample of [499, 588, 937, 2079]) {
+    const object = execFileSync('git', ['hash-object', '-w', '--stdin'], {
+      cwd: repo, encoding: 'utf8', input: `maintenance test blob ${sample}`,
+    })
+    assert.match(object, /^17/)
+  }
+}
+
+test('verified squash cleanup: fetch cannot let automatic maintenance prune an unavailable worktree', (t) => {
+  const f = createFixture(t, { withContract: false })
+  const parked = parkWorktreeWithIndex(f)
+  enableCleanupAutoMaintenance(f)
+  const result = runCleanWithoutPr(f)
+  assertParkedWorktreeRetained(f.git, parked)
+  assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
+})
+
+test('verified squash cleanup: fast-forward sync cannot let automatic maintenance prune an unrelated worktree', (t) => {
+  const f = createFixture(t, { withContract: false })
+  const landed = f.mergeFeature('plugin-feature', { 'feature.txt': 'merged\n' })
+  const parked = parkWorktreeWithIndex(f)
+  enableCleanupAutoMaintenance(f)
+  const result = f.ship('plugin-feature', '87', '/bin/bash')
+  assertParkedWorktreeRetained(f.git, parked)
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+  assert.equal(f.git('rev-parse', 'HEAD'), landed.head)
+  assert.equal(existsSync(landed.worktree), false)
 })
 
 test('verified squash cleanup: batch clean preserves the SAG index of an unavailable detached worktree', (t) => {
