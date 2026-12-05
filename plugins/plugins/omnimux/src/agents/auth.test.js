@@ -421,15 +421,15 @@ describe('launchAgentLogin', () => {
   })
 
 
-  it('launches a GUI-discovered CLI by absolute path in both login modes', { skip: process.platform === 'win32' }, async () => {
+  it('launches a GUI-discovered CLI by absolute path in both login modes', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omnimux cli's login-"))
     try {
       const binDir = path.join(dir, '.local', 'bin')
       fs.mkdirSync(binDir, { recursive: true })
       const binPath = path.join(binDir, 'codex')
-      fs.writeFileSync(binPath, '#!/bin/sh\nprintf "%s\\n" "$HOME"\n', { mode: 0o700 })
+      fs.writeFileSync(binPath, '', { mode: 0o700 })
       const expected = fs.realpathSync(binPath)
-      const env = { ...process.env, HOME: dir, PATH: '/usr/bin:/bin' }
+      const env = { ...process.env, HOME: dir, PATH: '/usr/bin:/bin', CODEX_HOME: undefined, CLAUDE_CONFIG_DIR: path.join(dir, 'claude') }
       const options = { platform: 'darwin', home: dir, scriptDir: dir, env }
       let spawned
       const background = await launchAgentLogin('codex', {
@@ -441,24 +441,22 @@ describe('launchAgentLogin', () => {
       })
       assert.equal(background.ok, true)
       assert.deepEqual(spawned.args.slice(2), [expected, 'login'])
-      assert.equal(spawned.env.PATH.split(path.delimiter)[0], path.dirname(expected))
+      assert.ok(spawned.env.PATH.startsWith(path.dirname(expected) + ':'))
+      assert.equal(spawned.env.CLAUDE_CONFIG_DIR, env.CLAUDE_CONFIG_DIR)
+      assert.equal(Object.hasOwn(spawned.env, 'CODEX_HOME'), false)
 
       const terminal = await launchAgentLogin('codex', {
         ...options,
         mode: 'terminal',
         run: async (_bin, args) => {
           const script = fs.readFileSync(args.at(-1), 'utf8')
-          assert.match(script, /export PATH=/u)
-          assert.ok(script.includes(path.basename(expected)))
-          const { execFileSync } = await import('node:child_process')
-          const terminalHome = path.join(dir, 'terminal-home')
-          fs.mkdirSync(terminalHome)
-          const output = execFileSync('/bin/sh', [args.at(-1)], {
-            env: { ...env, HOME: terminalHome },
-            encoding: 'utf8',
-          })
-          assert.ok(output.split('\n').includes(dir), 'Terminal login must use the Host home')
-          assert.ok(!output.split('\n').includes(terminalHome))
+          const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'"
+          const lines = script.split('\n')
+          assert.ok(lines.includes('export HOME=' + quote(dir)))
+          assert.ok(lines.includes('export PATH=' + quote(spawned.env.PATH)))
+          assert.ok(lines.includes('export CLAUDE_CONFIG_DIR=' + quote(env.CLAUDE_CONFIG_DIR)))
+          assert.ok(lines.includes('unset CODEX_HOME'), 'Terminal must clear its profile override when the Host has none')
+          assert.ok(lines.includes(quote(expected) + ' login'))
         },
       })
       assert.equal(terminal.ok, true)

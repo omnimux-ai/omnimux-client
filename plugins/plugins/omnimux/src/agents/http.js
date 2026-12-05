@@ -16,8 +16,8 @@ import {
   deactivateSubscriptionRoute,
   hasStoredSubscriptionRecord,
   listLiveProviderModels,
-  saveSubscriptionDefault,
   readPiAiProviderProfile,
+  saveSubscriptionDefault,
 } from './llm-route-sync.js'
 import { createAgentOAuthManager } from './oauth-session.js'
 
@@ -56,7 +56,13 @@ function methodNotAllowed(req, res, expected) {
 }
 
 function sendSubscriptionActivationError(res, result) {
-  const statuses = { 'composer-models-unavailable': 503, 'api-key-route-exists': 409, 'credential-missing': 409 }
+  const statuses = {
+    'composer-models-unavailable': 503,
+    'runtime-settings-unavailable': 503,
+    'api-key-route-exists': 409,
+    'credential-missing': 409,
+    'runtime-settings-conflict': 409,
+  }
   sendJson(res, statuses[result.error] ?? 500, { ok: false, error: result.error, providerId: result.providerId })
 }
 
@@ -74,43 +80,21 @@ async function readId(req) {
   return body && typeof body.id === 'string' ? body.id.trim() : ''
 }
 
-async function bindAgentTextSettings(settings, agentId, model = '') {
-  if (!settings || typeof settings.describe !== 'function' || typeof settings.update !== 'function') {
-    return false
+async function bindAgentTextSettings(settings, descriptor, agentId, model, signal) {
+  const current = descriptor.value ?? await settings.get?.(NAMESPACE) ?? {}
+  signal?.throwIfAborted()
+  if (findDescriptor(settings.describe(), NAMESPACE)?.revision !== descriptor.revision) {
+    throw Object.assign(new Error('runtime agent settings changed'), { code: 'SETTINGS_CONFLICT' })
   }
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const descriptor = findDescriptor(settings.describe(), NAMESPACE)
-    if (!descriptor) return false
-    const current = descriptor.value ?? (typeof settings.get === 'function' ? await settings.get(NAMESPACE) : {}) ?? {}
-    const currentBindings = resolveScenarioBindings(current)
-    const cleanModel = typeof model === 'string' ? model.trim() : ''
-    const switchingAgent = current.runtimeAgentId !== agentId
-    const nextModel = cleanModel || (switchingAgent ? '' : String(current.runtimeAgentModel || '').trim())
-    if (
-      !switchingAgent
-      && current.runtimeAgentVerified === true
-      && currentBindings.text?.channel === 'agent'
-      && String(current.runtimeAgentModel || '').trim() === nextModel
-    ) {
-      return true
-    }
-    const patch = {
-      runtimeAgentId: agentId,
-      runtimeAgentVerified: true,
-      scenarioBindings: { ...currentBindings, text: { channel: 'agent' } },
-      runtimeAgentModel: nextModel,
-    }
-    try {
-      await settings.update(NAMESPACE, patch, descriptor.revision)
-      return true
-    } catch (error) {
-      if (error && typeof error === 'object' && error.code === 'SETTINGS_CONFLICT' && attempt === 0) {
-        continue
-      }
-      throw error
-    }
-  }
-  return false
+  const bindings = resolveScenarioBindings(current)
+  if (current.runtimeAgentId === agentId && current.runtimeAgentVerified === true
+    && bindings.text?.channel === 'agent' && current.runtimeAgentModel === model) return
+  await settings.update(NAMESPACE, {
+    runtimeAgentId: agentId,
+    runtimeAgentVerified: true,
+    scenarioBindings: { ...bindings, text: { channel: 'agent' } },
+    runtimeAgentModel: model,
+  }, descriptor.revision)
 }
 
 function availableOAuthMethodsFor(spec, authorization) {
@@ -188,35 +172,49 @@ export function registerAgentRoutes(webServer, deps = {}) {
     : (agent) => detectInstallShape(resolveBinPath(agent.bin))
   const updating = new Set()
 
+  async function finishSubscriptionConnection(activated, setAsDefault, signal) {
+    signal?.throwIfAborted()
+    if (setAsDefault) await saveSubscriptionDefault(getAgentDefaultModel(), activated)
+    await deps.refreshLiveLlmSnapshot?.()
+    deps.hubEvents?.emit?.({ type: 'omnimux:model-catalog-updated' })
+  }
+
+  async function connectAuthorizedSubscription({ settings, configEditor, credentials, agentId, model, setAsDefault, signal }) {
+    const descriptor = findDescriptor(settings?.describe?.(), NAMESPACE)
+    if (!descriptor || typeof settings?.update !== 'function') return { ok: false, error: 'runtime-settings-unavailable' }
+    const activated = await activateSubscriptionRoute({
+      settings,
+      configEditor,
+      credentials,
+      llm: composerModels,
+      agentId,
+      preferredModel: model,
+      signal,
+    })
+    if (!activated.ok) return activated
+    try {
+      await bindAgentTextSettings(settings, descriptor, agentId, activated.defaultModel, signal)
+    } catch (error) {
+      if (error?.code !== 'SETTINGS_CONFLICT') throw error
+      return { ok: false, error: 'runtime-settings-conflict', providerId: activated.providerId }
+    }
+    await finishSubscriptionConnection(activated, setAsDefault, signal)
+    return activated
+  }
+
   const oauthManager = createAgentOAuthManager({
     getAuthorization,
     hubEvents: deps.hubEvents,
     async onAuthorized({ agentId, model, setAsDefault, signal }) {
-      const settings = getSettings()
-      const configEditor = getConfigEditor()
-      const credentials = getCredentials()
-      const agentDefaultModel = getAgentDefaultModel()
-      const activated = await activateSubscriptionRoute({
-        settings,
-        configEditor,
-        credentials,
-        llm: composerModels,
-        agentDefaultModel,
+      return connectAuthorizedSubscription({
+        settings: getSettings(),
+        configEditor: getConfigEditor(),
+        credentials: getCredentials(),
         agentId,
-        preferredModel: model,
+        model,
         setAsDefault,
         signal,
       })
-      if (!activated.ok) return activated
-      signal?.throwIfAborted()
-      try {
-        await bindAgentTextSettings(settings, agentId, activated.defaultModel || '')
-      } catch (error) {
-        console.warn('[omnimux] companion text settings sync failed after OAuth:', error instanceof Error ? error.message : String(error))
-      }
-      await deps.refreshLiveLlmSnapshot?.()
-      deps.hubEvents?.emit?.({ type: 'omnimux:model-catalog-updated' })
-      return activated
     },
   })
 
@@ -431,27 +429,18 @@ export function registerAgentRoutes(webServer, deps = {}) {
         }
 
         await credentials.modifyRecord(spec.recordKey, async () => parsed.grant)
-        const activated = await activateSubscriptionRoute({
+        const activated = await connectAuthorizedSubscription({
           settings,
           configEditor,
           credentials,
-          llm: composerModels,
-          agentDefaultModel: getAgentDefaultModel(),
           agentId: agent.id,
-          preferredModel: model,
+          model,
           setAsDefault,
         })
         if (!activated.ok) {
           sendSubscriptionActivationError(res, activated)
           return
         }
-        try {
-          await bindAgentTextSettings(settings, agent.id, activated.defaultModel || '')
-        } catch (error) {
-          console.warn('[omnimux] companion text settings sync failed after CLI import:', error instanceof Error ? error.message : String(error))
-        }
-        await deps.refreshLiveLlmSnapshot?.()
-        deps.hubEvents?.emit?.({ type: 'omnimux:model-catalog-updated' })
         sendJson(res, 200, {
           ok: true,
           connected: true,
@@ -693,7 +682,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
         const result = await probe(agent.bin)
         const afterProbe = findDescriptor(settings.describe(), NAMESPACE)
         if (afterProbe?.revision !== descriptor.revision) {
-          sendJson(res, 409, { ok: false, error: '配置已变化，请重新检查' })
+          sendSubscriptionActivationError(res, { error: 'runtime-settings-conflict' })
           return
         }
         const installed = Boolean(result && result.installed === true)
@@ -748,7 +737,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
           }
 
           if (findDescriptor(settings.describe(), NAMESPACE)?.revision !== afterProbe.revision) {
-            sendJson(res, 409, { ok: false, error: '配置已变化，请重新检查' })
+            sendSubscriptionActivationError(res, { error: 'runtime-settings-conflict' })
             return
           }
           const current = afterProbe.value ?? {}
@@ -761,9 +750,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
             scenarioBindings: { ...resolveScenarioBindings(current), text: { channel: 'agent' } },
           }, afterProbe.revision)
           if (activated) {
-            if (body.setAsDefault !== false) await saveSubscriptionDefault(getAgentDefaultModel(), activated)
-            await deps.refreshLiveLlmSnapshot?.()
-            deps.hubEvents?.emit?.({ type: 'omnimux:model-catalog-updated' })
+            await finishSubscriptionConnection(activated, body.setAsDefault !== false)
           }
         }
 
@@ -783,7 +770,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
         })
       } catch (error) {
         if (error?.code === 'SETTINGS_CONFLICT') {
-          sendJson(res, 409, { ok: false, error: '配置已变化，请重新检查' })
+          sendSubscriptionActivationError(res, { error: 'runtime-settings-conflict' })
           return
         }
         const status = typeof error?.status === 'number' ? error.status : 500

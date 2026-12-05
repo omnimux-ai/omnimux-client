@@ -303,10 +303,8 @@ export async function activateSubscriptionRoute({
   configEditor,
   credentials,
   llm,
-  agentDefaultModel,
   agentId,
   preferredModel = '',
-  setAsDefault = false,
   signal,
 }) {
   signal?.throwIfAborted()
@@ -344,7 +342,6 @@ export async function activateSubscriptionRoute({
   }
   signal?.throwIfAborted()
   const defaultModel = pickSubscriptionModel(spec, liveModels, preferredModel)
-  if (setAsDefault) await saveSubscriptionDefault(agentDefaultModel, { providerId: spec.providerId, defaultModel })
 
   return {
     ok: true,

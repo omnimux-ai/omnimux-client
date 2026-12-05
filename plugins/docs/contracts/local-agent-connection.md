@@ -1,0 +1,23 @@
+# 本机 CLI 接入
+
+## CLI 启动
+
+Host 从当前 PATH 和常见的用户安装目录解析 CLI。版本检查、授权探测、CLI 模型探测、登录和文字执行使用相同的可执行文件解析与扩展 PATH。macOS 后台登录直接传递程序和参数。Terminal 回退沿用 Host HOME 和 CLI Profile 设置，清除 Host 未设置的 Profile 覆盖项。 [启动配置](../../plugins/omnimux/src/agents/local.js) · [登录启动](../../plugins/omnimux/src/agents/auth.js)
+
+## 授权和主聊天连接
+
+首次引导可以复用本机 CLI 授权，也可以在应用内登录。Hub 读取 DSH `sessionController.modelCatalog()`，核对目标订阅渠道至少有一个可选模型后才完成连接。CLI 提供的模型提示和其他渠道的模型不计入这一检查。 [Host 模型目录](../../plugins/omnimux/src/host/http.js) · [订阅路由](../../plugins/omnimux/src/agents/llm-route-sync.js)
+
+| 入口 | 成功结果 | 可恢复失败 |
+| --- | --- | --- |
+| `POST /omnimux/agents/import-auth` | 返回 `connected: true`、渠道和可选模型 | 目标目录为空时返回 HTTP 503 `composer-models-unavailable` |
+| `POST /omnimux/agents/oauth/start` 与状态查询 | 授权尝试完成为 `authorized` 和 `connected: true` | 目标目录为空时，尝试进入 `failed` 并带 `composer-models-unavailable` |
+| `POST /omnimux/agents/select`，`requireComposer: true` | 保存本机助手设置并返回 `composerConnected: true` | 目标目录为空时返回 HTTP 503 `composer-models-unavailable` |
+
+目录未就绪时保留已保存的授权，界面显示「待连接」。用户可通过 `agents/select` 重试，使用同一次授权。设置发生版本冲突时保留原主聊天默认模型，HTTP 写入口返回 409 `runtime-settings-conflict`，OAuth 尝试报告失败。连接入口在助手设置保存后更新主聊天默认模型，可通过 `setAsDefault: false` 关闭该更新。 [Agent 路由](../../plugins/omnimux/src/agents/http.js)
+
+## 文字工具的 CLI 设置
+
+已安装的 CLI 可以独立保存为文字工具。设置页保存时使用 `agents/select`，无需等待主聊天模型目录。`model: ""` 恢复 CLI 自己的默认模型，`checkOnly: true` 只检查 CLI 或已存授权。 [设置面板](../../plugins/omnimux/src/client/RuntimeModeSection.jsx) · [文字工具契约](plugin-agent-tools-inventory.md#31-omnimux执行中枢-hub)
+
+从仓库根运行 `corepack pnpm --filter omnimux test` 验证启动、授权和连接状态。 [隔离桌面验收](../../../specs/fix-cli-launch-composer-readiness.spec.md#验收)

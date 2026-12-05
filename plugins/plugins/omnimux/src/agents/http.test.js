@@ -475,6 +475,55 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
     assert.deepEqual(harness.agentDefaultModel.selections, [])
   })
 
+  async function checkConflictCanRetry(mode) {
+    const recordKey = 'llm-pi-ai/openai-codex'
+    const harness = createFusionHarness({
+      liveModelsByProvider: { 'openai-codex': [{ id: 'fixture-chat-model' }] },
+      authImpl: {
+        describe: () => ({ methods: [{ id: 'oauth' }] }),
+        begin: async () => {
+          harness.credentials.records.set(recordKey, { fixture: true })
+          return { status: 'authorized' }
+        },
+      },
+    })
+    const update = harness.settings.update
+    harness.settings.update = async (namespace, patch, revision) => {
+      if (namespace === 'omnimux') throw Object.assign(new Error('revision conflict'), { code: 'SETTINGS_CONFLICT' })
+      return update(namespace, patch, revision)
+    }
+    const handlers = register({
+      ...harness,
+      probe: installedProbe(),
+      readCliGrant: () => ({ ok: true, grant: { fixture: true } }),
+    })
+
+    const result = fakeRes()
+    const route = mode === 'cli-import' ? '/omnimux/agents/import-auth' : '/omnimux/agents/oauth/start'
+    await handlers.get(route)(fakeReq('POST', { id: 'codex' }), result)
+    const body = result.body()
+    assert.equal(body.error, 'runtime-settings-conflict')
+    assert.equal(body.connected === true, false)
+    if (mode === 'cli-import') assert.equal(result.status, 409)
+    else assert.equal(body.status, 'failed')
+    assert.equal(harness.credentials.records.has(recordKey), true)
+    assert.deepEqual(harness.agentDefaultModel.selections, [])
+
+    harness.settings.update = update
+    const retried = fakeRes()
+    await handlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'codex', requireComposer: true }), retried)
+    assert.equal(retried.body().composerConnected, true)
+    assert.deepEqual(harness.agentDefaultModel.selections, [{ provider: 'openai-codex', model: 'fixture-chat-model' }])
+  }
+
+  it('keeps CLI import authorization retryable after a settings conflict', async () => {
+    await checkConflictCanRetry('cli-import')
+  })
+
+  it('keeps OAuth authorization retryable after a settings conflict', async () => {
+    await checkConflictCanRetry('oauth')
+  })
+
   it('keeps imported sign-in recoverable until the composer has a live model', async () => {
     const harness = createFusionHarness()
     let models = []

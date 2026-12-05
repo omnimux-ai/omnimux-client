@@ -46,6 +46,10 @@ function formatAgentError(t, errorOrCode) {
       return t('runtime.credentialsUnavailable')
     case 'composer-models-unavailable':
       return t('runtime.composerModelsUnavailable')
+    case 'runtime-settings-conflict':
+      return t('runtime.agentSettingsConflict')
+    case 'runtime-settings-unavailable':
+      return t('runtime.agentSettingsUnavailable')
     case 'composer-unsupported-agent':
       return t('runtime.composerUnsupportedAgent')
     case 'authorization-required':
@@ -406,7 +410,7 @@ function AgentPanel({
     if (!aliveRef.current) return
     setError(formatAgentError(t, error))
     const code = error instanceof Error ? error.message : error
-    if (code === 'composer-models-unavailable' || code === 'credential-missing') {
+    if (code === 'composer-models-unavailable' || code === 'credential-missing' || code === 'runtime-settings-conflict' || code === 'runtime-settings-unavailable') {
       void refreshAgents({ silent: true })
     }
   }, [refreshAgents, setError, t])
@@ -657,11 +661,11 @@ function AgentPanel({
     }
   }
 
-  const continueWithAgent = async () => {
+  const continueWithAgent = async ({ connectComposer = false } = {}) => {
     const agent = agents.find((item) => item && item.id === selectedAgent)
     const hasSubscription = agent?.subscription?.credentialStored === true || agent?.subscription?.connected === true
-    const requireComposer = typeof onVerified === 'function' || hasSubscription
     if (busy || !agent || (!agent.installed && !hasSubscription)) return
+    const requireComposer = isOnboarding || !agent.installed || connectComposer
     setBusy(true)
     setError('')
     setNotice(t('runtime.testingConnection'))
@@ -769,6 +773,10 @@ function AgentPanel({
   const showSelectedUpdate = selectedUpdate !== null && selectedUpdate.state === 'available' && selectedUpdate.supported === true
   const updateVersion = selectedUpdate && typeof selectedUpdate.latest === 'string' ? selectedUpdate.latest : ''
   const isOnboarding = typeof onVerified === 'function'
+  const retryComposerInSettings = !isOnboarding && selected?.installed === true && subAuthorized && !subConnected && !selectedOAuth
+  const continueLabel = subAuthorized && !subConnected && !retryComposerInSettings
+    ? 'runtime.retryConnection'
+    : isOnboarding ? 'runtime.continue' : 'runtime.save'
   const showModelSelector = Boolean(selected && (selected.installed === true || subConnected))
   const showImportWarning = Boolean(
     subSupported
@@ -1015,6 +1023,11 @@ function AgentPanel({
 
           {hasSelectedUtilityActions ? (
             <div className="omx-agent-selected-actions">
+              {retryComposerInSettings ? (
+                <Button variant="secondary" disabled={busy} onClick={() => { void continueWithAgent({ connectComposer: true }) }}>
+                  {t('runtime.retryConnection')}
+                </Button>
+              ) : null}
               {subConnected && subOAuthMethods.length > 0 && !selectedOAuth ? (
                 <Button variant="secondary" disabled={busy} onClick={() => { void startOAuth(selected, subOAuthMethods[0]) }}>
                   {t('runtime.oauthReauthCta')}
@@ -1093,7 +1106,7 @@ function AgentPanel({
               disabled={busy || scanning || !selected || (!selected.installed && !subAuthorized)}
               onClick={() => { void continueWithAgent() }}
             >
-              {t(subAuthorized && !subConnected ? 'runtime.retryConnection' : 'runtime.continue')}
+              {t(continueLabel)}
             </Button>
           )}
         </div>

@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
-import { promisify } from 'node:util'
 import { agentTextCommand, isSafeAgentModel, probeAgentBin, probeAgentModels, resolveBinPath, runAgentText, scanLocalAgents } from './local.js'
 
 function createAgentModelFixtures() {
@@ -203,29 +201,27 @@ describe('agentTextCommand', () => {
 
 describe('runAgentText', () => {
 
-  it('executes the same CLI found by discovery outside the GUI PATH', { skip: process.platform === 'win32' }, async () => {
-    const runFile = promisify(execFile)
+  it('executes the same CLI found by discovery outside the GUI PATH', async () => {
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "omnimux cli's path-"))
-    const guiPath = '/usr/bin:/bin'
+    const guiPath = path.join(fixture, 'gui-bin')
     try {
       for (const location of ['.local/bin', '.nvm/versions/node/v25.8.0/bin']) {
         const home = path.join(fixture, location.startsWith('.nvm') ? 'nvm' : 'local')
         const dir = path.join(home, location)
         fs.mkdirSync(dir, { recursive: true })
-        fs.writeFileSync(path.join(dir, 'codex'), [
-          '#!/bin/sh',
-          'if [ "$1" = "--version" ]; then printf "codex fixture version\\n"; else omnimux-fixture-reply; fi',
-          '',
-        ].join('\n'), { mode: 0o700 })
-        fs.writeFileSync(path.join(dir, 'omnimux-fixture-reply'), '#!/bin/sh\nprintf "fixture reply\\n"\n', { mode: 0o700 })
+        const file = path.join(dir, 'codex')
+        fs.writeFileSync(file, '', { mode: 0o700 })
+        const expected = fs.realpathSync(file)
         const env = { ...process.env, HOME: home, PATH: guiPath }
-        const run = (bin, args, opts) => {
+        const run = async (bin, args, opts) => {
           if (path.basename(bin) !== 'codex') throw new Error('not a fixture CLI')
-          return runFile(bin, args, { ...opts, env: opts.env || env })
+          assert.equal(bin, expected)
+          assert.equal(opts.env.PATH.split(path.delimiter)[0], path.dirname(expected))
+          return { stdout: args[0] === '--version' ? 'codex fixture version' : 'fixture reply' }
         }
         const agents = await scanLocalAgents(run, { env, runCodexModels: () => '[]' })
         assert.equal(agents.find(({ id }) => id === 'codex').version, 'codex fixture version')
-        const output = await runAgentText({ id: 'codex', prompt: 'fixture', env, run }).catch((error) => error.code)
+        const output = await runAgentText({ id: 'codex', prompt: 'fixture', env, run })
         assert.equal(output, 'fixture reply', location)
       }
     } finally {

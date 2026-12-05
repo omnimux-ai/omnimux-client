@@ -12,7 +12,7 @@
 - 本机凭据导入、原生 OAuth、继续和重试都读取 DSH `session/modelCatalog` 中所选渠道的模型组。超时保留已授权状态供重试。程序探测结果、CLI 预设和其他渠道的模型均不满足主聊天接入判定。
 - 调用 `POST /omnimux/agents/select` 可用 `requireComposer: true` 要求主聊天模型就绪后再保存。未提交该参数的本机文字工具选择仍可按 CLI 安装状态保存，响应的 `composerConnected` 只报告主聊天连接。显式空 `model` 恢复 CLI 默认值。
 - 主聊天默认模型在本机助手设置保存后写入。版本冲突或 OAuth 在模型检查期间取消时，保留此前的默认模型。
-- 已复核插件工具清单中的文字完成入口及当前 DSH 版本声明。
+- 常规设置可单独保存文字工具模型。主聊天尚待连接时，设置提供独立的重试入口。[本机 CLI 接入契约](../plugins/docs/contracts/local-agent-connection.md)
 
 ## 回归验证
 
@@ -22,7 +22,7 @@
 - 性质：已发现的可执行文件和扩展 PATH 用于后续登录和文字执行。CLI 子进程返回的文字可经产品入口收到。
 - 属性用例：`plugins/plugins/omnimux/src/agents/local.test.js`
 - 撤回后失败：固定用例，进程内撤回登录参数向量和文字执行的启动配置。登录走了按命令名启动的 shell，文字执行断言收到 ENOENT。
-- 恢复后通过：同一对用例在候选源码通过。实际启动测试二进制的两个安装布局均返回夹具文字，`plugins/plugins/omnimux/src/agents/auth.test.js` 验证后台与 Terminal 登录。
+- 恢复后通过：同一输入范围校验两个安装布局中版本探测和执行传给进程的绝对路径与 PATH。隔离 macOS Dev 的本机文字入口运行测试程序并收到回复。`plugins/plugins/omnimux/src/agents/auth.test.js` 验证后台和 Terminal 参数，并校验 Terminal 清除自己的 Profile 覆盖项。
 
 ### 主聊天模型目录为空时仍报告授权接入成功
 
@@ -31,3 +31,13 @@
 - 属性用例：`plugins/plugins/omnimux/src/agents/http.test.js`
 - 撤回后失败：固定 HTTP 用例，进程内撤回空模型判定。导入接口错误返回 `ok: true`，用例在“保存授权不得完成接入”的断言处失败。
 - 恢复后通过：同一 HTTP 用例通过。`plugins/plugins/omnimux/src/client/NativeRuntimeSetup.behavior.test.mjs` 确认列表为空时不保存引导结果，保留重试入口。
+- 相邻路径：导入和 OAuth 的固定设置冲突用例在修复前收到接入成功，修复后保留授权和原默认模型。常规设置用例验证 `model: ""` 可独立保存，重试按钮仍检查主聊天目录。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux/src/agents/auth.test.js` :: `runs the login in a background pseudo-terminal without opening Terminal`
+  - 原用例要求 PTY 包装登录 shell。后者会按 PATH 二次查找 CLI。替换后的用例仍检查 PTY、参数、日志和进程分离，并核对直接启动解析后的 CLI。
+- `plugins/plugins/omnimux/src/client/runtime-mode-obsolete-healing.test.js` :: `keeps model writes in the continue flow`
+  - 原用例要求客户端二次写入 `runtimeAgentModel`。Host 已在 `/agents/select` 保存校验后的模型。替换断言核对设置界面提交模型，HTTP 和界面用例共同验证保存结果和空值语义。
+- `plugins/plugins/omnimux/src/agents/llm-route-sync.test.js` :: `activates openai-codex with transport=sse, preserves providers.omnimux, and saves default model`
+  - 原用例要求路由激活函数直接保存主聊天默认值，导致助手设置冲突时出现部分写入。激活用例改为验证返回的默认模型，HTTP 导入、OAuth 和重试覆盖保存顺序、成功结果和冲突拒绝。

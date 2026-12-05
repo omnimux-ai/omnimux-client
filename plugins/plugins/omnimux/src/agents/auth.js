@@ -275,10 +275,10 @@ function quoteShell(value) {
   return "'" + String(value).replaceAll("'", "'\\''") + "'"
 }
 
+const LOGIN_PROFILE_ENV = ['CODEX_HOME', 'CLAUDE_CONFIG_DIR']
+
 function loginProfileEnv(env) {
-  return Object.entries(env).filter(([key, value]) => (
-    (key === 'CODEX_HOME' || key === 'CLAUDE_CONFIG_DIR') && typeof value === 'string' && value
-  ))
+  return Object.fromEntries(LOGIN_PROFILE_ENV.filter((key) => typeof env[key] === 'string').map((key) => [key, env[key]]))
 }
 
 /**
@@ -290,12 +290,13 @@ export function buildLoginScript(agent, launch = resolveAgentLaunch(agent.login?
   const parts = commandParts(agent.login)
   if (!parts) return ''
   const invocation = [quoteShell(launch.file), ...parts.args].join(' ')
+  const profileEnv = loginProfileEnv(launch.env)
   return [
     '#!/bin/sh',
     '# OmniMux: 在本窗口完成账号登录，完成后回到设置面板。',
     'export HOME=' + quoteShell(home),
     'export PATH=' + quoteShell(launch.env.PATH),
-    ...loginProfileEnv(launch.env).map(([key, value]) => 'export ' + key + '=' + quoteShell(value)),
+    ...LOGIN_PROFILE_ENV.map((key) => Object.hasOwn(profileEnv, key) ? 'export ' + key + '=' + quoteShell(profileEnv[key]) : 'unset ' + key),
     'cd ' + quoteShell(home) + ' || exit 1',
     `echo "正在登录 ${agent.name} …"`,
     invocation,
@@ -367,7 +368,7 @@ export async function launchAgentLogin(id, options = {}) {
     HOME: home,
     PATH: launch.env.PATH,
     TERM: 'xterm-256color',
-    ...Object.fromEntries(loginProfileEnv(launch.env)),
+    ...loginProfileEnv(launch.env),
   }
   for (const key of ['USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE']) {
     if (launch.env[key]) safeEnv[key] = launch.env[key]

@@ -36,6 +36,7 @@ const ZH = {
   'runtime.cliHeader': '已安装的本地 Agent',
   'runtime.cliCountInstalled': '{installed}/{known} 已安装',
   'runtime.continue': '继续',
+  'runtime.save': '保存',
   'runtime.testingConnection': '测试连接中…',
   'runtime.modelLabel': '模型',
   'runtime.cliDefaultSetting': '默认',
@@ -738,6 +739,44 @@ test('Settings mode keeps existing CLI import copy while anchoring primary CTA b
   const primary = footer.querySelector('[data-agent-footer-primary="import"]')
   assert.equal(primary?.textContent.trim(), '使用本机 Codex 登录')
   await act(async () => { root.unmount() })
+})
+
+test('local settings save the CLI default separately from retrying chat readiness', async () => {
+  const calls = installFetch({
+    agents: [{
+      id: 'codex',
+      name: 'Codex',
+      installed: true,
+      auth: { state: 'signed-in', method: 'command' },
+      models: ['cli-model'],
+      subscription: { supported: true, credentialStored: true, connected: false, liveModels: [] },
+    }],
+    onAgentSelect: (body) => body.requireComposer
+      ? Response.json({ ok: false, error: 'composer-models-unavailable' }, { status: 503 })
+      : Response.json({ ok: true, saved: true, composerConnected: false }),
+  })
+  const noop = () => {}
+  const value = { runtimeAgentId: 'codex', runtimeAgentModel: 'cli-model' }
+  const { document, root } = await mountElement(React.createElement(AgentPanel, {
+    t, value, scope: createScope(value), busy: false, active: true,
+    error: '', notice: '', setError: noop, setNotice: noop, setBusy: noop,
+  }))
+  try {
+    const model = document.querySelector('#omx-agent-model-codex')
+    assert.equal(model.value, 'cli-model')
+    await act(async () => {
+      model.value = ''
+      model.dispatchEvent(new window.Event('change', { bubbles: true }))
+    })
+    await click(byText(document, '保存'))
+    const selections = () => calls.filter(call => call.path === '/omnimux/agents/select' && !call.body.checkOnly).map(call => call.body)
+    assert.deepEqual(selections(), [{ id: 'codex', requireComposer: false, model: '' }])
+    assert.equal(document.querySelector('[data-kind="pending"]')?.textContent, '待连接')
+    await click(byText(document, '重试连接'))
+    assert.deepEqual(selections().at(-1), { id: 'codex', requireComposer: true, model: '' })
+  } finally {
+    await act(async () => { root.unmount() })
+  }
 })
 
 test('initial pending agent scan renders 4 skeleton cards instead of empty state and converges once resolved', async () => {
