@@ -95,6 +95,82 @@
   color: var(--omnimux-bots-tint, var(--dsw-static-green-500));
   background: color-mix(in srgb, var(--omnimux-bots-tint, var(--dsw-static-green-500)) 16%, transparent);
 }
+.omx-avatar {
+  --omx-avatar-ink: var(--dsw-alias-label-on-color, var(--dsw-static-neutral-00));
+  display: inline-flex;
+  flex: none;
+  overflow: hidden;
+  border-radius: var(--dsw-radius-xs, 6px);
+  color: var(--omnimux-bots-tint, var(--dsw-static-green-500));
+  background: color-mix(in srgb, var(--omnimux-bots-tint, var(--dsw-static-green-500)) 16%, transparent);
+}
+.omx-avatar[data-color='yellow'],
+.omx-avatar[data-color='orange'],
+.omx-avatar[data-color='tangerine'],
+.omx-avatar[data-color='aurora'],
+.omx-avatar[data-color='cyan'],
+.omx-avatar[data-color='sky'],
+.omx-avatar[data-color='rose'] { --omx-avatar-ink: var(--dsw-static-neutral-850); }
+body[data-ds-dark-theme] .omx-avatar[data-color='black'],
+body[data-ds-dark-theme] .omx-avatar[data-color='charcoal'],
+body[data-ds-dark-theme] .omx-avatar[data-color='graphite'] {
+  --omnimux-bots-tint: color-mix(in srgb, var(--dsw-static-neutral-00) 78%, var(--dsw-static-neutral-850));
+  --omx-avatar-ink: var(--dsw-static-neutral-850);
+}
+.omx-avatar svg { display: block; overflow: visible; }
+.omx-avatar .av-body {
+  fill: var(--omnimux-bots-tint, var(--dsw-static-green-500));
+  stroke: color-mix(in srgb, var(--dsw-alias-label-primary) 18%, transparent);
+  stroke-width: 0.8;
+}
+.omx-avatar .av-tint { fill: var(--omnimux-bots-tint, var(--dsw-static-green-500)); }
+.omx-avatar .av-outlined { stroke: var(--omx-avatar-ink); stroke-width: 1.2; paint-order: stroke; }
+.omx-avatar .av-tint-line { fill: none; stroke: var(--omnimux-bots-tint, var(--dsw-static-green-500)); }
+.omx-avatar .av-ink-line { fill: none; stroke: var(--omx-avatar-ink); }
+.omx-avatar .av-ink { fill: var(--omx-avatar-ink); }
+.omx-avatar .av-soft { opacity: 0.5; }
+.omx-avatar .av-eye { fill: var(--omx-avatar-ink); }
+.omx-avatar .av-eye-line { fill: none; stroke: var(--omx-avatar-ink); }
+.omx-avatar .av-star { fill: var(--omnimux-bots-tint, var(--dsw-static-green-500)); }
+.omx-avatar .av-eye-on-ink { fill: var(--omnimux-bots-tint, var(--dsw-static-green-500)); }
+.omx-avatar .av-eye-on-ink .av-eye-line { stroke: var(--omnimux-bots-tint, var(--dsw-static-green-500)); }
+.omx-avatar-preview { border-radius: var(--dsw-radius-md, 12px); }
+
+.omx-avatar-picker {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.omx-avatar-picker-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.omx-avatar-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.omx-avatar-tab[aria-pressed='true'] {
+  background: var(--dsw-alias-button-ghost-active-fill);
+  color: var(--dsw-alias-label-primary);
+}
+.omx-avatar-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
+  gap: 6px;
+}
+.omx-avatar-tile {
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm, 8px);
+}
+.omx-avatar-tile[aria-pressed='true'] {
+  box-shadow: 0 0 0 2px var(--dsw-alias-bg-base), 0 0 0 4px var(--dsw-alias-brand-primary);
+}
 .omx-bot-main-badge { flex: none; }
 
 .omx-bot-children {
@@ -697,14 +773,6 @@
 .omx-room-member-chip[data-busy] {
   border-color: var(--dsw-alias-state-business-primary);
   background: var(--dsw-alias-state-business-tertiary);
-}
-
-.omx-room-member-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex: none;
-  background: var(--omnimux-bots-tint, var(--dsw-static-green-500));
 }
 
 .omx-room-member-name {

@@ -5,6 +5,7 @@ import {
   IconSlidersTwoOutlineRegular, IconStopFillRegular, IconUsersOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { mentionSpans, speakerOf } from '../vendor/mentions.js'
+import { BotAvatar } from './avatar-art.jsx'
 import { errorKey } from './commands.jsx'
 import { GroupDrawer } from './GroupDrawer.jsx'
 import { MentionInput } from './MentionInput.jsx'
@@ -546,7 +547,7 @@ export function GroupChatView({
             const hasApproval = roomApprovals.some(a => a.botId === member.id)
             const isAdmin = room.admin === member.id
             return <div key={member.id} className="omx-room-member-chip" data-busy={isBusy || undefined}>
-              <span className="omx-room-member-dot" data-color={member.color || 'green'} aria-hidden="true" />
+              <BotAvatar bot={member} size={18} />
               <span className="omx-room-member-name">{member.name}</span>
               {isAdmin && <Badge size="sm" variant="brand">{t('groupAdminBadge')}</Badge>}
               {hasApproval && <Badge size="sm" variant="warning">{t('waitingApproval')}</Badge>}
@@ -675,7 +676,7 @@ export function GroupChatView({
               data-seq={row.seq}
             >
               <div className="omx-room-msg-head">
-                {memberObj && <span className="omx-room-member-dot" data-color={memberObj.color || 'green'} aria-hidden="true" />}
+                {memberObj && <BotAvatar bot={memberObj} size={18} />}
                 <strong className="omx-room-msg-author">{senderLabel}</strong>
                 {timeStr && <time className="omx-room-msg-time">{timeStr}</time>}
                 {isZeroEcho && <Badge size="sm" variant="neutral" className="omx-room-zero-echo">{t('zeroEchoBadge')}</Badge>}
