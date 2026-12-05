@@ -7,10 +7,18 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { restartDevApp, verifiedDevAppPids, verifiedDevMainPids, devLaunchEnv } from './reload-dev-app.mjs'
 
+import { mockCleanupPr } from './test-fixtures/worktree-merged-pr.mjs'
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
-for (const scenario of ['missing-pr', 'open-pr', 'wrong-head', 'merged-pr', 'merged-pr-missing-merge-commit']) {
-  test(`worktree ship ${scenario}: require the matching merged PR and retain acceptance workspace`, () => {
+function addFixtureOrigin(git, remote) {
+  const url = 'https://github.com/example/fixture.git'
+  git('config', `url.${remote}.insteadOf`, url)
+  git('remote', 'add', 'origin', url)
+}
+
+test('worktree ship requires the matching merged PR and retains acceptance workspace', () => {
+  for (const scenario of ['missing-pr', 'open-pr', 'wrong-head', 'merged-pr', 'merged-pr-missing-merge-commit']) {
     const fixture = mkdtempSync(join(tmpdir(), 'omnimux-ship-'))
     const repo = join(fixture, 'repo')
     const remote = join(fixture, 'origin.git')
@@ -28,7 +36,7 @@ for (const scenario of ['missing-pr', 'open-pr', 'wrong-head', 'merged-pr', 'mer
       writeFileSync(join(repo, '.gitignore'), '.worktrees/\n')
       git('add', '.')
       git('commit', '-m', 'seed')
-      git('remote', 'add', 'origin', remote)
+      addFixtureOrigin(git, remote)
       git('push', '-u', 'origin', 'main')
       const before = git('rev-parse', 'HEAD')
       const worktree = join(repo, '.worktrees/common-feature')
@@ -54,8 +62,8 @@ for (const scenario of ['missing-pr', 'open-pr', 'wrong-head', 'merged-pr', 'mer
         assert.ok(existsSync(join(worktree, 'feature.txt')), 'retain worktree when merge is not confirmed')
       }
     } finally { rmSync(fixture, { recursive: true, force: true }) }
-  })
-}
+  }
+})
 
 test('worktree ship --keep-worktree: retain worktree when explicitly requested', () => {
   const fixture = mkdtempSync(join(tmpdir(), 'omnimux-ship-keep-'))
@@ -75,7 +83,7 @@ test('worktree ship --keep-worktree: retain worktree when explicitly requested',
     writeFileSync(join(repo, '.gitignore'), '.worktrees/\n')
     git('add', '.')
     git('commit', '-m', 'seed')
-    git('remote', 'add', 'origin', remote)
+    addFixtureOrigin(git, remote)
     git('push', '-u', 'origin', 'main')
     const worktree = join(repo, '.worktrees/keep-feature')
     git('worktree', 'add', '-b', 'agent/keep-feature', worktree)
@@ -116,7 +124,7 @@ test('worktree ship auto-triggers materialization when plugins are modified', ()
     writeFileSync(join(repo, 'scripts/sync-to-app.sh'), '#!/bin/sh\necho "SYNC_CALLED: $*" > sync_receipt.txt\n', { mode: 0o755 })
     git('add', '.')
     git('commit', '-m', 'seed')
-    git('remote', 'add', 'origin', remote)
+    addFixtureOrigin(git, remote)
     git('push', '-u', 'origin', 'main')
 
     const worktree = join(repo, '.worktrees/plugin-feature')
@@ -211,7 +219,12 @@ test('ship 对双父合并提交只物化 PR 分支相对第一父的改动', ()
     assert.equal(git('rev-parse', `${mergeCommit}^2`), prHead)
     git('push', 'origin', 'main')
 
-    writeFileSync(join(bin, 'gh'), `#!/bin/sh\ncase "$*" in\n  *) printf 'MERGED\\tagent/plugin-feature\\t${prHead}\\tmain\\t${mergeCommit}\\n' ;;\nesac\n`, { mode: 0o755 })
+    mockCleanupPr(bin, {
+      head: prHead,
+      merge: mergeCommit,
+      number: 3002,
+      parallel: [[git('-C', other, 'rev-parse', 'HEAD'), 'example/fixture', 'main', 3003]],
+    })
 
     const result = spawnSync('bash', ['scripts/worktree.sh', 'ship', 'plugin-feature', '--pr', '3002'], {
       cwd: repo,
@@ -409,11 +422,11 @@ test('restartDevApp: 拉起 open 时剔除 Electron 运行变量（AC-11）', as
  * 收尾动作必须与变更面匹配。fixture 里的 reload-dev-app.mjs 只记录收到的参数，
  * 因此这里断言的是 worktree.sh 的分支决策，不触碰真实桌面应用。
  */
-for (const [label, changedFile, expectRestart] of [
-  ['宿主侧文件走受控重启（AC-2）', 'plugins/omnimux-workflow/src/http-routes.ts', true],
-  ['纯 Client 文件只刷新页面（AC-1）', 'plugins/omnimux-workflow/src/client/Card.jsx', false],
-]) {
-  test(`worktree ship auto-materialize: ${label}`, () => {
+test('worktree ship auto-materialization follows the plugin runtime boundary', () => {
+  for (const [changedFile, expectRestart] of [
+    ['plugins/omnimux-workflow/src/http-routes.ts', true],
+    ['plugins/omnimux-workflow/src/client/Card.jsx', false],
+  ]) {
     const fixture = mkdtempSync(join(tmpdir(), 'omnimux-ship-reload-'))
     const repo = join(fixture, 'repo')
     const remote = join(fixture, 'origin.git')
@@ -436,7 +449,7 @@ for (const [label, changedFile, expectRestart] of [
       )
       git('add', '.')
       git('commit', '-m', 'seed')
-      git('remote', 'add', 'origin', remote)
+      addFixtureOrigin(git, remote)
       git('push', '-u', 'origin', 'main')
 
       const worktree = join(repo, '.worktrees/plugin-feature')
@@ -459,8 +472,8 @@ for (const [label, changedFile, expectRestart] of [
       const receipt = readFileSync(join(repo, 'reload_receipt.txt'), 'utf8')
       assert.equal(receipt.includes('--restart'), expectRestart, `reload 参数不符合预期: ${receipt}`)
     } finally { rmSync(fixture, { recursive: true, force: true }) }
-  })
-}
+  }
+})
 
 // ---------------------------------------------------------------------------
 // 合并成功后必装开发版（Issue #2539）
@@ -492,7 +505,7 @@ function mergedRepo(label) {
   )
   git('add', '.')
   git('commit', '-m', 'seed')
-  git('remote', 'add', 'origin', remote)
+  addFixtureOrigin(git, remote)
   git('push', '-u', 'origin', 'main')
   return { fixture, repo, bin, git }
 }
@@ -510,7 +523,11 @@ test('remove 在正式版本已拉齐时仍把本次合并的插件装进开发�
     git('push', 'origin', 'agent/plugin-feature:main')
     git('pull', '--ff-only', 'origin', 'main')
     assert.equal(git('rev-parse', 'HEAD'), git('rev-parse', 'origin/main'))
-    writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho MERGED\n', { mode: 0o755 })
+    mockCleanupPr(bin, {
+      branch: `agent/${basename(worktree)}`,
+      head: git('-C', worktree, 'rev-parse', 'HEAD'),
+      merge: git('rev-parse', 'origin/main'),
+    })
 
     const result = spawnSync('bash', ['scripts/worktree.sh', 'remove', 'plugin-feature', '--pr', '2539'], {
       cwd: repo,
@@ -540,7 +557,11 @@ test('开发版已经和这次提交一致时不重复安装', () => {
     const snapshot = join(fixture, 'dev-snapshot/omnimux')
     mkdirSync(join(snapshot, 'src'), { recursive: true })
     writeFileSync(join(snapshot, 'src/panel.jsx'), 'export const panel = 2\n')
-    writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho MERGED\n', { mode: 0o755 })
+    mockCleanupPr(bin, {
+      branch: `agent/${basename(worktree)}`,
+      head: git('-C', worktree, 'rev-parse', 'HEAD'),
+      merge: git('rev-parse', 'origin/main'),
+    })
 
     const result = spawnSync('bash', ['scripts/worktree.sh', 'remove', 'plugin-feature', '--pr', '2539'], {
       cwd: repo,
@@ -569,7 +590,11 @@ test('双父合并提交在正式版本已拉齐时也会装进开发版', () =>
     assert.equal(git('rev-parse', `${head}^2`), git('-C', worktree, 'rev-parse', 'HEAD'))
     git('push', 'origin', 'main')
     assert.equal(git('rev-parse', 'HEAD'), git('rev-parse', 'origin/main'))
-    writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho MERGED\n', { mode: 0o755 })
+    mockCleanupPr(bin, {
+      branch: `agent/${basename(worktree)}`,
+      head: git('-C', worktree, 'rev-parse', 'HEAD'),
+      merge: git('rev-parse', 'origin/main'),
+    })
 
     const result = spawnSync('bash', ['scripts/worktree.sh', 'remove', 'plugin-feature', '--pr', '2539'], {
       cwd: repo,
@@ -602,7 +627,11 @@ test('一次落后多次提交时，最新提交没改插件也会补装更早�
     const snapshot = join(fixture, 'dev/omnimux')
     mkdirSync(join(snapshot, 'src'), { recursive: true })
     writeFileSync(join(snapshot, 'src/panel.jsx'), 'export const panel = 1\n')
-    writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho MERGED\n', { mode: 0o755 })
+    mockCleanupPr(bin, {
+      branch: `agent/${basename(worktree)}`,
+      head: git('-C', worktree, 'rev-parse', 'HEAD'),
+      merge: git('rev-parse', 'origin/main'),
+    })
 
     const result = spawnSync('bash', ['scripts/worktree.sh', 'remove', 'plugin-feature', '--pr', '2539'], {
       cwd: repo,
@@ -633,7 +662,11 @@ test('范围内删除了插件文件且开发版还留着旧文件时会补装',
     const snapshot = join(fixture, 'dev/omnimux')
     mkdirSync(join(snapshot, 'src'), { recursive: true })
     writeFileSync(join(snapshot, 'src/panel.jsx'), 'export const panel = 2\n')
-    writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho MERGED\n', { mode: 0o755 })
+    mockCleanupPr(bin, {
+      branch: `agent/${basename(worktree)}`,
+      head: git('-C', worktree, 'rev-parse', 'HEAD'),
+      merge: git('rev-parse', 'origin/main'),
+    })
 
     const result = spawnSync('bash', ['scripts/worktree.sh', 'remove', 'plugin-feature', '--pr', '2539'], {
       cwd: repo,
@@ -658,7 +691,11 @@ test('只有文档改动时不安装开发版', () => {
     git('-C', worktree, 'commit', '-m', 'docs: note')
     git('push', 'origin', 'agent/docs-feature:main')
     git('pull', '--ff-only', 'origin', 'main')
-    writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho MERGED\n', { mode: 0o755 })
+    mockCleanupPr(bin, {
+      branch: `agent/${basename(worktree)}`,
+      head: git('-C', worktree, 'rev-parse', 'HEAD'),
+      merge: git('rev-parse', 'origin/main'),
+    })
 
     const result = spawnSync('bash', ['scripts/worktree.sh', 'remove', 'docs-feature', '--pr', '2539'], {
       cwd: repo,
@@ -683,7 +720,11 @@ test('只改插件根目录文档与 docs/ 时不安装开发版也不重启', (
     git('-C', worktree, 'commit', '-m', 'docs(hub): rules')
     git('push', 'origin', 'agent/plugin-docs:main')
     git('pull', '--ff-only', 'origin', 'main')
-    writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho MERGED\n', { mode: 0o755 })
+    mockCleanupPr(bin, {
+      branch: `agent/${basename(worktree)}`,
+      head: git('-C', worktree, 'rev-parse', 'HEAD'),
+      merge: git('rev-parse', 'origin/main'),
+    })
 
     const result = spawnSync('bash', ['scripts/worktree.sh', 'remove', 'plugin-docs', '--pr', '2539'], {
       cwd: repo,
@@ -709,7 +750,11 @@ test('插件文档与源码同时改时只安装有源码改动的插件', () =>
     git('-C', worktree, 'commit', '-m', 'feat: panel + readme')
     git('push', 'origin', 'agent/plugin-mixed:main')
     git('pull', '--ff-only', 'origin', 'main')
-    writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho MERGED\n', { mode: 0o755 })
+    mockCleanupPr(bin, {
+      branch: `agent/${basename(worktree)}`,
+      head: git('-C', worktree, 'rev-parse', 'HEAD'),
+      merge: git('rev-parse', 'origin/main'),
+    })
 
     const result = spawnSync('bash', ['scripts/worktree.sh', 'remove', 'plugin-mixed', '--pr', '2539'], {
       cwd: repo,
@@ -734,7 +779,11 @@ test('只改插件测试文件时不安装开发版也不重启', () => {
     git('-C', worktree, 'commit', '-m', 'test: add coverage')
     git('push', 'origin', 'agent/plugin-tests:main')
     git('pull', '--ff-only', 'origin', 'main')
-    writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho MERGED\n', { mode: 0o755 })
+    mockCleanupPr(bin, {
+      branch: `agent/${basename(worktree)}`,
+      head: git('-C', worktree, 'rev-parse', 'HEAD'),
+      merge: git('rev-parse', 'origin/main'),
+    })
 
     const result = spawnSync('bash', ['scripts/worktree.sh', 'remove', 'plugin-tests', '--pr', '2539'], {
       cwd: repo,
@@ -762,7 +811,11 @@ test('测试文件与源码同时改时照常安装有源码改动的插件', ()
     git('-C', worktree, 'commit', '-m', 'feat: panel + test')
     git('push', 'origin', 'agent/plugin-mixed2:main')
     git('pull', '--ff-only', 'origin', 'main')
-    writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho MERGED\n', { mode: 0o755 })
+    mockCleanupPr(bin, {
+      branch: `agent/${basename(worktree)}`,
+      head: git('-C', worktree, 'rev-parse', 'HEAD'),
+      merge: git('rev-parse', 'origin/main'),
+    })
 
     const result = spawnSync('bash', ['scripts/worktree.sh', 'remove', 'plugin-mixed2', '--pr', '2539'], {
       cwd: repo,
@@ -798,7 +851,7 @@ function shipRepoWithSyncScript(label, syncScript, extraEnv = {}) {
   writeFileSync(join(repo, 'scripts/sync-to-app.sh'), syncScript, { mode: 0o755 })
   git('add', '.')
   git('commit', '-m', 'seed')
-  git('remote', 'add', 'origin', remote)
+  addFixtureOrigin(git, remote)
   git('push', '-u', 'origin', 'main')
 
   const worktree = join(repo, '.worktrees/plugin-feature')
@@ -927,7 +980,7 @@ test('ship 删除工作树后清理该工作树的 SAG 隔离索引（Issue #406
     writeFileSync(join(repo, '.gitignore'), '.worktrees/\n')
     git('add', '.')
     git('commit', '-m', 'seed')
-    git('remote', 'add', 'origin', remote)
+    addFixtureOrigin(git, remote)
     git('push', '-u', 'origin', 'main')
     const worktree = join(repo, '.worktrees/sag-feature')
     git('worktree', 'add', '-b', 'agent/sag-feature', worktree)
@@ -992,19 +1045,24 @@ function sagFixture(prefix) {
   writeFileSync(join(repo, '.gitignore'), '.worktrees/\n')
   git('add', '.')
   git('commit', '-m', 'seed')
-  git('remote', 'add', 'origin', remote)
+  addFixtureOrigin(git, remote)
   git('push', '-u', 'origin', 'main')
   writeFileSync(
     join(bin, 'sag-worktree'),
     `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\n[ -n "\${SAG_STUB_EXIT:-}" ] && exit "\${SAG_STUB_EXIT}"\nexit 0\n`,
     { mode: 0o755 },
   )
+  const mergedPrs = []
   const worktree = (name) => {
     const dir = join(repo, '.worktrees', name)
     git('worktree', 'add', '-b', `agent/${name}`, dir)
     writeFileSync(join(dir, 'f.txt'), `${name}\n`)
     git('-C', dir, 'add', 'f.txt')
     git('-C', dir, 'commit', '-m', name)
+    git('merge', '--ff-only', `agent/${name}`)
+    git('push', 'origin', 'main')
+    mergedPrs.push({ number: 9200 + mergedPrs.length, branch: `agent/${name}`, head: git('rev-parse', 'HEAD') })
+    mockCleanupPr(bin, mergedPrs)
     return dir
   }
   // 隔离 SAG 三个开关：开发机导出 OMNIMUX_SAG_GC / OMNIMUX_SAG_INDEX / SAG_WORKTREE_BIN
@@ -1030,7 +1088,7 @@ test('remove 删除工作树后清理该工作树的 SAG 隔离索引（Issue #4
   const f = sagFixture('omnimux-sag-remove')
   try {
     const dir = f.worktree('removable')
-    const result = f.run(['remove', 'removable', '--abandon'])
+    const result = f.run(['remove', 'removable'])
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
     assert.equal(existsSync(dir), false)
     assert.equal(f.calls().filter((line) => /^remove .*\/\.worktrees\/removable$/.test(line)).length, 1, `实际调用：${JSON.stringify(f.calls())}`)
@@ -1041,12 +1099,7 @@ test('clean 批量删除后先逐个清理索引、最后回收孤儿（Issue #4
   const f = sagFixture('omnimux-sag-clean')
   try {
     f.worktree('sweep-one')
-    // 两个分支都合进 origin/main 才会被判为可清理；第二个必须基于更新后的 main。
-    f.git('push', 'origin', 'agent/sweep-one:main')
-    f.git('fetch', 'origin')
-    f.git('merge', '--ff-only', 'origin/main')
     f.worktree('sweep-two')
-    f.git('push', 'origin', 'agent/sweep-two:main')
     const result = f.run(['clean'], { OMNIMUX_SAG_GC: '1' })
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
     const removes = f.calls().filter((line) => /^remove .*\/\.worktrees\/sweep-/.test(line))
@@ -1075,8 +1128,10 @@ test('本机没有 sag-worktree 时删除工作树照常完成且不输出 SAG �
   const f = sagFixture('omnimux-sag-absent')
   try {
     const dir = f.worktree('no-tool')
-    // 只把桩目录从 PATH 移除，保留 git/bash 等系统命令。
-    const result = f.run(['remove', 'no-tool', '--force'], { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' })
+    const ghOnly = join(f.fixture, 'gh-only')
+    mkdirSync(ghOnly)
+    copyFileSync(join(f.fixture, 'bin/gh'), join(ghOnly, 'gh'))
+    const result = f.run(['remove', 'no-tool'], { PATH: `${ghOnly}:/usr/bin:/bin:/usr/sbin:/sbin` })
     assert.equal(result.status, 0, `缺工具不得阻断交付：${result.stdout}\n${result.stderr}`)
     assert.equal(existsSync(dir), false, '工作树仍要被删掉')
     assert.doesNotMatch(`${result.stdout}${result.stderr}`, /SAG/, '缺工具时不得输出任何 SAG 相关行')
@@ -1088,7 +1143,7 @@ test('OMNIMUX_SAG_INDEX=0 时完全不调用 sag-worktree（Issue #4060）', () 
   const f = sagFixture('omnimux-sag-off')
   try {
     const dir = f.worktree('opt-out')
-    const result = f.run(['remove', 'opt-out', '--force'], { OMNIMUX_SAG_INDEX: '0', OMNIMUX_SAG_GC: '1' })
+    const result = f.run(['remove', 'opt-out'], { OMNIMUX_SAG_INDEX: '0', OMNIMUX_SAG_GC: '1' })
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
     assert.equal(existsSync(dir), false, '关闭索引不影响工作树删除')
     assert.deepEqual(f.calls(), [], '关闭后连探测都不该调用工具')
@@ -1284,7 +1339,7 @@ test('仓内 sag-worktree.mjs 优先于 PATH 里的旧脚本（Issue #4068）', 
     const dir = f.worktree('prefer-repo')
     // 不设 SAG_WORKTREE_BIN，解析应落到仓内 scripts/sag-worktree.mjs；SAG_WT_HOME 指向
     // 临时目录，保证绝不碰本机真实索引。
-    const result = f.run(['remove', 'prefer-repo', '--force'], {
+    const result = f.run(['remove', 'prefer-repo'], {
       SAG_WORKTREE_BIN: '',
       SAG_WT_HOME: join(f.fixture, 'sag-home'),
     })
@@ -1300,14 +1355,14 @@ test('清理失败与「索引不属于该路径」必须给出不同输出（Is
   try {
     const failed = f.worktree('will-fail')
     // 3 已保留给「本机没有 sag」的 blocked 语义（worktree.sh 静默跳过），通用失败用 4。
-    const failRun = f.run(['remove', 'will-fail', '--force'], { SAG_STUB_EXIT: '4' })
+    const failRun = f.run(['remove', 'will-fail'], { SAG_STUB_EXIT: '4' })
     assert.equal(failRun.status, 0, '清理失败不得阻断交付')
     assert.equal(existsSync(failed), false, '工作树仍要被删掉')
     assert.match(failRun.stderr, /SAG 索引清理失败（退出码 4/, `失败必须留 stderr 警告：${failRun.stderr}`)
     assert.doesNotMatch(failRun.stdout, /已清理该工作树的隔离索引/, '失败不得报成功')
 
     const skipped = f.worktree('will-skip')
-    const skipRun = f.run(['remove', 'will-skip', '--force'], { SAG_STUB_EXIT: '2' })
+    const skipRun = f.run(['remove', 'will-skip'], { SAG_STUB_EXIT: '2' })
     assert.equal(skipRun.status, 0)
     assert.equal(existsSync(skipped), false)
     assert.match(skipRun.stdout, /跳过清理/, '工具拒绝删除时必须说「跳过」，不能报成功')

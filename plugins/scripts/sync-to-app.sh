@@ -28,6 +28,7 @@ PACKAGE_ROOT="$(cd "$SCRIPT_ROOT/.." && pwd)"
 # instead of assuming PACKAGE_ROOT itself is a Git root.
 # Inherited GIT_DIR / GIT_WORK_TREE must never redirect ROOT or --isolated worktree ops.
 for variable in ${!GIT_@}; do unset "$variable"; done
+export GIT_NO_REPLACE_OBJECTS=1
 ROOT="$(git -C "$PACKAGE_ROOT" rev-parse --show-toplevel 2>/dev/null || echo "$PACKAGE_ROOT")"
 PLUGINS_ROOT="${OMNIMUX_PLUGINS_DIR:-$PACKAGE_ROOT/plugins}"
 ORIGINAL_ARGS=("$@")

@@ -57,7 +57,7 @@ case "$*" in
   '-c core.quotepath=false status --porcelain --untracked-files=no --ignore-submodules=all'|'status --porcelain --untracked-files=no --ignore-submodules=all') ;;
   '-c core.quotepath=false ls-files --others --exclude-standard'|'ls-files --others --exclude-standard') ;;
   'remote') echo origin ;;
-  'fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main') ;;
+  'fetch --no-tags --no-prune --no-auto-maintenance origin +refs/heads/main:refs/remotes/origin/main') ;;
   'rev-parse --verify HEAD^{commit}'|'rev-parse --verify refs/remotes/origin/main^{commit}') echo 1111111111111111111111111111111111111111 ;;
   *) echo "Unexpected fixture git call: $*" >&2; exit 92 ;;
 esac
