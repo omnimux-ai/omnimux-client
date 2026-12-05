@@ -12,11 +12,12 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
-function writeBundle(dir: string, name: string, version: string): void {
+function writeBundle(dir: string, name: string, version: string, description?: string): void {
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, 'package.json'), JSON.stringify({
     name,
     version,
+    description,
     dsh: { bundle: { patch: 'cordis.patch.yml' } },
   }))
   writeFileSync(join(dir, 'cordis.patch.yml'), '[]\n')
@@ -119,10 +120,10 @@ it.each(['0.1.8', '0.1.7'])('keeps named Hub settings when a managed installatio
   const bundledDir = join(archive, 'node_modules', 'omnimux')
   const profileDir = join(root, 'profile')
   const localDir = join(profileDir, 'node_modules', 'omnimux')
-  writeBundle(bundledDir, 'omnimux', '0.1.8')
-  writeFileSync(join(bundledDir, 'index.js'), 'export {}\n')
-  writeBundle(localDir, 'omnimux', version)
-  writeFileSync(join(localDir, 'index.js'), 'export {}\n')
+  writeBundle(bundledDir, 'omnimux', '0.1.8', 'bundled')
+  writeFileSync(join(bundledDir, 'index.js'), 'module.exports = "bundled"\n')
+  writeBundle(localDir, 'omnimux', version, 'local')
+  writeFileSync(join(localDir, 'index.js'), 'module.exports = "local"\n')
   const entry = { id: 'omnimux', name: 'omnimux' }
   const profile: Profile = {
     name: 'desktop',
@@ -146,8 +147,8 @@ it.each(['0.1.8', '0.1.7'])('keeps named Hub settings when a managed installatio
   const resolver = installPackagedHubResolution(profile, installAnchor, 'stable')
   expect(resolver).toBeDefined()
   try {
-    expect(profileRequire.resolve('omnimux')).toBe(realpathSync(join(bundledDir, 'index.js')))
-    expect(profileRequire.resolve('omnimux/package.json')).toBe(realpathSync(join(bundledDir, 'package.json')))
+    expect(profileRequire('omnimux')).toBe('bundled')
+    expect(profileRequire('omnimux/package.json')).toMatchObject({ description: 'bundled' })
   } finally {
     resolver?.deregister()
   }

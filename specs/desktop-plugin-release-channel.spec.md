@@ -34,4 +34,4 @@
 - 性质：已按版本拒绝本地副本时，Host 和客户端的中枢模块解析均指向安装包。入口包名继续匹配既存的配置补丁，Profile 依赖与本地文件保留。
 - 属性用例：`app/dsh-desktop-next/tests/omnimux-updater/profiles-override.spec.ts`
 - 撤回后失败：旧入口直接按裸包名解析时，同版本和较早版本都解析到 Profile 副本。将入口改成文件 URL 的初版在 `corepack yarn vitest run tests/omnimux-updater/profiles-override.spec.ts -t 'keeps named Hub settings'` 下跳过了两组按包名匹配的配置，均退出 1。
-- 恢复后通过：运行 `corepack yarn vitest run tests/omnimux-updater/profiles-override.spec.ts`，4 项通过。两种本地版本均保留配置并解析安装包里的中枢入口及包清单，版本较新的本地中枢仍可选中。
+- 恢复后通过：与 `tests/prepare-payload.spec.ts` 联跑，在 Node 22 和 24 上各有 20 项通过。两种本地版本保留配置并加载安装包里的中枢入口及包清单，版本较新的本地中枢仍可选中。安装包冒烟覆盖实际 ESM 加载和「更多」菜单。
