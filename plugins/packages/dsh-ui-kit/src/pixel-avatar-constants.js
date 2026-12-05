@@ -1,11 +1,20 @@
 /**
- * @file plugins/omnimux-market/src/expert/pixel-avatar-constants.js
  * 像素头像（Pixel Art Avatar）的调色板与像素几何数据。
+ *
+ * 本模块是纯数据真源（无逻辑、无副作用），被 pixel-avatar.js 消费。
+ * 这里是设计规范里「常量/数据文件」的豁免位：像素艺术必须使用固定调色板与固定像素坐标，
+ * 不能改用主题 Token——同一张头像要在 <img src="data:…"> 的独立 SVG 文档里渲染，
+ * 那里没有宿主 CSS 变量上下文；且皮肤/发色属于角色美术配色，不是 UI 语义色。
+ * 因此本文件按规范以数据表形式集中收口，逻辑文件 pixel-avatar.js 内不出现任何裸色值。
  */
 
+/** 像素网格边长：16x16 是复古 8-bit 头像的经典规格。 */
 export const PIXEL_AVATAR_GRID = 16
+
+/** 默认渲染尺寸（CSS 像素）。16x16 网格放大到 96 为 6 倍整数缩放，像素边界最锐利。 */
 export const PIXEL_AVATAR_DEFAULT_RENDER_SIZE = 96
 
+/** 肤色：base 底色、shade 耳廓/颈部/下颌阴影、blush 腮红。 */
 export const PIXEL_AVATAR_SKIN_TONES = [
   { base: '#f8dcc0', shade: '#e3b899', blush: '#efa394' },
   { base: '#f2cda6', shade: '#d9ab84', blush: '#e5998d' },
@@ -16,6 +25,7 @@ export const PIXEL_AVATAR_SKIN_TONES = [
   { base: '#6f4529', shade: '#553219', blush: '#6d4030' },
 ]
 
+/** 发色：base 主色、shade 暗部、highlight 高光。 */
 export const PIXEL_AVATAR_HAIR_COLORS = [
   { base: '#33303a', shade: '#211f27', highlight: '#4d4a58' },
   { base: '#4a3526', shade: '#33241a', highlight: '#6d563c' },
@@ -30,6 +40,7 @@ export const PIXEL_AVATAR_HAIR_COLORS = [
   { base: '#c85a8a', shade: '#a03f6b', highlight: '#e28fb4' },
 ]
 
+/** 服装配色：base 主体、shade 侧缘与下摆、collar 领口。帽子也会从这份配色里取色。 */
 export const PIXEL_AVATAR_CLOTHING = [
   { base: '#3b5b8c', shade: '#2c4570', collar: '#e8eef7' },
   { base: '#2f8f8a', shade: '#206e6a', collar: '#eaf6f5' },
@@ -45,6 +56,7 @@ export const PIXEL_AVATAR_CLOTHING = [
   { base: '#d97a3c', shade: '#ad5c26', collar: '#fdf0e6' },
 ]
 
+/** 背景：柔和谐调的低饱和底色，accent 用于点缀像素。 */
 export const PIXEL_AVATAR_BACKGROUNDS = [
   { base: '#eef2f7', accent: '#dbe3ee' },
   { base: '#f7f0e8', accent: '#ebdfd2' },
@@ -58,6 +70,7 @@ export const PIXEL_AVATAR_BACKGROUNDS = [
   { base: '#f1f5ea', accent: '#e0e9d2' },
 ]
 
+/** 眼睛配色：瞳孔与高光。 */
 export const PIXEL_AVATAR_EYE_COLORS = [
   { eye: '#2b2f3a', glint: '#ffffff' },
   { eye: '#43301f', glint: '#fdf6e3' },
@@ -66,14 +79,21 @@ export const PIXEL_AVATAR_EYE_COLORS = [
   { eye: '#26402f', glint: '#ecf7ee' },
 ]
 
+/** 配件与细节色。 */
 export const PIXEL_AVATAR_ACCESSORY_COLORS = {
   frame: '#3a3f4a',
   lens: '#2b3040',
   gold: '#e7b73f',
 }
 
+/** 咧嘴笑露出的牙齿像素。 */
 export const PIXEL_AVATAR_TOOTH_COLOR = '#fdfdfd'
 
+/**
+ * 发型（含帽子）几何：坐标为像素网格，[x0, x1, y] 表示该行 x0..x1 的横向游程。
+ * base 主体、shade 暗部、highlight 高光、brim 帽檐/帽边、hair 帽下露出的头发（始终用发色绘制）。
+ * hat 为 true 时 base/shade/highlight/brim 改用帽子配色。
+ */
 export const PIXEL_AVATAR_HAIR_STYLES = {
   short: {
     base: [[6, 9, 2], [5, 10, 3], [4, 11, 4], [4, 4, 5], [11, 11, 5], [4, 4, 6], [11, 11, 6]],
@@ -146,6 +166,10 @@ export const PIXEL_AVATAR_HAIR_STYLES = {
   },
 }
 
+/**
+ * 眼睛与微表情：[x0, x1, y] 用瞳孔色绘制，pixel 用 [x, y] 单像素，glint 用高光色绘制。
+ * 左右眼各占 2 像素宽（x=5..6 与 x=9..10），行 y=7..8。
+ */
 export const PIXEL_AVATAR_EYE_STYLES = {
   round: {
     eye: [[5, 6, 7], [5, 6, 8], [9, 10, 7], [9, 10, 8]],
@@ -163,6 +187,7 @@ export const PIXEL_AVATAR_EYE_STYLES = {
   },
 }
 
+/** 嘴型：line 为唇线游程，pixel 为单像素收尾，tooth 用牙齿色绘制。 */
 export const PIXEL_AVATAR_MOUTH_STYLES = {
   smile: {
     line: [[7, 8, 10]],
@@ -180,6 +205,7 @@ export const PIXEL_AVATAR_MOUTH_STYLES = {
   },
 }
 
+/** 胡须（始终用发色绘制）。 */
 export const PIXEL_AVATAR_FACIAL_HAIR = {
   none: {},
   mustache: {
@@ -194,6 +220,9 @@ export const PIXEL_AVATAR_FACIAL_HAIR = {
   },
 }
 
+/**
+ * 眼镜 / 墨镜 / 耳机 / 耳饰：frame 用框体色（耳饰用金色），lens 用镜片色。
+ */
 export const PIXEL_AVATAR_ACCESSORIES = {
   none: {},
   glasses: {
@@ -212,4 +241,5 @@ export const PIXEL_AVATAR_ACCESSORIES = {
   },
 }
 
+/** 会遮住眼睛的配件：闭眼/眨眼表情会与镜框打架，需退回标准圆眼。 */
 export const PIXEL_AVATAR_EYE_COVERING_ACCESSORIES = ['sunglasses', 'headphones']

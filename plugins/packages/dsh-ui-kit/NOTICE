@@ -17,3 +17,9 @@ or endorsement implied). Platform names and trademarks belong to their respectiv
 - Xiaohongshu (RED): Xingin Information Technology (Shanghai) Co., Ltd.
 - LinkedIn: LinkedIn Corporation
 - Substack: Substack Inc.
+
+Expert Pixel Avatars
+-----------------------------------------------------------------------------
+The pixel avatar generator in `src/pixel-avatar.js` is MIT-licensed and uses
+the pixel-art design conventions credited in its source to the MIT-licensed
+DiceBear project (https://github.com/dicebear/dicebear).
