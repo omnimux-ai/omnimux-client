@@ -104,6 +104,14 @@
 - 撤回后失败：在 `92c57241` 运行 `in-progress merge autostash`，`remove` 返回成功并删除工作树的自动暂存记录，触发退出码断言失败。
 - 恢复后通过：清理被拒绝，原分支与自动暂存 SHA 保留，`git merge --abort` 可取回原文件修改。
 
+### Git notes 冲突解决内容保存在工作树的 Git 目录内
+
+- 输入范围：已合入任务有尚未提交的 Git notes 合并。手工解决的内容存在 `NOTES_MERGE_WORKTREE`，产品文件的 `git status --porcelain` 为空。
+- 性质：清理应保留工作树、分支及手工解决内容，允许后续提交 notes 合并。
+- 属性用例：`plugins/scripts/worktree-primary-cleanliness.test.mjs`
+- 撤回后失败：在 `421ce615` 运行 `unresolved Git notes merge`，任务被错误删除，触发退出码断言失败。
+- 恢复后通过：脚本拒绝清理，原分支和 notes 解决内容保留，`git notes merge --commit` 提交的备注与原内容一致。
+
 ### 批量清理回收离线的分离工作树索引
 
 - 输入范围：启用 SAG 回收，Git 仍登记的分离 HEAD 工作树暂时离线，另有一份归属本仓且未登记的孤儿索引。

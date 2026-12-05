@@ -571,6 +571,29 @@ test('verified squash cleanup: retains changes held by an in-progress merge auto
   assert.equal(readFileSync(join(worktree, filename), 'utf8'), localEdit)
 })
 
+test('verified squash cleanup: preserves an unresolved Git notes merge', (t) => {
+  const { git, worktree, head, run } = squashedCleanupFixture(t, 'valid same-file parallel PR')
+  git('-C', worktree, 'notes', '--ref=commits', 'add', '-m', 'shared note', head)
+  git('update-ref', 'refs/notes/parallel', git('rev-parse', 'refs/notes/commits'))
+  git('-C', worktree, 'notes', '--ref=commits', 'add', '-f', '-m', 'task note', head)
+  git('-C', worktree, 'notes', '--ref=parallel', 'add', '-f', '-m', 'parallel note', head)
+  const conflict = spawnSync('git', ['-C', worktree, 'notes', '--ref=commits', 'merge', 'parallel'], { encoding: 'utf8' })
+  assert.equal(conflict.status, 1, `${conflict.stdout}\n${conflict.stderr}`)
+  const notes = git('-C', worktree, 'rev-parse', '--path-format=absolute', '--git-path', 'NOTES_MERGE_WORKTREE')
+  const resolution = join(notes, head)
+  assert.equal(existsSync(resolution), true)
+  writeFileSync(resolution, 'manually resolved note\n')
+  assert.equal(git('-C', worktree, 'status', '--porcelain'), '')
+
+  const result = run('remove')
+  assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
+  assert.match(result.stderr, /in-progress git operation \(NOTES_MERGE_/)
+  assert.equal(readFileSync(resolution, 'utf8'), 'manually resolved note\n')
+  assert.equal(git('rev-parse', `refs/heads/${cleanupBranch}`), head)
+  git('-C', worktree, 'notes', '--ref=commits', 'merge', '--commit')
+  assert.equal(git('-C', worktree, 'notes', '--ref=commits', 'show', head), 'manually resolved note')
+})
+
 function assertIndexFlagPreserved(t, flag) {
   const { git, worktree, head, filename, run } = squashedCleanupFixture(t, 'valid same-file parallel PR')
   git('-C', worktree, 'update-index', flag, '--', filename)

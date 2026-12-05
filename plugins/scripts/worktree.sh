@@ -735,7 +735,8 @@ worktree_git_operation() {
   git_dir=$(git -C "$1" rev-parse --absolute-git-dir) || return 1
   [ -r "${git_dir}" ] && [ -x "${git_dir}" ] || return 1
   for sentinel in MERGE_HEAD MERGE_AUTOSTASH REBASE_HEAD CHERRY_PICK_HEAD REVERT_HEAD \
-      SQUASH_MSG BISECT_LOG rebase-merge rebase-apply sequencer index.lock; do
+      SQUASH_MSG BISECT_START BISECT_LOG rebase-merge rebase-apply sequencer index.lock \
+      NOTES_MERGE_WORKTREE NOTES_MERGE_PARTIAL NOTES_MERGE_REF NOTES_EDITMSG; do
     if [ -e "${git_dir}/${sentinel}" ] || [ -L "${git_dir}/${sentinel}" ]; then
       printf '%s\n' "${sentinel}"
       return 0
