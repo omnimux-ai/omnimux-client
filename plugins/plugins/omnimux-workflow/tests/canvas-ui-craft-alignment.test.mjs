@@ -429,6 +429,51 @@ test('AC-4: HeaderControls zoom popover commits Enter/blur with [25, 200] clamp,
   }
 });
 
+test('zoom blur property: changed values send one clamped zoom and unchanged or empty values send none (#632)', async () => {
+  const window = installDom();
+  const React = pluginRequire('react');
+  const { createRoot } = pluginRequire('react-dom/client');
+  const { act } = React;
+  const HeaderControls = await loadBundledComponent('src/canvas/editor/components/HeaderControls.tsx');
+  const container = window.document.getElementById('root');
+  const root = createRoot(container);
+  const zooms = [];
+  try {
+    for (const current of [100, 25, 200]) {
+      globalThis.__wfXyflowStub = {
+        storeState: { transform: [0, 0, current / 100] },
+        flow: {
+          zoomIn() {}, zoomOut() {}, fitView() {},
+          zoomTo: ratio => zooms.push(ratio),
+        },
+      };
+      for (const raw of ['10', '24.6', '25', '42.4', '100', '199.6', '200', '300', '']) {
+        const expected = raw ? Math.min(200, Math.max(25, Math.round(Number(raw)))) : current;
+        zooms.length = 0;
+        await act(async () => {
+          root.render(React.createElement(HeaderControls, {
+            key: `${current}:${raw}`,
+            isMinimapOpen: false,
+            onToggleMinimap() {},
+          }));
+        });
+        const trigger = container.querySelector('[data-testid="wf-zoom-trigger"]');
+        await act(async () => clickEl(window, trigger));
+        const input = container.querySelector('[data-testid="wf-zoom-input"]');
+        assert.ok(input);
+        await act(async () => setInputValue(window, input, raw));
+        await act(async () => input.dispatchEvent(new window.FocusEvent('focusout', { bubbles: true })));
+        assert.deepEqual(zooms, expected === current ? [] : [expected / 100], `current=${current} draft=${raw}`);
+        assert.equal(input.value, String(expected));
+      }
+    }
+  } finally {
+    await act(async () => root.unmount());
+    window.close();
+    delete globalThis.__wfXyflowStub;
+  }
+});
+
 test('AC-5: FloatingSelectionToolbar renders group dividers and switches Send-to-Clip inverted CTA strictly on canSendToClip', async () => {
   const window = installDom();
   const React = pluginRequire('react');

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import fc from 'fast-check';
 import { findChromePath } from '../../../../scripts/worktree-web-qa.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -244,6 +245,21 @@ store.addMedia({
 });
 store.setActiveId('e2e_portrait');
 
+window.__e2eSetPreviewCase = ({ kind, caseId, lineLength }) => {
+  const brokenMedia = {
+    type: kind,
+    title: 'Unavailable preview',
+    url: 'data:' + (kind === 'image' ? 'image/png' : 'video/mp4') + ';base64,broken_payload' + caseId,
+    lineage: { prompt: 'W'.repeat(lineLength) + '\\n第二行素材说明' },
+  };
+  const existing = store.getSnapshot().mediaList.find((item) => item.id === 'e2e_property_preview');
+  if (existing) {
+    store.updateMedia(existing.id, brokenMedia);
+  } else {
+    store.addMedia({ ...brokenMedia, id: 'e2e_property_preview', sessionId: 's1', timestamp: Date.now() + 3000, status: 'completed' });
+  }
+};
+
 const sessions = {
   list: {
     getSnapshot: () => ({ current: 's1' }),
@@ -328,7 +344,6 @@ window.__e2eReady = true;
   <title>Session Highlights E2E</title>
   <style>
 ${themeCss}
-    * { box-sizing: border-box; }
     html, body { width: 100%; height: 100%; margin: 0; padding: 0; overflow: hidden; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-family: var(--dsw-font-family); }
     #shell { display: flex; width: 100%; height: 100%; }
     #chat { width: 340px; height: 100%; overflow-y: auto; padding: 16px; border-right: 1px solid var(--dsw-alias-border-l1); }
@@ -452,7 +467,7 @@ async function stopChrome(chrome) {
   clearTimeout(timer);
 }
 
-test('E2E (Real Chromium): Highlights gallery, lineage drawer, View in chat, reuse prompt & sanitized share export', async (t) => {
+async function startHighlightsHarness(t, launch) {
   const workDir = mkdtempSync(join(tmpdir(), 'omnimux-highlights-e2e-'));
   const html = await buildRealHarnessHtml(workDir);
   const server = http.createServer((_req, res) => {
@@ -469,7 +484,7 @@ test('E2E (Real Chromium): Highlights gallery, lineage drawer, View in chat, reu
     rmSync(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
-  chrome = await launchChrome(join(workDir, 'profile'));
+  chrome = await launch(workDir);
   await chrome.send('Browser.grantPermissions', {
     permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'],
     origin: `http://127.0.0.1:${port}`,
@@ -493,8 +508,12 @@ test('E2E (Real Chromium): Highlights gallery, lineage drawer, View in chat, reu
   })`).catch((err) => {
     throw new Error(`${err.message}; pageErrors=${JSON.stringify(chrome.pageErrors)}`);
   });
-  assert.equal(ready, true);
+  return { chrome, ready };
+}
 
+test('E2E (Real Chromium): Highlights gallery, lineage drawer, View in chat, reuse prompt & sanitized share export', async (t) => {
+  const { chrome, ready } = await startHighlightsHarness(t, (workDir) => launchChrome(join(workDir, 'profile')));
+  assert.equal(ready, true);
   // 1. Default Canvas mode invariants
   const canvasInit = await chrome.evalPage(`(() => {
     const root = document.querySelector('.omx-media-viewer');
@@ -761,4 +780,87 @@ test('E2E (Real Chromium): Highlights gallery, lineage drawer, View in chat, reu
   assert.equal((reuseAndShare.exportedHtml.match(/property="og:image"/g) || []).length, 1);
   assert.equal(reuseAndShare.exportedHtml.includes('https://cdn.example.com/sessions/e2e/public-og-cover.png'), true);
   assert.equal(reuseAndShare.exportedHtml.includes('<script'), false);
+});
+
+test('generated preview errors stay with the affected asset and long prompts fit their drawer (#635, #587)', async (t) => {
+  const { chrome, ready } = await startHighlightsHarness(t, (workDir) => launchChrome(join(workDir, 'profile')));
+  assert.equal(ready, true);
+  // For unavailable image or video URLs over both themes and narrow or wide viewports, the gallery and drawer show a per-asset fallback and the drawer's unbroken prompt stays within its content box.
+  const previewCase = fc.record({
+    kind: fc.constantFrom('image', 'video'),
+    dark: fc.boolean(),
+    width: fc.constantFrom(760, 780, 820, 1280),
+    lineLength: fc.integer({ min: 80, max: 280 }),
+  });
+  let caseId = 0;
+  await chrome.evalPage(`document.querySelectorAll('.omx-mv-toolbar__left [role="tab"]')[1].click()`);
+  await fc.assert(fc.asyncProperty(previewCase, async (scenario) => {
+    await chrome.send('Emulation.setDeviceMetricsOverride', { width: scenario.width, height: 820, deviceScaleFactor: 1, mobile: false });
+    const metrics = await chrome.evalPage(`(async () => {
+      const scenario = ${JSON.stringify({ ...scenario, caseId: ++caseId })};
+      const paint = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+      const waitForPreview = async (query) => {
+        for (let frame = 0; frame < 16; frame++) {
+          const area = document.querySelector(query);
+          if (area?.querySelector('[data-omx-gallery-broken], [data-omx-lineage-preview-broken]')) return area;
+          const media = area?.querySelector('img, video');
+          if (media?.error || (media instanceof HTMLImageElement && media.complete)) {
+            await paint();
+            return document.querySelector(query);
+          }
+          await paint();
+        }
+        return document.querySelector(query);
+      };
+      document.body.toggleAttribute('data-ds-dark-theme', scenario.dark);
+      window.__e2eSetPreviewCase(scenario);
+      await paint();
+      const cardSelector = '[data-omx-gallery-card="e2e_property_preview"]';
+      const drawerSelector = '[data-omx-lineage-drawer="true"]';
+      document.querySelector(cardSelector).scrollIntoView({ block: 'nearest' });
+      const card = await waitForPreview(cardSelector);
+      const badge = card.querySelector('.omx-mv-gallery-card__badge');
+      const cardBroken = Boolean(card.querySelector('[data-omx-gallery-broken="true"]'));
+      card.querySelector('[data-omx-card-action="open-lineage"]').click();
+      await paint();
+      const drawer = await waitForPreview(drawerSelector);
+      const drawerBroken = Boolean(drawer.querySelector('[data-omx-lineage-preview-broken="true"]'));
+      const prompt = drawer.querySelector('[data-omx-lineage-prompt="true"]');
+      const body = drawer.querySelector('.omx-mv-lineage-drawer__body');
+      const bodyStyle = getComputedStyle(body);
+      const promptRect = prompt.getBoundingClientRect();
+      const bodyRect = body.getBoundingClientRect();
+      const promptFits = promptRect.left >= bodyRect.left + parseFloat(bodyStyle.paddingLeft) - 1
+        && promptRect.right <= bodyRect.right - parseFloat(bodyStyle.paddingRight) + 1
+        && prompt.scrollWidth <= prompt.clientWidth + 1;
+      const other = document.querySelector('[data-omx-gallery-card="e2e_local_bare"]');
+      other.click();
+      await paint();
+      return {
+        badgeBackground: badge ? getComputedStyle(badge).backgroundColor : null,
+        cardBroken,
+        drawerBroken,
+        promptFits,
+        healthyStillRenders: Boolean(document.querySelector(drawerSelector + ' .omx-mv-lineage-preview > img'))
+          && !other.querySelector('[data-omx-gallery-broken="true"]'),
+      };
+    })()`);
+    assert.equal(metrics.cardBroken, true, 'The failed gallery item should show a fallback');
+    assert.equal(metrics.drawerBroken, true, 'The failed drawer preview should show a fallback');
+    assert.equal(metrics.healthyStillRenders, true, 'Preview failure should leave the next asset intact');
+    assert.equal(metrics.promptFits, true, 'Long prompts should fit the drawer content box');
+    if (scenario.kind === 'video') {
+      assert.match(metrics.badgeBackground, /^rgb\(\d+,\s*\d+,\s*\d+\)$/);
+    } else {
+      assert.equal(metrics.badgeBackground, null);
+    }
+  }), {
+    seed: 635,
+    numRuns: 8,
+    examples: [
+      [{ kind: 'image', dark: true, width: 1280, lineLength: 80 }],
+      [{ kind: 'video', dark: true, width: 780, lineLength: 280 }],
+      [{ kind: 'image', dark: false, width: 760, lineLength: 280 }],
+    ],
+  });
 });

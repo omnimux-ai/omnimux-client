@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import fc from 'fast-check'
 import { prepareReferencePayload, verifyRemoteReference } from './prepare.js'
 
 function deps() {
@@ -152,4 +153,25 @@ test('voice_clone prompt_simple prepares local audio and verifies remote audio w
   }, d)
   assert.equal(remoteResult.prompt_simple, 'https://existing.example.test/voice-sample.wav')
   assert.deepEqual(checks, [['https://existing.example.test/voice-sample.wav', 'audio']])
+})
+
+test('#545 property: valid IndexTTS local or hosted reference audio is prepared once and source text stays intact', async () => {
+  const fileNames = fc.tuple(fc.nat(9999), fc.constantFrom('wav', 'mp3')).map(([id, ext]) => `voice-${id}.${ext}`)
+  await fc.assert(fc.asyncProperty(fileNames, fc.boolean(), fc.string({ minLength: 1, maxLength: 60 }), async (file, remote, text) => {
+    const local = `/tmp/${file}`
+    const hosted = `https://media.example.test/${file}`
+    const input = { model: 'indextts-2', prompt_text: text, prompt_simple: remote ? hosted : local }
+    const d = deps()
+    d.upload = async (source, options) => {
+      d.calls.push(['upload', source, options.expectedType])
+      return hosted
+    }
+    d.verifyRemote = async (url, options) => { d.calls.push(['verify', url, options.expectedType]) }
+    assert.deepEqual(await prepareReferencePayload(input, d), { ...input, prompt_simple: hosted })
+    if (remote) {
+      assert.deepEqual(d.calls, [['verify', hosted, 'audio']])
+    } else {
+      assert.deepEqual(d.calls.map(([action, source]) => [action, source]), [['upload', local]])
+    }
+  }), { seed: 545, numRuns: 24, examples: [['voice-sample.wav', false, '/tmp/not-uploaded-script.wav']] })
 })

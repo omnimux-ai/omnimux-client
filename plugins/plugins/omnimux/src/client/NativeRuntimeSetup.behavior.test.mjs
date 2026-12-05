@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import fc from 'fast-check'
 import React, { act } from 'react'
 import { JSDOM } from 'jsdom'
 
@@ -307,6 +308,44 @@ test('renders the native dialog for first-run login and the workbench dialog for
   }
 })
 
+test('closing or cancelling a first-run dialog restores focus to the reenabled sign-in button', async () => {
+  // For a first-run prompt or a failed authorization, dismissing with either visible control restores sign-in focus.
+  const opening = fc.constantFrom('prompt', 'failed')
+  const dismissal = fc.constantFrom('close', 'cancel')
+  await fc.assert(fc.asyncProperty(opening, dismissal, async (phase, control) => {
+    const calls = installFetch()
+    const fetchFromHost = globalThis.fetch
+    globalThis.fetch = async (path, init) => path === '/omnimux/auth/login'
+      ? Response.json({ error: 'device service unavailable' }, { status: 503 })
+      : fetchFromHost(path, init)
+    const { document, root } = await renderSetup({}, { withLoginGate: true })
+    try {
+      const signIn = byText(document, '登录 OmniMux')
+      await click(signIn)
+      const dialog = document.querySelector('[role="dialog"][aria-label="登录 OmniMux"]')
+      assert.ok(dialog)
+      assert.equal(signIn.disabled, true)
+      if (phase === 'failed') {
+        await click(byText(dialog, '打开授权页'))
+        assert.ok(dialog.querySelector('[role="alert"]'))
+      }
+
+      const button = control === 'close' ? dialog.querySelector('button[aria-label="关闭"]') : byText(dialog, '取消')
+      button.focus()
+      assert.equal(document.activeElement === button, true, 'dismissal control must receive focus')
+      await click(button)
+      assert.equal(dialog.isConnected, false)
+      assert.equal(signIn.disabled, false)
+      assert.equal(document.activeElement === signIn, true, 'dismissal must restore sign-in focus after reenable')
+      assert.equal(calls.some(call => call.path === '/omnimux/runtime/mode'), false)
+    } finally {
+      await act(async () => { root.unmount() })
+      resetAuthGate()
+      document.defaultView.close()
+    }
+  }), { seed: 1498, numRuns: 8, examples: [['failed', 'close'], ['prompt', 'cancel']] })
+})
+
 test('keeps sign-in and skip available when the native handoff cannot read model settings', async () => {
   for (const [status, finished] of [['loading', true], ['unavailable', false]]) {
     const calls = installFetch()
@@ -348,6 +387,47 @@ test('keeps the handoff visible when the signed-in user cannot save a model sour
   } finally {
     await act(async () => { root.unmount() })
   }
+})
+
+test('unreadable model settings and rejected writes leave a recoverable first-run handoff', async () => {
+  // For a signed-in first run with unreadable settings, writes must be conditional and rejection must leave retry and skip available.
+  const readStatus = fc.constantFrom('loading', 'unavailable')
+  const writeStatus = fc.constantFrom(400, 503)
+  const recovery = fc.constantFrom('retry', 'skip')
+  await fc.assert(fc.asyncProperty(readStatus, writeStatus, recovery, async (status, failure, next) => {
+    installFetch({ signedIn: true })
+    const fetchFromHost = globalThis.fetch
+    const writes = []
+    globalThis.fetch = async (path, init) => {
+      if (path !== '/omnimux/runtime/mode') return fetchFromHost(path, init)
+      writes.push(JSON.parse(init.body))
+      return writes.length === 1
+        ? Response.json({ error: 'settings write refused' }, { status: failure })
+        : Response.json({ ok: true, mode: 'official' })
+    }
+    const snapshot = { status, value: undefined }
+    const scope = { getSnapshot: () => snapshot, subscribe: () => () => {} }
+    let handoffs = 0
+    const { document, root } = await renderSetup({}, { scope, onRuntimeReady: () => { handoffs++ } })
+    try {
+      const continueButton = byText(document, '继续（已登录）')
+      assert.ok(continueButton && byText(document, '跳过'), 'model settings read must not block recovery actions')
+      await click(continueButton)
+      assert.deepEqual(writes, [{ mode: 'official', ifUnconfigured: true }], 'unreadable settings require a conditional write')
+      assert.equal(document.querySelector('[role="alert"]')?.textContent, 'settings write refused')
+      assert.equal(continueButton.disabled, false)
+      assert.equal(handoffs, 0)
+      await click(next === 'retry' ? continueButton : byText(document, '跳过'))
+      assert.equal(writes.length, next === 'retry' ? 2 : 1)
+      assert.ok(writes.every(write => write.mode === 'official' && write.ifUnconfigured))
+      assert.equal(document.querySelector('[data-omnimux-native-runtime]'), null)
+      assert.equal(handoffs, 1)
+    } finally {
+      globalThis.fetch = fetchFromHost
+      await act(async () => { root.unmount() })
+      document.defaultView.close()
+    }
+  }), { seed: 2493, numRuns: 10, examples: [['unavailable', 400, 'skip'], ['loading', 503, 'retry']] })
 })
 
 test('uses an existing OmniMux session without launching authorization again', async () => {
@@ -665,6 +745,77 @@ test('initial pending agent scan renders 4 skeleton cards instead of empty state
   } finally {
     await act(async () => { root.unmount() })
   }
+})
+
+test('pending first scan reserves its loading state until the first response', async () => {
+  // For any supported set of installed-agent scan rows, the pending scan renders skeletons until the response arrives.
+  const supportedAgents = ['claude', 'codex', 'kimi', 'qwen']
+  const scanned = fc.subarray(supportedAgents)
+  const outcome = fc.constantFrom('ready', 'error')
+  await fc.assert(fc.asyncProperty(scanned, outcome, async (ids, finished) => {
+    const pending = Promise.withResolvers()
+    installFetch({ onAgentsRequest: () => pending.promise })
+    const { document, root } = await renderSetup({})
+    try {
+      await click(byText(document, '本地 Agent'))
+      assert.ok(document.querySelector('[data-agent-scan-state="loading"][aria-busy="true"]'),
+        'first pending scan must reserve skeleton space')
+      assert.equal(document.body.textContent.includes('暂无可用 Agent'), false)
+      assert.equal(document.querySelectorAll('.omx-agent-skeleton-card').length, 4)
+      if (finished === 'error') {
+        pending.resolve(Response.json({ error: 'scan-failed' }, { status: 502 }))
+      } else {
+        pending.resolve(Response.json({
+          agents: ids.map(id => ({ id, name: id, installed: true, version: '1.0', models: ['fixture-model'] })),
+        }))
+      }
+      await flush()
+      assert.equal(document.querySelectorAll('.omx-agent-skeleton-card').length, 0)
+      assert.equal(document.querySelectorAll('.omx-agent-card').length, finished === 'ready' ? ids.length : 0)
+      if (finished === 'error') assert.ok(document.querySelector('[data-agent-scan-state="error"][role="alert"]'))
+    } finally {
+      await act(async () => { root.unmount() })
+      document.defaultView.close()
+    }
+  }), { seed: 554, numRuns: 9, examples: [[['claude', 'codex'], 'ready'], [[], 'error']] })
+})
+
+test('an importable agent commits the model selected directly above its primary footer action', async () => {
+  // For any available Codex model selected at first run, the import button stays below the chooser and submits that model.
+  const available = ['gpt-6.1-sol', 'gpt-6.2-sol', 'gpt-5.6-sol']
+  const selections = fc.shuffledSubarray(available, { minLength: 2 })
+    .chain(models => fc.integer({ min: 0, max: models.length - 1 }).map(index => [models, models.at(index)]))
+  await fc.assert(fc.asyncProperty(selections, async ([models, selected]) => {
+    const calls = installFetch({ agents: [{
+      id: 'codex', name: 'Codex', installed: true, version: '1.0',
+      auth: { state: 'signed-in', method: 'command' }, models,
+      subscription: {
+        supported: true, providerId: 'openai-codex', connected: false, oauthMethods: ['browser', 'device_code'],
+        cliImport: { supported: true, importable: true, source: 'file', reason: 'file' }, liveModels: [],
+      },
+    }] })
+    const { document, root } = await renderSetup({})
+    try {
+      await click(byText(document, '本地 Agent'))
+      await click(document.querySelector('.omx-agent-card'))
+      const select = document.querySelector('#omx-agent-model-codex')
+      const button = document.querySelector('.omx-agent-footer [data-agent-footer-primary="import"]')
+      assert.ok(select && button, 'first-run import button and model selector must both render')
+      assert.ok(select.compareDocumentPosition(button) & document.defaultView.Node.DOCUMENT_POSITION_FOLLOWING,
+        'import action must follow the model selector')
+      await act(async () => {
+        select.value = selected
+        select.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }))
+      })
+      await click(button)
+      assert.equal(calls.find(call => call.path === '/omnimux/agents/import-auth')?.body.model, selected)
+      assert.equal(calls.find(call => call.path === '/omnimux/runtime/mode')?.body.mode, 'agent')
+      assert.equal(document.querySelector('[data-omnimux-native-runtime]'), null)
+    } finally {
+      await act(async () => { root.unmount() })
+      document.defaultView.close()
+    }
+  }), { seed: 562, numRuns: 8, examples: [[[['gpt-6.1-sol', 'gpt-6.2-sol'], 'gpt-6.2-sol']]] })
 })
 
 test('manual rescan keeps loaded cards mounted and ignores out-of-order stale responses', async () => {

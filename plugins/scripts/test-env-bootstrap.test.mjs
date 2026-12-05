@@ -390,21 +390,21 @@ test('live mode with readCredentialsBundle injects OMNIMUX_API_KEY and CPA_API_K
   }
 });
 
-test('live Dev overlay resolves monorepo plugins/plugins/* without dangling symlinks and materializes missing plugins like omnimux-viewer', async () => {
+async function assertWorktreeOverlay({ sourceLayout, installed, added }) {
   const { createTestEnvironmentStarter } = await load();
   const f = fixture();
   const devProfile = join(process.env.HOME || '', '.omnimux-dev/profiles/omnimux');
-  const worktreePlugins = ['omnimux', 'omnimux-clip', 'omnimux-video', 'omnimux-viewer'];
+  const worktreePlugins = [...installed, ...added];
   for (const pkg of worktreePlugins) {
-    f.files.set(join(root, 'plugins/plugins', pkg, 'package.json'), JSON.stringify({ name: pkg }));
-    f.files.set(join(root, 'plugins/plugins', pkg, 'lib/client.js'), 'export {};\n');
+    f.files.set(join(root, sourceLayout, pkg, 'package.json'), JSON.stringify({ name: pkg }));
+    f.files.set(join(root, sourceLayout, pkg, 'lib/client.js'), 'export {};\n');
   }
   f.files.set(join(devProfile, 'package.json'), JSON.stringify({
     dependencies: { omnimux: 'file:.materialize-snapshots/plugins/omnimux' },
-    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', 'omnimux', 'omnimux-clip', 'omnimux-video'] } },
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', ...installed] } },
   }));
   f.files.set(join(devProfile, 'cordis.patch.yml'), '[]\n');
-  for (const pkg of ['omnimux', 'omnimux-clip', 'omnimux-video']) {
+  for (const pkg of installed) {
     f.files.set(join(devProfile, 'node_modules', pkg, 'package.json'), JSON.stringify({ name: pkg }));
     f.files.set(join(devProfile, '.materialize-snapshots/plugins', pkg, 'package.json'), JSON.stringify({ name: pkg }));
   }
@@ -431,37 +431,57 @@ test('live Dev overlay resolves monorepo plugins/plugins/* without dangling syml
 
   const run = await createTestEnvironmentStarter(f.deps)({ root, mode: 'live' });
   try {
-    assert.equal(run.summary.taskPluginsCount, 4, 'must discover all 4 monorepo plugins under plugins/plugins/*');
-    assert.ok(run.summary.taskPluginsInstalled, 'must register omnimux-viewer missing from Dev manifest');
+    assert.equal(run.summary.taskPluginsCount, worktreePlugins.length, 'must discover every task plugin');
+    if (added.length > 0) assert.ok(run.summary.taskPluginsInstalled, 'must register new task plugins');
     const profileDir = join(f.spawned[0].options.env.DSH_HOME, 'profiles/omnimux');
     const localManifest = JSON.parse(f.files.get(join(profileDir, 'package.json')));
-    assert.ok(localManifest.dsh.profile.bundles.includes('omnimux-viewer'));
+    assert.deepEqual(localManifest.dsh.profile.bundles, ['@deepseek-ai/dsh-base', ...worktreePlugins]);
     const pluginSymlinks = symlinks.filter((s) => s.dst.includes('/node_modules/') || s.dst.includes('/.materialize-snapshots/'));
     assert.ok(pluginSymlinks.length > 0);
     for (const link of pluginSymlinks) {
       assert.equal(link.exists, true, `dangling symlink created: ${link.dst} -> ${link.target}`);
-      assert.ok(link.target.includes('/plugins/plugins/') || link.target.includes('/.omnimux-dev/'), `unexpected target: ${link.target}`);
+      assert.ok(link.target.startsWith(join(root, sourceLayout) + '/') || link.target.includes('/.omnimux-dev/'), `unexpected target: ${link.target}`);
     }
   } finally {
     await run.cleanup();
   }
+}
+
+test('live Dev overlay resolves monorepo plugins/plugins/* without dangling symlinks and materializes missing plugins like omnimux-viewer', async () => {
+  await assertWorktreeOverlay({
+    sourceLayout: 'plugins/plugins',
+    installed: ['omnimux', 'omnimux-clip', 'omnimux-video'],
+    added: ['omnimux-viewer'],
+  });
 });
 
-function runtimeBundleOverlayFixture({ asarWrapper = false, includeFallbackPackage = false } = {}) {
+test('property #582: for nested and flat task plugin layouts, the overlay loads discovered plugins with existing link targets', async () => {
+  for (const sourceLayout of ['plugins/plugins', 'plugins']) {
+    for (const existing of [[], ['omnimux-clip', 'omnimux-video']]) {
+      for (const added of [['omnimux-viewer'], ['omnimux-viewer', 'omnimux-assets']]) {
+        await assertWorktreeOverlay({ sourceLayout, installed: ['omnimux', ...existing], added });
+      }
+    }
+  }
+});
+
+function runtimeBundleOverlayFixture({
+  asarWrapper = false, includeFallbackPackage = false, packageName = 'dsh-better-sidebar',
+} = {}) {
   const f = fixture();
   const devProfile = join(process.env.HOME || '', '.omnimux-dev/profiles/omnimux');
   f.files.set(join(root, 'plugins/plugins/omnimux/package.json'), JSON.stringify({ name: 'omnimux' }));
   f.files.set(join(root, 'plugins/plugins/omnimux/lib/client.js'), 'export {};\n');
   f.files.set(join(devProfile, 'package.json'), JSON.stringify({
     dependencies: { omnimux: 'file:.materialize-snapshots/plugins/omnimux' },
-    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', 'dsh-better-sidebar', 'omnimux'] } },
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', packageName, 'omnimux'] } },
   }));
   f.files.set(join(devProfile, 'cordis.patch.yml'), '[]\n');
   f.files.set(join(devProfile, 'node_modules/omnimux/package.json'), JSON.stringify({ name: 'omnimux' }));
 
-  const fallbackDir = join(root, 'app/dsh-desktop-next/node_modules/dsh-better-sidebar');
+  const fallbackDir = join(root, 'app/dsh-desktop-next/node_modules', packageName);
   if (includeFallbackPackage) {
-    f.files.set(join(fallbackDir, 'package.json'), JSON.stringify({ name: 'dsh-better-sidebar', version: '0.32.1' }));
+    f.files.set(join(fallbackDir, 'package.json'), JSON.stringify({ name: packageName, version: '0.32.1' }));
     f.files.set(join(fallbackDir, 'lib/client.js'), 'export {};\n');
   }
 
@@ -549,5 +569,42 @@ test('live Dev overlay falls back to workspace app/dsh-desktop-next/node_modules
     assert.equal(devManifest.dependencies['dsh-better-sidebar'], undefined);
   } finally {
     await run.cleanup();
+  }
+});
+
+test('property #586: a declared runtime bundle absent from Dev uses the packaged copy before the workspace fallback', async () => {
+  const { createTestEnvironmentStarter } = await load();
+  for (const packageName of ['dsh-better-sidebar', 'fixture-runtime-bundle']) {
+    for (const source of ['archive', 'unpacked', 'workspace']) {
+      const asarWrapper = source === 'archive';
+      const f = runtimeBundleOverlayFixture({ asarWrapper, includeFallbackPackage: true, packageName });
+      const packaged = { name: packageName, version: '0.34.0-alpha.1' };
+      const baseManifestPath = join(f.devProfile, 'package.json');
+      const baseManifest = f.files.get(baseManifestPath);
+      if (asarWrapper) {
+        f.deps.extractArchivedPackage = ({ packageName: requestedName, destination }) => {
+          assert.equal(requestedName, packageName);
+          f.files.set(join(destination, 'package.json'), JSON.stringify(packaged));
+          return true;
+        };
+      }
+      if (source === 'unpacked') {
+        f.files.set(join(f.deps.hostLayout().appRoot, 'node_modules', packageName, 'package.json'), JSON.stringify(packaged));
+      }
+
+      const run = await createTestEnvironmentStarter(f.deps)({ root, mode: 'live' });
+      try {
+        const profileDir = join(f.spawned[0].options.env.DSH_HOME, 'profiles/omnimux');
+        const installed = join(profileDir, 'node_modules', packageName);
+        assert.ok(f.files.has(join(installed, 'package.json')), `${source} must materialize ${packageName}`);
+        const resolved = JSON.parse(f.files.get(join(installed, 'package.json')));
+        assert.deepEqual(resolved, { name: packageName, version: source === 'workspace' ? '0.32.1' : packaged.version });
+        const profile = JSON.parse(f.files.get(join(profileDir, 'package.json')));
+        assert.equal(new Map(Object.entries(profile.dependencies)).get(packageName), `file:${installed}`);
+        assert.equal(f.files.get(baseManifestPath), baseManifest);
+      } finally {
+        await run.cleanup();
+      }
+    }
   }
 });

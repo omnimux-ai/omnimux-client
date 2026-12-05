@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import fc from 'fast-check'
 import { runAction } from '../src/content/actions.ts'
 import type { ElementIds } from '../src/content/ids.ts'
 
@@ -50,6 +51,45 @@ afterEach(() => {
 })
 
 describe('typing into rich-text editors', () => {
+  it('uses one editor-owned input transaction for generated rich-text targets (#535)', async () => {
+    // For an editable host or its ordinary descendant, inserting text through a working editing pipeline dispatches exactly one input transaction and preserves the former draft only in append mode.
+    await fc.assert(fc.asyncProperty(fc.record({
+      previous: fc.constantFrom('', 'draft', '上次草稿', 'draft\ncontinued'),
+      text: fc.constantFrom('hello world', '更多信息', ' next paragraph', 'first\nsecond'),
+      replace: fc.boolean(),
+      targetDepth: fc.integer({ min: 0, max: 3 }),
+    }), async ({ previous, text, replace, targetDepth }) => {
+      const el = host(previous)
+      // jsdom lacks Chrome's computed isContentEditable property.
+      Object.defineProperty(el, 'isContentEditable', { value: true })
+      const other = host('unrelated draft')
+      const seen: string[] = []
+      el.addEventListener('beforeinput', () => seen.push('beforeinput'))
+      el.addEventListener('input', () => seen.push('input'))
+      let target = el
+      for (let i = 0; i < targetDepth; i += 1) {
+        const span = document.createElement('span')
+        target.append(span)
+        target = span
+      }
+      const spy = stubEditingPipeline()
+      try {
+        await runAction('browser_type', { index: 3, text, replace }, { ids: idsFor(target), budget: BUDGET })
+        expect(spy).toHaveBeenCalledExactlyOnceWith('insertText', false, text)
+        expect(seen).toEqual(['beforeinput', 'input'])
+        expect(el.textContent).toBe(replace ? text : previous + text)
+        expect(other.textContent).toBe('unrelated draft')
+      } finally {
+        document.getSelection()?.removeAllRanges()
+        document.body.replaceChildren()
+      }
+    }), {
+      seed: 535,
+      numRuns: 32,
+      examples: [[{ previous: '', text: 'hello world', replace: false, targetDepth: 0 }]],
+    })
+  })
+
   it('lands the text in the host through the pipeline, without a second direct write', async () => {
     const el = host()
     const spy = stubEditingPipeline()

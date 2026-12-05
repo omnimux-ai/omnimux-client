@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
-  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -12,7 +11,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { after, before, describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { alphaPluginIds } from './plugin-lifecycle.mjs'
 import { assertCorepackOnPath, copySyncScripts, fakeGitPath, syncStablePluginIds } from './sync-fixtures.test.mjs'
@@ -58,91 +57,98 @@ function writeStubPackage(dir, name) {
   }
 }
 
-describe('Full sync-stable.sh run prunes tiers.retired plugins from Dev profiles', { concurrency: false }, () => {
-  let fixtureRoot
+function createRetiredProfile(t, retiredPlugins, bundleCopies) {
+  assertCorepackOnPath()
+  const fixtureRoot = mkdtempSync(join(tmpdir(), 'omnimux-sync-retired-prune-'))
+  t.after(() => rmSync(fixtureRoot, { recursive: true, force: true }))
+  copySyncScripts(fixtureRoot)
+  mkdirSync(join(fixtureRoot, 'app/config'), { recursive: true })
+  const tiers = JSON.parse(readFileSync(join(repoRoot, 'app/config/plugin-tiers.json'), 'utf8'))
+  tiers.tiers.retired = retiredPlugins
+  writeFileSync(join(fixtureRoot, 'app/config/plugin-tiers.json'), JSON.stringify(tiers))
+  for (const name of allPlugins) {
+    writeStubPackage(join(fixtureRoot, 'plugins', name), name)
+  }
 
-  before(() => {
-    assertCorepackOnPath()
-    fixtureRoot = mkdtempSync(join(tmpdir(), 'omnimux-sync-retired-prune-'))
-    copySyncScripts(fixtureRoot)
-    mkdirSync(join(fixtureRoot, 'app/config'), { recursive: true })
-    copyFileSync(
-      join(repoRoot, 'app/config/plugin-tiers.json'),
-      join(fixtureRoot, 'app/config/plugin-tiers.json'),
+  const devProfile = join(fixtureRoot, '.omnimux-dev/profiles/omnimux')
+  const managedDir = join(devProfile, '.materialize-snapshots/plugins')
+  const dependencies = new Map()
+  const bundles = []
+  mkdirSync(join(devProfile, 'node_modules/.pnpm'), { recursive: true })
+  writeFileSync(join(devProfile, 'pnpm-workspace.yaml'), 'packages:\n  - .\n')
+
+  for (const name of [...allPlugins, ...retiredPlugins]) {
+    writeStubPackage(join(managedDir, name), name)
+    writeStubPackage(join(devProfile, 'node_modules', name), name)
+    mkdirSync(join(devProfile, 'node_modules/.pnpm', `${name.replace('/', '+')}@file+legacy`), { recursive: true })
+    dependencies.set(name, `file:.materialize-snapshots/plugins/${name}`)
+    const copies = retiredPlugins.includes(name) ? bundleCopies : 1
+    for (let copy = 0; copy < copies; copy += 1) bundles.push(name)
+  }
+
+  writeFileSync(
+    join(devProfile, 'package.json'),
+    JSON.stringify({
+      name: 'omnimux-dev-profile-fixture',
+      packageManager: 'pnpm@11.7.0',
+      private: true,
+      dependencies: Object.fromEntries(dependencies),
+      dsh: { profile: { bundles } },
+    }, null, 2) + '\n',
+  )
+
+  return fixtureRoot
+}
+
+function assertFullSyncPrunesRetired(t, retiredPlugins, bundleCopies = 1) {
+  const fixtureRoot = createRetiredProfile(t, retiredPlugins, bundleCopies)
+  const script = join(fixtureRoot, 'scripts/sync-stable.sh')
+  const inherited = Object.fromEntries(Object.entries(process.env)
+    .filter(([key]) => !key.startsWith('GIT_') && !key.startsWith('OMNIMUX_ALLOW_UNMERGED_')))
+  const env = {
+    ...inherited,
+    HOME: fixtureRoot,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    CI: 'true',
+    npm_config_offline: 'true',
+    PATH: fakeGitPath(fixtureRoot, fixtureRoot),
+    OMNIMUX_PLUGINS_DIR: join(fixtureRoot, 'plugins'),
+    OMNIMUX_SYNC_VIA: 'internal',
+    OMNIMUX_SYNC_TARGETS: '',
+  }
+  const res = spawnSync('bash', [script, '--dev', '--skip-build'], { cwd: fixtureRoot, env, encoding: 'utf8' })
+  assert.equal(res.status, 0, `sync-stable.sh failed:\n${res.stdout}\n${res.stderr}`)
+
+  const devProfile = join(fixtureRoot, '.omnimux-dev/profiles/omnimux')
+  const manifest = JSON.parse(readFileSync(join(devProfile, 'package.json'), 'utf8'))
+  const virtualEntries = readdirSync(join(devProfile, 'node_modules/.pnpm'))
+
+  for (const retired of retiredPlugins) {
+    assert.equal(Object.hasOwn(manifest.dependencies, retired), false, `${retired} dependency must be removed`)
+    assert.equal(manifest.dsh.profile.bundles.includes(retired), false, `${retired} bundle must be removed`)
+    assert.equal(existsSync(join(devProfile, '.materialize-snapshots/plugins', retired)), false, `${retired} snapshot dir must be removed`)
+    assert.equal(existsSync(join(devProfile, 'node_modules', retired)), false, `${retired} node_modules dir must be removed`)
+    const pnpmPrefix = retired.replace('/', '+')
+    assert.equal(
+      virtualEntries.some((entry) => entry === pnpmPrefix || entry.startsWith(`${pnpmPrefix}@`)),
+      false,
+      `${retired} virtual store entry must be removed`,
     )
-    for (const name of allPlugins) {
-      writeStubPackage(join(fixtureRoot, 'plugins', name), name)
-    }
+  }
 
-    const devProfile = join(fixtureRoot, '.omnimux-dev/profiles/omnimux')
-    const managedDir = join(devProfile, '.materialize-snapshots/plugins')
-    const dependencies = {}
-    const bundles = []
-    mkdirSync(join(devProfile, 'node_modules/.pnpm'), { recursive: true })
-    writeFileSync(join(devProfile, 'pnpm-workspace.yaml'), 'packages:\n  - .\n')
+  assert.equal(manifest.dsh.profile.bundles.includes('omnimux-social'), true)
+  assert.equal(Object.hasOwn(manifest.dependencies, 'omnimux-social'), true)
+}
 
-    for (const name of [...allPlugins, ...RETIRED_PLUGINS]) {
-      writeStubPackage(join(managedDir, name), name)
-      writeStubPackage(join(devProfile, 'node_modules', name), name)
-      mkdirSync(join(devProfile, 'node_modules/.pnpm', `${name}@file+legacy`), { recursive: true })
-      dependencies[name] = `file:.materialize-snapshots/plugins/${name}`
-      bundles.push(name)
-    }
-
-    writeFileSync(
-      join(devProfile, 'package.json'),
-      JSON.stringify({
-        name: 'omnimux-dev-profile-fixture',
-        packageManager: 'pnpm@11.7.0',
-        private: true,
-        dependencies,
-        dsh: { profile: { bundles } },
-      }, null, 2) + '\n',
-    )
+describe('Full sync-stable.sh run prunes tiers.retired plugins from Dev profiles', () => {
+  it('prunes omnimux-pibrowse, omnimux-accounts, and omnimux-publish while preserving omnimux-social', t => {
+    assertFullSyncPrunesRetired(t, RETIRED_PLUGINS)
   })
 
-  after(() => {
-    if (fixtureRoot) rmSync(fixtureRoot, { recursive: true, force: true })
-  })
-
-  it('prunes omnimux-pibrowse, omnimux-accounts, and omnimux-publish while preserving omnimux-social', () => {
-    const script = join(fixtureRoot, 'scripts/sync-stable.sh')
-    const env = {
-      ...process.env,
-      HOME: fixtureRoot,
-      GIT_CONFIG_NOSYSTEM: '1',
-      GIT_CONFIG_GLOBAL: '/dev/null',
-      CI: 'true',
-      npm_config_offline: 'true',
-      PATH: fakeGitPath(fixtureRoot, fixtureRoot),
-      OMNIMUX_PLUGINS_DIR: join(fixtureRoot, 'plugins'),
-      OMNIMUX_SYNC_VIA: 'internal',
-      OMNIMUX_SYNC_TARGETS: '',
-    }
-    for (const key of Object.keys(env)) {
-      if (key.startsWith('GIT_') && !['GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_GLOBAL'].includes(key)) delete env[key]
-      if (key.startsWith('OMNIMUX_ALLOW_UNMERGED_')) delete env[key]
-    }
-    const res = spawnSync('bash', [script, '--dev', '--skip-build'], { env, encoding: 'utf8' })
-    assert.equal(res.status, 0, `sync-stable.sh failed:\n${res.stdout}\n${res.stderr}`)
-
-    const devProfile = join(fixtureRoot, '.omnimux-dev/profiles/omnimux')
-    const manifest = JSON.parse(readFileSync(join(devProfile, 'package.json'), 'utf8'))
-    const virtualEntries = readdirSync(join(devProfile, 'node_modules/.pnpm'))
-
-    for (const retired of RETIRED_PLUGINS) {
-      assert.equal(Object.hasOwn(manifest.dependencies, retired), false, `${retired} dependency must be removed`)
-      assert.equal(manifest.dsh.profile.bundles.includes(retired), false, `${retired} bundle must be removed`)
-      assert.equal(existsSync(join(devProfile, '.materialize-snapshots/plugins', retired)), false, `${retired} snapshot dir must be removed`)
-      assert.equal(existsSync(join(devProfile, 'node_modules', retired)), false, `${retired} node_modules dir must be removed`)
-      assert.equal(
-        virtualEntries.some((entry) => entry === retired || entry.startsWith(`${retired}@`)),
-        false,
-        `${retired} virtual store entry must be removed`,
-      )
-    }
-
-    assert.equal(manifest.dsh.profile.bundles.includes('omnimux-social'), true)
-    assert.equal(Object.hasOwn(manifest.dependencies, 'omnimux-social'), true)
+  it('property #602: every configured retired package is removed from full sync, including duplicated bundle rows', t => {
+    const names = ['pibrowse', 'accounts', 'publish']
+      .flatMap(kind => [`fixture-retired-${kind}`, `@fixture/retired-${kind}`])
+    assertFullSyncPrunesRetired(t, [...RETIRED_PLUGINS, ...names], 2)
   })
 })

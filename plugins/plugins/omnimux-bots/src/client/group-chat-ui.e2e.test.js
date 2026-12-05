@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
+import fc from 'fast-check'
 import { fileURLToPath } from 'node:url'
 import * as esbuild from 'esbuild'
 import { JSDOM } from 'jsdom'
@@ -430,7 +431,7 @@ function mountM3Harness(t, {
     })
   }
 
-  t.after(() => {
+  function dispose() {
     React.act(() => root.unmount())
     client.dispose()
     for (const timer of rafTimers) clearTimeout(timer)
@@ -440,11 +441,13 @@ function mountM3Harness(t, {
       if (desc) Object.defineProperty(globalThis, key, desc)
       else delete globalThis[key]
     }
-  })
+  }
+  t?.after(dispose)
 
   return {
     ui,
     React,
+    dispose,
     dom,
     container,
     root,
@@ -1025,6 +1028,55 @@ test('GroupChatView preserves live room-row events emitted while initial readRoo
 
   assert.match(stage.textContent, /初始分页消息/)
   assert.match(stage.textContent, /并发实时消息保留/)
+})
+
+test('initial room history merges earlier rows with live arrivals made during the read', async () => {
+  // For an initial room read with live rows delivered first, all unique room rows should remain visible in message order.
+  const liveSequence = fc.shuffledSubarray([5, 6, 7], { minLength: 1 })
+  await fc.assert(fc.asyncProperty(liveSequence, async delivered => {
+    const initialRows = Promise.withResolvers()
+    const h = mountM3Harness(undefined, {
+      routeHandler: async ({ path, method }) => (
+        path === '/omnimux/bots/groups/room-1/rows?limit=40' && method === 'GET' ? initialRows.promise : undefined
+      ),
+    })
+    try {
+      await h.client.refresh()
+      h.client.setActiveRoomId('room-1')
+      function StageApp() {
+        const snap = h.React.useSyncExternalStore(h.client.subscribe, h.client.getSnapshot)
+        return h.React.createElement(h.ui.GroupChatView, {
+          t: h.translate,
+          useBots: select => select(snap),
+          hooks: { bots: h.client, panelInfo: h.panelBridge },
+          botsClient: h.client,
+        })
+      }
+      await h.act(async () => { h.root.render(h.React.createElement(StageApp)) })
+      await h.flush()
+      const stage = h.container.querySelector('.omx-room-stage')
+      const row = (seq, text) => ({
+        seq, ts: 1700000030000 + seq, from: 'bot-main', fromName: '主编', text, route: { kind: 'visible' },
+      })
+      await h.act(async () => {
+        for (const seq of delivered) {
+          h.events.emit(BOTS_ROOM_EVENT, {
+            payload: { type: 'room-row', roomId: 'room-1', row: row(seq, `LIVE ${seq} TEXT`) },
+          })
+        }
+      })
+      await h.act(async () => {
+        initialRows.resolve({
+          json: { ok: true, result: { roomId: 'room-1', seq: 4, rows: [row(4, 'HISTORY 4 TEXT')], hasMore: false } },
+        })
+      })
+      await h.flush()
+      const observed = stage.textContent.match(/(?:HISTORY|LIVE) [4-7] TEXT/g)
+      assert.deepEqual(observed, ['HISTORY 4 TEXT', ...delivered.toSorted((a, b) => a - b).map(seq => `LIVE ${seq} TEXT`)])
+    } finally {
+      h.dispose()
+    }
+  }), { seed: 591, numRuns: 7, examples: [[[5]]] })
 })
 
 test('GroupChatView and GroupDrawer guard undefined goal.current without rendering NaN', async t => {

@@ -5,6 +5,7 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
+import fc from 'fast-check'
 import { createLoginFlowManager } from '../accounts/login-flow.js'
 import { createAccountsStore } from '../accounts/store.js'
 import { SocialError } from '../errors.js'
@@ -377,6 +378,66 @@ describe('Sidecar crash/adopted recovery and login-flow disconnect termination',
     }
   })
 
+  it('for an owned sidecar lost before an upsert, recovers once or reports failure after one retry (#640 recovery property)', async () => {
+    const disconnections = fc.integer({ min: 0, max: 3 })
+    await fc.assert(fc.asyncProperty(disconnections, async (disconnectCount) => {
+      const dir = await makeShortTempDir()
+      const paths = makePaths(dir)
+      let generation = 1
+      let running = true
+      let recoveries = 0
+      let attempts = 0
+      const getStatus = () => ({ running, generation, state: running ? 'running' : 'stopped' })
+      const driver = createPiBrowseDriver({
+        paths,
+        configStore: createConfigStore({ configFile: paths.configFile }),
+        ipcClient: {
+          async call(method, params) {
+            assert.equal(method, 'profiles.upsert')
+            attempts += 1
+            if (attempts <= disconnectCount) throw new SocialError('sidecar-offline', 'sidecar stopped before upsert')
+            return { ...params, id: 'prof_toctou' }
+          },
+        },
+        installer: { getStatus: () => ({}) },
+        sidecar: {
+          getStatus,
+          start: async () => {
+            running = true
+            generation += 1
+            recoveries += 1
+            return getStatus()
+          },
+          markOffline: (_reason, { expectedGeneration }) => {
+            assert.equal(expectedGeneration, generation)
+            running = false
+          },
+          dispose: async () => {},
+        },
+        mcpBridge: { sync: async () => ({}), dispose() {} },
+        platform: 'darwin',
+        arch: 'arm64',
+        home: dir,
+      })
+      try {
+        const upsert = () => driver.upsertProfile({ name: 'toctou-profile', persona_id: 'macos-m1-1440x900' })
+        if (disconnectCount > 1) {
+          await assert.rejects(upsert, { code: 'sidecar-offline' })
+          assert.equal(getStatus().state, 'stopped')
+        } else {
+          const created = await upsert()
+          assert.equal(created.ok, true)
+          assert.equal(created.id, 'prof_toctou')
+        }
+        assert.equal(recoveries, disconnectCount === 0 ? 0 : 1)
+        assert.equal(attempts, disconnectCount === 0 ? 1 : 2)
+        assert.equal(getStatus().running, disconnectCount <= 1)
+      } finally {
+        await driver.dispose()
+      }
+    }), { seed: 640, numRuns: 6, examples: [[1], [2]] })
+  })
+
   it('reconciles dead adopted sidecar in getRuntimeStatus, stopProfile, and passive reads without false ready state or 503', async () => {
     const dir = await makeShortTempDir()
     const paths = makePaths(dir)
@@ -589,138 +650,67 @@ describe('Sidecar crash/adopted recovery and login-flow disconnect termination',
     }
   })
 
+  // After normal signed-out probes, a permanently lost sidecar or login window
+  // must cancel the session and publish a terminal state before its timeout.
   it('terminates stalled login-flow polling cleanly when sidecar goes offline or user closes login browser window', async () => {
-    const dir = await makeShortTempDir()
-    const accountsStore = createAccountsStore({ accountsFile: join(dir, 'acc.json') })
-
-    // Scenario A: sidecar goes offline mid-login
-    let probesA = 0
-    let stoppedA = 0
-    const driverA = {
-      upsertProfile: async () => ({ ok: true, profile: { id: 'p_login_offline' } }),
-      openUrl: async () => ({ ok: true }),
-      stopProfile: async () => {
-        stoppedA += 1
-        return { ok: true }
-      },
-      getRuntimeStatus: async () => ({ sidecar: { running: probesA < 1 } }),
-      listProfiles: async () => ({ profiles: [] }),
-      openCdpPage: async () => {
-        if (probesA > 0) throw new Error('CDP closed')
-        return {
-          evalMain: async () => {
-            probesA += 1
-            if (probesA === 1) return { url: 'https://www.tiktok.com/login', bodyText: 'Log in' }
-            throw new Error('CDP WebSocket closed')
-          },
-          getCookies: async () => [],
-          dispose: async () => {},
-        }
-      },
-      readPage: async () => ({ available: false, pages: [], url: '', text: '' }),
-    }
-    const flowA = createLoginFlowManager({
-      driver: driverA,
-      accountsStore,
-      pollIntervalMs: 10,
-      settleDelayMs: 5,
-      defaultTimeoutMs: 10_000,
+    const interruptions = fc.record({
+      cause: fc.constantFrom('sidecar-offline', 'closed-window', 'profile-removed'),
+      successfulProbes: fc.integer({ min: 1, max: 3 }),
     })
-    const resA = await flowA.startLogin({ platform: 'tiktok', autoClose: true }, { caller: 'ui' })
-    let sA = null
-    for (let i = 0; i < 60; i += 1) {
-      sA = flowA.getSession(resA.session.id)
-      if (sA.status === 'cancelled') break
-      await new Promise((r) => setTimeout(r, 15))
-    }
-    assert.equal(sA.status, 'cancelled')
-    assert.ok(sA.finishedAt)
-    assert.ok(sA.reason.includes('离线'))
-    assert.equal(stoppedA, 1)
-    await flowA.dispose()
-
-    // Scenario B: user closes login window manually while sidecar remains running
-    let probesB = 0
-    const driverB = {
-      upsertProfile: async () => ({ ok: true, profile: { id: 'p_login_win_closed' } }),
-      openUrl: async () => ({ ok: true }),
-      stopProfile: async () => ({ ok: true }),
-      getRuntimeStatus: async () => ({ sidecar: { running: true } }),
-      listProfiles: async () => ({
-        profiles: [{ id: 'p_login_win_closed', running: false, status: 'stopped' }],
-      }),
-      openCdpPage: async () => {
-        if (probesB > 0) throw new Error('Target closed')
-        return {
-          evalMain: async () => {
-            probesB += 1
-            if (probesB === 1) return { url: 'https://www.tiktok.com/login', bodyText: 'Log in' }
-            throw new Error('Target closed')
-          },
-          getCookies: async () => [],
-          dispose: async () => {},
+    await fc.assert(fc.asyncProperty(interruptions, async ({ cause, successfulProbes }) => {
+      const dir = await makeShortTempDir()
+      const accountsStore = createAccountsStore({ accountsFile: join(dir, 'acc.json') })
+      const profile = { id: 'p_login', running: true, status: 'running' }
+      let probes = 0
+      let stops = 0
+      const noLongerAvailable = () => probes > successfulProbes
+      const driver = {
+        upsertProfile: async () => ({ ok: true, profile }),
+        openUrl: async () => ({ ok: true }),
+        stopProfile: async () => { stops += 1; return { ok: true } },
+        getRuntimeStatus: async () => ({ sidecar: { running: !noLongerAvailable() || cause !== 'sidecar-offline' } }),
+        listProfiles: async () => ({ profiles: !noLongerAvailable()
+          ? [profile]
+          : cause === 'closed-window' ? [{ ...profile, running: false, status: 'stopped' }] : [] }),
+        openCdpPage: async () => {
+          if (noLongerAvailable()) throw new Error('Target not found')
+          return {
+            evalMain: async () => {
+              probes += 1
+              if (!noLongerAvailable()) return { url: 'https://www.tiktok.com/login', bodyText: 'Log in' }
+              const failure = cause === 'profile-removed' ? 'WebSocket is not open: readyState 3' : 'Target closed'
+              throw new Error(failure)
+            },
+            getCookies: async () => [],
+            dispose: async () => {},
+          }
+        },
+        readPage: async () => ({ available: false, pages: [], url: '', text: '' }),
+      }
+      const flow = createLoginFlowManager({
+        driver, accountsStore, pollIntervalMs: 10, settleDelayMs: 5, defaultTimeoutMs: 10_000,
+      })
+      try {
+        const started = await flow.startLogin({ platform: 'tiktok', autoClose: true }, { caller: 'ui' })
+        let session = started.session
+        for (let step = 0; step < 60 && session.status !== 'cancelled'; step += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 15))
+          session = flow.getSession(started.session.id)
         }
-      },
-      readPage: async () => ({ available: false, pages: [], url: '', text: '' }),
-    }
-    const flowB = createLoginFlowManager({
-      driver: driverB,
-      accountsStore,
-      pollIntervalMs: 10,
-      settleDelayMs: 5,
-      defaultTimeoutMs: 10_000,
-    })
-    const resB = await flowB.startLogin({ platform: 'tiktok', autoClose: true }, { caller: 'ui' })
-    let sB = null
-    for (let i = 0; i < 60; i += 1) {
-      sB = flowB.getSession(resB.session.id)
-      if (sB.status === 'cancelled') break
-      await new Promise((r) => setTimeout(r, 15))
-    }
-    assert.equal(sB.status, 'cancelled')
-    assert.ok(sB.finishedAt)
-    assert.ok(sB.reason.includes('关闭'))
-    await flowB.dispose()
-
-    // Scenario C: non-STALE_CDP_RE error ('WebSocket is not open') + profile removed on live sidecar must still cancel cleanly
-    let cdpCallsC = 0
-    const driverC = {
-      upsertProfile: async () => ({ ok: true, profile: { id: 'p_login_deleted' } }),
-      openUrl: async () => ({ ok: true }),
-      stopProfile: async () => ({ ok: true }),
-      getRuntimeStatus: async () => ({ sidecar: { running: true } }),
-      listProfiles: async () => ({ profiles: [] }),
-      openCdpPage: async () => {
-        if (cdpCallsC > 0) throw new Error('Target not found')
-        return {
-          evalMain: async () => {
-            cdpCallsC += 1
-            if (cdpCallsC === 1) return { url: 'https://www.tiktok.com/login', bodyText: 'Log in' }
-            throw new Error('WebSocket is not open: readyState 3')
-          },
-          getCookies: async () => [],
-          dispose: async () => {},
+        assert.equal(session.status, 'cancelled')
+        assert.ok(session.finishedAt)
+        if (cause === 'sidecar-offline') {
+          assert.ok(session.reason.includes('离线'))
+          assert.equal(stops, 1)
         }
-      },
-      readPage: async () => ({ available: false, pages: [], url: '', text: '' }),
-    }
-    const flowC = createLoginFlowManager({
-      driver: driverC,
-      accountsStore,
-      pollIntervalMs: 10,
-      settleDelayMs: 5,
-      defaultTimeoutMs: 10_000,
+        if (cause === 'closed-window') assert.ok(session.reason.includes('关闭'))
+      } finally {
+        await flow.dispose()
+      }
+    }), {
+      seed: 641, numRuns: 8,
+      examples: ['sidecar-offline', 'closed-window', 'profile-removed'].map((cause) => [{ cause, successfulProbes: 1 }]),
     })
-    const resC = await flowC.startLogin({ platform: 'tiktok', autoClose: true }, { caller: 'ui' })
-    let sC = null
-    for (let i = 0; i < 60; i += 1) {
-      sC = flowC.getSession(resC.session.id)
-      if (sC.status === 'cancelled') break
-      await new Promise((r) => setTimeout(r, 15))
-    }
-    assert.equal(sC.status, 'cancelled')
-    assert.ok(sC.finishedAt)
-    await flowC.dispose()
   })
 
   it('guards generation against stale concurrent markOffline and prevents openCdpPage from resurrecting stopped sidecar mid-login', async () => {
@@ -853,5 +843,83 @@ describe('Sidecar crash/adopted recovery and login-flow disconnect termination',
       await loginFlow.dispose()
       await driver.dispose()
     }
+  })
+
+  it('late upsert replies preserve the replacement generation and explicit stop prevents login reattachment (#640 generation property)', { timeout: 10_000 }, async () => {
+    const schedules = fc.record({
+      names: fc.uniqueArray(fc.constantFrom('concurrent-B', 'concurrent-C', 'concurrent-D', 'concurrent-E'), { minLength: 1, maxLength: 4 }),
+      reverse: fc.boolean(),
+    })
+    await fc.assert(fc.asyncProperty(schedules, async ({ names, reverse }) => {
+      const paths = makePaths(await makeShortTempDir())
+      const configStore = createConfigStore({ configFile: paths.configFile })
+      const stale = new Map(names.map((name) => [name, {
+        started: Promise.withResolvers(), release: Promise.withResolvers(), attempts: 0,
+      }]))
+      let triggerAttempts = 0
+      const attachedProfiles = []
+      const ipcClient = {
+        ping: async () => ({ ok: true }),
+        async call(method, params) {
+          if (method === 'profiles.list') return []
+          if (method === 'agent.shutdown') return { ok: true }
+          assert.equal(method, 'profiles.upsert')
+          if (params.name === 'concurrent-A' && ++triggerAttempts === 1) {
+            throw new SocialError('sidecar-offline', 'offline during trigger upsert')
+          }
+          const attempt = stale.get(params.name)
+          if (attempt && ++attempt.attempts === 1) {
+            attempt.started.resolve()
+            await attempt.release.promise
+            throw new SocialError('sidecar-offline', 'late failure from earlier generation')
+          }
+          return { ...params, id: `prof_${params.name}` }
+        },
+      }
+      const sidecar = createSidecarSupervisor({
+        paths, configStore, ipcClient, platform: 'win32', standaloneCandidates: [], legacyAgentCandidates: [],
+      })
+      const driver = createPiBrowseDriver({
+        paths, configStore, ipcClient, sidecar,
+        platform: 'win32', arch: 'x64',
+        installer: { getStatus: () => ({}) },
+        mcpBridge: { sync: async () => ({}), dispose() {} },
+        cdpSessionFactory: async ({ profileId }) => {
+          attachedProfiles.push(profileId)
+          return { dispose: async () => {} }
+        },
+      })
+      const submitted = new Map()
+      const upsert = (name) => driver.upsertProfile({ name, persona_id: 'win11-rtx3060-1920x1080' })
+      try {
+        const first = await sidecar.start()
+        for (const name of names) submitted.set(name, upsert(name))
+        await Promise.all(Array.from(stale.values(), ({ started }) => started.promise))
+        assert.equal((await upsert('concurrent-A')).ok, true)
+        const healthy = sidecar.getStatus()
+        assert.ok(healthy.generation > first.generation, 'the first failure must trigger a replacement generation')
+        const completed = reverse ? [...names].reverse() : names
+        for (const name of completed) {
+          stale.get(name).release.resolve()
+          const result = await submitted.get(name)
+          assert.equal(result.id, `prof_${name}`)
+          assert.equal(sidecar.getStatus().generation, healthy.generation, 'a stale failure must keep the replacement')
+          assert.equal(sidecar.getStatus().running, true)
+        }
+        assert.equal(triggerAttempts, 2)
+        const profileId = 'prof_concurrent-A'
+        const page = await driver.openCdpPage({ profileId })
+        await page.dispose()
+        const { sidecar: stopped } = await driver.stopSidecar()
+        await assert.rejects(() => driver.openCdpPage({ profileId }), { code: 'sidecar-offline' })
+        assert.deepEqual(attachedProfiles, [profileId])
+        assert.equal(sidecar.getStatus().generation, stopped.generation)
+        assert.equal(sidecar.getStatus().userStopped, true)
+      } finally {
+        for (const attempt of stale.values()) attempt.release.resolve()
+        await Promise.allSettled(submitted.values())
+        await driver.dispose()
+      }
+    }), { seed: 640, numRuns: 12, examples: [[{ names: ['concurrent-B'], reverse: false }]] })
   })
 })

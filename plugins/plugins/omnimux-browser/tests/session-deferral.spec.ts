@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import fc from 'fast-check'
 import type { ImageAttachmentLimits } from '@deepseek-ai/dsh-attachment'
 import type { BrowserHostApi, HostRpcCall, HostRpcResult } from '../src/host-api.ts'
 import { withSessionDeferral } from '../src/session-deferral.ts'
@@ -185,6 +186,28 @@ describe('withSessionDeferral', () => {
     expect(sessionPrompt).not.toHaveBeenCalled()
   })
 
+  it('keeps generated empty continuation attempts from materializing a blank session (#535)', async () => {
+    // For repeated empty queue continuations on a provisional session, no attempt creates a Host session and a later ordinary nonempty prompt creates it exactly once.
+    for (const attemptCount of [1, 2, 4]) {
+      const { api, sessionCreate, sessionPrompt } = apiHarness()
+      const wrapped = withSessionDeferral(api, true)
+      const id = await provisionalId(wrapped)
+      for (let index = 0; index < attemptCount; index += 1) {
+        await expect(wrapped.call(request('session.prompt', { sessionId: id, mode: 'queue', content: [] }, `continue-${index}`)))
+          .resolves.toMatchObject({ ok: false, error: { code: 'provisional-session' } })
+        expect(sessionCreate).not.toHaveBeenCalled()
+        expect(sessionPrompt).not.toHaveBeenCalled()
+      }
+      await expect(wrapped.call(request('session.prompt', {
+        sessionId: id,
+        mode: 'queue',
+        content: [{ type: 'text', text: 'Continue with a real first message' }],
+      }, 'first-message'))).resolves.toMatchObject({ ok: true, value: { accepted: true } })
+      expect(sessionCreate).toHaveBeenCalledOnce()
+      expect(sessionPrompt).toHaveBeenCalledOnce()
+    }
+  })
+
   it.each(['business failure', 'exception'])('holds deferred selectModel on %s and retries without recreating the Session', async (kind) => {
     const { api, call, sessionCreate, sessionPrompt, sessionHistory } = apiHarness()
     const original = call.getMockImplementation()!
@@ -217,6 +240,59 @@ describe('withSessionDeferral', () => {
     expect(sessionCreate).toHaveBeenCalledOnce()
     expect(select).toHaveBeenCalledTimes(2)
     expect(sessionPrompt).toHaveBeenCalledOnce()
+  })
+
+  it('replays the selected model across generated transient failures without duplicating a session (#535)', async () => {
+    // For a provisional session with a selected model, transient rejection or exception must hold the prompt, retain the model across retries, and materialize only once.
+    const scenario = fc.record({
+      modelNumber: fc.integer({ min: 1, max: 99 }),
+      failures: fc.array(fc.constantFrom('rejection', 'exception'), { minLength: 1, maxLength: 3 }),
+      waitMinutes: fc.constantFrom(0, 29, 31, 60),
+    })
+    await fc.assert(fc.asyncProperty(scenario, async ({ modelNumber, failures, waitMinutes }) => {
+      const { api, call, sessionCreate, sessionPrompt } = apiHarness()
+      const original = call.getMockImplementation()!
+      const selected = { provider: 'provider', model: `model-${modelNumber}` }
+      const denied = { ok: false as const, error: { code: 'session/model-unavailable', message: 'Unavailable', details: {} } }
+      const select = vi.fn<(req: HostRpcCall) => Promise<HostRpcResult>>()
+      for (const failure of failures) {
+        if (failure === 'exception') select.mockRejectedValueOnce(new Error('Unavailable'))
+        else select.mockResolvedValueOnce(denied)
+      }
+      select.mockResolvedValue({ ok: true, value: { selected } })
+      call.mockImplementation((req) => req.method === 'session.selectModel' ? select(req) : original(req))
+      vi.useFakeTimers()
+      try {
+        const wrapped = withSessionDeferral(api, true)
+        const sessionId = await provisionalId(wrapped)
+        const selection = { sessionId, ...selected }
+        await expect(wrapped.call(request('session.selectModel', selection)))
+          .resolves.toEqual({ ok: true, value: { selected } })
+        expect(select).not.toHaveBeenCalled()
+
+        for (const [index, failure] of failures.entries()) {
+          const prompt = wrapped.call(request('session.prompt', { sessionId }, `try-${index}`))
+          if (failure === 'exception') await expect(prompt).rejects.toThrow('Unavailable')
+          else await expect(prompt).resolves.toEqual(denied)
+          expect(sessionPrompt).not.toHaveBeenCalled()
+          vi.advanceTimersByTime(waitMinutes * 60_000)
+          await provisionalId(wrapped, `other-${index}`)
+        }
+        await expect(wrapped.call(request('session.prompt', { sessionId }, 'retry')))
+          .resolves.toEqual({ ok: true, value: { accepted: true } })
+        expect(select.mock.calls.map(([req]) => req.payload)).toEqual(
+          Array.from({ length: failures.length + 1 }, () => selection),
+        )
+        expect(sessionCreate).toHaveBeenCalledOnce()
+        expect(sessionPrompt).toHaveBeenCalledOnce()
+      } finally {
+        vi.useRealTimers()
+      }
+    }), {
+      seed: 535,
+      numRuns: 18,
+      examples: [[{ modelNumber: 1, failures: ['rejection'], waitMinutes: 31 }]],
+    })
   })
 })
 
@@ -401,6 +477,70 @@ describe('createSessionDeferral on-demand materialization', () => {
     })
     expect(sessionCreate).not.toHaveBeenCalled()
     expect(call).not.toHaveBeenCalled()
+  })
+
+  it('keeps provisional skills available throughout permission changes and replays the last choice once (#568)', async () => {
+    // For provisional sessions with available Host skills and a sequence of admitted presets, skill reads stay local and concurrent first prompts materialize once with the latest chosen preset.
+    const config = fc.record({
+      presets: fc.array(fc.constantFrom('read-only', 'workspace-write'), { minLength: 1, maxLength: 5 }),
+      skillCount: fc.integer({ min: 0, max: 6 }),
+      promptCount: fc.integer({ min: 1, max: 3 }),
+    })
+    await fc.assert(fc.asyncProperty(config, async ({ presets, skillCount, promptCount }) => {
+      const { api, call, sessionCreate, sessionPrompt } = apiHarness()
+      const original = call.getMockImplementation()!
+      const skills = Array.from({ length: skillCount }, (_, i) => ({
+        name: `review-${i}`,
+        description: `Review group ${i}`,
+        modelInvocable: i % 2 === 0,
+      }))
+      const options = [
+        { value: 'read-only', name: 'Read only' },
+        { value: 'workspace-write', name: 'Workspace' },
+      ]
+      const catalog = { defaultPreset: 'read-only', defaultOptions: options, options }
+      const replayed: unknown[] = []
+      call.mockImplementation(async (req) => {
+        if (req.method === 'permission.catalog') return { ok: true, value: catalog }
+        if (req.method === 'session.setPermission') {
+          replayed.push(req.payload)
+          return { ok: true, value: { preset: (req.payload as { preset: string }).preset, result: { kind: 'success' } } }
+        }
+        return original(req)
+      })
+      const listProvisionalSkills = vi.fn(async () => skills)
+      const deferral = createSessionDeferral(api, true, undefined, { listProvisionalSkills })!
+      const created = await deferral.api.call(request('session.create', { cwd: '/project' }))
+      expect(created.ok).toBe(true)
+      const id = (created as { value: { sessionId: string } }).value.sessionId
+
+      for (const preset of presets) {
+        await expect(deferral.api.call(request('session.setPermission', { sessionId: id, preset })))
+          .resolves.toMatchObject({ ok: true, value: { preset } })
+        await expect(deferral.api.call(request('session.permissions', { sessionId: id })))
+          .resolves.toMatchObject({ ok: true, value: { current: preset, provisional: true } })
+        await expect(deferral.api.call(request('skills.list', { sessionId: id })))
+          .resolves.toEqual({ ok: true, value: { skills, provisional: false } })
+      }
+      expect(listProvisionalSkills).toHaveBeenCalledTimes(presets.length)
+      expect(sessionCreate).not.toHaveBeenCalled()
+      expect(replayed).toEqual([])
+
+      const replies = await Promise.all(Array.from({ length: promptCount }, (_, i) =>
+        deferral.api.call(request('session.prompt', {
+          sessionId: id,
+          mode: 'queue',
+          content: [{ type: 'text', text: `Prompt ${i}` }],
+        }, `prompt-${i}`))))
+      expect(replies).toEqual(Array.from({ length: promptCount }, () => ({ ok: true, value: { accepted: true } })))
+      expect(sessionCreate).toHaveBeenCalledOnce()
+      expect(replayed).toEqual([{ sessionId: id, preset: presets.at(-1) }])
+      expect(sessionPrompt).toHaveBeenCalledTimes(promptCount)
+    }), {
+      seed: 568,
+      numRuns: 16,
+      examples: [[{ presets: ['workspace-write'], skillCount: 2, promptCount: 1 }]],
+    })
   })
 
   it('forwards session.setPermission when materialization finishes while awaiting catalog', async () => {

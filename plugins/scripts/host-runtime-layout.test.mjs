@@ -556,3 +556,34 @@ test('dsh-desktop-next 归档（带 desktop-runtime.json + lib/desktop-cli.js，
     return true
   })
 })
+
+test('property #578: a Next archive without legacy presets resolves exactly when its desktop CLI file exists', (t) => {
+  for (const wrapperKind of ['file', 'missing', 'directory']) {
+    for (const extraFiles of [false, true]) {
+      const bundle = mkdtempSync(join(tmpdir(), 'omnimux-next-asar-layout-'))
+      t.after(() => rmSync(bundle, { recursive: true, force: true }))
+      const resources = join(bundle, 'Contents', 'Resources')
+      mkdirSync(resources, { recursive: true })
+      const lib = {}
+      if (wrapperKind === 'file') lib['desktop-cli.js'] = { size: 1 }
+      if (wrapperKind === 'directory') lib['desktop-cli.js'] = { files: {} }
+      if (extraFiles) lib['desktop-main.js'] = { size: 12 }
+      writeAsarArchive(t, resources, {
+        files: { 'desktop-runtime.json': { size: 1 }, lib: { files: lib } },
+      })
+
+      const resolve = () => resolveHostRuntimeLayout({ bundle })
+      if (wrapperKind === 'file') {
+        const layout = resolve()
+        assert.equal(layout.layout, 'app.asar')
+        assert.equal(layout.wrapper, join(resources, 'app.asar', 'lib', 'desktop-cli.js'))
+      } else {
+        assert.throws(resolve, (error) => {
+          assert.equal(error.code, 'TEST_ENV_RUNTIME_MISSING')
+          assert.equal(error.detail.archiveProbe.reason, 'wrapper-missing-in-archive')
+          return true
+        })
+      }
+    }
+  }
+})

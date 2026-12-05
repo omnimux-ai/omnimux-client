@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { dataDirectoryChange, dataDirectoryLocationFile, dataDirectoryLocationRoot, defaultDataDirectory, readDataDirectory, rememberDataDirectory, sameDirectory, validateDataDirectory } from '../src/data-directory.ts'
 import { NextProfiles } from '../src/profiles.ts'
 
@@ -86,4 +86,23 @@ it('accepts empty or Next directories, rejecting unrelated and nested data direc
   new NextProfiles(target).ensure('desktop')
   expect(validateDataDirectory(target, original, original)).toBe(target)
   expect(validateDataDirectory(original, target, original)).toBe(original)
+})
+
+it('property #574: an absolute test profile anchor wins over both packaged and development location roots', () => {
+  const sandbox = home()
+  const appDataRoot = join(sandbox, 'appData')
+  const packageRoot = join(sandbox, 'development-package')
+  for (const packaged of [true, false]) {
+    for (const name of ['OmniMux', 'Customized Desktop']) {
+      for (const kind of ['absolute', 'relative', 'empty', 'unset']) {
+        const isolatedRoot = join(sandbox, 'isolated', name)
+        const override = { absolute: isolatedRoot, relative: 'relative-path', empty: '', unset: undefined }[kind]
+        const appData = vi.fn(() => appDataRoot)
+        const result = dataDirectoryLocationRoot(packaged, appData, packageRoot, name, override)
+        const defaultRoot = packaged ? join(appDataRoot, name, 'home') : join(packageRoot, '.desktop-next', 'home')
+        expect(result).toBe(kind === 'absolute' ? isolatedRoot : defaultRoot)
+        expect(appData).toHaveBeenCalledTimes(packaged && kind !== 'absolute' ? 1 : 0)
+      }
+    }
+  }
 })

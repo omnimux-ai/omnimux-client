@@ -1050,6 +1050,36 @@ describe('background bridge lifecycle', () => {
     expect(FakeWebSocket.instances).toHaveLength(0)
   })
 
+  it('reconnects an evicted bridge when the existing panel saves a new ordinary endpoint (#535)', async () => {
+    // For an evicted bridge and an explicit endpoint change in its own panel, exactly one fresh socket opens on the selected endpoint.
+    for (const endpoint of ['alpha', 'beta', 'gamma']) {
+      const initial = 'wss://bridge.example/ext/bridge'
+      const next = `wss://${endpoint}.example/ext/bridge`
+      const chromeMock = mockChrome({ localGet: async () => ({ dshSettings: { bridgeUrl: initial } }) })
+      vi.stubGlobal('WebSocket', FakeWebSocket)
+      await import('../src/background/index.ts')
+      const panel = panelPort()
+      chromeMock.onConnect.emit(panel.port)
+      try {
+        await vi.waitFor(() => { expect(FakeWebSocket.instances).toHaveLength(1) })
+        const first = FakeWebSocket.instances.at(0)!
+        first.open()
+        await Promise.resolve()
+        first.close(4000, 'replaced')
+        await Promise.resolve()
+        expect(FakeWebSocket.instances).toHaveLength(1)
+
+        panel.onMessage.emit({ type: 'settings', settings: { bridgeUrl: next } })
+        await vi.waitFor(() => { expect(FakeWebSocket.instances.map((socket) => socket.url)).toEqual([initial, next]) })
+      } finally {
+        panel.onDisconnect.emit()
+        FakeWebSocket.instances = []
+        vi.resetModules()
+        vi.unstubAllGlobals()
+      }
+    }
+  })
+
   it('rejects foreign sender on SWITCH_DSH_PORT and resets evicted state on trusted port switch', async () => {
     const setMock = vi.fn(async () => {})
     const chromeMock = mockChrome({

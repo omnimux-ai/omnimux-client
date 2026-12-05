@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   createDesktopExitCoordinator,
@@ -200,5 +201,51 @@ describe('application shutdown requests', () => {
     })
     await vi.advanceTimersByTimeAsync(DESKTOP_QUIT_FORCE_EXIT_MS + 100)
     expect(exitAfterWillQuit).not.toHaveBeenCalled()
+  })
+})
+
+it('property #631: successful native quit destroys live windows and exits exactly once only if will-quit stalls', async () => {
+  vi.useFakeTimers()
+
+  await fc.assert(fc.asyncProperty(
+    fc.array(fc.constantFrom('live', 'closed', 'missing'), { maxLength: 5 }),
+    fc.boolean(),
+    fc.constantFrom('early', 'last-ms', 'stalled'),
+    async (windowStates, relaunch, willQuit) => {
+      const order: string[] = []
+      const windows = windowStates.map((state, index) => state === 'missing' ? undefined : {
+        isDestroyed: () => state === 'closed',
+        destroy: () => { order.push(`destroy:${index}`) },
+      })
+      let onWillQuit: (() => void) | undefined
+      const cancel = finalizeDesktopQuit({
+        windows,
+        relaunch: relaunch ? () => { order.push('relaunch') } : undefined,
+        onWillQuit: cb => { onWillQuit = cb },
+        quit: () => {
+          order.push('quit')
+          if (willQuit === 'early') onWillQuit?.()
+        },
+        exit: code => { order.push(`exit:${code}`) },
+      })
+      try {
+        const expected = windowStates.flatMap((state, index) => state === 'live' ? [`destroy:${index}`] : [])
+        if (relaunch) expected.push('relaunch')
+        expected.push('quit')
+
+        await vi.advanceTimersByTimeAsync(DESKTOP_QUIT_FORCE_EXIT_MS - 1)
+        expect(order).toEqual(expected)
+        if (willQuit === 'last-ms') onWillQuit?.()
+        if (willQuit === 'stalled') expected.push('exit:0')
+        await vi.advanceTimersByTimeAsync(DESKTOP_QUIT_FORCE_EXIT_MS + 1)
+        expect(order).toEqual(expected)
+      } finally {
+        cancel()
+      }
+    },
+  ), {
+    seed: 631,
+    numRuns: 32,
+    examples: [[['live', 'closed', 'missing'], true, 'stalled'], [[], false, 'early']],
   })
 })

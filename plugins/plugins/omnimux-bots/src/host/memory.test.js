@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import fc from 'fast-check'
 import { createBotLlmBridge } from '../../../omnimux/src/host/bot-llm-bridge.js'
 import { createBotRuntime } from './index.js'
 import { MEMORY_RECALL_SOURCE, OWN_MEMORY_SOURCE } from '../vendor/context-messages.js'
@@ -1078,4 +1079,46 @@ test('M4 runtime.close() aborts in-flight memory auxiliary requests and bounds s
   const elapsedMs = Date.now() - startedAt
   assert.equal(capturedSignals[0]?.aborted, true, 'runtime.close() must abort in-flight completeWithModel AbortController')
   assert.ok(elapsedMs < 2_500, `runtime.close() must bound shutdown flush (took ${elapsedMs}ms)`)
+})
+
+
+test('closing the runtime aborts every pending bot summary', async t => {
+  // For any set of independent in-flight summaries, shutdown should abort every active signal and complete even if the provider waits.
+  const botCount = fc.integer({ min: 1, max: 3 })
+  await fc.assert(fc.asyncProperty(botCount, async count => {
+    const allStarted = Promise.withResolvers()
+    const ended = Promise.withResolvers()
+    const signals = []
+    const h = createFakeMemoryRuntime(t, {
+      auxiliaryReply: async ({ signal }) => {
+        signals.push(signal)
+        if (signals.length === count) allStarted.resolve()
+        await ended.promise
+        return { text: 'Summary', blocks: [{ type: 'text', text: 'Summary' }], finish: { kind: 'stop' } }
+      },
+    })
+    const runtime = await createBotRuntime(h.ctx, { memoryReview: false, memoryTidy: false, memoryPruneSnapshots: false })
+    let closing
+    try {
+      for (let i = 0; i < count; i++) {
+        const created = await runtime.run({
+          requestId: `close-bot-${i}`, action: 'createBot', main: i === 0,
+          name: `Bot ${i}`, workspaceId: 'ws-1', model: 'mock/bot-model',
+          role: 'Lead', instructions: 'Lead',
+        })
+        await runtime.memory.memoryAdd({ botId: created.botId, scope: 'own', text: `Pending summary ${i}` })
+        await runtime.memory.memoryView({ botId: created.botId, summarize: true })
+      }
+      await allStarted.promise
+      assert.ok(signals.every(signal => signal?.aborted === false))
+      closing = runtime.close()
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(signals.filter(signal => signal.aborted).length, count, 'summary work must abort before shutdown waits')
+      ended.resolve()
+      await closing
+    } finally {
+      ended.resolve()
+      await (closing ?? runtime.close())
+    }
+  }), { seed: 631, numRuns: 6, examples: [[1], [3]] })
 })

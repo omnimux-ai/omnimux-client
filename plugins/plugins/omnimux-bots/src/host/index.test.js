@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import fc from 'fast-check'
 import { createBotRuntime } from './index.js'
 import { apply } from '../index.js'
 
@@ -344,6 +345,50 @@ test('a persisted native inbox keeps the current task open on a cold restart', a
   assert.equal(state.leases, 0)
 })
 
+test('cold task actions reject while any persisted native inbox is pending', async t => {
+  // For each supported inbox lane and nonempty persisted queue, neither closing nor rotating the current task may discard queued work.
+  const lane = fc.constantFrom('next-turn', 'next-step')
+  const size = fc.integer({ min: 1, max: 4 })
+  await fc.assert(fc.asyncProperty(lane, size, async (target, length) => {
+    const model = fixture()
+    const { state, ctx, append } = model
+    const { runtime } = await makeRuntime(t, model)
+    const bot = await runtime.run(newBot)
+    const task = await runtime.run(newTask(bot.botId))
+    const session = ctx.sessions.get(task.sessionId)
+    const pending = Array.from({ length }, (_, index) => ({
+      id: `native-${index}`, source: { kind: 'user' },
+      content: [{ type: 'text', text: `Pending native input ${index}` }],
+    }))
+    append(session, 'agent/inbox/spliced', { target, start: 0, removedCount: 0, inserted: pending })
+    await ctx.sessions.flush(session)
+    const durable = structuredClone(state.persisted.get(task.sessionId))
+    await runtime.close()
+    model.evict()
+
+    state.projectInbox = observed => {
+      assert.deepEqual(observed, durable)
+      const inserted = observed.events.at(-1).data.inserted
+      return target === 'next-turn'
+        ? { 'next-turn': inserted, 'next-step': [] }
+        : { 'next-turn': [], 'next-step': inserted }
+    }
+    const { runtime: restarted } = await makeRuntime(t, model)
+    try {
+      await assert.rejects(restarted.run(taskAction('finishTask', task)), { code: 'busy' })
+      await assert.rejects(restarted.run(taskAction('nextPart', task)), { code: 'busy' })
+      const current = restarted.snapshot().bots[0].tasks[0]
+      assert.equal(current.status, 'waiting_work')
+      assert.equal(current.sessionId, task.sessionId)
+      assert.deepEqual(state.persisted.get(task.sessionId), durable)
+      assert.equal(ctx.agents.get(task.sessionId), undefined)
+      assert.equal(state.leases, 0)
+    } finally {
+      await restarted.close()
+    }
+  }), { seed: 523, numRuns: 9, examples: [['next-turn', 1]] })
+})
+
 test('a cold close fences native admission, respects a newly attached agent, and releases its fence on rejection', async t => {
   const model = fixture()
   const { state, ctx } = model
@@ -409,6 +454,47 @@ test('ending or continuing flushes the old native inbox before committing the ta
     assert.deepEqual(await runtime.run(command), completed)
     assert.ok(runtime.snapshot().blockedSessionIds.includes(task.sessionId))
   })
+})
+
+test('task state advances only after the full native inbox drain is durable', async t => {
+  // For every task close/rotation with a flushed queue and subsequent in-memory drain, a writer error preserves the task and disk log.
+  const actions = fc.constantFrom('finishTask', 'nextPart')
+  const size = fc.integer({ min: 1, max: 4 })
+  await fc.assert(fc.asyncProperty(actions, size, async (action, length) => {
+    const { ctx, state, append, runtime } = await makeRuntime(t)
+    const bot = await runtime.run(newBot)
+    const task = await runtime.run(newTask(bot.botId))
+    const session = ctx.sessions.get(task.sessionId)
+    const target = 'next-turn'
+    const queued = Array.from({ length }, (_, index) => ({
+      id: `queued-${index}`, source: { kind: 'user' }, content: [{ type: 'text', text: `Work ${index}` }],
+    }))
+    append(session, 'agent/inbox/spliced', { target, start: 0, removedCount: 0, inserted: queued })
+    await ctx.sessions.flush(session)
+    append(session, 'agent/inbox/spliced', { target, start: 0, removedCount: queued.length, inserted: [] })
+    const failure = new Error('Native writer rejected the drain')
+    state.beforeFlush = async writer => { if (writer === session) throw failure }
+
+    const command = taskAction(action, task)
+    try {
+      await assert.rejects(runtime.run(command), error => error.code === 'unavailable' && error.cause === failure)
+      const current = runtime.snapshot().bots[0].tasks[0]
+      assert.equal(current.status, 'waiting_work')
+      assert.equal(current.sessionId, task.sessionId)
+      assert.deepEqual(state.persisted.get(task.sessionId).events.at(-1).data.inserted, queued)
+      state.beforeFlush = undefined
+      state.beforeSave = next => {
+        const current = Object.values(next.bots).find(entry => entry.id === bot.botId).tasks[0]
+        if (current.status === 'waiting_work' && current.sessionId === task.sessionId) return
+        assert.equal(state.persisted.get(task.sessionId).events.at(-1).data.removedCount, queued.length)
+      }
+      const receipt = await runtime.run(command)
+      assert.deepEqual(await runtime.run(command), receipt)
+      assert.ok(runtime.snapshot().blockedSessionIds.includes(task.sessionId))
+    } finally {
+      await runtime.close()
+    }
+  }), { seed: 1523, numRuns: 9, examples: [['finishTask', 1], ['nextPart', 1]] })
 })
 
 test('a queued send behind a committing finish returns stale before native admission', async t => {
@@ -823,12 +909,34 @@ test('stopBot and deleteBot do not self-deadlock on serialize when cascade-stopp
     for (const fn of state.handlers.get('internal/dispatch') ?? []) fn('emit', 'session/event', [session, event])
     session.events.push(event)
   }
-  const withTimeout = (promise, ms, label) => Promise.race([
-    promise,
-    new Promise((_, reject) => setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms (possible deadlock)`)), ms)),
-  ])
+  let stalled = false
+  const withTimeout = async (promise, ms, label) => {
+    let timeout
+    try {
+      return await Promise.race([
+        promise,
+        new Promise((_, reject) => {
+          timeout = setTimeout(() => {
+            stalled = true
+            reject(new Error(`${label} did not settle within ${ms}ms`))
+          }, ms)
+        }),
+      ])
+    } finally {
+      clearTimeout(timeout)
+    }
+  }
 
-  const { runtime } = await makeRuntime(t, model)
+  const runtime = await createBotRuntime(model.ctx)
+  t.after(async () => {
+    try {
+      // close() waits on the same serial queue. After a deadlock, report the failed
+      // assertion and let this test process exit without awaiting the blocked queue.
+      if (!stalled) await runtime.close()
+    } finally {
+      rmSync(model.state.dshHome, { recursive: true, force: true })
+    }
+  })
 
   // Create MainBot, CallerA (worker), and WorkerB
   const mainBot = await runtime.run({ action: 'createBot', requestId: 'dl-main', name: 'MainBot', workspaceId: 'workspace-fixture' })
@@ -909,6 +1017,23 @@ test('stopBot and deleteBot do not self-deadlock on serialize when cascade-stopp
 
     return { parentTask, childTask, childWork }
   }
+
+  // For parked child work delegated by a running task, either stop entrypoint must complete and stop the child.
+  const stopKinds = fc.constantFrom('task', 'bot')
+  const reasons = fc.constantFrom('Stop single task', '停止委派任务', 'Stop multiple tasks')
+  let generatedCase = 0
+  await fc.assert(fc.asyncProperty(stopKinds, reasons, async (kind, reason) => {
+    const { parentTask, childTask, childWork } = await setupParentAndParkedChild(`generated-${generatedCase++}`)
+    const body = kind === 'task' ? { taskId: parentTask.id, reason } : { reason }
+    const result = await withTimeout(
+      runtime.handleHttpRequest({ method: 'POST', subpath: `bots/${callerA.botId}/stop`, body }),
+      2000,
+      `stop ${kind} with parked cross-Bot child`,
+    )
+    assert.equal(result.botId, callerA.botId)
+    assert.equal(runtime.snapshot().tasks.find(task => task.id === childTask.id).status, 'stopped')
+    assert.equal(runtime.scheduler.coordDb.getWork(childWork.workId).status, 'stopped')
+  }), { seed: 589, numRuns: 4, examples: [['task', 'Stop single task'], ['bot', 'Stop multiple tasks']], endOnFailure: true })
 
   // 1. POST /bots/:id/stop with { taskId }
   const s1 = await setupParentAndParkedChild('http-task')
