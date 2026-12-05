@@ -24,10 +24,8 @@ import {
  * extraction above and says so — the request is never turned into an error by a
  * missing model.
  *
- * The draft combines fields from `products-physical-import` with the local
- * page extraction, including the discovered images. Physical prices use the
- * lowest numeric value without a currency symbol. Digital offerings omit
- * price, SKU and promotion, which the library reserves for physical products.
+ * The draft includes extracted fields and discovered images. Digital offerings
+ * omit price, SKU and promotion, which the library reserves for physical products.
  *
  * Server-side only, and self-contained by contract: this vertical opens no
  * OmniMux HTTP client and reads no `OMNIMUX_*` credential — the hub holds the key
