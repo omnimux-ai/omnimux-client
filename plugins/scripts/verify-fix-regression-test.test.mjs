@@ -260,6 +260,40 @@ test('一个缺陷的新证据不能掩盖另一个已修改缺陷的两条旧�
   })
 })
 
+test('运行链接定义更新也算本次撤回与恢复证据', () => {
+  withFixtureRepo(repo => {
+    const references = PROPERTY_CASE
+      .replace(/^- 撤回后失败：.*$/m, '- 撤回后失败：[缺省值断言][red-run]')
+      .replace(/^- 恢复后通过：.*$/m, '- 恢复后通过：[green-run][]')
+    const spec = (red, green) => `${evidenceSpec(references)}\n[red-run]: https://example.com/runs/${red}\n[green-run]: https://example.com/runs/${green}\n`
+    repo.write(PROD_FILE, 'export const f = x => x\n')
+    repo.write(SPEC_FILE, spec(101, 102))
+    const base = repo.commit('chore: init with linked runs')
+    repo.write(PROD_FILE, 'export const f = x => x ?? 0\n')
+    repo.write(TEST_FILE, PROPERTY_TEST)
+    repo.write(SPEC_FILE, spec(103, 104))
+    repo.commit('fix: normalize values and record new runs via link definitions')
+    assert.equal(verifyFixRegressionTest({ root: repo.root, base }).status, 'covered')
+  })
+})
+
+test('逐字复制旧测试到新路径不会成为本次新增的属性用例', () => {
+  withFixtureRepo(repo => {
+    const duplicated = TEST_FILE.replace('demo.test.js', 'duplicate.test.js')
+    repo.write(PROD_FILE, 'export const f = x => x\n')
+    repo.write(TEST_FILE, PROPERTY_TEST)
+    repo.write(SPEC_FILE, evidenceSpec(PROPERTY_CASE))
+    const base = repo.commit('chore: init with previous coverage')
+    repo.write(PROD_FILE, 'export const f = x => x ?? 0\n')
+    repo.write(duplicated, PROPERTY_TEST)
+    repo.write('specs/duplicate.spec.md', evidenceSpec(PROPERTY_CASE.replace(TEST_FILE, duplicated)))
+    repo.commit('fix: claim copied tests and records under new paths')
+    const result = verifyFixRegressionTest({ root: repo.root, base })
+    assert.equal(result.status, 'invalid-regression-evidence')
+    assert.deepEqual(result.qualifiedTests, [])
+  })
+})
+
 test('只改名的测试可以保留原回归，但不能算新增或强化的属性用例', () => {
   withFixtureRepo(repo => {
     const renamed = TEST_FILE.replace('demo.test.js', 'default-value.test.js')
@@ -601,4 +635,5 @@ test('quality-gate.yml 真实执行 fix 回归测试门禁与其单测（元门�
   assert.ok(executed.includes('if [ "$GITHUB_EVENT_NAME" = merge_group ]; then'))
   assert.ok(executed.includes('regression_base="${QA_HEAD}^1"'))
   assert.ok(executed.includes('node scripts/verify-fix-regression-test.mjs . "$regression_base" --head "$QA_HEAD"'))
+  assert.match(workflow, /types: \[opened, synchronize, reopened, edited, labeled, unlabeled\]/)
 })

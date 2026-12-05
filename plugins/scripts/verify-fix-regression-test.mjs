@@ -107,17 +107,14 @@ export function hasMeaningfulAddedCode(diffText) {
   return false
 }
 
-/**
- * 提取 Markdown 中 `## <headingName>` 一节正文（跳过代码块内的伪标题）。
- */
-export function extractSpecSection(markdown, headingName = NO_REGRESSION_TEST_SECTION, { visibleOnly = false } = {}) {
-  const lines = String(markdown ?? '').split(/\r?\n/)
+const INLINE_CODE_PATTERN = /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/.source
+const CODE_OR_HTML_COMMENT = new RegExp(`${INLINE_CODE_PATTERN}|<!--.*?(?:-->|$)`, 'g')
+
+function* specLines(markdown, visibleOnly) {
   let openFence = ''
   let inComment = false
-  let collecting = false
-  const collected = []
 
-  for (let line of lines) {
+  for (let line of String(markdown ?? '').split(/\r?\n/)) {
     if (visibleOnly && !openFence) {
       if (inComment) {
         const end = line.indexOf('-->')
@@ -125,7 +122,7 @@ export function extractSpecSection(markdown, headingName = NO_REGRESSION_TEST_SE
         line = line.slice(end + 3)
         inComment = false
       }
-      line = line.replace(/(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|<!--.*?(?:-->|$)/g, (span, codeFence) => {
+      line = line.replace(CODE_OR_HTML_COMMENT, (span, codeFence) => {
         if (codeFence) return span
         inComment = !span.endsWith('-->')
         return ''
@@ -135,23 +132,32 @@ export function extractSpecSection(markdown, headingName = NO_REGRESSION_TEST_SE
     if (openFence || fence) {
       if (!openFence) openFence = fence[1]
       else if (fence && fence[1].startsWith(openFence) && !fence[2].trim()) openFence = ''
-      if (collecting && !visibleOnly) collected.push(line)
+      if (!visibleOnly) yield { line, code: true }
       continue
     }
-    const heading = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line)
-    if (heading) {
-      const level = heading[1].length
-      const title = heading[2].trim()
-      if (collecting && level <= 2) break
-      if (level === 2 && title === headingName) {
-        collecting = true
-        continue
-      }
-    }
-    if (collecting) collected.push(line)
+    yield { line, code: false }
   }
+}
 
-  const section = collected.join('\n')
+function specSections(lines, headingName) {
+  const sections = []
+  let current = null
+  for (const { line, code } of lines) {
+    const heading = !code && /^(#{1,2})\s+(.+?)\s*#*\s*$/.exec(line)
+    if (heading) {
+      if (current) sections.push(current.join('\n'))
+      current = heading[1] === '##' && heading[2].trim() === headingName ? [] : null
+    } else if (current) {
+      current.push(line)
+    }
+  }
+  if (current) sections.push(current.join('\n'))
+  return sections
+}
+
+/** 提取第一节匹配的二级标题正文，跳过代码块内的标题。 */
+export function extractSpecSection(markdown, headingName = NO_REGRESSION_TEST_SECTION, { visibleOnly = false } = {}) {
+  const [section = ''] = specSections(specLines(markdown, visibleOnly), headingName)
   return visibleOnly ? section : section.trim()
 }
 
@@ -164,9 +170,34 @@ const CASE_HEADING_RE = /^###\s+(.+?)\s*#*\s*$/
 const RUN_EVIDENCE_FIELDS = ['撤回后失败', '恢复后通过']
 const PROPERTY_FIELDS = ['属性用例', ...RUN_EVIDENCE_FIELDS]
 const PLACEHOLDER_RE = /^(?:todo|tbd|n\/a|(?:待|未)(?:填(?:写)?|补(?:充)?|测(?:试)?|验证|定)|不适用|无|通过|失败|pass(?:ed)?|fail(?:ed)?|<[^<>]*>)\s*[。.]?$/i
+const REFERENCE_DEFINITION_RE = /^[ \t]{0,3}\[([^\]\r\n]+)\]:[ \t]*(?:<([^>\r\n]+)>|(\S+))/
+const CODE_OR_REFERENCE_LINK = new RegExp(INLINE_CODE_PATTERN + String.raw`|(?<!\\)\[([^\]\r\n]+)\](?:\[([^\]\r\n]*)\]|(?![\[(]))`, 'g')
 
-function readRegressionEvidence(markdown) {
-  const section = extractSpecSection(markdown, REGRESSION_EVIDENCE_SECTION, { visibleOnly: true })
+function referenceLabel(label) {
+  return label.trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+function readReferenceLinks(lines) {
+  const links = new Map()
+  for (const { line } of lines) {
+    const match = REFERENCE_DEFINITION_RE.exec(line)
+    if (!match) continue
+    const [, label, angleUrl, bareUrl] = match
+    const key = referenceLabel(label)
+    if (!links.has(key)) links.set(key, angleUrl ?? bareUrl)
+  }
+  return links
+}
+
+function resolveRunLinks(value, links) {
+  return value.replace(CODE_OR_REFERENCE_LINK, (span, codeFence, label, reference) => {
+    if (codeFence) return span
+    const target = links.get(referenceLabel(reference || label))
+    return target ? `[${label}](${target})` : span
+  })
+}
+
+function readRegressionCases(section, links) {
   const cases = []
   let current
   for (const line of section.split(/\r?\n/)) {
@@ -179,9 +210,15 @@ function readRegressionEvidence(markdown) {
     if (!field) continue
     const [, key, value] = field
     if (current.fields.has(key)) current.duplicates.push(key)
-    else current.fields.set(key, value.trim())
+    else current.fields.set(key, RUN_EVIDENCE_FIELDS.includes(key) ? resolveRunLinks(value, links).trim() : value.trim())
   }
   return cases
+}
+
+function readRegressionEvidence(markdown) {
+  const lines = [...specLines(markdown, true)]
+  const links = readReferenceLinks(lines)
+  return specSections(lines, REGRESSION_EVIDENCE_SECTION).flatMap(section => readRegressionCases(section, links))
 }
 
 function unformattedValue(value = '') {
@@ -327,9 +364,23 @@ function nulFields(bytes) {
 
 const SPEC_PATH_RE = /^specs\/.*\.md$/
 
+function regularBlobId(root, sha, path) {
+  if (!path.split('/').every(part => part && part !== '.' && part !== '..')) return ''
+  return /^100(?:644|755) blob ([a-f0-9]+)\t/.exec(git(root, ['ls-tree', '-z', sha, '--', path]))?.[1] ?? ''
+}
+
 function isRegularBlob(root, sha, path) {
-  return path.split('/').every(part => part && part !== '.' && part !== '..') &&
-    /^100(?:644|755) blob /.test(git(root, ['ls-tree', sha, '--', path]))
+  return Boolean(regularBlobId(root, sha, path))
+}
+
+function testBlobs(root, sha) {
+  const entries = nulFields(git(root, ['ls-tree', '-r', '-z', '--full-tree', sha], null))
+  const blobs = new Set()
+  for (const entry of entries) {
+    const match = /^100(?:644|755) blob ([a-f0-9]+)\t([\s\S]+)$/.exec(entry)
+    if (match && isTestFilePath(match[2])) blobs.add(match[1])
+  }
+  return blobs
 }
 
 function readBlob(root, sha, path) {
@@ -561,10 +612,12 @@ export function verifyFixRegressionTest({
 
   const qualifiedTests = []
   const ignoredTestTouches = []
+  const previousTestBlobs = candidateTests.size ? testBlobs(repoRoot, comparisonBase) : new Set()
   for (const testPath of [...candidateTests.keys()].sort()) {
     const paths = new Set([candidateTests.get(testPath), testPath])
     const diff = git(repoRoot, ['diff', '--find-renames', '-U0', comparisonBase, candidate, '--', ...paths])
-    if (hasMeaningfulAddedCode(diff) && isRegularBlob(repoRoot, candidate, testPath)) qualifiedTests.push(testPath)
+    const blob = regularBlobId(repoRoot, candidate, testPath)
+    if (hasMeaningfulAddedCode(diff) && blob && !previousTestBlobs.has(blob)) qualifiedTests.push(testPath)
     else ignoredTestTouches.push(testPath)
   }
   baseResult.qualifiedTests = qualifiedTests
