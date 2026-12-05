@@ -1,6 +1,7 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { Profile } from '@deepseek-ai/dsh-app-boot'
 import { applyProfileLocalBundleOverrides, OMNIMUX_PRODUCT_BUNDLES } from '../../src/profiles.ts'
@@ -109,4 +110,30 @@ it('preserves local Profile overrides in packaged OmniMux Dev.app, unarchived De
   const optedProfile = makeProfile()
   applyProfileLocalBundleOverrides(optedProfile, profileDir, join(root, 'app.asar', 'package.json'))
   expect(optedProfile.layers[0]!.packageDir).toBe(localDir)
+})
+
+it.each(['0.1.8', '0.1.7'])('anchors the stable Hub entry when a managed installation of %s remains', version => {
+  const root = mkdtempSync(join(tmpdir(), 'omnimux-stale-hub-')); roots.push(root)
+  const archive = join(root, 'app.asar')
+  const bundledDir = join(archive, 'node_modules', 'omnimux')
+  const profileDir = join(root, 'profile')
+  const localDir = join(profileDir, 'node_modules', 'omnimux')
+  writeBundle(bundledDir, 'omnimux', '0.1.8')
+  writeFileSync(join(bundledDir, 'index.js'), 'export {}\n')
+  writeBundle(localDir, 'omnimux', version)
+  writeFileSync(join(localDir, 'index.js'), 'export {}\n')
+  const entry = { id: 'omnimux', name: 'omnimux' }
+  const profile: Profile = {
+    name: 'desktop',
+    dir: profileDir,
+    patchPath: join(profileDir, 'cordis.patch.yml'),
+    patches: [],
+    skippedBundles: [],
+    layers: [{ packageName: 'omnimux', packageDir: bundledDir, patchPaths: [], patches: [{ insert: [entry] }] }],
+  } as unknown as Profile
+
+  applyProfileLocalBundleOverrides(profile, profileDir, join(archive, 'package.json'), 'stable')
+
+  expect(entry.name).toBe(pathToFileURL(realpathSync(join(bundledDir, 'index.js'))).href)
+  expect(profile.layers[0]!.packageDir).toBe(bundledDir)
 })

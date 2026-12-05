@@ -8,6 +8,7 @@ import { LEGACY_OMNIMUX_PROFILE, WEB_BUNDLES } from '../../src/profiles.ts'
 import { createGoldenSandbox, type GoldenSandbox } from './electron-harness.ts'
 import {
   LEGACY_PROFILE_LOCALE,
+  LEGACY_MANAGED_HUB_SPEC,
   RETIRED_LEGACY_BUNDLES,
   SUPPORTED_LEGACY_BUNDLES,
   seedLegacyOmnimuxProfile,
@@ -87,7 +88,9 @@ export async function runPackagedProfileSmoke(
       try {
         // The fixture's explicit language must differ from the same machine's Fresh UI.
         const legacyLocale = freshDocumentLanguage === 'zh-CN' ? 'en' : LEGACY_PROFILE_LOCALE
-        const legacy = profile === 'upgraded' ? seedLegacyOmnimuxProfile(sandbox.desktopNextHome, legacyLocale) : undefined
+        const legacy = profile === 'upgraded'
+          ? seedLegacyOmnimuxProfile(sandbox.desktopNextHome, legacyLocale, { managedHub: true })
+          : undefined
         const expectedDocumentLanguage = legacy ? (legacyLocale === 'zh' ? 'zh-CN' : 'en') : undefined
         for (const boot of ['first', 'restart'] as const) {
           let session: PackagedProfileSession | undefined
@@ -135,6 +138,7 @@ export async function runPackagedProfileSmoke(
               assert.deepEqual(manifest.dsh.desktopNextOnboarding, { version: 1, outcome: 'skipped' })
               const dependencies = manifest.dependencies ?? {}
               for (const retired of RETIRED_LEGACY_BUNDLES) assert.ok(!Object.hasOwn(dependencies, retired))
+              assert.equal(dependencies.omnimux, LEGACY_MANAGED_HUB_SPEC)
               const patches = parse(readFileSync(legacy.patchPath, 'utf8')) as Array<{ id?: string; config?: { preference?: string } }>
               assert.deepEqual(patches.filter(row => row.id === 'locale').map(row => row.config?.preference), [legacyLocale])
             }

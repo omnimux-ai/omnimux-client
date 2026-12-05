@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, unlinkSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   assertBundlePlatform,
   bundlePatchPaths,
@@ -578,6 +578,13 @@ export function applyProfileLocalBundleOverrides(
       if (bundledVersion !== undefined) {
         const cmp = localVersion === undefined ? null : compareSemVer(localVersion, bundledVersion)
         if (cmp === null || cmp <= 0) {
+          if (layer.packageName === 'omnimux') {
+            // A bare Hub specifier would still resolve through the installed Profile
+            // dependency. Anchor the row itself so Host and Client load the bundled copy.
+            const entry = layer.patches.flatMap(patch => 'insert' in patch ? patch.insert ?? [] : [])
+              .find(row => row.id === 'omnimux' && row.name === 'omnimux')
+            if (entry !== undefined) entry.name = pathToFileURL(createRequire(installAnchor).resolve('omnimux')).href
+          }
           process.stderr.write(
             `dsh-desktop-next: skipping stale or unversioned Profile-local override for ${layer.packageName} (${localVersion ?? 'invalid'} vs bundled ${bundledVersion}); using bundled copy\n`,
           )

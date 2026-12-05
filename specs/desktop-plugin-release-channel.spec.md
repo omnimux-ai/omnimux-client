@@ -19,3 +19,11 @@
 - 属性用例：`plugins/scripts/sync-release-policy.test.mjs`
 - 撤回后失败：运行 `node --test --test-name-pattern 'materializes the Host and compiled' plugins/scripts/sync-release-policy.test.mjs`，副本前端实际值为 `development`，断言预期为 `production`，命令退出 1。
 - 恢复后通过：同一命令通过，物化副本的两处渠道均为 `production`，原客户端未被改写。
+
+### 升级时残留旧中枢安装
+
+- 输入范围：正式桌面包升级后，Profile 中仍安装同版本或更早的中枢。旧版受管安装的依赖声明和模块链接可同时存在。
+- 性质：已按版本拒绝本地副本时，中枢入口直接解析到安装包内，Host 和客户端共享该来源。Profile 依赖与本地文件保留。
+- 属性用例：`app/dsh-desktop-next/tests/omnimux-updater/profiles-override.spec.ts`
+- 撤回后失败：运行 `corepack yarn vitest run tests/omnimux-updater/profiles-override.spec.ts -t 'anchors the stable Hub entry'`，同版本和较早版本都保留了裸包名 `omnimux`，两项断言失败。
+- 恢复后通过：同一用例的两种本地版本均指向包内中枢的文件 URL。
