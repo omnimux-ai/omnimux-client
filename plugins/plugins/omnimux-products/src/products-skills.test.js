@@ -37,6 +37,8 @@ describe('products-skills · bundled SKILL.md source of truth', () => {
     assert.match(brand.content, /brand_basic_info/)
     assert.match(brand.content, /content_angles/)
     assert.match(brand.content, /target_audience/)
+    assert.match(brand.content, /identity_and_product/)
+    assert.match(brand.content, /market_and_competition/)
     assert.match(brand.content, /JSON Schema/)
 
     const physical = skills.find((entry) => entry.name === PRODUCTS_PHYSICAL_IMPORT_SKILL)
@@ -135,7 +137,7 @@ describe('products-skills · bundled SKILL.md source of truth', () => {
     const candidates = await factories[0]().list()
     assert.deepEqual(
       candidates.map((c) => c.name),
-      [PRODUCTS_BRAND_STRATEGY_SKILL, PRODUCTS_PHYSICAL_IMPORT_SKILL],
+      ['products-brand-strategy', 'products-physical-import'],
     )
     assert.ok(candidates.every((c) => c.rank === 600))
   })
