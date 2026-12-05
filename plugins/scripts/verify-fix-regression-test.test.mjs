@@ -4,6 +4,7 @@ import { withFixtureRepo, runNodeCli, readRepoFile, REPO_ROOT } from './lib/git-
 import {
   NO_REGRESSION_TEST_SECTION,
   NO_REGRESSION_TEST_TRAILER,
+  REGRESSION_EVIDENCE_SECTION,
   hasMeaningfulAddedCode,
   isFixLabel,
   isFixSubject,
@@ -17,6 +18,34 @@ const PROD_FILE = 'plugins/plugins/omnimux/src/host/demo.js'
 const TEST_FILE = 'plugins/plugins/omnimux/src/host/demo.test.js'
 const SPEC_FILE = 'specs/fix-demo.spec.md'
 const CLI_PATH = `${REPO_ROOT}/scripts/verify-fix-regression-test.mjs`
+const PROPERTY_TEST = [
+  "import assert from 'node:assert/strict'",
+  "import { f } from './demo.js'",
+  'for (const input of [null, undefined]) assert.equal(f(input), 0)',
+  '',
+].join('\n')
+const PROPERTY_CASE = [
+  '### 缺省输入',
+  '- 输入范围：遍历调用时省略参数和显式传入 null 的两种输入。',
+  '- 性质：缺省值始终归一为 0。',
+  `- 属性用例：\`${TEST_FILE}\``,
+  `- 撤回后失败：在同一 Node 版本运行 node ${TEST_FILE}，首个样本的实际值 null，预期 0。`,
+  '- 恢复后通过：同一命令和两个输入均通过，退出码为 0。',
+].join('\n')
+const RETAINED_CASE = [
+  '### 原生窗口恢复',
+  '- 输入范围：关闭再打开具有已保存位置的原生窗口。',
+  '- 性质：窗口打开后保留原位置。',
+  `- 原回归：\`${TEST_FILE}\``,
+  '- 覆盖边界：原用例覆盖保存和读取的位置，真实窗口管理器的事件顺序依赖目标系统，当前夹具无法稳定重放。',
+].join('\n')
+const WAIVER_CASE = [
+  '### 原生签名',
+  '- 输入范围：有受支持签名身份的发布构建。',
+  '- 性质：签名产生可通过系统验签的安装包。',
+  '- 覆盖边界：签名身份和公证服务需要目标环境，当前没有可保留的自动用例，真机验签覆盖该发布路径。',
+].join('\n')
+const evidenceSpec = (...cases) => `# Demo\n\n## ${REGRESSION_EVIDENCE_SECTION}\n\n${cases.join('\n\n')}\n`
 
 test('路径与标题分类覆盖产品源码、测试、构建产物与标签', () => {
   assert.equal(isFixSubject('fix(canvas): prevent stale slot state'), true)
@@ -34,6 +63,9 @@ test('路径与标题分类覆盖产品源码、测试、构建产物与标签',
   assert.equal(isProductCodePath('app/dsh-community-market/src/index.ts'), true)
   assert.equal(isProductCodePath('app/dsh-desktop-next/scripts/build.mjs'), true)
   assert.equal(isProductCodePath('plugins/plugins/omnimux/scripts/build-client.mjs'), true)
+  assert.equal(isProductCodePath('plugins/plugins/omnimux-browser/extension/src/background/index.ts'), true)
+  assert.equal(isProductCodePath('plugins/plugins/omnimux-browser/extension/scripts/build.mjs'), true)
+  assert.equal(isProductCodePath('plugins/plugins/omnimux-browser/extension/src/background/index.test.ts'), false)
   assert.equal(isProductCodePath('plugins/scripts/verify-fix-regression-test.mjs'), true)
   assert.equal(isProductCodePath('plugins/scripts/auto-qa-gate.mjs'), true)
   assert.equal(isProductCodePath('plugins/plugins/omnimux/lib/client.js'), false)
@@ -78,13 +110,137 @@ test('fix 改动同时新增有效回归测试时通过', () => {
     repo.write(PROD_FILE, 'export const f = x => x\n')
     const base = repo.commit('chore: init')
     repo.write(PROD_FILE, 'export const f = x => x ?? 0\n')
-    repo.write(TEST_FILE, "import assert from 'node:assert/strict'\nassert.equal(0, 0)\n")
+    repo.write(TEST_FILE, PROPERTY_TEST)
     repo.commit('fix(omnimux): handle undefined input with regression test')
+
+    const testOnly = verifyFixRegressionTest({ root: repo.root, base })
+    assert.equal(testOnly.ok, false)
+    assert.equal(testOnly.status, 'missing-regression-evidence')
+    assert.deepEqual(testOnly.qualifiedTests, [TEST_FILE])
+
+    const passed = runNodeCli([TEST_FILE], { cwd: repo.root })
+    assert.equal(passed.status, 0)
+    repo.write(PROD_FILE, 'export const f = x => x\n')
+    const historical = runNodeCli([TEST_FILE], { cwd: repo.root })
+    assert.equal(historical.status, 1)
+    assert.match(historical.stderr, /null !== 0/)
+    repo.write(PROD_FILE, 'export const f = x => x ?? 0\n')
+
+    repo.write(SPEC_FILE, evidenceSpec(PROPERTY_CASE))
+    assert.equal(verifyFixRegressionTest({ root: repo.root, base }).status, 'missing-regression-evidence')
+    repo.commit('test: record property evidence')
 
     const result = verifyFixRegressionTest({ root: repo.root, base })
     assert.equal(result.ok, true)
     assert.equal(result.status, 'covered')
     assert.deepEqual(result.qualifiedTests, [TEST_FILE])
+    assert.deepEqual(result.evidence, [{ ref: SPEC_FILE, name: '缺省输入', mode: 'property', path: TEST_FILE, issues: [] }])
+  })
+})
+
+test('缺失、占位、重复字段或引用非本次强化的测试时，回归记录被拒绝', () => {
+  withFixtureRepo(repo => {
+    repo.write(PROD_FILE, 'export const f = x => x\n')
+    repo.write('scripts/old.test.mjs', 'export const original = true\n')
+    const base = repo.commit('chore: init')
+    repo.write(PROD_FILE, 'export const f = x => x ?? 0\n')
+    repo.write(TEST_FILE, PROPERTY_TEST)
+    repo.commit('fix: handle default values')
+
+    for (const key of ['输入范围', '性质', '撤回后失败', '恢复后通过']) {
+      repo.write(SPEC_FILE, evidenceSpec(PROPERTY_CASE.replace(new RegExp(`^- ${key}：.*$`, 'm'), `- ${key}：待补充`)))
+      repo.commit(`docs: leave ${key} as a placeholder`)
+      const result = verifyFixRegressionTest({ root: repo.root, base })
+      assert.equal(result.status, 'invalid-regression-evidence')
+      assert.deepEqual(result.evidence[0].issues, [`须填写 ${key}`])
+    }
+
+    repo.write(SPEC_FILE, evidenceSpec(PROPERTY_CASE.replace(TEST_FILE, 'scripts/old.test.mjs') + '\n- 性质：不能覆盖已填写的字段。'))
+    repo.commit('docs: reference an unchanged test and duplicate a field')
+    const result = verifyFixRegressionTest({ root: repo.root, base })
+    assert.equal(result.ok, false)
+    assert.deepEqual(result.evidence[0].issues, ['重复字段 性质', '属性用例须引用本次新增或强化的测试文件'])
+  })
+})
+
+test('旧证据、改标题和注释或代码块里的示例都不算本次记录', () => {
+  withFixtureRepo(repo => {
+    repo.write(PROD_FILE, 'export const f = x => x\n')
+    repo.write(SPEC_FILE, evidenceSpec(PROPERTY_CASE))
+    const base = repo.commit('chore: init with prior evidence')
+    repo.write(PROD_FILE, 'export const f = x => x ?? 0\n')
+    repo.write(TEST_FILE, PROPERTY_TEST)
+    repo.write(SPEC_FILE, evidenceSpec(PROPERTY_CASE.replace('### 缺省输入', '### 修改了标题')))
+    repo.write('specs/example.md', `<!--\n${evidenceSpec(PROPERTY_CASE)}-->\n\n## ${REGRESSION_EVIDENCE_SECTION}\n\n\`\`\`\`md\n\`\`\`md\n${PROPERTY_CASE}\n\`\`\`\n\`\`\`\`\n`)
+    repo.commit('fix: preserve defaults with no new visible evidence')
+    assert.equal(verifyFixRegressionTest({ root: repo.root, base }).status, 'missing-regression-evidence')
+
+    repo.write(SPEC_FILE, evidenceSpec(PROPERTY_CASE, '### 新用例只有标题'))
+    repo.commit('docs: add an incomplete entry beside a prior record')
+    const result = verifyFixRegressionTest({ root: repo.root, base })
+    assert.equal(result.status, 'invalid-regression-evidence')
+    assert.deepEqual(result.evidence.map(item => item.name), ['新用例只有标题'])
+  })
+})
+
+test('生成用例无法稳定复现时，可以保留修复前已有的原回归并写清覆盖边界', () => {
+  withFixtureRepo(repo => {
+    repo.write(PROD_FILE, 'export const f = x => x\n')
+    repo.write(TEST_FILE, "import assert from 'node:assert/strict'\nassert.equal(1, 1)\n")
+    const base = repo.commit('chore: init with native regression')
+    repo.write(PROD_FILE, 'export const f = x => x ?? 0\n')
+    repo.write(SPEC_FILE, evidenceSpec(RETAINED_CASE))
+    repo.commit('fix: preserve native window position')
+
+    const result = verifyFixRegressionTest({ root: repo.root, base })
+    assert.equal(result.ok, true)
+    assert.equal(result.status, 'retained')
+    assert.deepEqual(result.qualifiedTests, [])
+
+    const renamed = TEST_FILE.replace('demo.test.js', 'native-window.test.js')
+    repo.git(['mv', TEST_FILE, renamed])
+    repo.write(SPEC_FILE, evidenceSpec(RETAINED_CASE.replace(TEST_FILE, renamed)))
+    repo.commit('test: keep the old regression under a more precise name')
+    assert.equal(verifyFixRegressionTest({ root: repo.root, base }).status, 'retained')
+
+    repo.remove(renamed)
+    repo.write('scripts/new.test.mjs', PROPERTY_TEST.replace('./demo.js', `../${PROD_FILE}`))
+    repo.commit('test: unrelated coverage does not preserve the original regression')
+    const deleted = verifyFixRegressionTest({ root: repo.root, base })
+    assert.equal(deleted.status, 'invalid-regression-evidence')
+    assert.deepEqual(deleted.evidence[0].issues, ['原回归须引用修复前后都保留的测试文件'])
+
+    repo.write(SPEC_FILE, evidenceSpec(RETAINED_CASE
+      .replace(TEST_FILE, 'scripts/new.test.mjs')
+      .replace(/^- 覆盖边界：.*$/m, '- 覆盖边界：待验证')))
+    repo.commit('docs: a new test cannot stand in as the original')
+    const newOnly = verifyFixRegressionTest({ root: repo.root, base })
+    assert.equal(newOnly.ok, false)
+    assert.deepEqual(newOnly.evidence[0].issues, ['须填写 覆盖边界', '原回归须引用修复前后都保留的测试文件'])
+  })
+})
+
+test('PR 和队列压缩提交都能读取同一组属性与原回归记录', () => {
+  withFixtureRepo(repo => {
+    const nativeTest = TEST_FILE.replace('demo.test.js', 'native.test.js')
+    repo.write(PROD_FILE, 'export const f = x => x\n')
+    repo.write(nativeTest, "import assert from 'node:assert/strict'\nassert.equal(1, 1)\n")
+    const base = repo.commit('chore: init')
+    repo.git(['switch', '-c', 'candidate'])
+    repo.write(PROD_FILE, 'export const f = x => x ?? 0\n')
+    repo.write(TEST_FILE, PROPERTY_TEST)
+    repo.write(SPEC_FILE, evidenceSpec(PROPERTY_CASE, RETAINED_CASE.replace(TEST_FILE, nativeTest)))
+    repo.commit('update window defaults and regression records')
+    const prResult = verifyFixRegressionTest({ root: repo.root, base, prTitle: 'fix: preserve window defaults' })
+    assert.equal(prResult.ok, true)
+    assert.deepEqual(prResult.evidence.map(item => item.mode), ['property', 'retained'])
+
+    repo.git(['switch', 'main'])
+    repo.git(['merge', '--squash', 'candidate'])
+    repo.commit('fix: preserve window defaults (#42)')
+    const queueResult = verifyFixRegressionTest({ root: repo.root, base })
+    assert.equal(queueResult.ok, true)
+    assert.deepEqual(queueResult.evidence, prResult.evidence)
   })
 })
 
@@ -184,8 +340,11 @@ test('已提交的 spec 无回归测试声明与 commit trailer 可显式豁免�
     assert.equal(tooShort.ok, false)
 
     // 新增足够详细的已提交 spec 声明 → 放行
-    repo.write('specs/short.spec.md', `# valid\n\n## ${NO_REGRESSION_TEST_SECTION}\n\n仅涉及 macOS Developer ID 签名环境脚本，无单测环境；已在真机完成完整签名与公证链路验证。\n`)
+    repo.write('specs/short.spec.md', `# Valid\n\n## ${NO_REGRESSION_TEST_SECTION}\n\n仅涉及 macOS Developer ID 签名环境脚本，无单测环境；已在真机完成完整签名与公证链路验证。\n`)
     repo.commit('fix(omnimux): add committed waiver')
+    assert.equal(verifyFixRegressionTest({ root: repo.root, base }).status, 'missing-regression-evidence')
+    repo.write('specs/short.spec.md', `${evidenceSpec(WAIVER_CASE)}\n## ${NO_REGRESSION_TEST_SECTION}\n\n仅涉及 macOS Developer ID 签名环境脚本，无单测环境；已在真机完成完整签名与公证链路验证。\n`)
+    repo.commit('docs: describe the scope and limits of the workaround')
     const waivedBySpec = verifyFixRegressionTest({ root: repo.root, base })
     assert.equal(waivedBySpec.ok, true)
     assert.equal(waivedBySpec.status, 'waived')
@@ -196,6 +355,7 @@ test('已提交的 spec 无回归测试声明与 commit trailer 可显式豁免�
     repo.write(PROD_FILE, 'export const f = x => x\n')
     const base = repo.commit('chore: init')
     repo.write(PROD_FILE, 'export const f = x => x ?? 0\n')
+    repo.write(SPEC_FILE, evidenceSpec(WAIVER_CASE))
     repo.commit(`fix(omnimux): native notarization tweak\n\n${NO_REGRESSION_TEST_TRAILER}: 仅涉及签名工具链外部环境调用，已在真机打包实测并附上公证日志。`)
 
     const waivedByTrailer = verifyFixRegressionTest({ root: repo.root, base })
@@ -224,11 +384,13 @@ test('CLI 解析环境变量与退出码行为一致', () => {
     assert.match(failed.stdout, /阻断/)
     assert.match(failed.stdout, /AGENTS\.md#一坑一测试/)
 
-    repo.write(TEST_FILE, "import assert from 'node:assert/strict'\nassert.equal(0, 0)\n")
+    repo.write(TEST_FILE, PROPERTY_TEST)
+    repo.write(SPEC_FILE, evidenceSpec(PROPERTY_CASE))
     repo.commit('test(omnimux): add regression test')
     const passed = runNodeCli([CLI_PATH, repo.root, base])
     assert.equal(passed.status, 0)
     assert.match(passed.stdout, /已包含有效回归测试/)
+    assert.match(passed.stdout, /回归记录通过结构校验/)
   })
 })
 
@@ -247,4 +409,5 @@ test('quality-gate.yml 真实执行 fix 回归测试门禁与其单测（元门�
     executed.some(line => /^node\s+scripts\/verify-fix-regression-test\.mjs\b/.test(line)),
     'quality-gate.yml must execute verify-fix-regression-test.mjs',
   )
+  assert.ok(executed.includes('node scripts/verify-fix-regression-test.mjs . "$QA_BASE" --head "$QA_HEAD"'))
 })
