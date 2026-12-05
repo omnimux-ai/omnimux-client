@@ -6,7 +6,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync, execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -463,6 +463,28 @@ test('verified squash cleanup: batch clean discovers and verifies an actual squa
   assert.equal(git('branch', '--list', cleanupBranch), '')
 })
 
+test('verified squash cleanup: preserves nested worktrees and both branches', (t) => {
+  for (const action of ['remove', 'ship', 'clean']) {
+    const { git, worktree, head, run } = squashedCleanupFixture(t, 'valid same-file parallel PR')
+    const nested = join(worktree, '.worktrees', 'child "draft"')
+    const childBranch = 'agent/nested-draft'
+    git('worktree', 'add', '-b', childBranch, nested)
+    const childHead = git('-C', nested, 'rev-parse', 'HEAD')
+    writeFileSync(join(nested, 'unsaved.txt'), 'child draft\n')
+    assert.equal(git('-C', worktree, 'status', '--porcelain'), '')
+
+    const result = run(action, action === 'clean' ? [] : undefined)
+    assert.equal(result.status, 1, `${action}: ${result.stdout}\n${result.stderr}`)
+    assert.match(result.stderr, /contains a registered worktree/)
+    assert.equal(readFileSync(join(nested, 'unsaved.txt'), 'utf8'), 'child draft\n')
+    const registered = git('worktree', 'list', '--porcelain', '-z').split('\0')
+    assert.ok(registered.includes(`worktree ${realpathSync(worktree)}`))
+    assert.ok(registered.includes(`worktree ${realpathSync(nested)}`))
+    assert.equal(git('rev-parse', `refs/heads/${cleanupBranch}`), head)
+    assert.equal(git('rev-parse', `refs/heads/${childBranch}`), childHead)
+  }
+})
+
 test('verified squash cleanup: batch clean preserves the index of an unavailable worktree', (t) => {
   const { fixture, repo, bin, git } = createFixture(t, { withContract: false })
   const worktree = join(repo, '.worktrees/temporarily-unavailable')
@@ -487,6 +509,49 @@ test('verified squash cleanup: batch clean preserves the index of an unavailable
   renameSync(parked, worktree)
   assert.equal(git('-C', worktree, 'show', ':saved.txt'), 'staged content')
   assert.equal(readFileSync(join(worktree, 'saved.txt'), 'utf8'), 'unstaged content\n')
+})
+
+test('verified squash cleanup: batch clean preserves the SAG index of an unavailable detached worktree', (t) => {
+  const { fixture, repo, bin, git } = createFixture(t, { withContract: false })
+  const worktree = join(repo, '.worktrees/detached-draft')
+  const parked = join(fixture, 'parked-detached')
+  const sagRoot = join(fixture, 'sag-data')
+  const detachedIndex = join(sagRoot, 'detached-index')
+  const orphanIndex = join(sagRoot, 'orphan-index')
+  git('worktree', 'add', '--detach', worktree)
+  const gitdir = git('-C', worktree, 'rev-parse', '--absolute-git-dir')
+  for (const [index, path] of [[detachedIndex, realpathSync(worktree)], [orphanIndex, join(realpathSync(repo), '.worktrees/removed')]]) {
+    mkdirSync(index, { recursive: true })
+    writeFileSync(join(index, 'worktree.path'), `${path}\n`)
+    writeFileSync(join(index, 'repo.root'), `${realpathSync(repo)}\n`)
+  }
+  copyFileSync(join(root, 'scripts/sag-worktree.mjs'), join(repo, 'scripts/sag-worktree.mjs'))
+  writeFileSync(join(bin, 'sag'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+  renameSync(worktree, parked)
+  mockCleanupPr(bin, [])
+  const clean = () => spawnSync('/bin/bash', ['scripts/worktree.sh', 'clean'], {
+    cwd: repo,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH}`,
+      OMNIMUX_SAG_INDEX: '1',
+      OMNIMUX_SAG_GC: '1',
+      SAG_WORKTREE_BIN: '',
+      SAG_WT_HOME: sagRoot,
+    },
+  })
+  const unavailable = clean()
+  assert.equal(existsSync(detachedIndex), true, 'the registered worktree SAG index must survive')
+  assert.equal(unavailable.status, 1, `${unavailable.stdout}\n${unavailable.stderr}`)
+  assert.match(git('worktree', 'list', '--porcelain'), /detached-draft/)
+  assert.equal(existsSync(join(gitdir, 'index')), true)
+
+  renameSync(parked, worktree)
+  const available = clean()
+  assert.equal(available.status, 0, `${available.stdout}\n${available.stderr}`)
+  assert.equal(existsSync(detachedIndex), true)
+  assert.equal(existsSync(orphanIndex), false, 'an unregistered orphan is still collectible')
 })
 
 function assertUnsubmittedWorktreePreserved(t, action) {

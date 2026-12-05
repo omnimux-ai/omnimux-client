@@ -730,15 +730,29 @@ cleanup_worktree_status() {
   git -C "$1" status --porcelain --untracked-files=normal --ignore-submodules=none
 }
 
+check_cleanup_registration() {
+  local wt="$1" entry registered=0
+  while IFS= read -r -d '' entry; do
+    case "${entry}" in
+      "worktree ${wt}") registered=1 ;;
+      "worktree ${wt}/"*)
+        printf 'worktree.sh: %s contains a registered worktree: %s\n' "${wt}" "${entry#worktree }" >&2
+        return 1
+        ;;
+    esac
+  done
+  [ "${registered}" -eq 1 ]
+}
+
 require_clean_task_worktree() {
-  local wt="$1" registered status
+  local wt="$1" status
   if [ "${wt}" = "${ROOT}" ] || [ "${wt}" = "${PRIMARY_ROOT}" ]; then
     echo "worktree.sh: cannot remove the current or primary checkout" >&2
     return 1
   fi
-  if ! registered=$(git -C "${PRIMARY_ROOT}" worktree list --porcelain) ||
-     ! grep -Fxq "worktree ${wt}" <<< "${registered}"; then
-    echo "worktree.sh: cannot confirm the registered task worktree ${wt}" >&2
+  # Git's ordinary removal can recurse into ignored, nested worktrees.
+  if ! git -C "${PRIMARY_ROOT}" worktree list --porcelain -z | check_cleanup_registration "${wt}"; then
+    echo "worktree.sh: cannot verify safe removal of ${wt}; worktree and branch retained" >&2
     return 1
   fi
   if ! status=$(cleanup_worktree_status "${wt}"); then
@@ -1130,6 +1144,12 @@ cmd_clean() {
 clean_one() {
   local wt="$1" branch="$2" target="$3" github_repo="$4" head status
   if [ "${wt}" = "${ROOT}" ] || [ "${wt}" = "${PRIMARY_ROOT}" ]; then return 0; fi
+
+  # An unavailable checkout can still own an index, even in detached HEAD.
+  if [ ! -d "${wt}" ]; then
+    echo "worktree.sh: cannot read ${wt}; registered worktree and its indexes retained" >&2
+    return 1
+  fi
 
   # Limit the sweep to the task paths owned by this repository.
   case "${wt}" in

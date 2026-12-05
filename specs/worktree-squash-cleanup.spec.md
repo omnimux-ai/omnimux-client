@@ -48,6 +48,22 @@
 - 撤回后失败：在 `930b7a30` 运行 `batch clean preserves the index of an unavailable worktree` 用例。`clean` 返回 1，但仍通过全仓 `prune` 删除该登记，工作树列表断言失败。
 - 恢复后通过：同一用例中，`clean` 返回 1，登记、暂存索引及文件版本均保留，断言通过。
 
+### 清理父工作树时连带删除子任务
+
+- 输入范围：父任务已压缩合入且核对证据完整，Git 在其忽略目录内还登记了独立的子工作树，子任务有未提交文件。
+- 性质：`remove`、`ship` 和 `clean` 都应拒绝删除该父工作树，保留两棵工作树、两条分支及子任务未提交的文件。
+- 属性用例：`plugins/scripts/worktree-primary-cleanliness.test.mjs`
+- 撤回后失败：在 `34df8df4` 运行 `preserves nested worktrees and both branches`。`remove` 成功删除父任务及嵌套目录，退出码断言失败。
+- 恢复后通过：三个入口均拒绝删除，父子工作树登记、分支 SHA 和子任务文件均可读。
+
+### 批量清理回收离线的分离工作树索引
+
+- 输入范围：启用 SAG 回收，Git 仍登记的分离 HEAD 工作树暂时离线，另有一份归属本仓且未登记的孤儿索引。
+- 性质：工作树暂不可用时，`clean` 应保留其 Git 登记、暂存索引和 SAG 索引。目录恢复后，已登记的索引应继续保留，真正的孤儿索引可回收。
+- 属性用例：`plugins/scripts/worktree-primary-cleanliness.test.mjs`
+- 撤回后失败：在 `34df8df4` 运行 `SAG index of an unavailable detached worktree`。`clean` 回收了已登记的工作树索引，触发索引存在性断言失败。
+- 恢复后通过：目录离线时命令报告未完成，索引保留。恢复目录后命令通过，仅回收孤儿索引。使用临时 SAG 数据和空服务桩验证，未操作真实用户索引或运行 SAG 服务。
+
 ## 旧标准变更
 
 原收尾用例要求强制删除或覆盖未跟踪的规格草稿，与新规则冲突。更新后的源码门禁要求使用 Git 的普通删除，实跑用例断言锁定、脏数据与证明不足时的保留结果。
