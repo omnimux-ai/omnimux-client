@@ -667,6 +667,36 @@ describe('Clip Host media reconcile and verified HTTP byte streaming (AC-CMU-01 
     assert.equal(h.draftRevision(), revision + 1)
   })
 
+  it('reports the project revision read by both writes and no-op reconcile replays', async () => {
+    const h = await mountReconcileRetryFixture()
+    const initialRevision = h.load().revision
+    const action = { action: 'import_upstream', sourceNodeId: h.sourceNodeId }
+    const first = await h.applyActions(action)
+    assert.equal(first.status, 200)
+    const imported = await first.json()
+    assert.equal(imported.baseRevision, initialRevision)
+    assert.equal(imported.revision, initialRevision + 1)
+
+    const { project, revision } = h.load()
+    const saved = await h.saveProject({ ...project, name: 'Another editor saved this name' }, revision)
+    assert.equal(saved.status, 200)
+    const replay = await h.applyActions(action)
+    assert.equal(replay.status, 200)
+    const result = await replay.json()
+    assert.equal(result.baseRevision, revision + 1)
+    assert.equal(result.revision, revision + 1)
+    assert.deepEqual(result.importedMediaIds, imported.importedMediaIds)
+    assert.equal(result.project.name, 'Another editor saved this name')
+
+    const noOp = await h.applyActions({ action: 'auto_upgrade_legacy', mediaId: imported.importedMediaIds[0] })
+    assert.equal(noOp.status, 200)
+    const receipt = await noOp.json()
+    assert.equal(receipt.baseRevision, revision + 1)
+    assert.equal(receipt.revision, revision + 1)
+    assert.deepEqual(receipt.upgradedMediaIds, [])
+    assert.equal(receipt.project, undefined)
+  })
+
   it('AC-CMU-01: auto-upgrades 3 unsigned legacy videos + 1 audio with .backups/ snapshot and streams verified bytes with Range & ETag', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'clip-reconcile-ac1-'))
     temps.push(dir)

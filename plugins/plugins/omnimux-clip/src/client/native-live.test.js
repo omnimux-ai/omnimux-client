@@ -431,7 +431,7 @@ test('canvas relink adopts the Host source identity in the saved project snapsho
   assert.deepEqual(restored.omnimuxSource.handle, handle)
 })
 
-async function checkReconciledMediaSave(t, { sameContent, pointerRetry = false, competingMedia = false }) {
+async function checkReconciledMediaSave(t, { sameContent, pointerRetry = false, competingMedia = false, remoteEdit } = {}) {
   const originalDigest = createHash('sha256').update('test video').digest('hex')
   const nextDigest = sameContent ? originalDigest : createHash('sha256').update('new video').digest('hex')
   const originalSource = {
@@ -450,7 +450,7 @@ async function checkReconciledMediaSave(t, { sameContent, pointerRetry = false, 
   const [initialItem] = initial.project.mediaLibrary.items
   const changed = { ...initialItem, omnimuxSource: nextSource, sourceRef: { kind: 'indexeddb', key: media.id, digest: nextDigest } }
   const remoteProject = { ...initial.project, mediaLibrary: { items: [changed] } }
-  let remote = { project: initial.project, binding, revision: 1 }
+  let remote = { project: initial.project, binding, revision: remoteEdit ? 2 : 1 }
   let local
   let remoteReads = 0
   const { writeHost } = createClipPersistence({
@@ -474,28 +474,51 @@ async function checkReconciledMediaSave(t, { sameContent, pointerRetry = false, 
       async readHost() { remoteReads++; return remote },
       readLocal: async () => null,
       writeLocal: async record => { local = record },
+      backupLocal: async () => {},
       writeHost,
       async reconcileMedia(projectId, request) {
         assert.equal(projectId, project.id)
         assert.equal(request.mode, 'apply')
         entered.resolve()
         await finish.promise
+        if (remoteEdit) {
+          const confirmed = { revision: remote.revision, upgradedMediaIds: [], importedMediaIds: [] }
+          if (remoteEdit === 'auto') return { ...confirmed, baseRevision: remote.revision }
+          if (remoteEdit === 'legacy') return { ...confirmed, project: remote.project, importedMediaIds: [media.id] }
+          return { ...confirmed, baseRevision: remote.revision, project: remote.project, importedMediaIds: [media.id] }
+        }
+        if (pointerRetry) return { baseRevision: 2, revision: 2, upgradedMediaIds: [], importedMediaIds: [] }
         remote = { project: remoteProject, binding, revision: 2 }
-        return pointerRetry
-          ? { revision: 2, upgradedMediaIds: [], importedMediaIds: [] }
-          : { project: remoteProject, revision: 2, upgradedMediaIds: [media.id], importedMediaIds: [] }
+        return { project: remoteProject, baseRevision: 1, revision: 2, upgradedMediaIds: [media.id], importedMediaIds: [] }
       },
     },
-    native: { ...nativeEditorState, async load() {} },
+    native: {
+      ...nativeEditorState,
+      async load(record) {
+        if (record.revision === 2 && pointerRetry) {
+          const recovered = { ...changed, missing: true, isPlaceholder: true }
+          store().loadProject({ ...record.project, mediaLibrary: { items: [recovered] } })
+        }
+      },
+    },
     workbench: () => ({ getActiveSurface: () => ({ tabId: CANVAS_TAB, instanceId: 'canvas', sessionId: 'session', panelOpen: true }) }),
     document: { visibilityState: 'visible' },
   })
   t.after(() => { finish.resolve(); session.dispose() })
   session.add({ id: 'canvas', tabId: CANVAS_TAB, mode: 'canvas', getCanvas: () => binding, isVisible: () => true })
   await session.getWaiting()
-  const action = pointerRetry
+  if (remoteEdit) {
+    const addedTrack = { id: 'remote-audio', name: 'Remote audio', type: 'audio', clips: [] }
+    const timeline = { ...initial.project.timeline, tracks: [...initial.project.timeline.tracks, addedTrack] }
+    const editedProject = { ...initial.project, timeline }
+    await writeHost({ project: editedProject, binding, localBaseRevision: 2, revision: 3 })
+  } else if (pointerRetry) {
+    remote = { project: remoteProject, binding, revision: 2 }
+  }
+  const action = pointerRetry || remoteEdit === 'auto'
     ? { action: 'auto_upgrade_legacy', mediaId: media.id }
-    : { action: 'sync_from_upstream', mediaId: media.id, sourceNodeId: 'replacement' }
+    : remoteEdit ? { action: 'import_upstream', sourceNodeId: 'original' }
+      : { action: 'sync_from_upstream', mediaId: media.id, sourceNodeId: 'replacement' }
   const reconcile = session.applyMediaReconcile([action])
   await entered.promise
   if (competingMedia) {
@@ -505,6 +528,17 @@ async function checkReconciledMediaSave(t, { sameContent, pointerRetry = false, 
     useProjectStore.setState({ project: { ...store().project, name: 'Edited during the request' } })
   }
   finish.resolve()
+  if (remoteEdit) {
+    await assert.rejects(reconcile, { code: 'REVISION_CONFLICT' })
+    assert.equal(session.getSnapshot().conflict, true)
+    assert.equal(session.getOwner().record.localBaseRevision, 2)
+    assert.equal(session.getOwner().conflict.revision, 3)
+    assert.equal(local.project.name, 'Edited during the request')
+    assert.equal((await session.save()).synchronized, false)
+    assert.equal(remote.project.timeline.tracks.some(track => track.id === 'remote-audio'), true)
+    assert.equal(remote.revision, 3)
+    return
+  }
   if (competingMedia) {
     await assert.rejects(reconcile, { code: 'REVISION_CONFLICT' })
     assert.equal(session.getSnapshot().conflict, true)
@@ -516,7 +550,17 @@ async function checkReconciledMediaSave(t, { sameContent, pointerRetry = false, 
     assert.equal(remote.revision, 2)
     return
   }
-  await reconcile
+  if (pointerRetry) {
+    await assert.rejects(reconcile, { code: 'REVISION_CONFLICT' })
+    assert.equal(session.getSnapshot().conflict, true)
+  } else {
+    await reconcile
+  }
+  assert.equal(remoteReads, pointerRetry ? 2 : 1)
+  if (pointerRetry) {
+    assert.equal(await session.resolveConflict('host'), true)
+    assert.equal(remoteReads, 3)
+  }
 
   if (!sameContent) {
     t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }))
@@ -533,7 +577,6 @@ async function checkReconciledMediaSave(t, { sameContent, pointerRetry = false, 
   assert.equal(Boolean(live.isPlaceholder), !sameContent)
   assert.equal(local.localBaseRevision, 2)
   assert.equal(local.revision, pointerRetry ? 2 : 3)
-  assert.equal(remoteReads, pointerRetry ? 2 : 1)
   const editedName = pointerRetry ? 'Edited after failed hydration' : 'Edited during the request'
   if (pointerRetry) useProjectStore.setState({ project: { ...store().project, name: editedName } })
   else assert.equal(local.project.name, editedName)
@@ -558,6 +601,18 @@ test('a pointer retry without a project loads the confirmed media before a subse
 
 test('competing writes to the same media enter conflict without overwriting either version', async t => {
   await checkReconciledMediaSave(t, { sameContent: true, competingMedia: true })
+})
+
+test('an import replay cannot adopt a revision created by a track edit in another window', async t => {
+  await checkReconciledMediaSave(t, { sameContent: true, remoteEdit: 'import' })
+})
+
+test('a no-op media repair cannot adopt another window’s track edit through a follow-up read', async t => {
+  await checkReconciledMediaSave(t, { sameContent: true, remoteEdit: 'auto' })
+})
+
+test('a legacy reconcile response without a read revision cannot advance the saved base', async t => {
+  await checkReconciledMediaSave(t, { sameContent: true, remoteEdit: 'legacy' })
 })
 
 test('an explicit relink hydrates the reconciled placeholder and clamps the existing trim', async t => {

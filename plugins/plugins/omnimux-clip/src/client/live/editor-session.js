@@ -695,24 +695,27 @@ export function createEditorSession({ storage, native, workbench, document, onEr
       if (disposed || !ownedNativeProject(owner)) throw new LiveClipError('EDITOR_NOT_VISIBLE', 'The Clip editor is not active.')
       if (!isClipRevision(result?.revision)) throw new LiveClipError('EDIT_FAILED', 'Clip Host did not confirm the media revision.')
       const revision = result.revision
+      // A legacy Host can confirm a no-op at our current revision, but cannot prove an advance.
+      const receiptBase = result.baseRevision === undefined ? revision : result.baseRevision
+      const matchesBase = receiptBase === base.localBaseRevision && revision >= receiptBase
       const mediaIds = new Set([...(result.upgradedMediaIds ?? []), ...(result.importedMediaIds ?? [])])
       let host = result.project ? { project: result.project, revision, binding: base.binding } : undefined
       if (!host && (revision !== base.localBaseRevision || mediaIds.size)) {
-        // A retried pointer write may return the newer revision without a media payload.
         host = await storage.readHost(projectId)
-        for (const action of actions ?? []) if (action.mediaId) mediaIds.add(action.mediaId)
       }
       if (disposed || !ownedNativeProject(owner)) throw new LiveClipError('EDITOR_NOT_VISIBLE', 'The Clip editor is not active.')
       capture(owner)
       const latest = owner.record
       const hostItems = host?.project?.mediaLibrary?.items?.filter(item => mediaIds.has(item.id)) ?? []
-      if (revision < base.localBaseRevision || revision > base.localBaseRevision + 1
+      if (!matchesBase
         || (host && (host.revision !== revision || host.project?.id !== projectId))
         || (revision !== base.localBaseRevision && !hostItems.length) || hostItems.length !== mediaIds.size
         || hostItems.some(item => mediaChangedSince(base, latest, item.id))) {
-        owner.conflict = host ?? await storage.readHost(projectId) ?? { revision: 0 }
+        const remote = host?.project?.id === projectId ? host : await storage.readHost(projectId)
+        owner.conflict = remote ?? { revision: 0 }
         owner.status = undefined
         show(owner)
+        if (needsSave(owner)) await storage.writeLocal(owner.record)
         throw new LiveClipError('REVISION_CONFLICT', 'The Clip project or media changed during reconciliation.')
       }
       if (hostItems.length) {

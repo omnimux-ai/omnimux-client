@@ -603,6 +603,7 @@ export async function reconcileProjectMedia(
   ]
   return {
     projectId: id,
+    baseRevision: envelope.revision,
     revision: saved.revision,
     upgradedMediaIds,
     importedMediaIds,
