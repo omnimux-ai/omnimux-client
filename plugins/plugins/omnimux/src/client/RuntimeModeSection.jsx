@@ -56,6 +56,8 @@ function formatAgentError(t, errorOrCode) {
       return t('runtime.composerModelsUnavailable')
     case 'composer-default-unavailable':
       return t('runtime.composerDefaultUnavailable')
+    case 'composer-default-in-progress':
+      return t('runtime.composerDefaultInProgress')
     case 'runtime-settings-conflict':
       return t('runtime.agentSettingsConflict')
     case 'runtime-settings-unavailable':
@@ -234,6 +236,7 @@ function AgentPanel({
   t, scope, value, busy, setBusy, error, setError, notice, setNotice, onVerified, active,
   showEmptyState = false, showInstallSummary = true,
 }) {
+  const isOnboarding = typeof onVerified === 'function'
   const [agents, setAgents] = useState([])
   const [scanPhase, setScanPhase] = useState('loading')
   const [scanning, setScanning] = useState(true)
@@ -391,15 +394,16 @@ function AgentPanel({
     }
   }, [active, autoRefresh])
 
-  // Hydrate an in-flight OAuth attempt when reopening settings for the selected agent.
+  // Resume authorization in the surface that requested it.
   useEffect(() => {
     if (!selectedAgent) return
     const row = agents.find((item) => item && item.id === selectedAgent)
     const activeAttempt = row?.subscription?.activeOAuth
-    if (activeAttempt && ACTIVE_OAUTH_STATUSES.has(activeAttempt.status)) {
+    const sameSurface = activeAttempt?.onboarding === isOnboarding && activeAttempt?.composerOnly === !isOnboarding
+    if (sameSurface && ACTIVE_OAUTH_STATUSES.has(activeAttempt.status)) {
       setOAuthAttempt((prev) => (prev && prev.attemptId === activeAttempt.attemptId ? prev : activeAttempt))
     }
-  }, [agents, selectedAgent])
+  }, [agents, selectedAgent, isOnboarding])
 
   const settleAuthorized = useCallback(async (agentId) => {
     if (typeof onVerified === 'function') {
@@ -697,7 +701,7 @@ function AgentPanel({
     setError('')
     setNotice(t('runtime.testingConnection'))
     try {
-      if (!hasSubscription && selectedAuth && selectedAuth.state === 'signed-out' && selectedAuth.loginSupported === true) {
+      if ((!requireComposer || !hasSubscription) && selectedAuth?.state === 'signed-out' && selectedAuth.loginSupported === true) {
         const login = await api('/omnimux/agents/login', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -797,7 +801,6 @@ function AgentPanel({
   const selectedUpdate = selected && updates[selected.id] && typeof updates[selected.id] === 'object' ? updates[selected.id] : null
   const showSelectedUpdate = selectedUpdate !== null && selectedUpdate.state === 'available' && selectedUpdate.supported === true
   const updateVersion = selectedUpdate && typeof selectedUpdate.latest === 'string' ? selectedUpdate.latest : ''
-  const isOnboarding = typeof onVerified === 'function'
   const footerPlan = resolveAgentFooterPlan({ selected, selectedOAuth })
   const hasLocalTool = !isOnboarding && selected?.installed === true
   const canSaveLocalTool = hasLocalTool && !selectedOAuth

@@ -60,8 +60,8 @@ superseded_by: null
 - **功能域**：中枢官方服务、品牌/设置、社媒路由、模型调用、官方 Seams。
 - 已注册官方工具和工作台工具。中枢通过同一事件 WebSocket 识别已认证窗口。对话首轮采用新鲜且唯一的剪辑视口摘要。剪辑实时指令按窗口定向，`clip_*` 不走工作面自动切换。[实时控制契约](clip-live-control.md#可见入口编辑权和对话上下文)
 - **线路目录**：中枢按网关目录向画布提供官方线路顺序及默认标记。图片、视频和音频工具提交新任务时使用指定线路或目录默认。目录已发布 `default_group` 或 `group_order` 但没有可用默认时，提交方须用 `group` 或单项 `allowed_groups` 选定一条线路。未选线返回 `unknown-group`。[目录和协议](canvas-generation.md#目录和协议)
-- **本机 CLI 目录**：设置和主对话框读取宿主已注册的 CLI 模型。`omnimux_text_complete` 跟随本机 CLI 线路时复用同一宿主模型目录。Qwen Code 通过 ACP 选定并核对模型，支持纯文本会话。[接入与验证](../../../specs/cli-model-catalog.spec.md)
-- 安装探测、登录和本机文字执行共用 CLI 启动配置。主聊天连接通过会话模型目录确认目标渠道可用。[本机 CLI 接入](local-agent-connection.md)
+- 设置页的本机文字选择读取 CLI 模型，主对话框读取宿主会话模型目录。`omnimux_text_complete` 显式使用本机文字线路时按已保存的 CLI 执行，订阅线路读取宿主目录。Qwen Code 通过 ACP 选定并核对指定模型。[接入与验证](../../../specs/cli-model-catalog.spec.md)
+- 安装探测、登录和本机文字执行共用 CLI 启动配置。主聊天连接通过会话模型目录确认目标渠道可用，本机文字线路使用 CLI 自身的登录状态。[本机 CLI 接入](local-agent-connection.md)
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|

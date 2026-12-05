@@ -23,6 +23,8 @@ function publicViewOf(attempt) {
     agentId: attempt.agentId,
     providerId: attempt.providerId,
     mode: attempt.mode,
+    composerOnly: attempt.composerOnly,
+    onboarding: attempt.onboarding,
     status: attempt.status,
     cancellable: ACTIVE_STATUSES.has(attempt.status) && !attempt.committing,
     notice: attempt.notice ? { ...attempt.notice } : null,
@@ -151,12 +153,20 @@ export function createAgentOAuthManager(deps = {}) {
     const requestedMode = typeof input?.mode === 'string' && spec.oauthMethods.includes(input.mode)
       ? input.mode
       : spec.oauthMethods[0]
+    const requestedModel = typeof input?.model === 'string' ? input.model.trim() : ''
+    const composerOnly = input?.composerOnly === true
+    const onboarding = input?.onboarding === true
+    const setAsDefault = input?.setAsDefault !== false
     const existing = latestByAgent.get(spec.agentId)
     if (existing && ACTIVE_STATUSES.has(existing.status)) {
-      if (existing.committing || existing.mode === requestedMode) {
+      if (existing.mode === requestedMode && existing.model === requestedModel
+        && existing.composerOnly === composerOnly && existing.onboarding === onboarding
+        && existing.setAsDefault === setAsDefault) {
         return { ok: true, ...publicViewOf(existing) }
       }
+      if (existing.committing) return { ok: false, error: 'composer-default-in-progress' }
       await cancelAttempt(existing)
+      return start(input)
     }
 
     const controller = new AbortController()
@@ -171,10 +181,10 @@ export function createAgentOAuthManager(deps = {}) {
       providerId: spec.providerId,
       recordKey: spec.recordKey,
       mode: requestedMode,
-      model: typeof input?.model === 'string' ? input.model.trim() : '',
-      composerOnly: input?.composerOnly === true,
-      onboarding: input?.onboarding === true,
-      setAsDefault: input?.setAsDefault !== false,
+      model: requestedModel,
+      composerOnly,
+      onboarding,
+      setAsDefault,
       status: 'starting',
       notice: null,
       pendingPrompt: null,

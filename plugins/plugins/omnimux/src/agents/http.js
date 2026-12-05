@@ -703,7 +703,8 @@ export function registerAgentRoutes(webServer, deps = {}) {
           onboarding: body?.onboarding === true,
           setAsDefault: body?.setAsDefault !== false,
         })
-        const status = result.ok ? 200 : (result.error === 'authorization-unavailable' ? 503 : 400)
+        const statuses = { 'authorization-unavailable': 503, 'composer-default-in-progress': 409 }
+        const status = result.ok ? 200 : statuses[result.error] ?? 400
         sendJson(res, status, result)
       } catch (error) {
         const status = typeof error?.status === 'number' ? error.status : 500

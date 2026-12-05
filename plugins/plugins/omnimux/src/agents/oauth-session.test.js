@@ -3,6 +3,40 @@ import { describe, it } from 'node:test'
 import { createAgentOAuthManager } from './oauth-session.js'
 
 describe('createAgentOAuthManager', () => {
+  it('resumes matching attempts and replaces a same-mode attempt from another setup surface', async () => {
+    let completed
+    const manager = createAgentOAuthManager({
+      getAuthorization: () => ({
+        async begin({ interaction }) {
+          await interaction.prompt({ kind: 'text', message: 'fixture authorization code' })
+          return { status: 'authorized' }
+        },
+      }),
+      onAuthorized: async ({ composerOnly, onboarding }) => {
+        completed = { composerOnly, onboarding }
+        return { ok: true }
+      },
+    })
+    const onboarding = { agentId: 'codex', mode: 'browser', onboarding: true }
+    try {
+      const first = await manager.start(onboarding)
+      assert.equal((await manager.start(onboarding)).attemptId, first.attemptId)
+      const settings = await manager.start({ agentId: 'codex', mode: 'browser', composerOnly: true })
+      assert.notEqual(settings.attemptId, first.attemptId)
+      assert.equal(manager.status({ attemptId: first.attemptId }).status, 'cancelled')
+      assert.equal(settings.composerOnly, true)
+      assert.equal(settings.onboarding, false)
+      const submitted = manager.submit({
+        attemptId: settings.attemptId, promptId: settings.pendingPrompt.promptId, value: 'fixture-code',
+      })
+      assert.equal(submitted.ok, true)
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.deepEqual(completed, { composerOnly: true, onboarding: false })
+    } finally {
+      manager.dispose()
+    }
+  })
+
   it('auto-selects browser method, exposes auth URL, activates route, and emits hubEvents', async () => {
     const events = []
     let finishFlow = null

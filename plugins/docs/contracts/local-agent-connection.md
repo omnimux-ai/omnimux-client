@@ -20,11 +20,15 @@ Terminal 回退沿用 Host HOME 和 CLI Profile 设置，清除 Host 未设置�
 
 连接入口在助手设置保存后更新主聊天默认模型，可通过 `setAsDefault: false` 关闭该更新。默认模型开始写入后，OAuth 等待写入结果，状态返回 `cancellable: false`。写入失败时返回 `composer-default-unavailable`，首次引导保留重试入口。 [Agent 路由](../../plugins/omnimux/src/agents/http.js)
 
+OAuth 按发起入口恢复。切换入口并发起新授权时，替换仍可取消的旧尝试。旧尝试正在保存默认模型时，新请求返回 409，允许稍后重试。
+
 首次引导写入助手设置时记录待完成状态。返回上一步或重开界面仍可继续，直到运行模式保存成功。此前已配置的档案仍按已有配置进入主界面。 [首次引导](../../plugins/omnimux/src/client/NativeRuntimeSetup.jsx)
 
 ## 文字工具的 CLI 设置
 
 已安装的 CLI 可以独立保存为文字工具。设置页选择器读取 `GET /omnimux/agents` 返回的 `cliModels`，使用 `agents/select` 与 `requireComposer: false` 保存。指定模型须在当前 CLI 目录中可选，模型为空时由 CLI 自选默认值。
+
+已授权主聊天时，设置页仍查询本机 CLI 的登录状态。CLI 已退出且提供登录入口时，先完成本机登录，再保存文字线路。
 
 设置页的授权导入、应用内登录和主聊天默认使用 `composerOnly: true`，保留文字工具已保存的设置。扫描返回的 `subscription.isChatDefault` 指示该渠道是否已是主聊天的有效默认渠道。工具自动模式继续使用当前会话或主聊天默认模型。 [设置面板](../../plugins/omnimux/src/client/RuntimeModeSection.jsx) [文字工具契约](plugin-agent-tools-inventory.md#31-omnimux执行中枢-hub)
 

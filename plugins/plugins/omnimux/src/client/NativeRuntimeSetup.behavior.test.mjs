@@ -924,6 +924,64 @@ test('local settings save the CLI default separately from retrying chat readines
   }
 })
 
+test('saving a local CLI tool signs into the installed program even when chat already has OAuth', async () => {
+  const row = {
+    id: 'codex', name: 'Codex', installed: true, cliModels: ['cli-model'], cliModelsSource: 'live',
+    subscription: { supported: true, credentialStored: true, connected: true, isChatDefault: true },
+  }
+  const calls = installFetch({
+    onAgentsRequest: () => {
+      const signedIn = calls.some((call) => call.path === '/omnimux/agents/login')
+      return Response.json({ agents: [{
+        ...row, auth: { state: signedIn ? 'signed-in' : 'signed-out', loginSupported: true, method: 'command' },
+      }] })
+    },
+    onAgentSelect: () => Response.json({ ok: true, saved: true, composerConnected: false }),
+  })
+  const value = { runtimeAgentId: 'codex' }
+  const noop = () => {}
+  const { document, root } = await mountElement(React.createElement(AgentPanel, {
+    t, value, scope: createScope(value), busy: false, active: true,
+    error: '', notice: '', setError: noop, setNotice: noop, setBusy: noop,
+  }))
+  try {
+    await click(byText(document, '保存'))
+    const writes = calls.filter((call) => call.method === 'POST' && !call.body.checkOnly)
+    assert.deepEqual(writes.map((call) => call.path), ['/omnimux/agents/login', '/omnimux/agents/select'])
+    assert.deepEqual(writes.at(-1).body, { id: 'codex', requireComposer: false, model: '' })
+  } finally {
+    await act(async () => { root.unmount() })
+  }
+})
+
+test('settings only reopens an OAuth attempt that was started for chat settings', async () => {
+  const value = { runtimeAgentId: 'codex' }
+  const noop = () => {}
+  for (const onboarding of [true, false]) {
+    installFetch({
+      agents: [{
+        id: 'codex', name: 'Codex', installed: false,
+        subscription: {
+          supported: true, oauthMethods: ['browser'],
+          activeOAuth: {
+            attemptId: 'fixture-active', agentId: 'codex', status: 'awaiting_user',
+            composerOnly: !onboarding, onboarding,
+          },
+        },
+      }],
+    })
+    const { document, root } = await mountElement(React.createElement(AgentPanel, {
+      t, value, scope: createScope(value), busy: false, active: true,
+      error: '', notice: '', setError: noop, setNotice: noop, setBusy: noop,
+    }))
+    try {
+      assert.equal(Boolean(document.querySelector('[data-oauth-status]')), !onboarding)
+    } finally {
+      await act(async () => { root.unmount() })
+    }
+  }
+})
+
 test('settings chat retry without a local binary leaves the selected CLI tool alone', async () => {
   const row = {
     id: 'codex', name: 'Codex', installed: false,
