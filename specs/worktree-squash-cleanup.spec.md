@@ -56,6 +56,14 @@
 - 撤回后失败：在 `34df8df4` 运行 `preserves nested worktrees and both branches`。`remove` 成功删除父任务及嵌套目录，退出码断言失败。
 - 恢复后通过：三个入口均拒绝删除，父子工作树登记、分支 SHA 和子任务文件均可读。
 
+### 跨仓嵌套工作树与显式保留
+
+- 输入范围：已合入的父工作树内还有同仓或外仓登记的子工作树，未提交文件位于被忽略的目录中。分别执行会清理父任务的命令和显式 `ship --keep-worktree`。
+- 性质：父工作树清理应始终保留两边的任务与未提交文件。显式保留工作树时，已验证合入的任务仍可完成 `ship` 的同步和验收。
+- 属性用例：`plugins/scripts/worktree-primary-cleanliness.test.mjs`
+- 撤回后失败：在 `06ad0ae1` 运行 `preserves a nested Git worktree from another repository` 和 `ship --keep-worktree accepts a task containing a nested worktree`。前者错误删除，后者错误拒绝，退出码断言均失败。
+- 恢复后通过：三个清理入口均保留外仓子任务及父任务。同仓嵌套且显式保留时 `ship` 返回成功，两棵工作树及未提交内容保留。
+
 ### 批量清理回收离线的分离工作树索引
 
 - 输入范围：启用 SAG 回收，Git 仍登记的分离 HEAD 工作树暂时离线，另有一份归属本仓且未登记的孤儿索引。

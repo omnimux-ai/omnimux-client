@@ -731,11 +731,12 @@ cleanup_worktree_status() {
 }
 
 check_cleanup_registration() {
-  local wt="$1" entry registered=0
+  local wt="$1" phase="$2" entry registered=0
   while IFS= read -r -d '' entry; do
     case "${entry}" in
       "worktree ${wt}") registered=1 ;;
       "worktree ${wt}/"*)
+        [ "${phase}" = "remove" ] || continue
         printf 'worktree.sh: %s contains a registered worktree: %s\n' "${wt}" "${entry#worktree }" >&2
         return 1
         ;;
@@ -745,14 +746,13 @@ check_cleanup_registration() {
 }
 
 require_clean_task_worktree() {
-  local wt="$1" status
+  local wt="$1" phase="${2:-verify}" status
   if [ "${wt}" = "${ROOT}" ] || [ "${wt}" = "${PRIMARY_ROOT}" ]; then
     echo "worktree.sh: cannot remove the current or primary checkout" >&2
     return 1
   fi
-  # Git's ordinary removal can recurse into ignored, nested worktrees.
-  if ! git -C "${PRIMARY_ROOT}" worktree list --porcelain -z | check_cleanup_registration "${wt}"; then
-    echo "worktree.sh: cannot verify safe removal of ${wt}; worktree and branch retained" >&2
+  if ! git -C "${PRIMARY_ROOT}" worktree list --porcelain -z | check_cleanup_registration "${wt}" "${phase}"; then
+    echo "worktree.sh: cannot verify the task registration for ${wt}; worktree and branch retained" >&2
     return 1
   fi
   if ! status=$(cleanup_worktree_status "${wt}"); then
@@ -903,8 +903,17 @@ verify_cleanup_landing() {
 }
 
 remove_verified_task_worktree() {
-  local wt="$1" branch="$2" head="$3" checkout="$4" observed attached registered
-  require_clean_task_worktree "${wt}" || return 1
+  local wt="$1" branch="$2" head="$3" checkout="$4" observed attached registered nested
+  require_clean_task_worktree "${wt}" remove || return 1
+  # Git can remove ignored directories recursively, including another repo's checkout.
+  if ! nested=$(find "${wt}" -mindepth 2 -name .git -print -quit); then
+    echo "worktree.sh: cannot check ${wt} for nested Git checkouts; worktree and branch retained" >&2
+    return 1
+  fi
+  if [ -n "${nested}" ]; then
+    echo "worktree.sh: ${wt} contains a nested Git checkout at ${nested%/.git}; worktree and branch retained" >&2
+    return 1
+  fi
   observed=$(git -C "${wt}" rev-parse --verify HEAD) || return 1
   attached=$(git -C "${wt}" symbolic-ref --quiet --short HEAD) || attached=""
   if [ "${observed}" != "${checkout}" ] || { [ -n "${attached}" ] && [ "${attached}" != "${branch}" ]; } ||

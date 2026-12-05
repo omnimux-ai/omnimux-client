@@ -463,26 +463,42 @@ test('verified squash cleanup: batch clean discovers and verifies an actual squa
   assert.equal(git('branch', '--list', cleanupBranch), '')
 })
 
-test('verified squash cleanup: preserves nested worktrees and both branches', (t) => {
+function assertNestedWorktreesPreserved(t, separateRepository) {
   for (const action of ['remove', 'ship', 'clean']) {
     const { git, worktree, head, run } = squashedCleanupFixture(t, 'valid same-file parallel PR')
+    const childGit = separateRepository ? createFixture(t, { withContract: false }).git : git
     const nested = join(worktree, '.worktrees', 'child "draft"')
     const childBranch = 'agent/nested-draft'
-    git('worktree', 'add', '-b', childBranch, nested)
-    const childHead = git('-C', nested, 'rev-parse', 'HEAD')
+    childGit('worktree', 'add', '-b', childBranch, nested)
+    const childHead = childGit('-C', nested, 'rev-parse', 'HEAD')
     writeFileSync(join(nested, 'unsaved.txt'), 'child draft\n')
     assert.equal(git('-C', worktree, 'status', '--porcelain'), '')
 
     const result = run(action, action === 'clean' ? [] : undefined)
     assert.equal(result.status, 1, `${action}: ${result.stdout}\n${result.stderr}`)
-    assert.match(result.stderr, /contains a registered worktree/)
+    assert.match(result.stderr, separateRepository ? /contains a nested Git checkout/ : /contains a registered worktree/)
     assert.equal(readFileSync(join(nested, 'unsaved.txt'), 'utf8'), 'child draft\n')
-    const registered = git('worktree', 'list', '--porcelain', '-z').split('\0')
-    assert.ok(registered.includes(`worktree ${realpathSync(worktree)}`))
-    assert.ok(registered.includes(`worktree ${realpathSync(nested)}`))
+    assert.ok(git('worktree', 'list', '--porcelain', '-z').split('\0').includes(`worktree ${realpathSync(worktree)}`))
+    assert.ok(childGit('worktree', 'list', '--porcelain', '-z').split('\0').includes(`worktree ${realpathSync(nested)}`))
     assert.equal(git('rev-parse', `refs/heads/${cleanupBranch}`), head)
-    assert.equal(git('rev-parse', `refs/heads/${childBranch}`), childHead)
+    assert.equal(childGit('rev-parse', `refs/heads/${childBranch}`), childHead)
   }
+}
+
+test('verified squash cleanup: preserves nested worktrees and both branches', (t) =>
+  assertNestedWorktreesPreserved(t, false))
+test('verified squash cleanup: preserves a nested Git worktree from another repository', (t) =>
+  assertNestedWorktreesPreserved(t, true))
+
+test('verified squash cleanup: ship --keep-worktree accepts a task containing a nested worktree', (t) => {
+  const { git, worktree, head, run } = squashedCleanupFixture(t, 'valid same-file parallel PR')
+  const nested = join(worktree, '.worktrees', 'child-draft')
+  git('worktree', 'add', '-b', 'agent/nested-draft', nested)
+  writeFileSync(join(nested, 'unsaved.txt'), 'child draft\n')
+  const result = run('ship', ['--pr', '82', '--keep-worktree'])
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+  assert.equal(git('rev-parse', `refs/heads/${cleanupBranch}`), head)
+  assert.equal(readFileSync(join(nested, 'unsaved.txt'), 'utf8'), 'child draft\n')
 })
 
 test('verified squash cleanup: batch clean preserves the index of an unavailable worktree', (t) => {
