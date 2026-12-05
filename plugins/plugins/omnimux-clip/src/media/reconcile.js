@@ -11,7 +11,7 @@
  * - In `apply` mode, safely upgrades unambiguous legacy unsigned items after
  *   writing a `.backups/` snapshot, and never silently substitutes drifted media.
  */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { ClipDomainError } from '../errors.js'
 import { readCanvasBinding, resolveWorkflowBinding, sameBinding } from '../live/command-broker.js'
 import { assertProjectId } from '../paths.js'
@@ -64,6 +64,11 @@ function canonicalSourceIdOf(handle) {
     return `vault:${handle.sha256}`
   }
   return `canvas:${handle.workspaceId}:${handle.nodeId}:${handle.outputIndex}`
+}
+
+function upstreamSourceId(workspaceId, sourceKey) {
+  const id = `${workspaceId}:${sourceKey}`
+  return isReferenceId(id) ? id : `canvas:${createHash('sha256').update(id).digest('hex')}`
 }
 
 function projectAssetUrlOf(handle) {
@@ -179,11 +184,15 @@ function matchUpstreamCandidates(item, upstreamSources, expectedDigest) {
   return sameType.filter((source) => itemBase && baseFileName(source.name) === itemBase)
 }
 
-function buildUpgradedMediaItem(item, { canonicalHandle, currentSha256, suggestedSourceNodeId, outputIndex }) {
+function buildUpgradedMediaItem(item, { reason, canonicalHandle, currentSha256, suggestedSourceNodeId, outputIndex }) {
   const existingSource = item.omnimuxSource
-  const stableId = existingSource?.id
+  const upstreamId = suggestedSourceNodeId
+    ? upstreamSourceId(canonicalHandle.workspaceId, `${suggestedSourceNodeId}:${outputIndex ?? 0}`)
+    : undefined
+  const stableId = (reason === 'sync_from_upstream' ? upstreamId : undefined)
+    ?? existingSource?.id
     ?? item.sourceRef?.fingerprint
-    ?? (suggestedSourceNodeId ? `${canonicalHandle.workspaceId}:${suggestedSourceNodeId}:${outputIndex ?? 0}` : undefined)
+    ?? upstreamId
     ?? canonicalSourceIdOf(canonicalHandle)
     ?? item.id
   const safeUrl = projectAssetUrlOf(canonicalHandle)
@@ -515,9 +524,10 @@ export async function reconcileProjectMedia(
   const importedMediaIds = []
   const importReports = []
   for (const [sourceKey, source] of importRequests) {
-    const stableId = `${source.canonicalHandle.workspaceId}:${sourceKey}`
+    const stableId = upstreamSourceId(source.canonicalHandle.workspaceId, sourceKey)
     const imported = nextItems.find(item => item.type === source.materialType
-      && item.omnimuxSource?.id === stableId && mediaContentDigest(item) === source.currentSha256)
+      && item.omnimuxSource?.id === stableId && mediaContentDigest(item) === source.currentSha256
+      && sameHandle(item.omnimuxSource.handle, source.canonicalHandle))
     if (imported) {
       importedMediaIds.push(imported.id)
       continue

@@ -281,18 +281,16 @@ async function mountRuntime(ctx, domain, options = {}) {
     getDataRoots,
     provisionSession,
     deliverMessage: ({ sessionId, requestId, text }) => deliver(ctx, { sessionId, requestId, text, recover: false }, runnerSignal),
-    stopTask: (botId, taskId, reason, actorId) => botTasks.stopTask(botId, taskId, reason, {
-      stateLockHeld: true, cascadeChildren: true, actorId,
+    stopTask: (botId, taskId, reason, opts) => botTasks.stopTask(botId, taskId, reason, {
+      ...opts, stateLockHeld: true, cascadeChildren: true,
     }),
     mintId: mint,
-    async onBotStopped(botId, { reason, actorId, stoppedSessionIds, bot } = {}) {
+    async onBotStopped(botId, { reason, actorId, foregroundSessionId, bot } = {}) {
       approvals.cancelApprovalsForBot(botId)
       const jobsSvc = ctx.get?.('jobs')
-      for (const sid of stoppedSessionIds ?? []) {
-        if (typeof jobsSvc?.list === 'function' && typeof jobsSvc?.kill === 'function') {
-          for (const job of jobsSvc.list(sid) ?? []) {
-            try { jobsSvc.kill(job.id, sid, reason) } catch {}
-          }
+      if (foregroundSessionId && typeof jobsSvc?.list === 'function' && typeof jobsSvc?.kill === 'function') {
+        for (const job of jobsSvc.list(foregroundSessionId) ?? []) {
+          try { jobsSvc.kill(job.id, foregroundSessionId, reason) } catch {}
         }
       }
       if (scheduler?.coordDb && !scheduler.isReadOnly()) {

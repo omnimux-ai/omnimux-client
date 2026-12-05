@@ -628,6 +628,55 @@ test('a SQLite stop immediately cancels the original execution even when the tas
   assert.equal(killed.length, 1)
 })
 
+test('whole-Bot stop preserves a concurrent SQLite completion and still stops the active sibling', async t => {
+  const model = fixture()
+  const { state, runtime } = await makeRuntime(t, model)
+  const bot = await runtime.run(newBot)
+  state.allowDirectProvision = true
+  const foreground = state.controllers.get(bot.sessionId)
+  const start = state.rootTools.get('omnimux_bot_start_task').definition
+  for (const title of ['Completed in SQLite', 'Still active']) {
+    await start.execute({ title, brief: 'Review the draft' }, { agent: foreground, callId: title })
+  }
+  const [doneTask, liveTask] = runtime.snapshot().tasks
+  const doneWork = `task:${doneTask.id}`
+  const liveWork = `task:${liveTask.id}`
+  const cancelled = []
+  for (const sessionId of [bot.sessionId, doneTask.sessionId, liveTask.sessionId]) {
+    const agent = state.controllers.get(sessionId)
+    agent.cancel = () => { cancelled.push(sessionId); agent.status = 'idle' }
+  }
+  state.controllers.get(liveTask.sessionId).status = 'running'
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  foreground.whenIdle = () => { entered.resolve(); return release.promise }
+
+  const stopping = runtime.handleHttpRequest({ method: 'POST', subpath: `bots/${bot.botId}/stop`, body: { reason: 'Stop the remaining work' } })
+  await entered.promise
+  const db = runtime.scheduler.coordDb
+  try {
+    const settled = db.settleWork({ workId: doneWork, outcome: 'done', force: true, summary: 'Finished before the stop' })
+    runtime.scheduler.notifyWorkSettled({ outcome: 'done', ...settled })
+    assert.equal(db.getWork(doneWork).status, 'done')
+    assert.equal(runtime.snapshot().tasks[0].status, 'running')
+  } finally {
+    release.resolve()
+  }
+
+  const receipt = await stopping
+  assert.deepEqual(receipt.stoppedSessionIds, [bot.sessionId, liveTask.sessionId])
+  assert.deepEqual(cancelled, [bot.sessionId, liveTask.sessionId])
+  assert.equal(db.getWork(liveWork).status, 'stopped')
+  assert.deepEqual(runtime.snapshot().tasks.map(task => task.status), ['done', 'stopped'])
+
+  await runtime.close()
+  model.evict()
+  const { runtime: restarted } = await makeRuntime(t, model)
+  assert.deepEqual(restarted.snapshot().tasks.map(task => task.status), ['done', 'stopped'])
+  assert.equal(restarted.snapshot().bots[0].tasks[0].summary, 'Finished before the stop')
+  assert.deepEqual([doneWork, liveWork].map(id => restarted.scheduler.coordDb.getWork(id).status), ['done', 'stopped'])
+})
+
 test('native queue and steer refuse input during close and on cold historical sessions', async t => {
   const model = fixture()
   const { state, runtime, ctx } = await makeRuntime(t, model)

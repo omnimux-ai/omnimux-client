@@ -8,7 +8,7 @@ import {
   SECTION_NAME_MAX,
 } from '../protocol.js'
 import { nameProblem } from '../vendor/mentions.js'
-import { foregroundAddress, ownChatSessions, retiredTaskSessionIds } from '../vendor/threads.js'
+import { foregroundAddress, isActiveTask, ownChatSessions, retiredTaskSessionIds } from '../vendor/threads.js'
 import { checkDirectoryOverlap, cleanExtraDirs, cleanWorkDir, unquote } from './folders.js'
 import { BotError, findBot } from './state.js'
 
@@ -610,51 +610,40 @@ export function createRosterService(ctx, {
     if (taskId) {
       const task = (bot.tasks ?? []).find(t => t.id === taskId)
       if (!task) throw new BotError('not-found', `Task "${taskId}" not found for ${bot.name}.`)
-      const result = await stopTask(bot.id, task.id, cleanReason, actorId)
+      const result = await stopTask(bot.id, task.id, cleanReason, { actorId })
       return { botId: bot.id, name: bot.name, stoppedSessionIds: result.stopped ? [result.sessionId] : [], reason: cleanReason }
     }
-    const activeTaskSessions = (bot.tasks ?? []).filter(t => t.status !== 'done' && t.status !== 'failed' && t.status !== 'stopped').map(t => t.sessionId)
-    const targets = [...new Set([bot.sessionId, ...activeTaskSessions].filter(Boolean))]
-
-    for (const sid of targets) {
-      let agent = ctx.agents?.get?.(sid)
-      if (!agent && typeof ctx.sessionController?.resolveAgent === 'function') {
-        const res = await ctx.sessionController.resolveAgent(sid).catch(() => undefined)
-        agent = res?.agent
-      }
-      if (typeof agent?.cancel === 'function') {
-        agent.cancel({ kind: 'hook', reason: 'omnimux-bots/stopped' })
-        await agent.whenIdle?.().catch(() => {})
-      } else if (typeof ctx.sessionController?.cancel === 'function') {
-        await ctx.sessionController.cancel({ sessionId: sid }).catch(() => {})
-      }
+    const foregroundSessionId = bot.sessionId
+    let agent = ctx.agents?.get?.(foregroundSessionId)
+    if (!agent && typeof ctx.sessionController?.resolveAgent === 'function') {
+      const res = await ctx.sessionController.resolveAgent(foregroundSessionId).catch(() => undefined)
+      agent = res?.agent
+    }
+    if (typeof agent?.cancel === 'function') {
+      agent.cancel({ kind: 'hook', reason: 'omnimux-bots/stopped' })
+      await agent.whenIdle?.().catch(() => {})
+    } else if (typeof ctx.sessionController?.cancel === 'function') {
+      await ctx.sessionController.cancel({ sessionId: foregroundSessionId }).catch(() => {})
     }
 
-    // Re-read state immediately before committing after async cancel/whenIdle awaits
-    const latestState = getState()
-    const latestBot = findBot(latestState, bot.id)
-    const now = Date.now()
-    const updatedBot = {
-      ...latestBot,
-      tasks: (latestBot.tasks ?? []).map(t => (t.status !== 'done' && t.status !== 'failed' && t.status !== 'stopped' ? { ...t, status: 'stopped', endedAt: now, updatedAt: now, error: cleanReason } : t)),
+    const stoppedSessionIds = [foregroundSessionId]
+    for (const task of findBot(getState(), bot.id).tasks.filter(isActiveTask)) {
+      const result = await stopTask(bot.id, task.id, cleanReason, { actorId, wholeBot: true })
+      if (result.stopped) stoppedSessionIds.push(result.sessionId)
     }
 
-    await commitState({
-      ...latestState,
-      bots: { ...latestState.bots, [latestBot.id]: updatedBot },
-    })
-
+    const latestBot = findBot(getState(), bot.id)
     await onBotStopped?.(latestBot.id, {
       reason: cleanReason,
       actorId,
-      stoppedSessionIds: targets,
+      foregroundSessionId,
       bot: latestBot,
     })
 
     return {
       botId: latestBot.id,
       name: latestBot.name,
-      stoppedSessionIds: targets,
+      stoppedSessionIds,
       reason: cleanReason,
     }
   }

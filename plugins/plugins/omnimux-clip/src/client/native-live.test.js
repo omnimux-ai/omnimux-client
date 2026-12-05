@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import test, { beforeEach, mock } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -22,7 +23,8 @@ const built = await build({
       export { getMediaBridge } from './openreel/web/bridges/media-bridge';
       export { shouldProbeAudioStreamsWithFfmpeg } from './openreel/core/media/media-import-service';
       export { BeatDetectionEngine } from './openreel/core/audio/beat-detection-engine';
-      export { projectAssetUrlFromHandle } from './live/bridged-media';`,
+      export { hydrateProjectMediaFromHost, projectAssetUrlFromHandle } from './live/bridged-media';
+      export { nativeEditorState } from './live/native-state';`,
     resolveDir: directory,
     loader: 'ts',
   },
@@ -62,7 +64,7 @@ const module = { exports: {} }
 new Function('require', 'module', 'exports', built.outputFiles[0].text)(require, module, module.exports)
 const { BeatDetectionEngine, clearLiveShadowDrafts, executeNativeAnalyze, executeNativeEdit, captureNativeFrames, executeNativeView, readNativeSnapshot, liveShadowDrafts, useProjectStore,
   useTimelineStore, useUIStore, useEngineStore, getMediaEngine, EffectsBridge, getMediaBridge,
-  shouldProbeAudioStreamsWithFfmpeg, projectAssetUrlFromHandle } = module.exports
+  shouldProbeAudioStreamsWithFfmpeg, hydrateProjectMediaFromHost, projectAssetUrlFromHandle, nativeEditorState } = module.exports
 mock.method(EffectsBridge.prototype, 'initialize', async () => {})
 const store = () => useProjectStore.getState()
 const timeline = () => useTimelineStore.getState()
@@ -395,6 +397,36 @@ test('relink_media updates handle atomically with undo/redo, guards version drif
   assert.equal(track('v1').clips[0].outPoint, 6)
   assert.equal(track('v1').clips[0].duration, 6)
   assert.deepEqual(state().mediaLibrary.items[0].omnimuxSource.handle, libraryHandle)
+})
+
+test('canvas relink adopts the Host source identity in the saved project snapshot', async (t) => {
+  const engine = getMediaEngine()
+  t.mock.method(engine, 'initialize', async () => {})
+  t.mock.method(engine, 'extractMetadata', async () => ({ ...mediaMetadata, canDecode: true, hasAudio: false }))
+  const bytes = 'verified replacement video'
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+  const sourceId = 'ws_fixture:replacement:0'
+  const handle = { v: 1, scope: 'project-asset', workspaceId: 'ws_fixture', rel: 'assets/shared.mp4', sha256 }
+  const project = store().project
+  const previous = { ...media, omnimuxSource: { id: 'ws_fixture:previous:0', version: 'old' } }
+  useProjectStore.setState({ project: { ...project, mediaLibrary: { ...project.mediaLibrary, items: [previous] } } })
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    assert.equal(url, `/omnimux-clip/api/projects/${project.id}/media/${media.id}/bytes`)
+    return new Response(bytes, { headers: { 'Content-Type': 'video/mp4', 'X-Content-SHA256': sha256 } })
+  })
+
+  const hydrated = await hydrateProjectMediaFromHost({
+    projectId: project.id, mediaId: media.id, type: media.type, currentSha256: sha256, canonicalHandle: handle,
+    sourceId, restorePlaceholder: false, signal: new AbortController().signal, isCurrent: () => true,
+  })
+  assert.equal(hydrated.success, true, hydrated.error)
+  const snapshot = nativeEditorState.capture()
+  assert.equal(snapshot.project.mediaLibrary.items[0].omnimuxSource.id, sourceId)
+  store().loadProject(snapshot.project)
+  const [restored] = store().project.mediaLibrary.items
+  assert.equal(restored.id, media.id)
+  assert.equal(restored.omnimuxSource.id, sourceId)
+  assert.deepEqual(restored.omnimuxSource.handle, handle)
 })
 
 test('relink_media clears stale handle/url across workspace path & cross-scope relink, and projectAssetUrlFromHandle uses ?rel=', async (t) => {

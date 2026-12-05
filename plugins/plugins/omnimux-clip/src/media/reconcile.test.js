@@ -104,20 +104,27 @@ async function mountReconcileRetryFixture({ legacy = false, failFirstSave = fals
   const sourceNodeId = 'source'
   const sources = new Map()
   const registry = new Map()
-  const replaceSource = (bytes, nodeId = sourceNodeId) => {
+  const replaceSource = (bytes, nodeId = sourceNodeId, handle = { v: 1, scope: 'canvas-node', workspaceId, nodeId, outputIndex: 0 }) => {
     const name = `${nodeId}.mp4`
     const filePath = join(dir, name)
     writeFileSync(filePath, bytes)
     const digest = sha256(bytes)
     const source = {
       sourceNodeId: nodeId, outputIndex: 0, materialType: 'video', name, durationMs: 5000, currentSha256: digest,
-      canonicalHandle: { v: 1, scope: 'canvas-node', workspaceId, nodeId, outputIndex: 0, sha256: digest },
+      canonicalHandle: { ...handle, sha256: digest },
     }
     sources.set(nodeId, source)
-    registry.set(JSON.stringify(['canvas-node', workspaceId, '', '', '', nodeId, 0]), { filePath, mimeType: 'video/mp4' })
+    registry.set(JSON.stringify([handle.scope, handle.workspaceId, handle.rel ?? '', '', '', handle.nodeId ?? '', 0]), { filePath, mimeType: 'video/mp4' })
     return source
   }
   const source = replaceSource(Buffer.from('first version of the source'))
+  const addLibraryMedia = (bytes) => {
+    const filePath = join(dir, 'library.mp4')
+    const entry = { v: 1, scope: 'library-file', libraryAssetId: 'library', fileId: 'file', sha256: sha256(bytes) }
+    writeFileSync(filePath, bytes)
+    registry.set(JSON.stringify(['library-file', '', '', 'library', 'file', '', 0]), { filePath, mimeType: 'video/mp4' })
+    return entry
+  }
   const initial = store.materialize(projectId, { binding })
   let draftRevision = initial.revision
   if (legacy) {
@@ -159,6 +166,7 @@ async function mountReconcileRetryFixture({ legacy = false, failFirstSave = fals
     draftRevision: () => draftRevision,
     sourceNodeId,
     replaceSource,
+    addLibraryMedia,
   }
 }
 
@@ -241,7 +249,83 @@ describe('Clip Host media reconcile and verified HTTP byte streaming (AC-CMU-01 
       assert.deepEqual(result.project.mediaLibrary.items, items)
       assert.equal(result.items.find(item => item.mediaId === importedId).currentSha256, original.omnimuxSource.digest)
     })
+
+    it(`reuses a relinked item when importing its new output in the same batch (import first: ${importFirst})`, async () => {
+      const h = await mountReconcileRetryFixture()
+      const first = await h.apply({ action: 'import_upstream', sourceNodeId: h.sourceNodeId })
+      assert.equal(first.status, 200)
+      const [original] = h.load().project.mediaLibrary.items
+      const replacement = h.replaceSource(Buffer.from('replacement source'), 'replacement')
+      const importAction = { action: 'import_upstream', sourceNodeId: replacement.sourceNodeId }
+      const relinkAction = { action: 'sync_from_upstream', mediaId: original.id, sourceNodeId: replacement.sourceNodeId }
+
+      const response = await h.apply(...(importFirst ? [importAction, relinkAction] : [relinkAction, importAction]))
+      assert.equal(response.status, 200)
+      const result = await response.json()
+      assert.deepEqual(result.importedMediaIds, [original.id])
+      assert.deepEqual(result.upgradedMediaIds, [original.id])
+      const items = h.load().project.mediaLibrary.items
+      assert.deepEqual(items.map(item => item.id), [original.id])
+      assert.equal(items[0].omnimuxSource.id, `${replacement.canonicalHandle.workspaceId}:${replacement.sourceNodeId}:0`)
+      assert.deepEqual(items[0].omnimuxSource.handle, replacement.canonicalHandle)
+      assert.deepEqual(result.project.mediaLibrary.items, items)
+      assert.deepEqual(result.items[0].canonicalHandle, replacement.canonicalHandle)
+
+      const saved = await h.saveProject({ ...result.project, name: 'Edited after relink' }, result.revision)
+      assert.equal(saved.status, 200)
+      const reloaded = h.load()
+      assert.deepEqual(reloaded.project.mediaLibrary.items, items)
+      const replay = await h.apply(importAction)
+      assert.equal(replay.status, 200)
+      const replayed = await replay.json()
+      assert.deepEqual(replayed.importedMediaIds, [original.id])
+      assert.equal(replayed.revision, reloaded.revision)
+      assert.deepEqual(replayed.project.mediaLibrary.items, items)
+    })
   }
+
+  it('keeps canvas imports distinct from a relinked library item with the same bytes', async () => {
+    const h = await mountReconcileRetryFixture()
+    const importAction = { action: 'import_upstream', sourceNodeId: h.sourceNodeId }
+    const first = await h.apply(importAction)
+    assert.equal(first.status, 200)
+    const [original] = h.load().project.mediaLibrary.items
+    const libraryHandle = h.addLibraryMedia(Buffer.from('first version of the source'))
+    assert.equal(libraryHandle.sha256, original.omnimuxSource.digest)
+    const response = await h.apply({ action: 'rebind_handle', mediaId: original.id, handle: libraryHandle }, importAction)
+    assert.equal(response.status, 200)
+    const result = await response.json()
+    const [importedId] = result.importedMediaIds
+    assert.notEqual(importedId, original.id)
+    const items = h.load().project.mediaLibrary.items
+    assert.deepEqual(items.map(item => [item.id, item.omnimuxSource.handle]), [
+      [original.id, libraryHandle],
+      [importedId, original.omnimuxSource.handle],
+    ])
+  })
+
+  it('keeps distinct upstream outputs that reference the same project asset', async () => {
+    const h = await mountReconcileRetryFixture()
+    const handle = { v: 1, scope: 'project-asset', workspaceId: 'ws_retry', rel: 'assets/shared.mp4' }
+    const bytes = Buffer.from('shared upstream bytes')
+    const firstSource = h.replaceSource(bytes, h.sourceNodeId, handle)
+    const secondSource = h.replaceSource(bytes, 's'.repeat(250), handle)
+    const secondAction = { action: 'import_upstream', sourceNodeId: secondSource.sourceNodeId }
+    const response = await h.apply(
+      { action: 'import_upstream', sourceNodeId: firstSource.sourceNodeId },
+      secondAction,
+    )
+    assert.equal(response.status, 200)
+    const result = await response.json()
+    assert.equal(new Set(result.importedMediaIds).size, 2)
+    assert.deepEqual(result.project.mediaLibrary.items.map(item => item.omnimuxSource.handle),
+      [firstSource.canonicalHandle, secondSource.canonicalHandle])
+    const replay = await h.apply(secondAction)
+    assert.equal(replay.status, 200)
+    const replayed = await replay.json()
+    assert.deepEqual(replayed.importedMediaIds, [result.importedMediaIds[1]])
+    assert.equal(replayed.revision, result.revision)
+  })
 
   it('rejects an import replay whose item was removed while resolving upstream sources', async () => {
     const listing = Promise.withResolvers()

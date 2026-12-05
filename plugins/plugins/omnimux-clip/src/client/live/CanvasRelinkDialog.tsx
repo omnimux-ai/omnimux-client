@@ -384,9 +384,11 @@ export function CanvasRelinkDialog({
         }
         const applied = await applyMediaReconcile([payload]);
         const updatedReportItem = applied.result.items?.find((row) => row.mediaId === item.mediaId) ?? item;
+        const sourceId = applied.result.project?.mediaLibrary?.items?.find((row) => row.id === item.mediaId)?.omnimuxSource?.id;
         const hydrated = await hydrateProjectMediaFromHost({
           projectId: report.projectId,
           mediaId: item.mediaId,
+          sourceId,
           name: updatedReportItem.name,
           type: updatedReportItem.type,
           currentSha256: updatedReportItem.currentSha256,

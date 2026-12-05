@@ -187,6 +187,7 @@ export interface HostReconcileHandle {
 export interface HostMediaHydrateInput {
   projectId: string;
   mediaId: string;
+  sourceId?: string;
   name?: string;
   type: MediaItem['type'];
   currentSha256?: string;
@@ -255,7 +256,7 @@ export async function hydrateProjectMediaFromHost(
   const digest = sha256Digest(fetched.digest) ?? expectedDigest ?? await mediaDigest(file);
   if (!isCurrent()) return { success: false, error: 'Editor project changed during sync.' };
   const workspaceUrl = projectAssetUrlFromHandle(canonicalHandle);
-  const sourceId = target.omnimuxSource?.id
+  const sourceId = input.sourceId ?? target.omnimuxSource?.id
     ?? (canonicalHandle?.scope === 'library-file' && canonicalHandle.libraryAssetId && canonicalHandle.fileId
       ? `${canonicalHandle.libraryAssetId}:${canonicalHandle.fileId}`
       : canonicalHandle?.scope === 'canvas-node' && canonicalHandle.workspaceId && canonicalHandle.nodeId

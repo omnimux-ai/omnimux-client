@@ -459,13 +459,15 @@ export function createBotTasksService(ctx, {
   }
 
   async function settleTask(bot, task, nextStatus, {
-    text = '', error, notifyForeground = true, settleWork = true, stateLockHeld = false, onDurableStop,
+    text = '', error, notifyForeground = true, settleWork = true, stateLockHeld = false, stopCoordinatedWork, onDurableStop,
   } = {}) {
-    if (!bot || !task || settling.has(task.id)) return
+    if (!bot || !task) return
+    const ownsSettlement = !settling.has(task.id)
+    if (!ownsSettlement && !stateLockHeld) return
     const normalizedStatus = nextStatus === 'completed' || nextStatus === 'done'
       ? 'done'
       : (nextStatus === 'failed' ? 'failed' : 'stopped')
-    settling.add(task.id)
+    if (ownsSettlement) settling.add(task.id)
     let durableStop = false
     try {
       const settleLocked = async () => {
@@ -488,7 +490,7 @@ export function createBotTasksService(ctx, {
           }
         } else if (dbWork && settleWork) {
           if (!writableCoordDb()) throw new BotError('readonly', 'The Bot task cannot be settled in a read-only runtime.')
-          settled = coordDb().settleWork({
+          settled = stopCoordinatedWork?.(workId) ?? coordDb().settleWork({
             workId, outcome: status, force: true, summary: headOf(text || error || status, TEXT_KEPT),
             ...(error ? { error: { code: `task/${status}`, message: String(error) } } : {}),
           })
@@ -536,7 +538,7 @@ export function createBotTasksService(ctx, {
       }
       throw cause
     } finally {
-      settling.delete(task.id)
+      if (ownsSettlement) settling.delete(task.id)
     }
   }
 
@@ -803,18 +805,27 @@ export function createBotTasksService(ctx, {
   }
 
   async function stopTask(botOrId, taskOrId, reason = 'Stopped by request', {
-    notifyForeground = false, stateLockHeld = false, cascadeChildren = false, actorId,
+    notifyForeground = false, stateLockHeld = false, cascadeChildren = false, actorId, wholeBot = false,
   } = {}) {
     if (scheduler?.isReadOnly?.()) throw new BotError('readonly', 'The Bot runtime is read-only.')
     const bot = typeof botOrId === 'string' ? botOf?.(botOrId) : botOrId
     const task = typeof taskOrId === 'string' ? findTaskScoped(bot, taskOrId, undefined) ?? (bot?.tasks ?? []).find(t => t.id === taskOrId) : taskOrId
     if (!bot || !task) throw new BotError('not-found', 'Task not found.')
     const sessionId = task.sessionId
+    let stoppedChildren = []
+    const stopCoordinatedWork = wholeBot ? workId => {
+      const stopped = handoffs?.cancelWork?.(workId, { reason, by: actorId, cascadeChildren })
+      stoppedChildren = stopped?.stoppedChildren ?? []
+      return stopped
+    } : undefined
     const cancelOriginal = async () => {
       approvals?.cancelApprovalsForSession?.(sessionId)
       const workId = taskWorkIdOf(task)
       if (cascadeChildren && hasCoordDb() && coordDb().getWork(workId)) {
         await scheduler.abortWorkExecution({ workId, sessionId }, { reason, by: actorId, cascadeChildren: true })
+        for (const childId of stoppedChildren) {
+          await scheduler.abortWorkExecution(childId, { reason, by: actorId, cascadeChildren: false }).catch(() => {})
+        }
         return
       }
       const jobsSvc = ctx.get?.('jobs')
@@ -835,7 +846,9 @@ export function createBotTasksService(ctx, {
         await ctx.sessionController.cancel({ sessionId }).catch(() => {})
       }
     }
-    const stopped = await settleTask(bot, task, 'stopped', { error: reason, notifyForeground, stateLockHeld, onDurableStop: cancelOriginal }) === 'stopped'
+    const stopped = await settleTask(bot, task, 'stopped', {
+      error: reason, notifyForeground, stateLockHeld, stopCoordinatedWork, onDurableStop: cancelOriginal,
+    }) === 'stopped'
     if (stopped) await cancelOriginal()
     return { stopped, taskId: task.id, sessionId }
   }
