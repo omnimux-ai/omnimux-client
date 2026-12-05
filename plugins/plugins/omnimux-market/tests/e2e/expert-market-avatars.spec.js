@@ -1,14 +1,17 @@
 /**
  * @file plugins/omnimux-market/tests/e2e/expert-market-avatars.spec.js
- * E2E：8 位跨境电商 SOP 专家卡片头像像素艺术收敛一致性完整旅程。
+ * E2E：十位跨境电商 SOP 专家卡片的头像。
  */
 
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { DEFAULT_MARKET_EXPERTS } from '../../lib/expert-market.js'
 import * as plazaUtils from '../../src/client/plaza/plazaUtils.js'
+
+const avatarDigest = (urls) => createHash('sha256').update(JSON.stringify(urls)).digest('hex')
 
 test('E2E 专家市场卡片头像渲染：10 位 SOP 电商专家均以确定性像素小人展示、无 Topview 残留且默认可聘用', () => {
   assert.equal(DEFAULT_MARKET_EXPERTS.length, 10)
@@ -41,7 +44,16 @@ test('E2E 专家市场卡片头像渲染：10 位 SOP 电商专家均以确定�
   runInNewContext(`${cardJsxCode}\nexports.renderExpertCard = renderExpertCard;`, sandbox)
   const renderExpertCard = sandbox.exports.renderExpertCard
 
+  // Compatibility fingerprints were captured at the parent commit from the independent Host and browser implementations.
+  const candidates = DEFAULT_MARKET_EXPERTS.map(({ id, name }) => ({ id, name }))
+  assert.equal(avatarDigest(candidates.map((item) => plazaUtils.resolveExpertAvatar(item, 20))),
+    'baebe9d6e7649c47ca9c6110a021d8af1c7aeeedc52bc50b65017a3c3c71bff0')
+  assert.equal(avatarDigest(DEFAULT_MARKET_EXPERTS.map(({ avatar }) => avatar)),
+    'fe7f063b10315e0f1395a9b552ed6728ce16c6b46974b702ed280e2cc7a5f1ca')
+
   for (const exp of DEFAULT_MARKET_EXPERTS) {
+    assert.equal(plazaUtils.resolveExpertAvatar({ id: exp.id }), exp.avatar, '未提供头像时按同一 ID 生成')
+    assert.equal(plazaUtils.resolveExpertAvatar({ id: exp.id, avatar: 'catalog/covers/old.png' }), exp.avatar, '旧相对路径使用现有头像回退')
     assert.equal(exp.initialStatus, 'available', `${exp.id} 默认状态必须为 available`)
     assert.match(exp.avatar, /^data:image\/svg\+xml/, `${exp.id} avatar 必须是 SVG Data URI`)
     assert.match(decodeURIComponent(exp.avatar), /shape-rendering="crispEdges"/, `${exp.id} 必须是像素风格`)
@@ -71,4 +83,15 @@ test('E2E 专家市场卡片头像渲染：10 位 SOP 电商专家均以确定�
     const stagePill = statusNode?.children?.find((c) => c?.props?.className === 'expert-card-stage')
     assert.ok(stagePill, `${exp.id} 市场专家应显示 SOP 阶段标签`)
   }
+
+  const custom = { id: 'custom', name: '自建专家', avatar: 'https://example.test/broken.png', status: 'custom' }
+  const card = renderExpertCard(custom, { tr: () => '', isEn: false })
+  const [image, initials] = card.children[0].children
+  assert.equal(image.props.src, custom.avatar)
+  assert.equal(initials.children[0], '自建专')
+  assert.equal(initials.props.style.display, 'none')
+  const currentTarget = { src: image.props.src, style: {}, nextElementSibling: { style: initials.props.style } }
+  image.props.onError({ currentTarget })
+  assert.equal(currentTarget.style.display, 'none')
+  assert.equal(currentTarget.nextElementSibling.style.display, 'grid')
 })

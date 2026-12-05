@@ -1,11 +1,11 @@
 /**
- * @file plugins/omnimux-market/src/client/plaza/pixel-avatar.js
  * 开源风格像素头像生成器（Pixel Art Avatar Generator）。
  *
  * 开源声明：本文件遵循开源 MIT License 发布，算法规范适配 DiceBear Pixel-Art
  * （像素艺术）开源头像规范——对称像素网格、有限调色板、游程合并矢量输出与
  * 种子确定性随机。DiceBear 项目同样以 MIT License 开源，特此致谢。
  *
+ * @license MIT
  * SPDX-License-Identifier: MIT
  *
  * 设计约束：
@@ -56,7 +56,7 @@ const ACCESSORY_KEYS = Object.keys(PIXEL_AVATAR_ACCESSORIES);
  * @param {string} text 待哈希文本
  * @returns {number} 32bit 无符号整数
  */
-export function hashPixelAvatarSeed(text) {
+function hashPixelAvatarSeed(text) {
   const source = text === null || text === undefined ? '' : String(text);
   let hash = 0x811c9dc5;
   for (let i = 0; i < source.length; i += 1) {
@@ -72,7 +72,7 @@ export function hashPixelAvatarSeed(text) {
  * @param {number} seedValue 32bit 种子
  * @returns {() => number} 随机数发生器
  */
-export function createPixelAvatarRandom(seedValue) {
+function createPixelAvatarRandom(seedValue) {
   let state = seedValue >>> 0;
   return function next() {
     state = (state + 0x6d2b79f5) >>> 0;
@@ -211,7 +211,7 @@ function paintAccessory(cells, accessoryKey) {
  * @param {string} eyeStyleKey 眼睛样式键
  * @returns {string} 最终眼睛样式键
  */
-export function alignPixelAvatarEyes(accessoryKey, eyeStyleKey) {
+function alignPixelAvatarEyes(accessoryKey, eyeStyleKey) {
   if (PIXEL_AVATAR_EYE_COVERING_ACCESSORIES.includes(accessoryKey) && (eyeStyleKey === 'sleepy' || eyeStyleKey === 'wink')) {
     return 'round';
   }
@@ -262,7 +262,7 @@ function rememberSvg(cacheKey, svg) {
  * @param {{ size?: number }} [options] 渲染尺寸（CSS 像素），默认 96
  * @returns {string} SVG 源码
  */
-export function generatePixelAvatarSvg(seed, options) {
+function generatePixelAvatarSvg(seed, options) {
   const size = resolveRenderSize(options);
   const seedKey = seed === null || seed === undefined ? '' : String(seed);
   const cacheKey = `${seedKey}#${size}`;
@@ -309,14 +309,4 @@ export function generatePixelAvatarSvg(seed, options) {
  */
 export function generatePixelAvatarDataUrl(seed, options) {
   return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(generatePixelAvatarSvg(seed, options));
-}
-
-/**
- * 是否为像素头像生成器产出的内联 SVG 头像。
- *
- * @param {unknown} src 待判定值
- * @returns {boolean} 是否内联 SVG 头像
- */
-export function isPixelAvatarDataUrl(src) {
-  return typeof src === 'string' && src.startsWith('data:image/svg+xml');
 }
