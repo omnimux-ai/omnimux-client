@@ -251,7 +251,7 @@ test('PublishWizardModalV2 阻断态：展示状态图标、准确原因，仅�
   }
 });
 
-test('PublishWizardModalV2 交互流转：名称必填闸门、分类胶囊、Step 2 可读标签与发布成功', async () => {
+test('PublishWizardModalV2 交互流转：名称必填闸门、分类胶囊、Step 2 可读标签与发布成功', async (t) => {
   const { dom, restore } = installDom();
   toastCalls.length = 0;
   let view = null;
@@ -300,6 +300,15 @@ test('PublishWizardModalV2 交互流转：名称必填闸门、分类胶囊、St
     // B. 正常流转：分类胶囊 -> Step 2 -> 发布
     let publishedManifest = null;
     let closed = 0;
+    const key = 'omnimux_apps_manifests';
+    const legacy = { appId: 'app_legacy', schemaVersion: '1.0', metadata: { name: '旧应用', category: 'video' } };
+    const notifications = [];
+    const opened = [];
+    window.localStorage.setItem(key, JSON.stringify({ [legacy.appId]: legacy }));
+    window.addEventListener('omnimux-app-tabs-changed', ({ detail }) => {
+      notifications.push({ id: detail.id, stored: JSON.parse(window.localStorage.getItem(key))[detail.id] });
+    });
+    window.__omnimuxOpenAppTab = (manifest) => opened.push(manifest);
     view = await renderModal(props({ onClose: () => { closed += 1; }, onPublished: (manifest) => { publishedManifest = manifest; } }));
     dialog = document.querySelector('.wf-publish-modal');
     assert.ok(dialog);
@@ -325,6 +334,21 @@ test('PublishWizardModalV2 交互流转：名称必填闸门、分类胶囊、St
     assert.doesNotMatch(dialog.textContent || '', /media-extractor/, '不应直接暴露内部 widget 枚举');
     assert.match(dialog.textContent || '', /整组已验证/);
 
+    const rejectedWrite = t.mock.method(window.Storage.prototype, 'setItem', () => {
+      throw new DOMException('Storage quota exceeded', 'QuotaExceededError');
+    });
+    await act(async () => {
+      byText(dialog, '发布').click();
+    });
+    assert.deepEqual(JSON.parse(window.localStorage.getItem(key)), { [legacy.appId]: legacy });
+    assert.deepEqual(notifications, []);
+    assert.deepEqual(opened, []);
+    assert.equal(publishedManifest, null);
+    assert.equal(closed, 0);
+    assert.deepEqual(toastCalls.splice(0), [{ level: 'error', msg: 'Storage quota exceeded' }]);
+    assert.equal(byText(dialog, '发布').disabled, false);
+    rejectedWrite.mock.restore();
+
     await act(async () => {
       byText(dialog, '发布').click();
     });
@@ -333,9 +357,14 @@ test('PublishWizardModalV2 交互流转：名称必填闸门、分类胶囊、St
 
     assert.deepEqual(toastCalls.filter((call) => call.level === 'error'), [], '发布链路不应出现错误 toast');
     assert.ok(publishedManifest, '应生成并回调 ApplicationManifest');
+    assert.equal(publishedManifest.schemaVersion, '1.1');
     assert.equal(publishedManifest.metadata.name, '短视频提取');
     assert.equal(publishedManifest.metadata.category, 'image');
     assert.equal(publishedManifest.verification.simulated, false);
+    const storedManifest = JSON.parse(JSON.stringify(publishedManifest));
+    assert.deepEqual(notifications, [{ id: publishedManifest.appId, stored: storedManifest }]);
+    assert.deepEqual(opened, [publishedManifest]);
+    assert.deepEqual(JSON.parse(window.localStorage.getItem(key)), { [legacy.appId]: legacy, [publishedManifest.appId]: storedManifest });
     assert.equal(closed, 1);
     assert.equal(toastCalls.at(-1)?.msg, '已发布');
 
