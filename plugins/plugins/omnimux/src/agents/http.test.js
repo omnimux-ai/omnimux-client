@@ -350,8 +350,8 @@ describe('agent routes · same-origin protection on the new routes', () => {
   })
 })
 
-function createFusionHarness({ initialPiAi = {}, initialCreds = [], authImpl = null, liveModelsByProvider = {} } = {}) {
-  let omnimuxValue = parseSettingsSection({})
+function createFusionHarness({ initialSettings = {}, initialPiAi = {}, initialCreds = [], authImpl = null, liveModelsByProvider = {} } = {}) {
+  let omnimuxValue = parseSettingsSection(initialSettings)
   let omnimuxRev = 1
   let piAiRev = 1
   const piAiMap = new Map(Object.entries(structuredClone(initialPiAi)))
@@ -360,6 +360,14 @@ function createFusionHarness({ initialPiAi = {}, initialCreds = [], authImpl = n
   const defaultSelections = []
   const hubEvents = []
   const snapshotPiAi = () => Object.fromEntries(Array.from(piAiMap.entries(), ([k, v]) => [k, structuredClone(v)]))
+
+  function applySetting(object, operation, [key, ...rest]) {
+    const target = new Map(Object.entries(object ?? {}))
+    if (rest.length) target.set(key, applySetting(target.get(key), operation, rest))
+    else if (operation.op === 'set') target.set(key, structuredClone(operation.value))
+    else target.delete(key)
+    return Object.fromEntries(target)
+  }
 
   const settings = {
     get omnimuxValue() { return structuredClone(omnimuxValue) },
@@ -384,6 +392,13 @@ function createFusionHarness({ initialPiAi = {}, initialCreds = [], authImpl = n
       piAiRev += 1
     },
     mutate: async (ns, ops, expectedRev) => {
+      if (ns === 'omnimux') {
+        assert.equal(expectedRev, omnimuxRev)
+        const state = settings.describe().find((row) => row.ns === 'omnimux').value
+        omnimuxValue = parseSettingsSection(ops.reduce((current, op) => applySetting(current, op, op.path), state))
+        omnimuxRev += 1
+        return
+      }
       assert.equal(ns, 'llm-pi-ai')
       assert.equal(expectedRev, piAiRev)
       for (const op of ops) {
@@ -400,13 +415,12 @@ function createFusionHarness({ initialPiAi = {}, initialCreds = [], authImpl = n
     readRecord: async (key) => credRecords.get(key),
     modifyRecord: async (key, mutator) => {
       const next = await mutator(credRecords.get(key))
-      if (next === undefined) credRecords.delete(key)
-      else credRecords.set(key, next)
+      if (next !== undefined) credRecords.set(key, next)
     },
     deleteRecord: async (key) => { credRecords.delete(key) },
   }
   const llm = {
-    listModels: async (providerId) => liveModelsMap.get(providerId) || [],
+    listModels: async (providerId) => piAiMap.get(providerId)?.models || liveModelsMap.get(providerId) || [],
   }
   const agentDefaultModel = {
     selections: defaultSelections,
@@ -417,10 +431,532 @@ function createFusionHarness({ initialPiAi = {}, initialCreds = [], authImpl = n
     begin: async () => ({ status: 'authorized' }),
     cancel: () => {},
   }
-  return { settings, credentials, llm, agentDefaultModel, authorization, hubEvents: { list: hubEvents, emit: (ev) => hubEvents.push(ev) } }
+  const providerForAgent = new Map([['codex', 'openai-codex'], ['claude', 'anthropic'], ['kimi', 'kimi-coding']])
+  return { settings, credentials, llm, agentDefaultModel, authorization,
+    probeModels: async (id) => liveModelsMap.get(providerForAgent.get(id)) || [],
+    hubEvents: { list: hubEvents, emit: (ev) => hubEvents.push(ev) },
+  }
 }
 
 describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
+  it('shares only the actual CLI catalogue between setup and the composer after import and reselection', async () => {
+    const cases = [
+      ['codex', 'openai-codex', 'gpt-6.2-sol'],
+      ['claude', 'anthropic', 'claude-test-release'],
+      ['kimi', 'kimi-coding', 'kimi-test-release'],
+    ]
+    for (const [id, providerId, model] of cases) {
+      const entries = [{ id: model }, { id: `${model}-other` }]
+      const harness = createFusionHarness({
+        liveModelsByProvider: Object.fromEntries([[providerId, [{ id: 'bundled-only' }]]]),
+      })
+      const handlers = register({
+        ...harness,
+        scan: async () => [agentRow({ id, models: entries.map((entry) => entry.id), modelsSource: 'live' })],
+        probe: installedProbe(),
+        probeModels: async () => entries,
+        readCliGrant: () => ({ ok: true, grant: { kind: 'grant', payload: { type: 'oauth', accountId: id } } }),
+      })
+      const imported = fakeRes()
+      await handlers.get('/omnimux/agents/import-auth')(fakeReq('POST', { id, model }), imported)
+      assert.deepEqual(imported.body().models, entries.map((entry) => entry.id), `${id} import`)
+      assert.equal(imported.body().defaultModel, model)
+      const selected = fakeRes()
+      await handlers.get('/omnimux/agents/select')(fakeReq('POST', { id, model }), selected)
+      assert.equal(selected.body().defaultModel, model)
+      const scanned = fakeRes()
+      await handlers.get('/omnimux/agents')(fakeReq('GET'), scanned)
+      assert.deepEqual(scanned.body().agents[0].models, (await harness.llm.listModels(providerId)).map((entry) => entry.id))
+      assert.deepEqual(scanned.body().agents[0].models, entries.map((entry) => entry.id))
+    }
+  })
+
+  it('keeps an empty CLI catalogue from importing a grant or activating bundled models', async () => {
+    const harness = createFusionHarness()
+    const handlers = register({
+      ...harness,
+      probeModels: async () => [],
+      readCliGrant: () => ({ ok: true, grant: { kind: 'grant', payload: { type: 'oauth' } } }),
+    })
+    const response = fakeRes()
+    await handlers.get('/omnimux/agents/import-auth')(fakeReq('POST', { id: 'codex' }), response)
+    assert.equal(response.body().error, 'cli-models-unavailable')
+    assert.equal(harness.credentials.records.size, 0)
+    assert.deepEqual(harness.settings.piAiUser, {})
+  })
+
+  it('keeps both panes empty when the connected host route cannot serve any models', async () => {
+    const harness = createFusionHarness({
+      initialPiAi: { 'openai-codex': { displayName: 'Codex', transport: 'sse' } },
+      initialCreds: [['llm-pi-ai/openai-codex', { kind: 'grant', payload: {} }]],
+    })
+    const handlers = register({
+      ...harness,
+      scan: async () => [agentRow({ id: 'codex', models: ['cli-only'], modelsSource: 'live' })],
+    })
+    const response = fakeRes()
+    await handlers.get('/omnimux/agents')(fakeReq('GET'), response)
+    assert.deepEqual(response.body().agents[0].models, [])
+    assert.equal(response.body().agents[0].modelsSource, 'unavailable')
+  })
+
+  it('refreshes a subscription on reselection only when it was imported from the matching CLI', async () => {
+    const recordKey = 'llm-pi-ai/openai-codex'
+    for (const { source, same } of [{ source: 'cli', same: true }, { source: 'cli', same: false },
+      { source: 'oauth', same: true }, { source: undefined, same: true }]) {
+      const harness = createFusionHarness({
+        initialSettings: { cliCatalogSources: { codex: source } },
+        initialPiAi: { 'openai-codex': { displayName: 'Codex', transport: 'sse', models: [{ id: 'previous-model' }] } },
+        initialCreds: [[recordKey, { kind: 'grant', payload: { type: 'oauth', accountId: 'active-account' } }]],
+        liveModelsByProvider: { 'openai-codex': [{ id: 'bundled-only' }] },
+      })
+      const handlers = register({
+        ...harness,
+        probe: installedProbe(),
+        probeModels: async () => [{ id: 'gpt-6.2-sol' }],
+        readCliGrant: () => ({
+          ok: true, grant: { kind: 'grant', payload: { accountId: same ? 'active-account' : 'other-account' } },
+        }),
+      })
+      const response = fakeRes()
+      await handlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'codex', model: 'gpt-6.2-sol' }), response)
+      assert.deepEqual(response.body().models, source === 'cli' && same ? ['gpt-6.2-sol'] : ['previous-model'])
+      assert.equal(harness.credentials.records.get(recordKey).payload.accountId, 'active-account')
+    }
+  })
+
+  it('applies a refreshed CLI catalogue, withdraws an empty list, and rediscovers models', async () => {
+    const providerId = 'openai-codex'
+    const grant = { kind: 'grant', payload: { accountId: 'linked-cli' } }
+    const harness = createFusionHarness({
+      initialSettings: { cliCatalogSources: { codex: 'cli' } },
+      initialPiAi: { 'openai-codex': { displayName: 'Codex', transport: 'sse', models: [{ id: 'retired' }] } },
+      initialCreds: [['llm-pi-ai/openai-codex', grant]],
+    })
+    let ids
+    const handlers = register({
+      ...harness,
+      scan: async () => [agentRow({ id: 'codex', models: ids, modelsSource: ids.length ? 'live' : 'unavailable' })],
+      readCliGrant: () => ({ ok: true, grant }),
+    })
+    for (const available of [['replacement'], [], ['recovered']]) {
+      ids = available
+      const response = fakeRes()
+      await handlers.get('/omnimux/agents')(withUrl(fakeReq('GET'), '/omnimux/agents?refresh=1'), response)
+      assert.deepEqual(response.body().agents[0].models, available)
+      assert.deepEqual((await harness.llm.listModels(providerId)).map(({ id }) => id), available)
+      assert.equal(response.body().agents[0].subscription.connected, true)
+      assert.deepEqual(harness.credentials.records.get('llm-pi-ai/openai-codex'), grant)
+    }
+    assert.deepEqual(harness.agentDefaultModel.selections, [])
+  })
+
+  it('withdraws the connected CLI catalogue after local sign-out', async () => {
+    const providerId = 'openai-codex'
+    const key = 'llm-pi-ai/openai-codex'
+    const grant = { kind: 'grant', payload: { accountId: 'linked-cli' } }
+    for (const url of ['/omnimux/agents', '/omnimux/agents?refresh=1']) {
+      const harness = createFusionHarness({
+        initialSettings: { cliCatalogSources: { codex: 'cli' } },
+        initialPiAi: { 'openai-codex': { models: [{ id: 'previous-catalogue-model' }] } },
+        initialCreds: [[key, grant]],
+      })
+      const handlers = register({
+        ...harness,
+        scan: async () => [agentRow({ id: 'codex', models: [], modelsSource: 'unavailable' })],
+        authProbe: async () => ({ state: 'signed-out', method: 'command' }),
+        readCliGrant: () => ({ ok: false, reason: 'missing' }),
+      })
+      const response = fakeRes()
+      await handlers.get('/omnimux/agents')(withUrl(fakeReq('GET'), url), response)
+      assert.equal(response.body().agents[0].modelsSource, 'unavailable', url)
+      assert.deepEqual(response.body().agents[0].models, [], url)
+      assert.deepEqual(await harness.llm.listModels(providerId), [], url)
+      assert.deepEqual(harness.credentials.records.get(key), grant, url)
+    }
+  })
+
+  it('keeps an older account discovery from overwriting a new explicit import', async () => {
+    const recordKey = 'llm-pi-ai/openai-codex'
+    const accountA = { kind: 'grant', payload: { accountId: 'account-a' } }
+    const accountB = { kind: 'grant', payload: { accountId: 'account-b' } }
+    const harness = createFusionHarness({
+      initialSettings: { cliCatalogSources: { codex: 'cli' } },
+      initialPiAi: { 'openai-codex': { models: [{ id: 'initial-a-model' }] } },
+      initialCreds: [[recordKey, accountA]],
+    })
+    let cli = accountA
+    const started = Promise.withResolvers()
+    const stale = Promise.withResolvers()
+    const handlers = register({
+      ...harness,
+      scan: () => { started.resolve(); return stale.promise },
+      readCliGrant: () => ({ ok: true, grant: cli }),
+      probeModels: async () => [{ id: 'new-b-model' }],
+    })
+    const refreshed = fakeRes()
+    const pending = handlers.get('/omnimux/agents')(withUrl(fakeReq('GET'), '/omnimux/agents?refresh=1'), refreshed)
+    await started.promise
+    cli = accountB
+    const imported = fakeRes()
+    await handlers.get('/omnimux/agents/import-auth')(fakeReq('POST', { id: 'codex' }), imported)
+    assert.equal(imported.body().ok, true)
+    stale.resolve([agentRow({ id: 'codex', models: ['stale-a-model'] })])
+    await pending
+    assert.deepEqual(refreshed.body().agents[0].models, ['new-b-model'])
+    assert.deepEqual(harness.settings.piAiUser['openai-codex'].models, [{ id: 'new-b-model' }])
+    assert.deepEqual(harness.credentials.records.get(recordKey), accountB)
+  })
+
+  it('keeps a late refresh from re-registering a retired model for the same account', async () => {
+    const providerId = 'openai-codex'
+    const grant = { kind: 'grant', payload: { accountId: 'linked-cli' } }
+    const harness = createFusionHarness({
+      initialSettings: { cliCatalogSources: { codex: 'cli' } },
+      initialPiAi: { 'openai-codex': { models: [{ id: 'retired' }] } },
+      initialCreds: [['llm-pi-ai/openai-codex', grant]],
+    })
+    const started = Promise.withResolvers()
+    const retired = Promise.withResolvers()
+    let calls = 0
+    const handlers = register({
+      ...harness,
+      scan() {
+        calls += 1
+        if (calls > 1) return Promise.resolve([agentRow({ id: 'codex', models: [] })])
+        started.resolve()
+        return retired.promise
+      },
+      readCliGrant: () => ({ ok: true, grant }),
+    })
+    const refresh = (response) => handlers.get('/omnimux/agents')(
+      withUrl(fakeReq('GET'), '/omnimux/agents?refresh=1'), response,
+    )
+    const lateResponse = fakeRes()
+    const pending = refresh(lateResponse)
+    await started.promise
+    const latestResponse = fakeRes()
+    await refresh(latestResponse)
+    assert.deepEqual(latestResponse.body().agents[0].models, [])
+    assert.deepEqual(await harness.llm.listModels(providerId), [])
+    retired.resolve([agentRow({ id: 'codex', models: ['retired'] })])
+    await pending
+    assert.deepEqual(lateResponse.body().agents[0].models, [])
+    assert.deepEqual(await harness.llm.listModels(providerId), [])
+  })
+
+  it('rejects a CLI import if the account changed during its model probe', async () => {
+    const harness = createFusionHarness()
+    const started = Promise.withResolvers()
+    const cliModels = Promise.withResolvers()
+    let accountId = 'account-a'
+    const handlers = register({
+      ...harness,
+      readCliGrant: () => ({ ok: true, grant: { kind: 'grant', payload: { accountId } } }),
+      probeModels: () => { started.resolve(); return cliModels.promise },
+    })
+    const response = fakeRes()
+    const importing = handlers.get('/omnimux/agents/import-auth')(fakeReq('POST', { id: 'codex' }), response)
+    await started.promise
+    accountId = 'account-b'
+    cliModels.resolve([{ id: 'account-b-model' }])
+    await importing
+    assert.equal(response.status, 409)
+    assert.equal(response.body().error, 'cli-account-changed')
+    assert.deepEqual(harness.settings.piAiUser, {})
+    assert.equal(harness.credentials.records.size, 0)
+  })
+
+  it('restores the original grant and route if CLI registration is unsuccessful', async () => {
+    const key = 'llm-pi-ai/openai-codex'
+    const oldGrant = { kind: 'grant', payload: { accountId: 'previous-account' } }
+    const oldRoute = { displayName: 'Codex existing', transport: 'sse', models: [{ id: 'previous-model' }] }
+    for (const wasConnected of [true, false]) {
+      const harness = createFusionHarness({
+        initialPiAi: wasConnected ? { 'openai-codex': oldRoute } : {},
+        initialCreds: wasConnected ? [[key, oldGrant]] : [],
+      })
+      const handlers = register({
+        ...harness,
+        llm: { listModels: async () => [] },
+        probeModels: async () => [{ id: 'new-catalogue-model' }],
+        readCliGrant: () => ({ ok: true, grant: { kind: 'grant', payload: { accountId: 'replacement-account' } } }),
+      })
+      const response = fakeRes()
+      await handlers.get('/omnimux/agents/import-auth')(fakeReq('POST', { id: 'codex' }), response)
+      assert.equal(response.body().error, 'cli-models-not-registered')
+      assert.deepEqual(harness.credentials.records.get(key), wasConnected ? oldGrant : undefined)
+      assert.deepEqual(harness.settings.piAiUser['openai-codex'], wasConnected ? oldRoute : undefined)
+    }
+  })
+
+  it('keeps an OAuth grant written while a fresh CLI registration is failing', async () => {
+    const recordKey = 'llm-pi-ai/openai-codex'
+    const newer = { kind: 'grant', payload: { accountId: 'newer-oauth' } }
+    const harness = createFusionHarness()
+    const record = harness.credentials.records
+    let storedOnDisk
+    let modifications = 0
+    const modifyRecord = harness.credentials.modifyRecord
+    harness.credentials.modifyRecord = async (key, mutate) => {
+      modifications += 1
+      return modifyRecord(key, mutate)
+    }
+    // DSH readRecord is an in-memory snapshot. Its queued delete reloads disk first.
+    harness.credentials.deleteRecord = async (key) => {
+      if (storedOnDisk) record.set(key, storedOnDisk)
+      record.delete(key)
+      storedOnDisk = undefined
+    }
+    const handlers = register({
+      ...harness,
+      llm: { listModels: async () => { storedOnDisk = newer; return [] } },
+      probeModels: async () => [{ id: 'new-catalogue-model' }],
+      readCliGrant: () => ({ ok: true, grant: { kind: 'grant', payload: { accountId: 'from-cli' } } }),
+    })
+    const response = fakeRes()
+    await handlers.get('/omnimux/agents/import-auth')(fakeReq('POST', { id: 'codex' }), response)
+    assert.equal(response.body().error, 'cli-models-not-registered')
+    assert.deepEqual(storedOnDisk, newer)
+    assert.equal(modifications, 0)
+    assert.deepEqual(harness.settings.piAiUser, {})
+  })
+
+  it('keeps a grant written by another authorization before the CLI grant commits', async () => {
+    const harness = createFusionHarness()
+    const key = 'llm-pi-ai/openai-codex'
+    const newer = { kind: 'grant', payload: { accountId: 'concurrent-oauth' } }
+    const modifyRecord = harness.credentials.modifyRecord
+    harness.credentials.modifyRecord = async (recordKey, mutate) => {
+      harness.credentials.records.set(key, newer)
+      return modifyRecord(recordKey, mutate)
+    }
+    const handlers = register({
+      ...harness,
+      probeModels: async () => [{ id: 'cli-catalogue-model' }],
+      readCliGrant: () => ({ ok: true, grant: { kind: 'grant', payload: { accountId: 'from-cli' } } }),
+    })
+    const response = fakeRes()
+    await handlers.get('/omnimux/agents/import-auth')(fakeReq('POST', { id: 'codex' }), response)
+    assert.equal(response.status, 409)
+    assert.deepEqual(harness.credentials.records.get(key), newer)
+    assert.deepEqual(harness.settings.piAiUser, {})
+    assert.deepEqual(harness.settings.omnimuxValue.cliCatalogSources, {})
+  })
+
+  it('restores settings and route when the prepared CLI grant cannot be stored', async () => {
+    const harness = createFusionHarness({ initialSettings: { runtimeAgentId: 'qwen', qwenCliConnected: true } })
+    const previous = harness.settings.omnimuxValue
+    const handlers = register({
+      ...harness,
+      credentials: { ...harness.credentials, async modifyRecord(key, mutate) {
+        await mutate(harness.credentials.records.get(key))
+        throw new Error('fixture credential storage failed')
+      } },
+      probeModels: async () => [{ id: 'cli-catalogue-model' }],
+      readCliGrant: () => ({ ok: true, grant: { kind: 'grant', payload: { accountId: 'from-cli' } } }),
+    })
+    const response = fakeRes()
+    await handlers.get('/omnimux/agents/import-auth')(fakeReq('POST', { id: 'codex' }), response)
+    assert.equal(response.status, 500)
+    assert.deepEqual(harness.settings.omnimuxValue, previous)
+    assert.deepEqual(harness.settings.piAiUser, {})
+    assert.equal(harness.credentials.records.size, 0)
+  })
+
+  it('rolls back only the failed CLI binding when another settings write succeeds', async () => {
+    const harness = createFusionHarness({ initialSettings: { runtimeAgentId: 'qwen', qwenCliConnected: true } })
+    const previous = harness.settings.omnimuxValue
+    const handlers = register({
+      ...harness,
+      credentials: { ...harness.credentials, async modifyRecord(key, mutate) {
+        await mutate(harness.credentials.records.get(key))
+        const descriptor = harness.settings.describe().find((row) => row.ns === 'omnimux')
+        await harness.settings.update('omnimux', { allowOfficialMediaFallback: true }, descriptor.revision)
+        throw new Error('fixture credential storage failed')
+      } },
+      probeModels: async () => [{ id: 'cli-catalogue-model' }],
+      readCliGrant: () => ({ ok: true, grant: { kind: 'grant', payload: { accountId: 'from-cli' } } }),
+    })
+    const response = fakeRes()
+    await handlers.get('/omnimux/agents/import-auth')(fakeReq('POST', { id: 'codex' }), response)
+    assert.equal(response.status, 500)
+    assert.deepEqual(harness.settings.omnimuxValue, { ...previous, allowOfficialMediaFallback: true })
+    assert.deepEqual(harness.settings.piAiUser, {})
+    assert.equal(harness.credentials.records.size, 0)
+  })
+
+  it('restores a prior API text binding when the effective settings retained its provider', async () => {
+    const harness = createFusionHarness({ initialSettings: { scenarioBindings: { text: { channel: 'byok', provider: 'custom' } } } })
+    const previous = harness.settings.omnimuxValue
+    const describe = harness.settings.describe
+    // DSH merges fields inside the text binding, retaining the untouched provider.
+    harness.settings.describe = () => describe().map((row) => row.ns === 'omnimux' ? {
+      ...row,
+      value: { ...row.value, scenarioBindings: { ...row.value.scenarioBindings, text: { ...row.value.scenarioBindings.text, provider: 'custom' } } },
+    } : row)
+    const handlers = register({
+      ...harness,
+      credentials: { ...harness.credentials, async modifyRecord(key, mutate) {
+        await mutate(harness.credentials.records.get(key))
+        throw new Error('fixture credential storage failed')
+      } },
+      probeModels: async () => [{ id: 'cli-catalogue-model' }],
+      readCliGrant: () => ({ ok: true, grant: { kind: 'grant', payload: { accountId: 'from-cli' } } }),
+    })
+    const response = fakeRes()
+    await handlers.get('/omnimux/agents/import-auth')(fakeReq('POST', { id: 'codex' }), response)
+    assert.equal(response.status, 500)
+    assert.deepEqual(harness.settings.omnimuxValue, previous)
+    assert.deepEqual(harness.settings.piAiUser, {})
+  })
+
+  it('preserves a newer explicit API route when the CLI grant fails to commit', async () => {
+    const harness = createFusionHarness()
+    const newerRoute = { displayName: 'User configured', apiKeyEnv: 'FIXTURE_API_KEY' }
+    const handlers = register({
+      ...harness,
+      credentials: { ...harness.credentials, async modifyRecord(key, mutate) {
+        await mutate(harness.credentials.records.get(key))
+        const descriptor = harness.settings.describe().find((row) => row.ns === 'llm-pi-ai')
+        await harness.settings.mutate('llm-pi-ai', [
+          { op: 'set', path: ['providers', 'openai-codex'], value: newerRoute },
+        ], descriptor.revision)
+        throw new Error('fixture credential storage failed')
+      } },
+      probeModels: async () => [{ id: 'cli-catalogue-model' }],
+      readCliGrant: () => ({ ok: true, grant: { kind: 'grant', payload: { accountId: 'from-cli' } } }),
+    })
+    const response = fakeRes()
+    await handlers.get('/omnimux/agents/import-auth')(fakeReq('POST', { id: 'codex' }), response)
+    assert.equal(response.status, 500)
+    assert.deepEqual(harness.settings.piAiUser['openai-codex'], newerRoute)
+    assert.deepEqual(harness.settings.omnimuxValue.cliCatalogSources, {})
+  })
+
+  it('refuses to bind a concurrent API route with the same model as a CLI subscription', async () => {
+    for (const phase of ['registration', 'binding']) {
+      const harness = createFusionHarness()
+      const models = [{ id: 'shared-model-id' }]
+      const newerRoute = { displayName: 'User configured', apiKeyEnv: 'FIXTURE_API_KEY', models }
+      const replaceRoute = async () => {
+        const descriptor = harness.settings.describe().find((row) => row.ns === 'llm-pi-ai')
+        await harness.settings.mutate('llm-pi-ai', [
+          { op: 'set', path: ['providers', 'openai-codex'], value: newerRoute },
+        ], descriptor.revision)
+      }
+      const update = harness.settings.update
+      harness.settings.update = async (ns, patch, revision) => {
+        await update(ns, patch, revision)
+        if (phase === 'binding' && ns === 'omnimux') await replaceRoute()
+      }
+      const handlers = register({
+        ...harness,
+        llm: { listModels: async () => {
+          if (phase === 'registration') await replaceRoute()
+          return models
+        } },
+        probeModels: async () => models,
+        readCliGrant: () => ({ ok: true, grant: { kind: 'grant', payload: { accountId: 'from-cli' } } }),
+      })
+      const response = fakeRes()
+      await handlers.get('/omnimux/agents/import-auth')(fakeReq('POST', { id: 'codex' }), response)
+      assert.equal(response.status, 409, phase)
+      assert.equal(response.body().error, 'api-key-route-exists', phase)
+      assert.equal(harness.credentials.records.size, 0, phase)
+      assert.deepEqual(harness.settings.piAiUser['openai-codex'], newerRoute, phase)
+      assert.deepEqual(harness.settings.omnimuxValue.cliCatalogSources, {}, phase)
+      assert.equal(harness.settings.omnimuxValue.runtimeAgentVerified, false, phase)
+    }
+  })
+
+  it('reports a conflict when the API route takes over during the credential commit', async () => {
+    const key = 'llm-pi-ai/openai-codex'
+    const cliGrant = { kind: 'grant', payload: { accountId: 'from-cli' } }
+    const previousGrant = { kind: 'grant', payload: { accountId: 'previous-account' } }
+    for (const previouslyLinked of [true, false]) {
+      const harness = createFusionHarness({
+        initialSettings: { cliCatalogSources: previouslyLinked ? { codex: 'oauth' } : {} },
+        initialCreds: previouslyLinked ? [[key, previousGrant]] : [],
+      })
+      const models = [{ id: 'shared-model-id' }]
+      const newerRoute = { displayName: 'User configured', apiKeyEnv: 'FIXTURE_API_KEY', models }
+      const modifyRecord = harness.credentials.modifyRecord
+      harness.credentials.modifyRecord = async (recordKey, mutate) => modifyRecord(recordKey, async (current) => {
+        const next = await mutate(current)
+        if (next === cliGrant) {
+          const descriptor = harness.settings.describe().find((row) => row.ns === 'llm-pi-ai')
+          await harness.settings.mutate('llm-pi-ai', [
+            { op: 'set', path: ['providers', 'openai-codex'], value: newerRoute },
+          ], descriptor.revision)
+        }
+        return next
+      })
+      const handlers = register({ ...harness, probeModels: async () => models, readCliGrant: () => ({ ok: true, grant: cliGrant }) })
+      const response = fakeRes()
+      await handlers.get('/omnimux/agents/import-auth')(fakeReq('POST', { id: 'codex' }), response)
+      assert.equal(response.status, 409)
+      assert.equal(response.body().error, 'api-key-route-exists')
+      assert.deepEqual(harness.settings.piAiUser['openai-codex'], newerRoute)
+      assert.equal(harness.settings.omnimuxValue.runtimeAgentVerified, false)
+      assert.deepEqual(harness.credentials.records.get(key), previouslyLinked ? previousGrant : cliGrant)
+      assert.equal(harness.settings.omnimuxValue.cliCatalogSources.codex, previouslyLinked ? 'oauth' : 'cli')
+    }
+  })
+
+  it('refuses to reconnect Qwen when a disconnect completed during model discovery', async () => {
+    const harness = createFusionHarness({ initialSettings: { qwenCliConnected: true, runtimeAgentId: 'qwen' } })
+    const started = Promise.withResolvers()
+    const catalog = Promise.withResolvers()
+    const handlers = register({
+      ...harness,
+      llm: { listProviders: () => [{ id: 'qwen-cli' }] },
+      probe: installedProbe(),
+      probeModels: () => { started.resolve(); return catalog.promise },
+    })
+    const selected = fakeRes()
+    const pending = handlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'qwen' }), selected)
+    await started.promise
+    const disconnected = fakeRes()
+    await handlers.get('/omnimux/agents/disconnect')(fakeReq('POST', { id: 'qwen' }), disconnected)
+    catalog.resolve([{ id: 'fixture-chat(openai)' }])
+    await pending
+    assert.equal(disconnected.body().connected, false)
+    assert.equal(selected.status, 409)
+    assert.equal(harness.settings.omnimuxValue.qwenCliConnected, false)
+    assert.deepEqual(harness.agentDefaultModel.selections, [])
+  })
+
+  it('connects Qwen using its opaque CLI model ID and releases only the host route on disconnect', async () => {
+    const harness = createFusionHarness()
+    const cliModel = 'fixture-chat(openai)'
+    const notifications = []
+    const handlers = register({
+      ...harness,
+      llm: { listProviders: () => [{ id: 'qwen-cli' }], listModels: async () => [{ id: cliModel }] },
+      probe: installedProbe(),
+      probeModels: async () => [{ id: cliModel }],
+      scan: async () => [agentRow({ id: 'qwen', models: [cliModel], modelsSource: 'live' })],
+      notifyLlmModelsUpdated: (provider) => notifications.push(provider),
+    })
+    const response = fakeRes()
+    await handlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'qwen', model: cliModel }), response)
+    assert.equal(response.body().providerId, 'qwen-cli')
+    assert.deepEqual(response.body().models, [cliModel])
+    assert.deepEqual(harness.agentDefaultModel.selections, [{ provider: 'qwen-cli', model: cliModel }])
+    assert.equal(harness.settings.omnimuxValue.qwenCliConnected, true)
+    const scan = fakeRes()
+    await handlers.get('/omnimux/agents')(withUrl(fakeReq('GET'), '/omnimux/agents?refresh=1'), scan)
+    assert.deepEqual(scan.body().agents[0].subscription.liveModels, [cliModel])
+    assert.deepEqual(notifications, ['qwen-cli'])
+    const disconnected = fakeRes()
+    await handlers.get('/omnimux/agents/disconnect')(fakeReq('POST', { id: 'qwen' }), disconnected)
+    assert.equal(disconnected.body().connected, false)
+    assert.equal(harness.settings.omnimuxValue.qwenCliConnected, false)
+    assert.equal(harness.settings.omnimuxValue.scenarioBindings.text.channel, 'pending')
+    assert.equal(harness.credentials.records.size, 0)
+  })
+
   it('POST /omnimux/agents/import-auth imports Codex grant, sets transport=sse, binds default model, and never leaks tokens', async () => {
     const SENTINEL = 'SENTINEL-CODEX-TOKEN-88412'
     const harness = createFusionHarness({
@@ -453,7 +989,9 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
     assert.equal(body.defaultModel, 'gpt-6.1-sol')
     assert.equal(res.text.includes(SENTINEL), false)
     assert.equal(harness.credentials.records.get('llm-pi-ai/openai-codex').payload.access, SENTINEL)
-    assert.deepEqual(harness.settings.piAiUser['openai-codex'], { displayName: 'Codex', transport: 'sse' })
+    assert.deepEqual(harness.settings.piAiUser['openai-codex'], {
+      displayName: 'Codex', transport: 'sse', models: [{ id: 'gpt-6.1-sol', name: 'GPT-6.1 Sol' }],
+    })
     assert.deepEqual(harness.agentDefaultModel.selections, [{ provider: 'openai-codex', model: 'gpt-6.1-sol' }])
     assert.equal(harness.settings.omnimuxValue.runtimeAgentId, 'codex')
 

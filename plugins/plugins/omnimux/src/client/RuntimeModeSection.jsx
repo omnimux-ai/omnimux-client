@@ -44,6 +44,11 @@ function formatAgentError(t, errorOrCode) {
       return t('runtime.cliImportMissing')
     case 'credentials-unavailable':
       return t('runtime.credentialsUnavailable')
+    case 'cli-models-unavailable':
+    case 'cli-models-not-registered':
+      return t('runtime.cliModelsUnavailable')
+    case 'cli-account-changed':
+      return t('runtime.cliAccountChanged')
     case 'authorization-unavailable':
     case 'oauth-flow-unavailable':
       return t('runtime.oauthUnavailable')
@@ -496,6 +501,7 @@ function AgentPanel({
       if (!res || res.ok !== true) {
         throw new Error((res && res.error) || t('runtime.cliImportMissing'))
       }
+      if (typeof res.defaultModel === 'string') setAgentModel(res.defaultModel)
       await settleAuthorized(target.id)
     } catch (err) {
       console.warn('[omnimux] cli auth import failed:', err instanceof Error ? err.message : String(err))
@@ -689,7 +695,10 @@ function AgentPanel({
       // companion model field; otherwise this page's later save would be fenced
       // to the pre-route revision and falsely conflict.
       if (scope && typeof scope.adoptRevision === 'function') await scope.adoptRevision()
-      if (scope && typeof scope.set === 'function' && agentModel !== (value.runtimeAgentModel || '')) {
+      if (typeof saved.defaultModel === 'string') {
+        setAgentModel(saved.defaultModel)
+        if (typeof onVerified !== 'function') await refreshAgents({ silent: true })
+      } else if (scope && typeof scope.set === 'function' && agentModel !== (value.runtimeAgentModel || '')) {
         const savedModel = await scope.set('runtimeAgentModel', agentModel)
         if (savedModel === false) throw new Error(t('runtime.error'))
       }
@@ -738,7 +747,6 @@ function AgentPanel({
 
   const installedCount = countInstalledAgents(agents)
   const selected = agents.find((item) => item && item.id === selectedAgent) || null
-  const agent = selected
   const selectedAuth = selected && selected.auth && typeof selected.auth === 'object' ? selected.auth : null
   const selectedSub = selected && selected.subscription && typeof selected.subscription === 'object' ? selected.subscription : null
   const subSupported = Boolean(selectedSub && selectedSub.supported === true)
@@ -771,22 +779,14 @@ function AgentPanel({
     selected && (showModelSelector || showImportWarning || selectedOAuth || hasSelectedUtilityActions),
   )
   const footerPlan = resolveAgentFooterPlan({ selected, selectedOAuth })
-  const modelOptions = (() => {
-    const agentModels = agent && Array.isArray(agent.models)
-      ? selected.models.filter((model) => typeof model === 'string' && model.trim())
-      : []
-    const raw = [
-      { value: '', label: t('runtime.cliDefaultSetting') },
-      ...agentModels.map((model) => ({ value: model, label: model })),
-      ...(agentModel && !agentModels.includes(agentModel) ? [{ value: agentModel, label: agentModel }] : []),
-    ]
-    const seen = new Set()
-    return raw.filter((option) => {
-      if (seen.has(option.value)) return false
-      seen.add(option.value)
-      return true
-    })
-  })()
+  const agentModels = Array.isArray(selected?.models)
+    ? [...new Set(selected.models.filter((model) => typeof model === 'string' && model.trim()))]
+    : []
+  const visibleModel = agentModels.includes(agentModel) ? agentModel : ''
+  const modelOptions = [
+    { value: '', label: t('runtime.cliDefaultSetting') },
+    ...agentModels.map((model) => ({ value: model, label: model })),
+  ]
 
   const viewState = resolveAgentPanelViewState({
     scanPhase,
@@ -911,20 +911,20 @@ function AgentPanel({
               <div className="omx-agent-model-label">
                 <span>{t('runtime.modelLabel')}</span>
                 <span className="omx-agent-model-target">{selected.name}</span>
-                {agentModelSource(selected) ? (
-                  <span className="omx-agent-source" data-source={agentModelSource(selected)}>
-                    {t(agentModelSource(selected) === 'live' ? 'runtime.modelsLive' : 'runtime.modelsPreset')}
+                {agentModelSource(selected) === 'live' && !subConnected ? (
+                  <span className="omx-agent-source" data-source="live">
+                    {t('runtime.modelsLive')}
                   </span>
                 ) : null}
               </div>
-              {agentModelSource(selected) === 'preset' ? (
-                <p className="omx-agent-source-hint">{t('runtime.modelsPresetHint')}</p>
+              {agentModelSource(selected) === 'unavailable' ? (
+                <p className="omx-agent-source-hint">{t('runtime.cliModelsUnavailable')}</p>
               ) : null}
               <DropdownSelect
                 id={`omx-agent-model-${selected.id}`}
-                value={agentModel || ''}
+                value={visibleModel}
                 options={modelOptions}
-                disabled={busy}
+                disabled={busy || agentModels.length === 0}
                 onChange={handleModelChange}
               />
             </>
@@ -1000,6 +1000,11 @@ function AgentPanel({
 
           {hasSelectedUtilityActions ? (
             <div className="omx-agent-selected-actions">
+              {subConnected && selectedSub?.cliImport?.importable && !selectedOAuth ? (
+                <Button variant="secondary" disabled={busy} onClick={() => { void importCliAuth(selected) }}>
+                  {t('runtime.cliImportCta', { name: selected.name })}
+                </Button>
+              ) : null}
               {subConnected && subOAuthMethods.length > 0 && !selectedOAuth ? (
                 <Button variant="secondary" disabled={busy} onClick={() => { void startOAuth(selected, subOAuthMethods[0]) }}>
                   {t('runtime.oauthReauthCta')}

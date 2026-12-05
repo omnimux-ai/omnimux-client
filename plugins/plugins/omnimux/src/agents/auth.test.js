@@ -222,6 +222,17 @@ describe('probeAgentAuth · kimi (file probe)', () => {
     assert.deepEqual(result, { state: 'signed-in', method: 'file' })
   })
 
+  it('checks the configured Kimi profile for sign-in status', async () => {
+    const configured = path.join(HOME, 'kimi-profile')
+    const credential = path.join(configured, 'credentials', 'kimi-code.json')
+    const fixture = JSON.stringify({ access_token: 'access-value', refresh_token: 'refresh-value' })
+    const options = { home: HOME, env: { HOME, KIMI_CODE_HOME: configured } }
+    const defaultOnly = virtualFs([[KIMI_CREDENTIALS, fixture]])
+    assert.deepEqual(await probeAgentAuth('kimi', { ...options, fsImpl: defaultOnly }), { state: 'signed-out', method: 'file' })
+    const selected = virtualFs([[credential, fixture]])
+    assert.deepEqual(await probeAgentAuth('kimi', { ...options, fsImpl: selected }), { state: 'signed-in', method: 'file' })
+  })
+
   it('reports signed-out when the credentials file is missing', async () => {
     const result = await probeAgentAuth('kimi', { home: HOME, fsImpl: virtualFs([]) })
     assert.deepEqual(result, { state: 'signed-out', method: 'file' })

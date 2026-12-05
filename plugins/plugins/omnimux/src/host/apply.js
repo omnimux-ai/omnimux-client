@@ -48,6 +48,8 @@ import { createGenerationMapping } from '../media/generation-mapping.js'
 import { listSessionModels } from '../catalog/session-models.js'
 import { createComposerListSync, PI_AI_NAMESPACE } from '../catalog/composer-sync.js'
 import { reconcileSubscriptionRoutes } from '../agents/llm-route-sync.js'
+import { getAgentCliCatalog, resolveAgentCliCommand } from '../agents/local.js'
+import { QWEN_CLI_PROVIDER, QwenCliAdapter } from '../agents/qwen-cli.js'
 import { SettingsConfig } from '../settings/schema.js'
 import { readScenarioSettings } from '../settings/runtime-mode.js'
 import { mountHubHttp } from './http.js'
@@ -180,6 +182,15 @@ export function apply(ctx, config = {}) {
   /** @type {Array<{ providerId: string, providerName: string, models: Array<{ id: string, name?: string, inputModalities?: string[] }> }>} */
   let liveLlmModelSnapshot = []
   let liveLlmSnapshotGen = 0
+  ctx.inject?.(['llm', 'settings'], (child) => {
+    if (typeof child.llm?.registerAdapter !== 'function') return
+    child.llm.registerAdapter([QWEN_CLI_PROVIDER], new QwenCliAdapter({
+      listModels: async () => (await readScenarioSettings(child.settings)).qwenCliConnected
+        ? getAgentCliCatalog('qwen')
+        : [],
+      resolveCommand: () => resolveAgentCliCommand('qwen'),
+    }))
+  })
   const refreshLiveLlmSnapshot = async () => {
     const llm = typeof ctx.get === 'function' ? ctx.get('llm') : undefined
     if (!llm || typeof llm.listProviders !== 'function' || typeof llm.listModels !== 'function') return

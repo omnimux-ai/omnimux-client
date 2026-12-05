@@ -2,6 +2,8 @@ import { requestRejection } from '../host/request-authorization.js'
 import { completeTextViaChat } from './chat.js'
 import { OmnimuxError } from '../media/errors.js'
 
+const HTTP_DEFAULT_MAX_TOKENS = 1000
+
 function sendJsonResponse(res, status, body) {
   const text = JSON.stringify(body)
   res.writeHead(status, {
@@ -56,7 +58,7 @@ export function registerTextCompleteRoutes(webServer, deps = {}) {
         const system = typeof body.system === 'string' ? body.system.trim() : (typeof body.systemPrompt === 'string' ? body.systemPrompt.trim() : '')
         const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim() : undefined
         const sessionId = typeof body.sessionId === 'string' && body.sessionId.trim() ? body.sessionId.trim() : undefined
-        const maxTokens = typeof body.maxTokens === 'number' && body.maxTokens > 0 ? body.maxTokens : 1000
+        const maxTokens = typeof body.maxTokens === 'number' && body.maxTokens > 0 ? body.maxTokens : undefined
 
         if (!prompt && !system) {
           return sendJsonResponse(res, 400, { ok: false, error: 'prompt is required' })
@@ -70,7 +72,7 @@ export function registerTextCompleteRoutes(webServer, deps = {}) {
             prompt,
             system,
             model,
-            maxTokens,
+            ...(maxTokens === undefined ? { defaultMaxTokens: HTTP_DEFAULT_MAX_TOKENS } : { maxTokens }),
             ...(sessionId ? { sessionId } : {}),
           })
           const text = typeof result === 'string' ? result : (result?.text || result?.content || '')
@@ -83,7 +85,7 @@ export function registerTextCompleteRoutes(webServer, deps = {}) {
           model: model || 'gemini-3.8-flash',
           prompt,
           system,
-          maxTokens,
+          maxTokens: maxTokens ?? HTTP_DEFAULT_MAX_TOKENS,
           credentials: deps.credentials,
           settings: deps.settings,
           env: deps.env ?? process.env,

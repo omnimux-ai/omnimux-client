@@ -23,3 +23,12 @@ test('live official config preserves scenario selection and provider metadata al
   assert.deepEqual(Object.keys(Config.dict.scenarioBindings.dict), ['text', 'analysis', 'image', 'video', 'audio'])
   assert.deepEqual(Object.keys(Config.dict.scenarioBindings.dict.image.dict), ['channel', 'provider'])
 })
+
+test('live settings expose the supported subscriptions as a CLI catalogue source dictionary', () => {
+  const cliCatalogSources = { codex: 'cli', claude: 'oauth', kimi: 'cli' }
+  const result = Config['~standard'].validate({ cliCatalogSources })
+  assert.equal(result.issues, undefined)
+  assert.equal(Config.dict.cliCatalogSources.type, 'dict')
+  assert.equal(Config.dict.cliCatalogSources.meta.volatile, true)
+  assert.deepEqual(result.value.cliCatalogSources.get(), cliCatalogSources)
+})

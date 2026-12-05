@@ -1,8 +1,11 @@
-import { execFile, execFileSync } from 'node:child_process'
-import { promisify } from 'node:util'
+import { execFile } from 'node:child_process'
+import { isDeepStrictEqual, promisify } from 'node:util'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { probeClaudeCliModels, probeKimiCliModels } from './cli-subscription-models.js'
+import { KIMI_CREDENTIAL_FILE } from './cli-credential-import.js'
+import { probeQwenCliModels } from './qwen-cli.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -23,12 +26,6 @@ export const KNOWN_AGENTS = Object.freeze([
     id: 'claude',
     name: 'Claude Code',
     bin: 'claude',
-    models: Object.freeze([
-      'claude-3-7-sonnet',
-      'claude-3-5-sonnet',
-      'claude-3-5-haiku',
-      'claude-3-opus',
-    ]),
     auth: Object.freeze({
       kind: 'command',
       command: Object.freeze({ bin: 'claude', args: Object.freeze(['auth', 'status']) }),
@@ -41,15 +38,6 @@ export const KNOWN_AGENTS = Object.freeze([
     id: 'codex',
     name: 'Codex CLI',
     bin: 'codex',
-    models: Object.freeze([
-      'gpt-6-astra',
-      'gpt-6-sol',
-      'gpt-6-luna',
-      'gpt-5.6-sol',
-      'gpt-5.6-terra',
-      'gpt-5.6-luna',
-      'gpt-5.5',
-    ]),
     // `codex login status` prints nothing to stdout: the exit code is the answer.
     auth: Object.freeze({
       kind: 'command',
@@ -62,15 +50,9 @@ export const KNOWN_AGENTS = Object.freeze([
     id: 'kimi',
     name: 'Kimi CLI',
     bin: 'kimi',
-    models: Object.freeze([
-      'kimi-code/k3',
-      'kimi-code/k3-256k',
-      'kimi-code/kimi-for-coding',
-      'kimi-code/kimi-for-coding-highspeed',
-    ]),
     auth: Object.freeze({
       kind: 'file',
-      paths: Object.freeze(['.kimi-code/credentials/*.json']),
+      paths: Object.freeze([KIMI_CREDENTIAL_FILE]),
       tokenKeys: Object.freeze(['access_token', 'refresh_token']),
     }),
     login: Object.freeze({ bin: 'kimi', args: Object.freeze(['login']) }),
@@ -98,12 +80,6 @@ export const KNOWN_AGENTS = Object.freeze([
     id: 'qwen',
     name: 'Qwen Code',
     bin: 'qwen',
-    models: Object.freeze([
-      'qwen-max',
-      'qwen-plus',
-      'qwen-turbo',
-      'qwen-2.5-coder-32b',
-    ]),
     auth: Object.freeze({
       kind: 'config',
       path: '.qwen/settings.json',
@@ -244,271 +220,101 @@ export function isSafeAgentModel(model) {
   return SAFE_MODEL_REGEX.test(trimmed)
 }
 
-/**
- * Dynamically probes the local runtime/cache files for an agent's available models.
- * If the config/cache is present, returns live model identifiers; otherwise returns
- * the static known models for that agent.
- * @param {string} id
- * @param {{ codexPath?: string, kimiPath?: string, runCodexModels?: () => string }} [options]
- * @returns {string[]}
- */
-export function probeAgentModels(id, options = {}) {
-  try {
-    if (id === 'codex') {
-      const runModels = options.codexPath
-        ? null
-        : (typeof options.runCodexModels === 'function'
-            ? options.runCodexModels
-            : () => execFileSync('codex', ['debug', 'models'], {
-                timeout: 5000,
-                encoding: 'utf8',
-                stdio: ['ignore', 'pipe', 'ignore'],
-              }))
-      let live = null
-      try {
-        live = runModels ? JSON.parse(String(runModels() || '')) : null
-      } catch {
-        live = null
-      }
-      if (live && Array.isArray(live.models)) {
-        const list = live.models
-          .filter((model) => model && model.visibility === 'list')
-          .map((model) => String(model.slug || model.id || '').trim())
-          .filter((model) => isSafeAgentModel(model))
-        if (list.length > 0) return [...new Set(list)]
-      }
-      const cachePath = options.codexPath || path.join(os.homedir(), '.codex', 'models_cache.json')
-      if (fs.existsSync(cachePath)) {
-        const raw = fs.readFileSync(cachePath, 'utf8')
-        const data = JSON.parse(raw)
-        if (Array.isArray(data.models)) {
-          const list = data.models
-            .filter((m) => m && m.visibility === 'list')
-            .map((m) => String(m.id || m.slug || '').trim())
-            .filter((m) => isSafeAgentModel(m))
-          if (list.length > 0) return [...new Set(list)]
-        }
-      }
-    } else if (id === 'kimi') {
-      const configPath = options.kimiPath || path.join(os.homedir(), '.kimi-code', 'config.toml')
-      if (fs.existsSync(configPath)) {
-        const raw = fs.readFileSync(configPath, 'utf8')
-        const matches = [...raw.matchAll(/\[models\.["']([^"']+)["']\]/g)].map((m) => m[1].trim())
-        const list = matches.filter((m) => isSafeAgentModel(m))
-        if (list.length > 0) return [...new Set(list)]
-      }
-    }
-  } catch {
-    // fallback to preset
-  }
-  const found = KNOWN_AGENTS.find((a) => a.id === id)
-  return found && Array.isArray(found.models) ? [...found.models] : []
-}
-
-/**
- * A model list captured while reading a CLI's own configuration. `live` means
- * the CLI answered with its current list; `preset` is the shipped fallback and
- * must never be presented as live.
- * @typedef {{ models: string[], source: 'live'|'preset' }} AgentModelProbe
- */
-
 const MODEL_CACHE_TTL_MS = 5 * 60 * 1000
 const CODEX_MODELS_MAX_BUFFER = 8 * 1024 * 1024
 
-/**
- * Keep only safe, non-empty, unique model identifiers, preserving order.
- * @param {unknown[]} values
- * @returns {string[]}
- */
-function uniqueSafeModels(values) {
-  const out = []
-  for (const value of values) {
-    const text = typeof value === 'string' ? value.trim() : ''
-    if (!text || !isSafeAgentModel(text) || out.includes(text)) continue
-    out.push(text)
-  }
-  return out
+/** Resolve the same executable and environment for discovery and native chat. */
+export function resolveAgentCliCommand(id, options = {}) {
+  const agent = KNOWN_AGENTS.find((candidate) => candidate.id === id)
+  if (!agent) return null
+  const bin = options.binPath || resolveBinPath(agent.bin, options)
+  if (!bin) return null
+  return { bin, env: { ...(options.env || process.env), PATH: buildAugmentedPath(bin, options) } }
 }
 
-/**
- * JSON text as a plain object, or null. CLI output can carry banners or be
- * empty, which is a normal "no answer" rather than a failure to report.
- * @param {unknown} text
- * @returns {object|null}
- */
-function parseJsonText(text) {
+function codexVisibleModels(payload) {
+  if (!Array.isArray(payload?.models)) return []
+  const models = new Map()
+  for (const row of payload.models) {
+    const id = row?.slug || row?.id
+    if (row?.visibility !== 'list' || !isSafeAgentModel(id) || models.has(id.trim())) continue
+    const name = typeof row.display_name === 'string' ? row.display_name.trim() : ''
+    models.set(id.trim(), { id: id.trim(), ...(name ? { name } : {}) })
+  }
+  return [...models.values()]
+}
+
+/** Codex may return the bundled catalogue with exit 0 when online resolution fails. */
+async function probeCodexCliModels({ bin, env }, { run = execFileAsync } = {}) {
+  const query = async (args) => {
+    const { stdout } = await run(bin, args, {
+      timeout: 10000,
+      maxBuffer: CODEX_MODELS_MAX_BUFFER,
+      encoding: 'utf8',
+      env,
+    })
+    return JSON.parse(stdout)
+  }
   try {
-    const parsed = JSON.parse(String(text || ''))
-    return parsed && typeof parsed === 'object' ? parsed : null
+    const reported = await query(['debug', 'models'])
+    const models = codexVisibleModels(reported)
+    if (models.length === 0) return []
+    const bundled = await query(['debug', 'models', '--bundled'])
+    // The raw command strips catalogue provenance. Let Codex validate its own
+    // account-scoped cache and treat indistinguishable bundled output as unavailable.
+    return Array.isArray(bundled?.models) && !isDeepStrictEqual(reported.models, bundled.models) ? models : []
   } catch {
-    return null
+    // An older CLI or a failed query does not establish a model catalogue.
+    return []
   }
 }
 
-/**
- * Parse exactly the rows a CLI lists for user selection.
- * @param {unknown} payload
- * @returns {string[]}
- */
-function codexModelsFromPayload(payload) {
-  const parsed = payload && typeof payload === 'object' ? payload : null
-  if (!parsed || !Array.isArray(parsed.models)) return []
-  return uniqueSafeModels(parsed.models
-    .filter((model) => model && model.visibility === 'list')
-    .map((model) => model.slug || model.id || ''))
+const CLI_PROBES = {
+  claude: probeClaudeCliModels,
+  kimi: probeKimiCliModels,
+  qwen: probeQwenCliModels,
 }
 
-/**
- * Read a JSON object without ever throwing on a missing or malformed file.
- * @param {string} file
- * @param {typeof fs} fsImpl
- * @returns {object|null}
- */
-function readJsonObject(file, fsImpl) {
-  try {
-    const parsed = JSON.parse(String(fsImpl.readFileSync(file, 'utf8')))
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null
-  } catch {
-    return null
-  }
-}
-
-/**
- * Model ids Qwen Code declares for its own `/model` picker. `modelProviders`
- * is the current source; `model.name` is the single configured selection used
- * only when no provider list exists.
- * @param {object|null} settings
- * @returns {string[]}
- */
-export function qwenProviderModels(settings) {
-  if (!settings || typeof settings !== 'object') return []
-  const providers = settings.modelProviders
-  const declared = []
-  if (providers && typeof providers === 'object' && !Array.isArray(providers)) {
-    for (const list of Object.values(providers)) {
-      if (!Array.isArray(list)) continue
-      for (const entry of list) {
-        if (typeof entry === 'string') declared.push(entry)
-        else if (entry && typeof entry === 'object') declared.push(entry.id || '')
-      }
-    }
-  }
-  const fromProviders = uniqueSafeModels(declared)
-  if (fromProviders.length > 0) return fromProviders
-  const current = settings.model && typeof settings.model === 'object' ? settings.model.name : ''
-  return uniqueSafeModels([current])
-}
-
-/**
- * Resolve one agent's models and where they came from, with no synchronous
- * child process on the request path.
- * @param {string} id
- * @param {{ codexPath?: string, kimiPath?: string, qwenPath?: string, home?: string, env?: Record<string, string|undefined>, fsImpl?: typeof fs, runCodexModels?: () => string }} [options]
- * @returns {Promise<AgentModelProbe>}
- */
 export async function probeAgentModelsDetailed(id, options = {}) {
-  const fsImpl = options.fsImpl || fs
-  const home = options.home || options.env?.HOME || os.homedir()
-  const presetAgent = KNOWN_AGENTS.find((agent) => agent.id === id)
-  const presetResult = {
-    models: presetAgent && Array.isArray(presetAgent.models) ? [...presetAgent.models] : [],
-    source: /** @type {'preset'} */ ('preset'),
-  }
-  try {
-    if (id === 'codex') {
-      if (typeof options.runCodexModels === 'function') {
-        let text = ''
-        try {
-          text = String(options.runCodexModels() || '')
-        } catch {
-          text = ''
-        }
-        let payload = null
-        try {
-          payload = JSON.parse(text)
-        } catch {
-          payload = null
-        }
-        const live = codexModelsFromPayload(payload)
-        if (live.length > 0) return { models: live, source: 'live' }
-      } else if (!options.codexPath) {
-        // A build without `debug models` is expected capability variance, not an
-        // error: the CLI's own cache file is the next source. A real failure
-        // there still yields the preset list rather than an empty one. The
-        // resolved binary and the widened PATH matter for a GUI launch, whose
-        // PATH does not include the user's version-manager shims.
-        const codexBin = options.binPath || 'codex'
-        const probePath = [
-          options.binPath ? path.dirname(options.binPath) : '',
-          ...extraBinDirs(home, fsImpl),
-          process.env.PATH || '',
-        ].filter(Boolean).join(path.delimiter)
-        const live = await execFileAsync(codexBin, ['debug', 'models'], {
-          timeout: PROBE_TIMEOUT_MS,
-          maxBuffer: CODEX_MODELS_MAX_BUFFER,
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'ignore'],
-          env: { ...process.env, PATH: probePath },
-        })
-          .then(({ stdout }) => codexModelsFromPayload(parseJsonText(stdout)))
-          .catch(() => [])
-        if (live.length > 0) return { models: live, source: 'live' }
-      }
-      const cachePath = options.codexPath || path.join(home, '.codex', 'models_cache.json')
-      const cached = readJsonObject(cachePath, fsImpl)
-      const live = codexModelsFromPayload(cached)
-      return live.length > 0 ? { models: live, source: 'live' } : presetResult
-    }
-    if (id === 'kimi') {
-      const configPath = options.kimiPath || path.join(home, '.kimi-code', 'config.toml')
-      let raw = ''
-      try {
-        raw = String(fsImpl.readFileSync(configPath, 'utf8'))
-      } catch {
-        raw = ''
-      }
-      const live = uniqueSafeModels([...raw.matchAll(/\[models\.["']([^"']+)["']\]/g)].map((match) => match[1]))
-      return live.length > 0 ? { models: live, source: 'live' } : presetResult
-    }
-    if (id === 'qwen') {
-      const settingsPath = options.qwenPath || path.join(home, '.qwen', 'settings.json')
-      const settings = readJsonObject(settingsPath, fsImpl)
-      const live = qwenProviderModels(settings)
-      return live.length > 0 ? { models: live, source: 'live' } : presetResult
-    }
-  } catch {
-    return presetResult
-  }
-  return presetResult
+  const command = options.command || resolveAgentCliCommand(id, options)
+  if (!command) return []
+  if (id === 'codex') return probeCodexCliModels(command, options)
+  return Object.hasOwn(CLI_PROBES, id) ? CLI_PROBES[id](command) : []
 }
 
-/**
- * Cache model probes so one page load does not re-run every CLI. `refresh`
- * bypasses the entry for an explicit user scan.
- * @param {{ ttlMs?: number, now?: () => number, cache?: Map<string, { at: number, entry: AgentModelProbe }> }} [options]
- */
-export function createAgentModelResolver(options = {}) {
-  const now = typeof options.now === 'function' ? options.now : () => Date.now()
-  const ttlMs = Number.isFinite(options.ttlMs) ? options.ttlMs : MODEL_CACHE_TTL_MS
-  const cache = options.cache instanceof Map ? options.cache : new Map()
-  /**
-   * @param {string} id
-   * @param {{ binPath?: string, codexPath?: string, kimiPath?: string, qwenPath?: string, home?: string, env?: object, fsImpl?: object, runCodexModels?: () => string, refresh?: boolean }} [context]
-   * @returns {Promise<AgentModelProbe>}
-   */
-  const resolve = async (id, context = {}) => {
-    const key = [id, context.binPath || '', context.codexPath || '', context.kimiPath || '', context.qwenPath || '', context.home || ''].join('|')
-    const cached = cache.get(key)
-    if (context.refresh !== true && cached && now() - cached.at < ttlMs) return cached.entry
-    const entry = await probeAgentModelsDetailed(id, context)
-    cache.set(key, { at: now(), entry })
-    return entry
+/** Share model probes across settings, CLI import and hosted native adapters. */
+export function createAgentModelResolver({ now = Date.now, ttlMs = MODEL_CACHE_TTL_MS, probe = probeAgentModelsDetailed } = {}) {
+  const cache = new Map()
+  const pending = new Map()
+  return {
+    async resolve(id, options = {}) {
+      const command = options.command || resolveAgentCliCommand(id, options)
+      if (!command) return []
+      const { HOME, CODEX_HOME, KIMI_CODE_HOME, CLAUDE_CONFIG_DIR } = command.env
+      const key = JSON.stringify([id, command.bin, HOME, CODEX_HOME, KIMI_CODE_HOME, CLAUDE_CONFIG_DIR])
+      if (!options.refresh) {
+        const inFlight = pending.get(key)
+        if (inFlight) return inFlight
+        const cached = cache.get(key)
+        if (cached && now() - cached.at < (cached.models.length ? ttlMs : PROBE_TIMEOUT_MS)) return cached.models
+      }
+      const operation = Promise.resolve().then(() => probe(id, { ...options, command })).then((models) => {
+        if (pending.get(key) === operation) cache.set(key, { models, at: now() })
+        return models
+      }).finally(() => {
+        if (pending.get(key) === operation) pending.delete(key)
+      })
+      pending.set(key, operation)
+      return operation
+    },
   }
-  return { cache, resolve }
 }
 
-/** Shared resolver: the page, the update check and manual rescans all see one cache. */
 const defaultModelResolver = createAgentModelResolver()
+
+export function getAgentCliCatalog(id, options = {}) {
+  return defaultModelResolver.resolve(id, options)
+}
 
 /**
  * Whether one binary answers `--version`. A missing binary, a timeout, or a
@@ -526,59 +332,26 @@ export async function probeAgentBin(bin, run = execFileAsync) {
   }
 }
 
-/**
- * Scan PATH for the known agent CLIs. Returns every known agent with its
- * availability and its current models, each row naming where the list came from.
- * @param {(file: string, args: string[], opts: object) => Promise<{ stdout: string, stderr: string }>} [run]
- * @param {{ codexPath?: string, kimiPath?: string, qwenPath?: string, home?: string, env?: object, fsImpl?: object, runCodexModels?: () => string, refresh?: boolean, resolveModels?: { resolve: (id: string, context?: object) => Promise<AgentModelProbe> } }} [options]
- */
+/** Scan installed agents and return the model IDs their CLI makes available. */
 export async function scanLocalAgents(run = execFileAsync, options = {}) {
-  const resolver = options.resolveModels && typeof options.resolveModels.resolve === 'function'
-    ? options.resolveModels
-    : defaultModelResolver
-  const home = options.home || options.env?.HOME || os.homedir()
-  const rows = await Promise.all(KNOWN_AGENTS.map(async (agent) => {
-    const resolved = resolveBinPath(agent.bin, options)
-    const probeRun = resolved
-      ? (file, args, opts = {}) => run(file, args, {
-          ...opts,
-          env: {
-            ...process.env,
-            PATH: [path.dirname(file), ...extraBinDirs(home, options.fsImpl || fs), process.env.PATH]
-              .filter(Boolean).join(path.delimiter),
-          },
-        })
-      : run
-    const probe = await probeAgentBin(resolved || agent.bin, probeRun)
-    let probed = null
-    try {
-      probed = await resolver.resolve(agent.id, {
-        binPath: resolved,
-        home,
-        fsImpl: options.fsImpl || fs,
-        env: options.env || process.env,
-        codexPath: options.codexPath,
-        kimiPath: options.kimiPath,
-        qwenPath: options.qwenPath,
-        runCodexModels: options.runCodexModels,
-        refresh: options.refresh === true,
-      })
-    } catch {
-      probed = null
-    }
-    const models = probed && Array.isArray(probed.models) && probed.models.length > 0
-      ? probed.models
-      : (Array.isArray(agent.models) ? [...agent.models] : [])
+  const resolver = options.resolveModels ?? defaultModelResolver
+  return Promise.all(KNOWN_AGENTS.map(async (agent) => {
+    const command = resolveAgentCliCommand(agent.id, options)
+    const probe = await probeAgentBin(command?.bin || agent.bin, (bin, args, opts) =>
+      run(bin, args, { ...opts, ...(command ? { env: command.env } : {}) }))
+    const models = probe.installed && command
+      ? await resolver.resolve(agent.id, { command, refresh: options.refresh === true })
+      : []
     return {
       id: agent.id,
       name: agent.name,
       installed: probe.installed,
       version: probe.version,
-      models,
-      modelsSource: probed && probed.source === 'live' ? 'live' : 'preset',
+      models: models.map((model) => model.id),
+      modelEntries: models,
+      modelsSource: models.length ? 'live' : 'unavailable',
     }
   }))
-  return rows
 }
 
 /**

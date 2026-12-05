@@ -1,9 +1,10 @@
+import { isDeepStrictEqual } from 'node:util'
 import { sendJson, readJsonBody } from '../auth/http-routes.js'
 import { assertLocalWrite, readOriginHeaders } from '../apps/origin.js'
 import { requestRejection } from '../host/request-authorization.js'
 import { findDescriptor } from '../catalog/composer-sync.js'
 import { resolveScenarioBindings } from '../settings/runtime-mode.js'
-import { KNOWN_AGENTS, scanLocalAgents, probeAgentBin, resolveBinPath } from './local.js'
+import { KNOWN_AGENTS, getAgentCliCatalog, scanLocalAgents, probeAgentBin, resolveBinPath } from './local.js'
 import { probeAgentAuth, launchAgentLogin } from './auth.js'
 import { createUpdateChecker, runAgentUpdate, detectInstallShape } from './updates.js'
 import {
@@ -19,6 +20,7 @@ import {
   readPiAiProviderProfile,
 } from './llm-route-sync.js'
 import { createAgentOAuthManager } from './oauth-session.js'
+import { QWEN_CLI_PROVIDER } from './qwen-cli.js'
 
 const NAMESPACE = 'omnimux'
 
@@ -41,6 +43,22 @@ function findAgent(id) {
   return KNOWN_AGENTS.find((row) => row.id === key) || null
 }
 
+function sameCliAccount(stored, imported) {
+  const current = stored?.kind === 'grant' ? stored.payload : null
+  const next = imported?.payload
+  if (!current || !next) return false
+  if (current.accountId && next.accountId) return current.accountId === next.accountId
+  return ['access', 'refresh'].some((field) => typeof current[field] === 'string'
+    && current[field] && current[field] === next[field])
+}
+
+function requireSameCliAccount(before, after) {
+  if (!after?.ok || !sameCliAccount(before?.grant, after.grant)) {
+    throw Object.assign(new Error('cli-account-changed'), { status: 409 })
+  }
+  return after.grant
+}
+
 function methodNotAllowed(req, res, expected) {
   const method = (req.method || 'GET').toUpperCase()
   if (method === 'OPTIONS') {
@@ -59,13 +77,40 @@ async function readId(req) {
   return body && typeof body.id === 'string' ? body.id.trim() : ''
 }
 
-async function bindAgentTextSettings(settings, agentId, model = '') {
+async function restoreAgentTextBinding(settings, previous, applied, agentId, source) {
+  const bindingPaths = [['runtimeAgentId'], ['runtimeAgentModel'], ['runtimeAgentVerified'], ['scenarioBindings', 'text', 'channel']]
+  const sourcePath = ['cliCatalogSources', agentId]
+  const settingAt = (value, path) => path.reduce((field, key) => field?.[key], value)
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const latest = findDescriptor(settings.describe(), NAMESPACE)
+    if (!latest) throw new Error('settings-unavailable')
+    const stillApplied = (path) => isDeepStrictEqual(settingAt(latest.value, path), settingAt(applied, path))
+    const paths = bindingPaths.every(stillApplied) ? [...bindingPaths] : []
+    if (source !== undefined && stillApplied(sourcePath)) paths.push(sourcePath)
+    const ops = paths.map((path) => {
+      const value = settingAt(previous, path)
+      return value === undefined ? { op: 'unset', path } : { op: 'set', path, value }
+    })
+    if (!ops.length) return
+    try {
+      await settings.mutate(NAMESPACE, ops, latest.revision)
+      return
+    } catch (error) {
+      if (error?.code !== 'SETTINGS_CONFLICT' || attempt > 0) throw error
+    }
+  }
+}
+
+async function bindAgentTextSettings(settings, agentId, model = '', { source, expectedRevision } = {}) {
   if (!settings || typeof settings.describe !== 'function' || typeof settings.update !== 'function') {
     return false
   }
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const descriptor = findDescriptor(settings.describe(), NAMESPACE)
     if (!descriptor) return false
+    if (expectedRevision !== undefined && descriptor.revision !== expectedRevision) {
+      throw Object.assign(new Error('配置已变化，请重新检查'), { status: 409 })
+    }
     const current = descriptor.value ?? (typeof settings.get === 'function' ? await settings.get(NAMESPACE) : {}) ?? {}
     const currentBindings = resolveScenarioBindings(current)
     const cleanModel = typeof model === 'string' ? model.trim() : ''
@@ -74,22 +119,29 @@ async function bindAgentTextSettings(settings, agentId, model = '') {
     if (
       !switchingAgent
       && current.runtimeAgentVerified === true
+      && (agentId !== 'qwen' || current.qwenCliConnected === true)
       && currentBindings.text?.channel === 'agent'
       && String(current.runtimeAgentModel || '').trim() === nextModel
+      && (source === undefined || current.cliCatalogSources?.[agentId] === source)
     ) {
-      return true
+      return () => {}
     }
     const patch = {
       runtimeAgentId: agentId,
       runtimeAgentVerified: true,
+      ...(agentId === 'qwen' ? { qwenCliConnected: true } : {}),
+      ...(source === undefined ? {} : { cliCatalogSources: { ...current.cliCatalogSources, [agentId]: source } }),
       scenarioBindings: { ...currentBindings, text: { channel: 'agent' } },
       runtimeAgentModel: nextModel,
     }
     try {
       await settings.update(NAMESPACE, patch, descriptor.revision)
-      return true
+      return ({ preserveSource = false } = {}) => restoreAgentTextBinding(
+        settings, descriptor.user ?? current, patch, agentId, preserveSource ? undefined : source,
+      )
     } catch (error) {
       if (error && typeof error === 'object' && error.code === 'SETTINGS_CONFLICT' && attempt === 0) {
+        if (expectedRevision !== undefined) throw Object.assign(new Error('配置已变化，请重新检查'), { status: 409 })
         continue
       }
       throw error
@@ -137,6 +189,7 @@ function availableOAuthMethodsFor(spec, authorization) {
  *   scan?: (options?: { refresh?: boolean }) => Promise<Array<object>>,
  *   probe?: (bin: string) => Promise<{ installed: boolean, version: string }>,
  *   authProbe?: (id: string) => Promise<{ state: string, method: string }>,
+ *   probeModels?: (id: string, options?: { refresh?: boolean }) => Promise<Array<{ id: string, name?: string }>>,
  *   inspectCliCredential?: (id: string, options?: object) => object,
  *   readCliGrant?: (id: string, options?: object) => object,
  *   updateCheck?: (agents: Array<object>, options?: { refresh?: boolean }) => Promise<object>,
@@ -158,6 +211,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
     : (options = {}) => scanLocalAgents(undefined, { refresh: options?.refresh === true })
   const probe = typeof deps.probe === 'function' ? deps.probe : (bin) => probeAgentBin(bin)
   const authProbe = typeof deps.authProbe === 'function' ? deps.authProbe : (id) => probeAgentAuth(id)
+  const probeModels = deps.probeModels ?? getAgentCliCatalog
   const inspectCli = typeof deps.inspectCliCredential === 'function'
     ? deps.inspectCliCredential
     : (id, options) => inspectLocalCliCredential(id, options)
@@ -172,11 +226,21 @@ export function registerAgentRoutes(webServer, deps = {}) {
     ? deps.installShape
     : (agent) => detectInstallShape(resolveBinPath(agent.bin))
   const updating = new Set()
+  const connectionMutations = new Map()
+  const latestCatalogScans = new Map()
+  function withConnectionMutation(id, mutate) {
+    const next = (connectionMutations.get(id) ?? Promise.resolve()).then(mutate, mutate)
+    connectionMutations.set(id, next)
+    return next.finally(() => {
+      if (connectionMutations.get(id) === next) connectionMutations.delete(id)
+    })
+  }
 
   const oauthManager = createAgentOAuthManager({
     getAuthorization,
     hubEvents: deps.hubEvents,
-    async onAuthorized({ agentId, model, setAsDefault }) {
+    onAuthorized: ({ agentId, model, setAsDefault }) => withConnectionMutation(agentId, async () => {
+      latestCatalogScans.delete(agentId)
       const settings = getSettings()
       const configEditor = getConfigEditor()
       const credentials = getCredentials()
@@ -194,18 +258,18 @@ export function registerAgentRoutes(webServer, deps = {}) {
       })
       if (!activated.ok) return activated
       try {
-        await bindAgentTextSettings(settings, agentId, activated.defaultModel || '')
+        await bindAgentTextSettings(settings, agentId, activated.defaultModel || '', { source: 'oauth' })
       } catch (error) {
         console.warn('[omnimux] companion text settings sync failed after OAuth:', error instanceof Error ? error.message : String(error))
       }
       await deps.refreshLiveLlmSnapshot?.()
       deps.hubEvents?.emit?.({ type: 'omnimux:model-catalog-updated' })
       return activated
-    },
+    }),
   })
 
   /** Sign-in state is only asked of CLIs that are actually installed; subscription status is always reported. */
-  async function withAuthAndSubscription(rows) {
+  async function withAuthAndSubscription(rows, catalogScans) {
     const settings = getSettings()
     const configEditor = getConfigEditor()
     const credentials = getCredentials()
@@ -213,6 +277,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
     const llm = getLlm()
 
     return Promise.all(rows.map(async (row) => {
+      const { modelEntries, ...scanRow } = row
       const agent = findAgent(row?.id)
       const loginSupported = Boolean(agent && agent.login)
       let auth = { state: 'unknown', method: 'none', loginSupported }
@@ -232,26 +297,61 @@ export function registerAgentRoutes(webServer, deps = {}) {
 
       const spec = agent ? subscriptionSpecFor(agent.id) : null
       if (!spec) {
+        const qwenReady = agent?.id === 'qwen' && row.installed && row.models?.length > 0
+        const qwenConnected = agent?.id === 'qwen'
+          && findDescriptor(settings?.describe?.(), NAMESPACE)?.value?.qwenCliConnected === true
+        const liveModels = qwenConnected ? (await listLiveProviderModels(llm, QWEN_CLI_PROVIDER)).map(({ id }) => id) : []
         return {
-          ...row,
-          auth,
+          ...scanRow,
+          ...(qwenConnected ? { models: liveModels, modelsSource: liveModels.length ? 'live' : 'unavailable' } : {}),
+          auth: qwenReady ? { state: 'signed-in', method: 'acp', loginSupported: false } : auth,
           subscription: {
             supported: false,
-            providerId: '',
-            connected: false,
+            providerId: qwenConnected ? QWEN_CLI_PROVIDER : '',
+            connected: qwenConnected,
             credentialStored: false,
             oauthMethods: [],
             cliImport: { supported: false, importable: false, source: 'none', reason: 'unsupported' },
-            liveModels: [],
+            liveModels,
             activeOAuth: null,
           },
         }
       }
 
       const credentialStored = await hasStoredSubscriptionRecord(credentials, spec.recordKey)
+      const cliOwned = findDescriptor(settings?.describe?.(), NAMESPACE)?.value?.cliCatalogSources?.[agent.id] === 'cli'
+      const catalogScan = catalogScans.get(agent.id)
+      if (cliOwned && credentialStored) {
+        const changed = await withConnectionMutation(agent.id, async () => {
+          const active = findDescriptor(settings?.describe?.(), NAMESPACE)?.value?.cliCatalogSources?.[agent.id] === 'cli'
+          if (!active) return false
+          const cli = readCliGrant(agent.id, { cliSignedIn: auth.state === 'signed-in' })
+          const matchedAccount = cli?.ok && sameCliAccount(await credentials?.readRecord?.(spec.recordKey), cli.grant)
+          if (catalogScan && latestCatalogScans.get(agent.id) !== catalogScan.token) return false
+          if (!catalogScan && row.installed && matchedAccount) return false
+          const profile = readPiAiProviderProfile(settings, configEditor, spec.providerId)
+          if (profile?.apiKeyEnv) return false
+          // Opening Settings can withdraw an invalid link. Only a matching, current rescan publishes new models.
+          const models = row.installed && matchedAccount && sameCliAccount(catalogScan?.grant, cli.grant)
+            ? (modelEntries ?? (row.models ?? []).map((id) => ({ id })))
+            : []
+          if (!models.length) {
+            if (!profile) return false
+            const removed = await deactivateSubscriptionRoute({ settings, configEditor, credentials, agentId: agent.id, deleteCredential: false })
+            return removed.ok && removed.routeRemoved
+          }
+          if (JSON.stringify(profile?.models) === JSON.stringify(models)) return false
+          const updated = await activateSubscriptionRoute({ settings, configEditor, credentials, llm, agentId: agent.id, cliModels: models })
+          return updated.ok
+        })
+        if (changed) {
+          await deps.refreshLiveLlmSnapshot?.()
+          deps.hubEvents?.emit?.({ type: 'omnimux:model-catalog-updated' })
+        }
+      }
       const routeProfile = readPiAiProviderProfile(settings, configEditor, spec.providerId)
       const hasExplicitApiKey = Boolean(routeProfile && typeof routeProfile.apiKeyEnv === 'string' && routeProfile.apiKeyEnv.trim())
-      const connected = Boolean(credentialStored && routeProfile && !hasExplicitApiKey)
+      const connected = Boolean(credentialStored && (routeProfile || cliOwned) && !hasExplicitApiKey)
       const liveModelRows = connected ? await listLiveProviderModels(llm, spec.providerId) : []
       const liveModels = liveModelRows.map((item) => item.id)
       const oauthMethods = availableOAuthMethodsFor(spec, authorization)
@@ -261,8 +361,8 @@ export function registerAgentRoutes(webServer, deps = {}) {
       const activeOAuth = oauthManager.status({ agentId: agent.id })
 
       return {
-        ...row,
-        ...(liveModels.length > 0 ? { models: liveModels, modelsSource: 'live' } : {}),
+        ...scanRow,
+        ...(connected ? { models: liveModels, modelsSource: liveModels.length ? 'live' : 'unavailable' } : {}),
         auth,
         subscription: {
           supported: true,
@@ -299,7 +399,21 @@ export function registerAgentRoutes(webServer, deps = {}) {
       try {
         const url = new URL(req.url || '/', 'http://localhost')
         const refresh = url.searchParams.get('refresh') === '1'
-        const agents = await withAuthAndSubscription(await scan({ refresh }))
+        const catalogScans = new Map()
+        if (refresh) {
+          const token = Symbol()
+          const sources = findDescriptor(getSettings()?.describe?.(), NAMESPACE)?.value?.cliCatalogSources
+          for (const { id } of KNOWN_AGENTS) {
+            if (sources?.[id] !== 'cli') continue
+            latestCatalogScans.set(id, token)
+            const before = readCliGrant(id, { cliSignedIn: false })
+            catalogScans.set(id, { grant: before?.ok ? before.grant : null, token })
+          }
+        }
+        const agents = await withAuthAndSubscription(await scan({ refresh }), catalogScans)
+        if (refresh && agents.some((agent) => agent.subscription?.providerId === QWEN_CLI_PROVIDER)) {
+          deps.notifyLlmModelsUpdated?.(QWEN_CLI_PROVIDER)
+        }
         sendJson(res, 200, { agents })
       } catch (error) {
         sendJson(res, 500, { error: typeof error?.message === 'string' ? error.message : String(error) })
@@ -379,68 +493,82 @@ export function registerAgentRoutes(webServer, deps = {}) {
           sendJson(res, 400, { ok: false, error: 'unsupported-agent' })
           return
         }
-        const credentials = getCredentials()
-        if (!credentials || typeof credentials.modifyRecord !== 'function') {
-          sendJson(res, 503, { ok: false, error: 'credentials-unavailable' })
-          return
-        }
+        await withConnectionMutation(agent.id, async () => {
+          const credentials = getCredentials()
+          if (typeof credentials?.modifyRecord !== 'function' || typeof credentials.readRecord !== 'function') {
+            sendJson(res, 503, { ok: false, error: 'credentials-unavailable' })
+            return
+          }
 
-        const settings = getSettings()
-        const configEditor = getConfigEditor()
-        const existingProfile = readPiAiProviderProfile(settings, configEditor, spec.providerId)
-        if (existingProfile && typeof existingProfile.apiKeyEnv === 'string' && existingProfile.apiKeyEnv.trim()) {
-          sendJson(res, 409, { ok: false, error: 'api-key-route-exists', providerId: spec.providerId })
-          return
-        }
+          const settings = getSettings()
+          const configEditor = getConfigEditor()
+          const existingProfile = readPiAiProviderProfile(settings, configEditor, spec.providerId)
+          if (existingProfile && typeof existingProfile.apiKeyEnv === 'string' && existingProfile.apiKeyEnv.trim()) {
+            sendJson(res, 409, { ok: false, error: 'api-key-route-exists', providerId: spec.providerId })
+            return
+          }
+          latestCatalogScans.delete(agent.id)
+          const previousGrant = await credentials.readRecord(spec.recordKey)
 
-        let cliSignedIn = false
-        try {
-          const auth = await authProbe(agent.id)
-          cliSignedIn = auth?.state === 'signed-in'
-        } catch (error) {
-          if (process.env.OMNIMUX_DEBUG) console.debug('[omnimux] import-auth pre-probe failed:', error?.message || 'error')
-          cliSignedIn = false
-        }
-        const parsed = readCliGrant(agent.id, { cliSignedIn })
-        if (!parsed || parsed.ok !== true || !parsed.grant) {
-          sendJson(res, 200, {
-            ok: false,
-            error: typeof parsed?.reason === 'string' ? parsed.reason : 'missing',
-            fallbackOAuth: availableOAuthMethodsFor(spec, getAuthorization()).length > 0,
+          let cliSignedIn = false
+          try {
+            const auth = await authProbe(agent.id)
+            cliSignedIn = auth?.state === 'signed-in'
+          } catch (error) {
+            if (process.env.OMNIMUX_DEBUG) console.debug('[omnimux] import-auth pre-probe failed:', error?.message || 'error')
+            cliSignedIn = false
+          }
+          const parsed = readCliGrant(agent.id, { cliSignedIn })
+          if (!parsed || parsed.ok !== true || !parsed.grant) {
+            sendJson(res, 200, {
+              ok: false,
+              error: typeof parsed?.reason === 'string' ? parsed.reason : 'missing',
+              fallbackOAuth: availableOAuthMethodsFor(spec, getAuthorization()).length > 0,
+            })
+            return
+          }
+
+          const cliModels = await probeModels(agent.id, { refresh: true })
+          if (!cliModels.length) {
+            sendJson(res, 422, { ok: false, error: 'cli-models-unavailable' })
+            return
+          }
+          const cliGrant = requireSameCliAccount(parsed, readCliGrant(agent.id, { cliSignedIn }))
+          const activated = await activateSubscriptionRoute({
+            settings,
+            configEditor,
+            credentials,
+            llm: getLlm(),
+            agentDefaultModel: getAgentDefaultModel(),
+            agentId: agent.id,
+            preferredModel: model,
+            setAsDefault,
+            cliModels,
+            cliGrant,
+            previousGrant,
+            async onReady(defaultModel) {
+              const rollback = await bindAgentTextSettings(settings, agent.id, defaultModel, { source: 'cli' })
+              if (!rollback) {
+                throw Object.assign(new Error('settings-unavailable'), { status: 503 })
+              }
+              return rollback
+            },
           })
-          return
-        }
-
-        await credentials.modifyRecord(spec.recordKey, async () => parsed.grant)
-        const activated = await activateSubscriptionRoute({
-          settings,
-          configEditor,
-          credentials,
-          llm: getLlm(),
-          agentDefaultModel: getAgentDefaultModel(),
-          agentId: agent.id,
-          preferredModel: model,
-          setAsDefault,
-        })
-        if (!activated.ok) {
-          const status = activated.error === 'api-key-route-exists' ? 409 : 500
-          sendJson(res, status, { ok: false, error: activated.error, providerId: spec.providerId })
-          return
-        }
-        try {
-          await bindAgentTextSettings(settings, agent.id, activated.defaultModel || '')
-        } catch (error) {
-          console.warn('[omnimux] companion text settings sync failed after CLI import:', error instanceof Error ? error.message : String(error))
-        }
-        await deps.refreshLiveLlmSnapshot?.()
-        deps.hubEvents?.emit?.({ type: 'omnimux:model-catalog-updated' })
-        sendJson(res, 200, {
-          ok: true,
-          connected: true,
-          source: 'cli-import',
-          providerId: activated.providerId,
-          models: activated.models,
-          defaultModel: activated.defaultModel,
+          if (!activated.ok) {
+            const status = activated.error === 'api-key-route-exists' ? 409 : 500
+            sendJson(res, status, { ok: false, error: activated.error, providerId: spec.providerId })
+            return
+          }
+          await deps.refreshLiveLlmSnapshot?.()
+          deps.hubEvents?.emit?.({ type: 'omnimux:model-catalog-updated' })
+          sendJson(res, 200, {
+            ok: true,
+            connected: true,
+            source: 'cli-import',
+            providerId: activated.providerId,
+            models: activated.models,
+            defaultModel: activated.defaultModel,
+          })
         })
       } catch (error) {
         const status = typeof error?.status === 'number' ? error.status : 500
@@ -570,27 +698,50 @@ export function registerAgentRoutes(webServer, deps = {}) {
           sendJson(res, 400, { ok: false, error: 'unknown-agent' })
           return
         }
+        if (agent.id === 'qwen') {
+          const settings = getSettings()
+          const descriptor = findDescriptor(settings?.describe?.(), NAMESPACE)
+          if (!descriptor || typeof settings.update !== 'function') {
+            sendJson(res, 503, { ok: false, error: 'settings-unavailable' })
+            return
+          }
+          const current = descriptor.value ?? {}
+          await settings.update(NAMESPACE, {
+            qwenCliConnected: false,
+            ...(current.runtimeAgentId === 'qwen' ? {
+              runtimeAgentId: '', runtimeAgentModel: '', runtimeAgentVerified: false,
+              scenarioBindings: { ...resolveScenarioBindings(current), text: { channel: 'pending' } },
+            } : {}),
+          }, descriptor.revision)
+          await deps.refreshLiveLlmSnapshot?.()
+          deps.hubEvents?.emit?.({ type: 'omnimux:model-catalog-updated' })
+          sendJson(res, 200, { ok: true, connected: false, providerId: QWEN_CLI_PROVIDER })
+          return
+        }
         const spec = subscriptionSpecFor(agent.id)
         if (!spec) {
           sendJson(res, 400, { ok: false, error: 'unsupported-agent' })
           return
         }
         await oauthManager.cancel({ agentId: agent.id })
-        const result = await deactivateSubscriptionRoute({
-          settings: getSettings(),
-          configEditor: getConfigEditor(),
-          credentials: getCredentials(),
-          agentId: agent.id,
-          deleteCredential: true,
-        })
-        await deps.refreshLiveLlmSnapshot?.()
-        deps.hubEvents?.emit?.({ type: 'omnimux:model-catalog-updated' })
-        sendJson(res, result.ok ? 200 : 500, {
-          ok: result.ok,
-          connected: false,
-          providerId: result.providerId,
-          routeRemoved: result.routeRemoved,
-          ...(result.error ? { error: result.error } : {}),
+        await withConnectionMutation(agent.id, async () => {
+          latestCatalogScans.delete(agent.id)
+          const result = await deactivateSubscriptionRoute({
+            settings: getSettings(),
+            configEditor: getConfigEditor(),
+            credentials: getCredentials(),
+            agentId: agent.id,
+            deleteCredential: true,
+          })
+          await deps.refreshLiveLlmSnapshot?.()
+          deps.hubEvents?.emit?.({ type: 'omnimux:model-catalog-updated' })
+          sendJson(res, result.ok ? 200 : 500, {
+            ok: result.ok,
+            connected: false,
+            providerId: result.providerId,
+            routeRemoved: result.routeRemoved,
+            ...(result.error ? { error: result.error } : {}),
+          })
         })
       } catch (error) {
         const status = typeof error?.status === 'number' ? error.status : 500
@@ -684,44 +835,111 @@ export function registerAgentRoutes(webServer, deps = {}) {
           return
         }
 
+        if (body.checkOnly !== true && agent.id === 'qwen') {
+          const cliModels = await probeModels(agent.id, { refresh: true })
+          if (!cliModels.length) {
+            sendJson(res, 422, { ok: false, error: 'cli-models-unavailable' })
+            return
+          }
+          const llm = getLlm()
+          if (!llm?.listProviders?.().some((provider) => provider.id === QWEN_CLI_PROVIDER)) {
+            sendJson(res, 503, { ok: false, error: 'cli-models-not-registered' })
+            return
+          }
+          const modelIds = cliModels.map((item) => item.id)
+          const defaultModel = modelIds.includes(model) ? model : modelIds[0]
+          if (!await bindAgentTextSettings(settings, agent.id, defaultModel, { expectedRevision: descriptor.revision })) {
+            throw Object.assign(new Error('settings-unavailable'), { status: 503 })
+          }
+          if (body.setAsDefault !== false) {
+            await getAgentDefaultModel()?.saveSelection({ provider: QWEN_CLI_PROVIDER, model: defaultModel })
+          }
+          await deps.refreshLiveLlmSnapshot?.()
+          deps.hubEvents?.emit?.({ type: 'omnimux:model-catalog-updated' })
+          sendJson(res, 200, {
+            ok: true, saved: true, checkType: 'installed-program', version: result.version,
+            composerConnected: true, providerId: QWEN_CLI_PROVIDER, models: modelIds, defaultModel,
+          })
+          return
+        }
+
         let activated = null
         let importReason = ''
         if (body.checkOnly !== true) {
-          const current = descriptor.value ?? settings?.get?.(NAMESPACE) ?? {}
-          await settings.update(NAMESPACE, {
-            runtimeAgentId: agent.id,
-            runtimeAgentVerified: true,
-            ...(model ? { runtimeAgentModel: model } : {}),
-            scenarioBindings: { ...resolveScenarioBindings(current), text: { channel: 'agent' } },
-          }, descriptor.revision)
-
-          // Bridge subscription credential & llm-pi-ai route whenever credentials service is mounted.
           if (spec && credentials) {
-            let ready = hasSubscriptionCredential
-            if (!ready && typeof credentials.modifyRecord === 'function') {
-              const parsed = readCliGrant(agent.id, { cliSignedIn: installed })
-              if (parsed && parsed.ok === true && parsed.grant) {
-                const existingProfile = readPiAiProviderProfile(settings, getConfigEditor(), spec.providerId)
-                if (!existingProfile || !existingProfile.apiKeyEnv) {
-                  await credentials.modifyRecord(spec.recordKey, async () => parsed.grant)
-                  ready = true
+            await withConnectionMutation(agent.id, async () => {
+              const configEditor = getConfigEditor()
+              const ready = await hasStoredSubscriptionRecord(credentials, spec.recordKey)
+              const existingProfile = readPiAiProviderProfile(settings, configEditor, spec.providerId)
+              const cliOwned = descriptor.value?.cliCatalogSources?.[agent.id] === 'cli'
+              let cliModels
+              let cliGrant
+              if (installed && !existingProfile?.apiKeyEnv
+                && (!ready || cliOwned) && typeof credentials.modifyRecord === 'function') {
+                const parsed = readCliGrant(agent.id, { cliSignedIn: installed })
+                if (parsed?.ok && parsed.grant) {
+                  const matches = ready && sameCliAccount(await credentials.readRecord?.(spec.recordKey), parsed.grant)
+                  if (!ready || matches) {
+                    latestCatalogScans.delete(agent.id)
+                    cliModels = await probeModels(agent.id, { refresh: true })
+                    const latestGrant = requireSameCliAccount(parsed, readCliGrant(agent.id, { cliSignedIn: installed }))
+                    if (ready && !sameCliAccount(await credentials.readRecord?.(spec.recordKey), latestGrant)) {
+                      throw Object.assign(new Error('cli-account-changed'), { status: 409 })
+                    }
+                    if (!cliModels.length) {
+                      if (ready) await deactivateSubscriptionRoute({ settings, configEditor, credentials, agentId: agent.id, deleteCredential: false })
+                      throw Object.assign(new Error('cli-models-unavailable'), { status: 422 })
+                    }
+                    if (!ready) cliGrant = latestGrant
+                  }
+                } else {
+                  importReason = typeof parsed?.reason === 'string' ? parsed.reason : ''
                 }
-              } else {
-                importReason = typeof parsed?.reason === 'string' ? parsed.reason : ''
               }
-            }
-            if (ready) {
-              activated = await activateSubscriptionRoute({
-                settings,
-                configEditor: getConfigEditor(),
-                credentials,
-                llm: getLlm(),
-                agentDefaultModel: getAgentDefaultModel(),
-                agentId: agent.id,
-                preferredModel: model,
-                setAsDefault: body?.setAsDefault !== false,
-              })
-            }
+              if (ready && cliOwned && !cliModels && !existingProfile?.models?.length) {
+                throw Object.assign(new Error('cli-models-unavailable'), { status: 422 })
+              }
+              if (ready || cliGrant) {
+                activated = await activateSubscriptionRoute({
+                  settings,
+                  configEditor,
+                  credentials,
+                  llm: getLlm(),
+                  agentDefaultModel: getAgentDefaultModel(),
+                  agentId: agent.id,
+                  preferredModel: model,
+                  setAsDefault: body?.setAsDefault !== false,
+                  cliModels,
+                  cliGrant,
+                  preserveModels: ready,
+                  async onReady(defaultModel) {
+                    if (!defaultModel) return
+                    const rollback = await bindAgentTextSettings(settings, agent.id, defaultModel, {
+                      ...(cliModels ? { source: 'cli' } : {}), expectedRevision: descriptor.revision,
+                    })
+                    if (!rollback) {
+                      throw Object.assign(new Error('settings-unavailable'), { status: 503 })
+                    }
+                    return rollback
+                  },
+                })
+                if (cliModels && !activated.ok) {
+                  throw Object.assign(new Error(activated.error), { status: 503 })
+                }
+              }
+            })
+          }
+          if (activated?.ok && activated.defaultModel) {
+            await deps.refreshLiveLlmSnapshot?.()
+            deps.hubEvents?.emit?.({ type: 'omnimux:model-catalog-updated' })
+          } else {
+            const current = descriptor.value ?? settings?.get?.(NAMESPACE) ?? {}
+            await settings.update(NAMESPACE, {
+              runtimeAgentId: agent.id,
+              runtimeAgentVerified: true,
+              ...(model ? { runtimeAgentModel: model } : {}),
+              scenarioBindings: { ...resolveScenarioBindings(current), text: { channel: 'agent' } },
+            }, descriptor.revision)
           }
         }
 
