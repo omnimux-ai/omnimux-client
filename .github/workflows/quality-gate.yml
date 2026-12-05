@@ -160,7 +160,12 @@ jobs:
         run: |
           node --test scripts/verify-fix-regression-test.test.mjs
           node --test scripts/analyze-lessons-signals.test.mjs
-          node scripts/verify-fix-regression-test.mjs . "$QA_BASE" --head "$QA_HEAD"
+          regression_base="$QA_BASE"
+          # The squash queue can include predecessors. Evidence and waivers apply per PR.
+          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            regression_base="${QA_HEAD}^1"
+          fi
+          node scripts/verify-fix-regression-test.mjs . "$regression_base" --head "$QA_HEAD"
 
       # 侧栏契约门禁：真实装配 8 个 Stage + market 全生命周期（JSDOM + 真实
       # dsh-ui-kit 缝位）。file: 依赖在全仓 install 下可解析、kit lib 产物已

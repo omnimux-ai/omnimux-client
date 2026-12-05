@@ -218,6 +218,12 @@ test('重跑证据按运行链接识别更新，修改输入描述不能复用�
     repo.commit('fix: only rephrase references to the old runs')
     assert.equal(verifyFixRegressionTest({ root: repo.root, base }).status, 'missing-regression-evidence')
 
+    repo.write(SPEC_FILE, evidenceSpec(linked.replace('/runs/102', '/runs/104')))
+    repo.commit('test: restore the fix without updating the historical run')
+    const oneSided = verifyFixRegressionTest({ root: repo.root, base })
+    assert.equal(oneSided.status, 'invalid-regression-evidence')
+    assert.deepEqual(oneSided.evidence[0].issues, ['撤回后失败仍引用基线已有的运行证据'])
+
     repo.write(SPEC_FILE, evidenceSpec(linked.replace('/runs/101', '/runs/103').replace('/runs/102', '/runs/104')))
     repo.commit('test: provide newer runs with the same result summaries')
     assert.equal(verifyFixRegressionTest({ root: repo.root, base }).status, 'covered')
@@ -455,6 +461,46 @@ test('一个缺陷的显式豁免不能覆盖同一规格中的其他缺陷', ()
   })
 })
 
+test('累计压缩队列按当前 PR 的一阶父提交隔离豁免', () => {
+  withFixtureRepo(repo => {
+    const otherFile = PROD_FILE.replace('demo.js', 'native-window.js')
+    repo.write(PROD_FILE, 'export const f = x => x\n')
+    repo.write(otherFile, 'export const f = x => x\n')
+    const base = repo.commit('chore: init')
+    repo.git(['switch', '-c', 'signing-pr'])
+    repo.write(PROD_FILE, 'export const f = x => x ?? 0\n')
+    repo.write(SPEC_FILE, evidenceSpec(WAIVER_CASE))
+    const signing = 'No-Regression-Test: 签名身份仅目标环境可用，已在隔离设备完成安装包签名和系统验签。'
+    repo.commit(`fix: handle signing identities\n\n${signing}`)
+
+    repo.git(['switch', 'main'])
+    repo.git(['switch', '-c', 'native-pr'])
+    repo.write(otherFile, 'export const f = x => x ?? 0\n')
+    const otherSpec = 'specs/native.spec.md'
+    repo.write(otherSpec, evidenceSpec([
+      '### 原生窗口',
+      '- 输入范围：目标平台唤醒后创建的窗口。',
+      '- 性质：首个窗口被正确聚焦。',
+      '- 覆盖边界：当前没有可保留的自动回归，需在真实窗口管理器中操作。',
+    ].join('\n')))
+    const native = 'No-Regression-Test: 系统唤醒与焦点依赖窗口管理器，已在目标系统实测唤醒和聚焦。'
+    repo.commit(`fix: focus the first native window\n\n${native}`)
+
+    repo.git(['switch', 'main'])
+    repo.git(['merge', '--squash', 'signing-pr'])
+    const predecessor = repo.commit(`fix: handle signing identities (#41)\n\n${signing}`)
+    assert.equal(verifyFixRegressionTest({ root: repo.root, base, head: predecessor }).status, 'waived')
+    repo.git(['merge', '--squash', 'native-pr'])
+    const candidate = repo.commit(`fix: focus the first native window (#42)\n\n${native}`)
+
+    const result = verifyFixRegressionTest({ root: repo.root, base: `${candidate}^1`, head: candidate })
+    assert.equal(result.status, 'waived')
+    assert.equal(result.comparisonBase, predecessor)
+    assert.deepEqual(result.evidence.map(item => item.ref), [otherSpec])
+    assert.equal(result.waivers.length, 1)
+  })
+})
+
 test('CLI 解析环境变量与退出码行为一致', () => {
   const fromEnv = resolveCliOptions(['.', 'origin/main'], {
     PR_TITLE: 'fix(core): guard crash',
@@ -499,5 +545,8 @@ test('quality-gate.yml 真实执行 fix 回归测试门禁与其单测（元门�
     executed.some(line => /^node\s+scripts\/verify-fix-regression-test\.mjs\b/.test(line)),
     'quality-gate.yml must execute verify-fix-regression-test.mjs',
   )
-  assert.ok(executed.includes('node scripts/verify-fix-regression-test.mjs . "$QA_BASE" --head "$QA_HEAD"'))
+  assert.ok(executed.includes('regression_base="$QA_BASE"'))
+  assert.ok(executed.includes('if [ "$GITHUB_EVENT_NAME" = merge_group ]; then'))
+  assert.ok(executed.includes('regression_base="${QA_HEAD}^1"'))
+  assert.ok(executed.includes('node scripts/verify-fix-regression-test.mjs . "$regression_base" --head "$QA_HEAD"'))
 })

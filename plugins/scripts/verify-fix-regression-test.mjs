@@ -161,7 +161,8 @@ function nonWhitespaceLength(text) {
 
 const EVIDENCE_FIELD_RE = /^-\s+(输入范围|性质|属性用例|撤回后失败|恢复后通过|原回归|覆盖边界)\s*[:：]\s*(.*)$/
 const CASE_HEADING_RE = /^###\s+(.+?)\s*#*\s*$/
-const PROPERTY_FIELDS = ['属性用例', '撤回后失败', '恢复后通过']
+const RUN_EVIDENCE_FIELDS = ['撤回后失败', '恢复后通过']
+const PROPERTY_FIELDS = ['属性用例', ...RUN_EVIDENCE_FIELDS]
 const PLACEHOLDER_RE = /^(?:todo|tbd|n\/a|(?:待|未)(?:填(?:写)?|补(?:充)?|测(?:试)?|验证|定)|不适用|无|通过|失败|pass(?:ed)?|fail(?:ed)?|<[^<>]*>)\s*[。.]?$/i
 
 function readRegressionEvidence(markdown) {
@@ -200,17 +201,23 @@ function evidenceResultKey(value) {
   return unformattedValue(value).replace(/\[[^\]]+\]\(([^)]+)\)/g, '($1)').replace(/\s+/g, ' ')
 }
 
+function evidenceRunKey(fields, field, path = evidenceTestPath(fields, '属性用例')) {
+  const value = evidenceResultKey(fields.get(field))
+  const link = /^\((https?:\/\/[^)\s]+)\)$/.exec(value)
+  return JSON.stringify(link ? [link[1]] : [path, field, value])
+}
+
 function evidenceFingerprint({ fields, duplicates }) {
   const mode = evidenceMode(fields)
   // Scope edits cannot refresh a previous run. Keep the URL, even when its visible label stays the same.
   const normalized = mode === 'property'
-    ? [evidenceTestPath(fields, '属性用例'), evidenceResultKey(fields.get('撤回后失败')), evidenceResultKey(fields.get('恢复后通过'))]
+    ? [evidenceTestPath(fields, '属性用例'), ...RUN_EVIDENCE_FIELDS.map(field => evidenceResultKey(fields.get(field)))]
     : [...fields].sort().map(([key, value]) => [key, evidenceResultKey(value)])
   return JSON.stringify([mode, normalized, [...duplicates].sort()])
 }
 
 function checkedEvidence(record, { qualifiedTests, retainsTest, hasWaiver }) {
-  const { fields, ref, name, duplicates } = record
+  const { fields, ref, name, duplicates, reusedRuns = [] } = record
   const mode = evidenceMode(fields)
   const issues = duplicates.map(key => `重复字段 ${key}`)
   const requireFields = (...keys) => {
@@ -222,7 +229,8 @@ function checkedEvidence(record, { qualifiedTests, retainsTest, hasWaiver }) {
   requireFields('输入范围', '性质')
 
   if (mode === 'property') {
-    requireFields('撤回后失败', '恢复后通过')
+    requireFields(...RUN_EVIDENCE_FIELDS)
+    issues.push(...reusedRuns.map(field => `${field}仍引用基线已有的运行证据`))
     if (fields.has('原回归')) issues.push('属性用例和原回归请分开记录')
     const path = evidenceTestPath(fields, '属性用例')
     if (!qualifiedTests.includes(path)) issues.push('属性用例须引用本次新增或强化的测试文件')
@@ -323,7 +331,7 @@ function readChangedSpecs(root, head, changes) {
     .map(change => ({ ...change, after: readBlob(root, head, change.path) }))
 }
 
-function newRegressionRecords(root, base, specChanges) {
+function newRegressionRecords(root, base, specChanges, previousTestPaths = new Map()) {
   const records = specChanges.flatMap(({ path, after }) =>
     readRegressionEvidence(after).map(record => ({ ...record, ref: path })))
   if (!records.length) return []
@@ -336,11 +344,22 @@ function newRegressionRecords(root, base, specChanges) {
     if (error.status === 1) return records
     throw error
   }
-  const known = new Set(nulFields(matches)
+  const previous = nulFields(matches)
     .map(entry => entry.slice(entry.indexOf(':') + 1))
     .filter(path => SPEC_PATH_RE.test(path))
-    .flatMap(path => readRegressionEvidence(readBlob(root, base, path)).map(evidenceFingerprint)))
-  return records.filter(record => !known.has(evidenceFingerprint(record)))
+    .flatMap(path => readRegressionEvidence(readBlob(root, base, path)))
+  const known = new Set(previous.map(evidenceFingerprint))
+  const knownRuns = new Set(previous.filter(record => evidenceMode(record.fields) === 'property')
+    .flatMap(({ fields }) => RUN_EVIDENCE_FIELDS.filter(field => fields.get(field))
+      .map(field => evidenceRunKey(fields, field))))
+  return records.filter(record => !known.has(evidenceFingerprint(record))).map(record => {
+    if (evidenceMode(record.fields) !== 'property') return record
+    const path = evidenceTestPath(record.fields, '属性用例')
+    const paths = [path, previousTestPaths.get(path) ?? path]
+    const reusedRuns = RUN_EVIDENCE_FIELDS.filter(field =>
+      record.fields.get(field) && paths.some(testPath => knownRuns.has(evidenceRunKey(record.fields, field, testPath))))
+    return { ...record, reusedRuns }
+  })
 }
 
 function retainsTest(root, base, head, changes, path) {
@@ -524,7 +543,7 @@ export function verifyFixRegressionTest({
   waivers.push(...extractCommitWaivers(commits))
   baseResult.waivers = waivers
 
-  const records = newRegressionRecords(repoRoot, comparisonBase, specChanges)
+  const records = newRegressionRecords(repoRoot, comparisonBase, specChanges, candidateTests)
   if (records.length === 0) {
     const status = qualifiedTests.length || waivers.length ? 'missing-regression-evidence' : 'missing-regression-test'
     return { ...baseResult, ok: false, status }
