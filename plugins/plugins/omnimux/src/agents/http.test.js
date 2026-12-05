@@ -870,6 +870,40 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
     }
   })
 
+  it('reports a conflict when the API route takes over during the credential commit', async () => {
+    const key = 'llm-pi-ai/openai-codex'
+    const cliGrant = { kind: 'grant', payload: { accountId: 'from-cli' } }
+    const previousGrant = { kind: 'grant', payload: { accountId: 'previous-account' } }
+    for (const previouslyLinked of [true, false]) {
+      const harness = createFusionHarness({
+        initialSettings: { cliCatalogSources: previouslyLinked ? { codex: 'oauth' } : {} },
+        initialCreds: previouslyLinked ? [[key, previousGrant]] : [],
+      })
+      const models = [{ id: 'shared-model-id' }]
+      const newerRoute = { displayName: 'User configured', apiKeyEnv: 'FIXTURE_API_KEY', models }
+      const modifyRecord = harness.credentials.modifyRecord
+      harness.credentials.modifyRecord = async (recordKey, mutate) => modifyRecord(recordKey, async (current) => {
+        const next = await mutate(current)
+        if (next === cliGrant) {
+          const descriptor = harness.settings.describe().find((row) => row.ns === 'llm-pi-ai')
+          await harness.settings.mutate('llm-pi-ai', [
+            { op: 'set', path: ['providers', 'openai-codex'], value: newerRoute },
+          ], descriptor.revision)
+        }
+        return next
+      })
+      const handlers = register({ ...harness, probeModels: async () => models, readCliGrant: () => ({ ok: true, grant: cliGrant }) })
+      const response = fakeRes()
+      await handlers.get('/omnimux/agents/import-auth')(fakeReq('POST', { id: 'codex' }), response)
+      assert.equal(response.status, 409)
+      assert.equal(response.body().error, 'api-key-route-exists')
+      assert.deepEqual(harness.settings.piAiUser['openai-codex'], newerRoute)
+      assert.equal(harness.settings.omnimuxValue.runtimeAgentVerified, false)
+      assert.deepEqual(harness.credentials.records.get(key), previouslyLinked ? previousGrant : cliGrant)
+      assert.equal(harness.settings.omnimuxValue.cliCatalogSources.codex, previouslyLinked ? 'oauth' : 'cli')
+    }
+  })
+
   it('refuses to reconnect Qwen when a disconnect completed during model discovery', async () => {
     const harness = createFusionHarness({ initialSettings: { qwenCliConnected: true, runtimeAgentId: 'qwen' } })
     const started = Promise.withResolvers()

@@ -321,6 +321,7 @@ export async function activateSubscriptionRoute({
   else if (preserveModels && existing?.models?.length) profile.models = existing.models
 
   let rollbackBinding
+  let preserveSource = false
   let routeWritten = false
   let complete = false
   const route = { settings, configEditor, routeId: spec.providerId, protectApiKey: true }
@@ -359,6 +360,18 @@ export async function activateSubscriptionRoute({
         await prepareBinding()
         return cliGrant
       })
+      try {
+        assertCliRoute()
+      } catch (error) {
+        if (previousGrant === undefined) {
+          // This grant is already durable. Keep its source to prevent reopening it as native OAuth.
+          preserveSource = true
+        } else {
+          await credentials.modifyRecord(spec.recordKey, async (current) =>
+            isDeepStrictEqual(current, cliGrant) ? previousGrant : undefined)
+        }
+        throw error
+      }
     } else {
       await prepareBinding()
     }
@@ -374,7 +387,7 @@ export async function activateSubscriptionRoute({
   } finally {
     if (!complete && cliModels) {
       try {
-        await rollbackBinding?.()
+        await rollbackBinding?.({ preserveSource })
       } finally {
         if (routeWritten) {
           const restored = await mutatePiAiProviderRoute({ ...route, value: existing ?? undefined })

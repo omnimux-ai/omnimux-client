@@ -136,7 +136,9 @@ async function bindAgentTextSettings(settings, agentId, model = '', { source, ex
     }
     try {
       await settings.update(NAMESPACE, patch, descriptor.revision)
-      return () => restoreAgentTextBinding(settings, descriptor.user ?? current, patch, agentId, source)
+      return ({ preserveSource = false } = {}) => restoreAgentTextBinding(
+        settings, descriptor.user ?? current, patch, agentId, preserveSource ? undefined : source,
+      )
     } catch (error) {
       if (error && typeof error === 'object' && error.code === 'SETTINGS_CONFLICT' && attempt === 0) {
         if (expectedRevision !== undefined) throw Object.assign(new Error('配置已变化，请重新检查'), { status: 409 })
