@@ -12,7 +12,7 @@
 
 - 输入范围：临时 Git 仓库和裸远端中的已合入 PR。有限用例生成同文件并行修改、缺失或错误归因、重放冲突、合入树缺改动、分离 HEAD、锁定或脏的工作树。
 - 性质：本次合入增量与并行 PR 归因核对失败时，任务目录、Git 工作树登记和本地分支应始终保留。核对成功时，清理仍须遵守 Git 的普通删除检查。
-- 属性用例：`plugins/scripts/worktree-delivery.test.mjs`
+- 属性用例：`plugins/scripts/worktree-primary-cleanliness.test.mjs`
 - 撤回后失败：用 `837f26a1` 的脚本运行 `verified squash cleanup (remove): wrong landed patch` 用例。`remove --pr` 对错误合入树返回 0 并删除工作树与分支，触发预期退出码为 1 的断言失败。
 - 恢复后通过：同一用例中，`remove --pr` 因合入树与重放结果不一致返回 1，任务目录、工作树登记和原分支 SHA 均保留，断言全部通过。
 
@@ -20,7 +20,7 @@
 
 - 输入范围：Git 目标远端和 `gh` 默认仓库指向不同仓库的任务，以及合入 SHA 只通过第二父提交进入目标历史的任务。
 - 性质：只有来自 Git 目标仓库的 PR，且实际合入 SHA 位于目标分支的第一父提交链上，才可能清理。默认仓库中的同编号 PR 或旁支中的祖先关系都不能通过。
-- 属性用例：`plugins/scripts/worktree-delivery.test.mjs`
+- 属性用例：`plugins/scripts/worktree-primary-cleanliness.test.mjs`
 - 撤回后失败：在 `67177b98` 上运行 `foreign PR only` 与 `merge only on a side parent` 两个用例。两个命令均返回 0 并清理，触发预期退出码为 1 的断言失败。
 - 恢复后通过：同一组用例中，外仓 PR 查询和旁支合入检查分别返回 1，原工作树目录、Git 登记与分支 SHA 均保留。
 
