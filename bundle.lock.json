@@ -45,7 +45,7 @@
       "version": "0.1.2",
       "path": "plugins/plugins/omnimux-clip",
       "spec": "link:../../plugins/plugins/omnimux-clip",
-      "contentHash": "sha256:759b752b48c138dec57d4590a1bc4da85b1a82cfca2de6f1ed158df4ac42e9bf"
+      "contentHash": "sha256:8bf88c4fcac05119b1d469561c8562412fbf7e9d3ad4186e98385d1b958fd6ca"
     },
     {
       "name": "omnimux-inspiration",
@@ -73,7 +73,7 @@
       "version": "0.1.2",
       "path": "plugins/plugins/omnimux-video",
       "spec": "link:../../plugins/plugins/omnimux-video",
-      "contentHash": "sha256:26ab96b07e74a7752c9810f7050c4880681896235fc23fc4fb0167e79cdcacc2"
+      "contentHash": "sha256:8b5e59dab456cac2aafc38343c19f703da2b43567d74728f62e2af8f2e5bddf2"
     },
     {
       "name": "omnimux-viewer",

@@ -4,12 +4,6 @@ import * as nodeFs from 'node:fs'
 import { open as fsOpen } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { promisify } from 'node:util'
-import {
-  NativeDraft,
-  calculateProjectDuration,
-  executeHeadlessNativeEdit,
-  requireClearConfirmation,
-} from '../../lib/openreel-headless-edit.js'
 import { ClipDomainError, isClipRevision } from '../errors.js'
 import { authorizeClipEditOperations } from '../media/authorizeToolMedia.js'
 import { inspectStagedMedia, persistToClipVault, vaultBlobPath } from '../media/clipVault.js'
@@ -651,6 +645,13 @@ export function createHeadlessEditRunner({
     }
 
     const pending = withProjectQueue(projectId, async () => {
+      if (signal?.aborted) throw signal.reason
+      const {
+        NativeDraft,
+        calculateProjectDuration,
+        executeHeadlessNativeEdit,
+        requireClearConfirmation,
+      } = await import('../../lib/openreel-headless-edit.js')
       if (signal?.aborted) throw signal.reason
       const envelope = store.load(projectId)
       assertEnvelopeAccess(envelope, sessionId)

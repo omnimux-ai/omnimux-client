@@ -69,7 +69,7 @@ describe('UX overhaul regression: omnimux-video', () => {
     assert.equal(missing.version, null)
   })
 
-  it('plugin entry re-probes ffmpeg asynchronously once via single-flight when startup binary was missing', async () => {
+  it('defers ffmpeg probing and retries through a single probe shared by concurrent requests', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'omx-video-retry-'))
     const ffmpegBin = join(dir, 'ffmpeg')
     const ffprobeBin = join(dir, 'ffprobe')
@@ -79,23 +79,26 @@ describe('UX overhaul regression: omnimux-video', () => {
     let cleanupRetryDispose
     try {
       await writeFile(sampleFile, 'stub')
+      await writeFile(
+        ffmpegBin,
+        `#!/bin/sh\necho "$1" >> "${logFile}"\necho "ffmpeg version 7.1.0"\n`,
+        { mode: 0o755 },
+      )
       const { processApi: videoProcess, dispose } = createVideoProcessApi(parseVideoConfig({ video: { ffmpegPath: ffmpegBin } }))
       cleanupRetryDispose = dispose
+      await assert.rejects(readFile(logFile, 'utf8'), { code: 'ENOENT' })
 
       await assert.rejects(
         () => videoProcess.execute({ capability: 'media_metadata', input: { mediaUrl: sampleFile } }),
         (err) => err instanceof VideoError && err.code === 'ffmpeg-missing',
       )
 
-      await writeFile(
-        ffmpegBin,
-        `#!/bin/sh\necho "$1" >> "${logFile}"\necho "ffmpeg version 7.1.0"\n`,
-      )
+      assert.equal(await readFile(logFile, 'utf8'), '-version\n')
+      await rm(logFile)
       await writeFile(
         ffprobeBin,
         '#!/bin/sh\nif [ "$1" = "-version" ]; then echo "ffprobe version 7.1.0"; else echo \'{"format":{"duration":"2.5","size":"128"},"streams":[{"codec_type":"video","width":640,"height":360,"duration":"2.5"}]}\'; fi\n',
       )
-      await chmod(ffmpegBin, 0o755)
       await chmod(ffprobeBin, 0o755)
 
       const [first, second] = await Promise.all([
