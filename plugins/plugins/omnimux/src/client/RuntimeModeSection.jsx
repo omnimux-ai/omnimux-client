@@ -727,7 +727,7 @@ function AgentPanel({
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(connectComposer
-          ? { id: agent.id, requireComposer, composerOnly: true }
+          ? { id: agent.id, requireComposer, composerOnly: true, ...(chatOnlyFooter && visibleModel ? { model: visibleModel } : {}) }
           : { id: agent.id, requireComposer, model: visibleModel, ...(isOnboarding ? { onboarding: true } : {}) }),
       })
       if (!saved || saved.ok !== true) {
@@ -806,7 +806,6 @@ function AgentPanel({
   const canSaveLocalTool = hasLocalTool && !selectedOAuth
   const showLocalSave = canSaveLocalTool && footerPlan.primary?.kind !== 'continue'
   const chatOnlyFooter = !isOnboarding && selected?.installed !== true && subAuthorized
-  const showFooter = footerPlan.visible && !(chatOnlyFooter && subConnected && selectedSub.isChatDefault === true)
   const connectQwen = selected?.id === 'qwen' && selected.installed === true && !subAuthorized
   const showChatAction = !isOnboarding && !selectedOAuth && !chatOnlyFooter
     && (connectQwen || (subAuthorized && selectedSub?.isChatDefault !== true))
@@ -1097,7 +1096,7 @@ function AgentPanel({
         </div>
       ) : null}
 
-      {showFooter && footerPlan.primary ? (
+      {footerPlan.visible && footerPlan.primary ? (
         <div
           className="omx-agent-footer"
           data-has-selection={selected ? 'true' : 'false'}

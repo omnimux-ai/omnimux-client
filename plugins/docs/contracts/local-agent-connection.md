@@ -32,4 +32,6 @@ OAuth 按发起入口恢复。切换入口并发起新授权时，替换仍可�
 
 设置页的授权导入、应用内登录和主聊天默认使用 `composerOnly: true`，保留文字工具已保存的设置。重新授权或重试时，同渠道的主聊天默认模型仍可选就继续使用。扫描返回的 `subscription.isChatDefault` 指示该渠道是否已是主聊天的有效默认渠道。 [设置面板](../../plugins/omnimux/src/client/RuntimeModeSection.jsx) [文字工具契约](plugin-agent-tools-inventory.md#31-omnimux执行中枢-hub)
 
+只有账号授权的助手在设置页显示主聊天模型。用户在此选择模型后，可将其设为聊天默认。
+
 从仓库根运行 `corepack pnpm --filter omnimux test` 验证启动、授权和连接状态。 [隔离桌面验收](../../../specs/fix-cli-launch-composer-readiness.spec.md#验收)

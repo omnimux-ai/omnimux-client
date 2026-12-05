@@ -1038,10 +1038,18 @@ test('settings chat retry without a local binary leaves the selected CLI tool al
     const saved = calls.find(call => call.path === '/omnimux/agents/select' && !call.body.checkOnly)
     assert.deepEqual(saved.body, { id: 'codex', requireComposer: true, composerOnly: true })
     row.subscription.connected = true
+    row.models = ['first-chat-model', 'explicit-chat-choice']
+    row.subscription.liveModels = row.models
     await click(byText(document, '扫描'))
+    const model = document.querySelector('#omx-agent-model-codex')
+    await act(async () => {
+      model.value = 'explicit-chat-choice'
+      model.dispatchEvent(new window.Event('change', { bubbles: true }))
+    })
     await click(byText(document, '设为聊天默认'))
     assert.deepEqual(calls.filter(call => call.path === '/omnimux/agents/select' && !call.body.checkOnly).at(-1).body,
-      { id: 'codex', requireComposer: true, composerOnly: true })
+      { id: 'codex', requireComposer: true, composerOnly: true, model: 'explicit-chat-choice' })
+    assert.ok(byText(document, '设为聊天默认'))
     assert.ok(!byText(document, '保存'))
   } finally {
     await act(async () => { root.unmount() })
