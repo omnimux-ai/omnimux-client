@@ -77,13 +77,10 @@ async function readId(req) {
   return body && typeof body.id === 'string' ? body.id.trim() : ''
 }
 
-function settingAt(value, [field, key]) {
-  return key === undefined ? value?.[field] : value?.[field]?.[key]
-}
-
 async function restoreAgentTextBinding(settings, previous, applied, agentId, source) {
-  const bindingPaths = [['runtimeAgentId'], ['runtimeAgentModel'], ['runtimeAgentVerified'], ['scenarioBindings', 'text']]
+  const bindingPaths = [['runtimeAgentId'], ['runtimeAgentModel'], ['runtimeAgentVerified'], ['scenarioBindings', 'text', 'channel']]
   const sourcePath = ['cliCatalogSources', agentId]
+  const settingAt = (value, path) => path.reduce((field, key) => field?.[key], value)
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const latest = findDescriptor(settings.describe(), NAMESPACE)
     if (!latest) throw new Error('settings-unavailable')
@@ -322,16 +319,20 @@ export function registerAgentRoutes(webServer, deps = {}) {
       const credentialStored = await hasStoredSubscriptionRecord(credentials, spec.recordKey)
       const cliOwned = findDescriptor(settings?.describe?.(), NAMESPACE)?.value?.cliCatalogSources?.[agent.id] === 'cli'
       const catalogScan = catalogScans.get(agent.id)
-      if (catalogScan && cliOwned && credentialStored) {
+      if (cliOwned && credentialStored) {
         const changed = await withConnectionMutation(agent.id, async () => {
           const active = findDescriptor(settings?.describe?.(), NAMESPACE)?.value?.cliCatalogSources?.[agent.id] === 'cli'
+          if (!active) return false
           const cli = readCliGrant(agent.id, { cliSignedIn: auth.state === 'signed-in' })
-          const matchedAccount = cli?.ok && sameCliAccount(catalogScan.grant, cli.grant)
-            && sameCliAccount(await credentials?.readRecord?.(spec.recordKey), cli.grant)
-          if (!active || latestCatalogScans.get(agent.id) !== catalogScan.token) return false
+          const matchedAccount = cli?.ok && sameCliAccount(await credentials?.readRecord?.(spec.recordKey), cli.grant)
+          if (catalogScan && latestCatalogScans.get(agent.id) !== catalogScan.token) return false
+          if (!catalogScan && row.installed && matchedAccount) return false
           const profile = readPiAiProviderProfile(settings, configEditor, spec.providerId)
           if (profile?.apiKeyEnv) return false
-          const models = row.installed && matchedAccount ? (modelEntries ?? (row.models ?? []).map((id) => ({ id }))) : []
+          // Opening Settings can withdraw an invalid link. Only a matching, current rescan publishes new models.
+          const models = row.installed && matchedAccount && sameCliAccount(catalogScan?.grant, cli.grant)
+            ? (modelEntries ?? (row.models ?? []).map((id) => ({ id })))
+            : []
           if (!models.length) {
             if (!profile) return false
             const removed = await deactivateSubscriptionRoute({ settings, configEditor, credentials, agentId: agent.id, deleteCredential: false })

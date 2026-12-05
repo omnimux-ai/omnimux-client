@@ -324,6 +324,14 @@ export async function activateSubscriptionRoute({
   let routeWritten = false
   let complete = false
   const route = { settings, configEditor, routeId: spec.providerId, protectApiKey: true }
+  function assertCliRoute() {
+    if (!cliModels) return
+    const current = readPiAiProviderProfile(settings, configEditor, spec.providerId)
+    if (nonEmptyString(current?.apiKeyEnv)) {
+      throw Object.assign(new Error('api-key-route-exists'), { status: 409 })
+    }
+    if (!current) throw Object.assign(new Error('cli-models-not-registered'), { status: 409 })
+  }
   try {
     const written = await mutatePiAiProviderRoute({ ...route, value: profile })
     if (!written.ok) return { ok: false, error: written.reason || 'route-write-failed', providerId: spec.providerId }
@@ -334,6 +342,13 @@ export async function activateSubscriptionRoute({
       return { ok: false, error: 'cli-models-not-registered', providerId: spec.providerId }
     }
     const defaultModel = pickSubscriptionModel(cliModels ? null : spec, liveModels, preferredModel)
+    const prepareBinding = async () => {
+      assertCliRoute()
+      if (onReady) {
+        rollbackBinding = await onReady(defaultModel)
+        assertCliRoute()
+      }
+    }
     if (cliGrant) {
       // The keyless route can register its model metadata before the grant is stored.
       // Commit under the credentials lock so a failed import never needs to delete a grant.
@@ -341,11 +356,11 @@ export async function activateSubscriptionRoute({
         if (!isDeepStrictEqual(current, previousGrant)) {
           throw Object.assign(new Error('cli-account-changed'), { status: 409 })
         }
-        rollbackBinding = await onReady?.(defaultModel)
+        await prepareBinding()
         return cliGrant
       })
     } else {
-      await onReady?.(defaultModel)
+      await prepareBinding()
     }
     if (setAsDefault && defaultModel && typeof agentDefaultModel?.saveSelection === 'function') {
       try {
