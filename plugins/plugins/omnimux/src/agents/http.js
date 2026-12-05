@@ -5,7 +5,7 @@ import { assertLocalWrite, readOriginHeaders } from '../apps/origin.js'
 import { requestRejection } from '../host/request-authorization.js'
 import { findDescriptor } from '../catalog/composer-sync.js'
 import { resolveScenarioBindings } from '../settings/runtime-mode.js'
-import { KNOWN_AGENTS, getAgentCliCatalog, scanLocalAgents, probeAgentBin, resolveBinPath } from './local.js'
+import { KNOWN_AGENTS, getAgentCliCatalog, isSafeAgentModel, scanLocalAgents, probeAgentBin, resolveBinPath } from './local.js'
 import { probeAgentAuth, launchAgentLogin } from './auth.js'
 import { createUpdateChecker, runAgentUpdate, detectInstallShape } from './updates.js'
 import {
@@ -1040,6 +1040,14 @@ export function registerAgentRoutes(webServer, deps = {}) {
             return
           }
           if (!activated) {
+            if (localTool && model) {
+              const selectable = (agent.id === 'qwen' || isSafeAgentModel(model))
+                && (await probeModels(agent.id, { refresh: true })).some((entry) => entry.id === model)
+              if (!selectable) {
+                sendJson(res, 422, { ok: false, error: 'cli-model-unavailable' })
+                return
+              }
+            }
             const current = descriptor.value ?? await settings.get?.(NAMESPACE) ?? {}
             const writeModel = typeof body.model === 'string' || current.runtimeAgentId !== agent.id
             await settings.update(NAMESPACE, {

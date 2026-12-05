@@ -23,6 +23,7 @@
 - 属性用例：`plugins/plugins/omnimux/src/agents/local.test.js`
 - 撤回后失败：固定用例，进程内撤回登录参数向量和文字执行的启动配置。登录走了按命令名启动的 shell，文字执行使用了未解析的命令名。此前实际子进程复现返回 ENOENT。
 - 恢复后通过：同一输入范围校验两个安装布局中版本探测和执行传给进程的绝对路径与 PATH。隔离 macOS Dev 的本机文字入口运行测试程序并收到回复。`plugins/plugins/omnimux/src/agents/auth.test.js` 验证后台和 Terminal 参数，并校验 Terminal 清除自己的 Profile 覆盖项。
+- 实际 Codex 进程检查发现，管道标准输入未关闭时会等待输入，非 Git 工作目录也会阻断文字任务。执行用例检查标准输入关闭、非 Git 启动参数和临时目录清理。已安装的 Codex CLI 分别使用默认和指定模型，均收到本地隔离服务的模拟回复。
 
 ### 主聊天模型目录为空时仍报告授权接入成功
 
@@ -34,6 +35,7 @@
 - 相邻路径：导入和 OAuth 的固定设置冲突用例在修复前收到接入成功，修复后保留授权和原默认模型。常规设置用例验证 `model: ""` 可独立保存，重试只设置主聊天。默认写入错误用例验证失败响应，并模拟设置稍早到达界面，确认引导保留错误状态。
 - 评审补测：主聊天目录为空时，HTTP 同时保留本机 CLI 模型以供工具设置选用。导入耗尽设置重试后明确返回 409。OAuth 的并发用例暂停默认写入，确认迟到的取消保持进行中，最终以写入结果结算。
 - 文字执行补测：订阅线路有模型或暂不可用时，显式保存本机 CLI 后的文字请求均选择本机进程。退役模型停止列出，设置保存提交界面显示的默认选项。
+- 指定本机文字模型前核对 CLI 当前目录。无效或退役模型返回可恢复错误，保留之前的设置。
 
 ## 旧标准变更
 
@@ -51,3 +53,7 @@
   - 初次开启 ACP 路由时增加一次目录更新事件，让主聊天开始读取模型。用例核对连接与重新扫描各发出一次更新，并保留原有模型 ID 和断开断言。
 - `plugins/plugins/omnimux/src/agents/http.test.js` :: `restores settings and route when the prepared CLI grant cannot be stored`
   - 加入已经显式选择本机 CLI 的档案。保留失败后恢复整份原设置、路由和凭据的断言，同时覆盖新执行选择的回滚。
+- `plugins/plugins/omnimux/src/agents/local.test.js` :: `returns one declarative command per CLI, with -- ending option parsing`
+  - Codex 的精确参数增加允许非 Git 工作目录的选项。其他参数和提示词边界保持校验。
+- `plugins/plugins/omnimux/src/agents/local.test.js` :: `safely validates model parameter and ignores injection risks or invalid names`
+  - 同步 Codex 的非 Git 参数，继续断言未验证的模型不能变成参数。显式选择的无效模型在保存或执行前被拒绝。

@@ -2,7 +2,9 @@
 
 ## CLI 启动
 
-Host 从当前 PATH 和常见的用户安装目录解析 CLI。版本检查、授权探测、CLI 模型探测、登录和文字执行使用相同的可执行文件解析与扩展 PATH。macOS 后台登录直接传递程序和参数。Terminal 回退沿用 Host HOME 和 CLI Profile 设置，清除 Host 未设置的 Profile 覆盖项。 [启动配置](../../plugins/omnimux/src/agents/local.js) · [登录启动](../../plugins/omnimux/src/agents/auth.js)
+Host 从当前 PATH 和常见的用户安装目录解析 CLI。版本检查、授权探测、CLI 模型探测、登录和文字执行使用相同的可执行文件解析与扩展 PATH。macOS 后台登录直接传递程序和参数。 [启动配置](../../plugins/omnimux/src/agents/local.js) [登录启动](../../plugins/omnimux/src/agents/auth.js)
+
+Terminal 回退沿用 Host HOME 和 CLI Profile 设置，清除 Host 未设置的 Profile 覆盖项。Codex 文字执行在临时工作目录启动，关闭标准输入，完成后清理工作目录。
 
 ## 授权和主聊天连接
 
@@ -22,7 +24,7 @@ Host 从当前 PATH 和常见的用户安装目录解析 CLI。版本检查、�
 
 ## 文字工具的 CLI 设置
 
-已安装的 CLI 可以独立保存为文字工具。设置页选择器读取 `GET /omnimux/agents` 返回的 `cliModels`，使用 `agents/select` 与 `requireComposer: false` 保存。显式选择该文字线路会启动本机 CLI，`model: ""` 让 CLI 自选默认模型。
+已安装的 CLI 可以独立保存为文字工具。设置页选择器读取 `GET /omnimux/agents` 返回的 `cliModels`，使用 `agents/select` 与 `requireComposer: false` 保存。指定模型须在当前 CLI 目录中可选，模型为空时由 CLI 自选默认值。
 
 设置页的授权导入、应用内登录和主聊天默认使用 `composerOnly: true`，保留文字工具已保存的设置。扫描返回的 `subscription.isChatDefault` 指示该渠道是否已是主聊天的有效默认渠道。工具自动模式继续使用当前会话或主聊天默认模型。 [设置面板](../../plugins/omnimux/src/client/RuntimeModeSection.jsx) [文字工具契约](plugin-agent-tools-inventory.md#31-omnimux执行中枢-hub)
 

@@ -385,7 +385,7 @@ export function agentTextCommand(id, prompt, model = '') {
       return { bin: 'claude', args }
     }
     case 'codex': {
-      const args = ['exec']
+      const args = ['exec', '--skip-git-repo-check']
       if (chosenModel) args.push('-m', chosenModel)
       args.push('--', prompt)
       return { bin: 'codex', args }
@@ -423,11 +423,16 @@ export async function runAgentText(
     throw Object.assign(new Error(`unknown agent '${id}'`), { code: 'unknown-agent' })
   }
   const launch = resolveAgentCliCommand(id, { ...launchOptions, allowUnresolved: true })
+  let cwd
   try {
     if (useQwenAcp && id === 'qwen' && model) {
       return await runQwenCliText({ ...launch, signal, spawnProcess }, { model, prompt, system, maxTokens })
     }
-    const { stdout } = await run(launch.bin, command.args, { timeout: timeoutMs, env: launch.env })
+    if (id === 'codex') cwd = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'omnimux-codex-text-'))
+    const execution = run(launch.bin, command.args, { timeout: timeoutMs, env: launch.env, cwd, signal })
+    // Codex reads from piped stdin even when the prompt is already in argv.
+    execution.child?.stdin?.end()
+    const { stdout } = await execution
     const text = String(stdout ?? '').trim()
     if (!text) {
       throw Object.assign(new Error('agent produced no text'), { code: 'agent-empty' })
@@ -437,5 +442,11 @@ export async function runAgentText(
     if (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string') throw error
     const detail = String(error?.stderr || error?.message || error).trim().slice(0, 300)
     throw Object.assign(new Error(`agent failed: ${detail || 'unknown'}`), { code: 'agent-failed' })
+  } finally {
+    if (cwd) {
+      await fs.promises.rm(cwd, { recursive: true, force: true }).catch(() => {
+        console.warn('[omnimux] could not remove the temporary CLI working directory')
+      })
+    }
   }
 }

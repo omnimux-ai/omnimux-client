@@ -15,7 +15,7 @@ import { normalizeTextReferences } from './references.js'
 import { resolveScenarioChoice, readScenarioSettings, assertScenarioRequestIntent } from '../settings/runtime-mode.js'
 import { parseModelAndGroup, resolveRequestChannelIntent } from '../catalog/serving/channel-groups.js'
 import { ROUTING_STRATEGIES } from '../catalog/serving/id-universe.js'
-import { runAgentText } from '../agents/local.js'
+import { isSafeAgentModel, runAgentText } from '../agents/local.js'
 import { QWEN_CLI_PROVIDER } from '../agents/qwen-cli.js'
 import { subscriptionSpecFor } from '../agents/cli-credential-import.js'
 import {
@@ -780,6 +780,9 @@ export async function executeOmnimuxText(input) {
     const agentId = String(runtimeSettings?.runtimeAgentId ?? '').trim()
     const agentModel = inputModelId || String(runtimeSettings?.runtimeAgentModel ?? '').trim()
     const useLocalCli = runtimeSettings?.runtimeAgentUseCli === true
+    if (useLocalCli && agentId !== 'qwen' && agentModel && !isSafeAgentModel(agentModel)) {
+      throw new OmnimuxError('unknown-model', '本机 CLI 模型不可用，请重新扫描后选择模型')
+    }
     const subscriptionSpec = useLocalCli ? null : subscriptionSpecFor(agentId)
     const cliOwned = subscriptionSpec && runtimeSettings?.cliCatalogSources?.[subscriptionSpec.agentId] === 'cli'
     if (!useLocalCli && agentId === 'qwen' && runtimeSettings?.qwenCliConnected) {

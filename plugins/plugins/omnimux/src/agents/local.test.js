@@ -77,8 +77,8 @@ describe('agentTextCommand', () => {
   it('returns one declarative command per CLI, with -- ending option parsing', () => {
     assert.deepEqual(agentTextCommand('claude', 'hi'), { bin: 'claude', args: ['-p', '--output-format', 'text', '--', 'hi'] })
     assert.deepEqual(agentTextCommand('claude', 'hi', 'claude-3-7-sonnet'), { bin: 'claude', args: ['-p', '--output-format', 'text', '--model', 'claude-3-7-sonnet', '--', 'hi'] })
-    assert.deepEqual(agentTextCommand('codex', 'hi'), { bin: 'codex', args: ['exec', '--', 'hi'] })
-    assert.deepEqual(agentTextCommand('codex', 'hi', 'gpt-6-astra'), { bin: 'codex', args: ['exec', '-m', 'gpt-6-astra', '--', 'hi'] })
+    assert.deepEqual(agentTextCommand('codex', 'hi'), { bin: 'codex', args: ['exec', '--skip-git-repo-check', '--', 'hi'] })
+    assert.deepEqual(agentTextCommand('codex', 'hi', 'gpt-6-astra'), { bin: 'codex', args: ['exec', '--skip-git-repo-check', '-m', 'gpt-6-astra', '--', 'hi'] })
     assert.deepEqual(agentTextCommand('kimi', 'hi'), { bin: 'kimi', args: ['-p', '--', 'hi'] })
     assert.deepEqual(agentTextCommand('kimi', 'hi', 'kimi-code/k3'), { bin: 'kimi', args: ['-p', '-m', 'kimi-code/k3', '--', 'hi'] })
     assert.deepEqual(agentTextCommand('qwen', 'hi'), { bin: 'qwen', args: ['-p', '--', 'hi'] })
@@ -97,7 +97,7 @@ describe('agentTextCommand', () => {
 
   it('safely validates model parameter and ignores injection risks or invalid names', () => {
     // Leading dashes (flags/injections)
-    assert.deepEqual(agentTextCommand('codex', 'hi', '-m'), { bin: 'codex', args: ['exec', '--', 'hi'] })
+    assert.deepEqual(agentTextCommand('codex', 'hi', '-m'), { bin: 'codex', args: ['exec', '--skip-git-repo-check', '--', 'hi'] })
     assert.deepEqual(agentTextCommand('claude', 'hi', '--version'), { bin: 'claude', args: ['-p', '--output-format', 'text', '--', 'hi'] })
     assert.deepEqual(agentTextCommand('kimi', 'hi', '-bad-flag'), { bin: 'kimi', args: ['-p', '--', 'hi'] })
 
@@ -105,7 +105,7 @@ describe('agentTextCommand', () => {
     assert.deepEqual(agentTextCommand('qwen', 'hi', ''), { bin: 'qwen', args: ['-p', '--', 'hi'] })
     assert.deepEqual(agentTextCommand('qwen', 'hi', '   '), { bin: 'qwen', args: ['-p', '--', 'hi'] })
     assert.deepEqual(agentTextCommand('qwen', 'hi', 'model; rm -rf'), { bin: 'qwen', args: ['-p', '--', 'hi'] })
-    assert.deepEqual(agentTextCommand('codex', 'hi', 'model with spaces'), { bin: 'codex', args: ['exec', '--', 'hi'] })
+    assert.deepEqual(agentTextCommand('codex', 'hi', 'model with spaces'), { bin: 'codex', args: ['exec', '--skip-git-repo-check', '--', 'hi'] })
     assert.deepEqual(agentTextCommand('claude', 'hi', null), { bin: 'claude', args: ['-p', '--output-format', 'text', '--', 'hi'] })
     assert.deepEqual(agentTextCommand('claude', 'hi', undefined), { bin: 'claude', args: ['-p', '--output-format', 'text', '--', 'hi'] })
 
@@ -122,6 +122,25 @@ describe('agentTextCommand', () => {
 })
 
 describe('runAgentText', () => {
+  it('runs Codex text outside the Host profile with closed stdin', async () => {
+    let cwd
+    let args
+    let stdinClosed = false
+    const run = (_file, commandArgs, launch) => {
+      args = commandArgs
+      cwd = launch.cwd
+      return Object.assign(Promise.resolve({ stdout: 'fixture reply' }), {
+        child: { stdin: { end() { stdinClosed = true } } },
+      })
+    }
+    const output = await runAgentText({ id: 'codex', prompt: 'fixture', run })
+    assert.equal(output, 'fixture reply')
+    assert.equal(stdinClosed, true)
+    assert.deepEqual(args, ['exec', '--skip-git-repo-check', '--', 'fixture'])
+    assert.ok(cwd && path.basename(cwd).startsWith('omnimux-codex-text-'))
+    assert.equal(fs.existsSync(cwd), false)
+  })
+
   it('executes the same CLI found by discovery outside the GUI PATH', async () => {
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "omnimux cli's path-"))
     const guiPath = path.join(fixture, 'gui-bin')

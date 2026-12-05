@@ -45,6 +45,8 @@ function formatAgentError(t, errorOrCode) {
       return t('runtime.cliImportMissing')
     case 'credentials-unavailable':
       return t('runtime.credentialsUnavailable')
+    case 'cli-model-unavailable':
+      return t('runtime.cliModelUnavailable')
     case 'cli-models-unavailable':
     case 'cli-models-not-registered':
       return t('runtime.cliModelsUnavailable')
@@ -419,7 +421,7 @@ function AgentPanel({
     setError(formatAgentError(t, error))
     const code = error instanceof Error ? error.message : error
     if ([
-      'cli-account-changed', 'cli-models-unavailable', 'cli-models-not-registered',
+      'cli-account-changed', 'cli-model-unavailable', 'cli-models-unavailable', 'cli-models-not-registered',
       'composer-models-unavailable', 'composer-default-unavailable', 'credential-missing',
       'runtime-settings-conflict', 'runtime-settings-unavailable',
     ].includes(code)) {

@@ -92,6 +92,13 @@ test('explicit Qwen CLI execution preserves the saved model while the chat route
   assert.deepEqual(streamCalls, [])
 })
 
+test('explicit local text reports an invalid stored model before dispatch', async () => {
+  const { request, streamCalls, cliCalls } = fixture({ useCli: true, savedModel: 'invalid model' })
+  await assert.rejects(executeOmnimuxText({ ...request, model: '@agent' }), { code: 'unknown-model' })
+  assert.deepEqual(cliCalls, [])
+  assert.deepEqual(streamCalls, [])
+})
+
 test('the saved CLI execution choice keeps automatic calls on the active session model', async () => {
   const { request, streamCalls, cliCalls } = fixture({ useCli: true, savedModel: '' })
   const result = await executeOmnimuxText({

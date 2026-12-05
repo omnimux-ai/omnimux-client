@@ -531,6 +531,27 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
     assert.deepEqual(harness.agentDefaultModel.selections, [])
   })
 
+  it('saves only a currently selectable model for explicitly local text', async () => {
+    const selected = 'working-model'
+    const harness = createFusionHarness()
+    const handlers = register({
+      ...harness, probe: installedProbe(), probeModels: async () => [{ id: selected }],
+    })
+    for (const model of ['retired-model', 'invalid model']) {
+      const result = fakeRes()
+      await handlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'codex', requireComposer: false, model }), result)
+      assert.equal(result.status, 422)
+      assert.equal(result.body().error, 'cli-model-unavailable')
+      assert.equal(harness.settings.omnimuxValue.runtimeAgentVerified, false)
+    }
+    const saved = fakeRes()
+    await handlers.get('/omnimux/agents/select')(fakeReq('POST', {
+      id: 'codex', requireComposer: false, model: selected,
+    }), saved)
+    assert.equal(saved.body().saved, true)
+    assert.equal(harness.settings.omnimuxValue.runtimeAgentModel, selected)
+  })
+
   it('leaves setup recoverable when saving the default model fails', async () => {
     const harness = createFusionHarness({
       initialCreds: [['llm-pi-ai/openai-codex', { kind: 'grant', payload: { accountId: 'oauth-fixture' } }]],
