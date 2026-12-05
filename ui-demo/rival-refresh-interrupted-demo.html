@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>账号监控重启中断</title>
+  <style>
+    :root { color-scheme: light; font: 14px system-ui, sans-serif }
+    :root[data-theme="dark"] { color-scheme: dark }
+    body { margin: 0; color: CanvasText; background: Canvas }
+    main { max-width: 720px; margin: 32px auto; padding: 0 16px }
+    header { display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap }
+    h1 { margin: 0; font-size: 20px }
+    h2 { margin: 0 0 12px; font-size: 14px; font-weight: 500 }
+    .examples { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 36px 16px; margin-top: 40px }
+    .row { display: flex; align-items: center; gap: 6px; box-sizing: border-box; min-height: 48px; padding: 7px 8px; border: 1px solid color-mix(in srgb, CanvasText 15%, Canvas); border-radius: 8px; background: color-mix(in srgb, CanvasText 3%, Canvas) }
+    .profile { display: flex; gap: 8px; align-items: center; min-width: 0; flex: 1 }
+    .avatar { display: grid; width: 28px; height: 28px; flex: none; place-content: center; border-radius: 50%; background: color-mix(in srgb, CanvasText 10%, Canvas) }
+    .name { min-width: 0 }
+    .name span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+    .handle { font-size: 12px; color: color-mix(in srgb, CanvasText 68%, Canvas) }
+    button { font: inherit; cursor: pointer; color: CanvasText; border: 1px solid transparent; border-radius: 5px; background: transparent; min-height: 26px }
+    button:hover, button:focus-visible { border-color: color-mix(in srgb, CanvasText 25%, Canvas); background: color-mix(in srgb, CanvasText 8%, Canvas) }
+    .warning { display: grid; place-content: center; width: 22px; padding: 0; color: light-dark(firebrick, lightsalmon); cursor: help }
+    .warning svg { width: 13px; height: 13px }
+    .retry { color: color-mix(in srgb, CanvasText 78%, Canvas) }
+    .tip { position: fixed; z-index: 2; box-sizing: border-box; width: max-content; max-width: min(240px, calc(100vw - 16px)); padding: 6px 8px; background: Canvas; color: CanvasText; border-radius: 6px; border: 1px solid color-mix(in srgb, CanvasText 20%, Canvas); box-shadow: 0 3px 12px color-mix(in srgb, CanvasText 15%, transparent); pointer-events: none; font-size: 12px; line-height: 1.45 }
+    [hidden] { display: none !important }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>账号监控</h1>
+    <button id="theme" aria-pressed="false">暗色</button>
+  </header>
+  <div class="examples">
+    <section data-variant="before">
+      <h2>修改前</h2>
+      <div class="row" data-state="error">
+        <div class="profile"><span class="avatar" aria-hidden="true">穿</span><span class="name"><span>穿搭研究所</span><span class="handle">@ootd_lab</span></span></div>
+        <button class="warning" aria-label="连续 0 次刷新失败。暂时无法完成采集，请稍后重试。" aria-describedby="before-tooltip"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M8 1.7 14.8 13H1.2L8 1.7Z"/><path d="M8 5.5v4m0 1v1"/></svg></button>
+        <button class="retry">重试</button>
+        <span id="before-tooltip" class="tip" role="tooltip" hidden>连续 0 次刷新失败。暂时无法完成采集，请稍后重试。</span>
+      </div>
+    </section>
+    <section data-variant="after">
+      <h2>修改后</h2>
+      <div class="row" data-state="error">
+        <div class="profile"><span class="avatar" aria-hidden="true">穿</span><span class="name"><span>穿搭研究所</span><span class="handle">@ootd_lab</span></span></div>
+        <button class="warning" aria-label="重启中断了采集，请重试。" aria-describedby="after-tooltip"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M8 1.7 14.8 13H1.2L8 1.7Z"/><path d="M8 5.5v4m0 1v1"/></svg></button>
+        <button class="retry">重试</button>
+        <span id="after-tooltip" class="tip" role="tooltip" hidden>重启中断了采集，请重试。</span>
+      </div>
+    </section>
+  </div>
+</main>
+<script>
+  const theme = document.querySelector('#theme')
+  theme.addEventListener('click', () => {
+    const dark = document.documentElement.dataset.theme !== 'dark'
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+    theme.setAttribute('aria-pressed', String(dark))
+    theme.textContent = dark ? '亮色' : '暗色'
+  })
+
+  for (const row of document.querySelectorAll('.row')) {
+    const warning = row.querySelector('.warning')
+    const tip = row.querySelector('.tip')
+    const retry = row.querySelector('.retry')
+    const hideTip = () => { tip.hidden = true }
+    const showTip = () => {
+      tip.hidden = false
+      const anchor = warning.getBoundingClientRect()
+      const left = anchor.left + (anchor.width - tip.offsetWidth) / 2
+      tip.style.left = `${Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, left))}px`
+      tip.style.top = `${anchor.top - tip.offsetHeight - 6}px`
+    }
+    warning.addEventListener('mouseenter', showTip)
+    warning.addEventListener('focus', showTip)
+    warning.addEventListener('mouseleave', hideTip)
+    warning.addEventListener('blur', hideTip)
+    retry.addEventListener('click', () => {
+      row.dataset.state = 'queued'
+      hideTip()
+      warning.hidden = true
+      retry.hidden = true
+    })
+  }
+</script>
+</body>
+</html>

@@ -113,7 +113,7 @@ function createTasksFixture(root, { contextRatio = 0.25, forkErrorCode } = {}) {
       async observeSession(id) {
         const s = sessions.get(id)
         if (!s) throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
-        return { ...structuredClone(s), source: 'live', inheritedEventCount: 0, [Symbol.dispose]() {} }
+        return { ...structuredClone(s), header: s.header, source: 'live', inheritedEventCount: 0, [Symbol.dispose]() {} }
       },
     },
     sessionController: {
@@ -136,7 +136,7 @@ function createTasksFixture(root, { contextRatio = 0.25, forkErrorCode } = {}) {
       async prompt(input) {
         prompts.push(input)
         const s = sessions.get(input.sessionId)
-        s?.events.push({ seq: s.events.length, type: 'agent/inbox/inserted', data: { target: input.mode === 'steer' ? 'next-step' : 'next-turn', inserted: [{ id: input.requestId, content: input.content, source: input.source }] } })
+        s?.events.push({ seq: s.events.length, type: 'agent/inbox/spliced', data: { target: input.mode === 'steer' ? 'next-step' : 'next-turn', inserted: [{ id: input.requestId, content: input.content, source: { kind: 'user', rpcId: input.requestId } }] } })
         return { accepted: true }
       },
     },
@@ -237,8 +237,16 @@ test('start_task forks <=60% context with C16 model+permission reapply, enforces
 
   // task_send keeps running ctx.jobs alive
   h.activeJobsBySession.set(task.sessionId, [{ id: 'job-1', status: 'running' }])
-  const sendText = await sendTool.execute({ task: task.id, text: 'Also check stderr' }, { agent: h.agents.get('sess-fg'), callId: 'tc-send' })
+  const sendInput = { task: task.id, text: 'Also check stderr' }
+  const sendExec = { agent: h.agents.get('sess-fg'), callId: 'call-0', token: Symbol('dsh.tool.execution') }
+  const sendText = await sendTool.execute(sendInput, sendExec)
   assert.match(sendText, /Sent follow-up/)
+  const promptCount = h.prompts.length
+  assert.equal(await sendTool.execute(sendInput, sendExec), sendText)
+  assert.equal(h.prompts.length, promptCount)
+  await assert.rejects(sendTool.execute({ ...sendInput, text: 'Changed' }, sendExec), { code: 'conflict' })
+  await sendTool.execute(sendInput, { ...sendExec, token: Symbol('dsh.tool.execution') })
+  assert.equal(h.prompts.length, promptCount + 1)
   assert.equal(h.killedJobs.length, 0)
   assert.equal(h.activeJobsBySession.get(task.sessionId).length, 1)
 

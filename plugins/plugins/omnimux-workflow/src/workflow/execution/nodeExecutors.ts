@@ -151,7 +151,10 @@ export function createDispatchingNodeExecutor(
       if (failure) throw new Error(failure.message);
     }
 
+    const signal = opts.abortController.signal;
+    signal.throwIfAborted();
     assertProjectWriteSafe(mediaDir, opts.mediaRoot);
+    const persistGenerated = opts.persistGenerated;
     const ctx: ExecutorContext = {
       catalog,
       submission,
@@ -159,12 +162,15 @@ export function createDispatchingNodeExecutor(
       gateway: opts.gateway,
       upstreamOutputs,
       upstreamBindings,
-      signal: opts.abortController.signal,
+      signal,
       mediaDir,
       mediaRoot: opts.mediaRoot,
       workspaceId: opts.workspaceId,
       toPublicUrl,
-      persistGenerated: opts.persistGenerated,
+      persistGenerated: persistGenerated && ((input) => {
+        signal.throwIfAborted();
+        return persistGenerated({ ...input, signal });
+      }),
       // #1382: the executor reports the upstream task it just created and reads
       // back any reference a recovered node was re-pended with. Both are thin
       // closures over the execution context, which owns the persisted state.
@@ -174,9 +180,11 @@ export function createDispatchingNodeExecutor(
       // Losing it means "resubmit after a restart", never a failed generation.
       recordUpstreamTask: (ref) => context.setNodeUpstreamTask?.(node.id, ref),
       readUpstreamTask: () => context.readNodeUpstreamTask?.(node.id),
-      clearUpstreamTask: () => context.clearNodeUpstreamTask?.(node.id),
+      clearUpstreamTask: (outcome) => {
+        if (outcome !== 'completed' && !signal.aborted) context.clearNodeUpstreamTask?.(node.id);
+      },
       reportProgress: (progress, message) => {
-        context.reportProgress(node.id, progress, message ?? '');
+        if (!signal.aborted) context.reportProgress(node.id, progress, message ?? '');
       },
     };
 
@@ -184,6 +192,7 @@ export function createDispatchingNodeExecutor(
       { id: node.id, type: node.type, data: node.data ?? {} },
       ctx,
     );
+    signal.throwIfAborted();
 
     // Cache media assets on the context (Gxgen behavior: asset bookkeeping).
     for (const asset of output.mediaAssets ?? []) {

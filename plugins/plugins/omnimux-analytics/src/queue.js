@@ -70,6 +70,9 @@ export function createEventQueue(options) {
   const stats = { sent: 0, dropped: 0, failed: 0 }
   let timer = null
   let disposed = false
+  /** @type {Promise<void> | null} */
+  let activeFlush = null
+  let flushRequested = false
 
   /**
    * @param {AnalyticsEvent} event
@@ -122,10 +125,30 @@ export function createEventQueue(options) {
   /**
    * @returns {Promise<void>}
    */
-  async function flush() {
-    if (disposed) return
-    const batch = queue.splice(0, queue.length)
-    if (batch.length === 0) return
+  function flush() {
+    if (disposed) return Promise.resolve()
+    clearFlushTimer()
+    if (queue.length > 0) flushRequested = true
+    if (flushRequested && !activeFlush) {
+      activeFlush = Promise.resolve().then(drain)
+    }
+    return activeFlush ?? Promise.resolve()
+  }
+
+  async function drain() {
+    try {
+      // Keep arrivals in the bounded queue until the current batch finishes.
+      while (flushRequested && !disposed) {
+        flushRequested = false
+        await sendBatch(queue.splice(0, queue.length))
+      }
+    } finally {
+      activeFlush = null
+    }
+  }
+
+  /** @param {typeof queue} batch */
+  async function sendBatch(batch) {
     const concurrency = 4
     let index = 0
     /* eslint-disable no-await-in-loop */
@@ -152,6 +175,10 @@ export function createEventQueue(options) {
    */
   function dispose() {
     disposed = true
+    clearFlushTimer()
+  }
+
+  function clearFlushTimer() {
     if (timer) {
       clearTimeout(timer)
       timer = null

@@ -65,6 +65,7 @@ export interface ExecutionManagerDeps {
     materialType: 'image' | 'video' | 'audio';
     prompt?: string;
     modelId?: string;
+    signal?: AbortSignal;
   }) => Promise<{
       url: string;
       relativePath: string;

@@ -10,7 +10,8 @@ import type { DesktopQuitInspection } from './host-process.ts'
 import type { DesktopLocale, DesktopMessages } from './menu-locale.ts'
 
 /** Locale key of the explanation shown before quitting, or none when quitting interrupts nothing. */
-export type DesktopQuitPrompt = Extract<keyof DesktopMessages, 'quitActiveTasks' | 'quitScheduledTasks' | 'quitActiveAndScheduledTasks'> | undefined
+export type DesktopQuitPrompt = Extract<keyof DesktopMessages, 'quitActiveTasks' | 'quitScheduledTasks' | 'quitActiveAndScheduledTasks'
+  | 'updateScheduledTasks' | 'updateActiveAndScheduledTasks'> | undefined
 
 /** What an approved quit leads to: the app ends, starts again, or hands over to the update installer. */
 export type DesktopQuitAction = 'quit' | 'restart' | 'update'
@@ -25,10 +26,14 @@ const ACTION_COPY = {
 /**
  * Choose the confirmation copy for one inspection result.
  * @param inspection - Host answer, or `unknown` when the inspection failed or missed its deadline.
+ * @param action - An update can interrupt a scheduled task that starts during staging.
  * @returns the explanation key; an unknown state warns about running tasks rather than quitting silently.
  */
-export function resolveDesktopQuitPrompt(inspection: DesktopQuitInspection | 'unknown'): DesktopQuitPrompt {
+export function resolveDesktopQuitPrompt(inspection: DesktopQuitInspection | 'unknown', action: DesktopQuitAction = 'quit'): DesktopQuitPrompt {
   if (inspection === 'unknown') return 'quitActiveTasks'
+  if (action === 'update' && inspection.scheduledTasks) {
+    return inspection.activeTasks ? 'updateActiveAndScheduledTasks' : 'updateScheduledTasks'
+  }
   if (inspection.activeTasks && inspection.scheduledTasks) return 'quitActiveAndScheduledTasks'
   if (inspection.activeTasks) return 'quitActiveTasks'
   if (inspection.scheduledTasks) return 'quitScheduledTasks'
@@ -39,7 +44,7 @@ export function resolveDesktopQuitPrompt(inspection: DesktopQuitInspection | 'un
 export interface DesktopQuitConfirmationOptions {
   readonly locale: () => DesktopLocale
   /** Start one Host inspection; undefined while no Host is ready, when nothing can be running and the quit proceeds. */
-  readonly inspect: () => Promise<DesktopQuitInspection> | undefined
+  readonly inspect: (action: DesktopQuitAction) => Promise<DesktopQuitInspection> | undefined
   /** Native message box without an owner window: hidden windows stay hidden and the box comes to the front. */
   readonly show: (options: MessageBoxOptions) => Promise<MessageBoxReturnValue>
   /** Bring the open confirmation to the front when quit is requested again while it is open. */
@@ -52,9 +57,9 @@ export interface DesktopQuitConfirmationOptions {
   readonly icon?: () => NativeImage | undefined
 }
 
-/** One quit decision at a time; repeated quit requests join the open confirmation instead of stacking. */
+/** One quit decision at a time. Only requests for that action join an open confirmation. */
 export class DesktopQuitConfirmation {
-  private pending: Promise<boolean> | undefined
+  private pending: { action: DesktopQuitAction; result: Promise<boolean> } | undefined
   private disposed = false
 
   /** @param options - Locale, inspection, and native dialog collaborators. */
@@ -63,18 +68,21 @@ export class DesktopQuitConfirmation {
   /**
    * Decide whether the quit may proceed. The inspection runs once per decision; work that starts or ends
    * while the confirmation is open does not change its copy, and approval never re-inspects.
-   * @param action - What the approved quit leads to; a request that joins an open confirmation keeps its copy.
-   * @returns true to quit now, false when the user cancelled.
+   * @param action - What the approved quit leads to.
+   * @param showConfirmation - Optional dialog for work the caller has already inspected.
+   * @returns Whether this action was approved. A different action must wait and ask separately.
    */
-  confirm(action: DesktopQuitAction = 'quit'): Promise<boolean> {
+  confirm(action: DesktopQuitAction = 'quit', showConfirmation?: () => Promise<boolean>): Promise<boolean> {
     if (this.disposed) return Promise.resolve(false)
     if (this.pending !== undefined) {
       this.options.focus()
-      return this.pending
+      return this.pending.action === action ? this.pending.result : Promise.resolve(false)
     }
-    const pending = this.decide(action).finally(() => { if (this.pending === pending) this.pending = undefined })
-    this.pending = pending
-    return pending
+    const result = (showConfirmation?.() ?? this.decide(action))
+      .then(approved => approved && !this.disposed)
+      .finally(() => { if (this.pending?.result === result) this.pending = undefined })
+    this.pending = { action, result }
+    return result
   }
 
   /**
@@ -85,12 +93,12 @@ export class DesktopQuitConfirmation {
   dispose(): void { this.disposed = true }
 
   private async decide(action: DesktopQuitAction): Promise<boolean> {
-    const inspection = this.options.inspect()
+    const inspection = this.options.inspect(action)
     if (inspection === undefined) return true
     const prompt = resolveDesktopQuitPrompt(await inspection.catch((error: unknown) => {
       console.warn('desktop quit: task inspection unavailable', error)
       return 'unknown' as const
-    }))
+    }), action)
     if (this.disposed) return false
     if (prompt === undefined) return true
     const { messages } = this.options.locale()
@@ -110,8 +118,6 @@ export class DesktopQuitConfirmation {
       cancelId: 1,
       noLink: true,
     })
-    // A bypassing quit can dispose while the box is open.
-    if (this.disposed) return false
     return result.response === 0
   }
 }

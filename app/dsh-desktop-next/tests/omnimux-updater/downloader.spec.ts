@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
 import { afterEach, expect, it } from 'vitest'
 import { downloadOmniMuxArtifact } from '../../src/omnimux-updater/downloader.ts'
 import type { UpdateArtifactRequest } from '../../src/omnimux-updater/types.ts'
@@ -72,6 +73,52 @@ it('downloads parallel Range chunks, retries transient chunk errors, and verifie
   expect(await readFile(dest)).toEqual(dmg.bytes)
   expect(failedOnce).toBe(true)
   expect(rangeCalls).toBe(3) // 2 slices + 1 retry
+})
+
+it.each(['range', 'sequential', 'cancel'] as const)('handles an interrupted initial installer stream in %s mode', async mode => {
+  const dir = await mkdtemp(join(tmpdir(), 'omnimux-dl-interrupted-prefix-')); roots.push(dir)
+  const dmg = buildDmg(3072)
+  const dest = join(dir, 'OmniMux-2.0.26-arm64.dmg')
+  const controller = new AbortController()
+  const ranges: string[] = []
+  const request: UpdateArtifactRequest = async (url, init) => {
+    const range = new Headers(init.headers).get('range')
+    if (range === null) {
+      let started = false
+      const incoming = new Readable({ read() {
+        if (started) return
+        started = true
+        this.push(dmg.bytes.subarray(0, 10))
+        setImmediate(() => {
+          if (mode === 'cancel') controller.abort()
+          this.destroy(Object.assign(new Error('connection reset'), { code: 'ECONNRESET' }))
+        })
+      } })
+      return { finalUrl: url, response: new Response(Readable.toWeb(incoming) as ReadableStream<Uint8Array>, {
+        headers: { 'content-length': '3072', ...(mode === 'sequential' ? {} : { 'accept-ranges': 'bytes' }) },
+      }) }
+    }
+    ranges.push(range)
+    const [, lower, upper] = /^bytes=(\d+)-(\d+)$/u.exec(range)!
+    return { finalUrl: url, response: new Response(new Uint8Array(dmg.bytes.subarray(Number(lower), Number(upper) + 1)), {
+      status: 206, headers: { 'content-range': `bytes ${lower}-${upper}/3072` },
+    }) }
+  }
+  const download = downloadOmniMuxArtifact({
+    url: 'https://dl.omnimux.ai/releases/v2.0.26/OmniMux-2.0.26-arm64.dmg',
+    platform: 'darwin', destinationPath: dest, expectedSha256: dmg.sha256, expectedSize: dmg.bytes.byteLength,
+    request, signal: controller.signal, retryBaseDelayMs: 0, parallel: { concurrency: 2, chunkBytes: 1024, minBytes: 1024 },
+  })
+  if (mode === 'range') {
+    await expect(download).resolves.toBe(dest)
+    expect(ranges.filter(range => range === 'bytes=0-1023')).toHaveLength(1)
+    expect(await readFile(dest)).toEqual(dmg.bytes)
+  } else {
+    await expect(download).rejects.toMatchObject({ code: mode === 'cancel' ? 'DOWNLOAD_ABORTED' : 'OFFLINE' })
+    if (mode === 'sequential') expect(ranges).toEqual([])
+    else expect(ranges).not.toContain('bytes=0-1023')
+    expect(existsSync(dest)).toBe(false)
+  }
 })
 
 it('fails with DOWNLOAD_TIMEOUT when the stream stalls past idleTimeoutMs', async () => {

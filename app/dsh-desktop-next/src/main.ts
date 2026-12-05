@@ -19,6 +19,7 @@ import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
 import { preferredDesktopLocale, resolveDesktopLocale, roleApplicationMenuTemplate } from './menu-locale.ts'
 import { NativeLocaleStore } from './native-locale.ts'
 import { NextDesktopRuntime } from './desktop-runtime.ts'
+import type { DesktopQuitInspection } from './host/quit-inspection.ts'
 import { probeSystemProxy, type DesktopSystemProxyProbe } from './system-proxy.ts'
 import { readSystemProxyConfiguration } from './system-proxy-configuration.ts'
 import { resolveDesktopShellEnvironment, type DesktopShellEnvironmentResolution } from './shell-environment.ts'
@@ -66,7 +67,7 @@ import { NextUpdateInstaller } from './update-installer.ts'
 import { macUpdateArch } from './update-arch.ts'
 import { manualUpdate, manualUpdateHint, releaseNotesUrl, updateLabel, type OmniMuxUpdateEnvironment } from './update-state.ts'
 import { DESKTOP_SHUTDOWN_TIMEOUT_MS, finalizeDesktopQuit } from './shutdown.ts'
-import { DesktopQuitConfirmation } from './quit-confirmation.ts'
+import { DesktopQuitConfirmation, resolveDesktopQuitPrompt } from './quit-confirmation.ts'
 import { isDesktopRendererStatus, NextRendererRecovery, type DesktopNavigationCause } from './renderer-recovery.ts'
 import { DesktopLaunchAnalytics } from './desktop-launch-analytics.ts'
 import { OMNIMUX_ALLOWED_UPDATE_HOSTS, type DesktopProductIdentity } from './product-identity.ts'
@@ -346,23 +347,23 @@ const native = new NativeDesktop({ root, language: () => windowsLanguage, state,
   appIcon: (): DesktopAppIcon => runtime.preferences.appIcon, dark: systemDark, packaged: app.isPackaged,
   windows: () => BrowserWindow.getAllWindows(), dock: () => app.dock, installed: applyInstalledAppIcon })
 /** Upstream Desktop's quit confirmation: it asks only when the running Host reports work that quitting would interrupt. */
-let lastQuitInspectionActiveTasks = false
-let updateActiveTasksConfirmed = false
+const noKnownQuitWork: DesktopQuitInspection = { activeTasks: false, scheduledTasks: false }
+let lastUpdateInspection = noKnownQuitWork
+let updateConfirmedWork = noKnownQuitWork
 const quitConfirmation = new DesktopQuitConfirmation({
   locale: () => resolveDesktopLocale(windowsLanguage),
-  inspect: () => {
-    const inspection = runtime.inspectQuit()
-    if (inspection === undefined) {
-      lastQuitInspectionActiveTasks = false
-      return undefined
-    }
+  inspect: (action) => {
+    const forUpdate = action === 'update'
+    lastUpdateInspection = noKnownQuitWork
+    const inspection = runtime.inspectQuit(forUpdate)
+    if (inspection === undefined || !forUpdate) return inspection
     return inspection.then(
       result => {
-        lastQuitInspectionActiveTasks = result.activeTasks
+        lastUpdateInspection = result
         return result
       },
       error => {
-        lastQuitInspectionActiveTasks = true
+        lastUpdateInspection = { activeTasks: true, scheduledTasks: false }
         throw error
       },
     )
@@ -429,19 +430,27 @@ const updates = new NextUpdates({
   install: async () => {
     runtime.busy = true; native.refresh()
     let tasksLocked = false
-    const confirmActiveTasks = () => confirmed(
+    const confirmActiveTasks = () => quitConfirmation.confirm('update', () => confirmed(
       t('仍有任务正在运行，确定安装更新并重启？', 'Tasks are still running. Install the update and restart anyway?'),
       t('继续安装会中断当前正在运行的对话或后台任务，Profile 和已保存会话会保留。', 'Continuing will interrupt running turns or background jobs. Profiles and saved sessions are preserved.'),
       t('安装并重启', 'Install and Restart'),
-    )
+    ))
     const releaseLock = async () => {
       if (!tasksLocked) return
       tasksLocked = false
       await runtime.unlockUpdateTasks().catch(unlockErr => runtime.diagnostics.append(`Update admission unlock failed: ${String(unlockErr)}`, 'warn'))
     }
+    const lockTasks = async () => {
+      tasksLocked = true
+      try { return await runtime.lockUpdateTasks() } catch (error) {
+        runtime.diagnostics.append(`Update admission lock failed: ${String(error)}`, 'warn')
+        throw new OmniMuxUpdateError('ACTIVE_TASKS_BLOCKED', 'Unable to lock Host admission before update installation', { cause: error })
+      }
+    }
     try {
-      let userConfirmedActiveTasks = updateActiveTasksConfirmed
-      updateActiveTasksConfirmed = false
+      let userConfirmedActiveTasks = updateConfirmedWork.activeTasks
+      let userConfirmedScheduledTasks = updateConfirmedWork.scheduledTasks
+      updateConfirmedWork = noKnownQuitWork
       if (runtime.hasReadyHost && !userConfirmedActiveTasks) {
         let hasActiveTasks = false
         try { hasActiveTasks = await runtime.inspectUpdateTasks() } catch (error) {
@@ -463,36 +472,41 @@ const updates = new NextUpdates({
           owner.setFullScreen(false)
         })
       }
-      if (runtime.hasReadyHost) {
-        tasksLocked = true
-        let activeAfterLock: boolean
-        try {
-          activeAfterLock = await runtime.lockUpdateTasks()
-        } catch (error) {
-          runtime.diagnostics.append(`Update admission lock failed: ${String(error)}`, 'warn')
-          await releaseLock()
-          throw new OmniMuxUpdateError('ACTIVE_TASKS_BLOCKED', 'Unable to lock Host admission before update installation', { cause: error })
-        }
-        if (activeAfterLock && !userConfirmedActiveTasks) {
-          // A task began between initial inspection (or fullscreen exit) and lock.
-          // Unlock before showing the prompt so the UI/Host stays responsive while the user decides.
-          await releaseLock()
-          const proceed = await confirmActiveTasks()
-          if (!proceed) return false
-          if (runtime.hasReadyHost) {
-            tasksLocked = true
-            try {
-              await runtime.lockUpdateTasks()
-            } catch (error) {
-              runtime.diagnostics.append(`Update admission re-lock failed: ${String(error)}`, 'warn')
-              await releaseLock()
-              throw new OmniMuxUpdateError('ACTIVE_TASKS_BLOCKED', 'Unable to lock Host admission before update installation', { cause: error })
-            }
-          }
-        }
+      if (runtime.hasReadyHost && await lockTasks() && !userConfirmedActiveTasks) {
+        // Keep the Host responsive while the user decides about work admitted before the lock.
+        await releaseLock()
+        if (!await confirmActiveTasks()) return false
+        userConfirmedActiveTasks = true
+        if (runtime.hasReadyHost) await lockTasks()
       }
       await updateInstaller.stage()
-      if (!quitting) { installingUpdate = true; app.quit() }
+      if (quitting) return false
+      if (runtime.hasReadyHost && !runtime.requiresGracefulUpdateShutdown) await lockTasks()
+      while (tasksLocked && (!userConfirmedActiveTasks || !userConfirmedScheduledTasks)) {
+        // Timers can deliver outside HTTP admission while the installer is being staged.
+        const work = await runtime.inspectQuit(true)?.catch(error => {
+          runtime.diagnostics.append(`Update task reinspection failed: ${String(error)}`, 'warn')
+          throw new OmniMuxUpdateError('ACTIVE_TASKS_BLOCKED', 'Unable to inspect Host work after update staging', { cause: error })
+        })
+        if (work === undefined) break
+        const unconfirmedWork = {
+          activeTasks: work.activeTasks && !userConfirmedActiveTasks,
+          scheduledTasks: work.scheduledTasks && !userConfirmedScheduledTasks,
+        }
+        const prompt = resolveDesktopQuitPrompt(unconfirmedWork, 'update')
+        if (prompt === undefined) break
+        await releaseLock()
+        const { messages } = resolveDesktopLocale(windowsLanguage)
+        const accepted = await quitConfirmation.confirm('update',
+          () => confirmed(messages.installAndRestartTitle, messages[prompt], messages.installAndRestart))
+        if (!accepted) return false
+        userConfirmedActiveTasks ||= unconfirmedWork.activeTasks
+        userConfirmedScheduledTasks ||= unconfirmedWork.scheduledTasks
+        if (runtime.hasReadyHost) await lockTasks()
+      }
+      if (quitting) return false
+      installingUpdate = true
+      app.quit()
       return true
     } catch (error) {
       await releaseLock()
@@ -1099,9 +1113,9 @@ async function performCommand(input: Record<string, unknown>, type: string, sour
       else void updates.download()
     } else {
       if (updates.snapshot().phase !== 'ready') return
-      // Installing quits the app: it asks once, before the installer is staged, as any quit asks.
+      // Ask about known work before staging. Work admitted during staging is checked again before quitting.
       if (!await quitConfirmation.confirm('update') || quitting || runtime.busy || updates.snapshot().phase !== 'ready') return
-      updateActiveTasksConfirmed = lastQuitInspectionActiveTasks
+      updateConfirmedWork = lastUpdateInspection
       void updates.install()
     }
     return

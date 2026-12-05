@@ -16,6 +16,7 @@ import { openCoordinationDb } from '../vendor/coordination-db.js'
 import { foregroundAddress } from '../vendor/threads.js'
 import {
   BOTS_SOURCE_KIND,
+  TASK_FOLLOW_UP_DELIVERY_PREFIX,
   createBotUserMessage,
   deliverPrompt,
   headOf,
@@ -173,6 +174,7 @@ export function createScheduler(ctx, {
   teamDirOf,
   resolveLogicalSession,
   inputBlocked,
+  isTaskFinishing,
   isQuarantined,
   waitsForApproval,
   onWorkSettled,
@@ -345,6 +347,10 @@ export function createScheduler(ctx, {
       ? unreadMessages.find(m => typeof m.payload?.sessionId === 'string' && m.payload.sessionId !== '')?.payload?.sessionId
       : undefined
     let sessionId = explicitSessionId ?? resolveLogicalSession?.(work.logicalAddress) ?? work.sessionId
+    if (sessionId && isTaskFinishing?.(sessionId)) {
+      coordDb.requeueInterruptedWork(work.workId, { reason: 'task_finishing' })
+      return 'deferred'
+    }
     if (sessionId && inputBlocked?.(sessionId)) {
       if (work.kind !== 'foreground') {
         const bot = botOf?.(work.botId)
@@ -1321,7 +1327,10 @@ export function createScheduler(ctx, {
     for (const work of interrupted) {
       if (isStopped()) return { skipped: true }
       if (work.kind === 'room_work' && work.originKind === 'group') continue
-      const sessionId = resolveLogicalSession?.(work.logicalAddress) ?? work.sessionId
+      const followUpKey = work.activeDeliveryKey?.startsWith(TASK_FOLLOW_UP_DELIVERY_PREFIX)
+        ? work.activeDeliveryKey.slice(TASK_FOLLOW_UP_DELIVERY_PREFIX.length) : undefined
+      const originalFollowUpSession = followUpKey === undefined ? undefined : getState?.()?.operations?.[followUpKey]?.sessionId
+      const sessionId = originalFollowUpSession ?? resolveLogicalSession?.(work.logicalAddress) ?? work.sessionId
       if (!sessionId) {
         if (work.kind !== 'foreground') {
           const settled = coordDb.settleWork({
@@ -1366,6 +1375,12 @@ export function createScheduler(ctx, {
       }
 
       if (isStopped()) return { skipped: true }
+      if (followUpKey !== undefined && (deliveryStatus.status === 'not_found' || deliveryStatus.status === 'aborted'
+        || (inputBlocked?.(sessionId) && (deliveryStatus.status === 'running' || deliveryStatus.status === 'queued')))) {
+        // Resume the direct follow-up only when the original session can continue it.
+        coordDb.pauseWork(work.workId, { status: 'needs_verification', reason: 'follow_up_delivery_unknown', detail: { sessionId, query } })
+        continue
+      }
       const reconciled = coordDb.reconcileDeliveryStatus({
         workId: work.workId,
         deliveryStatus,
@@ -1403,15 +1418,12 @@ export function createScheduler(ctx, {
         settledResult = coordDb.stopWork(workId, { reason, by, cascadeChildren })
         if (settledResult.settled) {
           emitWorkSettled({ outcome: 'stopped', ...settledResult })
-          for (const childId of settledResult.stoppedChildren ?? []) {
-            const childWork = coordDb.getWork(childId)
-            emitWorkSettled({
-              outcome: 'stopped',
-              workId: childId,
-              status: childWork?.status ?? 'stopped',
-              work: childWork,
-            })
-          }
+        }
+        for (const childId of settledResult.stoppedChildren ?? []) {
+          const childWork = coordDb.getWork(childId)
+          emitWorkSettled({
+            outcome: 'stopped', workId: childId, status: childWork?.status ?? 'stopped', work: childWork,
+          })
         }
       }
     }

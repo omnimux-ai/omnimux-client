@@ -1263,6 +1263,65 @@ test('BotInspector resets modal state and remounts form cleanly when switching b
   assert.equal(Boolean(h.dom.window.document.querySelector('[role="dialog"]')), false)
 })
 
+test('TaskHeaderBar restores an uncertain follow-up, reuses its ID on retry, and assigns a new ID after success', async t => {
+  const task = { id: 'task-review', botId: 'bot-lead', title: '脚本拆解', sessionId: 's-review', status: 'running', origin: 'task', startedAt: 100 }
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [{ id: 'bot-lead', name: '主编', sessionId: 's-lead', workDir: '/projects/launch', segments: [], tasks: [{ ...task, segments: [] }] }],
+      mainBotIds: ['bot-lead'],
+      ownedSessionIds: ['s-lead', 's-review'],
+      blockedSessionIds: [],
+      tasks: [task],
+    },
+  })
+  await h.mount()
+  await h.act(async () => { h.openSession('s-lead') })
+  const pill = await h.waitFor(() => h.container.querySelector('.omx-task-pill'))
+  await h.act(async () => { pill.click() })
+  const popover = await h.waitFor(() => h.dom.window.document.body.querySelector('.omx-task-popover'))
+  const input = popover.querySelector('input[placeholder="输入追问或纠偏指令"]')
+  const send = [...popover.querySelectorAll('button')].find(button => button.textContent.trim() === '发送指令')
+  const text = '补充成本对比'
+  const path = '/omnimux/bots/tasks/task-review/send'
+  const requests = () => h.requests.filter(request => request.path === path && request.method === 'POST')
+  h.setFetchInterceptor(request => {
+    if (request.path === path && request.method === 'POST' && requests().length === 1) {
+      return { status: 503, body: { ok: false, code: 'unknown-delivery' } }
+    }
+  })
+  async function fillDraft() {
+    await h.act(async () => {
+      const previous = input.value
+      input.value = text
+      input._valueTracker?.setValue(previous)
+      input.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }))
+    })
+  }
+  const committed = () => !popover.querySelector('[role="alert"]') && !input.disabled && !input.value
+
+  await fillDraft()
+  await h.act(async () => { send.click() })
+  await h.waitFor(() => popover.querySelector('[role="alert"]'))
+  assert.equal(input.value, text)
+  await h.act(async () => { send.click() })
+  await h.waitFor(committed)
+  const [first, retry] = requests()
+  assert.equal(requests().length, 2)
+  assert.equal(first.body.text, text)
+  assert.equal(first.body.steer, true)
+  assert.match(first.body.requestId, /^[a-f0-9-]{36}$/u)
+  assert.deepEqual(retry.body, first.body)
+
+  await fillDraft()
+  await h.act(async () => { send.click() })
+  await h.waitFor(committed)
+  assert.equal(requests().length, 3)
+  const fresh = requests().at(-1)
+  assert.equal(fresh.body.text, text)
+  assert.notEqual(fresh.body.requestId, first.body.requestId)
+})
+
 test('TaskHeaderBar and TaskActionDock render nothing for project sessions, portal popover to body, handle sendTask/stopTask/report pagination, fg-handoff, paused/approvals, and readOnly', async t => {
   const h = mountHarness(t, {
     initialSnapshot: {
@@ -1375,12 +1434,13 @@ test('TaskHeaderBar and TaskActionDock render nothing for project sessions, port
   h.setNextSubrouteError('conflict')
   const sendBtn = [...popover.querySelectorAll('button')].find(b => b.textContent.trim() === '发送指令')
   await h.act(async () => { sendBtn.click() })
-  await h.flush()
+  await h.waitFor(() => popover.querySelector('[role="alert"]'))
   assert.equal(followUpInput.value, '补充成本对比')
   assert.ok(popover.querySelector('[role="alert"]'))
 
   await h.act(async () => { sendBtn.click() })
-  await h.flush()
+  await h.waitFor(() => !popover.querySelector('[role="alert"]') && !followUpInput.disabled && !followUpInput.value,
+    { message: 'Expected the follow-up retry to succeed' })
   assert.equal(followUpInput.value, '')
   const sendReq = h.requests.find(r => r.path === '/omnimux/bots/tasks/task-bg/send' && r.method === 'POST')
   assert.equal(sendReq.body.text, '补充成本对比')
@@ -2000,12 +2060,15 @@ test('synchronous rapid double-clicks before React re-render dispatch at most 1 
     sendBtn.click()
     sendBtn.click()
   })
+  // The request fingerprint is asynchronous, but all clicks above remain synchronous.
+  await h.waitFor(() => h.requests.some(r => r.path === '/omnimux/bots/tasks/task-lead/send'))
   assert.equal(h.requests.filter(r => r.path === '/omnimux/bots/tasks/task-lead/send').length, 1)
   await h.act(async () => {
     pendingQueue.shift().resolve({ status: 200, body: { ok: true, result: { taskId: 'task-lead' } } })
     await new Promise(r => setTimeout(r, 20))
   })
   await h.flush()
+  assert.equal(h.requests.filter(r => r.path === '/omnimux/bots/tasks/task-lead/send').length, 1)
 
   // 2. Rapid 3x synchronous click on BotInspector resumeWork
   const tasksTab = [...inspectorRoot.querySelectorAll('[role="tab"]')][1]

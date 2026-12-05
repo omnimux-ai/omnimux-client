@@ -364,8 +364,8 @@ export class NextDesktopRuntime {
    * Ask the running Host what quitting now would interrupt.
    * @returns The Host's answer, or undefined while no Host is ready, when nothing can be running.
    */
-  inspectQuit(): Promise<DesktopQuitInspection> | undefined {
-    return this.backend.host === undefined ? undefined : this.hostProcess?.inspectQuit()
+  inspectQuit(forUpdate = false): Promise<DesktopQuitInspection> | undefined {
+    return this.backend.host === undefined ? undefined : this.hostProcess?.inspectQuit(forUpdate)
   }
 
   /** Apply access toggles without stopping conversations or changing the renderer capability. */

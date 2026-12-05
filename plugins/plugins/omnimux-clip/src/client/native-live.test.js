@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import test, { beforeEach, mock } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import { CANVAS_TAB, createEditorSession } from './live/editor-session.js'
+import { createClipPersistence } from './live/persistence.js'
 
 const directory = fileURLToPath(new URL('./', import.meta.url))
 const vendor = fileURLToPath(new URL('./openreel/', import.meta.url))
@@ -23,7 +26,8 @@ const built = await build({
       export { getMediaBridge } from './openreel/web/bridges/media-bridge';
       export { shouldProbeAudioStreamsWithFfmpeg } from './openreel/core/media/media-import-service';
       export { BeatDetectionEngine } from './openreel/core/audio/beat-detection-engine';
-      export { projectAssetUrlFromHandle } from './live/bridged-media';`,
+      export { hydrateProjectMediaFromHost, projectAssetUrlFromHandle } from './live/bridged-media';
+      export { nativeEditorState } from './live/native-state';`,
     resolveDir: directory,
     loader: 'ts',
   },
@@ -63,7 +67,7 @@ const module = { exports: {} }
 new Function('require', 'module', 'exports', built.outputFiles[0].text)(require, module, module.exports)
 const { BeatDetectionEngine, clearLiveShadowDrafts, executeNativeAnalyze, executeNativeEdit, captureNativeFrames, executeNativeView, readNativeSnapshot, liveShadowDrafts, useProjectStore,
   useTimelineStore, useUIStore, useEngineStore, loadEngineModules, getMediaEngine, EffectsBridge, getMediaBridge,
-  shouldProbeAudioStreamsWithFfmpeg, projectAssetUrlFromHandle } = module.exports
+  shouldProbeAudioStreamsWithFfmpeg, hydrateProjectMediaFromHost, projectAssetUrlFromHandle, nativeEditorState } = module.exports
 mock.method(EffectsBridge.prototype, 'initialize', async () => {})
 const store = () => useProjectStore.getState()
 const timeline = () => useTimelineStore.getState()
@@ -396,6 +400,303 @@ test('relink_media updates handle atomically with undo/redo, guards version drif
   assert.equal(track('v1').clips[0].outPoint, 6)
   assert.equal(track('v1').clips[0].duration, 6)
   assert.deepEqual(state().mediaLibrary.items[0].omnimuxSource.handle, libraryHandle)
+})
+
+test('canvas relink adopts the Host source identity in the saved project snapshot', async (t) => {
+  const engine = getMediaEngine()
+  t.mock.method(engine, 'initialize', async () => {})
+  t.mock.method(engine, 'extractMetadata', async () => ({ ...mediaMetadata, canDecode: true, hasAudio: false }))
+  const bytes = 'verified replacement video'
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+  const sourceId = 'ws_fixture:replacement:0'
+  const handle = { v: 1, scope: 'project-asset', workspaceId: 'ws_fixture', rel: 'assets/shared.mp4', sha256 }
+  const project = store().project
+  const previous = { ...media, omnimuxSource: { id: 'ws_fixture:previous:0', version: 'old' } }
+  useProjectStore.setState({ project: { ...project, mediaLibrary: { ...project.mediaLibrary, items: [previous] } } })
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    assert.equal(url, `/omnimux-clip/api/projects/${project.id}/media/${media.id}/bytes`)
+    return new Response(bytes, { headers: { 'Content-Type': 'video/mp4', 'X-Content-SHA256': sha256 } })
+  })
+
+  const hydrated = await hydrateProjectMediaFromHost({
+    projectId: project.id, mediaId: media.id, type: media.type, currentSha256: sha256, canonicalHandle: handle,
+    sourceId, restorePlaceholder: false, signal: new AbortController().signal, isCurrent: () => true,
+  })
+  assert.equal(hydrated.success, true, hydrated.error)
+  const snapshot = nativeEditorState.capture()
+  assert.equal(snapshot.project.mediaLibrary.items[0].omnimuxSource.id, sourceId)
+  store().loadProject(snapshot.project)
+  const [restored] = store().project.mediaLibrary.items
+  assert.equal(restored.id, media.id)
+  assert.equal(restored.omnimuxSource.id, sourceId)
+  assert.deepEqual(restored.omnimuxSource.handle, handle)
+})
+
+async function checkReconciledMediaSave(t, { sameContent, pointerRetry = false, competingMedia = false, remoteEdit, followupUnavailable = false } = {}) {
+  const originalDigest = createHash('sha256').update('test video').digest('hex')
+  const nextDigest = sameContent ? originalDigest : createHash('sha256').update('new video').digest('hex')
+  const originalSource = {
+    id: 'ws_fixture:original:0', version: `sha256:${originalDigest}`, digest: originalDigest,
+    handle: { v: 1, scope: 'project-asset', workspaceId: 'ws_fixture', rel: 'assets/original.mp4', sha256: originalDigest },
+  }
+  const nextSource = {
+    id: 'ws_fixture:replacement:0', version: `sha256:${nextDigest}`, digest: nextDigest,
+    handle: { v: 1, scope: 'project-asset', workspaceId: 'ws_fixture', rel: 'assets/replacement.mp4', sha256: nextDigest },
+  }
+  const previous = { ...media, omnimuxSource: originalSource, sourceRef: { kind: 'indexeddb', key: media.id, digest: originalDigest } }
+  const project = { ...store().project, mediaLibrary: { items: [previous] } }
+  useProjectStore.setState({ project })
+  const binding = { projectId: project.id, workspaceId: 'ws_fixture', nodeId: 'composition' }
+  const initial = nativeEditorState.capture()
+  const [initialItem] = initial.project.mediaLibrary.items
+  const changed = { ...initialItem, omnimuxSource: nextSource, sourceRef: { kind: 'indexeddb', key: media.id, digest: nextDigest } }
+  const remoteProject = { ...initial.project, mediaLibrary: { items: [changed] } }
+  let remote = { project: initial.project, binding, revision: remoteEdit ? 2 : 1 }
+  let local
+  let remoteReads = 0
+  let reconcileExpectedRevision
+  const entered = Promise.withResolvers()
+  const finish = Promise.withResolvers()
+  const { writeHost, reconcileMedia: sendReconcile } = createClipPersistence({
+    sessionStorage: { getItem: () => 'fixture-writer' },
+    __omnimuxHubEvents: {
+      getWindowId: () => 'fixture-window',
+      async windowFetch(path, request) {
+        if (request.method === 'POST') {
+          const body = JSON.parse(request.body)
+          reconcileExpectedRevision = body.expectedRevision
+          entered.resolve()
+          await finish.promise
+          assert.equal(path, `/omnimux-clip/api/projects/${project.id}/media/reconcile`)
+          const [action] = body.actions
+          assert.equal(action.action, 'sync_from_upstream')
+          return Response.json({ error: 'REVISION_CONFLICT', details: { currentRevision: remote.revision } }, { status: 409 })
+        }
+        assert.equal(path, `/omnimux-clip/api/projects/${project.id}`)
+        assert.equal(request.method, 'PUT')
+        const body = JSON.parse(request.body)
+        assert.equal(body.expectedRevision, remote.revision)
+        remote = { project: body.project, binding, revision: body.revision }
+        return Response.json(remote)
+      },
+    },
+  })
+  const session = createEditorSession({
+    storage: {
+      async readHost() {
+        remoteReads++
+        if (followupUnavailable && remoteReads > 1) throw Object.assign(new Error('Host read is offline'), { code: 'EDITOR_OFFLINE' })
+        return remote
+      },
+      readLocal: async () => null,
+      writeLocal: async record => { local = record },
+      backupLocal: async () => {},
+      writeHost,
+      async reconcileMedia(projectId, request) {
+        if (remoteEdit === 'relink') return sendReconcile(projectId, request)
+        assert.equal(projectId, project.id)
+        assert.equal(request.mode, 'apply')
+        entered.resolve()
+        await finish.promise
+        if (remoteEdit) {
+          const confirmed = { revision: remote.revision, upgradedMediaIds: [], importedMediaIds: [] }
+          if (remoteEdit === 'auto') return { ...confirmed, baseRevision: remote.revision }
+          if (remoteEdit === 'legacy') return { ...confirmed, project: remote.project, importedMediaIds: [media.id] }
+          return { ...confirmed, baseRevision: remote.revision, project: remote.project, importedMediaIds: [media.id] }
+        }
+        if (pointerRetry) return { baseRevision: 2, revision: 2, upgradedMediaIds: [], importedMediaIds: [] }
+        remote = { project: remoteProject, binding, revision: 2 }
+        return { project: remoteProject, baseRevision: 1, revision: 2, upgradedMediaIds: [media.id], importedMediaIds: [] }
+      },
+    },
+    native: {
+      ...nativeEditorState,
+      async load(record) {
+        if (record.revision === 2 && pointerRetry) {
+          const recovered = { ...changed, missing: true, isPlaceholder: true }
+          store().loadProject({ ...record.project, mediaLibrary: { items: [recovered] } })
+        }
+      },
+    },
+    workbench: () => ({ getActiveSurface: () => ({ tabId: CANVAS_TAB, instanceId: 'canvas', sessionId: 'session', panelOpen: true }) }),
+    document: { visibilityState: 'visible' },
+  })
+  t.after(() => { finish.resolve(); session.dispose() })
+  session.add({ id: 'canvas', tabId: CANVAS_TAB, mode: 'canvas', getCanvas: () => binding, isVisible: () => true })
+  await session.getWaiting()
+  if (remoteEdit) {
+    const addedTrack = { id: 'remote-audio', name: 'Remote audio', type: 'audio', clips: [] }
+    const timeline = { ...initial.project.timeline, tracks: [...initial.project.timeline.tracks, addedTrack] }
+    const editedProject = { ...initial.project, timeline }
+    await writeHost({ project: editedProject, binding, localBaseRevision: 2, revision: 3 })
+  } else if (pointerRetry) {
+    remote = { project: remoteProject, binding, revision: 2 }
+  }
+  const action = pointerRetry || remoteEdit === 'auto'
+    ? { action: 'auto_upgrade_legacy', mediaId: media.id }
+    : remoteEdit && remoteEdit !== 'relink' ? { action: 'import_upstream', sourceNodeId: 'original' }
+      : { action: 'sync_from_upstream', mediaId: media.id, sourceNodeId: 'replacement' }
+  const reconcile = session.applyMediaReconcile([action])
+  await entered.promise
+  if (competingMedia) {
+    const editedItem = { ...previous, omnimuxSource: { ...originalSource, id: 'ws_fixture:competing:0' } }
+    useProjectStore.setState({ project: { ...store().project, mediaLibrary: { items: [editedItem] } } })
+  } else if (!pointerRetry) {
+    useProjectStore.setState({ project: { ...store().project, name: 'Edited during the request' } })
+  }
+  finish.resolve()
+  if (remoteEdit) {
+    await assert.rejects(reconcile, { code: 'REVISION_CONFLICT' })
+    assert.equal(session.getSnapshot().conflict, true)
+    if (remoteEdit === 'relink') {
+      assert.equal(reconcileExpectedRevision, 2)
+      const [live] = store().project.mediaLibrary.items
+      assert.equal(live.omnimuxSource.id, originalSource.id)
+    }
+    assert.equal(session.getOwner().record.localBaseRevision, 2)
+    assert.equal(session.getOwner().conflict.revision, 3)
+    assert.equal(local.project.name, 'Edited during the request')
+    assert.equal((await session.save()).synchronized, false)
+    assert.equal(remote.project.timeline.tracks.some(track => track.id === 'remote-audio'), true)
+    assert.equal(remote.revision, 3)
+    return
+  }
+  if (competingMedia) {
+    await assert.rejects(reconcile, { code: 'REVISION_CONFLICT' })
+    assert.equal(session.getSnapshot().conflict, true)
+    const [live] = store().project.mediaLibrary.items
+    assert.equal(live.omnimuxSource.id, 'ws_fixture:competing:0')
+    assert.equal((await session.save()).synchronized, false)
+    const [saved] = remote.project.mediaLibrary.items
+    assert.equal(saved.omnimuxSource.id, nextSource.id)
+    assert.equal(remote.revision, 2)
+    return
+  }
+  if (pointerRetry) {
+    await assert.rejects(reconcile, { code: 'REVISION_CONFLICT' })
+    assert.equal(session.getSnapshot().conflict, true)
+  } else {
+    await reconcile
+  }
+  assert.equal(remoteReads, pointerRetry ? 2 : 1)
+  if (pointerRetry) {
+    assert.equal(await session.resolveConflict('host'), true)
+    assert.equal(remoteReads, 3)
+  }
+
+  if (!sameContent) {
+    t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }))
+    const hydrated = await hydrateProjectMediaFromHost({
+      projectId: project.id, mediaId: media.id, type: media.type, sourceId: nextSource.id,
+      currentSha256: nextDigest, canonicalHandle: nextSource.handle, restorePlaceholder: false,
+      signal: new AbortController().signal, isCurrent: () => true,
+    })
+    assert.equal(hydrated.success, false)
+  }
+  const [live] = store().project.mediaLibrary.items
+  assert.equal(live.omnimuxSource.id, nextSource.id)
+  assert.equal(live.blob, sameContent ? mediaFile : null)
+  assert.equal(Boolean(live.isPlaceholder), !sameContent)
+  assert.equal(local.localBaseRevision, 2)
+  assert.equal(local.revision, pointerRetry ? 2 : 3)
+  const editedName = pointerRetry ? 'Edited after failed hydration' : 'Edited during the request'
+  if (pointerRetry) useProjectStore.setState({ project: { ...store().project, name: editedName } })
+  else assert.equal(local.project.name, editedName)
+  assert.equal((await session.save()).synchronized, true)
+  const [saved] = remote.project.mediaLibrary.items
+  assert.equal(saved.omnimuxSource.id, nextSource.id)
+  assert.equal(remote.project.name, editedName)
+  assert.equal(remote.revision, 3)
+}
+
+test('same-byte reconciliation keeps the current Blob and a concurrent edit before the next save', async t => {
+  await checkReconciledMediaSave(t, { sameContent: true })
+})
+
+test('changed-byte reconciliation keeps the edit and saves a placeholder after failed hydration', async t => {
+  await checkReconciledMediaSave(t, { sameContent: false })
+})
+
+test('a pointer retry without a project loads the confirmed media before a subsequent edit and save', async t => {
+  await checkReconciledMediaSave(t, { sameContent: false, pointerRetry: true })
+})
+
+test('competing writes to the same media enter conflict without overwriting either version', async t => {
+  await checkReconciledMediaSave(t, { sameContent: true, competingMedia: true })
+})
+
+test('an import replay cannot adopt a revision created by a track edit in another window', async t => {
+  await checkReconciledMediaSave(t, { sameContent: true, remoteEdit: 'import' })
+})
+
+test('a no-op media repair cannot adopt another window’s track edit through a follow-up read', async t => {
+  await checkReconciledMediaSave(t, { sameContent: true, remoteEdit: 'auto' })
+})
+
+test('a stale no-op receipt still enters conflict when the follow-up Host read fails', async t => {
+  await checkReconciledMediaSave(t, { sameContent: true, remoteEdit: 'auto', followupUnavailable: true })
+})
+
+test('a legacy reconcile response without a read revision cannot advance the saved base', async t => {
+  await checkReconciledMediaSave(t, { sameContent: true, remoteEdit: 'legacy' })
+})
+
+test('explicit relink sends the starting revision and keeps a dirty project when the Host rejects it', async t => {
+  await checkReconciledMediaSave(t, { sameContent: true, remoteEdit: 'relink' })
+})
+
+test('an explicit relink hydrates the reconciled placeholder and clamps the existing trim', async t => {
+  const engine = getMediaEngine()
+  t.mock.method(engine, 'initialize', async () => {})
+  t.mock.method(engine, 'extractMetadata', async () => ({ ...mediaMetadata, canDecode: true, hasAudio: false, duration: 3 }))
+  await edit([{ type: 'add_track', trackType: 'video', trackId: 'v1' }, clipOn('v1', 'c1', 0, 6)])
+  const bytes = 'short video'
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+  const project = store().project
+  const handle = { v: 1, scope: 'project-asset', workspaceId: 'ws_fixture', rel: 'assets/short.mp4', sha256 }
+  const source = { id: 'ws_fixture:short:0', version: `sha256:${sha256}`, digest: sha256, handle }
+  nativeEditorState.adoptMediaReconcile(project.id, [{ ...media, omnimuxSource: source }])
+  const [placeholder] = store().project.mediaLibrary.items
+  assert.equal(placeholder.blob, null)
+  assert.equal(placeholder.isPlaceholder, true)
+  assert.equal(clip('c1').outPoint, 6)
+  t.mock.method(globalThis, 'fetch', async () => new Response(bytes, { headers: { 'Content-Type': 'video/mp4', 'X-Content-SHA256': sha256 } }))
+  const hydrated = await hydrateProjectMediaFromHost({
+    projectId: project.id, mediaId: media.id, type: media.type, sourceId: source.id,
+    currentSha256: sha256, canonicalHandle: handle, restorePlaceholder: false,
+    signal: new AbortController().signal, isCurrent: () => true,
+  })
+  assert.equal(hydrated.success, true, hydrated.error)
+  const [relinked] = store().project.mediaLibrary.items
+  assert.equal(relinked.id, media.id)
+  assert.equal(relinked.isPlaceholder, false)
+  assert.equal(clip('c1').outPoint, 3)
+})
+
+test('repeated import verifies ready bytes before trusting the saved digest metadata', async t => {
+  const engine = getMediaEngine()
+  t.mock.method(engine, 'initialize', async () => {})
+  t.mock.method(engine, 'extractMetadata', async () => ({ ...mediaMetadata, canDecode: true, hasAudio: false }))
+  const bytes = 'canonical video'
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+  const project = store().project
+  const handle = { v: 1, scope: 'project-asset', workspaceId: 'ws_fixture', rel: 'assets/canonical.mp4', sha256 }
+  const source = { id: 'ws_fixture:canonical:0', version: `sha256:${sha256}`, digest: sha256, handle }
+  const mislabeled = { ...media, omnimuxSource: source }
+  useProjectStore.setState({ project: { ...project, mediaLibrary: { items: [mislabeled] } } })
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(bytes, { headers: { 'Content-Type': 'video/mp4', 'X-Content-SHA256': sha256 } }))
+  const input = {
+    projectId: project.id, mediaId: media.id, type: media.type, sourceId: source.id,
+    currentSha256: sha256, canonicalHandle: handle, restorePlaceholder: true,
+    signal: new AbortController().signal, isCurrent: () => true,
+  }
+  assert.equal((await hydrateProjectMediaFromHost(input)).success, true)
+  const [first] = store().project.mediaLibrary.items
+  assert.equal(await first.blob.text(), bytes)
+  assert.equal((await hydrateProjectMediaFromHost(input)).success, true)
+  const [replayed] = store().project.mediaLibrary.items
+  assert.equal(replayed.blob, first.blob)
+  assert.equal(fetch.mock.callCount(), 1)
 })
 
 test('relink_media clears stale handle/url across workspace path & cross-scope relink, and projectAssetUrlFromHandle uses ?rel=', async (t) => {

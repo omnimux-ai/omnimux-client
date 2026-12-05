@@ -1,5 +1,6 @@
 import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
 import { randomUUID } from 'node:crypto'
+import { resolve } from 'node:path'
 import { PUBLISH_STATUSES, PUBLISH_VISIBILITIES, SUPPORTED_PLATFORMS } from '../constants.js'
 import { SocialError } from '../errors.js'
 import { readJsonFile, writeJsonFileAtomic } from '../storage/json-file.js'
@@ -7,6 +8,7 @@ import { readJsonFile, writeJsonFileAtomic } from '../storage/json-file.js'
 const STATUS_SET = new Set(PUBLISH_STATUSES)
 const PLATFORM_SET = new Set(SUPPORTED_PLATFORMS)
 const VISIBILITY_SET = new Set(PUBLISH_VISIBILITIES)
+const writeTails = new Map()
 
 function summarizeRecordStatus(tasks = []) {
   if (!Array.isArray(tasks) || tasks.length === 0) return 'draft'
@@ -28,7 +30,7 @@ function summarizeRecordStatus(tasks = []) {
  * @param {{ paths: { publishRecordsFile: string }, now?: () => string }} opts
  */
 export function createPublishRecordsStore(opts) {
-  const filePath = opts.paths.publishRecordsFile
+  const filePath = resolve(opts.paths.publishRecordsFile)
   const now = typeof opts.now === 'function' ? opts.now : () => new Date().toISOString()
 
   async function readAll() {
@@ -36,8 +38,22 @@ export function createPublishRecordsStore(opts) {
     return Array.isArray(parsed) ? parsed : []
   }
 
-  async function writeAll(records) {
-    await writeJsonFileAtomic(filePath, records, 0o600)
+  async function mutate(update) {
+    // A rename protects readers from partial JSON, but all Store instances for
+    // this ledger must also agree on the order of their read-modify-write windows.
+    const write = (writeTails.get(filePath) ?? Promise.resolve()).then(async () => {
+      const records = await readAll()
+      const result = update(records)
+      await writeJsonFileAtomic(filePath, records, 0o600)
+      return result
+    })
+    const tail = write.then(() => undefined, () => undefined)
+    writeTails.set(filePath, tail)
+    try {
+      return await write
+    } finally {
+      if (writeTails.get(filePath) === tail) writeTails.delete(filePath)
+    }
   }
 
   async function list({ status, platform, accountId } = {}) {
@@ -116,58 +132,58 @@ export function createPublishRecordsStore(opts) {
       updatedAt: ts,
     }
 
-    const all = await readAll()
-    all.unshift(record)
-    await writeAll(all)
-    return record
+    return mutate((all) => {
+      all.unshift(record)
+      return record
+    })
   }
 
   async function updateTask(recordId, taskId, updater) {
-    const all = await readAll()
-    const idx = all.findIndex((r) => r.id === recordId)
-    if (idx === -1) throw new SocialError('not-found', `Publish record "${recordId}" not found`)
-    const rec = { ...all[idx], tasks: [...all[idx].tasks] }
-    const tIdx = rec.tasks.findIndex((t) => t.id === taskId)
-    if (tIdx === -1) throw new SocialError('not-found', `Publish task "${taskId}" not found`)
+    return mutate((all) => {
+      const idx = all.findIndex((r) => r.id === recordId)
+      if (idx === -1) throw new SocialError('not-found', `Publish record "${recordId}" not found`)
+      const rec = { ...all[idx], tasks: [...all[idx].tasks] }
+      const tIdx = rec.tasks.findIndex((t) => t.id === taskId)
+      if (tIdx === -1) throw new SocialError('not-found', `Publish task "${taskId}" not found`)
 
-    const prevTask = rec.tasks[tIdx]
-    const patch = typeof updater === 'function' ? updater(prevTask) : updater
-    const nextStatus = patch.status ?? prevTask.status
-    if (!STATUS_SET.has(nextStatus)) {
-      throw new SocialError('invalid-input', `Invalid publish task status "${nextStatus}"`)
-    }
-    const ts = now()
-    const history = Array.isArray(prevTask.stageHistory) ? [...prevTask.stageHistory] : []
-    if (nextStatus !== prevTask.status || patch.historyDetail) {
-      history.push({
-        stage: nextStatus,
-        at: ts,
-        detail: patch.historyDetail || patch.reasonCode || patch.message || nextStatus,
-      })
-    }
-    const nextTask = {
-      ...prevTask,
-      ...patch,
-      status: nextStatus,
-      stageHistory: history,
-      updatedAt: ts,
-    }
-    delete nextTask.historyDetail
-    rec.tasks[tIdx] = nextTask
-    rec.status = summarizeRecordStatus(rec.tasks)
-    rec.updatedAt = ts
-    all[idx] = rec
-    await writeAll(all)
-    return { record: rec, task: nextTask }
+      const prevTask = rec.tasks[tIdx]
+      const patch = typeof updater === 'function' ? updater(prevTask) : updater
+      const nextStatus = patch.status ?? prevTask.status
+      if (!STATUS_SET.has(nextStatus)) {
+        throw new SocialError('invalid-input', `Invalid publish task status "${nextStatus}"`)
+      }
+      const ts = now()
+      const history = Array.isArray(prevTask.stageHistory) ? [...prevTask.stageHistory] : []
+      if (nextStatus !== prevTask.status || patch.historyDetail) {
+        history.push({
+          stage: nextStatus,
+          at: ts,
+          detail: patch.historyDetail || patch.reasonCode || patch.message || nextStatus,
+        })
+      }
+      const nextTask = {
+        ...prevTask,
+        ...patch,
+        status: nextStatus,
+        stageHistory: history,
+        updatedAt: ts,
+      }
+      delete nextTask.historyDetail
+      rec.tasks[tIdx] = nextTask
+      rec.status = summarizeRecordStatus(rec.tasks)
+      rec.updatedAt = ts
+      all[idx] = rec
+      return { record: rec, task: nextTask }
+    })
   }
 
   async function remove(recordId) {
-    const all = await readAll()
-    const idx = all.findIndex((r) => r.id === recordId)
-    if (idx === -1) throw new SocialError('not-found', `Publish record "${recordId}" not found`)
-    const [removed] = all.splice(idx, 1)
-    await writeAll(all)
-    return removed
+    return mutate((all) => {
+      const idx = all.findIndex((r) => r.id === recordId)
+      if (idx === -1) throw new SocialError('not-found', `Publish record "${recordId}" not found`)
+      const [removed] = all.splice(idx, 1)
+      return removed
+    })
   }
 
   return {

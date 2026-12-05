@@ -4,7 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { createAccountsStore } from '../accounts/store.js'
+import { ROUTE_PREFIX } from '../constants.js'
+import { createSocialDispatcher } from '../dispatcher.js'
 import { SocialError } from '../errors.js'
+import { createHttpHandler } from '../http-routes.js'
 import { createRiskController } from '../risk/controller.js'
 import { createMediaStore } from './media-store.js'
 import { createPublishOrchestrator, isRetryableTask } from './orchestrator.js'
@@ -54,6 +57,51 @@ after(async () => {
 })
 
 describe('PublishOrchestrator, MediaStore, and TikTokAdapter safety gates', () => {
+  it('keeps both drafts when HTTP and Agent create through the shared publish service concurrently', async () => {
+    const { accountsStore, orchestrator } = await makeFixture()
+    const account = await accountsStore.create({ platform: 'tiktok', handle: '@tt_studio', profileId: 'prof_tt' })
+    await accountsStore.update(account.id, { agent_usable: true }, { caller: 'ui' })
+    const dispatcher = createSocialDispatcher({ accountsStore, publishOrchestrator: orchestrator })
+    const http = createHttpHandler(dispatcher)
+    const url = `${ROUTE_PREFIX}/publish/records`
+    const input = { platform: 'tiktok', accountIds: [account.id] }
+    const [ui, agent] = await Promise.all([
+      http.dispatch({ method: 'POST', url, body: { ...input, title: 'UI draft' } }),
+      dispatcher.managePublish({ ...input, action: 'create_draft', title: 'Agent draft' }, { caller: 'agent' }),
+    ])
+
+    assert.equal(ui.status, 200)
+    assert.equal(agent.ok, true)
+    const listed = await http.dispatch({ method: 'GET', url })
+    assert.deepEqual(
+      listed.body.records.map((record) => record.id).sort(),
+      [ui.body.record.id, agent.record.id].sort(),
+    )
+  })
+
+  it('shares the write order across stores on the same file and continues after a rejected mutation', async () => {
+    const { dir, recordsStore } = await makeFixture()
+    const otherStore = createPublishRecordsStore({ paths: { publishRecordsFile: `${dir}/./publish-records.json` } })
+    const input = { platform: 'tiktok', accounts: [{ id: 'account', platform: 'tiktok', handle: '@fixture' }] }
+    const keep = await recordsStore.create({ ...input, title: 'Retained draft' })
+    const discard = await recordsStore.create({ ...input, title: 'Removed draft' })
+    const [updated, rejected, removed, created] = await Promise.allSettled([
+      recordsStore.updateTask(keep.id, keep.tasks[0].id, { status: 'awaiting_confirm' }),
+      otherStore.remove('missing-record'),
+      otherStore.remove(discard.id),
+      recordsStore.create({ ...input, title: 'New draft' }),
+    ])
+
+    assert.equal(updated.status, 'fulfilled')
+    assert.equal(rejected.status, 'rejected')
+    assert.equal(rejected.reason.code, 'not-found')
+    assert.equal(removed.status, 'fulfilled')
+    assert.equal(created.status, 'fulfilled')
+    const rows = await otherStore.list()
+    assert.deepEqual(rows.map((record) => record.id).sort(), [keep.id, created.value.id].sort())
+    assert.equal(rows.find((record) => record.id === keep.id).tasks[0].status, 'awaiting_confirm')
+  })
+
   it('stages content-addressed media by SHA-256 and blocks symlinks', async () => {
     const { dir, mediaStore } = await makeFixture()
     const videoFile = join(dir, 'clip.mp4')

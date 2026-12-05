@@ -77,7 +77,14 @@ async function readWithIdleTimeout(
         rejectRead(new OmniMuxUpdateError('DOWNLOAD_ABORTED', 'The update download was cancelled.', { cause: signal?.reason }))
       }
       signal?.addEventListener('abort', onAbort, { once: true })
-      reader.read().then(resolveRead, rejectRead)
+      reader.read().then(resolveRead, (error: unknown) => {
+        if (signal?.aborted === true) {
+          rejectRead(new OmniMuxUpdateError('DOWNLOAD_ABORTED', 'The update download was cancelled.', { cause: error }))
+          return
+        }
+        rejectRead(error instanceof OmniMuxUpdateError ? error
+          : new OmniMuxUpdateError('OFFLINE', 'The update response stream was interrupted', { cause: error }))
+      })
     })
   } finally {
     if (timer !== undefined) clearTimeout(timer)

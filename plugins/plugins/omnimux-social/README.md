@@ -11,6 +11,10 @@ OmniMux 统一社媒运营插件，覆盖 10 大主流平台（TikTok、X、YouT
 - **AGPL-3.0-or-later 进程外隔离**：本插件全部 Node / React 代码为 OmniMux 原创实现，与外部 `fury-agent` 及 Chromium 157 内核仅通过本地 IPC / CDP / MCP 交互。
 - **安全与合规边界**：严禁打包或再分发 Google Widevine CDM（仅只读探测本机 Chrome CDM）；严禁自动绕过 CAPTCHA / 2FA；所有出口响应与日志经过 `redact.js` 脱敏，破坏性操作与发布提交强制 `confirm: true`。
 
+## 发布记录
+
+发布中心和 Agent 通过同一发布记录服务创建草稿。单 Host 进程内，发往同一记录文件的创建、更新和删除按顺序提交。每次提交读取最新记录并原子替换文件。
+
 ## 本地开发与验证
 
 ```bash

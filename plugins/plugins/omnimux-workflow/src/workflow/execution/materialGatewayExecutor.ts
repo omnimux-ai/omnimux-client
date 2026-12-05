@@ -120,6 +120,7 @@ export function createMaterialGatewayExecutor(opts: {
         settled: AwaitTaskResult,
         record: { prompt: string; modelId?: string },
       ): Promise<NodeOutput> => {
+        ctx.signal?.throwIfAborted();
         const metadata = validateGeneratedResult(settled, capability, dest);
         ctx.reportProgress?.(90, '生成完成');
         const simulated = settled.simulated === true;
@@ -182,12 +183,13 @@ export function createMaterialGatewayExecutor(opts: {
           signal: ctx.signal,
           capability,
         });
+        ctx.signal?.throwIfAborted();
         if (outcome.kind === 'downloaded') {
           const output = await finalizeMedia(outcome.result, {
             prompt: upstreamTaskRef.omittedNodePrompt ? '' : resolveGenerationPrompt(data),
             modelId: readString(params, 'model'),
           });
-          ctx.clearUpstreamTask?.();
+          ctx.clearUpstreamTask?.('completed');
           return output;
         }
         // Only clear the reference for confirmed terminal upstream failures;
@@ -381,12 +383,10 @@ export function createMaterialGatewayExecutor(opts: {
         request.audioTrack = await enrichRemoteReference(request.audioTrack);
       }
 
+      ctx.signal?.throwIfAborted();
       const { task: submitted, model: submittedModel, omittedNodePrompt } = await submission.submit(request);
-      ctx.reportProgress?.(10, '已提交生成任务');
-      // #1382: record the moment the hub owns a task, before any polling. The
-      // record is written immediately (not at the next sync tick): a crash in
-      // this window is exactly what would otherwise force a resubmit of a task
-      // that is already running — and billable — upstream.
+      // Record the receipt immediately, even if local abort raced submission.
+      // Recovery or a manual retry can still use the accepted upstream task.
       if (submitted.mode === 'submitted') {
         ctx.recordUpstreamTask?.({
           taskId: submitted.taskId,
@@ -401,18 +401,18 @@ export function createMaterialGatewayExecutor(opts: {
         });
       }
       try {
+        ctx.signal?.throwIfAborted();
+        ctx.reportProgress?.(10, '已提交生成任务');
         ctx.reportProgress?.(40, '生成中…');
         const settled = await gateway.awaitTask(submitted.taskId, dest, ctx.signal);
         const output = await finalizeMedia(settled, { prompt, modelId: submittedModel });
-        // Terminal: a finished node must not leave a stale reference for the next
-        // recovery to chase.
-        ctx.clearUpstreamTask?.();
+        ctx.clearUpstreamTask?.('completed');
         return output;
       } catch (error) {
         // 区分终态失败与瞬态/可恢复受阻：
         // 仅在上游明确终态失败、超时或不可恢复响应时清除引用；
         // 瞬态网络错误、401/403 鉴权中断保留 upstreamTask，供用户点击恢复继续收取！
-        if (isUpstreamTerminalError(error)) {
+        if (!ctx.signal?.aborted && isUpstreamTerminalError(error)) {
           ctx.clearUpstreamTask?.();
         }
         throw error;

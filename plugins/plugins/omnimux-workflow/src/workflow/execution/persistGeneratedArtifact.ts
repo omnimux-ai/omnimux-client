@@ -2,16 +2,17 @@
  * Move a settled generation tmp file into `<ProjectRoot>/artifacts/`
  * and register it on the project assets ledger. Never writes the global library.
  */
-import { existsSync, openSync, readSync, closeSync } from 'node:fs';
-import { basename } from 'node:path';
+import { existsSync, openSync, readSync, closeSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { projectFileMediaUrl, sniffMediaExtension, sniffMimeType } from '../../shared/localMedia.ts';
-import { resolveProjectPaths } from '../../projects/paths.ts';
+import { assertProjectWriteSafe, resolveProjectPaths, toProjectRelativePath } from '../../projects/paths.ts';
 import { readMediaContentDigest } from '../../projects/mediaRevision.ts';
-import { moveFileIntoDir } from '../ingest/IngestionPipeline.ts';
+import { moveFileIntoDir, uniqueImportedName } from '../ingest/IngestionPipeline.ts';
 import { WorkflowStoreError } from '../workspace/WorkflowStoreError.ts';
 import type { RegisterGeneratedAssetPayload } from '../workspace/ProjectAssetsStore.ts';
 import type { ProjectAssetFileType } from '../../shared/projectAssets.ts';
 import { buildMediaMetadata } from '../../shared/mediaMetadata.ts';
+import { createWorkflowLogger } from './logger.ts';
 
 export interface PersistGeneratedArtifactOpts {
   workspaceId: string;
@@ -25,6 +26,7 @@ export interface PersistGeneratedArtifactOpts {
   };
   prompt?: string;
   modelId?: string;
+  signal?: AbortSignal;
 }
 
 export interface PersistedGeneratedArtifact {
@@ -42,6 +44,7 @@ export interface PersistedGeneratedArtifact {
 }
 
 const SNIFF_HEAD_BYTES = 512;
+const logger = createWorkflowLogger('persistGeneratedArtifact');
 
 function readTmpHead(tmpAbs: string): Uint8Array | undefined {
   if (!tmpAbs || !existsSync(tmpAbs)) return undefined;
@@ -81,6 +84,8 @@ function artifactFileName(nodeId: string, original: string, sniffedExt?: string)
 export async function persistGeneratedArtifact(
   opts: PersistGeneratedArtifactOpts,
 ): Promise<PersistedGeneratedArtifact> {
+  const signal = opts.signal;
+  signal?.throwIfAborted();
   const bound = opts.resolveProjectRoot(opts.workspaceId);
   if (!bound) {
     throw new WorkflowStoreError(
@@ -91,50 +96,67 @@ export async function persistGeneratedArtifact(
   const paths = resolveProjectPaths(bound.path);
   const head = readTmpHead(opts.tmpAbs);
   const sniffedExt = head ? sniffMediaExtension(head) : undefined;
-  const copied = await moveFileIntoDir({
-    projectRoot: paths.projectRoot,
-    destDir: paths.artifactsDir,
-    sourceAbs: opts.tmpAbs,
-    originalName: artifactFileName(opts.nodeId, opts.tmpAbs, sniffedExt),
-    checkMedia: false,
-  });
-  const digest = await readMediaContentDigest(copied.destAbs);
-  const lineage = {
-    generatorNodeId: opts.nodeId,
-    generatorNodeType: opts.nodeType,
-    modelId: opts.modelId || 'unknown',
-    prompt: opts.prompt,
-    canvasId: opts.workspaceId,
-    generatedAt: new Date().toISOString(),
-  };
-  const type = opts.materialType as ProjectAssetFileType;
-  const sniffedMime = head ? sniffMimeType(head) : undefined;
-  const meta = buildMediaMetadata({
-    mime: sniffedMime,
-    size: typeof copied.size === 'number' ? copied.size : null,
-    filename: copied.name,
-    path: copied.relativePath,
-  });
-  const document = opts.registerGenerated(opts.workspaceId, {
-    relative_path: copied.relativePath,
-    name: copied.name,
-    type,
-    size: meta.sizeBytes,
-    mimeType: meta.mimeType,
-    durationSec: meta.durationSec,
-    sha256: digest,
-    lineage,
-  });
-  const item = document.items.find((row) => row.relative_path === copied.relativePath);
-  const assetId = item?.id ?? copied.name;
-  return {
-    relativePath: copied.relativePath,
-    assetId,
-    url: projectFileMediaUrl(opts.workspaceId, copied.relativePath, digest),
-    destAbs: copied.destAbs,
-    name: copied.name,
-    mimeType: meta.mimeType,
-    sizeBytes: meta.sizeBytes,
-    durationSec: meta.durationSec,
-  };
+  assertProjectWriteSafe(paths.artifactsDir, paths.projectRoot);
+  mkdirSync(paths.artifactsDir, { recursive: true });
+  const stagingDir = mkdtempSync(join(paths.artifactsDir, '.generated-'));
+  try {
+    const staged = await moveFileIntoDir({
+      projectRoot: paths.projectRoot,
+      destDir: stagingDir,
+      sourceAbs: opts.tmpAbs,
+      originalName: artifactFileName(opts.nodeId, opts.tmpAbs, sniffedExt),
+      checkMedia: false,
+      signal,
+    });
+    const digest = await readMediaContentDigest(staged.destAbs, signal);
+    const name = uniqueImportedName(paths.artifactsDir, staged.name);
+    const destAbs = join(paths.artifactsDir, name);
+    const relativePath = toProjectRelativePath(paths.projectRoot, destAbs);
+    const meta = buildMediaMetadata({
+      mime: head ? sniffMimeType(head) : undefined,
+      size: staged.size,
+      filename: name,
+      path: relativePath,
+    });
+
+    // Publishing the file and registering it run in the same turn. An abort
+    // during copy or hashing leaves only this operation's private staging dir.
+    assertProjectWriteSafe(staged.destAbs, paths.projectRoot);
+    assertProjectWriteSafe(destAbs, paths.projectRoot);
+    signal?.throwIfAborted();
+    renameSync(staged.destAbs, destAbs);
+    const document = opts.registerGenerated(opts.workspaceId, {
+      relative_path: relativePath,
+      name,
+      type: opts.materialType as ProjectAssetFileType,
+      size: meta.sizeBytes,
+      mimeType: meta.mimeType,
+      durationSec: meta.durationSec,
+      sha256: digest,
+      lineage: {
+        generatorNodeId: opts.nodeId,
+        generatorNodeType: opts.nodeType,
+        modelId: opts.modelId || 'unknown',
+        prompt: opts.prompt,
+        canvasId: opts.workspaceId,
+        generatedAt: new Date().toISOString(),
+      },
+    });
+    return {
+      relativePath,
+      assetId: document.items.find((row) => row.relative_path === relativePath)?.id ?? name,
+      url: projectFileMediaUrl(opts.workspaceId, relativePath, digest),
+      destAbs,
+      name,
+      mimeType: meta.mimeType,
+      sizeBytes: meta.sizeBytes,
+      durationSec: meta.durationSec,
+    };
+  } finally {
+    try {
+      rmSync(stagingDir, { recursive: true, force: true });
+    } catch (error) {
+      logger.warn('failed to remove generated artifact staging directory', { code: (error as NodeJS.ErrnoException).code });
+    }
+  }
 }

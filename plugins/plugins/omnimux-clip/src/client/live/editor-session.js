@@ -9,6 +9,14 @@ const bindingMatches = (left, right) => left?.workspaceId === right?.workspaceId
   && left?.nodeId === right?.nodeId && left?.projectId === right?.projectId
 const awaitingConnection = code => code === 'EDITOR_OFFLINE' || code === 'WINDOW_UNAUTHORIZED'
 
+function mediaChangedSince(base, current, mediaId) {
+  const readSource = record => {
+    const item = record.project.mediaLibrary?.items?.find(row => row.id === mediaId)
+    return JSON.stringify([item?.id, item?.type, item?.omnimuxSource, item?.sourceRef, item?.sourceFile, item?.nativeSource])
+  }
+  return base.media?.[mediaId] !== current.media?.[mediaId] || readSource(base) !== readSource(current)
+}
+
 export function assertProjectId(id) {
   if (!ID.test(id ?? '')) throw new LiveClipError('invalid-id', 'Enter a valid Clip project ID.')
   return id
@@ -484,7 +492,7 @@ export function createEditorSession({ storage, native, workbench, document, onEr
 
   function projectChanged() {
     const owner = current
-    if (!owns(owner, { requireProject: false })) return
+    if (owner?.adoptingMedia || !owns(owner, { requireProject: false })) return
     const id = native.projectId()
     if (owner.site.mode === 'standalone' && id && id !== owner.record?.project.id) {
       const snapshot = native.capture()
@@ -663,6 +671,19 @@ export function createEditorSession({ storage, native, workbench, document, onEr
     })
   }
 
+  async function enterMediaConflict(owner, projectId, { host, currentRevision } = {}) {
+    if (disposed || !ownedNativeProject(owner)) return
+    const remote = host?.project?.id === projectId ? host : await storage.readHost(projectId).catch(error => {
+      onError?.(error)
+    })
+    if (disposed || !ownedNativeProject(owner)) return
+    capture(owner)
+    owner.conflict = remote ?? { revision: isClipRevision(currentRevision) ? currentRevision : 0 }
+    owner.status = undefined
+    show(owner)
+    if (needsSave(owner)) await storage.writeLocal(owner.record).catch(error => { onError?.(error) })
+  }
+
   function applyMediaReconcile(actions) {
     const owner = current
     if (!owns(owner) || !owner.record?.project?.id || typeof storage.reconcileMedia !== 'function') {
@@ -673,27 +694,70 @@ export function createEditorSession({ storage, native, workbench, document, onEr
         throw new LiveClipError('EDITOR_NOT_VISIBLE', 'The Clip editor is not active.')
       }
       if (ownedNativeProject(owner) && !owner.resolving) capture(owner)
-      if (needsSave(owner)) {
-        const flushed = await tryFlush(owner)
-        if (!flushed.synchronized) {
-          throw new LiveClipError('REVISION_CONFLICT', 'Could not sync pending edits before relinking media.')
+      if (needsSave(owner) && !await syncBeforeRelease(owner, () => owns(owner))) {
+        throw new LiveClipError('REVISION_CONFLICT', 'Could not sync pending edits before relinking media.')
+      }
+      if (!owns(owner)) throw new LiveClipError('EDITOR_NOT_VISIBLE', 'The Clip editor is not active.')
+      const base = owner.record
+      const projectId = base.project.id
+      let result
+      try {
+        result = await storage.reconcileMedia(projectId, {
+          mode: 'apply',
+          binding: owner.site.binding,
+          expectedRevision: base.localBaseRevision,
+          actions,
+        })
+      } catch (error) {
+        if (error?.code === 'REVISION_CONFLICT' || error?.code === 'revision-conflict') {
+          await enterMediaConflict(owner, projectId, { currentRevision: error.details?.currentRevision })
+        }
+        throw error
+      }
+      if (disposed || !ownedNativeProject(owner)) throw new LiveClipError('EDITOR_NOT_VISIBLE', 'The Clip editor is not active.')
+      if (!isClipRevision(result?.revision)) throw new LiveClipError('EDIT_FAILED', 'Clip Host did not confirm the media revision.')
+      const revision = result.revision
+      // A legacy Host can confirm a no-op at our current revision, but cannot prove an advance.
+      const receiptBase = result.baseRevision === undefined ? revision : result.baseRevision
+      const matchesBase = receiptBase === base.localBaseRevision && revision >= receiptBase
+      const mediaIds = new Set([...(result.upgradedMediaIds ?? []), ...(result.importedMediaIds ?? [])])
+      let host = result.project ? { project: result.project, revision, binding: base.binding } : undefined
+      const rejectReceipt = async () => {
+        await enterMediaConflict(owner, projectId, { host, currentRevision: revision })
+        throw new LiveClipError('REVISION_CONFLICT', 'The Clip project or media changed during reconciliation.')
+      }
+      if (!matchesBase) return rejectReceipt()
+      if (!host && (revision !== base.localBaseRevision || mediaIds.size)) {
+        host = await storage.readHost(projectId)
+      }
+      if (disposed || !ownedNativeProject(owner)) throw new LiveClipError('EDITOR_NOT_VISIBLE', 'The Clip editor is not active.')
+      capture(owner)
+      const latest = owner.record
+      const hostItems = host?.project?.mediaLibrary?.items?.filter(item => mediaIds.has(item.id)) ?? []
+      if ((host && (host.revision !== revision || host.project?.id !== projectId))
+        || (revision !== base.localBaseRevision && !hostItems.length) || hostItems.length !== mediaIds.size
+        || hostItems.some(item => mediaChangedSince(base, latest, item.id))) {
+        return rejectReceipt()
+      }
+      if (hostItems.length) {
+        owner.adoptingMedia = true
+        try {
+          native.adoptMediaReconcile(projectId, hostItems)
+        } finally {
+          owner.adoptingMedia = false
         }
       }
-      const projectId = owner.record.project.id
-      const result = await storage.reconcileMedia(projectId, {
-        mode: 'apply',
-        binding: owner.site.binding,
-        actions,
-      })
-      if (owns(owner) && owner.record?.project?.id === projectId && isClipRevision(result?.revision)) {
-        owner.record = {
-          ...owner.record,
-          revision: Math.max(owner.record.revision, result.revision),
-          localBaseRevision: Math.max(owner.record.localBaseRevision, result.revision),
-        }
-        await storage.writeLocal(owner.record)
+      const snapshot = native.capture()
+      owner.fingerprint = snapshot.fingerprint
+      owner.record = {
+        ...latest, project: snapshot.project, media: snapshot.media,
+        revision: Math.max(latest.revision, revision + Number(latest.revision > latest.localBaseRevision)),
+        localBaseRevision: revision,
       }
-      return { projectId, binding: owner.site.binding, result }
+      await storage.writeLocal(owner.record)
+      show(owner)
+      scheduleRemainingSave(owner)
+      return { projectId, binding: owner.site.binding, result: host && !result.project ? { ...result, project: host.project } : result }
     })
   }
 
