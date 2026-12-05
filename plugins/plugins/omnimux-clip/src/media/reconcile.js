@@ -12,7 +12,7 @@
  *   writing a `.backups/` snapshot, and never silently substitutes drifted media.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { ClipDomainError } from '../errors.js'
+import { ClipDomainError, isClipRevision } from '../errors.js'
 import { readCanvasBinding, resolveWorkflowBinding, sameBinding } from '../live/command-broker.js'
 import { assertProjectId } from '../paths.js'
 import {
@@ -291,7 +291,7 @@ async function safeResolverStat(resolver, handle, auth, signal) {
  */
 export async function reconcileProjectMedia(
   { store, getMediaResolver, getWorkflowClip },
-  { projectId, mode = 'inspect', binding: requestedBinding, actions, sessionId, signal },
+  { projectId, mode = 'inspect', binding: requestedBinding, actions, expectedRevision, sessionId, signal },
 ) {
   const id = assertProjectId(projectId)
   if (mode !== 'inspect' && mode !== 'apply') {
@@ -299,6 +299,9 @@ export async function reconcileProjectMedia(
   }
   if (actions !== undefined && !Array.isArray(actions)) {
     throw ClipDomainError.invalidJson('reconcile actions must be an array.')
+  }
+  if (mode === 'apply' && expectedRevision !== undefined && !isClipRevision(expectedRevision)) {
+    throw ClipDomainError.invalidJson('expectedRevision must be a valid project revision.')
   }
   const envelope = store.load(id)
   const { binding, workflow, draftRevision } = requireAuthorizedBinding(envelope, requestedBinding, sessionId, getWorkflowClip)
@@ -560,6 +563,9 @@ export async function reconcileProjectMedia(
 
   let saved
   if (updates.size > 0 || importReports.length > 0) {
+    if (expectedRevision !== undefined && envelope.revision !== expectedRevision) {
+      throw ClipDomainError.revisionConflict(envelope.revision)
+    }
     const nextProject = {
       ...envelope.project,
       mediaLibrary: { ...envelope.project.mediaLibrary, items: nextItems },

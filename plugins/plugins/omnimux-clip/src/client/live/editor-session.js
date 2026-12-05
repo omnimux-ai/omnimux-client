@@ -671,6 +671,19 @@ export function createEditorSession({ storage, native, workbench, document, onEr
     })
   }
 
+  async function enterMediaConflict(owner, projectId, { host, currentRevision } = {}) {
+    if (disposed || !ownedNativeProject(owner)) return
+    const remote = host?.project?.id === projectId ? host : await storage.readHost(projectId).catch(error => {
+      onError?.(error)
+    })
+    if (disposed || !ownedNativeProject(owner)) return
+    capture(owner)
+    owner.conflict = remote ?? { revision: isClipRevision(currentRevision) ? currentRevision : 0 }
+    owner.status = undefined
+    show(owner)
+    if (needsSave(owner)) await storage.writeLocal(owner.record).catch(error => { onError?.(error) })
+  }
+
   function applyMediaReconcile(actions) {
     const owner = current
     if (!owns(owner) || !owner.record?.project?.id || typeof storage.reconcileMedia !== 'function') {
@@ -687,11 +700,20 @@ export function createEditorSession({ storage, native, workbench, document, onEr
       if (!owns(owner)) throw new LiveClipError('EDITOR_NOT_VISIBLE', 'The Clip editor is not active.')
       const base = owner.record
       const projectId = base.project.id
-      const result = await storage.reconcileMedia(projectId, {
-        mode: 'apply',
-        binding: owner.site.binding,
-        actions,
-      })
+      let result
+      try {
+        result = await storage.reconcileMedia(projectId, {
+          mode: 'apply',
+          binding: owner.site.binding,
+          expectedRevision: base.localBaseRevision,
+          actions,
+        })
+      } catch (error) {
+        if (error?.code === 'REVISION_CONFLICT' || error?.code === 'revision-conflict') {
+          await enterMediaConflict(owner, projectId, { currentRevision: error.details?.currentRevision })
+        }
+        throw error
+      }
       if (disposed || !ownedNativeProject(owner)) throw new LiveClipError('EDITOR_NOT_VISIBLE', 'The Clip editor is not active.')
       if (!isClipRevision(result?.revision)) throw new LiveClipError('EDIT_FAILED', 'Clip Host did not confirm the media revision.')
       const revision = result.revision
@@ -711,11 +733,7 @@ export function createEditorSession({ storage, native, workbench, document, onEr
         || (host && (host.revision !== revision || host.project?.id !== projectId))
         || (revision !== base.localBaseRevision && !hostItems.length) || hostItems.length !== mediaIds.size
         || hostItems.some(item => mediaChangedSince(base, latest, item.id))) {
-        const remote = host?.project?.id === projectId ? host : await storage.readHost(projectId)
-        owner.conflict = remote ?? { revision: 0 }
-        owner.status = undefined
-        show(owner)
-        if (needsSave(owner)) await storage.writeLocal(owner.record)
+        await enterMediaConflict(owner, projectId, { host, currentRevision: revision })
         throw new LiveClipError('REVISION_CONFLICT', 'The Clip project or media changed during reconciliation.')
       }
       if (hostItems.length) {

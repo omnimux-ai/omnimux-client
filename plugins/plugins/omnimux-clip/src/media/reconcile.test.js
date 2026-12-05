@@ -163,6 +163,7 @@ async function mountReconcileRetryFixture({ legacy = false, failFirstSave = fals
   return {
     inspect: () => request('POST', '/media/reconcile', { mode: 'inspect' }),
     applyActions: (...actions) => request('POST', '/media/reconcile', { mode: 'apply', actions }),
+    applyAtRevision: (expectedRevision, actions) => request('POST', '/media/reconcile', { mode: 'apply', expectedRevision, actions }),
     applyUpgrades: () => request('POST', '/media/reconcile', { mode: 'apply' }),
     saveProject: (project, expectedRevision) => request('PUT', '', {
       project, expectedRevision, revision: expectedRevision + 1,
@@ -180,7 +181,8 @@ describe('Clip Host media reconcile and verified HTTP byte streaming (AC-CMU-01 
   it('reuses the original import after a canvas pointer failure and accepts a new output version', async () => {
     const h = await mountReconcileRetryFixture({ failFirstSave: true })
     const action = { action: 'import_upstream', sourceNodeId: h.sourceNodeId, outputIndex: 0 }
-    const failed = await h.applyActions(action)
+    const originalRevision = h.load().revision
+    const failed = await h.applyAtRevision(originalRevision, [action])
     assert.ok(!failed.ok)
     const saved = h.load()
     const [original] = saved.project.mediaLibrary.items
@@ -188,7 +190,7 @@ describe('Clip Host media reconcile and verified HTTP byte streaming (AC-CMU-01 
     assert.ok(original)
 
     for (let i = 0; i < 2; i++) {
-      const retry = await h.applyActions(action)
+      const retry = await h.applyAtRevision(originalRevision, [action])
       assert.equal(retry.status, 200)
       const result = await retry.json()
       assert.deepEqual(result.importedMediaIds, [original.id])
@@ -695,6 +697,31 @@ describe('Clip Host media reconcile and verified HTTP byte streaming (AC-CMU-01 
     assert.equal(receipt.revision, revision + 1)
     assert.deepEqual(receipt.upgradedMediaIds, [])
     assert.equal(receipt.project, undefined)
+  })
+
+  it('rejects an explicit rebind from another editor revision before writing the project', async () => {
+    const h = await mountReconcileRetryFixture()
+    const imported = await h.applyActions({ action: 'import_upstream', sourceNodeId: h.sourceNodeId })
+    assert.equal(imported.status, 200)
+    const [mediaId] = (await imported.json()).importedMediaIds
+    const { project, revision } = h.load()
+    const original = project.mediaLibrary.items[0].omnimuxSource
+    const replacement = h.replaceSource(Buffer.from('replacement bytes'), 'replacement')
+    const saved = await h.saveProject({ ...project, name: 'Saved by another editor' }, revision)
+    assert.equal(saved.status, 200)
+    const action = { action: 'sync_from_upstream', mediaId, sourceNodeId: replacement.sourceNodeId }
+
+    const stale = await h.applyAtRevision(revision, [action])
+    assert.equal(stale.status, 409)
+    assert.equal((await stale.json()).details.currentRevision, revision + 1)
+    const afterConflict = h.load()
+    assert.equal(afterConflict.project.name, 'Saved by another editor')
+    assert.deepEqual(afterConflict.project.mediaLibrary.items[0].omnimuxSource, original)
+    assert.equal(afterConflict.revision, revision + 1)
+
+    const current = await h.applyAtRevision(revision + 1, [action])
+    assert.equal(current.status, 200)
+    assert.deepEqual(h.load().project.mediaLibrary.items[0].omnimuxSource.handle, replacement.canonicalHandle)
   })
 
   it('AC-CMU-01: auto-upgrades 3 unsigned legacy videos + 1 audio with .backups/ snapshot and streams verified bytes with Range & ETag', async () => {

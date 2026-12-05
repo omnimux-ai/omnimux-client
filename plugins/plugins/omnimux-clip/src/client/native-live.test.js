@@ -453,11 +453,24 @@ async function checkReconciledMediaSave(t, { sameContent, pointerRetry = false, 
   let remote = { project: initial.project, binding, revision: remoteEdit ? 2 : 1 }
   let local
   let remoteReads = 0
-  const { writeHost } = createClipPersistence({
+  let reconcileExpectedRevision
+  const entered = Promise.withResolvers()
+  const finish = Promise.withResolvers()
+  const { writeHost, reconcileMedia: sendReconcile } = createClipPersistence({
     sessionStorage: { getItem: () => 'fixture-writer' },
     __omnimuxHubEvents: {
       getWindowId: () => 'fixture-window',
       async windowFetch(path, request) {
+        if (request.method === 'POST') {
+          const body = JSON.parse(request.body)
+          reconcileExpectedRevision = body.expectedRevision
+          entered.resolve()
+          await finish.promise
+          assert.equal(path, `/omnimux-clip/api/projects/${project.id}/media/reconcile`)
+          const [action] = body.actions
+          assert.equal(action.action, 'sync_from_upstream')
+          return Response.json({ error: 'REVISION_CONFLICT', details: { currentRevision: remote.revision } }, { status: 409 })
+        }
         assert.equal(path, `/omnimux-clip/api/projects/${project.id}`)
         assert.equal(request.method, 'PUT')
         const body = JSON.parse(request.body)
@@ -467,8 +480,6 @@ async function checkReconciledMediaSave(t, { sameContent, pointerRetry = false, 
       },
     },
   })
-  const entered = Promise.withResolvers()
-  const finish = Promise.withResolvers()
   const session = createEditorSession({
     storage: {
       async readHost() { remoteReads++; return remote },
@@ -477,6 +488,7 @@ async function checkReconciledMediaSave(t, { sameContent, pointerRetry = false, 
       backupLocal: async () => {},
       writeHost,
       async reconcileMedia(projectId, request) {
+        if (remoteEdit === 'relink') return sendReconcile(projectId, request)
         assert.equal(projectId, project.id)
         assert.equal(request.mode, 'apply')
         entered.resolve()
@@ -517,7 +529,7 @@ async function checkReconciledMediaSave(t, { sameContent, pointerRetry = false, 
   }
   const action = pointerRetry || remoteEdit === 'auto'
     ? { action: 'auto_upgrade_legacy', mediaId: media.id }
-    : remoteEdit ? { action: 'import_upstream', sourceNodeId: 'original' }
+    : remoteEdit && remoteEdit !== 'relink' ? { action: 'import_upstream', sourceNodeId: 'original' }
       : { action: 'sync_from_upstream', mediaId: media.id, sourceNodeId: 'replacement' }
   const reconcile = session.applyMediaReconcile([action])
   await entered.promise
@@ -531,6 +543,11 @@ async function checkReconciledMediaSave(t, { sameContent, pointerRetry = false, 
   if (remoteEdit) {
     await assert.rejects(reconcile, { code: 'REVISION_CONFLICT' })
     assert.equal(session.getSnapshot().conflict, true)
+    if (remoteEdit === 'relink') {
+      assert.equal(reconcileExpectedRevision, 2)
+      const [live] = store().project.mediaLibrary.items
+      assert.equal(live.omnimuxSource.id, originalSource.id)
+    }
     assert.equal(session.getOwner().record.localBaseRevision, 2)
     assert.equal(session.getOwner().conflict.revision, 3)
     assert.equal(local.project.name, 'Edited during the request')
@@ -613,6 +630,10 @@ test('a no-op media repair cannot adopt another window’s track edit through a 
 
 test('a legacy reconcile response without a read revision cannot advance the saved base', async t => {
   await checkReconciledMediaSave(t, { sameContent: true, remoteEdit: 'legacy' })
+})
+
+test('explicit relink sends the starting revision and keeps a dirty project when the Host rejects it', async t => {
+  await checkReconciledMediaSave(t, { sameContent: true, remoteEdit: 'relink' })
 })
 
 test('an explicit relink hydrates the reconciled placeholder and clamps the existing trim', async t => {
