@@ -1,7 +1,7 @@
 import { parseVideoConfig, Config } from './config.js'
 import { VideoError } from './errors.js'
 import { sanitizeLosslessJson } from './lossless-json.js'
-import { resolveBin, resolveBinAsync, killAll } from './engine/ffmpeg.js'
+import { resolveBinAsync, killAll } from './engine/ffmpeg.js'
 import { createSemaphore } from './engine/queue.js'
 import { executeVideoProcess } from './engine/job.js'
 import { SLUGS } from './engine/video.js'
@@ -72,12 +72,12 @@ const REVERSE_DESCRIPTION =
   'Optional dest/appendix_dest keep writing the legacy plain-text prompt and appendix. Does not call videoGenerate.'
 
 /**
- * Build the `videoProcess` runtime service with startup sync probe and
- * non-blocking single-flight async retries when `ffmpeg` becomes available later.
+ * Probe FFmpeg on first execution and share the asynchronous probe among callers.
+ * Retry on a later request if the binaries were missing.
  * @param {ReturnType<typeof parseVideoConfig>} videoConfig
  */
 export function createVideoProcessApi(videoConfig) {
-  let bin = resolveBin(videoConfig.video) // probe once; missing does not block load
+  let bin
   let probeInFlight = null
   let disposed = false
   const unloadController = new AbortController()
@@ -164,8 +164,7 @@ export function createVideoProcessApi(videoConfig) {
       if (disposed || req?.signal?.aborted) {
         throw new VideoError('video-canceled', disposed ? 'omnimux-video plugin unloaded' : 'video process canceled')
       }
-      // 运行期内用户可能安装 ffmpeg，缺失态允许在下次执行时异步单飞重探
-      if (bin.missing) {
+      if (!bin || bin.missing) {
         if (!probeInFlight) {
           const currentProbe = resolveBinAsync({
             ...videoConfig.video,
