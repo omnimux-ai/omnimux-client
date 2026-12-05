@@ -23,6 +23,11 @@ function gitStatus(cwd) {
 /** This fork repository root (the app directory above dsh-desktop-next/). */
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
+/** Map the packager's label to the channel shared by the OmniMux plugin and desktop. */
+export function pluginReleaseChannel(channel) {
+  return channel === 'package-dev' ? 'development' : 'production'
+}
+
 /**
  * Snapshot the current source identity of this build.
  * @param channel - Build channel label, e.g. `package-dir`, `dist:mac`, or `release`.
@@ -39,7 +44,7 @@ export function currentBuildInfo(channel, options = {}) {
   if (status === null) {
     throw new Error('build-info: cannot inspect git status; refusing to record build provenance')
   }
-  const releaseChannel = channel === 'package-dev' ? 'development' : 'stable'
+  const releaseChannel = pluginReleaseChannel(channel) === 'development' ? 'development' : 'stable'
   return {
     product: desktopPackage.build?.productName ?? 'OmniMux',
     version: desktopPackage.version,

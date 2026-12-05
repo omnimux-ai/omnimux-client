@@ -1,12 +1,26 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
 import * as esbuild from 'esbuild'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-const outFile = join(root, 'lib', 'client.js')
-const metaFile = join(root, 'lib', 'client.metafile.json')
+const { values } = parseArgs({
+  options: { 'package-dir': { type: 'string' }, 'release-channel': { type: 'string' } },
+})
+const packageDir = values['package-dir']
+const channel = values['release-channel']
+const destination = packageDir === undefined ? root : resolve(packageDir)
+if (packageDir === undefined ? channel !== undefined : (
+  destination === root || (channel !== 'development' && channel !== 'production')
+)) {
+  throw new Error('Pass --package-dir <staged plugin> and --release-channel <development|production> together')
+}
+const outFile = join(destination, 'lib', 'client.js')
+const releaseMarker = channel === undefined ? undefined : `${JSON.stringify({ channel }, null, 2)}\n`
+const sourceMarker = join(root, 'src', 'release-channel.json')
+let bundledReleaseMarker = false
 
 // Host loads src directly; its rule facades must resolve only this packaged bundle.
 const coreRoot = join(root, '..', '..', 'packages', 'generation-capabilities')
@@ -32,7 +46,7 @@ if (Object.values(coreResult.metafile.outputs).some((output) => output.imports.l
 }
 const coreCode = coreResult.outputFiles[0]?.text
 if (!coreCode) throw new Error('esbuild produced no generation core output')
-const coreFile = join(root, 'lib', 'generation-core.js')
+const coreFile = join(destination, 'lib', 'generation-core.js')
 mkdirSync(dirname(coreFile), { recursive: true })
 writeFileSync(coreFile, coreCode)
 console.log(`wrote ${coreFile} (${Buffer.byteLength(coreCode, 'utf8')} bytes)`)
@@ -47,6 +61,16 @@ const result = await esbuild.build({
   write: false,
   logLevel: 'info',
   metafile: true,
+  plugins: releaseMarker === undefined ? [] : [{
+    name: 'omnimux-release-channel',
+    setup(build) {
+      build.onLoad({ filter: /release-channel\.json$/ }, ({ path }) => {
+        if (path !== sourceMarker) return
+        bundledReleaseMarker = true
+        return { contents: releaseMarker, loader: 'json' }
+      })
+    },
+  }],
   external: [
     'react',
     'react/jsx-runtime',
@@ -64,6 +88,9 @@ const result = await esbuild.build({
 
 const code = result.outputFiles[0]?.text
 if (!code) throw new Error('esbuild produced no output')
+if (releaseMarker !== undefined && !bundledReleaseMarker) {
+  throw new Error('The staged OmniMux client did not bundle its release channel')
+}
 
 const wrapped = `window.__ModuleLoader__.load({
   id: "omnimux",
@@ -79,8 +106,11 @@ ${code}
 
 mkdirSync(dirname(outFile), { recursive: true })
 writeFileSync(outFile, wrapped)
-if (result.metafile) {
-  writeFileSync(metaFile, JSON.stringify(result.metafile))
+if (releaseMarker !== undefined) {
+  mkdirSync(join(destination, 'src'), { recursive: true })
+  writeFileSync(join(destination, 'src', 'release-channel.json'), releaseMarker)
+} else if (result.metafile) {
+  writeFileSync(join(root, 'lib', 'client.metafile.json'), JSON.stringify(result.metafile))
 }
 const wrappedBytes = Buffer.byteLength(wrapped, 'utf8')
 console.log(`wrote ${outFile} (${wrappedBytes} bytes)`)

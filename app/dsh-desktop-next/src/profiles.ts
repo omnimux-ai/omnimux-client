@@ -1,9 +1,9 @@
 /** Next-owned profile state. Recovery works without importing any user plugin. */
 import { spawnSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, unlinkSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { createRequire, registerHooks, type ModuleHooks } from 'node:module'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   assertBundlePlatform,
   bundlePatchPaths,
@@ -545,6 +545,12 @@ function isDevelopmentReleaseAnchor(installAnchor: string, releaseChannel?: stri
   return false
 }
 
+function protectsPackagedProductBundles(installAnchor: string, releaseChannel?: string): boolean {
+  return insideArchive(installAnchor)
+    && !isDevelopmentReleaseAnchor(installAnchor, releaseChannel)
+    && process.env.OMNIMUX_ALLOW_LOCAL_PLUGIN_OVERRIDE !== '1'
+}
+
 /**
  * Prefer Profile-local copies (`<profile>/node_modules/<pkg>`) for non-core bundles
  * over the `app.asar` installation copies when `omnimux:sync` or a newer market install
@@ -564,9 +570,7 @@ export function applyProfileLocalBundleOverrides(
   releaseChannel?: string,
 ): void {
   const exemptions = profile.layers.length === 0 ? {} : readProfileVersionExemptions(projectDir)
-  const protectPackagedProductBundles = insideArchive(installAnchor)
-    && !isDevelopmentReleaseAnchor(installAnchor, releaseChannel)
-    && process.env.OMNIMUX_ALLOW_LOCAL_PLUGIN_OVERRIDE !== '1'
+  const protectPackagedProductBundles = protectsPackagedProductBundles(installAnchor, releaseChannel)
   for (let index = 0; index < profile.layers.length; index += 1) {
     const layer = profile.layers[index]!
     if (layer.packageName.startsWith('@deepseek-ai/') || layer.packageName === 'dsh-desktop-next') continue
@@ -600,6 +604,24 @@ export function applyProfileLocalBundleOverrides(
       patches,
     }
   }
+}
+
+/** Keep the packaged Hub selected by the Profile loader authoritative for both Host and Client.
+ * The loader row keeps its package name so existing and newly saved Cordis overrides still match. */
+export function installPackagedHubResolution(profile: Profile, installAnchor = NEXT_PACKAGE, releaseChannel?: string): ModuleHooks | undefined {
+  if (!protectsPackagedProductBundles(installAnchor, releaseChannel)
+    || !profile.layers.some(layer => layer.packageName === 'omnimux' && insideArchive(layer.packageDir))
+    || !existsSync(join(profile.dir, 'node_modules', 'omnimux', 'package.json'))) return undefined
+  const bundledRequire = createRequire(installAnchor)
+  const parentURL = pathToFileURL(installAnchor).href
+  return registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (context.parentURL !== parentURL && (specifier === 'omnimux' || specifier.startsWith('omnimux/'))) {
+        return { url: pathToFileURL(bundledRequire.resolve(specifier)).href, shortCircuit: true }
+      }
+      return nextResolve(specifier, context)
+    },
+  })
 }
 
 /**

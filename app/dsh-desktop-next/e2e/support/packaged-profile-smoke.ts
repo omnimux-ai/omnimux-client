@@ -8,6 +8,7 @@ import { LEGACY_OMNIMUX_PROFILE, WEB_BUNDLES } from '../../src/profiles.ts'
 import { createGoldenSandbox, type GoldenSandbox } from './electron-harness.ts'
 import {
   LEGACY_PROFILE_LOCALE,
+  LEGACY_MANAGED_HUB_SPEC,
   RETIRED_LEGACY_BUNDLES,
   SUPPORTED_LEGACY_BUNDLES,
   seedLegacyOmnimuxProfile,
@@ -39,6 +40,7 @@ export interface PackagedProfileScenario {
     readonly bundleCount: number
     readonly documentLanguage: string
     readonly expectedDocumentLanguage?: 'en' | 'zh-CN'
+    readonly alphaMenuEntries: number
     readonly catalogPricingRequests: number
   }>
 }
@@ -86,7 +88,9 @@ export async function runPackagedProfileSmoke(
       try {
         // The fixture's explicit language must differ from the same machine's Fresh UI.
         const legacyLocale = freshDocumentLanguage === 'zh-CN' ? 'en' : LEGACY_PROFILE_LOCALE
-        const legacy = profile === 'upgraded' ? seedLegacyOmnimuxProfile(sandbox.desktopNextHome, legacyLocale) : undefined
+        const legacy = profile === 'upgraded'
+          ? seedLegacyOmnimuxProfile(sandbox.desktopNextHome, legacyLocale, { managedHub: true })
+          : undefined
         const expectedDocumentLanguage = legacy ? (legacyLocale === 'zh' ? 'zh-CN' : 'en') : undefined
         for (const boot of ['first', 'restart'] as const) {
           let session: PackagedProfileSession | undefined
@@ -134,6 +138,7 @@ export async function runPackagedProfileSmoke(
               assert.deepEqual(manifest.dsh.desktopNextOnboarding, { version: 1, outcome: 'skipped' })
               const dependencies = manifest.dependencies ?? {}
               for (const retired of RETIRED_LEGACY_BUNDLES) assert.ok(!Object.hasOwn(dependencies, retired))
+              assert.equal(dependencies.omnimux, LEGACY_MANAGED_HUB_SPEC)
               const patches = parse(readFileSync(legacy.patchPath, 'utf8')) as Array<{ id?: string; config?: { preference?: string } }>
               assert.deepEqual(patches.filter(row => row.id === 'locale').map(row => row.config?.preference), [legacyLocale])
             }
@@ -152,6 +157,20 @@ export async function runPackagedProfileSmoke(
               freshDocumentLanguage ??= documentLanguage
               assert.equal(documentLanguage, freshDocumentLanguage)
             }
+
+            stage = 'more-menu'
+            const more = rail.locator('[data-omnimux-rail-item="more"]')
+            const imageGeneration = page.locator('[data-omnimux-more-item="image-generation"]:visible').first()
+            await more.click()
+            await imageGeneration.waitFor({ state: 'visible', timeout: 10_000 })
+            const alphaMenuEntries = await page.locator(
+              '.omnimux-nav-rail-more-alpha:visible, .omnimux-explore-more-alpha:visible',
+            ).count()
+            assert.equal(alphaMenuEntries, 0, 'Stable More menu shows Alpha badges')
+            assert.equal(await page.locator('[data-omnimux-more-item="device"]:visible').count(), 0,
+              'Stable More menu shows the Alpha mobile devices entry')
+            await page.keyboard.press('Escape')
+            await imageGeneration.waitFor({ state: 'hidden', timeout: 10_000 })
 
             stage = 'catalog-refresh'
             if (countCatalogPricingRequests() === 0) {
@@ -185,6 +204,7 @@ export async function runPackagedProfileSmoke(
               bundleCount: bundles.length,
               documentLanguage,
               expectedDocumentLanguage,
+              alphaMenuEntries,
               catalogPricingRequests,
             })
           } catch (error) {
