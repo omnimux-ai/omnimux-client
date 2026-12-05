@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { describe, it } from 'node:test'
+import fc from 'fast-check'
 import { apply as applyInfluencer, INFLUENCER_TOOL_NAMES } from './index.js'
 import { httpStatusForError } from './errors.js'
 import { assertLocalWrite, createHttpHandler, readJsonBody } from './http-routes.js'
@@ -83,6 +84,20 @@ function createMockHub(home, overrides = {}) {
         channelGroups: [{ id: 'default', wireGroup: 'default', label: 'Default', default: true, enabled: true }],
       },
     ],
+  }
+
+  if (overrides.sheetResolutions) {
+    for (const operation of catalog.image[0].operations) {
+      operation.parameters = {
+        ...operation.parameters,
+        resolution: { values: overrides.sheetResolutions },
+      }
+    }
+  }
+  if (overrides.motionReferenceLimit !== undefined) {
+    const motion = catalog.video.at(0)
+    motion.inputCapability.referenceImages.max = overrides.motionReferenceLimit
+    motion.operations.at(0).inputs.find((slot) => slot.type === 'image').max = overrides.motionReferenceLimit
   }
 
   const services = {
@@ -187,7 +202,7 @@ function createMockHub(home, overrides = {}) {
     },
   }
 
-  const { service } = applyInfluencer(ctx, { home, releaseChannel: 'development' })
+  const { service } = applyInfluencer(ctx, { home, releaseChannel: 'development', resolver: overrides.resolver })
   return {
     registeredTools,
     registeredRoutes,
@@ -869,25 +884,104 @@ describe('omnimux-influencer host service, HTTP guards & Agent tools', () => {
     }
   })
 
-  it('maps needs-omnimux to HTTP 401 and quota-exceeded to HTTP 402 across errors and HTTP dispatch', async () => {
-    assert.equal(httpStatusForError({ code: 'needs-omnimux', message: 'sign in' }), 401)
-    assert.equal(httpStatusForError({ code: 'quota-exceeded', message: 'quota exhausted' }), 402)
-
-    const authErr = Object.assign(new Error('请先登录 OmniMux。'), { code: 'needs-omnimux' })
-    const quotaErr = Object.assign(new Error('当前操作需要更多额度'), { code: 'quota-exceeded' })
-    let throwErr = authErr
+  it('#636 property: auth and quota failures retain their code and HTTP status across generation and retry routes', async () => {
+    let failure
     const handler = createHttpHandler({
-      async generateCharacterSheet() { throw throwErr },
-      async retryTask() { throw throwErr },
+      async generateCharacterSheet() { throw failure },
+      async generateMultiView() { throw failure },
+      async generateMotionVideo() { throw failure },
+      async retryTask() { throw failure },
     })
 
-    const r1 = await handler.dispatch({ method: 'POST', url: '/omnimux/influencer/generate/character', host: '127.0.0.1:3000', body: {} })
-    assert.equal(r1.status, 401)
-    assert.equal(r1.body.error, 'needs-omnimux')
+    const failures = [
+      ['needs-omnimux', 401, '请先登录 OmniMux。'],
+      ['quota-exceeded', 402, '当前操作需要更多额度'],
+    ]
+    for (const [code, status, localizedMessage] of failures) {
+      for (const message of [localizedMessage, 'Action cannot continue']) {
+        failure = Object.assign(new Error(message), { code })
+        assert.equal(httpStatusForError(failure), status, code)
+        for (const route of ['/generate/character', '/generate/multiview', '/generate/motion', '/tasks/t1/retry']) {
+          const response = await handler.dispatch({
+            method: 'POST', url: `/omnimux/influencer${route}`, host: '127.0.0.1:3000', body: {},
+          })
+          assert.equal(response.status, status, `${route} ${code}`)
+          assert.equal(response.body.error, code, route)
+        }
+      }
+    }
+  })
 
-    throwErr = quotaErr
-    const r2 = await handler.dispatch({ method: 'POST', url: '/omnimux/influencer/tasks/t1/retry', host: '127.0.0.1:3000', body: {} })
-    assert.equal(r2.status, 402)
-    assert.equal(r2.body.error, 'quota-exceeded')
+  it('#598 property: character sheet and multiview use the declared 2K spelling when the effective contract offers that resolution', async () => {
+    for (const sheetResolutions of [['1k', '2k', '4k'], ['4K', '2K', '1K'], ['1k', '4k'], []]) {
+      const home = mkdtempSync(join(tmpdir(), 'influencer-resolution-'))
+      try {
+        const { service, mediaCalls } = createMockHub(home, { sheetResolutions })
+        const sheet = await service.generateCharacterSheet({ tier: 'normal', selection: { gender: ['female'] } })
+        const multiview = await service.generateMultiView({ parentTaskId: sheet.task_id })
+        assert.equal(multiview.status, 'SUCCESS')
+        const expected = sheetResolutions.find((value) => value === '2k' || value === '2K')
+        assert.deepEqual(mediaCalls.map(({ req }) => req.resolution), [expected, expected])
+      } finally {
+        rmSync(home, { recursive: true, force: true })
+      }
+    }
+  })
+
+  it('#606 property: an Asset Library preview selected as a character reference resolves to its managed file or cover', async () => {
+    const selectedFile = fc.record({ id: fc.nat(1000), fileCount: fc.integer({ min: 1, max: 4 }), explicit: fc.boolean() })
+    await fc.assert(fc.asyncProperty(selectedFile, async ({ id, fileCount, explicit }) => {
+      const home = mkdtempSync(join(tmpdir(), 'influencer-library-ref-'))
+      try {
+        const { savedAssets, service, mediaCalls } = createMockHub(home, { resolver: async () => [] })
+        service.updateModelConfig({ siteOrigin: 'https://market.example.test' })
+        const files = Array.from({ length: fileCount }, (_, index) => {
+          const path = join(home, `reference-${index}.png`)
+          writeFileSync(path, VALID_PNG_BYTES)
+          return { id: `file_${index}`, real_path: path, kind: 'image' }
+        })
+        const asset = { id: `asset_${id}`, type: 'image', files, cover: files[0] }
+        savedAssets.push(asset)
+        const expected = explicit ? files.at(-1) : asset.cover
+        const search = new URLSearchParams({ id: asset.id })
+        if (explicit) search.set('file', expected.id)
+        const task = await service.generateCharacterSheet({
+          tier: 'normal',
+          selection: { gender: ['female'] },
+          referenceImage: `/omnimux/assets/library/preview?${search}`,
+        })
+        assert.equal(task.status, 'SUCCESS')
+        assert.equal(mediaCalls[0].req.references[0].pathOrUrl, expected.real_path)
+      } finally {
+        rmSync(home, { recursive: true, force: true })
+      }
+    }), { seed: 606, numRuns: 12, examples: [[{ id: 1, fileCount: 2, explicit: true }]] })
+  })
+
+  it('#595 property: a motion draft submits every reference in order up to the selected model limit and rejects an overflow before dispatch', async () => {
+    for (const limit of [4, 2, 6]) {
+      const home = mkdtempSync(join(tmpdir(), 'influencer-reference-limit-'))
+      try {
+        const { service, mediaCalls } = createMockHub(home, { motionReferenceLimit: limit })
+        const files = Array.from({ length: limit + 1 }, (_, index) => {
+          const name = `character-${index}.png`
+          const path = join(service.configStore.dirs.uploadsDir, name)
+          writeFileSync(path, VALID_PNG_BYTES)
+          return { path, url: `/omnimux/influencer/media/uploads/${name}` }
+        })
+        const prompt = 'Characters walk across the room'
+        const admitted = files.slice(0, limit)
+        await service.generateMotionVideo({ mode: 'motion', characterUrls: admitted.map((file) => file.url), prompt })
+        assert.deepEqual(mediaCalls.at(-1).req.references.map((ref) => ref.pathOrUrl), admitted.map((file) => realpathSync(file.path)))
+        const priorCalls = mediaCalls.length
+        await assert.rejects(
+          () => service.generateMotionVideo({ mode: 'motion', characterUrls: files.map((file) => file.url), prompt }),
+          (error) => error.code === 'invalid-input' && error.message.includes(`accepts at most ${limit}`),
+        )
+        assert.equal(mediaCalls.length, priorCalls)
+      } finally {
+        rmSync(home, { recursive: true, force: true })
+      }
+    }
   })
 })

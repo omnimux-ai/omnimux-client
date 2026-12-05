@@ -433,8 +433,12 @@ describe('byok routes', () => {
     assert.equal(res.body().saved, true)
   })
 
-  it('PUT syncs byok-* text route and saves agentDefaultModel BEFORE persisting scenarioBindings', async () => {
-    let omnimuxValue = parseSettingsSection({})
+  // For supported BYOK text providers and prior chat bindings, publishing a new binding must follow
+  // both route registration and the saved default so the first chat turn can resolve its model.
+  async function assertRouteReadyBeforeBinding({ provider, model, hasPriorBinding }) {
+    const routeId = `byok-${provider}`
+    const initial = hasPriorBinding ? { scenarioBindings: { text: { channel: 'official' } } } : {}
+    let omnimuxValue = parseSettingsSection(initial)
     let omnimuxRev = 1
     let piAiRev = 1
     const piAiMap = new Map()
@@ -451,7 +455,7 @@ describe('byok routes', () => {
         assert.equal(expectedRev, omnimuxRev)
         if (patch.scenarioBindings) {
           events.push('omnimux:scenarioBindings')
-          assert.equal(piAiMap.has('byok-openai'), true, 'llm-pi-ai byok-openai route must exist before scenarioBindings is persisted')
+          assert.equal(piAiMap.get(routeId)?.models?.[0]?.id, model, 'the selected route must exist before scenarioBindings is persisted')
           assert.ok(events.includes('agentDefaultModel:saveSelection'), 'agentDefaultModel.saveSelection must complete before scenarioBindings is persisted')
         }
         omnimuxValue = parseSettingsSection(Object.assign({}, omnimuxValue, patch))
@@ -476,26 +480,38 @@ describe('byok routes', () => {
       agentDefaultModel: {
         saveSelection: async (sel) => {
           events.push('agentDefaultModel:saveSelection')
-          assert.deepEqual(sel, { provider: 'byok-openai', model: 'gpt-4o' })
+          assert.deepEqual(sel, { provider: routeId, model })
         },
       },
     })
 
     const putRes = fakeRes()
     await handlers.get('/omnimux/byok/config')(fakeReq('PUT', {
-      provider: 'openai',
-      endpoint: 'https://api.openai.com/v1',
-      models: { text: 'gpt-4o' },
-      apiKey: 'sk-openai-order-test',
+      provider,
+      endpoint: 'https://provider.example.test/v1',
+      models: { text: model },
+      apiKey: 'fixture-token',
       capabilities: ['text'],
-      scenarioBindings: { text: { channel: 'byok', provider: 'openai' } },
+      scenarioBindings: { text: { channel: 'byok', provider } },
       expectedRevision: 1,
     }), putRes)
-    assert.equal(putRes.status, 200)
     assert.deepEqual(events, [
-      'llm-pi-ai:set:byok-openai',
+      `llm-pi-ai:set:${routeId}`,
       'agentDefaultModel:saveSelection',
       'omnimux:scenarioBindings',
     ])
+    assert.equal(putRes.status, 200)
+  }
+
+  it('#631 property: publishing a text model binding follows route registration and the saved default', async () => {
+    const models = [
+      ['openai', 'gpt-4o'],
+      ['anthropic', 'claude-sonnet-4-6'],
+    ]
+    for (const [provider, model] of models) {
+      for (const hasPriorBinding of [false, true]) {
+        await assertRouteReadyBeforeBinding({ provider, model, hasPriorBinding })
+      }
+    }
   })
 })

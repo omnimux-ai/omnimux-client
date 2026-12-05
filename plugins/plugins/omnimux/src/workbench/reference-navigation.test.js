@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import fc from 'fast-check'
 import {
   RECOMMENDED_BREAKDOWN_TOOL,
   buildReferenceNavigationHint,
@@ -58,6 +59,17 @@ describe('Reference navigation', () => {
     assert.match(hint, /glob \/ find \/ bash/)
     assert.match(hint, /<reference_navigation>/)
     assert.match(hint, /<\/reference_navigation>/)
+  })
+
+  it('#548 property: attached video references are forwarded unchanged as the current video_analyze video parameter', () => {
+    const references = fc.uniqueArray(fc.nat(99999), { minLength: 1, maxLength: 6 })
+      .map((ids) => ids.map((id) => `@inspiration/insp_${id}.mp4`))
+    fc.assert(fc.property(references, (values) => {
+      const attachmentText = [...values, values[0]].map((value) => `- [视频]: ${value}`).join('\n')
+      const hint = buildReferenceNavigationHint(attachmentText)
+      assert.deepEqual(hint.split('\n').filter((line) => line.startsWith('- @')), values.map((value) => `- ${value}`))
+      assert.match(hint, /video_analyze 的 video 参数/)
+    }), { seed: 548, numRuns: 24, examples: [[['@inspiration/insp_ad704927.mp4']]] })
   })
 
   it('produces no hint when the text carries no reference', () => {

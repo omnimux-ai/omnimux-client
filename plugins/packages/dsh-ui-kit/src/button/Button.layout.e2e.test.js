@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import fc from 'fast-check'
 import React, { Fragment } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { runStyleDomProbe } from '../../../../scripts/test-fixtures/style-dom-probe.mjs'
@@ -309,6 +310,57 @@ function measureCases() {
 }
 
 describe('Button real Chromium composite & single-label layout (e2e)', () => {
+  it('keeps generated composite card content in the button layout in Chromium (#538)', async () => {
+    // For composite vertical cards with two or more elements and any supported wrapper shape, rendered elements keep the host button's vertical gap and shared left edge.
+    const { Button, buttonCss } = await loadBuiltButtonHarness()
+    const cards = [
+      { theme: 'dark', width: 390, lines: 2, fragment: false },
+      { theme: 'light', width: 240, lines: 2, fragment: true },
+      ...fc.sample(fc.record({
+        theme: fc.constantFrom('dark', 'light'),
+        width: fc.integer({ min: 200, max: 520 }),
+        lines: fc.integer({ min: 2, max: 5 }),
+        fragment: fc.boolean(),
+      }), { seed: 538, numRuns: 12 }),
+    ]
+    const markup = renderToStaticMarkup(cards.map(({ theme, width, lines, fragment }, index) => {
+      const items = Array.from({ length: lines }, (_, line) =>
+        h(line === 0 ? 'strong' : 'span', { key: line, 'data-line': line }, `Detail ${line + 1}`))
+      return h('div', {
+        key: index,
+        className: 'button-e2e-stage',
+        'data-theme': theme,
+        style: { width, boxSizing: 'border-box' },
+      }, h(Button, {
+        variant: 'ghost', className: 'choice-card-btn', 'data-layout-case': index,
+      }, fragment ? h(Fragment, null, items) : items))
+    }))
+    const measurements = runStyleDomProbe({
+      name: 'button-generated-card-layout',
+      styles: `${buttonCss}\n${FIXTURE_CSS}`,
+      html: markup,
+      viewportHeight: 960,
+      measure: function () {
+        return Array.from(document.querySelectorAll('[data-layout-case]'), (button) => {
+          const rects = Array.from(button.querySelectorAll('[data-line]'), (item) => item.getBoundingClientRect())
+          return {
+            count: rects.length,
+            leftDelta: rects.reduce((largest, box) => Math.max(largest, Math.abs(box.left - rects[0].left)), 0),
+            gaps: rects.slice(1).map((box, i) => box.top - rects.at(i).bottom),
+          }
+        })
+      },
+    })
+    assert.equal(measurements.length, cards.length)
+    for (const [i, actual] of measurements.entries()) {
+      const card = cards.at(i)
+      const input = JSON.stringify(card)
+      assert.equal(actual.count, card.lines, input)
+      assert.ok(actual.leftDelta <= 1, `Left edges differ: ${input}`)
+      assert.ok(actual.gaps.every((gap) => gap >= 7), `Card gaps collapsed to ${actual.gaps}: ${input}`)
+    }
+  })
+
   for (const scenario of [
     { label: 'darkDesktop', theme: 'dark', widthPx: 1280 },
     { label: 'lightNarrow', theme: 'light', widthPx: 390 },

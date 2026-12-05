@@ -3,6 +3,7 @@
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import fc from 'fast-check'
 import type { PanelApi } from '../src/panel/api.ts'
 
 let panelApi: PanelApi
@@ -110,6 +111,38 @@ describe('panel UI language setting synchronization', () => {
     expect(set).toHaveBeenCalledWith({ dshPanelUiLocale: 'auto' })
     expect(localStorage.getItem('omnimux_manual_locale')).toBeNull()
   })
+
+  it('publishes each generated panel language selection to extension storage (#535)', async () => {
+    // For a sequence of settings changes among the supported UI locales and automatic mode, each changed selection is persisted for the worker and its explicit override agrees with the panel.
+    await act(async () => { root.render(createElement(App)) })
+    const trigger = document.querySelector<HTMLButtonElement>('.settings-trigger')!
+    await act(async () => { trigger.click() })
+    const select = [...document.querySelectorAll<HTMLSelectElement>('.settings-panel select')]
+      .find((el) => [...el.options].some((option) => option.value === 'zh'))!
+    expect(select).toBeDefined()
+
+    await fc.assert(fc.asyncProperty(
+      fc.array(fc.constantFrom('zh', 'en', 'auto'), { minLength: 1, maxLength: 7 }),
+      async (choices) => {
+        if (select.value !== 'auto') {
+          await act(async () => {
+            select.value = 'auto'
+            select.dispatchEvent(new Event('change', { bubbles: true }))
+          })
+        }
+        for (const choice of choices) {
+          if (select.value === choice) continue
+          set.mockClear()
+          await act(async () => {
+            select.value = choice
+            select.dispatchEvent(new Event('change', { bubbles: true }))
+          })
+          expect(set).toHaveBeenCalledExactlyOnceWith({ dshPanelUiLocale: choice })
+          expect(localStorage.getItem('omnimux_manual_locale')).toBe(choice === 'auto' ? null : choice)
+        }
+      },
+    ), { seed: 535, numRuns: 20, examples: [[['zh', 'en', 'auto']]] })
+  })
 })
 
 describe('manual UI language preference storage and watcher', () => {
@@ -189,5 +222,50 @@ describe('manual UI language preference storage and watcher', () => {
 
     stop()
     expect(removeListener).toHaveBeenCalledWith(listener)
+  })
+
+  it('keeps the worker locale current through generated cross-context updates (#535)', () => {
+    // For local language changes interleaved with sync-area and unrelated updates, the worker locale follows every relevant update in order and reports only those changes.
+    const changes = fc.array(fc.record({
+      kind: fc.constantFrom('local', 'sync', 'unrelated'),
+      choice: fc.constantFrom('en', 'zh', 'auto', undefined),
+    }), { minLength: 1, maxLength: 8 })
+    fc.assert(fc.property(fc.constantFrom('en', 'zh'), changes, (browser, events) => {
+      const addListener = vi.fn()
+      const removeListener = vi.fn()
+      vi.stubGlobal('navigator', { languages: [browser], language: browser })
+      vi.stubGlobal('chrome', { storage: { onChanged: { addListener, removeListener } } })
+      setUiLocalePreference('auto')
+      const observed: string[] = []
+      const stop = watchUiLocalePreference((locale) => observed.push(locale))
+      const listener = addListener.mock.calls.at(0)?.at(0) as (
+        delta: Record<string, { newValue?: unknown }>,
+        area: string,
+      ) => void
+      expect(typeof listener).toBe('function')
+      let expectedLocale: string = browser
+      const expectedUpdates: string[] = []
+      try {
+        for (const { kind, choice } of events) {
+          const delta: Record<string, { newValue?: unknown }> = kind === 'unrelated'
+            ? { dshSettings: { newValue: {} } }
+            : { dshPanelUiLocale: { newValue: choice } }
+          listener(delta, kind === 'sync' ? 'sync' : 'local')
+          if (kind === 'local') {
+            expectedLocale = choice === 'en' || choice === 'zh' ? choice : browser
+            expectedUpdates.push(expectedLocale)
+          }
+          expect(getUiLocale()).toBe(expectedLocale)
+          expect(observed).toEqual(expectedUpdates)
+        }
+      } finally {
+        stop()
+      }
+      expect(removeListener).toHaveBeenCalledExactlyOnceWith(listener)
+    }), {
+      seed: 535,
+      numRuns: 20,
+      examples: [['en', [{ kind: 'local', choice: 'zh' }, { kind: 'sync', choice: 'en' }]]],
+    })
   })
 })

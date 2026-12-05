@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import fc from 'fast-check'
 import { JSDOM } from 'jsdom'
 import { en, zh } from './locales.js'
 import { PRODUCTS_CSS } from './styles.js'
@@ -14,9 +15,9 @@ const here = dirname(fileURLToPath(import.meta.url))
 const nodeRequire = createRequire(import.meta.url)
 const read = (file) => readFileSync(join(here, file), 'utf8')
 
-async function loadProductGrid() {
+async function loadProductsComponent(filename) {
   const result = await build({
-    entryPoints: [join(here, 'ProductGrid.jsx')],
+    entryPoints: [join(here, filename)],
     bundle: true,
     write: false,
     format: 'cjs',
@@ -36,6 +37,8 @@ async function loadProductGrid() {
               React.createElement('button', { type: 'button', onClick, disabled, ...rest }, children)
             export const MediaCard = ({ coverNode, title, subtitle, children, onClick, ...rest }) =>
               React.createElement('div', { onClick, ...rest }, coverNode, title, subtitle, children)
+            export const DropdownSelect = () => null
+            export const InputField = () => null
           `,
           loader: 'jsx',
         }))
@@ -49,6 +52,70 @@ async function loadProductGrid() {
 }
 
 describe('UX overhaul regression: omnimux-products', () => {
+  it('preserves typed whitespace in strategy list fields until blur and stores the normalized items (#519 draft property)', async () => {
+    const drafts = fc.array(fc.record({
+      word: fc.constantFrom('利益点', 'broad audience', '✨'),
+      left: fc.integer({ min: 0, max: 3 }),
+      right: fc.integer({ min: 1, max: 3 }),
+    }), { minLength: 2, maxLength: 5 })
+    const { StrategyField } = await loadProductsComponent('ProductStrategyFields.jsx')
+    const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>')
+    const previousWindow = globalThis.window
+    const previousDocument = globalThis.document
+    const previousActEnv = globalThis.IS_REACT_ACT_ENVIRONMENT
+    globalThis.window = dom.window
+    globalThis.document = dom.window.document
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true
+    const React = nodeRequire('react')
+    const { createRoot } = nodeRequire('react-dom/client')
+    const container = dom.window.document.getElementById('root')
+    const root = createRoot(container)
+    let current
+    function Form() {
+      const [strategy, update] = React.useState({ points: [] })
+      current = strategy
+      return React.createElement(StrategyField, {
+        t: (key) => key,
+        field: { type: 'list', path: 'points', labelKey: 'Points' },
+        strategy,
+        patchStrategy(fn) {
+          update((previous) => {
+            const next = { ...previous }
+            fn(next)
+            return next
+          })
+        },
+      })
+    }
+    let key = 0
+    try {
+      await fc.assert(fc.asyncProperty(drafts, async (items) => {
+        await React.act(async () => { root.render(React.createElement(Form, { key: ++key })) })
+        const textarea = container.querySelector('textarea')
+        const typed = items.map(({ word, left, right }) => ' '.repeat(left) + word + ' '.repeat(right)).join('\n') + '\n'
+        await React.act(async () => {
+          textarea.setRangeText(typed, 0, textarea.value.length, 'end')
+          textarea.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+        })
+        assert.deepEqual(current.points, items.map(({ word }) => word))
+        assert.equal(textarea.value, typed)
+        await React.act(async () => {
+          textarea.dispatchEvent(new dom.window.FocusEvent('focusout', { bubbles: true }))
+        })
+        assert.equal(textarea.value, items.map(({ word }) => word).join('\n'))
+      }), {
+        seed: 519, numRuns: 12,
+        examples: [[[{ word: '利益点', left: 0, right: 1 }, { word: 'broad audience', left: 0, right: 1 }]]],
+      })
+    } finally {
+      await React.act(async () => { root.unmount() })
+      dom.window.close()
+      globalThis.window = previousWindow
+      globalThis.document = previousDocument
+      globalThis.IS_REACT_ACT_ENVIRONMENT = previousActEnv
+    }
+  })
+
   it('cleans titles, removes middots, fixes import copy, and aligns locales', () => {
     assert.equal(zh['stage.title'], '产品库')
     assert.equal(en['stage.title'], 'Products')
@@ -122,7 +189,7 @@ describe('UX overhaul regression: omnimux-products', () => {
     globalThis.window = dom.window
     globalThis.document = dom.window.document
 
-    const { ProductGrid } = await loadProductGrid()
+    const { ProductGrid } = await loadProductsComponent('ProductGrid.jsx')
     const container = dom.window.document.getElementById('root')
     const root = createRoot(container)
     const t = (k) => zh[k] || k

@@ -1,6 +1,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { Peer } from '@deepseek-ai/dsh-client-connection'
 import { describe, expect, it, vi } from 'vitest'
+import fc from 'fast-check'
 import {
   createRemoteHostApi,
   type HostConnectionLike,
@@ -420,6 +421,36 @@ describe('dsh 0.2.1-rc.3 Remote Host adapter', () => {
     expect(invoke).toHaveBeenCalledOnce()
   })
 
+  it('loads generated older history pages without opening a live follower (#535)', async () => {
+    // For a supported older-history cursor and page size, the same-session records and pagination flag must be returned through a passive request without opening a follower.
+    const pages = fc.record({
+      session: fc.integer({ min: 1, max: 999 }),
+      beforeSeq: fc.integer({ min: 1, max: 400 }),
+      maxMessages: fc.integer({ min: 1, max: 40 }),
+      hasMore: fc.boolean(),
+    })
+    await fc.assert(fc.asyncProperty(pages, async ({ session, beforeSeq, maxMessages, hasMore }) => {
+      const sessionId = `session-${session}`
+      const event = { type: 'user/message', seq: beforeSeq - 1, time: 1, data: {} }
+      const { api, invoke, open } = harness({
+        open: async (endpoint) => { throw new Error(`Unexpected history stream ${endpoint}`) },
+        invoke: async ({ namespace, method, args }) => {
+          expect(`${namespace}/${method}`).toBe('session/events')
+          expect(args).toEqual({ request: { address: { kind: 'session', sessionId }, beforeSeq, maxMessages } })
+          return { records: [{ type: 'event', event }], hasMore }
+        },
+      })
+      await expect(api.call(call('session.history', { sessionId, beforeSeq, maxMessages })))
+        .resolves.toEqual({ ok: true, value: { events: [{ event }], hasMore } })
+      expect(open).not.toHaveBeenCalled()
+      expect(invoke).toHaveBeenCalledOnce()
+    }), {
+      seed: 535,
+      numRuns: 20,
+      examples: [[{ session: 1, beforeSeq: 10, maxMessages: 20, hasMore: true }]],
+    })
+  })
+
   it('reports malformed session/events pages', async () => {
     const { api } = harness({
       invoke: async ({ namespace, method }) => {
@@ -804,6 +835,74 @@ describe('dsh 0.2.1-rc.3 Remote Host adapter', () => {
     })
     abort.abort()
     await events.return?.()
+  })
+
+  it('isolates every generated session follower and labels each live event with its session (#535)', async () => {
+    // For several distinct sessions followed from one connection, loading another session must leave earlier followers alive and every released event must retain its source session ID.
+    const schedules = fc.record({
+      ids: fc.uniqueArray(fc.integer({ min: 1, max: 50 }), { minLength: 2, maxLength: 4 }),
+      reverse: fc.boolean(),
+    })
+    await fc.assert(fc.asyncProperty(schedules, async ({ ids, reverse }) => {
+      const sessions = ids.map((id) => `session-${id}`)
+      const gates = new Map(sessions.map((id) => [id, Promise.withResolvers<unknown>()]))
+      const followerSignals = new Map<string, AbortSignal>()
+      const { api } = harness({
+        open: async (endpoint, payload, _uplink, _peer, signal) => {
+          if (endpoint === '$events') {
+            return {
+              async *[Symbol.asyncIterator]() {
+                yield { type: 'ready', clientId: 'client-multi', host: { home: '/home/test' } }
+                await abortWait(signal)
+              },
+            }
+          }
+          if (endpoint !== 'session/follow') throw new Error(endpoint)
+          const session = (payload as { args: { request: { address: { sessionId: string } } } }).args.request.address.sessionId
+          followerSignals.set(session, signal)
+          return {
+            async *[Symbol.asyncIterator]() {
+              yield { type: 'snapshot', cursor: 0, records: [], hasMore: false }
+              yield await gates.get(session)!.promise
+              await abortWait(signal)
+            },
+          }
+        },
+      })
+
+      const abort = new AbortController()
+      const events = api.events(abort.signal)[Symbol.asyncIterator]()
+      let next = events.next()
+      try {
+        for (const sessionId of sessions) {
+          await expect(api.call(call('session.history', { sessionId }))).resolves.toMatchObject({ ok: true })
+        }
+        expect([...followerSignals.keys()]).toEqual(sessions)
+        expect([...followerSignals.values()].map((signal) => signal.aborted)).toEqual(sessions.map(() => false))
+
+        const emissionOrder = reverse ? [...sessions].reverse() : sessions
+        for (const [i, sessionId] of emissionOrder.entries()) {
+          const time = i + 2
+          gates.get(sessionId)!.resolve({ type: 'event', event: { type: 'turn/start', seq: 1, time, data: {} } })
+          await expect(next).resolves.toMatchObject({
+            value: {
+              method: 'session/event',
+              payload: { sessionId, event: { type: 'turn/start', seq: 1, time } },
+            },
+          })
+          next = events.next()
+        }
+      } finally {
+        abort.abort()
+        for (const gate of gates.values()) gate.resolve({ type: 'event', event: { type: 'turn/start', seq: 1, time: 1, data: {} } })
+        await next
+        await events.return?.()
+      }
+    }), {
+      seed: 535,
+      numRuns: 12,
+      examples: [[{ ids: [1, 2], reverse: false }]],
+    })
   })
 
   it('maps session.state and workspace.unarchiveSession and emits projection/state/history-baseline frames', async () => {

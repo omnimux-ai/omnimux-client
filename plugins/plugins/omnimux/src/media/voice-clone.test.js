@@ -266,6 +266,7 @@ test('voice_clone hosts a local audio sample via gateway upload before submittin
 })
 
 test('voice_clone routes prompt_simple through referenceStorage when enabled without falling back to gateway relay', async (t) => {
+  // For either admitted local audio form, an enabled reference store failure must stop AutoDL before any relay call.
   const dir = mkdtempSync(join(tmpdir(), 'voice-clone-refstorage-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   isolateDshHome(t, dir)
@@ -278,33 +279,36 @@ test('voice_clone routes prompt_simple through referenceStorage when enabled wit
     assert.fail('referenceStorage failure must stop before gateway upload relay or AutoDL POST')
   }
 
-  await assert.rejects(
-    executeOmnimuxAudio({
-      dest: join(dir, 'cloned-refstorage.mp3'),
-      model: 'indextts-2',
-      operation: 'voice_clone',
-      prompt: TEXT,
-      audioTrack: { type: 'audio', role: 'audio_track', pathOrUrl: samplePath },
-      env: { OMNIMUX_API_KEY: 'sk-fixture', OMNIMUX_BASE_URL: 'https://gateway.example.test/v1' },
-      store: { async resolve() { return 'fixture-token' } },
-      credentials: { async resolve() { return undefined } },
-      runtimeSettings: {
-        referenceStorage: {
-          enabled: true,
-          endpoint: 'https://storage.example.test',
-          bucket: 'reference-media',
-          region: 'auto',
-          publicBaseUrl: 'https://media.example.test',
-          credentialId: '0123456789abcdef0123456789abcdef',
+  const dataSample = `data:audio/wav;base64,${VALID_WAV.toString('base64')}`
+  for (const pathOrUrl of [samplePath, dataSample]) {
+    await assert.rejects(
+      executeOmnimuxAudio({
+        dest: join(dir, 'cloned-refstorage.mp3'),
+        model: 'indextts-2',
+        operation: 'voice_clone',
+        prompt: TEXT,
+        audioTrack: { type: 'audio', role: 'audio_track', pathOrUrl },
+        env: { OMNIMUX_API_KEY: 'sk-fixture', OMNIMUX_BASE_URL: 'https://gateway.example.test/v1' },
+        store: { async resolve() { return 'fixture-token' } },
+        credentials: { async resolve() { return undefined } },
+        runtimeSettings: {
+          referenceStorage: {
+            enabled: true,
+            endpoint: 'https://storage.example.test',
+            bucket: 'reference-media',
+            region: 'auto',
+            publicBaseUrl: 'https://media.example.test',
+            credentialId: '0123456789abcdef0123456789abcdef',
+          },
         },
-      },
-      fetcher,
-      media: {},
-      pollIntervalMs: 1,
-      deadlineMs: 2000,
-    }),
-    /参考素材云存储/,
-  )
+        fetcher,
+        media: {},
+        pollIntervalMs: 1,
+        deadlineMs: 2000,
+      }),
+      /参考素材云存储/,
+    )
+  }
   assert.equal(networkCalls, 0)
 })
 

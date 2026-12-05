@@ -419,7 +419,7 @@ exec ${JSON.stringify(realCorepack)} "$@"
   )
 })
 
-test('sync rewrites semver dsh-ui-kit dependencies to managed snapshot and resolves subpath exports offline', t => {
+function assertOfflineManagedKitSync(t, spec) {
   const realCorepack = findExecutableOnPath('corepack')
   assert.ok(realCorepack, 'corepack must exist on PATH')
 
@@ -455,7 +455,7 @@ test('sync rewrites semver dsh-ui-kit dependencies to managed snapshot and resol
     private: true,
     type: 'module',
     main: './index.js',
-    dependencies: { 'dsh-ui-kit': '^0.1.0' },
+    dependencies: { 'dsh-ui-kit': spec },
   }, null, 2) + '\n')
   writeFileSync(join(plugins, pluginName, 'index.js'), 'import { channel } from "dsh-ui-kit/release-channel"; export default channel;\n')
 
@@ -513,4 +513,14 @@ test('sync rewrites semver dsh-ui-kit dependencies to managed snapshot and resol
     { cwd: profile, encoding: 'utf8' },
   )
   assert.equal(importRes.status, 0, `${importRes.stdout}\n${importRes.stderr}`)
+}
+
+test('sync rewrites semver dsh-ui-kit dependencies to managed snapshot and resolves subpath exports offline', t => {
+  assertOfflineManagedKitSync(t, '^0.1.0')
+})
+
+test('property #528: supported version declarations resolve the same managed dsh-ui-kit subpath offline', async t => {
+  for (const range of ['^0.1.0', '~0.1.0', '0.1.0', '>=0.1.0 <0.2.0']) {
+    await t.test(range, caseTest => assertOfflineManagedKitSync(caseTest, range))
+  }
 })

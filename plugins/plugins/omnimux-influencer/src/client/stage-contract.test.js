@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { buildSync } from 'esbuild'
+import fc from 'fast-check'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import {
@@ -1900,4 +1901,407 @@ describe('omnimux-influencer client bundle & stage contract', () => {
       host.remove()
     }
   })
+})
+
+async function withHistoryStage({ t, overview, respond }, check) {
+  const prevFetch = globalThis.fetch
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  globalThis.fetch = async (url, init) => {
+    if (String(url).endsWith('/overview')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          auth: { logged_in: true, authenticated: true },
+          taxonomy,
+          presets: { hero: [], items: [] },
+          motionExplore: { hero: [], presets: [], community: [] },
+          visualStyles: [],
+          references: { library: [], uploaded: [], generated: [] },
+          localPresets: [],
+          ...overview(),
+        }),
+      }
+    }
+    assert.ok(respond, 'Unexpected stage request ' + url)
+    return respond(String(url), init)
+  }
+  const render = async (visible) => {
+    await act(async () => { root.render(h(InfluencerStage, { t, visible })) })
+  }
+  try {
+    await render(true)
+    await check(host, async () => {
+      await render(false)
+      await render(true)
+    })
+  } finally {
+    await act(async () => { root.unmount() })
+    globalThis.fetch = prevFetch
+    host.remove()
+  }
+}
+
+async function clickVisibleControl(scope, selector, label) {
+  const control = [...scope.querySelectorAll(selector)].find((el) =>
+    el.getAttribute('aria-label') === label || el.textContent.trim() === label
+  )
+  assert.ok(control, 'Expected control ' + label)
+  await act(async () => { control.click() })
+}
+
+async function openHistory(host, t) {
+  const tab = [...host.querySelectorAll('.inf-tabs-bar [role="tab"]')].find((el) =>
+    el.textContent.trim().startsWith(t('History'))
+  )
+  assert.ok(tab, 'Expected History tab')
+  await act(async () => { tab.click() })
+}
+
+function videoHistoryTask(kind, prompt, duration, details = {}) {
+  return {
+    task_id: 'task_rec_1',
+    kind,
+    status: 'SUCCESS',
+    model: 'kling-3-motion',
+    prompt,
+    outputUrl: '/fixtures/history.mp4',
+    properties: {
+      input: JSON.stringify({
+        mode: kind,
+        duration_sec: duration,
+        aspect_ratio: '9:16',
+        resolution: '720p',
+        ...details,
+      }),
+    },
+  }
+}
+
+const historyModes = new Map([
+  ['motion', 'Motion transfer'],
+  ['replace', 'Object swap'],
+  ['recreate', 'Viral Recreate'],
+])
+
+it('property #581 copies the exact prompt of each history task through the preview Copy action', async () => {
+  const prompt = fc.string({ unit: fc.constantFrom('A', 'z', '景', '🙂', '\n', ' '), maxLength: 20 })
+    .map((body) => 'Opening ' + body + ' scene')
+  await fc.assert(fc.asyncProperty(
+    fc.constantFrom('motion', 'replace', 'recreate'), prompt, async (mode, text) => {
+      await withHistoryStage({
+        t: tZh,
+        overview: () => ({ tasks: [videoHistoryTask(mode, text, -1)] }),
+      }, async (host) => {
+        await openHistory(host, tZh)
+        const card = host.querySelector('[data-task-id="task_rec_1"]')
+        assert.ok(card)
+        await act(async () => { card.click() })
+        const dialog = document.querySelector('[role="dialog"]')
+        assert.ok(dialog)
+        const previous = document.execCommand
+        const copies = []
+        try {
+          document.execCommand = (command) => {
+            assert.equal(command, 'copy')
+            copies.push(document.activeElement.value)
+            return true
+          }
+          await clickVisibleControl(dialog, 'button', tZh('Copy'))
+          assert.deepEqual(copies, [text], 'Clipboard must receive the full unmodified history prompt')
+        } finally {
+          if (previous === undefined) delete document.execCommand
+          else document.execCommand = previous
+        }
+      })
+    },
+  ), { examples: [['recreate', 'Recreate dance clip']], seed: 581, numRuns: 10 })
+})
+
+it('property #581 regenerates history into its saved mode, prompt and allowed duration', async () => {
+  const crossModePairs = fc.constantFrom(
+    ['motion', 'recreate'], ['recreate', 'replace'], ['replace', 'motion'],
+  )
+  const durations = [-1, 5, 10]
+  const prompts = fc.string({ unit: fc.constantFrom('M', '舞', '\n', ' '), maxLength: 20 })
+    .map((body) => 'Draft ' + body + ' clips')
+  await fc.assert(fc.asyncProperty(
+    crossModePairs, prompts, fc.constantFrom(-1, 5, 10),
+    async ([activeMode, savedMode], prompt, duration) => {
+      await withHistoryStage({
+        t: tZh,
+        overview: () => ({
+          tasks: [videoHistoryTask(savedMode, prompt, duration)],
+          modelConfig: { roles: { motionVideo: { constraints: { durations } } } },
+        }),
+      }, async (host) => {
+        await clickVisibleControl(host, '.inf-seg-btn', tZh('Motion video'))
+        await clickVisibleControl(host, '.inf-motion-tab-btn', tZh(historyModes.get(activeMode)))
+        await openHistory(host, tZh)
+        const card = host.querySelector('[data-task-id="task_rec_1"]')
+        assert.ok(card)
+        await act(async () => { card.click() })
+        const dialog = document.querySelector('[role="dialog"]')
+        assert.ok(dialog)
+        await clickVisibleControl(dialog, 'button', tZh('Regenerate'))
+        assert.equal(host.querySelector('.inf-motion-tab-btn[data-active="true"]')?.textContent.trim(), tZh(historyModes.get(savedMode)))
+        const promptSwitch = host.querySelector('[role="switch"]')
+        assert.ok(promptSwitch)
+        if (promptSwitch.getAttribute('aria-checked') === 'false') {
+          await act(async () => { promptSwitch.click() })
+        }
+        assert.equal(host.querySelector('textarea')?.value, prompt)
+        const activeChips = [...host.querySelectorAll('.inf-chip-btn[data-active="true"]')].map((chip) => chip.textContent.trim())
+        assert.ok(activeChips.includes(duration === -1 ? tZh('param.autoDuration') : String(duration) + 's'))
+      })
+    },
+  ), { examples: [[['motion', 'recreate'], 'Recreate dance clip', -1]], seed: 581, numRuns: 12 })
+})
+
+it('property #581 keeps auto duration only when the effective model accepts it', () => {
+  const fixedDurations = fc.uniqueArray(fc.integer({ min: 6, max: 30 }), { minLength: 1, maxLength: 4 })
+  fc.assert(fc.property(fixedDurations, fc.boolean(), fc.constantFrom(-1, '-1'), (fixed, hasAuto, durationSec) => {
+    const result = clampMotionParams({ durationSec }, { durations: hasAuto ? [...fixed, -1] : fixed })
+    const expectedDuration = hasAuto ? -1 : fixed.reduce((lowest, value) => Math.min(lowest, value))
+    assert.equal(result.params.durationSec, expectedDuration)
+    assert.deepEqual(result.adjustments, hasAuto ? [] : [{ field: 'durationSec', from: -1, to: expectedDuration }])
+  }), { examples: [[[5, 10], true, -1], [[6, 10], false, -1]], seed: 581 })
+})
+
+it('property #644 presents saved video tasks without a prompt by localized video kind and task suffix', async () => {
+  const suffix = fc.integer({ min: 100000, max: 999999 }).map(String)
+  const modeTitles = new Map([
+    ['recreate', { zh: '爆款复刻', en: 'Viral Recreate' }],
+    ['motion', { zh: '动态视频', en: 'Motion video' }],
+    ['replace', { zh: '角色替换', en: 'Character replace' }],
+  ])
+  await fc.assert(fc.asyncProperty(
+    fc.constantFrom('motion', 'replace', 'recreate'), suffix, fc.constantFrom('zh', 'en'),
+    async (mode, taskSuffix, locale) => {
+      const t = locale === 'zh' ? tZh : tEn
+      const taskId = 'inf_demo' + taskSuffix
+      await withHistoryStage({
+        t, overview: () => ({ tasks: [{ ...videoHistoryTask(mode, '', -1), task_id: taskId }] }),
+      }, async (host) => {
+        await openHistory(host, t)
+        const card = host.querySelector('[data-task-id="' + taskId + '"]')
+        assert.ok(card)
+        const { zh, en } = modeTitles.get(mode)
+        const title = (locale === 'zh' ? zh : en) + ' ' + taskSuffix
+        assert.equal(card.getAttribute('aria-label'), title)
+        assert.equal(card.querySelector('.inf-history-card-title')?.textContent, title)
+      })
+    },
+  ), { examples: [['recreate', '123456', 'zh']], seed: 644, numRuns: 12 })
+})
+
+it('property #595 keeps a legal reference draft intact on stricter model selection and blocks only incompatible submission', async () => {
+  const stricterLimit = fc.integer({ min: 2, max: 12 })
+  const surplus = fc.integer({ min: 0, max: 4 })
+  await fc.assert(fc.asyncProperty(stricterLimit, surplus, fc.boolean(), async (cap, extra, acceptsVideo) => {
+    const images = Array.from({ length: cap + extra }, (_, i) => '/fixtures/cast-' + (i + 1) + '.png')
+    const referenceVideo = '/fixtures/reference.mp4'
+    let selectedModel = 'wide-video'
+    function modelRow(id, limit, withVideo) {
+      const inputs = [
+        { slot: 'prompt', type: 'text', role: 'prompt' },
+        { slot: 'reference_images', type: 'image', role: 'reference', min: 1, max: limit },
+      ]
+      if (withVideo) inputs.push({ slot: 'reference_videos', type: 'video', role: 'reference', min: 0, max: 1 })
+      return {
+        id,
+        label: id,
+        operations: [{ id: 'video_multi_ref', inputs }],
+        channelGroups: [{ id: 'standard', wireGroup: 'standard', enabled: true }],
+      }
+    }
+    const catalog = {
+      video: [modelRow('wide-video', 30, true), modelRow('narrow-video', cap, acceptsVideo)],
+    }
+    await withHistoryStage({
+      t: tZh,
+      overview: () => {
+        const modelConfig = resolveEffectiveRoleConfig({ motionVideo: { model: selectedModel, group: 'standard' } }, catalog)
+        return {
+          modelConfig,
+          mediaContracts: modelConfig.mediaContracts,
+          tasks: [videoHistoryTask('motion', 'Use saved cast', 5, {
+            subject_image_urls: images,
+            video_url: referenceVideo,
+          })],
+        }
+      },
+    }, async (host, refresh) => {
+      await openHistory(host, tZh)
+      const card = host.querySelector('[data-task-id="task_rec_1"]')
+      assert.ok(card)
+      await act(async () => { card.click() })
+      const dialog = document.querySelector('[role="dialog"]')
+      assert.ok(dialog)
+      await clickVisibleControl(dialog, 'button', tZh('Regenerate'))
+
+      function assertDraft(max, supportsVideo) {
+        const tiles = Array.from(host.querySelectorAll('.inf-cast-tile'))
+        assert.deepEqual(tiles.map((tile) => tile.querySelector('img')?.getAttribute('src')), images)
+        assert.deepEqual(tiles.map((tile) => tile.getAttribute('data-exceeded') === 'true'),
+          images.map((_, i) => i >= max), 'Only surplus references should be invalid')
+        const selectedVideo = host.querySelector('.inf-video-attached-box')
+        assert.ok(selectedVideo, 'Keep the original video reference even if the model rejects it')
+        assert.equal(selectedVideo.getAttribute('data-error') === 'true', !supportsVideo)
+        assert.equal(host.querySelector('.inf-gen-bar .inf-cta-primary')?.disabled, images.length > max || !supportsVideo)
+      }
+
+      assertDraft(30, true)
+      selectedModel = 'narrow-video'
+      await refresh()
+      assertDraft(cap, acceptsVideo)
+      selectedModel = 'wide-video'
+      await refresh()
+      assertDraft(30, true)
+    })
+  }), { examples: [[9, 3, false], [9, 0, true]], seed: 595, numRuns: 12 })
+})
+
+it('property #636 localizes auth failures across create and retry and submits exactly once after confirmed login', async () => {
+  const previousAuth = window.__omnimuxAuth
+  const previousQuota = window.__omnimuxQuota
+  try {
+    for (const [t, signInMessage] of [
+      [tZh, '请先登录 OmniMux 账号后再试'],
+      [tEn, 'Please sign in to OmniMux and try again.'],
+    ]) {
+      for (const action of ['create', 'retry']) {
+        for (const outcome of ['cancelled', 'gate-open', 'signed-in']) {
+          let signedIn = false
+          const prechecks = []
+          const submissions = []
+          const expectedRoute = action === 'create'
+            ? '/omnimux/influencer/generate/character' : '/omnimux/influencer/tasks/failed-task/retry'
+          window.__omnimuxAuth = {
+            isLoggedIn: () => signedIn,
+            getSnapshot: () => ({ phase: outcome === 'gate-open' ? 'authorizing' : 'closed' }),
+          }
+          window.__omnimuxQuota = {
+            getSnapshot: () => ({ phase: 'closed' }),
+            notify() {},
+            async ensureQuota(context) {
+              prechecks.push(context.userInitiated)
+              if (signedIn) return { ok: true }
+              if (outcome === 'signed-in') signedIn = true
+              return { ok: false, reason: 'auth' }
+            },
+          }
+          await withHistoryStage({
+            t,
+            overview: () => ({
+              tasks: [{ task_id: 'failed-task', kind: 'sheet', status: 'FAILED' }],
+              modelConfig: { roles: { sheetImage: { status: 'selected', effectiveModel: 'muse-image' } } },
+            }),
+            respond: async (url, init) => {
+              submissions.push([url, init.method])
+              return {
+                ok: true,
+                status: 200,
+                json: async () => ({ task: { task_id: 'started-task', kind: 'sheet', status: 'RUNNING' } }),
+              }
+            },
+          }, async (host) => {
+            if (action === 'retry') await openHistory(host, t)
+            await clickVisibleControl(host, 'button', t(action === 'retry' ? 'Retry' : 'Generate character'))
+            assert.deepEqual(prechecks, outcome === 'signed-in' ? [true, true] : [true])
+            assert.deepEqual(submissions, outcome === 'signed-in' ? [[expectedRoute, 'POST']] : [])
+            const toast = host.querySelector('.inf-toast')
+            if (outcome === 'cancelled') assert.ok(toast?.textContent.includes(signInMessage), toast?.textContent)
+            else assert.equal(toast, null)
+          })
+        }
+      }
+    }
+  } finally {
+    if (previousAuth === undefined) delete window.__omnimuxAuth
+    else window.__omnimuxAuth = previousAuth
+    if (previousQuota === undefined) delete window.__omnimuxQuota
+    else window.__omnimuxQuota = previousQuota
+  }
+})
+
+it('property #606 refreshes the open reference picker after each library change and ignores unrelated Hub events', async () => {
+  const modelConfig = resolveEffectiveRoleConfig({ sheetImage: { model: 'muse-image', group: 'default' } }, {
+    image: [{
+      id: 'muse-image',
+      operations: [
+        { id: 'text_to_image', inputs: [{ slot: 'prompt', type: 'text', role: 'prompt' }] },
+        { id: 'image_to_image', inputs: [{ slot: 'reference_image', type: 'image', role: 'reference', min: 0, max: 3 }] },
+      ],
+      channelGroups: [{ id: 'default', wireGroup: 'default', enabled: true }],
+    }],
+  })
+  await fc.assert(fc.asyncProperty(
+    fc.constantFrom('create', 'update', 'delete'), fc.integer({ min: 1, max: 99999 }),
+    async (operation, revision) => {
+      const previousHubEvents = window.__omnimuxHubEvents
+      const subscribers = new Map()
+      const assetId = 'role-' + revision
+      const asset = {
+        id: assetId, source: 'library', kind: 'image', mime: 'image/png', sizeBytes: 1024,
+        title: 'Original portrait ' + revision,
+        url: '/omnimux/assets/library/preview?id=' + assetId + '&file=portrait.png',
+      }
+      const updatedAsset = { ...asset, title: 'Latest portrait ' + revision }
+      const before = operation === 'create' ? [] : [asset]
+      const after = operation === 'delete' ? [] : [updatedAsset]
+      let library = before
+      let overviewReads = 0
+      window.__omnimuxHubEvents = {
+        subscribe(type, callback) {
+          subscribers.set(type, callback)
+          return () => subscribers.delete(type)
+        },
+      }
+      try {
+        await withHistoryStage({
+          t: tZh,
+          overview: () => {
+            overviewReads += 1
+            return { references: { library, uploaded: [], generated: [] }, modelConfig, mediaContracts: modelConfig.mediaContracts }
+          },
+        }, async (host) => {
+          const picker = host.querySelector('.inf-upload-dashed')
+          assert.ok(picker && !picker.disabled)
+          await act(async () => { picker.click() })
+          const dialog = document.querySelector('[role="dialog"]')
+          assert.ok(dialog)
+          function assertCards(expected) {
+            const cards = Array.from(dialog.querySelectorAll('[role="checkbox"].omx-asset-pick-card'))
+            assert.equal(cards.length, expected.length, 'Open picker must show the latest asset library')
+            for (const item of expected) {
+              assert.ok(cards.some((card) => card.textContent.includes(item.title)), item.title)
+            }
+          }
+          assertCards(before)
+
+          library = after
+          await act(async () => {
+            subscribers.get('unrelated:test-event')?.({ type: 'unrelated:test-event' })
+          })
+          assert.equal(overviewReads, 1)
+          assertCards(before)
+          await act(async () => {
+            subscribers.get('omnimux:assets:changed')?.({
+              type: 'omnimux:assets:changed',
+              payload: { lrev: revision, arev: 0, op: operation, ids: [assetId], assetType: 'character' },
+            })
+          })
+          assert.equal(overviewReads, 2, 'A library change must fetch one new overview')
+          assertCards(after)
+        })
+        assert.equal(subscribers.size, 0)
+      } finally {
+        if (previousHubEvents === undefined) delete window.__omnimuxHubEvents
+        else window.__omnimuxHubEvents = previousHubEvents
+      }
+    },
+  ), { examples: [['create', 1], ['update', 2], ['delete', 3]], seed: 606, numRuns: 12 })
 })

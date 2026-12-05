@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import fc from 'fast-check'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
@@ -119,6 +120,69 @@ async function loadBundledClientModule(entrySpec, extraStubs = {}) {
   const fn = new Function('exports', 'require', 'module', result.outputFiles[0].text)
   fn(mod.exports, (id) => nodeRequire(id), mod)
   return mod.exports
+}
+
+function loadRemovalStage() {
+  return loadBundledClientModule('AssetsStage.jsx', {
+    './icons.jsx': 'export const ChatIcon = () => null; export const GridIcon = () => null; export const ListIcon = () => null; export const PlusIcon = () => null',
+    './AddAssetDialog.jsx': 'export const AddAssetDialog = () => null; export const ASSET_TYPE_KEYS = ["character"]',
+    './AssetBrowse.jsx': 'export const AssetBrowse = () => null',
+    './AssetGrid.jsx': 'export const AssetGrid = () => null',
+    './AssetDetail.jsx': 'export const AssetDetail = () => null',
+    './AssetPreviewModal.jsx': 'export const AssetPreviewModal = () => null',
+    './asset-routing.js': 'export const isEditableTextPreview = () => false',
+    './recipe-batch-helpers.js': 'export const isRecipeAsset = () => false',
+    './RecipeBatchModal.jsx': 'export const RecipeBatchModal = () => null',
+    './text-editor/AssetTextEditorModal.jsx': 'export const AssetTextEditorModal = () => null',
+    './CloudAssetsView.jsx': 'export const CloudAssetsView = () => null',
+    './cloud-preview.js': 'export const cloudAssetToPreviewItem = () => null',
+    './use-cloud-save.js': 'export const useCloudSave = () => ({ savedIds: new Set(), savingIds: new Set(), notice: "", save: () => {} })',
+    './feed-helpers.js': 'export const computeEmptyState = () => ({ title: "", description: "" })',
+    './add-to-chat.js': 'export const addAssetToConversation = () => {}',
+    './api.js': 'export const revealAssetEntry = () => {}',
+    './styles.js': 'export const injectAssetsStyles = () => {}',
+    './use-assets-feed.js': 'export const useAssetsFeed = () => globalThis.__testStageFeed',
+    './use-cloud-manifest.js': 'export const prefetchCloudManifest = () => {}',
+    './ProductCategoryNav.jsx': 'export const ProductCategoryNav = () => null',
+    './ProductTab.jsx': 'export const ProductTab = () => null',
+    'omnimux-products/ui': 'export const ProductFormPage = () => null',
+    './CreateProductMenu.jsx': 'export const CreateProductMenu = () => null',
+    './GenerationsView.jsx': 'export const GenerationsCategoryNav = () => null; export const GenerationsView = () => null',
+  })
+}
+
+function removalFeed(pendingRemove) {
+  return {
+    assets: [],
+    visible: [],
+    filterType: 'character',
+    query: '',
+    viewMode: 'grid',
+    sortKey: 'updated',
+    error: '',
+    formError: '',
+    busy: false,
+    creating: null,
+    detail: null,
+    selectedIds: new Set(),
+    selectedCount: 0,
+    selecting: false,
+    pendingRemove,
+    clearSelection: () => {},
+    setCreating: () => {},
+    setError: () => {},
+    setFilterType: () => {},
+    setFormError: () => {},
+    setQuery: () => {},
+    setViewMode: () => {},
+    setPendingRemove: () => {},
+    handleCreate: () => {},
+    handlePick: () => {},
+    handleSaveDetail: () => {},
+    handleConfirmDelete: () => {},
+    handleOpenBatchDelete: () => {},
+    refreshState: () => {},
+  }
 }
 
 describe('UX overhaul regression: omnimux-assets', () => {
@@ -789,6 +853,124 @@ describe('UX overhaul regression: omnimux-assets', () => {
     root.unmount()
   })
 
+  it('pressing Back at the root of a single-directory asset exits that asset in one click (#519 folder property)', async () => {
+    const folders = fc.record({
+      name: fc.constantFrom('sub', '配件', 'reference pack'),
+      id: fc.nat(99).map((number) => `f${number}`),
+      language: fc.constantFrom('zh', 'en'),
+    })
+    const React = nodeRequire('react')
+    const { createRoot } = nodeRequire('react-dom/client')
+    const { AssetBrowse } = await loadBundledClientModule('AssetBrowse.jsx', {
+      './api.js': `
+        export async function listAssetFiles() { return { ok: true, body: { entries: [] } } }
+        export function previewUrl() { return '/p' }
+        export async function revealAssetEntry() { return { ok: true } }
+      `,
+    })
+    const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>')
+    const previousWindow = globalThis.window
+    const previousDocument = globalThis.document
+    const previousActEnv = globalThis.IS_REACT_ACT_ENVIRONMENT
+    globalThis.window = dom.window
+    globalThis.document = dom.window.document
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true
+    const container = dom.window.document.getElementById('root')
+    const root = createRoot(container)
+    let key = 0
+    try {
+      await fc.assert(fc.asyncProperty(folders, async ({ name, id, language }) => {
+        let exits = 0
+        const messages = new Map(Object.entries(language === 'zh' ? zh : en))
+        const t = (label) => messages.get(label) || label
+        await React.act(async () => {
+          root.render(React.createElement(AssetBrowse, {
+            key: ++key, t,
+            asset: { id: 'ast_1', name: 'Pack', files: [{ id, original_name: name, real_path: `/fixtures/${name}`, kind: 'directory' }] },
+            onBack: () => { exits += 1 },
+          }))
+        })
+        const back = Array.from(container.querySelectorAll('button')).find((button) => button.textContent === t('browse.back'))
+        assert.ok(back)
+        await React.act(async () => { back.click() })
+        assert.equal(exits, 1)
+      }), { seed: 519, numRuns: 10, examples: [[{ name: 'sub', id: 'f1', language: 'zh' }]] })
+    } finally {
+      await React.act(async () => { root.unmount() })
+      dom.window.close()
+      globalThis.window = previousWindow
+      globalThis.document = previousDocument
+      globalThis.IS_REACT_ACT_ENVIRONMENT = previousActEnv
+    }
+  })
+
+  it('after reopening Generations, an older request cannot overwrite a newer successful grid (#519 generations property)', async () => {
+    const outcomes = fc.record({
+      order: fc.constantFrom('old-first', 'new-first'),
+      staleSucceeds: fc.boolean(),
+      title: fc.constantFrom('Newer Video Grid', '新一批生成素材', 'Reopened results'),
+    })
+    const React = nodeRequire('react')
+    const { createRoot } = nodeRequire('react-dom/client')
+    const { GenerationsView } = await loadBundledClientModule('GenerationsView.jsx', {
+      './api.js': `
+        export async function listArtifacts() { return globalThis.__uxGenPropertyList() }
+        export function artifactPreviewUrl(id) { return '/preview?id=' + encodeURIComponent(id) }
+        export async function createAsset() { throw new Error('unexpected request') }
+      `,
+      './add-to-chat.js': 'export function addMediaToConversation() {}',
+    })
+    const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>')
+    const previousWindow = globalThis.window
+    const previousDocument = globalThis.document
+    const previousActEnv = globalThis.IS_REACT_ACT_ENVIRONMENT
+    globalThis.window = dom.window
+    globalThis.document = dom.window.document
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true
+    const container = dom.window.document.getElementById('root')
+    const root = createRoot(container)
+    const grid = (id, title) => ({ ok: true, body: { artifacts: [{ id, title, type: 'image', mime: 'image/png' }] } })
+    let key = 0
+    try {
+      await fc.assert(fc.asyncProperty(outcomes, async ({ order, staleSucceeds, title }) => {
+        const requests = []
+        globalThis.__uxGenPropertyList = () => {
+          const request = Promise.withResolvers()
+          requests.push(request)
+          return request.promise
+        }
+        key += 1
+        const messages = new Map(Object.entries(en))
+        const t = (label) => messages.get(label) || label
+        for (const open of [true, false, true]) {
+          await React.act(async () => { root.render(React.createElement(GenerationsView, { key, t, open })) })
+        }
+        assert.equal(requests.length, 2)
+        const replies = [
+          staleSucceeds ? grid('art_older', 'Stale Old Image') : { ok: false, body: { error: 'network-error' } },
+          grid('art_newer', title),
+        ]
+        try {
+          for (const slot of order === 'old-first' ? [0, 1] : [1, 0]) {
+            await React.act(async () => { requests.at(slot).resolve(replies.at(slot)) })
+            if (slot === 1 || order === 'new-first') assert.ok(container.textContent.includes(title))
+          }
+          assert.equal(container.textContent.includes('Stale Old Image'), false)
+          assert.equal(Boolean(container.querySelector('.omnimux-generations-refresh-error')), false)
+        } finally {
+          for (const request of requests) request.resolve()
+        }
+      }), { seed: 520, numRuns: 12, examples: [[{ order: 'new-first', staleSucceeds: true, title: 'Newer Video Grid' }]] })
+    } finally {
+      delete globalThis.__uxGenPropertyList
+      await React.act(async () => { root.unmount() })
+      dom.window.close()
+      globalThis.window = previousWindow
+      globalThis.document = previousDocument
+      globalThis.IS_REACT_ACT_ENVIRONMENT = previousActEnv
+    }
+  })
+
   it('drops stale out-of-order GenerationsView responses, preserves grid on refresh error or malformed payload, and keeps directory extension in AddAssetDialog', async () => {
     const React = nodeRequire('react')
     const { createRoot } = nodeRequire('react-dom/client')
@@ -1404,6 +1586,79 @@ describe('UX overhaul regression: omnimux-assets', () => {
     }
   })
 
+  it('asset removal dialogs localize the exact selection and dispatch only the chosen action (#519 removal property)', async () => {
+    const selections = fc.record({
+      count: fc.integer({ min: 1, max: 12 }),
+      language: fc.constantFrom('zh', 'en'),
+      name: fc.constantFrom('角色 $& 01', 'Summer Pack', '参考素材'),
+      action: fc.constantFrom('confirm', 'cancel'),
+    })
+    const { AssetsStage } = await loadRemovalStage()
+    const React = nodeRequire('react')
+    const { createRoot } = nodeRequire('react-dom/client')
+    const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>')
+    const priorWindow = globalThis.window
+    const priorDocument = globalThis.document
+    const priorActEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT
+    const priorFeed = globalThis.__testStageFeed
+    globalThis.window = dom.window
+    globalThis.document = dom.window.document
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true
+    const container = dom.window.document.getElementById('root')
+    const root = createRoot(container)
+    let key = 0
+    try {
+      await fc.assert(fc.asyncProperty(selections, async ({ count, language, name, action }) => {
+        const ids = Array.from({ length: count }, (_, index) => `asset-${index + 1}`)
+        const names = ids.map((id) => `${name} ${id}`)
+        const [firstName] = names
+        const calls = []
+        const pendingRemove = { ids, names, isBatch: count > 1 }
+        globalThis.__testStageFeed = {
+          ...removalFeed(pendingRemove),
+          handleConfirmDelete: () => { calls.push('confirm') },
+          setPendingRemove: (next) => {
+            assert.equal(next, null)
+            calls.push('cancel')
+          },
+        }
+        const english = language === 'en'
+        const messages = new Map(Object.entries(english ? en : zh))
+        const t = (label) => messages.get(label) ?? label
+        await React.act(async () => {
+          root.render(React.createElement(AssetsStage, { key: ++key, t, productT: t, visible: false }))
+        })
+        const title = container.querySelector('[data-confirm-title]')?.textContent
+        const detail = container.querySelector('[data-confirm-message]')?.textContent
+        if (count === 1) {
+          assert.equal(title, english ? `Remove "${firstName}" from library?` : `确认从资产库移除「${firstName}」？`)
+          assert.ok(detail?.includes(firstName), 'the single-item message must preserve the literal name')
+        } else {
+          assert.equal(title, english ? `Remove these ${count} items from library?` : `确认从资产库移除这 ${count} 项？`)
+          assert.ok(detail?.includes(english ? `${count} managed library copies` : `这 ${count} 项`))
+          assert.equal(detail.includes(firstName), false)
+        }
+        const confirm = container.querySelector('[data-confirm-ok]')
+        const cancel = container.querySelector('[data-confirm-cancel]')
+        assert.equal(confirm?.textContent, english ? 'Remove' : '确认移除')
+        assert.equal(cancel?.textContent, english ? 'Cancel' : '取消')
+        await React.act(async () => { (action === 'confirm' ? confirm : cancel).click() })
+        assert.deepEqual(calls, [action])
+      }), { seed: 519, numRuns: 14, examples: [
+        [{ count: 2, language: 'zh', name: '角色 $& 01', action: 'confirm' }],
+        [{ count: 2, language: 'en', name: '角色 $& 01', action: 'cancel' }],
+        [{ count: 1, language: 'en', name: '角色 $& 01', action: 'confirm' }],
+      ] })
+    } finally {
+      await React.act(async () => { root.unmount() })
+      dom.window.close()
+      globalThis.window = priorWindow
+      globalThis.document = priorDocument
+      globalThis.IS_REACT_ACT_ENVIRONMENT = priorActEnvironment
+      globalThis.__testStageFeed = priorFeed
+    }
+  })
+
   it('renders single-vs-batch removal ConfirmModal copy with linked asset name and verbatim $& characters in ProductTab and AssetsStage', async () => {
     const React = nodeRequire('react')
     const { createRoot } = nodeRequire('react-dom/client')
@@ -1520,67 +1775,10 @@ describe('UX overhaul regression: omnimux-assets', () => {
         '仅从产品库移除引用，本地磁盘源文件不受影响。（关联资产：A$&B 套装）',
       )
 
-      const { AssetsStage } = await loadBundledClientModule('AssetsStage.jsx', {
-        './icons.jsx': 'export const ChatIcon = () => null; export const GridIcon = () => null; export const ListIcon = () => null; export const PlusIcon = () => null',
-        './AddAssetDialog.jsx': 'export const AddAssetDialog = () => null; export const ASSET_TYPE_KEYS = ["character"]',
-        './AssetBrowse.jsx': 'export const AssetBrowse = () => null',
-        './AssetGrid.jsx': 'export const AssetGrid = () => null',
-        './AssetDetail.jsx': 'export const AssetDetail = () => null',
-        './AssetPreviewModal.jsx': 'export const AssetPreviewModal = () => null',
-        './asset-routing.js': 'export const isEditableTextPreview = () => false',
-        './recipe-batch-helpers.js': 'export const isRecipeAsset = () => false',
-        './RecipeBatchModal.jsx': 'export const RecipeBatchModal = () => null',
-        './text-editor/AssetTextEditorModal.jsx': 'export const AssetTextEditorModal = () => null',
-        './CloudAssetsView.jsx': 'export const CloudAssetsView = () => null',
-        './cloud-preview.js': 'export const cloudAssetToPreviewItem = () => null',
-        './use-cloud-save.js': 'export const useCloudSave = () => ({ savedIds: new Set(), savingIds: new Set(), notice: "", save: () => {} })',
-        './feed-helpers.js': 'export const computeEmptyState = () => ({ title: "", description: "" })',
-        './add-to-chat.js': 'export const addAssetToConversation = () => {}',
-        './api.js': 'export const revealAssetEntry = () => {}',
-        './styles.js': 'export const injectAssetsStyles = () => {}',
-        './use-assets-feed.js': 'export const useAssetsFeed = () => globalThis.__testStageFeed',
-        './use-cloud-manifest.js': 'export const prefetchCloudManifest = () => {}',
-        './ProductCategoryNav.jsx': 'export const ProductCategoryNav = () => null',
-        './ProductTab.jsx': 'export const ProductTab = () => null',
-        'omnimux-products/ui': 'export const ProductFormPage = () => null',
-        './CreateProductMenu.jsx': 'export const CreateProductMenu = () => null',
-        './GenerationsView.jsx': 'export const GenerationsCategoryNav = () => null; export const GenerationsView = () => null',
-      })
-
-      const baseFeed = (pendingRemove) => ({
-        assets: [],
-        visible: [],
-        filterType: 'character',
-        query: '',
-        viewMode: 'grid',
-        sortKey: 'updated',
-        error: '',
-        formError: '',
-        busy: false,
-        creating: null,
-        detail: null,
-        selectedIds: new Set(),
-        selectedCount: 0,
-        selecting: false,
-        pendingRemove,
-        clearSelection: () => {},
-        setCreating: () => {},
-        setError: () => {},
-        setFilterType: () => {},
-        setFormError: () => {},
-        setQuery: () => {},
-        setViewMode: () => {},
-        setPendingRemove: () => {},
-        handleCreate: () => {},
-        handlePick: () => {},
-        handleSaveDetail: () => {},
-        handleConfirmDelete: () => {},
-        handleOpenBatchDelete: () => {},
-        refreshState: () => {},
-      })
+      const { AssetsStage } = await loadRemovalStage()
 
       // Even if a stale isBatch: true flag is passed with 1 id, ConfirmRemoveDialogItem must use the single-item copy.
-      globalThis.__testStageFeed = baseFeed({ ids: ['a1'], names: ['角色 $& 01'], isBatch: true })
+      globalThis.__testStageFeed = removalFeed({ ids: ['a1'], names: ['角色 $& 01'], isBatch: true })
       await React.act(async () => {
         root.render(React.createElement(AssetsStage, { key: 'stage-single', t: assetsT, productT, visible: false }))
         await flush()
@@ -1589,7 +1787,7 @@ describe('UX overhaul regression: omnimux-assets', () => {
       assert.match(container.querySelector('[data-confirm-message]')?.textContent || '', /关联资产：角色 \$& 01/)
       assert.doesNotMatch(container.querySelector('[data-confirm-message]')?.textContent || '', /这 1 项/)
 
-      globalThis.__testStageFeed = baseFeed({ ids: ['a1', 'a2'], names: ['角色 $& 01', '角色 02'] })
+      globalThis.__testStageFeed = removalFeed({ ids: ['a1', 'a2'], names: ['角色 $& 01', '角色 02'] })
       await React.act(async () => {
         root.render(React.createElement(AssetsStage, { key: 'stage-batch', t: assetsT, productT, visible: false }))
         await flush()
@@ -1599,7 +1797,7 @@ describe('UX overhaul regression: omnimux-assets', () => {
       assert.doesNotMatch(container.querySelector('[data-confirm-message]')?.textContent || '', /角色 \$& 01|关联资产/)
 
       const assetsFallbackT = (k) => (k === 'mapping.removeHintSingle' ? k : (zh[k] ?? k))
-      globalThis.__testStageFeed = baseFeed({ ids: ['a1'], names: ['角色 $& 01'] })
+      globalThis.__testStageFeed = removalFeed({ ids: ['a1'], names: ['角色 $& 01'] })
       await React.act(async () => {
         root.render(React.createElement(AssetsStage, { key: 'stage-fallback', t: assetsFallbackT, productT, visible: false }))
         await flush()

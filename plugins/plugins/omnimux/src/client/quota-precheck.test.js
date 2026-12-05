@@ -1,5 +1,6 @@
 import test, { afterEach } from 'node:test'
 import assert from 'node:assert/strict'
+import fc from 'fast-check'
 import { quotaGuard } from 'dsh-ui-kit/quota-request'
 import { getStatus, logout, peekStatusCache, rememberLoggedInStatus, resetStatusCache } from './api-auth.js'
 import { ensureQuota, resetQuotaPrecheck, setQuotaPrecheckImpl } from './quota-precheck.js'
@@ -217,4 +218,91 @@ test('ensureQuota waits for async ensureLogin completion instead of resolving wh
   assert.equal(settled, false, 'async ensureLogin opening prompt must not resolve login() early')
   deferredCallbacks.onCancel()
   assert.deepEqual(await pending, { ok: false, reason: 'auth' })
+})
+
+test('transient verification failures never open login and a later valid balance governs quota', async (t) => {
+  // For a failed verification response followed by a signed-in response, quota uses the verified balance and never prompts login.
+  const statusCode = fc.constantFrom(502, 503, 504)
+  const balance = fc.integer({ min: 0, max: 100 })
+  let response
+  t.mock.method(globalThis, 'fetch', async url => {
+    assert.equal(url, '/omnimux/auth/status?verify=1')
+    return response
+  })
+  await fc.assert(fc.asyncProperty(statusCode, balance, async (status, quota) => {
+    resetQuotaPrecheck()
+    resetStatusCache()
+    let prompts = 0
+    setQuotaPrecheckImpl({
+      ensureLogin: ({ onCancel }) => { prompts++; onCancel() },
+      notify: () => {},
+    })
+    response = Response.json({ logged_in: false, verified: false }, { status })
+    assert.deepEqual(await ensureQuota({ userInitiated: true }), { ok: true })
+    assert.equal(prompts, 0)
+
+    response = Response.json({ logged_in: true, id: 'verified-account', quota_usd: quota })
+    assert.deepEqual(await ensureQuota({ userInitiated: true }), quota > 0
+      ? { ok: true }
+      : { ok: false, reason: 'quota' })
+    assert.equal(prompts, 0)
+  }), { seed: 633, numRuns: 24, examples: [[502, 12]] })
+})
+
+test('first verified signed-in status after an unsigned observation uses that account’s quota', async (t) => {
+  // For an unsigned observation followed by a verified account, the original check and later checks use the same verified quota.
+  const balance = fc.integer({ min: 0, max: 100 })
+  let body
+  let reads = 0
+  t.mock.method(globalThis, 'fetch', async () => { reads++; return Response.json(body) })
+  await fc.assert(fc.asyncProperty(balance, async quota => {
+    resetQuotaPrecheck()
+    resetStatusCache()
+    reads = 0
+    let prompts = 0
+    setQuotaPrecheckImpl({
+      ensureLogin: ({ onCancel }) => { prompts++; onCancel() },
+      notify: () => {},
+    })
+    body = { logged_in: false, verified: null }
+    await getStatus(false)
+    body = { logged_in: true, id: 'new-account', quota_usd: quota }
+    const expected = quota > 0 ? { ok: true } : { ok: false, reason: 'quota' }
+    assert.deepEqual(await ensureQuota(), expected)
+    assert.deepEqual(await ensureQuota(), expected)
+    assert.equal(reads, 2, 'later check must reuse the first verified balance')
+    assert.equal(prompts, 0)
+  }), { seed: 1633, numRuns: 20, examples: [[5], [0]] })
+})
+
+test('a quota precheck remains pending until an opened sign-in dialog finishes', async () => {
+  // For any number of overlapping checks, a genuinely signed-out quota check stays pending until dialog dismissal or completion.
+  const audience = fc.integer({ min: 1, max: 6 })
+  const finish = fc.constantFrom('onCancel', 'onSuccess')
+  await fc.assert(fc.asyncProperty(audience, finish, async (count, finishMethod) => {
+    resetQuotaPrecheck()
+    resetStatusCache()
+    const opened = Promise.withResolvers()
+    let prompts = 0
+    let settled = 0
+    setQuotaPrecheckImpl({
+      getStatus: async () => ({ ok: true, status: 200, body: { logged_in: false } }),
+      ensureLogin: async opts => { prompts++; opened.resolve(opts) },
+      notify: () => {},
+    })
+    const checks = Array.from({ length: count }, () => ensureQuota({ userInitiated: true }).then(result => {
+      settled++
+      return result
+    }))
+    const callbacks = await opened.promise
+    try {
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(settled, 0, 'opening the dialog is not a sign-in result')
+      assert.equal(prompts, 1)
+    } finally {
+      if (finishMethod === 'onCancel') callbacks.onCancel()
+      else callbacks.onSuccess()
+      assert.deepEqual(await Promise.all(checks), Array.from({ length: count }, () => ({ ok: false, reason: 'auth' })))
+    }
+  }), { seed: 2633, numRuns: 18, examples: [[1, 'onCancel']] })
 })

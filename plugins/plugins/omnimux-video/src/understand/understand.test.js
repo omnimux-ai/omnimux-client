@@ -271,6 +271,64 @@ describe('tool registration', () => {
     }
   })
 
+  it('for modeled analysis and reverse results, registered tools round-trip through JSON and preserve present optional values (#507)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'omnimux-video-json-property-'))
+    const video = tinyMp4(dir)
+    try {
+      for (const shotCount of [1, 2, 5]) {
+        for (const jobId of [undefined, 'job-507']) {
+          for (const hasDest of [false, true]) {
+            for (const appendix of ['', REVERSE_DATA.appendix]) {
+              const shots = Array.from({ length: shotCount }, (_, index) => ({
+                ...ANALYZE_DATA.shots[0],
+                index: index + 1,
+                time_range: `${2 * index}-${2 * index + 2}s`,
+                start_seconds: 2 * index,
+                end_seconds: 2 * index + 2,
+              }))
+              const analysis = { ...ANALYZE_DATA, shots }
+              const reverse = { ...REVERSE_DATA, appendix }
+              const tools = new Map()
+              apply({
+                tools: { register(tool) { tools.set(tool.name, tool) } },
+                provide() {},
+                get(name) {
+                  if (name !== 'headlessSkill') return undefined
+                  return fakeHeadless(async ({ skillName }) => ({
+                    mode: 'live',
+                    jobId,
+                    data: skillName === 'video-analyze'
+                      ? { ...analysis, extra: undefined, drift: -0 }
+                      : { ...reverse, extra: undefined },
+                  }))
+                },
+              })
+              const dest = hasDest ? join(dir, 'report.txt') : undefined
+              const appendixDest = hasDest && appendix ? join(dir, 'appendix.txt') : undefined
+              const analyzed = await tools.get('video_analyze').execute({ video, dest })
+              const reversed = await tools.get('video_reverse_prompt').execute({ video, dest, appendix_dest: appendixDest })
+              assert.deepEqual(JSON.parse(JSON.stringify(analyzed)), analyzed, 'registered analysis result must round-trip')
+              assert.deepEqual(JSON.parse(JSON.stringify(reversed)), reversed, 'registered reverse result must round-trip')
+              assert.deepEqual(analyzed.data, { ...analysis, drift: 0 })
+              assert.deepEqual(reversed.data, reverse)
+              for (const result of [analyzed, reversed]) {
+                assert.equal(Object.hasOwn(result, 'jobId'), jobId !== undefined)
+                assert.equal(result.jobId, jobId)
+                assert.equal(Object.hasOwn(result, 'dest'), hasDest)
+                assert.equal(result.dest, dest)
+              }
+              assert.equal(reversed.appendix, appendix || undefined)
+              assert.equal(reversed.appendixDest, appendixDest)
+              if (appendixDest) assert.equal(readFileSync(appendixDest, 'utf8'), reversed.appendix)
+            }
+          }
+        }
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('declares tools injection (not textComplete) and executes through ctx.get("headlessSkill")', async () => {
     const { inject } = await import('../index.js')
     assert.ok(Array.isArray(inject))

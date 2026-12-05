@@ -113,6 +113,7 @@
     "test:agents-skills": "node --test scripts/verify-agents-skills-symlinks.test.mjs"
   },
   "devDependencies": {
+    "fast-check": "4.9.0",
     "@deepseek-ai/dsh-client-store": "0.2.3-alpha.2",
     "@deepseek-ai/dsh-util-code-language": "0.2.3-alpha.2",
     "@deepseek-ai/dsh-util-workspace-path": "0.2.3-alpha.2",

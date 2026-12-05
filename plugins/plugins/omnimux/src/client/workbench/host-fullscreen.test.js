@@ -7,6 +7,7 @@
 
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
+import fc from 'fast-check'
 import { JSDOM } from 'jsdom'
 import {
   HOST_FULLSCREEN_MIRROR_SELECTOR,
@@ -293,4 +294,37 @@ test('同帧连续两次调用 enterHostRightSidebarFullscreen 仅触发一次 t
   await Promise.resolve()
   assert.equal(enterHostRightSidebarFullscreen(doc), true)
   assert.equal(clicked, 2, '微任务结束后允许下一次显式进入全屏')
+})
+
+test('same-frame bursts request only one native mode click per DOM commit', async () => {
+  // For bursts of identical expand or exit commands, the pending host toggle is clicked once and can be used again after commit.
+  const bursts = fc.array(fc.integer({ min: 2, max: 9 }), { minLength: 1, maxLength: 6 })
+  const startMode = fc.constantFrom('fullscreen', 'push')
+  await fc.assert(fc.asyncProperty(bursts, startMode, async (sequence, currentMode) => {
+    const doc = setupDom(`<div data-sidebar-right-panel="${currentMode}" data-sidebar-right-open>
+      <button data-sidebar-right-mode="push"></button>
+      <button data-sidebar-right-mode="fullscreen"></button>
+    </div>`)
+    const panel = findHostRightPanel(doc)
+    let clicks = 0
+    for (const button of panel.querySelectorAll('button')) {
+      button.addEventListener('click', () => {
+        clicks++
+        queueMicrotask(() => panel.setAttribute('data-sidebar-right-panel', button.dataset.sidebarRightMode))
+      })
+    }
+    try {
+      for (const [index, callers] of sequence.entries()) {
+        const targetMode = currentMode === 'fullscreen' ? 'push' : 'fullscreen'
+        const requestMode = targetMode === 'push' ? exitHostRightSidebarFullscreen : enterHostRightSidebarFullscreen
+        for (let i = 0; i < callers; i++) assert.equal(requestMode(doc), true)
+        assert.equal(clicks, index + 1, 'more than one native click in a single frame')
+        await Promise.resolve()
+        assert.equal(panel.dataset.sidebarRightPanel, targetMode)
+        currentMode = targetMode
+      }
+    } finally {
+      doc.defaultView.close()
+    }
+  }), { seed: 504, numRuns: 20, examples: [[[2], 'fullscreen'], [[2], 'push']] })
 })

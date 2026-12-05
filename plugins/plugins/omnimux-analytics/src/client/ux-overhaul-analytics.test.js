@@ -272,3 +272,104 @@ describe('omnimux-analytics UX overhaul (Issue #432)', () => {
     }
   })
 })
+
+it('property #532: the legacy analytics stage disables export for blocked reports and disables sync without a signed-in account', async () => {
+  const prevMock = process.env.OMNIMUX_ANALYTICS_MOCK
+  const prevFetch = globalThis.fetch
+  const prevQuota = window.__omnimuxQuota
+  delete process.env.OMNIMUX_ANALYTICS_MOCK
+  window.__omnimuxQuota = { ensureQuota: () => ({ ok: true }) }
+
+  try {
+    const { AnalyticsStage } = loadModule('./AnalyticsStage.jsx')
+    const { DASHBOARD_FIXTURE } = loadModule('./api.js')
+    const reports = [
+      { code: 'fetch_failed', status: 503, sync: true },
+      { code: 'unauthorized', status: 401, sync: false },
+      { code: 'no_accounts', status: 200, sync: false },
+      { code: 'no_data', status: 200, sync: true },
+      { code: null, status: 200, sync: true },
+    ]
+    for (const t of [tZh, tEn]) {
+      for (const { code, status, sync } of reports) {
+        globalThis.fetch = async () => ({
+          ok: status === 200,
+          status,
+          headers: { get: () => 'application/json' },
+          json: async () => status === 200
+            ? { ...DASHBOARD_FIXTURE, emptyState: code ? { code } : null }
+            : { error: 'fixture report failed' },
+        })
+        const ui = mount(h(AnalyticsStage, { t, visible: true }))
+        try {
+          await flushUi()
+          if (code) assert.ok(ui.host.querySelector(`[data-code="${code}"]`))
+          assert.equal(Boolean(ui.host.querySelector('.omnimux-analytics-stage-filter')), code === null)
+          const exportButton = ui.host.querySelector(`[aria-label="${t('export')}"]`)
+          const syncButton = ui.host.querySelector('.omnimux-analytics-sync button')
+          assert.ok(exportButton)
+          assert.ok(syncButton)
+          assert.equal(exportButton.disabled, code !== null, `export for ${code}`)
+          assert.equal(syncButton.disabled, !sync, `sync for ${code}`)
+        } finally {
+          ui.close()
+        }
+      }
+    }
+  } finally {
+    globalThis.fetch = prevFetch
+    window.__omnimuxQuota = prevQuota
+    if (prevMock !== undefined) process.env.OMNIMUX_ANALYTICS_MOCK = prevMock
+  }
+})
+
+it('property #532: legacy analytics uses localized recovery messages for empty states and warning banners regardless of backend detail', () => {
+  const { EmptyState, Banner } = loadModule('./components/EmptyState.jsx')
+  for (const t of [tZh, tEn]) {
+    for (const { Component, code, messageKey, action } of [
+      { Component: EmptyState, code: 'fetch_failed', messageKey: 'description', action: 'retry' },
+      { Component: EmptyState, code: 'unauthorized', messageKey: 'description', action: 'login' },
+      { Component: Banner, code: 'network_error', messageKey: 'title', action: 'retry' },
+      { Component: Banner, code: 'auth_expired', messageKey: 'title', action: 'reauth' },
+    ]) {
+      for (const detail of ['Fixture service unavailable', '夹具接口错误']) {
+        const actions = []
+        const ui = mount(h(Component, { t, hint: { code, action, detail }, onAction: (entry) => actions.push(entry) }))
+        try {
+          assert.ok(ui.host.textContent.includes(t(`empty.${code}.${messageKey}`)))
+          assert.equal(ui.host.textContent.includes(detail), false)
+          act(() => { ui.host.querySelector('button').click() })
+          assert.deepEqual(actions, [action])
+        } finally {
+          ui.close()
+        }
+      }
+    }
+  }
+})
+
+it('property #532: all legacy analytics cadence brackets follow the selected locale in chart order', () => {
+  const { StrategyCharts } = loadModule('./components/StrategyCharts.jsx')
+  for (const { locale, t } of [{ locale: 'en-US', t: tEn }, { locale: 'zh-CN', t: tZh }]) {
+    const entries = [['1-5/wk', 'low'], ['6-10/wk', 'mid'], ['11+/wk', 'high']]
+    for (const ordered of [entries, [...entries].reverse()]) {
+      const ui = mount(h(StrategyCharts, {
+        t,
+        locale,
+        strategy: {
+          cadence: {
+            brackets: ordered.map(([key]) => key),
+            series: [{ platform: 'tiktok', erPercentPoints: [1.1, 2.3, 1.8] }],
+          },
+        },
+      }))
+      try {
+        const expected = ordered.map(([, label]) => t(`charts.bracket.${label}`))
+        const labels = [...ui.host.querySelectorAll('svg text')].map((element) => element.textContent)
+        assert.deepEqual(labels.filter((label) => expected.includes(label)), expected)
+      } finally {
+        ui.close()
+      }
+    }
+  }
+})

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
+import fc from 'fast-check'
 import {
   getIdentitySnapshot,
   subscribeIdentity,
@@ -233,4 +234,37 @@ it('502 self_failed drops statusCache without bumping statusGeneration or flippi
   assert.equal(getStatusGeneration(), generationBefore, '502 self_failed must not bump statusGeneration')
   assert.equal(getIdentitySnapshot(), identityBefore, '502 self_failed must not flip signed-in identity to logged out')
   assert.equal(identityChanges.length, 0)
+})
+
+
+it('unsuccessful verification preserves the account identity through retries', async t => {
+  // For signed-in status followed by transient verification failures, each failure clears cached status and preserves identity and generation.
+  const failures = fc.array(fc.constantFrom(502, 503, 504), { minLength: 1, maxLength: 5 })
+  let reply
+  t.mock.method(globalThis, 'fetch', async () => reply)
+  await fc.assert(fc.asyncProperty(failures, async statuses => {
+    resetStatusCache()
+    const account = { logged_in: true, id: 7, username: 'ada' }
+    rememberLoggedInStatus(account)
+    const identity = getIdentitySnapshot()
+    const generation = getStatusGeneration()
+    const changes = []
+    const stop = subscribeIdentity(() => changes.push(getIdentitySnapshot()))
+    try {
+      for (const status of statuses) {
+        reply = jsonResponse({ logged_in: false, verified: false }, { ok: false, status })
+        assert.equal((await getStatus(true)).status, status)
+        assert.equal(peekStatusCache(), null)
+        assert.equal(getIdentitySnapshot(), identity)
+        assert.equal(getStatusGeneration(), generation)
+      }
+      reply = jsonResponse({ ...account, quota_usd: 5 })
+      assert.deepEqual((await getStatus(true)).body, { ...account, quota_usd: 5 })
+      assert.equal(getIdentitySnapshot(), identity)
+      assert.deepEqual(changes, [])
+    } finally {
+      stop()
+      resetStatusCache()
+    }
+  }), { seed: 3633, numRuns: 16, examples: [[[502]]] })
 })

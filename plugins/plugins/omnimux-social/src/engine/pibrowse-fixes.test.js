@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import fc from 'fast-check'
 import { EventEmitter } from 'node:events'
 import { chmod, mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer as createHttpServer } from 'node:http'
@@ -437,11 +438,26 @@ describe('Stage 1 regression tests for PiBrowse fixes #1, #2, and #3 (v0.5.5 con
     assert.match(mapped.message, /Chromium|Core|内核/)
   })
 
+  // For valid DevToolsActivePort records, openUrl reads the same profile's page
+  // and reconnects that profile using the record when IPC omits the endpoint.
   it('uses page.read IPC instead of pages.list, defaults cdp=true, reuses running profiles, and resolves DevToolsActivePort', async () => {
+    const launchCases = fc.record({
+      port: fc.integer({ min: 9000, max: 9999 }),
+      profileId: fc.nat(99).map((n) => `prof_case_${n}`),
+      browserId: fc.nat(99).map((n) => `uuid-${n}`),
+      background: fc.boolean(),
+    })
+    await fc.assert(fc.asyncProperty(launchCases, assertPageLaunch), {
+      seed: 594, numRuns: 10,
+      examples: [[{ port: 9559, profileId: 'prof_live', browserId: 'port-file-uuid', background: true }]],
+    })
+  })
+
+  async function assertPageLaunch({ port, profileId, browserId, background }) {
     const dir = await makeDir()
-    const profileDir = join(dir, 'data', 'profiles', 'prof_live')
+    const profileDir = join(dir, 'data', 'profiles', profileId)
     await mkdir(profileDir, { recursive: true, mode: 0o700 })
-    await writeFile(join(profileDir, 'DevToolsActivePort'), '9559\n/devtools/browser/port-file-uuid\n')
+    await writeFile(join(profileDir, 'DevToolsActivePort'), `${port}\n/devtools/browser/${browserId}\n`)
 
     const ipcCalls = []
     let launchCount = 0
@@ -473,25 +489,28 @@ describe('Stage 1 regression tests for PiBrowse fixes #1, #2, and #3 (v0.5.5 con
         },
       },
       installer: { getStatus: () => ({ state: 'idle' }) },
-      sidecar: { getStatus: () => ({ running: true }), start: async () => ({ running: true }) },
+      sidecar: { getStatus: () => ({ running: true }), start: async () => ({ running: true }), dispose: async () => {} },
       mcpBridge: { getStatus: () => ({ registered: true }), probe: async () => ({}), reconnect: async () => ({}), dispose: () => {} },
       cdpConnectRetries: 2,
       cdpConnectDelayMs: 5,
     })
 
-    const opened = await driver.openUrl({ profileId: 'prof_live', url: 'https://www.tiktok.com/', background: true })
-    assert.equal(opened.ok, true)
-    assert.equal(opened.reused, false)
-    assert.equal(opened.pages.length, 1)
-    assert.equal(ipcCalls.some((c) => c.method === 'pages.list'), false, 'must NEVER call nonexistent pages.list')
-    assert.ok(ipcCalls.some((c) => c.method === 'profile.launch' && c.params.cdp === true && c.params.background === true))
-    assert.ok(ipcCalls.some((c) => c.method === 'page.read' && c.params.id === 'prof_live'))
+    try {
+      const opened = await driver.openUrl({ profileId, url: 'https://www.tiktok.com/', background })
+      assert.equal(opened.ok, true)
+      assert.equal(opened.reused, false)
+      assert.equal(opened.pages.length, 1)
+      assert.equal(ipcCalls.some((c) => c.method === 'pages.list'), false, 'must NEVER call nonexistent pages.list')
+      assert.ok(ipcCalls.some((c) => c.method === 'profile.launch' && c.params.cdp === true && c.params.background === background))
+      assert.ok(ipcCalls.some((c) => c.method === 'page.read' && c.params.id === profileId))
 
-    // Reusing an already-running container succeeds cleanly without throwing
-    const reused = await driver.openUrl({ profileId: 'prof_live', url: 'https://x.com/compose/post', background: false })
-    assert.equal(reused.ok, true)
-    assert.equal(reused.reused, true)
-    assert.equal(reused.launch.wsEndpoint, 'ws://127.0.0.1:9559/devtools/browser/port-file-uuid')
-    assert.ok(ipcCalls.some((c) => c.method === 'page.navigate' && c.params.url === 'https://x.com/compose/post'))
-  })
+      const reused = await driver.openUrl({ profileId, url: 'https://x.com/compose/post', background: !background })
+      assert.equal(reused.ok, true)
+      assert.equal(reused.reused, true)
+      assert.equal(reused.launch.wsEndpoint, `ws://127.0.0.1:${port}/devtools/browser/${browserId}`)
+      assert.ok(ipcCalls.some((c) => c.method === 'page.navigate' && c.params.url === 'https://x.com/compose/post'))
+    } finally {
+      await driver.dispose()
+    }
+  }
 })
