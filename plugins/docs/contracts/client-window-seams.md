@@ -77,8 +77,8 @@ OmniMux 客户端插件分别独立打包为单文件 `lib/client.js`（由宿�
 | `__omnimuxInspirationPreview` | `plugins/plugins/omnimux-inspiration/src/client/preview-service.jsx` | `omnimux` (`TrendingDetailModal.jsx`)、`omnimux-inspiration` | 灵感详情预览弹窗跨插件调用入口 | `active` |
 | `__omnimuxAssetHubNavStore` | `plugins/plugins/omnimux/src/client/workbench/asset-hub-store.js` | `omnimux` 与 `omnimux-assets`（通过 `asset-hub-store.js`） | 资产中心导航状态跨包单例，避免 `omnimux` 与 `omnimux-assets` 双份打包后状态分裂 | `deprecation-candidate` |
 | `__omnimuxProductsIntent` | 历史外部/旧跳转方写入（当前仓内无活跃写入方） | `omnimux-assets` (`AssetsStage.jsx` 读取后一次性删除) | 商品库并入资产库后的历史一次性页签跳转意图兼容读取点 | `legacy-compat` |
-| `__omnimuxOpenAppTab` | `plugins/plugins/omnimux-workflow/src/client/projects/projectCanvas.js` | `omnimux` (`open-app.js`)、`omnimux-workflow` (`PublishWizardModal*.tsx`) | 打开已发布应用页签的快捷桥接函数 | `active` |
-| `__omnimuxBetterSidebar` | `plugins/plugins/omnimux-workflow/src/client/projects/projectCanvas.js` | `omnimux` (`open-app.js`)、`omnimux-workflow` (`PublishWizardModal.tsx`) | 缓存的宿主 `betterSidebar` 服务引用 | `legacy-compat` |
+| `__omnimuxOpenAppTab` | `plugins/plugins/omnimux-workflow/src/client/projects/projectCanvas.js` | `omnimux` (`open-app.js`)、`omnimux-workflow` (`PublishWizardModalV2.tsx`) | 打开已发布应用页签的快捷桥接函数 | `active` |
+| `__omnimuxBetterSidebar` | `plugins/plugins/omnimux-workflow/src/client/projects/projectCanvas.js` | `omnimux` (`open-app.js`) | 缓存的宿主 `betterSidebar` 服务引用 | `legacy-compat` |
 
 ## 四、历史宿主兼容兜底与内部幂等守卫标记（5 项）
 

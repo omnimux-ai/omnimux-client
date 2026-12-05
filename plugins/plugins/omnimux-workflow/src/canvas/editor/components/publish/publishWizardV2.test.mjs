@@ -302,11 +302,12 @@ test('PublishWizardModalV2 交互流转：名称必填闸门、分类胶囊、St
     let closed = 0;
     const key = 'omnimux_apps_manifests';
     const legacy = { appId: 'app_legacy', schemaVersion: '1.0', metadata: { name: '旧应用', category: 'video' } };
+    const existing = { app_legacy: legacy };
     const notifications = [];
     const opened = [];
-    window.localStorage.setItem(key, JSON.stringify({ [legacy.appId]: legacy }));
+    window.localStorage.setItem(key, JSON.stringify(existing));
     window.addEventListener('omnimux-app-tabs-changed', ({ detail }) => {
-      notifications.push({ id: detail.id, stored: JSON.parse(window.localStorage.getItem(key))[detail.id] });
+      notifications.push({ id: detail.id, stored: JSON.parse(window.localStorage.getItem(key)) });
     });
     window.__omnimuxOpenAppTab = (manifest) => opened.push(manifest);
     view = await renderModal(props({ onClose: () => { closed += 1; }, onPublished: (manifest) => { publishedManifest = manifest; } }));
@@ -340,7 +341,7 @@ test('PublishWizardModalV2 交互流转：名称必填闸门、分类胶囊、St
     await act(async () => {
       byText(dialog, '发布').click();
     });
-    assert.deepEqual(JSON.parse(window.localStorage.getItem(key)), { [legacy.appId]: legacy });
+    assert.deepEqual(JSON.parse(window.localStorage.getItem(key)), existing);
     assert.deepEqual(notifications, []);
     assert.deepEqual(opened, []);
     assert.equal(publishedManifest, null);
@@ -362,9 +363,10 @@ test('PublishWizardModalV2 交互流转：名称必填闸门、分类胶囊、St
     assert.equal(publishedManifest.metadata.category, 'image');
     assert.equal(publishedManifest.verification.simulated, false);
     const storedManifest = JSON.parse(JSON.stringify(publishedManifest));
-    assert.deepEqual(notifications, [{ id: publishedManifest.appId, stored: storedManifest }]);
+    const expectedList = Object.fromEntries([[legacy.appId, legacy], [publishedManifest.appId, storedManifest]]);
+    assert.deepEqual(notifications, [{ id: publishedManifest.appId, stored: expectedList }]);
     assert.deepEqual(opened, [publishedManifest]);
-    assert.deepEqual(JSON.parse(window.localStorage.getItem(key)), { [legacy.appId]: legacy, [publishedManifest.appId]: storedManifest });
+    assert.deepEqual(JSON.parse(window.localStorage.getItem(key)), expectedList);
     assert.equal(closed, 1);
     assert.equal(toastCalls.at(-1)?.msg, '已发布');
 

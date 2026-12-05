@@ -3,7 +3,7 @@
  *
  * 唯一真实落点：浏览器 `localStorage['omnimux_apps_manifests']`，
  * 结构 `Record<appId, ApplicationManifest>`；写入方是创作画布的发布向导
- * （`src/canvas/editor/components/publish/PublishWizardModal.tsx`）。
+ * （`src/canvas/editor/components/publish/PublishWizardModalV2.tsx`）。
  *
  * 官方随包内置应用是**另一个**数据源，只走 `omnimux-apps` 的只读 HTTP 缝
  * （见 `builtinApps.js`，`GET /omnimux-apps/api/apps`）；它们从不写这份 localStorage，

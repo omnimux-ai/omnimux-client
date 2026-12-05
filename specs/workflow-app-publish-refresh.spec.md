@@ -35,3 +35,46 @@
 ## 修复阶段的浏览器对照
 
 同一个已挂载列表在发布时处于隐藏态。基线确认 1.1 已持久化后等待约 2.4 秒，新卡仍缺席。仅应用两处修复后，挂载列表在第一轮 DOM 查询时已有新卡，随后实际打开新旧卡片。此对照运行时旧向导代码仍在。
+
+## 旧标准变更
+
+退役向导的暴露候选、固定字段生成、同名确认、反向可达剪枝及步骤布局随旧创作入口移除。新版的输入与输出分析、持久化和宿主打开动作由 `publishPlanAnalyzer.test.mjs`、`publishWizardV2.test.mjs` 及真实浏览器覆盖。
+
+`topologyAnalyzer.test.mjs` 保留图排列、拓扑变化和现行哈希，新增旧图的固定摘要。导入素材节点的双语文案、拖拽、键盘和按钮传播断言移至 `nodeEmptyStateImport.test.mjs`。
+
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/isolatedNodesPruning.test.mjs` :: `Suite 1: i18n 锁定文案与插值契约`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/isolatedNodesPruning.test.mjs` :: `Suite 2: NodeEmptyState.tsx 交互解绑与独立按钮热区契约`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/isolatedNodesPruning.test.mjs` :: `Suite 3: 拓扑分析有效终点、逆向 BFS 可达闭包与剪枝算法`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/isolatedNodesPruning.test.mjs` :: `Suite 4: PublishWizardModal.tsx Step 2 剪枝提示条实装`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/isolatedNodesPruning.test.mjs` :: `严格遵循产品经理锁定字典文案，零多余装饰与 Emoji`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/isolatedNodesPruning.test.mjs` :: `中英文数字典 100% 补齐产品经理锁定的 3 条字典`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/isolatedNodesPruning.test.mjs` :: `仅当 analysis.prunedNodeCount > 0 时条件渲染提示条`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/isolatedNodesPruning.test.mjs` :: `卡片内部包含独立操作按钮，携带 nodrag 与 stopPropagation 冒泡拦截`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/isolatedNodesPruning.test.mjs` :: `孤立节点的添加、修改或删除不改变 workflowHash（哈希一致性）`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/isolatedNodesPruning.test.mjs` :: `完全孤立无连线图做好边界兼容，零异常并保留兼容活跃态`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/isolatedNodesPruning.test.mjs` :: `引入 useT 并消费 wizard.step2.pruneNotice.bar`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/isolatedNodesPruning.test.mjs` :: `提示条插值替换行为符合预期`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/isolatedNodesPruning.test.mjs` :: `根容器彻底移除 nodrag，解除卡片主体拖拽阻断`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/isolatedNodesPruning.test.mjs` :: `根容器移除直接绑定的 onClick / onKeyDown / role / tabIndex，允许冒泡选择与位移`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/isolatedNodesPruning.test.mjs` :: `独立验证 computeReverseReachability 算法函数闭包能力`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/isolatedNodesPruning.test.mjs` :: `识别有效终点（排除入度为 0 且出度为 0 的纯孤立节点）并正确计算剪枝节点`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/isolatedNodesPruning.test.mjs` :: `遵循现代 SaaS 极简规范，中性微弱底色，零感叹号`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/publishWizard.test.mjs` :: `T03.1: Analysis correctly extracts root vs downstream inputs and category suggestion`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/publishWizard.test.mjs` :: `T03.2: Generates strictly valid ApplicationManifest from exposed inputs`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/publishWizard.test.mjs` :: `T03.3: Dispatches omnimux-app-tabs-changed and omnimux-app-open events upon publish`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/publishWizard.test.mjs` :: `T03.4: Category is restricted to strictly video | image | audio (no agent)`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/publishWizard.test.mjs` :: `T03.5: Prevents scroll jitter and canvas pan propagation in modal and Step 2 container`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/publishWizard.test.mjs` :: `T03.6: Keeps author-fixed candidates out of the form and inside the fixed summary`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/publishWizard.test.mjs` :: `T03.6: PublishWizardModal 源码契约支持同名冲突检测、覆盖确认弹窗与 isUserOverridden 标记`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/publishWizard.test.mjs` :: `T03.7: Publish flow feeds every candidate to the form generator so the fixed summary survives`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/publishWizard.test.mjs` :: `T03: Canvas Workflow Publishing Wizard & Tab Dispatch`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/topologyAnalyzer.test.mjs` :: `T01.1: Computes InDegree and OutDegree correctly across linear and branching graphs`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/topologyAnalyzer.test.mjs` :: `T01.2: Root nodes (inDegree === 0) default to mandatory core inputs (isExposed: true, isRequired: true)`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/topologyAnalyzer.test.mjs` :: `T01.3: Non-root nodes (inDegree > 0) default to unexposed and extract unwired slots & parameters`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/topologyAnalyzer.test.mjs` :: `T01.4: Derives correct category suggestion based on terminal nodes`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/topologyAnalyzer.test.mjs` :: `T01.4b: Returns null category when no terminal node exposes a media materialType`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/topologyAnalyzer.test.mjs` :: `T01.5: Computes deterministic workflowHash for graph topology`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/topologyAnalyzer.test.mjs` :: `T01.6: generateFormConfig builds valid RestrictedJsonSchema, fieldMappings, and demoSnapshot`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/topologyAnalyzer.test.mjs` :: `T01.7: Candidate grouping and recommended defaults follow the approved exposure rules`
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/topologyAnalyzer.test.mjs` :: `T01.8: Internal params never reach the form or the fixed summary`
+- `plugins/plugins/omnimux-workflow/src/client/projects/appTab.test.mjs` :: `PublishWizardModal.tsx: 源码契约在发布成功后调度打开 AppTab`
