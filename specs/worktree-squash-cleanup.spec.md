@@ -64,6 +64,14 @@
 - 撤回后失败：在 `06ad0ae1` 运行 `preserves a nested Git worktree from another repository` 和 `ship --keep-worktree accepts a task containing a nested worktree`。前者错误删除，后者错误拒绝，退出码断言均失败。
 - 恢复后通过：三个清理入口均保留外仓子任务及父任务。同仓嵌套且显式保留时 `ship` 返回成功，两棵工作树及未提交内容保留。
 
+### 批量清理误把嵌套任务当作顶层任务
+
+- 输入范围：父子工作树分别压缩合入，父工作树包含子工作树。子任务有被 Git 忽略的本地草稿，正常 `git status` 为空。
+- 性质：父任务因包含子工作树而无法清理时，`clean` 应始终保留父子工作树、两条分支和子任务草稿，即使子任务有独立合入证明。
+- 属性用例：`plugins/scripts/worktree-primary-cleanliness.test.mjs`
+- 撤回后失败：在 `c291711c` 运行 `batch clean retains an independently landed nested task`。`clean` 保留了父工作树，却单独删除了子工作树，草稿存在性断言失败。
+- 恢复后通过：同一夹具中，`clean` 不把嵌套路径列为独立任务，草稿、Git 登记和两条分支均保留。
+
 ### 批量清理回收离线的分离工作树索引
 
 - 输入范围：启用 SAG 回收，Git 仍登记的分离 HEAD 工作树暂时离线，另有一份归属本仓且未登记的孤儿索引。

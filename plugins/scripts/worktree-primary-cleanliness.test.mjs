@@ -501,6 +501,51 @@ test('verified squash cleanup: ship --keep-worktree accepts a task containing a 
   assert.equal(readFileSync(join(nested, 'unsaved.txt'), 'utf8'), 'child draft\n')
 })
 
+test('verified squash cleanup: batch clean retains an independently landed nested task', (t) => {
+  const { repo, bin, git } = createFixture(t, { withContract: false })
+  const parent = join(repo, '.worktrees', 'parent-task')
+  const child = join(parent, '.worktrees', 'child-task')
+  const tasks = [
+    { path: parent, branch: 'agent/parent-task', number: 85, filename: 'parent.txt' },
+    { path: child, branch: 'agent/child-task', number: 86, filename: 'child.txt' },
+  ]
+  for (const task of tasks) {
+    git('worktree', 'add', '-b', task.branch, task.path)
+    writeFileSync(join(task.path, task.filename), `${task.branch}\n`)
+    git('-C', task.path, 'add', task.filename)
+    git('-C', task.path, 'commit', '-m', task.branch)
+    git('-C', task.path, 'push', '-u', 'origin', task.branch)
+    task.head = git('-C', task.path, 'rev-parse', 'HEAD')
+  }
+  for (const task of tasks) {
+    git('merge', '--squash', task.branch)
+    git('commit', '-m', `squash merge ${task.branch}`)
+    task.merge = git('rev-parse', 'HEAD')
+  }
+  git('push', 'origin', 'main')
+  tasks[1].parallel = [[tasks[0].merge, 'example/fixture', 'main', tasks[0].number]]
+  mockCleanupPr(bin, tasks)
+  const draft = join(child, '.worktrees', 'ignored-draft.txt')
+  mkdirSync(dirname(draft), { recursive: true })
+  writeFileSync(draft, 'child draft\n')
+  assert.equal(git('-C', child, 'status', '--porcelain'), '')
+
+  const result = spawnSync('/bin/bash', ['scripts/worktree.sh', 'clean'], {
+    cwd: repo,
+    encoding: 'utf8',
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, OMNIMUX_SAG_INDEX: '0' },
+  })
+  assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
+  assert.match(result.stderr, /contains a registered worktree/)
+  assert.equal(existsSync(draft), true, 'batch clean must not remove the nested task separately')
+  assert.equal(readFileSync(draft, 'utf8'), 'child draft\n')
+  const registered = git('worktree', 'list', '--porcelain', '-z').split('\0')
+  for (const { path, branch, head } of tasks) {
+    assert.ok(registered.includes(`worktree ${realpathSync(path)}`))
+    assert.equal(git('rev-parse', `refs/heads/${branch}`), head)
+  }
+})
+
 test('verified squash cleanup: batch clean preserves the index of an unavailable worktree', (t) => {
   const { fixture, repo, bin, git } = createFixture(t, { withContract: false })
   const worktree = join(repo, '.worktrees/temporarily-unavailable')

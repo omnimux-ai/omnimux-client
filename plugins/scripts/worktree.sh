@@ -1151,7 +1151,7 @@ cmd_clean() {
 }
 
 clean_one() {
-  local wt="$1" branch="$2" target="$3" github_repo="$4" head status
+  local wt="$1" branch="$2" target="$3" github_repo="$4" head status legacy_prefix
   if [ "${wt}" = "${ROOT}" ] || [ "${wt}" = "${PRIMARY_ROOT}" ]; then return 0; fi
 
   # An unavailable checkout can still own an index, even in detached HEAD.
@@ -1160,9 +1160,12 @@ clean_one() {
     return 1
   fi
 
-  # Limit the sweep to the task paths owned by this repository.
+  # Limit the sweep to immediate task directories. A child of a retained task
+  # must never be picked up as a separate batch cleanup candidate.
+  legacy_prefix="$(dirname "${PRIMARY_ROOT}")/$(basename "${PRIMARY_ROOT}")-wt-"
   case "${wt}" in
-    "${PRIMARY_WT_DIR}"/* | "$(dirname "${PRIMARY_ROOT}")/$(basename "${PRIMARY_ROOT}")-wt-"*) : ;;
+    "${PRIMARY_WT_DIR}"/*/* | "${legacy_prefix}"*/*) return 0 ;;
+    "${PRIMARY_WT_DIR}"/* | "${legacy_prefix}"*) : ;;
     *) return 0 ;;
   esac
 
