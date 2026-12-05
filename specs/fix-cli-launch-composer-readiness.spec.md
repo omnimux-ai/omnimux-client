@@ -9,8 +9,8 @@
 ## 实现边界
 
 - 安装探测、模型和授权探测、登录和文字执行共享可执行文件解析与扩展 PATH。macOS 的后台登录以参数向量调用 CLI，Terminal 回退沿用该路径、宿主 HOME 和登录 Profile。CLI-only 工具选择继续支持恢复 CLI 默认模型。
-- 本机凭据导入、原生 OAuth、继续和重试都读取 DSH `session/modelCatalog` 中所选渠道的模型组。超时保留已授权状态供重试。程序探测结果、CLI 预设和其他渠道的模型均不满足主聊天接入判定。
-- 调用 `POST /omnimux/agents/select` 可用 `requireComposer: true` 要求主聊天模型就绪后再保存。未提交该参数的本机文字工具选择仍可按 CLI 安装状态保存，响应的 `composerConnected` 只报告主聊天连接。显式空 `model` 恢复 CLI 默认值。
+- 本机凭据导入、原生 OAuth、继续和重试都读取 DSH `session/modelCatalog` 中所选渠道的模型组。复用 CLI 授权先验证并注册对应账号的 CLI 模型，Qwen Code 使用 ACP 模型目录。已注册渠道的模型尚未在主聊天可选时，保留授权和重试入口。
+- 调用 `POST /omnimux/agents/select` 可用 `requireComposer: true` 要求主聊天模型就绪后才报告连接成功。已安装的本机文字工具可以用 `requireComposer: false` 独立保存。显式空 `model` 恢复 CLI 默认值。
 - 主聊天默认模型在本机助手设置保存后写入。版本冲突或 OAuth 在模型检查期间取消时，保留此前的默认模型。
 - 常规设置可单独保存文字工具模型。通过设置页首次授权或重试主聊天时保留已保存的 CLI 模型。默认模型保存失败后，返回或重开引导仍能恢复连接。[本机 CLI 接入契约](../plugins/docs/contracts/local-agent-connection.md)
 
@@ -26,10 +26,10 @@
 
 ### 主聊天模型目录为空时仍报告授权接入成功
 
-- 输入范围：有效模拟授权，目标渠道模型目录先为空，另一个渠道可用，CLI 带有预设。随后目标渠道出现一个可选模型。
+- 输入范围：有效模拟授权，Host 路由已经注册 CLI 模型，主聊天的目标渠道目录先为空，另一个渠道可用。随后目标渠道出现一个可选模型。
 - 性质：只有目标渠道的主聊天模型就绪才报告连接成功并绑定默认模型。已存授权可直接重试，模型选择引导保留到就绪。
 - 属性用例：`plugins/plugins/omnimux/src/agents/http.test.js`
-- 撤回后失败：固定 HTTP 用例，进程内撤回空模型判定。导入接口错误返回 `ok: true`，用例在“保存授权不得完成接入”的断言处失败。
+- 撤回后失败：固定 HTTP 用例，临时改用路由注册表判定主聊天是否可用。导入接口错误返回 HTTP 200，违反空主聊天目录应返回 503 的断言。
 - 恢复后通过：同一 HTTP 用例通过。`plugins/plugins/omnimux/src/client/NativeRuntimeSetup.behavior.test.mjs` 确认列表为空时不保存引导结果，保留重试入口。
 - 相邻路径：导入和 OAuth 的固定设置冲突用例在修复前收到接入成功，修复后保留授权和原默认模型。常规设置用例验证 `model: ""` 可独立保存，重试只设置主聊天。默认写入错误用例验证失败响应，并模拟设置稍早到达界面，确认引导保留错误状态。
 
@@ -41,3 +41,7 @@
   - 原用例要求客户端二次写入 `runtimeAgentModel`。Host 已在 `/agents/select` 保存校验后的模型。替换断言核对设置界面提交模型，HTTP 和界面用例共同验证保存结果和空值语义。
 - `plugins/plugins/omnimux/src/agents/llm-route-sync.test.js` :: `activates openai-codex with transport=sse, preserves providers.omnimux, and saves default model`
   - 原用例要求路由激活函数直接保存主聊天默认值，导致助手设置冲突时出现部分写入。激活用例改为验证返回的默认模型，HTTP 导入、OAuth 和重试覆盖保存顺序、成功结果和冲突拒绝。
+- `plugins/plugins/omnimux/src/agents/http.test.js` :: `applies a refreshed CLI catalogue, withdraws an empty list, and rediscovers models`
+  - 原用例要求撤下全部模型时仍报告已连接。现核对模型清空后回到待连接，保留授权，并在重新发现模型后恢复。
+- `plugins/plugins/omnimux/src/agents/http.test.js` :: `connects Qwen using its opaque CLI model ID and releases only the host route on disconnect`
+  - 初次开启 ACP 路由时增加一次目录更新事件，让主聊天开始读取模型。用例核对连接与重新扫描各发出一次更新，并保留原有模型 ID 和断开断言。

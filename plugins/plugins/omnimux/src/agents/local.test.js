@@ -3,35 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
-import { agentTextCommand, isSafeAgentModel, probeAgentBin, probeAgentModels, resolveBinPath, runAgentText, scanLocalAgents } from './local.js'
-
-function createAgentModelFixtures() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnimux-agent-models-'))
-  try {
-    const codexPath = path.join(dir, 'models_cache.json')
-    const kimiPath = path.join(dir, 'config.toml')
-    fs.writeFileSync(codexPath, JSON.stringify({
-      models: [
-        { id: 'gpt-6-astra', visibility: 'list' },
-        { id: 'gpt-6-sol', visibility: 'list' },
-        { id: 'gpt-fixture-only', visibility: 'list' },
-        { id: 'codex-auto-review', visibility: 'hidden' },
-      ],
-    }))
-    fs.writeFileSync(kimiPath, [
-      '[models."kimi-code/k3"]',
-      'provider = "moonshot"',
-      '',
-      '[models."kimi-fixture-only"]',
-      'provider = "moonshot"',
-      '',
-    ].join('\n'))
-    return { dir, codexPath, kimiPath }
-  } catch (error) {
-    fs.rmSync(dir, { recursive: true, force: true })
-    throw error
-  }
-}
+import { agentTextCommand, isSafeAgentModel, probeAgentBin, resolveBinPath, runAgentText, scanLocalAgents } from './local.js'
 
 describe('resolveBinPath with a minimal GUI PATH', () => {
   it('finds nvm and kimi user-bin installs outside process PATH', () => {
@@ -54,100 +26,50 @@ describe('resolveBinPath with a minimal GUI PATH', () => {
 
 describe('scanLocalAgents', () => {
   it('marks only the binaries that answer --version as installed', async () => {
-    const fixtures = createAgentModelFixtures()
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnimux-agent-scan-'))
     try {
-      const claudeBinDir = path.join(fixtures.dir, '.local', 'bin')
+      const claudeBinDir = path.join(dir, '.local', 'bin')
       const claudePath = path.join(claudeBinDir, 'claude')
       fs.mkdirSync(claudeBinDir, { recursive: true })
       fs.writeFileSync(claudePath, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
       let claudeProbePath = ''
-      const rows = await scanLocalAgents(async (bin) => {
+      const discoveries = []
+      const rows = await scanLocalAgents(async (bin, args) => {
+        assert.deepEqual(args, ['--version'])
         if (path.basename(bin) === 'claude') {
           claudeProbePath = bin
           return { stdout: 'claude 2.1.0\n', stderr: '' }
         }
         throw new Error('spawn not found')
       }, {
-        codexPath: fixtures.codexPath,
-        kimiPath: fixtures.kimiPath,
-        env: { HOME: fixtures.dir, PATH: '' },
+        resolveModels: { resolve: async (id) => {
+          discoveries.push(id)
+          return [{ id: 'claude-from-cli' }]
+        } },
+        env: { HOME: dir, PATH: '' },
         platform: 'darwin',
       })
       const claude = rows.find((row) => row.id === 'claude')
-      const codex = rows.find((row) => row.id === 'codex')
-      const kimi = rows.find((row) => row.id === 'kimi')
       assert.equal(claudeProbePath, fs.realpathSync(claudePath), 'claude must be probed through its resolved path')
       assert.equal(claude.installed, true)
       assert.equal(claude.version, 'claude 2.1.0')
-      assert.ok(Array.isArray(claude.models) && claude.models.includes('claude-3-7-sonnet'))
-      assert.equal(codex.installed, false)
-      assert.ok(Array.isArray(codex.models) && codex.models.includes('gpt-6-astra'))
-      assert.equal(codex.models.includes('claude-3-7-sonnet'), false, 'codex must not include claude models')
-      assert.ok(codex.models.includes('gpt-6-sol'))
-      assert.ok(codex.models.includes('gpt-fixture-only'), 'scan must use the injected model fixture')
-      assert.ok(Array.isArray(kimi.models) && kimi.models.includes('kimi-fixture-only'), 'scan must pass the kimi fixture through')
-      assert.equal(rows.length, 4)
+      assert.deepEqual(claude.models, ['claude-from-cli'])
+      assert.equal(claude.modelsSource, 'live')
+      assert.deepEqual(discoveries, ['claude'])
+      assert.deepEqual(rows.filter((row) => row.id !== 'claude').map((row) => row.id).sort(), ['codex', 'kimi', 'qwen'])
+      for (const row of rows.filter((row) => row.id !== 'claude')) {
+        assert.equal(row.installed, false)
+        assert.deepEqual(row.models, [])
+        assert.equal(row.modelsSource, 'unavailable')
+      }
     } finally {
-      fs.rmSync(fixtures.dir, { recursive: true, force: true })
+      fs.rmSync(dir, { recursive: true, force: true })
     }
   })
 
   it('never guesses: a failed probe is simply not installed', async () => {
     const probe = await probeAgentBin('definitely-missing', async () => { throw new Error('nope') })
     assert.deepEqual(probe, { installed: false, version: '' })
-  })
-
-  it('probeAgentModels returns dynamic models from local cache/config', () => {
-    const fixtures = createAgentModelFixtures()
-    try {
-      const codexModels = probeAgentModels('codex', { codexPath: fixtures.codexPath })
-      assert.ok(Array.isArray(codexModels) && codexModels.includes('gpt-6-astra'))
-      assert.equal(codexModels.includes('codex-auto-review'), false, 'hidden models must be excluded')
-      assert.ok(codexModels.includes('gpt-fixture-only'), 'dynamic cache model must be returned')
-
-      const kimiModels = probeAgentModels('kimi', { kimiPath: fixtures.kimiPath })
-      assert.ok(Array.isArray(kimiModels) && kimiModels.includes('kimi-code/k3'))
-      assert.ok(kimiModels.includes('kimi-fixture-only'), 'dynamic kimi config model must be returned')
-
-      const claudeModels = probeAgentModels('claude')
-      assert.ok(Array.isArray(claudeModels) && claudeModels.includes('claude-3-7-sonnet'))
-    } finally {
-      fs.rmSync(fixtures.dir, { recursive: true, force: true })
-    }
-  })
-
-  it('prefers the live codex debug models catalog over the cache', () => {
-    const models = probeAgentModels('codex', {
-      runCodexModels: () => JSON.stringify({
-        models: [
-          { slug: 'gpt-6.1-sol', visibility: 'list' },
-          { slug: 'gpt-6.1-terra', visibility: 'list' },
-          { slug: 'codex-auto-review', visibility: 'hidden' },
-          { slug: '-bad-option', visibility: 'list' },
-        ],
-      }),
-    })
-    assert.deepEqual(models, ['gpt-6.1-sol', 'gpt-6.1-terra'])
-  })
-
-  it('falls back to the codex cache when the live debug command fails', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnimux-codex-models-'))
-    const cachePath = path.join(dir, 'models_cache.json')
-    fs.writeFileSync(cachePath, JSON.stringify({
-      models: [
-        { id: 'gpt-cache-live', visibility: 'list' },
-        { id: 'gpt-cache-hidden', visibility: 'hidden' },
-      ],
-    }))
-    try {
-      const models = probeAgentModels('codex', {
-        codexPath: cachePath,
-        runCodexModels: () => { throw new Error('debug models unavailable') },
-      })
-      assert.deepEqual(models, ['gpt-cache-live'])
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true })
-    }
   })
 })
 
@@ -200,7 +122,6 @@ describe('agentTextCommand', () => {
 })
 
 describe('runAgentText', () => {
-
   it('executes the same CLI found by discovery outside the GUI PATH', async () => {
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "omnimux cli's path-"))
     const guiPath = path.join(fixture, 'gui-bin')
@@ -219,8 +140,20 @@ describe('runAgentText', () => {
           assert.equal(opts.env.PATH.split(path.delimiter)[0], path.dirname(expected))
           return { stdout: args[0] === '--version' ? 'codex fixture version' : 'fixture reply' }
         }
-        const agents = await scanLocalAgents(run, { env, runCodexModels: () => '[]' })
-        assert.equal(agents.find(({ id }) => id === 'codex').version, 'codex fixture version')
+        const checked = await probeAgentBin('codex', run, { env })
+        assert.deepEqual(checked, { installed: true, version: 'codex fixture version' })
+        const agents = await scanLocalAgents(run, {
+          env,
+          resolveModels: { async resolve(id, { command }) {
+            assert.equal(id, 'codex')
+            assert.equal(command.bin, expected)
+            assert.equal(command.env.PATH.split(path.delimiter)[0], path.dirname(expected))
+            return [{ id: 'fixture-model' }]
+          } },
+        })
+        const codex = agents.find(({ id }) => id === 'codex')
+        assert.equal(codex.version, 'codex fixture version')
+        assert.deepEqual(codex.models, ['fixture-model'])
         const output = await runAgentText({ id: 'codex', prompt: 'fixture', env, run })
         assert.equal(output, 'fixture reply', location)
       }
@@ -260,108 +193,5 @@ describe('runAgentText', () => {
       }),
       (error) => error.code === 'agent-failed' && /please login first/.test(error.message),
     )
-  })
-})
-
-describe('probeAgentModels isolated file coverage', () => {
-  it('correctly extracts visibility === "list" models and filters out "hide" models', () => {
-    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnimux-codex-test-'))
-    const tempCodexPath = path.join(tempDir, 'models_cache.json')
-    try {
-      const mockData = {
-        models: [
-          { id: 'gpt-test-listed', visibility: 'list' },
-          { id: 'gpt-test-implicit', slug: 'gpt-test-implicit' },
-          { id: 'gpt-test-hidden', visibility: 'hide' },
-          { id: 'codex-internal-eval', visibility: 'hide', slug: 'codex-internal-eval' },
-          { id: '-unsafe-model', visibility: 'list' },
-          { id: 'gpt-test-whitespace', visibility: 'list', slug: '  gpt-test-whitespace  ' },
-          null,
-        ],
-      }
-      fs.writeFileSync(tempCodexPath, JSON.stringify(mockData, null, 2), 'utf8')
-
-      const result = probeAgentModels('codex', { codexPath: tempCodexPath })
-      assert.deepEqual(result, ['gpt-test-listed', 'gpt-test-whitespace'])
-      assert.equal(result.includes('gpt-test-implicit'), false, 'implicit models without visibility=list must be excluded')
-      assert.equal(result.includes('gpt-test-hidden'), false)
-      assert.equal(result.includes('codex-internal-eval'), false)
-      assert.equal(result.includes('-unsafe-model'), false)
-    } finally {
-      fs.rmSync(tempDir, { recursive: true, force: true })
-      assert.equal(fs.existsSync(tempDir), false, 'temporary directory must be cleaned up')
-    }
-  })
-
-  it('correctly parses models from kimi toml [models."..."] sections', () => {
-    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnimux-kimi-test-'))
-    const tempKimiPath = path.join(tempDir, 'config.toml')
-    try {
-      const mockToml = `
-[models."kimi-code/k3-test"]
-provider = "moonshot"
-max_tokens = 4096
-
-[models."kimi-custom-coding"]
-provider = "moonshot"
-
-[models."-unsafe-flag-model"]
-provider = "moonshot"
-
-[general]
-theme = "dark"
-`
-      fs.writeFileSync(tempKimiPath, mockToml, 'utf8')
-
-      const result = probeAgentModels('kimi', { kimiPath: tempKimiPath })
-      assert.deepEqual(result, ['kimi-code/k3-test', 'kimi-custom-coding'])
-    } finally {
-      fs.rmSync(tempDir, { recursive: true, force: true })
-      assert.equal(fs.existsSync(tempDir), false, 'temporary directory must be cleaned up')
-    }
-  })
-
-  it('smoothly falls back to known preset models when config file is missing or corrupted', () => {
-    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnimux-fallback-test-'))
-    const missingCodex = path.join(tempDir, 'missing_codex.json')
-    const corruptCodex = path.join(tempDir, 'corrupt_codex.json')
-    const corruptKimi = path.join(tempDir, 'corrupt_kimi.toml')
-    const emptyArrayCodex = path.join(tempDir, 'empty_codex.json')
-    const allHiddenCodex = path.join(tempDir, 'all_hidden_codex.json')
-
-    try {
-      fs.writeFileSync(corruptCodex, '{ invalid: json syntax ...', 'utf8')
-      fs.writeFileSync(corruptKimi, '[models."   "]\nfoo = bar\n[invalid toml syntax', 'utf8')
-      fs.writeFileSync(emptyArrayCodex, JSON.stringify({ models: [] }), 'utf8')
-      fs.writeFileSync(allHiddenCodex, JSON.stringify({ models: [{ id: 'secret', visibility: 'hide' }] }), 'utf8')
-
-      // Missing file fallback
-      const missingResult = probeAgentModels('codex', { codexPath: missingCodex })
-      assert.ok(Array.isArray(missingResult) && missingResult.includes('gpt-6-astra'))
-      assert.ok(missingResult.includes('gpt-6-sol'))
-
-      // Corrupted JSON fallback
-      const corruptResult = probeAgentModels('codex', { codexPath: corruptCodex })
-      assert.ok(Array.isArray(corruptResult) && corruptResult.includes('gpt-6-astra'))
-
-      // Empty models array fallback
-      const emptyResult = probeAgentModels('codex', { codexPath: emptyArrayCodex })
-      assert.ok(Array.isArray(emptyResult) && emptyResult.includes('gpt-6-astra'))
-
-      // All hidden models fallback
-      const allHiddenResult = probeAgentModels('codex', { codexPath: allHiddenCodex })
-      assert.ok(Array.isArray(allHiddenResult) && allHiddenResult.includes('gpt-6-astra'))
-
-      // Missing kimi config fallback
-      const missingKimiResult = probeAgentModels('kimi', { kimiPath: path.join(tempDir, 'missing.toml') })
-      assert.ok(Array.isArray(missingKimiResult) && missingKimiResult.includes('kimi-code/k3'))
-
-      // Corrupted kimi config fallback
-      const corruptKimiResult = probeAgentModels('kimi', { kimiPath: corruptKimi })
-      assert.ok(Array.isArray(corruptKimiResult) && corruptKimiResult.includes('kimi-code/k3'))
-    } finally {
-      fs.rmSync(tempDir, { recursive: true, force: true })
-      assert.equal(fs.existsSync(tempDir), false, 'temporary directory must be cleaned up')
-    }
   })
 })

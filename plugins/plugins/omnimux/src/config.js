@@ -59,6 +59,10 @@ fields.referenceStorage = z.object({
 }).default(parseReferenceStorageConfig(undefined)).volatile()
 for (const [key, fallback] of Object.entries(SETTINGS_DEFAULTS)) {
   if (key === 'referenceStorage') continue
+  if (key === 'cliCatalogSources') {
+    fields[key] = z.dict(z.union([z.const('cli'), z.const('oauth')])).default(fallback).volatile()
+    continue
+  }
   const scenarioFields = Object.fromEntries(['text', 'analysis', 'image', 'video', 'audio'].map(scenario => [scenario, z.object({ channel: z.string(), provider: z.string() })]))
   const field = key === 'scenarioBindings' ? z.object(scenarioFields) : typeof fallback === 'boolean' ? z.boolean() : typeof fallback === 'string' ? z.string() : Array.isArray(fallback) ? z.array(z.any()) : z.object({})
   fields[key] = field.default(fallback).volatile()

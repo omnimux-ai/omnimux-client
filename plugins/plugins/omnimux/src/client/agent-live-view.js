@@ -67,12 +67,12 @@ export function agentStatusText(t, agent) {
  * Which provenance marker a row carries, or an empty string when the Host did
  * not say. Never invent one.
  * @param {{ modelsSource?: string } | null} agent
- * @returns {'live'|'preset'|''}
+ * @returns {'live'|'unavailable'|''}
  */
 export function agentModelSource(agent) {
   if (!agent) return ''
   if (agent.modelsSource === 'live') return 'live'
-  if (agent.modelsSource === 'preset') return 'preset'
+  if (agent.modelsSource === 'unavailable') return 'unavailable'
   return ''
 }
 
@@ -93,11 +93,15 @@ export function shouldAutoRefresh(lastAt, now, visibilityState = 'visible') {
  * Whether an agent card can be clicked/selected by the user.
  * Subscription-capable agents (Codex, Claude, Kimi) are selectable even when
  * the local CLI binary is not installed because Route 1 OAuth runs in-app.
- * @param {{ installed?: boolean, subscription?: { supported?: boolean } } | null} agent
+ * @param {{ installed?: boolean, subscription?: { supported?: boolean, routeConfigured?: boolean } } | null} agent
  * @returns {boolean}
  */
 export function isAgentSelectable(agent) {
-  return Boolean(agent && (agent.installed === true || agent.subscription?.supported === true))
+  return Boolean(agent && (agent.installed === true || agent.subscription?.supported === true || agent.subscription?.routeConfigured === true))
+}
+
+export function hasAgentChatSetup(subscription) {
+  return subscription?.connected === true || subscription?.credentialStored === true || subscription?.routeConfigured === true
 }
 
 /**
@@ -113,15 +117,15 @@ export function canImportCliAuth(agent) {
  * Compact connection status pill for an agent card, or null when unconfigured
  * and not selectable.
  * @param {(key: string, params?: Record<string, string>) => string} t
- * @param {{ installed?: boolean, subscription?: { supported?: boolean, connected?: boolean, credentialStored?: boolean, cliImport?: { importable?: boolean } } } | null} agent
+ * @param {{ installed?: boolean, subscription?: { supported?: boolean, connected?: boolean, credentialStored?: boolean, routeConfigured?: boolean, cliImport?: { importable?: boolean } } } | null} agent
  * @returns {{ kind: 'connected' | 'pending' | 'cli-ready' | 'oauth' | 'cli-only', label: string } | null}
  */
 export function agentConnectionBadge(t, agent) {
   if (!agent) return null
   const sub = agent.subscription
+  if (sub?.connected === true) return { kind: 'connected', label: t('runtime.badgeConnected') }
+  if (hasAgentChatSetup(sub)) return { kind: 'pending', label: t('runtime.badgeConnectionPending') }
   if (sub && sub.supported === true) {
-    if (sub.connected === true) return { kind: 'connected', label: t('runtime.badgeConnected') }
-    if (sub.credentialStored === true) return { kind: 'pending', label: t('runtime.badgeConnectionPending') }
     if (sub.cliImport?.importable === true) return { kind: 'cli-ready', label: t('runtime.badgeCliReady') }
     return { kind: 'oauth', label: t('runtime.badgeOAuth') }
   }
@@ -162,7 +166,7 @@ export function agentCardSubtitle(t, agent) {
  * action stays anchored at the bottom-right unless an inline OAuth box owns
  * the primary flow.
  * @param {{
- *   selected?: { installed?: boolean, subscription?: { supported?: boolean, connected?: boolean, credentialStored?: boolean, oauthMethods?: string[], cliImport?: { importable?: boolean } } } | null,
+ *   selected?: { installed?: boolean, subscription?: { supported?: boolean, connected?: boolean, credentialStored?: boolean, routeConfigured?: boolean, oauthMethods?: string[], cliImport?: { importable?: boolean } } } | null,
  *   selectedOAuth?: object | null,
  * }} state
  * @returns {{
@@ -178,9 +182,7 @@ export function resolveAgentFooterPlan({ selected, selectedOAuth }) {
   const sub = selected && selected.subscription && typeof selected.subscription === 'object'
     ? selected.subscription
     : null
-  const subSupported = Boolean(sub && sub.supported === true)
-  const subAuthorized = sub?.connected === true || sub?.credentialStored === true
-  if (!selected || !subSupported || subAuthorized) {
+  if (sub?.supported !== true || hasAgentChatSetup(sub)) {
     return { visible: true, primary: { kind: 'continue' }, secondary: [] }
   }
   const rawMethods = Array.isArray(sub?.oauthMethods) ? sub.oauthMethods : []

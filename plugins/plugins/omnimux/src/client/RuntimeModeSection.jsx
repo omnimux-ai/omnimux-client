@@ -12,6 +12,7 @@ import {
   agentScanUrl,
   agentUpdatesUrl,
   countInstalledAgents,
+  hasAgentChatSetup,
   isAgentSelectable,
   resolveAgentFooterPlan,
   resolveAgentPanelViewState,
@@ -44,6 +45,11 @@ function formatAgentError(t, errorOrCode) {
       return t('runtime.cliImportMissing')
     case 'credentials-unavailable':
       return t('runtime.credentialsUnavailable')
+    case 'cli-models-unavailable':
+    case 'cli-models-not-registered':
+      return t('runtime.cliModelsUnavailable')
+    case 'cli-account-changed':
+      return t('runtime.cliAccountChanged')
     case 'composer-models-unavailable':
       return t('runtime.composerModelsUnavailable')
     case 'composer-default-unavailable':
@@ -412,7 +418,11 @@ function AgentPanel({
     if (!aliveRef.current) return
     setError(formatAgentError(t, error))
     const code = error instanceof Error ? error.message : error
-    if (['composer-models-unavailable', 'composer-default-unavailable', 'credential-missing', 'runtime-settings-conflict', 'runtime-settings-unavailable'].includes(code)) {
+    if ([
+      'cli-account-changed', 'cli-models-unavailable', 'cli-models-not-registered',
+      'composer-models-unavailable', 'composer-default-unavailable', 'credential-missing',
+      'runtime-settings-conflict', 'runtime-settings-unavailable',
+    ].includes(code)) {
       void refreshAgents({ silent: true })
     }
   }, [refreshAgents, setError, t])
@@ -442,6 +452,10 @@ function AgentPanel({
           stopOAuthPoll()
           setOAuthAttempt(null)
           setManualInput('')
+          if (next.connected !== true) {
+            showConnectionError('composer-models-unavailable')
+            return
+          }
           setError('')
           setNotice('')
           void settleAuthorized(next.agentId)
@@ -513,12 +527,14 @@ function AgentPanel({
         body: JSON.stringify({
           id: target.id,
           ...(isOnboarding ? { onboarding: true } : { composerOnly: true }),
-          ...(agentModel ? { model: agentModel } : {}),
+          ...(visibleModel ? { model: visibleModel } : {}),
         }),
       })
       if (!res || res.ok !== true) {
         throw new Error((res && res.error) || t('runtime.cliImportMissing'))
       }
+      if (res.connected !== true) throw new Error('composer-models-unavailable')
+      if (isOnboarding && typeof res.defaultModel === 'string') setAgentModel(res.defaultModel)
       await settleAuthorized(target.id)
     } catch (err) {
       showConnectionError(err)
@@ -543,7 +559,7 @@ function AgentPanel({
           id: target.id,
           ...(mode ? { mode } : {}),
           ...(isOnboarding ? { onboarding: true } : { composerOnly: true }),
-          ...(agentModel ? { model: agentModel } : {}),
+          ...(visibleModel ? { model: visibleModel } : {}),
         }),
       })
       if (!res || res.ok !== true) {
@@ -552,6 +568,7 @@ function AgentPanel({
       openAttemptUrlOnce(res)
       if (res.status === 'authorized') {
         setOAuthAttempt(null)
+        if (res.connected !== true) throw new Error('composer-models-unavailable')
         await settleAuthorized(target.id)
         return
       }
@@ -589,13 +606,13 @@ function AgentPanel({
       if (res.status === 'authorized') {
         stopOAuthPoll()
         setOAuthAttempt(null)
+        if (res.connected !== true) throw new Error('composer-models-unavailable')
         await settleAuthorized(res.agentId || oauthAttempt.agentId)
       } else {
         setOAuthAttempt(res)
       }
     } catch (err) {
-      console.warn('[omnimux] oauth manual submit failed:', err instanceof Error ? err.message : String(err))
-      if (aliveRef.current) setError(formatAgentError(t, err))
+      showConnectionError(err)
     } finally {
       if (aliveRef.current) setSubmittingManual(false)
     }
@@ -668,7 +685,7 @@ function AgentPanel({
   const continueWithAgent = async ({ connectComposer = false } = {}) => {
     const agent = agents.find((item) => item && item.id === selectedAgent)
     const hasSubscription = agent?.subscription?.credentialStored === true || agent?.subscription?.connected === true
-    if (busy || !agent || (!agent.installed && !hasSubscription)) return
+    if (busy || !agent || (!agent.installed && !hasAgentChatSetup(agent.subscription))) return
     const requireComposer = isOnboarding || !agent.installed || connectComposer
     setBusy(true)
     setError('')
@@ -700,14 +717,15 @@ function AgentPanel({
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(connectComposer
-          ? { id: agent.id, requireComposer, composerOnly: true }
-          : { id: agent.id, requireComposer, model: agentModel, ...(isOnboarding ? { onboarding: true } : {}) }),
+          ? { id: agent.id, requireComposer, composerOnly: true, ...(visibleModel ? { model: visibleModel } : {}) }
+          : { id: agent.id, requireComposer, model: requireComposer ? visibleModel : agentModel, ...(isOnboarding ? { onboarding: true } : {}) }),
       })
       if (!saved || saved.ok !== true) {
         throw new Error((saved && saved.error) || t('runtime.agentFail'))
       }
       if (requireComposer && saved.composerConnected !== true) throw new Error('composer-models-unavailable')
       if (saved.composerConnected === true) {
+        if (!connectComposer && typeof saved.defaultModel === 'string') setAgentModel(saved.defaultModel)
         setNotice('')
         await settleAuthorized(agent.id)
       } else {
@@ -758,12 +776,11 @@ function AgentPanel({
 
   const installedCount = countInstalledAgents(agents)
   const selected = agents.find((item) => item && item.id === selectedAgent) || null
-  const agent = selected
   const selectedAuth = selected && selected.auth && typeof selected.auth === 'object' ? selected.auth : null
   const selectedSub = selected && selected.subscription && typeof selected.subscription === 'object' ? selected.subscription : null
   const subSupported = Boolean(selectedSub && selectedSub.supported === true)
   const subConnected = selectedSub?.connected === true
-  const subAuthorized = subConnected || selectedSub?.credentialStored === true
+  const subAuthorized = hasAgentChatSetup(selectedSub)
   const subOAuthMethods = Array.isArray(selectedSub?.oauthMethods)
     ? selectedSub.oauthMethods.map((method) => (typeof method === 'string' ? method.trim() : '')).filter(Boolean)
     : []
@@ -778,44 +795,41 @@ function AgentPanel({
   const footerPlan = resolveAgentFooterPlan({ selected, selectedOAuth })
   const canSaveLocalTool = !isOnboarding && selected?.installed === true && !selectedOAuth
   const showLocalSave = canSaveLocalTool && footerPlan.primary?.kind !== 'continue'
-  const retryInSettings = !isOnboarding && selected?.installed !== true && subAuthorized && !subConnected
-  const showChatAction = !isOnboarding && !selectedOAuth && !retryInSettings && subAuthorized && selectedSub?.isChatDefault !== true
-  const continueLabel = subAuthorized && !subConnected && !canSaveLocalTool
+  const chatOnlyFooter = !isOnboarding && selected?.installed !== true && subAuthorized
+  const showFooter = footerPlan.visible && !(chatOnlyFooter && subConnected && selectedSub.isChatDefault === true)
+  const connectQwen = selected?.id === 'qwen' && selected.installed === true && !subAuthorized
+  const showChatAction = !isOnboarding && !selectedOAuth && !chatOnlyFooter
+    && (connectQwen || (subAuthorized && selectedSub?.isChatDefault !== true))
+  const continueLabel = chatOnlyFooter && subConnected
+    ? 'runtime.setChatDefault'
+    : subAuthorized && !subConnected && !canSaveLocalTool
     ? 'runtime.retryConnection'
     : isOnboarding ? 'runtime.continue' : 'runtime.save'
-  const showModelSelector = Boolean(selected && (selected.installed === true || subConnected))
+  const showModelSelector = Boolean(selected && (selected.installed === true || subAuthorized))
   const showImportWarning = Boolean(
     subSupported
-    && !subAuthorized
+    && !subConnected
     && !selectedOAuth
     && (subImportReason === 'keyring-or-external' || subImportReason === 'api-key-mode'),
   )
   const hasSelectedUtilityActions = Boolean(
-    (subConnected && subOAuthMethods.length > 0 && !selectedOAuth)
-    || subAuthorized
+    subAuthorized
     || showLocalSave
+    || showChatAction
     || showSelectedUpdate
     || testedId === selected?.id,
   )
   const hasSelectedSection = Boolean(
     selected && (showModelSelector || showImportWarning || selectedOAuth || hasSelectedUtilityActions),
   )
-  const modelOptions = (() => {
-    const agentModels = agent && Array.isArray(agent.models)
-      ? selected.models.filter((model) => typeof model === 'string' && model.trim())
-      : []
-    const raw = [
-      { value: '', label: t('runtime.cliDefaultSetting') },
-      ...agentModels.map((model) => ({ value: model, label: model })),
-      ...(agentModel && !agentModels.includes(agentModel) ? [{ value: agentModel, label: agentModel }] : []),
-    ]
-    const seen = new Set()
-    return raw.filter((option) => {
-      if (seen.has(option.value)) return false
-      seen.add(option.value)
-      return true
-    })
-  })()
+  const agentModels = Array.isArray(selected?.models)
+    ? [...new Set(selected.models.filter((model) => typeof model === 'string' && model.trim()))]
+    : []
+  const visibleModel = agentModels.includes(agentModel) ? agentModel : ''
+  const modelOptions = [
+    { value: '', label: t('runtime.cliDefaultSetting') },
+    ...agentModels.map((model) => ({ value: model, label: model })),
+  ]
 
   const viewState = resolveAgentPanelViewState({
     scanPhase,
@@ -940,20 +954,20 @@ function AgentPanel({
               <div className="omx-agent-model-label">
                 <span>{t('runtime.modelLabel')}</span>
                 <span className="omx-agent-model-target">{selected.name}</span>
-                {agentModelSource(selected) ? (
-                  <span className="omx-agent-source" data-source={agentModelSource(selected)}>
-                    {t(agentModelSource(selected) === 'live' ? 'runtime.modelsLive' : 'runtime.modelsPreset')}
+                {agentModelSource(selected) === 'live' && !subConnected ? (
+                  <span className="omx-agent-source" data-source="live">
+                    {t('runtime.modelsLive')}
                   </span>
                 ) : null}
               </div>
-              {agentModelSource(selected) === 'preset' ? (
-                <p className="omx-agent-source-hint">{t('runtime.modelsPresetHint')}</p>
+              {agentModelSource(selected) === 'unavailable' ? (
+                <p className="omx-agent-source-hint">{t('runtime.cliModelsUnavailable')}</p>
               ) : null}
               <DropdownSelect
                 id={`omx-agent-model-${selected.id}`}
-                value={agentModel || ''}
+                value={visibleModel}
                 options={modelOptions}
-                disabled={busy}
+                disabled={busy || agentModels.length === 0}
                 onChange={handleModelChange}
               />
             </>
@@ -1035,11 +1049,16 @@ function AgentPanel({
                 </Button>
               ) : null}
               {showChatAction ? (
-                <Button variant="secondary" disabled={busy} onClick={() => { void continueWithAgent({ connectComposer: true }) }}>
-                  {t(subConnected ? 'runtime.setChatDefault' : 'runtime.retryConnection')}
+                <Button variant="secondary" disabled={busy || scanning} onClick={() => { void continueWithAgent({ connectComposer: true }) }}>
+                  {t(connectQwen ? 'runtime.connectChat' : subConnected ? 'runtime.setChatDefault' : 'runtime.retryConnection')}
                 </Button>
               ) : null}
-              {subConnected && subOAuthMethods.length > 0 && !selectedOAuth ? (
+              {subAuthorized && selectedSub?.cliImport?.importable && !selectedOAuth ? (
+                <Button variant="secondary" disabled={busy} onClick={() => { void importCliAuth(selected) }}>
+                  {t('runtime.cliImportCta', { name: selected.name })}
+                </Button>
+              ) : null}
+              {subAuthorized && subOAuthMethods.length > 0 && !selectedOAuth ? (
                 <Button variant="secondary" disabled={busy} onClick={() => { void startOAuth(selected, subOAuthMethods[0]) }}>
                   {t('runtime.oauthReauthCta')}
                 </Button>
@@ -1064,7 +1083,7 @@ function AgentPanel({
         </div>
       ) : null}
 
-      {footerPlan.visible && footerPlan.primary ? (
+      {showFooter && footerPlan.primary ? (
         <div
           className="omx-agent-footer"
           data-has-selection={selected ? 'true' : 'false'}
@@ -1115,7 +1134,7 @@ function AgentPanel({
               className="omx-agent-footer-primary"
               data-agent-footer-primary="continue"
               disabled={busy || scanning || !selected || (!selected.installed && !subAuthorized)}
-              onClick={() => { void continueWithAgent({ connectComposer: retryInSettings }) }}
+              onClick={() => { void continueWithAgent({ connectComposer: chatOnlyFooter }) }}
             >
               {t(continueLabel)}
             </Button>

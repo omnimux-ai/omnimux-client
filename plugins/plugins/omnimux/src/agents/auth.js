@@ -3,7 +3,8 @@ import path from 'node:path'
 import os from 'node:os'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
-import { KNOWN_AGENTS, resolveAgentLaunch } from './local.js'
+import { KNOWN_AGENTS, resolveAgentCliCommand } from './local.js'
+import { resolveKimiCodeHome } from './cli-credential-import.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -81,20 +82,19 @@ function listCredentialFiles(pattern, home, fsImpl) {
  * Ask the CLI itself. Exit code 1 is the vendor's "not signed in"; anything
  * else that is not a clean exit (spawn failure, timeout, unexpected code)
  * stays `unknown` rather than being downgraded to `signed-out`.
+ * @param {string} id
  * @param {{ command: { bin: string, args: string[] }, jsonFlag?: string }} spec
  * @param {{ run?: Function, timeoutMs?: number }} options
  * @returns {Promise<AgentAuth>}
  */
-async function probeByCommand(spec, options) {
+async function probeByCommand(id, spec, options) {
   const run = typeof options.run === 'function' ? options.run : execFileAsync
   const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : AUTH_TIMEOUT_MS
   const method = /** @type {'command'} */ ('command')
   let verdict = /** @type {AgentAuth} */ ({ state: 'unknown', method })
-  const launch = typeof options.run !== 'function' || options.fsImpl || options.env
-    ? resolveAgentLaunch(spec.command.bin, options)
-    : { file: spec.command.bin, env: undefined }
+  const launch = resolveAgentCliCommand(id, { ...options, allowUnresolved: true })
   try {
-    const { stdout } = await run(launch.file, [...spec.command.args], { timeout: timeoutMs, env: launch.env })
+    const { stdout } = await run(launch.bin, [...spec.command.args], { timeout: timeoutMs, env: launch.env })
     verdict = { state: 'signed-in', method }
     const flag = typeof spec.jsonFlag === 'string' ? spec.jsonFlag : ''
     if (flag) {
@@ -163,8 +163,8 @@ async function probeByFile(spec, options) {
  */
 async function probeByConfig(spec, options) {
   const fsImpl = options.fsImpl || fs
-  const home = options.home || os.homedir()
   const env = options.env || process.env
+  const home = options.home || env.HOME || os.homedir()
   const method = /** @type {'file'} */ ('file')
   const legacy = await probeByFile({ paths: spec.legacyPaths, tokenKeys: spec.legacyTokenKeys }, { fsImpl, home })
   const settingsPath = spec.path
@@ -256,7 +256,12 @@ export async function probeAgentAuth(id, options = {}) {
   const agent = findAgent(id)
   if (!agent || !agent.auth) return { ...AUTH_UNKNOWN }
   const spec = agent.auth
-  if (spec.kind === 'command' && spec.command) return probeByCommand(spec, options)
+  if (spec.kind === 'command' && spec.command) return probeByCommand(agent.id, spec, options)
+  if (agent.id === 'kimi') {
+    const env = options.env || process.env
+    const home = resolveKimiCodeHome(options.home || env.HOME || os.homedir(), env)
+    return path.isAbsolute(home) ? probeByFile(spec, { ...options, home }) : { state: 'unknown', method: 'file' }
+  }
   if (spec.kind === 'file') return probeByFile(spec, options)
   if (spec.kind === 'config') return probeByConfig(spec, options)
   return { ...AUTH_UNKNOWN }
@@ -275,7 +280,7 @@ function quoteShell(value) {
   return "'" + String(value).replaceAll("'", "'\\''") + "'"
 }
 
-const LOGIN_PROFILE_ENV = ['CODEX_HOME', 'CLAUDE_CONFIG_DIR']
+const LOGIN_PROFILE_ENV = ['CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'KIMI_CODE_HOME']
 
 function loginProfileEnv(env) {
   return Object.fromEntries(LOGIN_PROFILE_ENV.filter((key) => typeof env[key] === 'string').map((key) => [key, env[key]]))
@@ -283,19 +288,19 @@ function loginProfileEnv(env) {
 
 /**
  * A macOS Terminal fallback using the same resolved CLI, PATH and profile.
- * The only arguments come from the server capability table.
  * @param {{ name: string, id: string, login: { bin: string, args: string[] } }} agent
  */
-export function buildLoginScript(agent, launch = resolveAgentLaunch(agent.login?.bin), home = os.homedir()) {
+export function buildLoginScript(agent, launch = resolveAgentCliCommand(agent.id, { allowUnresolved: true })) {
   const parts = commandParts(agent.login)
-  if (!parts) return ''
-  const invocation = [quoteShell(launch.file), ...parts.args].join(' ')
+  if (!parts || !launch) return ''
+  const { HOME: home, PATH: launchPath } = launch.env
   const profileEnv = loginProfileEnv(launch.env)
+  const invocation = [quoteShell(launch.bin), ...parts.args].join(' ')
   return [
     '#!/bin/sh',
     '# OmniMux: 在本窗口完成账号登录，完成后回到设置面板。',
     'export HOME=' + quoteShell(home),
-    'export PATH=' + quoteShell(launch.env.PATH),
+    'export PATH=' + quoteShell(launchPath),
     ...LOGIN_PROFILE_ENV.map((key) => Object.hasOwn(profileEnv, key) ? 'export ' + key + '=' + quoteShell(profileEnv[key]) : 'unset ' + key),
     'cd ' + quoteShell(home) + ' || exit 1',
     `echo "正在登录 ${agent.name} …"`,
@@ -332,12 +337,12 @@ export async function launchAgentLogin(id, options = {}) {
     ? 'terminal'
     : 'background'
   const fsImpl = options.fsImpl || fs
-  const home = options.home || options.env?.HOME || os.homedir()
-  const launch = resolveAgentLaunch(parts.bin, { ...options, home })
+  const launch = resolveAgentCliCommand(agent.id, { ...options, allowUnresolved: true })
+  const home = launch.env.HOME
   const scriptDir = options.scriptDir || path.join(os.tmpdir(), 'omnimux-agent-login')
 
   if (mode === 'terminal') {
-    const script = buildLoginScript(agent, launch, home)
+    const script = buildLoginScript(agent, launch)
     if (!script) return { ok: false, error: 'login-unsupported' }
     const scriptPath = path.join(scriptDir, `omnimux-${agent.id}-login.command`)
     let prepared = true
@@ -378,7 +383,7 @@ export async function launchAgentLogin(id, options = {}) {
     const fd = fsImpl.openSync(logPath, 'a', 0o600)
     let child
     try {
-      child = spawnImpl('/usr/bin/script', ['-q', '/dev/null', launch.file, ...parts.args], {
+      child = spawnImpl('/usr/bin/script', ['-q', '/dev/null', launch.bin, ...parts.args], {
         cwd: home,
         env: safeEnv,
         detached: true,
