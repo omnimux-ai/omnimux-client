@@ -365,7 +365,7 @@ superseded_by: null
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
 | 仅主对话可用：发起或分叉当前 Bot 的后台任务（≤60% 上下文且同目录自动分叉，支持额外 `workdir` 审批），完成后自动回报 | Bots → 新建后台任务 / `POST /omnimux/bots` (`createTask`) | `omnimux_bot_start_task` | L1 | `Implemented` | 否 (外部目录走审批) |
-| 仅主对话可用：向运行中或已结束的后台任务继续投递指令（保留活跃子进程） | 后台任务面板 → 继续发送 / `POST /omnimux/bots/tasks/:taskId/send` | `omnimux_bot_task_send` | L1 | `Implemented` | 否 |
+| 仅主对话可用：向运行中或已结束的后台任务继续投递指令（保留活跃子进程）。同一请求重试核对原 Session 的持久记录 | 后台任务面板 → 继续发送 / `POST /omnimux/bots/tasks/:taskId/send`（可选 `requestId`） | `omnimux_bot_task_send` | L1 | `Implemented` | 否 |
 | 仅主对话可用：停止指定后台任务、清理待决审批与子进程并唤醒等待父任务 | 后台任务面板 → 停止任务 / `POST /omnimux/bots/tasks/:taskId/stop` | `omnimux_bot_task_stop` | L1 | `Implemented` | 否 |
 | 仅主对话可用：列出当前 Bot 的后台任务状态、目录与 workId | 后台任务列表 / `GET /omnimux/bots/tasks` | `omnimux_bot_task_list` | L2 | `Implemented` | 否 |
 | 仅主对话可用：分页读取后台任务最新回复或持久化任务报告 | 后台任务详情 → 读取报告 / `GET /omnimux/bots/tasks/:taskId/report` | `omnimux_bot_task_read` | L2 | `Implemented` | 否 |

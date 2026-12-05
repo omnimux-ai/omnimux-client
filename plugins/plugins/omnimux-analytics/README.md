@@ -53,6 +53,8 @@ OmniMux 产品插件用量埋点。**一个 host 端 hook 插件**，观察 DSH 
 | `toolEventName` / `sessionEventName` / `loadEventName` | `tool-call` / `session-start` / `plugin-load` | 事件名 |
 | `pluginMap` | 见 `src/config.js` | 工具名前缀 → 插件 id（最长前缀优先；`null` 删除某前缀）。默认覆盖 8 个产品插件 |
 
+单个上报队列最多有四个请求在途。发送未完成时，新事件留在有容量限制的等待区。立即模式会在有可用批次后继续发送，超过等待区容量时丢弃最旧的待发事件。
+
 ### 默认归属映射
 
 | 前缀 | 插件 |

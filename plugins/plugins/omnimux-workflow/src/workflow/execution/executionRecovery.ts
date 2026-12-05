@@ -19,8 +19,9 @@ import {
   TERMINAL_STATUSES,
   type ExecutionEntry,
   type ExecutionEventLogEntry,
+  type ExecutionManagerDeps,
 } from './executionTypes';
-import { createDispatchingNodeExecutor } from './nodeExecutors';
+import { createDispatchingNodeExecutor, resolveExecutorKey } from './nodeExecutors';
 import { persistDagState, persistRecord } from './executionTimers';
 import type { GenerationGateway } from '../seam/gateway';
 import type { RunSnapshot } from '../../shared/graph/feedSlot/prepareExecutionSlotGraph.ts';
@@ -34,22 +35,7 @@ export interface RecoverExecutionDeps {
   mediaDir: string;
   entries: Map<string, ExecutionEntry>;
   onSetupEntry: (entry: ExecutionEntry) => void;
-  persistGenerated?: (input: {
-    workspaceId: string;
-    nodeId: string;
-    nodeType: string;
-    tmpAbs: string;
-    materialType: 'image' | 'video' | 'audio';
-    prompt?: string;
-    modelId?: string;
-  }) => Promise<{
-      url: string;
-      relativePath: string;
-      assetId: string;
-      mimeType?: string | null;
-      sizeBytes?: number | null;
-      durationSec?: number | null;
-    }>;
+  persistGenerated?: ExecutionManagerDeps['persistGenerated'];
 }
 
 function handleTimedOutExecution(
@@ -77,40 +63,6 @@ function handleTimedOutExecution(
     completedAt: Date.now(),
   });
   return null;
-}
-
-/**
- * Re-pend the nodes that were in flight when the process died.
- *
- * `#1379` established this semantic: a restart must not leave a node stuck at
- * `running` forever, so it goes back to `pending` and the scheduler picks it up
- * again. `#1382` keeps that exactly as it is and only refuses to throw away the
- * upstream task reference while doing it — replacing the whole snapshot would
- * erase the one piece of evidence that the hub is already working on this node,
- * so the recovered run would resubmit (and rebill) it.
- *
- * @returns How many re-pended nodes carry a reference, i.e. how many will
- *   reconcile instead of submitting. Reported, not outcome-asserted: whether a
- *   reconcile finishes or falls back is the executor's call.
- */
-function resetInFlightNodeStates(
-  context: ExecutionContext,
-  dagState: Partial<DagState>,
-): { reconcilable: number } {
-  let reconcilable = 0;
-  for (const nodeId of dagState.runningNodes || []) {
-    const state = context.nodeStates.get(nodeId);
-    if (!state || state.status !== 'running') continue;
-    if (state.upstreamTask) reconcilable += 1;
-    context.nodeStates.set(nodeId, {
-      status: 'pending',
-      startedAt: null,
-      completedAt: null,
-      error: null,
-      ...(state.upstreamTask ? { upstreamTask: state.upstreamTask } : {}),
-    });
-  }
-  return { reconcilable };
 }
 
 function filterValidReplayLog(eventLog: PersistedEventLogEntry[]): ExecutionEventLogEntry[] {
@@ -147,6 +99,7 @@ function createSchedulerForRecovery(params: {
   record: PersistedExecutionRecord;
   context: ExecutionContext;
   executor: NodeExecutorFn;
+  abortController: AbortController;
   executionsDir: string;
 }): ExecutionScheduler {
   return ExecutionScheduler.fromPersistedState({
@@ -157,7 +110,58 @@ function createSchedulerForRecovery(params: {
     nodeExecutor: params.executor,
     maxParallel: params.record.maxParallel,
     persistDagState: (state) => persistDagState(params.executionsDir, params.record.id, state),
+    abortInFlight: () => params.abortController.abort(),
   });
+}
+
+function restoreDagState(record: PersistedExecutionRecord, context: ExecutionContext, dag: Partial<DagState> | null) {
+  // The execution record owns outcomes and outputs. An older DAG may still list
+  // a committed node as pending. A legacy newer DAG can prove work happened
+  // even when its output never reached the record.
+  const checkpointedCompletions = new Set(dag?.completedNodes);
+  const dagState: DagState = { completedNodes: [], runningNodes: [], pendingNodes: [] };
+  let abortFailure: { nodeId: string; error: string } | undefined;
+  let reconcilable = 0;
+  context.completedNodes = 0;
+  for (const node of record.nodes) {
+    const state = context.nodeStates.get(node.id);
+    const status = state?.status;
+    if (status === NodeStatus.COMPLETED && context.nodeOutputs.get(node.id) != null) {
+      dagState.completedNodes.push(node.id);
+      context.completedNodes += 1;
+      continue;
+    }
+    if (status === NodeStatus.SKIPPED || (status === NodeStatus.ERROR && node.data?.failStrategy === 'skip')) {
+      dagState.completedNodes.push(node.id);
+      continue;
+    }
+    if (status === NodeStatus.ERROR) {
+      abortFailure ??= { nodeId: node.id, error: state?.error ?? '节点执行失败' };
+      continue;
+    }
+    const executorKey = resolveExecutorKey(node);
+    const canReplay = executorKey === 'material:import' || executorKey === 'video_composition';
+    if ((status === NodeStatus.COMPLETED || checkpointedCompletions.has(node.id)) && !state?.upstreamTask && !canReplay) {
+      context.nodeStates.set(node.id, {
+        status: NodeStatus.ERROR,
+        startedAt: state?.startedAt ?? null,
+        completedAt: Date.now(),
+        error: '原任务已执行，结果未保存且未找到任务回执，无法自动恢复',
+      });
+      continue;
+    }
+
+    dagState.pendingNodes.push(node.id);
+    if (state?.upstreamTask) reconcilable += 1;
+    if (state) context.nodeStates.set(node.id, {
+      status: NodeStatus.PENDING,
+      startedAt: null,
+      completedAt: null,
+      error: null,
+      ...(state.upstreamTask ? { upstreamTask: state.upstreamTask } : {}),
+    });
+  }
+  return { dagState, reconcilable, abortFailure };
 }
 
 function assembleRecoveredEntry(
@@ -198,20 +202,11 @@ export async function recoverExecution(
     return handleTimedOutExecution(deps.executionsDir, record);
   }
 
-  const dagState = loadDagState(deps.executionsDir, executionId) || {};
   const context = buildRecoveredContext(record);
+  const { dagState, reconcilable, abortFailure } = restoreDagState(record, context, loadDagState(deps.executionsDir, executionId));
   const abortController = new AbortController();
 
-  const persistGenerated = deps.persistGenerated
-    ? (input: {
-        nodeId: string;
-        nodeType: string;
-        tmpAbs: string;
-        materialType: 'image' | 'video' | 'audio';
-        prompt?: string;
-        modelId?: string;
-      }) => deps.persistGenerated!({ workspaceId: record.workspaceId, ...input })
-    : undefined;
+  const persistGenerated = deps.persistGenerated;
   const { executor } = createDispatchingNodeExecutor({
     gateway: deps.gateway,
     mediaRoot: deps.mediaDir,
@@ -220,7 +215,7 @@ export async function recoverExecution(
     edges: record.edges,
     runSnapshots: new Map(Object.entries(context.get('executionRunSnapshots') as Record<string, RunSnapshot> | undefined ?? {})),
     abortController,
-    persistGenerated,
+    persistGenerated: persistGenerated && ((input) => persistGenerated({ workspaceId: record.workspaceId, ...input })),
   });
 
   const scheduler = createSchedulerForRecovery({
@@ -228,16 +223,16 @@ export async function recoverExecution(
     record,
     context,
     executor,
+    abortController,
     executionsDir: deps.executionsDir,
   });
-
-  const { reconcilable } = resetInFlightNodeStates(context, dagState);
 
   const entry = assembleRecoveredEntry(record, context, scheduler, abortController);
   // #1382: write a reference change immediately rather than at the next sync.
   entry.context.onPersistRequested = () => persistRecord(deps.executionsDir, entry);
   deps.entries.set(record.id, entry);
   deps.onSetupEntry(entry);
+  if (abortFailure) context.fail(new Error(abortFailure.error), abortFailure.nodeId);
 
   logger.info('execution recovered', {
     executionId: record.id,

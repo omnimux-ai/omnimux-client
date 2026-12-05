@@ -161,12 +161,12 @@ export async function main(): Promise<void> {
       return
     }
     if (typeof value === 'object' && value !== null && 'type' in value && value.type === 'quit-inspection') {
-      const query = value as { requestId?: unknown }
+      const query = value as { requestId?: unknown; forUpdate?: unknown }
       if (!Number.isSafeInteger(query.requestId)) return
       void (async () => {
         try {
           if (stopping !== undefined || quitInspection === undefined) throw new Error('desktop quit: Host is unavailable')
-          await send({ type: 'quit-inspection', requestId: query.requestId, ...await quitInspection() })
+          await send({ type: 'quit-inspection', requestId: query.requestId, ...await quitInspection(query.forUpdate === true) })
         } catch (error) {
           // The shell treats an unknown state as interruptible work and asks before quitting.
           await send({ type: 'quit-inspection', requestId: query.requestId, activeTasks: true, scheduledTasks: false,

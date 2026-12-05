@@ -56,6 +56,7 @@ export interface ExecutionContext {
     materialType: 'image' | 'video' | 'audio';
     prompt?: string;
     modelId?: string;
+    signal?: AbortSignal;
   }) => Promise<{
       url: string;
       relativePath: string;
@@ -78,8 +79,8 @@ export interface ExecutionContext {
    * means "the hub already has this task" — reconcile instead of submitting.
    */
   readUpstreamTask?: () => UpstreamTaskRef | undefined;
-  /** #1382: drop the reference (node terminal, or reconciling is impossible). */
-  clearUpstreamTask?: () => void;
+  /** A successful task's reference is cleared when its node output commits. */
+  clearUpstreamTask?: (outcome?: 'completed') => void;
 }
 
 export interface NodeOutput {

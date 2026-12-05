@@ -116,8 +116,8 @@ function requireAuthorizedBinding(envelope, requestedBinding, sessionId, getWork
       throw new ClipDomainError('WINDOW_UNAUTHORIZED', 'An authenticated Clip window in the canvas conversation is required.')
     }
     const workflow = getWorkflowClip?.()
-    resolveWorkflowBinding(workflow, binding, sessionId)
-    return { binding, workflow }
+    const { draftRevision } = resolveWorkflowBinding(workflow, binding, sessionId)
+    return { binding, workflow, draftRevision }
   }
   return { binding: undefined, workflow: undefined }
 }
@@ -232,7 +232,10 @@ export async function reconcileProjectMedia(
     throw ClipDomainError.invalidJson('reconcile actions must be an array.')
   }
   const envelope = store.load(id)
-  const { binding, workflow } = requireAuthorizedBinding(envelope, requestedBinding, sessionId, getWorkflowClip)
+  const { binding, workflow, draftRevision } = requireAuthorizedBinding(envelope, requestedBinding, sessionId, getWorkflowClip)
+  if (mode === 'apply' && binding && typeof workflow.saveDraft !== 'function') {
+    throw new ClipDomainError('needs-workflow-clip', 'The canvas draft service is unavailable.')
+  }
   const resolver = getMediaResolver?.()
   const auth = { sessionId, projectBinding: binding }
 
@@ -445,7 +448,7 @@ export async function reconcileProjectMedia(
 
   // `mode === 'apply'`: compute concrete item upgrades and optional upstream imports.
   const updates = new Map()
-  const imports = []
+  const importRequests = new Map()
   if (actions === undefined) {
     for (const [mediaId, proposal] of upgradeProposals.entries()) {
       updates.set(mediaId, proposal)
@@ -459,58 +462,7 @@ export async function reconcileProjectMedia(
         const outputIndex = action.outputIndex === undefined ? 0 : action.outputIndex
         const source = upstreamSources.find((src) => src.sourceNodeId === action.sourceNodeId && src.outputIndex === outputIndex)
         if (!source) throw new ClipDomainError('media-not-found', 'Requested upstream canvas source was not found.')
-        const mediaId = `media_${randomUUID().replace(/-/g, '').slice(0, 16)}`
-        const durationSec = typeof source.durationMs === 'number' && Number.isFinite(source.durationMs) ? source.durationMs / 1000 : 0
-        const safeUrl = projectAssetUrlOf(source.canonicalHandle)
-        const stableId = `${source.canonicalHandle.workspaceId}:${source.sourceNodeId}:${source.outputIndex}`
-        imports.push({
-          sourceKey: upstreamKeyOf(source),
-          item: {
-            id: mediaId,
-            name: source.name || mediaId,
-            type: source.materialType,
-            fileHandle: null,
-            blob: null,
-            missing: true,
-            isPlaceholder: true,
-            metadata: {
-              duration: durationSec,
-              width: 0,
-              height: 0,
-              frameRate: 0,
-              codec: '',
-              sampleRate: 0,
-              channels: 0,
-              fileSize: source.canonicalHandle.size ?? 0,
-              hasVideo: source.materialType === 'video',
-              hasAudio: source.materialType === 'audio',
-            },
-            omnimuxSource: {
-              id: stableId,
-              version: `sha256:${source.currentSha256}`,
-              digest: source.currentSha256,
-              handle: source.canonicalHandle,
-              ...(safeUrl ? { url: safeUrl } : {}),
-            },
-            sourceRef: {
-              kind: 'indexeddb',
-              key: mediaId,
-              digest: source.currentSha256,
-            },
-          },
-          report: {
-            mediaId,
-            name: source.name || mediaId,
-            type: source.materialType,
-            reconcileState: 'online_exact',
-            recoverable: true,
-            currentSha256: source.currentSha256,
-            canonicalHandle: source.canonicalHandle,
-            suggestedSourceNodeId: source.sourceNodeId,
-            suggestedOutputIndex: source.outputIndex,
-            imported: true,
-          },
-        })
+        importRequests.set(upstreamKeyOf(source), source)
         continue
       }
       if (!isReferenceId(action.mediaId)) {
@@ -556,45 +508,93 @@ export async function reconcileProjectMedia(
     }
   }
 
-  if (updates.size === 0 && imports.length === 0) {
-    return {
-      projectId: id,
-      revision: envelope.revision,
-      upgradedMediaIds: [],
-      importedMediaIds: [],
-      items: reportItems,
-      unimportedUpstreams,
-      upstreamSources: upstreamSummaries,
+  const nextItems = envelope.project.mediaLibrary.items.map((item) => {
+    const patch = updates.get(item.id)
+    return patch ? buildUpgradedMediaItem(item, patch) : item
+  })
+  const importedMediaIds = []
+  const importReports = []
+  for (const [sourceKey, source] of importRequests) {
+    const stableId = `${source.canonicalHandle.workspaceId}:${sourceKey}`
+    const imported = nextItems.find(item => item.type === source.materialType
+      && item.omnimuxSource?.id === stableId && mediaContentDigest(item) === source.currentSha256)
+    if (imported) {
+      importedMediaIds.push(imported.id)
+      continue
     }
+    const mediaId = `media_${randomUUID().replace(/-/g, '').slice(0, 16)}`
+    const durationSec = typeof source.durationMs === 'number' && Number.isFinite(source.durationMs) ? source.durationMs / 1000 : 0
+    const safeUrl = projectAssetUrlOf(source.canonicalHandle)
+    importedMediaIds.push(mediaId)
+    nextItems.push({
+      id: mediaId,
+      name: source.name || mediaId,
+      type: source.materialType,
+      fileHandle: null,
+      blob: null,
+      missing: true,
+      isPlaceholder: true,
+      metadata: {
+        duration: durationSec,
+        width: 0,
+        height: 0,
+        frameRate: 0,
+        codec: '',
+        sampleRate: 0,
+        channels: 0,
+        fileSize: source.canonicalHandle.size ?? 0,
+        hasVideo: source.materialType === 'video',
+        hasAudio: source.materialType === 'audio',
+      },
+      omnimuxSource: {
+        id: stableId,
+        version: `sha256:${source.currentSha256}`,
+        digest: source.currentSha256,
+        handle: source.canonicalHandle,
+        ...(safeUrl ? { url: safeUrl } : {}),
+      },
+      sourceRef: {
+        kind: 'indexeddb',
+        key: mediaId,
+        digest: source.currentSha256,
+      },
+    })
+    importReports.push({
+      mediaId,
+      name: source.name || mediaId,
+      type: source.materialType,
+      reconcileState: 'online_exact',
+      recoverable: true,
+      currentSha256: source.currentSha256,
+      canonicalHandle: source.canonicalHandle,
+      suggestedSourceNodeId: source.sourceNodeId,
+      suggestedOutputIndex: source.outputIndex,
+      imported: true,
+    })
   }
 
-  const nextItems = [
-    ...envelope.project.mediaLibrary.items.map((item) => {
-      const patch = updates.get(item.id)
-      return patch ? buildUpgradedMediaItem(item, patch) : item
-    }),
-    ...imports.map((entry) => entry.item),
-  ]
-  const nextProject = {
-    ...envelope.project,
-    mediaLibrary: {
-      ...envelope.project.mediaLibrary,
-      items: nextItems,
-    },
+  let saved
+  if (updates.size > 0 || importReports.length > 0) {
+    const nextProject = {
+      ...envelope.project,
+      mediaLibrary: { ...envelope.project.mediaLibrary, items: nextItems },
+    }
+    saved = store.save(id, nextProject, {
+      expectedRevision: envelope.revision,
+      revision: envelope.revision + 1,
+      binding,
+      backupCurrent: true,
+    })
+  } else {
+    saved = store.load(id)
+    if (saved.revision !== envelope.revision) throw ClipDomainError.revisionConflict(saved.revision)
   }
-  const saved = store.save(id, nextProject, {
-    expectedRevision: envelope.revision,
-    revision: envelope.revision + 1,
-    binding,
-    backupCurrent: true,
-  })
-  if (binding && typeof workflow?.saveDraft === 'function') {
+  // A previous apply may have saved the project before the canvas pointer failed.
+  if (binding && (draftRevision ?? 0) < saved.revision) {
     workflow.saveDraft({ ...binding, revision: saved.revision })
   }
   const upgradedMediaIds = [...updates.keys()]
-  const importedMediaIds = imports.map((entry) => entry.item.id)
-  const newlyImportedKeys = new Set(imports.map((entry) => entry.sourceKey))
-  const remainingUnimported = unimportedUpstreams.filter((u) => !newlyImportedKeys.has(`${u.sourceNodeId}:${u.outputIndex}`))
+  const remainingUnimported = unimportedUpstreams.filter(source => !importRequests.has(upstreamKeyOf(source)))
   const updatedReportItems = [
     ...reportItems.map((entry) => {
       const patch = updates.get(entry.mediaId)
@@ -608,7 +608,7 @@ export async function reconcileProjectMedia(
         upgraded: true,
       }
     }),
-    ...imports.map((entry) => entry.report),
+    ...importReports,
   ]
   return {
     projectId: id,
@@ -618,6 +618,6 @@ export async function reconcileProjectMedia(
     items: updatedReportItems,
     unimportedUpstreams: remainingUnimported,
     upstreamSources: upstreamSummaries,
-    project: saved.project,
+    ...(updates.size || importedMediaIds.length ? { project: saved.project } : {}),
   }
 }

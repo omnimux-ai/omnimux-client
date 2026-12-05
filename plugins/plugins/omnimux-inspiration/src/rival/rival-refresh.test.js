@@ -9,10 +9,13 @@
  */
 
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { after, describe, it } from 'node:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { activeFetchAccounts, fetchIssue } from '../client/rival-fetch-watch.js'
+import { createRivalAccountsService } from './rival-accounts-service.js'
 import { createRivalAccountsStore } from './rival-accounts-store.js'
 import { resolveRivalPaths } from './rival-paths.js'
 import {
@@ -22,6 +25,7 @@ import {
   RivalRemoteError,
 } from './rival-remote.js'
 import { createRivalRefreshScheduler } from './rival-refresh.js'
+import { createRivalDispatcher, RIVAL_PREFIX } from './rival-routes.js'
 import { advanceMetrics, computeAnalysis, computeMonitor, deltaPct } from './rival-analyze.js'
 import { markPotential } from './rival-potential.js'
 import { averageRecentViews } from './rival-analyze.js'
@@ -774,6 +778,125 @@ describe('T03: error classification and the tool seam', () => {
     const updated = world.store.getAccount(account.id)
     assert.equal(updated.refresh_state, 'backoff')
     assert.equal(updated.error_code, 'no-content')
+  })
+})
+
+describe('interrupted rival refresh recovery', () => {
+  it('settles orphaned running and queued rows on cold start, then uses the normal retry rules', async (t) => {
+    const calls = []
+    const world = makeWorld({ runCycle: async ({ account }) => { calls.push(account.id); return { ok: true } } })
+    const later = new Date(FIXED_NOW + 2 * 3_600_000).toISOString()
+    const worker = spawnSync(process.execPath, ['--input-type=module', '--eval', `
+      import { createRivalAccountsStore } from ${JSON.stringify(new URL('./rival-accounts-store.js', import.meta.url).href)}
+      import { createRivalRefreshScheduler } from ${JSON.stringify(new URL('./rival-refresh.js', import.meta.url).href)}
+      const paths = JSON.parse(process.argv[1])
+      const now = () => Number(process.argv[2])
+      const store = createRivalAccountsStore({ paths, now })
+      const scheduler = createRivalRefreshScheduler({ store, now, runCycle: async () => new Promise(() => {}) })
+      const manual = store.addAccount({ platform: 'tiktok', external_id: '@manual', refresh_interval_hours: 0 })
+      const automatic = store.addAccount({
+        platform: 'tiktok', external_id: '@automatic', refresh_interval_hours: 12,
+        next_auto_refresh_at: process.argv[3], consecutive_failures: 2,
+      })
+      const due = store.addAccount({ platform: 'tiktok', external_id: '@due', refresh_interval_hours: 12 })
+      scheduler.refreshAccount(manual.id)
+      scheduler.enqueue({ account_id: automatic.id, mode: 'auto' })
+      scheduler.enqueue({ account_id: due.id, mode: 'auto' })
+      await Promise.resolve()
+    `, JSON.stringify(world.paths), String(FIXED_NOW), later], { encoding: 'utf8', timeout: 5_000 })
+    assert.equal(worker.status, 0, worker.stderr || worker.error?.message)
+    const manual = world.store.findAccount('tiktok', '@manual')
+    const automatic = world.store.findAccount('tiktok', '@automatic')
+    const overdue = world.store.findAccount('tiktok', '@due')
+    assert.equal(manual.refresh_state, 'running')
+    assert.equal(automatic.refresh_state, 'queued')
+    assert.equal(overdue.refresh_state, 'queued')
+    const originalBudget = world.store.readBudget()
+    assert.equal(originalBudget.global_calls, 3 * LIMIT_CALLS_PER_ACCOUNT_CYCLE)
+
+    const service = createRivalAccountsService(world)
+    const dispatcher = createRivalDispatcher({ service, paths: world.paths })
+    const dispatch = (method, suffix = '') => dispatcher.dispatch({ method, url: `${RIVAL_PREFIX}${suffix}` })
+    world.scheduler.start()
+    t.after(() => world.scheduler.stop())
+    const accounts = (await dispatch('GET')).body.data.items
+    const manualRow = accounts.find((row) => row.id === manual.id)
+    const autoRow = accounts.find((row) => row.id === automatic.id)
+    assert.deepEqual(activeFetchAccounts(accounts).map((row) => row.id), [])
+    assert.equal(fetchIssue([manualRow], FIXED_NOW).kind, 'stopped')
+    assert.equal(manualRow.error_code, RIVAL_ERROR_CODES.REFRESH_INTERRUPTED)
+    assert.equal(manualRow.next_auto_refresh_at, null)
+    assert.equal(fetchIssue([autoRow], FIXED_NOW).kind, 'cooling')
+    assert.equal(autoRow.next_auto_refresh_at, later)
+    assert.equal(autoRow.consecutive_failures, 2)
+    assert.deepEqual((await dispatch('GET', '/status')).body.data.running, [])
+    assert.deepEqual(world.scheduler.tick().due, [])
+    assert.deepEqual(calls, [])
+    assert.deepEqual(world.store.readBudget(), originalBudget)
+
+    const inCooldown = await dispatch('POST', `/${manual.id}/refresh`)
+    assert.equal(inCooldown.status, 429)
+    assert.equal(inCooldown.body.code, RIVAL_ERROR_CODES.MANUAL_COOLDOWN)
+    const firstRetryAt = FIXED_NOW + BACKOFF_MINUTES[0] * 60_000
+    assert.equal(world.store.getAccount(overdue.id).next_auto_refresh_at, new Date(firstRetryAt).toISOString())
+    world.setClock(firstRetryAt)
+    assert.deepEqual(world.scheduler.tick().queued, [overdue.id])
+    await world.scheduler.settled()
+    world.setClock(FIXED_NOW + 11 * 60_000)
+    assert.equal((await dispatch('POST', `/${manual.id}/refresh`)).status, 202)
+    await world.scheduler.settled()
+    assert.deepEqual(calls, [overdue.id, manual.id])
+    assert.equal(world.store.getAccount(manual.id).refresh_state, 'idle')
+    assert.equal(world.store.getAccount(manual.id).next_auto_refresh_at, null)
+    assert.equal(world.store.readBudget().global_calls, originalBudget.global_calls + 2 * LIMIT_CALLS_PER_ACCOUNT_CYCLE)
+  })
+
+  it('resumes an interrupted manual account when automatic refresh is enabled', async (t) => {
+    const calls = []
+    const world = makeWorld({ runCycle: async ({ account }) => { calls.push(account.id); return { ok: true } } })
+    const interrupted = world.store.addAccount({
+      platform: 'tiktok', external_id: '@interrupted', refresh_interval_hours: 0, refresh_state: 'running',
+    })
+    const failed = world.store.addAccount({
+      platform: 'tiktok', external_id: '@failed', refresh_interval_hours: 0,
+      refresh_state: 'error', error_code: RIVAL_ERROR_CODES.CLOUD_ERROR,
+    })
+    const dispatcher = createRivalDispatcher({ service: createRivalAccountsService(world), paths: world.paths })
+    const enableAuto = (id) => dispatcher.dispatch({
+      method: 'PATCH', url: `${RIVAL_PREFIX}/${id}`, body: { refresh_interval_hours: 12 },
+    })
+    world.scheduler.start()
+    t.after(() => world.scheduler.stop())
+    assert.equal(world.store.getAccount(interrupted.id).error_code, RIVAL_ERROR_CODES.REFRESH_INTERRUPTED)
+    assert.equal((await enableAuto(interrupted.id)).status, 200)
+    assert.equal((await enableAuto(failed.id)).status, 200)
+
+    world.setClock(FIXED_NOW + 12 * 3_600_000)
+    assert.deepEqual(world.scheduler.tick().queued, [interrupted.id])
+    await world.scheduler.settled()
+    assert.deepEqual(calls, [interrupted.id])
+    assert.equal(world.store.getAccount(interrupted.id).refresh_state, 'idle')
+    assert.equal(world.store.getAccount(failed.id).refresh_state, 'error')
+  })
+
+  it('preserves live queued and running jobs when restarting the same scheduler timer', async (t) => {
+    let release
+    const hold = new Promise((resolve) => { release = resolve })
+    const world = makeWorld({ runCycle: async () => { await hold; return { ok: true } } })
+    const first = world.store.addAccount({ platform: 'tiktok', external_id: '@first' })
+    const second = world.store.addAccount({ platform: 'tiktok', external_id: '@second' })
+    t.after(() => { release(); world.scheduler.stop() })
+    world.scheduler.start()
+    world.scheduler.enqueue({ account_id: first.id })
+    world.scheduler.enqueue({ account_id: second.id })
+    world.scheduler.stop()
+    world.scheduler.start()
+    assert.equal(world.store.getAccount(first.id).refresh_state, 'running')
+    assert.equal(world.store.getAccount(second.id).refresh_state, 'queued')
+    release()
+    await world.scheduler.settled()
+    assert.equal(world.store.getAccount(first.id).refresh_state, 'idle')
+    assert.equal(world.store.getAccount(second.id).refresh_state, 'idle')
   })
 })
 

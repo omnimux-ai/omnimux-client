@@ -270,6 +270,9 @@ export function mountBotTeamTools(ctx, {
         reason: args.reason,
         actorId: owner.bot.id,
       })
+      if (args.task_id && res.stoppedSessionIds.length === 0) {
+        throw new BotError('conflict', 'The Bot task has already ended or is changing state.')
+      }
       return `Stopped ${res.name} (${res.stoppedSessionIds.length} session(s)).`
     },
   })

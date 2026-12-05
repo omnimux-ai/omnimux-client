@@ -586,7 +586,7 @@ export class DesktopHostProcess {
    * @returns Active tasks and armed scheduled reminders; rejects when the Host is unavailable or misses
    * {@link QUIT_INSPECTION_DEADLINE_MS}, and the shell then asks before quitting.
    */
-  async inspectQuit(): Promise<DesktopQuitInspection> {
+  async inspectQuit(forUpdate = false): Promise<DesktopQuitInspection> {
     const child = this.child
     if (child === undefined || !child.connected || this.failureReported || this.stopping) {
       throw new Error('desktop quit: Host is unavailable')
@@ -598,7 +598,7 @@ export class DesktopHostProcess {
       return await new Promise<DesktopQuitInspection>((resolve, reject) => {
         this.quitQueries.set(requestId, { resolve, reject })
         timer = setTimeout(() => { reject(new Error('desktop quit: inspection timed out')) }, QUIT_INSPECTION_DEADLINE_MS)
-        child.send({ type: 'quit-inspection', requestId }, (error) => { if (error !== null) reject(error) })
+        child.send({ type: 'quit-inspection', requestId, forUpdate }, (error) => { if (error !== null) reject(error) })
       }).catch(error => { end(error); throw error })
     } finally { end(); clearTimeout(timer); this.quitQueries.delete(requestId) }
   }

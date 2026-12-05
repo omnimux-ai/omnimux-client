@@ -122,6 +122,7 @@ export const RIVAL_ERROR_CODES = Object.freeze({
   BUDGET_EXHAUSTED: 'refresh-budget-exhausted', // 429
   CLOUD_ERROR: 'cloud-error', // 502
   NO_CONTENT: 'no-content', // 422
+  REFRESH_INTERRUPTED: 'refresh-interrupted', // account state after the Host exits mid-refresh
   IDENTITY_UNVERIFIED: 'identity-unverified', // account state, not an HTTP code
   PLATFORM_UNSUPPORTED: 'platform-unsupported', // account state: cloud has no collector for this platform
   QUOTA_EXCEEDED: 'quota-exceeded', // 402, forwarded from the hub

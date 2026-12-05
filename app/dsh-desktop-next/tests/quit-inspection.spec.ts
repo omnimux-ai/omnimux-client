@@ -4,7 +4,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { JobStatus, JobView } from '@deepseek-ai/dsh-jobs'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SessionActivity } from '@deepseek-ai/dsh-workspace'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { installDesktopQuitInspection } from '../src/host/quit-inspection.ts'
 
 type AgentState = { id: SessionId; status: 'idle' | 'running'; inbox: { nextTurn: object[]; nextStep: object[] } }
@@ -87,6 +87,16 @@ describe('Desktop Host quit inspection', () => {
     agents.push(agent('both', 'running'))
     activity.set(brandString<SessionId>('both'), [{ kind: 'job', items: [{ id: 'bash-1' }] }, { kind: 'schedule', items: [{ id: 'reminder-2' }] }])
     expect(await inspect()).toEqual({ activeTasks: true, scheduledTasks: true })
+  })
+
+  it('checks armed Host schedules before updating, even when every run creates a new session', async () => {
+    const list = vi.fn(async () => ({ total: 1 }))
+    ctx.provide('schedule', { list } as never)
+
+    expect(await inspect()).toEqual({ activeTasks: false, scheduledTasks: false })
+    expect(list).not.toHaveBeenCalled()
+    expect(await inspect(true)).toEqual({ activeTasks: false, scheduledTasks: true })
+    expect(list).toHaveBeenCalledExactlyOnceWith({ active: true, limit: 1 })
   })
 
   it('does not classify unavailable task services as idle', async () => {

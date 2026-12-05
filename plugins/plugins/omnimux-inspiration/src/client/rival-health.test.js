@@ -11,12 +11,18 @@ import {
   stoppedReasonText,
   rivalErrorKey,
 } from './rival-health.js'
-import { zh } from './locales.js'
+import { en, zh } from './locales.js'
 
 it('maps channel and setup failures to fixed actionable messages', () => {
   assert.equal(rivalErrorKey('CHANNEL_UNAVAILABLE'), 'rivalAccounts.error.channelUnavailable')
   assert.equal(rivalErrorKey('omnimux-unconfigured'), 'rivalAccounts.error.configure')
   assert.equal(rivalErrorKey('secret provider diagnostic'), 'rivalAccounts.error.failed')
+})
+
+it('translates restart interruptions in both supported languages', () => {
+  const key = rivalErrorKey('refresh-interrupted')
+  assert.equal(zh[key], '重启中断了采集，请重试。')
+  assert.equal(en[key], 'Interrupted by restart.')
 })
 
 /**
@@ -112,6 +118,11 @@ describe('stoppedReasonText — 连续失败原因行', () => {
     assert.equal(stoppedReasonText(stopped({ consecutive_failures: '3' })), null)
     assert.equal(stoppedReasonText(stopped({ consecutive_failures: null })), null)
     assert.equal(stoppedReasonText(stopped({ consecutive_failures: Number.NaN })), null)
+  })
+
+  it('omits zero and invalid negative failure counts', () => {
+    assert.equal(stoppedReasonText(stopped({ consecutive_failures: 0 })), null)
+    assert.equal(stoppedReasonText(stopped({ consecutive_failures: -1 })), null)
   })
 })
 

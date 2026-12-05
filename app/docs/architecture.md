@@ -87,6 +87,8 @@ OmniMux 使用 `ai.omnimux.desktop`，通过 `app/dsh-desktop-next/src/omnimux-u
 
 版本检查根据 `minSupportedVersion`、确定性灰度分桶（按安装 UUID 哈希）和系统版本门槛判定可用更新，直接下载版本固化路径 `releases/v<ver>/...`（支持 Range 分片并发、空闲超时、退避重试与 SHA-256 强制校验），并在安装前检查 macOS App Translocation、安装目录写入权限、磁盘余量与 Host 活跃任务（`host/update-tasks.ts` 锁准入并优雅停止 Host）。打包生产环境中，捆绑的 OmniMux 产品插件不会被同版本或更旧的 Profile 本地副本覆盖；Dev 版、源码运行与显式设置 `OMNIMUX_ALLOW_LOCAL_PLUGIN_OVERRIDE=1` 保留本地开发同步行为。
 
+支持 Range 的包在首段读取出现瞬时传输错误时也按分段策略重试。更新确认检查整个 Host 的已启用定时任务，安装准备后再次核对活跃任务与定时任务。出现此前尚未确认的类型时，继续前需要确认。安装与普通退出分别取得确认。HTTP 准入锁排空已进入的请求，Host 计时器仍可运行，更新确认会说明相应的中断风险。
+
 普通启动会 seed `omnimux` Profile。Dev 使用 `~/.omnimux-dev` 和端口 `45120`；正式环境使用 `~/.omnimux` 和端口 `44120`。Safe Mode 使用临时 Home 和桌面状态目录，跳过产品 seed。退出后恢复普通 Profile 选择；下一次普通启动清理临时环境。
 
 ## 维护者深入阅读

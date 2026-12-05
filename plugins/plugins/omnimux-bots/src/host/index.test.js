@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { createBotRuntime } from './index.js'
+import { hash, parseInput } from './state.js'
 import { apply } from '../index.js'
 
 function fixture() {
@@ -186,6 +187,10 @@ const message = (target, requestId) => ({
   action: 'send', requestId, botId: target.botId, logicalAddress: `task:${target.taskId}`,
   expectedSessionId: target.sessionId, text: '请比较两版开场。',
 })
+const followUp = (runtime, task, body) => runtime.handleHttpRequest({
+  method: 'POST', subpath: `tasks/${task.taskId}/send`, body,
+})
+const stop = (runtime, task) => runtime.handleHttpRequest({ method: 'POST', subpath: `tasks/${task.taskId}/stop` })
 
 async function makeRuntime(t, model = fixture()) {
   t.after(() => rmSync(model.state.dshHome, { recursive: true, force: true }))
@@ -431,6 +436,198 @@ test('a queued send behind a committing finish returns stale before native admis
   assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, 0)
 })
 
+test('finishing and stopping the same paused task keep the winning terminal state across restart', async t => {
+  for (const entry of ['task route', 'bot route', 'bot tool', 'task tool']) await t.test(entry, async t => {
+    const model = fixture()
+    const { state, runtime: initial } = await makeRuntime(t, model)
+    const main = await initial.run(newBot)
+    const bot = await initial.run({ ...newBot, requestId: 'create-target', name: 'Writer' })
+    state.allowDirectProvision = true
+    const start = state.rootTools.get('omnimux_bot_start_task').definition
+    await start.execute({ title: 'Race', brief: 'Review the draft' }, { agent: state.controllers.get(bot.sessionId), callId: 'task-start' })
+    const { id: taskId, sessionId } = initial.snapshot().tasks.find(task => task.title === 'Race')
+    const task = { botId: bot.botId, taskId, sessionId }
+    const workId = `task:${taskId}`
+    initial.scheduler.coordDb.pauseWork(workId, { status: 'paused', reason: 'test-pause' })
+    await initial.close()
+    model.evict()
+    const { runtime } = await makeRuntime(t, model)
+    assert.equal(runtime.snapshot().tasks[0].status, 'waiting_work')
+    const entered = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    state.beforeSave = async next => {
+      if (next.bots[bot.botId].tasks[0].status !== 'done') return
+      entered.resolve()
+      await release.promise
+    }
+    const input = taskAction('finishTask', task)
+    const finishing = runtime.run(input)
+    await entered.promise
+    let cancels = 0
+    const live = (await model.ctx.sessionController.resolveAgent(sessionId)).agent
+    live.cancel = () => { cancels++ }
+    let stopping
+    if (entry === 'task route') stopping = stop(runtime, task)
+    else if (entry === 'bot route') {
+      stopping = runtime.handleHttpRequest({ method: 'POST', subpath: `bots/${bot.botId}/stop`, body: { taskId } })
+    } else if (entry === 'bot tool') {
+      const agent = (await model.ctx.sessionController.resolveAgent(main.sessionId)).agent
+      const tool = state.rootTools.get('omnimux_bot_stop').definition
+      stopping = assert.rejects(tool.execute({ bot_id: bot.botId, task_id: taskId }, { agent, callId: 'tool-stop' }), { code: 'conflict' })
+    } else {
+      const agent = (await model.ctx.sessionController.resolveAgent(bot.sessionId)).agent
+      const tool = state.rootTools.get('omnimux_bot_task_stop').definition
+      stopping = tool.execute({ task: taskId }, { agent, callId: 'task-tool-stop' })
+    }
+    release.resolve()
+    assert.deepEqual(await finishing, { sessionId })
+    const stopped = await stopping
+    if (entry === 'task route') assert.deepEqual(stopped, { stopped: false, taskId, sessionId })
+    else if (entry === 'bot route') assert.deepEqual(stopped.stoppedSessionIds, [])
+    else if (entry === 'task tool') assert.match(stopped, /is already done/u)
+    assert.equal(cancels, 0)
+    await runtime.close()
+    model.evict()
+    state.beforeSave = undefined
+    const { runtime: restarted } = await makeRuntime(t, model)
+    assert.equal(restarted.snapshot().tasks[0].status, 'done')
+    assert.equal(restarted.scheduler.coordDb.getWork(workId).status, 'done')
+    assert.deepEqual(await restarted.run(input), { sessionId })
+  })
+})
+
+test('task finish resumes its durable intent after interrupted coordination and after interrupted final save', async t => {
+  for (const interruptedStep of ['coordination', 'task save']) await t.test(interruptedStep, async t => {
+    const model = fixture()
+    const { state, runtime } = await makeRuntime(t, model)
+    const bot = await runtime.run(newBot)
+    state.allowDirectProvision = true
+    const start = state.rootTools.get('omnimux_bot_start_task').definition
+    await start.execute({ title: 'Finish', brief: 'Review the draft' }, { agent: state.controllers.get(bot.sessionId), callId: 'task-start' })
+    const { id: taskId, sessionId } = runtime.snapshot().tasks[0]
+    const input = taskAction('finishTask', { botId: bot.botId, taskId, sessionId })
+    const workId = `task:${taskId}`
+    const failWrite = () => { throw new Error('Interrupted terminal write') }
+    if (interruptedStep === 'coordination') runtime.scheduler.coordDb.settleWork = failWrite
+    else state.beforeSave = next => {
+      if (next.bots[bot.botId].tasks[0].status === 'done') failWrite()
+    }
+
+    await assert.rejects(runtime.run(input), { code: 'unavailable' })
+    assert.ok(runtime.snapshot().blockedSessionIds.includes(sessionId))
+    await runtime.close()
+    model.evict()
+    state.beforeSave = undefined
+    const { runtime: restarted } = await makeRuntime(t, model)
+    assert.equal(restarted.snapshot().tasks[0].status, 'done')
+    assert.equal(restarted.scheduler.coordDb.getWork(workId).status, 'done')
+    assert.deepEqual(await restarted.run(input), { sessionId })
+  })
+})
+
+test('a scheduler claim defers while the same task is closing instead of failing the work', async t => {
+  const { state, runtime } = await makeRuntime(t)
+  const bot = await runtime.run(newBot)
+  const task = await runtime.run(newTask(bot.botId))
+  const workId = `task:${task.taskId}`
+  const db = runtime.scheduler.coordDb
+  db.createWork({ workId, botId: bot.botId, kind: 'task', logicalAddress: workId, sessionId: task.sessionId, status: 'paused', originKind: 'task' })
+
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  state.beforeFlush = async () => { entered.resolve(); await release.promise }
+  const finishing = runtime.run(taskAction('finishTask', task))
+  await entered.promise
+  try {
+    db.resumeWork(workId)
+    await runtime.scheduler.kickScheduler({ workId })
+    assert.equal(db.getWork(workId).status, 'queued')
+    assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, 0)
+  } finally {
+    release.resolve()
+    await finishing
+  }
+  assert.equal(db.getWork(workId).status, 'done')
+  assert.equal(runtime.snapshot().tasks[0].status, 'done')
+})
+
+test('cold startup repairs legacy finish receipts without changing unreceipted history', async t => {
+  for (const [persistedTaskStatus, workStatus, withReceipt, expected] of [
+    ['done', 'paused', true, 'done'],
+    ['stopped', 'done', true, 'done'],
+    ['done', 'failed', true, 'failed'],
+    ['done', 'paused', false, 'paused'],
+  ]) await t.test(`${persistedTaskStatus}/${workStatus}/${withReceipt}`, async t => {
+    const model = fixture()
+    const { state, runtime } = await makeRuntime(t, model)
+    const bot = await runtime.run(newBot)
+    const task = await runtime.run(newTask(bot.botId))
+    const input = taskAction('finishTask', task)
+    const workId = `task:${task.taskId}`
+    runtime.scheduler.coordDb.createWork({
+      workId, botId: bot.botId, kind: 'task', logicalAddress: workId, sessionId: task.sessionId,
+      status: workStatus, originKind: 'task',
+    })
+    await runtime.close()
+    model.evict()
+    const priorRevision = state.saved.revision
+    state.saved.bots[bot.botId].tasks[0].status = persistedTaskStatus
+    if (withReceipt) {
+      state.saved.operations[hash(input.requestId)] = {
+        action: 'finishTask', stage: 'complete', fingerprint: hash(JSON.stringify(parseInput(input))),
+        ...task, logicalAddress: workId,
+      }
+    }
+
+    const { runtime: restarted } = await makeRuntime(t, model)
+    assert.equal(restarted.scheduler.coordDb.getWork(workId).status, expected)
+    assert.equal(restarted.snapshot().tasks[0].status, withReceipt ? expected : persistedTaskStatus)
+    if (withReceipt) {
+      if (expected === 'done') assert.deepEqual(await restarted.run(input), { sessionId: task.sessionId })
+      else await assert.rejects(restarted.run(input), { code: 'stale' })
+    } else {
+      assert.equal(restarted.snapshot().revision, priorRevision)
+    }
+  })
+})
+
+test('a SQLite stop immediately cancels the original execution even when the task save fails', async t => {
+  const { state, runtime, ctx } = await makeRuntime(t)
+  const bot = await runtime.run(newBot)
+  const task = await runtime.run(newTask(bot.botId))
+  const workId = `task:${task.taskId}`
+  runtime.scheduler.coordDb.createWork({
+    workId, botId: bot.botId, kind: 'task', logicalAddress: workId, sessionId: task.sessionId,
+    status: 'running', originKind: 'task',
+  })
+  const original = state.controllers.get(task.sessionId)
+  original.status = 'running'
+  let cancels = 0
+  original.cancel = () => { cancels++; original.status = 'idle' }
+  const jobs = [{ id: 'running-job', status: 'running' }]
+  const killed = []
+  const originalGet = ctx.get
+  ctx.get = service => service === 'jobs' ? {
+    list: id => id === task.sessionId ? jobs : [],
+    kill: (jobId, sessionId) => { killed.push({ jobId, sessionId }); jobs.length = 0 },
+  } : originalGet(service)
+  state.beforeSave = () => { throw new Error('Task storage temporarily unavailable') }
+  await assert.rejects(stop(runtime, task), { code: 'unavailable' })
+  assert.equal(runtime.scheduler.coordDb.getWork(workId).status, 'stopped')
+  assert.equal(original.status, 'idle')
+  assert.equal(cancels, 1)
+  assert.deepEqual(killed, [{ jobId: 'running-job', sessionId: task.sessionId }])
+  assert.ok(runtime.snapshot().blockedSessionIds.includes(task.sessionId))
+  await assert.rejects(runtime.run(taskAction('nextPart', task)), { code: 'busy' })
+
+  state.beforeSave = undefined
+  assert.deepEqual(await stop(runtime, task), { stopped: true, taskId: task.taskId, sessionId: task.sessionId })
+  assert.equal(runtime.snapshot().tasks[0].status, 'stopped')
+  assert.equal(original.status, 'idle')
+  assert.equal(cancels, 1)
+  assert.equal(killed.length, 1)
+})
+
 test('native queue and steer refuse input during close and on cold historical sessions', async t => {
   const model = fixture()
   const { state, runtime, ctx } = await makeRuntime(t, model)
@@ -505,6 +702,67 @@ test('a missing post-crash admission stays unknown and cannot reroute to a repla
   await assert.rejects(restarted.run(request), { code: 'unknown-delivery' })
   assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, 1)
   await assert.rejects(restarted.run({ ...request, text: 'changed' }), { code: 'conflict' })
+})
+
+test('HTTP task follow-up recovers its original native admission without queueing the draft twice', async t => {
+  for (const steer of [true, false]) await t.test(steer ? 'steer' : 'queue', async t => {
+    const model = fixture()
+    const { state, runtime, ctx, append } = await makeRuntime(t, model)
+    const bot = await runtime.run(newBot)
+    const task = await runtime.run(newTask(bot.botId))
+    const original = state.controllers.get(task.sessionId)
+    let nativeCalls = 0
+    original[steer ? 'steer' : 'followup'] = msg => {
+      nativeCalls++
+      append(original.session, 'agent/inbox/spliced', { target: steer ? 'next-step' : 'next-turn', start: 0, inserted: [msg] })
+    }
+    const body = { text: 'Compare both drafts.', requestId: 'same-follow-up', steer }
+    if (steer) state.flushFailure = true
+    else state.beforeFlush = () => { throw new Error('Writer interrupted after admission') }
+    await assert.rejects(followUp(runtime, task, body), { code: 'unknown-delivery' })
+    assert.equal(state.persisted.get(task.sessionId).events.filter(e => e.type === 'agent/inbox/spliced').length, 0)
+    await assert.rejects(followUp(runtime, task, body), { code: 'unknown-delivery' })
+    assert.equal(nativeCalls, 1)
+    await assert.rejects(followUp(runtime, task, { ...body, text: 'Wrong draft.' }), { code: 'conflict' })
+    state.flushFailure = false
+    state.beforeFlush = undefined
+    await ctx.sessions.flush(original.session)
+    const next = await runtime.run(taskAction('nextPart', task))
+    await runtime.close()
+    model.evict()
+    const { runtime: restarted } = await makeRuntime(t, model)
+    assert.deepEqual(await followUp(restarted, task, body), task)
+    assert.equal(state.persisted.get(task.sessionId).events.filter(e => e.type === 'agent/inbox/spliced').length, 1)
+    assert.deepEqual(await followUp(restarted, task, { ...body, requestId: 'new-follow-up' }), { ...task, sessionId: next.sessionId })
+    assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, 1)
+  })
+})
+
+test('cold coordination recovery does not enqueue a follow-up without the original native evidence', async t => {
+  const model = fixture()
+  const { state, runtime, append } = await makeRuntime(t, model)
+  const bot = await runtime.run(newBot)
+  state.allowDirectProvision = true
+  const start = state.rootTools.get('omnimux_bot_start_task').definition
+  await start.execute({ title: 'Follow up', brief: 'Review the draft' }, { agent: state.controllers.get(bot.sessionId), callId: 'task-start' })
+  const { id: taskId, sessionId } = runtime.snapshot().tasks[0]
+  const task = { botId: bot.botId, taskId, sessionId }
+  const original = state.controllers.get(sessionId)
+  original.steer = msg => append(original.session, 'agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [msg] })
+  const body = { text: 'Compare both drafts.', requestId: 'unknown-follow-up' }
+  state.flushFailure = true
+  await assert.rejects(followUp(runtime, task, body), { code: 'unknown-delivery' })
+  const workId = `task:${taskId}`
+  assert.match(runtime.scheduler.coordDb.getWork(workId).activeDeliveryKey, /^task-follow-up:/u)
+  await runtime.close()
+  model.evict()
+  state.flushFailure = false
+
+  const { runtime: restarted } = await makeRuntime(t, model)
+  assert.equal(restarted.scheduler.coordDb.getWork(workId).status, 'needs_verification')
+  await assert.rejects(followUp(restarted, task, body), { code: 'unknown-delivery' })
+  assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, 1, 'only the original task brief reached the controller')
+  assert.equal(restarted.scheduler.coordDb.listInbox(workId).filter(message => message.kind === 'revise').length, 1)
 })
 
 test('acceptance after a lost RPC response needs the matching native payload to be flushed', async t => {

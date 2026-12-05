@@ -504,7 +504,7 @@ export class ExecutionContext {
     });
   }
 
-  completeNode(nodeId: string, output: unknown): void {
+  completeNode(nodeId: string, output: unknown, { clearUpstreamTask = false } = {}): void {
     const state: NodeStateSnapshot = this.nodeStates.get(nodeId) ?? {
       status: NodeStatus.PENDING,
       startedAt: null,
@@ -513,6 +513,7 @@ export class ExecutionContext {
     };
     state.status = NodeStatus.COMPLETED;
     state.completedAt = Date.now();
+    if (clearUpstreamTask) delete state.upstreamTask;
     this.nodeStates.set(nodeId, state);
 
     this.nodeOutputs.set(nodeId, output);

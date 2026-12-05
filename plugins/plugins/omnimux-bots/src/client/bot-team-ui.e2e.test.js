@@ -1373,16 +1373,27 @@ test('TaskHeaderBar and TaskActionDock render nothing for project sessions, port
   h.setNextSubrouteError('conflict')
   const sendBtn = [...popover.querySelectorAll('button')].find(b => b.textContent.trim() === '发送指令')
   await h.act(async () => { sendBtn.click() })
-  await h.flush()
+  await h.waitFor(() => popover.querySelector('[role="alert"]'))
   assert.equal(followUpInput.value, '补充成本对比')
   assert.ok(popover.querySelector('[role="alert"]'))
 
   await h.act(async () => { sendBtn.click() })
-  await h.flush()
+  await h.waitFor(() => !popover.querySelector('[role="alert"]') && !followUpInput.disabled && !followUpInput.value,
+    { message: 'Expected the follow-up retry to succeed' })
   assert.equal(followUpInput.value, '')
-  const sendReq = h.requests.find(r => r.path === '/omnimux/bots/tasks/task-bg/send' && r.method === 'POST')
-  assert.equal(sendReq.body.text, '补充成本对比')
-  assert.equal(sendReq.body.steer, true)
+  const sendRequests = h.requests.filter(r => r.path === '/omnimux/bots/tasks/task-bg/send' && r.method === 'POST')
+  assert.equal(sendRequests.length, 2)
+  assert.equal(sendRequests[0].body.text, '补充成本对比')
+  assert.equal(sendRequests[0].body.steer, true)
+  assert.match(sendRequests[0].body.requestId, /^[a-f0-9-]{36}$/u)
+  assert.deepEqual(sendRequests[1].body, sendRequests[0].body)
+
+  await h.act(async () => { setInputVal(followUpInput, '补充成本对比') })
+  await h.act(async () => { sendBtn.click() })
+  await h.waitFor(() => !followUpInput.disabled && !followUpInput.value)
+  const nextSend = h.requests.filter(r => r.path === '/omnimux/bots/tasks/task-bg/send' && r.method === 'POST').at(-1)
+  assert.equal(nextSend.body.text, sendRequests[0].body.text)
+  assert.notEqual(nextSend.body.requestId, sendRequests[0].body.requestId)
 
   // 6. TaskReportModal pagination inside popover
   const viewReportBtn = [...popover.querySelectorAll('button')].find(b => b.textContent.trim() === '查看报告')
@@ -1998,12 +2009,15 @@ test('synchronous rapid double-clicks before React re-render dispatch at most 1 
     sendBtn.click()
     sendBtn.click()
   })
-  assert.equal(h.requests.filter(r => r.path === '/omnimux/bots/tasks/task-lead/send').length, 1)
+  const followUpRequests = () => h.requests.filter(r => r.path === '/omnimux/bots/tasks/task-lead/send')
+  await h.waitFor(() => followUpRequests().length > 0)
+  assert.equal(followUpRequests().length, 1)
   await h.act(async () => {
     pendingQueue.shift().resolve({ status: 200, body: { ok: true, result: { taskId: 'task-lead' } } })
     await new Promise(r => setTimeout(r, 20))
   })
   await h.flush()
+  assert.equal(followUpRequests().length, 1)
 
   // 2. Rapid 3x synchronous click on BotInspector resumeWork
   const tasksTab = [...inspectorRoot.querySelectorAll('[role="tab"]')][1]

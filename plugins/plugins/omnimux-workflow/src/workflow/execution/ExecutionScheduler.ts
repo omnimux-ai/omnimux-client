@@ -75,7 +75,9 @@ export interface ExecutionSchedulerOptions {
   nodeExecutor: NodeExecutorFn;
   maxParallel?: number;
   /** Injected persistence (fs write in production; no-op default). */
-  persistDagState?: (state: DagState) => Promise<void>;
+  persistDagState?: (state: DagState) => void | Promise<void>;
+  /** Stop local executor work when a node failure aborts the run. */
+  abortInFlight?: () => void;
 }
 
 export interface SchedulerProgress {
@@ -95,14 +97,14 @@ export class ExecutionScheduler {
   readonly maxParallel: number;
 
   private readonly nodeExecutor: NodeExecutorFn;
-  private readonly persistDagState: (state: DagState) => Promise<void>;
+  private readonly persistDagState: (state: DagState) => void | Promise<void>;
+  private readonly abortInFlight?: () => void;
   private readonly dependencyGraph: Map<string, Set<string>>;
 
   private runningNodes = new Set<string>();
   private pendingNodes = new Set<string>();
   private completedNodes = new Set<string>();
-  // Node failure captured under the 'abort' strategy, surfaced deterministically
-  // after the loop instead of depending on which Promise.race branch wins.
+  // The first abort-strategy failure closes result commits for all nodes.
   private abortError: NodeExecutionError | null = null;
 
   private isPaused = false;
@@ -122,7 +124,8 @@ export class ExecutionScheduler {
     this.context = opts.context;
     this.nodeExecutor = opts.nodeExecutor;
     this.maxParallel = opts.maxParallel ?? DEFAULT_MAX_PARALLEL;
-    this.persistDagState = opts.persistDagState ?? (async () => undefined);
+    this.persistDagState = opts.persistDagState ?? (() => undefined);
+    this.abortInFlight = opts.abortInFlight;
 
     this.dependencyGraph = ExecutionScheduler.buildDependencyGraph(this.nodes, this.edges);
     this.pendingNodes = new Set(this.nodes.map((node) => node.id));
@@ -136,23 +139,8 @@ export class ExecutionScheduler {
    * process, so they are re-pended (mirrors the Gxgen recovery rule for nodes
    * without a resolvable external task).
    */
-  static fromPersistedState(opts: {
-    dagState: Partial<DagState>;
-    nodes: ExecutableNode[];
-    edges: ExecutableEdge[];
-    context: ExecutionContext;
-    nodeExecutor: NodeExecutorFn;
-    maxParallel?: number;
-    persistDagState?: (state: DagState) => Promise<void>;
-  }): ExecutionScheduler {
-    const scheduler = new ExecutionScheduler({
-      nodes: opts.nodes,
-      edges: opts.edges,
-      context: opts.context,
-      nodeExecutor: opts.nodeExecutor,
-      maxParallel: opts.maxParallel,
-      persistDagState: opts.persistDagState,
-    });
+  static fromPersistedState(opts: ExecutionSchedulerOptions & { dagState: Partial<DagState> }): ExecutionScheduler {
+    const scheduler = new ExecutionScheduler(opts);
 
     const completed = new Set(opts.dagState.completedNodes ?? []);
     const running = (opts.dagState.runningNodes ?? []).filter((id) => !completed.has(id));
@@ -302,17 +290,17 @@ export class ExecutionScheduler {
     if (!isRecovery) {
       this.context.start(totalNodes);
     }
-    // Flush the initial dag state so a pause/restart before any node
-    // completion still leaves a recoverable record.
-    this.markDagStateDirty();
-    this.scheduleDagStateFlush();
-
     try {
+      // An executor can obtain an upstream task before the debounce interval.
+      // Save its queue position before allowing any executor to start.
+      const checkpoint = this.persistDagState(this.getDagState());
+      if (checkpoint) await checkpoint;
       await this.executeLoop();
 
       this.cancelDagStateFlush();
       await this.flushDagState();
 
+      if (this.abortError) return;
       if (this.completedNodes.size === totalNodes) {
         this.context.complete();
       } else if (this.isCancelled) {
@@ -338,13 +326,11 @@ export class ExecutionScheduler {
       this.cancelDagStateFlush();
       await this.flushDagState();
 
-      const failedNodeId = error instanceof NodeExecutionError ? error.failedNodeId : null;
       logger.error('execution failed', {
         executionId: this.context.id,
         error: error instanceof Error ? error.message : String(error),
-        failedNodeId,
       });
-      this.context.fail(error, failedNodeId);
+      this.context.fail(error);
     }
   }
 
@@ -354,9 +340,6 @@ export class ExecutionScheduler {
     while (this.pendingNodes.size > 0 || this.runningNodes.size > 0) {
       iteration += 1;
 
-      // abortError wins over isCancelled: a node that failed under 'abort' has
-      // already been recorded as the terminal cause; surface that node error
-      // rather than a later generic cancellation.
       if (this.abortError) break;
 
       if (this.isCancelled) {
@@ -388,19 +371,7 @@ export class ExecutionScheduler {
         break;
       }
 
-      const execPromises = executableNodes.map((nodeId) =>
-        this.executeNode(nodeId).catch((error) => {
-          // 'abort' node failures throw NodeExecutionError; capture it so the loop
-          // throws it deterministically. Without this, `waitForAnyCompletion`'s poll
-          // timer can win `Promise.race` under load, silently degrading the error to
-          // the generic "执行不完整" message and leaving the rejection unhandled.
-          if (error instanceof NodeExecutionError) {
-            this.abortError ??= error;
-            return;
-          }
-          throw error;
-        }),
-      );
+      const execPromises = executableNodes.map((nodeId) => this.executeNode(nodeId));
 
       if (execPromises.length > 0 || this.runningNodes.size > 0) {
         await Promise.race([
@@ -408,12 +379,6 @@ export class ExecutionScheduler {
           this.waitForAnyCompletion(),
         ]);
       }
-    }
-
-    if (this.abortError) {
-      const error = this.abortError;
-      this.abortError = null;
-      throw error;
     }
 
     logger.debug('execution loop finished', {
@@ -424,7 +389,12 @@ export class ExecutionScheduler {
     });
   }
 
+  private hasStopped(): boolean {
+    return this.isCancelled || this.abortError !== null;
+  }
+
   private async executeNode(nodeId: string): Promise<void> {
+    if (this.hasStopped()) return;
     const node = this.nodes.find((candidate) => candidate.id === nodeId);
     if (!node) {
       logger.error('node not found', { executionId: this.context.id, nodeId });
@@ -440,7 +410,7 @@ export class ExecutionScheduler {
       });
       this.pause(nodeId);
       await this.waitForResume();
-      if (this.isCancelled) return;
+      if (this.hasStopped()) return;
     }
 
     this.pendingNodes.delete(nodeId);
@@ -457,20 +427,15 @@ export class ExecutionScheduler {
     try {
       const output = await this.nodeExecutor(node, this.context);
 
-      // #1386: a cancel that lands while this executor is in flight must not be
-      // overwritten by its success. `cancel()` already converged the node to
-      // `skipped` on disk, so completing it here left the persisted record
-      // saying `cancelled/skipped` while the in-memory context said `completed`
-      // — two writers, two answers. Release the slot and let the loop observe
-      // the cancel, exactly as the catch branch below does.
-      if (this.isCancelled) {
+      // Cancellation or a sibling's failure already settled this node.
+      if (this.hasStopped()) {
         this.runningNodes.delete(nodeId);
         return;
       }
 
-      this.context.completeNode(nodeId, output);
       this.runningNodes.delete(nodeId);
       this.completedNodes.add(nodeId);
+      this.context.completeNode(nodeId, output, { clearUpstreamTask: true });
       this.scheduleDagStateFlush();
 
       logger.debug('node execution finished', {
@@ -492,13 +457,16 @@ export class ExecutionScheduler {
         }
       }
     } catch (error) {
-      // Cancellation aborts in-flight executors: that rejection is not a
-      // node failure — release the slot and let the loop observe the cancel.
-      if (this.isCancelled) {
+      if (this.hasStopped()) {
         this.runningNodes.delete(nodeId);
         return;
       }
 
+      const skip = node.data?.failStrategy === 'skip';
+      if (!skip) {
+        // Mark the first failure before publishing anything or yielding.
+        this.abortError = new NodeExecutionError(error instanceof Error ? error : new Error(String(error)), nodeId);
+      }
       logger.error('node execution error', {
         executionId: this.context.id,
         nodeId,
@@ -507,31 +475,26 @@ export class ExecutionScheduler {
         error: error instanceof Error ? error.message : String(error),
       });
 
-      this.context.failNode(nodeId, error);
       this.runningNodes.delete(nodeId);
-
-      // Immediate flush so a failure is never lost by the debounce.
+      if (skip) this.completedNodes.add(nodeId);
+      this.context.failNode(nodeId, error);
       this.markDagStateDirty();
-      this.cancelDagStateFlush();
-      await this.flushDagState();
-
-      const failStrategy = node.data?.failStrategy;
-      if (failStrategy === 'skip') {
-        // Failed but continue with downstream nodes.
-        this.completedNodes.add(nodeId);
-        logger.warn('node failed with skip strategy, continuing', {
-          executionId: this.context.id,
-          nodeId,
-          error: error instanceof Error ? error.message : String(error),
-        });
+      if (this.abortError) {
+        this.runningNodes.clear();
+        this.abortInFlight?.();
+        this.context.fail(this.abortError, nodeId);
+        // The scheduler can be paused while in-flight nodes settle.
+        this.resumeResolve?.();
         return;
       }
 
-      // 'abort' (and Gxgen 'compensate', out of scope) both stop the run.
-      throw new NodeExecutionError(
-        error instanceof Error ? error : new Error(String(error)),
+      this.cancelDagStateFlush();
+      await this.flushDagState();
+      logger.warn('node failed with skip strategy, continuing', {
+        executionId: this.context.id,
         nodeId,
-      );
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 

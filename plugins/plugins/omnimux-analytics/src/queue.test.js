@@ -134,6 +134,67 @@ test('concurrent sends stay bounded and count separately', async () => {
   queue.dispose()
 })
 
+test('overlapping flushes share one sender limit and leave room for the newest events', async (t) => {
+  const release = Promise.withResolvers()
+  const full = Promise.withResolvers()
+  const sent = []
+  let inFlight = 0
+  let peak = 0
+  const queue = createEventQueue({
+    ...BASE,
+    flushIntervalMs: 60_000,
+    maxQueue: 4,
+    async send(request) {
+      inFlight += 1
+      peak = Math.max(peak, inFlight)
+      if (inFlight === 4) full.resolve()
+      await release.promise
+      inFlight -= 1
+      sent.push(request.payload.payload.name)
+    },
+  })
+  t.after(() => { release.resolve(); queue.dispose() })
+  for (const name of ['a', 'b', 'c', 'd']) queue.push({ name })
+  const first = queue.flush()
+  await full.promise
+
+  queue.push({ name: 'oldest' })
+  const second = queue.flush()
+  for (const name of ['e', 'f', 'g', 'h']) queue.push({ name })
+  assert.equal(inFlight, 4)
+  assert.equal(queue.pending(), 4)
+  release.resolve()
+  await Promise.all([first, second])
+
+  assert.equal(peak, 4)
+  assert.deepEqual(sent.sort(), ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'])
+  assert.equal(queue.pending(), 0)
+})
+
+test('immediate mode resumes draining after the busy senders settle', async (t) => {
+  const release = Promise.withResolvers()
+  const full = Promise.withResolvers()
+  let started = 0
+  const queue = createEventQueue({
+    ...BASE,
+    async send() {
+      started += 1
+      if (started === 4) full.resolve()
+      await release.promise
+    },
+  })
+  t.after(() => { release.resolve(); queue.dispose() })
+  for (let i = 0; i < 4; i++) queue.push({ name: 'in progress' })
+  await full.promise
+  queue.push({ name: 'new arrival' })
+  assert.equal(started, 4)
+  assert.equal(queue.pending(), 1)
+  release.resolve()
+  await queue.flush()
+  assert.equal(started, 5)
+  assert.equal(queue.stats.sent, 5)
+})
+
 test('custom userAgent is honored in request headers', async () => {
   /** @type {Array<{ url: string, payload: Record<string, unknown>, headers?: Record<string, string> }>} */
   const seen = []

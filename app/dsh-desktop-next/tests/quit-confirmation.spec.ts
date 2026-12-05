@@ -28,6 +28,15 @@ describe('quit prompt selection', () => {
   ] as const)('maps %j to %s', (inspection, prompt) => {
     expect(resolveDesktopQuitPrompt(inspection)).toBe(prompt)
   })
+
+  it.each([
+    [{ activeTasks: false, scheduledTasks: true }, 'The restart may interrupt scheduled tasks that start during the update.'],
+    [{ activeTasks: true, scheduledTasks: true }, 'The restart will interrupt running tasks and may interrupt scheduled tasks that start during the update.'],
+  ] as const)('warns about scheduled work during an update (%j)', async (work, detail) => {
+    const f = setup('win32', async () => work, 'en')
+    expect(await f.confirmation.confirm('update')).toBe(true)
+    expect(f.shown[0]).toMatchObject({ message: 'Install the update and restart DSH NEXT?', detail })
+  })
 })
 
 describe('DesktopQuitConfirmation', () => {
@@ -89,7 +98,7 @@ describe('DesktopQuitConfirmation', () => {
     const inspect = vi.fn(() => inspected.promise)
     const f = setup('darwin', inspect)
     const first = f.confirmation.confirm()
-    const second = f.confirmation.confirm('restart')
+    const second = f.confirmation.confirm()
     expect(second).toBe(first)
     expect(f.focus).toHaveBeenCalledOnce()
     expect(inspect).toHaveBeenCalledOnce()
@@ -100,6 +109,22 @@ describe('DesktopQuitConfirmation', () => {
     // The decision is closed: the next request starts a fresh inspection.
     expect(f.confirmation.confirm()).not.toBe(first)
     expect(inspect).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not grant ordinary quit or restart from an open update confirmation', async () => {
+    const inspected = Promise.withResolvers<DesktopQuitInspection>()
+    const inspect = vi.fn(() => inspected.promise)
+    const f = setup('darwin', inspect)
+    const update = f.confirmation.confirm('update')
+    const quit = f.confirmation.confirm()
+    const restart = f.confirmation.confirm('restart')
+
+    inspected.resolve({ activeTasks: false, scheduledTasks: true })
+    expect(await update).toBe(true)
+    await expect(quit).resolves.toBe(false)
+    await expect(restart).resolves.toBe(false)
+    expect(inspect).toHaveBeenCalledExactlyOnceWith('update')
+    expect(f.shown.map(options => options.message)).toEqual(['安装更新并重启 DSH NEXT？'])
   })
 
   it('resolves a pending decision to false without a box once disposed, and refuses later requests', async () => {
