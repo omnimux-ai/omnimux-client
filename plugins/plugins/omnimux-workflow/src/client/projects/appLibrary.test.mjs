@@ -15,7 +15,6 @@ import {
   appIdFromTabId,
   appIdOfOpenAppTab,
   appTabIdFor,
-  checkAppNameConflict,
   forgetOpenAppTab,
   isAppOwnedByUser,
   listPublishedApps,
@@ -273,53 +272,6 @@ describe('appLibrary: 标签页 id 与卡片文案', () => {
       assert.equal(openAppTabIdFor(''), '')
       assert.equal(appIdOfOpenAppTab(undefined), '')
       assert.equal(openAppTabIdFor(undefined), '')
-    })
-  })
-
-  describe('checkAppNameConflict: 同名排他性与冲突判定', () => {
-    it('匹配官方预置应用名称时返回 hasConflict: true 且 isBuiltin: true', () => {
-      const storage = makeStorage()
-      const res = checkAppNameConflict('手机与网页交互实机演示', '', storage)
-      assert.equal(res.hasConflict, true)
-      assert.equal(res.isBuiltin, true)
-      assert.equal(res.targetApp?.appId, 'app-creatify-app-demo')
-    })
-
-    it('名称大小写不敏感且去除首尾空格', () => {
-      const storage = makeStorage()
-      const res = checkAppNameConflict('  手机与网页交互实机演示  ', '', storage)
-      assert.equal(res.hasConflict, true)
-      assert.equal(res.targetApp?.appId, 'app-creatify-app-demo')
-    })
-
-    it('匹配本地已发布的自建应用名称', () => {
-      const storage = storageWith([
-        manifest('app_custom_1', '2026-09-10T00:00:00.000Z', {
-          metadata: { name: '爆款美妆带货神器' },
-        }),
-      ])
-      const res = checkAppNameConflict('爆款美妆带货神器', '', storage)
-      assert.equal(res.hasConflict, true)
-      assert.equal(res.isBuiltin, false)
-      assert.equal(res.targetApp?.appId, 'app_custom_1')
-    })
-
-    it('正在编辑自身应用时传入 currentAppId 排除自身，不报冲突', () => {
-      const storage = storageWith([
-        manifest('app_custom_1', '2026-09-10T00:00:00.000Z', {
-          metadata: { name: '爆款美妆带货神器' },
-        }),
-      ])
-      const res = checkAppNameConflict('爆款美妆带货神器', 'app_custom_1', storage)
-      assert.equal(res.hasConflict, false)
-      assert.equal(res.targetApp, null)
-    })
-
-    it('无同名应用时返回 hasConflict: false', () => {
-      const storage = makeStorage()
-      const res = checkAppNameConflict('全新的独创智能体应用', '', storage)
-      assert.equal(res.hasConflict, false)
-      assert.equal(res.targetApp, null)
     })
   })
 

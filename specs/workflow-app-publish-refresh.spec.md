@@ -78,3 +78,13 @@
 - `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/topologyAnalyzer.test.mjs` :: `T01.7: Candidate grouping and recommended defaults follow the approved exposure rules`
 - `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/topologyAnalyzer.test.mjs` :: `T01.8: Internal params never reach the form or the fixed summary`
 - `plugins/plugins/omnimux-workflow/src/client/projects/appTab.test.mjs` :: `PublishWizardModal.tsx: 源码契约在发布成功后调度打开 AppTab`
+
+专属旧向导的同名排他检测随向导退役。已有覆盖应用的归属、编辑和恢复默认测试继续运行。
+
+- `plugins/plugins/omnimux-workflow/src/client/projects/appLibrary.test.mjs` :: `checkAppNameConflict: 同名排他性与冲突判定`
+- `plugins/plugins/omnimux-workflow/src/client/projects/appLibrary.test.mjs` :: `匹配官方预置应用名称时返回 hasConflict: true 且 isBuiltin: true`
+- `plugins/plugins/omnimux-workflow/src/client/projects/appLibrary.test.mjs` :: `匹配本地已发布的自建应用名称`
+- `plugins/plugins/omnimux-workflow/src/client/projects/appLibrary.test.mjs` :: `名称大小写不敏感且去除首尾空格`
+- `plugins/plugins/omnimux-workflow/src/client/projects/appLibrary.test.mjs` :: `无同名应用时返回 hasConflict: false`
+- `plugins/plugins/omnimux-workflow/src/client/projects/appLibrary.test.mjs` :: `正在编辑自身应用时传入 currentAppId 排除自身，不报冲突`
+- `plugins/plugins/omnimux-workflow/tests/app-override-and-upgrade-defense.e2e.test.mjs` :: `E2E: 场景 1 - 同名排他性检测与覆盖冲突判定`
