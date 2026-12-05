@@ -3,7 +3,7 @@
  *
  * 唯一真实落点：浏览器 `localStorage['omnimux_apps_manifests']`，
  * 结构 `Record<appId, ApplicationManifest>`；写入方是创作画布的发布向导
- * （`src/canvas/editor/components/publish/PublishWizardModal.tsx`）。
+ * （`src/canvas/editor/components/publish/PublishWizardModalV2.tsx`）。
  *
  * 官方随包内置应用是**另一个**数据源，只走 `omnimux-apps` 的只读 HTTP 缝
  * （见 `builtinApps.js`，`GET /omnimux-apps/api/apps`）；它们从不写这份 localStorage，
@@ -309,65 +309,6 @@ export function isAppOwnedByUser(manifest, projects = []) {
   })
   const project = resolveOwningProject(projects, target)
   return Boolean(project)
-}
-
-/**
- * 检查应用名称是否存在重名冲突（排他性校验）。
- * 对比范围：
- * 1. 官方预置应用（PRESET_WORKFLOW_MAP 中的应用名）；
- * 2. 已发布的应用清单（listPublishedApps / storage 中的应用名）。
- *
- * @param {string} rawName 要检查的新名称
- * @param {string} [currentAppId] 当前正在编辑/发布的 appId（如果是编辑已有应用，排除自身）
- * @param {Storage} [storage] 可选 storage 实例
- * @param {Array<{ appId: string, name: string }>} [builtinApps] 可选自定义内置应用列表
- * @returns {{
- *   hasConflict: boolean,
- *   isBuiltin: boolean,
- *   targetApp: { appId: string, name: string, isBuiltin: boolean } | null,
- * }}
- */
-export function checkAppNameConflict(rawName, currentAppId = '', storage = defaultAppStorage(), builtinApps = null) {
-  const name = textOf(rawName)
-  if (!name) return { hasConflict: false, isBuiltin: false, targetApp: null }
-  const currentId = textOf(currentAppId)
-  const normName = name.toLowerCase()
-
-  // 1. 检查官方预置应用
-  const builtins = Array.isArray(builtinApps)
-    ? builtinApps
-    : Object.entries(PRESET_WORKFLOW_MAP).map(([appId, val]) => ({
-        appId,
-        name: textOf(val?.name),
-        isBuiltin: true,
-      }))
-
-  for (const b of builtins) {
-    if (b.appId && b.appId === currentId) continue
-    if (textOf(b.name).toLowerCase() === normName) {
-      return {
-        hasConflict: true,
-        isBuiltin: true,
-        targetApp: { appId: b.appId, name: b.name, isBuiltin: true },
-      }
-    }
-  }
-
-  // 2. 检查本地已发布的应用列表
-  const published = listPublishedApps(storage)
-  for (const p of published) {
-    if (p.appId && p.appId === currentId) continue
-    if (textOf(p.name).toLowerCase() === normName) {
-      const isOverriddenBuiltin = Boolean(p.manifest?.isUserOverridden)
-      return {
-        hasConflict: true,
-        isBuiltin: isOverriddenBuiltin,
-        targetApp: { appId: p.appId, name: p.name, isBuiltin: isOverriddenBuiltin },
-      }
-    }
-  }
-
-  return { hasConflict: false, isBuiltin: false, targetApp: null }
 }
 
 /**

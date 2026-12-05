@@ -62,13 +62,6 @@ describe('AppTab and AI App Workflow integration', () => {
     assert.match(src, /component:\s*\(props\)\s*=>\s*createElement\(AppTab/)
   })
 
-  it('PublishWizardModal.tsx: 源码契约在发布成功后调度打开 AppTab', () => {
-    const modalPath = join(here, '../../canvas/editor/components/publish/PublishWizardModal.tsx')
-    const src = readFileSync(modalPath, 'utf8')
-    assert.match(src, /__omnimuxOpenAppTab/)
-    assert.match(src, /__omnimuxBetterSidebar/)
-  })
-
   it('openAppTab coordinates with betterSidebar to open APP_TAB_ID', () => {
     const opened = []
     const mockSidebar = {

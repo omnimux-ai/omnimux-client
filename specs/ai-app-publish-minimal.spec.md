@@ -49,7 +49,7 @@ MVP 场景：
   - 计算稳定 `graphHash` / `planHash`；
   - MVP 多个 workflow / 无输入 / 无输出分别返回错误。
 - `plugins/plugins/omnimux-workflow/src/canvas/editor/components/publish/publishTypes.ts`：新增 `PublishPlan`、`PublishWorkflow`、`PublishInput`、`PublishOutput`、`PublishVerification`，manifest schemaVersion 1.1。
-- 新 `PublishWizardModalV2.tsx`（CanvasEditor 使用）：两步精简 UI；不显示输入/输出选择；分类独立；发布前读取 group verification；旧 `PublishWizardModal.tsx` 保留仅作回归对照。
+- `PublishWizardModalV2.tsx` 由 CanvasEditor 打开，按分组验证结果提供两步发布。原向导退役后，已有 1.0 清单仍由应用标签页读取。项目列表在保存成功后接收通知并刷新。[刷新与旧应用兼容](workflow-app-publish-refresh.spec.md)
 
 ### 整组执行验证
 

@@ -737,7 +737,6 @@ const en: Record<DictKey, string> = {
   'assets.dialog.newFolderPlaceholder': 'Enter folder name',
   'canvas.node.import.hint': 'Click or drop to import',
   'canvas.node.import.actionBtn': 'Select file',
-  'wizard.step2.pruneNotice.bar': '{count} unwired nodes excluded',
   // Workflow template panel (card form, Issue #3625 workflow 5)
   'template.panel.title': 'Templates',
   'template.panel.count': '{count} templates',

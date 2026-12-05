@@ -318,7 +318,7 @@ export const PublishWizardModalV2: React.FC<PublishWizardModalV2Props> = memo(({
       const cached = JSON.parse(window.localStorage?.getItem('omnimux_apps_manifests') || '{}');
       cached[manifest.appId] = manifest;
       window.localStorage?.setItem('omnimux_apps_manifests', JSON.stringify(cached));
-      window.dispatchEvent(new CustomEvent('omnimux:app-tabs-changed', { detail: { id: manifest.appId, manifest } }));
+      window.dispatchEvent(new CustomEvent('omnimux-app-tabs-changed', { detail: { id: manifest.appId, manifest } }));
       if (typeof (window as any).__omnimuxOpenAppTab === 'function') {
         (window as any).__omnimuxOpenAppTab(manifest);
       }

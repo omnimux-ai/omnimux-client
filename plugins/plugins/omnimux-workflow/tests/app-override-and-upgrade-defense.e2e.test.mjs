@@ -1,12 +1,5 @@
 /**
- * E2E: AI 应用同名覆盖发布、安装包升级防冲毁与恢复出厂设置端到端验证
- *
- * 覆盖 specs/app-override-and-upgrade-defense.spec.md 的完整验收闭环：
- * 1. 同名排他性检测与覆盖冲突识别；
- * 2. 覆盖发布装配与 isUserOverridden 标记；
- * 3. 桌面端发版升级防覆盖（分层遮蔽保障，首页卡片点击不冲刷用户配置）；
- * 4. 已覆盖应用的编辑直通（isAppOwnedByUser 判定为当前用户）；
- * 5. 应用详情页「恢复默认」按钮呈现与出厂设置一键还原。
+ * 已有覆盖应用在升级后的读取、归属、编辑和恢复默认。
  */
 
 import test from 'node:test'
@@ -16,7 +9,6 @@ import { createRequire } from 'node:module'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
-  checkAppNameConflict,
   isAppOwnedByUser,
   restoreBuiltinAppDefault,
   listPublishedApps,
@@ -52,24 +44,6 @@ function makeMemoryStorage(initial = {}) {
     raw: map,
   }
 }
-
-test('E2E: 场景 1 - 同名排他性检测与覆盖冲突判定', () => {
-  const storage = makeMemoryStorage()
-
-  // 1. 匹配官方内置应用名
-  const conflictOfficial = checkAppNameConflict('手机与网页交互实机演示', '', storage)
-  assert.equal(conflictOfficial.hasConflict, true, '必须检测到官方应用同名冲突')
-  assert.equal(conflictOfficial.isBuiltin, true, '必须识别为内置官方应用')
-  assert.equal(conflictOfficial.targetApp?.appId, 'app-creatify-app-demo')
-
-  // 2. 排除自身 appId
-  const conflictSelf = checkAppNameConflict('手机与网页交互实机演示', 'app-creatify-app-demo', storage)
-  assert.equal(conflictSelf.hasConflict, false, '正在编辑自身应用时必须排除同名冲突')
-
-  // 3. 全新独立应用名
-  const noConflict = checkAppNameConflict('独创跨境电商视频应用', '', storage)
-  assert.equal(noConflict.hasConflict, false, '无同名应用时不得误报冲突')
-})
 
 test('E2E: 场景 2 - 应用详情页 Header 渲染与「恢复默认」按钮受控呈现', () => {
   // 2a. 原生未覆盖的官方应用：仅展示「编辑应用」，绝不展示「恢复默认」

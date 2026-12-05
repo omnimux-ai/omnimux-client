@@ -762,7 +762,6 @@ const zh = {
   'assets.dialog.newFolderPlaceholder': '请输入新文件夹名称',
   'canvas.node.import.hint': '点击或拖拽上传素材',
   'canvas.node.import.actionBtn': '选择文件',
-  'wizard.step2.pruneNotice.bar': '{count} 个未连线节点已排除',
   // 工作流模板面板（卡片形态，Issue #3625 工作流 5）
   'template.panel.title': '模板',
   'template.panel.count': '{count} 个模板',
