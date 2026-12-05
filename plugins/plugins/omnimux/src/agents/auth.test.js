@@ -405,8 +405,9 @@ describe('launchAgentLogin', () => {
       assert.equal(fs.existsSync(result.logPath), true, 'the background login log must be created')
       assert.equal(calls.length, 1)
       assert.equal(calls[0].bin, '/usr/bin/script')
-      assert.deepEqual(calls[0].args.slice(0, 4), ['-q', '/dev/null', '/bin/sh', '-lc'])
-      assert.match(calls[0].args[4], /exec codex login/)
+      assert.deepEqual(calls[0].args.slice(0, 2), ['-q', '/dev/null'])
+      assert.equal(path.basename(calls[0].args[2]), 'codex')
+      assert.deepEqual(calls[0].args.slice(3), ['login'])
       assert.equal(calls[0].opts.detached, true)
       assert.equal(calls[0].opts.cwd, dir)
       assert.equal(typeof calls[0].opts.stdio[1], 'number')
@@ -414,6 +415,53 @@ describe('launchAgentLogin', () => {
       assert.equal(calls[0].opts.env.OMNIMUX_ACCESS_TOKEN, undefined, 'host secrets must not leak to the CLI')
       assert.equal(calls[0].opts.env.HOME, dir)
       assert.equal(unrefed, true)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+
+  it('launches a GUI-discovered CLI by absolute path in both login modes', { skip: process.platform === 'win32' }, async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omnimux cli's login-"))
+    try {
+      const binDir = path.join(dir, '.local', 'bin')
+      fs.mkdirSync(binDir, { recursive: true })
+      const binPath = path.join(binDir, 'codex')
+      fs.writeFileSync(binPath, '#!/bin/sh\nprintf "%s\\n" "$HOME"\n', { mode: 0o700 })
+      const expected = fs.realpathSync(binPath)
+      const env = { ...process.env, HOME: dir, PATH: '/usr/bin:/bin' }
+      const options = { platform: 'darwin', home: dir, scriptDir: dir, env }
+      let spawned
+      const background = await launchAgentLogin('codex', {
+        ...options,
+        spawnImpl: (bin, args, spawnOptions) => {
+          spawned = { bin, args, env: spawnOptions.env }
+          return { unref() {} }
+        },
+      })
+      assert.equal(background.ok, true)
+      assert.deepEqual(spawned.args.slice(2), [expected, 'login'])
+      assert.equal(spawned.env.PATH.split(path.delimiter)[0], path.dirname(expected))
+
+      const terminal = await launchAgentLogin('codex', {
+        ...options,
+        mode: 'terminal',
+        run: async (_bin, args) => {
+          const script = fs.readFileSync(args.at(-1), 'utf8')
+          assert.match(script, /export PATH=/u)
+          assert.ok(script.includes(path.basename(expected)))
+          const { execFileSync } = await import('node:child_process')
+          const terminalHome = path.join(dir, 'terminal-home')
+          fs.mkdirSync(terminalHome)
+          const output = execFileSync('/bin/sh', [args.at(-1)], {
+            env: { ...env, HOME: terminalHome },
+            encoding: 'utf8',
+          })
+          assert.ok(output.split('\n').includes(dir), 'Terminal login must use the Host home')
+          assert.ok(!output.split('\n').includes(terminalHome))
+        },
+      })
+      assert.equal(terminal.ok, true)
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }

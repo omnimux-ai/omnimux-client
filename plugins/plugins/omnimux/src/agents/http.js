@@ -16,6 +16,7 @@ import {
   deactivateSubscriptionRoute,
   hasStoredSubscriptionRecord,
   listLiveProviderModels,
+  saveSubscriptionDefault,
   readPiAiProviderProfile,
 } from './llm-route-sync.js'
 import { createAgentOAuthManager } from './oauth-session.js'
@@ -52,6 +53,20 @@ function methodNotAllowed(req, res, expected) {
     return true
   }
   return false
+}
+
+function sendSubscriptionActivationError(res, result) {
+  const statuses = { 'composer-models-unavailable': 503, 'api-key-route-exists': 409, 'credential-missing': 409 }
+  sendJson(res, statuses[result.error] ?? 500, { ok: false, error: result.error, providerId: result.providerId })
+}
+
+function composerModelSource(readCatalog) {
+  return {
+    async listModels(providerId) {
+      const catalog = await readCatalog()
+      return catalog?.groups?.find((group) => group.id === providerId)?.models ?? []
+    },
+  }
 }
 
 async function readId(req) {
@@ -129,8 +144,7 @@ function availableOAuthMethodsFor(spec, authorization) {
  *   getCredentials?: () => any,
  *   authorization?: any,
  *   getAuthorization?: () => any,
- *   llm?: any,
- *   getLlm?: () => any,
+ *   getComposerCatalog?: () => Promise<{ groups: Array<{ id: string, models: Array<{ id: string, name: string }> }> }> | undefined,
  *   agentDefaultModel?: any,
  *   getAgentDefaultModel?: () => any,
  *   hubEvents?: any,
@@ -150,7 +164,8 @@ export function registerAgentRoutes(webServer, deps = {}) {
   const getConfigEditor = () => (typeof deps.getConfigEditor === 'function' ? deps.getConfigEditor() : deps.configEditor)
   const getCredentials = () => (typeof deps.getCredentials === 'function' ? deps.getCredentials() : deps.credentials)
   const getAuthorization = () => (typeof deps.getAuthorization === 'function' ? deps.getAuthorization() : deps.authorization)
-  const getLlm = () => (typeof deps.getLlm === 'function' ? deps.getLlm() : deps.llm)
+  const readComposerCatalog = () => deps.getComposerCatalog?.()
+  const composerModels = composerModelSource(readComposerCatalog)
   const getAgentDefaultModel = () => (typeof deps.getAgentDefaultModel === 'function' ? deps.getAgentDefaultModel() : deps.agentDefaultModel)
 
   const scan = typeof deps.scan === 'function'
@@ -176,23 +191,24 @@ export function registerAgentRoutes(webServer, deps = {}) {
   const oauthManager = createAgentOAuthManager({
     getAuthorization,
     hubEvents: deps.hubEvents,
-    async onAuthorized({ agentId, model, setAsDefault }) {
+    async onAuthorized({ agentId, model, setAsDefault, signal }) {
       const settings = getSettings()
       const configEditor = getConfigEditor()
       const credentials = getCredentials()
-      const llm = getLlm()
       const agentDefaultModel = getAgentDefaultModel()
       const activated = await activateSubscriptionRoute({
         settings,
         configEditor,
         credentials,
-        llm,
+        llm: composerModels,
         agentDefaultModel,
         agentId,
         preferredModel: model,
         setAsDefault,
+        signal,
       })
       if (!activated.ok) return activated
+      signal?.throwIfAborted()
       try {
         await bindAgentTextSettings(settings, agentId, activated.defaultModel || '')
       } catch (error) {
@@ -210,7 +226,9 @@ export function registerAgentRoutes(webServer, deps = {}) {
     const configEditor = getConfigEditor()
     const credentials = getCredentials()
     const authorization = getAuthorization()
-    const llm = getLlm()
+    // All installed providers share the same composer snapshot for this scan.
+    let catalog
+    const scanModels = composerModelSource(() => (catalog ??= Promise.resolve().then(readComposerCatalog)))
 
     return Promise.all(rows.map(async (row) => {
       const agent = findAgent(row?.id)
@@ -251,9 +269,10 @@ export function registerAgentRoutes(webServer, deps = {}) {
       const credentialStored = await hasStoredSubscriptionRecord(credentials, spec.recordKey)
       const routeProfile = readPiAiProviderProfile(settings, configEditor, spec.providerId)
       const hasExplicitApiKey = Boolean(routeProfile && typeof routeProfile.apiKeyEnv === 'string' && routeProfile.apiKeyEnv.trim())
-      const connected = Boolean(credentialStored && routeProfile && !hasExplicitApiKey)
-      const liveModelRows = connected ? await listLiveProviderModels(llm, spec.providerId) : []
+      const routeConfigured = Boolean(credentialStored && routeProfile && !hasExplicitApiKey)
+      const liveModelRows = routeConfigured ? await listLiveProviderModels(scanModels, spec.providerId, { retryDelays: [0] }) : []
       const liveModels = liveModelRows.map((item) => item.id)
+      const connected = liveModels.length > 0
       const oauthMethods = availableOAuthMethodsFor(spec, authorization)
       const cliImport = credentials || deps.inspectCliCredential
         ? inspectCli(agent.id, { cliSignedIn: auth.state === 'signed-in' })
@@ -416,15 +435,14 @@ export function registerAgentRoutes(webServer, deps = {}) {
           settings,
           configEditor,
           credentials,
-          llm: getLlm(),
+          llm: composerModels,
           agentDefaultModel: getAgentDefaultModel(),
           agentId: agent.id,
           preferredModel: model,
           setAsDefault,
         })
         if (!activated.ok) {
-          const status = activated.error === 'api-key-route-exists' ? 409 : 500
-          sendJson(res, status, { ok: false, error: activated.error, providerId: spec.providerId })
+          sendSubscriptionActivationError(res, activated)
           return
         }
         try {
@@ -686,26 +704,25 @@ export function registerAgentRoutes(webServer, deps = {}) {
 
         let activated = null
         let importReason = ''
+        const requireComposer = body.checkOnly !== true && (body.requireComposer === true || !installed)
         if (body.checkOnly !== true) {
-          const current = descriptor.value ?? settings?.get?.(NAMESPACE) ?? {}
-          await settings.update(NAMESPACE, {
-            runtimeAgentId: agent.id,
-            runtimeAgentVerified: true,
-            ...(model ? { runtimeAgentModel: model } : {}),
-            scenarioBindings: { ...resolveScenarioBindings(current), text: { channel: 'agent' } },
-          }, descriptor.revision)
+          if (requireComposer && !spec) {
+            sendJson(res, 409, { ok: false, error: 'composer-unsupported-agent' })
+            return
+          }
 
-          // Bridge subscription credential & llm-pi-ai route whenever credentials service is mounted.
-          if (spec && credentials) {
+          if (requireComposer && spec && credentials) {
             let ready = hasSubscriptionCredential
             if (!ready && typeof credentials.modifyRecord === 'function') {
               const parsed = readCliGrant(agent.id, { cliSignedIn: installed })
               if (parsed && parsed.ok === true && parsed.grant) {
                 const existingProfile = readPiAiProviderProfile(settings, getConfigEditor(), spec.providerId)
-                if (!existingProfile || !existingProfile.apiKeyEnv) {
-                  await credentials.modifyRecord(spec.recordKey, async () => parsed.grant)
-                  ready = true
+                if (existingProfile?.apiKeyEnv) {
+                  sendSubscriptionActivationError(res, { error: 'api-key-route-exists', providerId: spec.providerId })
+                  return
                 }
+                await credentials.modifyRecord(spec.recordKey, async () => parsed.grant)
+                ready = true
               } else {
                 importReason = typeof parsed?.reason === 'string' ? parsed.reason : ''
               }
@@ -715,13 +732,38 @@ export function registerAgentRoutes(webServer, deps = {}) {
                 settings,
                 configEditor: getConfigEditor(),
                 credentials,
-                llm: getLlm(),
-                agentDefaultModel: getAgentDefaultModel(),
+                llm: composerModels,
                 agentId: agent.id,
                 preferredModel: model,
-                setAsDefault: body?.setAsDefault !== false,
               })
+              if (!activated.ok) {
+                sendSubscriptionActivationError(res, activated)
+                return
+              }
             }
+          }
+          if (requireComposer && !activated) {
+            sendJson(res, 409, { ok: false, error: importReason || 'authorization-required', needsOAuth: true })
+            return
+          }
+
+          if (findDescriptor(settings.describe(), NAMESPACE)?.revision !== afterProbe.revision) {
+            sendJson(res, 409, { ok: false, error: '配置已变化，请重新检查' })
+            return
+          }
+          const current = afterProbe.value ?? {}
+          const selectedModel = activated ? activated.defaultModel : model
+          const writeModel = Boolean(activated) || typeof body.model === 'string' || current.runtimeAgentId !== agent.id
+          await settings.update(NAMESPACE, {
+            runtimeAgentId: agent.id,
+            runtimeAgentVerified: true,
+            ...(writeModel ? { runtimeAgentModel: selectedModel } : {}),
+            scenarioBindings: { ...resolveScenarioBindings(current), text: { channel: 'agent' } },
+          }, afterProbe.revision)
+          if (activated) {
+            if (body.setAsDefault !== false) await saveSubscriptionDefault(getAgentDefaultModel(), activated)
+            await deps.refreshLiveLlmSnapshot?.()
+            deps.hubEvents?.emit?.({ type: 'omnimux:model-catalog-updated' })
           }
         }
 
@@ -735,11 +777,15 @@ export function registerAgentRoutes(webServer, deps = {}) {
                 composerConnected: Boolean(activated?.ok),
                 ...(activated?.ok
                   ? { providerId: activated.providerId, models: activated.models, defaultModel: activated.defaultModel }
-                  : { needsOAuth: true, ...(importReason ? { importReason } : {}) }),
+                  : {}),
               }
             : {}),
         })
       } catch (error) {
+        if (error?.code === 'SETTINGS_CONFLICT') {
+          sendJson(res, 409, { ok: false, error: '配置已变化，请重新检查' })
+          return
+        }
         const status = typeof error?.status === 'number' ? error.status : 500
         sendJson(res, status, { ok: false, error: typeof error?.message === 'string' ? error.message : String(error) })
       }

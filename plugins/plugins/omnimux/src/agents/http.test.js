@@ -94,6 +94,16 @@ describe('agent routes', () => {
     assert.deepEqual(settings.value.scenarioBindings.analysis, before.analysis)
     assert.equal(settings.updates.length, 1)
   })
+
+  it('can restore CLI default model without discarding an omitted model preference', async () => {
+    const settings = fakeSettings({ runtimeAgentId: 'qwen', runtimeAgentModel: 'qwen-plus' })
+    const handlers = register({ settings, probe: installedProbe() })
+    await handlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'qwen' }), fakeRes())
+    assert.equal(settings.value.runtimeAgentModel, 'qwen-plus')
+    await handlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'qwen', model: '' }), fakeRes())
+    assert.equal(settings.value.runtimeAgentModel, '')
+  })
+
   it('select on a missing binary preserves the previously confirmed choice', async () => {
     const settings = fakeSettings({ runtimeAgentId: 'claude', runtimeAgentVerified: true, scenarioBindings: { text: { channel: 'agent' }, image: { channel: 'byok', provider: 'openai' } } })
     const before = settings.value
@@ -405,8 +415,10 @@ function createFusionHarness({ initialPiAi = {}, initialCreds = [], authImpl = n
     },
     deleteRecord: async (key) => { credRecords.delete(key) },
   }
-  const llm = {
-    listModels: async (providerId) => liveModelsMap.get(providerId) || [],
+  const composer = {
+    getCatalog: async () => ({
+      groups: [...liveModelsMap].map(([id, models]) => ({ id, models })),
+    }),
   }
   const agentDefaultModel = {
     selections: defaultSelections,
@@ -417,10 +429,86 @@ function createFusionHarness({ initialPiAi = {}, initialCreds = [], authImpl = n
     begin: async () => ({ status: 'authorized' }),
     cancel: () => {},
   }
-  return { settings, credentials, llm, agentDefaultModel, authorization, hubEvents: { list: hubEvents, emit: (ev) => hubEvents.push(ev) } }
+  return { settings, credentials, composer, getComposerCatalog: () => composer.getCatalog(), agentDefaultModel, authorization, hubEvents: { list: hubEvents, emit: (ev) => hubEvents.push(ev) } }
 }
 
 describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
+
+
+  it('allows an installed CLI tool choice even when its subscription catalog is empty', async () => {
+    const harness = createFusionHarness({ initialCreds: [['llm-pi-ai/openai-codex', { fixture: true }]] })
+    let catalogReads = 0
+    harness.composer.getCatalog = async () => { catalogReads += 1; return { groups: [] } }
+    const handlers = register({ ...harness, probe: installedProbe() })
+    const custom = fakeRes()
+    await handlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'codex', model: 'cli-custom' }), custom)
+    assert.equal(custom.body().saved, true)
+    const defaults = fakeRes()
+    await handlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'codex', model: '' }), defaults)
+    assert.equal(defaults.body().saved, true)
+    assert.equal(defaults.body().composerConnected, false)
+    assert.equal(harness.settings.describe().find(({ ns }) => ns === 'omnimux').value.runtimeAgentModel, '')
+    assert.equal(catalogReads, 0)
+    assert.deepEqual(harness.agentDefaultModel.selections, [])
+  })
+
+  it('does not change the composer default if a newer tool choice wins during catalog loading', async () => {
+    const harness = createFusionHarness({ initialCreds: [['llm-pi-ai/openai-codex', { fixture: true }]] })
+    const catalogRead = Promise.withResolvers()
+    const catalogReady = Promise.withResolvers()
+    harness.composer.getCatalog = () => {
+      catalogRead.resolve()
+      return catalogReady.promise
+    }
+    const handlers = register({ ...harness, probe: installedProbe() })
+    const older = fakeRes()
+    const olderRequest = handlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'codex', requireComposer: true }), older)
+    await catalogRead.promise
+    const newer = fakeRes()
+    await handlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'qwen', model: 'qwen-plus' }), newer)
+    catalogReady.resolve({ groups: [{ id: 'openai-codex', models: [{ id: 'fixture-chat-model' }] }] })
+    await olderRequest
+
+    assert.equal(newer.body().saved, true)
+    assert.equal(older.status, 409)
+    assert.equal(harness.settings.describe().find(({ ns }) => ns === 'omnimux').value.runtimeAgentId, 'qwen')
+    assert.deepEqual(harness.agentDefaultModel.selections, [])
+  })
+
+  it('keeps imported sign-in recoverable until the composer has a live model', async () => {
+    const harness = createFusionHarness()
+    let models = []
+    harness.composer.getCatalog = async () => ({ groups: [
+      { id: 'openai-codex', models },
+      { id: 'unrelated', models: [{ id: 'another-model' }] },
+    ] })
+    const handlers = register({
+      ...harness,
+      scan: async () => [agentRow({ id: 'codex', models: ['cli-only-preset'] })],
+      probe: async () => ({ installed: true, version: 'codex fixture' }),
+      readCliGrant: () => ({ ok: true, grant: { fixture: true } }),
+    })
+
+    const imported = fakeRes()
+    await handlers.get('/omnimux/agents/import-auth')(fakeReq('POST', { id: 'codex' }), imported)
+    assert.equal(imported.body().ok, false, 'saving authorization must not complete composer setup')
+    assert.equal(imported.body().error, 'composer-models-unavailable')
+    assert.equal(harness.agentDefaultModel.selections.length, 0)
+
+    const pending = fakeRes()
+    await handlers.get('/omnimux/agents')(fakeReq('GET'), pending)
+    const subscription = pending.body().agents[0].subscription
+    assert.equal(subscription.credentialStored, true)
+    assert.equal(subscription.connected, false, 'CLI model hints must not count as composer models')
+
+    models = [{ id: 'fixture-chat-model', name: 'Fixture chat model' }]
+    const retried = fakeRes()
+    await handlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'codex', requireComposer: true }), retried)
+    assert.equal(retried.body().composerConnected, true)
+    assert.deepEqual(retried.body().models, ['fixture-chat-model'])
+    assert.deepEqual(harness.agentDefaultModel.selections, [{ provider: 'openai-codex', model: 'fixture-chat-model' }])
+  })
+
   it('POST /omnimux/agents/import-auth imports Codex grant, sets transport=sse, binds default model, and never leaks tokens', async () => {
     const SENTINEL = 'SENTINEL-CODEX-TOKEN-88412'
     const harness = createFusionHarness({

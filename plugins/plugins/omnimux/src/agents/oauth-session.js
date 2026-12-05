@@ -48,7 +48,7 @@ function publicViewOf(attempt) {
  * @param {{
  *   getAuthorization: () => any,
  *   hubEvents?: { emit?: (event: object) => void },
- *   onAuthorized?: (info: { agentId: string, providerId: string, model: string, setAsDefault: boolean }) => Promise<{ ok: boolean, models?: string[], defaultModel?: string, error?: string }>,
+ *   onAuthorized?: (info: { agentId: string, providerId: string, model: string, setAsDefault: boolean, signal: AbortSignal }) => Promise<{ ok: boolean, models?: string[], defaultModel?: string, error?: string }>,
  *   attemptTimeoutMs?: number,
  *   initialWaitMs?: number,
  *   retainSettledMs?: number,
@@ -289,7 +289,9 @@ export function createAgentOAuthManager(deps = {}) {
             providerId: spec.providerId,
             model: attempt.model,
             setAsDefault: attempt.setAsDefault,
+            signal: controller.signal,
           })
+          controller.signal.throwIfAborted()
           if (!activated || activated.ok !== true) {
             attempt.status = 'failed'
             attempt.error = sanitizeErrorMessage(activated?.error || '路由激活失败')

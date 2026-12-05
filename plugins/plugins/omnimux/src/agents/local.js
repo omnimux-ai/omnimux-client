@@ -208,7 +208,7 @@ export function resolveBinPath(bin, options = {}) {
     }
     return executable(raw) ? realpath(raw) : ''
   }
-  const home = env.HOME || os.homedir()
+  const home = options.home || env.HOME || os.homedir()
   const pathDirs = String(env.PATH || '').split(platform === 'win32' ? ';' : ':').filter(Boolean)
   const dirs = [...new Set([...pathDirs, ...extraBinDirs(home, fsImpl)])]
   const extensions = platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : ['']
@@ -224,6 +224,24 @@ export function resolveBinPath(bin, options = {}) {
     }
   }
   return ''
+}
+
+/**
+ * Resolve the command and process environment together for every CLI operation.
+ * @param {string} bin
+ * @param {{ home?: string, env?: Record<string, string|undefined>, fsImpl?: object, platform?: string }} [options]
+ */
+export function resolveAgentLaunch(bin, options = {}) {
+  const binPath = resolveBinPath(bin, options)
+  const file = binPath || bin
+  return {
+    file,
+    binPath,
+    env: {
+      ...(options.env || process.env),
+      PATH: buildAugmentedPath(binPath, options),
+    },
+  }
 }
 
 const PROBE_TIMEOUT_MS = 5000
@@ -259,11 +277,15 @@ export function probeAgentModels(id, options = {}) {
         ? null
         : (typeof options.runCodexModels === 'function'
             ? options.runCodexModels
-            : () => execFileSync('codex', ['debug', 'models'], {
-                timeout: 5000,
-                encoding: 'utf8',
-                stdio: ['ignore', 'pipe', 'ignore'],
-              }))
+            : () => {
+                const launch = resolveAgentLaunch('codex')
+                return execFileSync(launch.file, ['debug', 'models'], {
+                  timeout: PROBE_TIMEOUT_MS,
+                  encoding: 'utf8',
+                  stdio: ['ignore', 'pipe', 'ignore'],
+                  env: launch.env,
+                })
+              })
       let live = null
       try {
         live = runModels ? JSON.parse(String(runModels() || '')) : null
@@ -437,18 +459,13 @@ export async function probeAgentModelsDetailed(id, options = {}) {
         // there still yields the preset list rather than an empty one. The
         // resolved binary and the widened PATH matter for a GUI launch, whose
         // PATH does not include the user's version-manager shims.
-        const codexBin = options.binPath || 'codex'
-        const probePath = [
-          options.binPath ? path.dirname(options.binPath) : '',
-          ...extraBinDirs(home, fsImpl),
-          process.env.PATH || '',
-        ].filter(Boolean).join(path.delimiter)
-        const live = await execFileAsync(codexBin, ['debug', 'models'], {
+        const launch = options.launch || resolveAgentLaunch(options.binPath || 'codex', options)
+        const live = await execFileAsync(launch.file, ['debug', 'models'], {
           timeout: PROBE_TIMEOUT_MS,
           maxBuffer: CODEX_MODELS_MAX_BUFFER,
           encoding: 'utf8',
           stdio: ['ignore', 'pipe', 'ignore'],
-          env: { ...process.env, PATH: probePath },
+          env: launch.env,
         })
           .then(({ stdout }) => codexModelsFromPayload(parseJsonText(stdout)))
           .catch(() => [])
@@ -493,7 +510,7 @@ export function createAgentModelResolver(options = {}) {
   const cache = options.cache instanceof Map ? options.cache : new Map()
   /**
    * @param {string} id
-   * @param {{ binPath?: string, codexPath?: string, kimiPath?: string, qwenPath?: string, home?: string, env?: object, fsImpl?: object, runCodexModels?: () => string, refresh?: boolean }} [context]
+   * @param {{ binPath?: string, launch?: ReturnType<typeof resolveAgentLaunch>, codexPath?: string, kimiPath?: string, qwenPath?: string, home?: string, env?: object, fsImpl?: object, runCodexModels?: () => string, refresh?: boolean }} [context]
    * @returns {Promise<AgentModelProbe>}
    */
   const resolve = async (id, context = {}) => {
@@ -516,9 +533,13 @@ const defaultModelResolver = createAgentModelResolver()
  * @param {string} bin
  * @param {(file: string, args: string[], opts: object) => Promise<{ stdout: string, stderr: string }>} [run]
  */
-export async function probeAgentBin(bin, run = execFileAsync) {
+export function probeAgentBin(bin, run = execFileAsync, options = {}) {
+  return probeAgentVersion(resolveAgentLaunch(bin, options), run)
+}
+
+async function probeAgentVersion(launch, run) {
   try {
-    const { stdout, stderr } = await run(bin, ['--version'], { timeout: PROBE_TIMEOUT_MS })
+    const { stdout, stderr } = await run(launch.file, ['--version'], { timeout: PROBE_TIMEOUT_MS, env: launch.env })
     const line = `${stdout || stderr || ''}`.trim().split('\n')[0] ?? ''
     return { installed: true, version: line.slice(0, 120) }
   } catch {
@@ -538,22 +559,13 @@ export async function scanLocalAgents(run = execFileAsync, options = {}) {
     : defaultModelResolver
   const home = options.home || options.env?.HOME || os.homedir()
   const rows = await Promise.all(KNOWN_AGENTS.map(async (agent) => {
-    const resolved = resolveBinPath(agent.bin, options)
-    const probeRun = resolved
-      ? (file, args, opts = {}) => run(file, args, {
-          ...opts,
-          env: {
-            ...process.env,
-            PATH: [path.dirname(file), ...extraBinDirs(home, options.fsImpl || fs), process.env.PATH]
-              .filter(Boolean).join(path.delimiter),
-          },
-        })
-      : run
-    const probe = await probeAgentBin(resolved || agent.bin, probeRun)
+    const launch = resolveAgentLaunch(agent.bin, options)
+    const probe = await probeAgentVersion(launch, run)
     let probed = null
     try {
       probed = await resolver.resolve(agent.id, {
-        binPath: resolved,
+        binPath: launch.binPath,
+        launch,
         home,
         fsImpl: options.fsImpl || fs,
         env: options.env || process.env,
@@ -627,13 +639,14 @@ export function agentTextCommand(id, prompt, model = '') {
  * text; the hub never retries it against the official route.
  * @param {{ id: string, prompt: string, model?: string, timeoutMs?: number, run?: Function }} input
  */
-export async function runAgentText({ id, prompt, model = '', timeoutMs = 120000, run = execFileAsync }) {
+export async function runAgentText({ id, prompt, model = '', timeoutMs = 120000, run = execFileAsync, ...launchOptions }) {
   const command = agentTextCommand(id, prompt, model)
   if (!command) {
     throw Object.assign(new Error(`unknown agent '${id}'`), { code: 'unknown-agent' })
   }
+  const launch = resolveAgentLaunch(command.bin, launchOptions)
   try {
-    const { stdout } = await run(command.bin, command.args, { timeout: timeoutMs })
+    const { stdout } = await run(launch.file, command.args, { timeout: timeoutMs, env: launch.env })
     const text = String(stdout ?? '').trim()
     if (!text) {
       throw Object.assign(new Error('agent produced no text'), { code: 'agent-empty' })

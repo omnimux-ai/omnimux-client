@@ -67,6 +67,35 @@ function createFakeCredentials(records = []) {
 }
 
 describe('llm-route-sync · subscription routes', () => {
+
+  it('does not change the default if OAuth is cancelled during the final credential read', async () => {
+    const controller = new AbortController()
+    const credentialRead = Promise.withResolvers()
+    const credentialReady = Promise.withResolvers()
+    const saved = []
+    let reads = 0
+    const operation = activateSubscriptionRoute({
+      settings: createFakePiAiSettings(),
+      credentials: {
+        describeRecord: async () => {
+          if (++reads === 1) return { configured: true }
+          credentialRead.resolve()
+          return credentialReady.promise
+        },
+      },
+      llm: { listModels: async () => [{ id: 'fixture-chat-model' }] },
+      agentDefaultModel: { saveSelection: async (selection) => saved.push(selection) },
+      agentId: 'codex',
+      setAsDefault: true,
+      signal: controller.signal,
+    })
+    await credentialRead.promise
+    controller.abort()
+    credentialReady.resolve({ configured: true })
+    await assert.rejects(operation, { name: 'AbortError' })
+    assert.deepEqual(saved, [])
+  })
+
   it('activates openai-codex with transport=sse, preserves providers.omnimux, and saves default model', async () => {
     const settings = createFakePiAiSettings({}, { failFirstMutateConflict: true })
     const credentials = createFakeCredentials([['llm-pi-ai/openai-codex', { kind: 'grant', payload: { type: 'oauth' } }]])

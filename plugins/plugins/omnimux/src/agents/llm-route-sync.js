@@ -1,5 +1,9 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import { findDescriptor, PI_AI_NAMESPACE } from '../catalog/composer-sync.js'
 import { SUBSCRIPTION_PROVIDERS, subscriptionSpecFor } from './cli-credential-import.js'
+
+const COMPOSER_MODEL_RETRY_DELAYS = [0, 100, 250, 500, 1000]
+const COMPOSER_CATALOG_TIMEOUT_MS = 4000
 
 const BYOK_DISPLAY_NAMES = Object.freeze({
   anthropic: 'Anthropic (BYOK)',
@@ -228,30 +232,45 @@ export async function hasStoredSubscriptionRecord(credentials, recordKey) {
 
 /**
  * List currently routable models for a registered `ctx.llm` provider.
- * Retries once after a microtask when `loader/volatile-update` settles asynchronously.
+ * Model registration can settle after a settings update. Only connection setup
+ * uses the longer retry schedule, keeping ordinary catalog reads and text fast.
  * @param {any} llm
  * @param {string} providerId
+ * @param {{ retryDelays?: number[], signal?: AbortSignal }} [options]
  * @returns {Promise<Array<{ id: string, name: string }>>}
  */
-export async function listLiveProviderModels(llm, providerId) {
+export async function listLiveProviderModels(llm, providerId, { retryDelays = [0, 10], signal } = {}) {
   if (!llm || typeof llm.listModels !== 'function' || !providerId) return []
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  for (const retryDelay of retryDelays) {
+    signal?.throwIfAborted()
+    if (retryDelay) await delay(retryDelay, undefined, { signal })
     try {
       const models = await llm.listModels(providerId)
-      if (Array.isArray(models) && models.length > 0) {
-        return models
-          .filter((model) => model && typeof model.id === 'string' && model.id.trim())
-          .map((model) => ({
-            id: model.id.trim(),
-            name: nonEmptyString(model.name) || model.id.trim(),
-          }))
-      }
+      const usable = (Array.isArray(models) ? models : [])
+        .filter((model) => model && typeof model.id === 'string' && model.id.trim())
+        .map((model) => ({
+          id: model.id.trim(),
+          name: nonEmptyString(model.name) || model.id.trim(),
+        }))
+      if (usable.length > 0) return usable
     } catch (error) {
       if (process.env.OMNIMUX_DEBUG) console.debug('[omnimux] listModels retrying:', providerId, error?.message || 'error')
     }
-    if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 10))
   }
   return []
+}
+
+async function waitForComposerModels(modelSource, providerId, signal) {
+  const timeout = new AbortController()
+  const waitSignal = signal ? AbortSignal.any([signal, timeout.signal]) : timeout.signal
+  try {
+    return await Promise.race([
+      listLiveProviderModels(modelSource, providerId, { retryDelays: COMPOSER_MODEL_RETRY_DELAYS, signal: waitSignal }),
+      delay(COMPOSER_CATALOG_TIMEOUT_MS, [], { signal: waitSignal }),
+    ])
+  } finally {
+    timeout.abort()
+  }
 }
 
 /**
@@ -288,7 +307,9 @@ export async function activateSubscriptionRoute({
   agentId,
   preferredModel = '',
   setAsDefault = false,
+  signal,
 }) {
+  signal?.throwIfAborted()
   const spec = subscriptionSpecFor(agentId)
   if (!spec) return { ok: false, error: 'unsupported-agent' }
 
@@ -300,6 +321,7 @@ export async function activateSubscriptionRoute({
     return { ok: false, error: 'api-key-route-exists', providerId: spec.providerId }
   }
 
+  signal?.throwIfAborted()
   const profile = { ...spec.profile }
   const written = await mutatePiAiProviderRoute({
     settings,
@@ -311,21 +333,33 @@ export async function activateSubscriptionRoute({
     return { ok: false, error: written.reason || 'route-write-failed', providerId: spec.providerId }
   }
 
-  const liveModels = await listLiveProviderModels(llm, spec.providerId)
-  const defaultModel = pickSubscriptionModel(spec, liveModels, preferredModel)
-  if (setAsDefault && defaultModel && agentDefaultModel && typeof agentDefaultModel.saveSelection === 'function') {
-    try {
-      await agentDefaultModel.saveSelection({ provider: spec.providerId, model: defaultModel })
-    } catch (error) {
-      console.warn('[omnimux] saveSelection failed after subscription activate:', error instanceof Error ? error.message : String(error))
-    }
+  const liveModels = await waitForComposerModels(llm, spec.providerId, signal)
+  signal?.throwIfAborted()
+  if (!(await hasStoredSubscriptionRecord(credentials, spec.recordKey))) {
+    return { ok: false, error: 'credential-missing', providerId: spec.providerId }
   }
+  const effective = readPiAiProviderProfile(settings, configEditor, spec.providerId)
+  if (!effective || nonEmptyString(effective.apiKeyEnv) || liveModels.length === 0) {
+    return { ok: false, error: 'composer-models-unavailable', providerId: spec.providerId }
+  }
+  signal?.throwIfAborted()
+  const defaultModel = pickSubscriptionModel(spec, liveModels, preferredModel)
+  if (setAsDefault) await saveSubscriptionDefault(agentDefaultModel, { providerId: spec.providerId, defaultModel })
 
   return {
     ok: true,
     providerId: spec.providerId,
     models: liveModels.map((item) => item.id),
     defaultModel,
+  }
+}
+
+export async function saveSubscriptionDefault(agentDefaultModel, { providerId, defaultModel }) {
+  if (!defaultModel || typeof agentDefaultModel?.saveSelection !== 'function') return
+  try {
+    await agentDefaultModel.saveSelection({ provider: providerId, model: defaultModel })
+  } catch (error) {
+    console.warn('[omnimux] saveSelection failed after subscription activate:', error instanceof Error ? error.message : String(error))
   }
 }
 

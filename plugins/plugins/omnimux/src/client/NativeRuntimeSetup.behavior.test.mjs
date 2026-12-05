@@ -49,6 +49,9 @@ const ZH = {
   'runtime.responseUnconfirmed': '配置响应未确认',
   'runtime.error': '操作失败',
   'runtime.badgeConnected': '已连接',
+  'runtime.badgeConnectionPending': '待连接',
+  'runtime.retryConnection': '重试连接',
+  'runtime.composerModelsUnavailable': '主聊天暂无可选模型，请重试连接。',
   'runtime.badgeCliReady': '可复用本机登录',
   'runtime.badgeOAuth': '账号授权',
   'runtime.badgeCliOnly': '仅本机 CLI',
@@ -132,7 +135,7 @@ function createScope(values = {}, user = {}) {
   }
 }
 
-function installFetch({ agents = [], beforeAgentCheck, onAgentsRequest, modeError = '', onMode, oauthHandlers = null, signedIn = false } = {}) {
+function installFetch({ agents = [], beforeAgentCheck, onAgentsRequest, modeError = '', onMode, oauthHandlers = null, signedIn = false, onAgentSelect } = {}) {
   const calls = []
   let agentScanCount = 0
   globalThis.fetch = async (path, init = {}) => {
@@ -148,6 +151,7 @@ function installFetch({ agents = [], beforeAgentCheck, onAgentsRequest, modeErro
     }
     if (path === '/omnimux/agents/select') {
       if (body.checkOnly) await beforeAgentCheck?.()
+      else if (onAgentSelect) return onAgentSelect(body)
       return Response.json({ ok: true })
     }
     if (path === '/omnimux/agents/import-auth') return { ok: true, status: 200, json: async () => ({ ok: true, connected: true, source: 'cli-import', providerId: 'openai-codex', models: ['gpt-6.1-sol'], defaultModel: 'gpt-6.1-sol' }) }
@@ -442,6 +446,10 @@ test('agent scans, selects and tests an installed agent before writing runtimeMo
   const check = Promise.withResolvers()
   const calls = installFetch({
     beforeAgentCheck: () => check.promise,
+    onAgentSelect: (body) => {
+      assert.equal(body.requireComposer, true)
+      return Response.json({ ok: true, composerConnected: true, models: ['sonnet'], defaultModel: 'sonnet' })
+    },
     agents: [
       { id: 'claude', name: 'Claude', installed: true, version: '1.0', auth: { state: 'signed-in' }, models: ['sonnet'] },
       { id: 'codex', name: 'Codex', installed: false },
@@ -467,6 +475,30 @@ test('agent scans, selects and tests an installed agent before writing runtimeMo
   assert.ok(calls.some((call) => call.path === '/omnimux/agents/select' && call.body.checkOnly === undefined))
   assert.ok(calls.some((call) => call.path === '/omnimux/runtime/mode' && call.body.mode === 'agent'))
   await act(async () => { root.unmount() })
+})
+
+
+test('stays in agent setup when the composer catalog is still empty', async () => {
+  const calls = installFetch({
+    agents: [{
+      id: 'codex', name: 'Codex CLI', installed: true, models: ['cli-hint'],
+      subscription: { supported: true, credentialStored: true, connected: false, liveModels: [] },
+    }],
+    onAgentSelect: () => Response.json({ ok: false, error: 'composer-models-unavailable' }, { status: 503 }),
+  })
+  const { document, root } = await renderSetup({})
+  try {
+    await click(byText(document, '本地 Agent'))
+    await click(document.querySelector('.omx-agent-card'))
+    await click(byText(document, '重试连接'))
+    assert.ok(document.querySelector('[data-omnimux-native-runtime]'))
+    assert.ok(document.body.textContent.includes('主聊天暂无可选模型'))
+    assert.equal(calls.some((call) => call.path === '/omnimux/runtime/mode'), false)
+    assert.equal(byText(document, '重试连接').disabled, false)
+  } finally {
+    await act(async () => { root.unmount() })
+    document.defaultView.close()
+  }
 })
 
 test('agent empty state is visible', async () => {

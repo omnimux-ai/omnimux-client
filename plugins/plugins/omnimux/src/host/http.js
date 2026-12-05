@@ -140,7 +140,7 @@ export function mountHubHttp(httpCtx, deps) {
       getConfigEditor: () => deps.getConfigEditor?.() ?? httpCtx.get?.('configEditor'),
       getCredentials: () => deps.credentials ?? httpCtx.get?.('credentials'),
       getAuthorization: () => deps.getAuthorization?.() ?? httpCtx.get?.('authorization'),
-      getLlm: () => deps.getLlm?.() ?? httpCtx.get?.('llm'),
+      getComposerCatalog: () => httpCtx.get?.('sessionController')?.modelCatalog(),
       getAgentDefaultModel: () => deps.getAgentDefaultModel?.() ?? httpCtx.get?.('agentDefaultModel'),
       getConnection: deps.getConnection,
       refreshLiveLlmSnapshot: deps.refreshLiveLlmSnapshot,

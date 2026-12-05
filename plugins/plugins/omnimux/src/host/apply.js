@@ -272,7 +272,6 @@ export function apply(ctx, config = {}) {
     getConnection: () => ctx.get?.('connection'),
     getConfigEditor: () => ctx.get?.('configEditor') ?? ctx.get?.('settings')?.ownerContext?.configEditor,
     getAuthorization: () => ctx.get?.('authorization'),
-    getLlm: () => ctx.get?.('llm'),
     getAgentDefaultModel: () => ctx.get?.('agentDefaultModel'),
     refreshLiveLlmSnapshot,
     settings: ctx.get?.('settings'),
