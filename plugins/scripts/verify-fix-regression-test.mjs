@@ -4,12 +4,9 @@
  *
  * CI 侧「一坑一测试」门禁：
  * 当变更被识别为 fix（PR 标题 / 标签 / 非合并提交主题命中 fix/bugfix/hotfix 或 bug/regression 标签）
- * 且修改了产品源码或运行脚本时，已提交范围内必须包含：
- *   1. 至少一个有实质新增代码行的测试文件（不能只改空行、纯注释或只删测试）；或
- *   2. 已提交的显式豁免：本范围在 specs/*.md 新增 `## 无回归测试声明`（≥ 20 非空白字符），
- *      或在非合并提交正文带 `No-Regression-Test: <原因与替代验收>`（≥ 20 非空白字符）。
- *
- * 豁免必须进入 Git 提交，确保 pull_request 与 merge_group 判定口径完全一致。
+ * 且修改了产品源码或运行脚本时，检查 specs/*.md 中本次新增或更新的「回归验证」记录。
+ * 属性记录引用实质新增或强化的测试及撤回、恢复证据。保留原回归时，检查修复前后的测试文件和覆盖边界。
+ * 无可保留的回归用例时，沿用已提交的显式豁免，并记录输入范围、性质和覆盖边界。
  *
  * 用法：
  *   node scripts/verify-fix-regression-test.mjs [root] [base] [--head <ref>] [--pr-title <title>] [--labels <a,b>] [--json]
@@ -24,6 +21,7 @@ import { pathToFileURL } from 'node:url'
 export const NO_REGRESSION_TEST_SECTION = '无回归测试声明'
 export const NO_REGRESSION_TEST_TRAILER = 'No-Regression-Test'
 export const MIN_WAIVER_CHARS = 20
+export const REGRESSION_EVIDENCE_SECTION = '回归验证'
 
 const FIX_SUBJECT_RE = /^\s*(?:fix|bugfix|hotfix)(?:\([^)]*\))?!?\s*:/i
 const FIX_LABEL_RE = /^(?:bug|type:bug|kind\/bug|regression)$/i
@@ -34,6 +32,7 @@ const CODE_EXT_RE = /\.(?:[cm]?[jt]sx?|css|sh|py)$/i
 
 const PRODUCT_SOURCE_ROOTS = [
   /^plugins\/(?:plugins|packages)\/[^/]+\/(?:src|scripts)\//,
+  /^plugins\/plugins\/omnimux-browser\/extension\/(?:src|scripts)\//,
   /^app\/[^/]+\/(?:src|scripts)\//,
   /^(?:app\/|plugins\/)?scripts\//,
 ]
@@ -108,50 +107,225 @@ export function hasMeaningfulAddedCode(diffText) {
   return false
 }
 
-/**
- * 提取 Markdown 中 `## <headingName>` 一节正文（跳过代码块内的伪标题）。
- */
-export function extractSpecSection(markdown, headingName = NO_REGRESSION_TEST_SECTION) {
-  const lines = String(markdown ?? '').split(/\r?\n/)
-  let inFence = false
-  let fenceChar = ''
-  let collecting = false
-  const collected = []
+const INLINE_CODE_PATTERN = /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/.source
+const CODE_OR_HTML_COMMENT = new RegExp(`${INLINE_CODE_PATTERN}|<!--.*?(?:-->|$)`, 'g')
 
-  for (const line of lines) {
-    const fence = /^\s*(`{3,}|~{3,})/.exec(line)
-    if (fence) {
-      const ch = fence[1][0]
-      if (!inFence) {
-        inFence = true
-        fenceChar = ch
-      } else if (ch === fenceChar) {
-        inFence = false
-        fenceChar = ''
+function* specLines(markdown, visibleOnly) {
+  let openFence = ''
+  let inComment = false
+
+  for (let line of String(markdown ?? '').split(/\r?\n/)) {
+    if (visibleOnly && !openFence) {
+      if (inComment) {
+        const end = line.indexOf('-->')
+        if (end < 0) continue
+        line = line.slice(end + 3)
+        inComment = false
       }
-      if (collecting) collected.push(line)
+      line = line.replace(CODE_OR_HTML_COMMENT, (span, codeFence) => {
+        if (codeFence) return span
+        inComment = !span.endsWith('-->')
+        return ''
+      })
+    }
+    const fence = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+    if (openFence || fence) {
+      if (!openFence) openFence = fence[1]
+      else if (fence && fence[1].startsWith(openFence) && !fence[2].trim()) openFence = ''
+      if (!visibleOnly) yield { line, code: true }
       continue
     }
-    if (!inFence) {
-      const heading = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line)
-      if (heading) {
-        const level = heading[1].length
-        const title = heading[2].trim()
-        if (collecting && level <= 2) break
-        if (level === 2 && title === headingName) {
-          collecting = true
-          continue
-        }
-      }
-    }
-    if (collecting) collected.push(line)
+    yield { line, code: false }
   }
+}
 
-  return collected.join('\n').trim()
+function specSections(lines, headingName) {
+  const sections = []
+  let current = null
+  for (const { line, code } of lines) {
+    const heading = !code && /^(#{1,2})\s+(.+?)\s*#*\s*$/.exec(line)
+    if (heading) {
+      if (current) sections.push(current.join('\n'))
+      current = heading[1] === '##' && heading[2].trim() === headingName ? [] : null
+    } else if (current) {
+      current.push(line)
+    }
+  }
+  if (current) sections.push(current.join('\n'))
+  return sections
+}
+
+/** 提取第一节匹配的二级标题正文，跳过代码块内的标题。 */
+export function extractSpecSection(markdown, headingName = NO_REGRESSION_TEST_SECTION, { visibleOnly = false } = {}) {
+  const [section = ''] = specSections(specLines(markdown, visibleOnly), headingName)
+  return visibleOnly ? section : section.trim()
 }
 
 function nonWhitespaceLength(text) {
   return String(text ?? '').replace(/\s+/g, '').length
+}
+
+const EVIDENCE_FIELD_RE = /^-\s+(输入范围|性质|属性用例|撤回后失败|恢复后通过|原回归|覆盖边界)\s*[:：]\s*(.*)$/
+const CASE_HEADING_RE = /^###\s+(.+?)\s*#*\s*$/
+const RUN_EVIDENCE_FIELDS = ['撤回后失败', '恢复后通过']
+const PROPERTY_FIELDS = ['属性用例', ...RUN_EVIDENCE_FIELDS]
+const PLACEHOLDER_RE = /^(?:todo|tbd|n\/a|(?:待|未)(?:填(?:写)?|补(?:充)?|测(?:试)?|验证|定)|不适用|无|通过|失败|pass(?:ed)?|fail(?:ed)?|<[^<>]*>)\s*[。.]?$/i
+const REFERENCE_DEFINITION_RE = /^[ \t]{0,3}\[([^\]\r\n]+)\]:[ \t]*(?:<([^>\r\n]+)>|(\S+))/
+const CODE_OR_REFERENCE_LINK = new RegExp(INLINE_CODE_PATTERN + String.raw`|(?<!\\)\[([^\]\r\n]+)\](?:\[([^\]\r\n]*)\]|(?![\[(]))`, 'g')
+
+function referenceLabel(label) {
+  return label.trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+function readReferenceLinks(lines) {
+  const links = new Map()
+  for (const { line } of lines) {
+    const match = REFERENCE_DEFINITION_RE.exec(line)
+    if (!match) continue
+    const [, label, angleUrl, bareUrl] = match
+    const key = referenceLabel(label)
+    if (!links.has(key)) links.set(key, angleUrl ?? bareUrl)
+  }
+  return links
+}
+
+function resolveRunLinks(value, links) {
+  return value.replace(CODE_OR_REFERENCE_LINK, (span, codeFence, label, reference) => {
+    if (codeFence) return span
+    const target = links.get(referenceLabel(reference || label))
+    return target ? `[${label}](${target})` : span
+  })
+}
+
+function readRegressionCases(section, links) {
+  const cases = []
+  let current
+  for (const line of section.split(/\r?\n/)) {
+    const heading = CASE_HEADING_RE.exec(line)
+    const field = EVIDENCE_FIELD_RE.exec(line)
+    if (heading || (!current && field)) {
+      current = { name: heading?.[1] ?? REGRESSION_EVIDENCE_SECTION, fields: new Map(), duplicates: [] }
+      cases.push(current)
+    }
+    if (!field) continue
+    const [, key, value] = field
+    if (current.fields.has(key)) current.duplicates.push(key)
+    else current.fields.set(key, RUN_EVIDENCE_FIELDS.includes(key) ? resolveRunLinks(value, links).trim() : value.trim())
+  }
+  return cases
+}
+
+function readRegressionEvidence(markdown) {
+  const lines = [...specLines(markdown, true)]
+  const links = readReferenceLinks(lines)
+  return specSections(lines, REGRESSION_EVIDENCE_SECTION).flatMap(section => readRegressionCases(section, links))
+}
+
+function unformattedValue(value = '') {
+  return value.replace(/^[`*_~]+|[`*_~]+$/g, '').trim()
+}
+
+function evidenceMode(fields) {
+  if (PROPERTY_FIELDS.some(key => fields.has(key))) return 'property'
+  return fields.has('原回归') ? 'retained' : 'waived'
+}
+
+function evidenceTestPath(fields, key) {
+  return normalizeRelPath(fields.get(key)?.replace(/^`([^`]+)`$/, '$1'))
+}
+
+function evidenceResultKey(value) {
+  return unformattedValue(value).replace(/\[[^\]]+\]\(([^)]+)\)/g, '($1)').replace(/\s+/g, ' ')
+}
+
+function evidenceRunKeys(fields, field, path = evidenceTestPath(fields, '属性用例')) {
+  const value = evidenceResultKey(fields.get(field))
+  const references = new Set()
+  for (const raw of value.match(/https?:\/\/[^\s<>()\[\]`"'，。；、！？）]+/gi) ?? []) {
+    const url = raw.replace(/[.,;!?]+$/, '')
+    if (!URL.canParse(url)) continue
+    const reference = new URL(url)
+    reference.hash = ''
+    references.add(reference.href)
+  }
+  return references.size
+    ? [...references].map(reference => JSON.stringify([reference]))
+    : [JSON.stringify([path, field, value])]
+}
+
+function evidenceFingerprint({ fields, duplicates }) {
+  const normalized = [...fields].sort().map(([key, value]) => {
+    if (key === '属性用例' || key === '原回归') return [key, evidenceTestPath(fields, key)]
+    if (RUN_EVIDENCE_FIELDS.includes(key)) return [key, evidenceResultKey(value)]
+    return [key, unformattedValue(value).replace(/\s+/g, ' ')]
+  })
+  return JSON.stringify([normalized, [...duplicates].sort()])
+}
+
+function checkedEvidence(record, { qualifiedTests, retainsTest, hasWaiver }) {
+  const { fields, ref, name, duplicates, reusedRuns = [] } = record
+  const mode = evidenceMode(fields)
+  const issues = duplicates.map(key => `重复字段 ${key}`)
+  if (record.historical && mode !== 'property') issues.push('沿用了基线已有的回归记录')
+  const requireFields = (...keys) => {
+    for (const key of keys) {
+      const value = unformattedValue(fields.get(key)).replace(/^\[([^\]]+)\]\([^)]+\)$/, '$1').trim()
+      if (!/[\p{L}\p{N}]/u.test(value) || PLACEHOLDER_RE.test(value)) issues.push(`须填写 ${key}`)
+    }
+  }
+  requireFields('输入范围', '性质')
+
+  if (mode === 'property') {
+    requireFields(...RUN_EVIDENCE_FIELDS)
+    issues.push(...reusedRuns.map(field => `${field}仍引用基线已有的运行证据`))
+    if (fields.has('原回归')) issues.push('属性用例和原回归请分开记录')
+    const path = evidenceTestPath(fields, '属性用例')
+    if (!qualifiedTests.includes(path)) issues.push('属性用例须引用本次新增或强化的测试文件')
+    return { ref, name, mode, path, issues }
+  }
+
+  requireFields('覆盖边界')
+  if (mode === 'retained') {
+    const path = evidenceTestPath(fields, '原回归')
+    if (!retainsTest(path)) issues.push('原回归须引用修复前后都保留的测试文件')
+    return { ref, name, mode, path, issues }
+  }
+
+  if (!hasWaiver) issues.push('须为本缺陷提交无回归测试声明')
+  return { ref, name, mode, issues }
+}
+
+function readSpecWaivers(markdown) {
+  const section = extractSpecSection(markdown, NO_REGRESSION_TEST_SECTION, { visibleOnly: true })
+  const waivers = []
+  let caseName = ''
+  let lines = []
+  const flush = () => {
+    const body = lines.join('\n').trim()
+    if (nonWhitespaceLength(body) >= MIN_WAIVER_CHARS) waivers.push({ caseName, body })
+  }
+  for (const line of section.split(/\r?\n/)) {
+    const heading = CASE_HEADING_RE.exec(line)
+    if (!heading) {
+      lines.push(line)
+      continue
+    }
+    flush()
+    caseName = heading[1]
+    lines = []
+  }
+  flush()
+  return waivers
+}
+
+function hasScopedWaiver(record, untested, waivers) {
+  const sameSpec = untested.filter(item => item.ref === record.ref)
+  return waivers.some(waiver => {
+    if (waiver.source === 'commit-trailer') return untested.length === 1
+    if (waiver.ref !== record.ref) return false
+    if (!waiver.caseName) return sameSpec.length === 1
+    return waiver.caseName === record.name && sameSpec.filter(item => item.name === record.name).length === 1
+  })
 }
 
 /**
@@ -186,6 +360,121 @@ function nulFields(bytes) {
   const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
   if (text && !text.endsWith('\0')) throw new Error('truncated-git-path-list')
   return text.split('\0')
+}
+
+const SPEC_PATH_RE = /^specs\/.*\.md$/
+
+function regularBlobId(root, sha, path) {
+  if (!path.split('/').every(part => part && part !== '.' && part !== '..')) return ''
+  return /^100(?:644|755) blob ([a-f0-9]+)\t/.exec(git(root, ['ls-tree', '-z', sha, '--', path]))?.[1] ?? ''
+}
+
+function isRegularBlob(root, sha, path) {
+  return Boolean(regularBlobId(root, sha, path))
+}
+
+function testBlobs(root, sha) {
+  const entries = nulFields(git(root, ['ls-tree', '-r', '-z', '--full-tree', sha], null))
+  const blobs = new Set()
+  for (const entry of entries) {
+    const match = /^100(?:644|755) blob ([a-f0-9]+)\t([\s\S]+)$/.exec(entry)
+    if (match && isTestFilePath(match[2])) blobs.add(match[1])
+  }
+  return blobs
+}
+
+function readBlob(root, sha, path) {
+  return isRegularBlob(root, sha, path) ? git(root, ['show', `${sha}:${path}`]) : ''
+}
+
+function readChangedSpecs(root, head, changes) {
+  return changes.filter(change => change.status !== 'D' && SPEC_PATH_RE.test(change.path))
+    .map(change => ({ ...change, after: readBlob(root, head, change.path) }))
+}
+
+function committedSpecTexts(root, revision, heading) {
+  let matches
+  try {
+    matches = git(root, ['grep', '-z', '-l', '-F', '-e', heading, revision, '--', 'specs/'], null)
+  } catch (error) {
+    if (error.status === 1) return []
+    throw error
+  }
+  return nulFields(matches)
+    .map(entry => entry.slice(entry.indexOf(':') + 1))
+    .filter(path => SPEC_PATH_RE.test(path))
+    .map(path => readBlob(root, revision, path))
+}
+
+function newRegressionRecords(root, base, specChanges, previousTestPaths = new Map()) {
+  const records = specChanges.flatMap(({ status, oldPath, path, after }) => {
+    const before = /^[AC]/.test(status) ? '' : readBlob(root, base, oldPath)
+    const unchanged = readRegressionEvidence(before).map(evidenceFingerprint)
+    return readRegressionEvidence(after).flatMap(record => {
+      const index = unchanged.indexOf(evidenceFingerprint(record))
+      if (index < 0) return [{ ...record, ref: path }]
+      unchanged.splice(index, 1)
+      return []
+    })
+  })
+  if (!records.length) return []
+
+  // File-local equality only skips unchanged records. Reuse is checked on each actual change.
+  const previous = committedSpecTexts(root, base, REGRESSION_EVIDENCE_SECTION).flatMap(readRegressionEvidence)
+  const known = new Set(previous.map(evidenceFingerprint))
+  const knownRuns = new Set(previous.filter(record => evidenceMode(record.fields) === 'property')
+    .flatMap(({ fields }) => RUN_EVIDENCE_FIELDS.filter(field => fields.get(field))
+      .flatMap(field => evidenceRunKeys(fields, field))))
+  return records.map(record => {
+    if (evidenceMode(record.fields) !== 'property') {
+      return { ...record, historical: known.has(evidenceFingerprint(record)) }
+    }
+    const path = evidenceTestPath(record.fields, '属性用例')
+    const paths = [path, previousTestPaths.get(path) ?? path]
+    const reusedRuns = RUN_EVIDENCE_FIELDS.filter(field =>
+      record.fields.get(field) && paths.some(testPath =>
+        evidenceRunKeys(record.fields, field, testPath).some(key => knownRuns.has(key))))
+    return { ...record, reusedRuns }
+  })
+}
+
+function readCommitDescriptions(root, revision, filters = []) {
+  const raw = git(root, ['log', '--no-merges', ...filters, '--format=%H%x1f%s%x1f%b%x1e', revision])
+  return raw.split('\x1e').map(entry => entry.trim()).filter(Boolean).map(entry => {
+    const [sha = '', subject = '', body = ''] = entry.split('\x1f')
+    return { sha: sha.trim(), subject: subject.trim(), body: body.trim() }
+  })
+}
+
+function newWaivers(root, base, specChanges, commits) {
+  const claimed = specChanges.flatMap(({ path, after }) => readSpecWaivers(after).map(({ caseName, body }) =>
+    ({ source: 'spec-section', ref: path, caseName, body })))
+  claimed.push(...extractCommitWaivers(commits).map(item => ({ ...item, body: item.reason })))
+  if (!claimed.length) return []
+
+  const historicalSpecs = committedSpecTexts(root, base, NO_REGRESSION_TEST_SECTION).flatMap(readSpecWaivers)
+  const historicalCommits = readCommitDescriptions(root, base,
+    ['--fixed-strings', '--regexp-ignore-case', `--grep=${NO_REGRESSION_TEST_TRAILER}`])
+  const known = new Set([
+    ...historicalSpecs.map(item => evidenceResultKey(item.body)),
+    ...extractCommitWaivers(historicalCommits).map(item => evidenceResultKey(item.reason)),
+  ])
+  return claimed.filter(item => !known.has(evidenceResultKey(item.body)))
+    .map(({ body, ...item }) => ({ ...item, reason: body.split(/\r?\n/)[0].trim() }))
+}
+
+function retainsTest(root, base, head, changes, path) {
+  const renamed = changes.find(change => change.path === path && change.status.startsWith('R'))
+  const previous = renamed?.oldPath ?? path
+  return isTestFilePath(path) && isTestFilePath(previous) &&
+    isRegularBlob(root, head, path) && isRegularBlob(root, base, previous)
+}
+
+/** An existing test with newly documented limits is also coverage for the historical lessons digest. */
+export function hasRetainedRegressionEvidence({ root, base, head, changes }) {
+  const context = { qualifiedTests: [], retainsTest: path => retainsTest(root, base, head, changes, path), hasWaiver: false }
+  return newRegressionRecords(root, base, readChangedSpecs(root, head, changes))
+    .some(record => record.fields.has('原回归') && checkedEvidence(record, context).issues.length === 0)
 }
 
 function resolveGitRoot(dir) {
@@ -247,7 +536,7 @@ export function resolveCliOptions(argv = process.argv.slice(2), env = process.en
 }
 
 /**
- * 校验 fix 变更是否包含可判别的回归测试或已提交的显式豁免。
+ * 校验 fix 变更已提交的回归记录和所引用的测试文件。
  */
 export function verifyFixRegressionTest({
   root,
@@ -264,15 +553,7 @@ export function verifyFixRegressionTest({
   if (bases.length !== 1) throw new Error('ambiguous-comparison-base')
   const comparisonBase = bases[0]
 
-  const rawLog = git(repoRoot, ['log', '--no-merges', '--format=%H%x1f%s%x1f%b%x1e', `${comparisonBase}..${candidate}`])
-  const commits = rawLog
-    .split('\x1e')
-    .map(entry => entry.trim())
-    .filter(Boolean)
-    .map(entry => {
-      const [sha = '', subject = '', body = ''] = entry.split('\x1f')
-      return { sha: sha.trim(), subject: subject.trim(), body: body.trim() }
-    })
+  const commits = readCommitDescriptions(repoRoot, `${comparisonBase}..${candidate}`)
 
   const normalizedLabels = parseLabelList(labels)
   const fixReasons = []
@@ -296,6 +577,7 @@ export function verifyFixRegressionTest({
     qualifiedTests: [],
     ignoredTestTouches: [],
     waivers: [],
+    evidence: [],
   }
 
   if (!baseResult.isFix) {
@@ -313,17 +595,13 @@ export function verifyFixRegressionTest({
   }
 
   const productFiles = []
-  const candidateTests = []
-  const specChanges = []
+  const candidateTests = new Map()
   for (const change of changes) {
     if (isProductCodePath(change.path) || isProductCodePath(change.oldPath)) {
       productFiles.push(change.path)
     }
     if (change.status !== 'D' && isTestFilePath(change.path)) {
-      candidateTests.push(change.path)
-    }
-    if (change.status !== 'D' && /^specs\/.*\.md$/.test(change.path)) {
-      specChanges.push(change)
+      candidateTests.set(change.path, change.oldPath)
     }
   }
 
@@ -334,43 +612,39 @@ export function verifyFixRegressionTest({
 
   const qualifiedTests = []
   const ignoredTestTouches = []
-  for (const testPath of [...new Set(candidateTests)].sort()) {
-    const diff = git(repoRoot, ['diff', '-U0', comparisonBase, candidate, '--', testPath])
-    if (hasMeaningfulAddedCode(diff)) qualifiedTests.push(testPath)
+  const previousTestBlobs = candidateTests.size ? testBlobs(repoRoot, comparisonBase) : new Set()
+  for (const testPath of [...candidateTests.keys()].sort()) {
+    const paths = new Set([candidateTests.get(testPath), testPath])
+    const diff = git(repoRoot, ['diff', '--find-renames', '-U0', comparisonBase, candidate, '--', ...paths])
+    const blob = regularBlobId(repoRoot, candidate, testPath)
+    if (hasMeaningfulAddedCode(diff) && blob && !previousTestBlobs.has(blob)) qualifiedTests.push(testPath)
     else ignoredTestTouches.push(testPath)
   }
   baseResult.qualifiedTests = qualifiedTests
   baseResult.ignoredTestTouches = ignoredTestTouches
 
-  if (qualifiedTests.length > 0) {
-    return { ...baseResult, ok: true, status: 'covered' }
-  }
-
-  const waivers = []
-  const readBlob = (sha, path) => {
-    try {
-      return git(repoRoot, ['show', `${sha}:${path}`])
-    } catch {
-      return ''
-    }
-  }
-  for (const change of specChanges) {
-    const afterSection = extractSpecSection(readBlob(candidate, change.path), NO_REGRESSION_TEST_SECTION)
-    if (nonWhitespaceLength(afterSection) < MIN_WAIVER_CHARS) continue
-    const beforeSection = change.status === 'A'
-      ? ''
-      : extractSpecSection(readBlob(comparisonBase, change.oldPath), NO_REGRESSION_TEST_SECTION)
-    if (afterSection === beforeSection) continue
-    waivers.push({ source: 'spec-section', ref: change.path, reason: afterSection.split(/\r?\n/)[0].trim() })
-  }
-  waivers.push(...extractCommitWaivers(commits))
+  const specChanges = readChangedSpecs(repoRoot, candidate, changes)
+  const waivers = newWaivers(repoRoot, comparisonBase, specChanges, commits)
   baseResult.waivers = waivers
 
-  if (waivers.length > 0) {
-    return { ...baseResult, ok: true, status: 'waived' }
+  const records = newRegressionRecords(repoRoot, comparisonBase, specChanges, candidateTests)
+  if (records.length === 0) {
+    const status = qualifiedTests.length || waivers.length ? 'missing-regression-evidence' : 'missing-regression-test'
+    return { ...baseResult, ok: false, status }
   }
 
-  return { ...baseResult, ok: false, status: 'missing-regression-test' }
+  const untested = records.filter(record => evidenceMode(record.fields) === 'waived')
+  const evidence = records.map(record => checkedEvidence(record, {
+    qualifiedTests,
+    retainsTest: path => retainsTest(repoRoot, comparisonBase, candidate, changes, path),
+    hasWaiver: hasScopedWaiver(record, untested, waivers),
+  }))
+  if (evidence.some(item => item.issues.length)) {
+    return { ...baseResult, evidence, ok: false, status: 'invalid-regression-evidence' }
+  }
+  const modes = new Set(evidence.map(item => item.mode))
+  const status = modes.has('property') ? 'covered' : modes.has('retained') ? 'retained' : 'waived'
+  return { ...baseResult, evidence, ok: true, status }
 }
 
 export function formatReport(result) {
@@ -388,29 +662,36 @@ export function formatReport(result) {
   lines.push(`改动的产品源码/脚本（${result.productFiles.length}）：`)
   for (const file of result.productFiles) lines.push(`  - ${file}`)
 
-  if (result.status === 'covered') {
-    lines.push(`✅ 已包含有效回归测试（${result.qualifiedTests.length}）：`)
-    for (const file of result.qualifiedTests) lines.push(`  - ${file}`)
-    return lines.join('\n')
-  }
-
-  if (result.status === 'waived') {
-    lines.push(`⚠️ 已通过显式无回归测试豁免（${result.waivers.length}，请评审独立核实替代验收）：`)
-    for (const item of result.waivers) lines.push(`  - [${item.source}] ${item.ref}：${item.reason}`)
+  if (result.ok) {
+    const labels = { property: '属性用例', retained: '保留原回归', waived: '显式豁免' }
+    const prefix = result.status === 'covered' ? '已包含有效回归测试文件，' : ''
+    lines.push(`✅ ${prefix}回归记录通过结构校验：`)
+    for (const item of result.evidence) {
+      lines.push(`  - ${item.ref} / ${item.name} [${labels[item.mode]}]${item.path ? ` ${item.path}` : ''}`)
+    }
+    lines.push('请评审核对用例、实跑证据及覆盖边界。')
     return lines.join('\n')
   }
 
   lines.push('')
-  lines.push('❌ 阻断：fix 改动修改了产品源码或运行脚本，但未包含带实质新增代码行的回归测试。')
+  if (result.status === 'missing-regression-test') {
+    lines.push('❌ 阻断：缺少有效回归测试或已提交的回归记录。')
+  } else if (result.status === 'missing-regression-evidence') {
+    lines.push(`❌ 阻断：缺少本次新增或更新的「${REGRESSION_EVIDENCE_SECTION}」记录。`)
+  } else {
+    lines.push('❌ 阻断：以下回归记录缺少可核对的信息。')
+    for (const item of result.evidence.filter(item => item.issues.length)) {
+      lines.push(`  - ${item.ref} / ${item.name}：${item.issues.join('、')}`)
+    }
+  }
   if (result.ignoredTestTouches.length > 0) {
     lines.push('   以下测试文件虽有改动，但未新增有效代码行（仅空行、注释或删除不算回归测试）：')
     for (const file of result.ignoredTestTouches) lines.push(`   - ${file}`)
   }
   lines.push('')
-  lines.push('修复方式（二选一）：')
-  lines.push('  1. 新增或补充回归测试，使用真实数据形态并完成双向证伪（回退修复必红、恢复必绿）。')
-  lines.push(`  2. 确属无法自动测试的场景：在已提交的 specs/<feature>.spec.md 新增 \`## ${NO_REGRESSION_TEST_SECTION}\`（≥ ${MIN_WAIVER_CHARS} 非空白字符），或在提交正文写 \`${NO_REGRESSION_TEST_TRAILER}: <原因与替代验收>\`。`)
-  lines.push('参考规范：AGENTS.md#一坑一测试 · LESSONS.md')
+  lines.push(`在 specs/*.md 提交 \`## ${REGRESSION_EVIDENCE_SECTION}\`，写清输入范围、性质以及撤回和恢复的实跑结果。`)
+  lines.push('无法稳定生成时，保留原回归并填写覆盖边界。无用例可保留时，补交现有显式豁免。')
+  lines.push('参考规范：AGENTS.md#一坑一测试、docs/fix-regression-evidence.md')
   return lines.join('\n')
 }
 

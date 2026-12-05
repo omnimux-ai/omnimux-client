@@ -3,6 +3,7 @@ name: Quality Gate & Auto QA
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
   # 不再监听 push main：Merge Queue 合入的正是 merge_group 已校验的同一棵树，
   # 重跑只会抢 runner、被后续合并 cancel（Issue #3845）。
   merge_group:
@@ -152,8 +153,7 @@ jobs:
           node scripts/verify-test-standard-declarations.mjs . "$QA_BASE"
           node --test scripts/catalog-snapshot-preserve.test.mjs
 
-      # 一坑一测试门禁：fix 类改动修改产品源码或运行脚本时，必须附带实质新增代码行的回归测试
-      # （或在已提交 specs/*.md 新增「## 无回归测试声明」/ 提交正文带 No-Regression-Test:）。
+      # 一坑一测试门禁：校验本次提交的回归记录、属性测试和保留原回归时的覆盖边界。
       - name: Fix regression test gate (one-pitfall-one-test)
         env:
           PR_TITLE: ${{ github.event.pull_request.title || '' }}
@@ -161,7 +161,12 @@ jobs:
         run: |
           node --test scripts/verify-fix-regression-test.test.mjs
           node --test scripts/analyze-lessons-signals.test.mjs
-          node scripts/verify-fix-regression-test.mjs . "$QA_BASE"
+          regression_base="$QA_BASE"
+          # The squash queue can include predecessors. Evidence and waivers apply per PR.
+          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            regression_base="${QA_HEAD}^1"
+          fi
+          node scripts/verify-fix-regression-test.mjs . "$regression_base" --head "$QA_HEAD"
 
       # 侧栏契约门禁：真实装配 8 个 Stage + market 全生命周期（JSDOM + 真实
       # dsh-ui-kit 缝位）。file: 依赖在全仓 install 下可解析、kit lib 产物已

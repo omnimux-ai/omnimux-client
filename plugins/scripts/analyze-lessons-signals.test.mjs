@@ -358,6 +358,40 @@ test('无信号仓库返回 actionable=false 且 CLI --fail-on-signals 退出码
   })
 })
 
+test('事故复盘识别合规保留的原回归，并继续识别仅复制旧记录的无测修复', () => {
+  withFixtureRepo(root => {
+    const original = 'plugins/plugins/demo/src/window.test.js'
+    writeRel(root, original, "import assert from 'node:assert/strict'\nassert.equal(1, 1)\n")
+    writeRel(root, 'plugins/plugins/demo/src/window.js', 'export const x = 1\n')
+    writeRel(root, 'plugins/plugins/demo/src/other.js', 'export const y = 1\n')
+    const base = commitAt(root, '2026-11-10T08:00:00Z', 'chore: seed native regression')
+    writeRel(root, 'LESSONS.md', `<!-- reviewed-through: ${base} (2026-11-10) -->\n# Lessons\n\n## 活跃规则\n`)
+
+    const spec = [
+      '# Native window',
+      '## 回归验证',
+      '### 窗口恢复',
+      '- 输入范围：原生窗口关闭后再次打开。',
+      '- 性质：重开时使用已持久化的位置。',
+      '- 原回归：' + original,
+      '- 覆盖边界：原用例验证存取。恢复时的系统事件顺序依赖真机，模拟器无法重放。',
+    ].join('\n')
+    writeRel(root, 'plugins/plugins/demo/src/window.js', 'export const x = 2\n')
+    writeRel(root, 'specs/window.spec.md', spec)
+    const restored = commitAt(root, '2026-11-20T08:00:00Z', 'fix: restore the native window')
+    const covered = analyzeRepository({ root, since: base, head: restored })
+    assert.equal(covered.summary.unwaivedUntestedFixCount, 0)
+    assert.equal(covered.actionable, false)
+
+    writeRel(root, 'plugins/plugins/demo/src/other.js', 'export const y = 2\n')
+    writeRel(root, 'specs/copied.spec.md', spec)
+    const copied = commitAt(root, '2026-11-28T08:00:00Z', 'fix: copy an earlier record for a different defect')
+    const untested = analyzeRepository({ root, since: restored, head: copied })
+    assert.equal(untested.summary.unwaivedUntestedFixCount, 1)
+    assert.equal(untested.actionable, true)
+  })
+})
+
 test('分叉游标、超前游标与非法 --as-of 必须显式报错，不可静默返回假干净结果', () => {
   withFixtureRepo(root => {
     writeRel(root, 'plugins/plugins/demo/src/app.js', 'export const v = 1\n')
