@@ -1,17 +1,16 @@
 /**
  * @file plugins/omnimux/src/client/agent-market-avatar-convergence.test.js
- * 验证输入框 Agent 头像与专家市场头像 100% 同源收敛契约。
+ * 比对输入框头像与专家市场合并前的输出。
  */
 
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
 import {
-  BUILTIN_EXPERT_COVERS,
   resolveAgentPresetAvatar,
-  resolveAgentPresetId,
   resolvePresetCoverUrl,
 } from './agent-preset-enhancer.js'
-import { generatePixelAvatarDataUrl, generatePixelAvatarSvg } from './pixel-avatar.js'
+const avatarDigest = (urls) => createHash('sha256').update(JSON.stringify(urls)).digest('hex')
 
 describe('Agent 输入框与专家市场头像收敛一致性契约', () => {
   const factoryPresets = [
@@ -26,33 +25,21 @@ describe('Agent 输入框与专家市场头像收敛一致性契约', () => {
   ]
 
   it('内置 Agent 预设在输入框与专家市场生成的头像完全 1:1 逐字相等', () => {
-    for (const preset of factoryPresets) {
-      const fromEnhancerByName = resolveAgentPresetAvatar(preset.name, { size: 20 })
-      const fromEnhancerById = resolveAgentPresetAvatar(preset.id, { size: 20 })
-      const fromMarketGenerator = generatePixelAvatarDataUrl(preset.id, { size: 20 })
-
-      assert.ok(fromEnhancerByName, `${preset.name} 应能成功解析出头像`)
-      assert.ok(fromEnhancerById, `${preset.id} 应能成功解析出头像`)
-
-      // 1. 中文名称与预设 ID 得到相同结果
-      assert.equal(
-        fromEnhancerByName.src,
-        fromEnhancerById.src,
-        `预设名称「${preset.name}」与 ID「${preset.id}」解析得到的头像必须完全一致`
-      )
-
-      // 2. 与专家市场的像素头像生成器输出 100% 一致
-      assert.equal(
-        fromEnhancerByName.src,
-        fromMarketGenerator,
-        `输入框中「${preset.name}」的头像必须与专家市场生成的像素头像完全一致`
-      )
-    }
+    const urls = factoryPresets.map(({ name, id }) => {
+      const byName = resolveAgentPresetAvatar(name, { size: 20 })
+      const byId = resolveAgentPresetAvatar(id, { size: 20 })
+      assert.ok(byName, `${name} 应能成功解析出头像`)
+      assert.ok(byId, `${id} 应能成功解析出头像`)
+      assert.equal(byName.src, byId.src, `${name} 与 ${id} 应使用同一头像`)
+      return byName.src
+    })
+    assert.equal(avatarDigest(urls), '8e2e37ee105b9aadfc9c4a859157945dc1fd96e4f5c45e9bc80f145387af3553')
   })
 
   it('所有预设头像输出均为锐利像素艺术矢量，彻底告别 blobatar 简笔圆脸表情', () => {
     for (const preset of factoryPresets) {
-      const svg = generatePixelAvatarSvg(preset.id, { size: 20 })
+      const { src } = resolveAgentPresetAvatar(preset.id, { size: 20 })
+      const svg = decodeURIComponent(src.split(',', 2)[1])
       assert.match(svg, /shape-rendering="crispEdges"/, '必须具备像素艺术抗模糊渲染标记')
       assert.match(svg, /viewBox="0 0 16 16"/, '必须基于 16x16 精致对称像素网格')
       assert.doesNotMatch(svg, /blobatar/, '严禁出现任何旧版 blobatar 痕迹')
@@ -73,8 +60,8 @@ describe('Agent 输入框与专家市场头像收敛一致性契约', () => {
       { name: '达人运营', nameEn: 'Creator Manager', legacyName: '达人建联与社媒增长专家', id: 'ecom-creator-growth' },
     ]
 
-    for (const exp of marketHiredExperts) {
-      const expectedDataUrl = generatePixelAvatarDataUrl(exp.id, { size: 20 })
+    const urls = marketHiredExperts.map((exp) => {
+      const { src: expectedDataUrl } = resolveAgentPresetAvatar(exp.id, { size: 20 })
       for (const alias of [exp.name, exp.nameEn, exp.legacyName]) {
         const resolved = resolveAgentPresetAvatar(alias, { size: 20 })
         assert.ok(resolved, `市场专家「${alias}」应能被输入框识别`)
@@ -82,7 +69,10 @@ describe('Agent 输入框与专家市场头像收敛一致性契约', () => {
         assert.equal(resolved.src, expectedDataUrl, `输入框中「${alias}」必须展示确定性像素头像`)
         assert.doesNotMatch(resolved.src, /\.png$/, '严禁回退或读取写实人物封面图片')
       }
-    }
+      return expectedDataUrl
+    })
+    // The Market browser suite checks this same pre-consolidation digest via resolveExpertAvatar.
+    assert.equal(avatarDigest(urls), 'baebe9d6e7649c47ca9c6110a021d8af1c7aeeedc52bc50b65017a3c3c71bff0')
   })
 
   it('当官方封面路径需要解析时，能按插件规范解析出代理地址或透传合法地址', () => {

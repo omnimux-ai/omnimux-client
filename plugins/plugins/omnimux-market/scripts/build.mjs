@@ -11,6 +11,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
+import { build } from 'esbuild'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const require = createRequire(import.meta.url)
@@ -39,6 +40,15 @@ const tsc = require.resolve('typescript/bin/tsc')
 runNode(tsc, ['-p', 'tsconfig.json'])
 mkdirSync(join(root, 'lib', 'tests', 'fixtures'), { recursive: true })
 mkdirSync(join(root, 'lib', 'expert'), { recursive: true })
+// The installed Market Host can run with older UI kit exports.
+await build({
+  entryPoints: [join(root, 'src', 'expert', 'pixel-avatar.ts')],
+  outfile: join(root, 'lib', 'expert', 'pixel-avatar.js'),
+  bundle: true,
+  format: 'esm',
+  platform: 'node',
+  target: 'es2022',
+})
 runNode(join(root, 'scripts', 'concat-client.mjs'))
 copyFiles(join(root, 'src', 'tests', 'fixtures'), join(root, 'lib', 'tests', 'fixtures'), () => true)
 copyFiles(join(root, 'src', 'expert'), join(root, 'lib', 'expert'), (name) => name.endsWith('.js') && !name.endsWith('.test.js'))
