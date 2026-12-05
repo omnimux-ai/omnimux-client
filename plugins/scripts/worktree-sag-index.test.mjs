@@ -77,6 +77,8 @@ describe('工作树删除时清理隔离索引 (#4060)', () => {
       lastClean < cleanGc,
       '孤儿回收必须在批量清理之后：提到循环之前会漏掉本轮刚删掉的工作树',
     )
+    assert.doesNotMatch(cmdClean, /\bgit worktree prune\b/)
+    assert.match(cmdClean, /if \[ "\$\{failures\}" -eq 0 \]; then sag_collect_orphans; fi/)
   })
 })
 

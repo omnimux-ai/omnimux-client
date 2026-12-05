@@ -1120,8 +1120,9 @@ cmd_clean() {
     done
   fi
 
-  git worktree prune
-  sag_collect_orphans
+  # Removed worktrees unregister themselves. A global prune here could discard
+  # a temporarily unavailable worktree's index even after its cleanup failed.
+  if [ "${failures}" -eq 0 ]; then sag_collect_orphans; fi
   say "clean sweep finished. Incomplete removals: ${failures}. Orphan directories: ${orphans}"
   [ "${failures}" -eq 0 ]
 }

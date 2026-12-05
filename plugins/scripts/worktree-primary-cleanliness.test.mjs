@@ -6,7 +6,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync, execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -461,6 +461,32 @@ test('verified squash cleanup: batch clean discovers and verifies an actual squa
   assert.match(result.stdout, /replay matches the landed tree/)
   assert.equal(existsSync(worktree), false)
   assert.equal(git('branch', '--list', cleanupBranch), '')
+})
+
+test('verified squash cleanup: batch clean preserves the index of an unavailable worktree', (t) => {
+  const { fixture, repo, bin, git } = createFixture(t, { withContract: false })
+  const worktree = join(repo, '.worktrees/temporarily-unavailable')
+  const parked = join(fixture, 'parked-worktree')
+  git('worktree', 'add', '-b', 'agent/temporarily-unavailable', worktree)
+  const gitdir = git('-C', worktree, 'rev-parse', '--absolute-git-dir')
+  writeFileSync(join(worktree, 'saved.txt'), 'staged content\n')
+  git('-C', worktree, 'add', 'saved.txt')
+  writeFileSync(join(worktree, 'saved.txt'), 'unstaged content\n')
+  renameSync(worktree, parked)
+  const expired = new Date('2020-01-01T00:00:00Z')
+  utimesSync(join(gitdir, 'gitdir'), expired, expired)
+  mockCleanupPr(bin, [])
+  const result = spawnSync('/bin/bash', ['scripts/worktree.sh', 'clean'], {
+    cwd: repo,
+    encoding: 'utf8',
+    env: Object.assign({}, process.env, { PATH: `${bin}:${process.env.PATH}`, OMNIMUX_SAG_INDEX: '0' }),
+  })
+  assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
+  assert.match(git('worktree', 'list', '--porcelain'), /temporarily-unavailable/)
+  assert.equal(existsSync(join(gitdir, 'index')), true, 'the registered staging index must survive')
+  renameSync(parked, worktree)
+  assert.equal(git('-C', worktree, 'show', ':saved.txt'), 'staged content')
+  assert.equal(readFileSync(join(worktree, 'saved.txt'), 'utf8'), 'unstaged content\n')
 })
 
 function assertUnsubmittedWorktreePreserved(t, action) {
