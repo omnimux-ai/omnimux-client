@@ -722,6 +722,11 @@ export function createEditorSession({ storage, native, workbench, document, onEr
       const matchesBase = receiptBase === base.localBaseRevision && revision >= receiptBase
       const mediaIds = new Set([...(result.upgradedMediaIds ?? []), ...(result.importedMediaIds ?? [])])
       let host = result.project ? { project: result.project, revision, binding: base.binding } : undefined
+      const rejectReceipt = async () => {
+        await enterMediaConflict(owner, projectId, { host, currentRevision: revision })
+        throw new LiveClipError('REVISION_CONFLICT', 'The Clip project or media changed during reconciliation.')
+      }
+      if (!matchesBase) return rejectReceipt()
       if (!host && (revision !== base.localBaseRevision || mediaIds.size)) {
         host = await storage.readHost(projectId)
       }
@@ -729,12 +734,10 @@ export function createEditorSession({ storage, native, workbench, document, onEr
       capture(owner)
       const latest = owner.record
       const hostItems = host?.project?.mediaLibrary?.items?.filter(item => mediaIds.has(item.id)) ?? []
-      if (!matchesBase
-        || (host && (host.revision !== revision || host.project?.id !== projectId))
+      if ((host && (host.revision !== revision || host.project?.id !== projectId))
         || (revision !== base.localBaseRevision && !hostItems.length) || hostItems.length !== mediaIds.size
         || hostItems.some(item => mediaChangedSince(base, latest, item.id))) {
-        await enterMediaConflict(owner, projectId, { host, currentRevision: revision })
-        throw new LiveClipError('REVISION_CONFLICT', 'The Clip project or media changed during reconciliation.')
+        return rejectReceipt()
       }
       if (hostItems.length) {
         owner.adoptingMedia = true

@@ -431,7 +431,7 @@ test('canvas relink adopts the Host source identity in the saved project snapsho
   assert.deepEqual(restored.omnimuxSource.handle, handle)
 })
 
-async function checkReconciledMediaSave(t, { sameContent, pointerRetry = false, competingMedia = false, remoteEdit } = {}) {
+async function checkReconciledMediaSave(t, { sameContent, pointerRetry = false, competingMedia = false, remoteEdit, followupUnavailable = false } = {}) {
   const originalDigest = createHash('sha256').update('test video').digest('hex')
   const nextDigest = sameContent ? originalDigest : createHash('sha256').update('new video').digest('hex')
   const originalSource = {
@@ -482,7 +482,11 @@ async function checkReconciledMediaSave(t, { sameContent, pointerRetry = false, 
   })
   const session = createEditorSession({
     storage: {
-      async readHost() { remoteReads++; return remote },
+      async readHost() {
+        remoteReads++
+        if (followupUnavailable && remoteReads > 1) throw Object.assign(new Error('Host read is offline'), { code: 'EDITOR_OFFLINE' })
+        return remote
+      },
       readLocal: async () => null,
       writeLocal: async record => { local = record },
       backupLocal: async () => {},
@@ -626,6 +630,10 @@ test('an import replay cannot adopt a revision created by a track edit in anothe
 
 test('a no-op media repair cannot adopt another window’s track edit through a follow-up read', async t => {
   await checkReconciledMediaSave(t, { sameContent: true, remoteEdit: 'auto' })
+})
+
+test('a stale no-op receipt still enters conflict when the follow-up Host read fails', async t => {
+  await checkReconciledMediaSave(t, { sameContent: true, remoteEdit: 'auto', followupUnavailable: true })
 })
 
 test('a legacy reconcile response without a read revision cannot advance the saved base', async t => {
