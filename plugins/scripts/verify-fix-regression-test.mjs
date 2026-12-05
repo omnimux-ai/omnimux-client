@@ -201,25 +201,35 @@ function evidenceResultKey(value) {
   return unformattedValue(value).replace(/\[[^\]]+\]\(([^)]+)\)/g, '($1)').replace(/\s+/g, ' ')
 }
 
-function evidenceRunKey(fields, field, path = evidenceTestPath(fields, '属性用例')) {
+function evidenceRunKeys(fields, field, path = evidenceTestPath(fields, '属性用例')) {
   const value = evidenceResultKey(fields.get(field))
-  const link = /^\((https?:\/\/[^)\s]+)\)$/.exec(value)
-  return JSON.stringify(link ? [link[1]] : [path, field, value])
+  const references = new Set()
+  for (const raw of value.match(/https?:\/\/[^\s<>()\[\]`"'，。；、！？）]+/gi) ?? []) {
+    const url = raw.replace(/[.,;!?]+$/, '')
+    if (!URL.canParse(url)) continue
+    const reference = new URL(url)
+    reference.hash = ''
+    references.add(reference.href)
+  }
+  return references.size
+    ? [...references].map(reference => JSON.stringify([reference]))
+    : [JSON.stringify([path, field, value])]
 }
 
 function evidenceFingerprint({ fields, duplicates }) {
-  const mode = evidenceMode(fields)
-  // Scope edits cannot refresh a previous run. Keep the URL, even when its visible label stays the same.
-  const normalized = mode === 'property'
-    ? [evidenceTestPath(fields, '属性用例'), ...RUN_EVIDENCE_FIELDS.map(field => evidenceResultKey(fields.get(field)))]
-    : [...fields].sort().map(([key, value]) => [key, evidenceResultKey(value)])
-  return JSON.stringify([mode, normalized, [...duplicates].sort()])
+  const normalized = [...fields].sort().map(([key, value]) => {
+    if (key === '属性用例' || key === '原回归') return [key, evidenceTestPath(fields, key)]
+    if (RUN_EVIDENCE_FIELDS.includes(key)) return [key, evidenceResultKey(value)]
+    return [key, unformattedValue(value).replace(/\s+/g, ' ')]
+  })
+  return JSON.stringify([normalized, [...duplicates].sort()])
 }
 
 function checkedEvidence(record, { qualifiedTests, retainsTest, hasWaiver }) {
   const { fields, ref, name, duplicates, reusedRuns = [] } = record
   const mode = evidenceMode(fields)
   const issues = duplicates.map(key => `重复字段 ${key}`)
+  if (record.historical && mode !== 'property') issues.push('沿用了基线已有的回归记录')
   const requireFields = (...keys) => {
     for (const key of keys) {
       const value = unformattedValue(fields.get(key)).replace(/^\[([^\]]+)\]\([^)]+\)$/, '$1').trim()
@@ -331,35 +341,75 @@ function readChangedSpecs(root, head, changes) {
     .map(change => ({ ...change, after: readBlob(root, head, change.path) }))
 }
 
-function newRegressionRecords(root, base, specChanges, previousTestPaths = new Map()) {
-  const records = specChanges.flatMap(({ path, after }) =>
-    readRegressionEvidence(after).map(record => ({ ...record, ref: path })))
-  if (!records.length) return []
-
-  // Compare with all committed specs that contain this heading so a copied record stays historical.
+function committedSpecTexts(root, revision, heading) {
   let matches
   try {
-    matches = git(root, ['grep', '-z', '-l', '-F', '-e', REGRESSION_EVIDENCE_SECTION, base, '--', 'specs/'], null)
+    matches = git(root, ['grep', '-z', '-l', '-F', '-e', heading, revision, '--', 'specs/'], null)
   } catch (error) {
-    if (error.status === 1) return records
+    if (error.status === 1) return []
     throw error
   }
-  const previous = nulFields(matches)
+  return nulFields(matches)
     .map(entry => entry.slice(entry.indexOf(':') + 1))
     .filter(path => SPEC_PATH_RE.test(path))
-    .flatMap(path => readRegressionEvidence(readBlob(root, base, path)))
+    .map(path => readBlob(root, revision, path))
+}
+
+function newRegressionRecords(root, base, specChanges, previousTestPaths = new Map()) {
+  const records = specChanges.flatMap(({ status, oldPath, path, after }) => {
+    const before = /^[AC]/.test(status) ? '' : readBlob(root, base, oldPath)
+    const unchanged = readRegressionEvidence(before).map(evidenceFingerprint)
+    return readRegressionEvidence(after).flatMap(record => {
+      const index = unchanged.indexOf(evidenceFingerprint(record))
+      if (index < 0) return [{ ...record, ref: path }]
+      unchanged.splice(index, 1)
+      return []
+    })
+  })
+  if (!records.length) return []
+
+  // File-local equality only skips unchanged records. Reuse is checked on each actual change.
+  const previous = committedSpecTexts(root, base, REGRESSION_EVIDENCE_SECTION).flatMap(readRegressionEvidence)
   const known = new Set(previous.map(evidenceFingerprint))
   const knownRuns = new Set(previous.filter(record => evidenceMode(record.fields) === 'property')
     .flatMap(({ fields }) => RUN_EVIDENCE_FIELDS.filter(field => fields.get(field))
-      .map(field => evidenceRunKey(fields, field))))
-  return records.filter(record => !known.has(evidenceFingerprint(record))).map(record => {
-    if (evidenceMode(record.fields) !== 'property') return record
+      .flatMap(field => evidenceRunKeys(fields, field))))
+  return records.map(record => {
+    if (evidenceMode(record.fields) !== 'property') {
+      return { ...record, historical: known.has(evidenceFingerprint(record)) }
+    }
     const path = evidenceTestPath(record.fields, '属性用例')
     const paths = [path, previousTestPaths.get(path) ?? path]
     const reusedRuns = RUN_EVIDENCE_FIELDS.filter(field =>
-      record.fields.get(field) && paths.some(testPath => knownRuns.has(evidenceRunKey(record.fields, field, testPath))))
+      record.fields.get(field) && paths.some(testPath =>
+        evidenceRunKeys(record.fields, field, testPath).some(key => knownRuns.has(key))))
     return { ...record, reusedRuns }
   })
+}
+
+function readCommitDescriptions(root, revision, filters = []) {
+  const raw = git(root, ['log', '--no-merges', ...filters, '--format=%H%x1f%s%x1f%b%x1e', revision])
+  return raw.split('\x1e').map(entry => entry.trim()).filter(Boolean).map(entry => {
+    const [sha = '', subject = '', body = ''] = entry.split('\x1f')
+    return { sha: sha.trim(), subject: subject.trim(), body: body.trim() }
+  })
+}
+
+function newWaivers(root, base, specChanges, commits) {
+  const claimed = specChanges.flatMap(({ path, after }) => readSpecWaivers(after).map(({ caseName, body }) =>
+    ({ source: 'spec-section', ref: path, caseName, body })))
+  claimed.push(...extractCommitWaivers(commits).map(item => ({ ...item, body: item.reason })))
+  if (!claimed.length) return []
+
+  const historicalSpecs = committedSpecTexts(root, base, NO_REGRESSION_TEST_SECTION).flatMap(readSpecWaivers)
+  const historicalCommits = readCommitDescriptions(root, base,
+    ['--fixed-strings', '--regexp-ignore-case', `--grep=${NO_REGRESSION_TEST_TRAILER}`])
+  const known = new Set([
+    ...historicalSpecs.map(item => evidenceResultKey(item.body)),
+    ...extractCommitWaivers(historicalCommits).map(item => evidenceResultKey(item.reason)),
+  ])
+  return claimed.filter(item => !known.has(evidenceResultKey(item.body)))
+    .map(({ body, ...item }) => ({ ...item, reason: body.split(/\r?\n/)[0].trim() }))
 }
 
 function retainsTest(root, base, head, changes, path) {
@@ -452,15 +502,7 @@ export function verifyFixRegressionTest({
   if (bases.length !== 1) throw new Error('ambiguous-comparison-base')
   const comparisonBase = bases[0]
 
-  const rawLog = git(repoRoot, ['log', '--no-merges', '--format=%H%x1f%s%x1f%b%x1e', `${comparisonBase}..${candidate}`])
-  const commits = rawLog
-    .split('\x1e')
-    .map(entry => entry.trim())
-    .filter(Boolean)
-    .map(entry => {
-      const [sha = '', subject = '', body = ''] = entry.split('\x1f')
-      return { sha: sha.trim(), subject: subject.trim(), body: body.trim() }
-    })
+  const commits = readCommitDescriptions(repoRoot, `${comparisonBase}..${candidate}`)
 
   const normalizedLabels = parseLabelList(labels)
   const fixReasons = []
@@ -528,19 +570,8 @@ export function verifyFixRegressionTest({
   baseResult.qualifiedTests = qualifiedTests
   baseResult.ignoredTestTouches = ignoredTestTouches
 
-  const waivers = []
   const specChanges = readChangedSpecs(repoRoot, candidate, changes)
-  for (const change of specChanges) {
-    const current = readSpecWaivers(change.after)
-    if (!current.length) continue
-    const before = change.status === 'A' ? '' : readBlob(repoRoot, comparisonBase, change.oldPath)
-    const previous = readSpecWaivers(before)
-    for (const { caseName, body } of current) {
-      if (previous.some(waiver => waiver.caseName === caseName && waiver.body === body)) continue
-      waivers.push({ source: 'spec-section', ref: change.path, caseName, reason: body.split(/\r?\n/)[0].trim() })
-    }
-  }
-  waivers.push(...extractCommitWaivers(commits))
+  const waivers = newWaivers(repoRoot, comparisonBase, specChanges, commits)
   baseResult.waivers = waivers
 
   const records = newRegressionRecords(repoRoot, comparisonBase, specChanges, candidateTests)

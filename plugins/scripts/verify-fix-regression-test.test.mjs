@@ -177,11 +177,13 @@ test('旧证据、改标题和注释或代码块里的示例都不算本次记�
 
     repo.write('specs/copied.md', evidenceSpec(PROPERTY_CASE))
     repo.commit('docs: copy the same evidence into a new spec')
-    assert.equal(verifyFixRegressionTest({ root: repo.root, base }).status, 'missing-regression-evidence')
+    const copied = verifyFixRegressionTest({ root: repo.root, base })
+    assert.equal(copied.status, 'invalid-regression-evidence')
+    assert.deepEqual(copied.evidence.map(item => item.ref), ['specs/copied.md'])
 
     repo.write('specs/copied.md', evidenceSpec(PROPERTY_CASE.replace(/^- 性质：(.*)$/m, '- 性质：**$1**')))
     repo.commit('docs: only format the copied evidence')
-    assert.equal(verifyFixRegressionTest({ root: repo.root, base }).status, 'missing-regression-evidence')
+    assert.equal(verifyFixRegressionTest({ root: repo.root, base }).status, 'invalid-regression-evidence')
     repo.remove('specs/copied.md')
 
     repo.write(SPEC_FILE, evidenceSpec(PROPERTY_CASE, '### 新用例只有标题'))
@@ -216,7 +218,9 @@ test('重跑证据按运行链接识别更新，修改输入描述不能复用�
     repo.write(TEST_FILE, PROPERTY_TEST)
     repo.write(SPEC_FILE, evidenceSpec(linked.replace('两种输入。', '两种输入！').replace('首个样本仍为', '第一个样本仍为')))
     repo.commit('fix: only rephrase references to the old runs')
-    assert.equal(verifyFixRegressionTest({ root: repo.root, base }).status, 'missing-regression-evidence')
+    const unchangedRuns = verifyFixRegressionTest({ root: repo.root, base })
+    assert.equal(unchangedRuns.status, 'invalid-regression-evidence')
+    assert.equal(unchangedRuns.evidence[0].issues.filter(issue => issue.includes('基线已有的运行证据')).length, 2)
 
     repo.write(SPEC_FILE, evidenceSpec(linked.replace('/runs/102', '/runs/104')))
     repo.commit('test: restore the fix without updating the historical run')
@@ -224,9 +228,35 @@ test('重跑证据按运行链接识别更新，修改输入描述不能复用�
     assert.equal(oneSided.status, 'invalid-regression-evidence')
     assert.deepEqual(oneSided.evidence[0].issues, ['撤回后失败仍引用基线已有的运行证据'])
 
+    repo.write(SPEC_FILE, evidenceSpec(linked.replace('/runs/102', '/runs/104')
+      .replace('撤回后失败：[', '撤回后失败：新增的缺省时长断言失败。[')))
+    repo.commit('test: rephrase the result while attaching the same historical log')
+    const embedded = verifyFixRegressionTest({ root: repo.root, base })
+    assert.equal(embedded.status, 'invalid-regression-evidence')
+    assert.deepEqual(embedded.evidence[0].issues, ['撤回后失败仍引用基线已有的运行证据'])
+
     repo.write(SPEC_FILE, evidenceSpec(linked.replace('/runs/101', '/runs/103').replace('/runs/102', '/runs/104')))
     repo.commit('test: provide newer runs with the same result summaries')
     assert.equal(verifyFixRegressionTest({ root: repo.root, base }).status, 'covered')
+  })
+})
+
+test('一个缺陷的新证据不能掩盖另一个已修改缺陷的两条旧运行', () => {
+  withFixtureRepo(repo => {
+    const otherTest = TEST_FILE.replace('demo.test.js', 'retry.test.js')
+    repo.write(PROD_FILE, 'export const f = x => x\n')
+    repo.write(SPEC_FILE, evidenceSpec(PROPERTY_CASE))
+    const base = repo.commit('chore: init with prior evidence')
+    repo.write(PROD_FILE, 'export const f = x => x ?? 0\n')
+    repo.write(TEST_FILE, PROPERTY_TEST)
+    repo.write(otherTest, PROPERTY_TEST.replace('null, undefined', 'null, 3').replace('f(input), 0', 'f(input), input ?? 0'))
+    const expanded = PROPERTY_CASE.replace('两种输入。', '两种输入及来自重试任务的恢复状态。')
+    const fresh = PROPERTY_CASE.replace('### 缺省输入', '### 重试输入').replace(TEST_FILE, otherTest)
+    repo.write(SPEC_FILE, evidenceSpec(expanded, fresh))
+    repo.commit('fix: update both defaults and retry coverage')
+    const result = verifyFixRegressionTest({ root: repo.root, base })
+    assert.equal(result.status, 'invalid-regression-evidence')
+    assert.deepEqual(result.evidence.map(item => [item.name, item.issues.length]), [['缺省输入', 2], ['重试输入', 0]])
   })
 })
 
@@ -458,6 +488,28 @@ test('一个缺陷的显式豁免不能覆盖同一规格中的其他缺陷', ()
     assert.equal(complete.status, 'waived')
     assert.equal(complete.waivers.length, 2)
     assert.deepEqual(complete.evidence.map(item => item.issues), [[], []])
+  })
+})
+
+test('把旧规格豁免或旧 trailer 复制到新缺陷时阻断', () => {
+  withFixtureRepo(repo => {
+    const priorReason = '签名工具链只在目标环境可用，已用原发布机器完成安装包验签。'
+    repo.write(PROD_FILE, 'export const f = x => x\n')
+    repo.write('specs/old-signing.spec.md', `# Old signing\n\n## ${NO_REGRESSION_TEST_SECTION}\n\n${priorReason}\n`)
+    const base = repo.commit(`fix: original signing issue\n\n${NO_REGRESSION_TEST_TRAILER}: ${priorReason}`)
+    repo.write(PROD_FILE, 'export const f = x => x ?? 0\n')
+    const current = evidenceSpec(WAIVER_CASE.replace('### 原生签名', '### 新环境中的原生签名'))
+    repo.write(SPEC_FILE, `${current}\n## ${NO_REGRESSION_TEST_SECTION}\n\n### 新环境中的原生签名\n\n${priorReason}\n`)
+    repo.commit('fix: support signing from the new environment using the old waiver')
+    const copiedSpec = verifyFixRegressionTest({ root: repo.root, base })
+    assert.equal(copiedSpec.status, 'invalid-regression-evidence')
+    assert.deepEqual(copiedSpec.waivers, [])
+
+    repo.write(SPEC_FILE, current)
+    repo.commit(`docs: copy the earlier commit waiver instead\n\n${NO_REGRESSION_TEST_TRAILER}: ${priorReason}`)
+    const copiedTrailer = verifyFixRegressionTest({ root: repo.root, base })
+    assert.equal(copiedTrailer.status, 'invalid-regression-evidence')
+    assert.deepEqual(copiedTrailer.waivers, [])
   })
 })
 
