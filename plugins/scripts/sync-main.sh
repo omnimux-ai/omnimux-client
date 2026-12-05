@@ -81,7 +81,8 @@ assert_omnimux_sync_main() (
     return 1
   fi
   if git -C "$root" remote | grep -qx 'origin'; then
-    git -C "$root" fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main' 2>/dev/null || {
+    # The source check runs during ship/remove and must preserve other worktrees and tracking refs.
+    git -C "$root" fetch --no-tags --no-prune --no-auto-maintenance origin '+refs/heads/main:refs/remotes/origin/main' 2>/dev/null || {
       echo '❌ sync: 无法 fetch 最新 origin/main，拒绝物化。' >&2
       return 1
     }

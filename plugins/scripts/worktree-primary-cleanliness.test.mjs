@@ -793,6 +793,25 @@ test('verified squash cleanup: fast-forward sync cannot let automatic maintenanc
   assert.equal(existsSync(landed.worktree), false)
 })
 
+test('verified squash cleanup: the materialization source gate retains unavailable worktrees', (t) => {
+  const f = createFixture(t, { withContract: true })
+  const sync = '#!/bin/bash\nsource scripts/sync-main.sh\nassert_omnimux_sync_main "$PWD"\n'
+  const landed = f.mergeFeature('plugin-feature', {
+    'plugins/plugins/omnimux-workflow/package.json': '{"name":"omnimux-workflow","version":"1.0.0"}\n',
+    'plugins/plugins/omnimux-workflow/src/client/index.js': 'export const fixture = true\n',
+    'scripts/sync-to-app.sh': sync,
+  })
+  const parked = parkWorktreeWithIndex(f)
+  enableCleanupAutoMaintenance(f)
+  const result = f.ship('plugin-feature', '88', '/bin/bash')
+
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+  assert.match(result.stdout, /\[materialize=ok\]/)
+  assertParkedWorktreeRetained(f.git, parked)
+  assert.equal(f.git('rev-parse', 'HEAD'), landed.head)
+  assert.equal(existsSync(landed.worktree), false)
+})
+
 test('verified squash cleanup: batch clean preserves the SAG index of an unavailable detached worktree', (t) => {
   const { fixture, repo, bin, git } = createFixture(t, { withContract: false })
   const worktree = join(repo, '.worktrees/detached-draft')
