@@ -16,6 +16,8 @@ On first launch, the application prepares the default profile and starts the off
 
 In Settings, open **Local CLI** and choose a signed-in Codex, Claude Code, Kimi CLI, or Qwen Code installation. Settings and chat offer the same available models after connecting. If the models fail to load, check the CLI's sign-in and scan again.
 
+For an existing connection, choose **Use local sign-in** to connect the CLI explicitly. Subsequent scans sync that CLI's models. In-app OAuth uses the catalog from its own connection.
+
 Qwen Code runs text-only chat through the CLI with its current authentication.
 
 ## First product video in 3 minutes

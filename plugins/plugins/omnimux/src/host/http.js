@@ -142,6 +142,7 @@ export function mountHubHttp(httpCtx, deps) {
       getAuthorization: () => deps.getAuthorization?.() ?? httpCtx.get?.('authorization'),
       getLlm: () => deps.getLlm?.() ?? httpCtx.get?.('llm'),
       getAgentDefaultModel: () => deps.getAgentDefaultModel?.() ?? httpCtx.get?.('agentDefaultModel'),
+      notifyLlmModelsUpdated: (provider) => httpCtx.emit?.('llm/models-updated', provider),
       getConnection: deps.getConnection,
       refreshLiveLlmSnapshot: deps.refreshLiveLlmSnapshot,
       hubEvents: deps.hubEvents,

@@ -52,6 +52,7 @@ const REASONING_PREAMBLE_RE = /^(?:i['’]?m\s+thinking\s+through|let\s+me\s+thi
  *   references?: import('./references.js').TextReference[],
  *   system?: string,
  *   maxTokens?: number,
+ *   defaultMaxTokens?: number,
  *   signal?: AbortSignal,
  *   sessionId?: unknown,
  *   env?: Record<string, string | undefined>,
@@ -380,6 +381,16 @@ function buildGateAllows(gate) {
   }
 }
 
+function resolveTextOutputCap(input, configured, provider) {
+  // ACP has no output-cap control. Leave omitted caps unset and let the
+  // adapter report an explicit cap as unsupported.
+  const requested = input.maxTokens
+  if (provider === QWEN_CLI_PROVIDER) return requested
+  return typeof requested === 'number' && Number.isFinite(requested) && requested > 0
+    ? requested
+    : (input.defaultMaxTokens ?? configured)
+}
+
 export async function executeOmnimuxText(input) {
   if (input.model === '@agent' || input.model === '@local') {
     const alias = input.model.slice(1)
@@ -450,9 +461,7 @@ export async function executeOmnimuxText(input) {
   }
 
   if (pinnedTarget !== null) {
-    const pinnedMaxTokens = typeof input.maxTokens === 'number' && Number.isFinite(input.maxTokens) && input.maxTokens > 0
-      ? input.maxTokens
-      : text.maxTokens
+    const pinnedMaxTokens = resolveTextOutputCap(input, text.maxTokens, pinnedTarget.provider)
     const pinnedSystem = typeof input.system === 'string' ? input.system.trim() : ''
     const compositeModel = `${pinnedTarget.provider}:${pinnedTarget.model}`
 
@@ -783,7 +792,7 @@ export async function executeOmnimuxText(input) {
         provider: QWEN_CLI_PROVIDER,
         model,
         system: input.system,
-        maxTokens: input.maxTokens,
+        maxTokens: resolveTextOutputCap(input, text.maxTokens, QWEN_CLI_PROVIDER),
         content: [{ type: 'text', text: prompt }],
         signal: input.signal,
         sessionId: input.sessionId,
@@ -806,9 +815,7 @@ export async function executeOmnimuxText(input) {
       const subscriptionModel = pickSubscriptionModel(subscriptionSpec, liveModels, agentModel)
       if (subscriptionModel) {
         const system = typeof input.system === 'string' ? input.system.trim() : ''
-        const maxTokens = typeof input.maxTokens === 'number' && Number.isFinite(input.maxTokens) && input.maxTokens > 0
-          ? input.maxTokens
-          : text.maxTokens
+        const maxTokens = resolveTextOutputCap(input, text.maxTokens, subscriptionSpec.providerId)
         const streamed = await streamTextReply(input.llm, {
           provider: subscriptionSpec.providerId,
           model: subscriptionModel,
@@ -884,9 +891,7 @@ export async function executeOmnimuxText(input) {
       allowedGroups: input.allowedGroups,
     }, officialText, input.env, gate, gatewayTextRows)
 
-  const maxTokens = typeof input.maxTokens === 'number' && Number.isFinite(input.maxTokens) && input.maxTokens > 0
-    ? input.maxTokens
-    : (route ? route.maxTokens : text.maxTokens)
+  const maxTokens = resolveTextOutputCap(input, route ? route.maxTokens : text.maxTokens, route?.providerId)
   const system = typeof input.system === 'string' ? input.system.trim() : ''
 
   const { probed, assets } = await probeMediaReferences(references, input, { requireAttachments: true })
@@ -1021,7 +1026,7 @@ export async function executeOmnimuxText(input) {
  * both paths.
  *
  * @param {{ stream: (options: object) => AsyncIterable<object>, prepareCall?: (config: object, signal: AbortSignal | undefined, configure: (controls: object, model: object) => object) => Promise<{ config: object, stream: (options: object) => AsyncIterable<object> }> }} llm
- * @param {{ provider: string, model: string, prompt: string, system: string, maxTokens: number, content: Array<object>, signal?: AbortSignal, sessionId?: unknown, reasoningPolicy?: string, preferredEffort?: string }} input
+ * @param {{ provider: string, model: string, prompt: string, system: string, maxTokens?: number, content: Array<object>, signal?: AbortSignal, sessionId?: unknown, reasoningPolicy?: string, preferredEffort?: string }} input
  */
 async function streamTextReply(llm, input) {
   const policy = normalizeReasoningPolicy(input.reasoningPolicy)

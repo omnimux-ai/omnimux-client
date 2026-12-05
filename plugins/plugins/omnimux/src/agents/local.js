@@ -371,6 +371,7 @@ export async function scanLocalAgents(run = execFileAsync, options = {}) {
       installed: probe.installed,
       version: probe.version,
       models: models.map((model) => model.id),
+      modelEntries: models,
       modelsSource: models.length ? 'live' : 'unavailable',
     }
   }))

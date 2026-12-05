@@ -70,6 +70,7 @@ export const SETTINGS_DEFAULTS = Object.freeze({
   runtimeAgentReasoning: 'default',
   runtimeAgentVerified: false,
   qwenCliConnected: false,
+  cliCatalogSources: Object.freeze({}),
   /** Custom key / Media generation provider: 'fal' | 'openai' | 'openrouter' | 'custom' */
   runtimeMediaProvider: 'fal',
   runtimeKeyEndpoint: '',
@@ -147,6 +148,7 @@ const RUNTIME_DICT = Object.freeze({
   runtimeAgentReasoning: stringNode('runtimeAgentReasoning'),
   runtimeAgentVerified: boolNode('runtimeAgentVerified'),
   qwenCliConnected: boolNode('qwenCliConnected'),
+  cliCatalogSources: { type: 'object', default: SETTINGS_DEFAULTS.cliCatalogSources, meta: { description: '订阅模型清单的接入来源' } },
   runtimeMediaProvider: stringNode('runtimeMediaProvider'),
   runtimeKeyEndpoint: stringNode('runtimeKeyEndpoint'),
   runtimeKeyModel: stringNode('runtimeKeyModel'),
@@ -264,6 +266,9 @@ function parseSettingsSection(value) {
     const fallback = SETTINGS_DEFAULTS[key]
     if (key === 'referenceStorage') {
       out.referenceStorage = parseReferenceStorageConfig(raw)
+    } else if (key === 'cliCatalogSources') {
+      out.cliCatalogSources = Object.fromEntries(Object.entries(raw ?? {})
+        .filter(([, source]) => source === 'cli' || source === 'oauth'))
     } else if (key === 'scenarioBindings') {
       out.scenarioBindings = resolveScenarioBindings(input)
     } else if (key === 'canvasHiddenModels') {

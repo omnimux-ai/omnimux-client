@@ -8,6 +8,7 @@
 - 复用主对话框的宿主目录与模型变更事件。CLI 接入用 CLI 返回的模型替换该线路的内置目录，独立的应用内 OAuth 沿用其本身的模型目录。已选模型必须存在于对应线路的有效清单。 [DSH LLM 适配契约](https://deepseek-harness.github.io/deepseek-harness/develop/practice/llm-adapter)
 - Codex CLI 提供可见的模型 slug。Claude Code 的 Agent SDK 初始化响应提供模型选择值，也可提供实际请求 ID。Kimi Code CLI 提供配置中的模型别名和请求 ID。Qwen Code 的 ACP 会话提供可用模型和原生选择标识。后者应由 Qwen CLI 自身分派，现有宿主无 Qwen CLI 授权适配器。 [Claude ModelInfo](https://code.claude.com/docs/en/agent-sdk/typescript#modelinfo) [Kimi provider list](https://github.com/MoonshotAI/kimi-code/blob/1c142a007c/apps/kimi-code/src/cli/sub/provider.ts#L128-L139) [Qwen ACP 模型标识](https://github.com/QwenLM/qwen-code/blob/v0.26.9/packages/cli/src/utils/acpModelUtils.ts#L52-L94)
 - 在隔离 Electron 冷启动观察到 Codex CLI 成功退出并只返回随 CLI 发布的清单。对照 CLI 的 `--bundled` 输出区分该情况。若两个可见清单相同，只有同一 CLI 目录中最近获取的清单能佐证时才接入。 [Codex CLI 实现](https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/cli/src/main.rs)
+- 宿主记录订阅接入来源。重扫只更新同账号的 CLI 接入，目录为空时保留授权并撤下宿主模型，下一次有效重扫可恢复。原有连接可以通过明确复用本机登录接入此流程。
 
 ## 验收
 
@@ -53,3 +54,35 @@
 - 属性用例：`plugins/plugins/omnimux/src/agents/http.test.js`
 - 撤回后失败：同一已连接样本让设置页仍返回 `cli-only`，预期为空。
 - 恢复后通过：按当前实现运行同一用例，已连接设置与宿主均返回空清单，来源为 `unavailable`。
+
+### CLI 连接重扫与来源隔离
+
+- 输入范围：同账号和不同账号的 CLI 授权，来自 CLI 或应用内 OAuth 的宿主连接，旧连接未记录来源，以及非空或空的模型探测结果。
+- 性质：匹配的 CLI 接入重扫同步新增和撤下的模型，失败时保留已绑定账号供恢复。应用内 OAuth 与未知来源的旧线路需要显式选择本机登录才采用 CLI 清单。
+- 属性用例：`plugins/plugins/omnimux/src/agents/http.test.js`
+- 撤回后失败：在初次候选实现上，重扫返回退役模型，已连接的同账号 OAuth 路线被 CLI 模型覆盖。
+- 恢复后通过：相同输入的重扫和重新选择用例均通过，连接恢复时保留原凭据和选择偏好。
+
+### CLI 注册失败后的授权状态
+
+- 输入范围：注册前已有订阅连接或全新连接，CLI 目录有效但宿主不能列出模型。
+- 性质：失败导入恢复原有凭据和线路。全新连接仍未接通。
+- 属性用例：`plugins/plugins/omnimux/src/agents/http.test.js`
+- 撤回后失败：原有实现返回 `cli-models-not-registered`，仍留下本次导入的凭据和线路。
+- 恢复后通过：失败注册的两种初始状态均通过原值断言。
+
+### Qwen Code 探测期间断开
+
+- 输入范围：Qwen 选线的目录探测未完成，另一个请求已经断开该连接。
+- 性质：晚到的选线返回版本冲突，保持已断开状态。
+- 属性用例：`plugins/plugins/omnimux/src/agents/http.test.js`
+- 撤回后失败：旧选线路径在断开后返回 HTTP 200，重新启用 Qwen 线路。
+- 恢复后通过：受控并发用例返回 409，未保存模型或重连。
+
+### Qwen Code 默认输出上限
+
+- 输入范围：HTTP 文本入口、活动会话工具和设置中指定 Qwen 的请求。用户省略或显式传递 `maxTokens`。上游为本机模拟 ACP。
+- 性质：普通文本请求使用 Qwen 的原生上限，显式不支持的上限有明确错误。使用其他提供方的 HTTP 请求保留既有默认上限。
+- 属性用例：`plugins/plugins/omnimux/src/text/qwen-cli-execute.test.js`
+- 撤回后失败：活动会话工具及 HTTP 请求分别得到 `UNSUPPORTED_OPTION` 与 HTTP 500，未抵达 ACP 模拟上游。
+- 恢复后通过：包含真实适配器的四种调用用例成功，相关文本及 ACP 回归 43 项通过。

@@ -695,6 +695,7 @@ function AgentPanel({
       if (scope && typeof scope.adoptRevision === 'function') await scope.adoptRevision()
       if (typeof saved.defaultModel === 'string') {
         setAgentModel(saved.defaultModel)
+        if (typeof onVerified !== 'function') await refreshAgents({ silent: true })
       } else if (scope && typeof scope.set === 'function' && agentModel !== (value.runtimeAgentModel || '')) {
         const savedModel = await scope.set('runtimeAgentModel', agentModel)
         if (savedModel === false) throw new Error(t('runtime.error'))
@@ -997,6 +998,11 @@ function AgentPanel({
 
           {hasSelectedUtilityActions ? (
             <div className="omx-agent-selected-actions">
+              {subConnected && selectedSub?.cliImport?.importable && !selectedOAuth ? (
+                <Button variant="secondary" disabled={busy} onClick={() => { void importCliAuth(selected) }}>
+                  {t('runtime.cliImportCta', { name: selected.name })}
+                </Button>
+              ) : null}
               {subConnected && subOAuthMethods.length > 0 && !selectedOAuth ? (
                 <Button variant="secondary" disabled={busy} onClick={() => { void startOAuth(selected, subOAuthMethods[0]) }}>
                   {t('runtime.oauthReauthCta')}

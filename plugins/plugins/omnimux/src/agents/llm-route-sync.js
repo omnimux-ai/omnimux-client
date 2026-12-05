@@ -292,12 +292,14 @@ export async function activateSubscriptionRoute({
   preferredModel = '',
   setAsDefault = false,
   cliModels,
+  cliGrant,
+  onReady,
   preserveModels = false,
 }) {
   const spec = subscriptionSpecFor(agentId)
   if (!spec) return { ok: false, error: 'unsupported-agent' }
 
-  const stored = await hasStoredSubscriptionRecord(credentials, spec.recordKey)
+  const stored = cliGrant || await hasStoredSubscriptionRecord(credentials, spec.recordKey)
   if (!stored) return { ok: false, error: 'credential-missing', providerId: spec.providerId }
 
   const existing = readPiAiProviderProfile(settings, configEditor, spec.providerId)
@@ -311,34 +313,50 @@ export async function activateSubscriptionRoute({
   const profile = { ...spec.profile }
   if (cliModels) profile.models = cliModels
   else if (preserveModels && existing?.models?.length) profile.models = existing.models
-  const written = await mutatePiAiProviderRoute({
-    settings,
-    configEditor,
-    routeId: spec.providerId,
-    value: profile,
-  })
-  if (!written.ok) {
-    return { ok: false, error: written.reason || 'route-write-failed', providerId: spec.providerId }
-  }
 
-  const liveModels = await listLiveProviderModels(llm, spec.providerId, cliModels)
-  if (cliModels && liveModels.length === 0) {
-    return { ok: false, error: 'cli-models-not-registered', providerId: spec.providerId }
-  }
-  const defaultModel = pickSubscriptionModel(cliModels ? null : spec, liveModels, preferredModel)
-  if (setAsDefault && defaultModel && agentDefaultModel && typeof agentDefaultModel.saveSelection === 'function') {
-    try {
-      await agentDefaultModel.saveSelection({ provider: spec.providerId, model: defaultModel })
-    } catch (error) {
-      console.warn('[omnimux] saveSelection failed after subscription activate:', error instanceof Error ? error.message : String(error))
+  let previousGrant
+  let grantWritten = false
+  let routeWritten = false
+  let complete = false
+  const route = { settings, configEditor, routeId: spec.providerId }
+  try {
+    if (cliGrant) {
+      await credentials.modifyRecord(spec.recordKey, async (previous) => {
+        previousGrant = previous
+        return cliGrant
+      })
+      grantWritten = true
     }
-  }
+    const written = await mutatePiAiProviderRoute({ ...route, value: profile })
+    if (!written.ok) return { ok: false, error: written.reason || 'route-write-failed', providerId: spec.providerId }
+    routeWritten = true
 
-  return {
-    ok: true,
-    providerId: spec.providerId,
-    models: liveModels.map((item) => item.id),
-    defaultModel,
+    const liveModels = await listLiveProviderModels(llm, spec.providerId, cliModels)
+    if (cliModels && liveModels.length === 0) {
+      return { ok: false, error: 'cli-models-not-registered', providerId: spec.providerId }
+    }
+    const defaultModel = pickSubscriptionModel(cliModels ? null : spec, liveModels, preferredModel)
+    await onReady?.(defaultModel)
+    if (setAsDefault && defaultModel && typeof agentDefaultModel?.saveSelection === 'function') {
+      try {
+        await agentDefaultModel.saveSelection({ provider: spec.providerId, model: defaultModel })
+      } catch (error) {
+        console.warn('[omnimux] saveSelection failed after subscription activate:', error instanceof Error ? error.message : String(error))
+      }
+    }
+    complete = true
+    return { ok: true, providerId: spec.providerId, models: liveModels.map((item) => item.id), defaultModel }
+  } finally {
+    if (!complete && cliModels) {
+      try {
+        if (routeWritten) {
+          const restored = await mutatePiAiProviderRoute({ ...route, value: existing ?? undefined })
+          if (!restored.ok) throw new Error('cli-catalog-rollback-failed')
+        }
+      } finally {
+        if (grantWritten) await credentials.modifyRecord(spec.recordKey, async () => previousGrant)
+      }
+    }
   }
 }
 
