@@ -238,11 +238,12 @@ export async function hasStoredSubscriptionRecord(credentials, recordKey) {
  * @param {string} providerId
  * @returns {Promise<Array<{ id: string, name: string }>>}
  */
-export async function listLiveProviderModels(llm, providerId, expectedModels) {
+export async function listLiveProviderModels(llm, providerId, expectedModels, { retryDelays, signal } = {}) {
   if (!llm || typeof llm.listModels !== 'function' || !providerId) return []
-  const delays = expectedModels ? [0, 20, 100, 250] : [0, 10]
+  const delays = retryDelays ?? (expectedModels ? [0, 20, 100, 250] : [0, 10])
   for (const delay of delays) {
     if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
+    signal?.throwIfAborted()
     try {
       const models = await llm.listModels(providerId)
       if (Array.isArray(models) && models.length > 0) {
@@ -292,16 +293,16 @@ export async function activateSubscriptionRoute({
   configEditor,
   credentials,
   llm,
-  agentDefaultModel,
   agentId,
   preferredModel = '',
-  setAsDefault = false,
   cliModels,
   cliGrant,
   previousGrant,
   onReady,
   preserveModels = false,
+  signal,
 }) {
+  signal?.throwIfAborted()
   const spec = subscriptionSpecFor(agentId)
   if (!spec) return { ok: false, error: 'unsupported-agent' }
 
@@ -334,14 +335,19 @@ export async function activateSubscriptionRoute({
     if (!current) throw Object.assign(new Error('cli-models-not-registered'), { status: 409 })
   }
   try {
+    signal?.throwIfAborted()
     const written = await mutatePiAiProviderRoute({ ...route, value: profile })
     if (!written.ok) return { ok: false, error: written.reason || 'route-write-failed', providerId: spec.providerId }
     routeWritten = true
 
-    const liveModels = await listLiveProviderModels(llm, spec.providerId, cliModels)
-    if (cliModels && liveModels.length === 0) {
-      return { ok: false, error: 'cli-models-not-registered', providerId: spec.providerId }
+    const liveModels = await listLiveProviderModels(llm, spec.providerId, cliModels, { signal })
+    signal?.throwIfAborted()
+    if (liveModels.length === 0) {
+      return { ok: false, error: cliModels ? 'cli-models-not-registered' : 'composer-models-unavailable', providerId: spec.providerId }
     }
+    const stillStored = cliGrant || await hasStoredSubscriptionRecord(credentials, spec.recordKey)
+    signal?.throwIfAborted()
+    if (!stillStored) return { ok: false, error: 'credential-missing', providerId: spec.providerId }
     const defaultModel = pickSubscriptionModel(cliModels ? null : spec, liveModels, preferredModel)
     const prepareBinding = async () => {
       assertCliRoute()
@@ -375,13 +381,7 @@ export async function activateSubscriptionRoute({
     } else {
       await prepareBinding()
     }
-    if (setAsDefault && defaultModel && typeof agentDefaultModel?.saveSelection === 'function') {
-      try {
-        await agentDefaultModel.saveSelection({ provider: spec.providerId, model: defaultModel })
-      } catch (error) {
-        console.warn('[omnimux] saveSelection failed after subscription activate:', error instanceof Error ? error.message : String(error))
-      }
-    }
+    signal?.throwIfAborted()
     complete = true
     return { ok: true, providerId: spec.providerId, models: liveModels.map((item) => item.id), defaultModel }
   } finally {
@@ -395,6 +395,22 @@ export async function activateSubscriptionRoute({
         }
       }
     }
+  }
+}
+
+export async function saveSubscriptionDefault(agentDefaultModel, { providerId, defaultModel }) {
+  if (!defaultModel || typeof agentDefaultModel?.saveSelection !== 'function') return false
+  const isCurrent = () => {
+    const current = agentDefaultModel.currentSelection?.()
+    return current?.provider === providerId && current?.model === defaultModel
+  }
+  try {
+    if (isCurrent()) return true
+    await agentDefaultModel.saveSelection({ provider: providerId, model: defaultModel })
+    return isCurrent()
+  } catch {
+    console.warn('[omnimux] subscription default model could not be saved')
+    return false
   }
 }
 

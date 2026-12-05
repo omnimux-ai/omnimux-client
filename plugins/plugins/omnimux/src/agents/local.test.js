@@ -122,6 +122,45 @@ describe('agentTextCommand', () => {
 })
 
 describe('runAgentText', () => {
+  it('executes the same CLI found by discovery outside the GUI PATH', async () => {
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "omnimux cli's path-"))
+    const guiPath = path.join(fixture, 'gui-bin')
+    try {
+      for (const location of ['.local/bin', '.nvm/versions/node/v25.8.0/bin']) {
+        const home = path.join(fixture, location.startsWith('.nvm') ? 'nvm' : 'local')
+        const dir = path.join(home, location)
+        fs.mkdirSync(dir, { recursive: true })
+        const file = path.join(dir, 'codex')
+        fs.writeFileSync(file, '', { mode: 0o700 })
+        const expected = fs.realpathSync(file)
+        const env = { ...process.env, HOME: home, PATH: guiPath }
+        const run = async (bin, args, opts) => {
+          if (path.basename(bin) !== 'codex') throw new Error('not a fixture CLI')
+          assert.equal(bin, expected)
+          assert.equal(opts.env.PATH.split(path.delimiter)[0], path.dirname(expected))
+          return { stdout: args[0] === '--version' ? 'codex fixture version' : 'fixture reply' }
+        }
+        const checked = await probeAgentBin('codex', run, { env })
+        assert.deepEqual(checked, { installed: true, version: 'codex fixture version' })
+        const agents = await scanLocalAgents(run, {
+          env,
+          resolveModels: { async resolve(id, { command }) {
+            assert.equal(id, 'codex')
+            assert.equal(command.bin, expected)
+            assert.equal(command.env.PATH.split(path.delimiter)[0], path.dirname(expected))
+            return [{ id: 'fixture-model' }]
+          } },
+        })
+        const codex = agents.find(({ id }) => id === 'codex')
+        assert.equal(codex.version, 'codex fixture version')
+        assert.deepEqual(codex.models, ['fixture-model'])
+        const output = await runAgentText({ id: 'codex', prompt: 'fixture', env, run })
+        assert.equal(output, 'fixture reply', location)
+      }
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true })
+    }
+  })
   it('returns the trimmed stdout', async () => {
     const text = await runAgentText({
       id: 'claude',

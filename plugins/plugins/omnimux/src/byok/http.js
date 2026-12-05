@@ -514,7 +514,12 @@ export function registerByokRoutes(webServer, deps) {
           if (body.ifUnconfigured === true && hasAnyChannelChoice(descriptor.value, descriptor.user)) {
             return { ok: true, alreadyConfigured: true }
           }
-          await writeConfirmed(settings, { runtimeMode: mode }, descriptor.revision)
+          const patch = { runtimeMode: mode }
+          if (descriptor.value?.runtimeAgentSetupPending === true) {
+            patch.runtimeAgentSetupPending = false
+            if (mode === 'official') patch.scenarioBindings = { ...resolveScenarioBindings(descriptor.value), text: { channel: 'official' } }
+          }
+          await writeConfirmed(settings, patch, descriptor.revision)
           return { ok: true, mode }
         })
         sendJson(res, 200, result)

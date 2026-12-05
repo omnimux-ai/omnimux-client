@@ -19,16 +19,17 @@ describe('RuntimeModeSection preserves user model choices at their source', () =
   })
 
   it('uses current host-discovered models without listing a removed choice', () => {
-    assert.match(source, /Array\.isArray\(selected\?\.models\)/)
+    assert.match(source, /Array\.isArray\(selectorCatalog\?\.models\)/)
+    assert.match(source, /hasLocalTool && Array\.isArray\(selected\?\.cliModels\)/)
     assert.match(source, /const visibleModel = agentModels\.includes\(agentModel\) \? agentModel : ''/)
     assert.match(source, /value=\{visibleModel\}/)
     assert.doesNotMatch(source, /value: agentModel, label: agentModel/)
   })
 
-  it('keeps model writes in the continue flow', () => {
+  it('stages a model choice locally and submits it through the Host on continue', () => {
     assert.match(source, /const handleModelChange = \(nextModel\) => \{/)
     assert.match(source, /setAgentModel\(nextModel\)/)
-    assert.match(source, /await scope\.set\('runtimeAgentModel', agentModel\)/)
-    assert.match(source, /savedModel === false/)
+    assert.match(source, /const saved = await api\('\/omnimux\/agents\/select',[\s\S]*?\{ id: agent.id, requireComposer, model: visibleModel,/)
+    assert.doesNotMatch(source, /scope\.set\('runtimeAgentModel'/)
   })
 })

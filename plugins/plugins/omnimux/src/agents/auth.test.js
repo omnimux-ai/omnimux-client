@@ -79,6 +79,7 @@ describe('probeAgentAuth · claude (command probe)', () => {
     const calls = []
     const result = await probeAgentAuth('claude', {
       home: HOME,
+      fsImpl: virtualFs([]),
       run: async (bin, args, opts) => {
         calls.push({ bin, args, opts })
         return { stdout: '{"loggedIn":true,"authMethod":"oauth"}\n', stderr: '' }
@@ -158,6 +159,7 @@ describe('probeAgentAuth · codex (exit code is the only verdict)', () => {
     const calls = []
     const result = await probeAgentAuth('codex', {
       home: HOME,
+      fsImpl: virtualFs([]),
       run: async (bin, args) => {
         calls.push({ bin, args })
         return { stdout: '', stderr: 'Logged in using ChatGPT\n' }
@@ -265,6 +267,12 @@ describe('probeAgentAuth · qwen (file probe)', () => {
   it('reports signed-in when access_token is non-empty', async () => {
     const fsImpl = virtualFs([[QWEN_CREDENTIALS, JSON.stringify({ access_token: 'qwen-access' })]])
     const result = await probeAgentAuth('qwen', { home: HOME, fsImpl })
+    assert.deepEqual(result, { state: 'signed-in', method: 'file' })
+  })
+
+  it('reads the Qwen configuration in the CLI environment home', async () => {
+    const fsImpl = virtualFs([[QWEN_CREDENTIALS, JSON.stringify({ access_token: 'qwen-access' })]])
+    const result = await probeAgentAuth('qwen', { env: { HOME }, fsImpl })
     assert.deepEqual(result, { state: 'signed-in', method: 'file' })
   })
 })
@@ -416,8 +424,9 @@ describe('launchAgentLogin', () => {
       assert.equal(fs.existsSync(result.logPath), true, 'the background login log must be created')
       assert.equal(calls.length, 1)
       assert.equal(calls[0].bin, '/usr/bin/script')
-      assert.deepEqual(calls[0].args.slice(0, 4), ['-q', '/dev/null', '/bin/sh', '-lc'])
-      assert.match(calls[0].args[4], /exec codex login/)
+      assert.deepEqual(calls[0].args.slice(0, 2), ['-q', '/dev/null'])
+      assert.equal(path.basename(calls[0].args[2]), 'codex')
+      assert.deepEqual(calls[0].args.slice(3), ['login'])
       assert.equal(calls[0].opts.detached, true)
       assert.equal(calls[0].opts.cwd, dir)
       assert.equal(typeof calls[0].opts.stdio[1], 'number')
@@ -425,6 +434,58 @@ describe('launchAgentLogin', () => {
       assert.equal(calls[0].opts.env.OMNIMUX_ACCESS_TOKEN, undefined, 'host secrets must not leak to the CLI')
       assert.equal(calls[0].opts.env.HOME, dir)
       assert.equal(unrefed, true)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+  it('launches a GUI-discovered CLI by absolute path in both login modes', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omnimux cli's login-"))
+    try {
+      const binDir = path.join(dir, '.local', 'bin')
+      fs.mkdirSync(binDir, { recursive: true })
+      const binPath = path.join(binDir, 'codex')
+      fs.writeFileSync(binPath, '', { mode: 0o700 })
+      const expected = fs.realpathSync(binPath)
+      const env = {
+        ...process.env,
+        HOME: dir,
+        PATH: '/usr/bin:/bin',
+        CODEX_HOME: undefined,
+        CLAUDE_CONFIG_DIR: path.join(dir, 'claude'),
+        KIMI_CODE_HOME: path.join(dir, 'kimi'),
+      }
+      const options = { platform: 'darwin', home: dir, scriptDir: dir, env }
+      let spawned
+      const background = await launchAgentLogin('codex', {
+        ...options,
+        spawnImpl: (bin, args, spawnOptions) => {
+          spawned = { bin, args, env: spawnOptions.env }
+          return { unref() {} }
+        },
+      })
+      assert.equal(background.ok, true)
+      assert.deepEqual(spawned.args.slice(2), [expected, 'login'])
+      assert.ok(spawned.env.PATH.startsWith(path.dirname(expected) + ':'))
+      assert.equal(spawned.env.CLAUDE_CONFIG_DIR, env.CLAUDE_CONFIG_DIR)
+      assert.equal(spawned.env.KIMI_CODE_HOME, env.KIMI_CODE_HOME)
+      assert.equal(Object.hasOwn(spawned.env, 'CODEX_HOME'), false)
+
+      const terminal = await launchAgentLogin('codex', {
+        ...options,
+        mode: 'terminal',
+        run: async (_bin, args) => {
+          const script = fs.readFileSync(args.at(-1), 'utf8')
+          const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'"
+          const lines = script.split('\n')
+          assert.ok(lines.includes('export HOME=' + quote(dir)))
+          assert.ok(lines.includes('export PATH=' + quote(spawned.env.PATH)))
+          assert.ok(lines.includes('export CLAUDE_CONFIG_DIR=' + quote(env.CLAUDE_CONFIG_DIR)))
+          assert.ok(lines.includes('export KIMI_CODE_HOME=' + quote(env.KIMI_CODE_HOME)))
+          assert.ok(lines.includes('unset CODEX_HOME'), 'Terminal must clear its profile override when the Host has none')
+          assert.ok(lines.includes(quote(expected) + ' login'))
+        },
+      })
+      assert.equal(terminal.ok, true)
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
