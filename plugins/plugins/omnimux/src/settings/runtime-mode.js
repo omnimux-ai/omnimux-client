@@ -34,8 +34,11 @@ const textValue = (value) => typeof value === 'string' ? value.trim() : ''
  */
 export function hasAnyChannelChoice(settings, user) {
   const input = record(settings)
-  if (textValue(input.runtimeMode) || textValue(input.runtimeAgentId) || textValue(input.runtimeKeyEndpoint)) return true
+  if (textValue(input.runtimeMode) || textValue(input.runtimeKeyEndpoint)) return true
   if (Array.isArray(input.byokProviders) && input.byokProviders.length > 0) return true
+  // The pending write carries the resolved fallback bindings along with the agent.
+  if (input.runtimeAgentSetupPending === true) return false
+  if (textValue(input.runtimeAgentId)) return true
   const savedBindings = record(record(user).scenarioBindings)
   const stored = { ...input, scenarioBindings: savedBindings }
   return CONSUMPTION_SCENARIOS.some(scenario => Object.hasOwn(savedBindings, scenario)

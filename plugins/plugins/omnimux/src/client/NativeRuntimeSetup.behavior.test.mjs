@@ -28,6 +28,7 @@ const ZH = {
   'runtime.key': '使用自己的 Key',
   'runtime.keyHint': '使用自己的 API Key',
   'runtime.skip': '暂时跳过',
+  'runtime.back': '返回',
   'runtime.noAgents': '暂无可用 Agent',
   'runtime.scan': '扫描',
   'runtime.scanning': '扫描中…',
@@ -746,7 +747,7 @@ test('Settings mode keeps existing CLI import copy while anchoring primary CTA b
   await act(async () => { root.unmount() })
 })
 
-test('agent onboarding stays open when settings arrive before a failed chat default save', async () => {
+test('agent onboarding stays recoverable after a failed chat default save and reopen', async () => {
   let snapshot = { status: 'ready', value: {} }
   let settingsChanged = () => {}
   const scope = {
@@ -758,8 +759,13 @@ test('agent onboarding stays open when settings arrive before a failed chat defa
   }
   const calls = installFetch({
     agents: [{ id: 'codex', name: 'Codex', installed: true, auth: { state: 'signed-in' } }],
-    onAgentSelect: () => {
-      snapshot = { status: 'ready', value: { runtimeAgentId: 'codex' } }
+    onAgentSelect: (body) => {
+      assert.equal(body.onboarding, true)
+      const pending = {
+        runtimeAgentId: 'codex', runtimeAgentSetupPending: true,
+        scenarioBindings: { text: { channel: 'agent' }, analysis: { channel: 'official' } },
+      }
+      snapshot = { status: 'ready', value: pending, user: pending }
       settingsChanged()
       return Response.json({ ok: false, error: 'composer-default-unavailable' }, { status: 503 })
     },
@@ -772,8 +778,18 @@ test('agent onboarding stays open when settings arrive before a failed chat defa
     assert.ok(document.querySelector('[data-omnimux-native-runtime]'))
     assert.equal(document.querySelector('[role="alert"]').textContent, '无法保存主聊天默认模型，请重试。')
     assert.equal(calls.some(call => call.path === '/omnimux/runtime/mode'), false)
+    await click(byText(document, '返回'))
+    assert.ok(byText(document, '本地 Agent'))
   } finally {
     await act(async () => { root.unmount() })
+  }
+  const reopened = await renderSetup(snapshot.value, {}, snapshot.user)
+  try {
+    assert.ok(reopened.document.querySelector('[data-omnimux-native-runtime]'))
+    await click(byText(reopened.document, '本地 Agent'))
+    assert.ok(reopened.document.querySelector('.omx-agent-card'))
+  } finally {
+    await act(async () => { reopened.root.unmount() })
   }
 })
 

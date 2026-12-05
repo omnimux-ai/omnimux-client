@@ -12,7 +12,7 @@
 - 本机凭据导入、原生 OAuth、继续和重试都读取 DSH `session/modelCatalog` 中所选渠道的模型组。超时保留已授权状态供重试。程序探测结果、CLI 预设和其他渠道的模型均不满足主聊天接入判定。
 - 调用 `POST /omnimux/agents/select` 可用 `requireComposer: true` 要求主聊天模型就绪后再保存。未提交该参数的本机文字工具选择仍可按 CLI 安装状态保存，响应的 `composerConnected` 只报告主聊天连接。显式空 `model` 恢复 CLI 默认值。
 - 主聊天默认模型在本机助手设置保存后写入。版本冲突或 OAuth 在模型检查期间取消时，保留此前的默认模型。
-- 常规设置可单独保存文字工具模型。主聊天使用独立操作更新默认模型，并保留已保存的 CLI 模型。默认模型保存失败时，引导保留重试入口。[本机 CLI 接入契约](../plugins/docs/contracts/local-agent-connection.md)
+- 常规设置可单独保存文字工具模型。通过设置页首次授权或重试主聊天时保留已保存的 CLI 模型。默认模型保存失败后，返回或重开引导仍能恢复连接。[本机 CLI 接入契约](../plugins/docs/contracts/local-agent-connection.md)
 
 ## 回归验证
 

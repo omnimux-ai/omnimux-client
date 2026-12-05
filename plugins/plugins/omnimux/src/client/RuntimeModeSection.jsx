@@ -512,6 +512,7 @@ function AgentPanel({
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           id: target.id,
+          ...(isOnboarding ? { onboarding: true } : { composerOnly: true }),
           ...(agentModel ? { model: agentModel } : {}),
         }),
       })
@@ -541,6 +542,7 @@ function AgentPanel({
         body: JSON.stringify({
           id: target.id,
           ...(mode ? { mode } : {}),
+          ...(isOnboarding ? { onboarding: true } : { composerOnly: true }),
           ...(agentModel ? { model: agentModel } : {}),
         }),
       })
@@ -699,7 +701,7 @@ function AgentPanel({
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(connectComposer
           ? { id: agent.id, requireComposer, composerOnly: true }
-          : { id: agent.id, requireComposer, model: agentModel }),
+          : { id: agent.id, requireComposer, model: agentModel, ...(isOnboarding ? { onboarding: true } : {}) }),
       })
       if (!saved || saved.ok !== true) {
         throw new Error((saved && saved.error) || t('runtime.agentFail'))

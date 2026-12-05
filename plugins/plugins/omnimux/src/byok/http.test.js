@@ -326,6 +326,23 @@ describe('byok routes', () => {
     assert.equal(settings.value.runtimeMode, '')
     assert.deepEqual(settings.updates, [])
   })
+  it('marks the runtime choice complete after a pending agent setup', async () => {
+    for (const mode of ['agent', 'official']) {
+      const user = {
+        runtimeAgentId: 'codex', runtimeAgentSetupPending: true, runtimeAgentVerified: true,
+        scenarioBindings: { text: { channel: 'agent' } },
+      }
+      const settings = fakeSettings(user)
+      const describe = settings.describe
+      settings.describe = () => describe().map(descriptor => ({ ...descriptor, user }))
+      const handlers = register({ settings, credentials: fakeCredentials() })
+      const res = fakeRes()
+      await handlers.get('/omnimux/runtime/mode')(fakeReq('PUT', { mode, ifUnconfigured: mode === 'official' }), res)
+      assert.deepEqual(res.body(), { ok: true, mode })
+      assert.equal(settings.value.runtimeAgentSetupPending, false)
+      assert.equal(settings.value.scenarioBindings.text.channel, mode)
+    }
+  })
   it('runtime mode endpoint refuses a cross-origin write', async () => {
     const settings = fakeSettings()
     const handlers = register({ settings, credentials: fakeCredentials() })

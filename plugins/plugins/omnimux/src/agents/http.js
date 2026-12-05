@@ -81,7 +81,7 @@ async function readId(req) {
   return body && typeof body.id === 'string' ? body.id.trim() : ''
 }
 
-async function bindAgentTextSettings(settings, descriptor, agentId, model, signal) {
+async function bindAgentTextSettings(settings, descriptor, { agentId, model, onboarding, signal }) {
   const current = descriptor.value ?? await settings.get?.(NAMESPACE) ?? {}
   signal?.throwIfAborted()
   if (findDescriptor(settings.describe(), NAMESPACE)?.revision !== descriptor.revision) {
@@ -89,10 +89,12 @@ async function bindAgentTextSettings(settings, descriptor, agentId, model, signa
   }
   const bindings = resolveScenarioBindings(current)
   if (current.runtimeAgentId === agentId && current.runtimeAgentVerified === true
-    && bindings.text?.channel === 'agent' && current.runtimeAgentModel === model) return
+    && bindings.text?.channel === 'agent' && current.runtimeAgentModel === model
+    && current.runtimeAgentSetupPending === onboarding) return
   await settings.update(NAMESPACE, {
     runtimeAgentId: agentId,
     runtimeAgentVerified: true,
+    runtimeAgentSetupPending: onboarding,
     scenarioBindings: { ...bindings, text: { channel: 'agent' } },
     runtimeAgentModel: model,
   }, descriptor.revision)
@@ -183,7 +185,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
     return activated
   }
 
-  async function connectAuthorizedSubscription({ settings, configEditor, credentials, agentId, model, setAsDefault, signal }) {
+  async function connectAuthorizedSubscription({ settings, configEditor, credentials, agentId, model, composerOnly = false, onboarding = false, setAsDefault, signal }) {
     const descriptor = findDescriptor(settings?.describe?.(), NAMESPACE)
     if (!descriptor || typeof settings?.update !== 'function') return { ok: false, error: 'runtime-settings-unavailable' }
     const activated = await activateSubscriptionRoute({
@@ -197,7 +199,9 @@ export function registerAgentRoutes(webServer, deps = {}) {
     })
     if (!activated.ok) return activated
     try {
-      await bindAgentTextSettings(settings, descriptor, agentId, activated.defaultModel, signal)
+      if (!composerOnly) {
+        await bindAgentTextSettings(settings, descriptor, { agentId, model: activated.defaultModel, onboarding, signal })
+      }
     } catch (error) {
       if (error?.code !== 'SETTINGS_CONFLICT') throw error
       return { ok: false, error: 'runtime-settings-conflict', providerId: activated.providerId }
@@ -208,13 +212,15 @@ export function registerAgentRoutes(webServer, deps = {}) {
   const oauthManager = createAgentOAuthManager({
     getAuthorization,
     hubEvents: deps.hubEvents,
-    async onAuthorized({ agentId, model, setAsDefault, signal }) {
+    async onAuthorized({ agentId, model, composerOnly, onboarding, setAsDefault, signal }) {
       return connectAuthorizedSubscription({
         settings: getSettings(),
         configEditor: getConfigEditor(),
         credentials: getCredentials(),
         agentId,
         model,
+        composerOnly,
+        onboarding,
         setAsDefault,
         signal,
       })
@@ -442,6 +448,8 @@ export function registerAgentRoutes(webServer, deps = {}) {
           credentials,
           agentId: agent.id,
           model,
+          composerOnly: body?.composerOnly === true,
+          onboarding: body?.onboarding === true,
           setAsDefault,
         })
         if (!activated.ok) {
@@ -495,6 +503,8 @@ export function registerAgentRoutes(webServer, deps = {}) {
           mode: typeof body?.mode === 'string' ? body.mode.trim() : undefined,
           model: typeof body?.model === 'string' ? body.model.trim() : '',
           setAsDefault: body?.setAsDefault !== false,
+          composerOnly: body?.composerOnly === true,
+          onboarding: body?.onboarding === true,
         })
         const status = result.ok ? 200 : (result.error === 'authorization-unavailable' ? 503 : 400)
         sendJson(res, status, result)
@@ -755,6 +765,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
             await settings.update(NAMESPACE, {
               runtimeAgentId: agent.id,
               runtimeAgentVerified: true,
+              runtimeAgentSetupPending: requireComposer && body.onboarding === true,
               ...(writeModel ? { runtimeAgentModel: selectedModel } : {}),
               scenarioBindings: { ...resolveScenarioBindings(current), text: { channel: 'agent' } },
             }, afterProbe.revision)
