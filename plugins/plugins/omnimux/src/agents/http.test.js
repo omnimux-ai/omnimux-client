@@ -531,6 +531,26 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
     assert.deepEqual(harness.agentDefaultModel.selections, [])
   })
 
+  it('keeps a selectable current chat default when Settings authorizes or retries without a model choice', async () => {
+    const key = 'llm-pi-ai/openai-codex'
+    const grant = { kind: 'grant', payload: { accountId: 'fixture' } }
+    const chatDefault = { provider: 'openai-codex', model: 'current-chat-model' }
+    for (const path of ['/omnimux/agents/import-auth', '/omnimux/agents/oauth/start', '/omnimux/agents/select']) {
+      const harness = createFusionHarness({
+        initialSettings: { runtimeAgentId: 'codex', runtimeAgentModel: 'first-cli-model', runtimeAgentUseCli: true },
+        initialCreds: [[key, grant]],
+        liveModelsByProvider: { 'openai-codex': [{ id: 'first-cli-model' }, { id: chatDefault.model }] },
+      })
+      await harness.agentDefaultModel.saveSelection(chatDefault)
+      const handlers = register({ ...harness, probe: installedProbe(), readCliGrant: () => ({ ok: true, grant }) })
+      const result = fakeRes()
+      await handlers.get(path)(fakeReq('POST', { id: 'codex', composerOnly: true }), result)
+      assert.equal(result.body().defaultModel, chatDefault.model, path)
+      assert.deepEqual(harness.agentDefaultModel.selections, [chatDefault], path)
+      assert.equal(harness.settings.omnimuxValue.runtimeAgentModel, 'first-cli-model', path)
+    }
+  })
+
   it('saves only a currently selectable model for explicitly local text', async () => {
     const selected = 'working-model'
     const harness = createFusionHarness()

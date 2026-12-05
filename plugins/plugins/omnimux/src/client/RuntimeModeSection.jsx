@@ -533,7 +533,7 @@ function AgentPanel({
         body: JSON.stringify({
           id: target.id,
           ...(isOnboarding ? { onboarding: true } : { composerOnly: true }),
-          ...(visibleModel ? { model: visibleModel } : {}),
+          ...(isOnboarding && visibleModel ? { model: visibleModel } : {}),
         }),
       })
       if (!res || res.ok !== true) {
@@ -565,7 +565,7 @@ function AgentPanel({
           id: target.id,
           ...(mode ? { mode } : {}),
           ...(isOnboarding ? { onboarding: true } : { composerOnly: true }),
-          ...(visibleModel ? { model: visibleModel } : {}),
+          ...(isOnboarding && visibleModel ? { model: visibleModel } : {}),
         }),
       })
       if (!res || res.ok !== true) {
@@ -727,7 +727,7 @@ function AgentPanel({
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(connectComposer
-          ? { id: agent.id, requireComposer, composerOnly: true, ...(chatModel ? { model: chatModel } : {}) }
+          ? { id: agent.id, requireComposer, composerOnly: true }
           : { id: agent.id, requireComposer, model: visibleModel, ...(isOnboarding ? { onboarding: true } : {}) }),
       })
       if (!saved || saved.ok !== true) {
@@ -840,7 +840,6 @@ function AgentPanel({
     ? [...new Set(selectorCatalog.models.filter((model) => typeof model === 'string' && model.trim()))]
     : []
   const visibleModel = agentModels.includes(agentModel) ? agentModel : ''
-  const chatModel = connectQwen || selectedSub?.liveModels?.includes(visibleModel) ? visibleModel : ''
   const modelOptions = [
     { value: '', label: t('runtime.cliDefaultSetting') },
     ...agentModels.map((model) => ({ value: model, label: model })),

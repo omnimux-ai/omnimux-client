@@ -814,6 +814,37 @@ test('Settings mode keeps existing CLI import copy while anchoring primary CTA b
   await act(async () => { root.unmount() })
 })
 
+test('chat authorization from Settings does not submit the local tool model as a chat choice', async () => {
+  const model = 'local-tool-choice'
+  const value = { runtimeAgentId: 'codex', runtimeAgentModel: model }
+  const noop = () => {}
+  const calls = installFetch({
+    agents: [{
+      id: 'codex', name: 'Codex', installed: true, models: [model], cliModels: [model], cliModelsSource: 'live',
+      subscription: {
+        supported: true, oauthMethods: ['browser'], cliImport: { importable: true }, connected: false,
+      },
+    }],
+    oauthHandlers: { start: () => ({ ok: true, status: 'authorized', connected: true }) },
+  })
+  const { document, root } = await mountElement(React.createElement(AgentPanel, {
+    t, value, scope: createScope(value), busy: false, active: true,
+    error: '', notice: '', setError: noop, setNotice: noop, setBusy: noop,
+  }))
+  try {
+    assert.equal(document.querySelector('#omx-agent-model-codex').value, model)
+    await click(document.querySelector('[data-agent-footer-primary="import"]'))
+    await click(byText(document, '使用浏览器独立登录'))
+    const writes = calls.filter((call) => ['/omnimux/agents/import-auth', '/omnimux/agents/oauth/start'].includes(call.path))
+    assert.deepEqual(writes.map((call) => call.body), [
+      { id: 'codex', composerOnly: true },
+      { id: 'codex', composerOnly: true, mode: 'browser' },
+    ])
+  } finally {
+    await act(async () => { root.unmount() })
+  }
+})
+
 test('agent onboarding stays recoverable after a failed chat default save and reopen', async () => {
   let snapshot = { status: 'ready', value: {} }
   let settingsChanged = () => {}
@@ -1017,7 +1048,7 @@ test('settings chat retry without a local binary leaves the selected CLI tool al
   }
 })
 
-test('Qwen settings preserve the ACP model ID on the separate chat connection path', async () => {
+test('Qwen settings keep the opaque ACP model ID on the local tool path', async () => {
   const modelId = 'qwen-route:v1:synthetic-model'
   const row = {
     id: 'qwen', name: 'Qwen Code', installed: true, auth: { state: 'signed-in' },
@@ -1048,7 +1079,7 @@ test('Qwen settings preserve the ACP model ID on the separate chat connection pa
     await click(byText(document, '连接主聊天'))
     assert.deepEqual(calls.filter(call => call.path === '/omnimux/agents/select' && !call.body.checkOnly).map(call => call.body), [
       { id: 'qwen', requireComposer: false, model: modelId },
-      { id: 'qwen', requireComposer: true, composerOnly: true, model: modelId },
+      { id: 'qwen', requireComposer: true, composerOnly: true },
     ])
     assert.equal(document.querySelector('[data-kind="pending"]')?.textContent, '待连接')
     assert.ok(byText(document, '重试连接'))
