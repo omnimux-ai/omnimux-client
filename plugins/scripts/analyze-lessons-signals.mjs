@@ -29,6 +29,7 @@ import {
   extractCommitWaivers,
   extractSpecSection,
   hasMeaningfulAddedCode,
+  hasRetainedRegressionEvidence,
   isFixSubject,
   isProductCodePath,
   isTestFilePath,
@@ -385,9 +386,10 @@ function commitHasEffectiveTest(repoRoot, sha, diffEntries) {
   for (const entry of diffEntries) {
     if (entry.status === 'D') continue
     if (!isTestFilePath(entry.newPath)) continue
+    const paths = new Set([entry.oldPath ?? entry.newPath, entry.newPath])
     const diff = runGit(
       repoRoot,
-      ['show', '--diff-merges=first-parent', '--format=', '-U0', sha, '--', entry.newPath],
+      ['show', '--diff-merges=first-parent', '--find-renames', '--format=', '-U0', sha, '--', ...paths],
       { stdio: ['ignore', 'pipe', 'pipe'] },
     )
     if (hasMeaningfulAddedCode(diff)) return true
@@ -489,7 +491,12 @@ export function analyzeRepository(options = {}) {
   for (const commit of inWindowCommits) {
     if (isFixLikeSubject(commit.subject) && !isRevertSubject(commit.subject) && commit.files.some(isProductCodePath)) {
       const diffEntries = loadCommitDiffEntries(repoRoot, commit.sha)
-      commit.hasEffectiveTest = commitHasEffectiveTest(repoRoot, commit.sha, diffEntries)
+      commit.hasEffectiveTest = commitHasEffectiveTest(repoRoot, commit.sha, diffEntries) || hasRetainedRegressionEvidence({
+        root: repoRoot,
+        base: `${commit.sha}^`,
+        head: commit.sha,
+        changes: diffEntries.map(entry => ({ ...entry, path: entry.newPath })),
+      })
       if (!commit.hasEffectiveTest) {
         commit.hasSpecWaiver = commitHasSpecWaiver(repoRoot, commit, diffEntries)
       }

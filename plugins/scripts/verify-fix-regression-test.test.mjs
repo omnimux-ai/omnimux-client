@@ -147,8 +147,8 @@ test('缺失、占位、重复字段或引用非本次强化的测试时，回�
     repo.write(TEST_FILE, PROPERTY_TEST)
     repo.commit('fix: handle default values')
 
-    for (const key of ['输入范围', '性质', '撤回后失败', '恢复后通过']) {
-      repo.write(SPEC_FILE, evidenceSpec(PROPERTY_CASE.replace(new RegExp(`^- ${key}：.*$`, 'm'), `- ${key}：待补充`)))
+    for (const [key, placeholder] of [['输入范围', '待补充'], ['性质', '待补充'], ['撤回后失败', '**待补充**'], ['恢复后通过', '`待补充`']]) {
+      repo.write(SPEC_FILE, evidenceSpec(PROPERTY_CASE.replace(new RegExp(`^- ${key}：.*$`, 'm'), `- ${key}：${placeholder}`)))
       repo.commit(`docs: leave ${key} as a placeholder`)
       const result = verifyFixRegressionTest({ root: repo.root, base })
       assert.equal(result.status, 'invalid-regression-evidence')
@@ -175,11 +175,53 @@ test('旧证据、改标题和注释或代码块里的示例都不算本次记�
     repo.commit('fix: preserve defaults with no new visible evidence')
     assert.equal(verifyFixRegressionTest({ root: repo.root, base }).status, 'missing-regression-evidence')
 
+    repo.write('specs/copied.md', evidenceSpec(PROPERTY_CASE))
+    repo.commit('docs: copy the same evidence into a new spec')
+    assert.equal(verifyFixRegressionTest({ root: repo.root, base }).status, 'missing-regression-evidence')
+
+    repo.write('specs/copied.md', evidenceSpec(PROPERTY_CASE.replace(/^- 性质：(.*)$/m, '- 性质：**$1**')))
+    repo.commit('docs: only format the copied evidence')
+    assert.equal(verifyFixRegressionTest({ root: repo.root, base }).status, 'missing-regression-evidence')
+    repo.remove('specs/copied.md')
+
     repo.write(SPEC_FILE, evidenceSpec(PROPERTY_CASE, '### 新用例只有标题'))
     repo.commit('docs: add an incomplete entry beside a prior record')
     const result = verifyFixRegressionTest({ root: repo.root, base })
     assert.equal(result.status, 'invalid-regression-evidence')
     assert.deepEqual(result.evidence.map(item => item.name), ['新用例只有标题'])
+  })
+})
+
+test('字段中的行内代码可以表示 HTML 注释标记', () => {
+  withFixtureRepo(repo => {
+    repo.write(PROD_FILE, 'export const f = x => x\n')
+    const base = repo.commit('chore: init')
+    repo.write(PROD_FILE, 'export const f = x => x ?? 0\n')
+    repo.write(TEST_FILE, PROPERTY_TEST)
+    repo.write(SPEC_FILE, evidenceSpec(PROPERTY_CASE.replace(/^- 输入范围：.*$/m, '- 输入范围：可能出现 `<!--` 标记及空值。')))
+    repo.commit('fix: normalize incomplete HTML markers')
+    assert.equal(verifyFixRegressionTest({ root: repo.root, base }).status, 'covered')
+  })
+})
+
+test('只改名的测试可以保留原回归，但不能算新增或强化的属性用例', () => {
+  withFixtureRepo(repo => {
+    const renamed = TEST_FILE.replace('demo.test.js', 'default-value.test.js')
+    repo.write(PROD_FILE, 'export const f = x => x\n')
+    repo.write(TEST_FILE, "import assert from 'node:assert/strict'\nimport { f } from './demo.js'\nassert.equal(f(2), 2)\n")
+    const base = repo.commit('chore: init with a passing regression')
+    repo.write(PROD_FILE, 'export const f = x => x ?? 0\n')
+    repo.git(['mv', TEST_FILE, renamed])
+    repo.write(SPEC_FILE, evidenceSpec(PROPERTY_CASE.replace(TEST_FILE, renamed)))
+    repo.commit('fix: handle default values and rename an unchanged test')
+
+    const renamedOnly = verifyFixRegressionTest({ root: repo.root, base })
+    assert.equal(renamedOnly.status, 'invalid-regression-evidence')
+    assert.deepEqual(renamedOnly.qualifiedTests, [])
+
+    repo.write(renamed, PROPERTY_TEST)
+    repo.commit('test: enforce the missing-input property in the renamed file')
+    assert.equal(verifyFixRegressionTest({ root: repo.root, base }).status, 'covered')
   })
 })
 

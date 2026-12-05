@@ -125,12 +125,11 @@ export function extractSpecSection(markdown, headingName = NO_REGRESSION_TEST_SE
         line = line.slice(end + 3)
         inComment = false
       }
-      line = line.replace(/<!--.*?-->/g, '')
-      const start = line.indexOf('<!--')
-      if (start >= 0) {
-        line = line.slice(0, start)
-        inComment = true
-      }
+      line = line.replace(/(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|<!--.*?(?:-->|$)/g, (span, codeFence) => {
+        if (codeFence) return span
+        inComment = !span.endsWith('-->')
+        return ''
+      })
     }
     const fence = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/.exec(line)
     if (openFence || fence) {
@@ -182,8 +181,12 @@ function readRegressionEvidence(markdown) {
   return cases
 }
 
+function visibleFieldValue(value = '') {
+  return value.replace(/^[`*_~]+|[`*_~]+$/g, '').replace(/^\[([^\]]+)\]\([^)]+\)$/, '$1').trim()
+}
+
 function evidenceFingerprint({ fields, duplicates }) {
-  const normalized = [...fields].sort().map(([key, value]) => [key, value.replace(/\s+/g, ' ')])
+  const normalized = [...fields].sort().map(([key, value]) => [key, visibleFieldValue(value).replace(/\s+/g, ' ')])
   return JSON.stringify([normalized, [...duplicates].sort()])
 }
 
@@ -192,7 +195,7 @@ function checkedEvidence(record, { qualifiedTests, retainsTest, hasWaiver }) {
   const issues = duplicates.map(key => `重复字段 ${key}`)
   const requireFields = (...keys) => {
     for (const key of keys) {
-      const value = fields.get(key) ?? ''
+      const value = visibleFieldValue(fields.get(key))
       if (!/[\p{L}\p{N}]/u.test(value) || PLACEHOLDER_RE.test(value)) issues.push(`须填写 ${key}`)
     }
   }
@@ -250,6 +253,56 @@ function nulFields(bytes) {
   const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
   if (text && !text.endsWith('\0')) throw new Error('truncated-git-path-list')
   return text.split('\0')
+}
+
+const SPEC_PATH_RE = /^specs\/.*\.md$/
+
+function isRegularBlob(root, sha, path) {
+  return path.split('/').every(part => part && part !== '.' && part !== '..') &&
+    /^100(?:644|755) blob /.test(git(root, ['ls-tree', sha, '--', path]))
+}
+
+function readBlob(root, sha, path) {
+  return isRegularBlob(root, sha, path) ? git(root, ['show', `${sha}:${path}`]) : ''
+}
+
+function readChangedSpecs(root, head, changes) {
+  return changes.filter(change => change.status !== 'D' && SPEC_PATH_RE.test(change.path))
+    .map(change => ({ ...change, after: readBlob(root, head, change.path) }))
+}
+
+function newRegressionRecords(root, base, specChanges) {
+  const records = specChanges.flatMap(({ path, after }) =>
+    readRegressionEvidence(after).map(record => ({ ...record, ref: path })))
+  if (!records.length) return []
+
+  // Compare with all committed specs that contain this heading so a copied record stays historical.
+  let matches
+  try {
+    matches = git(root, ['grep', '-z', '-l', '-F', '-e', REGRESSION_EVIDENCE_SECTION, base, '--', 'specs/'], null)
+  } catch (error) {
+    if (error.status === 1) return records
+    throw error
+  }
+  const known = new Set(nulFields(matches)
+    .map(entry => entry.slice(entry.indexOf(':') + 1))
+    .filter(path => SPEC_PATH_RE.test(path))
+    .flatMap(path => readRegressionEvidence(readBlob(root, base, path)).map(evidenceFingerprint)))
+  return records.filter(record => !known.has(evidenceFingerprint(record)))
+}
+
+function retainsTest(root, base, head, changes, path) {
+  const renamed = changes.find(change => change.path === path && change.status.startsWith('R'))
+  const previous = renamed?.oldPath ?? path
+  return isTestFilePath(path) && isTestFilePath(previous) &&
+    isRegularBlob(root, head, path) && isRegularBlob(root, base, previous)
+}
+
+/** An existing test with newly documented limits is also coverage for the historical lessons digest. */
+export function hasRetainedRegressionEvidence({ root, base, head, changes }) {
+  const context = { qualifiedTests: [], retainsTest: path => retainsTest(root, base, head, changes, path), hasWaiver: false }
+  return newRegressionRecords(root, base, readChangedSpecs(root, head, changes))
+    .some(record => record.fields.has('原回归') && checkedEvidence(record, context).issues.length === 0)
 }
 
 function resolveGitRoot(dir) {
@@ -378,17 +431,13 @@ export function verifyFixRegressionTest({
   }
 
   const productFiles = []
-  const candidateTests = []
-  const specChanges = []
+  const candidateTests = new Map()
   for (const change of changes) {
     if (isProductCodePath(change.path) || isProductCodePath(change.oldPath)) {
       productFiles.push(change.path)
     }
     if (change.status !== 'D' && isTestFilePath(change.path)) {
-      candidateTests.push(change.path)
-    }
-    if (change.status !== 'D' && /^specs\/.*\.md$/.test(change.path)) {
-      specChanges.push(change)
+      candidateTests.set(change.path, change.oldPath)
     }
   }
 
@@ -397,33 +446,23 @@ export function verifyFixRegressionTest({
     return { ...baseResult, ok: true, status: 'no-product-code-changed' }
   }
 
-  const isRegularBlob = (sha, path) =>
-    path.split('/').every(part => part && part !== '.' && part !== '..') &&
-    /^100(?:644|755) blob /.test(git(repoRoot, ['ls-tree', sha, '--', path]))
-  const isTestBlob = (sha, path) => isTestFilePath(path) && isRegularBlob(sha, path)
   const qualifiedTests = []
   const ignoredTestTouches = []
-  for (const testPath of [...new Set(candidateTests)].sort()) {
-    const diff = git(repoRoot, ['diff', '-U0', comparisonBase, candidate, '--', testPath])
-    if (hasMeaningfulAddedCode(diff) && isTestBlob(candidate, testPath)) qualifiedTests.push(testPath)
+  for (const testPath of [...candidateTests.keys()].sort()) {
+    const paths = new Set([candidateTests.get(testPath), testPath])
+    const diff = git(repoRoot, ['diff', '--find-renames', '-U0', comparisonBase, candidate, '--', ...paths])
+    if (hasMeaningfulAddedCode(diff) && isRegularBlob(repoRoot, candidate, testPath)) qualifiedTests.push(testPath)
     else ignoredTestTouches.push(testPath)
   }
   baseResult.qualifiedTests = qualifiedTests
   baseResult.ignoredTestTouches = ignoredTestTouches
 
   const waivers = []
-  const records = []
-  const readBlob = (sha, path) => isRegularBlob(sha, path) ? git(repoRoot, ['show', `${sha}:${path}`]) : ''
+  const specChanges = readChangedSpecs(repoRoot, candidate, changes)
   for (const change of specChanges) {
-    const after = readBlob(candidate, change.path)
-    const before = change.status === 'A' ? '' : readBlob(comparisonBase, change.oldPath)
-    const knownRecords = new Set(readRegressionEvidence(before).map(evidenceFingerprint))
-    for (const record of readRegressionEvidence(after)) {
-      if (!knownRecords.has(evidenceFingerprint(record))) records.push({ ...record, ref: change.path })
-    }
-
-    const afterSection = extractSpecSection(after, NO_REGRESSION_TEST_SECTION, { visibleOnly: true }).trim()
+    const afterSection = extractSpecSection(change.after, NO_REGRESSION_TEST_SECTION, { visibleOnly: true }).trim()
     if (nonWhitespaceLength(afterSection) < MIN_WAIVER_CHARS) continue
+    const before = change.status === 'A' ? '' : readBlob(repoRoot, comparisonBase, change.oldPath)
     const beforeSection = extractSpecSection(before, NO_REGRESSION_TEST_SECTION, { visibleOnly: true }).trim()
     if (afterSection === beforeSection) continue
     waivers.push({ source: 'spec-section', ref: change.path, reason: afterSection.split(/\r?\n/)[0].trim() })
@@ -431,16 +470,18 @@ export function verifyFixRegressionTest({
   waivers.push(...extractCommitWaivers(commits))
   baseResult.waivers = waivers
 
+  const records = newRegressionRecords(repoRoot, comparisonBase, specChanges)
   if (records.length === 0) {
     const status = qualifiedTests.length || waivers.length ? 'missing-regression-evidence' : 'missing-regression-test'
     return { ...baseResult, ok: false, status }
   }
 
-  const retainsTest = path => {
-    const renamed = changes.find(change => change.path === path && change.status.startsWith('R'))
-    return isTestBlob(candidate, path) && isTestBlob(comparisonBase, renamed?.oldPath ?? path)
+  const validation = {
+    qualifiedTests,
+    retainsTest: path => retainsTest(repoRoot, comparisonBase, candidate, changes, path),
+    hasWaiver: waivers.length > 0,
   }
-  const evidence = records.map(record => checkedEvidence(record, { qualifiedTests, retainsTest, hasWaiver: waivers.length > 0 }))
+  const evidence = records.map(record => checkedEvidence(record, validation))
   if (evidence.some(item => item.issues.length)) {
     return { ...baseResult, evidence, ok: false, status: 'invalid-regression-evidence' }
   }
