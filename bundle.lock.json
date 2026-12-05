@@ -66,7 +66,7 @@
       "version": "0.1.2",
       "path": "plugins/plugins/omnimux-products",
       "spec": "link:../../plugins/plugins/omnimux-products",
-      "contentHash": "sha256:41ce986d08dafcaa2663983dcd9b03de58650907836bd7dabb770aa63824d027"
+      "contentHash": "sha256:7bee4ccef1b4164d3bd2cb1f0bb8937a3a959ee3a2cb1844dfc0ec5cddaf182e"
     },
     {
       "name": "omnimux-video",
