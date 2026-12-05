@@ -764,11 +764,43 @@ check_cleanup_index_entries() {
   done
 }
 
+list_cleanup_sparse_matches() (
+  local wt="$1" rules cone ignore_case git_env key scratch blob path entry
+  if git -C "${wt}" sparse-checkout check-rules -z </dev/null >/dev/null 2>&1; then
+    git -C "${wt}" sparse-checkout check-rules -z
+    return $?
+  fi
+
+  # Older Git can apply the same rules to an isolated index of empty blobs.
+  # Feed it only the missing paths. The task's index and files stay in place.
+  rules=$(git -C "${wt}" rev-parse --path-format=absolute --git-path info/sparse-checkout) || return 1
+  cone=$(git -C "${wt}" config --bool --default=false --get core.sparseCheckoutCone) || return 1
+  ignore_case=$(git -C "${wt}" config --bool --default=false --get core.ignoreCase) || return 1
+  git_env=$(git -C "${wt}" rev-parse --local-env-vars) || return 1
+  for key in ${git_env}; do unset "${key}"; done
+  export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1
+
+  scratch=$(mktemp -d "${TMPDIR:-/tmp}/omnimux-sparse-check.XXXXXXXX") || return 1
+  trap 'rm -r -- "${scratch}"' EXIT
+  git -C "${scratch}" init --quiet --template= || return 1
+  mkdir -p "${scratch}/.git/info" && cp "${rules}" "${scratch}/.git/info/sparse-checkout" || return 1
+  blob=$(git -C "${scratch}" hash-object -w --stdin </dev/null) || return 1
+  while IFS= read -r -d '' path; do
+    printf '100644 %s\t%s\0' "${blob}" "${path}"
+  done | git -C "${scratch}" update-index -z --index-info || return 1
+
+  git -C "${scratch}" -c core.sparseCheckout=true -c "core.sparseCheckoutCone=${cone}" \
+    -c "core.ignoreCase=${ignore_case}" sparse-checkout reapply || return 1
+  git -C "${scratch}" ls-files -v -z | while IFS= read -r -d '' entry; do
+    case "${entry}" in 'H '*) printf '%s\0' "${entry:2}" ;; esac
+  done
+)
+
 check_cleanup_sparse_omissions() {
   local wt="$1" path
   IFS= read -r -d '' path || return 0
   # Only omissions outside the checkout's active sparse rules are intentional.
-  { printf '%s\0' "${path}"; cat; } | git -C "${wt}" sparse-checkout check-rules -z |
+  { printf '%s\0' "${path}"; cat; } | list_cleanup_sparse_matches "${wt}" |
     while IFS= read -r -d '' path; do
       printf 'worktree.sh: sparse rules include the missing index path %s\n' "${path}" >&2
       return 1

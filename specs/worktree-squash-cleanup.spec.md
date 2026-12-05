@@ -88,6 +88,14 @@
 - 撤回后失败：在 `9188105d` 运行 `hidden deletion inside its cone` 用例。`remove` 误把本地删除当作规则省略并返回成功。
 - 恢复后通过：`check-rules` 确认缺失路径应在检出中，`remove` 返回失败并保留工作树与分支，正常省略用例仍成功。
 
+### 较旧 Git 缺少稀疏规则查询命令
+
+- 输入范围：Git 2.39.5 或测试桩模拟缺少 `check-rules`，使用真实稀疏工作树验证正常省略及被遮蔽的范围内删除。
+- 性质：缺少查询命令时，仍应按当前稀疏规则确认每个缺失路径。干净任务可清理，隐藏了本地删除的任务应保留。
+- 属性用例：`plugins/scripts/worktree-primary-cleanliness.test.mjs`
+- 撤回后失败：在 `73cf41bf` 运行 `sparse omissions are checked when Git lacks check-rules`，正常稀疏任务在合入验证完成后仍被错误拒绝。
+- 恢复后通过：在隔离的空白索引重用同一 Git 的稀疏规则，正常任务成功清理，隐藏本地删除时保留工作树及分支。
+
 ### 批量清理回收离线的分离工作树索引
 
 - 输入范围：启用 SAG 回收，Git 仍登记的分离 HEAD 工作树暂时离线，另有一份归属本仓且未登记的孤儿索引。

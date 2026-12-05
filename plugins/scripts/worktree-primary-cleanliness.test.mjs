@@ -354,7 +354,7 @@ function squashedCleanupFixture(t, scenario) {
   }
   if (scenario === 'Git refuses branch deletion') git('branch', '--unset-upstream', cleanupBranch)
 
-  const run = (action, flags = ['--pr', '82']) => {
+  const run = (action, flags = ['--pr', '82'], extraEnv = {}) => {
     const args = ['scripts/worktree.sh', action]
     if (action !== 'clean') args.push('squashed-feature')
     return spawnSync('/bin/bash', args.concat(flags), {
@@ -365,10 +365,10 @@ function squashedCleanupFixture(t, scenario) {
         GH_REPO: scenario === 'foreign PR only' || scenario === 'valid SSH remote' ? 'other/fixture' : undefined,
         OMNIMUX_SAG_INDEX: '0',
         OMNIMUX_DEV_SNAPSHOT: join(fixture, 'absent-dev'),
-      }),
+      }, extraEnv),
     })
   }
-  return { git, worktree, head, filename, run }
+  return { git, bin, worktree, head, filename, run }
 }
 
 function assertSquashCleanup(t, action, scenario, rejection) {
@@ -597,6 +597,36 @@ test('verified squash cleanup: removes a clean sparse checkout with omitted file
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
   assert.equal(existsSync(worktree), false)
   assert.equal(git('branch', '--list', cleanupBranch), '')
+})
+
+test('verified squash cleanup: sparse omissions are checked when Git lacks check-rules', (t) => {
+  const gitExecutable = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+  for (const hiddenDeletion of [false, true]) {
+    const { git, bin, worktree, head, filename, run } = squashedCleanupFixture(t, 'sparse checkout')
+    git('-C', worktree, 'sparse-checkout', 'set', '--cone', 'scripts')
+    if (hiddenDeletion) {
+      git('-C', worktree, 'update-index', '--skip-worktree', '--', filename)
+      rmSync(join(worktree, filename))
+    }
+    const shim = `#!/bin/sh
+case "$*" in
+  *'sparse-checkout check-rules '*) exit 129 ;;
+esac
+exec "$WORKTREE_TEST_REAL_GIT" "$@"
+`
+    writeFileSync(join(bin, 'git'), shim, { mode: 0o755 })
+    assert.equal(git('-C', worktree, 'status', '--porcelain'), '')
+    const result = run('remove', undefined, { WORKTREE_TEST_REAL_GIT: gitExecutable })
+
+    assert.equal(result.status, hiddenDeletion ? 1 : 0, `${result.stdout}\n${result.stderr}`)
+    assert.equal(existsSync(worktree), hiddenDeletion)
+    if (hiddenDeletion) {
+      assert.match(result.stderr, /sparse rules include the missing index path/)
+      assert.equal(git('rev-parse', `refs/heads/${cleanupBranch}`), head)
+    } else {
+      assert.equal(git('branch', '--list', cleanupBranch), '')
+    }
+  }
 })
 
 test('verified squash cleanup: batch clean preserves the index of an unavailable worktree', (t) => {
