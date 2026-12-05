@@ -551,6 +551,26 @@ test('verified squash cleanup: batch clean retains an independently landed neste
   }
 })
 
+test('verified squash cleanup: retains changes held by an in-progress merge autostash', (t) => {
+  const { git, worktree, head, filename, run } = squashedCleanupFixture(t, 'valid same-file parallel PR')
+  const tree = git('-C', worktree, 'rev-parse', 'HEAD^{tree}')
+  const side = git('-C', worktree, 'commit-tree', tree, '-p', head, '-m', 'local merge target')
+  const localEdit = 'pending task edits\n'
+  writeFileSync(join(worktree, filename), localEdit)
+  git('-C', worktree, 'merge', '--no-ff', '--no-commit', '--autostash', side)
+  assert.equal(git('-C', worktree, 'status', '--porcelain'), '')
+  const autostash = git('-C', worktree, 'rev-parse', '--verify', 'MERGE_AUTOSTASH')
+
+  const result = run('remove')
+  assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
+  assert.match(result.stderr, /in-progress git operation/)
+  assert.match(git('worktree', 'list', '--porcelain'), /squashed-feature/)
+  assert.equal(git('rev-parse', `refs/heads/${cleanupBranch}`), head)
+  assert.equal(git('-C', worktree, 'rev-parse', '--verify', 'MERGE_AUTOSTASH'), autostash)
+  git('-C', worktree, 'merge', '--abort')
+  assert.equal(readFileSync(join(worktree, filename), 'utf8'), localEdit)
+})
+
 function assertIndexFlagPreserved(t, flag) {
   const { git, worktree, head, filename, run } = squashedCleanupFixture(t, 'valid same-file parallel PR')
   git('-C', worktree, 'update-index', flag, '--', filename)

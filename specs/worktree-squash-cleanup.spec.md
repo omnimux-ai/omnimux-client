@@ -96,6 +96,14 @@
 - 撤回后失败：在 `73cf41bf` 运行 `sparse omissions are checked when Git lacks check-rules`，正常稀疏任务在合入验证完成后仍被错误拒绝。
 - 恢复后通过：在隔离的空白索引重用同一 Git 的稀疏规则，正常任务成功清理，隐藏本地删除时保留工作树及分支。
 
+### 暂停的 Git 操作持有未提交修改
+
+- 输入范围：已合入的任务开始 `git merge --no-ff --no-commit --autostash`，自动暂存本地已跟踪文件，普通 `git status --porcelain` 为空。
+- 性质：工作树有未完成操作时，应保留工作树、分支及其自动暂存记录。恢复操作后仍能取回原修改。
+- 属性用例：`plugins/scripts/worktree-primary-cleanliness.test.mjs`
+- 撤回后失败：在 `92c57241` 运行 `in-progress merge autostash`，`remove` 返回成功并删除工作树的自动暂存记录，触发退出码断言失败。
+- 恢复后通过：清理被拒绝，原分支与自动暂存 SHA 保留，`git merge --abort` 可取回原文件修改。
+
 ### 批量清理回收离线的分离工作树索引
 
 - 输入范围：启用 SAG 回收，Git 仍登记的分离 HEAD 工作树暂时离线，另有一份归属本仓且未登记的孤儿索引。

@@ -730,6 +730,19 @@ cleanup_worktree_status() {
   git -C "$1" status --porcelain --untracked-files=normal --ignore-submodules=none
 }
 
+worktree_git_operation() {
+  local git_dir sentinel
+  git_dir=$(git -C "$1" rev-parse --absolute-git-dir) || return 1
+  [ -r "${git_dir}" ] && [ -x "${git_dir}" ] || return 1
+  for sentinel in MERGE_HEAD MERGE_AUTOSTASH REBASE_HEAD CHERRY_PICK_HEAD REVERT_HEAD \
+      SQUASH_MSG BISECT_LOG rebase-merge rebase-apply sequencer index.lock; do
+    if [ -e "${git_dir}/${sentinel}" ] || [ -L "${git_dir}/${sentinel}" ]; then
+      printf '%s\n' "${sentinel}"
+      return 0
+    fi
+  done
+}
+
 check_cleanup_registration() {
   local wt="$1" phase="$2" entry registered=0
   while IFS= read -r -d '' entry; do
@@ -965,8 +978,16 @@ verify_cleanup_landing() {
 }
 
 remove_verified_task_worktree() {
-  local wt="$1" branch="$2" head="$3" checkout="$4" observed attached registered nested sparse
+  local wt="$1" branch="$2" head="$3" checkout="$4" observed attached registered nested sparse operation
   require_clean_task_worktree "${wt}" remove || return 1
+  if ! operation=$(worktree_git_operation "${wt}"); then
+    echo "worktree.sh: cannot inspect Git operation state for ${wt}; worktree and branch retained" >&2
+    return 1
+  fi
+  if [ -n "${operation}" ]; then
+    echo "worktree.sh: ${wt} has an in-progress git operation (${operation}); worktree and branch retained" >&2
+    return 1
+  fi
   if ! sparse=$(git -C "${wt}" config --bool --default=false --get core.sparseCheckout) ||
      ! git -C "${wt}" ls-files -v -z | check_cleanup_index_entries "${wt}" "${sparse}" |
           check_cleanup_sparse_omissions "${wt}"; then
@@ -1319,20 +1340,9 @@ cmd_rescue_primary() {
     die "primary checkout must be on default branch (${rescue_default_branch}) for rescue-primary; got: ${primary_branch:-detached}"
   fi
 
-  local primary_git_dir
-  primary_git_dir="$(git -C "${rescue_primary_root}" rev-parse --git-dir 2>/dev/null || true)"
-  [ -n "${primary_git_dir}" ] || die "cannot resolve primary .git directory"
-  case "${primary_git_dir}" in
-    /*) : ;;
-    *) primary_git_dir="${rescue_primary_root}/${primary_git_dir}" ;;
-  esac
-
-  local sentinel
-  for sentinel in MERGE_HEAD REBASE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG rebase-merge rebase-apply; do
-    if [ -e "${primary_git_dir}/${sentinel}" ]; then
-      die "primary checkout has an in-progress git operation (${sentinel}); resolve manually before rescuing"
-    fi
-  done
+  local operation
+  operation=$(worktree_git_operation "${rescue_primary_root}") || die "cannot inspect primary Git operation state"
+  [ -z "${operation}" ] || die "primary checkout has an in-progress git operation (${operation}); resolve manually before rescuing"
 
   if [ -n "$(git -C "${rescue_primary_root}" ls-files -u 2>/dev/null || true)" ]; then
     die "primary checkout has unmerged conflict entries; resolve manually before rescuing"
