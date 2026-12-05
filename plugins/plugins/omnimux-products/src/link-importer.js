@@ -24,12 +24,10 @@ import {
  * extraction above and says so — the request is never turned into an error by a
  * missing model.
  *
- * The output field contract mirrors the Gxgen import playbook already vendored
- * at `prompts/physical/import-from-link.v9.txt` — name, selling_points,
- * features, target_audience, brand, price, sku, promotion, link, categories,
- * images. `price` keeps that playbook's rule: the lowest numeric value, no
- * currency symbol. Digital offerings never carry price / sku / promotion,
- * matching the library rule that those are physical-only fields.
+ * The draft combines fields from `products-physical-import` with the local
+ * page extraction, including the discovered images. Physical prices use the
+ * lowest numeric value without a currency symbol. Digital offerings omit
+ * price, SKU and promotion, which the library reserves for physical products.
  *
  * Server-side only, and self-contained by contract: this vertical opens no
  * OmniMux HTTP client and reads no `OMNIMUX_*` credential — the hub holds the key
