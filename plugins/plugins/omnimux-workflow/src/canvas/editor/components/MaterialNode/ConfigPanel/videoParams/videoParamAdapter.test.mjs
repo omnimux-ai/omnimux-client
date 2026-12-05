@@ -11,11 +11,7 @@ import { createCompatTestCatalog } from '../../../../../../shared/validation/com
 import { resolveOperationLabel } from '../../../../../../shared/validation/operationLabels.ts';
 import { formatVideoSummary } from './summaryFormatter.ts';
 import {
-  applyPendingVideoParamAdjustment,
-  buildVideoParamTransition,
-  keepCurrentVideoParamValues,
   resolveEffectiveVideoParams,
-  validateAndFallbackVideoParams,
   validateVideoParamsForUi,
 } from './videoParamAdapter.ts';
 
@@ -205,135 +201,6 @@ describe('videoParamAdapter - resolveEffectiveVideoParams (W2)', () => {
     assert.equal(result.hasSoundSupport, false);
     assert.equal(result.sound, false);
   });
-});
-
-describe('videoParamAdapter - validateAndFallbackVideoParams (W2)', () => {
-  it('keeps canonical params.operation when changing model', () => {
-    const next = validateAndFallbackVideoParams(
-      { model: 'old', operation: 'text_to_video', aspectRatio: '9:16', duration: 10, sound: true, resolution: '4K' },
-      klingItem,
-      { catalog, upstreams: [], prompt: '' },
-    );
-    assert.equal(next.model, 'vid-frames');
-    assert.equal(typeof next.operation, 'string');
-    assert.ok(next.operation.length > 0);
-    assert.equal(next.aspectRatio, '9:16');
-    assert.equal(next.resolution, '4K');
-    assert.equal(next.sound, true);
-  });
-
-  it('automatically migrates a sole compatible operation replacement on model switch', () => {
-    const transition = buildVideoParamTransition(
-      { model: 'old', operation: 'obsolete_video_op', aspectRatio: '16:9', duration: 5 },
-      {
-        id: 'replacement-model', label: 'Replacement',
-        parameters: { duration: { options: [{ value: -1 }], defaultValue: -1 } },
-      },
-      {
-        catalog: {
-          source: 'omnimux', text: [], image: [], audio: [], video: [],
-          models: [{
-            id: 'replacement-model', label: 'Replacement', listed: true,
-            parameters: { duration: { options: [{ value: -1 }], defaultValue: -1 } },
-            operations: [{ id: 'video_edit', label: 'Edit', listed: true, output: { type: 'video' }, inputs: [] }],
-          }],
-        },
-      },
-    );
-    assert.equal(transition.params.operation, 'video_edit');
-    assert.equal(transition.pending, undefined);
-    assert.deepEqual(transition.notices, []);
-  });
-
-  it('target schema without resolution/sound keeps dormant values for a reversible switch', () => {
-    const next = validateAndFallbackVideoParams(
-      { model: 'vid-frames', operation: 'text_to_video', aspectRatio: '16:9', duration: 5, resolution: '4K', sound: true },
-      veoItem,
-      { catalog },
-    );
-    assert.equal(next.resolution, '4K');
-    assert.equal(next.sound, true);
-    assert.equal(next.duration, 5);
-  });
-
-  it('model-only transitions retain a legacy operation field unchanged', () => {
-    const next = validateAndFallbackVideoParams(
-      { model: 'old', generationMode: 'reference', aspectRatio: '16:9' },
-      klingItem,
-      { catalog },
-    );
-    assert.equal(next.generationMode, 'reference');
-    assert.equal('operation' in next, false);
-  });
-
-  it('explicit nextOperationId is migrated onto params.operation', () => {
-    const next = validateAndFallbackVideoParams(
-      { model: 'vid-frames' },
-      klingItem,
-      { catalog, nextOperationId: 'text_to_video' },
-    );
-    assert.equal(next.operation, 'text_to_video');
-  });
-
-  it('automatically adjusts Seedance values to target operation schema on transition', () => {
-    const seedanceCatalog = {
-      ...catalog,
-      models: [
-        ...catalog.models,
-        {
-          id: 'seedance-2.5',
-          label: 'Seedance 2.5',
-          family: 'seedance',
-          listed: true,
-          listedOperations: ['seedance-2.5#video_multi_ref', 'seedance-2.5#video_edit'],
-          operations: [
-            {
-              id: 'video_multi_ref', label: '多参考', listed: true,
-              output: { type: 'video' }, inputs: [{ slot: 'prompt', type: 'text', role: 'prompt', source: 'node_field', min: 0, max: 1 }],
-            },
-            {
-              id: 'video_edit', label: '编辑', listed: true,
-              output: { type: 'video' }, inputs: [{ slot: 'prompt', type: 'text', role: 'prompt', source: 'node_field', min: 0, max: 1 }],
-              parameters: {
-                aspectRatio: { options: [{ value: 'adaptive', label: '自适应' }], defaultValue: 'adaptive' },
-                duration: { options: [{ value: -1, label: '自动' }], defaultValue: -1, allowAuto: true },
-                referenceTaskType: { options: [{ value: 'edit', label: '编辑' }], defaultValue: 'edit' },
-                seed: { type: 'integer', range: { min: 0, max: 9 } },
-              },
-            },
-          ],
-        },
-      ],
-    };
-    const oldParams = {
-      model: 'seedance-2.5', operation: 'video_multi_ref', duration: 5,
-      aspectRatio: '16:9', referenceTaskType: 'reference', seed: 42,
-    };
-    const transition = buildVideoParamTransition(oldParams, {
-      id: 'seedance-2.5', label: 'Seedance 2.5', parameters: {},
-    }, { catalog: seedanceCatalog, nextOperationId: 'video_edit' });
-
-    assert.equal(transition.params.operation, 'video_edit');
-    assert.equal(transition.params.duration, -1);
-    assert.equal(transition.params.aspectRatio, 'adaptive');
-    assert.equal(transition.params.referenceTaskType, 'edit');
-    assert.equal(transition.params.seed, 0);
-    assert.equal(transition.params.pendingVideoParamAdjustment, undefined);
-    assert.equal(transition.pending, undefined);
-    assert.deepEqual(transition.notices, []);
-
-    const current = resolveEffectiveVideoParams({
-      params: transition.params,
-      schema: {},
-      modelItem: { id: 'seedance-2.5', label: 'Seedance 2.5', parameters: {} },
-      catalog: seedanceCatalog,
-    });
-    assert.equal(current.duration, -1);
-    assert.equal(current.aspectRatio, 'adaptive');
-    assert.equal(current.referenceTaskType, 'edit');
-    assert.equal(current.seed, 0);
-  });
-
 });
 
 describe('videoParamAdapter - immediate combined-duration validation', () => {

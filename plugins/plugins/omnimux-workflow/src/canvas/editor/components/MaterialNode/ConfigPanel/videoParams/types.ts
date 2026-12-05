@@ -54,7 +54,7 @@ export interface VideoNodeParams {
   returnLastFrame?: boolean;
   webSearch?: boolean;
   nsfwCheck?: boolean;
-  /** Suggested parameter replacements that require explicit user confirmation. */
+  /** Retired adjustment metadata accepted when reading older canvases. */
   pendingVideoParamAdjustment?: PendingVideoParamAdjustment;
   fileUrl?: string;
   linkUrl?: string;
@@ -95,8 +95,6 @@ export interface EffectiveVideoParams {
   returnLastFrame?: boolean;
   webSearch?: boolean;
   nsfwCheck?: boolean;
-  /** Suggested parameter replacements that require explicit user confirmation. */
-  pendingVideoParamAdjustment?: PendingVideoParamAdjustment;
   fileUrl?: string;
   linkUrl?: string;
   firstFrameUrl?: string;
