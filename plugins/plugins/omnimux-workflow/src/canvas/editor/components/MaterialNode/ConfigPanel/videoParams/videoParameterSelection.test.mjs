@@ -91,11 +91,29 @@ test('unknown explicit mode falls back to the default operation (Epic #63 R3)', 
   assert.equal(result.params.operation,'text_to_video');
 
   const firstFrameOnly = { ...catalog.models[1], operations: [catalog.models[1].operations[1]] };
-  const next = transition({ model: 'a', operation: 'unknown' }, b, {
+  const storedControls = { resolution: '480p', duration: 5 };
+  const switchWithTargetHistory = (history) => transition({ model: 'a', operation: 'unknown' }, b, {
     catalog: { ...catalog, models: [catalog.models[0], firstFrameOnly] },
     upstreams: [{ nodeId: 'ref', materialType: 'image', hasMedia: true, availability: 'ready', url: 'https://example.test/ref.png' }],
+    parameterSelections: { version: 1, byModel: { b: history } },
   });
+  const restored = switchWithTargetHistory({
+    lastOperationId: 'first_frame', byOperation: { first_frame: storedControls },
+  });
+  assert.equal(restored.params.model, 'b');
+  assert.equal(restored.params.operation, 'first_frame');
+  assert.equal(restored.params.resolution, '480p');
+  assert.equal(restored.params.duration, 5);
+  assert.deepEqual(restored.errors, []);
+
+  const next = switchWithTargetHistory({
+    lastOperationId: 'text_to_video', byOperation: { text_to_video: storedControls },
+  });
+  assert.equal(next.params.model, 'b');
   assert.equal(next.params.operation, 'first_frame');
+  assert.equal(next.params.resolution, '720p');
+  assert.equal(next.params.duration, 10);
+  assert.equal(next.parameterSelections.byModel.b.lastOperationId, 'first_frame');
   assert.deepEqual(next.errors, []);
 });
 test('schema controls do not capture prompt/media/routing and non-scalar runtime values', () => {
