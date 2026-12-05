@@ -375,8 +375,8 @@ superseded_by: null
 | 取消正在执行或等待中的协作委派链并在必要时通知等待方 | 调度视图 → 取消协作 / `POST /omnimux/bots/works/:workId/cancel` | `omnimux_bot_cancel_work` | L1 | `Implemented` | 否 |
 | 向团队成员投递零唤醒静默便签（仅在目标下次真实唤醒首步附带） | 调度视图 → 静默便签 / `coordination.sqlite` | `omnimux_bot_note` | L1 | `Implemented` | 否 |
 | 列出团队全部 Bot（隐私 Bot 对他人脱敏占位）、实时状态、分组与可见群聊 | Bots 列表 / `GET /omnimux/bots/state` | `omnimux_bot_list` | L2 | `Implemented` | 否 |
-| 仅主 Bot 可用：创建新 Bot（名称、角色、指令、可选模型/思考强度、目录与开场简报） | 新建 Bot / `POST /omnimux/bots/bots` | `omnimux_bot_create` | L1 | `Implemented` | 否 (外部目录走审批) |
-| 修改自身或（主 Bot）非隐私 Bot 的名称、角色、颜色、指令、模型、思考强度与目录 | Bot 设置与编辑 / `PATCH /omnimux/bots/bots/:id` | `omnimux_bot_update` | L1 | `Implemented` | 否 (外部目录走审批) |
+| 仅主 Bot 可用：创建新 Bot（名称、角色、指令、可选模型/思考强度、剪影头像编码、目录与开场简报；省略头像时自动生成） | 新建 Bot / `POST /omnimux/bots/bots` | `omnimux_bot_create` | L1 | `Implemented` | 否 (外部目录走审批) |
+| 修改自身或（主 Bot）非隐私 Bot 的名称、角色、颜色、剪影头像、指令、模型、思考强度与目录 | Bot 设置与编辑 / `PATCH /omnimux/bots/bots/:id` | `omnimux_bot_update` | L1 | `Implemented` | 否 (外部目录走审批) |
 | 仅主 Bot 可用：立即中止目标非隐私 Bot 的运行回合或后台任务并静默记录原因 | 停止 Bot / `POST /omnimux/bots/bots/:id/stop` | `omnimux_bot_stop` | L1 | `Implemented` | 否 |
 | 查询可用于 Bot 的模型清单（含本地 CLI 引擎与思考强度档位） | 模型选择器 / `GET /omnimux/bots/models` | `omnimux_bot_list_models` | L2 | `Implemented` | 否 |
 | 仅主 Bot 可用：新建 2 至 12 名非隐私成员群聊，配置管理员、回复模式、公告与工作目录 | 新建群聊 / `POST /omnimux/bots/groups` | `omnimux_bot_group_create` | L1 | `Implemented` | 否 (外部目录走审批) |

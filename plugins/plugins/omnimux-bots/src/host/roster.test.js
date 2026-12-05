@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { createRosterService } from './roster.js'
+import { avatarFromSeed, encodeAvatarShape, parseAvatarShape } from '../avatar.js'
+import { cleanAvatarInput, createRosterService } from './roster.js'
 import { createRuntimeConfig } from './runtime-config.js'
 import { INITIAL_STATE } from './state.js'
 
@@ -396,4 +397,60 @@ test('updateBot accepts permission: null, deletes bot.permission, and reapplies 
   assert.equal(cleared.permission, undefined)
   assert.equal(state.bots[bot.id].permission, undefined)
   assert.deepEqual(permCalls, [[bot.sessionId, 'read-only']])
+})
+
+test('every new Bot gets a persisted silhouette avatar, explicit codes win, and invalid codes are rejected', async t => {
+  const f = makeRosterFixture(t)
+  const stored = id => Object.values(f.getState().bots).find(bot => bot.id === id)
+
+  const auto = await f.roster.createBot({ name: 'Auto', workspaceId: 'ws-team' })
+  assert.equal(auto.avatar.shape, encodeAvatarShape(avatarFromSeed(auto.id)), 'default avatar derives from the Bot id')
+  assert.ok(parseAvatarShape(stored(auto.id).avatar.shape), 'default avatar is persisted in state')
+
+  const picked = await f.roster.createBot({
+    name: 'Picked',
+    workspaceId: 'ws-team',
+    avatar: { shape: 'g1:cat.halo.scarf.happy' },
+  })
+  assert.equal(picked.avatar.shape, 'g1:cat.halo.scarf.happy')
+
+  const fromTool = await f.roster.createBot({ name: 'ToolMade', workspaceId: 'ws-team', avatar: 'g1:octo.crown.none.focus' })
+  assert.equal(fromTool.avatar.shape, 'g1:octo.crown.none.focus')
+
+  const provisionedBefore = f.calls.filter(call => call[0] === 'provision').length
+  for (const bad of ['g1:ghost.none.none.pill', 'classic', { shape: 'g1:cat.halo' }, { image: 'data:image/png;base64,AAAA' }]) {
+    await assert.rejects(
+      () => f.roster.createBot({ name: `Bad-${Math.random()}`, workspaceId: 'ws-team', avatar: bad }),
+      { code: 'invalid' },
+      JSON.stringify(bad),
+    )
+  }
+  assert.equal(
+    f.calls.filter(call => call[0] === 'provision').length,
+    provisionedBefore,
+    'a rejected avatar must not provision a native session',
+  )
+  assert.equal(Object.values(f.getState().bots).length, 3, 'rejected creations leave no Bot behind')
+})
+
+test('updateBot changes or resets the avatar and rejects malformed codes without side effects', async t => {
+  const f = makeRosterFixture(t)
+  const bot = await f.roster.createBot({ name: 'Shifty', workspaceId: 'ws-team' })
+  const stored = () => Object.values(f.getState().bots).find(item => item.id === bot.id)
+
+  const changed = await f.roster.updateBot({ botId: bot.id, avatar: { shape: 'g1:horn.antenna.stripe.sparkle' } })
+  assert.equal(changed.avatar.shape, 'g1:horn.antenna.stripe.sparkle')
+
+  await assert.rejects(() => f.roster.updateBot({ botId: bot.id, avatar: { shape: 'g1:horn.none' } }), { code: 'invalid' })
+  assert.equal(stored().avatar.shape, 'g1:horn.antenna.stripe.sparkle')
+
+  const reset = await f.roster.updateBot({ botId: bot.id, avatar: null })
+  assert.equal(reset.avatar, undefined)
+  assert.equal(stored().avatar, undefined)
+})
+
+test('cleanAvatarInput normalizes strings and objects and drops legacy image payloads', () => {
+  assert.deepEqual(cleanAvatarInput('  g1:cloud.none.cape.wink '), { shape: 'g1:cloud.none.cape.wink' })
+  assert.deepEqual(cleanAvatarInput({ shape: 'g1:cloud.none.cape.wink', image: 'data:image/png;base64,AAAA' }), { shape: 'g1:cloud.none.cape.wink' })
+  assert.throws(() => cleanAvatarInput(undefined), { code: 'invalid' })
 })

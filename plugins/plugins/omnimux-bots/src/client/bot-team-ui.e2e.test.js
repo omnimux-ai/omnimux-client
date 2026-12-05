@@ -7,6 +7,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import * as esbuild from 'esbuild'
 import { JSDOM } from 'jsdom'
+import { avatarFromSeed, parseAvatarShape } from '../avatar.js'
 import { createBotRuntime } from '../host/index.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -494,6 +495,7 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
           agentPreset: parsedBody.agentPreset,
           permission: parsedBody.permission,
           color: parsedBody.color,
+          avatar: parsedBody.avatar,
           sectionId,
           sessionId,
           segments: [{ sessionId: `${sessionId}-p0`, endedAt: 1700000000000 }],
@@ -2870,4 +2872,182 @@ test('M4 MemoryPanel waitFor handles delayed POST /memory/add without act warnin
   assert.match(h.container.textContent, /竞态写入的新条目/)
   assert.match(h.container.textContent, /延迟保存的首条记忆/)
   assert.equal(h.container.textContent.includes('0 / 8000'), false)
+})
+
+function typeInto(win, el, text) {
+  // The assignment also updates React's value tracker; reset it afterwards so the change reads as a user edit.
+  el.value = text
+  el._valueTracker?.setValue('')
+  el.dispatchEvent(new win.Event('input', { bubbles: true }))
+}
+
+function avatarFixtureSnapshot(bots) {
+  return {
+    revision: 1,
+    bots,
+    mainBotIds: bots.length > 0 ? [bots[0].id] : [],
+    sections: [],
+    rooms: [],
+    privateArchives: [],
+    prefs: {},
+    ownedSessionIds: bots.map(b => b.sessionId),
+    blockedSessionIds: [],
+  }
+}
+
+test('create dialog previews a random avatar, lets every trait be picked, and submits a complete silhouette code', async t => {
+  const h = mountHarness(t)
+  await h.mount()
+  const customBtn = [...h.container.querySelectorAll('.omx-bot-onboard-actions button')][1]
+  await h.act(async () => { customBtn.click() })
+  await h.flush()
+
+  const doc = h.dom.window.document
+  const dialog = doc.querySelector('[role="dialog"]')
+  const preview = dialog.querySelector('.omx-avatar-preview')
+  assert.ok(preview, 'avatar preview is part of the create dialog')
+  assert.ok(parseAvatarShape(`g1:${preview.dataset.shape}.none.none.pill`), 'preview starts with a valid silhouette')
+
+  const press = async label => {
+    const el = [...dialog.querySelectorAll('.omx-avatar-tab, .omx-avatar-tile')].find(b => b.textContent.trim() === label || b.getAttribute('aria-label') === label)
+    assert.ok(el, `missing control ${label}`)
+    await h.act(async () => { el.click() })
+    await h.flush()
+    return el
+  }
+  const catTile = await press('猫耳')
+  assert.equal(catTile.getAttribute('aria-pressed'), 'true')
+  assert.equal(dialog.querySelector('.omx-avatar-preview').dataset.shape, 'cat')
+  await press('配饰')
+  await press('光环')
+  await press('换装')
+  await press('围巾')
+  await press('眼神')
+  await press('开心')
+
+  const nameInput = dialog.querySelector('input[placeholder="输入 Bot 名称"]')
+  await h.act(async () => { typeInto(h.dom.window, nameInput, '头像测试员') })
+  await h.act(async () => { doc.querySelector('button[type="submit"]').click() })
+  await h.flush()
+
+  const req = h.requests.find(r => r.method === 'POST' && r.body?.action === 'createBot')
+  assert.deepEqual(req.body.avatar, { shape: 'g1:cat.halo.scarf.happy' })
+  const row = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes('头像测试员'))
+  assert.equal(row.querySelector('.omx-avatar')?.dataset.shape, 'cat', 'the sidebar row shows the chosen silhouette')
+})
+
+test('create dialog shuffle button replaces the whole avatar and always yields a valid code', async t => {
+  const h = mountHarness(t)
+  await h.mount()
+  const customBtn = [...h.container.querySelectorAll('.omx-bot-onboard-actions button')][1]
+  await h.act(async () => { customBtn.click() })
+  await h.flush()
+  const dialog = h.dom.window.document.querySelector('[role="dialog"]')
+  const shuffle = [...dialog.querySelectorAll('.omx-avatar-picker-head button')].find(b => b.textContent.trim() === '随机')
+  assert.ok(shuffle)
+  const realRandom = Math.random
+  t.after(() => { Math.random = realRandom })
+  let tick = 0
+  Math.random = () => { tick += 0.0618; return tick % 1 }
+  const seen = new Set()
+  for (let i = 0; i < 12; i += 1) {
+    await h.act(async () => { shuffle.click() })
+    await h.flush()
+    seen.add(dialog.querySelector('.omx-avatar-preview').dataset.shape)
+  }
+  assert.ok(seen.size >= 3, `shuffle produced only ${seen.size} silhouettes in 12 clicks`)
+  for (const variant of seen) assert.ok(parseAvatarShape(`g1:${variant}.none.none.pill`))
+})
+
+test('edit dialog shows the derived avatar for legacy Bots, sends nothing when untouched, and saves a changed one', async t => {
+  const legacy = { id: 'bot-legacy', name: '老成员', sessionId: 's-legacy', workDir: '/projects/launch', segments: [], tasks: [] }
+  const h = mountHarness(t, { initialSnapshot: avatarFixtureSnapshot([legacy]) })
+  await h.mount()
+  const row = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes('老成员'))
+  assert.equal(row.querySelector('.omx-avatar')?.dataset.shape, avatarFromSeed('bot-legacy').variant, 'legacy Bot gets a deterministic avatar')
+  await h.act(async () => { row.click() })
+  await h.flush()
+
+  const openEdit = async () => {
+    const editBtn = h.container.querySelector('.omx-bot-inspector-header [aria-label="编辑 Bot"]')
+    await h.act(async () => { editBtn.click() })
+    await h.flush()
+    return h.dom.window.document.querySelector('[role="dialog"]')
+  }
+  let dialog = await openEdit()
+  assert.equal(dialog.querySelector('.omx-avatar-preview').dataset.shape, avatarFromSeed('bot-legacy').variant)
+  await h.act(async () => { h.dom.window.document.querySelector('button[type="submit"]').click() })
+  await h.flush()
+  const untouched = h.requests.find(r => r.method === 'POST' && r.body?.action === 'updateBot')
+  assert.equal(Object.hasOwn(untouched.body, 'avatar'), false, 'saving without touching the avatar must not write one')
+
+  dialog = await openEdit()
+  const hornTile = [...dialog.querySelectorAll('.omx-avatar-tile')].find(b => b.getAttribute('aria-label') === '双角')
+  await h.act(async () => { hornTile.click() })
+  await h.flush()
+  await h.act(async () => { h.dom.window.document.querySelector('button[type="submit"]').click() })
+  await h.flush()
+  const changed = h.requests.filter(r => r.method === 'POST' && r.body?.action === 'updateBot').at(-1)
+  assert.equal(parseAvatarShape(changed.body.avatar.shape).variant, 'horn')
+  assert.equal(h.db.bots[0].avatar.shape, changed.body.avatar.shape)
+})
+
+test('inspector header shows the avatar and the Overview shuffle button saves a new one immediately', async t => {
+  const bot = { id: 'bot-shuffle', name: '换装师', sessionId: 's-shuffle', avatar: { shape: 'g1:classic.none.none.pill' }, segments: [], tasks: [] }
+  const h = mountHarness(t, { initialSnapshot: avatarFixtureSnapshot([bot]) })
+  await h.mount()
+  const row = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes('换装师'))
+  await h.act(async () => { row.click() })
+  await h.flush()
+  assert.ok(h.container.querySelector('.omx-bot-inspector-header .omx-avatar'), 'header avatar')
+
+  const settingsTab = [...h.container.querySelectorAll('[role="tab"]')].find(tab => tab.textContent.includes('设置'))
+  await h.act(async () => { settingsTab.click() })
+  await h.flush()
+  const shuffle = [...h.container.querySelectorAll('.omx-bot-inspector .omx-avatar-picker-head button')].find(b => b.textContent.trim() === '随机')
+  assert.ok(shuffle, 'Overview shuffle button')
+  await h.act(async () => { shuffle.click() })
+  await h.flush()
+  const req = h.requests.filter(r => r.method === 'POST' && r.body?.action === 'updateBot').at(-1)
+  assert.ok(parseAvatarShape(req.body.avatar.shape))
+  assert.equal(h.db.bots[0].avatar.shape, req.body.avatar.shape)
+})
+
+test('inspector shuffle is disabled in a read-only window and never posts', async t => {
+  const bot = { id: 'bot-ro', name: '只读成员', sessionId: 's-ro', segments: [], tasks: [] }
+  const h = mountHarness(t, { initialSnapshot: { ...avatarFixtureSnapshot([bot]), readOnly: true } })
+  await h.mount()
+  const row = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes('只读成员'))
+  await h.act(async () => { row.click() })
+  await h.flush()
+  const settingsTab = [...h.container.querySelectorAll('[role="tab"]')].find(tab => tab.textContent.includes('设置'))
+  await h.act(async () => { settingsTab.click() })
+  await h.flush()
+  const shuffle = [...h.container.querySelectorAll('.omx-bot-inspector .omx-avatar-picker-head button')].find(b => b.textContent.trim() === '随机')
+  assert.equal(shuffle.disabled, true)
+  await h.act(async () => { shuffle.click() })
+  assert.equal(h.requests.some(r => r.method === 'POST' && r.body?.action === 'updateBot'), false)
+})
+
+test('edit dialog does not overwrite an avatar changed elsewhere while it is open', async t => {
+  const bot = { id: 'bot-stale', name: '并发成员', sessionId: 's-stale', workDir: '/projects/launch', avatar: { shape: 'g1:classic.none.none.pill' }, segments: [], tasks: [] }
+  const h = mountHarness(t, { initialSnapshot: avatarFixtureSnapshot([bot]) })
+  await h.mount()
+  const row = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes('并发成员'))
+  await h.act(async () => { row.click() })
+  await h.flush()
+  const editBtn = h.container.querySelector('.omx-bot-inspector-header [aria-label="编辑 Bot"]')
+  await h.act(async () => { editBtn.click() })
+  await h.flush()
+
+  // Another actor (an inspector shuffle or a tool call) changes the avatar while the dialog is open.
+  h.db.bots[0].avatar = { shape: 'g1:octo.crown.bowtie.focus' }
+  await h.act(async () => { h.events.emit('omnimux:bots-changed') })
+  await h.flush()
+
+  await h.act(async () => { h.dom.window.document.querySelector('button[type="submit"]').click() })
+  await h.flush()
+  const save = h.requests.find(r => r.method === 'POST' && r.body?.action === 'updateBot')
+  assert.equal(Object.hasOwn(save.body, 'avatar'), false, 'an untouched avatar must not be written back')
+  assert.equal(h.db.bots[0].avatar.shape, 'g1:octo.crown.bowtie.focus')
 })
