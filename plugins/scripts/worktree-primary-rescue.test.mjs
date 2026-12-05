@@ -92,7 +92,8 @@ function createFixture(t, { withContract = true, scriptLayout = 'plugins/scripts
 
   git('add', '.')
   git('-c', 'commit.gpgsign=false', 'commit', '-m', 'seed')
-  git('remote', 'add', 'origin', remote)
+  git('config', `url.${remote}.insteadOf`, 'https://github.com/example/fixture.git')
+  git('remote', 'add', 'origin', 'https://github.com/example/fixture.git')
   git('push', '-u', 'origin', 'HEAD')
 
   const pushRemoteCommit = (files, message = 'remote update') => {

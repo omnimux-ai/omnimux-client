@@ -9,6 +9,12 @@ import { restartDevApp, verifiedDevAppPids, verifiedDevMainPids, devLaunchEnv } 
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
+function addFixtureOrigin(git, remote) {
+  const url = 'https://github.com/example/fixture.git'
+  git('config', `url.${remote}.insteadOf`, url)
+  git('remote', 'add', 'origin', url)
+}
+
 for (const scenario of ['missing-pr', 'open-pr', 'wrong-head', 'merged-pr', 'merged-pr-missing-merge-commit']) {
   test(`worktree ship ${scenario}: require the matching merged PR and retain acceptance workspace`, () => {
     const fixture = mkdtempSync(join(tmpdir(), 'omnimux-ship-'))
@@ -28,7 +34,7 @@ for (const scenario of ['missing-pr', 'open-pr', 'wrong-head', 'merged-pr', 'mer
       writeFileSync(join(repo, '.gitignore'), '.worktrees/\n')
       git('add', '.')
       git('commit', '-m', 'seed')
-      git('remote', 'add', 'origin', remote)
+      addFixtureOrigin(git, remote)
       git('push', '-u', 'origin', 'main')
       const before = git('rev-parse', 'HEAD')
       const worktree = join(repo, '.worktrees/common-feature')
@@ -75,7 +81,7 @@ test('worktree ship --keep-worktree: retain worktree when explicitly requested',
     writeFileSync(join(repo, '.gitignore'), '.worktrees/\n')
     git('add', '.')
     git('commit', '-m', 'seed')
-    git('remote', 'add', 'origin', remote)
+    addFixtureOrigin(git, remote)
     git('push', '-u', 'origin', 'main')
     const worktree = join(repo, '.worktrees/keep-feature')
     git('worktree', 'add', '-b', 'agent/keep-feature', worktree)
@@ -116,7 +122,7 @@ test('worktree ship auto-triggers materialization when plugins are modified', ()
     writeFileSync(join(repo, 'scripts/sync-to-app.sh'), '#!/bin/sh\necho "SYNC_CALLED: $*" > sync_receipt.txt\n', { mode: 0o755 })
     git('add', '.')
     git('commit', '-m', 'seed')
-    git('remote', 'add', 'origin', remote)
+    addFixtureOrigin(git, remote)
     git('push', '-u', 'origin', 'main')
 
     const worktree = join(repo, '.worktrees/plugin-feature')
@@ -441,7 +447,7 @@ for (const [label, changedFile, expectRestart] of [
       )
       git('add', '.')
       git('commit', '-m', 'seed')
-      git('remote', 'add', 'origin', remote)
+      addFixtureOrigin(git, remote)
       git('push', '-u', 'origin', 'main')
 
       const worktree = join(repo, '.worktrees/plugin-feature')
@@ -497,18 +503,19 @@ function mergedRepo(label) {
   )
   git('add', '.')
   git('commit', '-m', 'seed')
-  git('remote', 'add', 'origin', remote)
+  addFixtureOrigin(git, remote)
   git('push', '-u', 'origin', 'main')
   return { fixture, repo, bin, git }
 }
 
-function mockCleanupPr(bin, { head, merge = head, branch = 'agent/plugin-feature', number = 2539, parallel = [], apiStatus = 0 }) {
+function mockCleanupPr(bin, { head, merge = head, branch = 'agent/plugin-feature', number = 2539, parallel = [], apiStatus = 0, targetStatus = 0 }) {
   const metadata = ['MERGED', branch, head, 'main', merge].join('\t')
   const associations = parallel.map((entry) => entry.join('\t')).join('\n')
   writeFileSync(join(bin, 'gh'), `#!/bin/sh
 case "$*" in
   *'--json state -q .state'*) printf '%s\\n' MERGED ;;
-  'pr view ${number} '*mergeCommit,url*) printf '%s\\t%s\\n' '${metadata}' 'https://github.com/example/fixture/pull/${number}' ;;
+  'pr view ${number} --repo github.com/example/fixture '*) printf '%s\\n' '${metadata}'; exit ${targetStatus} ;;
+  'pr view ${number} '*mergeCommit,url*) printf '%s\\t%s\\n' '${metadata}' "https://github.com/\${GH_REPO:-example/fixture}/pull/${number}" ;;
   'pr view ${number} '*) printf '%s\\n' '${metadata}' ;;
   api\\ *) printf '%s\\n' '${associations}'; exit ${apiStatus} ;;
   *) exit 70 ;;
@@ -562,11 +569,24 @@ function squashedCleanupFixture(t, scenario) {
   git('add', filename)
   git('commit', '-m', 'squashed task PR')
   const merge = git('rev-parse', 'HEAD')
-  if (scenario !== 'merge absent from remote target') git('push', 'origin', 'main')
+  if (scenario === 'merge only on a side parent') {
+    const sideTarget = join(repo, '.worktrees/side-target')
+    git('worktree', 'add', '-b', 'agent/side-target', sideTarget, base)
+    git('-C', sideTarget, 'merge', '--no-ff', '--no-edit', '--strategy=ours', merge)
+    git('-C', sideTarget, 'push', 'origin', 'HEAD:main')
+  } else if (scenario !== 'merge absent from remote target') {
+    git('push', 'origin', 'main')
+  }
+  if (scenario === 'valid SSH remote') {
+    const sshUrl = 'git@github.com:example/fixture.git'
+    git('config', '--add', `url.${join(fixture, 'origin.git')}.insteadOf`, sshUrl)
+    git('remote', 'set-url', 'origin', sshUrl)
+  }
 
-  const parallel = [[parallelCommit, 'example/fixture', 'main', 80]]
+  const baseRepository = scenario === 'foreign PR only' ? 'other/fixture' : 'example/fixture'
+  const parallel = [[parallelCommit, baseRepository, 'main', 80]]
   if (scenario !== 'missing parallel PR') {
-    const targetRepository = scenario === 'parallel PR in another repository' ? 'other/fixture' : 'example/fixture'
+    const targetRepository = scenario === 'parallel PR in another repository' ? 'other/fixture' : baseRepository
     const targetBranch = scenario === 'parallel PR on another base' ? 'release' : 'main'
     parallel.push([secondParallelCommit, targetRepository, targetBranch, 81])
   }
@@ -576,6 +596,7 @@ function squashedCleanupFixture(t, scenario) {
     merge,
     parallel,
     apiStatus: scenario === 'parallel lookup failed' ? 42 : 0,
+    targetStatus: scenario === 'foreign PR only' ? 44 : 0,
     number: 82,
   })
 
@@ -600,6 +621,7 @@ function squashedCleanupFixture(t, scenario) {
       encoding: 'utf8',
       env: Object.assign({}, process.env, {
         PATH: `${bin}:${process.env.PATH}`,
+        GH_REPO: scenario === 'foreign PR only' || scenario === 'valid SSH remote' ? 'other/fixture' : undefined,
         OMNIMUX_SAG_INDEX: '0',
         OMNIMUX_DEV_SNAPSHOT: join(fixture, 'absent-dev'),
       }),
@@ -629,6 +651,8 @@ test('verified squash cleanup (ship): valid same-file parallel PR', (t) =>
   assertSquashCleanup(t, 'ship', 'valid same-file parallel PR'))
 test('verified squash cleanup (remove): valid same-file parallel PR', (t) =>
   assertSquashCleanup(t, 'remove', 'valid same-file parallel PR'))
+test('verified squash cleanup (remove): valid SSH remote', (t) =>
+  assertSquashCleanup(t, 'remove', 'valid SSH remote'))
 test('verified squash cleanup (remove): detached at landed commit', (t) =>
   assertSquashCleanup(t, 'remove', 'detached at landed commit'))
 test('verified squash cleanup (ship): wrong landed patch', (t) =>
@@ -651,6 +675,10 @@ test('verified squash cleanup (remove): wrong PR head', (t) =>
   assertSquashCleanup(t, 'remove', 'wrong PR head', /does not match the final head of PR/))
 test('verified squash cleanup (remove): merge absent from remote target', (t) =>
   assertSquashCleanup(t, 'remove', 'merge absent from remote target', /not in origin\/main/))
+test('verified squash cleanup (remove): merge only on a side parent', (t) =>
+  assertSquashCleanup(t, 'remove', 'merge only on a side parent', /outside the target first-parent history/))
+test('verified squash cleanup (remove): foreign PR only', (t) =>
+  assertSquashCleanup(t, 'remove', 'foreign PR only', /cannot read PR #82/))
 test('verified squash cleanup (remove): branch checked out elsewhere', (t) =>
   assertSquashCleanup(t, 'remove', 'branch checked out elsewhere', /cannot confirm the detached task owns/))
 test('verified squash cleanup (ship): locked worktree', (t) =>
@@ -1050,7 +1078,7 @@ function shipRepoWithSyncScript(label, syncScript, extraEnv = {}) {
   writeFileSync(join(repo, 'scripts/sync-to-app.sh'), syncScript, { mode: 0o755 })
   git('add', '.')
   git('commit', '-m', 'seed')
-  git('remote', 'add', 'origin', remote)
+  addFixtureOrigin(git, remote)
   git('push', '-u', 'origin', 'main')
 
   const worktree = join(repo, '.worktrees/plugin-feature')
@@ -1179,7 +1207,7 @@ test('ship 删除工作树后清理该工作树的 SAG 隔离索引（Issue #406
     writeFileSync(join(repo, '.gitignore'), '.worktrees/\n')
     git('add', '.')
     git('commit', '-m', 'seed')
-    git('remote', 'add', 'origin', remote)
+    addFixtureOrigin(git, remote)
     git('push', '-u', 'origin', 'main')
     const worktree = join(repo, '.worktrees/sag-feature')
     git('worktree', 'add', '-b', 'agent/sag-feature', worktree)
@@ -1244,7 +1272,7 @@ function sagFixture(prefix) {
   writeFileSync(join(repo, '.gitignore'), '.worktrees/\n')
   git('add', '.')
   git('commit', '-m', 'seed')
-  git('remote', 'add', 'origin', remote)
+  addFixtureOrigin(git, remote)
   git('push', '-u', 'origin', 'main')
   writeFileSync(
     join(bin, 'sag-worktree'),

@@ -1,6 +1,6 @@
 # 工作树合入核对与清理
 
-[收尾规则 #670](https://github.com/omnimux-ai/omnimux-client/pull/670) 来自 [#665 的实际交付](https://github.com/omnimux-ai/omnimux-client/pull/665)。`ship` 和 `remove --pr` 共用核对逻辑。先确认本地任务分支与最终 PR head 一致，实际合入提交已进入新鲜的远端目标分支，再比较 Git 树 ID。
+[收尾规则 #670](https://github.com/omnimux-ai/omnimux-client/pull/670) 来自 [#665 的实际交付](https://github.com/omnimux-ai/omnimux-client/pull/665)。`ship` 和 `remove --pr` 共用核对逻辑。PR 查询以 Git 配置的目标远端仓库为准。先确认本地任务分支与最终 PR head 一致，并核实实际合入提交位于最新远端目标的第一父提交链上，再比较 Git 树 ID。
 
 整树有差异时，在实际合入提交第一父提交上无冲突重放最终 PR head，比较重放与合入的树 ID。沿共同基线至该第一父提交的第一父链，对每笔提交查询关联 PR，核对其已合入状态、实际合入 SHA、目标仓库及目标分支。[GitHub 提交关联 PR 接口](https://docs.github.com/en/rest/commits/commits#list-pull-requests-associated-with-a-commit)
 
@@ -15,6 +15,14 @@
 - 属性用例：`plugins/scripts/worktree-delivery.test.mjs`
 - 撤回后失败：用 `837f26a1` 的脚本运行 `verified squash cleanup (remove): wrong landed patch` 用例。`remove --pr` 对错误合入树返回 0 并删除工作树与分支，触发预期退出码为 1 的断言失败。
 - 恢复后通过：同一用例中，`remove --pr` 因合入树与重放结果不一致返回 1，任务目录、工作树登记和原分支 SHA 均保留，断言全部通过。
+
+### 默认 GitHub 仓库或旁支历史误充合入证据
+
+- 输入范围：Git 目标远端和 `gh` 默认仓库指向不同仓库的任务，以及合入 SHA 只通过第二父提交进入目标历史的任务。
+- 性质：只有来自 Git 目标仓库的 PR，且实际合入 SHA 位于目标分支的第一父提交链上，才可能清理。默认仓库中的同编号 PR 或旁支中的祖先关系都不能通过。
+- 属性用例：`plugins/scripts/worktree-delivery.test.mjs`
+- 撤回后失败：在 `67177b98` 上运行 `foreign PR only` 与 `merge only on a side parent` 两个用例。两个命令均返回 0 并清理，触发预期退出码为 1 的断言失败。
+- 恢复后通过：同一组用例中，外仓 PR 查询和旁支合入检查分别返回 1，原工作树目录、Git 登记与分支 SHA 均保留。
 
 ## 旧标准变更
 

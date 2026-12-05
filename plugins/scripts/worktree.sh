@@ -767,15 +767,35 @@ sync_cleanup_primary() {
     || die "primary checkout could not align with the verified target; worktree and branch retained"
 }
 
+cleanup_github_repository() {
+  local urls url repository
+  # Git fetch uses the first configured URL. Keep its repository identity even
+  # when insteadOf rewrites the transport to an SSH endpoint or a mirror.
+  urls=$(git -C "${PRIMARY_ROOT}" config --get-all "remote.${REMOTE}.url") \
+    || die "cannot identify the GitHub repository for remote ${REMOTE}"
+  url="${urls%%$'\n'*}"
+  case "${url}" in
+    https://*) repository="${url#https://}" ;;
+    ssh://git@*) repository="${url#ssh://git@}" ;;
+    git@*:*) url="${url#git@}"; repository="${url%%:*}/${url#*:}" ;;
+    *) die "remote ${REMOTE} needs a GitHub URL to verify merged PRs" ;;
+  esac
+  repository="${repository%/}"
+  repository="${repository%.git}"
+  [[ "${repository}" =~ ^[a-zA-Z0-9.-]+/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]] \
+    || die "cannot identify the GitHub repository for remote ${REMOTE}"
+  printf '%s\n' "${repository}"
+}
+
 verified_pr_checkout() {
-  local wt="$1" task="$2" number="$3"
-  local info state branch head base merge url checkout attached branch_tip
+  local wt="$1" task="$2" number="$3" repository="$4"
+  local info state branch head base merge checkout attached branch_tip
   command -v gh >/dev/null 2>&1 || die "gh is required to verify PR #${number}; worktree and branch retained"
   say "verifying GitHub PR #${number} merge state and task revision..." >&2
-  info=$(gh pr view "${number}" --json state,headRefName,headRefOid,baseRefName,mergeCommit,url \
-    --jq '[.state, .headRefName, .headRefOid, .baseRefName, (.mergeCommit.oid // ""), .url] | @tsv') \
+  info=$(gh pr view "${number}" --repo "${repository}" --json state,headRefName,headRefOid,baseRefName,mergeCommit \
+    --jq '[.state, .headRefName, .headRefOid, .baseRefName, (.mergeCommit.oid // "")] | @tsv') \
     || die "cannot read PR #${number}; worktree and branch retained"
-  IFS=$'\t' read -r state branch head base merge url <<< "${info}"
+  IFS=$'\t' read -r state branch head base merge <<< "${info}"
   [ "${state}" = "MERGED" ] || die "PR #${number} is [${state}], not MERGED"
   [ "${base}" = "${DEFAULT_BRANCH}" ] || die "PR #${number} does not target ${DEFAULT_BRANCH}"
   [[ "${head}" =~ ^[0-9a-f]{40}$ && "${merge}" =~ ^[0-9a-f]{40}$ ]] \
@@ -796,14 +816,20 @@ verified_pr_checkout() {
     [[ "${branch##*/}" =~ ${task_branch} ]] && { [ "${checkout}" = "${head}" ] || [ "${checkout}" = "${merge}" ]; } \
       || die "PR #${number} does not match this detached task checkout"
   fi
-  printf '%s\t%s\t%s\t%s\t%s\n' "${branch}" "${head}" "${merge}" "${checkout}" "${url}"
+  printf '%s\t%s\t%s\t%s\n' "${branch}" "${head}" "${merge}" "${checkout}"
 }
 
 verify_cleanup_landing() {
-  local number="$1" head="$2" merge="$3" target="$4" url="$5"
-  local head_tree landed_tree parent replay base history
+  local number="$1" head="$2" merge="$3" target="$4" github_repo="$5"
+  local head_tree landed_tree parent replay base history next_on_target
   git -C "${PRIMARY_ROOT}" merge-base --is-ancestor "${merge}" "${target}" \
     || die "merge commit ${merge} of PR #${number} is not in ${REMOTE}/${DEFAULT_BRANCH}; worktree and branch retained"
+  if [ "${merge}" != "${target}" ]; then
+    next_on_target=$(git -C "${PRIMARY_ROOT}" rev-list --first-parent --reverse "${merge}..${target}" | sed -n '1p') \
+      || die "cannot verify the target history of PR #${number}"
+    [ -n "${next_on_target}" ] && [ "$(git -C "${PRIMARY_ROOT}" rev-parse --verify "${next_on_target}^1")" = "${merge}" ] \
+      || die "merge commit ${merge} is outside the target first-parent history; worktree and branch retained"
+  fi
   head_tree=$(git -C "${PRIMARY_ROOT}" rev-parse --verify "${head}^{tree}") || die "cannot read PR head tree"
   landed_tree=$(git -C "${PRIMARY_ROOT}" rev-parse --verify "${merge}^{tree}") || die "cannot read landed tree"
   if [ "${head_tree}" = "${landed_tree}" ]; then
@@ -826,10 +852,7 @@ verify_cleanup_landing() {
     || die "cannot read the first-parent history for PR #${number}"
   local previous="${base}" commit first matches response
   if [ -n "${history}" ]; then
-    local github_pr_url='^https://([a-zA-Z0-9.-]+)/([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+)/pull/([1-9][0-9]*)$'
-    [[ "${url}" =~ ${github_pr_url} ]] && [ "${BASH_REMATCH[3]}" = "${number}" ] \
-      || die "cannot identify the target repository of PR #${number}"
-    local host="${BASH_REMATCH[1]}" repository="${BASH_REMATCH[2]}"
+    local host="${github_repo%%/*}" repository="${github_repo#*/}"
     while IFS= read -r commit; do
       first=$(git -C "${PRIMARY_ROOT}" rev-parse --verify "${commit}^1") \
         || die "cannot verify first parent of ${commit}"
@@ -922,11 +945,12 @@ cmd_ship() {
     die "primary checkout is not clean for materialization (paths above); run: bash plugins/scripts/worktree.sh rescue-primary to move them into an isolated worktree before shipping"
   fi
 
-  local record branch pr_head pr_merge checkout pr_url target
-  record=$(verified_pr_checkout "${wt}" "${task}" "${pr_number}") || exit 1
-  IFS=$'\t' read -r branch pr_head pr_merge checkout pr_url <<< "${record}"
+  local record branch pr_head pr_merge checkout github_repo target
+  github_repo=$(cleanup_github_repository) || exit 1
+  record=$(verified_pr_checkout "${wt}" "${task}" "${pr_number}" "${github_repo}") || exit 1
+  IFS=$'\t' read -r branch pr_head pr_merge checkout <<< "${record}"
   target=$(fetch_cleanup_target) || exit 1
-  verify_cleanup_landing "${pr_number}" "${pr_head}" "${pr_merge}" "${target}" "${pr_url}"
+  verify_cleanup_landing "${pr_number}" "${pr_head}" "${pr_merge}" "${target}" "${github_repo}"
   sync_cleanup_primary "${target}"
 
   # 物化范围必须跟随本 PR 的合并提交，且只取相对第一父提交的差异：同一次 Merge
@@ -966,15 +990,16 @@ cmd_remove() {
     shift
   done
 
-  local wt branch pr_head pr_merge checkout pr_url target record
+  local wt branch pr_head pr_merge checkout github_repo target record
   validate_task "${task}"
   wt="$(resolve_worktree_dir "${task}")" || exit 1
   require_clean_task_worktree "${wt}" || exit 1
   target=$(fetch_cleanup_target) || exit 1
   if [ -n "${pr_number}" ]; then
-    record=$(verified_pr_checkout "${wt}" "${task}" "${pr_number}") || exit 1
-    IFS=$'\t' read -r branch pr_head pr_merge checkout pr_url <<< "${record}"
-    verify_cleanup_landing "${pr_number}" "${pr_head}" "${pr_merge}" "${target}" "${pr_url}"
+    github_repo=$(cleanup_github_repository) || exit 1
+    record=$(verified_pr_checkout "${wt}" "${task}" "${pr_number}" "${github_repo}") || exit 1
+    IFS=$'\t' read -r branch pr_head pr_merge checkout <<< "${record}"
+    verify_cleanup_landing "${pr_number}" "${pr_head}" "${pr_merge}" "${target}" "${github_repo}"
   else
     branch=$(git -C "${wt}" symbolic-ref --quiet --short HEAD) \
       || die "a detached worktree requires --pr <merged-pr-number>"

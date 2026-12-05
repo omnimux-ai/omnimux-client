@@ -36,7 +36,8 @@ function createFixture(t, { withContract }) {
   writeFileSync(join(repo, 'scripts/sync-to-app.sh'), '#!/bin/sh\necho "SYNC_CALLED: $*" >> sync_receipt.txt\n', { mode: 0o755 })
   git('add', '.')
   git('commit', '-m', 'seed')
-  git('remote', 'add', 'origin', remote)
+  git('config', `url.${remote}.insteadOf`, 'https://github.com/example/fixture.git')
+  git('remote', 'add', 'origin', 'https://github.com/example/fixture.git')
   git('push', '-u', 'origin', 'HEAD')
 
   const addSubmoduleDrift = () => {

@@ -65,7 +65,9 @@ OmniMux 自行编写的插件代码采用 **[AGPL-3.0](LICENSE)**，另附 [NOTI
 3. 合入后快进本地 `main`，保留已有的未提交改动。涉及已安装插件时，从对齐最新 `origin/main` 的干净检出进入 `app/`，执行 `corepack yarn omnimux:sync <插件名>`。物化预检自行准备临时 `DSH_HOME`。需要重新加载宿主时执行 `corepack yarn omnimux:restart dev`。
 4. 桌面 Bot 核对运行中的 Dev 与物化产物的指纹，重走受影响流程并记录结果。负责合并的 Agent 在原任务中跟到复核通过，保留证据后清理任务工作树。
 
-保存验收证据后，在主检出运行 `bash plugins/scripts/worktree.sh remove <任务名> --pr <编号>` 清理已压缩合并的任务。`ship <任务名> --pr <编号>` 在同步和物化成功后也使用同一套合入核对。整树有差异时，脚本先在合入提交的第一父提交上重放，再逐项确认并行 PR 的归因。核对失败时保留工作树和本地分支。批量 `clean` 只处理已进入远端目标分支提交历史的任务。清理使用 `git worktree remove` 和 `git branch -d`，禁止强删。
+保存验收证据后，在主检出运行 `bash plugins/scripts/worktree.sh remove <任务名> --pr <编号>` 清理已压缩合并的任务。`ship <任务名> --pr <编号>` 使用同一套合入核对，同步和物化成功后再清理。PR 查询使用 Git 配置的目标远端仓库，实际合入提交须位于远端目标分支的第一父提交链上。
+
+整树有差异时，脚本先在合入提交的第一父提交上重放，再逐项确认并行 PR 的归因。核对失败时保留工作树和本地分支。批量 `clean` 只处理已进入远端目标分支提交历史的任务。清理使用 `git worktree remove` 和 `git branch -d`，禁止强删。
 
 合前测试使用隔离环境，共享 Dev 只接收已合入的版本。纯开发文档无需安装或重启应用。生产 `~/.omnimux`、`--prod`、`--all` 与正式发布须另获授权。
 
