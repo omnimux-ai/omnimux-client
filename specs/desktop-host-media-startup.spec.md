@@ -13,3 +13,8 @@ Clip 在注册工具时导入约 4.1 MiB 的无界面编辑模块。打包版 El
 - Clip 工具注册和读取已有项目时未加载无界面编辑引擎。第一次无界面编辑加载引擎并保存可重新读取的结果。
 - 视频服务注册时不运行 FFmpeg 或 FFprobe。首次处理发现缺失后，安装二进制可重试，并发请求共享探测，卸载取消探测和排队的处理。
 - 原版和候选版在相同 macOS arm64 机器上用同一模拟网关、同一已登录工作负载完成 20 对完整重启，交替运行顺序。比较端到端 P50、P90、启动期间峰值与可操作后 10 秒的进程树 RSS。只有端到端与配对统计支持稳定收益时才合入。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux-video/src/engine/ux-overhaul-video.test.js` :: `plugin entry re-probes ffmpeg asynchronously once via single-flight when startup binary was missing`
+  原用例验证缺失时返回错误、补装后并发调用共享一次探测。新用例保留这些断言，并在视频服务注册前预置可执行的 FFmpeg，用日志证实注册阶段未发起探测，首次请求确实探测，补装 FFprobe 后才恢复。旧实现会因启动时已写入探测日志而失败。
