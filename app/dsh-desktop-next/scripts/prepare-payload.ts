@@ -1,5 +1,6 @@
 import { prepareCuaNative, prepareCuaWindowsNative } from './upstream-family.ts'
 /** Materialize the Next payload independently of Electron Builder, then seal it. */
+import { spawnSync } from 'node:child_process'
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -12,6 +13,7 @@ import { DESKTOP_RUNTIME_FILE, physicalPayload, sealPayloadAsync, type DesktopRu
 import { packagingStep, packagingStepSync } from './packaging-step.ts'
 import { windowsCodePayload, writeWindowsCodeFiles } from './windows-asar-unpack.ts'
 import { windowsArchitecture } from './windows-architecture.ts'
+import { pluginReleaseChannel } from './build-info.mjs'
 
 /**
  * Shell entries copied beside the dependency tree; `package.json` is written separately. OmniMux ships
@@ -362,6 +364,7 @@ export interface PreparePayloadOptions {
   readonly output: string
   readonly target: NextPackagingTarget
   readonly electronVersion: string
+  readonly buildChannel?: string | undefined
   /** Manifest fields electron-builder would merge into the application manifest, such as a drill version. */
   readonly extraMetadata?: Readonly<Record<string, unknown>>
   readonly log?: (message: string) => void
@@ -453,6 +456,16 @@ export async function preparePayload(options: PreparePayloadOptions): Promise<De
   packagingStepSync('payload:copy-dependencies', () => {
     for (const pkg of closure) copyPackage(pkg, modules, target)
   })
+  const hub = closure.find(pkg => pkg.destination === 'omnimux')
+  if (hub !== undefined) {
+    packagingStepSync('payload:build-omnimux-client', () => {
+      const channel = pluginReleaseChannel(options.buildChannel)
+      const result = spawnSync(process.execPath, [join(hub.source, 'scripts', 'build-client.mjs'),
+        '--package-dir', join(modules, hub.destination), '--release-channel', channel], { stdio: 'inherit' })
+      if (result.error) throw result.error
+      if (result.status !== 0) throw new Error(`Next payload: OmniMux ${channel} client build exited with ${String(result.status)}`)
+    })
+  }
   log(`Materialized ${String(closure.length)} packages for ${target.platform} ${target.archs.join('/')}`)
   const transform = createTransformer(output, {}, undefined)
   const manifestPaths: string[] = []
@@ -501,6 +514,7 @@ if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(
     desktopRoot, output: join(desktopRoot, ...payloadDir((values.platform ?? process.platform) as NodeJS.Platform).split('/')),
     target: nextPackagingTarget((values.platform ?? process.platform) as NodeJS.Platform, process.arch, (values.arch as MacPackageArch | undefined) ?? process.env),
     electronVersion: electronVersion(desktopRoot),
+    buildChannel: process.env.DSH_BUILD_CHANNEL,
     ...(values.version === undefined ? {} : { extraMetadata: { version: values.version } }),
     log: message => console.log(message),
   })

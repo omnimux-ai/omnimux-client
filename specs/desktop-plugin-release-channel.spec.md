@@ -1,0 +1,21 @@
+# 桌面安装包的插件渠道
+
+正式包的新装和升级用户打开侧栏「更多」时只看到正式渠道允许的入口。Host 同时采用正式渠道的工具门禁。Dev 包继续显示可用的内测入口。
+
+## 回归验证
+
+### 正式安装包的 Alpha 菜单入口
+
+- 输入范围：默认正式打包和 `package:dev` 两类桌面载荷，使用开发渠道构建的中枢客户端作为初始输入。
+- 性质：封包前客户端与 Host 同时使用目标渠道。正式包的 Alpha 菜单为空，Dev 保留移动设备入口，源插件的标记和客户端字节保持原值。
+- 属性用例：`app/dsh-desktop-next/tests/prepare-payload.spec.ts`
+- 撤回后失败：运行 `corepack yarn vitest run tests/prepare-payload.spec.ts -t 'keeps the Host and More menu'`，旧正式载荷返回 `['omnimux-device']`，预期为空。Dev 样本通过，命令退出 1。
+- 恢复后通过：运行同一测试，正式载荷 Alpha 入口为 0，Dev 保留 1 个 Alpha 入口。与 Dev 打包、构建信息和渠道单测联跑共 37 项通过。
+
+### 正式环境物化的客户端渠道
+
+- 输入范围：一次性正式 Profile 中单独同步中枢，初始客户端内联值为 `development`。
+- 性质：物化副本的 Host 标记和前端内联渠道都为 `production`，原客户端字节保持原值。
+- 属性用例：`plugins/scripts/sync-release-policy.test.mjs`
+- 撤回后失败：运行 `node --test --test-name-pattern 'materializes the Host and compiled' plugins/scripts/sync-release-policy.test.mjs`，副本前端实际值为 `development`，断言预期为 `production`，命令退出 1。
+- 恢复后通过：同一命令通过，物化副本的两处渠道均为 `production`，原客户端未被改写。

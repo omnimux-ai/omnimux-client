@@ -531,21 +531,29 @@ EOF
     local name="$1" src="$2" dst="$MANAGED_SOURCE_ROOT/$1"
     local needs_kit
     needs_kit=$(source_declares_dsh_ui_kit "$src/package.json" "$PACKAGE_ROOT")
-    mkdir -p "$dst"
-    rsync -aL --delete \
-      --exclude node_modules \
-      --exclude '*.test.js' \
-      --exclude '*.spec.js' \
-      "$src/" "$dst/"
-    if [ "$name" = "omnimux" ]; then
-      mkdir -p "$dst/src"
-      node - "$dst/src/release-channel.json" "$RELEASE_CHANNEL" <<'EOF'
+    (
+      staged_release=""
+      rsync_filters=(--exclude node_modules --exclude '*.test.js' --exclude '*.spec.js')
+      trap 'if [ -n "$staged_release" ]; then rm -rf -- "$staged_release"; fi' EXIT
+      if [ "$name" = "omnimux" ] && [ "$RELEASE_CHANNEL" = "production" ] && [ -f "$src/lib/client.js" ]; then
+        staged_release="$(mktemp -d)"
+        node "$src/scripts/build-client.mjs" --package-dir "$staged_release" --release-channel "$RELEASE_CHANNEL"
+        rsync_filters+=(--exclude '/lib/client.js' --exclude '/lib/generation-core.js' --exclude '/src/release-channel.json')
+      fi
+      mkdir -p "$dst"
+      rsync -aL --delete "${rsync_filters[@]}" "$src/" "$dst/"
+      if [ -n "$staged_release" ]; then
+        rsync -r --ignore-times "$staged_release/" "$dst/"
+      elif [ "$name" = "omnimux" ]; then
+        mkdir -p "$dst/src"
+        node - "$dst/src/release-channel.json" "$RELEASE_CHANNEL" <<'EOF'
 const fs = require('fs')
 const [file, channel] = process.argv.slice(2)
 if (!['development', 'production'].includes(channel)) throw new Error(`invalid release channel: ${channel}`)
 fs.writeFileSync(file, JSON.stringify({ channel }, null, 2) + '\n', 'utf8')
 EOF
-    fi
+      fi
+    )
     if [ "$needs_kit" = "1" ]; then
       node - "$dst/package.json" <<'EOF'
 const fs = require('fs')

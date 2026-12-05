@@ -39,6 +39,7 @@ export interface PackagedProfileScenario {
     readonly bundleCount: number
     readonly documentLanguage: string
     readonly expectedDocumentLanguage?: 'en' | 'zh-CN'
+    readonly alphaMenuEntries: number
     readonly catalogPricingRequests: number
   }>
 }
@@ -153,6 +154,20 @@ export async function runPackagedProfileSmoke(
               assert.equal(documentLanguage, freshDocumentLanguage)
             }
 
+            stage = 'more-menu'
+            const more = rail.locator('[data-omnimux-rail-item="more"]')
+            const imageGeneration = page.locator('[data-omnimux-more-item="image-generation"]:visible').first()
+            await more.click()
+            await imageGeneration.waitFor({ state: 'visible', timeout: 10_000 })
+            const alphaMenuEntries = await page.locator(
+              '.omnimux-nav-rail-more-alpha:visible, .omnimux-explore-more-alpha:visible',
+            ).count()
+            assert.equal(alphaMenuEntries, 0, 'Stable More menu shows Alpha badges')
+            assert.equal(await page.locator('[data-omnimux-more-item="device"]:visible').count(), 0,
+              'Stable More menu shows the Alpha mobile devices entry')
+            await page.keyboard.press('Escape')
+            await imageGeneration.waitFor({ state: 'hidden', timeout: 10_000 })
+
             stage = 'catalog-refresh'
             if (countCatalogPricingRequests() === 0) {
               // A warm cache may omit the startup request. Use the Models Settings refresh action through the Host.
@@ -185,6 +200,7 @@ export async function runPackagedProfileSmoke(
               bundleCount: bundles.length,
               documentLanguage,
               expectedDocumentLanguage,
+              alphaMenuEntries,
               catalogPricingRequests,
             })
           } catch (error) {
