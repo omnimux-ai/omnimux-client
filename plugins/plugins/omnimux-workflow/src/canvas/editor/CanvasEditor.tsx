@@ -229,7 +229,6 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   const { screenToFlowPosition, fitView, zoomTo, setCenter } = useReactFlow();
   const reactFlowInstance = useReactFlow();
   const { nodes, edges, onNodesChange, onEdgesChange } = useGraphStore();
-  // 右键钻取面板底部的 ComfyUI 工作流入口（Issue 3669）读同一份 transfer store。
   const applyCanvasInputMutation = useCanvasStore((state) => state.applyCanvasInputMutation);
   const setNodes = useCanvasStore((state) => state.setNodes);
   const setSelectedElement = useCanvasStore((state) => state.setSelectedElement);
