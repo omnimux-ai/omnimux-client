@@ -8,7 +8,7 @@ import { expectedNextVersion, verifyPackagedNextRuntime } from './prepare-runtim
 import { DESKTOP_RUNTIME_FILE } from '../src/runtime-tree.ts'
 import { packagingStepSync } from './packaging-step.ts'
 import { verifyWindowsCodeUnpacked } from './windows-asar-unpack.ts'
-import { writeAppBuildInfo } from './build-info.mjs'
+import { pluginReleaseChannel, writeAppBuildInfo } from './build-info.mjs'
 import { cuaWindowsHelperRoot, verifyCuaWindowsHelper } from './upstream-family.ts'
 
 /** Resources directories already cross-checked by afterPack in the current packaging process. */
@@ -75,6 +75,11 @@ export default async function afterPack(context: PackContext): Promise<void> {
   }
   const source = packagingStepSync('archive:open', () => archivedPayload(resources))
   try {
+    const expectedChannel = pluginReleaseChannel(process.env.DSH_BUILD_CHANNEL)
+    const marker = source.entry('node_modules/omnimux/src/release-channel.json')
+    if (marker === undefined || JSON.parse(marker.read().toString('utf8'))?.channel !== expectedChannel) {
+      throw new Error(`Next payload: packaged OmniMux release channel must be ${expectedChannel}`)
+    }
     packagingStepSync('archive:verify-updater-shim', () => verifyUpdaterManifestShim(resources, source, platform, context.packager.appInfo.version))
     packagingStepSync('archive:verify-dependencies', () => verifyNextPayload(source))
     const problems = packagingStepSync('archive:audit', () => auditNextPayload(source, target))

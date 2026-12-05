@@ -1,7 +1,8 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { runInNewContext } from 'node:vm'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { initProfile, type ProfileContext } from '@deepseek-ai/dsh-app-boot'
@@ -14,7 +15,10 @@ import { DESKTOP_RUNTIME_FILE, physicalPayload, readDesktopRuntime, verifyPayloa
 import { completeApplication, FIXTURE_RELEASE, writeApplication, writePackage } from './runtime-fixture.ts'
 
 const roots: string[] = []
-afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
+afterEach(() => {
+  vi.unstubAllEnvs()
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
+})
 const unix = process.platform !== 'win32'
 const target = nextPackagingTarget(process.platform, process.arch)
 
@@ -116,6 +120,48 @@ it('resolves the peers of a workspace package to the application copies instead 
 it('collects a complete production closure from the installed application for this platform', () => {
   // Packaging runs natively, and an install only carries this platform's conditional packages.
   expect(collectProductionClosure(fileURLToPath(new URL('..', import.meta.url)), target).length).toBeGreaterThan(0)
+})
+
+it.each([
+  { buildChannel: undefined, hostChannel: 'production', alphaEntries: [] },
+  { buildChannel: 'package-dev', hostChannel: 'development', alphaEntries: ['omnimux-device'] },
+])('keeps the Host and More menu on the same channel for $hostChannel', async ({ buildChannel, hostChannel, alphaEntries }) => {
+  const { root, desktop } = workspace()
+  const hubSource = fileURLToPath(new URL('../../../plugins/plugins/omnimux/', import.meta.url))
+  const hub = writePackage(join(desktop, 'node_modules'), 'omnimux')
+  const marker = 'src/release-channel.json'
+  const client = 'lib/client.js'
+  for (const path of [marker, client]) {
+    mkdirSync(join(hub, path, '..'), { recursive: true })
+    copyFileSync(join(hubSource, path), join(hub, path))
+  }
+  const compilerEnvironment = join(root, 'compiler-environment.txt')
+  const builder = pathToFileURL(join(hubSource, 'scripts/build-client.mjs')).href
+  mkdirSync(join(hub, 'scripts'))
+  writeFileSync(join(hub, 'scripts/build-client.mjs'), [
+    "import { writeFileSync } from 'node:fs'",
+    `writeFileSync(${JSON.stringify(compilerEnvironment)}, String(Object.hasOwn(process.env, 'APPLE_KEYCHAIN_PROFILE')))`,
+    `await import(${JSON.stringify(builder)})`,
+  ].join('\n'))
+  vi.stubEnv('APPLE_KEYCHAIN_PROFILE', 'fixture-not-a-credential')
+  const manifestPath = join(desktop, 'package.json')
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  manifest.dependencies.omnimux = '*'
+  writeFileSync(manifestPath, JSON.stringify(manifest))
+
+  const output = join(root, 'payload')
+  await preparePayload({ desktopRoot: desktop, output, target, electronVersion: '44.0.0', buildChannel })
+  expect(readFileSync(compilerEnvironment, 'utf8')).toBe('false')
+  const preparedHub = join(output, 'node_modules', 'omnimux')
+  const bundle = readFileSync(join(preparedHub, client), 'utf8')
+  // Evaluate the packaged menu with an empty registration list, before any profile overrides.
+  const menu = bundle.match(/^\/\/ src\/plugin-lifecycle\.json\n[\s\S]+?(?=^\/\/ src\/client\/workbench\/workspace-layout-store\.js$)/m)
+  expect(menu).not.toBeNull()
+  const entries = runInNewContext(`${menu![0]}\nJSON.stringify(resolveExploreMenuItems().filter(isAlphaExploreItem).map(item => item.pluginId))`)
+  expect(JSON.parse(entries)).toEqual(alphaEntries)
+  expect(JSON.parse(readFileSync(join(preparedHub, marker), 'utf8')).channel).toBe(hostChannel)
+  expect(JSON.parse(readFileSync(join(hub, marker), 'utf8')).channel).toBe('development')
+  expect(readFileSync(join(hub, client), 'utf8')).toBe(readFileSync(join(hubSource, client), 'utf8'))
 })
 
 it('materializes, cleans and seals the payload the archive is later checked against', async () => {

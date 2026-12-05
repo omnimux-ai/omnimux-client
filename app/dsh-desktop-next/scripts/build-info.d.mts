@@ -29,4 +29,5 @@ export interface BuildInfoOptions {
 }
 
 export function currentBuildInfo(channel: string, options?: BuildInfoOptions): BuildInfo
+export function pluginReleaseChannel(channel: string | undefined): 'development' | 'production'
 export function writeAppBuildInfo(appPath: string, channel?: string, options?: BuildInfoOptions): BuildInfo
