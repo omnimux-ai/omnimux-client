@@ -812,6 +812,42 @@ test('verified squash cleanup: the materialization source gate retains unavailab
   assert.equal(existsSync(landed.worktree), false)
 })
 
+test('verified squash cleanup: materializes plugin changes despite a local parent replacement', (t) => {
+  for (const action of ['ship', 'remove']) {
+    const f = createFixture(t, { withContract: true })
+    const mainBase = f.git('rev-parse', 'HEAD')
+    const { head, worktree } = f.mergeFeature('plugin-feature', {
+      'plugins/plugins/omnimux-workflow/package.json': '{"name":"omnimux-workflow","version":"1.0.0"}\n',
+      'plugins/plugins/omnimux-workflow/src/client/index.js': 'export const fixture = true\n',
+    })
+    const tree = f.git('rev-parse', `${head}^{tree}`)
+    const merge = f.git('commit-tree', tree, '-p', mainBase, '-m', 'actual squash merge')
+    f.git('push', 'origin', `${merge}:refs/heads/actual-landing`)
+    execFileSync('git', ['--git-dir', f.remote, 'update-ref', 'refs/heads/main', merge])
+    f.git('fetch', 'origin', 'main')
+    f.git('merge', '--ff-only', 'origin/main')
+    const replacement = f.git('commit-tree', tree, '-p', head, '-m', 'locally replaced parent')
+    f.git('replace', merge, replacement)
+    assert.equal(f.git('rev-parse', `${merge}^1`), head)
+    mockCleanupPr(f.bin, { branch: 'agent/plugin-feature', number: 89, head, merge })
+    const result = spawnSync('/bin/bash', ['scripts/worktree.sh', action, 'plugin-feature', '--pr', '89'], {
+      cwd: f.repo,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${f.bin}:${process.env.PATH}`,
+        OMNIMUX_SAG_INDEX: '0',
+        OMNIMUX_DEV_SNAPSHOT: join(f.fixture, 'absent-dev'),
+      },
+    })
+
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+    assert.match(readFileSync(join(f.repo, 'sync_receipt.txt'), 'utf8'), /SYNC_CALLED: omnimux-workflow/)
+    assert.equal(existsSync(worktree), false)
+    assert.equal(f.git('branch', '--list', 'agent/plugin-feature'), '')
+  }
+})
+
 test('verified squash cleanup: batch clean preserves the SAG index of an unavailable detached worktree', (t) => {
   const { fixture, repo, bin, git } = createFixture(t, { withContract: false })
   const worktree = join(repo, '.worktrees/detached-draft')

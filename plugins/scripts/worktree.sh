@@ -928,13 +928,16 @@ verified_pr_checkout() {
 
 verify_cleanup_landing() {
   local number="$1" head="$2" merge="$3" target="$4" github_repo="$5"
-  local head_tree landed_tree parent replay base history next_on_target graft_file
-  local -x GIT_NO_REPLACE_OBJECTS=1
+  local head_tree landed_tree parent replay base history next_on_target graft_file configured_grafts="${GIT_GRAFT_FILE:-}"
   graft_file=$(git -C "${PRIMARY_ROOT}" rev-parse --path-format=absolute --git-path info/grafts) \
     || die "cannot locate the Git graft file"
-  graft_file="${GIT_GRAFT_FILE:-${graft_file}}"
-  case "${graft_file}" in /*) : ;; *) graft_file="${PRIMARY_ROOT}/${graft_file}" ;; esac
-  [ ! -s "${graft_file}" ] || die "local Git grafts prevent verification of the landing history; worktree and branch retained"
+  case "${configured_grafts}" in
+    "" | /*) : ;;
+    *) configured_grafts="${PRIMARY_ROOT}/${configured_grafts}" ;;
+  esac
+  if [ -s "${graft_file}" ] || [ -s "${configured_grafts}" ]; then
+    die "local Git grafts prevent verification of the landing history; worktree and branch retained"
+  fi
 
   git -C "${PRIMARY_ROOT}" merge-base --is-ancestor "${merge}" "${target}" \
     || die "merge commit ${merge} of PR #${number} is not in ${REMOTE}/${DEFAULT_BRANCH}; worktree and branch retained"
@@ -1047,6 +1050,7 @@ remove_verified_task_worktree() {
 }
 
 cmd_ship() {
+  local -x GIT_NO_REPLACE_OBJECTS=1
   local task="$1"
   shift || true
   local pr_number="" keep_worktree=0
@@ -1111,6 +1115,7 @@ cmd_ship() {
 }
 
 cmd_remove() {
+  local -x GIT_NO_REPLACE_OBJECTS=1
   local task="$1"
   shift || true
   local pr_number="" sync_dev=0
@@ -1198,6 +1203,7 @@ cmd_prune() {
 }
 
 cmd_clean() {
+  local -x GIT_NO_REPLACE_OBJECTS=1
   [ $# -eq 0 ] || die "clean takes no flags; use remove <task> --pr <num> to verify a squash merge"
 
   say "fetch ${REMOTE} (sweep against default branch: ${DEFAULT_BRANCH})"

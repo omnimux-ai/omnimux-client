@@ -144,6 +144,14 @@
 - 撤回后失败：在 `04ffeb28` 运行 `actual landing despite local Git replacements` 和 `locally grafted first-parent`，本地改写让两个无充分证据的任务均被删除。
 - 恢复后通过：替换对象无法遮掩实际树差异。检测到 graft 时拒绝使用本地改写后的历史，两个任务的目录、登记和分支均保留。
 
+### 本地替换对象改变插件物化范围
+
+- 输入范围：主检出已对齐实际压缩合入。任务改动包含插件运行时文件，本地替换对象保留相同合入树，却把第一父提交替换成已经包含插件改动的提交。
+- 性质：`ship` 和 `remove --pr` 应始终按实际合入增量执行适用的插件物化，验证成功后才清理任务。
+- 属性用例：`plugins/scripts/worktree-primary-cleanliness.test.mjs`
+- 撤回后失败：在 `9e2d8bbd` 运行 `materializes plugin changes despite a local parent replacement`。命令返回成功并清理，但未调用安装入口，安装凭证缺失。
+- 恢复后通过：核对和物化共用实际 Git 对象。两个入口均调用正确插件的安装夹具，随后用普通 Git 操作清理。未写入共享 Dev。
+
 ### 批量清理回收离线的分离工作树索引
 
 - 输入范围：启用 SAG 回收，Git 仍登记的分离 HEAD 工作树暂时离线，另有一份归属本仓且未登记的孤儿索引。
