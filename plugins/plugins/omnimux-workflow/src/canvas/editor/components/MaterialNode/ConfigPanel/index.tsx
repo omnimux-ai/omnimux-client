@@ -78,7 +78,6 @@ import { VoicePickerDialog } from './audioParams/VoicePickerDialog';
 import {
   resolveEffectiveVideoParams,
   validateVideoParamsForUi,
-  buildVideoParamTransition,
 } from './videoParams/videoParamAdapter';
 import {
   deriveImageGenerationLayout,
@@ -662,9 +661,7 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
       const candidate = filteredModels.options.find((row) => row.id === newModelId);
       if (!candidate || candidate.executable === false || candidate.inputIncompatible === true) return;
       let nextParams: Record<string, unknown>;
-      const scopedSelections = typeof parameterSelections !== 'undefined' ? parameterSelections : undefined;
-      const scopedModelItem = typeof modelItem !== 'undefined' ? modelItem : undefined;
-      let nextSelections = scopedSelections;
+      let nextSelections = parameterSelections;
       const modelList = (activeCatalog?.[materialType] ?? []) as CapabilityModelItem[];
       const newModelItem = modelList.find((m) => m.id === newModelId);
       let nextOperation: string | undefined;
@@ -695,17 +692,13 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
         return;
       }
       if (materialType === 'video' && newModelItem) {
-        const transition = typeof buildVideoParameterSelection !== 'undefined'
-          ? buildVideoParameterSelection({
-              params, parameterSelections: scopedSelections, currentModelItem: scopedModelItem, targetModelItem: newModelItem,
-              catalog: activeCatalog, upstreams: upstreamSnapshots, prompt: localPrompt, routing: nextRouting, explicitModelSelection: true,
-              runtimeSettings: effectiveRuntimeSettings,
-              autoOperationId: nodeData.autoOperationId,
-              ignoredEdgeIds: (nodeData.slotStandbyEdgeIds ?? []) as string[],
-            })
-          : (buildVideoParamTransition as any)(params, newModelItem, {
-              catalog: activeCatalog, upstreams: upstreamSnapshots, prompt: localPrompt,
-            });
+        const transition = buildVideoParameterSelection({
+          params, parameterSelections, currentModelItem: modelItem, targetModelItem: newModelItem,
+          catalog: activeCatalog, upstreams: upstreamSnapshots, prompt: localPrompt, routing: nextRouting, explicitModelSelection: true,
+          runtimeSettings: effectiveRuntimeSettings,
+          autoOperationId: nodeData.autoOperationId,
+          ignoredEdgeIds: (nodeData.slotStandbyEdgeIds ?? []) as string[],
+        });
         nextParams = transition.params;
         if (transition.parameterSelections) nextSelections = transition.parameterSelections;
         nextOperation = readPreferredOperationId(nextParams);

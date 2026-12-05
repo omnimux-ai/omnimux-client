@@ -1,3 +1,4 @@
+import { createCompatTestCatalog } from '../../../../../../shared/validation/compatTestCatalog.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildVideoParameterSelection } from './videoParameterSelection.ts';
@@ -88,6 +89,14 @@ test('unknown model or unavailable catalog cannot write guessed defaults/history
 test('unknown explicit mode falls back to the default operation (Epic #63 R3)', () => {
   const result = transition({model:'a',operation:'unknown',resolution:'480p'},a);
   assert.equal(result.params.operation,'text_to_video');
+
+  const firstFrameOnly = { ...catalog.models[1], operations: [catalog.models[1].operations[1]] };
+  const next = transition({ model: 'a', operation: 'unknown' }, b, {
+    catalog: { ...catalog, models: [catalog.models[0], firstFrameOnly] },
+    upstreams: [{ nodeId: 'ref', materialType: 'image', hasMedia: true, availability: 'ready', url: 'https://example.test/ref.png' }],
+  });
+  assert.equal(next.params.operation, 'first_frame');
+  assert.deepEqual(next.errors, []);
 });
 test('schema controls do not capture prompt/media/routing and non-scalar runtime values', () => {
   const result = transition({model:'a',operation:'text_to_video',resolution:'480p',prompt:'keep',routing:{allowedGroups:['a']},firstFrameUrl:'https://example.test/a'},b);
@@ -178,11 +187,68 @@ test('legacy controls without an operation are preserved instead of reset to def
     operations: [{ id: 'text_to_video', listed: true, output: { type: 'video' }, inputs: [] }],
   };
   const legacyCatalog = { video: [legacyModel], models: [legacyModel] };
+  const params = {
+    model: 'legacy-video', mode: 'first_frame', aspectRatio: '9:16', duration: 8,
+    pendingVideoParamAdjustment: { suggestedParams: { duration: 5 }, originalParams: { duration: 8 }, notices: [] },
+  };
   const result = buildVideoParameterSelection({
-    params: { model: 'legacy-video', aspectRatio: '9:16', duration: 8 },
+    params,
     currentModelItem: legacyModel, targetModelItem: legacyModel, catalog: legacyCatalog,
   });
   assert.equal(result.params.operation, 'text_to_video');
   assert.equal(result.params.aspectRatio, '9:16');
   assert.equal(result.params.duration, 8);
+  assert.equal(result.params.mode, 'first_frame');
+  assert.equal(Object.hasOwn(result.params, 'pendingVideoParamAdjustment'), false);
+  assert.deepEqual(result.parameterSelections.byModel['legacy-video'].byOperation.text_to_video, {
+    aspectRatio: '9:16', duration: 8,
+  });
+});
+
+test('switching to Seedance edit applies the declared operation schema', () => {
+  const catalog = createCompatTestCatalog();
+  const seedanceCatalog = {
+    ...catalog,
+    models: [
+      ...catalog.models,
+      {
+        id: 'seedance-2.5',
+        label: 'Seedance 2.5',
+        family: 'seedance',
+        listed: true,
+        listedOperations: ['seedance-2.5#video_multi_ref', 'seedance-2.5#video_edit'],
+        operations: [
+          {
+            id: 'video_multi_ref', label: '多参考', listed: true,
+            output: { type: 'video' }, inputs: [{ slot: 'prompt', type: 'text', role: 'prompt', source: 'node_field', min: 0, max: 1 }],
+          },
+          {
+            id: 'video_edit', label: '编辑', listed: true,
+            output: { type: 'video' }, inputs: [{ slot: 'prompt', type: 'text', role: 'prompt', source: 'node_field', min: 0, max: 1 }],
+            parameters: {
+              aspectRatio: { options: [{ value: 'adaptive', label: '自适应' }], defaultValue: 'adaptive' },
+              duration: { options: [{ value: -1, label: '自动' }], defaultValue: -1, allowAuto: true },
+              referenceTaskType: { options: [{ value: 'edit', label: '编辑' }], defaultValue: 'edit' },
+              seed: { type: 'integer', range: { min: 0, max: 9 } },
+            },
+          },
+        ],
+      },
+    ],
+  };
+  const oldParams = {
+    model: 'seedance-2.5', operation: 'video_multi_ref', duration: 5,
+    aspectRatio: '16:9', referenceTaskType: 'reference', seed: 42,
+  };
+  const modelItem = seedanceCatalog.models.find(model => model.id === 'seedance-2.5');
+  const transition = buildVideoParameterSelection({
+    params: oldParams, currentModelItem: modelItem, targetModelItem: modelItem,
+    catalog: seedanceCatalog, nextOperationId: 'video_edit',
+  });
+  assert.equal(transition.params.operation, 'video_edit');
+  assert.equal(transition.params.duration, -1);
+  assert.equal(transition.params.aspectRatio, 'adaptive');
+  assert.equal(transition.params.referenceTaskType, 'edit');
+  assert.equal(transition.params.seed, undefined);
+  assert.deepEqual(transition.errors, []);
 });

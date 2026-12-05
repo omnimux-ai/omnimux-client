@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { buildSync } from 'esbuild';
 import { groupPickerCandidates, isPickerCandidate } from './modelPickerCandidates.ts';
 import { isByokGroup, buildChannelSelectionPayload } from './channelGroups.ts';
-import { buildVideoParamTransition } from './videoParams/videoParamAdapter.ts';
+import { buildVideoParameterSelection } from './videoParams/videoParameterSelection.ts';
 import { planCanvasInputMutation } from '../../../../../shared/graph/canvasInputMutationGateway.ts';
 import { prepareExecutionSlotGraph, readPreparedExecutionInputs } from '../../../../../shared/graph/feedSlot/prepareExecutionSlotGraph.ts';
 
@@ -84,9 +84,6 @@ test('actual model handler preserves routing-only parameters and transitions swi
   // 非视频同模型路由更新仍保持原参数
   assert.match(handlerBody, /else if \(channelSelection && newModelId === params\.model\) \{\s*nextParams = \{ \.\.\.params \};/);
 
-  // 跨模型切换：触发 transition
-  assert.match(handlerBody, /buildVideoParameterSelection|buildVideoParamTransition/);
-
   // 先确定可用渠道和唯一载荷，再原子写入节点参数。
   assert.match(handlerBody, /allowedGroups: \[matchedGroup\.id\]/);
   assert.match(handlerBody, /if \(nextRouting\) nextParams\.routing = nextRouting;/);
@@ -113,8 +110,14 @@ test('actual model handler preserves routing-only parameters and transitions swi
       aspectRatio: { options: [{ value: '9:16', label: '9:16' }], defaultValue: '9:16' },
     },
   };
-  const crossModelTransition = buildVideoParamTransition(oldParams, targetModelItem);
+  const operation = { id: 'text_to_video', listed: true, output: { type: 'video' }, inputs: [] };
+  const crossModelTransition = buildVideoParameterSelection({
+    params: oldParams, targetModelItem, explicitModelSelection: true,
+    catalog: { models: [{ ...targetModelItem, operations: [operation] }] },
+  });
   assert.equal(crossModelTransition.params.model, 'kling-v2-6', '跨模型切换后模型标识必须更新为目标模型');
+  assert.equal(crossModelTransition.params.operation, 'text_to_video');
+  assert.deepEqual(crossModelTransition.errors, []);
   assert.equal(crossModelTransition.params.duration, 5, '跨模型切换时应按目标模型 Schema 自适应过渡超限参数');
   assert.equal(crossModelTransition.params.aspectRatio, '9:16', '跨模型切换时画幅比例应按目标模型 Schema 自适应');
   assert.equal(crossModelTransition.params.prompt, 'A cinematic drone shot', '跨模型切换时提示词等非约束参数完整保留');

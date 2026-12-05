@@ -25,6 +25,7 @@ const popoverSrc = readFileSync(join(here, 'videoParams/VideoParamPopover.tsx'),
 const cfgSummaryBarSrc = readFileSync(join(here, 'cfg/CfgSummaryBar.tsx'), 'utf8');
 const cfgSegmentSrc = readFileSync(join(here, 'cfg/CfgSegment.tsx'), 'utf8');
 const adapterSrc = readFileSync(join(here, 'videoParams/videoParamAdapter.ts'), 'utf8');
+const selectionSrc = readFileSync(join(here, 'videoParams/videoParameterSelection.ts'), 'utf8');
 const summarySrc = readFileSync(join(here, 'videoParams/summaryFormatter.ts'), 'utf8');
 const typesSrc = readFileSync(join(here, 'videoParams/types.ts'), 'utf8');
 const storeSrc = readFileSync(join(here, '../../../../store/canvasStore.ts'), 'utf8');
@@ -125,9 +126,9 @@ test('types：EffectiveVideoParams 以 operation + showModeUi 为主', () => {
 
 test('videoParamAdapter：消费 catalog / setParamsOperation，不再写 generationMode', () => {
   assert.match(adapterSrc, /buildEffectiveOpsUiState/);
-  assert.match(adapterSrc, /setParamsOperation/);
-  assert.match(adapterSrc, /params\.operation|nextParams = setParamsOperation/);
-  assert.doesNotMatch(adapterSrc, /nextParams\['generationMode'\]/);
+  assert.match(selectionSrc, /buildEffectiveOpsUiState/);
+  assert.match(selectionSrc, /params = setParamsOperation/);
+  assert.doesNotMatch(adapterSrc + selectionSrc, /\bgenerationMode\b/);
 });
 
 test('canvasStore：catalog fingerprint 变化触发 reconcile', () => {
