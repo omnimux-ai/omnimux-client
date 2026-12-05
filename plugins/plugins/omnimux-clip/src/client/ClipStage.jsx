@@ -2,7 +2,7 @@ import { Component, useCallback, useEffect, useLayoutEffect, useRef, useState, u
 import { Button } from 'dsh-ui-kit'
 import { useHostLocale } from './useHostLocale.js'
 import { createPortal } from 'react-dom'
-import OpenReelApp from './openreel/web/App.tsx'
+import { OpenReelEditor, OpenReelLoadError } from './OpenReelEditor.jsx'
 import { ClipEditorActions, EditorOpening, EditorSyncNotice, useEditorInert, useEditorSeat } from './live/EditorSeat.jsx'
 import { injectClipStyles } from './styles.js'
 import { computeHeaderPadLeft, computeStandaloneBox, readHostSidebarInset } from './stage-box.js'
@@ -32,23 +32,24 @@ export class ClipErrorBoundary extends Component {
 
   render() {
     if (this.state.hasError) {
+      const canRetry = !(this.state.error instanceof OpenReelLoadError)
       return (
         <div role="alert" className="omnimux-clip-error-boundary">
           <h3 className="omnimux-clip-error-title">剪辑器界面加载失败</h3>
-          <p className="omnimux-clip-error-desc">请重试加载；如持续出现可重启工作区后恢复本地草稿。</p>
+          <p className="omnimux-clip-error-desc">{canRetry ? '请重试加载。如持续出现，可重启工作区后恢复本地草稿。' : '请重启工作区后恢复本地草稿。'}</p>
           <details className="omnimux-clip-error-details">
             <summary className="omnimux-clip-error-summary">查看技术详情</summary>
             <pre className="omnimux-clip-error-pre">
               {String(this.state.error?.message || this.state.error)}
             </pre>
           </details>
-          <Button
+          {canRetry && <Button
             type="button"
             variant="primary"
             onClick={() => this.setState({ hasError: false, error: null })}
           >
             重试加载
-          </Button>
+          </Button>}
         </div>
       )
     }
@@ -229,6 +230,7 @@ export function ClipStage({ t, stage, locale, runtime }) {
   const isMac = typeof navigator !== 'undefined' && /Macintosh|Mac OS X/i.test(navigator.userAgent)
   const headerPadLeft = computeHeaderPadLeft({ isCanvasMode, boxLeft: box.left, isMac })
   const portalTarget = isCanvasMode ? canvasHost : null
+  const editorActive = visible && (!runtime || view.phase === 'editing')
 
   const stageNode = (
     <div
@@ -264,7 +266,12 @@ export function ClipStage({ t, stage, locale, runtime }) {
         }}>
           <ClipEditorActions onExit={runtime ? closeCanvas : null} runtime={runtime} view={view} canvasImport={canvasImport}>
             <ClipErrorBoundary>
-              <OpenReelApp active={visible && (!runtime || view.phase === 'editing')} canvasMode={isCanvasMode} managed={Boolean(runtime)} />
+              <OpenReelEditor
+                active={editorActive}
+                canvasMode={isCanvasMode}
+                managed={Boolean(runtime)}
+                fallback={editorActive && !view.ingesting && <EditorOpening view={view} runtime={runtime} t={t} />}
+              />
             </ClipErrorBoundary>
           </ClipEditorActions>
         </div>
