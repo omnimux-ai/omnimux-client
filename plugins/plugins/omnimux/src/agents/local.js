@@ -296,7 +296,6 @@ async function probeCodexCliModels({ bin, env }, { run = execFileAsync, readCach
 }
 
 const CLI_PROBES = {
-  codex: probeCodexCliModels,
   claude: probeClaudeCliModels,
   kimi: probeKimiCliModels,
   qwen: probeQwenCliModels,
@@ -304,9 +303,9 @@ const CLI_PROBES = {
 
 export async function probeAgentModelsDetailed(id, options = {}) {
   const command = options.command || resolveAgentCliCommand(id, options)
-  return command && Object.hasOwn(CLI_PROBES, id)
-    ? CLI_PROBES[id](command, options)
-    : []
+  if (!command) return []
+  if (id === 'codex') return probeCodexCliModels(command, options)
+  return Object.hasOwn(CLI_PROBES, id) ? CLI_PROBES[id](command) : []
 }
 
 /** Share model probes across settings, CLI import and hosted native adapters. */
@@ -318,15 +317,18 @@ export function createAgentModelResolver({ now = Date.now, ttlMs = MODEL_CACHE_T
       const command = options.command || resolveAgentCliCommand(id, options)
       if (!command) return []
       const key = JSON.stringify([id, command.bin, command.env.HOME, command.env.CODEX_HOME, command.env.KIMI_CODE_HOME])
-      const cached = cache.get(key)
-      if (cached && !options.refresh && now() - cached.at < (cached.models.length ? ttlMs : PROBE_TIMEOUT_MS)) {
-        return cached.models
+      if (!options.refresh) {
+        const inFlight = pending.get(key)
+        if (inFlight) return inFlight
+        const cached = cache.get(key)
+        if (cached && now() - cached.at < (cached.models.length ? ttlMs : PROBE_TIMEOUT_MS)) return cached.models
       }
-      if (pending.has(key)) return pending.get(key)
       const operation = Promise.resolve().then(() => probe(id, { ...options, command })).then((models) => {
-        cache.set(key, { models, at: now() })
+        if (pending.get(key) === operation) cache.set(key, { models, at: now() })
         return models
-      }).finally(() => pending.delete(key))
+      }).finally(() => {
+        if (pending.get(key) === operation) pending.delete(key)
+      })
       pending.set(key, operation)
       return operation
     },

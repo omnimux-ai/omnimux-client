@@ -400,8 +400,7 @@ function createFusionHarness({ initialSettings = {}, initialPiAi = {}, initialCr
     readRecord: async (key) => credRecords.get(key),
     modifyRecord: async (key, mutator) => {
       const next = await mutator(credRecords.get(key))
-      if (next === undefined) credRecords.delete(key)
-      else credRecords.set(key, next)
+      if (next !== undefined) credRecords.set(key, next)
     },
     deleteRecord: async (key) => { credRecords.delete(key) },
   }
@@ -441,7 +440,7 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
         scan: async () => [agentRow({ id, models: entries.map((entry) => entry.id), modelsSource: 'live' })],
         probe: installedProbe(),
         probeModels: async () => entries,
-        readCliGrant: () => ({ ok: true, grant: { kind: 'grant', payload: { type: 'oauth' } } }),
+        readCliGrant: () => ({ ok: true, grant: { kind: 'grant', payload: { type: 'oauth', accountId: id } } }),
       })
       const imported = fakeRes()
       await handlers.get('/omnimux/agents/import-auth')(fakeReq('POST', { id, model }), imported)
@@ -536,6 +535,61 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
       assert.deepEqual(harness.credentials.records.get('llm-pi-ai/openai-codex'), grant)
     }
     assert.deepEqual(harness.agentDefaultModel.selections, [])
+  })
+
+  it('keeps an older account discovery from overwriting a new explicit import', async () => {
+    const recordKey = 'llm-pi-ai/openai-codex'
+    const providerId = 'openai-codex'
+    const accountA = { kind: 'grant', payload: { accountId: 'account-a' } }
+    const accountB = { kind: 'grant', payload: { accountId: 'account-b' } }
+    const harness = createFusionHarness({
+      initialSettings: { cliCatalogSources: { codex: 'cli' } },
+      initialPiAi: { [providerId]: { models: [{ id: 'initial-a-model' }] } },
+      initialCreds: [[recordKey, accountA]],
+    })
+    let cli = accountA
+    const started = Promise.withResolvers()
+    const stale = Promise.withResolvers()
+    const handlers = register({
+      ...harness,
+      scan: () => { started.resolve(); return stale.promise },
+      readCliGrant: () => ({ ok: true, grant: cli }),
+      probeModels: async () => [{ id: 'new-b-model' }],
+    })
+    const refreshed = fakeRes()
+    const pending = handlers.get('/omnimux/agents')(withUrl(fakeReq('GET'), '/omnimux/agents?refresh=1'), refreshed)
+    await started.promise
+    cli = accountB
+    const imported = fakeRes()
+    await handlers.get('/omnimux/agents/import-auth')(fakeReq('POST', { id: 'codex' }), imported)
+    assert.equal(imported.body().ok, true)
+    stale.resolve([agentRow({ id: 'codex', models: ['stale-a-model'] })])
+    await pending
+    assert.deepEqual(refreshed.body().agents[0].models, ['new-b-model'])
+    assert.deepEqual(harness.settings.piAiUser[providerId].models, [{ id: 'new-b-model' }])
+    assert.deepEqual(harness.credentials.records.get(recordKey), accountB)
+  })
+
+  it('rejects a CLI import if the account changed during its model probe', async () => {
+    const harness = createFusionHarness()
+    const started = Promise.withResolvers()
+    const cliModels = Promise.withResolvers()
+    let accountId = 'account-a'
+    const handlers = register({
+      ...harness,
+      readCliGrant: () => ({ ok: true, grant: { kind: 'grant', payload: { accountId } } }),
+      probeModels: () => { started.resolve(); return cliModels.promise },
+    })
+    const response = fakeRes()
+    const importing = handlers.get('/omnimux/agents/import-auth')(fakeReq('POST', { id: 'codex' }), response)
+    await started.promise
+    accountId = 'account-b'
+    cliModels.resolve([{ id: 'account-b-model' }])
+    await importing
+    assert.equal(response.status, 409)
+    assert.equal(response.body().error, 'cli-account-changed')
+    assert.deepEqual(harness.settings.piAiUser, {})
+    assert.equal(harness.credentials.records.size, 0)
   })
 
   it('restores the original grant and route if CLI registration is unsuccessful', async () => {

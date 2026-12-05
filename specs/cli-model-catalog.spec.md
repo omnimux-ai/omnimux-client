@@ -66,10 +66,10 @@
 ### CLI 注册失败后的授权状态
 
 - 输入范围：注册前已有订阅连接或全新连接，CLI 目录有效但宿主不能列出模型。
-- 性质：失败导入恢复原有凭据和线路。全新连接仍未接通。
+- 性质：失败导入恢复原有凭据和线路。全新连接只清理本次写入的凭据，后续授权保留。
 - 属性用例：`plugins/plugins/omnimux/src/agents/http.test.js`
 - 撤回后失败：原有实现返回 `cli-models-not-registered`，仍留下本次导入的凭据和线路。
-- 恢复后通过：失败注册的两种初始状态均通过原值断言。
+- 恢复后通过：夹具按 DSH 契约保留回调返回 undefined 的记录。失败注册的两种初始状态均通过原值断言。
 
 ### Qwen Code 探测期间断开
 
@@ -86,3 +86,27 @@
 - 属性用例：`plugins/plugins/omnimux/src/text/qwen-cli-execute.test.js`
 - 撤回后失败：活动会话工具及 HTTP 请求分别得到 `UNSUPPORTED_OPTION` 与 HTTP 500，未抵达 ACP 模拟上游。
 - 恢复后通过：包含真实适配器的四种调用用例成功，相关文本及 ACP 回归 43 项通过。
+
+### Claude Code 和 Kimi CLI 探测入口
+
+- 输入范围：按官方协议回复的可执行 CLI 夹具，覆盖 Claude 初始化与 Kimi 目录命令。
+- 性质：从产品探测入口运行对应进程，得到实际回传的有效 ID。
+- 属性用例：`plugins/plugins/omnimux/src/agents/model-source.test.js`
+- 撤回后失败：保持子进程夹具，两条生产调用路径都错误返回空清单。
+- 恢复后通过：真实调度及探测套件共 12 项通过。本机 Kimi CLI 2.5.2 隔离配置亦通过生产探测入口。
+
+### CLI 账号切换与探测顺序
+
+- 输入范围：账号 A 探测未返回期间切换到账号 B 并导入，以及在导入探测期间切换 CLI 账号。覆盖两个刷新请求的不同完成顺序。
+- 性质：旧结果不得覆盖新账号的清单。导入探测两端的账号不同则报告冲突，不写凭据及路线。
+- 属性用例：`plugins/plugins/omnimux/src/agents/http.test.js`, `plugins/plugins/omnimux/src/agents/model-source.test.js`
+- 撤回后失败：迟到扫描将 B 路线改成 A 的模型，导入期间切换账号仍返回成功，显式刷新错误复用先前的探测。
+- 恢复后通过：同一 HTTP 并发夹具与刷新顺序用例通过，新账号的目录及凭据保持对应。
+
+### CLI 订阅目录撤下后的工具请求
+
+- 输入范围：CLI 导入的订阅绑定，宿主目录为空或所选 ID 已撤下。对照已有未接入宿主的 CLI 与应用内 OAuth 路线。
+- 性质：已接入 CLI 的文本工具请求使用该宿主线路的实际模型。目录为空或所选模型已撤下时返回明确错误。
+- 属性用例：`plugins/plugins/omnimux/src/text/cli-subscription-execute.test.js`
+- 撤回后失败：缺少宿主线路或模型已退役的用例报 `Missing expected rejection`。旧实现仍尝试调用本机 CLI。
+- 恢复后通过：实际工具调度的回归套件和兼容路径均通过，失效线路没有启动 CLI 进程。

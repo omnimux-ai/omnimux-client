@@ -47,6 +47,8 @@ function formatAgentError(t, errorOrCode) {
     case 'cli-models-unavailable':
     case 'cli-models-not-registered':
       return t('runtime.cliModelsUnavailable')
+    case 'cli-account-changed':
+      return t('runtime.cliAccountChanged')
     case 'authorization-unavailable':
     case 'oauth-flow-unavailable':
       return t('runtime.oauthUnavailable')

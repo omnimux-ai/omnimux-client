@@ -51,6 +51,13 @@ function sameCliAccount(stored, imported) {
     && current[field] && current[field] === next[field])
 }
 
+function requireSameCliAccount(before, after) {
+  if (!after?.ok || !sameCliAccount(before?.grant, after.grant)) {
+    throw Object.assign(new Error('cli-account-changed'), { status: 409 })
+  }
+  return after.grant
+}
+
 function methodNotAllowed(req, res, expected) {
   const method = (req.method || 'GET').toUpperCase()
   if (method === 'OPTIONS') {
@@ -233,7 +240,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
   })
 
   /** Sign-in state is only asked of CLIs that are actually installed; subscription status is always reported. */
-  async function withAuthAndSubscription(rows, refresh) {
+  async function withAuthAndSubscription(rows, probeAccounts) {
     const settings = getSettings()
     const configEditor = getConfigEditor()
     const credentials = getCredentials()
@@ -284,11 +291,12 @@ export function registerAgentRoutes(webServer, deps = {}) {
 
       const credentialStored = await hasStoredSubscriptionRecord(credentials, spec.recordKey)
       const cliOwned = findDescriptor(settings?.describe?.(), NAMESPACE)?.value?.cliCatalogSources?.[agent.id] === 'cli'
-      if (refresh && cliOwned && credentialStored && row.installed) {
+      if (probeAccounts?.has(agent.id) && cliOwned && credentialStored && row.installed) {
         const changed = await withConnectionMutation(agent.id, async () => {
           const active = findDescriptor(settings?.describe?.(), NAMESPACE)?.value?.cliCatalogSources?.[agent.id] === 'cli'
           const cli = readCliGrant(agent.id, { cliSignedIn: auth.state === 'signed-in' })
-          if (!active || !cli?.ok || !sameCliAccount(await credentials?.readRecord?.(spec.recordKey), cli.grant)) return false
+          if (!active || !cli?.ok || !sameCliAccount(probeAccounts.get(agent.id), cli.grant)
+            || !sameCliAccount(await credentials?.readRecord?.(spec.recordKey), cli.grant)) return false
           const profile = readPiAiProviderProfile(settings, configEditor, spec.providerId)
           if (profile?.apiKeyEnv) return false
           const models = modelEntries ?? (row.models ?? []).map((id) => ({ id }))
@@ -356,7 +364,16 @@ export function registerAgentRoutes(webServer, deps = {}) {
       try {
         const url = new URL(req.url || '/', 'http://localhost')
         const refresh = url.searchParams.get('refresh') === '1'
-        const agents = await withAuthAndSubscription(await scan({ refresh }), refresh)
+        const probeAccounts = new Map()
+        if (refresh) {
+          const sources = findDescriptor(getSettings()?.describe?.(), NAMESPACE)?.value?.cliCatalogSources
+          for (const { id } of KNOWN_AGENTS) {
+            if (sources?.[id] !== 'cli') continue
+            const before = readCliGrant(id, { cliSignedIn: false })
+            if (before?.ok) probeAccounts.set(id, before.grant)
+          }
+        }
+        const agents = await withAuthAndSubscription(await scan({ refresh }), probeAccounts)
         if (refresh && agents.some((agent) => agent.subscription?.providerId === QWEN_CLI_PROVIDER)) {
           deps.notifyLlmModelsUpdated?.(QWEN_CLI_PROVIDER)
         }
@@ -477,6 +494,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
             sendJson(res, 422, { ok: false, error: 'cli-models-unavailable' })
             return
           }
+          const cliGrant = requireSameCliAccount(parsed, readCliGrant(agent.id, { cliSignedIn }))
           const activated = await activateSubscriptionRoute({
             settings,
             configEditor,
@@ -487,7 +505,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
             preferredModel: model,
             setAsDefault,
             cliModels,
-            cliGrant: parsed.grant,
+            cliGrant,
             async onReady(defaultModel) {
               if (!await bindAgentTextSettings(settings, agent.id, defaultModel, { source: 'cli' })) {
                 throw Object.assign(new Error('settings-unavailable'), { status: 503 })
@@ -820,11 +838,15 @@ export function registerAgentRoutes(webServer, deps = {}) {
                   const matches = ready && sameCliAccount(await credentials.readRecord?.(spec.recordKey), parsed.grant)
                   if (!ready || matches) {
                     cliModels = await probeModels(agent.id, { refresh: true })
+                    const latestGrant = requireSameCliAccount(parsed, readCliGrant(agent.id, { cliSignedIn: installed }))
+                    if (ready && !sameCliAccount(await credentials.readRecord?.(spec.recordKey), latestGrant)) {
+                      throw Object.assign(new Error('cli-account-changed'), { status: 409 })
+                    }
                     if (!cliModels.length) {
                       if (ready) await deactivateSubscriptionRoute({ settings, configEditor, credentials, agentId: agent.id, deleteCredential: false })
                       throw Object.assign(new Error('cli-models-unavailable'), { status: 422 })
                     }
-                    if (!ready) cliGrant = parsed.grant
+                    if (!ready) cliGrant = latestGrant
                   }
                 } else {
                   importReason = typeof parsed?.reason === 'string' ? parsed.reason : ''

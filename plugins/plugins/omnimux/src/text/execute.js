@@ -771,10 +771,8 @@ export async function executeOmnimuxText(input) {
   const isOfficialRequest = choice.channel === 'official'
   if (isOfficialRequest && !input.env) input = { ...input, env: process.env }
 
-  // Local agent / subscription route: prefer an active authenticated DSH
-  // llm-pi-ai subscription route (Codex / Claude / Kimi) when available so
-  // Route 1 OAuth works without requiring a local CLI binary; otherwise fall
-  // back to the local CLI subprocess (`runAgentText`).
+  // Prefer the authenticated host route. Imported subscriptions stay bound
+  // to its catalog, while legacy and native OAuth paths retain CLI fallback.
   if (useAgent) {
     if (references.length > 0) {
       throw new OmnimuxError('omnimux-invalid-request', '本机助手目前只承接纯文字任务')
@@ -782,6 +780,7 @@ export async function executeOmnimuxText(input) {
     const agentId = String(runtimeSettings?.runtimeAgentId ?? '').trim()
     const agentModel = inputModelId || String(runtimeSettings?.runtimeAgentModel ?? '').trim()
     const subscriptionSpec = subscriptionSpecFor(agentId)
+    const cliOwned = subscriptionSpec && runtimeSettings?.cliCatalogSources?.[subscriptionSpec.agentId] === 'cli'
     if (agentId === 'qwen' && runtimeSettings?.qwenCliConnected) {
       const liveModels = await listLiveProviderModels(input.llm, QWEN_CLI_PROVIDER)
       const model = agentModel || liveModels[0]?.id
@@ -812,7 +811,13 @@ export async function executeOmnimuxText(input) {
       const liveModels = credentialReady
         ? await listLiveProviderModels(input.llm, subscriptionSpec.providerId)
         : []
-      const subscriptionModel = pickSubscriptionModel(subscriptionSpec, liveModels, agentModel)
+      const selectedModel = agentModel || liveModels[0]?.id
+      const subscriptionModel = cliOwned
+        ? liveModels.find(({ id }) => id === selectedModel)?.id
+        : pickSubscriptionModel(subscriptionSpec, liveModels, agentModel)
+      if (cliOwned && liveModels.length > 0 && !subscriptionModel) {
+        throw new OmnimuxError('unknown-model', '订阅清单中没有所选模型，请重新扫描本机 CLI')
+      }
       if (subscriptionModel) {
         const system = typeof input.system === 'string' ? input.system.trim() : ''
         const maxTokens = resolveTextOutputCap(input, text.maxTokens, subscriptionSpec.providerId)
@@ -832,6 +837,9 @@ export async function executeOmnimuxText(input) {
           model: `${subscriptionSpec.providerId}:${subscriptionModel}`,
         }
       }
+    }
+    if (cliOwned) {
+      throw new OmnimuxError('omnimux-unconfigured', '导入的 CLI 订阅不可用，请重新连接本机 CLI')
     }
     try {
       const agentRun = typeof input.agentRun === 'function' ? input.agentRun : runAgentText

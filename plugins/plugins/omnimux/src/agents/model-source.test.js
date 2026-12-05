@@ -1,10 +1,56 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { createAgentModelResolver, probeAgentModelsDetailed } from './local.js'
 
 const command = { bin: '/fixture/codex', env: { PATH: '/fixture', CODEX_HOME: '/fixture/profile' } }
 
+async function fixtureCommand(t, script) {
+  const directory = await mkdtemp(join(tmpdir(), 'omnimux-model-source-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const bin = join(directory, 'cli.mjs')
+  await writeFile(bin, '#!/usr/bin/env node\n' + script, { mode: 0o700 })
+  return { bin, env: process.env }
+}
+
 describe('CLI model discovery and cache', () => {
+  it('dispatches the Claude handshake to the actual CLI probe', async (t) => {
+    const fixture = await fixtureCommand(t, `
+      import { createInterface } from 'node:readline'
+      const input = createInterface({ input: process.stdin })
+      input.once('line', (line) => {
+        const request = JSON.parse(line)
+        if (request.type !== 'control_request' || request.request.subtype !== 'initialize') process.exit(1)
+        console.log(JSON.stringify({
+          type: 'control_response',
+          response: {
+            subtype: 'success',
+            request_id: request.request_id,
+            response: { models: [{ value: 'sonnet', resolvedModel: 'claude-dispatched-fixture' }] },
+          },
+        }))
+      })
+    `)
+    assert.deepEqual(await probeAgentModelsDetailed('claude', { command: fixture }), [
+      { id: 'claude-dispatched-fixture' },
+    ])
+  })
+
+  it('dispatches the Kimi provider list to the actual CLI probe', async (t) => {
+    const fixture = await fixtureCommand(t, `
+      if (process.argv.slice(2).join(' ') !== 'provider list --json') process.exit(1)
+      console.log(JSON.stringify({
+        providers: { 'managed:kimi-code': { type: 'kimi' } },
+        models: { 'kimi-code/fixture': { provider: 'managed:kimi-code', model: 'kimi-dispatched-fixture' } },
+      }))
+    `)
+    assert.deepEqual(await probeAgentModelsDetailed('kimi', { command: fixture }), [
+      { id: 'kimi-dispatched-fixture' },
+    ])
+  })
+
   it('reads only visible, safe, unique IDs from the actual Codex command', async () => {
     const resolved = await probeAgentModelsDetailed('codex', {
       command,
@@ -74,5 +120,42 @@ describe('CLI model discovery and cache', () => {
     time += 60000
     assert.deepEqual(await resolver.resolve('codex', { command }), [{ id: 'cli-model-3' }])
     assert.deepEqual(await resolver.resolve('codex', { command, refresh: true }), [{ id: 'cli-model-4' }])
+  })
+
+  it('keeps the refreshed account catalogue when an earlier probe finishes in either order', async () => {
+    const oldModels = [{ id: 'old-account-model' }]
+    const newModels = [{ id: 'new-account-model' }]
+    for (const oldFinishesFirst of [true, false]) {
+      const oldProbe = Promise.withResolvers()
+      const newProbe = Promise.withResolvers()
+      let probes = 0
+      const resolver = createAgentModelResolver({
+        probe: () => [oldProbe, newProbe][probes++].promise,
+      })
+
+      const earlier = resolver.resolve('codex', { command })
+      const refresh = resolver.resolve('codex', { command, refresh: true })
+      const joined = resolver.resolve('codex', { command })
+      await Promise.resolve()
+      assert.equal(probes, 2, 'explicit refresh starts its own discovery')
+
+      if (oldFinishesFirst) {
+        oldProbe.resolve(oldModels)
+        await earlier
+        const joinedAfterOld = resolver.resolve('codex', { command })
+        newProbe.resolve(newModels)
+        assert.deepEqual(await joinedAfterOld, newModels)
+      } else {
+        newProbe.resolve(newModels)
+        await refresh
+        oldProbe.resolve(oldModels)
+        await earlier
+      }
+
+      assert.deepEqual(await Promise.all([refresh, joined, resolver.resolve('codex', { command })]), [
+        newModels, newModels, newModels,
+      ])
+      assert.equal(probes, 2, 'ordinary discovery joins the latest refresh')
+    }
   })
 })

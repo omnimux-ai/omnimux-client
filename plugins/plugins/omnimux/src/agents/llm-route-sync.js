@@ -1,4 +1,5 @@
 import { findDescriptor, PI_AI_NAMESPACE } from '../catalog/composer-sync.js'
+import { isDeepStrictEqual } from 'node:util'
 import { SUBSCRIPTION_PROVIDERS, subscriptionSpecFor } from './cli-credential-import.js'
 
 const BYOK_DISPLAY_NAMES = Object.freeze({
@@ -354,7 +355,12 @@ export async function activateSubscriptionRoute({
           if (!restored.ok) throw new Error('cli-catalog-rollback-failed')
         }
       } finally {
-        if (grantWritten) await credentials.modifyRecord(spec.recordKey, async () => previousGrant)
+        if (grantWritten && previousGrant !== undefined) {
+          await credentials.modifyRecord(spec.recordKey, async (current) =>
+            isDeepStrictEqual(current, cliGrant) ? previousGrant : undefined)
+        } else if (grantWritten && isDeepStrictEqual(await credentials.readRecord(spec.recordKey), cliGrant)) {
+          await credentials.deleteRecord(spec.recordKey)
+        }
       }
     }
   }
