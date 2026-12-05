@@ -204,6 +204,26 @@ test('字段中的行内代码可以表示 HTML 注释标记', () => {
   })
 })
 
+test('重跑证据按运行链接识别更新，修改输入描述不能复用旧运行', () => {
+  withFixtureRepo(repo => {
+    const linked = PROPERTY_CASE
+      .replace(/^- 撤回后失败：.*$/m, '- 撤回后失败：[首个样本仍为 null](https://example.com/runs/101)')
+      .replace(/^- 恢复后通过：.*$/m, '- 恢复后通过：[同一命令和样本通过](https://example.com/runs/102)')
+    repo.write(PROD_FILE, 'export const f = x => x\n')
+    repo.write(SPEC_FILE, evidenceSpec(linked))
+    const base = repo.commit('chore: init with earlier run evidence')
+    repo.write(PROD_FILE, 'export const f = x => x ?? 0\n')
+    repo.write(TEST_FILE, PROPERTY_TEST)
+    repo.write(SPEC_FILE, evidenceSpec(linked.replace('两种输入。', '两种输入！').replace('首个样本仍为', '第一个样本仍为')))
+    repo.commit('fix: only rephrase references to the old runs')
+    assert.equal(verifyFixRegressionTest({ root: repo.root, base }).status, 'missing-regression-evidence')
+
+    repo.write(SPEC_FILE, evidenceSpec(linked.replace('/runs/101', '/runs/103').replace('/runs/102', '/runs/104')))
+    repo.commit('test: provide newer runs with the same result summaries')
+    assert.equal(verifyFixRegressionTest({ root: repo.root, base }).status, 'covered')
+  })
+})
+
 test('只改名的测试可以保留原回归，但不能算新增或强化的属性用例', () => {
   withFixtureRepo(repo => {
     const renamed = TEST_FILE.replace('demo.test.js', 'default-value.test.js')
@@ -404,6 +424,34 @@ test('已提交的 spec 无回归测试声明与 commit trailer 可显式豁免�
     assert.equal(waivedByTrailer.ok, true)
     assert.equal(waivedByTrailer.status, 'waived')
     assert.equal(waivedByTrailer.waivers[0].source, 'commit-trailer')
+  })
+})
+
+test('一个缺陷的显式豁免不能覆盖同一规格中的其他缺陷', () => {
+  withFixtureRepo(repo => {
+    repo.write(PROD_FILE, 'export const f = x => x\n')
+    const base = repo.commit('chore: init')
+    repo.write(PROD_FILE, 'export const f = x => x ?? 0\n')
+    const other = [
+      '### 原生窗口',
+      '- 输入范围：在目标系统打开新窗口。',
+      '- 性质：窗口可接收焦点。',
+      '- 覆盖边界：目前无原生窗口回归，仍需要在目标环境实测。',
+    ].join('\n')
+    const first = `${evidenceSpec(WAIVER_CASE, other)}\n## ${NO_REGRESSION_TEST_SECTION}\n\n### 原生签名\n\n签名工具链只在目标环境可用，已用目标机器完成安装包验签。\n`
+    repo.write(SPEC_FILE, first)
+    repo.commit('fix: validate signing and native windows')
+    const incomplete = verifyFixRegressionTest({ root: repo.root, base })
+    assert.equal(incomplete.status, 'invalid-regression-evidence')
+    assert.deepEqual(incomplete.evidence[0].issues, [])
+    assert.match(incomplete.evidence[1].issues.join(' '), /本缺陷.*无回归测试声明/)
+
+    repo.write(SPEC_FILE, `${first}\n### 原生窗口\n\n目前没有窗口环境夹具，已在目标机器实测打开窗口及焦点切换。\n`)
+    repo.commit('docs: record the separate native-window alternative verification')
+    const complete = verifyFixRegressionTest({ root: repo.root, base })
+    assert.equal(complete.status, 'waived')
+    assert.equal(complete.waivers.length, 2)
+    assert.deepEqual(complete.evidence.map(item => item.issues), [[], []])
   })
 })
 

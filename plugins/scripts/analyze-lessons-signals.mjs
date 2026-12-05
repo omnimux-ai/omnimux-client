@@ -386,10 +386,9 @@ function commitHasEffectiveTest(repoRoot, sha, diffEntries) {
   for (const entry of diffEntries) {
     if (entry.status === 'D') continue
     if (!isTestFilePath(entry.newPath)) continue
-    const paths = new Set([entry.oldPath ?? entry.newPath, entry.newPath])
     const diff = runGit(
       repoRoot,
-      ['show', '--diff-merges=first-parent', '--find-renames', '--format=', '-U0', sha, '--', ...paths],
+      ['show', '--diff-merges=first-parent', '--format=', '-U0', sha, '--', entry.newPath],
       { stdio: ['ignore', 'pipe', 'pipe'] },
     )
     if (hasMeaningfulAddedCode(diff)) return true
