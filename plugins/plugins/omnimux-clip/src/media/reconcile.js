@@ -80,6 +80,19 @@ function upstreamKeyOf(source) {
   return `${source.sourceNodeId}:${source.outputIndex}`
 }
 
+function recordedUpstreamId(item, workspaceId, handle) {
+  if (handle?.scope === 'canvas-node') {
+    return upstreamSourceId(handle.workspaceId, `${handle.nodeId}:${handle.outputIndex}`)
+  }
+  if ((handle && handle.scope !== 'project-asset') || !workspaceId) return undefined
+  const sourceId = item.omnimuxSource?.id
+  if (!sourceId) return undefined
+  const legacyPrefix = `canvas:${workspaceId}:`
+  if (sourceId.startsWith(legacyPrefix)) return upstreamSourceId(workspaceId, sourceId.slice(legacyPrefix.length))
+  if (sourceId.startsWith(`${workspaceId}:`) || /^canvas:[a-f0-9]{64}$/u.test(sourceId)) return sourceId
+  return undefined
+}
+
 function upstreamSuggestion(source) {
   return source ? { suggestedSourceNodeId: source.sourceNodeId, suggestedOutputIndex: source.outputIndex } : {}
 }
@@ -180,17 +193,12 @@ function matchUpstreamCandidates(item, upstreamSources, { workspaceId, handle, c
   const sameType = upstreamSources.filter((source) => source.materialType === item.type)
   if (!sameType.length) return []
 
-  if (handle?.scope === 'canvas-node') {
-    return sameType.filter(source => source.canonicalHandle.workspaceId === handle.workspaceId
-      && source.sourceNodeId === handle.nodeId && source.outputIndex === handle.outputIndex)
+  const recordedId = recordedUpstreamId(item, workspaceId, handle)
+  if (recordedId) {
+    return sameType.filter(source => recordedId === upstreamSourceId(source.canonicalHandle.workspaceId, upstreamKeyOf(source)))
   }
   const sourceId = item.omnimuxSource?.id
   if (sourceId?.startsWith('library:') || sourceId?.startsWith('vault:')) return []
-  if (sourceId?.startsWith(`${workspaceId}:`) || sourceId?.startsWith(`canvas:${workspaceId}:`)
-    || /^canvas:[a-f0-9]{64}$/u.test(sourceId ?? '')) {
-    return sameType.filter(source => sourceId === upstreamSourceId(workspaceId, upstreamKeyOf(source))
-      || sourceId === `canvas:${workspaceId}:${upstreamKeyOf(source)}`)
-  }
 
   const fingerprint = item.sourceRef?.fingerprint
   const byIdentity = sameType.filter((source) => {
@@ -439,31 +447,37 @@ export async function reconcileProjectMedia(
   })
   const importedMediaIds = []
   const importReports = []
+  const workspaceId = binding?.workspaceId
   for (const [sourceKey, source] of importRequests) {
     const stableId = upstreamSourceId(source.canonicalHandle.workspaceId, sourceKey)
-    const exactItems = nextItems.filter(item => item.type === source.materialType
-      && mediaContentDigest(item) === source.currentSha256 && sameHandle(item.omnimuxSource?.handle, source.canonicalHandle))
-    const imported = exactItems.find(item => item.omnimuxSource.id === stableId) ?? exactItems.find(item => {
+    const versionItems = nextItems.filter(item => item.type === source.materialType && mediaContentDigest(item) === source.currentSha256)
+    const recorded = versionItems.filter(item => recordedUpstreamId(item, workspaceId, mediaHandleOf(item, workspaceId)) === stableId)
+    let imported = recorded.find(item => sameHandle(item.omnimuxSource?.handle, source.canonicalHandle))
+    if (!imported) {
+      // A tracked output may move onto a file already used by a standalone item.
+      // Repair the tracked item before falling back to the current file location.
+      const relocated = recorded.find((item) => {
+        const proposal = upgradeProposals.get(item.id)
+        return !updates.has(item.id) && proposal?.reason === 'persist_handle'
+          && proposal.suggestedSourceNodeId === source.sourceNodeId && proposal.outputIndex === source.outputIndex
+      })
+      if (relocated) {
+        const proposal = upgradeProposals.get(relocated.id)
+        imported = buildUpgradedMediaItem(relocated, proposal)
+        nextItems[nextItems.indexOf(relocated)] = imported
+        updates.set(relocated.id, proposal)
+      }
+    }
+    imported ??= versionItems.find(item => {
+      const handle = item.omnimuxSource?.handle
+      if (!sameHandle(handle, source.canonicalHandle)) return false
       const candidates = matchUpstreamCandidates(item, upstreamSources, {
-        workspaceId: binding?.workspaceId, handle: item.omnimuxSource.handle, expectedDigest: source.currentSha256,
+        workspaceId, handle, expectedDigest: source.currentSha256,
       })
       return candidates.length === 1 && upstreamKeyOf(candidates[0]) === sourceKey
     })
     if (imported) {
       importedMediaIds.push(imported.id)
-      continue
-    }
-    const relocatedIndex = nextItems.findIndex((item) => {
-      const proposal = upgradeProposals.get(item.id)
-      return !updates.has(item.id) && proposal?.reason === 'persist_handle'
-        && proposal.suggestedSourceNodeId === source.sourceNodeId && proposal.outputIndex === source.outputIndex
-    })
-    if (relocatedIndex >= 0) {
-      const item = nextItems[relocatedIndex]
-      const proposal = upgradeProposals.get(item.id)
-      nextItems[relocatedIndex] = buildUpgradedMediaItem(item, proposal)
-      updates.set(item.id, proposal)
-      importedMediaIds.push(item.id)
       continue
     }
     const mediaId = `media_${randomUUID().replace(/-/g, '').slice(0, 16)}`

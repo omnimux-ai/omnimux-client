@@ -192,6 +192,10 @@ const followUp = (runtime, task, body) => runtime.handleHttpRequest({
 })
 const stop = (runtime, task) => runtime.handleHttpRequest({ method: 'POST', subpath: `tasks/${task.taskId}/stop` })
 
+function persistedTask(state, botId, taskId) {
+  return Object.values(state.bots).find(bot => bot.id === botId)?.tasks.find(task => task.id === taskId)
+}
+
 async function makeRuntime(t, model = fixture()) {
   t.after(() => rmSync(model.state.dshHome, { recursive: true, force: true }))
   const runtime = await createBotRuntime(model.ctx)
@@ -437,7 +441,7 @@ test('a queued send behind a committing finish returns stale before native admis
 })
 
 test('finishing and stopping the same paused task keep the winning terminal state across restart', async t => {
-  for (const entry of ['task route', 'bot route', 'bot tool', 'task tool']) await t.test(entry, async t => {
+  async function checkStopEntry(t, entry) {
     const model = fixture()
     const { state, runtime: initial } = await makeRuntime(t, model)
     const main = await initial.run(newBot)
@@ -456,7 +460,7 @@ test('finishing and stopping the same paused task keep the winning terminal stat
     const entered = Promise.withResolvers()
     const release = Promise.withResolvers()
     state.beforeSave = async next => {
-      if (next.bots[bot.botId].tasks[0].status !== 'done') return
+      if (persistedTask(next, bot.botId, taskId).status !== 'done') return
       entered.resolve()
       await release.promise
     }
@@ -493,11 +497,15 @@ test('finishing and stopping the same paused task keep the winning terminal stat
     assert.equal(restarted.snapshot().tasks[0].status, 'done')
     assert.equal(restarted.scheduler.coordDb.getWork(workId).status, 'done')
     assert.deepEqual(await restarted.run(input), { sessionId })
-  })
+  }
+  await t.test('task route', t => checkStopEntry(t, 'task route'))
+  await t.test('bot route', t => checkStopEntry(t, 'bot route'))
+  await t.test('bot tool', t => checkStopEntry(t, 'bot tool'))
+  await t.test('task tool', t => checkStopEntry(t, 'task tool'))
 })
 
 test('task finish resumes its durable intent after interrupted coordination and after interrupted final save', async t => {
-  for (const interruptedStep of ['coordination', 'task save']) await t.test(interruptedStep, async t => {
+  async function checkInterruptedFinish(t, interruptedStep) {
     const model = fixture()
     const { state, runtime } = await makeRuntime(t, model)
     const bot = await runtime.run(newBot)
@@ -510,7 +518,7 @@ test('task finish resumes its durable intent after interrupted coordination and 
     const failWrite = () => { throw new Error('Interrupted terminal write') }
     if (interruptedStep === 'coordination') runtime.scheduler.coordDb.settleWork = failWrite
     else state.beforeSave = next => {
-      if (next.bots[bot.botId].tasks[0].status === 'done') failWrite()
+      if (persistedTask(next, bot.botId, taskId).status === 'done') failWrite()
     }
 
     await assert.rejects(runtime.run(input), { code: 'unavailable' })
@@ -522,7 +530,9 @@ test('task finish resumes its durable intent after interrupted coordination and 
     assert.equal(restarted.snapshot().tasks[0].status, 'done')
     assert.equal(restarted.scheduler.coordDb.getWork(workId).status, 'done')
     assert.deepEqual(await restarted.run(input), { sessionId })
-  })
+  }
+  await t.test('coordination', t => checkInterruptedFinish(t, 'coordination'))
+  await t.test('task save', t => checkInterruptedFinish(t, 'task save'))
 })
 
 test('a scheduler claim defers while the same task is closing instead of failing the work', async t => {
@@ -552,12 +562,7 @@ test('a scheduler claim defers while the same task is closing instead of failing
 })
 
 test('cold startup repairs legacy finish receipts without changing unreceipted history', async t => {
-  for (const [persistedTaskStatus, workStatus, withReceipt, expected] of [
-    ['done', 'paused', true, 'done'],
-    ['stopped', 'done', true, 'done'],
-    ['done', 'failed', true, 'failed'],
-    ['done', 'paused', false, 'paused'],
-  ]) await t.test(`${persistedTaskStatus}/${workStatus}/${withReceipt}`, async t => {
+  async function checkLegacyFinish(t, { storedStatus, workStatus, withReceipt, expected }) {
     const model = fixture()
     const { state, runtime } = await makeRuntime(t, model)
     const bot = await runtime.run(newBot)
@@ -571,24 +576,37 @@ test('cold startup repairs legacy finish receipts without changing unreceipted h
     await runtime.close()
     model.evict()
     const priorRevision = state.saved.revision
-    state.saved.bots[bot.botId].tasks[0].status = persistedTaskStatus
+    persistedTask(state.saved, bot.botId, task.taskId).status = storedStatus
     if (withReceipt) {
-      state.saved.operations[hash(input.requestId)] = {
+      const receipt = {
         action: 'finishTask', stage: 'complete', fingerprint: hash(JSON.stringify(parseInput(input))),
         ...task, logicalAddress: workId,
       }
+      state.saved.operations = Object.fromEntries([...Object.entries(state.saved.operations), [hash(input.requestId), receipt]])
     }
 
     const { runtime: restarted } = await makeRuntime(t, model)
     assert.equal(restarted.scheduler.coordDb.getWork(workId).status, expected)
-    assert.equal(restarted.snapshot().tasks[0].status, withReceipt ? expected : persistedTaskStatus)
+    assert.equal(restarted.snapshot().tasks[0].status, withReceipt ? expected : storedStatus)
     if (withReceipt) {
       if (expected === 'done') assert.deepEqual(await restarted.run(input), { sessionId: task.sessionId })
       else await assert.rejects(restarted.run(input), { code: 'stale' })
     } else {
       assert.equal(restarted.snapshot().revision, priorRevision)
     }
-  })
+  }
+  await t.test('done task with paused work and a receipt', t => checkLegacyFinish(t, {
+    storedStatus: 'done', workStatus: 'paused', withReceipt: true, expected: 'done',
+  }))
+  await t.test('stopped task with done work and a receipt', t => checkLegacyFinish(t, {
+    storedStatus: 'stopped', workStatus: 'done', withReceipt: true, expected: 'done',
+  }))
+  await t.test('done task with failed work and a receipt', t => checkLegacyFinish(t, {
+    storedStatus: 'done', workStatus: 'failed', withReceipt: true, expected: 'failed',
+  }))
+  await t.test('done task with paused work and no receipt', t => checkLegacyFinish(t, {
+    storedStatus: 'done', workStatus: 'paused', withReceipt: false, expected: 'paused',
+  }))
 })
 
 test('a SQLite stop immediately cancels the original execution even when the task save fails', async t => {
@@ -678,7 +696,7 @@ test('whole-Bot stop preserves a concurrent SQLite completion and still stops th
 })
 
 test('whole-Bot stop clears the remaining task and runs final cleanup after a task save fails', async t => {
-  for (const cleanupFails of [false, true]) await t.test(cleanupFails ? 'two failures' : 'one failure', async t => {
+  async function checkStopFailures(t, cleanupFails) {
     const { state, runtime, ctx } = await makeRuntime(t)
     const bot = await runtime.run(newBot)
     state.allowDirectProvision = true
@@ -696,7 +714,7 @@ test('whole-Bot stop clears the remaining task and runs final cleanup after a ta
     }
     const saveFailure = new Error('First task save temporarily unavailable')
     state.beforeSave = next => {
-      if (next.bots[bot.botId].tasks[0].status !== 'stopped') return
+      if (persistedTask(next, bot.botId, first.id).status !== 'stopped') return
       assert.equal(db.getWork(`task:${first.id}`).status, 'stopped')
       state.beforeSave = undefined
       throw saveFailure
@@ -734,7 +752,9 @@ test('whole-Bot stop clears the remaining task and runs final cleanup after a ta
     assert.deepEqual(runtime.snapshot().tasks.map(task => task.status), ['stopped', 'stopped'])
     assert.deepEqual(cancelled, [first.sessionId, second.sessionId])
     assert.equal(foregroundCleanupCalls, 2)
-  })
+  }
+  await t.test('task store failure', t => checkStopFailures(t, false))
+  await t.test('task store and final cleanup failures', t => checkStopFailures(t, true))
 })
 
 test('native queue and steer refuse input during close and on cold historical sessions', async t => {
@@ -814,17 +834,19 @@ test('a missing post-crash admission stays unknown and cannot reroute to a repla
 })
 
 test('HTTP task follow-up recovers its original native admission without queueing the draft twice', async t => {
-  for (const steer of [true, false]) await t.test(steer ? 'steer' : 'queue', async t => {
+  async function checkRetry(t, steer) {
     const model = fixture()
     const { state, runtime, ctx, append } = await makeRuntime(t, model)
     const bot = await runtime.run(newBot)
     const task = await runtime.run(newTask(bot.botId))
     const original = state.controllers.get(task.sessionId)
     let nativeCalls = 0
-    original[steer ? 'steer' : 'followup'] = msg => {
+    const receive = msg => {
       nativeCalls++
       append(original.session, 'agent/inbox/spliced', { target: steer ? 'next-step' : 'next-turn', start: 0, inserted: [msg] })
     }
+    if (steer) original.steer = receive
+    else original.followup = receive
     const body = { text: 'Compare both drafts.', requestId: 'same-follow-up', steer }
     if (steer) state.flushFailure = true
     else state.beforeFlush = () => { throw new Error('Writer interrupted after admission') }
@@ -844,7 +866,9 @@ test('HTTP task follow-up recovers its original native admission without queuein
     assert.equal(state.persisted.get(task.sessionId).events.filter(e => e.type === 'agent/inbox/spliced').length, 1)
     assert.deepEqual(await followUp(restarted, task, { ...body, requestId: 'new-follow-up' }), { ...task, sessionId: next.sessionId })
     assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, 1)
-  })
+  }
+  await t.test('steer', t => checkRetry(t, true))
+  await t.test('queue', t => checkRetry(t, false))
 })
 
 test('cold coordination recovery does not enqueue a follow-up without the original native evidence', async t => {

@@ -79,7 +79,9 @@ Clip 编辑器和 Host 使用同一 OpenReel `Project`。Host 保存含 `project
 
 ### 草稿保存与重连
 
-画布素材对账以来源输出和 SHA-256 识别已导入的同一版本。主动重连保留素材 ID，并把来源身份更新为新的画布输出，编辑器保存时使用 Host 回执中的身份。若工程已保存而画布版本指针写入失败，重试会复用原素材并补齐画布指针。旧素材已完成升级时，重试也只需补齐指针。[Host 对账](../../plugins/omnimux-clip/src/media/reconcile.js)
+Host 对账以画布输出和 SHA-256 识别已导入的同一版本，兼容旧版画布来源 ID。已记录的输出改用摘要相同的新路径时，对账中的自动恢复和重复导入会更新原素材的句柄，即使新路径也被独立素材使用。主动重连保留素材 ID，并把来源身份更新为新的画布输出，编辑器保存时使用 Host 回执中的身份。
+
+若工程已保存而画布版本指针写入失败，重试会复用原素材并补齐画布指针。旧素材已完成升级时，重试也只需补齐指针。[Host 对账](../../plugins/omnimux-clip/src/media/reconcile.js)
 
 手工编辑防抖 1.5 秒保存。Agent 批次立即尝试写 IndexedDB，再用 `expectedRevision` 和更高的 `revision` 提交 Host。`persisted` 表示本地草稿写入，`synchronized` 表示 Host 已同步。Host 不可达时继续保留本地草稿。重连后待同步草稿等待当前连接的认证视口登记，再按 `localBaseRevision` 比对远端版本。旧保存响应晚到或从其他工作面切回时，有待同步改动就恢复排程。版本分叉时，界面提供三种处理方式。处理选择期间暂停编辑器输入，包括窗口级撤销、播放和蒙版钢笔提交键。[保存与冲突](../../plugins/omnimux-clip/src/client/live/editor-session.js) · [IndexedDB 草稿](../../plugins/omnimux-clip/src/client/live/persistence.js)
 

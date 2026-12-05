@@ -20,9 +20,9 @@ it('maps channel and setup failures to fixed actionable messages', () => {
 })
 
 it('translates restart interruptions in both supported languages', () => {
-  const key = rivalErrorKey('refresh-interrupted')
-  assert.equal(zh[key], '重启中断了采集，请重试。')
-  assert.equal(en[key], 'Interrupted by restart.')
+  assert.equal(rivalErrorKey('refresh-interrupted'), 'rivalAccounts.error.refreshInterrupted')
+  assert.equal(zh['rivalAccounts.error.refreshInterrupted'], '重启中断了采集，请重试。')
+  assert.equal(en['rivalAccounts.error.refreshInterrupted'], 'Interrupted by restart.')
 })
 
 /**

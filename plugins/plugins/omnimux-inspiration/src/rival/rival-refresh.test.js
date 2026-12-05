@@ -9,7 +9,6 @@
  */
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { after, describe, it } from 'node:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -786,25 +785,30 @@ describe('interrupted rival refresh recovery', () => {
     const calls = []
     const world = makeWorld({ runCycle: async ({ account }) => { calls.push(account.id); return { ok: true } } })
     const later = new Date(FIXED_NOW + 2 * 3_600_000).toISOString()
-    const worker = spawnSync(process.execPath, ['--input-type=module', '--eval', `
-      import { createRivalAccountsStore } from ${JSON.stringify(new URL('./rival-accounts-store.js', import.meta.url).href)}
-      import { createRivalRefreshScheduler } from ${JSON.stringify(new URL('./rival-refresh.js', import.meta.url).href)}
-      const paths = JSON.parse(process.argv[1])
-      const now = () => Number(process.argv[2])
-      const store = createRivalAccountsStore({ paths, now })
-      const scheduler = createRivalRefreshScheduler({ store, now, runCycle: async () => new Promise(() => {}) })
-      const manual = store.addAccount({ platform: 'tiktok', external_id: '@manual', refresh_interval_hours: 0 })
-      const automatic = store.addAccount({
-        platform: 'tiktok', external_id: '@automatic', refresh_interval_hours: 12,
-        next_auto_refresh_at: process.argv[3], consecutive_failures: 2,
-      })
-      const due = store.addAccount({ platform: 'tiktok', external_id: '@due', refresh_interval_hours: 12 })
-      scheduler.refreshAccount(manual.id)
-      scheduler.enqueue({ account_id: automatic.id, mode: 'auto' })
-      scheduler.enqueue({ account_id: due.id, mode: 'auto' })
-      await Promise.resolve()
-    `, JSON.stringify(world.paths), String(FIXED_NOW), later], { encoding: 'utf8', timeout: 5_000 })
-    assert.equal(worker.status, 0, worker.stderr || worker.error?.message)
+    // Persist real admissions in the old scheduler, then abandon it mid-cycle.
+    // The pending collector has no timers or I/O. The fresh Store and scheduler
+    // read the same files without inheriting its queue or cooldown cache.
+    const previousStore = createRivalAccountsStore({ paths: world.paths, now: world.now })
+    let interruptedCycle
+    const previousScheduler = createRivalRefreshScheduler({
+      store: previousStore,
+      now: world.now,
+      runCycle: ({ account }) => {
+        interruptedCycle = account.id
+        return new Promise(() => {})
+      },
+    })
+    const pendingManual = previousStore.addAccount({ platform: 'tiktok', external_id: '@manual', refresh_interval_hours: 0 })
+    const pendingAutomatic = previousStore.addAccount({
+      platform: 'tiktok', external_id: '@automatic', refresh_interval_hours: 12,
+      next_auto_refresh_at: later, consecutive_failures: 2,
+    })
+    const pendingDue = previousStore.addAccount({ platform: 'tiktok', external_id: '@due', refresh_interval_hours: 12 })
+    previousScheduler.refreshAccount(pendingManual.id)
+    previousScheduler.enqueue({ account_id: pendingAutomatic.id, mode: 'auto' })
+    previousScheduler.enqueue({ account_id: pendingDue.id, mode: 'auto' })
+    await Promise.resolve()
+    assert.equal(interruptedCycle, pendingManual.id)
     const manual = world.store.findAccount('tiktok', '@manual')
     const automatic = world.store.findAccount('tiktok', '@automatic')
     const overdue = world.store.findAccount('tiktok', '@due')
