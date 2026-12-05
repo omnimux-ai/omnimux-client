@@ -55,6 +55,7 @@ describe('OmniMux Profile Target Selection Matrix', () => {
   before(() => {
     assertCorepackOnPath()
     copySyncScripts(fakeHome)
+    cpSync(join(root, 'scripts/sidebar-support-identity.json'), join(fakeHome, 'scripts/sidebar-support-identity.json'))
     syncStableScript = join(fakeHome, 'scripts/sync-stable.sh')
     gitPath = fakeGitPath(fakeHome, fakeHome, '')
     // Keep the real preset implementation, but never address installed Apps.
@@ -1087,7 +1088,8 @@ describe('OmniMux Profile Target Selection Matrix', () => {
       dsh: { profile: { bundles: [] } },
     }
     writeFileSync(join(profile, 'package.json'), JSON.stringify(manifest, null, 2) + '\n')
-    writeFileSync(join(sidebar, 'package.json'), JSON.stringify({ name: 'dsh-better-sidebar', version: '1.0.0', main: 'index.js' }) + '\n')
+    const identity = JSON.parse(readFileSync(join(root, 'scripts/sidebar-support-identity.json'), 'utf8'))
+    writeFileSync(join(sidebar, 'package.json'), JSON.stringify({ name: identity.name, version: identity.version, main: 'index.js' }) + '\n')
     writeFileSync(join(sidebar, 'index.js'), "module.exports = { revision: 'profile-sidebar' }\n")
 
     try {
