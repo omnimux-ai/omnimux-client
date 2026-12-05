@@ -38,7 +38,7 @@ import {
   syncSeatAvatar,
   uninstallAgentPresetAvatarEnhancer,
 } from './agent-preset-enhancer.js'
-import { generatePixelAvatarDataUrl } from './pixel-avatar.js'
+import { generatePixelAvatarDataUrl } from 'dsh-ui-kit/pixel-avatar'
 import { HUB_CSS } from './styles.js'
 
 const previousDocument = globalThis.document

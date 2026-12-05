@@ -32,6 +32,10 @@
       "types": "./src/picker-dialog/contract.d.ts",
       "default": "./src/picker-dialog/contract.js"
     },
+    "./pixel-avatar": {
+      "types": "./src/pixel-avatar.d.ts",
+      "default": "./src/pixel-avatar.js"
+    },
     "./quota-request": "./src/quota-request.js",
     "./release-channel": "./src/release-channel.js",
     "./native-file-picker": {
