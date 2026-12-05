@@ -852,7 +852,6 @@ export async function executeOmnimuxText(input) {
         : await runAgentText(agentRequest, {
           useQwenAcp: useLocalCli,
           system: input.system,
-          maxTokens: input.maxTokens,
           signal: input.signal,
         })
       const result = {

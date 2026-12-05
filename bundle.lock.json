@@ -10,7 +10,7 @@
       "version": "0.1.8",
       "path": "plugins/plugins/omnimux",
       "spec": "link:../../plugins/plugins/omnimux",
-      "contentHash": "sha256:324e63c4d4a6fe0f41120974e583b81d6253c46da2eb10dcaf8074481b8452a4"
+      "contentHash": "sha256:9560f7e8d759d8d0651074cd7f9d01950ed7ea87020a59d68749cf980d40cbdc"
     },
     {
       "name": "omnimux-analytics",

@@ -412,11 +412,11 @@ export function agentTextCommand(id, prompt, model = '') {
  * sign-in is the user's responsibility — a non-zero exit surfaces its error
  * text; the hub never retries it against the official route.
  * @param {{ id: string, prompt: string, model?: string, timeoutMs?: number, run?: Function }} input
- * @param {{ useQwenAcp?: boolean, system?: string, maxTokens?: number, signal?: AbortSignal, spawnProcess?: typeof import('node:child_process').spawn }} [options]
+ * @param {{ useQwenAcp?: boolean, system?: string, signal?: AbortSignal, spawnProcess?: typeof import('node:child_process').spawn }} [options]
  */
 export async function runAgentText(
   { id, prompt, model = '', timeoutMs = 120000, run = execFileAsync, ...launchOptions },
-  { useQwenAcp = false, system, maxTokens, signal, spawnProcess } = {},
+  { useQwenAcp = false, system, signal, spawnProcess } = {},
 ) {
   const command = agentTextCommand(id, prompt, model)
   if (!command) {
@@ -426,7 +426,7 @@ export async function runAgentText(
   let cwd
   try {
     if (useQwenAcp && id === 'qwen' && model) {
-      return await runQwenCliText({ ...launch, signal, spawnProcess }, { model, prompt, system, maxTokens })
+      return await runQwenCliText({ ...launch, signal, spawnProcess }, { model, prompt, system })
     }
     if (id === 'codex') cwd = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'omnimux-codex-text-'))
     const execution = run(launch.bin, command.args, { timeout: timeoutMs, env: launch.env, cwd, signal })

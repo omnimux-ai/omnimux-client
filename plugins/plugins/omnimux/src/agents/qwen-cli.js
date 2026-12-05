@@ -272,10 +272,9 @@ async function* promptQwen(client, session, model, text) {
 }
 
 /** Run a saved ACP model directly without registering a Host model provider. */
-export async function runQwenCliText(launch, { model, prompt, system, maxTokens }) {
+export async function runQwenCliText(launch, { model, prompt, system }) {
   const text = textPrompt({
     system,
-    maxTokens,
     messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
   })
   const reply = withQwenSession(launch, (client, session) => promptQwen(client, session, model, text))

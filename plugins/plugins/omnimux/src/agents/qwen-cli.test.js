@@ -194,6 +194,7 @@ test('running a saved Qwen model locally uses the resolved CLI and confirms the 
     run: () => assert.fail('the argv model filter would drop the opaque ACP ID'),
   }, {
     useQwenAcp: true,
+    maxTokens: 16,
     spawnProcess: process.spawnProcess,
   })
   assert.equal(output, 'Local answer')
