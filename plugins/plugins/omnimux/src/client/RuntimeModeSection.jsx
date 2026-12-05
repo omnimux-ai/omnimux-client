@@ -729,7 +729,7 @@ function AgentPanel({
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(connectComposer
-          ? { id: agent.id, requireComposer, composerOnly: true, ...(chatOnlyFooter && visibleModel ? { model: visibleModel } : {}) }
+          ? { id: agent.id, requireComposer, composerOnly: true, ...(chatOnlyFooter && chatOnlyModel ? { model: chatOnlyModel } : {}) }
           : { id: agent.id, requireComposer, model: visibleModel, ...(isOnboarding ? { onboarding: true } : {}) }),
       })
       if (!saved || saved.ok !== true) {
@@ -841,8 +841,7 @@ function AgentPanel({
   const agentModels = Array.isArray(selectorCatalog?.models)
     ? [...new Set(selectorCatalog.models.filter((model) => typeof model === 'string' && model.trim()))]
     : []
-  const selectedModel = chatOnlyFooter ? chatOnlyModel : agentModel
-  const visibleModel = agentModels.includes(selectedModel) ? selectedModel : ''
+  const visibleModel = agentModels.includes(agentModel) ? agentModel : ''
   const modelOptions = [
     { value: '', label: t(chatOnlyFooter ? 'runtime.chatModelAutomatic' : 'runtime.cliDefaultSetting') },
     ...agentModels.map((model) => ({ value: model, label: model })),
@@ -983,7 +982,8 @@ function AgentPanel({
               ) : null}
               <DropdownSelect
                 id={`omx-agent-model-${selected.id}`}
-                value={visibleModel}
+                value={chatOnlyFooter ? chatOnlyModel : visibleModel}
+                placeholder={chatOnlyFooter ? t('runtime.cliModelUnavailable') : undefined}
                 options={modelOptions}
                 disabled={busy || agentModels.length === 0}
                 onChange={handleModelChange}

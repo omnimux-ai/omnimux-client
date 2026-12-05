@@ -1020,8 +1020,11 @@ test('settings chat retry without a local binary leaves the selected CLI tool al
   }
   const calls = installFetch({
     onAgentsRequest: () => Response.json({ agents: [row] }),
-    onAgentSelect: () => {
+    onAgentSelect: (body) => {
       if (!row.subscription.connected) return Response.json({ ok: false, error: 'composer-models-unavailable' }, { status: 503 })
+      if (body.model && !row.models.includes(body.model)) {
+        return Response.json({ ok: false, error: 'composer-model-unavailable' }, { status: 422 })
+      }
       row.subscription.isChatDefault = true
       return Response.json({ ok: true, composerConnected: true })
     },
@@ -1050,6 +1053,12 @@ test('settings chat retry without a local binary leaves the selected CLI tool al
     assert.deepEqual(calls.filter(call => call.path === '/omnimux/agents/select' && !call.body.checkOnly).at(-1).body,
       { id: 'codex', requireComposer: true, composerOnly: true, model: 'explicit-chat-choice' })
     assert.ok(byText(document, '设为聊天默认'))
+    row.models = ['first-chat-model']
+    row.subscription.liveModels = row.models
+    await click(byText(document, '扫描'))
+    await click(byText(document, '设为聊天默认'))
+    assert.deepEqual(calls.filter(call => call.path === '/omnimux/agents/select' && !call.body.checkOnly).at(-1).body,
+      { id: 'codex', requireComposer: true, composerOnly: true, model: 'explicit-chat-choice' })
     assert.ok(!byText(document, '保存'))
   } finally {
     await act(async () => { root.unmount() })
