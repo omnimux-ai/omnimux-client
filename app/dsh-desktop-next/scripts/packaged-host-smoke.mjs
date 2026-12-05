@@ -1,12 +1,15 @@
 /** Boot the real Host from one packaged Next archive and stop it; no window, no user data. */
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const BADGE_BUNDLE = '@deepseek-ai/dsh-experimental-badge-skill-bundle'
-const root = process.argv[2]
-if (!root) throw new Error('packaged-host-smoke: expected the packaged application root')
+const requestedRoot = process.argv[2]
+if (!requestedRoot) throw new Error('packaged-host-smoke: expected the packaged application root')
+// The Host compares its entry URL with argv. Give both sides the same physical path.
+const root = realpathSync.native(requestedRoot)
+const underRosetta = process.argv[3] === '--rosetta'
 const { NextDesktopRuntime } = await import(pathToFileURL(join(root, 'lib', 'desktop-runtime.js')).href)
 const home = mkdtempSync(join(tmpdir(), 'dsh-next-packaged-smoke-'))
 let failures = 0
@@ -17,7 +20,7 @@ const runtime = new NextDesktopRuntime({ root, home, primaryRuntime: join(dirnam
 })
 try {
   runtime.initialize()
-  runtime.writePreferences({ ...runtime.preferences, port: 0 })
+  runtime.writePreferences({ ...runtime.preferences, ...(underRosetta ? { hostStartupTimeout: 180 } : {}), port: 0 })
   runtime.profiles.ensure('desktop')
   // The Community Market bundle loads from the archive; remote control stays off because the
   // bridge shares its state directory with the user's other editions; the native computer-use

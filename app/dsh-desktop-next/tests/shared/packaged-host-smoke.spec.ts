@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -16,10 +16,11 @@ function writeRuntimeFixture(root: string) {
     import { join } from 'node:path'
 
     export class NextDesktopRuntime {
-      preferences = { port: Number(process.env.PACKAGED_SMOKE_FIXTURE_PORT) }
+      preferences = { port: Number(process.env.PACKAGED_SMOKE_FIXTURE_PORT), hostStartupTimeout: 60 }
       server = createServer()
 
-      constructor({ home }) {
+      constructor({ home, root }) {
+        this.root = root
         this.profiles = {
           ensure: () => writeFileSync(join(home, 'package.json'), JSON.stringify({ dsh: { profile: { bundles: [] } } })),
           finishOnboarding() {},
@@ -29,7 +30,11 @@ function writeRuntimeFixture(root: string) {
       }
 
       initialize() {}
-      writePreferences(preferences) { this.preferences = preferences }
+      writePreferences(preferences) {
+        this.preferences = preferences
+        const output = process.env.PACKAGED_SMOKE_FIXTURE_PREFERENCES
+        if (output) writeFileSync(output, JSON.stringify({ root: this.root, timeout: preferences.hostStartupTimeout }))
+      }
 
       async start() {
         await new Promise((resolve, reject) => {
@@ -73,5 +78,33 @@ it('property #589: packaged Host smoke binds an independent loopback port whenev
   } finally {
     await Promise.all(occupied.map(server => new Promise<void>(resolve => server.close(() => resolve()))))
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+it.each([
+  { mode: 'native', args: [], timeout: 60 },
+  { mode: 'Rosetta', args: ['--rosetta'], timeout: 180 },
+])('passes the real payload path and $mode startup budget to the packaged Host', ({ args, timeout }) => {
+  const sandbox = mkdtempSync(join(tmpdir(), 'packaged-host-launch-fixture-'))
+  try {
+    const root = join(sandbox, 'payload')
+    const alias = join(sandbox, 'payload-alias')
+    const preferences = join(sandbox, 'preferences.json')
+    mkdirSync(root)
+    writeRuntimeFixture(root)
+    symlinkSync(root, alias, 'junction')
+    const entry = fileURLToPath(new URL('../../scripts/packaged-host-smoke.mjs', import.meta.url))
+    for (const input of [root, alias]) {
+      const result = spawnSync(process.execPath, [entry, input, ...args], {
+        env: { ...process.env, PACKAGED_SMOKE_FIXTURE_PORT: '1', PACKAGED_SMOKE_FIXTURE_PREFERENCES: preferences },
+        encoding: 'utf8',
+        timeout: 4_000,
+      })
+      expect(result.error).toBeUndefined()
+      expect(result.stderr).toMatch(/^Error: fixture bound an independent port$/m)
+      expect(JSON.parse(readFileSync(preferences, 'utf8'))).toEqual({ root: realpathSync.native(root), timeout })
+    }
+  } finally {
+    rmSync(sandbox, { recursive: true, force: true })
   }
 })

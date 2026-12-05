@@ -86,10 +86,12 @@ async function verifyFinalArtifacts(result: { outDir: string }): Promise<string[
       const runtimes = verifyNextRuntimeTree(join(resources, 'runtime'), target.platform, expectedVersion)
       if (runtimes.length > 0) console.log(`Verified the bundled primary runtimes: ${runtimes.map(runtime => runtime.arch).join(', ')}`)
     }
+    let underRosetta = false
     if (darwin) {
       const slices = machOArchitectures(path)
       const hostArch = process.arch as MachOArchitecture
-      if (!slices.includes(hostArch) && !(process.arch === 'arm64' && slices.includes('x64') && rosettaAvailable())) {
+      underRosetta = hostArch === 'arm64' && !slices.includes(hostArch) && slices.includes('x64') && rosettaAvailable()
+      if (!slices.includes(hostArch) && !underRosetta) {
         console.log(`Skipping packaged Node execution smoke for ${path} (${slices.join('/')}): this ${process.platform} ${process.arch} host cannot execute it`)
         continue
       }
@@ -116,7 +118,10 @@ async function verifyFinalArtifacts(result: { outDir: string }): Promise<string[
         runPackagedNode(path, [join(desktopRoot, 'scripts', 'packaged-dsh-command-smoke.mjs'), root], 120_000, 'Packaged dsh command smoke failed'),
       ] : [],
       // The same Electron, in Node mode, starts the real Host from the archive with a private home.
-      runPackagedNode(path, ['--expose-internals', join(desktopRoot, 'scripts', 'packaged-host-smoke.mjs'), root], 300_000, 'Packaged Next Host smoke failed'),
+      runPackagedNode(path, [
+        '--expose-internals', join(desktopRoot, 'scripts', 'packaged-host-smoke.mjs'), root,
+        ...(underRosetta ? ['--rosetta'] : []),
+      ], 300_000, 'Packaged Next Host smoke failed'),
     ])
   }
   return []

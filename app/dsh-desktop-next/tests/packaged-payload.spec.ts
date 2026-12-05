@@ -362,5 +362,5 @@ it('requires the manifest copy earlier updaters read beside the archive on macOS
 
 it('configures packaged-host-smoke to bind an ephemeral loopback port instead of fixed prod/dev ports', () => {
   const smokeScript = readFileSync(new URL('../scripts/packaged-host-smoke.mjs', import.meta.url), 'utf8')
-  expect(smokeScript).toMatch(/writePreferences\(\s*\{\s*\.\.\.runtime\.preferences,\s*port:\s*0\s*\}\s*\)/u)
+  expect(smokeScript).toMatch(/writePreferences\(\s*\{[^\n]*,\s*port:\s*0\s*\}\s*\)/u)
 })
