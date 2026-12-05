@@ -16,6 +16,7 @@ import { resolveScenarioChoice, readScenarioSettings, assertScenarioRequestInten
 import { parseModelAndGroup, resolveRequestChannelIntent } from '../catalog/serving/channel-groups.js'
 import { ROUTING_STRATEGIES } from '../catalog/serving/id-universe.js'
 import { runAgentText } from '../agents/local.js'
+import { QWEN_CLI_PROVIDER } from '../agents/qwen-cli.js'
 import { subscriptionSpecFor } from '../agents/cli-credential-import.js'
 import {
   hasStoredSubscriptionRecord,
@@ -772,6 +773,23 @@ export async function executeOmnimuxText(input) {
     const agentId = String(runtimeSettings?.runtimeAgentId ?? '').trim()
     const agentModel = inputModelId || String(runtimeSettings?.runtimeAgentModel ?? '').trim()
     const subscriptionSpec = subscriptionSpecFor(agentId)
+    if (agentId === 'qwen' && runtimeSettings?.qwenCliConnected) {
+      const liveModels = await listLiveProviderModels(input.llm, QWEN_CLI_PROVIDER)
+      const model = agentModel || liveModels[0]?.id
+      if (!liveModels.some((entry) => entry.id === model)) {
+        throw new OmnimuxError('omnimux-failed', 'Qwen 模型不可用，请重新扫描本机 CLI')
+      }
+      const streamed = await streamTextReply(input.llm, {
+        provider: QWEN_CLI_PROVIDER,
+        model,
+        system: input.system,
+        maxTokens: input.maxTokens,
+        content: [{ type: 'text', text: prompt }],
+        signal: input.signal,
+        sessionId: input.sessionId,
+      })
+      return { ...streamed, model: `${QWEN_CLI_PROVIDER}:${model}` }
+    }
     if (subscriptionSpec && input.llm && typeof input.llm.stream === 'function') {
       const routeProfile = readPiAiProviderProfile(input.settings, input.configEditor, subscriptionSpec.providerId)
       const hasExplicitApiKey = Boolean(

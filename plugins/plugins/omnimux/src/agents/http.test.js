@@ -406,7 +406,7 @@ function createFusionHarness({ initialPiAi = {}, initialCreds = [], authImpl = n
     deleteRecord: async (key) => { credRecords.delete(key) },
   }
   const llm = {
-    listModels: async (providerId) => liveModelsMap.get(providerId) || [],
+    listModels: async (providerId) => piAiMap.get(providerId)?.models || liveModelsMap.get(providerId) || [],
   }
   const agentDefaultModel = {
     selections: defaultSelections,
@@ -417,10 +417,126 @@ function createFusionHarness({ initialPiAi = {}, initialCreds = [], authImpl = n
     begin: async () => ({ status: 'authorized' }),
     cancel: () => {},
   }
-  return { settings, credentials, llm, agentDefaultModel, authorization, hubEvents: { list: hubEvents, emit: (ev) => hubEvents.push(ev) } }
+  const providerForAgent = { codex: 'openai-codex', claude: 'anthropic', kimi: 'kimi-coding' }
+  return { settings, credentials, llm, agentDefaultModel, authorization,
+    probeModels: async (id) => liveModelsMap.get(providerForAgent[id]) || [],
+    hubEvents: { list: hubEvents, emit: (ev) => hubEvents.push(ev) },
+  }
 }
 
 describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
+  it('shares only the actual CLI catalogue between setup and the composer after import and reselection', async () => {
+    const cases = [
+      ['codex', 'openai-codex', 'gpt-6.2-sol'],
+      ['claude', 'anthropic', 'claude-test-release'],
+      ['kimi', 'kimi-coding', 'kimi-test-release'],
+    ]
+    for (const [id, providerId, model] of cases) {
+      const entries = [{ id: model }, { id: `${model}-other` }]
+      const harness = createFusionHarness({
+        liveModelsByProvider: { [providerId]: [{ id: 'bundled-only' }] },
+      })
+      const handlers = register({
+        ...harness,
+        scan: async () => [agentRow({ id, models: entries.map((entry) => entry.id), modelsSource: 'live' })],
+        probe: installedProbe(),
+        probeModels: async () => entries,
+        readCliGrant: () => ({ ok: true, grant: { kind: 'grant', payload: { type: 'oauth' } } }),
+      })
+      const imported = fakeRes()
+      await handlers.get('/omnimux/agents/import-auth')(fakeReq('POST', { id, model }), imported)
+      assert.deepEqual(imported.body().models, entries.map((entry) => entry.id), `${id} import`)
+      assert.equal(imported.body().defaultModel, model)
+      const selected = fakeRes()
+      await handlers.get('/omnimux/agents/select')(fakeReq('POST', { id, model }), selected)
+      assert.equal(selected.body().defaultModel, model)
+      const scanned = fakeRes()
+      await handlers.get('/omnimux/agents')(fakeReq('GET'), scanned)
+      assert.deepEqual(scanned.body().agents[0].models, (await harness.llm.listModels(providerId)).map((entry) => entry.id))
+      assert.deepEqual(scanned.body().agents[0].models, entries.map((entry) => entry.id))
+    }
+  })
+
+  it('keeps an empty CLI catalogue from importing a grant or activating bundled models', async () => {
+    const harness = createFusionHarness()
+    const handlers = register({
+      ...harness,
+      probeModels: async () => [],
+      readCliGrant: () => ({ ok: true, grant: { kind: 'grant', payload: { type: 'oauth' } } }),
+    })
+    const response = fakeRes()
+    await handlers.get('/omnimux/agents/import-auth')(fakeReq('POST', { id: 'codex' }), response)
+    assert.equal(response.body().error, 'cli-models-unavailable')
+    assert.equal(harness.credentials.records.size, 0)
+    assert.deepEqual(harness.settings.piAiUser, {})
+  })
+
+  it('keeps both panes empty when the connected host route cannot serve any models', async () => {
+    const harness = createFusionHarness({
+      initialPiAi: { 'openai-codex': { displayName: 'Codex', transport: 'sse' } },
+      initialCreds: [['llm-pi-ai/openai-codex', { kind: 'grant', payload: {} }]],
+    })
+    const handlers = register({
+      ...harness,
+      scan: async () => [agentRow({ id: 'codex', models: ['cli-only'], modelsSource: 'live' })],
+    })
+    const response = fakeRes()
+    await handlers.get('/omnimux/agents')(fakeReq('GET'), response)
+    assert.deepEqual(response.body().agents[0].models, [])
+    assert.equal(response.body().agents[0].modelsSource, 'unavailable')
+  })
+
+  it('refreshes an older subscription only when the CLI has the same account', async () => {
+    const recordKey = 'llm-pi-ai/openai-codex'
+    const providerId = 'openai-codex'
+    for (const same of [true, false]) {
+      const harness = createFusionHarness({
+        initialPiAi: { [providerId]: { displayName: 'Codex', transport: 'sse' } },
+        initialCreds: [[recordKey, { kind: 'grant', payload: { type: 'oauth', accountId: 'active-account' } }]],
+        liveModelsByProvider: { [providerId]: [{ id: 'bundled-only' }] },
+      })
+      const handlers = register({
+        ...harness,
+        probe: installedProbe(),
+        probeModels: async () => [{ id: 'gpt-6.2-sol' }],
+        readCliGrant: () => ({
+          ok: true, grant: { kind: 'grant', payload: { accountId: same ? 'active-account' : 'other-account' } },
+        }),
+      })
+      const response = fakeRes()
+      await handlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'codex', model: 'gpt-6.2-sol' }), response)
+      assert.deepEqual(response.body().models, same ? ['gpt-6.2-sol'] : ['bundled-only'])
+      assert.equal(harness.credentials.records.get(recordKey).payload.accountId, 'active-account')
+    }
+  })
+
+  it('connects Qwen using its opaque CLI model ID and releases only the host route on disconnect', async () => {
+    const harness = createFusionHarness()
+    const cliModel = 'fixture-chat(openai)'
+    const handlers = register({
+      ...harness,
+      llm: { listProviders: () => [{ id: 'qwen-cli' }], listModels: async () => [{ id: cliModel }] },
+      probe: installedProbe(),
+      probeModels: async () => [{ id: cliModel }],
+      scan: async () => [agentRow({ id: 'qwen', models: [cliModel], modelsSource: 'live' })],
+    })
+    const response = fakeRes()
+    await handlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'qwen', model: cliModel }), response)
+    assert.equal(response.body().providerId, 'qwen-cli')
+    assert.deepEqual(response.body().models, [cliModel])
+    assert.deepEqual(harness.agentDefaultModel.selections, [{ provider: 'qwen-cli', model: cliModel }])
+    assert.equal(harness.settings.omnimuxValue.qwenCliConnected, true)
+    const scan = fakeRes()
+    await handlers.get('/omnimux/agents')(fakeReq('GET'), scan)
+    assert.deepEqual(scan.body().agents[0].subscription.liveModels, [cliModel])
+    const disconnected = fakeRes()
+    await handlers.get('/omnimux/agents/disconnect')(fakeReq('POST', { id: 'qwen' }), disconnected)
+    assert.equal(disconnected.body().connected, false)
+    assert.equal(harness.settings.omnimuxValue.qwenCliConnected, false)
+    assert.equal(harness.settings.omnimuxValue.scenarioBindings.text.channel, 'pending')
+    assert.equal(harness.credentials.records.size, 0)
+  })
+
   it('POST /omnimux/agents/import-auth imports Codex grant, sets transport=sse, binds default model, and never leaks tokens', async () => {
     const SENTINEL = 'SENTINEL-CODEX-TOKEN-88412'
     const harness = createFusionHarness({
@@ -453,7 +569,9 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
     assert.equal(body.defaultModel, 'gpt-6.1-sol')
     assert.equal(res.text.includes(SENTINEL), false)
     assert.equal(harness.credentials.records.get('llm-pi-ai/openai-codex').payload.access, SENTINEL)
-    assert.deepEqual(harness.settings.piAiUser['openai-codex'], { displayName: 'Codex', transport: 'sse' })
+    assert.deepEqual(harness.settings.piAiUser['openai-codex'], {
+      displayName: 'Codex', transport: 'sse', models: [{ id: 'gpt-6.1-sol', name: 'GPT-6.1 Sol' }],
+    })
     assert.deepEqual(harness.agentDefaultModel.selections, [{ provider: 'openai-codex', model: 'gpt-6.1-sol' }])
     assert.equal(harness.settings.omnimuxValue.runtimeAgentId, 'codex')
 

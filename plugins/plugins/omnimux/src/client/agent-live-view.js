@@ -67,12 +67,12 @@ export function agentStatusText(t, agent) {
  * Which provenance marker a row carries, or an empty string when the Host did
  * not say. Never invent one.
  * @param {{ modelsSource?: string } | null} agent
- * @returns {'live'|'preset'|''}
+ * @returns {'live'|'unavailable'|''}
  */
 export function agentModelSource(agent) {
   if (!agent) return ''
   if (agent.modelsSource === 'live') return 'live'
-  if (agent.modelsSource === 'preset') return 'preset'
+  if (agent.modelsSource === 'unavailable') return 'unavailable'
   return ''
 }
 
@@ -119,8 +119,8 @@ export function canImportCliAuth(agent) {
 export function agentConnectionBadge(t, agent) {
   if (!agent) return null
   const sub = agent.subscription
+  if (sub?.connected === true) return { kind: 'connected', label: t('runtime.badgeConnected') }
   if (sub && sub.supported === true) {
-    if (sub.connected === true) return { kind: 'connected', label: t('runtime.badgeConnected') }
     if (sub.cliImport?.importable === true) return { kind: 'cli-ready', label: t('runtime.badgeCliReady') }
     return { kind: 'oauth', label: t('runtime.badgeOAuth') }
   }

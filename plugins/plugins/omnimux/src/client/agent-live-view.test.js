@@ -64,7 +64,8 @@ describe('agentStatusText', () => {
 describe('agentModelSource', () => {
   it('maps only the two Host-declared provenances', () => {
     assert.equal(agentModelSource({ modelsSource: 'live' }), 'live')
-    assert.equal(agentModelSource({ modelsSource: 'preset' }), 'preset')
+    assert.equal(agentModelSource({ modelsSource: 'unavailable' }), 'unavailable')
+    assert.equal(agentModelSource({ modelsSource: 'preset' }), '')
     assert.equal(agentModelSource({}), '')
     assert.equal(agentModelSource(null), '')
   })

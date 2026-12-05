@@ -18,10 +18,11 @@ describe('RuntimeModeSection preserves user model choices at their source', () =
     assert.doesNotMatch(source, /setAgentModel\(''\)/)
   })
 
-  it('uses current host-discovered models and keeps an unmatched stored choice visible', () => {
-    assert.match(source, /Array\.isArray\(agent\.models\)/)
-    assert.match(source, /!agentModels\.includes\(agentModel\)/)
-    assert.match(source, /value: agentModel, label: agentModel/)
+  it('uses current host-discovered models without listing a removed choice', () => {
+    assert.match(source, /Array\.isArray\(selected\?\.models\)/)
+    assert.match(source, /const visibleModel = agentModels\.includes\(agentModel\) \? agentModel : ''/)
+    assert.match(source, /value=\{visibleModel\}/)
+    assert.doesNotMatch(source, /value: agentModel, label: agentModel/)
   })
 
   it('keeps model writes in the continue flow', () => {

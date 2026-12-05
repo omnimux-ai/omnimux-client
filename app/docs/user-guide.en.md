@@ -12,6 +12,12 @@ If Windows SmartScreen / Unknown publisher appears, use **More info → Run anyw
 
 On first launch, the application prepares the default profile and starts the official DSH Web surface locally. Closing the window normally hides it; use **Quit** from the tray when you want to stop the application and Host process.
 
+## Chat with a local CLI
+
+In Settings, open **Local CLI** and choose a signed-in Codex, Claude Code, Kimi CLI, or Qwen Code installation. Settings and chat offer the same available models after connecting. If the models fail to load, check the CLI's sign-in and scan again.
+
+Qwen Code runs text-only chat through the CLI with its current authentication.
+
 ## First product video in 3 minutes
 
 Follow these four steps to go from a product landing page URL to a finished vertical MP4 inside OmniMux (if you need custom API endpoints first, check the [BYOK FAQ](faq.en.md)):

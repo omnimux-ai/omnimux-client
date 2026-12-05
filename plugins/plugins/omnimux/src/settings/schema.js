@@ -69,6 +69,7 @@ export const SETTINGS_DEFAULTS = Object.freeze({
   runtimeAgentModel: '',
   runtimeAgentReasoning: 'default',
   runtimeAgentVerified: false,
+  qwenCliConnected: false,
   /** Custom key / Media generation provider: 'fal' | 'openai' | 'openrouter' | 'custom' */
   runtimeMediaProvider: 'fal',
   runtimeKeyEndpoint: '',
@@ -105,6 +106,7 @@ const FIELD_META = Object.freeze({
   toolModel: '工具模型（会话同款通道执行文本补全）',
   runtimeAgentReasoning: '本机助手推理等级',
   runtimeAgentVerified: '本机助手是否已测试通过',
+  qwenCliConnected: '是否将 Qwen Code 接入对话',
   runtimeMediaProvider: '媒体生成提供商',
   runtimeKeyEndpoint: '媒体生成提供商的接口地址',
   runtimeKeyModel: '媒体生成提供商默认模型',
@@ -144,6 +146,7 @@ const RUNTIME_DICT = Object.freeze({
   toolModel: stringNode('toolModel'),
   runtimeAgentReasoning: stringNode('runtimeAgentReasoning'),
   runtimeAgentVerified: boolNode('runtimeAgentVerified'),
+  qwenCliConnected: boolNode('qwenCliConnected'),
   runtimeMediaProvider: stringNode('runtimeMediaProvider'),
   runtimeKeyEndpoint: stringNode('runtimeKeyEndpoint'),
   runtimeKeyModel: stringNode('runtimeKeyModel'),

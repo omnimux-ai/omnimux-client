@@ -233,23 +233,26 @@ export async function hasStoredSubscriptionRecord(credentials, recordKey) {
  * @param {string} providerId
  * @returns {Promise<Array<{ id: string, name: string }>>}
  */
-export async function listLiveProviderModels(llm, providerId) {
+export async function listLiveProviderModels(llm, providerId, expectedModels) {
   if (!llm || typeof llm.listModels !== 'function' || !providerId) return []
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  const delays = expectedModels ? [0, 20, 100, 250] : [0, 10]
+  for (const delay of delays) {
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
     try {
       const models = await llm.listModels(providerId)
       if (Array.isArray(models) && models.length > 0) {
-        return models
+        const rows = models
           .filter((model) => model && typeof model.id === 'string' && model.id.trim())
           .map((model) => ({
             id: model.id.trim(),
             name: nonEmptyString(model.name) || model.id.trim(),
           }))
+        if (!expectedModels || (rows.length === expectedModels.length
+          && rows.every((row, index) => row.id === expectedModels[index].id))) return rows
       }
     } catch (error) {
       if (process.env.OMNIMUX_DEBUG) console.debug('[omnimux] listModels retrying:', providerId, error?.message || 'error')
     }
-    if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 10))
   }
   return []
 }
@@ -288,6 +291,8 @@ export async function activateSubscriptionRoute({
   agentId,
   preferredModel = '',
   setAsDefault = false,
+  cliModels,
+  preserveModels = false,
 }) {
   const spec = subscriptionSpecFor(agentId)
   if (!spec) return { ok: false, error: 'unsupported-agent' }
@@ -300,7 +305,12 @@ export async function activateSubscriptionRoute({
     return { ok: false, error: 'api-key-route-exists', providerId: spec.providerId }
   }
 
+  if (Array.isArray(cliModels) && cliModels.length === 0) {
+    return { ok: false, error: 'cli-models-unavailable', providerId: spec.providerId }
+  }
   const profile = { ...spec.profile }
+  if (cliModels) profile.models = cliModels
+  else if (preserveModels && existing?.models?.length) profile.models = existing.models
   const written = await mutatePiAiProviderRoute({
     settings,
     configEditor,
@@ -311,8 +321,11 @@ export async function activateSubscriptionRoute({
     return { ok: false, error: written.reason || 'route-write-failed', providerId: spec.providerId }
   }
 
-  const liveModels = await listLiveProviderModels(llm, spec.providerId)
-  const defaultModel = pickSubscriptionModel(spec, liveModels, preferredModel)
+  const liveModels = await listLiveProviderModels(llm, spec.providerId, cliModels)
+  if (cliModels && liveModels.length === 0) {
+    return { ok: false, error: 'cli-models-not-registered', providerId: spec.providerId }
+  }
+  const defaultModel = pickSubscriptionModel(cliModels ? null : spec, liveModels, preferredModel)
   if (setAsDefault && defaultModel && agentDefaultModel && typeof agentDefaultModel.saveSelection === 'function') {
     try {
       await agentDefaultModel.saveSelection({ provider: spec.providerId, model: defaultModel })
