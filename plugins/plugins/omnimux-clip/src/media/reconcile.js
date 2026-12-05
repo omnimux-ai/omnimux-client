@@ -222,17 +222,23 @@ function matchUpstreamCandidates(item, upstreamSources, { workspaceId, handle, c
 
 function buildUpgradedMediaItem(item, { reason, canonicalHandle, currentSha256, suggestedSourceNodeId, outputIndex }) {
   const existingSource = item.omnimuxSource
-  const changesLocation = reason === 'rebind_handle'
-    && !sameHandleLocation(mediaHandleOf(item, canonicalHandle.workspaceId), canonicalHandle)
+  const { workspaceId } = canonicalHandle
+  const previousHandle = mediaHandleOf(item, workspaceId)
+  const changesLocation = reason === 'rebind_handle' && !sameHandleLocation(previousHandle, canonicalHandle)
   const sourceRef = { ...item.sourceRef }
   if (changesLocation) delete sourceRef.fingerprint
   const upstreamId = suggestedSourceNodeId
-    ? upstreamSourceId(canonicalHandle.workspaceId, `${suggestedSourceNodeId}:${outputIndex ?? 0}`)
+    ? upstreamSourceId(workspaceId, `${suggestedSourceNodeId}:${outputIndex ?? 0}`)
     : undefined
+  let sourceId = changesLocation ? undefined : existingSource?.id
+  if (!changesLocation && previousHandle?.scope === 'canvas-node' && canonicalHandle.scope === 'project-asset') {
+    const handleSourceId = recordedUpstreamId(item, workspaceId, previousHandle)
+    if (handleSourceId !== recordedUpstreamId(item, workspaceId, canonicalHandle)) sourceId = handleSourceId
+  }
   const stableId = (reason === 'sync_from_upstream' ? upstreamId : undefined)
-    ?? (changesLocation ? undefined : existingSource?.id)
-    ?? sourceRef.fingerprint
+    ?? sourceId
     ?? upstreamId
+    ?? sourceRef.fingerprint
     ?? canonicalSourceIdOf(canonicalHandle)
     ?? item.id
   const safeUrl = projectAssetUrlOf(canonicalHandle)
@@ -452,30 +458,33 @@ export async function reconcileProjectMedia(
     const stableId = upstreamSourceId(source.canonicalHandle.workspaceId, sourceKey)
     const versionItems = nextItems.filter(item => item.type === source.materialType && mediaContentDigest(item) === source.currentSha256)
     const recorded = versionItems.filter(item => recordedUpstreamId(item, workspaceId, mediaHandleOf(item, workspaceId)) === stableId)
-    let imported = recorded.find(item => sameHandle(item.omnimuxSource?.handle, source.canonicalHandle))
-    if (!imported) {
-      // A tracked output may move onto a file already used by a standalone item.
-      // Repair the tracked item before falling back to the current file location.
-      const relocated = recorded.find((item) => {
-        const proposal = upgradeProposals.get(item.id)
-        return !updates.has(item.id) && proposal?.reason === 'persist_handle'
-          && proposal.suggestedSourceNodeId === source.sourceNodeId && proposal.outputIndex === source.outputIndex
-      })
-      if (relocated) {
-        const proposal = upgradeProposals.get(relocated.id)
-        imported = buildUpgradedMediaItem(relocated, proposal)
-        nextItems[nextItems.indexOf(relocated)] = imported
-        updates.set(relocated.id, proposal)
-      }
+    const canRepair = (item) => {
+      const proposal = upgradeProposals.get(item.id)
+      return !updates.has(item.id) && proposal?.reason === 'persist_handle'
+        && proposal.suggestedSourceNodeId === source.sourceNodeId && proposal.outputIndex === source.outputIndex
     }
-    imported ??= versionItems.find(item => {
-      const handle = item.omnimuxSource?.handle
-      if (!sameHandle(handle, source.canonicalHandle)) return false
-      const candidates = matchUpstreamCandidates(item, upstreamSources, {
-        workspaceId, handle, expectedDigest: source.currentSha256,
+    let imported = recorded.find(item => sameHandle(item.omnimuxSource?.handle, source.canonicalHandle))
+    // A tracked output may move onto a file already used by a standalone item.
+    let repairTarget = imported ? undefined : recorded.find(canRepair)
+    if (!imported && !repairTarget) {
+      imported = versionItems.find(item => {
+        const handle = item.omnimuxSource?.handle
+        if (!sameHandle(handle, source.canonicalHandle)) return false
+        const candidates = matchUpstreamCandidates(item, upstreamSources, {
+          workspaceId, handle, expectedDigest: source.currentSha256,
+        })
+        return candidates.length === 1 && upstreamKeyOf(candidates[0]) === sourceKey
       })
-      return candidates.length === 1 && upstreamKeyOf(candidates[0]) === sourceKey
-    })
+      if (!imported) repairTarget = versionItems.find(canRepair)
+    }
+    if (repairTarget) {
+      const proposal = upgradeProposals.get(repairTarget.id)
+      // An explicit import also records the chosen output on a legacy locator.
+      const repair = recorded.includes(repairTarget) ? proposal : { ...proposal, reason: 'sync_from_upstream' }
+      imported = buildUpgradedMediaItem(repairTarget, repair)
+      nextItems[nextItems.indexOf(repairTarget)] = imported
+      updates.set(repairTarget.id, repair)
+    }
     if (imported) {
       importedMediaIds.push(imported.id)
       continue
