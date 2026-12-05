@@ -614,31 +614,44 @@ export function createRosterService(ctx, {
       return { botId: bot.id, name: bot.name, stoppedSessionIds: result.stopped ? [result.sessionId] : [], reason: cleanReason }
     }
     const foregroundSessionId = bot.sessionId
-    let agent = ctx.agents?.get?.(foregroundSessionId)
-    if (!agent && typeof ctx.sessionController?.resolveAgent === 'function') {
-      const res = await ctx.sessionController.resolveAgent(foregroundSessionId).catch(() => undefined)
-      agent = res?.agent
-    }
-    if (typeof agent?.cancel === 'function') {
-      agent.cancel({ kind: 'hook', reason: 'omnimux-bots/stopped' })
-      await agent.whenIdle?.().catch(() => {})
-    } else if (typeof ctx.sessionController?.cancel === 'function') {
-      await ctx.sessionController.cancel({ sessionId: foregroundSessionId }).catch(() => {})
+    const stoppedSessionIds = []
+    const failures = []
+    try {
+      let agent = ctx.agents?.get?.(foregroundSessionId)
+      if (!agent && typeof ctx.sessionController?.resolveAgent === 'function') {
+        const res = await ctx.sessionController.resolveAgent(foregroundSessionId).catch(() => undefined)
+        agent = res?.agent
+      }
+      if (typeof agent?.cancel === 'function') {
+        agent.cancel({ kind: 'hook', reason: 'omnimux-bots/stopped' })
+        await agent.whenIdle?.().catch(() => {})
+      } else if (typeof ctx.sessionController?.cancel === 'function') {
+        await ctx.sessionController.cancel({ sessionId: foregroundSessionId })
+      }
+      stoppedSessionIds.push(foregroundSessionId)
+    } catch (cause) {
+      failures.push(cause)
     }
 
-    const stoppedSessionIds = [foregroundSessionId]
+    // The caller holds the shared state lock. Each task must reload and commit
+    // under that lock even if a sibling's stop did not fully persist.
     for (const task of findBot(getState(), bot.id).tasks.filter(isActiveTask)) {
-      const result = await stopTask(bot.id, task.id, cleanReason, { actorId, wholeBot: true })
-      if (result.stopped) stoppedSessionIds.push(result.sessionId)
+      try {
+        const result = await stopTask(bot.id, task.id, cleanReason, { actorId, wholeBot: true })
+        if (result.stopped) stoppedSessionIds.push(result.sessionId)
+      } catch (cause) {
+        failures.push(cause)
+      }
     }
 
     const latestBot = findBot(getState(), bot.id)
-    await onBotStopped?.(latestBot.id, {
-      reason: cleanReason,
-      actorId,
-      foregroundSessionId,
-      bot: latestBot,
-    })
+    try {
+      await onBotStopped?.(latestBot.id, { reason: cleanReason, actorId, foregroundSessionId, bot: latestBot })
+    } catch (cause) {
+      failures.push(cause)
+    }
+    if (failures.length === 1) throw failures[0]
+    if (failures.length > 1) throw new AggregateError(failures, 'The Bot stop did not complete.')
 
     return {
       botId: latestBot.id,

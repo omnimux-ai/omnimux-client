@@ -1051,17 +1051,14 @@ async function mountRuntime(ctx, domain, options = {}) {
   async function run(input, signal, sourceAgent) {
     const parsed = parseInput(input)
     const queued = serialize(() => execute(parsed, signal, sourceAgent))
-    let result
     try {
-      result = await queued
+      return await queued
     } catch (cause) {
       if (cause instanceof BotError || (signal?.aborted && cause === signal.reason)) throw cause
       throw new BotError('unavailable', 'The Bot session operation failed.', { cause })
+    } finally {
+      if (parsed.action === 'stopBot' || parsed.action === 'deleteBot') await botTasks?.flushSettled?.()
     }
-    if (parsed.action === 'stopBot' || parsed.action === 'deleteBot') {
-      await botTasks?.flushSettled?.()
-    }
-    return result
   }
 
   function decodePathParam(raw) {
@@ -1337,9 +1334,11 @@ async function mountRuntime(ctx, domain, options = {}) {
     },
     setMain: (botId, enabled, opts) => serialize(() => roster.setMain(botId, enabled, opts)),
     stopBot: async (botId, opts) => {
-      const out = await serialize(() => roster.stopBot(botId, opts))
-      await botTasks?.flushSettled?.()
-      return out
+      try {
+        return await serialize(() => roster.stopBot(botId, opts))
+      } finally {
+        await botTasks?.flushSettled?.()
+      }
     },
     saveSection: input => serialize(() => roster.saveSection(input)),
     deleteSection: id => serialize(() => roster.deleteSection(id)),

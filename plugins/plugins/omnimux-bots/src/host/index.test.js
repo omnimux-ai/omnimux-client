@@ -677,6 +677,66 @@ test('whole-Bot stop preserves a concurrent SQLite completion and still stops th
   assert.deepEqual([doneWork, liveWork].map(id => restarted.scheduler.coordDb.getWork(id).status), ['done', 'stopped'])
 })
 
+test('whole-Bot stop clears the remaining task and runs final cleanup after a task save fails', async t => {
+  for (const cleanupFails of [false, true]) await t.test(cleanupFails ? 'two failures' : 'one failure', async t => {
+    const { state, runtime, ctx } = await makeRuntime(t)
+    const bot = await runtime.run(newBot)
+    state.allowDirectProvision = true
+    const start = state.rootTools.get('omnimux_bot_start_task').definition
+    for (const title of ['First task', 'Second task']) {
+      await start.execute({ title, brief: 'Review the draft' }, { agent: state.controllers.get(bot.sessionId), callId: title })
+    }
+    const [first, second] = runtime.snapshot().tasks
+    const db = runtime.scheduler.coordDb
+    const cancelled = []
+    for (const task of [first, second]) {
+      const agent = state.controllers.get(task.sessionId)
+      agent.status = 'running'
+      agent.cancel = () => { cancelled.push(task.sessionId); agent.status = 'idle' }
+    }
+    const saveFailure = new Error('First task save temporarily unavailable')
+    state.beforeSave = next => {
+      if (next.bots[bot.botId].tasks[0].status !== 'stopped') return
+      assert.equal(db.getWork(`task:${first.id}`).status, 'stopped')
+      state.beforeSave = undefined
+      throw saveFailure
+    }
+    const cleanupFailure = new Error('Foreground job lookup temporarily unavailable')
+    const originalGet = ctx.get
+    let foregroundCleanupCalls = 0
+    ctx.get = service => service === 'jobs' ? {
+      list: sessionId => {
+        if (sessionId === bot.sessionId && ++foregroundCleanupCalls === 1 && cleanupFails) throw cleanupFailure
+        return []
+      },
+      kill() {},
+    } : originalGet(service)
+    const stopWhole = () => runtime.handleHttpRequest({
+      method: 'POST', subpath: `bots/${bot.botId}/stop`, body: { requestId: 'stop-whole-once' },
+    })
+
+    const error = await stopWhole().then(() => undefined, cause => cause)
+    assert.deepEqual(cancelled, [first.sessionId, second.sessionId])
+    assert.equal(foregroundCleanupCalls, 1)
+    assert.equal(error?.code, 'unavailable')
+    if (cleanupFails) {
+      assert.ok(error.cause instanceof AggregateError)
+      assert.deepEqual(error.cause.errors.map(failure => failure.cause ?? failure), [saveFailure, cleanupFailure])
+    } else {
+      assert.equal(error.cause, saveFailure)
+    }
+    assert.deepEqual([first, second].map(task => db.getWork(`task:${task.id}`).status), ['stopped', 'stopped'])
+    assert.deepEqual(runtime.snapshot().tasks.map(task => task.status), ['running', 'stopped'])
+    assert.ok(runtime.snapshot().blockedSessionIds.includes(first.sessionId))
+
+    const receipt = await stopWhole()
+    assert.deepEqual(receipt.stoppedSessionIds, [bot.sessionId, first.sessionId])
+    assert.deepEqual(runtime.snapshot().tasks.map(task => task.status), ['stopped', 'stopped'])
+    assert.deepEqual(cancelled, [first.sessionId, second.sessionId])
+    assert.equal(foregroundCleanupCalls, 2)
+  })
+})
+
 test('native queue and steer refuse input during close and on cold historical sessions', async t => {
   const model = fixture()
   const { state, runtime, ctx } = await makeRuntime(t, model)

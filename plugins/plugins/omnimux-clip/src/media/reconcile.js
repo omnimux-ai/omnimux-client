@@ -55,20 +55,33 @@ export function mapResolverError(error) {
 function canonicalSourceIdOf(handle) {
   if (!handle) return undefined
   if (handle.scope === 'project-asset') {
-    return handle.assetId ? `project:${handle.workspaceId}:${handle.assetId}` : `project:${handle.workspaceId}:${handle.rel}`
+    return safeSourceId(`project:${handle.workspaceId}:${handle.assetId ?? handle.rel}`, 'project')
   }
   if (handle.scope === 'library-file') {
-    return `library:${handle.libraryAssetId}:${handle.fileId}`
+    return safeSourceId(`library:${handle.libraryAssetId}:${handle.fileId}`, 'library')
   }
   if (handle.scope === 'clip-vault') {
     return `vault:${handle.sha256}`
   }
-  return `canvas:${handle.workspaceId}:${handle.nodeId}:${handle.outputIndex}`
+  const sourceKey = `${handle.nodeId}:${handle.outputIndex}`
+  const id = `canvas:${handle.workspaceId}:${sourceKey}`
+  return isReferenceId(id) ? id : upstreamSourceId(handle.workspaceId, sourceKey)
+}
+
+function safeSourceId(id, namespace) {
+  return isReferenceId(id) ? id : `${namespace}:${createHash('sha256').update(id).digest('hex')}`
 }
 
 function upstreamSourceId(workspaceId, sourceKey) {
-  const id = `${workspaceId}:${sourceKey}`
-  return isReferenceId(id) ? id : `canvas:${createHash('sha256').update(id).digest('hex')}`
+  return safeSourceId(`${workspaceId}:${sourceKey}`, 'canvas')
+}
+
+function upstreamKeyOf(source) {
+  return `${source.sourceNodeId}:${source.outputIndex}`
+}
+
+function upstreamSuggestion(source) {
+  return source ? { suggestedSourceNodeId: source.sourceNodeId, suggestedOutputIndex: source.outputIndex } : {}
 }
 
 function projectAssetUrlOf(handle) {
@@ -96,9 +109,8 @@ function durationCompatible(item, source) {
   return Math.abs(itemDuration - source.durationMs / 1000) <= DURATION_TOLERANCE_SEC
 }
 
-function sameHandle(left, right) {
+function sameHandleLocation(left, right) {
   if (!left || !right || left.scope !== right.scope || left.v !== right.v) return false
-  if (left.sha256 !== right.sha256) return false
   if (left.scope === 'project-asset') {
     return left.workspaceId === right.workspaceId && left.rel === right.rel && left.assetId === right.assetId
   }
@@ -106,9 +118,13 @@ function sameHandle(left, right) {
     return left.libraryAssetId === right.libraryAssetId && left.fileId === right.fileId
   }
   if (left.scope === 'clip-vault') {
-    return left.mimeType === right.mimeType && left.size === right.size
+    return left.sha256 === right.sha256 && left.mimeType === right.mimeType && left.size === right.size
   }
   return left.workspaceId === right.workspaceId && left.nodeId === right.nodeId && left.outputIndex === right.outputIndex
+}
+
+function sameHandle(left, right) {
+  return sameHandleLocation(left, right) && left.sha256 === right.sha256
 }
 
 function requireAuthorizedBinding(envelope, requestedBinding, sessionId, getWorkflowClip) {
@@ -159,23 +175,35 @@ export async function resolveProjectMediaStream(
   }
 }
 
-function matchUpstreamCandidates(item, upstreamSources, expectedDigest) {
+function matchUpstreamCandidates(item, upstreamSources, { workspaceId, handle, canonicalHandle, expectedDigest }) {
+  if (handle && handle.scope !== 'canvas-node' && handle.scope !== 'project-asset') return []
   const sameType = upstreamSources.filter((source) => source.materialType === item.type)
   if (!sameType.length) return []
 
-  const fingerprint = item.sourceRef?.fingerprint
+  if (handle?.scope === 'canvas-node') {
+    return sameType.filter(source => source.canonicalHandle.workspaceId === handle.workspaceId
+      && source.sourceNodeId === handle.nodeId && source.outputIndex === handle.outputIndex)
+  }
   const sourceId = item.omnimuxSource?.id
+  if (sourceId?.startsWith('library:') || sourceId?.startsWith('vault:')) return []
+  if (sourceId?.startsWith(`${workspaceId}:`) || sourceId?.startsWith(`canvas:${workspaceId}:`)
+    || /^canvas:[a-f0-9]{64}$/u.test(sourceId ?? '')) {
+    return sameType.filter(source => sourceId === upstreamSourceId(workspaceId, upstreamKeyOf(source))
+      || sourceId === `canvas:${workspaceId}:${upstreamKeyOf(source)}`)
+  }
+
+  const fingerprint = item.sourceRef?.fingerprint
   const byIdentity = sameType.filter((source) => {
     const fps = source.legacyFingerprints ?? []
-    if (fingerprint && fps.includes(fingerprint)) return true
-    if (sourceId && fps.includes(sourceId)) return true
-    if (expectedDigest && source.currentSha256 === expectedDigest) return true
-    return false
+    return (fingerprint && fps.includes(fingerprint)) || (sourceId && fps.includes(sourceId))
   })
   if (byIdentity.length) return byIdentity
 
+  const locator = canonicalHandle ?? handle
+  if (locator) return sameType.filter(source => sameHandleLocation(source.canonicalHandle, locator))
+  if (expectedDigest) return sameType.filter(source => source.currentSha256 === expectedDigest)
+
   // Only unsigned historical items may fall back to name + type matching.
-  if (expectedDigest) return []
   const itemName = normalizedDisplayName(item.name)
   const itemBase = baseFileName(item.name)
   if (!itemName) return []
@@ -186,12 +214,16 @@ function matchUpstreamCandidates(item, upstreamSources, expectedDigest) {
 
 function buildUpgradedMediaItem(item, { reason, canonicalHandle, currentSha256, suggestedSourceNodeId, outputIndex }) {
   const existingSource = item.omnimuxSource
+  const changesLocation = reason === 'rebind_handle'
+    && !sameHandleLocation(mediaHandleOf(item, canonicalHandle.workspaceId), canonicalHandle)
+  const sourceRef = { ...item.sourceRef }
+  if (changesLocation) delete sourceRef.fingerprint
   const upstreamId = suggestedSourceNodeId
     ? upstreamSourceId(canonicalHandle.workspaceId, `${suggestedSourceNodeId}:${outputIndex ?? 0}`)
     : undefined
   const stableId = (reason === 'sync_from_upstream' ? upstreamId : undefined)
-    ?? existingSource?.id
-    ?? item.sourceRef?.fingerprint
+    ?? (changesLocation ? undefined : existingSource?.id)
+    ?? sourceRef.fingerprint
     ?? upstreamId
     ?? canonicalSourceIdOf(canonicalHandle)
     ?? item.id
@@ -206,7 +238,7 @@ function buildUpgradedMediaItem(item, { reason, canonicalHandle, currentSha256, 
       ...(safeUrl ? { url: safeUrl } : {}),
     },
     sourceRef: {
-      ...(item.sourceRef ?? {}),
+      ...sourceRef,
       kind: 'indexeddb',
       key: item.id,
       digest: currentSha256,
@@ -254,8 +286,6 @@ export async function reconcileProjectMedia(
     upstreamSources = Array.isArray(listed?.sources) ? listed.sources : []
   }
 
-  const matchedUpstreamKeys = new Set()
-  const upstreamKeyOf = (source) => `${source.sourceNodeId}:${source.outputIndex}`
   const summarizeUpstream = (source) => ({
     sourceNodeId: source.sourceNodeId,
     outputIndex: source.outputIndex,
@@ -273,175 +303,60 @@ export async function reconcileProjectMedia(
     const explicitHandle = normalizeMediaHandle(item.omnimuxSource?.handle, binding?.workspaceId)
     const derivedHandle = explicitHandle ?? mediaHandleOf(item, binding?.workspaceId)
     const expectedDigest = mediaContentDigest(item)
+    const probeHandle = derivedHandle && expectedDigest ? { ...derivedHandle, sha256: expectedDigest } : derivedHandle
+    const st = probeHandle ? await safeResolverStat(resolver, probeHandle, auth, signal) : undefined
+    const candidates = matchUpstreamCandidates(item, upstreamSources, {
+      workspaceId: binding?.workspaceId, handle: derivedHandle, canonicalHandle: st?.canonicalHandle, expectedDigest,
+    })
+    const matchedSource = candidates.length === 1 ? candidates[0] : undefined
+    const suggestedSource = upstreamSuggestion(matchedSource)
+    const driftedSource = expectedDigest && matchedSource && matchedSource.currentSha256 !== expectedDigest
+      ? matchedSource
+      : st?.status === 'digest_mismatch' && st.currentSha256 ? st : undefined
 
+    const verified = st?.status === 'ok' && st.canonicalHandle && st.currentSha256 ? st : matchedSource
+    const ambiguous = candidates.length > 1 || (matchedSource && !durationCompatible(item, matchedSource))
     let report
-    if (derivedHandle) {
-      const probeHandle = expectedDigest ? { ...derivedHandle, sha256: expectedDigest } : derivedHandle
-      const st = await safeResolverStat(resolver, probeHandle, auth, signal)
-      if (st.status === 'ok' && st.canonicalHandle && st.currentSha256) {
-        const matchedSource = upstreamSources.find((src) => sameHandle(src.canonicalHandle, st.canonicalHandle) || src.currentSha256 === st.currentSha256)
-        if (matchedSource) matchedUpstreamKeys.add(upstreamKeyOf(matchedSource))
-        if (expectedDigest) {
-          report = {
-            mediaId: item.id,
-            name: item.name,
-            type: item.type,
-            reconcileState: 'online_exact',
-            recoverable: true,
-            currentSha256: st.currentSha256,
-            canonicalHandle: st.canonicalHandle,
-            ...(matchedSource ? { suggestedSourceNodeId: matchedSource.sourceNodeId, suggestedOutputIndex: matchedSource.outputIndex } : {}),
-          }
-          if (!explicitHandle || !sameHandle(explicitHandle, st.canonicalHandle)) {
-            upgradeProposals.set(item.id, {
-              reason: 'persist_handle',
-              canonicalHandle: st.canonicalHandle,
-              currentSha256: st.currentSha256,
-              suggestedSourceNodeId: matchedSource?.sourceNodeId,
-              outputIndex: matchedSource?.outputIndex,
-            })
-          }
-        } else if (!matchedSource || durationCompatible(item, matchedSource)) {
-          report = {
-            mediaId: item.id,
-            name: item.name,
-            type: item.type,
-            reconcileState: 'legacy_unsigned_exact',
-            recoverable: true,
-            currentSha256: st.currentSha256,
-            canonicalHandle: st.canonicalHandle,
-            ...(matchedSource ? { suggestedSourceNodeId: matchedSource.sourceNodeId, suggestedOutputIndex: matchedSource.outputIndex } : {}),
-          }
-          upgradeProposals.set(item.id, {
-            reason: 'legacy_unsigned_exact',
-            canonicalHandle: st.canonicalHandle,
-            currentSha256: st.currentSha256,
-            suggestedSourceNodeId: matchedSource?.sourceNodeId,
-            outputIndex: matchedSource?.outputIndex,
-          })
-        } else {
-          report = {
-            mediaId: item.id,
-            name: item.name,
-            type: item.type,
-            reconcileState: 'legacy_ambiguous',
-            recoverable: false,
-            candidates: matchedSource ? [summarizeUpstream(matchedSource)] : [],
-          }
-        }
-      } else if (st.status === 'digest_mismatch' && st.currentSha256) {
-        const matchedSource = upstreamSources.find((src) => sameHandle(src.canonicalHandle, st.canonicalHandle) || src.currentSha256 === st.currentSha256)
-        if (matchedSource) matchedUpstreamKeys.add(upstreamKeyOf(matchedSource))
-        report = {
-          mediaId: item.id,
-          name: item.name,
-          type: item.type,
-          reconcileState: 'source_drifted',
-          recoverable: false,
-          expectedSha256: expectedDigest,
-          currentSha256: st.currentSha256,
-          canonicalHandle: st.canonicalHandle,
-          ...(matchedSource ? { suggestedSourceNodeId: matchedSource.sourceNodeId, suggestedOutputIndex: matchedSource.outputIndex } : {}),
-        }
-      }
-    }
-
-    if (!report && upstreamSources.length > 0) {
-      const candidates = matchUpstreamCandidates(item, upstreamSources, expectedDigest)
-      if (candidates.length === 1) {
-        const match = candidates[0]
-        matchedUpstreamKeys.add(upstreamKeyOf(match))
-        if (expectedDigest) {
-          if (match.currentSha256 === expectedDigest) {
-            report = {
-              mediaId: item.id,
-              name: item.name,
-              type: item.type,
-              reconcileState: 'online_exact',
-              recoverable: true,
-              currentSha256: match.currentSha256,
-              canonicalHandle: match.canonicalHandle,
-              suggestedSourceNodeId: match.sourceNodeId,
-              suggestedOutputIndex: match.outputIndex,
-            }
-            upgradeProposals.set(item.id, {
-              reason: 'persist_handle',
-              canonicalHandle: match.canonicalHandle,
-              currentSha256: match.currentSha256,
-              suggestedSourceNodeId: match.sourceNodeId,
-              outputIndex: match.outputIndex,
-            })
-          } else {
-            report = {
-              mediaId: item.id,
-              name: item.name,
-              type: item.type,
-              reconcileState: 'source_drifted',
-              recoverable: false,
-              expectedSha256: expectedDigest,
-              currentSha256: match.currentSha256,
-              canonicalHandle: match.canonicalHandle,
-              suggestedSourceNodeId: match.sourceNodeId,
-              suggestedOutputIndex: match.outputIndex,
-            }
-          }
-        } else if (durationCompatible(item, match)) {
-          report = {
-            mediaId: item.id,
-            name: item.name,
-            type: item.type,
-            reconcileState: 'legacy_unsigned_exact',
-            recoverable: true,
-            currentSha256: match.currentSha256,
-            canonicalHandle: match.canonicalHandle,
-            suggestedSourceNodeId: match.sourceNodeId,
-            suggestedOutputIndex: match.outputIndex,
-          }
-          upgradeProposals.set(item.id, {
-            reason: 'legacy_unsigned_exact',
-            canonicalHandle: match.canonicalHandle,
-            currentSha256: match.currentSha256,
-            suggestedSourceNodeId: match.sourceNodeId,
-            outputIndex: match.outputIndex,
-          })
-        } else {
-          report = {
-            mediaId: item.id,
-            name: item.name,
-            type: item.type,
-            reconcileState: 'legacy_ambiguous',
-            recoverable: false,
-            candidates: [summarizeUpstream(match)],
-          }
-        }
-      } else if (candidates.length > 1) {
-        report = {
-          mediaId: item.id,
-          name: item.name,
-          type: item.type,
-          reconcileState: 'legacy_ambiguous',
-          recoverable: false,
-          candidates: candidates.map(summarizeUpstream),
-        }
-      }
-    }
-
-    if (!report) {
+    if (driftedSource) {
       report = {
-        mediaId: item.id,
-        name: item.name,
-        type: item.type,
-        reconcileState: 'missing_unlinked',
+        reconcileState: 'source_drifted',
         recoverable: false,
+        expectedSha256: expectedDigest,
+        currentSha256: driftedSource.currentSha256,
+        canonicalHandle: driftedSource.canonicalHandle,
+        ...suggestedSource,
       }
+    } else if (verified && (expectedDigest || !ambiguous)) {
+      report = {
+        reconcileState: expectedDigest ? 'online_exact' : 'legacy_unsigned_exact',
+        recoverable: true,
+        currentSha256: verified.currentSha256,
+        canonicalHandle: verified.canonicalHandle,
+        ...suggestedSource,
+      }
+      if (!expectedDigest || !sameHandle(explicitHandle, verified.canonicalHandle)) {
+        upgradeProposals.set(item.id, {
+          reason: expectedDigest ? 'persist_handle' : 'legacy_unsigned_exact',
+          canonicalHandle: verified.canonicalHandle,
+          currentSha256: verified.currentSha256,
+          suggestedSourceNodeId: matchedSource?.sourceNodeId,
+          outputIndex: matchedSource?.outputIndex,
+        })
+      }
+    } else if (ambiguous) {
+      report = { reconcileState: 'legacy_ambiguous', recoverable: false, candidates: candidates.map(summarizeUpstream) }
+    } else {
+      report = { reconcileState: 'missing_unlinked', recoverable: false }
     }
-    reportItems.push(report)
+    reportItems.push({ mediaId: item.id, name: item.name, type: item.type, ...report })
   }
 
   const upstreamSummaries = upstreamSources.map(summarizeUpstream)
-  const unimportedUpstreams = upstreamSources
-    .filter((source) => !matchedUpstreamKeys.has(upstreamKeyOf(source)))
-    .map(summarizeUpstream)
+  function unimportedUpstreamsFor(items) {
+    const matchedUpstreamKeys = new Set(items.filter(item => item.suggestedSourceNodeId)
+      .map(item => `${item.suggestedSourceNodeId}:${item.suggestedOutputIndex}`))
+    return upstreamSummaries.filter(source => !matchedUpstreamKeys.has(upstreamKeyOf(source)))
+  }
 
   if (mode === 'inspect') {
     return {
@@ -450,7 +365,7 @@ export async function reconcileProjectMedia(
       upgradedMediaIds: [],
       importedMediaIds: [],
       items: reportItems,
-      unimportedUpstreams,
+      unimportedUpstreams: unimportedUpstreamsFor(reportItems),
       upstreamSources: upstreamSummaries,
     }
   }
@@ -525,9 +440,14 @@ export async function reconcileProjectMedia(
   const importReports = []
   for (const [sourceKey, source] of importRequests) {
     const stableId = upstreamSourceId(source.canonicalHandle.workspaceId, sourceKey)
-    const imported = nextItems.find(item => item.type === source.materialType
-      && item.omnimuxSource?.id === stableId && mediaContentDigest(item) === source.currentSha256
-      && sameHandle(item.omnimuxSource.handle, source.canonicalHandle))
+    const exactItems = nextItems.filter(item => item.type === source.materialType
+      && mediaContentDigest(item) === source.currentSha256 && sameHandle(item.omnimuxSource?.handle, source.canonicalHandle))
+    const imported = exactItems.find(item => item.omnimuxSource.id === stableId) ?? exactItems.find(item => {
+      const candidates = matchUpstreamCandidates(item, upstreamSources, {
+        workspaceId: binding?.workspaceId, handle: item.omnimuxSource.handle, expectedDigest: source.currentSha256,
+      })
+      return candidates.length === 1 && upstreamKeyOf(candidates[0]) === sourceKey
+    })
     if (imported) {
       importedMediaIds.push(imported.id)
       continue
@@ -604,13 +524,19 @@ export async function reconcileProjectMedia(
     workflow.saveDraft({ ...binding, revision: saved.revision })
   }
   const upgradedMediaIds = [...updates.keys()]
-  const remainingUnimported = unimportedUpstreams.filter(source => !importRequests.has(upstreamKeyOf(source)))
+  const updatedMediaById = new Map(saved.project.mediaLibrary.items.map(item => [item.id, item]))
   const updatedReportItems = [
     ...reportItems.map((entry) => {
       const patch = updates.get(entry.mediaId)
       if (!patch) return entry
+      const candidates = matchUpstreamCandidates(updatedMediaById.get(entry.mediaId), upstreamSources, {
+        workspaceId: binding?.workspaceId, handle: patch.canonicalHandle, expectedDigest: patch.currentSha256,
+      })
       return {
-        ...entry,
+        mediaId: entry.mediaId,
+        name: entry.name,
+        type: entry.type,
+        ...upstreamSuggestion(candidates.length === 1 ? candidates[0] : undefined),
         reconcileState: 'online_exact',
         recoverable: true,
         currentSha256: patch.currentSha256,
@@ -626,7 +552,7 @@ export async function reconcileProjectMedia(
     upgradedMediaIds,
     importedMediaIds,
     items: updatedReportItems,
-    unimportedUpstreams: remainingUnimported,
+    unimportedUpstreams: unimportedUpstreamsFor(updatedReportItems),
     upstreamSources: upstreamSummaries,
     ...(updates.size || importedMediaIds.length ? { project: saved.project } : {}),
   }
