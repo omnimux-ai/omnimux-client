@@ -17,6 +17,8 @@
   },
   "files": [
     "src",
+    "!src/avatar.test.js",
+    "!src/client/avatar-art.test.js",
     "!src/client/bot-team-ui.e2e.test.js",
     "!src/client/conversation-presentation.test.js",
     "!src/client/group-chat-ui.e2e.test.js",
@@ -41,6 +43,7 @@
     "!src/host/scope.test.js",
     "!src/host/state.test.js",
     "!src/host/tools.test.js",
+    "!src/host/tools-avatar.test.js",
     "!src/vendor/coordination-db.test.js",
     "!src/vendor/handoff-budget.test.js",
     "!src/vendor/m3-vendor.test.js",

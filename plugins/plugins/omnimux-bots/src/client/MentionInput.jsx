@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Badge, Button, createPortalSafe } from 'dsh-ui-kit'
 import { IconPaperPlaneOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { BotAvatar } from './avatar-art.jsx'
 
 const ADDRESS_BEFORE_RE = /[a-z0-9_./]/i
 
@@ -66,6 +67,7 @@ export function MentionInput({
         insert: m.name,
         role: m.role || '',
         color: m.color || 'green',
+        bot: m,
       })),
     ]
     return list
@@ -276,6 +278,7 @@ export function MentionInput({
             onClick={() => insertMentionCandidate(candidate)}
           >
             <span className="omx-mention-option-main">
+              {candidate.bot && <BotAvatar bot={candidate.bot} size={18} />}
               <span className="omx-mention-option-name">{`@${candidate.name}`}</span>
               {candidate.role && <Badge size="sm" variant="neutral">{candidate.role}</Badge>}
             </span>

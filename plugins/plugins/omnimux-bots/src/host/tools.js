@@ -1,4 +1,5 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { AVATAR_ACCESSORIES, AVATAR_EYES, AVATAR_OUTFITS, AVATAR_VARIANTS } from '../avatar.js'
 import { cleanExtraDirs, cleanWorkDir } from './folders.js'
 import { BotError } from './state.js'
 
@@ -118,6 +119,7 @@ export function mountBotTeamTools(ctx, {
       work_dir: { type: 'string', description: 'Optional full path for the Bot working folder.' },
       extra_dirs: { type: 'array', items: { type: 'string' }, description: 'Optional list of up to 8 extra folders.' },
       section_id: { type: 'string', description: 'Optional sidebar section id or name.' },
+      avatar: { type: 'string', description: `Optional silhouette code g1:<variant>.<accessory>.<outfit>.<eye>. variant: ${AVATAR_VARIANTS.join('|')}; accessory: ${AVATAR_ACCESSORIES.join('|')}; outfit: ${AVATAR_OUTFITS.join('|')}; eye: ${AVATAR_EYES.join('|')}. Omit for an automatic one.` },
     },
     output: {
       schema: { type: 'string' },
@@ -166,6 +168,7 @@ export function mountBotTeamTools(ctx, {
             : (owner.bot.workDir ? { workDir: owner.bot.workDir } : {}))),
         ...(extraDirs !== undefined ? { extraDirs } : {}),
         ...(args.section_id !== undefined ? { section: args.section_id } : {}),
+        ...(typeof args.avatar === 'string' && args.avatar.trim() !== '' ? { avatar: args.avatar } : {}),
         createdBy: owner.bot.id,
       }, { actor: owner.bot.id })
       return `Created ${bot.name} (${bot.id})${bot.workDir ? ` working in ${bot.workDir}` : ''}.`
@@ -186,6 +189,7 @@ export function mountBotTeamTools(ctx, {
       work_dir: { type: 'string', description: 'Working folder path, or empty string to reset.' },
       extra_dirs: { type: 'array', items: { type: 'string' }, description: 'Replacement list of up to 8 extra folders.' },
       section_id: { type: 'string', description: 'Sidebar section id or name, or empty string to clear (Main Bot only).' },
+      avatar: { type: 'string', description: 'Silhouette code in the same g1:variant.accessory.outfit.eye format as omnimux_bot_create.' },
     },
     output: {
       schema: { type: 'string' },
@@ -241,6 +245,7 @@ export function mountBotTeamTools(ctx, {
         ...(moving ? { workDir: workDir ?? null } : {}),
         ...(extraDirs !== undefined ? { extraDirs } : {}),
         ...(args.section_id !== undefined ? { section: args.section_id } : {}),
+        ...(typeof args.avatar === 'string' && args.avatar.trim() !== '' ? { avatar: args.avatar } : {}),
       }, { actor: owner.bot.id })
 
       return `Updated ${updated.name} (${updated.id}).`
