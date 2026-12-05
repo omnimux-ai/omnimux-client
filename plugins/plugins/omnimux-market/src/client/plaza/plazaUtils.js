@@ -1,5 +1,5 @@
 import React from 'react';
-import { generatePixelAvatarDataUrl } from './pixel-avatar.js';
+import { generatePixelAvatarDataUrl } from 'dsh-ui-kit/pixel-avatar';
 
 export function isValidPositiveNumber(val) {
   if (typeof val !== 'number') return false;
