@@ -458,7 +458,7 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
       ...harness,
       probe: installedProbe(),
       readCliGrant: () => ({ ok: true, grant }),
-      scan: async () => [agentRow({ id: 'codex' })],
+      scan: async () => [agentRow({ id: 'codex', models: [model.id], modelsSource: 'live' })],
       getComposerCatalog: async () => ({ groups: [
         { id: providerId, models: visibleModels },
         { id: 'unrelated', models: [{ id: 'different-provider-model' }] },
@@ -475,6 +475,8 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
     await handlers.get('/omnimux/agents')(fakeReq('GET'), scan)
     assert.equal(scan.body().agents[0].subscription.connected, false)
     assert.deepEqual(scan.body().agents[0].models, [])
+    assert.deepEqual(scan.body().agents[0].cliModels, [model.id])
+    assert.equal(scan.body().agents[0].cliModelsSource, 'live')
 
     visibleModels = [model]
     const retried = fakeRes()
@@ -530,6 +532,69 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
     const retried = fakeRes()
     await handlers.get('/omnimux/agents/select')(fakeReq('POST', request), retried)
     assert.equal(retried.body().composerConnected, true)
+  })
+
+  it('reports a setup settings conflict without changing the previous authorization or default model', async () => {
+    const key = 'llm-pi-ai/openai-codex'
+    const previousGrant = { kind: 'grant', payload: { accountId: 'previous-account' } }
+    const cliGrant = { kind: 'grant', payload: { accountId: 'cli-fixture' } }
+    const originalDefault = { provider: 'omnimux', model: 'current-default' }
+    const harness = createFusionHarness({
+      initialCreds: [[key, previousGrant]],
+      liveModelsByProvider: { 'openai-codex': [{ id: 'chat-model' }] },
+    })
+    await harness.agentDefaultModel.saveSelection(originalDefault)
+    harness.settings.update = async () => {
+      throw Object.assign(new Error('fixture settings conflict'), { code: 'SETTINGS_CONFLICT' })
+    }
+    const handlers = register({ ...harness, readCliGrant: () => ({ ok: true, grant: cliGrant }) })
+    const imported = fakeRes()
+    await handlers.get('/omnimux/agents/import-auth')(fakeReq('POST', { id: 'codex' }), imported)
+    assert.equal(imported.status, 409)
+    assert.equal(imported.body().error, 'runtime-settings-conflict')
+    assert.deepEqual(harness.credentials.records.get(key), previousGrant)
+    assert.deepEqual(harness.agentDefaultModel.selections, [originalDefault])
+  })
+
+  it('returns the active OAuth attempt when cancellation arrives during the default model write', async () => {
+    const key = 'llm-pi-ai/openai-codex'
+    const startedWrite = Promise.withResolvers()
+    const finishWrite = Promise.withResolvers()
+    const harness = createFusionHarness({
+      liveModelsByProvider: { 'openai-codex': [{ id: 'chat-model' }] },
+      authImpl: {
+        begin: async () => {
+          harness.credentials.records.set(key, { kind: 'grant', payload: { accountId: 'fixture-account' } })
+          return { status: 'authorized' }
+        },
+      },
+    })
+    const save = harness.agentDefaultModel.saveSelection
+    harness.agentDefaultModel.saveSelection = async (selection) => {
+      startedWrite.resolve()
+      await finishWrite.promise
+      return save(selection)
+    }
+    const handlers = register(harness)
+    const started = fakeRes()
+    try {
+      const starting = handlers.get('/omnimux/agents/oauth/start')(fakeReq('POST', { id: 'codex' }), started)
+      await Promise.race([startedWrite.promise, deadline(2000, 'the default model write did not start')])
+      await starting
+      const cancelled = fakeRes()
+      await handlers.get('/omnimux/agents/oauth/cancel')(fakeReq('POST', { attemptId: started.body().attemptId }), cancelled)
+      assert.equal(cancelled.body().status, 'exchanging')
+      assert.equal(cancelled.body().cancelled, false)
+      assert.equal(cancelled.body().cancellable, false)
+    } finally {
+      finishWrite.resolve()
+    }
+    await new Promise((resolve) => setImmediate(resolve))
+    const status = fakeRes()
+    const request = withUrl(fakeReq('GET'), `/omnimux/agents/oauth/status?attemptId=${started.body().attemptId}`)
+    await handlers.get('/omnimux/agents/oauth/status')(request, status)
+    assert.equal(status.body().attempt.status, 'authorized')
+    assert.deepEqual(harness.agentDefaultModel.selections, [{ provider: 'openai-codex', model: 'chat-model' }])
   })
 
   it('shares only the actual CLI catalogue between setup and the composer after import and reselection', async () => {

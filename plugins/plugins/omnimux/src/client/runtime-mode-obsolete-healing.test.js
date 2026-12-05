@@ -19,7 +19,8 @@ describe('RuntimeModeSection preserves user model choices at their source', () =
   })
 
   it('uses current host-discovered models without listing a removed choice', () => {
-    assert.match(source, /Array\.isArray\(selected\?\.models\)/)
+    assert.match(source, /Array\.isArray\(selectorCatalog\?\.models\)/)
+    assert.match(source, /canSaveLocalTool && Array\.isArray\(selected\?\.cliModels\)/)
     assert.match(source, /const visibleModel = agentModels\.includes\(agentModel\) \? agentModel : ''/)
     assert.match(source, /value=\{visibleModel\}/)
     assert.doesNotMatch(source, /value: agentModel, label: agentModel/)

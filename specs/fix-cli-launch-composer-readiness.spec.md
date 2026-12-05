@@ -11,8 +11,8 @@
 - 安装探测、模型和授权探测、登录和文字执行共享可执行文件解析与扩展 PATH。macOS 的后台登录以参数向量调用 CLI，Terminal 回退沿用该路径、宿主 HOME 和登录 Profile。CLI-only 工具选择继续支持恢复 CLI 默认模型。
 - 本机凭据导入、原生 OAuth、继续和重试都读取 DSH `session/modelCatalog` 中所选渠道的模型组。复用 CLI 授权先验证并注册对应账号的 CLI 模型，Qwen Code 使用 ACP 模型目录。已注册渠道的模型尚未在主聊天可选时，保留授权和重试入口。
 - 调用 `POST /omnimux/agents/select` 可用 `requireComposer: true` 要求主聊天模型就绪后才报告连接成功。已安装的本机文字工具可以用 `requireComposer: false` 独立保存。显式空 `model` 恢复 CLI 默认值。
-- 主聊天默认模型在本机助手设置保存后写入。版本冲突或 OAuth 在模型检查期间取消时，保留此前的默认模型。
-- 常规设置可单独保存文字工具模型。通过设置页首次授权或重试主聊天时保留已保存的 CLI 模型。默认模型保存失败后，返回或重开引导仍能恢复连接。[本机 CLI 接入契约](../plugins/docs/contracts/local-agent-connection.md)
+- 主聊天默认模型在本机助手设置保存后写入。遇到版本冲突或 OAuth 在模型检查期间取消时，保留此前的默认模型。默认模型写入开始后，OAuth 按写入结果完成接入。
+- 常规设置读取本机 CLI 模型目录，可在主聊天待连接时单独保存文字工具模型。通过设置页首次授权或重试主聊天时保留已保存的 CLI 模型。默认模型保存失败后，返回或重开引导仍能恢复连接。[本机 CLI 接入契约](../plugins/docs/contracts/local-agent-connection.md)
 
 ## 回归验证
 
@@ -32,6 +32,7 @@
 - 撤回后失败：固定 HTTP 用例，临时改用路由注册表判定主聊天是否可用。导入接口错误返回 HTTP 200，违反空主聊天目录应返回 503 的断言。
 - 恢复后通过：同一 HTTP 用例通过。`plugins/plugins/omnimux/src/client/NativeRuntimeSetup.behavior.test.mjs` 确认列表为空时不保存引导结果，保留重试入口。
 - 相邻路径：导入和 OAuth 的固定设置冲突用例在修复前收到接入成功，修复后保留授权和原默认模型。常规设置用例验证 `model: ""` 可独立保存，重试只设置主聊天。默认写入错误用例验证失败响应，并模拟设置稍早到达界面，确认引导保留错误状态。
+- 评审补测：主聊天目录为空时，HTTP 同时保留本机 CLI 模型以供工具设置选用。导入耗尽设置重试后明确返回 409。OAuth 的并发用例暂停默认写入，确认迟到的取消保持进行中，最终以写入结果结算。
 
 ## 旧标准变更
 
@@ -39,6 +40,8 @@
   - 原用例要求 PTY 包装登录 shell。后者会按 PATH 二次查找 CLI。替换后的用例仍检查 PTY、参数、日志和进程分离，并核对直接启动解析后的 CLI。
 - `plugins/plugins/omnimux/src/client/runtime-mode-obsolete-healing.test.js` :: `keeps model writes in the continue flow`
   - 原用例要求客户端二次写入 `runtimeAgentModel`。Host 已在 `/agents/select` 保存校验后的模型。替换断言核对设置界面提交模型，HTTP 和界面用例共同验证保存结果和空值语义。
+- `plugins/plugins/omnimux/src/client/runtime-mode-obsolete-healing.test.js` :: `uses current host-discovered models without listing a removed choice`
+  - 原用例检查选择器直接读取共享模型字段。当前按用途读取两个 Host 目录，保留退役模型不可选的断言，并补测主聊天目录为空时仍可选择本机模型。
 - `plugins/plugins/omnimux/src/agents/llm-route-sync.test.js` :: `activates openai-codex with transport=sse, preserves providers.omnimux, and saves default model`
   - 原用例要求路由激活函数直接保存主聊天默认值，导致助手设置冲突时出现部分写入。激活用例改为验证返回的默认模型，HTTP 导入、OAuth 和重试覆盖保存顺序、成功结果和冲突拒绝。
 - `plugins/plugins/omnimux/src/agents/http.test.js` :: `applies a refreshed CLI catalogue, withdraws an empty list, and rediscovers models`

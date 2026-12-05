@@ -167,7 +167,7 @@ function installFetch({ agents = [], beforeAgentCheck, onAgentsRequest, modeErro
     if (path === '/omnimux/agents/oauth/start' && oauthHandlers?.start) return { ok: true, status: 200, json: async () => oauthHandlers.start(body) }
     if (path.startsWith('/omnimux/agents/oauth/status') && oauthHandlers?.status) return { ok: true, status: 200, json: async () => oauthHandlers.status(path) }
     if (path === '/omnimux/agents/oauth/submit' && oauthHandlers?.submit) return { ok: true, status: 200, json: async () => oauthHandlers.submit(body) }
-    if (path === '/omnimux/agents/oauth/cancel') return { ok: true, status: 200, json: async () => ({ ok: true, cancelled: true }) }
+    if (path === '/omnimux/agents/oauth/cancel') return Response.json(oauthHandlers?.cancel?.(body) ?? { ok: true, cancelled: true })
     if (path === '/omnimux/agents/login') return { ok: true, status: 200, json: async () => ({ ok: true, launched: true, mode: 'background' }) }
     if (path === '/omnimux/byok/config' && init.method === 'PUT') return { ok: true, status: 200, json: async () => ({ saved: true, revision: 2 }) }
     if (path === '/omnimux/byok/config') return { ok: true, status: 200, json: async () => ({ revision: 1 }) }
@@ -729,6 +729,39 @@ test('Route 1: allows selecting uninstalled Codex and drives browser OAuth + man
   await act(async () => { root.unmount() })
 })
 
+test('a late OAuth cancellation keeps onboarding open until the default write settles', async () => {
+  const attempt = { ok: true, attemptId: 'committing-fixture', agentId: 'codex', status: 'exchanging' }
+  let settled = false
+  const calls = installFetch({
+    agents: [{
+      id: 'codex', name: 'Codex', installed: false,
+      subscription: { supported: true, oauthMethods: ['browser'] },
+    }],
+    oauthHandlers: {
+      start: () => attempt,
+      cancel: () => ({ ...attempt, cancelled: false, cancellable: false }),
+      status: () => ({
+        attempt: settled ? { ...attempt, status: 'authorized', connected: true } : attempt,
+      }),
+    },
+  })
+  const { document, root } = await renderSetup({})
+  try {
+    await click(byText(document, '本地 Agent'))
+    await click(document.querySelector('.omx-agent-card'))
+    await click(byText(document, '浏览器登录并继续'))
+    await click(byText(document, '取消'))
+    assert.equal(byText(document, '取消').disabled, true)
+    assert.equal(document.querySelector('[data-oauth-status]')?.dataset.oauthStatus, 'exchanging')
+    assert.equal(calls.some((call) => call.path === '/omnimux/runtime/mode'), false)
+    settled = true
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1250)) })
+    assert.ok(calls.some((call) => call.path === '/omnimux/runtime/mode' && call.body.mode === 'agent'))
+  } finally {
+    await act(async () => { root.unmount() })
+  }
+})
+
 test('Settings mode keeps existing CLI import copy while anchoring primary CTA below model selector', async () => {
   const calls = installFetch({
     agents: [
@@ -833,7 +866,10 @@ test('local settings save the CLI default separately from retrying chat readines
     name: 'Codex',
     installed: true,
     auth: { state: 'signed-in', method: 'command' },
-    models: ['cli-model'],
+    models: [],
+    modelsSource: 'unavailable',
+    cliModels: ['cli-model', 'another-cli-model'],
+    cliModelsSource: 'live',
     subscription: { supported: true, credentialStored: true, connected: false, liveModels: [] },
   }
   const calls = installFetch({
@@ -853,7 +889,9 @@ test('local settings save the CLI default separately from retrying chat readines
   }))
   try {
     const model = document.querySelector('#omx-agent-model-codex')
+    assert.equal(model.disabled, false)
     assert.equal(model.value, 'cli-model')
+    assert.ok(Array.from(model.options).some((option) => option.value === 'another-cli-model'))
     await act(async () => {
       model.value = ''
       model.dispatchEvent(new window.Event('change', { bubbles: true }))

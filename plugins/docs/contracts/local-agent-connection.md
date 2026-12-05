@@ -16,13 +16,13 @@ Host 从当前 PATH 和常见的用户安装目录解析 CLI。版本检查、�
 
 目录未就绪时保留已保存的授权，界面显示「待连接」，用户可通过 `agents/select` 重试。Qwen Code 先启用 ACP 路由，等相应模型可选时才完成连接。设置发生版本冲突时保留原主聊天默认模型，HTTP 写入口返回 409，OAuth 尝试报告失败。
 
-连接入口在助手设置保存后更新主聊天默认模型，可通过 `setAsDefault: false` 关闭该更新。请求的默认模型无法保存时返回 `composer-default-unavailable`，首次引导继续显示错误和重试入口。 [Agent 路由](../../plugins/omnimux/src/agents/http.js)
+连接入口在助手设置保存后更新主聊天默认模型，可通过 `setAsDefault: false` 关闭该更新。默认模型开始写入后，OAuth 等待写入结果，状态返回 `cancellable: false`。写入失败时返回 `composer-default-unavailable`，首次引导保留重试入口。 [Agent 路由](../../plugins/omnimux/src/agents/http.js)
 
 首次引导写入助手设置时记录待完成状态。返回上一步或重开界面仍可继续，直到运行模式保存成功。此前已配置的档案仍按已有配置进入主界面。 [首次引导](../../plugins/omnimux/src/client/NativeRuntimeSetup.jsx)
 
 ## 文字工具的 CLI 设置
 
-已安装的 CLI 可以独立保存为文字工具。设置页使用 `agents/select` 与 `requireComposer: false` 保存，无需等待主聊天模型目录。`model: ""` 恢复 CLI 自己的默认模型，`checkOnly: true` 只检查 CLI 或已存授权。
+已安装的 CLI 可以独立保存为文字工具。设置页选择器读取 `GET /omnimux/agents` 返回的 `cliModels`，使用 `agents/select` 与 `requireComposer: false` 保存。`model: ""` 恢复 CLI 自己的默认模型，`checkOnly: true` 只检查 CLI 或已存授权。
 
 设置页的授权导入、应用内登录和主聊天默认使用 `composerOnly: true`，保留文字工具已保存的设置。扫描返回的 `subscription.isChatDefault` 指示该渠道是否已是主聊天的有效默认渠道。 [设置面板](../../plugins/omnimux/src/client/RuntimeModeSection.jsx) [文字工具契约](plugin-agent-tools-inventory.md#31-omnimux执行中枢-hub)
 

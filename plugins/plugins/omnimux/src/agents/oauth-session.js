@@ -24,6 +24,7 @@ function publicViewOf(attempt) {
     providerId: attempt.providerId,
     mode: attempt.mode,
     status: attempt.status,
+    cancellable: ACTIVE_STATUSES.has(attempt.status) && !attempt.committing,
     notice: attempt.notice ? { ...attempt.notice } : null,
     pendingPrompt: attempt.pendingPrompt
       ? {
@@ -48,7 +49,7 @@ function publicViewOf(attempt) {
  * @param {{
  *   getAuthorization: () => any,
  *   hubEvents?: { emit?: (event: object) => void },
- *   onAuthorized?: (info: { agentId: string, providerId: string, model: string, composerOnly: boolean, onboarding: boolean, setAsDefault: boolean, signal: AbortSignal }) => Promise<{ ok: boolean, models?: string[], defaultModel?: string, error?: string }>,
+ *   onAuthorized?: (info: { agentId: string, providerId: string, model: string, composerOnly: boolean, onboarding: boolean, setAsDefault: boolean, signal: AbortSignal, beginCommit: () => void }) => Promise<{ ok: boolean, models?: string[], defaultModel?: string, error?: string }>,
  *   attemptTimeoutMs?: number,
  *   initialWaitMs?: number,
  *   retainSettledMs?: number,
@@ -107,7 +108,7 @@ export function createAgentOAuthManager(deps = {}) {
   }
 
   async function cancelAttempt(attempt) {
-    if (!attempt || !ACTIVE_STATUSES.has(attempt.status)) return publicViewOf(attempt)
+    if (!attempt || attempt.committing || !ACTIVE_STATUSES.has(attempt.status)) return publicViewOf(attempt)
     attempt.cancelledByUser = true
     attempt.controller.abort()
     clearPrompt(attempt, Object.assign(new Error('OAuth cancelled'), { name: 'AbortError' }))
@@ -152,7 +153,7 @@ export function createAgentOAuthManager(deps = {}) {
       : spec.oauthMethods[0]
     const existing = latestByAgent.get(spec.agentId)
     if (existing && ACTIVE_STATUSES.has(existing.status)) {
-      if (existing.mode === requestedMode) {
+      if (existing.committing || existing.mode === requestedMode) {
         return { ok: true, ...publicViewOf(existing) }
       }
       await cancelAttempt(existing)
@@ -182,6 +183,7 @@ export function createAgentOAuthManager(deps = {}) {
       defaultModel: '',
       error: '',
       cancelledByUser: false,
+      committing: false,
       controller,
       resolveInitial,
       settledPromise,
@@ -294,6 +296,12 @@ export function createAgentOAuthManager(deps = {}) {
             onboarding: attempt.onboarding,
             setAsDefault: attempt.setAsDefault,
             signal: controller.signal,
+            beginCommit() {
+              controller.signal.throwIfAborted()
+              attempt.committing = true
+              clearTimeout(attempt.timeoutTimer)
+              emitUpdate(attempt)
+            },
           })
           controller.signal.throwIfAborted()
           if (!activated || activated.ok !== true) {
@@ -368,7 +376,7 @@ export function createAgentOAuthManager(deps = {}) {
       || null
     if (!attempt) return { ok: true, cancelled: false }
     const view = await cancelAttempt(attempt)
-    return { ok: true, cancelled: true, ...view }
+    return { ok: true, cancelled: view?.status === 'cancelled', ...view }
   }
 
   /** Cancel every active attempt on Host shutdown. */
@@ -376,7 +384,7 @@ export function createAgentOAuthManager(deps = {}) {
     for (const attempt of byAttemptId.values()) {
       if (attempt.timeoutTimer) clearTimeout(attempt.timeoutTimer)
       if (attempt.cleanupTimer) clearTimeout(attempt.cleanupTimer)
-      if (ACTIVE_STATUSES.has(attempt.status)) {
+      if (ACTIVE_STATUSES.has(attempt.status) && !attempt.committing) {
         attempt.cancelledByUser = true
         attempt.controller.abort()
         clearPrompt(attempt, Object.assign(new Error('disposed'), { name: 'AbortError' }))

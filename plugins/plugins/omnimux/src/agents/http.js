@@ -128,7 +128,7 @@ async function bindAgentTextSettings(settings, agentId, model = '', { source, ex
     const descriptor = findDescriptor(settings.describe(), NAMESPACE)
     if (!descriptor) return false
     if (expectedRevision !== undefined && descriptor.revision !== expectedRevision) {
-      throw Object.assign(new Error('配置已变化，请重新检查'), { status: 409 })
+      throw Object.assign(new Error('runtime-settings-conflict'), { status: 409 })
     }
     const current = descriptor.value ?? (typeof settings.get === 'function' ? await settings.get(NAMESPACE) : {}) ?? {}
     const currentBindings = resolveScenarioBindings(current)
@@ -164,9 +164,9 @@ async function bindAgentTextSettings(settings, agentId, model = '', { source, ex
         settings, descriptor.user ?? current, patch, agentId, preserveSource ? undefined : source,
       )
     } catch (error) {
-      if (error && typeof error === 'object' && error.code === 'SETTINGS_CONFLICT' && attempt === 0) {
-        if (expectedRevision !== undefined) throw Object.assign(new Error('配置已变化，请重新检查'), { status: 409 })
-        continue
+      if (error?.code === 'SETTINGS_CONFLICT') {
+        if (expectedRevision === undefined && attempt === 0) continue
+        throw Object.assign(new Error('runtime-settings-conflict'), { status: 409 })
       }
       throw error
     }
@@ -250,7 +250,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
     }
   }
 
-  async function finishComposerConnection(agentId, activated, { setAsDefault = true, matchModels = false, signal } = {}) {
+  async function finishComposerConnection(agentId, activated, { setAsDefault = true, matchModels = false, signal, beginCommit } = {}) {
     if (!activated.ok) return activated
     signal?.throwIfAborted()
     const { providerId } = activated
@@ -282,8 +282,11 @@ export function registerAgentRoutes(webServer, deps = {}) {
     signal?.throwIfAborted()
     if (!models.length) return { ok: false, error: 'composer-models-unavailable', providerId }
     const result = { ...activated, models: models.map((item) => item.id), defaultModel: pickSubscriptionModel(spec, models, activated.defaultModel) }
-    if (setAsDefault && !(await saveSubscriptionDefault(getAgentDefaultModel(), result))) {
-      return { ok: false, error: 'composer-default-unavailable', providerId }
+    if (setAsDefault) {
+      beginCommit?.()
+      if (!(await saveSubscriptionDefault(getAgentDefaultModel(), result))) {
+        return { ok: false, error: 'composer-default-unavailable', providerId }
+      }
     }
     await deps.refreshLiveLlmSnapshot?.()
     deps.hubEvents?.emit?.({ type: 'omnimux:model-catalog-updated' })
@@ -323,7 +326,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
   const oauthManager = createAgentOAuthManager({
     getAuthorization,
     hubEvents: deps.hubEvents,
-    onAuthorized: ({ agentId, model, composerOnly, onboarding, setAsDefault, signal }) => withConnectionMutation(agentId, async () => {
+    onAuthorized: ({ agentId, model, composerOnly, onboarding, setAsDefault, signal, beginCommit }) => withConnectionMutation(agentId, async () => {
       latestCatalogScans.delete(agentId)
       const settings = getSettings()
       const configEditor = getConfigEditor()
@@ -343,7 +346,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
           return rollback
         },
       })
-      return finishComposerConnection(agentId, activated, { setAsDefault, signal })
+      return finishComposerConnection(agentId, activated, { setAsDefault, signal, beginCommit })
     }),
   })
 
@@ -357,6 +360,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
 
     return Promise.all(rows.map(async (row) => {
       const { modelEntries, ...scanRow } = row
+      const cliCatalog = row.installed === true ? { cliModels: row.models, cliModelsSource: row.modelsSource } : {}
       const agent = findAgent(row?.id)
       const loginSupported = Boolean(agent && agent.login)
       let auth = { state: 'unknown', method: 'none', loginSupported }
@@ -382,6 +386,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
         const { liveModels, isChatDefault } = qwenConfigured ? await composerState(QWEN_CLI_PROVIDER) : { liveModels: [], isChatDefault: false }
         return {
           ...scanRow,
+          ...cliCatalog,
           ...(qwenConfigured ? { models: liveModels, modelsSource: liveModels.length ? 'live' : 'unavailable' } : {}),
           auth: qwenReady ? { state: 'signed-in', method: 'acp', loginSupported: false } : auth,
           subscription: {
@@ -443,6 +448,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
 
       return {
         ...scanRow,
+        ...cliCatalog,
         ...(replaceCliModels ? { models: liveModels, modelsSource: liveModels.length ? 'live' : 'unavailable' } : {}),
         auth,
         subscription: {
@@ -908,7 +914,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
         const result = await probe(agent.bin)
         const afterProbe = findDescriptor(settings.describe(), NAMESPACE)
         if (afterProbe?.revision !== descriptor.revision) {
-          sendJson(res, 409, { ok: false, error: '配置已变化，请重新检查' })
+          sendConnectionError(res, { error: 'runtime-settings-conflict' })
           return
         }
         const installed = Boolean(result && result.installed === true)

@@ -619,19 +619,23 @@ function AgentPanel({
   }
 
   const cancelOAuth = async () => {
-    if (!oauthAttempt) return
-    stopOAuthPoll()
+    if (!oauthAttempt || oauthAttempt.cancellable === false) return
     const attemptId = oauthAttempt.attemptId
     const agentId = oauthAttempt.agentId
-    setOAuthAttempt(null)
-    setManualInput('')
-    setError('')
     try {
-      await api('/omnimux/agents/oauth/cancel', {
+      const result = await api('/omnimux/agents/oauth/cancel', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ attemptId, id: agentId }),
       })
+      if (!aliveRef.current) return
+      if (result?.cancelled === true || !result?.attemptId) {
+        setOAuthAttempt((current) => current?.attemptId === attemptId ? null : current)
+        setManualInput('')
+        setError('')
+      } else if (result.cancellable === false) {
+        setOAuthAttempt((current) => current?.attemptId === attemptId ? { ...current, cancellable: false } : current)
+      }
     } catch (err) {
       console.warn('[omnimux] oauth cancel failed:', err instanceof Error ? err.message : String(err))
     }
@@ -717,7 +721,7 @@ function AgentPanel({
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(connectComposer
-          ? { id: agent.id, requireComposer, composerOnly: true, ...(visibleModel ? { model: visibleModel } : {}) }
+          ? { id: agent.id, requireComposer, composerOnly: true, ...(chatModel ? { model: chatModel } : {}) }
           : { id: agent.id, requireComposer, model: requireComposer ? visibleModel : agentModel, ...(isOnboarding ? { onboarding: true } : {}) }),
       })
       if (!saved || saved.ok !== true) {
@@ -822,10 +826,15 @@ function AgentPanel({
   const hasSelectedSection = Boolean(
     selected && (showModelSelector || showImportWarning || selectedOAuth || hasSelectedUtilityActions),
   )
-  const agentModels = Array.isArray(selected?.models)
-    ? [...new Set(selected.models.filter((model) => typeof model === 'string' && model.trim()))]
+  const selectorCatalog = canSaveLocalTool && Array.isArray(selected?.cliModels)
+    ? { models: selected.cliModels, modelsSource: selected.cliModelsSource }
+    : selected
+  const modelSource = agentModelSource(selectorCatalog)
+  const agentModels = Array.isArray(selectorCatalog?.models)
+    ? [...new Set(selectorCatalog.models.filter((model) => typeof model === 'string' && model.trim()))]
     : []
   const visibleModel = agentModels.includes(agentModel) ? agentModel : ''
+  const chatModel = connectQwen || selectedSub?.liveModels?.includes(visibleModel) ? visibleModel : ''
   const modelOptions = [
     { value: '', label: t('runtime.cliDefaultSetting') },
     ...agentModels.map((model) => ({ value: model, label: model })),
@@ -954,13 +963,13 @@ function AgentPanel({
               <div className="omx-agent-model-label">
                 <span>{t('runtime.modelLabel')}</span>
                 <span className="omx-agent-model-target">{selected.name}</span>
-                {agentModelSource(selected) === 'live' && !subConnected ? (
+                {modelSource === 'live' && !subConnected ? (
                   <span className="omx-agent-source" data-source="live">
                     {t('runtime.modelsLive')}
                   </span>
                 ) : null}
               </div>
-              {agentModelSource(selected) === 'unavailable' ? (
+              {modelSource === 'unavailable' ? (
                 <p className="omx-agent-source-hint">{t('runtime.cliModelsUnavailable')}</p>
               ) : null}
               <DropdownSelect
@@ -996,7 +1005,7 @@ function AgentPanel({
                         ? t('runtime.oauthWaitingBrowser')
                         : t('runtime.oauthStarting')}
                 </span>
-                <Button variant="ghost" onClick={() => { void cancelOAuth() }}>
+                <Button variant="ghost" disabled={selectedOAuth.cancellable === false} onClick={() => { void cancelOAuth() }}>
                   {t('runtime.oauthCancel')}
                 </Button>
               </div>
