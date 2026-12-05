@@ -93,6 +93,15 @@ function recordedUpstreamId(item, workspaceId, handle) {
   return undefined
 }
 
+function legacyLocatorId(item) {
+  const id = sha256Digest(item.omnimuxSource?.id)
+  if (!id) return undefined
+  const locators = [item.sourceRef?.url, item.omnimuxSource?.url]
+  if (item.sourceRef?.fingerprint === id
+    || locators.some(url => typeof url === 'string' && createHash('sha256').update(url).digest('hex') === id)) return id
+  return undefined
+}
+
 function upstreamSuggestion(source) {
   return source ? { suggestedSourceNodeId: source.sourceNodeId, suggestedOutputIndex: source.outputIndex } : {}
 }
@@ -231,6 +240,11 @@ function buildUpgradedMediaItem(item, { reason, canonicalHandle, currentSha256, 
     ? upstreamSourceId(workspaceId, `${suggestedSourceNodeId}:${outputIndex ?? 0}`)
     : undefined
   let sourceId = changesLocation ? undefined : existingSource?.id
+  const locatorId = upstreamId && legacyLocatorId(item)
+  if (locatorId) {
+    sourceRef.fingerprint ??= locatorId
+    sourceId = upstreamId
+  }
   if (!changesLocation && previousHandle?.scope === 'canvas-node' && canonicalHandle.scope === 'project-asset') {
     const handleSourceId = recordedUpstreamId(item, workspaceId, previousHandle)
     if (handleSourceId !== recordedUpstreamId(item, workspaceId, canonicalHandle)) sourceId = handleSourceId
@@ -349,7 +363,7 @@ export async function reconcileProjectMedia(
         canonicalHandle: current.canonicalHandle,
         ...suggestedSource,
       }
-      if (!expectedDigest || !sameHandle(explicitHandle, current.canonicalHandle)) {
+      if (!expectedDigest || !sameHandle(explicitHandle, current.canonicalHandle) || (matchedSource && legacyLocatorId(item))) {
         upgradeProposals.set(item.id, {
           reason: expectedDigest ? 'persist_handle' : 'legacy_unsigned_exact',
           canonicalHandle: current.canonicalHandle,
@@ -475,7 +489,11 @@ export async function reconcileProjectMedia(
         })
         return candidates.length === 1 && upstreamKeyOf(candidates[0]) === sourceKey
       })
-      if (!imported) repairTarget = versionItems.find(canRepair)
+      if (imported) {
+        if (canRepair(imported)) repairTarget = imported
+      } else {
+        repairTarget = versionItems.find(canRepair)
+      }
     }
     if (repairTarget) {
       const proposal = upgradeProposals.get(repairTarget.id)

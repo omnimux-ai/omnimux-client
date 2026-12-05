@@ -264,16 +264,16 @@ export function CanvasRelinkDialog({
       setBusyKey(item.mediaId);
       setItemError(item.mediaId, null);
       try {
-        let updatedReportItem: ReconcileItemReport = item;
-        if (item.reconcileState === "legacy_unsigned_exact" || item.reconcileState === "online_exact") {
-          const applied = await applyMediaReconcile([{ mediaId: item.mediaId, action: "auto_upgrade_legacy" }]);
-          const found = applied.result.items?.find((row) => row.mediaId === item.mediaId);
-          if (found) updatedReportItem = found;
-        }
+        const applied = item.reconcileState === "legacy_unsigned_exact" || item.reconcileState === "online_exact"
+          ? await applyMediaReconcile([{ mediaId: item.mediaId, action: "auto_upgrade_legacy" }])
+          : undefined;
+        const updatedReportItem = applied?.result.items?.find((row) => row.mediaId === item.mediaId) ?? item;
+        const sourceId = applied?.result.project?.mediaLibrary?.items?.find((row) => row.id === item.mediaId)?.omnimuxSource?.id;
         const live = useProjectStore.getState().project.mediaLibrary.items.find((row) => row.id === item.mediaId);
         const hydrated = await hydrateProjectMediaFromHost({
           projectId: report.projectId,
           mediaId: item.mediaId,
+          sourceId,
           name: updatedReportItem.name,
           type: updatedReportItem.type,
           currentSha256: updatedReportItem.currentSha256,
@@ -309,12 +309,9 @@ export function CanvasRelinkDialog({
             item.reconcileState === "online_exact",
         )
         .map((item) => ({ mediaId: item.mediaId, action: "auto_upgrade_legacy" }));
-      let latestItems = report.items;
-      if (legacyActions.length > 0) {
-        const applied = await applyMediaReconcile(legacyActions);
-        if (applied.result.items) latestItems = applied.result.items;
-      }
-      const byId = new Map(latestItems.map((row) => [row.mediaId, row]));
+      const applied = legacyActions.length > 0 ? await applyMediaReconcile(legacyActions) : undefined;
+      const byId = new Map((applied?.result.items ?? report.items).map((row) => [row.mediaId, row]));
+      const sources = new Map((applied?.result.project?.mediaLibrary?.items ?? []).map((row) => [row.id, row.omnimuxSource?.id]));
       for (const item of classified.autoRecoverable) {
         if (!isCurrentSession() || controller.signal.aborted) break;
         const resolved = byId.get(item.mediaId) ?? item;
@@ -322,6 +319,7 @@ export function CanvasRelinkDialog({
         const hydrated = await hydrateProjectMediaFromHost({
           projectId: report.projectId,
           mediaId: item.mediaId,
+          sourceId: sources.get(item.mediaId),
           name: resolved.name,
           type: resolved.type,
           currentSha256: resolved.currentSha256,
@@ -438,6 +436,7 @@ export function CanvasRelinkDialog({
         const hydrated = await hydrateProjectMediaFromHost({
           projectId: report.projectId,
           mediaId: importedId,
+          sourceId: hostItem.omnimuxSource?.id,
           name: reportEntry?.name ?? upstream.name,
           type: reportEntry?.type ?? upstream.materialType,
           currentSha256: reportEntry?.currentSha256 ?? upstream.currentSha256,

@@ -128,6 +128,25 @@ async function waitForSharedRenderer() {
 export const nativeEditorState = {
   capture,
   suspend,
+  adoptMediaReconcile(projectId: string, hostItems: MediaItem[]) {
+    const state = useProjectStore.getState()
+    if (!state.hasOpenProject || state.project.id !== projectId) return
+    const pending = new Map(hostItems.map(item => [item.id, item]))
+    const items = state.project.mediaLibrary.items.map(item => {
+      const hostItem = pending.get(item.id)
+      if (!hostItem) return item
+      pending.delete(item.id)
+      const digest = mediaContentDigest(hostItem)
+      const updated = { ...item, omnimuxSource: hostItem.omnimuxSource, sourceRef: hostItem.sourceRef }
+      if (digest && mediaContentDigest(item) === digest) return updated
+      return createMissingMediaItem({
+        ...updated, missing: true, thumbnailUrl: null, nativeSource: undefined, proxy: undefined,
+        sourceFile: undefined, originalUrl: undefined,
+      })
+    })
+    for (const item of pending.values()) items.push(createMissingMediaItem({ ...item, missing: true }))
+    useProjectStore.setState({ project: { ...state.project, mediaLibrary: { ...state.project.mediaLibrary, items } } })
+  },
   attachMediaHandle(projectId: string, mediaId: string, omnimuxSource: NonNullable<MediaItem['omnimuxSource']>) {
     const state = useProjectStore.getState()
     if (!state.hasOpenProject || state.project.id !== projectId) return false

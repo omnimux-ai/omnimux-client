@@ -554,6 +554,41 @@ describe('Clip Host media reconcile and verified HTTP byte streaming (AC-CMU-01 
     }
   })
 
+  it('remembers the confirmed output when repairing an older URL-derived identity', async () => {
+    for (const repair of ['auto', 'import']) {
+      const h = await mountReconcileRetryFixture()
+      const handle = { v: 1, scope: 'project-asset', workspaceId: 'ws_retry', rel: 'assets/second.mp4' }
+      const bytes = Buffer.from('existing canvas video bytes')
+      const source = h.replaceSource(bytes, 'second', handle)
+      const url = `/omnimux-workflow/api/workspaces/ws_retry/file?rel=assets%2Fsecond.mp4&rev=sha256%3A${source.currentSha256}`
+      const fingerprint = sha256(url)
+      const legacy = {
+        id: 'legacy', type: 'video', name: source.name,
+        sourceRef: { kind: 'legacy', fingerprint, digest: source.currentSha256, url },
+        omnimuxSource: {
+          id: fingerprint, version: source.currentSha256, digest: source.currentSha256, url,
+          ...(repair === 'import' ? { handle: source.canonicalHandle } : {}),
+        },
+      }
+      const { project, revision } = h.load()
+      assert.equal((await h.saveProject({ ...project, mediaLibrary: { items: [legacy] } }, revision)).status, 200)
+
+      const upgraded = repair === 'auto'
+        ? await h.applyUpgrades()
+        : await h.applyActions({ action: 'import_upstream', sourceNodeId: source.sourceNodeId })
+      assert.equal(upgraded.status, 200)
+      assert.deepEqual((await upgraded.json()).upgradedMediaIds, [legacy.id])
+      const moved = h.replaceSource(bytes, source.sourceNodeId, { ...handle, rel: 'assets/new.mp4' })
+      const replay = await h.applyActions({ action: 'import_upstream', sourceNodeId: moved.sourceNodeId })
+      assert.equal(replay.status, 200)
+      assert.deepEqual((await replay.json()).importedMediaIds, [legacy.id])
+      const items = h.load().project.mediaLibrary.items
+      assert.deepEqual(items.map(item => item.id), [legacy.id])
+      assert.deepEqual(items[0].omnimuxSource.handle, moved.canonicalHandle)
+      assert.equal(items[0].sourceRef.fingerprint, fingerprint)
+    }
+  })
+
   it('does not keep the previous canvas output after a direct rebind to a different project asset', async () => {
     const h = await mountReconcileRetryFixture()
     const handle = { v: 1, scope: 'project-asset', workspaceId: 'ws_retry', rel: 'assets/source.mp4' }

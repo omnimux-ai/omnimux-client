@@ -9,6 +9,14 @@ const bindingMatches = (left, right) => left?.workspaceId === right?.workspaceId
   && left?.nodeId === right?.nodeId && left?.projectId === right?.projectId
 const awaitingConnection = code => code === 'EDITOR_OFFLINE' || code === 'WINDOW_UNAUTHORIZED'
 
+function mediaChangedSince(base, current, mediaId) {
+  const readSource = record => {
+    const item = record.project.mediaLibrary?.items?.find(row => row.id === mediaId)
+    return JSON.stringify([item?.id, item?.type, item?.omnimuxSource, item?.sourceRef, item?.sourceFile, item?.nativeSource])
+  }
+  return base.media?.[mediaId] !== current.media?.[mediaId] || readSource(base) !== readSource(current)
+}
+
 export function assertProjectId(id) {
   if (!ID.test(id ?? '')) throw new LiveClipError('invalid-id', 'Enter a valid Clip project ID.')
   return id
@@ -484,7 +492,7 @@ export function createEditorSession({ storage, native, workbench, document, onEr
 
   function projectChanged() {
     const owner = current
-    if (!owns(owner, { requireProject: false })) return
+    if (owner?.adoptingMedia || !owns(owner, { requireProject: false })) return
     const id = native.projectId()
     if (owner.site.mode === 'standalone' && id && id !== owner.record?.project.id) {
       const snapshot = native.capture()
@@ -673,27 +681,59 @@ export function createEditorSession({ storage, native, workbench, document, onEr
         throw new LiveClipError('EDITOR_NOT_VISIBLE', 'The Clip editor is not active.')
       }
       if (ownedNativeProject(owner) && !owner.resolving) capture(owner)
-      if (needsSave(owner)) {
-        const flushed = await tryFlush(owner)
-        if (!flushed.synchronized) {
-          throw new LiveClipError('REVISION_CONFLICT', 'Could not sync pending edits before relinking media.')
-        }
+      if (needsSave(owner) && !await syncBeforeRelease(owner, () => owns(owner))) {
+        throw new LiveClipError('REVISION_CONFLICT', 'Could not sync pending edits before relinking media.')
       }
-      const projectId = owner.record.project.id
+      if (!owns(owner)) throw new LiveClipError('EDITOR_NOT_VISIBLE', 'The Clip editor is not active.')
+      const base = owner.record
+      const projectId = base.project.id
       const result = await storage.reconcileMedia(projectId, {
         mode: 'apply',
         binding: owner.site.binding,
         actions,
       })
-      if (owns(owner) && owner.record?.project?.id === projectId && isClipRevision(result?.revision)) {
-        owner.record = {
-          ...owner.record,
-          revision: Math.max(owner.record.revision, result.revision),
-          localBaseRevision: Math.max(owner.record.localBaseRevision, result.revision),
-        }
-        await storage.writeLocal(owner.record)
+      if (disposed || !ownedNativeProject(owner)) throw new LiveClipError('EDITOR_NOT_VISIBLE', 'The Clip editor is not active.')
+      if (!isClipRevision(result?.revision)) throw new LiveClipError('EDIT_FAILED', 'Clip Host did not confirm the media revision.')
+      const revision = result.revision
+      const mediaIds = new Set([...(result.upgradedMediaIds ?? []), ...(result.importedMediaIds ?? [])])
+      let host = result.project ? { project: result.project, revision, binding: base.binding } : undefined
+      if (!host && (revision !== base.localBaseRevision || mediaIds.size)) {
+        // A retried pointer write may return the newer revision without a media payload.
+        host = await storage.readHost(projectId)
+        for (const action of actions ?? []) if (action.mediaId) mediaIds.add(action.mediaId)
       }
-      return { projectId, binding: owner.site.binding, result }
+      if (disposed || !ownedNativeProject(owner)) throw new LiveClipError('EDITOR_NOT_VISIBLE', 'The Clip editor is not active.')
+      capture(owner)
+      const latest = owner.record
+      const hostItems = host?.project?.mediaLibrary?.items?.filter(item => mediaIds.has(item.id)) ?? []
+      if (revision < base.localBaseRevision || revision > base.localBaseRevision + 1
+        || (host && (host.revision !== revision || host.project?.id !== projectId))
+        || (revision !== base.localBaseRevision && !hostItems.length) || hostItems.length !== mediaIds.size
+        || hostItems.some(item => mediaChangedSince(base, latest, item.id))) {
+        owner.conflict = host ?? await storage.readHost(projectId) ?? { revision: 0 }
+        owner.status = undefined
+        show(owner)
+        throw new LiveClipError('REVISION_CONFLICT', 'The Clip project or media changed during reconciliation.')
+      }
+      if (hostItems.length) {
+        owner.adoptingMedia = true
+        try {
+          native.adoptMediaReconcile(projectId, hostItems)
+        } finally {
+          owner.adoptingMedia = false
+        }
+      }
+      const snapshot = native.capture()
+      owner.fingerprint = snapshot.fingerprint
+      owner.record = {
+        ...latest, project: snapshot.project, media: snapshot.media,
+        revision: Math.max(latest.revision, revision + Number(latest.revision > latest.localBaseRevision)),
+        localBaseRevision: revision,
+      }
+      await storage.writeLocal(owner.record)
+      show(owner)
+      scheduleRemainingSave(owner)
+      return { projectId, binding: owner.site.binding, result: host && !result.project ? { ...result, project: host.project } : result }
     })
   }
 
