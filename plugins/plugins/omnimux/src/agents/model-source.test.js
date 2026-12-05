@@ -42,18 +42,55 @@ describe('CLI model discovery and cache', () => {
     const fixture = await fixtureCommand(t, `
       if (process.argv.slice(2).join(' ') !== 'provider list --json') process.exit(1)
       console.log(JSON.stringify({
-        providers: { 'managed:kimi-code': { type: 'kimi' } },
-        models: { 'kimi-code/fixture': { provider: 'managed:kimi-code', model: 'kimi-dispatched-fixture' } },
+        providers: { 'managed:kimi-code': { type: 'kimi', oauth: { storage: 'file', key: 'oauth/kimi-code' } } },
+        models: {
+          'kimi-code/fixture': { provider: 'managed:kimi-code', model: 'kimi-dispatched-fixture' },
+          'kimi-code/another': { provider: 'managed:kimi-code', model: 'kimi-code/another' },
+          'kimi-code/unsafe': { provider: 'managed:kimi-code', model: '--unsafe-option' },
+          'custom/fixture': { provider: 'custom', model: 'different-provider' },
+        },
       }))
     `)
     assert.deepEqual(await probeAgentModelsDetailed('kimi', { command: fixture }), [
       { id: 'kimi-dispatched-fixture' },
+      { id: 'kimi-code/another' },
+    ])
+  })
+
+  it('dispatches Qwen discovery to the authenticated ACP session model list', async (t) => {
+    const fixture = await fixtureCommand(t, `
+      import { createInterface } from 'node:readline'
+      if (!process.argv.includes('--acp')) process.exit(1)
+      const input = createInterface({ input: process.stdin })
+      input.on('line', (line) => {
+        const request = JSON.parse(line)
+        const reply = (result) => console.log(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }))
+        if (request.method === 'initialize') reply({ protocolVersion: 1 })
+        else if (request.method === 'session/new') reply({
+          sessionId: 'synthetic-session',
+          models: { availableModels: [
+            { modelId: 'qwen-first(openai)', name: 'First choice' },
+            { modelId: 'qwen-second(anthropic)' },
+            { name: 'Missing model ID' },
+          ] },
+        })
+        else process.exit(1)
+      })
+    `)
+    assert.deepEqual(await probeAgentModelsDetailed('qwen', { command: fixture }), [
+      { id: 'qwen-first(openai)', name: 'First choice' },
+      { id: 'qwen-second(anthropic)', name: 'qwen-second(anthropic)' },
     ])
   })
 
   it('reads only visible, safe, unique IDs from the actual Codex command', async () => {
+    let cacheReads = 0
     const resolved = await probeAgentModelsDetailed('codex', {
       command,
+      readCache: async () => {
+        cacheReads += 1
+        return { models: [{ slug: 'stale-cache-only', visibility: 'list' }], fetched_at: new Date().toISOString() }
+      },
       run: async (bin, args, options) => {
         assert.equal(bin, command.bin)
         if (args[2] === '--bundled') {
@@ -74,6 +111,7 @@ describe('CLI model discovery and cache', () => {
       },
     })
     assert.deepEqual(resolved, [{ id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' }, { id: 'gpt-former-field' }])
+    assert.equal(cacheReads, 0)
   })
 
   it('distinguishes native bundled fallback from a matching verified CLI cache', async () => {
@@ -98,6 +136,10 @@ describe('CLI model discovery and cache', () => {
     assert.deepEqual(await probeAgentModelsDetailed('codex', {
       command,
       run: async () => { throw new Error('unsupported CLI version') },
+      readCache: async () => ({
+        models: [{ slug: 'cache-must-not-replace-failed-command', visibility: 'list' }],
+        fetched_at: new Date().toISOString(),
+      }),
     }), [])
   })
 
@@ -130,7 +172,7 @@ describe('CLI model discovery and cache', () => {
       const newProbe = Promise.withResolvers()
       let probes = 0
       const resolver = createAgentModelResolver({
-        probe: () => [oldProbe, newProbe][probes++].promise,
+        probe: () => (probes++ === 0 ? oldProbe : newProbe).promise,
       })
 
       const earlier = resolver.resolve('codex', { command })

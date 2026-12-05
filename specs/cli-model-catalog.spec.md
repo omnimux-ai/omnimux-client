@@ -9,6 +9,7 @@
 - Codex CLI 提供可见的模型 slug。Claude Code 的 Agent SDK 初始化响应提供模型选择值，也可提供实际请求 ID。Kimi Code CLI 提供配置中的模型别名和请求 ID。Qwen Code 的 ACP 会话提供可用模型和原生选择标识。后者应由 Qwen CLI 自身分派，现有宿主无 Qwen CLI 授权适配器。 [Claude ModelInfo](https://code.claude.com/docs/en/agent-sdk/typescript#modelinfo) [Kimi provider list](https://github.com/MoonshotAI/kimi-code/blob/1c142a007c/apps/kimi-code/src/cli/sub/provider.ts#L128-L139) [Qwen ACP 模型标识](https://github.com/QwenLM/qwen-code/blob/v0.26.9/packages/cli/src/utils/acpModelUtils.ts#L52-L94)
 - 在隔离 Electron 冷启动观察到 Codex CLI 成功退出并只返回随 CLI 发布的清单。对照 CLI 的 `--bundled` 输出区分该情况。若两个可见清单相同，只有同一 CLI 目录中最近获取的清单能佐证时才接入。 [Codex CLI 实现](https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/cli/src/main.rs)
 - 宿主记录订阅接入来源。重扫只更新同账号的 CLI 接入，目录为空时保留授权并撤下宿主模型，下一次有效重扫可恢复。原有连接可以通过明确复用本机登录接入此流程。
+- Kimi 的受管目录与可导入授权使用同一 `KIMI_CODE_HOME`。只接入与宿主订阅对应的文件凭据，Claude 文件授权跟随 `CLAUDE_CONFIG_DIR`。 [Kimi 数据目录](https://github.com/MoonshotAI/kimi-code/blob/1c142a007c/docs/en/configuration/data-locations.md#data-root-directory) [Claude 配置目录](https://code.claude.com/docs/en/settings)
 
 ## 验收
 
@@ -65,11 +66,11 @@
 
 ### CLI 注册失败后的授权状态
 
-- 输入范围：注册前已有订阅连接或全新连接，CLI 目录有效但宿主不能列出模型。
-- 性质：失败导入恢复原有凭据和线路。全新连接只清理本次写入的凭据，后续授权保留。
+- 输入范围：已存在的或全新的订阅、宿主目录注册失败、凭据写入失败，以及导入期间另一授权提交新凭据。
+- 性质：先验证目录，再持凭据锁核对原纪录并提交授权。失败恢复线路及本次写入的绑定，保留其他授权提交的凭据。
 - 属性用例：`plugins/plugins/omnimux/src/agents/http.test.js`
-- 撤回后失败：原有实现返回 `cli-models-not-registered`，仍留下本次导入的凭据和线路。
-- 恢复后通过：夹具按 DSH 契约保留回调返回 undefined 的记录。失败注册的两种初始状态均通过原值断言。
+- 撤回后失败：原有实现的失败注册留下本次导入凭据和线路。先写凭据再删除的候选实现会删除并发提交的 OAuth 凭据。
+- 恢复后通过：失败注册保留原值及并发授权。配套用例覆盖提交前凭据已变化时返回 409，以及提交失败时恢复绑定和线路。
 
 ### Qwen Code 探测期间断开
 
@@ -97,11 +98,20 @@
 
 ### CLI 账号切换与探测顺序
 
-- 输入范围：账号 A 探测未返回期间切换到账号 B 并导入，以及在导入探测期间切换 CLI 账号。
-- 性质：旧结果不得覆盖新账号的清单。导入探测两端的账号不同则报告冲突，不写凭据及路线。
+- 输入范围：账号 A 未返回期间切换到账号 B 并导入、导入探测期间切换账号，以及同账号的旧清单晚于新的空清单返回。
+- 性质：旧结果不得覆盖新账号或覆盖发起时间较晚的重扫结果。导入探测两端的账号不同则报告冲突，不写凭据及路线。
 - 属性用例：`plugins/plugins/omnimux/src/agents/http.test.js`
-- 撤回后失败：迟到扫描将 B 路线改成 A 的模型，导入期间切换账号仍返回成功。
-- 恢复后通过：同一 HTTP 并发夹具通过，新账号的目录及凭据保持对应。
+- 撤回后失败：迟到扫描将 B 的路线改成 A 的模型。导入期间切换账号仍返回成功。同账号的迟到扫描把已撤下的模型加回宿主。
+- 恢复后通过：HTTP 并发夹具通过，新账号的目录和凭据保持对应，新扫描撤下模型后宿主目录保持为空。
+
+### CLI 配置目录与授权来源
+
+- 输入范围：默认配置和显式配置目录分别有不同的已登录账号，或同一 Kimi 目录有多个提供方的文件授权。
+- 性质：Kimi 和 Claude 只读取 CLI 选中的配置目录。Kimi 目录只与受管 Kimi Code 的文件授权配对。
+- 属性用例：`plugins/plugins/omnimux/src/agents/cli-credential-import.test.js`
+- 属性用例：`plugins/plugins/omnimux/src/agents/auth.test.js`
+- 撤回后失败：默认配置的夹具仍返回授权，虽然 CLI 配置已指向另一个目录。Kimi 按文件修改时间选择时可能读到其他提供方的授权。
+- 恢复后通过：自定义目录无匹配凭据时报告缺失，有匹配凭据时只选择该目录的受管授权。Kimi 登录状态也读取同一目录。
 
 ### 显式刷新复用旧探测
 
@@ -118,3 +128,48 @@
 - 属性用例：`plugins/plugins/omnimux/src/text/cli-subscription-execute.test.js`
 - 撤回后失败：缺少宿主线路或模型已退役的用例报 `Missing expected rejection`。旧实现仍尝试调用本机 CLI。
 - 恢复后通过：实际工具调度的回归套件和兼容路径均通过，失效线路没有启动 CLI 进程。
+
+## 旧标准变更
+
+扫描测试原先允许未安装的 CLI 使用预设或本地文件推断的目录。现在只有通过版本探测的 CLI 才会探测模型。扫描用例检查四种 CLI 的安装状态、探测调用和模型来源，未安装的行必须为空。
+
+- `plugins/plugins/omnimux/src/agents/local.test.js` :: `marks only the binaries that answer --version as installed`
+- `plugins/plugins/omnimux/src/agents/model-source.test.js` :: `scanLocalAgents model provenance`
+- `plugins/plugins/omnimux/src/agents/model-source.test.js` :: `names live and preset sources per row`
+
+原有 Codex 用例从文件读取模型，命令失效时仍预期缓存或预设 ID。现由 CLI 命令决定目录，成功结果仍过滤隐藏、未标记、重复及不安全的 ID。缓存仅在命令返回的可见集合与随包目录相同且近期缓存能够佐证时使用，命令失败或输出无效返回空列表。Kimi 改用实际 CLI 返回的受管目录，Claude 改用初始化协议报告的具体模型 ID。
+
+- `plugins/plugins/omnimux/src/agents/local.test.js` :: `probeAgentModels isolated file coverage`
+- `plugins/plugins/omnimux/src/agents/local.test.js` :: `correctly extracts visibility === "list" models and filters out "hide" models`
+- `plugins/plugins/omnimux/src/agents/local.test.js` :: `correctly parses models from kimi toml [models."..."] sections`
+- `plugins/plugins/omnimux/src/agents/local.test.js` :: `falls back to the codex cache when the live debug command fails`
+- `plugins/plugins/omnimux/src/agents/local.test.js` :: `prefers the live codex debug models catalog over the cache`
+- `plugins/plugins/omnimux/src/agents/local.test.js` :: `probeAgentModels returns dynamic models from local cache/config`
+- `plugins/plugins/omnimux/src/agents/local.test.js` :: `smoothly falls back to known preset models when config file is missing or corrupted`
+- `plugins/plugins/omnimux/src/agents/model-source.test.js` :: `marks Codex cache rows live and a missing cache as preset`
+- `plugins/plugins/omnimux/src/agents/model-source.test.js` :: `never marks Claude as live because the CLI publishes no model list`
+
+Qwen 的文件解析用例原先枚举本地供应商设置，缺少列表时显示单个配置值或预设 ID。现按 ACP 目录验证多个供应商的原样 ID、畸形条目、配置选项及认证失败时的空列表，由 CLI 子进程夹具和 ACP 适配器用例共同覆盖。
+
+- `plugins/plugins/omnimux/src/agents/model-source.test.js` :: `probeAgentModelsDetailed`
+- `plugins/plugins/omnimux/src/agents/model-source.test.js` :: `qwenProviderModels`
+- `plugins/plugins/omnimux/src/agents/model-source.test.js` :: `reads every declared provider model and ignores malformed entries`
+- `plugins/plugins/omnimux/src/agents/model-source.test.js` :: `falls back to the single configured model when no provider list exists`
+- `plugins/plugins/omnimux/src/agents/model-source.test.js` :: `refuses unsafe identifiers and empty settings`
+- `plugins/plugins/omnimux/src/agents/model-source.test.js` :: `marks Qwen provider models as live`
+- `plugins/plugins/omnimux/src/agents/model-source.test.js` :: `marks Qwen without a provider list as preset`
+
+解析器仍覆盖缓存命中、过期及显式刷新。夹具改成异步 CLI 探测，补查同目录请求复用、不同目录隔离和较早结果迟到的场景。
+
+- `plugins/plugins/omnimux/src/agents/model-source.test.js` :: `createAgentModelResolver`
+- `plugins/plugins/omnimux/src/agents/model-source.test.js` :: `serves a cached probe and bypasses it on an explicit refresh`
+
+设置原先接受预设目录来源，并将已保存但目录已撤下的模型加回选择器。设置现在接受 `live` 与 `unavailable`，选择器只列出当前目录成员。测试仍核对读取设置时保留已保存偏好。
+
+- `plugins/plugins/omnimux/src/client/agent-live-view.test.js` :: `maps only the two Host-declared provenances`
+- `plugins/plugins/omnimux/src/client/runtime-mode-obsolete-healing.test.js` :: `uses current host-discovered models and keeps an unmatched stored choice visible`
+
+Codex 导入用例原断言路由只含显示名和 SSE 设置。新断言保留这两项并要求注册 CLI 的模型顺序。Kimi 不再以文件修改时间选择授权，改为验证受管文件和 CLI 选中的目录。
+
+- `plugins/plugins/omnimux/src/agents/http.test.js` :: `POST /omnimux/agents/import-auth imports Codex grant, sets transport=sse, binds default model, and never leaks tokens`
+- `plugins/plugins/omnimux/src/agents/cli-credential-import.test.js` :: `picks the newest valid credential file in ~/.kimi-code/credentials`

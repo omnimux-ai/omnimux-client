@@ -294,6 +294,7 @@ export async function activateSubscriptionRoute({
   setAsDefault = false,
   cliModels,
   cliGrant,
+  previousGrant,
   onReady,
   preserveModels = false,
 }) {
@@ -315,19 +316,11 @@ export async function activateSubscriptionRoute({
   if (cliModels) profile.models = cliModels
   else if (preserveModels && existing?.models?.length) profile.models = existing.models
 
-  let previousGrant
-  let grantWritten = false
+  let rollbackBinding
   let routeWritten = false
   let complete = false
   const route = { settings, configEditor, routeId: spec.providerId }
   try {
-    if (cliGrant) {
-      await credentials.modifyRecord(spec.recordKey, async (previous) => {
-        previousGrant = previous
-        return cliGrant
-      })
-      grantWritten = true
-    }
     const written = await mutatePiAiProviderRoute({ ...route, value: profile })
     if (!written.ok) return { ok: false, error: written.reason || 'route-write-failed', providerId: spec.providerId }
     routeWritten = true
@@ -337,7 +330,19 @@ export async function activateSubscriptionRoute({
       return { ok: false, error: 'cli-models-not-registered', providerId: spec.providerId }
     }
     const defaultModel = pickSubscriptionModel(cliModels ? null : spec, liveModels, preferredModel)
-    await onReady?.(defaultModel)
+    if (cliGrant) {
+      // The keyless route can register its model metadata before the grant is stored.
+      // Commit under the credentials lock so a failed import never needs to delete a grant.
+      await credentials.modifyRecord(spec.recordKey, async (current) => {
+        if (!isDeepStrictEqual(current, previousGrant)) {
+          throw Object.assign(new Error('cli-account-changed'), { status: 409 })
+        }
+        rollbackBinding = await onReady?.(defaultModel)
+        return cliGrant
+      })
+    } else {
+      await onReady?.(defaultModel)
+    }
     if (setAsDefault && defaultModel && typeof agentDefaultModel?.saveSelection === 'function') {
       try {
         await agentDefaultModel.saveSelection({ provider: spec.providerId, model: defaultModel })
@@ -350,16 +355,11 @@ export async function activateSubscriptionRoute({
   } finally {
     if (!complete && cliModels) {
       try {
+        await rollbackBinding?.()
+      } finally {
         if (routeWritten) {
           const restored = await mutatePiAiProviderRoute({ ...route, value: existing ?? undefined })
           if (!restored.ok) throw new Error('cli-catalog-rollback-failed')
-        }
-      } finally {
-        if (grantWritten && previousGrant !== undefined) {
-          await credentials.modifyRecord(spec.recordKey, async (current) =>
-            isDeepStrictEqual(current, cliGrant) ? previousGrant : undefined)
-        } else if (grantWritten && isDeepStrictEqual(await credentials.readRecord(spec.recordKey), cliGrant)) {
-          await credentials.deleteRecord(spec.recordKey)
         }
       }
     }

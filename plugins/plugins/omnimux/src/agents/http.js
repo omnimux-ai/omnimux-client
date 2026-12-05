@@ -99,7 +99,7 @@ async function bindAgentTextSettings(settings, agentId, model = '', { source, ex
       && String(current.runtimeAgentModel || '').trim() === nextModel
       && (source === undefined || current.cliCatalogSources?.[agentId] === source)
     ) {
-      return true
+      return () => {}
     }
     const patch = {
       runtimeAgentId: agentId,
@@ -111,7 +111,15 @@ async function bindAgentTextSettings(settings, agentId, model = '', { source, ex
     }
     try {
       await settings.update(NAMESPACE, patch, descriptor.revision)
-      return true
+      return async () => {
+        const latest = findDescriptor(settings.describe(), NAMESPACE)
+        if (latest?.revision !== descriptor.revision + 1) return
+        try {
+          await settings.replace(NAMESPACE, descriptor.user ?? current, latest.revision)
+        } catch (error) {
+          if (error?.code !== 'SETTINGS_CONFLICT') throw error
+        }
+      }
     } catch (error) {
       if (error && typeof error === 'object' && error.code === 'SETTINGS_CONFLICT' && attempt === 0) {
         if (expectedRevision !== undefined) throw Object.assign(new Error('配置已变化，请重新检查'), { status: 409 })
@@ -200,6 +208,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
     : (agent) => detectInstallShape(resolveBinPath(agent.bin))
   const updating = new Set()
   const connectionMutations = new Map()
+  const latestCatalogScans = new Map()
   function withConnectionMutation(id, mutate) {
     const next = (connectionMutations.get(id) ?? Promise.resolve()).then(mutate, mutate)
     connectionMutations.set(id, next)
@@ -212,6 +221,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
     getAuthorization,
     hubEvents: deps.hubEvents,
     onAuthorized: ({ agentId, model, setAsDefault }) => withConnectionMutation(agentId, async () => {
+      latestCatalogScans.delete(agentId)
       const settings = getSettings()
       const configEditor = getConfigEditor()
       const credentials = getCredentials()
@@ -240,7 +250,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
   })
 
   /** Sign-in state is only asked of CLIs that are actually installed; subscription status is always reported. */
-  async function withAuthAndSubscription(rows, probeAccounts) {
+  async function withAuthAndSubscription(rows, catalogScans) {
     const settings = getSettings()
     const configEditor = getConfigEditor()
     const credentials = getCredentials()
@@ -291,12 +301,14 @@ export function registerAgentRoutes(webServer, deps = {}) {
 
       const credentialStored = await hasStoredSubscriptionRecord(credentials, spec.recordKey)
       const cliOwned = findDescriptor(settings?.describe?.(), NAMESPACE)?.value?.cliCatalogSources?.[agent.id] === 'cli'
-      if (probeAccounts?.has(agent.id) && cliOwned && credentialStored && row.installed) {
+      const catalogScan = catalogScans.get(agent.id)
+      if (catalogScan && cliOwned && credentialStored && row.installed) {
         const changed = await withConnectionMutation(agent.id, async () => {
           const active = findDescriptor(settings?.describe?.(), NAMESPACE)?.value?.cliCatalogSources?.[agent.id] === 'cli'
           const cli = readCliGrant(agent.id, { cliSignedIn: auth.state === 'signed-in' })
-          if (!active || !cli?.ok || !sameCliAccount(probeAccounts.get(agent.id), cli.grant)
-            || !sameCliAccount(await credentials?.readRecord?.(spec.recordKey), cli.grant)) return false
+          if (!active || !cli?.ok || !sameCliAccount(catalogScan.grant, cli.grant)
+            || !sameCliAccount(await credentials?.readRecord?.(spec.recordKey), cli.grant)
+            || latestCatalogScans.get(agent.id) !== catalogScan.token) return false
           const profile = readPiAiProviderProfile(settings, configEditor, spec.providerId)
           if (profile?.apiKeyEnv) return false
           const models = modelEntries ?? (row.models ?? []).map((id) => ({ id }))
@@ -364,16 +376,18 @@ export function registerAgentRoutes(webServer, deps = {}) {
       try {
         const url = new URL(req.url || '/', 'http://localhost')
         const refresh = url.searchParams.get('refresh') === '1'
-        const probeAccounts = new Map()
+        const catalogScans = new Map()
         if (refresh) {
+          const token = Symbol()
           const sources = findDescriptor(getSettings()?.describe?.(), NAMESPACE)?.value?.cliCatalogSources
           for (const { id } of KNOWN_AGENTS) {
             if (sources?.[id] !== 'cli') continue
+            latestCatalogScans.set(id, token)
             const before = readCliGrant(id, { cliSignedIn: false })
-            if (before?.ok) probeAccounts.set(id, before.grant)
+            if (before?.ok) catalogScans.set(id, { grant: before.grant, token })
           }
         }
-        const agents = await withAuthAndSubscription(await scan({ refresh }), probeAccounts)
+        const agents = await withAuthAndSubscription(await scan({ refresh }), catalogScans)
         if (refresh && agents.some((agent) => agent.subscription?.providerId === QWEN_CLI_PROVIDER)) {
           deps.notifyLlmModelsUpdated?.(QWEN_CLI_PROVIDER)
         }
@@ -458,7 +472,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
         }
         await withConnectionMutation(agent.id, async () => {
           const credentials = getCredentials()
-          if (!credentials || typeof credentials.modifyRecord !== 'function') {
+          if (typeof credentials?.modifyRecord !== 'function' || typeof credentials.readRecord !== 'function') {
             sendJson(res, 503, { ok: false, error: 'credentials-unavailable' })
             return
           }
@@ -470,6 +484,8 @@ export function registerAgentRoutes(webServer, deps = {}) {
             sendJson(res, 409, { ok: false, error: 'api-key-route-exists', providerId: spec.providerId })
             return
           }
+          latestCatalogScans.delete(agent.id)
+          const previousGrant = await credentials.readRecord(spec.recordKey)
 
           let cliSignedIn = false
           try {
@@ -506,10 +522,13 @@ export function registerAgentRoutes(webServer, deps = {}) {
             setAsDefault,
             cliModels,
             cliGrant,
+            previousGrant,
             async onReady(defaultModel) {
-              if (!await bindAgentTextSettings(settings, agent.id, defaultModel, { source: 'cli' })) {
+              const rollback = await bindAgentTextSettings(settings, agent.id, defaultModel, { source: 'cli' })
+              if (!rollback) {
                 throw Object.assign(new Error('settings-unavailable'), { status: 503 })
               }
+              return rollback
             },
           })
           if (!activated.ok) {
@@ -683,6 +702,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
         }
         await oauthManager.cancel({ agentId: agent.id })
         await withConnectionMutation(agent.id, async () => {
+          latestCatalogScans.delete(agent.id)
           const result = await deactivateSubscriptionRoute({
             settings: getSettings(),
             configEditor: getConfigEditor(),
@@ -837,6 +857,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
                 if (parsed?.ok && parsed.grant) {
                   const matches = ready && sameCliAccount(await credentials.readRecord?.(spec.recordKey), parsed.grant)
                   if (!ready || matches) {
+                    latestCatalogScans.delete(agent.id)
                     cliModels = await probeModels(agent.id, { refresh: true })
                     const latestGrant = requireSameCliAccount(parsed, readCliGrant(agent.id, { cliSignedIn: installed }))
                     if (ready && !sameCliAccount(await credentials.readRecord?.(spec.recordKey), latestGrant)) {
@@ -869,11 +890,14 @@ export function registerAgentRoutes(webServer, deps = {}) {
                   cliGrant,
                   preserveModels: ready,
                   async onReady(defaultModel) {
-                    if (defaultModel && !await bindAgentTextSettings(settings, agent.id, defaultModel, {
+                    if (!defaultModel) return
+                    const rollback = await bindAgentTextSettings(settings, agent.id, defaultModel, {
                       ...(cliModels ? { source: 'cli' } : {}), expectedRevision: descriptor.revision,
-                    })) {
+                    })
+                    if (!rollback) {
                       throw Object.assign(new Error('settings-unavailable'), { status: 503 })
                     }
+                    return rollback
                   },
                 })
                 if (cliModels && !activated.ok) {

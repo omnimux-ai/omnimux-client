@@ -33,30 +33,35 @@ describe('scanLocalAgents', () => {
       fs.mkdirSync(claudeBinDir, { recursive: true })
       fs.writeFileSync(claudePath, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
       let claudeProbePath = ''
-      const rows = await scanLocalAgents(async (bin) => {
+      const discoveries = []
+      const rows = await scanLocalAgents(async (bin, args) => {
+        assert.deepEqual(args, ['--version'])
         if (path.basename(bin) === 'claude') {
           claudeProbePath = bin
           return { stdout: 'claude 2.1.0\n', stderr: '' }
         }
         throw new Error('spawn not found')
       }, {
-        resolveModels: { resolve: async () => [{ id: 'claude-from-cli' }] },
+        resolveModels: { resolve: async (id) => {
+          discoveries.push(id)
+          return [{ id: 'claude-from-cli' }]
+        } },
         env: { HOME: dir, PATH: '' },
         platform: 'darwin',
       })
       const claude = rows.find((row) => row.id === 'claude')
-      const codex = rows.find((row) => row.id === 'codex')
-      const kimi = rows.find((row) => row.id === 'kimi')
       assert.equal(claudeProbePath, fs.realpathSync(claudePath), 'claude must be probed through its resolved path')
       assert.equal(claude.installed, true)
       assert.equal(claude.version, 'claude 2.1.0')
       assert.deepEqual(claude.models, ['claude-from-cli'])
       assert.equal(claude.modelsSource, 'live')
-      assert.equal(codex.installed, false)
-      assert.deepEqual(codex.models, [])
-      assert.equal(codex.modelsSource, 'unavailable')
-      assert.deepEqual(kimi.models, [])
-      assert.equal(rows.length, 4)
+      assert.deepEqual(discoveries, ['claude'])
+      assert.deepEqual(rows.filter((row) => row.id !== 'claude').map((row) => row.id).sort(), ['codex', 'kimi', 'qwen'])
+      for (const row of rows.filter((row) => row.id !== 'claude')) {
+        assert.equal(row.installed, false)
+        assert.deepEqual(row.models, [])
+        assert.equal(row.modelsSource, 'unavailable')
+      }
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
@@ -66,7 +71,6 @@ describe('scanLocalAgents', () => {
     const probe = await probeAgentBin('definitely-missing', async () => { throw new Error('nope') })
     assert.deepEqual(probe, { installed: false, version: '' })
   })
-
 })
 
 describe('agentTextCommand', () => {

@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { probeClaudeCliModels, probeKimiCliModels } from './cli-subscription-models.js'
+import { KIMI_CREDENTIAL_FILE } from './cli-credential-import.js'
 import { probeQwenCliModels } from './qwen-cli.js'
 
 const execFileAsync = promisify(execFile)
@@ -51,7 +52,7 @@ export const KNOWN_AGENTS = Object.freeze([
     bin: 'kimi',
     auth: Object.freeze({
       kind: 'file',
-      paths: Object.freeze(['.kimi-code/credentials/*.json']),
+      paths: Object.freeze([KIMI_CREDENTIAL_FILE]),
       tokenKeys: Object.freeze(['access_token', 'refresh_token']),
     }),
     login: Object.freeze({ bin: 'kimi', args: Object.freeze(['login']) }),
@@ -316,7 +317,8 @@ export function createAgentModelResolver({ now = Date.now, ttlMs = MODEL_CACHE_T
     async resolve(id, options = {}) {
       const command = options.command || resolveAgentCliCommand(id, options)
       if (!command) return []
-      const key = JSON.stringify([id, command.bin, command.env.HOME, command.env.CODEX_HOME, command.env.KIMI_CODE_HOME])
+      const { HOME, CODEX_HOME, KIMI_CODE_HOME, CLAUDE_CONFIG_DIR } = command.env
+      const key = JSON.stringify([id, command.bin, HOME, CODEX_HOME, KIMI_CODE_HOME, CLAUDE_CONFIG_DIR])
       if (!options.refresh) {
         const inFlight = pending.get(key)
         if (inFlight) return inFlight

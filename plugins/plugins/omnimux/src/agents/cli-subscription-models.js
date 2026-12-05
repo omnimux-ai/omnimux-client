@@ -1,12 +1,12 @@
 import { execFile, spawn } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { promisify } from 'node:util'
+import { KIMI_MANAGED_PROVIDER, KIMI_OAUTH_KEY } from './cli-credential-import.js'
 
 const execFileAsync = promisify(execFile)
 const PROBE_TIMEOUT_MS = 5000
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024
 const CLAUDE_INITIALIZE_ID = 'omnimux-model-catalog'
-const KIMI_MANAGED_PROVIDER = 'managed:kimi-code'
 const CLAUDE_ARGS = [
   '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
   '--no-session-persistence', '--setting-sources', 'user',
@@ -132,7 +132,10 @@ export async function probeKimiCliModels({ bin, env }, run = execFileAsync) {
   } catch {
     return []
   }
-  if (payload?.providers?.[KIMI_MANAGED_PROVIDER]?.type !== 'kimi') return []
+  const provider = payload?.providers?.[KIMI_MANAGED_PROVIDER]
+  // The Host can reuse the managed file slot for this subscription.
+  if (provider?.type !== 'kimi' || provider.oauth?.storage !== 'file' || provider.oauth?.key !== KIMI_OAUTH_KEY
+    || provider.apiKey || provider.apiKeyEnv) return []
 
   const models = new Map()
   for (const row of Object.values(payload.models ?? {})) {

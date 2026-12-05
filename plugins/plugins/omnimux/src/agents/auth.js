@@ -4,6 +4,7 @@ import os from 'node:os'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { KNOWN_AGENTS, resolveBinPath, buildAugmentedPath } from './local.js'
+import { resolveKimiCodeHome } from './cli-credential-import.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -268,6 +269,11 @@ export async function probeAgentAuth(id, options = {}) {
   if (!agent || !agent.auth) return { ...AUTH_UNKNOWN }
   const spec = agent.auth
   if (spec.kind === 'command' && spec.command) return probeByCommand(spec, options)
+  if (agent.id === 'kimi') {
+    const env = options.env || process.env
+    const home = resolveKimiCodeHome(options.home || env.HOME || os.homedir(), env)
+    return path.isAbsolute(home) ? probeByFile(spec, { ...options, home }) : { state: 'unknown', method: 'file' }
+  }
   if (spec.kind === 'file') return probeByFile(spec, options)
   if (spec.kind === 'config') return probeByConfig(spec, options)
   return { ...AUTH_UNKNOWN }

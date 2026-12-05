@@ -82,7 +82,7 @@ test('Claude stops a runaway CLI before exposing any models', async () => {
 test('Kimi projects only the installed CLI managed route with its canonical model IDs', async () => {
   const list = {
     providers: {
-      'managed:kimi-code': { type: 'kimi', additional: 'private config value' },
+      'managed:kimi-code': { type: 'kimi', oauth: { storage: 'file', key: 'oauth/kimi-code' }, additional: 'private config value' },
       custom: { type: 'kimi' },
     },
     models: {
@@ -109,6 +109,7 @@ test('Missing and malformed Kimi managed catalogues stay empty', async () => {
     'provider: unknown command',
     '{}',
     '{"providers":{"managed:kimi-code":{"type":"openai"}},"models":{"x":{"provider":"managed:kimi-code","model":"private-model"}}}',
+    '{"providers":{"managed:kimi-code":{"type":"kimi","oauth":{"storage":"file","key":"oauth/other"}}},"models":{"x":{"provider":"managed:kimi-code","model":"different-slot"}}}',
   ]) {
     assert.deepEqual(await probeKimiCliModels({ bin: 'kimi' }, async () => ({ stdout })), [])
   }
