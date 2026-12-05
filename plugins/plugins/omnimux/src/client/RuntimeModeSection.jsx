@@ -46,6 +46,8 @@ function formatAgentError(t, errorOrCode) {
       return t('runtime.credentialsUnavailable')
     case 'composer-models-unavailable':
       return t('runtime.composerModelsUnavailable')
+    case 'composer-default-unavailable':
+      return t('runtime.composerDefaultUnavailable')
     case 'runtime-settings-conflict':
       return t('runtime.agentSettingsConflict')
     case 'runtime-settings-unavailable':
@@ -410,7 +412,7 @@ function AgentPanel({
     if (!aliveRef.current) return
     setError(formatAgentError(t, error))
     const code = error instanceof Error ? error.message : error
-    if (code === 'composer-models-unavailable' || code === 'credential-missing' || code === 'runtime-settings-conflict' || code === 'runtime-settings-unavailable') {
+    if (['composer-models-unavailable', 'composer-default-unavailable', 'credential-missing', 'runtime-settings-conflict', 'runtime-settings-unavailable'].includes(code)) {
       void refreshAgents({ silent: true })
     }
   }, [refreshAgents, setError, t])
@@ -695,11 +697,9 @@ function AgentPanel({
       const saved = await api('/omnimux/agents/select', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          id: agent.id,
-          requireComposer,
-          model: agentModel,
-        }),
+        body: JSON.stringify(connectComposer
+          ? { id: agent.id, requireComposer, composerOnly: true }
+          : { id: agent.id, requireComposer, model: agentModel }),
       })
       if (!saved || saved.ok !== true) {
         throw new Error((saved && saved.error) || t('runtime.agentFail'))
@@ -773,8 +773,11 @@ function AgentPanel({
   const showSelectedUpdate = selectedUpdate !== null && selectedUpdate.state === 'available' && selectedUpdate.supported === true
   const updateVersion = selectedUpdate && typeof selectedUpdate.latest === 'string' ? selectedUpdate.latest : ''
   const isOnboarding = typeof onVerified === 'function'
-  const retryComposerInSettings = !isOnboarding && selected?.installed === true && subAuthorized && !subConnected && !selectedOAuth
-  const continueLabel = subAuthorized && !subConnected && !retryComposerInSettings
+  const footerPlan = resolveAgentFooterPlan({ selected, selectedOAuth })
+  const canSaveLocalTool = !isOnboarding && selected?.installed === true && !selectedOAuth
+  const showLocalSave = canSaveLocalTool && footerPlan.primary?.kind !== 'continue'
+  const showChatAction = canSaveLocalTool && subAuthorized && selectedSub?.isChatDefault !== true
+  const continueLabel = subAuthorized && !subConnected && !canSaveLocalTool
     ? 'runtime.retryConnection'
     : isOnboarding ? 'runtime.continue' : 'runtime.save'
   const showModelSelector = Boolean(selected && (selected.installed === true || subConnected))
@@ -787,13 +790,13 @@ function AgentPanel({
   const hasSelectedUtilityActions = Boolean(
     (subConnected && subOAuthMethods.length > 0 && !selectedOAuth)
     || subAuthorized
+    || showLocalSave
     || showSelectedUpdate
     || testedId === selected?.id,
   )
   const hasSelectedSection = Boolean(
     selected && (showModelSelector || showImportWarning || selectedOAuth || hasSelectedUtilityActions),
   )
-  const footerPlan = resolveAgentFooterPlan({ selected, selectedOAuth })
   const modelOptions = (() => {
     const agentModels = agent && Array.isArray(agent.models)
       ? selected.models.filter((model) => typeof model === 'string' && model.trim())
@@ -1023,9 +1026,14 @@ function AgentPanel({
 
           {hasSelectedUtilityActions ? (
             <div className="omx-agent-selected-actions">
-              {retryComposerInSettings ? (
+              {showLocalSave ? (
+                <Button variant="secondary" disabled={busy || scanning} onClick={() => { void continueWithAgent() }}>
+                  {t('runtime.save')}
+                </Button>
+              ) : null}
+              {showChatAction ? (
                 <Button variant="secondary" disabled={busy} onClick={() => { void continueWithAgent({ connectComposer: true }) }}>
-                  {t('runtime.retryConnection')}
+                  {t(subConnected ? 'runtime.setChatDefault' : 'runtime.retryConnection')}
                 </Button>
               ) : null}
               {subConnected && subOAuthMethods.length > 0 && !selectedOAuth ? (

@@ -12,7 +12,7 @@
 - 本机凭据导入、原生 OAuth、继续和重试都读取 DSH `session/modelCatalog` 中所选渠道的模型组。超时保留已授权状态供重试。程序探测结果、CLI 预设和其他渠道的模型均不满足主聊天接入判定。
 - 调用 `POST /omnimux/agents/select` 可用 `requireComposer: true` 要求主聊天模型就绪后再保存。未提交该参数的本机文字工具选择仍可按 CLI 安装状态保存，响应的 `composerConnected` 只报告主聊天连接。显式空 `model` 恢复 CLI 默认值。
 - 主聊天默认模型在本机助手设置保存后写入。版本冲突或 OAuth 在模型检查期间取消时，保留此前的默认模型。
-- 常规设置可单独保存文字工具模型。主聊天尚待连接时，设置提供独立的重试入口。[本机 CLI 接入契约](../plugins/docs/contracts/local-agent-connection.md)
+- 常规设置可单独保存文字工具模型。主聊天使用独立操作更新默认模型，并保留已保存的 CLI 模型。默认模型保存失败时，引导保留重试入口。[本机 CLI 接入契约](../plugins/docs/contracts/local-agent-connection.md)
 
 ## 回归验证
 
@@ -21,7 +21,7 @@
 - 输入范围：GUI PATH 含系统目录，CLI 装在用户 bin 或 nvm bin。测试路径包含空格和单引号，CLI 启动还需要从该目录找到其辅助命令。
 - 性质：已发现的可执行文件和扩展 PATH 用于后续登录和文字执行。CLI 子进程返回的文字可经产品入口收到。
 - 属性用例：`plugins/plugins/omnimux/src/agents/local.test.js`
-- 撤回后失败：固定用例，进程内撤回登录参数向量和文字执行的启动配置。登录走了按命令名启动的 shell，文字执行断言收到 ENOENT。
+- 撤回后失败：固定用例，进程内撤回登录参数向量和文字执行的启动配置。登录走了按命令名启动的 shell，文字执行使用了未解析的命令名。此前实际子进程复现返回 ENOENT。
 - 恢复后通过：同一输入范围校验两个安装布局中版本探测和执行传给进程的绝对路径与 PATH。隔离 macOS Dev 的本机文字入口运行测试程序并收到回复。`plugins/plugins/omnimux/src/agents/auth.test.js` 验证后台和 Terminal 参数，并校验 Terminal 清除自己的 Profile 覆盖项。
 
 ### 主聊天模型目录为空时仍报告授权接入成功
@@ -31,7 +31,7 @@
 - 属性用例：`plugins/plugins/omnimux/src/agents/http.test.js`
 - 撤回后失败：固定 HTTP 用例，进程内撤回空模型判定。导入接口错误返回 `ok: true`，用例在“保存授权不得完成接入”的断言处失败。
 - 恢复后通过：同一 HTTP 用例通过。`plugins/plugins/omnimux/src/client/NativeRuntimeSetup.behavior.test.mjs` 确认列表为空时不保存引导结果，保留重试入口。
-- 相邻路径：导入和 OAuth 的固定设置冲突用例在修复前收到接入成功，修复后保留授权和原默认模型。常规设置用例验证 `model: ""` 可独立保存，重试按钮仍检查主聊天目录。
+- 相邻路径：导入和 OAuth 的固定设置冲突用例在修复前收到接入成功，修复后保留授权和原默认模型。常规设置用例验证 `model: ""` 可独立保存，重试只设置主聊天。默认写入错误用例验证失败响应，并模拟设置稍早到达界面，确认引导保留错误状态。
 
 ## 旧标准变更
 

@@ -27,7 +27,7 @@ describe('RuntimeModeSection preserves user model choices at their source', () =
   it('stages a model choice locally and submits it through the Host on continue', () => {
     assert.match(source, /const handleModelChange = \(nextModel\) => \{/)
     assert.match(source, /setAgentModel\(nextModel\)/)
-    assert.match(source, /const saved = await api\('\/omnimux\/agents\/select',[\s\S]*?model: agentModel,/)
+    assert.match(source, /const saved = await api\('\/omnimux\/agents\/select',[\s\S]*?\{ id: agent.id, requireComposer, model: agentModel \}/)
     assert.doesNotMatch(source, /scope\.set\('runtimeAgentModel'/)
   })
 })

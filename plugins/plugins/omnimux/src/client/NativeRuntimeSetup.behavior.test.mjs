@@ -52,7 +52,9 @@ const ZH = {
   'runtime.badgeConnected': '已连接',
   'runtime.badgeConnectionPending': '待连接',
   'runtime.retryConnection': '重试连接',
+  'runtime.setChatDefault': '设为聊天默认',
   'runtime.composerModelsUnavailable': '主聊天暂无可选模型，请重试连接。',
+  'runtime.composerDefaultUnavailable': '无法保存主聊天默认模型，请重试。',
   'runtime.badgeCliReady': '可复用本机登录',
   'runtime.badgeOAuth': '账号授权',
   'runtime.badgeCliOnly': '仅本机 CLI',
@@ -693,7 +695,7 @@ test('Route 1: allows selecting uninstalled Codex and drives browser OAuth + man
 })
 
 test('Settings mode keeps existing CLI import copy while anchoring primary CTA below model selector', async () => {
-  installFetch({
+  const calls = installFetch({
     agents: [
       {
         id: 'codex',
@@ -738,22 +740,60 @@ test('Settings mode keeps existing CLI import copy while anchoring primary CTA b
   assert.equal(Boolean(modelSelect.compareDocumentPosition(footer) & 4), true)
   const primary = footer.querySelector('[data-agent-footer-primary="import"]')
   assert.equal(primary?.textContent.trim(), '使用本机 Codex 登录')
+  await click(byText(document, '保存'))
+  assert.ok(calls.some(call => call.path === '/omnimux/agents/select' && call.body.requireComposer === false))
+  assert.equal(calls.some(call => call.path === '/omnimux/agents/import-auth'), false)
   await act(async () => { root.unmount() })
 })
 
-test('local settings save the CLI default separately from retrying chat readiness', async () => {
+test('agent onboarding stays open when settings arrive before a failed chat default save', async () => {
+  let snapshot = { status: 'ready', value: {} }
+  let settingsChanged = () => {}
+  const scope = {
+    getSnapshot: () => snapshot,
+    subscribe: (listener) => {
+      settingsChanged = listener
+      return () => { settingsChanged = () => {} }
+    },
+  }
   const calls = installFetch({
-    agents: [{
-      id: 'codex',
-      name: 'Codex',
-      installed: true,
-      auth: { state: 'signed-in', method: 'command' },
-      models: ['cli-model'],
-      subscription: { supported: true, credentialStored: true, connected: false, liveModels: [] },
-    }],
-    onAgentSelect: (body) => body.requireComposer
-      ? Response.json({ ok: false, error: 'composer-models-unavailable' }, { status: 503 })
-      : Response.json({ ok: true, saved: true, composerConnected: false }),
+    agents: [{ id: 'codex', name: 'Codex', installed: true, auth: { state: 'signed-in' } }],
+    onAgentSelect: () => {
+      snapshot = { status: 'ready', value: { runtimeAgentId: 'codex' } }
+      settingsChanged()
+      return Response.json({ ok: false, error: 'composer-default-unavailable' }, { status: 503 })
+    },
+  })
+  const { document, root } = await mountElement(React.createElement(Setup, { t, scope, renderSurface: (children) => children }))
+  try {
+    await click(byText(document, '本地 Agent'))
+    await click(document.querySelector('.omx-agent-card'))
+    await click(byText(document, '继续'))
+    assert.ok(document.querySelector('[data-omnimux-native-runtime]'))
+    assert.equal(document.querySelector('[role="alert"]').textContent, '无法保存主聊天默认模型，请重试。')
+    assert.equal(calls.some(call => call.path === '/omnimux/runtime/mode'), false)
+  } finally {
+    await act(async () => { root.unmount() })
+  }
+})
+
+test('local settings save the CLI default separately from retrying chat readiness', async () => {
+  const row = {
+    id: 'codex',
+    name: 'Codex',
+    installed: true,
+    auth: { state: 'signed-in', method: 'command' },
+    models: ['cli-model'],
+    subscription: { supported: true, credentialStored: true, connected: false, liveModels: [] },
+  }
+  const calls = installFetch({
+    onAgentsRequest: () => Response.json({ agents: [row] }),
+    onAgentSelect: (body) => {
+      if (!body.requireComposer) return Response.json({ ok: true, saved: true, composerConnected: false })
+      if (!row.subscription.connected) return Response.json({ ok: false, error: 'composer-models-unavailable' }, { status: 503 })
+      row.subscription.isChatDefault = true
+      return Response.json({ ok: true, composerConnected: true })
+    },
   })
   const noop = () => {}
   const value = { runtimeAgentId: 'codex', runtimeAgentModel: 'cli-model' }
@@ -773,7 +813,14 @@ test('local settings save the CLI default separately from retrying chat readines
     assert.deepEqual(selections(), [{ id: 'codex', requireComposer: false, model: '' }])
     assert.equal(document.querySelector('[data-kind="pending"]')?.textContent, '待连接')
     await click(byText(document, '重试连接'))
-    assert.deepEqual(selections().at(-1), { id: 'codex', requireComposer: true, model: '' })
+    assert.deepEqual(selections().at(-1), { id: 'codex', requireComposer: true, composerOnly: true })
+
+    row.subscription.connected = true
+    await click(byText(document, '扫描'))
+    await click(byText(document, '设为聊天默认'))
+    assert.deepEqual(selections().at(-1), { id: 'codex', requireComposer: true, composerOnly: true })
+    assert.equal(model.value, '')
+    assert.ok(!byText(document, '设为聊天默认'))
   } finally {
     await act(async () => { root.unmount() })
   }

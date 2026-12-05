@@ -58,6 +58,7 @@ function methodNotAllowed(req, res, expected) {
 function sendSubscriptionActivationError(res, result) {
   const statuses = {
     'composer-models-unavailable': 503,
+    'composer-default-unavailable': 503,
     'runtime-settings-unavailable': 503,
     'api-key-route-exists': 409,
     'credential-missing': 409,
@@ -128,7 +129,7 @@ function availableOAuthMethodsFor(spec, authorization) {
  *   getCredentials?: () => any,
  *   authorization?: any,
  *   getAuthorization?: () => any,
- *   getComposerCatalog?: () => Promise<{ groups: Array<{ id: string, models: Array<{ id: string, name: string }> }> }> | undefined,
+ *   getComposerCatalog?: () => Promise<{ default?: { provider?: string, model?: string }, groups: Array<{ id: string, models: Array<{ id: string, name: string }> }> }> | undefined,
  *   agentDefaultModel?: any,
  *   getAgentDefaultModel?: () => any,
  *   hubEvents?: any,
@@ -174,9 +175,12 @@ export function registerAgentRoutes(webServer, deps = {}) {
 
   async function finishSubscriptionConnection(activated, setAsDefault, signal) {
     signal?.throwIfAborted()
-    if (setAsDefault) await saveSubscriptionDefault(getAgentDefaultModel(), activated)
+    if (setAsDefault && !(await saveSubscriptionDefault(getAgentDefaultModel(), activated))) {
+      return { ok: false, error: 'composer-default-unavailable', providerId: activated.providerId }
+    }
     await deps.refreshLiveLlmSnapshot?.()
     deps.hubEvents?.emit?.({ type: 'omnimux:model-catalog-updated' })
+    return activated
   }
 
   async function connectAuthorizedSubscription({ settings, configEditor, credentials, agentId, model, setAsDefault, signal }) {
@@ -198,8 +202,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
       if (error?.code !== 'SETTINGS_CONFLICT') throw error
       return { ok: false, error: 'runtime-settings-conflict', providerId: activated.providerId }
     }
-    await finishSubscriptionConnection(activated, setAsDefault, signal)
-    return activated
+    return finishSubscriptionConnection(activated, setAsDefault, signal)
   }
 
   const oauthManager = createAgentOAuthManager({
@@ -226,7 +229,8 @@ export function registerAgentRoutes(webServer, deps = {}) {
     const authorization = getAuthorization()
     // All installed providers share the same composer snapshot for this scan.
     let catalog
-    const scanModels = composerModelSource(() => (catalog ??= Promise.resolve().then(readComposerCatalog)))
+    const scanCatalog = () => (catalog ??= Promise.resolve().then(readComposerCatalog))
+    const scanModels = composerModelSource(scanCatalog)
 
     return Promise.all(rows.map(async (row) => {
       const agent = findAgent(row?.id)
@@ -271,6 +275,8 @@ export function registerAgentRoutes(webServer, deps = {}) {
       const liveModelRows = routeConfigured ? await listLiveProviderModels(scanModels, spec.providerId, { retryDelays: [0] }) : []
       const liveModels = liveModelRows.map((item) => item.id)
       const connected = liveModels.length > 0
+      const defaultSelection = connected ? (await scanCatalog())?.default : undefined
+      const isChatDefault = defaultSelection?.provider === spec.providerId && liveModels.includes(defaultSelection.model)
       const oauthMethods = availableOAuthMethodsFor(spec, authorization)
       const cliImport = credentials || deps.inspectCliCredential
         ? inspectCli(agent.id, { cliSignedIn: auth.state === 'signed-in' })
@@ -285,6 +291,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
           supported: true,
           providerId: spec.providerId,
           connected,
+          isChatDefault,
           credentialStored,
           oauthMethods,
           cliImport,
@@ -693,7 +700,8 @@ export function registerAgentRoutes(webServer, deps = {}) {
 
         let activated = null
         let importReason = ''
-        const requireComposer = body.checkOnly !== true && (body.requireComposer === true || !installed)
+        const composerOnly = body.composerOnly === true
+        const requireComposer = body.checkOnly !== true && (body.requireComposer === true || composerOnly || !installed)
         if (body.checkOnly !== true) {
           if (requireComposer && !spec) {
             sendJson(res, 409, { ok: false, error: 'composer-unsupported-agent' })
@@ -740,24 +748,30 @@ export function registerAgentRoutes(webServer, deps = {}) {
             sendSubscriptionActivationError(res, { error: 'runtime-settings-conflict' })
             return
           }
-          const current = afterProbe.value ?? {}
-          const selectedModel = activated ? activated.defaultModel : model
-          const writeModel = Boolean(activated) || typeof body.model === 'string' || current.runtimeAgentId !== agent.id
-          await settings.update(NAMESPACE, {
-            runtimeAgentId: agent.id,
-            runtimeAgentVerified: true,
-            ...(writeModel ? { runtimeAgentModel: selectedModel } : {}),
-            scenarioBindings: { ...resolveScenarioBindings(current), text: { channel: 'agent' } },
-          }, afterProbe.revision)
+          if (!composerOnly) {
+            const current = afterProbe.value ?? {}
+            const selectedModel = activated ? activated.defaultModel : model
+            const writeModel = Boolean(activated) || typeof body.model === 'string' || current.runtimeAgentId !== agent.id
+            await settings.update(NAMESPACE, {
+              runtimeAgentId: agent.id,
+              runtimeAgentVerified: true,
+              ...(writeModel ? { runtimeAgentModel: selectedModel } : {}),
+              scenarioBindings: { ...resolveScenarioBindings(current), text: { channel: 'agent' } },
+            }, afterProbe.revision)
+          }
           if (activated) {
-            await finishSubscriptionConnection(activated, body.setAsDefault !== false)
+            activated = await finishSubscriptionConnection(activated, body.setAsDefault !== false)
+            if (!activated.ok) {
+              sendSubscriptionActivationError(res, activated)
+              return
+            }
           }
         }
 
         sendJson(res, 200, {
           ok: true,
           checkType: installed ? 'installed-program' : 'subscription-oauth',
-          saved: body.checkOnly !== true,
+          saved: body.checkOnly !== true && !composerOnly,
           version: typeof result?.version === 'string' ? result.version : '',
           ...(spec && body.checkOnly !== true
             ? {

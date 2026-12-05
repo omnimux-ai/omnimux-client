@@ -352,11 +352,18 @@ export async function activateSubscriptionRoute({
 }
 
 export async function saveSubscriptionDefault(agentDefaultModel, { providerId, defaultModel }) {
-  if (!defaultModel || typeof agentDefaultModel?.saveSelection !== 'function') return
+  if (!defaultModel || typeof agentDefaultModel?.saveSelection !== 'function') return false
+  const isCurrent = () => {
+    const current = agentDefaultModel.currentSelection?.()
+    return current?.provider === providerId && current?.model === defaultModel
+  }
   try {
+    if (isCurrent()) return true
     await agentDefaultModel.saveSelection({ provider: providerId, model: defaultModel })
-  } catch (error) {
-    console.warn('[omnimux] saveSelection failed after subscription activate:', error instanceof Error ? error.message : String(error))
+    return isCurrent()
+  } catch {
+    console.warn('[omnimux] subscription default model could not be saved')
+    return false
   }
 }
 

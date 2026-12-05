@@ -418,10 +418,12 @@ function createFusionHarness({ initialPiAi = {}, initialCreds = [], authImpl = n
   const composer = {
     getCatalog: async () => ({
       groups: [...liveModelsMap].map(([id, models]) => ({ id, models })),
+      default: defaultSelections.at(-1),
     }),
   }
   const agentDefaultModel = {
     selections: defaultSelections,
+    currentSelection: () => defaultSelections.at(-1),
     saveSelection: async (sel) => { defaultSelections.push(sel) },
   }
   const authorization = authImpl || {
@@ -450,6 +452,50 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
     assert.equal(harness.settings.describe().find(({ ns }) => ns === 'omnimux').value.runtimeAgentModel, '')
     assert.equal(catalogReads, 0)
     assert.deepEqual(harness.agentDefaultModel.selections, [])
+  })
+
+  it('can set the chat default without overwriting the installed CLI tool model', async () => {
+    const harness = createFusionHarness({
+      initialCreds: [['llm-pi-ai/openai-codex', { fixture: true }]],
+      liveModelsByProvider: { 'openai-codex': [{ id: 'chat-only-fixture' }] },
+    })
+    const handlers = register({ ...harness, probe: installedProbe(), scan: async () => [agentRow({ id: 'codex' })] })
+    for (const model of ['', 'cli-only-fixture']) {
+      const saved = fakeRes()
+      await handlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'codex', model }), saved)
+      assert.equal(saved.body().saved, true)
+      const chat = fakeRes()
+      await handlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'codex', requireComposer: true, composerOnly: true }), chat)
+      assert.equal(chat.body().composerConnected, true)
+      assert.equal(harness.settings.omnimuxValue.runtimeAgentModel, model)
+      const scan = fakeRes()
+      await handlers.get('/omnimux/agents')(fakeReq('GET'), scan)
+      assert.equal(scan.body().agents[0].subscription.isChatDefault, true)
+    }
+    assert.deepEqual(harness.agentDefaultModel.selections, [{ provider: 'openai-codex', model: 'chat-only-fixture' }])
+  })
+
+  it('reports a failed default-model write and lets chat connection retry without reauthorizing', async () => {
+    const harness = createFusionHarness({
+      initialCreds: [['llm-pi-ai/openai-codex', { fixture: true }]],
+      liveModelsByProvider: { 'openai-codex': [{ id: 'fixture-chat-model' }] },
+    })
+    const save = harness.agentDefaultModel.saveSelection
+    harness.agentDefaultModel.saveSelection = async () => { throw new Error('fixture write failure') }
+    const handlers = register({ ...harness, probe: installedProbe() })
+    const request = { id: 'codex', requireComposer: true }
+    const failed = fakeRes()
+    await handlers.get('/omnimux/agents/select')(fakeReq('POST', request), failed)
+    assert.equal(failed.status, 503)
+    assert.equal(failed.body().error, 'composer-default-unavailable')
+    assert.equal(failed.body().composerConnected === true, false)
+    assert.deepEqual(harness.agentDefaultModel.selections, [])
+
+    harness.agentDefaultModel.saveSelection = save
+    const retried = fakeRes()
+    await handlers.get('/omnimux/agents/select')(fakeReq('POST', request), retried)
+    assert.equal(retried.body().composerConnected, true)
+    assert.deepEqual(harness.agentDefaultModel.selections, [{ provider: 'openai-codex', model: 'fixture-chat-model' }])
   })
 
   it('does not change the composer default if a newer tool choice wins during catalog loading', async () => {
