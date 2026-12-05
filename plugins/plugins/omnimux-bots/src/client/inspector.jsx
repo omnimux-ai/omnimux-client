@@ -7,6 +7,8 @@ import {
   IconChecklistOutlineRegular, IconStopFillRegular, Switch,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { DEFAULT_BOT_COLORS, EFFORT_LEVELS, PERMISSION_PRESETS } from '../protocol.js'
+import { encodeAvatarShape, randomAvatarDna } from '../avatar.js'
+import { BotAvatar } from './avatar-art.jsx'
 import {
   BotFormModal, CommandError, CreateDialog, DeleteBotConfirmModal, TaskReportModal, errorKey, useBotCommand,
 } from './commands.jsx'
@@ -238,6 +240,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
     <div className="omx-bot-inspector-header">
       <div className="omx-bot-inspector-title-wrap">
         <div className="omx-bot-inspector-title-row">
+          <BotAvatar bot={bot} size={28} label={t('avatar')} />
           <h2>{task?.title ?? bot.name}</h2>
           {isMain && <Badge variant="brand" size="sm">{t('mainBotBadge')}</Badge>}
           {bot.role && <Badge variant="neutral" size="sm">{bot.role}</Badge>}
@@ -641,6 +644,20 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
               void submit({ action: 'updateBot', botId: bot.id, sectionId: next || null })
             }}
           />
+        </div>
+        <div className="omx-bot-field">
+          <span className="omx-bot-field-label">{t('avatar')}</span>
+          <div className="omx-avatar-picker-head">
+            <BotAvatar bot={bot} size={48} className="omx-avatar-preview" label={t('avatar')} />
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy || readOnly}
+              onClick={() => {
+                void submit({ action: 'updateBot', botId: bot.id, avatar: { shape: encodeAvatarShape(randomAvatarDna()) } })
+              }}
+            >{t('avatarRandom')}</Button>
+          </div>
         </div>
         <div className="omx-bot-field">
           <span className="omx-bot-field-label">{t('color')}</span>

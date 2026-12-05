@@ -7,6 +7,7 @@ import {
   SECTION_COLORS,
   SECTION_NAME_MAX,
 } from '../protocol.js'
+import { avatarFromSeed, encodeAvatarShape, parseAvatarShape } from '../avatar.js'
 import { nameProblem } from '../vendor/mentions.js'
 import { foregroundAddress, ownChatSessions, retiredTaskSessionIds } from '../vendor/threads.js'
 import { checkDirectoryOverlap, cleanExtraDirs, cleanWorkDir, unquote } from './folders.js'
@@ -21,6 +22,16 @@ function currentColor(color) {
 
 function isValidColor(color) {
   return typeof color === 'string' && (DEFAULT_BOT_COLORS.includes(color) || /^#[0-9a-f]{6}$/i.test(color))
+}
+
+// Normalizes an avatar input (a `g1:` code string or `{ shape }`) to the stored
+// `{ shape }` form. Only complete, known codes are accepted so a Bot can never
+// persist a profile the renderer cannot draw; legacy `image` payloads are dropped.
+export function cleanAvatarInput(raw) {
+  const code = typeof raw === 'string' ? raw.trim() : raw?.shape
+  const dna = parseAvatarShape(code)
+  if (!dna) throw new BotError('invalid', `Unknown Bot avatar \"${String(code ?? '').slice(0, 64)}\".`)
+  return { shape: encodeAvatarShape(dna) }
 }
 
 export function createRosterService(ctx, {
@@ -235,7 +246,7 @@ export function createRosterService(ctx, {
         ...(input.role !== undefined ? { role: String(input.role).trim().slice(0, BOT_ROLE_MAX) } : {}),
         ...(input.instructions !== undefined ? { instructions: String(input.instructions).trim() } : {}),
         ...(color ? { color } : {}),
-        ...(input.avatar ? { avatar: input.avatar } : {}),
+        avatar: input.avatar ? cleanAvatarInput(input.avatar) : { shape: encodeAvatarShape(avatarFromSeed(botId)) },
         ...(modelRef ? { model: modelRef } : {}),
         ...(effortId ? { effort: effortId } : {}),
         ...(presetId ? { agentPreset: presetId } : {}),
@@ -460,7 +471,7 @@ export function createRosterService(ctx, {
       }
       if (input.avatar !== undefined) {
         if (input.avatar === null) delete updatedBot.avatar
-        else updatedBot.avatar = input.avatar
+        else updatedBot.avatar = cleanAvatarInput(input.avatar)
       }
       if (input.model !== undefined) {
         if (modelRef === null) {
