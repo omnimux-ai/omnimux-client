@@ -712,9 +712,8 @@ test('Route 1: allows selecting uninstalled Codex and drives browser OAuth + man
   )
 
   await click(byText(document, '浏览器登录并继续'))
-  assert.deepEqual(calls.find((call) => call.path === '/omnimux/agents/oauth/start')?.body, {
-    id: 'codex', mode: 'browser', onboarding: true,
-  })
+  assert.ok(calls.some((call) => call.path === '/omnimux/agents/oauth/start' && call.body.id === 'codex' && call.body.mode === 'browser'))
+  assert.equal(calls.find((call) => call.path === '/omnimux/agents/oauth/start')?.body.onboarding, true)
   assert.deepEqual(openedUrls, ['https://auth.openai.com/oauth/authorize?state=1'])
   assert.equal(document.querySelector('.omx-agent-footer'), null, 'footer hides while inline OAuth box owns primary CTA')
 

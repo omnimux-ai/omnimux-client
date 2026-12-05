@@ -452,7 +452,7 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
     const providerId = 'openai-codex'
     const model = { id: 'fixture-chat-model' }
     const grant = { kind: 'grant', payload: { accountId: 'cli-fixture' } }
-    const harness = createFusionHarness({ liveModelsByProvider: { [providerId]: [model] } })
+    const harness = createFusionHarness({ liveModelsByProvider: { 'openai-codex': [model] } })
     let visibleModels = []
     const handlers = register({
       ...harness,
