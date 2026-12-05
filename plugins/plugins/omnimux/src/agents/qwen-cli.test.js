@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { stat } from 'node:fs/promises'
+import { delimiter, dirname } from 'node:path'
 import { PassThrough, Writable } from 'node:stream'
 import { test } from 'node:test'
 import { QwenCliAdapter, probeQwenCliModels } from './qwen-cli.js'
+import { runAgentText } from './local.js'
 
 const sessionId = 'synthetic-session'
 const model = 'qwen-route:v1:synthetic-model'
@@ -169,6 +171,38 @@ test('Qwen adapter never sends a prompt after a stale or rejected model selectio
     assert.equal(process.sent.some(({ method }) => method === 'session/prompt'), false)
     assert.equal(process.state.closed, true)
   }
+})
+
+test('running a saved Qwen model locally uses the resolved CLI and confirms the opaque ACP ID', async () => {
+  const opaqueModel = 'qwen-plus(openai)'
+  const binPath = '/fixture/cli-bin/qwen'
+  const process = fakeProcess({
+    selected: opaqueModel,
+    onPrompt({ send, reply }) {
+      send({ method: 'session/update', params: { sessionId, update: {
+        sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Local answer' },
+      } } })
+      reply({ stopReason: 'end_turn' })
+    },
+  })
+  const output = await runAgentText({
+    id: 'qwen',
+    prompt: 'Summarize the fixture',
+    model: opaqueModel,
+    binPath,
+    env: { HOME: '/fixture/home', PATH: '/fixture/gui-bin' },
+    run: () => assert.fail('the argv model filter would drop the opaque ACP ID'),
+  }, {
+    useQwenAcp: true,
+    spawnProcess: process.spawnProcess,
+  })
+  assert.equal(output, 'Local answer')
+  assert.equal(process.state.bin, binPath)
+  assert.equal(process.state.options.env.PATH.split(delimiter)[0], dirname(binPath))
+  assert.deepEqual(process.sent.find(({ method }) => method === 'session/set_config_option').params, {
+    sessionId, configId: 'model', value: opaqueModel,
+  })
+  assert.equal(process.state.closed, true)
 })
 
 test('unsupported text route inputs fail before spawning Qwen Code', async () => {

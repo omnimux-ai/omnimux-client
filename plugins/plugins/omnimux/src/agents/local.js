@@ -5,7 +5,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { probeClaudeCliModels, probeKimiCliModels } from './cli-subscription-models.js'
 import { KIMI_CREDENTIAL_FILE } from './cli-credential-import.js'
-import { probeQwenCliModels } from './qwen-cli.js'
+import { probeQwenCliModels, runQwenCliText } from './qwen-cli.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -412,14 +412,21 @@ export function agentTextCommand(id, prompt, model = '') {
  * sign-in is the user's responsibility — a non-zero exit surfaces its error
  * text; the hub never retries it against the official route.
  * @param {{ id: string, prompt: string, model?: string, timeoutMs?: number, run?: Function }} input
+ * @param {{ useQwenAcp?: boolean, system?: string, maxTokens?: number, signal?: AbortSignal, spawnProcess?: typeof import('node:child_process').spawn }} [options]
  */
-export async function runAgentText({ id, prompt, model = '', timeoutMs = 120000, run = execFileAsync, ...launchOptions }) {
+export async function runAgentText(
+  { id, prompt, model = '', timeoutMs = 120000, run = execFileAsync, ...launchOptions },
+  { useQwenAcp = false, system, maxTokens, signal, spawnProcess } = {},
+) {
   const command = agentTextCommand(id, prompt, model)
   if (!command) {
     throw Object.assign(new Error(`unknown agent '${id}'`), { code: 'unknown-agent' })
   }
   const launch = resolveAgentCliCommand(id, { ...launchOptions, allowUnresolved: true })
   try {
+    if (useQwenAcp && id === 'qwen' && model) {
+      return await runQwenCliText({ ...launch, signal, spawnProcess }, { model, prompt, system, maxTokens })
+    }
     const { stdout } = await run(launch.bin, command.args, { timeout: timeoutMs, env: launch.env })
     const text = String(stdout ?? '').trim()
     if (!text) {

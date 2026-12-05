@@ -505,13 +505,30 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
       await handlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'qwen', requireComposer: false, model: '' }), saved)
       assert.equal(saved.body().saved, true)
       assert.equal(harness.settings.omnimuxValue.qwenCliConnected, false)
+      assert.equal(harness.settings.omnimuxValue.runtimeAgentUseCli, true)
       const result = fakeRes()
       await handlers.get(path)(fakeReq('POST', { id: 'codex', composerOnly: true }), result)
       assert.equal(result.body().connected, true, path)
       assert.equal(harness.settings.omnimuxValue.runtimeAgentId, 'qwen', path)
       assert.equal(harness.settings.omnimuxValue.runtimeAgentModel, '', path)
+      assert.equal(harness.settings.omnimuxValue.runtimeAgentUseCli, true, path)
       assert.ok(harness.settings.omnimuxValue.cliCatalogSources.codex)
     }
+  })
+
+  it('requires an installed program for an explicitly local text binding even with a subscription grant', async () => {
+    const harness = createFusionHarness({
+      initialCreds: [['llm-pi-ai/openai-codex', { kind: 'grant', payload: { accountId: 'fixture' } }]],
+      liveModelsByProvider: { 'openai-codex': [{ id: 'chat-model' }] },
+    })
+    const handlers = register({ ...harness, probe: async () => ({ installed: false, version: '' }) })
+    const response = fakeRes()
+    await handlers.get('/omnimux/agents/select')(fakeReq('POST', {
+      id: 'codex', requireComposer: false, model: '',
+    }), response)
+    assert.deepEqual(response.body(), { ok: false, error: 'not-installed' })
+    assert.equal(harness.settings.omnimuxValue.runtimeAgentId, '')
+    assert.deepEqual(harness.agentDefaultModel.selections, [])
   })
 
   it('leaves setup recoverable when saving the default model fails', async () => {
@@ -903,7 +920,9 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
   })
 
   it('restores settings and route when the prepared CLI grant cannot be stored', async () => {
-    const harness = createFusionHarness({ initialSettings: { runtimeAgentId: 'qwen', qwenCliConnected: true } })
+    const harness = createFusionHarness({
+      initialSettings: { runtimeAgentId: 'qwen', qwenCliConnected: true, runtimeAgentUseCli: true },
+    })
     const previous = harness.settings.omnimuxValue
     const handlers = register({
       ...harness,
@@ -1114,6 +1133,21 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
     assert.equal(harness.settings.omnimuxValue.qwenCliConnected, false)
     assert.equal(harness.settings.omnimuxValue.scenarioBindings.text.channel, 'pending')
     assert.equal(harness.credentials.records.size, 0)
+  })
+
+  it('keeps the explicitly saved Qwen tool when disconnecting main chat', async () => {
+    const selected = 'fixture-chat(openai)'
+    const harness = createFusionHarness({
+      initialSettings: { runtimeAgentId: 'qwen', qwenCliConnected: true, runtimeAgentUseCli: true, runtimeAgentModel: selected },
+    })
+    const handlers = register(harness)
+    const response = fakeRes()
+    await handlers.get('/omnimux/agents/disconnect')(fakeReq('POST', { id: 'qwen' }), response)
+    assert.equal(response.body().connected, false)
+    assert.equal(harness.settings.omnimuxValue.qwenCliConnected, false)
+    assert.equal(harness.settings.omnimuxValue.runtimeAgentId, 'qwen')
+    assert.equal(harness.settings.omnimuxValue.runtimeAgentUseCli, true)
+    assert.equal(harness.settings.omnimuxValue.runtimeAgentModel, selected)
   })
 
   it('POST /omnimux/agents/import-auth imports Codex grant, sets transport=sse, binds default model, and never leaks tokens', async () => {

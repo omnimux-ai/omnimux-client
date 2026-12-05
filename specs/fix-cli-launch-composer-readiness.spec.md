@@ -2,7 +2,7 @@
 
 ## 验收
 
-1. 启动隔离桌面 Dev，使用 GUI PATH 之外的测试 CLI。助手列表读到该程序的版本，登录调用执行同一绝对路径。通过文字执行入口显式选择本机助手，收到该 CLI 进程返回的测试文本。
+1. 启动隔离桌面 Dev，使用 GUI PATH 之外的测试 CLI。助手列表读到该程序的版本，登录调用执行同一绝对路径。主聊天连接前后，显式选择本机助手文字线路都可收到同一 CLI 进程返回的测试文本。
 2. 在隔离桌面 Dev 完成测试 CLI 登录并复用授权。主聊天目录没有该订阅渠道的模型时，引导页保留重试入口。目录就绪后，主聊天可以打开模型菜单、选择该渠道的模型并发送首条消息，收到模拟响应。
 3. 检查打开的模型菜单在亮色、暗色和窄视口下可操作。验证调用使用模拟 CLI 授权和模拟模型响应。
 
@@ -12,7 +12,7 @@
 - 本机凭据导入、原生 OAuth、继续和重试都读取 DSH `session/modelCatalog` 中所选渠道的模型组。复用 CLI 授权先验证并注册对应账号的 CLI 模型，Qwen Code 使用 ACP 模型目录。已注册渠道的模型尚未在主聊天可选时，保留授权和重试入口。
 - 调用 `POST /omnimux/agents/select` 可用 `requireComposer: true` 要求主聊天模型就绪后才报告连接成功。已安装的本机文字工具可以用 `requireComposer: false` 独立保存。显式空 `model` 恢复 CLI 默认值。
 - 主聊天默认模型在本机助手设置保存后写入。遇到版本冲突或 OAuth 在模型检查期间取消时，保留此前的默认模型。默认模型写入开始后，OAuth 按写入结果完成接入。
-- 常规设置读取本机 CLI 模型目录，可在主聊天待连接时单独保存文字工具模型。通过设置页首次授权或重试主聊天时保留已保存的 CLI 模型。默认模型保存失败后，返回或重开引导仍能恢复连接。[本机 CLI 接入契约](../plugins/docs/contracts/local-agent-connection.md)
+- 常规设置读取本机 CLI 模型目录，可单独保存文字工具。显式使用本机线路时，执行遵循所保存的 CLI 和模型，设置页授权或重试主聊天保留这项选择。默认模型保存失败后，返回或重开引导仍可恢复连接。[本机 CLI 接入契约](../plugins/docs/contracts/local-agent-connection.md)
 
 ## 回归验证
 
@@ -33,6 +33,7 @@
 - 恢复后通过：同一 HTTP 用例通过。`plugins/plugins/omnimux/src/client/NativeRuntimeSetup.behavior.test.mjs` 确认列表为空时不保存引导结果，保留重试入口。
 - 相邻路径：导入和 OAuth 的固定设置冲突用例在修复前收到接入成功，修复后保留授权和原默认模型。常规设置用例验证 `model: ""` 可独立保存，重试只设置主聊天。默认写入错误用例验证失败响应，并模拟设置稍早到达界面，确认引导保留错误状态。
 - 评审补测：主聊天目录为空时，HTTP 同时保留本机 CLI 模型以供工具设置选用。导入耗尽设置重试后明确返回 409。OAuth 的并发用例暂停默认写入，确认迟到的取消保持进行中，最终以写入结果结算。
+- 文字执行补测：订阅线路有模型或暂不可用时，显式保存本机 CLI 后的文字请求均选择本机进程。退役模型停止列出，设置保存提交界面显示的默认选项。
 
 ## 旧标准变更
 
@@ -48,3 +49,5 @@
   - 原用例要求撤下全部模型时仍报告已连接。现核对模型清空后回到待连接，保留授权，并在重新发现模型后恢复。
 - `plugins/plugins/omnimux/src/agents/http.test.js` :: `connects Qwen using its opaque CLI model ID and releases only the host route on disconnect`
   - 初次开启 ACP 路由时增加一次目录更新事件，让主聊天开始读取模型。用例核对连接与重新扫描各发出一次更新，并保留原有模型 ID 和断开断言。
+- `plugins/plugins/omnimux/src/agents/http.test.js` :: `restores settings and route when the prepared CLI grant cannot be stored`
+  - 加入已经显式选择本机 CLI 的档案。保留失败后恢复整份原设置、路由和凭据的断言，同时覆盖新执行选择的回滚。

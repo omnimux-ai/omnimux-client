@@ -22,8 +22,8 @@ Host 从当前 PATH 和常见的用户安装目录解析 CLI。版本检查、�
 
 ## 文字工具的 CLI 设置
 
-已安装的 CLI 可以独立保存为文字工具。设置页选择器读取 `GET /omnimux/agents` 返回的 `cliModels`，使用 `agents/select` 与 `requireComposer: false` 保存。`model: ""` 恢复 CLI 自己的默认模型，`checkOnly: true` 只检查 CLI 或已存授权。
+已安装的 CLI 可以独立保存为文字工具。设置页选择器读取 `GET /omnimux/agents` 返回的 `cliModels`，使用 `agents/select` 与 `requireComposer: false` 保存。显式选择该文字线路会启动本机 CLI，`model: ""` 让 CLI 自选默认模型。
 
-设置页的授权导入、应用内登录和主聊天默认使用 `composerOnly: true`，保留文字工具已保存的设置。扫描返回的 `subscription.isChatDefault` 指示该渠道是否已是主聊天的有效默认渠道。 [设置面板](../../plugins/omnimux/src/client/RuntimeModeSection.jsx) [文字工具契约](plugin-agent-tools-inventory.md#31-omnimux执行中枢-hub)
+设置页的授权导入、应用内登录和主聊天默认使用 `composerOnly: true`，保留文字工具已保存的设置。扫描返回的 `subscription.isChatDefault` 指示该渠道是否已是主聊天的有效默认渠道。工具自动模式继续使用当前会话或主聊天默认模型。 [设置面板](../../plugins/omnimux/src/client/RuntimeModeSection.jsx) [文字工具契约](plugin-agent-tools-inventory.md#31-omnimux执行中枢-hub)
 
 从仓库根运行 `corepack pnpm --filter omnimux test` 验证启动、授权和连接状态。 [隔离桌面验收](../../../specs/fix-cli-launch-composer-readiness.spec.md#验收)

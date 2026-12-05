@@ -95,7 +95,10 @@ async function readId(req) {
 }
 
 async function restoreAgentTextBinding(settings, previous, applied, agentId, source) {
-  const bindingPaths = [['runtimeAgentId'], ['runtimeAgentModel'], ['runtimeAgentVerified'], ['runtimeAgentSetupPending'], ['scenarioBindings', 'text', 'channel']]
+  const bindingPaths = [
+    ['runtimeAgentId'], ['runtimeAgentModel'], ['runtimeAgentVerified'], ['runtimeAgentUseCli'],
+    ['runtimeAgentSetupPending'], ['scenarioBindings', 'text', 'channel'],
+  ]
     .filter(([key]) => Object.hasOwn(applied, key))
   const sourcePath = ['cliCatalogSources', agentId]
   const settingAt = (value, path) => path.reduce((field, key) => field?.[key], value)
@@ -138,6 +141,7 @@ async function bindAgentTextSettings(settings, agentId, model = '', { source, ex
     if (
       (composerOnly || (!switchingAgent
         && current.runtimeAgentVerified === true
+        && current.runtimeAgentUseCli !== true
         && Boolean(current.runtimeAgentSetupPending) === onboarding
         && currentBindings.text?.channel === 'agent'
         && String(current.runtimeAgentModel || '').trim() === nextModel))
@@ -150,6 +154,7 @@ async function bindAgentTextSettings(settings, agentId, model = '', { source, ex
       ...(!composerOnly ? {
         runtimeAgentId: agentId,
         runtimeAgentVerified: true,
+        runtimeAgentUseCli: false,
         ...(onboarding || current.runtimeAgentSetupPending === true ? { runtimeAgentSetupPending: onboarding } : {}),
         scenarioBindings: { ...currentBindings, text: { channel: 'agent' } },
         runtimeAgentModel: nextModel,
@@ -796,7 +801,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
           const current = descriptor.value ?? {}
           await settings.update(NAMESPACE, {
             qwenCliConnected: false,
-            ...(current.runtimeAgentId === 'qwen' ? {
+            ...(current.runtimeAgentId === 'qwen' && current.runtimeAgentUseCli !== true ? {
               runtimeAgentId: '', runtimeAgentModel: '', runtimeAgentVerified: false,
               scenarioBindings: { ...resolveScenarioBindings(current), text: { channel: 'pending' } },
             } : {}),
@@ -918,14 +923,15 @@ export function registerAgentRoutes(webServer, deps = {}) {
           return
         }
         const installed = Boolean(result && result.installed === true)
-        if (!installed && !hasSubscriptionCredential) {
+        const composerOnly = body.composerOnly === true
+        const onboarding = body.onboarding === true
+        const localTool = body.requireComposer === false && !composerOnly && !onboarding
+        if (!installed && (localTool || !hasSubscriptionCredential)) {
           sendJson(res, 200, { ok: false, error: 'not-installed' })
           return
         }
 
-        const composerOnly = body.composerOnly === true
-        const onboarding = body.onboarding === true
-        const requireComposer = composerOnly || body.requireComposer === true || !installed
+        const requireComposer = composerOnly || onboarding || body.requireComposer === true || !installed
         const legacyConnection = body.requireComposer === undefined
         const setAsDefault = body.setAsDefault !== false
 
@@ -1039,6 +1045,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
             await settings.update(NAMESPACE, {
               runtimeAgentId: agent.id,
               runtimeAgentVerified: true,
+              runtimeAgentUseCli: localTool || (current.runtimeAgentId === agent.id && current.runtimeAgentUseCli === true),
               ...(current.runtimeAgentSetupPending === true ? { runtimeAgentSetupPending: false } : {}),
               ...(writeModel ? { runtimeAgentModel: model } : {}),
               scenarioBindings: { ...resolveScenarioBindings(current), text: { channel: 'agent' } },

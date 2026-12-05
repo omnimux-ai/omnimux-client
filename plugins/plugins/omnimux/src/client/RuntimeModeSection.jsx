@@ -722,7 +722,7 @@ function AgentPanel({
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(connectComposer
           ? { id: agent.id, requireComposer, composerOnly: true, ...(chatModel ? { model: chatModel } : {}) }
-          : { id: agent.id, requireComposer, model: requireComposer ? visibleModel : agentModel, ...(isOnboarding ? { onboarding: true } : {}) }),
+          : { id: agent.id, requireComposer, model: visibleModel, ...(isOnboarding ? { onboarding: true } : {}) }),
       })
       if (!saved || saved.ok !== true) {
         throw new Error((saved && saved.error) || t('runtime.agentFail'))
@@ -797,7 +797,8 @@ function AgentPanel({
   const updateVersion = selectedUpdate && typeof selectedUpdate.latest === 'string' ? selectedUpdate.latest : ''
   const isOnboarding = typeof onVerified === 'function'
   const footerPlan = resolveAgentFooterPlan({ selected, selectedOAuth })
-  const canSaveLocalTool = !isOnboarding && selected?.installed === true && !selectedOAuth
+  const hasLocalTool = !isOnboarding && selected?.installed === true
+  const canSaveLocalTool = hasLocalTool && !selectedOAuth
   const showLocalSave = canSaveLocalTool && footerPlan.primary?.kind !== 'continue'
   const chatOnlyFooter = !isOnboarding && selected?.installed !== true && subAuthorized
   const showFooter = footerPlan.visible && !(chatOnlyFooter && subConnected && selectedSub.isChatDefault === true)
@@ -826,7 +827,7 @@ function AgentPanel({
   const hasSelectedSection = Boolean(
     selected && (showModelSelector || showImportWarning || selectedOAuth || hasSelectedUtilityActions),
   )
-  const selectorCatalog = canSaveLocalTool && Array.isArray(selected?.cliModels)
+  const selectorCatalog = hasLocalTool && Array.isArray(selected?.cliModels)
     ? { models: selected.cliModels, modelsSource: selected.cliModelsSource }
     : selected
   const modelSource = agentModelSource(selectorCatalog)

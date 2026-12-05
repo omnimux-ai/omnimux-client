@@ -771,17 +771,18 @@ export async function executeOmnimuxText(input) {
   const isOfficialRequest = choice.channel === 'official'
   if (isOfficialRequest && !input.env) input = { ...input, env: process.env }
 
-  // Prefer the authenticated host route. Imported subscriptions stay bound
-  // to its catalog, while legacy and native OAuth paths retain CLI fallback.
+  // A saved local CLI binding owns text execution. Other agent bindings
+  // retain the authenticated route and its model-selection rules.
   if (useAgent) {
     if (references.length > 0) {
       throw new OmnimuxError('omnimux-invalid-request', '本机助手目前只承接纯文字任务')
     }
     const agentId = String(runtimeSettings?.runtimeAgentId ?? '').trim()
     const agentModel = inputModelId || String(runtimeSettings?.runtimeAgentModel ?? '').trim()
-    const subscriptionSpec = subscriptionSpecFor(agentId)
+    const useLocalCli = runtimeSettings?.runtimeAgentUseCli === true
+    const subscriptionSpec = useLocalCli ? null : subscriptionSpecFor(agentId)
     const cliOwned = subscriptionSpec && runtimeSettings?.cliCatalogSources?.[subscriptionSpec.agentId] === 'cli'
-    if (agentId === 'qwen' && runtimeSettings?.qwenCliConnected) {
+    if (!useLocalCli && agentId === 'qwen' && runtimeSettings?.qwenCliConnected) {
       const liveModels = await listLiveProviderModels(input.llm, QWEN_CLI_PROVIDER)
       const model = agentModel || liveModels[0]?.id
       if (!liveModels.some((entry) => entry.id === model)) {
@@ -842,12 +843,15 @@ export async function executeOmnimuxText(input) {
       throw new OmnimuxError('omnimux-unconfigured', '导入的 CLI 订阅不可用，请重新连接本机 CLI')
     }
     try {
-      const agentRun = typeof input.agentRun === 'function' ? input.agentRun : runAgentText
-      const text2 = await agentRun({
-        id: agentId,
-        prompt,
-        model: agentModel,
-      })
+      const agentRequest = { id: agentId, prompt, model: agentModel }
+      const text2 = typeof input.agentRun === 'function'
+        ? await input.agentRun(agentRequest)
+        : await runAgentText(agentRequest, {
+          useQwenAcp: useLocalCli,
+          system: input.system,
+          maxTokens: input.maxTokens,
+          signal: input.signal,
+        })
       const result = {
         mode: 'live',
         model: String(runtimeSettings?.runtimeAgentId ?? 'agent'),

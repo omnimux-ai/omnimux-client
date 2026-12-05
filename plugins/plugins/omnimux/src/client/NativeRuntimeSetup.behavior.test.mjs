@@ -909,6 +909,16 @@ test('local settings save the CLI default separately from retrying chat readines
     assert.deepEqual(selections().at(-1), { id: 'codex', requireComposer: true, composerOnly: true })
     assert.equal(model.value, '')
     assert.ok(!byText(document, '设为聊天默认'))
+
+    await act(async () => {
+      model.value = 'another-cli-model'
+      model.dispatchEvent(new window.Event('change', { bubbles: true }))
+    })
+    row.cliModels = ['cli-model']
+    await click(byText(document, '扫描'))
+    assert.equal(model.value, '')
+    await click(byText(document, '保存'))
+    assert.deepEqual(selections().at(-1), { id: 'codex', requireComposer: false, model: '' })
   } finally {
     await act(async () => { root.unmount() })
   }
