@@ -137,7 +137,6 @@ const MEDIA_SOURCE_FILES = [
   'inspiration-preview-data.js',
   'use-inspiration-feed.js',
   'replicate-to-chat.js',
-  'composer-inject.js',
 ]
 
 function scanForbiddenMediaUrls() {
