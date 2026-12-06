@@ -427,7 +427,7 @@ describe('右侧分割线对齐与拖拽修复（Issue #719）', () => {
     }
   })
 
-  it('tears down dragging markers cleanly on pointercancel and window blur without leaving wedged state', () => {
+  it('tears down dragging markers cleanly on pointercancel, lostpointercapture, and window blur without leaving wedged state', () => {
     const h = createNextSplitHarness({ frameWidthPx: 1676, leftCollapsed: false, initialRatio: 0.3 })
     cleanups.push(installSplitConversationMin(h.doc))
 
@@ -441,11 +441,77 @@ describe('右侧分割线对齐与拖拽修复（Issue #719）', () => {
     assert.equal(h.doc.body.hasAttribute('data-dsh-sidebar-dragging'), false)
     assert.equal(h.rightbarHandle.hasAttribute('data-dragging'), false)
 
+    // lostpointercapture mid-drag cleans up cleanly
+    h.dispatchPointer(h.rightbarHandle, 'pointerdown', { clientX: 700, pointerId: 11 })
+    assert.equal(h.doc.documentElement.hasAttribute('data-omnimux-rightbar-dragging'), true)
+    h.rightbarHandle.dispatchEvent(new h.win.Event('lostpointercapture'))
+    assert.equal(h.doc.documentElement.hasAttribute('data-omnimux-rightbar-dragging'), false)
+    assert.equal(h.rightbarHandle.hasAttribute('data-dragging'), false)
+
     // Window blur mid-drag also cleans up
     h.dispatchPointer(h.rightbarHandle, 'pointerdown', { clientX: 700, pointerId: 10 })
     assert.equal(h.doc.documentElement.hasAttribute('data-omnimux-rightbar-dragging'), true)
     h.win.dispatchEvent(new h.win.Event('blur'))
     assert.equal(h.doc.documentElement.hasAttribute('data-omnimux-rightbar-dragging'), false)
+  })
+
+  it('keeps native Next split drag, reconcile, and settle active even when attached store/betterSidebar reports closed or bottom gui state', () => {
+    const h = createNextSplitHarness({ frameWidthPx: 1676, leftCollapsed: false, initialRatio: 0.3 })
+    // Simulate real dsh-desktop-next: attached vertical store has panelOpen:false AND betterSidebar has bottomSplits!
+    setAttachedStore({
+      getSnapshot: () => ({
+        sessionId: 's-live',
+        state: {
+          panelOpen: false,
+          width: 400,
+          bottomOpen: true,
+          bottomSplits: { kind: 'leaf', id: 'bottom-1', active: 'omnimux-terminal:1', tabs: [{ id: 'omnimux-terminal:1' }] },
+        },
+      }),
+    })
+    cleanups.push(installSplitConversationMin(h.doc))
+
+    // reconcileRightbarFromRatio must NOT skip just because attached store says panelOpen:false while native SidebarRight is open in push mode!
+    h.shellState.rightbar = 778
+    assert.equal(reconcileRightbarFromRatio(undefined, { doc: h.doc }), 'written')
+
+    const downEv = h.dispatchPointer(h.rightbarHandle, 'pointerdown', { clientX: 751, button: 0, pointerId: 12 })
+    assert.equal(downEv.defaultPrevented, true, 'native push split drag must still intercept despite panelOpen:false attached store')
+    h.dispatchPointer(h.doc, 'pointermove', { clientX: 901, pointerId: 12 })
+    h.flushRaf()
+    h.dispatchPointer(h.doc, 'pointerup', { clientX: 901, pointerId: 12 })
+    assert.equal(Number.parseFloat(h.doc.documentElement.style.getPropertyValue(CONVERSATION_VAR)), 419 + 150)
+
+    // Also test direct settleConversationRatioAfterDrag with stale panelOpen:false store
+    h.frame.style.gridTemplateColumns = '280px minmax(400px, 1fr) minmax(0px, 614px)'
+    cleanups.push(installSidebarToggleTopbar(h.doc))
+    const settled = settleConversationRatioAfterDrag()
+    assert.ok(typeof settled === 'number' && Math.abs(settled - 782 / 1396) <= 0.002)
+  })
+
+  it('rejects native settlement when panel is closed or frame/view exclusions (drawer, rightbar-collapsed, fullscreen, business) hold', () => {
+    const h = createNextSplitHarness({ frameWidthPx: 1676, leftCollapsed: false, initialRatio: 0.3 })
+    cleanups.push(installSidebarToggleTopbar(h.doc))
+    h.frame.style.gridTemplateColumns = '280px minmax(400px, 1fr) minmax(0px, 614px)'
+    const panel = h.doc.querySelector('[data-sidebar-right-panel]')
+
+    // 1. Panel DOM closed while layout snapshot still has stale rightbarShown=true
+    panel.removeAttribute('data-sidebar-right-open')
+    assert.equal(settleConversationRatioAfterDrag(), null, 'must not settle when native panel DOM is closed even if snapshot.rightbarShown is true')
+    panel.setAttribute('data-sidebar-right-open', 'true')
+
+    // 2. Frame/view exclusions
+    for (const [label, apply, revert] of [
+      ['rightbar-collapsed', () => h.frame.setAttribute('data-rightbar-collapsed', 'true'), () => h.frame.removeAttribute('data-rightbar-collapsed')],
+      ['sidebar-drawer', () => h.frame.setAttribute('data-sidebar-drawer', 'true'), () => h.frame.removeAttribute('data-sidebar-drawer')],
+      ['rightbar-fullscreen', () => h.frame.setAttribute('data-rightbar-fullscreen', 'true'), () => h.frame.removeAttribute('data-rightbar-fullscreen')],
+      ['nav-view-business', () => h.doc.documentElement.setAttribute('data-omnimux-nav-view', 'business'), () => h.doc.documentElement.setAttribute('data-omnimux-nav-view', 'home')],
+    ]) {
+      apply()
+      assert.equal(settleConversationRatioAfterDrag(), null, `${label} must prevent settlement`)
+      assert.equal(reconcileRightbarFromRatio(undefined, { doc: h.doc }), 'skipped', `${label} must prevent reconcile`)
+      revert()
+    }
   })
 
   it('does NOT intercept left-sidebar divider [data-side="sidebar"] drags or confuse them with rightbar drag', () => {

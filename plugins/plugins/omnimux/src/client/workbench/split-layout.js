@@ -207,22 +207,57 @@ export function resetSplitReconciliationForTests() {
  * @param {{ doc?: Document, sessionId?: string, viewportWidth?: number, chatRatio?: number }} [env]
  * @returns {'written' | 'consistent' | 'skipped'} 写入 / 已一致 / 不适用
  */
-function isSplitLayoutActive(doc, state, env = {}) {
-  if (state !== undefined) {
-    return splitConversationMinApplies(state, env)
+function hasFrameOrViewExclusion(doc) {
+  const root = doc?.documentElement
+  if (!root) return true
+  if (getConversationCollapsed() || root.hasAttribute?.(CONVERSATION_COLLAPSED_ATTR)) return true
+  if (root.getAttribute?.('data-omnimux-nav-view') === 'business') return true
+  if (isHostRightSidebarFullscreen(doc)) return true
+  const frame = readFrame(doc) || doc.querySelector?.('.dshDesktopFrame, [class*="frame"]')
+  if (!frame) return false
+  if (frame.hasAttribute?.('data-sidebar-drawer')) return true
+  if (frame.getAttribute?.('data-rightbar-collapsed') === 'true') return true
+  if (frame.getAttribute?.('data-rightbar-fullscreen') === 'true') return true
+  return false
+}
+
+function isNativeRightbarSplitOpen(doc, snapshot) {
+  if (snapshot?.rightbarFullscreen === true || snapshot?.rightbarShown === false || snapshot?.rightbarTrack === false) {
+    return false
   }
-  if (getConversationCollapsed()) return false
   const nativeRightbar = readCurrentRightbarState(doc)
-  const snapshot = resolveWorkbenchLayoutHandle(doc)?.getSnapshot?.()
-  return Boolean(
-    (nativeRightbar.open && !nativeRightbar.fullscreen
-      && nativeRightbar.panel?.getAttribute?.('data-sidebar-right-panel') !== 'fullscreen')
-    || (snapshot?.rightbarShown === true && snapshot?.rightbarTrack !== false && !snapshot?.rightbarFullscreen),
-  )
+  if (nativeRightbar.panel) {
+    // Native SidebarRight panel DOM is authoritative on Next shell; never let a stale
+    // snapshot.rightbarShown override a closed or fullscreen panel.
+    return Boolean(
+      nativeRightbar.open
+      && !nativeRightbar.fullscreen
+      && nativeRightbar.panel.getAttribute?.('data-sidebar-right-panel') !== 'fullscreen',
+    )
+  }
+  return Boolean(snapshot?.rightbarShown === true && snapshot?.rightbarTrack !== false && !snapshot?.rightbarFullscreen)
+}
+
+function isSplitLayoutActive(doc, state, env = {}) {
+  if (state === null) return false
+  if (!doc || hasFrameOrViewExclusion(doc)) return false
+  const handle = resolveWorkbenchLayoutHandle(doc)
+  const snapshot = handle?.getSnapshot?.()
+  if (snapshot?.rightbarFullscreen === true || snapshot?.rightbarShown === false || snapshot?.rightbarTrack === false) {
+    return false
+  }
+  const nativeRightbar = readCurrentRightbarState(doc)
+  if (nativeRightbar.panel) {
+    return isNativeRightbarSplitOpen(doc, snapshot)
+  }
+  const resolved = state === undefined ? readAttachedStateSafely() : state
+  if (resolved !== undefined) {
+    return splitConversationMinApplies(resolved, env)
+  }
+  return Boolean(snapshot && isNativeRightbarSplitOpen(doc, snapshot))
 }
 
 export function reconcileRightbarFromRatio(state, env = {}) {
-  const resolvedState = state === undefined ? readAttachedStateSafely() : state
   const doc = env.doc || hostDocument()
   if (!doc) return 'skipped'
   // 拖拽期判据必须与外壳同源（INV-16）。`isWorkbenchPanelDragging` 只看**已解析的工作台面板**
@@ -230,34 +265,13 @@ export function reconcileRightbarFromRatio(state, env = {}) {
   // 于是在指针拖拽进行中写 `panels.rightbar`，与指针抢同一根轨道（H-2）。
   // 两者取并集：任一为真即不写（保守方向是「不写」，代价只是下一帧再协调）。
   if (isWorkbenchPanelDragging(doc) || isShellSplitDragging(doc)) return 'skipped'
-  // 显式传入 falsy state（如 null）或已有 better-sidebar 状态时走既有 splitConversationMinApplies 裁决；
-  // 仅当调用方省略 state 且 better-sidebar 尚未挂载/无状态（Next 原生 SidebarRight 路径）时，
-  // 允许在确认原生分栏右面板已展开、未全屏、未收起中栏后继续协调。
-  if (resolvedState !== undefined) {
-    if (!splitConversationMinApplies(resolvedState, env)) return 'skipped'
-  } else if (state !== undefined || !isSplitLayoutActive(doc, undefined, env)) {
-    return 'skipped'
-  }
+  if (!isSplitLayoutActive(doc, state, env)) return 'skipped'
   const handle = resolveWorkbenchLayoutHandle(doc)
   if (!handle || typeof handle.setRightbar !== 'function') return 'skipped'
   const snapshot = handle.getSnapshot?.()
-  const frame = readFrame(doc) || doc.querySelector?.('.dshDesktopFrame, [class*="frame"]')
-  if (!frame) return 'skipped'
-  // 三栏分栏状态真实判据（H-1）：frame 包含 rightbar 面板且未收起，非全屏
-  if (frame.getAttribute?.('data-rightbar-collapsed') === 'true'
-    || doc.querySelector?.('.dshDesktopFrame[data-rightbar-collapsed="true"], [class*="frame"][data-rightbar-collapsed="true"]')) {
-    return 'skipped'
-  }
-  if (isHostRightSidebarFullscreen(doc)
-    || frame.getAttribute?.('data-rightbar-fullscreen') === 'true'
-    || snapshot?.rightbarFullscreen === true) {
-    return 'skipped'
-  }
-  if (snapshot?.rightbarShown === false || snapshot?.rightbarTrack === false) {
-    return 'skipped'
-  }
   const frameViewport = readFrameWidthPx(doc)
   if (!(frameViewport > 0)) return 'skipped'
+  const resolvedState = state === undefined ? readAttachedStateSafely() : state
   const target = workbenchDefaultWidthPx(resolvedState, { ...env, doc, viewportWidth: frameViewport })
   if (typeof snapshot?.rightbar === 'number' && Math.abs(snapshot.rightbar - target) < 1) return 'consistent'
   const snapshotViewport = typeof snapshot?.viewportWidth === 'number' ? snapshot.viewportWidth : null
@@ -436,34 +450,23 @@ export function clampStoreOnPointerUp() {
 let activeRightbarDrag = null
 
 function pluginControlsSplitGrid(doc, frame) {
-  const root = doc?.documentElement
-  if (!root || !frame) return false
-  if (root.hasAttribute?.(CONVERSATION_COLLAPSED_ATTR)) return false
-  if (root.getAttribute?.('data-omnimux-nav-view') === 'business') return false
-  if (frame.hasAttribute?.('data-sidebar-drawer')) return false
-  if (frame.getAttribute?.('data-rightbar-collapsed') === 'true') return false
-  if (frame.getAttribute?.('data-rightbar-fullscreen') === 'true' || isHostRightSidebarFullscreen(doc)) return false
-
-  const leftCollapsed = Boolean(root.hasAttribute?.('data-omnimux-left-collapsed') || frame.hasAttribute?.('data-sidebar-collapsed'))
+  if (!doc || !frame || hasFrameOrViewExclusion(doc)) return false
+  const root = doc.documentElement
+  const leftCollapsed = Boolean(root?.hasAttribute?.('data-omnimux-left-collapsed') || frame.hasAttribute?.('data-sidebar-collapsed'))
   if (leftCollapsed) {
-    return Boolean(root.hasAttribute?.('data-omnimux-sidebar-toggle-topbar'))
+    return Boolean(root?.hasAttribute?.('data-omnimux-sidebar-toggle-topbar'))
   }
-  return root.getAttribute?.('data-omnimux-rightbar-open') === 'true'
+  return root?.getAttribute?.('data-omnimux-rightbar-open') === 'true'
 }
 
 function measureStartConversationWidthPx(doc, frame, fallbackPx) {
   const centerCol = frame?.querySelector?.('.dshDesktopConversationSurface, [class*="centerCol"]')
-  if (centerCol && typeof centerCol.getBoundingClientRect === 'function') {
-    const rectWidth = centerCol.getBoundingClientRect().width
-    if (typeof rectWidth === 'number' && Number.isFinite(rectWidth) && rectWidth > 0) {
-      return Math.round(rectWidth)
-    }
+  const rectWidth = centerCol?.getBoundingClientRect?.().width
+  if (typeof rectWidth === 'number' && Number.isFinite(rectWidth) && rectWidth > 0) {
+    return Math.round(rectWidth)
   }
   const published = Number.parseFloat(doc?.documentElement?.style?.getPropertyValue?.('--omnimux-conversation-width') || '')
-  if (Number.isFinite(published) && published > 0) {
-    return Math.round(published)
-  }
-  return Math.round(fallbackPx)
+  return Number.isFinite(published) && published > 0 ? Math.round(published) : Math.round(fallbackPx)
 }
 
 function clampRightbarDragChatWidth(drag, clientX) {
@@ -479,10 +482,7 @@ function applyActiveRightbarDragFrame(drag) {
   return nextChatW
 }
 
-function finishRightbarDrag({ commitClientX = null } = {}) {
-  const drag = activeRightbarDrag
-  if (!drag) return null
-  activeRightbarDrag = null
+function releaseActiveDragResources(drag) {
   const win = drag.win
   if (drag.rafId !== null) {
     if (typeof win?.cancelAnimationFrame === 'function') win.cancelAnimationFrame(drag.rafId)
@@ -491,13 +491,7 @@ function finishRightbarDrag({ commitClientX = null } = {}) {
   }
   if (drag.onLostCapture) drag.handle.removeEventListener?.('lostpointercapture', drag.onLostCapture)
   if (drag.onBlur) win?.removeEventListener?.('blur', drag.onBlur)
-
-  const finalChatW = typeof commitClientX === 'number' && Number.isFinite(commitClientX)
-    ? clampRightbarDragChatWidth(drag, commitClientX)
-    : drag.lastChatW
-  drag.doc.documentElement?.style?.setProperty?.('--omnimux-conversation-width', `${finalChatW}px`)
-
-  if (drag.captured && typeof drag.handle.hasPointerCapture === 'function' && drag.handle.hasPointerCapture(drag.pointerId)) {
+  if (drag.captured && drag.handle.hasPointerCapture?.(drag.pointerId)) {
     try {
       drag.handle.releasePointerCapture(drag.pointerId)
     } catch (error) {
@@ -507,6 +501,18 @@ function finishRightbarDrag({ commitClientX = null } = {}) {
   drag.doc.documentElement?.removeAttribute?.(PLUGIN_RIGHTBAR_DRAGGING_ATTR)
   drag.doc.body?.removeAttribute?.('data-dsh-sidebar-dragging')
   drag.handle.removeAttribute?.('data-dragging')
+}
+
+function finishRightbarDrag({ commitClientX = null } = {}) {
+  const drag = activeRightbarDrag
+  if (!drag) return null
+  activeRightbarDrag = null
+
+  const finalChatW = typeof commitClientX === 'number' && Number.isFinite(commitClientX)
+    ? clampRightbarDragChatWidth(drag, commitClientX)
+    : drag.lastChatW
+  drag.doc.documentElement?.style?.setProperty?.('--omnimux-conversation-width', `${finalChatW}px`)
+  releaseActiveDragResources(drag)
 
   const finalRatio = ratioFromConversationWidth(drag.stage, finalChatW)
   persistChatRatioNow(finalRatio)
@@ -540,23 +546,20 @@ function scheduleRightbarDragFrame(drag) {
   })
 }
 
-function onDownPointerSample(event) {
-  if (!event || event.button !== 0) return
-  if (typeof event.clientX !== 'number' || !Number.isFinite(event.clientX)) return
-  const target = event.target
+function resolveRightbarDragBudget(target) {
   const handle = target && typeof target.closest === 'function' ? target.closest('[data-side="rightbar"]') : null
-  if (!handle) return
+  if (!handle) return null
   const doc = handle.ownerDocument || hostDocument()
   const frame = readFrame(doc)
-  if (!doc || !frame || !frame.contains?.(handle)) return
-  if (!pluginControlsSplitGrid(doc, frame)) return
-  if (!isSplitLayoutActive(doc, readAttachedStateSafely())) return
+  if (!doc || !frame || !frame.contains?.(handle)) return null
+  if (!pluginControlsSplitGrid(doc, frame) || !isSplitLayoutActive(doc, readAttachedStateSafely())) return null
 
   const frameW = readFrameWidthPx(doc)
-  if (!(frameW > 0)) return
+  if (!(frameW > 0)) return null
   const chrome = computeChromeLayout(doc)
   const collapsed = chrome.collapsed
-  const railVisiblePx = collapsed ? 0 : (chrome.leftRailW || readShellRailWidthPx(doc) || 0)
+  // Align precedence with deriveConversationWidthPx / applyTopbarToggleCssVars (shell inline rail wins over transient DOM rect).
+  const railVisiblePx = collapsed ? 0 : (readShellRailWidthPx(doc) ?? chrome.leftRailW ?? 0)
   const railBaselinePx = (!collapsed && railVisiblePx >= 200) ? railVisiblePx : getExpandedLeftRailBaselinePx()
   const stage = conversationStageWidthPx({
     viewportWidth: frameW,
@@ -564,29 +567,43 @@ function onDownPointerSample(event) {
     railBaselinePx,
     collapsed,
   })
-  if (!(stage > 0)) return
+  if (!(stage > 0)) return null
 
-  const ratio = resolveConversationRatio(doc)
-  const { minChatWidth, maxChatWidth, chatWidth } = resolveConversationPixelBudget(stage, ratio)
-  const startChatW = measureStartConversationWidthPx(doc, frame, chatWidth)
-
-  if (activeRightbarDrag) {
-    finishRightbarDrag({ commitClientX: null })
+  const budget = resolveConversationPixelBudget(stage, resolveConversationRatio(doc))
+  return {
+    doc,
+    frame,
+    handle,
+    stage,
+    minChatWidth: budget.minChatWidth,
+    maxChatWidth: budget.maxChatWidth,
+    startChatW: measureStartConversationWidthPx(doc, frame, budget.chatWidth),
   }
+}
+
+function tryCaptureHandlePointer(handle, pointerId) {
+  if (pointerId === null || typeof handle.setPointerCapture !== 'function') return false
+  try {
+    handle.setPointerCapture(pointerId)
+    return true
+  } catch (error) {
+    console.debug('[omnimux-split] setPointerCapture skipped', error)
+    return false
+  }
+}
+
+function onDownPointerSample(event) {
+  if (!event || event.button !== 0 || typeof event.clientX !== 'number' || !Number.isFinite(event.clientX)) return
+  const budget = resolveRightbarDragBudget(event.target)
+  if (!budget) return
+  if (activeRightbarDrag) finishRightbarDrag({ commitClientX: null })
 
   event.preventDefault?.()
   event.stopImmediatePropagation?.()
 
+  const { doc, handle, stage, minChatWidth, maxChatWidth, startChatW } = budget
   const pointerId = typeof event.pointerId === 'number' ? event.pointerId : null
-  let captured = false
-  if (pointerId !== null && typeof handle.setPointerCapture === 'function') {
-    try {
-      handle.setPointerCapture(pointerId)
-      captured = true
-    } catch (error) {
-      console.debug('[omnimux-split] setPointerCapture skipped', error)
-    }
-  }
+  const captured = tryCaptureHandlePointer(handle, pointerId)
 
   doc.documentElement?.setAttribute?.(PLUGIN_RIGHTBAR_DRAGGING_ATTR, 'true')
   doc.body?.setAttribute?.('data-dsh-sidebar-dragging', '')
@@ -608,14 +625,8 @@ function onDownPointerSample(event) {
     maxChatWidth,
     stage,
     rafId: null,
-    onLostCapture: null,
-    onBlur: null,
-  }
-  drag.onLostCapture = () => {
-    if (activeRightbarDrag === drag) finishRightbarDrag({ commitClientX: null })
-  }
-  drag.onBlur = () => {
-    if (activeRightbarDrag === drag) finishRightbarDrag({ commitClientX: null })
+    onLostCapture: () => { if (activeRightbarDrag === drag) finishRightbarDrag({ commitClientX: null }) },
+    onBlur: () => { if (activeRightbarDrag === drag) finishRightbarDrag({ commitClientX: null }) },
   }
   if (captured) handle.addEventListener?.('lostpointercapture', drag.onLostCapture)
   win?.addEventListener?.('blur', drag.onBlur)

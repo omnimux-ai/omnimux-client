@@ -29,8 +29,8 @@
 
 ### 右侧分割线 `[data-side="rightbar"]` 把手定位、0px 起手捕获取代拖拽、左栏收起/窄屏与左栏展开首帧纠偏
 
-- 输入范围：`fast-check`（seed `719`，24 组）与边界矩阵覆盖 `frameWidthPx ∈ [1280, 2560]`、`sidebarWidthPx ∈ [220, 360]`、左栏展开与收起（含展开首帧 `rect.width = 0`）、初始比例 `ratio ∈ [0.15, 0.72]`、拖拽位移 `dx ∈ [-450, 450]`、异常中断（`pointercancel` / `blur`）、左栏分割线 `[data-side="sidebar"]` 以及无 `better-sidebar` 的 Next 原生 `SidebarRight` 结算。
-- 性质：三栏分屏与左栏收起分屏态下 `PRODUCT_STAGE_CHROME` 始终将 `[data-side="rightbar"]` 的 `left` 钉齐视觉分割线并排除非分屏态；左栏展开首帧 `rect.width === 0` 时返回真实 `280px` 轨道并协调出精确右栏宽；任意合法输入下拉动右分割线起手跳变为 `0px`、拖中不被 `ResizeObserver` 覆写、松手立即结算并回放 `<= 1px` 零回弹，且不误拦左栏分割线拖拽。
+- 输入范围：`fast-check`（seed `719`，24 组）与边界矩阵覆盖 `frameWidthPx ∈ [1280, 2560]`、`sidebarWidthPx ∈ [220, 360]`、左栏展开与收起（含展开首帧 `rect.width = 0`）、初始比例 `ratio ∈ [0.15, 0.72]`、拖拽位移 `dx ∈ [-450, 450]`、异常中断（`pointercancel` / `lostpointercapture` / `blur`）、左栏分割线 `[data-side="sidebar"]`、Next 原生 `SidebarRight` 与已挂载 `betterSidebar`/`panelOpen:false` 兼容，以及右栏闭合/`drawer`/`rightbar-fullscreen`/`business` 视图排除。
+- 性质：三栏分屏与左栏收起分屏态下 `PRODUCT_STAGE_CHROME` 始终将 `[data-side="rightbar"]` 的 `left` 钉齐视觉分割线并排除非分屏/抽屉态；左栏展开首帧 `rect.width === 0` 时返回真实 `280px` 轨道并协调出精确右栏宽；Next 原生 `push` 面板可见时不因无关或关闭的垂直/底栏 store 失活，而面板关闭或命中排除视图时绝不误结算；任意合法输入下拉动右分割线起手跳变为 `0px`、拖中不被 `ResizeObserver` 覆写、松手立即结算并回放 `<= 1px` 零回弹，且不误拦左栏分割线拖拽。
 - 属性用例：`plugins/plugins/omnimux/src/client/rightbar-splitter-drag.test.js`
-- 撤回后失败：撤回上述 4 个产品源码文件的核心修复后执行 `node --test plugins/plugins/omnimux/src/client/rightbar-splitter-drag.test.js`，7 项业务断言全部失败（pass 0, fail 7, exit 1）：CSS 规则缺失（`false == true`）、左栏首帧 `0 !== 280`、矩阵拖拽与 `seed 719` 反例 `[1280,220,false,0.15,0]` 均报错 `pointerdown must always be intercepted in split modes`（`false !== true`）、左栏拖拽误判（`true !== false`）以及 Next 原生结算返回 `null`。
-- 恢复后通过：同一命令与 `seed 719` 全部 7 项测试通过（pass 7, fail 0, exit 0）。
+- 撤回后失败：撤回上述 4 个产品源码文件的核心修复后执行 `node --test plugins/plugins/omnimux/src/client/rightbar-splitter-drag.test.js`，9 项业务断言全部失败（pass 0, fail 9, exit 1）：CSS 规则缺失（`false == true`）、左栏首帧 `0 !== 280`、矩阵与 `seed 719` 反例 `[1280,220,false,0.15,0]` 均报错 `pointerdown must always be intercepted in split modes`（`false !== true`）、左栏拖拽误判（`true !== false`）以及 Next 原生结算返回 `null`。
+- 恢复后通过：同一命令与 `seed 719` 全部 9 项测试通过（pass 9, fail 0, exit 0）。
