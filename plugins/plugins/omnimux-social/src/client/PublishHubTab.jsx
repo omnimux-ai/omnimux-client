@@ -34,6 +34,8 @@ function taskStatusBadge(status, t) {
       return <Badge variant="error">{t('pubStageUncertain')}</Badge>
     case 'failed':
       return <Badge variant="error">{t('pubStageFailed')}</Badge>
+    case 'queued':
+      return <Badge variant="info">{t('pubStageQueued')}</Badge>
     case 'preflight':
     case 'inject':
     case 'submitting':
@@ -82,6 +84,7 @@ export function PublishHubTab({
   const [uploadingMedia, setUploadingMedia] = useState(false)
   const [selectedAccountIds, setSelectedAccountIds] = useState([])
   const [busyKey, setBusyKey] = useState(null)
+  const [inflightKeys, setInflightKeys] = useState(() => new Set())
 
   const draftEpochRef = useRef(0)
 
@@ -146,7 +149,7 @@ export function PublishHubTab({
     let published = 0
     for (const r of publishRecords) {
       for (const tk of r.tasks || []) {
-        if (tk.status === 'draft' || tk.status === 'preflight') draft += 1
+        if (tk.status === 'draft' || tk.status === 'queued' || tk.status === 'preflight' || tk.status === 'inject' || tk.status === 'submitting') draft += 1
         else if (tk.status === 'awaiting_confirm') awaiting += 1
         else if (tk.status === 'needs_human_auth') auth += 1
         else if (tk.status === 'uncertain') uncertain += 1
@@ -169,6 +172,7 @@ export function PublishHubTab({
   const statusOptions = [
     { value: 'all', label: t('filterAll') },
     { value: 'draft', label: t('pubStageDraft') },
+    { value: 'queued', label: t('pubStageQueued') },
     { value: 'preflight', label: t('pubStagePreflight') },
     { value: 'awaiting_confirm', label: t('pubStageAwaiting') },
     { value: 'needs_human_auth', label: t('pubStageAuth') },
@@ -188,13 +192,23 @@ export function PublishHubTab({
 
   const runOp = async (key, fn) => {
     setBusyKey(key)
+    setInflightKeys((prev) => {
+      const next = new Set(prev)
+      next.add(key)
+      return next
+    })
     try {
       await fn()
       await reloadAll({ silent: true })
     } catch (err) {
       notify(err instanceof Error ? err.message : t('errorOperation'), true)
     } finally {
-      setBusyKey(null)
+      setBusyKey((cur) => (cur === key ? null : cur))
+      setInflightKeys((prev) => {
+        const next = new Set(prev)
+        next.delete(key)
+        return next
+      })
     }
   }
 
@@ -490,6 +504,18 @@ export function PublishHubTab({
             <div className="omnimux-social-item-list">
               {filteredRecords.map((rec) => {
                 const pInfo = resolvePlatformInfo(rec.platform)
+                const hasActiveTask =
+                  rec.status === 'queued' ||
+                  rec.status === 'inject' ||
+                  rec.status === 'submitting' ||
+                  (rec.tasks || []).some((tk) => tk.status === 'queued' || tk.status === 'inject' || tk.status === 'submitting')
+                const isRecordInFlight = [...inflightKeys].some(
+                  (k) =>
+                    k === `pre:${rec.id}` ||
+                    k.startsWith(`publish-now:${rec.id}:`) ||
+                    k.startsWith(`confirm-publish:${rec.id}:`) ||
+                    k.startsWith(`${rec.id}:`),
+                )
                 return (
                   <div key={rec.id} className="omnimux-social-card">
                     <div className="omnimux-social-card-head">
@@ -511,7 +537,8 @@ export function PublishHubTab({
                           <Button
                             variant="outline"
                             size="sm"
-                            loading={busyKey === `pre:${rec.id}`}
+                            disabled={hasActiveTask || isRecordInFlight}
+                            loading={inflightKeys.has(`pre:${rec.id}`)}
                             onClick={() => runOp(`pre:${rec.id}`, () => api.preflightPublish(rec.id, {}))}
                           >
                             {t('pubRunPreflight')}
@@ -520,6 +547,7 @@ export function PublishHubTab({
                         <Button
                           variant="outline"
                           size="sm"
+                          disabled={hasActiveTask || isRecordInFlight}
                           onClick={() => setDeleteTargetId(rec.id)}
                         >
                           {t('pubDeleteDraft')}
@@ -555,6 +583,14 @@ export function PublishHubTab({
                     <div className="omnimux-social-item-list">
                       {(rec.tasks || []).map((task) => {
                         const keyPrefix = `${rec.id}:${task.id}`
+                        const isTaskPublishing = hasActiveTask || [...inflightKeys].some(
+                          (k) =>
+                            k === `pre:${rec.id}` ||
+                            k === `publish-now:${keyPrefix}` ||
+                            k === `confirm-publish:${keyPrefix}` ||
+                            k === `${keyPrefix}:pre` ||
+                            k === `${keyPrefix}:inject`,
+                        )
                         return (
                           <div key={task.id} className="omnimux-social-task-row">
                             <div className="omnimux-social-notice-col">
@@ -572,7 +608,8 @@ export function PublishHubTab({
                                   <Button
                                     variant="outline"
                                     size="sm"
-                                    loading={busyKey === `${keyPrefix}:pre`}
+                                    disabled={isTaskPublishing}
+                                    loading={inflightKeys.has(`${keyPrefix}:pre`)}
                                     onClick={() => runOp(`${keyPrefix}:pre`, () => api.preflightPublish(rec.id, { taskId: task.id }))}
                                   >
                                     {t('pubRunPreflight')}
@@ -580,7 +617,9 @@ export function PublishHubTab({
                                   <Button
                                     variant="secondary"
                                     size="sm"
-                                    onClick={() => setConfirmNowTarget({ mode: 'record', recordId: rec.id, task })}
+                                    disabled={isTaskPublishing}
+                                    loading={inflightKeys.has(`publish-now:${keyPrefix}`)}
+                                    onClick={() => setConfirmNowTarget({ mode: 'record', recordId: rec.id, record: rec, task })}
                                   >
                                     {t('pubNowBtn')}
                                   </Button>
@@ -591,7 +630,8 @@ export function PublishHubTab({
                                   <Button
                                     variant="secondary"
                                     size="sm"
-                                    loading={busyKey === `${keyPrefix}:inject`}
+                                    disabled={isTaskPublishing}
+                                    loading={inflightKeys.has(`${keyPrefix}:inject`)}
                                     onClick={() => runOp(`${keyPrefix}:inject`, () => api.injectPublish(rec.id, { taskId: task.id }))}
                                   >
                                     {t('pubInjectStudio')}
@@ -599,7 +639,9 @@ export function PublishHubTab({
                                   <Button
                                     variant="primary"
                                     size="sm"
-                                    onClick={() => setConfirmNowTarget({ mode: 'record', recordId: rec.id, task })}
+                                    disabled={isTaskPublishing}
+                                    loading={inflightKeys.has(`publish-now:${keyPrefix}`)}
+                                    onClick={() => setConfirmNowTarget({ mode: 'record', recordId: rec.id, record: rec, task })}
                                   >
                                     {t('pubNowBtn')}
                                   </Button>
@@ -609,6 +651,8 @@ export function PublishHubTab({
                                 <Button
                                   variant="primary"
                                   size="sm"
+                                  disabled={isTaskPublishing}
+                                  loading={inflightKeys.has(`confirm-publish:${keyPrefix}`)}
                                   onClick={() => setConfirmPublishTarget({ recordId: rec.id, task })}
                                 >
                                   {t('pubConfirmBtn')}
@@ -680,13 +724,13 @@ export function PublishHubTab({
             </Button>
             <Button
               variant="primary"
-              loading={busyKey === 'confirm-publish'}
+              loading={Boolean(busyKey && busyKey.startsWith('confirm-publish:'))}
               onClick={() => {
                 const target = confirmPublishTarget
                 if (!target) return
-                void runOp('confirm-publish', async () => {
+                setConfirmPublishTarget(null)
+                void runOp(`confirm-publish:${target.recordId}:${target.task.id}`, async () => {
                   await api.confirmPublish(target.recordId, { taskId: target.task.id, confirm: true })
-                  setConfirmPublishTarget(null)
                 })
               }}
             >
@@ -717,11 +761,18 @@ export function PublishHubTab({
             </Button>
             <Button
               variant="primary"
-              loading={busyKey === 'publish-now'}
+              loading={Boolean(busyKey && busyKey.startsWith('publish-now:'))}
               onClick={() => {
                 const target = confirmNowTarget
                 if (!target) return
-                void runOp('publish-now', async () => {
+                setConfirmNowTarget(null)
+                const opKey = target.mode === 'create'
+                  ? 'publish-now:create'
+                  : `publish-now:${target.recordId}:${target.task.id}`
+                if (target.mode === 'create') {
+                  setSubTab('records')
+                }
+                void runOp(opKey, async () => {
                   if (target.mode === 'create') {
                     await api.publishNow({ ...target.payload, confirm: true })
                     setTitle('')
@@ -734,11 +785,10 @@ export function PublishHubTab({
                     await api.publishRecordNow(target.recordId, {
                       taskId: target.task.id,
                       confirm: true,
-                      headless: true,
-                      autoClose: true,
+                      headless: target.record?.headless !== false,
+                      autoClose: target.record?.autoClose !== false,
                     })
                   }
-                  setConfirmNowTarget(null)
                 })
               }}
             >

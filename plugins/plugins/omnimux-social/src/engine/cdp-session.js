@@ -629,6 +629,23 @@ export async function createCdpPageSession({
     }
   }
 
+  async function bringToFront() {
+    let activated = false
+    if (background) {
+      await client.call('Emulation.setFocusEmulationEnabled', { enabled: false }, sessionId).catch(() => {})
+    }
+    await client.call('Target.activateTarget', { targetId }).then(() => { activated = true }).catch(() => {})
+    const win = await client.call('Browser.getWindowForTarget', { targetId }).catch(() => null)
+    if (win?.windowId && win?.bounds?.windowState === 'minimized') {
+      await client.call('Browser.setWindowBounds', {
+        windowId: win.windowId,
+        bounds: { windowState: 'normal' },
+      }).catch(() => {})
+    }
+    await client.call('Page.bringToFront', {}, sessionId).then(() => { activated = true }).catch(() => {})
+    return activated
+  }
+
   async function dispose() {
     for (const capture of [...activeCaptures]) {
       await capture.stop().catch(() => {})
@@ -659,6 +676,7 @@ export async function createCdpPageSession({
     createNetworkCapture,
     scrollWindow,
     captureScreenshot,
+    bringToFront,
     call: (method, params = {}) => client.call(method, params, sessionId),
     callBrowser: (method, params = {}, timeoutMs = 5_000) => client.call(method, params, undefined, timeoutMs),
     dispose,

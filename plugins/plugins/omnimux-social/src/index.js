@@ -240,7 +240,13 @@ export function apply(ctx, config = {}) {
     ctx.effect(
       () => () => {
         disposed = true
-        void Promise.resolve(loginFlow.dispose())
+        void Promise.resolve(publishOrchestrator.dispose({ waitMs: 1000 }))
+          .catch((err) => {
+            ctx.logger?.warn?.('omnimux-social: publishOrchestrator dispose failed', {
+              error: redactLogLine(err instanceof Error ? err.message : String(err)),
+            })
+          })
+          .then(() => Promise.resolve(loginFlow.dispose()))
           .catch((err) => {
             ctx.logger?.warn?.('omnimux-social: loginFlow dispose failed', {
               error: redactLogLine(err instanceof Error ? err.message : String(err)),
@@ -530,6 +536,7 @@ export function apply(ctx, config = {}) {
       visibility: { type: 'string', enum: [...PUBLISH_VISIBILITIES], description: 'Target post visibility (public, friends, private, unlisted)' },
       headless: { type: 'boolean', description: 'Launch isolated browser in silent background focus-emulated mode (default true)' },
       autoClose: { type: 'boolean', description: 'Gracefully stop isolated browser after submission settles (default true)' },
+      async: { type: 'boolean', description: 'Queue confirm_publish or publish_now in background per-account queue and return queued state immediately (default false for Agent tool calls, true for HTTP UI routes)' },
       accountId: { type: 'string', description: 'Single account ID filter for list action' },
       accountIds: { type: 'array', items: { type: 'string' }, description: 'Target agent_usable account IDs for create_draft or publish_now' },
       sourcePath: { type: 'string', description: 'Local file path for stage_media' },

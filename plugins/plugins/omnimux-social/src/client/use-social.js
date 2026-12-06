@@ -125,13 +125,24 @@ export function useSocialData({ visible, t }) {
     ['starting', 'installing_agent', 'installing_core'].includes(overview?.bootstrap?.status),
   )
 
+  const isPublishActive = publishRecords.some(
+    (rec) =>
+      rec?.status === 'queued' ||
+      rec?.status === 'inject' ||
+      rec?.status === 'submitting' ||
+      (Array.isArray(rec?.tasks) &&
+        rec.tasks.some((tk) => tk.status === 'queued' || tk.status === 'inject' || tk.status === 'submitting')),
+  )
+
+  const pollIntervalMs = isRuntimeActive ? 800 : isPublishActive ? 1500 : 0
+
   useEffect(() => {
-    if (!visible || !isRuntimeActive) return undefined
+    if (!visible || !pollIntervalMs) return undefined
     const timer = setInterval(() => {
       void reloadAll({ silent: true })
-    }, 800)
+    }, pollIntervalMs)
     return () => clearInterval(timer)
-  }, [visible, isRuntimeActive, reloadAll])
+  }, [visible, pollIntervalMs, reloadAll])
 
   const triggerAutoSetup = useCallback(async () => {
     setBootstrapping(true)

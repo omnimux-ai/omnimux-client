@@ -15,9 +15,11 @@ function summarizeRecordStatus(tasks = []) {
   const statuses = new Set(tasks.map((t) => t.status))
   if (statuses.has('uncertain')) return 'uncertain'
   if (statuses.has('submitting')) return 'submitting'
+  if (statuses.has('inject')) return 'inject'
+  if (statuses.has('queued')) return 'queued'
+  if (statuses.has('preflight')) return 'preflight'
   if (statuses.has('needs_human_auth')) return 'needs_human_auth'
   if (statuses.has('awaiting_confirm')) return 'awaiting_confirm'
-  if (statuses.has('preflight')) return 'preflight'
   if (statuses.size === 1 && statuses.has('published')) return 'published'
   if (statuses.has('published') && statuses.has('failed')) return 'failed'
   if (statuses.has('failed')) return 'failed'

@@ -11,9 +11,13 @@ OmniMux 统一社媒运营插件，覆盖 10 大主流平台（TikTok、X、YouT
 - **AGPL-3.0-or-later 进程外隔离**：本插件全部 Node / React 代码为 OmniMux 原创实现，与外部 `fury-agent` 及 Chromium 157 内核仅通过本地 IPC / CDP / MCP 交互。
 - **安全与合规边界**：严禁打包或再分发 Google Widevine CDM（仅只读探测本机 Chrome CDM）；严禁自动绕过 CAPTCHA / 2FA；所有出口响应与日志经过 `redact.js` 脱敏，破坏性操作与发布提交强制 `confirm: true`。
 
-## 发布记录
+## 发布记录与后台异步队列
 
 `内容发布` 提供全宽 `撰写内容` 与 `发布记录` 子页（左表单右实时 `内容预览` 分栏），按 10 平台适配器真源约束作品类型、可见范围与标题字数，并支持浏览器拖拽或桌面原生文件选择器上传（`POST /omnimux/social/publish/media/upload`）与只读 Byte-Range 媒体预览（`GET /omnimux/social/publish/media/:sha256`）。发布中心和 Agent 通过同一发布记录服务创建草稿；单 Host 进程内，发往同一记录文件的创建、更新和删除按顺序提交，每次提交读取最新记录并原子替换文件。
+
+- **非阻塞后台队列与 202 Accepted**：UI 发起 `POST /omnimux/social/publish/now`、`POST /publish/records/:id/publish-now` 与 `POST /publish/records/:id/confirm`（默认 `async !== false`）立即持久化 `queued` 状态并返回 `202 Accepted`；发布调度器按 `accountId` 串行消费后台任务（`queued -> preflight -> inject -> submitting -> published|needs_human_auth|failed|uncertain`），前端立即关闭确认弹窗并按 `1500ms` 自动轮询进展，活动态任务禁止删除；Agent 工具调用保持默认同步返回（可显式传 `async: true`）。
+- **静默后台窗口与异常自动前置**：默认 `headless: true`（对应 PiBrowse `background: true` 焦点模拟窗口而非泄漏指纹的 `--headless=new`）；遇到 `needs_human_auth`（如 Captcha / 二次验证）时自动调用 `bringToFront` / `focusProfile` 将对应浏览器窗口前置并保留开启状态。
+- **TikTok Studio 弹窗与防文件名覆盖校验**：针对 `Turn on automatic content checks?`、`New editing features added` 等弹窗按弹窗容器语义安全关闭，在注入后与点击 `Post` 前二次校验并修复被平台自动填入的 SHA-256 散列文件名，校验失败阻断提交并报错 `caption_fill_failed`。
 
 ## 本地开发与验证
 
