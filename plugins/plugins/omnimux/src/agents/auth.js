@@ -2,8 +2,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { execFile, spawn } from 'node:child_process'
-import { promisify } from 'node:util'
-import { KNOWN_AGENTS, resolveAgentCliCommand } from './local.js'
+import { promisify, stripVTControlCharacters } from 'node:util'
+import { getAgentCliAccount, resolveAgentCliCommand, resolveVerifiedAgentCliCommand } from './local.js'
+import { CLI_PROFILE_ENV, getKnownAgent } from './cli-registry.js'
 import { resolveKimiCodeHome } from './cli-credential-import.js'
 
 const execFileAsync = promisify(execFile)
@@ -18,17 +19,11 @@ const UNSAFE_ARG = /[^a-zA-Z0-9._:@/=-]/
  * Sign-in state of a local agent CLI. `unknown` is a first-class answer: it
  * means this machine could not be asked, and callers must not render it as
  * "signed out". Only `signed-out` justifies offering a sign-in action.
- * @typedef {{ state: 'signed-in'|'signed-out'|'unknown', method: 'command'|'file'|'none' }} AgentAuth
+ * @typedef {{ state: 'signed-in'|'signed-out'|'unknown', method: 'command'|'file'|'acp'|'none' }} AgentAuth
  */
 
 /** @type {AgentAuth} */
 export const AUTH_UNKNOWN = Object.freeze({ state: 'unknown', method: 'none' })
-
-/** @param {string} id */
-function findAgent(id) {
-  const key = typeof id === 'string' ? id.trim() : ''
-  return KNOWN_AGENTS.find((row) => row.id === key) || null
-}
 
 /** @param {unknown} source @param {string} dotted */
 function readDotted(source, dotted) {
@@ -83,7 +78,7 @@ function listCredentialFiles(pattern, home, fsImpl) {
  * else that is not a clean exit (spawn failure, timeout, unexpected code)
  * stays `unknown` rather than being downgraded to `signed-out`.
  * @param {string} id
- * @param {{ command: { bin: string, args: string[] }, jsonFlag?: string }} spec
+ * @param {{ command: { bin: string, args: string[] }, jsonFlag?: string, statusOutput?: string }} spec
  * @param {{ run?: Function, timeoutMs?: number }} options
  * @returns {Promise<AgentAuth>}
  */
@@ -91,22 +86,33 @@ async function probeByCommand(id, spec, options) {
   const run = typeof options.run === 'function' ? options.run : execFileAsync
   const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : AUTH_TIMEOUT_MS
   const method = /** @type {'command'} */ ('command')
-  let verdict = /** @type {AgentAuth} */ ({ state: 'unknown', method })
-  const launch = resolveAgentCliCommand(id, { ...options, allowUnresolved: true })
+  const launch = await resolveVerifiedAgentCliCommand(id, { ...options, allowUnresolved: true })
+  if (!launch) return { state: 'unknown', method }
   try {
-    const { stdout } = await run(launch.bin, [...spec.command.args], { timeout: timeoutMs, env: launch.env })
-    verdict = { state: 'signed-in', method }
+    const { stdout, stderr } = await run(launch.bin, [...spec.command.args], {
+      timeout: timeoutMs, maxBuffer: 64 * 1024, env: launch.env, windowsHide: true,
+    })
+    if (spec.statusOutput === 'cursor') return { state: cursorStatus(stdout, stderr, 0), method }
     const flag = typeof spec.jsonFlag === 'string' ? spec.jsonFlag : ''
-    if (flag) {
-      const parsed = parseJsonObject(stdout)
-      if (parsed && typeof parsed[flag] === 'boolean') {
-        verdict = { state: parsed[flag] ? 'signed-in' : 'signed-out', method }
-      }
-    }
+    const parsed = flag ? parseJsonObject(stdout) : null
+    return { state: parsed?.[flag] === false ? 'signed-out' : 'signed-in', method }
   } catch (error) {
-    verdict = { state: Number(error?.code) === 1 ? 'signed-out' : 'unknown', method }
+    if (spec.statusOutput === 'cursor') {
+      return { state: cursorStatus(error?.stdout, error?.stderr, error?.code), method }
+    }
+    return { state: Number(error?.code) === 1 ? 'signed-out' : 'unknown', method }
   }
-  return verdict
+}
+
+/** Cursor prints an account verdict. A zero exit or the email alone is not the verdict. */
+function cursorStatus(stdout, stderr, code) {
+  if (code !== 0 && code !== 1) return 'unknown'
+  const output = stripVTControlCharacters([stdout, stderr].filter((value) => typeof value === 'string').join('\n'))
+  const positive = /^\s*(?:[✓✔]\s*)?(?:Logged|Signed) in(?:\s+(?:as|using|with)\b[^\r\n]*)?\s*\.?\s*$/im.test(output)
+  const negative = /^\s*(?:[✗✕]\s*)?(?:You are\s+)?Not (?:logged|signed) in\b/im.test(output)
+  if (positive === negative) return 'unknown'
+  if (negative) return 'signed-out'
+  return code === 0 ? 'signed-in' : 'unknown'
 }
 
 /**
@@ -247,16 +253,17 @@ function configEnvKeys(spec, settings, selectedType) {
 }
 
 /**
- * Observe whether one local agent CLI is signed in, without network access.
+ * Observe the vendor CLI's own sign-in verdict without importing credentials.
  * @param {string} id
  * @param {{ run?: Function, home?: string, fsImpl?: typeof fs, env?: Record<string, string|undefined>, timeoutMs?: number }} [options]
  * @returns {Promise<AgentAuth>}
  */
 export async function probeAgentAuth(id, options = {}) {
-  const agent = findAgent(id)
+  const agent = getKnownAgent(id)
   if (!agent || !agent.auth) return { ...AUTH_UNKNOWN }
   const spec = agent.auth
   if (spec.kind === 'command' && spec.command) return probeByCommand(agent.id, spec, options)
+  if (spec.kind === 'acp') return { state: await getAgentCliAccount(agent.id, options), method: 'acp' }
   if (agent.id === 'kimi') {
     const env = options.env || process.env
     const home = resolveKimiCodeHome(options.home || env.HOME || os.homedir(), env)
@@ -280,10 +287,8 @@ function quoteShell(value) {
   return "'" + String(value).replaceAll("'", "'\\''") + "'"
 }
 
-const LOGIN_PROFILE_ENV = ['CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'KIMI_CODE_HOME']
-
 function loginProfileEnv(env) {
-  return Object.fromEntries(LOGIN_PROFILE_ENV.filter((key) => typeof env[key] === 'string').map((key) => [key, env[key]]))
+  return Object.fromEntries(CLI_PROFILE_ENV.filter((key) => typeof env[key] === 'string').map((key) => [key, env[key]]))
 }
 
 /**
@@ -301,7 +306,7 @@ export function buildLoginScript(agent, launch = resolveAgentCliCommand(agent.id
     '# OmniMux: 在本窗口完成账号登录，完成后回到设置面板。',
     'export HOME=' + quoteShell(home),
     'export PATH=' + quoteShell(launchPath),
-    ...LOGIN_PROFILE_ENV.map((key) => Object.hasOwn(profileEnv, key) ? 'export ' + key + '=' + quoteShell(profileEnv[key]) : 'unset ' + key),
+    ...CLI_PROFILE_ENV.map((key) => Object.hasOwn(profileEnv, key) ? 'export ' + key + '=' + quoteShell(profileEnv[key]) : 'unset ' + key),
     'cd ' + quoteShell(home) + ' || exit 1',
     `echo "正在登录 ${agent.name} …"`,
     invocation,
@@ -316,6 +321,42 @@ export function buildLoginScript(agent, launch = resolveAgentCliCommand(agent.id
   ].join('\n')
 }
 
+function quotePowerShell(value) {
+  return "'" + String(value).replace(/['\u2018-\u201b]/gu, '$&$&') + "'"
+}
+
+function manualLoginCommand(agent, launch, parts, platform) {
+  const profileVariables = agent.profileEnv ?? []
+  const keys = ['HOME', 'PATH', ...(platform === 'win32' ? ['USERPROFILE', 'HOMEDRIVE', 'HOMEPATH'] : []), ...profileVariables]
+  const entries = keys.map((name) => [name, launch.env[name]])
+  if (platform !== 'win32') {
+    // A subshell keeps profile, environment and working directory changes local.
+    const setup = entries.map(([name, value]) => typeof value === 'string'
+      ? 'export ' + name + '=' + quoteShell(value)
+      : 'unset ' + name)
+    const invocation = [launch.bin, ...parts.args].map(quoteShell).join(' ')
+    return '( ' + setup.join('; ') + '; cd ' + quoteShell(launch.env.HOME) + ' && ' + invocation + ' )'
+  }
+
+  // PowerShell script blocks share the process environment. Restore the exact
+  // previous values and location even when the vendor login is interrupted.
+  const values = entries.map(([name, value]) => quotePowerShell(name) + ' = '
+    + (typeof value === 'string' ? quotePowerShell(value) : '$null'))
+  const invocation = [launch.bin, ...parts.args].map(quotePowerShell).join(' ')
+  return [
+    '& { $launchEnv = @{ ' + values.join('; ') + ' }; $saved = @{};',
+    'function Set-LoginEnv($name, $value) { $target = \'Env:\' + $name;',
+    'if ($null -eq $value) { Remove-Item -LiteralPath $target -ErrorAction SilentlyContinue }',
+    'else { Set-Item -LiteralPath $target -Value $value -ErrorAction Stop } };',
+    'try { foreach ($name in $launchEnv.Keys) {',
+    '$saved[$name] = [Environment]::GetEnvironmentVariable($name, \'Process\');',
+    'Set-LoginEnv $name $launchEnv[$name] };',
+    'Push-Location -LiteralPath ' + quotePowerShell(launch.env.HOME) + ' -ErrorAction Stop;',
+    'try { & ' + invocation + ' } finally { Pop-Location }',
+    '} finally { foreach ($name in $saved.Keys) { Set-LoginEnv $name $saved[$name] } } }',
+  ].join(' ')
+}
+
 /**
  * Start one CLI's account sign-in. By default it runs in a detached background
  * pseudo-terminal so the browser/device hand-off works without opening
@@ -323,21 +364,23 @@ export function buildLoginScript(agent, launch = resolveAgentCliCommand(agent.id
  * to use the visible Terminal fallback.
  * @param {string} id
  * @param {{ platform?: string, mode?: 'background'|'terminal', home?: string, env?: Record<string, string|undefined>, run?: Function, spawnImpl?: Function, fsImpl?: typeof fs, scriptDir?: string }} [options]
- * @returns {Promise<{ ok: true, launched: true, mode: 'terminal'|'background', logPath?: string } | { ok: false, error: string }>}
+ * @returns {Promise<{ ok: true, launched: true, mode: 'terminal'|'background', logPath?: string } | { ok: false, error: string, manualCommand?: string }>}
  */
 export async function launchAgentLogin(id, options = {}) {
-  const agent = findAgent(id)
+  const agent = getKnownAgent(id)
   if (!agent) return { ok: false, error: 'unknown-agent' }
   if (!agent.login) return { ok: false, error: 'login-unsupported' }
   const platform = options.platform || process.platform
-  if (platform !== 'darwin') return { ok: false, error: 'unsupported-platform' }
+  if (platform !== 'darwin' && agent.login.mode !== 'terminal') return { ok: false, error: 'unsupported-platform' }
   const parts = commandParts(agent.login)
   if (!parts) return { ok: false, error: 'login-unsupported' }
-  const mode = options.mode === 'terminal' || process.env.OMNIMUX_CLI_LOGIN_MODE === 'terminal'
+  const launch = await resolveVerifiedAgentCliCommand(agent.id, { ...options, allowUnresolved: true })
+  if (!launch) return { ok: false, error: 'agent-not-installed' }
+  if (platform !== 'darwin') return { ok: false, error: 'unsupported-platform', manualCommand: manualLoginCommand(agent, launch, parts, platform) }
+  const mode = agent.login.mode === 'terminal' || options.mode === 'terminal' || process.env.OMNIMUX_CLI_LOGIN_MODE === 'terminal'
     ? 'terminal'
     : 'background'
   const fsImpl = options.fsImpl || fs
-  const launch = resolveAgentCliCommand(agent.id, { ...options, allowUnresolved: true })
   const home = launch.env.HOME
   const scriptDir = options.scriptDir || path.join(os.tmpdir(), 'omnimux-agent-login')
 

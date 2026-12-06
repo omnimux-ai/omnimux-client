@@ -85,6 +85,6 @@ describe('agent routes · live model provenance', () => {
     const res = fakeRes()
     await handlers.get('/omnimux/agents/updates')(withUrl(fakeReq('GET'), '/omnimux/agents/updates?refresh=1'), res)
     assert.equal(res.status, 200)
-    assert.deepEqual(scans, [{ refresh: true }])
+    assert.deepEqual(scans, [{ refresh: true, includeModels: false }])
   })
 })

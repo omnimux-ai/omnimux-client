@@ -1,12 +1,13 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { KIMI_CREDENTIAL_FILE } from './cli-registry.js'
 
 const MAX_CREDENTIAL_FILE_BYTES = 256 * 1024
 const OPENAI_AUTH_CLAIM = 'https://api.openai.com/auth'
 export const KIMI_MANAGED_PROVIDER = 'managed:kimi-code'
 export const KIMI_OAUTH_KEY = 'oauth/kimi-code'
-export const KIMI_CREDENTIAL_FILE = path.join('credentials', 'kimi-code.json')
+export { KIMI_CREDENTIAL_FILE } from './cli-registry.js'
 
 export function resolveKimiCodeHome(home, env) {
   return nonEmptyString(env?.KIMI_CODE_HOME) || path.join(home, '.kimi-code')

@@ -48,8 +48,10 @@ import { createGenerationMapping } from '../media/generation-mapping.js'
 import { listSessionModels } from '../catalog/session-models.js'
 import { createComposerListSync, PI_AI_NAMESPACE } from '../catalog/composer-sync.js'
 import { reconcileSubscriptionRoutes } from '../agents/llm-route-sync.js'
-import { getAgentCliCatalog, resolveAgentCliCommand } from '../agents/local.js'
-import { QWEN_CLI_PROVIDER, QwenCliAdapter } from '../agents/qwen-cli.js'
+import { getAgentCliCatalog, resolveVerifiedAgentCliCommand } from '../agents/local.js'
+import { probeAgentAuth } from '../agents/auth.js'
+import { AcpCliAdapter } from '../agents/acp-cli.js'
+import { ACP_CHAT_AGENTS, hasAcpChatAuthorization, isCliChatEnabled } from '../agents/cli-chat-settings.js'
 import { SettingsConfig } from '../settings/schema.js'
 import { readScenarioSettings } from '../settings/runtime-mode.js'
 import { mountHubHttp } from './http.js'
@@ -184,12 +186,21 @@ export function apply(ctx, config = {}) {
   let liveLlmSnapshotGen = 0
   ctx.inject?.(['llm', 'settings'], (child) => {
     if (typeof child.llm?.registerAdapter !== 'function') return
-    child.llm.registerAdapter([QWEN_CLI_PROVIDER], new QwenCliAdapter({
-      listModels: async () => (await readScenarioSettings(child.settings)).qwenCliConnected
-        ? getAgentCliCatalog('qwen')
-        : [],
-      resolveCommand: () => resolveAgentCliCommand('qwen'),
-    }))
+    for (const spec of ACP_CHAT_AGENTS) {
+      const canUseChat = async () => {
+        if (!isCliChatEnabled(await readScenarioSettings(child.settings), spec.id)) return false
+        const auth = spec.allowUnverifiedAuth ? undefined : await probeAgentAuth(spec.id)
+        return hasAcpChatAuthorization(spec, auth)
+      }
+      child.llm.registerAdapter([spec.providerId], new AcpCliAdapter({
+        spec,
+        listModels: async () => (await canUseChat()) ? getAgentCliCatalog(spec.id) : [],
+        async resolveCommand() {
+          if (!(await canUseChat())) throw new Error(`${spec.name} chat is unavailable. Reconnect the CLI in Settings.`)
+          return resolveVerifiedAgentCliCommand(spec.id)
+        },
+      }))
+    }
   })
   const refreshLiveLlmSnapshot = async () => {
     const llm = typeof ctx.get === 'function' ? ctx.get('llm') : undefined

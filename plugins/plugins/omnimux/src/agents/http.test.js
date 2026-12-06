@@ -215,7 +215,12 @@ describe('agent routes · update state', () => {
   })
   it('GET /omnimux/agents/updates forwards ?refresh=1 and only then', async () => {
     const seen = []
-    const handlers = register({ settings: fakeSettings(), scan: async () => [agentRow({ id: 'claude' })], updateCheck: async (...args) => { seen.push(args); return { checkedAt: 1, updates: {} } } })
+    const scans = []
+    const handlers = register({
+      settings: fakeSettings(),
+      scan: async (options) => { scans.push(options); return [agentRow({ id: 'claude' })] },
+      updateCheck: async (...args) => { seen.push(args); return { checkedAt: 1, updates: {} } },
+    })
     const askedForRefresh = (args) => args.some((arg) => arg && typeof arg === 'object' && Boolean(arg.refresh))
     const plain = fakeRes()
     await handlers.get('/omnimux/agents/updates')(withUrl(fakeReq('GET'), '/omnimux/agents/updates'), plain)
@@ -225,6 +230,7 @@ describe('agent routes · update state', () => {
     await handlers.get('/omnimux/agents/updates')(withUrl(fakeReq('GET'), '/omnimux/agents/updates?refresh=1'), refreshed)
     assert.equal(seen.length, 2)
     assert.equal(askedForRefresh(seen[1]), true)
+    assert.deepEqual(scans, [{ refresh: false, includeModels: false }, { refresh: true, includeModels: false }])
   })
 })
 
@@ -676,6 +682,37 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
     await handlers.get('/omnimux/agents/oauth/status')(request, status)
     assert.equal(status.body().attempt.status, 'authorized')
     assert.deepEqual(harness.agentDefaultModel.selections, [{ provider: 'openai-codex', model: 'chat-model' }])
+  })
+
+  it('keeps the composer default chosen while a browser OAuth attempt was awaiting the user', async () => {
+    const oauth = Promise.withResolvers()
+    const settled = Promise.withResolvers()
+    const harness = createFusionHarness({
+      liveModelsByProvider: { 'openai-codex': [{ id: 'codex-model' }] },
+      authImpl: {
+        async begin({ interaction, key }) {
+          interaction.notify({ message: 'Authorize fixture', url: 'https://example.com/authorize' })
+          await oauth.promise
+          harness.credentials.records.set(key, { kind: 'grant', payload: { accountId: 'fixture' } })
+          return { status: 'authorized' }
+        },
+      },
+    })
+    const handlers = register({ ...harness, hubEvents: { emit(event) {
+      if (['authorized', 'failed'].includes(event.payload?.status)) settled.resolve(event.payload)
+    } } })
+    const started = fakeRes()
+    try {
+      await handlers.get('/omnimux/agents/oauth/start')(fakeReq('POST', { id: 'codex' }), started)
+      assert.equal(started.body().status, 'awaiting_user')
+      await harness.agentDefaultModel.saveSelection({ provider: 'grok-cli', model: 'grok-model' })
+    } finally {
+      oauth.resolve()
+    }
+    const outcome = await Promise.race([settled.promise, deadline(2000, 'OAuth attempt did not settle')])
+    assert.equal(outcome.status, 'failed')
+    assert.equal(outcome.error, 'runtime-settings-conflict')
+    assert.deepEqual(harness.agentDefaultModel.currentSelection(), { provider: 'grok-cli', model: 'grok-model' })
   })
 
   it('shares only the actual CLI catalogue between setup and the composer after import and reselection', async () => {
@@ -1166,6 +1203,355 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
     assert.equal(selected.status, 409)
     assert.equal(harness.settings.omnimuxValue.qwenCliConnected, false)
     assert.deepEqual(harness.agentDefaultModel.selections, [])
+  })
+
+  async function verifyLocalCliChat(id, providerId, otherId) {
+    const idBefore = 'codex'
+    const modelBefore = 'retained-local-model'
+    const settings = fakeSettings({
+      runtimeAgentId: idBefore, runtimeAgentUseCli: true, runtimeAgentModel: modelBefore,
+      localCliChatAgents: [otherId], qwenCliConnected: true,
+    })
+    const cliModel = `${id}-test-model (account)`
+    const models = [{ id: cliModel, name: 'Account model' }]
+    let authState = 'signed-in'
+    let catalogReady = id !== 'antigravity'
+    let selected = { provider: 'deepseek', model: 'current-default' }
+    const notifications = []
+    const handlers = register({
+      settings,
+      probe: installedProbe(),
+      probeModels: async () => models,
+      authProbe: async () => ({ state: authState, method: 'acp' }),
+      scan: async () => [agentRow({ id, models: [cliModel], modelsSource: 'live' })],
+      llm: { listProviders: () => [{ id: providerId }] },
+      getComposerCatalog: async () => ({
+        default: selected,
+        groups: catalogReady && settings.value.localCliChatAgents.includes(id) ? [{ id: providerId, models }] : [],
+      }),
+      agentDefaultModel: {
+        currentSelection: () => selected,
+        saveSelection: async (choice) => { selected = choice },
+      },
+      notifyLlmModelsUpdated: (provider) => notifications.push(provider),
+    })
+
+    const before = fakeRes()
+    await handlers.get('/omnimux/agents')(fakeReq('GET'), before)
+    assert.equal(before.body().agents[0].subscription.usesLocalCli, true)
+    assert.equal(before.body().agents[0].subscription.connected, false)
+    assert.deepEqual(before.body().agents[0].cliModels, [cliModel])
+
+    const connect = async (model = cliModel) => {
+      const res = fakeRes()
+      await handlers.get('/omnimux/agents/select')(fakeReq('POST', {
+        id, model, requireComposer: true, composerOnly: true,
+      }), res)
+      return res
+    }
+    if (!catalogReady) {
+      const pending = await connect()
+      assert.equal(pending.status, 503)
+      assert.equal(pending.body().error, 'composer-models-unavailable')
+      assert.deepEqual(selected, { provider: 'deepseek', model: 'current-default' })
+      assert.ok(settings.value.localCliChatAgents.includes(id))
+      catalogReady = true
+    }
+    const connected = await connect()
+    assert.equal(connected.status, 200, connected.text)
+    assert.equal(connected.body().composerConnected, true)
+    assert.deepEqual(selected, { provider: providerId, model: cliModel })
+    assert.equal(settings.value.runtimeAgentId, idBefore)
+    assert.equal(settings.value.runtimeAgentModel, modelBefore)
+    assert.ok(notifications.includes(providerId))
+
+    const withdrawn = await connect('withdrawn-test-model')
+    assert.equal(withdrawn.status, 422)
+    assert.deepEqual(selected, { provider: providerId, model: cliModel })
+
+    authState = 'signed-out'
+    const countBeforeLogout = notifications.length
+    const signedOut = fakeRes()
+    await handlers.get('/omnimux/agents')(fakeReq('GET'), signedOut)
+    assert.equal(signedOut.body().agents[0].subscription.connected, false)
+    assert.equal(signedOut.body().agents[0].subscription.routeConfigured, true)
+    assert.deepEqual(signedOut.body().agents[0].cliModels, [])
+    assert.equal(signedOut.body().agents[0].cliModelsSource, 'unavailable')
+    assert.deepEqual(notifications.slice(countBeforeLogout), [providerId])
+
+    const wrongLocalSave = fakeRes()
+    await handlers.get('/omnimux/agents/select')(fakeReq('POST', { id, requireComposer: false }), wrongLocalSave)
+    assert.equal(wrongLocalSave.status, 409)
+    assert.equal(settings.value.runtimeAgentId, idBefore)
+
+    const signedOutConnect = await connect()
+    assert.equal(signedOutConnect.status, 409)
+    assert.equal(signedOutConnect.body().error, 'authorization-required')
+    assert.deepEqual(selected, { provider: providerId, model: cliModel })
+
+    const disconnected = fakeRes()
+    await handlers.get('/omnimux/agents/disconnect')(fakeReq('POST', { id }), disconnected)
+    assert.equal(disconnected.status, 200, disconnected.text)
+    assert.deepEqual(settings.value.localCliChatAgents, [otherId])
+    assert.equal(settings.value.qwenCliConnected, true)
+    assert.equal(settings.value.runtimeAgentModel, modelBefore)
+  }
+
+  it('uses the actual composer catalog and keeps the local tool independent for cursor', () =>
+    verifyLocalCliChat('cursor', 'cursor-cli', 'grok'))
+  it('uses the actual composer catalog and keeps the local tool independent for antigravity', () =>
+    verifyLocalCliChat('antigravity', 'antigravity-cli', 'cursor'))
+  it('uses the actual composer catalog and keeps the local tool independent for grok', () =>
+    verifyLocalCliChat('grok', 'grok-cli', 'antigravity'))
+
+  it('keeps a later chat default when an older connection resumes after validation', async () => {
+    for (const race of ['catalog', 'cli', 'composer-selection', 'composer-reselected', 'composer-confirmed']) {
+      const start = Promise.withResolvers()
+      const resume = Promise.withResolvers()
+      const settings = fakeSettings({ localCliChatAgents: ['cursor', 'grok'] })
+      const grok = { provider: 'grok-cli', model: 'grok-model' }
+      const previous = { provider: 'unrelated', model: 'original' }
+      const groups = ['cursor', 'grok'].map((id) => ({ id: id + '-cli', models: [{ id: id + '-model' }] }))
+      let current = race === 'cli' ? grok : previous
+      let firstCatalog = true
+      let defaultRevision = 0
+      let notifyComposerSelection = () => {}
+      const describe = settings.describe
+      const entry = { options: { id: 'agent-default-model', name: '@deepseek-ai/dsh-agent-default-model' } }
+      settings.describe = () => [...describe(), { ns: entry.options.id, revision: defaultRevision, value: current }]
+      const editor = {
+        entries: () => [entry],
+        async edit(target, change) {
+          assert.equal(target, entry)
+          const next = change(current)
+          if (JSON.stringify(next) !== JSON.stringify(current)) defaultRevision++
+          current = next
+        },
+      }
+      const agentDefaultModel = { currentSelection: () => current, saveSelection: (selection) => editor.edit(entry, () => selection) }
+      const handlers = register({
+        settings,
+        probe: installedProbe(),
+        authProbe: async () => ({ state: 'signed-in' }),
+        llm: { listProviders: () => groups },
+        async probeModels(id) {
+          if (id === 'cursor' && race === 'cli') {
+            start.resolve()
+            await resume.promise
+          }
+          return [{ id: id + '-model' }]
+        },
+        async getComposerCatalog() {
+          if (firstCatalog && race !== 'cli') {
+            firstCatalog = false
+            start.resolve()
+            await resume.promise
+          }
+          return { groups, default: current }
+        },
+        agentDefaultModel,
+        getComposerDefaultEditor: () => editor,
+        onComposerSelection: (changed) => { notifyComposerSelection = changed },
+      })
+      const select = async (id) => {
+        const response = fakeRes()
+        await handlers.get('/omnimux/agents/select')(fakeReq('POST', { id, composerOnly: true, model: id + '-model' }), response)
+        return response
+      }
+      const earlier = select('cursor')
+      try {
+        await start.promise
+        if (race === 'composer-selection') await agentDefaultModel.saveSelection(grok)
+        else if (race === 'composer-reselected') {
+          await agentDefaultModel.saveSelection(grok)
+          await agentDefaultModel.saveSelection(previous)
+        } else if (race === 'composer-confirmed') {
+          notifyComposerSelection()
+          await agentDefaultModel.saveSelection(previous)
+          assert.equal(defaultRevision, 0, 'the composer confirmation made no configuration change')
+        } else assert.equal((await select('grok')).status, 200, race)
+      } finally {
+        resume.resolve()
+      }
+      const stale = await earlier
+      assert.equal(stale.status, 409, race)
+      assert.equal(stale.body().error, 'runtime-settings-conflict', race)
+      assert.deepEqual(current, ['composer-reselected', 'composer-confirmed'].includes(race) ? previous : grok, race)
+    }
+  })
+
+  it('uses the live DSH provider scope for chat readiness even while another catalog is blocked', async () => {
+    const stalled = Promise.withResolvers()
+    const model = 'grok-model'
+    const providerId = 'grok-cli'
+    const groups = [{ id: providerId, models: [{ id: model, name: 'Fixture Grok' }] }]
+    const reads = []
+    let aggregateReads = 0
+    let current = { provider: 'unrelated', model: 'original' }
+    const llm = {
+      listProviders: () => [...groups, { id: 'antigravity-cli' }],
+      async listModels(id) {
+        reads.push(id)
+        if (id === 'antigravity-cli') await stalled.promise
+        return groups.find((group) => group.id === id)?.models ?? []
+      },
+      async resolveModelInfo(id, selected) { reads.push([id, selected]) },
+    }
+    const handlers = register({
+      settings: fakeSettings({ localCliChatAgents: ['antigravity'] }),
+      probe: installedProbe(),
+      authProbe: async () => ({ state: 'signed-in' }),
+      probeModels: async () => [...groups[0].models, { id: 'withdrawn-sibling', name: 'Withdrawn' }],
+      llm,
+      getComposerLlm: () => llm,
+      async getComposerCatalog() {
+        aggregateReads++
+        await llm.listModels('antigravity-cli')
+        return { groups, default: current }
+      },
+      refreshLiveLlmSnapshot: () => stalled.promise,
+      agentDefaultModel: {
+        currentSelection: () => current,
+        saveSelection: async (selection) => { current = selection },
+      },
+    })
+    const connected = fakeRes()
+    try {
+      await Promise.race([
+        handlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'grok', composerOnly: true, model }), connected),
+        deadline(1000, 'Grok connection waited for an unrelated catalog'),
+      ])
+    } finally {
+      stalled.resolve()
+    }
+    assert.equal(connected.status, 200, connected.text)
+    assert.equal(connected.body().composerConnected, true)
+    assert.deepEqual(current, { provider: providerId, model })
+    assert.deepEqual(reads, [providerId, [providerId, model]])
+    assert.equal(aggregateReads, 0)
+  })
+
+  it('checks the expected default inside the profile write queue before saving a CLI default', async () => {
+    for (const updateValues of [true, false]) {
+      const listing = Promise.withResolvers()
+      const resume = Promise.withResolvers()
+      const grokWrite = Promise.withResolvers()
+      const releaseGrokWrite = Promise.withResolvers()
+      const cursorQueued = Promise.withResolvers()
+      const grok = { provider: 'grok-cli', model: 'grok-model' }
+      const entry = { options: { id: 'agent-default-model', name: '@deepseek-ai/dsh-agent-default-model' } }
+      const providerId = 'cursor-cli'
+      const models = [{ id: 'cursor-model', name: 'Fixture Cursor' }]
+      let current = { provider: providerId, model: models[0].id, reasoningEffort: 'fixture-effort' }
+      const laterSelection = updateValues ? grok : current
+      let notifyComposerSelection = () => {}
+      let defaultRevision = 0
+      let writes = 0
+      let queuedWrite = Promise.resolve()
+      const settings = fakeSettings({ localCliChatAgents: ['cursor'] })
+      const describe = settings.describe
+      settings.describe = () => [...describe(), { ns: entry.options.id, revision: defaultRevision, value: current }]
+      const editor = {
+        entries: () => [entry],
+        edit(target, change) {
+          assert.equal(target, entry)
+          const write = ++writes
+          if (write === 2) cursorQueued.resolve()
+          const update = queuedWrite.then(async () => {
+            const next = change(current)
+            if (write === 1) {
+              grokWrite.resolve()
+              await releaseGrokWrite.promise
+            }
+            if (JSON.stringify(next) !== JSON.stringify(current)) defaultRevision++
+            current = next
+          })
+          queuedWrite = update.catch(() => {})
+          return update
+        },
+      }
+      const defaults = { currentSelection: () => current, saveSelection: (selection) => editor.edit(entry, () => selection) }
+      const handlers = register({
+        settings,
+        probe: installedProbe(),
+        authProbe: async () => ({ state: 'signed-in' }),
+        probeModels: async () => models,
+        llm: { listProviders: () => [{ id: providerId }] },
+        async getComposerCatalog() {
+          listing.resolve()
+          await resume.promise
+          return { default: current, groups: [{ id: providerId, models }] }
+        },
+        agentDefaultModel: defaults,
+        getComposerDefaultEditor: () => editor,
+        onComposerSelection: (changed) => { notifyComposerSelection = changed },
+      })
+      const response = fakeRes()
+      const selecting = handlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'cursor', composerOnly: true, model: models[0].id }), response)
+      await listing.promise
+      const directComposerSave = defaults.saveSelection(laterSelection)
+      try {
+        await grokWrite.promise
+        resume.resolve()
+        const entered = await Promise.race([
+          cursorQueued.promise.then(() => true),
+          selecting.then(() => false),
+          deadline(1000, 'the CLI default write did not enter the profile queue'),
+        ])
+        assert.equal(entered, true, 'an already-selected model still needs the shared write lock')
+        if (!updateValues) notifyComposerSelection()
+      } finally {
+        releaseGrokWrite.resolve()
+      }
+      await Promise.all([selecting, directComposerSave])
+      assert.equal(response.status, 409)
+      assert.equal(response.body().error, 'runtime-settings-conflict')
+      assert.deepEqual(current, laterSelection)
+    }
+  })
+
+  it('rejects a retired model selected during CLI onboarding before changing settings', async () => {
+    const settings = fakeSettings({ runtimeAgentId: 'codex', runtimeAgentModel: 'previous-local' })
+    const original = { provider: 'deepseek', model: 'previous-default' }
+    let selection = { ...original }
+    const providerId = 'cursor-cli'
+    const models = [{ id: 'catalog-model-still-available' }]
+    const handlers = register({
+      settings,
+      probe: installedProbe(),
+      probeModels: async () => models,
+      authProbe: async () => ({ state: 'signed-in', method: 'command' }),
+      llm: { listProviders: () => [{ id: providerId }] },
+      getComposerCatalog: async () => ({ groups: [{ id: providerId, models }] }),
+      agentDefaultModel: { currentSelection: () => selection, saveSelection: async (choice) => { selection = choice } },
+    })
+    const result = fakeRes()
+    await handlers.get('/omnimux/agents/select')(fakeReq('POST', {
+      id: 'cursor', requireComposer: true, onboarding: true, model: 'withdrawn-model-picked-in-setup',
+    }), result)
+    assert.equal(result.status, 422, result.text)
+    assert.equal(result.body().error, 'composer-model-unavailable')
+    assert.deepEqual(settings.updates, [])
+    assert.deepEqual(selection, original)
+  })
+
+  it('reads one composer catalog for all configured CLI cards in a scan', async () => {
+    const ids = ['cursor', 'antigravity', 'grok']
+    const settings = fakeSettings({ localCliChatAgents: ids })
+    let reads = 0
+    const handlers = register({
+      settings,
+      scan: async () => ids.map((id) => agentRow({ id, models: [id + '-model'] })),
+      authProbe: async () => ({ state: 'signed-in', method: 'acp' }),
+      getComposerCatalog: async () => {
+        reads++
+        return { groups: ids.map((id) => ({ id: id + '-cli', models: [{ id: id + '-model' }] })) }
+      },
+    })
+    const result = fakeRes()
+    await handlers.get('/omnimux/agents')(fakeReq('GET'), result)
+    assert.ok(result.body().agents.every(({ subscription }) => subscription.connected))
+    assert.equal(reads, 1)
   })
 
   it('connects Qwen using its opaque CLI model ID and releases only the host route on disconnect', async () => {

@@ -16,7 +16,7 @@ Terminal 回退沿用 Host HOME 和 CLI Profile 设置，清除 Host 未设置�
 | `POST /omnimux/agents/oauth/start` 与状态查询 | 授权尝试完成为 `authorized` 和 `connected: true` | 目标目录为空时，尝试进入 `failed` 并带 `composer-models-unavailable` |
 | `POST /omnimux/agents/select`，`requireComposer: true` | 保存本机助手设置并返回 `composerConnected: true` | 目标目录为空时返回 HTTP 503 `composer-models-unavailable` |
 
-目录未就绪时保留已保存的授权，界面显示「待连接」，用户可通过 `agents/select` 重试。Qwen Code 先启用 ACP 路由，等相应模型可选时才完成连接。设置发生版本冲突时保留原主聊天默认模型，HTTP 写入口返回 409，OAuth 尝试报告失败。
+目录未就绪时保留已保存的授权，界面显示「待连接」，用户可通过 `agents/select` 重试。CLI 自管授权的助手先启用 ACP 路由，等相应模型可选时才完成连接。设置发生版本冲突时保留原主聊天默认模型，HTTP 写入口返回 409，OAuth 尝试报告失败。
 
 连接入口在助手设置保存后更新主聊天默认模型，可通过 `setAsDefault: false` 关闭该更新。默认模型开始写入后，OAuth 等待写入结果，状态返回 `cancellable: false`。写入失败时返回 `composer-default-unavailable`，首次引导保留重试入口。 [Agent 路由](../../plugins/omnimux/src/agents/http.js)
 
@@ -34,4 +34,22 @@ OAuth 按发起入口恢复。切换入口并发起新授权时，替换仍可�
 
 只有账号授权的助手在设置页显示主聊天模型。默认使用自动选择，同渠道的当前默认模型仍可选时继续沿用。用户也可显式选择聊天默认模型，重扫后选中的模型不可用时提示重新选择，提交后由 Host 返回 422 `composer-model-unavailable` 并保留原默认。
 
-从仓库根运行 `corepack pnpm --filter omnimux test` 验证启动、授权和连接状态。 [隔离桌面验收](../../../specs/fix-cli-launch-composer-readiness.spec.md#验收)
+## CLI 自管授权
+
+Cursor Agent、Antigravity CLI 和 Grok Build 的登录由厂商 CLI 完成。macOS 可从本机助手打开登录终端。无法启动登录终端的平台可使用界面提供的厂商命令。登录完成后，用户可连接主聊天或独立保存本机文字工具。
+
+| 品牌 | 登录 | 文本会话 |
+| --- | --- | --- |
+| Cursor Agent | `cursor-agent login` | `cursor-agent acp` |
+| Antigravity CLI | `agy acp --login` | `agy acp` |
+| Grok Build | `grok login` | `grok agent stdio` |
+
+探测检查厂商程序的身份。只有别名指向已识别的 Grok 可执行文件时才接受 `agent`，并沿用 `GROK_HOME`。手动登录命令也使用已验证的绝对路径和启动配置。厂商 CLI 保管授权，`subscription.usesLocalCli` 表示该品牌具备本机聊天适配器，`routeConfigured` 表示已启用线路。普通设置扫描重新核验新品牌的授权，未获授权时隐藏模型。基于 ACP 会话核验授权的目录结果在后台最多复用五秒。
+
+接入同类 CLI 时，在品牌能力表声明可执行文件、授权和 ACP 参数，复用 Host 的文本适配器。模型目录由当前 CLI 会话报告，同一次枚举复用已读取的模型记录。接入时由主聊天共用的 DSH 模型服务查询并解析目标线路。用户明确选择的模型仍可用时，同线路其他模型的变更不阻塞接入。接入结果就绪后，工具目录在后台刷新。
+
+默认模型的版本核验与写入共用 DSH 配置编辑器的写锁。接入等待期间的主聊天选模事件或默认配置变更会使旧提交返回 409。对当前会话重复选择同一个模型沿用 DSH 的幂等行为。连接时确认已是默认的模型也进入写锁，保留原配置。浏览器授权记录发起时的设置版本。实际发送前开启新会话核对模型。
+
+首次引导中已下架的显式模型保留为不可选状态，提交后提示重选。普通文字工具设置在所选模型移出目录后显示 CLI 默认选项，用户可保存。断开线路只移除主聊天的模型。旧档案的 Qwen 连接继续有效。 [品牌能力](../../plugins/omnimux/src/agents/cli-registry.js) [ACP 适配器](../../plugins/omnimux/src/agents/acp-cli.js)
+
+从仓库根运行 `corepack pnpm --filter omnimux test` 验证启动、授权和连接状态。 [启动回归验收](../../../specs/fix-cli-launch-composer-readiness.spec.md#验收) [品牌接入验收](../../../specs/local-cli-brand-parity.spec.md#验收)

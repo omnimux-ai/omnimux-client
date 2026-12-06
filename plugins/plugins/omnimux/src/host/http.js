@@ -135,13 +135,20 @@ export function mountHubHttp(httpCtx, deps) {
       getConnection: deps.getConnection,
       readConfig: deps.readReferenceStorageConfig,
     })
+    const getAgentLlm = () => deps.getLlm?.() ?? httpCtx.get?.('llm')
     const stopAgents = registerAgentRoutes(webServer, {
       getSettings: () => deps.settings ?? httpCtx.get?.('settings'),
       getConfigEditor: () => deps.getConfigEditor?.() ?? httpCtx.get?.('configEditor'),
       getCredentials: () => deps.credentials ?? httpCtx.get?.('credentials'),
       getAuthorization: () => deps.getAuthorization?.() ?? httpCtx.get?.('authorization'),
-      getLlm: () => deps.getLlm?.() ?? httpCtx.get?.('llm'),
+      getLlm: getAgentLlm,
       getComposerCatalog: () => httpCtx.get?.('sessionController')?.modelCatalog(),
+      getComposerLlm: () => typeof httpCtx.get?.('sessionController')?.modelCatalog === 'function' ? getAgentLlm() : undefined,
+      getComposerDefaultEditor: () => deps.getConfigEditor?.() ?? httpCtx.get?.('configEditor') ?? null,
+      onComposerSelection: typeof httpCtx.on === 'function'
+        ? (listener) => httpCtx.on('session/event', (session, event) => {
+          if (event.type === 'model/selection' && session.header?.origin !== 'subagent') listener()
+        }) : undefined,
       getAgentDefaultModel: () => deps.getAgentDefaultModel?.() ?? httpCtx.get?.('agentDefaultModel'),
       notifyLlmModelsUpdated: (provider) => httpCtx.emit?.('llm/models-updated', provider),
       getConnection: deps.getConnection,

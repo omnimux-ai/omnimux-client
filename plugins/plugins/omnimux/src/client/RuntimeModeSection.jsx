@@ -535,7 +535,7 @@ function AgentPanel({
         body: JSON.stringify({
           id: target.id,
           ...(isOnboarding ? { onboarding: true } : { composerOnly: true }),
-          ...(isOnboarding && visibleModel ? { model: visibleModel } : {}),
+          ...(isOnboarding && agentModel ? { model: agentModel } : {}),
         }),
       })
       if (!res || res.ok !== true) {
@@ -567,7 +567,7 @@ function AgentPanel({
           id: target.id,
           ...(mode ? { mode } : {}),
           ...(isOnboarding ? { onboarding: true } : { composerOnly: true }),
-          ...(isOnboarding && visibleModel ? { model: visibleModel } : {}),
+          ...(isOnboarding && agentModel ? { model: agentModel } : {}),
         }),
       })
       if (!res || res.ok !== true) {
@@ -694,7 +694,7 @@ function AgentPanel({
     }
   }
 
-  const continueWithAgent = async ({ connectComposer = false } = {}) => {
+  const continueWithAgent = async ({ connectComposer = false, loginOnly = false } = {}) => {
     const agent = agents.find((item) => item && item.id === selectedAgent)
     const hasSubscription = agent?.subscription?.credentialStored === true || agent?.subscription?.connected === true
     if (busy || !agent || (!agent.installed && !hasAgentChatSetup(agent.subscription))) return
@@ -703,20 +703,29 @@ function AgentPanel({
     setError('')
     setNotice(t('runtime.testingConnection'))
     try {
-      if ((!requireComposer || !hasSubscription) && selectedAuth?.state === 'signed-out' && selectedAuth.loginSupported === true) {
+      const needsLogin = (!requireComposer || !hasSubscription) && selectedAuth?.state === 'signed-out'
+      if ((loginOnly || needsLogin) && selectedAuth?.loginSupported === true) {
         const login = await api('/omnimux/agents/login', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ id: agent.id }),
         })
         if (!login || login.ok !== true || login.launched !== true) {
+          if (login?.error === 'unsupported-platform' && login.manualCommand) {
+            throw new Error(t('runtime.cliManualLogin', { command: login.manualCommand }))
+          }
           throw new Error(t('runtime.cliLoginFail'))
         }
         setNotice(t(login.mode === 'background' ? 'runtime.cliLoginStarted' : 'runtime.cliLoginOpened'))
-        const signedIn = await waitForSignedIn(agent.id)
-        if (!signedIn) throw new Error(t('runtime.cliLoginTimeout'))
+        if (loginOnly) {
+          const rows = await refreshAgents({ refresh: true })
+          if (rows?.some((item) => item.id === agent.id && item.auth?.state === 'signed-in')) setNotice('')
+          return
+        }
+        if (!(await waitForSignedIn(agent.id))) throw new Error(t('runtime.cliLoginTimeout'))
         setNotice(t('runtime.testingConnection'))
       }
+      if (loginOnly) return
       const checked = await api('/omnimux/agents/select', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -730,7 +739,7 @@ function AgentPanel({
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(connectComposer
           ? { id: agent.id, requireComposer, composerOnly: true, ...(chatOnlyFooter && chatOnlyModel ? { model: chatOnlyModel } : {}) }
-          : { id: agent.id, requireComposer, model: visibleModel, ...(isOnboarding ? { onboarding: true } : {}) }),
+          : { id: agent.id, requireComposer, model: stagedModel, ...(isOnboarding ? { onboarding: true } : {}) }),
       })
       if (!saved || saved.ok !== true) {
         throw new Error((saved && saved.error) || t('runtime.agentFail'))
@@ -807,16 +816,20 @@ function AgentPanel({
   const footerPlan = resolveAgentFooterPlan({ selected, selectedOAuth })
   const hasLocalTool = !isOnboarding && selected?.installed === true
   const canSaveLocalTool = hasLocalTool && !selectedOAuth
-  const showLocalSave = canSaveLocalTool && footerPlan.primary?.kind !== 'continue'
+  const usesLocalCli = selectedSub?.usesLocalCli === true
+  const canLoginCli = usesLocalCli && selected?.installed === true && selectedAuth?.loginSupported === true
+  const needsCliLogin = canLoginCli && selectedAuth.state === 'signed-out'
+  const showCliLogin = canLoginCli && selectedAuth.state === 'unknown'
+  const showLocalSave = canSaveLocalTool && !needsCliLogin && footerPlan.primary?.kind !== 'continue'
   const chatOnlyFooter = !isOnboarding && selected?.installed !== true && subAuthorized
-  const connectQwen = selected?.id === 'qwen' && selected.installed === true && !subAuthorized
-  const showChatAction = !isOnboarding && !selectedOAuth && !chatOnlyFooter
-    && (connectQwen || (subAuthorized && selectedSub?.isChatDefault !== true))
-  const continueLabel = chatOnlyFooter && subConnected
-    ? 'runtime.setChatDefault'
-    : subAuthorized && !subConnected && !canSaveLocalTool
-    ? 'runtime.retryConnection'
-    : isOnboarding ? 'runtime.continue' : 'runtime.save'
+  const connectLocalChat = usesLocalCli && selected?.installed === true && !subAuthorized
+  const showChatAction = !isOnboarding && !selectedOAuth && !chatOnlyFooter && !needsCliLogin
+    && (connectLocalChat || (subAuthorized && selectedSub?.isChatDefault !== true))
+  let continueLabel = isOnboarding ? 'runtime.continue' : 'runtime.save'
+  if (needsCliLogin) continueLabel = 'runtime.cliTerminalLogin'
+  else if (chatOnlyFooter && subConnected) continueLabel = 'runtime.setChatDefault'
+  else if (subAuthorized && !subConnected && !canSaveLocalTool) continueLabel = 'runtime.retryConnection'
+  else if (isOnboarding && connectLocalChat) continueLabel = 'runtime.connectChat'
   const showModelSelector = Boolean(selected && (selected.installed === true || subAuthorized))
   const showImportWarning = Boolean(
     subSupported
@@ -826,6 +839,7 @@ function AgentPanel({
   )
   const hasSelectedUtilityActions = Boolean(
     subAuthorized
+    || showCliLogin
     || showLocalSave
     || showChatAction
     || showSelectedUpdate
@@ -841,11 +855,19 @@ function AgentPanel({
   const agentModels = Array.isArray(selectorCatalog?.models)
     ? [...new Set(selectorCatalog.models.filter((model) => typeof model === 'string' && model.trim()))]
     : []
-  const visibleModel = agentModels.includes(agentModel) ? agentModel : ''
+  const stagedModel = isOnboarding || agentModels.includes(agentModel) ? agentModel : ''
+  const selectedModel = chatOnlyFooter ? chatOnlyModel : stagedModel
   const modelOptions = [
     { value: '', label: t(chatOnlyFooter ? 'runtime.chatModelAutomatic' : 'runtime.cliDefaultSetting') },
     ...agentModels.map((model) => ({ value: model, label: model })),
   ]
+  if (selectedModel && !agentModels.includes(selectedModel)) {
+    modelOptions.push({
+      value: selectedModel,
+      label: t('runtime.retiredModelChoice', { model: selectedModel }),
+      disabled: true,
+    })
+  }
 
   const viewState = resolveAgentPanelViewState({
     scanPhase,
@@ -982,7 +1004,7 @@ function AgentPanel({
               ) : null}
               <DropdownSelect
                 id={`omx-agent-model-${selected.id}`}
-                value={chatOnlyFooter ? chatOnlyModel : visibleModel}
+                value={selectedModel}
                 placeholder={chatOnlyFooter ? t('runtime.cliModelUnavailable') : undefined}
                 options={modelOptions}
                 disabled={busy || agentModels.length === 0}
@@ -1061,6 +1083,11 @@ function AgentPanel({
 
           {hasSelectedUtilityActions ? (
             <div className="omx-agent-selected-actions">
+              {showCliLogin ? (
+                <Button variant="secondary" disabled={busy || scanning} onClick={() => { void continueWithAgent({ loginOnly: true }) }}>
+                  {t('runtime.cliTerminalLogin')}
+                </Button>
+              ) : null}
               {showLocalSave ? (
                 <Button variant="secondary" disabled={busy || scanning} onClick={() => { void continueWithAgent() }}>
                   {t('runtime.save')}
@@ -1068,7 +1095,7 @@ function AgentPanel({
               ) : null}
               {showChatAction ? (
                 <Button variant="secondary" disabled={busy || scanning} onClick={() => { void continueWithAgent({ connectComposer: true }) }}>
-                  {t(connectQwen ? 'runtime.connectChat' : subConnected ? 'runtime.setChatDefault' : 'runtime.retryConnection')}
+                  {t(connectLocalChat ? 'runtime.connectChat' : subConnected ? 'runtime.setChatDefault' : 'runtime.retryConnection')}
                 </Button>
               ) : null}
               {subAuthorized && selectedSub?.cliImport?.importable && !selectedOAuth ? (
@@ -1152,7 +1179,7 @@ function AgentPanel({
               className="omx-agent-footer-primary"
               data-agent-footer-primary="continue"
               disabled={busy || scanning || !selected || (!selected.installed && !subAuthorized)}
-              onClick={() => { void continueWithAgent({ connectComposer: chatOnlyFooter }) }}
+              onClick={() => { void continueWithAgent({ connectComposer: chatOnlyFooter, loginOnly: needsCliLogin }) }}
             >
               {t(continueLabel)}
             </Button>
@@ -1164,7 +1191,11 @@ function AgentPanel({
         open={Boolean(confirmDisconnectTarget)}
         onClose={() => { if (!disconnectingId) setConfirmDisconnectTarget(null) }}
         title={t('runtime.oauthDisconnectCta')}
-        message={confirmDisconnectTarget ? t('runtime.confirmDisconnect', { name: confirmDisconnectTarget.name || confirmDisconnectTarget.id }) : ''}
+        message={confirmDisconnectTarget
+          ? t(confirmDisconnectTarget.subscription?.usesLocalCli ? 'runtime.confirmCliDisconnect' : 'runtime.confirmDisconnect', {
+              name: confirmDisconnectTarget.name || confirmDisconnectTarget.id,
+            })
+          : ''}
         cancelLabel={t('auth.gate.cancel')}
         confirmLabel={t('runtime.oauthDisconnectCta')}
         confirmVariant="danger"

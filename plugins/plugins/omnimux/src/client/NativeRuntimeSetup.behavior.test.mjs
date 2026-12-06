@@ -6,6 +6,7 @@ import { build } from 'esbuild'
 import fc from 'fast-check'
 import React, { act } from 'react'
 import { JSDOM } from 'jsdom'
+import { KNOWN_AGENTS } from '../agents/cli-registry.js'
 
 const require = createRequire(import.meta.url)
 const clientDir = fileURLToPath(new URL('.', import.meta.url))
@@ -34,6 +35,7 @@ const ZH = {
   'runtime.scanning': '扫描中…',
   'runtime.scanFailed': '扫描失败，请重试',
   'runtime.cliPanelTitle': '本地 Agent',
+  'runtime.cliTerminalLogin': '在终端登录',
   'runtime.cliHeader': '已安装的本地 Agent',
   'runtime.cliCountInstalled': '{installed}/{known} 已安装',
   'runtime.continue': '继续',
@@ -100,7 +102,7 @@ const stub = {
   InputField: ({ value, onChange, type = 'text', suffix: _suffix, ...rest }) => React.createElement('input', { ...rest, type, value, onChange }),
   DropdownSelect: ({ value, options, onChange, ...rest }) => React.createElement('select', {
     ...rest, value, onChange: (event) => onChange?.(event.target.value),
-  }, (options ?? []).map((option) => React.createElement('option', { key: option.value, value: option.value }, option.label))),
+  }, (options ?? []).map((option) => React.createElement('option', { key: option.value, value: option.value, disabled: option.disabled }, option.label))),
 }
 
 async function loadSetup() {
@@ -141,7 +143,7 @@ function createScope(values = {}, user = {}) {
   }
 }
 
-function installFetch({ agents = [], beforeAgentCheck, onAgentsRequest, modeError = '', onMode, oauthHandlers = null, signedIn = false, onAgentSelect, onAgentImport } = {}) {
+function installFetch({ agents = [], beforeAgentCheck, onAgentsRequest, modeError = '', onMode, oauthHandlers = null, signedIn = false, onAgentSelect, onAgentImport, onAgentLogin } = {}) {
   const calls = []
   let agentScanCount = 0
   globalThis.fetch = async (path, init = {}) => {
@@ -168,7 +170,9 @@ function installFetch({ agents = [], beforeAgentCheck, onAgentsRequest, modeErro
     if (path.startsWith('/omnimux/agents/oauth/status') && oauthHandlers?.status) return { ok: true, status: 200, json: async () => oauthHandlers.status(path) }
     if (path === '/omnimux/agents/oauth/submit' && oauthHandlers?.submit) return { ok: true, status: 200, json: async () => oauthHandlers.submit(body) }
     if (path === '/omnimux/agents/oauth/cancel') return Response.json(oauthHandlers?.cancel?.(body) ?? { ok: true, cancelled: true })
-    if (path === '/omnimux/agents/login') return { ok: true, status: 200, json: async () => ({ ok: true, launched: true, mode: 'background' }) }
+    if (path === '/omnimux/agents/login') {
+      return onAgentLogin?.(body) ?? Response.json({ ok: true, launched: true, mode: 'background' })
+    }
     if (path === '/omnimux/byok/config' && init.method === 'PUT') return { ok: true, status: 200, json: async () => ({ saved: true, revision: 2 }) }
     if (path === '/omnimux/byok/config') return { ok: true, status: 200, json: async () => ({ revision: 1 }) }
     if (path === '/omnimux/runtime/mode') {
@@ -1096,7 +1100,7 @@ test('Qwen settings keep the opaque ACP model ID on the local tool path', async 
   const row = {
     id: 'qwen', name: 'Qwen Code', installed: true, auth: { state: 'signed-in' },
     models: [modelId], modelsSource: 'live',
-    subscription: { supported: false, connected: false, credentialStored: false, routeConfigured: false },
+    subscription: { supported: false, usesLocalCli: true, connected: false, credentialStored: false, routeConfigured: false },
   }
   const calls = installFetch({
     onAgentsRequest: () => Response.json({ agents: [row] }),
@@ -1137,7 +1141,91 @@ test('Qwen settings keep the opaque ACP model ID on the local tool path', async 
   }
 })
 
-test('initial pending agent scan renders 4 skeleton cards instead of empty state and converges once resolved', async () => {
+test('local CLI terminal sign-in keeps the saved tool and waits for an explicit chat connection', async () => {
+  const id = 'grok'
+  const row = {
+    id, name: 'Grok Build', installed: true,
+    auth: { state: 'signed-out', loginSupported: true },
+    models: [], cliModels: [],
+    subscription: { supported: false, usesLocalCli: true, connected: false },
+  }
+  const calls = installFetch({
+    onAgentsRequest: () => Response.json({ agents: [row] }),
+    onAgentLogin: (body) => {
+      assert.deepEqual(body, { id })
+      row.auth = { ...row.auth, state: 'signed-in' }
+      row.models = row.cliModels = ['fixture-grok-model']
+      return Response.json({ ok: true, launched: true, mode: 'terminal' })
+    },
+    onAgentSelect: () => {
+      row.subscription = { ...row.subscription, routeConfigured: true }
+      return Response.json({ ok: false, error: 'composer-models-unavailable' }, { status: 503 })
+    },
+  })
+  const value = { runtimeAgentId: 'codex', runtimeAgentModel: 'kept-model' }
+  const noop = () => {}
+  const { document, root } = await mountElement(React.createElement(AgentPanel, {
+    t, value, scope: createScope(value), busy: false, active: true,
+    error: '', notice: '', setError: noop, setNotice: noop, setBusy: noop,
+  }))
+  try {
+    await click(document.querySelector('.omx-agent-card'))
+    await click(byText(document, '在终端登录'))
+    assert.equal(calls.filter((call) => call.path === '/omnimux/agents/login').length, 1)
+    assert.equal(calls.some((call) => call.path === '/omnimux/agents/select'), false)
+    assert.equal(value.runtimeAgentId, 'codex')
+    await click(byText(document, '连接主聊天'))
+    const connect = calls.find((call) => call.path === '/omnimux/agents/select' && !call.body.checkOnly)
+    assert.deepEqual(connect.body, { id, requireComposer: true, composerOnly: true })
+    assert.ok(byText(document, '重试连接'))
+    assert.equal(document.querySelector('[data-kind="pending"]')?.textContent, '待连接')
+  } finally {
+    await act(async () => { root.unmount() })
+  }
+})
+
+test('rescan during onboarding preserves the withdrawn CLI choice until reselection', async () => {
+  const oldChoice = 'onboarding-picked-model'
+  const retained = 'still-available-model'
+  const row = {
+    id: 'cursor', name: 'Cursor Agent', installed: true, auth: { state: 'signed-in', loginSupported: true },
+    models: [oldChoice, retained], modelsSource: 'live',
+    subscription: { supported: false, usesLocalCli: true, connected: false },
+  }
+  const calls = installFetch({
+    onAgentsRequest: () => Response.json({ agents: [row] }),
+    onAgentSelect: () => Response.json({ ok: false, error: 'composer-model-unavailable' }, { status: 422 }),
+  })
+  const value = { runtimeAgentId: 'cursor' }
+  const noop = () => {}
+  let verified = false
+  const { document, root } = await mountElement(React.createElement(AgentPanel, {
+    t, value, scope: createScope(value), busy: false, active: true, onVerified: () => { verified = true },
+    error: '', notice: '', setError: noop, setNotice: noop, setBusy: noop,
+  }))
+  try {
+    const select = document.querySelector('#omx-agent-model-cursor')
+    await act(async () => {
+      select.value = oldChoice
+      select.dispatchEvent(new window.Event('change', { bubbles: true }))
+    })
+    row.models = [retained]
+    await click(byText(document, '扫描'))
+    assert.equal(select.value, oldChoice)
+    assert.equal([...select.options].find((option) => option.value === oldChoice)?.disabled, true)
+    const action = document.querySelector('[data-agent-footer-primary="continue"]')
+    assert.equal(action?.disabled, false)
+    await click(action)
+    const saving = calls.find((call) => call.path === '/omnimux/agents/select' && !call.body.checkOnly)
+    assert.equal(saving?.body.model, oldChoice, JSON.stringify(calls))
+    assert.equal(saving.body.onboarding, true)
+    assert.equal(verified, false)
+  } finally {
+    await act(async () => { root.unmount() })
+  }
+})
+
+test('initial pending agent scan reserves one card per brand and converges once resolved', async () => {
   const firstScan = Promise.withResolvers()
   installFetch({
     onAgentsRequest: async () => await firstScan.promise,
@@ -1147,7 +1235,7 @@ test('initial pending agent scan renders 4 skeleton cards instead of empty state
     await click(byText(document, '本地 Agent'))
     const loadingGrid = document.querySelector('[data-agent-scan-state="loading"][role="status"][aria-busy="true"]')
     assert.ok(loadingGrid, 'pending initial scan renders loading skeleton container')
-    assert.equal(document.querySelectorAll('.omx-agent-skeleton-card').length, 4)
+    assert.equal(document.querySelectorAll('.omx-agent-skeleton-card').length, KNOWN_AGENTS.length)
     assert.equal(document.querySelectorAll('.omx-agent-card').length, 0)
     assert.equal(document.body.textContent.includes('暂无可用 Agent'), false, 'must not flash empty state while scan is pending')
     const scanningBtn = byText(document, '扫描中…')
@@ -1178,7 +1266,7 @@ test('initial pending agent scan renders 4 skeleton cards instead of empty state
 
 test('pending first scan reserves its loading state until the first response', async () => {
   // For any supported set of installed-agent scan rows, the pending scan renders skeletons until the response arrives.
-  const supportedAgents = ['claude', 'codex', 'kimi', 'qwen']
+  const supportedAgents = KNOWN_AGENTS.map(({ id }) => id)
   const scanned = fc.subarray(supportedAgents)
   const outcome = fc.constantFrom('ready', 'error')
   await fc.assert(fc.asyncProperty(scanned, outcome, async (ids, finished) => {
@@ -1190,7 +1278,7 @@ test('pending first scan reserves its loading state until the first response', a
       assert.ok(document.querySelector('[data-agent-scan-state="loading"][aria-busy="true"]'),
         'first pending scan must reserve skeleton space')
       assert.equal(document.body.textContent.includes('暂无可用 Agent'), false)
-      assert.equal(document.querySelectorAll('.omx-agent-skeleton-card').length, 4)
+      assert.equal(document.querySelectorAll('.omx-agent-skeleton-card').length, KNOWN_AGENTS.length)
       if (finished === 'error') {
         pending.resolve(Response.json({ error: 'scan-failed' }, { status: 502 }))
       } else {

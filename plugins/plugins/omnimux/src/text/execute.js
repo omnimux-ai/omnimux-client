@@ -16,7 +16,8 @@ import { resolveScenarioChoice, readScenarioSettings, assertScenarioRequestInten
 import { parseModelAndGroup, resolveRequestChannelIntent } from '../catalog/serving/channel-groups.js'
 import { ROUTING_STRATEGIES } from '../catalog/serving/id-universe.js'
 import { isSafeAgentModel, runAgentText } from '../agents/local.js'
-import { QWEN_CLI_PROVIDER } from '../agents/qwen-cli.js'
+import { getAcpAgent } from '../agents/cli-registry.js'
+import { acpAgentForProvider, isCliChatEnabled } from '../agents/cli-chat-settings.js'
 import { subscriptionSpecFor } from '../agents/cli-credential-import.js'
 import {
   hasStoredSubscriptionRecord,
@@ -385,7 +386,7 @@ function resolveTextOutputCap(input, configured, provider) {
   // ACP has no output-cap control. Leave omitted caps unset and let the
   // adapter report an explicit cap as unsupported.
   const requested = input.maxTokens
-  if (provider === QWEN_CLI_PROVIDER) return requested
+  if (acpAgentForProvider(provider)) return requested
   return typeof requested === 'number' && Number.isFinite(requested) && requested > 0
     ? requested
     : (input.defaultMaxTokens ?? configured)
@@ -780,27 +781,29 @@ export async function executeOmnimuxText(input) {
     const agentId = String(runtimeSettings?.runtimeAgentId ?? '').trim()
     const agentModel = inputModelId || String(runtimeSettings?.runtimeAgentModel ?? '').trim()
     const useLocalCli = runtimeSettings?.runtimeAgentUseCli === true
-    if (useLocalCli && agentId !== 'qwen' && agentModel && !isSafeAgentModel(agentModel)) {
+    const acp = getAcpAgent(agentId)
+    if (useLocalCli && !acp && agentModel && !isSafeAgentModel(agentModel)) {
       throw new OmnimuxError('unknown-model', '本机 CLI 模型不可用，请重新扫描后选择模型')
     }
     const subscriptionSpec = useLocalCli ? null : subscriptionSpecFor(agentId)
     const cliOwned = subscriptionSpec && runtimeSettings?.cliCatalogSources?.[subscriptionSpec.agentId] === 'cli'
-    if (!useLocalCli && agentId === 'qwen' && runtimeSettings?.qwenCliConnected) {
-      const liveModels = await listLiveProviderModels(input.llm, QWEN_CLI_PROVIDER)
+    if (!useLocalCli && acp && isCliChatEnabled(runtimeSettings, agentId)) {
+      const { providerId } = acp
+      const liveModels = await listLiveProviderModels(input.llm, providerId)
       const model = agentModel || liveModels[0]?.id
       if (!liveModels.some((entry) => entry.id === model)) {
-        throw new OmnimuxError('omnimux-failed', 'Qwen 模型不可用，请重新扫描本机 CLI')
+        throw new OmnimuxError('omnimux-failed', '本机助手模型不可用，请重新扫描本机 CLI')
       }
       const streamed = await streamTextReply(input.llm, {
-        provider: QWEN_CLI_PROVIDER,
+        provider: providerId,
         model,
         system: input.system,
-        maxTokens: resolveTextOutputCap(input, text.maxTokens, QWEN_CLI_PROVIDER),
+        maxTokens: resolveTextOutputCap(input, text.maxTokens, providerId),
         content: [{ type: 'text', text: prompt }],
         signal: input.signal,
         sessionId: input.sessionId,
       })
-      return { ...streamed, model: `${QWEN_CLI_PROVIDER}:${model}` }
+      return { ...streamed, model: `${providerId}:${model}` }
     }
     if (subscriptionSpec && input.llm && typeof input.llm.stream === 'function') {
       const routeProfile = readPiAiProviderProfile(input.settings, input.configEditor, subscriptionSpec.providerId)
