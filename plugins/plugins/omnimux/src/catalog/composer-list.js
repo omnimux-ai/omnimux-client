@@ -87,6 +87,36 @@ function profileFields(hubRow) {
 }
 
 /**
+ * Whether a catalog text row belongs in the OmniMux composer chat model list.
+ * Excludes BYOK (`custom`), unselectable/unverified rows, and non-streaming
+ * routes (e.g. decision models), while keeping bare test fixtures eligible.
+ *
+ * @param {unknown} row
+ * @returns {boolean}
+ */
+export function isComposerEligibleRow(row) {
+  if (!row || typeof row !== 'object') return false;
+  const record = /** @type {Record<string, unknown>} */ (row);
+  if (record.source === 'custom') return false;
+  if (record.selectable === false) return false;
+  const profile = record.executionProfile;
+  if (profile && typeof profile === 'object' && !Array.isArray(profile) && profile.streaming === false) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Filter catalog text rows down to eligible OmniMux composer chat models.
+ *
+ * @param {unknown} rows
+ * @returns {Array<Record<string, unknown>>}
+ */
+export function filterComposerHubRows(rows) {
+  return (Array.isArray(rows) ? rows : []).filter(isComposerEligibleRow);
+}
+
+/**
  * The composer's text-model list: hub-listed models, minus the user's hidden
  * set, described by the shipped profile where it has a row.
  *
@@ -101,7 +131,7 @@ function profileFields(hubRow) {
  * @returns {Array<Record<string, unknown>>}
  */
 export function composeComposerModels(input) {
-  const hubRows = Array.isArray(input?.hubText) ? input.hubText : [];
+  const hubRows = filterComposerHubRows(input?.hubText);
   const hubIds = catalogIds(hubRows);
   const hidden = hiddenIdSet(input?.hiddenIds);
   const shipped = Array.isArray(input?.shippedModels) ? input.shippedModels : [];

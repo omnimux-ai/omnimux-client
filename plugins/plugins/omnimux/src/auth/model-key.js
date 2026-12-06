@@ -6,6 +6,57 @@ const text = (value) => typeof value === 'string' ? value.trim() : ''
 const idValue = (value) => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : null
 const fail = (code, message, status = 503) => { throw new OmnimuxError(code, message, { status }) }
 
+/**
+ * Determine whether a gateway token row is currently enabled, unexpired, and
+ * holds usable quota.
+ * @param {Record<string, unknown> | null | undefined} row
+ * @param {number} [nowSec]
+ * @returns {boolean}
+ */
+export function isTokenUsable(row, nowSec = Date.now() / 1000) {
+  if (!row || typeof row !== 'object') return false
+  if (!idValue(row.id)) return false
+  if (row.status !== 1) return false
+  const expired = row.expired_time
+  if (expired !== -1 && !(Number.isFinite(expired) && expired > nowSec)) return false
+  if (row.unlimited_quota === true) return true
+  return Number.isFinite(row.remain_quota) && row.remain_quota > 0
+}
+
+function tokenPreferenceScore(row) {
+  const noIpLimit = !text(row?.allow_ips) ? 1 : 0
+  const noModelLimit = row?.model_limits_enabled !== true ? 1 : 0
+  const group = text(row?.group).toLowerCase()
+  const generalGroup = (!group || group === 'default' || group === 'auto') ? 1 : 0
+  const unlimited = row?.unlimited_quota === true ? 1 : 0
+  const quota = Number.isFinite(row?.remain_quota) ? row.remain_quota : 0
+  return { noIpLimit, noModelLimit, generalGroup, unlimited, quota, id: idValue(row?.id) ?? Number.MAX_SAFE_INTEGER }
+}
+
+/**
+ * Pick the best usable gateway token deterministically without mutating any
+ * remote state.
+ * @param {Array<Record<string, unknown>>} rows
+ * @param {number} [nowSec]
+ * @returns {Record<string, unknown> | null}
+ */
+export function pickBestUsableToken(rows, nowSec = Date.now() / 1000) {
+  if (!Array.isArray(rows)) return null
+  const usable = rows.filter((row) => isTokenUsable(row, nowSec))
+  if (usable.length === 0) return null
+  usable.sort((left, right) => {
+    const a = tokenPreferenceScore(left)
+    const b = tokenPreferenceScore(right)
+    if (a.noIpLimit !== b.noIpLimit) return b.noIpLimit - a.noIpLimit
+    if (a.noModelLimit !== b.noModelLimit) return b.noModelLimit - a.noModelLimit
+    if (a.generalGroup !== b.generalGroup) return b.generalGroup - a.generalGroup
+    if (a.unlimited !== b.unlimited) return b.unlimited - a.unlimited
+    if (a.quota !== b.quota) return b.quota - a.quota
+    return a.id - b.id
+  })
+  return usable[0]
+}
+
 /** Private reference: the site and account own the selected execution key. */
 export function accountModelKeyRef(origin, userId) {
   const binding = JSON.stringify([new URL(origin).origin, String(userId)])
@@ -72,7 +123,11 @@ export function createAccountModelKeyService(deps) {
       fail('official-credential-unavailable', '无法读取登录凭据，请重新登录')
     }
     const userId = idValue(status?.id)
-    if (!token || !status?.logged_in || !userId) fail('needs-omnimux', '请先登录 OmniMux 账号', 401)
+    if (!token || !status?.logged_in) fail('needs-omnimux', '请先登录 OmniMux 账号', 401)
+    if (!userId) {
+      if (status.verified === false) fail('official-identity-unavailable', '账号身份验证未完成，请检查网络后重试', 502)
+      fail('needs-omnimux', '请先登录 OmniMux 账号', 401)
+    }
     if (status.base_url && new URL(status.base_url).origin !== origin) fail('official-account-changed', '登录站点已变化，请重新登录', 409)
     return { token, userId, ref: accountModelKeyRef(origin, userId) }
   }
@@ -132,25 +187,20 @@ export function createAccountModelKeyService(deps) {
     return body.data
   }
 
-  async function list() {
-    const account = await current(true)
-    const items = []
+  async function fetchRawTokenRows(account, { allowTruncated = false } = {}) {
+    const rows = []
     for (let page = 1; page <= 20; page += 1) {
       const data = await request(account, `/api/token/?p=${page}&page_size=100`)
-      const rows = Array.isArray(data) ? data : data?.items
-      if (!Array.isArray(rows)) fail('official-key-invalid-response', '账号密钥列表格式无效', 502)
-      items.push(...rows.map((row) => publicItem(row, account.token)))
-      if (Array.isArray(data) || rows.length < 100 || (Number.isFinite(data.total) && items.length >= data.total)) break
-      if (page === 20) fail('official-key-list-too-large', '账号密钥较多，请先在控制台整理后重新读取', 409)
+      const pageRows = Array.isArray(data) ? data : data?.items
+      if (!Array.isArray(pageRows)) fail('official-key-invalid-response', '账号密钥列表格式无效', 502)
+      rows.push(...pageRows)
+      if (Array.isArray(data) || pageRows.length < 100 || (Number.isFinite(data.total) && rows.length >= data.total)) break
+      if (page === 20 && !allowTruncated) fail('official-key-list-too-large', '账号密钥较多，请先在控制台整理后重新读取', 409)
     }
-    const fromExplicit = await explicit()
-    const selected = fromExplicit ? null : await read(account)
-    await assertCurrent(account)
-    return { items, configured: Boolean(fromExplicit || selected), source: fromExplicit ? 'explicit' : selected ? 'account' : null,
-      selectedId: selected?.id ?? null, createUrl: `${origin}/keys/` }
+    return rows
   }
 
-  async function select(id) {
+  async function selectWithKey(id) {
     if (!Number.isSafeInteger(id) || id <= 0) fail('omnimux-invalid-request', '请选择账号密钥', 400)
     return exclusive(async () => {
       const account = await current(true)
@@ -173,8 +223,24 @@ export function createAccountModelKeyService(deps) {
       const saved = await read(account)
       if (saved?.id !== id || saved.key !== key) fail('official-credential-save-failed', '分析凭据保存未确认，请重新读取账号密钥')
       await assertCurrent(account)
-      return { configured: true, source: 'account', selectedId: id }
+      return { configured: true, source: 'account', selectedId: id, key }
     })
+  }
+
+  async function list() {
+    const account = await current(true)
+    const rawRows = await fetchRawTokenRows(account)
+    const items = rawRows.map((row) => publicItem(row, account.token))
+    const fromExplicit = await explicit()
+    const selected = fromExplicit ? null : await read(account)
+    await assertCurrent(account)
+    return { items, configured: Boolean(fromExplicit || selected), source: fromExplicit ? 'explicit' : selected ? 'account' : null,
+      selectedId: selected?.id ?? null, createUrl: `${origin}/keys/` }
+  }
+
+  async function select(id) {
+    const { key: _secret, ...publicResult } = await selectWithKey(id)
+    return publicResult
   }
 
   async function resolve(options = {}) {
@@ -184,6 +250,113 @@ export function createAccountModelKeyService(deps) {
     const selected = await read(account)
     if (!selected) fail('official-credential-required', '请在个人资料中启用 OmniMux 分析服务', 409)
     return selected.key
+  }
+
+  /**
+   * Resolve a chat-ready gateway API key for the current signed-in account.
+   * Never creates new cloud keys; returns structured outcomes so callers can
+   * sync or clear managed chat credentials safely.
+   * @param {{ autoSelect?: boolean, verify?: boolean, env?: Record<string, string | undefined> }} [options]
+   */
+  async function resolveChatKey(options = {}) {
+    try {
+      const fromExplicit = await explicit(options.env)
+      if (fromExplicit) return { kind: 'explicit' }
+    } catch (error) {
+      const code = error instanceof OmnimuxError ? error.code : 'official-credential-unavailable'
+      console.warn('[omnimux] resolveChatKey explicit key read failed:', code)
+      return { kind: 'unavailable', code }
+    }
+
+    let account
+    try {
+      account = await current(options.verify === true)
+    } catch (error) {
+      const code = error instanceof OmnimuxError ? error.code : 'official-credential-unavailable'
+      if (code === 'needs-omnimux') return { kind: 'signed-out' }
+      console.warn('[omnimux] resolveChatKey identity check failed:', code)
+      return { kind: 'unavailable', code }
+    }
+
+    let selected = null
+    try {
+      selected = await read(account)
+    } catch (error) {
+      const code = error instanceof OmnimuxError ? error.code : 'official-credential-unavailable'
+      if (code === 'official-credential-invalid') {
+        console.warn('[omnimux] invalid stored account model key; attempting reselection')
+        selected = null
+      } else if (code === 'needs-omnimux') {
+        return { kind: 'signed-out' }
+      } else {
+        console.warn('[omnimux] resolveChatKey stored key read failed:', code)
+        return { kind: 'unavailable', code }
+      }
+    }
+
+    if (selected) {
+      return { kind: 'account', userId: account.userId, selectedId: selected.id, key: selected.key }
+    }
+    if (options.autoSelect === false) {
+      return { kind: 'missing', userId: account.userId }
+    }
+
+    let rawRows
+    try {
+      rawRows = await fetchRawTokenRows(account, { allowTruncated: true })
+    } catch (error) {
+      const code = error instanceof OmnimuxError ? error.code : 'official-key-request-failed'
+      if (code === 'needs-omnimux' || (error instanceof OmnimuxError && error.status === 401)) return { kind: 'signed-out' }
+      console.warn('[omnimux] resolveChatKey token listing failed:', code)
+      return { kind: 'unavailable', code }
+    }
+
+    const candidates = []
+    const remaining = Array.isArray(rawRows) ? [...rawRows] : []
+    const nowSec = Date.now() / 1000
+    while (remaining.length > 0) {
+      const best = pickBestUsableToken(remaining, nowSec)
+      if (!best) break
+      candidates.push(best)
+      const index = remaining.indexOf(best)
+      if (index >= 0) remaining.splice(index, 1)
+      else break
+    }
+    if (candidates.length === 0) {
+      return { kind: 'no-usable-key', userId: account.userId }
+    }
+
+    let lastUnavailableCode = ''
+    for (const candidate of candidates) {
+      try {
+        const saved = await selectWithKey(Number(candidate.id))
+        await assertCurrent(account)
+        return { kind: 'account', userId: account.userId, selectedId: saved.id, key: saved.key }
+      } catch (error) {
+        const code = error instanceof OmnimuxError ? error.code : 'official-key-request-failed'
+        if (code === 'needs-omnimux' || (error instanceof OmnimuxError && error.status === 401)) return { kind: 'signed-out' }
+        if (code === 'official-key-unavailable') {
+          lastUnavailableCode = code
+          console.warn('[omnimux] candidate token became unavailable during selection; trying next')
+          continue
+        }
+        console.warn('[omnimux] resolveChatKey token selection failed:', code)
+        return { kind: 'unavailable', code }
+      }
+    }
+    return lastUnavailableCode ? { kind: 'no-usable-key', userId: account.userId } : { kind: 'unavailable', code: 'official-key-request-failed' }
+  }
+
+  /** @param {string | number} userId */
+  async function isStillCurrentAccount(userId) {
+    if (userId == null || String(userId).trim() === '') return false
+    try {
+      const now = await current(false)
+      return String(now.userId) === String(userId)
+    } catch (error) {
+      console.warn('[omnimux] account verification failed:', error instanceof OmnimuxError ? error.code : 'unknown')
+      return false
+    }
   }
 
   /** Use the verified selection for the account that owns the displayed prices. */
@@ -199,5 +372,5 @@ export function createAccountModelKeyService(deps) {
     return selected.key
   }
 
-  return { list, select, resolve, resolveCatalogKey }
+  return { list, select, resolve, resolveCatalogKey, resolveChatKey, isStillCurrentAccount }
 }

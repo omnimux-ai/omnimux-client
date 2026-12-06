@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Button, DropdownSelect, SelectableTile } from 'dsh-ui-kit'
+import { filterComposerHubRows } from '../catalog/composer-list.js'
 import { RuntimeModeSection } from './RuntimeModeSection.jsx'
 import { useStagedConfigScope } from './staged-config-scope.js'
 
@@ -311,8 +312,8 @@ export function ModelsSettingsCard({ t, scope }) {
     await formScope.unset(field)
   }, [draft.state.saving, formScope, writable])
 
-  /** Hub-listed text models — the membership authority for the composer list. */
-  const composerModels = Array.isArray(catalog?.text) ? catalog.text : []
+  /** Hub-listed chat models — the membership authority for the composer list. */
+  const composerModels = filterComposerHubRows(catalog?.text)
   /** Ids the user keeps out of the composer list; a hub-unlisted id can never be added back. */
   const hiddenModels = Array.isArray(value.composerHiddenModels) ? value.composerHiddenModels : []
 

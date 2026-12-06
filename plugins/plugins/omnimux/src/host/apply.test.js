@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Readable } from 'node:stream'
 import { describe, it } from 'node:test'
 import { apply, inject } from '../index.js'
 
@@ -235,5 +239,218 @@ describe('#3272 current generation transport composition', () => {
     const second = create('omnimux', 'test-token-unused-b').list()
     assert.equal(first.currentFingerprint, second.currentFingerprint)
     assert.equal(JSON.stringify([first, second]).includes('test-token-unused'), false)
+  })
+})
+
+describe('DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence', () => {
+  it('syncs composerHiddenModels and cloud chat apiKeyEnv across startup, login, explicit override, and logout', async () => {
+    const tempHome = mkdtempSync(join(tmpdir(), 'omnimux-apply-dsh-'))
+    const envKeys = ['DSH_HOME', 'OMNIMUX_API_KEY', 'OMNIMUX_TOKEN', 'OMNIMUX_ACCESS_TOKEN']
+    const savedEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]))
+    process.env.DSH_HOME = tempHome
+    delete process.env.OMNIMUX_API_KEY
+    delete process.env.OMNIMUX_TOKEN
+    delete process.env.OMNIMUX_ACCESS_TOKEN
+
+    const events = new Map()
+    const emit = (name, ...args) => {
+      for (const fn of events.get(name) ?? []) fn(...args)
+    }
+    const on = (name, fn) => {
+      if (!events.has(name)) events.set(name, [])
+      events.get(name).push(fn)
+    }
+
+    const credValues = new Map([['OMNIMUX_ACCESS_TOKEN', 'pat-signed-in']])
+    const credentials = {
+      resolve: async (ref) => (credValues.has(ref) ? { value: credValues.get(ref) } : undefined),
+      describe: async (ref) => ({ configured: credValues.has(ref), writable: true }),
+      set: async (ref, value) => {
+        credValues.set(ref, value)
+        emit('credentials/reference-updated', ref)
+      },
+      unset: async (ref) => {
+        credValues.delete(ref)
+        emit('credentials/reference-updated', ref)
+      },
+    }
+
+    const piAiState = {
+      base: {
+        providers: {
+          omnimux: {
+            apiKeyEnv: 'OMNIMUX_API_KEY',
+            baseURL: 'https://api.omnimux.ai/v1',
+            api: 'openai-completions',
+            models: [{ id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' }],
+          },
+          'openai-codex': {
+            apiKeyEnv: 'CODEX_TOKEN',
+            models: [{ id: 'gpt-5.3-codex', name: 'GPT-5.3 Codex' }],
+          },
+        },
+      },
+      user: {
+        providers: {
+          omnimux: {},
+        },
+      },
+      revision: 1,
+    }
+    const omnimuxState = {
+      value: { composerHiddenModels: ['seed-evolving'] },
+      revision: 1,
+    }
+
+    const mergeDeep = (under, over) => {
+      if (!under || typeof under !== 'object' || Array.isArray(under) || !over || typeof over !== 'object' || Array.isArray(over)) {
+        return over
+      }
+      const next = { ...under }
+      for (const [k, v] of Object.entries(over)) {
+        next[k] = Object.hasOwn(next, k) ? mergeDeep(next[k], v) : v
+      }
+      return next
+    }
+    const effectivePiAi = () => mergeDeep(piAiState.base, piAiState.user)
+
+    // DSH 0.2.2-rc.5 SettingsForms surface: describe/update/mutate only (NO register, NO get)
+    const settings = {
+      describe: () => [
+        { ns: 'omnimux', value: structuredClone(omnimuxState.value), base: {}, user: structuredClone(omnimuxState.value), revision: omnimuxState.revision },
+        { ns: 'llm-pi-ai', value: effectivePiAi(), base: structuredClone(piAiState.base), user: structuredClone(piAiState.user), revision: piAiState.revision },
+      ],
+      update: async (ns, patch) => {
+        assert.equal(ns, 'llm-pi-ai')
+        piAiState.user = mergeDeep(piAiState.user, patch)
+        piAiState.revision += 1
+        emit('settings/document-updated', ns, piAiState.revision)
+      },
+      mutate: async (ns, ops) => {
+        assert.equal(ns, 'llm-pi-ai')
+        for (const op of ops) {
+          if (op.op === 'set' && op.path.join('.') === 'providers.omnimux.apiKeyEnv') {
+            piAiState.user.providers.omnimux.apiKeyEnv = op.value
+          }
+        }
+        piAiState.revision += 1
+        emit('settings/document-updated', ns, piAiState.revision)
+      },
+    }
+
+    const registeredRoutes = new Map()
+    const webServer = {
+      register(route) {
+        registeredRoutes.set(route.path, route)
+        return () => registeredRoutes.delete(route.path)
+      },
+    }
+
+    const sampleKey = 'sk-' + 'a'.repeat(48)
+    const originalFetch = globalThis.fetch
+    let createCalls = 0
+    globalThis.fetch = async (url, init = {}) => {
+      const target = String(url)
+      if (target.endsWith('/api/user/self')) {
+        return new Response(JSON.stringify({ success: true, data: { id: 7, username: 'ada', display_name: 'Ada' } }), { status: 200 })
+      }
+      if (target.includes('/api/token/?')) {
+        return new Response(JSON.stringify({
+          success: true,
+          data: [{ id: 101, name: 'chat', status: 1, expired_time: -1, remain_quota: 0, unlimited_quota: true }],
+        }), { status: 200 })
+      }
+      if (target.endsWith('/api/token/101')) {
+        return new Response(JSON.stringify({
+          success: true,
+          data: { id: 101, name: 'chat', status: 1, expired_time: -1, remain_quota: 0, unlimited_quota: true },
+        }), { status: 200 })
+      }
+      if (target.endsWith('/api/token/101/key') && init.method === 'POST') {
+        return new Response(JSON.stringify({ success: true, data: { key: sampleKey } }), { status: 200 })
+      }
+      if (target.endsWith('/api/token/') && init.method === 'POST') {
+        createCalls += 1
+        return new Response(JSON.stringify({ success: false }), { status: 500 })
+      }
+      return new Response(JSON.stringify({ success: false }), { status: 404 })
+    }
+
+    const disposers = []
+    try {
+      apply({
+        tools: { register() {} },
+        provide() {},
+        get(name) {
+          if (name === 'settings') return settings
+          if (name === 'credentials') return credentials
+          if (name === 'webServer') return webServer
+          if (name === 'connection') return { requestRejection: () => undefined }
+          return undefined
+        },
+        on,
+        emit,
+        effect(factory) {
+          const cleanup = factory()
+          if (typeof cleanup === 'function') disposers.push(cleanup)
+        },
+      }, {
+        siteBaseUrl: 'https://omnimux.ai',
+        official: { mount: false },
+        catalog: { remote: false },
+      })
+
+      await new Promise((resolve) => setTimeout(resolve, 60))
+
+      const afterBoot = effectivePiAi()
+      // Composer list excluded seed-evolving (hidden) and gemini-4-argon (selectable: false)
+      assert.deepEqual(afterBoot.providers.omnimux.models.map((row) => row.id), ['gemini-3.8-flash'])
+      assert.equal(afterBoot.providers.omnimux.apiKeyEnv, 'OMNIMUX_CLOUD_API_KEY')
+      assert.equal(credValues.get('OMNIMUX_CLOUD_API_KEY'), sampleKey)
+      assert.deepEqual(afterBoot.providers['openai-codex'].models.map((row) => row.id), ['gpt-5.3-codex'])
+      assert.equal(createCalls, 0)
+
+      // Explicit OMNIMUX_API_KEY supersedes cloud managed credential
+      await credentials.set('OMNIMUX_API_KEY', 'sk-' + 'b'.repeat(48))
+      await new Promise((resolve) => setTimeout(resolve, 40))
+      assert.equal(effectivePiAi().providers.omnimux.apiKeyEnv, 'OMNIMUX_API_KEY')
+      assert.equal(credValues.has('OMNIMUX_CLOUD_API_KEY'), false)
+
+      // Removing explicit key falls back to cloud account binding automatically
+      await credentials.unset('OMNIMUX_API_KEY')
+      await new Promise((resolve) => setTimeout(resolve, 40))
+      assert.equal(effectivePiAi().providers.omnimux.apiKeyEnv, 'OMNIMUX_CLOUD_API_KEY')
+      assert.equal(credValues.get('OMNIMUX_CLOUD_API_KEY'), sampleKey)
+
+      // Logout clears managed key and restores OMNIMUX_API_KEY
+      const logoutRoute = registeredRoutes.get('/omnimux/auth/logout')
+      assert.ok(logoutRoute)
+      let responseStatus = 0
+      const fakeRes = {
+        writableEnded: false,
+        headersSent: false,
+        writeHead(code) { responseStatus = code },
+        end() { fakeRes.writableEnded = true },
+        once() {},
+        removeListener() {},
+      }
+      const logoutReq = Object.assign(Readable.from([]), {
+        method: 'POST',
+        url: '/omnimux/auth/logout',
+        headers: {},
+      })
+      await logoutRoute.handler(logoutReq, fakeRes)
+      assert.equal(responseStatus, 200)
+      assert.equal(effectivePiAi().providers.omnimux.apiKeyEnv, 'OMNIMUX_API_KEY')
+      assert.equal(credValues.has('OMNIMUX_CLOUD_API_KEY'), false)
+    } finally {
+      globalThis.fetch = originalFetch
+      for (const dispose of disposers) dispose()
+      for (const [k, v] of Object.entries(savedEnv)) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+      rmSync(tempHome, { recursive: true, force: true })
+    }
   })
 })

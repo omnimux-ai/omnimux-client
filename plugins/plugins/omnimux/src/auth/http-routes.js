@@ -85,6 +85,15 @@ export function createAuthDispatcher(deps) {
   let loginGeneration = 0
   let credentialMutation = Promise.resolve()
 
+  async function runCloudAuthChanged(reason) {
+    if (typeof deps.onCloudAuthChanged !== 'function') return
+    try {
+      await deps.onCloudAuthChanged(reason)
+    } catch (error) {
+      console.warn(`[omnimux] cloud auth sync failed (${reason}):`, error instanceof Error ? error.message : String(error))
+    }
+  }
+
   function deviceRequestSignal(signal, timeoutMs = 10_000) {
     const deadline = AbortSignal.timeout(timeoutMs)
     return signal ? AbortSignal.any([signal, deadline]) : deadline
@@ -140,6 +149,11 @@ export function createAuthDispatcher(deps) {
     if (method === 'GET' && path === '/omnimux/auth/status') {
       const loaded = await identity.load({ verify: url.searchParams.get('verify') === '1' })
       deps.onIdentityChanged?.()
+      if (loaded.kind === 'token_invalid') {
+        void runCloudAuthChanged('token-invalid')
+      } else if (loaded.body?.logged_in === true) {
+        void runCloudAuthChanged('status-logged-in')
+      }
       const status = loaded.kind === 'token_invalid' ? 401 : loaded.kind === 'self_failed' ? 502 : 200
       return { status, body: loaded.body }
     }
@@ -149,6 +163,9 @@ export function createAuthDispatcher(deps) {
       try {
         if (!deps.modelKeys) return { status: 503, body: { code: 'official-credential-unavailable', error: '分析凭据服务不可用，请重新打开应用' } }
         const body = method === 'GET' ? await deps.modelKeys.list() : await deps.modelKeys.select(req.body?.id)
+        if (method === 'POST') {
+          await runCloudAuthChanged('model-key-selected')
+        }
         return { status: 200, body }
       } catch (error) {
         return { status: error instanceof OmnimuxError ? error.status || 503 : 503,
@@ -238,6 +255,7 @@ export function createAuthDispatcher(deps) {
           }
         }
         deps.onIdentityChanged?.()
+        await runCloudAuthChanged('login')
         return {
           status: 200,
           body: publicStatus({
@@ -262,6 +280,7 @@ export function createAuthDispatcher(deps) {
       deps.pending.clear()
       await mutateCredential(() => deps.store.unset())
       deps.onIdentityChanged?.()
+      await runCloudAuthChanged('logout')
       return { status: 200, body: publicStatus({ loggedIn: false, verified: null, siteBaseUrl }) }
     }
 

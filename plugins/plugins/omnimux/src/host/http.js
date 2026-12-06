@@ -52,6 +52,7 @@ export function mountHubHttp(httpCtx, deps) {
     clientName: deps.clientName,
     identity: deps.identity,
     onIdentityChanged: deps.onIdentityChanged,
+    onCloudAuthChanged: deps.onCloudAuthChanged,
     modelKeys: deps.modelKeys,
     capabilities: {
       identity: true,
