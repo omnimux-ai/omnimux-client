@@ -32,6 +32,7 @@ async function compileClientUiBundle() {
         export { BotInspector } from './inspector.jsx'
         export { TaskHeaderBar, TaskActionDock } from './TaskHeaderBar.jsx'
         export { BotFormModal, DeleteBotConfirmModal, GroupFormModal, errorKey } from './commands.jsx'
+        export { LocalAgentsPanel } from './LocalAgentsPanel.jsx'
         export { TeamSettingsDialog } from './TeamSettingsDialog.jsx'
         export { zh, en } from './locales.js'
         export { default as stylesCss } from './styles.css'
@@ -112,6 +113,19 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
   const { act } = React
   const { createRoot } = require('react-dom/client')
 
+  const defaultLocalAgents = () => ({
+    builtIn: [
+      { route: 'local-claude-code', id: 'local-claude-code', name: 'Claude Code', kind: 'claude', cmd: 'claude', available: true, signedIn: true, version: { short: '2.1.0' }, executable: '/usr/local/bin/claude', signIn: 'claude auth login' },
+      { route: 'local-codex-cli', id: 'local-codex-cli', name: 'Codex CLI', kind: 'codex', cmd: 'codex', available: true, signedIn: false, version: { short: '0.9.0' }, executable: '/usr/local/bin/codex', signIn: 'codex login' },
+      { route: 'local-gemini-cli', id: 'local-gemini-cli', name: 'Gemini CLI', kind: 'acp', cmd: 'gemini', available: false, signedIn: null, signIn: '' },
+    ],
+    custom: [],
+    profiles: [],
+    retiredProfiles: [],
+    dirs: ['/usr/local/bin'],
+    refreshedAt: 1700000000000,
+  })
+
   const db = initialSnapshot
     ? {
         readOnly: false,
@@ -120,6 +134,7 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
         pausedWorks: [],
         waiting: {},
         approvals: [],
+        localAgents: defaultLocalAgents(),
         ...structuredClone(initialSnapshot),
       }
     : {
@@ -138,6 +153,7 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
         pausedWorks: [],
         waiting: {},
         approvals: [],
+        localAgents: defaultLocalAgents(),
       }
 
   const reportContents = new Map()
@@ -245,6 +261,19 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
         selectable: false,
         needsKey: true,
         reasoning: { efforts: [{ id: 'high', name: 'High' }] },
+      },
+      {
+        ref: 'local-claude-code/sonnet',
+        label: 'Claude Code (Sonnet)',
+        selectable: true,
+        isLocal: true,
+      },
+      {
+        ref: 'local-codex-cli/gpt-5-codex',
+        label: 'Codex CLI (GPT-5 Codex)',
+        selectable: true,
+        isLocal: true,
+        reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] },
       },
     ],
     agentPresets: [
@@ -469,6 +498,69 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
     }
     if (pathStr === '/omnimux/bots/private-archives' && (options.method ?? 'GET') === 'GET') {
       return Response.json({ ok: true, result: { archives: structuredClone(db.privateArchives ?? []) } })
+    }
+    const urlPath = pathStr.split('?')[0]
+    if (urlPath === '/omnimux/bots/local-agents' && (options.method ?? 'GET') === 'GET') {
+      return Response.json({ ok: true, result: structuredClone(db.localAgents) })
+    }
+    if (urlPath === '/omnimux/bots/local-agents/refresh' && options.method === 'POST') {
+      db.localAgents.refreshedAt = Date.now()
+      events.emit('omnimux:bots-local-agents-changed')
+      return Response.json({ ok: true, result: structuredClone(db.localAgents) })
+    }
+    if (urlPath === '/omnimux/bots/local-agents/models' && (options.method ?? 'GET') === 'GET') {
+      return Response.json({ ok: true, result: { models: [{ id: 'default', name: 'CLI default' }] } })
+    }
+    if (urlPath === '/omnimux/bots/local-agents/custom' && options.method === 'POST') {
+      const id = `custom-${++seq}`
+      const entry = {
+        id,
+        route: `local-acp-${id}`,
+        name: parsedBody.name,
+        command: parsedBody.command,
+        args: typeof parsedBody.args === 'string' && parsedBody.args.trim() ? parsedBody.args.trim().split(/\s+/) : [],
+        available: true,
+      }
+      db.localAgents.custom = [...(db.localAgents.custom ?? []), entry]
+      events.emit('omnimux:bots-local-agents-changed')
+      return Response.json({ ok: true, result: { entry, ...structuredClone(db.localAgents) } })
+    }
+    const delCustomMatch = /^\/omnimux\/bots\/local-agents\/custom\/([^/]+)$/.exec(urlPath)
+    if (delCustomMatch && options.method === 'DELETE') {
+      const id = decodeURIComponent(delCustomMatch[1])
+      db.localAgents.custom = (db.localAgents.custom ?? []).filter(c => c.id !== id && c.route !== id)
+      events.emit('omnimux:bots-local-agents-changed')
+      return Response.json({ ok: true, result: { deletedId: id, ...structuredClone(db.localAgents) } })
+    }
+    if (urlPath === '/omnimux/bots/local-agents/profiles' && options.method === 'POST') {
+      const slug = String(parsedBody.name ?? 'prof').toLowerCase().replace(/[^a-z0-9_-]+/gu, '-') || `p-${++seq}`
+      if (parsedBody.env && ('PATH' in parsedBody.env)) {
+        return Response.json({ ok: false, code: 'local-agent/invalid' }, { status: 400 })
+      }
+      const route = `${parsedBody.baseRoute}@${slug}`
+      if ((db.localAgents.retiredProfiles ?? []).includes(route)) {
+        return Response.json({ ok: false, code: 'local-agent/conflict' }, { status: 409 })
+      }
+      const profile = {
+        id: slug,
+        route,
+        baseRoute: parsedBody.baseRoute,
+        name: parsedBody.name,
+        configDir: parsedBody.configDir || `/tmp/cli-profiles/${slug}`,
+        available: true,
+        signIn: `${parsedBody.baseRoute === 'local-codex-cli' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR'}=${parsedBody.configDir || `/tmp/cli-profiles/${slug}`} ${parsedBody.baseRoute === 'local-codex-cli' ? 'codex login' : 'claude auth login'}`,
+      }
+      db.localAgents.profiles = [...(db.localAgents.profiles ?? []), profile]
+      events.emit('omnimux:bots-local-agents-changed')
+      return Response.json({ ok: true, result: { profile, ...structuredClone(db.localAgents) } })
+    }
+    const delProfMatch = /^\/omnimux\/bots\/local-agents\/profiles\/([^/]+)$/.exec(urlPath)
+    if (delProfMatch && options.method === 'DELETE') {
+      const route = decodeURIComponent(delProfMatch[1])
+      db.localAgents.profiles = (db.localAgents.profiles ?? []).filter(p => p.route !== route && p.id !== route)
+      db.localAgents.retiredProfiles = [...new Set([...(db.localAgents.retiredProfiles ?? []), route])]
+      events.emit('omnimux:bots-local-agents-changed')
+      return Response.json({ ok: true, result: { deletedRoute: route, ...structuredClone(db.localAgents) } })
     }
     const archiveReleaseMatch = /^\/omnimux\/bots\/private-archives\/([^/]+)\/release$/.exec(pathStr)
     if (archiveReleaseMatch && options.method === 'POST') {
@@ -780,6 +872,8 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
         })
       }
     },
+    React,
+    createRoot,
   }
 }
 
@@ -1003,13 +1097,16 @@ test('5-tab BotInspector switches tabs, renders M4/M5 live controls and M6 place
   assert.match(h.container.textContent, /第 1 段/)
   assert.match(h.container.textContent, /第 2 段/)
 
-  // Check Settings tab -> live M5 privacy controls & M6 placeholder
+  // Check Settings tab -> live M5 privacy controls & live M6 local-agents engine card
   await h.act(async () => { tabs[4].click() })
   await h.flush()
   assert.equal(h.container.textContent.includes('M5 阶段接入'), false)
+  assert.equal(h.container.textContent.includes('M6 阶段启用'), false)
   assert.match(h.container.textContent, /隐私隔离/)
   assert.match(h.container.textContent, /团队设置/)
-  assert.match(h.container.textContent, /M6 阶段启用/)
+  assert.match(h.container.textContent, /本地智能体/)
+  assert.match(h.container.textContent, /内置模型/)
+  assert.match(h.container.textContent, /配置本地智能体/)
 
   // Error key coverage check
   assert.equal(h.ui.errorKey('forbidden'), 'forbidden')
@@ -3771,4 +3868,162 @@ test('M5 navigate preserves session rotation and BotInspector reveal when archiv
   setMounted('s-other')
   navigate('s-stale', { details: true, from: 's-old' })
   assert.deepEqual(openedSessions, ['s-new'])
+})
+
+test('M6 LocalAgentsPanel, plugins.detail.section subject guard, TeamSettingsDialog tabs, and private local CLI disclosure', async t => {
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        {
+          id: 'bot-main',
+          name: '主助理',
+          sessionId: 's-main',
+          workDir: '/projects/launch',
+          model: 'deepseek/deepseek-chat',
+          effort: 'medium',
+          permission: 'ask',
+          segments: [],
+          tasks: [],
+        },
+        {
+          id: 'bot-priv-local',
+          name: '本地审校',
+          private: true,
+          sessionId: 's-priv-local',
+          workDir: '/private/vault',
+          model: 'local-claude-code/sonnet',
+          permission: 'ask',
+          segments: [],
+          tasks: [],
+        },
+      ],
+      mainBotIds: ['bot-main'],
+      sections: [],
+      rooms: [],
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-main', 's-priv-local'],
+      blockedSessionIds: [],
+    },
+  })
+  await h.mount()
+
+  // 1. BotInspector for private local CLI Bot shows disclosure notice, hides effort, disables agentPreset
+  const privRow = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes('本地审校'))
+  assert.ok(privRow)
+  await h.act(async () => { privRow.click() })
+  await h.flush()
+  const settingsTab = [...h.container.querySelectorAll('[role="tab"]')].find(tab => tab.textContent.includes('设置'))
+  await h.act(async () => { settingsTab.click() })
+  await h.flush()
+  assert.match(h.container.textContent, /本地智能体/)
+  assert.match(h.container.textContent, /Claude Code/)
+  assert.match(h.container.textContent, /隐私 Bot 的内置文件与 Shell 隔离不覆盖本地 CLI 自带工具/)
+  assert.equal(Boolean(h.container.querySelector('[aria-label="思考强度"]')), false)
+  const presetControl = h.container.querySelector('[aria-label="智能体预设"]')
+  assert.ok(presetControl)
+  assert.equal(presetControl.getAttribute('aria-disabled') === 'true' || presetControl.disabled === true, true)
+  assert.match(h.container.textContent, /本地 CLI 模式不使用代理预设/)
+
+  // 2. Clicking "配置本地智能体" opens TeamSettingsDialog directly on the Local Agents tab
+  const manageBtn = [...h.container.querySelectorAll('button')].find(b => b.textContent.includes('配置本地智能体'))
+  assert.ok(manageBtn)
+  await h.act(async () => { manageBtn.click() })
+  await h.waitFor(() => Boolean(h.dom.window.document.querySelector('[role="dialog"] .omx-local-agents-panel')?.textContent?.includes('Claude Code')))
+  const dialog = h.dom.window.document.querySelector('[role="dialog"]')
+  assert.match(dialog.textContent, /Claude Code/)
+  assert.match(dialog.textContent, /Codex CLI/)
+  assert.match(dialog.textContent, /2\.1\.0/)
+  assert.match(dialog.textContent, /待登录/)
+
+  // Toggle "显示全部 (3)" to inspect unavailable Gemini CLI too
+  const showAllBtn = [...dialog.querySelectorAll('button')].find(b => b.textContent.includes('显示全部'))
+  assert.ok(showAllBtn)
+  await h.act(async () => { showAllBtn.click() })
+  await h.flush()
+  assert.match(dialog.textContent, /Gemini CLI/)
+
+  // Refresh scan
+  const refreshBtn = [...dialog.querySelectorAll('button')].find(b => b.textContent.includes('刷新检测'))
+  await h.act(async () => { refreshBtn.click() })
+  await h.waitFor(() => h.requests.some(r => r.path === '/omnimux/bots/local-agents/refresh' && r.method === 'POST'))
+
+  // Add and retire an Isolated Profile (with ConfirmModal)
+  const profNameInput = dialog.querySelector('input[aria-label="Profile 名称"]')
+  assert.ok(profNameInput)
+  const setInputValue = (el, value) => {
+    const prev = el.value
+    el.value = value
+    if (el._valueTracker) el._valueTracker.setValue(prev === value ? `${value}__reset` : prev)
+    el.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }))
+  }
+  await h.act(async () => { setInputValue(profNameInput, 'WorkProfile') })
+  const addProfBtn = [...dialog.querySelectorAll('button')].find(b => b.textContent.includes('新建 Profile'))
+  await h.act(async () => { addProfBtn.click() })
+  await h.waitFor(() => dialog.textContent.includes('local-codex-cli@workprofile'))
+
+  // Add and remove Custom ACP CLI (with ConfirmModal)
+  const customNameInput = dialog.querySelector('input[aria-label="显示名称"]')
+  const customCmdInput = dialog.querySelector('input[aria-label="可执行命令"]')
+  await h.act(async () => {
+    setInputValue(customNameInput, 'MyACP')
+    setInputValue(customCmdInput, 'my-acp-bin')
+  })
+  const addCustomBtn = [...dialog.querySelectorAll('button')].find(b => b.textContent.includes('添加自定义 CLI'))
+  await h.act(async () => { addCustomBtn.click() })
+  await h.waitFor(() => dialog.textContent.includes('MyACP'))
+  assert.equal(h.dom.window.document.body.textContent.includes('\u00b7'), false)
+
+  // Delete Custom ACP CLI via ConfirmModal
+  const delButtons = [...dialog.querySelectorAll('button[aria-label="删除"]')]
+  assert.ok(delButtons.length >= 2)
+  await h.act(async () => { delButtons.at(-1).click() })
+  await h.flush()
+  const confirmDel = [...h.dom.window.document.querySelectorAll('button')].filter(b => b.textContent.trim() === '删除').at(-1)
+  assert.ok(confirmDel)
+  await h.act(async () => { confirmDel.click() })
+  await h.waitFor(() => !dialog.textContent.includes('MyACP'))
+
+  // Close dialog and verify plugins.detail.section subject guard via compiled LocalAgentsPanel
+  const closeBtn = dialog.querySelector('button[aria-label="关闭"], button[aria-label="Close"]') ?? [...dialog.querySelectorAll('button')].find(b => b.textContent.includes('关闭'))
+  if (closeBtn) {
+    await h.act(async () => { closeBtn.click() })
+    await h.flush()
+  }
+
+  const slotRoot = h.dom.window.document.createElement('div')
+  h.dom.window.document.body.appendChild(slotRoot)
+  const reactRoot = h.createRoot(slotRoot)
+  const zhDict = new Map(Object.entries(h.ui.zh))
+  const enDict = new Map(Object.entries(h.ui.en))
+  await h.act(async () => {
+    reactRoot.render(h.React.createElement(h.ui.LocalAgentsPanel, {
+      subject: { kind: 'bundle', pkg: { name: 'unrelated-plugin' } },
+      botsClient: h.client,
+      t: k => zhDict.get(k) ?? k,
+    }))
+  })
+  assert.equal(slotRoot.innerHTML, '')
+
+  await h.act(async () => {
+    reactRoot.render(h.React.createElement(h.ui.LocalAgentsPanel, {
+      subject: { kind: 'bundle', pkg: { name: 'omnimux-bots' } },
+      botsClient: h.client,
+      t: k => enDict.get(k) ?? k,
+    }))
+  })
+  await h.waitFor(() => slotRoot.textContent.includes('Claude Code'))
+  assert.match(slotRoot.textContent, /Detected Local CLIs/)
+  assert.equal(slotRoot.textContent.includes('\u00b7'), false)
+  await h.act(async () => { reactRoot.unmount() })
+  slotRoot.remove()
+
+  // Verify M6 error keys map properly
+  assert.equal(h.ui.errorKey('local-agent/invalid'), 'invalid')
+  assert.equal(h.ui.errorKey('local-agent/conflict'), 'conflict')
+  assert.equal(h.ui.errorKey('local-agent/forbidden'), 'forbidden')
+  assert.equal(h.ui.errorKey('local-agent/busy'), 'busy')
+  assert.equal(h.ui.errorKey('local-agent/not-found'), 'stale')
+  assert.equal(h.ui.errorKey('local-agent/unavailable'), 'unavailable')
 })

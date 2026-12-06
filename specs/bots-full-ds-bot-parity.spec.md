@@ -153,9 +153,17 @@
        3. **未引号花括号展开拒收**：拒绝任何包含 `~`、`$`、`/`、`\` 或 `..` 的未加引号花括号展开（如 `{1..9}`、`{..,x}`、`{a/b,c}`、`{$A,b}`、`{~+,a}`）；仅放行不含上述字符的简单局部文件名/扩展名花括号（如 `docs/{a,b}.txt`、`ls {sub,docs}`）。
      - **默认拒绝项**：其余未列举二进制（如 `ed`/`sqlite3`/`ex`/`vi`/`gdb`/`sed`/`tar`/`git`/`script` 等）、子 Shell 解释器、动态求值、TTY/历史修改器（`stty`/`bind`/`fc`/`history`、`terminal_send` `!` 历史展开）以及控制/退格/Tab/ESC 编辑字节（`terminal_send` 仅允许 `\n` 与可打印 UTF-8，`bash`/`pwsh` 仅额外允许 `\t` 与 `\r\n`）一律 fail-closed 拦截。
 
+### 3.6 M6 本地 CLI 智能体接入、隔离 Profile 与审批桥契约
+
+- **纯传输层复用（`src/vendor/local-agents/*`）与 ASAR 独立执行**：按 Apache-2.0 §4(b) 纳入 `lines.js`、`jsonrpc.js`、`mcp.js`、`mcp-stdio.js`（共 4 个纯传输模块，登记至 `license-registry.json` 与 `omnimux-bots/LICENSE`），保留 `mcp-stdio.js` 零相对导入以支持 `app.asar` 环境下解压至 `0o700` 临时目录由外部 CLI 启动的 `node` 直接执行。
+- **三类驱动、惰性探测与隔离边界**：
+  1. `ClaudeEngine`（`stream-json`）、`CodexEngine`（`app-server --listen stdio://`，单会话独立进程）与 `AcpEngine`（22 个内置 CLI + 自定义 `local-acp-<id>`，支持 `http -> stdio -> none` MCP 降级），统一以 `omnimux_bots` 作为回环 MCP 服务器标识。
+  2. 插件启动与 `listModels()` 零子进程探测；显式探测使用隔离 `probeEnv` 与进程组超时清理；运行时 `cleanEnv()` 剥离宿主密钥与内部变量；隔离 Profile（`CLAUDE_CONFIG_DIR` / `CODEX_HOME`）禁止目录重叠与危险 env，删除后写入 `retiredProfiles` 防重绑。
+  3. 仅用户可切换 Bot 引擎并自动触发分段换段（同时清空不适用的 `extraDirs` 与 `agentPreset`）；`omnimux_bot_approve_cli_action` 成为第 28 个团队工具，严格校验证据源、`allow_once` 选项存在性、`{ "decision": "allow" }` JSON 响应与回传时只读权限，并向隐私 Bot 用户显式揭示本地 CLI 自带工具不受隐私 Bot 文件/Shell 守卫约束。
+
 ---
 
-## 4. 跨里程碑验收标准（AC-1 至 AC-9）
+## 4. 跨里程碑验收标准（AC-1 至 AC-10）
 
 每个垂直里程碑 PR 合并前，须跑通仓内全部自动化门禁、Node 24 `dist:mac-smoke` 打包，并在隔离桌面应用中使用免密钥 Mock 模型通过 `app/scripts/verify-desktop-acceptance.mjs` 校验（绑定最终 HEAD SHA 与 `inputsSha256`，`status: "verified"`，`0` 意外浏览器错误，覆盖亮/暗双主题、打开态浮层与 `390px` 窄屏）：
 
@@ -167,9 +175,8 @@
 - **AC-6（M2 · 1v1 协作与后台任务闭环）**：Main Bot 并发调用 `omnimux_bot_delegate` 派活（`#W1`、`#W2`），验证 `ask_back` 挂起让回合（D4）与 `answer_work` 恢复、零唤醒 `omnimux_bot_note` 仅在下一次唤醒第 1 步附带并在 `user/message` 后 ack（D1）、前台忙态自动派生 `bot-handoff`、`TaskHeaderBar` 展示活跃任务/停滞暂停「继续」/隐藏审批卡片，以及 `omnimux_bot_task_send/stop/list/read` 闭环。
 - **AC-7（M3 · 多 Bot 群聊协作与主视图）**：切入 `omnimux-bots:room` 主视图时首页左侧 Bots / 群聊 / 项目栏保持展开；用户发言与 `@` 补全按 `resolveUserInvite` 唤醒；Bot 正文 `@Name` 仅高亮不自动唤醒（零回声）；群内委派按 `room_work` 栅栏汇总；`room-reports` 在群轮次与审批落定后原子回报发起方；`group_task` / `group_todo` / `group_goal` 实时更新；`omnimux_bot_group_delete` 触发 `confirm: true`；隐藏成员审批与「全部停止」生效。
 - **AC-8（M4 · 分层记忆、管家与跨段检索）**：个人/群/团队三层记忆通过 `pending.json` 原子发布并可在 `MemoryPanel` 执行单条撤销与整理整批撤销；`agent/pre-step` 生效 4 层读取（含 2% 上限与 BM25 召回）；`omnimux_bot_remember` 拦截密钥与 14 天重复写入；长对话触发检查点或原子换段交接包（零 LLM 确认）；`omnimux_bot_read_own_chat` 通过 FTS5 精确找回旧段与 `call_id` 工具输出。
-- **AC-9（M5 隐私单向隔离与 M6 本地 CLI 智能体）**：
-  - **M5（AC-9a）**：仅用户 HTTP 可开启 `private`；禁任 Main Bot、禁入群、零 `extraDirs`、目录非重叠与 `realBeyond` 软链逃逸拦截；其他 Bot 文件/Shell/搜索/会话工具无法触及隐私目录/记忆/Session ID/共享 DB；隐私 Bot 外发外写强制弹审批并做 TOCTOU 二次校验；删除隐私 Bot 后 `privateArchives` 持续屏蔽直到团队设置二次确认解除。
-  - **M6（AC-9b）**：支持免密钥本地 Fake CLI（Claude `stream-json` / Codex JSON-RPC / ACP stdio）探测、`cleanEnv()` 隔离、增量对话、`LOCAL_AGENT_SESSION_LOST` 换段、回环 HTTP/stdio MCP 鉴权与团队工具调用，以及 `omnimux_bot_approve_cli_action` 审批桥接。
+- **AC-9（M5 · 隐私单向隔离）**：仅用户 HTTP 可开启 `private`；禁任 Main Bot、禁入群、零 `extraDirs`、目录非重叠与 `realBeyond` 软链逃逸拦截；其他 Bot 文件/Shell/搜索/会话工具无法触及隐私目录/记忆/Session ID/共享 DB；隐私 Bot 外发外写强制弹审批并做 TOCTOU 二次校验；删除隐私 Bot 后 `privateArchives` 持续屏蔽直到团队设置二次确认解除。
+- **AC-10（M6 · 本地 CLI 智能体接入）**：支持免密钥本地 Fake CLI（Claude `stream-json` / Codex JSON-RPC / ACP stdio）探测、`cleanEnv()` 隔离、增量对话、`LOCAL_AGENT_SESSION_LOST` 换段、回环 HTTP/stdio MCP 鉴权与团队工具调用，以及 `omnimux_bot_approve_cli_action` 审批桥接。
 
 ---
 

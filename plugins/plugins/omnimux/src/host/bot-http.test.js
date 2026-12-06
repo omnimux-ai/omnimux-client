@@ -398,6 +398,9 @@ test('M5 SM2 private-archives subroutes enforce owner auth, sameOrigin, confirme
   const qa = setup({
     handleHttpRequest({ method, subpath, body }) {
       seen.push({ method, subpath, body })
+      if (body?.failWith) {
+        throw Object.assign(new Error(`Simulated ${body.failWith}`), { code: body.failWith })
+      }
       if (method === 'GET' && subpath === 'private-archives') {
         return { archives: [...archives] }
       }
@@ -476,5 +479,25 @@ test('M5 SM2 private-archives subroutes enforce owner auth, sameOrigin, confirme
   assert.equal(released.status, 200)
   assert.equal(released.body.result.releasedId, 'arch-1')
   assert.equal(seen.length, 5)
+
+  // Verify M6 local-agent & timeout HTTP status mappings
+  for (const [code, expected] of [
+    ['local-agent/invalid', 400],
+    ['local-agent/forbidden', 403],
+    ['local-agent/not-found', 404],
+    ['local-agent/conflict', 409],
+    ['local-agent/busy', 409],
+    ['local-agent/unavailable', 503],
+    ['timeout', 504],
+  ]) {
+    const errRes = await qa.request({
+      targetRoute: qa.prefixRoute,
+      method: 'POST',
+      url: '/omnimux/bots/bots/bot-1',
+      headers: { origin: ORIGIN, 'content-type': 'application/json' },
+      chunks: [JSON.stringify({ failWith: code })],
+    })
+    assert.equal(errRes.status, expected)
+  }
   qa.dispose()
 })

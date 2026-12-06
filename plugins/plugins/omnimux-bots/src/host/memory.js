@@ -549,6 +549,19 @@ export function install(rt) {
     if (!model) {
       throw createCodedError(`No model is configured for Bot ${bot.name ?? bot.id}.`, 'unavailable')
     }
+    const provider = splitRef(model)?.provider
+    if (provider && rt.isLocalAgentRoute?.(provider) && typeof rt.localAgentAsk === 'function') {
+      try {
+        const text = await rt.localAgentAsk(bot, systemPrompt, prompt, { ...tag, botId: bot.id, route: provider })
+        if (typeof text !== 'string' || text.trim() === '') {
+          throw createCodedError('Local CLI auxiliary completion returned empty output.', 'unavailable')
+        }
+        return text
+      } catch (err) {
+        if (err?.code === 'unavailable') throw err
+        throw createCodedError(err?.message ?? String(err), 'unavailable')
+      }
+    }
     return completeWithModel(model, systemPrompt, prompt, { ...tag, botId: bot.id })
   }
 

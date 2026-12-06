@@ -2,6 +2,7 @@ import { createBotClient, bindComposerBlocks, ownSession } from './store.js'
 import { BotDetailsAction, BotTree } from './tree.jsx'
 import { BotInspector } from './inspector.jsx'
 import { GroupChatView } from './GroupChatView.jsx'
+import { LocalAgentsPanel } from './LocalAgentsPanel.jsx'
 import { TaskActionDock, TaskHeaderBar } from './TaskHeaderBar.jsx'
 import { NS, zh, en } from './locales.js'
 import { bindBotConversationPresentation } from './conversation-presentation.js'
@@ -81,6 +82,9 @@ export function apply(ctx) {
   ctx.effect(() => ctx.slots.inject('omnimux.bots.tree', () => ctx.slots.register({
     name: 'omnimux.bots.tree', id: 'omnimux-bots', locale: NS, inject: injectData,
   }, BotTree)), 'omnimux-bots: sidebar tree')
+  ctx.effect(() => ctx.slots.inject('plugins.detail.section', () => ctx.slots.register({
+    name: 'plugins.detail.section', id: 'omnimux-bots:local-agents', locale: NS, inject: injectData,
+  }, LocalAgentsPanel)), 'omnimux-bots: local agents plugin detail')
   ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main', key: ROOM_PANEL_ID, id: ROOM_PANEL_ID, locale: NS, inject: injectData,
   }, GroupChatView)), 'omnimux-bots: group chat main view')

@@ -19,7 +19,7 @@ function sameSelection(a, b) {
     && (a.reasoningEffort ?? undefined) === (b.reasoningEffort ?? undefined)
 }
 
-export function createRuntimeConfig(ctx, { getState, warn = (msg, err) => ctx.logger?.warn?.(msg, err) } = {}) {
+export function createRuntimeConfig(ctx, { getState, isLocalAgentRoute, warn = (msg, err) => ctx.logger?.warn?.(msg, err) } = {}) {
   let selecting = Promise.resolve()
 
   const bridge = () => ctx.get?.('omnimuxBotLlmBridge')
@@ -74,6 +74,10 @@ export function createRuntimeConfig(ctx, { getState, warn = (msg, err) => ctx.lo
     const reasoning = await reasoningOf(ref)
     const efforts = reasoning?.efforts ?? []
     if (efforts.length === 0) {
+      const route = splitModelRef(ref)
+      if (route?.provider && isLocalAgentRoute?.(route.provider) === true) {
+        throw new BotError('invalid', `Model ${ref} does not advertise reasoning effort levels.`)
+      }
       if (EFFORT_LEVELS.includes(normalizeKey(wanted))) return normalizeKey(wanted)
       throw new BotError('invalid', `Model ${ref} does not advertise reasoning effort levels.`)
     }

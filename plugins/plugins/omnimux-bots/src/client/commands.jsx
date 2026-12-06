@@ -57,7 +57,12 @@ export function errorKey(code) {
   if (code === 'memory/failed') return 'memoryFailed'
   if (code === 'memory/unreadable') return 'memoryUnreadable'
   if (code === 'stale' || code === 'not-found' || code === 'closed') return 'stale'
-  if (code === 'invalid' || code === 'body-too-large') return 'invalid'
+  if (code === 'invalid' || code === 'body-too-large' || code === 'local-agent/invalid') return 'invalid'
+  if (code === 'local-agent/conflict') return 'conflict'
+  if (code === 'local-agent/forbidden') return 'forbidden'
+  if (code === 'local-agent/busy') return 'busy'
+  if (code === 'local-agent/not-found') return 'stale'
+  if (code === 'local-agent/unavailable' || code === 'timeout') return 'unavailable'
   if (code === 'network' || code === 'unknown-delivery' || code === 'creation-unknown') return 'unknown'
   return 'failedAction'
 }
@@ -140,7 +145,7 @@ export function BotFormModal({
   const [brief, setBrief] = useState('')
 
   const [catalogs, setCatalogs] = useState({ models: [], agentPresets: [], permissions: { options: [] } })
-  const [loadingCatalogs, setLoadingCatalogs] = useState(false)
+  const [loadingCatalogs, setLoadingCatalogs] = useState(() => Boolean(open && typeof readCatalogs === 'function'))
 
   useEffect(() => {
     if (!open || typeof readCatalogs !== 'function') return
@@ -187,11 +192,13 @@ export function BotFormModal({
     () => (catalogs.models ?? []).find(item => item.ref === model),
     [catalogs.models, model],
   )
+  const isLocalModel = Boolean(model && (model.startsWith('local-') || selectedModelMeta?.isLocal === true))
+  const hideEffort = isLocalModel && !(selectedModelMeta?.reasoning?.efforts?.length > 0)
 
   const effortOptions = useMemo(() => {
     const raw = selectedModelMeta?.reasoning?.efforts?.length
       ? selectedModelMeta.reasoning.efforts
-      : EFFORT_LEVELS.map(id => ({ id, name: id }))
+      : (isLocalModel ? [] : EFFORT_LEVELS.map(id => ({ id, name: id })))
     const opts = [{ value: '', label: t('effortDefault') }]
     const seen = new Set([''])
     for (const item of raw) {
@@ -199,11 +206,11 @@ export function BotFormModal({
       seen.add(item.id)
       opts.push({ value: item.id, label: item.name || item.id })
     }
-    if (effort && !seen.has(effort)) {
+    if (!hideEffort && effort && !seen.has(effort)) {
       opts.push({ value: effort, label: effort })
     }
     return opts
-  }, [selectedModelMeta, effort, t])
+  }, [selectedModelMeta, isLocalModel, hideEffort, effort, t])
 
   const presetOptions = useMemo(() => {
     const opts = [{ value: '', label: t('agentPresetDefault') }]
@@ -314,10 +321,18 @@ export function BotFormModal({
       setEffort('')
       return
     }
+    const nextIsLocal = nextModel.startsWith('local-')
     const nextMeta = (catalogs.models ?? []).find(item => item.ref === nextModel)
     const allowedEfforts = nextMeta?.reasoning?.efforts
-    if (effort && Array.isArray(allowedEfforts) && allowedEfforts.length > 0 && !allowedEfforts.some(e => e.id === effort)) {
+    if (nextIsLocal && (!Array.isArray(allowedEfforts) || allowedEfforts.length === 0)) {
       setEffort('')
+    } else if (effort && Array.isArray(allowedEfforts) && allowedEfforts.length > 0 && !allowedEfforts.some(e => e.id === effort)) {
+      setEffort('')
+    }
+    if (nextIsLocal) {
+      setAgentPreset('')
+      setExtraDirs([])
+      setExtraDirInput('')
     }
   }
 
@@ -345,10 +360,10 @@ export function BotFormModal({
         ...(color ? { color } : {}),
         avatar: { shape: encodeAvatarShape(avatarDna) },
         ...(model ? { model } : {}),
-        ...(model && effort ? { effort } : {}),
-        ...(agentPreset ? { agentPreset } : {}),
+        ...(model && !hideEffort && effort ? { effort } : {}),
+        ...(!isLocalModel && agentPreset ? { agentPreset } : {}),
         ...(safePermission ? { permission: safePermission } : {}),
-        ...(!isPrivate && extraDirs.length > 0 ? { extraDirs } : {}),
+        ...(!isPrivate && !isLocalModel && extraDirs.length > 0 ? { extraDirs } : {}),
         ...(sectionChoice === '__new__' ? { section: newSectionName.trim() } : (sectionChoice ? { sectionId: sectionChoice } : {})),
         ...(!isPrivate && main ? { main: true } : {}),
         ...(isPrivate ? { private: true } : {}),
@@ -377,11 +392,11 @@ export function BotFormModal({
       color: color || null,
       ...(avatarChanged ? { avatar: { shape: avatarShape } } : {}),
       model: model || null,
-      effort: model ? (effort || null) : null,
-      agentPreset: agentPreset || null,
+      effort: model && !hideEffort ? (effort || null) : null,
+      agentPreset: isLocalModel ? null : (agentPreset || null),
       permission: safePermission,
       ...(workDirChanged ? { workDir: workDirTrimmed || null } : {}),
-      extraDirs: isPrivate ? [] : extraDirs,
+      extraDirs: (isPrivate || isLocalModel) ? [] : extraDirs,
       ...sectionPayload,
       ...(privateChanged ? { private: isPrivate } : {}),
     }
@@ -471,7 +486,7 @@ export function BotFormModal({
               size="xs"
               variant="ghost"
               aria-label={t('removeDir', { path: dir })}
-              disabled={busy || isPrivate}
+              disabled={busy || isPrivate || isLocalModel}
               onClick={() => setExtraDirs(extraDirs.filter(item => item !== dir))}
             >
               <IconCloseOutline16 size={12} />
@@ -483,16 +498,16 @@ export function BotFormModal({
             <InputField
               aria-label={t('extraDirs')}
               placeholder={t('extraDirsPlaceholder')}
-              hint={isPrivate ? t('privacyExtraDirsDisabledHint') : t('extraDirsHint', { max: MAX_EXTRA_DIRS })}
+              hint={isPrivate ? t('privacyExtraDirsDisabledHint') : (isLocalModel ? t('localCliExtraDirsDisabledHint') : t('extraDirsHint', { max: MAX_EXTRA_DIRS }))}
               value={extraDirInput}
-              disabled={busy || isPrivate || extraDirs.length >= MAX_EXTRA_DIRS}
+              disabled={busy || isPrivate || isLocalModel || extraDirs.length >= MAX_EXTRA_DIRS}
               onChange={event => setExtraDirInput(event.target.value)}
             />
           </div>
           <Button
             size="sm"
             variant="outline"
-            disabled={busy || isPrivate || !extraDirInput.trim() || extraDirs.length >= MAX_EXTRA_DIRS}
+            disabled={busy || isPrivate || isLocalModel || !extraDirInput.trim() || extraDirs.length >= MAX_EXTRA_DIRS}
             onClick={addExtraDir}
           >
             {t('addDir')}
@@ -526,7 +541,7 @@ export function BotFormModal({
             disabled={busy}
           />
         </div>
-        <div className="omx-bot-field">
+        {!hideEffort && <div className="omx-bot-field">
           <label className="omx-bot-field-label" htmlFor={effortField}>{t('effort')}</label>
           <DropdownSelect
             id={effortField}
@@ -536,17 +551,18 @@ export function BotFormModal({
             onChange={setEffort}
             disabled={busy || !model}
           />
-        </div>
+        </div>}
         <div className="omx-bot-field">
           <label className="omx-bot-field-label" htmlFor={presetField}>{t('agentPreset')}</label>
           <DropdownSelect
             id={presetField}
             aria-label={t('agentPreset')}
-            value={agentPreset}
+            value={isLocalModel ? '' : agentPreset}
             options={presetOptions}
             onChange={setAgentPreset}
-            disabled={busy}
+            disabled={busy || isLocalModel}
           />
+          {isLocalModel && <span className="omx-bot-caption">{t('localCliPresetDisabledHint')}</span>}
         </div>
         <div className="omx-bot-field">
           <label className="omx-bot-field-label" htmlFor={permissionField}>{t('permission')}</label>
@@ -561,6 +577,10 @@ export function BotFormModal({
           {isPrivate && <span className="omx-bot-caption">{t('privacyPermissionHint')}</span>}
         </div>
       </div>
+
+      {isPrivate && isLocalModel && (
+        <p className="omx-local-cli-disclosure" role="note">{t('privateLocalCliDisclosure')}</p>
+      )}
 
       <div className="omx-bot-field">
         <label className="omx-bot-field-label" htmlFor={sectionField}>{t('section')}</label>

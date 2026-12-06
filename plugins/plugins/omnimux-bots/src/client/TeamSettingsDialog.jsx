@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Badge, Button, Divider, EmptyState, ModalDialog } from 'dsh-ui-kit'
+import { Badge, Button, Divider, EmptyState, ModalDialog, Tabs } from 'dsh-ui-kit'
 import { IconSettingsOutlineRegular, IconShieldOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { errorKey } from './commands.jsx'
+import { LocalAgentsPanel } from './LocalAgentsPanel.jsx'
 
 function formatArchivedTime(value) {
   if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
@@ -17,6 +18,7 @@ export function TeamSettingsDialog({
   privateArchives = [],
   botsClient,
   readOnly = false,
+  initialTab = 'privacy',
   t,
 }) {
   const propList = Array.isArray(privateArchives) ? privateArchives : []
@@ -28,6 +30,7 @@ export function TeamSettingsDialog({
     archiving: Boolean(item?.archiving),
   })))
 
+  const [activeTab, setActiveTab] = useState(initialTab)
   const [loadedArchives, setLoadedArchives] = useState(null)
   const [confirmArchive, setConfirmArchive] = useState()
   const [busyId, setBusyId] = useState()
@@ -58,6 +61,7 @@ export function TeamSettingsDialog({
       setErrorCode(undefined)
       return
     }
+    setActiveTab(initialTab || 'privacy')
     if (typeof botsClient?.readPrivateArchives !== 'function') return
     let cancelled = false
     const fetchSeq = ++syncSeqRef.current
@@ -143,6 +147,11 @@ export function TeamSettingsDialog({
     if (!busyId && !inFlightRef.current) onClose?.()
   }
 
+  const tabItems = [
+    { id: 'privacy', label: t('privateArchivesTitle') },
+    { id: 'local-agents', label: t('m6CliTitle') },
+  ]
+
   return <ModalDialog
     open={open}
     size="md"
@@ -155,85 +164,101 @@ export function TeamSettingsDialog({
     </div>}
   >
     <div className="omx-team-settings-body">
-      <p className="omx-bot-caption">{t('teamSettingsDesc')}</p>
-      {readOnly && <p className="omx-bot-caption">{t('readOnlyWindowHint')}</p>}
+      <Tabs
+        size="sm"
+        variant="underline"
+        items={tabItems}
+        activeId={activeTab}
+        onChange={setActiveTab}
+      />
 
-      <Divider />
+      {activeTab === 'privacy' && (
+        <>
+          <p className="omx-bot-caption">{t('teamSettingsDesc')}</p>
+          {readOnly && <p className="omx-bot-caption">{t('readOnlyWindowHint')}</p>}
 
-      <div className="omx-team-section-head">
-        <span className="omx-task-section-title">{t('privateArchivesTitle')}</span>
-        <Badge size="sm" variant={archives.length > 0 ? 'warning' : 'neutral'}>{archives.length}</Badge>
-      </div>
+          <Divider />
 
-      {errorCode && <p className="omx-task-error" role="alert">{t(errorKey(errorCode))}</p>}
-
-      {confirmArchive && (
-        <div className="omx-team-confirm-box" role="region" aria-labelledby={confirmHeadingId}>
-          <div className="omx-team-confirm-head">
-            <IconShieldOutlineRegular size={15} aria-hidden="true" />
-            <strong id={confirmHeadingId}>{t('privateArchiveConfirmTitle', { name: confirmArchive.name })}</strong>
+          <div className="omx-team-section-head">
+            <span className="omx-task-section-title">{t('privateArchivesTitle')}</span>
+            <Badge size="sm" variant={archives.length > 0 ? 'warning' : 'neutral'}>{archives.length}</Badge>
           </div>
-          <p className="omx-archive-path">{confirmArchive.workDir || t('privateArchiveNoDir')}</p>
-          <p className="omx-bot-placeholder-desc">{t('privateArchiveConfirmDesc')}</p>
-          <div className="omx-task-actions">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={Boolean(busyId)}
-              onClick={() => setConfirmArchive(undefined)}
-            >
-              {t('cancel')}
-            </Button>
-            <Button
-              size="sm"
-              variant="danger"
-              loading={busyId === confirmArchive.id}
-              disabled={readOnly || Boolean(busyId) || Boolean(confirmArchive.archiving) || !botsClient?.releasePrivateArchive}
-              onClick={() => void handleConfirmRelease(confirmArchive)}
-            >
-              {t('privateArchiveConfirmBtn')}
-            </Button>
-          </div>
-        </div>
+
+          {errorCode && <p className="omx-task-error" role="alert">{t(errorKey(errorCode))}</p>}
+
+          {confirmArchive && (
+            <div className="omx-team-confirm-box" role="region" aria-labelledby={confirmHeadingId}>
+              <div className="omx-team-confirm-head">
+                <IconShieldOutlineRegular size={15} aria-hidden="true" />
+                <strong id={confirmHeadingId}>{t('privateArchiveConfirmTitle', { name: confirmArchive.name })}</strong>
+              </div>
+              <p className="omx-archive-path">{confirmArchive.workDir || t('privateArchiveNoDir')}</p>
+              <p className="omx-bot-placeholder-desc">{t('privateArchiveConfirmDesc')}</p>
+              <div className="omx-task-actions">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={Boolean(busyId)}
+                  onClick={() => setConfirmArchive(undefined)}
+                >
+                  {t('cancel')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  loading={busyId === confirmArchive.id}
+                  disabled={readOnly || Boolean(busyId) || Boolean(confirmArchive.archiving) || !botsClient?.releasePrivateArchive}
+                  onClick={() => void handleConfirmRelease(confirmArchive)}
+                >
+                  {t('privateArchiveConfirmBtn')}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {archives.length === 0 ? (
+            <EmptyState
+              compact
+              icon={<IconShieldOutlineRegular size={20} />}
+              title={t('privateArchivesEmpty')}
+              description={t('privateArchivesEmptyDesc')}
+            />
+          ) : (
+            <div className="omx-archive-list">
+              {archives.map(entry => {
+                const archivedLabel = formatArchivedTime(entry.archivedAt)
+                const isConfirming = confirmArchive?.id === entry.id
+                return (
+                  <div key={entry.id} className="omx-archive-card">
+                    <div className="omx-archive-head">
+                      <div className="omx-archive-title-group">
+                        <strong className="omx-task-name">{entry.name}</strong>
+                        {entry.archiving && <Badge size="sm" variant="warning">{t('privateArchiveArchiving')}</Badge>}
+                      </div>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={readOnly || Boolean(busyId) || Boolean(entry.archiving) || isConfirming}
+                        onClick={() => {
+                          setErrorCode(undefined)
+                          setConfirmArchive(entry)
+                        }}
+                      >
+                        {t('privateArchiveRelease')}
+                      </Button>
+                    </div>
+                    <p className="omx-archive-path">{entry.workDir || t('privateArchiveNoDir')}</p>
+                    {archivedLabel && <span className="omx-bot-caption">{archivedLabel}</span>}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </>
       )}
 
-      {archives.length === 0 ? (
-        <EmptyState
-          compact
-          icon={<IconShieldOutlineRegular size={20} />}
-          title={t('privateArchivesEmpty')}
-          description={t('privateArchivesEmptyDesc')}
-        />
-      ) : (
-        <div className="omx-archive-list">
-          {archives.map(entry => {
-            const archivedLabel = formatArchivedTime(entry.archivedAt)
-            const isConfirming = confirmArchive?.id === entry.id
-            return (
-              <div key={entry.id} className="omx-archive-card">
-                <div className="omx-archive-head">
-                  <div className="omx-archive-title-group">
-                    <strong className="omx-task-name">{entry.name}</strong>
-                    {entry.archiving && <Badge size="sm" variant="warning">{t('privateArchiveArchiving')}</Badge>}
-                  </div>
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={readOnly || Boolean(busyId) || Boolean(entry.archiving) || isConfirming}
-                    onClick={() => {
-                      setErrorCode(undefined)
-                      setConfirmArchive(entry)
-                    }}
-                  >
-                    {t('privateArchiveRelease')}
-                  </Button>
-                </div>
-                <p className="omx-archive-path">{entry.workDir || t('privateArchiveNoDir')}</p>
-                {archivedLabel && <span className="omx-bot-caption">{archivedLabel}</span>}
-              </div>
-            )
-          })}
-        </div>
+      {activeTab === 'local-agents' && (
+        <LocalAgentsPanel botsClient={botsClient} readOnly={readOnly} t={t} />
       )}
     </div>
   </ModalDialog>

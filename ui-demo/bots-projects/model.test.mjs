@@ -26,6 +26,11 @@ import {
   getPrivacyBlocker,
   togglePrivacy,
   setBotEngine,
+  refreshLocalAgents,
+  addLocalProfile,
+  removeLocalProfile,
+  addCustomLocalAgent,
+  removeCustomLocalAgent,
   deleteBot,
   releasePrivateArchive,
 } from './model.js'
@@ -208,8 +213,9 @@ test('privacy invariants, privateArchives retention on delete, double-confirm re
 
   assert.equal(setBotEngine(state, 'visual', 'local-codex-cli'), '')
   assert.equal(state.bots.visual.model, 'local-codex-cli')
-  assert.equal(nextPart(state, time, 'visual'), '')
   assert.equal(state.threads.bots.visual.segments.length, 1)
+  assert.equal(nextPart(state, time, 'visual'), '')
+  assert.equal(state.threads.bots.visual.segments.length, 2)
 })
 
 test('rememberItem enforces 300-char limit, 14-day duplicate guard, and expanded secret filters', () => {
@@ -294,4 +300,30 @@ test('demo createBot and togglePrivacy enforce strict private Bot blockers and i
   assert.match(fakeRoot.innerHTML, /群聊成员不可设为隐私 Bot/)
   assert.match(fakeRoot.innerHTML, /data-action="open-modal" data-id="team-settings"/)
   assert.doesNotMatch(fakeRoot.innerHTML, /data-action="open-modal" data-id="release:/)
+})
+
+test('M6 demo profiles, custom ACP, engine rollover, private CLI disclosure, and team-settings tab render cleanly', () => {
+  const state = createDemo()
+  assert.equal(addLocalProfile(state, { baseRoute: 'local-codex-cli', name: 'Research' }, time), '')
+  assert.ok(addLocalProfile(state, { baseRoute: 'local-codex-cli', name: 'Research' }, time))
+  assert.equal(removeLocalProfile(state, 'local-codex-cli@research'), '')
+  assert.ok(addLocalProfile(state, { baseRoute: 'local-codex-cli', name: 'Research' }, time))
+
+  assert.ok(addCustomLocalAgent(state, { name: 'Bad', command: 'has space' }))
+  assert.equal(addCustomLocalAgent(state, { name: 'Aider ACP', command: 'aider-acp', args: '--stdio' }), '')
+
+  const legalBeforeSegs = state.threads.bots.legal.segments.length
+  assert.equal(setBotEngine(state, 'legal', 'local-claude-code', time), '')
+  assert.equal(state.threads.bots.legal.segments.length, legalBeforeSegs + 1)
+
+  selectNode(state, 'bot:legal')
+  state.inspectorTab = 'settings'
+  const fakeRoot = { innerHTML: '' }
+  renderWorkbench(fakeRoot, viewModel(state))
+  assert.match(fakeRoot.innerHTML, /隐私 Bot 的内置文件与 Shell 隔离不覆盖本地 CLI 自带工具/)
+
+  renderWorkbench(fakeRoot, viewModel(state, { modal: { type: 'team-settings' }, teamSettingsTab: 'localAgents' }))
+  assert.match(fakeRoot.innerHTML, /已检测本地 CLI/)
+  assert.match(fakeRoot.innerHTML, /隔离环境 Profile/)
+  assert.match(fakeRoot.innerHTML, /Aider ACP/)
 })

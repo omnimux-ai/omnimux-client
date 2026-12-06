@@ -40,6 +40,8 @@ export function createRosterService(ctx, {
   runtimeConfig,
   extraFolders,
   privacy,
+  localAgents,
+  getParts,
   getCoordSessionIds,
   getTeamDir,
   getDataRoots,
@@ -54,6 +56,26 @@ export function createRosterService(ctx, {
 } = {}) {
   const heldNames = new Set()
   const resolveWorkspacePath = id => ctx.workspaceRegistry?.get?.(id)?.path
+
+  const splitProvider = (ref) => {
+    const raw = typeof ref === 'string' ? ref.trim() : ''
+    const idx = raw.indexOf('/')
+    return idx > 0 ? raw.slice(0, idx) : undefined
+  }
+  const isLocalRef = (ref) => {
+    const prov = splitProvider(ref)
+    return Boolean(prov && (localAgents?.isLocalAgentRoute?.(prov) === true || prov.startsWith('local-')))
+  }
+  const engineKeyOf = (ref) => {
+    const prov = splitProvider(ref)
+    return (prov && (localAgents?.isLocalAgentRoute?.(prov) === true || prov.startsWith('local-'))) ? prov : 'model'
+  }
+  const engineLabelFor = (ref) => {
+    const prov = splitProvider(ref)
+    if (!prov || !isLocalRef(ref)) return 'built-in model'
+    const label = localAgents?.labelFor?.(prov)
+    return label ? `${label} (${ref})` : ref
+  }
 
   function findBotByName(name) {
     const key = normalizeName(name)
@@ -171,6 +193,7 @@ export function createRosterService(ctx, {
   }
 
   async function createBot(input, { actor = 'user', operation } = {}) {
+    const isBotActor = actor !== undefined && actor !== 'user'
     runtimeConfig.assertUserOnlyConfigPatch(input, actor)
     const cleanName = String(input.name ?? '').trim().slice(0, BOT_NAME_MAX)
     if (!cleanName) throw new BotError('invalid', 'Bot name cannot be empty.')
@@ -187,9 +210,11 @@ export function createRosterService(ctx, {
       if (isPrivate && input.main === true) {
         throw new BotError('forbidden', 'A private Bot cannot be a Main Bot.')
       }
-      const presetId = input.agentPreset === undefined || input.agentPreset === null || input.agentPreset === ''
+      const presetId = isBotActor
         ? undefined
-        : await runtimeConfig.checkAgentPreset(input.agentPreset)
+        : (input.agentPreset === undefined || input.agentPreset === null || input.agentPreset === ''
+          ? undefined
+          : await runtimeConfig.checkAgentPreset(input.agentPreset))
       const permission = input.permission !== undefined
         ? runtimeConfig.validatePermissionPreset(input.permission, { actor, isPrivate })
         : undefined
@@ -197,6 +222,11 @@ export function createRosterService(ctx, {
       if (input.model !== undefined && input.model !== null && input.model !== '') {
         modelRef = await runtimeConfig.resolveModel(input.model)
       }
+      const createOnLocal = Boolean(modelRef && isLocalRef(modelRef))
+      if (isBotActor && createOnLocal) {
+        throw new BotError('forbidden', 'Only the user can assign a local CLI engine to a Bot.')
+      }
+      const effectivePresetId = createOnLocal ? undefined : presetId
       if (input.effort !== undefined && input.effort !== null && input.effort !== '' && !modelRef) {
         throw new BotError('invalid', 'Pick a model before choosing a thinking level.')
       }
@@ -206,7 +236,7 @@ export function createRosterService(ctx, {
 
       const { cleanedWorkDir, cleanedExtras } = await validateCandidateDirs({
         workDir: input.workDir,
-        extraDirs: input.extraDirs,
+        extraDirs: createOnLocal ? undefined : input.extraDirs,
         isPrivate,
       })
       const workspaceDir = input.workspaceId
@@ -248,7 +278,7 @@ export function createRosterService(ctx, {
         ...(isPrivate && cleanedWorkDir ? {} : { workspaceId: input.workspaceId }),
         cwd: sessionCwd,
         title: cleanName,
-        agentPreset: presetId,
+        agentPreset: effectivePresetId,
       })
 
       const hasV2Metadata = input.role !== undefined
@@ -257,7 +287,7 @@ export function createRosterService(ctx, {
         || input.avatar !== undefined
         || modelRef !== undefined
         || effortId !== undefined
-        || presetId !== undefined
+        || effectivePresetId !== undefined
         || permission !== undefined
         || finalWorkDir !== undefined
         || cleanedExtras !== undefined
@@ -284,7 +314,7 @@ export function createRosterService(ctx, {
         avatar,
         ...(modelRef ? { model: modelRef } : {}),
         ...(effortId ? { effort: effortId } : {}),
-        ...(presetId ? { agentPreset: presetId } : {}),
+        ...(effectivePresetId ? { agentPreset: effectivePresetId } : {}),
         ...(permission ? { permission } : {}),
         ...(cleanedExtras && cleanedExtras.length > 0 ? { extraDirs: cleanedExtras } : {}),
         ...(isPrivate ? { private: true } : {}),
@@ -407,19 +437,26 @@ export function createRosterService(ctx, {
         nextName = candidateName
       }
 
-      const presetId = input.agentPreset !== undefined
-        ? await runtimeConfig.checkAgentPreset(input.agentPreset)
-        : undefined
-      const permission = input.permission !== undefined
-        ? runtimeConfig.validatePermissionPreset(input.permission, { actor, isPrivate: nextPrivate })
-        : undefined
-
       let modelRef
       if (input.model !== undefined) {
         modelRef = input.model === null || input.model === ''
           ? null
           : await runtimeConfig.resolveModel(input.model)
       }
+      const prevModelRef = target.model ?? target.appliedModel
+      const nextModelRef = input.model !== undefined ? modelRef : prevModelRef
+      const nextIsLocal = isLocalRef(nextModelRef)
+      const switchingEngine = input.model !== undefined && engineKeyOf(prevModelRef) !== engineKeyOf(nextModelRef)
+      if (switchingEngine && isBotActor) {
+        throw new BotError('forbidden', 'Only the user can switch a Bot between built-in models and local CLI engines.')
+      }
+
+      const presetId = !nextIsLocal && input.agentPreset !== undefined
+        ? await runtimeConfig.checkAgentPreset(input.agentPreset)
+        : undefined
+      const permission = input.permission !== undefined
+        ? runtimeConfig.validatePermissionPreset(input.permission, { actor, isPrivate: nextPrivate })
+        : undefined
       const effortRef = modelRef === undefined ? (target.model ?? target.appliedModel) : modelRef
       if (input.effort !== undefined && input.effort !== null && input.effort !== '' && !effortRef) {
         throw new BotError('invalid', 'Pick a model before choosing a thinking level.')
@@ -439,7 +476,9 @@ export function createRosterService(ctx, {
       }
 
       const effectiveWorkDir = input.workDir !== undefined ? input.workDir : target.workDir
-      const effectiveExtraDirs = input.extraDirs !== undefined ? input.extraDirs : target.extraDirs
+      const effectiveExtraDirs = nextIsLocal
+        ? undefined
+        : (input.extraDirs !== undefined ? input.extraDirs : target.extraDirs)
       const { cleanedWorkDir, cleanedExtras } = await validateCandidateDirs({
         workDir: effectiveWorkDir,
         extraDirs: effectiveExtraDirs,
@@ -491,14 +530,29 @@ export function createRosterService(ctx, {
         }
       }
 
+      const partsSvc = getParts?.()
+      const hadLiveFgAgent = Boolean(switchingEngine && ctx.agents?.get?.(target.sessionId))
+
       let rotatedSessionId
+      let rotatedForEngine = false
       if (nextPrivate && target.private !== true) {
         rotatedSessionId = mintId('session-bot')
+        rotatedForEngine = switchingEngine
         await provisionSession(ctx, {
           sessionId: rotatedSessionId,
           cwd: resolvedWorkDir,
           title: nextName,
-          agentPreset: presetId ?? target.agentPreset,
+          agentPreset: nextIsLocal ? undefined : (presetId ?? target.agentPreset),
+        })
+      } else if (switchingEngine) {
+        rotatedSessionId = mintId('session-bot')
+        rotatedForEngine = true
+        await provisionSession(ctx, {
+          sessionId: rotatedSessionId,
+          ...(nextPrivate ? {} : { workspaceId: target.workspaceId }),
+          cwd: resolvedWorkDir ?? wsDir ?? getTeamDir?.(),
+          title: nextName,
+          ...(nextIsLocal ? {} : { agentPreset: presetId ?? target.agentPreset }),
         })
       }
 
@@ -522,12 +576,17 @@ export function createRosterService(ctx, {
         const roomSessions = Object.values(currentState.rooms ?? {})
           .map(r => r?.sessions?.[target.id])
           .filter(Boolean)
-        modelResult = await runtimeConfig.applyBotModel(modelTarget, {
-          sessions: [...new Set([...ownChatSessions(target), ...roomSessions, ...(rotatedSessionId ? [rotatedSessionId] : [])])],
-        }).catch((err) => {
-          warn('omnimux-bots: applyBotModel failed', err)
-          return undefined
-        })
+        const targetModelSessions = switchingEngine
+          ? [...new Set([...roomSessions, ...(rotatedSessionId ? [rotatedSessionId] : [])])]
+          : [...new Set([...ownChatSessions(target), ...roomSessions, ...(rotatedSessionId ? [rotatedSessionId] : [])])]
+        if (targetModelSessions.length > 0) {
+          modelResult = await runtimeConfig.applyBotModel(modelTarget, {
+            sessions: targetModelSessions,
+          }).catch((err) => {
+            warn('omnimux-bots: applyBotModel failed', err)
+            return undefined
+          })
+        }
       } else if (rotatedSessionId && (target.model || target.appliedModel)) {
         modelResult = await runtimeConfig.applyBotModel({
           ...target,
@@ -551,8 +610,15 @@ export function createRosterService(ctx, {
       }
 
       const updatedBot = { ...latestTarget, name: candidateName !== undefined ? candidateName : latestTarget.name }
-      if (rotatedSessionId && latestTarget.private !== true) {
-        updatedBot.segments = [...(latestTarget.segments ?? []), { sessionId: latestTarget.sessionId, endedAt: Date.now() }]
+      if (rotatedSessionId && (rotatedForEngine || latestTarget.private !== true)) {
+        updatedBot.segments = [
+          ...(latestTarget.segments ?? []),
+          {
+            sessionId: latestTarget.sessionId,
+            endedAt: Date.now(),
+            ...(rotatedForEngine ? { fallback: 'engine' } : {}),
+          },
+        ]
         updatedBot.sessionId = rotatedSessionId
       }
       if (input.role !== undefined) updatedBot.role = String(input.role).trim().slice(0, BOT_ROLE_MAX)
@@ -588,9 +654,14 @@ export function createRosterService(ctx, {
         if (modelResult.appliedEffort) updatedBot.appliedEffort = modelResult.appliedEffort
         else delete updatedBot.appliedEffort
       }
-      if (presetId !== undefined) {
-        if (presetId === null) delete updatedBot.agentPreset
-        else updatedBot.agentPreset = presetId
+      if (nextIsLocal) {
+        delete updatedBot.agentPreset
+        delete updatedBot.extraDirs
+      } else {
+        if (presetId !== undefined) {
+          if (presetId === null) delete updatedBot.agentPreset
+          else updatedBot.agentPreset = presetId
+        }
       }
       if (permission !== undefined) {
         if (permission === null) delete updatedBot.permission
@@ -614,7 +685,7 @@ export function createRosterService(ctx, {
       } else if (nextPrivate && resolvedWorkDir !== undefined) {
         updatedBot.workDir = resolvedWorkDir
       }
-      if (input.extraDirs !== undefined) {
+      if (!nextIsLocal && input.extraDirs !== undefined) {
         if (!cleanedExtras || cleanedExtras.length === 0) delete updatedBot.extraDirs
         else updatedBot.extraDirs = cleanedExtras
       }
@@ -643,6 +714,42 @@ export function createRosterService(ctx, {
         ...workingState,
         bots: { ...workingState.bots, [latestTarget.id]: updatedBot },
       }, rotatedSessionId ? { sessionId: rotatedSessionId } : undefined)
+
+      if (rotatedForEngine && rotatedSessionId) {
+        await localAgents?.forgetSession?.(latestTarget.sessionId)?.catch?.(() => {})
+        for (const r of Object.values(workingState.rooms ?? {})) {
+          const rSid = r?.sessions?.[latestTarget.id]
+          if (rSid) await localAgents?.forgetSession?.(rSid)?.catch?.(() => {})
+        }
+        if (hadLiveFgAgent && partsSvc?.finishEngineSwitchHandoff) {
+          await partsSvc.finishEngineSwitchHandoff({
+            oldSessionId: latestTarget.sessionId,
+            newSessionId: rotatedSessionId,
+            bot: updatedBot,
+            engineLabel: engineLabelFor(nextModelRef),
+          }).catch(err => warn('omnimux-bots: engine switch handoff failed', err))
+        } else {
+          await ctx.workspaceRegistry?.archiveSession?.(latestTarget.sessionId, { stopActivity: true })
+            .catch(err => warn('omnimux-bots: archiveSession failed on engine rotation', err))
+        }
+      } else if (nextIsLocal && updatedBot.workDir !== latestTarget.workDir) {
+        await localAgents?.forgetSession?.(latestTarget.sessionId)?.catch?.(() => {})
+        for (const r of Object.values(workingState.rooms ?? {})) {
+          const rSid = r?.sessions?.[latestTarget.id]
+          if (rSid) await localAgents?.forgetSession?.(rSid)?.catch?.(() => {})
+        }
+      }
+
+      if (nextIsLocal) {
+        const latestAfterSwitch = getState().bots?.[latestTarget.id] ?? updatedBot
+        for (const sid of [
+          latestAfterSwitch.sessionId,
+          ...ownChatSessions(latestAfterSwitch),
+          ...(latestAfterSwitch.tasks ?? []).map(t => t?.sessionId).filter(Boolean),
+        ]) {
+          extraFolders?.clearWritableRoots?.(sid)
+        }
+      }
 
       if (updatedBot.name !== latestTarget.name) {
         await ctx.sessionController?.rename?.({ sessionId: updatedBot.sessionId, title: updatedBot.name })

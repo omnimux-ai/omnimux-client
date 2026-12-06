@@ -1,0 +1,725 @@
+/**
+ * Generic ACP stdio JSON-RPC driver supporting 22 built-in CLIs and custom `local-acp-<id>`.
+ * Handles `initialize`, HTTP -> stdio -> none MCP fallback ladder (with standalone `0o700` ASAR
+ * extraction for `mcp-stdio.js`), `session/new` / `session/load`, `session/set_config_option` +
+ * legacy fallbacks, `cwdPerProcess` coordination (Antigravity), permission bridging, and catalog probing.
+ */
+import { spawn } from 'node:child_process'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { EventQueue, JsonRpcPeer, wireProcess } from '../../vendor/local-agents/jsonrpc.js'
+import { MCP_SERVER_NAME, acpModeCandidates, isMetaToolCall, sortEfforts } from './engines.js'
+import { cleanEnv, launchOf, probeEnv, runProbeCommand, terminateChild } from './discover.js'
+
+const INIT_TIMEOUT_MS = 30_000
+const START_TIMEOUT_MS = 60_000
+const CONTROL_TIMEOUT_MS = 15_000
+const CANCEL_ACK_TIMEOUT_MS = 3_000
+const CHANGE_KINDS = new Set(['edit', 'delete', 'move', 'execute'])
+const AUTH_ERROR_RE = /not signed in|not logged in|login required|unauthorized|authentication/i
+const OWN_NAME_RE = new RegExp(`^(?:mcp__${MCP_SERVER_NAME}__|mcp_${MCP_SERVER_NAME}_|${MCP_SERVER_NAME}(?:__|:|/))`, 'i')
+
+let extractedStdioPath
+let extractedStdioDir
+
+function debug(msg, err) {
+  if (process.env.OMNIMUX_DEBUG_LOCAL_AGENTS) {
+    console.debug(`omnimux-bots[acp]: ${msg}`, err?.message ?? err)
+  }
+}
+
+export function extractStdioBridgePath(
+  bundled = fileURLToPath(new URL('../../vendor/local-agents/mcp-stdio.js', import.meta.url)),
+  { readFn = readFileSync, cache = true } = {},
+) {
+  if (!/\.asar[\\/]/u.test(bundled)) return bundled
+  if (cache && extractedStdioPath) return extractedStdioPath
+  const dir = mkdtempSync(join(tmpdir(), 'omb-mcp-'))
+  chmodSync(dir, 0o700)
+  const target = join(dir, 'mcp-stdio.mjs')
+  writeFileSync(target, readFn(bundled, 'utf8'), { flag: 'wx', mode: 0o600 })
+  if (cache) {
+    extractedStdioDir = dir
+    extractedStdioPath = target
+  }
+  process.once('exit', () => {
+    try {
+      rmSync(dir, { recursive: true, force: true })
+    } catch (err) {
+      debug('stdio bridge cleanup skipped', err)
+    }
+  })
+  return target
+}
+
+function getStdioBridgePath() {
+  return extractStdioBridgePath()
+}
+
+function ownToolCall(call) {
+  if (!call || typeof call !== 'object') return false
+  const rawInput = call.rawInput && typeof call.rawInput === 'object' ? call.rawInput : {}
+  const meta = call._meta && typeof call._meta === 'object' ? call._meta : {}
+  for (const candidate of [
+    rawInput.providerIdentifier,
+    rawInput.serverName,
+    rawInput.mcpServer,
+    meta.mcpServer,
+    meta.serverName,
+    rawInput.ServerName,
+  ]) {
+    if (String(candidate ?? '').trim() === MCP_SERVER_NAME) return true
+  }
+  const names = [call.title, call.toolName, meta['cognition.ai/toolName'], meta['cognition.ai/permissionRule'], rawInput.name]
+  return names.some(n => typeof n === 'string' && OWN_NAME_RE.test(n.trim()))
+}
+
+function isAnonymousMcpPlaceholder(call) {
+  const title = String(call?.title ?? '').trim().toLowerCase()
+  return (title === 'mcp: tool' || title === 'mcp tool') && !call.rawInput && !call.toolName
+}
+
+function describeCall(call) {
+  const raw = call.rawInput && typeof call.rawInput === 'object' ? call.rawInput : {}
+  const title = String(call.title ?? call.toolName ?? call.kind ?? 'CLI action').trim()
+  if (typeof raw.command === 'string' && raw.command.trim()) return `Run ${raw.command.trim()}`
+  if (typeof raw.path === 'string' && raw.path.trim()) return `${title} ${raw.path.trim()}`
+  return title
+}
+
+function stripEffortSuffix(id) {
+  const m = /^(.+?)-(minimal|low|medium|high|xhigh|max|off|none)$/i.exec(id)
+  return m ? { base: m[1], effort: m[2].toLowerCase() } : null
+}
+
+export function normalizeAcpModels(configOptions = [], modelsPayload = undefined, fallbackList = []) {
+  const out = new Map()
+  const addModel = (id, name, extra = {}) => {
+    if (!id || typeof id !== 'string') return
+    const prev = out.get(id)
+    out.set(id, {
+      id,
+      name: typeof name === 'string' && name.trim() ? name.trim() : (prev?.name ?? id),
+      ...(prev ?? {}),
+      ...extra,
+    })
+  }
+
+  const opts = Array.isArray(configOptions) ? configOptions : []
+  const modelOpt = opts.find(o => o?.category === 'model' || o?.id === 'model')
+  const rawChoices = Array.isArray(modelOpt?.options)
+    ? modelOpt.options.flatMap(g => (Array.isArray(g?.options) ? g.options : [g]))
+    : []
+  const thoughtOpt = opts.find(o => o?.category === 'thought_level' || o?.id === 'thought_level' || o?.id === 'reasoning_effort')
+  const globalEfforts = Array.isArray(thoughtOpt?.options)
+    ? sortEfforts(thoughtOpt.options.map(o => ({ id: o.value ?? o.id, name: o.name ?? o.value ?? o.id })).filter(e => e.id))
+    : []
+
+  for (const choice of rawChoices) {
+    const id = choice?.value ?? choice?.id
+    if (!id) continue
+    const metaEfforts = Array.isArray(choice._meta?.reasoningEfforts)
+      ? sortEfforts(choice._meta.reasoningEfforts.map(e => (typeof e === 'string' ? { id: e, name: e } : { id: e.id, name: e.name ?? e.id })).filter(e => e.id))
+      : undefined
+    addModel(id, choice.name ?? choice.label ?? id, {
+      ...(typeof choice.description === 'string' && choice.description ? { description: choice.description } : {}),
+      ...(metaEfforts?.length ? { reasoning: { efforts: metaEfforts } } : (globalEfforts.length ? { reasoning: { efforts: globalEfforts } } : {})),
+    })
+  }
+
+  const directModels = Array.isArray(modelsPayload?.availableModels)
+    ? modelsPayload.availableModels
+    : (Array.isArray(modelsPayload) ? modelsPayload : [])
+  for (const m of directModels) {
+    if (m?.modelId || m?.id) {
+      const id = m.modelId ?? m.id
+      addModel(id, m.name ?? id, { ...(m.description ? { description: m.description } : {}) })
+    }
+  }
+  for (const m of Array.isArray(fallbackList) ? fallbackList : []) {
+    addModel(m.id ?? m, m.name ?? m.id ?? m, typeof m === 'object' ? m : {})
+  }
+
+  // Collapse `<base>-<tier>` pairs if multiple tiers exist for same base
+  const grouped = new Map()
+  for (const entry of out.values()) {
+    const split = stripEffortSuffix(entry.id)
+    if (split) {
+      const arr = grouped.get(split.base) ?? []
+      arr.push({ ...entry, tier: split.effort })
+      grouped.set(split.base, arr)
+    }
+  }
+  for (const [base, items] of grouped) {
+    if (items.length >= 2 || out.has(base)) {
+      const baseEntry = out.get(base) ?? { id: base, name: items[0].name.replace(/\s*\([^)]+\)\s*$/u, '').trim() || base }
+      const existingEfforts = baseEntry.reasoning?.efforts ?? []
+      const tierMap = new Map(existingEfforts.map(e => [e.id, e]))
+      for (const it of items) {
+        if (!tierMap.has(it.tier)) tierMap.set(it.tier, { id: it.tier, name: it.tier })
+        out.delete(it.id)
+      }
+      baseEntry.reasoning = { efforts: sortEfforts([...tierMap.values()]) }
+      out.set(base, baseEntry)
+    }
+  }
+
+  return [...out.values()]
+}
+
+export function parseModelListing(stdout) {
+  const lines = String(stdout ?? '').split(/\r?\n/u).map(l => l.trim()).filter(Boolean)
+  const items = []
+  for (const line of lines) {
+    if (/^(?:id|model|available|--|─|═)/i.test(line)) continue
+    const token = /^([a-z0-9][a-z0-9._:/-]{1,80})(?:\s+[-–|:]\s*(.+)|\s{2,}(.+))?$/iu.exec(line)
+    if (token) {
+      items.push({ id: token[1], name: (token[2] ?? token[3] ?? token[1]).trim() })
+    }
+  }
+  return items
+}
+
+class AcpWorker {
+  constructor(spec, executable, deps = {}) {
+    this.spec = spec
+    this.executable = executable
+    this.spawnChild = deps.spawnChild ?? spawn
+    this.stdioBridgePath = deps.stdioBridgePath ?? getStdioBridgePath
+    this.cancelAckTimeoutMs = deps.cancelAckTimeoutMs ?? CANCEL_ACK_TIMEOUT_MS
+    this.isProbe = deps.isProbe === true
+    this.sessions = new Map()
+    this.caps = { mcpMode: undefined, close: false, image: true }
+    this.catalog = deps.sharedCatalog ?? { models: [], updatedAt: 0 }
+    this.writeEpoch = 0
+    this.child = undefined
+    this.peer = undefined
+    this.initPromise = undefined
+    this.lastCwd = deps.cwd
+  }
+
+  invalidateEpoch() {
+    this.writeEpoch += 1
+  }
+
+  async ensurePeer(cwd, extraEnv = {}) {
+    if (this.peer && this.child && this.child.exitCode === null) {
+      await this.initPromise
+      return this.peer
+    }
+    const baseArgs = Array.isArray(this.spec.args) ? this.spec.args : []
+    const env = this.isProbe
+      ? probeEnv({ ...(this.spec.env ?? {}), ...extraEnv })
+      : cleanEnv({ ...(this.spec.env ?? {}), ...extraEnv })
+    const launch = launchOf(this.executable, baseArgs)
+    const child = this.spawnChild(launch.file, launch.args, {
+      ...(cwd ? { cwd } : {}),
+      env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+      ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+    })
+    await new Promise((resolveSpawn, rejectSpawn) => {
+      const onError = (err) => rejectSpawn(err)
+      child.once('error', onError)
+      child.once('spawn', () => {
+        child.removeListener('error', onError)
+        resolveSpawn()
+      })
+    })
+    const peer = new JsonRpcPeer((msg) => {
+      if (child.stdin && !child.stdin.destroyed) {
+        child.stdin.write(`${JSON.stringify(msg)}\n`)
+      }
+    })
+    wireProcess(child, peer)
+    this.child = child
+    this.peer = peer
+    this.lastCwd = cwd
+
+    let stderrBuf = ''
+    child.stderr?.setEncoding('utf8')
+    child.stderr?.on('data', (chunk) => { stderrBuf = (stderrBuf + chunk).slice(-8192) })
+    peer.notificationHandler = (method, params) => this.onNotice(method, params)
+    peer.requestHandler = (method, params) => this.onRequest(method, params)
+
+    child.once('close', (code) => {
+      const err = Object.assign(new Error(stderrBuf.trim() || `ACP exited (${code ?? 'signal'})`), { code: 'LOCAL_AGENT_EXIT' })
+      for (const s of this.sessions.values()) {
+        if (s.turnActive) s.queue.push({ type: 'error', message: err.message, code: 'LOCAL_AGENT_EXIT' })
+        s.queue.push({ type: 'closed' })
+      }
+      this.sessions.clear()
+      peer.close(err)
+      this.peer = undefined
+      this.child = undefined
+    })
+
+    this.initPromise = (async () => {
+      const res = await peer.request('initialize', {
+        protocolVersion: 1,
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, session: { compaction: {} } },
+        clientInfo: { name: 'omnimux-bots', version: '1' },
+      }, { timeout: INIT_TIMEOUT_MS })
+      const caps = res?.agentCapabilities ?? {}
+      if (caps.mcpCapabilities?.http === true) this.caps.mcpMode = 'http'
+      else if (caps.mcpCapabilities?.http === false) this.caps.mcpMode = 'stdio'
+      if (caps.session?.close !== undefined && caps.session?.close !== null) this.caps.close = true
+      if (caps.promptCapabilities?.image === false) this.caps.image = false
+    })()
+    await this.initPromise
+    return peer
+  }
+
+  onNotice(method, params = {}) {
+    const sid = params.sessionId
+    const sess = sid ? this.sessions.get(sid) : undefined
+    if (!sess) return
+
+    if (method === '_cognition.ai/compaction') {
+      if (params.phase === 'completed' || params.status === 'completed') {
+        sess.queue.push({ type: 'compaction' })
+      }
+      return
+    }
+    if (method !== 'session/update') return
+    const update = params.update ?? params
+    const sub = update?.sessionUpdate ?? update?.type
+    if (!sub) return
+
+    if (sub === 'agent_message_chunk') {
+      const text = update.content?.text ?? update.text
+      if (typeof text === 'string' && text !== '') {
+        sess.sawOutput = true
+        sess.queue.push({ type: 'text', text })
+      }
+      return
+    }
+    if (sub === 'agent_thought_chunk' || sub === 'plan') {
+      const text = update.content?.text ?? update.text ?? (Array.isArray(update.entries) ? update.entries.map(e => e.content).join('\n') : '')
+      if (typeof text === 'string' && text !== '') {
+        sess.queue.push({ type: 'thought', text })
+      }
+      return
+    }
+    if (sub === 'tool_call' || sub === 'tool_call_update') {
+      const callId = update.toolCallId ?? update.id
+      const prev = callId ? sess.toolCalls.get(callId) : undefined
+      const merged = { ...(prev ?? {}), ...update }
+      if (callId) {
+        if (sess.toolCalls.size >= 100 && !sess.toolCalls.has(callId)) {
+          const firstKey = sess.toolCalls.keys().next().value
+          sess.toolCalls.delete(firstKey)
+        }
+        sess.toolCalls.set(callId, merged)
+        if (update.status === 'completed' || update.status === 'failed' || update.status === 'cancelled') {
+          sess.openToolCalls.delete(callId)
+        } else {
+          sess.openToolCalls.add(callId)
+        }
+      }
+      if (isAnonymousMcpPlaceholder(merged) && update.status !== 'failed') return
+      const team = ownToolCall(merged)
+      if (isMetaToolCall(merged.title ?? merged.toolName) && update.status !== 'failed') {
+        sess.queue.push({ type: 'status', text: `Discovering tool ${merged.title ?? merged.toolName}` })
+      } else {
+        sess.queue.push({ type: 'activity', name: merged.title ?? merged.kind ?? 'tool', team })
+      }
+      return
+    }
+    if (sub === 'usage_update') {
+      if (update._meta?.['cognition.ai/subagent_context']) return
+      const used = update.usedTokens ?? update.used ?? update.totalTokens
+      const size = update.contextSize ?? update.size ?? update.contextWindow
+      if (typeof used === 'number' || typeof size === 'number') {
+        sess.queue.push({ type: 'context', context: { ...(typeof used === 'number' ? { used } : {}), ...(typeof size === 'number' && size > 0 ? { size } : {}) } })
+      }
+      sess.queue.push({ type: 'usage', usage: { calls: 1 } })
+      return
+    }
+    if (sub === 'config_option_update') {
+      if (Array.isArray(update.configOptions)) {
+        const models = normalizeAcpModels(update.configOptions)
+        if (models.length > 0) this.catalog.models = models
+        const modeOpt = update.configOptions.find(o => o?.category === 'mode' || o?.id === 'mode')
+        if (modeOpt?.currentValue) sess.noteMode(modeOpt.currentValue)
+        const modelOpt = update.configOptions.find(o => o?.category === 'model' || o?.id === 'model')
+        if (modelOpt?.currentValue) sess.currentModel = modelOpt.currentValue
+        sess.queue.push({ type: 'models', models: this.catalog.models })
+      }
+      return
+    }
+    if (sub === 'current_mode_update') {
+      if (update.currentModeId) sess.noteMode(update.currentModeId)
+      return
+    }
+    if (sub === 'compaction_update' && (update.phase === 'completed' || update.status === 'completed')) {
+      sess.queue.push({ type: 'compaction' })
+      return
+    }
+    if (sub === 'available_commands_update') {
+      const cmds = Array.isArray(update.availableCommands) ? update.availableCommands : []
+      sess.hasCompact = cmds.some(c => c?.name === 'compact' || c === 'compact')
+    }
+  }
+
+  onRequest(method, params = {}) {
+    if (method !== 'session/request_permission') return undefined
+    const sid = params.sessionId
+    const sess = sid ? this.sessions.get(sid) : undefined
+    if (!sess) return { outcome: { outcome: 'cancelled' } }
+
+    const callId = params.toolCall?.toolCallId ?? params.toolCallId
+    const cached = callId ? sess.toolCalls.get(callId) : undefined
+    const mergedCall = { ...(cached ?? {}), ...(params.toolCall ?? {}) }
+    const options = Array.isArray(params.options) ? params.options : []
+
+    if (ownToolCall(mergedCall)) {
+      const once = options.find(o => o?.kind === 'allow_once')
+      if (once) {
+        return { outcome: { outcome: 'selected', optionId: once.optionId } }
+      }
+    }
+
+    const action = describeCall(mergedCall)
+    const changes = CHANGE_KINDS.has(mergedCall.kind)
+    return new Promise((resolveReply) => {
+      sess.queue.push({
+        type: 'permission',
+        id: String(callId ?? Date.now()),
+        action,
+        detail: JSON.stringify(mergedCall),
+        evidence: JSON.stringify(mergedCall),
+        cwd: sess.cwd,
+        changes,
+        options,
+        reply: (optionId) => {
+          resolveReply(optionId === null || optionId === undefined
+            ? { outcome: { outcome: 'cancelled' } }
+            : { outcome: { outcome: 'selected', optionId } })
+        },
+      })
+    })
+  }
+
+  buildMcpServers(mode, mcp) {
+    if (!mcp?.url || !mcp?.token || mode === 'none') return []
+    if (mode === 'http') {
+      return [{
+        type: 'http',
+        name: MCP_SERVER_NAME,
+        url: mcp.url,
+        headers: [{ name: 'Authorization', value: `Bearer ${mcp.token}` }],
+      }]
+    }
+    if (mode === 'stdio') {
+      return [{
+        name: MCP_SERVER_NAME,
+        command: process.execPath,
+        args: [this.stdioBridgePath()],
+        env: [
+          { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
+          { name: 'OMNIMUX_BOTS_MCP_URL', value: mcp.url },
+          { name: 'OMNIMUX_BOTS_MCP_TOKEN', value: mcp.token },
+        ],
+      }]
+    }
+    return []
+  }
+
+  async open({
+    cwd,
+    model,
+    effort,
+    mode,
+    requiredPreset,
+    resumeId,
+    resumeOnly = false,
+    mcp,
+    extraEnv,
+  } = {}) {
+    const peer = await this.ensurePeer(cwd, extraEnv)
+    const ladder = mcp?.url && mcp?.token
+      ? (this.caps.mcpMode === 'http'
+        ? ['http', 'stdio', 'none']
+        : (this.caps.mcpMode === 'stdio' ? ['stdio', 'none'] : ['http', 'stdio', 'none']))
+      : ['none']
+
+    let opened
+    let resumed = false
+    let lastErr
+    for (const mcpMode of ladder) {
+      const mcpServers = this.buildMcpServers(mcpMode, mcp)
+      try {
+        if (resumeId) {
+          try {
+            opened = await peer.request('session/load', { cwd, mcpServers, sessionId: resumeId }, { timeout: INIT_TIMEOUT_MS })
+            opened = { ...(opened ?? {}), sessionId: opened?.sessionId ?? resumeId }
+            resumed = true
+          } catch (loadErr) {
+            if (resumeOnly) throw loadErr
+            opened = await peer.request('session/new', { cwd, mcpServers }, { timeout: START_TIMEOUT_MS })
+            resumed = false
+          }
+        } else {
+          opened = await peer.request('session/new', { cwd, mcpServers }, { timeout: START_TIMEOUT_MS })
+          resumed = false
+        }
+        if (mcpMode !== 'none' && mcp?.url) this.caps.mcpMode = mcpMode
+        break
+      } catch (err) {
+        lastErr = err
+        const msg = String(err?.message ?? '')
+        if (AUTH_ERROR_RE.test(msg)) {
+          throw Object.assign(new Error(msg), { code: 'LOCAL_AGENT_SIGNIN' })
+        }
+        if (/timed out/i.test(msg)) throw err
+        if (resumeOnly && resumeId) {
+          throw Object.assign(new Error(msg || 'ACP session could not load'), { code: 'LOCAL_AGENT_SESSION_LOST' })
+        }
+      }
+    }
+    if (!opened?.sessionId) {
+      throw lastErr ?? Object.assign(new Error('ACP session did not return a sessionId'), { code: 'LOCAL_AGENT_ERROR' })
+    }
+
+    const sessionId = opened.sessionId
+    const normalized = normalizeAcpModels(opened.configOptions, opened.models)
+    if (normalized.length > 0) this.catalog.models = normalized
+
+    const queue = new EventQueue()
+    let desiredMode = requiredPreset ?? mode
+    let strictMode = Boolean(requiredPreset || mode === 'read-only')
+    let currentModeId = opened.modes?.currentModeId ?? opened.configOptions?.find(o => o?.category === 'mode' || o?.id === 'mode')?.currentValue
+    const expectedModes = () => (desiredMode ? acpModeCandidates(this.spec, desiredMode) : [])
+
+    const applyConfigOption = async (configId, value, legacyMethod, legacyParams) => {
+      try {
+        await peer.request('session/set_config_option', { sessionId, configId, value }, { timeout: CONTROL_TIMEOUT_MS })
+      } catch (err) {
+        if (legacyMethod) {
+          await peer.request(legacyMethod, { sessionId, ...legacyParams }, { timeout: CONTROL_TIMEOUT_MS })
+        } else {
+          throw err
+        }
+      }
+    }
+
+    const holdMode = async () => {
+      if (!desiredMode) return
+      const allowed = expectedModes()
+      if (allowed.length === 0) return
+      if (currentModeId && allowed.includes(currentModeId)) return
+      const modeOpt = opened.configOptions?.find(o => o?.category === 'mode' || o?.id === 'mode')
+      const availableValues = [
+        ...(Array.isArray(modeOpt?.options) ? modeOpt.options.map(o => o.value ?? o.id) : []),
+        ...(Array.isArray(opened.modes?.availableModes) ? opened.modes.availableModes.map(m => m.id ?? m) : []),
+      ].filter(Boolean)
+      const target = availableValues.length > 0
+        ? allowed.find(c => availableValues.includes(c))
+        : allowed[0]
+      if (!target) {
+        if (strictMode) {
+          throw Object.assign(new Error(`${this.spec.name} does not offer required permission mode ${desiredMode}`), { code: 'LOCAL_AGENT_MODE' })
+        }
+        return
+      }
+      let switched = false
+      try {
+        await applyConfigOption(modeOpt?.id ?? 'mode', target, 'session/set_mode', { modeId: target })
+        currentModeId = target
+        switched = true
+      } catch (err) {
+        switched = false
+        debug(`mode switch to ${target} skipped`, err)
+      }
+      if (strictMode && (!switched || (currentModeId && !allowed.includes(currentModeId)))) {
+        throw Object.assign(new Error(`${this.spec.name} refused required permission mode ${desiredMode}`), { code: 'LOCAL_AGENT_MODE' })
+      }
+    }
+
+    if (mode || requiredPreset) {
+      desiredMode = requiredPreset ?? mode
+      strictMode = Boolean(requiredPreset || mode === 'read-only')
+      await holdMode()
+    }
+    if (model && model !== 'default') {
+      try {
+        await applyConfigOption('model', model, 'session/set_model', { modelId: model })
+      } catch (err) {
+        throw Object.assign(new Error(err?.message || `ACP agent refused model ${model}`), { code: 'LOCAL_AGENT_MODEL' })
+      }
+    }
+    if (effort) {
+      await applyConfigOption('thought_level', effort, null, null).catch(() => {})
+    }
+
+    let priorPromptDone = Promise.resolve()
+    const sess = {
+      id: sessionId,
+      cwd,
+      resumed,
+      currentModel: model,
+      turnActive: false,
+      sawOutput: false,
+      hasCompact: false,
+      toolCalls: new Map(),
+      openToolCalls: new Set(),
+      queue,
+      toolRunning: () => sess.openToolCalls.size > 0,
+      noteMode: (val) => {
+        currentModeId = val
+        if (sess.turnActive && strictMode) {
+          const allowed = expectedModes()
+          if (allowed.length > 0 && !allowed.includes(val)) {
+            peer.notify('session/cancel', { sessionId })
+            sess.modeDrift = val
+          }
+        }
+      },
+      send: async (promptBlocks) => {
+        await priorPromptDone
+        await holdMode()
+        sess.turnActive = true
+        sess.sawOutput = false
+        sess.modeDrift = undefined
+        let resolvePrompt
+        priorPromptDone = new Promise((r) => { resolvePrompt = r })
+        try {
+          const res = await peer.request('session/prompt', { sessionId, prompt: promptBlocks }, { timeout: 0 })
+          sess.turnActive = false
+          if (sess.modeDrift) {
+            queue.push({ type: 'error', message: `Mode drifted to ${sess.modeDrift}`, code: 'LOCAL_AGENT_MODE' })
+          } else {
+            queue.push({ type: 'done', stopReason: res?.stopReason })
+          }
+        } catch (err) {
+          sess.turnActive = false
+          debug('acp session/prompt failed', err)
+          queue.push({ type: 'error', message: err?.message ?? String(err), code: err?.code })
+        } finally {
+          resolvePrompt()
+        }
+      },
+      compact: async () => {
+        if (!sess.hasCompact) {
+          throw Object.assign(new Error(`${this.spec.name} does not advertise /compact`), { code: 'LOCAL_AGENT_ERROR' })
+        }
+        await sess.send([{ type: 'text', text: '/compact' }])
+      },
+      cancel: async () => {
+        peer.notify('session/cancel', { sessionId })
+        await Promise.race([
+          priorPromptDone,
+          new Promise(resolveDelay => setTimeout(resolveDelay, this.cancelAckTimeoutMs)),
+        ])
+      },
+      close: async () => {
+        this.sessions.delete(sessionId)
+        if (this.caps.close && this.peer) {
+          await this.peer.request('session/close', { sessionId }, { timeout: CONTROL_TIMEOUT_MS }).catch(() => {})
+        }
+      },
+    }
+    this.sessions.set(sessionId, sess)
+    return sess
+  }
+
+  async probeModels(cwd, extraEnv = {}) {
+    const epoch = ++this.writeEpoch
+    let listModels = []
+    if (Array.isArray(this.spec.modelsArgs)) {
+      const res = await runProbeCommand(this.executable, this.spec.modelsArgs, {
+        env: probeEnv({ ...(this.spec.env ?? {}), ...extraEnv }),
+        timeoutMs: 5_000,
+      })
+      if (res.ok) listModels = parseModelListing(res.stdout)
+    }
+    const peer = await this.ensurePeer(cwd, extraEnv)
+    const opened = await peer.request('session/new', { cwd: cwd ?? process.cwd(), mcpServers: [] }, { timeout: START_TIMEOUT_MS })
+    if (opened?.sessionId && this.caps.close) {
+      await peer.request('session/close', { sessionId: opened.sessionId }, { timeout: CONTROL_TIMEOUT_MS }).catch(() => {})
+    }
+    const merged = normalizeAcpModels(opened?.configOptions, opened?.models, listModels)
+    if (this.writeEpoch === epoch && merged.length > 0) {
+      this.catalog.models = merged
+      this.catalog.updatedAt = Date.now()
+    }
+    return this.catalog.models
+  }
+
+  dispose() {
+    if (this.child) {
+      terminateChild(this.child)
+      this.child = undefined
+    }
+    this.peer?.close()
+    this.peer = undefined
+    this.sessions.clear()
+  }
+}
+
+export class AcpEngine {
+  constructor(spec, executable, deps = {}) {
+    this.spec = spec
+    this.executable = executable
+    this.deps = deps
+    this.sharedCatalog = { models: [], updatedAt: 0 }
+    this.workers = new Map()
+    this.primary = undefined
+  }
+
+  listModels() {
+    return this.sharedCatalog.models.map(m => ({ ...m }))
+  }
+
+  invalidateEpoch() {
+    this.primary?.invalidateEpoch()
+    for (const w of this.workers.values()) w.invalidateEpoch()
+  }
+
+  workerFor(cwd, isProbe = false) {
+    if (isProbe || !this.spec.cwdPerProcess) {
+      if (isProbe) {
+        return new AcpWorker(this.spec, this.executable, { ...this.deps, sharedCatalog: this.sharedCatalog, isProbe: true, cwd })
+      }
+      if (!this.primary) {
+        this.primary = new AcpWorker(this.spec, this.executable, { ...this.deps, sharedCatalog: this.sharedCatalog, cwd })
+      }
+      return this.primary
+    }
+    const key = cwd || ''
+    let worker = this.workers.get(key)
+    if (!worker) {
+      worker = new AcpWorker(this.spec, this.executable, { ...this.deps, sharedCatalog: this.sharedCatalog, cwd })
+      this.workers.set(key, worker)
+    }
+    return worker
+  }
+
+  open(options = {}) {
+    const worker = this.workerFor(options.cwd, false)
+    return worker.open(options)
+  }
+
+  async probeModels(cwd, extraEnv = {}) {
+    if (this.primary && this.primary.child?.exitCode === null) {
+      return this.primary.probeModels(cwd, extraEnv)
+    }
+    const probeWorker = this.workerFor(cwd, true)
+    try {
+      return await probeWorker.probeModels(cwd, extraEnv)
+    } finally {
+      probeWorker.dispose()
+    }
+  }
+
+  dispose() {
+    this.primary?.dispose()
+    this.primary = undefined
+    for (const w of this.workers.values()) w.dispose()
+    this.workers.clear()
+  }
+}

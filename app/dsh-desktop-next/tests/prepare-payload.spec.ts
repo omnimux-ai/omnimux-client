@@ -235,7 +235,11 @@ it('accepts the bundled Bots package files and omits its test sources', () => {
   const { entries, excluded } = publishedTree(bots)
   expect(entries).toEqual(expect.arrayContaining(['src', 'cordis.patch.yml', 'dsh.manifest.json', 'NOTICE']))
   const tests = readdirSync(join(bots, 'src'), { encoding: 'utf8', recursive: true }).filter(path => path.endsWith('.test.js'))
-  expect(excluded).toEqual(tests.map(path => `src/${path.replaceAll('\\', '/')}`).sort())
+  const expectedExcluded = [
+    ...tests.map(path => `src/${path.replaceAll('\\', '/')}`),
+    'src/host/local-agents/fixtures',
+  ].sort()
+  expect(excluded).toEqual(expectedExcluded)
 })
 
 it('copies only the declared extension from a nested files glob', async () => {

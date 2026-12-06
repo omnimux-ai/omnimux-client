@@ -16,6 +16,7 @@ import { runBotsM2ParityFlow } from './bots-m2-flow.ts'
 import { runBotsM3ParityFlow } from './bots-m3-flow.ts'
 import { installM4GatewayFallbacks, runBotsM4ParityFlow } from './bots-m4-flow.ts'
 import { runBotsM5ParityFlow } from './bots-m5-flow.ts'
+import { installSandboxFakeClis, runBotsM6ParityFlow } from './bots-m6-flow.ts'
 import { createGoldenSandbox, type GoldenSandbox } from './electron-harness.ts'
 import { launchPackagedMacApp, resolvePackagedAppBundle, type PackagedMacSession } from './packaged-mac-harness.ts'
 import { ScriptedGateway } from './scripted-gateway.ts'
@@ -36,6 +37,7 @@ const M2_CASE_ORDER = ['AC-1', 'AC-2', 'AC-3', 'AC-4', 'AC-5', 'AC-6'] as const
 const M3_CASE_ORDER = ['AC-1', 'AC-2', 'AC-3', 'AC-4', 'AC-5', 'AC-6', 'AC-7'] as const
 const M4_CASE_ORDER = ['AC-1', 'AC-2', 'AC-3', 'AC-4', 'AC-5', 'AC-6', 'AC-7', 'AC-8'] as const
 const M5_CASE_ORDER = ['AC-1', 'AC-2', 'AC-3', 'AC-4', 'AC-5', 'AC-6', 'AC-7', 'AC-8', 'AC-9'] as const
+const M6_CASE_ORDER = ['AC-1', 'AC-2', 'AC-3', 'AC-4', 'AC-5', 'AC-6', 'AC-7', 'AC-8', 'AC-9', 'AC-10'] as const
 
 function sha256File(filePath: string): string {
   const bytes = readFileSync(filePath)
@@ -51,6 +53,7 @@ function wrapPackagedSession(
   appOrDmgPath: string,
   gateway: ScriptedGateway,
   activeSessions: Set<PackagedMacSession>,
+  launchEnv?: Record<string, string>,
   onCurrentSession?: (session: BotsFlowSession) => void,
 ): BotsFlowSession {
   activeSessions.add(rawSession)
@@ -66,7 +69,7 @@ function wrapPackagedSession(
     if (mode === 'sigkill') {
       await rawSession.killSigkill()
     } else {
-      await rawSession.close()
+      await rawSession.close({ allowedDiagnosticPatterns: BOTS_E2E_DIAGNOSTIC_PATTERNS })
     }
     if (options?.beforeRelaunch) {
       await options.beforeRelaunch(rawSession.sandbox)
@@ -78,8 +81,9 @@ function wrapPackagedSession(
       appOrDmgPath,
       gatewayBaseUrl: gateway.baseUrl,
       oracleOptions: BOTS_E2E_ORACLE_OPTIONS,
+      ...(launchEnv ? { env: launchEnv } : {}),
     })
-    const wrappedNext = wrapPackagedSession(nextRaw, appOrDmgPath, gateway, activeSessions, onCurrentSession)
+    const wrappedNext = wrapPackagedSession(nextRaw, appOrDmgPath, gateway, activeSessions, launchEnv, onCurrentSession)
     onCurrentSession?.(wrappedNext)
     return wrappedNext
   }
@@ -114,34 +118,19 @@ async function main(): Promise<void> {
     },
   })
 
-  const milestone = values.milestone === 'm1'
-    ? 'm1'
-    : (values.milestone === 'm2'
-      ? 'm2'
-      : (values.milestone === 'm3'
-        ? 'm3'
-        : (values.milestone === 'm4'
-          ? 'm4'
-          : (values.milestone === 'm5'
-            ? 'm5'
-            : (() => {
-              throw new Error(`Invalid milestone: ${String(values.milestone)} (expected m1, m2, m3, m4, or m5)`)
-            })()))))
-  const caseOrder = milestone === 'm1'
-    ? M1_CASE_ORDER
-    : (milestone === 'm2'
-      ? M2_CASE_ORDER
-      : (milestone === 'm3' ? M3_CASE_ORDER : (milestone === 'm4' ? M4_CASE_ORDER : M5_CASE_ORDER)))
-  const defaultIssue = milestone === 'm1'
-    ? '534'
-    : (milestone === 'm2' ? '579' : (milestone === 'm3' ? '590' : (milestone === 'm4' ? '592' : '646')))
-  const defaultOutRel = milestone === 'm1'
-    ? '.workbuddy/evidence/bots-m1-desktop-ac'
-    : (milestone === 'm2'
-      ? '.workbuddy/evidence/bots-m2-desktop-ac'
-      : (milestone === 'm3'
-        ? '.workbuddy/evidence/bots-m3-desktop-ac'
-        : (milestone === 'm4' ? '.workbuddy/evidence/bots-m4-desktop-ac' : '.workbuddy/evidence/bots-m5-desktop-ac')))
+  const milestoneConfig = {
+    m1: { caseOrder: M1_CASE_ORDER, defaultIssue: '534', defaultOutRel: '.workbuddy/evidence/bots-m1-desktop-ac' },
+    m2: { caseOrder: M2_CASE_ORDER, defaultIssue: '579', defaultOutRel: '.workbuddy/evidence/bots-m2-desktop-ac' },
+    m3: { caseOrder: M3_CASE_ORDER, defaultIssue: '590', defaultOutRel: '.workbuddy/evidence/bots-m3-desktop-ac' },
+    m4: { caseOrder: M4_CASE_ORDER, defaultIssue: '592', defaultOutRel: '.workbuddy/evidence/bots-m4-desktop-ac' },
+    m5: { caseOrder: M5_CASE_ORDER, defaultIssue: '646', defaultOutRel: '.workbuddy/evidence/bots-m5-desktop-ac' },
+    m6: { caseOrder: M6_CASE_ORDER, defaultIssue: '695', defaultOutRel: '.workbuddy/evidence/bots-m6-desktop-ac' },
+  } as const
+  const milestone = String(values.milestone ?? 'm2')
+  if (!(milestone in milestoneConfig)) {
+    throw new Error(`Invalid milestone: ${milestone} (expected m1, m2, m3, m4, m5, or m6)`)
+  }
+  const { caseOrder, defaultIssue, defaultOutRel } = milestoneConfig[milestone as keyof typeof milestoneConfig]
 
   const defaultAppPath = resolve(repoRoot, 'app/dsh-desktop-next/dist/mac-smoke/mac-arm64/OmniMux.app')
   const appOrDmgPath = resolve(values.app ?? defaultAppPath)
@@ -215,6 +204,7 @@ async function main(): Promise<void> {
   const gateway = await ScriptedGateway.start()
   installM4GatewayFallbacks(gateway)
   const sandbox = createGoldenSandbox(`packaged-bots-${milestone}`)
+  const fakeClis = milestone === 'm6' ? installSandboxFakeClis(sandbox) : undefined
   const activeSessions = new Set<PackagedMacSession>()
   let currentSession: BotsFlowSession | undefined
 
@@ -223,29 +213,38 @@ async function main(): Promise<void> {
       appOrDmgPath,
       gatewayBaseUrl: gateway.baseUrl,
       oracleOptions: BOTS_E2E_ORACLE_OPTIONS,
+      ...(fakeClis ? { env: fakeClis.env } : {}),
     })
-    const wrappedInitial = wrapPackagedSession(rawInitial, appOrDmgPath, gateway, activeSessions, s => {
+    const wrappedInitial = wrapPackagedSession(rawInitial, appOrDmgPath, gateway, activeSessions, fakeClis?.env, s => {
       currentSession = s
     })
 
     const m1Outcome = await runBotsM1ParityFlow(wrappedInitial, gateway, recorder)
     currentSession = m1Outcome.finalSession
 
-    if (milestone === 'm2' || milestone === 'm3' || milestone === 'm4' || milestone === 'm5') {
+    if (milestone === 'm2' || milestone === 'm3' || milestone === 'm4' || milestone === 'm5' || milestone === 'm6') {
       const m2Outcome = await runBotsM2ParityFlow(currentSession, gateway, { recorder })
       currentSession = m2Outcome.finalSession
     }
-    if (milestone === 'm3' || milestone === 'm4' || milestone === 'm5') {
+    if (milestone === 'm3' || milestone === 'm4' || milestone === 'm5' || milestone === 'm6') {
       const m3Outcome = await runBotsM3ParityFlow(currentSession, gateway, { recorder })
       currentSession = m3Outcome.finalSession
     }
-    if (milestone === 'm4' || milestone === 'm5') {
+    if (milestone === 'm4' || milestone === 'm5' || milestone === 'm6') {
       const m4Outcome = await runBotsM4ParityFlow(currentSession, gateway, { recorder })
       currentSession = m4Outcome.finalSession
     }
-    if (milestone === 'm5') {
+    if (milestone === 'm5' || milestone === 'm6') {
       const m5Outcome = await runBotsM5ParityFlow(currentSession, gateway, { recorder })
       currentSession = m5Outcome.finalSession
+    }
+    if (milestone === 'm6') {
+      if (!fakeClis) throw new Error('M6 fake CLI sandbox binaries required')
+      const m6Outcome = await runBotsM6ParityFlow(currentSession, gateway, {
+        recorder,
+        fakeAcpBin: fakeClis.fakeAcpBin,
+      })
+      currentSession = m6Outcome.finalSession
     }
 
     if (gateway.getUnexpectedRequests().length > 0) {

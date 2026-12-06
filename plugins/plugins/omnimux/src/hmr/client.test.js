@@ -219,3 +219,22 @@ test('preserves renderer-owned data-path stylesheets while removing factory-inje
   assert.deepEqual(f.trace, ['invalidate:v2', 'prefetch', 'unregister', 'remove-legacy-style', 'refresh'])
   assert.deepEqual(f.errors, [])
 })
+
+test('ignores transient HTTP 503 during Host startup/shutdown and reconciles on reconnect', async t => {
+  const f = fixture(t)
+  const fetch = f.document.defaultView.fetch
+  let unavailable = true
+  f.document.defaultView.fetch = async () => (unavailable ? { ok: false, status: 503 } : fetch())
+  f.setSnapshot({ epoch: 'host-1', entries: [{ id: 'omnimux', rev: 'v2' }] })
+  f.mount()
+  f.events.emit('omnimux:connected')
+  await settle()
+  assert.deepEqual(f.errors, [])
+  assert.deepEqual(f.trace, [])
+
+  unavailable = false
+  f.events.emit('omnimux:connected')
+  await settle()
+  assert.deepEqual(f.errors, [])
+  assert.deepEqual(f.trace, ['invalidate:v2', 'prefetch', 'unregister', 'remove-style', 'refresh'])
+})

@@ -15,6 +15,7 @@ import { createGroupsService } from './groups.js'
 import { createHandoffsService } from './handoffs.js'
 import { createBotRuntime } from './index.js'
 import { install as installMemory } from './memory.js'
+import { installLocalAgents } from './local-agents/index.js'
 import { createReadOwnChatService } from './read-own-chat.js'
 import { createRosterService } from './roster.js'
 import { createRuntimeConfig } from './runtime-config.js'
@@ -271,7 +272,7 @@ test('5 M1 tools enforce when gating, execute double-checks, approval requests, 
   assert.equal(helperBot.workDir, customMain.workDir)
 })
 
-test('all 27 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budgets, and contain zero middle dots', async t => {
+test('all 28 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budgets, and contain zero middle dots', async t => {
   const rootDir = mkdtempSync(join(tmpdir(), 'omx-tools-all-'))
   t.after(() => rmSync(rootDir, { recursive: true, force: true }))
   const dshHome = join(rootDir, 'dsh')
@@ -377,7 +378,17 @@ test('all 27 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budg
     clock: () => '',
     groupLinesAfter: async () => [],
   })
+  const localAgents = installLocalAgents({
+    ctx,
+    home: dshHome,
+    state: INITIAL_STATE,
+    readOnly: () => undefined,
+    isLocalAgentRoute: () => false,
+    updateState: async () => {},
+    llmBridge: () => null,
+  })
   t.after(() => {
+    localAgents.dispose()
     memory.close()
     readOwnChat.close()
     groupGoals.close()
@@ -390,7 +401,7 @@ test('all 27 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budg
   })
 
   const defs = registered.map(r => r.def)
-  assert.equal(defs.length, 27)
+  assert.equal(defs.length, 28)
   const manifestPath = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dsh.manifest.json')
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
   const manifestNames = manifest.capabilities.tools.map(entry => entry.name).sort()
@@ -411,7 +422,7 @@ test('all 27 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budg
   assert.deepEqual(findDuplicatePairs(annotated), [])
 })
 
-test('all 27 omnimux_bot_* tools enforce exact when-gating across Project, Member, Group Member, Group Admin, and Main Bot', async t => {
+test('all 28 omnimux_bot_* tools enforce exact when-gating across Project, Member, Group Member, Group Admin, Main Bot, and Local CLI', async t => {
   const rootDir = mkdtempSync(join(tmpdir(), 'omx-tools-when-'))
   t.after(() => rmSync(rootDir, { recursive: true, force: true }))
   const dshHome = join(rootDir, 'dsh')
@@ -596,4 +607,16 @@ test('all 27 omnimux_bot_* tools enforce exact when-gating across Project, Membe
     () => readOwnDef.execute({ botId: mainBot.botId }, { agent: projectAgent, callId: 'spoof' }),
     { code: 'forbidden' },
   )
+
+  // 9. omnimux_bot_approve_cli_action is exposed ONLY on local CLI sessions and absent on all built-in sessions
+  assert.equal(alphaToolsBefore.includes('omnimux_bot_approve_cli_action'), false)
+  assert.equal(mainToolsBefore.includes('omnimux_bot_approve_cli_action'), false)
+  assert.equal(betaRoomTools.includes('omnimux_bot_approve_cli_action'), false)
+  assert.equal(alphaRoomTools.includes('omnimux_bot_approve_cli_action'), false)
+
+  await runtime.run({ requestId: 'r-local', action: 'updateBot', botId: alpha.botId, model: 'local-claude-code/sonnet' })
+  const localAlphaBot = runtime.snapshot().bots.find(b => b.id === alpha.botId)
+  const localAlphaAgent = makeAgent(localAlphaBot.sessionId)
+  const localTools = await toolNamesFor(localAlphaAgent)
+  assert.equal(localTools.includes('omnimux_bot_approve_cli_action'), true)
 })

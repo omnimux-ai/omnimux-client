@@ -987,9 +987,15 @@ export async function runBotsM1ParityFlow(
 
     // Open BotFormModal and Model DropdownSelect menu
     await ensureLeftSidebarVisible(session.page)
+    const catalogsLoaded = session.page.waitForResponse(
+      res => res.url().includes('/omnimux/bots/catalogs') && res.status() === 200,
+      { timeout: 15_000 },
+    )
     await session.page.locator('.omx-bots-tree button[aria-label="新建 Bot"], .omx-bots-tree button[aria-label="New bot"]').click()
     const modal = session.page.locator('[role="dialog"]').last()
     await modal.waitFor({ state: 'visible', timeout: 10_000 })
+    await catalogsLoaded
+    await modal.locator('[role="status"]').waitFor({ state: 'hidden', timeout: 10_000 })
 
     const modelTrigger = modal.locator('button[aria-label="模型"], button[aria-label="Model"]').first()
     await modelTrigger.click()

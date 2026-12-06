@@ -16,6 +16,7 @@ import { createGroupTasksService } from './group-tasks.js'
 import { createGroupsService } from './groups.js'
 import { createHandoffsService } from './handoffs.js'
 import { createLedgerService } from './ledger.js'
+import { installLocalAgents } from './local-agents/index.js'
 import { install as installMemory } from './memory.js'
 import { install as installParts } from './parts.js'
 import { createPrivacyService } from './privacy.js'
@@ -141,6 +142,7 @@ async function mountRuntime(ctx, domain, options = {}) {
   let groups
   let readOwnChat
   let chatIndex
+  let localAgents
   let contextRuntime
   let parts
   let memory
@@ -164,6 +166,7 @@ async function mountRuntime(ctx, domain, options = {}) {
       pausedWorks: handoffs?.pausedWorksView?.() ?? [],
       waiting: handoffs?.waitingView?.() ?? {},
       approvals: approvals?.approvalsView?.() ?? [],
+      localAgents: localAgents?.snapshotView?.() ?? { builtIn: [], custom: [], profiles: [], retiredProfiles: [], dirs: [], refreshedAt: null },
     }
   }
 
@@ -297,6 +300,10 @@ async function mountRuntime(ctx, domain, options = {}) {
     ownerOf: sessionId => owned.get(sessionId),
     getTeamDir,
     getDataRoots,
+    isLocalSession: (sid, bot) => Boolean(
+      localAgents?.isLocalAgentSession?.(sid)
+      || (bot?.model && localAgents?.isLocalAgentRoute?.(String(bot.model).split('/')[0])),
+    ),
   })
 
   scheduler = createScheduler(ctx, {
@@ -323,6 +330,7 @@ async function mountRuntime(ctx, domain, options = {}) {
 
   const runtimeConfig = createRuntimeConfig(ctx, {
     getState: () => state,
+    isLocalAgentRoute: route => localAgents?.isLocalAgentRoute?.(route) === true,
     warn: (msg, err) => ctx.logger?.warn?.(msg, err),
   })
 
@@ -332,6 +340,12 @@ async function mountRuntime(ctx, domain, options = {}) {
     runtimeConfig,
     extraFolders,
     privacy,
+    localAgents: {
+      isLocalAgentRoute: route => localAgents?.isLocalAgentRoute?.(route) === true,
+      labelFor: route => localAgents?.adapter?.providerInfo?.(route)?.name,
+      forgetSession: sessionId => localAgents?.forgetLocalAgentSession?.(sessionId),
+    },
+    getParts: () => parts,
     getCoordSessionIds: (botId) => {
       if (!scheduler?.coordDb || scheduler.coordDb.isClosed?.() || scheduler.isReadOnly?.()) return []
       return scheduler.coordDb.listWorks({ botId, limit: 1000 })
@@ -704,6 +718,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     isMain: botId => roster.isMain(botId),
     isPrivate: botId => state.bots?.[botId]?.private === true,
     findBot: ref => resolveBotByRef(ref),
+    ownerOf: sessionId => owned.get(sessionId),
     selfOf: sessionId => owned.get(sessionId)?.bot?.id,
     isBlockedSession: sessionId => owned.get(sessionId)?.blocked === true,
     isBotSession: sessionId => {
@@ -778,6 +793,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     llmBridge: () => ctx.get?.('omnimuxBotLlmBridge'),
     existingCoordDb: () => scheduler?.coordDb,
     emitMemoryChanged: payload => emitBotEvent({ type: 'memory-changed', payload }),
+    emitLocalAgentsChanged: payload => emitBotEvent({ type: 'local-agents-changed', payload }),
     chatOwners: {
       get: (sid) => {
         const o = owned.get(sid)
@@ -818,6 +834,24 @@ async function mountRuntime(ctx, domain, options = {}) {
     roomActive: roomId => groups?.hasActiveRoomTurns?.(roomId) === true || groups?.hasActiveRoomCalls?.(roomId) === true,
   }
 
+  localAgents = installLocalAgents(m4Rt)
+  localAgents.applyRoutes()
+  Object.assign(m4Rt, {
+    isLocalAgentRoute: localAgents.isLocalAgentRoute,
+    isLocalAgentSession: localAgents.isLocalAgentSession,
+    localAgentOf: localAgents.localAgentOf,
+    localAgentSupportsFork: localAgents.localAgentSupportsFork,
+    localAgentContext: localAgents.localAgentContext,
+    localAgentLaunchPreset: localAgents.localAgentLaunchPreset,
+    localAgentCapability: localAgents.localAgentCapability,
+    localAgentAsk: localAgents.localAgentAsk,
+    localAgentCompact: localAgents.localAgentCompact,
+    localAgentNote: localAgents.localAgentNote,
+    notifyLocalAgentToolsChanged: localAgents.notifyLocalAgentToolsChanged,
+    forgetLocalAgentSession: localAgents.forgetLocalAgentSession,
+    pruneLocalAgentSessions: localAgents.pruneLocalAgentSessions,
+  })
+
   contextRuntime = createContextRuntime(ctx, {
     getState: () => state,
     commitState: commitDirect,
@@ -825,6 +859,11 @@ async function mountRuntime(ctx, domain, options = {}) {
     ownerOf: sid => owned.get(sid),
     botOf: botId => state.bots?.[botId],
     desiredModel: async bot => bot?.model ?? bot?.appliedModel,
+    isLocalAgentRoute: localAgents.isLocalAgentRoute,
+    isLocalAgentSession: localAgents.isLocalAgentSession,
+    localAgentSupportsFork: localAgents.localAgentSupportsFork,
+    localAgentContext: localAgents.localAgentContext,
+    localAgentOf: localAgents.localAgentOf,
     sessionTokens: session => parts?.sessionTokens?.(session),
     isReadOnly: () => scheduler?.isReadOnly?.() === true,
     checkRatio: options?.checkRatio,
@@ -1415,6 +1454,19 @@ async function mountRuntime(ctx, domain, options = {}) {
           before: query.before,
         })
       }
+      if (cleanSubpath === 'local-agents') {
+        return localAgents.localAgentsEndpoint('list', {
+          probe: query.probe === '1' || query.probe === 'true',
+          signal,
+        })
+      }
+      if (cleanSubpath === 'local-agents/models') {
+        return localAgents.localAgentsEndpoint('models', {
+          route: query.route,
+          cwd: query.cwd,
+          fresh: query.fresh === '1' || query.fresh === 'true',
+        })
+      }
       return undefined
     }
 
@@ -1563,6 +1615,23 @@ async function mountRuntime(ctx, domain, options = {}) {
     if (method === 'POST' && cleanSubpath === 'memory/tidy-undo') return memory.memoryTidyUndo(body ?? {})
     if (method === 'POST' && cleanSubpath === 'memory/tidy') return memory.memoryTidyRun(body ?? {})
     if (method === 'POST' && cleanSubpath === 'memory/config') return memory.setMemoryConfig(body ?? {})
+    if (method === 'POST' && cleanSubpath === 'local-agents/refresh') {
+      return localAgents.localAgentsEndpoint('refresh', { signal })
+    }
+    if (method === 'POST' && cleanSubpath === 'local-agents/custom') {
+      return localAgents.localAgentsEndpoint('add-custom', body ?? {})
+    }
+    const localCustomMatch = /^local-agents\/custom\/([^/]+)$/.exec(cleanSubpath)
+    if (localCustomMatch && method === 'DELETE') {
+      return localAgents.localAgentsEndpoint('remove-custom', { id: decodePathParam(localCustomMatch[1]) })
+    }
+    if (method === 'POST' && cleanSubpath === 'local-agents/profiles') {
+      return localAgents.localAgentsEndpoint('add-profile', body ?? {})
+    }
+    const localProfileMatch = /^local-agents\/profiles\/([^/]+)$/.exec(cleanSubpath)
+    if (localProfileMatch && method === 'DELETE') {
+      return localAgents.localAgentsEndpoint('remove-profile', { route: decodePathParam(localProfileMatch[1]) })
+    }
     return undefined
   }
 
@@ -1639,6 +1708,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     roomReports,
     ledger,
     chatIndex,
+    localAgents,
     contextRuntime,
     parts,
     memory,
@@ -1657,6 +1727,7 @@ async function mountRuntime(ctx, domain, options = {}) {
         memory.close()
         await memory.flush?.({ timeoutMs: 1_000 })
         parts.close()
+        localAgents?.dispose?.()
         await chatIndex.close()
         readOwnChat.close()
         groups.close()

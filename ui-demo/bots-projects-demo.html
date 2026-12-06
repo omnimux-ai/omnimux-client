@@ -735,6 +735,7 @@ body { background: var(--dsw-alias-bg-base); }
 .wb-detail .wb-panel-heading { min-height: 52px; border-bottom: 1px solid var(--line); }
 .wb-detail-scroll { flex: 1; min-height: 0; padding: 12px 16px 24px; }
 .wb-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; padding: 3px; border-radius: 8px; background: var(--dsw-specific-sidebar-nav-item-active); margin-bottom: 14px; }
+.wb-tabs.wb-tabs-two { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 4px; }
 .wb-tabs button { height: 28px; border-radius: 6px; font-size: 12px; color: var(--secondary); font-weight: 500; }
 .wb-tabs button[aria-selected="true"] { background: var(--base); color: var(--ink); font-weight: 620; box-shadow: 0 1px 2px var(--dsw-alias-bg-mask-2); }
 .wb-insp-group { display: grid; gap: 14px; }
@@ -2834,10 +2835,11 @@ const INSPECTOR_TABS = [
 ]
 
 const LOCAL_ENGINES = [
-  { id: 'default', label: 'DeepSeek Chat (云端)', effort: 'medium', isLocal: false, cliStatus: '已就绪' },
-  { id: 'local-claude-code', label: 'Claude Code CLI', effort: 'high', isLocal: true, cliStatus: '已登录' },
-  { id: 'local-codex-cli', label: 'Codex CLI', effort: 'high', isLocal: true, cliStatus: '已登录' },
-  { id: 'local-acp-gemini', label: 'Gemini ACP', effort: 'medium', isLocal: true, cliStatus: '已探测' },
+  { id: 'default', label: 'DeepSeek Chat (云端)', effort: 'medium', efforts: ['low', 'medium', 'high'], isLocal: false, cliStatus: '已就绪' },
+  { id: 'local-claude-code', label: 'Claude Code CLI', effort: '', efforts: [], isLocal: true, supportsProfiles: true, profileEnv: 'CLAUDE_CONFIG_DIR', version: '1.0.32', signInCmd: 'claude auth login', cliStatus: '已登录' },
+  { id: 'local-codex-cli', label: 'Codex CLI', effort: 'high', efforts: ['low', 'medium', 'high', 'xhigh'], isLocal: true, supportsProfiles: true, profileEnv: 'CODEX_HOME', version: '0.166.0', signInCmd: 'codex login', cliStatus: '已登录' },
+  { id: 'local-cursor-cli', label: 'Cursor Agent', effort: '', efforts: [], isLocal: true, supportsProfiles: false, version: '2026.11', signInCmd: 'cursor-agent login', cliStatus: '未登录' },
+  { id: 'local-gemini-cli', label: 'Gemini CLI', effort: 'medium', efforts: ['low', 'medium', 'high'], isLocal: true, supportsProfiles: false, version: '0.19.1', signInCmd: 'gemini', cliStatus: '已探测' },
 ]
 
 function line(author, text, time, kind = 'normal', extra = {}) {
@@ -3044,7 +3046,7 @@ function buildFullTeamSeed(theme = 'light') {
       { id: 'note-1', from: 'editor', to: 'writer', text: '片尾字幕字号保持 14px 以上，不加促销倒计时。', time: '09:43', acked: false },
     ],
     approvals: [
-      { id: 'appr-1', botId: 'visual', title: '允许视觉编辑写入 projects/media-library/storyboard.json', status: 'pending' },
+      { id: 'appr-1', botId: 'visual', tool: 'omnimux_bot_approve_cli_action', title: '允许 Claude Code 执行写入 projects/media-library/storyboard.json', status: 'pending' },
     ],
     memories: {
       bots: {
@@ -3078,6 +3080,16 @@ function buildFullTeamSeed(theme = 'light') {
     privateArchives: [
       { id: 'arch-1', botName: '旧法务专员', workDir: 'private/legacy-legal', sessionIds: ['priv-legacy-01'], deletedAt: '昨天 18:20' },
     ],
+    localAgents: {
+      refreshedAt: '09:42',
+      profiles: [
+        { route: 'local-claude-code@work', baseRoute: 'local-claude-code', id: 'work', name: '工作账号', profileEnv: 'CLAUDE_CONFIG_DIR', configDir: '~/.omnimux-profiles/claude-work', cliStatus: '已登录' },
+      ],
+      custom: [
+        { id: 'agent-custom-1', route: 'local-acp-custom-1', name: '本地沙箱审查器', command: 'custom-acp', args: '--stdio --plan' },
+      ],
+      retiredProfiles: [],
+    },
     choice: null,
     drafts: {},
     activities: [
@@ -3231,6 +3243,28 @@ function viewModel(state, transient = {}) {
     memoryJournal: state.memoryJournal ?? [],
     tidyBatches: state.tidyBatches ?? [],
     privateArchives: state.privateArchives ?? [],
+    localAgents: state.localAgents ?? { refreshedAt: '09:40', profiles: [], custom: [], retiredProfiles: [] },
+    localEngines: [
+      ...LOCAL_ENGINES,
+      ...(state.localAgents?.profiles ?? []).map(p => ({
+        id: p.route,
+        label: `${LOCAL_ENGINES.find(e => e.id === p.baseRoute)?.label ?? p.baseRoute} (${p.name})`,
+        effort: '',
+        efforts: LOCAL_ENGINES.find(e => e.id === p.baseRoute)?.efforts ?? [],
+        isLocal: true,
+        isProfile: true,
+        cliStatus: p.cliStatus ?? '未登录',
+      })),
+      ...(state.localAgents?.custom ?? []).map(c => ({
+        id: c.route,
+        label: `${c.name} (自定义 ACP)`,
+        effort: '',
+        efforts: [],
+        isLocal: true,
+        isCustom: true,
+        cliStatus: '已探测',
+      })),
+    ],
     messages: history(state, selected),
     segmentHits: readOwnChat(state, activeBot?.id ?? Object.keys(state.bots ?? {})[0] ?? 'editor', state.segmentQuery),
     draft: state.drafts?.[selected?.id] ?? '',
@@ -3847,12 +3881,100 @@ function togglePrivacy(state, botId) {
   return ''
 }
 
-function setBotEngine(state, botId, modelId) {
+function setBotEngine(state, botId, modelId, time = '09:58') {
   const bot = state.bots?.[botId]
-  const engine = LOCAL_ENGINES.find(e => e.id === modelId)
+  const allEngines = [
+    ...LOCAL_ENGINES,
+    ...(state.localAgents?.profiles ?? []).map(p => ({
+      id: p.route,
+      effort: '',
+      efforts: LOCAL_ENGINES.find(e => e.id === p.baseRoute)?.efforts ?? [],
+      isLocal: true,
+    })),
+    ...(state.localAgents?.custom ?? []).map(c => ({ id: c.route, effort: '', efforts: [], isLocal: true })),
+  ]
+  const engine = allEngines.find(e => e.id === modelId)
   if (!bot || !engine) return '未知模型或 CLI 引擎。'
+  const prevEngine = bot.model ?? 'default'
   bot.model = engine.id
-  bot.effort = engine.effort
+  bot.effort = (engine.efforts?.length ?? 0) > 0 ? (engine.effort || engine.efforts[0]) : ''
+  if (engine.isLocal) {
+    bot.extraDirs = []
+  }
+  if (prevEngine !== engine.id) {
+    nextPart(state, time, botId)
+    state.activities.unshift({ time, text: `${bot.name} 切换引擎为 ${engine.id} 并开启新分段` })
+  }
+  return ''
+}
+
+function refreshLocalAgents(state, time = '09:58') {
+  state.localAgents ??= { refreshedAt: time, profiles: [], custom: [], retiredProfiles: [] }
+  state.localAgents.refreshedAt = time
+  for (const p of state.localAgents.profiles ?? []) {
+    if (p.cliStatus === '检测中') p.cliStatus = '已登录'
+  }
+  state.activities.unshift({ time, text: '已刷新本地 CLI 探测状态与登录核验' })
+  return ''
+}
+
+function addLocalProfile(state, { baseRoute, name, configDir }, time = '09:58') {
+  const cleanName = String(name ?? '').trim()
+  const base = LOCAL_ENGINES.find(e => e.id === baseRoute && e.supportsProfiles)
+  if (!base) return '仅支持隔离目录的本地 CLI 可新增环境。'
+  if (!cleanName || cleanName.length > 32) return '请输入 32 字以内的环境名称。'
+  state.localAgents ??= { refreshedAt: time, profiles: [], custom: [], retiredProfiles: [] }
+  const slug = cleanName.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || `env-${(state.localAgents.profiles?.length ?? 0) + 1}`
+  const route = `${baseRoute}@${slug}`
+  if ((state.localAgents.profiles ?? []).some(p => p.route === route) || (state.localAgents.retiredProfiles ?? []).includes(route)) {
+    return `隔离环境标识 ${route} 已被占用或已停用，不可重复使用。`
+  }
+  const cleanDir = String(configDir ?? '').trim() || `~/.omnimux-profiles/${slug}`
+  if (cleanDir === '~' || cleanDir === '/' || cleanDir === '~/.claude' || cleanDir === '~/.codex' || (state.localAgents.profiles ?? []).some(p => p.configDir === cleanDir)) {
+    return '隔离配置目录不得与全局配置目录或其他环境重叠。'
+  }
+  state.localAgents.profiles.push({
+    route,
+    baseRoute,
+    id: slug,
+    name: cleanName,
+    profileEnv: base.profileEnv,
+    configDir: cleanDir,
+    cliStatus: '已配置',
+  })
+  return ''
+}
+
+function removeLocalProfile(state, route) {
+  state.localAgents ??= { refreshedAt: '09:58', profiles: [], custom: [], retiredProfiles: [] }
+  state.localAgents.profiles = (state.localAgents.profiles ?? []).filter(p => p.route !== route)
+  if (!state.localAgents.retiredProfiles.includes(route)) {
+    state.localAgents.retiredProfiles.push(route)
+  }
+  return ''
+}
+
+function addCustomLocalAgent(state, { name, command, args = '' }) {
+  const cleanName = String(name ?? '').trim()
+  const cleanCmd = String(command ?? '').trim()
+  if (!cleanName || cleanName.length > 40) return '请输入 40 字以内的智能体名称。'
+  if (!cleanCmd || /\s/.test(cleanCmd)) return '请输入不含空格的命令或可执行路径。'
+  state.localAgents ??= { refreshedAt: '09:58', profiles: [], custom: [], retiredProfiles: [] }
+  const idx = (state.localAgents.custom?.length ?? 0) + 2
+  const id = `agent-custom-${idx}`
+  state.localAgents.custom.push({
+    id,
+    route: `local-acp-custom-${idx}`,
+    name: cleanName,
+    command: cleanCmd,
+    args: String(args ?? '').trim(),
+  })
+  return ''
+}
+
+function removeCustomLocalAgent(state, id) {
+  state.localAgents ??= { refreshedAt: '09:58', profiles: [], custom: [], retiredProfiles: [] }
+  state.localAgents.custom = (state.localAgents.custom ?? []).filter(c => c.id !== id)
   return ''
 }
 
@@ -3900,7 +4022,7 @@ function releasePrivateArchive(state, archiveId, confirmed = false) {
   return ''
 }
 
-return { INSPECTOR_TABS, LOCAL_ENGINES, createDemo, isMainBot, viewModel, selectNode, selectVariant, newSession, sendDraft, chooseOpening, nextPart, createDefaultMainBot, createBot, assembleContentTeam, delegateWork, answerWork, resumeStalledWork, sendNote, resolveApproval, stopRoomBots, advanceGroupGoal, toggleGroupTodo, addGroupTodo, rememberItem, forgetItem, undoMemoryChange, undoTidyBatch, readOwnChat, getPrivacyBlocker, togglePrivacy, setBotEngine, deleteBot, releasePrivateArchive }
+return { INSPECTOR_TABS, LOCAL_ENGINES, createDemo, isMainBot, viewModel, selectNode, selectVariant, newSession, sendDraft, chooseOpening, nextPart, createDefaultMainBot, createBot, assembleContentTeam, delegateWork, answerWork, resumeStalledWork, sendNote, resolveApproval, stopRoomBots, advanceGroupGoal, toggleGroupTodo, addGroupTodo, rememberItem, forgetItem, undoMemoryChange, undoTidyBatch, readOwnChat, getPrivacyBlocker, togglePrivacy, setBotEngine, refreshLocalAgents, addLocalProfile, removeLocalProfile, addCustomLocalAgent, removeCustomLocalAgent, deleteBot, releasePrivateArchive }
 })()
 // ./view.js
 const __demoModule4 = (() => {
@@ -4421,14 +4543,18 @@ function inspectorSettings(vm) {
   const bot = vm.activeBot ?? vm.bots[0]
   if (!bot) return ''
   const blocker = getPrivacyBlocker(vm, bot.id)
+  const engines = vm.localEngines ?? LOCAL_ENGINES
+  const activeEngine = engines.find(e => e.id === bot.model)
   return `<div class="wb-insp-group">
     <section class="wb-subsec">
       <h4>模型与本地 CLI</h4>
+      <p class="wb-muted">切换模型与本地 CLI 引擎时将自动开启新对话分段；本地 CLI 模式清空额外目录。</p>
       <div class="wb-engine-list">
-        ${LOCAL_ENGINES.map(e => `<button ${action('set-engine', `${bot.id}:${e.id}`)} class="wb-engine-opt ${bot.model === e.id ? 'is-active' : ''}">
+        ${engines.map(e => `<button ${action('set-engine', `${bot.id}:${e.id}`)} class="wb-engine-opt ${bot.model === e.id ? 'is-active' : ''}">
           <span>${html(e.label)}</span><small>${html(e.cliStatus)}</small>
         </button>`).join('')}
       </div>
+      ${activeEngine?.isLocal && bot.private ? '<p class="wb-muted">安全明示：隐私 Bot 的内置文件与 Shell 隔离不覆盖本地 CLI 自带工具。</p>' : ''}
     </section>
     <section class="wb-subsec">
       <h4>隐私隔离边界</h4>
@@ -4529,20 +4655,54 @@ function portalOverlay(vm) {
         </div>
       </div>`
     } else if (vm.modal.type === 'team-settings') {
+      const tsTab = vm.teamSettingsTab === 'localAgents' ? 'localAgents' : 'privacy'
+      const la = vm.localAgents ?? { refreshedAt: '', profiles: [], custom: [] }
       dialog = `<div class="wb-modal" role="dialog" aria-modal="true" aria-label="团队设置">
         <div class="wb-modal-head"><h3>团队设置</h3>${iconButton('close-modal', '', 'close', '关闭弹窗')}</div>
+        <div class="wb-tabs wb-tabs-two" role="tablist" aria-label="团队设置分栏">
+          <button ${action('team-settings-tab', 'privacy')} role="tab" aria-selected="${tsTab === 'privacy'}">隐私保护</button>
+          <button ${action('team-settings-tab', 'localAgents')} role="tab" aria-selected="${tsTab === 'localAgents'}">本地智能体</button>
+        </div>
         <div class="wb-modal-body">
-          <section class="wb-subsec">
-            <h4>本地 CLI 探测状态</h4>
-            ${LOCAL_ENGINES.filter(e => e.isLocal).map(e => `<div class="wb-kv"><span>${html(e.label)}</span><strong>${html(e.cliStatus)}</strong></div>`).join('')}
-          </section>
-          <section class="wb-subsec">
+          ${tsTab === 'privacy' ? `<section class="wb-subsec">
             <h4>已删除隐私 Bot 保护档案</h4>
             ${vm.privateArchives.map(a => `<div class="wb-work-row">
               <div class="wb-work-top"><strong>${html(a.botName)}</strong><button ${action('open-modal', `release:${a.id}`)} class="wb-mini-btn">解除保护</button></div>
               <small>${html(a.workDir)}（保留 ${html(a.sessionIds.length)} 个历史会话，删除于 ${html(a.deletedAt)}）</small>
             </div>`).join('') || '<p class="wb-muted">当前无受保护的已删隐私档案。</p>'}
+          </section>` : `<section class="wb-subsec">
+            <div class="wb-subsec-head">
+              <h4>已检测本地 CLI</h4>
+              <button ${action('refresh-local-agents')} class="wb-mini-btn">刷新探测${la.refreshedAt ? `（${html(la.refreshedAt)}）` : ''}</button>
+            </div>
+            ${LOCAL_ENGINES.filter(e => e.isLocal).map(e => `<div class="wb-work-row">
+              <div class="wb-work-top"><strong>${html(e.label)} ${html(e.version ?? '')}</strong><small>${html(e.cliStatus)}</small></div>
+              <div class="wb-work-top"><small>登录命令：${html(e.signInCmd)}</small><button ${action('copy-signin', e.signInCmd)} class="wb-link-btn">复制命令</button></div>
+            </div>`).join('')}
           </section>
+          <section class="wb-subsec">
+            <h4>隔离环境 Profile（Claude / Codex）</h4>
+            <div class="wb-inline-form">
+              <input type="text" id="demo-profile-name" class="wb-inline-input" placeholder="输入环境名称，如 research">
+              <button ${action('add-local-profile', 'local-codex-cli')} class="wb-mini-btn is-primary">新增环境</button>
+            </div>
+            ${(la.profiles ?? []).map(p => `<div class="wb-work-row">
+              <div class="wb-work-top"><strong>${html(p.route)}</strong><button ${action('remove-local-profile', p.route)} class="wb-link-btn">移除</button></div>
+              <small>${html(p.profileEnv)} = ${html(p.configDir)}</small>
+            </div>`).join('') || '<p class="wb-muted">暂无隔离环境。</p>'}
+          </section>
+          <section class="wb-subsec">
+            <h4>自定义 ACP 智能体</h4>
+            <div class="wb-inline-form">
+              <input type="text" id="demo-custom-name" class="wb-inline-input" placeholder="名称">
+              <input type="text" id="demo-custom-cmd" class="wb-inline-input" placeholder="命令">
+              <button ${action('add-custom-agent')} class="wb-mini-btn">添加</button>
+            </div>
+            ${(la.custom ?? []).map(c => `<div class="wb-work-row">
+              <div class="wb-work-top"><strong>${html(c.name)} (${html(c.route)})</strong><button ${action('remove-custom-agent', c.id)} class="wb-link-btn">删除</button></div>
+              <small>${html(c.command)} ${html(c.args)}</small>
+            </div>`).join('')}
+          </section>`}
         </div>
         <div class="wb-modal-foot"><button ${action('close-modal')} class="wb-btn-primary">完成</button></div>
       </div>`
@@ -4586,7 +4746,7 @@ return { renderWorkbench }
 })()
 // ./app.js
 const __demoModule5 = (() => {
-const { createDemo, viewModel, selectNode, selectVariant, newSession, sendDraft, chooseOpening, nextPart, createDefaultMainBot, createBot, assembleContentTeam, answerWork, resumeStalledWork, sendNote, resolveApproval, stopRoomBots, advanceGroupGoal, toggleGroupTodo, addGroupTodo, rememberItem, forgetItem, undoMemoryChange, undoTidyBatch, togglePrivacy, setBotEngine, deleteBot, releasePrivateArchive } = __demoModule3
+const { createDemo, viewModel, selectNode, selectVariant, newSession, sendDraft, chooseOpening, nextPart, createDefaultMainBot, createBot, assembleContentTeam, answerWork, resumeStalledWork, sendNote, resolveApproval, stopRoomBots, advanceGroupGoal, toggleGroupTodo, addGroupTodo, rememberItem, forgetItem, undoMemoryChange, undoTidyBatch, togglePrivacy, setBotEngine, refreshLocalAgents, addLocalProfile, removeLocalProfile, addCustomLocalAgent, removeCustomLocalAgent, deleteBot, releasePrivateArchive } = __demoModule3
 const { renderWorkbench } = __demoModule4
 
 
@@ -4597,6 +4757,7 @@ const systemTheme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' 
 const transient = {
   drawer: null,
   modal: null,
+  teamSettingsTab: 'privacy',
   createForm: null,
   mentionOpen: false,
   mentionQuery: '',
@@ -4857,9 +5018,41 @@ function act(action, id = '') {
       break
     case 'set-engine': {
       const [bid, eid] = id.split(':')
-      transient.error = setBotEngine(state, bid, eid)
+      transient.error = setBotEngine(state, bid, eid, time)
       break
     }
+    case 'team-settings-tab':
+      transient.teamSettingsTab = id === 'localAgents' ? 'localAgents' : 'privacy'
+      break
+    case 'refresh-local-agents':
+      transient.error = refreshLocalAgents(state, time)
+      break
+    case 'copy-signin':
+      navigator.clipboard?.writeText?.(id)?.catch?.(() => {})
+      state.activities.unshift({ time, text: `已复制登录命令：${id}` })
+      break
+    case 'add-local-profile': {
+      const input = root.querySelector('#demo-profile-name')
+      transient.error = addLocalProfile(state, { baseRoute: id, name: input?.value ?? 'research' }, time)
+      if (!transient.error && input) input.value = ''
+      break
+    }
+    case 'remove-local-profile':
+      transient.error = removeLocalProfile(state, id)
+      break
+    case 'add-custom-agent': {
+      const nameInput = root.querySelector('#demo-custom-name')
+      const cmdInput = root.querySelector('#demo-custom-cmd')
+      transient.error = addCustomLocalAgent(state, { name: nameInput?.value ?? '', command: cmdInput?.value ?? '' })
+      if (!transient.error) {
+        if (nameInput) nameInput.value = ''
+        if (cmdInput) cmdInput.value = ''
+      }
+      break
+    }
+    case 'remove-custom-agent':
+      transient.error = removeCustomLocalAgent(state, id)
+      break
     case 'open-modal':
       if (id === 'create-bot') {
         const isFirst = Object.keys(state.bots ?? {}).length === 0
