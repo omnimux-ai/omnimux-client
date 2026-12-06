@@ -722,7 +722,8 @@ function effectiveVideoOperations(groups, profiles, contract) {
         && (!Number.isSafeInteger(input.min) || !Number.isSafeInteger(input.max) || input.min < 0 || input.min > input.max)))) return []
       const parameters = array(raw.parameters).filter((parameter) =>
         supportedParameters.has(PARAMETER_NAME_MAP[parameter?.name] ?? parameter?.name)
-        && ['enum', 'integer', 'number', 'boolean', 'string'].includes(parameter?.type))
+        && ['enum', 'integer', 'number', 'boolean', 'string'].includes(parameter?.type)
+        && (parameter?.type !== 'enum' || parameter?.fixed !== undefined || array(parameter?.enum).length > 0))
       if (array(raw.parameters).some((parameter) => parameter?.required === true && !parameters.includes(parameter))) return []
       const enriched = inheritVariantMediaLimits(raw, contract.operations)
       const mapped = toLocalOperation({ ...enriched, parameters }, null, profiles, 'video', {

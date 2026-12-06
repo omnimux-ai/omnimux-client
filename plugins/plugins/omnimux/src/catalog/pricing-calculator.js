@@ -50,6 +50,20 @@ function finiteNumber(value) {
   return null
 }
 
+/** @param {unknown} value @returns {number|null} */
+function nonNegativeFiniteNumber(value) {
+  const num = finiteNumber(value)
+  return num !== null && num >= 0 ? num : null
+}
+
+/** @param {Record<string, unknown>} a @param {Record<string, unknown>} b */
+function sameWhen(a, b) {
+  const keysA = Object.keys(a)
+  const keysB = Object.keys(b)
+  if (keysA.length !== keysB.length || keysA.length === 0) return false
+  return keysA.every((k) => String(a[k] ?? '').trim().toLowerCase() === String(b[k] ?? '').trim().toLowerCase())
+}
+
 /** @param {unknown} value @returns {Record<string, unknown>} */
 function objectOrEmpty(value) {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -128,9 +142,9 @@ export function gatewayUnitPriceUsd(snapshotModel) {
   const model = objectOrEmpty(snapshotModel)
   const quote = objectOrEmpty(model.billingQuote)
   if (Object.keys(quote).length > 0) {
-    return finiteNumber(quote.base_usd ?? quote.baseUsd)
+    return nonNegativeFiniteNumber(quote.base_usd ?? quote.baseUsd)
   }
-  return finiteNumber(objectOrEmpty(model.billing).modelPrice)
+  return nonNegativeFiniteNumber(objectOrEmpty(model.billing).modelPrice)
 }
 
 /** The gateway's billing expression for a model, or `''`. */
@@ -186,22 +200,27 @@ export function resolveBillingQuote(billingQuote, opts = {}) {
   const groupsMap = objectOrEmpty(quote.groups)
   const wireGroup = text(opts.wireGroup)
   const groupEntry = wireGroup && Object.hasOwn(groupsMap, wireGroup) ? objectOrEmpty(groupsMap[wireGroup]) : null
-  const groupEntryRatio = groupEntry ? finiteNumber(groupEntry.ratio) : null
-  const explicitRatio = finiteNumber(opts.groupRatio)
-  const ratio = explicitRatio ?? groupEntryRatio
+  const groupEntryRatio = groupEntry ? nonNegativeFiniteNumber(groupEntry.ratio) : null
+  const callerSuppliedRatio = opts.groupRatio !== undefined && opts.groupRatio !== null && opts.groupRatio !== ''
+  const explicitRatio = callerSuppliedRatio ? nonNegativeFiniteNumber(opts.groupRatio) : null
+  const invalidExplicitRatio = callerSuppliedRatio && explicitRatio === null
+  const ratio = invalidExplicitRatio ? null : (explicitRatio ?? groupEntryRatio)
   const usePrecomputedGroup = Boolean(
-    groupEntry
-    && (explicitRatio === null || (groupEntryRatio !== null && Math.abs(explicitRatio - groupEntryRatio) < 1e-12)),
+    !invalidExplicitRatio
+    && groupEntry
+    && (!callerSuppliedRatio || (groupEntryRatio !== null && explicitRatio !== null && Math.abs(explicitRatio - groupEntryRatio) < 1e-12)),
   )
-  const baselineSeconds = finiteNumber(opts.baselineSeconds) ?? POINTS_REFERENCE_SECONDS
+  const baselineSeconds = nonNegativeFiniteNumber(opts.baselineSeconds) ?? POINTS_REFERENCE_SECONDS
   const secondsMultiplier = unit === 'second' ? baselineSeconds : 1
-  const baseUsd = finiteNumber(quote.base_usd ?? quote.baseUsd)
+  const baseUsd = nonNegativeFiniteNumber(quote.base_usd ?? quote.baseUsd)
 
   if (kind === 'fixed' || kind === 'linear') {
-    const groupUnitUsd = usePrecomputedGroup ? finiteNumber(groupEntry?.unit_usd) : null
-    const effectiveUnitPriceUsd = groupUnitUsd !== null
-      ? groupUnitUsd
-      : (baseUsd !== null && ratio !== null ? baseUsd * ratio : null)
+    const groupUnitUsd = usePrecomputedGroup ? nonNegativeFiniteNumber(groupEntry?.unit_usd) : null
+    const effectiveUnitPriceUsd = invalidExplicitRatio
+      ? null
+      : (groupUnitUsd !== null
+          ? groupUnitUsd
+          : (baseUsd !== null && ratio !== null ? baseUsd * ratio : null))
     const pointsEstimate = effectiveUnitPriceUsd !== null
       ? round2(effectiveUnitPriceUsd * secondsMultiplier * USD_TO_POINTS_RATE)
       : null
@@ -220,40 +239,53 @@ export function resolveBillingQuote(billingQuote, opts = {}) {
   if (kind === 'tiered') {
     const rawGroupTiers = usePrecomputedGroup && Array.isArray(groupEntry?.tiers) ? groupEntry.tiers : null
     const rawBaseTiers = Array.isArray(quote.tiers) ? quote.tiers : []
-    const resolvedTiers = rawGroupTiers
-      ? rawGroupTiers
-        .map((entry) => {
-          const item = objectOrEmpty(entry)
-          const unitUsd = finiteNumber(item.unit_usd)
-          if (unitUsd === null) return null
-          return {
-            ...(text(item.tier) ? { tier: text(item.tier) } : {}),
-            when: objectOrEmpty(item.when),
-            unitUsd,
-            points: round2(unitUsd * secondsMultiplier * USD_TO_POINTS_RATE),
-          }
-        })
-        .filter(Boolean)
-      : rawBaseTiers
-        .map((entry) => {
-          const item = objectOrEmpty(entry)
-          const tierBaseUsd = finiteNumber(item.base_usd)
-          if (tierBaseUsd === null || ratio === null) return null
-          const unitUsd = tierBaseUsd * ratio
-          return {
-            ...(text(item.tier) ? { tier: text(item.tier) } : {}),
-            when: objectOrEmpty(item.when),
-            unitUsd,
-            points: round2(unitUsd * secondsMultiplier * USD_TO_POINTS_RATE),
-          }
-        })
-        .filter(Boolean)
+    const resolvedTierEntries = invalidExplicitRatio
+      ? []
+      : rawGroupTiers
+        ? rawGroupTiers
+          .map((entry) => {
+            const item = objectOrEmpty(entry)
+            const unitUsd = nonNegativeFiniteNumber(item.unit_usd)
+            if (unitUsd === null) return null
+            const when = objectOrEmpty(item.when)
+            const matchingBase = rawBaseTiers.find((candidate) => sameWhen(objectOrEmpty(candidate?.when), when))
+            const tierBaseUsd = matchingBase ? nonNegativeFiniteNumber(matchingBase.base_usd) : null
+            return {
+              tierObj: {
+                ...(text(item.tier) ? { tier: text(item.tier) } : {}),
+                when,
+                unitUsd,
+                points: round2(unitUsd * secondsMultiplier * USD_TO_POINTS_RATE),
+              },
+              tierBaseUsd,
+            }
+          })
+          .filter(Boolean)
+        : rawBaseTiers
+          .map((entry) => {
+            const item = objectOrEmpty(entry)
+            const tierBaseUsd = nonNegativeFiniteNumber(item.base_usd)
+            if (tierBaseUsd === null || ratio === null) return null
+            const unitUsd = tierBaseUsd * ratio
+            return {
+              tierObj: {
+                ...(text(item.tier) ? { tier: text(item.tier) } : {}),
+                when: objectOrEmpty(item.when),
+                unitUsd,
+                points: round2(unitUsd * secondsMultiplier * USD_TO_POINTS_RATE),
+              },
+              tierBaseUsd,
+            }
+          })
+          .filter(Boolean)
+    const resolvedTiers = resolvedTierEntries.map((entry) => entry.tierObj)
 
     const dimensions = objectOrEmpty(opts.dimensions)
     const hasDimensionFilter = Object.values(dimensions).some((v) => v !== undefined && v !== null && v !== '')
-    const matchedTiers = hasDimensionFilter
-      ? resolvedTiers.filter((t) => tierMatchesDimensions(t.when, dimensions))
-      : resolvedTiers
+    const matchedEntries = hasDimensionFilter
+      ? resolvedTierEntries.filter((entry) => tierMatchesDimensions(entry.tierObj.when, dimensions))
+      : resolvedTierEntries
+    const matchedTiers = matchedEntries.map((entry) => entry.tierObj)
 
     if (matchedTiers.length === 0) {
       return {
@@ -270,10 +302,14 @@ export function resolveBillingQuote(billingQuote, opts = {}) {
 
     const ptsValues = matchedTiers.map((t) => t.points)
     const usdValues = matchedTiers.map((t) => t.unitUsd)
+    const baseUsdValues = matchedEntries.map((e) => e.tierBaseUsd).filter((v) => v !== null)
+    const allHaveBaseUsd = baseUsdValues.length === matchedEntries.length && baseUsdValues.length > 0
     const minPoints = Math.min(...ptsValues)
     const maxPoints = Math.max(...ptsValues)
     const minUsd = Math.min(...usdValues)
     const maxUsd = Math.max(...usdValues)
+    const minBaseUsd = allHaveBaseUsd ? Math.min(...baseUsdValues) : null
+    const maxBaseUsd = allHaveBaseUsd ? Math.max(...baseUsdValues) : null
     if (minPoints === maxPoints) {
       return {
         quoteKind: kind,
@@ -281,6 +317,7 @@ export function resolveBillingQuote(billingQuote, opts = {}) {
         billingMode,
         groupRatio: ratio,
         baseUsd,
+        ...(minBaseUsd !== null && minBaseUsd === maxBaseUsd ? { matchedTierBaseUsd: minBaseUsd } : {}),
         tiers: resolvedTiers,
         effectiveUnitPriceUsd: minUsd,
         pointsEstimate: minPoints,
@@ -296,6 +333,9 @@ export function resolveBillingQuote(billingQuote, opts = {}) {
       pointsEstimate: null,
       pointsRange: { min: minPoints, max: maxPoints },
       unitPriceRangeUsd: { min: minUsd, max: maxUsd },
+      ...(minBaseUsd !== null && maxBaseUsd !== null
+        ? { baseUnitPriceRangeUsd: { min: minBaseUsd, max: maxBaseUsd } }
+        : {}),
       pointsNote: `≈${minPoints}–${maxPoints} 积分`,
     }
   }
@@ -305,16 +345,16 @@ export function resolveBillingQuote(billingQuote, opts = {}) {
     const rawBaseRates = objectOrEmpty(quote.token_rates)
     /** @type {Record<string, number>|null} */
     let tokenRates = null
-    if (rawGroupRates && Object.keys(rawGroupRates).length > 0) {
+    if (!invalidExplicitRatio && rawGroupRates && Object.keys(rawGroupRates).length > 0) {
       tokenRates = {}
       for (const [k, v] of Object.entries(rawGroupRates)) {
-        const num = finiteNumber(v)
+        const num = nonNegativeFiniteNumber(v)
         if (num !== null) tokenRates[k] = num
       }
-    } else if (Object.keys(rawBaseRates).length > 0 && ratio !== null) {
+    } else if (!invalidExplicitRatio && Object.keys(rawBaseRates).length > 0 && ratio !== null) {
       tokenRates = {}
       for (const [k, v] of Object.entries(rawBaseRates)) {
-        const num = finiteNumber(v)
+        const num = nonNegativeFiniteNumber(v)
         if (num !== null) tokenRates[k] = num * ratio
       }
     }
@@ -374,10 +414,10 @@ export function estimatePointsFromGateway(input = {}) {
   }
   const billing = objectOrEmpty(input.billing)
   if (text(billing.expr)) return null
-  const modelPrice = finiteNumber(billing.modelPrice)
-  const ratio = finiteNumber(input.groupRatio)
+  const modelPrice = nonNegativeFiniteNumber(billing.modelPrice)
+  const ratio = nonNegativeFiniteNumber(input.groupRatio)
   if (modelPrice === null || ratio === null) return null
-  const baselineSeconds = finiteNumber(input.baselineSeconds) ?? POINTS_REFERENCE_SECONDS
+  const baselineSeconds = nonNegativeFiniteNumber(input.baselineSeconds) ?? POINTS_REFERENCE_SECONDS
   if (input.billingMode === 'per_second') {
     return round2(modelPrice * ratio * baselineSeconds * USD_TO_POINTS_RATE)
   }
@@ -425,12 +465,12 @@ export function gatewayPricingBlock(
   const billing = objectOrEmpty(model.billing)
   const billingMode = gatewayBillingMode(model)
   const unitPriceUsd = gatewayUnitPriceUsd(model)
-  const ratio = finiteNumber(groupRatio)
+  const ratio = nonNegativeFiniteNumber(groupRatio)
 
   if (model.billingQuote && typeof model.billingQuote === 'object') {
     const resolved = resolveBillingQuote(model.billingQuote, {
       wireGroup: opts.wireGroup,
-      groupRatio: ratio,
+      groupRatio,
       dimensions: opts.dimensions,
       baselineSeconds,
     })
@@ -512,17 +552,19 @@ export function describeModelBilling(modelId, groupRatio, opts = {}) {
     const effectiveGroup = inlineGroup
       || (modelDefault && (Object.hasOwn(groupsMap, modelDefault) || snapshotGroupRatio(snapshot, modelDefault) !== null) ? modelDefault : '')
       || (Object.hasOwn(groupsMap, 'default') ? 'default' : '')
-    const resolvedRatio = finiteNumber(groupRatio)
-      ?? (effectiveGroup ? snapshotGroupRatio(snapshot, effectiveGroup) : null)
-      ?? (effectiveGroup && Object.hasOwn(groupsMap, effectiveGroup) ? finiteNumber(groupsMap[effectiveGroup]?.ratio) : null)
-      ?? (!inlineGroup && !effectiveGroup ? 1 : null)
+    const callerSupplied = groupRatio !== undefined && groupRatio !== null && groupRatio !== ''
+    const resolvedRatio = callerSupplied
+      ? groupRatio
+      : ((effectiveGroup ? nonNegativeFiniteNumber(snapshotGroupRatio(snapshot, effectiveGroup)) : null)
+        ?? (effectiveGroup && Object.hasOwn(groupsMap, effectiveGroup) ? nonNegativeFiniteNumber(groupsMap[effectiveGroup]?.ratio) : null)
+        ?? (!inlineGroup && !effectiveGroup ? 1 : null))
     const resolved = resolveBillingQuote(quote, {
       wireGroup: effectiveGroup,
       groupRatio: resolvedRatio,
       dimensions: opts.dimensions,
     })
     if (resolved) {
-      const ratioForDisplay = resolved.groupRatio ?? resolvedRatio
+      const ratioForDisplay = resolved.groupRatio ?? nonNegativeFiniteNumber(resolvedRatio)
       const ratioTag = ratioForDisplay !== null ? `分组倍率 ×${ratioForDisplay}` : '分组倍率未知'
       const scope = effectiveGroup ? `线路「${effectiveGroup}」${ratioTag}` : ratioTag
       const unitZh = UNIT_LABEL_ZH[resolved.quoteUnit ?? ''] ?? '次'
@@ -530,21 +572,29 @@ export function describeModelBilling(modelId, groupRatio, opts = {}) {
       const unitSuffix = resolved.quoteUnit === 'second' ? `${POINTS_REFERENCE_SECONDS}秒` : unitZh
 
       if (resolved.pointsEstimate !== null) {
-        const displayUnitUsd = resolved.baseUsd ?? resolved.effectiveUnitPriceUsd
-        const unitPhrase = displayUnitUsd != null ? `，网关单价 ${usd(displayUnitUsd)} USD/${unitZh}` : ''
-        return `${prefix}${unitPhrase}，${scope} ≈ ${points(resolved.pointsEstimate)} 积分/${unitSuffix}`
+        const baseUnitUsd = resolved.baseUsd ?? resolved.matchedTierBaseUsd ?? null
+        if (baseUnitUsd != null) {
+          return `${prefix}，网关单价 ${usd(baseUnitUsd)} USD/${unitZh}，${scope} ≈ ${points(resolved.pointsEstimate)} 积分/${unitSuffix}`
+        }
+        if (resolved.effectiveUnitPriceUsd != null) {
+          return `${prefix}（${scope}），折后单价 ${usd(resolved.effectiveUnitPriceUsd)} USD/${unitZh} ≈ ${points(resolved.pointsEstimate)} 积分/${unitSuffix}`
+        }
+        return `${prefix}，${scope} ≈ ${points(resolved.pointsEstimate)} 积分/${unitSuffix}`
       }
       if (resolved.pointsRange && resolved.unitPriceRangeUsd) {
-        return `${prefix}，单价 ${usd(resolved.unitPriceRangeUsd.min)}–${usd(resolved.unitPriceRangeUsd.max)} USD/${unitZh}，${scope} ≈ ${points(resolved.pointsRange.min)}–${points(resolved.pointsRange.max)} 积分/${unitSuffix}`
+        if (resolved.baseUnitPriceRangeUsd) {
+          return `${prefix}，网关单价 ${usd(resolved.baseUnitPriceRangeUsd.min)}–${usd(resolved.baseUnitPriceRangeUsd.max)} USD/${unitZh}，${scope} ≈ ${points(resolved.pointsRange.min)}–${points(resolved.pointsRange.max)} 积分/${unitSuffix}`
+        }
+        return `${prefix}（${scope}），折后单价 ${usd(resolved.unitPriceRangeUsd.min)}–${usd(resolved.unitPriceRangeUsd.max)} USD/${unitZh} ≈ ${points(resolved.pointsRange.min)}–${points(resolved.pointsRange.max)} 积分/${unitSuffix}`
       }
       return `${scope}；${resolved.pointsNote ?? PRICE_COMPARISON_UNAVAILABLE.MISSING}`
     }
   }
 
   const unitPriceUsd = gatewayUnitPriceUsd(model)
-  const ratio = finiteNumber(groupRatio)
-    ?? (inlineGroup ? snapshotGroupRatio(snapshot, inlineGroup) : null)
-    ?? snapshotGroupRatio(snapshot, 'default')
+  const ratio = nonNegativeFiniteNumber(groupRatio)
+    ?? (inlineGroup ? nonNegativeFiniteNumber(snapshotGroupRatio(snapshot, inlineGroup)) : null)
+    ?? nonNegativeFiniteNumber(snapshotGroupRatio(snapshot, 'default'))
     ?? 1
   const estimate = estimatePointsFromGateway({
     billing: model.billing,

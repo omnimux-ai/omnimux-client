@@ -513,6 +513,15 @@ test('seedance openai_video fixture retains all multimodal operations, inherits 
       output: { type: 'video' },
     },
     {
+      id: 'first_frame',
+      modeKind: 'first_frame',
+      gateway_protocol: 'openai_video',
+      executable: true,
+      inputs: [{ slot: 'prompt', type: 'text', required: true }, { slot: 'first_frame', type: 'image', role: 'first_frame', min: 1, max: 1 }],
+      parameters: [{ name: 'duration', type: 'integer', fixed: 5 }, { name: 'resolution', type: 'enum', required: true, enum: [] }],
+      output: { type: 'video' },
+    },
+    {
       id: 'video_multi_ref',
       modeKind: 'multimodal_reference',
       gateway_protocol: 'openai_video',
