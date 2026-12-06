@@ -64,6 +64,7 @@ export function createCloudChatRouteSync(deps) {
 
   let tail = Promise.resolve()
   let generation = 0
+  let clearSeq = 0
   /** @type {{ userId: string, outcome: 'no-usable-key' } | null} */
   let suppressedUser = null
 
@@ -251,6 +252,7 @@ export function createCloudChatRouteSync(deps) {
   }
 
   async function clear() {
+    clearSeq += 1
     generation += 1
     suppressedUser = null
     return exclusive(async () => {
@@ -262,166 +264,190 @@ export function createCloudChatRouteSync(deps) {
     })
   }
 
-  async function sync(options = {}) {
+  async function runSyncCore(options, myGen, myClearSeq) {
+    if (myGen !== generation || myClearSeq !== clearSeq) {
+      return { ok: false, state: 'superseded' }
+    }
     const autoSelect = options.autoSelect !== false
     const verify = options.verify === true
     const retryStep = Number.isInteger(options.retryStep) ? options.retryStep : 0
+    const settings = deps.getSettings?.()
+    const configEditor = deps.getConfigEditor?.()
+    const credentials = deps.getCredentials?.()
+
+    const res = await deps.modelKeys.resolveChatKey({ autoSelect, verify })
+    if (myGen !== generation || myClearSeq !== clearSeq) {
+      return { ok: false, state: 'superseded' }
+    }
+
+    if (res.kind === 'explicit' || res.kind === 'signed-out' || res.kind === 'no-usable-key' || res.kind === 'missing') {
+      if (res.kind === 'no-usable-key' && res.userId != null) {
+        suppressedUser = { userId: String(res.userId), outcome: 'no-usable-key' }
+      } else if (res.kind !== 'missing') {
+        suppressedUser = null
+      }
+      await clearManagedKeyAndRoute({ settings, configEditor, credentials })
+      return { ok: res.kind === 'explicit', state: res.kind }
+    }
+
+    if (res.kind === 'unavailable') {
+      return { ok: false, state: 'unavailable', reason: res.code }
+    }
+
+    if (res.kind !== 'account' || !nonEmptyString(res.key)) {
+      return { ok: false, state: 'unavailable', reason: 'invalid-key-result' }
+    }
+
+    suppressedUser = null
+    const check = inspectOmnimuxRoute(settings, configEditor)
+    if (!check.ok) {
+      if (check.reason === 'route-absent') {
+        return { ok: false, state: 'route-absent', retryable: retryStep < 3 }
+      }
+      await unsetManagedCredential(credentials)
+      return { ok: false, state: check.reason }
+    }
+
+    if (!credentials || typeof credentials.set !== 'function' || typeof credentials.resolve !== 'function') {
+      return { ok: false, state: 'credentials-unavailable' }
+    }
+
+    if (typeof credentials.describe === 'function') {
+      try {
+        const info = await credentials.describe(OMNIMUX_CLOUD_API_KEY_REF)
+        if (info?.writable === false) {
+          return { ok: false, state: 'credentials-read-only' }
+        }
+      } catch (error) {
+        console.warn('[omnimux] cloud-chat-sync credentials.describe failed:', error instanceof Error ? error.message : String(error))
+      }
+    }
+
+    let currentManaged = ''
+    try {
+      currentManaged = nonEmptyString((await credentials.resolve(OMNIMUX_CLOUD_API_KEY_REF))?.value)
+    } catch (error) {
+      console.warn('[omnimux] cloud-chat-sync credentials.resolve failed:', error instanceof Error ? error.message : String(error))
+      return { ok: false, state: 'credentials-unavailable' }
+    }
+
+    let credChanged = false
+    if (currentManaged !== res.key) {
+      try {
+        await credentials.set(OMNIMUX_CLOUD_API_KEY_REF, res.key)
+        const verified = nonEmptyString((await credentials.resolve(OMNIMUX_CLOUD_API_KEY_REF))?.value)
+        if (verified !== res.key) {
+          return { ok: false, state: 'credential-save-unconfirmed' }
+        }
+        credChanged = true
+      } catch (error) {
+        console.warn('[omnimux] cloud-chat-sync credentials.set failed:', error instanceof Error ? error.message : String(error))
+        return { ok: false, state: 'credential-save-failed' }
+      }
+    }
+
+    // Fence 1: clear/account switch must abort & clean up; concurrent same-account sync yields cleanly.
+    if (myClearSeq !== clearSeq || !(await deps.modelKeys.isStillCurrentAccount(res.userId))) {
+      await clearManagedKeyAndRoute({ settings, configEditor, credentials })
+      return { ok: false, state: 'account-changed' }
+    }
+    if (myGen !== generation) {
+      return { ok: false, state: 'superseded' }
+    }
+
+    const written = await writeOmnimuxApiKeyEnv({
+      settings,
+      configEditor,
+      targetRef: OMNIMUX_CLOUD_API_KEY_REF,
+    })
+    if (!written.ok) {
+      await clearManagedKeyAndRoute({ settings, configEditor, credentials })
+      return { ok: false, state: written.reason || 'route-write-failed', retryable: written.reason === 'namespace-absent' && retryStep < 3 }
+    }
+
+    // Fence 2: account must still match after route mutation.
+    if (myClearSeq !== clearSeq || !(await deps.modelKeys.isStillCurrentAccount(res.userId))) {
+      await clearManagedKeyAndRoute({ settings, configEditor, credentials })
+      return { ok: false, state: 'account-changed' }
+    }
+    if (myGen !== generation) {
+      return { ok: false, state: 'superseded' }
+    }
+
+    if (credChanged || written.changed) {
+      deps.notifyModelsUpdated?.(OMNIMUX_PROVIDER)
+      log('cloud-chat-route-synced', { selectedId: res.selectedId, credChanged, routeChanged: written.changed })
+    }
+    return {
+      ok: true,
+      state: 'cloud',
+      selectedId: res.selectedId,
+      changed: credChanged || written.changed,
+    }
+  }
+
+  async function sync(options = {}) {
+    const autoSelect = options.autoSelect !== false
     const myGen = ++generation
+    const myClearSeq = clearSeq
     if (autoSelect && options.resetSuppressed !== false) {
       suppressedUser = null
     }
-
-    return exclusive(async () => {
-      if (myGen !== generation) {
-        return { ok: false, state: 'superseded' }
-      }
-      const settings = deps.getSettings?.()
-      const configEditor = deps.getConfigEditor?.()
-      const credentials = deps.getCredentials?.()
-
-      const res = await deps.modelKeys.resolveChatKey({ autoSelect, verify })
-      if (myGen !== generation) {
-        await clearManagedKeyAndRoute({ settings, configEditor, credentials })
-        return { ok: false, state: 'superseded' }
-      }
-
-      if (res.kind === 'explicit' || res.kind === 'signed-out' || res.kind === 'no-usable-key' || res.kind === 'missing') {
-        if (res.kind === 'no-usable-key' && res.userId != null) {
-          suppressedUser = { userId: String(res.userId), outcome: 'no-usable-key' }
-        } else if (res.kind !== 'missing') {
-          suppressedUser = null
-        }
-        await clearManagedKeyAndRoute({ settings, configEditor, credentials })
-        return { ok: res.kind === 'explicit', state: res.kind }
-      }
-
-      if (res.kind === 'unavailable') {
-        return { ok: false, state: 'unavailable', reason: res.code }
-      }
-
-      if (res.kind !== 'account' || !nonEmptyString(res.key)) {
-        return { ok: false, state: 'unavailable', reason: 'invalid-key-result' }
-      }
-
-      suppressedUser = null
-      const check = inspectOmnimuxRoute(settings, configEditor)
-      if (!check.ok) {
-        if (check.reason === 'route-absent') {
-          return { ok: false, state: 'route-absent', retryable: retryStep < 3 }
-        }
-        await unsetManagedCredential(credentials)
-        return { ok: false, state: check.reason }
-      }
-
-      if (!credentials || typeof credentials.set !== 'function' || typeof credentials.resolve !== 'function') {
-        return { ok: false, state: 'credentials-unavailable' }
-      }
-
-      if (typeof credentials.describe === 'function') {
-        try {
-          const info = await credentials.describe(OMNIMUX_CLOUD_API_KEY_REF)
-          if (info?.writable === false) {
-            return { ok: false, state: 'credentials-read-only' }
-          }
-        } catch (error) {
-          console.warn('[omnimux] cloud-chat-sync credentials.describe failed:', error instanceof Error ? error.message : String(error))
-        }
-      }
-
-      let currentManaged = ''
-      try {
-        currentManaged = nonEmptyString((await credentials.resolve(OMNIMUX_CLOUD_API_KEY_REF))?.value)
-      } catch (error) {
-        console.warn('[omnimux] cloud-chat-sync credentials.resolve failed:', error instanceof Error ? error.message : String(error))
-        return { ok: false, state: 'credentials-unavailable' }
-      }
-
-      let credChanged = false
-      if (currentManaged !== res.key) {
-        try {
-          await credentials.set(OMNIMUX_CLOUD_API_KEY_REF, res.key)
-          const verified = nonEmptyString((await credentials.resolve(OMNIMUX_CLOUD_API_KEY_REF))?.value)
-          if (verified !== res.key) {
-            return { ok: false, state: 'credential-save-unconfirmed' }
-          }
-          credChanged = true
-        } catch (error) {
-          console.warn('[omnimux] cloud-chat-sync credentials.set failed:', error instanceof Error ? error.message : String(error))
-          return { ok: false, state: 'credential-save-failed' }
-        }
-      }
-
-      // Fence 1: account must still match after credential write.
-      if (myGen !== generation || !(await deps.modelKeys.isStillCurrentAccount(res.userId))) {
-        await clearManagedKeyAndRoute({ settings, configEditor, credentials })
-        return { ok: false, state: 'account-changed' }
-      }
-
-      const written = await writeOmnimuxApiKeyEnv({
-        settings,
-        configEditor,
-        targetRef: OMNIMUX_CLOUD_API_KEY_REF,
-      })
-      if (!written.ok) {
-        await clearManagedKeyAndRoute({ settings, configEditor, credentials })
-        return { ok: false, state: written.reason || 'route-write-failed', retryable: written.reason === 'namespace-absent' && retryStep < 3 }
-      }
-
-      // Fence 2: account must still match after route mutation.
-      if (myGen !== generation || !(await deps.modelKeys.isStillCurrentAccount(res.userId))) {
-        await clearManagedKeyAndRoute({ settings, configEditor, credentials })
-        return { ok: false, state: 'account-changed' }
-      }
-
-      if (credChanged || written.changed) {
-        deps.notifyModelsUpdated?.(OMNIMUX_PROVIDER)
-        log('cloud-chat-route-synced', { selectedId: res.selectedId, credChanged, routeChanged: written.changed })
-      }
-      return {
-        ok: true,
-        state: 'cloud',
-        selectedId: res.selectedId,
-        changed: credChanged || written.changed,
-      }
-    })
+    return exclusive(() => runSyncCore(options, myGen, myClearSeq))
   }
 
   async function syncIfPending(options = {}) {
-    const probe = await deps.modelKeys.resolveChatKey({ autoSelect: false })
-    if (probe.kind === 'signed-out') {
-      return sync({ ...options, autoSelect: false })
-    }
-    if (probe.kind === 'explicit') {
-      const current = inspectOmnimuxRoute(deps.getSettings?.(), deps.getConfigEditor?.())
-      if (current.currentRef === OMNIMUX_CLOUD_API_KEY_REF) {
-        return sync({ ...options, autoSelect: false })
+    const callerClearSeq = clearSeq
+    return exclusive(async () => {
+      if (callerClearSeq !== clearSeq) {
+        return { ok: false, state: 'superseded' }
       }
-      return { ok: true, state: 'explicit' }
-    }
-    if (probe.kind === 'unavailable') {
-      return { ok: false, state: 'unavailable', reason: probe.code }
-    }
-    if (probe.kind === 'account') {
+      const probe = await deps.modelKeys.resolveChatKey({ autoSelect: false })
+      if (callerClearSeq !== clearSeq) {
+        return { ok: false, state: 'superseded' }
+      }
       const settings = deps.getSettings?.()
       const configEditor = deps.getConfigEditor?.()
       const credentials = deps.getCredentials?.()
+
+      if (probe.kind === 'signed-out') {
+        return runSyncCore({ ...options, autoSelect: false }, generation, clearSeq)
+      }
+      if (probe.kind === 'explicit') {
+        const current = inspectOmnimuxRoute(settings, configEditor)
+        if (current.currentRef === OMNIMUX_CLOUD_API_KEY_REF) {
+          return runSyncCore({ ...options, autoSelect: false }, generation, clearSeq)
+        }
+        return { ok: true, state: 'explicit' }
+      }
+      if (probe.kind === 'unavailable') {
+        return { ok: false, state: 'unavailable', reason: probe.code }
+      }
       const route = inspectOmnimuxRoute(settings, configEditor)
-      let currentManaged = ''
-      try {
-        currentManaged = nonEmptyString((await credentials?.resolve?.(OMNIMUX_CLOUD_API_KEY_REF))?.value)
-      } catch (error) {
-        console.warn('[omnimux] syncIfPending credential check failed:', error instanceof Error ? error.message : String(error))
+      if (!route.ok && (route.reason === 'foreign-base-url' || route.reason === 'custom-api-key-env')) {
+        await unsetManagedCredential(credentials)
+        return { ok: false, state: route.reason }
       }
-      if (route.ok && route.currentRef === OMNIMUX_CLOUD_API_KEY_REF && currentManaged === probe.key) {
-        return { ok: true, state: 'cloud', selectedId: probe.selectedId, changed: false }
+      if (probe.kind === 'account') {
+        let currentManaged = ''
+        try {
+          currentManaged = nonEmptyString((await credentials?.resolve?.(OMNIMUX_CLOUD_API_KEY_REF))?.value)
+        } catch (error) {
+          console.warn('[omnimux] syncIfPending credential check failed:', error instanceof Error ? error.message : String(error))
+        }
+        if (route.ok && route.currentRef === OMNIMUX_CLOUD_API_KEY_REF && currentManaged === probe.key) {
+          return { ok: true, state: 'cloud', selectedId: probe.selectedId, changed: false }
+        }
+        const myGen = ++generation
+        return runSyncCore({ ...options, autoSelect: true, resetSuppressed: false }, myGen, callerClearSeq)
       }
-      return sync({ ...options, autoSelect: true, resetSuppressed: false })
-    }
-    if (probe.kind === 'missing' && probe.userId != null && suppressedUser
-      && suppressedUser.userId === String(probe.userId) && suppressedUser.outcome === 'no-usable-key') {
-      return { ok: false, state: 'no-usable-key' }
-    }
-    return sync({ ...options, autoSelect: true, resetSuppressed: false })
+      if (probe.kind === 'missing' && probe.userId != null && suppressedUser
+        && suppressedUser.userId === String(probe.userId) && suppressedUser.outcome === 'no-usable-key') {
+        return { ok: false, state: 'no-usable-key' }
+      }
+      const myGen = ++generation
+      return runSyncCore({ ...options, autoSelect: true, resetSuppressed: false }, myGen, callerClearSeq)
+    })
   }
 
   return {

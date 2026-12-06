@@ -25,6 +25,7 @@ import { createTemplatesDispatcher, registerTemplatesRoutes } from '../templates
  * @param {{
  *   store: object,
  *   identity: object,
+ *   modelKeys?: object,
  *   siteBaseUrl: string,
  *   clientName: string,
  *   hub: object,
@@ -39,6 +40,9 @@ import { createTemplatesDispatcher, registerTemplatesRoutes } from '../templates
  *   listCatalog?: () => object,
  *   accountCatalogScoped?: () => boolean,
  *   onIdentityChanged?: () => void,
+ *   onCloudAuthChanged?: (reason: string) => void | Promise<void>,
+ *   catalogDiagnostics?: () => object,
+ *   refreshCatalog?: () => Promise<unknown>,
  *   getConnection?: () => { requestRejection: Function } | undefined,
  * }} deps
  */

@@ -686,10 +686,7 @@ export function apply(ctx, config = {}) {
   })
   mountWorkbenchTools(ctx, {
     mailbox,
-    getSettings: () => {
-      const s = typeof ctx.get === 'function' ? ctx.get('settings') : null
-      return s && typeof s.get === 'function' ? s.get('omnimux') : null
-    },
+    getSettings: () => readOmnimuxSettings() ?? null,
     jsonOut,
   })
   mountPresetsTools(ctx)
@@ -703,10 +700,7 @@ export function apply(ctx, config = {}) {
   mountCanvasGenerationEvents(ctx, { hubEvents })
   mountSurfaceFollow(ctx, {
     mailbox,
-    getSettings: () => {
-      const s = typeof ctx.get === 'function' ? ctx.get('settings') : null
-      return s && typeof s.get === 'function' ? s.get('omnimux') : null
-    },
+    getSettings: () => readOmnimuxSettings() ?? null,
   })
   mountWorkbenchContextInjector(ctx, { mailbox, hubEvents })
   mountSessionModelInjector(ctx, { preference: sessionModelPreference })

@@ -65,5 +65,5 @@
 - 输入范围：仅提供 `describe`/`update`/`mutate`（无 `register`/`get`）的 `DSH 0.2.2-rc.5` `SettingsForms`、`credentials`、HTTP 鉴权路由与同级 `openai-codex` 路由。
 - 性质：启动与登录后自动读取 `settings.describe()` 中的 `composerHiddenModels` 写入 `providers.omnimux.models`（剔除隐藏项与 `gemini-4-argon`），同步绑定 `OMNIMUX_CLOUD_API_KEY`；写入显式 `OMNIMUX_API_KEY` 时让位，清除后可恢复云端绑定，登出后清理托管凭据并恢复 `OMNIMUX_API_KEY`。
 - 属性用例：`plugins/plugins/omnimux/src/host/apply.test.js`
-- 撤回后失败：暂时撤回 `readOmnimuxSettings()` 的 `settings.describe()` 回退及 `apply.js` 中的 `runCloudChatSync` 调度后运行 `node --test plugins/plugins/omnimux/src/host/apply.test.js`（隔离 `DSH_HOME`），`DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence` 断言实际写入 `['gemini-3.8-flash', 'gemini-4-argon', 'seed-evolving']`（未剔除隐藏项与未核验项），预期为 `['gemini-3.8-flash']`。
+- 撤回后失败：同时暂时撤回 `readOmnimuxSettings()` 的 `settings.describe()` 回退、`isComposerEligibleRow` 过滤与 `apply.js` 中的 `runCloudChatSync` 调度后运行 `node --test plugins/plugins/omnimux/src/host/apply.test.js`（隔离 `DSH_HOME`），`DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence` 断言实际写入 `['gemini-3.8-flash', 'gemini-4-argon', 'seed-evolving']`（未剔除隐藏项 `seed-evolving` 与未核验项 `gemini-4-argon`），预期为 `['gemini-3.8-flash']`；单独仅撤回 `readOmnimuxSettings()` 时则会保留被用户隐藏的 `seed-evolving`。
 - 恢复后通过：恢复 `apply.js` 接线后以同一命令与隔离环境重跑 `plugins/plugins/omnimux/src/host/apply.test.js`，11/11 用例全部通过，退出码为 0。

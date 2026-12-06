@@ -68,7 +68,9 @@ export async function readJsonBody(req, maxBytes = Infinity) {
  *   clientName?: string,
  *   fetcher?: typeof fetch,
  *   identity?: ReturnType<typeof import('./identity.js').createIdentity>,
+ *   modelKeys?: ReturnType<typeof import('./model-key.js').createAccountModelKeyService>,
  *   onIdentityChanged?: () => void,
+ *   onCloudAuthChanged?: (reason: string) => void | Promise<void>,
  *   capabilities?: Record<string, boolean>,
  * }} deps
  */

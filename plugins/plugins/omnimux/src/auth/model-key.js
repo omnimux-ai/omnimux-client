@@ -331,7 +331,7 @@ export function createAccountModelKeyService(deps) {
       try {
         const saved = await selectWithKey(Number(candidate.id))
         await assertCurrent(account)
-        return { kind: 'account', userId: account.userId, selectedId: saved.id, key: saved.key }
+        return { kind: 'account', userId: account.userId, selectedId: saved.selectedId, key: saved.key }
       } catch (error) {
         const code = error instanceof OmnimuxError ? error.code : 'official-key-request-failed'
         if (code === 'needs-omnimux' || (error instanceof OmnimuxError && error.status === 401)) return { kind: 'signed-out' }

@@ -224,6 +224,7 @@ describe('cloud chat route synchronization', () => {
         fetcher,
       })
       const notified = []
+      const syncLogs = []
       const sync = createCloudChatRouteSync({
         modelKeys,
         siteBaseUrl: 'https://omnimux.ai',
@@ -232,6 +233,7 @@ describe('cloud chat route synchronization', () => {
         getSettings: () => h.settings,
         getConfigEditor: () => undefined,
         notifyModelsUpdated: (provider) => notified.push(provider),
+        log: (event, detail) => syncLogs.push({ event, detail }),
       })
 
       const dispatcher = createAuthDispatcher({
@@ -264,12 +266,17 @@ describe('cloud chat route synchronization', () => {
       assert.deepEqual((await h.piAiListModels('openai-codex')).map((m) => m.id), ['gpt-5.3-codex'])
       assert.equal(postCreateCalls, 0)
       assert.deepEqual(notified, ['omnimux'])
+      assert.equal(syncLogs[0]?.event, 'cloud-chat-route-synced')
+      assert.equal(syncLogs[0]?.detail?.selectedId, 13)
 
       // Repeated /status polling must NOT re-list /api/token/ or rewrite credentials when already synced
       const beforeStatusCount = requests.filter((r) => r.includes('/api/token/')).length
       const statusRes = await dispatcher.dispatch({ method: 'GET', url: '/omnimux/auth/status' })
       assert.equal(statusRes.status, 200)
-      await new Promise((r) => setTimeout(r, 20))
+      const pendingProbe = await sync.syncIfPending()
+      assert.equal(pendingProbe.ok, true)
+      assert.equal(pendingProbe.selectedId, 13)
+      assert.equal(pendingProbe.changed, false)
       assert.equal(requests.filter((r) => r.includes('/api/token/')).length, beforeStatusCount)
 
       // Manual switch in Profile (/omnimux/auth/model-key) updates OMNIMUX_CLOUD_API_KEY to the newly chosen key
@@ -547,6 +554,124 @@ describe('cloud chat route synchronization', () => {
         shippedModels: h.settings.describe()[0].value.providers.omnimux.models,
       })
       assert.deepEqual(composed.map((m) => m.id), ['gemini-3.8-flash'])
+    } finally {
+      h.dispose()
+    }
+  })
+
+  it('serializes syncIfPending behind in-flight sync without superseding or rescanning /api/token/', async () => {
+    const h = createHarness({
+      initialCreds: [['OMNIMUX_ACCESS_TOKEN', 'pat-signed-in']],
+    })
+    let listCalls = 0
+    let releaseList
+    const listGate = new Promise((resolve) => { releaseList = resolve })
+    const fetcher = async (url, init = {}) => {
+      const target = String(url)
+      if (target.endsWith('/api/user/self')) return jsonRes(200, { success: true, data: { id: 7, username: 'ada' } })
+      if (target.includes('/api/token/?')) {
+        listCalls += 1
+        await listGate
+        return jsonRes(200, { success: true, data: [{ id: 13, status: 1, expired_time: -1, unlimited_quota: true, remain_quota: 0 }] })
+      }
+      if (target.endsWith('/api/token/13')) return jsonRes(200, { success: true, data: { id: 13, status: 1, expired_time: -1, unlimited_quota: true, remain_quota: 0 } })
+      if (target.endsWith('/api/token/13/key') && init.method === 'POST') return jsonRes(200, { success: true, data: { key: KEY_1 } })
+      return jsonRes(404, { success: false })
+    }
+    try {
+      const identity = createIdentity({ store: h.store, siteBaseUrl: 'https://omnimux.ai', fetcher })
+      const modelKeys = createAccountModelKeyService({
+        store: h.store,
+        identity,
+        siteBaseUrl: 'https://omnimux.ai',
+        catalogGatewayBaseUrl: 'https://api.omnimux.ai',
+        credentials: h.credentials,
+        env: {},
+        fetcher,
+      })
+      const sync = createCloudChatRouteSync({
+        modelKeys,
+        siteBaseUrl: 'https://omnimux.ai',
+        catalogGatewayBaseUrl: 'https://api.omnimux.ai',
+        getCredentials: () => h.credentials,
+        getSettings: () => h.settings,
+        getConfigEditor: () => undefined,
+      })
+
+      const first = sync.sync({ verify: true })
+      await new Promise((r) => setTimeout(r, 20))
+      const overlappedPending = sync.syncIfPending()
+      releaseList()
+
+      const [firstRes, pendingRes] = await Promise.all([first, overlappedPending])
+      assert.equal(firstRes.ok, true)
+      assert.equal(firstRes.state, 'cloud')
+      assert.equal(firstRes.selectedId, 13)
+      assert.equal(pendingRes.ok, true)
+      assert.equal(pendingRes.state, 'cloud')
+      assert.equal(pendingRes.selectedId, 13)
+      assert.equal(pendingRes.changed, false)
+      assert.equal(listCalls, 1)
+    } finally {
+      h.dispose()
+    }
+  })
+
+  it('preserves existing cloud route when a superseding sync encounters transient unavailability', async () => {
+    const h = createHarness({
+      userOmnimux: { apiKeyEnv: OMNIMUX_CLOUD_API_KEY_REF },
+      initialCreds: [
+        ['OMNIMUX_ACCESS_TOKEN', 'pat-signed-in'],
+        [OMNIMUX_CLOUD_API_KEY_REF, KEY_1],
+      ],
+    })
+    let selfCalls = 0
+    let releaseFirstSelf
+    const firstSelfGate = new Promise((resolve) => { releaseFirstSelf = resolve })
+    const fetcher = async (url, init = {}) => {
+      const target = String(url)
+      if (target.endsWith('/api/user/self')) {
+        selfCalls += 1
+        if (selfCalls === 1) {
+          await firstSelfGate
+          return jsonRes(200, { success: true, data: { id: 7, username: 'ada' } })
+        }
+        return jsonRes(503, { success: false })
+      }
+      if (target.includes('/api/token/?')) return jsonRes(200, { success: true, data: [{ id: 13, status: 1, expired_time: -1, unlimited_quota: true, remain_quota: 0 }] })
+      if (target.endsWith('/api/token/13/key') && init.method === 'POST') return jsonRes(200, { success: true, data: { key: KEY_1 } })
+      return jsonRes(404, { success: false })
+    }
+    try {
+      const identity = createIdentity({ store: h.store, siteBaseUrl: 'https://omnimux.ai', fetcher })
+      const modelKeys = createAccountModelKeyService({
+        store: h.store,
+        identity,
+        siteBaseUrl: 'https://omnimux.ai',
+        catalogGatewayBaseUrl: 'https://api.omnimux.ai',
+        credentials: h.credentials,
+        env: {},
+        fetcher,
+      })
+      const sync = createCloudChatRouteSync({
+        modelKeys,
+        siteBaseUrl: 'https://omnimux.ai',
+        catalogGatewayBaseUrl: 'https://api.omnimux.ai',
+        getCredentials: () => h.credentials,
+        getSettings: () => h.settings,
+        getConfigEditor: () => undefined,
+      })
+
+      const p1 = sync.sync({ verify: true })
+      await new Promise((r) => setTimeout(r, 20))
+      const p2 = sync.sync({ verify: true })
+      releaseFirstSelf()
+
+      const [r1, r2] = await Promise.all([p1, p2])
+      assert.equal(r1.state, 'superseded')
+      assert.equal(r2.state, 'unavailable')
+      assert.equal(h.creds.get(OMNIMUX_CLOUD_API_KEY_REF), KEY_1)
+      assert.equal(h.settings.describe()[0].value.providers.omnimux.apiKeyEnv, OMNIMUX_CLOUD_API_KEY_REF)
     } finally {
       h.dispose()
     }
