@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { isAnimalTier, normalizeSelection, validateSelection } from '../domain/taxonomy.js'
+import { normalizeSelection, validateSelection, visibleCategoriesForTier } from '../domain/taxonomy.js'
 import { randomizeSelection } from '../domain/randomize.js'
 
 function createSeededRng(seed = 20261202) {
@@ -59,13 +59,10 @@ export function useBuilder({ taxonomy, initialTier = 'total', onTierTrimmed }) {
     if (nextTier === tier) return
     const nextNorm = normalizeSelection(taxonomy, nextTier, normalizedSelection)
     const removedCount = countRemovedPicks(normalizedSelection, nextNorm)
+    const nextVisibleIds = new Set(visibleCategoriesForTier(taxonomy, nextTier).map((c) => c.id))
     setTierState(nextTier)
     setSelection(nextNorm)
-    setLockedCategories((prev) => prev.filter((id) => (
-      isAnimalTier(nextTier)
-        ? ['animal_breed', 'coat_color', 'coat_pattern'].includes(id)
-        : !['animal_breed', 'coat_color', 'coat_pattern'].includes(id)
-    )))
+    setLockedCategories((prev) => prev.filter((id) => nextVisibleIds.has(id)))
     if (removedCount > 0) {
       onTierTrimmed?.(removedCount, nextTier)
     }

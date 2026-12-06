@@ -173,7 +173,7 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
         model: effectiveRole.effectiveModel,
         group: effectiveRole.effectiveGroup || undefined,
         operation: refPath ? refOp : 'text_to_image',
-        aspectRatio: '3:4',
+        aspectRatio: '16:9',
         resolution: pickPreferredResolution(effectiveRole, '2K'),
         references: refPath ? [{ type: 'image', role: 'reference', pathOrUrl: refPath }] : undefined,
         requestKey: task.task_id,
@@ -268,7 +268,7 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
       throw new InfluencerError('not-found', 'The character image is no longer available.', 404)
     }
 
-    const prompt = buildMultiViewPrompt(meta)
+    const prompt = buildMultiViewPrompt(taxonomy, meta)
     const child = store.createTask({
       parent_task_id: parentTaskId,
       kind: 'multiview',

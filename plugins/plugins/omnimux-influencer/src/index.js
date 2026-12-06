@@ -143,7 +143,7 @@ export function apply(ctx, config = {}) {
 
     track(tools.register({
       name: 'influencer_generate_multiview',
-      description: 'Generate a 16:9 2x2 turnaround multi-view sheet derived from a completed character sheet task and automatically attach it to the character asset.',
+      description: 'Generate a 16:9 multi-view turnaround sheet (5 full-body views and 3 close-up portraits) derived from a completed character sheet task and automatically attach it to the character asset.',
       parameters: objectParams({
         parentTaskId: { type: 'string', required: true, description: 'Completed root character sheet task_id' },
       }),
