@@ -398,27 +398,35 @@ export async function activateSubscriptionRoute({
   }
 }
 
-export async function saveSubscriptionDefault(agentDefaultModel, { providerId, defaultModel }, { editor, expectedSelection } = {}) {
+export function findDefaultModelEntry(editor) {
+  const entries = editor?.entries().filter(({ options }) => options.name === '@deepseek-ai/dsh-agent-default-model')
+  return entries?.length === 1 ? entries[0] : undefined
+}
+
+export async function saveSubscriptionDefault(agentDefaultModel, { providerId, defaultModel }, {
+  editor, settings, expectedSelection, expectedRevision,
+} = {}) {
   if (!defaultModel || typeof agentDefaultModel?.saveSelection !== 'function') return false
   const isCurrent = () => {
     const current = agentDefaultModel.currentSelection?.()
     return current?.provider === providerId && current?.model === defaultModel
   }
   try {
-    if (isCurrent()) return true
     const selection = { provider: providerId, model: defaultModel }
     if (editor === null) return false
     if (editor) {
-      const entries = editor.entries().filter(({ options }) => options.name === '@deepseek-ai/dsh-agent-default-model')
-      if (entries.length !== 1) return false
+      const entry = findDefaultModelEntry(editor)
+      if (!entry || !Number.isSafeInteger(expectedRevision)) return false
       // The DSH configuration editor serializes this comparison with composer writes.
-      await editor.edit(entries[0], () => {
-        if (!isDeepStrictEqual(expectedSelection, agentDefaultModel.currentSelection())) {
+      await editor.edit(entry, (current) => {
+        const revision = findDescriptor(settings?.describe?.(), entry.options.id)?.revision
+        if (revision !== expectedRevision || !isDeepStrictEqual(expectedSelection, agentDefaultModel.currentSelection())) {
           throw Object.assign(new Error('runtime-settings-conflict'), { code: 'SETTINGS_CONFLICT' })
         }
-        return selection
+        return isCurrent() ? current : selection
       })
     } else {
+      if (isCurrent()) return true
       await agentDefaultModel.saveSelection(selection)
     }
     return isCurrent()

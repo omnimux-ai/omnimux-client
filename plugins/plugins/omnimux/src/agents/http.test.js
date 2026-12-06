@@ -1305,14 +1305,28 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
     verifyLocalCliChat('grok', 'grok-cli', 'antigravity'))
 
   it('keeps a later chat default when an older connection resumes after validation', async () => {
-    for (const race of ['catalog', 'cli', 'composer-selection']) {
+    for (const race of ['catalog', 'cli', 'composer-selection', 'composer-reselected']) {
       const start = Promise.withResolvers()
       const resume = Promise.withResolvers()
       const settings = fakeSettings({ localCliChatAgents: ['cursor', 'grok'] })
       const grok = { provider: 'grok-cli', model: 'grok-model' }
+      const previous = { provider: 'unrelated', model: 'original' }
       const groups = ['cursor', 'grok'].map((id) => ({ id: id + '-cli', models: [{ id: id + '-model' }] }))
-      let current = race === 'cli' ? grok : { provider: 'unrelated', model: 'original' }
+      let current = race === 'cli' ? grok : previous
       let firstCatalog = true
+      let defaultRevision = 0
+      const describe = settings.describe
+      const entry = { options: { id: 'agent-default-model', name: '@deepseek-ai/dsh-agent-default-model' } }
+      settings.describe = () => [...describe(), { ns: entry.options.id, revision: defaultRevision, value: current }]
+      const editor = {
+        entries: () => [entry],
+        async edit(target, change) {
+          assert.equal(target, entry)
+          current = change(current)
+          defaultRevision++
+        },
+      }
+      const agentDefaultModel = { currentSelection: () => current, saveSelection: (selection) => editor.edit(entry, () => selection) }
       const handlers = register({
         settings,
         probe: installedProbe(),
@@ -1333,10 +1347,8 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
           }
           return { groups, default: current }
         },
-        agentDefaultModel: {
-          currentSelection: () => current,
-          saveSelection: async (selection) => { current = selection },
-        },
+        agentDefaultModel,
+        getComposerDefaultEditor: () => editor,
       })
       const select = async (id) => {
         const response = fakeRes()
@@ -1346,15 +1358,18 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
       const earlier = select('cursor')
       try {
         await start.promise
-        if (race === 'composer-selection') current = grok
-        else assert.equal((await select('grok')).status, 200, race)
+        if (race === 'composer-selection') await agentDefaultModel.saveSelection(grok)
+        else if (race === 'composer-reselected') {
+          await agentDefaultModel.saveSelection(grok)
+          await agentDefaultModel.saveSelection(previous)
+        } else assert.equal((await select('grok')).status, 200, race)
       } finally {
         resume.resolve()
       }
       const stale = await earlier
       assert.equal(stale.status, 409, race)
       assert.equal(stale.body().error, 'runtime-settings-conflict', race)
-      assert.deepEqual(current, grok, race)
+      assert.deepEqual(current, race === 'composer-reselected' ? previous : grok, race)
     }
   })
 
@@ -1419,9 +1434,13 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
     const entry = { options: { id: 'agent-default-model', name: '@deepseek-ai/dsh-agent-default-model' } }
     const providerId = 'cursor-cli'
     const models = [{ id: 'cursor-model', name: 'Fixture Cursor' }]
-    let current = { provider: 'previous', model: 'previous-model' }
+    let current = { provider: providerId, model: models[0].id, reasoningEffort: 'fixture-effort' }
+    let defaultRevision = 0
     let writes = 0
     let queuedWrite = Promise.resolve()
+    const settings = fakeSettings({ localCliChatAgents: ['cursor'] })
+    const describe = settings.describe
+    settings.describe = () => [...describe(), { ns: entry.options.id, revision: defaultRevision, value: current }]
     const editor = {
       entries: () => [entry],
       edit(target, change) {
@@ -1434,6 +1453,7 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
             await releaseGrokWrite.promise
           }
           current = next
+          defaultRevision++
         })
         queuedWrite = update.catch(() => {})
         return update
@@ -1441,7 +1461,7 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
     }
     const defaults = { currentSelection: () => current, saveSelection: (selection) => editor.edit(entry, () => selection) }
     const handlers = register({
-      settings: fakeSettings({ localCliChatAgents: ['cursor'] }),
+      settings,
       probe: installedProbe(),
       authProbe: async () => ({ state: 'signed-in' }),
       probeModels: async () => models,
@@ -1461,7 +1481,12 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
     try {
       await grokWrite.promise
       resume.resolve()
-      await Promise.race([cursorQueued.promise, deadline(1000, 'the CLI default write did not enter the profile queue')])
+      const entered = await Promise.race([
+        cursorQueued.promise.then(() => true),
+        selecting.then(() => false),
+        deadline(1000, 'the CLI default write did not enter the profile queue'),
+      ])
+      assert.equal(entered, true, 'an already-selected model still needs the shared write lock')
     } finally {
       releaseGrokWrite.resolve()
     }

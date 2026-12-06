@@ -18,6 +18,7 @@ import {
 import {
   activateSubscriptionRoute,
   deactivateSubscriptionRoute,
+  findDefaultModelEntry,
   hasStoredSubscriptionRecord,
   listLiveProviderModels,
   pickSubscriptionModel,
@@ -241,7 +242,13 @@ export function registerAgentRoutes(webServer, deps = {}) {
 
   function captureComposerDefault(setAsDefault) {
     if (setAsDefault === false) return undefined
-    return { revision: composerDefaultRevision, selection: getAgentDefaultModel()?.currentSelection?.() }
+    const entry = findDefaultModelEntry(deps.getComposerDefaultEditor?.())
+    const descriptor = entry ? findDescriptor(getSettings()?.describe?.(), entry.options.id) : null
+    return {
+      revision: composerDefaultRevision,
+      selection: getAgentDefaultModel()?.currentSelection?.(),
+      profileRevision: descriptor?.revision,
+    }
   }
 
   async function readSelectableModels(providerId, signal) {
@@ -321,7 +328,8 @@ export function registerAgentRoutes(webServer, deps = {}) {
       composerDefaultRevision++
       try {
         if (!(await saveSubscriptionDefault(defaults, result, {
-          editor: deps.getComposerDefaultEditor?.(), expectedSelection: defaultChange.selection,
+          editor: deps.getComposerDefaultEditor?.(), settings: getSettings(),
+          expectedSelection: defaultChange.selection, expectedRevision: defaultChange.profileRevision,
         }))) {
           return { ok: false, error: 'composer-default-unavailable', providerId }
         }
