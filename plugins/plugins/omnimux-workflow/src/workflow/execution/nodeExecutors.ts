@@ -29,7 +29,10 @@ import { WORKFLOW_ROUTE_PREFIX } from '../../shared/api.ts';
 import { resolveNodeKind } from '../../shared/graph/materialNode.ts';
 import { materialTools } from '../../shared/specs/nodes/materialNodeSpec.ts';
 import { openWorkflowSubmission } from '../seam/submitGuard.ts';
-import { findExecutionReadinessFailure } from '../../shared/validation/executionReadiness.ts';
+import {
+  buildExecutionReadinessErrorDetail,
+  findExecutionReadinessFailure,
+} from '../../shared/validation/executionReadiness.ts';
 import { narrowCatalogByRouting, resolveEffectiveVideoGroup } from '../../shared/validation/lineConstraints.ts';
 import { readExplicitTargetSlot } from '../../shared/validation/compatKernel.ts';
 import { deriveImageGenerationLayout, deriveSlotLayout, type SlotBindings, type SlotConflict } from '../../shared/graph/feedSlot/index.ts';
@@ -148,7 +151,14 @@ export function createDispatchingNodeExecutor(
       const failure = findExecutionReadinessFailure([node], catalog, {
         nodes: [], edges, workspaceId: opts.workspaceId, resolvedInputs,
       });
-      if (failure) throw new Error(failure.message);
+      if (failure) {
+        const errorDetail = buildExecutionReadinessErrorDetail(failure, [node], catalog, {
+          nodes: [], edges, workspaceId: opts.workspaceId, resolvedInputs,
+        });
+        throw errorDetail
+          ? Object.assign(new Error(failure.message), { details: errorDetail })
+          : new Error(failure.message);
+      }
     }
 
     const signal = opts.abortController.signal;

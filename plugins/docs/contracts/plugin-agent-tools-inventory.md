@@ -178,7 +178,7 @@ superseded_by: null
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
 | 列出全部工作区与执行历史 | 一级 Stage 工作区选择器 | `workflow_list` | L1 | `Implemented` | 否 |
-| 执行工作区或指定节点，使用与界面相同的[线路检查](canvas-generation.md#执行和恢复)。已受理任务按原标识恢复。用 `execution_id` 查询或等待已有执行；支持传入 `max_parallel`（1 到 16 整数，默认随工作区默认 4）覆盖单次运行并行度 | 顶部「运行」及节点生成按钮 / `POST /workspaces/:id/executions` | `workflow_run` | L1 | `Implemented` | 否 |
+| 执行工作区或指定节点，使用与界面相同的[线路检查](canvas-generation.md#执行和恢复)。已受理任务按原标识恢复。用 `execution_id` 查询或等待已有执行；支持传入 `max_parallel`（1 到 16 整数，默认随工作区默认 4）覆盖单次运行并行度；就绪拒绝、终态失败与 `nodes[]` 摘要携带可选结构化 `errorDetail`（含 `model`/`group`/`operation`/`supportedOperations`/`suggestedGroups`/`pricing`） | 顶部「运行」及节点生成按钮 / `POST /workspaces/:id/executions` | `workflow_run` | L1 | `Implemented` | 否 |
 | 获取画布快照。用 `node_id` 查询指定节点及其分组生成选项 | 画布加载与节点配置 | `workflow_snapshot` | L1 | `Implemented` | 否 |
 | 创建新工作区与画布；支持可选 `max_parallel`（1 到 16 整数，默认 4）初始化执行并发度 | 新建工作区按钮 | `workflow_create` | L1 | `Implemented` | 否 |
 | 向画布添加物料/AI生成节点（支持通过 `source` 导入本地路径/URL/`assetId`/`fileId` 媒体并校验非文本 `content`） | 左侧物料库拖拽入画布 | `workflow_node_add` | L1 | `Implemented` | 否 |

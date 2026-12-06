@@ -1,5 +1,6 @@
 /** Shared input and configuration checks for UI, Agent and execution admission. */
-import type { CapabilityCatalog } from '../api.ts';
+import type { CapabilityCatalog, GenerationErrorDetail } from '../api.ts';
+import { buildGenerationErrorDetailFromCatalog } from './generationErrorDetail.ts';
 import { findDeclaredParameterFailure } from './declaredParameterValidation.ts';
 import { buildContractView, buildUpstreamFingerprint, isVisualGeneration } from './compatKernel.ts';
 import {
@@ -23,6 +24,7 @@ export interface ExecutionReadinessFailure {
   reasonCode: string;
   message: string;
   slot?: string;
+  errorDetail?: GenerationErrorDetail;
 }
 
 export const EXECUTION_INPUT_CHANGED = '输入已更新，请确认当前内容后重新生成';
@@ -73,7 +75,12 @@ function checkPreparedNode(node: ExecutionReadinessNode, catalog: CapabilityCata
   const params = data.params as Record<string, unknown>;
   const contract = resolveExecutionContract(data, catalog, params);
   const { managed, variant, model, groupCompat } = contract;
-  const failure = (reasonCode: string, message: string, slot?: string) => ({ nodeId: node.id, reasonCode, message, ...(slot ? { slot } : {}) });
+  const failure = (reasonCode: string, message: string, slot?: string): ExecutionReadinessFailure => ({
+    nodeId: node.id,
+    reasonCode,
+    message,
+    ...(slot ? { slot } : {}),
+  });
   const line = checkLine(catalog, params, contract, reviewedLine);
   if (line) return { nodeId: node.id, ...line };
   if (groupCompat.unsupportedByGroup) {
@@ -98,6 +105,55 @@ function checkPreparedNode(node: ExecutionReadinessNode, catalog: CapabilityCata
     return failure(missing.code, missing.message ?? '当前输入尚不满足生成要求', missing.code === 'metadata_required' ? undefined : slot);
   }
   return assignment.ready ? null : failure('operation_incompatible', '当前输入尚不满足生成要求');
+}
+
+const READINESS_DETAIL_CODES = new Set([
+  'line_selection_required',
+  'line_capability_changed',
+  'operation_incompatible',
+  'unknown_model',
+  'parameter_required',
+  'parameter_unsupported',
+]);
+
+/** Enrich a readiness failure with catalog-grounded group/operation suggestions for HTTP/agent callers. */
+export function buildExecutionReadinessErrorDetail(
+  failure: ExecutionReadinessFailure,
+  nodes: ExecutionReadinessNode[],
+  catalog: CapabilityCatalog | null | undefined,
+  graph?: ExecutionReadinessGraph,
+): GenerationErrorDetail | undefined {
+  if (!READINESS_DETAIL_CODES.has(failure.reasonCode)) return undefined;
+  let target = nodes.find(node => node.id === failure.nodeId)
+    ?? graph?.nodes.find(node => node.id === failure.nodeId);
+  if (!target) return undefined;
+  if (!readPreparedExecutionInputs(target.data)) {
+    const nodesById = new Map(graph?.nodes.map(node => [node.id, node]));
+    nodesById.set(target.id, target);
+    const preparedGraph = prepareExecutionSlotGraph(
+      [...nodesById.values()],
+      graph?.edges ?? [],
+      catalog,
+      graph?.scheduledNodeIds,
+      { workspaceId: graph?.workspaceId, resolvedInputs: graph?.resolvedInputs, normalizeVideoParams: false },
+    );
+    target = preparedGraph.nodes.find(node => node.id === failure.nodeId) ?? target;
+  }
+  const data = target.data ?? {};
+  const prepared = readPreparedExecutionInputs(data);
+  const params = (data.params ?? {}) as Record<string, unknown>;
+  const contract = resolveExecutionContract(data, catalog, params);
+  const intendedOperationId = contract.groupCompat.currentOperationId
+    ?? (typeof params.operation === 'string' && params.operation.trim() ? params.operation.trim() : undefined)
+    ?? prepared?.assignment.operationId;
+  return buildGenerationErrorDetailFromCatalog({
+    catalog,
+    outputType: contract.outputType,
+    modelId: contract.model?.id ?? contract.requestedModel,
+    routing: params.routing,
+    operationId: intendedOperationId,
+    code: failure.reasonCode,
+  });
 }
 
 /** Check in execution order after resolving the run's dependency scope. */

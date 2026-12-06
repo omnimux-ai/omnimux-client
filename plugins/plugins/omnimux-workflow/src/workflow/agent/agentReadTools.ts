@@ -125,6 +125,7 @@ export function createWorkflowRunTool(deps: WorkflowAgentDeps): AgentToolSpec {
       status: final.status,
       timedOut,
       error: final.error,
+      ...(final.errorDetail ? { errorDetail: final.errorDetail } : {}),
       progress: final.progress,
       ...(durationMs !== null ? { durationMs } : {}),
       nodes: summarizeNodes(workspace, new Set(Object.keys(final.nodeStates)), final, mediaDir),
@@ -242,6 +243,7 @@ export function createWorkflowRunTool(deps: WorkflowAgentDeps): AgentToolSpec {
           reasonCode: readiness.reasonCode,
           nodeId: readiness.nodeId,
           message: readiness.message,
+          ...(readiness.errorDetail ? { errorDetail: readiness.errorDetail } : {}),
         };
       }
       if (

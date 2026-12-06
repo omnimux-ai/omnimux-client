@@ -16,7 +16,11 @@ import { effectiveVideoAssetFields } from '../../shared/validation/lineConstrain
 import { parseModelAndGroup, readChannelRouting } from '../../shared/validation/channelRouting.ts';
 import { readVisualLineSelection } from '../../shared/validation/executionReadiness.ts';
 import { readPreparedExecutionInputs } from '../../shared/graph/feedSlot/prepareExecutionSlotGraph.ts';
-import type { CapabilityCatalog } from '../../shared/api.ts';
+import type { CapabilityCatalog, GenerationErrorDetail } from '../../shared/api.ts';
+import {
+  buildGenerationErrorDetailFromCatalog,
+  extractGenerationErrorDetail,
+} from '../../shared/validation/generationErrorDetail.ts';
 import { compileMultimodalPrompt, PROMPT_REF_REGEX } from './multimodalCompiler.ts';
 import type { AwaitTaskResult, GenerationGateway, SubmitRequest } from '../seam/gateway';
 import { SeamGatewayError } from '../seam/SeamGatewayError.ts';
@@ -71,7 +75,17 @@ function readRouting(params: Record<string, unknown> | undefined, catalog: Capab
   const inlineGroup = visual ? parseModelAndGroup(model).group : null;
   const intent = readChannelRouting(params?.routing, inlineGroup);
   const line = visual ? readVisualLineSelection(catalog, { ...params, model }) : undefined;
-  if (line?.message) throw new SeamGatewayError('line_selection_required', line.message);
+  if (line?.message) {
+    const detail = buildGenerationErrorDetailFromCatalog({
+      catalog,
+      outputType: capability,
+      modelId: model,
+      routing: params?.routing,
+      operationId: readString(params, 'operation'),
+      code: 'line_selection_required',
+    });
+    throw new SeamGatewayError('line_selection_required', line.message, detail);
+  }
   const groups = line?.requestGroups ?? (intent.allowedGroups.length ? intent.allowedGroups
     : visual && intent.pinnedGroup ? [intent.pinnedGroup] : []);
   return { ...(intent.strategy ? { strategy: intent.strategy } : {}), ...(groups.length ? { allowedGroups: groups } : {}) };
@@ -206,11 +220,64 @@ export function createMaterialGatewayExecutor(opts: {
 
       const blocked = prepared?.assignment.blocked[0];
       if (blocked) throw new SeamGatewayError(blocked.code, blocked.message ?? '当前输入尚不满足生成要求');
+      const enrichAndRethrow = (
+        error: unknown,
+        errCtx: {
+          catalog?: CapabilityCatalog;
+          modelId?: string;
+          groupId?: string;
+          routing?: unknown;
+          operationId?: string;
+        } = {},
+      ): never => {
+        if (!ctx.signal?.aborted) {
+          const baseDetail = extractGenerationErrorDetail(error);
+          const errCode = error instanceof SeamGatewayError
+            ? error.code
+            : (error && typeof error === 'object' && 'code' in error && typeof (error as { code?: unknown }).code === 'string'
+                ? (error as { code: string }).code
+                : undefined);
+          const enriched = errCtx.catalog
+            ? buildGenerationErrorDetailFromCatalog({
+                catalog: errCtx.catalog,
+                outputType: capability,
+                modelId: errCtx.modelId ?? readString(params, 'model'),
+                groupId: errCtx.groupId,
+                routing: errCtx.routing ?? params?.routing,
+                operationId: errCtx.operationId ?? readString(params, 'operation'),
+                code: errCode,
+                baseDetail,
+              })
+            : baseDetail;
+          if (enriched) {
+            if (error instanceof SeamGatewayError) {
+              throw error.withDetails(enriched);
+            }
+            if (error instanceof Error) {
+              (error as Error & { details?: GenerationErrorDetail }).details = enriched;
+            }
+          }
+        }
+        throw error;
+      };
+
       const inputs = { ...ctx, runSnapshot, upstreamOutputs: structuredClone(ctx.upstreamOutputs), upstreamBindings: structuredClone(ctx.upstreamBindings) };
       const submission = ctx.submission ?? await openWorkflowSubmission(gateway, ctx.catalog);
       const catalog = submission.catalog;
-      const upstream = collectMaterialSlotInputs(data, inputs, catalog, opts.resolveProjectFile);
-      const routing = readRouting(params, catalog, capability);
+      let upstream: ReturnType<typeof collectMaterialSlotInputs>;
+      let routing: ReturnType<typeof readRouting>;
+      try {
+        upstream = collectMaterialSlotInputs(data, inputs, catalog, opts.resolveProjectFile);
+        routing = readRouting(params, catalog, capability);
+      } catch (error) {
+        enrichAndRethrow(error, {
+          catalog,
+          modelId: readString(params, 'model'),
+          routing: params?.routing,
+          operationId: readString(params, 'operation'),
+        });
+        throw error;
+      }
       if (!runSnapshot && data.inputBindingVersion !== 1 && capability === 'audio' && upstream.texts.length && resolveGenerationPrompt(data).trim()) {
         throw new Error('当前音频任务不能分别表达上游正文和本地要求；请保留一个正文来源并调整音色、语速等参数');
       }
@@ -384,7 +451,21 @@ export function createMaterialGatewayExecutor(opts: {
       }
 
       ctx.signal?.throwIfAborted();
-      const { task: submitted, model: submittedModel, omittedNodePrompt } = await submission.submit(request);
+      let submitted: Awaited<ReturnType<typeof submission.submit>>['task'];
+      let submittedModel: string | undefined;
+      let omittedNodePrompt: boolean | undefined;
+      try {
+        ({ task: submitted, model: submittedModel, omittedNodePrompt } = await submission.submit(request));
+      } catch (error) {
+        enrichAndRethrow(error, {
+          catalog,
+          modelId: request.model ?? modelId,
+          groupId: request.allowedGroups?.[0],
+          routing: params?.routing,
+          operationId: request.operation,
+        });
+        throw error;
+      }
       // Record the receipt immediately, even if local abort raced submission.
       // Recovery or a manual retry can still use the accepted upstream task.
       if (submitted.mode === 'submitted') {
@@ -415,6 +496,13 @@ export function createMaterialGatewayExecutor(opts: {
         if (!ctx.signal?.aborted && isUpstreamTerminalError(error)) {
           ctx.clearUpstreamTask?.();
         }
+        enrichAndRethrow(error, {
+          catalog,
+          modelId: submittedModel ?? request.model ?? modelId,
+          groupId: request.allowedGroups?.[0],
+          routing: params?.routing,
+          operationId: request.operation,
+        });
         throw error;
       }
     },

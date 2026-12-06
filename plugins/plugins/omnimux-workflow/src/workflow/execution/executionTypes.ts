@@ -11,6 +11,7 @@ import {
   type ExecutableNode,
 } from './ExecutionScheduler';
 import type { GenerationGateway } from '../seam/gateway';
+import type { GenerationErrorDetail } from '../../shared/api.ts';
 import type { RecoveryInputGraph } from './legacyExecutionInput.ts';
 export { executionInputSignatures, executionSourceIdentities } from './executionIdentity.ts';
 
@@ -120,6 +121,7 @@ export interface ExecutionSnapshot {
   startedAt: number | null;
   completedAt: number | null;
   error: string | null;
+  errorDetail?: GenerationErrorDetail;
   totalNodes: number;
   completedNodes: number;
   progress: { total: number; completed: number; running: number; pending: number; percentage: number };

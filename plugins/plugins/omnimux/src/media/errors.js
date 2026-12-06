@@ -1,5 +1,37 @@
 import { classifyChannelFailure } from '../errors/channel-classifier.js'
 
+/**
+ * Extract structured `details` attached by upstream transport layers along the
+ * error/cause chain without introducing extra file dependencies (kept self-
+ * contained so isolated fixture tests that copy only `errors.js` still run).
+ *
+ * @param {unknown} error
+ * @returns {Record<string, unknown> | undefined}
+ */
+const RAW_TRANSPORT_DETAIL_KEYS = new Set(['body', 'rawBody', 'response', 'headers', 'request'])
+
+function sanitizeAttachedDetails(rawDetails) {
+  const clean = {}
+  for (const [key, value] of Object.entries(rawDetails)) {
+    if (RAW_TRANSPORT_DETAIL_KEYS.has(key)) continue
+    if (key === 'code' && (value === 'ADAPTER_FAILED' || value === 'adapter-failed')) continue
+    clean[key] = value
+  }
+  return Object.keys(clean).length > 0 ? clean : undefined
+}
+
+function pickAttachedDetails(error) {
+  let current = error
+  for (let depth = 0; depth < 4 && current && typeof current === 'object'; depth += 1) {
+    const rec = /** @type {{ details?: unknown, cause?: unknown }} */ (current)
+    if (rec.details && typeof rec.details === 'object' && !Array.isArray(rec.details)) {
+      return sanitizeAttachedDetails(/** @type {Record<string, unknown>} */ (rec.details))
+    }
+    current = rec.cause
+  }
+  return undefined
+}
+
 export class OmnimuxError extends Error {
   /**
    * @param {string} code
@@ -28,11 +60,20 @@ export class OmnimuxError extends Error {
  * @returns {unknown}
  */
 export function unwrapAdapterError(error) {
+  const upstreamDetail = pickAttachedDetails(error)
   const channel = classifyChannelFailure(error)
-  if (channel) return new OmnimuxError(channel.code, channel.message)
+  if (channel) {
+    return new OmnimuxError(
+      channel.code,
+      channel.message,
+      upstreamDetail ? { details: upstreamDetail } : undefined,
+    )
+  }
   if (!error || typeof error !== 'object') return error
   const coded = /** @type {{ code?: unknown, message?: unknown, cause?: unknown }} */ (error)
-  if (coded.code !== 'ADAPTER_FAILED') return error
+  if (coded.code !== 'ADAPTER_FAILED') {
+    return error
+  }
   // #2975: a domain error thrown inside the adapter fetcher (the
   // credential-type rejection) must keep its own code — flattening it into
   // ADAPTER_FAILED loses the guidance the canvas is supposed to show. The
@@ -42,6 +83,9 @@ export function unwrapAdapterError(error) {
   const nested = coded.cause && typeof coded.cause === 'object' ? /** @type {{ cause?: unknown }} */ (coded.cause).cause : undefined
   for (const candidate of [coded.cause, nested]) {
     if (candidate instanceof OmnimuxError && candidate.code !== 'ADAPTER_FAILED') {
+      if (upstreamDetail && candidate.details === undefined) {
+        candidate.details = upstreamDetail
+      }
       return candidate
     }
   }
@@ -50,8 +94,14 @@ export function unwrapAdapterError(error) {
     ? coded.message.trim()
     : 'Adapter failed'
   const message = detail && !base.includes(detail) ? `${base}: ${detail}` : base
-  if (error instanceof OmnimuxError && error.message === message) return error
-  return new OmnimuxError('ADAPTER_FAILED', message, error instanceof Error ? { cause: error } : undefined)
+  if (error instanceof OmnimuxError && error.message === message) {
+    if (upstreamDetail && error.details === undefined) error.details = upstreamDetail
+    return error
+  }
+  return new OmnimuxError('ADAPTER_FAILED', message, {
+    ...(error instanceof Error ? { cause: error } : {}),
+    ...(upstreamDetail ? { details: upstreamDetail } : {}),
+  })
 }
 
 /**

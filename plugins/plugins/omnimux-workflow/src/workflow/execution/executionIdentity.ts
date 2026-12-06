@@ -14,7 +14,7 @@ interface ExecutionIntentGraph {
 /** Compare persisted intent without catalog lookup or opening source files. */
 export function executionInputSignatures(input: ExecutionIntentGraph, selected?: ReadonlySet<string>): Record<string, string> {
   const intentData = (data: Record<string, unknown> = {}) => {
-    const { executionStatus, executionError, taskId, status, probeStatus, isMissing, fileMissing,
+    const { executionStatus, executionError, executionErrorDetail, taskId, status, probeStatus, isMissing, fileMissing,
       fileCorrupted, isOffline, videoSlotDrafts, videoAssetFieldDrafts, managedVideoGeneration, ...intent } = data;
     const params = intent.params as Record<string, unknown> | undefined;
     const routing = params?.routing;

@@ -6,6 +6,7 @@ import {
   withRetry,
 } from 'aigc-provider-runtime-kit/runtime'
 import { OmnimuxError } from '../errors.js'
+import { parseUpstreamStructuredError } from '../generation-error-detail.js'
 import { classifyQuotaFailure } from '../../errors/quota-classifier.js'
 import { getJson, credentialRejectedError } from '../job.js'
 import { appendMediaTaskLog } from '../task-log.js'
@@ -252,15 +253,30 @@ export async function pollOpenAiMediaTask(options) {
           upstreamCode: typeof json?.code === 'string' ? json.code : undefined,
           message: `upstream reported status=${status} for task ${options.taskId}`,
         })
+        const upstreamDetails = parseUpstreamStructuredError(json)
         const classified = classifyQuotaFailure({ body: json })
-        if (classified.kind === 'channel-unavailable') throw new OmnimuxError(classified.code, classified.message)
-        if (classified.kind === 'quota-exceeded') throw new OmnimuxError('quota-exceeded', classified.message, { details: classified })
+        if (classified.kind === 'channel-unavailable') {
+          throw new OmnimuxError(
+            classified.code,
+            classified.message,
+            upstreamDetails ? { details: upstreamDetails } : undefined,
+          )
+        }
+        if (classified.kind === 'quota-exceeded') {
+          throw new OmnimuxError('quota-exceeded', classified.message, {
+            details: upstreamDetails ? { ...classified, ...upstreamDetails } : classified,
+          })
+        }
         const reason = await resolveFailureReason(options, json)
-        throw new OmnimuxError('omnimux-failed', describeTaskFailure({
-          capability: options.capability,
-          taskId: options.taskId,
-          ...(reason ? { reason } : {}),
-        }))
+        throw new OmnimuxError(
+          'omnimux-failed',
+          describeTaskFailure({
+            capability: options.capability,
+            taskId: options.taskId,
+            ...(reason ? { reason } : {}),
+          }),
+          upstreamDetails ? { details: upstreamDetails } : undefined,
+        )
       }
     }
     // Never sleep past the deadline: the last wait must not overshoot it.
@@ -309,14 +325,41 @@ export function createOpenAiMediaRuntime(options) {
       if (!response.ok && typeof response.clone === 'function') {
         let body
         try { body = await response.clone().text() } catch { body = undefined }
+        const upstreamDetails = parseUpstreamStructuredError(body)
         const failure = classifyQuotaFailure({ status: response.status, body })
         if (failure.kind === 'channel-unavailable') {
-          throw new OmnimuxError(failure.code, failure.message, { status: response.status })
+          throw new OmnimuxError(failure.code, failure.message, {
+            status: response.status,
+            ...(upstreamDetails ? { details: upstreamDetails } : {}),
+          })
         }
         // A credential was sent and rejected — surface the type mismatch, never
         // the misleading "请先登录" for a signed-in user (Issue #2975).
         if (failure.kind === 'needs-omnimux' && options.apiKey && String(options.apiKey).trim()) {
           throw credentialRejectedError(options.apiKey, response.status)
+        }
+        if (
+          upstreamDetails
+          && response.status >= 400
+          && response.status < 500
+          && response.status !== 429
+          && failure.kind !== 'quota-exceeded'
+          && failure.kind !== 'needs-omnimux'
+        ) {
+          let upstreamMessage = ''
+          try {
+            const parsed = JSON.parse(String(body || ''))
+            if (typeof parsed?.error?.message === 'string' && parsed.error.message.trim()) {
+              upstreamMessage = parsed.error.message.trim()
+            } else if (typeof parsed?.message === 'string' && parsed.message.trim()) {
+              upstreamMessage = parsed.message.trim()
+            }
+          } catch { /* ignore JSON parse failure */ }
+          throw new OmnimuxError(
+            upstreamDetails.code || 'omnimux-invalid-request',
+            upstreamMessage || `${capability} request failed (${response.status})`,
+            { status: response.status, details: upstreamDetails },
+          )
         }
       }
       return response

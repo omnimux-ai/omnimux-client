@@ -8,6 +8,7 @@ import { readCanvasCatalog } from './canvasCatalog.ts';
 import { createWorkflowSubmission, resolveCanvasSubmission } from './submitGuard.ts';
 import { isVisualGeneration } from '../../shared/validation/compatKernel.ts';
 import { SeamGatewayError } from './SeamGatewayError.ts';
+import { extractGenerationErrorDetail } from '../../shared/validation/generationErrorDetail.ts';
 import { validateGeneratedResult } from './generatedResult.ts';
 export { SeamGatewayError } from './SeamGatewayError.ts';
 export { resolveCanvasSubmission } from './submitGuard.ts';
@@ -212,16 +213,17 @@ function requireSeam(getSeam: SeamGetter, capability: GenerationCapability): Sea
 }
 function toSeamError(error: unknown): Error {
   if (error instanceof SeamGatewayError) return error;
+  const details = extractGenerationErrorDetail(error);
   const coded = error as { code?: unknown; cause?: unknown } | null;
   const code = typeof coded?.code === 'string' ? coded.code : 'omnimux-request-failed';
   if (code === 'CHANNEL_UNAVAILABLE') {
     const message = error instanceof Error ? error.message : String(error);
-    return new SeamGatewayError(code, message);
+    return new SeamGatewayError(code, message, details);
   }
   let message = error instanceof Error ? error.message : String(error);
   const detail = coded?.cause instanceof Error ? coded.cause.message : typeof coded?.cause === 'string' ? coded.cause : '';
   if (detail.trim() && !message.includes(detail.trim())) message += `: ${detail.trim()}`;
-  return new SeamGatewayError(code, message);
+  return new SeamGatewayError(code, message, details);
 }
 
 export function createOmnimuxSeamClient(opts: OmniumuxSeamClientOptions): GenerationGateway & { currentMode(): 'omnimux' } {
