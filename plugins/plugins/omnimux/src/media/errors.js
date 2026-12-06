@@ -8,12 +8,24 @@ import { classifyChannelFailure } from '../errors/channel-classifier.js'
  * @param {unknown} error
  * @returns {Record<string, unknown> | undefined}
  */
+const RAW_TRANSPORT_DETAIL_KEYS = new Set(['body', 'rawBody', 'response', 'headers', 'request'])
+
+function sanitizeAttachedDetails(rawDetails) {
+  const clean = {}
+  for (const [key, value] of Object.entries(rawDetails)) {
+    if (RAW_TRANSPORT_DETAIL_KEYS.has(key)) continue
+    if (key === 'code' && (value === 'ADAPTER_FAILED' || value === 'adapter-failed')) continue
+    clean[key] = value
+  }
+  return Object.keys(clean).length > 0 ? clean : undefined
+}
+
 function pickAttachedDetails(error) {
   let current = error
   for (let depth = 0; depth < 4 && current && typeof current === 'object'; depth += 1) {
     const rec = /** @type {{ details?: unknown, cause?: unknown }} */ (current)
     if (rec.details && typeof rec.details === 'object' && !Array.isArray(rec.details)) {
-      return /** @type {Record<string, unknown>} */ (rec.details)
+      return sanitizeAttachedDetails(/** @type {Record<string, unknown>} */ (rec.details))
     }
     current = rec.cause
   }

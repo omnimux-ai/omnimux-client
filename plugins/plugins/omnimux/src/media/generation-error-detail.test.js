@@ -477,3 +477,86 @@ test('executeOmnimuxMedia enriches route unknown-group, line_capability_changed,
     },
   )
 })
+
+test('ADAPTER_FAILED wrapper code and raw transport keys never leak into err.details', async (t) => {
+  const dir = withTempDir(t)
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  t.after(() => {
+    setCurrentSnapshotResolver(null)
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+  })
+
+  // 1. unwrapAdapterError strips wrapper code and raw HTTP transport keys from cause.details
+  const unwrapped = unwrapAdapterError({
+    code: 'ADAPTER_FAILED',
+    message: 'Adapter failed',
+    cause: {
+      code: 'ADAPTER_FAILED',
+      details: {
+        code: 'ADAPTER_FAILED',
+        model: 'gpt-image-2.5',
+        group: 'standard',
+        operation: 'text_to_image',
+        body: 'raw html body',
+      },
+    },
+  })
+  assert.ok(unwrapped instanceof OmnimuxError)
+  assert.equal(unwrapped.code, 'ADAPTER_FAILED')
+  assert.equal(unwrapped.details?.code, undefined)
+  assert.equal(unwrapped.details?.body, undefined)
+  assert.equal(unwrapped.details?.model, 'gpt-image-2.5')
+
+  // 2. attachGenerationErrorDetail preserves guard metadata while stripping wrapper code and raw keys
+  const merged = attachGenerationErrorDetail(
+    new OmnimuxError('ADAPTER_FAILED', 'Adapter failed', {
+      details: {
+        code: 'ADAPTER_FAILED',
+        guardCode: 'parameter_unsupported',
+        field: 'resolution',
+        body: 'secret-raw-body',
+        rawSecret: 'drop-me',
+      },
+    }),
+    buildHubGenerationErrorDetail({ code: 'ADAPTER_FAILED', modelId: 'gpt-image-2.5', group: 'standard' }),
+  )
+  assert.equal(merged.details?.code, undefined)
+  assert.equal(merged.details?.guardCode, 'parameter_unsupported')
+  assert.equal(merged.details?.field, 'resolution')
+  assert.equal('body' in (merged.details ?? {}), false)
+  assert.equal('rawSecret' in (merged.details ?? {}), false)
+
+  // 3. executeOmnimuxMedia HTTP 500 ADAPTER_FAILED keeps ADAPTER_FAILED on err.code without leaking into err.details.code
+  const { snapshot } = normalizePricingPayload({
+    data: [{
+      model_name: 'gpt-image-2.5',
+      enable_groups: ['default', 'gpt-image-2.5-economy'],
+      group_order: ['default', 'gpt-image-2.5-economy'],
+      default_group: 'default',
+    }],
+  })
+  setCurrentSnapshotResolver(() => ({ snapshot }))
+  await assert.rejects(
+    () => executeOmnimuxMedia('image', {
+      prompt: 'a studio lamp',
+      dest: join(dir, 'http-500.png'),
+      model: 'gpt-image-2.5',
+      group: 'standard',
+      operation: 'text_to_image',
+      resolution: '1K',
+      n: 1,
+      env: BASE_ENV,
+      fetcher: async () => new Response('upstream internal failure', { status: 500 }),
+    }),
+    (err) => {
+      assert.equal(err.code, 'ADAPTER_FAILED')
+      assert.equal(err.details?.code, undefined)
+      assert.equal(err.details?.model, 'gpt-image-2.5')
+      assert.equal(err.details?.group, 'standard')
+      assert.ok(err.details?.suggestedGroups?.some((g) => g.id === 'economy' && g.pricing))
+      return true
+    },
+  )
+})

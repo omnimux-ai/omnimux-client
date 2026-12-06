@@ -388,7 +388,10 @@ export function buildHubGenerationErrorDetail(args) {
   const rawGroup = readText(upstream?.group) || readText(args.group) || readText(parsedModel.group)
   const rawOp = readText(upstream?.operation) || readText(args.operation)
   const canonicalOp = rawOp ? (mapLegacyOperation(rawOp) || rawOp) : undefined
-  const code = readText(upstream?.code) || readText(args.code)
+  const rawUpstreamCode = readText(upstream?.code)
+  const rawArgCode = readText(args.code)
+  const code = (rawUpstreamCode && !IGNORED_WRAPPER_CODES.has(rawUpstreamCode) ? rawUpstreamCode : undefined)
+    || (rawArgCode && !IGNORED_WRAPPER_CODES.has(rawArgCode) ? rawArgCode : undefined)
 
   const officialGroups = Array.isArray(args.channelGroups)
     ? args.channelGroups.filter((row) => asRecord(row) && row.enabled !== false && !isByokGroupRow(row))
@@ -497,10 +500,21 @@ export function buildHubGenerationErrorDetail(args) {
  * @param {Record<string, unknown> | undefined} detail
  * @returns {T}
  */
+const PRESERVED_ADMISSION_DETAIL_KEYS = ['guardCode', 'modelId', 'operationId', 'field', 'slot', 'diagnostics', 'reason']
+
 export function attachGenerationErrorDetail(error, detail) {
   if (!detail || !error || typeof error !== 'object') return error
   const target = /** @type {{ details?: unknown }} */ (error)
   const existing = asRecord(target.details)
-  target.details = existing ? { ...existing, ...detail } : { ...detail }
+  if (!existing) {
+    target.details = { ...detail }
+    return error
+  }
+  /** @type {Record<string, unknown>} */
+  const preserved = {}
+  for (const key of PRESERVED_ADMISSION_DETAIL_KEYS) {
+    if (existing[key] !== undefined) preserved[key] = existing[key]
+  }
+  target.details = { ...preserved, ...detail }
   return error
 }

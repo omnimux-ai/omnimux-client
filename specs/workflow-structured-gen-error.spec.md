@@ -106,3 +106,21 @@ export interface GenerationErrorDetail {
 2. `ExecutionContext` 持久化/恢复、SSE 回填或 `workflow_run` 返回的节点摘要缺少 `errorDetail`，或 `persistSanitize.ts` 将瞬态 `executionErrorDetail` 写入 `canvas.json`。
 3. 画布失败卡片未展示 `model` / `group` / `operation`、`当前线路支持` 或 `建议切换线路` 及其真实价格；或点击切换线路未更新 `routing` / `videoLineQuote` / 变体参数，或无法通过单次 `undo()` 完整回退。
 4. 验证命令：`corepack pnpm --dir plugins run build:all`、`corepack pnpm --dir plugins/plugins/omnimux test`、`corepack pnpm --dir plugins/plugins/omnimux-workflow run typecheck`、`corepack pnpm --dir plugins/plugins/omnimux-workflow test`、`corepack pnpm --dir plugins/plugins/omnimux-workflow run verify:tools`、`corepack pnpm --dir plugins/plugins/omnimux-workflow run test:agent-tools`、`node plugins/scripts/verify-dsw-tokens.mjs`、`node scripts/bundle-lock.mjs --check`、`node scripts/workspace-check.mjs --check`。
+
+## 回归验证
+
+### 早期路由 unknown-group 与线路变更缺失结构化 details
+
+- 输入范围：直接调用 `executeOmnimuxMedia('video', ...)` 且模型启用 `effectiveVideo` 但省略 `group`、`group` 指向不存在/停用线路（`resolveExecutionPlan` / `resolveMediaRoute`），或提交通道期间账户视图切换导致 `assertEffectiveVideoRouteCurrent` 抛出 `unknown-group`。
+- 性质：三类早退路径均须抛出 `code === 'unknown-group'` 的 `OmnimuxError`，并挂载按真实目录过滤后的 `details`（含 `model`、`operation`、`suggestedGroups` 及其 `pricing`/`supportedOperations`，账号切换场景保留 `details.code === 'line_capability_changed'`）。
+- 属性用例：`plugins/plugins/omnimux/src/media/generation-error-detail.test.js`
+- 撤回后失败：在 `execution-plan.js`、`route.js` 与 `execute.js` 补全前运行 `node --test plugins/plugins/omnimux/src/media/generation-error-detail.test.js`，直调早退样本返回 `err.details === undefined`，断言 `err.details?.model === 'atlas-fixture-71'` / `err.details?.code === 'line_capability_changed'` 失败。
+- 恢复后通过：补全上述三处后运行 `node --test plugins/plugins/omnimux/src/media/generation-error-detail.test.js` 全部通过（退出码 0）。
+
+### ADAPTER_FAILED 包装码与原始传输字段泄露至 err.details
+
+- 输入范围：上游传输层返回 HTTP 500 触发 `ADAPTER_FAILED`、`unwrapAdapterError` 拆包 `cause.details` 中混入 `code: 'ADAPTER_FAILED'` 与 `body`，或 `attachGenerationErrorDetail` 合并原有含 `body`/`rawSecret` 的 `details` 对象。
+- 性质：`err.code` 保留 `'ADAPTER_FAILED'`，而 `err.details` 中不得出现 `code: 'ADAPTER_FAILED'` 包装码及 `body`/`rawBody`/`response`/`headers`/`request` 等原始传输或非白名单键，同时保留 `guardCode`/`field` 等准入诊断字段与目录 `suggestedGroups`。
+- 属性用例：`plugins/plugins/omnimux/src/media/generation-error-detail.test.js`
+- 撤回后失败：在修改 `errors.js` 与 `generation-error-detail.js` 前运行 `node --test plugins/plugins/omnimux/src/media/generation-error-detail.test.js`，断言 `unwrapped.details?.code` 为 `undefined` 时返回 `'ADAPTER_FAILED'` 失败（退出码 1）。
+- 恢复后通过：过滤 `IGNORED_WRAPPER_CODES` 并白名单收缩 `pickAttachedDetails` 与 `attachGenerationErrorDetail` 保留键后，运行 `node --test plugins/plugins/omnimux/src/media/generation-error-detail.test.js plugins/plugins/omnimux/src/gate/guard.test.js plugins/plugins/omnimux/src/media/execute-fallback.test.js` 38/38 全部通过（退出码 0）。
