@@ -36,7 +36,11 @@ import {
   workbenchSplitMaxPanelPx,
 } from './geometry.js'
 import { notifyWorkbenchChange } from './event-bus.js'
-import { isHostRightSidebarFullscreen } from './host-fullscreen.js'
+import {
+  collapseHostRightSidebar,
+  exitHostRightSidebarFullscreen,
+  isHostRightSidebarFullscreen,
+} from './host-fullscreen.js'
 import {
   getShellSplitDragObservationCount,
   isShellSplitDragging,
@@ -614,8 +618,16 @@ export function setWorkbenchFocus(mode, store = getAttachedStore(), env = {}, ta
   syncConversationCollapsedForFocus(mode, sessionId)
 
   if (!store || typeof store.reduce !== 'function') {
+    let changed = false
+    if (mode === WORKBENCH_FOCUS.chat) {
+      const doc = env?.doc || hostDocument()
+      if (isHostRightSidebarFullscreen(doc)) {
+        exitHostRightSidebarFullscreen(doc, { allowFallback: false })
+      }
+      changed = collapseHostRightSidebar(doc)
+    }
     notifyWorkbenchChange()
-    return false
+    return changed
   }
   const options = { mode, record, env, sessionId }
   store.reduce((current) => resolveNextFocusState(current, options))

@@ -8,8 +8,13 @@
 
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
+import fc from 'fast-check'
 import { JSDOM } from 'jsdom'
 import { ensureConversationVisible } from './ensure-conversation-visible.js'
+import { bindWorkbenchDeps, resetWorkbenchHostAdapter } from './host-adapter.js'
+import { resetHostFullscreenGuardForTests } from './host-fullscreen.js'
+import { setWorkbenchFocus } from './split-layout.js'
+import { closeWorkbenchPanel } from './sidebar-controller.js'
 import { persistSessionThreeColumn, resetConversationCollapseForTests } from '../conversation-collapse.js'
 
 const previousWindow = globalThis.window
@@ -18,6 +23,8 @@ const previousDocument = globalThis.document
 let dom
 
 afterEach(() => {
+  resetHostFullscreenGuardForTests(dom?.window.document)
+  resetWorkbenchHostAdapter()
   resetConversationCollapseForTests()
   dom?.window.close()
   dom = undefined
@@ -169,4 +176,105 @@ test('无 api 的会话全屏：collapseCleared 不得谎报成功', () => {
   const result = ensureConversationVisible(dom.window.document, undefined, { newSession: true })
   assert.equal(result.sessionFullscreen, true)
   assert.equal(result.collapseCleared, false)
+})
+
+/** 构造忠实于 DSH 0.2.3-alpha.2 `SidebarRight` 契约的测试夹具。 */
+function setupRealDshRightbarFixture({ threeColumn = false } = {}) {
+  dom = new JSDOM(`<!doctype html><html><body>
+    <div data-sidebar-right-session="sess-1">
+      <div data-sidebar-right-panel="fullscreen" data-sidebar-right-open="true" id="right-panel">
+        <section data-dockkit-pane="pane-1">
+          <button type="button" data-sidebar-right-mode="push" id="mode-push">push</button>
+        </section>
+      </div>
+    </div>
+  </body></html>`)
+  globalThis.window = dom.window
+  globalThis.document = dom.window.document
+  const doc = dom.window.document
+  const panel = doc.getElementById('right-panel')
+
+  const dshState = { expanded: true, mode: 'fullscreen' }
+  const events = []
+  if (threeColumn) persistSessionThreeColumn(true, 'sess-1')
+
+  // toggleFullscreen 仅切换 mode（前提 isExpanded() === true），绝不收起面板
+  doc.getElementById('mode-push').addEventListener('click', () => {
+    if (!dshState.expanded) return
+    dshState.mode = dshState.mode === 'fullscreen' ? 'push' : 'fullscreen'
+    panel.setAttribute('data-sidebar-right-panel', dshState.mode)
+    events.push(`mode:${dshState.mode}`)
+  })
+
+  // toggleExpanded 仅切换 expanded，绝不修改 mode
+  const sidebarRight = {
+    isExpanded: () => dshState.expanded,
+    active: () => (dshState.expanded ? { id: 'omnimux-market:plaza', kind: 'omnimux-market:plaza' } : null),
+    toggleExpanded: () => {
+      dshState.expanded = !dshState.expanded
+      if (dshState.expanded) panel.setAttribute('data-sidebar-right-open', 'true')
+      else panel.removeAttribute('data-sidebar-right-open')
+      events.push(`expanded:${dshState.expanded}`)
+    },
+  }
+  bindWorkbenchDeps({ sidebarRight })
+  return { doc, dshState, events, sidebarRight }
+}
+
+test('DSH 原生收起与顺序不变量：forceCloseRightSidebar、newSession 与 setFocus(chat)/closePanel 均先退全屏再调 toggleExpanded', () => {
+  const apiVariant = fc.constantFrom('real-workbench', 'minimal-api', 'undefined-api')
+  const threeCol = fc.boolean()
+  const triggerKind = fc.constantFrom('force-home', 'new-session')
+
+  fc.assert(fc.property(apiVariant, threeCol, triggerKind, (variant, hadThreeColumn, kind) => {
+    resetHostFullscreenGuardForTests(dom?.window.document)
+    resetWorkbenchHostAdapter()
+    resetConversationCollapseForTests()
+
+    const { doc, dshState, events } = setupRealDshRightbarFixture({ threeColumn: hadThreeColumn })
+    const api = variant === 'real-workbench'
+      ? { setFocus: setWorkbenchFocus, closePanel: closeWorkbenchPanel, getConversationCollapsed: () => false }
+      : variant === 'minimal-api'
+        ? { getSnapshot: () => ({ sessionId: 'sess-1' }) }
+        : undefined
+    const opts = kind === 'force-home'
+      ? { sessionId: 'sess-1', forceCloseRightSidebar: true }
+      : { newSession: true }
+
+    try {
+      const res = ensureConversationVisible(doc, api, opts)
+      assert.equal(res.hostFullscreenExited, true, '必须先退出宿主全屏')
+      assert.equal(res.sessionFullscreen, true, '会话必须进入主对话全屏')
+      assert.equal(res.rightSidebarCollapsed, true, '必须通过原生 API 收起右栏')
+      assert.deepEqual(dshState, { expanded: false, mode: 'push' }, '终态必须为 push + collapsed')
+      assert.deepEqual(events, ['mode:push', 'expanded:false'], '必须严格先 mode:push 后 expanded:false，否则 toggleFullscreen 会早退或残留 mode=fullscreen')
+
+      // 同帧内二次同步调用不得产生二次翻转重新打开
+      const second = ensureConversationVisible(doc, api, opts)
+      assert.equal(second.sessionFullscreen, true)
+      assert.deepEqual(dshState, { expanded: false, mode: 'push' })
+      assert.deepEqual(events, ['mode:push', 'expanded:false'])
+    } finally {
+      resetHostFullscreenGuardForTests(doc)
+      resetWorkbenchHostAdapter()
+      resetConversationCollapseForTests()
+      dom?.window.close()
+      dom = undefined
+    }
+  }), { seed: 683, numRuns: 24 })
+})
+
+test('无 legacy store 时 setWorkbenchFocus(chat) 与 closeWorkbenchPanel 通过原生 ctx.sidebarRight 收起右侧栏', () => {
+  const { doc, dshState, events } = setupRealDshRightbarFixture()
+  const changed = setWorkbenchFocus('chat', null, { doc })
+  assert.equal(changed, true)
+  assert.deepEqual(dshState, { expanded: false, mode: 'push' })
+  assert.deepEqual(events, ['mode:push', 'expanded:false'])
+
+  // 再次调用 closeWorkbenchPanel 严格幂等，不会把已收起的侧栏翻回展开
+  resetHostFullscreenGuardForTests(doc)
+  const closedAgain = closeWorkbenchPanel()
+  assert.equal(closedAgain, false)
+  assert.deepEqual(dshState, { expanded: false, mode: 'push' })
+  assert.deepEqual(events, ['mode:push', 'expanded:false'])
 })

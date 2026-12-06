@@ -17,8 +17,10 @@ import {
   installTabViewportReconciler,
   resolveCurrentTabId,
 } from './tab-viewport-reconciler.js'
-import { enterHostRightSidebarFullscreen } from './host-fullscreen.js'
+import { bindWorkbenchDeps, resetWorkbenchHostAdapter } from './host-adapter.js'
+import { enterHostRightSidebarFullscreen, resetHostFullscreenGuardForTests } from './host-fullscreen.js'
 import { ensureConversationVisible } from './ensure-conversation-visible.js'
+import { setWorkbenchFocus } from './split-layout.js'
 import { resetConversationCollapseForTests } from '../conversation-collapse.js'
 
 let dom
@@ -26,6 +28,8 @@ const previousWindow = globalThis.window
 const previousDocument = globalThis.document
 
 afterEach(() => {
+  resetHostFullscreenGuardForTests(dom?.window.document)
+  resetWorkbenchHostAdapter()
   resetConversationCollapseForTests()
   dom?.window.close()
   dom = undefined
@@ -268,5 +272,57 @@ test('ensureConversationVisible 退出全屏仅抑制同会话手势，不得阻
 
   assert.deepEqual(closes, ['sess-b'], '跨会话切换必须继续执行目标会话关闭/恢复，不得被程序化退全屏抑制')
   assert.ok(focusCalls.includes('chat'))
+  reconciler.reset()
+})
+
+test('跨会话切到无三栏记忆会话：调和器先退出全屏再调用原生 toggleExpanded 收起右栏', () => {
+  const doc = setupDom(`
+    <div data-sidebar-right-panel="fullscreen" data-sidebar-right-open="true" id="panel">
+      <section data-dockkit-pane="pane-1">
+        <button type="button" data-sidebar-right-mode="push" id="mode-push"></button>
+      </section>
+    </div>
+  `)
+  const panel = doc.getElementById('panel')
+  const state = { expanded: true, mode: 'fullscreen', session: 'sess-a' }
+  const events = []
+
+  doc.getElementById('mode-push').addEventListener('click', () => {
+    if (!state.expanded) return
+    state.mode = 'push'
+    panel.setAttribute('data-sidebar-right-panel', 'push')
+    events.push('exit-fullscreen')
+  })
+
+  bindWorkbenchDeps({
+    sidebarRight: {
+      isExpanded: () => state.expanded,
+      toggleExpanded: () => {
+        state.expanded = !state.expanded
+        if (!state.expanded) panel.removeAttribute('data-sidebar-right-open')
+        events.push(`toggle-expanded:${state.expanded}`)
+      },
+    },
+  })
+
+  const reconciler = createTabViewportReconciler({
+    getDoc: () => doc,
+    getSessionId: () => state.session,
+    getTabId: () => 'omnimux-market:plaza',
+    isFullscreen: () => state.mode === 'fullscreen' && state.expanded,
+    loadSessionThreeColumn: (id) => id === 'sess-a',
+    closePanel: () => setWorkbenchFocus('chat', null, { doc }),
+    setFocus: (mode) => setWorkbenchFocus(mode, null, { doc }),
+  })
+
+  reconciler.sync()
+  assert.deepEqual(events, [])
+
+  state.session = 'sess-b'
+  reconciler.sync()
+
+  assert.equal(state.mode, 'push')
+  assert.equal(state.expanded, false)
+  assert.deepEqual(events, ['exit-fullscreen', 'toggle-expanded:false'])
   reconciler.reset()
 })

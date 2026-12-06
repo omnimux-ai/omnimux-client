@@ -31,6 +31,7 @@ import {
 import {
   isHostRightSidebarFullscreen,
   enterHostRightSidebarFullscreen,
+  exitHostRightSidebarFullscreen,
 } from './host-fullscreen.js'
 import { currentRightbarPanel } from './current-panel.js'
 import {
@@ -218,8 +219,23 @@ export function createTabViewportReconciler(deps = {}) {
             }
           }
         } else {
-          try { closePanel() } catch {}
-          try { setFocus('chat') } catch {}
+          if (currentMode === 'fullscreen') {
+            try {
+              exitHostRightSidebarFullscreen(doc, { allowFallback: false })
+            } catch (error) {
+              console.debug('[omnimux-tab-viewport] exitHostRightSidebarFullscreen on session switch failed', error)
+            }
+          }
+          try {
+            closePanel()
+          } catch (error) {
+            console.debug('[omnimux-tab-viewport] closePanel on session switch failed', error)
+          }
+          try {
+            setFocus('chat')
+          } catch (error) {
+            console.debug('[omnimux-tab-viewport] setFocus(chat) on session switch failed', error)
+          }
           applyCollapsedAttr(false, doc)
         }
       } finally {
