@@ -305,4 +305,131 @@ describe('T05: 多模态执行编译网关 (multimodalCompiler)', () => {
     assert.equal(req.references[0].pathOrUrl, 'https://cdn.example.com/character.png');
     assert.equal(req.references[0].sourceNodeId, 'node_char_input');
   });
+
+  it('8. Issue #710: 槽位化提示词 @图片1/@视频1 编译出确定顺序 references 与交错 interleavedParts', () => {
+    const result = compileMultimodalPrompt({
+      rawPrompt: '让 @图片1 与 @img2 站在雨中，动作参考 @视频1，并混入 @ref[legacy_1:0:bg.png]。',
+      assignedReferences: [
+        { mediaType: 'image', index: 1, sourceNodeId: 'n_img1', label: 'hero.png', url: 'https://cdn.example.com/hero.png', mimeType: 'image/png' },
+        { mediaType: 'image', index: 2, sourceNodeId: 'n_img2', label: 'prop.png', url: 'https://cdn.example.com/prop.png', mimeType: 'image/png' },
+        { mediaType: 'video', index: 1, sourceNodeId: 'n_vid1', label: 'move.mp4', url: 'https://cdn.example.com/move.mp4', mimeType: 'video/mp4' },
+      ],
+      upstreamOutputs: {
+        legacy_1: { mediaUrl: 'https://cdn.example.com/bg.png', mimeType: 'image/png' },
+      },
+      modelContract: { supportsInterleaved: true },
+    });
+
+    assert.equal(result.templateValidation?.valid, true);
+    assert.equal(
+      result.cleanedPrompt,
+      '让 @图片1 与 @image2 站在雨中，动作参考 @视频1，并混入 [参考图: bg.png]。',
+    );
+    assert.deepEqual(
+      result.resolvedReferences.map((item) => ({ type: item.type, slotIndex: item.slotIndex, pathOrUrl: item.pathOrUrl })),
+      [
+        { type: 'image', slotIndex: 0, pathOrUrl: 'https://cdn.example.com/hero.png' },
+        { type: 'image', slotIndex: 1, pathOrUrl: 'https://cdn.example.com/prop.png' },
+        { type: 'video', slotIndex: 0, pathOrUrl: 'https://cdn.example.com/move.mp4' },
+        { type: 'image', slotIndex: 0, pathOrUrl: 'https://cdn.example.com/bg.png' },
+      ],
+    );
+    assert.equal(result.interleavedParts?.filter((p) => p.type !== 'text').length, 4);
+
+    // 混用指向同一资产的 @ref[...] 与 @图片1 时 resolvedReferences 自动去重
+    const deduped = compileMultimodalPrompt({
+      rawPrompt: '@ref[n_img1:0:hero.png] 与 @图片1 协同构图',
+      assignedReferences: [
+        { mediaType: 'image', index: 1, sourceNodeId: 'n_img1', label: 'hero.png', url: 'https://cdn.example.com/hero.png', mimeType: 'image/png' },
+      ],
+      upstreamOutputs: {
+        n_img1: { mediaUrl: 'https://cdn.example.com/hero.png', mimeType: 'image/png' },
+      },
+    });
+    assert.equal(deduped.resolvedReferences.length, 1);
+  });
+
+  it('9. Issue #710: materialGatewayExecutor 对未填【】与越界 @视频2 在 gateway.submit 前阻断，并放行【mock 生成结果】', async () => {
+    let submitCount = 0;
+    const mockGateway = {
+      submit: async () => {
+        submitCount += 1;
+        return { taskId: 't_ok', mode: 'stub' };
+      },
+      awaitTask: async () => ({ url: '/tmp/out.mp4' }),
+      capabilities: async () => catalogFor('video', 'v', [
+        operation('video_multi_ref', 'video', [
+          slot('image', 'reference', 0, 4, 'reference_images'),
+          slot('video', 'reference', 0, 2, 'reference_videos'),
+        ]),
+      ]),
+      mode: 'mock',
+    };
+
+    const executor = createMaterialGatewayExecutor({ gateway: mockGateway });
+    const baseCtx = {
+      upstreamOutputs: new Map([
+        ['up_img', { mediaAssets: [{ type: 'image', url: 'https://cdn.example.com/1.png' }] }],
+      ]),
+      signal: new AbortController().signal,
+      mediaDir: '/tmp/workflow/media/executions/e_710',
+    };
+
+    await assert.rejects(
+      () => executor.execute(
+        {
+          id: 'vid_placeholder',
+          type: 'material',
+          data: {
+            materialType: 'video',
+            params: { model: 'v', operation: 'video_multi_ref' },
+            prompt: '让 @图片1 完成【未填动作】',
+          },
+        },
+        baseCtx,
+      ),
+      /未填写占位符 【未填动作】/,
+    );
+    assert.equal(submitCount, 0);
+
+    await assert.rejects(
+      () => executor.execute(
+        {
+          id: 'vid_missing_slot',
+          type: 'material',
+          data: {
+            materialType: 'video',
+            params: { model: 'v', operation: 'video_multi_ref' },
+            prompt: '让 @图片1 结合 @视频1 运动',
+          },
+        },
+        baseCtx,
+      ),
+      /未连接参考视频/,
+    );
+    assert.equal(submitCount, 0);
+
+    // 上游 mock 生成文本中的【mock 生成结果】哨兵不阻断下游执行
+    const mockTextCtx = {
+      upstreamOutputs: new Map([
+        ['up_txt', { text: '【mock 生成结果】这是 omnimux-workflow mock 网关的文本输出' }],
+        ['up_img', { mediaAssets: [{ type: 'image', url: 'https://cdn.example.com/1.png' }] }],
+      ]),
+      signal: new AbortController().signal,
+      mediaDir: '/tmp/workflow/media/executions/e_710_ok',
+    };
+    await executor.execute(
+      {
+        id: 'vid_mock_upstream_ok',
+        type: 'material',
+        data: {
+          materialType: 'video',
+          params: { model: 'v', operation: 'video_multi_ref' },
+          prompt: '结合 @图片1 推进镜头',
+        },
+      },
+      mockTextCtx,
+    );
+    assert.equal(submitCount, 1);
+  });
 });

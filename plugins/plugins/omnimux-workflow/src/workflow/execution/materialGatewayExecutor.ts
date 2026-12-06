@@ -22,6 +22,10 @@ import {
   extractGenerationErrorDetail,
 } from '../../shared/validation/generationErrorDetail.ts';
 import { compileMultimodalPrompt, PROMPT_REF_REGEX } from './multimodalCompiler.ts';
+import {
+  collectAssignedMediaSlotRefs,
+  MOCK_PROMPT_SENTINEL,
+} from '../../shared/validation/promptTemplate.ts';
 import type { AwaitTaskResult, GenerationGateway, SubmitRequest } from '../seam/gateway';
 import { SeamGatewayError } from '../seam/SeamGatewayError.ts';
 import { openWorkflowSubmission } from '../seam/submitGuard.ts';
@@ -303,8 +307,11 @@ export function createMaterialGatewayExecutor(opts: {
       const upstreamOutputs = new Map(inputReferences.flatMap(ref => ref.sourceNodeId
         ? [[ref.sourceNodeId, { mediaUrl: ref.pathOrUrl, mimeType: ref.mimeType }] as const] : []));
 
+      const assignedReferences = collectAssignedMediaSlotRefs(inputReferences);
       const compiled = compileMultimodalPrompt({
         rawPrompt,
+        assignedReferences,
+        ignoreMockSentinel: !String(upstream.localText ?? '').includes(MOCK_PROMPT_SENTINEL),
         // The resolved Slot population alone authorizes media consumption, not legacy caches.
         slotState: undefined,
         upstreamOutputs,
@@ -313,6 +320,11 @@ export function createMaterialGatewayExecutor(opts: {
           category: capability,
         },
       });
+
+      const firstTemplateError = compiled.templateValidation?.errors[0];
+      if (firstTemplateError) {
+        throw new SeamGatewayError(firstTemplateError.code, firstTemplateError.message);
+      }
 
       const prompt = compiled.cleanedPrompt;
 

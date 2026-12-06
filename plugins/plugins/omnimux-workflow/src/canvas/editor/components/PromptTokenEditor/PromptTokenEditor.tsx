@@ -35,6 +35,7 @@ export interface PromptTokenEditorRef {
   insertToken: (token: PromptReferenceToken) => void;
   focus: () => void;
   getMarkdown: () => string;
+  selectTextRange: (start: number, end: number) => void;
 }
 
 export interface PromptTokenEditorProps {
@@ -44,6 +45,7 @@ export interface PromptTokenEditorProps {
   isExpanded?: boolean;
   disabled?: boolean;
   className?: string;
+  templateState?: 'valid' | 'warning' | 'error';
   slotState?: NodeSlotEngineState;
   currentReferences?: ReferenceCandidate[];
   canvasReferences?: ReferenceCandidate[];
@@ -110,6 +112,60 @@ function domToMarkdown(container: HTMLElement): string {
   }
 
   return result;
+}
+
+interface DomBoundaryPoint {
+  node: Node;
+  offset: number;
+}
+
+/** Resolve a DOM Range endpoint inside ContentEditable corresponding to a serialized markdown offset. */
+function resolveDomPositionForMarkdownOffset(container: HTMLElement, targetOffset: number): DomBoundaryPoint {
+  const clamped = Math.max(0, targetOffset);
+  let cursor = 0;
+
+  const walk = (parent: HTMLElement): DomBoundaryPoint | null => {
+    const nodes = parent.childNodes;
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+      if (!node) continue;
+      if (node.nodeType === Node.TEXT_NODE) {
+        const len = node.nodeValue?.length ?? 0;
+        if (clamped <= cursor + len) {
+          return { node, offset: clamped - cursor };
+        }
+        cursor += len;
+      } else if (node.nodeType === Node.ELEMENT_NODE) {
+        const el = node as HTMLElement;
+        if (el.classList.contains('wf-prompt-token')) {
+          const raw = el.getAttribute('data-raw')
+            || `@ref[${el.getAttribute('data-node-id') ?? ''}:${el.getAttribute('data-slot-index') ?? '0'}:${sanitizePromptRefLabel(el.getAttribute('data-label') ?? '')}]`;
+          if (clamped <= cursor) return { node: parent, offset: i };
+          cursor += raw.length;
+          if (clamped <= cursor) return { node: parent, offset: i + 1 };
+        } else if (el.tagName === 'BR') {
+          if (clamped <= cursor) return { node: parent, offset: i };
+          cursor += 1;
+          if (clamped <= cursor) return { node: parent, offset: i + 1 };
+        } else if (BLOCK_TAGS.has(el.tagName)) {
+          if (i > 0) {
+            if (clamped <= cursor) return { node: parent, offset: i };
+            cursor += 1;
+          }
+          if (!isSentinelBrBlock(el)) {
+            const inner = walk(el);
+            if (inner) return inner;
+          }
+        } else {
+          const inner = walk(el);
+          if (inner) return inner;
+        }
+      }
+    }
+    return null;
+  };
+
+  return walk(container) ?? { node: container, offset: container.childNodes.length };
 }
 
 /** 根据素材类型创建对应的 24x24 矢量图标 SVG。 */
@@ -289,6 +345,7 @@ export const PromptTokenEditor = forwardRef<PromptTokenEditorRef, PromptTokenEdi
       isExpanded = false,
       disabled = false,
       className = '',
+      templateState,
       slotState,
       currentReferences = EMPTY_REFS,
       canvasReferences = EMPTY_REFS,
@@ -728,12 +785,39 @@ export const PromptTokenEditor = forwardRef<PromptTokenEditorRef, PromptTokenEdi
         getMarkdown: () => {
           return editorRef.current ? domToMarkdown(editorRef.current) : '';
         },
+        selectTextRange: (start: number, end: number) => {
+          const editor = editorRef.current;
+          if (!editor) return;
+          if (lastPropValueRef.current !== undefined && domToMarkdown(editor) !== lastPropValueRef.current) {
+            syncMarkdownToDom(lastPropValueRef.current);
+          }
+          const sel = typeof window !== 'undefined' ? window.getSelection() : null;
+          if (!sel) {
+            editor.focus();
+            return;
+          }
+          const low = Math.max(0, Math.min(start, end));
+          const high = Math.max(low, end);
+          const startPoint = resolveDomPositionForMarkdownOffset(editor, low);
+          const endPoint = resolveDomPositionForMarkdownOffset(editor, high);
+          const range = document.createRange();
+          range.setStart(startPoint.node, startPoint.offset);
+          range.setEnd(endPoint.node, endPoint.offset);
+          editor.focus();
+          sel.removeAllRanges();
+          sel.addRange(range);
+          caretRangeRef.current = range.cloneRange();
+        },
       }),
-      [insertTokenImpl],
+      [insertTokenImpl, syncMarkdownToDom],
     );
 
     return (
-      <div ref={containerRef} className="wf-prompt-editor-container">
+      <div
+        ref={containerRef}
+        className="wf-prompt-editor-container"
+        data-template-state={templateState}
+      >
         <div
           ref={editorRef}
           contentEditable={!disabled}
