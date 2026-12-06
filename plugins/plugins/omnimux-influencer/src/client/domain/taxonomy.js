@@ -14,30 +14,46 @@ export const ANIMAL_CATEGORY_IDS = Object.freeze([
 ])
 const ANIMAL_CATEGORY_SET = new Set(ANIMAL_CATEGORY_IDS)
 
-/** Category visibility matrix mirrored from gateway rules.go. */
-const CATEGORY_TIERS = Object.freeze({
-  gender: ['normal', 'freak', 'total'],
-  ethnicity_origin_base: ['normal', 'freak', 'total'],
-  age: ['normal', 'freak', 'total'],
-  skin_tone: ['normal', 'freak', 'total'],
-  height: ['normal', 'freak', 'total'],
-  body_type: ['normal', 'freak', 'total'],
-  proportions: ['freak', 'total'],
-  freak_head: ['total'],
-  freak_neck: ['freak', 'total'],
-  eye_shape: ['freak', 'total'],
-  eye_color: ['normal', 'freak', 'total'],
-  freak_face: ['freak', 'total'],
-  facial_hair: ['freak', 'total'],
-  hair: ['freak', 'total'],
-  hair_colour: ['freak', 'total'],
-  distinctive: ['freak', 'total'],
-  aesthetic: ['freak', 'total'],
-  accessory: ['freak', 'total'],
-  animal_breed: ['cats', 'dogs'],
-  coat_color: ['cats', 'dogs'],
-  coat_pattern: ['cats', 'dogs'],
-})
+/** Canonical category order for human prompt assembly matching gateway rules.go. */
+export const HUMAN_PROMPT_ORDER = Object.freeze([
+  'gender',
+  'ethnicity_origin_base',
+  'age',
+  'skin_tone',
+  'height',
+  'body_type',
+  'proportions',
+  'freak_head',
+  'freak_neck',
+  'eye_shape',
+  'eye_color',
+  'freak_face',
+  'facial_hair',
+  'hair',
+  'hair_colour',
+  'distinctive',
+  'aesthetic',
+  'accessory',
+])
+
+/** Canonical category order for animal prompt assembly matching gateway animal.go. */
+export const ANIMAL_PROMPT_ORDER = Object.freeze([
+  'animal_breed',
+  'coat_color',
+  'coat_pattern',
+  'gender',
+  'height',
+  'body_type',
+  'proportions',
+  'hair',
+  'hair_colour',
+  'distinctive',
+  'aesthetic',
+  'accessory',
+])
+
+const HUMAN_CATEGORY_SET = new Set(HUMAN_PROMPT_ORDER)
+const ANIMAL_PROMPT_CATEGORY_SET = new Set(ANIMAL_PROMPT_ORDER)
 
 export function isCharacterTier(tier) {
   return ALL_TIERS.includes(tier)
@@ -48,32 +64,31 @@ export function isAnimalTier(tier) {
 }
 
 export function isCategoryVisible(categoryId, tier) {
-  const allowed = CATEGORY_TIERS[categoryId]
-  if (!allowed) return !isAnimalTier(tier)
-  return allowed.includes(tier)
+  const resolvedTier = isCharacterTier(tier) ? tier : 'normal'
+  if (isAnimalTier(resolvedTier)) return ANIMAL_PROMPT_CATEGORY_SET.has(categoryId)
+  return HUMAN_CATEGORY_SET.has(categoryId) || !ANIMAL_CATEGORY_SET.has(categoryId)
+}
+
+export function filterOptionsForTier(category, tier = 'normal') {
+  const resolvedTier = isCharacterTier(tier) ? tier : 'normal'
+  const options = Array.isArray(category?.options) ? category.options : []
+  return options.filter((opt) => {
+    if (Array.isArray(opt?.visibleIn)) {
+      return opt.visibleIn.includes(resolvedTier)
+    }
+    if (category?.id === 'animal_breed') {
+      if (resolvedTier === 'cats') return String(opt?.id || '').startsWith('cat_')
+      if (resolvedTier === 'dogs') return String(opt?.id || '').startsWith('dog_')
+      return false
+    }
+    return isCategoryVisible(category?.id, resolvedTier)
+  })
 }
 
 export function visibleCategoriesForTier(taxonomy, tier = 'normal') {
   const resolvedTier = isCharacterTier(tier) ? tier : 'normal'
   const cats = Array.isArray(taxonomy?.categories) ? taxonomy.categories : []
-  return cats.filter((cat) => isCategoryVisible(cat.id, resolvedTier))
-}
-
-export function filterOptionsForTier(category, tier = 'normal') {
-  const options = Array.isArray(category?.options) ? category.options : []
-  if (category?.id !== 'animal_breed') {
-    if (category?.id === 'body_type' && tier === 'normal') {
-      return options.filter((opt) => opt.id !== 'body_ultra')
-    }
-    return options
-  }
-  if (tier === 'cats') {
-    return options.filter((opt) => String(opt.id || '').startsWith('cat_'))
-  }
-  if (tier === 'dogs') {
-    return options.filter((opt) => String(opt.id || '').startsWith('dog_'))
-  }
-  return []
+  return cats.filter((cat) => filterOptionsForTier(cat, resolvedTier).length > 0)
 }
 
 function buildCategoryIndex(taxonomy) {
@@ -125,12 +140,10 @@ export function normalizeSelection(taxonomy, tier = 'normal', rawSelection = {})
   const selectedGender = genderList[0] || ''
 
   for (const cat of taxonomy?.categories || []) {
-    if (!isCategoryVisible(cat.id, resolvedTier)) continue
-    if (isAnimalTier(resolvedTier) && !ANIMAL_CATEGORY_SET.has(cat.id)) continue
-    if (!isAnimalTier(resolvedTier) && ANIMAL_CATEGORY_SET.has(cat.id)) continue
+    const validOptions = new Map(filterOptionsForTier(cat, resolvedTier).map((o) => [o.id, o]))
+    if (validOptions.size === 0) continue
 
     const rawIds = Array.isArray(input[cat.id]) ? input[cat.id] : []
-    const validOptions = new Map(filterOptionsForTier(cat, resolvedTier).map((o) => [o.id, o]))
     const picked = []
     for (const id of rawIds) {
       if (typeof id !== 'string' || !validOptions.has(id)) continue

@@ -1,10 +1,10 @@
 # omnimux-influencer
 
-OmniMux 角色工作台插件（Alpha）：支持虚拟角色外观定制、多视图四宫格生成、动作迁移/物品替换/同款复刻视频创作，以及右侧独立「模型配置」Tab，全链路通过执行中枢（`omnimux`）调用图像、视频与多模态规划模型。
+OmniMux 角色工作台插件（Alpha）：支持虚拟角色外观定制、多视图设定图生成、动作迁移/物品替换/同款复刻视频创作，以及右侧独立「模型配置」Tab，全链路通过执行中枢（`omnimux`）调用图像、视频与多模态规划模型。
 
 ## 当前已实现能力
 
-- **角色设计（Character Design）**：支持 5 档角色类型（`normal` / `quirky` / `extreme` / `cat` / `dog`）、18 类特征选择、互斥与宠物专属校验、随机搭配、可选参考图生成角色定妆照及 16:9 多视图四宫格（经 Hub `imageGenerate`）。
+- **角色设计（Character Design）**：支持 5 档角色类型（`normal` / `quirky` / `extreme` / `cat` / `dog`）、18 类特征选择、互斥与宠物专属校验、随机搭配、可选参考图生成角色定妆照及 16:9 多视图设定图（经 Hub `imageGenerate`）。
 - **动态视频（Motion Video）**：
   - `动作迁移`（Motion Transfer）：角色参考图 + 动作视频，结合 `influencer-motion-reverse` / `influencer-motion-rewrite`（Hub `headlessSkill`）与 40 组视觉/动作风格预设生成视频（经 Hub `videoGenerate`）。
   - `物品替换`（Object Swap）：替换主体视频中的目标人物、服装或物体（经 `influencer-object-swap` + `videoGenerate`）。
