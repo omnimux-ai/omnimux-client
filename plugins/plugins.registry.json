@@ -961,7 +961,7 @@
           },
           {
             "name": "influencer_generate_multiview",
-            "summary": "为已完成的角色定妆照生成 16:9 多视图四宫格设定板（经 Hub imageGenerate）",
+            "summary": "为已完成的角色定妆照生成 16:9 多视图设定图（经 Hub imageGenerate）",
             "category": "media",
             "isWriteOperation": true,
             "requiresAuth": true

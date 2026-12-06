@@ -12,7 +12,10 @@ import { installSidebarPanelChrome, MORE_MENU_SELECTOR } from './sidebar-panel-c
 import { installSidebarToggleTopbar } from './sidebar-toggle-topbar.js'
 import { installSidebarActivation, resetSidebarActivationForTests } from './workbench/sidebar-activation.js'
 import { bindWorkbenchDeps, resetWorkbenchHostAdapter } from './workbench/host-adapter.js'
-import { createWorkbenchSidebarStore } from './workbench/sidebar-controller.js'
+import { resetHostFullscreenGuardForTests } from './workbench/host-fullscreen.js'
+import { setWorkbenchFocus } from './workbench/split-layout.js'
+import { closeWorkbenchPanel, createWorkbenchSidebarStore } from './workbench/sidebar-controller.js'
+import { persistSessionThreeColumn, resetConversationCollapseForTests } from './conversation-collapse.js'
 import { notifyWorkbenchChange } from './workbench/event-bus.js'
 import {
   NAV_RAIL_PINNED_MORE_STORAGE_KEY,
@@ -57,10 +60,12 @@ const savedGlobals = {
 
 function resetNavFixture() {
   if (!dom) return
+  resetHostFullscreenGuardForTests(dom?.window.document)
   setReleaseChannelForTests(null)
   resetNavRailPinsForTests()
   resetSidebarCoordinatorForTests()
   resetSidebarActivationForTests()
+  resetConversationCollapseForTests()
   resetWorkbenchHostAdapter()
   dom?.window.close()
   dom = undefined
@@ -1549,5 +1554,172 @@ describe('nav-rail 固定左侧导航轨', () => {
         resetNavFixture()
       }
     }), { seed: 537, numRuns: 12, examples: [[['clip'], 0]] })
+  })
+
+  it('在真实 DSH SidebarRight 契约下从全屏业务页点首页：先退全屏再收起右栏并展开左栏（覆盖焦点陷落与三栏记忆）', async () => {
+    const businessTabArb = fc.constantFrom(
+      'omnimux-market:plaza',
+      'omnimux-workflow:library',
+      'omnimux-assets:library',
+      'omnimux-inspiration:library',
+    )
+    const focusLocationArb = fc.constantFrom('float', 'session-wrapper', 'docked-pane', 'nav-rail')
+    const homeClicksArb = fc.integer({ min: 1, max: 3 })
+    const railDelayArb = fc.constantFrom(0, 8)
+
+    await fc.assert(
+      fc.asyncProperty(businessTabArb, fc.boolean(), focusLocationArb, homeClicksArb, railDelayArb, async (tabKind, hadThreeCol, focusLoc, homeClicks, railDelay) => {
+        const { doc, win, frame, toggleBtn } = setupDom({ collapsed: true })
+        const toggleClone = toggleBtn.cloneNode(true)
+        toggleBtn.replaceWith(toggleClone)
+        toggleClone.addEventListener('click', () => {
+          const next = !frame.hasAttribute('data-sidebar-collapsed')
+          const apply = () => {
+            frame.toggleAttribute('data-sidebar-collapsed', next)
+            toggleClone.setAttribute('aria-label', next ? '展开侧边栏' : '收起侧边栏')
+          }
+          if (railDelay === 0) apply()
+          else win.setTimeout(apply, railDelay)
+        })
+
+        if (hadThreeCol) persistSessionThreeColumn(true, 'session-1')
+        const dshState = { expanded: true, mode: 'fullscreen' }
+        const dshEvents = []
+
+        const rightPanel = doc.getElementById('official-right-panel')
+        rightPanel.setAttribute('data-sidebar-right-panel', 'fullscreen')
+        rightPanel.setAttribute('data-sidebar-right-open', 'true')
+        rightPanel.innerHTML = `
+          <div data-sidebar-right-session="session-1" id="dsh-sess-wrap" tabindex="-1">
+            <section data-dockkit-pane="pane-1">
+              <button type="button" id="dsh-dock-btn">dock</button>
+              <button type="button" data-sidebar-right-mode="push" id="dsh-mode-push">push</button>
+            </section>
+            <div data-dockkit-float="float-1"><button type="button" id="dsh-float-btn">float</button></div>
+          </div>
+        `
+        const conv = doc.querySelector('[data-slot="conversation"]')
+        conv.getBoundingClientRect = () => new win.DOMRect(0, 0, 0, 800)
+        doc.getElementById('session-1')?.setAttribute('aria-selected', 'false')
+
+        const commandTarget = (activeEl) => {
+          if (activeEl?.closest?.('[data-sidebar-right-session]')) {
+            if (activeEl.closest?.('[data-dockkit-float]')) return { host: 'float' }
+            const pane = activeEl.closest?.('[data-dockkit-pane]')
+            return pane ? { host: 'dock' } : undefined
+          }
+          return { host: 'dock' }
+        }
+
+        // 真实 DSH toggleFullscreen：仅在 expanded && host === 'dock' 时翻转 fullscreen → push，绝不收起 expanded
+        doc.getElementById('dsh-mode-push').addEventListener('click', () => {
+          const target = commandTarget(doc.activeElement)
+          if (!dshState.expanded || !target || target.host === 'float') return
+          dshState.mode = dshState.mode === 'fullscreen' ? 'push' : 'fullscreen'
+          rightPanel.setAttribute('data-sidebar-right-panel', dshState.mode)
+          conv.getBoundingClientRect = () => new win.DOMRect(316, 0, 520, 800)
+          dshEvents.push(`mode:${dshState.mode}`)
+        })
+
+        // 真实 DSH SidebarRight.toggleExpanded：仅翻转 expanded，不动 mode
+        const realSidebarRight = {
+          isExpanded: () => dshState.expanded,
+          active: () => (dshState.expanded ? { id: tabKind, kind: tabKind } : null),
+          toggleExpanded: () => {
+            dshState.expanded = !dshState.expanded
+            if (dshState.expanded) {
+              rightPanel.setAttribute('data-sidebar-right-open', 'true')
+              conv.getBoundingClientRect = () => new win.DOMRect(316, 0, 520, 800)
+            } else {
+              rightPanel.removeAttribute('data-sidebar-right-open')
+              conv.getBoundingClientRect = () => new win.DOMRect(316, 0, 960, 800)
+              doc.getElementById('session-1')?.setAttribute('aria-selected', 'true')
+            }
+            dshEvents.push(`expanded:${dshState.expanded}`)
+            notifyWorkbenchChange()
+          },
+        }
+        bindWorkbenchDeps({ sidebarRight: realSidebarRight })
+        win.__omnimuxWorkbench = {
+          getSnapshot: () => ({ sessionId: 'session-1' }),
+          setFocus: setWorkbenchFocus,
+          closePanel: closeWorkbenchPanel,
+        }
+
+        const disposeActivation = installSidebarActivation({ document: doc, deps: { sidebarRight: realSidebarRight }, notify: () => {} })
+        const disposeTopbar = installSidebarToggleTopbar(doc)
+        const disposeRail = installNavRail(doc)
+
+        try {
+          assert.equal(doc.documentElement.getAttribute(NAV_RAIL_VIEW_ATTR), 'business')
+          const homeBtn = doc.querySelector('[data-omnimux-rail-item="home"]')
+          const focusMap = new Map([
+            ['float', doc.getElementById('dsh-float-btn')],
+            ['session-wrapper', doc.getElementById('dsh-sess-wrap')],
+            ['docked-pane', doc.getElementById('dsh-dock-btn')],
+            ['nav-rail', homeBtn],
+          ])
+          const focusTarget = focusMap.get(focusLoc)
+          focusTarget.focus()
+          assert.equal(doc.activeElement, focusTarget)
+
+          for (let i = 0; i < homeClicks; i += 1) {
+            homeBtn.click()
+            await new Promise((r) => win.setTimeout(r, 20))
+          }
+
+          assert.deepEqual(dshEvents, ['mode:push', 'expanded:false'], '必须先退出全屏再收起右栏，且多次点首页保持幂等')
+          assert.deepEqual(dshState, { expanded: false, mode: 'push' })
+          assert.equal(doc.documentElement.getAttribute(NAV_RAIL_VIEW_ATTR), 'home')
+          assert.equal(homeBtn.getAttribute('data-active'), 'true')
+          assert.equal(frame.hasAttribute('data-sidebar-collapsed'), false, '次级会话栏必须保持展开，不残留 280px 空白')
+          assert.equal(doc.documentElement.hasAttribute('data-omnimux-left-collapsed'), false)
+        } finally {
+          disposeRail()
+          disposeTopbar()
+          disposeActivation()
+          resetNavFixture()
+        }
+      }),
+      { seed: 681, numRuns: 16 },
+    )
+  })
+
+  it('当宿主退全屏与右栏收起均失败时，400ms 过渡期满自动自愈折叠次级栏（防永久 280px 空洞）', async () => {
+    const { doc, win, frame } = setupDom({ collapsed: true })
+    const rightPanel = doc.getElementById('official-right-panel')
+    const conv = doc.querySelector('[data-slot="conversation"]')
+    rightPanel.setAttribute('data-sidebar-right-panel', 'fullscreen')
+    rightPanel.setAttribute('data-sidebar-right-open', 'true')
+    conv.getBoundingClientRect = () => new win.DOMRect(0, 0, 0, 800)
+    doc.getElementById('session-1')?.setAttribute('aria-selected', 'false')
+
+    // 既无 push 模式退出按钮，也无原生 toggleExpanded，模拟宿主拒绝关闭右侧全屏面板
+    const stuckSidebarRight = {
+      isExpanded: () => true,
+      active: () => ({ id: 'omnimux-market:plaza', kind: 'omnimux-market:plaza' }),
+    }
+    bindWorkbenchDeps({ sidebarRight: stuckSidebarRight })
+
+    const disposeActivation = installSidebarActivation({ document: doc, deps: { sidebarRight: stuckSidebarRight }, notify: () => {} })
+    const disposeRail = installNavRail(doc)
+
+    try {
+      assert.equal(doc.documentElement.getAttribute(NAV_RAIL_VIEW_ATTR), 'business')
+      assert.equal(frame.hasAttribute('data-sidebar-collapsed'), true)
+
+      // 点击「首页」后，400ms 过渡窗内允许先乐观展开左栏
+      doc.querySelector('[data-omnimux-rail-item="home"]').click()
+      assert.equal(frame.hasAttribute('data-sidebar-collapsed'), false)
+
+      // 超过 HOME_EXIT_TRANSITION_MS (400ms) 后定时器应自动触发 syncAll() 自愈收起左栏
+      await new Promise((r) => setTimeout(r, 460))
+      assert.equal(doc.documentElement.getAttribute(NAV_RAIL_VIEW_ATTR), 'business')
+      assert.equal(frame.hasAttribute('data-sidebar-collapsed'), true, '400ms 到期后必须自愈折叠，绝不永久滞留 280px 空洞')
+      assert.equal(doc.documentElement.hasAttribute('data-omnimux-left-collapsed'), true)
+    } finally {
+      disposeRail()
+      disposeActivation()
+    }
   })
 })

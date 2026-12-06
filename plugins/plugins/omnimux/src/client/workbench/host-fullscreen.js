@@ -16,7 +16,7 @@
  * `setFocus('split')`（清插件折叠键）并保持可观测的返回值。
  */
 
-import { hostWindow } from './host-adapter.js'
+import { getWorkbenchSidebarRight, hostWindow } from './host-adapter.js'
 
 
 /** 官方面板在真实界面上处于全屏：模式键 + 展开键同时命中。 */
@@ -27,6 +27,8 @@ export const HOST_FULLSCREEN_MIRROR_SELECTOR = '[data-rightbar-fullscreen="true"
 export const HOST_RIGHT_PANEL_ATTR = 'data-sidebar-right-panel'
 /** 面板模式按钮属性：命中即官方为可达性标注过的稳定控件。 */
 export const HOST_FULLSCREEN_MODE_BUTTON_ATTR = 'data-sidebar-right-mode'
+/** 宿主右栏展开/收起按钮选择器（仅作 `ctx.sidebarRight.toggleExpanded` 不可用时的降级手段）。 */
+export const HOST_RIGHT_TOGGLE_SELECTOR = 'button[data-sidebar-right-toggle]'
 
 /**
  * 退出全屏按钮候选：面板作用域内优先，其次是官方稳定的文档级 push 按钮。
@@ -173,8 +175,56 @@ function resolveHostSetFocus() {
   return api && typeof api.setFocus === 'function' ? api.setFocus.bind(api) : null
 }
 
+/**
+ * DSH `commandTarget(document.activeElement)` 焦点陷落规避：
+ * 若当前焦点位于 `[data-sidebar-right-session]` 内但不在当前可见的 docked `[data-dockkit-pane]` 中
+ * （例如浮动面板 `[data-dockkit-float]`、面板外层包装或隐藏 pane），点击模式切换前先把焦点放到
+ * docked 按钮本身，确保官方 `commandTarget` 解析到 `{ host: 'dock' }` 而非 `'float'` 或 `undefined`。
+ *
+ * @param {Document | undefined} doc
+ * @param {Element | null | undefined} button
+ */
+function ensureDockedModeButtonFocused(doc, button) {
+  if (!doc || !button || typeof button.focus !== 'function') return
+  try {
+    const active = doc.activeElement
+    if (!active || active === button || typeof active.closest !== 'function') return
+    if (!active.closest('[data-sidebar-right-session]')) return
+    const activePane = active.closest('[data-dockkit-pane]')
+    const inFloat = Boolean(active.closest('[data-dockkit-float]'))
+    const buttonPane = typeof button.closest === 'function' ? button.closest('[data-dockkit-pane]') : null
+    if (inFloat || !activePane || !isVisibleSidebarPanel(activePane) || (buttonPane && activePane !== buttonPane)) {
+      button.focus({ preventScroll: true })
+    }
+  } catch (error) {
+    console.debug('[omnimux-host-fullscreen] focus docked mode button failed', error)
+  }
+}
+
 /** 同帧微任务幂等守卫：防止同一次同步事件链里重复点击翻转按钮造成 `true → false → true` 抵消。 */
 const pendingModeClicks = new WeakMap()
+/** 同帧微任务收起守卫：防止同一次事件链里多次调用原生收起造成 `true → false → true` 重新弹出。 */
+const pendingCollapseCalls = new WeakMap()
+
+/**
+ * 在同帧微任务窗口内登记一次动作并在微任务结束后自动释放。
+ * @template T
+ * @param {WeakMap<object, T>} map
+ * @param {object | null | undefined} key
+ * @param {T} entry
+ */
+function schedulePendingGuardEntry(map, key, entry) {
+  if (!key || typeof key !== 'object') return
+  map.set(key, entry)
+  const schedule = typeof queueMicrotask === 'function'
+    ? queueMicrotask
+    : (fn) => Promise.resolve().then(fn)
+  schedule(() => {
+    if (map.get(key) === entry) {
+      map.delete(key)
+    }
+  })
+}
 
 /** @param {Document | undefined} doc */
 function getPendingModeClick(doc) {
@@ -188,31 +238,74 @@ function getPendingModeClick(doc) {
  * @param {Element | null} panel
  */
 function recordPendingModeClick(doc, target, panel) {
-  if (!doc || typeof doc !== 'object') return
-  const entry = { target, panel: panel || null }
-  pendingModeClicks.set(doc, entry)
-  const schedule = typeof queueMicrotask === 'function'
-    ? queueMicrotask
-    : (fn) => Promise.resolve().then(fn)
-  schedule(() => {
-    if (pendingModeClicks.get(doc) === entry) {
-      pendingModeClicks.delete(doc)
-    }
-  })
+  schedulePendingGuardEntry(pendingModeClicks, doc, { target, panel: panel || null })
 }
 
-/** 测试专用：清理同帧模式点击防重入状态。 */
+/** 测试专用：清理同帧模式点击与收起防重入状态。 */
 export function resetHostFullscreenGuardForTests(doc) {
   if (doc && typeof doc === 'object') {
     pendingModeClicks.delete(doc)
+    pendingCollapseCalls.delete(doc)
   }
+}
+
+/**
+ * 使用 DSH 原生 `ctx.sidebarRight.toggleExpanded()` 幂等收起右侧侧栏。
+ * 若侧栏本就收起则返回 `false`（绝不误翻为展开）；同帧内重复调用受微任务防重入守卫保护。
+ *
+ * 注意顺序契约：若当前处于全屏模式，调用方必须在收起前先执行 `exitHostRightSidebarFullscreen`，
+ * 因为 `SidebarRight.toggleFullscreen` 在 `isExpanded() === false` 时会直接早退。
+ *
+ * @param {Document} [doc]
+ * @param {{ sidebarRight?: object | null }} [deps]
+ * @returns {boolean} 是否确实触发了收起动作（含同帧去重后的已安排收起）
+ */
+export function collapseHostRightSidebar(doc, deps = {}) {
+  const sidebarRight = deps.sidebarRight !== undefined ? deps.sidebarRight : getWorkbenchSidebarRight()
+  const currentPanel = findHostRightPanel(doc)
+  const guardKey = (doc && typeof doc === 'object')
+    ? doc
+    : (sidebarRight && typeof sidebarRight === 'object' ? sidebarRight : null)
+
+  if (guardKey) {
+    const pending = pendingCollapseCalls.get(guardKey)
+    if (pending && (!pending.panel || !currentPanel || pending.panel === currentPanel)) {
+      return true
+    }
+  }
+
+  if (sidebarRight && typeof sidebarRight.isExpanded === 'function' && typeof sidebarRight.toggleExpanded === 'function') {
+    try {
+      if (!sidebarRight.isExpanded()) return false
+      sidebarRight.toggleExpanded()
+      schedulePendingGuardEntry(pendingCollapseCalls, guardKey, { panel: currentPanel || null })
+      return true
+    } catch (error) {
+      console.debug('[omnimux-host-fullscreen] sidebarRight.toggleExpanded failed', error)
+    }
+  }
+
+  if (currentPanel && currentPanel.hasAttribute?.('data-sidebar-right-open') && typeof currentPanel.querySelector === 'function') {
+    const toggleBtn = currentPanel.querySelector(HOST_RIGHT_TOGGLE_SELECTOR)
+    if (toggleBtn && typeof toggleBtn.click === 'function') {
+      try {
+        toggleBtn.click()
+        schedulePendingGuardEntry(pendingCollapseCalls, guardKey, { panel: currentPanel })
+        return true
+      } catch (error) {
+        console.debug('[omnimux-host-fullscreen] fallback rightbar toggle click failed', error)
+      }
+    }
+  }
+
+  return false
 }
 
 /**
  * 退出宿主右侧侧栏全屏。非全屏时是纯 no-op（返回 `false`，不产生点击）。
  *
  * @param {Document} [doc]
- * @param {{ setFocus?: (mode: string) => unknown }} [deps] 测试注入点：降级动作。
+ * @param {{ setFocus?: (mode: string) => unknown, allowFallback?: boolean }} [deps] 测试注入点与降级开关。
  * @returns {boolean} 是否实际执行了一次退出动作
  */
 export function exitHostRightSidebarFullscreen(doc, deps = {}) {
@@ -227,21 +320,25 @@ export function exitHostRightSidebarFullscreen(doc, deps = {}) {
   const button = findHostFullscreenExitButton(doc)
   if (button) {
     try {
+      ensureDockedModeButtonFocused(doc, button)
       button.click()
       recordPendingModeClick(doc, 'push', currentPanel)
       return true
-    } catch {
-      // 点击抛错时走下面的降级动作。
+    } catch (error) {
+      console.debug('[omnimux-host-fullscreen] exit mode button click failed', error)
     }
   }
 
-  const setFocus = typeof deps.setFocus === 'function' ? deps.setFocus : resolveHostSetFocus()
-  if (typeof setFocus === 'function') {
-    try {
-      setFocus('split')
-      return true
-    } catch {
-      return false
+  if (deps.allowFallback !== false) {
+    const setFocus = typeof deps.setFocus === 'function' ? deps.setFocus : resolveHostSetFocus()
+    if (typeof setFocus === 'function') {
+      try {
+        setFocus('split')
+        return true
+      } catch (error) {
+        console.debug('[omnimux-host-fullscreen] fallback setFocus(split) failed', error)
+        return false
+      }
     }
   }
   return false
@@ -295,11 +392,12 @@ export function enterHostRightSidebarFullscreen(doc, deps = {}) {
   const button = findHostFullscreenEnterButton(doc)
   if (button) {
     try {
+      ensureDockedModeButtonFocused(doc, button)
       button.click()
       recordPendingModeClick(doc, 'fullscreen', currentPanel)
       return true
-    } catch {
-      // 点击抛错时走下面的降级动作。
+    } catch (error) {
+      console.debug('[omnimux-host-fullscreen] enter mode button click failed', error)
     }
   }
 

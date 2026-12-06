@@ -20,6 +20,7 @@ import {
 } from './nodeToolbarLogic.ts';
 import { createDefaultVideoCompositionData } from '../../nodes/definitions/videoCompositionStatus.ts';
 import { resolveMediaPreviewUrl, type MediaAssetLike } from './mediaUrl.ts';
+import { withAbsolutePositions } from './planMultiSelectDragConnect.ts';
 
 export type MultiSelectFanInTargetKind = 'text' | 'image' | 'video' | 'video_composition' | 'audio';
 
@@ -124,7 +125,7 @@ function buildTargetNode(kind: MultiSelectFanInTargetKind, position: { x: number
 }
 
 export function resolveMultiSelectFanInOptions(selectedNodes: readonly CanvasNode[]): MultiSelectFanInOption[] {
-  const regular = selectedNodes.filter((node) => node.type !== 'group');
+  const regular = selectedNodes.filter((node) => node.type !== 'group' && node.type !== 'comfy-page');
   if (regular.length < 2) return [];
 
   return FAN_IN_CANDIDATES.map((candidate) => {
@@ -149,8 +150,13 @@ export function planMultiSelectFanInMutation(args: {
   selectedNodes: readonly CanvasNode[];
   targetKind: MultiSelectFanInTargetKind;
   targetPosition?: { x: number; y: number };
+  allNodes?: readonly CanvasNode[];
 }): { addNodes: CanvasNode[]; addEdges: CanvasEdgeDraft[]; newNodeId: string } | null {
-  const regular = sortNodesDeterministically(args.selectedNodes.filter((n) => n.type !== 'group'));
+  const absSelected = withAbsolutePositions(
+    args.selectedNodes.filter((n) => n.type !== 'group' && n.type !== 'comfy-page'),
+    args.allNodes ?? args.selectedNodes,
+  );
+  const regular = sortNodesDeterministically(absSelected);
   if (regular.length < 2) return null;
 
   const candidate = FAN_IN_CANDIDATES.find((c) => c.kind === args.targetKind);
@@ -191,8 +197,15 @@ export type QuickSendToClipPlan =
     }
   | { ok: false; reason: 'need-selection' | 'need-media' };
 
-export function planQuickSendToClip(selectedNodes: readonly CanvasNode[]): QuickSendToClipPlan {
-  const regular = sortNodesDeterministically(selectedNodes.filter((n) => n.type !== 'group'));
+export function planQuickSendToClip(
+  selectedNodes: readonly CanvasNode[],
+  allNodes?: readonly CanvasNode[],
+): QuickSendToClipPlan {
+  const absSelected = withAbsolutePositions(
+    selectedNodes.filter((n) => n.type !== 'group'),
+    allNodes ?? selectedNodes,
+  );
+  const regular = sortNodesDeterministically(absSelected);
   if (regular.length === 0) return { ok: false, reason: 'need-selection' };
 
   const clipProbe = { type: 'video_composition', data: {} };
@@ -292,7 +305,12 @@ export function planQuickConnectEdges(
   allNodes: readonly CanvasNode[],
   allEdges: readonly Edge[],
 ): { addEdges: CanvasEdgeDraft[]; rejectedCount: number } {
-  const regular = [...selectedNodes.filter((n) => n.type !== 'group')].sort((a, b) => {
+  const regular = [
+    ...withAbsolutePositions(
+      selectedNodes.filter((n) => n.type !== 'group' && n.type !== 'comfy-page'),
+      allNodes,
+    ),
+  ].sort((a, b) => {
     const ax = Number.isFinite(a.position?.x) ? a.position.x : 0;
     const bx = Number.isFinite(b.position?.x) ? b.position.x : 0;
     if (ax !== bx) return ax - bx;

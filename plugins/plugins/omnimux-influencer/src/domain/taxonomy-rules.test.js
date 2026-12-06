@@ -24,15 +24,22 @@ describe('omnimux-influencer taxonomy & prompt rules', () => {
     assert.equal(isAnimalTier('normal'), false)
 
     const catCats = visibleCategoriesForTier(taxonomy, 'cats').map((c) => c.id)
-    assert.deepEqual(catCats, ANIMAL_CATEGORY_IDS)
+    for (const coreId of ANIMAL_CATEGORY_IDS) {
+      assert.equal(catCats.includes(coreId), true)
+    }
+    assert.equal(catCats.includes('gender'), true)
+    assert.equal(catCats.includes('ethnicity_origin_base'), false)
+    assert.equal(catCats.length, 12)
 
     const normalCats = visibleCategoriesForTier(taxonomy, 'normal').map((c) => c.id)
     assert.equal(normalCats.includes('animal_breed'), false)
     assert.equal(normalCats.includes('gender'), true)
-    assert.equal(normalCats.includes('freak_head'), false)
+    assert.equal(normalCats.includes('freak_head'), true)
+    assert.equal(normalCats.length, 18)
 
     const totalCats = visibleCategoriesForTier(taxonomy, 'total').map((c) => c.id)
     assert.equal(totalCats.includes('freak_head'), true)
+    assert.equal(totalCats.length, 18)
   })
 
   it('rejects cross-category conflicts (heavy_no_tall, ultra_no_longneck, longneck_no_buckteeth)', () => {
@@ -86,10 +93,12 @@ describe('omnimux-influencer taxonomy & prompt rules', () => {
   it('compiles human, animal, reference, and multi-view prompts cleanly', () => {
     const catPrompt = buildCharacterPrompt(taxonomy, {
       tier: 'cats',
-      selection: { animal_breed: ['cat_sphynx'], coat_color: ['coat_white'] },
+      selection: { animal_breed: ['cat_siamese'], coat_color: ['coat_white'] },
       brief: 'wearing tiny sunglasses',
     })
-    assert.match(catPrompt, /domestic cat/i)
+    assert.match(catPrompt, /anthropomorphic bipedal cat/i)
+    assert.match(catPrompt, /Siamese breed features/i)
+    assert.match(catPrompt, /white coat fur/i)
     assert.match(catPrompt, /tiny sunglasses/)
 
     const refPrompt = buildReferencePrompt(taxonomy, {
@@ -97,11 +106,13 @@ describe('omnimux-influencer taxonomy & prompt rules', () => {
       selection: { gender: ['female'] },
       brief: 'change jacket to leather',
     })
-    assert.match(refPrompt, /strict identity anchor/i)
+    assert.match(refPrompt, /only as inspiration/i)
+    assert.match(refPrompt, /do not lock the reference identity/i)
+    assert.match(refPrompt, /Female/)
     assert.match(refPrompt, /change jacket to leather/)
 
-    assert.match(buildMultiViewPromptForTier('dogs'), /animal character turnaround/i)
-    assert.match(buildMultiViewPromptForTier('normal'), /16:9 horizontal 2x2/)
+    assert.match(buildMultiViewPromptForTier('dogs'), /anthropomorphic bipedal dog/i)
+    assert.match(buildMultiViewPromptForTier('normal'), /five full-body panels[\s\S]*three large close-up portraits/)
     assert.equal(combineStylePrompt('Cel style', 'wave hand', 'motion'), 'Cel style\n\nwave hand')
   })
 

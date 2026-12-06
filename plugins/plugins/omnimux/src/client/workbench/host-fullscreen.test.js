@@ -12,6 +12,8 @@ import { JSDOM } from 'jsdom'
 import {
   HOST_FULLSCREEN_MIRROR_SELECTOR,
   HOST_FULLSCREEN_PANEL_SELECTOR,
+  HOST_RIGHT_TOGGLE_SELECTOR,
+  collapseHostRightSidebar,
   exitHostRightSidebarFullscreen,
   findHostFullscreenExitButton,
   findHostRightPanel,
@@ -20,6 +22,7 @@ import {
   isHostRightSidebarFullscreen,
   resetHostFullscreenGuardForTests,
 } from './host-fullscreen.js'
+import { bindWorkbenchDeps, resetWorkbenchHostAdapter } from './host-adapter.js'
 
 const previousWindow = globalThis.window
 const previousDocument = globalThis.document
@@ -27,6 +30,8 @@ const previousDocument = globalThis.document
 let dom
 
 afterEach(() => {
+  resetHostFullscreenGuardForTests(dom?.window.document)
+  resetWorkbenchHostAdapter()
   dom?.window.close()
   dom = undefined
   if (previousWindow === undefined) delete globalThis.window
@@ -327,4 +332,146 @@ test('same-frame bursts request only one native mode click per DOM commit', asyn
       doc.defaultView.close()
     }
   }), { seed: 504, numRuns: 20, examples: [[[2], 'fullscreen'], [[2], 'push']] })
+})
+
+test('collapseHostRightSidebar 使用原生 toggleExpanded 幂等收起，同帧防重入且缺失时走 DOM 兜底', async () => {
+  const prop = fc.property(
+    fc.boolean(),
+    fc.integer({ min: 1, max: 4 }),
+    fc.boolean(),
+    fc.boolean(),
+    fc.boolean(),
+    (initialExpanded, repeatCount, hasNativeToggle, hasDomToggle, panelOpen) => {
+      const panelOpenAttr = panelOpen ? 'data-sidebar-right-open="true"' : ''
+      const domToggleHtml = hasDomToggle ? '<button type="button" data-sidebar-right-toggle id="right-toggle"></button>' : ''
+      const doc = setupDom(`<div data-sidebar-right-panel="push" ${panelOpenAttr}>${domToggleHtml}</div>`)
+      resetHostFullscreenGuardForTests(doc)
+      resetWorkbenchHostAdapter()
+
+      let expanded = initialExpanded
+      let nativeCalls = 0
+      let domClicks = 0
+      const toggleEl = doc.getElementById('right-toggle')
+      toggleEl?.addEventListener('click', () => {
+        domClicks += 1
+        expanded = !expanded
+      })
+
+      const sidebarRight = hasNativeToggle
+        ? {
+            isExpanded: () => expanded,
+            toggleExpanded: () => {
+              nativeCalls += 1
+              expanded = !expanded
+            },
+          }
+        : { isExpanded: () => expanded }
+
+      try {
+        const results = []
+        for (let i = 0; i < repeatCount; i += 1) {
+          results.push(collapseHostRightSidebar(doc, { sidebarRight }))
+        }
+
+        if (hasNativeToggle) {
+          if (initialExpanded) {
+            assert.equal(nativeCalls, 1, '已展开时同帧连续收起仅调用 1 次 native toggleExpanded')
+            assert.equal(expanded, false, '终态必须收起')
+            assert.ok(results.every((r) => r === true))
+          } else {
+            assert.equal(nativeCalls, 0, '本就收起时不得调用 toggleExpanded 误翻为展开')
+            assert.equal(expanded, false)
+            assert.ok(results.every((r) => r === false))
+          }
+          assert.equal(domClicks, 0)
+        } else if (panelOpen && hasDomToggle) {
+          assert.equal(domClicks, 1, '缺少 native toggleExpanded 时在展开面板上点击 1 次 DOM toggle')
+          assert.ok(results.every((r) => r === true))
+        } else {
+          assert.equal(domClicks, 0)
+          assert.ok(results.every((r) => r === false))
+        }
+        assert.equal(HOST_RIGHT_TOGGLE_SELECTOR, 'button[data-sidebar-right-toggle]')
+      } finally {
+        resetHostFullscreenGuardForTests(doc)
+        resetWorkbenchHostAdapter()
+        doc.defaultView.close()
+        dom = undefined
+      }
+    },
+  )
+  fc.assert(prop, { seed: 681, numRuns: 40 })
+  bindWorkbenchDeps({ sidebarRight: null })
+})
+
+test('exit/enterHostRightSidebarFullscreen 规避 DSH commandTarget 焦点陷落：焦点在浮动或包装节点时迁入 docked 按钮', () => {
+  const focusLocation = fc.constantFrom('float', 'session-wrapper', 'hidden-pane', 'docked-pane', 'nav-rail')
+  const direction = fc.constantFrom('exit', 'enter')
+
+  fc.assert(fc.property(focusLocation, direction, (loc, dir) => {
+    const startMode = dir === 'exit' ? 'fullscreen' : 'push'
+    const targetMode = dir === 'exit' ? 'push' : 'fullscreen'
+    const doc = setupDom(`
+      <nav id="omnimux-nav-rail"><button type="button" id="rail-btn">首页</button></nav>
+      <div data-sidebar-right-session="session-1" id="session-wrap" tabindex="-1">
+        <div data-sidebar-right-panel="${startMode}" data-sidebar-right-open="true">
+          <div data-dockkit-pane="hidden-pane" hidden><button type="button" id="hidden-focus">hidden</button></div>
+          <section data-dockkit-pane="dock-pane">
+            <button type="button" id="dock-inner">inner</button>
+            <button type="button" data-sidebar-right-mode="${targetMode}" id="mode-btn">mode</button>
+          </section>
+          <div data-dockkit-float="float-pane"><button type="button" id="float-focus">float</button></div>
+        </div>
+      </div>
+    `)
+    resetHostFullscreenGuardForTests(doc)
+
+    const panel = doc.querySelector('[data-sidebar-right-panel]')
+    const modeBtn = doc.getElementById('mode-btn')
+    let resolvedHost = null
+    let appliedMode = startMode
+
+    // 模拟 DSH 0.2.3-alpha.2 SidebarRightService.commandTarget(document.activeElement)
+    const commandTarget = (activeEl) => {
+      const inSession = activeEl?.closest?.('[data-sidebar-right-session]')
+      if (inSession) {
+        if (activeEl.closest?.('[data-dockkit-float]')) return { host: 'float' }
+        const pane = activeEl.closest?.('[data-dockkit-pane]')
+        if (!pane || pane.hasAttribute?.('hidden')) return undefined
+        return { host: 'dock' }
+      }
+      return { host: 'dock' }
+    }
+
+    modeBtn.addEventListener('click', () => {
+      resolvedHost = commandTarget(doc.activeElement)
+      if (!resolvedHost || resolvedHost.host !== 'dock') return
+      appliedMode = targetMode
+      panel.setAttribute('data-sidebar-right-panel', targetMode)
+    })
+
+    const focusTargetMap = new Map([
+      ['float', doc.getElementById('float-focus')],
+      ['session-wrapper', doc.getElementById('session-wrap')],
+      ['hidden-pane', doc.getElementById('hidden-focus')],
+      ['docked-pane', doc.getElementById('dock-inner')],
+      ['nav-rail', doc.getElementById('rail-btn')],
+    ])
+    const focusTarget = focusTargetMap.get(loc)
+    focusTarget.focus()
+    assert.equal(doc.activeElement, focusTarget)
+
+    try {
+      const ok = dir === 'exit'
+        ? exitHostRightSidebarFullscreen(doc)
+        : enterHostRightSidebarFullscreen(doc)
+      assert.equal(ok, true)
+      assert.deepEqual(resolvedHost, { host: 'dock' }, `${loc} 场景下 commandTarget 必须落到 docked pane`)
+      assert.equal(appliedMode, targetMode, `${loc} 场景下不能因焦点陷落而静默失手`)
+    } finally {
+      resetHostFullscreenGuardForTests(doc)
+      doc.defaultView.close()
+      dom = undefined
+    }
+  }), { seed: 682, numRuns: 20 })
 })
