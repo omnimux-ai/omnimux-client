@@ -7,6 +7,8 @@ import { createWorkflowNodeUpdateTool } from './agentWriteTools.ts';
 import { createWorkspaceStore } from '../workspace/WorkspaceStore.ts';
 import { createProjectAssetsStore } from '../workspace/ProjectAssetsStore.ts';
 import { createProjectStore } from '../../projects/ProjectStore.ts';
+import { readNodeInputSource } from '../../shared/graph/nodeInputSource.ts';
+import { resolveNodeLifecycle } from '../../canvas/editor/utils/nodeMaterialLifecycle.ts';
 
 const slot = 'reference_images';
 const catalog = { models: [{
@@ -292,6 +294,135 @@ test('workflow_node_update set_media converts empty & configured generate nodes 
   assert.equal(relinkedAsset.node.data.relativePath, assetItem.relative_path);
   assert.equal(relinkedAsset.node.data.isMissing, false);
   assert.equal(relinkedAsset.node.data.status, 'ready');
+});
+
+test('workflow_node_update clears offline/corrupted/simulated/poster/progress/legacy flags and derived provenance', async (t) => {
+  const { store, ws, tool, pngA, pngB, mp4 } = setupMediaUpdateHarness(t);
+
+  const missingFlagImg = {
+    id: 'img-flag-missing',
+    type: 'material',
+    position: { x: 0, y: 0 },
+    data: {
+      label: '探测缺失图',
+      materialType: 'image',
+      nodeKind: 'generate',
+      selectedTool: 'text-to-image',
+      status: 'missing',
+      fileMissing: true,
+      fileCorrupted: true,
+      isOffline: true,
+      probeStatus: 'corrupted',
+      simulated: true,
+      thumbnailUrl: 'https://stale.test/thumb.png',
+      outputThumbnailUrl: 'https://stale.test/out-thumb.png',
+      coverUrl: 'https://stale.test/cover.png',
+      executionProgress: 42,
+      executionProgressMessage: 'generating',
+      executionPreviewUrl: 'https://stale.test/preview.png',
+      url: 'https://stale.test/legacy-url.png',
+      path: '/stale/legacy-path.png',
+      real_path: '/stale/legacy-real-path.png',
+      fileName: 'legacy.png',
+      audioExtractActive: true,
+      videoExtractActive: true,
+      sttActive: true,
+      videoDeconstructActive: true,
+      videoStoryboardActive: true,
+      params: {},
+    },
+  };
+  const clipDerivedVid = {
+    id: 'vid-clip-export',
+    type: 'material',
+    position: { x: 200, y: 0 },
+    data: {
+      label: '成片输出',
+      materialType: 'video',
+      nodeKind: 'import',
+      selectedTool: 'import',
+      status: 'completed',
+      origin: 'clip_export',
+      sourceCompositionNodeId: 'comp_1',
+      sourceVideoNodeId: 'vid_src_1',
+      sourceVideoPath: '/stale/source.mp4',
+      mediaHandle: { key: 'h1' },
+      outputMediaHandle: { key: 'oh1' },
+      outputRevision: 7,
+      thumbnailUrl: 'https://stale.test/vid-poster.png',
+      outputDurationMs: 5000,
+      durationMs: 5000,
+      probeStatus: 'error',
+      fileMissing: true,
+      params: {},
+    },
+  };
+  store.save(ws.id, {
+    expectedVersion: ws.version,
+    nodes: [missingFlagImg, clipDerivedVid],
+    edges: [{ id: 'e-clip', source: 'comp_1', target: 'vid-clip-export' }],
+  });
+
+  // 1. relink accepts nodes flagged with fileMissing/fileCorrupted/isOffline/probeStatus and clears all of them
+  const relinked = await tool.execute({
+    workspace_id: ws.id,
+    node_id: 'img-flag-missing',
+    patch: { relink: pngA },
+  });
+  assert.equal(relinked.error, undefined);
+  for (const clearedKey of [
+    'fileMissing', 'fileCorrupted', 'isOffline', 'probeStatus', 'simulated',
+    'thumbnailUrl', 'outputThumbnailUrl', 'coverUrl',
+    'executionProgress', 'executionProgressMessage', 'executionPreviewUrl',
+    'url', 'path', 'real_path', 'fileName',
+    'audioExtractActive', 'videoExtractActive', 'sttActive', 'videoDeconstructActive', 'videoStoryboardActive',
+  ]) {
+    assert.equal(relinked.node.data[clearedKey], undefined, `${clearedKey} should be cleared`);
+  }
+  assert.equal(readNodeInputSource(relinked.node, ws.id).availability, 'ready');
+  assert.equal(resolveNodeLifecycle(relinked.node), 'ready');
+
+  // 2. set_media on another media node also strips derived provenance fields so Clip/retry no longer own it
+  const replacedClip = await tool.execute({
+    workspace_id: ws.id,
+    node_id: 'vid-clip-export',
+    patch: { set_media: mp4 },
+  });
+  assert.equal(replacedClip.error, undefined);
+  for (const clearedProv of [
+    'origin', 'sourceCompositionNodeId', 'sourceVideoNodeId', 'sourceVideoPath',
+    'mediaHandle', 'outputMediaHandle', 'outputRevision',
+    'thumbnailUrl', 'outputDurationMs', 'durationMs', 'probeStatus', 'fileMissing',
+  ]) {
+    assert.equal(replacedClip.node.data[clearedProv], undefined, `${clearedProv} should be cleared on set_media`);
+  }
+  assert.equal(store.get(ws.id).edges.length, 0);
+  assert.equal(readNodeInputSource(replacedClip.node, ws.id).availability, 'ready');
+  assert.equal(resolveNodeLifecycle(replacedClip.node), 'ready');
+
+  // 3. set_media on missing/corrupted flag node with pngB works equally cleanly
+  const cur = store.get(ws.id);
+  store.save(ws.id, {
+    expectedVersion: cur.version,
+    nodes: [
+      ...cur.nodes,
+      {
+        id: 'img-probe-err',
+        type: 'material',
+        position: { x: 400, y: 0 },
+        data: { materialType: 'image', nodeKind: 'generate', selectedTool: 'text-to-image', status: 'empty', probeStatus: 'error', params: {} },
+      },
+    ],
+    edges: cur.edges,
+  });
+  const relinkProbeErr = await tool.execute({
+    workspace_id: ws.id,
+    node_id: 'img-probe-err',
+    patch: { relink: pngB },
+  });
+  assert.equal(relinkProbeErr.error, undefined);
+  assert.equal(relinkProbeErr.node.data.probeStatus, undefined);
+  assert.equal(resolveNodeLifecycle(relinkProbeErr.node), 'ready');
 });
 
 test('workflow_node_update set_media, relink, and non-text content enforce safety and argument validation', async (t) => {

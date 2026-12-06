@@ -146,11 +146,20 @@ const CLEARED_MEDIA_NODE_DATA: Record<string, unknown> = {
   fileId: undefined,
   filePath: undefined,
   previewUrl: undefined,
+  url: undefined,
+  path: undefined,
+  real_path: undefined,
+  fileName: undefined,
+  thumbnailUrl: undefined,
+  outputThumbnailUrl: undefined,
+  coverUrl: undefined,
   mimeType: undefined,
   sizeBytes: undefined,
   fileSize: undefined,
   durationSec: undefined,
   duration: undefined,
+  outputDurationMs: undefined,
+  durationMs: undefined,
   mediaAssets: undefined,
   originalName: undefined,
   content: undefined,
@@ -160,8 +169,12 @@ const CLEARED_MEDIA_NODE_DATA: Record<string, unknown> = {
   generatedContent: undefined,
   documentText: undefined,
   documentError: undefined,
+  simulated: undefined,
   taskId: undefined,
   executionStatus: undefined,
+  executionProgress: undefined,
+  executionProgressMessage: undefined,
+  executionPreviewUrl: undefined,
   executionError: undefined,
   executionErrorDetail: undefined,
   errorMessage: undefined,
@@ -179,6 +192,25 @@ const CLEARED_MEDIA_NODE_DATA: Record<string, unknown> = {
   dimensions: undefined,
   aspectRatio: undefined,
   isMissing: false,
+  fileMissing: undefined,
+  fileCorrupted: undefined,
+  isOffline: undefined,
+  probeStatus: undefined,
+  audioExtractActive: undefined,
+  videoExtractActive: undefined,
+  sttActive: undefined,
+  videoDeconstructActive: undefined,
+  videoStoryboardActive: undefined,
+};
+
+const CLEARED_MEDIA_PROVENANCE_DATA: Record<string, unknown> = {
+  origin: undefined,
+  sourceCompositionNodeId: undefined,
+  sourceVideoNodeId: undefined,
+  sourceVideoPath: undefined,
+  mediaHandle: undefined,
+  outputMediaHandle: undefined,
+  outputRevision: undefined,
 };
 
 function parseValidPosition(
@@ -204,11 +236,20 @@ function isNodeBusy(data: Record<string, unknown> | undefined): boolean {
 
 function isRelinkEligible(data: Record<string, unknown> | undefined): boolean {
   if (!data) return false;
+  const status = typeof data.status === 'string' ? data.status.toLowerCase() : '';
+  const probeStatus = typeof data.probeStatus === 'string' ? data.probeStatus.toLowerCase() : '';
   return (
     resolveNodeKind(data) === 'import'
     || data.isMissing === true
-    || data.status === 'offline'
-    || Boolean(data.mediaUrl || data.realPath || data.relativePath || data.assetId)
+    || data.fileMissing === true
+    || data.fileCorrupted === true
+    || data.isOffline === true
+    || status === 'offline' || status === 'missing' || status === 'corrupted'
+    || probeStatus === 'missing' || probeStatus === 'corrupted' || probeStatus === 'error'
+    || Boolean(
+      data.mediaUrl || data.realPath || data.relativePath || data.assetId
+      || data.url || data.path || data.filePath || data.real_path,
+    )
     || (Array.isArray(data.mediaAssets) && data.mediaAssets.length > 0)
   );
 }
@@ -628,6 +669,7 @@ export function createWorkflowNodeUpdateTool(deps: WorkflowAgentDeps): AgentTool
             const existingLabel = typeof latestData?.label === 'string' && latestData.label.trim() ? latestData.label : undefined;
             const nextData: Record<string, unknown> = {
               ...CLEARED_MEDIA_NODE_DATA,
+              ...(mediaOp === 'set_media' ? CLEARED_MEDIA_PROVENANCE_DATA : {}),
               ...resolved.data,
               ...(spec.label !== undefined
                 ? { label: spec.label }

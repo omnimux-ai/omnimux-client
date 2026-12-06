@@ -15,11 +15,11 @@
    - **运行态保护**：
      - 节点处于 `status === 'generating'`、`executionStatus === 'pending'` 或 `executionStatus === 'running'` 时拒绝写入，返回 `mutation-rejected`。
    - **`relink` 资格约束**：
-     - 仅允许作用于已有导入/媒体/断链记录的节点（`resolveNodeKind(data) === 'import'` 或 `isMissing === true` 或 `status === 'offline'` 或已存在 `mediaUrl` / `realPath` / `relativePath` / `assetId` / 非空 `mediaAssets`）。
-     - 纯空白或待生成节点（`generate` 且无既有媒体）调用 `relink` 返回 `invalid-args`，提示改用 `patch.set_media`。
+     - 仅允许作用于已有导入/媒体/断链/损坏记录的节点（`resolveNodeKind(data) === 'import'`、`isMissing` / `fileMissing` / `fileCorrupted` / `isOffline === true`、`status` 属于 `offline | missing | corrupted`、`probeStatus` 属于 `missing | corrupted | error`，或已存在 `mediaUrl` / `realPath` / `relativePath` / `assetId` / `url` / `path` / `filePath` / `real_path` / 非空 `mediaAssets`）。
+     - 纯空白或待生成节点（`generate` 且无既有媒体/断链标记）调用 `relink` 返回 `invalid-args`，提示改用 `patch.set_media`。
 2. **原子状态迁移与异步并发安全**：
-   - 在执行 `await resolveMediaSource(...)` 异步解析后，重新读取最新快照 `store.get(workspaceId)` 并二次核验节点存在性、`materialType` 未变、非生成中以及（若为 `relink`）资格未失，消除 I/O 期间图状态漂移。
-   - **清理陈旧生成与媒体字段**：写入新解析的 `resolved.data` 前，先显式清空旧媒体、生成提示词、参数、任务/错误状态（含 `executionErrorDetail`）、`managedVideoGeneration`、`compat`、槽位绑定与草稿（`slotBindings`、`slotConflicts`、`slotStandbyEdgeIds`、`videoSlotDrafts`、`videoAssetFieldDrafts`、`parkedLipSyncInputs`、`inputBindingVersion`），置 `params: {}` 与 `isMissing: false`。
+   - 在执行 `await resolveMediaSource(...)` 异步解析后，通过 `withWorkspace` 重新读取最新快照并二次核验节点存在性、`materialType` 未变、非生成中以及（若为 `relink`）资格未失，消除 I/O 期间图状态或工作区删除竞态。
+   - **清理陈旧生成与媒体字段**：写入新解析的 `resolved.data` 前，先显式清空旧媒体与兼容定位字段（`url`/`path`/`real_path`/`fileName`/`thumbnailUrl`/`outputThumbnailUrl`/`coverUrl`/`outputDurationMs`/`durationMs`）、模拟态与进度字段（`simulated`/`executionProgress`/`executionProgressMessage`/`executionPreviewUrl`）、生成提示词、参数、任务/错态与探测标记（含 `executionErrorDetail`、`fileMissing`、`fileCorrupted`、`isOffline`、`probeStatus`、`audioExtractActive`/`videoExtractActive`/`sttActive`/`videoDeconstructActive`/`videoStoryboardActive`）、`managedVideoGeneration`、`compat`、槽位绑定与草稿（`slotBindings`、`slotConflicts`、`slotStandbyEdgeIds`、`videoSlotDrafts`、`videoAssetFieldDrafts`、`parkedLipSyncInputs`、`inputBindingVersion`），置 `params: {}` 与 `isMissing: false`；`set_media` 替换时同步清除派生来源归属字段（`origin`/`sourceCompositionNodeId`/`sourceVideoNodeId`/`sourceVideoPath`/`mediaHandle`/`outputMediaHandle`/`outputRevision`）。
    - **保留边界**：
      - 保留原节点 `id`、默认/用户既有 `label`（若 `patch.label` 未提供且已有非空 `label`）、原 `position`（若 `patch.position` 未提供）及全部**下游出边**（并经 `mutateWorkspaceGraph` 自动触发下游 `recomputeCanvasSlots`）。
      - 当节点存在指向自己的**上游入边**（`edge.target === nodeId`）时，在同一原子 `mutateWorkspaceGraph` 调用中经 `removeEdgeIds` 剪除，避免转为 `import` 节点后残留孤立供给边。
