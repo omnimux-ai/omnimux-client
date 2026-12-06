@@ -172,8 +172,9 @@ export function buildReferencePrompt(taxonomy, { tier = 'normal', selection = {}
 }
 
 export function buildMultiViewPromptForTier(taxonomyOrTier, tierArg = 'normal', selectionArg = {}, briefArg = '') {
-  const isLegacySingleArg = typeof taxonomyOrTier === 'string' || taxonomyOrTier == null
-  const taxonomy = isLegacySingleArg ? null : taxonomyOrTier
+  const isLegacySingleArg =
+    arguments.length <= 1 && (typeof taxonomyOrTier === 'string' || taxonomyOrTier == null)
+  const taxonomy = isLegacySingleArg ? null : (taxonomyOrTier || null)
   const tier = isLegacySingleArg ? (taxonomyOrTier || 'normal') : (tierArg || 'normal')
   const selection = isLegacySingleArg ? {} : (selectionArg || {})
   const cleanBrief = String(isLegacySingleArg ? '' : (briefArg || '')).trim()
@@ -209,9 +210,11 @@ export function buildMultiViewPromptForTier(taxonomyOrTier, tierArg = 'normal', 
 }
 
 export function buildMultiViewPrompt(taxonomyOrMeta, maybeMeta) {
-  const isLegacySingleArg = maybeMeta === undefined && taxonomyOrMeta && !('categories' in taxonomyOrMeta) && !('prompt_map' in taxonomyOrMeta)
-  const taxonomy = isLegacySingleArg ? null : taxonomyOrMeta
-  const meta = isLegacySingleArg ? taxonomyOrMeta : (maybeMeta || {})
+  const isLegacySingleArg =
+    arguments.length <= 1 &&
+    (!taxonomyOrMeta || (!('categories' in taxonomyOrMeta) && !('prompt_map' in taxonomyOrMeta)))
+  const taxonomy = isLegacySingleArg ? null : (taxonomyOrMeta || null)
+  const meta = isLegacySingleArg ? (taxonomyOrMeta || {}) : (maybeMeta || {})
   return buildMultiViewPromptForTier(
     taxonomy,
     meta?.tier || 'normal',

@@ -13,6 +13,7 @@ import {
   filterOptionsForTier,
   isAnimalTier,
   normalizeSelection,
+  validateSelection,
   visibleCategoriesForTier,
 } from './taxonomy.js'
 import {
@@ -121,8 +122,8 @@ describe('omnimux-influencer prompt assembly parity properties', () => {
 
         // Distinct fragments inside a category must yield distinct generated prompts (except female facial_hair gate)
         if (cat.id !== 'facial_hair' && visibleOpts.length >= 2) {
-          const first = visibleOpts[0]
-          const second = visibleOpts[visibleOpts.length - 1]
+          const first = visibleOpts.at(0)
+          const second = visibleOpts.at(-1)
           const fragA = expectedFragmentFor(tier, cat.id, first.id)
           const fragB = expectedFragmentFor(tier, cat.id, second.id)
           if (fragA !== fragB) {
@@ -226,6 +227,25 @@ describe('omnimux-influencer prompt assembly parity properties', () => {
     assert.match(mvCatEmpty, /five full-body panels/)
     assert.equal(mvCatEmpty.includes('generic cat'), false)
     assert.equal(mvCatEmpty.includes('casual outfit'), false)
+
+    // Null/undefined taxonomy in multi-arg calls must preserve tier and brief
+    const mvNullTaxCat = buildMultiViewPrompt(null, {
+      tier: 'cats',
+      selection: { coat_color: ['coat_white'] },
+      brief: 'blue scarf',
+    })
+    assert.match(mvNullTaxCat, /anthropomorphic bipedal cat/)
+    assert.match(mvNullTaxCat, /blue scarf/)
+
+    const mvUndefTaxDog = buildMultiViewPromptForTier(undefined, 'dogs', {}, 'red collar')
+    assert.match(mvUndefTaxDog, /anthropomorphic bipedal dog/)
+    assert.match(mvUndefTaxDog, /red collar/)
+
+    // Animal tiers skip human cross-category conflicts (body_heavy + h_tall + pr_shortlegs)
+    const heavyTallAnimal = { body_type: ['body_heavy'], height: ['h_tall'], proportions: ['pr_shortlegs'] }
+    assert.equal(validateSelection(taxonomy, 'cats', heavyTallAnimal).valid, true)
+    assert.equal(validateSelection(taxonomy, 'dogs', heavyTallAnimal).valid, true)
+    assert.equal(validateSelection(taxonomy, 'total', heavyTallAnimal).valid, false)
   })
 
   it('integration: runner sends distinct 16:9 trait prompts and threads parent traits into 8-panel multi-view execution', async () => {

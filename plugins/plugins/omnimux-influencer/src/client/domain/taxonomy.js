@@ -14,7 +14,7 @@ export const ANIMAL_CATEGORY_IDS = Object.freeze([
 ])
 const ANIMAL_CATEGORY_SET = new Set(ANIMAL_CATEGORY_IDS)
 
-/** Canonical category order for human prompt assembly matching gateway rules.go. */
+/** Canonical category order for human prompt assembly. */
 export const HUMAN_PROMPT_ORDER = Object.freeze([
   'gender',
   'ethnicity_origin_base',
@@ -36,7 +36,7 @@ export const HUMAN_PROMPT_ORDER = Object.freeze([
   'accessory',
 ])
 
-/** Canonical category order for animal prompt assembly matching gateway animal.go. */
+/** Canonical category order for animal prompt assembly. */
 export const ANIMAL_PROMPT_ORDER = Object.freeze([
   'animal_breed',
   'coat_color',
@@ -181,7 +181,15 @@ export function normalizeSelection(taxonomy, tier = 'normal', rawSelection = {})
  * Returns `{ valid: boolean, conflicts: Array<{ id, messageKey, categories }> }`.
  */
 export function validateSelection(taxonomy, tier = 'normal', selection = {}) {
-  const normalized = normalizeSelection(taxonomy, tier, selection)
+  const resolvedTier = isCharacterTier(tier) ? tier : 'normal'
+  const normalized = normalizeSelection(taxonomy, resolvedTier, selection)
+  if (isAnimalTier(resolvedTier)) {
+    return {
+      valid: true,
+      conflicts: [],
+      selection: normalized,
+    }
+  }
   const conflicts = []
   const has = (cat, id) => Array.isArray(normalized[cat]) && normalized[cat].includes(id)
   const hasAny = (cat, ids) => ids.some((id) => has(cat, id))

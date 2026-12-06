@@ -303,7 +303,7 @@ export const zh = {
   "Fullscreen": "全屏预览",
   "Gap teeth": "牙缝",
   "Gender": "性别",
-  "Generate a 16:9 turnaround sheet for this character": "为该角色生成 16:9 四面转向设定图",
+  "Generate a 16:9 turnaround sheet for this character": "为该角色生成 16:9 多视图设定图",
   "Generate character": "生成角色",
   "Generate multi-view": "生成多视角",
   "Generate video": "生成视频",
