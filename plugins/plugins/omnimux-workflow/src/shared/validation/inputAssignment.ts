@@ -4,6 +4,13 @@ import type { SlotSelection } from '../graph/feedSlot/assembleEffectiveInputs.ts
 import type { SlotBindings, SlotConflict, SlotLayout } from '../graph/feedSlot/types.ts';
 import { normalizeVideoParamsForSchema, type NormalizedVideoParams } from '../../canvas/editor/components/MaterialNode/ConfigPanel/videoParams/videoParamNormalization.ts';
 import { assignOperationSlots, countAssignedMedia, type InputCandidate, type SlotAssignment, type UnusedCandidate } from './assignOperationSlots.ts';
+import {
+  collectAssignedMediaSlotRefs,
+  MOCK_PROMPT_SENTINEL,
+  slotNameForMediaType,
+  validateSlottedPromptTemplate,
+  type SlottedPromptValidationResult,
+} from './promptTemplate.ts';
 import { buildContractView, buildUpstreamFingerprint, canonicalJson, checkAssignedInputReadiness,
   isMediaInputType, mapLegacyOperation, resolveModelView, type CompatRejection,
   type ContractModelView, type ContractOperationView, type OperationMatch, type UpstreamFingerprint } from './compatKernel.ts';
@@ -40,6 +47,7 @@ export interface InputAssignment {
   videoNormalization?: NormalizedVideoParams;
   fingerprint: string;
   contractFingerprint: string;
+  templateValidation?: SlottedPromptValidationResult;
 }
 
 /**
@@ -228,6 +236,47 @@ export function resolveInputAssignment(args: InputAssignmentArgs): InputAssignme
   }
   const { operation, layout, records, bindings, assigned, unused, effectiveFingerprint } = selected;
   const blocked = [...selected.blocked];
+  const activeMediaSlotRefs = collectAssignedMediaSlotRefs(
+    records
+      .filter((record) => (record.state === 'ready' || record.state === 'pending') && isMediaInputType(record.slot.type) && record.slot.type !== 'document')
+      .map((record) => {
+        const assetLabel = (record.asset as { sourceLabel?: string } | undefined)?.sourceLabel
+          ?? effectiveFingerprint.assets.find((item) => item.edgeId === record.occupant.edgeId || item.sourceNodeId === record.occupant.sourceNodeId)?.sourceLabel
+          ?? args.fingerprint.assets.find((item) => item.edgeId === record.occupant.edgeId || item.sourceNodeId === record.occupant.sourceNodeId)?.sourceLabel;
+        return {
+          type: record.slot.type,
+          slot: record.slot.slot,
+          role: record.slot.role,
+          sourceNodeId: record.occupant.sourceNodeId,
+          edgeId: record.occupant.edgeId,
+          label: assetLabel,
+          url: record.asset?.url,
+          mimeType: record.asset?.mimeType,
+          availability: record.asset?.availability,
+        };
+      }),
+  );
+  const templateValidation = validateSlottedPromptTemplate(
+    effectiveFingerprint.prompt,
+    activeMediaSlotRefs,
+    {
+      ignoreMockSentinel: !String(effectiveFingerprint.localText ?? '').includes(MOCK_PROMPT_SENTINEL),
+    },
+  );
+  for (const err of templateValidation.errors) {
+    blocked.push({
+      code: err.code,
+      message: err.message,
+      slot: err.mediaType ? slotNameForMediaType(err.mediaType) : 'prompt',
+      meta: {
+        raw: err.raw,
+        mediaType: err.mediaType,
+        slotIndex: err.slotIndex,
+        availableCount: err.availableCount,
+        messageEn: err.messageEn,
+      },
+    });
+  }
   const parameters = args.params ? projectParamsForOperation(model, operation, args.params) : undefined;
   let videoNormalization: NormalizedVideoParams | undefined;
   if (parameters) {
@@ -255,5 +304,5 @@ export function resolveInputAssignment(args: InputAssignmentArgs): InputAssignme
   });
   return { modelId: model.id, operationId: operation.id, layout, operationStates, operationMatches, slots, assigned, unused, blocked,
     reasonCode: blocked[0]?.code, ready: blocked.length === 0, bindings, records, effectiveFingerprint,
-    fingerprint, contractFingerprint, paramsProjection: parameters, videoNormalization };
+    fingerprint, contractFingerprint, paramsProjection: parameters, videoNormalization, templateValidation };
 }

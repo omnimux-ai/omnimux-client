@@ -40,6 +40,13 @@ export function generationReasonText(
       if (reason?.slot === 'file_url') return t('panel.reason.fileUrl');
       if (reason?.slot === 'link_url') return t('panel.reason.linkUrl');
       break;
+    case 'prompt_placeholder_unfilled':
+    case 'prompt_slot_out_of_range':
+      if (t('panel.compat.switchLine') === 'Switch line' && typeof meta.messageEn === 'string' && meta.messageEn) {
+        return meta.messageEn;
+      }
+      if (reason?.message) return reason.message;
+      break;
   }
   const key = `panel.reason.${code}`;
   const copy = t(key);

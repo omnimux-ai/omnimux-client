@@ -49,6 +49,8 @@ export type CompatReasonCode =
   | 'operation_incompatible'
   | 'min_unsatisfied'
   | 'prompt_required'
+  | 'prompt_placeholder_unfilled'
+  | 'prompt_slot_out_of_range'
   | 'metadata_required'
   | 'execution_unavailable'
   | 'input_waiting'

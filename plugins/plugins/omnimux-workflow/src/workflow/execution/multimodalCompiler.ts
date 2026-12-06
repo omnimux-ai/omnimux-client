@@ -18,6 +18,11 @@ import type {
   CompiledExecutionPayload,
   PromptReferenceToken,
 } from '../../shared/graph/slotContractTypes.ts';
+import {
+  validateSlottedPromptTemplate,
+  type AssignedMediaSlotRef,
+  type SlottedPromptRefToken,
+} from '../../shared/validation/promptTemplate.ts';
 import { createWorkflowLogger } from './logger.ts';
 
 const logger = createWorkflowLogger('multimodalCompiler');
@@ -49,6 +54,8 @@ export interface ModelContractOption {
 export interface CompileMultimodalPromptArgs {
   rawPrompt: string;
   slotState?: NodeSlotEngineState;
+  assignedReferences?: readonly AssignedMediaSlotRef[];
+  ignoreMockSentinel?: boolean;
   upstreamOutputs?:
     | Record<string, UpstreamOutputItem>
     | Map<string, UpstreamOutputItem>
@@ -129,13 +136,19 @@ export function formatFriendlyTag(materialType: MaterialType | string, fileName:
  * 编译多模态 Prompt。
  */
 export function compileMultimodalPrompt(args: CompileMultimodalPromptArgs): CompiledExecutionPayload {
-  const { rawPrompt, slotState, upstreamOutputs, modelContract } = args;
+  const { rawPrompt, slotState, assignedReferences, ignoreMockSentinel, upstreamOutputs, modelContract } = args;
+  const templateValidation = validateSlottedPromptTemplate(
+    typeof rawPrompt === 'string' ? rawPrompt : '',
+    assignedReferences ?? [],
+    { ignoreMockSentinel },
+  );
 
   if (!rawPrompt || typeof rawPrompt !== 'string') {
     return {
       cleanedPrompt: '',
       interleavedParts: modelContract?.supportsInterleaved ? [] : undefined,
       resolvedReferences: [],
+      templateValidation,
     };
   }
 
@@ -203,29 +216,60 @@ export function compileMultimodalPrompt(args: CompileMultimodalPromptArgs): Comp
     };
   };
 
+  type ScanToken =
+    | {
+        kind: 'legacy';
+        start: number;
+        end: number;
+        nodeId: string;
+        slotIndex: number;
+        fileName: string;
+      }
+    | {
+        kind: 'slotted';
+        start: number;
+        end: number;
+        token: SlottedPromptRefToken;
+        bound: AssignedMediaSlotRef | null;
+      };
+
+  const scanTokens: ScanToken[] = [];
+  PROMPT_REF_REGEX.lastIndex = 0;
+  let match: RegExpExecArray | null = null;
+  while ((match = PROMPT_REF_REGEX.exec(rawPrompt)) !== null) {
+    const slotIndex = Number.parseInt(match[2] ?? '0', 10);
+    scanTokens.push({
+      kind: 'legacy',
+      start: match.index,
+      end: PROMPT_REF_REGEX.lastIndex,
+      nodeId: match[1] ?? '',
+      slotIndex: Number.isNaN(slotIndex) ? 0 : slotIndex,
+      fileName: match[3] ?? '',
+    });
+  }
+  for (const binding of templateValidation.bindings) {
+    scanTokens.push({
+      kind: 'slotted',
+      start: binding.token.start,
+      end: binding.token.end,
+      token: binding.token,
+      bound: binding.bound,
+    });
+  }
+  scanTokens.sort((left, right) => left.start - right.start);
+
   const resolvedReferences: ResolvedReferenceItem[] = [];
   const interleavedParts: InterleavedPart[] = [];
   const seenRefKeys = new Set<string>();
 
-  // 扫描全部 Token
-  PROMPT_REF_REGEX.lastIndex = 0;
   let lastIndex = 0;
-  let match: RegExpExecArray | null = null;
-
-  // 纯文本构建器
   let cleanedPrompt = '';
 
-  while ((match = PROMPT_REF_REGEX.exec(rawPrompt)) !== null) {
-    const matchStart = match.index;
-    const matchEnd = PROMPT_REF_REGEX.lastIndex;
-    const nodeId = match[1] ?? '';
-    const slotIndexStr = match[2] ?? '0';
-    const fileName = match[3] ?? '';
-    const slotIndex = Number.parseInt(slotIndexStr, 10);
-    const validSlotIndex = Number.isNaN(slotIndex) ? 0 : slotIndex;
+  for (const item of scanTokens) {
+    if (item.start < lastIndex) continue;
 
     // 1. 处理前置纯文本
-    const prefixText = rawPrompt.slice(lastIndex, matchStart);
+    const prefixText = rawPrompt.slice(lastIndex, item.start);
     if (prefixText.length > 0) {
       cleanedPrompt += prefixText;
       if (supportsInterleaved) {
@@ -236,62 +280,105 @@ export function compileMultimodalPrompt(args: CompileMultimodalPromptArgs): Comp
       }
     }
 
-    // 2. 尝试解析 Token 媒体
-    const { mediaUrl, mimeType, materialType } = resolveTokenData(nodeId, validSlotIndex, fileName);
-    const friendlyTag = formatFriendlyTag(materialType, fileName);
+    if (item.kind === 'legacy') {
+      const { nodeId, slotIndex: validSlotIndex, fileName } = item;
+      const { mediaUrl, mimeType, materialType } = resolveTokenData(nodeId, validSlotIndex, fileName);
+      const friendlyTag = formatFriendlyTag(materialType, fileName);
+      cleanedPrompt += friendlyTag;
 
-    // cleanedPrompt 始终追加友好纯文本标签
-    cleanedPrompt += friendlyTag;
+      if (mediaUrl) {
+        const refKey = `${nodeId}:${validSlotIndex}:${mediaUrl}`;
+        if (!seenRefKeys.has(refKey)) {
+          seenRefKeys.add(refKey);
+          resolvedReferences.push({
+            role: 'reference',
+            type: materialType,
+            materialType,
+            pathOrUrl: mediaUrl,
+            mediaUrl,
+            sourceNodeId: nodeId,
+            slotIndex: validSlotIndex,
+            label: fileName,
+            ...(mimeType ? { mimeType } : {}),
+          });
+        }
 
-    if (mediaUrl) {
-      // 成功解析到有效媒体
-      const refKey = `${nodeId}:${validSlotIndex}:${mediaUrl}`;
-      if (!seenRefKeys.has(refKey)) {
-        seenRefKeys.add(refKey);
-        resolvedReferences.push({
-          role: 'reference',
-          type: materialType,
-          materialType,
-          pathOrUrl: mediaUrl,
-          mediaUrl,
-          sourceNodeId: nodeId,
+        if (supportsInterleaved) {
+          const partType = `${materialType}_url`;
+          interleavedParts.push({
+            type: partType,
+            [partType]: { url: mediaUrl },
+            url: mediaUrl,
+            mediaUrl,
+            mimeType,
+            slotIndex: validSlotIndex,
+            sourceNodeId: nodeId,
+            label: fileName,
+            materialType,
+          });
+        }
+      } else {
+        if (materialType !== 'text') logger.warn('多模态编译警告：引用素材未就绪或丢失，平滑降级为文本标签', {
+          nodeId,
           slotIndex: validSlotIndex,
-          label: fileName,
-          ...(mimeType ? { mimeType } : {}),
+          fileName,
         });
-      }
 
-      if (supportsInterleaved) {
-        const partType = `${materialType}_url`;
-        interleavedParts.push({
-          type: partType,
-          [partType]: { url: mediaUrl },
-          url: mediaUrl,
-          mediaUrl,
-          mimeType,
-          slotIndex: validSlotIndex,
-          sourceNodeId: nodeId,
-          label: fileName,
-          materialType,
-        });
+        if (supportsInterleaved) {
+          interleavedParts.push({
+            type: 'text',
+            text: friendlyTag,
+          });
+        }
       }
     } else {
-      // Text is already composed by effective-input resolution; do not duplicate its body.
-      if (materialType !== 'text') logger.warn('多模态编译警告：引用素材未就绪或丢失，平滑降级为文本标签', {
-        nodeId,
-        slotIndex: validSlotIndex,
-        fileName,
-      });
+      const { token, bound } = item;
+      cleanedPrompt += token.canonicalTag;
+      const zeroSlotIndex = Math.max(0, token.index - 1);
+      const mediaUrl = bound?.url;
+      const label = bound?.label || token.canonicalTag;
+      const sourceNodeId = bound?.sourceNodeId ?? '';
 
-      if (supportsInterleaved) {
+      if (mediaUrl) {
+        const refKey = `${sourceNodeId || token.canonicalTag}:${zeroSlotIndex}:${mediaUrl}`;
+        if (!seenRefKeys.has(refKey)) {
+          seenRefKeys.add(refKey);
+          resolvedReferences.push({
+            role: 'reference',
+            type: token.mediaType,
+            materialType: token.mediaType,
+            pathOrUrl: mediaUrl,
+            mediaUrl,
+            sourceNodeId,
+            slotIndex: zeroSlotIndex,
+            label,
+            ...(bound?.mimeType ? { mimeType: bound.mimeType } : {}),
+          });
+        }
+
+        if (supportsInterleaved) {
+          const partType = `${token.mediaType}_url`;
+          interleavedParts.push({
+            type: partType,
+            [partType]: { url: mediaUrl },
+            url: mediaUrl,
+            mediaUrl,
+            ...(bound?.mimeType ? { mimeType: bound.mimeType } : {}),
+            slotIndex: zeroSlotIndex,
+            sourceNodeId,
+            label,
+            materialType: token.mediaType,
+          });
+        }
+      } else if (supportsInterleaved) {
         interleavedParts.push({
           type: 'text',
-          text: friendlyTag,
+          text: token.canonicalTag,
         });
       }
     }
 
-    lastIndex = matchEnd;
+    lastIndex = item.end;
   }
 
   // 处理尾部纯文本
@@ -312,6 +399,7 @@ export function compileMultimodalPrompt(args: CompileMultimodalPromptArgs): Comp
       ? (interleavedParts as unknown as CompiledExecutionPayload['interleavedParts'])
       : undefined,
     resolvedReferences,
+    templateValidation,
   };
 }
 
