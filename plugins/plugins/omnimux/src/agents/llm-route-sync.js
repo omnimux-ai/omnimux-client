@@ -398,7 +398,7 @@ export async function activateSubscriptionRoute({
   }
 }
 
-export async function saveSubscriptionDefault(agentDefaultModel, { providerId, defaultModel }) {
+export async function saveSubscriptionDefault(agentDefaultModel, { providerId, defaultModel }, { editor, expectedSelection } = {}) {
   if (!defaultModel || typeof agentDefaultModel?.saveSelection !== 'function') return false
   const isCurrent = () => {
     const current = agentDefaultModel.currentSelection?.()
@@ -406,9 +406,24 @@ export async function saveSubscriptionDefault(agentDefaultModel, { providerId, d
   }
   try {
     if (isCurrent()) return true
-    await agentDefaultModel.saveSelection({ provider: providerId, model: defaultModel })
+    const selection = { provider: providerId, model: defaultModel }
+    if (editor === null) return false
+    if (editor) {
+      const entries = editor.entries().filter(({ options }) => options.name === '@deepseek-ai/dsh-agent-default-model')
+      if (entries.length !== 1) return false
+      // The DSH configuration editor serializes this comparison with composer writes.
+      await editor.edit(entries[0], () => {
+        if (!isDeepStrictEqual(expectedSelection, agentDefaultModel.currentSelection())) {
+          throw Object.assign(new Error('runtime-settings-conflict'), { code: 'SETTINGS_CONFLICT' })
+        }
+        return selection
+      })
+    } else {
+      await agentDefaultModel.saveSelection(selection)
+    }
     return isCurrent()
-  } catch {
+  } catch (error) {
+    if (error?.code === 'SETTINGS_CONFLICT') throw error
     console.warn('[omnimux] subscription default model could not be saved')
     return false
   }

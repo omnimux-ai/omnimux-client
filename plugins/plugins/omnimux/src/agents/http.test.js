@@ -684,6 +684,37 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
     assert.deepEqual(harness.agentDefaultModel.selections, [{ provider: 'openai-codex', model: 'chat-model' }])
   })
 
+  it('keeps the composer default chosen while a browser OAuth attempt was awaiting the user', async () => {
+    const oauth = Promise.withResolvers()
+    const settled = Promise.withResolvers()
+    const harness = createFusionHarness({
+      liveModelsByProvider: { 'openai-codex': [{ id: 'codex-model' }] },
+      authImpl: {
+        async begin({ interaction, key }) {
+          interaction.notify({ message: 'Authorize fixture', url: 'https://example.com/authorize' })
+          await oauth.promise
+          harness.credentials.records.set(key, { kind: 'grant', payload: { accountId: 'fixture' } })
+          return { status: 'authorized' }
+        },
+      },
+    })
+    const handlers = register({ ...harness, hubEvents: { emit(event) {
+      if (['authorized', 'failed'].includes(event.payload?.status)) settled.resolve(event.payload)
+    } } })
+    const started = fakeRes()
+    try {
+      await handlers.get('/omnimux/agents/oauth/start')(fakeReq('POST', { id: 'codex' }), started)
+      assert.equal(started.body().status, 'awaiting_user')
+      await harness.agentDefaultModel.saveSelection({ provider: 'grok-cli', model: 'grok-model' })
+    } finally {
+      oauth.resolve()
+    }
+    const outcome = await Promise.race([settled.promise, deadline(2000, 'OAuth attempt did not settle')])
+    assert.equal(outcome.status, 'failed')
+    assert.equal(outcome.error, 'runtime-settings-conflict')
+    assert.deepEqual(harness.agentDefaultModel.currentSelection(), { provider: 'grok-cli', model: 'grok-model' })
+  })
+
   it('shares only the actual CLI catalogue between setup and the composer after import and reselection', async () => {
     const cases = [
       ['codex', 'openai-codex', 'gpt-6.2-sol'],
@@ -1348,7 +1379,7 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
       settings: fakeSettings({ localCliChatAgents: ['antigravity'] }),
       probe: installedProbe(),
       authProbe: async () => ({ state: 'signed-in' }),
-      probeModels: async () => groups[0].models,
+      probeModels: async () => [...groups[0].models, { id: 'withdrawn-sibling', name: 'Withdrawn' }],
       llm,
       getComposerLlm: () => llm,
       async getComposerCatalog() {
@@ -1356,6 +1387,7 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
         await llm.listModels('antigravity-cli')
         return { groups, default: current }
       },
+      refreshLiveLlmSnapshot: () => stalled.promise,
       agentDefaultModel: {
         currentSelection: () => current,
         saveSelection: async (selection) => { current = selection },
@@ -1363,7 +1395,10 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
     })
     const connected = fakeRes()
     try {
-      await handlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'grok', composerOnly: true, model }), connected)
+      await Promise.race([
+        handlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'grok', composerOnly: true, model }), connected),
+        deadline(1000, 'Grok connection waited for an unrelated catalog'),
+      ])
     } finally {
       stalled.resolve()
     }
@@ -1372,6 +1407,68 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
     assert.deepEqual(current, { provider: providerId, model })
     assert.deepEqual(reads, [providerId, [providerId, model]])
     assert.equal(aggregateReads, 0)
+  })
+
+  it('checks the expected default inside the profile write queue before saving a CLI default', async () => {
+    const listing = Promise.withResolvers()
+    const resume = Promise.withResolvers()
+    const grokWrite = Promise.withResolvers()
+    const releaseGrokWrite = Promise.withResolvers()
+    const cursorQueued = Promise.withResolvers()
+    const grok = { provider: 'grok-cli', model: 'grok-model' }
+    const entry = { options: { id: 'agent-default-model', name: '@deepseek-ai/dsh-agent-default-model' } }
+    const providerId = 'cursor-cli'
+    const models = [{ id: 'cursor-model', name: 'Fixture Cursor' }]
+    let current = { provider: 'previous', model: 'previous-model' }
+    let writes = 0
+    let queuedWrite = Promise.resolve()
+    const editor = {
+      entries: () => [entry],
+      edit(target, change) {
+        assert.equal(target, entry)
+        if (++writes === 2) cursorQueued.resolve()
+        const update = queuedWrite.then(async () => {
+          const next = change(current)
+          if (next.provider === grok.provider) {
+            grokWrite.resolve()
+            await releaseGrokWrite.promise
+          }
+          current = next
+        })
+        queuedWrite = update.catch(() => {})
+        return update
+      },
+    }
+    const defaults = { currentSelection: () => current, saveSelection: (selection) => editor.edit(entry, () => selection) }
+    const handlers = register({
+      settings: fakeSettings({ localCliChatAgents: ['cursor'] }),
+      probe: installedProbe(),
+      authProbe: async () => ({ state: 'signed-in' }),
+      probeModels: async () => models,
+      llm: { listProviders: () => [{ id: providerId }] },
+      async getComposerCatalog() {
+        listing.resolve()
+        await resume.promise
+        return { default: current, groups: [{ id: providerId, models }] }
+      },
+      agentDefaultModel: defaults,
+      getComposerDefaultEditor: () => editor,
+    })
+    const response = fakeRes()
+    const selecting = handlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'cursor', composerOnly: true, model: models[0].id }), response)
+    await listing.promise
+    const directComposerSave = defaults.saveSelection(grok)
+    try {
+      await grokWrite.promise
+      resume.resolve()
+      await Promise.race([cursorQueued.promise, deadline(1000, 'the CLI default write did not enter the profile queue')])
+    } finally {
+      releaseGrokWrite.resolve()
+    }
+    await Promise.all([selecting, directComposerSave])
+    assert.equal(response.status, 409)
+    assert.equal(response.body().error, 'runtime-settings-conflict')
+    assert.deepEqual(current, grok)
   })
 
   it('rejects a retired model selected during CLI onboarding before changing settings', async () => {

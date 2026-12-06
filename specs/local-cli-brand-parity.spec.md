@@ -85,6 +85,30 @@
 - 撤回后失败：等待全量目录导致 Grok 连接四秒后返回 503。独立复现用 DSH 会话目录实测另一线路延迟 4.5 秒时结果相同。
 - 恢复后通过：夹具仅查询并解析 Grok 的确切模型，未查询另一条尚未就绪的线路，连接返回 200。
 
+### 默认模型的排队写入
+
+- 输入范围：CLI 接入还在读取目标目录。主聊天随后选择另一个模型，该选择已进入 DSH 的配置写队列，仍在持久化。
+- 性质：在 DSH 的同一个配置写锁内核对期望选择并更新。较早的 CLI 请求若发现已提交值发生变化，返回 409。
+- 属性用例：`plugins/plugins/omnimux/src/agents/http.test.js`
+- 撤回后失败：锁外核对通过，旧 Cursor 写入排在更新的 Grok 写入之后并覆盖其结果，连接返回 200。
+- 恢复后通过：两笔写入共用队列，锁内核对拒绝 Cursor 的写入，返回 409 并保留 Grok。
+
+### 浏览器授权等待期间的默认模型
+
+- 输入范围：浏览器授权已打开并等待用户，期间用户改用另一个主聊天默认模型，随后授权完成。
+- 性质：授权尝试保留发起时的预期默认，授权完成后按同一写入冲突规则处理。
+- 属性用例：`plugins/plugins/omnimux/src/agents/http.test.js`
+- 撤回后失败：Codex 授权完成时重采默认模型，覆盖期间已保存的 Grok 选择。
+- 恢复后通过：登录回传产生线路设置冲突，Grok 默认仍有效。
+
+### 目录变化与后台刷新
+
+- 输入范围：所选模型在 DSH 目录中仍可用，同线路另一个模型移出目录，同时全量工具目录尚未刷新完成。
+- 性质：针对明确选择按目标 DSH 目录判断，聊天接入完成后工具目录独立刷新。
+- 属性用例：`plugins/plugins/omnimux/src/agents/http.test.js`
+- 撤回后失败：完整目录对比阻塞仍可用的 Grok 模型。补充探针确认即便目标已保存，未完成的全量快照也阻塞旧的成功响应。
+- 恢复后通过：同一夹具在释放全量目录前返回 200，确切的 Grok 模型已保存。
+
 ## 旧标准变更
 
 - `plugins/plugins/omnimux/src/client/NativeRuntimeSetup.behavior.test.mjs` :: `initial pending agent scan renders 4 skeleton cards instead of empty state and converges once resolved`

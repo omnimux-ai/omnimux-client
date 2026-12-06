@@ -213,6 +213,7 @@ function availableOAuthMethodsFor(spec, authorization) {
  *   getLlm?: () => any,
  *   getComposerCatalog?: () => Promise<{ default?: { provider?: string, model?: string }, groups: Array<{ id: string, models: Array<{ id: string, name: string }> }> }> | undefined,
  *   getComposerLlm?: () => any,
+ *   getComposerDefaultEditor?: () => any,
  *   agentDefaultModel?: any,
  *   getAgentDefaultModel?: () => any,
  *   hubEvents?: any,
@@ -318,12 +319,21 @@ export function registerAgentRoutes(webServer, deps = {}) {
       }
       beginCommit?.()
       composerDefaultRevision++
-      if (!(await saveSubscriptionDefault(defaults, result))) {
-        return { ok: false, error: 'composer-default-unavailable', providerId }
+      try {
+        if (!(await saveSubscriptionDefault(defaults, result, {
+          editor: deps.getComposerDefaultEditor?.(), expectedSelection: defaultChange.selection,
+        }))) {
+          return { ok: false, error: 'composer-default-unavailable', providerId }
+        }
+      } catch (error) {
+        if (error?.code === 'SETTINGS_CONFLICT') return { ok: false, error: 'runtime-settings-conflict', providerId }
+        throw error
       }
     }
-    await deps.refreshLiveLlmSnapshot?.()
-    deps.hubEvents?.emit?.({ type: 'omnimux:model-catalog-updated' })
+    void Promise.resolve()
+      .then(() => deps.refreshLiveLlmSnapshot?.())
+      .then(() => deps.hubEvents?.emit?.({ type: 'omnimux:model-catalog-updated' }))
+      .catch(() => console.warn('[omnimux] model catalog refresh failed after connection'))
     return result
   }
 
@@ -360,8 +370,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
   const oauthManager = createAgentOAuthManager({
     getAuthorization,
     hubEvents: deps.hubEvents,
-    onAuthorized: ({ agentId, model, composerOnly, onboarding, setAsDefault, signal, beginCommit }) => withConnectionMutation(agentId, async () => {
-      const defaultChange = captureComposerDefault(setAsDefault)
+    onAuthorized: ({ agentId, model, composerOnly, onboarding, defaultChange, signal, beginCommit }) => withConnectionMutation(agentId, async () => {
       latestCatalogScans.delete(agentId)
       const settings = getSettings()
       const configEditor = getConfigEditor()
@@ -753,6 +762,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
           composerOnly: body?.composerOnly === true,
           onboarding: body?.onboarding === true,
           setAsDefault: body?.setAsDefault !== false,
+          defaultChange: captureComposerDefault(body?.setAsDefault),
         })
         const statuses = { 'authorization-unavailable': 503, 'composer-default-in-progress': 409 }
         const status = result.ok ? 200 : statuses[result.error] ?? 400
@@ -1026,7 +1036,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
             }
             const activated = await finishComposerConnection(agent.id, {
               ok: true, providerId, models: modelIds, defaultModel,
-            }, { defaultChange, matchModels: true, composerOnly, onboarding, requestedModel: model })
+            }, { defaultChange, composerOnly, onboarding, requestedModel: model })
             if (!activated.ok) {
               sendConnectionError(res, activated)
               return
