@@ -1653,14 +1653,15 @@ describe('nav-rail 固定左侧导航轨', () => {
         try {
           assert.equal(doc.documentElement.getAttribute(NAV_RAIL_VIEW_ATTR), 'business')
           const homeBtn = doc.querySelector('[data-omnimux-rail-item="home"]')
-          const focusMap = {
-            float: doc.getElementById('dsh-float-btn'),
-            'session-wrapper': doc.getElementById('dsh-sess-wrap'),
-            'docked-pane': doc.getElementById('dsh-dock-btn'),
-            'nav-rail': homeBtn,
-          }
-          focusMap[focusLoc].focus()
-          assert.equal(doc.activeElement, focusMap[focusLoc])
+          const focusMap = new Map([
+            ['float', doc.getElementById('dsh-float-btn')],
+            ['session-wrapper', doc.getElementById('dsh-sess-wrap')],
+            ['docked-pane', doc.getElementById('dsh-dock-btn')],
+            ['nav-rail', homeBtn],
+          ])
+          const focusTarget = focusMap.get(focusLoc)
+          focusTarget.focus()
+          assert.equal(doc.activeElement, focusTarget)
 
           for (let i = 0; i < homeClicks; i += 1) {
             homeBtn.click()

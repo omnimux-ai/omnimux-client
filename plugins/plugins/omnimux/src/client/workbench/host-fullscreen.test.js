@@ -450,15 +450,16 @@ test('exit/enterHostRightSidebarFullscreen 规避 DSH commandTarget 焦点陷落
       panel.setAttribute('data-sidebar-right-panel', targetMode)
     })
 
-    const focusTargetMap = {
-      float: doc.getElementById('float-focus'),
-      'session-wrapper': doc.getElementById('session-wrap'),
-      'hidden-pane': doc.getElementById('hidden-focus'),
-      'docked-pane': doc.getElementById('dock-inner'),
-      'nav-rail': doc.getElementById('rail-btn'),
-    }
-    focusTargetMap[loc].focus()
-    assert.equal(doc.activeElement, focusTargetMap[loc])
+    const focusTargetMap = new Map([
+      ['float', doc.getElementById('float-focus')],
+      ['session-wrapper', doc.getElementById('session-wrap')],
+      ['hidden-pane', doc.getElementById('hidden-focus')],
+      ['docked-pane', doc.getElementById('dock-inner')],
+      ['nav-rail', doc.getElementById('rail-btn')],
+    ])
+    const focusTarget = focusTargetMap.get(loc)
+    focusTarget.focus()
+    assert.equal(doc.activeElement, focusTarget)
 
     try {
       const ok = dir === 'exit'
