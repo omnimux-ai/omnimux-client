@@ -1498,7 +1498,7 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-gsc__loading-overlay {
   padding: 2px 7px;
   border-radius: 999px;
   border: 1px solid var(--dsw-alias-border-l2, var(--wb-border-strong));
-  background: var(--dsw-alias-bg-secondary, var(--wb-surface-raised, var(--wb-surface)));
+  background: var(--dsw-alias-bg-layer-2, var(--wb-surface-raised, var(--wb-surface)));
   color: var(--dsw-alias-label-primary, var(--wb-text-primary));
   font-size: var(--wb-fs-caption);
   line-height: 1.3;

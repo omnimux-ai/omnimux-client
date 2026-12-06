@@ -291,3 +291,189 @@ test('buildHubGenerationErrorDetail filters alternative groups by operation comp
   assert.equal(err.details.field, 'x')
   assert.equal(err.details.model, 'seedance-2-5')
 })
+
+test('executeOmnimuxMedia enriches route unknown-group, line_capability_changed, and poll failures for direct callers', async (t) => {
+  const dir = withTempDir(t)
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  t.after(() => {
+    setCurrentSnapshotResolver(null)
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+  })
+
+  const effectiveVideoOp = {
+    id: 'text_to_video',
+    modeKind: 'text_to_video',
+    gateway_protocol: 'openai_video',
+    executable: true,
+    inputs: [{ slot: 'prompt', type: 'text', required: true }],
+    parameters: [
+      { name: 'duration', type: 'integer', fixed: 5, default: 5 },
+      { name: 'aspect_ratio', type: 'enum', enum: ['16:9'], default: '16:9' },
+    ],
+    output: { type: 'video', formats: ['mp4'] },
+  }
+  const firstFrameOp = {
+    id: 'first_frame',
+    modeKind: 'first_frame',
+    gateway_protocol: 'openai_video',
+    executable: true,
+    inputs: [
+      { slot: 'prompt', type: 'text', required: true },
+      { slot: 'first_frame', type: 'image', role: 'first_frame', required: true, min: 1, max: 1 },
+    ],
+    parameters: [
+      { name: 'duration', type: 'integer', fixed: 5, default: 5 },
+      { name: 'aspect_ratio', type: 'enum', enum: ['adaptive'], default: 'adaptive' },
+    ],
+    output: { type: 'video', formats: ['mp4'] },
+  }
+  const { snapshot: effectiveSnapshot } = normalizePricingPayload({
+    data: [{
+      model_name: 'atlas-fixture-71',
+      display_name: 'Atlas Fixture',
+      billing_mode: 'per_second',
+      model_price: 0.5,
+      enable_groups: ['atlas-480p', 'atlas-720p'],
+      group_order: ['atlas-480p', 'atlas-720p'],
+      default_group: 'atlas-480p',
+      contract: {
+        family: 'video',
+        schemaVersion: '2.0',
+        contractVersion: 'fixture-v1',
+        gateway_protocol: 'openai_video',
+        operations: [effectiveVideoOp, firstFrameOp],
+      },
+      effective_video: {
+        version: 'fixture-effective-v1',
+        groups: {
+          'atlas-480p': [effectiveVideoOp],
+          'atlas-720p': [
+            effectiveVideoOp,
+            firstFrameOp,
+          ],
+        },
+      },
+    }],
+    usable_group: {
+      'atlas-480p': '经济版 480p',
+      'atlas-720p': '标准版 720p',
+    },
+    group_ratio: {
+      'atlas-480p': 1,
+      'atlas-720p': 2,
+    },
+  })
+  setCurrentSnapshotResolver(() => ({ snapshot: effectiveSnapshot }))
+
+  // 1a. effectiveVideo model with omitted group (route.js early unknown-group)
+  await assert.rejects(
+    () => executeOmnimuxMedia('video', {
+      model: 'atlas-fixture-71',
+      prompt: 'waves on a rocky shore',
+      operation: 'text_to_video',
+      dest: join(dir, 'effective-missing-group.mp4'),
+      env: BASE_ENV,
+    }),
+    (err) => {
+      assert.equal(err.code, 'unknown-group')
+      assert.equal(err.details?.model, 'atlas-fixture-71')
+      assert.equal(err.details?.operation, 'text_to_video')
+      assert.equal(err.details?.supportedOperations, undefined)
+      assert.deepEqual(
+        err.details?.suggestedGroups?.map((g) => g.id),
+        ['atlas-480p', 'atlas-720p'],
+      )
+      assert.ok(err.details?.suggestedGroups?.every((g) =>
+        g.pricing && g.supportedOperations?.some((op) => op.id === 'text_to_video')))
+      return true
+    },
+  )
+
+  // 1b. explicit unknown/excluded group yielding empty channel plan filters suggestedGroups by operation
+  await assert.rejects(
+    () => executeOmnimuxMedia('video', {
+      model: 'atlas-fixture-71',
+      group: 'nonexistent-line',
+      prompt: 'waves on a rocky shore',
+      operation: 'first_frame',
+      dest: join(dir, 'unknown-line.mp4'),
+      env: BASE_ENV,
+    }),
+    (err) => {
+      assert.equal(err.code, 'unknown-group')
+      assert.equal(err.details?.model, 'atlas-fixture-71')
+      assert.equal(err.details?.group, 'nonexistent-line')
+      assert.equal(err.details?.supportedOperations, undefined)
+      assert.deepEqual(err.details?.suggestedGroups?.map((g) => g.id), ['atlas-720p'])
+      assert.ok(err.details?.suggestedGroups?.[0]?.pricing)
+      assert.ok(err.details?.suggestedGroups?.[0]?.supportedOperations?.some((op) => op.id === 'first_frame'))
+      return true
+    },
+  )
+
+  // 2. assertEffectiveVideoRouteCurrent mismatch during submission enriches line_capability_changed
+  let snapshotReadCount = 0
+  setCurrentSnapshotResolver(() => {
+    snapshotReadCount += 1
+    return {
+      accountViewKey: snapshotReadCount === 1 ? 'acc-1' : 'acc-2',
+      resolveGenerationKey: async () => 'sk-acc',
+      snapshot: effectiveSnapshot,
+    }
+  })
+  await assert.rejects(
+    () => executeOmnimuxMedia('video', {
+      model: 'atlas-fixture-71',
+      group: 'atlas-480p',
+      operation: 'text_to_video',
+      prompt: 'sunset cliffs',
+      duration: 5,
+      aspectRatio: '16:9',
+      dest: join(dir, 'changed-line.mp4'),
+      env: BASE_ENV,
+    }),
+    (err) => {
+      assert.equal(err.code, 'unknown-group')
+      assert.equal(err.details?.code, 'line_capability_changed')
+      assert.equal(err.details?.model, 'atlas-fixture-71')
+      assert.equal(err.details?.group, 'atlas-480p')
+      assert.equal(err.details?.operation, 'text_to_video')
+      assert.ok(err.details?.supportedOperations?.some((op) => op.id === 'text_to_video'))
+      assert.ok(err.details?.suggestedGroups?.some((g) => g.id === 'atlas-720p' && g.pricing))
+      return true
+    },
+  )
+
+  // 3. collectMediaTask polling error enriches catalog suggestedGroups even without upstream details
+  const { snapshot: imgSnapshot } = normalizePricingPayload({
+    data: [{
+      model_name: 'gpt-image-2.5',
+      enable_groups: ['default', 'gpt-image-2.5-economy'],
+      group_order: ['default', 'gpt-image-2.5-economy'],
+      default_group: 'default',
+    }],
+  })
+  setCurrentSnapshotResolver(() => ({ snapshot: imgSnapshot }))
+  await assert.rejects(
+    () => executeOmnimuxMedia('image', {
+      taskId: 'task_poll_fail_fixture',
+      model: 'gpt-image-2.5',
+      group: 'standard',
+      operation: 'text_to_image',
+      dest: join(dir, 'poll-fail.png'),
+      env: BASE_ENV,
+      fetcher: async () => new Response(JSON.stringify({
+        error: { code: 'upstream_poll_failed', message: 'poll backend unavailable' },
+      }), { status: 422, headers: { 'content-type': 'application/json' } }),
+    }),
+    (err) => {
+      assert.equal(err.details?.model, 'gpt-image-2.5')
+      assert.equal(err.details?.group, 'standard')
+      assert.equal(err.details?.operation, 'text_to_image')
+      assert.ok(err.details?.suggestedGroups?.some((g) => g.id === 'economy' && g.pricing))
+      return true
+    },
+  )
+})

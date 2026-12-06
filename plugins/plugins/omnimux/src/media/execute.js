@@ -137,6 +137,54 @@ export async function executeOmnimuxMedia(capability, input) {
     ...(input.catalogIndex ? { localIndex: input.catalogIndex } : {}),
     snapshot: plannedCatalog.snapshot,
   })
+  /** @type {ReturnType<typeof resolveMediaRoute> | undefined} */
+  let activeRoute
+  /**
+   * Enrich an error with hub catalog metadata and any upstream structured details.
+   * Best-effort: never replaces the original error if catalog inspection throws.
+   *
+   * @template T
+   * @param {T} err
+   * @param {{ code?: string, modelId?: string, group?: string, operation?: string, snapshot?: unknown, rawError?: unknown, recomputeFromCatalog?: boolean }} [overrides]
+   * @returns {T}
+   */
+  const enrichFailure = (err, overrides = {}) => {
+    try {
+      const targetSnapshot = overrides.snapshot ?? runtimeContractIndex.snapshot
+      const parsedModel = parseModelAndGroup(input.model)
+      const extractedDetails = parseUpstreamStructuredError(err?.details)
+        ?? parseUpstreamStructuredError(overrides.rawError)
+        ?? parseUpstreamStructuredError(err)
+      const upstreamDetails = overrides.recomputeFromCatalog ? undefined : extractedDetails
+      const targetModelId = overrides.modelId ?? activeRoute?.modelId ?? extractedDetails?.model ?? parsedModel.modelId
+      const targetIndex = targetSnapshot === runtimeContractIndex.snapshot
+        ? runtimeContractIndex
+        : getRuntimeContractIndex({
+          ...(input.catalogIndex ? { localIndex: input.catalogIndex } : {}),
+          snapshot: targetSnapshot,
+        })
+      const contractModel = targetModelId ? targetIndex.index.get(targetModelId) : undefined
+      const channelGroups = targetModelId
+        ? getModelChannelGroups(targetModelId, targetSnapshot)
+        : []
+      const targetGroup = overrides.group
+        ?? activeRoute?.group
+        ?? extractedDetails?.group
+        ?? (typeof input.group === 'string' && input.group.trim() ? input.group.trim() : parsedModel.group)
+      const detail = buildHubGenerationErrorDetail({
+        code: overrides.code ?? (typeof err?.code === 'string' ? err.code : undefined),
+        modelId: targetModelId,
+        group: targetGroup,
+        operation: overrides.operation ?? (typeof input.operation === 'string' ? input.operation : undefined),
+        contractModel,
+        channelGroups,
+        upstreamDetails,
+      })
+      return attachGenerationErrorDetail(err, detail)
+    } catch {
+      return err
+    }
+  }
 
   // Collection belongs to the persisted provider, never today's composer settings.
   if (isCollectRequest) {
@@ -191,22 +239,30 @@ export async function executeOmnimuxMedia(capability, input) {
         }
       }
     } else {
-      route = resolveMediaRoute(capability, input, media, input.env)
+      try {
+        route = resolveMediaRoute(capability, input, media, input.env)
+      } catch (err) {
+        throw enrichFailure(err, { recomputeFromCatalog: true })
+      }
     }
+    activeRoute = route
     const auth = await resolveTaskAuth(route, input, accountView)
     if (taskRecord?.accountViewKey) requireTaskAccountView(taskRecord.accountViewKey)
     if (taskRecord?.artifact?.sourceUrl) {
       try {
         await downloadMediaFile({ dest: input.dest, url: taskRecord.artifact.sourceUrl, capability, apiKey: auth.apiKey, providerId: route.providerId, fetcher: input.fetcher, signal: input.signal })
       } catch (error) {
-        recordMediaCollectionFailure(taskRecord.taskRef, error)
+        const enriched = enrichFailure(error, {
+          operation: taskRecord.operation ?? (typeof input.operation === 'string' ? input.operation : undefined),
+        })
+        recordMediaCollectionFailure(taskRecord.taskRef, enriched)
         void appendMediaTaskLog({
           event: 'retrieve.failed',
           taskRef: taskRecord.taskRef,
           capability,
-          message: error instanceof Error ? error.message : String(error),
+          message: enriched instanceof Error ? enriched.message : String(enriched),
         })
-        throw error
+        throw enriched
       }
       updateMediaTaskRecord(taskRecord.taskRef, { status: 'ready', collectionError: undefined, collectionErrorCode: undefined,
         artifact: { ...taskRecord.artifact, cachePath: input.dest } })
@@ -223,14 +279,17 @@ export async function executeOmnimuxMedia(capability, input) {
         authKey: auth.apiKey,
       })
     } catch (error) {
-      if (taskRecord) recordMediaCollectionFailure(taskRecord.taskRef, error)
+      const enriched = enrichFailure(error, {
+        operation: taskRecord?.operation ?? (typeof input.operation === 'string' ? input.operation : undefined),
+      })
+      if (taskRecord) recordMediaCollectionFailure(taskRecord.taskRef, enriched)
       void appendMediaTaskLog({
         event: 'retrieve.failed',
         taskRef: taskRecord?.taskRef,
         capability,
-        message: error instanceof Error ? error.message : String(error),
+        message: enriched instanceof Error ? enriched.message : String(enriched),
       })
-      throw error
+      throw enriched
     }
     if (taskRecord && result.mode === 'live') {
       updateMediaTaskRecord(taskRecord.taskRef, {
@@ -257,9 +316,15 @@ export async function executeOmnimuxMedia(capability, input) {
       throw new OmnimuxError('unknown-group', '显式渠道与已配置媒体服务相互冲突')
     }
   }
-  const plan = serverConfigured
-    ? { finalReq: { ...input, provider: configuredProvider }, requireListed: false, isByok: false }
-    : resolveExecutionPlan({ kind: capability, req: input, current: input.runtimeSettings, media, env: input.env })
+  let plan
+  try {
+    plan = serverConfigured
+      ? { finalReq: { ...input, provider: configuredProvider }, requireListed: false, isByok: false }
+      : resolveExecutionPlan({ kind: capability, req: input, current: input.runtimeSettings, media, env: input.env })
+  } catch (err) {
+    if (err?.code === 'unknown-group') throw enrichFailure(err, { recomputeFromCatalog: true })
+    throw err
+  }
   input = { ...input, ...plan.finalReq, env: input.env ?? plan.finalReq.env, requireListed: plan.requireListed }
   if (plan.isByok) {
     const provider = input.provider
@@ -282,40 +347,13 @@ export async function executeOmnimuxMedia(capability, input) {
       env: { [keyRef]: providerKey } }
   }
 
-  const route = resolveMediaRoute(capability, input, media, input.env, runtimeContractIndex.snapshot)
-  /**
-   * Enrich an error with hub catalog metadata and any upstream structured details.
-   * Best-effort: never replaces the original error if catalog inspection throws.
-   *
-   * @template T
-   * @param {T} err
-   * @param {{ code?: string, modelId?: string, group?: string, operation?: string }} [overrides]
-   * @returns {T}
-   */
-  const enrichFailure = (err, overrides = {}) => {
-    try {
-      const targetModelId = overrides.modelId ?? route.modelId
-      const contractModel = targetModelId ? runtimeContractIndex.index.get(targetModelId) : undefined
-      const channelGroups = targetModelId
-        ? getModelChannelGroups(targetModelId, runtimeContractIndex.snapshot)
-        : []
-      const upstreamDetails = parseUpstreamStructuredError(err?.details)
-        ?? parseUpstreamStructuredError(overrides.rawError)
-        ?? parseUpstreamStructuredError(err)
-      const detail = buildHubGenerationErrorDetail({
-        code: overrides.code ?? (typeof err?.code === 'string' ? err.code : undefined),
-        modelId: targetModelId,
-        group: overrides.group ?? route.group,
-        operation: overrides.operation ?? (typeof input.operation === 'string' ? input.operation : undefined),
-        contractModel,
-        channelGroups,
-        upstreamDetails,
-      })
-      return attachGenerationErrorDetail(err, detail)
-    } catch {
-      return err
-    }
+  let route
+  try {
+    route = resolveMediaRoute(capability, input, media, input.env, runtimeContractIndex.snapshot)
+  } catch (err) {
+    throw enrichFailure(err, { recomputeFromCatalog: true })
   }
+  activeRoute = route
   if (capability === 'video' && route.providerId === 'omnimux' && input.effectiveVideoVersion !== undefined
     && input.effectiveVideoVersion !== findSnapshotModel(runtimeContractIndex.snapshot, route.modelId)?.effectiveVideo?.version) {
     throw enrichFailure(new OmnimuxError('unknown-group', '视频线路规则已更新，请核对当前选择'), { code: 'line_capability_changed' })
@@ -465,7 +503,7 @@ export async function executeOmnimuxMedia(capability, input) {
   const managedVideo = capability === 'video' && !isByok
     && guardPlan.model?.effectiveVideoVersion !== undefined
   const taskPath = taskPathFor(capability, route.modelId, gatewayProtocol)
-  if (managedVideo) assertEffectiveVideoRouteCurrent(route, plannedCatalog)
+  if (managedVideo) assertEffectiveVideoRouteCurrent(route, plannedCatalog, enrichFailure)
 
   const mappedInput = mapOmnimuxInput(capability, {
     prompt: guardPlan.prompt,
@@ -513,9 +551,9 @@ export async function executeOmnimuxMedia(capability, input) {
     })
   }
 
-  const accountView = managedVideo ? assertEffectiveVideoRouteCurrent(route, plannedCatalog) : undefined
+  const accountView = managedVideo ? assertEffectiveVideoRouteCurrent(route, plannedCatalog, enrichFailure) : undefined
   const auth = await resolveTaskAuth(route, input, accountView)
-  if (managedVideo) assertEffectiveVideoRouteCurrent(route, plannedCatalog)
+  if (managedVideo) assertEffectiveVideoRouteCurrent(route, plannedCatalog, enrichFailure)
 
   const wait = input.wait !== false
 
@@ -561,7 +599,7 @@ export async function executeOmnimuxMedia(capability, input) {
     )
   }
 
-  if (managedVideo) assertEffectiveVideoRouteCurrent(route, plannedCatalog)
+  if (managedVideo) assertEffectiveVideoRouteCurrent(route, plannedCatalog, enrichFailure)
   {
       pendingTaskRecord = createMediaTaskRecord({
         capability,
@@ -893,10 +931,11 @@ export async function finishMediaTask(capability, route, input) {
   return { mode: 'live', taskId: input.taskId, url }
 }
 
-function assertEffectiveVideoRouteCurrent(route, plannedCatalog) {
+function assertEffectiveVideoRouteCurrent(route, plannedCatalog, enrichFailure) {
   const view = resolveCurrentSnapshot()
   if (view.accountViewKey !== plannedCatalog.accountViewKey) {
-    throw new OmnimuxError('unknown-group', '账号已切换，请重新选择视频线路')
+    const err = new OmnimuxError('unknown-group', '账号已切换，请重新选择视频线路')
+    throw enrichFailure ? enrichFailure(err, { code: 'line_capability_changed', snapshot: view.snapshot }) : err
   }
   if (view.accountViewKey && typeof view.resolveGenerationKey !== 'function') {
     throw new OmnimuxError('needs-omnimux', '无法验证所选账号的生成服务密钥')
@@ -911,7 +950,8 @@ function assertEffectiveVideoRouteCurrent(route, plannedCatalog) {
     || !getModelChannelGroups(route.modelId, current).some((line) => line.wireGroup === wireGroup)
     || snapshotGroupRatio(current, wireGroup) !== snapshotGroupRatio(plannedSnapshot, wireGroup)
     || JSON.stringify(latest.billing) !== JSON.stringify(planned.billing)) {
-    throw new OmnimuxError('unknown-group', '视频线路的能力、权限或价格已变更，请重新选择后生成')
+    const err = new OmnimuxError('unknown-group', '视频线路的能力、权限或价格已变更，请重新选择后生成')
+    throw enrichFailure ? enrichFailure(err, { code: 'line_capability_changed', snapshot: current }) : err
   }
   return view
 }
