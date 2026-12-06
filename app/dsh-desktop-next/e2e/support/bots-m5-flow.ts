@@ -205,9 +205,25 @@ async function clickBotRow(page: Page, namePattern: RegExp): Promise<void> {
   await ensureLeftSidebarVisible(page)
   const row = page.locator('.omx-bots-tree .omx-bot-line > .omx-bot-session', { hasText: namePattern }).first()
   await row.waitFor({ state: 'visible', timeout: 15_000 })
+  const wasCurrent = (await row.getAttribute('aria-current')) === 'page'
+  const prevRightSession = await page.evaluate(
+    () => document.querySelector('[data-sidebar-right-session]:not([data-sidebar-right-panel]):not([hidden])')?.getAttribute('data-sidebar-right-session') ?? '',
+  )
   await row.click()
+  await page.waitForFunction(
+    ({ expectChange, previousId }) => {
+      const activeRight = document.querySelector('[data-sidebar-right-session]:not([data-sidebar-right-panel]):not([hidden])')
+      if (!activeRight) return false
+      const activeId = activeRight.getAttribute('data-sidebar-right-session') ?? ''
+      if (!activeId) return false
+      if (expectChange && previousId && activeId === previousId) return false
+      return !document.querySelector('[data-phase="settling"]')
+    },
+    { expectChange: !wasCurrent, previousId: prevRightSession },
+    { timeout: 15_000 },
+  )
   await page.locator('[data-composer-card] [contenteditable="true"]').first().waitFor({ state: 'visible', timeout: 15_000 })
-  await page.waitForTimeout(150)
+  await page.waitForTimeout(250)
 }
 
 async function assertIconSpriteHealthy(page: Page, scopeSelector: string): Promise<number> {
@@ -1073,6 +1089,16 @@ export async function runBotsM5ParityFlow(
   await session.dismissPreviewNoticeIfPresent()
   await session.page.locator('#omnimux-nav-rail[data-omnimux-nav-rail="1"]').waitFor({ state: 'visible', timeout: 30_000 })
   await session.page.locator('.omx-bots-tree').waitFor({ state: 'visible', timeout: 20_000 })
+  await session.page.waitForFunction(
+    () => {
+      const activeRight = document.querySelector('[data-sidebar-right-session]:not([data-sidebar-right-panel]):not([hidden])')
+      return Boolean(activeRight?.getAttribute('data-sidebar-right-session')) && !document.querySelector('[data-phase="settling"]')
+    },
+    undefined,
+    { timeout: 25_000 },
+  )
+  await session.page.locator('[data-composer-card] [contenteditable="true"]').first().waitFor({ state: 'visible', timeout: 25_000 })
+  await session.page.waitForTimeout(600)
 
   const postKillArchives = await fetchPrivateArchives(session.page)
   assert.equal(postKillArchives.length, 1, 'privateArchives must survive SIGKILL relaunch')
