@@ -125,7 +125,7 @@ function buildTargetNode(kind: MultiSelectFanInTargetKind, position: { x: number
 }
 
 export function resolveMultiSelectFanInOptions(selectedNodes: readonly CanvasNode[]): MultiSelectFanInOption[] {
-  const regular = selectedNodes.filter((node) => node.type !== 'group');
+  const regular = selectedNodes.filter((node) => node.type !== 'group' && node.type !== 'comfy-page');
   if (regular.length < 2) return [];
 
   return FAN_IN_CANDIDATES.map((candidate) => {
@@ -153,7 +153,7 @@ export function planMultiSelectFanInMutation(args: {
   allNodes?: readonly CanvasNode[];
 }): { addNodes: CanvasNode[]; addEdges: CanvasEdgeDraft[]; newNodeId: string } | null {
   const absSelected = withAbsolutePositions(
-    args.selectedNodes.filter((n) => n.type !== 'group'),
+    args.selectedNodes.filter((n) => n.type !== 'group' && n.type !== 'comfy-page'),
     args.allNodes ?? args.selectedNodes,
   );
   const regular = sortNodesDeterministically(absSelected);
@@ -305,7 +305,12 @@ export function planQuickConnectEdges(
   allNodes: readonly CanvasNode[],
   allEdges: readonly Edge[],
 ): { addEdges: CanvasEdgeDraft[]; rejectedCount: number } {
-  const regular = [...selectedNodes.filter((n) => n.type !== 'group')].sort((a, b) => {
+  const regular = [
+    ...withAbsolutePositions(
+      selectedNodes.filter((n) => n.type !== 'group' && n.type !== 'comfy-page'),
+      allNodes,
+    ),
+  ].sort((a, b) => {
     const ax = Number.isFinite(a.position?.x) ? a.position.x : 0;
     const bx = Number.isFinite(b.position?.x) ? b.position.x : 0;
     if (ax !== bx) return ax - bx;

@@ -9,7 +9,7 @@ import {
   resolveSelectedRightHandleAnchors,
   withAbsolutePositions,
 } from './planMultiSelectDragConnect.ts';
-import { planMultiSelectFanInMutation } from './planMultiSelectActions.ts';
+import { planMultiSelectFanInMutation, planQuickConnectEdges, resolveMultiSelectFanInOptions } from './planMultiSelectActions.ts';
 import { validateConnectionDetailed } from './connectionValidator.ts';
 import { resolveSpawnNodeDimensions } from './nodeVisualMath.ts';
 
@@ -276,4 +276,24 @@ test('resolveMultiSelectDropSpawnPosition: vertically centers new node left hand
     x: 740,
     y: Math.round(380 - clipDims.height / 2),
   });
+});
+
+test('planQuickConnectEdges & comfy-page parity: uses absolute group coords and excludes comfy-page ports', () => {
+  const grpLeft = { id: 'grp-l', type: 'group', position: { x: 600, y: 0 }, data: {} };
+  const groupedChild = materialNode('grouped-src', 'text', 20, 100, { content: 'hi' }, { parentId: 'grp-l' });
+  const ungroupedLeft = materialNode('left-img', 'image', 100, 100, { mediaUrl: 'a.png' });
+  const ungroupedMid = materialNode('mid-img', 'image', 360, 100, { mediaUrl: 'b.png' });
+  const allNodes = [grpLeft, groupedChild, ungroupedLeft, ungroupedMid];
+
+  // Raw groupedChild.position.x (20) would incorrectly put groupedChild left of ungroupedLeft (100);
+  // with absolute position (620), groupedChild is the rightmost sink (620 > 360).
+  const quick = planQuickConnectEdges([groupedChild, ungroupedLeft, ungroupedMid], allNodes, []);
+  assert.deepEqual(
+    quick.addEdges.map((e) => `${e.source}->${e.target}`),
+    ['left-img->grouped-src', 'mid-img->grouped-src'],
+  );
+
+  const comfy = { id: 'comfy-1', type: 'comfy-page', position: { x: 100, y: 400 }, data: {} };
+  assert.deepEqual(resolveMultiSelectFanInOptions([ungroupedLeft, comfy]), []);
+  assert.equal(planMultiSelectFanInMutation({ selectedNodes: [ungroupedLeft, comfy], targetKind: 'video' }), null);
 });

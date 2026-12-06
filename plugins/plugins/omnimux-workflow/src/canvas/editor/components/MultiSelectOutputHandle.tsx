@@ -44,10 +44,15 @@ export interface MultiSelectOutputHandleProps {
 }
 
 const DRAG_INTENT_THRESHOLD = 4;
+// .wf-action-menu has content width 278px + 12px horizontal padding + 2px border = 292px rendered.
+const ACTION_MENU_BORDER_BOX_EXTRA = 14;
+const ACTION_MENU_RENDERED_WIDTH = 278 + ACTION_MENU_BORDER_BOX_EXTRA;
+const ACTION_MENU_EDGE_PADDING = 12;
 
 interface MenuState {
   open: boolean;
   mode: 'click' | 'drop';
+  align: 'start' | 'end';
   x: number;
   y: number;
   dropFlowPos: { x: number; y: number } | null;
@@ -73,10 +78,28 @@ interface DragGestureState {
 const CLOSED_MENU_STATE: MenuState = {
   open: false,
   mode: 'click',
+  align: 'start',
   x: 0,
   y: 0,
   dropFlowPos: null,
 };
+
+function resolveMenuPlacement(
+  anchorLeft: number,
+  anchorRight: number,
+  anchorTop: number,
+  horizontalGap: number,
+): { align: 'start' | 'end'; x: number; y: number } {
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1440;
+  const fitsRight = anchorRight + horizontalGap + ACTION_MENU_RENDERED_WIDTH + ACTION_MENU_EDGE_PADDING <= vw;
+  if (fitsRight) {
+    return { align: 'start', x: anchorRight + horizontalGap, y: anchorTop };
+  }
+  const fitsLeft = anchorLeft - horizontalGap - ACTION_MENU_RENDERED_WIDTH >= ACTION_MENU_EDGE_PADDING;
+  return fitsLeft
+    ? { align: 'end', x: anchorLeft - horizontalGap - ACTION_MENU_BORDER_BOX_EXTRA, y: anchorTop }
+    : { align: 'start', x: anchorRight + horizontalGap, y: anchorTop };
+}
 
 function pointerIdOf(event: { pointerId?: number }): number {
   return typeof event.pointerId === 'number' && Number.isFinite(event.pointerId) ? event.pointerId : 0;
@@ -107,14 +130,18 @@ export const MultiSelectOutputHandle: React.FC<MultiSelectOutputHandleProps> = m
   const cleanupTrailingClickRef = useRef<(() => void) | null>(null);
   const lastHoverNotifiedRef = useRef<{ nodeId: string; compatibility: MultiSelectDropCompatibility } | null>(null);
 
+  const connectableSelectedNodes = useMemo(
+    () => selectedNodes.filter((n) => n.type !== 'group' && n.type !== 'comfy-page'),
+    [selectedNodes],
+  );
   const liveNodes = useMemo(
-    () => (allNodes && allNodes.length > 0 ? allNodes : selectedNodes),
-    [allNodes, selectedNodes],
+    () => (allNodes && allNodes.length > 0 ? allNodes : connectableSelectedNodes),
+    [allNodes, connectableSelectedNodes],
   );
   const liveEdges = useMemo(() => allEdges ?? [], [allEdges]);
 
   const latestPropsRef = useRef({
-    selectedNodes,
+    selectedNodes: connectableSelectedNodes,
     liveNodes,
     liveEdges,
     hiddenNodeIds,
@@ -124,7 +151,7 @@ export const MultiSelectOutputHandle: React.FC<MultiSelectOutputHandleProps> = m
     onHoverTargetChange,
   });
   latestPropsRef.current = {
-    selectedNodes,
+    selectedNodes: connectableSelectedNodes,
     liveNodes,
     liveEdges,
     hiddenNodeIds,
@@ -215,26 +242,54 @@ export const MultiSelectOutputHandle: React.FC<MultiSelectOutputHandleProps> = m
     }, 0);
   }, []);
 
+  const cleanupEscapeTrailingRef = useRef<(() => void) | null>(null);
+
+  const armPostEscapePointerGuard = useCallback((pointerId: number) => {
+    cleanupEscapeTrailingRef.current?.();
+    const onReleaseAfterCancel = (upEvent: PointerEvent) => {
+      if (pointerIdOf(upEvent) !== pointerId) return;
+      cleanupEscapeTrailingRef.current?.();
+      scheduleClickReset();
+    };
+    window.addEventListener('pointerup', onReleaseAfterCancel, true);
+    window.addEventListener('pointercancel', onReleaseAfterCancel, true);
+    const safetyTimer = setTimeout(() => {
+      cleanupEscapeTrailingRef.current?.();
+    }, 5000);
+    cleanupEscapeTrailingRef.current = () => {
+      window.removeEventListener('pointerup', onReleaseAfterCancel, true);
+      window.removeEventListener('pointercancel', onReleaseAfterCancel, true);
+      clearTimeout(safetyTimer);
+      cleanupEscapeTrailingRef.current = null;
+    };
+  }, [scheduleClickReset]);
+
   const cancelActiveGesture = useCallback(() => {
+    const active = gestureRef.current;
     cleanupWindowListeners();
     gestureRef.current = null;
+    if (active) {
+      armPostEscapePointerGuard(active.pointerId);
+    }
     setPreview((prev) => (prev?.phase === 'dragging' ? null : prev));
     emitHoverTarget(null);
-  }, [cleanupWindowListeners, emitHoverTarget]);
+  }, [armPostEscapePointerGuard, cleanupWindowListeners, emitHoverTarget]);
 
   useEffect(() => {
-    if (!visible || selectedNodes.length < 2) {
+    if (!visible || connectableSelectedNodes.length < 2) {
       cleanupWindowListeners();
+      cleanupEscapeTrailingRef.current?.();
       gestureRef.current = null;
       setMenuState(CLOSED_MENU_STATE);
       setPreview(null);
       emitHoverTarget(null);
     }
-  }, [visible, selectedNodes.length, cleanupWindowListeners, emitHoverTarget]);
+  }, [visible, connectableSelectedNodes.length, cleanupWindowListeners, emitHoverTarget]);
 
   useEffect(() => {
     return () => {
       cleanupWindowListeners();
+      cleanupEscapeTrailingRef.current?.();
       cleanupTrailingClickRef.current?.();
       if (clickResetTimerRef.current !== null) {
         clearTimeout(clickResetTimerRef.current);
@@ -248,25 +303,26 @@ export const MultiSelectOutputHandle: React.FC<MultiSelectOutputHandleProps> = m
   }, [cleanupWindowListeners]);
 
   const fanInOptions = useMemo<CanvasNodeActionMenuOption[]>(() => {
-    if (!visible || selectedNodes.length < 2) return [];
-    return resolveMultiSelectFanInOptions(selectedNodes).map((opt) => ({
+    if (!visible || connectableSelectedNodes.length < 2) return [];
+    return resolveMultiSelectFanInOptions(connectableSelectedNodes).map((opt) => ({
       key: opt.key,
       label: t(opt.labelKey as any),
       description: opt.disabled ? t('multiSelect.fanIn.incompatible') : t(opt.descKey as any),
       icon: opt.icon,
       disabled: opt.disabled,
     }));
-  }, [selectedNodes, t, visible]);
+  }, [connectableSelectedNodes, t, visible]);
 
   const menuTitle = useMemo(() => {
-    const count = selectedNodes.length;
+    const count = connectableSelectedNodes.length;
     return t('multiSelect.fanIn.titleWithCount').replace('{count}', String(count));
-  }, [selectedNodes.length, t]);
+  }, [connectableSelectedNodes.length, t]);
 
   const openClickMenuFromButton = useCallback((btn: HTMLElement | null) => {
     const rect = btn?.getBoundingClientRect?.();
-    const x = rect ? rect.right + 8 : position.x + 22;
-    const y = rect ? rect.top - 12 : position.y - 12;
+    const placement = rect
+      ? resolveMenuPlacement(rect.left, rect.right, rect.top - 12, 8)
+      : resolveMenuPlacement(position.x - 14, position.x + 14, position.y - 12, 8);
     setPreview(null);
     setMenuState((prev) => {
       if (prev.open && prev.mode === 'click') {
@@ -275,8 +331,9 @@ export const MultiSelectOutputHandle: React.FC<MultiSelectOutputHandleProps> = m
       return {
         open: true,
         mode: 'click',
-        x,
-        y,
+        align: placement.align,
+        x: placement.x,
+        y: placement.y,
         dropFlowPos: null,
       };
     });
@@ -287,9 +344,10 @@ export const MultiSelectOutputHandle: React.FC<MultiSelectOutputHandleProps> = m
       if (event.button !== 0) return;
       stopToolbarNativeEvent(event);
       event.preventDefault();
-      if (!visible || selectedNodes.length < 2) return;
+      if (!visible || connectableSelectedNodes.length < 2) return;
 
       cleanupWindowListeners();
+      cleanupEscapeTrailingRef.current?.();
       const pid = pointerIdOf(event);
       const startFlow = resolveFlowPoint(event.clientX, event.clientY);
 
@@ -385,12 +443,14 @@ export const MultiSelectOutputHandle: React.FC<MultiSelectOutputHandleProps> = m
 
         const clientX = hasUpCoords ? upEvent.clientX : active.latestClientX;
         const clientY = hasUpCoords ? upEvent.clientY : active.latestClientY;
+        const dropPlacement = resolveMenuPlacement(clientX, clientX, clientY - 12, 18);
         setPreview({ phase: 'frozen', endpointFlow: dropFlowPos, hit: null });
         setMenuState({
           open: true,
           mode: 'drop',
-          x: clientX + 18,
-          y: clientY - 12,
+          align: dropPlacement.align,
+          x: dropPlacement.x,
+          y: dropPlacement.y,
           dropFlowPos,
         });
       };
@@ -406,6 +466,7 @@ export const MultiSelectOutputHandle: React.FC<MultiSelectOutputHandleProps> = m
         if (gestureRef.current?.dragIntent) {
           keyEvent.preventDefault();
           keyEvent.stopPropagation();
+          keyEvent.stopImmediatePropagation?.();
         }
         cancelActiveGesture();
       };
@@ -424,7 +485,7 @@ export const MultiSelectOutputHandle: React.FC<MultiSelectOutputHandleProps> = m
     },
     [
       visible,
-      selectedNodes.length,
+      connectableSelectedNodes.length,
       cleanupWindowListeners,
       resolveFlowPoint,
       emitHoverTarget,
@@ -435,8 +496,8 @@ export const MultiSelectOutputHandle: React.FC<MultiSelectOutputHandleProps> = m
   );
 
   const previewRender = useMemo(() => {
-    if (!preview || !visible || selectedNodes.length < 2) return null;
-    const anchors = resolveSelectedRightHandleAnchors(selectedNodes, liveNodes);
+    if (!preview || !visible || connectableSelectedNodes.length < 2) return null;
+    const anchors = resolveSelectedRightHandleAnchors(connectableSelectedNodes, liveNodes);
     const targetPx = toContainerPx(preview.endpointFlow);
     const paths = anchors.map((anchor) => {
       const sourcePx = toContainerPx({ x: anchor.x, y: anchor.y });
@@ -455,9 +516,9 @@ export const MultiSelectOutputHandle: React.FC<MultiSelectOutputHandleProps> = m
       paths,
       compatibility: preview.hit?.compatibility ?? null,
     };
-  }, [preview, visible, selectedNodes, liveNodes, toContainerPx]);
+  }, [preview, visible, connectableSelectedNodes, liveNodes, toContainerPx]);
 
-  if (!visible || selectedNodes.length < 2) return null;
+  if (!visible || connectableSelectedNodes.length < 2) return null;
 
   const isHandleHiddenForPreview = preview !== null;
   const pathStateClass = previewRender?.compatibility === 'invalid'
@@ -530,6 +591,7 @@ export const MultiSelectOutputHandle: React.FC<MultiSelectOutputHandleProps> = m
         visible={menuState.open}
         x={menuState.x}
         y={menuState.y}
+        align={menuState.align}
         title={menuTitle}
         options={fanInOptions}
         anchorRef={menuState.mode === 'click' ? handleBtnRef : undefined}

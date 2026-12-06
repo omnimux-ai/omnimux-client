@@ -329,9 +329,13 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     if (selectedRegularNodes.length < 2) {
       return { toolbar: { x: 0, y: 0 }, handle: { x: 0, y: 0 }, viewport: fallbackViewport };
     }
+    const flowNodesForBounds =
+      typeof reactFlowInstance?.getNodes === 'function'
+        ? reactFlowInstance.getNodes()
+        : selectedRegularNodes;
     const absSelectedNodes = withAbsolutePositions(
       selectedRegularNodes as unknown as CanvasNode[],
-      useCanvasStore.getState().nodes as unknown as CanvasNode[],
+      flowNodesForBounds as unknown as CanvasNode[],
     );
     const bounds = calculateGroupBounds(absSelectedNodes, 0);
     const flowCenterX = bounds.x + bounds.width / 2;
@@ -386,8 +390,12 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   );
 
   const clipPlan = useMemo(
-    () => planQuickSendToClip(selectedRegularNodes as unknown as CanvasNode[]),
-    [selectedRegularNodes],
+    () =>
+      planQuickSendToClip(
+        selectedRegularNodes as unknown as CanvasNode[],
+        nodes as unknown as CanvasNode[],
+      ),
+    [selectedRegularNodes, nodes],
   );
 
   useCanvasDismissLayer({
@@ -1167,7 +1175,6 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       if (freshPlan.compatibility === 'invalid' || freshPlan.addEdges.length === 0) {
         const message = t(rejectReasonKey(freshPlan.reasonCode));
         publishStructureReject(message);
-        toast.warning(message);
         return;
       }
 
@@ -1185,7 +1192,6 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       if (applied.status !== 'allowed') {
         const message = t(rejectReasonKey(applied.reasonCode));
         publishStructureReject(message);
-        toast.warning(message);
         return;
       }
 

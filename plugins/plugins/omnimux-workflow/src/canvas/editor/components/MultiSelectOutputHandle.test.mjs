@@ -8,7 +8,6 @@ import { build } from 'esbuild';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const requireHub = createRequire(join(here, '../../../../../package.json'));
-const workflowPkgRequire = createRequire(join(here, '../../../../package.json'));
 const { JSDOM } = requireHub('jsdom');
 
 const bundle = await build({
@@ -180,24 +179,45 @@ test('MultiSelectOutputHandle click with jitter < 4px reliably opens count-title
     const handleBtn = env.mockHandleRect();
     assert.ok(handleBtn, 'handle button should mount');
 
-    // Press, slight 2px jitter (< 4px threshold), release, followed by native browser click
+    // Press, slight 2px jitter (< 4px threshold), release off button onto canvas stage
+    // (Chromium suppresses native click on button and instead fires click on backdrop .wf-canvas-editor).
+    let stageClickLeaked = false;
+    env.stage.addEventListener('click', () => {
+      stageClickLeaked = true;
+    });
     env.api.act(() => {
       env.pointerEvent(handleBtn, 'pointerdown', { pointerId: 1, clientX: 430, clientY: 214 });
       env.pointerEvent(env.win, 'pointermove', { pointerId: 1, clientX: 432, clientY: 215 });
       env.pointerEvent(env.win, 'pointerup', { pointerId: 1, clientX: 432, clientY: 215 });
-      env.pointerEvent(handleBtn, 'click', { clientX: 432, clientY: 215 });
+      env.pointerEvent(env.stage, 'click', { clientX: 432, clientY: 215 });
     });
+    assert.equal(stageClickLeaked, false, 'trailing backdrop click must be swallowed');
 
     const menu = env.win.document.querySelector('[data-testid="canvas-node-action-menu"]');
-    assert.ok(menu, 'action menu must open on pointerup < 4px and stay open across trailing native click');
+    assert.ok(menu, 'action menu must open on pointerup < 4px even when pointer drifts off button');
     assert.match(menu.textContent, /引用选中的 2 个节点/);
 
     // Audio item must be disabled because image + video mix is incompatible with audio
     const audioItem = menu.querySelector('[data-testid="menu-item-audio"]');
     assert.equal(audioItem?.disabled, true);
 
-    // Click compatible video option
-    const videoItem = menu.querySelector('[data-testid="menu-item-video"]');
+    // Wait next macrotask for click suppression reset, then second click toggles menu closed
+    await new Promise((r) => setTimeout(r, 15));
+    env.api.act(() => {
+      env.pointerEvent(handleBtn, 'pointerdown', { pointerId: 10, clientX: 430, clientY: 214 });
+      env.pointerEvent(env.win, 'pointerup', { pointerId: 10, clientX: 430, clientY: 214 });
+    });
+    assert.equal(env.win.document.querySelector('[data-testid="canvas-node-action-menu"]'), null);
+
+    // Re-open via pointer click and pick compatible video option
+    await new Promise((r) => setTimeout(r, 15));
+    env.api.act(() => {
+      env.pointerEvent(handleBtn, 'pointerdown', { pointerId: 11, clientX: 430, clientY: 214 });
+      env.pointerEvent(env.win, 'pointerup', { pointerId: 11, clientX: 430, clientY: 214 });
+    });
+    const reopened = env.win.document.querySelector('[data-testid="canvas-node-action-menu"]');
+    assert.ok(reopened);
+    const videoItem = reopened.querySelector('[data-testid="menu-item-video"]');
     env.api.act(() => {
       videoItem.click();
     });
@@ -289,7 +309,7 @@ test('MultiSelectOutputHandle drag >= 4px renders converging Bezier preview, sna
   }
 });
 
-test('MultiSelectOutputHandle blank-canvas drop freezes preview + opens creation menu, Escape cancels, and selecting spawns at drop point', () => {
+test('MultiSelectOutputHandle blank-canvas drop freezes preview + opens creation menu, Escape cancels, and selecting spawns at drop point', async () => {
   const env = setupDom();
   const nodes = makeFixtureNodes();
   const selections = [];
@@ -337,14 +357,70 @@ test('MultiSelectOutputHandle blank-canvas drop freezes preview + opens creation
     const menu = env.win.document.querySelector('[data-testid="canvas-node-action-menu"]');
     assert.ok(menu, 'creation menu must open at blank drop location');
 
-    // Escape closes menu AND clears frozen preview
+    // Press Escape dismisses menu AND clears frozen preview
     env.api.act(() => {
       env.win.dispatchEvent(new env.win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     });
     assert.equal(env.win.document.querySelector('[data-testid="canvas-node-action-menu"]'), null);
     assert.equal(env.win.document.querySelector('[data-testid="wf-multi-connect-preview"]'), null);
 
+    // Mid-drag Escape cancels preview AND keeps physical pointerup/LCA click guarded against clearSelection
+    let midEscBackdropLeaked = false;
+    const onMidEscClick = () => {
+      midEscBackdropLeaked = true;
+    };
+    env.stage.addEventListener('click', onMidEscClick);
+    env.api.act(() => {
+      env.pointerEvent(handleBtn, 'pointerdown', { pointerId: 30, clientX: 430, clientY: 214 });
+      env.pointerEvent(env.win, 'pointermove', { pointerId: 30, clientX: 520, clientY: 240 });
+    });
+    assert.ok(env.win.document.querySelector('[data-testid="wf-multi-connect-preview"]'));
+    env.api.act(() => {
+      env.win.dispatchEvent(new env.win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    assert.equal(env.win.document.querySelector('[data-testid="wf-multi-connect-preview"]'), null);
+    env.api.act(() => {
+      env.pointerEvent(env.win, 'pointerup', { pointerId: 30, clientX: 520, clientY: 240 });
+      env.pointerEvent(env.stage, 'click', { clientX: 520, clientY: 240 });
+    });
+    env.stage.removeEventListener('click', onMidEscClick);
+    assert.equal(midEscBackdropLeaked, false, 'physical pointerup after mid-drag Escape must swallow trailing click');
+
+    // Drag to blank canvas again and verify outside-pointer click dismisses menu + frozen preview
+    await new Promise((r) => setTimeout(r, 15));
+    env.api.act(() => {
+      env.pointerEvent(handleBtn, 'pointerdown', { pointerId: 31, clientX: 430, clientY: 214 });
+      env.pointerEvent(env.win, 'pointermove', { pointerId: 31, clientX: 540, clientY: 500 });
+      env.pointerEvent(env.win, 'pointerup', { pointerId: 31, clientX: 540, clientY: 500 });
+    });
+    assert.ok(env.win.document.querySelector('[data-testid="canvas-node-action-menu"]'));
+    assert.ok(env.win.document.querySelector('[data-testid="wf-multi-connect-preview"]'));
+    await new Promise((r) => setTimeout(r, 15));
+    env.api.act(() => {
+      env.pointerEvent(env.stage, 'pointerdown', { pointerId: 32, clientX: 100, clientY: 100 });
+    });
+    assert.equal(env.win.document.querySelector('[data-testid="canvas-node-action-menu"]'), null);
+    assert.equal(env.win.document.querySelector('[data-testid="wf-multi-connect-preview"]'), null);
+
+    // Narrow 640px blank drop near right edge flips menu leftward (left < clientX - 278) without overlapping + badge
+    Object.defineProperty(env.win, 'innerWidth', { value: 640, configurable: true });
+    await new Promise((r) => setTimeout(r, 15));
+    env.api.act(() => {
+      env.pointerEvent(handleBtn, 'pointerdown', { pointerId: 33, clientX: 430, clientY: 214 });
+      env.pointerEvent(env.win, 'pointermove', { pointerId: 33, clientX: 500, clientY: 320 });
+      env.pointerEvent(env.win, 'pointerup', { pointerId: 33, clientX: 500, clientY: 320 });
+    });
+    const narrowMenu = env.win.document.querySelector('[data-testid="canvas-node-action-menu"]');
+    assert.ok(narrowMenu);
+    const narrowMenuLeft = parseFloat(narrowMenu.style.left);
+    assert.ok(narrowMenuLeft + 292 <= 486, `menu (${narrowMenuLeft}..${narrowMenuLeft + 292}) should flip left of + at 500px`);
+    env.api.act(() => {
+      env.win.dispatchEvent(new env.win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    Object.defineProperty(env.win, 'innerWidth', { value: 1440, configurable: true });
+
     // Drag to blank canvas again and choose video_composition
+    await new Promise((r) => setTimeout(r, 15));
     env.api.act(() => {
       env.pointerEvent(handleBtn, 'pointerdown', { pointerId: 4, clientX: 430, clientY: 214 });
       env.pointerEvent(env.win, 'pointermove', { pointerId: 4, clientX: 520, clientY: 500 });
@@ -366,10 +442,90 @@ test('MultiSelectOutputHandle blank-canvas drop freezes preview + opens creation
   }
 });
 
-test('CSS contracts: .wf-action-menu raises z-index to 9999 and multi-connect rules remain neutral & opaque', () => {
+test('MultiSelectOutputHandle scales preview under non-identity viewport and forwards partial drops', () => {
+  const env = setupDom();
+  const imgNode = {
+    id: 'img-1',
+    type: 'material',
+    selected: true,
+    position: { x: 0, y: 0 },
+    measured: { width: 300, height: 200 },
+    data: { materialType: 'image', nodeKind: 'generate' },
+  };
+  const vidNode = {
+    id: 'vid-2',
+    type: 'material',
+    selected: true,
+    position: { x: 0, y: 300 },
+    measured: { width: 300, height: 200 },
+    data: { materialType: 'video', nodeKind: 'generate' },
+  };
+  const imgTarget = {
+    id: 'img-target',
+    type: 'material',
+    selected: false,
+    position: { x: 500, y: 100 },
+    measured: { width: 300, height: 200 },
+    data: { materialType: 'image', nodeKind: 'generate' },
+  };
+  const drops = [];
+  const vp = { x: 100, y: 50, zoom: 1.5 };
+
+  try {
+    env.api.act(() => {
+      env.root.render(
+        env.api.createElement(env.api.MultiSelectOutputHandle, {
+          visible: true,
+          selectedNodes: [imgNode, vidNode],
+          allNodes: [imgNode, vidNode, imgTarget],
+          allEdges: [],
+          position: { x: 566, y: 350 },
+          viewport: vp,
+          screenToFlowPosition: (p) => ({ x: (p.x - vp.x) / vp.zoom, y: (p.y - vp.y) / vp.zoom }),
+          onSelectTarget: () => {},
+          onDropOnNode: (hit) => drops.push(hit),
+        }),
+      );
+    });
+
+    const handleBtn = env.mockHandleRect();
+    // Move onto imgTarget left handle flow (500, 200) -> screen (100 + 500*1.5, 50 + 200*1.5) = (850, 350)
+    env.api.act(() => {
+      env.pointerEvent(handleBtn, 'pointerdown', { pointerId: 40, clientX: 566, clientY: 350 });
+      env.pointerEvent(env.win, 'pointermove', { pointerId: 40, clientX: 850, clientY: 350 });
+    });
+
+    const endpoint = env.win.document.querySelector('[data-testid="wf-multi-connect-endpoint"]');
+    assert.equal(endpoint.style.left, '850px');
+    assert.equal(endpoint.style.top, '350px');
+
+    env.api.act(() => {
+      env.pointerEvent(env.win, 'pointerup', { pointerId: 40, clientX: 850, clientY: 350 });
+    });
+    assert.equal(drops.length, 1);
+    assert.equal(drops[0].nodeId, 'img-target');
+    assert.equal(drops[0].compatibility, 'partial');
+    assert.equal(drops[0].connectedCount, 1);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('CSS contracts: .wf-action-menu z-index 9999, canvas clips endpoints, neutral tokens, single reject notice', () => {
   const actionMenuMatch = componentsCss.match(/\.wf-action-menu\s*\{[^}]*\}/);
   assert.ok(actionMenuMatch, '.wf-action-menu rule must exist');
   assert.match(actionMenuMatch[0], /z-index:\s*9999\s*;/);
+
+  const canvasEditorMatch = componentsCss.match(/\.wf-canvas-editor\s*\{[^}]*\}/);
+  assert.ok(canvasEditorMatch, '.wf-canvas-editor rule must exist');
+  assert.match(canvasEditorMatch[0], /overflow:\s*hidden\s*;/);
+
+  const canvasEditorSrc = readFileSync(join(here, '../CanvasEditor.tsx'), 'utf8');
+  const dropFnStart = canvasEditorSrc.indexOf('const handleMultiSelectDropOnNode');
+  const dropFnEnd = canvasEditorSrc.indexOf('const handleQuickConnect');
+  const dropFnSrc = canvasEditorSrc.slice(dropFnStart, dropFnEnd);
+  assert.match(dropFnSrc, /publishStructureReject/);
+  assert.doesNotMatch(dropFnSrc, /toast\.warning/, 'drop rejection must emit single CanvasNoticeHost notice');
 
   const sliceStart = componentsCss.indexOf('.wf-multi-select-handle--dragging');
   const sliceEnd = componentsCss.indexOf('.wf-cursor-spawn-popover');

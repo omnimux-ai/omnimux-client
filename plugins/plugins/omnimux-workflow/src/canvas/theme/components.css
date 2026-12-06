@@ -7098,6 +7098,7 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-edge-disconnect__button:focus-visib
 /* ==================== 分组 / 多选工具栏 / 模板弹窗 ==================== */
 .wf-canvas-editor {
   container: workflow-canvas / inline-size;
+  overflow: hidden;
 }
 
 .wf-group-header-pill .wf-group-header-pill__ungroup {

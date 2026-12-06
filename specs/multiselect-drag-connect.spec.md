@@ -41,19 +41,19 @@ Related Issue: `#687`
 
 ### 多选 `+` 手柄点击微移响应与菜单防遮挡
 
-- 输入范围：画布选中 ≥2 个非分组节点，`pointerdown` 后经历 `0px` 与 `< 4px` 微小位移释放，以及 `.wf-action-menu` 传送到 `document.body` 的层级规则。
-- 性质：点击（位移 `< 4px`）始终在旁侧打开 `[data-testid="canvas-node-action-menu"]` 且不被后续原生 `click` 误关，`.wf-action-menu` 具备 `z-index: 9999`；位移 `>= 4px` 则无缝切入多线汇聚拖拽预览。
+- 输入范围：画布选中 ≥2 个非分组节点，`pointerdown` 后经历 `0px` 与 `< 4px` 微小位移释放（含 Chromium 把 `click` 派发给祖先 `.wf-canvas-editor` 的场景）、拖拽中按 `Escape` 后物理松手，以及 `.wf-action-menu` 传送至 `document.body` 的层级规则。
+- 性质：点击（位移 `< 4px`）在旁侧打开 `[data-testid="canvas-node-action-menu"]` 并吞掉祖先背景误触发的 `click`、二次点击可靠收起、`.wf-action-menu` 具备 `z-index: 9999`、`.wf-canvas-editor` 裁剪溢出、`640px` 窄屏自动左翻不遮挡 `+` 徽章；拖拽 `>= 4px` 展示汇聚曲线，拖拽中 `Escape` 不清选。
 - 属性用例：`plugins/plugins/omnimux-workflow/src/canvas/editor/components/MultiSelectOutputHandle.test.mjs`
-- 撤回后失败：运行 `node --import plugins/plugins/omnimux-workflow/test-setup.mjs --test plugins/plugins/omnimux-workflow/src/canvas/editor/components/MultiSelectOutputHandle.test.mjs`，撤回 `pointerup` 开启分支及 `.wf-action-menu` 层级提升后，`click with jitter < 4px` 用例因菜单实际值为 `null` 失败，`CSS contracts` 用例因正则 `/z-index:\s*9999\s*;/` 实际匹配到 `z-index: 1000` 失败。
-- 恢复后通过：同一命令与输入 4 项用例全部通过（exit 0）。
+- 撤回后失败：运行 `node --import plugins/plugins/omnimux-workflow/test-setup.mjs --test plugins/plugins/omnimux-workflow/src/canvas/editor/components/MultiSelectOutputHandle.test.mjs`，撤回 `handlePointerDown` 绑定及 `.wf-action-menu` 层级提升后，5 项用例全部失败（`trailing backdrop click must be swallowed` 实测 `true !== false`，`converging SVG preview should appear` 实测 `null`，`z-index: 9999` 实测匹配到 `z-index: 1000`）。
+- 恢复后通过：同一命令与输入 5 项用例全部通过（exit 0）。
 
 ### 分组内多选子节点绝对坐标与汇聚锚点投影
 
-- 输入范围：包含单层/嵌套 `parentId` 分组父链与循环 `parentId` 边界的多选节点集合，涵盖右侧输出句柄定位、左侧输入桩吸附、空白释放建模落点及 4 类素材（`text`/`image`/`video`/`audio`）两两组合对各类目标节点的顺序批量连线校验。
-- 性质：分组子节点的包围盒、右侧句柄起点、左侧目标锚点均精确累加祖先偏移且受环路保护；批量连线产出边的每一条都在顺序累加上严格满足 `validateConnectionDetailed` 且无自环/重边。
+- 输入范围：包含单层/嵌套 `parentId` 分组父链与循环 `parentId` 边界的多选节点集合、`comfy-page` 无端口节点过滤、同文件兄弟路径 `planQuickConnectEdges`（⌘L），以及 4 类素材（`text`/`image`/`video`/`audio`）两两组合对各类目标节点的顺序批量连线校验。
+- 性质：分组子节点的包围盒、右侧句柄起点、左侧目标锚点与 ⌘L 连线顺序均精确累加祖先偏移且受环路保护，`comfy-page` 统一被排除于端口连接之外，批量连线产出边均严格满足 `validateConnectionDetailed`。
 - 属性用例：`plugins/plugins/omnimux-workflow/src/canvas/editor/utils/planMultiSelectDragConnect.test.mjs`
 - 撤回后失败：运行 `node --import plugins/plugins/omnimux-workflow/test-setup.mjs --test plugins/plugins/omnimux-workflow/src/canvas/editor/utils/planMultiSelectDragConnect.test.mjs`，撤回 `resolveAbsoluteNodePosition` 的 `parentId` 祖先偏移累加后，分组内节点投影实际返回 `{ x: 20, y: 30 }`（预期 `{ x: 560, y: 290 }`），右侧句柄实际返回 `[{ x: 370, y: 150 }, ...]`（预期 `[{ x: 770, y: 250 }, ...]`）触发断言失败。
-- 恢复后通过：同一命令与输入 6 项用例全部通过（exit 0）。
+- 恢复后通过：同一命令与输入 7 项用例全部通过（exit 0）。
 
 ## Counting scope
 
