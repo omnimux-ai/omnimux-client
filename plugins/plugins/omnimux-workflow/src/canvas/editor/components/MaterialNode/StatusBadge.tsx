@@ -16,6 +16,8 @@ export interface StatusBadgeProps {
   status?: MaterialStatus;
   isDegraded?: boolean;
   degradedWarning?: string;
+  compatError?: boolean;
+  compatWarning?: string;
   simulated?: boolean;
 }
 
@@ -24,6 +26,8 @@ const StatusBadge: React.FC<StatusBadgeProps> = ({
   status,
   isDegraded,
   degradedWarning,
+  compatError,
+  compatWarning,
   simulated,
 }) => {
   const t = useT();
@@ -70,6 +74,18 @@ const StatusBadge: React.FC<StatusBadgeProps> = ({
         break;
     }
 
+    if (compatError) {
+      const msg = compatWarning || t('panel.reason.operation_incompatible');
+      return (
+        <span
+          className="wf-material-node__badge wf-material-node__badge--failed"
+          data-testid="wf-compat-error-badge"
+          title={msg}
+          aria-label={msg}
+        />
+      );
+    }
+
     if (isDegraded) {
       return (
         <span
@@ -80,7 +96,7 @@ const StatusBadge: React.FC<StatusBadgeProps> = ({
     }
 
     return null;
-  }, [executionStatus, status, isDegraded, degradedWarning, simulated, t]);
+  }, [executionStatus, status, isDegraded, degradedWarning, compatError, compatWarning, simulated, t]);
 
   return badge;
 };

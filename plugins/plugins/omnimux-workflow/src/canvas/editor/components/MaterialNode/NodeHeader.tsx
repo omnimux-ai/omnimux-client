@@ -63,6 +63,9 @@ export interface NodeHeaderProps {
   isDegraded?: boolean;
   /** 降级警告提示语 */
   degradedWarning?: string;
+  /** 线路与生成方式不兼容警示 */
+  compatError?: boolean;
+  compatWarning?: string;
 }
 
 const NodeHeader: React.FC<NodeHeaderProps> = ({
@@ -73,6 +76,8 @@ const NodeHeader: React.FC<NodeHeaderProps> = ({
   trailing,
   isDegraded,
   degradedWarning,
+  compatError,
+  compatWarning,
 }) => {
   const t = useT();
   const fallbackLabel = materialType ? t(`node.type.${materialType}`) : '节点';
@@ -205,7 +210,15 @@ const NodeHeader: React.FC<NodeHeaderProps> = ({
           {displayLabel}
         </span>
       )}
-      {isDegraded && !trailing && (
+      {compatError && !trailing && (
+        <span
+          className="wf-node-header__compat-badge wf-material-node__badge wf-material-node__badge--failed"
+          data-testid="wf-compat-error-badge"
+          title={compatWarning || t('panel.reason.operation_incompatible')}
+          aria-label={compatWarning || t('panel.reason.operation_incompatible')}
+        />
+      )}
+      {isDegraded && !compatError && !trailing && (
         <span
           className="wf-node-header__degraded-badge wf-material-node__badge wf-material-node__badge--degraded"
           title={degradedWarning || t('model.compatibility.degradedWarning')}

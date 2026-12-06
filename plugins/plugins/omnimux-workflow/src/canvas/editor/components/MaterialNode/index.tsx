@@ -15,7 +15,7 @@ import { type NodeProps, useReactFlow } from '@xyflow/react';
 import type { MaterialNodeData, MaterialType, MaterialTool } from '../../../types/materialNode';
 import { resolveNodeKind } from '../../../types/materialNode';
 import { readCurrentText } from '../../../../shared/graph/nodeInputSource';
-import type { RunSnapshotProof } from '../../../../shared/graph/feedSlot/prepareExecutionSlotGraph.ts';
+import { isCatalogGeneration, type RunSnapshotProof } from '../../../../shared/graph/feedSlot/prepareExecutionSlotGraph.ts';
 import GenerationStateContainer from '../GenerationStateContainer';
 import NodeHeader from './NodeHeader';
 import StatusBadge from './StatusBadge';
@@ -80,6 +80,9 @@ import { CANVAS_CLIPBOARD_MIME } from '../../utils/canvasPastePolicy.ts';
 import { planImportNodeFill } from '../../utils/resourcePickerPolicy.ts';
 import { useDocumentHydration } from '../../hooks/useDocumentHydration.ts';
 import { resolveModelInputCapability } from '../../../../shared/validation/modelCompatibilityEvaluator.ts';
+import { evaluateGroupOperationCompat } from '../../../../shared/validation/groupOperationCompat.ts';
+import { resolveOperationLabel } from '../../../../shared/validation/operationLabels.ts';
+import { getCachedCatalog } from '../../hooks/useModelParameterSchema';
 import type { NodeSlotEngineState } from '../../../../shared/graph/slotContractTypes.ts';
 import type { SlotPickRequest } from './ConfigPanel/SlotWells/types.ts';
 import { submitNodeImmediate } from './submitNode.ts';
@@ -154,6 +157,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const simulated = nodeData.simulated === true;
   const mediaAssets = nodeData.mediaAssets as MediaAssetLike[] | undefined;
   const catalog = (data as { __catalog?: CapabilityCatalog }).__catalog ?? null;
+  const resolvedCatalog = catalog ?? getCachedCatalog();
 
   const [isHovered, setIsHovered] = useState(false);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
@@ -185,10 +189,21 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const applyCanvasInputMutation = useCanvasStore((state) => state.applyCanvasInputMutation);
   const updateNodeData = useCallback(
     (updates: Partial<MaterialNodeData>) => {
-      if (updates.params && (updates.params.model !== nodeData.params?.model
-        || updates.params.operation !== nodeData.params?.operation)) {
-        applyCanvasInputMutation({ nodePatches: [{ nodeId: id, data: updates }] });
-        return;
+      if (updates.params) {
+        const nextRouting = updates.params.routing as Record<string, unknown> | undefined;
+        const prevRouting = nodeData.params?.routing as Record<string, unknown> | undefined;
+        const groupRoutingKey = (routing: Record<string, unknown> | undefined) => JSON.stringify([
+          Array.isArray(routing?.allowedGroups) && routing.allowedGroups.length > 0 ? routing.allowedGroups : null,
+          typeof routing?.channelGroupId === 'string' && routing.channelGroupId ? routing.channelGroupId : null,
+          typeof routing?.group === 'string' && routing.group ? routing.group : null,
+          typeof routing?.sourceType === 'string' && routing.sourceType ? routing.sourceType : null,
+        ]);
+        if (updates.params.model !== nodeData.params?.model
+          || updates.params.operation !== nodeData.params?.operation
+          || groupRoutingKey(nextRouting) !== groupRoutingKey(prevRouting)) {
+          applyCanvasInputMutation({ nodePatches: [{ nodeId: id, data: updates }] });
+          return;
+        }
       }
       setNodes((nodes) => patchNodeData(nodes, id, updates));
     },
@@ -1519,9 +1534,57 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   );
 
 
+  const isCatalogGen = useMemo(
+    () => isCatalogGeneration({ id, type: 'material', data: nodeData as Record<string, unknown> }),
+    [id, nodeData],
+  );
+  const compatOutputType = nodeData.selectedTool === 'audio-transcription' ? 'text' : materialType;
+  const liveGroupCompat = useMemo(() => {
+    if (!isCatalogGen || !resolvedCatalog?.models?.length) return null;
+    return evaluateGroupOperationCompat({
+      catalog: resolvedCatalog,
+      outputType: compatOutputType,
+      params: (nodeData.params ?? {}) as Record<string, unknown>,
+    });
+  }, [isCatalogGen, resolvedCatalog, compatOutputType, nodeData.params]);
+  const persistedCompat = nodeData.compat;
+  const isCompatError = Boolean(
+    isCatalogGen && !isOffline && (
+      liveGroupCompat
+        ? liveGroupCompat.unsupportedByGroup || liveGroupCompat.reasonCode === 'line_selection_required'
+        : persistedCompat?.status === 'configuration_error'
+          && (persistedCompat.reasonCodes?.includes('operation_incompatible')
+            || persistedCompat.reasonCodes?.includes('line_selection_required'))
+    ),
+  );
+  const compatWarning = useMemo(() => {
+    if (!isCompatError) return undefined;
+    const locale: 'zh' | 'en' = t('panel.compat.switchLine') === 'Switch line' ? 'en' : 'zh';
+    if (liveGroupCompat?.unsupportedByGroup) {
+      if (liveGroupCompat.groupLabel && liveGroupCompat.currentOperationId) {
+        return t('panel.compat.lineUnsupportedOp')
+          .replace('{group}', liveGroupCompat.groupLabel)
+          .replace('{operation}', resolveOperationLabel(liveGroupCompat.currentOperationId, locale));
+      }
+      if (liveGroupCompat.currentOperationId) {
+        return t('panel.compat.currentLineUnsupportedOp')
+          .replace('{operation}', resolveOperationLabel(liveGroupCompat.currentOperationId, locale));
+      }
+      return t('panel.compat.noSupportedOperations');
+    }
+    if (liveGroupCompat?.message) return liveGroupCompat.message;
+    if (typeof persistedCompat?.operation === 'string' && persistedCompat.operation) {
+      return t('panel.compat.currentLineUnsupportedOp')
+        .replace('{operation}', resolveOperationLabel(persistedCompat.operation, locale));
+    }
+    return t('panel.reason.operation_incompatible');
+  }, [isCompatError, liveGroupCompat, persistedCompat, t]);
+
   return (
     <div
-      className={`wf-material-node ${materialType === 'audio' ? 'wf-material-node--audio' : ''} ${selected ? 'wf-material-node--selected' : ''} ${dragging ? 'wf-material-node--dragging' : ''}`}
+      className={`wf-material-node ${materialType === 'audio' ? 'wf-material-node--audio' : ''} ${selected ? 'wf-material-node--selected' : ''} ${dragging ? 'wf-material-node--dragging' : ''} ${isCompatError ? 'wf-material-node--compat-error' : ''}`}
+      data-compat-error={isCompatError ? (liveGroupCompat?.reasonCode ?? 'operation_incompatible') : undefined}
+      title={isCompatError && !selected ? compatWarning : undefined}
       style={{ width: nodeWidth }}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
@@ -1549,12 +1612,16 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         onLabelChange={(newLabel) => updateNodeData({ label: newLabel })}
         isDegraded={isDegraded}
         degradedWarning={degradedWarning}
+        compatError={isCompatError}
+        compatWarning={compatWarning}
         trailing={
           <StatusBadge
             executionStatus={executionStatus}
             status={status}
             isDegraded={isDegraded}
             degradedWarning={degradedWarning}
+            compatError={isCompatError}
+            compatWarning={compatWarning}
             simulated={simulated}
           />
         }
