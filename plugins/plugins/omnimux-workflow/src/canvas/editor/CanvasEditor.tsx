@@ -49,6 +49,12 @@ import CanvasNodeActionMenu from './components/CanvasNodeActionMenu';
 import ContextMenu from './components/ContextMenu';
 import AddNodeMenu from './components/AddNodeMenu';
 import MultiSelectOutputHandle from './components/MultiSelectOutputHandle';
+import {
+  planMultiSelectBatchConnectToTarget,
+  withAbsolutePositions,
+  type MultiSelectDropCompatibility,
+  type MultiSelectDropTargetHit,
+} from './utils/planMultiSelectDragConnect.ts';
 import CanvasRefPickBanner from './components/CanvasRefPickBanner';
 import { stopToolbarNativeEvent } from './components/toolbarPointerGuard';
 import { useCanvasDismissLayer } from './utils/canvasDismissLayer.ts';
@@ -313,11 +319,25 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     [nodes, edges],
   );
 
+  const [multiDropHoverTarget, setMultiDropHoverTarget] = useState<{
+    nodeId: string;
+    compatibility: MultiSelectDropCompatibility;
+  } | null>(null);
+
   const multiSelectOverlayGeometry = useMemo(() => {
+    const fallbackViewport = { x: 0, y: 0, zoom: 1 };
     if (selectedRegularNodes.length < 2) {
-      return { toolbar: { x: 0, y: 0 }, handle: { x: 0, y: 0 } };
+      return { toolbar: { x: 0, y: 0 }, handle: { x: 0, y: 0 }, viewport: fallbackViewport };
     }
-    const bounds = calculateGroupBounds(selectedRegularNodes, 0);
+    const flowNodesForBounds =
+      typeof reactFlowInstance?.getNodes === 'function'
+        ? reactFlowInstance.getNodes()
+        : selectedRegularNodes;
+    const absSelectedNodes = withAbsolutePositions(
+      selectedRegularNodes as unknown as CanvasNode[],
+      flowNodesForBounds as unknown as CanvasNode[],
+    );
+    const bounds = calculateGroupBounds(absSelectedNodes, 0);
     const flowCenterX = bounds.x + bounds.width / 2;
     const flowTopY = bounds.y;
     const flowRightX = bounds.x + bounds.width;
@@ -356,6 +376,11 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
         x: clampedHandleX,
         y: clampedHandleY,
       },
+      viewport: {
+        x: vpx,
+        y: vpy,
+        zoom,
+      },
     };
   }, [selectedRegularNodes, reactFlowInstance, viewportTransform]);
 
@@ -365,8 +390,12 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   );
 
   const clipPlan = useMemo(
-    () => planQuickSendToClip(selectedRegularNodes as unknown as CanvasNode[]),
-    [selectedRegularNodes],
+    () =>
+      planQuickSendToClip(
+        selectedRegularNodes as unknown as CanvasNode[],
+        nodes as unknown as CanvasNode[],
+      ),
+    [selectedRegularNodes, nodes],
   );
 
   useCanvasDismissLayer({
@@ -778,7 +807,13 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
               : refPickClassification?.eligibleIds.has(node.id)
                 ? 'wf-node--ref-pick-eligible'
                 : 'wf-node--ref-pick-dimmed';
-        const mergedClassName = [projected.className, pickClass].filter(Boolean).join(' ') || undefined;
+        const multiDropClass =
+          multiDropHoverTarget?.nodeId === node.id
+            ? multiDropHoverTarget.compatibility === 'invalid'
+              ? 'wf-node--multi-drop-invalid'
+              : 'wf-node--multi-drop-valid'
+            : '';
+        const mergedClassName = [projected.className, pickClass, multiDropClass].filter(Boolean).join(' ') || undefined;
         return {
           ...projected,
           ...(mergedClassName ? { className: mergedClassName } : {}),
@@ -786,7 +821,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
           data: { ...node.data, __catalog: catalog, __workspaceId: workspaceId },
         };
       }),
-    [nodes, catalog, workspaceId, hiddenNodeIds, refPickSession, refPickClassification],
+    [nodes, catalog, workspaceId, hiddenNodeIds, refPickSession, refPickClassification, multiDropHoverTarget],
   );
 
   // 「项目」页「AI应用」卡片「编辑」的定位落点：等目标工作流组进入 nodes
@@ -1062,7 +1097,10 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     const liveSelected = liveState.nodes.filter(
       (n) => n.selected && n.type !== 'group' && !hiddenNodeIds.has(n.id),
     );
-    const plan = planQuickSendToClip(liveSelected as unknown as CanvasNode[]);
+    const plan = planQuickSendToClip(
+      liveSelected as unknown as CanvasNode[],
+      liveState.nodes as unknown as CanvasNode[],
+    );
     if (!plan.ok) {
       toast.warning(t('multiSelect.toast.noClipMedia'));
       return;
@@ -1085,7 +1123,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   }, [applyCanvasInputMutation, hiddenNodeIds, setSelectedElement, t]);
 
   const handleMultiSelectFanIn = useCallback(
-    (targetKind: MultiSelectFanInTargetKind) => {
+    (targetKind: MultiSelectFanInTargetKind, targetPosition?: { x: number; y: number }) => {
       const liveState = useCanvasStore.getState();
       const liveSelected = liveState.nodes.filter(
         (n) => n.selected && n.type !== 'group' && !hiddenNodeIds.has(n.id),
@@ -1093,6 +1131,8 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       const plan = planMultiSelectFanInMutation({
         selectedNodes: liveSelected as unknown as CanvasNode[],
         targetKind,
+        targetPosition,
+        allNodes: liveState.nodes as unknown as CanvasNode[],
       });
       if (!plan) {
         toast.warning(t('multiSelect.toast.fanInIncompatible'));
@@ -1113,6 +1153,49 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
         return;
       }
       setSelectedElement('node', plan.newNodeId);
+    },
+    [applyCanvasInputMutation, hiddenNodeIds, publishStructureReject, setSelectedElement, t],
+  );
+
+  const handleMultiSelectDropOnNode = useCallback(
+    (hit: MultiSelectDropTargetHit) => {
+      const liveState = useCanvasStore.getState();
+      const liveSelected = liveState.nodes.filter(
+        (n) => n.selected && n.type !== 'group' && !hiddenNodeIds.has(n.id),
+      );
+      if (liveSelected.length < 2) return;
+
+      const freshPlan = planMultiSelectBatchConnectToTarget({
+        selectedNodes: liveSelected as unknown as CanvasNode[],
+        targetNodeId: hit.nodeId,
+        allNodes: liveState.nodes as unknown as CanvasNode[],
+        allEdges: liveState.edges,
+      });
+
+      if (freshPlan.compatibility === 'invalid' || freshPlan.addEdges.length === 0) {
+        const message = t(rejectReasonKey(freshPlan.reasonCode));
+        publishStructureReject(message);
+        return;
+      }
+
+      const applied = applyCanvasInputMutation(
+        {
+          addEdges: freshPlan.addEdges,
+          nodePatches: liveState.nodes
+            .filter((n) => n.selected)
+            .map((n) => ({ nodeId: n.id, data: {}, node: { selected: false } }))
+            .concat([{ nodeId: hit.nodeId, data: {}, node: { selected: true } }]),
+        },
+        { undoStep: true },
+      );
+
+      if (applied.status !== 'allowed') {
+        const message = t(rejectReasonKey(applied.reasonCode));
+        publishStructureReject(message);
+        return;
+      }
+
+      setSelectedElement('node', hit.nodeId);
     },
     [applyCanvasInputMutation, hiddenNodeIds, publishStructureReject, setSelectedElement, t],
   );
@@ -1588,8 +1671,15 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       <MultiSelectOutputHandle
         visible={selectedRegularNodes.length >= 2}
         selectedNodes={selectedRegularNodes as unknown as CanvasNode[]}
+        allNodes={nodes as unknown as CanvasNode[]}
+        allEdges={edges}
+        hiddenNodeIds={hiddenNodeIds}
         position={multiSelectOverlayGeometry.handle}
+        viewport={multiSelectOverlayGeometry.viewport}
+        screenToFlowPosition={screenToFlowPosition}
         onSelectTarget={handleMultiSelectFanIn}
+        onDropOnNode={handleMultiSelectDropOnNode}
+        onHoverTargetChange={setMultiDropHoverTarget}
       />
 
       {/* Tab 光标位置快速添加节点浮层 */}

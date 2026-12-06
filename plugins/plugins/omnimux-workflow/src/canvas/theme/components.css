@@ -3264,7 +3264,7 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-edge-disconnect__button:focus-visib
   box-shadow: 0 20px 40px -4px var(--dsw-alias-bg-mask-1);
   animation: wf-action-menu-in 150ms ease-out;
   overflow: hidden;
-  z-index: 1000;
+  z-index: 9999;
   font-family: var(--wb-font-family, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif);
   color: var(--wf-menu-text);
 }
@@ -7098,6 +7098,7 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-edge-disconnect__button:focus-visib
 /* ==================== 分组 / 多选工具栏 / 模板弹窗 ==================== */
 .wf-canvas-editor {
   container: workflow-canvas / inline-size;
+  overflow: hidden;
 }
 
 .wf-group-header-pill .wf-group-header-pill__ungroup {
@@ -7231,6 +7232,79 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-edge-disconnect__button:focus-visib
 
 .wf-multi-select-handle:focus-visible {
   outline: 2px solid var(--dsw-alias-label-primary, var(--wb-node-ring));
+  outline-offset: 2px;
+}
+
+.wf-multi-select-handle--dragging {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.wf-multi-connect-preview {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 998;
+}
+
+.wf-multi-connect-preview__path {
+  fill: none;
+  stroke: var(--dsw-alias-label-secondary, var(--wb-edge));
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.wf-multi-connect-preview__path--valid {
+  stroke: var(--dsw-alias-label-primary, var(--wb-node-ring));
+}
+
+.wf-multi-connect-preview__path--invalid {
+  stroke: var(--dsw-alias-state-error-primary, var(--wb-danger));
+  stroke-dasharray: 5 4;
+}
+
+.wf-multi-connect-endpoint {
+  position: absolute;
+  z-index: 999;
+  transform: translate(-50%, -50%);
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid var(--dsw-alias-label-primary, var(--wb-node-ring));
+  background: var(--dsw-alias-bg-layer-1, var(--wb-surface));
+  color: var(--dsw-alias-label-primary, var(--wb-text-primary));
+  box-shadow: var(--wb-shadow-pop);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.wf-multi-connect-endpoint--valid {
+  border-color: var(--dsw-alias-label-primary, var(--wb-node-ring));
+}
+
+.wf-multi-connect-endpoint--invalid {
+  border-color: var(--dsw-alias-state-error-primary, var(--wb-danger));
+  color: var(--dsw-alias-state-error-primary, var(--wb-danger));
+}
+
+.react-flow__node.wf-node--multi-drop-valid .wf-material-node__card,
+.react-flow__node.wf-node--multi-drop-valid .wf-comfy-page-node,
+.react-flow__node.wf-node--multi-drop-valid .wf-table-node,
+.react-flow__node.wf-node--multi-drop-valid .wf-director-node {
+  outline: 1.5px solid var(--dsw-alias-label-primary, var(--wb-node-ring));
+  outline-offset: 2px;
+}
+
+.react-flow__node.wf-node--multi-drop-invalid .wf-material-node__card,
+.react-flow__node.wf-node--multi-drop-invalid .wf-comfy-page-node,
+.react-flow__node.wf-node--multi-drop-invalid .wf-table-node,
+.react-flow__node.wf-node--multi-drop-invalid .wf-director-node {
+  outline: 1.5px dashed var(--dsw-alias-state-error-primary, var(--wb-danger));
   outline-offset: 2px;
 }
 
