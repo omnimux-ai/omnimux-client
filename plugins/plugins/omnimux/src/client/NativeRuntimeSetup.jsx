@@ -114,7 +114,8 @@ export function NativeRuntimeSetup({
     }).catch(loginFailed)
   }
 
-  if (dismissed || completed || (!busy && !completing && ready && hasAnyChannelChoice(value, snapshot.user))) return null
+  // Agent settings can arrive before the composer connection finishes.
+  if (dismissed || completed || (mode !== 'agent' && !busy && !completing && ready && hasAnyChannelChoice(value, snapshot.user))) return null
 
   const activeBusy = busy || completing
   const official = !ready || mode === 'official'

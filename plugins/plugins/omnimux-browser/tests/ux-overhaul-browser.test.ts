@@ -40,6 +40,86 @@ describe('omnimux-browser UX overhaul regressions', () => {
     assert.ok(activeEn.includes('setBusy(false)'))
   })
 
+  it('renders all inactive pairing states as localized notices with no actionable controls (#432)', () => {
+    // For expired, approved and cancelled pairing-page records in supported locales, the page contains the corresponding notice and no pending decision controls.
+    const locales = [
+      {
+        locale: 'zh-CN',
+        expired: '此配对请求已过期',
+        approved: '已授权',
+        cancelled: '已取消授权',
+      },
+      {
+        locale: 'en-US',
+        expired: 'This pairing request has expired',
+        approved: 'Authorized',
+        cancelled: 'Authorization cancelled',
+      },
+    ]
+    for (const copy of locales) {
+      const cases = [
+        { options: { expired: true }, notice: copy.expired },
+        { options: { status: 'expired' as const }, notice: copy.expired },
+        { options: { status: 'approved' as const }, notice: copy.approved },
+        { options: { status: 'cancelled' as const }, notice: copy.cancelled },
+      ]
+      for (const requestId of ['', 'req-1', 'req-2']) {
+        for (const { options, notice } of cases) {
+          const html = pairingPageHtml(requestId, '——————', '', { ...options, locale: copy.locale })
+          const status = html.match(/<div id="done"[^>]*>([^<]*)<\/div>/u)?.[1] ?? ''
+          assert.ok(status.includes(notice), `Missing ${copy.locale} notice: ${notice}`)
+          assert.doesNotMatch(html, /<button\s+id="(?:approve|cancel)"/u)
+        }
+      }
+    }
+  })
+
+  it('keeps both pairing actions pending until their response and offers retry on transport failure (#432)', async () => {
+    // For pending approve or cancel actions in either locale, network rejection and server errors must restore both controls, announce a localized error, and keep the dialog open.
+    const { JSDOM } = await import('jsdom')
+    for (const locale of ['zh-CN', 'en-US']) {
+      for (const action of ['approve', 'cancel']) {
+        for (const failure of [500, 503, 'network']) {
+          const request = Promise.withResolvers<Response>()
+          let requests = 0
+          const html = pairingPageHtml('req-1', '123456', '', { locale })
+          const dom = new JSDOM(html, {
+            runScripts: 'dangerously',
+            beforeParse(window) {
+              window.fetch = () => {
+                requests += 1
+                return request.promise
+              }
+            },
+          })
+          const doc = dom.window.document
+          try {
+            const buttons = Array.from(doc.querySelectorAll<HTMLButtonElement>('button'))
+            const selected = doc.querySelector<HTMLButtonElement>(`button[id="${action}"]`)!
+            selected.click()
+            assert.ok(buttons.every((button) => button.disabled), 'Both choices must lock while the request is pending')
+            buttons.forEach((button) => button.click())
+            assert.equal(requests, 1)
+            if (failure === 'network') request.reject(new Error('Network failure'))
+            else request.resolve(new Response('', { status: failure }))
+            await new Promise((resolve) => setImmediate(resolve))
+
+            assert.ok(buttons.every((button) => !button.disabled), 'Both choices must allow retry after failure')
+            assert.equal(doc.querySelector<HTMLElement>('#action')?.hidden, false)
+            assert.equal(doc.querySelector<HTMLElement>('#done')?.hidden, true)
+            const alert = doc.querySelector<HTMLElement>('[role="alert"]')!
+            assert.equal(alert.hidden, false)
+            assert.match(alert.textContent ?? '', locale === 'zh-CN' ? /请求失败/u : /Request failed/u)
+          } finally {
+            request.resolve(new Response('', { status: 503 }))
+            await new Promise((resolve) => setImmediate(resolve))
+            dom.window.close()
+          }
+        }
+      }
+    }
+  })
+
   it('serves expired state on /ext/pair?request=missing and preserves host locale', async () => {
     let port = 0
     const routes = createPairingRoutes({
@@ -620,6 +700,13 @@ describe('omnimux-browser UX overhaul regressions', () => {
     const { JSDOM } = await import('jsdom')
     const React = await import('react')
     const { createRoot } = await import('react-dom/client')
+    const reactEnv = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    const commit = async (action: () => void) => {
+      const previous = reactEnv.IS_REACT_ACT_ENVIRONMENT
+      reactEnv.IS_REACT_ACT_ENVIRONMENT = true
+      try { await React.act(async () => { action() }) }
+      finally { reactEnv.IS_REACT_ACT_ENVIRONMENT = previous }
+    }
 
     for (const badBody of [
       [],
@@ -675,8 +762,7 @@ describe('omnimux-browser UX overhaul regressions', () => {
         const dictZh = registered.dict?.zh ?? {}
         const container = dom.window.document.getElementById('root')!
         root = createRoot(container)
-        root.render(React.createElement(registered.comp!, { t: (k) => dictZh[k] ?? k }))
-        await new Promise((r) => setTimeout(r, 30))
+        await commit(() => { root!.render(React.createElement(registered.comp!, { t: (k) => dictZh[k] ?? k })) })
         assert.equal(sawConfigFallback, false, `malformed payload ${JSON.stringify(badBody)} must fail closed without falling back to /ext/bridge-config`)
         const badge = container.querySelector('.dshBridgeStatusBadge')
         assert.ok(badge?.classList.contains('is-error'), `malformed payload ${JSON.stringify(badBody)} must surface is-error state`)
@@ -781,9 +867,12 @@ describe('omnimux-browser UX overhaul regressions', () => {
     let statusPayload: unknown = { wsUrl: 'ws://127.0.0.1:39123/ext/bridge' }
     let releaseDelayedConfig: ((resp: Response) => void) | null = null
     let holdConfig = false
+    let releaseDelayedStatus: ((resp: Response) => void) | null = null
+    let holdStatus = false
     let settleClipboardResolve: (() => void) | null = null
     let settleClipboardReject: ((err: Error) => void) | null = null
     let nextClipMode: 'resolve' | 'reject' = 'resolve'
+    let clipboardTarget = ''
     const prevWin2 = globalThis.window
     const prevDoc2 = globalThis.document
     const prevHtml2 = globalThis.HTMLElement
@@ -791,7 +880,8 @@ describe('omnimux-browser UX overhaul regressions', () => {
     const prevClip2 = globalThis.navigator?.clipboard
     const prevDomClip2 = refreshDom.window.navigator?.clipboard
     const controlledClip = {
-      writeText: () => new Promise<void>((resolve, reject) => {
+      writeText: (address: string) => new Promise<void>((resolve, reject) => {
+        clipboardTarget = address
         if (nextClipMode === 'resolve') settleClipboardResolve = resolve
         else settleClipboardReject = reject
       }),
@@ -820,7 +910,14 @@ describe('omnimux-browser UX overhaul regressions', () => {
     globalThis.document = refreshDom.window.document
     globalThis.HTMLElement = refreshDom.window.HTMLElement
     globalThis.fetch = (async (input: RequestInfo | URL) => {
-      if (String(input).endsWith(BRIDGE_STATUS_PATH)) return new Response(JSON.stringify(statusPayload), { status: 200 })
+      if (String(input).endsWith(BRIDGE_STATUS_PATH)) {
+        if (holdStatus) {
+          return await new Promise<Response>((resolve) => {
+            releaseDelayedStatus = resolve
+          })
+        }
+        return new Response(JSON.stringify(statusPayload), { status: 200 })
+      }
       if (String(input).endsWith(BRIDGE_CONFIG_PATH)) {
         if (holdConfig) {
           return await new Promise<Response>((resolve) => {
@@ -838,56 +935,101 @@ describe('omnimux-browser UX overhaul regressions', () => {
       const dictZh = refreshReg.dict?.zh ?? {}
       const container = refreshDom.window.document.getElementById('root')!
       refreshRoot = createRoot(container)
-      refreshRoot.render(React.createElement(refreshReg.comp!, { t: (k) => dictZh[k] ?? k }))
-      await new Promise((r) => setTimeout(r, 30))
+      await commit(() => { refreshRoot!.render(React.createElement(refreshReg.comp!, { t: (k) => dictZh[k] ?? k })) })
       assert.equal(container.querySelector('.dshBridgeStatusBadge')?.textContent, dictZh['bridgeAddress.statusUnknown'])
       const advToggle2 = container.querySelector('.dshBridgeAdvToggle') as HTMLButtonElement | null
-      advToggle2?.click()
-      await new Promise((r) => setTimeout(r, 15))
+      await commit(() => { advToggle2?.click() })
       const copyBtn = container.querySelector('.dshBridgeAddressCopy') as HTMLButtonElement | null
       assert.equal(copyBtn?.disabled, false)
 
       // 1) Start clipboard write BEFORE a failing focus refresh (/ext/bridge-config still returns 200):
       // refresh must clear address, disable Copy unconditionally, and ignore late clipboard resolve.
       nextClipMode = 'resolve'
-      copyBtn?.click()
+      await commit(() => { copyBtn?.click() })
       assert.equal(typeof settleClipboardResolve, 'function')
       statusPayload = { wsUrl: 'ws://' }
-      refreshDom.window.dispatchEvent(new refreshDom.window.Event('focus'))
-      await new Promise((r) => setTimeout(r, 40))
+      await commit(() => { refreshDom.window.dispatchEvent(new refreshDom.window.Event('focus')) })
       assert.equal(container.querySelector('.dshBridgeStatusBadge')?.textContent, dictZh['bridgeAddress.statusUnavailable'])
       assert.equal((container.querySelector('.dshBridgeAddressValue')?.textContent ?? '').trim(), '')
       assert.equal((container.querySelector('.dshBridgeAddressCopy') as HTMLButtonElement | null)?.disabled, true)
-      settleClipboardResolve!()
-      await new Promise((r) => setTimeout(r, 20))
+      await commit(() => { settleClipboardResolve!() })
       assert.equal((container.querySelector('.dshBridgeAddressCopy') as HTMLButtonElement | null)?.textContent, dictZh['bridgeAddress.copy'])
 
       // 2) Recover valid address, start failing clipboard write, then trigger omitted-wsUrl refresh with delayed /ext/bridge-config:
       // stale address must clear immediately while fallback is pending, and late clipboard rejection must not show copyFallback.
       statusPayload = { wsUrl: 'ws://127.0.0.1:39123/ext/bridge', connected: true }
       const retryBtn2 = container.querySelector('.dshBridgeRetry') as HTMLButtonElement | null
-      retryBtn2?.click()
-      await new Promise((r) => setTimeout(r, 35))
+      await commit(() => { retryBtn2?.click() })
       assert.equal((container.querySelector('.dshBridgeAddressCopy') as HTMLButtonElement | null)?.disabled, false)
 
       nextClipMode = 'reject'
-      ;(container.querySelector('.dshBridgeAddressCopy') as HTMLButtonElement | null)?.click()
+      await commit(() => { container.querySelector<HTMLButtonElement>('.dshBridgeAddressCopy')?.click() })
       assert.equal(typeof settleClipboardReject, 'function')
       holdConfig = true
       statusPayload = { connected: false }
-      refreshDom.window.dispatchEvent(new refreshDom.window.Event('focus'))
-      await new Promise((r) => setTimeout(r, 20))
+      await commit(() => { refreshDom.window.dispatchEvent(new refreshDom.window.Event('focus')) })
       assert.equal((container.querySelector('.dshBridgeAddressCopy') as HTMLButtonElement | null)?.disabled, true)
       assert.equal((container.querySelector('.dshBridgeAddressValue')?.textContent ?? '').trim(), '')
-      settleClipboardReject!(new Error('late clipboard failure'))
-      await new Promise((r) => setTimeout(r, 20))
+      await commit(() => { settleClipboardReject!(new Error('late clipboard failure')) })
       assert.equal(container.querySelector('.dshBridgeCopyFallback'), null)
 
-      releaseDelayedConfig!(new Response(JSON.stringify({ wsUrl: 'ws://127.0.0.1:43189/ext/bridge' }), { status: 200 }))
-      await new Promise((r) => setTimeout(r, 35))
+      await commit(() => {
+        releaseDelayedConfig!(new Response(JSON.stringify({ wsUrl: 'ws://127.0.0.1:43189/ext/bridge' }), { status: 200 }))
+      })
       assert.equal((container.querySelector('.dshBridgeAddressValue')?.textContent ?? '').trim(), 'ws://127.0.0.1:43189/ext/bridge')
       assert.equal((container.querySelector('.dshBridgeAddressCopy') as HTMLButtonElement | null)?.disabled, false)
+
+      // For a copy superseded by a focus refresh, success and failure from the old address must leave the displayed address and copy feedback unchanged, even when the refresh returns the same address.
+      const currentAddress = () => container.querySelector('.dshBridgeAddressValue')?.textContent?.trim()
+      const copyControl = () => container.querySelector<HTMLButtonElement>('.dshBridgeAddressCopy')!
+      const assertCurrentCopyControl = (address: string) => {
+        assert.equal(currentAddress(), address)
+        assert.equal(copyControl().disabled, false)
+        assert.equal(copyControl().textContent, dictZh['bridgeAddress.copy'])
+        assert.equal(Boolean(container.querySelector('.dshBridgeCopyFallback')), false, 'Old clipboard rejection must not show a copy fallback')
+        assert.equal(refreshDom.window.getSelection()?.toString(), '')
+      }
+      for (const result of ['resolve', 'reject'] as const) {
+        for (const completion of ['pending refresh', 'completed refresh']) {
+          for (const changesAddress of [false, true]) {
+            const before = currentAddress()
+            assert.ok(before)
+            const alternatePort = before.includes(':43189') ? 39123 : 43189
+            const next = changesAddress ? `ws://127.0.0.1:${alternatePort}/ext/bridge` : before
+            nextClipMode = result
+            settleClipboardResolve = null
+            settleClipboardReject = null
+            holdStatus = true
+            releaseDelayedStatus = null
+            statusPayload = { wsUrl: next, connected: true }
+
+            await commit(() => { copyControl().click() })
+            assert.equal(clipboardTarget, before)
+            await commit(() => { refreshDom.window.dispatchEvent(new refreshDom.window.Event('focus')) })
+            assert.equal(typeof releaseDelayedStatus, 'function')
+
+            const settleClipboard = () => commit(() => {
+              if (result === 'resolve') settleClipboardResolve!()
+              else settleClipboardReject!(new Error('Late clipboard failure'))
+            })
+            if (completion === 'pending refresh') {
+              await settleClipboard()
+              assertCurrentCopyControl(before)
+            }
+            await commit(() => {
+              holdStatus = false
+              releaseDelayedStatus!(new Response(JSON.stringify(statusPayload), { status: 200 }))
+            })
+            if (completion === 'completed refresh') await settleClipboard()
+            assertCurrentCopyControl(next)
+          }
+        }
+      }
     } finally {
+      if (holdStatus) {
+        holdStatus = false
+        releaseDelayedStatus?.(new Response(JSON.stringify(statusPayload), { status: 200 }))
+      }
       refreshRoot?.unmount()
       refreshDom.window.close()
       globalThis.window = prevWin2

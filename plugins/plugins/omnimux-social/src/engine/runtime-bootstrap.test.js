@@ -5,6 +5,7 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
+import fc from 'fast-check'
 import { createConfigStore } from './config-store.js'
 import { createIpcClient } from './ipc-client.js'
 import { createMcpBridge } from './mcp-bridge.js'
@@ -59,6 +60,47 @@ afterEach(async () => {
 })
 
 describe('Runtime auto-discovery, sidecar FURY_CORE forwarding & single-flight bootstrap', () => {
+  it('selects the highest available installed agent and Core for valid discovery layouts (#619 property)', async () => {
+    const layouts = fc.record({ configured: fc.boolean(), managed: fc.boolean(), legacy: fc.boolean(), standalone: fc.boolean() })
+    await fc.assert(fc.asyncProperty(layouts, async (present) => {
+      const dir = await makeDir()
+      const paths = makeTestPaths(dir)
+      const roots = [
+        { kind: 'configured', present: present.configured, agent: join(dir, 'custom', 'fury-agent'), core: join(dir, 'custom', 'core.bundle') },
+        { kind: 'managed', present: present.managed, agent: paths.managedAgentPath, core: join(paths.dataDir, 'core.bundle') },
+        { kind: 'legacy-pibrowse', present: present.legacy, agent: join(paths.dshHome, 'omnimux', 'pibrowse', 'bin', 'fury-agent'),
+          core: join(paths.dshHome, 'omnimux', 'pibrowse', 'data', 'core.bundle') },
+        { kind: 'standalone', present: present.standalone, agent: join(dir, 'Applications', 'fury-agent'), core: join(dir, 'Core', 'core.bundle') },
+      ]
+      const [configured, , legacy, standalone] = roots
+      for (const candidate of roots.filter((item) => item.present)) {
+        await createFakeExecutable(candidate.agent)
+        candidate.executable = await createFakeCoreBundle(candidate.core)
+      }
+      const agent = await resolveAgentBinary({
+        paths, config: configured.present ? { agentPath: configured.agent } : {},
+        platform: 'darwin', legacyAgentCandidates: [legacy.agent], standaloneCandidates: [standalone.agent],
+      })
+      const core = await probeCoreInstallation({
+        dataDir: paths.dataDir, dshHome: paths.dshHome, home: paths.home, platform: 'darwin',
+        corePath: configured.present ? configured.executable : undefined,
+        legacyCoreRoots: [legacy.core], standaloneCoreRoots: [standalone.core],
+      })
+      const expected = roots.find((item) => item.present)
+      assert.equal(agent.installed, Boolean(expected))
+      assert.equal(core.installed, Boolean(expected))
+      if (expected) {
+        assert.equal(agent.path, expected.agent)
+        assert.equal(core.path, expected.executable)
+        assert.equal(agent.source, expected.kind)
+        assert.equal(core.source, expected.kind)
+      }
+    }), {
+      seed: 619, numRuns: 16,
+      examples: [[{ configured: false, managed: false, legacy: false, standalone: true }]],
+    })
+  })
+
   it('discovers agent & core across configured > managed > legacy-pibrowse > standalone and rejects invalid paths/symlinks', async () => {
     const dir = await makeDir()
     const dshHome = join(dir, 'dsh')

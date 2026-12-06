@@ -48,6 +48,8 @@ describe('products tools', () => {
     assert.deepEqual([...tools.keys()], [...PRODUCT_TOOL_NAMES])
     assert.equal(tools.has('products_delete'), true)
     assert.equal(promptSections.length, 1)
+    assert.equal(promptSections[0].name, 'products:ops')
+    assert.equal(promptSections[0].order, 70)
     assert.match(promptSections[0].text, /\bproducts_delete\b/)
     assert.match(promptSections[0].text, /confirm=true/)
     assert.doesNotMatch(promptSections[0].text, /no products_delete tool/i)

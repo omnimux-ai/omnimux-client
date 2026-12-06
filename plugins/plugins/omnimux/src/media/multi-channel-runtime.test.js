@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { before, after, describe, it } from 'node:test'
-import { executeOmnimuxMedia, resolveEffectiveMediaModel, isExternalMediaProvider, EXTERNAL_MEDIA_PROVIDERS } from './execute.js'
+import { executeOmnimuxMedia, isExternalMediaProvider, EXTERNAL_MEDIA_PROVIDERS } from './execute.js'
 import { DEFAULT_PROVIDER_ENDPOINTS } from '../byok/http.js'
 import { mountMedia } from './mount.js'
 import { OmnimuxError } from './errors.js'
@@ -57,78 +57,6 @@ function mounted(read, execute, media = {}, kind = 'image') {
 }
 
 describe('Multi-Channel Runtime & Effective Media Model', () => {
-  describe('resolveEffectiveMediaModel legacy helper remains compatible', () => {
-    it('strips channel suffix and prioritizes explicit inputModel', () => {
-      const settings = { runtimeMediaProvider: 'fal', runtimeKeyVerified: true, runtimeMediaImageModel: 'global-singleton-model' }
-      assert.equal(resolveEffectiveMediaModel('seedance-2-0@byok-fal', 'fal', 'video', settings), 'seedance-2-0')
-      assert.equal(resolveEffectiveMediaModel('gpt-image-2.5@standard', 'openai', 'image', settings), 'gpt-image-2.5')
-      assert.equal(resolveEffectiveMediaModel('seedance-2-0', 'fal', 'video', settings), 'seedance-2-0')
-    })
-    it('falls back to mediaChoice.activeModel when inputModel is not provided', () => {
-      const settings = { runtimeMediaProvider: 'fal', runtimeKeyVerified: true, runtimeMediaImageModel: 'custom-flux-pro' }
-      assert.equal(resolveEffectiveMediaModel(undefined, 'fal', 'image', settings), 'custom-flux-pro')
-      assert.equal(resolveEffectiveMediaModel('', 'fal', 'image', settings), 'custom-flux-pro')
-      assert.equal(resolveEffectiveMediaModel('   ', 'fal', 'image', settings), 'custom-flux-pro')
-    })
-    it('falls back to runtimeKeyModel when mediaChoice has no explicit provider', () => {
-      assert.equal(resolveEffectiveMediaModel(undefined, 'custom', 'image', { runtimeKeyModel: 'custom-model-id' }), 'custom-model-id')
-    })
-    it('falls back to DEFAULT_MEDIA_MODELS when neither is configured', () => {
-      assert.equal(resolveEffectiveMediaModel(undefined, 'fal', 'image', {}), 'fal-ai/flux/dev')
-      assert.equal(resolveEffectiveMediaModel(undefined, 'fal', 'video', {}), 'fal-ai/kling-video/v1/standard')
-    })
-    it('reads provider-specific models without borrowing a generic or unverified record', () => {
-      const settings = { runtimeMediaProvider: 'fal', runtimeKeyVerified: true, runtimeMediaImageModel: 'flux-dev-default', byokProviders: [
-        { provider: 'openai', verified: true, models: { image: 'dall-e-3-hd' } },
-        { provider: 'openrouter', verified: true, model: 'midjourney-proxy-v1' },
-        { provider: 'unverified-provider', verified: false, model: 'should-never-be-read' }] }
-      assert.equal(resolveEffectiveMediaModel(undefined, 'openai', 'image', settings), 'dall-e-3-hd')
-      assert.notEqual(resolveEffectiveMediaModel(undefined, 'openrouter', 'image', settings), 'midjourney-proxy-v1')
-      assert.equal(resolveEffectiveMediaModel(undefined, 'fal', 'image', settings), 'flux-dev-default')
-      assert.equal(resolveEffectiveMediaModel(undefined, 'unverified-provider', 'image', settings), 'fal-ai/flux/dev')
-    })
-    it('prioritizes explicit logical model and otherwise reads the provider physical model', () => {
-      const settings = { runtimeMediaProvider: 'fal', runtimeKeyVerified: true, byokProviders: [{ provider: 'fal', verified: true, models: { image: 'fal-ai/flux/schnell' } }] }
-      assert.equal(resolveEffectiveMediaModel('seedream-5-0-pro@byok-fal', 'fal', 'image', settings), 'seedream-5-0-pro')
-      assert.equal(resolveEffectiveMediaModel(undefined, 'fal', 'image', settings), 'fal-ai/flux/schnell')
-    })
-    it('strips bare channel prefixes and falls back safely', () => {
-      const settings = { runtimeMediaProvider: 'fal', runtimeKeyVerified: true }
-      assert.equal(resolveEffectiveMediaModel('@byok-fal', 'fal', 'image', settings), 'fal-ai/flux/dev')
-      assert.equal(resolveEffectiveMediaModel('@official', 'fal', 'video', settings), 'fal-ai/kling-video/v1/standard')
-    })
-    it('prevents cross-provider activeModel leakage', () => {
-      const settings = { runtimeMediaProvider: 'fal', runtimeKeyVerified: true, runtimeMediaImageModel: 'main-fal-exclusive-model' }
-      assert.equal(resolveEffectiveMediaModel(undefined, 'openai', 'image', settings), 'fal-ai/flux/dev')
-      assert.equal(resolveEffectiveMediaModel(undefined, 'fal', 'image', settings), 'main-fal-exclusive-model')
-    })
-    it('parses multi-at model strings without corruption', () => {
-      assert.equal(resolveEffectiveMediaModel('seedance-2-0@standard@extra', 'fal', 'video', {}), 'fal-ai/kling-video/v1/standard')
-      assert.equal(resolveEffectiveMediaModel('gpt-image-2.5@byok-fal', 'fal', 'image', {}), 'gpt-image-2.5')
-    })
-    it('validates malformed runtimeMediaProvider values', () => {
-      for (const invalid of [123, true, {}, [], null, '   ']) assert.equal(resolveEffectiveMediaModel(undefined, undefined, 'image', { runtimeMediaProvider: invalid }), 'fal-ai/flux/dev')
-    })
-    it('explicit logical models override the main physical model', () => {
-      const settings = { runtimeMediaProvider: 'fal', runtimeKeyVerified: true, runtimeMediaImageModel: 'flux-dev-real' }
-      assert.equal(resolveEffectiveMediaModel('seedream-5-0', 'fal', 'image', settings), 'seedream-5-0')
-      assert.equal(resolveEffectiveMediaModel(undefined, 'fal', 'image', settings), 'flux-dev-real')
-      assert.equal(resolveEffectiveMediaModel('seedance-2-0', 'fal', 'video', settings), 'seedance-2-0')
-    })
-    it('unverified records never win over a verified record without model', () => {
-      const settings = { runtimeMediaProvider: 'fal', runtimeKeyVerified: true, byokProviders: [{ provider: 'fal', verified: true }, { provider: 'fal', verified: false, models: { image: 'malicious-unverified-model' } }] }
-      const resolved = resolveEffectiveMediaModel(undefined, 'fal', 'image', settings)
-      assert.notEqual(resolved, 'malicious-unverified-model')
-      assert.equal(resolved, 'fal-ai/flux/dev')
-    })
-    it('legacy helper selects the modal model from same-provider records', () => {
-      const settings = { byokProviders: [{ provider: 'siliconflow', verified: true, capabilities: ['video'], model: 'wan-2.1', videoModel: 'wan-2.1' },
-        { provider: 'siliconflow', verified: true, capabilities: ['image'], model: 'flux-schnell', imageModel: 'flux-schnell' }] }
-      assert.equal(resolveEffectiveMediaModel(undefined, 'siliconflow', 'image', settings), 'flux-schnell')
-      assert.equal(resolveEffectiveMediaModel(undefined, 'siliconflow', 'video', settings), 'wan-2.1')
-    })
-  })
-
   describe('explicit media choices and exact registered provider configuration', () => {
     it('agent text does not block an explicitly configured fal media request', async () => {
       let called = 0
@@ -353,10 +281,6 @@ describe('Multi-Channel Runtime & Effective Media Model', () => {
     it('siliconflow identity and documented default endpoint remain available', () => {
       assert.ok(EXTERNAL_MEDIA_PROVIDERS.includes('siliconflow')); assert.equal(isExternalMediaProvider('siliconflow'), true); assert.equal(isExternalMediaProvider('SILICONFLOW'), true)
       assert.equal(DEFAULT_PROVIDER_ENDPOINTS.siliconflow, 'https://api.siliconflow.cn/v1')
-    })
-    it('legacy helper never claims an unverified physical model', () => {
-      const model = resolveEffectiveMediaModel(undefined, 'fal', 'image', { byokProviders: [{ provider: 'fal', verified: false, model: 'unverified-stolen-model', models: { image: 'unverified-stolen-image-model' } }] })
-      assert.notEqual(model, 'unverified-stolen-model'); assert.notEqual(model, 'unverified-stolen-image-model'); assert.equal(model, 'fal-ai/flux/dev')
     })
     it('implicit video-only legacy provider does not authorize image', async () => {
       await rejectImage({ runtimeMode: 'agent', runtimeAgentId: 'fixture', runtimeAgentVerified: true, byokProviders: [{ provider: 'fal', verified: true, video: true, image: false }] }, undefined)

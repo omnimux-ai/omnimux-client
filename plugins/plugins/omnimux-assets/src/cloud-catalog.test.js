@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import fc from 'fast-check'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -175,8 +176,7 @@ async function captureConsoleError(body) {
   return logged
 }
 
-function makeStores() {
-  const storeDir = join(root, 'store')
+function makeStores(storeDir = join(root, 'store')) {
   return {
     mappings: createMappingStore({
       paths: { mappingsFile: join(storeDir, 'mappings.json'), scansDir: join(storeDir, 'scans') },
@@ -631,6 +631,39 @@ describe('createCloudCatalog: save to local', () => {
     assert.ok(second.name.length <= 40, `expected collision name <= 40, got ${second.name.length}`)
     assert.ok(second.name.endsWith('(2)'), `expected (2) collision suffix, got ${second.name}`)
     assert.equal(library.list().length, 2)
+  })
+
+  it('saves colliding public catalog names within the library name limit and preserves their source identities (#605 property)', async () => {
+    const names = fc.record({
+      prefix: fc.constantFrom('Portrait / Studio / ', '道具/', 'Character ', '造型 🐱/'),
+      length: fc.oneof(fc.constantFrom(39, 40, 41), fc.integer({ min: 5, max: 72 })),
+      count: fc.integer({ min: 2, max: 4 }),
+    })
+    await fc.assert(fc.asyncProperty(names, async ({ prefix, length, count }) => {
+      const name = prefix + 'A'.repeat(Math.max(0, length - prefix.length))
+      const ids = Array.from({ length: count }, (_, i) => `character-long-${i + 1}`)
+      writeCatalog({ rows: ids.map((id) => ({
+        id, category: 'character', sub_category: 'female', name, description: '',
+        media_type: 'image', media_url: 'https://cdn.example.com/sample.png', cover_url: '', tags: [],
+      })) })
+      const { library } = makeStores(mkdtempSync(join(root, 'names-')))
+      const cloud = makeCatalog({ library, fetchImpl: remoteOk })
+      const savedNames = new Set()
+      for (const id of ids) {
+        const saved = await cloud.saveToLocal(id)
+        assert.ok(saved.name.length > 0 && saved.name.length <= 40)
+        assert.doesNotMatch(saved.name, /\//)
+        assert.equal(saved.source, `cloud:${id}`)
+        assert.equal(library.get(saved.id)?.name, saved.name)
+        assert.equal(savedNames.has(saved.name), false)
+        savedNames.add(saved.name)
+        assert.equal((await cloud.saveToLocal(id)).id, saved.id)
+      }
+      assert.equal(library.list().length, count)
+    }), {
+      seed: 605, numRuns: 16,
+      examples: [[{ prefix: 'Portrait / Studio / ', length: 'Portrait / Studio / '.length + 35, count: 2 }]],
+    })
   })
 
   it('maps all 6 cloud categories to their target local library types', async () => {

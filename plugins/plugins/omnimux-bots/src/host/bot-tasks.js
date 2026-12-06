@@ -4,11 +4,11 @@ import { join } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { buildFallbackContext } from '../vendor/context-pack.js'
 import { ACTIVE_TASK_STATUSES, foregroundAddress, pushThreadPart, taskAddress } from '../vendor/threads.js'
-import { BOTS_SOURCE_KIND, HANDOFF_ACK, deliverPrompt, headOf, isWakingMessage, readSessionEvidence, textOf } from './delivery.js'
+import { BOTS_SOURCE_KIND, HANDOFF_ACK, TASK_FOLLOW_UP_DELIVERY_PREFIX, deliverPrompt, headOf, isWakingMessage, readSessionEvidence, textOf } from './delivery.js'
 import { checkDirectoryOverlap, cleanWorkDir, within } from './folders.js'
 import { canonicalDir } from './scheduler.js'
-import { provisionSession } from './sessions.js'
-import { BotError, findBot } from './state.js'
+import { deliver, provisionSession } from './sessions.js'
+import { BotError, findBot, hash } from './state.js'
 
 const TITLE_MAX = 80
 const BRIEF_KEPT = 4000
@@ -113,6 +113,7 @@ export function createBotTasksService(ctx, {
   getState,
   commitState,
   withStateLock,
+  isUnavailable = () => false,
   ownerOf,
   botOf,
   roomOf,
@@ -130,6 +131,7 @@ export function createBotTasksService(ctx, {
   const botsDir = join(dshHome, 'omnimux', 'bots')
   const reportsDir = join(botsDir, 'task-reports')
   const settling = new Set()
+  const stopPendingSessions = new Set()
   const delivering = new Set()
   const handoffing = new Map()
   const pendingAutoHandoffMsgs = new Map()
@@ -143,6 +145,7 @@ export function createBotTasksService(ctx, {
   const replacedIds = new Set()
   const skipInterceptIds = new Set()
   const startCallMemo = new Map()
+  const followUpToolRequests = new WeakMap()
   let localStateChain = Promise.resolve()
   let disposed = false
 
@@ -455,68 +458,87 @@ export function createBotTasksService(ctx, {
     }
   }
 
-  async function settleTask(bot, task, nextStatus, { text = '', error, notifyForeground = true, settleWork = true } = {}) {
-    if (!bot || !task || settling.has(task.id)) return
+  async function settleTask(bot, task, nextStatus, {
+    text = '', error, notifyForeground = true, settleWork = true, stateLockHeld = false, stopCoordinatedWork, onDurableStop,
+  } = {}) {
+    if (!bot || !task) return
+    const ownsSettlement = !settling.has(task.id)
+    if (!ownsSettlement && !stateLockHeld) return
     const normalizedStatus = nextStatus === 'completed' || nextStatus === 'done'
       ? 'done'
       : (nextStatus === 'failed' ? 'failed' : 'stopped')
-    settling.add(task.id)
+    if (ownsSettlement) settling.add(task.id)
+    let durableStop = false
     try {
-      const reportFile = text ? writeReportFile(task.id, text) : task.reportFile
-      const now = Date.now()
-      await runWithStateLock(async () => {
+      const settleLocked = async () => {
+        if (disposed || isUnavailable()) throw new BotError('unavailable', 'The Bot runtime is unavailable.')
         const state = getState()
         const latestBot = state.bots?.[bot.id]
-        if (!latestBot) return
-        const nextTasks = (latestBot.tasks ?? []).map((entry) => {
-          if (entry.id !== task.id) return entry
-          return {
-            ...entry,
-            status: normalizedStatus,
-            endedAt: now,
-            updatedAt: now,
-            ...(text ? { summary: headOf(text, TEXT_KEPT) } : {}),
-            ...(error ? { error: headOf(String(error), 1000) } : {}),
-            ...(reportFile ? { reportFile } : {}),
+        const latestTask = latestBot?.tasks?.find(entry => entry.id === task.id)
+        if (!latestTask || latestTask.sessionId !== task.sessionId || !ACTIVE_TASK_STATUSES.has(latestTask.status)
+          || ownerOf?.(latestTask.sessionId)?.pendingFinish) return
+
+        const workId = taskWorkIdOf(latestTask)
+        const dbWork = workId && hasCoordDb() ? coordDb().getWork(workId) : undefined
+        let settled
+        let status = normalizedStatus
+        if (dbWork && TERMINAL_TASK_STATUSES.has(dbWork.status)) {
+          status = dbWork.status
+          if (status !== normalizedStatus) {
+            text = dbWork.resultSummary ?? ''
+            error = dbWork.error?.message
           }
-        })
+        } else if (dbWork && settleWork) {
+          if (!writableCoordDb()) throw new BotError('readonly', 'The Bot task cannot be settled in a read-only runtime.')
+          settled = stopCoordinatedWork?.(workId) ?? coordDb().settleWork({
+            workId, outcome: status, force: true, summary: headOf(text || error || status, TEXT_KEPT),
+            ...(error ? { error: { code: `task/${status}`, message: String(error) } } : {}),
+          })
+          status = settled.work.status
+        }
+        durableStop = onDurableStop !== undefined && dbWork !== undefined && status === 'stopped'
+        if (durableStop) stopPendingSessions.add(latestTask.sessionId)
+
+        const now = Date.now()
+        const reportFile = text ? writeReportFile(task.id, text) : latestTask.reportFile
+        const nextTask = {
+          ...latestTask, status, endedAt: now, updatedAt: now,
+          ...(text ? { summary: headOf(text, TEXT_KEPT) } : {}),
+          ...(error ? { error: headOf(String(error), 1000) } : {}),
+          ...(reportFile ? { reportFile } : {}),
+        }
         await commitState({
           ...state,
           bots: {
             ...state.bots,
-            [latestBot.id]: { ...latestBot, tasks: nextTasks },
+            [latestBot.id]: { ...latestBot, tasks: latestBot.tasks.map(entry => entry === latestTask ? nextTask : entry) },
           },
         })
-      })
-
-      const coordWorkId = taskWorkIdOf(task)
-      let wokenParents = []
-      if (settleWork && coordWorkId && writableCoordDb()) {
-        const dbWork = coordDb().getWork(coordWorkId)
-        if (dbWork && !TERMINAL_TASK_STATUSES.has(dbWork.status)) {
-          const res = coordDb().settleWork({
-            workId: coordWorkId,
-            outcome: normalizedStatus,
-            force: true,
-            summary: headOf(text || error || normalizedStatus, TEXT_KEPT),
-            ...(error ? { error: { code: `task/${normalizedStatus}`, message: String(error) } } : {}),
-          })
-          if (res.settled) {
-            scheduler?.notifyWorkSettled?.({ outcome: normalizedStatus, ...res })
-          }
-          wokenParents = res.wokenParents ?? []
-          if (wokenParents.length > 0 || (res.wokenAskers?.length ?? 0) > 0) {
-            void scheduler?.kickScheduler?.().catch(() => {})
-          }
-        }
+        stopPendingSessions.delete(latestTask.sessionId)
+        return { bot: latestBot, task: nextTask, settled, alreadyTerminal: dbWork && TERMINAL_TASK_STATUSES.has(dbWork.status) }
       }
-
-      if (notifyForeground && wokenParents.length === 0) {
-        await deliverTaskResultToParent(bot, { ...task, reportFile }, normalizedStatus, { text, error })
+      const result = await (stateLockHeld ? settleLocked() : runWithStateLock(settleLocked))
+      if (!result) return
+      const { settled, alreadyTerminal } = result
+      const status = result.task.status
+      if (settled?.settled) scheduler?.notifyWorkSettled?.({ outcome: status, ...settled })
+      const hasWokenParents = (settled?.wokenParents?.length ?? 0) > 0
+      if (hasWokenParents || (settled?.wokenAskers?.length ?? 0) > 0 || alreadyTerminal) {
+        void scheduler?.kickScheduler?.().catch(() => {})
+      }
+      if (notifyForeground && !hasWokenParents) {
+        await deliverTaskResultToParent(result.bot, result.task, status, { text, error })
       }
       onStateChanged?.()
+      return status
+    } catch (cause) {
+      if (durableStop) {
+        await onDurableStop().catch(error => warn('omnimux-bots: failed to cancel the stopped task session', error))
+        if (!isUnavailable()) onStateChanged?.()
+      }
+      throw cause
     } finally {
-      settling.delete(task.id)
+      if (ownsSettlement) settling.delete(task.id)
     }
   }
 
@@ -682,99 +704,134 @@ export function createBotTasksService(ctx, {
     return { ...task, sessionId, forked }
   }
 
-  async function deliverToTask(taskId, { text, role = 'task-followup', steer = true } = {}) {
-    const found = findTaskGlobal(taskId)
-    if (!found) throw new BotError('not-found', `Task "${taskId}" not found.`)
-    const { bot, task } = found
-    if (!ACTIVE_TASK_STATUSES.has(task.status) || settling.has(task.id)) {
-      throw new BotError('conflict', `Task "${task.title}" is ${task.status} and cannot receive messages.`)
-    }
-    const cleanText = String(text ?? '').trim()
-    if (!cleanText) throw new BotError('invalid', 'Message text cannot be empty.')
-
-    delivering.add(task.id)
-    try {
-      await runWithStateLock(async () => {
-        const state = getState()
-        const latestBot = findBot(state, bot.id)
-        const latestTask = (latestBot.tasks ?? []).find(t => t.id === task.id)
-        if (!latestTask || !ACTIVE_TASK_STATUSES.has(latestTask.status)) {
-          throw new BotError('conflict', `Task "${task.title}" is ${latestTask?.status ?? 'missing'} and cannot receive messages.`)
-        }
-        const now = Date.now()
-        await commitState({
-          ...state,
-          bots: {
-            ...state.bots,
-            [latestBot.id]: {
-              ...latestBot,
-              tasks: (latestBot.tasks ?? []).map(t => (t.id === task.id ? { ...t, status: 'running', updatedAt: now } : t)),
-            },
-          },
+  function admitTaskFollowUp(task, { text, steer, deliveryKey }) {
+    const role = 'task-followup'
+    const workId = taskWorkIdOf(task)
+    let reviseSeq
+    if (writableCoordDb() && coordDb().getWork(workId)) {
+      coordDb().transaction(() => {
+        coordDb().rebindSession(workId, task.sessionId)
+        const received = coordDb().receiveMessage({
+          workId, kind: 'revise', bodyPreview: oneLine(text, 200), payload: { text, role },
+          dshIdempotencyKey: deliveryKey, wake: false,
+        })
+        if (!received.accepted) throw new BotError('stale', 'This Bot work has already ended.')
+        reviseSeq = received.message.seq
+        scheduler.recordDirectDeliveryAttempt({
+          workId, idempotencyKey: deliveryKey, sessionId: task.sessionId,
+          meta: { coordWorkId: workId, coordExactSeq: reviseSeq, role },
         })
       })
-
-      const deliveryKey = `task-send:${task.id}:${randomUUID().slice(0, 8)}`
-      const coordWorkId = taskWorkIdOf(task)
-      let reviseSeq
-      if (writableCoordDb() && coordWorkId && coordDb().getWork(coordWorkId)) {
-        try {
-          coordDb().transaction(() => {
-            coordDb().rebindSession(coordWorkId, task.sessionId)
-            const recv = coordDb().receiveMessage({
-              workId: coordWorkId,
-              kind: 'revise',
-              bodyPreview: oneLine(cleanText, 200),
-              payload: { text: cleanText, role },
-              dshIdempotencyKey: deliveryKey,
-              wake: false,
-            })
-            reviseSeq = recv?.message?.seq
-            scheduler.recordDirectDeliveryAttempt({
-              workId: coordWorkId,
-              idempotencyKey: deliveryKey,
-              sessionId: task.sessionId,
-              meta: { coordWorkId, coordExactSeq: reviseSeq, role },
-            })
-          })
-        } catch {}
-      }
-
-      // Note: Do NOT kill running ctx.jobs on task_send!
-      await deliverPrompt(ctx, {
-        sessionId: task.sessionId,
-        requestId: deliveryKey,
-        text: cleanText,
-        mode: steer ? 'steer' : 'queue',
-        source: {
-          kind: BOTS_SOURCE_KIND,
-          form: 'relay',
-          role,
-          taskId: task.id,
-          idempotencyKey: deliveryKey,
-          ...(coordWorkId ? { coordWorkId } : {}),
-          ...(Number.isInteger(reviseSeq) ? { coordExactSeq: reviseSeq } : {}),
-        },
-      })
-      onStateChanged?.()
-      return { botId: bot.id, taskId: task.id, sessionId: task.sessionId }
-    } finally {
-      delivering.delete(task.id)
     }
+    // Preserve steer vs. queue and the coordination metadata. `deliver` checks
+    // the matching native event and flushes its original writer before success.
+    return deliverPrompt(ctx, {
+      sessionId: task.sessionId, requestId: deliveryKey, text, mode: steer ? 'steer' : 'queue', flush: false,
+      source: {
+        kind: BOTS_SOURCE_KIND, form: 'relay', role, taskId: task.id, idempotencyKey: deliveryKey,
+        coordWorkId: workId,
+        ...(Number.isInteger(reviseSeq) ? { coordExactSeq: reviseSeq } : {}),
+      },
+    })
   }
 
-  async function stopTask(botOrId, taskOrId, reason = 'Stopped by request', { notifyForeground = false } = {}) {
+  async function deliverToTask(taskId, { text, steer = true, requestId = randomUUID(), sourceAgent, signal } = {}) {
+    const cleanText = String(text ?? '').trim()
+    if (!cleanText) throw new BotError('invalid', 'Message text cannot be empty.')
+    if (!sourceAgent && (typeof requestId !== 'string' || !/^[a-zA-Z0-9_.:-]{1,160}$/u.test(requestId))) {
+      throw new BotError('invalid', 'Invalid Bot request identity.')
+    }
+    const sourceSession = sourceAgent?.id ?? sourceAgent?.session?.id
+    const key = hash(JSON.stringify(['sendTask', sourceSession, requestId]))
+    const fingerprint = hash(JSON.stringify({ taskId, text: cleanText, steer }))
+    const deliveryKey = `${TASK_FOLLOW_UP_DELIVERY_PREFIX}${key}`
+
+    return runWithStateLock(async () => {
+      signal?.throwIfAborted()
+      if (disposed || isUnavailable()) throw new BotError('unavailable', 'The Bot runtime is unavailable.')
+      if (scheduler?.isReadOnly?.()) throw new BotError('readonly', 'The Bot runtime is read-only.')
+      const state = getState()
+      let operation = state.operations[key]
+      const recover = operation !== undefined
+      if (operation && operation.fingerprint !== fingerprint) {
+        throw new BotError('conflict', 'This request identity was already used for different Bot work.')
+      }
+      const found = findTaskGlobal(taskId)
+      if (!found) throw new BotError('not-found', `Task "${taskId}" not found.`)
+      const { bot, task } = found
+      if (sourceAgent) {
+        const scope = callerScopeOf(sourceAgent)
+        if (!scope || findTaskScoped(scope.bot, taskId, scope.roomId)?.id !== taskId) {
+          throw new BotError('stale', 'This Bot chat can no longer send to the task.')
+        }
+      }
+      if (!operation) {
+        if (!ACTIVE_TASK_STATUSES.has(task.status) || settling.has(task.id) || ownerOf?.(task.sessionId)?.blocked) {
+          throw new BotError('conflict', `Task "${task.title}" cannot receive messages.`)
+        }
+        const work = hasCoordDb() ? coordDb().getWork(taskWorkIdOf(task)) : undefined
+        if (work && TERMINAL_TASK_STATUSES.has(work.status)) throw new BotError('stale', 'This Bot work has already ended.')
+        if (work?.status === 'paused' || work?.status === 'needs_verification' || work?.status === 'stopping') {
+          throw new BotError('busy', 'This Bot work must resume before receiving another follow-up.')
+        }
+        operation = {
+          action: 'sendTask', fingerprint, botId: bot.id, taskId, sessionId: task.sessionId,
+          logicalAddress: taskAddress(taskId), stage: 'dispatching',
+        }
+      }
+      const result = { botId: operation.botId, taskId, sessionId: operation.sessionId }
+      if (operation.stage === 'complete') return result
+
+      delivering.add(taskId)
+      try {
+        if (!recover) {
+          await commitState({ ...state, operations: { ...state.operations, [key]: operation } })
+        }
+        await deliver(ctx, {
+          sessionId: operation.sessionId, requestId: deliveryKey, text: cleanText, recover,
+          allowSeeded: true, sourceKinds: ['user', BOTS_SOURCE_KIND],
+          admit: () => admitTaskFollowUp(task, { text: cleanText, steer, deliveryKey }),
+        })
+        const latest = getState()
+        const tasks = bot.tasks.map(entry => entry === task && ACTIVE_TASK_STATUSES.has(entry.status) && entry.sessionId === operation.sessionId
+          ? { ...entry, status: 'running', updatedAt: Date.now() } : entry)
+        await commitState({
+          ...latest,
+          bots: { ...latest.bots, [bot.id]: { ...bot, tasks } },
+          operations: { ...latest.operations, [key]: { ...operation, stage: 'complete' } },
+        })
+        onStateChanged?.()
+        return result
+      } finally {
+        delivering.delete(taskId)
+      }
+    })
+  }
+
+  async function stopTask(botOrId, taskOrId, reason = 'Stopped by request', {
+    notifyForeground = false, stateLockHeld = false, cascadeChildren = false, actorId, wholeBot = false,
+  } = {}) {
+    if (scheduler?.isReadOnly?.()) throw new BotError('readonly', 'The Bot runtime is read-only.')
     const bot = typeof botOrId === 'string' ? botOf?.(botOrId) : botOrId
     const task = typeof taskOrId === 'string' ? findTaskScoped(bot, taskOrId, undefined) ?? (bot?.tasks ?? []).find(t => t.id === taskOrId) : taskOrId
     if (!bot || !task) throw new BotError('not-found', 'Task not found.')
-    const wasActive = ACTIVE_TASK_STATUSES.has(task.status)
     const sessionId = task.sessionId
-    try {
-      if (wasActive) {
-        await settleTask(bot, task, 'stopped', { error: reason, notifyForeground, settleWork: true })
-      }
-    } finally {
+    let stoppedChildren = []
+    const stopCoordinatedWork = wholeBot ? workId => {
+      const stopped = handoffs?.cancelWork?.(workId, { reason, by: actorId, cascadeChildren })
+      stoppedChildren = stopped?.stoppedChildren ?? []
+      return stopped
+    } : undefined
+    const cancelOriginal = async () => {
       approvals?.cancelApprovalsForSession?.(sessionId)
+      const workId = taskWorkIdOf(task)
+      if (cascadeChildren && hasCoordDb() && coordDb().getWork(workId)) {
+        await scheduler.abortWorkExecution({ workId, sessionId }, { reason, by: actorId, cascadeChildren: true })
+        for (const childId of stoppedChildren) {
+          await scheduler.abortWorkExecution(childId, { reason, by: actorId, cascadeChildren: false }).catch(() => {})
+        }
+        return
+      }
       const jobsSvc = ctx.get?.('jobs')
       if (typeof jobsSvc?.kill === 'function') {
         for (const job of runningJobs(sessionId)) {
@@ -786,12 +843,18 @@ export function createBotTasksService(ctx, {
           ? (await ctx.sessionController.resolveAgent(sessionId).catch(() => undefined))?.agent
           : undefined)
       if (typeof agent?.cancel === 'function') {
-        try { agent.cancel({ kind: 'hook', reason: 'omnimux-bots/task-stopped' }, { keepInbox: false }) } catch {}
+        if (agent.status === 'running' || agent.inbox?.nextTurn?.length || agent.inbox?.nextStep?.length) {
+          try { agent.cancel({ kind: 'hook', reason: 'omnimux-bots/task-stopped' }, { keepInbox: false }) } catch {}
+        }
       } else if (typeof ctx.sessionController?.cancel === 'function') {
         await ctx.sessionController.cancel({ sessionId }).catch(() => {})
       }
     }
-    return { stopped: wasActive, taskId: task.id, sessionId }
+    const stopped = await settleTask(bot, task, 'stopped', {
+      error: reason, notifyForeground, stateLockHeld, stopCoordinatedWork, onDurableStop: cancelOriginal,
+    }) === 'stopped'
+    if (stopped) await cancelOriginal()
+    return { stopped, taskId: task.id, sessionId }
   }
 
   async function stopAllTasksOfBot(bot, reason = 'Bot stopped') {
@@ -811,6 +874,7 @@ export function createBotTasksService(ctx, {
     }
     for (const task of bot.tasks ?? []) {
       if (task.sessionId) {
+        stopPendingSessions.delete(task.sessionId)
         pendingAutoHandoffMsgs.delete(task.sessionId)
         claimedAutoHandoffMsgs.delete(task.sessionId)
         pendingStripAutoHandoffMsgs.delete(task.sessionId)
@@ -1718,7 +1782,14 @@ export function createBotTasksService(ctx, {
       if (!scope) throw new BotError('stale', 'Only active Bot chats can send to background tasks.')
       const task = findTaskScoped(scope.bot, args?.task, scope.roomId)
       if (!task) throw new BotError('not-found', 'Task not found in this chat. Check omnimux_bot_task_list.')
-      await deliverToTask(task.id, { text: args?.text, steer: true })
+      // The provider's call ID may recur in a different turn. DSH mints a new
+      // token for each invocation and exposes no durable invocation ID here.
+      let requestId
+      if (typeof exec.token === 'symbol') {
+        requestId = followUpToolRequests.get(exec.token) ?? randomUUID()
+        followUpToolRequests.set(exec.token, requestId)
+      }
+      await deliverToTask(task.id, { text: args?.text, sourceAgent: exec.agent, requestId, signal: exec.signal })
       return `Sent follow-up to task "${task.title}" (${task.id}).`
     },
   })
@@ -1741,7 +1812,14 @@ export function createBotTasksService(ctx, {
       if (!ACTIVE_TASK_STATUSES.has(task.status)) {
         return `Task "${task.title}" (${task.id}) is already ${task.status}.`
       }
-      await stopTask(scope.bot, task, 'Stopped by the Bot', { notifyForeground: false })
+      const result = await stopTask(scope.bot, task, 'Stopped by the Bot', { notifyForeground: false })
+      if (!result.stopped) {
+        const current = botOf?.(scope.bot.id)?.tasks.find(entry => entry.id === task.id)
+        if (current && !ACTIVE_TASK_STATUSES.has(current.status)) {
+          return `Task "${task.title}" (${task.id}) is already ${current.status}.`
+        }
+        throw new BotError('busy', 'Wait for the current task session to settle.')
+      }
       return `Stopped task "${task.title}" (${task.id}).`
     },
   })
@@ -1828,6 +1906,7 @@ export function createBotTasksService(ctx, {
     replacedIds.clear()
     skipInterceptIds.clear()
     startCallMemo.clear()
+    stopPendingSessions.clear()
   }
 
   return {
@@ -1835,6 +1914,7 @@ export function createBotTasksService(ctx, {
     startTask,
     deliverToTask,
     stopTask,
+    isStopPending: sessionId => stopPendingSessions.has(sessionId),
     stopAllTasksOfBot,
     forgetBotTasks,
     shouldSpawnPeerTask,

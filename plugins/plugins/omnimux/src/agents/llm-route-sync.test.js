@@ -67,10 +67,34 @@ function createFakeCredentials(records = []) {
 }
 
 describe('llm-route-sync · subscription routes', () => {
-  it('activates openai-codex with transport=sse, preserves providers.omnimux, and saves default model', async () => {
+
+  it('aborts route activation if OAuth is cancelled during the final credential read', async () => {
+    const controller = new AbortController()
+    const credentialRead = Promise.withResolvers()
+    const credentialReady = Promise.withResolvers()
+    let reads = 0
+    const operation = activateSubscriptionRoute({
+      settings: createFakePiAiSettings(),
+      credentials: {
+        describeRecord: async () => {
+          if (++reads === 1) return { configured: true }
+          credentialRead.resolve()
+          return credentialReady.promise
+        },
+      },
+      llm: { listModels: async () => [{ id: 'fixture-chat-model' }] },
+      agentId: 'codex',
+      signal: controller.signal,
+    })
+    await credentialRead.promise
+    controller.abort()
+    credentialReady.resolve({ configured: true })
+    await assert.rejects(operation, { name: 'AbortError' })
+  })
+
+  it('activates openai-codex with transport=sse, preserves providers.omnimux, and returns the ready default model', async () => {
     const settings = createFakePiAiSettings({}, { failFirstMutateConflict: true })
     const credentials = createFakeCredentials([['llm-pi-ai/openai-codex', { kind: 'grant', payload: { type: 'oauth' } }]])
-    const savedDefaults = []
     const llm = {
       listModels: async (providerId) => providerId === 'openai-codex'
         ? [{ id: 'gpt-5.6-sol', name: 'GPT-5.6 Sol' }, { id: 'gpt-6.1-sol', name: 'GPT-6.1 Sol' }]
@@ -81,9 +105,7 @@ describe('llm-route-sync · subscription routes', () => {
       settings,
       credentials,
       llm,
-      agentDefaultModel: { saveSelection: async (sel) => savedDefaults.push(sel) },
       agentId: 'codex',
-      setAsDefault: true,
     })
 
     assert.equal(res.ok, true)
@@ -92,7 +114,6 @@ describe('llm-route-sync · subscription routes', () => {
     assert.deepEqual(res.models, ['gpt-5.6-sol', 'gpt-6.1-sol'])
     assert.deepEqual(settings.userProviders['openai-codex'], { displayName: 'Codex', transport: 'sse' })
     assert.equal(settings.baseProviders.omnimux.apiKeyEnv, 'OMNIMUX_API_KEY')
-    assert.deepEqual(savedDefaults, [{ provider: 'openai-codex', model: 'gpt-6.1-sol' }])
   })
 
   it('refuses activation when credential record is missing and never writes empty route', async () => {

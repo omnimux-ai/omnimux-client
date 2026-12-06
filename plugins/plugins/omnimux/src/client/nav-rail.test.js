@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
+import fc from 'fast-check'
 import { JSDOM } from 'jsdom'
 import {
   installSidebarGlobal,
@@ -54,7 +55,8 @@ const savedGlobals = {
   clearInterval: globalThis.clearInterval,
 }
 
-afterEach(() => {
+function resetNavFixture() {
+  if (!dom) return
   setReleaseChannelForTests(null)
   resetNavRailPinsForTests()
   resetSidebarCoordinatorForTests()
@@ -62,6 +64,10 @@ afterEach(() => {
   resetWorkbenchHostAdapter()
   dom?.window.close()
   dom = undefined
+}
+
+afterEach(() => {
+  resetNavFixture()
   for (const [key, val] of Object.entries(savedGlobals)) {
     if (val === undefined) delete globalThis[key]
     else globalThis[key] = val
@@ -1315,6 +1321,110 @@ describe('nav-rail 固定左侧导航轨', () => {
     }
   })
 
+  it('returning home from a business fullscreen leaves its sidebar open across delayed native commits', async () => {
+    // When Home exits fullscreen but keeps a push panel, the secondary sidebar should open once despite deferred panel and rail updates.
+    const commitDelay = fc.constantFrom(4, 8, 12)
+    const notifyBurst = fc.integer({ min: 1, max: 4 })
+    await fc.assert(fc.asyncProperty(commitDelay, commitDelay, notifyBurst, async (railDelay, panelDelay, notifications) => {
+      const { doc, win, frame, toggleBtn } = setupDom({ collapsed: true })
+      const original = toggleBtn.cloneNode(true)
+      toggleBtn.replaceWith(original)
+      let railClicks = 0
+      let exits = 0
+      original.addEventListener('click', () => {
+        railClicks++
+        const collapse = !frame.hasAttribute('data-sidebar-collapsed')
+        win.setTimeout(() => {
+          frame.toggleAttribute('data-sidebar-collapsed', collapse)
+          original.setAttribute('aria-label', collapse ? '展开侧边栏' : '收起侧边栏')
+        }, railDelay)
+      })
+
+      const rightPanel = doc.getElementById('official-right-panel')
+      const conversation = doc.querySelector('[data-slot="conversation"]')
+      const session = doc.getElementById('session-1')
+      rightPanel.setAttribute('data-sidebar-right-panel', 'fullscreen')
+      rightPanel.setAttribute('data-sidebar-right-open', 'true')
+      conversation.getBoundingClientRect = () => new win.DOMRect(0, 0, 0, 800)
+      session.setAttribute('aria-selected', 'false')
+      const exit = doc.createElement('button')
+      exit.type = 'button'
+      exit.setAttribute('data-sidebar-right-mode', 'push')
+      exit.addEventListener('click', () => {
+        exits++
+        win.setTimeout(() => {
+          rightPanel.setAttribute('data-sidebar-right-panel', 'push')
+          conversation.getBoundingClientRect = () => new win.DOMRect(316, 0, 520, 800)
+          session.setAttribute('aria-selected', 'true')
+          for (let index = 0; index < notifications; index++) notifyWorkbenchChange()
+        }, panelDelay)
+      })
+      rightPanel.appendChild(exit)
+      const active = { id: 'omnimux-market:plaza', kind: 'omnimux-market:plaza' }
+      const sidebarRight = { isExpanded: () => true, active: () => active }
+      bindWorkbenchDeps({ sidebarRight })
+      win.__omnimuxWorkbench = { getSnapshot: () => ({ sessionId: 'session-1' }) }
+      const disposeActivation = installSidebarActivation({ document: doc, deps: { sidebarRight }, notify: () => {} })
+      const disposeTopbar = installSidebarToggleTopbar(doc)
+      const disposeRail = installNavRail(doc)
+      try {
+        assert.equal(doc.documentElement.getAttribute(NAV_RAIL_VIEW_ATTR), 'business')
+        doc.querySelector('[data-omnimux-rail-item="home"]').click()
+        await new Promise(resolve => win.setTimeout(resolve, 60))
+        assert.equal(rightPanel.dataset.sidebarRightPanel, 'push')
+        assert.equal(doc.documentElement.getAttribute(NAV_RAIL_VIEW_ATTR), 'home')
+        assert.equal(frame.hasAttribute('data-sidebar-collapsed'), false, 'push handoff from fullscreen must retain expanded sidebar')
+        assert.equal(doc.documentElement.hasAttribute('data-omnimux-left-collapsed'), false)
+        assert.equal(railClicks, 1)
+        assert.equal(exits, 1)
+      } finally {
+        disposeRail()
+        disposeTopbar()
+        disposeActivation()
+        resetNavFixture()
+      }
+    }), { seed: 1511, numRuns: 8, examples: [[12, 12, 1], [4, 12, 2], [12, 4, 1]] })
+  })
+
+  it('menu and pinned entries open the selected business tab with GUI focus', () => {
+    // For either visible launch path to a registered tool, the real store opens that tab with GUI focus.
+    const launch = fc.constantFrom('menu', 'pinned')
+    const entry = fc.constantFrom(
+      { id: 'clip', tabId: 'omnimux-clip:studio' },
+      { id: 'device', tabId: 'omnimux-device:workbench' },
+    )
+    fc.assert(fc.property(launch, entry, (path, { id, tabId }) => {
+      const { doc, win } = setupDom({ withOfficialMore: false })
+      installSidebarGlobal()
+      const opened = []
+      win.__omnimuxWorkbench = { open: options => opened.push(options), getSnapshot: () => ({ sessionId: 'session-1' }) }
+      const trigger = doc.createElement('button')
+      const store = createWorkbenchSidebarStore({ tabId, title: id })
+      trigger.addEventListener('click', () => store.open())
+      const unregister = SIDEBAR_GLOBAL().register({ id: `omnimux-${id}-entry`, rank: 6, create: () => trigger })
+      const disposeActivation = installSidebarActivation({ document: doc, notify: () => {} })
+      const disposeRail = installNavRail(doc)
+      try {
+        let control
+        if (path === 'menu') {
+          doc.querySelector('[data-omnimux-rail-item="more"]').click()
+          control = doc.querySelector(`[data-omnimux-more-item="${id}"] .omnimux-nav-rail-more-item`)
+        } else {
+          setPinnedMoreItem(id, true)
+          control = doc.querySelector(`[data-omnimux-rail-pinned="${id}"]`)
+        }
+        assert.ok(control, 'registered business control must render')
+        control.click()
+        assert.deepEqual(opened, [{ tabId, title: id, focus: 'gui' }])
+      } finally {
+        disposeRail()
+        disposeActivation()
+        unregister()
+        resetNavFixture()
+      }
+    }), { seed: 511, numRuns: 8, examples: [['pinned', { id: 'clip', tabId: 'omnimux-clip:studio' }]] })
+  })
+
   it('首页分栏打开触发同步 notifyWorkbenchChange 时先锁重入与 prevSplit，不发生栈溢出与重复点击', () => {
     const { doc, frame } = setupDom()
     const origToggle = doc.querySelector('.toggle_qa')
@@ -1418,5 +1528,26 @@ describe('nav-rail 固定左侧导航轨', () => {
       disposeRail()
       disposeActivation()
     }
+  })
+
+  it('restored pinned preferences render only supported entries in saved order', () => {
+    // For saved preferences containing retired apps interspersed with live pins, only the live pins can render and their order is preserved.
+    const livePins = fc.shuffledSubarray(['clip', 'image-generation', 'device'])
+    fc.assert(fc.property(livePins, fc.nat({ max: 3 }), (allowed, offset) => {
+      const { win, doc } = setupDom()
+      const insertion = Math.min(offset, allowed.length)
+      const saved = [...allowed.slice(0, insertion), 'apps', ...allowed.slice(insertion)]
+      win.localStorage.setItem(NAV_RAIL_PINNED_MORE_STORAGE_KEY, JSON.stringify(saved))
+      const disposeActivation = installSidebarActivation({ document: doc, notify: () => {} })
+      const disposeRail = installNavRail(doc)
+      try {
+        const rendered = [...doc.querySelectorAll('[data-omnimux-rail-pinned]')]
+        assert.deepEqual(rendered.map(node => node.getAttribute('data-omnimux-rail-pinned')), allowed)
+      } finally {
+        disposeRail()
+        disposeActivation()
+        resetNavFixture()
+      }
+    }), { seed: 537, numRuns: 12, examples: [[['clip'], 0]] })
   })
 })

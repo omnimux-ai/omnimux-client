@@ -44,7 +44,7 @@ process.on('message', message => {
   if (message.type === 'quit-inspection') {
     // Ids divisible by three never answer; the others report scheduled work for odd ids.
     if (message.requestId % 3 === 0) return
-    process.send({ type: 'quit-inspection', requestId: message.requestId, activeTasks: false, scheduledTasks: message.requestId % 2 === 1 })
+    process.send({ type: 'quit-inspection', requestId: message.requestId, activeTasks: message.forUpdate === true, scheduledTasks: message.requestId % 2 === 1 })
     return
   }
   if (message.type !== 'shutdown') return
@@ -191,6 +191,7 @@ describe('desktop host process', () => {
     await expect(host.inspectQuit()).rejects.toThrow('desktop quit: inspection timed out')
     expect(Date.now() - started).toBeGreaterThanOrEqual(QUIT_INSPECTION_DEADLINE_MS - 50)
     expect(await host.inspectQuit()).toEqual({ activeTasks: false, scheduledTasks: false })
+    expect(await host.inspectQuit(true)).toEqual({ activeTasks: true, scheduledTasks: true })
   }, 15_000)
 
   it('asks a starting Host which Loader entries hold it, and refuses a malformed answer (#1617)', async () => {

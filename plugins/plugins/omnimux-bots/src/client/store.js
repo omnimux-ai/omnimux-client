@@ -188,6 +188,32 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
     return mutateSubroute(subpath, body ?? {}, 'POST')
   }
 
+  async function sendMutation(input, subpath) {
+    // Store only the input fingerprint and request ID in this browser tab.
+    const encoder = new TextEncoder()
+    const identity = subpath === undefined ? input : [subpath, input]
+    const fingerprint = new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(JSON.stringify(identity))))
+      .reduce((hex, byte) => hex + byte.toString(16).padStart(2, '0'), '')
+    const key = `omnimux:bots:pending:${fingerprint}`
+    const stored = withSessionStorage(readStorage, storage => storage.getItem(key))
+    const requestId = pending.get(key) ?? stored ?? crypto.randomUUID()
+    pending.set(key, requestId)
+    withSessionStorage(readStorage, storage => storage.setItem(key, requestId))
+    const payload = { ...input, requestId }
+    const bodyText = JSON.stringify(payload)
+    const target = subpath ?? (route === BOTS_ROUTE && encoder.encode(bodyText).byteLength > ACTION_ROUTE_THRESHOLD_BYTES ? 'actions' : undefined)
+    try {
+      const { result } = await request(lifetime.signal, payload, target === undefined ? route : `${route}/${target}`, bodyText)
+      if (pending.get(key) === requestId) pending.delete(key)
+      withSessionStorage(readStorage, storage => {
+        if (storage.getItem(key) === requestId) storage.removeItem(key)
+      })
+      return result
+    } finally {
+      void refresh()
+    }
+  }
+
   function handleRoomEvent(raw) {
     const ev = raw?.payload ?? raw
     if (!ev || typeof ev !== 'object') {
@@ -397,7 +423,7 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
       return mutateSubroute(`groups/${encodeURIComponent(roomId)}/goal`, payload ?? {}, 'POST')
     },
     sendTask(taskId, { text, steer = true } = {}) {
-      return postSubroute(`tasks/${encodeURIComponent(taskId)}/send`, { text, steer })
+      return sendMutation({ text, steer }, `tasks/${encodeURIComponent(taskId)}/send`)
     },
     stopTask(taskId, { reason } = {}) {
       return postSubroute(`tasks/${encodeURIComponent(taskId)}/stop`, reason !== undefined ? { reason } : {})
@@ -515,33 +541,8 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
     setMemoryConfig(patch = {}) {
       return mutateSubroute('memory/config', patch ?? {}, 'POST')
     },
-    async run(input) {
-      // Store only the input fingerprint and request ID in this browser tab.
-      const encoder = new TextEncoder()
-      const bytes = encoder.encode(JSON.stringify(input))
-      const fingerprint = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
-        .reduce((hex, byte) => hex + byte.toString(16).padStart(2, '0'), '')
-      const key = `omnimux:bots:pending:${fingerprint}`
-      const stored = withSessionStorage(readStorage, storage => storage.getItem(key))
-      const requestId = pending.get(key) ?? stored ?? crypto.randomUUID()
-      pending.set(key, requestId)
-      withSessionStorage(readStorage, storage => storage.setItem(key, requestId))
-      const payload = { ...input, requestId }
-      const bodyText = JSON.stringify(payload)
-      const bodyBytes = encoder.encode(bodyText).byteLength
-      const targetRoute = route === BOTS_ROUTE && bodyBytes > ACTION_ROUTE_THRESHOLD_BYTES
-        ? `${route}/actions`
-        : route
-      try {
-        const { result } = await request(lifetime.signal, payload, targetRoute, bodyText)
-        if (pending.get(key) === requestId) pending.delete(key)
-        withSessionStorage(readStorage, storage => {
-          if (storage.getItem(key) === requestId) storage.removeItem(key)
-        })
-        return result
-      } finally {
-        void refresh()
-      }
+    run(input) {
+      return sendMutation(input)
     },
     dispose() {
       lifetime.abort()

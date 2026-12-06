@@ -148,15 +148,40 @@ describe('readLocalCliOAuthGrant · codex', () => {
 })
 
 describe('readLocalCliOAuthGrant · kimi & claude', () => {
-  it('picks the newest valid credential file in ~/.kimi-code/credentials', () => withTempHome((home) => {
+  it('uses the managed Kimi credential from the selected data home', () => withTempHome((home) => {
+    const customHome = path.join(home, 'selected-profile')
+    const defaultDir = path.join(home, '.kimi-code', 'credentials')
+    const selectedDir = path.join(customHome, 'credentials')
+    const options = { home, env: { HOME: home, KIMI_CODE_HOME: customHome } }
+    fs.mkdirSync(defaultDir, { recursive: true })
+    fs.mkdirSync(selectedDir, { recursive: true })
+    fs.writeFileSync(path.join(defaultDir, 'kimi-code.json'), JSON.stringify({ access_token: 'default-fixture', refresh_token: 'default-refresh' }))
+    fs.writeFileSync(path.join(selectedDir, 'other-provider.json'), JSON.stringify({ access_token: 'other-fixture', refresh_token: 'other-refresh' }))
+    assert.deepEqual(readLocalCliOAuthGrant('kimi', options), { ok: false, reason: 'missing' })
+    fs.writeFileSync(path.join(selectedDir, 'kimi-code.json'), JSON.stringify({ access_token: 'selected-fixture', refresh_token: 'selected-refresh' }))
+    assert.equal(readLocalCliOAuthGrant('kimi', options).grant?.payload.access, 'selected-fixture')
+  }))
+
+  it('uses Claude credentials from the selected config directory', () => withTempHome((home) => {
+    const configured = path.join(home, 'claude-profile')
+    const options = { home, env: { HOME: home, CLAUDE_CONFIG_DIR: configured } }
+    fs.mkdirSync(configured)
+    fs.mkdirSync(path.join(home, '.claude'))
+    fs.writeFileSync(path.join(home, '.claude', '.credentials.json'), JSON.stringify({ accessToken: 'default-fixture', refreshToken: 'default-refresh' }))
+    assert.deepEqual(readLocalCliOAuthGrant('claude', options), { ok: false, reason: 'missing' })
+    fs.writeFileSync(path.join(configured, '.credentials.json'), JSON.stringify({ accessToken: 'selected-fixture', refreshToken: 'selected-refresh' }))
+    assert.equal(readLocalCliOAuthGrant('claude', options).grant?.payload.access, 'selected-fixture')
+  }))
+
+  it('prefers the managed Kimi credential over a newer unrelated provider in the default home', () => withTempHome((home) => {
     const dir = path.join(home, '.kimi-code', 'credentials')
     fs.mkdirSync(dir, { recursive: true })
-    const older = path.join(dir, 'a-old.json')
-    const newer = path.join(dir, 'b-new.json')
+    const older = path.join(dir, 'other-provider.json')
+    const newer = path.join(dir, 'kimi-code.json')
     fs.writeFileSync(older, JSON.stringify({ access_token: 'old-access', refresh_token: 'old-ref', expires_at: 1_700_000_000 }))
     fs.writeFileSync(newer, JSON.stringify({ access_token: 'new-access', refresh_token: 'new-ref', expires_at: 1_900_000_000 }))
-    fs.utimesSync(older, new Date(1_700_000_000_000), new Date(1_700_000_000_000))
-    fs.utimesSync(newer, new Date(1_800_000_000_000), new Date(1_800_000_000_000))
+    fs.utimesSync(older, new Date(1_800_000_000_000), new Date(1_800_000_000_000))
+    fs.utimesSync(newer, new Date(1_700_000_000_000), new Date(1_700_000_000_000))
 
     const res = readLocalCliOAuthGrant('kimi', { home, env: { HOME: home } })
     assert.equal(res.ok, true)

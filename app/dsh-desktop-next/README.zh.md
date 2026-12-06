@@ -34,8 +34,10 @@ macOS 侧栏和标题栏回归检查会用临时数据目录，在无界面的 C
 ```sh
 corepack yarn workspace dsh-desktop-next exec playwright install chromium
 corepack yarn workspace dsh-desktop-next verify:window-controls
-corepack yarn workspace dsh-desktop-next verify:onboarding
+corepack yarn workspace dsh-desktop-next verify:upstream-wizard
 ```
+
+`verify:upstream-wizard` 在 Chromium 中通过模拟原生接口检查上游设置向导。OmniMux 首启验收从 `app/` 运行 `corepack yarn e2e:golden 01-fresh-onboarding-login`，使用真实 Electron。
 
 设置 `DSH_NEXT_TEST_BROWSER_CHANNEL=chrome` 可使用已安装的 Google Chrome。截图保存在 `dsh-desktop-next/.desktop-next/verification/`。macOS 原生窗口拖动仍需手工验证。Next 使用官方前端的窗口拖动区域归属、交互控件排除规则、弹窗 Portal 几何布局和 Electron 拖动区域重算监听器。会话顶栏和插件页顶栏各自持有拖动区域；官方框架把侧栏和新会话控件放在 macOS 红黄绿按钮旁。Next 不增加标题行拖动覆盖、固定标题带、侧栏控件定位或弹窗／全屏拖动覆盖。
 

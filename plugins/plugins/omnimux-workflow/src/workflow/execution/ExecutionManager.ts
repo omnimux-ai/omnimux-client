@@ -289,16 +289,7 @@ function createExecutionInstance(
     context.nodeStates.set(nodeId, { status: 'pending', startedAt: null, completedAt: null, error: null, upstreamTask });
   }
   const abortController = new AbortController();
-  const persistGenerated = deps.persistGenerated
-    ? (input: {
-        nodeId: string;
-        nodeType: string;
-        tmpAbs: string;
-        materialType: 'image' | 'video' | 'audio';
-        prompt?: string;
-        modelId?: string;
-      }) => deps.persistGenerated!({ workspaceId: opts.workspaceId, ...input })
-    : undefined;
+  const persistGenerated = deps.persistGenerated;
   const { executor } = createDispatchingNodeExecutor({
     gateway: deps.gateway,
     mediaRoot: deps.mediaDir,
@@ -307,7 +298,7 @@ function createExecutionInstance(
     edges: opts.edges,
     runSnapshots,
     abortController,
-    persistGenerated,
+    persistGenerated: persistGenerated && ((input) => persistGenerated({ workspaceId: opts.workspaceId, ...input })),
   });
   const scheduler = new ExecutionScheduler({
     nodes: opts.nodes,
@@ -316,6 +307,7 @@ function createExecutionInstance(
     nodeExecutor: executor,
     maxParallel: opts.maxParallel,
     persistDagState: (state) => persistDagState(deps.executionsDir, context.id, state),
+    abortInFlight: () => abortController.abort(),
   });
 
   const entry = buildNewExecutionEntry(opts, context, scheduler, abortController);

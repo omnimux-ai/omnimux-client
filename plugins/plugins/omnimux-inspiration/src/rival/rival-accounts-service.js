@@ -412,7 +412,7 @@ export function createRivalAccountsService(deps) {
    * @param {{ tags?: string[], refresh_interval_hours?: number }} patch
    */
   function patchAccount(accountId, patch = {}) {
-    requireAccount(accountId)
+    const account = requireAccount(accountId)
     const next = {}
     if (patch.tags !== undefined) {
       if (!Array.isArray(patch.tags)) {
@@ -431,7 +431,10 @@ export function createRivalAccountsService(deps) {
       }
       next.refresh_interval_hours = hours
       next.next_auto_refresh_at = nextRefreshAt(now(), hours)
-      if (hours > 0 && store.getAccount(accountId)?.refresh_state === 'paused') next.refresh_state = 'idle'
+      if (hours > 0 && account.refresh_state === 'paused') next.refresh_state = 'idle'
+      if (hours > 0 && account.refresh_state === 'error' && account.error_code === RIVAL_ERROR_CODES.REFRESH_INTERRUPTED) {
+        next.refresh_state = 'backoff'
+      }
     }
     return store.updateAccount(accountId, next)
   }

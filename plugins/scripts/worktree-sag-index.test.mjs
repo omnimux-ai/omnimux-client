@@ -41,6 +41,7 @@ const sagAvailable = block('sag_available', 'sag_forget_worktree')
 const sagForget = block('sag_forget_worktree', 'sag_collect_orphans')
 const sagGc = block('sag_collect_orphans', 'audit_worktrees')
 const cmdNew = block('cmd_new', 'cmd_auto_new')
+const verifiedRemove = block('remove_verified_task_worktree', 'cmd_ship')
 const cmdShip = block('cmd_ship', 'cmd_remove')
 const cmdRemove = block('cmd_remove', 'cmd_prune')
 const cmdPrune = block('cmd_prune', 'cmd_clean')
@@ -48,21 +49,18 @@ const cmdClean = block('cmd_clean', 'clean_one')
 const cleanOne = block('clean_one', 'usage')
 
 describe('工作树删除时清理隔离索引 (#4060)', () => {
-  it('ship 删除工作树之后清理该索引', () => {
-    const removed = cmdShip.indexOf('git worktree remove --force "${wt}"')
-    const forget = cmdShip.indexOf('sag_forget_worktree "${wt}"')
-    assert.notEqual(removed, -1, 'ship 必须用 --force 删除工作树')
-    assert.notEqual(forget, -1, 'ship 必须清理该工作树的隔离索引')
+  it('共用的清理路径在 Git 删除工作树之后清理该索引', () => {
+    const removed = verifiedRemove.indexOf('worktree remove -- "${wt}"')
+    const forget = verifiedRemove.indexOf('sag_forget_worktree "${wt}"')
+    assert.notEqual(removed, -1, '必须用 Git 删除工作树')
+    assert.notEqual(forget, -1, '必须清理该工作树的隔离索引')
     assert.ok(removed < forget, '清理必须发生在工作树删除之后')
   })
 
-  it('remove 与 batch clean 同样清理索引', () => {
-    const removed = cmdRemove.indexOf('git worktree remove ${flags} "${wt}" 2>/dev/null || rm -rf "${wt}"')
-    assert.notEqual(removed, -1, 'cmd_remove 必须真的删除工作树')
-    assert.ok(removed < cmdRemove.indexOf('sag_forget_worktree "${wt}"'), 'cmd_remove 之后必须清理索引')
-    const cleanRemoved = cleanOne.indexOf('git worktree remove "${wt}" 2>/dev/null || rm -rf "${wt}"')
-    assert.notEqual(cleanRemoved, -1, 'clean_one 必须真的删除工作树')
-    assert.ok(cleanRemoved < cleanOne.indexOf('sag_forget_worktree "${wt}"'), 'batch clean 之后必须清理索引')
+  it('ship、remove 与 batch clean 同走包含索引清理的路径', () => {
+    for (const body of [cmdShip, cmdRemove, cleanOne]) {
+      assert.match(body, /remove_verified_task_worktree "\$\{wt\}" "\$\{(?:verified_)?branch\}"/)
+    }
   })
 
   it('prune 与 clean 结束时回收孤儿索引', () => {
@@ -72,13 +70,15 @@ describe('工作树删除时清理隔离索引 (#4060)', () => {
     assert.ok(pruneCommand, 'cmd_prune 必须真的执行 git worktree prune')
     const pruneGc = cmdPrune.indexOf('sag_collect_orphans')
     assert.ok(pruneCommand.index < pruneGc, 'prune 必须在删完记录之后回收孤儿索引')
-    const lastClean = cmdClean.lastIndexOf('clean_one "${wt}" "${branch}" "${merged}"')
+    const lastClean = cmdClean.lastIndexOf('clean_one "${wt}" "${branch}" "${target}"')
     const cleanGc = cmdClean.indexOf('sag_collect_orphans')
     assert.notEqual(lastClean, -1, 'cmd_clean 必须真的调用 clean_one')
     assert.ok(
       lastClean < cleanGc,
       '孤儿回收必须在批量清理之后：提到循环之前会漏掉本轮刚删掉的工作树',
     )
+    assert.doesNotMatch(cmdClean, /\bgit worktree prune\b/)
+    assert.match(cmdClean, /if \[ "\$\{failures\}" -eq 0 \]; then sag_collect_orphans; fi/)
   })
 })
 
@@ -94,7 +94,7 @@ describe('钩子是 best-effort，且不写共享知识库 (#4060)', () => {
     assert.match(sagForget, /echo "[^"]*SAG 索引清理失败[^"]*" >&2/, '清理失败必须在 stderr 留一行可诊断警告，不能静默吞掉，也不能只写 stdout（AC7）')
     assert.match(source, /\[ "\$\{OMNIMUX_SAG_GC:-0\}" = "1" \] \|\| return 0/, 'gc 必须由真实的条件判断挡住，而不是只在注释里提到开关（否则恒绿）')
     assert.match(sagGc, /echo "[^"]*SAG 孤儿索引回收失败[^"]*" >&2/, '回收失败同样要留一行 stderr 警告')
-    for (const [name, body] of [['cmd_ship', cmdShip], ['cmd_remove', cmdRemove], ['clean_one', cleanOne]]) {
+    for (const [name, body] of [['cmd_ship', cmdShip], ['cmd_remove', cmdRemove], ['clean_one', cleanOne], ['remove_verified_task_worktree', verifiedRemove]]) {
       assert.equal(/sag_forget_worktree "\$\{wt\}"\s*\|\|/.test(body), false, `${name} 不得把钩子接进失败短路`)
     }
   })

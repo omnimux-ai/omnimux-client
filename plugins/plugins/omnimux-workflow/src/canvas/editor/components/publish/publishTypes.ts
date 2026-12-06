@@ -213,98 +213,9 @@ export interface PublishVerification {
   simulated: false;
 }
 
-/** An individual workflow input analyzed from the canvas DAG */
-export interface ExposedWorkflowInput {
-  /** Unique key for this input in the generated formSchema & fieldMappings */
-  key: string;
-  /** Workflow node ID */
-  nodeId: string;
-  /** Human-readable node label */
-  nodeLabel: string;
-  /** Node kind: 'generate' | 'import' | string */
-  nodeKind: 'generate' | 'import' | string;
-  /** Target field in node data (e.g. 'prompt', 'content', 'mediaUrl', 'params.aspectRatio') */
-  targetField: string;
-  /** Field title displayed in the form */
-  fieldTitle: string;
-  /** Optional field description */
-  description?: string;
-  /** Data type for JSON Schema */
-  valueType: JsonSchemaPrimitiveType;
-  /** Form UI widget */
-  widget: FormWidgetType;
-  /** Whether this field is exposed in the published app form */
-  isExposed: boolean;
-  /** Whether this field is required */
-  isRequired: boolean;
-  /** Default value */
-  defaultValue?: unknown;
-  /** Enum options if applicable */
-  enumOptions?: Array<{ label: string; value: unknown }>;
-  /** Numeric range if applicable */
-  range?: { min?: number; max?: number; step?: number };
-  /** In-degree of the parent node in the workflow graph */
-  inDegree: number;
-  /** Whether the parent node is a root node (inDegree === 0) */
-  isRoot: boolean;
-  /** Slot ID if mapped from a tool slot */
-  slotId?: string;
-  /** Mapping type */
-  mappingType: FieldMappingType;
-  /** Wizard grouping */
-  group: InputGroupId;
-  /** Default exposure recommended by the topology rules */
-  isRecommended: boolean;
-  /** Default required flag recommended by the topology rules (used by “恢复推荐设置”) */
-  recommendedRequired: boolean;
-  /** One-line rationale shown next to the candidate row */
-  rationale: string;
-  /** Human-readable value used when the publisher keeps this candidate fixed */
-  fixedDisplay?: string;
-  /** Internal field: implementation detail that must never reach the consumer form */
-  isInternal: boolean;
-}
-
 /** Minimal interface representing a canvas node */
 export interface FlowNodeLike {
   id: string;
   type?: string;
   data?: Record<string, unknown>;
-}
-
-/** Result of the pure workflow topology analysis */
-export interface WorkflowAnalysisResult {
-  /** All identified inputs (roots default exposed/required, non-roots default unexposed) */
-  inputs: ExposedWorkflowInput[];
-  /** IDs of root nodes (inDegree === 0) */
-  rootNodeIds: string[];
-  /** IDs of terminal nodes (outDegree === 0) */
-  terminalNodeIds: string[];
-  /** In-degree map of all nodes */
-  nodeInDegrees: Record<string, number>;
-  /** Out-degree map of all nodes */
-  nodeOutDegrees: Record<string, number>;
-  /**
-   * 由终端节点产物类型推断的应用分类。
-   * `null` 表示无法判定（文本 / 表格产物或产物形态未知）——此时发布向导
-   * 必须要求发布者显式选择分类后才能发布，绝不兜底成某个媒体分类。
-   */
-  categorySuggestion: ApplicationCategory | null;
-  /** Deterministic SHA-256 hash of the workflow topology */
-  workflowHash: string;
-  /** Pruned unwired / isolated nodes excluded from app input extraction */
-  prunedNodes: FlowNodeLike[];
-  /** Count of pruned nodes */
-  prunedNodeCount: number;
-  /** IDs of active reachable nodes */
-  activeNodeIds: string[];
-}
-
-/** Form schema and field mappings generated from selected inputs */
-export interface GeneratedFormConfig {
-  formSchema: RestrictedJsonSchema;
-  fieldMappings: Record<string, FieldMappingEntry>;
-  demoSnapshot: Record<string, unknown>;
-  /** Summary of the candidates the publisher kept fixed, delivered to the consumer form */
-  fixedFields: FixedFieldSummaryEntry[];
 }

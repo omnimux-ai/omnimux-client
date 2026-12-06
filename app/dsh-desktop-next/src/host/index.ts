@@ -7,7 +7,7 @@ import { runProfile } from '@deepseek-ai/dsh/profile-boot'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { installOfficeSkillResolution, installOfficialCuaResolution, hostLaunchUrl, hostOperationDiagnostics, installHostFileDragResources, webIndexInjections } from '../upstream-family.ts'
-import { loadNextProfile, NEXT_PACKAGE, readNextProfilePatches } from '../profiles.ts'
+import { installPackagedHubResolution, loadNextProfile, NEXT_PACKAGE, readNextProfilePatches } from '../profiles.ts'
 import { bundledPnpmInvocation } from '../bundled-pnpm.ts'
 import { configureNextBrowserAccess } from '../desktop-browser-access.ts'
 import { parsePreferences } from '../desktop-preferences.ts'
@@ -66,6 +66,7 @@ export async function main(): Promise<void> {
   delete process.env[SYSTEM_PROXY_ENV]
   const packageManager = bundledPnpmInvocation(runtimeDir)
   const profile = loadNextProfile(projectDir, home, NEXT_PACKAGE, packageManager, releaseChannel)
+  installPackagedHubResolution(profile, NEXT_PACKAGE, releaseChannel)
   recordSkippedBundles(profile.skippedBundles, hostLog)
   // The workspace dependency tool needs the bundled payload; Office skills are excluded (runtime-file-policy.ts).
   const dependencies = resolveWorkspaceDependenciesConfig(runtimeDir, primaryRuntime, home)
@@ -161,12 +162,12 @@ export async function main(): Promise<void> {
       return
     }
     if (typeof value === 'object' && value !== null && 'type' in value && value.type === 'quit-inspection') {
-      const query = value as { requestId?: unknown }
+      const query = value as { requestId?: unknown; forUpdate?: unknown }
       if (!Number.isSafeInteger(query.requestId)) return
       void (async () => {
         try {
           if (stopping !== undefined || quitInspection === undefined) throw new Error('desktop quit: Host is unavailable')
-          await send({ type: 'quit-inspection', requestId: query.requestId, ...await quitInspection() })
+          await send({ type: 'quit-inspection', requestId: query.requestId, ...await quitInspection(query.forUpdate === true) })
         } catch (error) {
           // The shell treats an unknown state as interruptible work and asks before quitting.
           await send({ type: 'quit-inspection', requestId: query.requestId, activeTasks: true, scheduledTasks: false,

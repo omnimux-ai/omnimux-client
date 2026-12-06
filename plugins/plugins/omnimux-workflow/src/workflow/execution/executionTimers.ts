@@ -42,9 +42,8 @@ export function persistDagState(
   executionsDir: string,
   executionId: string,
   state: DagState,
-): Promise<void> {
+): void {
   saveDagState(executionsDir, executionId, state);
-  return Promise.resolve();
 }
 
 export function stopSyncTimer(entry: ExecutionEntry): void {
@@ -132,13 +131,7 @@ export function setupExecutionListeners(
     persistRecord(executionsDir, entry);
   };
 
-  context.events.on('execution_start', onStart);
-  context.events.on('execution_paused', onStateChange);
-  context.events.on('execution_resumed', onStateChange);
-  context.events.on('execution_complete', onTerminal);
-  context.events.on('execution_error', onTerminal);
-  context.events.on('execution_cancelled', onTerminal);
-
+  // Include the triggering event in the same snapshot as its state change.
   for (const event of ALL_EVENT_NAMES) {
     const recorder = (payload: unknown): void => {
       appendReplayEvent(entry, event, payload);
@@ -147,10 +140,23 @@ export function setupExecutionListeners(
     entry.disposers.push(() => context.events.off(event, recorder));
   }
 
+  context.events.on('execution_start', onStart);
+  context.events.on('execution_paused', onStateChange);
+  context.events.on('execution_resumed', onStateChange);
+  // A completed node's output and state must be recoverable before the DAG
+  // checkpoint can advertise its completion to a later process.
+  context.events.on('node_complete', onStateChange);
+  context.events.on('node_error', onStateChange);
+  context.events.on('execution_complete', onTerminal);
+  context.events.on('execution_error', onTerminal);
+  context.events.on('execution_cancelled', onTerminal);
+
   entry.disposers.push(
     () => context.events.off('execution_start', onStart),
     () => context.events.off('execution_paused', onStateChange),
     () => context.events.off('execution_resumed', onStateChange),
+    () => context.events.off('node_complete', onStateChange),
+    () => context.events.off('node_error', onStateChange),
     () => context.events.off('execution_complete', onTerminal),
     () => context.events.off('execution_error', onTerminal),
     () => context.events.off('execution_cancelled', onTerminal),

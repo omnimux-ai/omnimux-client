@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import { crc32, deflateSync } from 'node:zlib'
+import fc from 'fast-check'
 import { attachPage, createEphemeralPublicProxy, launchBrowser } from './cdp-client.js'
 import { createHubSeams, createProductsDispatcher, registerProductsRoutes, sendJson, sendPreview } from './http-routes.js'
 import { captureSiteScreenshots } from './site-shots.js'
@@ -711,6 +712,48 @@ describe('products routes · draft media read-only preview', () => {
 })
 
 describe('ProductsDispatcher & registerProductsRoutes URL import cancellation', () => {
+  it('aborted imports return 499 without publishing draft media, even when an importer completes late (#519 abort property)', async () => {
+    const attempts = fc.record({
+      phase: fc.constantFrom('before', 'in-flight'),
+      kind: fc.constantFrom('physical', 'digital'),
+      item: fc.constantFrom('bottle', 'notebook', 'starter-kit'),
+    })
+    await fc.assert(fc.asyncProperty(attempts, async ({ phase, kind, item }) => {
+      const controller = new AbortController()
+      const dispatched = Promise.withResolvers()
+      const result = Promise.withResolvers()
+      const draftMedia = createDraftMediaRegistry({ mediaDir: root })
+      let calls = 0
+      const { dispatcher } = makeDispatcher({
+        draftMedia,
+        importFromUrl: async ({ signal }) => {
+          calls += 1
+          dispatched.resolve(signal)
+          return result.promise
+        },
+      })
+      if (phase === 'before') {
+        controller.abort()
+        result.resolve({ media: [{ id: 'imported-file', real_path: realFile }] })
+      }
+      const pending = dispatcher.dispatch({
+        ...post('/omnimux/products/import-from-link', { url: `https://example.com/${item}`, kind }),
+        signal: controller.signal,
+      })
+      if (phase === 'in-flight') {
+        const signal = await dispatched.promise
+        controller.abort()
+        result.resolve({ media: [{ id: 'imported-file', real_path: realFile }] })
+        assert.equal(signal, controller.signal)
+      }
+      const response = await pending
+      assert.equal(response.status, 499)
+      assert.equal(response.body.error, 'link-import-aborted')
+      assert.equal(draftMedia.size(), 0)
+      assert.equal(calls, phase === 'before' ? 0 : 1)
+    }), { seed: 519, numRuns: 12, examples: [[{ phase: 'before', kind: 'physical', item: 'bottle' }], [{ phase: 'in-flight', kind: 'physical', item: 'bottle' }]] })
+  })
+
   it('returns 499 immediately without invoking importFromUrl when signal is already aborted', async () => {
     let called = 0
     const { dispatcher } = makeDispatcher({

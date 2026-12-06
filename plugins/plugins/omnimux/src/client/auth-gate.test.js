@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import fc from 'fast-check'
 import {
   AUTH_GATE_POLICY,
   AUTH_GLOBAL_KEY,
@@ -256,6 +257,47 @@ describe('auth-gate store', () => {
     assert.equal(gate.getSnapshot().phase, 'closed')
   })
 
+  it('allows only one stalled poll at every advertised device-flow interval', async t => {
+    // For a device login whose provider poll never returns in time, any number of poll ticks leave exactly one request active.
+    const interval = fc.integer({ min: 1, max: 6 })
+    const elapsedIntervals = fc.integer({ min: 2, max: 5 })
+    t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+    const previousWindow = globalThis.window
+    globalThis.window = { setInterval, clearInterval, setTimeout, clearTimeout, open() {} }
+    t.after(() => { globalThis.window = previousWindow })
+    const flush = () => new Promise(resolve => setImmediate(resolve))
+    let polls = []
+    let advertised
+    t.mock.method(globalThis, 'fetch', async (path, request) => {
+      if (path === '/omnimux/auth/login') return Response.json({ flow_id: 'flow-under-test', interval: advertised })
+      assert.equal(path, '/omnimux/auth/poll')
+      polls.push(request.signal)
+      return new Promise((resolve, reject) => {
+        const signal = request.signal
+        signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
+      })
+    })
+    await fc.assert(fc.asyncProperty(interval, elapsedIntervals, async (seconds, ticks) => {
+      advertised = seconds
+      polls = []
+      const flow = runLogin({ onSuccess: () => assert.fail('a held poll cannot verify login') })
+      try {
+        await flow.start()
+        for (let tick = 0; tick < ticks; tick++) {
+          t.mock.timers.tick(seconds * 1000)
+          await flush()
+        }
+        assert.equal(polls.length, 1, 'a stalled device request must never overlap the next poll')
+        assert.equal(polls.at(0)?.aborted, false)
+        flow.cancel()
+        assert.equal(polls.at(0)?.aborted, true, 'closing the flow must abort its active request')
+      } finally {
+        flow.cancel()
+        await flush()
+      }
+    }), { seed: 1493, numRuns: 14, examples: [[1, 3]] })
+  })
+
   it('ignores the old flow completion after the user starts a retry', async () => {
     const { gate, run } = install({ loggedIn: false })
     const completed = []
@@ -416,6 +458,71 @@ describe('auth-gate store', () => {
     cancel()
     await gate.ensureLogin({ kind: 'explicit' })
     assert.equal(getSnapshot().onboarding, false)
+  })
+
+  it('finishes first-run sign-in only from the latest successful device attempt', async () => {
+    // For retryable first-run device failures, previous receipts never complete the request and the final valid attempt completes it once.
+    const failures = fc.array(fc.constantFrom('expired', 'denied', 'error'), { minLength: 1, maxLength: 5 })
+    await fc.assert(fc.asyncProperty(failures, async trace => {
+      const { gate, run } = install({ loggedIn: false })
+      const results = []
+      try {
+        await gate.ensureLogin({
+          kind: 'explicit', reason: 'desktop-onboarding', keepOnRetry: true,
+          onSuccess: profile => results.push(profile.username),
+          onCancel: reason => results.push(reason),
+        })
+        gate.begin()
+        for (const failure of trace) {
+          const previous = run.captured()
+          previous.onState(failure)
+          assert.deepEqual(results, [], 'a retryable failure must preserve first-run completion')
+          retry()
+          previous.onSuccess({ logged_in: true, username: 'previous-attempt' })
+          assert.equal(getSnapshot().phase, 'waiting', 'old completion must not end the latest attempt')
+          assert.deepEqual(results, [])
+        }
+        run.captured().onSuccess({ logged_in: true, username: 'latest-attempt' })
+        assert.deepEqual(results, ['latest-attempt'])
+        assert.equal(getSnapshot().phase, 'closed')
+      } finally {
+        resetAuthGate()
+      }
+    }), { seed: 493, numRuns: 22, examples: [[['expired']]] })
+  })
+
+  it('keeps pending first-run intents bound to the native onboarding dialog through retries', async () => {
+    // With both login intents pending, the dialog stays in onboarding until first-run completion or cancellation.
+    const interruption = fc.constantFrom('expired', 'error', 'denied')
+    const completion = fc.constantFrom('success', 'cancel')
+    await fc.assert(fc.asyncProperty(interruption, completion, async (failure, finish) => {
+      const { gate, run } = install({ loggedIn: false })
+      const results = []
+      const profile = { logged_in: true, username: 'ada' }
+      try {
+        await gate.ensureLogin({ kind: 'explicit', reason: 'account' })
+        assert.notEqual(getSnapshot().onboarding, true)
+        await gate.ensureLogin({
+          kind: 'explicit', reason: 'desktop-onboarding', keepOnRetry: true,
+          onSuccess: account => results.push(account),
+          onCancel: reason => results.push(reason),
+        })
+        assert.equal(getSnapshot().onboarding, true, 'first-run intent must own the dialog')
+        gate.begin()
+        run.captured().onState(failure)
+        assert.deepEqual(results, [])
+        await gate.ensureLogin({ kind: 'explicit', reason: 'account' })
+        assert.equal(getSnapshot().reason, 'account')
+        assert.equal(getSnapshot().onboarding, true, 'account retry must preserve pending first-run dialog')
+        if (finish === 'success') run.captured().onSuccess(profile)
+        else cancel()
+        assert.deepEqual(results, [finish === 'success' ? profile : 'cancelled'])
+        await gate.ensureLogin({ kind: 'explicit', reason: 'account' })
+        assert.equal(getSnapshot().onboarding, false, 'ordinary intents cannot inherit completed first-run state')
+      } finally {
+        resetAuthGate()
+      }
+    }), { seed: 498, numRuns: 14, examples: [['expired', 'cancel']] })
   })
 
   it('resetting clears queued intents and returns to closed', async () => {
@@ -676,6 +783,46 @@ describe('auth-gate store', () => {
   })
 
   it('access=cloud 异步鉴权恢复时仍接力保留 withForcedWorkbenchFocus', async () => {
+    // For queued cloud-entry intents, delayed account verification or device sign-in preserves each caller's own GUI focus.
+    const queuedModes = fc.array(fc.constantFrom('gui', 'plain'), { maxLength: 4 })
+    const completions = fc.constantFrom('account-status', 'device-flow')
+    await fc.assert(fc.asyncProperty(queuedModes, completions, async (others, completion) => {
+      resetAuthGate()
+      const accountStatus = Promise.withResolvers()
+      const device = makeRunLogin()
+      const gate = installAuthGlobal({}, {
+        peekCache: () => null,
+        getStatusCached: () => accountStatus.promise,
+        runLogin: device.fn,
+      })
+      const modes = ['gui', ...others]
+      const observed = []
+      try {
+        const pending = modes.map(mode => {
+          const request = () => gate.ensureLogin({
+            kind: 'explicit',
+            action: 'cloud-entry',
+            onSuccess: () => observed.push(getForcedWorkbenchFocus()),
+          })
+          return mode === 'gui' ? withForcedWorkbenchFocus('gui', request) : request()
+        })
+        assert.deepEqual(observed, [], 'callbacks must wait for the authorization result')
+        assert.equal(getForcedWorkbenchFocus(), null)
+        accountStatus.resolve({ ok: true, status: 200, body: { logged_in: completion === 'account-status' } })
+        await Promise.all(pending)
+        if (completion === 'device-flow') {
+          assert.deepEqual(observed, [], 'opening the device prompt is not authorization')
+          gate.begin()
+          device.captured().onSuccess({ logged_in: true, username: 'ada' })
+        }
+        assert.deepEqual(observed, modes.map(mode => mode === 'gui' ? 'gui' : null),
+          'async authorization must restore each queued continuation’s captured GUI focus')
+        assert.equal(getForcedWorkbenchFocus(), null)
+      } finally {
+        resetAuthGate()
+      }
+    }), { seed: 2511, numRuns: 14, examples: [[[], 'account-status'], [['plain'], 'device-flow']] })
+
     resetAuthGate()
     const win = {}
     installAuthGlobal(win, {

@@ -74,8 +74,9 @@ test('real Cordis 4.2 Context mounts omnimux-market host without "cannot get pro
   await handleApi(req, res, { skillsDir: join(tempHome, 'skills') } as Parameters<typeof handleApi>[2])
 
   assert.equal(listCalls, 1)
-  const payload = JSON.parse(body) as { ok?: boolean }
+  const payload = JSON.parse(body) as { ok?: boolean; items?: Array<{ id: string; avatar?: string }> }
   assert.equal(payload.ok, true)
+  assert.match(payload.items?.find((item) => item.id === 'official-demo')?.avatar ?? '', /^data:image\/svg\+xml;charset=utf-8,/)
 
   await fiber.dispose()
 })

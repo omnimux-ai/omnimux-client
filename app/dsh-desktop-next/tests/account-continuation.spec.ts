@@ -225,3 +225,30 @@ it('keeps the root mark until the last onboarding style scope unmounts', () => {
   second!()
   expect(attributes.has(ONBOARDING_STYLE_ATTRIBUTE)).toBe(false)
 })
+
+it('property #493: pending account setup uses the runtime slot until readiness regardless of stored credential or restart status', async () => {
+  for (const accountStatus of ['signed-out', 'credential-stored', 'error']) {
+    for (const restartPending of [false, true]) {
+      for (const failedWrite of [false, true]) {
+        const view = fixture(false, false, failedWrite, { edition: 'next', accountStatus, restartPending })
+        const next = { ...view.snapshot, accountPending: false }
+        view.bridge.read.mockResolvedValue(next)
+        const owner = view.result.props.children[0]?.owner
+        expect(owner).toEqual(expect.objectContaining({ accountStatus, onRuntimeReady: expect.any(Function) }))
+        expect(view.bridge.dismissAccount).not.toHaveBeenCalled()
+
+        owner.onRuntimeReady()
+        await vi.waitFor(() => expect(hooks.setters[0]).toHaveBeenCalled())
+        expect(view.bridge.dismissAccount).toHaveBeenCalledExactlyOnceWith('work')
+        expect(view.openLogin).not.toHaveBeenCalled()
+        expect(view.bridge.applyPending).not.toHaveBeenCalled()
+        if (failedWrite) {
+          expect(hooks.setters[4]).toHaveBeenCalledWith(true)
+          expect(hooks.setters[0]!.mock.calls[0]![0](view.snapshot)).toEqual(restartPending ? next : null)
+        } else {
+          expect(hooks.setters[0]).toHaveBeenCalledWith(restartPending ? next : null)
+        }
+      }
+    }
+  }
+})

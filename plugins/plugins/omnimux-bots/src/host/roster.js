@@ -7,8 +7,9 @@ import {
   SECTION_COLORS,
   SECTION_NAME_MAX,
 } from '../protocol.js'
+import { avatarFromSeed, encodeAvatarShape, parseAvatarShape } from '../avatar.js'
 import { nameProblem } from '../vendor/mentions.js'
-import { foregroundAddress, ownChatSessions, retiredTaskSessionIds } from '../vendor/threads.js'
+import { foregroundAddress, isActiveTask, ownChatSessions, retiredTaskSessionIds } from '../vendor/threads.js'
 import { checkDirectoryOverlap, cleanExtraDirs, cleanWorkDir, realBeyond, unquote } from './folders.js'
 import { BotError, findBot } from './state.js'
 
@@ -23,6 +24,16 @@ function isValidColor(color) {
   return typeof color === 'string' && (DEFAULT_BOT_COLORS.includes(color) || /^#[0-9a-f]{6}$/i.test(color))
 }
 
+// Normalizes an avatar input (a `g1:` code string or `{ shape }`) to the stored
+// `{ shape }` form. Only complete, known codes are accepted so a Bot can never
+// persist a profile the renderer cannot draw; legacy `image` payloads are dropped.
+export function cleanAvatarInput(raw) {
+  const code = typeof raw === 'string' ? raw.trim() : raw?.shape
+  const dna = parseAvatarShape(code)
+  if (!dna) throw new BotError('invalid', `Unknown Bot avatar \"${String(code ?? '').slice(0, 64)}\".`)
+  return { shape: encodeAvatarShape(dna) }
+}
+
 export function createRosterService(ctx, {
   getState,
   commitState,
@@ -34,6 +45,7 @@ export function createRosterService(ctx, {
   getDataRoots,
   provisionSession,
   deliverMessage,
+  stopTask,
   mintId,
   onBotStopped,
   onBotDeleted,
@@ -229,6 +241,8 @@ export function createRosterService(ctx, {
       const botId = mintId('bot')
       const sessionId = mintId('session-bot')
       const sessionCwd = finalWorkDir ?? (!isPrivate && input.workspaceId === undefined ? getTeamDir?.() : undefined)
+      // Validate before provisioning so a malformed code can never leave an orphan session behind.
+      const avatar = input.avatar ? cleanAvatarInput(input.avatar) : { shape: encodeAvatarShape(avatarFromSeed(botId)) }
       await provisionSession(ctx, {
         sessionId,
         ...(isPrivate && cleanedWorkDir ? {} : { workspaceId: input.workspaceId }),
@@ -267,7 +281,7 @@ export function createRosterService(ctx, {
         ...(input.role !== undefined ? { role: String(input.role).trim().slice(0, BOT_ROLE_MAX) } : {}),
         ...(input.instructions !== undefined ? { instructions: String(input.instructions).trim() } : {}),
         ...(color ? { color } : {}),
-        ...(input.avatar ? { avatar: input.avatar } : {}),
+        avatar,
         ...(modelRef ? { model: modelRef } : {}),
         ...(effortId ? { effort: effortId } : {}),
         ...(presetId ? { agentPreset: presetId } : {}),
@@ -550,7 +564,7 @@ export function createRosterService(ctx, {
       }
       if (input.avatar !== undefined) {
         if (input.avatar === null) delete updatedBot.avatar
-        else updatedBot.avatar = input.avatar
+        else updatedBot.avatar = cleanAvatarInput(input.avatar)
       }
       if (input.model !== undefined) {
         if (modelRef === null) {
@@ -741,62 +755,57 @@ export function createRosterService(ctx, {
       if (bot.private === true) throw new BotError('forbidden', 'Private Bots cannot be stopped by other Bots.')
     }
 
-    let targets = []
+    const cleanReason = String(reason ?? '').trim() || 'Stopped by request.'
     if (taskId) {
       const task = (bot.tasks ?? []).find(t => t.id === taskId)
       if (!task) throw new BotError('not-found', `Task "${taskId}" not found for ${bot.name}.`)
-      targets = [task.sessionId]
-    } else {
-      const activeTaskSessions = (bot.tasks ?? []).filter(t => t.status !== 'done' && t.status !== 'failed' && t.status !== 'stopped').map(t => t.sessionId)
-      targets = [...new Set([bot.sessionId, ...activeTaskSessions].filter(Boolean))]
+      const result = await stopTask(bot.id, task.id, cleanReason, { actorId })
+      return { botId: bot.id, name: bot.name, stoppedSessionIds: result.stopped ? [result.sessionId] : [], reason: cleanReason }
     }
-
-    for (const sid of targets) {
-      let agent = ctx.agents?.get?.(sid)
+    const foregroundSessionId = bot.sessionId
+    const stoppedSessionIds = []
+    const failures = []
+    try {
+      let agent = ctx.agents?.get?.(foregroundSessionId)
       if (!agent && typeof ctx.sessionController?.resolveAgent === 'function') {
-        const res = await ctx.sessionController.resolveAgent(sid).catch(() => undefined)
+        const res = await ctx.sessionController.resolveAgent(foregroundSessionId).catch(() => undefined)
         agent = res?.agent
       }
       if (typeof agent?.cancel === 'function') {
         agent.cancel({ kind: 'hook', reason: 'omnimux-bots/stopped' })
         await agent.whenIdle?.().catch(() => {})
       } else if (typeof ctx.sessionController?.cancel === 'function') {
-        await ctx.sessionController.cancel({ sessionId: sid }).catch(() => {})
+        await ctx.sessionController.cancel({ sessionId: foregroundSessionId })
+      }
+      stoppedSessionIds.push(foregroundSessionId)
+    } catch (cause) {
+      failures.push(cause)
+    }
+
+    // The caller holds the shared state lock. Each task must reload and commit
+    // under that lock even if a sibling's stop did not fully persist.
+    for (const task of findBot(getState(), bot.id).tasks.filter(isActiveTask)) {
+      try {
+        const result = await stopTask(bot.id, task.id, cleanReason, { actorId, wholeBot: true })
+        if (result.stopped) stoppedSessionIds.push(result.sessionId)
+      } catch (cause) {
+        failures.push(cause)
       }
     }
 
-    // Re-read state immediately before committing after async cancel/whenIdle awaits
-    const latestState = getState()
-    const latestBot = findBot(latestState, bot.id)
-    const now = Date.now()
-    const cleanReason = String(reason ?? '').trim() || 'Stopped by request.'
-    const updatedBot = taskId
-      ? {
-          ...latestBot,
-          tasks: (latestBot.tasks ?? []).map(t => (t.id === taskId ? { ...t, status: 'stopped', endedAt: now, updatedAt: now, error: cleanReason } : t)),
-        }
-      : {
-          ...latestBot,
-          tasks: (latestBot.tasks ?? []).map(t => (t.status !== 'done' && t.status !== 'failed' && t.status !== 'stopped' ? { ...t, status: 'stopped', endedAt: now, updatedAt: now, error: cleanReason } : t)),
-        }
-
-    await commitState({
-      ...latestState,
-      bots: { ...latestState.bots, [latestBot.id]: updatedBot },
-    })
-
-    await onBotStopped?.(latestBot.id, {
-      taskId,
-      reason: cleanReason,
-      actorId,
-      stoppedSessionIds: targets,
-      bot: latestBot,
-    })
+    const latestBot = findBot(getState(), bot.id)
+    try {
+      await onBotStopped?.(latestBot.id, { reason: cleanReason, actorId, foregroundSessionId, bot: latestBot })
+    } catch (cause) {
+      failures.push(cause)
+    }
+    if (failures.length === 1) throw failures[0]
+    if (failures.length > 1) throw new AggregateError(failures, 'The Bot stop did not complete.')
 
     return {
       botId: latestBot.id,
       name: latestBot.name,
-      stoppedSessionIds: targets,
+      stoppedSessionIds,
       reason: cleanReason,
     }
   }

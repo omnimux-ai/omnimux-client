@@ -103,7 +103,7 @@ export async function provisionSession(ctx, { sessionId, workspaceId, cwd: expli
 }
 
 /** Recover first acceptance of one operation from its original native Session. */
-async function findAdmission(ctx, sessionId, requestId, text, signal, { allowSeeded = false } = {}) {
+async function findAdmission(ctx, sessionId, requestId, text, signal, { allowSeeded, sourceKinds }) {
   const observed = await observe(ctx, sessionId, signal)
   if (!observed) return false
   try {
@@ -122,7 +122,7 @@ async function findAdmission(ctx, sessionId, requestId, text, signal, { allowSee
       for (const message of messages) {
         if (seen.has(message.id)) continue
         seen.add(message.id)
-        if (i < observed.inheritedEventCount || message?.source?.kind !== 'user' || message?.source?.rpcId !== requestId) continue
+        if (i < observed.inheritedEventCount || !sourceKinds.includes(message?.source?.kind) || message?.source?.rpcId !== requestId) continue
         const [part] = message.content
         if (message.content.length !== 1 || part.type !== 'text' || part.text !== text) return false
         if (session) await flushNativeSession(ctx, session)
@@ -136,20 +136,22 @@ async function findAdmission(ctx, sessionId, requestId, text, signal, { allowSee
 }
 
 /** Native acceptance and durable acknowledgement are separate operations. */
-export async function deliver(ctx, { sessionId, requestId, text, recover, allowSeeded = false }, signal) {
+export async function deliver(ctx, { sessionId, requestId, text, recover, allowSeeded = false, sourceKinds = ['user'], admit }, signal) {
+  const evidence = { allowSeeded, sourceKinds }
   try {
     if (!recover) {
       try {
-        await ctx.sessionController.prompt({
+        if (admit) await admit()
+        else await ctx.sessionController.prompt({
           sessionId, requestId, mode: 'queue', content: [{ type: 'text', text }],
         }, signal)
       } catch (cause) {
         // Native admission can throw after accepting the prompt.
-        if (await findAdmission(ctx, sessionId, requestId, text, signal, { allowSeeded })) return
+        if (await findAdmission(ctx, sessionId, requestId, text, signal, evidence)) return
         throw cause
       }
     }
-    if (await findAdmission(ctx, sessionId, requestId, text, signal, { allowSeeded })) return
+    if (await findAdmission(ctx, sessionId, requestId, text, signal, evidence)) return
   } catch (cause) {
     throw new BotError('unknown-delivery', 'The original Bot session has no verified delivery acknowledgement.', { cause })
   }

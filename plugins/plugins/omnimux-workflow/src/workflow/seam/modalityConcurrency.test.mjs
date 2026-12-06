@@ -9,6 +9,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Writable } from 'node:stream';
 import { test } from 'node:test';
+import { setImmediate as nextTurn } from 'node:timers/promises';
+import fc from 'fast-check';
 
 const host = await import('../../../dist/index.js');
 
@@ -278,6 +280,80 @@ test('per-modality concurrency pools keep slow video polls from starving image, 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('pool property: any supported short-modality batch completes while video polls are held at their limit (#567)', async () => {
+  const scenarios = fc.record({
+    heldVideos: fc.integer({ min: 4, max: 7 }),
+    shortModalities: fc.array(fc.constantFrom('image', 'audio', 'text'), { minLength: 1, maxLength: 6 }),
+  });
+
+  await fc.assert(fc.asyncProperty(scenarios, async ({ heldVideos, shortModalities }) => {
+    const dir = mkdtempSync(join(tmpdir(), 'workflow-pool-property-'));
+    const videoGate = Promise.withResolvers();
+    const pending = [];
+    const completed = new Map();
+    let nextTask = 0;
+    const media = (capability, mimeType) => ({
+      async submit() {
+        nextTask += 1;
+        return { mode: 'submitted', taskId: `test-${capability}-${nextTask}` };
+      },
+      async poll(req) {
+        if (capability === 'video') await videoGate.promise;
+        writeFileSync(req.dest, req.taskId);
+        return { mode: 'live', taskId: req.taskId, url: req.dest, mimeType };
+      },
+    });
+    const h = makeHarness({
+      clientOptions: { env: {} },
+      handlers: {
+        video: media('video', 'video/mp4'),
+        image: media('image', 'image/png'),
+        audio: media('audio', 'audio/mpeg'),
+        text: async ({ prompt }) => ({ mode: 'live', text: prompt }),
+      },
+    });
+    const extensions = new Map([['video', 'mp4'], ['audio', 'mp3'], ['text', 'txt'], ['image', 'png']]);
+    const models = new Map(Object.entries(MODEL_BY_CAP));
+    const operations = new Map(Object.entries(OPERATION_BY_CAP));
+    const submit = (capability, index) => {
+      const dest = join(dir, `${capability}-${index}.${extensions.get(capability)}`);
+      return h.client.submit({
+        capability,
+        model: models.get(capability),
+        operation: operations.get(capability),
+        prompt: `${capability} ${index}`,
+        dest,
+      }).then(task => h.client.awaitTask(task.taskId, dest));
+    };
+    const observe = (task) => {
+      task.catch(() => {});
+      pending.push(task);
+    };
+
+    try {
+      for (let index = 0; index < heldVideos; index += 1) observe(submit('video', index));
+      await nextTurn();
+      for (const [index, capability] of shortModalities.entries()) {
+        observe(submit(capability, index).then(result => {
+          completed.set(index, result.type);
+        }));
+      }
+      await nextTurn();
+      const results = shortModalities.map((_, index) => completed.get(index));
+      assert.deepEqual(results, shortModalities, 'short jobs must settle before the video gate is released');
+      assert.equal(h.active.video, 4, 'video polling is saturated');
+    } finally {
+      videoGate.resolve();
+      await Promise.allSettled(pending);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }), {
+    seed: 567,
+    numRuns: 20,
+    examples: [[{ heldVideos: 5, shortModalities: ['image', 'audio', 'text'] }]],
+  });
 });
 
 test('explicit maxConcurrency and env overrides control global vs per-modality limits (#567)', async () => {

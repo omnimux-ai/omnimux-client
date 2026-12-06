@@ -7,6 +7,7 @@ import {
   IconChecklistOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { MAX_EXTRA_DIRS, PERMISSION_PRESETS } from '../protocol.js'
+import { BotAvatar } from './avatar-art.jsx'
 import { DeleteGroupConfirmModal, errorKey } from './commands.jsx'
 import { MemoryPanel } from './MemoryPanel.jsx'
 
@@ -446,6 +447,7 @@ export function GroupDrawer({
                   disabled={readOnly || busyKey !== undefined}
                   onChange={() => toggleMember(bot.id)}
                 />
+                <BotAvatar bot={bot} size={18} />
                 <span className="omx-bot-row-name">{bot.name}</span>
               </label>
             })}

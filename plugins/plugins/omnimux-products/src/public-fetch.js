@@ -2,9 +2,12 @@ import { lookup } from 'node:dns/promises'
 import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { isIP } from 'node:net'
-import { Readable } from 'node:stream'
+import { Readable, Transform, pipeline } from 'node:stream'
 import { createUnzip, createBrotliDecompress } from 'node:zlib'
 import { isAllowedPublicPort, isPrivateHost, isSyntheticProxyIpv4, normalizeHostname } from './public-host.js'
+
+// Product images are the largest body expected by this transport.
+export const PRODUCT_IMAGE_MAX_BYTES = 8 * 1024 * 1024
 
 /** Resolve once inside the socket lookup: the checked answer is the connected address. */
 export function publicLookup(resolver = lookup, options = {}) {
@@ -77,13 +80,24 @@ export function publicFetch(input, init = {}, deps = {}) {
         }
         const encoding = headers.get('content-encoding')?.toLowerCase()
         if (encoding === 'gzip' || encoding === 'deflate' || encoding === 'br') {
-          body = encoding === 'br' ? createBrotliDecompress() : createUnzip()
-          incoming.on('error', (error) => body.destroy(error))
-          body.on('close', () => {
-            if (!incoming.destroyed) incoming.destroy()
+          const maxDecodedBytes = deps.maxDecodedBytes ?? PRODUCT_IMAGE_MAX_BYTES
+          const options = { maxOutputLength: maxDecodedBytes }
+          const decoder = encoding === 'br' ? createBrotliDecompress(options) : createUnzip(options)
+          let decodedBytes = 0
+          // maxOutputLength is not enforced by zlib when decoding a stream.
+          body = new Transform({
+            transform(chunk, _encoding, callback) {
+              decodedBytes += chunk.length
+              if (decodedBytes > maxDecodedBytes) {
+                callback(new Error('decoded response exceeds byte limit'))
+                return
+              }
+              callback(null, chunk)
+            },
+          })
+          pipeline(incoming, decoder, body, () => {
             if (!req.destroyed) req.destroy()
           })
-          incoming.pipe(body)
           headers.delete('content-length')
           headers.delete('content-encoding')
         } else {
@@ -91,7 +105,10 @@ export function publicFetch(input, init = {}, deps = {}) {
             if (!incoming.readableEnded && !incoming.complete && !req.destroyed) req.destroy()
           })
         }
-        resolve(new Response(Readable.toWeb(body), { status, headers }))
+        const stream = body === incoming ? Readable.toWeb(incoming) : Readable.toWeb(body, {
+          strategy: { highWaterMark: body.readableHighWaterMark, size: chunk => chunk.byteLength },
+        })
+        resolve(new Response(stream, { status, headers }))
       } catch (error) {
         body.destroy()
         if (body !== incoming) incoming.destroy()

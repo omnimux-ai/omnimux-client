@@ -1,8 +1,9 @@
 /** Process-local metadata tracing; the existing rotating logs and ZIP own persistence. */
 import { randomUUID } from 'node:crypto'
-import { LOG_LEVELS, sanitize, type LogInput, type LogLevel } from './diagnostic-record.ts'
+import { LOG_LEVELS, sanitize, type LogInput as DiagnosticLogInput, type LogLevel } from './log-record.ts'
 
 export interface DiagnosticPreferences { developerLogging?: boolean; logLevel: LogLevel }
+type LogInput = Omit<DiagnosticLogInput, 'data' | 'historyOnly'>
 type Writer = (level: LogLevel, line: string) => void
 let preferences: DiagnosticPreferences = { developerLogging: false, logLevel: 'info' }
 let writer: Writer | undefined

@@ -11,6 +11,8 @@ import {
   SECTION_COLORS,
   SECTION_NAME_MAX,
 } from '../protocol.js'
+import { encodeAvatarShape, randomAvatarDna, resolveAvatarDna } from '../avatar.js'
+import { AvatarPicker } from './avatar-art.jsx'
 import { isNeverPermissionPreset } from './store.js'
 
 export function useBotCommand(run) {
@@ -128,6 +130,10 @@ export function BotFormModal({
   const [agentPreset, setAgentPreset] = useState(isEdit ? (bot.agentPreset ?? '') : '')
   const [permission, setPermission] = useState(isEdit ? (bot.permission ?? '') : '')
   const [color, setColor] = useState(isEdit ? (bot.color ?? 'green') : 'green')
+  const [avatarDna, setAvatarDna] = useState(() => (isEdit ? resolveAvatarDna(bot) : randomAvatarDna()))
+  const [avatarTab, setAvatarTab] = useState('variant')
+  // Compared at submit time so an avatar changed elsewhere while this dialog is open is never overwritten by a stale value.
+  const initialAvatarShape = useRef(isEdit ? encodeAvatarShape(resolveAvatarDna(bot)) : undefined)
   const [sectionChoice, setSectionChoice] = useState(isEdit ? (bot.sectionId ?? '') : '')
   const [newSectionName, setNewSectionName] = useState('')
   const [main, setMain] = useState(isEdit ? Boolean(isMain) : !hasAnyBot)
@@ -337,6 +343,7 @@ export function BotFormModal({
         ...(cleanRole ? { role: cleanRole } : {}),
         ...(cleanInstructions ? { instructions: cleanInstructions } : {}),
         ...(color ? { color } : {}),
+        avatar: { shape: encodeAvatarShape(avatarDna) },
         ...(model ? { model } : {}),
         ...(model && effort ? { effort } : {}),
         ...(agentPreset ? { agentPreset } : {}),
@@ -351,6 +358,8 @@ export function BotFormModal({
       return
     }
 
+    const avatarShape = encodeAvatarShape(avatarDna)
+    const avatarChanged = avatarShape !== initialAvatarShape.current
     const workDirTrimmed = workDir.trim()
     const prevWorkDir = bot.workDir ?? ''
     const workDirChanged = workDirTrimmed !== prevWorkDir
@@ -366,6 +375,7 @@ export function BotFormModal({
       role: cleanRole,
       instructions: cleanInstructions,
       color: color || null,
+      ...(avatarChanged ? { avatar: { shape: avatarShape } } : {}),
       model: model || null,
       effort: model ? (effort || null) : null,
       agentPreset: agentPreset || null,
@@ -413,6 +423,19 @@ export function BotFormModal({
           value={role}
           disabled={busy}
           onChange={event => setRole(event.target.value)}
+        />
+      </div>
+
+      <div className="omx-bot-field">
+        <span className="omx-bot-field-label">{t('avatar')}</span>
+        <AvatarPicker
+          value={avatarDna}
+          color={color}
+          onChange={setAvatarDna}
+          disabled={busy}
+          t={t}
+          tab={avatarTab}
+          onTabChange={setAvatarTab}
         />
       </div>
 

@@ -15,7 +15,8 @@ import { normalizeTextReferences } from './references.js'
 import { resolveScenarioChoice, readScenarioSettings, assertScenarioRequestIntent } from '../settings/runtime-mode.js'
 import { parseModelAndGroup, resolveRequestChannelIntent } from '../catalog/serving/channel-groups.js'
 import { ROUTING_STRATEGIES } from '../catalog/serving/id-universe.js'
-import { runAgentText } from '../agents/local.js'
+import { isSafeAgentModel, runAgentText } from '../agents/local.js'
+import { QWEN_CLI_PROVIDER } from '../agents/qwen-cli.js'
 import { subscriptionSpecFor } from '../agents/cli-credential-import.js'
 import {
   hasStoredSubscriptionRecord,
@@ -51,6 +52,7 @@ const REASONING_PREAMBLE_RE = /^(?:i['’]?m\s+thinking\s+through|let\s+me\s+thi
  *   references?: import('./references.js').TextReference[],
  *   system?: string,
  *   maxTokens?: number,
+ *   defaultMaxTokens?: number,
  *   signal?: AbortSignal,
  *   sessionId?: unknown,
  *   env?: Record<string, string | undefined>,
@@ -379,6 +381,16 @@ function buildGateAllows(gate) {
   }
 }
 
+function resolveTextOutputCap(input, configured, provider) {
+  // ACP has no output-cap control. Leave omitted caps unset and let the
+  // adapter report an explicit cap as unsupported.
+  const requested = input.maxTokens
+  if (provider === QWEN_CLI_PROVIDER) return requested
+  return typeof requested === 'number' && Number.isFinite(requested) && requested > 0
+    ? requested
+    : (input.defaultMaxTokens ?? configured)
+}
+
 export async function executeOmnimuxText(input) {
   if (input.model === '@agent' || input.model === '@local') {
     const alias = input.model.slice(1)
@@ -449,9 +461,7 @@ export async function executeOmnimuxText(input) {
   }
 
   if (pinnedTarget !== null) {
-    const pinnedMaxTokens = typeof input.maxTokens === 'number' && Number.isFinite(input.maxTokens) && input.maxTokens > 0
-      ? input.maxTokens
-      : text.maxTokens
+    const pinnedMaxTokens = resolveTextOutputCap(input, text.maxTokens, pinnedTarget.provider)
     const pinnedSystem = typeof input.system === 'string' ? input.system.trim() : ''
     const compositeModel = `${pinnedTarget.provider}:${pinnedTarget.model}`
 
@@ -761,17 +771,37 @@ export async function executeOmnimuxText(input) {
   const isOfficialRequest = choice.channel === 'official'
   if (isOfficialRequest && !input.env) input = { ...input, env: process.env }
 
-  // Local agent / subscription route: prefer an active authenticated DSH
-  // llm-pi-ai subscription route (Codex / Claude / Kimi) when available so
-  // Route 1 OAuth works without requiring a local CLI binary; otherwise fall
-  // back to the local CLI subprocess (`runAgentText`).
+  // A saved local CLI binding owns text execution. Other agent bindings
+  // retain the authenticated route and its model-selection rules.
   if (useAgent) {
     if (references.length > 0) {
       throw new OmnimuxError('omnimux-invalid-request', '本机助手目前只承接纯文字任务')
     }
     const agentId = String(runtimeSettings?.runtimeAgentId ?? '').trim()
     const agentModel = inputModelId || String(runtimeSettings?.runtimeAgentModel ?? '').trim()
-    const subscriptionSpec = subscriptionSpecFor(agentId)
+    const useLocalCli = runtimeSettings?.runtimeAgentUseCli === true
+    if (useLocalCli && agentId !== 'qwen' && agentModel && !isSafeAgentModel(agentModel)) {
+      throw new OmnimuxError('unknown-model', '本机 CLI 模型不可用，请重新扫描后选择模型')
+    }
+    const subscriptionSpec = useLocalCli ? null : subscriptionSpecFor(agentId)
+    const cliOwned = subscriptionSpec && runtimeSettings?.cliCatalogSources?.[subscriptionSpec.agentId] === 'cli'
+    if (!useLocalCli && agentId === 'qwen' && runtimeSettings?.qwenCliConnected) {
+      const liveModels = await listLiveProviderModels(input.llm, QWEN_CLI_PROVIDER)
+      const model = agentModel || liveModels[0]?.id
+      if (!liveModels.some((entry) => entry.id === model)) {
+        throw new OmnimuxError('omnimux-failed', 'Qwen 模型不可用，请重新扫描本机 CLI')
+      }
+      const streamed = await streamTextReply(input.llm, {
+        provider: QWEN_CLI_PROVIDER,
+        model,
+        system: input.system,
+        maxTokens: resolveTextOutputCap(input, text.maxTokens, QWEN_CLI_PROVIDER),
+        content: [{ type: 'text', text: prompt }],
+        signal: input.signal,
+        sessionId: input.sessionId,
+      })
+      return { ...streamed, model: `${QWEN_CLI_PROVIDER}:${model}` }
+    }
     if (subscriptionSpec && input.llm && typeof input.llm.stream === 'function') {
       const routeProfile = readPiAiProviderProfile(input.settings, input.configEditor, subscriptionSpec.providerId)
       const hasExplicitApiKey = Boolean(
@@ -785,12 +815,16 @@ export async function executeOmnimuxText(input) {
       const liveModels = credentialReady
         ? await listLiveProviderModels(input.llm, subscriptionSpec.providerId)
         : []
-      const subscriptionModel = pickSubscriptionModel(subscriptionSpec, liveModels, agentModel)
+      const selectedModel = agentModel || liveModels[0]?.id
+      const subscriptionModel = cliOwned
+        ? liveModels.find(({ id }) => id === selectedModel)?.id
+        : pickSubscriptionModel(subscriptionSpec, liveModels, agentModel)
+      if (cliOwned && liveModels.length > 0 && !subscriptionModel) {
+        throw new OmnimuxError('unknown-model', '订阅清单中没有所选模型，请重新扫描本机 CLI')
+      }
       if (subscriptionModel) {
         const system = typeof input.system === 'string' ? input.system.trim() : ''
-        const maxTokens = typeof input.maxTokens === 'number' && Number.isFinite(input.maxTokens) && input.maxTokens > 0
-          ? input.maxTokens
-          : text.maxTokens
+        const maxTokens = resolveTextOutputCap(input, text.maxTokens, subscriptionSpec.providerId)
         const streamed = await streamTextReply(input.llm, {
           provider: subscriptionSpec.providerId,
           model: subscriptionModel,
@@ -808,13 +842,18 @@ export async function executeOmnimuxText(input) {
         }
       }
     }
+    if (cliOwned) {
+      throw new OmnimuxError('omnimux-unconfigured', '导入的 CLI 订阅不可用，请重新连接本机 CLI')
+    }
     try {
-      const agentRun = typeof input.agentRun === 'function' ? input.agentRun : runAgentText
-      const text2 = await agentRun({
-        id: agentId,
-        prompt,
-        model: agentModel,
-      })
+      const agentRequest = { id: agentId, prompt, model: agentModel }
+      const text2 = typeof input.agentRun === 'function'
+        ? await input.agentRun(agentRequest)
+        : await runAgentText(agentRequest, {
+          useQwenAcp: useLocalCli,
+          system: input.system,
+          signal: input.signal,
+        })
       const result = {
         mode: 'live',
         model: String(runtimeSettings?.runtimeAgentId ?? 'agent'),
@@ -866,9 +905,7 @@ export async function executeOmnimuxText(input) {
       allowedGroups: input.allowedGroups,
     }, officialText, input.env, gate, gatewayTextRows)
 
-  const maxTokens = typeof input.maxTokens === 'number' && Number.isFinite(input.maxTokens) && input.maxTokens > 0
-    ? input.maxTokens
-    : (route ? route.maxTokens : text.maxTokens)
+  const maxTokens = resolveTextOutputCap(input, route ? route.maxTokens : text.maxTokens, route?.providerId)
   const system = typeof input.system === 'string' ? input.system.trim() : ''
 
   const { probed, assets } = await probeMediaReferences(references, input, { requireAttachments: true })
@@ -1003,7 +1040,7 @@ export async function executeOmnimuxText(input) {
  * both paths.
  *
  * @param {{ stream: (options: object) => AsyncIterable<object>, prepareCall?: (config: object, signal: AbortSignal | undefined, configure: (controls: object, model: object) => object) => Promise<{ config: object, stream: (options: object) => AsyncIterable<object> }> }} llm
- * @param {{ provider: string, model: string, prompt: string, system: string, maxTokens: number, content: Array<object>, signal?: AbortSignal, sessionId?: unknown, reasoningPolicy?: string, preferredEffort?: string }} input
+ * @param {{ provider: string, model: string, prompt: string, system: string, maxTokens?: number, content: Array<object>, signal?: AbortSignal, sessionId?: unknown, reasoningPolicy?: string, preferredEffort?: string }} input
  */
 async function streamTextReply(llm, input) {
   const policy = normalizeReasoningPolicy(input.reasoningPolicy)

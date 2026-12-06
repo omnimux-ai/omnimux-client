@@ -135,7 +135,7 @@ describe('UX overhaul regression: omnimux-workflow', () => {
     assert.match(drawer, /<CustomModal[\s\S]*?dialogState/);
   });
 
-  it('MaterialNode replaces native select, modelVisuals drops Yearly promo, dicts drop stub copy, and middots are eliminated', () => {
+  it('MaterialNode omits the output picker, modelVisuals drops Yearly promo, dicts drop stub copy, and middots are eliminated', () => {
     const matNode = read('src/canvas/editor/components/MaterialNode/index.tsx');
     const visuals = read('src/canvas/editor/components/MaterialNode/ConfigPanel/modelVisuals.tsx');
     const zh = read('src/canvas/i18n/dict.zh.ts');
@@ -148,8 +148,7 @@ describe('UX overhaul regression: omnimux-workflow', () => {
     const groups = read('src/canvas/editor/components/MaterialNode/ConfigPanel/channelGroups.ts');
     const depthSvc = read('src/workflow/videoDepth/service.ts');
 
-    assert.doesNotMatch(matNode, /<select\b/);
-    assert.match(matNode, /<CustomSelect\b/);
+    assert.doesNotMatch(matNode, /<select\b|<CustomSelect\b|wf-material-node__capability/);
     assert.doesNotMatch(visuals, /Yearly -20%| · /);
     assert.doesNotMatch(zh, /能力目录为空（stub）/);
     assert.doesNotMatch(en, /\(stub\)/);

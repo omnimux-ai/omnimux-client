@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import fc from 'fast-check'
 import { createAssetsDispatcher, parseByteRange, registerAssetsRoutes, resolveCatalogPagePath, sendPreview } from './http-routes.js'
 import { copyIntoVault, copyIntoVaultSync, uniqueName } from './ingest.js'
 import { createArtifactStore } from './artifacts.js'
@@ -27,7 +28,7 @@ afterEach(() => {
 })
 
 function makeDispatcher(opts = {}) {
-  const storeDir = join(root, 'store')
+  const storeDir = opts.storeDir ?? join(root, 'store')
   const mappings = createMappingStore({
     paths: {
       mappingsFile: join(storeDir, 'mappings.json'),
@@ -1251,6 +1252,35 @@ describe('Cloud save route', () => {
     assert.equal(events.length, 1, 'idempotent save must not re-emit create event')
   })
 
+  it('emits one creation per saved cloud record regardless of subsequent save order (#605 property)', async () => {
+    const saveOrders = fc.array(fc.integer({ min: 0, max: 2 }), { minLength: 2, maxLength: 8 })
+    await fc.assert(fc.asyncProperty(saveOrders, async (order) => {
+      const ids = ['scene-remote-aaa', 'scene-remote-bbb', 'scene-remote-ccc']
+      const events = []
+      const { dispatcher, library } = makeSaveDispatcher(
+        remoteOkResponse,
+        ids.slice(1).map((id) => ({
+          id, category: 'scene', sub_category: '', name: id, media_type: 'image',
+          media_url: 'https://cdn.example.com/sample.png', cover_url: '', tags: [],
+        })),
+        {
+          storeDir: mkdtempSync(join(root, 'cloud-events-')),
+          onAssetChanged: (op, asset) => events.push({ op, id: asset.id, source: asset.source }),
+        },
+      )
+      const savedIds = new Map()
+      for (const index of order) {
+        const cloudId = ids.at(index)
+        const result = await dispatcher.dispatch(post('/omnimux/assets/cloud/save', { id: cloudId }))
+        assert.equal(result.status, 200)
+        if (savedIds.has(cloudId)) assert.equal(result.body.asset.id, savedIds.get(cloudId))
+        savedIds.set(cloudId, result.body.asset.id)
+      }
+      assert.equal(library.list().length, savedIds.size)
+      assert.deepEqual(events, Array.from(savedIds, ([cloudId, id]) => ({ op: 'create', id, source: `cloud:${cloudId}` })))
+    }), { seed: 605, numRuns: 12, examples: [[[0, 0]]] })
+  })
+
   it('answers a preview-only voice row with 403 before any fetch, write, or staging sweep (#3058)', async () => {
     let fetches = 0
     const catalogDir = join(root, 'catalog')
@@ -2083,6 +2113,36 @@ describe('AssetsDispatcher artifact_id promotion via POST /omnimux/assets/librar
     assert.equal(events[2].name, 'Manual Updated')
   })
 
+  it('promoting a reported image always copies the reported bytes and creates at most one asset (#519 property)', async () => {
+    const imagePayloads = fc.uint8Array({ minLength: 1, maxLength: 64 })
+    await fc.assert(fc.asyncProperty(imagePayloads, async (payload) => {
+      const bytes = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), payload])
+      const storeDir = mkdtempSync(join(root, 'promote-'))
+      const src = join(storeDir, 'generated-cover.png')
+      writeFileSync(src, bytes)
+      const events = []
+      const { dispatcher, artifacts, library } = makeDispatcher({
+        storeDir,
+        onAssetChanged: (op, asset) => events.push([op, asset.id]),
+      })
+      const artifact = artifacts.report(src, { agent: 'image_generate' }, '夏日夜景封面')
+      const request = post('/omnimux/assets/library', {
+        name: '夜景封面资产', type: 'custom', files: [], artifact_id: artifact.id,
+      })
+      const first = await dispatcher.dispatch(request)
+      assert.equal(first.status, 200)
+      assert.equal(first.body.asset.files.length, 1, 'promotion must create a media file')
+      const [saved] = first.body.asset.files
+      assert.notEqual(saved.real_path, src)
+      assert.deepEqual(readFileSync(saved.real_path), bytes)
+      const repeated = await dispatcher.dispatch(request)
+      assert.equal(repeated.status, 200)
+      assert.equal(repeated.body.asset.id, first.body.asset.id)
+      assert.equal(library.list().length, 1)
+      assert.deepEqual(events, [['create', first.body.asset.id]])
+    }), { seed: 519, numRuns: 16, examples: [[Uint8Array.of(1, 2, 3, 4)]] })
+  })
+
   it('streams verified sourceFd after path unlink and blocks symlink escape into vault', async () => {
     const vaultRoot = join(root, 'vault-fd')
     const destDir = join(vaultRoot, 'asset-1')
@@ -2338,6 +2398,58 @@ function assertRefused(response, original) {
 }
 
 describe('sendPreview Range / HEAD / 3-arg compatibility', () => {
+  it('serves the requested bytes and preserves range headers for HEAD on nonempty library audio (#624 property)', async () => {
+    const requests = fc.record({
+      bytes: fc.uint8Array({ minLength: 1, maxLength: 64 }),
+      startHint: fc.nat(128),
+      countHint: fc.nat(128),
+      kind: fc.constantFrom('closed', 'suffix'),
+      format: fc.constantFrom(
+        { extension: 'wav', mime: 'audio/wav' },
+        { extension: 'WAV', mime: 'audio/wav' },
+        { extension: 'ogg', mime: 'audio/ogg' },
+        { extension: 'mp3', mime: 'audio/mpeg' },
+      ),
+    })
+    const { dispatcher, library } = makeDispatcher()
+    const routes = await openRegisteredRoutes(dispatcher)
+    try {
+      let index = 0
+      await fc.assert(fc.asyncProperty(requests, async ({ bytes, startHint, countHint, kind, format }) => {
+        const source = join(root, `tone-${++index}.${format.extension}`)
+        writeFileSync(source, bytes)
+        const asset = await library.add({ name: `Tone ${index}`, files: [{ real_path: source }] })
+        const url = `http://127.0.0.1:${routes.port}/omnimux/assets/library/preview?id=${asset.id}&file=${asset.files[0].id}`
+        const first = kind === 'suffix' ? 0 : startHint % bytes.length
+        const count = 1 + countHint % (bytes.length - first)
+        const start = kind === 'suffix' ? bytes.length - count : first
+        const end = start + count - 1
+        const headers = { Range: kind === 'suffix' ? `bytes=-${count}` : `bytes=${start}-${end}` }
+        for (const method of ['GET', 'HEAD']) {
+          const res = await fetch(url, { method, headers })
+          const body = new Uint8Array(await res.arrayBuffer())
+          assert.equal(res.status, 206)
+          assert.equal(res.headers.get('content-type'), format.mime)
+          assert.equal(res.headers.get('content-range'), `bytes ${start}-${end}/${bytes.length}`)
+          assert.equal(res.headers.get('content-length'), String(count))
+          assert.deepEqual(body, method === 'HEAD' ? new Uint8Array() : bytes.slice(start, end + 1))
+        }
+        const beyondEnd = await fetch(url, { headers: { Range: `bytes=${bytes.length}-` } })
+        await beyondEnd.arrayBuffer()
+        assert.equal(beyondEnd.status, 416)
+        assert.equal(beyondEnd.headers.get('content-range'), `bytes */${bytes.length}`)
+      }), {
+        seed: 624, numRuns: 12,
+        examples: [[{
+          bytes: new TextEncoder().encode('0123456789'), startHint: 0, countHint: 3, kind: 'closed',
+          format: { extension: 'wav', mime: 'audio/wav' },
+        }]],
+      })
+    } finally {
+      await routes.close()
+    }
+  })
+
   it('supports 200 Accept-Ranges, 206 single & suffix Range, 416 unsatisfiable, multi-range 200 fallback, and HEAD on library/artifact routes', async () => {
     const storeDir = join(root, 'range-store')
     const mappings = createMappingStore({

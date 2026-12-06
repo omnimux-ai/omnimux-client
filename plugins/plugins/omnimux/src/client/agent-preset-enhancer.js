@@ -21,7 +21,7 @@
  * `[class*=…]` suffix, on an ARIA role, or on the markers this module writes.
  */
 
-import { generatePixelAvatarDataUrl } from './pixel-avatar.js'
+import { generatePixelAvatarDataUrl } from 'dsh-ui-kit/pixel-avatar'
 
 /* ── Markers written onto the official DOM ───────────────────────────────── */
 

@@ -4,6 +4,13 @@ import path from 'node:path'
 
 const MAX_CREDENTIAL_FILE_BYTES = 256 * 1024
 const OPENAI_AUTH_CLAIM = 'https://api.openai.com/auth'
+export const KIMI_MANAGED_PROVIDER = 'managed:kimi-code'
+export const KIMI_OAUTH_KEY = 'oauth/kimi-code'
+export const KIMI_CREDENTIAL_FILE = path.join('credentials', 'kimi-code.json')
+
+export function resolveKimiCodeHome(home, env) {
+  return nonEmptyString(env?.KIMI_CODE_HOME) || path.join(home, '.kimi-code')
+}
 
 /**
  * Single source of truth mapping OmniMux agent ids to DSH `llm-pi-ai` catalog
@@ -127,7 +134,7 @@ function isWithinRoot(candidate, root) {
  * @param {string} filePath
  * @param {string[]} allowedRoots
  * @param {typeof fs} fsImpl
- * @returns {{ status: 'ok', data: Record<string, unknown>, mtimeMs: number } | { status: 'missing' | 'rejected' | 'malformed' }}
+ * @returns {{ status: 'ok', data: Record<string, unknown> } | { status: 'missing' | 'rejected' | 'malformed' }}
  */
 function readSafeJsonFile(filePath, allowedRoots, fsImpl) {
   let exists = false
@@ -168,7 +175,6 @@ function readSafeJsonFile(filePath, allowedRoots, fsImpl) {
     return {
       status: 'ok',
       data: /** @type {Record<string, unknown>} */ (parsed),
-      mtimeMs: typeof stat?.mtimeMs === 'number' ? stat.mtimeMs : 0,
     }
   } catch (err) {
     if (process.env.OMNIMUX_DEBUG) console.debug('[omnimux] cli-import json read failed:', err?.code || err?.name || 'error')
@@ -245,64 +251,25 @@ function readCodexGrant({ home, env, fsImpl, cliSignedIn }) {
 }
 
 /**
- * Parse Kimi Code CLI `~/.kimi-code/credentials/*.json` into a DSH `GrantRecord`
- * matching pi-ai's `kimi-coding` OAuth shape (`{ type: 'oauth', access, refresh, expires }`).
+ * Read the managed Kimi Code OAuth slot, from the same data root as the CLI.
  */
-function readKimiGrant({ home, fsImpl, cliSignedIn }) {
-  const dir = path.join(home, '.kimi-code', 'credentials')
-  let names = []
-  try {
-    names = fsImpl.readdirSync(dir)
-      .filter((entry) => typeof entry === 'string' && entry.endsWith('.json'))
-      .sort()
-  } catch (err) {
-    if (process.env.OMNIMUX_DEBUG) console.debug('[omnimux] cli-import kimi readdir failed:', err?.code || 'error')
+function readKimiGrant({ home, env, fsImpl, cliSignedIn }) {
+  const dataHome = resolveKimiCodeHome(home, env)
+  if (!path.isAbsolute(dataHome)) return { ok: false, reason: 'malformed' }
+  const read = readSafeJsonFile(path.join(dataHome, KIMI_CREDENTIAL_FILE), [dataHome], fsImpl)
+  if (read.status === 'missing') {
     return { ok: false, reason: cliSignedIn ? 'keyring-or-external' : 'missing' }
   }
-  if (names.length === 0) {
-    return { ok: false, reason: cliSignedIn ? 'keyring-or-external' : 'missing' }
-  }
-
-  const candidates = []
-  let sawMalformed = false
-  for (const name of names) {
-    const filePath = path.join(dir, name)
-    const read = readSafeJsonFile(filePath, [home], fsImpl)
-    if (read.status !== 'ok') {
-      if (read.status === 'malformed' || read.status === 'rejected') sawMalformed = true
-      continue
-    }
-    const access = nonEmptyString(read.data.access_token)
-    const refresh = nonEmptyString(read.data.refresh_token)
-    if (!access || !refresh) {
-      sawMalformed = true
-      continue
-    }
-    const expires = normalizeExpiresMs(read.data.expires_at ?? read.data.expires)
-    candidates.push({
-      mtimeMs: read.mtimeMs,
-      expires,
-      grant: {
-        kind: 'grant',
-        payload: {
-          type: 'oauth',
-          access,
-          refresh,
-          expires,
-        },
-      },
-    })
-  }
-  if (candidates.length === 0) {
-    return { ok: false, reason: sawMalformed ? 'malformed' : 'missing' }
-  }
-  candidates.sort((left, right) => right.mtimeMs - left.mtimeMs || right.expires - left.expires)
-  const best = candidates[0]
+  if (read.status !== 'ok') return { ok: false, reason: 'malformed' }
+  const access = nonEmptyString(read.data.access_token)
+  const refresh = nonEmptyString(read.data.refresh_token)
+  if (!access || !refresh) return { ok: false, reason: 'malformed' }
+  const expires = normalizeExpiresMs(read.data.expires_at ?? read.data.expires)
   return {
     ok: true,
     source: 'file',
-    expiresAt: best.expires,
-    grant: best.grant,
+    expiresAt: expires,
+    grant: { kind: 'grant', payload: { type: 'oauth', access, refresh, expires } },
   }
 }
 
@@ -311,9 +278,10 @@ function readKimiGrant({ home, fsImpl, cliSignedIn }) {
  * Never queries macOS Keychain; when absent on a signed-in machine, reports
  * `keyring-or-external` so callers route cleanly to in-app OAuth (Route 1).
  */
-function readClaudeGrant({ home, fsImpl, cliSignedIn }) {
-  const credPath = path.join(home, '.claude', '.credentials.json')
-  const read = readSafeJsonFile(credPath, [home], fsImpl)
+function readClaudeGrant({ home, env, fsImpl, cliSignedIn }) {
+  const configHome = nonEmptyString(env?.CLAUDE_CONFIG_DIR) || path.join(home, '.claude')
+  if (!path.isAbsolute(configHome)) return { ok: false, reason: 'malformed' }
+  const read = readSafeJsonFile(path.join(configHome, '.credentials.json'), [configHome], fsImpl)
   if (read.status === 'missing') {
     return { ok: false, reason: cliSignedIn ? 'keyring-or-external' : 'missing' }
   }
@@ -364,10 +332,10 @@ export function readLocalCliOAuthGrant(agentId, options = {}) {
     return readCodexGrant({ home, env, fsImpl, cliSignedIn })
   }
   if (spec.cliImportKind === 'kimi-credentials-dir') {
-    return readKimiGrant({ home, fsImpl, cliSignedIn })
+    return readKimiGrant({ home, env, fsImpl, cliSignedIn })
   }
   if (spec.cliImportKind === 'claude-credentials-json') {
-    return readClaudeGrant({ home, fsImpl, cliSignedIn })
+    return readClaudeGrant({ home, env, fsImpl, cliSignedIn })
   }
   return { ok: false, reason: 'unsupported' }
 }

@@ -88,8 +88,10 @@ export async function copyFileIntoDir(opts: {
   originalName?: string;
   checkMedia?: boolean;
   statfs?: StatFsFn;
+  signal?: AbortSignal;
 }): Promise<CopyIntoImportedResult> {
-  const { projectRoot, destDir, sourceAbs, statfs } = opts;
+  const { projectRoot, destDir, sourceAbs, statfs, signal } = opts;
+  signal?.throwIfAborted();
   if (typeof sourceAbs !== 'string' || sourceAbs.trim() === '') {
     throw new WorkflowStoreError('invalid-path', 'source path is required');
   }
@@ -121,7 +123,8 @@ export async function copyFileIntoDir(opts: {
   assertProjectWriteSafe(destAbs, projectRoot);
   const tmp = `${destAbs}.tmp-${process.pid}-${Date.now()}`;
   try {
-    await pipeline(createReadStream(sourceAbs), createWriteStream(tmp));
+    await pipeline(createReadStream(sourceAbs), createWriteStream(tmp), { signal });
+    signal?.throwIfAborted();
     assertProjectWriteSafe(tmp, projectRoot);
     renameSync(tmp, destAbs);
   } catch (error) {
@@ -130,6 +133,7 @@ export async function copyFileIntoDir(opts: {
     } catch {
       // ignore tmp cleanup
     }
+    signal?.throwIfAborted();
     if (error instanceof WorkflowStoreError) throw error;
     throw new WorkflowStoreError('internal', error instanceof Error ? error.message : 'copy failed');
   }
@@ -153,6 +157,7 @@ export async function moveFileIntoDir(opts: {
   originalName?: string;
   checkMedia?: boolean;
   statfs?: StatFsFn;
+  signal?: AbortSignal;
 }): Promise<CopyIntoImportedResult> {
   const copied = await copyFileIntoDir(opts);
   try {

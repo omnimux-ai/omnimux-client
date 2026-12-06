@@ -315,9 +315,7 @@ export function createRivalRefreshScheduler(deps) {
   const pausedAccounts = new Map()
 
   /**
-   * Execute one account's refresh. Every state change writes through the store,
-   * so a process restart resumes from the persisted state rather than from a
-   * stale in-memory view.
+   * Execute one account's refresh and persist its visible state.
    * @param {string} accountId
    */
   async function runJob(accountId) {
@@ -462,8 +460,29 @@ export function createRivalRefreshScheduler(deps) {
     return { due, queued: result.queued, skipped: result.skipped }
   }
 
+  function recoverInterruptedRefreshes() {
+    const at = now()
+    const firstRetryAt = at + BACKOFF_MINUTES[0] * 60_000
+    for (const account of store.listAccounts()) {
+      if (account.refresh_state !== 'queued' && account.refresh_state !== 'running') continue
+      if (queued.has(account.id) || inFlight.has(account.id)) continue
+      const hasCollector = CLOUD_RIVAL_PLATFORMS.includes(account.platform)
+      const auto = hasCollector && account.refresh_interval_hours > 0
+      const previousDue = Date.parse(account.next_auto_refresh_at ?? '')
+      // The old cycle may have already made a cloud call. Keep its reservation
+      // and cooldown, and let an eventual retry use the ordinary budget gate.
+      store.updateAccount(account.id, {
+        refresh_state: auto ? 'backoff' : 'error',
+        error_code: hasCollector ? RIVAL_ERROR_CODES.REFRESH_INTERRUPTED : RIVAL_ERROR_CODES.PLATFORM_UNSUPPORTED,
+        error_message: hasCollector ? '采集因重启中断，请重试。' : '该平台暂不支持云端采集',
+        next_auto_refresh_at: auto ? new Date(previousDue > at ? previousDue : firstRetryAt).toISOString() : null,
+      })
+    }
+  }
+
   function start() {
     if (timer) return
+    recoverInterruptedRefreshes()
     timer = setInterval(() => {
       try {
         tick()

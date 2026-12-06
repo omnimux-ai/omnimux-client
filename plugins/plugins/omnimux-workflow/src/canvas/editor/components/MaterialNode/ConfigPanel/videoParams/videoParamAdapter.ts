@@ -1,9 +1,8 @@
 /**
- * Contract-driven video parameter resolution and transition validation.
+ * Contract-driven video parameter resolution and validation.
  *
  * Model declarations provide the base schema. The selected operation may
  * replace individual fields (for example Seedance edit requires adaptive / -1).
- * Model or operation switches report every adjustment or dormant value.
  */
 
 import type {
@@ -18,7 +17,6 @@ import { resolveOperationLabel } from '../../../../../../shared/validation/opera
 import {
   buildEffectiveOpsUiState,
   buildUiUpstreamFingerprint,
-  setParamsOperation,
   readPreferredOperationId,
   type EffectiveOpsUiState,
   type OperationUiOption,
@@ -29,11 +27,7 @@ import type { InputAssignment } from '../../../../../../shared/validation/inputA
 import { buildInputCapability } from '../../../../../../shared/validation/inputCapability.ts';
 import { resolveGenerationPrompt } from '../../../../../../shared/graph/generationPrompt.ts';
 import { mergeVideoParameterSchema, normalizeVideoParamsForSchema } from './videoParamNormalization.ts';
-export { mergeVideoParameterSchema };
 import type { EffectiveVideoParams, VideoNodeParams } from './types.ts';
-
-export const DEFAULT_ASPECT_RATIO = '16:9';
-export const DEFAULT_DURATION = 5;
 
 const BOOLEAN_FIELDS = [
   ['sound', '声音'],
@@ -67,65 +61,9 @@ export interface ResolveEffectiveVideoParamsArgs {
   autoOperationId?: string | null;
 }
 
-export interface PendingVideoParamAdjustment {
-  /** Complete parameter set to write only after the user accepts the suggestion. */
-  suggestedParams: Record<string, unknown>;
-  /** Values observed when each suggestion was created; protects later edits. */
-  originalParams: Record<string, unknown>;
-  /** Human-readable list of the fields that would change. */
-  notices: string[];
-}
-
-export interface VideoParamTransition {
-  /** User-selected model/operation plus safe initialization of previously unset values. */
-  params: Record<string, unknown>;
-  /** The changes held for explicit confirmation, if any. */
-  pending?: PendingVideoParamAdjustment;
-  notices: string[];
-}
-
-const PENDING_ADJUSTMENT_KEY = 'pendingVideoParamAdjustment';
-
 function selectedOperation(state: EffectiveOpsUiState): OperationUiOption | undefined {
   const id = state.selectedOperationId ?? state.implicitOperationId;
   return id ? state.effectiveOps.find((operation) => operation.id === id) : undefined;
-}
-
-function optionValue<T extends string | number>(
-  value: unknown,
-  options: Array<{ value: T }>,
-  fallback: T,
-  caseInsensitive = false,
-): T {
-  const exact = options.find((option) => Object.is(option.value, value));
-  if (exact) return exact.value;
-  if (caseInsensitive && typeof value === 'string') {
-    const folded = value.toLowerCase();
-    const match = options.find(
-      (option) => typeof option.value === 'string' && option.value.toLowerCase() === folded,
-    );
-    if (match) return match.value;
-  }
-  return fallback;
-}
-
-function durationIsValid(value: unknown, schema: ModelParameterSchema['duration']): value is number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || !schema) return false;
-  if (schema.allowAuto && value === -1) return true;
-  if (schema.options?.some((option) => Object.is(option.value, value))) return true;
-  const range = schema.range;
-  if (!range || value < range.min || value > range.max) return false;
-  const step = range.step ?? 1;
-  return Math.abs((value - range.min) / step - Math.round((value - range.min) / step)) <= Number.EPSILON;
-}
-
-function integerIsValid(value: unknown, schema: ModelParameterSchema['seed']): value is number {
-  if (!schema || !Number.isInteger(value)) return false;
-  if (!schema.range) return true;
-  const numeric = value as number;
-  if (numeric < schema.range.min || numeric > schema.range.max) return false;
-  const step = schema.range.step ?? 1;
-  return Math.abs((numeric - schema.range.min) / step - Math.round((numeric - schema.range.min) / step)) <= Number.EPSILON;
 }
 
 function buildOpsState(args: ResolveEffectiveVideoParamsArgs): EffectiveOpsUiState {
@@ -284,127 +222,6 @@ export function resolveEffectiveVideoParams(
   }
   return result;
 }
-function pushUnique(items: string[], value: string): void {
-  if (!items.includes(value)) items.push(value);
-}
-
-function withoutPendingAdjustment(params: Record<string, unknown>): Record<string, unknown> {
-  const { [PENDING_ADJUSTMENT_KEY]: _pending, ...rest } = params;
-  return rest;
-}
-
-/** Returns a persisted pending adjustment only when its shape is usable. */
-export function readPendingVideoParamAdjustment(
-  _params: Record<string, unknown> | undefined,
-): PendingVideoParamAdjustment | undefined {
-  return undefined;
-}
-
-export function applyPendingVideoParamAdjustment(params: Record<string, unknown>): Record<string, unknown> {
-  return withoutPendingAdjustment(params);
-}
-
-export function keepCurrentVideoParamValues(params: Record<string, unknown>): Record<string, unknown> {
-  return withoutPendingAdjustment(params);
-}
-
-/**
- * Builds video parameter transition. When switching model or operation,
- * values are automatically adjusted to valid/compatible options declared by the
- * target model/operation without blocking the user with pending confirmations.
- */
-export function buildVideoParamTransition(
-  oldParams: Record<string, unknown>,
-  targetModelItem: CapabilityModelItem | undefined,
-  opts: {
-    catalog?: CapabilityCatalog | null;
-    upstreams?: UpstreamMediaSnapshot[];
-    prompt?: string;
-    nextOperationId?: string;
-  } = {},
-): VideoParamTransition {
-  let nextParams: Record<string, unknown> = {
-    ...withoutPendingAdjustment(oldParams),
-    model: targetModelItem?.id ?? oldParams.model,
-  };
-  const requestedOperation = opts.nextOperationId ?? readPreferredOperationId(nextParams);
-  // A model switch must not migrate or delete an existing legacy operation.
-  // Only an explicit mode choice writes canonical params.operation.
-  if (opts.nextOperationId !== undefined) {
-    nextParams = setParamsOperation(nextParams, opts.nextOperationId);
-  }
-
-  let operationOption: OperationUiOption | undefined;
-  if (opts.catalog && targetModelItem?.id) {
-    const opsState = buildEffectiveOpsUiState({
-      catalog: opts.catalog,
-      modelId: targetModelItem.id,
-      fingerprint: buildUiUpstreamFingerprint({ prompt: opts.prompt, upstreams: opts.upstreams }),
-      ...(requestedOperation ? { preferredOperationId: requestedOperation } : {}),
-      outputType: 'video',
-    });
-    operationOption = requestedOperation
-      ? opsState.effectiveOps.find((option) => option.id === requestedOperation)
-      : selectedOperation(opsState);
-    if (requestedOperation && !operationOption && opsState.effectiveOps.length === 1) {
-      const replacement = opsState.effectiveOps[0]!.id;
-      nextParams = setParamsOperation(nextParams, replacement);
-    }
-  }
-
-  const schema = mergeVideoParameterSchema(targetModelItem?.parameters, operationOption?.parameters);
-
-  const ratioOptions = schema.aspectRatio?.options ?? [];
-  if (ratioOptions.length > 0 && !ratioOptions.some((option) => Object.is(option.value, nextParams.aspectRatio))) {
-    nextParams.aspectRatio = schema.aspectRatio?.defaultValue ?? ratioOptions[0]?.value ?? DEFAULT_ASPECT_RATIO;
-  }
-  if (schema.duration && !durationIsValid(nextParams.duration, schema.duration)) {
-    nextParams.duration = schema.duration.defaultValue ?? DEFAULT_DURATION;
-  }
-  const resolutionOptions = schema.resolution?.options ?? [];
-  if (resolutionOptions.length > 0 && nextParams.resolution !== undefined) {
-    const canonicalResolution = optionValue(
-      nextParams.resolution,
-      resolutionOptions,
-      schema.resolution?.defaultValue ?? resolutionOptions[0]!.value,
-      schema.resolution?.caseInsensitive === true,
-    );
-    nextParams.resolution = canonicalResolution;
-  } else if (resolutionOptions.length > 0 && nextParams.resolution === undefined) {
-    nextParams.resolution = schema.resolution?.defaultValue ?? resolutionOptions[0]!.value;
-  }
-
-  for (const [field] of BOOLEAN_FIELDS) {
-    const definition = schema[field];
-    if (definition?.supported && typeof nextParams[field] !== 'boolean') {
-      nextParams[field] = field === 'sound' ? (definition.defaultValue ?? true) : false;
-    }
-  }
-  for (const [field] of ENUM_FIELDS) {
-    const definition = schema[field];
-    if (definition?.options?.length && !definition.options.some((option) => Object.is(option.value, nextParams[field]))) {
-      nextParams[field] = definition.defaultValue ?? definition.options[0]?.value;
-    }
-  }
-  if (schema.seed && nextParams.seed !== undefined && !integerIsValid(nextParams.seed, schema.seed)) {
-    nextParams.seed = schema.seed.range?.min ?? 0;
-  }
-
-  return {
-    params: nextParams,
-    notices: [],
-  };
-}
-
-/** Existing callers that only need the selected values retain this convenience shape. */
-export function validateAndFallbackVideoParams(
-  oldParams: Record<string, unknown>,
-  targetModelItem: CapabilityModelItem | undefined,
-  opts: Parameters<typeof buildVideoParamTransition>[2] = {},
-): Record<string, unknown> {
-  return buildVideoParamTransition(oldParams, targetModelItem, opts).params;
-}
-
 function urlIsHttp(value: string): boolean {
   try {
     const parsed = new URL(value);

@@ -115,6 +115,18 @@ describe('UX overhaul regression: omnimux-inspiration', () => {
     assert.match(INSPIRATION_CSS, /\.omnimux-inspiration-toast\.is-error\b/)
   })
 
+  it('sort-label property: every library sort choice has a translated label in both supported locales (#519)', () => {
+    const choices = ['sort.hot', 'sort.new', 'sort.fav', 'sort.views']
+    for (const [locale, dictionary] of [['zh', zh], ['en', en]]) {
+      const labels = new Map(Object.entries(dictionary))
+      for (const choice of choices) {
+        const label = labels.get(choice)
+        assert.ok(label?.trim(), `${locale} lacks ${choice}`)
+        assert.notEqual(label, choice)
+      }
+    }
+  })
+
   it('removes danger autoFocus, removes middots in template/recreate/filter/preview, and eliminates redundant banners', () => {
     const colSrc = read('RivalAccountColumn.jsx')
     assert.doesNotMatch(colSrc, /is-danger[\s\S]{0,120}autoFocus/)
@@ -207,6 +219,71 @@ describe('UX overhaul regression: omnimux-inspiration', () => {
     assert.equal((container.textContent || '').includes('·'), false)
 
     await React.act(async () => { root.unmount() })
+  })
+
+  it('done-state property: pre-write feed pages keep an optimistic mark across a filter round trip (#519)', async () => {
+    const React = nodeRequire('react')
+    const { createRoot } = nodeRequire('react-dom/client')
+    const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://localhost/' })
+    const previous = { window: globalThis.window, document: globalThis.document }
+    Object.assign(globalThis, { window: dom.window, document: dom.window.document })
+    const container = dom.window.document.getElementById('root')
+    const root = createRoot(container)
+    let completion
+    globalThis.__rivalDoneProperty = () => completion.promise
+    try {
+      const { RivalAccountsPanel } = await bundleClient('RivalAccountsPanel.jsx', {
+        './api.js': FULL_API_STUB,
+        './rival-add-to-chat.js': 'export async function addRivalPostToSession() { return { ok: true } }',
+        './replicate-to-chat.js': 'export async function oneClickReplicate() { return { ok: true } }',
+        './rival-api.js': `
+          export async function markRivalPostDone() { return globalThis.__rivalDoneProperty() }
+          export async function unmarkRivalPostDone() { return { ok: true } }
+          export async function convertRivalPost() { return { ok: false } }
+          export async function classifyRivalInput() { return { ok: false } }
+          export async function importRivalAccount() { return { ok: false } }
+        `,
+      })
+      const labels = new Map(Object.entries(zh))
+      const account = { id: 'account-1', handle: 'fixture', platform: 'tiktok' }
+      const card = { id: 'p_1', post_id: 'p_1', account_id: account.id, account, done: false, title: 'Fixture' }
+      const doneRow = () => container.querySelector('.omnimux-rival-timeline-item.is-done')
+      const settled = { ok: true, body: { data: { done_at: '2026-01-01T00:00:00.000Z' } } }
+      for (const settleBeforeReturn of [true, false]) {
+        for (const staleRevision of [2, 3]) {
+          completion = Promise.withResolvers()
+          let latestRead = 1
+          const render = (cards, ticket) => React.act(async () => {
+            root.render(React.createElement(RivalAccountsPanel, {
+              key: `${settleBeforeReturn}:${staleRevision}`,
+              t: name => labels.get(name) ?? name,
+              feed: {
+                accounts: [account], cards, feedRevision: ticket, feedLoadTicket: ticket,
+                getLatestReadTicket: () => latestRead, loading: false,
+              },
+            }))
+          })
+          await render([card], 1)
+          await React.act(async () => container.querySelector('[data-act="markDone"]').click())
+          assert.ok(doneRow(), 'mark is immediately visible')
+          await render([], 2)
+          latestRead = staleRevision
+          if (settleBeforeReturn) await React.act(async () => completion.resolve(settled))
+          await render([{ ...card }], staleRevision)
+          assert.ok(doneRow(), 'a returned pre-write snapshot must preserve the mark')
+          if (!settleBeforeReturn) await React.act(async () => completion.resolve(settled))
+          assert.ok(doneRow(), 'settlement cannot restore the stale unmarked snapshot')
+          latestRead++
+          await render([{ ...card, done: true, done_at: settled.body.data.done_at }], latestRead)
+          assert.ok(doneRow(), 'next authoritative read confirms the completed mark')
+        }
+      }
+    } finally {
+      await React.act(async () => root.unmount())
+      delete globalThis.__rivalDoneProperty
+      Object.assign(globalThis, previous)
+      dom.window.close()
+    }
   })
 
   it('serializes per-card markDone/unmarkDone in RivalAccountsPanel so in-flight undo cannot race ahead of mark', async () => {
@@ -552,6 +629,154 @@ describe('UX overhaul regression: omnimux-inspiration', () => {
       })
       assert.equal(container.querySelector('input[type="url"]')?.value, '')
       await React.act(async () => { root.unmount() })
+    }
+  })
+
+  it('import dialog property: a prior classification completion cannot replace the reopened form state (#519)', async () => {
+    const React = nodeRequire('react')
+    const { createRoot } = nodeRequire('react-dom/client')
+    const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>')
+    const previous = { window: globalThis.window, document: globalThis.document }
+    Object.assign(globalThis, { window: dom.window, document: dom.window.document })
+    const container = dom.window.document.getElementById('root')
+    const root = createRoot(container)
+    let classify
+    const calls = []
+    globalThis.__rivalClassifyPropertyFixture = value => {
+      calls.push(value)
+      return classify.promise
+    }
+    try {
+      const { RivalImportDialog } = await bundleClient('RivalImportDialog.jsx', {
+        './rival-api.js': `
+          export async function classifyRivalInput(value) { return globalThis.__rivalClassifyPropertyFixture(value) }
+          export async function importRivalAccount() { throw new Error('stale classification must not write') }
+        `,
+        './api.js': `export async function importLocalInspiration() { throw new Error('stale classification must not write') }`,
+      })
+      const labels = new Map(Object.entries(zh))
+      const render = (open, key, onImported) => React.act(async () => {
+        root.render(React.createElement(RivalImportDialog, { key, open, t: name => labels.get(name) ?? name, onClose() {}, onImported }))
+      })
+      const change = value => {
+        const input = container.querySelector('input[type="url"]')
+        input.setRangeText(value, 0, input.value.length)
+        input.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+      }
+      for (const closeCount of [1, 2]) {
+        for (const failure of ['http', 'exception']) {
+          const url = 'https://www.tiktok.com/@creator/video/1'
+          const nextUrl = 'https://www.tiktok.com/@replacement/video/2'
+          let imports = 0
+          const onImported = () => { imports++ }
+          const key = `${closeCount}:${failure}`
+          classify = Promise.withResolvers()
+          calls.length = 0
+          await render(true, key, onImported)
+          await React.act(async () => change(url))
+          await React.act(async () => {
+            const submit = [...container.querySelectorAll('button')].find(button => button.textContent.trim() === zh['rivalAccounts.import.submit'])
+            assert.ok(submit && !submit.disabled)
+            submit.click()
+          })
+          assert.deepEqual(calls, [url])
+          for (let count = 0; count < closeCount; count++) {
+            await render(false, key, onImported)
+            await render(true, key, onImported)
+          }
+          await React.act(async () => change(nextUrl))
+          await React.act(async () => {
+            if (failure === 'http') classify.resolve({ ok: false, body: { error: 'old-classification' } })
+            else classify.reject(new Error('old-classification'))
+          })
+          assert.equal(imports, 0)
+          assert.equal(container.querySelector('input[type="url"]')?.value, nextUrl)
+          assert.equal(container.querySelector('[role="alert"]'), null, `stale ${failure} failure after ${closeCount} opens`)
+          assert.doesNotMatch(container.textContent, /old-classification/)
+        }
+      }
+    } finally {
+      await React.act(async () => root.unmount())
+      delete globalThis.__rivalClassifyPropertyFixture
+      Object.assign(globalThis, previous)
+      dom.window.close()
+    }
+  })
+
+  it('submitted import property: late accepted results reconcile once and failures leave the next dialog untouched (#519)', async () => {
+    const React = nodeRequire('react')
+    const { createRoot } = nodeRequire('react-dom/client')
+    const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>')
+    const previous = { window: globalThis.window, document: globalThis.document }
+    Object.assign(globalThis, { window: dom.window, document: dom.window.document })
+    const container = dom.window.document.getElementById('root')
+    const root = createRoot(container)
+    let submitted
+    const requests = []
+    globalThis.__inspirationSubmittedImportProperty = (request) => {
+      requests.push(request)
+      return submitted.promise
+    }
+    try {
+      const { InspirationInlineImportDialog } = await bundleClient('InspirationInlineImportDialog.jsx', {
+        './rival-api.js': `
+          export async function classifyRivalInput() { return { ok: true, body: { data: { kind: 'content' } } } }
+          export async function importRivalAccount() { throw new Error('content must use the content importer') }
+        `,
+        './api.js': `export async function importLocalInspiration(request) { return globalThis.__inspirationSubmittedImportProperty(request) }`,
+      })
+      const labels = new Map(Object.entries(zh))
+      const url = 'https://www.tiktok.com/@creator/video/2'
+      for (const reopenFirst of [true, false]) {
+        for (const outcome of ['accepted', 'completed', 'failed-response', 'failed-request']) {
+          const key = `${reopenFirst}:${outcome}`
+          const record = { id: `inspiration-${outcome}` }
+          const imported = []
+          const closes = []
+          submitted = Promise.withResolvers()
+          requests.length = 0
+          const render = (open, session) => React.act(async () => {
+            root.render(React.createElement(InspirationInlineImportDialog, {
+              key, open, t: name => labels.get(name) ?? name,
+              onImported(item, meta) { imported.push({ session, item, meta }) },
+              onClose() { closes.push(session) },
+            }))
+          })
+          await render(true, 'origin')
+          const input = container.querySelector('input[type="url"]')
+          await React.act(async () => {
+            input.setRangeText(url, 0, 0)
+            input.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+          })
+          await React.act(async () => input.dispatchEvent(new dom.window.FocusEvent('focusout', { bubbles: true })))
+          const submit = [...container.querySelectorAll('button')].find(button => button.textContent.trim() === zh['add.submit'])
+          assert.ok(submit && !submit.disabled)
+          await React.act(async () => submit.click())
+          assert.equal(requests.length, 1, 'the write must be submitted before dismissal')
+          await render(false, 'next')
+          if (reopenFirst) await render(true, 'next')
+          await React.act(async () => {
+            if (outcome === 'accepted' || outcome === 'completed') {
+              submitted.resolve({ ok: true, status: outcome === 'accepted' ? 202 : 200, body: { data: record } })
+            } else if (outcome === 'failed-response') {
+              submitted.resolve({ ok: false, status: 502, body: { error: 'old import failure' } })
+            } else {
+              submitted.reject(new Error('old import failure'))
+            }
+          })
+          if (!reopenFirst) await render(true, 'next')
+          const landed = outcome === 'accepted' || outcome === 'completed'
+          assert.deepEqual(imported, landed ? [{ session: 'next', item: record, meta: { background: true } }] : [], key)
+          assert.deepEqual(closes, [], 'late settlement must not close the next dialog')
+          assert.equal(container.querySelector('input[type="url"]')?.value, '')
+          assert.doesNotMatch(container.textContent, /old import failure/)
+        }
+      }
+    } finally {
+      await React.act(async () => root.unmount())
+      delete globalThis.__inspirationSubmittedImportProperty
+      Object.assign(globalThis, previous)
+      dom.window.close()
     }
   })
 
@@ -1011,6 +1236,46 @@ describe('UX overhaul regression: omnimux-inspiration', () => {
         },
       }
 
+      // For dirty drafts, closing from either entry requires a decision; keeping preserves edits and discarding restores the saved value.
+      for (const trigger of ['button', 'Escape']) {
+        for (const keep of [true, false]) {
+          const scenarioItem = { ...item, id: `draft-${trigger}-${keep}` }
+          await React.act(async () => {
+            root.render(renderInPreview(scenarioItem))
+          })
+          await React.act(async () => container.querySelector('.omnimux-inspiration-modal-replicate')?.click())
+          const edited = container.querySelector('.omnimux-post-creation-drawer textarea')
+          assert.ok(edited)
+          await React.act(async () => {
+            edited.setRangeText('临时要求', 0, edited.value.length)
+            edited.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+          })
+          await React.act(async () => {
+            if (trigger === 'Escape') {
+              dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: trigger, bubbles: true, cancelable: true }))
+            } else {
+              container.querySelector(`.omnimux-post-creation-drawer [aria-label="${zh['close']}"]`)?.click()
+            }
+          })
+          const dialog = container.querySelector('[role="alertdialog"]')
+          assert.ok(dialog, `dirty draft dismissal by ${trigger} must ask before closing`)
+          const label = keep ? zh['post.draftKeepEditing'] : zh['post.draftDiscard']
+          const decision = [...dialog.querySelectorAll('button')].find(button => button.textContent.trim() === label)
+          assert.ok(decision)
+          await React.act(async () => decision.click())
+          assert.equal(container.querySelector('[role="alertdialog"]'), null)
+          const drawer = container.querySelector('.omnimux-post-creation-drawer')
+          if (keep) {
+            assert.equal(drawer?.querySelector('textarea')?.value, '临时要求')
+          } else {
+            assert.equal(drawer, null)
+            await React.act(async () => container.querySelector('.omnimux-inspiration-modal-replicate')?.click())
+            assert.equal(container.querySelector('.omnimux-post-creation-drawer textarea')?.value, '已保存要求')
+          }
+          await React.act(async () => root.render(null))
+        }
+      }
+
       await React.act(async () => {
         root.render(renderInPreview(item))
         await new Promise((r) => setTimeout(r, 30))
@@ -1269,6 +1534,24 @@ describe('UX overhaul regression: omnimux-inspiration', () => {
         source_url: 'https://www.tiktok.com/@alice/video/99',
         creator: { name: 'Alice', handle: 'alice' },
         media_items: [{ type: 'video', url: 'https://cdn.example.com/clip.mp4' }],
+      }
+
+      // For available finite clip durations, selecting the source sets a valid full-length range rounded down only as needed.
+      for (const [duration, expectedEnd] of [[0.003, '0.003'], [0.08, '0.08'], [2.125, '2.12'], [18.47, '18.47']]) {
+        const measuredItem = {
+          ...item,
+          id: `post_duration_${duration}`,
+          media_items: [{ type: 'video', url: 'https://cdn.example.com/measured.mp4', duration }],
+        }
+        await React.act(async () => root.render(React.createElement(InspirationPostDetail, { key: measuredItem.id, item: measuredItem, t })))
+        const reference = [...container.querySelectorAll('.omnimux-post-media button')].find(
+          button => button.textContent?.includes(zh['post.selectReference']),
+        )
+        assert.ok(reference)
+        await React.act(async () => reference.click())
+        await React.act(async () => container.querySelector('.omnimux-inspiration-modal-replicate')?.click())
+        const inputs = [...container.querySelectorAll('.omnimux-post-clip input[type="number"]')]
+        assert.deepEqual(inputs.map(input => input.value), ['0', expectedEnd], `full clip defaults for duration ${duration}`)
       }
 
       await React.act(async () => {
@@ -2026,7 +2309,10 @@ describe('UX overhaul regression: omnimux-inspiration', () => {
 
     const container = dom.window.document.getElementById('root')
     const root = createRoot(container)
-    const t = (k) => (k === 'card.cta.copied' ? 'Saved @error_studio prompt' : (zh[k] || k))
+    const defaultCopy = 'Saved @error_studio prompt'
+    const translated = new Map(Object.entries(zh))
+    translated.set('card.cta.copied', defaultCopy)
+    const t = (key) => translated.get(key) ?? key
     const flush = (ms = 35) => new Promise((r) => setTimeout(r, ms))
     try {
       await React.act(async () => {
@@ -2035,6 +2321,26 @@ describe('UX overhaul regression: omnimux-inspiration', () => {
       })
       const repBtn = container.querySelector('.test-rep-btn')
       assert.ok(repBtn, 'InspirationCard test button rendered')
+
+      // For emitted CTA statuses, role and icon are independent of the visible localized message.
+      const toneScenarios = [
+        ['card.cta.attachFull', 'alert'],
+        ['card.cta.draftProtected', 'alert'],
+        ['card.cta.copied', 'status'],
+      ]
+      for (const [dictionary, copyMessage] of [[en, defaultCopy], [zh, '已保存 @error_studio 提示词']]) {
+        const labels = new Map(Object.entries(dictionary))
+        translated.set('card.cta.copied', copyMessage)
+        for (const [statusKey, role] of toneScenarios) {
+          if (role === 'alert') translated.set(statusKey, labels.get(statusKey))
+          globalThis.__uxSectionToastStub.statusKey = statusKey
+          await React.act(async () => { repBtn.click() })
+          const statusToast = container.querySelector('.omnimux-inspiration-toast')
+          assert.equal(statusToast?.getAttribute('role'), role, statusKey)
+          assert.equal(Boolean(statusToast.querySelector('[data-icon="CircleAlert"]')), role === 'alert')
+        }
+      }
+      translated.set('card.cta.copied', defaultCopy)
 
       // 1. Info toast containing '@error_studio' (and card.cta.copied) must stay role="status", never error.
       globalThis.__uxSectionToastStub.statusKey = 'card.cta.copied'
@@ -2372,6 +2678,34 @@ describe('UX overhaul regression: omnimux-inspiration', () => {
     const t = (k) => zh[k] || k
     const flush = (ms = 20) => new Promise((r) => setTimeout(r, ms))
     try {
+      // For every admitted account menu, disabled cloud refresh hands focus to browser update and no variant focuses Remove.
+      for (const [platform, quotaLeft, refreshBusy, expectedLabel] of [
+        ['tiktok', 0, false, zh['rivalAccounts.column.pluginRefresh']],
+        ['tiktok', 2, true, zh['rivalAccounts.column.pluginRefresh']],
+        ['tiktok', 2, false, zh['rivalAccounts.column.refresh']],
+        ['xiaohongshu', 2, false, zh['rivalAccounts.column.pluginRefresh']],
+      ]) {
+        await React.act(async () => {
+          root.render(React.createElement(RivalAccountColumn, {
+            key: `${platform}:${quotaLeft}:${refreshBusy}`,
+            t, active: true,
+            accounts: [{ id: 'acc_q', platform, handle: 'fixture', nickname: 'Fixture', status: 'active' }],
+            selection: { mode: 'all', ids: [] }, quotaLeft, refreshBusy,
+          }))
+        })
+        const opener = container.querySelector(`button[aria-label="${zh['rivalAccounts.column.more']}"]`)
+        assert.ok(opener)
+        await React.act(async () => {
+          opener.focus()
+          opener.click()
+        })
+        const active = dom.window.document.activeElement
+        assert.equal(active?.getAttribute('role'), 'menuitem')
+        assert.equal(active?.textContent.trim(), expectedLabel, `focus for ${platform} quota=${quotaLeft} busy=${refreshBusy}`)
+        assert.equal(active?.disabled, false)
+        assert.equal(active?.classList.contains('is-danger'), false)
+      }
+
       await React.act(async () => {
         root.render(React.createElement(RivalAccountColumn, {
           t,

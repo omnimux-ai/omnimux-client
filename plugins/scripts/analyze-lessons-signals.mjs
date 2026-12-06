@@ -29,6 +29,7 @@ import {
   extractCommitWaivers,
   extractSpecSection,
   hasMeaningfulAddedCode,
+  hasRetainedRegressionEvidence,
   isFixSubject,
   isProductCodePath,
   isTestFilePath,
@@ -489,7 +490,12 @@ export function analyzeRepository(options = {}) {
   for (const commit of inWindowCommits) {
     if (isFixLikeSubject(commit.subject) && !isRevertSubject(commit.subject) && commit.files.some(isProductCodePath)) {
       const diffEntries = loadCommitDiffEntries(repoRoot, commit.sha)
-      commit.hasEffectiveTest = commitHasEffectiveTest(repoRoot, commit.sha, diffEntries)
+      commit.hasEffectiveTest = commitHasEffectiveTest(repoRoot, commit.sha, diffEntries) || hasRetainedRegressionEvidence({
+        root: repoRoot,
+        base: `${commit.sha}^`,
+        head: commit.sha,
+        changes: diffEntries.map(entry => ({ ...entry, path: entry.newPath })),
+      })
       if (!commit.hasEffectiveTest) {
         commit.hasSpecWaiver = commitHasSpecWaiver(repoRoot, commit, diffEntries)
       }

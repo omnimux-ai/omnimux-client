@@ -81,6 +81,9 @@ jobs:
       - name: Verify workspace metadata
         run: node scripts/workspace-check.mjs --check
 
+      - name: Test public-boundary checks
+        run: node --test scripts/verify-public-boundaries.test.mjs
+
       - name: Install desktop app
         working-directory: app
         run: |

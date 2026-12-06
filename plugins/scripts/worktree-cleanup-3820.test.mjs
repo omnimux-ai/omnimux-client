@@ -1,53 +1,16 @@
-/**
- * worktree 交付清理与巡检（Issue #3820）。
- *
- * 背景：规格草稿按契约留在任务 worktree、不进提交，所以交付时 worktree 必然
- * 是脏的；`git worktree remove` 会以 "contains modified or untracked files"
- * 直接拒绝，旧写法只靠 `|| rm -rf` 兜底，一旦没跑 ship 就永久堆积。
- *
- * 本文件锁三件事：
- * 1. ship 的删除路径必须是 `git worktree remove --force`；
- * 2. 删除前必须先调 `archive_worktree_evidence`，且归档只取本任务 spec；
- * 3. `worktree.sh audit` 只在 ahead=0 时判「可清理」，且不判当前所在 worktree。
- */
+/** worktree 交付清理与巡检（Issues #3820、#3829）。 */
 
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { describe, it } from 'node:test'
 
-const here = dirname(fileURLToPath(import.meta.url))
-const scriptPath = join(here, 'worktree.sh')
-const source = readFileSync(scriptPath, 'utf8')
+const source = readFileSync(new URL('./worktree.sh', import.meta.url), 'utf8')
 
-describe('worktree.sh ship 清理路径 (#3820)', () => {
-  it('删除前调用归档，再 force 删除', () => {
-    const archiveAt = source.indexOf('archive_worktree_evidence "${wt}" "${task}"')
-    const forceAt = source.indexOf('git worktree remove --force "${wt}"')
-    assert.notEqual(archiveAt, -1, 'ship 必须在删除前调用 archive_worktree_evidence')
-    assert.notEqual(forceAt, -1, 'ship 必须用 git worktree remove --force 删除')
-    assert.ok(archiveAt < forceAt, '归档必须先于 force 删除执行')
-  })
-
-  it('ship 路径不再使用无 --force 的普通删除', () => {
-    // cmd_remove 的 `--discard` 与 cmd_clean 的「跳过脏工作区」是故意保守的设计，
-    // 不在此约束范围；只锁 ship 的交付收尾路径。
-    const shipStart = source.indexOf('cmd_ship()')
-    const removeStart = source.indexOf('cmd_remove()')
-    assert.ok(shipStart > 0 && removeStart > shipStart, '必须能定位 cmd_ship 函数体')
-    const shipBlock = source.slice(shipStart, removeStart)
-    assert.equal(
-      /git worktree remove "\$\{wt\}" 2>\/dev\/null/.test(shipBlock),
-      false,
-      'ship 不得用普通 git worktree remove（遇脏工作区必然失败）',
-    )
-    assert.match(shipBlock, /git worktree remove --force "\$\{wt\}"/, 'ship 必须用 --force 删除')
-  })
-
-  it('归档只取本任务未跟踪的 specs，不整目录复制', () => {
-    assert.match(source, /grep -E '\^specs\/\.\*\\\.md\$'/, '归档必须按 specs/*.md 过滤未跟踪项')
-    assert.doesNotMatch(source, /cp -r[^\n]*specs/, '不得整目录复制 specs（会带进全量仓库 specs）')
+describe('worktree.sh 清理路径 (#3820)', () => {
+  it('交付和失败回收都服从 Git 的普通删除检查', () => {
+    assert.match(source, /worktree remove -- "\$\{wt\}"/)
+    assert.match(source, /branch -d -- "\$\{branch\}"/)
+    assert.doesNotMatch(source, /worktree remove[^\n]*--force|branch -D\b|rm -rf/)
   })
 })
 
@@ -74,23 +37,10 @@ describe('worktree.sh audit 判定 (#3820)', () => {
 })
 
 describe('audit 不误判未提交改动 (#3829)', () => {
-  it('有已跟踪改动时判保留，不出清理命令', () => {
-    assert.match(source, /保留：有未提交改动/, '必须存在「有未提交改动」这一判据')
-    assert.match(source, /git -C "\$\{wt\}" diff --name-only/, '必须检查已跟踪文件的未提交改动')
-  })
-
-  it('未跟踪的非 spec 文件同样保守保留', () => {
-    assert.match(source, /grep -vE '\^specs\/\.\*\\\.md\$'/, '未跟踪项要排除 specs/*.md 后才计数')
-    assert.match(source, /untracked=/, '必须区分未跟踪项')
-  })
-
-  it('仅有未跟踪 spec 时仍可清理', () => {
-    // specs/*.md 被排除在 untracked 计数外，因此只剩 spec 的 worktree 会走到可清理分支。
-    assert.match(source, /verdict="可清理"/, '仍必须存在可清理分支')
-  })
-
-  it('grep 无匹配不得中断脚本（pipefail 兜底）', () => {
-    assert.match(source, /\|\| true\)/, 'grep -vE 无匹配退出码为 1，pipefail 下需 || true 兜底')
+  it('用与清理相同的状态检查识别暂存、未跟踪和子模块改动', () => {
+    assert.match(source, /status="\$\(cleanup_worktree_status "\$\{wt\}"\)"/)
+    assert.match(source, /status --porcelain --untracked-files=normal --ignore-submodules=none/)
+    assert.match(source, /保留：无法读取工作树状态/)
+    assert.match(source, /保留：有未提交改动/)
   })
 })
-

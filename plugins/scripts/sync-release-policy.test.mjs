@@ -16,7 +16,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { after, before, describe, it } from 'node:test'
 import { alphaPluginIds, alphaToolPrefixes } from './plugin-lifecycle.mjs'
 import { assertCorepackOnPath, fakeGitPath, copySyncScripts, syncStablePluginIds } from './sync-fixtures.test.mjs'
@@ -335,6 +335,33 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
     assert.equal(readChannel(fixtureRoot, '.omnimux'), 'production')
     assert.equal(readFileSync(manifestPath(fixtureRoot, '.omnimux-dev'), 'utf8'), devManifestBefore)
     assert.equal(readFileSync(markerPath(fixtureRoot, '.omnimux-dev'), 'utf8'), devMarkerBefore)
+  })
+
+  it('materializes the Host and compiled More menu for the same production channel', () => {
+    const home = join(fixtureRoot, 'production-client-home')
+    seedProfile(home, '.omnimux')
+    const source = join(root, 'plugins/omnimux')
+    const fixtureHub = join(fixturePlugins, 'omnimux')
+    const client = 'lib/client.js'
+    const builder = 'scripts/build-client.mjs'
+    mkdirSync(join(fixtureHub, 'lib'), { recursive: true })
+    mkdirSync(join(fixtureHub, 'scripts'), { recursive: true })
+    copyFileSync(join(source, client), join(fixtureHub, client))
+    writeFileSync(join(fixtureHub, builder), `await import(${JSON.stringify(pathToFileURL(join(source, builder)).href)})\n`)
+    try {
+      const result = run(home, ['--prod', 'omnimux'])
+      assert.equal(result.status, 0, result.stderr || result.stdout)
+      const staged = join(dirname(dirname(markerPath(home, '.omnimux'))), client)
+      assert.equal(readChannel(home, '.omnimux'), 'production')
+      const inlineChannel = readFileSync(staged, 'utf8').match(
+        /^\/\/ src\/release-channel\.json\n[^\n]*\{\n\s*channel: "(\w+)"/m,
+      )?.[1]
+      assert.equal(inlineChannel, 'production')
+      assert.equal(readFileSync(join(fixtureHub, client), 'utf8'), readFileSync(join(source, client), 'utf8'))
+    } finally {
+      rmSync(join(fixtureHub, client))
+      rmSync(join(fixtureHub, builder))
+    }
   })
 
   it('keeps Alpha in non-production profiles during a mixed-target sync and excludes retired ~/.dsh', () => {

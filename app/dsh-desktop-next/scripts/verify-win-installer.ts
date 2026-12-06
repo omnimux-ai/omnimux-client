@@ -43,7 +43,7 @@ function readPackageVersion(desktopRoot: string): string {
 }
 
 /** Verify that a generated Windows artifact has a valid PE header. */
-export function assertPortableExecutable(path: string, label: string): void {
+export function assertPortableExecutable(path: string, label: string, architecture?: 'x64'): void {
   const stat = statSync(path)
   if (!stat.isFile() || stat.size < 68) {
     throw new Error(`${label} is not a non-empty regular file: ${path}`)
@@ -56,13 +56,16 @@ export function assertPortableExecutable(path: string, label: string): void {
       throw new Error(`${label} does not have a Windows PE header: ${path}`)
     }
     const peOffset = dosHeader.readUInt32LE(0x3c)
-    if (peOffset > stat.size - 4) {
+    const header = Buffer.alloc(architecture === 'x64' ? 6 : 4)
+    if (peOffset > stat.size - header.byteLength) {
       throw new Error(`${label} has an invalid Windows PE offset: ${path}`)
     }
-    const signature = Buffer.alloc(4)
-    const signatureBytesRead = readSync(descriptor, signature, 0, signature.byteLength, peOffset)
-    if (signatureBytesRead !== signature.byteLength || !signature.equals(Buffer.from('PE\0\0'))) {
+    const bytesRead = readSync(descriptor, header, 0, header.byteLength, peOffset)
+    if (bytesRead !== header.byteLength || !header.subarray(0, 4).equals(Buffer.from('PE\0\0'))) {
       throw new Error(`${label} does not have a Windows PE signature: ${path}`)
+    }
+    if (architecture === 'x64' && header.readUInt16LE(4) !== 0x8664) {
+      throw new Error(`${label} does not have a Windows x64 PE machine header: ${path}`)
     }
   } finally {
     closeSync(descriptor)
@@ -82,7 +85,7 @@ export function verifyWindowsInstaller(
   const installerPath = join(distDir, `OmniMux-${options.version}-x64-Setup.exe`)
   const applicationPath = join(distDir, 'win-unpacked', 'OmniMux.exe')
   assertPortableExecutable(installerPath, 'Windows NSIS installer')
-  assertPortableExecutable(applicationPath, 'unpacked Windows application')
+  assertPortableExecutable(applicationPath, 'unpacked Windows application', 'x64')
   return { installerPath, applicationPath }
 }
 
@@ -129,16 +132,41 @@ export async function compareInstalledPayload(unpacked: string, installed: strin
   return { fileCount: expected.size, sha256: payload.digest('hex') }
 }
 
-async function verifyInstalledPayload(installer: string, unpacked: string, sourceIcon: string): Promise<void> {
-  const scratch = mkdtempSync(join(process.env.RUNNER_TEMP ?? tmpdir(), 'omx-'))
-  const installed = join(scratch, 'app')
+/** Run the real NSIS installer and keep its verified on-disk payload until the caller is done. */
+export async function installAndVerifyWindowsPayload(
+  installer: string,
+  unpacked: string,
+  sourceIcon: string,
+  scratchRoot = process.env.RUNNER_TEMP ?? tmpdir(),
+): Promise<{
+  appPath: string
+  executablePath: string
+  payload: Awaited<ReturnType<typeof compareInstalledPayload>>
+  dispose(): void
+}> {
+  assertPortableExecutable(installer, 'Next NSIS installer')
+  assertPortableExecutable(join(unpacked, 'OmniMux.exe'), 'unpacked Windows application', 'x64')
+  const scratch = mkdtempSync(join(scratchRoot, 'omx-'))
+  const appPath = join(scratch, 'app')
+  const executablePath = join(appPath, 'OmniMux.exe')
+  const dispose = () => rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   try {
-    // This runs on the disposable Windows PR runner under its test account. NSIS requires /D= last.
-    const result = spawnSync(installer, ['/S', `/D=${installed}`], { windowsVerbatimArguments: true, timeout: 180_000, stdio: 'inherit' })
+    // NSIS requires /D= to be last and unquoted, including when the destination contains spaces.
+    const result = spawnSync(installer, ['/S', `/D=${appPath}`], {
+      argv0: `"${installer}"`,
+      windowsVerbatimArguments: true,
+      timeout: 180_000,
+      stdio: 'inherit',
+    })
     if (result.error || result.status !== 0) throw result.error ?? new Error(`Next NSIS extraction failed with exit ${String(result.status)}`)
-    const { fileCount, sha256 } = await compareInstalledPayload(unpacked, installed, sourceIcon)
-    console.log(`NSIS extracted ${String(fileCount)} matching files (payload SHA-256 ${sha256}).`)
-  } finally { rmSync(scratch, { recursive: true, force: true }) }
+    const payload = await compareInstalledPayload(unpacked, appPath, sourceIcon)
+    return { appPath, executablePath, payload, dispose }
+  } catch (error) {
+    try { dispose() } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], 'NSIS installation and scratch cleanup failed')
+    }
+    throw error
+  }
 }
 
 async function verifyArtifacts(): Promise<void> {
@@ -169,9 +197,14 @@ async function verifyArtifacts(): Promise<void> {
     const installer = join(root, 'dist', `OmniMux-${version}-x64-Setup.exe`)
     const unpacked = join(root, 'dist', 'win-unpacked')
     assertPortableExecutable(installer, 'Next NSIS installer')
-    assertPortableExecutable(join(unpacked, 'OmniMux.exe'), 'Next application')
+    assertPortableExecutable(join(unpacked, 'OmniMux.exe'), 'Next application', 'x64')
     if (process.env.DSH_WINDOWS_VERIFY_EXTRACTED === '1') {
-      await packagingStep('verify:nsis-extracted-payload', () => verifyInstalledPayload(installer, unpacked, join(root, 'build', 'app-icon.ico')))
+      await packagingStep('verify:nsis-extracted-payload', async () => {
+        const installed = await installAndVerifyWindowsPayload(installer, unpacked, join(root, 'build', 'app-icon.ico'))
+        const { fileCount, sha256 } = installed.payload
+        installed.dispose()
+        console.log(`NSIS extracted ${String(fileCount)} matching files (payload SHA-256 ${sha256}).`)
+      })
     }
   }
 }

@@ -188,8 +188,10 @@ test('CI lint: verifyParameterDispatchClosure catches unregistered parameters in
   assert.ok(issues.some((i) => i.code === 'parameter_dispatch_closure_missing'))
 })
 
-test('gpt-image-2.6 gateway model maps aspect ratio verbatim to vendor.size and normalizes resolution without DALL-E pixels', () => {
+test('#598 property: admitted gpt-image-2.6 ratios pass through to vendor.size and resolution spelling is canonical', () => {
   const snapshot = structuredClone(readBundledSnapshot().snapshot)
+  const aspectRatios = ['auto', '1:1', '3:4', '16:9']
+  const resolutions = ['1K', '2K', '4K']
   snapshot.models.push({
     id: 'gpt-image-2.6',
     displayName: 'gpt-image-2.6',
@@ -215,8 +217,8 @@ test('gpt-image-2.6 gateway model maps aspect ratio verbatim to vendor.size and 
           executable: true,
           inputs: [{ slot: 'prompt', type: 'text', required: true }],
           parameters: [
-            { name: 'resolution', type: 'enum', enum: ['1K', '2K', '4K'], default: '1K' },
-            { name: 'aspect_ratio', type: 'enum', enum: ['auto', '1:1', '3:4', '16:9'], default: 'auto' },
+            { name: 'resolution', type: 'enum', enum: resolutions, default: '1K' },
+            { name: 'aspect_ratio', type: 'enum', enum: aspectRatios, default: 'auto' },
             { name: 'n', type: 'integer', minimum: 1, maximum: 1, default: 1, fixed: 1 },
           ],
           output: { type: 'image', formats: ['png', 'jpeg', 'webp'], sizes: ['1K', '2K', '4K'] },
@@ -229,8 +231,8 @@ test('gpt-image-2.6 gateway model maps aspect ratio verbatim to vendor.size and 
             { slot: 'reference_image', type: 'image', role: 'reference', required: false, min: 0, max: 16, allowedMimes: ['jpeg', 'png', 'webp'], maxSizeMb: 20 },
           ],
           parameters: [
-            { name: 'resolution', type: 'enum', enum: ['1K', '2K', '4K'], default: '1K' },
-            { name: 'aspect_ratio', type: 'enum', enum: ['auto', '1:1', '3:4', '16:9'], default: 'auto' },
+            { name: 'resolution', type: 'enum', enum: resolutions, default: '1K' },
+            { name: 'aspect_ratio', type: 'enum', enum: aspectRatios, default: 'auto' },
             { name: 'n', type: 'integer', minimum: 1, maximum: 1, default: 1, fixed: 1 },
           ],
           output: { type: 'image', formats: ['png', 'jpeg', 'webp'], sizes: ['1K', '2K', '4K'] },
@@ -240,37 +242,30 @@ test('gpt-image-2.6 gateway model maps aspect ratio verbatim to vendor.size and 
     contractPresent: true,
   })
   const runtime = getRuntimeContractIndex({ snapshot })
-
-  const t2i = guardSubmit(
-    {
+  const reference = { type: 'image', role: 'reference', pathOrUrl: 'https://example.test/sheet.png', mimeType: 'image/png', sizeBytes: 1024 }
+  const cases = [
+    ['text_to_image', '3:4', '2k'],
+    ['image_to_image', '16:9', undefined],
+    ...['text_to_image', 'image_to_image'].flatMap((operation) =>
+      aspectRatios.flatMap((ratio) =>
+        [...resolutions, ...resolutions.map((value) => value.toLowerCase())].map((value) => [operation, ratio, value]))),
+  ]
+  for (const [operation, aspectRatio, resolution] of cases) {
+    const plan = guardSubmit({
       model: 'gpt-image-2.6',
       group: 'default',
-      operation: 'text_to_image',
+      operation,
       prompt: 'character sheet',
-      aspectRatio: '3:4',
-      resolution: '2k',
-    },
-    { index: runtime.index, snapshot, seam: 'imageGenerate', outputType: 'image', requireListed: false },
-  )
-  assert.equal(t2i.ok, true, t2i.message)
-  assert.equal(t2i.vendorPayload.size, '3:4')
-  assert.equal(t2i.vendorPayload.resolution, '2K')
-  assert.equal('aspect_ratio' in t2i.vendorPayload, false)
-  assert.equal('quality' in t2i.vendorPayload, false)
-
-  const i2i = guardSubmit(
-    {
-      model: 'gpt-image-2.6',
-      group: 'default',
-      operation: 'image_to_image',
-      prompt: 'multi-view turnaround',
-      aspectRatio: '16:9',
-      assets: [{ type: 'image', role: 'reference', pathOrUrl: 'https://example.test/sheet.png', mimeType: 'image/png', sizeBytes: 1024 }],
-    },
-    { index: runtime.index, snapshot, seam: 'imageGenerate', outputType: 'image', requireListed: false },
-  )
-  assert.equal(i2i.ok, true, i2i.message)
-  assert.equal(i2i.vendorPayload.size, '16:9')
-  assert.equal(i2i.vendorPayload.image, 'https://example.test/sheet.png')
-  assert.equal('quality' in i2i.vendorPayload, false)
+      aspectRatio,
+      resolution,
+      ...(operation === 'image_to_image' ? { assets: [reference] } : {}),
+    }, { index: runtime.index, snapshot, seam: 'imageGenerate', outputType: 'image', requireListed: false })
+    const input = `${operation} ${aspectRatio} ${resolution}`
+    assert.equal(plan.ok, true, `${input}: ${plan.message}`)
+    assert.equal(plan.vendorPayload.size, aspectRatio, input)
+    assert.equal(plan.vendorPayload.resolution, resolution?.toUpperCase() ?? '1K', input)
+    assert.equal(plan.vendorPayload.image, operation === 'image_to_image' ? reference.pathOrUrl : undefined, input)
+    assert.equal('aspect_ratio' in plan.vendorPayload, false, input)
+    assert.equal('quality' in plan.vendorPayload, false, input)
+  }
 })

@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>桌面更新确认对照</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #eff0f3;
+    --text: #1c1d21;
+    --muted: #545760;
+    --panel: #fafafb;
+    --window: #f9f9fa;
+    --chrome: #e6e7eb;
+    --border: #c7c9d0;
+    --accent: #0561d9;
+    --accent-text: white;
+    --shade: rgb(18 24 36 / .22);
+    --shadow: 0 9px 28px rgb(14 22 39 / .20);
+    font: 14px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  }
+  :root.dark {
+    color-scheme: dark;
+    --page: #17181c;
+    --text: #f0f1f4;
+    --muted: #c0c3cc;
+    --panel: #202126;
+    --window: #292a2f;
+    --chrome: #34363d;
+    --border: #565966;
+    --accent: #458df5;
+    --accent-text: #121722;
+    --shade: rgb(0 0 0 / .42);
+    --shadow: 0 10px 28px rgb(0 0 0 / .45);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: var(--text); background: var(--page); }
+  main { max-width: 1120px; margin: auto; padding: clamp(16px, 4vw, 44px); }
+  header, .controls { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  h1, h2, h3, p { margin: 0; }
+  h1 { font-size: clamp(21px, 3vw, 27px); font-weight: 650; }
+  h2 { font-size: 14px; font-weight: 650; margin-bottom: 8px; }
+  h3 { font-size: 15px; line-height: 1.4; }
+  button, select { font: inherit; color: inherit; border: 1px solid var(--border); border-radius: 7px; background: var(--window); padding: 5px 12px; cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .controls { justify-content: flex-start; margin: 18px 0 22px; }
+  .controls label { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+  .frame { position: relative; display: grid; place-items: center; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); min-height: 278px; padding: 16px; }
+  .frame::before { content: ""; position: absolute; inset: 0 0 auto; height: 32px; background: var(--chrome); border-bottom: 1px solid var(--border); }
+  .frame.open::after { content: ""; position: absolute; inset: 0; background: var(--shade); }
+  .dialog { position: relative; z-index: 1; width: min(100%, 374px); padding: 18px; border-radius: 12px; border: 1px solid var(--border); background: var(--window); box-shadow: var(--shadow); }
+  .body { display: grid; grid-template-columns: 22px 1fr; align-items: start; gap: 11px; }
+  .warning { display: grid; place-items: end center; width: 22px; height: 21px; color: #322300; background: #f4bb47; clip-path: polygon(50% 0, 100% 100%, 0 100%); font: 700 14px/15px sans-serif; }
+  .detail { color: var(--muted); margin-top: 6px; }
+  .buttons { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 7px; margin-top: 19px; }
+  .primary { color: var(--accent-text); background: var(--accent); border-color: transparent; }
+  .outcome { border: 1px solid var(--border); border-radius: 8px; background: var(--window); padding: 9px 14px; text-align: center; }
+  .foot { color: var(--muted); margin-top: 14px; font-size: 13px; }
+  @media (max-width: 690px) {
+    .comparison { grid-template-columns: 1fr; }
+    .frame { min-height: 218px; }
+  }
+</style>
+<main>
+  <header>
+    <h1>桌面更新确认</h1>
+    <button id="theme" type="button" aria-pressed="false">暗色</button>
+  </header>
+  <div class="controls">
+    <label>测试情形
+      <select id="scenario">
+        <option value="armed">定时任务已启用</option>
+        <option value="arrived">准备期间启动任务</option>
+        <option value="both">运行任务和定时任务</option>
+      </select>
+    </label>
+    <button id="replay" type="button">重试安装</button>
+  </div>
+  <div class="comparison">
+    <section aria-labelledby="before-title">
+      <h2 id="before-title">修改前</h2>
+      <div class="frame" id="before"></div>
+    </section>
+    <section aria-labelledby="after-title">
+      <h2 id="after-title">修改后</h2>
+      <div class="frame" id="after"></div>
+    </section>
+  </div>
+  <p class="foot">交互演示。点击「安装并重启」仅更新示意结果。</p>
+</main>
+<script>
+  const scenario = document.querySelector('#scenario');
+  const replay = document.querySelector('#replay');
+  const theme = document.querySelector('#theme');
+  const previous = document.querySelector('#before');
+  const current = document.querySelector('#after');
+  const scenarios = {
+    armed: [null, '更新期间启动的定时任务可能因重启而中断。'],
+    arrived: [null, '当前正在运行的任务将会中断'],
+    both: [
+      '当前正在运行的任务将会中断，且应用关闭期间，定时任务不会运行',
+      '重启会中断当前任务，也可能中断更新期间启动的定时任务。',
+    ],
+  };
+
+  function showOutcome(frame, message) {
+    frame.classList.remove('open');
+    const outcome = document.createElement('p');
+    outcome.className = 'outcome';
+    outcome.setAttribute('role', 'status');
+    outcome.textContent = message;
+    frame.replaceChildren(outcome);
+  }
+
+  function showDialog(frame, detail) {
+    if (!detail) {
+      showOutcome(frame, '直接重启，未出现确认');
+      return;
+    }
+    frame.classList.add('open');
+    frame.innerHTML = '<div class="dialog" role="alertdialog"><div class="body">'
+      + '<span class="warning" aria-hidden="true">!</span><div><h3>安装更新并重启 OmniMux？</h3>'
+      + '<p class="detail"></p></div></div><div class="buttons">'
+      + '<button type="button" data-cancel>取消</button>'
+      + '<button type="button" class="primary" data-install>安装并重启</button></div></div>';
+    const dialog = frame.querySelector('.dialog');
+    dialog.querySelector('.detail').textContent = detail;
+    dialog.querySelector('h3').id = `${frame.id}-question`;
+    dialog.querySelector('.detail').id = `${frame.id}-detail`;
+    dialog.setAttribute('aria-labelledby', `${frame.id}-question`);
+    dialog.setAttribute('aria-describedby', `${frame.id}-detail`);
+    const cancel = () => { showOutcome(frame, '已取消，应用继续运行'); replay.focus(); };
+    dialog.querySelector('[data-cancel]').addEventListener('click', cancel);
+    dialog.querySelector('[data-install]').addEventListener('click', () => {
+      showOutcome(frame, '已确认，进入重启流程');
+      replay.focus();
+    });
+    dialog.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') { event.preventDefault(); cancel(); }
+    });
+  }
+
+  function render() {
+    const [before, after] = scenarios[scenario.value];
+    showDialog(previous, before);
+    showDialog(current, after);
+  }
+
+  theme.addEventListener('click', () => {
+    const dark = document.documentElement.classList.toggle('dark');
+    theme.textContent = dark ? '亮色' : '暗色';
+    theme.setAttribute('aria-pressed', String(dark));
+  });
+  scenario.addEventListener('change', render);
+  replay.addEventListener('click', render);
+  render();
+</script>
+</html>

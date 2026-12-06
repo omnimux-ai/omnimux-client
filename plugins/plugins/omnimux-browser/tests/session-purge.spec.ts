@@ -13,6 +13,7 @@ import * as StorageJson from '@deepseek-ai/dsh-storage-json'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import WorkspaceRegistry from '@deepseek-ai/dsh-workspace'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import fc from 'fast-check'
 import { SessionPurgeError, assertPurgeableSessionId, purgeSessionFiles } from '../src/session-purge.ts'
 
 const resolveModule = (name: string): string => pathToFileURL(createRequire(import.meta.url).resolve(name)).href
@@ -351,5 +352,63 @@ describe('purgeSessionFiles', () => {
     expect(order).toEqual(['archive', 'wait', 'restore'])
     expect(restoreArchive).toHaveBeenCalledOnce()
     expect(await readdir(dir)).toContain('session.jsonl.zstd')
+  })
+
+  it('preserves durable session data during pending cleanup and restores its archive on rejection (#535)', async () => {
+    // For a persisted session whose archive cleanup is pending, purge keeps its files until cleanup succeeds and restores archived state on every cleanup rejection.
+    const cases = fc.record({
+      additionalFiles: fc.integer({ min: 0, max: 4 }),
+      cleanupSucceeds: fc.boolean(),
+    })
+    await fc.assert(fc.asyncProperty(cases, async ({ additionalFiles, cleanupSucceeds }) => {
+      const root = await makeSessionsRoot()
+      const dir = await makeSession(root, 'workspace-1', SESSION_A)
+      await writeFile(path.join(dir, 'session.lock'), '')
+      for (let i = 0; i < additionalFiles; i += 1) await writeFile(path.join(dir, `entry-${i}`), String(i))
+      const before = (await readdir(dir)).sort()
+      const order: string[] = []
+      const cleanup = Promise.withResolvers<void>()
+      const cleanupStarted = Promise.withResolvers<void>()
+      const restoreArchive = vi.fn(async () => { order.push('restore') })
+      const pending = purgeSessionFiles({
+        sessionsRoot: root,
+        runningSessionIds: new Set(),
+        acquireOwnership: async () => ({ close: async () => { order.push('close') } }),
+        archiveSession: async () => {
+          order.push('archive')
+          return restoreArchive
+        },
+        waitForArchiveCleanup: () => {
+          order.push('wait')
+          cleanupStarted.resolve()
+          return cleanup.promise
+        },
+      }, SESSION_A)
+      const expected = pending.then(() => ({ ok: true }), (error: unknown) => ({ ok: false, error }))
+      try {
+        const first = await Promise.race([cleanupStarted.promise.then(() => 'waiting'), expected.then(() => 'settled')])
+        expect(first).toBe('waiting')
+        expect((await readdir(dir)).sort()).toEqual(before)
+
+        if (cleanupSucceeds) {
+          cleanup.resolve()
+          await expect(expected).resolves.toEqual({ ok: true })
+          expect(await readdir(dir)).toEqual(['session.lock'])
+          expect(order).toEqual(['archive', 'wait', 'close'])
+        } else {
+          cleanup.reject(new Error('worktree still locked'))
+          await expect(expected).resolves.toMatchObject({ ok: false, error: { code: 'internal' } })
+          expect((await readdir(dir)).sort()).toEqual(before)
+          expect(order).toEqual(['archive', 'wait', 'restore', 'close'])
+        }
+      } finally {
+        cleanup.resolve()
+        await expected
+      }
+    }), {
+      seed: 535,
+      numRuns: 14,
+      examples: [[{ additionalFiles: 0, cleanupSucceeds: false }]],
+    })
   })
 })

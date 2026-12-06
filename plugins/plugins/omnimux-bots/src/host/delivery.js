@@ -19,6 +19,7 @@ import {
 
 export const BOTS_SOURCE_KIND = SOURCE_KIND
 export const HANDOFF_ACK = 'Handed off cleanly; ready for the next step.'
+export const TASK_FOLLOW_UP_DELIVERY_PREFIX = 'task-follow-up:'
 
 export {
   CLOCK_SOURCE_KINDS,
@@ -549,6 +550,7 @@ export async function deliverPrompt(ctx, {
   mode = 'queue',
   source,
   signal,
+  flush = true,
 } = {}) {
   signal?.throwIfAborted?.()
   const parts = Array.isArray(content) && content.length > 0
@@ -579,7 +581,7 @@ export async function deliverPrompt(ctx, {
       if (mode === 'steer') agent.steer(msg, { idempotencyKey: requestId })
       else agent.followup(msg, { idempotencyKey: requestId })
       enqueued = true
-      await ctx.sessions?.flush?.(agent.session)
+      if (flush) await ctx.sessions?.flush?.(agent.session)
       return { accepted: true, messageId: msg.id, mode, via: 'agent' }
     } catch (error) {
       if (enqueued && error && typeof error === 'object') error.delivered = true
@@ -597,7 +599,7 @@ export async function deliverPrompt(ctx, {
     }, signal)
     enqueued = true
     const session = ctx.sessions?.get?.(sessionId)
-    if (session) await ctx.sessions?.flush?.(session)
+    if (flush && session) await ctx.sessions?.flush?.(session)
     return { accepted: true, mode, via: 'controller' }
   } catch (error) {
     if (enqueued && error && typeof error === 'object') error.delivered = true

@@ -52,6 +52,7 @@ if (!check) {
 run('dsh-version.mjs', ['--check'])
 run('bundle-lock.mjs', ['--check'])
 run('verify-docs-dsh-version.mjs', [])
+run('verify-public-boundaries.mjs', [])
 const tiersResult = spawnSync(process.execPath, [resolve(repoRoot, 'app', 'scripts', 'plugin-tiers.mjs'), '--check'], {
   cwd: repoRoot,
   stdio: 'inherit',

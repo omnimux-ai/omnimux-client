@@ -4,7 +4,7 @@ import { interpretedDisplaySize, type MediaItem } from '../openreel/core';
 import { useProjectStore } from '../openreel/web/stores/project-store';
 import { fetchHostMediaBlob } from './host-media';
 import { bridgeMediaLocator } from './media-bridge-source.js';
-import { mediaDigest } from './media-source';
+import { mediaDigest, verifiedMediaBlob } from './media-source';
 
 export interface MediaBridgeItem {
   id: string;
@@ -187,6 +187,7 @@ export interface HostReconcileHandle {
 export interface HostMediaHydrateInput {
   projectId: string;
   mediaId: string;
+  sourceId?: string;
   name?: string;
   type: MediaItem['type'];
   currentSha256?: string;
@@ -233,14 +234,24 @@ export async function hydrateProjectMediaFromHost(
 ): Promise<{ success: boolean; error?: string }> {
   const { projectId, mediaId, name, type, currentSha256, canonicalHandle, restorePlaceholder, signal } = input;
   const origin = useProjectStore.getState();
-  const isCurrent = () => {
-    const current = useProjectStore.getState();
-    return !signal.aborted && input.isCurrent() && origin.project.id === current.project.id
-      && origin.actionExecutor === current.actionExecutor;
-  };
   const target = origin.project.mediaLibrary.items.find(row => row.id === mediaId);
   if (!target) return { success: false, error: 'Media item not found.' };
+  const isCurrent = () => {
+    const current = useProjectStore.getState();
+    const live = current.project.mediaLibrary.items.find(row => row.id === mediaId);
+    return !signal.aborted && input.isCurrent() && projectId === origin.project.id && projectId === current.project.id
+      && origin.actionExecutor === current.actionExecutor && live?.blob === target.blob
+      && live?.omnimuxSource === target.omnimuxSource && live?.sourceRef === target.sourceRef;
+  };
+  if (!isCurrent()) return { success: false, error: 'Editor project changed during sync.' };
   const expectedDigest = sha256Digest(currentSha256) ?? sha256Digest(canonicalHandle?.sha256);
+  if (expectedDigest && mediaContentDigest(target) === expectedDigest && !target.isPlaceholder && !target.missing && target.blob?.size
+    && (!input.sourceId || input.sourceId === target.omnimuxSource?.id)
+    && (!canonicalHandle || JSON.stringify(canonicalHandle) === JSON.stringify(target.omnimuxSource?.handle))) {
+    const verified = await verifiedMediaBlob(target.blob, expectedDigest);
+    if (!isCurrent()) return { success: false, error: 'Editor project changed during sync.' };
+    if (verified) return { success: true };
+  }
   const fetched = await fetchHostMediaBlob(projectId, mediaId, { expectedDigest, signal });
   if (!isCurrent()) return { success: false, error: 'Editor project changed during sync.' };
   if (!fetched.ok || !fetched.blob) {
@@ -255,7 +266,7 @@ export async function hydrateProjectMediaFromHost(
   const digest = sha256Digest(fetched.digest) ?? expectedDigest ?? await mediaDigest(file);
   if (!isCurrent()) return { success: false, error: 'Editor project changed during sync.' };
   const workspaceUrl = projectAssetUrlFromHandle(canonicalHandle);
-  const sourceId = target.omnimuxSource?.id
+  const sourceId = input.sourceId ?? target.omnimuxSource?.id
     ?? (canonicalHandle?.scope === 'library-file' && canonicalHandle.libraryAssetId && canonicalHandle.fileId
       ? `${canonicalHandle.libraryAssetId}:${canonicalHandle.fileId}`
       : canonicalHandle?.scope === 'canvas-node' && canonicalHandle.workspaceId && canonicalHandle.nodeId
@@ -269,7 +280,7 @@ export async function hydrateProjectMediaFromHost(
     ...(canonicalHandle ? { handle: canonicalHandle } : {}),
   };
   const result = await useProjectStore.getState().replaceMediaAsset(mediaId, file, undefined, {
-    restorePlaceholder,
+    restorePlaceholder: restorePlaceholder && Boolean(target.isPlaceholder),
     isCurrent,
     expectedDigest: digest,
     omnimuxSource,

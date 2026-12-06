@@ -14,6 +14,8 @@ const en = { application: 'Application', edit: 'Edit', menuBar: 'Application men
   quitScheduledTasks: 'Scheduled tasks will not run while the app is closed.',
   quitActiveAndScheduledTasks: 'Running tasks will be interrupted, and scheduled tasks will not run while the app is closed.',
   quitAndRestart: 'Quit and Restart', quitAndRestartTitle: 'Quit and restart DSH NEXT?',
+  updateScheduledTasks: 'The restart may interrupt scheduled tasks that start during the update.',
+  updateActiveAndScheduledTasks: 'The restart will interrupt running tasks and may interrupt scheduled tasks that start during the update.',
   installAndRestart: 'Install and Restart', installAndRestartTitle: 'Install the update and restart DSH NEXT?' }
 const zh: typeof en = { application: '应用', edit: '编辑', menuBar: '应用菜单',
   undo: '撤销', redo: '重做', cut: '剪切', copy: '复制', paste: '粘贴', delete: '删除', selectAll: '全选',
@@ -25,6 +27,8 @@ const zh: typeof en = { application: '应用', edit: '编辑', menuBar: '应用�
   quitScheduledTasks: '应用关闭期间，定时任务不会运行',
   quitActiveAndScheduledTasks: '当前正在运行的任务将会中断，且应用关闭期间，定时任务不会运行',
   quitAndRestart: '退出并重启', quitAndRestartTitle: '退出并重启 DSH NEXT？',
+  updateScheduledTasks: '更新期间启动的定时任务可能因重启而中断。',
+  updateActiveAndScheduledTasks: '重启会中断当前任务，也可能中断更新期间启动的定时任务。',
   installAndRestart: '安装并重启', installAndRestartTitle: '安装更新并重启 DSH NEXT？' }
 
 /** The copy of one built-in language. */

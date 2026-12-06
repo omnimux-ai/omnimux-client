@@ -377,6 +377,29 @@ test('scene: execute omits undefined end on last scene so result is lossless JSO
   assert.equal(isLosslessJson(out), true)
 })
 
+test('scene: for increasing ffmpeg cut times, each end is the next cut and the final end is absent (#507)', async () => {
+  for (const count of [1, 2, 5]) {
+    for (const spacing of [0.25, 1.5, 3.25]) {
+      const cuts = Array.from({ length: count }, (_, index) => 1.25 + index * spacing)
+      const out = await scene.execute(
+        { videoUrl: '/a.mp4', extractFrames: false },
+        {
+          dest: '/frames',
+          tmpDir: '/tmp/scene',
+          addFile() {},
+          materialize: async (path) => path,
+          runFfmpeg: async () => ({ stderr: cuts.map((cut) => `pts_time:${cut}\n`).join('') }),
+        },
+      )
+      const expected = cuts.map((start, index) => index < cuts.length - 1
+        ? { start, end: cuts.at(index + 1) }
+        : { start })
+      assert.deepEqual(out.result.scenes, expected)
+      assert.deepEqual(JSON.parse(JSON.stringify(out)), out)
+    }
+  }
+})
+
 // ---------------------------------------------------------------------------
 // slideshow_export
 // ---------------------------------------------------------------------------

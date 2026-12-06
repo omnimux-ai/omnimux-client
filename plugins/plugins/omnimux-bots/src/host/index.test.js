@@ -3,7 +3,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import fc from 'fast-check'
 import { createBotRuntime } from './index.js'
+import { hash, parseInput } from './state.js'
 import { apply } from '../index.js'
 
 function fixture() {
@@ -186,6 +188,14 @@ const message = (target, requestId) => ({
   action: 'send', requestId, botId: target.botId, logicalAddress: `task:${target.taskId}`,
   expectedSessionId: target.sessionId, text: '请比较两版开场。',
 })
+const followUp = (runtime, task, body) => runtime.handleHttpRequest({
+  method: 'POST', subpath: `tasks/${task.taskId}/send`, body,
+})
+const stop = (runtime, task) => runtime.handleHttpRequest({ method: 'POST', subpath: `tasks/${task.taskId}/stop` })
+
+function persistedTask(state, botId, taskId) {
+  return Object.values(state.bots).find(bot => bot.id === botId)?.tasks.find(task => task.id === taskId)
+}
 
 async function makeRuntime(t, model = fixture()) {
   t.after(() => rmSync(model.state.dshHome, { recursive: true, force: true }))
@@ -344,6 +354,50 @@ test('a persisted native inbox keeps the current task open on a cold restart', a
   assert.equal(state.leases, 0)
 })
 
+test('cold task actions reject while any persisted native inbox is pending', async t => {
+  // For each supported inbox lane and nonempty persisted queue, neither closing nor rotating the current task may discard queued work.
+  const lane = fc.constantFrom('next-turn', 'next-step')
+  const size = fc.integer({ min: 1, max: 4 })
+  await fc.assert(fc.asyncProperty(lane, size, async (target, length) => {
+    const model = fixture()
+    const { state, ctx, append } = model
+    const { runtime } = await makeRuntime(t, model)
+    const bot = await runtime.run(newBot)
+    const task = await runtime.run(newTask(bot.botId))
+    const session = ctx.sessions.get(task.sessionId)
+    const pending = Array.from({ length }, (_, index) => ({
+      id: `native-${index}`, source: { kind: 'user' },
+      content: [{ type: 'text', text: `Pending native input ${index}` }],
+    }))
+    append(session, 'agent/inbox/spliced', { target, start: 0, removedCount: 0, inserted: pending })
+    await ctx.sessions.flush(session)
+    const durable = structuredClone(state.persisted.get(task.sessionId))
+    await runtime.close()
+    model.evict()
+
+    state.projectInbox = observed => {
+      assert.deepEqual(observed, durable)
+      const inserted = observed.events.at(-1).data.inserted
+      return target === 'next-turn'
+        ? { 'next-turn': inserted, 'next-step': [] }
+        : { 'next-turn': [], 'next-step': inserted }
+    }
+    const { runtime: restarted } = await makeRuntime(t, model)
+    try {
+      await assert.rejects(restarted.run(taskAction('finishTask', task)), { code: 'busy' })
+      await assert.rejects(restarted.run(taskAction('nextPart', task)), { code: 'busy' })
+      const current = restarted.snapshot().bots[0].tasks[0]
+      assert.equal(current.status, 'waiting_work')
+      assert.equal(current.sessionId, task.sessionId)
+      assert.deepEqual(state.persisted.get(task.sessionId), durable)
+      assert.equal(ctx.agents.get(task.sessionId), undefined)
+      assert.equal(state.leases, 0)
+    } finally {
+      await restarted.close()
+    }
+  }), { seed: 523, numRuns: 9, examples: [['next-turn', 1]] })
+})
+
 test('a cold close fences native admission, respects a newly attached agent, and releases its fence on rejection', async t => {
   const model = fixture()
   const { state, ctx } = model
@@ -411,6 +465,47 @@ test('ending or continuing flushes the old native inbox before committing the ta
   })
 })
 
+test('task state advances only after the full native inbox drain is durable', async t => {
+  // For every task close/rotation with a flushed queue and subsequent in-memory drain, a writer error preserves the task and disk log.
+  const actions = fc.constantFrom('finishTask', 'nextPart')
+  const size = fc.integer({ min: 1, max: 4 })
+  await fc.assert(fc.asyncProperty(actions, size, async (action, length) => {
+    const { ctx, state, append, runtime } = await makeRuntime(t)
+    const bot = await runtime.run(newBot)
+    const task = await runtime.run(newTask(bot.botId))
+    const session = ctx.sessions.get(task.sessionId)
+    const target = 'next-turn'
+    const queued = Array.from({ length }, (_, index) => ({
+      id: `queued-${index}`, source: { kind: 'user' }, content: [{ type: 'text', text: `Work ${index}` }],
+    }))
+    append(session, 'agent/inbox/spliced', { target, start: 0, removedCount: 0, inserted: queued })
+    await ctx.sessions.flush(session)
+    append(session, 'agent/inbox/spliced', { target, start: 0, removedCount: queued.length, inserted: [] })
+    const failure = new Error('Native writer rejected the drain')
+    state.beforeFlush = async writer => { if (writer === session) throw failure }
+
+    const command = taskAction(action, task)
+    try {
+      await assert.rejects(runtime.run(command), error => error.code === 'unavailable' && error.cause === failure)
+      const current = runtime.snapshot().bots[0].tasks[0]
+      assert.equal(current.status, 'waiting_work')
+      assert.equal(current.sessionId, task.sessionId)
+      assert.deepEqual(state.persisted.get(task.sessionId).events.at(-1).data.inserted, queued)
+      state.beforeFlush = undefined
+      state.beforeSave = next => {
+        const current = Object.values(next.bots).find(entry => entry.id === bot.botId).tasks[0]
+        if (current.status === 'waiting_work' && current.sessionId === task.sessionId) return
+        assert.equal(state.persisted.get(task.sessionId).events.at(-1).data.removedCount, queued.length)
+      }
+      const receipt = await runtime.run(command)
+      assert.deepEqual(await runtime.run(command), receipt)
+      assert.ok(runtime.snapshot().blockedSessionIds.includes(task.sessionId))
+    } finally {
+      await runtime.close()
+    }
+  }), { seed: 1523, numRuns: 9, examples: [['finishTask', 1], ['nextPart', 1]] })
+})
+
 test('a queued send behind a committing finish returns stale before native admission', async t => {
   const { state, runtime } = await makeRuntime(t)
   const bot = await runtime.run(newBot)
@@ -429,6 +524,323 @@ test('a queued send behind a committing finish returns stale before native admis
   await finishing
   await sending
   assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, 0)
+})
+
+test('finishing and stopping the same paused task keep the winning terminal state across restart', async t => {
+  async function checkStopEntry(t, entry) {
+    const model = fixture()
+    const { state, runtime: initial } = await makeRuntime(t, model)
+    const main = await initial.run(newBot)
+    const bot = await initial.run({ ...newBot, requestId: 'create-target', name: 'Writer' })
+    state.allowDirectProvision = true
+    const start = state.rootTools.get('omnimux_bot_start_task').definition
+    await start.execute({ title: 'Race', brief: 'Review the draft' }, { agent: state.controllers.get(bot.sessionId), callId: 'task-start' })
+    const { id: taskId, sessionId } = initial.snapshot().tasks.find(task => task.title === 'Race')
+    const task = { botId: bot.botId, taskId, sessionId }
+    const workId = `task:${taskId}`
+    initial.scheduler.coordDb.pauseWork(workId, { status: 'paused', reason: 'test-pause' })
+    await initial.close()
+    model.evict()
+    const { runtime } = await makeRuntime(t, model)
+    assert.equal(runtime.snapshot().tasks[0].status, 'waiting_work')
+    const entered = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    state.beforeSave = async next => {
+      if (persistedTask(next, bot.botId, taskId).status !== 'done') return
+      entered.resolve()
+      await release.promise
+    }
+    const input = taskAction('finishTask', task)
+    const finishing = runtime.run(input)
+    await entered.promise
+    let cancels = 0
+    const live = (await model.ctx.sessionController.resolveAgent(sessionId)).agent
+    live.cancel = () => { cancels++ }
+    let stopping
+    if (entry === 'task route') stopping = stop(runtime, task)
+    else if (entry === 'bot route') {
+      stopping = runtime.handleHttpRequest({ method: 'POST', subpath: `bots/${bot.botId}/stop`, body: { taskId } })
+    } else if (entry === 'bot tool') {
+      const agent = (await model.ctx.sessionController.resolveAgent(main.sessionId)).agent
+      const tool = state.rootTools.get('omnimux_bot_stop').definition
+      stopping = assert.rejects(tool.execute({ bot_id: bot.botId, task_id: taskId }, { agent, callId: 'tool-stop' }), { code: 'conflict' })
+    } else {
+      const agent = (await model.ctx.sessionController.resolveAgent(bot.sessionId)).agent
+      const tool = state.rootTools.get('omnimux_bot_task_stop').definition
+      stopping = tool.execute({ task: taskId }, { agent, callId: 'task-tool-stop' })
+    }
+    release.resolve()
+    assert.deepEqual(await finishing, { sessionId })
+    const stopped = await stopping
+    if (entry === 'task route') assert.deepEqual(stopped, { stopped: false, taskId, sessionId })
+    else if (entry === 'bot route') assert.deepEqual(stopped.stoppedSessionIds, [])
+    else if (entry === 'task tool') assert.match(stopped, /is already done/u)
+    assert.equal(cancels, 0)
+    await runtime.close()
+    model.evict()
+    state.beforeSave = undefined
+    const { runtime: restarted } = await makeRuntime(t, model)
+    assert.equal(restarted.snapshot().tasks[0].status, 'done')
+    assert.equal(restarted.scheduler.coordDb.getWork(workId).status, 'done')
+    assert.deepEqual(await restarted.run(input), { sessionId })
+  }
+  await t.test('task route', t => checkStopEntry(t, 'task route'))
+  await t.test('bot route', t => checkStopEntry(t, 'bot route'))
+  await t.test('bot tool', t => checkStopEntry(t, 'bot tool'))
+  await t.test('task tool', t => checkStopEntry(t, 'task tool'))
+})
+
+test('task finish resumes its durable intent after interrupted coordination and after interrupted final save', async t => {
+  async function checkInterruptedFinish(t, interruptedStep) {
+    const model = fixture()
+    const { state, runtime } = await makeRuntime(t, model)
+    const bot = await runtime.run(newBot)
+    state.allowDirectProvision = true
+    const start = state.rootTools.get('omnimux_bot_start_task').definition
+    await start.execute({ title: 'Finish', brief: 'Review the draft' }, { agent: state.controllers.get(bot.sessionId), callId: 'task-start' })
+    const { id: taskId, sessionId } = runtime.snapshot().tasks[0]
+    const input = taskAction('finishTask', { botId: bot.botId, taskId, sessionId })
+    const workId = `task:${taskId}`
+    const failWrite = () => { throw new Error('Interrupted terminal write') }
+    if (interruptedStep === 'coordination') runtime.scheduler.coordDb.settleWork = failWrite
+    else state.beforeSave = next => {
+      if (persistedTask(next, bot.botId, taskId).status === 'done') failWrite()
+    }
+
+    await assert.rejects(runtime.run(input), { code: 'unavailable' })
+    assert.ok(runtime.snapshot().blockedSessionIds.includes(sessionId))
+    await runtime.close()
+    model.evict()
+    state.beforeSave = undefined
+    const { runtime: restarted } = await makeRuntime(t, model)
+    assert.equal(restarted.snapshot().tasks[0].status, 'done')
+    assert.equal(restarted.scheduler.coordDb.getWork(workId).status, 'done')
+    assert.deepEqual(await restarted.run(input), { sessionId })
+  }
+  await t.test('coordination', t => checkInterruptedFinish(t, 'coordination'))
+  await t.test('task save', t => checkInterruptedFinish(t, 'task save'))
+})
+
+test('a scheduler claim defers while the same task is closing instead of failing the work', async t => {
+  const { state, runtime } = await makeRuntime(t)
+  const bot = await runtime.run(newBot)
+  const task = await runtime.run(newTask(bot.botId))
+  const workId = `task:${task.taskId}`
+  const db = runtime.scheduler.coordDb
+  db.createWork({ workId, botId: bot.botId, kind: 'task', logicalAddress: workId, sessionId: task.sessionId, status: 'paused', originKind: 'task' })
+
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  state.beforeFlush = async () => { entered.resolve(); await release.promise }
+  const finishing = runtime.run(taskAction('finishTask', task))
+  await entered.promise
+  try {
+    db.resumeWork(workId)
+    await runtime.scheduler.kickScheduler({ workId })
+    assert.equal(db.getWork(workId).status, 'queued')
+    assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, 0)
+  } finally {
+    release.resolve()
+    await finishing
+  }
+  assert.equal(db.getWork(workId).status, 'done')
+  assert.equal(runtime.snapshot().tasks[0].status, 'done')
+})
+
+test('cold startup repairs legacy finish receipts without changing unreceipted history', async t => {
+  async function checkLegacyFinish(t, { storedStatus, workStatus, withReceipt, expected }) {
+    const model = fixture()
+    const { state, runtime } = await makeRuntime(t, model)
+    const bot = await runtime.run(newBot)
+    const task = await runtime.run(newTask(bot.botId))
+    const input = taskAction('finishTask', task)
+    const workId = `task:${task.taskId}`
+    runtime.scheduler.coordDb.createWork({
+      workId, botId: bot.botId, kind: 'task', logicalAddress: workId, sessionId: task.sessionId,
+      status: workStatus, originKind: 'task',
+    })
+    await runtime.close()
+    model.evict()
+    const priorRevision = state.saved.revision
+    persistedTask(state.saved, bot.botId, task.taskId).status = storedStatus
+    if (withReceipt) {
+      const receipt = {
+        action: 'finishTask', stage: 'complete', fingerprint: hash(JSON.stringify(parseInput(input))),
+        ...task, logicalAddress: workId,
+      }
+      state.saved.operations = Object.fromEntries([...Object.entries(state.saved.operations), [hash(input.requestId), receipt]])
+    }
+
+    const { runtime: restarted } = await makeRuntime(t, model)
+    assert.equal(restarted.scheduler.coordDb.getWork(workId).status, expected)
+    assert.equal(restarted.snapshot().tasks[0].status, withReceipt ? expected : storedStatus)
+    if (withReceipt) {
+      if (expected === 'done') assert.deepEqual(await restarted.run(input), { sessionId: task.sessionId })
+      else await assert.rejects(restarted.run(input), { code: 'stale' })
+    } else {
+      assert.equal(restarted.snapshot().revision, priorRevision)
+    }
+  }
+  await t.test('done task with paused work and a receipt', t => checkLegacyFinish(t, {
+    storedStatus: 'done', workStatus: 'paused', withReceipt: true, expected: 'done',
+  }))
+  await t.test('stopped task with done work and a receipt', t => checkLegacyFinish(t, {
+    storedStatus: 'stopped', workStatus: 'done', withReceipt: true, expected: 'done',
+  }))
+  await t.test('done task with failed work and a receipt', t => checkLegacyFinish(t, {
+    storedStatus: 'done', workStatus: 'failed', withReceipt: true, expected: 'failed',
+  }))
+  await t.test('done task with paused work and no receipt', t => checkLegacyFinish(t, {
+    storedStatus: 'done', workStatus: 'paused', withReceipt: false, expected: 'paused',
+  }))
+})
+
+test('a SQLite stop immediately cancels the original execution even when the task save fails', async t => {
+  const { state, runtime, ctx } = await makeRuntime(t)
+  const bot = await runtime.run(newBot)
+  const task = await runtime.run(newTask(bot.botId))
+  const workId = `task:${task.taskId}`
+  runtime.scheduler.coordDb.createWork({
+    workId, botId: bot.botId, kind: 'task', logicalAddress: workId, sessionId: task.sessionId,
+    status: 'running', originKind: 'task',
+  })
+  const original = state.controllers.get(task.sessionId)
+  original.status = 'running'
+  let cancels = 0
+  original.cancel = () => { cancels++; original.status = 'idle' }
+  const jobs = [{ id: 'running-job', status: 'running' }]
+  const killed = []
+  const originalGet = ctx.get
+  ctx.get = service => service === 'jobs' ? {
+    list: id => id === task.sessionId ? jobs : [],
+    kill: (jobId, sessionId) => { killed.push({ jobId, sessionId }); jobs.length = 0 },
+  } : originalGet(service)
+  state.beforeSave = () => { throw new Error('Task storage temporarily unavailable') }
+  await assert.rejects(stop(runtime, task), { code: 'unavailable' })
+  assert.equal(runtime.scheduler.coordDb.getWork(workId).status, 'stopped')
+  assert.equal(original.status, 'idle')
+  assert.equal(cancels, 1)
+  assert.deepEqual(killed, [{ jobId: 'running-job', sessionId: task.sessionId }])
+  assert.ok(runtime.snapshot().blockedSessionIds.includes(task.sessionId))
+  await assert.rejects(runtime.run(taskAction('nextPart', task)), { code: 'busy' })
+
+  state.beforeSave = undefined
+  assert.deepEqual(await stop(runtime, task), { stopped: true, taskId: task.taskId, sessionId: task.sessionId })
+  assert.equal(runtime.snapshot().tasks[0].status, 'stopped')
+  assert.equal(original.status, 'idle')
+  assert.equal(cancels, 1)
+  assert.equal(killed.length, 1)
+})
+
+test('whole-Bot stop preserves a concurrent SQLite completion and still stops the active sibling', async t => {
+  const model = fixture()
+  const { state, runtime } = await makeRuntime(t, model)
+  const bot = await runtime.run(newBot)
+  state.allowDirectProvision = true
+  const foreground = state.controllers.get(bot.sessionId)
+  const start = state.rootTools.get('omnimux_bot_start_task').definition
+  for (const title of ['Completed in SQLite', 'Still active']) {
+    await start.execute({ title, brief: 'Review the draft' }, { agent: foreground, callId: title })
+  }
+  const [doneTask, liveTask] = runtime.snapshot().tasks
+  const doneWork = `task:${doneTask.id}`
+  const liveWork = `task:${liveTask.id}`
+  const cancelled = []
+  for (const sessionId of [bot.sessionId, doneTask.sessionId, liveTask.sessionId]) {
+    const agent = state.controllers.get(sessionId)
+    agent.cancel = () => { cancelled.push(sessionId); agent.status = 'idle' }
+  }
+  state.controllers.get(liveTask.sessionId).status = 'running'
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  foreground.whenIdle = () => { entered.resolve(); return release.promise }
+
+  const stopping = runtime.handleHttpRequest({ method: 'POST', subpath: `bots/${bot.botId}/stop`, body: { reason: 'Stop the remaining work' } })
+  await entered.promise
+  const db = runtime.scheduler.coordDb
+  try {
+    const settled = db.settleWork({ workId: doneWork, outcome: 'done', force: true, summary: 'Finished before the stop' })
+    runtime.scheduler.notifyWorkSettled({ outcome: 'done', ...settled })
+    assert.equal(db.getWork(doneWork).status, 'done')
+    assert.equal(runtime.snapshot().tasks[0].status, 'running')
+  } finally {
+    release.resolve()
+  }
+
+  const receipt = await stopping
+  assert.deepEqual(receipt.stoppedSessionIds, [bot.sessionId, liveTask.sessionId])
+  assert.deepEqual(cancelled, [bot.sessionId, liveTask.sessionId])
+  assert.equal(db.getWork(liveWork).status, 'stopped')
+  assert.deepEqual(runtime.snapshot().tasks.map(task => task.status), ['done', 'stopped'])
+
+  await runtime.close()
+  model.evict()
+  const { runtime: restarted } = await makeRuntime(t, model)
+  assert.deepEqual(restarted.snapshot().tasks.map(task => task.status), ['done', 'stopped'])
+  assert.equal(restarted.snapshot().bots[0].tasks[0].summary, 'Finished before the stop')
+  assert.deepEqual([doneWork, liveWork].map(id => restarted.scheduler.coordDb.getWork(id).status), ['done', 'stopped'])
+})
+
+test('whole-Bot stop clears the remaining task and runs final cleanup after a task save fails', async t => {
+  async function checkStopFailures(t, cleanupFails) {
+    const { state, runtime, ctx } = await makeRuntime(t)
+    const bot = await runtime.run(newBot)
+    state.allowDirectProvision = true
+    const start = state.rootTools.get('omnimux_bot_start_task').definition
+    for (const title of ['First task', 'Second task']) {
+      await start.execute({ title, brief: 'Review the draft' }, { agent: state.controllers.get(bot.sessionId), callId: title })
+    }
+    const [first, second] = runtime.snapshot().tasks
+    const db = runtime.scheduler.coordDb
+    const cancelled = []
+    for (const task of [first, second]) {
+      const agent = state.controllers.get(task.sessionId)
+      agent.status = 'running'
+      agent.cancel = () => { cancelled.push(task.sessionId); agent.status = 'idle' }
+    }
+    const saveFailure = new Error('First task save temporarily unavailable')
+    state.beforeSave = next => {
+      if (persistedTask(next, bot.botId, first.id).status !== 'stopped') return
+      assert.equal(db.getWork(`task:${first.id}`).status, 'stopped')
+      state.beforeSave = undefined
+      throw saveFailure
+    }
+    const cleanupFailure = new Error('Foreground job lookup temporarily unavailable')
+    const originalGet = ctx.get
+    let foregroundCleanupCalls = 0
+    ctx.get = service => service === 'jobs' ? {
+      list: sessionId => {
+        if (sessionId === bot.sessionId && ++foregroundCleanupCalls === 1 && cleanupFails) throw cleanupFailure
+        return []
+      },
+      kill() {},
+    } : originalGet(service)
+    const stopWhole = () => runtime.handleHttpRequest({
+      method: 'POST', subpath: `bots/${bot.botId}/stop`, body: { requestId: 'stop-whole-once' },
+    })
+
+    const error = await stopWhole().then(() => undefined, cause => cause)
+    assert.deepEqual(cancelled, [first.sessionId, second.sessionId])
+    assert.equal(foregroundCleanupCalls, 1)
+    assert.equal(error?.code, 'unavailable')
+    if (cleanupFails) {
+      assert.ok(error.cause instanceof AggregateError)
+      assert.deepEqual(error.cause.errors.map(failure => failure.cause ?? failure), [saveFailure, cleanupFailure])
+    } else {
+      assert.equal(error.cause, saveFailure)
+    }
+    assert.deepEqual([first, second].map(task => db.getWork(`task:${task.id}`).status), ['stopped', 'stopped'])
+    assert.deepEqual(runtime.snapshot().tasks.map(task => task.status), ['running', 'stopped'])
+    assert.ok(runtime.snapshot().blockedSessionIds.includes(first.sessionId))
+
+    const receipt = await stopWhole()
+    assert.deepEqual(receipt.stoppedSessionIds, [bot.sessionId, first.sessionId])
+    assert.deepEqual(runtime.snapshot().tasks.map(task => task.status), ['stopped', 'stopped'])
+    assert.deepEqual(cancelled, [first.sessionId, second.sessionId])
+    assert.equal(foregroundCleanupCalls, 2)
+  }
+  await t.test('task store failure', t => checkStopFailures(t, false))
+  await t.test('task store and final cleanup failures', t => checkStopFailures(t, true))
 })
 
 test('native queue and steer refuse input during close and on cold historical sessions', async t => {
@@ -505,6 +917,71 @@ test('a missing post-crash admission stays unknown and cannot reroute to a repla
   await assert.rejects(restarted.run(request), { code: 'unknown-delivery' })
   assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, 1)
   await assert.rejects(restarted.run({ ...request, text: 'changed' }), { code: 'conflict' })
+})
+
+test('HTTP task follow-up recovers its original native admission without queueing the draft twice', async t => {
+  async function checkRetry(t, steer) {
+    const model = fixture()
+    const { state, runtime, ctx, append } = await makeRuntime(t, model)
+    const bot = await runtime.run(newBot)
+    const task = await runtime.run(newTask(bot.botId))
+    const original = state.controllers.get(task.sessionId)
+    let nativeCalls = 0
+    const receive = msg => {
+      nativeCalls++
+      append(original.session, 'agent/inbox/spliced', { target: steer ? 'next-step' : 'next-turn', start: 0, inserted: [msg] })
+    }
+    if (steer) original.steer = receive
+    else original.followup = receive
+    const body = { text: 'Compare both drafts.', requestId: 'same-follow-up', steer }
+    if (steer) state.flushFailure = true
+    else state.beforeFlush = () => { throw new Error('Writer interrupted after admission') }
+    await assert.rejects(followUp(runtime, task, body), { code: 'unknown-delivery' })
+    assert.equal(state.persisted.get(task.sessionId).events.filter(e => e.type === 'agent/inbox/spliced').length, 0)
+    await assert.rejects(followUp(runtime, task, body), { code: 'unknown-delivery' })
+    assert.equal(nativeCalls, 1)
+    await assert.rejects(followUp(runtime, task, { ...body, text: 'Wrong draft.' }), { code: 'conflict' })
+    state.flushFailure = false
+    state.beforeFlush = undefined
+    await ctx.sessions.flush(original.session)
+    const next = await runtime.run(taskAction('nextPart', task))
+    await runtime.close()
+    model.evict()
+    const { runtime: restarted } = await makeRuntime(t, model)
+    assert.deepEqual(await followUp(restarted, task, body), task)
+    assert.equal(state.persisted.get(task.sessionId).events.filter(e => e.type === 'agent/inbox/spliced').length, 1)
+    assert.deepEqual(await followUp(restarted, task, { ...body, requestId: 'new-follow-up' }), { ...task, sessionId: next.sessionId })
+    assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, 1)
+  }
+  await t.test('steer', t => checkRetry(t, true))
+  await t.test('queue', t => checkRetry(t, false))
+})
+
+test('cold coordination recovery does not enqueue a follow-up without the original native evidence', async t => {
+  const model = fixture()
+  const { state, runtime, append } = await makeRuntime(t, model)
+  const bot = await runtime.run(newBot)
+  state.allowDirectProvision = true
+  const start = state.rootTools.get('omnimux_bot_start_task').definition
+  await start.execute({ title: 'Follow up', brief: 'Review the draft' }, { agent: state.controllers.get(bot.sessionId), callId: 'task-start' })
+  const { id: taskId, sessionId } = runtime.snapshot().tasks[0]
+  const task = { botId: bot.botId, taskId, sessionId }
+  const original = state.controllers.get(sessionId)
+  original.steer = msg => append(original.session, 'agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [msg] })
+  const body = { text: 'Compare both drafts.', requestId: 'unknown-follow-up' }
+  state.flushFailure = true
+  await assert.rejects(followUp(runtime, task, body), { code: 'unknown-delivery' })
+  const workId = `task:${taskId}`
+  assert.match(runtime.scheduler.coordDb.getWork(workId).activeDeliveryKey, /^task-follow-up:/u)
+  await runtime.close()
+  model.evict()
+  state.flushFailure = false
+
+  const { runtime: restarted } = await makeRuntime(t, model)
+  assert.equal(restarted.scheduler.coordDb.getWork(workId).status, 'needs_verification')
+  await assert.rejects(followUp(restarted, task, body), { code: 'unknown-delivery' })
+  assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, 1, 'only the original task brief reached the controller')
+  assert.equal(restarted.scheduler.coordDb.listInbox(workId).filter(message => message.kind === 'revise').length, 1)
 })
 
 test('acceptance after a lost RPC response needs the matching native payload to be flushed', async t => {
@@ -823,12 +1300,34 @@ test('stopBot and deleteBot do not self-deadlock on serialize when cascade-stopp
     for (const fn of state.handlers.get('internal/dispatch') ?? []) fn('emit', 'session/event', [session, event])
     session.events.push(event)
   }
-  const withTimeout = (promise, ms, label) => Promise.race([
-    promise,
-    new Promise((_, reject) => setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms (possible deadlock)`)), ms)),
-  ])
+  let stalled = false
+  const withTimeout = async (promise, ms, label) => {
+    let timeout
+    try {
+      return await Promise.race([
+        promise,
+        new Promise((_, reject) => {
+          timeout = setTimeout(() => {
+            stalled = true
+            reject(new Error(`${label} did not settle within ${ms}ms`))
+          }, ms)
+        }),
+      ])
+    } finally {
+      clearTimeout(timeout)
+    }
+  }
 
-  const { runtime } = await makeRuntime(t, model)
+  const runtime = await createBotRuntime(model.ctx)
+  t.after(async () => {
+    try {
+      // close() waits on the same serial queue. After a deadlock, report the failed
+      // assertion and let this test process exit without awaiting the blocked queue.
+      if (!stalled) await runtime.close()
+    } finally {
+      rmSync(model.state.dshHome, { recursive: true, force: true })
+    }
+  })
 
   // Create MainBot, CallerA (worker), and WorkerB
   const mainBot = await runtime.run({ action: 'createBot', requestId: 'dl-main', name: 'MainBot', workspaceId: 'workspace-fixture' })
@@ -909,6 +1408,23 @@ test('stopBot and deleteBot do not self-deadlock on serialize when cascade-stopp
 
     return { parentTask, childTask, childWork }
   }
+
+  // For parked child work delegated by a running task, either stop entrypoint must complete and stop the child.
+  const stopKinds = fc.constantFrom('task', 'bot')
+  const reasons = fc.constantFrom('Stop single task', '停止委派任务', 'Stop multiple tasks')
+  let generatedCase = 0
+  await fc.assert(fc.asyncProperty(stopKinds, reasons, async (kind, reason) => {
+    const { parentTask, childTask, childWork } = await setupParentAndParkedChild(`generated-${generatedCase++}`)
+    const body = kind === 'task' ? { taskId: parentTask.id, reason } : { reason }
+    const result = await withTimeout(
+      runtime.handleHttpRequest({ method: 'POST', subpath: `bots/${callerA.botId}/stop`, body }),
+      2000,
+      `stop ${kind} with parked cross-Bot child`,
+    )
+    assert.equal(result.botId, callerA.botId)
+    assert.equal(runtime.snapshot().tasks.find(task => task.id === childTask.id).status, 'stopped')
+    assert.equal(runtime.scheduler.coordDb.getWork(childWork.workId).status, 'stopped')
+  }), { seed: 589, numRuns: 4, examples: [['task', 'Stop single task'], ['bot', 'Stop multiple tasks']], endOnFailure: true })
 
   // 1. POST /bots/:id/stop with { taskId }
   const s1 = await setupParentAndParkedChild('http-task')

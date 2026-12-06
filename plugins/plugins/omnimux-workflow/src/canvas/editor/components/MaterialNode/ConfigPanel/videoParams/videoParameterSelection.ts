@@ -4,8 +4,7 @@ import { buildInputCapability } from '../../../../../../shared/validation/inputC
 import { findDeclaredParameterFailure } from '../../../../../../shared/validation/declaredParameterValidation.ts';
 import { narrowModelByLineConstraints } from '../../../../../../shared/validation/lineConstraints.ts';
 import { directoryChannelGroups, resolveLineConstraints, type RuntimeByokChannelSettings } from '../channelGroups.ts';
-import { mergeVideoParameterSchema } from './videoParamAdapter.ts';
-import { catalogRowToModelItem, normalizeVideoParamsForSchema } from './videoParamNormalization.ts';
+import { catalogRowToModelItem, mergeVideoParameterSchema, normalizeVideoParamsForSchema } from './videoParamNormalization.ts';
 import { DEFAULT_PARAM_CONTROL_POLICY } from './paramControlTable.ts';
 
 export type VideoControlValues = Record<string, string | number | boolean>;

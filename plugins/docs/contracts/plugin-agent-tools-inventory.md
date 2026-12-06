@@ -60,6 +60,8 @@ superseded_by: null
 - **功能域**：中枢官方服务、品牌/设置、社媒路由、模型调用、官方 Seams。
 - 已注册官方工具和工作台工具。中枢通过同一事件 WebSocket 识别已认证窗口。对话首轮采用新鲜且唯一的剪辑视口摘要。剪辑实时指令按窗口定向，`clip_*` 不走工作面自动切换。[实时控制契约](clip-live-control.md#可见入口编辑权和对话上下文)
 - **线路目录**：中枢按网关目录向画布提供官方线路顺序及默认标记。图片、视频和音频工具提交新任务时使用指定线路或目录默认。目录已发布 `default_group` 或 `group_order` 但没有可用默认时，提交方须用 `group` 或单项 `allowed_groups` 选定一条线路。未选线返回 `unknown-group`。[目录和协议](canvas-generation.md#目录和协议)
+- 设置页的本机文字选择读取 CLI 模型，主对话框读取宿主会话模型目录。`omnimux_text_complete` 显式使用本机文字线路时按已保存的 CLI 执行，订阅线路读取宿主目录。Qwen Code 通过 ACP 选定并核对指定模型。[接入与验证](../../../specs/cli-model-catalog.spec.md)
+- 安装探测、登录和本机文字执行共用 CLI 启动配置。主聊天连接通过会话模型目录确认目标渠道可用，本机文字线路使用 CLI 自身的登录状态。[本机 CLI 接入](local-agent-connection.md)
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
@@ -365,7 +367,7 @@ superseded_by: null
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
 | 仅主对话可用：发起或分叉当前 Bot 的后台任务（≤60% 上下文且同目录自动分叉，支持额外 `workdir` 审批），完成后自动回报 | Bots → 新建后台任务 / `POST /omnimux/bots` (`createTask`) | `omnimux_bot_start_task` | L1 | `Implemented` | 否 (外部目录走审批) |
-| 仅主对话可用：向运行中或已结束的后台任务继续投递指令（保留活跃子进程） | 后台任务面板 → 继续发送 / `POST /omnimux/bots/tasks/:taskId/send` | `omnimux_bot_task_send` | L1 | `Implemented` | 否 |
+| 仅主对话可用：向可接收指令的后台任务继续投递（保留活跃子进程）。同一请求重试核对原 Session 的持久记录，已接受的请求可查回原回执 | 后台任务面板 → 继续发送 / `POST /omnimux/bots/tasks/:taskId/send`（可选 `requestId`） | `omnimux_bot_task_send` | L1 | `Implemented` | 否 |
 | 仅主对话可用：停止指定后台任务、清理待决审批与子进程并唤醒等待父任务 | 后台任务面板 → 停止任务 / `POST /omnimux/bots/tasks/:taskId/stop` | `omnimux_bot_task_stop` | L1 | `Implemented` | 否 |
 | 仅主对话可用：列出当前 Bot 的后台任务状态、目录与 workId | 后台任务列表 / `GET /omnimux/bots/tasks` | `omnimux_bot_task_list` | L2 | `Implemented` | 否 |
 | 仅主对话可用：分页读取后台任务最新回复或持久化任务报告 | 后台任务详情 → 读取报告 / `GET /omnimux/bots/tasks/:taskId/report` | `omnimux_bot_task_read` | L2 | `Implemented` | 否 |
@@ -375,8 +377,8 @@ superseded_by: null
 | 取消正在执行或等待中的协作委派链并在必要时通知等待方 | 调度视图 → 取消协作 / `POST /omnimux/bots/works/:workId/cancel` | `omnimux_bot_cancel_work` | L1 | `Implemented` | 否 |
 | 向团队成员投递零唤醒静默便签（仅在目标下次真实唤醒首步附带） | 调度视图 → 静默便签 / `coordination.sqlite` | `omnimux_bot_note` | L1 | `Implemented` | 否 |
 | 列出团队全部 Bot（隐私 Bot 对他人脱敏占位）、实时状态、分组与可见群聊 | Bots 列表 / `GET /omnimux/bots/state` | `omnimux_bot_list` | L2 | `Implemented` | 否 |
-| 仅主 Bot 可用：创建新 Bot（名称、角色、指令、可选模型/思考强度、目录与开场简报） | 新建 Bot / `POST /omnimux/bots/bots` | `omnimux_bot_create` | L1 | `Implemented` | 否 (外部目录走审批) |
-| 修改自身或（主 Bot）非隐私 Bot 的名称、角色、颜色、指令、模型、思考强度与目录 | Bot 设置与编辑 / `PATCH /omnimux/bots/bots/:id` | `omnimux_bot_update` | L1 | `Implemented` | 否 (外部目录走审批) |
+| 仅主 Bot 可用：创建新 Bot（名称、角色、指令、可选模型/思考强度、剪影头像编码、目录与开场简报；省略头像时自动生成） | 新建 Bot / `POST /omnimux/bots/bots` | `omnimux_bot_create` | L1 | `Implemented` | 否 (外部目录走审批) |
+| 修改自身或（主 Bot）非隐私 Bot 的名称、角色、颜色、剪影头像、指令、模型、思考强度与目录 | Bot 设置与编辑 / `PATCH /omnimux/bots/bots/:id` | `omnimux_bot_update` | L1 | `Implemented` | 否 (外部目录走审批) |
 | 仅主 Bot 可用：立即中止目标非隐私 Bot 的运行回合或后台任务并静默记录原因 | 停止 Bot / `POST /omnimux/bots/bots/:id/stop` | `omnimux_bot_stop` | L1 | `Implemented` | 否 |
 | 查询可用于 Bot 的模型清单（含本地 CLI 引擎与思考强度档位） | 模型选择器 / `GET /omnimux/bots/models` | `omnimux_bot_list_models` | L2 | `Implemented` | 否 |
 | 仅主 Bot 可用：新建 2 至 12 名非隐私成员群聊，配置管理员、回复模式、公告与工作目录 | 新建群聊 / `POST /omnimux/bots/groups` | `omnimux_bot_group_create` | L1 | `Implemented` | 否 (外部目录走审批) |

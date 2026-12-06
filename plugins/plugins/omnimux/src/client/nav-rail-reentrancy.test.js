@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
+import fc from 'fast-check'
 import { JSDOM } from 'jsdom'
 import { resetSidebarCoordinatorForTests, setReleaseChannelForTests } from './sidebar-coordinator.js'
 import { setExplicitLeftCollapseIntent } from './sidebar-toggle-topbar.js'
@@ -27,7 +28,8 @@ const savedGlobals = {
   clearInterval: globalThis.clearInterval,
 }
 
-afterEach(() => {
+function resetReentrancyDom() {
+  if (!dom) return
   setReleaseChannelForTests(null)
   setExplicitLeftCollapseIntent(null)
   resetNavRailPinsForTests()
@@ -36,6 +38,10 @@ afterEach(() => {
   resetWorkbenchHostAdapter()
   dom?.window.close()
   dom = undefined
+}
+
+afterEach(() => {
+  resetReentrancyDom()
   for (const [key, val] of Object.entries(savedGlobals)) {
     if (val === undefined) delete globalThis[key]
     else globalThis[key] = val
@@ -190,5 +196,38 @@ describe('nav-rail synchronous re-entrancy guard', () => {
       console.error = origError
       dispose()
     }
+  })
+
+  it('bounds nested coordinator work independently of the number of synchronous notifications', () => {
+    // A synchronous place() burst must finish without nested place() calls regardless of how many notifications it emits.
+    const notificationBurst = fc.integer({ min: 1, max: 8 })
+    fc.assert(fc.property(notificationBurst, notifications => {
+      const { doc } = setupReentrancyDom()
+      const dispose = installNavRail(doc)
+      let depth = 0
+      let maxDepth = 0
+      let placeCalls = 0
+      try {
+        doc.defaultView.__omnimuxSidebar = {
+          place() {
+            placeCalls++
+            depth++
+            maxDepth = Math.max(maxDepth, depth)
+            // Keep the historic implementation bounded long enough to report the nesting.
+            if (depth === 1) {
+              for (let index = 0; index < notifications; index++) notifyWorkbenchChange()
+            }
+            depth--
+          },
+        }
+        notifyWorkbenchChange()
+        assert.equal(maxDepth, 1, 'coordinator callbacks must never synchronously re-enter place()')
+        assert.ok(placeCalls > 0 && placeCalls <= 4)
+      } finally {
+        delete doc.defaultView.__omnimuxSidebar
+        dispose()
+        resetReentrancyDom()
+      }
+    }), { seed: 526, numRuns: 8, examples: [[1]] })
   })
 })

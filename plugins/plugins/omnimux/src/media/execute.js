@@ -30,7 +30,7 @@ import {
 } from './task-store.js'
 import { hostLocalAssetsIfNeeded, isLocalMediaSource, isRemoteGateway } from './gateway-upload.js'
 import { appendMediaTaskLog } from './task-log.js'
-import { resolveScenarioChoice, resolveMediaProviderChoice, DEFAULT_MEDIA_MODELS, assertScenarioRequestIntent } from '../settings/runtime-mode.js'
+import { resolveScenarioChoice, assertScenarioRequestIntent } from '../settings/runtime-mode.js'
 import { resolveExecutionPlan } from './execution-plan.js'
 import { parseModelAndGroup, getModelChannelGroups } from '../catalog/serving/channel-groups.js'
 import { getRuntimeContractIndex } from '../catalog/runtime-index.js'
@@ -38,131 +38,6 @@ import { resolveCurrentSnapshot } from '../catalog/cloud/current.js'
 import { findSnapshotModel, snapshotGroupRatio } from '../catalog/cloud/view.js'
 export { probeMediaAssets } from './asset-probe.js'
 export { hostLocalAssetsIfNeeded, uploadMediaToGateway, isLocalMediaSource } from './gateway-upload.js'
-
-const CAPABILITY_TO_KEY = Object.freeze({
-  image: 'runtimeMediaImage',
-  video: 'runtimeMediaVideo',
-  audio: 'runtimeMediaAudio',
-})
-
-/**
- * 校验指定 BYOK Provider 条目是否支持目标媒体模态能力。
- *
- * @param {Record<string, unknown> | null | undefined} item
- * @param {'image' | 'video' | 'audio' | string} capability
- * @returns {boolean}
- */
-function isByokItemCapabilityMatch(item, capability) {
-  if (!item || typeof item !== 'object') return false
-  if (Array.isArray(item.capabilities) && item.capabilities.length > 0) {
-    return item.capabilities.includes(capability)
-  }
-  if (typeof item.capability === 'string' && item.capability.trim()) {
-    return item.capability.trim().toLowerCase() === capability
-  }
-  const capKey = CAPABILITY_TO_KEY[capability] || ''
-  const isCurrentCapTrue = Boolean(item[capability] === true || (capKey && item[capKey] === true))
-  const isCurrentCapFalse = Boolean(item[capability] === false || (capKey && item[capKey] === false))
-  const hasCapModel = Boolean(
-    (item.models && typeof item.models === 'object' && item.models[capability])
-    || item[`${capability}Model`]
-  )
-  if (isCurrentCapFalse) return false
-  if (isCurrentCapTrue) return true
-  return hasCapModel
-}
-
-/**
- * 解析媒体生成请求的最終有效模型 ID。
- *
- * 优先级契约（从高到低）：
- * 1. 消费端显式传入的 `inputModel`（剥离 `@channelGroup` 后缀后的非空模型 ID）；
- * 2. 指定 Provider 对应的特定模型配置（优先匹配 runtimeSettings.byokProviders 中的 provider 配置，其次匹配主媒体 provider 配置）；
- * 3. 全局自定义模型 `runtimeSettings.runtimeKeyModel`；
- * 4. 能力级兜底默认模型 `DEFAULT_MEDIA_MODELS[capability]`。
- *
- * @param {unknown} inputModel - 调用方/画布节点传入的 model 参数（可能带 `@group` 后缀）
- * @param {string} [provider] - 目标提供商标识 ('omnimux' | 'fal' | 'openai' | 'openrouter' | 'siliconflow' | 'custom')
- * @param {'image' | 'video' | 'audio'} capability - 媒体能力类型
- * @param {Record<string, unknown> | undefined} [runtimeSettings] - 运行时设置快照
- * @returns {string} 解析后的有效模型 ID
- */
-export function resolveEffectiveMediaModel(inputModel, provider, capability, runtimeSettings) {
-  const { modelId: inputModelId, group: inputGroup } = typeof inputModel === 'string'
-    ? parseModelAndGroup(inputModel)
-    : { modelId: '', group: null }
-  const inputTargetsByok = typeof inputGroup === 'string' && inputGroup.toLowerCase().startsWith('byok-')
-
-  const normProvider = typeof provider === 'string' && provider.trim()
-    ? provider.toLowerCase().trim()
-    : (inputTargetsByok && typeof inputGroup === 'string' ? inputGroup.slice(5).toLowerCase().trim() : '')
-
-  // 1. 若存在非空的 inputModelId，优先返回调用方显式传入的逻辑模型 ID（剥离 @group 路由后缀）
-  if (inputModelId) {
-    return inputModelId
-  }
-
-  // 2. 检查多 Provider 扩展列表 (byokProviders) 中是否有对应 provider 的模型配置
-  // 健壮化：过滤所有匹配记录，严格校验生成模态 capability，优先选取已验证且配置了该模态模型的记录
-  if (Array.isArray(runtimeSettings?.byokProviders) && normProvider) {
-    const matchedItems = runtimeSettings.byokProviders.filter((item) =>
-      item && typeof item === 'object' && typeof item.provider === 'string' && item.provider.toLowerCase().trim() === normProvider
-    )
-    const hasExplicitModel = (item) => {
-      const m = (item.models && typeof item.models === 'object' && item.models[capability])
-        || item[`${capability}Model`]
-      return typeof m === 'string' && m.trim().length > 0
-    }
-    const hasAnyModel = (item) => {
-      const m = (item.models && typeof item.models === 'object' && item.models[capability])
-        || item[`${capability}Model`]
-        || item.model
-      return typeof m === 'string' && m.trim().length > 0
-    }
-    const verifiedItems = matchedItems.filter((item) => item.verified === true && isByokItemCapabilityMatch(item, capability))
-    const bestMatched = verifiedItems.find(hasExplicitModel)
-      || verifiedItems.find(hasAnyModel)
-      || null
-
-    if (bestMatched) {
-      const capModel = (bestMatched.models && typeof bestMatched.models === 'object' && bestMatched.models[capability])
-        || bestMatched[`${capability}Model`]
-        || bestMatched.model
-      if (typeof capModel === 'string' && capModel.trim()) {
-        return capModel.trim()
-      }
-    }
-  }
-
-  const activeMediaProvider = typeof runtimeSettings?.runtimeMediaProvider === 'string' && runtimeSettings.runtimeMediaProvider.trim()
-    ? runtimeSettings.runtimeMediaProvider.toLowerCase().trim()
-    : 'fal'
-  const isMatchingActiveProvider = !normProvider || normProvider === activeMediaProvider
-
-  // 3. 检查主媒体 Provider 中用户显式配置的专属物理模型（如 runtimeMediaVideoModel: '...'）
-  const explicitCapKey = `runtimeMedia${capability.charAt(0).toUpperCase() + capability.slice(1)}Model`
-  const explicitMainCapModel = isMatchingActiveProvider && typeof runtimeSettings?.[explicitCapKey] === 'string'
-    ? runtimeSettings[explicitCapKey].trim()
-    : ''
-  if (explicitMainCapModel) {
-    return explicitMainCapModel
-  }
-
-  const mediaChoice = resolveMediaProviderChoice(runtimeSettings, capability)
-  const hasMediaProvider = Boolean(runtimeSettings?.runtimeMediaProvider)
-  const customModel = typeof runtimeSettings?.runtimeKeyModel === 'string'
-    ? runtimeSettings.runtimeKeyModel.trim()
-    : ''
-  const safeActiveModel = isMatchingActiveProvider && typeof mediaChoice.activeModel === 'string' && mediaChoice.activeModel.trim()
-    ? mediaChoice.activeModel.trim()
-    : ''
-
-  // 5. 兜底回退：customModel -> safeActiveModel -> DEFAULT_MEDIA_MODELS -> 'default'
-  if (hasMediaProvider) {
-    return safeActiveModel || customModel || (DEFAULT_MEDIA_MODELS && DEFAULT_MEDIA_MODELS[capability]) || 'default'
-  }
-  return customModel || safeActiveModel || (DEFAULT_MEDIA_MODELS && DEFAULT_MEDIA_MODELS[capability]) || 'default'
-}
 
 export const EXTERNAL_MEDIA_PROVIDERS = Object.freeze(['byok', 'fal', 'openai', 'openrouter', 'siliconflow', 'custom'])
 

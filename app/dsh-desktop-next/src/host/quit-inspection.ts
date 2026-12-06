@@ -14,7 +14,7 @@ import type {} from '@deepseek-ai/dsh-schedule'
 export interface DesktopQuitInspection {
   /** Running agents, queued messages and live jobs, by upstream Desktop's update-restart rule. */
   readonly activeTasks: boolean
-  /** A loaded session holds a scheduled reminder whose timer is armed in this process. */
+  /** An armed reminder in a loaded session, or anywhere in the Host when preparing an update. */
   readonly scheduledTasks: boolean
 }
 
@@ -36,18 +36,23 @@ export function hasDesktopActiveTasks(liveAgents: ReturnType<Context['agents']['
 /**
  * Register the quit inspector on the owning Host context.
  * @param ctx - Booted Desktop profile context; disposal makes the inspector reject.
- * @returns Inspector reporting active tasks together with armed reminders of the loaded sessions
- *   (the `schedule` family of `workspace/session-activity`); reminders in sessions that were never
- *   loaded during this run cannot fire and are not counted.
+ * @returns Inspector reporting active tasks and reminders. Update handoff inspects the Host-wide
+ *   catalog because a timer can activate a Session while the HTTP admission lock is held.
  */
-export function installDesktopQuitInspection(ctx: Context): () => Promise<DesktopQuitInspection> {
+export function installDesktopQuitInspection(ctx: Context): (forUpdate?: boolean) => Promise<DesktopQuitInspection> {
   let stopped = false
   ctx.effect(() => () => { stopped = true })
-  return async () => {
+  return async (forUpdate = false) => {
     if (stopped) throw new Error('desktop quit: Host is stopping')
     const agents = ctx.get('agents')
     const jobs = ctx.get('jobs')
     if (agents === undefined || jobs === undefined) throw new Error('desktop quit: task services are unavailable')
+    if (forUpdate) {
+      const schedule = ctx.get('schedule')
+      const scheduledTasks = schedule !== undefined && (await schedule.list({ active: true, limit: 1 })).total > 0
+      if (stopped) throw new Error('desktop quit: Host is stopping')
+      return { activeTasks: hasDesktopActiveTasks(agents.list(), jobs), scheduledTasks }
+    }
     const liveAgents = agents.list()
     const activeTasks = hasDesktopActiveTasks(liveAgents, jobs)
     let scheduledTasks = false

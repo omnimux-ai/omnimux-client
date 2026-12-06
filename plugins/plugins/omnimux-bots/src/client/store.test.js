@@ -63,6 +63,40 @@ test('a recreated tab client retries unconfirmed task creation with the original
   assert.notEqual(received[2].requestId, id)
 })
 
+test('a recreated tab client retries a failed task follow-up with the same identity and retires it on success', async t => {
+  const saved = new Map()
+  const storage = {
+    getItem: key => saved.get(key),
+    setItem: (key, value) => saved.set(key, value),
+    removeItem: key => saved.delete(key),
+  }
+  const received = []
+  function mount() {
+    const client = createBotClient({ events, readStorage: () => storage, async fetcher(path, options) {
+      if (!options.body) return Response.json({ ok: true, snapshot })
+      assert.equal(path, '/omnimux/bots/tasks/task-1/send')
+      received.push(JSON.parse(options.body))
+      if (received.length === 1) return Response.json({ ok: false, code: 'unknown-delivery' }, { status: 503 })
+      return Response.json({ ok: true, result: { sessionId: 'session-review' } })
+    } })
+    t.after(() => client.dispose())
+    return client
+  }
+  const input = { text: 'Review the draft', steer: false }
+  const original = mount()
+  await assert.rejects(original.sendTask('task-1', input), { code: 'unknown-delivery' })
+  original.dispose()
+  const [[key, requestId]] = saved
+  assert.match(key, /^omnimux:bots:pending:[a-f0-9]{64}$/u)
+  assert.match(requestId, /^[a-f0-9-]{36}$/u)
+  const reloaded = mount()
+  await reloaded.sendTask('task-1', input)
+  assert.deepEqual(received, [{ ...input, requestId }, { ...input, requestId }])
+  assert.equal(saved.size, 0)
+  await reloaded.sendTask('task-1', input)
+  assert.notEqual(received[2].requestId, requestId)
+})
+
 test('store retains v2 snapshot fields and provides isMainBot helper', async t => {
   const client = createBotClient({
     events,

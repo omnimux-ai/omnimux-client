@@ -338,13 +338,15 @@ export function ProjectLibraryPage(props) {
   }, [t])
 
   useEffect(() => {
-    if (!visible || libraryTab !== 'apps') return undefined
-    void reloadApps()
-    if (typeof window === 'undefined') return undefined
+    if (visible && libraryTab === 'apps') void reloadApps()
+  }, [visible, libraryTab, reloadApps])
+
+  useEffect(() => {
+    if (libraryTab !== 'apps' || typeof window === 'undefined') return undefined
     const onAppTabsChanged = () => { void reloadApps() }
     window.addEventListener('omnimux-app-tabs-changed', onAppTabsChanged)
     return () => window.removeEventListener('omnimux-app-tabs-changed', onAppTabsChanged)
-  }, [visible, libraryTab, reloadApps])
+  }, [libraryTab, reloadApps])
 
   const handleLibraryTabChange = useCallback((nextId) => {
     setLibraryTab(nextId)

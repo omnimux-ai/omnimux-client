@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
+import fc from 'fast-check'
 import { JSDOM } from 'jsdom'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -2565,3 +2566,59 @@ async function waitFor(predicate, timeoutMs = 500) {
   }
   assert.fail('condition was not met before timeout')
 }
+
+
+describe('generated sidebar chrome states', () => {
+  it('mounts the actual toggle after the window drag regions from varied sidebar anchors', () => {
+    // For native sidebar anchors preceding a window drag region, the extra toggle renders after that region in document order.
+    const theme = fc.constantFrom('dark', 'light')
+    const expanded = fc.boolean()
+    fc.assert(fc.property(theme, expanded, (appearance, open) => {
+      const doc = setup(`<!doctype html><html data-platform="darwin" data-theme="${appearance}"><body>
+        <div id="root" ${open ? '' : 'data-sidebar-collapsed'}>
+          <div class="sidebarCol_x" data-pane="sidebar">
+            <div class="x_topStrip" data-window-drag>
+              <button type="button" data-sidebar-toggle aria-label="收起侧边栏">T</button>
+            </div>
+            <div class="x_logoRow" data-window-drag>OmniMux</div>
+          </div>
+        </div></body></html>`)
+      doc.body.getBoundingClientRect = () => new doc.defaultView.DOMRect(0, 0, 1280, 840)
+      try {
+        const toggle = ensureSidebarToggleTopbar(doc)
+        const dragRegion = doc.querySelector('.x_logoRow')
+        assert.ok(toggle)
+        assert.equal(toggle.parentElement, doc.body, 'product toggle must stack after the original window drag regions')
+        assert.ok(dragRegion.compareDocumentPosition(toggle) & doc.defaultView.Node.DOCUMENT_POSITION_FOLLOWING)
+        assert.equal(doc.querySelector('button[data-sidebar-toggle]').style.display, 'none')
+      } finally {
+        doc.defaultView.close()
+      }
+    }), { seed: 518, numRuns: 6, examples: [['dark', true]] })
+  })
+
+  it('aligns Next macOS window controls on every return from fullscreen', () => {
+    // For Next macOS expanded/collapsed rails through fullscreen transitions, the toggle uses a 28px face centered at y=24 while windowed.
+    const modeChanges = fc.array(fc.boolean(), { minLength: 1, maxLength: 6 })
+    fc.assert(fc.property(fc.boolean(), modeChanges, (collapsed, fullscreenStates) => {
+      const doc = setup()
+      const frame = doc.querySelector('.frame_abc')
+      frame.toggleAttribute('data-sidebar-collapsed', collapsed)
+      doc.documentElement.setAttribute('data-platform', 'darwin')
+      try {
+        for (const fullscreen of fullscreenStates) {
+          doc.documentElement.toggleAttribute('data-fullscreen', fullscreen)
+          ensureSidebarToggleTopbar(doc)
+          const style = doc.documentElement.style
+          const width = parseFloat(style.getPropertyValue('--omnimux-topbar-toggle-size'))
+          const top = parseFloat(style.getPropertyValue('--omnimux-topbar-toggle-top'))
+          assert.equal(width, fullscreen ? 32 : 28)
+          assert.equal(top, fullscreen ? 4 : 10)
+          if (!fullscreen) assert.equal(top + width / 2, 24)
+        }
+      } finally {
+        doc.defaultView.close()
+      }
+    }), { seed: 524, numRuns: 8, examples: [[true, [false, true, false]]] })
+  })
+})

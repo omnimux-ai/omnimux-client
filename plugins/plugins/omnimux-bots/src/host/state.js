@@ -26,7 +26,7 @@ const optionalLabel = z.union([z.string().max(120), z.null()])
 const action = z.enum([
   'createBot', 'updateBot', 'deleteBot', 'setMain', 'stopBot',
   'saveSection', 'deleteSection', 'reorderSections', 'setFlags',
-  'createTask', 'nextPart', 'finishTask', 'send', 'releasePrivateArchive',
+  'createTask', 'nextPart', 'finishTask', 'send', 'sendTask', 'releasePrivateArchive',
 ])
 const taskTarget = { requestId, botId: id, taskId: id, expectedSessionId: id }
 
@@ -270,6 +270,7 @@ const privateArchive = z.strictObject({
 const operation = z.strictObject({
   action, fingerprint, botId: id, taskId: id.optional(), logicalAddress, sessionId: id,
   stage: z.enum(['provisioning', 'invalidated', 'ready', 'dispatching', 'complete']),
+  outcome: z.enum(['done', 'failed', 'stopped']).optional(),
 })
 const state = z.strictObject({
   revision: z.number().int().nonnegative(),
@@ -434,6 +435,9 @@ export function indexSessions(stateObj) {
     if (owner?.bot?.id !== entry.botId || entry.logicalAddress !== address
       || (entry.taskId !== undefined && owner.task?.id !== entry.taskId)) {
       throw new BotError('unavailable', 'Conflicting Bot operation ownership.')
+    }
+    if (entry.action === 'finishTask' && entry.stage === 'ready') {
+      owned.set(entry.sessionId, { ...owner, blocked: true, pendingFinish: true })
     }
   }
   for (const archive of stateObj.privateArchives ?? []) {

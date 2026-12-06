@@ -13,7 +13,7 @@
  * 规格 N12）。
  */
 
-import { CLOUD_RIVAL_PLATFORMS, PLUGIN_REFRESH_PLATFORMS } from '../rival/constants.js'
+import { CLOUD_RIVAL_PLATFORMS, PLUGIN_REFRESH_PLATFORMS, RIVAL_ERROR_CODES } from '../rival/constants.js'
 import { zh } from './locales.js'
 
 const MS_PER_MINUTE = 60_000
@@ -78,6 +78,7 @@ export function rivalErrorKey(code) {
     case 'manual-cooldown': return 'rivalAccounts.skip.cooldown'
     case 'cloud-error':
     case 'omnimux-request-failed': return 'rivalAccounts.error.cloud'
+    case RIVAL_ERROR_CODES.REFRESH_INTERRUPTED: return 'rivalAccounts.error.refreshInterrupted'
     case 'no-content': return 'rivalAccounts.error.noContent'
     case 'platform-unsupported': return 'rivalAccounts.error.platformUnsupported'
     case 'tool-missing':
@@ -125,15 +126,14 @@ export function coolingMinutesLeft(account, nowMs = Date.now()) {
 /**
  * The「已停止」reason line, or `null` when the Host did not report a count.
  *
- * A missing `consecutive_failures` hides the whole reason line — the badge
- * stays, but no「连续 0 次刷新失败」placeholder is allowed on screen.
+ * Show the failure-count reason only when a failure was recorded.
  * @param {Record<string, any> | null | undefined} account
  * @param {{ reason?: string }} [template] the zh dictionary template, overridable for tests
  * @returns {string | null}
  */
 export function stoppedReasonText(account, template = {}) {
   const failures = account?.consecutive_failures
-  if (typeof failures !== 'number' || !Number.isFinite(failures)) return null
+  if (typeof failures !== 'number' || !Number.isFinite(failures) || failures <= 0) return null
   const pattern = template.reason ?? zh['rivalAccounts.health.stoppedReason']
   return pattern.replace('{n}', String(failures))
 }

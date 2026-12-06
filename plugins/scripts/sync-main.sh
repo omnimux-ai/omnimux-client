@@ -44,6 +44,7 @@ assert_omnimux_sync_main() (
   local root="$1" variable top branch dirty head upstream
   # An inherited Git worktree/index override must not attest another checkout.
   for variable in ${!GIT_@}; do unset "$variable"; done
+  export GIT_NO_REPLACE_OBJECTS=1
   top=$(git -C "$root" rev-parse --show-toplevel 2>/dev/null) || {
     echo '❌ sync: 非 git 工作区，Git 源码身份无法证明。' >&2; return 1;
   }
@@ -81,7 +82,8 @@ assert_omnimux_sync_main() (
     return 1
   fi
   if git -C "$root" remote | grep -qx 'origin'; then
-    git -C "$root" fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main' 2>/dev/null || {
+    # The source check runs during ship/remove and must preserve other worktrees and tracking refs.
+    git -C "$root" fetch --no-tags --no-prune --no-auto-maintenance origin '+refs/heads/main:refs/remotes/origin/main' 2>/dev/null || {
       echo '❌ sync: 无法 fetch 最新 origin/main，拒绝物化。' >&2
       return 1
     }

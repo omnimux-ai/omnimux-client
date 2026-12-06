@@ -155,3 +155,32 @@ test('agentPresetPatchText succeeds with empty patch when appRoot lacks preset/a
     rmSync(profileWithBundle, { recursive: true, force: true });
   }
 });
+
+test('property #578: with no shipped preset tree, only an implicit root with a profile-declared preset can omit its patch', (t) => {
+  for (const bundle of ['omnimux', 'fixture-presets']) {
+    for (const declared of [true, false]) {
+      for (const explicit of [false, true]) {
+        const fixture = mkdtempSync(join(tmpdir(), 'bootstrap-next-profile-property-'));
+        t.after(() => rmSync(fixture, { recursive: true, force: true }));
+        const appRoot = join(fixture, 'app');
+        const profileDir = join(fixture, 'profile');
+        const presets = join(profileDir, 'node_modules', bundle, 'presets');
+        mkdirSync(appRoot);
+        mkdirSync(presets, { recursive: true });
+        writeFileSync(join(profileDir, 'package.json'), JSON.stringify({
+          dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', bundle] } },
+        }));
+        writeFileSync(join(presets, 'omni-agent.patch.yml'), declared
+          ? '- insert:\n    - id: omnimux-preset-omni-agent\n      name: "@deepseek-ai/dsh-agent-preset"\n      config:\n        id: omni-agent\n'
+          : '[]\n');
+
+        const patch = () => agentPresetPatchText({ appRoot, layout: 'app.asar' }, {
+          profileDir,
+          presetRoot: explicit ? join(fixture, 'missing-presets') : undefined,
+        });
+        if (declared && !explicit) assert.equal(patch(), '');
+        else assert.throws(patch, { code: 'TEST_ENV_PRESET_ROOT_MISSING' });
+      }
+    }
+  }
+});

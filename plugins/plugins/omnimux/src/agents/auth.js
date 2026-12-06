@@ -3,7 +3,8 @@ import path from 'node:path'
 import os from 'node:os'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
-import { KNOWN_AGENTS, resolveBinPath, buildAugmentedPath } from './local.js'
+import { KNOWN_AGENTS, resolveAgentCliCommand } from './local.js'
+import { resolveKimiCodeHome } from './cli-credential-import.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -81,31 +82,19 @@ function listCredentialFiles(pattern, home, fsImpl) {
  * Ask the CLI itself. Exit code 1 is the vendor's "not signed in"; anything
  * else that is not a clean exit (spawn failure, timeout, unexpected code)
  * stays `unknown` rather than being downgraded to `signed-out`.
+ * @param {string} id
  * @param {{ command: { bin: string, args: string[] }, jsonFlag?: string }} spec
  * @param {{ run?: Function, timeoutMs?: number }} options
  * @returns {Promise<AgentAuth>}
  */
-async function probeByCommand(spec, options) {
+async function probeByCommand(id, spec, options) {
   const run = typeof options.run === 'function' ? options.run : execFileAsync
   const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : AUTH_TIMEOUT_MS
   const method = /** @type {'command'} */ ('command')
   let verdict = /** @type {AgentAuth} */ ({ state: 'unknown', method })
-  // Resolve the binary with widened PATH so GUI Electron launches find nvm /
-  // Homebrew CLIs instead of failing with ENOENT and downgrading to `unknown`.
-  const shouldResolveBin = typeof options.run !== 'function' || Boolean(options.fsImpl) || Boolean(options.env)
-  const resolvedBin = shouldResolveBin
-    ? (resolveBinPath(spec.command.bin, options) || spec.command.bin)
-    : spec.command.bin
-  const runOptions = { timeout: timeoutMs }
-  if (shouldResolveBin) {
-    const env = options.env || process.env
-    runOptions.env = {
-      ...env,
-      PATH: buildAugmentedPath(resolvedBin, options),
-    }
-  }
+  const launch = resolveAgentCliCommand(id, { ...options, allowUnresolved: true })
   try {
-    const { stdout } = await run(resolvedBin, [...spec.command.args], runOptions)
+    const { stdout } = await run(launch.bin, [...spec.command.args], { timeout: timeoutMs, env: launch.env })
     verdict = { state: 'signed-in', method }
     const flag = typeof spec.jsonFlag === 'string' ? spec.jsonFlag : ''
     if (flag) {
@@ -174,8 +163,8 @@ async function probeByFile(spec, options) {
  */
 async function probeByConfig(spec, options) {
   const fsImpl = options.fsImpl || fs
-  const home = options.home || os.homedir()
   const env = options.env || process.env
+  const home = options.home || env.HOME || os.homedir()
   const method = /** @type {'file'} */ ('file')
   const legacy = await probeByFile({ paths: spec.legacyPaths, tokenKeys: spec.legacyTokenKeys }, { fsImpl, home })
   const settingsPath = spec.path
@@ -267,7 +256,12 @@ export async function probeAgentAuth(id, options = {}) {
   const agent = findAgent(id)
   if (!agent || !agent.auth) return { ...AUTH_UNKNOWN }
   const spec = agent.auth
-  if (spec.kind === 'command' && spec.command) return probeByCommand(spec, options)
+  if (spec.kind === 'command' && spec.command) return probeByCommand(agent.id, spec, options)
+  if (agent.id === 'kimi') {
+    const env = options.env || process.env
+    const home = resolveKimiCodeHome(options.home || env.HOME || os.homedir(), env)
+    return path.isAbsolute(home) ? probeByFile(spec, { ...options, home }) : { state: 'unknown', method: 'file' }
+  }
   if (spec.kind === 'file') return probeByFile(spec, options)
   if (spec.kind === 'config') return probeByConfig(spec, options)
   return { ...AUTH_UNKNOWN }
@@ -282,19 +276,33 @@ function commandParts(command) {
   return { bin, args }
 }
 
+function quoteShell(value) {
+  return "'" + String(value).replaceAll("'", "'\\''") + "'"
+}
+
+const LOGIN_PROFILE_ENV = ['CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'KIMI_CODE_HOME']
+
+function loginProfileEnv(env) {
+  return Object.fromEntries(LOGIN_PROFILE_ENV.filter((key) => typeof env[key] === 'string').map((key) => [key, env[key]]))
+}
+
 /**
- * A double-clickable macOS terminal script for one CLI's sign-in command.
- * Built only from the capability table — request data never reaches it.
+ * A macOS Terminal fallback using the same resolved CLI, PATH and profile.
  * @param {{ name: string, id: string, login: { bin: string, args: string[] } }} agent
  */
-export function buildLoginScript(agent) {
+export function buildLoginScript(agent, launch = resolveAgentCliCommand(agent.id, { allowUnresolved: true })) {
   const parts = commandParts(agent.login)
-  if (!parts) return ''
-  const invocation = [parts.bin, ...parts.args].join(' ')
+  if (!parts || !launch) return ''
+  const { HOME: home, PATH: launchPath } = launch.env
+  const profileEnv = loginProfileEnv(launch.env)
+  const invocation = [quoteShell(launch.bin), ...parts.args].join(' ')
   return [
     '#!/bin/sh',
     '# OmniMux: 在本窗口完成账号登录，完成后回到设置面板。',
-    'cd "$HOME" || exit 1',
+    'export HOME=' + quoteShell(home),
+    'export PATH=' + quoteShell(launchPath),
+    ...LOGIN_PROFILE_ENV.map((key) => Object.hasOwn(profileEnv, key) ? 'export ' + key + '=' + quoteShell(profileEnv[key]) : 'unset ' + key),
+    'cd ' + quoteShell(home) + ' || exit 1',
     `echo "正在登录 ${agent.name} …"`,
     invocation,
     'status=$?',
@@ -314,7 +322,7 @@ export function buildLoginScript(agent) {
  * Terminal.app; pass `mode: 'terminal'` (or set OMNIMUX_CLI_LOGIN_MODE=terminal)
  * to use the visible Terminal fallback.
  * @param {string} id
- * @param {{ platform?: string, mode?: 'background'|'terminal', home?: string, run?: Function, spawnImpl?: Function, fsImpl?: typeof fs, scriptDir?: string }} [options]
+ * @param {{ platform?: string, mode?: 'background'|'terminal', home?: string, env?: Record<string, string|undefined>, run?: Function, spawnImpl?: Function, fsImpl?: typeof fs, scriptDir?: string }} [options]
  * @returns {Promise<{ ok: true, launched: true, mode: 'terminal'|'background', logPath?: string } | { ok: false, error: string }>}
  */
 export async function launchAgentLogin(id, options = {}) {
@@ -329,11 +337,12 @@ export async function launchAgentLogin(id, options = {}) {
     ? 'terminal'
     : 'background'
   const fsImpl = options.fsImpl || fs
-  const home = options.home || os.homedir()
+  const launch = resolveAgentCliCommand(agent.id, { ...options, allowUnresolved: true })
+  const home = launch.env.HOME
   const scriptDir = options.scriptDir || path.join(os.tmpdir(), 'omnimux-agent-login')
 
   if (mode === 'terminal') {
-    const script = buildLoginScript(agent)
+    const script = buildLoginScript(agent, launch)
     if (!script) return { ok: false, error: 'login-unsupported' }
     const scriptPath = path.join(scriptDir, `omnimux-${agent.id}-login.command`)
     let prepared = true
@@ -359,24 +368,22 @@ export async function launchAgentLogin(id, options = {}) {
   // hand-off works) but no Terminal.app window is opened. `script` allocates
   // the pseudo-terminal; the child is detached from the Host lifetime.
   const logPath = path.join(scriptDir, `omnimux-${agent.id}-login.log`)
-  const invocation = `cd "$HOME" || exit 1\nexec ${parts.bin} ${parts.args.join(' ')}`
   const spawnImpl = typeof options.spawnImpl === 'function' ? options.spawnImpl : spawn
-  const resolvedBin = resolveBinPath(parts.bin, options)
-  const widenedPath = buildAugmentedPath(resolvedBin, { home, env: process.env, fsImpl })
   const safeEnv = {
     HOME: home,
-    PATH: widenedPath || process.env.PATH || '/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin',
+    PATH: launch.env.PATH,
     TERM: 'xterm-256color',
+    ...loginProfileEnv(launch.env),
   }
   for (const key of ['USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE']) {
-    if (process.env[key]) safeEnv[key] = process.env[key]
+    if (launch.env[key]) safeEnv[key] = launch.env[key]
   }
   try {
     fsImpl.mkdirSync(scriptDir, { recursive: true, mode: 0o700 })
     const fd = fsImpl.openSync(logPath, 'a', 0o600)
     let child
     try {
-      child = spawnImpl('/usr/bin/script', ['-q', '/dev/null', '/bin/sh', '-lc', invocation], {
+      child = spawnImpl('/usr/bin/script', ['-q', '/dev/null', launch.bin, ...parts.args], {
         cwd: home,
         env: safeEnv,
         detached: true,

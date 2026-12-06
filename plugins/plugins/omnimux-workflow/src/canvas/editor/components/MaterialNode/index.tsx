@@ -14,7 +14,6 @@ import { AudioLines, Check, Clapperboard, Copy, FileEdit, FileJson, FileSpreadsh
 import { type NodeProps, useReactFlow } from '@xyflow/react';
 import type { MaterialNodeData, MaterialType, MaterialTool } from '../../../types/materialNode';
 import { resolveNodeKind } from '../../../types/materialNode';
-import { materialTools } from '../../../../shared/specs/nodes/materialNodeSpec.ts';
 import { readCurrentText } from '../../../../shared/graph/nodeInputSource';
 import type { RunSnapshotProof } from '../../../../shared/graph/feedSlot/prepareExecutionSlotGraph.ts';
 import GenerationStateContainer from '../GenerationStateContainer';
@@ -74,7 +73,7 @@ import { useExecutionStore } from '../../../store/executionStore';
 import { useCanvasStore, useIsMultiSelected } from '../../../store/canvasStore';
 import { useTextStageStore } from '../../../store/textStageStore';
 import { useT } from '../../../i18n';
-import { toast, CustomSelect } from '../../../ui';
+import { toast } from '../../../ui';
 import type { ApiUpstream, CapabilityCatalog, NodeExecutionApiStatus } from '../../../../shared/api';
 import { draftFromRealPath, nativePathOf } from '../../utils/localFileDraft.ts';
 import { planImportNodeFill } from '../../utils/resourcePickerPolicy.ts';
@@ -1514,7 +1513,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     [kind, resourcePicker],
   );
 
-  const outputCapabilityOptions = Object.values(materialTools).filter((tool) => tool.materialType === materialType);
 
   return (
     <div
@@ -1656,23 +1654,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
           <div className="wf-material-node__error">{executionError ?? errorMessage}</div>
         )}
       </div>
-
-      {selected && !isMultiSelected && (materialType === 'text' || materialType === 'video') && (
-        <div
-          className="wf-material-node__capability nodrag nopan"
-          style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '5px 2px 0', fontSize: 10, color: 'var(--dsw-alias-label-tertiary)' }}
-          onClick={(event) => event.stopPropagation()}
-        >
-          <span>{t('node.output')}</span>
-          <CustomSelect
-            value={typeof nodeData.outputCapabilityId === 'string' ? nodeData.outputCapabilityId : nodeData.selectedTool}
-            options={outputCapabilityOptions.map((tool) => ({ value: tool.id, label: t(tool.labelKey) }))}
-            onChange={(value) => updateNodeData({ outputCapabilityId: String(value) })}
-            variant="ghost"
-            popupMatchSelectWidth={false}
-          />
-        </div>
-      )}
 
       {/* 配置面板（SRT 字幕节点防御性不渲染，闸门见 isConfigPanelVisible） */}
       {panelVisible && !isSrtSubtitle && (

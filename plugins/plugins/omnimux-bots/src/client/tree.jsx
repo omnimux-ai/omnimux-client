@@ -4,9 +4,10 @@ import {
   IconAgentPresetOutlineRegular, IconChecklistOutlineRegular,
   IconChevronDownOutlineRegular, IconChevronRightOutlineRegular,
   IconInfoOutlineRegular, IconNewChatOutlineRegular, IconPlusOutlineRegular,
-  IconProjectAddOutlineRegular, IconSettingsOutlineRegular, IconShieldOutlineRegular,
+  IconProjectAddOutlineRegular, IconSettingsOutlineRegular,
   IconUsersOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
+import { BotAvatar } from './avatar-art.jsx'
 import { BotFormModal, CommandError, CreateDialog, GroupFormModal, SectionFormModal, useBotCommand } from './commands.jsx'
 import { TeamSettingsDialog } from './TeamSettingsDialog.jsx'
 import { activeSpeakersForRoom, approvalsForRoom, pausedWorksForRoom } from './store.js'
@@ -65,11 +66,7 @@ function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSe
   const liveStatus = botHasApproval && nativeBotStatus === 'idle'
     ? 'waitingApproval'
     : (botHasRunningTask && nativeBotStatus === 'idle' ? 'running' : nativeBotStatus)
-  const avatar = <span className="omx-bot-avatar" data-color={bot.color || 'green'} aria-hidden="true">
-    {bot.private === true
-      ? <IconShieldOutlineRegular size={13} />
-      : <IconAgentPresetOutlineRegular size={13} />}
-  </span>
+  const avatar = <BotAvatar bot={bot} size={20} />
   const mainBadge = isMain
     ? <Badge variant="brand" size="sm" className="omx-bot-main-badge">{t('mainBotBadge')}</Badge>
     : null

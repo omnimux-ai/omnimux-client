@@ -126,12 +126,12 @@ async function mountPage({ sidebar = null, t = (key) => zh[key] || key, projects
 
   const container = document.getElementById('root')
   const root = reactDomClient.createRoot(container)
-  await act(async () => {
+  const setVisible = (visible) => act(async () => {
     root.render(React.createElement(ProjectLibraryPage, {
       t,
       stage: { set() {} },
       store: null,
-      visible: true,
+      visible,
       sessions: {
         create: async (opts) => (globalThis.__testCreateSession ? globalThis.__testCreateSession(opts) : 'sess-1'),
         open() {},
@@ -165,6 +165,7 @@ async function mountPage({ sidebar = null, t = (key) => zh[key] || key, projects
       betterSidebar: sidebar,
     }))
   })
+  await setVisible(true)
   // 顶层项目列表在 await 之后才落地，让微任务跑完
   await act(async () => { await Promise.resolve() })
   return {
@@ -172,6 +173,7 @@ async function mountPage({ sidebar = null, t = (key) => zh[key] || key, projects
     act,
     container,
     root,
+    setVisible,
     async teardown() {
       await act(async () => root.unmount())
       dom.window.close()
@@ -238,6 +240,45 @@ test('无已发布应用时给真实空态，不伪造卡片', async () => {
     assert.match(page.container.textContent, /还没有 AI 应用/)
     assert.match(page.container.textContent, /发布应用/)
   } finally { await page.teardown() }
+})
+
+test('发布后的 AI 应用列表按清单更新，无需重挂载或激活', async (t) => {
+  for (const visible of [true, false]) {
+    for (const hasLegacy of [false, true]) {
+      await t.test(`visible=${visible}, legacy=${hasLegacy}`, async () => {
+        const page = await mountPage()
+        try {
+          const rows = hasLegacy
+            ? [{ ...appRow('app_legacy', '已有应用', '2026-09-01T00:00:00.000Z'), schemaVersion: '1.0' }]
+            : []
+          seedManifests(rows)
+          await openAppsTab(page.act, page.container)
+          const library = page.container.querySelector('.omnimux-workflow-library-page')
+          await page.setVisible(visible)
+          assert.equal(library.dataset.visible, String(visible))
+          assert.equal(cardEls(library).length, rows.length)
+
+          for (const day of [10, 11]) {
+            const manifest = {
+              ...appRow(`app_${day}`, `新应用 ${day}`, `2026-09-${day}T00:00:00.000Z`),
+              schemaVersion: '1.1',
+            }
+            rows.unshift(manifest)
+            await page.act(async () => {
+              seedManifests(rows)
+              window.dispatchEvent(new CustomEvent('omnimux-app-tabs-changed', { detail: { id: manifest.appId, manifest } }))
+            })
+            assert.equal(page.container.querySelector('.omnimux-workflow-library-page'), library)
+            assert.equal(library.dataset.visible, String(visible))
+            assert.deepEqual(cardEls(library).map((card) => card.textContent.match(/新应用 \d+|已有应用/)?.[0]),
+              rows.map((row) => row.metadata.name))
+          }
+        } finally {
+          await page.teardown()
+        }
+      })
+    }
+  }
 })
 
 test('清单损坏 → 真实空态（不抛异常、不伪造数据）；存储不可用 → 真实错误', async () => {

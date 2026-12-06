@@ -208,6 +208,22 @@ try {
   assert.ok((await rpc('list', { _request: {} }, 'session')).items.some(item => item.sessionId === createdSession.sessionId))
   // The quit confirmation reads the composed task services and the loaded session's activity; an idle session holds neither.
   assert.deepEqual(await host.inspectQuit(), { activeTasks: false, scheduledTasks: false })
+  const reminder = await rpc('create', { request: {
+    title: 'Host update smoke',
+    prompt: 'This synthetic reminder is due after the smoke ends.',
+    timing: { kind: 'after', after_seconds: 3_600 },
+    target: { kind: 'new' },
+  } }, 'schedule')
+  assert.equal(reminder.target.kind, 'new')
+  assert.deepEqual(await host.inspectQuit(), { activeTasks: false, scheduledTasks: false })
+  // Update inspection sees the armed job even with no target Session and HTTP locked.
+  assert.equal(await host.updateTasks('lock'), false)
+  try {
+    assert.deepEqual(await host.inspectQuit(true), { activeTasks: false, scheduledTasks: true })
+  } finally {
+    await host.updateTasks('unlock')
+  }
+  console.log('verify-host: update inspection includes an armed new-Session schedule while admission is locked')
   const retiredSchedule = '@deepseek-ai/dsh-experimental-schedule-bundle'
   assert.equal((await rpc('listBundles')).some(bundle => bundle.name === retiredSchedule), false,
     `Official Plugins overview must not offer the retired ${retiredSchedule}`)

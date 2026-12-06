@@ -2949,13 +2949,73 @@ it('asks once before installing an update interrupts work, and leaves the update
     await command({ type: 'install-update' })
     expect(stage).not.toHaveBeenCalled()
     expect(vi.mocked(dialog.showMessageBox).mock.calls).toEqual([[{ type: 'warning', title: 'DSH NEXT', message: '安装更新并重启 DSH NEXT？',
-      detail: '当前正在运行的任务将会中断，且应用关闭期间，定时任务不会运行', buttons: ['安装并重启', '取消'], defaultId: 0, cancelId: 1, noLink: true }]])
+      detail: '重启会中断当前任务，也可能中断更新期间启动的定时任务。', buttons: ['安装并重启', '取消'], defaultId: 0, cancelId: 1, noLink: true }]])
     await command({ type: 'install-update' })
     await vi.waitFor(() => expect(stage).toHaveBeenCalledOnce())
     await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce())
     // The installer handoff does not ask a second time.
     expect(dialog.showMessageBox).toHaveBeenCalledTimes(2)
   } finally {
+    Object.defineProperty(process, 'platform', platform)
+    vi.doUnmock('../src/update-installer.ts'); vi.doUnmock('../src/updates.ts')
+    vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true })
+  }
+})
+
+it.each([
+  [{ activeTasks: true, scheduledTasks: false }, '当前正在运行的任务将会中断', 1],
+  [{ activeTasks: false, scheduledTasks: true }, '更新期间启动的定时任务可能因重启而中断。', 1],
+  [{ activeTasks: true, scheduledTasks: true }, '重启会中断当前任务，也可能中断更新期间启动的定时任务。', 1],
+  [{ activeTasks: true, scheduledTasks: true }, '重启会中断当前任务，也可能中断更新期间启动的定时任务。', 0],
+] as const)('asks about work %j that arrives during installer staging', async (work, detail, response) => {
+  const home = mkdtempSync(join(tmpdir(), 'next-install-late-work-'))
+  vi.stubEnv('DSH_DESKTOP_NEXT_HOME', home)
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  const staged = Promise.withResolvers<void>()
+  const installResult = Promise.withResolvers<boolean>()
+  const answered = Promise.withResolvers<{ response: number; checkboxChecked: boolean }>()
+  const stage = vi.fn(() => staged.promise)
+  const launch = vi.fn(async () => {})
+  vi.doMock('../src/update-installer.ts', () => ({ NEXT_APP_ID: 'ai.omnimux.desktop', NextUpdateInstaller: class { stage = stage; launch = launch } }))
+  vi.doMock('../src/updates.ts', () => ({ NextUpdates: class {
+    constructor(private options: { install(): Promise<boolean> }) {}
+    snapshot() { return { phase: 'ready', installable: true } }
+    start() {}
+    observeLaunchArguments = async () => false
+    dispose = async () => {}
+    install = () => this.options.install().then(installResult.resolve, installResult.reject)
+  } }))
+  try {
+    const { app, command, dialog } = await launchForQuit('darwin', { activeTasks: false, scheduledTasks: false })
+    const prompt = vi.mocked(dialog.showMessageBox).mockImplementationOnce(async () => {
+      expect(fixture.unlockUpdateTasks).toHaveBeenCalledOnce()
+      expect(launch).not.toHaveBeenCalled()
+      return answered.promise
+    })
+    await command({ type: 'install-update' })
+    await vi.waitFor(() => expect(stage).toHaveBeenCalledOnce())
+    expect(fixture.lockUpdateTasks).toHaveBeenCalledOnce()
+    expect(prompt).not.toHaveBeenCalled()
+    fixture.inspectQuit.mockResolvedValue(work)
+    staged.resolve()
+    await vi.waitFor(() => expect(prompt).toHaveBeenCalledOnce())
+    expect(prompt.mock.calls[0]?.at(-1)).toMatchObject({ message: '安装更新并重启 DSH NEXT？', detail })
+    app.quit()
+    await vi.waitFor(() => expect(fixture.diagnosticAppend).toHaveBeenCalledWith({ source: 'electron', event: 'quit.cancelled' }))
+    expect(prompt).toHaveBeenCalledOnce()
+    expect(fixture.close).not.toHaveBeenCalled()
+    answered.resolve({ response, checkboxChecked: false })
+    await expect(installResult.promise).resolves.toBe(response === 0)
+    if (response === 0) {
+      await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce())
+      expect(fixture.lockUpdateTasks).toHaveBeenCalledTimes(2)
+    } else {
+      expect(fixture.lockUpdateTasks).toHaveBeenCalledOnce()
+      expect(launch).not.toHaveBeenCalled()
+    }
+  } finally {
+    staged.resolve()
+    answered.resolve({ response: 1, checkboxChecked: false })
     Object.defineProperty(process, 'platform', platform)
     vi.doUnmock('../src/update-installer.ts'); vi.doUnmock('../src/updates.ts')
     vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true })

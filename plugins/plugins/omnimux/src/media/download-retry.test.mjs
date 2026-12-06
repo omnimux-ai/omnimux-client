@@ -168,7 +168,7 @@ describe('downloadMediaFile 暂态重试与自愈契约 (Issue #2880)', () => {
     }
   })
 
-  it('downloadMediaFile: application/octet-stream 通过真实魔数嗅探按能力放行，伪造字节与非二进制头仍 fail-closed 拦截', async () => {
+  it('#584 property: type-matched media with a generic binary Content-Type is downloaded byte for byte and unrelated responses are rejected', async () => {
     const tempDir = mkdtempSync(join(tmpdir(), 'download-octet-test-'))
     const pngMagic = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])
     const jpegMagic = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01])
@@ -179,7 +179,7 @@ describe('downloadMediaFile 暂态重试与自愈契约 (Issue #2880)', () => {
     const mp3RawMagic = Buffer.from([0xff, 0xfb, 0x90, 0x00, 0x00, 0x00, 0x00])
     const mp3Id3Magic = Buffer.from('ID3\x03\x00\x00\x00\x00\x00\x00', 'latin1')
     try {
-      for (const [name, capability, bytes] of [
+      const samples = [
         ['out.png', 'image', pngMagic],
         ['out.jpg', 'image', jpegMagic],
         ['out.mp4', 'video', mp4Magic],
@@ -188,15 +188,19 @@ describe('downloadMediaFile 暂态重试与自愈契约 (Issue #2880)', () => {
         ['out-22k.aac', 'audio', aac22kMagic],
         ['out-raw.mp3', 'audio', mp3RawMagic],
         ['out-id3.mp3', 'audio', mp3Id3Magic],
-      ]) {
-        const dest = join(tempDir, name)
-        await downloadMediaFile({
-          dest,
-          url: `https://cdn.example.test/${name}`,
-          capability,
-          fetcher: async () => new Response(bytes, { status: 200, headers: { 'content-type': 'application/octet-stream' } }),
-        })
-        assert.deepEqual(readFileSync(dest), bytes, `${capability} ${name} octet-stream should pass magic sniff`)
+      ]
+      for (const contentType of ['application/octet-stream', 'binary/octet-stream']) {
+        for (const [name, capability, bytes] of samples) {
+          const dest = join(tempDir, `${contentType.split('/').at(0)}-${name}`)
+          await downloadMediaFile({
+            dest,
+            url: `https://cdn.example.test/${name}`,
+            capability,
+            maxRetries: 0,
+            fetcher: async () => new Response(bytes, { status: 200, headers: { 'content-type': contentType } }),
+          })
+          assert.deepEqual(readFileSync(dest), bytes, `${capability} ${name} ${contentType}`)
+        }
       }
 
       for (const [label, capability, contentType, bytes, expectedMsg] of [

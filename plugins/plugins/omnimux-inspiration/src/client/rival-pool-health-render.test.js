@@ -415,6 +415,38 @@ describe('D1 账号行四态健康标记（#3111）', () => {
     }
   })
 
+  it('shows the restart reason in the stopped row and first-collection state, then retries the account', async () => {
+    const interrupted = {
+      ...ACCOUNTS.find((account) => account.id === 'ra_stopped'),
+      consecutive_failures: 0,
+      error_code: 'refresh-interrupted',
+      error_message: 'internal diagnostic',
+      post_count: 0,
+      last_refresh_at: null,
+    }
+    const mounted = await mountStage({ accounts: [interrupted] })
+    const reason = '重启中断了采集，请重试。'
+    try {
+      await mounted.openAccountTab()
+      await settle(mounted.container, () => rowById(mounted.container, interrupted.id))
+      const row = rowById(mounted.container, interrupted.id)
+      const warning = row.querySelector('.omnimux-rival-filter-warning')
+      assert.equal(warning.getAttribute('aria-label'), reason)
+      assert.equal(mounted.document.getElementById(warning.getAttribute('aria-describedby')).textContent, reason)
+      await act(async () => warning.focus())
+      assert.equal(mounted.document.querySelector('.omnimux-rival-warning-pop').textContent, reason)
+      assert.match(mounted.container.querySelector('.dshUk-EmptyState-description').textContent, /重启中断了采集，请重试。/)
+
+      await mounted.click(row.querySelector('.omnimux-rival-retry'))
+      await settle(mounted.container, () => rowById(mounted.container, interrupted.id)?.getAttribute('data-health') === 'normal')
+      assert.equal(mounted.calls.filter((call) => call.method === 'POST' && call.path === `${RIVAL_PREFIX}/${interrupted.id}/refresh`).length, 1)
+      assert.equal(rowById(mounted.container, interrupted.id).querySelector('.omnimux-rival-filter-warning'), null)
+    } finally {
+      await mounted.unmount()
+      mounted.close()
+    }
+  })
+
   it('点重试后该行回正常、原因行消失、计数同步变化', async () => {
     const mounted = await mountStage()
     try {

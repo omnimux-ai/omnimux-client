@@ -6,10 +6,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync, execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+import { mockCleanupPr } from './test-fixtures/worktree-merged-pr.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -36,7 +38,8 @@ function createFixture(t, { withContract }) {
   writeFileSync(join(repo, 'scripts/sync-to-app.sh'), '#!/bin/sh\necho "SYNC_CALLED: $*" >> sync_receipt.txt\n', { mode: 0o755 })
   git('add', '.')
   git('commit', '-m', 'seed')
-  git('remote', 'add', 'origin', remote)
+  git('config', `url.${remote}.insteadOf`, 'https://github.com/example/fixture.git')
+  git('remote', 'add', 'origin', 'https://github.com/example/fixture.git')
   git('push', '-u', 'origin', 'HEAD')
 
   const addSubmoduleDrift = () => {
@@ -77,7 +80,7 @@ function createFixture(t, { withContract }) {
     git('-C', worktree, 'add', '.')
     git('-C', worktree, 'commit', '-m', 'feat: fixture')
     const head = git('-C', worktree, 'rev-parse', 'HEAD')
-    git('push', 'origin', `agent/${name}`)
+    git('push', '--set-upstream', 'origin', `agent/${name}`)
     execFileSync('git', ['--git-dir', remote, 'update-ref', 'refs/heads/main', head], { encoding: 'utf8' })
     writeFileSync(
       join(bin, 'gh'),
@@ -139,7 +142,6 @@ test('remove cleans the worktree and reports why materialization was skipped', (
   const { worktree } = f.mergeFeature('plugin-feature')
   mkdirSync(join(f.repo, 'plugins/plugins/omnimux'), { recursive: true })
   writeFileSync(join(f.repo, 'plugins/plugins/omnimux/stray.js'), 'export const stray = 1\n')
-  writeFileSync(join(f.bin, 'gh'), '#!/bin/sh\necho MERGED\n', { mode: 0o755 })
 
   const result = spawnSync('bash', ['scripts/worktree.sh', 'remove', 'plugin-feature', '--pr', '9105'], {
     cwd: f.repo,
@@ -255,3 +257,680 @@ test('mixed sync distinguishes a named-plugin failure from a full-sync failure',
   assert.match(result.stdout, /完整同步成功，但本次插件 \[omnimux-browser\] 安装失败/)
   assert.doesNotMatch(result.stdout, /完整同步失败/)
 })
+
+const cleanupBranch = 'agent/squashed-feature'
+
+function squashedCleanupFixture(t, scenario) {
+  const f = createFixture(t, { withContract: false })
+  const { fixture, repo, bin, git } = f
+  const filename = 'shared.txt'
+  const original = Array.from({ length: 24 }, (_, index) => `line ${index}\n`)
+  writeFileSync(join(repo, filename), original.join(''))
+  git('add', filename)
+  if (scenario === 'sparse checkout') {
+    mkdirSync(join(repo, 'excluded'))
+    writeFileSync(join(repo, 'excluded', 'tracked.txt'), 'outside the sparse checkout\n')
+    git('add', 'excluded/tracked.txt')
+  }
+  if (scenario === 'omitted gitlink') {
+    git('update-index', '--add', '--cacheinfo', `160000,${git('rev-parse', 'HEAD')},vendor`)
+    git('config', 'diff.ignoreSubmodules', 'all')
+  }
+  git('commit', '-m', 'shared base')
+  git('push', 'origin', 'main')
+  const base = git('rev-parse', 'HEAD')
+  const worktree = join(repo, '.worktrees/squashed-feature')
+  git('worktree', 'add', '-b', cleanupBranch, worktree)
+  const taskLines = original.slice()
+  taskLines[2] = 'this PR edited line 2\n'
+  writeFileSync(join(worktree, filename), taskLines.join(''))
+  git('-C', worktree, 'add', filename)
+  if (scenario === 'omitted gitlink') git('-C', worktree, 'update-index', '--cacheinfo', `160000,${base},vendor`)
+  git('-C', worktree, 'commit', '-m', 'task PR head')
+  git('-C', worktree, 'push', '-u', 'origin', cleanupBranch)
+  const head = git('-C', worktree, 'rev-parse', 'HEAD')
+
+  const mainLines = original.slice()
+  mainLines[20] = 'parallel PR edited line 20\n'
+  if (scenario === 'conflicting replay') mainLines[2] = 'parallel PR also edited line 2\n'
+  writeFileSync(join(repo, filename), mainLines.join(''))
+  git('add', filename)
+  git('commit', '-m', 'parallel PR landed')
+  const parallelCommit = git('rev-parse', 'HEAD')
+  writeFileSync(join(repo, 'parallel.txt'), 'second parallel PR\n')
+  git('add', 'parallel.txt')
+  git('commit', '-m', 'second parallel PR landed')
+  const secondParallelCommit = git('rev-parse', 'HEAD')
+  const mergedLines = mainLines.slice()
+  mergedLines[2] = taskLines[2]
+  if (scenario === 'wrong landed patch' || scenario === 'locally replaced landing') {
+    mergedLines[2] = 'actual landing omitted the task change\n'
+  }
+  writeFileSync(join(repo, filename), mergedLines.join(''))
+  git('add', filename)
+  git('commit', '-m', 'squashed task PR')
+  const merge = git('rev-parse', 'HEAD')
+  if (scenario === 'merge only on a side parent' || scenario === 'locally grafted first parent') {
+    const sideTarget = join(repo, '.worktrees/side-target')
+    git('worktree', 'add', '-b', 'agent/side-target', sideTarget, base)
+    git('-C', sideTarget, 'merge', '--no-ff', '--no-edit', '--strategy=ours', merge)
+    git('-C', sideTarget, 'push', 'origin', 'HEAD:main')
+    if (scenario === 'locally grafted first parent') {
+      const tip = git('-C', sideTarget, 'rev-parse', 'HEAD')
+      const graftFile = git('rev-parse', '--path-format=absolute', '--git-path', 'info/grafts')
+      mkdirSync(dirname(graftFile), { recursive: true })
+      writeFileSync(graftFile, `${tip} ${merge} ${base}\n`)
+      assert.equal(git('rev-parse', `${tip}^1`), merge)
+    }
+  } else if (scenario !== 'merge absent from remote target') {
+    git('push', 'origin', 'main')
+  }
+  if (scenario === 'locally replaced landing') {
+    const expectedTree = git('merge-tree', '--write-tree', secondParallelCommit, head)
+    const localReplacement = git('commit-tree', expectedTree, '-p', secondParallelCommit, '-m', 'local replacement')
+    git('replace', merge, localReplacement)
+  }
+  if (scenario === 'valid SSH remote' || scenario === 'valid SSH over 443') {
+    const sshUrl = scenario === 'valid SSH over 443'
+      ? 'ssh://git@ssh.github.com:443/example/fixture.git'
+      : 'git@github.com:example/fixture.git'
+    git('config', '--add', `url.${join(fixture, 'origin.git')}.insteadOf`, sshUrl)
+    git('remote', 'set-url', 'origin', sshUrl)
+  }
+
+  const baseRepository = scenario === 'foreign PR only' ? 'other/fixture' : 'example/fixture'
+  const parallel = [[parallelCommit, baseRepository, 'main', 80]]
+  if (scenario !== 'missing parallel PR') {
+    const targetRepository = scenario === 'parallel PR in another repository' ? 'other/fixture' : baseRepository
+    const targetBranch = scenario === 'parallel PR on another base' ? 'release' : 'main'
+    parallel.push([secondParallelCommit, targetRepository, targetBranch, 81])
+  }
+  mockCleanupPr(bin, {
+    branch: cleanupBranch,
+    head: scenario === 'wrong PR head' ? base : head,
+    merge,
+    parallel,
+    apiStatus: scenario === 'parallel lookup failed' ? 42 : 0,
+    targetStatus: scenario === 'foreign PR only' ? 44 : 0,
+    number: 82,
+  })
+
+  if (scenario === 'detached at landed commit' || scenario === 'branch checked out elsewhere') {
+    git('-C', worktree, 'switch', '--detach', merge)
+    if (scenario === 'branch checked out elsewhere') {
+      git('worktree', 'add', join(repo, '.worktrees/branch-in-use'), cleanupBranch)
+    }
+  }
+  if (scenario === 'locked worktree') git('worktree', 'lock', worktree)
+  if (scenario === 'dirty worktree') {
+    git('config', 'status.showUntrackedFiles', 'no')
+    writeFileSync(join(worktree, 'unsaved.md'), 'retain this draft\n')
+  }
+  if (scenario === 'Git refuses branch deletion') git('branch', '--unset-upstream', cleanupBranch)
+
+  const run = (action, flags = ['--pr', '82'], extraEnv = {}) => {
+    const args = ['scripts/worktree.sh', action]
+    if (action !== 'clean') args.push('squashed-feature')
+    return spawnSync('/bin/bash', args.concat(flags), {
+      cwd: repo,
+      encoding: 'utf8',
+      env: Object.assign({}, process.env, {
+        PATH: `${bin}:${process.env.PATH}`,
+        GH_REPO: scenario === 'foreign PR only' || scenario === 'valid SSH remote' ? 'other/fixture' : undefined,
+        OMNIMUX_SAG_INDEX: '0',
+        OMNIMUX_DEV_SNAPSHOT: join(fixture, 'absent-dev'),
+      }, extraEnv),
+    })
+  }
+  return { git, bin, worktree, head, filename, run }
+}
+
+function assertSquashCleanup(t, action, scenario, rejection) {
+  const { git, worktree, head, filename, run } = squashedCleanupFixture(t, scenario)
+  const result = run(action)
+  assert.equal(result.status, rejection ? 1 : 0, `${result.stdout}\n${result.stderr}`)
+  if (!rejection) {
+    assert.equal(existsSync(worktree), false)
+    assert.equal(git('branch', '--list', cleanupBranch), '')
+    assert.doesNotMatch(git('worktree', 'list', '--porcelain'), /squashed-feature/)
+  } else {
+    assert.match(result.stderr, rejection)
+    assert.equal(existsSync(join(worktree, filename)), true)
+    assert.equal(git('rev-parse', `refs/heads/${cleanupBranch}`), head)
+    assert.match(git('worktree', 'list', '--porcelain'), /squashed-feature/)
+    assert.doesNotMatch(result.stdout, /全链路闭环完成|done: squashed-feature removed/)
+  }
+}
+
+test('verified squash cleanup (ship): valid same-file parallel PR', (t) =>
+  assertSquashCleanup(t, 'ship', 'valid same-file parallel PR'))
+test('verified squash cleanup (remove): valid same-file parallel PR', (t) =>
+  assertSquashCleanup(t, 'remove', 'valid same-file parallel PR'))
+test('verified squash cleanup (remove): valid SSH remote', (t) =>
+  assertSquashCleanup(t, 'remove', 'valid SSH remote'))
+test('verified squash cleanup (remove): valid SSH over 443', (t) =>
+  assertSquashCleanup(t, 'remove', 'valid SSH over 443'))
+test('verified squash cleanup (remove): detached at landed commit', (t) =>
+  assertSquashCleanup(t, 'remove', 'detached at landed commit'))
+test('verified squash cleanup (ship): wrong landed patch', (t) =>
+  assertSquashCleanup(t, 'ship', 'wrong landed patch', /landed tree does not match its replay/))
+test('verified squash cleanup (remove): wrong landed patch', (t) =>
+  assertSquashCleanup(t, 'remove', 'wrong landed patch', /landed tree does not match its replay/))
+test('verified squash cleanup (remove): checks actual landing despite local Git replacements', (t) =>
+  assertSquashCleanup(t, 'remove', 'locally replaced landing', /landed tree does not match its replay/))
+test('verified squash cleanup (ship): conflicting replay', (t) =>
+  assertSquashCleanup(t, 'ship', 'conflicting replay', /cannot replay .* without conflicts/))
+test('verified squash cleanup (remove): omitted gitlink', (t) =>
+  assertSquashCleanup(t, 'remove', 'omitted gitlink', /landed tree does not match its replay/))
+test('verified squash cleanup (ship): missing parallel PR', (t) =>
+  assertSquashCleanup(t, 'ship', 'missing parallel PR', /cannot attribute first-parent commit/))
+test('verified squash cleanup (remove): parallel PR on another base', (t) =>
+  assertSquashCleanup(t, 'remove', 'parallel PR on another base', /cannot attribute first-parent commit/))
+test('verified squash cleanup (remove): parallel PR in another repository', (t) =>
+  assertSquashCleanup(t, 'remove', 'parallel PR in another repository', /cannot attribute first-parent commit/))
+test('verified squash cleanup (remove): parallel lookup failed', (t) =>
+  assertSquashCleanup(t, 'remove', 'parallel lookup failed', /cannot verify merged parallel PR/))
+test('verified squash cleanup (remove): wrong PR head', (t) =>
+  assertSquashCleanup(t, 'remove', 'wrong PR head', /does not match the final head of PR/))
+test('verified squash cleanup (remove): merge absent from remote target', (t) =>
+  assertSquashCleanup(t, 'remove', 'merge absent from remote target', /not in origin\/main/))
+test('verified squash cleanup (remove): merge only on a side parent', (t) =>
+  assertSquashCleanup(t, 'remove', 'merge only on a side parent', /outside the target first-parent history/))
+test('verified squash cleanup (remove): rejects locally grafted first-parent history', (t) =>
+  assertSquashCleanup(t, 'remove', 'locally grafted first parent', /local Git grafts prevent verification/))
+test('verified squash cleanup (remove): foreign PR only', (t) =>
+  assertSquashCleanup(t, 'remove', 'foreign PR only', /cannot read PR #82/))
+test('verified squash cleanup (remove): branch checked out elsewhere', (t) =>
+  assertSquashCleanup(t, 'remove', 'branch checked out elsewhere', /cannot confirm the detached task owns/))
+test('verified squash cleanup (ship): locked worktree', (t) =>
+  assertSquashCleanup(t, 'ship', 'locked worktree', /Git could not remove/))
+test('verified squash cleanup (remove): locked worktree', (t) =>
+  assertSquashCleanup(t, 'remove', 'locked worktree', /Git could not remove/))
+test('verified squash cleanup (remove): dirty worktree', (t) =>
+  assertSquashCleanup(t, 'remove', 'dirty worktree', /uncommitted changes/))
+
+test('verified squash cleanup: clean retains locked work and continues with other merged tasks', (t) => {
+  const { repo, bin, git } = createFixture(t, { withContract: false })
+  const locked = join(repo, '.worktrees/a-locked')
+  const ready = join(repo, '.worktrees/b-ready')
+  const prs = []
+  for (const [number, branch, path] of [[83, 'agent/a-locked', locked], [84, 'agent/b-ready', ready]]) {
+    git('worktree', 'add', '-b', branch, path)
+    writeFileSync(join(path, 'feature.txt'), `${branch}\n`)
+    git('-C', path, 'add', 'feature.txt')
+    git('-C', path, 'commit', '-m', branch)
+    git('merge', '--ff-only', branch)
+    prs.push({ number, branch, head: git('rev-parse', 'HEAD') })
+  }
+  git('push', 'origin', 'main')
+  mockCleanupPr(bin, prs)
+  git('worktree', 'lock', locked)
+  const result = spawnSync('/bin/bash', ['scripts/worktree.sh', 'clean'], {
+    cwd: repo,
+    encoding: 'utf8',
+    env: Object.assign({}, process.env, { PATH: `${bin}:${process.env.PATH}`, OMNIMUX_SAG_INDEX: '0' }),
+  })
+  assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
+  assert.equal(existsSync(locked), true)
+  assert.match(git('branch', '--list', 'agent/a-locked'), /agent\/a-locked/)
+  assert.equal(existsSync(ready), false)
+  assert.equal(git('branch', '--list', 'agent/b-ready'), '')
+})
+
+test('verified squash cleanup: batch clean discovers and verifies an actual squash merge', (t) => {
+  const { git, worktree, run } = squashedCleanupFixture(t, 'valid same-file parallel PR')
+  const result = run('clean', [])
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+  assert.match(result.stdout, /replay matches the landed tree/)
+  assert.equal(existsSync(worktree), false)
+  assert.equal(git('branch', '--list', cleanupBranch), '')
+})
+
+function assertNestedWorktreesPreserved(t, separateRepository) {
+  for (const action of ['remove', 'ship', 'clean']) {
+    const { git, worktree, head, run } = squashedCleanupFixture(t, 'valid same-file parallel PR')
+    const childGit = separateRepository ? createFixture(t, { withContract: false }).git : git
+    const nested = join(worktree, '.worktrees', 'child "draft"')
+    const childBranch = 'agent/nested-draft'
+    childGit('worktree', 'add', '-b', childBranch, nested)
+    const childHead = childGit('-C', nested, 'rev-parse', 'HEAD')
+    writeFileSync(join(nested, 'unsaved.txt'), 'child draft\n')
+    assert.equal(git('-C', worktree, 'status', '--porcelain'), '')
+
+    const result = run(action, action === 'clean' ? [] : undefined)
+    assert.equal(result.status, 1, `${action}: ${result.stdout}\n${result.stderr}`)
+    assert.match(result.stderr, separateRepository ? /contains a nested Git checkout/ : /contains a registered worktree/)
+    assert.equal(readFileSync(join(nested, 'unsaved.txt'), 'utf8'), 'child draft\n')
+    assert.ok(git('worktree', 'list', '--porcelain', '-z').split('\0').includes(`worktree ${realpathSync(worktree)}`))
+    assert.ok(childGit('worktree', 'list', '--porcelain', '-z').split('\0').includes(`worktree ${realpathSync(nested)}`))
+    assert.equal(git('rev-parse', `refs/heads/${cleanupBranch}`), head)
+    assert.equal(childGit('rev-parse', `refs/heads/${childBranch}`), childHead)
+  }
+}
+
+test('verified squash cleanup: preserves nested worktrees and both branches', (t) =>
+  assertNestedWorktreesPreserved(t, false))
+test('verified squash cleanup: preserves a nested Git worktree from another repository', (t) =>
+  assertNestedWorktreesPreserved(t, true))
+
+test('verified squash cleanup: ship --keep-worktree accepts a task containing a nested worktree', (t) => {
+  const { git, worktree, head, run } = squashedCleanupFixture(t, 'valid same-file parallel PR')
+  const nested = join(worktree, '.worktrees', 'child-draft')
+  git('worktree', 'add', '-b', 'agent/nested-draft', nested)
+  writeFileSync(join(nested, 'unsaved.txt'), 'child draft\n')
+  const result = run('ship', ['--pr', '82', '--keep-worktree'])
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+  assert.equal(git('rev-parse', `refs/heads/${cleanupBranch}`), head)
+  assert.equal(readFileSync(join(nested, 'unsaved.txt'), 'utf8'), 'child draft\n')
+})
+
+test('verified squash cleanup: batch clean retains an independently landed nested task', (t) => {
+  const { repo, bin, git } = createFixture(t, { withContract: false })
+  const parent = join(repo, '.worktrees', 'parent-task')
+  const child = join(parent, '.worktrees', 'child-task')
+  const tasks = [
+    { path: parent, branch: 'agent/parent-task', number: 85, filename: 'parent.txt' },
+    { path: child, branch: 'agent/child-task', number: 86, filename: 'child.txt' },
+  ]
+  for (const task of tasks) {
+    git('worktree', 'add', '-b', task.branch, task.path)
+    writeFileSync(join(task.path, task.filename), `${task.branch}\n`)
+    git('-C', task.path, 'add', task.filename)
+    git('-C', task.path, 'commit', '-m', task.branch)
+    git('-C', task.path, 'push', '-u', 'origin', task.branch)
+    task.head = git('-C', task.path, 'rev-parse', 'HEAD')
+  }
+  for (const task of tasks) {
+    git('merge', '--squash', task.branch)
+    git('commit', '-m', `squash merge ${task.branch}`)
+    task.merge = git('rev-parse', 'HEAD')
+  }
+  git('push', 'origin', 'main')
+  tasks[1].parallel = [[tasks[0].merge, 'example/fixture', 'main', tasks[0].number]]
+  mockCleanupPr(bin, tasks)
+  const draft = join(child, '.worktrees', 'ignored-draft.txt')
+  mkdirSync(dirname(draft), { recursive: true })
+  writeFileSync(draft, 'child draft\n')
+  assert.equal(git('-C', child, 'status', '--porcelain'), '')
+
+  const result = spawnSync('/bin/bash', ['scripts/worktree.sh', 'clean'], {
+    cwd: repo,
+    encoding: 'utf8',
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, OMNIMUX_SAG_INDEX: '0' },
+  })
+  assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
+  assert.match(result.stderr, /contains a registered worktree/)
+  assert.equal(existsSync(draft), true, 'batch clean must not remove the nested task separately')
+  assert.equal(readFileSync(draft, 'utf8'), 'child draft\n')
+  const registered = git('worktree', 'list', '--porcelain', '-z').split('\0')
+  for (const { path, branch, head } of tasks) {
+    assert.ok(registered.includes(`worktree ${realpathSync(path)}`))
+    assert.equal(git('rev-parse', `refs/heads/${branch}`), head)
+  }
+})
+
+test('verified squash cleanup: retains changes held by an in-progress merge autostash', (t) => {
+  const { git, worktree, head, filename, run } = squashedCleanupFixture(t, 'valid same-file parallel PR')
+  const tree = git('-C', worktree, 'rev-parse', 'HEAD^{tree}')
+  const side = git('-C', worktree, 'commit-tree', tree, '-p', head, '-m', 'local merge target')
+  const localEdit = 'pending task edits\n'
+  writeFileSync(join(worktree, filename), localEdit)
+  git('-C', worktree, 'merge', '--no-ff', '--no-commit', '--autostash', side)
+  assert.equal(git('-C', worktree, 'status', '--porcelain'), '')
+  const autostash = git('-C', worktree, 'rev-parse', '--verify', 'MERGE_AUTOSTASH')
+
+  const result = run('remove')
+  assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
+  assert.match(result.stderr, /in-progress git operation/)
+  assert.match(git('worktree', 'list', '--porcelain'), /squashed-feature/)
+  assert.equal(git('rev-parse', `refs/heads/${cleanupBranch}`), head)
+  assert.equal(git('-C', worktree, 'rev-parse', '--verify', 'MERGE_AUTOSTASH'), autostash)
+  git('-C', worktree, 'merge', '--abort')
+  assert.equal(readFileSync(join(worktree, filename), 'utf8'), localEdit)
+})
+
+function prepareNotesMerge({ git, worktree, head }) {
+  git('-C', worktree, 'notes', '--ref=commits', 'add', '-m', 'shared note', head)
+  git('update-ref', 'refs/notes/parallel', git('rev-parse', 'refs/notes/commits'))
+  git('-C', worktree, 'notes', '--ref=commits', 'add', '-f', '-m', 'task note', head)
+  git('-C', worktree, 'notes', '--ref=parallel', 'add', '-f', '-m', 'parallel note', head)
+  const notes = git('-C', worktree, 'rev-parse', '--path-format=absolute', '--git-path', 'NOTES_MERGE_WORKTREE')
+  return join(notes, head)
+}
+
+function assertNotesMergeRetained({ git, worktree, head }, result, resolution) {
+  assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
+  assert.match(result.stderr, /in-progress git operation \(NOTES_MERGE_/)
+  assert.equal(readFileSync(resolution, 'utf8'), 'manually resolved note\n')
+  assert.equal(git('rev-parse', `refs/heads/${cleanupBranch}`), head)
+  git('-C', worktree, 'notes', '--ref=commits', 'merge', '--commit')
+  assert.equal(git('-C', worktree, 'notes', '--ref=commits', 'show', head), 'manually resolved note')
+}
+
+test('verified squash cleanup: preserves an unresolved Git notes merge', (t) => {
+  const f = squashedCleanupFixture(t, 'valid same-file parallel PR')
+  const { git, worktree, run } = f
+  const resolution = prepareNotesMerge(f)
+  const conflict = spawnSync('git', ['-C', worktree, 'notes', '--ref=commits', 'merge', 'parallel'], { encoding: 'utf8' })
+  assert.equal(conflict.status, 1, `${conflict.stdout}\n${conflict.stderr}`)
+  assert.equal(existsSync(resolution), true)
+  writeFileSync(resolution, 'manually resolved note\n')
+  assert.equal(git('-C', worktree, 'status', '--porcelain'), '')
+  assertNotesMergeRetained(f, run('remove'), resolution)
+})
+
+test('verified squash cleanup: rechecks Git operation state after scanning the worktree', (t) => {
+  const f = squashedCleanupFixture(t, 'valid same-file parallel PR')
+  const resolution = prepareNotesMerge(f)
+  const findExecutable = execFileSync('/bin/sh', ['-c', 'command -v find'], { encoding: 'utf8' }).trim()
+  const shim = `#!/bin/sh
+"$WORKTREE_TEST_REAL_FIND" "$@" || exit $?
+git -C "$1" notes --ref=commits merge parallel >/dev/null 2>&1
+[ "$?" -eq 1 ] || exit 2
+printf '%s\\n' 'manually resolved note' > "$WORKTREE_TEST_NOTES_RESOLUTION"
+`
+  writeFileSync(join(f.bin, 'find'), shim, { mode: 0o755 })
+  const result = f.run('remove', undefined, {
+    WORKTREE_TEST_REAL_FIND: findExecutable,
+    WORKTREE_TEST_NOTES_RESOLUTION: resolution,
+  })
+  assertNotesMergeRetained(f, result, resolution)
+})
+
+function assertIndexFlagPreserved(t, flag) {
+  const { git, worktree, head, filename, run } = squashedCleanupFixture(t, 'valid same-file parallel PR')
+  git('-C', worktree, 'update-index', flag, '--', filename)
+  writeFileSync(join(worktree, filename), 'local edit hidden by Git status\n')
+  assert.equal(git('-C', worktree, 'status', '--porcelain'), '')
+
+  const result = run('remove')
+  assert.equal(result.status, 1, `${flag}: ${result.stdout}\n${result.stderr}`)
+  assert.match(result.stderr, /index flag prevents checking/)
+  assert.equal(readFileSync(join(worktree, filename), 'utf8'), 'local edit hidden by Git status\n')
+  assert.match(git('worktree', 'list', '--porcelain'), /squashed-feature/)
+  assert.equal(git('rev-parse', `refs/heads/${cleanupBranch}`), head)
+}
+
+test('verified squash cleanup: preserves tracked edits hidden by assume-unchanged', (t) =>
+  assertIndexFlagPreserved(t, '--assume-unchanged'))
+test('verified squash cleanup: preserves tracked edits hidden by skip-worktree', (t) =>
+  assertIndexFlagPreserved(t, '--skip-worktree'))
+
+test('verified squash cleanup: retains a sparse checkout with a hidden deletion inside its cone', (t) => {
+  const { git, worktree, head, filename, run } = squashedCleanupFixture(t, 'sparse checkout')
+  git('-C', worktree, 'sparse-checkout', 'set', '--cone', 'scripts')
+  assert.match(git('-C', worktree, 'ls-files', '-v', '--', filename), /^H /)
+  git('-C', worktree, 'update-index', '--skip-worktree', '--', filename)
+  rmSync(join(worktree, filename))
+  assert.equal(git('-C', worktree, 'status', '--porcelain'), '')
+  assert.match(git('-C', worktree, 'ls-files', '-v', '--', filename), /^S /)
+
+  const result = run('remove')
+  assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
+  assert.match(result.stderr, /sparse rules include the missing index path/)
+  assert.match(git('worktree', 'list', '--porcelain'), /squashed-feature/)
+  assert.equal(git('rev-parse', `refs/heads/${cleanupBranch}`), head)
+  assert.equal(existsSync(join(worktree, filename)), false)
+})
+
+test('verified squash cleanup: removes a clean sparse checkout with omitted files', (t) => {
+  const { git, worktree, run } = squashedCleanupFixture(t, 'sparse checkout')
+  git('-C', worktree, 'sparse-checkout', 'set', '--cone', 'scripts')
+  assert.equal(existsSync(join(worktree, 'excluded', 'tracked.txt')), false)
+  assert.match(git('-C', worktree, 'ls-files', '-v', '--', 'excluded/tracked.txt'), /^S /)
+
+  const result = run('remove')
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+  assert.equal(existsSync(worktree), false)
+  assert.equal(git('branch', '--list', cleanupBranch), '')
+})
+
+test('verified squash cleanup: sparse omissions are checked when Git lacks check-rules', (t) => {
+  const gitExecutable = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+  for (const hiddenDeletion of [false, true]) {
+    const { git, bin, worktree, head, filename, run } = squashedCleanupFixture(t, 'sparse checkout')
+    git('-C', worktree, 'sparse-checkout', 'set', '--cone', 'scripts')
+    if (hiddenDeletion) {
+      git('-C', worktree, 'update-index', '--skip-worktree', '--', filename)
+      rmSync(join(worktree, filename))
+    }
+    const shim = `#!/bin/sh
+case "$*" in
+  *'sparse-checkout check-rules '*) exit 129 ;;
+esac
+exec "$WORKTREE_TEST_REAL_GIT" "$@"
+`
+    writeFileSync(join(bin, 'git'), shim, { mode: 0o755 })
+    assert.equal(git('-C', worktree, 'status', '--porcelain'), '')
+    const result = run('remove', undefined, { WORKTREE_TEST_REAL_GIT: gitExecutable })
+
+    assert.equal(result.status, hiddenDeletion ? 1 : 0, `${result.stdout}\n${result.stderr}`)
+    assert.equal(existsSync(worktree), hiddenDeletion)
+    if (hiddenDeletion) {
+      assert.match(result.stderr, /sparse rules include the missing index path/)
+      assert.equal(git('rev-parse', `refs/heads/${cleanupBranch}`), head)
+    } else {
+      assert.equal(git('branch', '--list', cleanupBranch), '')
+    }
+  }
+})
+
+function parkWorktreeWithIndex({ fixture, repo, git }) {
+  const worktree = join(repo, '.worktrees/temporarily-unavailable')
+  const parked = join(fixture, 'parked-worktree')
+  git('worktree', 'add', '-b', 'agent/temporarily-unavailable', worktree)
+  const head = git('-C', worktree, 'rev-parse', 'HEAD')
+  const gitdir = git('-C', worktree, 'rev-parse', '--absolute-git-dir')
+  writeFileSync(join(worktree, 'saved.txt'), 'staged content\n')
+  git('-C', worktree, 'add', 'saved.txt')
+  writeFileSync(join(worktree, 'saved.txt'), 'unstaged content\n')
+  renameSync(worktree, parked)
+  const expired = new Date('2020-01-01T00:00:00Z')
+  utimesSync(join(gitdir, 'gitdir'), expired, expired)
+  utimesSync(join(gitdir, 'index'), expired, expired)
+  return { worktree, parked, gitdir, head }
+}
+
+function assertParkedWorktreeRetained(git, { worktree, parked, gitdir, head }) {
+  assert.match(git('worktree', 'list', '--porcelain'), /temporarily-unavailable/)
+  assert.equal(existsSync(join(gitdir, 'index')), true, 'the registered staging index must survive')
+  assert.equal(git('rev-parse', 'refs/heads/agent/temporarily-unavailable'), head)
+  renameSync(parked, worktree)
+  assert.equal(git('-C', worktree, 'show', ':saved.txt'), 'staged content')
+  assert.equal(readFileSync(join(worktree, 'saved.txt'), 'utf8'), 'unstaged content\n')
+}
+
+function runCleanWithoutPr({ repo, bin }) {
+  mockCleanupPr(bin, [])
+  return spawnSync('/bin/bash', ['scripts/worktree.sh', 'clean'], {
+    cwd: repo,
+    encoding: 'utf8',
+    env: Object.assign({}, process.env, { PATH: `${bin}:${process.env.PATH}`, OMNIMUX_SAG_INDEX: '0' }),
+  })
+}
+
+test('verified squash cleanup: batch clean preserves the index of an unavailable worktree', (t) => {
+  const f = createFixture(t, { withContract: false })
+  const parked = parkWorktreeWithIndex(f)
+  const result = runCleanWithoutPr(f)
+  assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
+  assertParkedWorktreeRetained(f.git, parked)
+})
+
+function enableCleanupAutoMaintenance({ repo, git }) {
+  git('config', 'gc.auto', '1')
+  git('config', 'gc.autoDetach', 'false')
+  git('config', 'gc.worktreePruneExpire', '3.months.ago')
+  git('config', 'maintenance.auto', 'true')
+  git('config', 'maintenance.gc.enabled', 'true')
+  // Git samples loose objects in the 17 fanout to decide whether to run auto-GC.
+  for (const sample of [499, 588, 937, 2079]) {
+    const object = execFileSync('git', ['hash-object', '-w', '--stdin'], {
+      cwd: repo, encoding: 'utf8', input: `maintenance test blob ${sample}`,
+    })
+    assert.match(object, /^17/)
+  }
+}
+
+test('verified squash cleanup: fetch cannot let automatic maintenance prune an unavailable worktree', (t) => {
+  const f = createFixture(t, { withContract: false })
+  const parked = parkWorktreeWithIndex(f)
+  enableCleanupAutoMaintenance(f)
+  const result = runCleanWithoutPr(f)
+  assertParkedWorktreeRetained(f.git, parked)
+  assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
+})
+
+test('verified squash cleanup: fast-forward sync cannot let automatic maintenance prune an unrelated worktree', (t) => {
+  const f = createFixture(t, { withContract: false })
+  const landed = f.mergeFeature('plugin-feature', { 'feature.txt': 'merged\n' })
+  const parked = parkWorktreeWithIndex(f)
+  enableCleanupAutoMaintenance(f)
+  const result = f.ship('plugin-feature', '87', '/bin/bash')
+  assertParkedWorktreeRetained(f.git, parked)
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+  assert.equal(f.git('rev-parse', 'HEAD'), landed.head)
+  assert.equal(existsSync(landed.worktree), false)
+})
+
+test('verified squash cleanup: the materialization source gate retains unavailable worktrees', (t) => {
+  const f = createFixture(t, { withContract: true })
+  const sync = '#!/bin/bash\nsource scripts/sync-main.sh\nassert_omnimux_sync_main "$PWD"\n'
+  const landed = f.mergeFeature('plugin-feature', {
+    'plugins/plugins/omnimux-workflow/package.json': '{"name":"omnimux-workflow","version":"1.0.0"}\n',
+    'plugins/plugins/omnimux-workflow/src/client/index.js': 'export const fixture = true\n',
+    'scripts/sync-to-app.sh': sync,
+  })
+  const parked = parkWorktreeWithIndex(f)
+  enableCleanupAutoMaintenance(f)
+  const result = f.ship('plugin-feature', '88', '/bin/bash')
+
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+  assert.match(result.stdout, /\[materialize=ok\]/)
+  assertParkedWorktreeRetained(f.git, parked)
+  assert.equal(f.git('rev-parse', 'HEAD'), landed.head)
+  assert.equal(existsSync(landed.worktree), false)
+})
+
+test('verified squash cleanup: materializes plugin changes despite a local parent replacement', (t) => {
+  for (const action of ['ship', 'remove']) {
+    const f = createFixture(t, { withContract: true })
+    const mainBase = f.git('rev-parse', 'HEAD')
+    const { head, worktree } = f.mergeFeature('plugin-feature', {
+      'plugins/plugins/omnimux-workflow/package.json': '{"name":"omnimux-workflow","version":"1.0.0"}\n',
+      'plugins/plugins/omnimux-workflow/src/client/index.js': 'export const fixture = true\n',
+    })
+    const tree = f.git('rev-parse', `${head}^{tree}`)
+    const merge = f.git('commit-tree', tree, '-p', mainBase, '-m', 'actual squash merge')
+    f.git('push', 'origin', `${merge}:refs/heads/actual-landing`)
+    execFileSync('git', ['--git-dir', f.remote, 'update-ref', 'refs/heads/main', merge])
+    f.git('fetch', 'origin', 'main')
+    f.git('merge', '--ff-only', 'origin/main')
+    const replacement = f.git('commit-tree', tree, '-p', head, '-m', 'locally replaced parent')
+    f.git('replace', merge, replacement)
+    assert.equal(f.git('rev-parse', `${merge}^1`), head)
+    mockCleanupPr(f.bin, { branch: 'agent/plugin-feature', number: 89, head, merge })
+    const result = spawnSync('/bin/bash', ['scripts/worktree.sh', action, 'plugin-feature', '--pr', '89'], {
+      cwd: f.repo,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${f.bin}:${process.env.PATH}`,
+        OMNIMUX_SAG_INDEX: '0',
+        OMNIMUX_DEV_SNAPSHOT: join(f.fixture, 'absent-dev'),
+      },
+    })
+
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+    assert.match(readFileSync(join(f.repo, 'sync_receipt.txt'), 'utf8'), /SYNC_CALLED: omnimux-workflow/)
+    assert.equal(existsSync(worktree), false)
+    assert.equal(f.git('branch', '--list', 'agent/plugin-feature'), '')
+  }
+})
+
+test('verified squash cleanup: batch clean preserves the SAG index of an unavailable detached worktree', (t) => {
+  const { fixture, repo, bin, git } = createFixture(t, { withContract: false })
+  const worktree = join(repo, '.worktrees/detached-draft')
+  const parked = join(fixture, 'parked-detached')
+  const sagRoot = join(fixture, 'sag-data')
+  const detachedIndex = join(sagRoot, 'detached-index')
+  const orphanIndex = join(sagRoot, 'orphan-index')
+  git('worktree', 'add', '--detach', worktree)
+  const gitdir = git('-C', worktree, 'rev-parse', '--absolute-git-dir')
+  for (const [index, path] of [[detachedIndex, realpathSync(worktree)], [orphanIndex, join(realpathSync(repo), '.worktrees/removed')]]) {
+    mkdirSync(index, { recursive: true })
+    writeFileSync(join(index, 'worktree.path'), `${path}\n`)
+    writeFileSync(join(index, 'repo.root'), `${realpathSync(repo)}\n`)
+  }
+  copyFileSync(join(root, 'scripts/sag-worktree.mjs'), join(repo, 'scripts/sag-worktree.mjs'))
+  writeFileSync(join(bin, 'sag'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+  renameSync(worktree, parked)
+  mockCleanupPr(bin, [])
+  const clean = () => spawnSync('/bin/bash', ['scripts/worktree.sh', 'clean'], {
+    cwd: repo,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH}`,
+      OMNIMUX_SAG_INDEX: '1',
+      OMNIMUX_SAG_GC: '1',
+      SAG_WORKTREE_BIN: '',
+      SAG_WT_HOME: sagRoot,
+    },
+  })
+  const unavailable = clean()
+  assert.equal(existsSync(detachedIndex), true, 'the registered worktree SAG index must survive')
+  assert.equal(unavailable.status, 1, `${unavailable.stdout}\n${unavailable.stderr}`)
+  assert.match(git('worktree', 'list', '--porcelain'), /detached-draft/)
+  assert.equal(existsSync(join(gitdir, 'index')), true)
+
+  renameSync(parked, worktree)
+  const available = clean()
+  assert.equal(available.status, 0, `${available.stdout}\n${available.stderr}`)
+  assert.equal(existsSync(detachedIndex), true)
+  assert.equal(existsSync(orphanIndex), false, 'an unregistered orphan is still collectible')
+})
+
+function assertUnsubmittedWorktreePreserved(t, action) {
+  const { repo, bin, git } = createFixture(t, { withContract: false })
+  const worktree = join(repo, '.worktrees/unsubmitted')
+  git('worktree', 'add', '-b', 'agent/unsubmitted', worktree)
+  const head = git('rev-parse', 'origin/main')
+  mockCleanupPr(bin, [])
+  const args = action === 'remove' ? ['unsubmitted'] : []
+  const result = spawnSync('/bin/bash', ['scripts/worktree.sh', action].concat(args), {
+    cwd: repo,
+    encoding: 'utf8',
+    env: Object.assign({}, process.env, { PATH: `${bin}:${process.env.PATH}`, OMNIMUX_SAG_INDEX: '0' }),
+  })
+  assert.equal(result.status, action === 'remove' ? 1 : 0, `${result.stdout}\n${result.stderr}`)
+  assert.equal(existsSync(worktree), true)
+  assert.equal(git('rev-parse', 'refs/heads/agent/unsubmitted'), head)
+  assert.match(result.stderr, /no unique merged PR/)
+}
+
+test('verified squash cleanup: unsubmitted task at the remote tip survives remove', (t) =>
+  assertUnsubmittedWorktreePreserved(t, 'remove'))
+test('verified squash cleanup: unsubmitted task at the remote tip survives batch clean', (t) =>
+  assertUnsubmittedWorktreePreserved(t, 'clean'))
+
+test('verified squash cleanup: a Git branch -d refusal leaves the branch and reports incomplete cleanup', (t) => {
+  const { git, worktree, head, run } = squashedCleanupFixture(t, 'Git refuses branch deletion')
+  const result = run('remove')
+  assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
+  assert.equal(existsSync(worktree), false)
+  assert.equal(git('rev-parse', `refs/heads/${cleanupBranch}`), head)
+  assert.match(result.stderr, /retained branch|branch.*retained/i)
+})
+
+function assertDestructiveFlagRejected(t, flag) {
+  const { git, worktree, head, filename, run } = squashedCleanupFixture(t, 'valid same-file parallel PR')
+  const result = run('remove', [flag])
+  assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
+  assert.equal(existsSync(join(worktree, filename)), true)
+  assert.equal(git('rev-parse', `refs/heads/${cleanupBranch}`), head)
+}
+
+test('verified squash cleanup: rejects destructive --force', (t) => assertDestructiveFlagRejected(t, '--force'))
+test('verified squash cleanup: rejects destructive --discard', (t) => assertDestructiveFlagRejected(t, '--discard'))
+test('verified squash cleanup: rejects destructive --abandon', (t) => assertDestructiveFlagRejected(t, '--abandon'))

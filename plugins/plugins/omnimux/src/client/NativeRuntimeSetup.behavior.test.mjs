@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import fc from 'fast-check'
 import React, { act } from 'react'
 import { JSDOM } from 'jsdom'
 
@@ -27,6 +28,7 @@ const ZH = {
   'runtime.key': '使用自己的 Key',
   'runtime.keyHint': '使用自己的 API Key',
   'runtime.skip': '暂时跳过',
+  'runtime.back': '返回',
   'runtime.noAgents': '暂无可用 Agent',
   'runtime.scan': '扫描',
   'runtime.scanning': '扫描中…',
@@ -35,6 +37,7 @@ const ZH = {
   'runtime.cliHeader': '已安装的本地 Agent',
   'runtime.cliCountInstalled': '{installed}/{known} 已安装',
   'runtime.continue': '继续',
+  'runtime.save': '保存',
   'runtime.testingConnection': '测试连接中…',
   'runtime.modelLabel': '模型',
   'runtime.cliDefaultSetting': '默认',
@@ -48,6 +51,12 @@ const ZH = {
   'runtime.responseUnconfirmed': '配置响应未确认',
   'runtime.error': '操作失败',
   'runtime.badgeConnected': '已连接',
+  'runtime.badgeConnectionPending': '待连接',
+  'runtime.retryConnection': '重试连接',
+  'runtime.connectChat': '连接主聊天',
+  'runtime.setChatDefault': '设为聊天默认',
+  'runtime.composerModelsUnavailable': '主聊天暂无可选模型，请重试连接。',
+  'runtime.composerDefaultUnavailable': '无法保存主聊天默认模型，请重试。',
   'runtime.badgeCliReady': '可复用本机登录',
   'runtime.badgeOAuth': '账号授权',
   'runtime.badgeCliOnly': '仅本机 CLI',
@@ -64,6 +73,7 @@ const ZH = {
   'runtime.oauthManualPlaceholder': '粘贴回调链接或授权码',
   'runtime.oauthManualSubmit': '提交',
   'runtime.oauthCancel': '取消',
+  'runtime.oauthDisconnectCta': '断开连接',
   'runtime.oauthOpenPage': '打开授权页',
   'runtime.oauthCopyUrl': '复制链接',
   'runtime.oauthWaitingBrowser': '等待浏览器完成授权',
@@ -131,7 +141,7 @@ function createScope(values = {}, user = {}) {
   }
 }
 
-function installFetch({ agents = [], beforeAgentCheck, onAgentsRequest, modeError = '', onMode, oauthHandlers = null, signedIn = false } = {}) {
+function installFetch({ agents = [], beforeAgentCheck, onAgentsRequest, modeError = '', onMode, oauthHandlers = null, signedIn = false, onAgentSelect, onAgentImport } = {}) {
   const calls = []
   let agentScanCount = 0
   globalThis.fetch = async (path, init = {}) => {
@@ -147,13 +157,17 @@ function installFetch({ agents = [], beforeAgentCheck, onAgentsRequest, modeErro
     }
     if (path === '/omnimux/agents/select') {
       if (body.checkOnly) await beforeAgentCheck?.()
+      else if (onAgentSelect) return onAgentSelect(body)
       return Response.json({ ok: true })
     }
-    if (path === '/omnimux/agents/import-auth') return { ok: true, status: 200, json: async () => ({ ok: true, connected: true, source: 'cli-import', providerId: 'openai-codex', models: ['gpt-6.1-sol'], defaultModel: 'gpt-6.1-sol' }) }
+    if (path === '/omnimux/agents/import-auth') {
+      if (onAgentImport) return onAgentImport(body)
+      return Response.json({ ok: true, connected: true, source: 'cli-import', providerId: 'openai-codex', models: ['gpt-6.1-sol'], defaultModel: 'gpt-6.1-sol' })
+    }
     if (path === '/omnimux/agents/oauth/start' && oauthHandlers?.start) return { ok: true, status: 200, json: async () => oauthHandlers.start(body) }
     if (path.startsWith('/omnimux/agents/oauth/status') && oauthHandlers?.status) return { ok: true, status: 200, json: async () => oauthHandlers.status(path) }
     if (path === '/omnimux/agents/oauth/submit' && oauthHandlers?.submit) return { ok: true, status: 200, json: async () => oauthHandlers.submit(body) }
-    if (path === '/omnimux/agents/oauth/cancel') return { ok: true, status: 200, json: async () => ({ ok: true, cancelled: true }) }
+    if (path === '/omnimux/agents/oauth/cancel') return Response.json(oauthHandlers?.cancel?.(body) ?? { ok: true, cancelled: true })
     if (path === '/omnimux/agents/login') return { ok: true, status: 200, json: async () => ({ ok: true, launched: true, mode: 'background' }) }
     if (path === '/omnimux/byok/config' && init.method === 'PUT') return { ok: true, status: 200, json: async () => ({ saved: true, revision: 2 }) }
     if (path === '/omnimux/byok/config') return { ok: true, status: 200, json: async () => ({ revision: 1 }) }
@@ -307,6 +321,44 @@ test('renders the native dialog for first-run login and the workbench dialog for
   }
 })
 
+test('closing or cancelling a first-run dialog restores focus to the reenabled sign-in button', async () => {
+  // For a first-run prompt or a failed authorization, dismissing with either visible control restores sign-in focus.
+  const opening = fc.constantFrom('prompt', 'failed')
+  const dismissal = fc.constantFrom('close', 'cancel')
+  await fc.assert(fc.asyncProperty(opening, dismissal, async (phase, control) => {
+    const calls = installFetch()
+    const fetchFromHost = globalThis.fetch
+    globalThis.fetch = async (path, init) => path === '/omnimux/auth/login'
+      ? Response.json({ error: 'device service unavailable' }, { status: 503 })
+      : fetchFromHost(path, init)
+    const { document, root } = await renderSetup({}, { withLoginGate: true })
+    try {
+      const signIn = byText(document, '登录 OmniMux')
+      await click(signIn)
+      const dialog = document.querySelector('[role="dialog"][aria-label="登录 OmniMux"]')
+      assert.ok(dialog)
+      assert.equal(signIn.disabled, true)
+      if (phase === 'failed') {
+        await click(byText(dialog, '打开授权页'))
+        assert.ok(dialog.querySelector('[role="alert"]'))
+      }
+
+      const button = control === 'close' ? dialog.querySelector('button[aria-label="关闭"]') : byText(dialog, '取消')
+      button.focus()
+      assert.equal(document.activeElement === button, true, 'dismissal control must receive focus')
+      await click(button)
+      assert.equal(dialog.isConnected, false)
+      assert.equal(signIn.disabled, false)
+      assert.equal(document.activeElement === signIn, true, 'dismissal must restore sign-in focus after reenable')
+      assert.equal(calls.some(call => call.path === '/omnimux/runtime/mode'), false)
+    } finally {
+      await act(async () => { root.unmount() })
+      resetAuthGate()
+      document.defaultView.close()
+    }
+  }), { seed: 1498, numRuns: 8, examples: [['failed', 'close'], ['prompt', 'cancel']] })
+})
+
 test('keeps sign-in and skip available when the native handoff cannot read model settings', async () => {
   for (const [status, finished] of [['loading', true], ['unavailable', false]]) {
     const calls = installFetch()
@@ -350,6 +402,47 @@ test('keeps the handoff visible when the signed-in user cannot save a model sour
   }
 })
 
+test('unreadable model settings and rejected writes leave a recoverable first-run handoff', async () => {
+  // For a signed-in first run with unreadable settings, writes must be conditional and rejection must leave retry and skip available.
+  const readStatus = fc.constantFrom('loading', 'unavailable')
+  const writeStatus = fc.constantFrom(400, 503)
+  const recovery = fc.constantFrom('retry', 'skip')
+  await fc.assert(fc.asyncProperty(readStatus, writeStatus, recovery, async (status, failure, next) => {
+    installFetch({ signedIn: true })
+    const fetchFromHost = globalThis.fetch
+    const writes = []
+    globalThis.fetch = async (path, init) => {
+      if (path !== '/omnimux/runtime/mode') return fetchFromHost(path, init)
+      writes.push(JSON.parse(init.body))
+      return writes.length === 1
+        ? Response.json({ error: 'settings write refused' }, { status: failure })
+        : Response.json({ ok: true, mode: 'official' })
+    }
+    const snapshot = { status, value: undefined }
+    const scope = { getSnapshot: () => snapshot, subscribe: () => () => {} }
+    let handoffs = 0
+    const { document, root } = await renderSetup({}, { scope, onRuntimeReady: () => { handoffs++ } })
+    try {
+      const continueButton = byText(document, '继续（已登录）')
+      assert.ok(continueButton && byText(document, '跳过'), 'model settings read must not block recovery actions')
+      await click(continueButton)
+      assert.deepEqual(writes, [{ mode: 'official', ifUnconfigured: true }], 'unreadable settings require a conditional write')
+      assert.equal(document.querySelector('[role="alert"]')?.textContent, 'settings write refused')
+      assert.equal(continueButton.disabled, false)
+      assert.equal(handoffs, 0)
+      await click(next === 'retry' ? continueButton : byText(document, '跳过'))
+      assert.equal(writes.length, next === 'retry' ? 2 : 1)
+      assert.ok(writes.every(write => write.mode === 'official' && write.ifUnconfigured))
+      assert.equal(document.querySelector('[data-omnimux-native-runtime]'), null)
+      assert.equal(handoffs, 1)
+    } finally {
+      globalThis.fetch = fetchFromHost
+      await act(async () => { root.unmount() })
+      document.defaultView.close()
+    }
+  }), { seed: 2493, numRuns: 10, examples: [['unavailable', 400, 'skip'], ['loading', 503, 'retry']] })
+})
+
 test('uses an existing OmniMux session without launching authorization again', async () => {
   const calls = installFetch({ signedIn: true })
   const { document, root } = await renderSetup()
@@ -362,6 +455,10 @@ test('agent scans, selects and tests an installed agent before writing runtimeMo
   const check = Promise.withResolvers()
   const calls = installFetch({
     beforeAgentCheck: () => check.promise,
+    onAgentSelect: (body) => {
+      assert.equal(body.requireComposer, true)
+      return Response.json({ ok: true, composerConnected: true, models: ['sonnet'], defaultModel: 'sonnet' })
+    },
     agents: [
       { id: 'claude', name: 'Claude', installed: true, version: '1.0', auth: { state: 'signed-in' }, models: ['sonnet'] },
       { id: 'codex', name: 'Codex', installed: false },
@@ -387,6 +484,30 @@ test('agent scans, selects and tests an installed agent before writing runtimeMo
   assert.ok(calls.some((call) => call.path === '/omnimux/agents/select' && call.body.checkOnly === undefined))
   assert.ok(calls.some((call) => call.path === '/omnimux/runtime/mode' && call.body.mode === 'agent'))
   await act(async () => { root.unmount() })
+})
+
+
+test('stays in agent setup when the composer catalog is still empty', async () => {
+  const calls = installFetch({
+    agents: [{
+      id: 'codex', name: 'Codex CLI', installed: true, models: ['cli-hint'],
+      subscription: { supported: true, credentialStored: true, connected: false, liveModels: [] },
+    }],
+    onAgentSelect: () => Response.json({ ok: false, error: 'composer-models-unavailable' }, { status: 503 }),
+  })
+  const { document, root } = await renderSetup({})
+  try {
+    await click(byText(document, '本地 Agent'))
+    await click(document.querySelector('.omx-agent-card'))
+    await click(byText(document, '重试连接'))
+    assert.ok(document.querySelector('[data-omnimux-native-runtime]'))
+    assert.ok(document.body.textContent.includes('主聊天暂无可选模型'))
+    assert.equal(calls.some((call) => call.path === '/omnimux/runtime/mode'), false)
+    assert.equal(byText(document, '重试连接').disabled, false)
+  } finally {
+    await act(async () => { root.unmount() })
+    document.defaultView.close()
+  }
 })
 
 test('agent empty state is visible', async () => {
@@ -498,9 +619,37 @@ test('Route 2: imports local signed-in Codex CLI credentials and completes onboa
   assert.ok(importCall)
   assert.equal(importCall.body.id, 'codex')
   assert.equal(importCall.body.model, 'gpt-6.2-sol')
+  assert.equal(importCall.body.onboarding, true)
   assert.ok(calls.some((call) => call.path === '/omnimux/runtime/mode' && call.body.mode === 'agent'))
   assert.equal(document.querySelector('[data-omnimux-native-runtime]'), null)
   await act(async () => { root.unmount() })
+})
+
+test('onboarding keeps the authorization retry available when an import has no selectable chat models', async () => {
+  const row = {
+    id: 'codex', name: 'Codex', installed: true, models: ['local-codex'],
+    subscription: { supported: true, connected: false, cliImport: { importable: true }, liveModels: [] },
+  }
+  const calls = installFetch({
+    onAgentsRequest: () => Response.json({ agents: [row] }),
+    onAgentImport: () => {
+      row.subscription.credentialStored = true
+      return Response.json({ ok: true, connected: false, models: [] })
+    },
+  })
+  const { document, root } = await renderSetup({})
+  try {
+    await click(byText(document, '本地 Agent'))
+    await click(document.querySelector('.omx-agent-card'))
+    await click(byText(document, '复用本机登录并继续'))
+    assert.ok(document.querySelector('[data-omnimux-native-runtime]'))
+    assert.equal(document.querySelector('[data-kind="pending"]')?.textContent, '待连接')
+    assert.ok(byText(document, '重试连接'))
+    assert.match(document.body.textContent, /主聊天暂无可选模型/)
+    assert.ok(!calls.some((call) => call.path === '/omnimux/runtime/mode' && call.body.mode === 'agent'))
+  } finally {
+    await act(async () => { root.unmount() })
+  }
 })
 
 test('Route 1: allows selecting uninstalled Codex and drives browser OAuth + manual code submit', async () => {
@@ -564,6 +713,7 @@ test('Route 1: allows selecting uninstalled Codex and drives browser OAuth + man
 
   await click(byText(document, '浏览器登录并继续'))
   assert.ok(calls.some((call) => call.path === '/omnimux/agents/oauth/start' && call.body.id === 'codex' && call.body.mode === 'browser'))
+  assert.equal(calls.find((call) => call.path === '/omnimux/agents/oauth/start')?.body.onboarding, true)
   assert.deepEqual(openedUrls, ['https://auth.openai.com/oauth/authorize?state=1'])
   assert.equal(document.querySelector('.omx-agent-footer'), null, 'footer hides while inline OAuth box owns primary CTA')
 
@@ -579,8 +729,41 @@ test('Route 1: allows selecting uninstalled Codex and drives browser OAuth + man
   await act(async () => { root.unmount() })
 })
 
+test('a late OAuth cancellation keeps onboarding open until the default write settles', async () => {
+  const attempt = { ok: true, attemptId: 'committing-fixture', agentId: 'codex', status: 'exchanging' }
+  let settled = false
+  const calls = installFetch({
+    agents: [{
+      id: 'codex', name: 'Codex', installed: false,
+      subscription: { supported: true, oauthMethods: ['browser'] },
+    }],
+    oauthHandlers: {
+      start: () => attempt,
+      cancel: () => ({ ...attempt, cancelled: false, cancellable: false }),
+      status: () => ({
+        attempt: settled ? { ...attempt, status: 'authorized', connected: true } : attempt,
+      }),
+    },
+  })
+  const { document, root } = await renderSetup({})
+  try {
+    await click(byText(document, '本地 Agent'))
+    await click(document.querySelector('.omx-agent-card'))
+    await click(byText(document, '浏览器登录并继续'))
+    await click(byText(document, '取消'))
+    assert.equal(byText(document, '取消').disabled, true)
+    assert.equal(document.querySelector('[data-oauth-status]')?.dataset.oauthStatus, 'exchanging')
+    assert.equal(calls.some((call) => call.path === '/omnimux/runtime/mode'), false)
+    settled = true
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1250)) })
+    assert.ok(calls.some((call) => call.path === '/omnimux/runtime/mode' && call.body.mode === 'agent'))
+  } finally {
+    await act(async () => { root.unmount() })
+  }
+})
+
 test('Settings mode keeps existing CLI import copy while anchoring primary CTA below model selector', async () => {
-  installFetch({
+  const calls = installFetch({
     agents: [
       {
         id: 'codex',
@@ -625,7 +808,333 @@ test('Settings mode keeps existing CLI import copy while anchoring primary CTA b
   assert.equal(Boolean(modelSelect.compareDocumentPosition(footer) & 4), true)
   const primary = footer.querySelector('[data-agent-footer-primary="import"]')
   assert.equal(primary?.textContent.trim(), '使用本机 Codex 登录')
+  await click(byText(document, '保存'))
+  assert.ok(calls.some(call => call.path === '/omnimux/agents/select' && call.body.requireComposer === false))
+  assert.equal(calls.some(call => call.path === '/omnimux/agents/import-auth'), false)
   await act(async () => { root.unmount() })
+})
+
+test('chat authorization from Settings does not submit the local tool model as a chat choice', async () => {
+  const model = 'local-tool-choice'
+  const value = { runtimeAgentId: 'codex', runtimeAgentModel: model }
+  const noop = () => {}
+  const calls = installFetch({
+    agents: [{
+      id: 'codex', name: 'Codex', installed: true, models: [model], cliModels: [model], cliModelsSource: 'live',
+      subscription: {
+        supported: true, oauthMethods: ['browser'], cliImport: { importable: true }, connected: false,
+      },
+    }],
+    oauthHandlers: { start: () => ({ ok: true, status: 'authorized', connected: true }) },
+  })
+  const { document, root } = await mountElement(React.createElement(AgentPanel, {
+    t, value, scope: createScope(value), busy: false, active: true,
+    error: '', notice: '', setError: noop, setNotice: noop, setBusy: noop,
+  }))
+  try {
+    assert.equal(document.querySelector('#omx-agent-model-codex').value, model)
+    await click(document.querySelector('[data-agent-footer-primary="import"]'))
+    await click(byText(document, '使用浏览器独立登录'))
+    const writes = calls.filter((call) => ['/omnimux/agents/import-auth', '/omnimux/agents/oauth/start'].includes(call.path))
+    assert.deepEqual(writes.map((call) => call.body), [
+      { id: 'codex', composerOnly: true },
+      { id: 'codex', composerOnly: true, mode: 'browser' },
+    ])
+  } finally {
+    await act(async () => { root.unmount() })
+  }
+})
+
+test('agent onboarding stays recoverable after a failed chat default save and reopen', async () => {
+  let snapshot = { status: 'ready', value: {} }
+  let settingsChanged = () => {}
+  const scope = {
+    getSnapshot: () => snapshot,
+    subscribe: (listener) => {
+      settingsChanged = listener
+      return () => { settingsChanged = () => {} }
+    },
+  }
+  const calls = installFetch({
+    agents: [{ id: 'codex', name: 'Codex', installed: true, auth: { state: 'signed-in' } }],
+    onAgentSelect: (body) => {
+      assert.equal(body.onboarding, true)
+      const pending = {
+        runtimeAgentId: 'codex', runtimeAgentSetupPending: true,
+        scenarioBindings: { text: { channel: 'agent' }, analysis: { channel: 'official' } },
+      }
+      snapshot = { status: 'ready', value: pending, user: pending }
+      settingsChanged()
+      return Response.json({ ok: false, error: 'composer-default-unavailable' }, { status: 503 })
+    },
+  })
+  const { document, root } = await mountElement(React.createElement(Setup, { t, scope, renderSurface: (children) => children }))
+  try {
+    await click(byText(document, '本地 Agent'))
+    await click(document.querySelector('.omx-agent-card'))
+    await click(byText(document, '继续'))
+    assert.ok(document.querySelector('[data-omnimux-native-runtime]'))
+    assert.equal(document.querySelector('[role="alert"]').textContent, '无法保存主聊天默认模型，请重试。')
+    assert.equal(calls.some(call => call.path === '/omnimux/runtime/mode'), false)
+    await click(byText(document, '返回'))
+    assert.ok(byText(document, '本地 Agent'))
+  } finally {
+    await act(async () => { root.unmount() })
+  }
+  const reopened = await renderSetup(snapshot.value, {}, snapshot.user)
+  try {
+    assert.ok(reopened.document.querySelector('[data-omnimux-native-runtime]'))
+    await click(byText(reopened.document, '本地 Agent'))
+    assert.ok(reopened.document.querySelector('.omx-agent-card'))
+  } finally {
+    await act(async () => { reopened.root.unmount() })
+  }
+})
+
+test('local settings save the CLI default separately from retrying chat readiness', async () => {
+  const row = {
+    id: 'codex',
+    name: 'Codex',
+    installed: true,
+    auth: { state: 'signed-in', method: 'command' },
+    models: [],
+    modelsSource: 'unavailable',
+    cliModels: ['cli-model', 'another-cli-model'],
+    cliModelsSource: 'live',
+    subscription: { supported: true, credentialStored: true, connected: false, liveModels: [] },
+  }
+  const calls = installFetch({
+    onAgentsRequest: () => Response.json({ agents: [row] }),
+    onAgentSelect: (body) => {
+      if (!body.requireComposer) return Response.json({ ok: true, saved: true, composerConnected: false })
+      if (!row.subscription.connected) return Response.json({ ok: false, error: 'composer-models-unavailable' }, { status: 503 })
+      row.subscription.isChatDefault = true
+      return Response.json({ ok: true, composerConnected: true })
+    },
+  })
+  const noop = () => {}
+  const value = { runtimeAgentId: 'codex', runtimeAgentModel: 'cli-model' }
+  const { document, root } = await mountElement(React.createElement(AgentPanel, {
+    t, value, scope: createScope(value), busy: false, active: true,
+    error: '', notice: '', setError: noop, setNotice: noop, setBusy: noop,
+  }))
+  try {
+    const model = document.querySelector('#omx-agent-model-codex')
+    assert.equal(model.disabled, false)
+    assert.equal(model.value, 'cli-model')
+    assert.ok(Array.from(model.options).some((option) => option.value === 'another-cli-model'))
+    await act(async () => {
+      model.value = ''
+      model.dispatchEvent(new window.Event('change', { bubbles: true }))
+    })
+    await click(byText(document, '保存'))
+    const selections = () => calls.filter(call => call.path === '/omnimux/agents/select' && !call.body.checkOnly).map(call => call.body)
+    assert.deepEqual(selections(), [{ id: 'codex', requireComposer: false, model: '' }])
+    assert.equal(document.querySelector('[data-kind="pending"]')?.textContent, '待连接')
+    await click(byText(document, '重试连接'))
+    assert.deepEqual(selections().at(-1), { id: 'codex', requireComposer: true, composerOnly: true })
+
+    row.subscription.connected = true
+    await click(byText(document, '扫描'))
+    await click(byText(document, '设为聊天默认'))
+    assert.deepEqual(selections().at(-1), { id: 'codex', requireComposer: true, composerOnly: true })
+    assert.equal(model.value, '')
+    assert.ok(!byText(document, '设为聊天默认'))
+
+    await act(async () => {
+      model.value = 'another-cli-model'
+      model.dispatchEvent(new window.Event('change', { bubbles: true }))
+    })
+    row.cliModels = ['cli-model']
+    await click(byText(document, '扫描'))
+    assert.equal(model.value, '')
+    await click(byText(document, '保存'))
+    assert.deepEqual(selections().at(-1), { id: 'codex', requireComposer: false, model: '' })
+  } finally {
+    await act(async () => { root.unmount() })
+  }
+})
+
+test('saving a local CLI tool signs into the installed program even when chat already has OAuth', async () => {
+  const row = {
+    id: 'codex', name: 'Codex', installed: true, cliModels: ['cli-model'], cliModelsSource: 'live',
+    subscription: { supported: true, credentialStored: true, connected: true, isChatDefault: true },
+  }
+  const calls = installFetch({
+    onAgentsRequest: () => {
+      const signedIn = calls.some((call) => call.path === '/omnimux/agents/login')
+      return Response.json({ agents: [{
+        ...row, auth: { state: signedIn ? 'signed-in' : 'signed-out', loginSupported: true, method: 'command' },
+      }] })
+    },
+    onAgentSelect: () => Response.json({ ok: true, saved: true, composerConnected: false }),
+  })
+  const value = { runtimeAgentId: 'codex' }
+  const noop = () => {}
+  const { document, root } = await mountElement(React.createElement(AgentPanel, {
+    t, value, scope: createScope(value), busy: false, active: true,
+    error: '', notice: '', setError: noop, setNotice: noop, setBusy: noop,
+  }))
+  try {
+    await click(byText(document, '保存'))
+    const writes = calls.filter((call) => call.method === 'POST' && !call.body.checkOnly)
+    assert.deepEqual(writes.map((call) => call.path), ['/omnimux/agents/login', '/omnimux/agents/select'])
+    assert.deepEqual(writes.at(-1).body, { id: 'codex', requireComposer: false, model: '' })
+  } finally {
+    await act(async () => { root.unmount() })
+  }
+})
+
+test('settings only reopens an OAuth attempt that was started for chat settings', async () => {
+  const value = { runtimeAgentId: 'codex' }
+  const noop = () => {}
+  for (const onboarding of [true, false]) {
+    installFetch({
+      agents: [{
+        id: 'codex', name: 'Codex', installed: false,
+        subscription: {
+          supported: true, oauthMethods: ['browser'],
+          activeOAuth: {
+            attemptId: 'fixture-active', agentId: 'codex', status: 'awaiting_user',
+            composerOnly: !onboarding, onboarding,
+          },
+        },
+      }],
+    })
+    const { document, root } = await mountElement(React.createElement(AgentPanel, {
+      t, value, scope: createScope(value), busy: false, active: true,
+      error: '', notice: '', setError: noop, setNotice: noop, setBusy: noop,
+    }))
+    try {
+      assert.equal(Boolean(document.querySelector('[data-oauth-status]')), !onboarding)
+    } finally {
+      await act(async () => { root.unmount() })
+    }
+  }
+})
+
+test('settings chat retry without a local binary leaves the selected CLI tool alone', async () => {
+  const row = {
+    id: 'codex', name: 'Codex', installed: false,
+    subscription: { supported: true, credentialStored: true, connected: false, liveModels: [] },
+  }
+  const calls = installFetch({
+    onAgentsRequest: () => Response.json({ agents: [row] }),
+    onAgentSelect: (body) => {
+      if (!row.subscription.connected) return Response.json({ ok: false, error: 'composer-models-unavailable' }, { status: 503 })
+      if (body.model && !row.models.includes(body.model)) {
+        return Response.json({ ok: false, error: 'composer-model-unavailable' }, { status: 422 })
+      }
+      row.subscription.isChatDefault = true
+      return Response.json({ ok: true, composerConnected: true })
+    },
+  })
+  const value = { runtimeAgentId: 'qwen', runtimeAgentModel: 'qwen-plus' }
+  const noop = () => {}
+  const { document, root } = await mountElement(React.createElement(AgentPanel, {
+    t, value, scope: createScope(value), busy: false, active: true,
+    error: '', notice: '', setError: noop, setNotice: noop, setBusy: noop,
+  }))
+  try {
+    await click(document.querySelector('.omx-agent-card'))
+    await click(byText(document, '重试连接'))
+    const saved = calls.find(call => call.path === '/omnimux/agents/select' && !call.body.checkOnly)
+    assert.deepEqual(saved.body, { id: 'codex', requireComposer: true, composerOnly: true })
+    row.subscription.connected = true
+    row.models = ['first-chat-model', 'explicit-chat-choice']
+    row.subscription.liveModels = row.models
+    await click(byText(document, '扫描'))
+    const model = document.querySelector('#omx-agent-model-codex')
+    await act(async () => {
+      model.value = 'explicit-chat-choice'
+      model.dispatchEvent(new window.Event('change', { bubbles: true }))
+    })
+    await click(byText(document, '设为聊天默认'))
+    assert.deepEqual(calls.filter(call => call.path === '/omnimux/agents/select' && !call.body.checkOnly).at(-1).body,
+      { id: 'codex', requireComposer: true, composerOnly: true, model: 'explicit-chat-choice' })
+    assert.ok(byText(document, '设为聊天默认'))
+    row.models = ['first-chat-model']
+    row.subscription.liveModels = row.models
+    await click(byText(document, '扫描'))
+    await click(byText(document, '设为聊天默认'))
+    assert.deepEqual(calls.filter(call => call.path === '/omnimux/agents/select' && !call.body.checkOnly).at(-1).body,
+      { id: 'codex', requireComposer: true, composerOnly: true, model: 'explicit-chat-choice' })
+    assert.ok(!byText(document, '保存'))
+  } finally {
+    await act(async () => { root.unmount() })
+  }
+})
+
+test('an OAuth-only chat choice starts independently from the saved local model', async () => {
+  const value = { runtimeAgentId: 'codex', runtimeAgentModel: 'saved-local-model' }
+  const models = ['saved-local-model', 'current-chat-model']
+  const noop = () => {}
+  const calls = installFetch({
+    agents: [{
+      id: 'codex', name: 'Codex', installed: false, models,
+      subscription: { supported: true, connected: true, credentialStored: true, liveModels: models, isChatDefault: true },
+    }],
+    onAgentSelect: () => Response.json({ ok: true, composerConnected: true }),
+  })
+  const { document, root } = await mountElement(React.createElement(AgentPanel, {
+    t, value, scope: createScope(value), busy: false, active: true,
+    error: '', notice: '', setError: noop, setNotice: noop, setBusy: noop,
+  }))
+  try {
+    const selector = document.querySelector('#omx-agent-model-codex')
+    assert.equal(selector.value, '')
+    await click(byText(document, '设为聊天默认'))
+    const saved = calls.find((call) => call.path === '/omnimux/agents/select' && !call.body.checkOnly)
+    assert.deepEqual(saved.body, { id: 'codex', requireComposer: true, composerOnly: true })
+  } finally {
+    await act(async () => { root.unmount() })
+  }
+})
+
+test('Qwen settings keep the opaque ACP model ID on the local tool path', async () => {
+  const modelId = 'qwen-route:v1:synthetic-model'
+  const row = {
+    id: 'qwen', name: 'Qwen Code', installed: true, auth: { state: 'signed-in' },
+    models: [modelId], modelsSource: 'live',
+    subscription: { supported: false, connected: false, credentialStored: false, routeConfigured: false },
+  }
+  const calls = installFetch({
+    onAgentsRequest: () => Response.json({ agents: [row] }),
+    onAgentSelect: (body) => {
+      if (!body.requireComposer) return Response.json({ ok: true, composerConnected: false })
+      row.subscription.routeConfigured = true
+      return Response.json({ ok: false, error: 'composer-models-unavailable' }, { status: 503 })
+    },
+  })
+  const value = { runtimeAgentId: 'qwen', runtimeAgentModel: '' }
+  const noop = () => {}
+  const { document, root } = await mountElement(React.createElement(AgentPanel, {
+    t, value, scope: createScope(value), busy: false, active: true,
+    error: '', notice: '', setError: noop, setNotice: noop, setBusy: noop,
+  }))
+  try {
+    const model = document.querySelector('#omx-agent-model-qwen')
+    await act(async () => {
+      model.value = modelId
+      model.dispatchEvent(new window.Event('change', { bubbles: true }))
+    })
+    await click(byText(document, '保存'))
+    await click(byText(document, '连接主聊天'))
+    assert.deepEqual(calls.filter(call => call.path === '/omnimux/agents/select' && !call.body.checkOnly).map(call => call.body), [
+      { id: 'qwen', requireComposer: false, model: modelId },
+      { id: 'qwen', requireComposer: true, composerOnly: true },
+    ])
+    assert.equal(document.querySelector('[data-kind="pending"]')?.textContent, '待连接')
+    assert.ok(byText(document, '重试连接'))
+    assert.ok(byText(document, '断开连接'))
+
+    Object.assign(row.subscription, { connected: true, isChatDefault: true })
+    await click(byText(document, '扫描'))
+    assert.equal(document.querySelector('[data-kind="connected"]')?.textContent, '已连接')
+    assert.ok(byText(document, '断开连接'))
+  } finally {
+    await act(async () => { root.unmount() })
+  }
 })
 
 test('initial pending agent scan renders 4 skeleton cards instead of empty state and converges once resolved', async () => {
@@ -665,6 +1174,77 @@ test('initial pending agent scan renders 4 skeleton cards instead of empty state
   } finally {
     await act(async () => { root.unmount() })
   }
+})
+
+test('pending first scan reserves its loading state until the first response', async () => {
+  // For any supported set of installed-agent scan rows, the pending scan renders skeletons until the response arrives.
+  const supportedAgents = ['claude', 'codex', 'kimi', 'qwen']
+  const scanned = fc.subarray(supportedAgents)
+  const outcome = fc.constantFrom('ready', 'error')
+  await fc.assert(fc.asyncProperty(scanned, outcome, async (ids, finished) => {
+    const pending = Promise.withResolvers()
+    installFetch({ onAgentsRequest: () => pending.promise })
+    const { document, root } = await renderSetup({})
+    try {
+      await click(byText(document, '本地 Agent'))
+      assert.ok(document.querySelector('[data-agent-scan-state="loading"][aria-busy="true"]'),
+        'first pending scan must reserve skeleton space')
+      assert.equal(document.body.textContent.includes('暂无可用 Agent'), false)
+      assert.equal(document.querySelectorAll('.omx-agent-skeleton-card').length, 4)
+      if (finished === 'error') {
+        pending.resolve(Response.json({ error: 'scan-failed' }, { status: 502 }))
+      } else {
+        pending.resolve(Response.json({
+          agents: ids.map(id => ({ id, name: id, installed: true, version: '1.0', models: ['fixture-model'] })),
+        }))
+      }
+      await flush()
+      assert.equal(document.querySelectorAll('.omx-agent-skeleton-card').length, 0)
+      assert.equal(document.querySelectorAll('.omx-agent-card').length, finished === 'ready' ? ids.length : 0)
+      if (finished === 'error') assert.ok(document.querySelector('[data-agent-scan-state="error"][role="alert"]'))
+    } finally {
+      await act(async () => { root.unmount() })
+      document.defaultView.close()
+    }
+  }), { seed: 554, numRuns: 9, examples: [[['claude', 'codex'], 'ready'], [[], 'error']] })
+})
+
+test('an importable agent commits the model selected directly above its primary footer action', async () => {
+  // For any available Codex model selected at first run, the import button stays below the chooser and submits that model.
+  const available = ['gpt-6.1-sol', 'gpt-6.2-sol', 'gpt-5.6-sol']
+  const selections = fc.shuffledSubarray(available, { minLength: 2 })
+    .chain(models => fc.integer({ min: 0, max: models.length - 1 }).map(index => [models, models.at(index)]))
+  await fc.assert(fc.asyncProperty(selections, async ([models, selected]) => {
+    const calls = installFetch({ agents: [{
+      id: 'codex', name: 'Codex', installed: true, version: '1.0',
+      auth: { state: 'signed-in', method: 'command' }, models,
+      subscription: {
+        supported: true, providerId: 'openai-codex', connected: false, oauthMethods: ['browser', 'device_code'],
+        cliImport: { supported: true, importable: true, source: 'file', reason: 'file' }, liveModels: [],
+      },
+    }] })
+    const { document, root } = await renderSetup({})
+    try {
+      await click(byText(document, '本地 Agent'))
+      await click(document.querySelector('.omx-agent-card'))
+      const select = document.querySelector('#omx-agent-model-codex')
+      const button = document.querySelector('.omx-agent-footer [data-agent-footer-primary="import"]')
+      assert.ok(select && button, 'first-run import button and model selector must both render')
+      assert.ok(select.compareDocumentPosition(button) & document.defaultView.Node.DOCUMENT_POSITION_FOLLOWING,
+        'import action must follow the model selector')
+      await act(async () => {
+        select.value = selected
+        select.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }))
+      })
+      await click(button)
+      assert.equal(calls.find(call => call.path === '/omnimux/agents/import-auth')?.body.model, selected)
+      assert.equal(calls.find(call => call.path === '/omnimux/runtime/mode')?.body.mode, 'agent')
+      assert.equal(document.querySelector('[data-omnimux-native-runtime]'), null)
+    } finally {
+      await act(async () => { root.unmount() })
+      document.defaultView.close()
+    }
+  }), { seed: 562, numRuns: 8, examples: [[[['gpt-6.1-sol', 'gpt-6.2-sol'], 'gpt-6.2-sol']]] })
 })
 
 test('manual rescan keeps loaded cards mounted and ignores out-of-order stale responses', async () => {
