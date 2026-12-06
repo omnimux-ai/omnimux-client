@@ -28,9 +28,9 @@
 2. **`workbench/split-layout.js`**：
    - `setWorkbenchFocus('chat')` 在无 legacy store 时先检测并退出宿主全屏（`allowFallback: false`），再调用 `collapseHostRightSidebar(doc)` 真正收起原生右栏，一并覆盖 `closeWorkbenchPanel()` 与关闭最后一个页签的 `closeWorkbenchTab()`。
 3. **`workbench/ensure-conversation-visible.js`**：
-   - 保持先退出全屏再切回会话；新增 `forceCloseRightSidebar` 选项并补全通过原生 `collapseHostRightSidebar(doc)` 收起右栏的闭环（同步覆盖 `conversation-box.js` 切换会话与「新对话」等兄弟入口）。
+   - 保持先退出全屏再切回会话；新增 `forceCloseRightSidebar` 选项并补全通过原生 `collapseHostRightSidebar(doc)` 收起右栏的闭环；同时仅在显式 `forceCloseRightSidebar: true` 或退出全屏时传入 `collapseNativeRightbar: true` 收起原生右栏，避免 `conversation-box.js` 在捕获阶段切换会话或新建会话时误关原会话的原生 `push` 面板（如 `omnimux-bots:inspector`、`Files`）。
 4. **`workbench/tab-viewport-reconciler.js`**：
-   - 跨会话切入无三栏记忆会话时，先调用 `exitHostRightSidebarFullscreen(doc, { allowFallback: false })` 再执行 `closePanel()` / `setFocus('chat')`。
+   - 跨会话切入无三栏记忆的全屏会话时，先调用 `exitHostRightSidebarFullscreen(doc, { allowFallback: false })` 再执行 `closePanel()` / `setFocus('chat')`；在右侧栏关闭态早退时同步更新 `lastSessionId` 防止残留旧会话身份，且跨会话分支仅处理全屏串屏，不误关各会话独立保存的 `push` 原生面板（修复 `Desktop Golden E2E` 中 `04-bots-m1` / `07-bots-m4` 刚点开 `Bot 详情` 即被调和器关闭的问题）。
 5. **`nav-rail.js`**：
    - `activateHomeView()` 移除前置 `setWorkbenchFocus('chat')`，统一经 `ensureConversationVisible(..., { sessionId, forceCloseRightSidebar: true })` 按序退全屏并收起原生右栏（保留 `HOME_SCOPED_MAIN_PANELS` 行为）。
    - 为 `markHomeExitTransition(doc)` 绑定 `HOME_EXIT_TRANSITION_MS + 20` 到期自愈定时器（并在 `clearHomeExitTransition` 及卸载清理时回收），超时仍停留 `business` 时自动重跑 `syncAll()` 恢复折叠态。
@@ -62,7 +62,7 @@
 - 性质：始终严格按 `['mode:push', 'expanded:false']` 顺序完成退全屏与原生收起，终态为 `{ expanded: false, mode: 'push' }`，同帧重入幂等不翻转。
 - 属性用例：`plugins/plugins/omnimux/src/client/workbench/ensure-conversation-visible.test.js`
 - 撤回后失败：撤回 `split-layout.js` 与 `ensure-conversation-visible.js` 核心修复后运行 `node --test plugins/plugins/omnimux/src/client/workbench/ensure-conversation-visible.test.js`，seed `683` 反例 `["real-workbench",false,"force-home"]` 报错 `AssertionError: 必须通过原生 API 收起右栏`（actual `undefined`, expected `true`），且 `setWorkbenchFocus(chat)` 用例报错 `false !== true`。
-- 恢复后通过：同一命令与 seed 全部 11 项通过（pass 11, fail 0, exit 0）。
+- 恢复后通过：同一命令与 seed 全部 12 项通过（pass 12, fail 0, exit 0）。
 
 ### 跨会话切入无三栏记忆会话的顺序不变量（兄弟路径）
 
@@ -70,7 +70,15 @@
 - 性质：跨会话清理右栏必须先触发 `'exit-fullscreen'` 使 `mode === 'push'`，再触发 `'toggle-expanded:false'`，绝不在收起后再尝试退出全屏。
 - 属性用例：`plugins/plugins/omnimux/src/client/workbench/tab-viewport-reconciler.test.js`
 - 撤回后失败：撤回 `tab-viewport-reconciler.js` 与 `split-layout.js` 修复后运行 `node --test plugins/plugins/omnimux/src/client/workbench/tab-viewport-reconciler.test.js`，报错 `AssertionError: Expected values to be strictly equal: + 'fullscreen' - 'push'`。
-- 恢复后通过：同一命令全部 13 项通过（pass 13, fail 0, exit 0）。
+- 恢复后通过：同一命令全部 14 项通过（pass 14, fail 0, exit 0）。
+
+### 跨会话与捕获阶段点击不误关原生 `push` 分栏面板（`Bot 详情` / `Files`）
+
+- 输入范围：会话 A 打开 `omnimux-bots:inspector`（`mode: 'push'`, `expanded: true`）→ 切至面板关闭的会话 B → 手动点开会话 B 的 `Bot 详情`，以及直接跨会话 `push` 切换和 `conversation-box` 捕获阶段触发 `{ newSession: true }` / `{ sessionId: 'other-sess', newSession: false }`。
+- 性质：非全屏 `push` 面板不得因未刷新的 `lastSessionId` 或捕获阶段切会话被调 `toggleExpanded()` 误关，仅从首页传入 `forceCloseRightSidebar: true` 时显式收起。
+- 属性用例：`plugins/plugins/omnimux/src/client/workbench/tab-viewport-reconciler.test.js`
+- 撤回后失败：回退 `tab-viewport-reconciler.js`、`split-layout.js` 与 `ensure-conversation-visible.js` 的 `push` 保护修复后运行 `node --test plugins/plugins/omnimux/src/client/workbench/tab-viewport-reconciler.test.js plugins/plugins/omnimux/src/client/workbench/ensure-conversation-visible.test.js`，`tab-viewport-reconciler.test.js` 报错 `AssertionError: 收起态已更新 lastSessionId，打开 push 面板后不得调用 toggleExpanded 误关`（`1 !== 0`），`ensure-conversation-visible.test.js` 报错 `AssertionError: Expected values to be strictly equal: true !== false`。
+- 恢复后通过：两文件分别以 `pass 14, fail 0` 与 `pass 12, fail 0` 全部通过（exit 0）。
 
 ### 固定轨点击「首页」完整状态收敛与 400ms 过渡到期自愈
 
