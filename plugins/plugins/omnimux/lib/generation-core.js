@@ -1,4 +1,4 @@
-// Generated from @omnimux/generation-capabilities; source-sha256: d09c102b5f57b7fff5e7b3e86c4e5601175b8ad1668a25ee8a993a8ef3b52dad
+// Generated from @omnimux/generation-capabilities; source-sha256: 9d645cf8f4f393acd51454fa50066988a9ad6ad4218b1fb25d834d94eae49490
 
 // src/units.js
 var BYTES_PER_MB = 1024 * 1024;
@@ -75,6 +75,20 @@ var SLOT_ALIASES = Object.freeze({
   last_frame: Object.freeze(["last_frame_image"]),
   last_frame_image: Object.freeze(["last_frame"])
 });
+var MIME_ALIASES = Object.freeze({
+  "audio/mp3": "audio/mpeg",
+  "audio/x-wav": "audio/wav",
+  "audio/x-m4a": "audio/m4a",
+  "image/jpg": "image/jpeg",
+  "video/mov": "video/quicktime"
+});
+function canonicalMime(mime) {
+  const lower = mime.toLowerCase();
+  return Object.prototype.hasOwnProperty.call(MIME_ALIASES, lower) ? MIME_ALIASES[
+    /** @type {keyof typeof MIME_ALIASES} */
+    lower
+  ] : lower;
+}
 function getSlotAliases(slotName) {
   if (!slotName || typeof slotName !== "string") return [];
   return Object.prototype.hasOwnProperty.call(SLOT_ALIASES, slotName) ? SLOT_ALIASES[
@@ -108,8 +122,8 @@ function validateAssetAgainstSlot(asset, slot) {
   }
   const allowed = Array.isArray(slot.allowedMimes) ? slot.allowedMimes : null;
   if (allowed && allowed.length > 0 && asset.mime) {
-    const normalized = asset.mime.toLowerCase();
-    const ok = allowed.some((m) => String(m).toLowerCase() === normalized);
+    const normalized = canonicalMime(asset.mime);
+    const ok = allowed.some((m) => canonicalMime(String(m)) === normalized);
     if (!ok) {
       return {
         ok: false,

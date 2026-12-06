@@ -26,6 +26,8 @@ import {
 // 官方线路只来自中枢目录：测试用真实中枢投影当夹具（产品代码不得 import 中枢内部）。
 // 同一份「目录 → 画布」投影一致性由 scripts/verify-cross-plugin-model-alignment.mjs 门禁覆盖。
 import { getModelChannelGroups as hubChannelGroups } from '../../../../../../../omnimux/src/catalog/serving/channel-groups.js';
+import { normalizePricingPayload } from '../../../../../../../omnimux/src/catalog/cloud/snapshot.js';
+import { buildModelCatalog } from '../../../../../../../omnimux/src/catalog/list.js';
 
 /** 目录夹具：真实中枢投影（随包快照，离线）。 */
 const directory = (modelId) => hubChannelGroups(modelId);
@@ -214,6 +216,8 @@ describe('Canvas ConfigPanel ChannelGroups', () => {
     assert.equal(formatBillingLabel('per_token'), '按量计费');
     assert.equal(formatBillingLabel(undefined), '');
     assert.equal(formatPriceLabel({ pointsEstimate: 1040 }), '≈1040 积分');
+    assert.equal(formatPriceLabel({ pointsEstimate: null, pointsRange: { min: 1.25, max: 1.75 } }), '≈1.25–1.75 积分');
+    assert.equal(formatPriceLabel({ pointsEstimate: null, pointsRange: { min: 4.5, max: 4.5 } }), '≈4.5 积分');
     // 只有真实倍率时给倍率，不折算成积分。
     assert.equal(formatPriceLabel({ pointsEstimate: null, priceRatio: 0.5 }), '×0.5 倍率');
     assert.equal(formatPriceLabel({ pointsEstimate: null, priceRatio: null }), '当前参数不支持报价');
@@ -912,6 +916,31 @@ describe('Canvas ConfigPanel ChannelGroups', () => {
         const modelVideoGroups = resolveModelChannelGroups('seedance-2-0', directory('seedance-2-0'), settingsWithModels);
         assert.ok(modelVideoGroups.some((g) => g.id === 'byok-openrouter'), '配置 models.video 模型的 provider 应放行');
         assert.ok(modelVideoGroups.some((g) => g.id === 'byok-custom'), '配置 videoModel 的 custom provider 应放行');
+      });
+
+      it('resolves full multimodal media chips for seedance-openai-catalog.json groups', () => {
+        const fixtureUrl = new URL('../../../../../../../omnimux/src/catalog/testdata/gateway-grouped-video/seedance-openai-catalog.json', import.meta.url);
+        const fixture = JSON.parse(readFileSync(fixtureUrl, 'utf8'));
+        const { snapshot } = normalizePricingPayload(fixture['/api/pricing']);
+        const catalog = buildModelCatalog({ env: {}, snapshot });
+        const s25 = catalog.video.find((row) => row.id === 'seedance-2-5');
+        assert.equal(s25?.label, 'Seedance 2.5');
+        const plus = s25.channelGroups.find((g) => g.id === 'seedance-2-5-1080p-plus');
+        const std720 = s25.channelGroups.find((g) => g.id === 'seedance-2-5-720p');
+        const eco480 = s25.channelGroups.find((g) => g.id === 'seedance-2-5-480p-eco');
+        assert.deepEqual(resolveGroupMediaCapabilities(plus), [
+          { type: 'image', max: 30 },
+          { type: 'video', max: 10 },
+          { type: 'audio', max: 10 },
+        ]);
+        assert.deepEqual(resolveGroupMediaCapabilities(std720), [
+          { type: 'image', max: 30 },
+          { type: 'audio', max: 10 },
+        ]);
+        assert.deepEqual(resolveGroupMediaCapabilities(eco480), [
+          { type: 'image', max: 30 },
+          { type: 'audio', max: 10 },
+        ]);
       });
     });
   });

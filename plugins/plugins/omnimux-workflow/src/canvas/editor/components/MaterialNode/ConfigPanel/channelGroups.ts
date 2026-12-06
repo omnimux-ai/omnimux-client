@@ -727,13 +727,14 @@ export function formatPriceChip(rate?: number | null): string {
  * `pointsNote` 来自目录（网关按表达式/按 token 计费时无法给出可比数字），照实显示比
  * 拿一个没有可比意义的倍率折算更诚实。
  */
-export function formatPriceLabel(pricing?: {
-  pointsEstimate?: number | null;
-  priceRatio?: number | null;
-  pointsNote?: string;
-}): string {
-  const points = pricing?.pointsEstimate;
-  if (typeof points === 'number' && Number.isFinite(points)) return `≈${points} 积分`;
+export function formatPriceLabel(pricing?: CatalogChannelGroupPricingDto | null): string {
+  const value = pricing?.pointsEstimate;
+  if (typeof value === 'number' && Number.isFinite(value)) return `≈${value} 积分`;
+  const bounds = pricing?.pointsRange;
+  if (bounds && typeof bounds.min === 'number' && Number.isFinite(bounds.min)
+    && typeof bounds.max === 'number' && Number.isFinite(bounds.max)) {
+    return bounds.min === bounds.max ? `≈${bounds.min} 积分` : `≈${bounds.min}–${bounds.max} 积分`;
+  }
   const note = pricing?.pointsNote;
   if (typeof note === 'string' && note.trim()) return note.trim();
   const ratio = pricing?.priceRatio;

@@ -9,6 +9,7 @@ import {
   gatewayBillingMode,
   gatewayPricingBlock,
   gatewayUnitPriceUsd,
+  resolveBillingQuote,
 } from './pricing-calculator.js'
 import { resolveReadOnlySnapshot } from './cloud/current.js'
 import { findSnapshotModel } from './cloud/view.js'
@@ -133,5 +134,142 @@ describe('OmniMux Pricing Calculator Engine', () => {
     const chat = gatewayPricingBlock(modelOf('gemini-3.8-flash'), 1)
     assert.equal(chat.pointsEstimate, null)
     assert.equal(chat.pointsNote, PRICE_COMPARISON_UNAVAILABLE.EXPR)
+  })
+
+  it('resolves all 5 structured billing_quote kinds, dimensions, group fallbacks, and fixed(0)', () => {
+    const fixedZero = {
+      id: 'm-zero',
+      billing: { modelPrice: 0, expr: 'tier("req", fixed(0))' },
+      billingQuote: { kind: 'fixed', unit: 'request', base_usd: 0, groups: { default: { ratio: 1, unit_usd: 0 } } },
+    }
+    const zeroBlock = gatewayPricingBlock(fixedZero, 1, { wireGroup: 'default' })
+    assert.equal(zeroBlock.billingMode, 'per_task')
+    assert.equal(zeroBlock.pointsEstimate, 0)
+    assert.equal(zeroBlock.pointsNote, undefined)
+
+    const fixedFallback = {
+      id: 'm-fixed',
+      billingQuote: { kind: 'fixed', unit: 'request', base_usd: 0.01 },
+    }
+    assert.equal(gatewayPricingBlock(fixedFallback, 0.5, { wireGroup: 'missing' }).pointsEstimate, 0.05)
+
+    const linearImg = {
+      id: 'muse-image',
+      billingQuote: { kind: 'linear', unit: 'image', quantity_field: 'image_count', base_usd: 0.005147, groups: { pool: { ratio: 0.285714, unit_usd: 0.001470569958 } } },
+    }
+    const imgBlock = gatewayPricingBlock(linearImg, 0.285714, { wireGroup: 'pool' })
+    assert.equal(imgBlock.billingMode, 'per_task')
+    assert.equal(imgBlock.pointsEstimate, 0.01)
+
+    const tieredModel = {
+      id: 'gpt-image-2.6',
+      defaultGroup: 'default',
+      billingQuote: {
+        kind: 'tiered',
+        unit: 'image',
+        dimensions: ['resolution'],
+        tiers: [
+          { tier: '1k', when: { resolution: '1K' }, base_usd: 0.011 },
+          { tier: '2k', when: { resolution: '2K' }, base_usd: 0.039 },
+          { tier: '4k', when: { resolution: '4K' }, base_usd: 0.052 },
+        ],
+        groups: {
+          default: {
+            ratio: 1,
+            tiers: [
+              { tier: '1k', when: { resolution: '1K' }, unit_usd: 0.011 },
+              { tier: '2k', when: { resolution: '2K' }, unit_usd: 0.039 },
+              { tier: '4k', when: { resolution: '4K' }, unit_usd: 0.052 },
+            ],
+          },
+        },
+      },
+    }
+    const rangeBlock = gatewayPricingBlock(tieredModel, 1, { wireGroup: 'default' })
+    assert.equal(rangeBlock.billingMode, 'per_task')
+    assert.equal(rangeBlock.pointsEstimate, null)
+    assert.deepEqual(rangeBlock.pointsRange, { min: 0.11, max: 0.52 })
+    assert.equal(rangeBlock.pointsNote, '≈0.11–0.52 积分')
+    const matchedBlock = gatewayPricingBlock(tieredModel, 1, { wireGroup: 'default', dimensions: { resolution: '2k' } })
+    assert.equal(matchedBlock.pointsEstimate, 0.39)
+    assert.equal(matchedBlock.pointsNote, undefined)
+
+    const tokenBoth = {
+      id: 'gemini-4-neon',
+      defaultGroup: 'gemini-4-multimodal',
+      billingQuote: {
+        kind: 'token', unit: '1m_tokens',
+        token_rates: { input_usd_per_1m: 3, output_usd_per_1m: 15 },
+        groups: { 'gemini-4-multimodal': { ratio: 1, token_rates: { input_usd_per_1m: 3, output_usd_per_1m: 15 } } },
+      },
+    }
+    const tokenBlock = gatewayPricingBlock(tokenBoth, 1, { wireGroup: 'gemini-4-multimodal' })
+    assert.equal(tokenBlock.billingMode, 'per_token')
+    assert.equal(tokenBlock.pointsEstimate, null)
+    assert.equal(tokenBlock.pointsNote, '按词元计费，输入 $3 / 输出 $15 / 1M')
+
+    const tokenInputOnly = {
+      id: 'seed-tts-3.0',
+      billingQuote: {
+        kind: 'token', unit: '1m_tokens',
+        token_rates: { input_usd_per_1m: 22.058824 },
+        groups: { default: { ratio: 1, token_rates: { input_usd_per_1m: 22.058824 } } },
+      },
+    }
+    assert.equal(gatewayBillingMode(tokenInputOnly), 'per_token')
+    assert.equal(resolveBillingQuote(tokenInputOnly.billingQuote, { wireGroup: 'default' }).pointsNote, '按词元计费，输入 $22.058824 / 1M')
+
+    const dynamicModel = {
+      id: 'deepseek-flash',
+      contract: { billing: { unit: 'per_token' } },
+      billingQuote: { kind: 'dynamic', groups: { default: { ratio: 1 } } },
+    }
+    const dynBlock = gatewayPricingBlock(dynamicModel, 1, { wireGroup: 'default' })
+    assert.equal(dynBlock.billingMode, 'per_token')
+    assert.equal(dynBlock.pointsEstimate, null)
+    assert.equal(dynBlock.pointsNote, PRICE_COMPARISON_UNAVAILABLE.DYNAMIC)
+
+    const quoteSnapshot = {
+      groups: { ratio: { default: 1, vip: 0.5, 'gemini-4-multimodal': 1 } },
+      models: [{
+        ...tieredModel,
+        billingQuote: {
+          ...tieredModel.billingQuote,
+          groups: {
+            ...tieredModel.billingQuote.groups,
+            vip: {
+              ratio: 0.5,
+              tiers: [
+                { tier: '1k', when: { resolution: '1K' }, unit_usd: 0.0055 },
+                { tier: '2k', when: { resolution: '2K' }, unit_usd: 0.0195 },
+                { tier: '4k', when: { resolution: '4K' }, unit_usd: 0.026 },
+              ],
+            },
+          },
+        },
+      }, tokenBoth, dynamicModel],
+    }
+    assert.match(describeModelBilling('gpt-image-2.6', undefined, { snapshot: quoteSnapshot }), /0\.11–0\.52 积分\/张/)
+    assert.match(describeModelBilling('gpt-image-2.6', undefined, { snapshot: quoteSnapshot, dimensions: { resolution: '2K' } }), /0\.39 积分\/张/)
+    assert.equal(
+      describeModelBilling('gpt-image-2.6@vip', undefined, { snapshot: quoteSnapshot, dimensions: { resolution: '2K' } }),
+      '按张计费，网关单价 0.039 USD/张，线路「vip」分组倍率 ×0.5 ≈ 0.2 积分/张',
+    )
+    assert.match(describeModelBilling('gemini-4-neon', undefined, { snapshot: quoteSnapshot }), /输入 \$3 \/ 输出 \$15 \/ 1M/)
+    assert.match(describeModelBilling('deepseek-flash', undefined, { snapshot: quoteSnapshot }), /动态表达式计价/)
+
+    // Negative ratios or negative unit values fail closed in resolveBillingQuote and gatewayPricingBlock.
+    const negFixed = resolveBillingQuote({ kind: 'fixed', unit: 'request', base_usd: 0.5 }, { groupRatio: -1 })
+    assert.equal(negFixed.pointsEstimate, null)
+    assert.equal(negFixed.pointsNote, PRICE_COMPARISON_UNAVAILABLE.MISSING)
+    const negBlock = gatewayPricingBlock({ id: 'neg', billingQuote: { kind: 'fixed', unit: 'request', base_usd: 0.5, groups: { bad: { ratio: 1, unit_usd: 0.5 } } } }, -1, { wireGroup: 'bad' })
+    assert.equal(negBlock.pointsEstimate, null)
+    assert.equal(negBlock.pointsNote, PRICE_COMPARISON_UNAVAILABLE.MISSING)
+    const negToken = resolveBillingQuote(tokenBoth.billingQuote, { wireGroup: 'gemini-4-multimodal', groupRatio: -0.5 })
+    assert.equal(negToken.tokenRates, undefined)
+    assert.equal(negToken.pointsNote, PRICE_COMPARISON_UNAVAILABLE.MISSING)
+    const negTier = resolveBillingQuote(tieredModel.billingQuote, { wireGroup: 'default', groupRatio: -1 })
+    assert.equal(negTier.pointsEstimate, null)
+    assert.equal(negTier.pointsNote, PRICE_COMPARISON_UNAVAILABLE.MISSING)
   })
 })

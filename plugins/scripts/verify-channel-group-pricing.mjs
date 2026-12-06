@@ -74,6 +74,8 @@ export function checkProjectionPricing(snapshot, catalog) {
     for (const group of lines) {
       const expected = estimatePointsFromGateway({
         billing: snapshotModel.billing,
+        billingQuote: snapshotModel.billingQuote,
+        wireGroup: group.wireGroup,
         billingMode,
         groupRatio: group.pricing?.groupRatio,
       })
@@ -86,6 +88,19 @@ export function checkProjectionPricing(snapshot, catalog) {
           detail: `目录 pointsEstimate=${declared}，但按快照单价 × 分组倍率应为 ${expected}；画布与中枢必须消费同一份快照口径`,
         })
         continue
+      }
+      if (billingMode !== 'per_token' && group.pricing?.pointsRange) {
+        const { min, max } = group.pricing.pointsRange
+        if (typeof min !== 'number' || typeof max !== 'number' || !Number.isFinite(min) || !Number.isFinite(max)
+          || min < 0 || max < min || max > MAX_NON_TOKEN_POINTS) {
+          violations.push({
+            rule: 'PROJECTION_PRICE_OUT_OF_RANGE',
+            modelId: row.id,
+            groupId: group.id,
+            detail: `非 token 计费线路区间 ${min}–${max} 超出 0–${MAX_NON_TOKEN_POINTS} 安全区间`,
+          })
+          continue
+        }
       }
       if (expected == null) {
         const note = group.pricing?.pointsNote

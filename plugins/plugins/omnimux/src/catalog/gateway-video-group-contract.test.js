@@ -19,6 +19,32 @@ const FIRST_FRAME = 'https://media.example.test/frame.png'
 const VIDEO = 'https://media.example.test/result.mp4'
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
 
+function makeTestMp4(durationSec = 3) {
+  const ftyp = Buffer.from([
+    0, 0, 0, 20, 0x66, 0x74, 0x79, 0x70,
+    0x69, 0x73, 0x6f, 0x6d, 0, 0, 0, 0,
+    0x69, 0x73, 0x6f, 0x6d,
+  ])
+  const mvhd = Buffer.alloc(28)
+  mvhd.writeUInt32BE(28, 0)
+  mvhd.write('mvhd', 4, 'ascii')
+  mvhd.writeUInt32BE(1000, 20)
+  mvhd.writeUInt32BE(Math.round(durationSec * 1000), 24)
+  const moov = Buffer.alloc(8 + mvhd.length)
+  moov.writeUInt32BE(moov.length, 0)
+  moov.write('moov', 4, 'ascii')
+  mvhd.copy(moov, 8)
+  return Buffer.concat([ftyp, moov])
+}
+
+function makeTestMp3(frameCount = 100) {
+  const frame = Buffer.concat([Buffer.from([0xff, 0xfb, 0x90, 0x00]), Buffer.alloc(413)])
+  return Buffer.concat(Array.from({ length: frameCount }, () => frame))
+}
+
+const TEST_MP4 = makeTestMp4(3)
+const TEST_MP3 = makeTestMp3(100)
+
 function operation(id, modeKind, inputs, parameters = []) {
   return {
     id, modeKind, executable: true,
@@ -375,4 +401,270 @@ test('a new model starts and recovers on the recorded protocol and selected grou
       image_with_roles: [{ url: FIRST_FRAME, role: 'first_frame' }],
     },
   })
+})
+
+const seedanceOpenAiSnapshot = () => readProducerFixture(
+  'seedance-openai-catalog.json',
+  'd17280e6cd992700aa9f3694671c918240cd65ea8609f72a603618840ab9c643',
+  'seedance-2-5',
+  '1c4981b19962c99a',
+)
+
+test('seedance openai_video fixture retains all multimodal operations, inherits upload limits, rejects unsupported lanes, and submits /v1/videos bodies', async (t) => {
+  const snapshot = await seedanceOpenAiSnapshot()
+  const catalog = buildModelCatalog({ snapshot, env: {} })
+  const model = catalog.video.find((row) => row.id === 'seedance-2-5')
+  assert.ok(model)
+  assert.equal(model.label, 'Seedance 2.5')
+  assert.equal(model.effectiveVideoVersion, '1c4981b19962c99a')
+  assert.deepEqual(
+    model.channelGroups.map((g) => [g.id, g.pricing?.pointsEstimate]),
+    [
+      ['seedance-2-5-1080p-plus', 14.86],
+      ['seedance-2-5-480p-eco', 2.83],
+      ['seedance-2-5-720p', 7.78],
+    ],
+  )
+
+  for (const group of model.channelGroups) {
+    assert.deepEqual(
+      group.effectiveOperations.map((op) => op.id).sort(),
+      ['first_frame', 'first_last_frame', 'text_to_video', 'video_multi_ref'],
+      `${group.id} must retain all 4 openai_video operations`,
+    )
+    for (const op of group.effectiveOperations) {
+      assert.equal(op.gatewayProtocol, 'openai_video')
+      assert.ok(op.parameters?.resolution, `${group.id}#${op.id} must keep fixed resolution`)
+      assert.deepEqual(op.output?.allowedMimes, ['video/mp4', 'video/quicktime'])
+    }
+    const multi = group.effectiveOperations.find((op) => op.id === 'video_multi_ref')
+    const refImg = multi.inputs.find((i) => i.slot === 'reference_images')
+    assert.equal(refImg.min, 1)
+    assert.equal(refImg.max, 30)
+    assert.equal(refImg.maxSizeMb, 30)
+    assert.ok(refImg.allowedMimes.includes('image/png'))
+    const refAudio = multi.inputs.find((i) => i.slot === 'reference_audios')
+    assert.equal(refAudio.max, 10)
+    assert.equal(refAudio.maxSizeMb, 15)
+    const refVideo = multi.inputs.find((i) => i.slot === 'reference_videos')
+    if (group.id === 'seedance-2-5-1080p-plus') {
+      assert.equal(refVideo.max, 10)
+      assert.equal(refVideo.maxSizeMb, 200)
+    } else {
+      assert.equal(refVideo, undefined, `${group.id} must not inherit reference_videos slot absent from variant`)
+    }
+  }
+
+  // Fail-closed: unsupported operations, source-role video, and required sound must be dropped under openai_video.
+  const hostile = structuredClone(snapshot)
+  const hostileS25 = hostile.models.find((m) => m.id === 'seedance-2-5')
+  hostileS25.effectiveVideo.groups['seedance-2-5-720p'].push(
+    {
+      id: 'video_edit',
+      modeKind: 'video_edit',
+      gateway_protocol: 'openai_video',
+      executable: true,
+      inputs: [{ slot: 'prompt', type: 'text', required: true }, { slot: 'source_videos', type: 'video', role: 'source', min: 1, max: 1 }],
+      parameters: [{ name: 'duration', type: 'integer', fixed: 5 }],
+      output: { type: 'video' },
+    },
+    {
+      id: 'video_extend',
+      modeKind: 'video_extend',
+      gateway_protocol: 'openai_video',
+      executable: true,
+      inputs: [{ slot: 'prompt', type: 'text', required: true }, { slot: 'source_videos', type: 'video', role: 'source', min: 1, max: 1 }],
+      parameters: [{ name: 'duration', type: 'integer', fixed: 5 }],
+      output: { type: 'video' },
+    },
+    {
+      id: 'end_frame',
+      modeKind: 'end_frame',
+      gateway_protocol: 'openai_video',
+      executable: true,
+      inputs: [{ slot: 'prompt', type: 'text', required: true }, { slot: 'last_frame', type: 'image', role: 'last_frame', min: 1, max: 1 }],
+      parameters: [{ name: 'duration', type: 'integer', fixed: 5 }],
+      output: { type: 'video' },
+    },
+    {
+      id: 'document_to_video',
+      modeKind: 'document_to_video',
+      gateway_protocol: 'openai_video',
+      executable: true,
+      inputs: [{ slot: 'prompt', type: 'text', required: true }, { slot: 'file_url', type: 'document', role: 'document', min: 1, max: 1 }],
+      parameters: [{ name: 'duration', type: 'integer', fixed: 5 }],
+      output: { type: 'video' },
+    },
+    {
+      id: 'first_frame',
+      modeKind: 'first_frame',
+      gateway_protocol: 'openai_video',
+      executable: true,
+      inputs: [{ slot: 'prompt', type: 'text', required: true }, { slot: 'first_frame', type: 'image', role: 'first_frame', min: 1, max: 1 }],
+      parameters: [{ name: 'duration', type: 'integer', fixed: 5 }, { name: 'generate_audio', type: 'boolean', required: true }],
+      output: { type: 'video' },
+    },
+    {
+      id: 'first_frame',
+      modeKind: 'first_frame',
+      gateway_protocol: 'openai_video',
+      executable: true,
+      inputs: [{ slot: 'prompt', type: 'text', required: true }, { slot: 'first_frame', type: 'image', role: 'first_frame', min: 1, max: 1 }],
+      parameters: [{ name: 'duration', type: 'integer', fixed: 5 }, { name: 'resolution', type: 'enum', required: true, enum: [] }],
+      output: { type: 'video' },
+    },
+    {
+      id: 'video_multi_ref',
+      modeKind: 'multimodal_reference',
+      gateway_protocol: 'openai_video',
+      executable: true,
+      inputs: [{ slot: 'prompt', type: 'text', required: true }, { slot: 'source_videos', type: 'video', role: 'source', min: 1, max: 1 }],
+      parameters: [{ name: 'duration', type: 'integer', fixed: 5 }],
+      output: { type: 'video' },
+    },
+  )
+  const hostileCatalog = buildModelCatalog({ snapshot: hostile, env: {} })
+  const hostile720p = hostileCatalog.video.find((r) => r.id === 'seedance-2-5').channelGroups.find((g) => g.id === 'seedance-2-5-720p')
+  assert.deepEqual(
+    hostile720p.effectiveOperations.map((op) => op.id).sort(),
+    ['first_frame', 'first_last_frame', 'text_to_video', 'video_multi_ref'],
+  )
+
+  const home = await mkdtemp(join(tmpdir(), 'seedance-openai-video-'))
+  const previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  let activeSnapshot = snapshot
+  setCurrentSnapshotResolver(() => ({
+    snapshot: activeSnapshot,
+    accountViewKey: 'synthetic-seedance-account',
+    async resolveGenerationKey() { return KEY },
+  }))
+  t.after(async () => {
+    setCurrentSnapshotResolver(null)
+    if (previousHome !== undefined) process.env.DSH_HOME = previousHome
+    else delete process.env.DSH_HOME
+    await rm(home, { recursive: true, force: true })
+  })
+
+  const SECOND_FRAME = 'https://media.example.test/last.png'
+  const REF_VIDEO = 'https://media.example.test/ref.mp4'
+  const REF_AUDIO = 'https://media.example.test/ref.mp3'
+  const mediaResponses = new Map([
+    [FIRST_FRAME, { bytes: PNG, type: 'image/png' }],
+    [SECOND_FRAME, { bytes: PNG, type: 'image/png' }],
+    [REF_VIDEO, { bytes: TEST_MP4, type: 'video/mp4' }],
+    [REF_AUDIO, { bytes: TEST_MP3, type: 'audio/mpeg' }],
+  ])
+
+  const sent = []
+  const fetcher = async (url, init = {}) => {
+    const method = init.method ?? 'GET'
+    const mediaMock = method === 'GET' ? mediaResponses.get(url) : undefined
+    if (mediaMock) {
+      return new Response(mediaMock.bytes, {
+        status: 200,
+        headers: {
+          'content-type': mediaMock.type,
+          'content-length': String(mediaMock.bytes.byteLength),
+        },
+      })
+    }
+    const headers = new Headers(init.headers)
+    sent.push({
+      url,
+      method,
+      group: headers.get('X-Omnimux-Group'),
+      protocolHeader: headers.get('X-OmniMux-Video-Protocol'),
+      ...(init.body ? { body: JSON.parse(init.body) } : {}),
+    })
+    if (method === 'POST' && url === `${GATEWAY_BASE}/videos`) {
+      return Response.json({ task_id: `task-${sent.length}`, status: 'submitted' })
+    }
+    throw new Error(`Unexpected request: ${method} ${url}`)
+  }
+  const dest = join(home, 'out.mp4')
+  const env = { OMNIMUX_BASE_URL: GATEWAY_BASE }
+
+  await executeOmnimuxVideo({
+    model: 'seedance-2-5', allowedGroups: ['seedance-2-5-1080p-plus'], operation: 'text_to_video',
+    prompt: 't2v', duration: 5, aspectRatio: '16:9', wait: false, uploadLocalAssets: false, dest, fetcher, env,
+  })
+  await executeOmnimuxVideo({
+    model: 'seedance-2-5', allowedGroups: ['seedance-2-5-1080p-plus'], operation: 'first_frame',
+    prompt: 'ff', duration: 5,
+    references: [{ type: 'image', role: 'first_frame', mime: 'image/png', pathOrUrl: FIRST_FRAME }],
+    wait: false, uploadLocalAssets: false, dest, fetcher, env,
+  })
+  await executeOmnimuxVideo({
+    model: 'seedance-2-5', allowedGroups: ['seedance-2-5-1080p-plus'], operation: 'first_last_frame',
+    prompt: 'flf', duration: 5,
+    references: [
+      { type: 'image', role: 'first_frame', mime: 'image/png', pathOrUrl: FIRST_FRAME },
+      { type: 'image', role: 'last_frame', mime: 'image/png', pathOrUrl: SECOND_FRAME },
+    ],
+    wait: false, uploadLocalAssets: false, dest, fetcher, env,
+  })
+  await executeOmnimuxVideo({
+    model: 'seedance-2-5', allowedGroups: ['seedance-2-5-1080p-plus'], operation: 'video_multi_ref',
+    prompt: 'multi', duration: 5, aspectRatio: '16:9',
+    references: [
+      { type: 'image', role: 'reference', mime: 'image/png', pathOrUrl: FIRST_FRAME },
+      { type: 'video', role: 'reference', mime: 'video/mp4', pathOrUrl: REF_VIDEO },
+      { type: 'audio', role: 'reference', mime: 'audio/mpeg', pathOrUrl: REF_AUDIO },
+    ],
+    wait: false, uploadLocalAssets: false, dest, fetcher, env,
+  })
+
+  assert.equal(sent.length, 4)
+  for (const req of sent) {
+    assert.equal(req.url, `${GATEWAY_BASE}/videos`)
+    assert.equal(req.group, 'seedance-2-5-1080p-plus')
+    assert.equal(req.protocolHeader, null)
+  }
+  assert.deepEqual(sent[0].body, {
+    prompt: 't2v', operation: 'text_to_video', duration: 5, aspect_ratio: '16:9', resolution: '1080p', model: 'seedance-2-5',
+  })
+  assert.deepEqual(sent[1].body, {
+    prompt: 'ff', operation: 'first_frame', image: FIRST_FRAME, duration: 5, aspect_ratio: 'adaptive', resolution: '1080p', model: 'seedance-2-5',
+  })
+  assert.deepEqual(sent[2].body, {
+    prompt: 'flf', operation: 'first_last_frame',
+    image_with_roles: [{ url: FIRST_FRAME, role: 'first_frame' }, { url: SECOND_FRAME, role: 'last_frame' }],
+    duration: 5, aspect_ratio: 'adaptive', resolution: '1080p', model: 'seedance-2-5',
+  })
+  assert.deepEqual(sent[3].body, {
+    prompt: 'multi', operation: 'video_multi_ref',
+    images: [FIRST_FRAME], video_urls: [REF_VIDEO], audio_urls: [REF_AUDIO],
+    duration: 5, aspect_ratio: '16:9', resolution: '1080p', model: 'seedance-2-5',
+  })
+
+  // Video reference on 720p group (no reference_videos slot) must be rejected by SubmitGuard.
+  const rejected720 = validate(snapshot, {
+    model: 'seedance-2-5', group: 'seedance-2-5-720p', operation: 'video_multi_ref',
+    duration: 5, aspectRatio: '16:9',
+    assets: [
+      { type: 'image', role: 'reference', mime: 'image/png', sizeBytes: 1024, pathOrUrl: FIRST_FRAME },
+      { type: 'video', role: 'reference', mime: 'video/mp4', sizeBytes: 1024, durationSec: 3, pathOrUrl: REF_VIDEO },
+    ],
+  })
+  assert.equal(rejected720.ok, false)
+  assert.notEqual(rejected720.code, 'metadata_unknown')
+
+  // Mid-flight billing_quote price change must stop before POST.
+  setCurrentSnapshotResolver(() => ({
+    snapshot: activeSnapshot,
+    accountViewKey: 'synthetic-seedance-account',
+    async resolveGenerationKey() {
+      const repriced = structuredClone(snapshot)
+      const s25Row = repriced.models.find((m) => m.id === 'seedance-2-5')
+      s25Row.billingQuote.groups['seedance-2-5-1080p-plus'].unit_usd = 0.5
+      activeSnapshot = repriced
+      return KEY
+    },
+  }))
+  await assert.rejects(executeOmnimuxVideo({
+    model: 'seedance-2-5', allowedGroups: ['seedance-2-5-1080p-plus'], operation: 'text_to_video',
+    prompt: 'repriced', duration: 5, aspectRatio: '16:9', wait: false, uploadLocalAssets: false, dest, fetcher, env,
+  }), { code: 'unknown-group' })
+  assert.equal(sent.length, 4)
 })

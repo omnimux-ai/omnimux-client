@@ -62,6 +62,17 @@ describe('Pricing Three Defenses: Pricing Points Integrity Gate', () => {
             `🚫【计费门禁拦截】模型 ${row.id} 分组 ${group.id} 的 pointsEstimate (${pts}) 不得为负数！`,
           );
         }
+        const ptsRange = group.pricing?.pointsRange;
+        if (ptsRange) {
+          assert.ok(
+            typeof ptsRange.min === 'number' && Number.isFinite(ptsRange.min) && ptsRange.min >= 0,
+            `🚫【计费门禁拦截】模型 ${row.id} 分组 ${group.id} 的 pointsRange.min (${ptsRange.min}) 非法！`,
+          );
+          assert.ok(
+            typeof ptsRange.max === 'number' && Number.isFinite(ptsRange.max) && ptsRange.max >= ptsRange.min && ptsRange.max <= 100,
+            `🚫【计费门禁拦截】模型 ${row.id} 分组 ${group.id} 的 pointsRange.max (${ptsRange.max}) 超出安全上限 100 积分！`,
+          );
+        }
       }
     }
   });
@@ -83,6 +94,8 @@ describe('Pricing Three Defenses: Pricing Points Integrity Gate', () => {
       for (const group of row.channelGroups) {
         const expected = estimatePointsFromGateway({
           billing: snapshotModel.billing,
+          billingQuote: snapshotModel.billingQuote,
+          wireGroup: group.wireGroup,
           billingMode: gatewayBillingMode(snapshotModel),
           groupRatio: group.pricing?.groupRatio,
         });
