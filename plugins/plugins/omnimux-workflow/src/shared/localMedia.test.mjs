@@ -8,8 +8,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   applyLocalMediaProbe,
+  applyWorkspaceMediaRelink,
   buildImportedMediaData,
   collectRealPaths,
+  collectRelinkableMediaTargets,
   detectMimeFromFile,
   isAllowedImportedMedia,
   isBlobUrl,
@@ -18,6 +20,9 @@ import {
   localFilePathFromUrl,
   looksAbsolutePath,
   materialTypeFromFilename,
+  normalizeSafeRelPath,
+  normalizeSha256,
+  projectFileMediaUrl,
   sniffMediaExtension,
   sniffMimeType,
 } from './localMedia.ts';
@@ -199,4 +204,159 @@ test('detectMimeFromFile：魔数优先于错误扩展名，未知内容回退�
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('buildImportedMediaData mirrors relPath/relativePath and sha256 for workspace files without realPath', () => {
+  const digest = 'f'.repeat(64);
+  const data = buildImportedMediaData({
+    realPath: '/tmp/proj/assets/imported/hero.png',
+    name: 'hero.png',
+    materialType: 'image',
+    mime: 'image/png',
+    size: 128,
+    relativePath: 'assets/imported/hero.png',
+    sha256: digest.toUpperCase(),
+    workspaceId: 'ws_proj',
+    assetId: 'ast_1',
+  });
+  assert.equal('realPath' in data, false);
+  assert.equal(data.relativePath, 'assets/imported/hero.png');
+  assert.equal(data.relPath, 'assets/imported/hero.png');
+  assert.equal(data.sha256, digest);
+  assert.equal(data.mediaUrl, projectFileMediaUrl('ws_proj', 'assets/imported/hero.png', digest));
+  assert.equal(data.mediaAssets[0].relativePath, 'assets/imported/hero.png');
+  assert.equal(data.mediaAssets[0].relPath, 'assets/imported/hero.png');
+  assert.equal(data.mediaAssets[0].sha256, digest);
+  assert.equal('path' in data.mediaAssets[0], false);
+
+  assert.equal(normalizeSha256(` ${digest.toUpperCase()} `), digest);
+  assert.equal(normalizeSha256('short'), undefined);
+  assert.equal(normalizeSafeRelPath('../outside.png'), undefined);
+  assert.equal(normalizeSafeRelPath('assets\\sub\\clip.mp4'), 'assets/sub/clip.mp4');
+});
+
+test('collectRealPaths and applyLocalMediaProbe support sanitized local-file URLs and sha256 backfill without dirtying unchanged nodes', () => {
+  const digest = 'c'.repeat(64);
+  const localUrl = localFileMediaUrl('/tmp/ext/clip.mp4');
+  const nodes = [
+    {
+      id: 'ext-sanitized',
+      data: {
+        materialType: 'video',
+        status: 'ready',
+        isMissing: false,
+        mediaUrl: localUrl,
+        mediaAssets: [{ type: 'video', url: localUrl }],
+      },
+    },
+    {
+      id: 'proj-rel',
+      data: {
+        materialType: 'image',
+        relativePath: 'assets/a.png',
+        relPath: 'assets/a.png',
+        mediaUrl: projectFileMediaUrl('ws_1', 'assets/a.png'),
+      },
+    },
+  ];
+  assert.deepEqual(collectRealPaths(nodes), ['/tmp/ext/clip.mp4']);
+
+  const backfilled = applyLocalMediaProbe(nodes, [
+    { path: '/tmp/ext/clip.mp4', exists: true, size: 100, sha256: digest },
+  ]);
+  assert.notEqual(backfilled[0], nodes[0]);
+  assert.equal(backfilled[0].data.sha256, digest);
+  assert.equal(backfilled[0].data.mediaAssets[0].sha256, digest);
+  assert.equal(backfilled[1], nodes[1]);
+
+  // Second pass with identical digest preserves exact object reference.
+  const idempotent = applyLocalMediaProbe(backfilled, [
+    { path: '/tmp/ext/clip.mp4', exists: true, size: 100, sha256: digest },
+  ]);
+  assert.equal(idempotent[0], backfilled[0]);
+});
+
+test('collectRelinkableMediaTargets and applyWorkspaceMediaRelink handle ok, relinked, missing, and mismatch transitions', () => {
+  const digest = 'd'.repeat(64);
+  const newDigest = 'e'.repeat(64);
+  const nodes = [
+    {
+      id: 'n-ok',
+      type: 'material',
+      data: {
+        materialType: 'image',
+        nodeKind: 'import',
+        status: 'ready',
+        isMissing: false,
+        relativePath: 'assets/stay.png',
+        relPath: 'assets/stay.png',
+        sha256: digest,
+        mediaUrl: projectFileMediaUrl('ws_relink', 'assets/stay.png', digest),
+        mediaAssets: [{ type: 'image', url: projectFileMediaUrl('ws_relink', 'assets/stay.png', digest), relativePath: 'assets/stay.png', relPath: 'assets/stay.png', sha256: digest }],
+      },
+    },
+    {
+      id: 'n-moved',
+      type: 'material',
+      data: {
+        materialType: 'image',
+        nodeKind: 'import',
+        status: 'offline',
+        isMissing: true,
+        fileMissing: true,
+        probeStatus: 'missing',
+        realPath: '/tmp/old/gone.png',
+        relPath: 'assets/old.png',
+        sha256: newDigest,
+        originalName: 'moved.png',
+        label: 'Keep Label',
+        mediaUrl: projectFileMediaUrl('ws_relink', 'assets/old.png', newDigest),
+        mediaAssets: [{ type: 'image', url: projectFileMediaUrl('ws_relink', 'assets/old.png', newDigest), path: '/tmp/old/gone.png' }],
+      },
+    },
+    {
+      id: 'n-gen',
+      type: 'material',
+      data: {
+        materialType: 'image',
+        status: 'generating',
+        relPath: 'assets/busy.png',
+        sha256: digest,
+      },
+    },
+  ];
+
+  const targets = collectRelinkableMediaTargets(nodes, { workspaceId: 'ws_relink' });
+  assert.deepEqual(targets.map((t) => t.nodeId), ['n-ok', 'n-moved']);
+
+  const patched = applyWorkspaceMediaRelink(
+    nodes,
+    [
+      { nodeId: 'n-ok', status: 'ok', exists: true, relinked: false, relativePath: 'assets/stay.png', relPath: 'assets/stay.png', sha256: digest },
+      { nodeId: 'n-moved', status: 'relinked', exists: true, relinked: true, previousRelPath: 'assets/old.png', relativePath: 'assets/sub/moved.png', relPath: 'assets/sub/moved.png', sha256: newDigest, name: 'moved.png', sizeBytes: 42, mimeType: 'image/png' },
+    ],
+    'ws_relink',
+  );
+  assert.equal(patched[0], nodes[0], 'unchanged healthy node keeps reference');
+  assert.equal(patched[1].data.status, 'ready');
+  assert.equal(patched[1].data.isMissing, false);
+  assert.equal('realPath' in patched[1].data, false);
+  assert.equal('fileMissing' in patched[1].data, false);
+  assert.equal('probeStatus' in patched[1].data, false);
+  assert.equal(patched[1].data.label, 'Keep Label');
+  assert.equal(patched[1].data.relativePath, 'assets/sub/moved.png');
+  assert.equal(patched[1].data.relPath, 'assets/sub/moved.png');
+  assert.equal(patched[1].data.sha256, newDigest);
+  assert.equal(patched[1].data.mediaUrl, projectFileMediaUrl('ws_relink', 'assets/sub/moved.png', newDigest));
+  assert.equal('path' in patched[1].data.mediaAssets[0], false);
+  assert.equal(patched[1].data.mediaAssets[0].relPath, 'assets/sub/moved.png');
+
+  const mismatched = applyWorkspaceMediaRelink(
+    nodes,
+    [{ nodeId: 'n-ok', status: 'mismatch', exists: true, relinked: false }],
+    'ws_relink',
+  );
+  assert.equal(mismatched[0].data.status, 'offline');
+  assert.equal(mismatched[0].data.fileCorrupted, true);
+  assert.equal(mismatched[0].data.probeStatus, 'corrupted');
 });

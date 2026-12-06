@@ -95,6 +95,10 @@ export interface MaterialNodeData {
   mediaUrl?: string;
   /** Project-relative POSIX path of the materialized file (SSOT). */
   relativePath?: string;
+  /** Durable project-relative POSIX path alias persisted alongside relativePath. */
+  relPath?: string;
+  /** Content SHA-256 hex digest (64 lowercase hex chars) for self-healing relink. */
+  sha256?: string;
   /** Ledger asset id in `<ProjectRoot>/.omnimux/assets.json`. */
   assetId?: string;
   /** Legacy absolute path. New writes must not persist this. */

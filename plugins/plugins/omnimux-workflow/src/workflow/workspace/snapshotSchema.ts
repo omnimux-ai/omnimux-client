@@ -12,6 +12,139 @@ import {
   DEFAULT_CANVAS_SETTINGS,
   SNAPSHOT_SCHEMA_VERSION,
 } from '../../shared/canvasTypes.ts';
+import { normalizeSafeRelPath, normalizeSha256 } from '../../shared/localMedia.ts';
+
+export const sha256HexSchema = z
+  .string()
+  .transform((value, ctx) => {
+    const normalized = normalizeSha256(value);
+    if (!normalized) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'sha256 must be a 64-character hexadecimal digest',
+      });
+      return z.NEVER;
+    }
+    return normalized;
+  });
+
+export const safeRelPathSchema = z
+  .string()
+  .transform((value, ctx) => {
+    const normalized = normalizeSafeRelPath(value);
+    if (!normalized) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'path must be a non-empty project-relative POSIX path without traversal',
+      });
+      return z.NEVER;
+    }
+    return normalized;
+  });
+
+export const persistedMediaAssetSchema = z.object({
+  type: z.string().min(1).optional(),
+  url: z.string().optional(),
+  path: z.string().optional(),
+  relativePath: z.unknown().optional(),
+  relPath: z.unknown().optional(),
+  sha256: z.unknown().optional(),
+  assetId: z.string().optional(),
+  mimeType: z.string().nullable().optional(),
+  sizeBytes: z.number().nullable().optional(),
+  durationSec: z.number().nullable().optional(),
+}).passthrough();
+
+function isBlankOrAbsent(value: unknown): boolean {
+  return value === undefined || value === null || (typeof value === 'string' && value.trim() === '');
+}
+
+function normalizeDurableMediaFields(
+  record: Record<string, unknown>,
+  ctx: z.RefinementCtx,
+  prefix: Array<string | number> = [],
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...record };
+
+  const hasRelativePath = !isBlankOrAbsent(record.relativePath);
+  const hasRelPath = !isBlankOrAbsent(record.relPath);
+  let normRelative: string | undefined;
+  let normRel: string | undefined;
+
+  if (hasRelativePath) {
+    normRelative = normalizeSafeRelPath(record.relativePath);
+    if (!normRelative) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [...prefix, 'relativePath'],
+        message: 'relativePath must be a safe project-relative POSIX path',
+      });
+    }
+  }
+  if (hasRelPath) {
+    normRel = normalizeSafeRelPath(record.relPath);
+    if (!normRel) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [...prefix, 'relPath'],
+        message: 'relPath must be a safe project-relative POSIX path',
+      });
+    }
+  }
+  if (normRelative && normRel && normRelative !== normRel) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: [...prefix, 'relPath'],
+      message: 'relPath must match relativePath when both are specified',
+    });
+  }
+
+  const canonicalRel = normRelative ?? normRel;
+  if (canonicalRel) {
+    out.relativePath = canonicalRel;
+    out.relPath = canonicalRel;
+  } else if (!hasRelativePath && !hasRelPath) {
+    delete out.relativePath;
+    delete out.relPath;
+  }
+
+  if (!isBlankOrAbsent(record.sha256)) {
+    const normDigest = normalizeSha256(record.sha256);
+    if (!normDigest) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [...prefix, 'sha256'],
+        message: 'sha256 must be a 64-character hexadecimal digest',
+      });
+    } else {
+      out.sha256 = normDigest;
+    }
+  } else {
+    delete out.sha256;
+  }
+
+  return out;
+}
+
+const canvasNodeDataSchema = z
+  .record(z.string(), z.unknown())
+  .default({})
+  .transform((data, ctx) => {
+    const next = normalizeDurableMediaFields(data, ctx);
+    if (Array.isArray(data.mediaAssets)) {
+      next.mediaAssets = data.mediaAssets.map((entry, index) => {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+          return entry;
+        }
+        return normalizeDurableMediaFields(
+          entry as Record<string, unknown>,
+          ctx,
+          ['mediaAssets', index],
+        );
+      });
+    }
+    return next;
+  });
 
 export const canvasNodeSchema = z.object({
   id: z.string().min(1),
@@ -20,7 +153,7 @@ export const canvasNodeSchema = z.object({
     x: z.number(),
     y: z.number(),
   }),
-  data: z.record(z.string(), z.unknown()).default({}),
+  data: canvasNodeDataSchema,
   selected: z.boolean().optional(),
   draggable: z.boolean().optional(),
   selectable: z.boolean().optional(),

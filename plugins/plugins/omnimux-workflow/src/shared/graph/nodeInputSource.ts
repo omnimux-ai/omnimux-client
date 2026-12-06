@@ -1,4 +1,14 @@
-import { extensionOf, localFileMediaUrl, localFilePathFromUrl, looksAbsolutePath, preserveProjectFileMediaRevision, readLocalTextFile } from '../localMedia.ts';
+import {
+  extensionOf,
+  localFileMediaUrl,
+  localFilePathFromUrl,
+  looksAbsolutePath,
+  normalizeSafeRelPath,
+  normalizeSha256,
+  preserveProjectFileMediaRevision,
+  projectFileMediaUrl,
+  readLocalTextFile,
+} from '../localMedia.ts';
 import { resolveNodeOutputType } from './materialNode.ts';
 import { normalizeMediaNumber, normalizeMimeType } from '../mediaMetadata.ts';
 import { parseJsonDocumentText, type JsonDocumentParseResult } from '../jsonDocument.ts';
@@ -11,6 +21,8 @@ export interface InputMediaAsset {
   url: string;
   path?: string;
   relativePath?: string;
+  relPath?: string;
+  sha256?: string;
   assetId?: string;
   mimeType?: string;
   sizeBytes?: number;
@@ -58,14 +70,21 @@ function mediaAsset(
   // result is the same output displayed by the existing material-node preview.
   const asset = current as Record<string, unknown> | undefined;
   const fields = asset ?? data;
-  const relativePath = nonempty(fields.relativePath);
+  const hasExplicitRelPath = Boolean(normalizeSafeRelPath(fields.relPath ?? data.relPath));
+  const relativePath = normalizeSafeRelPath(fields.relativePath ?? fields.relPath ?? data.relativePath ?? data.relPath);
+  const sha256 = normalizeSha256(fields.sha256 ?? data.sha256);
   let url = usableUrl(asset ? asset.url : data.mediaUrl);
   const localPath = localFilePathFromUrl(url);
   // The persisted graph strips absolute path fields and retains its local media URL.
   const path = nonempty(fields.path) ?? nonempty(fields.realPath) ?? localPath;
   const assetId = nonempty(fields.assetId) ?? nonempty(data.assetId);
-  if (relativePath && workspaceId) url = preserveProjectFileMediaRevision(workspaceId, relativePath, url);
-  else if (path && looksAbsolutePath(path) && path !== localPath) url = localFileMediaUrl(path);
+  if (relativePath && workspaceId) {
+    url = sha256
+      ? projectFileMediaUrl(workspaceId, relativePath, sha256)
+      : preserveProjectFileMediaRevision(workspaceId, relativePath, url);
+  } else if (path && looksAbsolutePath(path) && path !== localPath) {
+    url = localFileMediaUrl(path);
+  }
   if (!url) return undefined;
   const mimeType = normalizeMimeType(fields.mimeType ?? data.mimeType);
   const sizeBytes = normalizeMediaNumber(fields.sizeBytes ?? data.sizeBytes ?? data.fileSize);
@@ -74,6 +93,8 @@ function mediaAsset(
     type, url,
     ...(path && looksAbsolutePath(path) ? { path } : {}),
     ...(relativePath ? { relativePath } : {}),
+    ...(relativePath && hasExplicitRelPath ? { relPath: relativePath } : {}),
+    ...(sha256 ? { sha256 } : {}),
     ...(assetId ? { assetId } : {}),
     ...(mimeType ? { mimeType } : {}),
     ...(sizeBytes !== null ? { sizeBytes } : {}),
@@ -96,7 +117,7 @@ export function readNodeInputSource(
     : undefined;
   const fields = selected ?? data;
   const url = nonempty(fields.url ?? data.mediaUrl);
-  const declaredFile = nonempty(fields.path ?? fields.relativePath ?? fields.realPath ?? fields.fileName)
+  const declaredFile = nonempty(fields.path ?? fields.relativePath ?? fields.relPath ?? fields.realPath ?? fields.fileName)
     ?? nonempty(data.originalName ?? data.fileName) ?? localFilePathFromUrl(url) ?? url?.split(/[?#]/, 1)[0];
   const declaredExtension = declaredFile && extensionOf(declaredFile);
   const metadata = {
@@ -133,7 +154,7 @@ export function readNodeInputSource(
         return { ...base, availability: 'unavailable', message: documentError, output: {} };
       }
       // The file may exist while the canvas has not hydrated its text yet.
-      if (!nonempty(data.mediaUrl) && !nonempty(data.realPath) && !nonempty(data.relativePath)) {
+      if (!nonempty(data.mediaUrl) && !nonempty(data.realPath) && !nonempty(data.relativePath) && !nonempty(data.relPath)) {
         return {
           ...base,
           availability: 'unavailable',
@@ -162,7 +183,7 @@ export function readNodeInputSource(
     ...(documentText !== undefined ? { documentText } : {}),
   };
   if (text?.trim() || media || (documentParse?.ok && documentText !== undefined)) {
-    const outputId = media?.assetId ?? media?.relativePath ?? media?.path ?? media?.url
+    const outputId = media?.assetId ?? media?.relativePath ?? media?.relPath ?? media?.path ?? media?.url
       ?? (materialType === 'table' ? nonempty(data.tableId) ?? `${node.id}:table` : undefined)
       ?? nonempty(data.taskId) ?? `${node.id}:current`;
     return {

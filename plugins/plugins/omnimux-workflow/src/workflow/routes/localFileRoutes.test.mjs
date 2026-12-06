@@ -3,6 +3,7 @@
  * Import TS sources directly (no dist build required).
  */
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -329,4 +330,29 @@ test('local-file routes reject secFetchSite: same-site without Origin/Referer an
     assert.equal(resCrossPort.status, 403);
     assert.equal(resCrossPort.body.error, 'not-local');
   }
+});
+
+test('POST /api/local-file/probe computes sha256 only when includeDigest is true', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'wf-probe-sha-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const payload = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02]);
+  const png = join(dir, 'sample.png');
+  writeFileSync(png, payload);
+  const expectedSha = createHash('sha256').update(payload).digest('hex');
+
+  const routes = createLocalFileRoutes();
+  const withoutDigest = await routes.tryHandle('POST', '/omnimux-workflow/api/local-file/probe', {
+    ...local,
+    body: { paths: [png] },
+  });
+  assert.equal(withoutDigest.status, 200);
+  assert.equal(withoutDigest.body.items[0].sha256, undefined);
+
+  const withDigest = await routes.tryHandle('POST', '/omnimux-workflow/api/local-file/probe', {
+    ...local,
+    body: { paths: [png], includeDigest: true },
+  });
+  assert.equal(withDigest.status, 200);
+  assert.equal(withDigest.body.items[0].exists, true);
+  assert.equal(withDigest.body.items[0].sha256, expectedSha);
 });

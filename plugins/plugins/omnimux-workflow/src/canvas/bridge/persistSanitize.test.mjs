@@ -312,3 +312,84 @@ test('源码契约：WorkspaceStore 落盘 zod cleaned，不是原始 next', () 
     '不得把未 strip 的 next 写盘',
   );
 });
+
+test('sanitizeNodes mirrors relPath/relativePath and preserves sha256 while stripping realPath and unsafe paths', () => {
+  const digest = 'A'.repeat(64);
+  const expectedDigest = 'a'.repeat(64);
+  const workspaceId = 'ws_durable';
+
+  const [mirroredFromRelPath] = sanitizeNodes(
+    [
+      {
+        id: 'n-rel',
+        type: 'material',
+        position: { x: 0, y: 0 },
+        data: {
+          materialType: 'image',
+          nodeKind: 'import',
+          relPath: 'assets\\imported\\scene.png',
+          sha256: digest,
+          realPath: '/Users/me/scene.png',
+          real_path: '/Users/me/scene.png',
+          assetId: 'ast_rel',
+          mediaAssets: [{ type: 'image', url: 'blob:http://localhost/tmp', path: '/Users/me/scene.png' }],
+        },
+      },
+    ],
+    { workspaceId },
+  );
+
+  assert.equal('realPath' in mirroredFromRelPath.data, false);
+  assert.equal('real_path' in mirroredFromRelPath.data, false);
+  assert.equal(mirroredFromRelPath.data.relativePath, 'assets/imported/scene.png');
+  assert.equal(mirroredFromRelPath.data.relPath, 'assets/imported/scene.png');
+  assert.equal(mirroredFromRelPath.data.sha256, expectedDigest);
+  assert.equal(
+    mirroredFromRelPath.data.mediaUrl,
+    `/omnimux-workflow/api/workspaces/${workspaceId}/file?rel=assets%2Fimported%2Fscene.png&rev=sha256%3A${expectedDigest}`,
+  );
+  assert.equal(mirroredFromRelPath.data.mediaAssets[0].relativePath, 'assets/imported/scene.png');
+  assert.equal(mirroredFromRelPath.data.mediaAssets[0].relPath, 'assets/imported/scene.png');
+  assert.equal(mirroredFromRelPath.data.mediaAssets[0].sha256, expectedDigest);
+  assert.equal('path' in mirroredFromRelPath.data.mediaAssets[0], false);
+
+  // External file without relPath still retains sha256 when realPath is stripped.
+  const [externalNode] = sanitizeNodes([
+    {
+      id: 'n-ext',
+      type: 'material',
+      position: { x: 0, y: 0 },
+      data: {
+        materialType: 'video',
+        realPath: '/Users/me/clip.mp4',
+        mediaUrl: '/omnimux-workflow/api/local-file?path=%2FUsers%2Fme%2Fclip.mp4',
+        sha256: digest,
+        mediaAssets: [{ type: 'video', url: '/omnimux-workflow/api/local-file?path=%2FUsers%2Fme%2Fclip.mp4', path: '/Users/me/clip.mp4' }],
+      },
+    },
+  ]);
+  assert.equal('realPath' in externalNode.data, false);
+  assert.equal(externalNode.data.sha256, expectedDigest);
+  assert.equal(externalNode.data.mediaAssets[0].sha256, expectedDigest);
+  assert.equal('path' in externalNode.data.mediaAssets[0], false);
+
+  // Traversal / absolute relPath and malformed sha256 are stripped.
+  const [unsafe] = sanitizeNodes([
+    {
+      id: 'n-unsafe',
+      type: 'material',
+      position: { x: 0, y: 0 },
+      data: {
+        materialType: 'image',
+        relativePath: '../secret.png',
+        relPath: '/etc/passwd',
+        sha256: 'not-a-digest',
+        mediaAssets: [{ type: 'image', relPath: '../secret.png', sha256: '1234' }],
+      },
+    },
+  ], { workspaceId });
+  assert.equal('relativePath' in unsafe.data, false);
+  assert.equal('relPath' in unsafe.data, false);
+  assert.equal('sha256' in unsafe.data, false);
+  assert.equal('mediaAssets' in unsafe.data, false);
+});

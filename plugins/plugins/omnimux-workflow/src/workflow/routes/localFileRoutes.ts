@@ -4,6 +4,7 @@
  */
 import { realpath, stat } from 'node:fs/promises';
 import { fileIdentity, mapConcurrent, withRegularFile } from '../../projects/asyncFiles.ts';
+import { readMediaContentDigest } from '../../projects/mediaRevision.ts';
 import { basename, isAbsolute } from 'node:path';
 import { WORKFLOW_ROUTE_PREFIX } from '../../shared/api.ts';
 import { MATERIAL_TYPES } from '../../shared/graph/materialNode.ts';
@@ -128,7 +129,14 @@ function isSlotFileFilter(value: unknown): value is SlotFileFilter {
       && filter.allowedMimes.every(mime => typeof mime === 'string' && /^[a-z0-9.+-]{1,64}\/[a-z0-9.+-]{1,64}$/i.test(mime)));
 }
 
-async function probeOne(rawPath: string, contentMime: boolean, signal?: AbortSignal): Promise<LocalMediaProbeItem> {
+export const MAX_PROBE_DIGEST_BYTES = 256 * 1024 * 1024;
+
+async function probeOne(
+  rawPath: string,
+  contentMime: boolean,
+  includeDigest: boolean,
+  signal?: AbortSignal,
+): Promise<LocalMediaProbeItem> {
   const resolved = await resolveReadableFile(rawPath, signal);
   if (!resolved.ok) {
     return { path: rawPath, exists: false };
@@ -141,9 +149,25 @@ async function probeOne(rawPath: string, contentMime: boolean, signal?: AbortSig
           revision: fileIdentity(info),
         }), true)
       : { mime: mimeFromFilename(resolved.path), size: resolved.size };
-    return { path: rawPath, exists: true, ...metadata, name: basename(resolved.path) };
-  } catch {
-    signal?.throwIfAborted();
+    let sha256: string | undefined;
+    if (includeDigest && metadata.size !== undefined && metadata.size <= MAX_PROBE_DIGEST_BYTES) {
+      try {
+        sha256 = await readMediaContentDigest(resolved.path, signal);
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        console.warn('[localFileRoutes] could not compute probe sha256:', err instanceof Error ? err.message : String(err));
+      }
+    }
+    return {
+      path: rawPath,
+      exists: true,
+      ...metadata,
+      ...(sha256 ? { sha256 } : {}),
+      name: basename(resolved.path),
+    };
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    console.warn('[localFileRoutes] local file probe failed:', err instanceof Error ? err.message : String(err));
     return { path: rawPath, exists: false };
   }
 }
@@ -230,12 +254,17 @@ export function createLocalFileRoutes(deps: LocalFileRouteDeps = {}): { tryHandl
       if (denied) return denied;
       const problem = jsonBodyProblem(req.body);
       if (problem) return problem;
-      const body = (req.body ?? {}) as { paths?: unknown; contentMime?: boolean };
+      const body = (req.body ?? {}) as { paths?: unknown; contentMime?: boolean; includeDigest?: boolean };
       if (!Array.isArray(body.paths)) {
         return jsonError(400, 'invalid-json', 'paths must be an array');
       }
       const raw = body.paths.filter((row): row is string => typeof row === 'string').slice(0, LOCAL_FILE_PROBE_LIMIT);
-      const items = await mapConcurrent(raw, 2, path => probeOne(path, body.contentMime === true, req.signal), req.signal);
+      const items = await mapConcurrent(
+        raw,
+        2,
+        itemPath => probeOne(itemPath, body.contentMime === true, body.includeDigest === true, req.signal),
+        req.signal,
+      );
       return { status: 200, body: { items } };
     }
 

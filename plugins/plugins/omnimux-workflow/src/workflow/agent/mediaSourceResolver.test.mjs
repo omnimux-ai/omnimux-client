@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolveMediaSource } from './mediaSourceResolver.ts';
@@ -60,6 +61,7 @@ test('resolveMediaSource: local PNG, MP4, MP3 files produce canonical import fie
     writeFileSync(mp3Path, MP3_BYTES);
 
     const img = await resolveMediaSource({ path: pngPath }, { workspaceId: 'ws_demo', materialType: 'image' });
+    const expectedPngHash = createHash('sha256').update(PNG_BYTES).digest('hex');
     assert.equal(img.ok, true);
     assert.equal(img.data.nodeKind, 'import');
     assert.equal(img.data.selectedTool, 'import');
@@ -68,11 +70,13 @@ test('resolveMediaSource: local PNG, MP4, MP3 files produce canonical import fie
     assert.equal(img.data.mimeType, 'image/png');
     assert.equal(img.data.sizeBytes, PNG_BYTES.length);
     assert.equal(img.data.fileSize, PNG_BYTES.length);
+    assert.equal(img.data.sha256, expectedPngHash);
     assert.match(img.data.mediaUrl, /^\/omnimux-workflow\/api\/local-file\?path=/);
     assert.equal(img.data.mediaAssets.length, 1);
     assert.equal(img.data.mediaAssets[0].type, 'image');
     assert.equal(img.data.mediaAssets[0].mimeType, 'image/png');
     assert.equal(img.data.mediaAssets[0].sizeBytes, PNG_BYTES.length);
+    assert.equal(img.data.mediaAssets[0].sha256, expectedPngHash);
 
     // String shorthand also resolves local absolute path
     const vid = await resolveMediaSource(mp4Path, { workspaceId: 'ws_demo', materialType: 'video' });
@@ -261,9 +265,13 @@ test('resolveMediaSource: resolves project assetId, workspace file URL, and libr
     assert.equal(byProjectAsset.data.nodeKind, 'import');
     assert.equal(byProjectAsset.data.assetId, item.id);
     assert.equal(byProjectAsset.data.relativePath, item.relative_path);
+    assert.equal(byProjectAsset.data.relPath, item.relative_path);
+    assert.equal(byProjectAsset.data.sha256, createHash('sha256').update(PNG_BYTES).digest('hex'));
     assert.equal(byProjectAsset.data.mimeType, 'image/png');
     assert.equal(byProjectAsset.data.sizeBytes, PNG_BYTES.length);
     assert.ok(byProjectAsset.data.mediaUrl.includes(`/api/workspaces/${env.workspaceId}/file?rel=`));
+    assert.equal(byProjectAsset.data.mediaAssets[0].relPath, item.relative_path);
+    assert.equal(byProjectAsset.data.mediaAssets[0].sha256, byProjectAsset.data.sha256);
 
     const byWsUrl = await resolveMediaSource(
       { url: `/omnimux-workflow/api/workspaces/${env.workspaceId}/file?rel=${encodeURIComponent(item.relative_path)}` },
@@ -271,7 +279,44 @@ test('resolveMediaSource: resolves project assetId, workspace file URL, and libr
     );
     assert.equal(byWsUrl.ok, true);
     assert.equal(byWsUrl.data.relativePath, item.relative_path);
+    assert.equal(byWsUrl.data.relPath, item.relative_path);
+    assert.equal(byWsUrl.data.sha256, byProjectAsset.data.sha256);
     assert.equal(byWsUrl.data.assetId, item.id);
+
+    // Local path inside project root promotes directly to durable relPath + sha256 without persisting realPath.
+    const inProjAbs = env.assetsStore.resolveProjectFile(env.workspaceId, item.relative_path);
+    const projectRootDir = join(env.dir, 'library', env.workspaceId);
+    const inProjRes = await resolveMediaSource(
+      { path: inProjAbs },
+      {
+        workspaceId: env.workspaceId,
+        materialType: 'image',
+        assetsStore: env.assetsStore,
+        resolveProjectRoot: () => ({ path: projectRootDir }),
+      },
+    );
+    assert.equal(inProjRes.ok, true);
+    assert.equal(inProjRes.data.relativePath, item.relative_path);
+    assert.equal(inProjRes.data.relPath, item.relative_path);
+    assert.equal(inProjRes.data.sha256, byProjectAsset.data.sha256);
+    assert.equal('realPath' in inProjRes.data, false);
+    assert.ok(inProjRes.data.mediaUrl.includes(`rev=sha256%3A${byProjectAsset.data.sha256}`));
+
+    // Symlink inside project pointing outside must NOT be treated as project-contained relPath.
+    const linkInsideProj = join(projectRootDir, 'escape-link.png');
+    symlinkSync(pngPath, linkInsideProj);
+    const symlinkRes = await resolveMediaSource(
+      { path: linkInsideProj },
+      {
+        workspaceId: env.workspaceId,
+        materialType: 'image',
+        assetsStore: env.assetsStore,
+        resolveProjectRoot: () => ({ path: projectRootDir }),
+      },
+    );
+    assert.equal(symlinkRes.ok, true);
+    assert.equal('relPath' in symlinkRes.data, false);
+    assert.equal('relativePath' in symlinkRes.data, false);
 
     const crossWs = await resolveMediaSource(
       { url: `/omnimux-workflow/api/workspaces/ws_other/file?rel=${encodeURIComponent(item.relative_path)}` },

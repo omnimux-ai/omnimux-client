@@ -305,6 +305,68 @@ export function localFileMediaUrl(realPath: string): string {
 const SHA256_REVISION_PREFIX = 'sha256:';
 const isSha256 = (value: string) => /^[a-f0-9]{64}$/u.test(value);
 
+export function normalizeSha256(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const normalized = value.trim().toLowerCase();
+  return isSha256(normalized) ? normalized : undefined;
+}
+
+export function normalizeSafeRelPath(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.includes('\0') || trimmed.startsWith('blob:') || looksAbsolutePath(trimmed)) {
+    return undefined;
+  }
+  const posix = trimmed.replace(/\\/g, '/');
+  if (posix.startsWith('/')) return undefined;
+  const segments = posix.split('/');
+  if (segments.some((segment) => segment === '' || segment === '.' || segment === '..')) {
+    return undefined;
+  }
+  return posix;
+}
+
+export function projectRelativePathFromUrl(url: unknown, workspaceId?: string): string | undefined {
+  if (typeof url !== 'string') return undefined;
+  const trimmed = url.trim();
+  if (!trimmed.startsWith('/')) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed, 'https://workflow.invalid');
+  } catch {
+    return undefined;
+  }
+  const wsMatch = /^\/(?:omnimux-workflow|dsh-workflow)\/api\/workspaces\/([^/]+)\/file$/u.exec(parsed.pathname);
+  if (wsMatch) {
+    let targetWs: string;
+    try {
+      targetWs = decodeURIComponent(wsMatch[1]!);
+    } catch {
+      return undefined;
+    }
+    if (workspaceId && targetWs !== workspaceId) return undefined;
+    return normalizeSafeRelPath(parsed.searchParams.get('rel'));
+  }
+  if (/^\/(?:omnimux-workflow|dsh-workflow)\/api\/project-file$/u.test(parsed.pathname)) {
+    const targetWs = parsed.searchParams.get('workspace') || '';
+    if (workspaceId && targetWs !== workspaceId) return undefined;
+    return normalizeSafeRelPath(parsed.searchParams.get('rel'));
+  }
+  return undefined;
+}
+
+export function extractProjectFileRevisionDigest(url: unknown): string | undefined {
+  if (typeof url !== 'string') return undefined;
+  const trimmed = url.trim();
+  if (!trimmed.startsWith('/')) return undefined;
+  try {
+    const parsed = new URL(trimmed, 'https://workflow.invalid');
+    return projectFileRevisionDigest(parsed.searchParams.get('rev'));
+  } catch {
+    return undefined;
+  }
+}
+
 export function projectFileRevisionDigest(revision: string | null): string | undefined {
   if (!revision?.startsWith(SHA256_REVISION_PREFIX)) return undefined;
   const digest = revision.slice(SHA256_REVISION_PREFIX.length);
@@ -357,13 +419,30 @@ export function displayNameOf(realPath: string, originalName?: string): string {
   return parts[parts.length - 1] || realPath;
 }
 
+export interface ImportedMediaAssetField {
+  type: MaterialType;
+  url: string;
+  path?: string;
+  relativePath?: string;
+  relPath?: string;
+  sha256?: string;
+  assetId?: string;
+  mimeType?: string | null;
+  sizeBytes?: number | null;
+  durationSec?: number | null;
+}
+
 export interface ImportedMediaFields {
   [key: string]: unknown;
   mediaUrl: string;
   status: 'ready';
   content: string;
   originalName: string;
-  realPath: string;
+  realPath?: string;
+  relativePath?: string;
+  relPath?: string;
+  sha256?: string;
+  assetId?: string;
   /** Canonical MIME; null when unknown (never invent octet-stream). */
   mimeType: string | null;
   /** Canonical byte size; null when unknown (never invent 0). */
@@ -375,7 +454,7 @@ export interface ImportedMediaFields {
   /** Legacy alias of durationSec (same null semantics). */
   duration: number | null;
   isMissing: false;
-  mediaAssets: Array<{ type: MaterialType; url: string; path: string }>;
+  mediaAssets: ImportedMediaAssetField[];
 }
 
 export function buildImportedMediaData(input: {
@@ -386,8 +465,20 @@ export function buildImportedMediaData(input: {
   size?: number | null;
   durationSec?: number | null;
   duration?: number | null;
+  relativePath?: string | null;
+  relPath?: string | null;
+  sha256?: string | null;
+  workspaceId?: string | null;
+  assetId?: string | null;
 }): ImportedMediaFields {
-  const url = localFileMediaUrl(input.realPath);
+  const rel = normalizeSafeRelPath(input.relativePath ?? input.relPath);
+  const digest = normalizeSha256(input.sha256);
+  const workspaceId = typeof input.workspaceId === 'string' && input.workspaceId.trim() ? input.workspaceId.trim() : undefined;
+  const assetId = typeof input.assetId === 'string' && input.assetId.trim() ? input.assetId.trim() : undefined;
+  const useProjectUrl = Boolean(rel && workspaceId);
+  const url = useProjectUrl
+    ? projectFileMediaUrl(workspaceId!, rel!, digest)
+    : localFileMediaUrl(input.realPath);
   // Lazy import avoided — keep localMedia free of circular deps by inlining
   // the null-safe normalize rules (mirrors shared/mediaMetadata.ts).
   const rawMime =
@@ -413,19 +504,33 @@ export function buildImportedMediaData(input: {
     ?? (typeof input.duration === 'number' && Number.isFinite(input.duration) && input.duration >= 0
       ? input.duration
       : null);
+  const assetEntry: ImportedMediaAssetField = {
+    type: input.materialType,
+    url,
+    ...(!useProjectUrl ? { path: input.realPath } : {}),
+    ...(rel ? { relativePath: rel, relPath: rel } : {}),
+    ...(digest ? { sha256: digest } : {}),
+    ...(assetId ? { assetId } : {}),
+    ...(mimeType ? { mimeType } : {}),
+    ...(sizeBytes !== null ? { sizeBytes } : {}),
+    ...(durationSec !== null ? { durationSec } : {}),
+  };
   return {
     mediaUrl: url,
     status: 'ready',
     content: input.name,
     originalName: input.name,
-    realPath: input.realPath,
+    ...(!useProjectUrl ? { realPath: input.realPath } : {}),
+    ...(rel ? { relativePath: rel, relPath: rel } : {}),
+    ...(digest ? { sha256: digest } : {}),
+    ...(assetId ? { assetId } : {}),
     mimeType,
     sizeBytes,
     durationSec,
     fileSize: sizeBytes,
     duration: durationSec,
     isMissing: false,
-    mediaAssets: [{ type: input.materialType, url, path: input.realPath }],
+    mediaAssets: [assetEntry],
   };
 }
 
@@ -435,8 +540,32 @@ export interface LocalMediaProbeItem {
   size?: number;
   mime?: string;
   name?: string;
+  /** Content SHA-256 hex digest when requested via includeDigest. */
+  sha256?: string;
   /** A transient version of the file that supplied the content metadata. */
   revision?: string;
+}
+
+function hasSafeRelativeIdentity(data: Record<string, unknown>): boolean {
+  if (normalizeSafeRelPath(data.relativePath ?? data.relPath)) return true;
+  if (projectRelativePathFromUrl(data.mediaUrl)) return true;
+  if (Array.isArray(data.mediaAssets)) {
+    return data.mediaAssets.some(
+      (asset) => asset && typeof asset === 'object'
+        && Boolean(
+          normalizeSafeRelPath((asset as Record<string, unknown>).relativePath ?? (asset as Record<string, unknown>).relPath)
+          || projectRelativePathFromUrl((asset as Record<string, unknown>).url),
+        ),
+    );
+  }
+  return false;
+}
+
+function externalLocalProbePath(data: Record<string, unknown>): string {
+  const realPath = typeof data.realPath === 'string' ? data.realPath.trim() : '';
+  if (realPath) return realPath;
+  if (hasSafeRelativeIdentity(data)) return '';
+  return localFilePathFromUrl(data.mediaUrl) ?? '';
 }
 
 export function applyLocalMediaProbe<T extends { data?: Record<string, unknown> }>(
@@ -445,22 +574,49 @@ export function applyLocalMediaProbe<T extends { data?: Record<string, unknown> 
 ): T[] {
   const byPath = new Map(items.map((item) => [item.path, item]));
   return nodes.map((node) => {
-    const data = node.data && typeof node.data === 'object' ? { ...node.data } : {};
-    const realPath = typeof data.realPath === 'string' ? data.realPath : '';
-    if (!realPath) return node;
-    const hit = byPath.get(realPath);
+    const rawData = node.data && typeof node.data === 'object' ? node.data : undefined;
+    if (!rawData) return node;
+    const probePath = externalLocalProbePath(rawData);
+    if (!probePath) return node;
+    const hit = byPath.get(probePath);
     if (!hit) return node;
     if (hit.exists) {
-      if (data.status === 'offline' || data.isMissing === true) {
+      let mutated = false;
+      const data: Record<string, unknown> = { ...rawData };
+      if (data.status === 'offline' || data.isMissing === true || data.fileMissing === true || data.isOffline === true || data.probeStatus !== undefined) {
         data.status = 'ready';
         data.isMissing = false;
-        data.mediaUrl = localFileMediaUrl(realPath);
-        return { ...node, data };
+        delete data.fileMissing;
+        delete data.isOffline;
+        delete data.probeStatus;
+        if (!data.mediaUrl) {
+          data.mediaUrl = localFileMediaUrl(probePath);
+        }
+        mutated = true;
       }
-      return node;
+      const hitDigest = normalizeSha256(hit.sha256);
+      if (hitDigest && normalizeSha256(data.sha256) !== hitDigest) {
+        data.sha256 = hitDigest;
+        mutated = true;
+      }
+      if (hitDigest && Array.isArray(data.mediaAssets)) {
+        let assetsMutated = false;
+        const nextAssets = data.mediaAssets.map((asset) => {
+          if (!asset || typeof asset !== 'object' || Array.isArray(asset)) return asset;
+          const row = asset as Record<string, unknown>;
+          if (normalizeSha256(row.sha256) === hitDigest) return asset;
+          assetsMutated = true;
+          return { ...row, sha256: hitDigest };
+        });
+        if (assetsMutated) {
+          data.mediaAssets = nextAssets;
+          mutated = true;
+        }
+      }
+      return mutated ? { ...node, data } : node;
     }
-    data.status = 'offline';
-    data.isMissing = true;
+    if (rawData.status === 'offline' && rawData.isMissing === true) return node;
+    const data: Record<string, unknown> = { ...rawData, status: 'offline', isMissing: true };
     return { ...node, data };
   });
 }
@@ -469,10 +625,315 @@ export function collectRealPaths(nodes: Array<{ data?: Record<string, unknown> }
   const paths: string[] = [];
   const seen = new Set<string>();
   for (const node of nodes) {
-    const realPath = typeof node.data?.realPath === 'string' ? node.data.realPath : '';
-    if (!realPath || seen.has(realPath)) continue;
-    seen.add(realPath);
-    paths.push(realPath);
+    const data = node.data && typeof node.data === 'object' ? node.data : undefined;
+    if (!data) continue;
+    const probePath = externalLocalProbePath(data);
+    if (!probePath || seen.has(probePath)) continue;
+    seen.add(probePath);
+    paths.push(probePath);
   }
   return paths;
+}
+
+export interface WorkspaceMediaRelinkTarget {
+  nodeId: string;
+  relPath?: string;
+  relativePath?: string;
+  sha256?: string;
+  assetId?: string;
+  sizeBytes?: number;
+  originalName?: string;
+  materialType?: MaterialType;
+}
+
+export interface WorkspaceMediaRelinkItem {
+  nodeId?: string;
+  status: 'ok' | 'relinked' | 'missing' | 'mismatch';
+  exists: boolean;
+  relinked: boolean;
+  previousRelPath?: string;
+  relativePath?: string;
+  relPath?: string;
+  sha256?: string;
+  mediaUrl?: string;
+  assetId?: string;
+  name?: string;
+  sizeBytes?: number;
+  mimeType?: string;
+  truncated?: boolean;
+}
+
+function isMediaNodeMaterialType(value: unknown): value is Exclude<MaterialType, 'text'> {
+  return value === 'image' || value === 'video' || value === 'audio' || value === 'document';
+}
+
+export function collectRelinkableMediaTargets(
+  nodes: Array<{ id?: unknown; type?: unknown; data?: Record<string, unknown> }>,
+  opts: { workspaceId?: string; includeMissingExternal?: boolean } = {},
+): WorkspaceMediaRelinkTarget[] {
+  const includeMissingExternal = opts.includeMissingExternal !== false;
+  const targets: WorkspaceMediaRelinkTarget[] = [];
+  const seen = new Set<string>();
+
+  for (const node of nodes) {
+    if (!node || typeof node.id !== 'string' || !node.id || seen.has(node.id)) continue;
+    if (typeof node.type === 'string' && node.type !== 'material') continue;
+    const data = node.data && typeof node.data === 'object' ? node.data : undefined;
+    if (!data) continue;
+    if (data.status === 'generating' || data.executionStatus === 'pending' || data.executionStatus === 'running') {
+      continue;
+    }
+    const rawType = data.materialType;
+    if (rawType === 'text' || rawType === 'table') continue;
+    const assets = Array.isArray(data.mediaAssets) ? data.mediaAssets : [];
+    const primaryAsset = assets.find((asset) => asset && typeof asset === 'object' && !Array.isArray(asset)) as Record<string, unknown> | undefined;
+    const materialType = isMediaNodeMaterialType(rawType)
+      ? rawType
+      : isMediaNodeMaterialType(primaryAsset?.type)
+        ? primaryAsset.type
+        : undefined;
+
+    const rel = normalizeSafeRelPath(data.relativePath ?? data.relPath)
+      ?? projectRelativePathFromUrl(data.mediaUrl, opts.workspaceId)
+      ?? normalizeSafeRelPath(primaryAsset?.relativePath ?? primaryAsset?.relPath)
+      ?? projectRelativePathFromUrl(primaryAsset?.url, opts.workspaceId);
+
+    const sha256 = normalizeSha256(data.sha256)
+      ?? normalizeSha256(primaryAsset?.sha256)
+      ?? extractProjectFileRevisionDigest(data.mediaUrl)
+      ?? extractProjectFileRevisionDigest(primaryAsset?.url);
+
+    if (!rel && !sha256) continue;
+    if (!rel && sha256) {
+      const isMarkedMissing = data.isMissing === true
+        || data.fileMissing === true
+        || data.fileCorrupted === true
+        || data.isOffline === true
+        || data.status === 'offline'
+        || data.status === 'missing';
+      const hasExternalPath = Boolean(externalLocalProbePath(data));
+      const isRemoteHttp = typeof data.mediaUrl === 'string' && /^https?:\/\//i.test(data.mediaUrl.trim());
+      if (!includeMissingExternal) continue;
+      if ((hasExternalPath || isRemoteHttp) && !isMarkedMissing) continue;
+    }
+
+    seen.add(node.id);
+    const assetId = typeof data.assetId === 'string' && data.assetId.trim()
+      ? data.assetId.trim()
+      : typeof primaryAsset?.assetId === 'string' && primaryAsset.assetId.trim()
+        ? primaryAsset.assetId.trim()
+        : undefined;
+    const rawSize = typeof data.sizeBytes === 'number' && Number.isFinite(data.sizeBytes) && data.sizeBytes >= 0
+      ? data.sizeBytes
+      : typeof data.fileSize === 'number' && Number.isFinite(data.fileSize) && data.fileSize >= 0
+        ? data.fileSize
+        : typeof primaryAsset?.sizeBytes === 'number' && Number.isFinite(primaryAsset.sizeBytes) && primaryAsset.sizeBytes >= 0
+          ? primaryAsset.sizeBytes
+          : undefined;
+    const originalName = typeof data.originalName === 'string' && data.originalName.trim()
+      ? data.originalName.trim()
+      : typeof data.fileName === 'string' && data.fileName.trim()
+        ? data.fileName.trim()
+        : undefined;
+
+    targets.push({
+      nodeId: node.id,
+      ...(rel ? { relativePath: rel, relPath: rel } : {}),
+      ...(sha256 ? { sha256 } : {}),
+      ...(assetId ? { assetId } : {}),
+      ...(rawSize !== undefined ? { sizeBytes: rawSize } : {}),
+      ...(originalName ? { originalName } : {}),
+      ...(materialType ? { materialType } : {}),
+    });
+  }
+
+  return targets;
+}
+
+export function applyWorkspaceMediaRelink<T extends { id?: unknown; data?: Record<string, unknown> }>(
+  nodes: T[],
+  items: WorkspaceMediaRelinkItem[],
+  workspaceId: string,
+): T[] {
+  const byNodeId = new Map<string, WorkspaceMediaRelinkItem>();
+  for (const item of items) {
+    if (typeof item.nodeId === 'string' && item.nodeId) {
+      byNodeId.set(item.nodeId, item);
+    }
+  }
+  if (byNodeId.size === 0) return nodes;
+
+  return nodes.map((node) => {
+    if (!node || typeof node.id !== 'string') return node;
+    const hit = byNodeId.get(node.id);
+    if (!hit) return node;
+    const rawData = node.data && typeof node.data === 'object' ? node.data : {};
+
+    if (hit.status === 'ok') {
+      let mutated = false;
+      const data: Record<string, unknown> = { ...rawData };
+      if (
+        data.status === 'offline'
+        || data.status === 'missing'
+        || data.status === 'corrupted'
+        || data.isMissing === true
+        || data.fileMissing === true
+        || data.fileCorrupted === true
+        || data.isOffline === true
+        || data.probeStatus !== undefined
+      ) {
+        data.status = 'ready';
+        data.isMissing = false;
+        delete data.fileMissing;
+        delete data.fileCorrupted;
+        delete data.isOffline;
+        delete data.probeStatus;
+        mutated = true;
+      }
+      const rel = normalizeSafeRelPath(hit.relativePath ?? hit.relPath);
+      const sha256 = normalizeSha256(hit.sha256);
+      if (rel) {
+        if (data.relativePath !== rel) { data.relativePath = rel; mutated = true; }
+        if (data.relPath !== rel) { data.relPath = rel; mutated = true; }
+      }
+      if (sha256 && normalizeSha256(data.sha256) !== sha256) {
+        data.sha256 = sha256;
+        mutated = true;
+      }
+      if (!data.mediaUrl && rel) {
+        data.mediaUrl = hit.mediaUrl ?? projectFileMediaUrl(workspaceId, rel, sha256 ?? normalizeSha256(data.sha256));
+        mutated = true;
+      }
+      if ((rel || sha256) && Array.isArray(data.mediaAssets)) {
+        let assetsMutated = false;
+        const nextAssets = data.mediaAssets.map((asset) => {
+          if (!asset || typeof asset !== 'object' || Array.isArray(asset)) return asset;
+          const row = { ...(asset as Record<string, unknown>) };
+          let rowChanged = false;
+          if (rel) {
+            if (row.relativePath !== rel) { row.relativePath = rel; rowChanged = true; }
+            if (row.relPath !== rel) { row.relPath = rel; rowChanged = true; }
+          }
+          if (sha256 && normalizeSha256(row.sha256) !== sha256) {
+            row.sha256 = sha256;
+            rowChanged = true;
+          }
+          if (!row.url && rel) {
+            row.url = hit.mediaUrl ?? projectFileMediaUrl(workspaceId, rel, sha256 ?? normalizeSha256(data.sha256));
+            rowChanged = true;
+          }
+          if (rowChanged) assetsMutated = true;
+          return rowChanged ? row : asset;
+        });
+        if (assetsMutated) {
+          data.mediaAssets = nextAssets;
+          mutated = true;
+        }
+      }
+      return mutated ? { ...node, data } : node;
+    }
+
+    if (hit.status === 'relinked') {
+      const rel = normalizeSafeRelPath(hit.relativePath ?? hit.relPath);
+      if (!rel) return node;
+      const sha256 = normalizeSha256(hit.sha256) ?? normalizeSha256(rawData.sha256);
+      const nextUrl = hit.mediaUrl ?? projectFileMediaUrl(workspaceId, rel, sha256);
+      const data: Record<string, unknown> = { ...rawData };
+      delete data.realPath;
+      delete data.real_path;
+      delete data.fileMissing;
+      delete data.fileCorrupted;
+      delete data.isOffline;
+      delete data.probeStatus;
+      data.status = 'ready';
+      data.isMissing = false;
+      data.nodeKind = 'import';
+      data.selectedTool = 'import';
+      data.relativePath = rel;
+      data.relPath = rel;
+      data.mediaUrl = nextUrl;
+      if (sha256) data.sha256 = sha256;
+      if (typeof hit.assetId === 'string' && hit.assetId.trim()) data.assetId = hit.assetId.trim();
+      if (typeof hit.mimeType === 'string' && hit.mimeType.trim()) data.mimeType = hit.mimeType.trim();
+      if (typeof hit.sizeBytes === 'number' && Number.isFinite(hit.sizeBytes) && hit.sizeBytes >= 0) {
+        data.sizeBytes = hit.sizeBytes;
+        data.fileSize = hit.sizeBytes;
+      }
+      if (typeof hit.name === 'string' && hit.name.trim()) {
+        data.originalName = hit.name.trim();
+        data.content = hit.name.trim();
+      }
+      const existingAssets = Array.isArray(data.mediaAssets) ? data.mediaAssets : [];
+      const updatedAssets = existingAssets
+        .map((asset) => {
+          if (!asset || typeof asset !== 'object' || Array.isArray(asset)) return null;
+          const row: Record<string, unknown> = { ...(asset as Record<string, unknown>) };
+          delete row.path;
+          delete row.realPath;
+          delete row.real_path;
+          row.url = nextUrl;
+          row.relativePath = rel;
+          row.relPath = rel;
+          if (sha256) row.sha256 = sha256;
+          if (typeof hit.assetId === 'string' && hit.assetId.trim()) row.assetId = hit.assetId.trim();
+          if (typeof hit.mimeType === 'string' && hit.mimeType.trim()) row.mimeType = hit.mimeType.trim();
+          if (typeof hit.sizeBytes === 'number' && Number.isFinite(hit.sizeBytes) && hit.sizeBytes >= 0) {
+            row.sizeBytes = hit.sizeBytes;
+          }
+          return row;
+        })
+        .filter((row): row is Record<string, unknown> => row !== null);
+      if (updatedAssets.length > 0) {
+        data.mediaAssets = updatedAssets;
+      } else {
+        const inferredType = isMediaNodeMaterialType(data.materialType)
+          ? data.materialType
+          : hit.name ? materialTypeFromFilename(hit.name, hit.mimeType ?? '') : null;
+        if (inferredType && inferredType !== 'text') {
+          data.mediaAssets = [{
+            type: inferredType,
+            url: nextUrl,
+            relativePath: rel,
+            relPath: rel,
+            ...(sha256 ? { sha256 } : {}),
+            ...(typeof data.assetId === 'string' && data.assetId ? { assetId: data.assetId } : {}),
+            ...(typeof data.mimeType === 'string' && data.mimeType ? { mimeType: data.mimeType } : {}),
+            ...(typeof data.sizeBytes === 'number' ? { sizeBytes: data.sizeBytes } : {}),
+          }];
+        }
+      }
+      return { ...node, data };
+    }
+
+    if (hit.status === 'mismatch') {
+      if (
+        rawData.status === 'offline'
+        && rawData.isMissing === true
+        && rawData.fileCorrupted === true
+        && rawData.probeStatus === 'corrupted'
+      ) {
+        return node;
+      }
+      return {
+        ...node,
+        data: {
+          ...rawData,
+          status: 'offline',
+          isMissing: true,
+          fileCorrupted: true,
+          probeStatus: 'corrupted',
+        },
+      };
+    }
+
+    if (rawData.status === 'offline' && rawData.isMissing === true) return node;
+    return {
+      ...node,
+      data: {
+        ...rawData,
+        status: 'offline',
+        isMissing: true,
+      },
+    };
+  });
 }

@@ -42,7 +42,15 @@ import type {
 } from '../../../shared/graph/canvasInputMutationGateway.ts';
 import type { SlotBindings, SlotConflict, SlotOccupant, SlotSpec } from '../../../shared/graph/feedSlot/index.ts';
 import { resolveMediaPreviewUrl, type MediaAssetLike } from './mediaUrl.ts';
-import { buildImportedMediaData, extensionOf, looksAbsolutePath, materialTypeFromFilename, mimeFromFilename, projectFileMediaUrl } from '../../../shared/localMedia.ts';
+import {
+  buildImportedMediaData,
+  extensionOf,
+  looksAbsolutePath,
+  materialTypeFromFilename,
+  mimeFromFilename,
+  normalizeSha256,
+  projectFileMediaUrl,
+} from '../../../shared/localMedia.ts';
 import { buildMediaMetadata } from '../../../shared/mediaMetadata.ts';
 import { forbiddenRelativePathCode } from '../../../shared/projectAssets.ts';
 import { getDefaultNodeHeight, getDefaultNodeWidth } from './nodeSizeConfig.ts';
@@ -102,6 +110,8 @@ export interface LocalFileDraft {
   size: number;
   durationSec?: number | null;
   realPath: string;
+  relPath?: string;
+  sha256?: string;
   materialType: MaterialType;
   documentText?: string;
   /** Transient picker-only metadata. */
@@ -110,7 +120,7 @@ export interface LocalFileDraft {
 }
 
 /** Project assets carry their owning workspace; they never become native disk paths. */
-export interface ProjectFileDraft extends Omit<LocalFileDraft, 'realPath' | 'size'> {
+export interface ProjectFileDraft extends Omit<LocalFileDraft, 'realPath' | 'size' | 'sha256'> {
   relativePath: string;
   workspaceId: string;
   assetId?: string;
@@ -1009,17 +1019,27 @@ function canConnect(source: CanvasNode, target: CanvasNode): boolean {
 
 function mediaPatch(file: ImportFileDraft): Record<string, unknown> {
   if ('relativePath' in file) {
-    const url = projectFileMediaUrl(file.workspaceId, file.relativePath, file.sha256 ?? undefined);
+    const sha256 = normalizeSha256(file.sha256);
+    const url = projectFileMediaUrl(file.workspaceId, file.relativePath, sha256);
     return {
       ...buildMediaMetadata({ mime: file.mime, size: file.size, durationSec: file.durationSec, name: file.name }),
       relativePath: file.relativePath,
+      relPath: file.relativePath,
+      ...(sha256 ? { sha256 } : {}),
       assetId: file.assetId,
       mediaUrl: url,
       status: 'ready',
       content: file.name,
       originalName: file.name,
       isMissing: false,
-      mediaAssets: [{ type: file.materialType, url, relativePath: file.relativePath, assetId: file.assetId }],
+      mediaAssets: [{
+        type: file.materialType,
+        url,
+        relativePath: file.relativePath,
+        relPath: file.relativePath,
+        ...(sha256 ? { sha256 } : {}),
+        assetId: file.assetId,
+      }],
     };
   }
   return {
@@ -1030,6 +1050,8 @@ function mediaPatch(file: ImportFileDraft): Record<string, unknown> {
       mime: file.mime,
       size: file.size,
       durationSec: file.durationSec,
+      relPath: file.relPath,
+      sha256: file.sha256,
     }),
     ...(file.documentText !== undefined ? { documentText: file.documentText } : {}),
   };

@@ -1,4 +1,4 @@
-import { LOCAL_FILE_PROBE_LIMIT, localFileMediaUrl, materialTypeFromFilename } from '../../../shared/localMedia.ts';
+import { LOCAL_FILE_PROBE_LIMIT, localFileMediaUrl, materialTypeFromFilename, normalizeSha256 } from '../../../shared/localMedia.ts';
 import { parseJsonDocumentText } from '../../../shared/jsonDocument.ts';
 import { probeLocalFiles } from '../../bridge/apiClient.ts';
 import type { LocalFileDraft } from './resourcePickerPolicy.ts';
@@ -9,7 +9,7 @@ export async function probePickerDrafts(drafts: LocalFileDraft[], shouldReadDura
   const paths = [...new Set(drafts.map(file => file.realPath))];
   const batches = Array.from({ length: Math.ceil(paths.length / LOCAL_FILE_PROBE_LIMIT) }, (_, index) =>
     paths.slice(index * LOCAL_FILE_PROBE_LIMIT, (index + 1) * LOCAL_FILE_PROBE_LIMIT));
-  const results = await Promise.all(batches.map(batch => probeLocalFiles(batch, true, signal)));
+  const results = await Promise.all(batches.map(batch => probeLocalFiles(batch, true, signal, { includeDigest: true })));
   if (results.some(result => !result.ok || !Array.isArray(result.body.items))) throw new Error('Could not read selected local files');
   const probes = new Map(results.flatMap(result => result.body.items.map(item => [item.path, item] as const)));
   const refreshed = await Promise.all(drafts.map(async file => {
@@ -18,7 +18,15 @@ export async function probePickerDrafts(drafts: LocalFileDraft[], shouldReadDura
     const mime = probe.mime ?? '';
     const materialType = materialTypeFromFilename(probe.name ?? file.name, mime);
     if (!materialType) return;
-    const next = { ...file, mime, materialType, size: probe.size, fileRevision: probe.revision };
+    const sha256 = normalizeSha256(probe.sha256) ?? file.sha256;
+    const next: LocalFileDraft = {
+      ...file,
+      mime,
+      materialType,
+      size: probe.size,
+      fileRevision: probe.revision,
+      ...(sha256 ? { sha256 } : {}),
+    };
     const unchanged = file.fileRevision !== undefined && file.fileRevision === probe.revision;
     if (materialType === 'document' && !unchanged) {
       const response = await fetch(localFileMediaUrl(next.realPath), { credentials: 'same-origin', cache: 'no-store', signal });

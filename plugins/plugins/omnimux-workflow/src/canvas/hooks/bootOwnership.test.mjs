@@ -25,7 +25,8 @@ const bundle = await build({
       : `export const getWorkspace = id => env.load(id);
         export const createWorkspace = () => { throw new Error('unexpected create'); };
         export const fetchCapabilities = () => env.capabilities();
-        export const probeLocalFiles = () => env.probe();`,
+        export const probeLocalFiles = () => env.probe();
+        export const relinkWorkspaceMedia = async () => ({ ok: true, body: { items: [] } });`,
     }));
   } }],
 });

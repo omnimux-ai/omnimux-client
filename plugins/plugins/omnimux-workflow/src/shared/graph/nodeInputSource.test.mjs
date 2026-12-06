@@ -142,3 +142,20 @@ test('table node with document or previewRows projects ready Markdown text to do
   assert.match(previewTable.output.text, /### 表格：轻量预览表/);
   assert.match(previewTable.output.text, /- 第 01 镜: 开箱展示/);
 });
+
+test('relPath-only nodes with sha256 mirror relativePath and derive verified workspace file URL', () => {
+  const digest = '9'.repeat(64);
+  const res = source({
+    materialType: 'image',
+    nodeKind: 'import',
+    relPath: 'assets/imported/hero.png',
+    sha256: digest,
+  });
+  assert.equal(res.availability, 'ready');
+  assert.equal(res.outputId, 'assets/imported/hero.png');
+  const asset = res.output.mediaAssets[0];
+  assert.equal(asset.relativePath, 'assets/imported/hero.png');
+  assert.equal(asset.relPath, 'assets/imported/hero.png');
+  assert.equal(asset.sha256, digest);
+  assert.equal(asset.url, `/omnimux-workflow/api/workspaces/workspace/file?rel=assets%2Fimported%2Fhero.png&rev=sha256%3A${digest}`);
+});

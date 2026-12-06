@@ -8,7 +8,13 @@
 
 import { requestFilePicker } from 'dsh-ui-kit/native-file-picker';
 import { WORKFLOW_API_ROUTES } from '../../shared/api.ts';
-import { extensionsForSlotFiles, type LocalMediaProbeItem, type SlotFileFilter } from '../../shared/localMedia.ts';
+import {
+  extensionsForSlotFiles,
+  type LocalMediaProbeItem,
+  type SlotFileFilter,
+  type WorkspaceMediaRelinkItem,
+  type WorkspaceMediaRelinkTarget,
+} from '../../shared/localMedia.ts';
 import type {
   ApiUpstream,
   BuildManifest,
@@ -344,9 +350,43 @@ export function pickLocalDirectory(): Promise<ApiResult<LocalPickResult>> {
   );
 }
 
-export function probeLocalFiles(paths: string[], contentMime?: boolean, signal?: AbortSignal): Promise<ApiResult<{ items: LocalMediaProbeItem[] }>> {
-  return request<{ items: LocalMediaProbeItem[] }>(WORKFLOW_API_ROUTES.localFileProbe,
-    { method: 'POST', body: { paths, contentMime }, signal });
+export function probeLocalFiles(
+  paths: string[],
+  contentMime?: boolean,
+  signal?: AbortSignal,
+  opts?: { includeDigest?: boolean },
+): Promise<ApiResult<{ items: LocalMediaProbeItem[] }>> {
+  return request<{ items: LocalMediaProbeItem[] }>(WORKFLOW_API_ROUTES.localFileProbe, {
+    method: 'POST',
+    body: {
+      paths,
+      contentMime,
+      ...(opts?.includeDigest ? { includeDigest: true } : {}),
+    },
+    signal,
+  });
+}
+
+export function relinkWorkspaceMedia(
+  workspaceId: string,
+  payload: {
+    targets?: WorkspaceMediaRelinkTarget[];
+    apply?: boolean;
+    expectedVersion?: number;
+  } = {},
+  signal?: AbortSignal,
+): Promise<ApiResult<{
+  items: WorkspaceMediaRelinkItem[];
+  relinkedCount?: number;
+  missingCount?: number;
+  mismatchCount?: number;
+  truncated?: boolean;
+}>> {
+  return request(WORKFLOW_API_ROUTES.workspaceMediaRelink(encodeURIComponent(workspaceId)), {
+    method: 'POST',
+    body: payload,
+    signal,
+  });
 }
 
 export function executionAction(
