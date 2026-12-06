@@ -116,24 +116,111 @@ function prepareManagedVideoUpdate(
   return withDefaults ? { params: { ...withDefaults, ...overrides } } : invalidParams();
 }
 
-/**
- * Validate and parse patch payload for workflow_node_update.
- */
+const MEDIA_SOURCE_SCHEMA = {
+  description: 'Media import source: local path string or { path?, url?, assetId?, fileId? }',
+  oneOf: [
+    { type: 'string' },
+    {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Absolute local media file path' },
+        url: { type: 'string', description: 'Public http(s) or workspace file URL' },
+        assetId: { type: 'string', description: 'Project or library asset id' },
+        fileId: { type: 'string', description: 'Specific file id inside a library asset' },
+      },
+      additionalProperties: false,
+    },
+  ],
+};
+
+const MEDIA_IMPORT_TYPES = new Set<MaterialType>(['image', 'video', 'audio']);
+
+const MEDIA_REPLACE_FIELDS = ['set_media', 'relink'] as const;
+const MEDIA_CONFLICT_FIELDS = ['swap_reference_images', 'prompt', 'content', 'tool', 'params'] as const;
+
+const CLEARED_MEDIA_NODE_DATA: Record<string, unknown> = {
+  mediaUrl: undefined,
+  realPath: undefined,
+  relativePath: undefined,
+  assetId: undefined,
+  fileId: undefined,
+  filePath: undefined,
+  previewUrl: undefined,
+  mimeType: undefined,
+  sizeBytes: undefined,
+  fileSize: undefined,
+  durationSec: undefined,
+  duration: undefined,
+  mediaAssets: undefined,
+  originalName: undefined,
+  content: undefined,
+  prompt: undefined,
+  params: {},
+  autoOperationId: undefined,
+  generatedContent: undefined,
+  documentText: undefined,
+  documentError: undefined,
+  taskId: undefined,
+  executionStatus: undefined,
+  executionError: undefined,
+  executionErrorDetail: undefined,
+  errorMessage: undefined,
+  outputCapabilityId: undefined,
+  capabilityInputs: undefined,
+  managedVideoGeneration: undefined,
+  inputBindingVersion: undefined,
+  slotBindings: undefined,
+  slotConflicts: undefined,
+  slotStandbyEdgeIds: undefined,
+  videoSlotDrafts: undefined,
+  videoAssetFieldDrafts: undefined,
+  parkedLipSyncInputs: undefined,
+  compat: undefined,
+  dimensions: undefined,
+  aspectRatio: undefined,
+  isMissing: false,
+};
+
+function parseValidPosition(
+  raw: unknown,
+  fieldName = 'patch.position',
+): { position: { x: number; y: number } } | { error: string; message: string } | undefined {
+  if (raw === undefined) return undefined;
+  if (
+    !raw || typeof raw !== 'object' || Array.isArray(raw)
+    || typeof (raw as Record<string, unknown>).x !== 'number'
+    || !Number.isFinite((raw as Record<string, unknown>).x)
+    || typeof (raw as Record<string, unknown>).y !== 'number'
+    || !Number.isFinite((raw as Record<string, unknown>).y)
+  ) {
+    return errorBody('invalid-args', `${fieldName} must be {x: number, y: number}`);
+  }
+  return { position: { x: (raw as { x: number }).x, y: (raw as { y: number }).y } };
+}
+
+function isNodeBusy(data: Record<string, unknown> | undefined): boolean {
+  return data?.status === 'generating' || data?.executionStatus === 'pending' || data?.executionStatus === 'running';
+}
+
+function isRelinkEligible(data: Record<string, unknown> | undefined): boolean {
+  if (!data) return false;
+  return (
+    resolveNodeKind(data) === 'import'
+    || data.isMissing === true
+    || data.status === 'offline'
+    || Boolean(data.mediaUrl || data.realPath || data.relativePath || data.assetId)
+    || (Array.isArray(data.mediaAssets) && data.mediaAssets.length > 0)
+  );
+}
+
+/** Validate and parse patch payload for workflow_node_update. */
 function parseNodePatch(
   nodeId: string,
   node: { data?: Record<string, unknown> },
   spec: Record<string, unknown>,
 ): { data: Record<string, unknown>; position?: { x: number; y: number } } | { error: string; message: string } {
-  const position = spec.position;
-  if (position !== undefined) {
-    if (
-      !position || typeof position !== 'object' || Array.isArray(position)
-      || typeof (position as Record<string, unknown>).x !== 'number'
-      || typeof (position as Record<string, unknown>).y !== 'number'
-    ) {
-      return errorBody('invalid-args', 'patch.position must be {x: number, y: number}');
-    }
-  }
+  const posResult = parseValidPosition(spec.position);
+  if (posResult && 'error' in posResult) return posResult;
 
   if (spec.params !== undefined) {
     if (!spec.params || typeof spec.params !== 'object' || Array.isArray(spec.params)) {
@@ -152,7 +239,10 @@ function parseNodePatch(
   }
 
   const data: Record<string, unknown> = {};
-  if (spec.label !== undefined) data.label = spec.label;
+  if (spec.label !== undefined) {
+    if (typeof spec.label !== 'string') return errorBody('invalid-args', 'patch.label must be a string');
+    data.label = spec.label;
+  }
   if (spec.params !== undefined) data.params = spec.params;
   if (selectedTool !== undefined) data.selectedTool = selectedTool;
 
@@ -160,23 +250,25 @@ function parseNodePatch(
     if (typeof spec.content !== 'string') {
       return errorBody('invalid-args', 'patch.content must be a string');
     }
-    if (isText) {
-      const trimmed = spec.content.trim();
-      if (trimmed) {
-        data.content = spec.content;
-        data.status = 'ready';
-        data.nodeKind = 'import';
-        data.selectedTool = 'text-editor';
-        data.prompt = undefined; // 激活手动编辑，关闭模型生成
-        data.generatedContent = undefined;
-      } else {
-        data.content = '';
-        data.status = 'empty';
-        data.nodeKind = 'generate';
-        data.generatedContent = undefined;
-      }
-    } else {
+    if (!isText) {
+      return errorBody(
+        'invalid-args',
+        'patch.content is only supported for material_type="text"; use patch.set_media or patch.relink for media nodes',
+      );
+    }
+    const trimmed = spec.content.trim();
+    if (trimmed) {
       data.content = spec.content;
+      data.status = 'ready';
+      data.nodeKind = 'import';
+      data.selectedTool = 'text-editor';
+      data.prompt = undefined; // 激活手动编辑，关闭模型生成
+      data.generatedContent = undefined;
+    } else {
+      data.content = '';
+      data.status = 'empty';
+      data.nodeKind = 'generate';
+      data.generatedContent = undefined;
     }
   }
 
@@ -194,13 +286,13 @@ function parseNodePatch(
     }
   }
 
-  if (Object.keys(data).length === 0 && position === undefined) {
-    return errorBody('invalid-args', 'patch must contain at least one of label / prompt / content / tool / params / position');
+  if (Object.keys(data).length === 0 && !posResult) {
+    return errorBody('invalid-args', 'patch must contain at least one of label / prompt / content / tool / params / position / set_media / relink');
   }
 
   return {
     data,
-    ...(position !== undefined ? { position: position as { x: number; y: number } } : {}),
+    ...(posResult ? { position: posResult.position } : {}),
   };
 }
 
@@ -300,17 +392,7 @@ export function createWorkflowNodeAddTool(deps: WorkflowAgentDeps): AgentToolSpe
         type: 'string',
         description: 'Direct text content (material_type="text" only; errors on media types). Non-empty text enters manual edit mode.',
       },
-      source: {
-        type: 'object',
-        properties: {
-          path: { type: 'string', description: 'Absolute local media file path' },
-          url: { type: 'string', description: 'Public http(s) or workspace file URL' },
-          assetId: { type: 'string', description: 'Project or library asset id' },
-          fileId: { type: 'string', description: 'Specific file id inside a library asset' },
-        },
-        additionalProperties: false,
-        description: 'Media import source for image/video/audio (sets nodeKind="import")',
-      },
+      source: MEDIA_SOURCE_SCHEMA,
     }),
     output: jsonOut,
     async execute(args, exec?: unknown) {
@@ -416,7 +498,7 @@ export function createWorkflowNodeUpdateTool(deps: WorkflowAgentDeps): AgentTool
   return {
     name: 'workflow_node_update',
     description:
-      'Patch one node on the current or specified workflow canvas: label / prompt / content / tool / params / position (all optional, shallow-merged into the node). As a separate edit, swap_reference_images exchanges the current start image with another ready image in the same ordered reference slot. For text nodes, content can be set to directly edit manual text content. Omit workspace_id to use the ui_context current canvas. tool must be valid for the node\'s material_type. Changing tool never invalidates existing edges (edge validation uses the union of all tools of the material type), but it changes what the node does on the next workflow_run. material_type and media output content fields cannot be changed — remove and re-add the node instead.',
+      'Patch one node on the workflow canvas: label / prompt / content / tool / params / position. For media nodes (image/video/audio), pass patch.set_media (import or replace media, setting nodeKind="import") or patch.relink (reconnect offline/existing media) alone with optional label/position. Use swap_reference_images alone to change the ordered start image. For text nodes only, content edits manual text.',
     parameters: objectParams({
       workspace_id: { type: 'string', description: WORKSPACE_ID_PARAM_DESC },
       node_id: { type: 'string', required: true, description: 'Node id (from workflow_snapshot include_nodes=true)' },
@@ -428,15 +510,23 @@ export function createWorkflowNodeUpdateTool(deps: WorkflowAgentDeps): AgentTool
           prompt: { type: 'string' },
           content: {
             type: 'string',
-            description: 'Direct text content for manual edit (text nodes only). Setting non-empty text puts the node in manual edit mode as static text input and disables model generation; clearing content restores empty state and re-enables model generation.',
+            description: 'Manual text content (text nodes only; errors on media types). Non-empty text enters manual edit mode.',
           },
           tool: { type: 'string', description: 'New selectedTool; must belong to the node material_type' },
-          params: { type: 'object', additionalProperties: true, description: 'Replaces tool params. For gateway video, read workflow_snapshot first, select model and routing.channelGroupId, and pass routing.videoLineQuote from the group. Choose operation explicitly when multiple modes have no default. Edits on a selected group can pass only the changed parameters.' },
+          params: { type: 'object', additionalProperties: true, description: 'Tool params. For gateway video, pass model, routing.{channelGroupId,videoLineQuote}, and valid parameters.' },
           position: {
             type: 'object',
             properties: { x: { type: 'number' }, y: { type: 'number' } },
             required: ['x', 'y'],
             additionalProperties: false,
+          },
+          set_media: {
+            ...MEDIA_SOURCE_SCHEMA,
+            description: 'Import or replace image/video/audio on this node (sets nodeKind="import", clears gen params and incoming edges)',
+          },
+          relink: {
+            ...MEDIA_SOURCE_SCHEMA,
+            description: 'Relink an existing/offline media node to a local path, URL, assetId, or fileId',
           },
           swap_reference_images: {
             type: 'object',
@@ -447,7 +537,7 @@ export function createWorkflowNodeUpdateTool(deps: WorkflowAgentDeps): AgentTool
             },
             required: ['slot', 'first_edge_id', 'second_edge_id'],
             additionalProperties: false,
-            description: 'Exchange the start image with another ready image in an ordered reference slot. Read workflow_snapshot with include_nodes=true first. Send as the only patch field. If the start image changed, refresh before retrying.',
+            description: 'Swap start image in an ordered reference slot (send as the only patch field).',
           },
         },
         additionalProperties: false,
@@ -474,11 +564,105 @@ export function createWorkflowNodeUpdateTool(deps: WorkflowAgentDeps): AgentTool
       if ('error' in target) return target;
       const { workspaceId } = target;
 
-      return withWorkspace(store, workspaceId, (snapshot) => {
+      return await withWorkspace(store, workspaceId, async (snapshot) => {
         const node = snapshot.nodes.find((row) => row.id === nodeId);
         if (!node) return errorBody('node-not-found', `node ${nodeId} not found in workspace ${workspaceId}`);
 
-        const mutation = parseNodeMutation(nodeId, node, patch as Record<string, unknown>);
+        const spec = patch as Record<string, unknown>;
+        const presentMediaOps = MEDIA_REPLACE_FIELDS.filter((key) => spec[key] !== undefined);
+        if (presentMediaOps.length > 0) {
+          if (presentMediaOps.length > 1) {
+            return errorBody('invalid-args', 'patch.set_media and patch.relink are mutually exclusive');
+          }
+          const mediaOp = presentMediaOps[0]!;
+          const conflict = MEDIA_CONFLICT_FIELDS.find((key) => spec[key] !== undefined);
+          if (conflict) {
+            return errorBody('invalid-args', `patch.${mediaOp} cannot be combined with patch.${conflict}`);
+          }
+          if (spec.label !== undefined && typeof spec.label !== 'string') {
+            return errorBody('invalid-args', 'patch.label must be a string');
+          }
+          const posResult = parseValidPosition(spec.position);
+          if (posResult && 'error' in posResult) return posResult;
+          if (node.type !== 'material') {
+            return errorBody('invalid-args', `patch.${mediaOp} is only supported on material nodes`);
+          }
+          const nodeData = asRecord(node.data);
+          const materialType = nodeData?.materialType as MaterialType | undefined;
+          if (!materialType || !MEDIA_IMPORT_TYPES.has(materialType)) {
+            return errorBody('invalid-args', `patch.${mediaOp} is only supported on image/video/audio nodes`);
+          }
+          if (isNodeBusy(nodeData)) {
+            return { ...errorBody('mutation-rejected', 'cannot modify node media while generation is active'), reasonCode: 'node_generating' };
+          }
+          if (mediaOp === 'relink' && !isRelinkEligible(nodeData)) {
+            return errorBody('invalid-args', 'patch.relink requires an existing or offline media node; use patch.set_media for empty nodes');
+          }
+
+          const resolved = await resolveMediaSource(spec[mediaOp], {
+            workspaceId,
+            materialType: materialType as Exclude<MaterialType, 'text' | 'document'>,
+            assetsStore: deps.assetsStore,
+            fetchLibraryDetail: deps.fetchLibraryDetail,
+          });
+          if (!resolved.ok) {
+            return errorBody(resolved.error, resolved.message);
+          }
+
+          return withWorkspace(store, workspaceId, (latest) => {
+            const latestNode = latest.nodes.find((row) => row.id === nodeId);
+            if (!latestNode) {
+              return errorBody('node-not-found', `node ${nodeId} not found in workspace ${workspaceId}`);
+            }
+            const latestData = asRecord(latestNode.data);
+            if (latestNode.type !== 'material' || latestData?.materialType !== materialType) {
+              return { ...errorBody('mutation-rejected', 'node material type changed during media resolution'), reasonCode: 'input_changed' };
+            }
+            if (isNodeBusy(latestData)) {
+              return { ...errorBody('mutation-rejected', 'cannot modify node media while generation is active'), reasonCode: 'node_generating' };
+            }
+            if (mediaOp === 'relink' && !isRelinkEligible(latestData)) {
+              return errorBody('invalid-args', 'patch.relink requires an existing or offline media node; use patch.set_media for empty nodes');
+            }
+
+            const existingLabel = typeof latestData?.label === 'string' && latestData.label.trim() ? latestData.label : undefined;
+            const nextData: Record<string, unknown> = {
+              ...CLEARED_MEDIA_NODE_DATA,
+              ...resolved.data,
+              ...(spec.label !== undefined
+                ? { label: spec.label }
+                : existingLabel
+                  ? { label: existingLabel }
+                  : {}),
+            };
+            const incomingEdgeIds = latest.edges
+              .filter((edge) => edge.target === nodeId)
+              .map((edge) => edge.id);
+
+            const result = mutateWorkspaceGraph(
+              store,
+              workspaceId,
+              {
+                nodePatches: [{
+                  nodeId,
+                  data: nextData,
+                  ...(posResult ? { node: { position: posResult.position } } : {}),
+                }],
+                ...(incomingEdgeIds.length > 0 ? { removeEdgeIds: incomingEdgeIds } : {}),
+              },
+              mutationContext(deps),
+            );
+            if (!result.ok) {
+              return errorBody(result.error, result.message);
+            }
+            return {
+              workspace: workspaceSummary(result.snapshot),
+              node: result.snapshot.nodes.find((row) => row.id === nodeId),
+            };
+          });
+        }
+
+        const mutation = parseNodeMutation(nodeId, node, spec);
         if ('error' in mutation) return mutation;
         const context = mutationContext(deps);
         const data = mutation.nodePatches?.[0]?.data;
