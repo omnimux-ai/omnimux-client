@@ -1,9 +1,14 @@
 /** Shared input and configuration checks for UI, Agent and execution admission. */
 import type { CapabilityCatalog } from '../api.ts';
-import { findDefaultChannelGroup, findSelectedChannelGroup, isByokGroup, parseModelAndGroup, readChannelRouting } from './channelRouting.ts';
 import { findDeclaredParameterFailure } from './declaredParameterValidation.ts';
 import { buildContractView, buildUpstreamFingerprint, isVisualGeneration } from './compatKernel.ts';
-import { groupMatchesEffectiveVideoVersion, requiredEffectiveVideoParameter, resolveEffectiveVideoGroup } from './lineConstraints.ts';
+import {
+  readVisualLineSelection,
+  requiredEffectiveVideoParameter,
+  resolveEffectiveVideoGroup,
+  visualLineSelectionMessage,
+} from './lineConstraints.ts';
+export { readVisualLineSelection, visualLineSelectionMessage };
 import { isManagedVideoLineChanged } from './managedVideoExecution.ts';
 import { resolveInputAssignment } from './inputAssignment.ts';
 import {
@@ -21,41 +26,6 @@ export interface ExecutionReadinessFailure {
 }
 
 export const EXECUTION_INPUT_CHANGED = '输入已更新，请确认当前内容后重新生成';
-
-/** Resolve the saved official line for the editor, admission and the new task request. */
-export function readVisualLineSelection(catalog: CapabilityCatalog | null | undefined, params: Record<string, unknown>) {
-  const { modelId, group: inlineGroup } = parseModelAndGroup(params.model);
-  const model = Array.isArray(catalog?.models)
-    ? catalog.models.find(row => row.id === modelId || row.aliases?.includes(modelId)) : undefined;
-  if (!model || model.visible === false || model.selectable === false) return;
-  const routing = params.routing;
-  const { requestedGroups, pinnedGroup, sourceType, allowedGroups } = readChannelRouting(routing, inlineGroup);
-  const hasRequest = requestedGroups.length > 0;
-  if (sourceType === 'byok' || (hasRequest && requestedGroups.every(id => isByokGroup(id)))) return;
-
-  const managed = resolveEffectiveVideoGroup(catalog, params.model, routing);
-  const version = model.effectiveVideoVersion;
-  const requiresSingleLine = Boolean(pinnedGroup || managed || allowedGroups.length === 1);
-  const couldConflict = requiresSingleLine && requestedGroups.length > 1;
-  if (!managed && !couldConflict && (!model.channelGroups || (!model.channelGroups.length && !hasRequest))) return;
-  const groups = (model.channelGroups ?? []).filter(group => version === undefined || groupMatchesEffectiveVideoVersion(group, version));
-  const available = findSelectedChannelGroup(groups, routing, inlineGroup);
-  const selected = managed ? managed.group : requiresSingleLine
-    ? findSelectedChannelGroup(groups, routing, inlineGroup, true) : available;
-  const conflict = couldConflict && !selected;
-  const defaultGroup = conflict || (managed && version === undefined) ? undefined : findDefaultChannelGroup(groups);
-  const message = selected ? undefined
-    : conflict ? '请选择当前可用的生成线路'
-      : hasRequest && !available ? '原线路已下线，请重选'
-        : hasRequest || !defaultGroup || managed ? '请选择当前可用的生成线路' : undefined;
-  // An explicit single line uses its stable catalog id. Legacy pools and automatic routing retain their shape.
-  const requestGroups = requiresSingleLine && selected ? [selected.id] : allowedGroups;
-  return { model, managed: Boolean(managed), selected, defaultGroup, hasRequest, hasAvailableRequest: Boolean(available), message, requestGroups };
-}
-
-export function visualLineSelectionMessage(catalog: CapabilityCatalog | null | undefined, params: Record<string, unknown>): string | undefined {
-  return readVisualLineSelection(catalog, params)?.message;
-}
 
 export interface ExecutionReadinessGraph extends Pick<ExecutionSlotGraphOptions, 'workspaceId' | 'resolvedInputs'> {
   nodes: ExecutionReadinessNode[];
@@ -102,10 +72,13 @@ function checkPreparedNode(node: ExecutionReadinessNode, catalog: CapabilityCata
   const { assignment, documentFailure, reviewedLine } = prepared;
   const params = data.params as Record<string, unknown>;
   const contract = resolveExecutionContract(data, catalog, params);
-  const { managed, variant, model } = contract;
+  const { managed, variant, model, groupCompat } = contract;
   const failure = (reasonCode: string, message: string, slot?: string) => ({ nodeId: node.id, reasonCode, message, ...(slot ? { slot } : {}) });
   const line = checkLine(catalog, params, contract, reviewedLine);
   if (line) return { nodeId: node.id, ...line };
+  if (groupCompat.unsupportedByGroup) {
+    return failure('operation_incompatible', groupCompat.message ?? '当前线路不支持所选生成方式，请重新选择');
+  }
   if (managed && !variant) return failure('operation_incompatible', '当前线路不支持所选生成方式或参数，请重新选择');
   if (!buildContractView(catalog).available) return failure('catalog_unavailable', '模型目录不可用，请稍后重试');
   if (!model) return failure('unknown_model', '当前模型不可用，请选择模型后重试');

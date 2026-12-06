@@ -88,6 +88,8 @@ import {
 } from '../../../../../shared/graph/feedSlot/index.ts';
 import { buildContractView, isPromptInput, isVisualGeneration, resolveModelView } from '../../../../../shared/validation/compatKernel.ts';
 import { groupMatchesEffectiveVideoVersion, narrowCatalogByRouting, narrowModelByLineConstraints, resolveEffectiveVideoGroup, transitionEffectiveVideoParams } from '../../../../../shared/validation/lineConstraints.ts';
+import { evaluateGroupOperationCompat, formatSupportedOperationsText } from '../../../../../shared/validation/groupOperationCompat.ts';
+import { resolveOperationLabel } from '../../../../../shared/validation/operationLabels.ts';
 import { managedVideoLinePricingFingerprint } from '../../../../../shared/validation/managedVideoExecution.ts';
 import { readVideoSlotDrafts, videoSlotDraftKey } from '../../../../../shared/graph/feedSlot/videoSlotDrafts.ts';
 import { visualLineSelectionMessage } from '../../../../../shared/validation/executionReadiness.ts';
@@ -269,6 +271,18 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
       effectiveRuntimeSettings,
     ),
     [modelValue, activeCatalog, params.routing, effectiveRuntimeSettings, managedVideo],
+  );
+  const isCatalogGenNode = isCatalogGeneration({ id: nodeId, type: 'material', data: nodeData as Record<string, unknown> });
+  const groupOpCompat = useMemo(
+    () => (isCatalogGenNode
+      ? evaluateGroupOperationCompat({
+          catalog: activeCatalog,
+          outputType: outputTypeForCompat,
+          params: params as Record<string, unknown>,
+          lineConstraints,
+        })
+      : { supported: true, unsupportedByGroup: false, supportedOperations: [] }),
+    [isCatalogGenNode, activeCatalog, outputTypeForCompat, params, lineConstraints],
   );
   const opsCatalog = useMemo(() => {
     if (managedVideo) return narrowCatalogByRouting(activeCatalog, modelValue, params.routing, params);
@@ -487,13 +501,13 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
       { nodePatches: [{ nodeId, data: { params: next, autoOperationId: null } }] },
       { undoStep },
     ), [nodeId]);
-  const videoSelection = useMemo(() => materialType === 'video' && !managedVideo && !lineSelectionReason
+  const videoSelection = useMemo(() => materialType === 'video' && !managedVideo && !lineSelectionReason && !groupOpCompat.unsupportedByGroup
     && activeCatalog?.models?.length ? buildVideoParameterSelection({
       params, parameterSelections, currentModelItem: modelItem, targetModelItem: modelItem,
       catalog: activeCatalog, upstreams: upstreamSnapshots, prompt: localPrompt,
       autoOperationId: nodeData.autoOperationId,
       ignoredEdgeIds: (nodeData.slotStandbyEdgeIds ?? []) as string[],
-    }) : null, [materialType, params, parameterSelections, modelItem, activeCatalog, upstreamSnapshots, localPrompt, nodeData.slotStandbyEdgeIds, nodeData.autoOperationId, managedVideo, lineSelectionReason]);
+    }) : null, [materialType, params, parameterSelections, modelItem, activeCatalog, upstreamSnapshots, localPrompt, nodeData.slotStandbyEdgeIds, nodeData.autoOperationId, managedVideo, lineSelectionReason, groupOpCompat.unsupportedByGroup]);
   const migrationCatalogRef = useRef(new Map<string, CapabilityCatalog>());
   const migrationKey = `${String(nodeData.__workspaceId ?? '')}:${nodeId}`;
   useEffect(() => {
@@ -1126,6 +1140,32 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
     [documentValidationErrors, materialType, consumedFingerprint.prompt, params, consumedUpstreams, videoEffectiveParams, opsState.effectiveOps, videoSelection],
   );
 
+  const locale: 'zh' | 'en' = t('panel.compat.switchLine') === 'Switch line' ? 'en' : 'zh';
+  const supportedOpsText = formatSupportedOperationsText(groupOpCompat.supportedOperations, locale);
+  const groupOpUnsupportedReason = groupOpCompat.unsupportedByGroup
+    ? (supportedOpsText
+        ? t('panel.compat.disabledWithSupported').replace('{ops}', supportedOpsText)
+        : t('panel.compat.noSupportedOperations'))
+    : undefined;
+  const groupOpBannerTitle = useMemo(() => {
+    if (!groupOpCompat.unsupportedByGroup) return '';
+    if (groupOpCompat.supportedOperations.length === 0) {
+      return t('panel.compat.noSupportedOperations');
+    }
+    const opLabel = groupOpCompat.currentOperationId
+      ? resolveOperationLabel(groupOpCompat.currentOperationId, locale)
+      : '';
+    if (groupOpCompat.groupLabel && opLabel) {
+      return t('panel.compat.lineUnsupportedOp')
+        .replace('{group}', groupOpCompat.groupLabel)
+        .replace('{operation}', opLabel);
+    }
+    if (opLabel) {
+      return t('panel.compat.currentLineUnsupportedOp').replace('{operation}', opLabel);
+    }
+    return t('panel.compat.noSupportedOperations');
+  }, [groupOpCompat, locale, t]);
+
   const reasonCode = opsState.reasonCode ?? filteredModels.reasonCode;
   const failure = assignment.blocked[0];
   const failedSlot = failure?.slot && displayedSlotLayout.slots.find(slot => slot.slot === failure.slot);
@@ -1137,6 +1177,7 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
     : videoValidationErrors[0];
   const readinessReason = lineSelectionReason
     || (fallbackState?.isFallback ? fallbackState.runBlockedReason || t('notice.submitBlocked') : undefined)
+    || groupOpUnsupportedReason
     || (audioPromptGate?.exceeded ? `朗读正文不能超过 ${AUDIO_PROMPT_MAX_CHARS} 字符` : undefined)
     || operationReason;
   const blockGenerate = execBusy || Boolean(readinessReason) || selectedModelUnsupported;
@@ -1247,6 +1288,52 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
           >
             {fallbackState?.isFallback && officialDefaultGroup ? '切换为官方默认线路' : '重选线路'}
           </button>
+        </div>
+      ) : null}
+
+      {groupOpCompat.unsupportedByGroup && !showEmptyModels && !showLineRecovery ? (
+        <div
+          className="wf-config-panel__compat-banner"
+          role="alert"
+          data-testid="wf-group-op-compat-banner"
+        >
+          <div className="wf-config-panel__compat-head">
+            <div className="wf-config-panel__compat-msg">
+              <AlertTriangle size={14} aria-hidden="true" />
+              <span>{groupOpBannerTitle}</span>
+            </div>
+            <button
+              type="button"
+              className="wf-compat-switch-btn nodrag"
+              disabled={execBusy}
+              onClick={openLinePicker}
+              data-testid="wf-compat-switch-line"
+            >
+              {t('panel.compat.switchLine')}
+            </button>
+          </div>
+          {groupOpCompat.supportedOperations.length > 0 ? (
+            <div className="wf-config-panel__compat-ops">
+              <span className="wf-config-panel__compat-ops-label">
+                {t('panel.compat.supportedOperationsTitle')}
+              </span>
+              <div className="wf-config-panel__compat-ops-list">
+                {groupOpCompat.supportedOperations.map((op) => (
+                  <button
+                    key={op.id}
+                    type="button"
+                    className="wf-compat-op-chip nodrag"
+                    data-testid="wf-compat-op-chip"
+                    data-operation-id={op.id}
+                    disabled={execBusy}
+                    onClick={() => updateParam('operation', op.id)}
+                  >
+                    {locale === 'en' ? (op.labelEn || op.label) : op.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : null}
 

@@ -16,7 +16,7 @@
 import type { CapabilityCatalog, CatalogChannelGroupDto, CatalogModelDto, OperationContractDto } from '../api.ts';
 import { canonicalJson } from './compatKernel.ts';
 import { findDeclaredParameterFailure } from './declaredParameterValidation.ts';
-import { findSelectedChannelGroup, isByokGroup, parseModelAndGroup, readChannelRouting } from './channelRouting.ts';
+import { findDefaultChannelGroup, findSelectedChannelGroup, isByokGroup, isChannelGroupAvailable, parseModelAndGroup, readChannelRouting } from './channelRouting.ts';
 
 export interface LineParameterConstraint {
   /** Explicitly remove a parameter the selected line does not expose. */
@@ -293,7 +293,7 @@ export function narrowModelByLineConstraints<M>(model: M, modelId: string, const
   const record = asRecord(model);
   if (!record) return model;
 
-  const operationsFilter = Array.isArray(constraints.operations) && constraints.operations.length > 0 ? constraints.operations : null;
+  const operationsFilter = Array.isArray(constraints.operations) ? constraints.operations : null;
   const parameterConstraints = constraints.parameters && Object.keys(constraints.parameters).length > 0 ? constraints.parameters : null;
   const inputConstraints = constraints.inputs && Object.keys(constraints.inputs).length > 0 ? constraints.inputs : null;
   if (!operationsFilter && !parameterConstraints && !inputConstraints) return model;
@@ -325,6 +325,119 @@ export function narrowModelByLineConstraints<M>(model: M, modelId: string, const
   return { ...record, operations: nextOperations, parameters: nextModelParameters,
     ...(inputMaxByType && Object.keys(inputMaxByType).length ? { [LINE_INPUT_MAX_BY_TYPE]: inputMaxByType } : {}),
   } as unknown as M;
+}
+
+/**
+ * Compute the intersection of multiple line constraints.
+ * Explicit `operations: []` (or disjoint operation lists) preserves an empty `operations: []` filter
+ * rather than dropping the restriction.
+ */
+export function intersectLineConstraints(declarations: LineConstraints[]): LineConstraints {
+  let operations: string[] | null = null;
+  const inputs: Record<string, { max?: number }> = {};
+  const parameters: Record<string, { fixed?: unknown; only?: unknown[] }> = {};
+  for (const declaration of declarations) {
+    if (Array.isArray(declaration.operations)) {
+      operations = operations === null
+        ? [...declaration.operations]
+        : operations.filter((id) => declaration.operations!.includes(id));
+    }
+    for (const [type, limit] of Object.entries(declaration.inputs ?? {})) {
+      if (!limit || typeof limit.max !== 'number') continue;
+      const current = inputs[type]?.max;
+      inputs[type] = { max: typeof current === 'number' ? Math.min(current, limit.max) : limit.max };
+    }
+    for (const [field, constraint] of Object.entries(declaration.parameters ?? {})) {
+      if (!constraint) continue;
+      const current = parameters[field];
+      if (typeof constraint.fixed !== 'undefined') {
+        const conflict = current && typeof current.fixed !== 'undefined' && !Object.is(current.fixed, constraint.fixed);
+        parameters[field] = conflict ? {} : { ...(current ?? {}), fixed: constraint.fixed };
+        continue;
+      }
+      if (Array.isArray(constraint.only)) {
+        const only = Array.isArray(current?.only)
+          ? current.only.filter((value) => constraint.only!.some((candidate) => Object.is(candidate, value)))
+          : constraint.only;
+        parameters[field] = { ...(current ?? {}), only };
+      }
+    }
+  }
+  return {
+    ...(operations !== null ? { operations } : {}),
+    ...(Object.keys(inputs).length > 0 ? { inputs } : {}),
+    ...(Object.keys(parameters).length > 0 ? { parameters } : {}),
+  };
+}
+
+/**
+ * Resolve official line constraints directly from the catalog model's `channelGroups`
+ * without requiring the browser-side `setLineConstraintResolver` injection.
+ */
+export function resolveDirectoryLineConstraints(
+  model: CatalogModelDto | undefined,
+  inlineGroup: string | null | undefined,
+  routing: unknown,
+): LineConstraints | undefined {
+  const groups = Array.isArray(model?.channelGroups)
+    ? model.channelGroups.filter((group) => isChannelGroupAvailable(group) && !isByokGroup(group))
+    : [];
+  if (groups.length === 0) return undefined;
+
+  const { requestedGroups, sourceType } = readChannelRouting(routing, inlineGroup);
+  if (sourceType === 'byok' || (requestedGroups.length > 0 && requestedGroups.every((id) => isByokGroup(id)))) {
+    return undefined;
+  }
+
+  const matched = requestedGroups.length > 0
+    ? groups.filter((group) =>
+      requestedGroups.includes(group.id) || (group.wireGroup ? requestedGroups.includes(group.wireGroup) : false))
+    : (() => {
+      const def = findDefaultChannelGroup(groups);
+      return def ? [def] : [];
+    })();
+
+  if (matched.length === 0) return undefined;
+  const declarations = matched
+    .map((group) => group.constraints)
+    .filter((constraint): constraint is LineConstraints => Boolean(constraint));
+  if (declarations.length === 0) return undefined;
+  return declarations.length === 1 ? declarations[0] : intersectLineConstraints(declarations);
+}
+
+/** Resolve the saved official line for the editor, admission and the new task request. */
+export function readVisualLineSelection(catalog: CapabilityCatalog | null | undefined, params: Record<string, unknown>) {
+  const { modelId, group: inlineGroup } = parseModelAndGroup(params.model);
+  const model = Array.isArray(catalog?.models)
+    ? catalog.models.find(row => row.id === modelId || row.aliases?.includes(modelId)) : undefined;
+  if (!model || model.visible === false || model.selectable === false) return;
+  const routing = params.routing;
+  const { requestedGroups, pinnedGroup, sourceType, allowedGroups } = readChannelRouting(routing, inlineGroup);
+  const hasRequest = requestedGroups.length > 0;
+  if (sourceType === 'byok' || (hasRequest && requestedGroups.every(id => isByokGroup(id)))) return;
+
+  const managed = resolveEffectiveVideoGroup(catalog, params.model, routing);
+  const version = model.effectiveVideoVersion;
+  const requiresSingleLine = Boolean(pinnedGroup || managed || allowedGroups.length === 1);
+  const couldConflict = requiresSingleLine && requestedGroups.length > 1;
+  if (!managed && !couldConflict && (!model.channelGroups || (!model.channelGroups.length && !hasRequest))) return;
+  const groups = (model.channelGroups ?? []).filter(group => version === undefined || groupMatchesEffectiveVideoVersion(group, version));
+  const available = findSelectedChannelGroup(groups, routing, inlineGroup);
+  const selected = managed ? managed.group : requiresSingleLine
+    ? findSelectedChannelGroup(groups, routing, inlineGroup, true) : available;
+  const conflict = couldConflict && !selected;
+  const defaultGroup = conflict || (managed && version === undefined) ? undefined : findDefaultChannelGroup(groups);
+  const message = selected ? undefined
+    : conflict ? '请选择当前可用的生成线路'
+      : hasRequest && !available ? '原线路已下线，请重选'
+        : hasRequest || !defaultGroup || managed ? '请选择当前可用的生成线路' : undefined;
+  // An explicit single line uses its stable catalog id. Legacy pools and automatic routing retain their shape.
+  const requestGroups = requiresSingleLine && selected ? [selected.id] : allowedGroups;
+  return { model, managed: Boolean(managed), selected, defaultGroup, hasRequest, hasAvailableRequest: Boolean(available), message, requestGroups };
+}
+
+export function visualLineSelectionMessage(catalog: CapabilityCatalog | null | undefined, params: Record<string, unknown>): string | undefined {
+  return readVisualLineSelection(catalog, params)?.message;
 }
 
 /**
@@ -393,8 +506,11 @@ export function narrowCatalogByRouting<C>(
         asRecord(model)?.id === managed.model.id ? { ...model, parameters: {} } : model) } : {}),
     } as unknown as C;
   }
-  if (!resolver || !models || !row) return catalog;
-  const constraints = resolver(inlineGroup ? `${row.id}@${inlineGroup}` : row.id, routing, catalogRecord);
+  if (!models || !row) return catalog;
+  const resolved = resolver ? resolver(inlineGroup ? `${row.id}@${inlineGroup}` : row.id, routing, catalogRecord) : undefined;
+  const constraints = resolved && Object.keys(resolved).length > 0
+    ? resolved
+    : resolveDirectoryLineConstraints(row, inlineGroup, routing);
   if (!constraints || Object.keys(constraints).length === 0) return catalog;
   return {
     ...catalogRecord,

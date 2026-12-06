@@ -9,6 +9,7 @@ import {
   readExplicitTargetSlot, resolveModelView, type UpstreamAssetFingerprint,
 } from '../../validation/compatKernel.ts';
 import { resolveInputAssignment, type InputAssignment } from '../../validation/inputAssignment.ts';
+import { evaluateGroupOperationCompat } from '../../validation/groupOperationCompat.ts';
 import { narrowCatalogByRouting, resolveEffectiveVideoGroup, resolveEffectiveVideoOperation } from '../../validation/lineConstraints.ts';
 import { parseModelAndGroup } from '../../validation/channelRouting.ts';
 import { managedVideoLineFingerprint } from '../../validation/managedVideoExecution.ts';
@@ -105,8 +106,9 @@ export function resolveExecutionContract(data: Record<string, unknown>, sourceCa
   const modelId = visual ? parseModelAndGroup(requestedModel).modelId : requestedModel;
   const managed = outputType === 'video' ? resolveEffectiveVideoGroup(sourceCatalog, requestedModel, params.routing) : null;
   const variant = managed?.group ? resolveEffectiveVideoOperation(managed.group, params.operation, params) : undefined;
+  const groupCompat = evaluateGroupOperationCompat({ catalog: sourceCatalog, outputType, params: { ...params, ...(requestedModel ? { model: requestedModel } : {}) } });
   const catalog = visual ? narrowCatalogByRouting(sourceCatalog, requestedModel, params.routing, params) : sourceCatalog;
-  return { outputType, requestedModel, catalog, model: resolveModelView(buildContractView(catalog), modelId), managed, variant };
+  return { outputType, requestedModel, catalog, model: resolveModelView(buildContractView(catalog), modelId), managed, variant, groupCompat };
 }
 
 function edgeId(edge: ExecutionSlotEdge, ordinal: number): string {
@@ -180,7 +182,7 @@ export function prepareExecutionSlotGraph<N extends ExecutionSlotNode, E extends
     if (!isCatalogGeneration(node)) return structuredClone(node);
     const rawData = structuredClone(node.data ?? {});
     let params = readCanvasParams({ data: rawData });
-    const { outputType, requestedModel, catalog, model, managed, variant } = resolveExecutionContract(rawData, sourceCatalog, params);
+    const { outputType, requestedModel, catalog, model, managed, variant, groupCompat } = resolveExecutionContract(rawData, sourceCatalog, params);
     const inline = isVisualGeneration(outputType) && parseModelAndGroup(requestedModel).group;
     const modelForParams = inline ? requestedModel : model?.id ?? requestedModel;
     if (variant) params = { ...params, operation: variant.id };
@@ -224,11 +226,13 @@ export function prepareExecutionSlotGraph<N extends ExecutionSlotNode, E extends
     const planned = plannedEdges.size ? assign(assets, params, variant?.id ?? (visible.ready ? visible.operationId : undefined)) : visible;
     const assignment = inputBindingVersion || managed ? planned : keepLegacyPendingRules(planned);
     if (options.normalizeVideoParams !== false) {
-      if (!managed && outputType === 'video') params = assignment.videoNormalization?.params ?? assignment.paramsProjection?.params ?? params;
+      if (!managed && !groupCompat.unsupportedByGroup && outputType === 'video') {
+        params = assignment.videoNormalization?.params ?? assignment.paramsProjection?.params ?? params;
+      }
       params = { ...params, ...(modelForParams ? { model: modelForParams } : {}),
-        ...(assignment.operationId ? { operation: assignment.operationId } : {}) };
+        ...(!groupCompat.unsupportedByGroup && assignment.operationId ? { operation: assignment.operationId } : {}) };
       // The allocator projects and normalizes video parameters against this operation.
-      // Managed groups retain only a whole variant previously admitted by their line.
+      // Managed groups and group-rejected operations preserve the rejected choice for fail-closed readiness checks.
     }
     data.params = params;
     if (!inputBindingVersion || managed) {

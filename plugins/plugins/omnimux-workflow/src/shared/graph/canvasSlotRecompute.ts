@@ -10,6 +10,7 @@ import {
 } from '../validation/compatKernel.ts';
 import { parseModelAndGroup } from '../validation/channelRouting.ts';
 import { findDeclaredParameterFailure } from '../validation/declaredParameterValidation.ts';
+import { evaluateGroupOperationCompat, type GroupOperationCompatVerdict } from '../validation/groupOperationCompat.ts';
 import { readVisualLineSelection } from '../validation/executionReadiness.ts';
 import { resolveInputAssignment, type InputAssignment, type InputAssignmentArgs } from '../validation/inputAssignment.ts';
 import { managedVideoLinePricingFingerprint } from '../validation/managedVideoExecution.ts';
@@ -275,6 +276,7 @@ export function recomputeCanvasSlots(node: CanvasNode, graph: CanvasInputMutatio
     } } };
   }
   const hadModel = Boolean(params.model);
+  const hadOperation = Boolean(params.operation);
   if (!hadModel && directory) {
     const raw = buildCanvasUpstreamFingerprint(node.id, graph.nodes, graph.edges);
     const recommended = directory.defaultOperations?.[outputType];
@@ -290,9 +292,39 @@ export function recomputeCanvasSlots(node: CanvasNode, graph: CanvasInputMutatio
       params.operation ??= recommendedId ?? pick.operationId;
     }
   }
-  if ((!previous || !hadModel) && directory) params = planDefaultVisualLineParams(directory, outputType, params, false) ?? params;
+  if ((!previous || !hadModel) && directory) {
+    const { operation: pickedOp, ...withoutPickedOp } = params;
+    const planned = planDefaultVisualLineParams(directory, outputType, params, false)
+      ?? (!hadModel && !hadOperation && pickedOp !== undefined
+        ? planDefaultVisualLineParams(directory, outputType, withoutPickedOp, false)
+        : undefined);
+    params = planned ?? params;
+  }
   if (keepUnresolvedVisualDraft(directory, params, outputType)) {
-    return hadModel ? node : { ...node, data: { ...node.data, params } };
+    const groupCompat = evaluateGroupOperationCompat({ catalog: directory, outputType, params });
+    const unresolvedOp = mapLegacyOperation(typeof params.operation === 'string' ? params.operation : undefined) || undefined;
+    const unresolvedCompat = !directory?.fingerprint && !directory?.models?.length
+      ? node.data.compat
+      : {
+          status: 'configuration_error' as const,
+          acceptsCurrentInputs: false,
+          readyToSubmit: false,
+          ...(unresolvedOp ? { operation: unresolvedOp } : {}),
+          reasonCodes: [groupCompat.reasonCode ?? 'line_selection_required'],
+          ...(groupCompat.groupId ? { groupId: groupCompat.groupId } : {}),
+          ...(groupCompat.groupLabel ? { groupLabel: groupCompat.groupLabel } : {}),
+          supportedOperations: groupCompat.supportedOperations,
+          fingerprint: '',
+          catalogFingerprint: directory?.fingerprint ?? '',
+        };
+    return {
+      ...node,
+      data: {
+        ...node.data,
+        ...(hadModel ? {} : { params }),
+        ...(unresolvedCompat !== undefined ? { compat: unresolvedCompat } : {}),
+      },
+    };
   }
 
   const incoming = graph.edges.filter(edge => edge.target === node.id);
@@ -338,10 +370,37 @@ export function recomputeCanvasSlots(node: CanvasNode, graph: CanvasInputMutatio
     delete data.parkedLipSyncInputs;
   }
 
+  const groupCompat = evaluateGroupOperationCompat({ catalog: directory, outputType, params });
   const video = managed ? readManagedVideoDraft(node, directory, managed, params, previous, removed, saved) : undefined;
+  if (groupCompat.unsupportedByGroup || (video && !video.variant)) {
+    const incompatibleOp = groupCompat.currentOperationId
+      || (mapLegacyOperation(typeof params.operation === 'string' ? params.operation : undefined) || undefined);
+    // Preserve saved mode/slots/drafts when the selected line rejects the operation or variant,
+    // while immediately flushing stale `compat` so the UI and submission gate stay in sync.
+    return {
+      ...node,
+      data: {
+        ...node.data,
+        ...(removed.size > 0 && saved !== undefined ? { slotBindings: saved } : {}),
+        ...(removed.size > 0 && Array.isArray(node.data.slotConflicts) ? { slotConflicts: conflicts } : {}),
+        params,
+        compat: {
+          status: 'configuration_error' as const,
+          acceptsCurrentInputs: false,
+          readyToSubmit: false,
+          ...(incompatibleOp ? { operation: incompatibleOp } : {}),
+          reasonCodes: [groupCompat.reasonCode ?? 'parameter_unsupported'],
+          ...(groupCompat.groupId ? { groupId: groupCompat.groupId } : {}),
+          ...(groupCompat.groupLabel ? { groupLabel: groupCompat.groupLabel } : {}),
+          supportedOperations: groupCompat.supportedOperations,
+          fingerprint: '',
+          catalogFingerprint: directory?.fingerprint ?? '',
+        },
+      },
+    };
+  }
   if (video) {
     // The selected line and its complete variant govern managed nodes, even when other modes could consume more.
-    if (!video.variant) return { ...node, data: { ...node.data, params } };
     saved = video.draft;
     for (const [key, draft] of Object.entries(video.drafts)) {
       if (key !== video.key) conflicts = parkUnassignedIntents(draft, conflicts, saved ?? {});
@@ -432,10 +491,14 @@ export function recomputeCanvasSlots(node: CanvasNode, graph: CanvasInputMutatio
       data.inputBindingVersion = 1;
     }
   }
-  return { ...node, data: { ...data, params, compat: canvasCompatibility(assignment, catalog) } };
+  return { ...node, data: { ...data, params, compat: canvasCompatibility(assignment, catalog, groupCompat) } };
 }
 
-function canvasCompatibility(assignment: InputAssignment, catalog: CapabilityCatalog | null | undefined) {
+function canvasCompatibility(
+  assignment: InputAssignment,
+  catalog: CapabilityCatalog | null | undefined,
+  groupCompat?: GroupOperationCompatVerdict,
+) {
   const { operationId } = assignment;
   const reasonCode = assignment.reasonCode === 'unknown_model' ? 'not_listed' : assignment.reasonCode;
   return {
@@ -444,6 +507,9 @@ function canvasCompatibility(assignment: InputAssignment, catalog: CapabilityCat
     readyToSubmit: assignment.ready,
     operation: operationId,
     reasonCodes: [...new Set(assignment.blocked.length ? assignment.blocked.map(issue => issue.code) : reasonCode ? [reasonCode] : [])],
+    ...(groupCompat?.groupId ? { groupId: groupCompat.groupId } : {}),
+    ...(groupCompat?.groupLabel ? { groupLabel: groupCompat.groupLabel } : {}),
+    ...(groupCompat ? { supportedOperations: groupCompat.supportedOperations } : {}),
     fingerprint: assignment.fingerprint,
     catalogFingerprint: catalog?.fingerprint ?? '',
   };

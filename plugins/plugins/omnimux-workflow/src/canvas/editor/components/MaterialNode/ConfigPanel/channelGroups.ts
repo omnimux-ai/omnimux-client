@@ -17,9 +17,11 @@
  */
 
 import {
+  intersectLineConstraints,
   setLineConstraintResolver,
   type LineConstraints,
 } from '../../../../../shared/validation/lineConstraints.ts';
+export { intersectLineConstraints };
 import {
   findDefaultChannelGroup,
   isByokGroup,
@@ -798,48 +800,7 @@ function selectedGroupIds(routing: unknown, availableGroupIds?: Set<string>): Se
   return sourceType === 'byok' && !hasByok ? null : ids;
 }
 
-/** What several selected lines agree on; a field they declare differently is released. */
-export function intersectLineConstraints(declarations: LineConstraints[]): LineConstraints {
-  let operations: string[] | null = null;
-  const inputs: Record<string, { max?: number }> = {};
-  const parameters: Record<string, { fixed?: unknown; only?: unknown[] }> = {};
-  for (const declaration of declarations) {
-    if (Array.isArray(declaration.operations) && declaration.operations.length > 0) {
-      operations = operations === null
-        ? [...declaration.operations]
-        : operations.filter((id) => declaration.operations!.includes(id));
-    }
-    for (const [type, limit] of Object.entries(declaration.inputs ?? {})) {
-      if (!limit || typeof limit.max !== 'number') continue;
-      const current = inputs[type]?.max;
-      inputs[type] = { max: typeof current === 'number' ? Math.min(current, limit.max) : limit.max };
-    }
-    for (const [field, constraint] of Object.entries(declaration.parameters ?? {})) {
-      if (!constraint) continue;
-      const current = parameters[field];
-      if (typeof constraint.fixed !== 'undefined') {
-        const conflict = current && typeof current.fixed !== 'undefined' && !Object.is(current.fixed, constraint.fixed);
-        parameters[field] = conflict ? {} : { ...(current ?? {}), fixed: constraint.fixed };
-        continue;
-      }
-      if (Array.isArray(constraint.only)) {
-        const only = Array.isArray(current?.only)
-          ? current.only.filter((value) => constraint.only!.some((candidate) => Object.is(candidate, value)))
-          : constraint.only;
-        parameters[field] = { ...(current ?? {}), only };
-      }
-    }
-  }
-  return {
-    ...(operations ? { operations } : {}),
-    ...(Object.keys(inputs).length > 0 ? { inputs } : {}),
-    ...(Object.keys(parameters).length > 0 ? { parameters } : {}),
-  };
-}
-
-/**
- * 纯函数：针对视频自备渠道的兜底参数约束注入（标准比例与时长），避免契约逃逸。
- */
+/** Inject default BYOK video aspect/duration constraints when omitted. */
 export function injectVideoByokDefaults(raw: LineConstraints = {}): LineConstraints {
   return {
     ...raw,
@@ -936,10 +897,7 @@ export interface ChannelSelectionPayload {
   sourceType?: 'official' | 'byok';
 }
 
-/**
- * 纯函数：根据模型 ID、选中的分组 ID 列表及当前可用分组，构造单选互斥路由派发载荷。
- * 纯函数，独立于 React 组件生命周期，供 ModelCascadeMenu 派发与白盒测试直接断言。
- */
+/** Pure function: build mutual-exclusion routing payload for ModelCascadeMenu & tests. */
 export function buildChannelSelectionPayload(
   modelId: string,
   groupIds: string[],
