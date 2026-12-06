@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { composeComposerModels, hiddenIdSet, sameModelList } from './composer-list.js'
+import { composeComposerModels, filterComposerHubRows, hiddenIdSet, sameModelList } from './composer-list.js'
 
 /** Shipped rows: what the profile says each model looks like. */
 function shipped() {
@@ -137,6 +137,29 @@ describe('composeComposerModels', () => {
     assert.deepEqual(composeComposerModels({}), [])
     assert.deepEqual(composeComposerModels(undefined), [])
     assert.deepEqual(composeComposerModels({ hubText: [null, 7, { id: '  ' }], shippedModels: [null, 'x'] }), [])
+  })
+
+  it('excludes custom BYOK, unselectable, and non-streaming rows while preserving bare fixtures', () => {
+    const rows = [
+      { id: 'alpha', label: 'Alpha', executionProfile: { streaming: true } },
+      { id: 'byok-openai', label: 'BYOK OpenAI', source: 'custom' },
+      { id: 'gemini-4-argon', label: 'Argon', selectable: false },
+      { id: 'jev-decision', label: 'Decision', selectable: true, executionProfile: { streaming: false } },
+      { id: 'beta', label: 'Beta' },
+    ]
+    assert.deepEqual(filterComposerHubRows(rows).map((row) => row.id), ['alpha', 'beta'])
+
+    const out = composeComposerModels({
+      hubText: rows,
+      shippedModels: [
+        { id: 'alpha', name: 'Alpha' },
+        { id: 'byok-openai', name: 'BYOK' },
+        { id: 'gemini-4-argon', name: 'Argon' },
+        { id: 'jev-decision', name: 'Decision' },
+        { id: 'beta', name: 'Beta' },
+      ],
+    })
+    assert.deepEqual(out.map((row) => row.id), ['alpha', 'beta'])
   })
 })
 

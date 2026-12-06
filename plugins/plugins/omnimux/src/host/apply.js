@@ -46,7 +46,8 @@ import { createCatalogDiagnostics } from '../catalog/cloud/diagnostics.js'
 import { createGenerationProducts } from '../catalog/generation-products.js'
 import { createGenerationMapping } from '../media/generation-mapping.js'
 import { listSessionModels } from '../catalog/session-models.js'
-import { createComposerListSync, PI_AI_NAMESPACE } from '../catalog/composer-sync.js'
+import { createComposerListSync, findDescriptor, PI_AI_NAMESPACE } from '../catalog/composer-sync.js'
+import { createCloudChatRouteSync, OMNIMUX_CLOUD_API_KEY_REF, OMNIMUX_EXPLICIT_API_KEY_REF } from '../auth/cloud-chat-sync.js'
 import { reconcileSubscriptionRoutes } from '../agents/llm-route-sync.js'
 import { getAgentCliCatalog, resolveVerifiedAgentCliCommand } from '../agents/local.js'
 import { probeAgentAuth } from '../agents/auth.js'
@@ -231,12 +232,38 @@ export function apply(ctx, config = {}) {
     }
   }
 
+  let registeredScope = null
+  let injectedConfigEditor = null
+  const getConfigEditor = () => (typeof ctx.get === 'function' ? ctx.get('configEditor') : undefined)
+    ?? ctx.get?.('settings')?.ownerContext?.configEditor
+    ?? injectedConfigEditor
+  const readOmnimuxSettings = () => {
+    if (registeredScope && typeof registeredScope.get === 'function') return registeredScope.get()
+    const settingsService = typeof ctx.get === 'function' ? ctx.get('settings') : undefined
+    if (settingsService && typeof settingsService.get === 'function') return settingsService.get('omnimux')
+    if (settingsService && typeof settingsService.describe === 'function') {
+      try {
+        return findDescriptor(settingsService.describe(), 'omnimux')?.value
+      } catch (error) {
+        ctx.logger?.warn?.('omnimux: settings describe failed', {
+          message: error instanceof Error ? error.message : String(error),
+        })
+      }
+    }
+    return undefined
+  }
+  const logHubSync = (event, detail) => {
+    try {
+      ctx.logger?.info?.(`omnimux: ${event}`, detail ?? {})
+    } catch (error) {
+      console.warn('[omnimux] hub logger failed:', error instanceof Error ? error.message : String(error))
+    }
+  }
+
   const listCatalog = () => {
     const currentCatalogView = accountCatalog.resolve()
     const settingsService = typeof ctx.get === 'function' ? ctx.get('settings') : undefined
-    const settingsDefaults = settingsService && typeof settingsService.get === 'function'
-      ? settingsService.get('omnimux')
-      : undefined
+    const settingsDefaults = readOmnimuxSettings()
     return {
       ...buildModelCatalog({
         text: hub.text,
@@ -261,6 +288,60 @@ export function apply(ctx, config = {}) {
     listCatalog,
   })
 
+  const cloudChatSync = createCloudChatRouteSync({
+    modelKeys,
+    siteBaseUrl,
+    catalogGatewayBaseUrl: siteBaseUrl === DEFAULT_SITE ? DEFAULT_MEDIA.providers.omnimux.baseUrl : siteBaseUrl,
+    getCredentials: () => (typeof ctx.get === 'function' ? ctx.get('credentials') : undefined),
+    getSettings: () => (typeof ctx.get === 'function' ? ctx.get('settings') : undefined),
+    getConfigEditor,
+    notifyModelsUpdated: (provider) => {
+      ctx.emit?.('llm/models-updated', provider)
+      hubEvents.emit({ type: 'omnimux:model-catalog-updated' })
+      ctx.emit?.('omnimux/model-catalog-updated')
+    },
+    log: logHubSync,
+  })
+  let cloudSyncRetryTimer = null
+  const runCloudChatSync = async (options = {}) => {
+    if (cloudSyncRetryTimer) {
+      clearTimeout(cloudSyncRetryTimer)
+      cloudSyncRetryTimer = null
+    }
+    const mode = options.mode || 'sync'
+    const retryStep = Number.isInteger(options.retryStep) ? options.retryStep : 0
+    try {
+      let res
+      if (mode === 'clear') {
+        return await cloudChatSync.clear()
+      }
+      if (mode === 'pending') {
+        res = await cloudChatSync.syncIfPending({ retryStep })
+      } else {
+        res = await cloudChatSync.sync({
+          autoSelect: options.autoSelect !== false,
+          verify: options.verify === true,
+          resetSuppressed: options.resetSuppressed !== false,
+          retryStep,
+        })
+      }
+      if (res?.retryable === true && retryStep < 3) {
+        const delays = [300, 1000, 2500]
+        cloudSyncRetryTimer = setTimeout(() => {
+          cloudSyncRetryTimer = null
+          void runCloudChatSync({ ...options, retryStep: retryStep + 1 })
+        }, delays[retryStep])
+        cloudSyncRetryTimer.unref?.()
+      }
+      return res
+    } catch (error) {
+      logHubSync('cloud-chat-sync-failed', {
+        message: error instanceof Error ? error.message : String(error),
+      })
+      return { ok: false, state: 'unavailable' }
+    }
+  }
+
   const generationProducts = createGenerationProducts({ readMapping: createGenerationMapping(hub.media) })
   const httpDeps = {
     products: generationProducts,
@@ -281,6 +362,21 @@ export function apply(ctx, config = {}) {
     listCatalog,
     accountCatalogScoped: accountCatalog.isAccountScoped,
     onIdentityChanged: () => { accountCatalog.resolve() },
+    onCloudAuthChanged: async (reason) => {
+      if (reason === 'logout' || reason === 'token-invalid') {
+        await runCloudChatSync({ mode: 'clear' })
+        return
+      }
+      if (reason === 'status-logged-in') {
+        await runCloudChatSync({ mode: 'pending' })
+        return
+      }
+      if (reason === 'model-key-selected') {
+        await runCloudChatSync({ mode: 'sync', autoSelect: false, verify: false, resetSuppressed: true })
+        return
+      }
+      await runCloudChatSync({ mode: 'sync', autoSelect: true, verify: true, resetSuppressed: true })
+    },
     catalogDiagnostics,
     refreshCatalog: async () => {
       const result = await accountCatalog.refreshOnce(true)
@@ -292,7 +388,7 @@ export function apply(ctx, config = {}) {
     sessionQuery: null,
     getWorkspaceRegistry: () => ctx.get?.('workspaceRegistry'),
     getConnection: () => ctx.get?.('connection'),
-    getConfigEditor: () => ctx.get?.('configEditor') ?? ctx.get?.('settings')?.ownerContext?.configEditor,
+    getConfigEditor,
     getAuthorization: () => ctx.get?.('authorization'),
     getLlm: () => ctx.get?.('llm'),
     getAgentDefaultModel: () => ctx.get?.('agentDefaultModel'),
@@ -386,131 +482,104 @@ export function apply(ctx, config = {}) {
     mountHttp(ctx)
   }
 
-  // settings 服务仅在组合了 profileContext 时存在；桌面宿主没有它。改为按需取用，
-  // 缺席时跳过 BYOK 命名空间注册，不阻塞激活。
+  // settings.register 仅在旧版可编程注册宿主上存在；DSH 0.2.2-rc.5 的 SettingsForms
+  // 提供 describe/update/mutate，而无 register/get。按需注册命名空间，其余同步逻辑统一在外部执行。
   const omnimuxSettingsService = typeof ctx.get === 'function' ? ctx.get('settings') : undefined
   if (omnimuxSettingsService && typeof omnimuxSettingsService.register === 'function') {
-    const settings = omnimuxSettingsService
-      httpDeps.settings = settings
-      if (!settings || typeof settings.register !== 'function') return
-      // The settings service arrives after httpDeps is built; hand it to the
-      // HTTP faces (BYOK / agent routes) only once it actually exists.
-      httpDeps.settings = settings
-      const scope = settings.register('omnimux', SettingsConfig, {
-        base: {
-          defaultTextModel: '',
-          defaultImageModel: '',
-          defaultVideoModel: '',
-          defaultAudioModel: '',
-        },
-      })
-      // The composer's text-model list is a settings surface of the pi-ai
-      // provider route. Keep it in step with the hub: the hub decides which
-      // models are in play, the shipped profile describes them, and the
-      // visibility field below can only subtract from that set.
-      const logComposerSync = (event, detail) => {
-        try {
-          ctx.logger?.info?.(`omnimux: ${event}`, detail ?? {})
-        } catch {
-          /* logging must never break the sync */
-        }
-      }
-      const configEditor = (typeof ctx.get === 'function' ? ctx.get('configEditor') : undefined)
-        ?? settings.ownerContext?.configEditor
-      const composerSync = createComposerListSync({ settings, configEditor, log: logComposerSync })
-      if (!configEditor) logComposerSync('composer-list-config-editor-missing')
-      /**
-       * The stored OmniMux settings. `register()` hands back a scope carrying
-       * `get()`; the service read is the fallback, so a scope without it still
-       * yields the stored value instead of silently dropping the user's
-       * visibility choice.
-       */
-      const readOmnimuxSettings = () => {
-        if (scope && typeof scope.get === 'function') return scope.get()
-        const settingsService = typeof ctx.get === 'function' ? ctx.get('settings') : undefined
-        return settingsService && typeof settingsService.get === 'function'
-          ? settingsService.get('omnimux')
-          : undefined
-      }
-      let retryTimer = null
-      const syncComposerList = async (retryStep = 0) => {
-        if (retryTimer) {
-          clearTimeout(retryTimer)
-          retryTimer = null
-        }
-        const current = readOmnimuxSettings()
-        const hiddenIds = current && typeof current === 'object' ? current.composerHiddenModels : undefined
-        let hubText
-        try {
-          hubText = listCatalog().text
-        } catch (error) {
-          // `buildModelCatalog` is fail-closed: an unhealthy contract throws
-          // rather than serving a partial directory. The composer keeps its last
-          // accepted list, and plugin startup must not fail because of it.
-          logComposerSync('composer-list-hub-unavailable', {
-            message: error instanceof Error ? error.message : String(error),
-          })
-          return
-        }
-        try {
-          const res = await composerSync.sync({ hubText, hiddenIds })
-          if (res && res.reason !== 'unchanged') {
-            logComposerSync('composer-list-sync', {
-              reason: res.reason,
-              written: res.written,
-              modelIds: res.modelIds,
-            })
-          }
-          // If llm-pi-ai settings namespace registration lagged behind in
-          // Cordis startup order, back off and retry up to 3 times so the list
-          // converges without waiting for an external settings change.
-          if (res && res.reason === 'namespace-absent' && retryStep < 3) {
-            const delays = [300, 1000, 2500]
-            retryTimer = setTimeout(() => {
-              retryTimer = null
-              void syncComposerList(retryStep + 1)
-            }, delays[retryStep])
-          }
-        } catch {
-          /* fail-closed: unhandled error must not propagate */
-        }
-      }
-
-      syncComposerListAfterCatalogRefresh = () => {
-        void syncComposerList(0)
-      }
-      if (scope && typeof scope.watch === 'function') {
-        scope.watch(() => {
-          ctx.emit?.('omnimux/model-catalog-updated')
-          void syncComposerList(0)
-        })
-      }
-
-      // Re-sync on adapter mount/update so lagging provider registrations converge.
-      if (typeof ctx.on === 'function') {
-        ctx.on('llm/adapters-updated', () => {
-          void syncComposerList(0)
-        })
-        ctx.on('omnimux/model-catalog-updated', () => {
-          void syncComposerList(0)
-        })
-        ctx.on('settings/document-updated', (ns) => {
-          if (ns === 'omnimux' || ns === PI_AI_NAMESPACE) {
-            void syncComposerList(0)
-          }
-        })
-      }
-
-      void syncComposerList(0)
+    httpDeps.settings = omnimuxSettingsService
+    registeredScope = omnimuxSettingsService.register('omnimux', SettingsConfig, {
+      base: {
+        defaultTextModel: '',
+        defaultImageModel: '',
+        defaultVideoModel: '',
+        defaultAudioModel: '',
+      },
+    })
   }
 
-  // Subscription route lifecycle & live ctx.llm model snapshot work across both
-  // legacy settings.register hosts and DSH 0.2.2-rc.5 schema-backed hosts.
+  // The composer's text-model list is a settings surface of the pi-ai
+  // provider route. Keep it in step with the hub across both legacy
+  // settings.register hosts and DSH 0.2.2-rc.5 SettingsForms + configEditor hosts.
+  const composerSync = createComposerListSync({
+    getSettings: () => (typeof ctx.get === 'function' ? ctx.get('settings') : undefined),
+    getConfigEditor,
+    log: logHubSync,
+  })
+  let composerRetryTimer = null
+  const syncComposerList = async (retryStep = 0) => {
+    if (composerRetryTimer) {
+      clearTimeout(composerRetryTimer)
+      composerRetryTimer = null
+    }
+    const current = readOmnimuxSettings()
+    const hiddenIds = current && typeof current === 'object' ? current.composerHiddenModels : undefined
+    let hubText
+    try {
+      hubText = listCatalog().text
+    } catch (error) {
+      // `buildModelCatalog` is fail-closed: an unhealthy contract throws
+      // rather than serving a partial directory. The composer keeps its last
+      // accepted list, and plugin startup must not fail because of it.
+      logHubSync('composer-list-hub-unavailable', {
+        message: error instanceof Error ? error.message : String(error),
+      })
+      return
+    }
+    try {
+      const res = await composerSync.sync({ hubText, hiddenIds })
+      if (res && res.reason !== 'unchanged') {
+        logHubSync('composer-list-sync', {
+          reason: res.reason,
+          written: res.written,
+          modelIds: res.modelIds,
+        })
+      }
+      // If llm-pi-ai settings namespace registration lagged behind in
+      // Cordis startup order, back off and retry up to 3 times so the list
+      // converges without waiting for an external settings change.
+      if (res && res.reason === 'namespace-absent' && retryStep < 3) {
+        const delays = [300, 1000, 2500]
+        composerRetryTimer = setTimeout(() => {
+          composerRetryTimer = null
+          void syncComposerList(retryStep + 1)
+        }, delays[retryStep])
+        composerRetryTimer.unref?.()
+      }
+    } catch (error) {
+      logHubSync('composer-list-write-failed', {
+        message: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
+  syncComposerListAfterCatalogRefresh = () => {
+    void syncComposerList(0)
+  }
+  if (registeredScope && typeof registeredScope.watch === 'function') {
+    registeredScope.watch(() => {
+      ctx.emit?.('omnimux/model-catalog-updated')
+      void syncComposerList(0)
+    })
+  }
+  if (typeof ctx.effect === 'function') {
+    ctx.effect(() => () => {
+      if (composerRetryTimer) {
+        clearTimeout(composerRetryTimer)
+        composerRetryTimer = null
+      }
+      if (cloudSyncRetryTimer) {
+        clearTimeout(cloudSyncRetryTimer)
+        cloudSyncRetryTimer = null
+      }
+    }, 'omnimux: route & composer sync timers')
+  }
+
+  // Subscription route lifecycle, cloud chat route sync, & live ctx.llm model snapshot
+  // work across both legacy settings.register hosts and DSH 0.2.2-rc.5 schema-backed hosts.
   const runSubscriptionReconcile = () => {
     const credentials = typeof ctx.get === 'function' ? ctx.get('credentials') : undefined
     const settingsService = typeof ctx.get === 'function' ? ctx.get('settings') : undefined
-    const editor = (typeof ctx.get === 'function' ? ctx.get('configEditor') : undefined)
-      ?? settingsService?.ownerContext?.configEditor
+    const editor = getConfigEditor()
     if (!credentials || (!settingsService && !editor)) return
     void reconcileSubscriptionRoutes({
       settings: settingsService,
@@ -527,10 +596,15 @@ export function apply(ctx, config = {}) {
   }
   if (typeof ctx.on === 'function') {
     ctx.on('llm/adapters-updated', () => {
+      void syncComposerList(0)
       void refreshLiveLlmSnapshot()
+      void runCloudChatSync({ mode: 'pending' })
     })
     ctx.on('llm/models-updated', () => {
       void refreshLiveLlmSnapshot()
+    })
+    ctx.on('omnimux/model-catalog-updated', () => {
+      void syncComposerList(0)
     })
     ctx.on('credentials/record-updated', () => {
       runSubscriptionReconcile()
@@ -539,52 +613,37 @@ export function apply(ctx, config = {}) {
         ctx.emit?.('omnimux/model-catalog-updated')
       })
     })
+    ctx.on('credentials/reference-updated', (ref) => {
+      if (ref === OMNIMUX_EXPLICIT_API_KEY_REF || ref === 'OMNIMUX_TOKEN' || ref === 'OMNIMUX_ACCESS_TOKEN') {
+        void runCloudChatSync({ mode: 'pending' })
+      }
+      if (ref === OMNIMUX_CLOUD_API_KEY_REF || ref === OMNIMUX_EXPLICIT_API_KEY_REF || ref === 'OMNIMUX_TOKEN') {
+        void refreshLiveLlmSnapshot().then(() => {
+          hubEvents.emit({ type: 'omnimux:model-catalog-updated' })
+          ctx.emit?.('omnimux/model-catalog-updated')
+        })
+      }
+    })
     ctx.on('settings/document-updated', (ns) => {
       if (ns === 'omnimux' || ns === PI_AI_NAMESPACE) {
         void refreshLiveLlmSnapshot()
+        void syncComposerList(0)
       }
     })
   }
+  void syncComposerList(0)
   void refreshLiveLlmSnapshot()
   runSubscriptionReconcile()
+  void runCloudChatSync({ mode: 'sync', autoSelect: true, verify: false, resetSuppressed: true })
 
-  // The settings service may not be available at apply time in the desktop
-  // host. The official config editor is a separate service; use it directly so
-  // the composer still converges to the gateway text directory.
+  // ConfigEditor may arrive after apply time in Cordis boot order; re-sync once mounted.
   if (typeof ctx.inject === 'function') {
     ctx.inject(['configEditor'], (editorCtx) => {
+      injectedConfigEditor = editorCtx?.configEditor ?? editorCtx?.get?.('configEditor') ?? null
       runSubscriptionReconcile()
       void refreshLiveLlmSnapshot()
-      const editor = editorCtx.configEditor ?? editorCtx.get?.('configEditor')
-      if (!editor) return
-      const logComposerSync = (event, detail) => {
-        try {
-          ctx.logger?.info?.(`omnimux: ${event}`, detail ?? {})
-        } catch {
-          /* logging must never break the sync */
-        }
-      }
-      const sync = createComposerListSync({ configEditor: editor, log: logComposerSync })
-      const run = () => {
-        try {
-          const settingsService = typeof ctx.get === 'function' ? ctx.get('settings') : undefined
-          const current = settingsService && typeof settingsService.get === 'function'
-            ? settingsService.get('omnimux')
-            : undefined
-          const hiddenIds = current && typeof current === 'object' ? current.composerHiddenModels : undefined
-          void sync.sync({ hubText: listCatalog().text, hiddenIds }).catch((error) => {
-            logComposerSync('composer-list-write-failed', {
-              message: error instanceof Error ? error.message : String(error),
-            })
-          })
-        } catch (error) {
-          logComposerSync('composer-list-hub-unavailable', {
-            message: error instanceof Error ? error.message : String(error),
-          })
-        }
-      }
-      syncComposerListAfterCatalogRefresh = run
-      run()
+      void syncComposerList(0)
+      void runCloudChatSync({ mode: 'pending' })
     })
   }
 
@@ -627,10 +686,7 @@ export function apply(ctx, config = {}) {
   })
   mountWorkbenchTools(ctx, {
     mailbox,
-    getSettings: () => {
-      const s = typeof ctx.get === 'function' ? ctx.get('settings') : null
-      return s && typeof s.get === 'function' ? s.get('omnimux') : null
-    },
+    getSettings: () => readOmnimuxSettings() ?? null,
     jsonOut,
   })
   mountPresetsTools(ctx)
@@ -644,10 +700,7 @@ export function apply(ctx, config = {}) {
   mountCanvasGenerationEvents(ctx, { hubEvents })
   mountSurfaceFollow(ctx, {
     mailbox,
-    getSettings: () => {
-      const s = typeof ctx.get === 'function' ? ctx.get('settings') : null
-      return s && typeof s.get === 'function' ? s.get('omnimux') : null
-    },
+    getSettings: () => readOmnimuxSettings() ?? null,
   })
   mountWorkbenchContextInjector(ctx, { mailbox, hubEvents })
   mountSessionModelInjector(ctx, { preference: sessionModelPreference })

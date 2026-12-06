@@ -12,7 +12,7 @@
  * because the hub is unreachable, and never throws into plugin startup.
  */
 
-import { catalogIds, composeComposerModels, sameModelList } from './composer-list.js';
+import { catalogIds, composeComposerModels, filterComposerHubRows, sameModelList } from './composer-list.js';
 
 /** Settings namespace the pi-ai adapter registers its configurable providers under. */
 export const PI_AI_NAMESPACE = 'llm-pi-ai';
@@ -72,18 +72,20 @@ export function providerModels(layer, provider = OMNIMUX_PROVIDER) {
  * @returns {{ sync: (input: { hubText?: unknown, hiddenIds?: unknown }) => Promise<ComposerSyncResult> }}
  */
 export function createComposerListSync(deps) {
-  const settings = deps?.settings;
-  const configEditor = deps?.configEditor;
+  const getSettings = () => (typeof deps?.getSettings === 'function' ? deps.getSettings() : deps?.settings);
+  const getConfigEditor = () => (typeof deps?.getConfigEditor === 'function' ? deps.getConfigEditor() : deps?.configEditor);
   const log = typeof deps?.log === 'function' ? deps.log : () => {};
 
   function configEntry() {
+    const configEditor = getConfigEditor();
     if (!configEditor || typeof configEditor.entries !== 'function') return null;
     try {
       const rows = configEditor.entries();
       return Array.isArray(rows)
         ? rows.find((row) => row && row.options && row.options.id === PI_AI_NAMESPACE) ?? null
         : null;
-    } catch {
+    } catch (error) {
+      log('composer-list-config-entries-failed', { message: error instanceof Error ? error.message : String(error) });
       return null;
     }
   }
@@ -98,16 +100,20 @@ export function createComposerListSync(deps) {
    * @returns {Promise<ComposerSyncResult>}
    */
   async function syncViaConfigEditor(input) {
+    const configEditor = getConfigEditor();
     if (!configEditor || typeof configEditor.edit !== 'function') {
       return { written: false, reason: 'namespace-absent' };
     }
     const entry = configEntry();
     if (!entry) return { written: false, reason: 'namespace-absent' };
 
+    const eligibleHub = filterComposerHubRows(input?.hubText);
+    if (catalogIds(eligibleHub).length === 0) return { written: false, reason: 'hub-empty' };
+
     try {
       const current = providerModels(entry.options?.config);
       const target = composeComposerModels({
-        hubText: input?.hubText,
+        hubText: eligibleHub,
         shippedModels: current,
         hiddenIds: input?.hiddenIds,
       });
@@ -115,10 +121,20 @@ export function createComposerListSync(deps) {
       if (sameModelList(current, target)) {
         return { written: false, reason: 'unchanged', modelIds: target.map((row) => String(row.id)) };
       }
-      await configEditor.edit(entry, (raw) => {
+      await configEditor.edit(entry, (raw, inherited) => {
         const config = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
         const providers = config.providers && typeof config.providers === 'object' && !Array.isArray(config.providers)
           ? config.providers
+          : {};
+        const inheritedProviders = inherited && typeof inherited === 'object'
+          && !Array.isArray(inherited)
+          && inherited.providers && typeof inherited.providers === 'object' && !Array.isArray(inherited.providers)
+          ? inherited.providers
+          : {};
+        const inheritedOmnimux = inheritedProviders[OMNIMUX_PROVIDER]
+          && typeof inheritedProviders[OMNIMUX_PROVIDER] === 'object'
+          && !Array.isArray(inheritedProviders[OMNIMUX_PROVIDER])
+          ? inheritedProviders[OMNIMUX_PROVIDER]
           : {};
         const previous = providers[OMNIMUX_PROVIDER] && typeof providers[OMNIMUX_PROVIDER] === 'object'
           && !Array.isArray(providers[OMNIMUX_PROVIDER])
@@ -128,7 +144,7 @@ export function createComposerListSync(deps) {
           ...config,
           providers: {
             ...providers,
-            [OMNIMUX_PROVIDER]: { ...previous, models: target },
+            [OMNIMUX_PROVIDER]: { ...inheritedOmnimux, ...previous, models: target },
           },
         };
       });
@@ -148,6 +164,8 @@ export function createComposerListSync(deps) {
    * @returns {Promise<ComposerSyncResult>}
    */
   async function sync(input) {
+    const settings = getSettings();
+    const configEditor = getConfigEditor();
     const settingsUsable = settings
       && typeof settings.describe === 'function'
       && typeof settings.update === 'function';
@@ -156,7 +174,8 @@ export function createComposerListSync(deps) {
       return syncViaConfigEditor(input);
     }
 
-    const hubIds = catalogIds(input?.hubText);
+    const eligibleHub = filterComposerHubRows(input?.hubText);
+    const hubIds = catalogIds(eligibleHub);
     // An empty hub bucket is "no information", not "the user wants nothing":
     // a cold hub, an unreadable contract, or a host that has not finished
     // loading must never empty a working list. Keep the last accepted one.
@@ -174,7 +193,7 @@ export function createComposerListSync(deps) {
       if (!descriptor) return syncViaConfigEditor(input);
 
       const target = composeComposerModels({
-        hubText: input?.hubText,
+        hubText: eligibleHub,
         shippedModels: providerModels(descriptor.base),
         hiddenIds: input?.hiddenIds,
       });

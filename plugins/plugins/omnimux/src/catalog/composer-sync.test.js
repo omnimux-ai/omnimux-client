@@ -296,4 +296,78 @@ describe('createComposerListSync', () => {
     assert.deepEqual(result.modelIds, ['alpha', 'beta'])
     assert.equal(configEditor.state.config.providers.omnimux.apiKeyEnv, 'OMNIMUX_API_KEY')
   })
+
+  it('preserves OMNIMUX_CLOUD_API_KEY and sibling CLI providers when filtering and merging (raw, inherited)', async () => {
+    // 1. settings.update path
+    const cloudBase = {
+      providers: {
+        omnimux: {
+          apiKeyEnv: 'OMNIMUX_CLOUD_API_KEY',
+          baseURL: 'https://api.omnimux.ai/v1',
+          api: 'openai-completions',
+          models: [{ id: 'alpha', name: 'Alpha' }],
+        },
+        'openai-codex': {
+          apiKeyEnv: 'CODEX_TOKEN',
+          models: [{ id: 'gpt-5.3-codex', name: 'GPT-5.3 Codex' }],
+        },
+      },
+    }
+    const settings = fakeSettings({
+      base: cloudBase,
+      user: { providers: { omnimux: { apiKeyEnv: 'OMNIMUX_CLOUD_API_KEY' } } },
+    })
+    const settingsSync = createComposerListSync({ settings })
+    const sRes = await settingsSync.sync({
+      hubText: [
+        { id: 'alpha', label: 'Alpha', executionProfile: { streaming: true } },
+        { id: 'jev-router', label: 'Router', executionProfile: { streaming: false } },
+        { id: 'gemini-4-argon', label: 'Argon', selectable: false },
+        { id: 'byok-x', label: 'BYOK', source: 'custom' },
+      ],
+    })
+    assert.equal(sRes.written, true)
+    assert.deepEqual(sRes.modelIds, ['alpha'])
+    assert.deepEqual(settings.writes[0].patch, { providers: { omnimux: { models: [{ id: 'alpha', name: 'Alpha' }] } } })
+
+    // 2. configEditor.edit (raw, inherited) path
+    const rawConfig = {
+      providers: {
+        'openai-codex': { apiKeyEnv: 'CODEX_TOKEN', models: [{ id: 'gpt-5.3-codex', name: 'GPT-5.3 Codex' }] },
+      },
+    }
+    const inheritedConfig = cloudBase
+    let persisted = null
+    const configEditor = {
+      entries: () => [{ options: { id: PI_AI_NAMESPACE, config: { providers: { omnimux: cloudBase.providers.omnimux } } } }],
+      edit: async (_entry, change) => {
+        persisted = change(structuredClone(rawConfig), structuredClone(inheritedConfig))
+      },
+    }
+    const editorSync = createComposerListSync({
+      settings: fakeSettings({ describe: () => [] }),
+      configEditor,
+    })
+    const eRes = await editorSync.sync({
+      hubText: [
+        { id: 'alpha', label: 'Alpha' },
+        { id: 'beta', label: 'Beta' },
+        { id: 'jev-nonstream', label: 'Non-streaming', executionProfile: { streaming: false } },
+      ],
+    })
+    assert.equal(eRes.written, true)
+    assert.deepEqual(eRes.modelIds, ['alpha', 'beta'])
+    assert.equal(persisted.providers.omnimux.apiKeyEnv, 'OMNIMUX_CLOUD_API_KEY')
+    assert.deepEqual(persisted.providers['openai-codex'], rawConfig.providers['openai-codex'])
+
+    // 3. all ineligible rows -> hub-empty without overwriting
+    const emptyRes = await editorSync.sync({
+      hubText: [
+        { id: 'jev-only', executionProfile: { streaming: false } },
+        { id: 'byok-only', source: 'custom' },
+      ],
+    })
+    assert.equal(emptyRes.written, false)
+    assert.equal(emptyRes.reason, 'hub-empty')
+  })
 })
