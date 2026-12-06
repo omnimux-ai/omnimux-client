@@ -5,8 +5,10 @@ import { assertLocalWrite, readOriginHeaders } from '../apps/origin.js'
 import { requestRejection } from '../host/request-authorization.js'
 import { findDescriptor } from '../catalog/composer-sync.js'
 import { resolveScenarioBindings } from '../settings/runtime-mode.js'
-import { KNOWN_AGENTS, getAgentCliCatalog, isSafeAgentModel, scanLocalAgents, probeAgentBin, resolveBinPath } from './local.js'
+import { getAgentCliCatalog, isSafeAgentModel, scanLocalAgents, probeLocalAgent, resolveBinPath } from './local.js'
 import { probeAgentAuth, launchAgentLogin } from './auth.js'
+import { KNOWN_AGENTS, getKnownAgent, getAcpAgent } from './cli-registry.js'
+import { cliChatConnectionPatch, isCliChatEnabled } from './cli-chat-settings.js'
 import { createUpdateChecker, runAgentUpdate, detectInstallShape } from './updates.js'
 import {
   inspectLocalCliCredential,
@@ -23,7 +25,6 @@ import {
   saveSubscriptionDefault,
 } from './llm-route-sync.js'
 import { createAgentOAuthManager } from './oauth-session.js'
-import { QWEN_CLI_PROVIDER } from './qwen-cli.js'
 
 const NAMESPACE = 'omnimux'
 const COMPOSER_CATALOG_RETRIES = [0, 30, 150, 400, 800, 1000]
@@ -54,11 +55,6 @@ function assertLocal(req, res) {
     sendJson(res, 403, { error: 'not-local' })
     return false
   }
-}
-
-function findAgent(id) {
-  const key = typeof id === 'string' ? id.trim() : ''
-  return KNOWN_AGENTS.find((row) => row.id === key) || null
 }
 
 function sameCliAccount(stored, imported) {
@@ -139,6 +135,7 @@ async function bindAgentTextSettings(settings, agentId, model = '', { source, ex
     const cleanModel = typeof model === 'string' ? model.trim() : ''
     const switchingAgent = current.runtimeAgentId !== agentId
     const nextModel = cleanModel || (switchingAgent ? '' : String(current.runtimeAgentModel || '').trim())
+    const acp = getAcpAgent(agentId)
     if (
       (composerOnly || (!switchingAgent
         && current.runtimeAgentVerified === true
@@ -146,7 +143,7 @@ async function bindAgentTextSettings(settings, agentId, model = '', { source, ex
         && Boolean(current.runtimeAgentSetupPending) === onboarding
         && currentBindings.text?.channel === 'agent'
         && String(current.runtimeAgentModel || '').trim() === nextModel))
-      && (agentId !== 'qwen' || current.qwenCliConnected === true)
+      && (!acp || isCliChatEnabled(current, agentId))
       && (source === undefined || current.cliCatalogSources?.[agentId] === source)
     ) {
       return () => {}
@@ -160,7 +157,7 @@ async function bindAgentTextSettings(settings, agentId, model = '', { source, ex
         scenarioBindings: { ...currentBindings, text: { channel: 'agent' } },
         runtimeAgentModel: nextModel,
       } : {}),
-      ...(agentId === 'qwen' ? { qwenCliConnected: true } : {}),
+      ...(acp ? cliChatConnectionPatch(current, agentId, true) : {}),
       ...(source === undefined ? {} : { cliCatalogSources: { ...current.cliCatalogSources, [agentId]: source } }),
     }
     try {
@@ -284,7 +281,8 @@ export function registerAgentRoutes(webServer, deps = {}) {
       if (!(await hasStoredSubscriptionRecord(getCredentials(), spec.recordKey))) {
         return { ok: false, error: 'credential-missing', providerId }
       }
-    } else if (agentId === 'qwen' && findDescriptor(getSettings()?.describe?.(), NAMESPACE)?.value?.qwenCliConnected !== true) {
+    } else if (getAcpAgent(agentId)
+      && !isCliChatEnabled(findDescriptor(getSettings()?.describe?.(), NAMESPACE)?.value, agentId)) {
       return { ok: false, error: 'runtime-settings-conflict', providerId }
     }
     signal?.throwIfAborted()
@@ -312,7 +310,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
   const scan = typeof deps.scan === 'function'
     ? deps.scan
     : (options = {}) => scanLocalAgents(undefined, { refresh: options?.refresh === true })
-  const probe = typeof deps.probe === 'function' ? deps.probe : (bin) => probeAgentBin(bin)
+  const probe = (agent) => typeof deps.probe === 'function' ? deps.probe(agent.bin) : probeLocalAgent(agent.id)
   const authProbe = typeof deps.authProbe === 'function' ? deps.authProbe : (id) => probeAgentAuth(id)
   const probeModels = deps.probeModels ?? getAgentCliCatalog
   const inspectCli = typeof deps.inspectCliCredential === 'function'
@@ -377,15 +375,15 @@ export function registerAgentRoutes(webServer, deps = {}) {
     const llm = getLlm()
 
     return Promise.all(rows.map(async (row) => {
-      const { modelEntries, ...scanRow } = row
+      const { modelEntries, cliAuthState, ...scanRow } = row
       const cliCatalog = row.installed === true ? { cliModels: row.models, cliModelsSource: row.modelsSource } : {}
-      const agent = findAgent(row?.id)
+      const agent = getKnownAgent(row?.id)
       const loginSupported = Boolean(agent && agent.login)
       let auth = { state: 'unknown', method: 'none', loginSupported }
       if (agent && row?.installed === true) {
         let probed = null
         try {
-          probed = await authProbe(agent.id)
+          probed = cliAuthState ? { state: cliAuthState, method: 'acp' } : await authProbe(agent.id)
         } catch {
           probed = null
         }
@@ -398,20 +396,28 @@ export function registerAgentRoutes(webServer, deps = {}) {
 
       const spec = agent ? subscriptionSpecFor(agent.id) : null
       if (!spec) {
-        const qwenReady = agent?.id === 'qwen' && row.installed && row.models?.length > 0
-        const qwenConfigured = agent?.id === 'qwen'
-          && findDescriptor(settings?.describe?.(), NAMESPACE)?.value?.qwenCliConnected === true
-        const { liveModels, isChatDefault } = qwenConfigured ? await composerState(QWEN_CLI_PROVIDER) : { liveModels: [], isChatDefault: false }
+        const acp = getAcpAgent(agent?.id)
+        const cliReady = acp && row.installed && row.models?.length > 0
+        const routeConfigured = acp
+          ? isCliChatEnabled(findDescriptor(settings?.describe?.(), NAMESPACE)?.value, agent.id)
+          : false
+        const locallyAvailable = row.installed && (auth.state !== 'signed-out' || (agent?.id === 'qwen' && cliReady))
+        const { liveModels, isChatDefault } = routeConfigured && locallyAvailable
+          ? await composerState(acp.providerId)
+          : { liveModels: [], isChatDefault: false }
         return {
           ...scanRow,
           ...cliCatalog,
-          ...(qwenConfigured ? { models: liveModels, modelsSource: liveModels.length ? 'live' : 'unavailable' } : {}),
-          auth: qwenReady ? { state: 'signed-in', method: 'acp', loginSupported: false } : auth,
+          ...(routeConfigured ? { models: liveModels, modelsSource: liveModels.length ? 'live' : 'unavailable' } : {}),
+          auth: cliReady && (auth.state === 'unknown' || agent.id === 'qwen')
+            ? { state: 'signed-in', method: 'acp', loginSupported }
+            : auth,
           subscription: {
             supported: false,
-            providerId: qwenConfigured ? QWEN_CLI_PROVIDER : '',
+            ...(acp ? { usesLocalCli: true } : {}),
+            providerId: routeConfigured ? acp.providerId : '',
             connected: liveModels.length > 0,
-            routeConfigured: qwenConfigured,
+            routeConfigured,
             isChatDefault,
             credentialStored: false,
             oauthMethods: [],
@@ -517,8 +523,10 @@ export function registerAgentRoutes(webServer, deps = {}) {
           }
         }
         const agents = await withAuthAndSubscription(await scan({ refresh }), catalogScans)
-        if (refresh && agents.some((agent) => agent.subscription?.providerId === QWEN_CLI_PROVIDER)) {
-          deps.notifyLlmModelsUpdated?.(QWEN_CLI_PROVIDER)
+        if (refresh) {
+          for (const { subscription } of agents) {
+            if (subscription?.usesLocalCli && subscription.providerId) deps.notifyLlmModelsUpdated?.(subscription.providerId)
+          }
         }
         sendJson(res, 200, { agents })
       } catch (error) {
@@ -558,12 +566,12 @@ export function registerAgentRoutes(webServer, deps = {}) {
       try {
         if (!authorize(req, res, peer)) return
         const id = await readId(req)
-        const agent = findAgent(id)
+        const agent = getKnownAgent(id)
         if (!agent) {
           sendJson(res, 400, { ok: false, error: 'unknown-agent' })
           return
         }
-        const info = await probe(agent.bin)
+        const info = await probe(agent)
         if (!info || info.installed !== true) {
           sendJson(res, 200, { ok: false, error: 'not-installed' })
           return
@@ -591,7 +599,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
         const setAsDefault = body?.setAsDefault !== false
         const composerOnly = body?.composerOnly === true
         const onboarding = body?.onboarding === true
-        const agent = findAgent(id)
+        const agent = getKnownAgent(id)
         if (!agent) {
           sendJson(res, 400, { ok: false, error: 'unknown-agent' })
           return
@@ -695,7 +703,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
         if (!authorize(req, res, peer)) return
         const body = await readJsonBody(req)
         const id = typeof body?.id === 'string' ? body.id.trim() : ''
-        const agent = findAgent(id)
+        const agent = getKnownAgent(id)
         if (!agent) {
           sendJson(res, 400, { ok: false, error: 'unknown-agent' })
           return
@@ -802,29 +810,33 @@ export function registerAgentRoutes(webServer, deps = {}) {
       try {
         if (!authorize(req, res, peer)) return
         const id = await readId(req)
-        const agent = findAgent(id)
+        const agent = getKnownAgent(id)
         if (!agent) {
           sendJson(res, 400, { ok: false, error: 'unknown-agent' })
           return
         }
-        if (agent.id === 'qwen') {
-          const settings = getSettings()
-          const descriptor = findDescriptor(settings?.describe?.(), NAMESPACE)
-          if (!descriptor || typeof settings.update !== 'function') {
-            sendJson(res, 503, { ok: false, error: 'settings-unavailable' })
-            return
-          }
-          const current = descriptor.value ?? {}
-          await settings.update(NAMESPACE, {
-            qwenCliConnected: false,
-            ...(current.runtimeAgentId === 'qwen' && current.runtimeAgentUseCli !== true ? {
-              runtimeAgentId: '', runtimeAgentModel: '', runtimeAgentVerified: false,
-              scenarioBindings: { ...resolveScenarioBindings(current), text: { channel: 'pending' } },
-            } : {}),
-          }, descriptor.revision)
-          await deps.refreshLiveLlmSnapshot?.()
-          deps.hubEvents?.emit?.({ type: 'omnimux:model-catalog-updated' })
-          sendJson(res, 200, { ok: true, connected: false, providerId: QWEN_CLI_PROVIDER })
+        const acp = getAcpAgent(agent.id)
+        if (acp) {
+          await withConnectionMutation(agent.id, async () => {
+            const settings = getSettings()
+            const descriptor = findDescriptor(settings?.describe?.(), NAMESPACE)
+            if (!descriptor || typeof settings.update !== 'function') {
+              sendJson(res, 503, { ok: false, error: 'settings-unavailable' })
+              return
+            }
+            const current = descriptor.value ?? {}
+            await settings.update(NAMESPACE, {
+              ...cliChatConnectionPatch(current, agent.id, false),
+              ...(current.runtimeAgentId === agent.id && current.runtimeAgentUseCli !== true ? {
+                runtimeAgentId: '', runtimeAgentModel: '', runtimeAgentVerified: false,
+                scenarioBindings: { ...resolveScenarioBindings(current), text: { channel: 'pending' } },
+              } : {}),
+            }, descriptor.revision)
+            deps.notifyLlmModelsUpdated?.(acp.providerId)
+            await deps.refreshLiveLlmSnapshot?.()
+            deps.hubEvents?.emit?.({ type: 'omnimux:model-catalog-updated' })
+            sendJson(res, 200, { ok: true, connected: false, providerId: acp.providerId })
+          })
           return
         }
         const spec = subscriptionSpecFor(agent.id)
@@ -853,6 +865,10 @@ export function registerAgentRoutes(webServer, deps = {}) {
           })
         })
       } catch (error) {
+        if (error?.code === 'SETTINGS_CONFLICT') {
+          sendConnectionError(res, { error: 'runtime-settings-conflict' })
+          return
+        }
         const status = typeof error?.status === 'number' ? error.status : 500
         console.warn('[omnimux] disconnect route error:', error instanceof Error ? error.message : String(error))
         sendJson(res, status, { ok: false, error: typeof error?.message === 'string' ? error.message : String(error) })
@@ -869,12 +885,12 @@ export function registerAgentRoutes(webServer, deps = {}) {
       try {
         if (!authorize(req, res, peer)) return
         const id = await readId(req)
-        const agent = findAgent(id)
+        const agent = getKnownAgent(id)
         if (!agent) {
           sendJson(res, 400, { ok: false, error: 'unknown-agent' })
           return
         }
-        const info = await probe(agent.bin)
+        const info = await probe(agent)
         if (!info || info.installed !== true) {
           sendJson(res, 200, { ok: false, error: 'not-installed' })
           return
@@ -920,7 +936,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
         const settings = getSettings()
         const descriptor = findDescriptor(settings?.describe?.(), NAMESPACE)
         if (!descriptor) throw Object.assign(new Error('settings unavailable'), { status: 503 })
-        const agent = findAgent(id)
+        const agent = getKnownAgent(id)
         if (!agent) {
           sendJson(res, 400, { ok: false, error: 'unknown agent' })
           return
@@ -932,7 +948,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
           ? await hasStoredSubscriptionRecord(credentials, spec.recordKey)
           : false
 
-        const result = await probe(agent.bin)
+        const result = await probe(agent)
         const afterProbe = findDescriptor(settings.describe(), NAMESPACE)
         if (afterProbe?.revision !== descriptor.revision) {
           sendConnectionError(res, { error: 'runtime-settings-conflict' })
@@ -950,33 +966,36 @@ export function registerAgentRoutes(webServer, deps = {}) {
         const requireComposer = composerOnly || onboarding || body.requireComposer === true || !installed
         const legacyConnection = body.requireComposer === undefined
         const setAsDefault = body.setAsDefault !== false
+        const acp = getAcpAgent(agent.id)
 
-        if (body.checkOnly !== true && agent.id === 'qwen' && (requireComposer || legacyConnection)) {
+        if (body.checkOnly !== true && acp && (requireComposer || legacyConnection)) {
+          const { providerId } = acp
           const cliModels = await probeModels(agent.id, { refresh: true })
           if (!cliModels.length) {
-            sendJson(res, 422, { ok: false, error: 'cli-models-unavailable' })
+            sendConnectionError(res, { error: 'cli-models-unavailable', providerId })
             return
           }
-          const llm = getLlm()
-          if (!llm?.listProviders?.().some((provider) => provider.id === QWEN_CLI_PROVIDER)) {
-            sendJson(res, 503, { ok: false, error: 'cli-models-not-registered' })
+          if (!getLlm()?.listProviders?.().some((provider) => provider.id === providerId)) {
+            sendConnectionError(res, { error: 'cli-models-not-registered', providerId })
             return
           }
           const modelIds = cliModels.map((item) => item.id)
           const defaultModel = modelIds.includes(model) ? model : modelIds[0]
-          if (!await bindAgentTextSettings(settings, agent.id, defaultModel, { expectedRevision: descriptor.revision, composerOnly, onboarding })) {
-            throw Object.assign(new Error('settings-unavailable'), { status: 503 })
-          }
-          const activated = await finishComposerConnection(agent.id, {
-            ok: true, providerId: QWEN_CLI_PROVIDER, models: modelIds, defaultModel,
-          }, { setAsDefault, matchModels: true, composerOnly, requestedModel: model })
-          if (!activated.ok) {
-            sendConnectionError(res, activated)
-            return
-          }
-          sendJson(res, 200, {
-            ...activated, saved: !composerOnly, checkType: 'installed-program', version: result.version,
-            composerConnected: true,
+          await withConnectionMutation(agent.id, async () => {
+            if (!await bindAgentTextSettings(settings, agent.id, defaultModel, { expectedRevision: descriptor.revision, composerOnly, onboarding })) {
+              throw Object.assign(new Error('settings-unavailable'), { status: 503 })
+            }
+            const activated = await finishComposerConnection(agent.id, {
+              ok: true, providerId, models: modelIds, defaultModel,
+            }, { setAsDefault, matchModels: true, composerOnly, requestedModel: model })
+            if (!activated.ok) {
+              sendConnectionError(res, activated)
+              return
+            }
+            sendJson(res, 200, {
+              ...activated, saved: !composerOnly, checkType: 'installed-program', version: result.version,
+              composerConnected: true,
+            })
           })
           return
         }
@@ -1058,8 +1077,12 @@ export function registerAgentRoutes(webServer, deps = {}) {
             return
           }
           if (!activated) {
+            if (localTool && acp && agent.id !== 'qwen' && (await authProbe(agent.id))?.state === 'signed-out') {
+              sendJson(res, 409, { ok: false, error: 'authorization-required' })
+              return
+            }
             if (localTool && model) {
-              const selectable = (agent.id === 'qwen' || isSafeAgentModel(model))
+              const selectable = (acp || isSafeAgentModel(model))
                 && (await probeModels(agent.id, { refresh: true })).some((entry) => entry.id === model)
               if (!selectable) {
                 sendJson(res, 422, { ok: false, error: 'cli-model-unavailable' })

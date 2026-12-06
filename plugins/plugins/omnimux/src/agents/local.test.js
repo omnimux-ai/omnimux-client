@@ -3,7 +3,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
-import { agentTextCommand, isSafeAgentModel, probeAgentBin, resolveBinPath, runAgentText, scanLocalAgents } from './local.js'
+import { spawn } from 'node:child_process'
+import { getAcpAgent } from './cli-registry.js'
+import { agentTextCommand, getAgentCliAccount, getAgentCliCatalog, isSafeAgentModel, probeAgentBin, probeLocalAgent, resolveBinPath, resolveVerifiedAgentCliCommand, runAgentText, scanLocalAgents } from './local.js'
 
 describe('resolveBinPath with a minimal GUI PATH', () => {
   it('finds nvm and kimi user-bin installs outside process PATH', () => {
@@ -56,7 +58,7 @@ describe('scanLocalAgents', () => {
       assert.deepEqual(claude.models, ['claude-from-cli'])
       assert.equal(claude.modelsSource, 'live')
       assert.deepEqual(discoveries, ['claude'])
-      assert.deepEqual(rows.filter((row) => row.id !== 'claude').map((row) => row.id).sort(), ['codex', 'kimi', 'qwen'])
+      assert.deepEqual(rows.filter((row) => row.id !== 'claude').map((row) => row.id).sort(), ['antigravity', 'codex', 'cursor', 'grok', 'kimi', 'qwen'])
       for (const row of rows.filter((row) => row.id !== 'claude')) {
         assert.equal(row.installed, false)
         assert.deepEqual(row.models, [])
@@ -212,5 +214,106 @@ describe('runAgentText', () => {
       }),
       (error) => error.code === 'agent-failed' && /please login first/.test(error.message),
     )
+  })
+})
+
+describe('brand-specific CLI identity', () => {
+  function vendorOptions(aliases) {
+    const env = { HOME: '/fixture/home', PATH: '/fixture/bin' }
+    const fsImpl = {
+      existsSync: (file) => Object.hasOwn(aliases, file),
+      realpathSync: (file) => aliases[file],
+    }
+    return { env, fsImpl, platform: 'darwin' }
+  }
+
+  it('keeps a rebranded cursor-agent executable out of the Cursor route', async () => {
+    const grok = '/fixture/vendor/grok-1.0.104'
+    const options = vendorOptions({ '/fixture/bin/cursor-agent': grok, '/fixture/bin/agent': grok })
+    const calls = []
+    const run = async (bin, args) => {
+      calls.push([bin, args])
+      return { stdout: 'grok 1.0.104 (fixture)' }
+    }
+
+    assert.deepEqual(await probeLocalAgent('cursor', run, options), { installed: false, version: '' })
+    assert.equal(await resolveVerifiedAgentCliCommand('cursor', { ...options, run }), null)
+    await assert.rejects(() => runAgentText({ ...options, run, id: 'cursor', prompt: 'test' }, {
+      spawnProcess: () => assert.fail('a Grok executable must not receive a Cursor prompt'),
+    }), (error) => error.code === 'agent-not-installed')
+    assert.deepEqual(await probeLocalAgent('grok', run, options), { installed: true, version: 'grok 1.0.104 (fixture)' })
+    const command = await resolveVerifiedAgentCliCommand('grok', { ...options, run })
+    assert.equal(command.bin, grok)
+    assert.equal(command.env.PATH.split(':')[0], '/fixture/vendor')
+    assert.ok(calls.every(([bin, args]) => bin === grok && args.join(' ') === '--version'))
+  })
+
+  it('accepts a legacy vendor symlink but does not execute an unrelated generic agent', async () => {
+    const cursor = '/fixture/vendor/cursor-agent-legacy'
+    const run = async (bin) => {
+      assert.equal(bin, cursor)
+      return { stdout: '2026.03.11-6dfa30c\n' }
+    }
+    const options = vendorOptions({ '/fixture/bin/agent': cursor })
+    assert.equal((await resolveVerifiedAgentCliCommand('cursor', { ...options, run })).bin, cursor)
+
+    const unrelated = vendorOptions({ '/fixture/bin/agent': '/fixture/vendor/unrelated' })
+    let ran = false
+    assert.equal(await resolveVerifiedAgentCliCommand('cursor', { ...unrelated, run: async () => { ran = true } }), null)
+    assert.equal(ran, false)
+  })
+
+  it('shares Grok discovery and auth, and prompts through the same binary and profile', async () => {
+    const grok = '/fixture/vendor/grok'
+    const base = vendorOptions({ '/fixture/bin/grok': grok })
+    const scans = []
+    const spawnProcess = (bin, args, options) => {
+      assert.equal(bin, grok)
+      assert.deepEqual(args, getAcpAgent('grok').args)
+      assert.equal(options.env.HOME, base.env.HOME)
+      scans.push(options.env.GROK_HOME)
+      const fixture = `
+        import { createInterface } from 'node:readline'
+        const lines = createInterface({ input: process.stdin })
+        const configOptions = [{ id: 'model', type: 'select', currentValue: 'vendor-model',
+          options: [{ value: 'vendor-model', name: 'Vendor model' }] }]
+        let modelSelected = false
+        for await (const line of lines) {
+          const { id, method, params } = JSON.parse(line)
+          let response
+          if (method === 'initialize') response = { result: { protocolVersion: 1 } }
+          else if (method === 'session/new') response = process.env.GROK_HOME.endsWith('/signed-out')
+            ? { error: { code: -32000, message: 'Authentication required' } }
+            : { result: { sessionId: 'session', configOptions } }
+          else if (method === 'session/set_config_option' && params.configId === 'model' && params.value === 'vendor-model') {
+            modelSelected = true
+            response = { result: { configOptions } }
+          } else if (method === 'session/prompt' && modelSelected && params.prompt[0].text.includes('new CLI prompt')) {
+            console.log(JSON.stringify({ jsonrpc: '2.0', method:'session/update', params: {
+              sessionId: 'session', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'vendor response' } },
+            } }))
+            response = { result: { stopReason: 'end_turn' } }
+          } else throw new Error('unexpected message')
+          console.log(JSON.stringify({ jsonrpc: '2.0', id, ...response }))
+        }
+      `
+      return spawn(process.execPath, ['--input-type=module', '-e', fixture], options)
+    }
+    const run = async () => ({ stdout: 'grok 1.0.104 (fixture)' })
+    const signedIn = { ...base, run, spawnProcess, env: { ...base.env, GROK_HOME: '/fixture/signed-in' } }
+    const signedOut = { ...signedIn, env: { ...base.env, GROK_HOME: '/fixture/signed-out' } }
+
+    assert.deepEqual(await Promise.all([getAgentCliCatalog('grok', signedIn), getAgentCliAccount('grok', signedIn)]), [
+      [{ id: 'vendor-model', name: 'Vendor model' }],
+      'signed-in',
+    ])
+    assert.deepEqual(await Promise.all([getAgentCliCatalog('grok', signedOut), getAgentCliAccount('grok', signedOut)]), [
+      [],
+      'signed-out',
+    ])
+    assert.deepEqual(scans, ['/fixture/signed-in', '/fixture/signed-out'])
+    const output = await runAgentText({ ...signedIn, id: 'grok', model: 'vendor-model', prompt: 'new CLI prompt' }, { spawnProcess })
+    assert.equal(output, 'vendor response')
+    assert.deepEqual(scans, ['/fixture/signed-in', '/fixture/signed-out', '/fixture/signed-in'])
   })
 })

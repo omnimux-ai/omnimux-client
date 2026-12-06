@@ -1,3 +1,5 @@
+import { AGENT_BRAND_ASSETS } from './agent-brand-assets.js'
+
 /**
  * Inline brand marks for the local CLI cards. Simple-icons (CC0) shapes are
  * embedded as data so the picker never fetches remote images and still renders
@@ -12,6 +14,17 @@ const PATHS = {
 
 /** @param {{ id: string, name?: string }} props */
 export function AgentBrandIcon({ id, name }) {
+  const asset = AGENT_BRAND_ASSETS[id]
+  if (Array.isArray(asset)) {
+    const [light, dark] = asset
+    if (!dark) return <img className="omx-agent-brand-image" src={light} width="22" height="22" alt="" />
+    return (
+      <>
+        <img className="omx-agent-brand-image is-light" src={light} width="22" height="22" alt="" />
+        <img className="omx-agent-brand-image is-dark" src={dark} width="22" height="22" alt="" />
+      </>
+    )
+  }
   const path = PATHS[id]
   if (!path) return <span className="omx-agent-icon-letter">{String(name || 'C').slice(0, 1)}</span>
   return (

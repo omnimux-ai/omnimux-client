@@ -1,3 +1,5 @@
+import { KNOWN_AGENTS } from '../agents/cli-registry.js'
+
 /**
  * Pure view rules for the local-CLI panel. They live apart from the React tree
  * so the reads (which URL, how many CLIs are installed, where a model list came
@@ -7,8 +9,7 @@
 /** A focus may re-scan at most once per window; a scan costs local process calls. */
 export const AGENT_AUTO_REFRESH_MS = 30000
 
-/** Matches KNOWN_AGENTS in src/agents/local.js so loading reserves exact 4-card geometry. */
-export const AGENT_SKELETON_COUNT = 4
+export const AGENT_SKELETON_COUNT = KNOWN_AGENTS.length
 
 /**
  * Derive the mutually exclusive body view state for AgentPanel so initial
@@ -128,6 +129,11 @@ export function agentConnectionBadge(t, agent) {
   if (sub && sub.supported === true) {
     if (sub.cliImport?.importable === true) return { kind: 'cli-ready', label: t('runtime.badgeCliReady') }
     return { kind: 'oauth', label: t('runtime.badgeOAuth') }
+  }
+  if (sub?.usesLocalCli === true && agent.installed === true) {
+    return agent.auth?.state === 'signed-in' && agent.cliModels?.length
+      ? { kind: 'cli-ready', label: t('runtime.badgeCliReady') }
+      : null
   }
   if (agent.installed === true) {
     return { kind: 'cli-only', label: t('runtime.badgeCliOnly') }

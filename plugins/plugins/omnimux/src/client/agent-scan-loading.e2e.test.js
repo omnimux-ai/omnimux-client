@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as esbuild from 'esbuild'
+import { KNOWN_AGENTS } from '../agents/cli-registry.js'
 
 import { runStyleDomProbe } from '../../../../scripts/test-fixtures/style-dom-probe.mjs'
 
@@ -103,7 +104,9 @@ const SAMPLE_AGENTS = [
   { id: 'claude', name: 'Claude', installed: true, version: '2.1.223', auth: { state: 'signed-in' }, models: ['claude-3-7-sonnet'], subscription: { supported: true, connected: false, cliImport: { importable: true } } },
   { id: 'codex', name: 'Codex', installed: true, version: '0.167.0', auth: { state: 'signed-in' }, models: ['gpt-6-sol'], subscription: { supported: true, connected: true, liveModels: ['gpt-6-sol'] } },
   { id: 'kimi', name: 'Kimi', installed: false, version: '', auth: { state: 'signed-out' }, models: [], subscription: { supported: true, connected: false, cliImport: { importable: false } } },
-  { id: 'qwen', name: 'Qwen', installed: false, version: '', auth: { state: 'unknown' }, models: [], subscription: { supported: false } },
+  { id: 'qwen', name: 'Qwen', installed: false, version: '', auth: { state: 'unknown' }, models: [], subscription: { supported: false, usesLocalCli: true } },
+  ...${JSON.stringify(KNOWN_AGENTS.filter(({ id }) => !['claude', 'codex', 'kimi', 'qwen'].includes(id))
+    .map(({ id, name }) => ({ id, name, installed: false, version: '', auth: { state: 'unknown' }, models: [], subscription: { supported: false, usesLocalCli: true } })))},
 ]
 
 const pendingQueue = []
@@ -350,7 +353,7 @@ describe('AgentPanel loading skeleton and scan transition Chrome E2E', () => {
         ['lightNarrow', result.pendingLightNarrow, result.loadedLightNarrow],
       ]) {
         assert.equal(pending.loadingAttr, 'loading', `${label}: must enter loading state while fetch pending`)
-        assert.equal(pending.skeletonCount, 4, `${label}: must render 4 skeleton cards while scanning`)
+        assert.equal(pending.skeletonCount, KNOWN_AGENTS.length, `${label}: reserves one skeleton per brand`)
         assert.equal(pending.cardCount, 0, `${label}: no real cards rendered while pending`)
         assert.ok(pending.minSkeletonHeight >= 78, `${label}: skeleton card height ${pending.minSkeletonHeight} < 78px`)
         assert.equal(pending.shimmerAnim, 'omx-agent-shimmer', `${label}: shimmer animation active`)
@@ -361,7 +364,7 @@ describe('AgentPanel loading skeleton and scan transition Chrome E2E', () => {
 
         assert.equal(loaded.loadingAttr, 'ready', `${label}: transitions to ready state after fetch resolves`)
         assert.equal(loaded.skeletonCount, 0, `${label}: removes all skeleton cards once loaded`)
-        assert.equal(loaded.cardCount, 4, `${label}: renders all 4 loaded agent cards`)
+        assert.equal(loaded.cardCount, KNOWN_AGENTS.length, `${label}: renders all loaded agent cards`)
         assert.equal(loaded.scanBtnDisabled, false, `${label}: re-enables scan button after completion`)
         assert.equal(loaded.scanBtnText, '重新扫描', `${label}: restores scan button text`)
         assert.ok(loaded.overflowPx <= 1, `${label}: loaded horizontal overflow ${loaded.overflowPx}px`)
@@ -375,7 +378,7 @@ describe('AgentPanel loading skeleton and scan transition Chrome E2E', () => {
       )
 
       assert.equal(result.rescanningDarkDesktop.loadingAttr, 'rescanning')
-      assert.equal(result.rescanningDarkDesktop.cardCount, 4)
+      assert.equal(result.rescanningDarkDesktop.cardCount, KNOWN_AGENTS.length)
       assert.equal(result.rescanningDarkDesktop.skeletonCount, 0)
       assert.equal(result.rescanningDarkDesktop.scanBtnDisabled, true)
       assert.equal(result.rescanningDarkDesktop.scanBtnText, '扫描中…')
@@ -397,7 +400,7 @@ describe('AgentPanel loading skeleton and scan transition Chrome E2E', () => {
       assert.equal(result.errorStageBeforeRetry.hasEmpty, false)
 
       assert.equal(result.errorStageAfterRetry.loadingAttr, 'ready')
-      assert.equal(result.errorStageAfterRetry.cardCount, 4)
+      assert.equal(result.errorStageAfterRetry.cardCount, KNOWN_AGENTS.length)
       assert.equal(result.errorStageAfterRetry.hasError, false)
     } finally {
       await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })

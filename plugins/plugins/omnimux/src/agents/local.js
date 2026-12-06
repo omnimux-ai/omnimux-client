@@ -1,107 +1,15 @@
 import { execFile } from 'node:child_process'
-import { isDeepStrictEqual, promisify } from 'node:util'
+import { isDeepStrictEqual, promisify, stripVTControlCharacters } from 'node:util'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { probeClaudeCliModels, probeKimiCliModels } from './cli-subscription-models.js'
-import { KIMI_CREDENTIAL_FILE } from './cli-credential-import.js'
-import { probeQwenCliModels, runQwenCliText } from './qwen-cli.js'
+import { getAcpAgent, getKnownAgent, KNOWN_AGENTS } from './cli-registry.js'
+import { probeAcpCliSession, runAcpCliText } from './acp-cli.js'
 
 const execFileAsync = promisify(execFile)
 
-/**
- * Local agent CLIs the onboarding can offer. `bin` is the executable name as
- * it appears on PATH; nothing here is a dev-machine address or a fallback —
- * an agent that is not installed is simply not offered.
- *
- * `auth`, `login` and `update` are per-CLI capability descriptors, not guesses.
- * `auth` says how sign-in state is observed offline (a command whose exit code
- * answers it, or credential files whose non-secret keys do); `login` is the
- * command that starts an account sign-in, or null when the vendor no longer
- * offers one; `update` names the channel the binary actually came from — a CLI
- * whose install shape cannot be determined is never upgraded.
- */
-export const KNOWN_AGENTS = Object.freeze([
-  {
-    id: 'claude',
-    name: 'Claude Code',
-    bin: 'claude',
-    auth: Object.freeze({
-      kind: 'command',
-      command: Object.freeze({ bin: 'claude', args: Object.freeze(['auth', 'status']) }),
-      jsonFlag: 'loggedIn',
-    }),
-    login: Object.freeze({ bin: 'claude', args: Object.freeze(['auth', 'login']) }),
-    update: Object.freeze({ channel: 'npm', npmPackage: '@anthropic-ai/claude-code' }),
-  },
-  {
-    id: 'codex',
-    name: 'Codex CLI',
-    bin: 'codex',
-    // `codex login status` prints nothing to stdout: the exit code is the answer.
-    auth: Object.freeze({
-      kind: 'command',
-      command: Object.freeze({ bin: 'codex', args: Object.freeze(['login', 'status']) }),
-    }),
-    login: Object.freeze({ bin: 'codex', args: Object.freeze(['login']) }),
-    update: Object.freeze({ channel: 'npm', npmPackage: '@openai/codex' }),
-  },
-  {
-    id: 'kimi',
-    name: 'Kimi CLI',
-    bin: 'kimi',
-    auth: Object.freeze({
-      kind: 'file',
-      paths: Object.freeze([KIMI_CREDENTIAL_FILE]),
-      tokenKeys: Object.freeze(['access_token', 'refresh_token']),
-    }),
-    login: Object.freeze({ bin: 'kimi', args: Object.freeze(['login']) }),
-    // Native install: npm ships a different artifact on a diverged version
-    // train, so this CLI's own release ledger is the only truthful source.
-    update: Object.freeze({
-      channel: 'self',
-      // `--yes` exists on newer builds; 0.34 ignores it. Without a TTY even
-      // 0.34 only prints the manual command and exits 0.
-      selfCommand: Object.freeze({ bin: 'kimi', args: Object.freeze(['upgrade', '--yes']) }),
-      ledgerPath: '.kimi-code/updates/latest.json',
-      ledgerVersionKey: 'latest',
-      // 0.34.0's upgrade cannot install non-interactively: it prints the text
-      // below and exits 0 without touching the binary. Re-run the official
-      // installer (the same command Kimi's own native upgrade spawns).
-      manualOnlyPattern: 'To update manually|Auto-update is not supported',
-      fallbackCommand: Object.freeze({
-        darwin: Object.freeze({ bin: 'bash', args: Object.freeze(['-c', 'set -o pipefail; curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash']) }),
-        linux: Object.freeze({ bin: 'bash', args: Object.freeze(['-c', 'set -o pipefail; curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash']) }),
-        win32: Object.freeze({ bin: 'powershell', args: Object.freeze(['-NoProfile', '-Command', 'irm https://code.kimi.com/kimi-code/install.ps1 | iex']) }),
-      }),
-    }),
-  },
-  {
-    id: 'qwen',
-    name: 'Qwen Code',
-    bin: 'qwen',
-    auth: Object.freeze({
-      kind: 'config',
-      path: '.qwen/settings.json',
-      selectedTypePath: 'security.auth.selectedType',
-      providersPath: 'modelProviders',
-      envPath: 'env',
-      // Default key variable per protocol; a model entry may override it with envKey.
-      defaultEnvKeys: Object.freeze({
-        openai: 'OPENAI_API_KEY',
-        anthropic: 'ANTHROPIC_API_KEY',
-        gemini: 'GEMINI_API_KEY',
-        'vertex-ai': 'GOOGLE_API_KEY',
-      }),
-      // Qwen retired the account OAuth flow; keep reading its old store as a fallback.
-      legacyPaths: Object.freeze(['.qwen/oauth_creds.json']),
-      legacyTokenKeys: Object.freeze(['access_token']),
-    }),
-    // Qwen retired its account OAuth flow; there is no sign-in command to run.
-    login: null,
-    update: Object.freeze({ channel: 'npm', npmPackage: '@qwen-code/qwen-code' }),
-  },
-])
+export { KNOWN_AGENTS } from './cli-registry.js'
 
 function extraBinDirs(home, fsImpl) {
   const dirs = [
@@ -235,7 +143,7 @@ function resolveCliLaunch(bin, options) {
 
 /** Resolve the same executable and environment for discovery, sign-in and execution. */
 export function resolveAgentCliCommand(id, options = {}) {
-  const agent = KNOWN_AGENTS.find((candidate) => candidate.id === id)
+  const agent = getKnownAgent(id)
   if (!agent) return null
   const { binPath, bin, env } = resolveCliLaunch(agent.bin, options)
   return binPath || options.allowUnresolved === true ? { bin, env } : null
@@ -281,40 +189,54 @@ async function probeCodexCliModels({ bin, env }, { run = execFileAsync } = {}) {
 const CLI_PROBES = {
   claude: probeClaudeCliModels,
   kimi: probeKimiCliModels,
-  qwen: probeQwenCliModels,
+}
+
+const EMPTY_AGENT_DETAILS = Object.freeze({ models: Object.freeze([]), authState: 'unknown' })
+const MISSING_AGENT = Object.freeze({ installed: false, version: '' })
+
+async function probeAgentDetails(id, options = {}) {
+  const command = options.command || await resolveVerifiedAgentCliCommand(id, options)
+  if (!command) return EMPTY_AGENT_DETAILS
+  const acp = getAcpAgent(id)
+  if (acp) return probeAcpCliSession({ ...command, signal: options.signal, spawnProcess: options.spawnProcess }, acp)
+  const models = id === 'codex' ? await probeCodexCliModels(command, options)
+    : Object.hasOwn(CLI_PROBES, id) ? await CLI_PROBES[id](command) : []
+  return { models, authState: 'unknown' }
 }
 
 export async function probeAgentModelsDetailed(id, options = {}) {
-  const command = options.command || resolveAgentCliCommand(id, options)
-  if (!command) return []
-  if (id === 'codex') return probeCodexCliModels(command, options)
-  return Object.hasOwn(CLI_PROBES, id) ? CLI_PROBES[id](command) : []
+  return (await probeAgentDetails(id, options)).models
 }
 
-/** Share model probes across settings, CLI import and hosted native adapters. */
-export function createAgentModelResolver({ now = Date.now, ttlMs = MODEL_CACHE_TTL_MS, probe = probeAgentModelsDetailed } = {}) {
+/** Share one model/auth probe across settings, local-account checks and chat. */
+export function createAgentModelResolver({ now = Date.now, ttlMs = MODEL_CACHE_TTL_MS, probe = probeAgentDetails } = {}) {
   const cache = new Map()
   const pending = new Map()
+  async function resolveDetails(id, options = {}) {
+    const command = options.command || await resolveVerifiedAgentCliCommand(id, options)
+    if (!command) return EMPTY_AGENT_DETAILS
+    const profile = getKnownAgent(id)?.profileEnv ?? []
+    const key = JSON.stringify([id, command.bin, command.version, command.env.HOME, command.env.PATH, ...profile.map((name) => command.env[name])])
+    if (!options.refresh) {
+      const inFlight = pending.get(key)
+      if (inFlight) return inFlight
+      const cached = cache.get(key)
+      if (cached && now() - cached.at < (cached.details.models.length ? ttlMs : PROBE_TIMEOUT_MS)) return cached.details
+    }
+    const operation = Promise.resolve().then(() => probe(id, { ...options, command })).then((result) => {
+      const details = Array.isArray(result) ? { models: result, authState: 'unknown' } : result
+      if (pending.get(key) === operation) cache.set(key, { details, at: now() })
+      return details
+    }).finally(() => {
+      if (pending.get(key) === operation) pending.delete(key)
+    })
+    pending.set(key, operation)
+    return operation
+  }
   return {
-    async resolve(id, options = {}) {
-      const command = options.command || resolveAgentCliCommand(id, options)
-      if (!command) return []
-      const { HOME, CODEX_HOME, KIMI_CODE_HOME, CLAUDE_CONFIG_DIR } = command.env
-      const key = JSON.stringify([id, command.bin, HOME, CODEX_HOME, KIMI_CODE_HOME, CLAUDE_CONFIG_DIR])
-      if (!options.refresh) {
-        const inFlight = pending.get(key)
-        if (inFlight) return inFlight
-        const cached = cache.get(key)
-        if (cached && now() - cached.at < (cached.models.length ? ttlMs : PROBE_TIMEOUT_MS)) return cached.models
-      }
-      const operation = Promise.resolve().then(() => probe(id, { ...options, command })).then((models) => {
-        if (pending.get(key) === operation) cache.set(key, { models, at: now() })
-        return models
-      }).finally(() => {
-        if (pending.get(key) === operation) pending.delete(key)
-      })
-      pending.set(key, operation)
-      return operation
+    resolveDetails,
+    async resolve(id, options) {
+      return (await resolveDetails(id, options)).models
     },
   }
 }
@@ -325,36 +247,68 @@ export function getAgentCliCatalog(id, options = {}) {
   return defaultModelResolver.resolve(id, options)
 }
 
-/**
- * Whether one binary answers `--version`. A missing binary, a timeout, or a
- * non-zero exit all mean "not available" — never a guess, never a fallback.
- * @param {string} bin
- * @param {(file: string, args: string[], opts: object) => Promise<{ stdout: string, stderr: string }>} [run]
- */
+/** Return the vendor's sanitized ACP authentication verdict, without another model probe. */
+export async function getAgentCliAccount(id, options = {}) {
+  if (!getAcpAgent(id)) return 'unknown'
+  return (await defaultModelResolver.resolveDetails(id, options)).authState
+}
+
+/** Whether one named binary answers --version. Legacy callers may supply their own execution stub. */
 export function probeAgentBin(bin, run = execFileAsync, options = {}) {
   return probeAgentVersion(resolveCliLaunch(bin, options), run)
 }
 
-async function probeAgentVersion({ bin, env }, run) {
+async function probeAgentVersion({ bin, env }, run, versionPattern) {
   try {
-    const { stdout, stderr } = await run(bin, ['--version'], { timeout: PROBE_TIMEOUT_MS, env })
-    const line = `${stdout || stderr || ''}`.trim().split('\n')[0] ?? ''
+    const { stdout, stderr } = await run(bin, ['--version'], {
+      timeout: PROBE_TIMEOUT_MS, maxBuffer: 64 * 1024, env, windowsHide: true,
+    })
+    const line = stripVTControlCharacters(String(stdout || stderr || '')).trim().split('\n')[0]?.trim() ?? ''
+    if (versionPattern && !versionPattern.test(line)) return MISSING_AGENT
     return { installed: true, version: line.slice(0, 120) }
   } catch {
-    return { installed: false, version: '' }
+    return MISSING_AGENT
   }
+}
+
+async function inspectLocalAgent(agent, run, options) {
+  for (const candidate of [agent.bin, agent.alias].filter(Boolean)) {
+    if (candidate !== agent.bin && options.binPath) continue
+    const { binPath, bin, env } = resolveCliLaunch(candidate, options)
+    if (agent.versionPattern && !binPath) continue
+    if (candidate !== agent.bin && !agent.aliasTarget.test(path.basename(bin))) continue
+    const command = { bin, env }
+    const probe = await probeAgentVersion(command, run, agent.versionPattern)
+    if (!probe.installed) continue
+    if (agent.versionPattern) command.version = probe.version
+    return { probe, command: binPath ? command : null }
+  }
+  return { probe: MISSING_AGENT, command: null }
+}
+
+/** Keep a new vendor alias on its own verified transport, even after a CLI self-update. */
+export async function resolveVerifiedAgentCliCommand(id, options = {}) {
+  const agent = getKnownAgent(id)
+  if (!agent?.versionPattern) return resolveAgentCliCommand(id, options)
+  return (await inspectLocalAgent(agent, options.run ?? execFileAsync, options)).command
+}
+
+/** Check the registered CLI identity and version using the ordinary launch resolution. */
+export async function probeLocalAgent(id, run = execFileAsync, options = {}) {
+  const agent = getKnownAgent(id)
+  return agent ? (await inspectLocalAgent(agent, run, options)).probe : MISSING_AGENT
 }
 
 /** Scan installed agents and return the model IDs their CLI makes available. */
 export async function scanLocalAgents(run = execFileAsync, options = {}) {
   const resolver = options.resolveModels ?? defaultModelResolver
   return Promise.all(KNOWN_AGENTS.map(async (agent) => {
-    const { binPath, bin, env } = resolveCliLaunch(agent.bin, options)
-    const command = { bin, env }
-    const probe = await probeAgentVersion(command, run)
-    const models = probe.installed && binPath
-      ? await resolver.resolve(agent.id, { command, refresh: options.refresh === true })
-      : []
+    const { probe, command } = await inspectLocalAgent(agent, run, options)
+    const probeOptions = { command, refresh: options.refresh === true, spawnProcess: options.spawnProcess }
+    const details = !command ? EMPTY_AGENT_DETAILS
+      : typeof resolver.resolveDetails === 'function' ? await resolver.resolveDetails(agent.id, probeOptions)
+        : { models: await resolver.resolve(agent.id, probeOptions) }
+    const { models, authState } = details
     return {
       id: agent.id,
       name: agent.name,
@@ -363,6 +317,7 @@ export async function scanLocalAgents(run = execFileAsync, options = {}) {
       models: models.map((model) => model.id),
       modelEntries: models,
       modelsSource: models.length ? 'live' : 'unavailable',
+      ...(command && agent.auth?.kind === 'acp' && authState ? { cliAuthState: authState } : {}),
     }
   }))
 }
@@ -376,35 +331,12 @@ export async function scanLocalAgents(run = execFileAsync, options = {}) {
  * @param {string} [model]
  */
 export function agentTextCommand(id, prompt, model = '') {
-  const chosenModel = isSafeAgentModel(model) ? model.trim() : ''
-  switch (id) {
-    case 'claude': {
-      const args = ['-p', '--output-format', 'text']
-      if (chosenModel) args.push('--model', chosenModel)
-      args.push('--', prompt)
-      return { bin: 'claude', args }
-    }
-    case 'codex': {
-      const args = ['exec', '--skip-git-repo-check']
-      if (chosenModel) args.push('-m', chosenModel)
-      args.push('--', prompt)
-      return { bin: 'codex', args }
-    }
-    case 'kimi': {
-      const args = ['-p']
-      if (chosenModel) args.push('-m', chosenModel)
-      args.push('--', prompt)
-      return { bin: 'kimi', args }
-    }
-    case 'qwen': {
-      const args = ['-p']
-      if (chosenModel) args.push('-m', chosenModel)
-      args.push('--', prompt)
-      return { bin: 'qwen', args }
-    }
-    default:
-      return null
-  }
+  const agent = getKnownAgent(id)
+  if (!agent?.text) return null
+  const args = [...agent.text.args]
+  if (isSafeAgentModel(model)) args.push(agent.text.modelFlag, model.trim())
+  args.push('--', prompt)
+  return { bin: agent.bin, args }
 }
 
 /**
@@ -418,17 +350,19 @@ export async function runAgentText(
   { id, prompt, model = '', timeoutMs = 120000, run = execFileAsync, ...launchOptions },
   { useQwenAcp = false, system, signal, spawnProcess } = {},
 ) {
+  const acp = getAcpAgent(id)
   const command = agentTextCommand(id, prompt, model)
-  if (!command) {
+  if (!command && !acp) {
     throw Object.assign(new Error(`unknown agent '${id}'`), { code: 'unknown-agent' })
   }
-  const launch = resolveAgentCliCommand(id, { ...launchOptions, allowUnresolved: true })
+  const launch = await resolveVerifiedAgentCliCommand(id, { ...launchOptions, run, allowUnresolved: true })
+  if (!launch) throw Object.assign(new Error('agent executable not found'), { code: 'agent-not-installed' })
   let cwd
   try {
-    if (useQwenAcp && id === 'qwen' && model) {
-      return await runQwenCliText({ ...launch, signal, spawnProcess }, { model, prompt, system })
+    if (acp && (!command || (useQwenAcp && model))) {
+      return await runAcpCliText({ ...launch, signal, spawnProcess }, acp, { model, prompt, system })
     }
-    if (id === 'codex') cwd = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'omnimux-codex-text-'))
+    if (getKnownAgent(id).text?.isolatedWorkdir) cwd = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'omnimux-codex-text-'))
     const execution = run(launch.bin, command.args, { timeout: timeoutMs, env: launch.env, cwd, signal })
     // Codex reads from piped stdin even when the prompt is already in argv.
     execution.child?.stdin?.end()

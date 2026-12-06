@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { KNOWN_AGENTS } from '../agents/cli-registry.js'
 
 import {
   AGENT_AUTO_REFRESH_MS,
@@ -119,8 +120,8 @@ describe('subscription fusion view helpers', () => {
 })
 
 describe('resolveAgentPanelViewState', () => {
-  it('reserves 4 skeleton slots matching the known local CLI set', () => {
-    assert.equal(AGENT_SKELETON_COUNT, 4)
+  it('reserves a skeleton slot per known CLI', () => {
+    assert.equal(AGENT_SKELETON_COUNT, KNOWN_AGENTS.length)
   })
 
   it('derives mutually exclusive loading, error, empty, idle, rescanning, and ready states', () => {

@@ -571,3 +571,78 @@ describe('launchAgentLogin', () => {
   })
 
 })
+
+describe('CLI-owned vendor login', () => {
+  it('requires Cursor to report an explicit status and ignores generic exit codes', async () => {
+    const fakeBin = path.join(HOME, 'bin', 'cursor-agent')
+    const fsImpl = virtualFs([[fakeBin, '']])
+    const env = { HOME, PATH: path.dirname(fakeBin) }
+    const status = async (probe) => probeAgentAuth('cursor', {
+      env, fsImpl, platform: 'darwin',
+      async run(bin, args) {
+        assert.equal(bin, fakeBin)
+        if (args[0] === '--version') return { stdout: '2026.03.11-6dfa30c' }
+        assert.deepEqual(args, ['status'])
+        return probe()
+      },
+    })
+    assert.deepEqual(await status(() => ({ stdout: '\u001b[32m✓ Logged in as fixture\u001b[0m' })), {
+      state: 'signed-in', method: 'command',
+    })
+    assert.deepEqual(await status(() => { throw exitError(1, { stderr: 'You are not logged in. Run cursor-agent login.' }) }), {
+      state: 'signed-out', method: 'command',
+    })
+    assert.deepEqual(await status(() => { throw exitError(1, { stderr: 'Service unavailable' }) }), {
+      state: 'unknown', method: 'command',
+    })
+    assert.deepEqual(await status(() => ({ stdout: 'Status command is unavailable' })), {
+      state: 'unknown', method: 'command',
+    })
+  })
+
+  it('offers the vendor terminal command on platforms without the macOS opener', async () => {
+    const result = await launchAgentLogin('antigravity', { platform: 'win32' })
+    assert.deepEqual(result, { ok: false, error: 'unsupported-platform', manualCommand: 'agy acp --login' })
+  })
+
+  it('keeps the verified Grok binary and configured profile in the visible login terminal', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omnimux cli's login-"))
+    try {
+      const guiPath = '/usr/bin:/bin'
+      const env = { HOME: dir, PATH: guiPath, GROK_HOME: path.join(dir, "separate ' profile") }
+      const dirBin = path.join(dir, '.local', 'bin')
+      fs.mkdirSync(dirBin, { recursive: true })
+      const grokPath = path.join(dirBin, 'grok')
+      fs.writeFileSync(grokPath, '', { mode: 0o700 })
+      const verified = fs.realpathSync(grokPath)
+      const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'"
+      const calls = []
+      let probedPath
+      const result = await launchAgentLogin('grok', {
+        env, platform: 'darwin', scriptDir: dir, mode: 'background',
+        spawnImpl: () => assert.fail('new vendor device prompts must not be logged by the background PTY'),
+        async run(bin, args, options) {
+          calls.push(bin)
+          if (bin === verified) {
+            assert.deepEqual(args, ['--version'])
+            probedPath = options.env.PATH
+            return { stdout: 'grok 1.0.104 (fixture)' }
+          }
+          assert.equal(bin, 'open')
+          assert.deepEqual(args.slice(0, 2), ['-a', 'Terminal'])
+          const script = fs.readFileSync(args[2], 'utf8').split('\n')
+          assert.ok(script.includes('export GROK_HOME=' + quote(env.GROK_HOME)))
+          assert.ok(probedPath.startsWith(path.dirname(verified) + ':'))
+          assert.ok(script.includes('export PATH=' + quote(probedPath)))
+          assert.ok(script.includes(quote(verified) + ' login'))
+          return { stdout: '' }
+        },
+      })
+      assert.deepEqual(result, { ok: true, launched: true, mode: 'terminal' })
+      assert.deepEqual(calls, [verified, 'open'])
+      assert.equal(fs.readdirSync(dir).some((entry) => entry.endsWith('.log')), false)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
