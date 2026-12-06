@@ -129,6 +129,7 @@ export function isSafeAgentModel(model) {
 }
 
 const MODEL_CACHE_TTL_MS = 5 * 60 * 1000
+const ACP_ACCOUNT_CACHE_TTL_MS = 5000
 const CODEX_MODELS_MAX_BUFFER = 8 * 1024 * 1024
 const VERSION_CACHE_LIMIT = 64
 const versionCacheByRunner = new WeakMap()
@@ -221,8 +222,10 @@ export function createAgentModelResolver({ now = Date.now, ttlMs = MODEL_CACHE_T
     if (!options.refresh) {
       const inFlight = pending.get(key)
       if (inFlight) return inFlight
-      const cached = cache.get(key)
-      if (cached && now() - cached.at < (cached.details.models.length ? ttlMs : PROBE_TIMEOUT_MS)) return cached.details
+      const usesAcpAccount = getKnownAgent(id)?.auth?.kind === 'acp'
+      const cached = usesAcpAccount && options.verifyAccount ? undefined : cache.get(key)
+      const modelTtl = usesAcpAccount ? Math.min(ttlMs, ACP_ACCOUNT_CACHE_TTL_MS) : ttlMs
+      if (cached && now() - cached.at < (cached.details.models.length ? modelTtl : PROBE_TIMEOUT_MS)) return cached.details
     }
     const operation = Promise.resolve().then(() => probe(id, { ...options, command })).then((result) => {
       const details = Array.isArray(result) ? { models: result, authState: 'unknown' } : result
@@ -359,8 +362,8 @@ export async function scanLocalAgents(run = execFileAsync, options = {}) {
   const resolver = options.resolveModels ?? defaultModelResolver
   return Promise.all(KNOWN_AGENTS.map(async (agent) => {
     const { probe, command } = await inspectLocalAgent(agent, run, options)
-    const probeOptions = { command, refresh: options.refresh === true, spawnProcess: options.spawnProcess }
-    const details = !command ? EMPTY_AGENT_DETAILS
+    const probeOptions = { command, refresh: options.refresh === true, verifyAccount: true, spawnProcess: options.spawnProcess }
+    const details = !command || options.includeModels === false ? EMPTY_AGENT_DETAILS
       : typeof resolver.resolveDetails === 'function' ? await resolver.resolveDetails(agent.id, probeOptions)
         : { models: await resolver.resolve(agent.id, probeOptions) }
     const { models, authState } = details
@@ -372,7 +375,7 @@ export async function scanLocalAgents(run = execFileAsync, options = {}) {
       models: models.map((model) => model.id),
       modelEntries: models,
       modelsSource: models.length ? 'live' : 'unavailable',
-      ...(command && agent.auth?.kind === 'acp' && authState ? { cliAuthState: authState } : {}),
+      ...(command && options.includeModels !== false && agent.auth?.kind === 'acp' && authState ? { cliAuthState: authState } : {}),
     }
   }))
 }

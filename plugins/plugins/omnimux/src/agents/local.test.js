@@ -73,6 +73,42 @@ describe('scanLocalAgents', () => {
     const probe = await probeAgentBin('definitely-missing', async () => { throw new Error('nope') })
     assert.deepEqual(probe, { installed: false, version: '' })
   })
+
+  it('rechecks ACP account-backed catalogs on an ordinary settings scan after external logout', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omnimux-cli-account-scan-'))
+    try {
+      const vendors = [['agy', 'antigravity', '1.5.25'], ['grok', 'grok', 'grok 1.0.104']]
+      const versions = new Map(vendors.map(([bin, , version]) => [bin, version]))
+      for (const [bin] of vendors) fs.writeFileSync(path.join(home, bin), '', { mode: 0o700 })
+      let signedIn = true
+      const probed = []
+      const resolveModels = createAgentModelResolver({ now: () => 0, probe: async (id) => {
+        probed.push(id)
+        return signedIn ? { models: [{ id: id + '-model' }], authState: 'signed-in' }
+          : { models: [], authState: 'signed-out' }
+      } })
+      const run = async (bin) => {
+        const version = versions.get(path.basename(bin))
+        if (!version) throw new Error('not a fixture executable')
+        return { stdout: version }
+      }
+      const scan = (options = {}) => scanLocalAgents(run, { env: { HOME: home, PATH: home }, resolveModels, ...options })
+      const installed = (rows) => rows.filter(({ installed }) => installed)
+      const before = installed(await scan())
+      assert.deepEqual(before.map(({ id, cliAuthState, models }) => [id, cliAuthState, models]), [
+        ['antigravity', 'signed-in', ['antigravity-model']], ['grok', 'signed-in', ['grok-model']],
+      ])
+      signedIn = false
+      const after = installed(await scan())
+      assert.deepEqual(after.map(({ id, cliAuthState, models }) => [id, cliAuthState, models]), [
+        ['antigravity', 'signed-out', []], ['grok', 'signed-out', []],
+      ])
+      assert.deepEqual(installed(await scan({ refresh: true, includeModels: false })).map(({ version }) => version), ['1.5.25', 'grok 1.0.104'])
+      assert.deepEqual(probed.sort(), ['antigravity', 'antigravity', 'grok', 'grok'])
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('agentTextCommand', () => {
@@ -377,4 +413,27 @@ it('refreshes the model catalog when a replacement reports the same version', as
   } finally {
     fs.rmSync(home, { recursive: true, force: true })
   }
+})
+
+it('revalidates ACP account-backed catalog reads after five seconds and coalesces concurrent reads', async () => {
+  const command = { bin: '/fixture/agy', env: { HOME: '/fixture', PATH: '/fixture' } }
+  let now = 10
+  let calls = 0
+  const resume = Promise.withResolvers()
+  const ready = { models: [{ id: 'fixture-model' }], authState: 'signed-in' }
+  const expired = { models: [], authState: 'signed-out' }
+  const resolver = createAgentModelResolver({ now: () => now, probe: async () => {
+    if (++calls === 1) return ready
+    await resume.promise
+    return expired
+  } })
+  assert.deepEqual(await resolver.resolveDetails('antigravity', { command }), ready)
+  now += 4_999
+  assert.deepEqual(await resolver.resolveDetails('antigravity', { command }), ready)
+  now += 1
+  const account = resolver.resolveDetails('antigravity', { command })
+  const models = resolver.resolve('antigravity', { command })
+  resume.resolve()
+  assert.deepEqual(await Promise.all([account, models]), [expired, []])
+  assert.equal(calls, 2)
 })

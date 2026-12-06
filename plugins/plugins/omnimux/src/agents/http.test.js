@@ -215,7 +215,12 @@ describe('agent routes · update state', () => {
   })
   it('GET /omnimux/agents/updates forwards ?refresh=1 and only then', async () => {
     const seen = []
-    const handlers = register({ settings: fakeSettings(), scan: async () => [agentRow({ id: 'claude' })], updateCheck: async (...args) => { seen.push(args); return { checkedAt: 1, updates: {} } } })
+    const scans = []
+    const handlers = register({
+      settings: fakeSettings(),
+      scan: async (options) => { scans.push(options); return [agentRow({ id: 'claude' })] },
+      updateCheck: async (...args) => { seen.push(args); return { checkedAt: 1, updates: {} } },
+    })
     const askedForRefresh = (args) => args.some((arg) => arg && typeof arg === 'object' && Boolean(arg.refresh))
     const plain = fakeRes()
     await handlers.get('/omnimux/agents/updates')(withUrl(fakeReq('GET'), '/omnimux/agents/updates'), plain)
@@ -225,6 +230,7 @@ describe('agent routes · update state', () => {
     await handlers.get('/omnimux/agents/updates')(withUrl(fakeReq('GET'), '/omnimux/agents/updates?refresh=1'), refreshed)
     assert.equal(seen.length, 2)
     assert.equal(askedForRefresh(seen[1]), true)
+    assert.deepEqual(scans, [{ refresh: false, includeModels: false }, { refresh: true, includeModels: false }])
   })
 })
 
@@ -1238,10 +1244,14 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
       assert.deepEqual(selected, { provider: providerId, model: cliModel })
 
       authState = 'signed-out'
+      const countBeforeLogout = notifications.length
       const signedOut = fakeRes()
       await handlers.get('/omnimux/agents')(fakeReq('GET'), signedOut)
       assert.equal(signedOut.body().agents[0].subscription.connected, false)
       assert.equal(signedOut.body().agents[0].subscription.routeConfigured, true)
+      assert.deepEqual(signedOut.body().agents[0].cliModels, [])
+      assert.equal(signedOut.body().agents[0].cliModelsSource, 'unavailable')
+      assert.deepEqual(notifications.slice(countBeforeLogout), [providerId])
 
       const wrongLocalSave = fakeRes()
       await handlers.get('/omnimux/agents/select')(fakeReq('POST', { id, requireComposer: false }), wrongLocalSave)

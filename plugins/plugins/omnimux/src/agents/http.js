@@ -310,7 +310,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
 
   const scan = typeof deps.scan === 'function'
     ? deps.scan
-    : (options = {}) => scanLocalAgents(undefined, { refresh: options?.refresh === true })
+    : (options = {}) => scanLocalAgents(undefined, options)
   const probe = (agent) => typeof deps.probe === 'function' ? deps.probe(agent.bin) : probeLocalAgent(agent.id)
   const authProbe = typeof deps.authProbe === 'function' ? deps.authProbe : probeAgentAuth
   const probeModels = deps.probeModels ?? getAgentCliCatalog
@@ -379,8 +379,8 @@ export function registerAgentRoutes(webServer, deps = {}) {
 
     return Promise.all(rows.map(async (row) => {
       const { modelEntries, cliAuthState, ...scanRow } = row
-      const cliCatalog = row.installed === true ? { cliModels: row.models, cliModelsSource: row.modelsSource } : {}
       const agent = getKnownAgent(row?.id)
+      const acp = getAcpAgent(agent?.id)
       const loginSupported = Boolean(agent && agent.login)
       let auth = { state: 'unknown', method: 'none', loginSupported }
       if (agent && row?.installed === true) {
@@ -397,20 +397,24 @@ export function registerAgentRoutes(webServer, deps = {}) {
         }
       }
 
+      const cliAuthorized = !acp || hasAcpChatAuthorization(acp, auth)
+      const cliModels = cliAuthorized ? row.models : []
+      const cliModelsSource = cliAuthorized ? row.modelsSource : 'unavailable'
+      const cliCatalog = row.installed === true ? { cliModels, cliModelsSource } : {}
       const spec = agent ? subscriptionSpecFor(agent.id) : null
       if (!spec) {
-        const acp = getAcpAgent(agent?.id)
-        const cliReady = acp && row.installed && row.models?.length > 0
+        const cliReady = acp && row.installed && cliModels?.length > 0
         const routeConfigured = acp
           ? isCliChatEnabled(findDescriptor(settings?.describe?.(), NAMESPACE)?.value, agent.id)
           : false
-        const locallyAvailable = acp && row.installed && hasAcpChatAuthorization(acp, auth)
+        const locallyAvailable = acp && row.installed && cliAuthorized
         const { liveModels, isChatDefault } = routeConfigured && locallyAvailable
           ? await composerState(acp.providerId, readCliComposerCatalog)
           : { liveModels: [], isChatDefault: false }
         return {
           ...scanRow,
           ...cliCatalog,
+          ...(!cliAuthorized ? { models: cliModels, modelsSource: cliModelsSource } : {}),
           ...(routeConfigured ? { models: liveModels, modelsSource: liveModels.length ? 'live' : 'unavailable' } : {}),
           auth: cliReady && acp.allowUnverifiedAuth
             ? { state: 'signed-in', method: 'acp', loginSupported }
@@ -526,9 +530,10 @@ export function registerAgentRoutes(webServer, deps = {}) {
           }
         }
         const agents = await withAuthAndSubscription(await scan({ refresh }), catalogScans)
-        if (refresh) {
-          for (const { subscription } of agents) {
-            if (subscription?.usesLocalCli && subscription.providerId) deps.notifyLlmModelsUpdated?.(subscription.providerId)
+        for (const { auth, subscription } of agents) {
+          if (subscription?.usesLocalCli && subscription.providerId
+            && (refresh || (subscription.routeConfigured && auth.state === 'signed-out'))) {
+            deps.notifyLlmModelsUpdated?.(subscription.providerId)
           }
         }
         sendJson(res, 200, { agents })
@@ -548,7 +553,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
       try {
         const url = new URL(req.url || '/', 'http://localhost')
         const refresh = url.searchParams.get('refresh') === '1'
-        const agents = await scan({ refresh })
+        const agents = await scan({ refresh, includeModels: false })
         const result = await updateCheck(agents, { refresh })
         sendJson(res, 200, {
           checkedAt: Number.isFinite(result?.checkedAt) ? result.checkedAt : Date.now(),
