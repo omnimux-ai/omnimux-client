@@ -79,6 +79,7 @@ export const KNOWN_AGENTS = Object.freeze([
       providerId: 'qwen-cli',
       args: Object.freeze(['--acp', '--chat-recording=false', '--safe-mode', '--approval-mode=plan', '--max-tool-calls=0']),
       legacyModelConfigId: 'model',
+      allowUnverifiedAuth: true,
     }),
     auth: Object.freeze({
       kind: 'config',
@@ -163,10 +164,4 @@ export function getKnownAgent(id) {
 export function getAcpAgent(id) {
   const agent = getKnownAgent(id)
   return agent?.acp ? { id: agent.id, name: agent.name, ...agent.acp } : undefined
-}
-
-/** A documented vendor command for the user to run when a terminal cannot be opened. */
-export function getAgentLoginCommand(id) {
-  const login = getKnownAgent(id)?.login
-  return login ? [login.bin, ...login.args].join(' ') : ''
 }

@@ -1248,6 +1248,11 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
       assert.equal(wrongLocalSave.status, 409)
       assert.equal(settings.value.runtimeAgentId, idBefore)
 
+      const signedOutConnect = await connect()
+      assert.equal(signedOutConnect.status, 409)
+      assert.equal(signedOutConnect.body().error, 'authorization-required')
+      assert.deepEqual(selected, { provider: providerId, model: cliModel })
+
       const disconnected = fakeRes()
       await handlers.get('/omnimux/agents/disconnect')(fakeReq('POST', { id }), disconnected)
       assert.equal(disconnected.status, 200, disconnected.text)
@@ -1256,6 +1261,50 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
       assert.equal(settings.value.runtimeAgentModel, modelBefore)
     })
   }
+
+  it('rejects a retired model selected during CLI onboarding before changing settings', async () => {
+    const settings = fakeSettings({ runtimeAgentId: 'codex', runtimeAgentModel: 'previous-local' })
+    const original = { provider: 'deepseek', model: 'previous-default' }
+    let selection = { ...original }
+    const providerId = 'cursor-cli'
+    const models = [{ id: 'catalog-model-still-available' }]
+    const handlers = register({
+      settings,
+      probe: installedProbe(),
+      probeModels: async () => models,
+      authProbe: async () => ({ state: 'signed-in', method: 'command' }),
+      llm: { listProviders: () => [{ id: providerId }] },
+      getComposerCatalog: async () => ({ groups: [{ id: providerId, models }] }),
+      agentDefaultModel: { currentSelection: () => selection, saveSelection: async (choice) => { selection = choice } },
+    })
+    const result = fakeRes()
+    await handlers.get('/omnimux/agents/select')(fakeReq('POST', {
+      id: 'cursor', requireComposer: true, onboarding: true, model: 'withdrawn-model-picked-in-setup',
+    }), result)
+    assert.equal(result.status, 422, result.text)
+    assert.equal(result.body().error, 'composer-model-unavailable')
+    assert.deepEqual(settings.updates, [])
+    assert.deepEqual(selection, original)
+  })
+
+  it('reads one composer catalog for all configured CLI cards in a scan', async () => {
+    const ids = ['cursor', 'antigravity', 'grok']
+    const settings = fakeSettings({ localCliChatAgents: ids })
+    let reads = 0
+    const handlers = register({
+      settings,
+      scan: async () => ids.map((id) => agentRow({ id, models: [id + '-model'] })),
+      authProbe: async () => ({ state: 'signed-in', method: 'acp' }),
+      getComposerCatalog: async () => {
+        reads++
+        return { groups: ids.map((id) => ({ id: id + '-cli', models: [{ id: id + '-model' }] })) }
+      },
+    })
+    const result = fakeRes()
+    await handlers.get('/omnimux/agents')(fakeReq('GET'), result)
+    assert.ok(result.body().agents.every(({ subscription }) => subscription.connected))
+    assert.equal(reads, 1)
+  })
 
   it('connects Qwen using its opaque CLI model ID and releases only the host route on disconnect', async () => {
     const harness = createFusionHarness()

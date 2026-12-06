@@ -535,7 +535,7 @@ function AgentPanel({
         body: JSON.stringify({
           id: target.id,
           ...(isOnboarding ? { onboarding: true } : { composerOnly: true }),
-          ...(isOnboarding && visibleModel ? { model: visibleModel } : {}),
+          ...(isOnboarding && agentModel ? { model: agentModel } : {}),
         }),
       })
       if (!res || res.ok !== true) {
@@ -567,7 +567,7 @@ function AgentPanel({
           id: target.id,
           ...(mode ? { mode } : {}),
           ...(isOnboarding ? { onboarding: true } : { composerOnly: true }),
-          ...(isOnboarding && visibleModel ? { model: visibleModel } : {}),
+          ...(isOnboarding && agentModel ? { model: agentModel } : {}),
         }),
       })
       if (!res || res.ok !== true) {
@@ -739,7 +739,7 @@ function AgentPanel({
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(connectComposer
           ? { id: agent.id, requireComposer, composerOnly: true, ...(chatOnlyFooter && chatOnlyModel ? { model: chatOnlyModel } : {}) }
-          : { id: agent.id, requireComposer, model: visibleModel, ...(isOnboarding ? { onboarding: true } : {}) }),
+          : { id: agent.id, requireComposer, model: agentModel, ...(isOnboarding ? { onboarding: true } : {}) }),
       })
       if (!saved || saved.ok !== true) {
         throw new Error((saved && saved.error) || t('runtime.agentFail'))
@@ -855,11 +855,18 @@ function AgentPanel({
   const agentModels = Array.isArray(selectorCatalog?.models)
     ? [...new Set(selectorCatalog.models.filter((model) => typeof model === 'string' && model.trim()))]
     : []
-  const visibleModel = agentModels.includes(agentModel) ? agentModel : ''
+  const selectedModel = chatOnlyFooter ? chatOnlyModel : agentModel
   const modelOptions = [
     { value: '', label: t(chatOnlyFooter ? 'runtime.chatModelAutomatic' : 'runtime.cliDefaultSetting') },
     ...agentModels.map((model) => ({ value: model, label: model })),
   ]
+  if (selectedModel && !agentModels.includes(selectedModel)) {
+    modelOptions.push({
+      value: selectedModel,
+      label: t('runtime.retiredModelChoice', { model: selectedModel }),
+      disabled: true,
+    })
+  }
 
   const viewState = resolveAgentPanelViewState({
     scanPhase,
@@ -996,7 +1003,7 @@ function AgentPanel({
               ) : null}
               <DropdownSelect
                 id={`omx-agent-model-${selected.id}`}
-                value={chatOnlyFooter ? chatOnlyModel : visibleModel}
+                value={selectedModel}
                 placeholder={chatOnlyFooter ? t('runtime.cliModelUnavailable') : undefined}
                 options={modelOptions}
                 disabled={busy || agentModels.length === 0}
@@ -1183,7 +1190,11 @@ function AgentPanel({
         open={Boolean(confirmDisconnectTarget)}
         onClose={() => { if (!disconnectingId) setConfirmDisconnectTarget(null) }}
         title={t('runtime.oauthDisconnectCta')}
-        message={confirmDisconnectTarget ? t('runtime.confirmDisconnect', { name: confirmDisconnectTarget.name || confirmDisconnectTarget.id }) : ''}
+        message={confirmDisconnectTarget
+          ? t(confirmDisconnectTarget.subscription?.usesLocalCli ? 'runtime.confirmCliDisconnect' : 'runtime.confirmDisconnect', {
+              name: confirmDisconnectTarget.name || confirmDisconnectTarget.id,
+            })
+          : ''}
         cancelLabel={t('auth.gate.cancel')}
         confirmLabel={t('runtime.oauthDisconnectCta')}
         confirmVariant="danger"

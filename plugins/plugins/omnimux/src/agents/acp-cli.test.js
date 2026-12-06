@@ -289,3 +289,97 @@ test('aborting or leaving ACP streaming cancels once, closes the child, and remo
     await assert.rejects(stat(state.cwd), { code: 'ENOENT' })
   }
 })
+
+function catalogAdapter(listModels, now) {
+  return new AcpCliAdapter({ spec: { name: fixtureName, args: fixtureArgv }, listModels, now })
+}
+
+test('ACP model enumeration reads the CLI catalog once for all sixteen DSH lookups', async () => {
+  let reads = 0
+  let catalog = Array.from({ length: 16 }, (_, index) => ({ id: 'model-' + index, name: 'Model ' + index }))
+  const adapter = catalogAdapter(async () => {
+    reads++
+    return catalog
+  })
+  const provider = 'fixture-cli'
+  // The DSH composer lists the provider before resolving each advertised model.
+  const listed = await adapter.listModels(provider)
+  assert.equal(listed.length, 16)
+  assert.deepEqual(await Promise.all(listed.map(({ id }) => adapter.resolveModel(provider, id))), listed)
+  assert.equal(reads, 1)
+
+  const withdrawn = catalog[0].id
+  catalog = catalog.slice(1)
+  const refreshed = await adapter.listModels(provider)
+  assert.equal(reads, 2)
+  assert.equal(refreshed.some(({ id }) => id === withdrawn), false)
+  await assert.rejects(adapter.resolveModel(provider, withdrawn), { code: 'UNKNOWN_MODEL' })
+  assert.equal(reads, 3)
+})
+
+test('ACP model enumeration invalidates unconsumed models on empty or failed newer reads', async () => {
+  const provider = 'fixture-cli'
+  for (const result of ['empty', 'failure']) {
+    const failure = new Error('Failed to read fixture catalog')
+    let next = [{ id: modelId, name: 'Fixture Model' }]
+    const adapter = catalogAdapter(async () => {
+      if (next === failure) throw failure
+      return next
+    })
+    assert.equal((await adapter.listModels(provider)).length, 1)
+    if (result === 'failure') {
+      next = failure
+      await assert.rejects(adapter.listModels(provider), failure)
+    } else {
+      next = []
+      assert.deepEqual(await adapter.listModels(provider), [])
+    }
+    next = []
+    await assert.rejects(adapter.resolveModel(provider, modelId), { code: 'UNKNOWN_MODEL' })
+  }
+})
+
+test('ACP model enumeration does not renew a snapshot with an older concurrent response', async () => {
+  const provider = 'fixture-cli'
+  const { promise, resolve } = Promise.withResolvers()
+  let read = 0
+  const adapter = catalogAdapter(async () => {
+    read++
+    return read === 1 ? promise : []
+  })
+  const older = adapter.listModels(provider)
+  assert.deepEqual(await adapter.listModels(provider), [])
+  resolve([{ id: modelId }])
+  assert.equal((await older).length, 1)
+  await assert.rejects(adapter.resolveModel(provider, modelId), { code: 'UNKNOWN_MODEL' })
+  assert.equal(read, 3)
+})
+
+test('ACP model enumeration expires unconsumed entries and direct resolution always reads afresh', async () => {
+  const provider = 'fixture-cli'
+  let now = 0
+  let reads = 0
+  let catalog = [{ id: modelId }]
+  const adapter = catalogAdapter(async () => {
+    reads++
+    return catalog
+  }, () => now)
+  for (let index = 0; index < 2; index++) {
+    assert.equal((await adapter.resolveModel(provider, modelId)).id, modelId)
+  }
+  assert.equal(reads, 2)
+
+  await adapter.listModels(provider)
+  now += 60_000
+  catalog = []
+  await assert.rejects(adapter.resolveModel(provider, modelId), { code: 'UNKNOWN_MODEL' })
+  assert.equal(reads, 4)
+})
+
+test('ACP streaming opens a new session and rejects a model withdrawn after enumeration', async (t) => {
+  const { adapter, state } = cliFixture(t, 'empty')
+  assert.equal((await adapter.listModels('fixture-cli'))[0].id, modelId)
+  await assert.rejects(collect(adapter.stream(options())), { code: 'UNKNOWN_MODEL' })
+  assert.equal(state.requests.some(({ method }) => method === 'session/new'), true)
+  assert.equal(state.requests.some(({ method }) => method === 'session/prompt'), false)
+})

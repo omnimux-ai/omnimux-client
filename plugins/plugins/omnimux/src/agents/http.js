@@ -8,7 +8,7 @@ import { resolveScenarioBindings } from '../settings/runtime-mode.js'
 import { getAgentCliCatalog, isSafeAgentModel, scanLocalAgents, probeLocalAgent, resolveBinPath } from './local.js'
 import { probeAgentAuth, launchAgentLogin } from './auth.js'
 import { KNOWN_AGENTS, getKnownAgent, getAcpAgent } from './cli-registry.js'
-import { cliChatConnectionPatch, isCliChatEnabled } from './cli-chat-settings.js'
+import { cliChatConnectionPatch, hasAcpChatAuthorization, isCliChatEnabled } from './cli-chat-settings.js'
 import { createUpdateChecker, runAgentUpdate, detectInstallShape } from './updates.js'
 import {
   inspectLocalCliCredential,
@@ -36,6 +36,7 @@ function sendConnectionError(res, result) {
     'composer-default-unavailable': 503,
     'cli-models-not-registered': 503,
     'cli-models-unavailable': 422,
+    'authorization-required': 409,
     'api-key-route-exists': 409,
     'credential-missing': 409,
     'runtime-settings-conflict': 409,
@@ -241,9 +242,9 @@ export function registerAgentRoutes(webServer, deps = {}) {
     },
   }
 
-  async function composerState(providerId) {
+  async function composerState(providerId, read = readComposerCatalog) {
     try {
-      const catalog = await readComposerCatalog()
+      const catalog = await read()
       const liveModels = (catalog?.groups?.find((group) => group.id === providerId)?.models ?? [])
         .map((model) => model?.id).filter((id) => typeof id === 'string' && id.trim())
       const isChatDefault = catalog?.default?.provider === providerId && liveModels.includes(catalog.default.model)
@@ -254,7 +255,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
   }
 
   async function finishComposerConnection(agentId, activated, {
-    setAsDefault = true, matchModels = false, composerOnly = false, requestedModel = '', signal, beginCommit,
+    setAsDefault = true, matchModels = false, composerOnly = false, onboarding = false, requestedModel = '', signal, beginCommit,
   } = {}) {
     if (!activated.ok) return activated
     signal?.throwIfAborted()
@@ -287,7 +288,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
     }
     signal?.throwIfAborted()
     if (!models.length) return { ok: false, error: 'composer-models-unavailable', providerId }
-    const explicitModel = composerOnly ? requestedModel : ''
+    const explicitModel = composerOnly || onboarding ? requestedModel : ''
     if (explicitModel && !models.some(({ id }) => id === explicitModel)) {
       return { ok: false, error: 'composer-model-unavailable', providerId }
     }
@@ -311,7 +312,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
     ? deps.scan
     : (options = {}) => scanLocalAgents(undefined, { refresh: options?.refresh === true })
   const probe = (agent) => typeof deps.probe === 'function' ? deps.probe(agent.bin) : probeLocalAgent(agent.id)
-  const authProbe = typeof deps.authProbe === 'function' ? deps.authProbe : (id) => probeAgentAuth(id)
+  const authProbe = typeof deps.authProbe === 'function' ? deps.authProbe : probeAgentAuth
   const probeModels = deps.probeModels ?? getAgentCliCatalog
   const inspectCli = typeof deps.inspectCliCredential === 'function'
     ? deps.inspectCliCredential
@@ -361,7 +362,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
         },
       })
       return finishComposerConnection(agentId, activated, {
-        setAsDefault, signal, beginCommit, composerOnly, requestedModel: model,
+        setAsDefault, signal, beginCommit, composerOnly, onboarding, requestedModel: model,
       })
     }),
   })
@@ -373,6 +374,8 @@ export function registerAgentRoutes(webServer, deps = {}) {
     const credentials = getCredentials()
     const authorization = getAuthorization()
     const llm = getLlm()
+    let cliComposerCatalog
+    const readCliComposerCatalog = () => (cliComposerCatalog ??= Promise.resolve().then(readComposerCatalog))
 
     return Promise.all(rows.map(async (row) => {
       const { modelEntries, cliAuthState, ...scanRow } = row
@@ -401,15 +404,15 @@ export function registerAgentRoutes(webServer, deps = {}) {
         const routeConfigured = acp
           ? isCliChatEnabled(findDescriptor(settings?.describe?.(), NAMESPACE)?.value, agent.id)
           : false
-        const locallyAvailable = row.installed && (auth.state !== 'signed-out' || (agent?.id === 'qwen' && cliReady))
+        const locallyAvailable = acp && row.installed && hasAcpChatAuthorization(acp, auth)
         const { liveModels, isChatDefault } = routeConfigured && locallyAvailable
-          ? await composerState(acp.providerId)
+          ? await composerState(acp.providerId, readCliComposerCatalog)
           : { liveModels: [], isChatDefault: false }
         return {
           ...scanRow,
           ...cliCatalog,
           ...(routeConfigured ? { models: liveModels, modelsSource: liveModels.length ? 'live' : 'unavailable' } : {}),
-          auth: cliReady && (auth.state === 'unknown' || agent.id === 'qwen')
+          auth: cliReady && acp.allowUnverifiedAuth
             ? { state: 'signed-in', method: 'acp', loginSupported }
             : auth,
           subscription: {
@@ -669,7 +672,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
             },
           })
           const activated = await finishComposerConnection(agent.id, prepared, {
-            setAsDefault, matchModels: true, composerOnly, requestedModel: model,
+            setAsDefault, matchModels: true, composerOnly, onboarding, requestedModel: model,
           })
           if (!activated.ok) {
             sendConnectionError(res, activated)
@@ -971,8 +974,13 @@ export function registerAgentRoutes(webServer, deps = {}) {
         if (body.checkOnly !== true && acp && (requireComposer || legacyConnection)) {
           const { providerId } = acp
           const cliModels = await probeModels(agent.id, { refresh: true })
-          if (!cliModels.length) {
+          const auth = acp.allowUnverifiedAuth ? undefined : await authProbe(agent.id)
+          if (!cliModels.length && auth?.state !== 'signed-out') {
             sendConnectionError(res, { error: 'cli-models-unavailable', providerId })
+            return
+          }
+          if (!hasAcpChatAuthorization(acp, auth)) {
+            sendConnectionError(res, { error: 'authorization-required', providerId })
             return
           }
           if (!getLlm()?.listProviders?.().some((provider) => provider.id === providerId)) {
@@ -980,6 +988,10 @@ export function registerAgentRoutes(webServer, deps = {}) {
             return
           }
           const modelIds = cliModels.map((item) => item.id)
+          if ((composerOnly || onboarding) && model && !modelIds.includes(model)) {
+            sendConnectionError(res, { error: 'composer-model-unavailable', providerId })
+            return
+          }
           const defaultModel = modelIds.includes(model) ? model : modelIds[0]
           await withConnectionMutation(agent.id, async () => {
             if (!await bindAgentTextSettings(settings, agent.id, defaultModel, { expectedRevision: descriptor.revision, composerOnly, onboarding })) {
@@ -987,7 +999,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
             }
             const activated = await finishComposerConnection(agent.id, {
               ok: true, providerId, models: modelIds, defaultModel,
-            }, { setAsDefault, matchModels: true, composerOnly, requestedModel: model })
+            }, { setAsDefault, matchModels: true, composerOnly, onboarding, requestedModel: model })
             if (!activated.ok) {
               sendConnectionError(res, activated)
               return
@@ -1063,7 +1075,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
                   },
                 })
                 activated = await finishComposerConnection(agent.id, prepared, {
-                  setAsDefault, matchModels: Boolean(cliModels), composerOnly, requestedModel: model,
+                  setAsDefault, matchModels: Boolean(cliModels), composerOnly, onboarding, requestedModel: model,
                 })
               }
             })

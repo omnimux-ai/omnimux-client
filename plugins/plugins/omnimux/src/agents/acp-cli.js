@@ -7,6 +7,7 @@ import { LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
 const START_TIMEOUT_MS = 8_000
 const PROMPT_TIMEOUT_MS = 120_000
 const MAX_PROTOCOL_BYTES = 8 * 1024 * 1024
+const MODEL_ENUMERATION_TTL_MS = 1_000
 
 function protocolError(name, detail = 'returned an invalid ACP response') {
   return new LlmError(name + ' ' + detail, 'INVALID_RESPONSE')
@@ -376,13 +377,20 @@ export async function runAcpCliText(launch, spec, { model = '', prompt, system }
   return answer.trim()
 }
 
+function modelInfo(provider, { id, name }) {
+  return { provider, id, name: name || id, inputModalities: ['text'] }
+}
+
 export class AcpCliAdapter extends LlmAdapter {
-  constructor({ spec, listModels, resolveCommand, spawnProcess }) {
+  #modelEnumeration
+
+  constructor({ spec, listModels, resolveCommand, spawnProcess, now = () => performance.now() }) {
     super()
     this.spec = spec
     this.readModels = listModels
     this.resolveCommand = resolveCommand
     this.spawnProcess = spawnProcess
+    this.now = now
   }
 
   providerInfo(provider) {
@@ -390,18 +398,31 @@ export class AcpCliAdapter extends LlmAdapter {
   }
 
   async listModels(provider) {
-    return (await this.readModels()).map(({ id, name }) => ({
-      provider, id, name: name || id, inputModalities: ['text'],
-    }))
+    // DSH follows each list request with one resolve per advertised model.
+    // Install a new scope up front so an older read cannot restore withdrawn entries.
+    const enumeration = { provider, expiresAt: 0, names: new Map() }
+    this.#modelEnumeration = enumeration
+    const models = (await this.readModels()).map((model) => modelInfo(provider, model))
+    enumeration.names = new Map(models.map(({ id, name }) => [id, name]))
+    enumeration.expiresAt = this.now() + MODEL_ENUMERATION_TTL_MS
+    return models
   }
 
   async resolveModel(provider, model, signal) {
     const { name } = this.spec
     throwIfAborted(signal, name)
-    const match = (await this.listModels(provider)).find(({ id }) => id === model)
+    const enumeration = this.#modelEnumeration
+    const names = enumeration?.provider === provider && enumeration?.expiresAt > this.now()
+      ? enumeration.names
+      : undefined
+    const listedName = names?.get(model)
+    names?.delete(model)
+    const match = listedName === undefined
+      ? (await this.readModels()).find(({ id }) => id === model)
+      : { id: model, name: listedName }
     throwIfAborted(signal, name)
     if (!match) throw unknownModel(name)
-    return match
+    return modelInfo(provider, match)
   }
 
   async *stream(options) {

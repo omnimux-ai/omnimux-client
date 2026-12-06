@@ -49,8 +49,9 @@ import { listSessionModels } from '../catalog/session-models.js'
 import { createComposerListSync, PI_AI_NAMESPACE } from '../catalog/composer-sync.js'
 import { reconcileSubscriptionRoutes } from '../agents/llm-route-sync.js'
 import { getAgentCliCatalog, resolveVerifiedAgentCliCommand } from '../agents/local.js'
+import { probeAgentAuth } from '../agents/auth.js'
 import { AcpCliAdapter } from '../agents/acp-cli.js'
-import { ACP_CHAT_AGENTS, isCliChatEnabled } from '../agents/cli-chat-settings.js'
+import { ACP_CHAT_AGENTS, hasAcpChatAuthorization, isCliChatEnabled } from '../agents/cli-chat-settings.js'
 import { SettingsConfig } from '../settings/schema.js'
 import { readScenarioSettings } from '../settings/runtime-mode.js'
 import { mountHubHttp } from './http.js'
@@ -186,12 +187,18 @@ export function apply(ctx, config = {}) {
   ctx.inject?.(['llm', 'settings'], (child) => {
     if (typeof child.llm?.registerAdapter !== 'function') return
     for (const spec of ACP_CHAT_AGENTS) {
+      const canUseChat = async () => {
+        if (!isCliChatEnabled(await readScenarioSettings(child.settings), spec.id)) return false
+        const auth = spec.allowUnverifiedAuth ? undefined : await probeAgentAuth(spec.id)
+        return hasAcpChatAuthorization(spec, auth)
+      }
       child.llm.registerAdapter([spec.providerId], new AcpCliAdapter({
         spec,
-        listModels: async () => isCliChatEnabled(await readScenarioSettings(child.settings), spec.id)
-          ? getAgentCliCatalog(spec.id)
-          : [],
-        resolveCommand: () => resolveVerifiedAgentCliCommand(spec.id),
+        listModels: async () => (await canUseChat()) ? getAgentCliCatalog(spec.id) : [],
+        async resolveCommand() {
+          if (!(await canUseChat())) throw new Error(`${spec.name} chat is unavailable. Reconnect the CLI in Settings.`)
+          return resolveVerifiedAgentCliCommand(spec.id)
+        },
       }))
     }
   })

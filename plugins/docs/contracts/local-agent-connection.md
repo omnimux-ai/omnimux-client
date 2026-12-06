@@ -44,8 +44,8 @@ Cursor Agent、Antigravity CLI 和 Grok Build 的登录由厂商 CLI 完成。ma
 | Antigravity CLI | `agy acp --login` | `agy acp` |
 | Grok Build | `grok login` | `grok agent stdio` |
 
-探测检查厂商程序的身份。只有别名指向已识别的 Grok 可执行文件时才接受 `agent`，并沿用 `GROK_HOME`。厂商 CLI 保管授权，`subscription.usesLocalCli` 表示该品牌具备本机聊天适配器，`routeConfigured` 表示已启用线路。主聊天的 `connected` 来自 DSH 会话目录。
+探测检查厂商程序的身份。只有别名指向已识别的 Grok 可执行文件时才接受 `agent`，并沿用 `GROK_HOME`。手动登录命令也使用已验证的绝对路径和启动配置。厂商 CLI 保管授权，`subscription.usesLocalCli` 表示该品牌具备本机聊天适配器，`routeConfigured` 表示已启用线路。新品牌的连接和主聊天目录均检查 CLI 授权与可用模型。
 
-接入同类 CLI 时，在品牌能力表声明可执行文件、授权和 ACP 参数，复用 Host 的文本适配器。模型目录由当前 CLI 会话报告，显式模型在发送前核对。断开线路保留厂商登录和独立的文字工具设置。旧档案的 Qwen 连接继续有效。 [品牌能力](../../plugins/omnimux/src/agents/cli-registry.js) [ACP 适配器](../../plugins/omnimux/src/agents/acp-cli.js)
+接入同类 CLI 时，在品牌能力表声明可执行文件、授权和 ACP 参数，复用 Host 的文本适配器。模型目录由当前 CLI 会话报告，同一次枚举复用已读取的模型记录。实际发送前开启新会话核对模型。首次引导或设置页中已下架的显式模型保留为不可选状态，提交时返回 422，用户可重选。断开线路只移除主聊天的模型。旧档案的 Qwen 连接继续有效。 [品牌能力](../../plugins/omnimux/src/agents/cli-registry.js) [ACP 适配器](../../plugins/omnimux/src/agents/acp-cli.js)
 
 从仓库根运行 `corepack pnpm --filter omnimux test` 验证启动、授权和连接状态。 [启动回归验收](../../../specs/fix-cli-launch-composer-readiness.spec.md#验收) [品牌接入验收](../../../specs/local-cli-brand-parity.spec.md#验收)

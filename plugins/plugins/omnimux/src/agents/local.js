@@ -130,6 +130,8 @@ export function isSafeAgentModel(model) {
 
 const MODEL_CACHE_TTL_MS = 5 * 60 * 1000
 const CODEX_MODELS_MAX_BUFFER = 8 * 1024 * 1024
+const VERSION_CACHE_LIMIT = 64
+const versionCacheByRunner = new WeakMap()
 
 function resolveCliLaunch(bin, options) {
   const binPath = options.binPath || resolveBinPath(bin, options)
@@ -215,8 +217,7 @@ export function createAgentModelResolver({ now = Date.now, ttlMs = MODEL_CACHE_T
   async function resolveDetails(id, options = {}) {
     const command = options.command || await resolveVerifiedAgentCliCommand(id, options)
     if (!command) return EMPTY_AGENT_DETAILS
-    const profile = getKnownAgent(id)?.profileEnv ?? []
-    const key = JSON.stringify([id, command.bin, command.version, command.env.HOME, command.env.PATH, ...profile.map((name) => command.env[name])])
+    const key = launchContextKey(id, command)
     if (!options.refresh) {
       const inFlight = pending.get(key)
       if (inFlight) return inFlight
@@ -271,16 +272,70 @@ async function probeAgentVersion({ bin, env }, run, versionPattern) {
   }
 }
 
+/** File identity is part of model and version cache reuse, independent of a vendor's version string. */
+function launchContextKey(id, command) {
+  const { HOME, PATH, USERPROFILE, HOMEDRIVE, HOMEPATH } = command.env
+  const profile = (getKnownAgent(id)?.profileEnv ?? []).map((name) => command.env[name])
+  return JSON.stringify([id, command.bin, command.fingerprint, command.version, HOME, PATH, USERPROFILE, HOMEDRIVE, HOMEPATH, ...profile])
+}
+
+async function binaryFingerprint(bin, fsImpl) {
+  if (!path.isAbsolute(bin) || typeof fsImpl.promises?.stat !== 'function') return ''
+  try {
+    const stat = await fsImpl.promises.stat(bin, { bigint: true })
+    if (!stat.isFile()) return ''
+    return [stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs, stat.ctimeNs].join(':')
+  } catch {
+    return ''
+  }
+}
+
+async function probeResolvedAgentVersion(agent, command, run, fsImpl) {
+  const fingerprint = await binaryFingerprint(command.bin, fsImpl)
+  if (!fingerprint) return { probe: await probeAgentVersion(command, run, agent.versionPattern), fingerprint }
+
+  let cache = versionCacheByRunner.get(run)
+  if (!cache) {
+    cache = new Map()
+    versionCacheByRunner.set(run, cache)
+  }
+  const key = launchContextKey(agent.id, command)
+  const entry = cache.get(key)
+  if (entry?.fingerprint === fingerprint && entry.expiresAt > Date.now()) {
+    return { probe: await entry.promise, fingerprint }
+  }
+
+  // Share verification across scan, auth, model catalog, and first execution.
+  // A binary swap during --version cannot authorize the replacement.
+  const next = { fingerprint, expiresAt: Infinity, promise: null }
+  next.promise = (async () => {
+    const probe = await probeAgentVersion(command, run, agent.versionPattern)
+    if (await binaryFingerprint(command.bin, fsImpl) !== fingerprint) {
+      if (cache.get(key) === next) cache.delete(key)
+      return MISSING_AGENT
+    }
+    next.expiresAt = Date.now() + (probe.installed ? MODEL_CACHE_TTL_MS : PROBE_TIMEOUT_MS)
+    return probe
+  })()
+  cache.delete(key)
+  cache.set(key, next)
+  if (cache.size > VERSION_CACHE_LIMIT) cache.delete(cache.keys().next().value)
+  return { probe: await next.promise, fingerprint }
+}
+
 async function inspectLocalAgent(agent, run, options) {
   for (const candidate of [agent.bin, agent.alias].filter(Boolean)) {
     if (candidate !== agent.bin && options.binPath) continue
     const { binPath, bin, env } = resolveCliLaunch(candidate, options)
-    if (agent.versionPattern && !binPath) continue
+    if (agent.versionPattern && !path.isAbsolute(binPath)) continue
     if (candidate !== agent.bin && !agent.aliasTarget.test(path.basename(bin))) continue
     const command = { bin, env }
-    const probe = await probeAgentVersion(command, run, agent.versionPattern)
+    const { probe, fingerprint } = await probeResolvedAgentVersion(agent, command, run, options.fsImpl ?? fs)
     if (!probe.installed) continue
-    if (agent.versionPattern) command.version = probe.version
+    if (agent.versionPattern) {
+      command.version = probe.version
+      command.fingerprint = fingerprint
+    }
     return { probe, command: binPath ? command : null }
   }
   return { probe: MISSING_AGENT, command: null }

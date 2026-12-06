@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { EventEmitter } from 'node:events'
+import { execFileSync } from 'node:child_process'
 import { describe, it } from 'node:test'
 import { launchAgentLogin, probeAgentAuth } from './auth.js'
 
@@ -600,9 +601,59 @@ describe('CLI-owned vendor login', () => {
     })
   })
 
-  it('offers the vendor terminal command on platforms without the macOS opener', async () => {
-    const result = await launchAgentLogin('antigravity', { platform: 'win32' })
-    assert.deepEqual(result, { ok: false, error: 'unsupported-platform', manualCommand: 'agy acp --login' })
+  it('prints an executable Linux command for an agent-only Grok alias and its actual profile', { skip: process.platform === 'win32' }, async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "omnimux login's "))
+    try {
+      const vendor = path.join(home, 'grok-build')
+      fs.writeFileSync(vendor, '#!/bin/sh\nprintf "%s\\n" "$1" "$HOME" "$PWD" "$PATH" "$GROK_HOME" "${OMNIMUX_TEST_PRIVATE:-unset}"\n', { mode: 0o700 })
+      fs.symlinkSync(vendor, path.join(home, 'agent'))
+      const env = { HOME: home, PATH: home + ':/usr/bin:/bin', GROK_HOME: "profile's $(printf interpreted)", OMNIMUX_TEST_PRIVATE: 'fixture-private-value' }
+      const result = await launchAgentLogin('grok', {
+        env, platform: 'linux',
+        run: async (bin, args) => {
+          assert.equal(bin, fs.realpathSync(vendor))
+          assert.deepEqual(args, ['--version'])
+          return { stdout: 'grok 1.0.104 (fixture)' }
+        },
+      })
+      assert.equal(result.error, 'unsupported-platform')
+      assert.ok(result.manualCommand.includes('grok-build'))
+      assert.ok(!result.manualCommand.includes(env.OMNIMUX_TEST_PRIVATE))
+      const command = result.manualCommand + '; printf "%s\\n" "$HOME" "$GROK_HOME" "$PATH"'
+      const output = execFileSync('/bin/sh', ['-c', command], {
+        encoding: 'utf8', env: { HOME: '/tmp', PATH: '/usr/bin:/bin', GROK_HOME: 'old-profile' },
+      }).trimEnd().split('\n')
+      assert.deepEqual(output.slice(0, 2), ['login', home])
+      assert.equal(fs.realpathSync(output[2]), fs.realpathSync(home))
+      assert.equal(output[3].split(':')[0], fs.realpathSync(home))
+      assert.deepEqual(output.slice(4), [env.GROK_HOME, 'unset', '/tmp', 'old-profile', '/usr/bin:/bin'])
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it('quotes the actual Windows executable and profile and restores the PowerShell environment', async () => {
+    const home = path.join(HOME, "worker's $profile")
+    const alias = path.join(home, 'agent.exe')
+    const vendor = path.join(home, "grok-build's.exe")
+    const env = { HOME: home, PATH: home, USERPROFILE: home, GROK_HOME: "account's ${HOME} owner’s profile", OMNIMUX_TEST_PRIVATE: 'fixture-private-value' }
+    const fsImpl = { ...virtualFs([[alias, '']]), realpathSync: () => vendor }
+    const result = await launchAgentLogin('grok', {
+      env, fsImpl, platform: 'win32',
+      run: async (bin, args) => {
+        assert.equal(bin, vendor)
+        assert.deepEqual(args, ['--version'])
+        return { stdout: 'grok 1.0.104 (fixture)' }
+      },
+    })
+    const quote = (value) => "'" + value.replaceAll("'", "''") + "'"
+    assert.equal(result.error, 'unsupported-platform')
+    assert.ok(result.manualCommand.includes('& ' + quote(vendor) + " 'login'"))
+    assert.ok(result.manualCommand.includes("'account''s ${HOME} owner’’s profile'"))
+    assert.ok(result.manualCommand.includes('Push-Location -LiteralPath ' + quote(home)))
+    assert.match(result.manualCommand, /finally/)
+    assert.match(result.manualCommand, /Pop-Location/)
+    assert.ok(!result.manualCommand.includes(env.OMNIMUX_TEST_PRIVATE))
   })
 
   it('keeps the verified Grok binary and configured profile in the visible login terminal', async () => {

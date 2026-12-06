@@ -5,7 +5,7 @@ import path from 'node:path'
 import { describe, it } from 'node:test'
 import { spawn } from 'node:child_process'
 import { getAcpAgent } from './cli-registry.js'
-import { agentTextCommand, getAgentCliAccount, getAgentCliCatalog, isSafeAgentModel, probeAgentBin, probeLocalAgent, resolveBinPath, resolveVerifiedAgentCliCommand, runAgentText, scanLocalAgents } from './local.js'
+import { agentTextCommand, createAgentModelResolver, getAgentCliAccount, getAgentCliCatalog, isSafeAgentModel, probeAgentBin, probeLocalAgent, resolveBinPath, resolveVerifiedAgentCliCommand, runAgentText, scanLocalAgents } from './local.js'
 
 describe('resolveBinPath with a minimal GUI PATH', () => {
   it('finds nvm and kimi user-bin installs outside process PATH', () => {
@@ -316,4 +316,65 @@ describe('brand-specific CLI identity', () => {
     assert.equal(output, 'vendor response')
     assert.deepEqual(scans, ['/fixture/signed-in', '/fixture/signed-out', '/fixture/signed-in'])
   })
+})
+
+it('shares concurrent verified launches and rechecks a replaced binary in the same location', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omnimux-cli-version-'))
+  try {
+    const file = path.join(home, 'grok')
+    fs.writeFileSync(file, 'grok 1.0.104', { mode: 0o700 })
+    const options = { home, platform: 'darwin', env: { HOME: home, PATH: home, GROK_HOME: path.join(home, 'one') } }
+    let calls = 0
+    const run = async (bin, args) => {
+      assert.equal(bin, fs.realpathSync(file))
+      assert.deepEqual(args, ['--version'])
+      calls++
+      return { stdout: await fs.promises.readFile(bin, 'utf8') }
+    }
+    const discover = (opts) => resolveVerifiedAgentCliCommand('grok', { ...opts, run })
+    await Promise.all([
+      probeLocalAgent('grok', run, options),
+      discover(options),
+      discover(options),
+    ])
+    assert.equal(calls, 1)
+    assert.ok(await discover(options))
+    assert.equal(calls, 1)
+    assert.ok(await discover({ ...options, env: { ...options.env, GROK_HOME: path.join(home, 'two') } }))
+    assert.equal(calls, 2)
+
+    const modified = path.join(home, 'replacement')
+    fs.writeFileSync(modified, 'fake 1.0.104', { mode: 0o700 })
+    const originalMtime = fs.statSync(file).mtime
+    fs.utimesSync(modified, originalMtime, originalMtime)
+    fs.renameSync(modified, file)
+    assert.deepEqual(await Promise.all([discover(options), discover(options)]), [null, null])
+    assert.equal(calls, 3)
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true })
+  }
+})
+
+it('refreshes the model catalog when a replacement reports the same version', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omnimux-cli-model-version-'))
+  try {
+    const file = path.join(home, 'grok')
+    fs.writeFileSync(file, '', { mode: 0o700 })
+    const options = {
+      platform: 'darwin', env: { HOME: home, PATH: home },
+      run: async () => ({ stdout: 'grok 1.0.104' }),
+    }
+    let calls = 0
+    const resolver = createAgentModelResolver({ probe: async () => [{ id: 'model-' + ++calls }] })
+    assert.deepEqual(await resolver.resolve('grok', options), [{ id: 'model-1' }])
+    assert.deepEqual(await resolver.resolve('grok', options), [{ id: 'model-1' }])
+
+    const replacement = path.join(home, 'replacement')
+    fs.writeFileSync(replacement, '', { mode: 0o700 })
+    fs.renameSync(replacement, file)
+    assert.deepEqual(await resolver.resolve('grok', options), [{ id: 'model-2' }])
+    assert.equal(calls, 2)
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true })
+  }
 })

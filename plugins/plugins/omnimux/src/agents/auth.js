@@ -4,7 +4,7 @@ import os from 'node:os'
 import { execFile, spawn } from 'node:child_process'
 import { promisify, stripVTControlCharacters } from 'node:util'
 import { getAgentCliAccount, resolveAgentCliCommand, resolveVerifiedAgentCliCommand } from './local.js'
-import { CLI_PROFILE_ENV, getAgentLoginCommand, getKnownAgent } from './cli-registry.js'
+import { CLI_PROFILE_ENV, getKnownAgent } from './cli-registry.js'
 import { resolveKimiCodeHome } from './cli-credential-import.js'
 
 const execFileAsync = promisify(execFile)
@@ -321,6 +321,42 @@ export function buildLoginScript(agent, launch = resolveAgentCliCommand(agent.id
   ].join('\n')
 }
 
+function quotePowerShell(value) {
+  return "'" + String(value).replace(/['\u2018-\u201b]/gu, '$&$&') + "'"
+}
+
+function manualLoginCommand(agent, launch, parts, platform) {
+  const profileVariables = agent.profileEnv ?? []
+  const keys = ['HOME', 'PATH', ...(platform === 'win32' ? ['USERPROFILE', 'HOMEDRIVE', 'HOMEPATH'] : []), ...profileVariables]
+  const entries = keys.map((name) => [name, launch.env[name]])
+  if (platform !== 'win32') {
+    // A subshell keeps profile, environment and working directory changes local.
+    const setup = entries.map(([name, value]) => typeof value === 'string'
+      ? 'export ' + name + '=' + quoteShell(value)
+      : 'unset ' + name)
+    const invocation = [launch.bin, ...parts.args].map(quoteShell).join(' ')
+    return '( ' + setup.join('; ') + '; cd ' + quoteShell(launch.env.HOME) + ' && ' + invocation + ' )'
+  }
+
+  // PowerShell script blocks share the process environment. Restore the exact
+  // previous values and location even when the vendor login is interrupted.
+  const values = entries.map(([name, value]) => quotePowerShell(name) + ' = '
+    + (typeof value === 'string' ? quotePowerShell(value) : '$null'))
+  const invocation = [launch.bin, ...parts.args].map(quotePowerShell).join(' ')
+  return [
+    '& { $launchEnv = @{ ' + values.join('; ') + ' }; $saved = @{};',
+    'function Set-LoginEnv($name, $value) { $target = \'Env:\' + $name;',
+    'if ($null -eq $value) { Remove-Item -LiteralPath $target -ErrorAction SilentlyContinue }',
+    'else { Set-Item -LiteralPath $target -Value $value -ErrorAction Stop } };',
+    'try { foreach ($name in $launchEnv.Keys) {',
+    '$saved[$name] = [Environment]::GetEnvironmentVariable($name, \'Process\');',
+    'Set-LoginEnv $name $launchEnv[$name] };',
+    'Push-Location -LiteralPath ' + quotePowerShell(launch.env.HOME) + ' -ErrorAction Stop;',
+    'try { & ' + invocation + ' } finally { Pop-Location }',
+    '} finally { foreach ($name in $saved.Keys) { Set-LoginEnv $name $saved[$name] } } }',
+  ].join(' ')
+}
+
 /**
  * Start one CLI's account sign-in. By default it runs in a detached background
  * pseudo-terminal so the browser/device hand-off works without opening
@@ -335,20 +371,16 @@ export async function launchAgentLogin(id, options = {}) {
   if (!agent) return { ok: false, error: 'unknown-agent' }
   if (!agent.login) return { ok: false, error: 'login-unsupported' }
   const platform = options.platform || process.platform
-  if (platform !== 'darwin') {
-    return {
-      ok: false, error: 'unsupported-platform',
-      ...(agent.login.mode === 'terminal' ? { manualCommand: getAgentLoginCommand(agent.id) } : {}),
-    }
-  }
+  if (platform !== 'darwin' && agent.login.mode !== 'terminal') return { ok: false, error: 'unsupported-platform' }
   const parts = commandParts(agent.login)
   if (!parts) return { ok: false, error: 'login-unsupported' }
+  const launch = await resolveVerifiedAgentCliCommand(agent.id, { ...options, allowUnresolved: true })
+  if (!launch) return { ok: false, error: 'agent-not-installed' }
+  if (platform !== 'darwin') return { ok: false, error: 'unsupported-platform', manualCommand: manualLoginCommand(agent, launch, parts, platform) }
   const mode = agent.login.mode === 'terminal' || options.mode === 'terminal' || process.env.OMNIMUX_CLI_LOGIN_MODE === 'terminal'
     ? 'terminal'
     : 'background'
   const fsImpl = options.fsImpl || fs
-  const launch = await resolveVerifiedAgentCliCommand(agent.id, { ...options, allowUnresolved: true })
-  if (!launch) return { ok: false, error: 'agent-not-installed' }
   const home = launch.env.HOME
   const scriptDir = options.scriptDir || path.join(os.tmpdir(), 'omnimux-agent-login')
 

@@ -6,6 +6,10 @@ export function acpAgentForProvider(providerId) {
   return ACP_CHAT_AGENTS.find((agent) => agent.providerId === providerId)
 }
 
+export function hasAcpChatAuthorization(spec, auth) {
+  return spec.allowUnverifiedAuth === true || auth?.state === 'signed-in'
+}
+
 /** A connection is an OmniMux preference. The CLI still owns authorization. */
 export function isCliChatEnabled(settings, agentId) {
   if (agentId === 'qwen') return settings?.qwenCliConnected === true

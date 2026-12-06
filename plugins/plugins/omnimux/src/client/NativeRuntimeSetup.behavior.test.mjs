@@ -102,7 +102,7 @@ const stub = {
   InputField: ({ value, onChange, type = 'text', suffix: _suffix, ...rest }) => React.createElement('input', { ...rest, type, value, onChange }),
   DropdownSelect: ({ value, options, onChange, ...rest }) => React.createElement('select', {
     ...rest, value, onChange: (event) => onChange?.(event.target.value),
-  }, (options ?? []).map((option) => React.createElement('option', { key: option.value, value: option.value }, option.label))),
+  }, (options ?? []).map((option) => React.createElement('option', { key: option.value, value: option.value, disabled: option.disabled }, option.label))),
 }
 
 async function loadSetup() {
@@ -1179,6 +1179,47 @@ test('local CLI terminal sign-in keeps the saved tool and waits for an explicit 
     assert.deepEqual(connect.body, { id, requireComposer: true, composerOnly: true })
     assert.ok(byText(document, '重试连接'))
     assert.equal(document.querySelector('[data-kind="pending"]')?.textContent, '待连接')
+  } finally {
+    await act(async () => { root.unmount() })
+  }
+})
+
+test('rescan during onboarding preserves the withdrawn CLI choice until reselection', async () => {
+  const oldChoice = 'onboarding-picked-model'
+  const retained = 'still-available-model'
+  const row = {
+    id: 'cursor', name: 'Cursor Agent', installed: true, auth: { state: 'signed-in', loginSupported: true },
+    models: [oldChoice, retained], modelsSource: 'live',
+    subscription: { supported: false, usesLocalCli: true, connected: false },
+  }
+  const calls = installFetch({
+    onAgentsRequest: () => Response.json({ agents: [row] }),
+    onAgentSelect: () => Response.json({ ok: false, error: 'composer-model-unavailable' }, { status: 422 }),
+  })
+  const value = { runtimeAgentId: 'cursor' }
+  const noop = () => {}
+  let verified = false
+  const { document, root } = await mountElement(React.createElement(AgentPanel, {
+    t, value, scope: createScope(value), busy: false, active: true, onVerified: () => { verified = true },
+    error: '', notice: '', setError: noop, setNotice: noop, setBusy: noop,
+  }))
+  try {
+    const select = document.querySelector('#omx-agent-model-cursor')
+    await act(async () => {
+      select.value = oldChoice
+      select.dispatchEvent(new window.Event('change', { bubbles: true }))
+    })
+    row.models = [retained]
+    await click(byText(document, '扫描'))
+    assert.equal(select.value, oldChoice)
+    assert.equal([...select.options].find((option) => option.value === oldChoice)?.disabled, true)
+    const action = document.querySelector('[data-agent-footer-primary="continue"]')
+    assert.equal(action?.disabled, false)
+    await click(action)
+    const saving = calls.find((call) => call.path === '/omnimux/agents/select' && !call.body.checkOnly)
+    assert.equal(saving?.body.model, oldChoice, JSON.stringify(calls))
+    assert.equal(saving.body.onboarding, true)
+    assert.equal(verified, false)
   } finally {
     await act(async () => { root.unmount() })
   }
