@@ -2300,7 +2300,7 @@ test('SM2: private Bot startTask stamps privacyScoped and private visibility on 
       async observeSession(id) {
         const s = sessions.get(id)
         if (!s) throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
-        return { ...structuredClone(s), source: 'live', inheritedEventCount: 0, [Symbol.dispose]() {} }
+        return { ...structuredClone(s), source: 'live', inheritedEventCount: 0 }
       },
     },
     sessionController: {
@@ -2320,8 +2320,8 @@ test('SM2: private Bot startTask stamps privacyScoped and private visibility on 
   const scheduler = createScheduler(ctx, {
     dshHome,
     getState: () => state,
-    botOf: id => state.bots[id],
-    chatOf: id => state.bots[id]?.sessionId,
+    botOf: id => (id === 'bot-priv' ? state.bots['bot-priv'] : undefined),
+    chatOf: id => (id === 'bot-priv' ? state.bots['bot-priv']?.sessionId : undefined),
     teamDirOf: () => teamDir,
     inputBlocked: () => false,
   })
@@ -2332,7 +2332,7 @@ test('SM2: private Bot startTask stamps privacyScoped and private visibility on 
     getState: () => state,
     commitState: async (next) => { Object.assign(state, next) },
     ownerOf: sid => (sid === 'sess-priv' ? { bot: state.bots['bot-priv'], foreground: true } : undefined),
-    botOf: id => state.bots[id],
+    botOf: id => (id === 'bot-priv' ? state.bots['bot-priv'] : undefined),
     scheduler,
     getTeamDir: () => teamDir,
     getDataRoots: () => [dshHome],

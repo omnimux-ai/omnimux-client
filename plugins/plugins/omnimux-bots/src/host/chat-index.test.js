@@ -690,8 +690,8 @@ test('SM2: chat-index ownerOfSession defense-in-depth excludes foreign private B
   }, {
     dshHome,
     getState: () => state,
-    botOf: id => state.bots[id],
-    roomOf: id => state.rooms[id],
+    botOf: id => (id === 'pub' ? state.bots.pub : undefined),
+    roomOf: () => undefined,
     isBotSession: sid => sessions.has(sid),
     // Simulate stale partsOf accidentally returning a foreign private session
     partsOf: () => [

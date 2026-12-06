@@ -641,7 +641,9 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
   }
 
   const dict = locale === 'en' ? ui.en : ui.zh
-  const translate = (key, params = {}) => String(dict[key] ?? ui.en[key] ?? key).replace(/\{(\w+)\}/g, (_, k) => params[k] ?? '')
+  const dictMap = new Map(Object.entries(dict))
+  const enMap = new Map(Object.entries(ui.en))
+  const translate = (key, params = {}) => String(dictMap.get(key) ?? enMap.get(key) ?? key).replace(/\{(\w+)\}/g, (_, k) => params[k] ?? '')
 
   function App() {
     const useBots = sel => sel(React.useSyncExternalStore(client.subscribe, client.getSnapshot))
@@ -2967,10 +2969,7 @@ test('M5 BotFormModal enforces dedicated workDir, extraDirs/main disable, and ne
   const extraInput = dialog.querySelector('input[placeholder="输入附加目录绝对路径"]')
   const addDirBtn = [...dialog.querySelectorAll('button')].find(b => b.textContent.trim() === '添加目录')
   const setVal = (el, val) => {
-    const proto = el.tagName === 'TEXTAREA' ? h.dom.window.HTMLTextAreaElement.prototype : h.dom.window.HTMLInputElement.prototype
-    const setter = Object.getOwnPropertyDescriptor(proto, 'value').set
-    setter.call(el, val)
-    el.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }))
+    typeInto(h.dom.window, el, val)
     el.dispatchEvent(new h.dom.window.Event('change', { bubbles: true }))
   }
 
