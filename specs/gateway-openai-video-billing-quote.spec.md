@@ -29,3 +29,21 @@
 1. 若 `gateway-contract.js` 误放行 `openai_video` 下不支持的操作（如 `video_edit`、`video_extend`、`end_frame`）或变体错误继承了 `contract.operations` 的宽 `max` / `parameters`，新增的 fail-closed 契约单测将直接失败。
 2. 若对 `seedance-openai-catalog.json`（SHA-256 `d17280e6cd992700aa9f3694671c918240cd65ea8609f72a603618840ab9c643`）或实时 `https://omnimux.ai/api/pricing` 运行 `normalizePricingPayload → buildModelCatalog → gatewayPricingBlock → guardSubmit → executeOmnimuxVideo` 时，仍出现 28 变体丢失、`≤1 图` 退化、`Seedance 2.5` 退化为 raw ID `seedance-2-5`、53 个可报价模型未出价/区间或误报 `0 积分`，说明适配不完整。
 3. 若修改破坏了旧有随包快照门禁（`verify:model-contracts`、`verify:group-pricing`、`verify:cross-plugin-models`、`catalog:snapshot:check`、`test:gates`），对应 CI 门禁将直接报错阻断合入。
+
+## 回归验证
+
+### 分层报价负倍率拒算与折前单价展示（pricing-calculator）
+
+- 输入范围：包含 `fixed` / `linear` / `tiered` / `token` 的 `billing_quote`，覆盖正常倍率、显式负倍率（`-1` / `-0.5`）及带折扣的 `tiered` 分组（如 `gpt-image-2.6@vip`，倍率 `0.5`，2K 基准价 `0.039 USD`、组价 `0.0195 USD`）。
+- 性质：显式或快照中出现负数倍率时 `resolveBillingQuote` / `gatewayPricingBlock` 必须 fail-closed（`pointsEstimate === null` 且 `tokenRates` 不落回原组），`describeModelBilling` 在展示 `分组倍率 ×ratio` 前只将未折算 `base_usd` 标为 `网关单价`。
+- 属性用例：`plugins/plugins/omnimux/src/catalog/pricing-calculator.test.js`
+- 撤回后失败：撤回 `plugins/plugins/omnimux/src/catalog/pricing-calculator.js` 至 `d44c7107` 后运行 `node --test plugins/plugins/omnimux/src/catalog/pricing-calculator.test.js`，`resolves all 5 structured billing_quote kinds, dimensions, group fallbacks, and fixed(0)` 第 254 行断言失败：实际输出 `'按张计费，网关单价 0.0195 USD/张，线路「vip」分组倍率 ×0.5 ≈ 0.2 积分/张'`，预期 `'按张计费，网关单价 0.039 USD/张，线路「vip」分组倍率 ×0.5 ≈ 0.2 积分/张'`（7 passed=6, failed=1，退出码 1）。
+- 恢复后通过：恢复修复并重跑 `node --test plugins/plugins/omnimux/src/catalog/pricing-calculator.test.js`，7/7 全通过（含负数倍率 `fixed` / `tiered` / `token` 全量 fail-closed 断言），退出码 0。
+
+### 必填空枚举视频变体 fail-closed（gateway-contract）
+
+- 输入范围：挂在 `effective_video.groups` 下、使用 `openai_video` 协议且参数声明 `type: 'enum', required: true, enum: []`（无 `fixed`）的畸形视频变体。
+- 性质：`effectiveVideoOperations()` 必须在过滤参数阶段识别无有效枚举域的必填 `enum` 并整条丢弃该变体，不得静默保留无该必填参数的伪可执行操作。
+- 属性用例：`plugins/plugins/omnimux/src/catalog/gateway-video-group-contract.test.js`
+- 撤回后失败：撤回 `plugins/plugins/omnimux/src/catalog/gateway-contract.js` 至 `d44c7107` 后运行 `node --test plugins/plugins/omnimux/src/catalog/gateway-video-group-contract.test.js`，`seedance openai_video fixture retains all multimodal operations, inherits upload limits, rejects unsupported lanes, and submits /v1/videos bodies` 第 528 行断言失败：实际 `[ 'first_frame', 'first_frame', 'first_last_frame', 'text_to_video', 'video_multi_ref' ]` 泄漏了畸形 `first_frame` 变体（passed=7, failed=1，退出码 1）。
+- 恢复后通过：恢复修复并重跑 `node --test plugins/plugins/omnimux/src/catalog/gateway-video-group-contract.test.js`，8/8 全通过，退出码 0。

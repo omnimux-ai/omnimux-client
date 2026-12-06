@@ -80,8 +80,6 @@ test('② every listed line and price equals the snapshot item by item', () => {
           group.pricing.pointsEstimate ?? null,
           estimatePointsFromGateway({
             billing: model.billing,
-            billingQuote: model.billingQuote,
-            wireGroup: group.wireGroup,
             billingMode: gatewayBillingMode(model),
             groupRatio: ratios[group.wireGroup],
           }) ?? null,

@@ -38,16 +38,8 @@ function makeTestMp4(durationSec = 3) {
 }
 
 function makeTestMp3(frameCount = 100) {
-  const frameBytes = 417
-  const buf = Buffer.alloc(frameCount * frameBytes)
-  for (let i = 0; i < frameCount; i += 1) {
-    const offset = i * frameBytes
-    buf[offset] = 0xff
-    buf[offset + 1] = 0xfb
-    buf[offset + 2] = 0x90
-    buf[offset + 3] = 0x00
-  }
-  return buf
+  const frame = Buffer.concat([Buffer.from([0xff, 0xfb, 0x90, 0x00]), Buffer.alloc(413)])
+  return Buffer.concat(Array.from({ length: frameCount }, () => frame))
 }
 
 const TEST_MP4 = makeTestMp4(3)
