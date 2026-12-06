@@ -58,7 +58,7 @@ function isSafeLinkUrl(rawUrl) {
   return /^https?:\/\/\S+$/i.test(trimmed)
 }
 
-function renderTextWithMentions(text, members, keyPrefix) {
+function renderTextWithMentions(text, members, keyPrefix, zeroEchoHint) {
   const value = String(text ?? '')
   if (!value) return null
   const spans = mentionSpans(value, members)
@@ -71,7 +71,12 @@ function renderTextWithMentions(text, members, keyPrefix) {
       nodes.push(<Fragment key={`${keyPrefix}-t-${i}`}>{value.slice(cursor, span.start)}</Fragment>)
     }
     nodes.push(
-      <mark key={`${keyPrefix}-m-${i}`} className="omx-room-mention">
+      <mark
+        key={`${keyPrefix}-m-${i}`}
+        className="omx-room-mention"
+        data-zero-echo={zeroEchoHint ? 'true' : undefined}
+        title={zeroEchoHint || undefined}
+      >
         {value.slice(span.start, span.end)}
       </mark>,
     )
@@ -85,7 +90,7 @@ function renderTextWithMentions(text, members, keyPrefix) {
 
 const INLINE_TOKEN_RE = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[[^\]\n]+\]\(([^)\s]+)\))/g
 
-function renderInlineMarkdown(text, members, keyPrefix) {
+function renderInlineMarkdown(text, members, keyPrefix, zeroEchoHint) {
   const source = String(text ?? '')
   if (!source) return null
   const out = []
@@ -97,7 +102,7 @@ function renderInlineMarkdown(text, members, keyPrefix) {
     if (match.index > lastIndex) {
       out.push(
         <Fragment key={`${keyPrefix}-p-${tokenIdx}`}>
-          {renderTextWithMentions(source.slice(lastIndex, match.index), members, `${keyPrefix}-pm-${tokenIdx}`)}
+          {renderTextWithMentions(source.slice(lastIndex, match.index), members, `${keyPrefix}-pm-${tokenIdx}`, zeroEchoHint)}
         </Fragment>,
       )
     }
@@ -107,13 +112,13 @@ function renderInlineMarkdown(text, members, keyPrefix) {
     } else if (token.startsWith('**') && token.endsWith('**')) {
       out.push(
         <strong key={`${keyPrefix}-b-${tokenIdx}`}>
-          {renderTextWithMentions(token.slice(2, -2), members, `${keyPrefix}-bm-${tokenIdx}`)}
+          {renderTextWithMentions(token.slice(2, -2), members, `${keyPrefix}-bm-${tokenIdx}`, zeroEchoHint)}
         </strong>,
       )
     } else if (token.startsWith('*') && token.endsWith('*')) {
       out.push(
         <em key={`${keyPrefix}-i-${tokenIdx}`}>
-          {renderTextWithMentions(token.slice(1, -1), members, `${keyPrefix}-im-${tokenIdx}`)}
+          {renderTextWithMentions(token.slice(1, -1), members, `${keyPrefix}-im-${tokenIdx}`, zeroEchoHint)}
         </em>,
       )
     } else if (token.startsWith('[')) {
@@ -136,14 +141,15 @@ function renderInlineMarkdown(text, members, keyPrefix) {
   if (lastIndex < source.length) {
     out.push(
       <Fragment key={`${keyPrefix}-rest`}>
-        {renderTextWithMentions(source.slice(lastIndex), members, `${keyPrefix}-rm`)}
+        {renderTextWithMentions(source.slice(lastIndex), members, `${keyPrefix}-rm`, zeroEchoHint)}
       </Fragment>,
     )
   }
   return out
 }
 
-export function renderSafeMarkdown(text, members = []) {
+export function renderSafeMarkdown(text, members = [], options = {}) {
+  const zeroEchoHint = typeof options?.zeroEchoHint === 'string' && options.zeroEchoHint ? options.zeroEchoHint : ''
   const source = String(text ?? '')
   if (!source) return null
   const lines = source.split(/\r?\n/)
@@ -177,7 +183,7 @@ export function renderSafeMarkdown(text, members = []) {
     const heading = /^(#{1,3})\s+(.+)$/.exec(line.trim())
     if (heading) {
       const level = heading[1].length
-      const content = renderInlineMarkdown(heading[2], members, `h-${keyCounter}`)
+      const content = renderInlineMarkdown(heading[2], members, `h-${keyCounter}`, zeroEchoHint)
       if (level === 1) blocks.push(<h3 key={`blk-${keyCounter++}`} className="omx-room-md-h">{content}</h3>)
       else if (level === 2) blocks.push(<h4 key={`blk-${keyCounter++}`} className="omx-room-md-h">{content}</h4>)
       else blocks.push(<h5 key={`blk-${keyCounter++}`} className="omx-room-md-h">{content}</h5>)
@@ -193,7 +199,7 @@ export function renderSafeMarkdown(text, members = []) {
       }
       blocks.push(
         <blockquote key={`blk-${keyCounter++}`} className="omx-room-quote">
-          {renderInlineMarkdown(quoteLines.join(' '), members, `q-${keyCounter}`)}
+          {renderInlineMarkdown(quoteLines.join(' '), members, `q-${keyCounter}`, zeroEchoHint)}
         </blockquote>,
       )
       continue
@@ -208,7 +214,7 @@ export function renderSafeMarkdown(text, members = []) {
       blocks.push(
         <ul key={`blk-${keyCounter++}`} className="omx-room-md-list">
           {items.map((item, idx) => (
-            <li key={idx}>{renderInlineMarkdown(item, members, `ul-${keyCounter}-${idx}`)}</li>
+            <li key={idx}>{renderInlineMarkdown(item, members, `ul-${keyCounter}-${idx}`, zeroEchoHint)}</li>
           ))}
         </ul>,
       )
@@ -224,7 +230,7 @@ export function renderSafeMarkdown(text, members = []) {
       blocks.push(
         <ol key={`blk-${keyCounter++}`} className="omx-room-md-list">
           {items.map((item, idx) => (
-            <li key={idx}>{renderInlineMarkdown(item, members, `ol-${keyCounter}-${idx}`)}</li>
+            <li key={idx}>{renderInlineMarkdown(item, members, `ol-${keyCounter}-${idx}`, zeroEchoHint)}</li>
           ))}
         </ol>,
       )
@@ -248,7 +254,7 @@ export function renderSafeMarkdown(text, members = []) {
         {paraLines.map((pl, idx) => (
           <Fragment key={idx}>
             {idx > 0 && <br />}
-            {renderInlineMarkdown(pl, members, `p-${keyCounter}-${idx}`)}
+            {renderInlineMarkdown(pl, members, `p-${keyCounter}-${idx}`, zeroEchoHint)}
           </Fragment>
         ))}
       </p>,
@@ -664,10 +670,26 @@ export function GroupChatView({
                   : speakerOf({ who: row.fromName ?? memberObj?.name ?? row.from, botId: row.from }))
             const mentions = mentionSpans(row.text ?? '', memberBots)
             const isZeroEcho = !isUser && !isSystem && row.route?.kind === 'visible' && mentions.length > 0
-            const isPassed = Boolean(row.passed || row.kind === 'passed')
-            const isStopped = row.kind === 'stopped'
+            const isPassed = Boolean(row.passed || row.kind === 'passed' || row.text === '[PASS]')
+            const isStopped = row.kind === 'stopped' || row.text === '[Stopped]'
             const isFailed = row.kind === 'failed' || Boolean(row.error)
             const timeStr = formatTime(row.ts)
+
+            if ((isPassed || isStopped) && !isFailed) {
+              return <li
+                key={row.seq ?? `row-${idx}`}
+                className="omx-room-event"
+                data-room-event={isPassed ? 'pass' : 'stopped'}
+                data-role={isUser ? 'user' : (isSystem ? 'system' : 'bot')}
+                data-seq={row.seq}
+              >
+                {memberObj && <BotAvatar bot={memberObj} size={14} />}
+                <span className="omx-room-event-text">
+                  {t(isPassed ? 'roomEventPassed' : 'roomEventStopped', { name: senderLabel })}
+                </span>
+                {timeStr && <time className="omx-room-msg-time">{timeStr}</time>}
+              </li>
+            }
 
             return <li
               key={row.seq ?? `row-${idx}`}
@@ -679,15 +701,12 @@ export function GroupChatView({
                 {memberObj && <BotAvatar bot={memberObj} size={18} />}
                 <strong className="omx-room-msg-author">{senderLabel}</strong>
                 {timeStr && <time className="omx-room-msg-time">{timeStr}</time>}
-                {isZeroEcho && <Badge size="sm" variant="neutral" className="omx-room-zero-echo">{t('zeroEchoBadge')}</Badge>}
                 {row.lateReply && <Badge size="sm" variant="info">{t('lateReplyBadge')}</Badge>}
-                {isPassed && <Badge size="sm" variant="neutral">{t('passedBadge')}</Badge>}
-                {isStopped && <Badge size="sm" variant="warning">{t('stopped')}</Badge>}
                 {isFailed && <Badge size="sm" variant="error">{t('failed')}</Badge>}
                 {isSystem && row.reason === 'goal' && <Badge size="sm" variant="brand">{t('goalLabel')}</Badge>}
               </div>
               <div className="omx-room-msg-body">
-                {renderSafeMarkdown(row.text ?? '', memberBots)}
+                {renderSafeMarkdown(row.text ?? '', memberBots, isZeroEcho ? { zeroEchoHint: t('zeroEchoHint') } : undefined)}
               </div>
             </li>
           })}

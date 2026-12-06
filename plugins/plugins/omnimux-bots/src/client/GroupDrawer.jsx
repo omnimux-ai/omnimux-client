@@ -3,6 +3,7 @@ import {
   Badge, Button, Divider, Drawer, DropdownSelect, EmptyState,
   IconButton, IconCloseOutline16, IconTrashOutline16, InputField, Tabs,
 } from 'dsh-ui-kit'
+import { hasDesktopFilePicker, requestFilePicker } from 'dsh-ui-kit/native-file-picker'
 import {
   IconChecklistOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -503,13 +504,35 @@ export function GroupDrawer({
           />
         </div>
 
-        <InputField
-          label={t('groupDir')}
-          placeholder={t('workDirPlaceholder')}
-          value={workDir}
-          disabled={readOnly || busyKey !== undefined}
-          onChange={event => setWorkDir(event.target.value)}
-        />
+        <div className="omx-bot-dir-add">
+          <div className="omx-bot-dir-input">
+            <InputField
+              label={t('groupDir')}
+              placeholder={t('workDirPlaceholder')}
+              value={workDir}
+              disabled={readOnly || busyKey !== undefined}
+              onChange={event => setWorkDir(event.target.value)}
+            />
+          </div>
+          {hasDesktopFilePicker() && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={readOnly || busyKey !== undefined}
+              onClick={() => {
+                void requestFilePicker(
+                  { kind: 'directory', multiple: false, prompt: t('groupDir') },
+                  async () => ({ ok: false, status: 503, body: { path: null } }),
+                ).then(res => {
+                  if (res?.ok && res.body?.path) setWorkDir(res.body.path)
+                })
+              }}
+            >
+              {t('browseFolder')}
+            </Button>
+          )}
+        </div>
 
         <div className="omx-bot-field">
           <span className="omx-bot-field-label">{t('extraDirs')}</span>

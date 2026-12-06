@@ -5,10 +5,11 @@ import * as primitives from "@deepseek-ai/dsh-client-ui-primitives";
 import { IconChevronDownOutline14 as ChevronDown } from "../icons/compat-icons.tsx";
 
 const Menu = primitives.Menu;
-import type { MenuItem } from "@deepseek-ai/dsh-client-ui-primitives";
+import type { MenuEntry, MenuItem } from "@deepseek-ai/dsh-client-ui-primitives";
 
 import { cx } from "../internal/cx.ts";
 import { resolveKitLocale } from "../internal/locale.ts";
+import { buildDropdownMenuEntries, filterDropdownOptions } from "./dropdown-model.ts";
 import css from "./DropdownSelect.module.css";
 
 export interface DropdownOption {
@@ -17,6 +18,9 @@ export interface DropdownOption {
   disabled?: boolean;
   icon?: ReactNode;
   danger?: boolean;
+  group?: string;
+  meta?: ReactNode;
+  searchText?: string;
 }
 
 export interface DropdownSelectProps {
@@ -29,6 +33,10 @@ export interface DropdownSelectProps {
   "aria-label"?: string;
   id?: string;
   align?: "start" | "end";
+  searchable?: boolean;
+  searchPlaceholder?: string;
+  emptyText?: string;
+  maxVisibleRows?: number;
 }
 
 /**
@@ -44,23 +52,35 @@ export function DropdownSelect({
   "aria-label": ariaLabel,
   id,
   align = "start",
+  searchable = false,
+  searchPlaceholder,
+  emptyText,
+  maxVisibleRows,
 }: DropdownSelectProps) {
-  const resolvedPlaceholder = placeholder ?? (resolveKitLocale() === "en" ? "Select" : "请选择");
+  const locale = resolveKitLocale();
+  const resolvedPlaceholder = placeholder ?? (locale === "en" ? "Select" : "请选择");
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
   const triggerRef = useRef<HTMLButtonElement>(null);
   const generatedId = useId();
   const triggerId = id ?? generatedId;
   const selected = options.find((option) => option.value === value);
-  const items = useMemo<MenuItem[]>(
-    () => options.map((option) => {
-      const item: MenuItem = { id: option.value, label: option.label };
+  const items = useMemo<MenuEntry[]>(() => {
+    const visibleOptions = searchable ? filterDropdownOptions(options, query) : options;
+    return buildDropdownMenuEntries(visibleOptions, (option) => {
+      const label = option.meta !== undefined ? (
+        <span className={css.optionRow}>
+          <span className={css.optionLabel}>{option.label}</span>
+          <span className={css.optionMeta}>{option.meta}</span>
+        </span>
+      ) : option.label;
+      const item: MenuItem = { id: option.value, label };
       if (option.disabled === true) item.disabled = true;
       if (option.icon !== undefined) item.icon = option.icon;
       if (option.danger === true) item.danger = true;
       return item;
-    }),
-    [options],
-  );
+    });
+  }, [options, query, searchable]);
 
   const handleTriggerKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (disabled || open) return;
@@ -76,16 +96,29 @@ export function DropdownSelect({
       portal
       compact
       autoFocus
+      minWidthFromAnchor
+      maxVisibleRows={maxVisibleRows ?? (searchable ? 9 : undefined)}
       align={align}
       anchorRef={triggerRef}
       returnFocus={() => triggerRef.current}
       selectedId={value}
       items={items}
+      search={searchable ? {
+        label: searchPlaceholder ?? (locale === "en" ? "Search..." : "搜索…"),
+        clearLabel: locale === "en" ? "Clear" : "清除",
+        value: query,
+        onChange: setQuery,
+        emptyMessage: emptyText ?? (locale === "en" ? "No matching options" : "没有匹配项"),
+      } : undefined}
       onSelect={(next) => {
         onChange(next);
+        setQuery("");
         setOpen(false);
       }}
-      onClose={() => { setOpen(false); }}
+      onClose={() => {
+        setQuery("");
+        setOpen(false);
+      }}
       className={cx(css.anchor, className)}
       anchor={(
         <button
@@ -97,7 +130,14 @@ export function DropdownSelect({
           aria-haspopup="listbox"
           aria-expanded={open}
           disabled={disabled}
-          onClick={() => { if (!disabled) setOpen((prev) => !prev); }}
+          onClick={() => {
+            if (!disabled) {
+              setOpen((prev) => {
+                if (prev) setQuery("");
+                return !prev;
+              });
+            }
+          }}
           onKeyDown={handleTriggerKeyDown}
         >
           <span className={cx(css.label, !selected && css.placeholder)}>

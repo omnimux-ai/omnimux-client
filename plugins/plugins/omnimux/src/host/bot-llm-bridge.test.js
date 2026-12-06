@@ -540,10 +540,11 @@ test('bridge + real DSH LlmRuntime lists and resolves registered local-* routes'
   const bridge = createBotLlmBridge(root)
   const dispose = bridge.registerLocalAgentAdapter(['local-codex-cli', 'local-claude-code'], {
     providerInfo: (id) => ({ id, name: id === 'local-codex-cli' ? 'Codex CLI' : 'Claude Code' }),
+    isRouteInstalled: (provider) => provider === 'local-codex-cli',
     listModels: async (provider) => (
       provider === 'local-codex-cli'
-        ? [{ provider, id: 'default', name: 'CLI default' }]
-        : [{ provider, id: 'sonnet', name: 'Sonnet' }]
+        ? [{ provider, id: 'default', name: 'CLI default', localInstalled: true }]
+        : [{ provider, id: 'sonnet', name: 'Sonnet', localInstalled: false }]
     ),
     resolveModel: async (provider, model) => ({
       provider,
@@ -558,10 +559,15 @@ test('bridge + real DSH LlmRuntime lists and resolves registered local-* routes'
 
   const selectable = await bridge.listSelectableModels({ fresh: true })
   assert.deepEqual(
-    selectable.map((entry) => ({ ref: entry.ref, isLocalCli: entry.isLocalCli, selectable: entry.selectable })),
+    selectable.map((entry) => ({
+      ref: entry.ref,
+      isLocalCli: entry.isLocalCli,
+      localInstalled: entry.localInstalled,
+      selectable: entry.selectable,
+    })),
     [
-      { ref: 'local-codex-cli/default', isLocalCli: true, selectable: true },
-      { ref: 'local-claude-code/sonnet', isLocalCli: true, selectable: true },
+      { ref: 'local-codex-cli/default', isLocalCli: true, localInstalled: true, selectable: true },
+      { ref: 'local-claude-code/sonnet', isLocalCli: true, localInstalled: false, selectable: true },
     ],
   )
   const resolved = await bridge.resolveModelInfo('local-codex-cli', 'default')

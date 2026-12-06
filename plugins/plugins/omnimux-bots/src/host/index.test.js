@@ -1491,3 +1491,31 @@ test('stopBot and deleteBot do not self-deadlock on serialize when cascade-stopp
   assert.equal(runtime.snapshot().tasks.find(tk => tk.id === s4.childTask.id).status, 'stopped')
   assert.equal(runtime.scheduler.coordDb.getWork(s4.childWork.workId).status, 'stopped')
 })
+
+test('snapshot exposes lightweight in-memory botActivity previews and counts without disk reads', async t => {
+  const model = fixture()
+  const { state, runtime } = await makeRuntime(t, model)
+  const created = await runtime.run(newBot)
+  const task = await runtime.run(newTask(created.botId))
+  const liveBotSess = state.live.get(created.sessionId)
+  liveBotSess.events.push(
+    { seq: 1, type: 'assistant/message', ts: 1_700_000_001_000, data: { message: { content: [{ type: 'text', text: '<tag>Draft</tag> Ready for review on dark theme' }] } } },
+    { seq: 2, type: 'assistant/message', ts: 1_700_000_002_000, data: { message: { content: [{ type: 'text', text: '[PASS]' }] } } },
+  )
+  const activity = new Map(Object.entries(runtime.snapshot().botActivity ?? {})).get(created.botId)
+  assert.ok(activity)
+  assert.equal(activity.lastMessagePreview, 'Draft Ready for review on dark theme')
+  assert.equal(activity.lastActivityAt, 1_700_000_002_000)
+  assert.equal(activity.pendingApprovalCount, 0)
+  assert.equal(activity.runningTaskCount, 0)
+  assert.ok(task.taskId)
+
+  const controller = state.controllers.get(created.sessionId)
+  assert.ok(controller)
+  controller.status = 'running'
+  const runningActivity = new Map(Object.entries(runtime.snapshot().botActivity ?? {})).get(created.botId)
+  assert.equal(runningActivity?.runningTaskCount, 1)
+  controller.status = 'idle'
+  const restoredActivity = new Map(Object.entries(runtime.snapshot().botActivity ?? {})).get(created.botId)
+  assert.equal(restoredActivity?.runningTaskCount, 0)
+})

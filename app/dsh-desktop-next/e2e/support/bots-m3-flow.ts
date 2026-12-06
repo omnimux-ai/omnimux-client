@@ -702,14 +702,14 @@ export async function runBotsM3ParityFlow(
     undefined,
     { timeout: 15_000 },
   ).catch(() => {})
-  // Wait for both non-admin members to finish [PASS]
+  // Wait for both non-admin members to finish quiet pass event row
   await waitForM3Snapshot(
     session.page,
     snap => (snap.roomSpeakers?.[roomId]?.length ?? 0) === 0
       && gateway.getChatRequests().filter(req => isGroupMemberReq(req) && groupTriggerText(req).includes('M3_EVERYONE_MODE_PING')).length >= 3,
     'all 3 members woken in everyone mode',
   )
-  await waitForRoomMessageText(session.page, '[PASS]', 15_000)
+  await session.page.locator('.omx-room-stage li.omx-room-event[data-room-event="pass"]').first().waitFor({ state: 'visible', timeout: 15_000 })
 
   // ── Clause 2: @ Mention popover (portaled to document.body, opaque bg) + resolveUserInvite + Zero-Echo Bot @Name ──
   const mentionBtn = session.page.locator('.omx-room-stage .omx-room-compose-actions button', { hasText: /^(?:@ 成员|@ Mention)$/u }).first()
@@ -741,8 +741,10 @@ export async function runBotsM3ParityFlow(
   await session.page.locator('.omx-room-stage .omx-room-compose-actions button', { hasText: /^(?:发送|Send)$/u }).first().click()
 
   const zeroEchoRow = await waitForRoomMessageText(session.page, 'M3_ZERO_ECHO_BODY', 25_000)
-  await zeroEchoRow.locator('mark.omx-room-mention', { hasText: '@视觉导演' }).waitFor({ state: 'visible', timeout: 10_000 })
-  await zeroEchoRow.locator('.omx-room-zero-echo').waitFor({ state: 'visible', timeout: 10_000 })
+  const zeroEchoMention = zeroEchoRow.locator('mark.omx-room-mention[data-zero-echo="true"]', { hasText: '@视觉导演' }).first()
+  await zeroEchoMention.waitFor({ state: 'visible', timeout: 10_000 })
+  assert.ok((await zeroEchoMention.getAttribute('title'))?.trim(), 'Zero-echo mention must expose tooltip title')
+  assert.equal(await zeroEchoRow.locator('.omx-room-zero-echo').count(), 0)
 
   // Zero-echo assertion: M3_ZERO_ECHO_TRIGGER woke ONLY 策划编辑, and Bot reply @视觉导演 incurred 0 wakes!
   await session.page.waitForTimeout(400)
@@ -755,8 +757,8 @@ export async function runBotsM3ParityFlow(
   await recordStep(
     'AC-7',
     'mention-popover-and-zero-echo',
-    'Pick @策划编辑 from portaled MentionInput popover and verify Bot reply @视觉导演 zero-echo',
-    'Mention popover portaled to BODY with opaque bg; Bot @视觉导演 highlighted with 仅展示不唤醒 and 0 LLM wakes',
+    'Pick @策划编辑 from portaled MentionInput popover and verify Bot reply @视觉导演 zero-echo tooltip',
+    'Mention popover portaled to BODY with opaque bg; Bot @视觉导演 highlighted with data-zero-echo tooltip and 0 LLM wakes',
   )
 
   // ── Clause 3 & 6 (part 1): group_post(request, report_back: true) + >15s delegate barrier + hidden member approval ──

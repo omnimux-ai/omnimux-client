@@ -844,6 +844,11 @@ test('adapter listModels and resolveModel emit provider and normalized reasoning
         },
       ],
     },
+    'local-gemini-cli': {
+      route: 'local-gemini-cli',
+      baseRoute: 'local-gemini-cli',
+      spec: { id: 'local-gemini-cli', name: 'Gemini CLI', kind: 'acp' },
+    },
   }
   const adapter = createLocalAgentAdapter({
     resolveRouteMeta: route => routes[route],
@@ -852,12 +857,16 @@ test('adapter listModels and resolveModel emit provider and normalized reasoning
   for (const route of Object.keys(routes)) {
     const models = await adapter.listModels(route)
     assert.ok(models.length > 0, `expected catalog models for ${route}`)
+    const routeMeta = new Map(Object.entries(routes)).get(route)
+    const expectedInstalled = Boolean(routeMeta?.executable)
+    assert.equal(adapter.isRouteInstalled(route), expectedInstalled)
     for (const entry of models) {
       assert.equal(entry.provider, route)
       assert.equal(typeof entry.id, 'string')
       assert.ok(entry.id.length > 0)
       assert.equal(typeof entry.name, 'string')
       assert.ok(entry.name.length > 0)
+      assert.equal(entry.localInstalled, expectedInstalled)
     }
   }
 

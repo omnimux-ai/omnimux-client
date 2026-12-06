@@ -1,6 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Badge, Button, ConfirmModal, DropdownSelect, IconButton, IconCloseOutline16, InputField, ModalDialog } from 'dsh-ui-kit'
-import { IconAgentPresetOutlineRegular, IconUsersOutlineRegular, Switch, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
+import { hasDesktopFilePicker, requestFilePicker } from 'dsh-ui-kit/native-file-picker'
+import {
+  IconAgentPresetOutlineRegular, IconChevronDownOutlineRegular,
+  IconChevronRightOutlineRegular, IconUsersOutlineRegular, Switch, Toast,
+} from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   BOT_NAME_MAX,
   BOT_ROLE_MAX,
@@ -13,6 +17,7 @@ import {
 } from '../protocol.js'
 import { encodeAvatarShape, randomAvatarDna, resolveAvatarDna } from '../avatar.js'
 import { AvatarPicker } from './avatar-art.jsx'
+import { buildModelOptions } from './model-options.js'
 import { isNeverPermissionPreset } from './store.js'
 
 export function useBotCommand(run) {
@@ -143,6 +148,19 @@ export function BotFormModal({
   const [newSectionName, setNewSectionName] = useState('')
   const [main, setMain] = useState(isEdit ? Boolean(isMain) : !hasAnyBot)
   const [brief, setBrief] = useState('')
+  const [advancedOpen, setAdvancedOpen] = useState(() => Boolean(
+    isEdit && (bot?.extraDirs?.length || bot?.effort || bot?.agentPreset || bot?.permission || bot?.sectionId),
+  ))
+  const canPickNativeFolder = hasDesktopFilePicker()
+
+  async function pickFolder(onPicked, prompt) {
+    if (!canPickNativeFolder) return
+    const res = await requestFilePicker(
+      { kind: 'directory', multiple: false, prompt },
+      async () => ({ ok: false, status: 503, body: { path: null } }),
+    )
+    if (res?.ok && res.body?.path) onPicked(res.body.path)
+  }
 
   const [catalogs, setCatalogs] = useState({ models: [], agentPresets: [], permissions: { options: [] } })
   const [loadingCatalogs, setLoadingCatalogs] = useState(() => Boolean(open && typeof readCatalogs === 'function'))
@@ -169,24 +187,10 @@ export function BotFormModal({
     return res
   })
 
-  const modelOptions = useMemo(() => {
-    const opts = [{ value: '', label: t('modelDefault') }]
-    const seen = new Set([''])
-    for (const item of catalogs.models ?? []) {
-      if (!item?.ref || seen.has(item.ref)) continue
-      seen.add(item.ref)
-      const baseLabel = item.label || item.name || item.id || item.ref
-      opts.push({
-        value: item.ref,
-        label: item.selectable === false && item.needsKey ? `${baseLabel} (${t('modelNeedsKey')})` : baseLabel,
-        disabled: item.selectable === false,
-      })
-    }
-    if (model && !seen.has(model)) {
-      opts.push({ value: model, label: model })
-    }
-    return opts
-  }, [catalogs.models, model, t])
+  const modelOptions = useMemo(
+    () => buildModelOptions(catalogs.models, model, t),
+    [catalogs.models, model, t],
+  )
 
   const selectedModelMeta = useMemo(
     () => (catalogs.models ?? []).find(item => item.ref === model),
@@ -468,52 +472,31 @@ export function BotFormModal({
         {isPrivate && <span className="omx-bot-caption">{t('privacyWorkspaceDisabledHint')}</span>}
       </div>}
 
-      {(isEdit || customDirMode) && <InputField
-        label={t('workDir')}
-        placeholder={t('workDirPlaceholder')}
-        value={workDir}
-        disabled={busy}
-        required={customDirMode || (isEdit && isPrivate)}
-        onChange={event => setWorkDir(event.target.value)}
-      />}
-
-      <div className="omx-bot-field">
-        <span className="omx-bot-field-label">{t('extraDirs')}</span>
-        {extraDirs.length > 0 && <div className="omx-bot-dir-list">
-          {extraDirs.map(dir => <div key={dir} className="omx-bot-dir-chip">
-            <span className="omx-bot-dir-path" title={dir}>{dir}</span>
-            <IconButton
-              size="xs"
-              variant="ghost"
-              aria-label={t('removeDir', { path: dir })}
-              disabled={busy || isPrivate || isLocalModel}
-              onClick={() => setExtraDirs(extraDirs.filter(item => item !== dir))}
-            >
-              <IconCloseOutline16 size={12} />
-            </IconButton>
-          </div>)}
-        </div>}
+      {(isEdit || customDirMode) && <div className="omx-bot-field">
         <div className="omx-bot-dir-add">
           <div className="omx-bot-dir-input">
             <InputField
-              aria-label={t('extraDirs')}
-              placeholder={t('extraDirsPlaceholder')}
-              hint={isPrivate ? t('privacyExtraDirsDisabledHint') : (isLocalModel ? t('localCliExtraDirsDisabledHint') : t('extraDirsHint', { max: MAX_EXTRA_DIRS }))}
-              value={extraDirInput}
-              disabled={busy || isPrivate || isLocalModel || extraDirs.length >= MAX_EXTRA_DIRS}
-              onChange={event => setExtraDirInput(event.target.value)}
+              label={t('workDir')}
+              placeholder={t('workDirPlaceholder')}
+              value={workDir}
+              disabled={busy}
+              required={customDirMode || (isEdit && isPrivate)}
+              onChange={event => setWorkDir(event.target.value)}
             />
           </div>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy || isPrivate || isLocalModel || !extraDirInput.trim() || extraDirs.length >= MAX_EXTRA_DIRS}
-            onClick={addExtraDir}
-          >
-            {t('addDir')}
-          </Button>
+          {canPickNativeFolder && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void pickFolder(setWorkDir, t('workDir'))}
+            >
+              {t('browseFolder')}
+            </Button>
+          )}
         </div>
-      </div>
+      </div>}
 
       <div className="omx-bot-field">
         <label className="omx-bot-field-label" htmlFor={instructionsField}>{t('instructions')}</label>
@@ -529,78 +512,24 @@ export function BotFormModal({
 
       {loadingCatalogs && <p className="omx-bot-caption" role="status">{t('catalogsLoading')}</p>}
 
-      <div className="omx-bot-form-grid">
-        <div className="omx-bot-field">
-          <label className="omx-bot-field-label" htmlFor={modelField}>{t('model')}</label>
-          <DropdownSelect
-            id={modelField}
-            aria-label={t('model')}
-            value={model}
-            options={modelOptions}
-            onChange={handleModelChange}
-            disabled={busy}
-          />
-        </div>
-        {!hideEffort && <div className="omx-bot-field">
-          <label className="omx-bot-field-label" htmlFor={effortField}>{t('effort')}</label>
-          <DropdownSelect
-            id={effortField}
-            aria-label={t('effort')}
-            value={effort}
-            options={effortOptions}
-            onChange={setEffort}
-            disabled={busy || !model}
-          />
-        </div>}
-        <div className="omx-bot-field">
-          <label className="omx-bot-field-label" htmlFor={presetField}>{t('agentPreset')}</label>
-          <DropdownSelect
-            id={presetField}
-            aria-label={t('agentPreset')}
-            value={isLocalModel ? '' : agentPreset}
-            options={presetOptions}
-            onChange={setAgentPreset}
-            disabled={busy || isLocalModel}
-          />
-          {isLocalModel && <span className="omx-bot-caption">{t('localCliPresetDisabledHint')}</span>}
-        </div>
-        <div className="omx-bot-field">
-          <label className="omx-bot-field-label" htmlFor={permissionField}>{t('permission')}</label>
-          <DropdownSelect
-            id={permissionField}
-            aria-label={t('permission')}
-            value={permission}
-            options={permissionOptions}
-            onChange={setPermission}
-            disabled={busy}
-          />
-          {isPrivate && <span className="omx-bot-caption">{t('privacyPermissionHint')}</span>}
-        </div>
+      <div className="omx-bot-field">
+        <label className="omx-bot-field-label" htmlFor={modelField}>{t('model')}</label>
+        <DropdownSelect
+          id={modelField}
+          aria-label={t('model')}
+          value={model}
+          options={modelOptions}
+          searchable
+          searchPlaceholder={t('modelSearchPlaceholder')}
+          emptyText={t('modelEmptySearch')}
+          onChange={handleModelChange}
+          disabled={busy}
+        />
       </div>
 
       {isPrivate && isLocalModel && (
         <p className="omx-local-cli-disclosure" role="note">{t('privateLocalCliDisclosure')}</p>
       )}
-
-      <div className="omx-bot-field">
-        <label className="omx-bot-field-label" htmlFor={sectionField}>{t('section')}</label>
-        <DropdownSelect
-          id={sectionField}
-          aria-label={t('section')}
-          value={sectionChoice}
-          options={sectionOptions}
-          onChange={setSectionChoice}
-          disabled={busy}
-        />
-        {sectionChoice === '__new__' && <InputField
-          aria-label={t('sectionName')}
-          placeholder={t('sectionNewPlaceholder')}
-          maxLength={SECTION_NAME_MAX}
-          value={newSectionName}
-          disabled={busy}
-          onChange={event => setNewSectionName(event.target.value)}
-        />}
-      </div>
 
       <div className="omx-bot-field">
         <span className="omx-bot-field-label">{t('color')}</span>
@@ -651,17 +580,141 @@ export function BotFormModal({
         />
       </div>
 
-      {!isEdit && <div className="omx-bot-field">
-        <label className="omx-bot-field-label" htmlFor={briefField}>{t('briefCreate')}</label>
-        <textarea
-          id={briefField}
-          value={brief}
-          maxLength={16000}
-          placeholder={t('briefCreatePlaceholder')}
-          disabled={busy}
-          onChange={event => setBrief(event.target.value)}
-        />
-      </div>}
+      <Button
+        type="button"
+        size="xs"
+        variant="ghost"
+        className="omx-bot-advanced-toggle"
+        leadingIcon={advancedOpen ? <IconChevronDownOutlineRegular size={12} /> : <IconChevronRightOutlineRegular size={12} />}
+        aria-expanded={advancedOpen}
+        onClick={() => setAdvancedOpen(v => !v)}
+      >
+        {t('advancedSettings')}
+      </Button>
+
+      <div className="omx-bot-advanced-panel" hidden={!advancedOpen}>
+        <div className="omx-bot-form-grid">
+          {!hideEffort && <div className="omx-bot-field">
+            <label className="omx-bot-field-label" htmlFor={effortField}>{t('effort')}</label>
+            <DropdownSelect
+              id={effortField}
+              aria-label={t('effort')}
+              value={effort}
+              options={effortOptions}
+              onChange={setEffort}
+              disabled={busy || !model}
+            />
+          </div>}
+          <div className="omx-bot-field">
+            <label className="omx-bot-field-label" htmlFor={presetField}>{t('agentPreset')}</label>
+            <DropdownSelect
+              id={presetField}
+              aria-label={t('agentPreset')}
+              value={isLocalModel ? '' : agentPreset}
+              options={presetOptions}
+              onChange={setAgentPreset}
+              disabled={busy || isLocalModel}
+            />
+            {isLocalModel && <span className="omx-bot-caption">{t('localCliPresetDisabledHint')}</span>}
+          </div>
+          <div className="omx-bot-field">
+            <label className="omx-bot-field-label" htmlFor={permissionField}>{t('permission')}</label>
+            <DropdownSelect
+              id={permissionField}
+              aria-label={t('permission')}
+              value={permission}
+              options={permissionOptions}
+              onChange={setPermission}
+              disabled={busy}
+            />
+            {isPrivate && <span className="omx-bot-caption">{t('privacyPermissionHint')}</span>}
+          </div>
+        </div>
+
+        <div className="omx-bot-field">
+          <span className="omx-bot-field-label">{t('extraDirs')}</span>
+          {extraDirs.length > 0 && <div className="omx-bot-dir-list">
+            {extraDirs.map(dir => <div key={dir} className="omx-bot-dir-chip">
+              <span className="omx-bot-dir-path" title={dir}>{dir}</span>
+              <IconButton
+                size="xs"
+                variant="ghost"
+                aria-label={t('removeDir', { path: dir })}
+                disabled={busy || isPrivate || isLocalModel}
+                onClick={() => setExtraDirs(extraDirs.filter(item => item !== dir))}
+              >
+                <IconCloseOutline16 size={12} />
+              </IconButton>
+            </div>)}
+          </div>}
+          <div className="omx-bot-dir-add">
+            <div className="omx-bot-dir-input">
+              <InputField
+                aria-label={t('extraDirs')}
+                placeholder={t('extraDirsPlaceholder')}
+                hint={isPrivate ? t('privacyExtraDirsDisabledHint') : (isLocalModel ? t('localCliExtraDirsDisabledHint') : t('extraDirsHint', { max: MAX_EXTRA_DIRS }))}
+                value={extraDirInput}
+                disabled={busy || isPrivate || isLocalModel || extraDirs.length >= MAX_EXTRA_DIRS}
+                onChange={event => setExtraDirInput(event.target.value)}
+              />
+            </div>
+            {canPickNativeFolder && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy || isPrivate || isLocalModel || extraDirs.length >= MAX_EXTRA_DIRS}
+                onClick={() => void pickFolder(picked => {
+                  if (!picked) return
+                  setExtraDirs(prev => (prev.includes(picked) || prev.length >= MAX_EXTRA_DIRS ? prev : [...prev, picked]))
+                }, t('extraDirs'))}
+              >
+                {t('browseFolder')}
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy || isPrivate || isLocalModel || !extraDirInput.trim() || extraDirs.length >= MAX_EXTRA_DIRS}
+              onClick={addExtraDir}
+            >
+              {t('addDir')}
+            </Button>
+          </div>
+        </div>
+
+        <div className="omx-bot-field">
+          <label className="omx-bot-field-label" htmlFor={sectionField}>{t('section')}</label>
+          <DropdownSelect
+            id={sectionField}
+            aria-label={t('section')}
+            value={sectionChoice}
+            options={sectionOptions}
+            onChange={setSectionChoice}
+            disabled={busy}
+          />
+          {sectionChoice === '__new__' && <InputField
+            aria-label={t('sectionName')}
+            placeholder={t('sectionNewPlaceholder')}
+            maxLength={SECTION_NAME_MAX}
+            value={newSectionName}
+            disabled={busy}
+            onChange={event => setNewSectionName(event.target.value)}
+          />}
+        </div>
+
+        {!isEdit && <div className="omx-bot-field">
+          <label className="omx-bot-field-label" htmlFor={briefField}>{t('briefCreate')}</label>
+          <textarea
+            id={briefField}
+            value={brief}
+            maxLength={16000}
+            placeholder={t('briefCreatePlaceholder')}
+            disabled={busy}
+            onChange={event => setBrief(event.target.value)}
+          />
+        </div>}
+      </div>
 
       <CommandError t={t} code={error} dismiss={dismissError} />
     </form>

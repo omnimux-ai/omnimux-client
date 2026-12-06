@@ -757,6 +757,10 @@ export async function runBotsM1ParityFlow(
 
   const roleInput = editDialog.locator('input[placeholder="例如 主编、编导"], input[placeholder="e.g. Lead, Editor"]')
   await roleInput.fill('首席策划')
+  const advToggle = editDialog.locator('.omx-bot-advanced-toggle').first()
+  if ((await advToggle.count()) > 0 && (await advToggle.getAttribute('aria-expanded')) !== 'true') {
+    await advToggle.click()
+  }
   const extraDirInput = editDialog.locator('input[aria-label="附加可读目录"], input[aria-label="Extra directories"]')
   await extraDirInput.fill(extraDir)
   await editDialog.locator('button', { hasText: /^(?:添加目录|Add folder)$/u }).click()
@@ -1006,11 +1010,13 @@ export async function runBotsM1ParityFlow(
       const menus = Array.from(document.querySelectorAll('[role="menu"]'))
       const menu = menus.at(-1)
       if (!menu) return null
-      const rect = menu.getBoundingClientRect()
+      const surface = menu.closest('[data-menu-popup], [data-menu-material]') ?? menu
+      const rect = surface.getBoundingClientRect()
       const surfaceCandidates = [
+        surface,
         menu,
-        menu.querySelector('[class*="material"]'),
-        menu.nextElementSibling?.matches?.('[data-menu-backing]') ? menu.nextElementSibling : null,
+        surface.querySelector('[class*="material"]'),
+        surface.nextElementSibling?.matches?.('[data-menu-backing]') ? surface.nextElementSibling : null,
       ].filter((el): el is Element => Boolean(el))
       const surfaceBackgrounds = surfaceCandidates.map(el => getComputedStyle(el).backgroundColor)
       const opaqueBg = surfaceBackgrounds.find(bg => bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') ?? surfaceBackgrounds[0] ?? ''

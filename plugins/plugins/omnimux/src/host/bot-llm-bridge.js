@@ -254,6 +254,7 @@ export function createBotLlmBridge(ctx, deps = {}) {
   const now = typeof deps.now === 'function' ? deps.now : () => Date.now()
   const random = typeof deps.random === 'function' ? deps.random : Math.random
   let catalogCache = { at: 0, entries: [] }
+  const localAdapters = new Map()
 
   const invalidateCache = () => {
     catalogCache = { at: 0, entries: [] }
@@ -366,6 +367,15 @@ export function createBotLlmBridge(ctx, deps = {}) {
       })
     }
 
+    const localInstalledByProvider = new Map()
+    for (const { providerId } of rawItems) {
+      if (localInstalledByProvider.has(providerId)) continue
+      const localAdapter = localAdapters.get(providerId)
+      if (typeof localAdapter?.isRouteInstalled === 'function') {
+        localInstalledByProvider.set(providerId, Boolean(localAdapter.isRouteInstalled(providerId)))
+      }
+    }
+
     const entries = rawItems.map(({ providerId, providerName, modelId, modelName, model }, idx) => {
       const ref = `${providerId}/${modelId}`
       const info = resolvedInfos[idx]
@@ -377,6 +387,9 @@ export function createBotLlmBridge(ctx, deps = {}) {
       const providerAvail = providerAvailability.has(providerId) ? providerAvailability.get(providerId) : true
       const needsKey = Boolean(model.needsKey === true || cat?.needsKey === true || providerAvail === false)
       const supportsImage = input === undefined ? true : input.includes('image')
+      const localInstalled = localInstalledByProvider.has(providerId)
+        ? localInstalledByProvider.get(providerId)
+        : (typeof model.localInstalled === 'boolean' ? model.localInstalled : undefined)
       return {
         ref,
         id: modelId,
@@ -388,6 +401,7 @@ export function createBotLlmBridge(ctx, deps = {}) {
         ...(input ? { input } : {}),
         supportsImage,
         isLocalCli: providerId.startsWith('local-'),
+        ...(typeof localInstalled === 'boolean' ? { localInstalled } : {}),
         ...(reasoning ? { reasoning } : {}),
         ...(typeof info?.context?.contextWindow === 'number' ? { contextWindow: info.context.contextWindow } : {}),
         ...(typeof info?.defaultMaxTokens === 'number' ? { defaultMaxTokens: info.defaultMaxTokens } : {}),
@@ -519,7 +533,18 @@ export function createBotLlmBridge(ctx, deps = {}) {
       throw streamError('invalid', 'Local agent adapter must provide a stream() method.')
     }
     const wrapped = adapter instanceof LlmAdapter ? adapter : new BridgedLocalAgentAdapter(adapter)
-    return llm.registerAdapter(providers, wrapped)
+    const providerList = (Array.isArray(providers) ? providers : [providers]).filter((p) => typeof p === 'string' && p.trim() !== '')
+    const dispose = llm.registerAdapter(providers, wrapped)
+    for (const p of providerList) {
+      localAdapters.set(p, adapter)
+    }
+    return () => {
+      for (const p of providerList) {
+        if (localAdapters.get(p) === adapter) localAdapters.delete(p)
+      }
+      invalidateCache()
+      return dispose?.()
+    }
   }
 
   function notifyModelsUpdated(provider) {

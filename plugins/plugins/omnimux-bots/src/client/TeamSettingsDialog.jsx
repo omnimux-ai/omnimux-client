@@ -3,6 +3,7 @@ import { Badge, Button, Divider, EmptyState, ModalDialog, Tabs } from 'dsh-ui-ki
 import { IconSettingsOutlineRegular, IconShieldOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { errorKey } from './commands.jsx'
 import { LocalAgentsPanel } from './LocalAgentsPanel.jsx'
+import { MemoryPanel } from './MemoryPanel.jsx'
 
 function formatArchivedTime(value) {
   if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
@@ -16,6 +17,8 @@ export function TeamSettingsDialog({
   open = false,
   onClose,
   privateArchives = [],
+  bots = [],
+  prefs,
   botsClient,
   readOnly = false,
   initialTab = 'privacy',
@@ -150,7 +153,9 @@ export function TeamSettingsDialog({
   const tabItems = [
     { id: 'privacy', label: t('privateArchivesTitle') },
     { id: 'local-agents', label: t('m6CliTitle') },
+    ...(botsClient ? [{ id: 'team-memory', label: t('teamMemoryTab') }] : []),
   ]
+  const memoryOwnerBot = Array.isArray(bots) ? bots.find(b => b?.id && b.private !== true) : undefined
 
   return <ModalDialog
     open={open}
@@ -259,6 +264,25 @@ export function TeamSettingsDialog({
 
       {activeTab === 'local-agents' && (
         <LocalAgentsPanel botsClient={botsClient} readOnly={readOnly} t={t} />
+      )}
+
+      {activeTab === 'team-memory' && (
+        memoryOwnerBot ? (
+          <MemoryPanel
+            owner={{ botId: memoryOwnerBot.id, name: memoryOwnerBot.name || t('teamMemoryTab') }}
+            botsClient={botsClient}
+            readOnly={readOnly}
+            prefs={prefs}
+            t={t}
+          />
+        ) : (
+          <EmptyState
+            compact
+            icon={<IconSettingsOutlineRegular size={20} />}
+            title={t('teamMemoryTab')}
+            description={t('teamMemoryNoBot')}
+          />
+        )
       )}
     </div>
   </ModalDialog>

@@ -56,7 +56,7 @@ async function compileClientUiBundle() {
 
 const BUNDLE_CODE = await compileClientUiBundle()
 
-function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'Lantern' }], initialSnapshot, locale = 'zh' } = {}) {
+function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'Lantern' }], initialSnapshot, locale = 'zh', wide = true } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
     url: 'http://127.0.0.1/',
     pretendToBeVisual: true,
@@ -773,7 +773,7 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
       ),
       React.createElement(ui.BotTree, {
         t: translate,
-        wide: true,
+        wide,
         expandSidebar: () => {},
         useBots,
         useSessions,
@@ -940,6 +940,13 @@ test('custom creation modal loads catalogs, disables broken/unselectable options
     dsItem.click()
   })
   await h.flush()
+
+  // Expand Advanced settings panel cleanly before accessing section/extraDirs controls
+  const advancedToggle = dialog.querySelector('.omx-bot-advanced-toggle')
+  assert.equal(advancedToggle?.getAttribute('aria-expanded'), 'false')
+  await h.act(async () => { advancedToggle.click() })
+  await h.flush()
+  assert.equal(advancedToggle?.getAttribute('aria-expanded'), 'true')
 
   // Fill name, large instructions (>24KB), extraDir, inline section
   const nameInput = dialog.querySelector('input[placeholder="输入 Bot 名称"]')
@@ -1157,6 +1164,21 @@ test('styles.css uses allowlisted dsw tokens, zero middle dots, zero bare hex/rg
   assert.equal(/\brgba?\s*\(/.test(css), false)
   assert.match(css, /overflow-x:\s*hidden/)
   assert.match(css, /overflow-wrap:\s*anywhere/)
+  for (const selector of [
+    'omx-bot-form',
+    'omx-bot-field',
+    'omx-bot-tab-panel',
+    'omx-bot-card',
+    'omx-bot-kv-list',
+    'omx-room-drawer-content',
+  ]) {
+    assert.match(css, new RegExp(`\\.${selector}\\s*\\{[^}]*grid-template-columns:\\s*minmax\\(0,\\s*1fr\\)`, 's'))
+  }
+  assert.match(css, /\.omx-bot-inspector\s*\{[^}]*box-sizing:\s*border-box/s)
+  const orangeRule = css.match(/\[data-color='orange'\]\s*\{([^}]+)\}/)?.[1] ?? ''
+  const tangerineRule = css.match(/\[data-color='tangerine'\]\s*\{([^}]+)\}/)?.[1] ?? ''
+  assert.ok(orangeRule && tangerineRule && orangeRule !== tangerineRule)
+  assert.match(css, /body\[data-ds-dark-theme\]\s+\.omx-bot-swatch\[data-color='black'\]/)
 })
 
 test('BotInspector Settings clears unsupported effort when switching to a model that does not support it', async t => {
@@ -1815,7 +1837,7 @@ test('DSH bindInjectSources strips hooks: TaskHeaderBar, TaskActionDock, and Bot
 
   h.ui.applyPlugin(fakeCtx)
 
-  const headerEntry = slotEntries.find(e => e.slotName === 'conversation.session.header.actions' && e.entry.id === 'omnimux-bot-tasks')?.entry
+  const headerEntry = slotEntries.find(e => e.slotName === 'conversation.session.header.utilities' && e.entry.id === 'omnimux-bot-tasks')?.entry
   const dockEntry = slotEntries.find(e => e.slotName === 'conversation.input.dock' && e.entry.id === 'omnimux-bot-dock')?.entry
   const inspectorEntry = slotEntries.find(e => e.slotName === 'sidebar.right.pane.tab' && e.entry.key === 'omnimux-bot-details')?.entry
   assert.ok(headerEntry)
@@ -3062,6 +3084,11 @@ test('M5 BotFormModal enforces dedicated workDir, extraDirs/main disable, and ne
   await h.flush()
 
   const dialog = h.dom.window.document.querySelector('[role="dialog"]')
+  const advancedToggle = dialog.querySelector('.omx-bot-advanced-toggle')
+  if (advancedToggle?.getAttribute('aria-expanded') !== 'true') {
+    await h.act(async () => { advancedToggle.click() })
+    await h.flush()
+  }
   const nameInput = dialog.querySelector('input[placeholder="输入 Bot 名称"]')
   const extraInput = dialog.querySelector('input[placeholder="输入附加目录绝对路径"]')
   const addDirBtn = [...dialog.querySelectorAll('button')].find(b => b.textContent.trim() === '添加目录')
@@ -4026,4 +4053,169 @@ test('M6 LocalAgentsPanel, plugins.detail.section subject guard, TeamSettingsDia
   assert.equal(h.ui.errorKey('local-agent/busy'), 'busy')
   assert.equal(h.ui.errorKey('local-agent/not-found'), 'stale')
   assert.equal(h.ui.errorKey('local-agent/unavailable'), 'unavailable')
+})
+
+test('Wave 2: sidebar prioritizes waitingApproval over running/failed, surfaces 2-line preview & collapsed rail badge, groups rooms by sectionId, preserves Soul draft across refreshes, and exposes Team memory tab', async t => {
+  const nowTs = Date.now() - 120_000
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        {
+          id: 'bot-main',
+          name: '主助理',
+          role: '总协调',
+          instructions: '初始指令内容',
+          sessionId: 's-main',
+          workDir: '/projects/launch',
+          segments: [],
+          tasks: [],
+        },
+      ],
+      mainBotIds: ['bot-main'],
+      sections: [{ id: 'sec-1', name: '内容线', color: 'blue', order: 0 }],
+      rooms: [
+        { id: 'room-1', name: '发布协作群', sectionId: 'sec-1', members: ['bot-main'] },
+      ],
+      roomRows: [],
+      approvals: [{ id: 'app-1', botId: 'bot-main', sessionId: 's-main', toolName: 'bash' }],
+      pausedWorks: [],
+      botActivity: {
+        'bot-main': {
+          lastMessagePreview: '等待确认发布脚本',
+          lastActivityAt: nowTs,
+          runningTaskCount: 1,
+          pendingApprovalCount: 1,
+          waitingWorkCount: 0,
+        },
+      },
+      localAgents: { builtIn: [], custom: [], profiles: [], retiredProfiles: [], dirs: [], refreshedAt: null },
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-main'],
+      blockedSessionIds: [],
+    },
+  })
+  await h.mount()
+  await h.act(async () => {
+    h.statusStore.set(new Map([['s-main', { running: true, completionFailed: true }]]))
+  })
+  await h.flush()
+
+  // Approval priority overrides running & failed states
+  const botRow = h.container.querySelector('.omx-bot-session[title="主助理"]')
+  assert.ok(botRow)
+  assert.equal(botRow.querySelector('.omx-bot-status-dot')?.getAttribute('data-state'), 'waitingApproval')
+  assert.equal(botRow.querySelector('.omx-bot-row-sub')?.getAttribute('data-urgent'), 'true')
+  assert.match(botRow.textContent, /1 项待确认/)
+  assert.match(botRow.textContent, /分钟|刚刚/)
+
+  // Room grouped under sectionId heading in groups tree
+  const groupsSection = h.container.querySelector('.omx-groups-tree')
+  assert.ok(groupsSection)
+  assert.match(groupsSection.textContent, /内容线/)
+  assert.match(groupsSection.textContent, /发布协作群/)
+
+  // Select bot -> test inline Soul editor preserving unsaved draft across background snapshot broadcast
+  await h.act(async () => { botRow.click() })
+  await h.flush()
+  const editSoulBtn = [...h.container.querySelectorAll('button')].find(b => b.textContent.trim() === '编辑指令')
+  assert.ok(editSoulBtn)
+  await h.act(async () => { editSoulBtn.click() })
+  await h.flush()
+
+  const soulTextarea = h.container.querySelector('.omx-bot-inspector textarea[aria-label="角色指令"]')
+  assert.ok(soulTextarea)
+  await h.act(async () => {
+    const prevValue = soulTextarea.value
+    soulTextarea.value = '草稿未保存指令'
+    if (soulTextarea._valueTracker) soulTextarea._valueTracker.setValue(prevValue)
+    soulTextarea.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }))
+    soulTextarea.dispatchEvent(new h.dom.window.Event('change', { bubbles: true }))
+    // Simulate background snapshot refresh while editing
+    h.db.revision += 1
+    h.events.emit('omnimux:bots-changed')
+  })
+  await h.flush()
+  assert.equal(soulTextarea.value, '草稿未保存指令')
+
+  const saveSoulBtn = [...h.container.querySelectorAll('.omx-bot-inspector button')].find(b => b.textContent.trim() === '保存')
+  await h.act(async () => { saveSoulBtn.click() })
+  await h.flush()
+  const updateReq = h.requests.find(r => r.method === 'POST' && r.body?.action === 'updateBot' && r.body?.instructions === '草稿未保存指令')
+  assert.ok(updateReq)
+
+  // Settings tab should not duplicate Edit/Delete buttons (kept in header only)
+  const settingsTab = [...h.container.querySelectorAll('[role="tab"]')].find(el => el.textContent.includes('设置'))
+  await h.act(async () => { settingsTab.click() })
+  await h.flush()
+  const dangerZone = h.container.querySelector('.omx-bot-danger-zone')
+  assert.ok(dangerZone)
+  assert.equal(dangerZone.textContent.includes('编辑 Bot'), false)
+  assert.equal(dangerZone.textContent.includes('删除 Bot'), false)
+  assert.match(dangerZone.textContent, /停止运行/)
+
+  // TeamSettingsDialog renders 3rd "团队记忆" tab
+  const teamSettingsBtn = h.container.querySelector('button[aria-label="团队设置"]')
+  await h.act(async () => { teamSettingsBtn.click() })
+  await h.flush()
+  const dlg = h.dom.window.document.querySelector('[role="dialog"]')
+  const memTab = [...dlg.querySelectorAll('[role="tab"]')].find(el => el.textContent.includes('团队记忆'))
+  assert.ok(memTab)
+  await h.act(async () => { memTab.click() })
+  await h.flush()
+  assert.match(dlg.textContent, /核心规范/)
+  const entriesTab = [...dlg.querySelectorAll('[role="tab"]')].find(el => el.textContent.includes('条目'))
+  assert.ok(entriesTab)
+  await h.act(async () => { entriesTab.click() })
+  await h.flush()
+  assert.match(dlg.textContent, /发布前必须核验字幕时间轴/)
+
+  await h.dispose()
+
+  // Collapsed rail surfaces urgent approval dot
+  const railH = mountHarness(t, {
+    wide: false,
+    initialSnapshot: {
+      revision: 1,
+      bots: [{ id: 'b1', name: '主助理', sessionId: 's1', workDir: '/p', segments: [], tasks: [] }],
+      approvals: [{ id: 'a1', botId: 'b1', sessionId: 's1' }],
+      pausedWorks: [],
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s1'],
+      blockedSessionIds: [],
+    },
+  })
+  await railH.mount()
+  assert.ok(railH.container.querySelector('.omx-bot-rail-urgent'))
+  await railH.dispose()
+
+  // Private-only roster must not expose a private Bot in TeamSettingsDialog "团队记忆"
+  const privH = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [{ id: 'bot-priv', name: '独立私密顾问', private: true, sessionId: 's-priv', workDir: '/p-priv', segments: [], tasks: [] }],
+      mainBotIds: [],
+      sections: [],
+      rooms: [],
+      approvals: [],
+      pausedWorks: [],
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-priv'],
+      blockedSessionIds: [],
+    },
+  })
+  await privH.mount()
+  const privSettingsBtn = privH.container.querySelector('button[aria-label="团队设置"]')
+  await privH.act(async () => { privSettingsBtn.click() })
+  await privH.flush()
+  const privDlg = privH.dom.window.document.querySelector('[role="dialog"]')
+  const privMemTab = [...privDlg.querySelectorAll('[role="tab"]')].find(el => el.textContent.includes('团队记忆'))
+  assert.ok(privMemTab)
+  await privH.act(async () => { privMemTab.click() })
+  await privH.flush()
+  assert.match(privDlg.textContent, /创建任意 Bot 后即可在此管理团队共享记忆/)
+  assert.equal(privH.requests.some(r => r.path.startsWith('/omnimux/bots/memory')), false)
 })
