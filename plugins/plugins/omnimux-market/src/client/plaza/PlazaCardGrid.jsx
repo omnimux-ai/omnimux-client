@@ -216,7 +216,10 @@ export function renderRegularSection(opts) {
     : (it) => String(it?.subtitle || '').trim();
   const platformOrder = Array.isArray(EXTERNAL_PLATFORM_ORDER)
     ? EXTERNAL_PLATFORM_ORDER
-    : ['Shopify', 'Etsy', 'eBay', 'TikTok Shop', 'Walmart', '美客多', 'OZON', 'Wayfair'];
+    : [
+        'Shopify', 'Etsy', 'eBay', 'TikTok Shop', 'Walmart', '美客多', 'OZON', 'Wayfair',
+        '社媒增长', '社媒洞察', '小红书', '图文视觉', '文案润色', '短剧创作', '视频动效', '内容复用', '合规排版', 'LinkedIn', 'X',
+      ];
   const officialItems = regularItems.filter((it) => !checkExternal(it));
   const externalItems = regularItems.filter((it) => checkExternal(it));
 
@@ -233,7 +236,7 @@ export function renderRegularSection(opts) {
     const allPlatformLabel = safeTr('workshop.platformAll', isEn ? 'All' : '全部');
     const officialPlatformLabel = safeTr('workshop.platformOfficial', isEn ? 'Official' : '官方');
     const officialSectionTitle = safeTr('workshop.sectionOfficial', isEn ? 'Official Skills' : '官方技能');
-    const externalSectionTitle = safeTr('workshop.sectionExternal', isEn ? 'External Skills SeaLeap' : '外部技能 SeaLeap');
+    const externalSectionTitle = safeTr('workshop.sectionExternal', isEn ? 'External Open-Source Skills' : '外部开源技能');
     const cardRenderOpts = { tr, onOpen: setOpen, onTry: safeTrySkillInSession, onInstallExternal, installingSlugs };
 
     const activeFilter = platformFilter || '';

@@ -34,8 +34,13 @@ test('场景 taxonomy：6 个垂直场景，每个都有成员，36 个技能无
 
   const extCounts = skillScenarioExternalCounts()
   assert.equal(extCounts.total, externalSkills.length)
-  assert.equal(extCounts.byId['scene-research'], 44)
-  assert.equal(extCounts.byId['scene-growth'], 151)
+  assert.equal(extCounts.total, 325)
+  assert.equal(extCounts.byId['scene-video'], 24)
+  assert.equal(extCounts.byId['scene-replicate'], 4)
+  assert.equal(extCounts.byId['scene-visual'], 24)
+  assert.equal(extCounts.byId['scene-research'], 59)
+  assert.equal(extCounts.byId['scene-growth'], 210)
+  assert.equal(extCounts.byId['scene-tools'], 4)
 })
 
 test('场景过滤：显式 scenario 命中，旧 category 条目按兼容映射命中', () => {

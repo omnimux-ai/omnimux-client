@@ -477,3 +477,121 @@ test('plugin-source skills read SKILL.md from owning plugin without copying into
   assert.throws(() => installItem({ catalog, id: 'sk-plug-missing', ...env }), /plugin skill missing/)
   assert.equal(readCatalogSkillMarkdown(catalog.items[2], env), '')
 })
+
+test('installs root-path (.) git skill repo sync/async, skips .git/.DS_Store, rejects symlinks, and switches cache modes', async () => {
+  const env = roots()
+  const repoDir = join(env.home, 'root-fixture-repo')
+  const evilRepoDir = join(env.home, 'root-evil-repo')
+  const prev = {
+    count: process.env.GIT_CONFIG_COUNT,
+    key0: process.env.GIT_CONFIG_KEY_0,
+    val0: process.env.GIT_CONFIG_VALUE_0,
+  }
+  try {
+    // 1. 构建带根目录 SKILL.md、子目录与额外子技能的仓库，支持 root (.) 与 subpath 混合切换
+    spawnSync('git', ['init', '-b', 'master', repoDir])
+    mkdirSync(join(repoDir, 'references'), { recursive: true })
+    mkdirSync(join(repoDir, 'scripts'), { recursive: true })
+    mkdirSync(join(repoDir, 'sub', 'extra'), { recursive: true })
+    writeFileSync(join(repoDir, 'SKILL.md'), '---\nname: root-skill\n---\n\n# Root Skill Body\n')
+    writeFileSync(join(repoDir, 'references', 'guide.md'), '# Root Reference\n')
+    writeFileSync(join(repoDir, 'scripts', 'run.mjs'), 'console.log("ok")\n')
+    writeFileSync(join(repoDir, '.DS_Store'), 'junk-finder-cache')
+    writeFileSync(join(repoDir, 'sub', 'extra', 'SKILL.md'), '---\nname: extra-sub\n---\n\n# Extra Sub Skill\n')
+    spawnSync('git', ['-C', repoDir, 'add', '-f', '.'])
+    spawnSync('git', ['-C', repoDir, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-m', 'init'])
+
+    // 2. 构建深层 references/ 内含符号链接的恶意根目录仓库
+    spawnSync('git', ['init', '-b', 'main', evilRepoDir])
+    mkdirSync(join(evilRepoDir, 'references'), { recursive: true })
+    writeFileSync(join(evilRepoDir, 'SKILL.md'), '---\nname: root-evil\n---\n\n# Evil\n')
+    symlinkSync('/etc/hosts', join(evilRepoDir, 'references', 'leak'))
+    spawnSync('git', ['-C', evilRepoDir, 'add', '.'])
+    spawnSync('git', ['-C', evilRepoDir, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-m', 'evil'])
+
+    const catalog = parseCatalog({
+      schema: 1,
+      generated_at: 'fixture',
+      items: [
+        {
+          id: 'sk-root-sync',
+          tab: 'skills',
+          kind: 'skill',
+          title: 'Root Sync',
+          summary: 'root sync',
+          category: 'other',
+          skill: 'root-sync',
+          source: { type: 'git', repo: 'owner/root-fixture', path: '.', ref: 'master' },
+        },
+        {
+          id: 'sk-root-sub',
+          tab: 'skills',
+          kind: 'skill',
+          title: 'Root Sub',
+          summary: 'root sub',
+          category: 'other',
+          skill: 'root-sub',
+          source: { type: 'git', repo: 'owner/root-fixture', path: 'sub/extra', ref: 'master' },
+        },
+        {
+          id: 'sk-root-back',
+          tab: 'skills',
+          kind: 'skill',
+          title: 'Root Back',
+          summary: 'root back',
+          category: 'other',
+          skill: 'root-back',
+          source: { type: 'git', repo: 'owner/root-fixture', path: '.', ref: 'master' },
+        },
+      ],
+    })
+
+    process.env.GIT_CONFIG_COUNT = '1'
+    process.env.GIT_CONFIG_KEY_0 = `url.${repoDir}.insteadOf`
+    process.env.GIT_CONFIG_VALUE_0 = 'https://github.com/owner/root-fixture.git'
+
+    // 同步路径安装 root (.)，校验 SKILL.md、子目录、以及 .git / .DS_Store 被过滤
+    const syncRes = installItem({ catalog, id: 'sk-root-sync', ...env })
+    assert.equal(syncRes.installed, true)
+    assert.equal(syncRes.source, 'git')
+    const syncDest = join(env.home, 'skills', 'root-sync')
+    assert.match(readFileSync(join(syncDest, 'SKILL.md'), 'utf8'), /Root Skill Body/)
+    assert.match(readFileSync(join(syncDest, 'references', 'guide.md'), 'utf8'), /Root Reference/)
+    assert.match(readFileSync(join(syncDest, 'scripts', 'run.mjs'), 'utf8'), /ok/)
+    assert.equal(existsSync(join(syncDest, '.git')), false)
+    assert.equal(existsSync(join(syncDest, '.DS_Store')), false)
+    assert.match(readCatalogSkillMarkdown(catalog.items[0], env), /Root Skill Body/)
+
+    // 同一缓存切换到子目录稀疏模式，再切回根目录异步模式
+    await installGitBundleAsync(env.home, catalog.items[1], { remoteUrl: repoDir })
+    assert.match(readFileSync(join(env.home, 'skills', 'root-sub', 'SKILL.md'), 'utf8'), /Extra Sub Skill/)
+
+    await installGitBundleAsync(env.home, catalog.items[2], { remoteUrl: repoDir })
+    const backDest = join(env.home, 'skills', 'root-back')
+    assert.match(readFileSync(join(backDest, 'SKILL.md'), 'utf8'), /Root Skill Body/)
+    assert.match(readFileSync(join(backDest, 'references', 'guide.md'), 'utf8'), /Root Reference/)
+    assert.equal(existsSync(join(backDest, '.git')), false)
+    assert.equal(existsSync(join(backDest, '.DS_Store')), false)
+
+    // 拒绝含深层符号链接的根目录仓，且不留残留目录
+    await assert.rejects(
+      installGitBundleAsync(env.home, {
+        id: 'sk-root-evil',
+        skill: 'root-evil',
+        title: 'Root Evil',
+        summary: 'evil',
+        source: { type: 'git', repo: 'owner/root-evil', path: '.', ref: 'main' },
+      }, { remoteUrl: evilRepoDir }),
+      /symbolic link/,
+    )
+    assert.equal(existsSync(join(env.home, 'skills', 'root-evil')), false)
+  } finally {
+    if (prev.count === undefined) delete process.env.GIT_CONFIG_COUNT
+    else process.env.GIT_CONFIG_COUNT = prev.count
+    if (prev.key0 === undefined) delete process.env.GIT_CONFIG_KEY_0
+    else process.env.GIT_CONFIG_KEY_0 = prev.key0
+    if (prev.val0 === undefined) delete process.env.GIT_CONFIG_VALUE_0
+    else process.env.GIT_CONFIG_VALUE_0 = prev.val0
+    rmSync(env.home, { recursive: true, force: true })
+  }
+})

@@ -99,13 +99,15 @@ test('广场「全部」视图严格守恒 36 项，零外部技能泄露；单�
   const researchFirstExternal = researchMerged.findIndex((i) => plazaUtils.isExternalCatalogSkill(i));
   assert.ok(researchFirstExternal === 8, `市场洞察应先排 8 个官方技能，实际首外部索引为 ${researchFirstExternal}`);
   assert.equal(researchMerged.slice(0, researchFirstExternal).some((i) => plazaUtils.isExternalCatalogSkill(i)), false);
-  assert.equal(researchMerged.filter((i) => plazaUtils.isExternalCatalogSkill(i)).length, 44);
+  assert.equal(researchMerged.filter((i) => plazaUtils.isExternalCatalogSkill(i)).length, 59);
+  assert.equal(researchMerged.filter((i) => String(i.id || '').startsWith('sk-sealeap-')).length, 44);
 
   const growth = SkillShelf.plazaDiscoverySections([], { category: 'scene-growth' });
   const growthMerged = [...growth.featured, ...growth.regular];
   const growthFirstExternal = growthMerged.findIndex((i) => plazaUtils.isExternalCatalogSkill(i));
   assert.equal(growthFirstExternal, 8, '营销增长应先排 8 个官方技能');
-  assert.equal(growthMerged.filter((i) => plazaUtils.isExternalCatalogSkill(i)).length, 151);
+  assert.equal(growthMerged.filter((i) => plazaUtils.isExternalCatalogSkill(i)).length, 210);
+  assert.equal(growthMerged.filter((i) => String(i.id || '').startsWith('sk-sealeap-')).length, 151);
 });
 
 test('PlazaCardGrid 平台二级筛选与未安装/已安装外部卡片 CTA 表现正常', () => {
