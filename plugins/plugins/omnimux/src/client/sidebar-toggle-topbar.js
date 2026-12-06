@@ -599,6 +599,36 @@ export function noteShellSplitDragObserved() {
   shellSplitDragObservations += 1
 }
 
+/** Marker on <html> while plugin-owned capture drag of the rightbar divider is active. */
+export const PLUGIN_RIGHTBAR_DRAGGING_ATTR = 'data-omnimux-rightbar-dragging'
+
+/**
+ * Whether plugin-owned capture drag of `[data-side="rightbar"]` is active.
+ * @param {Document | null | undefined} doc
+ * @returns {boolean}
+ */
+export function isPluginRightbarDragging(doc) {
+  return Boolean(doc?.documentElement?.hasAttribute?.(PLUGIN_RIGHTBAR_DRAGGING_ATTR))
+}
+
+/**
+ * Update the in-memory ratio cache directly after a plugin-owned drag commits.
+ * @param {number} ratio
+ */
+export function syncResolvedConversationRatio(ratio) {
+  if (typeof ratio === 'number' && Number.isFinite(ratio)) {
+    rememberResolvedRatio(ratio)
+  }
+}
+
+/**
+ * Last remembered expanded left-rail baseline width (or product default fallback).
+ * @returns {number}
+ */
+export function getExpandedLeftRailBaselinePx() {
+  return lastGoodLeftRailW || CONVERSATION_RAIL_BASELINE_FALLBACK_PX
+}
+
 /**
  * 观察到拖拽的累计次数。消费方（`split-layout` 的结算入口）用「计数是否前进」取下降沿：
  * 只有前进过才说明本次指针释放结束了一次真实拖拽（H-5）。
@@ -618,11 +648,17 @@ export function getShellSplitDragObservationCount() {
  */
 export function isShellSplitDragging(doc) {
   if (!doc) return false
+  if (isPluginRightbarDragging(doc)) return true
   if (doc.body?.hasAttribute?.('data-dsh-sidebar-dragging')) return true
   const frame = readFrame(doc)
+  if (!frame) return false
+  if (frame.querySelector?.('[data-side="rightbar"][data-dragging]')) return true
+  // Left-sidebar divider drags set [data-dragging] on [data-side="sidebar"] and on
+  // the frame itself; do not mistake left-rail resizing for rightbar split dragging.
+  if (frame.querySelector?.('[data-side="sidebar"][data-dragging]')) return false
   return Boolean(
-    frame?.hasAttribute?.('data-dragging') ||
-    frame?.querySelector?.('[data-dragging]'),
+    frame.hasAttribute?.('data-dragging') ||
+    frame.querySelector?.('[data-dragging]'),
   )
 }
 
@@ -1234,8 +1270,11 @@ export function applyTopbarToggleCssVars(doc, geom = {}) {
   const root = doc?.documentElement
   if (!root?.style?.setProperty) return
   const layout = computeChromeLayout(doc)
-  // 拖拽期「比例只记录」：与宽度派生同一帧、同一算式，走 250ms 防抖写（契约第八节 dragging 行）。
-  recordDraggingConversationRatio(doc, layout)
+  const pluginDragging = isPluginRightbarDragging(doc)
+  // 拖拽期「比例只记录」：插件主导拖拽时由拖拽控制器直接按实际宽度记录，不从旧外壳栅格反推。
+  if (!pluginDragging) {
+    recordDraggingConversationRatio(doc, layout)
+  }
   const left = typeof geom.left === 'number' ? geom.left : layout.toggleLeft
   const size = typeof geom.size === 'number' ? geom.size : layout.toggleSize
   const gap = typeof geom.gap === 'number' ? geom.gap : TOPBAR_TOGGLE_GAP_PX
@@ -1272,8 +1311,9 @@ export function applyTopbarToggleCssVars(doc, geom = {}) {
   const sidebarWidth = (layout.collapsed || inBusinessView) ? 0 : expandedRailWidth
   root.style.setProperty('--omnimux-sidebar-width', `${sidebarWidth}px`)
   const convW = layout.conversationWidth ?? CONVERSATION_WIDTH_FALLBACK_PX
-  // 幂等写：几何不变时跳过，避免与外壳 `style` 观察者形成自激回路（E-2 / 禁改清单 §5）。
-  if (!isSamePxValue(root.style.getPropertyValue('--omnimux-conversation-width'), convW)) {
+  // 插件主导右分隔线拖拽时，`--omnimux-conversation-width` 由指针 rAF 控制器直写；
+  // ResizeObserver 触发的同步不得用外壳旧 authored 栅格把它覆写回去。
+  if (!pluginDragging && !isSamePxValue(root.style.getPropertyValue('--omnimux-conversation-width'), convW)) {
     root.style.setProperty('--omnimux-conversation-width', `${convW}px`)
   }
   syncTopbarTabClearance(doc)
@@ -1928,11 +1968,13 @@ export function installSidebarToggleTopbar(doc = typeof document !== 'undefined'
   let pendingSchedule = null
   let isEnsuring = false
   let lastHookLeftCollapsed = isEffectivelyLeftCollapsed(doc)
+  let lastHookSidebarWidth = doc.documentElement?.style?.getPropertyValue?.('--omnimux-sidebar-width') || ''
 
   // Track mounted controls and leaf panes so split dragging updates overlap.
   const syncGeometry = () => {
     safeDom(() => applyTopbarToggleCssVars(doc))
     lastHookLeftCollapsed = isEffectivelyLeftCollapsed(doc)
+    lastHookSidebarWidth = doc.documentElement?.style?.getPropertyValue?.('--omnimux-sidebar-width') || ''
     runTopbarGeometryHook(doc)
   }
   /** @type {Set<Element>} */
@@ -1982,9 +2024,11 @@ export function installSidebarToggleTopbar(doc = typeof document !== 'undefined'
         const allowBodyFallback = isEffectivelyLeftCollapsed(doc) || retryExhausted
         ensureSidebarToggleTopbar(doc, { allowBodyFallback })
         const nextLeftCollapsed = isEffectivelyLeftCollapsed(doc)
-        if (nextLeftCollapsed !== lastHookLeftCollapsed) {
+        const nextSidebarWidth = doc.documentElement?.style?.getPropertyValue?.('--omnimux-sidebar-width') || ''
+        if (nextLeftCollapsed !== lastHookLeftCollapsed || nextSidebarWidth !== lastHookSidebarWidth) {
           lastHookLeftCollapsed = nextLeftCollapsed
-          runTopbarGeometryHook(doc)
+          lastHookSidebarWidth = nextSidebarWidth
+          if (!isPluginRightbarDragging(doc)) runTopbarGeometryHook(doc)
         }
         ensureObserveTargets()
         rebindHostObservers()

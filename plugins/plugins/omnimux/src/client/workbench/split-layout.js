@@ -9,7 +9,13 @@ import {
   getConversationCollapsed,
   setConversationCollapsed,
 } from '../conversation-collapse.js'
+import {
+  conversationStageWidthPx,
+  ratioFromConversationWidth,
+  resolveConversationPixelBudget,
+} from '../conversation-ratio.js'
 import { readCurrentRightbarState } from './current-panel.js'
+import { persistChatRatioNow, schedulePersistChatRatio } from './workspace-layout-store.js'
 import {
   activeTabId,
   getAttachedStore,
@@ -42,11 +48,18 @@ import {
   isHostRightSidebarFullscreen,
 } from './host-fullscreen.js'
 import {
+  PLUGIN_RIGHTBAR_DRAGGING_ATTR,
+  applyTopbarToggleCssVars,
+  computeChromeLayout,
+  getExpandedLeftRailBaselinePx,
   getShellSplitDragObservationCount,
   isShellSplitDragging,
   notePluginPanelWidthWrite,
   noteShellSplitDragObserved,
+  readShellRailWidthPx,
+  resolveConversationRatio,
   settleConversationRatioFromAuthoredGeometry,
+  syncResolvedConversationRatio,
   readFrameWidthPx,
   readFrame,
 } from '../sidebar-toggle-topbar.js'
@@ -194,6 +207,20 @@ export function resetSplitReconciliationForTests() {
  * @param {{ doc?: Document, sessionId?: string, viewportWidth?: number, chatRatio?: number }} [env]
  * @returns {'written' | 'consistent' | 'skipped'} 写入 / 已一致 / 不适用
  */
+function isSplitLayoutActive(doc, state, env = {}) {
+  if (state !== undefined) {
+    return splitConversationMinApplies(state, env)
+  }
+  if (getConversationCollapsed()) return false
+  const nativeRightbar = readCurrentRightbarState(doc)
+  const snapshot = resolveWorkbenchLayoutHandle(doc)?.getSnapshot?.()
+  return Boolean(
+    (nativeRightbar.open && !nativeRightbar.fullscreen
+      && nativeRightbar.panel?.getAttribute?.('data-sidebar-right-panel') !== 'fullscreen')
+    || (snapshot?.rightbarShown === true && snapshot?.rightbarTrack !== false && !snapshot?.rightbarFullscreen),
+  )
+}
+
 export function reconcileRightbarFromRatio(state, env = {}) {
   const resolvedState = state === undefined ? readAttachedStateSafely() : state
   const doc = env.doc || hostDocument()
@@ -208,7 +235,7 @@ export function reconcileRightbarFromRatio(state, env = {}) {
   // 允许在确认原生分栏右面板已展开、未全屏、未收起中栏后继续协调。
   if (resolvedState !== undefined) {
     if (!splitConversationMinApplies(resolvedState, env)) return 'skipped'
-  } else if (state !== undefined || getConversationCollapsed()) {
+  } else if (state !== undefined || !isSplitLayoutActive(doc, undefined, env)) {
     return 'skipped'
   }
   const handle = resolveWorkbenchLayoutHandle(doc)
@@ -228,15 +255,6 @@ export function reconcileRightbarFromRatio(state, env = {}) {
   }
   if (snapshot?.rightbarShown === false || snapshot?.rightbarTrack === false) {
     return 'skipped'
-  }
-  if (resolvedState === undefined) {
-    const nativeRightbar = readCurrentRightbarState(doc)
-    const nativeOpenSplit = Boolean(
-      (nativeRightbar.open && !nativeRightbar.fullscreen
-        && nativeRightbar.panel?.getAttribute?.('data-sidebar-right-panel') !== 'fullscreen')
-      || (snapshot?.rightbarShown === true && snapshot?.rightbarTrack !== false && !snapshot?.rightbarFullscreen),
-    )
-    if (!nativeOpenSplit) return 'skipped'
   }
   const frameViewport = readFrameWidthPx(doc)
   if (!(frameViewport > 0)) return 'skipped'
@@ -415,11 +433,222 @@ export function clampStoreOnPointerUp() {
   store.reduce((current) => clampStoreReducer(current, snapshot?.sessionId))
 }
 
-function onMovePointerSample() {
+let activeRightbarDrag = null
+
+function pluginControlsSplitGrid(doc, frame) {
+  const root = doc?.documentElement
+  if (!root || !frame) return false
+  if (root.hasAttribute?.(CONVERSATION_COLLAPSED_ATTR)) return false
+  if (root.getAttribute?.('data-omnimux-nav-view') === 'business') return false
+  if (frame.hasAttribute?.('data-sidebar-drawer')) return false
+  if (frame.getAttribute?.('data-rightbar-collapsed') === 'true') return false
+  if (frame.getAttribute?.('data-rightbar-fullscreen') === 'true' || isHostRightSidebarFullscreen(doc)) return false
+
+  const leftCollapsed = Boolean(root.hasAttribute?.('data-omnimux-left-collapsed') || frame.hasAttribute?.('data-sidebar-collapsed'))
+  if (leftCollapsed) {
+    return Boolean(root.hasAttribute?.('data-omnimux-sidebar-toggle-topbar'))
+  }
+  return root.getAttribute?.('data-omnimux-rightbar-open') === 'true'
+}
+
+function measureStartConversationWidthPx(doc, frame, fallbackPx) {
+  const centerCol = frame?.querySelector?.('.dshDesktopConversationSurface, [class*="centerCol"]')
+  if (centerCol && typeof centerCol.getBoundingClientRect === 'function') {
+    const rectWidth = centerCol.getBoundingClientRect().width
+    if (typeof rectWidth === 'number' && Number.isFinite(rectWidth) && rectWidth > 0) {
+      return Math.round(rectWidth)
+    }
+  }
+  const published = Number.parseFloat(doc?.documentElement?.style?.getPropertyValue?.('--omnimux-conversation-width') || '')
+  if (Number.isFinite(published) && published > 0) {
+    return Math.round(published)
+  }
+  return Math.round(fallbackPx)
+}
+
+function clampRightbarDragChatWidth(drag, clientX) {
+  const dx = clientX - drag.startClientX
+  return Math.round(Math.min(drag.maxChatWidth, Math.max(drag.minChatWidth, drag.startChatW + dx)))
+}
+
+function applyActiveRightbarDragFrame(drag) {
+  const nextChatW = clampRightbarDragChatWidth(drag, drag.latestClientX)
+  drag.lastChatW = nextChatW
+  drag.doc.documentElement?.style?.setProperty?.('--omnimux-conversation-width', `${nextChatW}px`)
+  schedulePersistChatRatio(ratioFromConversationWidth(drag.stage, nextChatW))
+  return nextChatW
+}
+
+function finishRightbarDrag({ commitClientX = null } = {}) {
+  const drag = activeRightbarDrag
+  if (!drag) return null
+  activeRightbarDrag = null
+  const win = drag.win
+  if (drag.rafId !== null) {
+    if (typeof win?.cancelAnimationFrame === 'function') win.cancelAnimationFrame(drag.rafId)
+    else if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(drag.rafId)
+    drag.rafId = null
+  }
+  if (drag.onLostCapture) drag.handle.removeEventListener?.('lostpointercapture', drag.onLostCapture)
+  if (drag.onBlur) win?.removeEventListener?.('blur', drag.onBlur)
+
+  const finalChatW = typeof commitClientX === 'number' && Number.isFinite(commitClientX)
+    ? clampRightbarDragChatWidth(drag, commitClientX)
+    : drag.lastChatW
+  drag.doc.documentElement?.style?.setProperty?.('--omnimux-conversation-width', `${finalChatW}px`)
+
+  if (drag.captured && typeof drag.handle.hasPointerCapture === 'function' && drag.handle.hasPointerCapture(drag.pointerId)) {
+    try {
+      drag.handle.releasePointerCapture(drag.pointerId)
+    } catch (error) {
+      console.debug('[omnimux-split] releasePointerCapture skipped', error)
+    }
+  }
+  drag.doc.documentElement?.removeAttribute?.(PLUGIN_RIGHTBAR_DRAGGING_ATTR)
+  drag.doc.body?.removeAttribute?.('data-dsh-sidebar-dragging')
+  drag.handle.removeAttribute?.('data-dragging')
+
+  const finalRatio = ratioFromConversationWidth(drag.stage, finalChatW)
+  persistChatRatioNow(finalRatio)
+  syncResolvedConversationRatio(finalRatio)
+  pendingShellSplitSettle = false
+  consumedShellSplitDragObservations = getShellSplitDragObservationCount()
+  try {
+    applyTopbarToggleCssVars(drag.doc)
+  } catch (error) {
+    console.debug('[omnimux-split] applyTopbarToggleCssVars after drag failed', error)
+  }
+  reconcileRightbarFromRatio(undefined, { doc: drag.doc })
+  return finalRatio
+}
+
+function scheduleRightbarDragFrame(drag) {
+  if (drag.rafId !== null) return
+  const win = drag.win
+  const raf = typeof win?.requestAnimationFrame === 'function'
+    ? win.requestAnimationFrame.bind(win)
+    : (typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null)
+  if (!raf) {
+    applyActiveRightbarDragFrame(drag)
+    return
+  }
+  drag.rafId = raf(() => {
+    drag.rafId = null
+    if (activeRightbarDrag === drag) {
+      applyActiveRightbarDragFrame(drag)
+    }
+  })
+}
+
+function onDownPointerSample(event) {
+  if (!event || event.button !== 0) return
+  if (typeof event.clientX !== 'number' || !Number.isFinite(event.clientX)) return
+  const target = event.target
+  const handle = target && typeof target.closest === 'function' ? target.closest('[data-side="rightbar"]') : null
+  if (!handle) return
+  const doc = handle.ownerDocument || hostDocument()
+  const frame = readFrame(doc)
+  if (!doc || !frame || !frame.contains?.(handle)) return
+  if (!pluginControlsSplitGrid(doc, frame)) return
+  if (!isSplitLayoutActive(doc, readAttachedStateSafely())) return
+
+  const frameW = readFrameWidthPx(doc)
+  if (!(frameW > 0)) return
+  const chrome = computeChromeLayout(doc)
+  const collapsed = chrome.collapsed
+  const railVisiblePx = collapsed ? 0 : (chrome.leftRailW || readShellRailWidthPx(doc) || 0)
+  const railBaselinePx = (!collapsed && railVisiblePx >= 200) ? railVisiblePx : getExpandedLeftRailBaselinePx()
+  const stage = conversationStageWidthPx({
+    viewportWidth: frameW,
+    railVisiblePx,
+    railBaselinePx,
+    collapsed,
+  })
+  if (!(stage > 0)) return
+
+  const ratio = resolveConversationRatio(doc)
+  const { minChatWidth, maxChatWidth, chatWidth } = resolveConversationPixelBudget(stage, ratio)
+  const startChatW = measureStartConversationWidthPx(doc, frame, chatWidth)
+
+  if (activeRightbarDrag) {
+    finishRightbarDrag({ commitClientX: null })
+  }
+
+  event.preventDefault?.()
+  event.stopImmediatePropagation?.()
+
+  const pointerId = typeof event.pointerId === 'number' ? event.pointerId : null
+  let captured = false
+  if (pointerId !== null && typeof handle.setPointerCapture === 'function') {
+    try {
+      handle.setPointerCapture(pointerId)
+      captured = true
+    } catch (error) {
+      console.debug('[omnimux-split] setPointerCapture skipped', error)
+    }
+  }
+
+  doc.documentElement?.setAttribute?.(PLUGIN_RIGHTBAR_DRAGGING_ATTR, 'true')
+  doc.body?.setAttribute?.('data-dsh-sidebar-dragging', '')
+  handle.setAttribute?.('data-dragging', '')
+  noteShellSplitDragObserved()
+
+  const win = doc.defaultView || hostWindow()
+  const drag = {
+    doc,
+    win,
+    handle,
+    pointerId,
+    captured,
+    startClientX: event.clientX,
+    latestClientX: event.clientX,
+    startChatW,
+    lastChatW: startChatW,
+    minChatWidth,
+    maxChatWidth,
+    stage,
+    rafId: null,
+    onLostCapture: null,
+    onBlur: null,
+  }
+  drag.onLostCapture = () => {
+    if (activeRightbarDrag === drag) finishRightbarDrag({ commitClientX: null })
+  }
+  drag.onBlur = () => {
+    if (activeRightbarDrag === drag) finishRightbarDrag({ commitClientX: null })
+  }
+  if (captured) handle.addEventListener?.('lostpointercapture', drag.onLostCapture)
+  win?.addEventListener?.('blur', drag.onBlur)
+  activeRightbarDrag = drag
+}
+
+function matchesActiveDragPointer(event) {
+  if (!activeRightbarDrag) return false
+  if (activeRightbarDrag.pointerId === null || typeof event?.pointerId !== 'number') return true
+  return event.pointerId === activeRightbarDrag.pointerId
+}
+
+function onMovePointerSample(event) {
+  if (matchesActiveDragPointer(event)) {
+    if (typeof event?.clientX === 'number' && Number.isFinite(event.clientX)) {
+      event.preventDefault?.()
+      activeRightbarDrag.latestClientX = event.clientX
+      scheduleRightbarDragFrame(activeRightbarDrag)
+    }
+    return
+  }
   onSplitPointerSample()
 }
 
-function onUpPointerSample() {
+function onUpPointerSample(event) {
+  if (matchesActiveDragPointer(event)) {
+    event.preventDefault?.()
+    const commitClientX = event?.type === 'pointerup' && typeof event?.clientX === 'number'
+      ? event.clientX
+      : null
+    finishRightbarDrag({ commitClientX })
+    return
+  }
   // 判据必须在重置之前取：本处理器是 document 捕获阶段，早于外壳自己的 pointerup 处理器，
   // 此刻 `[data-dragging]` 可能仍在（真实分隔线拖拽）也可能从未出现（任意点击）。
   const endsShellSplitDrag = noteShellSplitDragFromDom()
@@ -451,15 +680,16 @@ export function settleConversationRatioAfterDrag() {
   // 拖拽确已结束 → 观察计数一律消费（即使随后被单栏态守卫拒掉）：否则一次在单栏态下被拒的
   // 拖拽会把待结算状态留到下一次任意指针释放，在恢复三栏态后反推一个陈旧比例（H-5）。
   consumedShellSplitDragObservations = getShellSplitDragObservationCount()
-  if (!splitConversationMinApplies(liveSnapshot()?.state)) return null
+  if (!isSplitLayoutActive(doc, readAttachedStateSafely())) return null
   const ratio = settleConversationRatioFromAuthoredGeometry(doc)
   if (ratio === null) return null
-  reconcileRightbarFromRatio()
+  reconcileRightbarFromRatio(undefined, { doc })
   return ratio
 }
 
 function addPointerListeners(doc) {
   if (doc && typeof doc.addEventListener === 'function') {
+    doc.addEventListener('pointerdown', onDownPointerSample, true)
     doc.addEventListener('pointermove', onMovePointerSample, true)
     doc.addEventListener('pointerup', onUpPointerSample, true)
     doc.addEventListener('pointercancel', onUpPointerSample, true)
@@ -468,6 +698,7 @@ function addPointerListeners(doc) {
 
 function removePointerListeners(doc) {
   if (doc && typeof doc.removeEventListener === 'function') {
+    doc.removeEventListener('pointerdown', onDownPointerSample, true)
     doc.removeEventListener('pointermove', onMovePointerSample, true)
     doc.removeEventListener('pointerup', onUpPointerSample, true)
     doc.removeEventListener('pointercancel', onUpPointerSample, true)
@@ -523,6 +754,9 @@ export function installSplitConversationMin(doc = hostDocument()) {
 }
 
 export function uninstallSplitConversationMin() {
+  if (activeRightbarDrag) {
+    finishRightbarDrag({ commitClientX: null })
+  }
   if (typeof splitMinUnsub === 'function') {
     splitMinUnsub()
   }

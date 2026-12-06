@@ -19,7 +19,7 @@ import { currentRightbarPanel } from './current-panel.js'
 // 比例解析的唯一真源在顶栏模块（存储 → 老用户迁移 → 默认 + 缓存）。本模块只消费它的结果，
 // 不得自己实现一套（H-4）。依赖方向：workbench/geometry → client/sidebar-toggle-topbar，
 // 后者只依赖 conversation-ratio / workspace-layout-store / host-adapter，不构成环。
-import { resolveConversationRatio } from '../sidebar-toggle-topbar.js'
+import { readShellRailWidthPx, resolveConversationRatio } from '../sidebar-toggle-topbar.js'
 
 export const WORKBENCH_PANEL_MIN_PX = 280
 export const ASSET_HUB_TAB_ID = 'omnimux:asset-hub'
@@ -324,7 +324,6 @@ export function officialSessionSidebarWidth(env = {}) {
   const column = findOfficialSidebarColumn(doc)
   if (!column || typeof column.getBoundingClientRect !== 'function') return 0
   const width = column.getBoundingClientRect().width
-  if (typeof width !== 'number' || !Number.isFinite(width) || width <= 0) return 0
   const collapsed = isOfficialSidebarCollapsed(doc)
   if (collapsed) {
     // Topbar visual-0 feature: official track may still report 56, but chrome
@@ -334,6 +333,7 @@ export function officialSessionSidebarWidth(env = {}) {
       lastCollapsedOfficialWidth = 0
       return 0
     }
+    if (typeof width !== 'number' || !Number.isFinite(width) || width <= 0) return 0
     // Attribute lands before the track tween finishes. Trust any sub-expanded
     // measure (56 official rail, ~90 macOS advanced, mid-tween). Only reject
     // still-expanded widths so gui can fill instead of leaving a gap.
@@ -348,6 +348,17 @@ export function officialSessionSidebarWidth(env = {}) {
       return rounded
     }
     return lastCollapsedOfficialWidth || collapsedLeftRailFallbackPx(doc)
+  }
+  if (typeof width !== 'number' || !Number.isFinite(width) || width <= 0) {
+    // When expanding from display:none, the DOM column rect may transiently read
+    // 0 on the first frame even though the shell inline grid track is already
+    // authored (e.g. 280px). Use the shell rail width before returning 0 (#719).
+    const shellRail = readShellRailWidthPx(doc)
+    if (typeof shellRail === 'number' && shellRail >= WORKBENCH_LEFT_RAIL_EXPANDED_MIN_PX) {
+      lastExpandedOfficialWidth = Math.round(shellRail)
+      return shellRail
+    }
+    return 0
   }
   // Crushed under an oversized panel, or mid expand/collapse tween: keep last healthy width.
   if (width < WORKBENCH_LEFT_RAIL_EXPANDED_MIN_PX) {

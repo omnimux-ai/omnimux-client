@@ -277,6 +277,32 @@ html[data-omnimux-left-collapsed] [class*="frame"][data-rightbar-collapsed="true
 [class*="frame"][data-sidebar-collapsed][data-rightbar-collapsed="true"] {
   grid-template-columns: 0px minmax(0px, 1fr) 0px !important;
 }
+/* Align the right-sidebar drag handle [data-side="rightbar"] with the plugin-pinned
+   column divider whenever omnimux owns grid-template-columns (Issue 719): AppFrame
+   computes left = viewport - clamped normal.rightbar (CENTER_MIN=400 / MAX_RATIO=0.7),
+   which drifts inside the middle or right column when expanded or left-collapsed. */
+html[data-omnimux-sidebar-toggle-topbar][data-omnimux-left-collapsed]:not([data-omnimux-conversation-collapsed]):not([data-omnimux-nav-view="business"]) .dshDesktopFrame:not([data-rightbar-collapsed="true"]):not([data-details-collapsed="true"]):not([data-rightbar-fullscreen="true"]) > [data-side="rightbar"],
+html[data-omnimux-sidebar-toggle-topbar][data-omnimux-left-collapsed]:not([data-omnimux-conversation-collapsed]):not([data-omnimux-nav-view="business"]) [class*="frame"]:not([data-rightbar-collapsed="true"]):not([data-details-collapsed="true"]):not([data-rightbar-fullscreen="true"]) > [data-side="rightbar"],
+html[data-omnimux-sidebar-toggle-topbar]:not([data-omnimux-conversation-collapsed]):not([data-omnimux-nav-view="business"]) .dshDesktopFrame[data-sidebar-collapsed]:not([data-rightbar-collapsed="true"]):not([data-details-collapsed="true"]):not([data-rightbar-fullscreen="true"]) > [data-side="rightbar"],
+html[data-omnimux-sidebar-toggle-topbar]:not([data-omnimux-conversation-collapsed]):not([data-omnimux-nav-view="business"]) [class*="frame"][data-sidebar-collapsed]:not([data-rightbar-collapsed="true"]):not([data-details-collapsed="true"]):not([data-rightbar-fullscreen="true"]) > [data-side="rightbar"] {
+  left: var(--omnimux-conversation-width, 380px) !important;
+  -webkit-app-region: no-drag !important;
+}
+html[data-omnimux-rightbar-open="true"]:not([data-omnimux-conversation-collapsed]):not([data-omnimux-left-collapsed]):not([data-omnimux-nav-view="business"]) .dshDesktopFrame:not([data-sidebar-collapsed]):not([data-sidebar-drawer]):not([data-rightbar-collapsed="true"]):not([data-details-collapsed="true"]):not([data-rightbar-fullscreen="true"]) > [data-side="rightbar"],
+html[data-omnimux-rightbar-open="true"]:not([data-omnimux-conversation-collapsed]):not([data-omnimux-left-collapsed]):not([data-omnimux-nav-view="business"]) [class*="frame"]:not([data-sidebar-collapsed]):not([data-sidebar-drawer]):not([data-rightbar-collapsed="true"]):not([data-details-collapsed="true"]):not([data-rightbar-fullscreen="true"]) > [data-side="rightbar"] {
+  left: calc(var(--omnimux-sidebar-width, 280px) + var(--omnimux-conversation-width, 380px)) !important;
+  -webkit-app-region: no-drag !important;
+}
+html[data-omnimux-rightbar-dragging] {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+html[data-omnimux-rightbar-dragging] .dshDesktopFrame,
+html[data-omnimux-rightbar-dragging] [class*="frame"],
+html[data-omnimux-rightbar-dragging] .dshDesktopFrame > [data-side="rightbar"],
+html[data-omnimux-rightbar-dragging] [class*="frame"] > [data-side="rightbar"] {
+  transition: none !important;
+}
 /* Tab labels dock by overlap: pad = max(0, toggleEnd − panel.left), written
    to --omnimux-tabbar-pad-left. Do NOT key this off left-collapsed: collapsed
    + split already starts the panel right of the toggle, so pad must stay 0.
