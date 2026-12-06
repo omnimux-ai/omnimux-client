@@ -212,6 +212,7 @@ function availableOAuthMethodsFor(spec, authorization) {
  *   llm?: any,
  *   getLlm?: () => any,
  *   getComposerCatalog?: () => Promise<{ default?: { provider?: string, model?: string }, groups: Array<{ id: string, models: Array<{ id: string, name: string }> }> }> | undefined,
+ *   getComposerLlm?: () => any,
  *   agentDefaultModel?: any,
  *   getAgentDefaultModel?: () => any,
  *   hubEvents?: any,
@@ -235,11 +236,24 @@ export function registerAgentRoutes(webServer, deps = {}) {
   const getLlm = () => (typeof deps.getLlm === 'function' ? deps.getLlm() : deps.llm)
   const getAgentDefaultModel = () => (typeof deps.getAgentDefaultModel === 'function' ? deps.getAgentDefaultModel() : deps.agentDefaultModel)
   const readComposerCatalog = () => deps.getComposerCatalog?.()
-  const composerModels = {
-    async listModels(providerId) {
-      const catalog = await readComposerCatalog()
-      return catalog?.groups?.find((group) => group.id === providerId)?.models ?? []
-    },
+  let composerDefaultRevision = 0
+
+  function captureComposerDefault(setAsDefault) {
+    if (setAsDefault === false) return undefined
+    return { revision: composerDefaultRevision, selection: getAgentDefaultModel()?.currentSelection?.() }
+  }
+
+  async function readSelectableModels(providerId, signal) {
+    if (typeof deps.getComposerLlm === 'function') {
+      const llm = deps.getComposerLlm()
+      if (!llm) return []
+      // SessionController uses these same registry checks for every catalog group.
+      const models = await llm.listModels(providerId)
+      await Promise.all(models.map(({ id }) => llm.resolveModelInfo(providerId, id, signal)))
+      return models
+    }
+    const catalog = await readComposerCatalog()
+    return catalog?.groups?.find((group) => group.id === providerId)?.models ?? []
   }
 
   async function composerState(providerId, read = readComposerCatalog) {
@@ -255,7 +269,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
   }
 
   async function finishComposerConnection(agentId, activated, {
-    setAsDefault = true, matchModels = false, composerOnly = false, onboarding = false, requestedModel = '', signal, beginCommit,
+    defaultChange, matchModels = false, composerOnly = false, onboarding = false, requestedModel = '', signal, beginCommit,
   } = {}) {
     if (!activated.ok) return activated
     signal?.throwIfAborted()
@@ -266,6 +280,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
     let models
     try {
       const expected = matchModels ? activated.models.map((id) => ({ id })) : undefined
+      const composerModels = { listModels: (id) => readSelectableModels(id, waitSignal) }
       models = await Promise.race([
         listLiveProviderModels(composerModels, providerId, expected, { retryDelays: COMPOSER_CATALOG_RETRIES, signal: waitSignal }),
         delay(4000, [], { signal: waitSignal }),
@@ -293,12 +308,16 @@ export function registerAgentRoutes(webServer, deps = {}) {
       return { ok: false, error: 'composer-model-unavailable', providerId }
     }
     const preserveDefault = composerOnly && !explicitModel
-    const defaults = setAsDefault || preserveDefault ? getAgentDefaultModel() : undefined
-    const current = preserveDefault ? defaults?.currentSelection?.() : undefined
-    const preferred = explicitModel || (current?.provider === providerId ? current.model : activated.defaultModel)
+    const defaults = defaultChange || preserveDefault ? getAgentDefaultModel() : undefined
+    const current = defaults?.currentSelection?.()
+    const preferred = explicitModel || (preserveDefault && current?.provider === providerId ? current.model : activated.defaultModel)
     const result = { ...activated, models: models.map((item) => item.id), defaultModel: pickSubscriptionModel(spec, models, preferred) }
-    if (setAsDefault) {
+    if (defaultChange) {
+      if (defaultChange.revision !== composerDefaultRevision || !isDeepStrictEqual(defaultChange.selection, current)) {
+        return { ok: false, error: 'runtime-settings-conflict', providerId }
+      }
       beginCommit?.()
+      composerDefaultRevision++
       if (!(await saveSubscriptionDefault(defaults, result))) {
         return { ok: false, error: 'composer-default-unavailable', providerId }
       }
@@ -342,6 +361,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
     getAuthorization,
     hubEvents: deps.hubEvents,
     onAuthorized: ({ agentId, model, composerOnly, onboarding, setAsDefault, signal, beginCommit }) => withConnectionMutation(agentId, async () => {
+      const defaultChange = captureComposerDefault(setAsDefault)
       latestCatalogScans.delete(agentId)
       const settings = getSettings()
       const configEditor = getConfigEditor()
@@ -362,7 +382,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
         },
       })
       return finishComposerConnection(agentId, activated, {
-        setAsDefault, signal, beginCommit, composerOnly, onboarding, requestedModel: model,
+        defaultChange, signal, beginCommit, composerOnly, onboarding, requestedModel: model,
       })
     }),
   })
@@ -604,7 +624,6 @@ export function registerAgentRoutes(webServer, deps = {}) {
         const body = await readJsonBody(req)
         const id = typeof body?.id === 'string' ? body.id.trim() : ''
         const model = typeof body?.model === 'string' ? body.model.trim() : ''
-        const setAsDefault = body?.setAsDefault !== false
         const composerOnly = body?.composerOnly === true
         const onboarding = body?.onboarding === true
         const agent = getKnownAgent(id)
@@ -617,6 +636,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
           sendJson(res, 400, { ok: false, error: 'unsupported-agent' })
           return
         }
+        const defaultChange = captureComposerDefault(body?.setAsDefault)
         await withConnectionMutation(agent.id, async () => {
           const credentials = getCredentials()
           if (typeof credentials?.modifyRecord !== 'function' || typeof credentials.readRecord !== 'function') {
@@ -677,7 +697,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
             },
           })
           const activated = await finishComposerConnection(agent.id, prepared, {
-            setAsDefault, matchModels: true, composerOnly, onboarding, requestedModel: model,
+            defaultChange, matchModels: true, composerOnly, onboarding, requestedModel: model,
           })
           if (!activated.ok) {
             sendConnectionError(res, activated)
@@ -950,6 +970,11 @@ export function registerAgentRoutes(webServer, deps = {}) {
           return
         }
 
+        const composerOnly = body.composerOnly === true
+        const onboarding = body.onboarding === true
+        const requestsComposer = composerOnly || onboarding || body.requireComposer !== false
+        const defaultChange = body.checkOnly !== true && requestsComposer
+          ? captureComposerDefault(body.setAsDefault) : undefined
         const spec = subscriptionSpecFor(agent.id)
         const credentials = getCredentials()
         const hasSubscriptionCredential = spec
@@ -963,8 +988,6 @@ export function registerAgentRoutes(webServer, deps = {}) {
           return
         }
         const installed = Boolean(result && result.installed === true)
-        const composerOnly = body.composerOnly === true
-        const onboarding = body.onboarding === true
         const localTool = body.requireComposer === false && !composerOnly && !onboarding
         if (!installed && (localTool || !hasSubscriptionCredential)) {
           sendJson(res, 200, { ok: false, error: 'not-installed' })
@@ -973,7 +996,6 @@ export function registerAgentRoutes(webServer, deps = {}) {
 
         const requireComposer = composerOnly || onboarding || body.requireComposer === true || !installed
         const legacyConnection = body.requireComposer === undefined
-        const setAsDefault = body.setAsDefault !== false
         const acp = getAcpAgent(agent.id)
 
         if (body.checkOnly !== true && acp && (requireComposer || legacyConnection)) {
@@ -1004,7 +1026,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
             }
             const activated = await finishComposerConnection(agent.id, {
               ok: true, providerId, models: modelIds, defaultModel,
-            }, { setAsDefault, matchModels: true, composerOnly, onboarding, requestedModel: model })
+            }, { defaultChange, matchModels: true, composerOnly, onboarding, requestedModel: model })
             if (!activated.ok) {
               sendConnectionError(res, activated)
               return
@@ -1080,7 +1102,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
                   },
                 })
                 activated = await finishComposerConnection(agent.id, prepared, {
-                  setAsDefault, matchModels: Boolean(cliModels), composerOnly, onboarding, requestedModel: model,
+                  defaultChange, matchModels: Boolean(cliModels), composerOnly, onboarding, requestedModel: model,
                 })
               }
             })

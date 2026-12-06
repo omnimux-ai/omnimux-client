@@ -69,6 +69,22 @@
 - 撤回后失败：设置扫描重复读取聊天目录，DSH 在每家 16 个模型、三个品牌的夹具下读取模型目录 51 次。
 - 恢复后通过：同一 DSH 夹具读取 3 次，刷新后移除的模型与空目录均按当前结果处理。
 
+### 并发提交聊天默认模型
+
+- 输入范围：旧接入请求等待程序探测或聊天目录时，新请求确认当前默认或改用其他品牌的模型。还覆盖主聊天在接入等待期间直接切换默认。
+- 性质：发起接入时记录当前默认与写入版本。等待中的提交遇到另一项默认选择后返回 409，保留先完成的选择。
+- 属性用例：`plugins/plugins/omnimux/src/agents/http.test.js`
+- 撤回后失败：较早的 Cursor 请求等待目录时，Grok 已完成默认设置。Cursor 恢复后返回 200，默认被覆盖。
+- 恢复后通过：三种交错时序均返回 409，已保存的 Grok 默认仍有效。
+
+### 模型就绪按线路核验
+
+- 输入范围：目标 CLI 已安装、授权并报告可选模型，同时另一家已启用的目录调用尚未返回。
+- 性质：只使用主聊天共用的 DSH 模型服务查询并解析目标线路，其他线路的未完成查询不阻塞该线路接入。
+- 属性用例：`plugins/plugins/omnimux/src/agents/http.test.js`
+- 撤回后失败：等待全量目录导致 Grok 连接四秒后返回 503。独立复现用 DSH 会话目录实测另一线路延迟 4.5 秒时结果相同。
+- 恢复后通过：夹具仅查询并解析 Grok 的确切模型，未查询另一条尚未就绪的线路，连接返回 200。
+
 ## 旧标准变更
 
 - `plugins/plugins/omnimux/src/client/NativeRuntimeSetup.behavior.test.mjs` :: `initial pending agent scan renders 4 skeleton cards instead of empty state and converges once resolved`

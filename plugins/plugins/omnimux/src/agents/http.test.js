@@ -1273,6 +1273,107 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
   it('uses the actual composer catalog and keeps the local tool independent for grok', () =>
     verifyLocalCliChat('grok', 'grok-cli', 'antigravity'))
 
+  it('keeps a later chat default when an older connection resumes after validation', async () => {
+    for (const race of ['catalog', 'cli', 'composer-selection']) {
+      const start = Promise.withResolvers()
+      const resume = Promise.withResolvers()
+      const settings = fakeSettings({ localCliChatAgents: ['cursor', 'grok'] })
+      const grok = { provider: 'grok-cli', model: 'grok-model' }
+      const groups = ['cursor', 'grok'].map((id) => ({ id: id + '-cli', models: [{ id: id + '-model' }] }))
+      let current = race === 'cli' ? grok : { provider: 'unrelated', model: 'original' }
+      let firstCatalog = true
+      const handlers = register({
+        settings,
+        probe: installedProbe(),
+        authProbe: async () => ({ state: 'signed-in' }),
+        llm: { listProviders: () => groups },
+        async probeModels(id) {
+          if (id === 'cursor' && race === 'cli') {
+            start.resolve()
+            await resume.promise
+          }
+          return [{ id: id + '-model' }]
+        },
+        async getComposerCatalog() {
+          if (firstCatalog && race !== 'cli') {
+            firstCatalog = false
+            start.resolve()
+            await resume.promise
+          }
+          return { groups, default: current }
+        },
+        agentDefaultModel: {
+          currentSelection: () => current,
+          saveSelection: async (selection) => { current = selection },
+        },
+      })
+      const select = async (id) => {
+        const response = fakeRes()
+        await handlers.get('/omnimux/agents/select')(fakeReq('POST', { id, composerOnly: true, model: id + '-model' }), response)
+        return response
+      }
+      const earlier = select('cursor')
+      try {
+        await start.promise
+        if (race === 'composer-selection') current = grok
+        else assert.equal((await select('grok')).status, 200, race)
+      } finally {
+        resume.resolve()
+      }
+      const stale = await earlier
+      assert.equal(stale.status, 409, race)
+      assert.equal(stale.body().error, 'runtime-settings-conflict', race)
+      assert.deepEqual(current, grok, race)
+    }
+  })
+
+  it('uses the live DSH provider scope for chat readiness even while another catalog is blocked', async () => {
+    const stalled = Promise.withResolvers()
+    const model = 'grok-model'
+    const providerId = 'grok-cli'
+    const groups = [{ id: providerId, models: [{ id: model, name: 'Fixture Grok' }] }]
+    const reads = []
+    let aggregateReads = 0
+    let current = { provider: 'unrelated', model: 'original' }
+    const llm = {
+      listProviders: () => [...groups, { id: 'antigravity-cli' }],
+      async listModels(id) {
+        reads.push(id)
+        if (id === 'antigravity-cli') await stalled.promise
+        return groups.find((group) => group.id === id)?.models ?? []
+      },
+      async resolveModelInfo(id, selected) { reads.push([id, selected]) },
+    }
+    const handlers = register({
+      settings: fakeSettings({ localCliChatAgents: ['antigravity'] }),
+      probe: installedProbe(),
+      authProbe: async () => ({ state: 'signed-in' }),
+      probeModels: async () => groups[0].models,
+      llm,
+      getComposerLlm: () => llm,
+      async getComposerCatalog() {
+        aggregateReads++
+        await llm.listModels('antigravity-cli')
+        return { groups, default: current }
+      },
+      agentDefaultModel: {
+        currentSelection: () => current,
+        saveSelection: async (selection) => { current = selection },
+      },
+    })
+    const connected = fakeRes()
+    try {
+      await handlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'grok', composerOnly: true, model }), connected)
+    } finally {
+      stalled.resolve()
+    }
+    assert.equal(connected.status, 200, connected.text)
+    assert.equal(connected.body().composerConnected, true)
+    assert.deepEqual(current, { provider: providerId, model })
+    assert.deepEqual(reads, [providerId, [providerId, model]])
+    assert.equal(aggregateReads, 0)
+  })
+
   it('rejects a retired model selected during CLI onboarding before changing settings', async () => {
     const settings = fakeSettings({ runtimeAgentId: 'codex', runtimeAgentModel: 'previous-local' })
     const original = { provider: 'deepseek', model: 'previous-default' }
