@@ -48,6 +48,8 @@ export const WORKFLOW_API_ROUTES = {
   workspaceAssetsIngest: (id: string) => `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${id}/assets/ingest`,
   /** POST application/octet-stream: bounded external audio bytes, never a URL. */
   workspaceAudioBytes: (id: string) => `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${id}/assets/audio-bytes`,
+  /** POST application/octet-stream: bounded pasted/uploaded image, video, or audio bytes (magic-byte sniffed). */
+  workspaceMediaBytes: (id: string) => `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${id}/assets/media-bytes`,
   /** POST: deprecated alias of ingest (physical copy, not a path index). */
   workspaceAssetsIndex: (id: string) => `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${id}/assets/index`,
   /** POST: copy a global library subject into `<ProjectRoot>/assets/subjects/<id>/`. */

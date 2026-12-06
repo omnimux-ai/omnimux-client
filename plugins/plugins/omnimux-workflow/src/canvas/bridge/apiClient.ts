@@ -46,6 +46,50 @@ export async function importAudioBytes(workspaceId: string, bytes: Blob, signal:
   return result;
 }
 
+/** Upload bounded pasted/dropped image, video, or audio bytes; server validates magic bytes. */
+export async function importMediaBytes(
+  workspaceId: string,
+  bytes: Blob,
+  opts: { signal: AbortSignal; originalName?: string },
+): Promise<import('../../shared/projectAssets.ts').MediaBytesResponse> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/octet-stream' };
+  const rawName = typeof opts.originalName === 'string' ? opts.originalName.trim() : '';
+  if (rawName) {
+    headers['X-Media-Name'] = encodeURIComponent(rawName.slice(0, 128));
+  }
+  const response = await fetch(WORKFLOW_API_ROUTES.workspaceMediaBytes(encodeURIComponent(workspaceId)), {
+    method: 'POST',
+    credentials: 'same-origin',
+    redirect: 'error',
+    signal: opts.signal,
+    headers,
+    body: bytes,
+  });
+  let result = {} as import('../../shared/projectAssets.ts').MediaBytesResponse & { error?: string };
+  try {
+    result = await response.json() as import('../../shared/projectAssets.ts').MediaBytesResponse & { error?: string };
+  } catch (error) {
+    console.debug?.('[apiClient] Failed to parse media-bytes response JSON:', (error as Error)?.message ?? String(error));
+  }
+  if (!response.ok) {
+    throw Object.assign(new Error(result.error || 'media-save-failed'), {
+      code: result.error || 'media-save-failed',
+      status: response.status,
+    });
+  }
+  if (
+    !result.item?.id
+    || (result.item.type !== 'image' && result.item.type !== 'video' && result.item.type !== 'audio')
+    || !result.item.relative_path?.startsWith('assets/imported/')
+  ) {
+    throw Object.assign(new Error('media-save-failed'), {
+      code: 'media-save-failed',
+      status: response.status,
+    });
+  }
+  return result;
+}
+
 /** Error-envelope fields the host may attach to any route response. */
 export interface ApiErrorEnvelope {
   error?: string;

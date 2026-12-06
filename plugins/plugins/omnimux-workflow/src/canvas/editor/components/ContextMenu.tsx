@@ -53,8 +53,10 @@ interface ContextMenuProps {
   onAddNode?: (type: CanvasAddNodeType) => void;
   canUndo?: boolean;
   canRedo?: boolean;
-  /** Whether the in-island clipboard holds nodes (gates paste). */
+  /** Whether the in-island clipboard holds nodes (legacy fallback for canPaste). */
   hasClipboard?: boolean;
+  /** Whether paste is actionable (supports external OS clipboard as well as in-island nodes). */
+  canPaste?: boolean;
   hasSelection?: boolean;
 }
 
@@ -101,6 +103,7 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
   canUndo = false,
   canRedo = false,
   hasClipboard = false,
+  canPaste,
   hasSelection = false,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
@@ -127,7 +130,7 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
         { action: 'execute-node', label: t('panel.runHint') },
         { action: 'copy', label: t('menu.copy'), shortcut: '⌘C' },
         { action: 'duplicate', label: t('menu.duplicate'), shortcut: '⌘D' },
-        { action: 'paste', label: t('menu.paste'), shortcut: '⌘V', disabled: !hasClipboard },
+        { action: 'paste', label: t('menu.paste'), shortcut: '⌘V', disabled: !(canPaste ?? hasClipboard) },
         { action: 'delete', label: t('menu.delete'), shortcut: 'Del' },
       ];
     }
@@ -137,7 +140,7 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
         { action: 'copy', label: t('menu.copy'), shortcut: '⌘C', disabled: !hasSelection },
         { action: 'duplicate', label: t('menu.duplicate'), shortcut: '⌘D', disabled: !hasSelection },
         { action: 'create-workflow', label: t('menu.createWorkflow'), shortcut: '⌘G', icon: <Boxes size={15} /> },
-        { action: 'paste', label: t('menu.paste'), shortcut: '⌘V', disabled: !hasClipboard },
+        { action: 'paste', label: t('menu.paste'), shortcut: '⌘V', disabled: !(canPaste ?? hasClipboard) },
         { action: 'delete', label: t('menu.delete'), shortcut: 'Del' },
       ];
     }
@@ -148,14 +151,14 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
       { action: 'undo', label: t('toolbar.undo'), shortcut: '⌘Z', disabled: !canUndo },
       { action: 'redo', label: t('toolbar.redo'), shortcut: '⇧⌘Z', disabled: !canRedo },
       { action: 'create-workflow', label: t('menu.createWorkflow'), icon: <Boxes size={15} /> },
-      { action: 'paste', label: t('menu.paste'), shortcut: '⌘V', disabled: !hasClipboard },
+      { action: 'paste', label: t('menu.paste'), shortcut: '⌘V', disabled: !(canPaste ?? hasClipboard) },
       { action: 'select-all', label: t('menu.selectAll'), shortcut: '⌘A' },
     ];
     if (hasSelection) {
       paneItems.push({ action: 'delete', label: t('menu.delete'), shortcut: 'Del' });
     }
     return paneItems;
-  }, [context, canUndo, canRedo, hasClipboard, hasSelection, t]);
+  }, [context, canUndo, canRedo, hasClipboard, canPaste, hasSelection, t]);
 
   if (!visible) return null;
 

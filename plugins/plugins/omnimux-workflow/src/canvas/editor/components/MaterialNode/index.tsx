@@ -76,6 +76,7 @@ import { useT } from '../../../i18n';
 import { toast } from '../../../ui';
 import type { ApiUpstream, CapabilityCatalog, NodeExecutionApiStatus } from '../../../../shared/api';
 import { draftFromRealPath, nativePathOf } from '../../utils/localFileDraft.ts';
+import { CANVAS_CLIPBOARD_MIME } from '../../utils/canvasPastePolicy.ts';
 import { planImportNodeFill } from '../../utils/resourcePickerPolicy.ts';
 import { useDocumentHydration } from '../../hooks/useDocumentHydration.ts';
 import { resolveModelInputCapability } from '../../../../shared/validation/modelCompatibilityEvaluator.ts';
@@ -1287,8 +1288,12 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const handleTextPaste = useCallback(
     (e: React.ClipboardEvent) => {
       if (textEditing) return;
+      if ((e.clipboardData?.files?.length ?? 0) > 0) return;
+      if (e.clipboardData?.getData(CANVAS_CLIPBOARD_MIME)) return;
       const pasted = e.clipboardData?.getData('text');
       if (!pasted) return;
+      e.preventDefault();
+      e.stopPropagation();
 
       const trimmed = pasted.trim();
       if (trimmed) {

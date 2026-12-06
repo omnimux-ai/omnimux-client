@@ -47,6 +47,7 @@ export interface UseKeyboardShortcutsProps {
   onTidyLayout?: () => void;
   isAssetsOpen?: boolean;
   enabled?: boolean;
+  delegateClipboardToNative?: boolean;
 }
 
 export type KeyboardShortcutAction =
@@ -101,6 +102,7 @@ export interface ShortcutContext {
   hasNodeSelection?: boolean;
   isAssetsOpen?: boolean;
   hasOpenModal?: boolean;
+  delegateClipboardToNative?: boolean;
 }
 
 const INTERACTIVE_TAB_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'A', 'SUMMARY', 'OPTION']);
@@ -339,12 +341,12 @@ export function resolveKeyboardShortcutAction(
 
   // Cmd/Ctrl + C: 拷贝
   if (isMod && !e.shiftKey && keyLower === 'c') {
-    return 'copy';
+    return context.delegateClipboardToNative ? null : 'copy';
   }
 
   // Cmd/Ctrl + V: 粘贴
   if (isMod && !e.shiftKey && keyLower === 'v') {
-    return 'paste';
+    return context.delegateClipboardToNative ? null : 'paste';
   }
 
   // Cmd/Ctrl + A: 全选 (严格排他，单修饰键生效)
@@ -393,6 +395,7 @@ export const useKeyboardShortcuts = ({
   onTidyLayout,
   isAssetsOpen = false,
   enabled = true,
+  delegateClipboardToNative = false,
 }: UseKeyboardShortcutsProps) => {
   useEffect(() => {
     if (!enabled) return;
@@ -400,7 +403,7 @@ export const useKeyboardShortcuts = ({
     const handleKeyDown = (e: KeyboardEvent) => {
       const action = resolveKeyboardShortcutAction(
         e,
-        { hasSelection, hasNodeSelection, isAssetsOpen },
+        { hasSelection, hasNodeSelection, isAssetsOpen, delegateClipboardToNative },
       );
 
       if (!action) return;
@@ -519,5 +522,6 @@ export const useKeyboardShortcuts = ({
     onRunSelectedNode,
     onTidyLayout,
     isAssetsOpen,
+    delegateClipboardToNative,
   ]);
 };

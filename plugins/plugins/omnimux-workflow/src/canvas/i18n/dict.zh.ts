@@ -1016,6 +1016,13 @@ const zh = {
   'preset.actionSave': '存为预设',
   'preset.saveEmptyBody': '当前提示词正文为空，请先输入内容后再保存',
   'preset.saveEmptyTitle': '请先输入预设名称',
+  'paste.unsupported': '剪贴板中的文件格式暂不支持，支持视频、音频、图片或文本',
+  'paste.partialUnsupported': '部分不支持的内容已跳过',
+  'paste.textTooLarge': '粘贴的文本过长，无法直接生成节点',
+  'paste.mediaTooLarge': '粘贴的媒体文件超过 100 MB 上限，已跳过',
+  'paste.noWorkspace': '工作区尚未就绪，暂无法保存粘贴的媒体',
+  'paste.uploadFailed': '粘贴媒体保存失败，请重试',
+  'paste.useShortcut': '请使用快捷键粘贴系统剪贴板中的内容',
 } as const;
 
 export type DictKey = keyof typeof zh;
