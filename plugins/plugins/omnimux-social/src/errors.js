@@ -31,6 +31,8 @@ const CODE_HTTP_STATUS = Object.freeze({
   forbidden: 403,
   'not-local': 403,
   'not-found': 404,
+  'payload-too-large': 413,
+  'media-unsupported': 415,
   conflict: 409,
   'profile-locked': 409,
   'proxy-in-use': 409,

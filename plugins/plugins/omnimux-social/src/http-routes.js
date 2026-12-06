@@ -1,5 +1,7 @@
+import { createReadStream } from 'node:fs'
 import { ROUTE_PREFIX } from './constants.js'
 import { SocialError, httpStatusForError } from './errors.js'
+import { MAX_UPLOAD_BYTES } from './publish/media-store.js'
 import { containsLeakedSecret, redactAny, redactLogLine } from './redact.js'
 
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
@@ -61,6 +63,135 @@ export async function readJsonBody(req) {
   } catch (err) {
     throw new SocialError('invalid-json', `Malformed JSON request body: ${err instanceof Error ? err.message : String(err)}`)
   }
+}
+
+export async function readBinaryBody(req, maxBytes = MAX_UPLOAD_BYTES) {
+  const contentLen = headerOf(req, 'content-length')
+  if (contentLen !== undefined) {
+    const rawLen = String(contentLen).trim()
+    const declared = Number(rawLen)
+    if (!/^\d+$/.test(rawLen) || !Number.isSafeInteger(declared)) {
+      throw new SocialError('invalid-input', 'Invalid Content-Length header')
+    }
+    if (declared > maxBytes) {
+      throw new SocialError('payload-too-large', `Upload payload exceeds ${maxBytes} bytes limit`)
+    }
+  }
+  const chunks = []
+  let totalBytes = 0
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    totalBytes += buf.length
+    if (totalBytes > maxBytes) {
+      throw new SocialError('payload-too-large', `Upload payload exceeds ${maxBytes} bytes limit`)
+    }
+    chunks.push(buf)
+  }
+  return Buffer.concat(chunks)
+}
+
+function decodeHeaderFileName(rawHeader, logger) {
+  if (typeof rawHeader !== 'string' || !rawHeader.trim()) return undefined
+  try {
+    return decodeURIComponent(rawHeader.trim())
+  } catch (err) {
+    logger?.warn?.('omnimux-social: invalid x-file-name header encoding ignored', {
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return undefined
+  }
+}
+
+function parseByteRange(rangeHeader, totalSize) {
+  if (!rangeHeader || !Number.isFinite(totalSize) || totalSize <= 0) return null
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(String(rangeHeader).trim())
+  if (!match) return { invalid: true }
+  const [, rawStart, rawEnd] = match
+  if (!rawStart && !rawEnd) return { invalid: true }
+  let start
+  let end
+  if (!rawStart) {
+    const suffix = Number(rawEnd)
+    if (!Number.isInteger(suffix) || suffix <= 0) return { invalid: true }
+    start = Math.max(0, totalSize - suffix)
+    end = totalSize - 1
+  } else {
+    start = Number(rawStart)
+    end = rawEnd ? Number(rawEnd) : totalSize - 1
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start >= totalSize || end < start) {
+      return { invalid: true }
+    }
+    end = Math.min(end, totalSize - 1)
+  }
+  return { start, end }
+}
+
+function pipePreviewStream(res, absolutePath, range, logger) {
+  const fileStream = range
+    ? createReadStream(absolutePath, { start: range.start, end: range.end })
+    : createReadStream(absolutePath)
+  fileStream.on('error', (err) => {
+    logger?.warn?.('omnimux-social: media preview stream failed', { error: err instanceof Error ? err.message : String(err) })
+    if (!res.headersSent) {
+      sendJson(res, 500, { ok: false, error: 'internal', message: 'Failed to read media preview stream' })
+      return
+    }
+    res.destroy()
+  })
+  res.on?.('close', () => {
+    if (!res.writableEnded) fileStream.destroy()
+  })
+  fileStream.pipe(res)
+}
+
+export function sendMediaPreview(res, req, preview, logger) {
+  const safeHeaders = {
+    'Content-Type': preview.mimeType || 'application/octet-stream',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "sandbox; default-src 'none'",
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'Cache-Control': 'private, max-age=300',
+    ...(preview.safeInline ? {} : { 'Content-Disposition': 'attachment' }),
+  }
+  const size = Number.isFinite(preview.size) && preview.size >= 0 ? Number(preview.size) : null
+  const isHead = String(req?.method || 'GET').toUpperCase() === 'HEAD'
+
+  if (size !== null) {
+    const range = parseByteRange(headerOf(req, 'range'), size)
+    if (range && 'invalid' in range) {
+      res.writeHead(416, {
+        ...safeHeaders,
+        'Accept-Ranges': 'bytes',
+        'Content-Range': `bytes */${size}`,
+      })
+      res.end()
+      return
+    }
+    if (range) {
+      res.writeHead(206, {
+        ...safeHeaders,
+        'Accept-Ranges': 'bytes',
+        'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
+        'Content-Length': String(range.end - range.start + 1),
+      })
+      if (isHead) {
+        res.end()
+        return
+      }
+      pipePreviewStream(res, preview.absolutePath, range, logger)
+      return
+    }
+  }
+
+  res.writeHead(200, {
+    ...safeHeaders,
+    ...(size !== null ? { 'Accept-Ranges': 'bytes', 'Content-Length': String(size) } : {}),
+  })
+  if (isHead || size === 0) {
+    res.end()
+    return
+  }
+  pipePreviewStream(res, preview.absolutePath, null, logger)
 }
 
 function queryToObject(searchParams) {
@@ -304,6 +435,20 @@ export function createHttpHandler(dispatcher, logger) {
       if (method === 'POST' && pathname === '/publish/media/stage') {
         return { status: 200, body: await dispatcher.managePublish({ ...body, action: 'stage_media' }, { caller: 'ui' }) }
       }
+      if (method === 'POST' && pathname === '/publish/media/upload') {
+        return {
+          status: 200,
+          body: await dispatcher.uploadPublishMedia({
+            bytes: req.rawBody,
+            fileName: req.fileName,
+          }),
+        }
+      }
+      const pubMediaGetMatch = /^\/publish\/media\/([a-f0-9]{64})$/i.exec(pathname)
+      if ((method === 'GET' || method === 'HEAD') && pubMediaGetMatch) {
+        const preview = await dispatcher.openPublishMediaPreview(pubMediaGetMatch[1])
+        return { status: 200, preview }
+      }
       if (method === 'POST' && pathname === '/publish/records') {
         return { status: 200, body: await dispatcher.managePublish({ ...body, action: 'create_draft' }, { caller: 'ui' }) }
       }
@@ -431,21 +576,51 @@ export function registerSocialRoutes(webServer, dispatcher, logger, deps = {}) {
           return
         }
         const method = String(req.method || 'GET').toUpperCase()
-        const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) ? await readJsonBody(req) : undefined
-        const result = await handler.dispatch({
-          method,
-          url: req.url || `${ROUTE_PREFIX}/overview`,
+        const rawUrl = req.url || `${ROUTE_PREFIX}/overview`
+        const parsedUrl = new URL(rawUrl, 'http://127.0.0.1')
+        const pathname = parsedUrl.pathname.startsWith(ROUTE_PREFIX)
+          ? parsedUrl.pathname.slice(ROUTE_PREFIX.length) || '/'
+          : parsedUrl.pathname
+
+        const writeContext = {
           host: headerOf(req, 'host'),
           origin: headerOf(req, 'origin'),
           referer: headerOf(req, 'referer'),
           secFetchSite: headerOf(req, 'sec-fetch-site'),
+        }
+
+        if (method === 'POST' && pathname === '/publish/media/upload') {
+          assertLocalWrite(writeContext)
+          const bytes = await readBinaryBody(req, MAX_UPLOAD_BYTES)
+          const fileName = decodeHeaderFileName(headerOf(req, 'x-file-name'), logger)
+          const uploaded = await dispatcher.uploadPublishMedia({ bytes, fileName })
+          sendJson(res, 200, uploaded)
+          return
+        }
+
+        const mediaGetMatch = /^\/publish\/media\/([a-f0-9]{64})$/i.exec(pathname)
+        if ((method === 'GET' || method === 'HEAD') && mediaGetMatch) {
+          const preview = await dispatcher.openPublishMediaPreview(mediaGetMatch[1])
+          sendMediaPreview(res, req, preview, logger)
+          return
+        }
+
+        const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) ? await readJsonBody(req) : undefined
+        const result = await handler.dispatch({
+          method,
+          url: rawUrl,
+          ...writeContext,
           body,
         })
         sendJson(res, result.status, result.body)
       } catch (err) {
+        const status = httpStatusForError(err)
         const safeMessage = redactLogLine(err instanceof Error ? err.message : 'Internal error')
         logger?.warn?.('omnimux-social: request failed', { error: safeMessage })
-        sendJson(res, httpStatusForError(err), {
+        if (status === 413 && !res.headersSent) {
+          res.setHeader?.('Connection', 'close')
+        }
+        sendJson(res, status, {
           ok: false,
           error: err instanceof SocialError ? err.code : 'internal',
           message: safeMessage,

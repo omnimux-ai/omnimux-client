@@ -83,6 +83,34 @@ export const api = {
 
   listPublishRecords: (query) => request(`/publish/records${buildQuery(query)}`),
   stagePublishMedia: (body) => request('/publish/media/stage', { method: 'POST', body }),
+  uploadPublishMedia: async (file) => {
+    const res = await fetch(`${BASE}/publish/media/upload`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'X-File-Name': encodeURIComponent(file?.name || 'media'),
+      },
+      body: file,
+    })
+    const text = await res.text()
+    let data = null
+    if (text) {
+      try {
+        data = JSON.parse(text)
+      } catch (err) {
+        throw new Error(`Invalid JSON (${res.status}): ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+    if (!res.ok) {
+      const err = new Error(data?.message || data?.error || `HTTP ${res.status}`)
+      err.code = data?.error || `http-${res.status}`
+      err.status = res.status
+      throw err
+    }
+    return data
+  },
+  publishMediaUrl: (sha256) => `${BASE}/publish/media/${encodeURIComponent(String(sha256 || ''))}`,
   createPublishDraft: (body) => request('/publish/records', { method: 'POST', body }),
   publishNow: (body) => request('/publish/now', { method: 'POST', body }),
   preflightPublish: (id, body = {}) => request(`/publish/records/${encodeURIComponent(id)}/preflight`, { method: 'POST', body }),

@@ -103,6 +103,14 @@ export function createPublishOrchestrator(deps) {
     return mediaStore.stageMedia(input)
   }
 
+  async function stageMediaBytes(input = {}) {
+    return mediaStore.stageMediaBytes(input)
+  }
+
+  async function openMediaPreview(sha256) {
+    return mediaStore.openMediaPreview(sha256)
+  }
+
   async function createDraft(input = {}, { caller = 'agent' } = {}) {
     const platform = normalizePlatformId(input.platform || '')
     const adapter = adapters.get(platform)
@@ -682,6 +690,8 @@ export function createPublishOrchestrator(deps) {
   return {
     adapters,
     stageMedia,
+    stageMediaBytes,
+    openMediaPreview,
     listRecords,
     getRecord,
     createDraft,

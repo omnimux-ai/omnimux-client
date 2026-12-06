@@ -232,6 +232,7 @@ export function SocialStage({ t, stage, store, visible = true }) {
             <PublishHubTab
               accounts={accounts}
               publishRecords={publishRecords}
+              onOpenAccounts={() => setActiveTab('accounts')}
               t={t}
               notify={notify}
               reloadAll={reloadAll}
