@@ -325,4 +325,128 @@ describe('omnimux-social Publish Workbench UI alignment', () => {
       host.remove()
     }
   })
+
+  it('enforces Bilibili mode-specific visibility/title constraints, filters cross-mode media, caps video to 1 file, and blocks over-limit titles', async () => {
+    const prevFetch = globalThis.fetch
+    let uploadSeq = 0
+    globalThis.fetch = async (rawUrl, init = {}) => {
+      const url = String(rawUrl)
+      if (url.endsWith('/overview')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            driver: 'pibrowse',
+            platform: { targetKey: 'darwin-arm64', prebuiltSupported: true },
+            agent: { installed: true, path: '/mock/fury-agent' },
+            core: { installed: true, path: '/mock/chrome' },
+            widevine: { available: false },
+            sidecar: { running: true, state: 'running' },
+            mcp: { registered: true, liveToolsCount: 19, expectedToolsCount: 19 },
+            paths: { socketPath: '/mock/soc.sock', dataDir: '/mock/data' },
+            team: { signedIn: false },
+            accountStats: { accountsTotal: 2, loggedInAccounts: 2, agentUsableAccounts: 2, highRiskAccounts: 0, warnAccounts: 0 },
+          }),
+        }
+      }
+      if (url.includes('/accounts')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            groups: [],
+            accounts: [
+              { id: 'acc_bili', platform: 'bilibili', handle: '@bili_dev', status: 'active', loginState: 'logged_in', profileId: 'pb', profileName: 'bili-01', agent_usable: true, consistency: { level: 'pass', score: 100, checks: [] } },
+              { id: 'acc_xhs', platform: 'xhs', handle: '@xhs_notes', status: 'active', loginState: 'logged_in', profileId: 'px', profileName: 'xhs-01', agent_usable: true, consistency: { level: 'pass', score: 100, checks: [] } },
+              { id: 'acc_yt', platform: 'youtube', handle: '@yt_dev', status: 'active', loginState: 'logged_in', profileId: 'py', profileName: 'yt-01', agent_usable: true, consistency: { level: 'pass', score: 100, checks: [] } },
+            ],
+          }),
+        }
+      }
+      if (url.includes('/risk/overview')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, accounts: [], activeBreakers: [], activeLocks: [], auditLog: [], summary: {} }) }
+      }
+      if (url.includes('/publish/media/upload')) {
+        uploadSeq += 1
+        const name = decodeURIComponent(String(init.headers?.['X-File-Name'] || ''))
+        const isVideo = name.endsWith('.mp4')
+        const sha = String(uploadSeq).repeat(64).slice(0, 64)
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            media: {
+              sha256: sha,
+              ext: isVideo ? '.mp4' : '.png',
+              kind: isVideo ? 'video' : 'image',
+              mimeType: isVideo ? 'video/mp4' : 'image/png',
+              fileName: name,
+              bytes: 4096,
+            },
+          }),
+        }
+      }
+      if (url.includes('/publish/records')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, records: [] }) }
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) }
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
+      await flushUi()
+      const publishTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
+      await act(async () => { publishTab.click() })
+      await flushUi()
+
+      // Switch to Bilibili: video mode allows 80-char title & public/private
+      await act(async () => { host.querySelector('[data-platform-pill="bilibili"]').click() })
+      await flushUi()
+      assert.ok(host.textContent.includes('0 / 80'))
+
+      // Switch Bilibili to image mode -> visibility restricted to public only, titleMax cleared
+      await act(async () => { host.querySelector('[data-mode-option="image"]').click() })
+      await flushUi()
+      assert.ok(host.textContent.includes(zh.pubMediaOnlyPublicHint))
+      assert.equal(host.textContent.includes('0 / 80'), false)
+
+      // Upload image on XHS, enforce over-limit title blocks Save Draft, then verify switching to YouTube clears incompatible PNG
+      await act(async () => { host.querySelector('[data-platform-pill="xhs"]').click() })
+      await flushUi()
+      const fileInput = host.querySelector('input[type="file"]')
+      const imgFile = new dom.window.File(['png'], 'pic.png', { type: 'image/png' })
+      Object.defineProperty(fileInput, 'files', { configurable: true, value: [imgFile] })
+      await act(async () => { fileInput.dispatchEvent(new dom.window.Event('change', { bubbles: true })) })
+      await flushUi()
+      assert.equal(host.querySelectorAll('.omnimux-social-media-thumb').length, 1)
+
+      await act(async () => { setReactInputValue(host.querySelector('#omx-pub-title'), '超过二十个字符的标题一定会被小红书前端拦截不能提交') })
+      await flushUi()
+      const saveBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === zh.pubSubmitCreate)
+      assert.equal(saveBtn.disabled, true, 'over-limit title must disable draft creation')
+
+      // Switching from XHS (with image staged) to YouTube (video-only) strips incompatible image item
+      await act(async () => { host.querySelector('[data-platform-pill="youtube"]').click() })
+      await flushUi()
+      assert.equal(host.querySelectorAll('.omnimux-social-media-thumb').length, 0)
+
+      // Attempting to drop/upload an image in YouTube video mode must notify mismatch & refuse attachment
+      const ytFileInput = host.querySelector('input[type="file"]')
+      const badImgForVideo = new dom.window.File(['png'], 'wrong.png', { type: 'image/png' })
+      Object.defineProperty(ytFileInput, 'files', { configurable: true, value: [badImgForVideo] })
+      await act(async () => { ytFileInput.dispatchEvent(new dom.window.Event('change', { bubbles: true })) })
+      await flushUi()
+      assert.equal(host.querySelectorAll('.omnimux-social-media-thumb').length, 0)
+      assert.ok(host.textContent.includes(zh.pubMediaModeMismatchVideo))
+    } finally {
+      globalThis.fetch = prevFetch
+      act(() => { root.unmount() })
+      host.remove()
+    }
+  })
 })

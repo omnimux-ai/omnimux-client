@@ -12,6 +12,7 @@ export const MAX_UPLOAD_BYTES = 128 * 1024 * 1024
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const WEBM_SIGNATURE = Buffer.from([0x1a, 0x45, 0xdf, 0xa3])
 const NON_VIDEO_ISOBMFF_BRANDS = new Set(['avif', 'avis', 'heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1'])
+const indexWriteTails = new Map()
 
 /**
  * Sniff real file magic bytes to allow only safe raster image or video containers.
@@ -103,6 +104,21 @@ export function createMediaStore(opts) {
       : { version: 1, items: {} }
   }
 
+  async function upsertIndexItem(sha256, record) {
+    const write = (indexWriteTails.get(indexFile) ?? Promise.resolve()).then(async () => {
+      const index = await readIndex()
+      index.items[sha256] = record
+      await writeJsonFileAtomic(indexFile, index, 0o600)
+    })
+    const tail = write.then(() => undefined, () => undefined)
+    indexWriteTails.set(indexFile, tail)
+    try {
+      await write
+    } finally {
+      if (indexWriteTails.get(indexFile) === tail) indexWriteTails.delete(indexFile)
+    }
+  }
+
   async function stageMedia({ sourcePath, mimeType, kind } = {}) {
     const validatedInput = validateUserPath(sourcePath, { label: 'sourcePath', requireAbsolute: true })
     const stat = await statIfExists(validatedInput)
@@ -169,9 +185,7 @@ export function createMediaStore(opts) {
       stagedAt: new Date().toISOString(),
     }
 
-    const index = await readIndex()
-    index.items[sha256] = record
-    await writeJsonFileAtomic(indexFile, index, 0o600)
+    await upsertIndexItem(sha256, record)
     return record
   }
 
@@ -236,9 +250,7 @@ export function createMediaStore(opts) {
       stagedAt: new Date().toISOString(),
     }
 
-    const index = await readIndex()
-    index.items[sha256] = record
-    await writeJsonFileAtomic(indexFile, index, 0o600)
+    await upsertIndexItem(sha256, record)
     return record
   }
 
@@ -260,9 +272,9 @@ export function createMediaStore(opts) {
     if (objStat.isSymbolicLink() || !objStat.isFile()) {
       throw new SocialError('invalid-path', 'Staged media object must not be a symlink')
     }
-    const rootReal = await realpath(mediaDir)
+    const objectsReal = await realpath(objectsDir)
     const targetReal = await realpath(entry.objectPath)
-    assertInsideRoot(rootReal, targetReal)
+    assertInsideRoot(objectsReal, targetReal)
 
     const head = Buffer.alloc(32)
     let bytesRead = 0

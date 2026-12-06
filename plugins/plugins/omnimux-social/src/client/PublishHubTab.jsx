@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Badge,
   Button,
@@ -12,7 +12,14 @@ import {
 } from 'dsh-ui-kit'
 import { api } from './api.js'
 import { PlatformGlyph, resolvePlatformInfo, SOCIAL_PLATFORMS } from './platforms.js'
-import { clampPublishOptionsForPlatform, formatFileSize, getPlatformPublishCapability } from './publish-capabilities.js'
+import {
+  clampPublishOptionsForPlatform,
+  filterMediaForMode,
+  formatFileSize,
+  getPlatformPublishCapability,
+  isMediaCompatibleWithMode,
+  resolvePlatformCapabilitiesForMode,
+} from './publish-capabilities.js'
 import { PublishComposer } from './PublishComposer.jsx'
 
 function taskStatusBadge(status, t) {
@@ -76,6 +83,8 @@ export function PublishHubTab({
   const [selectedAccountIds, setSelectedAccountIds] = useState([])
   const [busyKey, setBusyKey] = useState(null)
 
+  const draftEpochRef = useRef(0)
+
   const [confirmPublishTarget, setConfirmPublishTarget] = useState(null)
   const [confirmNowTarget, setConfirmNowTarget] = useState(null)
   const [verifyTarget, setVerifyTarget] = useState(null)
@@ -88,6 +97,8 @@ export function PublishHubTab({
   }, [accounts, platform])
 
   const handlePlatformChange = (nextPlatform) => {
+    draftEpochRef.current += 1
+    setUploadingMedia(false)
     setPlatform(nextPlatform)
     const clamped = clampPublishOptionsForPlatform(nextPlatform, {
       mode,
@@ -96,12 +107,20 @@ export function PublishHubTab({
     })
     setMode(clamped.mode)
     setVisibility(clamped.visibility)
+    setMediaItems((prev) => filterMediaForMode(prev, clamped.mode))
     const matching = accounts.filter((a) => a.platform === nextPlatform && a.status !== 'archived')
     setSelectedAccountIds(matching.length === 1 ? [matching[0].id] : [])
   }
 
   const handleModeChange = (nextMode) => {
+    draftEpochRef.current += 1
+    setUploadingMedia(false)
     setMode(nextMode)
+    const modeCap = resolvePlatformCapabilitiesForMode(platform, nextMode)
+    if (!modeCap.visibilities.includes(visibility)) {
+      setVisibility(modeCap.visibilities[0])
+    }
+    setMediaItems((prev) => filterMediaForMode(prev, nextMode))
   }
 
   const filteredRecords = useMemo(() => {
@@ -179,13 +198,22 @@ export function PublishHubTab({
     }
   }
 
-  const appendStagedItems = (items) => {
+  const appendCompatibleStagedItems = (items, activeMode) => {
+    if (activeMode === 'text') return
+    const mismatched = items.filter((item) => !isMediaCompatibleWithMode(item, activeMode))
+    const compatible = items.filter((item) => isMediaCompatibleWithMode(item, activeMode))
+    if (mismatched.length > 0) {
+      notify(activeMode === 'video' ? t('pubMediaModeMismatchVideo') : t('pubMediaModeMismatchImage'), true)
+    }
+    if (compatible.length === 0) return
     setMediaItems((prev) => {
+      if (activeMode === 'video') {
+        return [compatible[0]]
+      }
       const seen = new Set(prev.map((m) => m.sha256))
-      const next = mode === 'video' ? [] : [...prev]
-      for (const item of items) {
-        if (!item?.sha256) continue
-        if (mode !== 'video' && seen.has(item.sha256)) continue
+      const next = [...prev]
+      for (const item of compatible) {
+        if (!item?.sha256 || seen.has(item.sha256)) continue
         seen.add(item.sha256)
         next.push(item)
       }
@@ -194,11 +222,18 @@ export function PublishHubTab({
   }
 
   const handleStageLocalPaths = async (paths = []) => {
+    if (mode === 'text') return
+    const queue = mode === 'video' ? paths.slice(0, 1) : paths
+    if (queue.length === 0) return
+    const epoch = draftEpochRef.current
+    const activeMode = mode
     setUploadingMedia(true)
     try {
       const stagedList = []
-      for (const sourcePath of paths) {
+      for (const sourcePath of queue) {
+        if (draftEpochRef.current !== epoch) return
         const res = await api.stagePublishMedia({ sourcePath })
+        if (draftEpochRef.current !== epoch) return
         if (res?.media) {
           stagedList.push({
             ...res.media,
@@ -206,22 +241,33 @@ export function PublishHubTab({
           })
         }
       }
-      appendStagedItems(stagedList)
+      if (draftEpochRef.current !== epoch) return
+      appendCompatibleStagedItems(stagedList, activeMode)
     } catch (err) {
-      notify(err instanceof Error ? err.message : t('errorOperation'), true)
+      if (draftEpochRef.current === epoch) {
+        notify(err instanceof Error ? err.message : t('errorOperation'), true)
+      }
     } finally {
-      setUploadingMedia(false)
+      if (draftEpochRef.current === epoch) {
+        setUploadingMedia(false)
+      }
     }
   }
 
   const handleUploadWebFiles = async (fileList) => {
-    const files = Array.from(fileList || [])
+    if (mode === 'text') return
+    const allFiles = Array.from(fileList || [])
+    const files = mode === 'video' ? allFiles.slice(0, 1) : allFiles
     if (files.length === 0) return
+    const epoch = draftEpochRef.current
+    const activeMode = mode
     setUploadingMedia(true)
     try {
       const uploadedList = []
       for (const file of files) {
+        if (draftEpochRef.current !== epoch) return
         const res = await api.uploadPublishMedia(file)
+        if (draftEpochRef.current !== epoch) return
         if (res?.media) {
           uploadedList.push({
             ...res.media,
@@ -230,11 +276,16 @@ export function PublishHubTab({
           })
         }
       }
-      appendStagedItems(uploadedList)
+      if (draftEpochRef.current !== epoch) return
+      appendCompatibleStagedItems(uploadedList, activeMode)
     } catch (err) {
-      notify(err instanceof Error ? err.message : t('errorOperation'), true)
+      if (draftEpochRef.current === epoch) {
+        notify(err instanceof Error ? err.message : t('errorOperation'), true)
+      }
     } finally {
-      setUploadingMedia(false)
+      if (draftEpochRef.current === epoch) {
+        setUploadingMedia(false)
+      }
     }
   }
 
@@ -268,6 +319,8 @@ export function PublishHubTab({
   })
 
   const resetDraftForm = ({ toRecords = true } = {}) => {
+    draftEpochRef.current += 1
+    setUploadingMedia(false)
     setTitle('')
     setCaption('')
     setTags([])
@@ -282,6 +335,8 @@ export function PublishHubTab({
     const payload = buildDraftPayload()
     await runOp('create-draft', async () => {
       await api.createPublishDraft(payload)
+      draftEpochRef.current += 1
+      setUploadingMedia(false)
       setTitle('')
       setCaption('')
       setTags([])
@@ -291,7 +346,12 @@ export function PublishHubTab({
     })
   }
 
-  const canCreate = (title.trim().length > 0 || caption.trim().length > 0) && selectedAccountIds.length > 0
+  const activeCapability = useMemo(() => resolvePlatformCapabilitiesForMode(platform, mode), [platform, mode])
+  const titleOverLimit = Boolean(activeCapability.titleMax && title.length > activeCapability.titleMax)
+  const canCreate = !uploadingMedia
+    && !titleOverLimit
+    && (title.trim().length > 0 || caption.trim().length > 0)
+    && selectedAccountIds.length > 0
 
   const selectedAccountHandles = useMemo(
     () => accounts.filter((a) => selectedAccountIds.includes(a.id)).map((a) => a.handle),
@@ -302,8 +362,10 @@ export function PublishHubTab({
     <>
       <div className="omnimux-social-pub-subbar">
         <div className="omnimux-social-pub-subtabs" role="tablist" aria-label={t('tabPublish')}>
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="sm"
+            staticScale
             role="tab"
             aria-selected={subTab === 'compose'}
             className="omnimux-social-pub-subtab"
@@ -311,9 +373,11 @@ export function PublishHubTab({
             onClick={() => setSubTab('compose')}
           >
             {t('pubSubTabCompose')}
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            staticScale
             role="tab"
             aria-selected={subTab === 'records'}
             className="omnimux-social-pub-subtab"
@@ -324,7 +388,7 @@ export function PublishHubTab({
             {publishRecords.length > 0 && (
               <span className="omnimux-social-pub-subcount">{publishRecords.length}</span>
             )}
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -355,6 +419,7 @@ export function PublishHubTab({
           onRemoveMediaItem={handleRemoveMediaItem}
           onMoveMediaItem={handleMoveMediaItem}
           uploadingMedia={uploadingMedia}
+          onNotify={notify}
           onOpenAccounts={onOpenAccounts}
           onCancel={() => resetDraftForm({ toRecords: true })}
           onSaveDraft={handleCreateDraft}

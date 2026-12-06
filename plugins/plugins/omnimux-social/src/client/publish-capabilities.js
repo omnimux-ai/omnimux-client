@@ -84,6 +84,10 @@ export const PUBLISH_PLATFORM_CAPABILITIES = Object.freeze({
     visibilities: Object.freeze(['public', 'private']),
     titleMax: 80,
     supportsMultipleImages: true,
+    modeOverrides: Object.freeze({
+      image: Object.freeze({ visibilities: Object.freeze(['public']), titleMax: null }),
+      text: Object.freeze({ visibilities: Object.freeze(['public']), titleMax: null }),
+    }),
   }),
 })
 
@@ -92,10 +96,41 @@ export function getPlatformPublishCapability(platformId) {
   return PUBLISH_PLATFORM_CAPABILITIES[canonical] || PUBLISH_PLATFORM_CAPABILITIES.tiktok
 }
 
+/**
+ * Resolve effective publish constraints for `(platformId, mode)`.
+ * Bilibili dynamic (`image` / `text`) posts only support `public` visibility
+ * without a separate title field, matching `src/publish/adapters/bilibili.js`.
+ */
+export function resolvePlatformCapabilitiesForMode(platformId, mode) {
+  const base = getPlatformPublishCapability(platformId)
+  const effectiveMode = base.modes.includes(mode) ? mode : base.defaultMode
+  const override = base.modeOverrides?.[effectiveMode] || null
+  return {
+    ...base,
+    effectiveMode,
+    visibilities: override?.visibilities || base.visibilities,
+    titleMax: override && Object.hasOwn(override, 'titleMax') ? override.titleMax : base.titleMax,
+  }
+}
+
+export function isMediaCompatibleWithMode(item, mode) {
+  if (!item || typeof item !== 'object') return false
+  if (mode === 'video') return item.kind === 'video'
+  if (mode === 'image') return item.kind === 'image'
+  return false
+}
+
+export function filterMediaForMode(items = [], mode) {
+  if (!Array.isArray(items) || mode === 'text') return []
+  const compatible = items.filter((item) => isMediaCompatibleWithMode(item, mode))
+  return mode === 'video' ? compatible.slice(0, 1) : compatible
+}
+
 export function clampPublishOptionsForPlatform(platformId, { mode, visibility, hasMedia = false } = {}) {
-  const cap = getPlatformPublishCapability(platformId)
-  const nextMode = (hasMedia && cap.modes.includes(mode)) ? mode : cap.defaultMode
-  const nextVisibility = cap.visibilities.includes(visibility) ? visibility : cap.visibilities[0]
+  const base = getPlatformPublishCapability(platformId)
+  const nextMode = (hasMedia && base.modes.includes(mode)) ? mode : base.defaultMode
+  const modeCap = resolvePlatformCapabilitiesForMode(platformId, nextMode)
+  const nextVisibility = modeCap.visibilities.includes(visibility) ? visibility : modeCap.visibilities[0]
   return { mode: nextMode, visibility: nextVisibility }
 }
 

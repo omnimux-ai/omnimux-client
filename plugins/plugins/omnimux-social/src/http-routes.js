@@ -68,8 +68,12 @@ export async function readJsonBody(req) {
 export async function readBinaryBody(req, maxBytes = MAX_UPLOAD_BYTES) {
   const contentLen = headerOf(req, 'content-length')
   if (contentLen !== undefined) {
-    const declared = Number(contentLen)
-    if (Number.isFinite(declared) && declared > maxBytes) {
+    const rawLen = String(contentLen).trim()
+    const declared = Number(rawLen)
+    if (!/^\d+$/.test(rawLen) || !Number.isSafeInteger(declared)) {
+      throw new SocialError('invalid-input', 'Invalid Content-Length header')
+    }
+    if (declared > maxBytes) {
       throw new SocialError('payload-too-large', `Upload payload exceeds ${maxBytes} bytes limit`)
     }
   }
@@ -86,13 +90,15 @@ export async function readBinaryBody(req, maxBytes = MAX_UPLOAD_BYTES) {
   return Buffer.concat(chunks)
 }
 
-function decodeHeaderFileName(rawHeader) {
+function decodeHeaderFileName(rawHeader, logger) {
   if (typeof rawHeader !== 'string' || !rawHeader.trim()) return undefined
   try {
     return decodeURIComponent(rawHeader.trim())
   } catch (err) {
-    console.warn('omnimux-social: invalid x-file-name header encoding fallback', err instanceof Error ? err.message : String(err))
-    return rawHeader.trim()
+    logger?.warn?.('omnimux-social: invalid x-file-name header encoding ignored', {
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return undefined
   }
 }
 
@@ -586,7 +592,7 @@ export function registerSocialRoutes(webServer, dispatcher, logger, deps = {}) {
         if (method === 'POST' && pathname === '/publish/media/upload') {
           assertLocalWrite(writeContext)
           const bytes = await readBinaryBody(req, MAX_UPLOAD_BYTES)
-          const fileName = decodeHeaderFileName(headerOf(req, 'x-file-name'))
+          const fileName = decodeHeaderFileName(headerOf(req, 'x-file-name'), logger)
           const uploaded = await dispatcher.uploadPublishMedia({ bytes, fileName })
           sendJson(res, 200, uploaded)
           return

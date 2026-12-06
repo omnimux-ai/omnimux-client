@@ -3,7 +3,7 @@ import { Badge, Button, DropdownSelect, InputField } from 'dsh-ui-kit'
 import { hasDesktopFilePicker, requestFilePicker } from 'dsh-ui-kit/native-file-picker'
 import { api } from './api.js'
 import { PlatformGlyph, SOCIAL_PLATFORMS } from './platforms.js'
-import { formatFileSize, getPlatformPublishCapability, normalizeTagInput } from './publish-capabilities.js'
+import { formatFileSize, normalizeTagInput, resolvePlatformCapabilitiesForMode } from './publish-capabilities.js'
 import { PublishPreviewCard } from './PublishPreviewCard.jsx'
 
 const MODE_LABEL_KEY = {
@@ -38,6 +38,43 @@ function UploadCloudGlyph() {
   )
 }
 
+function CloseGlyph({ size = 12 }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 12 12"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path d="M3 3l6 6M9 3 3 9" />
+    </svg>
+  )
+}
+
+function ArrowGlyph({ direction = 'left' }) {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 12 12"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {direction === 'left'
+        ? <path d="M9.5 6H2.5m0 0L5 3.5M2.5 6 5 8.5" />
+        : <path d="M2.5 6h7m0 0L7 3.5M9.5 6 7 8.5" />}
+    </svg>
+  )
+}
+
 export function PublishComposer({
   accounts = [],
   platform,
@@ -64,6 +101,7 @@ export function PublishComposer({
   onRemoveMediaItem,
   onMoveMediaItem,
   uploadingMedia = false,
+  onNotify,
   onOpenAccounts,
   onCancel,
   onSaveDraft,
@@ -78,7 +116,10 @@ export function PublishComposer({
   const [dragging, setDragging] = useState(false)
   const [tagDraft, setTagDraft] = useState('')
 
-  const capability = useMemo(() => getPlatformPublishCapability(platform), [platform])
+  const capability = useMemo(
+    () => resolvePlatformCapabilitiesForMode(platform, mode),
+    [platform, mode],
+  )
 
   const accountCounts = useMemo(() => {
     const map = new Map()
@@ -120,9 +161,13 @@ export function PublishComposer({
         },
         async () => ({ ok: false, status: 503, body: { path: null, paths: [] } }),
       )
-      const paths = Array.isArray(res?.body?.paths) && res.body.paths.length > 0
+      if (!res?.ok) {
+        if (res?.body?.message) onNotify?.(res.body.message, true)
+        return
+      }
+      const paths = Array.isArray(res.body?.paths) && res.body.paths.length > 0
         ? res.body.paths
-        : res?.body?.path
+        : res.body?.path
           ? [res.body.path]
           : []
       if (paths.length > 0 && typeof onStageLocalPaths === 'function') {
@@ -145,11 +190,15 @@ export function PublishComposer({
   const titleOverLimit = Boolean(capability.titleMax && title.length > capability.titleMax)
   const titleNearLimit = Boolean(capability.titleMax && !titleOverLimit && title.length >= capability.titleMax - 2)
 
-  const readinessHint = selectedAccountIds.length === 0
-    ? t('pubNeedAccountHint')
-    : (!title.trim() && !caption.trim())
-        ? t('pubNeedContentHint')
-        : ''
+  const readinessHint = uploadingMedia
+    ? t('pubUploadingHint')
+    : selectedAccountIds.length === 0
+      ? t('pubNeedAccountHint')
+      : (!title.trim() && !caption.trim())
+          ? t('pubNeedContentHint')
+          : titleOverLimit
+            ? t('pubTitleTooLongHint')
+            : ''
 
   return (
     <div className="omnimux-social-pub-workbench">
@@ -169,9 +218,11 @@ export function PublishComposer({
               const count = accountCounts.get(p.id) || 0
               const active = p.id === platform
               return (
-                <button
+                <Button
                   key={p.id}
-                  type="button"
+                  variant="outline"
+                  size="sm"
+                  staticScale
                   className="omnimux-social-platform-pill"
                   data-platform-pill={p.id}
                   data-active={active ? 'true' : 'false'}
@@ -180,7 +231,7 @@ export function PublishComposer({
                   <PlatformGlyph platform={p.id} size={13} />
                   <span>{p.label}</span>
                   <span className="omnimux-social-platform-count">{count}</span>
-                </button>
+                </Button>
               )
             })}
           </div>
@@ -256,16 +307,18 @@ export function PublishComposer({
           </div>
           <div className="omnimux-social-seg-group" role="group" aria-label={t('pubFieldMode')}>
             {capability.modes.map((m) => (
-              <button
+              <Button
                 key={m}
-                type="button"
+                variant="ghost"
+                size="xs"
+                staticScale
                 className="omnimux-social-seg-btn"
                 data-mode-option={m}
                 data-active={m === mode ? 'true' : 'false'}
                 onClick={() => onModeChange(m)}
               >
                 {t(MODE_LABEL_KEY[m] || 'pubModeVideo')}
-              </button>
+              </Button>
             ))}
           </div>
         </div>
@@ -347,8 +400,10 @@ export function PublishComposer({
                         ) : (
                           <img src={thumbUrl} alt={item.fileName || item.sha256} className="omnimux-social-media-thumb-el" />
                         )}
-                        <button
-                          type="button"
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          staticScale
                           className="omnimux-social-media-thumb-remove"
                           aria-label={t('pubRemoveMedia')}
                           onClick={(e) => {
@@ -356,8 +411,8 @@ export function PublishComposer({
                             onRemoveMediaItem(idx)
                           }}
                         >
-                          ×
-                        </button>
+                          <CloseGlyph size={10} />
+                        </Button>
                       </div>
                       <div className="omnimux-social-media-thumb-meta">
                         <span className="omnimux-social-media-thumb-name" title={item.fileName || item.sha256}>
@@ -365,25 +420,29 @@ export function PublishComposer({
                         </span>
                         <div className="omnimux-social-media-thumb-sub">
                           <span>{formatFileSize(item.bytes)}</span>
-                          <span>
-                            <button
-                              type="button"
+                          <span className="omnimux-social-media-arrows">
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              staticScale
                               className="omnimux-social-mini-arrow"
                               disabled={idx === 0}
                               aria-label={t('pubMoveMediaLeft')}
                               onClick={() => onMoveMediaItem(idx, -1)}
                             >
-                              ←
-                            </button>
-                            <button
-                              type="button"
+                              <ArrowGlyph direction="left" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              staticScale
                               className="omnimux-social-mini-arrow"
                               disabled={idx === mediaItems.length - 1}
                               aria-label={t('pubMoveMediaRight')}
                               onClick={() => onMoveMediaItem(idx, 1)}
                             >
-                              →
-                            </button>
+                              <ArrowGlyph direction="right" />
+                            </Button>
                           </span>
                         </div>
                       </div>
@@ -445,8 +504,10 @@ export function PublishComposer({
             {tags.map((tag, idx) => (
               <span key={tag} className="omnimux-social-tag-chip">
                 <span>{`#${tag}`}</span>
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  staticScale
                   className="omnimux-social-tag-chip-del"
                   aria-label={`${t('pubRemoveTag')} ${tag}`}
                   onClick={(e) => {
@@ -454,8 +515,8 @@ export function PublishComposer({
                     onTagsChange(tags.filter((_, i) => i !== idx))
                   }}
                 >
-                  ×
-                </button>
+                  <CloseGlyph size={10} />
+                </Button>
               </span>
             ))}
             <input
@@ -477,7 +538,7 @@ export function PublishComposer({
                 }
               }}
               onBlur={() => {
-                if (tagDraft.trim()) commitTagDraft(tagDraft)
+                if (!composingRef.current && tagDraft.trim()) commitTagDraft(tagDraft)
               }}
               onPaste={(e) => {
                 const pasted = e.clipboardData?.getData('text') || ''
@@ -495,7 +556,7 @@ export function PublishComposer({
           <span className="omnimux-social-field-label">{t('pubSectionSettings')}</span>
           <div className="omnimux-social-pub-settings-grid">
             <div className="omnimux-social-field-group">
-              <label className="omnimux-social-field-label">{t('pubFieldVisibility')}</label>
+              <span className="omnimux-social-field-label">{t('pubFieldVisibility')}</span>
               <DropdownSelect
                 value={visibility}
                 options={visibilityOptions}
@@ -510,8 +571,10 @@ export function PublishComposer({
                 <span className="omnimux-social-switch-label">
                   {headless ? t('pubHeadlessOn') : t('pubHeadlessOff')}
                 </span>
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  staticScale
                   className="omnimux-social-switch"
                   role="switch"
                   aria-checked={headless}
@@ -519,7 +582,7 @@ export function PublishComposer({
                   onClick={() => onHeadlessChange(!headless)}
                 >
                   <span className="omnimux-social-switch-thumb" />
-                </button>
+                </Button>
               </div>
             </div>
           </div>

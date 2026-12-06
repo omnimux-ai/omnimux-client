@@ -115,6 +115,15 @@ describe('Publish media upload & secure preview HTTP routes', () => {
     const st = await stat(staged1.objectPath)
     assert.equal(st.mode & 0o777, 0o600)
 
+    // Verify concurrent stageMediaBytes calls serialize index.json writes without losing either item
+    const [c1, c2] = await Promise.all([
+      store.stageMediaBytes({ bytes: REAL_JPEG, fileName: 'concurrent-a.jpg' }),
+      store.stageMediaBytes({ bytes: REAL_WEBP, fileName: 'concurrent-b.webp' }),
+    ])
+    const listedHashes = new Set((await store.listMedia()).map((m) => m.sha256))
+    assert.ok(listedHashes.has(c1.sha256))
+    assert.ok(listedHashes.has(c2.sha256))
+
     await assert.rejects(
       () => store.stageMediaBytes({ bytes: Buffer.from('<svg></svg>'), fileName: 'xss.svg' }),
       (err) => err instanceof SocialError && err.code === 'media-unsupported',
