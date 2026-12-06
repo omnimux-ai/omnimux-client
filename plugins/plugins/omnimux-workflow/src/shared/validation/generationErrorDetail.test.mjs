@@ -172,6 +172,21 @@ test('normalizeGenerationErrorDetail & buildGenerationErrorDetailFromCatalog pre
   assert.equal(snake.operation, 'first_frame');
   assert.equal(snake.pricing?.pointsEstimate, 2.4);
 
+  const tiered = normalizeGenerationErrorDetail({
+    model_id: 'seedance-2-0',
+    pricing: {
+      quote_kind: 'tiered',
+      quote_unit: 'second',
+      points_estimate: null,
+      points_range: { min: 2.4, max: 4.9 },
+      points_note: '阶梯定价',
+    },
+  });
+  assert.equal(tiered?.pricing?.quoteKind, 'tiered');
+  assert.equal(tiered?.pricing?.quoteUnit, 'second');
+  assert.equal(tiered?.pricing?.pointsEstimate, null);
+  assert.deepEqual(tiered?.pricing?.pointsRange, { min: 2.4, max: 4.9 });
+
   const { catalog } = managedVideoCatalog();
   const detail = buildGenerationErrorDetailFromCatalog({
     catalog,

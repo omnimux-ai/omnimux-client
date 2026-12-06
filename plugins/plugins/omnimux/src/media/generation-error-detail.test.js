@@ -17,7 +17,7 @@ const BASE_ENV = { OMNIMUX_API_KEY: 'sk-fixture-test' }
 
 function withTempDir(t) {
   const dir = mkdtempSync(join(tmpdir(), 'omnimux-err-detail-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 30 }))
   return dir
 }
 
@@ -83,6 +83,32 @@ test('parseUpstreamStructuredError normalizes snake_case and camelCase envelopes
     billingMode: 'per_second',
     pointsEstimate: 2.4,
     groupRatio: 0.5,
+  })
+
+  const tiered = parseUpstreamStructuredError({
+    error: {
+      code: 'operation_incompatible',
+      details: {
+        model: 'seedance-2-0',
+        group: 'seedance-2-0-tiered',
+        pricing: {
+          quote_kind: 'tiered',
+          quote_unit: 'second',
+          points_estimate: null,
+          points_range: { min: 2.4, max: 4.9 },
+          unit_price_range_usd: { min: 0.048, max: 0.098 },
+          points_note: '按档位计价',
+        },
+      },
+    },
+  })
+  assert.deepEqual(tiered?.pricing, {
+    pointsEstimate: null,
+    quoteKind: 'tiered',
+    quoteUnit: 'second',
+    pointsRange: { min: 2.4, max: 4.9 },
+    unitPriceRangeUsd: { min: 0.048, max: 0.098 },
+    pointsNote: '按档位计价',
   })
 
   const wrapperErr = Object.assign(new Error('Adapter failed'), {

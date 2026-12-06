@@ -167,6 +167,12 @@ function formatStructuredErrorPrice(
   if (typeof pricing.pointsEstimate === 'number' && Number.isFinite(pricing.pointsEstimate)) {
     return locale === 'en' ? `~${pricing.pointsEstimate} pts` : `≈${pricing.pointsEstimate} 积分`;
   }
+  const bounds = pricing.pointsRange;
+  if (bounds && typeof bounds.min === 'number' && Number.isFinite(bounds.min)
+    && typeof bounds.max === 'number' && Number.isFinite(bounds.max)) {
+    const range = bounds.min === bounds.max ? `${bounds.min}` : `${bounds.min}–${bounds.max}`;
+    return locale === 'en' ? `~${range} pts` : `≈${range} 积分`;
+  }
   if (typeof pricing.pointsNote === 'string' && pricing.pointsNote.trim()) {
     return pricing.pointsNote.trim();
   }

@@ -286,7 +286,52 @@ test('GenerationStateContainer renders structured error metadata in zh/en and st
   assert.ok(host.textContent.includes('Supported on this line'));
   assert.ok(host.textContent.includes('Text to video'));
   assert.equal(host.querySelector('[data-testid="wf-error-suggested-groups"]'), null);
+
+  // Tiered pointsRange renders cleanly in both en and zh
+  await act(async () => {
+    root.render(
+      React.createElement(GenerationStateContainer, {
+        status: 'failed',
+        errorMessage: 'failed',
+        errorDetail: {
+          ...detail,
+          pricing: undefined,
+          suggestedGroups: [{
+            id: 'seedance-2-0-tiered',
+            label: 'Tiered Line',
+            pricing: { quoteKind: 'tiered', pointsEstimate: null, pointsRange: { min: 2.4, max: 4.9 } },
+          }],
+        },
+        onSwitchGroup: () => {},
+        onRetry: () => {},
+        children: React.createElement('span', null, 'child'),
+      }),
+    );
+  });
+  assert.ok(host.textContent.includes('~2.4–4.9 pts'));
+
   setLocale('zh');
+  await act(async () => {
+    root.render(
+      React.createElement(GenerationStateContainer, {
+        status: 'failed',
+        errorMessage: 'failed',
+        errorDetail: {
+          ...detail,
+          pricing: undefined,
+          suggestedGroups: [{
+            id: 'seedance-2-0-tiered',
+            label: '阶梯线路',
+            pricing: { quoteKind: 'tiered', pointsEstimate: null, pointsRange: { min: 2.4, max: 4.9 } },
+          }],
+        },
+        onSwitchGroup: () => {},
+        onRetry: () => {},
+        children: React.createElement('span', null, 'child'),
+      }),
+    );
+  });
+  assert.ok(host.textContent.includes('≈2.4–4.9 积分'));
 
   await act(async () => { root.unmount(); });
   host.remove();

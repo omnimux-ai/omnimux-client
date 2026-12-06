@@ -42,6 +42,66 @@ function parseJsonIfString(value) {
   }
 }
 
+const ALLOWED_QUOTE_KINDS = new Set(['fixed', 'linear', 'tiered', 'token', 'dynamic'])
+
+/**
+ * @param {unknown} raw
+ * @returns {{ min: number, max: number } | undefined}
+ */
+function sanitizeNumericRange(raw) {
+  const row = asRecord(raw)
+  if (!row) return undefined
+  if (typeof row.min === 'number' && Number.isFinite(row.min)
+    && typeof row.max === 'number' && Number.isFinite(row.max)) {
+    return { min: row.min, max: row.max }
+  }
+  return undefined
+}
+
+/**
+ * @param {unknown} raw
+ * @returns {Array<{ tier?: string, when: Record<string, string>, unitUsd: number, points: number }> | undefined}
+ */
+function sanitizePricingTiers(raw) {
+  if (!Array.isArray(raw)) return undefined
+  const out = []
+  for (const item of raw) {
+    if (out.length >= 16) break
+    const rec = asRecord(item)
+    const unitUsd = rec?.unitUsd ?? rec?.unit_usd
+    const points = rec?.points
+    if (!rec || typeof unitUsd !== 'number' || !Number.isFinite(unitUsd)
+      || typeof points !== 'number' || !Number.isFinite(points)) continue
+    const whenRow = asRecord(rec.when)
+    /** @type {Record<string, string>} */
+    const when = {}
+    if (whenRow) {
+      for (const [k, v] of Object.entries(whenRow)) {
+        if (typeof v === 'string' && v.trim()) when[k] = v.trim()
+      }
+    }
+    const tier = readText(rec.tier)
+    out.push({ ...(tier ? { tier } : {}), when, unitUsd, points })
+  }
+  return out.length > 0 ? out : undefined
+}
+
+/**
+ * @param {unknown} raw
+ * @returns {Record<string, number> | undefined}
+ */
+function sanitizeNumberMap(raw) {
+  const row = asRecord(raw)
+  if (!row) return undefined
+  /** @type {Record<string, number>} */
+  const out = {}
+  for (const [key, val] of Object.entries(row)) {
+    if (Object.keys(out).length >= 16) break
+    if (typeof val === 'number' && Number.isFinite(val)) out[key] = val
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
 /**
  * Normalize a gateway pricing block without fabricating missing numbers.
  *
@@ -60,6 +120,7 @@ export function sanitizePricing(raw) {
     ['unitPriceUsd', 'unit_price_usd'],
     ['groupRatio', 'group_ratio'],
     ['pointsEstimate', 'points_estimate'],
+    ['effectiveUnitPriceUsd', 'effective_unit_price_usd'],
     ['discountRate', 'discount_rate'],
     ['priceRatio', 'price_ratio'],
     ['sortWeight', 'sort_weight'],
@@ -71,6 +132,24 @@ export function sanitizePricing(raw) {
 
   const pointsNote = readText(row.pointsNote ?? row.points_note)
   if (pointsNote) out.pointsNote = pointsNote
+
+  const quoteKind = readText(row.quoteKind ?? row.quote_kind)
+  if (quoteKind && ALLOWED_QUOTE_KINDS.has(quoteKind)) out.quoteKind = quoteKind
+
+  const quoteUnit = readText(row.quoteUnit ?? row.quote_unit)
+  if (quoteUnit) out.quoteUnit = quoteUnit
+
+  const pointsRange = sanitizeNumericRange(row.pointsRange ?? row.points_range)
+  if (pointsRange) out.pointsRange = pointsRange
+
+  const unitPriceRangeUsd = sanitizeNumericRange(row.unitPriceRangeUsd ?? row.unit_price_range_usd)
+  if (unitPriceRangeUsd) out.unitPriceRangeUsd = unitPriceRangeUsd
+
+  const tiers = sanitizePricingTiers(row.tiers)
+  if (tiers) out.tiers = tiers
+
+  const tokenRates = sanitizeNumberMap(row.tokenRates ?? row.token_rates)
+  if (tokenRates) out.tokenRates = tokenRates
 
   return Object.keys(out).length > 0 ? out : undefined
 }
