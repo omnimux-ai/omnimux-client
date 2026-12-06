@@ -91,6 +91,7 @@ export const RECOVERY_PROBE_TARGET = 3
 
 export const PUBLISH_STATUSES = Object.freeze([
   'draft',
+  'queued',
   'preflight',
   'inject',
   'awaiting_confirm',

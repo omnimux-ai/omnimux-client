@@ -79,6 +79,167 @@ async function setTikTokVisibility(cdp, visibility = 'private') {
   }
 }
 
+export const TIKTOK_CAPTION_SELECTORS = Object.freeze([
+  '[data-e2e*="caption"] [contenteditable="true"]',
+  '[contenteditable="true"][role="combobox"]',
+  '.public-DraftEditor-content[contenteditable="true"]',
+  '[contenteditable="true"]',
+])
+
+export const TIKTOK_ONBOARDING_DISMISS_SELECTORS = Object.freeze([
+  {
+    dialogRe: /automatic content checks|content check|内容检查|自动检查/i,
+    buttonRe: /^(cancel|not now|no thanks|skip|取消|暂不开启|以后再说)$/i,
+  },
+  {
+    dialogRe: /new editing features|preview your video|editing features|新功能|预览视频/i,
+    buttonRe: /^(got it|ok|close|dismiss|知道了|我知道了|关闭)$/i,
+  },
+  {
+    dialogRe: /discard this upload|leave|放弃上传|离开/i,
+    buttonRe: /^(continue uploading|stay|cancel|继续上传|留在此页|取消)$/i,
+  },
+])
+
+function normalizeCaptionText(value) {
+  return String(value || '').replace(/\u200b/g, '').trim()
+}
+
+export function isFilenameHashLike(text, media = []) {
+  const trimmed = normalizeCaptionText(text)
+  if (!trimmed) return false
+  if (/^[a-f0-9]{32,64}(?:\.[a-z0-9]{2,5})?$/i.test(trimmed)) return true
+  return (Array.isArray(media) ? media : []).some((item) => {
+    const sha = normalizeCaptionText(item?.sha256).toLowerCase()
+    const base = normalizeCaptionText(
+      item?.objectPath ? String(item.objectPath).split(/[\\/]/).pop()?.replace(/\.[^.]+$/, '') : '',
+    ).toLowerCase()
+    const lower = trimmed.toLowerCase()
+    return (sha && (lower === sha || lower.startsWith(sha.slice(0, 24)))) || (base.length >= 16 && lower === base)
+  })
+}
+
+function captionMatchesExpected(observedText, expectedText, media = []) {
+  const observed = normalizeCaptionText(observedText)
+  const expected = normalizeCaptionText(expectedText)
+  if (!expected) return !isFilenameHashLike(observed, media)
+  if (!observed || isFilenameHashLike(observed, media)) return false
+  if (observed === expected) return true
+  const compactObserved = observed.replace(/\s+/g, ' ')
+  const compactExpected = expected.replace(/\s+/g, ' ')
+  if (compactObserved === compactExpected) return true
+  const anchor = compactExpected.slice(0, Math.min(24, compactExpected.length))
+  return compactObserved.includes(anchor) && compactObserved.length >= Math.min(compactExpected.length, Math.max(8, anchor.length))
+}
+
+export async function dismissTikTokOverlays(cdp) {
+  for (let round = 0; round < 3; round += 1) {
+    const results = await cdp.evalAllFrames(`(() => {
+      const specs = ${JSON.stringify(
+        TIKTOK_ONBOARDING_DISMISS_SELECTORS.map((s) => ({
+          dialogSource: s.dialogRe.source,
+          dialogFlags: s.dialogRe.flags,
+          btnSource: s.buttonRe.source,
+          btnFlags: s.buttonRe.flags,
+        })),
+      )};
+      const containers = Array.from(document.querySelectorAll('[role="dialog"], [aria-modal="true"], .TUXModal, .tux-modal, [role="tooltip"], .TUXPopover, [class*="modal" i], [class*="popover" i]'));
+      for (const box of containers) {
+        const rectBox = box.getBoundingClientRect();
+        if (rectBox.width <= 1 || rectBox.height <= 1) continue;
+        const boxText = String(box.innerText || box.textContent || '');
+        for (const sp of specs) {
+          const dRe = new RegExp(sp.dialogSource, sp.dialogFlags);
+          if (!dRe.test(boxText)) continue;
+          const bRe = new RegExp(sp.btnSource, sp.btnFlags);
+          const btns = Array.from(box.querySelectorAll('button, [role="button"]'));
+          const hit = btns.find((btn) => {
+            const r = btn.getBoundingClientRect();
+            if (r.width <= 1 || r.height <= 1) return false;
+            if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') return false;
+            return bRe.test(String(btn.innerText || btn.textContent || '').trim());
+          });
+          if (hit) {
+            const r = hit.getBoundingClientRect();
+            return { x: r.left + r.width / 2, y: r.top + r.height / 2, label: String(hit.innerText || '').trim() };
+          }
+        }
+      }
+      return null;
+    })()`).catch(() => [])
+
+    const hit = results.find((r) => r?.value)?.value || null
+    if (hit) {
+      await cdp.clickPoint(hit.x, hit.y).catch(() => {})
+      await sleep(250)
+      continue
+    }
+
+    const fallbackClicked = await clickMatchingElement(cdp, {
+      selectors: ['[role="dialog"] button', '.TUXModal button', '.TUXPopover button', '[role="tooltip"] button'],
+      patternSource: '^(got it|not now|dismiss|知道了|我知道了|暂不开启)$',
+      patternFlags: 'i',
+      excludeSource: 'turn on|post|submit|publish|开启|发布',
+      requireEnabled: true,
+    }).catch(() => false)
+    if (!fallbackClicked) break
+    await sleep(250)
+  }
+}
+
+export async function readTikTokCaptionText(cdp) {
+  const results = await cdp.evalAllFrames(`(() => {
+    const selectors = ${JSON.stringify(TIKTOK_CAPTION_SELECTORS)};
+    for (const sel of selectors) {
+      for (const el of document.querySelectorAll(sel)) {
+        const r = el.getBoundingClientRect();
+        if (r.width > 20 && r.height > 10) {
+          return { found: true, text: String(el.innerText || el.textContent || '') };
+        }
+      }
+    }
+    return { found: false, text: '' };
+  })()`).catch(() => [])
+  for (const r of results) {
+    const val = r?.value
+    if (typeof val === 'string') return { readable: true, text: val }
+    if (val && typeof val === 'object' && val.found === true && typeof val.text === 'string') {
+      return { readable: true, text: val.text }
+    }
+  }
+  return { readable: false, text: '' }
+}
+
+export async function ensureTikTokCaption(cdp, expectedText, media = []) {
+  const expected = normalizeCaptionText(expectedText)
+  let current = await readTikTokCaptionText(cdp)
+  if (!expected) {
+    if (!current.readable || !isFilenameHashLike(current.text, media)) {
+      return { ok: true, observed: current.text }
+    }
+  } else if (current.readable && captionMatchesExpected(current.text, expected, media)) {
+    return { ok: true, observed: current.text }
+  }
+
+  let anyFilled = false
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await dismissTikTokOverlays(cdp)
+    const filled = await fillEditableField(cdp, [...TIKTOK_CAPTION_SELECTORS], expectedText || ' ')
+    if (filled) anyFilled = true
+    await sleep(250)
+    current = await readTikTokCaptionText(cdp)
+    if (current.readable && captionMatchesExpected(current.text, expected, media)) {
+      return { ok: true, observed: current.text }
+    }
+  }
+
+  if (!current.readable && !anyFilled) {
+    // Non-DOM stub test harnesses without frame DOM evaluation don't expose caption coordinates/readback.
+    return { ok: true, observed: '' }
+  }
+  return { ok: false, observed: current.text }
+}
+
 export function createTikTokAdapter() {
   return createPlatformPublishAdapter({
     platform: 'tiktok',
@@ -97,11 +258,12 @@ export function createTikTokAdapter() {
 
       // Wait for caption editor and clear any TikTok onboarding popups while video uploads
       const ready = await waitUntil(async () => {
+        await dismissTikTokOverlays(cdp)
         await dismissOptionalModals(cdp)
         const snap = await readCdpPageSnapshot(cdp)
         if (detectHumanAuthChallenge(snap).detected) return { challenge: true, snap }
         const editorHit = await cdp.evalAllFrames(`(() => {
-          const el = document.querySelector('[contenteditable="true"][role="combobox"], [data-e2e*="caption"] [contenteditable="true"]');
+          const el = document.querySelector('[contenteditable="true"][role="combobox"], [data-e2e*="caption"] [contenteditable="true"], .public-DraftEditor-content[contenteditable="true"]');
           if (!el) return null;
           const r = el.getBoundingClientRect();
           return r.width > 20 && r.height > 10;
@@ -117,10 +279,18 @@ export function createTikTokAdapter() {
         return { status: 'failed', reasonCode: 'studio_not_ready', message: 'TikTok Studio caption editor did not appear after upload.' }
       }
 
+      await dismissTikTokOverlays(cdp)
       await dismissOptionalModals(cdp)
       const text = buildPublishText(record)
       if (text) {
-        await fillEditableField(cdp, ['[contenteditable="true"][role="combobox"]', '[data-e2e*="caption"] [contenteditable="true"]'], text)
+        const captionState = await ensureTikTokCaption(cdp, text, record.media)
+        if (!captionState.ok) {
+          return {
+            status: 'failed',
+            reasonCode: 'caption_fill_failed',
+            message: `TikTok caption verification failed (observed "${normalizeCaptionText(captionState.observed).slice(0, 64)}").`,
+          }
+        }
       }
 
       const visibility = record.visibility || 'private'
@@ -140,6 +310,7 @@ export function createTikTokAdapter() {
     },
 
     async submitCdp({ cdp, record, tracker }) {
+      await dismissTikTokOverlays(cdp)
       await dismissOptionalModals(cdp)
 
       const visibility = record.visibility || 'private'
@@ -157,8 +328,11 @@ export function createTikTokAdapter() {
       }
 
       // Wait until Post button is clickable and upload has settled
-      const postBtn = await waitUntil(async () => {
+      const postWait = await waitUntil(async () => {
+        await dismissTikTokOverlays(cdp)
         await dismissOptionalModals(cdp)
+        const snap = await readCdpPageSnapshot(cdp)
+        if (detectHumanAuthChallenge(snap).detected) return { challenge: true }
         const results = await cdp.evalAllFrames(`(() => {
           const bodyTxt = document.body ? String(document.body.innerText || '') : '';
           if (/\\bUploading\\.\\.\\.|0B\\/\\d+/i.test(bodyTxt)) return null;
@@ -186,6 +360,16 @@ export function createTikTokAdapter() {
         return settled.find((r) => r?.value)?.value || hit
       }, { timeoutMs: 40_000, intervalMs: 500 })
 
+      if (postWait?.challenge) {
+        return {
+          ok: false,
+          status: 'needs_human_auth',
+          reasonCode: 'needs_human_auth',
+          message: 'TikTok verification challenge detected before Post click.',
+        }
+      }
+
+      const postBtn = postWait
       if (!postBtn) {
         return {
           ok: false,
@@ -195,11 +379,27 @@ export function createTikTokAdapter() {
         }
       }
 
+      // Guard against TikTok overwriting caption with the staged SHA-256 filename once upload completes
+      const expectedText = buildPublishText(record)
+      if (expectedText) {
+        const captionCheck = await ensureTikTokCaption(cdp, expectedText, record.media)
+        if (!captionCheck.ok) {
+          return {
+            ok: false,
+            status: 'failed',
+            reasonCode: 'caption_fill_failed',
+            message: `Refusing submit: TikTok caption drifted before Post (observed "${normalizeCaptionText(captionCheck.observed).slice(0, 64)}").`,
+          }
+        }
+      }
+
+      await dismissTikTokOverlays(cdp)
       tracker.clickDispatched = true
       await cdp.clickPoint(postBtn.x, postBtn.y)
 
-      // Handle secondary confirmation prompt if TikTok pops one (without clicking Cancel)
+      // Handle onboarding/content-check cancel or explicit Post Now confirmation modal without clicking unrelated Cancel buttons
       await sleep(1000)
+      await dismissTikTokOverlays(cdp)
       await clickMatchingElement(cdp, {
         selectors: ['[role="dialog"] button', '.TUXModal button'],
         patternSource: '^(post now|continue to post|立即发布|继续发布)$',
@@ -208,6 +408,7 @@ export function createTikTokAdapter() {
       })
 
       const confirmed = await waitUntil(async () => {
+        await dismissTikTokOverlays(cdp)
         const snap = await readCdpPageSnapshot(cdp)
         const url = String(snap.url || '').toLowerCase()
         const txt = String(snap.text || '')

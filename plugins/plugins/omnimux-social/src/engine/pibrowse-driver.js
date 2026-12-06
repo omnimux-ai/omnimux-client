@@ -930,6 +930,60 @@ export function createPiBrowseDriver(deps) {
       }
     },
 
+    /**
+     * Bring a running background fingerprint browser window to the foreground for manual auth/verification.
+     */
+    async focusProfile({ id, urlHint = '' } = {}) {
+      if (!id) throw new SocialError('invalid-input', 'profile id is required')
+      if (!sidecar.getStatus().running) {
+        return { ok: false, id, profileId: id, focused: false, reason: 'sidecar-offline' }
+      }
+      const existing = liveEndpoints.get(id)
+      if (existing) {
+        liveEndpoints.set(id, { ...existing, background: false })
+      }
+      if (typeof deps.cdpSessionFactory === 'function') {
+        const session = await deps.cdpSessionFactory({
+          profileId: id,
+          background: false,
+          urlHint,
+          targetId: existing?.activeTargetId || '',
+        }).catch(() => null)
+        if (!session) return { ok: false, id, profileId: id, focused: false }
+        try {
+          const focused = Boolean(await session.bringToFront?.())
+          return { ok: focused, id, profileId: id, focused }
+        } finally {
+          await session.dispose?.().catch(() => {})
+        }
+      }
+      const wsEndpoint = await resolveWsEndpoint(id)
+      if (!wsEndpoint) {
+        return { ok: false, id, profileId: id, focused: false }
+      }
+      let session = null
+      try {
+        session = await createCdpPageSession({
+          wsEndpoint,
+          background: false,
+          urlHint,
+          targetId: existing?.activeTargetId || '',
+          WebSocketImpl: deps.WebSocketImpl,
+          logger,
+        })
+        const focused = Boolean(await session.bringToFront())
+        return { ok: focused, id, profileId: id, focused }
+      } catch (err) {
+        logger?.warn?.('omnimux-social: focusProfile warning', {
+          profileId: id,
+          error: err instanceof Error ? err.message : String(err),
+        })
+        return { ok: false, id, profileId: id, focused: false }
+      } finally {
+        await session?.dispose?.().catch(() => {})
+      }
+    },
+
     async cloneProfile({ profileId, name, count }) {
       if (!profileId) throw new SocialError('invalid-input', 'profileId is required')
       const res = await callIpc('profiles.clone', {

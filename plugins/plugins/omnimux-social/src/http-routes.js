@@ -205,8 +205,15 @@ function queryToObject(searchParams) {
 }
 
 function withConfirmStatus(res) {
+  if (res?.ok === false && res?.error === 'confirmation-required') {
+    return { status: 400, body: res }
+  }
+  const queued = Boolean(
+    res?.ok !== false &&
+    (res?.record?.status === 'queued' || (Array.isArray(res?.record?.tasks) && res.record.tasks.some((t) => t.status === 'queued'))),
+  )
   return {
-    status: res?.ok === false && res?.error === 'confirmation-required' ? 400 : 200,
+    status: queued ? 202 : 200,
     body: res,
   }
 }
@@ -453,7 +460,9 @@ export function createHttpHandler(dispatcher, logger) {
         return { status: 200, body: await dispatcher.managePublish({ ...body, action: 'create_draft' }, { caller: 'ui' }) }
       }
       if (method === 'POST' && pathname === '/publish/now') {
-        return withConfirmStatus(await dispatcher.managePublish({ ...body, action: 'publish_now' }, { caller: 'ui' }))
+        return withConfirmStatus(
+          await dispatcher.managePublish({ ...body, async: body.async !== false, action: 'publish_now' }, { caller: 'ui' }),
+        )
       }
       const pubGetMatch = /^\/publish\/records\/([^/]+)$/.exec(pathname)
       if (pubGetMatch) {
@@ -482,8 +491,9 @@ export function createHttpHandler(dispatcher, logger) {
           retry: 'retry_task',
           'resolve-uncertain': 'resolve_uncertain',
         }
+        const asyncDefault = op === 'confirm' || op === 'publish-now' ? { async: body.async !== false } : {}
         return withConfirmStatus(
-          await dispatcher.managePublish({ ...body, action: actionMap[op], recordId }, { caller: 'ui' }),
+          await dispatcher.managePublish({ ...body, ...asyncDefault, action: actionMap[op], recordId }, { caller: 'ui' }),
         )
       }
 

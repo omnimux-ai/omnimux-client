@@ -542,6 +542,7 @@ export function createSocialDispatcher(deps) {
           confirm: params.confirm,
           autoClose: params.autoClose,
           headless: params.headless,
+          async: params.async === true,
           caller,
         })
         return { ok: true, record }
@@ -551,6 +552,7 @@ export function createSocialDispatcher(deps) {
         if (guard) return guard
         const record = await publishOrchestrator.publishNow({
           ...params,
+          async: params.async === true,
           caller,
         })
         return { ok: true, record }
