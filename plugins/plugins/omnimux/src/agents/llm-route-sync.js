@@ -404,7 +404,7 @@ export function findDefaultModelEntry(editor) {
 }
 
 export async function saveSubscriptionDefault(agentDefaultModel, { providerId, defaultModel }, {
-  editor, settings, expectedSelection, expectedRevision,
+  editor, settings, expectedSelection, expectedRevision, hasNewerSelection,
 } = {}) {
   if (!defaultModel || typeof agentDefaultModel?.saveSelection !== 'function') return false
   const isCurrent = () => {
@@ -420,7 +420,7 @@ export async function saveSubscriptionDefault(agentDefaultModel, { providerId, d
       // The DSH configuration editor serializes this comparison with composer writes.
       await editor.edit(entry, (current) => {
         const revision = findDescriptor(settings?.describe?.(), entry.options.id)?.revision
-        if (revision !== expectedRevision || !isDeepStrictEqual(expectedSelection, agentDefaultModel.currentSelection())) {
+        if (hasNewerSelection?.() || revision !== expectedRevision || !isDeepStrictEqual(expectedSelection, agentDefaultModel.currentSelection())) {
           throw Object.assign(new Error('runtime-settings-conflict'), { code: 'SETTINGS_CONFLICT' })
         }
         return isCurrent() ? current : selection

@@ -145,6 +145,10 @@ export function mountHubHttp(httpCtx, deps) {
       getComposerCatalog: () => httpCtx.get?.('sessionController')?.modelCatalog(),
       getComposerLlm: () => typeof httpCtx.get?.('sessionController')?.modelCatalog === 'function' ? getAgentLlm() : undefined,
       getComposerDefaultEditor: () => deps.getConfigEditor?.() ?? httpCtx.get?.('configEditor') ?? null,
+      onComposerSelection: typeof httpCtx.on === 'function'
+        ? (listener) => httpCtx.on('session/event', (session, event) => {
+          if (event.type === 'model/selection' && session.header?.origin !== 'subagent') listener()
+        }) : undefined,
       getAgentDefaultModel: () => deps.getAgentDefaultModel?.() ?? httpCtx.get?.('agentDefaultModel'),
       notifyLlmModelsUpdated: (provider) => httpCtx.emit?.('llm/models-updated', provider),
       getConnection: deps.getConnection,

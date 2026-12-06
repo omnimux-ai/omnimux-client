@@ -215,6 +215,7 @@ function availableOAuthMethodsFor(spec, authorization) {
  *   getComposerCatalog?: () => Promise<{ default?: { provider?: string, model?: string }, groups: Array<{ id: string, models: Array<{ id: string, name: string }> }> }> | undefined,
  *   getComposerLlm?: () => any,
  *   getComposerDefaultEditor?: () => any,
+ *   onComposerSelection?: (listener: () => void) => () => void,
  *   agentDefaultModel?: any,
  *   getAgentDefaultModel?: () => any,
  *   hubEvents?: any,
@@ -239,6 +240,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
   const getAgentDefaultModel = () => (typeof deps.getAgentDefaultModel === 'function' ? deps.getAgentDefaultModel() : deps.agentDefaultModel)
   const readComposerCatalog = () => deps.getComposerCatalog?.()
   let composerDefaultRevision = 0
+  const stopComposerSelection = deps.onComposerSelection?.(() => { composerDefaultRevision++ })
 
   function captureComposerDefault(setAsDefault) {
     if (setAsDefault === false) return undefined
@@ -325,11 +327,12 @@ export function registerAgentRoutes(webServer, deps = {}) {
         return { ok: false, error: 'runtime-settings-conflict', providerId }
       }
       beginCommit?.()
-      composerDefaultRevision++
+      const commitRevision = ++composerDefaultRevision
       try {
         if (!(await saveSubscriptionDefault(defaults, result, {
           editor: deps.getComposerDefaultEditor?.(), settings: getSettings(),
           expectedSelection: defaultChange.selection, expectedRevision: defaultChange.profileRevision,
+          hasNewerSelection: () => composerDefaultRevision !== commitRevision,
         }))) {
           return { ok: false, error: 'composer-default-unavailable', providerId }
         }
@@ -1186,6 +1189,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
 
   return () => {
     oauthManager.dispose()
+    stopComposerSelection?.()
     stopScan()
     stopUpdates()
     stopLogin()
