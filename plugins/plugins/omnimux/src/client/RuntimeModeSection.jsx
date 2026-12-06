@@ -739,7 +739,7 @@ function AgentPanel({
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(connectComposer
           ? { id: agent.id, requireComposer, composerOnly: true, ...(chatOnlyFooter && chatOnlyModel ? { model: chatOnlyModel } : {}) }
-          : { id: agent.id, requireComposer, model: agentModel, ...(isOnboarding ? { onboarding: true } : {}) }),
+          : { id: agent.id, requireComposer, model: stagedModel, ...(isOnboarding ? { onboarding: true } : {}) }),
       })
       if (!saved || saved.ok !== true) {
         throw new Error((saved && saved.error) || t('runtime.agentFail'))
@@ -855,7 +855,8 @@ function AgentPanel({
   const agentModels = Array.isArray(selectorCatalog?.models)
     ? [...new Set(selectorCatalog.models.filter((model) => typeof model === 'string' && model.trim()))]
     : []
-  const selectedModel = chatOnlyFooter ? chatOnlyModel : agentModel
+  const stagedModel = isOnboarding || agentModels.includes(agentModel) ? agentModel : ''
+  const selectedModel = chatOnlyFooter ? chatOnlyModel : stagedModel
   const modelOptions = [
     { value: '', label: t(chatOnlyFooter ? 'runtime.chatModelAutomatic' : 'runtime.cliDefaultSetting') },
     ...agentModels.map((model) => ({ value: model, label: model })),

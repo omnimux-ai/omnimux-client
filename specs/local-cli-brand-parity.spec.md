@@ -33,7 +33,7 @@
 
 - 输入范围：在包含两个模型的目录中选中其一，连接前刷新目录并移除已选模型。
 - 性质：控件保留明确选择并标记不可用，提交仍核验所选模型，主聊天保持原默认。核对了主聊天专用连接、独立文字设置和已有订阅首次引导的相邻提交入口。
-- 属性用例：`plugins/plugins/omnimux/src/client/NativeRuntimeSetup.behavior.test.mjs`、`plugins/plugins/omnimux/src/agents/http.test.js`
+- 属性用例：`plugins/plugins/omnimux/src/client/NativeRuntimeSetup.behavior.test.mjs`
 - 撤回后失败：首次引导的控件回到空值，服务端允许用目录里的另一个模型继续连接。
 - 恢复后通过：控件保留并禁用下架条目，提交精确模型标识，服务端返回 422，首次引导不通过。
 
@@ -41,7 +41,7 @@
 
 - 输入范围：CLI 只提供别名，路径及配置目录包含空格、引号或 shell 字符，程序也可被相同版本的新文件替换。
 - 性质：探测、终端登录和模型目录使用已验证的程序和配置。相同程序并发探测共用结果，程序替换会更新身份和模型目录。
-- 属性用例：`plugins/plugins/omnimux/src/agents/auth.test.js`、`plugins/plugins/omnimux/src/agents/local.test.js`
+- 属性用例：`plugins/plugins/omnimux/src/agents/local.test.js`
 - 撤回后失败：鉴别探测重复调用版本命令，相同版本替换仍返回旧目录，手动终端命令未找到别名夹具。
 - 恢复后通过：三条断言通过，生成的 POSIX 登录命令实际执行了别名夹具并保留配置。PowerShell 命令用本机 PowerShell Core 验证了参数解析和环境恢复。
 
@@ -49,6 +49,6 @@
 
 - 输入范围：多个已接入品牌，DSH 枚举每家模型后分别解析详情，后续刷新可能撤下单个模型或清空目录。
 - 性质：一次枚举共用该次目录结果，每个设置扫描读取一次聊天目录。重新枚举和发送消息按当前目录验证明确的模型选择。
-- 属性用例：`plugins/plugins/omnimux/src/agents/acp-cli.test.js`、`plugins/plugins/omnimux/src/agents/http.test.js`
+- 属性用例：`plugins/plugins/omnimux/src/agents/acp-cli.test.js`
 - 撤回后失败：设置扫描重复读取聊天目录，DSH 在每家 16 个模型、三个品牌的夹具下读取模型目录 51 次。
 - 恢复后通过：同一 DSH 夹具读取 3 次，刷新后移除的模型与空目录均按当前结果处理。
