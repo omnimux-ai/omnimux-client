@@ -43,6 +43,9 @@ function inferMaterialType(fileName: string): MaterialType {
   if (['mp3', 'wav', 'm4a', 'aac', 'flac', 'ogg'].includes(ext)) {
     return 'audio';
   }
+  if (['json', 'jsonl'].includes(ext)) {
+    return 'document';
+  }
   return 'image';
 }
 

@@ -102,7 +102,17 @@ import {
 } from '../../../../../shared/validation/operationUi.ts';
 import { OperationSegment } from './videoParams/SegmentControls';
 import PromptTokenEditor, { type PromptTokenEditorRef } from '../../PromptTokenEditor';
-import { currentReferenceCandidates } from '../../PromptTokenEditor/referenceCandidates.ts';
+import {
+  buildMentionReactivationPatch,
+  canvasReferenceCandidates,
+  currentReferenceCandidates,
+  mentionReasonKey,
+  referenceMutation,
+  resolveMentionPreserveOperationId,
+  sanitizePromptRefLabel,
+} from '../../PromptTokenEditor/referenceCandidates.ts';
+import { planCanvasInputMutation, type CanvasNode } from '../../../../../shared/graph/canvasInputMutationGateway.ts';
+import { readNodeInputSource } from '../../../../../shared/graph/nodeInputSource.ts';
 import { resolveInputAssignment } from '../../../../../shared/validation/inputAssignment.ts';
 import { projectCanvasInputSources } from '../../../../../shared/graph/feedSlot/legacyH3Slots.ts';
 import { isCatalogGeneration, type RunSnapshotProof } from '../../../../../shared/graph/feedSlot/prepareExecutionSlotGraph.ts';
@@ -197,11 +207,13 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
     materialType: MaterialType;
     mediaUrl?: string;
   }) => {
+    const safeLabel = sanitizePromptRefLabel(slotItem.label);
+    const slotIndex = slotItem.materialType === 'text' ? -1 : slotItem.slotIndex;
     promptEditorRef.current?.insertToken({
-      raw: `@ref[${slotItem.sourceNodeId}:${slotItem.slotIndex}:${slotItem.label}]`,
+      raw: `@ref[${slotItem.sourceNodeId}:${slotIndex}:${safeLabel}]`,
       nodeId: slotItem.sourceNodeId,
-      slotIndex: slotItem.slotIndex,
-      label: slotItem.label,
+      slotIndex,
+      label: safeLabel,
       materialType: slotItem.materialType,
       mediaUrl: slotItem.mediaUrl,
     });
@@ -271,6 +283,7 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
 
   const preferredOperationId = readPreferredOperationId(params as Record<string, unknown>, nodeData.autoOperationId);
   const currentInputs = Boolean(managedVideo) || nodeData.inputBindingVersion === 1;
+  const canvasNodes = useCanvasStore((state) => state.nodes);
   const canvasEdges = useCanvasStore((state) => state.edges);
   const assignment = useMemo(() => {
     const nodes = useCanvasStore.getState().nodes;
@@ -324,7 +337,26 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
   const slotConflicts = (nodeData.slotConflicts ?? []) as SlotConflict[];
   const consumedFingerprint = assignment.effectiveFingerprint;
   const assignedEdgeIds = useMemo(() => new Set(assignment.assigned.map(asset => asset.edgeId)), [assignment]);
-  const assignedUpstreams = useMemo(() => upstreams.filter(item => item.edgeId && assignedEdgeIds.has(item.edgeId)), [upstreams, assignedEdgeIds]);
+  const activePromptAssignmentEdgeIds = useMemo(
+    () => new Set(assignment.records.filter((r) => r.state === 'ready' || r.state === 'pending').map((r) => r.occupant.edgeId)),
+    [assignment.records],
+  );
+  const activeAssignedSources = useMemo(() => {
+    const byNode = new Map<string, { sourceNodeId: string }>();
+    for (const item of assignment.assigned) {
+      byNode.set(item.sourceNodeId, item);
+    }
+    for (const record of assignment.records) {
+      if (record.state === 'ready' || record.state === 'pending') {
+        byNode.set(record.occupant.sourceNodeId, { sourceNodeId: record.occupant.sourceNodeId });
+      }
+    }
+    return [...byNode.values()];
+  }, [assignment.assigned, assignment.records]);
+  const activeUpstreams = useMemo(
+    () => upstreams.filter((item) => item.edgeId && (assignedEdgeIds.has(item.edgeId) || activePromptAssignmentEdgeIds.has(item.edgeId))),
+    [upstreams, assignedEdgeIds, activePromptAssignmentEdgeIds],
+  );
   const textSources = useMemo(() => selectGenerationTextSources(assignment.assigned), [assignment]);
   const isPromptReferenceSlot = (spec: SlotSpec) => isPromptInput(spec) || Boolean(spec.composition);
   const promptSlots = displayedSlotLayout.slots.filter(isPromptReferenceSlot);
@@ -866,6 +898,191 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
   );
   const hasSlots = mediaSlotCount > 0 || promptRecords.length > 0;
 
+  const roleLabelByNodeId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const record of assignment.records) {
+      if (record.state === 'ready' || record.state === 'pending') {
+        const isPromptSlot = record.slot.role === 'prompt' || record.slot.slot === 'prompt';
+        map.set(record.occupant.sourceNodeId, isPromptSlot ? t('node.type.text') : slotLabelOf(record.slot));
+      }
+    }
+    return map;
+  }, [assignment.records, slotLabelOf, t]);
+
+  const currentMentionReferences = useMemo(
+    () => currentReferenceCandidates(activeUpstreams, slotBindings, { roleLabels: roleLabelByNodeId }),
+    [activeUpstreams, slotBindings, roleLabelByNodeId],
+  );
+
+  const currentRefNodeIds = useMemo(
+    () => new Set(currentMentionReferences.map((item) => item.nodeId)),
+    [currentMentionReferences],
+  );
+
+  const planMentionMutation = useCallback(
+    (
+      sourceNodeId: string,
+      nextPrompt: string,
+      graphNodes: readonly CanvasNode[],
+      graphEdges: typeof canvasEdges,
+      runtimeCatalog: CapabilityCatalog | null,
+    ) => {
+      const targetNode = graphNodes.find((n) => n.id === nodeId);
+      const sourceNode = graphNodes.find((n) => n.id === sourceNodeId);
+      if (!targetNode || !sourceNode) {
+        return { allowed: false as const, reasonCode: 'missing_node' };
+      }
+      const source = readNodeInputSource(sourceNode);
+      const sourceType = source.materialType;
+      const matchingSlot = displayedSlotLayout.slots.find((slot) => {
+        const typeMatches = slot.type === sourceType || (sourceType === 'table' && slot.type === 'text');
+        if (!typeMatches) return false;
+        const occupied = assignment.records.filter((r) => r.slot.slot === slot.slot && r.state !== 'inactive').length;
+        return slot.max === null || occupied < slot.max;
+      }) ?? displayedSlotLayout.slots.find(
+        (slot) => slot.type === sourceType || (sourceType === 'table' && slot.type === 'text'),
+      );
+
+      if (!matchingSlot && nodeData.autoOperationId === null) {
+        return { allowed: false as const, reasonCode: 'operation_incompatible' };
+      }
+
+      const preserveOperationId = resolveMentionPreserveOperationId(materialType, Boolean(matchingSlot), effectiveOperationId);
+      const existingEdge = graphEdges.find((edge) => edge.source === sourceNodeId && edge.target === nodeId);
+      const extraNodeData = buildMentionReactivationPatch(targetNode.data as Record<string, unknown>, existingEdge?.id);
+      const needExplicitSlot = Boolean(
+        matchingSlot
+        && (source.availability === 'waiting' || (matchingSlot.type === 'text' && matchingSlot.composition))
+        && (matchingSlot.type !== 'text' || matchingSlot.composition),
+      );
+      const mutation = referenceMutation(nodeId, sourceNodeId, nextPrompt, graphEdges, {
+        ...(preserveOperationId ? { preserveOperationId } : {}),
+        ...(needExplicitSlot && matchingSlot ? { edgeData: { targetSlot: matchingSlot.slot, role: matchingSlot.role } } : {}),
+        ...(extraNodeData ? { extraNodeData } : {}),
+      });
+
+      const planned = planCanvasInputMutation(
+        { nodes: graphNodes as CanvasNode[], edges: graphEdges },
+        mutation,
+        { catalog: runtimeCatalog },
+      );
+      if (planned.status !== 'allowed') {
+        return { allowed: false as const, reasonCode: planned.reasonCode ?? 'type_contract' };
+      }
+
+      const nextTarget = planned.nodes.find((n) => n.id === nodeId);
+      if (!nextTarget) {
+        return { allowed: false as const, reasonCode: 'missing_node' };
+      }
+      const nextParams = (nextTarget.data.params && typeof nextTarget.data.params === 'object')
+        ? (nextTarget.data.params as Record<string, unknown>)
+        : {};
+      const nextModelId = typeof nextParams.model === 'string' ? nextParams.model.trim() : '';
+      const nextManagedVideo = materialType === 'video'
+        ? resolveEffectiveVideoGroup(runtimeCatalog, nextModelId, nextParams.routing)
+        : null;
+      const nextCatalog = nextManagedVideo
+        ? narrowCatalogByRouting(runtimeCatalog, nextModelId, nextParams.routing, nextParams)
+        : (runtimeCatalog ?? opsCatalog);
+      const nextModel = resolveModelView(buildContractView(nextCatalog), nextModelId);
+      const nextProjected = projectCanvasInputSources(
+        nodeId,
+        nextTarget.data,
+        planned.nodes,
+        planned.edges,
+        nextCatalog,
+        nextModel,
+      );
+      const nextOp = typeof nextParams.operation === 'string' ? nextParams.operation : undefined;
+      const nextAssign = resolveInputAssignment({
+        catalog: nextCatalog,
+        modelId: nextModelId,
+        outputType: outputTypeForCompat,
+        fingerprint: nextProjected.fingerprint,
+        params: nextParams,
+        preferredOperationId: readPreferredOperationId(nextParams, nextTarget.data.autoOperationId as string | null | undefined),
+        autoOperationId: nextTarget.data.autoOperationId as string | null | undefined,
+        forceOperationId: preserveOperationId ?? (nextManagedVideo ? nextOp : undefined),
+        ignoredEdgeIds: (nextTarget.data.slotStandbyEdgeIds ?? []) as string[],
+        slotBindings: nextProjected.data.slotBindings as SlotBindings | undefined,
+        slotConflicts: (nextManagedVideo ? [] : nextProjected.data.slotConflicts ?? []) as SlotConflict[],
+        inputBindingVersion: nextTarget.data.inputBindingVersion as number | undefined,
+      });
+
+      const consumed = nextAssign.assigned.some((a) => a.sourceNodeId === sourceNodeId)
+        || nextAssign.records.some((r) => r.occupant.sourceNodeId === sourceNodeId && (r.state === 'ready' || r.state === 'pending'));
+      if (!consumed) {
+        const unused = nextAssign.unused.find((u) => u.sourceNodeId === sourceNodeId);
+        const mappedReason = unused?.unusedReason === 'capacity'
+          ? 'slot_capacity'
+          : unused?.unusedReason === 'format'
+            ? 'mime_unsupported'
+            : unused?.unusedReason === 'role'
+              ? 'role_conflict'
+              : nextAssign.blocked[0]?.code ?? 'operation_incompatible';
+        return { allowed: false as const, reasonCode: mappedReason };
+      }
+
+      return { allowed: true as const, mutation };
+    },
+    [
+      assignment.records,
+      displayedSlotLayout.slots,
+      effectiveOperationId,
+      materialType,
+      nodeData.autoOperationId,
+      nodeId,
+      opsCatalog,
+      outputTypeForCompat,
+    ],
+  );
+
+  const canvasMentionReferences = useMemo(() => {
+    const safeNodes = Array.isArray(canvasNodes) ? (canvasNodes as CanvasNode[]) : [];
+    const safeEdges = Array.isArray(canvasEdges) ? canvasEdges : [];
+    return canvasReferenceCandidates(nodeId, safeNodes, safeEdges, {
+      allowedTypes: allowedRefTypes,
+      excludeNodeIds: currentRefNodeIds,
+      evaluateCommit: (sourceNodeId) => {
+        const verdict = planMentionMutation(sourceNodeId, '', safeNodes, safeEdges, activeCatalog);
+        return { allowed: verdict.allowed, reasonCode: verdict.reasonCode };
+      },
+    });
+  }, [activeCatalog, allowedRefTypes, canvasEdges, canvasNodes, currentRefNodeIds, nodeId, planMentionMutation]);
+
+  const handleCommitReference = useCallback(
+    (token: { nodeId: string }, nextPrompt: string) => {
+      if (currentRefNodeIds.has(token.nodeId)) {
+        onUpdateNodeData({ prompt: nextPrompt });
+        return true;
+      }
+      const store = useCanvasStore.getState();
+      const liveNodes = Array.isArray(store.nodes) ? (store.nodes as unknown as CanvasNode[]) : [];
+      const liveEdges = Array.isArray(store.edges) ? store.edges : [];
+      const liveCatalog = store.catalogRuntime ?? activeCatalog;
+      const verdict = planMentionMutation(token.nodeId, nextPrompt, liveNodes, liveEdges, liveCatalog);
+      if (!verdict.allowed || !verdict.mutation) {
+        toast.error(t(mentionReasonKey(verdict.reasonCode)));
+        return false;
+      }
+      if (typeof store.applyCanvasInputMutation !== 'function') {
+        onUpdateNodeData({ prompt: nextPrompt });
+        return true;
+      }
+      const applied = store.applyCanvasInputMutation(verdict.mutation, { undoStep: true });
+      if (applied.status !== 'allowed') {
+        toast.error(t(mentionReasonKey(applied.reasonCode)));
+        return false;
+      }
+      return true;
+    },
+    [activeCatalog, currentRefNodeIds, onUpdateNodeData, planMentionMutation, t],
+  );
+
+  const handleOpenMentionPicker = useCallback(() => {
+    onOpenResourcePicker?.('add');
+  }, [onOpenResourcePicker]);
+
   const placeholder = useMemo(() => {
     if (currentInputs) {
       const composition = displayedSlotLayout.slots.find(spec => spec.composition)?.composition;
@@ -1207,11 +1424,15 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
           className={`wf-config-panel__prompt-input nowheel nodrag${
             isExpanded ? ' wf-config-panel__prompt-input--expanded' : ''
           }`}
-          value={retainAssignedPromptReferences(prompt ?? '', assignment.assigned)}
+          value={retainAssignedPromptReferences(prompt ?? '', activeAssignedSources)}
           placeholder={placeholder}
           rows={isExpanded ? 8 : 2}
           isExpanded={isExpanded}
-          currentReferences={currentReferenceCandidates(assignedUpstreams, slotBindings)}
+          disabled={execBusy}
+          currentReferences={currentMentionReferences}
+          canvasReferences={canvasMentionReferences}
+          onCommitReference={handleCommitReference}
+          onOpenResourcePicker={hasSlots && onOpenResourcePicker ? handleOpenMentionPicker : undefined}
           onHistoryStep={handleHistoryStep}
           materialType={materialType}
           maxLength={audioPromptGate ? AUDIO_PROMPT_MAX_CHARS : undefined}
@@ -1222,7 +1443,7 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
             className="wf-config-panel__prompt-textarea-hidden"
             style={{ display: 'none' }}
             rows={isExpanded ? 8 : 2}
-            value={retainAssignedPromptReferences(prompt ?? '', assignment.assigned)}
+            value={retainAssignedPromptReferences(prompt ?? '', activeAssignedSources)}
             readOnly
             tabIndex={-1}
             aria-hidden="true"
