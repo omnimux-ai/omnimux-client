@@ -245,8 +245,10 @@ describe('#3272 current generation transport composition', () => {
 describe('DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence', () => {
   it('syncs composerHiddenModels and cloud chat apiKeyEnv across startup, login, explicit override, and logout', async () => {
     const tempHome = mkdtempSync(join(tmpdir(), 'omnimux-apply-dsh-'))
-    const envKeys = ['DSH_HOME', 'OMNIMUX_API_KEY', 'OMNIMUX_TOKEN', 'OMNIMUX_ACCESS_TOKEN']
-    const savedEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]))
+    const prevDshHome = process.env.DSH_HOME
+    const prevApiKey = process.env.OMNIMUX_API_KEY
+    const prevToken = process.env.OMNIMUX_TOKEN
+    const prevAccessToken = process.env.OMNIMUX_ACCESS_TOKEN
     process.env.DSH_HOME = tempHome
     delete process.env.OMNIMUX_API_KEY
     delete process.env.OMNIMUX_TOKEN
@@ -306,11 +308,11 @@ describe('DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence', () => 
       if (!under || typeof under !== 'object' || Array.isArray(under) || !over || typeof over !== 'object' || Array.isArray(over)) {
         return over
       }
-      const next = { ...under }
+      const next = new Map(Object.entries(under))
       for (const [k, v] of Object.entries(over)) {
-        next[k] = Object.hasOwn(next, k) ? mergeDeep(next[k], v) : v
+        next.set(k, next.has(k) ? mergeDeep(next.get(k), v) : v)
       }
-      return next
+      return Object.fromEntries(next)
     }
     const effectivePiAi = () => mergeDeep(piAiState.base, piAiState.user)
 
@@ -446,10 +448,14 @@ describe('DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence', () => 
     } finally {
       globalThis.fetch = originalFetch
       for (const dispose of disposers) dispose()
-      for (const [k, v] of Object.entries(savedEnv)) {
-        if (v === undefined) delete process.env[k]
-        else process.env[k] = v
-      }
+      if (prevDshHome === undefined) delete process.env.DSH_HOME
+      else process.env.DSH_HOME = prevDshHome
+      if (prevApiKey === undefined) delete process.env.OMNIMUX_API_KEY
+      else process.env.OMNIMUX_API_KEY = prevApiKey
+      if (prevToken === undefined) delete process.env.OMNIMUX_TOKEN
+      else process.env.OMNIMUX_TOKEN = prevToken
+      if (prevAccessToken === undefined) delete process.env.OMNIMUX_ACCESS_TOKEN
+      else process.env.OMNIMUX_ACCESS_TOKEN = prevAccessToken
       rmSync(tempHome, { recursive: true, force: true })
     }
   })
