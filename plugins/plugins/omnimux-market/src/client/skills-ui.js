@@ -621,9 +621,10 @@
       const showFileTree = treeItems.length > 1;
 
       const externalRepoText = view.source?.repo
-        ? ("github.com/" + view.source.repo + (view.source.path ? " (" + view.source.path + ")" : ""))
-        : (view.author || "SeaLeap");
+        ? ("github.com/" + view.source.repo + (view.source.path && view.source.path !== "." ? " (" + view.source.path + ")" : ""))
+        : (view.author || "Open Source");
       const requiresMpstats = Array.isArray(view.tags) && view.tags.includes("MPstats");
+      const requiresEnvSetup = Array.isArray(view.tags) && view.tags.includes("需环境配置");
       const copyLabel = tSafe(tr, "workshop.copy", isEnUi ? "Copy" : "复制");
       const copiedLabel = tSafe(tr, "workshop.copied", isEnUi ? "Copied" : "已复制");
       const yamlBlock = yamlText
@@ -643,6 +644,7 @@
             h("h4", { className: "omx-external-preview-title" }, tr("workshop.externalPreviewTitle")),
             h("p", { className: "omx-external-preview-hint" }, tr("workshop.externalPreviewHint")),
             requiresMpstats ? h("p", { className: "omx-external-preview-note" }, tr("workshop.externalMpstatsHint")) : null,
+            requiresEnvSetup ? h("p", { className: "omx-external-preview-note" }, tr("workshop.externalEnvHint")) : null,
             h("div", { className: "omx-external-preview-meta" },
               view.subtitle ? h("div", { className: "omx-external-preview-row" },
                 h("span", { className: "omx-external-preview-label" }, tr("workshop.externalPlatformLabel")),

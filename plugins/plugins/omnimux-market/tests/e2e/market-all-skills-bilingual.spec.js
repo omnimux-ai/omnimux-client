@@ -75,6 +75,17 @@ const ALLOWED_ENGLISH_TOKENS = new Set([
   'WFS',
   'WayMore',
   'Brief',
+  'A',
+  'ASO',
+  'B',
+  'CRO',
+  'HTML',
+  'LinkedIn',
+  'Markdown',
+  'PR',
+  'SVG',
+  'X',
+  'YouTube',
 ]);
 
 test('E2E-1 字典完整度与质量门禁：全量技能在 catalog 中具备纯净中英文四元多语言字段且严禁机翻粘连英文', () => {

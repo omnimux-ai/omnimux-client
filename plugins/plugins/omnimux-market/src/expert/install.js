@@ -422,6 +422,36 @@ function assertSafeGitSource(source) {
   }
 }
 
+function isRootGitPath(sub) {
+  return sub === '.' || sub === './'
+}
+
+/**
+ * 构建同步 / 异步 Git 树拉取命令序列；同时支持子目录稀疏检出与根目录（`.`）浅克隆。
+ * @param {string} cache
+ * @param {string} remoteUrl
+ * @param {string} ref
+ * @param {string} sub
+ */
+function buildGitCheckoutPlan(cache, remoteUrl, ref, sub) {
+  const rootPath = isRootGitPath(sub)
+  const hasGit = existsSync(join(cache, '.git'))
+  const steps = []
+  if (!hasGit) {
+    steps.push(rootPath
+      ? ['clone', '--filter=blob:none', '--no-checkout', remoteUrl, cache]
+      : ['clone', '--filter=blob:none', '--sparse', remoteUrl, cache])
+  } else if (rootPath && existsSync(join(cache, '.git', 'info', 'sparse-checkout'))) {
+    steps.push(['-C', cache, 'sparse-checkout', 'disable'])
+  }
+  if (!rootPath) {
+    steps.push(['-C', cache, 'sparse-checkout', 'set', '--cone', '--', sub])
+  }
+  steps.push(['-C', cache, 'fetch', '--depth', '1', 'origin', ref])
+  steps.push(['-C', cache, 'checkout', '--force', rootPath ? 'FETCH_HEAD' : `origin/${ref}`])
+  return { steps, treePath: rootPath ? cache : join(cache, sub) }
+}
+
 /**
  * @param {string} home
  * @param {{ source: { repo?: string, path?: string, ref?: string } }} item
@@ -432,13 +462,10 @@ function fetchGitTree(home, item) {
   mkdirSync(dirname(cache), { recursive: true })
   const ref = item.source.ref || 'main'
   const sub = item.source.path
-  if (!existsSync(join(cache, '.git'))) {
-    runGit(['clone', '--filter=blob:none', '--sparse', `https://github.com/${item.source.repo}.git`, cache])
-  }
-  runGit(['-C', cache, 'sparse-checkout', 'set', '--cone', '--', sub])
-  runGit(['-C', cache, 'fetch', '--depth', '1', 'origin', ref])
-  runGit(['-C', cache, 'checkout', `origin/${ref}`])
-  return join(cache, sub)
+  const remoteUrl = `https://github.com/${item.source.repo}.git`
+  const { steps, treePath } = buildGitCheckoutPlan(cache, remoteUrl, ref, sub)
+  for (const args of steps) runGit(args)
+  return treePath
 }
 
 async function fetchGitTreeAsync(home, item, opts = {}) {
@@ -453,13 +480,9 @@ async function fetchGitTreeAsync(home, item, opts = {}) {
   if (remoteUrl.startsWith('-')) {
     throw new Error(`unsafe git remoteUrl: ${remoteUrl}`)
   }
-  if (!existsSync(join(cache, '.git'))) {
-    await runGitAsync(['clone', '--filter=blob:none', '--sparse', remoteUrl, cache], opts)
-  }
-  await runGitAsync(['-C', cache, 'sparse-checkout', 'set', '--cone', '--', sub], opts)
-  await runGitAsync(['-C', cache, 'fetch', '--depth', '1', 'origin', ref], opts)
-  await runGitAsync(['-C', cache, 'checkout', `origin/${ref}`], opts)
-  return join(cache, sub)
+  const { steps, treePath } = buildGitCheckoutPlan(cache, remoteUrl, ref, sub)
+  for (const args of steps) await runGitAsync(args, opts)
+  return treePath
 }
 
 /**
@@ -521,7 +544,7 @@ async function runGitAsync(args, opts = {}) {
 function cpRecursive(from, to) {
   mkdirSync(to, { recursive: true })
   for (const name of readdirSync(from)) {
-    if (name === '.git') continue
+    if (name === '.git' || name === '.DS_Store') continue
     const src = join(from, name)
     const dest = join(to, name)
     const st = lstatSync(src)
@@ -536,7 +559,7 @@ function cpRecursive(from, to) {
 async function cpRecursiveAsync(from, to) {
   await mkdir(to, { recursive: true })
   for (const name of await readdir(from)) {
-    if (name === '.git') continue
+    if (name === '.git' || name === '.DS_Store') continue
     const src = join(from, name)
     const dest = join(to, name)
     const st = await lstat(src)

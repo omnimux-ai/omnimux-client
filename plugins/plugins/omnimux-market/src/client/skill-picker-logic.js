@@ -8,6 +8,7 @@ import presetSkillsMap from '../../catalog/preset-skills.json' with { type: 'jso
 
 export const EXTERNAL_PLATFORM_ORDER = Object.freeze([
   'Shopify', 'Etsy', 'eBay', 'TikTok Shop', 'Walmart', '美客多', 'OZON', 'Wayfair',
+  '社媒增长', '社媒洞察', '小红书', '图文视觉', '文案润色', '短剧创作', '视频动效', '内容复用', '合规排版', 'LinkedIn', 'X',
 ])
 
 export function isExternalCatalogSkill(item) {

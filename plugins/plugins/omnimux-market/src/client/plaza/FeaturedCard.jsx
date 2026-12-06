@@ -182,7 +182,8 @@ export function renderFeaturedCard(item, opts, onOpenArg, onPinArg, onTryArg) {
   const categoryLabel = extPlatform || resolveCategoryLabel(item.scenario || item.category, isEn, tr);
   const newBadgeText = safeTr('workshop.badgeNew', undefined, isEn ? 'NEW' : '新');
   const enabledBadgeText = safeTr('workshop.badgeEnabled', undefined, isEn ? 'Enabled' : '已启用');
-  const externalBadgeText = safeTr('workshop.badgeExternal', undefined, 'MIT');
+  const externalBadgeText = (typeof item.license === 'string' && item.license.trim())
+    || safeTr('workshop.badgeExternal', undefined, 'MIT');
   const installNowText = safeTr('workshop.installNow', undefined, isEn ? 'Install' : '安装');
   const installingShortText = safeTr('workshop.installingShort', undefined, isEn ? 'Installing…' : '安装中…');
   const hotBadgeTitle = safeTr('workshop.hotPicks', undefined, isEn ? 'HOT PICKS' : '热门精选');
