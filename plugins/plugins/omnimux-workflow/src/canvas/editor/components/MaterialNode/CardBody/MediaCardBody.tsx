@@ -5,7 +5,7 @@
 import React from 'react';
 import { FileJson } from 'lucide-react';
 import type { MaterialNodeData, MaterialType } from '../../../../types/materialNode';
-import type { ApiUpstream } from '../../../../../shared/api.ts';
+import type { ApiUpstream, GenerationErrorDetail } from '../../../../../shared/api.ts';
 import type { GenerationStatus } from '../../../utils/nodeVisualMath';
 import GenerationStateContainer from '../../GenerationStateContainer';
 import MediaPreview, { type MediaAssetLike } from '../MediaPreview';
@@ -24,6 +24,9 @@ export interface MediaCardBodyProps {
   errorMessage?: string;
   /** 上游归因（独立字段；无上游时 undefined，失败卡片不渲染该行）。 */
   errorUpstream?: ApiUpstream;
+  /** Structured generation error metadata (Issue 708). */
+  errorDetail?: GenerationErrorDetail;
+  onSwitchGroup?: (groupId: string) => void;
   previewUrl?: string;
   mediaAssets?: MediaAssetLike[];
   mediaUrl?: string;
@@ -52,6 +55,8 @@ export const MediaCardBody: React.FC<MediaCardBodyProps> = ({
   executionError,
   errorMessage,
   errorUpstream,
+  errorDetail,
+  onSwitchGroup,
   previewUrl,
   mediaAssets,
   mediaUrl,
@@ -113,6 +118,8 @@ export const MediaCardBody: React.FC<MediaCardBodyProps> = ({
         loadingAspectRatio={loadingAspectRatio}
         errorMessage={executionError ?? errorMessage}
         errorUpstream={errorUpstream}
+        errorDetail={errorDetail}
+        onSwitchGroup={onSwitchGroup}
         taskId={nodeData.taskId}
         onRetry={materialType === 'audio' ? undefined : onRetry}
         progress={liveProgress.progress}

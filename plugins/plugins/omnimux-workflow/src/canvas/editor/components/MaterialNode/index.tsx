@@ -16,6 +16,8 @@ import type { MaterialNodeData, MaterialType, MaterialTool } from '../../../type
 import { resolveNodeKind } from '../../../types/materialNode';
 import { readCurrentText } from '../../../../shared/graph/nodeInputSource';
 import { isCatalogGeneration, type RunSnapshotProof } from '../../../../shared/graph/feedSlot/prepareExecutionSlotGraph.ts';
+import { buildCanvasErrorLineSwitchPatch } from './switchLinePlan.ts';
+import type { GenerationErrorDetail } from '../../../../shared/api.ts';
 import GenerationStateContainer from '../GenerationStateContainer';
 import NodeHeader from './NodeHeader';
 import StatusBadge from './StatusBadge';
@@ -154,6 +156,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const executionError = nodeData.executionError as string | undefined;
   // 上游归因与 executionError 分开存放：错误文案会经二次翻译层，拼串会被吞掉。
   const executionUpstream = nodeData.executionUpstream as ApiUpstream | undefined;
+  const executionErrorDetail = nodeData.executionErrorDetail as GenerationErrorDetail | undefined;
   const simulated = nodeData.simulated === true;
   const mediaAssets = nodeData.mediaAssets as MediaAssetLike[] | undefined;
   const catalog = (data as { __catalog?: CapabilityCatalog }).__catalog ?? null;
@@ -187,6 +190,22 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     : mediaAspectHeight ?? nodeData.nodeHeight ?? defaultCalculatedHeight;
 
   const applyCanvasInputMutation = useCanvasStore((state) => state.applyCanvasInputMutation);
+  const handleSwitchErrorGroup = useCallback(
+    (groupId: string) => {
+      const patch = buildCanvasErrorLineSwitchPatch({
+        nodeData,
+        catalog: resolvedCatalog,
+        targetGroupId: groupId,
+        targetModelId: executionErrorDetail?.model,
+      });
+      if (!patch) return;
+      applyCanvasInputMutation(
+        { nodePatches: [{ nodeId: id, data: patch }] },
+        { undoStep: true },
+      );
+    },
+    [applyCanvasInputMutation, executionErrorDetail?.model, id, nodeData, resolvedCatalog],
+  );
   const updateNodeData = useCallback(
     (updates: Partial<MaterialNodeData>) => {
       if (updates.params) {
@@ -1677,6 +1696,8 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
                 status={generationStatus}
                 loadingAspectRatio="auto"
                 errorMessage={executionError ?? errorMessage}
+                errorDetail={executionErrorDetail}
+                onSwitchGroup={handleSwitchErrorGroup}
                 taskId={nodeData.taskId}
                 onRetry={() => handleGenerate()}
               >
@@ -1699,6 +1720,8 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             executionError={executionError}
             errorMessage={errorMessage}
             errorUpstream={executionUpstream}
+            errorDetail={executionErrorDetail}
+            onSwitchGroup={handleSwitchErrorGroup}
             previewUrl={previewUrl}
             mediaAssets={mediaAssets}
             mediaUrl={mediaUrl}

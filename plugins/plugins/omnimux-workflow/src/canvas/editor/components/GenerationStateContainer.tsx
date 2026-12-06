@@ -15,7 +15,12 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { RefreshCw, X } from 'lucide-react';
 import { useT } from '../../i18n';
 import { resolveUpstreamReason } from '../../i18n/upstreamReason.ts';
-import type { ApiUpstream } from '../../../shared/api.ts';
+import type {
+  ApiUpstream,
+  CatalogChannelGroupPricingDto,
+  GenerationErrorDetail,
+} from '../../../shared/api.ts';
+import { formatSupportedOperationsText } from '../../../shared/validation/groupOperationCompat.ts';
 import type { GenerationStatus } from '../utils/nodeVisualMath';
 import { OrganicShimmerOverlay } from './OrganicShimmer';
 import IntermediateFramePreview from './MaterialNode/IntermediateFramePreview';
@@ -46,6 +51,10 @@ export interface GenerationStateContainerProps {
    * 整段丢弃传入串；归因拼进去会被吞掉，故必须走独立 prop。
    */
   errorUpstream?: ApiUpstream;
+  /** Structured generation error metadata (Issue 708). */
+  errorDetail?: GenerationErrorDetail;
+  /** One-click switch to a suggested channel group from the failure card. */
+  onSwitchGroup?: (groupId: string) => void;
   /** 任务 ID（失败时显示，截断前 8 位） */
   taskId?: string;
   /** 重试回调（接 MaterialNode handleGenerate） */
@@ -146,11 +155,36 @@ function useUserFacingErrorMessage(errorMessage: string | undefined): string | u
   return cleanMsg;
 }
 
+/**
+ * Format gateway-published pricing without fabricating numbers.
+ * Mirrors catalog pricing semantics (points estimate, points note, or group ratio).
+ */
+function formatStructuredErrorPrice(
+  pricing: CatalogChannelGroupPricingDto | undefined,
+  locale: 'zh' | 'en',
+): string {
+  if (!pricing) return '';
+  if (typeof pricing.pointsEstimate === 'number' && Number.isFinite(pricing.pointsEstimate)) {
+    return locale === 'en' ? `~${pricing.pointsEstimate} pts` : `≈${pricing.pointsEstimate} 积分`;
+  }
+  if (typeof pricing.pointsNote === 'string' && pricing.pointsNote.trim()) {
+    return pricing.pointsNote.trim();
+  }
+  const ratio = pricing.priceRatio ?? pricing.groupRatio ?? pricing.discountRate;
+  if (typeof ratio === 'number' && Number.isFinite(ratio)) {
+    const rounded = Math.round(ratio * 100) / 100;
+    return locale === 'en' ? `×${rounded}` : `×${rounded} 倍率`;
+  }
+  return '';
+}
+
 const GenerationStateContainer: React.FC<GenerationStateContainerProps> = ({
   status,
   loadingAspectRatio = 'square',
   errorMessage,
   errorUpstream,
+  errorDetail,
+  onSwitchGroup,
   taskId,
   onRetry,
   children,
@@ -237,6 +271,18 @@ const GenerationStateContainer: React.FC<GenerationStateContainerProps> = ({
   // 非中文内容）原样弱化展示，缺失 code 时整行不渲染。
   const upstreamReason = errorUpstream?.code ? resolveUpstreamReason(errorUpstream.code, t) : undefined;
   const upstreamDetail = errorUpstream?.detail?.trim() || undefined;
+  const locale: 'zh' | 'en' = t('error.structured.switchAction') === 'Switch' ? 'en' : 'zh';
+  const supportedOpsText = errorDetail?.supportedOperations?.length
+    ? formatSupportedOperationsText(errorDetail.supportedOperations, locale)
+    : '';
+  const suggestedGroups = errorDetail?.suggestedGroups ?? [];
+  const currentGroupDisplay = errorDetail?.groupLabel || errorDetail?.group;
+  const currentOpDisplay = locale === 'en'
+    ? errorDetail?.operation
+    : (errorDetail?.operationLabel || errorDetail?.operation);
+  const currentPricingText = formatStructuredErrorPrice(errorDetail?.pricing, locale);
+  const hasMetaChips = Boolean(errorDetail?.model || currentGroupDisplay || currentOpDisplay);
+  const hasStructuredError = Boolean(hasMetaChips || supportedOpsText || suggestedGroups.length > 0);
 
   useEffect(() => {
     if (!isFailed || !errorMessage) return;
@@ -304,13 +350,67 @@ const GenerationStateContainer: React.FC<GenerationStateContainerProps> = ({
 
   // 失败状态（与骨架同尺寸，红色系全走 --wb-danger* token）
   const renderFailed = () => (
-    <div className={`wf-gsc__box wf-gsc__failed ${aspectClass} ${className}`}>
+    <div className={`wf-gsc__box wf-gsc__failed ${hasStructuredError ? 'wf-gsc__failed--structured' : ''} ${aspectClass} ${className}`}>
       <div className="wf-gsc__failed-icon">
         <X size={24} />
       </div>
       <span className="wf-gsc__failed-label">{t('node.generationFailed')}</span>
       {resolvedErrorMessage ? (
         <span className="wf-gsc__failed-message">{resolvedErrorMessage}</span>
+      ) : null}
+      {hasMetaChips ? (
+        <div className="wf-gsc__failed-meta" data-testid="wf-error-meta">
+          {errorDetail?.model ? (
+            <span className="wf-gsc__failed-chip" title={errorDetail.model}>{errorDetail.model}</span>
+          ) : null}
+          {currentGroupDisplay ? (
+            <span className="wf-gsc__failed-chip" title={currentGroupDisplay}>
+              {currentPricingText ? `${currentGroupDisplay} (${currentPricingText})` : currentGroupDisplay}
+            </span>
+          ) : null}
+          {currentOpDisplay ? (
+            <span className="wf-gsc__failed-chip" title={currentOpDisplay}>{currentOpDisplay}</span>
+          ) : null}
+        </div>
+      ) : null}
+      {supportedOpsText ? (
+        <div className="wf-gsc__failed-ops" data-testid="wf-error-supported-ops">
+          <span className="wf-gsc__failed-section-label">{t('error.structured.supportedOps')}</span>
+          <span className="wf-gsc__failed-ops-text">{supportedOpsText}</span>
+        </div>
+      ) : null}
+      {suggestedGroups.length > 0 ? (
+        <div className="wf-gsc__failed-suggestions" data-testid="wf-error-suggested-groups">
+          <span className="wf-gsc__failed-section-label">{t('error.structured.suggestedGroups')}</span>
+          <div className="wf-gsc__failed-suggestions-list">
+            {suggestedGroups.map((group) => {
+              const priceLabel = formatStructuredErrorPrice(group.pricing, locale);
+              return onSwitchGroup ? (
+                <button
+                  key={group.id}
+                  type="button"
+                  className="wf-gsc__switch-btn nodrag"
+                  data-testid="wf-error-switch-group"
+                  data-group-id={group.id}
+                  aria-label={t('error.structured.switchAria').replace('{group}', group.label)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSwitchGroup(group.id);
+                  }}
+                >
+                  <span className="wf-gsc__switch-name">{group.label}</span>
+                  {priceLabel ? <span className="wf-gsc__switch-price">{priceLabel}</span> : null}
+                  <span className="wf-gsc__switch-cta">{t('error.structured.switchAction')}</span>
+                </button>
+              ) : (
+                <span key={group.id} className="wf-gsc__switch-tag" data-group-id={group.id}>
+                  <span className="wf-gsc__switch-name">{group.label}</span>
+                  {priceLabel ? <span className="wf-gsc__switch-price">{priceLabel}</span> : null}
+                </span>
+              );
+            })}
+          </div>
+        </div>
       ) : null}
       {upstreamReason ? (
         <span className="wf-gsc__failed-upstream">
