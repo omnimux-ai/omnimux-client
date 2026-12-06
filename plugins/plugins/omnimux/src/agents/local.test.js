@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
-import { agentTextCommand, isSafeAgentModel, probeAgentBin, resolveBinPath, runAgentText, scanLocalAgents } from './local.js'
+import { agentTextCommand, createAgentModelResolver, isSafeAgentModel, probeAgentBin, probeLocalAgent, resolveBinPath, resolveVerifiedAgentCliCommand, runAgentText, scanLocalAgents } from './local.js'
 
 describe('resolveBinPath with a minimal GUI PATH', () => {
   it('finds nvm and kimi user-bin installs outside process PATH', () => {
@@ -56,7 +56,7 @@ describe('scanLocalAgents', () => {
       assert.deepEqual(claude.models, ['claude-from-cli'])
       assert.equal(claude.modelsSource, 'live')
       assert.deepEqual(discoveries, ['claude'])
-      assert.deepEqual(rows.filter((row) => row.id !== 'claude').map((row) => row.id).sort(), ['codex', 'kimi', 'qwen'])
+      assert.deepEqual(rows.filter((row) => row.id !== 'claude').map((row) => row.id).sort(), ['antigravity', 'codex', 'cursor', 'grok', 'kimi', 'qwen'])
       for (const row of rows.filter((row) => row.id !== 'claude')) {
         assert.equal(row.installed, false)
         assert.deepEqual(row.models, [])
@@ -70,6 +70,42 @@ describe('scanLocalAgents', () => {
   it('never guesses: a failed probe is simply not installed', async () => {
     const probe = await probeAgentBin('definitely-missing', async () => { throw new Error('nope') })
     assert.deepEqual(probe, { installed: false, version: '' })
+  })
+
+  it('rechecks ACP account-backed catalogs on an ordinary settings scan after external logout', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omnimux-cli-account-scan-'))
+    try {
+      const vendors = [['agy', 'antigravity', '1.5.25'], ['grok', 'grok', 'grok 1.0.104']]
+      const versions = new Map(vendors.map(([bin, , version]) => [bin, version]))
+      for (const [bin] of vendors) fs.writeFileSync(path.join(home, bin), '', { mode: 0o700 })
+      let signedIn = true
+      const probed = []
+      const resolveModels = createAgentModelResolver({ now: () => 0, probe: async (id) => {
+        probed.push(id)
+        return signedIn ? { models: [{ id: id + '-model' }], authState: 'signed-in' }
+          : { models: [], authState: 'signed-out' }
+      } })
+      const run = async (bin) => {
+        const version = versions.get(path.basename(bin))
+        if (!version) throw new Error('not a fixture executable')
+        return { stdout: version }
+      }
+      const scan = (options = {}) => scanLocalAgents(run, { env: { HOME: home, PATH: home }, resolveModels, ...options })
+      const installed = (rows) => rows.filter(({ installed }) => installed)
+      const before = installed(await scan())
+      assert.deepEqual(before.map(({ id, cliAuthState, models }) => [id, cliAuthState, models]), [
+        ['antigravity', 'signed-in', ['antigravity-model']], ['grok', 'signed-in', ['grok-model']],
+      ])
+      signedIn = false
+      const after = installed(await scan())
+      assert.deepEqual(after.map(({ id, cliAuthState, models }) => [id, cliAuthState, models]), [
+        ['antigravity', 'signed-out', []], ['grok', 'signed-out', []],
+      ])
+      assert.deepEqual(installed(await scan({ refresh: true, includeModels: false })).map(({ version }) => version), ['1.5.25', 'grok 1.0.104'])
+      assert.deepEqual(probed.sort(), ['antigravity', 'antigravity', 'grok', 'grok'])
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true })
+    }
   })
 })
 
@@ -213,4 +249,88 @@ describe('runAgentText', () => {
       (error) => error.code === 'agent-failed' && /please login first/.test(error.message),
     )
   })
+})
+
+it('shares concurrent verified launches and rechecks a replaced binary in the same location', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omnimux-cli-version-'))
+  try {
+    const file = path.join(home, 'grok')
+    fs.writeFileSync(file, 'grok 1.0.104', { mode: 0o700 })
+    const options = { home, platform: 'darwin', env: { HOME: home, PATH: home, GROK_HOME: path.join(home, 'one') } }
+    let calls = 0
+    const run = async (bin, args) => {
+      assert.equal(bin, fs.realpathSync(file))
+      assert.deepEqual(args, ['--version'])
+      calls++
+      return { stdout: await fs.promises.readFile(bin, 'utf8') }
+    }
+    const discover = (opts) => resolveVerifiedAgentCliCommand('grok', { ...opts, run })
+    await Promise.all([
+      probeLocalAgent('grok', run, options),
+      discover(options),
+      discover(options),
+    ])
+    assert.equal(calls, 1)
+    assert.ok(await discover(options))
+    assert.equal(calls, 1)
+    assert.ok(await discover({ ...options, env: { ...options.env, GROK_HOME: path.join(home, 'two') } }))
+    assert.equal(calls, 2)
+
+    const modified = path.join(home, 'replacement')
+    fs.writeFileSync(modified, 'fake 1.0.104', { mode: 0o700 })
+    const originalMtime = fs.statSync(file).mtime
+    fs.utimesSync(modified, originalMtime, originalMtime)
+    fs.renameSync(modified, file)
+    assert.deepEqual(await Promise.all([discover(options), discover(options)]), [null, null])
+    assert.equal(calls, 3)
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true })
+  }
+})
+
+it('refreshes the model catalog when a replacement reports the same version', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omnimux-cli-model-version-'))
+  try {
+    const file = path.join(home, 'grok')
+    fs.writeFileSync(file, '', { mode: 0o700 })
+    const options = {
+      platform: 'darwin', env: { HOME: home, PATH: home },
+      run: async () => ({ stdout: 'grok 1.0.104' }),
+    }
+    let calls = 0
+    const resolver = createAgentModelResolver({ probe: async () => [{ id: 'model-' + ++calls }] })
+    assert.deepEqual(await resolver.resolve('grok', options), [{ id: 'model-1' }])
+    assert.deepEqual(await resolver.resolve('grok', options), [{ id: 'model-1' }])
+
+    const replacement = path.join(home, 'replacement')
+    fs.writeFileSync(replacement, '', { mode: 0o700 })
+    fs.renameSync(replacement, file)
+    assert.deepEqual(await resolver.resolve('grok', options), [{ id: 'model-2' }])
+    assert.equal(calls, 2)
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true })
+  }
+})
+
+it('revalidates ACP account-backed catalog reads after five seconds and coalesces concurrent reads', async () => {
+  const command = { bin: '/fixture/agy', env: { HOME: '/fixture', PATH: '/fixture' } }
+  let now = 10
+  let calls = 0
+  const resume = Promise.withResolvers()
+  const ready = { models: [{ id: 'fixture-model' }], authState: 'signed-in' }
+  const expired = { models: [], authState: 'signed-out' }
+  const resolver = createAgentModelResolver({ now: () => now, probe: async () => {
+    if (++calls === 1) return ready
+    await resume.promise
+    return expired
+  } })
+  assert.deepEqual(await resolver.resolveDetails('antigravity', { command }), ready)
+  now += 4_999
+  assert.deepEqual(await resolver.resolveDetails('antigravity', { command }), ready)
+  now += 1
+  const account = resolver.resolveDetails('antigravity', { command })
+  const models = resolver.resolve('antigravity', { command })
+  resume.resolve()
+  assert.deepEqual(await Promise.all([account, models]), [expired, []])
+  assert.equal(calls, 2)
 })

@@ -2220,6 +2220,9 @@ ${AGENT_PRESET_AVATAR_CSS}
 .omx-agent-icon[data-agent-icon="codex"] { color: var(--dsw-alias-label-primary); }
 .omx-agent-icon[data-agent-icon="kimi"] { color: #4c8dff; /* exempt-ui03: Kimi 品牌色 */ }
 .omx-agent-icon[data-agent-icon="qwen"] { color: #615ced; /* exempt-ui03: Qwen 品牌色 */ }
+.omx-agent-brand-image { object-fit: contain; }
+body:not([data-ds-dark-theme]) .omx-agent-brand-image.is-dark,
+body[data-ds-dark-theme] .omx-agent-brand-image.is-light { display: none; }
 .omx-agent-icon-letter {
   font-size: 16px;
   font-weight: 700;

@@ -51,7 +51,7 @@ function publicViewOf(attempt) {
  * @param {{
  *   getAuthorization: () => any,
  *   hubEvents?: { emit?: (event: object) => void },
- *   onAuthorized?: (info: { agentId: string, providerId: string, model: string, composerOnly: boolean, onboarding: boolean, setAsDefault: boolean, signal: AbortSignal, beginCommit: () => void }) => Promise<{ ok: boolean, models?: string[], defaultModel?: string, error?: string }>,
+ *   onAuthorized?: (info: { agentId: string, providerId: string, model: string, composerOnly: boolean, onboarding: boolean, setAsDefault: boolean, defaultChange?: object, signal: AbortSignal, beginCommit: () => void }) => Promise<{ ok: boolean, models?: string[], defaultModel?: string, error?: string }>,
  *   attemptTimeoutMs?: number,
  *   initialWaitMs?: number,
  *   retainSettledMs?: number,
@@ -133,7 +133,7 @@ export function createAgentOAuthManager(deps = {}) {
 
   /**
    * Start an OAuth authorization attempt for one subscription agent.
-   * @param {{ agentId: string, mode?: string, model?: string, composerOnly?: boolean, onboarding?: boolean, setAsDefault?: boolean }} input
+   * @param {{ agentId: string, mode?: string, model?: string, composerOnly?: boolean, onboarding?: boolean, setAsDefault?: boolean, defaultChange?: object }} input
    */
   async function start(input) {
     const spec = subscriptionSpecFor(input?.agentId)
@@ -185,6 +185,7 @@ export function createAgentOAuthManager(deps = {}) {
       composerOnly,
       onboarding,
       setAsDefault,
+      defaultChange: input?.defaultChange,
       status: 'starting',
       notice: null,
       pendingPrompt: null,
@@ -305,6 +306,7 @@ export function createAgentOAuthManager(deps = {}) {
             composerOnly: attempt.composerOnly,
             onboarding: attempt.onboarding,
             setAsDefault: attempt.setAsDefault,
+            defaultChange: attempt.defaultChange,
             signal: controller.signal,
             beginCommit() {
               controller.signal.throwIfAborted()

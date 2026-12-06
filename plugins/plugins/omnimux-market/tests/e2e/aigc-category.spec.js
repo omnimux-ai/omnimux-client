@@ -57,7 +57,16 @@ test('E2E 安装源：场景技能全部为内置 bundled 或 plugin 源且物�
     if (item.origin === 'third-party') {
       assert.equal(item.source?.type, 'git', `${item.id} third-party skill must use git source`)
       assert.ok(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(String(item.source?.repo || '')), `${item.id} bad git repo`)
-      assert.ok(String(item.source?.path || '').startsWith('sealeap-amazon-skills/'), `${item.id} bad git path`)
+      const gitPath = String(item.source?.path || '')
+      if (String(item.id || '').startsWith('sk-sealeap-')) {
+        assert.ok(gitPath.startsWith('sealeap-amazon-skills/'), `${item.id} bad git path`)
+      } else {
+        assert.ok(
+          gitPath.length > 0 && !gitPath.startsWith('-') && !gitPath.startsWith('/') && !gitPath.includes('..') && !/[\0\r\n]/.test(gitPath),
+          `${item.id} bad git path`,
+        )
+        assert.ok(/^[A-Za-z0-9_./-]+$/.test(String(item.source?.ref || 'main')), `${item.id} bad git ref`)
+      }
       assert.equal(item.recommended, false, `${item.id} external skill must not leak to All featured`)
       continue
     }

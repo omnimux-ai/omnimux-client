@@ -72,6 +72,7 @@ export const SETTINGS_DEFAULTS = Object.freeze({
   runtimeAgentUseCli: false,
   runtimeAgentSetupPending: false,
   qwenCliConnected: false,
+  localCliChatAgents: Object.freeze([]),
   cliCatalogSources: Object.freeze({}),
   /** Custom key / Media generation provider: 'fal' | 'openai' | 'openrouter' | 'custom' */
   runtimeMediaProvider: 'fal',
@@ -112,6 +113,7 @@ const FIELD_META = Object.freeze({
   runtimeAgentUseCli: '使用已安装的 CLI 执行本机助手文字任务',
   runtimeAgentSetupPending: '本机助手首次接入尚待完成',
   qwenCliConnected: '是否将 Qwen Code 接入对话',
+  localCliChatAgents: '已启用的本机聊天助手',
   runtimeMediaProvider: '媒体生成提供商',
   runtimeKeyEndpoint: '媒体生成提供商的接口地址',
   runtimeKeyModel: '媒体生成提供商默认模型',
@@ -154,6 +156,12 @@ const RUNTIME_DICT = Object.freeze({
   runtimeAgentUseCli: boolNode('runtimeAgentUseCli'),
   runtimeAgentSetupPending: boolNode('runtimeAgentSetupPending'),
   qwenCliConnected: boolNode('qwenCliConnected'),
+  localCliChatAgents: {
+    type: 'array',
+    default: SETTINGS_DEFAULTS.localCliChatAgents,
+    items: { type: 'string' },
+    meta: { description: FIELD_META.localCliChatAgents },
+  },
   cliCatalogSources: { type: 'object', default: SETTINGS_DEFAULTS.cliCatalogSources, meta: { description: '订阅模型清单的接入来源' } },
   runtimeMediaProvider: stringNode('runtimeMediaProvider'),
   runtimeKeyEndpoint: stringNode('runtimeKeyEndpoint'),
