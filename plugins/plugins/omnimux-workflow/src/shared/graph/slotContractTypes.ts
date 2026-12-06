@@ -5,6 +5,7 @@
  */
 
 import type { MaterialType } from '../canvasTypes.ts';
+import type { SlottedPromptValidationResult } from '../validation/promptTemplate.ts';
 
 /** 单个活跃卡槽绑定项 */
 export interface SlotBindingItem {
@@ -70,4 +71,5 @@ export interface CompiledExecutionPayload {
     mimeType?: string;
     [key: string]: unknown;
   }>;
+  templateValidation?: SlottedPromptValidationResult;
 }

@@ -116,11 +116,17 @@ import {
 import { planCanvasInputMutation, type CanvasNode } from '../../../../../shared/graph/canvasInputMutationGateway.ts';
 import { readNodeInputSource } from '../../../../../shared/graph/nodeInputSource.ts';
 import { resolveInputAssignment } from '../../../../../shared/validation/inputAssignment.ts';
+import {
+  collectAssignedMediaSlotRefs,
+  parseSlottedPromptTemplate,
+  validateSlottedPromptTemplate,
+} from '../../../../../shared/validation/promptTemplate.ts';
 import { projectCanvasInputSources } from '../../../../../shared/graph/feedSlot/legacyH3Slots.ts';
 import { isCatalogGeneration, type RunSnapshotProof } from '../../../../../shared/graph/feedSlot/prepareExecutionSlotGraph.ts';
 import { createMaterialNode } from '../../../../../shared/graph/nodeFactory.ts';
 import { resolveAllowedRefTypes } from '../../../utils/canvasRefPickPolicy.ts';
 import PromptPresetPopover from './PromptPresetPopover';
+import PromptTemplateStatusStrip from './PromptTemplateStatusStrip';
 
 export interface ConfigPanelProps {
   nodeId: string;
@@ -1141,6 +1147,34 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
   );
 
   const locale: 'zh' | 'en' = t('panel.compat.switchLine') === 'Switch line' ? 'en' : 'zh';
+  const editorDisplayPrompt = useMemo(
+    () => retainAssignedPromptReferences(prompt ?? '', activeAssignedSources),
+    [prompt, activeAssignedSources],
+  );
+  const localPlaceholders = useMemo(
+    () => parseSlottedPromptTemplate(editorDisplayPrompt, { ignoreMockSentinel: false }).placeholders,
+    [editorDisplayPrompt],
+  );
+  const templateValidation = useMemo(() => {
+    if (assignment.templateValidation) return assignment.templateValidation;
+    const fallbackRefs = collectAssignedMediaSlotRefs(
+      activeUpstreams.map((item) => ({
+        type: item.materialType,
+        sourceNodeId: item.nodeId,
+        edgeId: item.edgeId,
+        label: item.label,
+        url: item.url,
+        mimeType: item.mimeType,
+        availability: item.availability,
+      })),
+    );
+    return validateSlottedPromptTemplate(editorDisplayPrompt, fallbackRefs, { ignoreMockSentinel: false });
+  }, [assignment.templateValidation, activeUpstreams, editorDisplayPrompt]);
+  const templateEditorState: 'error' | 'warning' | undefined = templateValidation.errors.length > 0
+    ? 'error'
+    : templateValidation.warnings.length > 0
+      ? 'warning'
+      : undefined;
   const supportedOpsText = formatSupportedOperationsText(groupOpCompat.supportedOperations, locale);
   const groupOpUnsupportedReason = groupOpCompat.unsupportedByGroup
     ? (supportedOpsText
@@ -1511,7 +1545,8 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
           className={`wf-config-panel__prompt-input nowheel nodrag${
             isExpanded ? ' wf-config-panel__prompt-input--expanded' : ''
           }`}
-          value={retainAssignedPromptReferences(prompt ?? '', activeAssignedSources)}
+          templateState={templateEditorState}
+          value={editorDisplayPrompt}
           placeholder={placeholder}
           rows={isExpanded ? 8 : 2}
           isExpanded={isExpanded}
@@ -1530,12 +1565,19 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
             className="wf-config-panel__prompt-textarea-hidden"
             style={{ display: 'none' }}
             rows={isExpanded ? 8 : 2}
-            value={retainAssignedPromptReferences(prompt ?? '', activeAssignedSources)}
+            value={editorDisplayPrompt}
             readOnly
             tabIndex={-1}
             aria-hidden="true"
           />
         </PromptTokenEditor>
+        <PromptTemplateStatusStrip
+          validation={templateValidation}
+          localPlaceholders={localPlaceholders}
+          locale={locale}
+          disabled={execBusy}
+          onSelectPlaceholder={(start, end) => promptEditorRef.current?.selectTextRange(start, end)}
+        />
       </div>
 
       {/* 3. 底部参数与操作底栏 */}
