@@ -121,21 +121,22 @@ export function AccountInspectorDrawer({
             <div className="omnimux-social-card-title">
               <PlatformGlyph platform={account.platform} size={16} />
               <span>{account.handle}</span>
+              <span className="omnimux-social-muted-tag">{plat.label}</span>
             </div>
-            <Badge variant={consistencyVariant(cons.level)}>
-              {`${consistencyLabel(cons.level, t)} ${cons.score}`}
-            </Badge>
+            {cons.level === 'pass' ? (
+              <span className="omnimux-social-muted-tag">{`${consistencyLabel(cons.level, t)} ${cons.score}`}</span>
+            ) : (
+              <Badge variant={consistencyVariant(cons.level)}>
+                {`${consistencyLabel(cons.level, t)} ${cons.score}`}
+              </Badge>
+            )}
           </div>
-          <div className="omnimux-social-kv-list">
-            <div className="omnimux-social-kv">
-              <span className="omnimux-social-kv-k">{t('colPlatform')}</span>
-              <span className="omnimux-social-kv-v">{plat.label}</span>
-            </div>
+          {account.group && account.group !== 'default' && (
             <div className="omnimux-social-kv">
               <span className="omnimux-social-kv-k">{t('colGroup')}</span>
-              <span className="omnimux-social-kv-v">{account.group || 'default'}</span>
+              <span className="omnimux-social-kv-v">{account.group}</span>
             </div>
-          </div>
+          )}
         </div>
 
         <div className="omnimux-social-drawer-section">

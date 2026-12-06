@@ -205,14 +205,6 @@ export function PublishComposer({
       <div className="omnimux-social-card omnimux-social-pub-form">
         {/* Platform Selector */}
         <div className="omnimux-social-field-group">
-          <div className="omnimux-social-field-head">
-            <span className="omnimux-social-field-label">{t('fieldPlatform')}</span>
-            {capability.titleMax ? (
-              <Badge variant="info">{t('pubTitleLimitHint').replace('{n}', String(capability.titleMax))}</Badge>
-            ) : capability.visibilities.length === 1 ? (
-              <Badge variant="neutral">{t('pubMediaOnlyPublicHint')}</Badge>
-            ) : null}
-          </div>
           <div className="omnimux-social-platform-bar" role="group" aria-label={t('fieldPlatform')}>
             {SOCIAL_PLATFORMS.map((p) => {
               const count = accountCounts.get(p.id) || 0
@@ -220,7 +212,7 @@ export function PublishComposer({
               return (
                 <Button
                   key={p.id}
-                  variant="outline"
+                  variant="ghost"
                   size="sm"
                   staticScale
                   className="omnimux-social-platform-pill"
@@ -230,7 +222,9 @@ export function PublishComposer({
                 >
                   <PlatformGlyph platform={p.id} size={13} />
                   <span>{p.label}</span>
-                  <span className="omnimux-social-platform-count">{count}</span>
+                  {count > 0 && (
+                    <span className="omnimux-social-platform-count">{count}</span>
+                  )}
                 </Button>
               )
             })}
@@ -241,21 +235,19 @@ export function PublishComposer({
         <div className="omnimux-social-field-group">
           <div className="omnimux-social-field-head">
             <span className="omnimux-social-field-label">{t('pubFieldAccounts')}</span>
-            <div className="omnimux-social-row">
-              <span className="omnimux-social-char-count">
-                {t('pubSelectedAccountsCount').replace('{n}', String(selectedAccounts.length))}
-              </span>
-              {eligibleAccounts.length > 0 && (
-                <>
-                  <Button variant="ghost" size="xs" onClick={onSelectAllAccounts}>
-                    {t('pubSelectAllAccounts')}
-                  </Button>
-                  <Button variant="ghost" size="xs" onClick={onClearAccounts}>
-                    {t('pubClearAccounts')}
-                  </Button>
-                </>
-              )}
-            </div>
+            {eligibleAccounts.length > 1 && (
+              <div className="omnimux-social-row">
+                <span className="omnimux-social-char-count">
+                  {t('pubSelectedAccountsCount').replace('{n}', String(selectedAccounts.length))}
+                </span>
+                <Button variant="ghost" size="xs" onClick={onSelectAllAccounts}>
+                  {t('pubSelectAllAccounts')}
+                </Button>
+                <Button variant="ghost" size="xs" onClick={onClearAccounts}>
+                  {t('pubClearAccounts')}
+                </Button>
+              </div>
+            )}
           </div>
 
           {eligibleAccounts.length === 0 ? (
@@ -284,14 +276,17 @@ export function PublishComposer({
                         onChange={() => onToggleAccount(acc.id)}
                       />
                       <span className="omnimux-social-account-handle">{acc.handle}</span>
+                      {acc.loginState === 'logged_in' ? (
+                        <span className="omnimux-social-status-dot" data-tone="success">
+                          <span className="omnimux-social-dot" aria-hidden="true" />
+                          <span>{t('loginLoggedIn')}</span>
+                        </span>
+                      ) : (
+                        <Badge variant="warning">{t('loginNeedsLogin')}</Badge>
+                      )}
                     </span>
-                    <span className="omnimux-social-row">
-                      <Badge variant={acc.loginState === 'logged_in' ? 'success' : 'warning'}>
-                        {acc.loginState === 'logged_in' ? t('loginLoggedIn') : t('loginNeedsLogin')}
-                      </Badge>
-                      <Badge variant={acc.profileId ? 'info' : 'warning'}>
-                        {acc.profileName || acc.profileId || t('unassigned')}
-                      </Badge>
+                    <span className="omnimux-social-muted-tag omnimux-social-mono">
+                      {acc.profileName || acc.profileId || t('unassigned')}
                     </span>
                   </label>
                 )
@@ -301,43 +296,30 @@ export function PublishComposer({
         </div>
 
         {/* Content Type Segmented Switch */}
-        <div className="omnimux-social-field-group">
-          <div className="omnimux-social-field-head">
-            <span className="omnimux-social-field-label">{t('pubFieldMode')}</span>
+        {capability.modes.length > 0 && (
+          <div className="omnimux-social-field-group">
+            <div className="omnimux-social-seg-group" role="group" aria-label={t('pubFieldMode')}>
+              {capability.modes.map((m) => (
+                <Button
+                  key={m}
+                  variant="ghost"
+                  size="xs"
+                  staticScale
+                  className="omnimux-social-seg-btn"
+                  data-mode-option={m}
+                  data-active={m === mode ? 'true' : 'false'}
+                  onClick={() => onModeChange(m)}
+                >
+                  {t(MODE_LABEL_KEY[m] || 'pubModeVideo')}
+                </Button>
+              ))}
+            </div>
           </div>
-          <div className="omnimux-social-seg-group" role="group" aria-label={t('pubFieldMode')}>
-            {capability.modes.map((m) => (
-              <Button
-                key={m}
-                variant="ghost"
-                size="xs"
-                staticScale
-                className="omnimux-social-seg-btn"
-                data-mode-option={m}
-                data-active={m === mode ? 'true' : 'false'}
-                onClick={() => onModeChange(m)}
-              >
-                {t(MODE_LABEL_KEY[m] || 'pubModeVideo')}
-              </Button>
-            ))}
-          </div>
-        </div>
+        )}
 
         {/* Media Upload Dropzone & Thumbnail Strip */}
         {mode !== 'text' && (
           <div className="omnimux-social-field-group">
-            <div className="omnimux-social-field-head">
-              <span className="omnimux-social-field-label">{t('pubFieldMedia')}</span>
-              <Button
-                variant="outline"
-                size="xs"
-                loading={uploadingMedia}
-                onClick={() => void triggerMediaPicker()}
-              >
-                {uploadingMedia ? t('pubUploadingMedia') : t('pubPickMedia')}
-              </Button>
-            </div>
-
             <div
               className="omnimux-social-dropzone"
               data-dragging={dragging ? 'true' : 'false'}
@@ -382,9 +364,13 @@ export function PublishComposer({
               <div className="omnimux-social-dropzone-icon">
                 <UploadCloudGlyph />
               </div>
-              <div className="omnimux-social-dropzone-title">{t('pubDropTitle')}</div>
-              <div className="omnimux-social-subline">
-                {mode === 'video' ? t('pubDropHintVideo') : t('pubDropHintImage')}
+              <div className="omnimux-social-dropzone-copy">
+                <div className="omnimux-social-dropzone-title">
+                  {uploadingMedia ? t('pubUploadingMedia') : t('pubDropTitle')}
+                </div>
+                <div className="omnimux-social-subline">
+                  {mode === 'video' ? t('pubDropHintVideo') : t('pubDropHintImage')}
+                </div>
               </div>
             </div>
 
@@ -420,30 +406,32 @@ export function PublishComposer({
                         </span>
                         <div className="omnimux-social-media-thumb-sub">
                           <span>{formatFileSize(item.bytes)}</span>
-                          <span className="omnimux-social-media-arrows">
-                            <Button
-                              variant="ghost"
-                              size="xs"
-                              staticScale
-                              className="omnimux-social-mini-arrow"
-                              disabled={idx === 0}
-                              aria-label={t('pubMoveMediaLeft')}
-                              onClick={() => onMoveMediaItem(idx, -1)}
-                            >
-                              <ArrowGlyph direction="left" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="xs"
-                              staticScale
-                              className="omnimux-social-mini-arrow"
-                              disabled={idx === mediaItems.length - 1}
-                              aria-label={t('pubMoveMediaRight')}
-                              onClick={() => onMoveMediaItem(idx, 1)}
-                            >
-                              <ArrowGlyph direction="right" />
-                            </Button>
-                          </span>
+                          {mediaItems.length > 1 && (
+                            <span className="omnimux-social-media-arrows">
+                              <Button
+                                variant="ghost"
+                                size="xs"
+                                staticScale
+                                className="omnimux-social-mini-arrow"
+                                disabled={idx === 0}
+                                aria-label={t('pubMoveMediaLeft')}
+                                onClick={() => onMoveMediaItem(idx, -1)}
+                              >
+                                <ArrowGlyph direction="left" />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="xs"
+                                staticScale
+                                className="omnimux-social-mini-arrow"
+                                disabled={idx === mediaItems.length - 1}
+                                aria-label={t('pubMoveMediaRight')}
+                                onClick={() => onMoveMediaItem(idx, 1)}
+                              >
+                                <ArrowGlyph direction="right" />
+                              </Button>
+                            </span>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -551,39 +539,41 @@ export function PublishComposer({
           </div>
         </div>
 
-        {/* Grouped Publish Settings */}
-        <div className="omnimux-social-field-group">
-          <span className="omnimux-social-field-label">{t('pubSectionSettings')}</span>
-          <div className="omnimux-social-pub-settings-grid">
-            <div className="omnimux-social-field-group">
+        {/* Publish Settings (flat two-column row) */}
+        <div className="omnimux-social-pub-settings-grid">
+          <div className="omnimux-social-field-group">
+            <div className="omnimux-social-field-head">
               <span className="omnimux-social-field-label">{t('pubFieldVisibility')}</span>
-              <DropdownSelect
-                value={visibility}
-                options={visibilityOptions}
-                onChange={onVisibilityChange}
-                aria-label={t('pubFieldVisibility')}
-              />
+              {capability.visibilities.length === 1 && (
+                <span className="omnimux-social-muted-tag">{t('pubMediaOnlyPublicHint')}</span>
+              )}
             </div>
+            <DropdownSelect
+              value={visibility}
+              options={visibilityOptions}
+              onChange={onVisibilityChange}
+              aria-label={t('pubFieldVisibility')}
+            />
+          </div>
 
-            <div className="omnimux-social-field-group">
-              <span className="omnimux-social-field-label">{t('pubFieldHeadless')}</span>
-              <div className="omnimux-social-switch-row">
-                <span className="omnimux-social-switch-label">
-                  {headless ? t('pubHeadlessOn') : t('pubHeadlessOff')}
-                </span>
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  staticScale
-                  className="omnimux-social-switch"
-                  role="switch"
-                  aria-checked={headless}
-                  aria-label={t('pubFieldHeadless')}
-                  onClick={() => onHeadlessChange(!headless)}
-                >
-                  <span className="omnimux-social-switch-thumb" />
-                </Button>
-              </div>
+          <div className="omnimux-social-field-group">
+            <span className="omnimux-social-field-label">{t('pubFieldHeadless')}</span>
+            <div className="omnimux-social-switch-row">
+              <span className="omnimux-social-switch-label">
+                {headless ? t('pubHeadlessOn') : t('pubHeadlessOff')}
+              </span>
+              <Button
+                variant="ghost"
+                size="xs"
+                staticScale
+                className="omnimux-social-switch"
+                role="switch"
+                aria-checked={headless}
+                aria-label={t('pubFieldHeadless')}
+                onClick={() => onHeadlessChange(!headless)}
+              >
+                <span className="omnimux-social-switch-thumb" />
+              </Button>
             </div>
           </div>
         </div>
@@ -592,11 +582,11 @@ export function PublishComposer({
         <div className="omnimux-social-pub-footer">
           <span className="omnimux-social-subline">{readinessHint}</span>
           <div className="omnimux-social-row omnimux-social-row-end">
-            <Button variant="secondary" onClick={onCancel}>
+            <Button variant="ghost" onClick={onCancel}>
               {t('cancel')}
             </Button>
             <Button
-              variant="outline"
+              variant="secondary"
               loading={busyKey === 'create-draft'}
               disabled={!canSubmit}
               onClick={onSaveDraft}

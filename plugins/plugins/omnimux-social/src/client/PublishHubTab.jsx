@@ -8,7 +8,6 @@ import {
   InputField,
   ModalDialog,
   SearchField,
-  StatBar,
 } from 'dsh-ui-kit'
 import { api } from './api.js'
 import { PlatformGlyph, resolvePlatformInfo, SOCIAL_PLATFORMS } from './platforms.js'
@@ -156,14 +155,8 @@ export function PublishHubTab({
         else if (tk.status === 'published') published += 1
       }
     }
-    return [
-      { key: 'draft', label: t('pubKpiDraft'), value: draft },
-      { key: 'awaiting', label: t('pubKpiAwaiting'), value: awaiting },
-      { key: 'auth', label: t('pubKpiAuth'), value: auth },
-      { key: 'uncertain', label: t('pubKpiUncertain'), value: uncertain },
-      { key: 'published', label: t('pubKpiPublished'), value: published },
-    ]
-  }, [publishRecords, t])
+    return { total: publishRecords.length, draft, awaiting, auth, uncertain, published }
+  }, [publishRecords])
 
   const platformOptions = [
     { value: 'all', label: t('filterAll') },
@@ -456,7 +449,44 @@ export function PublishHubTab({
         />
       ) : (
         <>
-          <StatBar items={stats} />
+          {publishRecords.length > 0 && (
+            <div className="omnimux-social-summary-strip" aria-label={t('pubSubTabRecords')}>
+              <span className="omnimux-social-summary-item">
+                <span>{t('pubSummaryRecordsTotal')}</span>
+                <strong>{stats.total}</strong>
+              </span>
+              {stats.draft > 0 && (
+                <span className="omnimux-social-summary-item">
+                  <span>{t('pubKpiDraft')}</span>
+                  <strong>{stats.draft}</strong>
+                </span>
+              )}
+              {stats.awaiting > 0 && (
+                <span className="omnimux-social-summary-item" data-tone="warn">
+                  <span>{t('pubKpiAwaiting')}</span>
+                  <strong>{stats.awaiting}</strong>
+                </span>
+              )}
+              {stats.auth > 0 && (
+                <span className="omnimux-social-summary-item" data-tone="warn">
+                  <span>{t('pubKpiAuth')}</span>
+                  <strong>{stats.auth}</strong>
+                </span>
+              )}
+              {stats.uncertain > 0 && (
+                <span className="omnimux-social-summary-item" data-tone="error">
+                  <span>{t('pubKpiUncertain')}</span>
+                  <strong>{stats.uncertain}</strong>
+                </span>
+              )}
+              {stats.published > 0 && (
+                <span className="omnimux-social-summary-item">
+                  <span>{t('pubKpiPublished')}</span>
+                  <strong>{stats.published}</strong>
+                </span>
+              )}
+            </div>
+          )}
 
           <FilterBar
             className="omnimux-social-filterbar"
@@ -520,23 +550,23 @@ export function PublishHubTab({
                   <div key={rec.id} className="omnimux-social-card">
                     <div className="omnimux-social-card-head">
                       <div className="omnimux-social-row">
-                        <Badge variant="neutral">
-                          <span className="omnimux-social-inline-val">
-                            <PlatformGlyph platform={pInfo.id} size={12} />
-                            <span>{pInfo.label}</span>
-                          </span>
-                        </Badge>
+                        <span className="omnimux-social-inline-val omnimux-social-subline">
+                          <PlatformGlyph platform={pInfo.id} size={13} />
+                          <span>{pInfo.label}</span>
+                        </span>
                         <h2 className="omnimux-social-card-title">{rec.title}</h2>
-                        {taskStatusBadge(rec.status, t)}
+                        {(rec.tasks || []).length !== 1 && taskStatusBadge(rec.status, t)}
                         {rec.visibility && rec.visibility !== 'public' && (
-                          <Badge variant="info">{t(VISIBILITY_LABEL_KEY[rec.visibility] || 'pubVisPrivate')}</Badge>
+                          <span className="omnimux-social-muted-tag">
+                            {t(VISIBILITY_LABEL_KEY[rec.visibility] || 'pubVisPrivate')}
+                          </span>
                         )}
                       </div>
                       <div className="omnimux-social-row">
-                        {(rec.tasks || []).some((tk) => tk.status === 'draft' || tk.status === 'failed') && (
+                        {(rec.tasks || []).length > 1 && (rec.tasks || []).some((tk) => tk.status === 'draft' || tk.status === 'failed') && (
                           <Button
                             variant="outline"
-                            size="sm"
+                            size="xs"
                             disabled={hasActiveTask || isRecordInFlight}
                             loading={inflightKeys.has(`pre:${rec.id}`)}
                             onClick={() => runOp(`pre:${rec.id}`, () => api.preflightPublish(rec.id, {}))}
@@ -545,8 +575,8 @@ export function PublishHubTab({
                           </Button>
                         )}
                         <Button
-                          variant="outline"
-                          size="sm"
+                          variant="ghost"
+                          size="xs"
                           disabled={hasActiveTask || isRecordInFlight}
                           onClick={() => setDeleteTargetId(rec.id)}
                         >
@@ -568,9 +598,9 @@ export function PublishHubTab({
                                 alt={m.fileName || m.sha256.slice(0, 10)}
                               />
                             ) : (
-                              <Badge variant="neutral">
+                              <span className="omnimux-social-muted-tag">
                                 {`${t('pubModeVideo')} ${m.fileName || m.sha256.slice(0, 10)}`}
-                              </Badge>
+                              </span>
                             )}
                             {m.bytes > 0 && (
                               <span className="omnimux-social-subline">{formatFileSize(m.bytes)}</span>
@@ -597,7 +627,9 @@ export function PublishHubTab({
                               <div className="omnimux-social-row">
                                 <strong>{task.handle}</strong>
                                 {taskStatusBadge(task.status, t)}
-                                {task.exitKey && <Badge variant="neutral">{task.exitKey}</Badge>}
+                                {task.exitKey && (
+                                  <span className="omnimux-social-muted-tag omnimux-social-mono">{task.exitKey}</span>
+                                )}
                               </div>
                               {task.message && <span className="omnimux-social-subline">{task.message}</span>}
                             </div>

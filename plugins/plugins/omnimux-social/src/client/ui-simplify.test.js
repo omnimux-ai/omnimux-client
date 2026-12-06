@@ -1,0 +1,461 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, resolve } from 'node:path'
+import { after, describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { buildSync } from 'esbuild'
+import { JSDOM } from 'jsdom'
+import React, { act } from 'react'
+import { en, zh } from './locales.js'
+import { STYLES } from './styles.js'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const require = createRequire(import.meta.url)
+
+const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://127.0.0.1/' })
+for (const key of [
+  'window', 'document', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement',
+  'Element', 'Node', 'navigator', 'Event', 'KeyboardEvent', 'MouseEvent', 'getComputedStyle',
+]) {
+  if (dom.window[key]) {
+    Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] })
+  }
+}
+globalThis.requestAnimationFrame = (fn) => setTimeout(() => fn(Date.now()), 0)
+globalThis.cancelAnimationFrame = (id) => clearTimeout(id)
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
+const { createRoot } = await import('react-dom/client')
+after(() => { dom.window.close() })
+
+const h = React.createElement
+const basePrimitives = {
+  __esModule: true,
+  Tooltip: ({ children }) => children,
+  Input: (props) => h('input', props),
+  Modal: ({ open, title, description, children, footer }) => (open
+    ? h('div', { role: 'dialog', 'aria-label': title || '' }, title, description, children, footer)
+    : null),
+  Menu: ({ open, items = [], onSelect, anchor, children }) => h(
+    'div',
+    null,
+    anchor,
+    children,
+    open ? h('div', { role: 'menu' }, items.map((item) => h('button', {
+      key: item.id,
+      type: 'button',
+      role: 'menuitem',
+      onClick: () => onSelect?.(item.id),
+    }, item.label))) : null,
+  ),
+}
+const primitives = new Proxy(basePrimitives, {
+  get: (target, key) => (key in target ? target[key] : () => null),
+  has: (target, key) => key in target,
+  ownKeys: (target) => Reflect.ownKeys(target),
+  getOwnPropertyDescriptor: (target, key) => Reflect.getOwnPropertyDescriptor(target, key),
+})
+
+function loadClientModule(relPath) {
+  const entry = resolve(here, relPath)
+  const source = readFileSync(entry, 'utf8')
+  const built = buildSync({
+    stdin: { contents: source, resolveDir: dirname(entry), loader: entry.endsWith('.jsx') ? 'jsx' : 'js' },
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    jsx: 'automatic',
+    write: false,
+    loader: { '.css': 'empty' },
+    external: ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime', '@deepseek-ai/dsh-client-ui-primitives'],
+  })
+  const mod = { exports: {} }
+  new Function('module', 'exports', 'require', built.outputFiles[0].text)(
+    mod,
+    mod.exports,
+    (id) => (id === '@deepseek-ai/dsh-client-ui-primitives' ? primitives : require(id)),
+  )
+  return mod.exports
+}
+
+const { SocialStage } = loadClientModule('./SocialStage.jsx')
+const tZh = (key) => (typeof zh[key] === 'string' ? zh[key] : key)
+
+async function flushUi() {
+  for (let i = 0; i < 6; i += 1) {
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0))
+    })
+  }
+}
+
+function setInputVal(el, val) {
+  const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set
+  setter.call(el, val)
+  el.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+}
+
+function createMockFetch({
+  groups = [],
+  accounts = [
+    {
+      id: 'acc_ok',
+      platform: 'tiktok',
+      handle: '@studio_tt',
+      status: 'active',
+      loginState: 'logged_in',
+      profileId: 'p1',
+      profileName: 'tt-01',
+      proxyId: 'px1',
+      proxyLabel: 'US-01',
+      agent_usable: true,
+      consistency: { level: 'pass', score: 100, checks: [] },
+    },
+    {
+      id: 'acc_warn',
+      platform: 'xhs',
+      handle: '@draft_xhs',
+      status: 'active',
+      loginState: 'needs_login',
+      profileId: null,
+      proxyId: null,
+      agent_usable: false,
+      consistency: { level: 'warn', score: 72, checks: [] },
+    },
+  ],
+  records = [
+    {
+      id: 'rec_1',
+      platform: 'tiktok',
+      title: 'Single Task Draft',
+      caption: 'Simplified card test',
+      visibility: 'private',
+      status: 'draft',
+      media: [],
+      tasks: [{ id: 't1', accountId: 'acc_ok', handle: '@studio_tt', platform: 'tiktok', exitKey: 'ip:198.51.100.2', status: 'draft' }],
+    },
+  ],
+  onProxyUpsert,
+  onProfileUpsert,
+} = {}) {
+  return async (rawUrl, init = {}) => {
+    const url = String(rawUrl)
+    if (url.includes('/risk/overview')) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          ok: true,
+          accounts: [
+            {
+              accountId: 'acc_ok',
+              handle: '@studio_tt',
+              platform: 'tiktok',
+              exitKey: 'ip:198.51.100.2',
+              stage: 'active',
+              quota: { writesLastHour: 0, maxWritesPerHour: 3, writesLastDay: 1, maxWritesPerDay: 10 },
+              recoveryProbesPassed: 3,
+              recoveryProbesRequired: 3,
+            },
+          ],
+          activeBreakers: [],
+          activeLocks: [],
+          auditLog: [{ id: 'a1', type: 'probe_passed', caller: 'system', reason: 'healthy', at: '2026-12-06T12:00:00Z' }],
+          summary: { active: 1, warming: 0, cooling: 0, restricted: 0, openBreakers: 0, activeLocks: 0 },
+        }),
+      }
+    }
+    if (url.endsWith('/overview')) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          driver: 'pibrowse',
+          platform: { targetKey: 'darwin-arm64', prebuiltSupported: true },
+          config: { autoStartSidecar: true },
+          agent: { installed: true, source: 'managed', path: '/mock/fury-agent' },
+          core: { installed: true, source: 'managed', path: '/mock/chrome' },
+          widevine: { available: false },
+          sidecar: { running: true, state: 'running' },
+          mcp: { registered: true, liveToolsCount: 19, expectedToolsCount: 19 },
+          paths: { socketPath: '/mock/soc.sock', dataDir: '/mock/data' },
+          team: { signedIn: false },
+          accountStats: {
+            accountsTotal: accounts.length,
+            loggedInAccounts: 1,
+            agentUsableAccounts: 1,
+            highRiskAccounts: 0,
+            warnAccounts: 1,
+          },
+        }),
+      }
+    }
+    if (url.includes('/accounts')) {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, groups, accounts }) }
+    }
+    if (url.includes('/publish/records')) {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, records }) }
+    }
+    if (url.includes('/analytics/dashboard')) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          ok: true,
+          dashboard: {
+            meta: { timeRange: '30d', platform: 'all', accountId: 'all' },
+            syncStatus: { lastSyncedAt: new Date().toISOString() },
+            emptyState: null,
+            kpi: {
+              engagementRate: { value: 0.085 },
+              totalViews: { value: 12400 },
+              totalFollowers: { value: 3200 },
+              followerDiff: { value: null, snapshotDays: 1 },
+              postsCount: { value: 4 },
+              bestPost: { postId: 'p1', platform: 'tiktok', title: 'Top Clip', views: 8900, likes: 710 },
+            },
+            basicCharts: {
+              postsPerPlatform: [{ platform: 'tiktok', label: 'TikTok', value: 4 }],
+              likesPerPlatform: [{ platform: 'tiktok', label: 'TikTok', value: 980 }],
+              postsOverTime: { buckets: [{ key: '12-01', label: '12-01', posts: 4 }] },
+            },
+            engagementOverTime: { buckets: [{ key: '12-01', label: '12-01', er: 0.085, views: 12400 }] },
+            heatmap: { cells: [], topSlots: [] },
+            followerEvolution: { daysCount: 1, hasTrend: false, dates: ['2026-12-01'], series: [] },
+            platformBreakdown: [{ platform: 'tiktok', label: 'TikTok', accountsCount: 1, followersCount: 3200, postsCount: 4, views: 12400, likes: 980, comments: 10, shares: 5, collects: 4, er: 0.085 }],
+            topPosts: [{ id: 'p1', itemId: 'p1', handle: '@studio_tt', platform: 'tiktok', platformLabel: 'TikTok', title: 'Top Clip', views: 8900, likes: 710, comments: 10, shares: 5, collects: 4, er: 0.085, publishedAtMs: Date.UTC(2026, 11, 1) }],
+            strategy: {
+              cadence: [{ bracket: '1-2/wk', avgEr: 0.085 }],
+              decay: [{ bucket: '1-3d', postsCount: 4, views: 12400 }],
+            },
+          },
+        }),
+      }
+    }
+    if (url.endsWith('/proxies') && init?.method === 'POST') {
+      const body = JSON.parse(String(init.body || '{}'))
+      onProxyUpsert?.(body)
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, proxy: { id: 'px_new', ...body } }) }
+    }
+    if (url.endsWith('/profiles') && init?.method === 'POST') {
+      const body = JSON.parse(String(init.body || '{}'))
+      onProfileUpsert?.(body)
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, profile: { id: 'prof_new', ...body } }) }
+    }
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        ok: true,
+        profiles: [{ id: 'p1', name: 'tt-01', running: false }],
+        proxies: [{ id: 'px1', name: 'US-01', kind: 'http', host: '198.51.100.2', port: 8080 }],
+        blocklists: [],
+        extensions: [],
+      }),
+    }
+  }
+}
+
+describe('omnimux-social visual simplification & convergence contracts', () => {
+  it('converges header chrome, StatBar strips, card pills, disclosures, and modals across all 5 workspaces', async () => {
+    const prevFetch = globalThis.fetch
+    let createdProxy = null
+    let createdProfile = null
+    globalThis.fetch = createMockFetch({
+      groups: ['default'],
+      onProxyUpsert: (body) => { createdProxy = body },
+      onProfileUpsert: (body) => { createdProfile = body },
+    })
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
+      await flushUi()
+
+      // 1. Header uses calm status dot instead of loud pill when running
+      const headerDot = host.querySelector('header .omnimux-social-status-dot[data-tone="success"]')
+      assert.ok(headerDot && headerDot.textContent.includes(zh.statusRunning), 'header must use status dot when running')
+
+      // 2. Accounts tab uses summary strip (no StatBar), hides default-only group dropdown, separates healthy pass vs warn badge
+      assert.ok(host.querySelector('.omnimux-social-summary-strip'))
+      assert.equal(host.querySelector(`[aria-label="${zh.colGroup}"]`), null, 'default-only groups must hide group DropdownSelect')
+      const okCard = host.querySelector('[data-account-id="acc_ok"]')
+      const warnCard = host.querySelector('[data-account-id="acc_warn"]')
+      assert.ok(okCard && warnCard)
+      assert.equal(okCard.textContent.includes(zh.consistencyPass), false, 'healthy card must hide redundant pass badge')
+      assert.equal(okCard.textContent.includes(zh.probeLogin), false, 'card footer must drop redundant probe button')
+      assert.equal(okCard.querySelector('[role="switch"]')?.getAttribute('aria-checked'), 'true')
+      assert.ok(warnCard.textContent.includes(zh.consistencyWarn), 'non-pass card must still warn')
+
+      // Table mode merges platform into Account column
+      const tableModeBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.includes(zh.viewTable))
+      await act(async () => { tableModeBtn.click() })
+      await flushUi()
+      const headers = [...host.querySelectorAll('th')].map((th) => th.textContent.trim())
+      assert.equal(headers.length, 8, 'merged platform into Account column (8 columns total)')
+      assert.equal(headers.includes(zh.colPlatform), false, 'standalone Platform column must be removed')
+
+      // Add Account modal puts Group + Profile into collapsible <details>
+      const addAccBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.includes(zh.addAccount))
+      await act(async () => { addAccBtn.click() })
+      await flushUi()
+      assert.ok(document.querySelector('[role="dialog"] details.omnimux-social-disclosure'))
+      const cancelModalBtn = [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent === zh.cancel)
+      await act(async () => { cancelModalBtn.click() })
+      await flushUi()
+
+      // 3. Publish tab: Records removes 0-StatBar and deduplicates single-task badge/preflight; Compose removes preview table bloat
+      const publishTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
+      await act(async () => { publishTab.click() })
+      await flushUi()
+      assert.ok(host.querySelector('.omnimux-social-summary-strip'))
+      const recCard = [...host.querySelectorAll('.omnimux-social-card')].find((c) => c.textContent.includes('Single Task Draft'))
+      const preflightButtons = [...recCard.querySelectorAll('button')].filter((b) => b.textContent.trim() === zh.pubRunPreflight)
+      assert.equal(preflightButtons.length, 1, 'single-task record must not render duplicate header preflight button')
+
+      const composeSubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.pubSubTabCompose))
+      await act(async () => { composeSubTab.click() })
+      await flushUi()
+      // TikTok (count 1) shows count, X (count 0) hides 0
+      assert.equal(host.querySelector('[data-platform-pill="tiktok"]').textContent.includes('1'), true)
+      assert.equal(host.querySelector('[data-platform-pill="x"]').textContent.includes('0'), false)
+      // Preview removes 本地预览 pill & 5-row KV table -> single compact footer line
+      const preview = host.querySelector('.omnimux-social-pub-preview-col')
+      assert.equal(preview.textContent.includes(zh.pubPreviewLocalBadge), false)
+      assert.ok(preview.querySelector('.omnimux-social-pub-preview-foot'))
+      assert.equal(preview.querySelector('.omnimux-social-kv-list'), null)
+
+      // 4. Analytics tab hides redundant account dropdown when <=1 active account, folds strategy cards into <details>, compacts Day-1 card
+      const analyticsTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabAnalytics))
+      await act(async () => { analyticsTab.click() })
+      await flushUi()
+      assert.ok(host.querySelector(`[aria-label="${zh.anaColAccount}"]`), '2 active accounts across all platforms show account filter')
+      const platBtn = host.querySelector(`[aria-label="${zh.anaColPlatform}"]`)
+      await act(async () => { platBtn.click() })
+      await flushUi()
+      const ttMenuItem = [...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent.trim() === 'TikTok')
+      assert.ok(ttMenuItem)
+      await act(async () => { ttMenuItem.click() })
+      await flushUi()
+      assert.equal(host.querySelector(`[aria-label="${zh.anaColAccount}"]`), null, 'filtering to platform with 1 active account hides account filter')
+      assert.ok(host.querySelector('.omnimux-social-card-compact'), 'Day-1 follower evolution without trend must use compact card')
+      assert.ok(host.querySelector('details.omnimux-social-disclosure'), 'secondary strategy panels fold into <details>')
+
+      // 5. Risk Guard tab eliminates nested outer card wrapping card-grid & folds audit log into <details>
+      const riskTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabRisk))
+      await act(async () => { riskTab.click() })
+      await flushUi()
+      assert.ok(host.querySelector('.omnimux-social-section > .omnimux-social-card-grid'), 'risk card-grid must NOT be wrapped in another outer .omnimux-social-card')
+      assert.ok(host.querySelector('.omnimux-social-card .omnimux-social-card-grid') === null)
+      assert.ok(host.querySelector('details.omnimux-social-disclosure'))
+
+      // 6. Runtime Env tab opens modals for adding proxy/profile & folds diagnostics and team sync into <details>
+      const runtimeTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabEnv))
+      await act(async () => { runtimeTab.click() })
+      await flushUi()
+      const runtimeDisclosures = host.querySelectorAll('details.omnimux-social-disclosure')
+      assert.equal(runtimeDisclosures.length, 2, 'RuntimeEnvTab should fold advanced diagnostics and team sync into 2 disclosures')
+      assert.equal(host.querySelectorAll(`input[placeholder="${zh.proxyHostPlaceholder}"]`).length, 0, 'no permanent inline 5-input proxy row')
+
+      // Trigger Add Proxy modal and verify DropdownSelect + submission
+      const addProxyBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.addProxy)
+      await act(async () => { addProxyBtn.click() })
+      await flushUi()
+      const dialog = document.querySelector('[role="dialog"]')
+      assert.ok(dialog)
+      setInputVal(dialog.querySelector(`input[placeholder="${zh.proxyHostPlaceholder}"]`), '198.51.100.44')
+      setInputVal(dialog.querySelector(`input[placeholder="${zh.proxyPortPlaceholder}"]`), '9090')
+      await flushUi()
+      const submitProxyBtn = [...dialog.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.addProxy)
+      await act(async () => { submitProxyBtn.click() })
+      await flushUi()
+      assert.equal(createdProxy?.host, '198.51.100.44')
+      assert.equal(createdProxy?.port, 9090)
+
+      // Trigger Add Profile modal and submit
+      const addProfileBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.addProfile)
+      await act(async () => { addProfileBtn.click() })
+      await flushUi()
+      const profDialog = document.querySelector('[role="dialog"]')
+      assert.ok(profDialog)
+      setInputVal(profDialog.querySelector(`input[placeholder="${zh.profileNamePlaceholder}"]`), 'creator-02')
+      await flushUi()
+      const submitProfBtn = [...profDialog.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.addProfile)
+      await act(async () => { submitProfBtn.click() })
+      await flushUi()
+      assert.equal(createdProfile?.name, 'creator-02')
+
+      // Verify copy hygiene & canonical scroll CSS untouched
+      for (const val of [...Object.values(zh), ...Object.values(en)]) {
+        assert.equal(val.includes('·'), false)
+      }
+      assert.equal(/\bunlock\b/i.test(en.teamLogin), false)
+      assert.ok(STYLES.includes('position: sticky;\n  top: 0;\n  z-index: 20;'))
+      assert.ok(STYLES.includes('.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria-disabled="true"])'))
+      assert.ok(STYLES.includes('.omnimux-social-seg-btn[data-active="true"]:hover:not(:disabled):not([aria-disabled="true"])'))
+    } finally {
+      globalThis.fetch = prevFetch
+      act(() => { root.unmount() })
+      host.remove()
+    }
+  })
+
+  it('resets stale groupFilter when custom groups disappear on reload', async () => {
+    const prevFetch = globalThis.fetch
+    let phase = 1
+    globalThis.fetch = async (rawUrl) => {
+      const url = String(rawUrl)
+      if (url.endsWith('/overview')) {
+        return createMockFetch()('/overview')
+      }
+      if (url.includes('/accounts')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            groups: phase === 1 ? ['vip', 'default'] : ['default'],
+            accounts: [
+              { id: 'a1', platform: 'tiktok', handle: '@vip_acc', group: phase === 1 ? 'vip' : 'default', status: 'active', loginState: 'logged_in', consistency: { level: 'pass', score: 100 } },
+              { id: 'a2', platform: 'xhs', handle: '@base_acc', group: 'default', status: 'active', loginState: 'logged_in', consistency: { level: 'pass', score: 100 } },
+            ],
+          }),
+        }
+      }
+      return createMockFetch()(rawUrl)
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
+      await flushUi()
+
+      const groupBtn = host.querySelector(`[aria-label="${zh.colGroup}"]`)
+      assert.ok(groupBtn, 'custom groups show group DropdownSelect')
+      await act(async () => { groupBtn.click() })
+      await flushUi()
+      const vipItem = [...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent.trim() === 'vip')
+      assert.ok(vipItem)
+      await act(async () => { vipItem.click() })
+      await flushUi()
+      assert.equal(host.querySelectorAll('[data-account-id]').length, 1, 'filtered to single vip account')
+
+      phase = 2
+      const refreshBtn = host.querySelector('header button[aria-label="刷新"]')
+      assert.ok(refreshBtn, 'header refresh button reloads accounts')
+      await act(async () => { refreshBtn.click() })
+      await flushUi()
+
+      assert.equal(host.querySelector(`[aria-label="${zh.colGroup}"]`), null, 'hides group DropdownSelect after custom group removed')
+      assert.equal(host.querySelectorAll('[data-account-id]').length, 2, 'stale groupFilter resets to all so default accounts stay visible')
+    } finally {
+      globalThis.fetch = prevFetch
+      act(() => { root.unmount() })
+      host.remove()
+    }
+  })
+})

@@ -158,33 +158,52 @@ export function AddAccountModal({
           </>
         )}
 
-        <div className="omnimux-social-field-group">
-          <label className="omnimux-social-field-label">{t('fieldGroup')}</label>
-          <InputField
-            value={group}
-            placeholder="default"
-            onChange={(e) => setGroup(e.target.value)}
-            aria-label={t('fieldGroup')}
-          />
-        </div>
-        <div className="omnimux-social-field-group">
-          <label className="omnimux-social-field-label">{t('fieldProfile')}</label>
-          <DropdownSelect
-            value={profileId}
-            options={profileOptions}
-            onChange={setProfileId}
-            aria-label={t('fieldProfile')}
-          />
-        </div>
-        <div className="omnimux-social-field-group">
-          <label className="omnimux-social-field-label">{t('fieldProxy')}</label>
-          <DropdownSelect
-            value={proxyId}
-            options={proxyOptions}
-            onChange={setProxyId}
-            aria-label={t('fieldProxy')}
-          />
-        </div>
+        {mode === 'login' && (
+          <div className="omnimux-social-field-group">
+            <label className="omnimux-social-field-label">{t('fieldProxy')}</label>
+            <DropdownSelect
+              value={proxyId}
+              options={proxyOptions}
+              onChange={setProxyId}
+              aria-label={t('fieldProxy')}
+            />
+          </div>
+        )}
+
+        <details className="omnimux-social-disclosure">
+          <summary>{t('addAccountMoreOptions')}</summary>
+          <div className="omnimux-social-disclosure-body">
+            <div className="omnimux-social-field-group">
+              <label className="omnimux-social-field-label">{t('fieldGroup')}</label>
+              <InputField
+                value={group}
+                placeholder="default"
+                onChange={(e) => setGroup(e.target.value)}
+                aria-label={t('fieldGroup')}
+              />
+            </div>
+            <div className="omnimux-social-field-group">
+              <label className="omnimux-social-field-label">{t('fieldProfile')}</label>
+              <DropdownSelect
+                value={profileId}
+                options={profileOptions}
+                onChange={setProfileId}
+                aria-label={t('fieldProfile')}
+              />
+            </div>
+            {mode === 'manual' && (
+              <div className="omnimux-social-field-group">
+                <label className="omnimux-social-field-label">{t('fieldProxy')}</label>
+                <DropdownSelect
+                  value={proxyId}
+                  options={proxyOptions}
+                  onChange={setProxyId}
+                  aria-label={t('fieldProxy')}
+                />
+              </div>
+            )}
+          </div>
+        </details>
 
         {mode === 'login' && loginWatcher.session && (
           <div className="omnimux-social-list-row">

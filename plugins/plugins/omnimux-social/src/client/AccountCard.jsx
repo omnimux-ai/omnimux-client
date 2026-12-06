@@ -35,7 +35,6 @@ export function AccountCard({
   onSelect,
   onToggleAgent,
   onLaunchBrowser,
-  onProbeLogin,
 }) {
   const plat = resolvePlatformInfo(account.platform)
   const cons = account.consistency || { level: 'warn', score: 0 }
@@ -60,17 +59,21 @@ export function AccountCard({
         <div className="omnimux-social-card-title">
           <PlatformGlyph platform={account.platform} size={15} />
           <span>{account.handle}</span>
+          <span className="omnimux-social-muted-tag">{plat.label}</span>
         </div>
-        <Badge variant={loginBadgeVariant(account.loginState)}>
-          {loginLabel(account.loginState, t)}
-        </Badge>
+        {account.loginState === 'logged_in' ? (
+          <span className="omnimux-social-status-dot" data-tone="success">
+            <span className="omnimux-social-dot" aria-hidden="true" />
+            <span>{loginLabel(account.loginState, t)}</span>
+          </span>
+        ) : (
+          <Badge variant={loginBadgeVariant(account.loginState)}>
+            {loginLabel(account.loginState, t)}
+          </Badge>
+        )}
       </div>
 
       <div className="omnimux-social-kv-list">
-        <div className="omnimux-social-kv">
-          <span className="omnimux-social-kv-k">{t('colPlatform')}</span>
-          <span className="omnimux-social-kv-v">{plat.label}</span>
-        </div>
         <div className="omnimux-social-kv">
           <span className="omnimux-social-kv-k">{t('colProfile')}</span>
           <span className="omnimux-social-kv-v">
@@ -81,48 +84,46 @@ export function AccountCard({
           <span className="omnimux-social-kv-k">{t('colProxy')}</span>
           <span className="omnimux-social-kv-v">{account.proxyLabel || t('unassigned')}</span>
         </div>
-        <div className="omnimux-social-kv">
-          <span className="omnimux-social-kv-k">{t('colConsistency')}</span>
-          <Badge variant={consistencyBadgeVariant(cons.level)}>
-            {`${consistencyLabel(cons.level, t)} ${cons.score}`}
-          </Badge>
-        </div>
+        {cons.level !== 'pass' && (
+          <div className="omnimux-social-kv">
+            <span className="omnimux-social-kv-k">{t('colConsistency')}</span>
+            <Badge variant={consistencyBadgeVariant(cons.level)}>
+              {`${consistencyLabel(cons.level, t)} ${cons.score}`}
+            </Badge>
+          </div>
+        )}
       </div>
 
       <div
         className="omnimux-social-toolbar-row"
         onClick={(e) => e.stopPropagation()}
       >
-        <Button
-          variant={account.agent_usable ? 'primary' : 'outline'}
-          size="xs"
-          role="switch"
-          aria-checked={Boolean(account.agent_usable)}
-          disabled={isBusy}
-          data-agent-toggle={account.id}
-          onClick={() => onToggleAgent(account, !account.agent_usable)}
-        >
-          {account.agent_usable ? t('agentUsableOn') : t('agentUsableOff')}
-        </Button>
-
-        <div className="omnimux-social-row">
+        <div className="omnimux-social-inline-switch-wrap">
           <Button
-            variant="secondary"
+            variant="ghost"
             size="xs"
+            staticScale
+            className="omnimux-social-switch"
+            role="switch"
+            aria-checked={Boolean(account.agent_usable)}
+            aria-label={account.agent_usable ? t('agentUsableOn') : t('agentUsableOff')}
             disabled={isBusy}
-            onClick={() => onProbeLogin(account)}
+            data-agent-toggle={account.id}
+            onClick={() => onToggleAgent(account, !account.agent_usable)}
           >
-            {t('probeLogin')}
+            <span className="omnimux-social-switch-thumb" />
           </Button>
-          <Button
-            variant="primary"
-            size="xs"
-            disabled={isBusy || !account.profileId}
-            onClick={() => onLaunchBrowser(account)}
-          >
-            {t('openBrowser')}
-          </Button>
+          <span>{account.agent_usable ? t('agentUsableOn') : t('agentUsableOff')}</span>
         </div>
+
+        <Button
+          variant="secondary"
+          size="xs"
+          disabled={isBusy || !account.profileId}
+          onClick={() => onLaunchBrowser(account)}
+        >
+          {t('openBrowser')}
+        </Button>
       </div>
     </div>
   )

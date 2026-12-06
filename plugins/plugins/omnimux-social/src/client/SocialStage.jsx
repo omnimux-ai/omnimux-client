@@ -51,7 +51,14 @@ function resolveHeaderBadge(overview, t, bootstrapping) {
   if (inst.active) {
     return <Badge variant="info">{t('statusPreparing')}</Badge>
   }
-  if (overview.sidecar?.running) return <Badge variant="success">{t('statusRunning')}</Badge>
+  if (overview.sidecar?.running) {
+    return (
+      <span className="omnimux-social-status-dot" data-tone="success">
+        <span className="omnimux-social-dot" aria-hidden="true" />
+        <span>{t('statusRunning')}</span>
+      </span>
+    )
+  }
   if (overview.sidecar?.state === 'starting') return <Badge variant="info">{t('statusStarting')}</Badge>
   if (
     overview.sidecar?.state === 'error' ||
