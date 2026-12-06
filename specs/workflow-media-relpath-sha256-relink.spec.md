@@ -9,8 +9,8 @@
 1. **共享持久字段与纯辅助函数（`shared/localMedia.ts`、`shared/graph/materialNode.ts`、`shared/graph/nodeInputSource.ts`、`workflow/execution/executionMediaSource.ts`）**：
    - 规范化辅助：`normalizeSha256`（仅接受 64 位十六进制并统一小写）、`normalizeSafeRelPath`（拒绝绝对路径、Windows 驱动器、UNC、`..`/`.`/空段、`blob:` 与 NUL，返回项目相对 POSIX 路径）、`projectRelativePathFromUrl`、`extractProjectFileRevisionDigest`。
    - `buildImportedMediaData` 与 `MaterialNodeData` / `InputMediaAsset` 支持并同步写入 `relativePath`、`relPath`（同值镜像，向后兼容现有 `relativePath` 消费方）与 `sha256`（节点顶层与 `mediaAssets[0]` 同源）；当 `rel && workspaceId` 同时具备时 `mediaUrl` 派生带 `?rev=sha256:...` 的工作区文件 URL。
-   - `collectRealPaths` 对已剥除 `realPath` 的外部本地导入节点（无合法 `relPath`/`relativePath`）回退从 `mediaUrl`（`/api/local-file?path=...`）提取探测路径；`applyLocalMediaProbe` 支持回填探测返回的有效 `sha256`，仅在字段真实变化时分配新节点引用。
-   - 新增 `collectRelinkableMediaTargets` 与 `applyWorkspaceMediaRelink`：纯状态机处理 `ok`、`relinked`、`missing`、`mismatch` 四态，重定位成功时清理陈旧 `realPath`/`real_path`、`isMissing`/`fileMissing`/`fileCorrupted`/`isOffline`/`probeStatus` 并同步更新 `relativePath`、`relPath`、`sha256`、`mediaUrl` 与 `mediaAssets[]`。
+   - `collectRealPaths` 对已剥除 `realPath` 的外部本地导入节点（无合法 `relPath`/`relativePath`）回退从 `mediaUrl`（`/api/local-file?path=...`）提取探测路径；`applyLocalMediaProbe` 默认仅在节点异常恢复/失联时更新状态（需显式开启 `backfillDigest: true` 才回填 `sha256`，避免打开旧工作区时静默标脏），仅在字段真实变化时分配新节点引用。
+   - 新增 `collectRelinkableMediaTargets` 与 `applyWorkspaceMediaRelink`：纯状态机处理 `ok`、`relinked`、`missing`、`mismatch` 四态；`ok` 默认只恢复异常态（不自动回填旧快照元数据），`relinked` 保留生成节点原有 `nodeKind`/`selectedTool`/`content` 不被改写为 `import`，并清理陈旧 `realPath`/`real_path`、`isMissing`/`fileMissing`/`fileCorrupted`/`isOffline`/`probeStatus` 与同步更新 `relativePath`、`relPath`、`sha256`、`mediaUrl` 与 `mediaAssets[]`。
 2. **持久化消毒与快照契约（`canvas/bridge/persistSanitize.ts`、`workflow/workspace/snapshotSchema.ts`）**：
    - `persistSanitize.ts` 保持剥离 `realPath`、`real_path`、`blob:` 及 `mediaAssets[].path` 绝对路径。
    - 当存在合法相对路径（取自 `relativePath ?? relPath`）时，同步落盘 `relativePath` 与 `relPath` 以及有效 `sha256`（优先显式 `sha256`，其次同工作区同文件已验证 `mediaUrl` 的 `rev` 摘要）至节点与 `mediaAssets[]`；若不存在 `relPath` 但存在外部导入测得的合法 `sha256`，同样保留 `sha256` 不丢弃。对非法 `relPath`/`relativePath` 或畸形 `sha256` 予以剥离。
@@ -19,14 +19,14 @@
    - `workflow/agent/mediaSourceResolver.ts` 在解析本地绝对路径与工作区项目文件时通过 `readMediaContentDigest` 异步计算 `sha256`；当 `resolveProjectRoot(workspaceId)` 可用且本地文件严格位于项目物理根内部（拒绝符号链接逃逸）时，直接生成 `relativePath`、`relPath`、`sha256` 与 `projectFileMediaUrl`，不写 `realPath`；外部路径保留 `realPath` 同时写入 `sha256`。
    - `workflow/agent/agentWriteTools.ts` 接入 `resolveProjectRoot: deps.resolveAssetsRoot` 并在 `CLEARED_MEDIA_NODE_DATA` / `isRelinkEligible` 中补齐 `relPath` 与 `sha256`。
    - `workflow/execution/persistGeneratedArtifact.ts` 在返回 DTO 中补齐 `relPath` 与 `sha256`。
-   - `POST /omnimux-workflow/api/local-file/probe` 支持 `includeDigest?: boolean`（单文件字节上限 `MAX_PROBE_DIGEST_BYTES = 256 MiB`），由 `readMediaContentDigest` 异步计算 `sha256`；画布端 `probePickerDrafts.ts`、`resourcePickerPolicy.ts` 与启动探测 `useCanvasBoot.ts` 将探测得到的 `sha256` 与 `relPath` 写入导入节点与 `mediaAssets[]`。
+   - `POST /omnimux-workflow/api/local-file/probe` 支持 `includeDigest?: boolean`（单文件字节上限 `MAX_PROBE_DIGEST_BYTES = 256 MiB`），由 `readMediaContentDigest` 异步计算 `sha256`；画布端 `probePickerDrafts.ts` 与 `resourcePickerPolicy.ts` 在主动选择导入文件时开启 `includeDigest: true` 将 `sha256` 与 `relPath` 写入导入节点与 `mediaAssets[]`；并在替换/重连/重新生成覆盖写回时显式清除陈旧 `relPath`、`sha256` 与旧状态字段。
 4. **有界自愈重定位服务、受保护路由与启动恢复**：
    - 新增 `workflow/media/mediaRelinkService.ts`：服务端按 `resolveAssetsRoot(workspaceId)` 解析工作区项目根，依次执行：
-     1. 阶段一：直接校验 `relPath`（经 `resolveProjectRelPath` + `resolveSafeProjectPath(..., { rejectSymlinks: true })` 与 `readMediaIntegrity`）；
-     2. 阶段二：账本 `assetsStore` 快路径按 `sha256`/`assetId` 复核（同样过 `rejectSymlinks: true` 与内容摘要核验）；
-     3. 阶段三：有界递归目录扫描（限制最大深度 `DEFAULT_RELINK_MAX_DEPTH = 8`、最大访问条目 `DEFAULT_RELINK_MAX_ENTRIES = 4000`、最大哈希候选文件 `DEFAULT_RELINK_MAX_HASH_CANDIDATES = 128`、最大单文件 `512 MiB`），跳过 `.git`/`.omnimux`/`node_modules`/`.env*` 与**所有符号链接（目录与文件）**，拦截 `.svg`/HTML/脚本与魔数不匹配文件，按文件名/目录优先级确定性择优，触顶标记 `truncated: true`。支持 `apply: true` + `expectedVersion` 乐观锁原子写回工作区快照。
+     1. 阶段一：直接校验 `relPath`（经 `resolveProjectRelPath`、`hasBlockedPathSegment` + `resolveSafeProjectPath(..., { rejectSymlinks: true })` 与 `readMediaIntegrity` + 二进制魔数/UTF-8 BOM 与注释后置 HTML/XSS 拦截）；
+     2. 阶段二：账本 `assetsStore` 快路径按 `sha256`/`assetId` 复核（同样过 `hasBlockedPathSegment`、`rejectSymlinks: true` 与内容摘要核验）；
+     3. 阶段三：有界递归目录扫描（限制最大深度 `DEFAULT_RELINK_MAX_DEPTH = 8`、最大访问条目 `DEFAULT_RELINK_MAX_ENTRIES = 4000`、最大哈希候选文件 `DEFAULT_RELINK_MAX_HASH_CANDIDATES = 128`、最大单文件 `512 MiB`），跳过 `.git`/`.omnimux`/`node_modules`/`.env*` 与**所有符号链接（目录与文件）**，超深子树仅跳过该子树而不中止同层其他目录搜索，拦截 `.svg`/HTML/脚本与魔数不匹配文件，按文件名/目录优先级确定性择优，触顶标记 `truncated: true`。支持 `apply: true` + `expectedVersion` 乐观锁（严格校验期望版本且无实际节点变化时不空转递增版本号）原子写回工作区快照。
    - 新增 `POST /omnimux-workflow/api/workspaces/:id/media/relink`（`workflow/routes/mediaRelinkRoutes.ts`、`shared/api.ts`）：挂载于 `registerWorkflowRoutes`（`auth: 'required'` + `authorizeHostRequest`），并执行同源校验与严格字段白名单校验（拒绝客户端传入 `searchRoot` / `realPath` / `path` 等越权字段）。
-   - `canvas/hooks/useCanvasBoot.ts` 在就绪后先探测外部本地路径（带 `includeDigest: true` 回填 `sha256`），再调用工作区重定位接口恢复缺失或移位文件（`apply: false` 按需更新内存画布且无变化不标脏）。
+   - `canvas/hooks/useCanvasBoot.ts` 在就绪后先只读探测外部本地路径（不开启 `includeDigest`、不回填旧快照），再调用工作区重定位接口按需恢复真实缺失或移位文件（`apply: false` 按需更新内存画布且健康旧节点保持原引用不标脏）。
 
 ## 假设
 

@@ -392,4 +392,31 @@ test('sanitizeNodes mirrors relPath/relativePath and preserves sha256 while stri
   assert.equal('relPath' in unsafe.data, false);
   assert.equal('sha256' in unsafe.data, false);
   assert.equal('mediaAssets' in unsafe.data, false);
+
+  // When relPath exists without workspaceId, local-file URLs inside mediaAssets[] are also stripped.
+  const [noWsLocal] = sanitizeNodes([
+    {
+      id: 'n-no-ws',
+      type: 'material',
+      position: { x: 0, y: 0 },
+      data: {
+        materialType: 'image',
+        relPath: 'assets/imported/no-ws.png',
+        sha256: digest,
+        mediaUrl: '/omnimux-workflow/api/local-file?path=%2FUsers%2Fme%2Fno-ws.png',
+        mediaAssets: [
+          {
+            type: 'image',
+            url: '/omnimux-workflow/api/local-file?path=%2FUsers%2Fme%2Fno-ws.png',
+            path: '/Users/me/no-ws.png',
+          },
+        ],
+      },
+    },
+  ]);
+  assert.equal(noWsLocal.data.relPath, 'assets/imported/no-ws.png');
+  assert.equal('mediaUrl' in noWsLocal.data, false);
+  assert.equal('url' in noWsLocal.data.mediaAssets[0], false);
+  assert.equal(noWsLocal.data.mediaAssets[0].relPath, 'assets/imported/no-ws.png');
+  assert.equal(noWsLocal.data.mediaAssets[0].sha256, expectedDigest);
 });

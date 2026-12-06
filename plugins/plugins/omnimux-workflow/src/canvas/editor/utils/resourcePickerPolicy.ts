@@ -1519,9 +1519,13 @@ export function planImportNodeFill(input: {
   const nodePatches: NonNullable<CanvasInputMutation['nodePatches']> = [{
     nodeId: input.targetNodeId,
     data: {
-      ...mediaPatch(first),
-      // The selected file becomes the source used by previews and execution.
+      // Clear stale source/execution fields before merging the replacement draft so
+      // local files never retain old relPath/sha256 and project files retain theirs.
+      realPath: undefined,
+      real_path: undefined,
       relativePath: undefined,
+      relPath: undefined,
+      sha256: undefined,
       assetId: undefined,
       filePath: undefined,
       previewUrl: undefined,
@@ -1532,10 +1536,15 @@ export function planImportNodeFill(input: {
       executionStatus: undefined,
       executionError: undefined,
       errorMessage: undefined,
+      fileMissing: undefined,
+      fileCorrupted: undefined,
+      isOffline: undefined,
+      probeStatus: undefined,
+      outputCapabilityId: undefined,
+      ...mediaPatch(first),
       materialType: first.materialType,
       nodeKind: 'import',
       selectedTool: 'import',
-      outputCapabilityId: undefined,
       nodeWidth: getDefaultNodeWidth(first.materialType),
       nodeHeight: getDefaultNodeHeight(first.materialType),
       label: first.name.replace(/\.[^.]+$/, '') || first.name,

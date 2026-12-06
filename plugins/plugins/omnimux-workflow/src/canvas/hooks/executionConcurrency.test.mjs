@@ -340,3 +340,58 @@ test('恢复旧执行保留原来的顺序和最新提交的焦点', () => {
   assert.equal(useExecutionStore.getState().status, 'error');
   assert.equal(useExecutionStore.getState().error, '最新提交失败');
 });
+
+test('node_complete writes relPath/sha256 and clears stale persistence metadata when a re-run falls back to a transient URL', () => {
+  const firstDigest = 'f'.repeat(64);
+  arrangeRuns([
+    { executionId: 'run-1', nodeIds: ['n-gen'] },
+  ]);
+  useExecutionStore.getState().setExecution({ executionId: 'run-1', status: 'running' });
+
+  dispatchExecutionEvent('node_complete', JSON.stringify({
+    executionId: 'run-1',
+    nodeId: 'n-gen',
+    output: {
+      relativePath: 'artifacts/first.png',
+      relPath: 'artifacts/first.png',
+      sha256: firstDigest,
+      assetId: 'ast-first',
+      mediaAssets: [{
+        type: 'image',
+        url: `/omnimux-workflow/api/workspaces/ws-1/file?rel=artifacts%2Ffirst.png&rev=sha256%3A${firstDigest}`,
+        relativePath: 'artifacts/first.png',
+        relPath: 'artifacts/first.png',
+        sha256: firstDigest,
+        assetId: 'ast-first',
+      }],
+    },
+  }), () => {});
+
+  const afterFirst = useCanvasStore.getState().nodes.find((n) => n.id === 'n-gen');
+  assert.equal(afterFirst.data.relativePath, 'artifacts/first.png');
+  assert.equal(afterFirst.data.relPath, 'artifacts/first.png');
+  assert.equal(afterFirst.data.sha256, firstDigest);
+  assert.equal(afterFirst.data.assetId, 'ast-first');
+
+  useExecutionStore.getState().ensureRun('run-2');
+  useExecutionStore.getState().setRunNodeStatus('run-2', 'n-gen', 'pending');
+  useExecutionStore.getState().setExecution({ executionId: 'run-2', status: 'running' });
+
+  dispatchExecutionEvent('node_complete', JSON.stringify({
+    executionId: 'run-2',
+    nodeId: 'n-gen',
+    output: {
+      mediaAssets: [{
+        type: 'image',
+        url: 'https://fixtures.invalid/transient-output.png',
+      }],
+    },
+  }), () => {});
+
+  const afterSecond = useCanvasStore.getState().nodes.find((n) => n.id === 'n-gen');
+  assert.equal(afterSecond.data.mediaUrl, 'https://fixtures.invalid/transient-output.png');
+  assert.equal(afterSecond.data.relativePath, undefined);
+  assert.equal(afterSecond.data.relPath, undefined);
+  assert.equal(afterSecond.data.sha256, undefined);
+  assert.equal(afterSecond.data.assetId, undefined);
+});

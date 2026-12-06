@@ -261,9 +261,15 @@ test('collectRealPaths and applyLocalMediaProbe support sanitized local-file URL
   ];
   assert.deepEqual(collectRealPaths(nodes), ['/tmp/ext/clip.mp4']);
 
-  const backfilled = applyLocalMediaProbe(nodes, [
+  // Default read-only probe keeps already-healthy external nodes untouched.
+  const readOnly = applyLocalMediaProbe(nodes, [
     { path: '/tmp/ext/clip.mp4', exists: true, size: 100, sha256: digest },
   ]);
+  assert.equal(readOnly[0], nodes[0]);
+
+  const backfilled = applyLocalMediaProbe(nodes, [
+    { path: '/tmp/ext/clip.mp4', exists: true, size: 100, sha256: digest },
+  ], { backfillDigest: true });
   assert.notEqual(backfilled[0], nodes[0]);
   assert.equal(backfilled[0].data.sha256, digest);
   assert.equal(backfilled[0].data.mediaAssets[0].sha256, digest);
@@ -272,7 +278,7 @@ test('collectRealPaths and applyLocalMediaProbe support sanitized local-file URL
   // Second pass with identical digest preserves exact object reference.
   const idempotent = applyLocalMediaProbe(backfilled, [
     { path: '/tmp/ext/clip.mp4', exists: true, size: 100, sha256: digest },
-  ]);
+  ], { backfillDigest: true });
   assert.equal(idempotent[0], backfilled[0]);
 });
 
@@ -359,4 +365,145 @@ test('collectRelinkableMediaTargets and applyWorkspaceMediaRelink handle ok, rel
   assert.equal(mismatched[0].data.status, 'offline');
   assert.equal(mismatched[0].data.fileCorrupted, true);
   assert.equal(mismatched[0].data.probeStatus, 'corrupted');
+});
+
+test('applyWorkspaceMediaRelink preserves generate nodeKind, selectedTool, and prompt content on relink', () => {
+  const oldDigest = 'a'.repeat(64);
+  const newDigest = 'b'.repeat(64);
+  const nodes = [
+    {
+      id: 'gen-modern',
+      type: 'material',
+      data: {
+        materialType: 'image',
+        nodeKind: 'generate',
+        selectedTool: 'image-gen',
+        content: 'cinematic portrait prompt',
+        status: 'offline',
+        isMissing: true,
+        relativePath: 'artifacts/old-gen.png',
+        relPath: 'artifacts/old-gen.png',
+        sha256: oldDigest,
+        mediaAssets: [{ type: 'image', url: projectFileMediaUrl('ws_gen', 'artifacts/old-gen.png', oldDigest) }],
+      },
+    },
+    {
+      id: 'gen-legacy',
+      type: 'material',
+      data: {
+        materialType: 'video',
+        selectedTool: 'video-gen',
+        content: 'tracking shot prompt',
+        status: 'ready',
+        relativePath: 'artifacts/old-vid.mp4',
+        sha256: newDigest,
+      },
+    },
+  ];
+
+  const relinked = applyWorkspaceMediaRelink(
+    nodes,
+    [
+      {
+        nodeId: 'gen-modern',
+        status: 'relinked',
+        exists: true,
+        relinked: true,
+        relativePath: 'artifacts/moved/gen.png',
+        relPath: 'artifacts/moved/gen.png',
+        sha256: oldDigest,
+        name: 'gen.png',
+        mimeType: 'image/png',
+        sizeBytes: 128,
+      },
+      {
+        nodeId: 'gen-legacy',
+        status: 'relinked',
+        exists: true,
+        relinked: true,
+        relativePath: 'artifacts/moved/vid.mp4',
+        relPath: 'artifacts/moved/vid.mp4',
+        sha256: newDigest,
+        name: 'vid.mp4',
+        mimeType: 'video/mp4',
+        sizeBytes: 256,
+      },
+    ],
+    'ws_gen',
+  );
+
+  assert.equal(relinked[0].data.nodeKind, 'generate');
+  assert.equal(relinked[0].data.selectedTool, 'image-gen');
+  assert.equal(relinked[0].data.content, 'cinematic portrait prompt');
+  assert.equal(relinked[0].data.relativePath, 'artifacts/moved/gen.png');
+  assert.equal(relinked[0].data.relPath, 'artifacts/moved/gen.png');
+  assert.equal(relinked[0].data.status, 'ready');
+  assert.equal(relinked[0].data.isMissing, false);
+
+  assert.equal(relinked[1].data.nodeKind, undefined);
+  assert.equal(relinked[1].data.selectedTool, 'video-gen');
+  assert.equal(relinked[1].data.content, 'tracking shot prompt');
+  assert.equal(relinked[1].data.relPath, 'artifacts/moved/vid.mp4');
+});
+
+test('applyLocalMediaProbe and applyWorkspaceMediaRelink do not backfill healthy legacy nodes unless explicitly enabled', () => {
+  const digest = 'c'.repeat(64);
+  const externalNode = {
+    id: 'ext-legacy',
+    type: 'material',
+    data: {
+      materialType: 'image',
+      nodeKind: 'import',
+      selectedTool: 'import',
+      status: 'ready',
+      isMissing: false,
+      realPath: '/Users/me/legacy.png',
+      mediaUrl: localFileMediaUrl('/Users/me/legacy.png'),
+      mediaAssets: [{ type: 'image', url: localFileMediaUrl('/Users/me/legacy.png') }],
+    },
+  };
+  const projectNode = {
+    id: 'proj-legacy',
+    type: 'material',
+    data: {
+      materialType: 'image',
+      nodeKind: 'import',
+      selectedTool: 'import',
+      status: 'ready',
+      isMissing: false,
+      relativePath: 'assets/imported/legacy.png',
+      mediaUrl: projectFileMediaUrl('ws_legacy', 'assets/imported/legacy.png'),
+      mediaAssets: [{ type: 'image', url: projectFileMediaUrl('ws_legacy', 'assets/imported/legacy.png'), relativePath: 'assets/imported/legacy.png' }],
+    },
+  };
+
+  // Default read-only boot behavior keeps exact object references untouched.
+  const probedDefault = applyLocalMediaProbe([externalNode], [{ path: '/Users/me/legacy.png', exists: true, sha256: digest }]);
+  assert.equal(probedDefault[0], externalNode);
+
+  const relinkOkDefault = applyWorkspaceMediaRelink(
+    [projectNode],
+    [{ nodeId: 'proj-legacy', status: 'ok', exists: true, relinked: false, relativePath: 'assets/imported/legacy.png', relPath: 'assets/imported/legacy.png', sha256: digest }],
+    'ws_legacy',
+  );
+  assert.equal(relinkOkDefault[0], projectNode);
+
+  // Explicit opt-in backfill writes digests/relPath when requested.
+  const probedBackfill = applyLocalMediaProbe(
+    [externalNode],
+    [{ path: '/Users/me/legacy.png', exists: true, sha256: digest }],
+    { backfillDigest: true },
+  );
+  assert.equal(probedBackfill[0].data.sha256, digest);
+  assert.equal(probedBackfill[0].data.mediaAssets[0].sha256, digest);
+
+  const relinkOkBackfill = applyWorkspaceMediaRelink(
+    [projectNode],
+    [{ nodeId: 'proj-legacy', status: 'ok', exists: true, relinked: false, relativePath: 'assets/imported/legacy.png', relPath: 'assets/imported/legacy.png', sha256: digest }],
+    'ws_legacy',
+    { backfillMetadata: true },
+  );
+  assert.equal(relinkOkBackfill[0].data.relPath, 'assets/imported/legacy.png');
+  assert.equal(relinkOkBackfill[0].data.sha256, digest);
+  assert.equal(relinkOkBackfill[0].data.mediaAssets[0].sha256, digest);
 });

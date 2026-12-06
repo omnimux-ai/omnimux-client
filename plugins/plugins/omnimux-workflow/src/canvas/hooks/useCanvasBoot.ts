@@ -120,7 +120,7 @@ export function useCanvasBoot(opts: UseCanvasBootOptions = {}) {
         const externalItems: import('../../shared/localMedia.ts').LocalMediaProbeItem[] = [];
         for (let i = 0; i < paths.length; i += LOCAL_FILE_PROBE_LIMIT) {
           const batch = paths.slice(i, i + LOCAL_FILE_PROBE_LIMIT);
-          const probed = await probeLocalFiles(batch, false, undefined, { includeDigest: true });
+          const probed = await probeLocalFiles(batch);
           if (cancelled) return;
           if (probed.ok && Array.isArray(probed.body.items)) {
             externalItems.push(...probed.body.items);

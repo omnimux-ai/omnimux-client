@@ -60,6 +60,8 @@ export interface ExecutionContext {
   }) => Promise<{
       url: string;
       relativePath: string;
+      relPath?: string;
+      sha256?: string;
       assetId: string;
       mimeType?: string | null;
       sizeBytes?: number | null;
@@ -90,6 +92,8 @@ export interface NodeOutput {
     path?: string;
     thumbnail?: string;
     relativePath?: string;
+    relPath?: string;
+    sha256?: string;
     assetId?: string;
     mimeType?: string;
     sizeBytes?: number;
@@ -102,6 +106,8 @@ export interface NodeOutput {
   documentError?: string;
   realPath?: string;
   relativePath?: string;
+  relPath?: string;
+  sha256?: string;
   assetId?: string;
   /** True only when this node's artifact came from the offline mock gateway. */
   simulated?: boolean;

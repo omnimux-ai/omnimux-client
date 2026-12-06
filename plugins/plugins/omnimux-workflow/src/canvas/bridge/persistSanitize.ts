@@ -109,6 +109,8 @@ function sanitizeImportedMedia(data: Record<string, unknown>, workspaceId?: stri
             row.url = rowSha256
               ? projectFileMediaUrl(workspaceId, rel, rowSha256)
               : rowPreserved!;
+          } else if (isLocalFileUrl(row.url)) {
+            delete row.url;
           }
           return row.url || row.relativePath || row.relPath || row.sha256 ? row : null;
         })

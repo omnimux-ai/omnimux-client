@@ -50,6 +50,23 @@ const SKIPPED_DIR_NAMES = new Set([
   '.gnupg',
 ]);
 
+const SKIPPED_DIR_NAMES_LOWER = new Set(
+  Array.from(SKIPPED_DIR_NAMES, (name) => name.toLowerCase()),
+);
+
+const TEXT_LIKE_EXTENSIONS = new Set(['txt', 'md', 'json']);
+
+function isBlockedSegmentName(segment: string): boolean {
+  const lower = segment.trim().toLowerCase();
+  return SKIPPED_DIR_NAMES_LOWER.has(lower) || lower === '.env' || lower.startsWith('.env.');
+}
+
+function hasBlockedPathSegment(rel: string): boolean {
+  const safe = normalizeSafeRelPath(rel);
+  if (!safe) return true;
+  return safe.split('/').some((segment) => isBlockedSegmentName(segment));
+}
+
 const BLOCKED_MEDIA_MIMES = new Set([
   'image/svg+xml',
   'text/html',
@@ -129,21 +146,65 @@ function isBlockedExtensionOrMime(nameOrPath: string, mime?: string | null): boo
 
 async function hasBlockedMarkupHead(filePath: string, signal?: AbortSignal): Promise<boolean> {
   signal?.throwIfAborted();
-  const ext = extensionOf(filePath);
-  if (ext === 'txt' || ext === 'md' || ext === 'json') return false;
   const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
   let handle;
   try {
     handle = await open(filePath, flags);
-    const buf = Buffer.allocUnsafe(512);
-    const { bytesRead } = await handle.read(buf, 0, 512, 0);
+    const buf = Buffer.allocUnsafe(2048);
+    const { bytesRead } = await handle.read(buf, 0, 2048, 0);
     if (bytesRead <= 0) return false;
-    const head = buf.subarray(0, bytesRead).toString('latin1').trimStart().toLowerCase();
+    // Reject UTF-16 / UTF-32 BOM encoded payloads (commonly used to evade ASCII HTML/script sniffing).
+    if (
+      bytesRead >= 2
+      && (
+        (buf[0] === 0xff && buf[1] === 0xfe)
+        || (buf[0] === 0xfe && buf[1] === 0xff)
+      )
+    ) {
+      return true;
+    }
+    if (
+      bytesRead >= 4
+      && buf[0] === 0x00
+      && buf[1] === 0x00
+      && buf[2] === 0xfe
+      && buf[3] === 0xff
+    ) {
+      return true;
+    }
+    // Strip UTF-8 BOM if present before stripping leading whitespace/comments/PIs.
+    const offset = (
+      bytesRead >= 3
+      && buf[0] === 0xef
+      && buf[1] === 0xbb
+      && buf[2] === 0xbf
+    ) ? 3 : 0;
+    let head = buf.subarray(offset, bytesRead).toString('utf8').toLowerCase();
+    while (true) {
+      const trimmed = head.trimStart();
+      if (trimmed.startsWith('<!--')) {
+        const closeIdx = trimmed.indexOf('-->', 4);
+        if (closeIdx === -1) {
+          return /<(?:html|svg|script|!doctype\s+html)\b/.test(trimmed);
+        }
+        head = trimmed.slice(closeIdx + 3);
+        continue;
+      }
+      if (trimmed.startsWith('<?')) {
+        const closeIdx = trimmed.indexOf('?>', 2);
+        if (closeIdx === -1) {
+          return trimmed.includes('<svg') || trimmed.includes('<html') || trimmed.includes('<script');
+        }
+        head = trimmed.slice(closeIdx + 2);
+        continue;
+      }
+      head = trimmed;
+      break;
+    }
     return head.startsWith('<!doctype html')
       || head.startsWith('<html')
       || head.startsWith('<svg')
-      || head.startsWith('<script')
-      || (head.startsWith('<?xml') && head.includes('<svg'));
+      || head.startsWith('<script');
   } catch (err) {
     if (signal?.aborted) throw err;
     console.warn('[mediaRelinkService] failed reading file head:', err instanceof Error ? err.message : String(err));
@@ -165,7 +226,9 @@ async function inspectSafeWorkspaceCandidate(
   signal?: AbortSignal,
 ): Promise<InspectedCandidate | null> {
   signal?.throwIfAborted();
-  if (isBlockedExtensionOrMime(rel) || !isAllowedImportedMedia(rel)) return null;
+  if (hasBlockedPathSegment(rel) || isBlockedExtensionOrMime(rel) || !isAllowedImportedMedia(rel)) {
+    return null;
+  }
 
   let safeAbs: string;
   try {
@@ -213,11 +276,17 @@ async function inspectSafeWorkspaceCandidate(
     return null;
   }
 
+  const ext = extensionOf(rel);
+  if (TEXT_LIKE_EXTENSIONS.has(ext)) {
+    if (integrity.sniffedMime) return null;
+  } else if (!integrity.sniffedMime) {
+    return null;
+  }
   const mimeType = integrity.sniffedMime ?? mimeFromFilename(basename(rel));
   if (isBlockedExtensionOrMime(rel, mimeType) || !isAllowedImportedMedia(rel, mimeType ?? '')) {
     return null;
   }
-  if (!integrity.sniffedMime && await hasBlockedMarkupHead(safeAbs, signal)) {
+  if (await hasBlockedMarkupHead(safeAbs, signal)) {
     return null;
   }
 
@@ -516,12 +585,13 @@ export function createMediaRelinkService(deps: MediaRelinkServiceDeps) {
       const foundByDigest = new Map<string, InspectedCandidate[]>();
       let entriesVisited = 0;
       let hashCandidates = 0;
-      let hitLimitWhileSearching = false;
+      let hitBudgetLimit = false;
+      let hitDepthLimit = false;
       const queue: Array<{ dirAbs: string; relPrefix: string; depth: number }> = [
         { dirAbs: physicalRoot, relPrefix: '', depth: 0 },
       ];
 
-      while (queue.length > 0 && !hitLimitWhileSearching) {
+      while (queue.length > 0 && !hitBudgetLimit) {
         signal?.throwIfAborted();
         const { dirAbs, relPrefix, depth } = queue.shift()!;
         let entries;
@@ -542,10 +612,10 @@ export function createMediaRelinkService(deps: MediaRelinkServiceDeps) {
           signal?.throwIfAborted();
           entriesVisited += 1;
           if (entriesVisited > bounds.maxEntriesVisited) {
-            hitLimitWhileSearching = true;
+            hitBudgetLimit = true;
             break;
           }
-          if (SKIPPED_DIR_NAMES.has(entry.name) || entry.name === '.env' || entry.name.startsWith('.env.')) {
+          if (isBlockedSegmentName(entry.name)) {
             continue;
           }
           // Reject EVERY symlink (both directories and files).
@@ -579,7 +649,8 @@ export function createMediaRelinkService(deps: MediaRelinkServiceDeps) {
             if (depth + 1 <= bounds.maxDepth) {
               queue.push({ dirAbs: entryReal, relPrefix: entryRel, depth: depth + 1 });
             } else {
-              hitLimitWhileSearching = true;
+              // Skip only this deeper subtree without halting remaining shallower siblings.
+              hitDepthLimit = true;
             }
             continue;
           }
@@ -598,7 +669,7 @@ export function createMediaRelinkService(deps: MediaRelinkServiceDeps) {
           if (!matchesPreFilter) continue;
 
           if (hashCandidates >= bounds.maxHashCandidates) {
-            hitLimitWhileSearching = true;
+            hitBudgetLimit = true;
             break;
           }
           hashCandidates += 1;
@@ -619,6 +690,7 @@ export function createMediaRelinkService(deps: MediaRelinkServiceDeps) {
         }
       }
 
+      const wasTruncated = hitBudgetLimit || hitDepthLimit;
       let anyRemainingUnresolved = false;
       for (const target of stillUnresolved) {
         const matches = target.sha256 ? foundByDigest.get(target.sha256) ?? [] : [];
@@ -649,11 +721,11 @@ export function createMediaRelinkService(deps: MediaRelinkServiceDeps) {
             relinked: false,
             ...(target.rel ? { previousRelPath: target.rel } : {}),
             ...(target.sha256 && !target.hadMismatchAtRel ? { sha256: target.sha256 } : {}),
-            ...(hitLimitWhileSearching ? { truncated: true } : {}),
+            ...(wasTruncated ? { truncated: true } : {}),
           });
         }
       }
-      truncated = hitLimitWhileSearching && anyRemainingUnresolved;
+      truncated = wasTruncated && anyRemainingUnresolved;
     }
 
     const items = requested.map((target) => resultsByNodeId.get(target.nodeId)!);
@@ -664,9 +736,16 @@ export function createMediaRelinkService(deps: MediaRelinkServiceDeps) {
     let savedWorkspace: CanvasWorkspaceSnapshot | undefined;
     if (opts.apply === true) {
       const latest = deps.store.get(workspaceId);
+      if (opts.expectedVersion !== undefined && latest.version !== opts.expectedVersion) {
+        throw new WorkflowStoreError(
+          'version_conflict',
+          `workspace ${workspaceId} moved on: expected ${String(opts.expectedVersion)}, current ${String(latest.version)}`,
+          { current: latest.version },
+        );
+      }
       const patchedNodes = applyWorkspaceMediaRelink(latest.nodes, items, workspaceId);
       const changed = patchedNodes.some((node, index) => node !== latest.nodes[index]);
-      if (changed || opts.expectedVersion !== undefined) {
+      if (changed) {
         const result = deps.store.save(workspaceId, {
           expectedVersion: opts.expectedVersion ?? latest.version,
           nodes: patchedNodes,

@@ -52,6 +52,11 @@ import {
   buildNodeProgressPatch,
   progressClearPatch,
 } from '../editor/components/intermediateFrame.ts';
+import {
+  extractProjectFileRevisionDigest,
+  normalizeSafeRelPath,
+  normalizeSha256,
+} from '../../shared/localMedia.ts';
 
 const TERMINAL_STATUSES = new Set<ExecutionUiStatus>(['completed', 'error', 'cancelled']);
 
@@ -86,6 +91,8 @@ interface SseEventData {
       type: 'image' | 'video' | 'audio';
       url: string;
       relativePath?: string;
+      relPath?: string;
+      sha256?: string;
       assetId?: string;
       mimeType?: string;
       sizeBytes?: number;
@@ -93,6 +100,8 @@ interface SseEventData {
     }>;
     text?: string;
     relativePath?: string;
+    relPath?: string;
+    sha256?: string;
     assetId?: string;
     simulated?: boolean;
   };
@@ -103,6 +112,8 @@ export interface ExecutionNodeOutput {
     type: 'image' | 'video' | 'audio';
     url: string;
     relativePath?: string;
+    relPath?: string;
+    sha256?: string;
     assetId?: string;
     mimeType?: string;
     sizeBytes?: number;
@@ -110,6 +121,8 @@ export interface ExecutionNodeOutput {
   }>;
   text?: string;
   relativePath?: string;
+  relPath?: string;
+  sha256?: string;
   assetId?: string;
   simulated?: boolean;
 }
@@ -135,14 +148,26 @@ export function applyExecutionNodeOutput(
         patch.coverUrl = undefined;
       }
     }
-    const relativePath = output.relativePath || first.relativePath;
+    const relativePath = normalizeSafeRelPath(
+      output.relativePath ?? output.relPath ?? first.relativePath ?? first.relPath,
+    );
+    const sha256 = normalizeSha256(
+      output.sha256 ?? first.sha256 ?? extractProjectFileRevisionDigest(first.url),
+    );
     const assetId = output.assetId || first.assetId;
-    if (relativePath) patch.relativePath = relativePath;
-    if (assetId) patch.assetId = assetId;
+    patch.relativePath = relativePath;
+    patch.relPath = relativePath;
+    patch.sha256 = sha256;
+    patch.assetId = assetId || undefined;
+    patch.realPath = undefined;
+    patch.real_path = undefined;
+    patch.fileMissing = undefined;
+    patch.fileCorrupted = undefined;
+    patch.isOffline = undefined;
+    patch.probeStatus = undefined;
     if (first.mimeType) patch.mimeType = first.mimeType;
     if (first.sizeBytes !== undefined) patch.sizeBytes = first.sizeBytes;
     if (first.durationSec !== undefined) patch.durationSec = first.durationSec;
-    delete patch.realPath;
   }
   writeNodeData(nodeId, patch, Boolean(first));
 }

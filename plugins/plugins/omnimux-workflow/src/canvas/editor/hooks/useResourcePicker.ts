@@ -348,13 +348,28 @@ export function useResourcePicker(nodeId: string, workspaceId?: string | null): 
       toast.warning(t('picker.unsupported'));
       return false;
     }
-    const patch = buildImportedMediaData({
+    const imported = buildImportedMediaData({
       realPath: draft.realPath,
       name: draft.name,
       materialType: draft.materialType,
       mime: draft.mime,
       size: draft.size,
+      relPath: draft.relPath,
+      sha256: draft.sha256,
     });
+    const patch: Record<string, unknown> = {
+      relativePath: undefined,
+      relPath: undefined,
+      sha256: undefined,
+      assetId: undefined,
+      filePath: undefined,
+      real_path: undefined,
+      fileMissing: undefined,
+      fileCorrupted: undefined,
+      isOffline: undefined,
+      probeStatus: undefined,
+      ...imported,
+    };
     const applied = useCanvasStore.getState().applyCanvasInputMutation({
       nodePatches: [{ nodeId, data: patch }],
     });

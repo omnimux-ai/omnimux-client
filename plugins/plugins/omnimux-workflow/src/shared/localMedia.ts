@@ -568,11 +568,18 @@ function externalLocalProbePath(data: Record<string, unknown>): string {
   return localFilePathFromUrl(data.mediaUrl) ?? '';
 }
 
+export interface ApplyLocalMediaProbeOptions {
+  /** Backfill missing sha256 digests onto already-healthy nodes (false by default so opening legacy workspaces stays read-only). */
+  backfillDigest?: boolean;
+}
+
 export function applyLocalMediaProbe<T extends { data?: Record<string, unknown> }>(
   nodes: T[],
   items: LocalMediaProbeItem[],
+  opts: ApplyLocalMediaProbeOptions = {},
 ): T[] {
   const byPath = new Map(items.map((item) => [item.path, item]));
+  const allowBackfill = opts.backfillDigest === true;
   return nodes.map((node) => {
     const rawData = node.data && typeof node.data === 'object' ? node.data : undefined;
     if (!rawData) return node;
@@ -595,11 +602,11 @@ export function applyLocalMediaProbe<T extends { data?: Record<string, unknown> 
         mutated = true;
       }
       const hitDigest = normalizeSha256(hit.sha256);
-      if (hitDigest && normalizeSha256(data.sha256) !== hitDigest) {
+      if (allowBackfill && hitDigest && normalizeSha256(data.sha256) !== hitDigest) {
         data.sha256 = hitDigest;
         mutated = true;
       }
-      if (hitDigest && Array.isArray(data.mediaAssets)) {
+      if (allowBackfill && hitDigest && Array.isArray(data.mediaAssets)) {
         let assetsMutated = false;
         const nextAssets = data.mediaAssets.map((asset) => {
           if (!asset || typeof asset !== 'object' || Array.isArray(asset)) return asset;
@@ -750,10 +757,16 @@ export function collectRelinkableMediaTargets(
   return targets;
 }
 
+export interface ApplyWorkspaceMediaRelinkOptions {
+  /** Backfill missing relPath/sha256 metadata onto already-healthy nodes on status === 'ok' (false by default so opening legacy workspaces stays read-only). */
+  backfillMetadata?: boolean;
+}
+
 export function applyWorkspaceMediaRelink<T extends { id?: unknown; data?: Record<string, unknown> }>(
   nodes: T[],
   items: WorkspaceMediaRelinkItem[],
   workspaceId: string,
+  opts: ApplyWorkspaceMediaRelinkOptions = {},
 ): T[] {
   const byNodeId = new Map<string, WorkspaceMediaRelinkItem>();
   for (const item of items) {
@@ -762,6 +775,7 @@ export function applyWorkspaceMediaRelink<T extends { id?: unknown; data?: Recor
     }
   }
   if (byNodeId.size === 0) return nodes;
+  const allowBackfill = opts.backfillMetadata === true;
 
   return nodes.map((node) => {
     if (!node || typeof node.id !== 'string') return node;
@@ -792,11 +806,11 @@ export function applyWorkspaceMediaRelink<T extends { id?: unknown; data?: Recor
       }
       const rel = normalizeSafeRelPath(hit.relativePath ?? hit.relPath);
       const sha256 = normalizeSha256(hit.sha256);
-      if (rel) {
+      if (allowBackfill && rel) {
         if (data.relativePath !== rel) { data.relativePath = rel; mutated = true; }
         if (data.relPath !== rel) { data.relPath = rel; mutated = true; }
       }
-      if (sha256 && normalizeSha256(data.sha256) !== sha256) {
+      if (allowBackfill && sha256 && normalizeSha256(data.sha256) !== sha256) {
         data.sha256 = sha256;
         mutated = true;
       }
@@ -804,7 +818,7 @@ export function applyWorkspaceMediaRelink<T extends { id?: unknown; data?: Recor
         data.mediaUrl = hit.mediaUrl ?? projectFileMediaUrl(workspaceId, rel, sha256 ?? normalizeSha256(data.sha256));
         mutated = true;
       }
-      if ((rel || sha256) && Array.isArray(data.mediaAssets)) {
+      if (allowBackfill && (rel || sha256) && Array.isArray(data.mediaAssets)) {
         let assetsMutated = false;
         const nextAssets = data.mediaAssets.map((asset) => {
           if (!asset || typeof asset !== 'object' || Array.isArray(asset)) return asset;
@@ -838,6 +852,11 @@ export function applyWorkspaceMediaRelink<T extends { id?: unknown; data?: Recor
       if (!rel) return node;
       const sha256 = normalizeSha256(hit.sha256) ?? normalizeSha256(rawData.sha256);
       const nextUrl = hit.mediaUrl ?? projectFileMediaUrl(workspaceId, rel, sha256);
+      const isGenerateNode = rawData.nodeKind === 'generate'
+        || (rawData.nodeKind !== 'import'
+          && typeof rawData.selectedTool === 'string'
+          && rawData.selectedTool.trim() !== ''
+          && rawData.selectedTool.trim() !== 'import');
       const data: Record<string, unknown> = { ...rawData };
       delete data.realPath;
       delete data.real_path;
@@ -847,8 +866,10 @@ export function applyWorkspaceMediaRelink<T extends { id?: unknown; data?: Recor
       delete data.probeStatus;
       data.status = 'ready';
       data.isMissing = false;
-      data.nodeKind = 'import';
-      data.selectedTool = 'import';
+      if (!isGenerateNode) {
+        data.nodeKind = 'import';
+        data.selectedTool = 'import';
+      }
       data.relativePath = rel;
       data.relPath = rel;
       data.mediaUrl = nextUrl;
@@ -859,7 +880,7 @@ export function applyWorkspaceMediaRelink<T extends { id?: unknown; data?: Recor
         data.sizeBytes = hit.sizeBytes;
         data.fileSize = hit.sizeBytes;
       }
-      if (typeof hit.name === 'string' && hit.name.trim()) {
+      if (!isGenerateNode && typeof hit.name === 'string' && hit.name.trim()) {
         data.originalName = hit.name.trim();
         data.content = hit.name.trim();
       }

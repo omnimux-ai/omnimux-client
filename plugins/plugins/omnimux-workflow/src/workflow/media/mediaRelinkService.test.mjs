@@ -578,5 +578,101 @@ test('POST /omnimux-workflow/api/workspaces/:id/media/relink enforces auth, same
     assert.equal(body.items[0].relPath, 'moved/rebound.png');
     assert.equal(body.items[0].sha256, SHA_A);
     assert.equal(body.workspace.version, 2);
+
+    // Repeating apply=true as a no-op must not bump version when expectedVersion matches latest.
+    const noopRes = new FakeRes();
+    await canonical.handler(
+      makeJsonReq({ url: relinkUrl, body: { apply: true, expectedVersion: 2 } }),
+      noopRes,
+      peerOk,
+    );
+    assert.equal(noopRes.status, 200);
+    assert.equal(noopRes.json().workspace.version, 2);
+
+    // Passing a stale expectedVersion on apply=true still returns 409 conflict even when no nodes changed.
+    const conflictRes = new FakeRes();
+    await canonical.handler(
+      makeJsonReq({ url: relinkUrl, body: { apply: true, expectedVersion: 1 } }),
+      conflictRes,
+      peerOk,
+    );
+    assert.equal(conflictRes.status, 409);
   }
+});
+
+test('mediaRelinkService hardens Phase 1/2 path segments, binary MIME verification, BOM+comment markup heads, and BFS sibling traversal across depth limits', async (t) => {
+  const env = setupWorkspaceFixture(t);
+
+  // 1. Blocked directory/dotfile segments must be refused even in Phase 1 (direct rel) & Phase 2 (ledger).
+  const gitImg = join(env.projectRoot, '.git', 'objects', 'secret.png');
+  const envImg = join(env.projectRoot, 'config', '.env.prod.png');
+  mkdirSync(join(env.projectRoot, '.git', 'objects'), { recursive: true });
+  mkdirSync(join(env.projectRoot, 'config'), { recursive: true });
+  mkdirSync(join(env.projectRoot, 'assets'), { recursive: true });
+  writeFileSync(gitImg, PNG_A);
+  writeFileSync(envImg, PNG_B);
+
+  const hardenedService = createMediaRelinkService({
+    store: env.store,
+    assetsStore: {
+      get: () => ({
+        items: [{ id: 'ast-env', relative_path: 'config/.env.prod.png', sha256: SHA_B }],
+      }),
+    },
+    resolveAssetsRoot: env.resolveAssetsRoot,
+  });
+
+  // 2. Fake binary payloads & UTF-8 BOM + comment-prefixed script / UTF-16 BOM payloads must be rejected.
+  const fakePngPayload = Buffer.from('not-actually-a-png-header');
+  const fakePngSha = createHash('sha256').update(fakePngPayload).digest('hex');
+  writeFileSync(join(env.projectRoot, 'assets', 'fake.png'), fakePngPayload);
+
+  const bomCommentScript = Buffer.concat([
+    Buffer.from([0xef, 0xbb, 0xbf]),
+    Buffer.from('  <!-- leading comment --><script>alert(1)</script>', 'utf8'),
+  ]);
+  const bomCommentSha = createHash('sha256').update(bomCommentScript).digest('hex');
+  writeFileSync(join(env.projectRoot, 'assets', 'bom-script.txt'), bomCommentScript);
+
+  const utf16BomText = Buffer.concat([
+    Buffer.from([0xff, 0xfe]),
+    Buffer.from('<script>alert(2)</script>', 'utf16le'),
+  ]);
+  const utf16Sha = createHash('sha256').update(utf16BomText).digest('hex');
+  writeFileSync(join(env.projectRoot, 'assets', 'utf16.md'), utf16BomText);
+
+  const blockedRes = await hardenedService.relinkWorkspaceMedia(env.workspaceId, {
+    targets: [
+      { nodeId: 'p1-git', relPath: '.git/objects/secret.png', sha256: SHA_A, sizeBytes: PNG_A.length, materialType: 'image' },
+      { nodeId: 'p2-env', relPath: 'assets/missing-b.png', sha256: SHA_B, sizeBytes: PNG_B.length, materialType: 'image' },
+      { nodeId: 'fake-bin', relPath: 'assets/fake.png', sha256: fakePngSha, sizeBytes: fakePngPayload.length, materialType: 'image' },
+      { nodeId: 'bom-txt', relPath: 'assets/bom-script.txt', sha256: bomCommentSha, sizeBytes: bomCommentScript.length, materialType: 'text' },
+      { nodeId: 'u16-md', relPath: 'assets/utf16.md', sha256: utf16Sha, sizeBytes: utf16BomText.length, materialType: 'text' },
+    ],
+  });
+  for (const item of blockedRes.items) {
+    assert.equal(item.status, 'missing', `expected blocked candidate ${item.nodeId} to remain missing`);
+  }
+
+  // 3. Hitting maxDepth in an earlier subtree (`a/deep/nested`) must NOT abort scanning shallower sibling (`zzz/found.png`).
+  mkdirSync(join(env.projectRoot, 'a', 'deep', 'nested'), { recursive: true });
+  mkdirSync(join(env.projectRoot, 'zzz'), { recursive: true });
+  const deepTarget = join(env.projectRoot, 'zzz', 'found.png');
+  writeFileSync(deepTarget, PNG_C);
+
+  const boundedService = createMediaRelinkService({
+    store: env.store,
+    assetsStore: env.assetsStore,
+    resolveAssetsRoot: (id) => (id === env.workspaceId ? { path: env.projectRoot } : null),
+    bounds: { maxDepth: 1 },
+  });
+  const siblingRes = await boundedService.relinkWorkspaceMedia(env.workspaceId, {
+    targets: [
+      { nodeId: 'sibling-hit', relPath: 'gone/old.png', sha256: SHA_C, sizeBytes: PNG_C.length, materialType: 'image' },
+    ],
+  });
+  assert.equal(siblingRes.relinkedCount, 1);
+  assert.equal(siblingRes.truncated, false);
+  assert.equal(siblingRes.items[0].status, 'relinked');
+  assert.equal(siblingRes.items[0].relPath, 'zzz/found.png');
 });

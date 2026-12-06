@@ -1351,3 +1351,63 @@ test('PM name precedence: node label → current title → originalName → asse
     }
   }
 });
+
+test('planImportNodeFill clears stale relPath/sha256 when replacing with an external local file and keeps new metadata for project drafts', () => {
+  const prevDigest = 'd'.repeat(64);
+  const nextDigest = 'e'.repeat(64);
+  const existing = materialNode('target', 'image');
+  Object.assign(existing.data, {
+    nodeKind: 'import',
+    selectedTool: 'import',
+    relativePath: 'assets/imported/previous.png',
+    relPath: 'assets/imported/previous.png',
+    sha256: prevDigest,
+    assetId: 'ast-old',
+    realPath: '/Users/me/stale.png',
+    real_path: '/Users/me/stale.png',
+  });
+
+  // Replacing with an external LocalFileDraft without digest/relPath must wipe stale fields on shallow merge.
+  const localPlan = planImportNodeFill({
+    nodes: [existing],
+    targetNodeId: existing.id,
+    files: [
+      { id: 'f-ext', name: 'replacement.png', mime: 'image/png', size: 12, realPath: '/Users/me/replacement.png', materialType: 'image' },
+    ],
+  });
+  const localPatched = planCanvasInputMutation({ nodes: [existing], edges: [] }, { nodePatches: localPlan.nodePatches });
+  const localNode = localPatched.nodes[0];
+  assert.equal(localNode.data.realPath, '/Users/me/replacement.png');
+  assert.equal(localNode.data.relativePath, undefined);
+  assert.equal(localNode.data.relPath, undefined);
+  assert.equal(localNode.data.sha256, undefined);
+  assert.equal(localNode.data.assetId, undefined);
+  assert.equal(localNode.data.real_path, undefined);
+
+  // Replacing with a ProjectFileDraft preserves new relativePath/relPath/sha256/assetId and clears stale realPath.
+  const projectPlan = planImportNodeFill({
+    nodes: [existing],
+    targetNodeId: existing.id,
+    files: [
+      {
+        id: 'f-proj',
+        name: 'library.png',
+        mime: 'image/png',
+        size: 64,
+        workspaceId: 'ws-test',
+        relativePath: 'assets/imported/library.png',
+        assetId: 'ast-new',
+        sha256: nextDigest,
+        materialType: 'image',
+      },
+    ],
+  });
+  const projPatched = planCanvasInputMutation({ nodes: [existing], edges: [] }, { nodePatches: projectPlan.nodePatches });
+  const projNode = projPatched.nodes[0];
+  assert.equal(projNode.data.realPath, undefined);
+  assert.equal(projNode.data.real_path, undefined);
+  assert.equal(projNode.data.relativePath, 'assets/imported/library.png');
+  assert.equal(projNode.data.relPath, 'assets/imported/library.png');
+  assert.equal(projNode.data.sha256, nextDigest);
+  assert.equal(projNode.data.assetId, 'ast-new');
+});
