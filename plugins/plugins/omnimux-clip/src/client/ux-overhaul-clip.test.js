@@ -12,11 +12,17 @@ describe('UX overhaul regression: omnimux-clip', () => {
   it('ClipStage exports ClipErrorBoundary with theme tokens and OpenReelStudioTab wraps OpenReelApp', () => {
     const stage = read('./ClipStage.jsx')
     const studio = read('./OpenReelStudioTab.jsx')
+    const editor = read('./OpenReelEditor.jsx')
     assert.match(stage, /export class ClipErrorBoundary/)
     assert.doesNotMatch(stage, /#111113|#ffffff/)
     assert.match(stage, /<details[\s\S]*查看技术详情/)
     assert.match(studio, /import \{ ClipErrorBoundary \} from '\.\/ClipStage\.jsx'/)
-    assert.match(studio, /<ClipErrorBoundary>[\s\S]*?<OpenReelApp/)
+    for (const entry of [stage, studio]) {
+      assert.doesNotMatch(entry, /openreel\/web\/App/)
+      assert.match(entry, /<ClipErrorBoundary>\s*<OpenReelEditor\b/)
+    }
+    assert.match(editor, /lazy\(\(\) => import\('\.\/openreel\/web\/App\.tsx'\)/)
+    assert.match(editor, /<Suspense fallback=\{fallback\}>\s*<OpenReelApp\b/)
   })
 
   it('RecentProjects requires inline confirmation before clearing saves, persists removal via clearProjectSaves, and keeps failures loud', () => {
