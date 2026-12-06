@@ -15,13 +15,13 @@ import { executionProfileFromContract, isExecutionProfileComplete, mergeExecutio
 
 export const GATEWAY_CONTRACT_SCHEMA_VERSION = '2.0'
 
-const OPENAI_VIDEO_OPERATIONS = new Set(['text_to_video', 'first_frame', 'video_multi_ref'])
+const OPENAI_VIDEO_OPERATIONS = new Set(['text_to_video', 'first_frame', 'first_last_frame', 'video_multi_ref'])
 const NATIVE_VIDEO_OPERATIONS = new Set([
-  ...OPENAI_VIDEO_OPERATIONS, 'first_last_frame', 'end_frame', 'video_edit', 'video_extend',
+  ...OPENAI_VIDEO_OPERATIONS, 'end_frame', 'video_edit', 'video_extend',
   'document_to_video', 'webpage_to_video',
 ])
-const OPENAI_VIDEO_PARAMETERS = new Set(['duration', 'aspectRatio', 'outputFormat'])
-const NATIVE_VIDEO_PARAMETERS = new Set([...OPENAI_VIDEO_PARAMETERS, 'resolution', 'sound'])
+const OPENAI_VIDEO_PARAMETERS = new Set(['duration', 'aspectRatio', 'resolution', 'outputFormat'])
+const NATIVE_VIDEO_PARAMETERS = new Set([...OPENAI_VIDEO_PARAMETERS, 'sound'])
 
 /** Gateway operation ids that have a local historical name on some models. */
 const GATEWAY_OPERATION_ALIASES = Object.freeze({
@@ -616,24 +616,94 @@ function toLocalOperation(gatewayOperation, localModel, profiles, family, option
   return { operation, adapterSupported }
 }
 
+const INHERITED_MEDIA_LIMIT_NUMERIC_KEYS = [
+  'maxSizeMb',
+  'minDurationSec',
+  'maxDurationSec',
+  'totalMinDurationSec',
+  'totalMaxDurationSec',
+  'combinedOutputMaxDurationSec',
+]
+const INHERITED_MEDIA_LIMIT_BOOLEAN_KEYS = ['maxSizeExclusive', 'totalMinExclusive', 'totalMaxExclusive']
+
 function transportConsumesSlot(operation, protocol, input) {
   if (input.type === 'text') return input.slot === 'prompt'
   const { id } = operation
   if (input.type === 'image') {
     if (input.role === 'first_frame') return input.max === 1 && (id === 'first_frame' || id === 'first_last_frame')
-    if (input.role === 'last_frame') return input.max === 1 && (id === 'end_frame' || id === 'first_last_frame')
+    if (input.role === 'last_frame') return input.max === 1 && (id === 'first_last_frame' || (protocol === 'video_generations' && id === 'end_frame'))
+    return input.role === 'reference' && (id === 'video_multi_ref'
+      || (protocol === 'video_generations' && (id === 'video_edit' || id === 'video_extend')))
+  }
+  if (input.type === 'video') {
+    if (input.role === 'reference') {
+      return id === 'video_multi_ref' || (protocol === 'video_generations' && id === 'video_edit')
+    }
+    return protocol === 'video_generations' && input.role === 'source' && (id === 'video_edit' || id === 'video_extend')
+  }
+  if (input.type === 'audio') {
     return input.role === 'reference' && (id === 'video_multi_ref'
       || (protocol === 'video_generations' && (id === 'video_edit' || id === 'video_extend')))
   }
   if (protocol !== 'video_generations') return false
-  if (input.type === 'video') return input.role === 'reference'
-    ? (id === 'video_multi_ref' || id === 'video_edit')
-    : (input.role === 'source' && (id === 'video_edit' || id === 'video_extend'))
-  if (input.type === 'audio') return input.role === 'reference'
-    && (id === 'video_multi_ref' || id === 'video_edit' || id === 'video_extend')
   if (input.type === 'document') return (id === 'document_to_video' && (input.role === 'document' || input.slot === 'file_url'))
     || (id === 'webpage_to_video' && (input.role === 'webpage' || input.slot === 'link_url'))
   return false
+}
+
+/**
+ * Fill missing upload caps and output formats on a group variant from the
+ * model-level contract operation without loosening cardinality, roles, or
+ * parameters that the variant owns.
+ *
+ * @param {Record<string, unknown>} rawVariant
+ * @param {unknown} contractOperations
+ * @returns {Record<string, unknown>}
+ */
+function inheritVariantMediaLimits(rawVariant, contractOperations) {
+  const variantId = text(rawVariant.id)
+  const contractOp = array(contractOperations).find((op) => op && typeof op === 'object' && text(op.id) === variantId)
+  if (!contractOp || typeof contractOp !== 'object') return rawVariant
+
+  const contractOutput = object(contractOp.output)
+  const variantOutput = object(rawVariant.output)
+  const output = array(variantOutput.formats).length === 0 && array(contractOutput.formats).length > 0
+    ? { ...variantOutput, formats: [...contractOutput.formats] }
+    : rawVariant.output
+
+  const contractInputs = array(contractOp.inputs).filter((entry) => entry && typeof entry === 'object')
+  const inputs = array(rawVariant.inputs).map((entry) => {
+    if (!entry || typeof entry !== 'object') return entry
+    const rawInput = /** @type {Record<string, unknown>} */ (entry)
+    const slot = text(rawInput.slot)
+    const role = text(rawInput.role) || (slot === 'prompt' ? 'prompt' : 'reference')
+    const type = normalizeInputType(text(rawInput.type))
+    const matched = (slot ? contractInputs.find((candidate) => text(candidate.slot) === slot) : undefined)
+      ?? contractInputs.find((candidate) => {
+        const cSlot = text(candidate.slot)
+        const cRole = text(candidate.role) || (cSlot === 'prompt' ? 'prompt' : 'reference')
+        return cRole === role && normalizeInputType(text(candidate.type)) === type
+      })
+    if (!matched) return rawInput
+    /** @type {Record<string, unknown>} */
+    const enriched = { ...rawInput }
+    if (array(rawInput.allowedMimes).length === 0 && array(matched.allowedMimes).length > 0) {
+      enriched.allowedMimes = [...matched.allowedMimes]
+    }
+    for (const key of INHERITED_MEDIA_LIMIT_NUMERIC_KEYS) {
+      if (enriched[key] === undefined && typeof matched[key] === 'number') enriched[key] = matched[key]
+    }
+    for (const key of INHERITED_MEDIA_LIMIT_BOOLEAN_KEYS) {
+      if (enriched[key] === undefined && typeof matched[key] === 'boolean') enriched[key] = matched[key]
+    }
+    return enriched
+  })
+
+  return {
+    ...rawVariant,
+    output,
+    inputs,
+  }
 }
 
 /** A view and its guard consume the same complete operation variants. */
@@ -654,7 +724,8 @@ function effectiveVideoOperations(groups, profiles, contract) {
         supportedParameters.has(PARAMETER_NAME_MAP[parameter?.name] ?? parameter?.name)
         && ['enum', 'integer', 'number', 'boolean', 'string'].includes(parameter?.type))
       if (array(raw.parameters).some((parameter) => parameter?.required === true && !parameters.includes(parameter))) return []
-      const mapped = toLocalOperation({ ...raw, parameters }, null, profiles, 'video', {
+      const enriched = inheritVariantMediaLimits(raw, contract.operations)
+      const mapped = toLocalOperation({ ...enriched, parameters }, null, profiles, 'video', {
         effective: true, gatewayProtocol: protocol,
       })?.operation
       if (!mapped?.listed || mapped.inputs.length !== raw.inputs.length
@@ -734,7 +805,8 @@ function toRuntimeModel(snapshotModel, localModel, profiles, snapshotBrands = {}
 
   const id = text(snapshotModel.id) || text(contract.model_id)
   if (!id) return null
-  const displayName = text(snapshotModel.displayName)
+  const rawDisplayName = text(snapshotModel.displayName)
+  const explicitDisplayName = rawDisplayName && rawDisplayName !== id ? rawDisplayName : ''
   const listedOperations = operations.filter((operation) => operation.listed).map((operation) => operation.id)
   const parameters = modelParameterSchema(operations, contract)
   const localParameters = localModel?.parameters && typeof localModel.parameters === 'object'
@@ -749,7 +821,7 @@ function toRuntimeModel(snapshotModel, localModel, profiles, snapshotBrands = {}
   const executionProfile = mergeExecutionProfiles(localModel?.executionProfile, executionProfileFromContract(contract))
   const model = {
     id,
-    label: (effectiveVideo && displayName) || text(localModel?.label) || (displayName && displayName !== id ? displayName : humanizeId(id)),
+    label: (effectiveVideo && explicitDisplayName) || text(localModel?.label) || explicitDisplayName || humanizeId(id),
     ...(text(localModel?.family) ? { family: text(localModel.family) } : { family }),
     ...(brand.brandId ? { brandId: brand.brandId } : {}),
     ...(brand.brandName ? { brandName: brand.brandName } : {}),

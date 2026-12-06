@@ -10,6 +10,27 @@ export const SLOT_ALIASES = Object.freeze({
   last_frame_image: Object.freeze(['last_frame']),
 })
 
+const MIME_ALIASES = Object.freeze({
+  'audio/mp3': 'audio/mpeg',
+  'audio/x-wav': 'audio/wav',
+  'audio/x-m4a': 'audio/m4a',
+  'image/jpg': 'image/jpeg',
+  'video/mov': 'video/quicktime',
+})
+
+/**
+ * Normalize legacy MIME spellings onto their canonical IANA media types
+ * without trimming whitespace.
+ * @param {string} mime
+ * @returns {string}
+ */
+function canonicalMime(mime) {
+  const lower = mime.toLowerCase()
+  return Object.prototype.hasOwnProperty.call(MIME_ALIASES, lower)
+    ? MIME_ALIASES[/** @type {keyof typeof MIME_ALIASES} */ (lower)]
+    : lower
+}
+
 /**
  * Returns candidate slot aliases for singular/plural and frame naming compatibility.
  * @param {string} [slotName]
@@ -68,8 +89,8 @@ export function validateAssetAgainstSlot(asset, slot) {
     // Known MIME must be on the allow-list. Unknown MIME is not metadata_unknown
     // (that code is reserved for size/duration ceilings); callers that need
     // strict MIME may pass mime explicitly.
-    const normalized = asset.mime.toLowerCase()
-    const ok = allowed.some((m) => String(m).toLowerCase() === normalized)
+    const normalized = canonicalMime(asset.mime)
+    const ok = allowed.some((m) => canonicalMime(String(m)) === normalized)
     if (!ok) {
       return {
         ok: false,

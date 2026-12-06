@@ -14,6 +14,7 @@ import {
   serializeSnapshot,
   snapshotContentDigest,
   snapshotDigest,
+  snapshotPresentationDigest,
 } from './snapshot.js'
 
 const FIXTURES = new URL('./fixtures/', import.meta.url)
@@ -239,5 +240,81 @@ describe('pricing billing expression', () => {
   it('does not flag the limitation when at least one row carries groups', () => {
     const { snapshot } = normalizePricingPayload({ data: [{ id: 'm1' }, { id: 'm2', enable_groups: ['default'] }] })
     assert.deepEqual(snapshot.coverage.limitations, [])
+  })
+})
+
+describe('billing_quote normalization, digest boundary, and display_name fallback', () => {
+  it('normalizes all 5 billing_quote kinds, keeps fixed(0), and drops malformed quotes fail-closed', () => {
+    const { snapshot, issues } = normalizePricingPayload({
+      data: [
+        {
+          model_name: 'm-fixed-zero',
+          enable_groups: ['default'],
+          billing_quote: { kind: 'fixed', unit: 'request', base_usd: 0, groups: { default: { ratio: 1, unit_usd: 0 } } },
+        },
+        {
+          model_name: 'm-linear',
+          enable_groups: ['default'],
+          billing_quote: { kind: 'linear', unit: 'second', quantity_field: 'seconds', base_usd: 0.8, groups: { default: { ratio: 0.5, unit_usd: 0.4 } } },
+        },
+        {
+          model_name: 'm-tiered',
+          enable_groups: ['default'],
+          billing_quote: {
+            kind: 'tiered', unit: 'image', quantity_field: 'image_count', dimensions: ['resolution'],
+            tiers: [{ tier: '1k', when: { resolution: '1K' }, base_usd: 0.01 }],
+            groups: { default: { ratio: 1, tiers: [{ tier: '1k', when: { resolution: '1K' }, unit_usd: 0.01 }] } },
+          },
+        },
+        {
+          model_name: 'm-token',
+          enable_groups: ['default'],
+          billing_quote: {
+            kind: 'token', unit: '1m_tokens', token_rates: { input_usd_per_1m: 3, output_usd_per_1m: 15 },
+            groups: { default: { ratio: 1, token_rates: { input_usd_per_1m: 3, output_usd_per_1m: 15 } } },
+          },
+        },
+        {
+          model_name: 'm-dynamic',
+          enable_groups: ['default'],
+          billing_quote: { kind: 'dynamic', groups: { default: { ratio: 1 } } },
+        },
+        {
+          model_name: 'm-bad',
+          enable_groups: ['default'],
+          billing_quote: { kind: 'tiered', unit: 'second', tiers: [] },
+        },
+      ],
+    })
+    assert.deepEqual(issues, [{ code: 'invalid-billing-quote', detail: 'm-bad' }])
+    const byId = Object.fromEntries(snapshot.models.map((m) => [m.id, m]))
+    assert.equal(byId['m-fixed-zero'].billingQuote.base_usd, 0)
+    assert.equal(byId['m-fixed-zero'].billingQuote.groups.default.unit_usd, 0)
+    assert.equal(byId['m-linear'].billingQuote.kind, 'linear')
+    assert.equal(byId['m-tiered'].billingQuote.tiers[0].when.resolution, '1K')
+    assert.equal(byId['m-token'].billingQuote.token_rates.output_usd_per_1m, 15)
+    assert.equal(byId['m-dynamic'].billingQuote.kind, 'dynamic')
+    assert.equal(byId['m-bad'].billingQuote, undefined)
+  })
+
+  it('omits displayName when absent or equal to id, and decouples billingQuote from snapshotContentDigest', () => {
+    const first = normalizePricingPayload({
+      data: [{
+        model_name: 'seedance-2-5',
+        enable_groups: ['default'],
+        billing_quote: { kind: 'linear', unit: 'second', base_usd: 0.8, groups: { default: { ratio: 1, unit_usd: 0.8 } } },
+      }],
+    }).snapshot
+    assert.equal(Object.hasOwn(first.models[0], 'displayName'), false)
+
+    const sameIdDisplay = normalizePricingPayload({
+      data: [{ model_name: 'seedance-2-5', display_name: 'seedance-2-5', enable_groups: ['default'] }],
+    }).snapshot
+    assert.equal(Object.hasOwn(sameIdDisplay.models[0], 'displayName'), false)
+
+    const second = structuredClone(first)
+    second.models[0].billingQuote.groups.default.unit_usd = 0.9
+    assert.equal(snapshotContentDigest(first), snapshotContentDigest(second))
+    assert.notEqual(snapshotPresentationDigest(first), snapshotPresentationDigest(second))
   })
 })

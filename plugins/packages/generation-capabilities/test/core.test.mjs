@@ -48,6 +48,18 @@ test('MIME case comparison, unknown MIME and target alias role override stay leg
   assert.deepEqual(validateAssetAgainstSlot({ ...image, mime: undefined }, slot), { ok: true })
   assert.equal(validateAssetAgainstSlot({ ...image, mime: 'image/' }, slot).rejection.code, 'mime_unsupported')
   assert.equal(validateAssetAgainstSlot({ ...image, mime: ' image/png ' }, slot).rejection.code, 'mime_unsupported')
+  assert.deepEqual(validateAssetAgainstSlot(
+    { type: 'audio', role: 'reference', mime: 'audio/mp3', sizeBytes: 1024 },
+    { slot: 'reference_audios', type: 'audio', role: 'reference', allowedMimes: ['audio/wav', 'audio/mpeg'], maxSizeMb: 15 },
+  ), { ok: true })
+  assert.deepEqual(validateAssetAgainstSlot(
+    { type: 'audio', role: 'reference', mime: 'audio/mpeg', sizeBytes: 1024 },
+    { slot: 'reference_audios', type: 'audio', role: 'reference', allowedMimes: ['audio/mp3', 'audio/wav'], maxSizeMb: 15 },
+  ), { ok: true })
+  assert.equal(validateAssetAgainstSlot(
+    { type: 'audio', role: 'reference', mime: 'audio/ogg', sizeBytes: 1024 },
+    { slot: 'reference_audios', type: 'audio', role: 'reference', allowedMimes: ['audio/wav', 'audio/mpeg'], maxSizeMb: 15 },
+  ).rejection.code, 'mime_unsupported')
   assert.deepEqual(validateAssetAgainstSlot({ ...image, role: 'last_frame', targetSlot: 'reference_image' }, slot), { ok: true })
   assert.equal(validateAssetAgainstSlot({ ...image, role: 'last_frame' }, slot).rejection.code, 'role_conflict')
   assert.equal(validateAssetAgainstSlot({ ...image, type: 'video' }, slot).rejection.code, 'asset_type_mismatch')

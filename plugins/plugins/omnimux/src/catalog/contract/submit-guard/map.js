@@ -520,9 +520,10 @@ export function mapValidatedPlanToVendor(args) {
   if (!checked.ok) return checked
   vendor = checked.body
 
-  const hasFrameFamily = Array.isArray(vendor.image_with_roles)
-    && vendor.image_with_roles.some((row) => row?.role === 'first_frame' || row?.role === 'last_frame')
-  const hasReferenceFamily = ['image_urls', 'video_urls', 'audio_urls', 'file_url', 'link_url']
+  const hasFrameFamily = (Array.isArray(vendor.image_with_roles)
+    && vendor.image_with_roles.some((row) => row?.role === 'first_frame' || row?.role === 'last_frame'))
+    || (profileId === 'videoGenerate' && typeof vendor.image === 'string')
+  const hasReferenceFamily = ['images', 'image_urls', 'video_urls', 'audio_urls', 'file_url', 'link_url']
     .some((field) => vendor[field] !== undefined)
   if (hasFrameFamily && hasReferenceFamily) {
     return { ok: false, code: GUARD_CODES.VENDOR_FIELD_FORBIDDEN, message: 'frame inputs and reference inputs must not coexist', profileId }

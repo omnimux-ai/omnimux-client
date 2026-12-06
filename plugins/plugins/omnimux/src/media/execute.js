@@ -838,7 +838,8 @@ function assertEffectiveVideoRouteCurrent(route, plannedCatalog) {
   if (!latest?.effectiveVideo || latest.effectiveVideo.version !== planned?.effectiveVideo?.version
     || !getModelChannelGroups(route.modelId, current).some((line) => line.wireGroup === wireGroup)
     || snapshotGroupRatio(current, wireGroup) !== snapshotGroupRatio(plannedSnapshot, wireGroup)
-    || JSON.stringify(latest.billing) !== JSON.stringify(planned.billing)) {
+    || JSON.stringify(latest.billing) !== JSON.stringify(planned.billing)
+    || JSON.stringify(latest.billingQuote ?? null) !== JSON.stringify(planned.billingQuote ?? null)) {
     throw new OmnimuxError('unknown-group', '视频线路的能力、权限或价格已变更，请重新选择后生成')
   }
   return view
