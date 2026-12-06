@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   Button,
   DropdownSelect,
@@ -75,6 +75,12 @@ export function AccountsMatrixTab({
     { value: 'archived', label: t('statusArchived') },
   ]
   const hasCustomGroups = groups.some((g) => g && g !== 'default') || groups.length > 1
+
+  useEffect(() => {
+    if (groupFilter !== 'all' && (!hasCustomGroups || !groups.includes(groupFilter))) {
+      setGroupFilter('all')
+    }
+  }, [groupFilter, hasCustomGroups, groups])
 
   const handleToggleAgent = async (account, nextValue) => {
     setBusyId(account.id)

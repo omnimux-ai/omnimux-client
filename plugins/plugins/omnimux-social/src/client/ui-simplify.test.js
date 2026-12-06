@@ -262,7 +262,7 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
     let createdProxy = null
     let createdProfile = null
     globalThis.fetch = createMockFetch({
-      groups: [],
+      groups: ['default'],
       onProxyUpsert: (body) => { createdProxy = body },
       onProfileUpsert: (body) => { createdProfile = body },
     })
@@ -275,11 +275,12 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       await flushUi()
 
       // 1. Header uses calm status dot instead of loud pill when running
-      assert.ok(host.querySelector('.omnimux-social-status-dot[data-tone="success"]'))
+      const headerDot = host.querySelector('header .omnimux-social-status-dot[data-tone="success"]')
+      assert.ok(headerDot && headerDot.textContent.includes(zh.statusRunning), 'header must use status dot when running')
 
-      // 2. Accounts tab uses summary strip (no StatBar), hides empty group dropdown, separates healthy pass vs warn badge
+      // 2. Accounts tab uses summary strip (no StatBar), hides default-only group dropdown, separates healthy pass vs warn badge
       assert.ok(host.querySelector('.omnimux-social-summary-strip'))
-      assert.equal(host.querySelector(`DropdownSelect[aria-label="${zh.colGroup}"]`), null)
+      assert.equal(host.querySelector(`[aria-label="${zh.colGroup}"]`), null, 'default-only groups must hide group DropdownSelect')
       const okCard = host.querySelector('[data-account-id="acc_ok"]')
       const warnCard = host.querySelector('[data-account-id="acc_warn"]')
       assert.ok(okCard && warnCard)
@@ -330,6 +331,15 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       const analyticsTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabAnalytics))
       await act(async () => { analyticsTab.click() })
       await flushUi()
+      assert.ok(host.querySelector(`[aria-label="${zh.anaColAccount}"]`), '2 active accounts across all platforms show account filter')
+      const platBtn = host.querySelector(`[aria-label="${zh.anaColPlatform}"]`)
+      await act(async () => { platBtn.click() })
+      await flushUi()
+      const ttMenuItem = [...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent.trim() === 'TikTok')
+      assert.ok(ttMenuItem)
+      await act(async () => { ttMenuItem.click() })
+      await flushUi()
+      assert.equal(host.querySelector(`[aria-label="${zh.anaColAccount}"]`), null, 'filtering to platform with 1 active account hides account filter')
       assert.ok(host.querySelector('.omnimux-social-card-compact'), 'Day-1 follower evolution without trend must use compact card')
       assert.ok(host.querySelector('details.omnimux-social-disclosure'), 'secondary strategy panels fold into <details>')
 
@@ -383,6 +393,65 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       }
       assert.equal(/\bunlock\b/i.test(en.teamLogin), false)
       assert.ok(STYLES.includes('position: sticky;\n  top: 0;\n  z-index: 20;'))
+      assert.ok(STYLES.includes('.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria-disabled="true"])'))
+      assert.ok(STYLES.includes('.omnimux-social-seg-btn[data-active="true"]:hover:not(:disabled):not([aria-disabled="true"])'))
+    } finally {
+      globalThis.fetch = prevFetch
+      act(() => { root.unmount() })
+      host.remove()
+    }
+  })
+
+  it('resets stale groupFilter when custom groups disappear on reload', async () => {
+    const prevFetch = globalThis.fetch
+    let phase = 1
+    globalThis.fetch = async (rawUrl) => {
+      const url = String(rawUrl)
+      if (url.endsWith('/overview')) {
+        return createMockFetch()('/overview')
+      }
+      if (url.includes('/accounts')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            groups: phase === 1 ? ['vip', 'default'] : ['default'],
+            accounts: [
+              { id: 'a1', platform: 'tiktok', handle: '@vip_acc', group: phase === 1 ? 'vip' : 'default', status: 'active', loginState: 'logged_in', consistency: { level: 'pass', score: 100 } },
+              { id: 'a2', platform: 'xhs', handle: '@base_acc', group: 'default', status: 'active', loginState: 'logged_in', consistency: { level: 'pass', score: 100 } },
+            ],
+          }),
+        }
+      }
+      return createMockFetch()(rawUrl)
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
+      await flushUi()
+
+      const groupBtn = host.querySelector(`[aria-label="${zh.colGroup}"]`)
+      assert.ok(groupBtn, 'custom groups show group DropdownSelect')
+      await act(async () => { groupBtn.click() })
+      await flushUi()
+      const vipItem = [...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent.trim() === 'vip')
+      assert.ok(vipItem)
+      await act(async () => { vipItem.click() })
+      await flushUi()
+      assert.equal(host.querySelectorAll('[data-account-id]').length, 1, 'filtered to single vip account')
+
+      phase = 2
+      const refreshBtn = host.querySelector('header button[aria-label="刷新"]')
+      assert.ok(refreshBtn, 'header refresh button reloads accounts')
+      await act(async () => { refreshBtn.click() })
+      await flushUi()
+
+      assert.equal(host.querySelector(`[aria-label="${zh.colGroup}"]`), null, 'hides group DropdownSelect after custom group removed')
+      assert.equal(host.querySelectorAll('[data-account-id]').length, 2, 'stale groupFilter resets to all so default accounts stay visible')
     } finally {
       globalThis.fetch = prevFetch
       act(() => { root.unmount() })
