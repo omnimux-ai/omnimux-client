@@ -12,8 +12,15 @@ import {
   getWorkspace,
   fetchCapabilities,
   probeLocalFiles,
+  relinkWorkspaceMedia,
 } from '../bridge/apiClient';
-import { applyLocalMediaProbe, collectRealPaths } from '../../shared/localMedia.ts';
+import {
+  applyLocalMediaProbe,
+  applyWorkspaceMediaRelink,
+  collectRealPaths,
+  collectRelinkableMediaTargets,
+  LOCAL_FILE_PROBE_LIMIT,
+} from '../../shared/localMedia.ts';
 import type { CapabilityCatalog } from '../../shared/api';
 import type { CanvasWorkspaceSnapshot } from '../../shared/canvasTypes';
 import {
@@ -109,13 +116,52 @@ export function useCanvasBoot(opts: UseCanvasBootOptions = {}) {
     async function probeAndPatchImportedMedia(): Promise<void> {
       const store = useCanvasStore.getState();
       const paths = collectRealPaths(store.nodes);
-      if (paths.length === 0) return;
-      const probed = await probeLocalFiles(paths);
-      if (cancelled || !probed.ok || !Array.isArray(probed.body.items)) return;
-      const next = applyLocalMediaProbe(store.nodes, probed.body.items);
-      const changed = next.some((node, index) => node !== store.nodes[index]);
+      if (paths.length > 0) {
+        const externalItems: import('../../shared/localMedia.ts').LocalMediaProbeItem[] = [];
+        for (let i = 0; i < paths.length; i += LOCAL_FILE_PROBE_LIMIT) {
+          const batch = paths.slice(i, i + LOCAL_FILE_PROBE_LIMIT);
+          const probed = await probeLocalFiles(batch);
+          if (cancelled) return;
+          if (probed.ok && Array.isArray(probed.body.items)) {
+            externalItems.push(...probed.body.items);
+          }
+        }
+        if (externalItems.length > 0) {
+          const live = useCanvasStore.getState();
+          const patchedExternal = applyLocalMediaProbe(live.nodes, externalItems);
+          const externalChanged = patchedExternal.some((node, index) => node !== live.nodes[index]);
+          if (externalChanged && !cancelled) {
+            live.setNodes(patchedExternal);
+          }
+        }
+      }
+
+      if (!targetWorkspaceId || cancelled) return;
+      const currentState = useCanvasStore.getState();
+      const relinkTargets = collectRelinkableMediaTargets(currentState.nodes, {
+        workspaceId: targetWorkspaceId,
+        includeMissingExternal: true,
+      });
+      if (relinkTargets.length === 0) return;
+
+      const relinkItems: import('../../shared/localMedia.ts').WorkspaceMediaRelinkItem[] = [];
+      for (let i = 0; i < relinkTargets.length; i += LOCAL_FILE_PROBE_LIMIT) {
+        const batch = relinkTargets.slice(i, i + LOCAL_FILE_PROBE_LIMIT);
+        const relinked = await relinkWorkspaceMedia(targetWorkspaceId, {
+          targets: batch,
+          apply: false,
+        });
+        if (cancelled) return;
+        if (relinked.ok && Array.isArray(relinked.body.items)) {
+          relinkItems.push(...relinked.body.items);
+        }
+      }
+      if (relinkItems.length === 0 || cancelled) return;
+      const latest = useCanvasStore.getState();
+      const repaired = applyWorkspaceMediaRelink(latest.nodes, relinkItems, targetWorkspaceId);
+      const changed = repaired.some((node, index) => node !== latest.nodes[index]);
       if (!changed || cancelled) return;
-      store.setNodes(next);
+      latest.setNodes(repaired);
     }
 
     const onCatalogUpdated = () => {
@@ -146,7 +192,9 @@ export function useCanvasBoot(opts: UseCanvasBootOptions = {}) {
           setBoot({ phase: 'ready', workspace: loaded.body.workspace });
           // 本地文件探测只是导入媒体的路径补丁：ready 之后再补，
           // 不阻塞首屏；失败也不回退已就绪的画布。
-          void probeAndPatchImportedMedia().catch(() => undefined);
+          void probeAndPatchImportedMedia().catch((err) => {
+            console.warn('[useCanvasBoot] imported media probe failed:', err instanceof Error ? err.message : String(err));
+          });
           return;
         }
         if (existingOnly || existingOnlyRef.current) {

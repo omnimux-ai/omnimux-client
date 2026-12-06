@@ -33,12 +33,14 @@ export function projectRelativePathFromMediaUrl(url: string, workspaceId?: strin
 
 /** Resolve browser media identities before a gateway consumes the input snapshot. */
 export function resolveExecutionMediaSource(
-  asset: { url?: string; path?: string; relativePath?: string },
+  asset: { url?: string; path?: string; relativePath?: string; relPath?: string },
   options: ExecutionMediaSourceOptions,
 ): string {
   const url = asset.url?.trim() ?? '';
   // Project identity takes precedence over an absolute path cached before a move.
-  const relativePath = asset.relativePath?.trim() || projectRelativePathFromMediaUrl(url, options.workspaceId);
+  const relativePath = asset.relativePath?.trim()
+    || asset.relPath?.trim()
+    || projectRelativePathFromMediaUrl(url, options.workspaceId);
   if (relativePath !== undefined) {
     if (!options.workspaceId || !options.resolveProjectFile) {
       throw new WorkflowStoreError('project-required', '输入素材需要可用的项目文件，请重新绑定项目');

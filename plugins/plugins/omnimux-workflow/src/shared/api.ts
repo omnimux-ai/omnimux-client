@@ -59,6 +59,9 @@ export const WORKFLOW_API_ROUTES = {
   /** GET: stream a project-relative file (Range 206). */
   workspaceFile: (id: string, rel: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${id}/file?rel=${encodeURIComponent(rel)}`,
+  /** POST: verify or self-heal relink workspace media files by relPath / sha256. */
+  workspaceMediaRelink: (id: string) =>
+    `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${id}/media/relink`,
   /** GET: alias of workspaceFile (`?workspace=&rel=`). */
   projectFile: `${WORKFLOW_ROUTE_PREFIX}/api/project-file`,
   /** GET: generation capability catalog (M3/M4 fills real data). */

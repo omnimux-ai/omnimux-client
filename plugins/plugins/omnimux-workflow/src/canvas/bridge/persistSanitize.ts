@@ -17,7 +17,16 @@ import type {
   SerializedCanvasEdge,
   SerializedCanvasNode,
 } from '../../shared/canvasTypes';
-import { isBlobUrl, looksAbsolutePath, preserveProjectFileMediaRevision } from '../../shared/localMedia.ts';
+import {
+  extractProjectFileRevisionDigest,
+  isBlobUrl,
+  isLocalFileUrl,
+  looksAbsolutePath,
+  normalizeSafeRelPath,
+  normalizeSha256,
+  preserveProjectFileMediaRevision,
+  projectFileMediaUrl,
+} from '../../shared/localMedia.ts';
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -45,34 +54,78 @@ function stripBlobStrings(value: unknown): void {
 }
 
 function sanitizeImportedMedia(data: Record<string, unknown>, workspaceId?: string): void {
-  const relativePath = typeof data.relativePath === 'string' ? data.relativePath.trim() : '';
-  if (relativePath) {
-    delete data.realPath;
-    delete data.real_path;
+  delete data.realPath;
+  delete data.real_path;
+
+  const rel = normalizeSafeRelPath(data.relativePath ?? data.relPath);
+  const explicitSha256 = normalizeSha256(data.sha256);
+
+  if (rel) {
+    data.relativePath = rel;
+    data.relPath = rel;
+    const preservedUrl = workspaceId
+      ? preserveProjectFileMediaRevision(workspaceId, rel, data.mediaUrl)
+      : undefined;
+    const effectiveSha256 = explicitSha256 ?? extractProjectFileRevisionDigest(preservedUrl);
+    if (effectiveSha256) {
+      data.sha256 = effectiveSha256;
+    } else {
+      delete data.sha256;
+    }
+
     if (workspaceId) {
-      data.mediaUrl = preserveProjectFileMediaRevision(workspaceId, relativePath, data.mediaUrl);
-    } else if (isBlobUrl(data.mediaUrl) || (typeof data.mediaUrl === 'string' && data.mediaUrl.includes('/api/local-file'))) {
+      data.mediaUrl = effectiveSha256
+        ? projectFileMediaUrl(workspaceId, rel, effectiveSha256)
+        : preservedUrl!;
+    } else if (isBlobUrl(data.mediaUrl) || isLocalFileUrl(data.mediaUrl)) {
       delete data.mediaUrl;
     }
+
     if (Array.isArray(data.mediaAssets)) {
       const cleaned = data.mediaAssets
         .map((asset) => {
           const row = asMediaAsset(asset);
           if (!row) return null;
-          row.relativePath = relativePath;
-          if (typeof data.assetId === 'string' && data.assetId) row.assetId = data.assetId;
-          if (workspaceId) row.url = preserveProjectFileMediaRevision(workspaceId, relativePath, row.url);
+          delete row.realPath;
+          delete row.real_path;
           if (typeof row.path === 'string' && looksAbsolutePath(row.path)) delete row.path;
           if (isBlobUrl(row.url)) delete row.url;
-          return row.url || row.relativePath ? row : null;
+          row.relativePath = rel;
+          row.relPath = rel;
+          if (typeof data.assetId === 'string' && data.assetId) row.assetId = data.assetId;
+          const rowPreserved = workspaceId
+            ? preserveProjectFileMediaRevision(workspaceId, rel, row.url)
+            : undefined;
+          const rowSha256 =
+            normalizeSha256(row.sha256)
+            ?? effectiveSha256
+            ?? extractProjectFileRevisionDigest(rowPreserved);
+          if (rowSha256) {
+            row.sha256 = rowSha256;
+          } else {
+            delete row.sha256;
+          }
+          if (workspaceId) {
+            row.url = rowSha256
+              ? projectFileMediaUrl(workspaceId, rel, rowSha256)
+              : rowPreserved!;
+          } else if (isLocalFileUrl(row.url)) {
+            delete row.url;
+          }
+          return row.url || row.relativePath || row.relPath || row.sha256 ? row : null;
         })
         .filter((row): row is Record<string, unknown> => row !== null);
       if (cleaned.length === 0) delete data.mediaAssets;
       else data.mediaAssets = cleaned;
     }
   } else {
-    delete data.realPath;
-    delete data.real_path;
+    delete data.relativePath;
+    delete data.relPath;
+    if (explicitSha256) {
+      data.sha256 = explicitSha256;
+    } else {
+      delete data.sha256;
+    }
     if (isBlobUrl(data.mediaUrl)) delete data.mediaUrl;
 
     if (Array.isArray(data.mediaAssets)) {
@@ -80,9 +133,25 @@ function sanitizeImportedMedia(data: Record<string, unknown>, workspaceId?: stri
         .map((asset) => {
           const row = asMediaAsset(asset);
           if (!row) return null;
+          delete row.realPath;
+          delete row.real_path;
           if (isBlobUrl(row.url)) delete row.url;
           if (typeof row.path === 'string' && looksAbsolutePath(row.path)) delete row.path;
-          return row.url || row.relativePath ? row : null;
+          const rowRel = normalizeSafeRelPath(row.relativePath ?? row.relPath);
+          if (rowRel) {
+            row.relativePath = rowRel;
+            row.relPath = rowRel;
+          } else {
+            delete row.relativePath;
+            delete row.relPath;
+          }
+          const rowSha256 = normalizeSha256(row.sha256) ?? explicitSha256;
+          if (rowSha256) {
+            row.sha256 = rowSha256;
+          } else {
+            delete row.sha256;
+          }
+          return row.url || row.relativePath || row.relPath || row.sha256 ? row : null;
         })
         .filter((row): row is Record<string, unknown> => row !== null);
       if (cleaned.length === 0) delete data.mediaAssets;

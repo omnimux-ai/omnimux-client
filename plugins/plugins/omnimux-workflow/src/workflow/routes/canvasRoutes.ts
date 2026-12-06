@@ -67,6 +67,8 @@ import { createWorkspaceRoutes } from './workspaceRoutes';
 import { createExecutionRoutes } from './executionRoutes';
 import { createAppExecutionRoutes } from './appRoutes.ts';
 import { createMediaRoutes } from './mediaRoutes';
+import { createMediaRelinkService } from '../media/mediaRelinkService.ts';
+import { createMediaRelinkRoutes } from './mediaRelinkRoutes.ts';
 import { createLocalFileRoutes } from './localFileRoutes';
 import { createProjectAssetsRoutes } from './projectAssetsRoutes';
 import { createAudioBytesRoutes, assertAudioRequestOrigin } from './audioBytesRoutes.ts';
@@ -107,6 +109,7 @@ export type {
 
 const STATUS_BY_CODE: Record<string, number> = {
   'invalid-json': 400,
+  'invalid-args': 400,
   'invalid-id': 400,
   'invalid-snapshot': 400,
   'name-required': 400,
@@ -188,6 +191,12 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
     getCatalog: async () => (await gateway.capabilities()) as import('../../shared/api').CapabilityCatalog,
   });
   const mediaRoutes = createMediaRoutes(mediaDir);
+  const mediaRelinkService = createMediaRelinkService({
+    store,
+    assetsStore,
+    resolveAssetsRoot,
+  });
+  const mediaRelinkRoutes = createMediaRelinkRoutes(mediaRelinkService);
   const localFileRoutes = createLocalFileRoutes({
     ...(picker ? { picker } : {}),
     getService: deps.getSeam,
@@ -320,6 +329,8 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
       if (fromDirector) return fromDirector;
       const fromTable = await Promise.resolve(tableRoutes.tryHandle(method, path, req));
       if (fromTable) return fromTable;
+      const fromMediaRelink = await Promise.resolve(mediaRelinkRoutes.tryHandle(method, path, req));
+      if (fromMediaRelink) return fromMediaRelink;
       const fromWorkspace = await Promise.resolve(workspaceRoutes.tryHandle(method, path, req));
       if (fromWorkspace) return fromWorkspace;
       const fromProjectAssets = await Promise.resolve(projectAssetsRoutes.tryHandle(method, path, req));

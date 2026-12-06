@@ -31,6 +31,8 @@ export interface PersistGeneratedArtifactOpts {
 
 export interface PersistedGeneratedArtifact {
   relativePath: string;
+  relPath: string;
+  sha256: string;
   assetId: string;
   url: string;
   destAbs: string;
@@ -144,6 +146,8 @@ export async function persistGeneratedArtifact(
     });
     return {
       relativePath,
+      relPath: relativePath,
+      sha256: digest,
       assetId: document.items.find((row) => row.relative_path === relativePath)?.id ?? name,
       url: projectFileMediaUrl(opts.workspaceId, relativePath, digest),
       destAbs,

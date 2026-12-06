@@ -5,9 +5,10 @@
  */
 
 import { realpath } from 'node:fs/promises';
-import { basename, isAbsolute } from 'node:path';
+import { basename, isAbsolute, resolve } from 'node:path';
 import { withRegularFile } from '../../projects/asyncFiles.ts';
-import { ProjectPathError } from '../../projects/paths.ts';
+import { readMediaContentDigest } from '../../projects/mediaRevision.ts';
+import { isInsideDir, ProjectPathError, resolveSafeProjectPath, toProjectRelativePath } from '../../projects/paths.ts';
 import type { MaterialType } from '../../shared/canvasTypes.ts';
 import {
   buildImportedMediaData,
@@ -18,6 +19,7 @@ import {
   looksAbsolutePath,
   materialTypeFromFilename,
   mimeFromFilename,
+  normalizeSha256,
   preserveProjectFileMediaRevision,
   projectFileMediaUrl,
 } from '../../shared/localMedia.ts';
@@ -41,6 +43,7 @@ export interface ResolveMediaSourceDeps {
   materialType: Exclude<MaterialType, 'text'>;
   assetsStore?: ProjectAssetsStore;
   fetchLibraryDetail?: FetchLibraryDetail;
+  resolveProjectRoot?: (workspaceId: string) => { path: string } | null;
 }
 
 export type ResolveMediaSourceResult =
@@ -274,6 +277,7 @@ async function resolveLocalPathSource(
   rawPath: string,
   materialType: Exclude<MaterialType, 'text'>,
   extra?: { assetId?: string; fileId?: string },
+  workspaceContext?: { workspaceId: string; resolveProjectRoot?: (workspaceId: string) => { path: string } | null },
 ): Promise<ResolveMediaSourceResult> {
   if (rawPath.includes('\0')) {
     return fail('invalid-args', 'source.path contains NUL byte');
@@ -309,6 +313,31 @@ async function resolveLocalPathSource(
   }
   const { mimeType: sniffed, sizeBytes } = inspected;
 
+  const sha256 = await readMediaContentDigest(real).catch((err: unknown) => {
+    console.warn('[mediaSourceResolver] could not compute sha256 for local file:', err instanceof Error ? err.message : String(err));
+    return undefined;
+  });
+
+  let projectRelPath: string | undefined;
+  if (workspaceContext?.workspaceId && workspaceContext.resolveProjectRoot) {
+    const projectRoot = workspaceContext.resolveProjectRoot(workspaceContext.workspaceId)?.path;
+    if (projectRoot) {
+      try {
+        const physicalRoot = await realpath(projectRoot);
+        if (isInsideDir(real, physicalRoot) && real !== physicalRoot) {
+          const lexicalPath = resolve(rawPath);
+          if (isInsideDir(lexicalPath, physicalRoot)) {
+            await resolveSafeProjectPath(lexicalPath, physicalRoot, undefined, { rejectSymlinks: true });
+          }
+          const safeFile = await resolveSafeProjectPath(real, physicalRoot, undefined, { rejectSymlinks: true });
+          projectRelPath = toProjectRelativePath(physicalRoot, safeFile);
+        }
+      } catch (err) {
+        console.warn('[mediaSourceResolver] local path outside project containment:', err instanceof Error ? err.message : String(err));
+      }
+    }
+  }
+
   const name = displayNameOf(real);
   const imported = buildImportedMediaData({
     realPath: real,
@@ -316,6 +345,15 @@ async function resolveLocalPathSource(
     materialType,
     mime: sniffed,
     size: sizeBytes,
+    sha256,
+    ...(projectRelPath && workspaceContext?.workspaceId
+      ? {
+          relativePath: projectRelPath,
+          relPath: projectRelPath,
+          workspaceId: workspaceContext.workspaceId,
+        }
+      : {}),
+    ...(extra?.assetId ? { assetId: extra.assetId } : {}),
   });
 
   const baseAsset = imported.mediaAssets[0];
@@ -374,7 +412,11 @@ async function resolveWorkspaceProjectFile(
   })();
 
   const assetId = extra?.assetId ?? ledgerItem?.id;
-  const sha256 = extra?.sha256 ?? ledgerItem?.sha256 ?? undefined;
+  const sha256 = normalizeSha256(extra?.sha256 ?? ledgerItem?.sha256)
+    ?? await readMediaContentDigest(absPath).catch((err: unknown) => {
+      console.warn('[mediaSourceResolver] could not compute sha256 for workspace file:', err instanceof Error ? err.message : String(err));
+      return undefined;
+    });
   const durationSec = typeof extra?.durationSec === 'number' && Number.isFinite(extra.durationSec)
     ? extra.durationSec
     : typeof ledgerItem?.durationSec === 'number' && Number.isFinite(ledgerItem.durationSec)
@@ -392,6 +434,8 @@ async function resolveWorkspaceProjectFile(
     type: materialType,
     url,
     relativePath,
+    relPath: relativePath,
+    ...(sha256 ? { sha256 } : {}),
     ...(assetId ? { assetId } : {}),
     ...(mimeType ? { mimeType } : {}),
     sizeBytes,
@@ -407,6 +451,8 @@ async function resolveWorkspaceProjectFile(
       isMissing: false,
       mediaUrl: url,
       relativePath,
+      relPath: relativePath,
+      ...(sha256 ? { sha256 } : {}),
       ...(assetId ? { assetId } : {}),
       originalName: name,
       content: name,
@@ -620,10 +666,15 @@ async function resolveAssetSource(
     return fail('asset-not-found', `selected file in asset ${assetId} has no local file path`);
   }
 
-  return resolveLocalPathSource(realPath, deps.materialType, {
-    assetId: detail.id,
-    ...(selectedFile.id ? { fileId: selectedFile.id } : {}),
-  });
+  return resolveLocalPathSource(
+    realPath,
+    deps.materialType,
+    {
+      assetId: detail.id,
+      ...(selectedFile.id ? { fileId: selectedFile.id } : {}),
+    },
+    { workspaceId: deps.workspaceId, resolveProjectRoot: deps.resolveProjectRoot },
+  );
 }
 
 /**
@@ -638,7 +689,10 @@ export async function resolveMediaSource(
   if ('ok' in normalized) return normalized;
 
   if (normalized.kind === 'path') {
-    return resolveLocalPathSource(normalized.path, deps.materialType);
+    return resolveLocalPathSource(normalized.path, deps.materialType, undefined, {
+      workspaceId: deps.workspaceId,
+      resolveProjectRoot: deps.resolveProjectRoot,
+    });
   }
   if (normalized.kind === 'url') {
     return resolveUrlSource(normalized.url, deps);

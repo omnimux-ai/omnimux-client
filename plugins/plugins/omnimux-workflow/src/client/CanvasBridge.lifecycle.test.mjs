@@ -40,6 +40,7 @@ const bundle = await build({
         export const getWorkspaceVersion = id => Promise.resolve({ ok: true, body: { version: window.fixture.docs[id].version } });
         export const fetchCapabilities = async () => ({ ok: true, body: { text: [], image: [], video: [], audio: [], fingerprint: 'test' } });
         export const probeLocalFiles = async () => ({ ok: true, body: { items: [] } });
+        export const relinkWorkspaceMedia = async () => ({ ok: true, body: { items: [] } });
         export const fetchGenerationPreferences = async () => ({ ok: true, body: { lastModelByType: {} } });
         export const saveGenerationPreference = fetchGenerationPreferences;
         export const request = (...args) => {

@@ -142,6 +142,8 @@ const CLEARED_MEDIA_NODE_DATA: Record<string, unknown> = {
   mediaUrl: undefined,
   realPath: undefined,
   relativePath: undefined,
+  relPath: undefined,
+  sha256: undefined,
   assetId: undefined,
   fileId: undefined,
   filePath: undefined,
@@ -247,7 +249,7 @@ function isRelinkEligible(data: Record<string, unknown> | undefined): boolean {
     || status === 'offline' || status === 'missing' || status === 'corrupted'
     || probeStatus === 'missing' || probeStatus === 'corrupted' || probeStatus === 'error'
     || Boolean(
-      data.mediaUrl || data.realPath || data.relativePath || data.assetId
+      data.mediaUrl || data.realPath || data.relativePath || data.relPath || data.sha256 || data.assetId
       || data.url || data.path || data.filePath || data.real_path,
     )
     || (Array.isArray(data.mediaAssets) && data.mediaAssets.length > 0)
@@ -506,6 +508,9 @@ export function createWorkflowNodeAddTool(deps: WorkflowAgentDeps): AgentToolSpe
             materialType,
             assetsStore: deps.assetsStore,
             fetchLibraryDetail: deps.fetchLibraryDetail,
+            resolveProjectRoot: deps.resolveAssetsRoot ?? (deps.projectStore
+              ? (id) => deps.projectStore!.findByCanvasWorkspaceId(id)
+              : undefined),
           });
           if (!resolved.ok) {
             return errorBody(resolved.error, resolved.message);
@@ -645,6 +650,9 @@ export function createWorkflowNodeUpdateTool(deps: WorkflowAgentDeps): AgentTool
             materialType: materialType as Exclude<MaterialType, 'text' | 'document'>,
             assetsStore: deps.assetsStore,
             fetchLibraryDetail: deps.fetchLibraryDetail,
+            resolveProjectRoot: deps.resolveAssetsRoot ?? (deps.projectStore
+              ? (id) => deps.projectStore!.findByCanvasWorkspaceId(id)
+              : undefined),
           });
           if (!resolved.ok) {
             return errorBody(resolved.error, resolved.message);

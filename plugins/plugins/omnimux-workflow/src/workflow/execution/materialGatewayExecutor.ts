@@ -161,12 +161,16 @@ export function createMaterialGatewayExecutor(opts: {
           });
           return {
             relativePath: persisted.relativePath,
+            ...(persisted.relPath ? { relPath: persisted.relPath } : {}),
+            ...(persisted.sha256 ? { sha256: persisted.sha256 } : {}),
             assetId: persisted.assetId,
             ...(simulated ? { simulated: true } : {}),
             mediaAssets: [{
               type: capability,
               url: persisted.url,
               relativePath: persisted.relativePath,
+              ...(persisted.relPath ? { relPath: persisted.relPath } : {}),
+              ...(persisted.sha256 ? { sha256: persisted.sha256 } : {}),
               assetId: persisted.assetId,
               ...metadata,
               ...(persisted.mimeType ? { mimeType: persisted.mimeType } : {}),
