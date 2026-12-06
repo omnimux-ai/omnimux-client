@@ -7,6 +7,7 @@ import {
   createBotClient,
   isActiveTask,
   isMainBot,
+  isNeverPermissionPreset,
   pausedWorksForBot,
   pausedWorksForRoom,
   resolveApprovalReason,
@@ -579,4 +580,70 @@ test('M4 memory store exposes all 13 memory HTTP methods, refreshes prefs on con
   const tidyUndoCalls = memCalls.filter(c => c.path === '/omnimux/bots/memory/tidy-undo')
   assert.deepEqual(tidyUndoCalls[0].body, { botId: 'bot-parent', scope: 'team', batch: 'b-1' })
   assert.deepEqual(tidyUndoCalls[1].body, { roomId: 'room-1', scope: 'group', batch: 'b-2' })
+})
+
+test('M5 store provides isNeverPermissionPreset, readPrivateArchives, and releasePrivateArchive with confirmed guard', async t => {
+  assert.equal(isNeverPermissionPreset('danger-full-access'), true)
+  assert.equal(isNeverPermissionPreset('never'), true)
+  assert.equal(isNeverPermissionPreset({ value: 'custom', approval: 'never' }), true)
+  assert.equal(isNeverPermissionPreset({ value: 'ask', approval: 'ask' }), false)
+  assert.equal(isNeverPermissionPreset('read-only'), false)
+  assert.equal(isNeverPermissionPreset(''), false)
+
+  const calls = []
+  let archives = [
+    { id: 'arch-1', name: '法务审校', workDir: '/private/legal', archivedAt: 1700000000000 },
+  ]
+  const client = createBotClient({
+    events,
+    readStorage: () => undefined,
+    async fetcher(path, options) {
+      const method = options?.method ?? 'GET'
+      const body = options?.body ? JSON.parse(options.body) : undefined
+      calls.push({ path: String(path), method, body })
+      if (String(path) === '/omnimux/bots' && method === 'GET') {
+        return Response.json({ ok: true, snapshot: { ...snapshot, privateArchives: structuredClone(archives) } })
+      }
+      if (String(path) === '/omnimux/bots/private-archives' && method === 'GET') {
+        return Response.json({ ok: true, result: { archives: structuredClone(archives) } })
+      }
+      if (String(path) === '/omnimux/bots/private-archives/arch-1/release' && method === 'POST') {
+        if (body?.confirmed !== true) {
+          return Response.json({ ok: false, code: 'forbidden' }, { status: 403 })
+        }
+        const [removed] = archives.splice(0, 1)
+        return Response.json({ ok: true, result: { releasedId: 'arch-1', archive: removed } })
+      }
+      return Response.json({ ok: false, code: 'not-found' }, { status: 404 })
+    },
+  })
+  t.after(() => client.dispose())
+
+  await client.refresh()
+  assert.equal(client.getSnapshot().privateArchives.length, 1)
+
+  const list = await client.readPrivateArchives()
+  assert.equal(list.length, 1)
+  assert.equal(list[0].id, 'arch-1')
+  assert.equal(list[0].name, '法务审校')
+
+  await assert.rejects(() => client.releasePrivateArchive('arch-1', { confirmed: false }), { code: 'forbidden' })
+  assert.equal(archives.length, 1)
+
+  const released = await client.releasePrivateArchive('arch-1', { confirmed: true })
+  assert.equal(released.releasedId, 'arch-1')
+  await new Promise(r => setTimeout(r, 15))
+  assert.equal(client.getSnapshot().privateArchives.length, 0)
+
+  const archiveCalls = calls.filter(c => c.path.includes('private-archives'))
+  assert.deepEqual(
+    archiveCalls.map(c => `${c.method} ${c.path}`),
+    [
+      'GET /omnimux/bots/private-archives',
+      'POST /omnimux/bots/private-archives/arch-1/release',
+      'POST /omnimux/bots/private-archives/arch-1/release',
+    ],
+  )
+  assert.deepEqual(archiveCalls[1].body, { confirmed: false })
+  assert.deepEqual(archiveCalls[2].body, { confirmed: true })
 })

@@ -330,6 +330,7 @@ export function install(rt) {
     actorMeta,
     archiveBotMemory,
     archiveGroupMemory,
+    migratePrivateJournal,
     memoryNews,
   } = store
 
@@ -1599,6 +1600,7 @@ export function install(rt) {
     freshMemoryView,
     archiveBotMemory,
     archiveGroupMemory,
+    migratePrivateJournal: botId => store.migratePrivateJournal(botId),
     memoryEndpoint,
     memoryView,
     memoryAsk,

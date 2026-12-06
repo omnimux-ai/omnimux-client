@@ -1265,6 +1265,49 @@ export function createMemoryStore(rt, { root, today, onBeforeArchiveBot, onBefor
     }).catch(err => rt.warn('omnimux-bots: memory of group %s not archived: %s', room.name, err))
   }
 
+  function migratePrivateJournal(botId) {
+    if (typeof botId !== 'string' || botId.trim() === '') return Promise.resolve({ moved: 0 })
+    const scopeStr = scopeKey(ownScope(botId))
+    const privatePath = join(dirOf(ownScope(botId)), 'journal.jsonl')
+    return queued(async () => {
+      if (rt.readOnly() !== undefined) return { moved: 0 }
+      await recoverPending()
+      if (!existsSync(mainJournalPath)) return { moved: 0 }
+      const mainRows = readAllJournalRows(mainJournalPath)
+      const movedRows = []
+      const keptRows = []
+      for (const row of mainRows) {
+        if (row?.scope === scopeStr && row?.op !== 'archive') {
+          movedRows.push(row)
+        } else {
+          keptRows.push(row)
+        }
+      }
+      if (movedRows.length === 0) return { moved: 0 }
+
+      const existingPrivate = existsSync(privatePath) ? readAllJournalRows(privatePath) : []
+      const byId = new Map()
+      for (const row of [...existingPrivate, ...movedRows]) {
+        if (typeof row?.id === 'string') byId.set(row.id, row)
+      }
+      const mergedPrivate = [...byId.values()].sort((a, b) => (
+        String(a.time ?? '') < String(b.time ?? '') ? -1 : String(a.time ?? '') > String(b.time ?? '') ? 1 : 0
+      ))
+      await writeFileAtomic(
+        privatePath,
+        mergedPrivate.length > 0 ? `${mergedPrivate.map(r => JSON.stringify(r)).join('\n')}\n` : '',
+      )
+      await writeFileAtomic(
+        mainJournalPath,
+        keptRows.length > 0 ? `${keptRows.map(r => JSON.stringify(r)).join('\n')}\n` : '',
+      )
+      tailCursors.delete(mainJournalPath)
+      tailCursors.delete(privatePath)
+      tombCache.clear()
+      return { moved: movedRows.length }
+    })
+  }
+
   return {
     root,
     mainJournalPath,
@@ -1318,6 +1361,7 @@ export function createMemoryStore(rt, { root, today, onBeforeArchiveBot, onBefor
     removeEntryNow,
     findOne,
     actorMeta,
+    migratePrivateJournal,
     archiveBotMemory,
     archiveGroupMemory,
     memoryNews: () => Object.fromEntries(newsMap),

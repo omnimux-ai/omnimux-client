@@ -4,7 +4,8 @@ import {
   IconButton, IconEditOutline16, IconTrashOutline16, Tabs,
 } from 'dsh-ui-kit'
 import {
-  IconChecklistOutlineRegular, IconStopFillRegular, Switch,
+  IconChecklistOutlineRegular, IconSettingsOutlineRegular, IconShieldOutlineRegular,
+  IconStopFillRegular, Switch,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { DEFAULT_BOT_COLORS, EFFORT_LEVELS, PERMISSION_PRESETS } from '../protocol.js'
 import { encodeAvatarShape, randomAvatarDna } from '../avatar.js'
@@ -13,8 +14,9 @@ import {
   BotFormModal, CommandError, CreateDialog, DeleteBotConfirmModal, TaskReportModal, errorKey, useBotCommand,
 } from './commands.jsx'
 import { MemoryPanel } from './MemoryPanel.jsx'
+import { TeamSettingsDialog } from './TeamSettingsDialog.jsx'
 import {
-  approvalsForChat, isActiveTask, isMainBot, ownSession,
+  approvalsForChat, isActiveTask, isMainBot, isNeverPermissionPreset, ownSession,
   pausedWorksForBot, resolveApprovalReason, worksForBot,
 } from './store.js'
 import {
@@ -29,7 +31,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   const { tab } = useTabInfo()
   const sessionId = tab.navigation.params?.sessionId
   const snapshot = useBots(state => state)
-  const { bots = [], mainBotIds = [], sections = [], waiting = {} } = snapshot
+  const { bots = [], mainBotIds = [], sections = [], rooms = [], privateArchives = [], waiting = {} } = snapshot
   const match = ownSession(bots, sessionId)
   const statuses = useSessionStatus(state => state)
   const status = statuses?.get?.(sessionId)
@@ -39,6 +41,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   const [newTask, setNewTask] = useState(false)
   const [editing, setEditing] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [teamSettingsOpen, setTeamSettingsOpen] = useState(false)
   const [reportTask, setReportTask] = useState()
   const [taskBusyKey, setTaskBusyKey] = useState()
   const [taskActionError, setTaskActionError] = useState()
@@ -69,6 +72,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
     setNewTask(false)
     setEditing(false)
     setDeleting(false)
+    setTeamSettingsOpen(false)
     setReportTask(undefined)
     setTaskBusyKey(undefined)
     setTaskActionError(undefined)
@@ -151,16 +155,25 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
       : PERMISSION_PRESETS.map(value => ({ value, name: value }))
     const opts = [{ value: '', label: t('permissionDefault') }]
     const seen = new Set([''])
+    const isBotPrivate = match?.bot?.private === true
     for (const item of raw) {
       if (!item?.value || seen.has(item.value)) continue
       seen.add(item.value)
-      opts.push({ value: item.value, label: item.name || item.value })
+      opts.push({
+        value: item.value,
+        label: item.name || item.value,
+        disabled: isBotPrivate && isNeverPermissionPreset(item),
+      })
     }
     if (match?.bot?.permission && !seen.has(match.bot.permission)) {
-      opts.push({ value: match.bot.permission, label: match.bot.permission })
+      opts.push({
+        value: match.bot.permission,
+        label: match.bot.permission,
+        disabled: isBotPrivate && isNeverPermissionPreset(match.bot.permission),
+      })
     }
     return opts
-  }, [catalogs.permissions, match?.bot?.permission, t])
+  }, [catalogs.permissions, match?.bot?.permission, match?.bot?.private, t])
 
   const sectionOptions = useMemo(() => [
     { value: '', label: t('sectionNone') },
@@ -175,6 +188,19 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   const { bot, task, current } = match
   const thread = task ?? bot
   const isMain = isMainBot(snapshot, bot.id)
+  const isPrivate = bot.private === true
+  const inGroup = rooms.some(r => Array.isArray(r.members) && r.members.includes(bot.id))
+  const hasExtraDirs = Array.isArray(bot.extraDirs) && bot.extraDirs.length > 0
+  const hasDedicatedDir = typeof bot.workDir === 'string' && bot.workDir.trim() !== ''
+  const privacyToggleBlocker = !isPrivate
+    ? (isMain
+        ? t('privacyMainBlocked')
+        : (inGroup
+            ? t('privacyGroupBlocked')
+            : (hasExtraDirs
+                ? t('privacyExtraDirsBlocked')
+                : (!hasDedicatedDir ? t('privacyWorkDirRequired') : undefined))))
+    : undefined
   const otherNonPrivate = bots.filter(entry => entry.id !== bot.id && entry.private !== true)
   const hasOtherMain = mainBotIds.some(id => id !== bot.id)
   const deleteBlocked = isMain && otherNonPrivate.length > 0
@@ -243,6 +269,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
           <BotAvatar bot={bot} size={28} />
           <h2>{task?.title ?? bot.name}</h2>
           {isMain && <Badge variant="brand" size="sm">{t('mainBotBadge')}</Badge>}
+          {isPrivate && <Badge variant="warning" size="sm" icon={<IconShieldOutlineRegular size={11} />}>{t('privacyBadge')}</Badge>}
           {bot.role && <Badge variant="neutral" size="sm">{bot.role}</Badge>}
           {taskState && <Badge
             variant={taskState === 'done' ? 'success' : (taskState === 'waitingApproval' ? 'warning' : 'default')}
@@ -256,7 +283,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
           variant="ghost"
           aria-label={t('editBot')}
           title={t('editBot')}
-          disabled={busy}
+          disabled={busy || readOnly}
           onClick={() => setEditing(true)}
         >
           <IconEditOutline16 size={14} />
@@ -266,7 +293,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
           variant="ghost"
           aria-label={t('deleteBot')}
           title={deleteBlocked ? t('deleteMainBlocked') : t('deleteBot')}
-          disabled={busy || deleteBlocked}
+          disabled={busy || readOnly || deleteBlocked}
           onClick={() => setDeleting(true)}
         >
           <IconTrashOutline16 size={14} />
@@ -288,8 +315,8 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
     {activeTab === 'overview' && <div className="omx-bot-tab-panel" role="tabpanel" aria-label={t('tabOverview')}>
       {task && <div className="omx-bot-card">
         {current && !TERMINAL_TASK_STATUSES.has(task.status) && <div className="omx-bot-inspector-actions">
-          <Button size="sm" disabled={!canChangeTask || busy} onClick={() => changeTask('nextPart')}>{t('nextPart')}</Button>
-          <Button size="sm" variant="outline" disabled={!canChangeTask || busy} onClick={() => changeTask('finishTask')}>{t('finish')}</Button>
+          <Button size="sm" disabled={!canChangeTask || busy || readOnly} onClick={() => changeTask('nextPart')}>{t('nextPart')}</Button>
+          <Button size="sm" variant="outline" disabled={!canChangeTask || busy || readOnly} onClick={() => changeTask('finishTask')}>{t('finish')}</Button>
         </div>}
         <SessionRow
           sessionId={bot.sessionId}
@@ -326,7 +353,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
           </div>
           <div className="omx-bot-kv-row">
             <dt>{t('extraDirs')}</dt>
-            <dd>{bot.extraDirs?.length ? bot.extraDirs.join(', ') : t('none')}</dd>
+            <dd>{isPrivate ? t('privacyExtraDirsNone') : (bot.extraDirs?.length ? bot.extraDirs.join(', ') : t('none'))}</dd>
           </div>
           <div className="omx-bot-kv-row">
             <dt>{t('section')}</dt>
@@ -336,14 +363,14 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
       </div>
 
       <div className="omx-bot-inspector-actions">
-        <Button size="sm" variant="primary" onClick={() => setNewTask(true)}>{t('createTask')}</Button>
-        <Button size="sm" variant="outline" onClick={() => setEditing(true)}>{t('editBot')}</Button>
+        <Button size="sm" variant="primary" disabled={busy || readOnly} onClick={() => setNewTask(true)}>{t('createTask')}</Button>
+        <Button size="sm" variant="outline" disabled={busy || readOnly} onClick={() => setEditing(true)}>{t('editBot')}</Button>
       </div>
     </div>}
 
     {activeTab === 'tasks' && <div className="omx-bot-tab-panel" role="tabpanel" aria-label={t('tabTasks')}>
       <div className="omx-bot-inspector-actions">
-        <Button size="sm" variant="primary" onClick={() => setNewTask(true)}>{t('createTask')}</Button>
+        <Button size="sm" variant="primary" disabled={busy || readOnly} onClick={() => setNewTask(true)}>{t('createTask')}</Button>
         {isForegroundRunning && botsClient?.fgHandoff && <Button
           size="sm"
           variant="outline"
@@ -571,6 +598,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
     </div>}
 
     {activeTab === 'settings' && <div className="omx-bot-tab-panel" role="tabpanel" aria-label={t('tabSettings')}>
+      {readOnly && <p className="omx-bot-caption">{t('readOnlyWindowHint')}</p>}
       <div className="omx-bot-card">
         <div className="omx-bot-field">
           <span className="omx-bot-field-label">{t('model')}</span>
@@ -578,7 +606,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
             aria-label={t('model')}
             value={bot.model ?? ''}
             options={modelOptions}
-            disabled={busy}
+            disabled={busy || readOnly}
             onChange={next => {
               const nextMeta = next ? (catalogs.models ?? []).find(item => item.ref === next) : undefined
               const allowedEfforts = nextMeta?.reasoning?.efforts
@@ -603,7 +631,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
             aria-label={t('effort')}
             value={bot.effort ?? ''}
             options={effortOptions}
-            disabled={busy || !bot.model}
+            disabled={busy || readOnly || !bot.model}
             onChange={next => {
               void submit({ action: 'updateBot', botId: bot.id, effort: next || null })
             }}
@@ -615,7 +643,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
             aria-label={t('agentPreset')}
             value={bot.agentPreset ?? ''}
             options={presetOptions}
-            disabled={busy}
+            disabled={busy || readOnly}
             onChange={next => {
               void submit({ action: 'updateBot', botId: bot.id, agentPreset: next || null })
             }}
@@ -627,11 +655,12 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
             aria-label={t('permission')}
             value={bot.permission ?? ''}
             options={permissionOptions}
-            disabled={busy}
+            disabled={busy || readOnly}
             onChange={next => {
               void submit({ action: 'updateBot', botId: bot.id, permission: next || null })
             }}
           />
+          {isPrivate && <span className="omx-bot-caption">{t('privacyPermissionHint')}</span>}
         </div>
         <div className="omx-bot-field">
           <span className="omx-bot-field-label">{t('section')}</span>
@@ -639,7 +668,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
             aria-label={t('section')}
             value={bot.sectionId ?? ''}
             options={sectionOptions}
-            disabled={busy}
+            disabled={busy || readOnly}
             onChange={next => {
               void submit({ action: 'updateBot', botId: bot.id, sectionId: next || null })
             }}
@@ -671,7 +700,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
                 data-color={swatch}
                 aria-label={t('colorLabel', { color: swatch })}
                 aria-pressed={(bot.color || 'green') === swatch}
-                disabled={busy}
+                disabled={busy || readOnly}
                 onClick={() => {
                   void submit({ action: 'updateBot', botId: bot.id, color: swatch })
                 }}
@@ -685,27 +714,72 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
         <div className="omx-bot-switch-meta">
           <span className="omx-bot-switch-title">{t('mainBot')}</span>
           <span className="omx-bot-switch-hint">
-            {isMain && !hasOtherMain ? t('mainBotSoleHint') : t('mainBotHint')}
+            {isPrivate
+              ? t('privacyMainDisabledHint')
+              : (isMain && !hasOtherMain ? t('mainBotSoleHint') : t('mainBotHint'))}
           </span>
         </div>
         <Switch
           checked={isMain}
           label={t('mainBot')}
-          disabled={busy || Boolean(bot.private) || (isMain && !hasOtherMain)}
+          disabled={busy || readOnly || isPrivate || (isMain && !hasOtherMain)}
           onChange={next => {
             void submit({ action: 'setMain', botId: bot.id, main: next })
           }}
         />
       </div>
 
+      <div className="omx-bot-card omx-privacy-card">
+        <div className="omx-privacy-head">
+          <span className="omx-privacy-title">
+            <IconShieldOutlineRegular size={14} aria-hidden="true" />
+            <span>{t('privacyTitle')}</span>
+          </span>
+          <Badge size="sm" variant={isPrivate ? 'warning' : 'neutral'}>
+            {t(isPrivate ? 'privacyEnabled' : 'privacyDisabled')}
+          </Badge>
+        </div>
+        <p className="omx-bot-placeholder-desc">{t('privacyBoundaryHint')}</p>
+        {privacyToggleBlocker && <p className="omx-bot-caption">{privacyToggleBlocker}</p>}
+        <div className="omx-bot-inspector-actions">
+          <Button
+            size="sm"
+            variant={isPrivate ? 'outline' : 'primary'}
+            disabled={busy || readOnly || Boolean(privacyToggleBlocker)}
+            title={privacyToggleBlocker}
+            onClick={() => {
+              void submit({ action: 'updateBot', botId: bot.id, private: !isPrivate }, result => {
+                const nextSessionId = result?.bot?.sessionId
+                if (nextSessionId && nextSessionId !== sessionId) {
+                  openSession(nextSessionId, { details: true, from: sessionId })
+                }
+              })
+            }}
+          >
+            {t(isPrivate ? 'privacyDisable' : 'privacyEnable')}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            leadingIcon={<IconSettingsOutlineRegular size={14} />}
+            onClick={() => setTeamSettingsOpen(true)}
+          >
+            {t('teamSettings')}
+          </Button>
+          {privateArchives.length > 0 && (
+            <Badge size="sm" variant="warning">{privateArchives.length}</Badge>
+          )}
+        </div>
+      </div>
+
       <div className="omx-bot-danger-zone">
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => setEditing(true)}>
+        <Button size="sm" variant="outline" disabled={busy || readOnly} onClick={() => setEditing(true)}>
           {t('editBot')}
         </Button>
         <Button
           size="sm"
           variant="outline"
-          disabled={busy}
+          disabled={busy || readOnly}
           onClick={() => { void submit({ action: 'stopBot', botId: bot.id }) }}
         >
           {t('stopBot')}
@@ -713,7 +787,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
         <Button
           size="sm"
           variant="danger"
-          disabled={busy || deleteBlocked}
+          disabled={busy || readOnly || deleteBlocked}
           title={deleteBlocked ? t('deleteMainBlocked') : undefined}
           onClick={() => setDeleting(true)}
         >
@@ -723,10 +797,6 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
 
       <Divider />
 
-      <div className="omx-bot-placeholder-note">
-        <span className="omx-bot-placeholder-title">{t('m5PrivacyTitle')}</span>
-        <p className="omx-bot-placeholder-desc">{t('m5PrivacyPlaceholder')}</p>
-      </div>
       <div className="omx-bot-placeholder-note">
         <span className="omx-bot-placeholder-title">{t('m6CliTitle')}</span>
         <p className="omx-bot-placeholder-desc">{t('m6CliPlaceholder')}</p>
@@ -752,13 +822,31 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
       bot={bot}
       isMain={isMain}
       hasOtherMain={hasOtherMain}
+      hasAnyBot={bots.length > 0}
+      bots={bots}
+      rooms={rooms}
       sections={sections}
       readCatalogs={readCatalogs}
       run={run}
       t={t}
       onClose={() => setEditing(false)}
-      onSaved={() => setEditing(false)}
+      onSaved={result => {
+        setEditing(false)
+        const nextSessionId = result?.bot?.sessionId
+        if (nextSessionId && nextSessionId !== sessionId) {
+          openSession(nextSessionId, { details: true, from: sessionId })
+        }
+      }}
     />}
+
+    <TeamSettingsDialog
+      open={teamSettingsOpen}
+      onClose={() => setTeamSettingsOpen(false)}
+      privateArchives={privateArchives}
+      botsClient={botsClient}
+      readOnly={readOnly}
+      t={t}
+    />
 
     <DeleteBotConfirmModal
       key={`delete:${bot.id}`}

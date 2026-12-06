@@ -118,6 +118,7 @@ export async function cleanExtraDirs(input, { teamDir, dataRoots, requireExists 
 export async function checkDirectoryOverlap({
   dir,
   isPrivate = false,
+  teamDir,
   bots = {},
   rooms = {},
   privateArchives = [],
@@ -127,6 +128,13 @@ export async function checkDirectoryOverlap({
   if (typeof dir !== 'string' || dir.trim() === '') return
   const candidate = await realBeyond(dir)
   const overlaps = (a, b) => within(a, b) || within(b, a)
+
+  if (isPrivate && typeof teamDir === 'string' && teamDir.trim() !== '') {
+    const canonicalTeam = await realBeyond(teamDir)
+    if (overlaps(candidate, canonicalTeam)) {
+      throw new BotError('conflict', `Private folder ${candidate} cannot overlap team folder (${canonicalTeam})`)
+    }
+  }
 
   for (const bot of Object.values(bots ?? {})) {
     if (!bot || bot.id === excludeBotId) continue
@@ -150,7 +158,10 @@ export async function checkDirectoryOverlap({
   if (isPrivate) {
     for (const room of Object.values(rooms ?? {})) {
       if (!room) continue
-      const roomDirs = [room.workDir, ...(room.extraDirs ?? [])].filter(Boolean)
+      const memberDirs = room.memberDirs && typeof room.memberDirs === 'object'
+        ? Object.values(room.memberDirs).filter(d => typeof d === 'string' && d.trim() !== '')
+        : []
+      const roomDirs = [room.workDir, ...(room.extraDirs ?? []), ...memberDirs].filter(Boolean)
       for (const rawDir of roomDirs) {
         const existing = await realBeyond(rawDir)
         if (overlaps(candidate, existing)) {

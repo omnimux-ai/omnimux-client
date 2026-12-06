@@ -23,6 +23,7 @@ export function createHandoffsService(ctx, {
   botOf,
   roomOf,
   roster,
+  privacy,
   scheduler,
   getBotTasks,
   getGroups,
@@ -420,6 +421,7 @@ export function createHandoffsService(ctx, {
       const effectiveReturn = returnAddr ?? parent.logicalAddress ?? foregroundAddress(callerBotId)
       const childAddress = roomId ? roomMemberAddress(roomId, calleeBotId) : taskAddress(id)
       const childPrivacy = privacyScoped || parent.privacyScoped === true
+      const callScope = childPrivacy && !explicitPublish ? 'private' : effectiveScope
       const effectiveSessionId = sessionId ?? (roomId ? roomOf?.(roomId)?.sessions?.[calleeBotId] : calleeBot?.sessionId)
       const callerDisplayName = callerBot?.name ?? 'teammate'
       const canonDir = canonicalDir(workspaceDir ?? calleeBot?.workDir ?? teamDirOf?.())
@@ -460,7 +462,7 @@ export function createHandoffsService(ctx, {
         callerBotId,
         calleeBotId,
         returnAddress: effectiveReturn,
-        visibleScope: childPrivacy && !explicitPublish && effectiveScope === 'room' ? 'private' : effectiveScope,
+        visibleScope: callScope,
         ...(roomId ? { roomId } : {}),
         explicitPublish,
         initialMessage: initialMessage === undefined
@@ -928,6 +930,7 @@ export function createHandoffsService(ctx, {
     fromSessionId,
     fromPart,
     parentWorkId,
+    parentPrivacyScoped = false,
     roomId,
     taskId,
     follows,
@@ -1014,6 +1017,7 @@ export function createHandoffsService(ctx, {
       const db = coordDb()
       const ref = nextWorkRef()
       const fgSession = target.sessionId
+      const scopedPrivacy = Boolean(sender.private === true || target.private === true || parentPrivacyScoped === true)
       db.createWork({
         workId,
         workRef: ref,
@@ -1024,8 +1028,8 @@ export function createHandoffsService(ctx, {
         priority,
         title: headOf(text.trim(), 80),
         originKind: 'bot',
-        visibility: target.private === true ? 'private' : 'direct',
-        privacyScoped: Boolean(sender.private === true || target.private === true),
+        visibility: scopedPrivacy ? 'private' : 'direct',
+        privacyScoped: scopedPrivacy,
         sessionId: fgSession,
         workspaceDir: canonicalDir(target.workDir ?? teamDirOf?.()),
         meta: { callerBotId: sender.id, deliverTo: 'user' },
@@ -1108,8 +1112,8 @@ export function createHandoffsService(ctx, {
       }
       const target = roster.resolveBotRef(String(args?.to ?? '').trim())
       if (target.id === sender.id) throw new BotError('invalid', 'You cannot delegate work to yourself.')
-      if (target.private === true || sender.private === true) {
-        throw new BotError('forbidden', 'Private Bots cannot exchange delegated work with other Bots.')
+      if (target.private === true) {
+        throw new BotError('forbidden', 'Private Bots cannot receive delegated work from other Bots.')
       }
       const rawGoal = String(args?.goal ?? '').trim()
       if (!rawGoal) throw new BotError('invalid', 'Specify a concrete goal or question to delegate.')
@@ -1163,6 +1167,9 @@ export function createHandoffsService(ctx, {
       }
 
       const currentWork = resolveWorkForSession(sessionId, { ensureForeground: true })
+      if ((sender.private === true || currentWork?.privacyScoped === true) && !privacy?.isOutboundApproved?.(exec)) {
+        throw new BotError('forbidden', 'Outbound delegation from a private Bot or privacy-scoped work requires user approval.')
+      }
       const activeWorks = currentWork && currentWork.kind !== 'foreground' ? [currentWork.workId] : []
       if (upstreamOf(activeWorks).has(target.id)) {
         throw new BotError('conflict', `${target.name} is already waiting on your work. Call omnimux_bot_ask_back or reply with your result.`)
@@ -1176,6 +1183,7 @@ export function createHandoffsService(ctx, {
         fromSessionId: sessionId,
         fromPart: sessionId,
         parentWorkId,
+        parentPrivacyScoped: currentWork?.privacyScoped === true,
         ...(owner.room?.id ? { roomId: owner.room.id } : {}),
         ...(owner.task?.id ? { taskId: owner.task.id } : {}),
         follows: followUp || undefined,
@@ -1219,6 +1227,12 @@ export function createHandoffsService(ctx, {
       }
       const callerBot = botOf?.(resolved.work.from)
       if (!callerBot) throw new BotError('not-found', 'The calling Bot is no longer on the team.')
+      if (callerBot.private === true && callerBot.id !== sender.id) {
+        throw new BotError('forbidden', 'Private Bots cannot be contacted by other Bots.')
+      }
+      if ((sender.private === true || resolved.dbWork?.privacyScoped === true) && !privacy?.isOutboundApproved?.(exec)) {
+        throw new BotError('forbidden', 'Outbound ask_back from a private Bot or privacy-scoped work requires user approval.')
+      }
       const long = await spillLongMessage(question, `Question from ${sender.name}.txt`)
       const outcome = askBackWork(resolved.id, question, {
         bodyPreview: headOf(long.text, 400),
@@ -1290,6 +1304,12 @@ export function createHandoffsService(ctx, {
       }
       const worker = botOf?.(resolved.work.to)
       if (!worker) throw new BotError('not-found', 'The assigned Bot is no longer on the team.')
+      if (worker.private === true && worker.id !== sender.id) {
+        throw new BotError('forbidden', 'Private Bots cannot be contacted by other Bots.')
+      }
+      if ((sender.private === true || resolved.dbWork?.privacyScoped === true) && !privacy?.isOutboundApproved?.(exec)) {
+        throw new BotError('forbidden', 'Outbound answer_work from a private Bot or privacy-scoped work requires user approval.')
+      }
       const long = await spillLongMessage(answer, `Answer from ${sender.name}.txt`)
       const outcome = answerWork(resolved.id, long.text, {
         senderBotId: sender.id,
@@ -1328,7 +1348,7 @@ export function createHandoffsService(ctx, {
     async execute(args, exec) {
       const caller = resolveCaller(exec?.agent)
       if (!caller) throw new BotError('stale', 'Only active team Bot sessions can call omnimux_bot_cancel_work.')
-      const { bot: sender } = caller
+      const { sessionId, bot: sender } = caller
       const key = String(args?.target ?? '').trim()
       if (!key) throw new BotError('invalid', 'Specify a work ref (e.g. W1), work id, or Bot name to cancel.')
       const reason = String(args?.reason ?? '').trim()
@@ -1336,6 +1356,11 @@ export function createHandoffsService(ctx, {
       const byRef = resolveWork(key)
       let matches = []
       if (byRef !== undefined) {
+        const fromBot = botOf?.(byRef.work.from)
+        const toBot = botOf?.(byRef.work.to)
+        if ((fromBot?.private === true && fromBot.id !== sender.id) || (toBot?.private === true && toBot.id !== sender.id)) {
+          throw new BotError('forbidden', 'Private Bots cannot be cancelled or inspected by other Bots.')
+        }
         if (byRef.work.from !== sender.id && !roster.isMain(sender.id)) {
           throw new BotError('forbidden', `Only the caller or a Main Bot can cancel work #${byRef.work.ref ?? byRef.id}.`)
         }
@@ -1344,6 +1369,9 @@ export function createHandoffsService(ctx, {
         const closed = closedWorkOf(key)
         if (closed !== undefined) return `Work #${closed.ref ?? closed.id} is already ${closed.status}; nothing left to cancel.`
         const targetBot = roster.resolveBotRef(key)
+        if (targetBot.private === true && targetBot.id !== sender.id) {
+          throw new BotError('forbidden', 'Private Bots cannot be cancelled or inspected by other Bots.')
+        }
         matches = openWorksBetween(sender.id, targetBot.id)
         if (matches.length === 0 && roster.isMain(sender.id) && hasCoordDb()) {
           matches = coordDb().listWorks({ botId: targetBot.id, activeOnly: true, limit: 100 })
@@ -1351,7 +1379,21 @@ export function createHandoffsService(ctx, {
             .map(w => resolveWork(w.workId))
             .filter(Boolean)
         }
+        if (matches.some(item => {
+          const fromBot = botOf?.(item.work.from)
+          const toBot = botOf?.(item.work.to)
+          return (fromBot?.private === true && fromBot.id !== sender.id) || (toBot?.private === true && toBot.id !== sender.id)
+        })) {
+          throw new BotError('forbidden', 'Private Bots cannot be cancelled or inspected by other Bots.')
+        }
         if (matches.length === 0) return `No open delegated work for ${targetBot.name}; nothing to cancel.`
+      }
+      const callerWork = resolveWorkForSession(sessionId, { ensureForeground: false })
+      if (
+        (sender.private === true || callerWork?.privacyScoped === true || matches.some(m => m.dbWork?.privacyScoped === true))
+        && !privacy?.isOutboundApproved?.(exec)
+      ) {
+        throw new BotError('forbidden', 'Outbound cancel_work from a private Bot or privacy-scoped work requires user approval.')
       }
 
       const cancelledRefs = []
@@ -1401,8 +1443,12 @@ export function createHandoffsService(ctx, {
       }
       const target = roster.resolveBotRef(String(args?.to ?? '').trim())
       if (target.id === sender.id) throw new BotError('invalid', 'You cannot leave a note for yourself.')
-      if (target.private === true || sender.private === true) {
-        throw new BotError('forbidden', 'Private Bots cannot exchange notes with other Bots.')
+      if (target.private === true) {
+        throw new BotError('forbidden', 'Private Bots cannot receive notes from other Bots.')
+      }
+      const callerWork = resolveWorkForSession(caller.sessionId, { ensureForeground: false })
+      if ((sender.private === true || callerWork?.privacyScoped === true) && !privacy?.isOutboundApproved?.(exec)) {
+        throw new BotError('forbidden', 'Outbound note from a private Bot or privacy-scoped work requires user approval.')
       }
       const rawNote = String(args?.note ?? '').trim()
       if (!rawNote) throw new BotError('invalid', 'Write a note to leave.')

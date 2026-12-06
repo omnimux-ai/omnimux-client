@@ -23,6 +23,7 @@ import {
   undoMemoryChange,
   undoTidyBatch,
   readOwnChat,
+  getPrivacyBlocker,
   togglePrivacy,
   setBotEngine,
   deleteBot,
@@ -259,4 +260,38 @@ test('multi-Main Bot deletion, dynamic togglePrivacy fallback section, and room 
   renderWorkbench(fakeRoot, viewModel(state))
   assert.match(fakeRoot.innerHTML, /群聊详情/)
   assert.doesNotMatch(fakeRoot.innerHTML, /<h2>.*Bot 详情<\/h2>/)
+})
+
+test('demo createBot and togglePrivacy enforce strict private Bot blockers and inline inspector states', () => {
+  const state = createDemo()
+  assert.ok(createBot(state, { name: '非法主隐私', role: '法务', private: true, isMain: true, workDir: 'private/bad-main' }, time))
+  assert.ok(createBot(state, { name: '非法多目录', role: '法务', private: true, extraDirs: ['projects/extra'], workDir: 'private/bad-extra' }, time))
+  assert.ok(createBot(state, { name: '空目录隐私', role: '法务', private: true, workDir: '   ' }, time))
+
+  // writer is in room-launch AND has extraDirs
+  assert.match(getPrivacyBlocker(state, 'editor'), /Main Bot/)
+  assert.match(getPrivacyBlocker(state, 'strategist'), /群聊成员/)
+  assert.ok(togglePrivacy(state, 'writer'))
+  state.rooms['room-launch'].members = state.rooms['room-launch'].members.filter(id => id !== 'writer')
+  assert.match(getPrivacyBlocker(state, 'writer'), /额外可读目录/)
+  assert.ok(togglePrivacy(state, 'writer'))
+
+  // Clear writer extraDirs -> still blocked by workDir overlap with projects/lantern-launch
+  state.bots.writer.extraDirs = []
+  assert.match(getPrivacyBlocker(state, 'writer'), /重叠/)
+
+  // Give writer dedicated dir -> blocker clears and inspector renders enabled toggle + team-settings button
+  state.bots.writer.workDir = 'private/writer-only'
+  assert.equal(getPrivacyBlocker(state, 'writer'), '')
+  assert.equal(togglePrivacy(state, 'writer'), '')
+  assert.equal(state.bots.writer.private, true)
+
+  selectNode(state, 'bot:strategist')
+  state.inspectorTab = 'settings'
+  const fakeRoot = { innerHTML: '' }
+  renderWorkbench(fakeRoot, viewModel(state))
+  assert.match(fakeRoot.innerHTML, /data-action="toggle-privacy"[^>]*disabled/)
+  assert.match(fakeRoot.innerHTML, /群聊成员不可设为隐私 Bot/)
+  assert.match(fakeRoot.innerHTML, /data-action="open-modal" data-id="team-settings"/)
+  assert.doesNotMatch(fakeRoot.innerHTML, /data-action="open-modal" data-id="release:/)
 })

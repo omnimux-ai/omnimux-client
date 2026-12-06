@@ -2272,3 +2272,76 @@ test('ADV_w2_bound_to_movedTask_completes_while_w3_queued_on_oldSid rebinds W3 o
   assert.equal(scheduler.coordDb.getWork(w3.workId).status, 'done')
   assert.equal(scheduler.coordDb.getWork(w3.workId).resultSummary, 'W3 finished on live session')
 })
+
+test('SM2: private Bot startTask stamps privacyScoped and private visibility on coordination work', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-tasks-priv-work-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const dshHome = join(root, 'dsh')
+  const teamDir = join(root, 'team')
+  const privDir = join(root, 'priv')
+  for (const d of [dshHome, teamDir, privDir]) mkdirSync(d, { recursive: true })
+
+  let seq = 0
+  const sessions = new Map([['sess-priv', { id: 'sess-priv', header: { id: 'sess-priv', cwd: privDir }, events: [] }]])
+  const agents = new Map([['sess-priv', { id: 'sess-priv', session: sessions.get('sess-priv'), status: 'idle', inbox: { nextTurn: [], nextStep: [] } }]])
+  const state = {
+    bots: {
+      'bot-priv': { id: 'bot-priv', name: 'Vault', private: true, workDir: privDir, sessionId: 'sess-priv', tasks: [], segments: [] },
+    },
+    rooms: {},
+    privateArchives: [],
+  }
+  const ctx = {
+    on: () => () => {},
+    tools: { register: () => () => {} },
+    agents: { get: id => agents.get(id), list: () => [...agents.values()] },
+    sessions: { get: id => sessions.get(id), async flush() { return true } },
+    sessionQuery: {
+      async observeSession(id) {
+        const s = sessions.get(id)
+        if (!s) throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
+        return { ...structuredClone(s), source: 'live', inheritedEventCount: 0 }
+      },
+    },
+    sessionController: {
+      async create({ sessionId, cwd }) {
+        const s = { id: sessionId, header: { id: sessionId, cwd }, events: [] }
+        sessions.set(sessionId, s)
+        agents.set(sessionId, { id: sessionId, session: s, status: 'idle', inbox: { nextTurn: [], nextStep: [] } })
+        return { sessionId }
+      },
+      async rename() {},
+      async resolveAgent(id) { return { agent: agents.get(id) } },
+      async prompt() { return { accepted: true } },
+    },
+    logger: { warn() {} },
+  }
+
+  const scheduler = createScheduler(ctx, {
+    dshHome,
+    getState: () => state,
+    botOf: id => (id === 'bot-priv' ? state.bots['bot-priv'] : undefined),
+    chatOf: id => (id === 'bot-priv' ? state.bots['bot-priv']?.sessionId : undefined),
+    teamDirOf: () => teamDir,
+    inputBlocked: () => false,
+  })
+  t.after(() => scheduler.close())
+
+  const botTasks = createBotTasksService(ctx, {
+    dshHome,
+    getState: () => state,
+    commitState: async (next) => { Object.assign(state, next) },
+    ownerOf: sid => (sid === 'sess-priv' ? { bot: state.bots['bot-priv'], foreground: true } : undefined),
+    botOf: id => (id === 'bot-priv' ? state.bots['bot-priv'] : undefined),
+    scheduler,
+    getTeamDir: () => teamDir,
+    getDataRoots: () => [dshHome],
+    mintId: prefix => `${prefix}-${++seq}`,
+  })
+  t.after(() => botTasks.close())
+
+  const started = await botTasks.startTask('sess-priv', { title: 'Audit', brief: 'Inspect vault', workdir: privDir })
+  const dbWork = scheduler.coordDb.getWork(`task:${started.id}`)
+  assert.equal(dbWork.privacyScoped, true)
+  assert.equal(dbWork.visibility, 'private')
+})

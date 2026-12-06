@@ -95,6 +95,7 @@ export function createGroupsService(ctx, {
   ownerOf,
   isMain,
   roster,
+  privacy,
   scheduler,
   approvals,
   extraFolders,
@@ -234,6 +235,7 @@ export function createGroupsService(ctx, {
     if (ids.length < MIN_GROUP_MEMBERS || ids.length > MAX_GROUP_MEMBERS) {
       throw new BotError('invalid', `Group must have between ${MIN_GROUP_MEMBERS} and ${MAX_GROUP_MEMBERS} members (got ${ids.length}).`)
     }
+    privacy?.checkNoPrivate?.(ids)
     return ids
   }
 
@@ -284,6 +286,7 @@ export function createGroupsService(ctx, {
       await checkDirectoryOverlap({
         dir: workDir,
         isPrivate: false,
+        teamDir: getTeamDir?.(),
         bots: stateObj?.bots ?? {},
         rooms: stateObj?.rooms ?? {},
         privateArchives: stateObj?.privateArchives ?? [],
@@ -294,6 +297,7 @@ export function createGroupsService(ctx, {
       await checkDirectoryOverlap({
         dir,
         isPrivate: false,
+        teamDir: getTeamDir?.(),
         bots: stateObj?.bots ?? {},
         rooms: stateObj?.rooms ?? {},
         privateArchives: stateObj?.privateArchives ?? [],
@@ -1086,6 +1090,7 @@ export function createGroupsService(ctx, {
     if (nextMembers.length < MIN_GROUP_MEMBERS || nextMembers.length > MAX_GROUP_MEMBERS) {
       throw new BotError('invalid', `Group must have between ${MIN_GROUP_MEMBERS} and ${MAX_GROUP_MEMBERS} members (got ${nextMembers.length}).`)
     }
+    privacy?.checkNoPrivate?.(nextMembers)
 
     let nextAdmin = existing.admin
     if (patch.admin !== undefined) {
@@ -1882,6 +1887,9 @@ export function createGroupsService(ctx, {
     },
     async execute(args, context) {
       const { sid, owner, bot } = requireCallerScope(context)
+      if (bot.private === true) {
+        throw new BotError('forbidden', 'Private Bots cannot post to group chats.')
+      }
       const room = pickRoom(args?.group, getState())
       if (!room) throw new BotError('not-found', `Group "${String(args?.group ?? '')}" does not exist.`)
       assertGroupReader(owner, room)
@@ -1892,7 +1900,11 @@ export function createGroupsService(ctx, {
       if (intent === 'notice' && args?.report_back === true) {
         throw new BotError('invalid', 'report_back cannot be enabled when intent is notice.')
       }
-      const activeWork = writableCoordDb() ? coordDb().getWorkBySessionId(sid) : undefined
+      const callerInfo = await privacy?.callerOf?.(context)
+      const activeWork = callerInfo?.work ?? (hasCoordDb() ? coordDb().getWorkBySessionId(sid) : undefined)
+      if (activeWork?.privacyScoped === true && !privacy?.isOutboundApproved?.(context)) {
+        throw new BotError('forbidden', 'Posting to a group chat from a privacy-scoped work requires user approval.')
+      }
       const res = await postUserMessage({
         roomId: room.id,
         text: args?.text,

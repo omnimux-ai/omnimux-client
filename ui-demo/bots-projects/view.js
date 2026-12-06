@@ -1,4 +1,4 @@
-import { INSPECTOR_TABS, LOCAL_ENGINES, isMainBot } from './model.js'
+import { INSPECTOR_TABS, LOCAL_ENGINES, getPrivacyBlocker, isMainBot } from './model.js'
 import { mentionSpans } from './vendor/mentions.js'
 
 const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
@@ -512,7 +512,7 @@ function inspectorSegments(vm) {
 function inspectorSettings(vm) {
   const bot = vm.activeBot ?? vm.bots[0]
   if (!bot) return ''
-  const mainFlag = isMainBot(vm, bot.id)
+  const blocker = getPrivacyBlocker(vm, bot.id)
   return `<div class="wb-insp-group">
     <section class="wb-subsec">
       <h4>模型与本地 CLI</h4>
@@ -524,16 +524,17 @@ function inspectorSettings(vm) {
     </section>
     <section class="wb-subsec">
       <h4>隐私隔离边界</h4>
-      <p class="wb-muted">团队内 Agent 隔离边界（非 OS 级沙箱），开启后禁任 Main Bot 与入群。</p>
+      <p class="wb-muted">团队内 Agent 隔离边界（非 OS 级沙箱），开启后禁任 Main Bot、禁入群并禁用额外目录。</p>
       <div class="wb-kv"><span>当前状态</span><strong>${bot.private ? '已开启隐私隔离' : '普通团队成员'}</strong></div>
-      <button ${action('toggle-privacy', bot.id)} class="wb-btn-secondary" ${mainFlag ? 'disabled title="Main Bot 不可设为隐私 Bot"' : ''}>${bot.private ? '关闭隐私模式' : '开启隐私模式'}</button>
+      <button ${action('toggle-privacy', bot.id)} class="wb-btn-secondary" ${blocker ? `disabled title="${html(blocker)}"` : ''}>${bot.private ? '关闭隐私模式' : '开启隐私模式'}</button>
+      ${blocker ? `<p class="wb-muted">${html(blocker)}</p>` : ''}
     </section>
     <section class="wb-subsec">
-      <h4>隐私目录保护</h4>
-      ${vm.privateArchives.map(a => `<div class="wb-work-row">
-        <div class="wb-work-top"><strong>${html(a.botName)}</strong><button ${action('open-modal', `release:${a.id}`)} class="wb-link-btn">解除保护</button></div>
-        <small>${html(a.workDir)}（${html(a.sessionIds.length)} 个历史会话）</small>
-      </div>`).join('') || '<p class="wb-muted">暂无已删隐私保护记录。</p>'}
+      <div class="wb-subsec-head">
+        <h4>隐私目录保护</h4>
+        <button ${action('open-modal', 'team-settings')} class="wb-mini-btn">打开团队设置</button>
+      </div>
+      <p class="wb-muted">${vm.privateArchives.length ? `当前有 ${html(vm.privateArchives.length)} 条隐私保护记录，请在团队设置中二次确认解除。` : '暂无已删隐私保护记录。'}</p>
     </section>
     <section class="wb-subsec">
       <button ${action('open-modal', `delete-bot:${bot.id}`)} class="wb-btn-danger-outline">删除 ${html(bot.name)}</button>
@@ -589,14 +590,30 @@ function portalOverlay(vm) {
   if (vm.modal) {
     let dialog = ''
     if (vm.modal.type === 'create-bot') {
+      const isFirst = vm.bots.length === 0
+      const form = vm.createForm ?? {
+        name: '数据复盘',
+        role: '复盘',
+        workDir: 'projects/lantern-launch',
+        extraDirsText: '',
+        instructions: '追踪上线首周点击与转化数据，产出日报。',
+        isMain: isFirst,
+        isPrivate: false,
+      }
+      const isPriv = !isFirst && Boolean(form.isPrivate)
+      const isMain = isFirst ? true : (!isPriv && Boolean(form.isMain))
       dialog = `<div class="wb-modal" role="dialog" aria-modal="true" aria-label="自定义创建 Bot">
         <div class="wb-modal-head"><h3>自定义创建 Bot</h3>${iconButton('close-modal', '', 'close', '关闭弹窗')}</div>
         <div class="wb-modal-body">
-          <label class="wb-field"><span>名称</span><input id="form-bot-name" type="text" value="数据复盘" placeholder="输入 Bot 名称"></label>
-          <label class="wb-field"><span>角色短标</span><input id="form-bot-role" type="text" value="复盘" placeholder="2 到 4 字角色"></label>
-          <label class="wb-field"><span>工作目录</span><input id="form-bot-dir" type="text" value="projects/lantern-launch"></label>
-          <label class="wb-field"><span>指令</span><textarea id="form-bot-inst" rows="2">追踪上线首周点击与转化数据，产出日报。</textarea></label>
-          <label class="wb-check"><input id="form-bot-priv" type="checkbox"><span>启用隐私隔离模式</span></label>
+          <label class="wb-field"><span>名称</span><input id="form-bot-name" type="text" value="${html(form.name)}" placeholder="输入 Bot 名称"></label>
+          <label class="wb-field"><span>角色短标</span><input id="form-bot-role" type="text" value="${html(form.role)}" placeholder="2 到 4 字角色"></label>
+          <label class="wb-field"><span>工作目录</span><input id="form-bot-dir" type="text" value="${html(form.workDir)}" placeholder="${isPriv ? '输入独立隐私目录路径' : '输入工作目录路径'}"></label>
+          <label class="wb-field"><span>额外可读目录</span><input id="form-bot-extra" type="text" value="${html(isPriv ? '' : form.extraDirsText)}" placeholder="多个目录用逗号分隔" ${isPriv ? 'disabled' : ''}>${isPriv ? '<small class="wb-muted">隐私模式禁用额外可读目录</small>' : ''}</label>
+          <label class="wb-field"><span>指令</span><textarea id="form-bot-inst" rows="2">${html(form.instructions)}</textarea></label>
+          <label class="wb-check"><input id="form-bot-main" type="checkbox" data-action="toggle-create-main" ${isMain ? 'checked' : ''} ${(isFirst || isPriv) ? 'disabled' : ''}><span>设为团队 Main Bot</span></label>
+          ${isFirst ? '<p class="wb-muted">首个 Bot 自动设为 Main Bot，不能设为隐私模式。</p>' : ''}
+          <label class="wb-check"><input id="form-bot-priv" type="checkbox" data-action="toggle-create-priv" ${isPriv ? 'checked' : ''} ${isFirst ? 'disabled' : ''}><span>启用隐私隔离模式</span></label>
+          ${isPriv ? '<p class="wb-muted">已锁定专属目录模式，禁用 Main Bot、入群与额外可读目录。</p>' : ''}
         </div>
         <div class="wb-modal-foot">
           <button ${action('close-modal')} class="wb-btn-secondary">取消</button>

@@ -224,6 +224,7 @@ export function createChatIndexService(ctx, deps = {}) {
     roomOf,
     isBotSession,
     isRetiring,
+    ownerOfSession,
     partsOf: providedPartsOf,
     partsOfThread: providedPartsOfThread,
     clock: providedClock,
@@ -424,9 +425,23 @@ export function createChatIndexService(ctx, deps = {}) {
     if (meta && typeof meta === 'object') meta.capped = true
   }
 
+  async function filterAuthorizedParts(botId, rawParts) {
+    if (typeof ownerOfSession !== 'function' || !Array.isArray(rawParts) || rawParts.length === 0) return rawParts
+    const allowed = []
+    for (const part of rawParts) {
+      if (!part?.sessionId) continue
+      const foreignOwner = await ownerOfSession(part.sessionId, { selfBotId: botId })
+      if (!foreignOwner || foreignOwner.id === botId) {
+        allowed.push(part)
+      }
+    }
+    return allowed
+  }
+
   async function scanOwnChat(botId, { askingId, roomId, collect = () => undefined, excludeLatestOpenTurn = false } = {}) {
     const { parts: rawParts } = resolveChatParts(botId, { askingId, roomId })
-    const { parts } = buildPartScope(rawParts, false)
+    const authorizedParts = await filterAuthorizedParts(botId, rawParts)
+    const { parts } = buildPartScope(authorizedParts, false)
     const hidden = resolveHiddenBounds(botId, askingId, parts, undefined, false)
     const group = roomId !== undefined
     const sig = AbortSignal.timeout(HISTORY_TIMEOUT_MS)
@@ -665,8 +680,9 @@ export function createChatIndexService(ctx, deps = {}) {
   async function indexScope(botId, opts = {}) {
     const { askingId, roomId, excludeOpenTail = false, currentTask = false } = opts
     const { parts: rawParts } = resolveChatParts(botId, { askingId, roomId, currentTask })
+    const authorizedParts = await filterAuthorizedParts(botId, rawParts)
     const scope = {
-      ...buildPartScope(rawParts, excludeOpenTail),
+      ...buildPartScope(authorizedParts, excludeOpenTail),
       group: roomId !== undefined,
     }
     const index = await ensureIndexDb()
@@ -894,7 +910,8 @@ export function createChatIndexService(ctx, deps = {}) {
     if (!id) return { found: false }
 
     const { parts: rawParts } = resolveChatParts(botId, { askingId, roomId })
-    const { parts, byId, bounds } = buildPartScope(rawParts, false)
+    const authorizedParts = await filterAuthorizedParts(botId, rawParts)
+    const { parts, byId, bounds } = buildPartScope(authorizedParts, false)
     if (parts.length === 0) return { found: false }
 
     const index = await ensureIndexDb()

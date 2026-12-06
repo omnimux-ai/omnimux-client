@@ -7,9 +7,10 @@ import { createApprovalsService } from './approvals.js'
 import { createBotTasksService } from './bot-tasks.js'
 import { createChatIndexService } from './chat-index.js'
 import { createContextRuntime } from './context-runtime.js'
+import { createCrossBoundaryGuard } from './cross-boundary-guard.js'
 import { BOTS_SOURCE_KIND, deliverPrompt } from './delivery.js'
 import { installExtraFolders } from './extra-folders.js'
-import { dshHomeOf } from './folders.js'
+import { checkDirectoryOverlap, cleanWorkDir, dshHomeOf, realBeyond, within } from './folders.js'
 import { createGroupGoalsService } from './group-goals.js'
 import { createGroupTasksService } from './group-tasks.js'
 import { createGroupsService } from './groups.js'
@@ -17,6 +18,7 @@ import { createHandoffsService } from './handoffs.js'
 import { createLedgerService } from './ledger.js'
 import { install as installMemory } from './memory.js'
 import { install as installParts } from './parts.js'
+import { createPrivacyService } from './privacy.js'
 import { mountBotPrompts } from './prompt.js'
 import { createReadOwnChatService } from './read-own-chat.js'
 import { createRoomReportsService } from './room-reports.js'
@@ -90,12 +92,39 @@ async function mountRuntime(ctx, domain, options = {}) {
 
   const getDshHome = () => ctx.get?.('dshHome') ?? dshHomeOf(process.env.DSH_HOME)
   const getTeamDir = () => {
-    for (const bot of Object.values(state.bots ?? {})) {
+    if (options?.teamDir) return options.teamDir
+    const bots = Object.values(state.bots ?? {})
+    const mainIds = Array.isArray(state.mainBotIds) ? state.mainBotIds : []
+    const orderedBots = [
+      ...mainIds.map(id => state.bots?.[id]).filter(Boolean),
+      ...bots,
+    ]
+    for (const bot of orderedBots) {
+      if (bot.private === true) continue
       if (bot.workspaceId) {
         const ws = ctx.workspaceRegistry?.get?.(bot.workspaceId)
         if (ws?.path) return ws.path
       }
       if (bot.workDir) return bot.workDir
+    }
+    const namedDefault = ctx.workspaceRegistry?.get?.('ws-team')
+      ?? ctx.workspaceRegistry?.get?.('ws-1')
+      ?? ctx.workspaceRegistry?.get?.('default')
+    if (namedDefault?.path) return namedDefault.path
+    const listed = typeof ctx.workspaceRegistry?.list === 'function'
+      ? ctx.workspaceRegistry.list()
+      : undefined
+    if (Array.isArray(listed) && listed.length > 0) {
+      const protectedDirs = [
+        ...Object.values(state.bots ?? {}).filter(b => b?.private === true).flatMap(b => [b.workDir, ...(b.extraDirs ?? [])]),
+        ...(state.privateArchives ?? []).flatMap(a => [a?.workDir, a?.archivePath, ...(a?.extraDirs ?? [])]),
+      ].filter(Boolean)
+      const safeListed = listed.filter((w) => {
+        if (!w?.path) return false
+        return !protectedDirs.some(pd => within(w.path, pd) || within(pd, w.path))
+      })
+      const preferred = safeListed.find(w => w?.isDefault === true || w?.id === 'ws-team' || w?.id === 'ws-1' || w?.id === 'default')
+      return (preferred ?? safeListed.at(-1))?.path
     }
     return undefined
   }
@@ -222,6 +251,31 @@ async function mountRuntime(ctx, domain, options = {}) {
     return inputBlocked(agent.id) ? Promise.resolve({ kind: 'reject' }) : next()
   }, { prepend: true })
 
+  // Mount privacy BEFORE approvals and extraFolders so its { prepend: true }
+  // tools/pre-execute and tools/execute listeners always run earliest.
+  const privacy = createPrivacyService(ctx, {
+    getState: () => state,
+    updateState: (mutator, opts) => m4Rt.updateState(mutator, opts),
+    ownerOf: sessionId => owned.get(sessionId),
+    isMain: botId => Array.isArray(state.mainBotIds) && state.mainBotIds.includes(botId),
+    getTeamDir,
+    getDataRoots,
+    resolveWorkspacePath: id => ctx.workspaceRegistry?.get?.(id)?.path,
+    getCoordDb: () => scheduler?.coordDb,
+    getWorkForSession: (sid) => {
+      const db = scheduler?.coordDb
+      const live = scheduler?.liveTurnInfo?.(sid)
+      const claim = scheduler?.activeClaims?.get?.(sid)
+      const activeWorkId = claim?.workId ?? live?.workId ?? live?.coordWorkId
+      if (activeWorkId && db && !db.isClosed?.()) {
+        const w = db.getWork?.(activeWorkId)
+        if (w && w.status !== 'done' && w.status !== 'failed' && w.status !== 'stopped') return w
+      }
+      return handoffs?.resolveWorkForSession?.(sid, { ensureForeground: false })
+    },
+    warn: (msg, err) => ctx.logger?.warn?.(msg, err),
+  })
+
   // Mount approvals BEFORE extraFolders so extraFolders ({ prepend: true }) prepends ahead
   // of approvals and still auto-approves covered extraDirs escalations first.
   approvals = createApprovalsService(ctx, {
@@ -277,6 +331,13 @@ async function mountRuntime(ctx, domain, options = {}) {
     commitState: commitDirect,
     runtimeConfig,
     extraFolders,
+    privacy,
+    getCoordSessionIds: (botId) => {
+      if (!scheduler?.coordDb || scheduler.coordDb.isClosed?.() || scheduler.isReadOnly?.()) return []
+      return scheduler.coordDb.listWorks({ botId, limit: 1000 })
+        .map(w => w?.sessionId)
+        .filter(sid => typeof sid === 'string' && sid.length > 0)
+    },
     getTeamDir,
     getDataRoots,
     provisionSession,
@@ -320,10 +381,37 @@ async function mountRuntime(ctx, domain, options = {}) {
       approvals.cancelApprovalsForBot(deletedBotId)
       botTasks.forgetBotTasks(bot)
       handoffs.forgetBotWork(deletedBotId)
-      void groups?.onBotDeleted?.(deletedBotId, touchedRoomIds ?? [])?.catch?.(() => {})
-      void memory?.archiveBotMemory?.(deletedBotId, bot)?.catch?.(() => {})
+      void groups?.onBotDeleted?.(deletedBotId, touchedRoomIds ?? [])?.catch?.(err => ctx.logger?.warn?.('omnimux-bots: groups.onBotDeleted failed', err))
+      const archivePromise = Promise.resolve(memory?.archiveBotMemory?.(deletedBotId, bot))
+      if (bot?.private === true) {
+        void archivePromise.then(
+          async (archiveDest) => {
+            if (closing || quarantined) return
+            await m4Rt.updateState((draft) => {
+              const entry = (draft.privateArchives ?? []).find(item => item?.id === deletedBotId)
+              if (!entry) return { __skipSave: true }
+              if (typeof archiveDest === 'string' && archiveDest.trim() !== '') {
+                entry.archivePath = archiveDest
+              }
+              delete entry.archiving
+            })
+          },
+          (err) => {
+            ctx.logger?.warn?.('omnimux-bots: archiveBotMemory failed for deleted private Bot', err)
+            if (closing || quarantined) return
+            void m4Rt.updateState((draft) => {
+              const entry = (draft.privateArchives ?? []).find(item => item?.id === deletedBotId)
+              if (!entry) return { __skipSave: true }
+              delete entry.archiving
+            }).catch(innerErr => ctx.logger?.warn?.('omnimux-bots: clearing archiving flag failed', innerErr))
+          },
+        )
+      } else {
+        void archivePromise.catch(err => ctx.logger?.warn?.('omnimux-bots: archiveBotMemory failed', err))
+      }
       parts?.forgetBotParts?.(bot)
     },
+    onPrivateEnabled: botId => memory?.migratePrivateJournal?.(botId),
     warn: (msg, err) => ctx.logger?.warn?.(msg, err),
   })
 
@@ -334,6 +422,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     botOf: botId => state.bots?.[botId],
     roomOf: roomId => state.rooms?.[roomId],
     roster,
+    privacy,
     scheduler,
     getBotTasks: () => botTasks,
     getGroups: () => groups,
@@ -502,6 +591,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     ownerOf: sessionId => owned.get(sessionId),
     isMain: botId => roster.isMain(botId),
     roster,
+    privacy,
     scheduler,
     approvals,
     extraFolders,
@@ -531,6 +621,23 @@ async function mountRuntime(ctx, domain, options = {}) {
     getParts: () => parts,
     ledger,
   })
+
+  privacy.setCrossBoundaryGuard(createCrossBoundaryGuard(ctx, {
+    privacy,
+    getState: () => state,
+    botOf: botId => state.bots?.[botId],
+    resolveBotRef: ref => roster.resolveBotRef(ref),
+    pickRoom: ref => groups?.pickRoom?.(ref),
+    ownerOf: sessionId => owned.get(sessionId),
+    getCoordDb: () => scheduler?.coordDb,
+    getTeamDir,
+    resolveWorkspacePath: id => ctx.workspaceRegistry?.get?.(id)?.path,
+    getWorkForSession: sid => handoffs?.resolveWorkForSession?.(sid, { ensureForeground: false }),
+    getLiveTurnInfo: sid => scheduler?.liveTurnInfo?.(sid),
+    resolveWork: ref => handoffs?.resolveWork?.(ref),
+    needInputWorksFor: botId => handoffs?.needInputWorksFor?.(botId) ?? [],
+    warn: (msg, err) => ctx.logger?.warn?.(msg, err),
+  }))
 
   const formatWarn = (fmt, ...args) => {
     if (args.length === 0) return ctx.logger?.warn?.(String(fmt))
@@ -613,7 +720,8 @@ async function mountRuntime(ctx, domain, options = {}) {
       }
       const bot = state.bots?.[botId]
       if (!bot) return undefined
-      return bot.workspaceId ? (ctx.workspaceRegistry?.get?.(bot.workspaceId)?.path ?? bot.workDir) : bot.workDir
+      if (bot.private === true) return bot.workDir
+      return bot.workDir ?? (bot.workspaceId ? ctx.workspaceRegistry?.get?.(bot.workspaceId)?.path : undefined)
     },
     createSession: async (title, { dir, bot, room } = {}) => {
       const sessionId = room && !bot
@@ -648,7 +756,7 @@ async function mountRuntime(ctx, domain, options = {}) {
           }).catch(err => ctx.logger?.warn?.('omnimux-bots: persisting sessionModelSelections failed', err))
         }
       }
-      if (bot.permission || room?.permission) {
+      if (bot.permission || room?.permission || bot.private === true) {
         await runtimeConfig.applyPermission(bot, sessionId, room)
           .catch(err => ctx.logger?.warn?.('omnimux-bots: applyPermission on session switch failed', err))
       }
@@ -702,7 +810,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     pastOwners: {
       get: (sid) => {
         const o = owned.get(sid)
-        return o?.blocked ? { botId: o.bot?.id, ...(o.room ? { roomId: o.room.id } : {}) } : undefined
+        return o?.blocked && o.bot ? { botId: o.bot.id, ...(o.room ? { roomId: o.room.id } : {}) } : undefined
       },
     },
     groupLinesAfter: async (roomId, since) => ledger?.after?.(`group-${roomId}`, since) ?? [],
@@ -732,6 +840,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     roomOf: roomId => state.rooms?.[roomId],
     isBotSession: sid => m4Rt.isBotSession(sid),
     isRetiring: sid => parts?.isSwitchingPart?.(sid) === true,
+    ownerOfSession: (sid, opts) => privacy.ownerOfSession(sid, opts),
     partsOf: (botId, roomId) => parts.partsOf(botId, roomId),
     partsOfThread: (botId, sid) => parts.partsOfThread(botId, sid),
     partLines: (sid, signal, opts) => parts.partLines(sid, signal, opts),
@@ -743,9 +852,10 @@ async function mountRuntime(ctx, domain, options = {}) {
   memory = installMemory(m4Rt)
 
   const offWorkSettled = scheduler.addWorkSettledListener((settled) => {
+    void privacy.onWorkSettled?.(settled)?.catch?.(err => ctx.logger?.warn?.('omnimux-bots: privacy.onWorkSettled failed', err))
     const roomId = settled?.roomId ?? settled?.work?.roomId
     if (roomId) {
-      void roomReports.settleRoomReports(roomId).catch(() => {})
+      void roomReports.settleRoomReports(roomId).catch(err => ctx.logger?.warn?.('omnimux-bots: settleRoomReports failed', err))
     }
   })
 
@@ -817,8 +927,12 @@ async function mountRuntime(ctx, domain, options = {}) {
 
   async function provision(input, key, operation, fingerprint, signal) {
     const bot = input.action === 'createBot' ? undefined : findBot(state, input.botId)
-    const workspaceId = bot?.workspaceId ?? input.workspaceId
+    const workspaceId = bot?.private === true ? undefined : (bot?.workspaceId ?? input.workspaceId)
     const task = input.action === 'nextPart' ? findTask(bot, input.taskId) : undefined
+    let explicitCwd = typeof input.workDir === 'string' && input.workDir.trim() !== ''
+      ? input.workDir.trim()
+      : (task?.workDir ?? bot?.workDir)
+    let taskExplicitWorkDir
     if (task) {
       currentSession(state, bot, taskAddress(task.id), input.expectedSessionId)
       if (inputBlocked(task.sessionId)) throw new BotError('busy', 'Wait for the current task session to settle.')
@@ -837,8 +951,73 @@ async function mountRuntime(ctx, domain, options = {}) {
       return out
     }
 
+    if (input.action === 'createTask' && (!operation || operation.stage === 'provisioning')) {
+      const teamDir = getTeamDir()
+      const dataRoots = getDataRoots()
+      if (bot?.private === true) {
+        if (!bot.workDir) {
+          throw new BotError('forbidden', 'Private Bots require a dedicated working folder.')
+        }
+        const canonicalBotDir = await realBeyond(bot.workDir)
+        if (typeof input.workDir === 'string' && input.workDir.trim() !== '') {
+          const cleaned = await cleanWorkDir(input.workDir, { teamDir, dataRoots, requireExists: false })
+          const candidate = cleaned ?? (teamDir ? await realBeyond(teamDir) : await realBeyond(input.workDir.trim()))
+          if (!within(candidate, canonicalBotDir)) {
+            throw new BotError('forbidden', `${bot.name} is a private Bot and its tasks must stay inside ${bot.workDir}.`)
+          }
+          await checkDirectoryOverlap({
+            dir: candidate,
+            isPrivate: true,
+            teamDir,
+            bots: state.bots,
+            rooms: state.rooms,
+            privateArchives: state.privateArchives,
+            excludeBotId: bot.id,
+            resolveWorkspacePath: id => ctx.workspaceRegistry?.get?.(id)?.path,
+          })
+          explicitCwd = candidate
+          taskExplicitWorkDir = candidate
+        } else {
+          explicitCwd = canonicalBotDir
+        }
+      } else if (typeof input.workDir === 'string' && input.workDir.trim() !== '') {
+        const cleaned = await cleanWorkDir(input.workDir, { teamDir, dataRoots, requireExists: false })
+        if (cleaned) {
+          await checkDirectoryOverlap({
+            dir: cleaned,
+            isPrivate: false,
+            teamDir,
+            bots: state.bots,
+            rooms: state.rooms,
+            privateArchives: state.privateArchives,
+            excludeBotId: bot.id,
+            resolveWorkspacePath: id => ctx.workspaceRegistry?.get?.(id)?.path,
+          })
+        }
+        explicitCwd = cleaned ?? teamDir
+        if (explicitCwd) taskExplicitWorkDir = explicitCwd
+      }
+    }
+
     if (!operation) {
-      await resolveWorkspace(ctx, workspaceId)
+      let resolvedWs
+      if (workspaceId !== undefined || !explicitCwd) {
+        resolvedWs = await resolveWorkspace(ctx, workspaceId)
+      }
+      if (input.action === 'createBot') {
+        const candidateDir = explicitCwd ?? resolvedWs?.path
+        if (candidateDir) {
+          await checkDirectoryOverlap({
+            dir: candidateDir,
+            isPrivate: false,
+            teamDir: getTeamDir(),
+            bots: state.bots,
+            rooms: state.rooms,
+            privateArchives: state.privateArchives,
+            resolveWorkspacePath: id => ctx.workspaceRegistry?.get?.(id)?.path,
+          })
+        }
+      }
       signal?.throwIfAborted()
       const botId = bot?.id ?? mint('bot')
       const taskId = input.action === 'createTask' ? mint('task') : task?.id
@@ -851,9 +1030,33 @@ async function mountRuntime(ctx, domain, options = {}) {
     }
     const { sessionId, botId, taskId, logicalAddress } = operation
     if (operation.stage === 'provisioning') {
+      if (input.action === 'createBot') {
+        const candidateDir = explicitCwd ?? (workspaceId !== undefined ? ctx.workspaceRegistry?.get?.(workspaceId)?.path : undefined)
+        if (candidateDir) {
+          try {
+            await checkDirectoryOverlap({
+              dir: candidateDir,
+              isPrivate: false,
+              teamDir: getTeamDir(),
+              bots: state.bots,
+              rooms: state.rooms,
+              privateArchives: state.privateArchives,
+              resolveWorkspacePath: id => ctx.workspaceRegistry?.get?.(id)?.path,
+            })
+          } catch (cause) {
+            if (cause?.code === 'conflict') await save(key, { ...operation, stage: 'invalidated' })
+            throw cause
+          }
+        }
+      }
       const title = input.name ?? input.title ?? task.title
       try {
-        await provisionSession(ctx, { sessionId, workspaceId, title }, runnerSignal)
+        await provisionSession(ctx, {
+          sessionId,
+          ...(workspaceId !== undefined ? { workspaceId } : {}),
+          ...(explicitCwd !== undefined ? { cwd: explicitCwd } : {}),
+          title,
+        }, runnerSignal)
       } catch (cause) {
         if (cause?.code === 'conflict') await save(key, { ...operation, stage: 'invalidated' })
         throw cause
@@ -862,7 +1065,14 @@ async function mountRuntime(ctx, domain, options = {}) {
         id: botId, name: input.name, workspaceId, sessionId, segments: [], tasks: [],
       }
       if (input.action === 'createTask') {
-        nextBot.tasks.push({ id: taskId, title: input.title, sessionId, segments: [], status: 'waiting_work' })
+        nextBot.tasks.push({
+          id: taskId,
+          title: input.title,
+          sessionId,
+          segments: [],
+          status: 'waiting_work',
+          ...(taskExplicitWorkDir !== undefined ? { workDir: taskExplicitWorkDir } : {}),
+        })
       }
       operation = { ...operation, stage: input.brief === undefined ? 'complete' : 'ready' }
       if (task) {
@@ -877,10 +1087,22 @@ async function mountRuntime(ctx, domain, options = {}) {
           : {}
         await save(key, operation, { ...state.bots, [botId]: nextBot }, extraState)
       }
+      if (nextBot.private === true || nextBot.permission) {
+        await runtimeConfig.applyPermission(nextBot, sessionId)
+          .catch(err => ctx.logger?.warn?.('omnimux-bots: applyPermission on provision failed', err))
+        if (nextBot.private === true) {
+          await privacy.enforceNonNeverPolicy(sessionId)
+            .catch(err => ctx.logger?.warn?.('omnimux-bots: enforceNonNeverPolicy on provision failed', err))
+        }
+      }
     }
     if (operation.stage === 'complete') return receipt(operation)
     if (operation.stage === 'ready') {
       currentSession(state, findBot(state, botId), logicalAddress, sessionId)
+      if (findBot(state, botId)?.private === true) {
+        await privacy.enforceNonNeverPolicy(sessionId)
+          .catch(err => ctx.logger?.warn?.('omnimux-bots: enforceNonNeverPolicy before brief failed', err))
+      }
     }
     return post(key, operation, input.brief)
   }
@@ -1045,6 +1267,23 @@ async function mountRuntime(ctx, domain, options = {}) {
         completedReceipts.set(key, { fingerprint, botId: updated.id, result: out })
         return out
       }
+      case 'releasePrivateArchive': {
+        if (sourceAgent) {
+          throw new BotError('forbidden', 'Only the user can release a protected private archive.')
+        }
+        const out = await privacy.releaseArchive(input.archiveId, {
+          confirmed: input.confirmed === true,
+          mutator: async (fn) => {
+            const draft = structuredClone(state)
+            const res = await fn(draft)
+            if (res?.__skipSave) return res.value
+            await commitDirect(draft)
+            return res
+          },
+        })
+        completedReceipts.set(key, { fingerprint, result: out })
+        return out
+      }
     }
   }
 
@@ -1115,6 +1354,9 @@ async function mountRuntime(ctx, domain, options = {}) {
       }
       if (cleanSubpath === 'approvals') {
         return { approvals: approvals.approvalsView() }
+      }
+      if (cleanSubpath === 'private-archives') {
+        return { archives: privacy.archivesView() }
       }
       if (cleanSubpath === 'room-rows') {
         const roomRows = groups.roomRowsView()
@@ -1246,6 +1488,12 @@ async function mountRuntime(ctx, domain, options = {}) {
     const approvalMatch = /^approvals\/([^/]+)(?:\/resolve)?$/.exec(cleanSubpath)
     if (approvalMatch && method === 'POST') {
       return approvals.resolveApproval(decodePathParam(approvalMatch[1]), body?.decision ?? body?.outcome)
+    }
+    const archiveReleaseMatch = /^private-archives\/([^/]+)\/release$/.exec(cleanSubpath)
+    if (archiveReleaseMatch && method === 'POST') {
+      return privacy.releaseArchive(decodePathParam(archiveReleaseMatch[1]), {
+        confirmed: body?.confirmed === true,
+      })
     }
     if (method === 'POST' && cleanSubpath === 'groups') {
       return groups.createGroup(body, { actor: 'user' })
@@ -1380,6 +1628,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     snapshot,
     run: (input, signal) => run(input, signal),
     handleHttpRequest,
+    privacy,
     scheduler,
     handoffs,
     botTasks,
@@ -1420,6 +1669,7 @@ async function mountRuntime(ctx, domain, options = {}) {
         scheduler.close()
         extraFolders.close()
         approvals.close()
+        privacy.close()
         await ledger.close()
         offStep()
         offInput()

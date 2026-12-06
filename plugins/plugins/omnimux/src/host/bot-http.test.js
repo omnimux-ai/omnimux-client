@@ -389,3 +389,92 @@ test('M4 memory subroutes (/memory, /memory/*) and memory/* status mappings rout
   assert.equal(seen.length, 7)
   qa.dispose()
 })
+
+test('M5 SM2 private-archives subroutes enforce owner auth, sameOrigin, confirmed release, and private toggle', async () => {
+  const archives = [
+    { id: 'arch-1', name: 'Vault', workDir: '/vault', archivedAt: 1000 },
+  ]
+  const seen = []
+  const qa = setup({
+    handleHttpRequest({ method, subpath, body }) {
+      seen.push({ method, subpath, body })
+      if (method === 'GET' && subpath === 'private-archives') {
+        return { archives: [...archives] }
+      }
+      if (method === 'PATCH' && subpath === 'bots/bot-1') {
+        return { bot: { id: 'bot-1', private: body?.private === true } }
+      }
+      const rel = /^private-archives\/([^/]+)\/release$/.exec(subpath)
+      if (method === 'POST' && rel) {
+        if (body?.confirmed !== true) {
+          throw Object.assign(new Error('Confirmation required'), { code: 'forbidden' })
+        }
+        const idx = archives.findIndex(a => a.id === rel[1])
+        if (idx === -1) {
+          throw Object.assign(new Error('Not found'), { code: 'not-found' })
+        }
+        const [removed] = archives.splice(idx, 1)
+        return { releasedId: removed.id, archive: removed }
+      }
+      return undefined
+    },
+  })
+
+  // Unauthenticated / non-owner / cross-origin checks
+  assert.equal((await qa.request({ targetRoute: qa.prefixRoute, url: '/omnimux/bots/private-archives', missingPeer: true })).status, 503)
+  assert.equal((await qa.request({ targetRoute: qa.prefixRoute, url: '/omnimux/bots/private-archives', peer: { principal: { kind: 'view' } } })).status, 403)
+  assert.equal((await qa.request({
+    targetRoute: qa.prefixRoute,
+    method: 'POST',
+    url: '/omnimux/bots/private-archives/arch-1/release',
+    headers: { 'content-type': 'application/json' },
+    chunks: [JSON.stringify({ confirmed: true })],
+  })).status, 403)
+
+  // GET /private-archives returns redacted archive list
+  const listRes = await qa.request({ targetRoute: qa.prefixRoute, url: '/omnimux/bots/private-archives' })
+  assert.equal(listRes.status, 200)
+  assert.deepEqual(listRes.body, { ok: true, result: { archives: [{ id: 'arch-1', name: 'Vault', workDir: '/vault', archivedAt: 1000 }] } })
+
+  // PATCH bots/:id toggles private via sameOrigin owner HTTP
+  const toggleRes = await qa.request({
+    targetRoute: qa.prefixRoute,
+    method: 'PATCH',
+    url: '/omnimux/bots/bots/bot-1',
+    headers: { origin: ORIGIN, 'content-type': 'application/json' },
+    chunks: [JSON.stringify({ private: true })],
+  })
+  assert.equal(toggleRes.status, 200)
+  assert.equal(toggleRes.body.result.bot.private, true)
+
+  // POST release requires confirmed: true (403), missing returns 404, confirmed returns 200
+  const unconfirmed = await qa.request({
+    targetRoute: qa.prefixRoute,
+    method: 'POST',
+    url: '/omnimux/bots/private-archives/arch-1/release',
+    headers: { origin: ORIGIN, 'content-type': 'application/json' },
+    chunks: [JSON.stringify({ confirmed: false })],
+  })
+  assert.equal(unconfirmed.status, 403)
+
+  const missing = await qa.request({
+    targetRoute: qa.prefixRoute,
+    method: 'POST',
+    url: '/omnimux/bots/private-archives/missing-id/release',
+    headers: { origin: ORIGIN, 'content-type': 'application/json' },
+    chunks: [JSON.stringify({ confirmed: true })],
+  })
+  assert.equal(missing.status, 404)
+
+  const released = await qa.request({
+    targetRoute: qa.prefixRoute,
+    method: 'POST',
+    url: '/omnimux/bots/private-archives/arch-1/release',
+    headers: { origin: ORIGIN, 'content-type': 'application/json' },
+    chunks: [JSON.stringify({ confirmed: true })],
+  })
+  assert.equal(released.status, 200)
+  assert.equal(released.body.result.releasedId, 'arch-1')
+  assert.equal(seen.length, 5)
+  qa.dispose()
+})

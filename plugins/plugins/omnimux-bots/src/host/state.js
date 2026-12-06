@@ -26,7 +26,7 @@ const optionalLabel = z.union([z.string().max(120), z.null()])
 const action = z.enum([
   'createBot', 'updateBot', 'deleteBot', 'setMain', 'stopBot',
   'saveSection', 'deleteSection', 'reorderSections', 'setFlags',
-  'createTask', 'nextPart', 'finishTask', 'send', 'sendTask',
+  'createTask', 'nextPart', 'finishTask', 'send', 'sendTask', 'releasePrivateArchive',
 ])
 const taskTarget = { requestId, botId: id, taskId: id, expectedSessionId: id }
 
@@ -136,6 +136,12 @@ const input = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('finishTask'), ...taskTarget }),
   z.strictObject({
     action: z.literal('send'), requestId, botId: id, logicalAddress, expectedSessionId: id, text,
+  }),
+  z.strictObject({
+    action: z.literal('releasePrivateArchive'),
+    requestId,
+    archiveId: id,
+    confirmed: z.boolean(),
   }),
 ])
 
@@ -258,6 +264,7 @@ const privateArchive = z.strictObject({
   archivePath: z.string().min(1).optional(),
   extraDirs: z.array(z.string().min(1)).optional(),
   sessionIds: z.array(id).optional(),
+  archiving: z.boolean().optional(),
   archivedAt: z.number().int().nonnegative().optional(),
 })
 const operation = z.strictObject({
@@ -431,6 +438,14 @@ export function indexSessions(stateObj) {
     }
     if (entry.action === 'finishTask' && entry.stage === 'ready') {
       owned.set(entry.sessionId, { ...owner, blocked: true, pendingFinish: true })
+    }
+  }
+  for (const archive of stateObj.privateArchives ?? []) {
+    if (!archive || !Array.isArray(archive.sessionIds)) continue
+    for (const sessionId of archive.sessionIds) {
+      if (typeof sessionId === 'string' && sessionId && !owned.has(sessionId)) {
+        owned.set(sessionId, { privateArchive: archive, blocked: true })
+      }
     }
   }
   return owned

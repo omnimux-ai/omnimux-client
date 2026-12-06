@@ -353,6 +353,15 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
     },
     refresh,
     readCatalogs,
+    async readPrivateArchives() {
+      const { result } = await request(lifetime.signal, undefined, `${route}/private-archives`)
+      return Array.isArray(result?.archives) ? result.archives : empty
+    },
+    releasePrivateArchive(archiveId, { confirmed = true } = {}) {
+      return postSubroute(`private-archives/${encodeURIComponent(archiveId)}/release`, {
+        confirmed: confirmed === true,
+      })
+    },
     async readRoomRows(roomId, { seq, beforeSeq, afterSeq, limit = 40, query } = {}) {
       const params = new URLSearchParams()
       if (seq !== undefined) params.set('seq', String(seq))
@@ -554,6 +563,15 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
 
 export function isMainBot(snapshot, botId) {
   return typeof botId === 'string' && Array.isArray(snapshot?.mainBotIds) && snapshot.mainBotIds.includes(botId)
+}
+
+export function isNeverPermissionPreset(preset) {
+  if (preset && typeof preset === 'object') {
+    if (preset.approval === 'never') return true
+    return isNeverPermissionPreset(preset.value ?? preset.id ?? preset.name)
+  }
+  const clean = String(preset ?? '').trim()
+  return clean === 'danger-full-access' || clean === 'never'
 }
 
 export function ownSession(bots, sessionId) {

@@ -35,6 +35,7 @@
     "!src/host/ledger.test.js",
     "!src/host/memory.test.js",
     "!src/host/parts.test.js",
+    "!src/host/privacy.test.js",
     "!src/host/prompt.test.js",
     "!src/host/roster.test.js",
     "!src/host/runtime-config.test.js",
