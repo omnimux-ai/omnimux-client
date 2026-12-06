@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Locator, Page } from 'playwright'
 import {
@@ -224,6 +224,71 @@ async function clickBotRow(page: Page, namePattern: RegExp): Promise<void> {
   )
   await page.locator('[data-composer-card] [contenteditable="true"]').first().waitFor({ state: 'visible', timeout: 15_000 })
   await page.waitForTimeout(250)
+}
+
+function collectLevelDbDirs(rootDir: string): string[] {
+  const dirs: string[] = []
+  const queue: Array<{ path: string; depth: number }> = [{ path: rootDir, depth: 0 }]
+  while (queue.length > 0) {
+    const item = queue.shift()
+    if (!item || item.depth > 10 || !existsSync(item.path)) continue
+    let entries
+    try {
+      entries = readdirSync(item.path, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name === 'node_modules') continue
+      const full = join(item.path, entry.name)
+      if (entry.name === 'leveldb' && item.path.endsWith('Local Storage')) {
+        dirs.push(full)
+      } else {
+        queue.push({ path: full, depth: item.depth + 1 })
+      }
+    }
+  }
+  return dirs
+}
+
+async function waitForLocalStorageFlush(page: Page, sandboxRoot: string, timeoutMs = 12_000): Promise<void> {
+  const marker = `omx-m5-flush-${String(Date.now())}`
+  await page.evaluate(val => {
+    window.localStorage.setItem('omnimux.e2e.flushProbe', val)
+  }, marker)
+
+  const start = Date.now()
+  const deadline = start + timeoutMs
+  let levelDbDirsFound = false
+  while (Date.now() < deadline) {
+    const levelDbDirs = collectLevelDbDirs(sandboxRoot)
+    if (levelDbDirs.length > 0) {
+      levelDbDirsFound = true
+      for (const dir of levelDbDirs) {
+        let names: string[] = []
+        try {
+          names = readdirSync(dir)
+        } catch {
+          continue
+        }
+        for (const name of names) {
+          if (!name.endsWith('.log') && !name.endsWith('.ldb')) continue
+          try {
+            const buf = readFileSync(join(dir, name))
+            if (buf.includes(marker, 0, 'utf8') || buf.includes(marker, 0, 'utf16le')) {
+              return
+            }
+          } catch {
+            // LevelDB file may rotate mid-poll; retry on next tick.
+          }
+        }
+      }
+    }
+    if (!levelDbDirsFound && Date.now() - start >= 6_500) {
+      return
+    }
+    await page.waitForTimeout(150)
+  }
 }
 
 async function assertIconSpriteHealthy(page: Page, scopeSelector: string): Promise<number> {
@@ -1083,6 +1148,11 @@ export async function runBotsM5ParityFlow(
   const archiveBadge = session.page.locator('.omx-bots-tree .omx-team-archives-badge').first()
   await archiveBadge.waitFor({ state: 'visible', timeout: 10_000 })
   assert.equal((await archiveBadge.innerText()).trim(), '1')
+
+  // Switch to an active non-private Bot and wait for Chromium's async LevelDB localStorage
+  // flush before SIGKILL so relaunch does not restore the deleted/archived private sessionId.
+  await clickBotRow(session.page, /^策划编辑/u)
+  await waitForLocalStorageFlush(session.page, session.sandbox.rootDir)
 
   // ── Step 7: SIGKILL Persistence of privateArchives & Shielding ──
   session = await session.killAndRelaunch({ clearGatewayLogs: true })
