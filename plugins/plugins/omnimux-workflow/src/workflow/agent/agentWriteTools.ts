@@ -19,6 +19,7 @@ import {
 } from '../../shared/validation/lineConstraints.ts';
 import { managedVideoLinePricingFingerprint } from '../../shared/validation/managedVideoExecution.ts';
 import { mutationContext } from './agentMutationContext.ts';
+import { resolveMediaSource } from './mediaSourceResolver.ts';
 import { normalizeNodeIds } from '../execution/subgraph.ts';
 import { TableStorageService } from '../storage/TableStorageService.ts';
 import {
@@ -281,23 +282,34 @@ export function createWorkflowNodeAddTool(deps: WorkflowAgentDeps): AgentToolSpe
   return {
     name: 'workflow_node_add',
     description:
-      'Add a material node to the current or specified workflow canvas. When the user is on a canvas tab, omit workspace_id to use the ui_context workspace. material_type picks the node kind; tool picks what the node does and must be valid for that type — text: text-editor|text-to-text|link-extract|audio-transcription, image: import|text-to-image|image-to-image, video: import|video-generation|motion-mimicry|subtitle-render|digital-human, audio: import|text-to-audio|text-to-music|video-to-audio|voice-clone|audio-extract (defaults to dedicated generative tools: text-editor for text, text-to-image for image, video-generation for video, text-to-audio for audio; pass import for static assets). position is optional (auto-placed right of the existing nodes). Node ids come from the returned node — use them for workflow_connect / workflow_run. Read workflow_snapshot first when editing an existing canvas.',
+      'Add a material node to the workflow canvas (omit workspace_id for ui_context). Valid tools per material_type — text: text-editor|text-to-text|link-extract|audio-transcription, image: import|text-to-image|image-to-image, video: import|video-generation|motion-mimicry|subtitle-render|digital-human, audio: import|text-to-audio|text-to-music|video-to-audio|voice-clone|audio-extract. Pass source (path/url/assetId/fileId) to import image/video/audio; content is for text only. Read workflow_snapshot before editing existing canvases.',
     parameters: objectParams({
       workspace_id: { type: 'string', description: WORKSPACE_ID_PARAM_DESC },
       material_type: { type: 'string', enum: MATERIAL_TYPE_ENUM, required: true, description: 'Node material type' },
-      tool: { type: 'string', description: 'Node tool; must belong to material_type (see description). Default: generative tool for material_type (or import for static assets)' },
+      tool: { type: 'string', description: 'Node tool for material_type (defaults to generative tool; auto-set to import when source is given)' },
       position: {
         type: 'object',
         properties: { x: { type: 'number' }, y: { type: 'number' } },
         required: ['x', 'y'],
         additionalProperties: false,
-        description: 'Canvas coordinates; default auto-placed right of the rightmost node',
+        description: 'Canvas coordinates; default auto-placed right of rightmost node',
       },
       label: { type: 'string', description: 'Display label (empty = localized type name)' },
       prompt: { type: 'string', description: 'Generation prompt for generative tools' },
       content: {
         type: 'string',
-        description: 'Direct text content for manual edit (material_type="text"). Setting non-empty text puts the node in manual edit mode (static text input) and disables model generation.',
+        description: 'Direct text content (material_type="text" only; errors on media types). Non-empty text enters manual edit mode.',
+      },
+      source: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: 'Absolute local media file path' },
+          url: { type: 'string', description: 'Public http(s) or workspace file URL' },
+          assetId: { type: 'string', description: 'Project or library asset id' },
+          fileId: { type: 'string', description: 'Specific file id inside a library asset' },
+        },
+        additionalProperties: false,
+        description: 'Media import source for image/video/audio (sets nodeKind="import")',
       },
     }),
     output: jsonOut,
@@ -307,8 +319,31 @@ export function createWorkflowNodeAddTool(deps: WorkflowAgentDeps): AgentToolSpe
         return errorBody('invalid-args', `material_type must be one of ${MATERIAL_TYPE_ENUM.join(', ')}`);
       }
 
-      const toolResolved = resolveTool(materialType, args.tool);
+      if (args.content !== undefined && materialType !== 'text') {
+        return errorBody('invalid-args', 'content is only supported for material_type="text"; use source to import media or prompt for generation');
+      }
+      if (args.content !== undefined && typeof args.content !== 'string') {
+        return errorBody('invalid-args', 'content must be a string');
+      }
+
+      const hasSource = args.source !== undefined;
+      if (hasSource && materialType === 'text') {
+        return errorBody('invalid-args', 'source is only supported for media nodes (image/video/audio); use content for text nodes');
+      }
+
+      const requestedTool = hasSource && args.tool === undefined ? 'import' : args.tool;
+      const toolResolved = resolveTool(materialType, requestedTool);
       if ('error' in toolResolved) return toolResolved;
+
+      if (hasSource && toolResolved.tool !== 'import') {
+        return errorBody('invalid-args', 'source requires tool="import" (or omit tool)');
+      }
+      if (hasSource && args.prompt !== undefined) {
+        return errorBody('invalid-args', 'source and prompt are mutually exclusive');
+      }
+      if (!hasSource && toolResolved.tool === 'import' && args.prompt !== undefined) {
+        return errorBody('invalid-args', 'prompt is not supported when tool="import"');
+      }
 
       const sessionContext = extractSessionContext(exec);
       const target = resolveTargetWorkspaceId(store, args, {
@@ -320,7 +355,7 @@ export function createWorkflowNodeAddTool(deps: WorkflowAgentDeps): AgentToolSpe
       if ('error' in target) return target;
       const { workspaceId } = target;
 
-      return withWorkspace(store, workspaceId, (snapshot) => {
+      return await withWorkspace(store, workspaceId, async (snapshot) => {
         const label = readString(args, 'label');
         const prompt = readString(args, 'prompt');
         const content = readString(args, 'content');
@@ -342,6 +377,24 @@ export function createWorkflowNodeAddTool(deps: WorkflowAgentDeps): AgentToolSpe
             overrides.nodeKind = 'generate';
             overrides.selectedTool = toolResolved.tool === 'text-editor' ? 'text-to-text' : toolResolved.tool;
           }
+        } else if (hasSource) {
+          const resolved = await resolveMediaSource(args.source, {
+            workspaceId,
+            materialType,
+            assetsStore: deps.assetsStore,
+            fetchLibraryDetail: deps.fetchLibraryDetail,
+          });
+          if (!resolved.ok) {
+            return errorBody(resolved.error, resolved.message);
+          }
+          Object.assign(overrides, resolved.data);
+          if (label !== undefined) {
+            overrides.label = label;
+          }
+        } else if (toolResolved.tool === 'import') {
+          overrides.nodeKind = 'import';
+          overrides.selectedTool = 'import';
+          overrides.status = 'empty';
         } else {
           if (prompt !== undefined) overrides.prompt = prompt;
         }
