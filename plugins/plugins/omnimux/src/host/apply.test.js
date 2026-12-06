@@ -255,8 +255,8 @@ describe('DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence', () => 
     delete process.env.OMNIMUX_ACCESS_TOKEN
 
     const events = new Map()
-    const emit = (name, ...args) => {
-      for (const fn of events.get(name) ?? []) fn(...args)
+    const emit = (name, arg1, arg2) => {
+      for (const fn of events.get(name) ?? []) fn(arg1, arg2)
     }
     const on = (name, fn) => {
       if (!events.has(name)) events.set(name, [])
