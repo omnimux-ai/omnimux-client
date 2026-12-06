@@ -370,6 +370,7 @@ test('workflow_node_update clears offline/corrupted/simulated/poster/progress/le
     patch: { relink: pngA },
   });
   assert.equal(relinked.error, undefined);
+  const relinkedData = new Map(Object.entries(relinked.node.data));
   for (const clearedKey of [
     'fileMissing', 'fileCorrupted', 'isOffline', 'probeStatus', 'simulated',
     'thumbnailUrl', 'outputThumbnailUrl', 'coverUrl',
@@ -377,7 +378,7 @@ test('workflow_node_update clears offline/corrupted/simulated/poster/progress/le
     'url', 'path', 'real_path', 'fileName',
     'audioExtractActive', 'videoExtractActive', 'sttActive', 'videoDeconstructActive', 'videoStoryboardActive',
   ]) {
-    assert.equal(relinked.node.data[clearedKey], undefined, `${clearedKey} should be cleared`);
+    assert.equal(relinkedData.get(clearedKey), undefined, `${clearedKey} should be cleared`);
   }
   assert.equal(readNodeInputSource(relinked.node, ws.id).availability, 'ready');
   assert.equal(resolveNodeLifecycle(relinked.node), 'ready');
@@ -389,12 +390,13 @@ test('workflow_node_update clears offline/corrupted/simulated/poster/progress/le
     patch: { set_media: mp4 },
   });
   assert.equal(replacedClip.error, undefined);
+  const replacedClipData = new Map(Object.entries(replacedClip.node.data));
   for (const clearedProv of [
     'origin', 'sourceCompositionNodeId', 'sourceVideoNodeId', 'sourceVideoPath',
     'mediaHandle', 'outputMediaHandle', 'outputRevision',
     'thumbnailUrl', 'outputDurationMs', 'durationMs', 'probeStatus', 'fileMissing',
   ]) {
-    assert.equal(replacedClip.node.data[clearedProv], undefined, `${clearedProv} should be cleared on set_media`);
+    assert.equal(replacedClipData.get(clearedProv), undefined, `${clearedProv} should be cleared on set_media`);
   }
   assert.equal(store.get(ws.id).edges.length, 0);
   assert.equal(readNodeInputSource(replacedClip.node, ws.id).availability, 'ready');
