@@ -126,6 +126,7 @@ export function AnalyticsTab({
   const reauthHandles = Array.isArray(emptyState?.reauthHandles) ? emptyState.reauthHandles.filter(Boolean) : []
   const lastSyncedLabel = formatRelativeSync(dashboard?.syncStatus?.lastSyncedAt, t)
   const hasAccounts = (accounts || []).some((acc) => acc.status !== 'archived')
+  const isEmptyView = emptyState?.code === 'no_accounts' || emptyState?.code === 'no_data'
 
   return (
     <div className="omnimux-social-analytics-wrap">
@@ -145,12 +146,14 @@ export function AnalyticsTab({
               onChange={setPlatform}
               aria-label={t('anaColPlatform')}
             />
-            <DropdownSelect
-              value={accountId}
-              options={accountOptions}
-              onChange={setAccountId}
-              aria-label={t('anaColAccount')}
-            />
+            {accountOptions.length > 2 && (
+              <DropdownSelect
+                value={accountId}
+                options={accountOptions}
+                onChange={setAccountId}
+                aria-label={t('anaColAccount')}
+              />
+            )}
           </>
         }
         search={
@@ -160,7 +163,7 @@ export function AnalyticsTab({
             onValueChange={setSearchQuery}
           />
         }
-        actions={
+        actions={isEmptyView ? undefined : (
           <div className="omnimux-social-analytics-actions">
             <span className="omnimux-social-analytics-sync-note">{lastSyncedLabel}</span>
             <Button
@@ -173,7 +176,7 @@ export function AnalyticsTab({
               {syncing ? t('anaSyncing') : t('anaSyncNow')}
             </Button>
           </div>
-        }
+        )}
       />
 
       {syncError && (

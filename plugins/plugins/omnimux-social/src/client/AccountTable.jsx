@@ -44,13 +44,9 @@ export function AccountTable({
         <Button variant="ghost" size="sm" onClick={() => onSelect(row)}>
           <PlatformGlyph platform={row.platform} size={14} />
           <span>{row.handle}</span>
+          <span className="omnimux-social-muted-tag">{resolvePlatformInfo(row.platform).label}</span>
         </Button>
       ),
-    },
-    {
-      id: 'platform',
-      header: t('colPlatform'),
-      cell: ({ row }) => <span>{resolvePlatformInfo(row.platform).label}</span>,
     },
     {
       id: 'group',
@@ -71,9 +67,16 @@ export function AccountTable({
       id: 'login',
       header: t('colLogin'),
       cell: ({ row }) => (
-        <Badge variant={loginBadgeVariant(row.loginState)}>
-          {loginLabel(row.loginState, t)}
-        </Badge>
+        row.loginState === 'logged_in' ? (
+          <span className="omnimux-social-status-dot" data-tone="success">
+            <span className="omnimux-social-dot" aria-hidden="true" />
+            <span>{loginLabel(row.loginState, t)}</span>
+          </span>
+        ) : (
+          <Badge variant={loginBadgeVariant(row.loginState)}>
+            {loginLabel(row.loginState, t)}
+          </Badge>
+        )
       ),
     },
     {
@@ -81,7 +84,9 @@ export function AccountTable({
       header: t('colConsistency'),
       cell: ({ row }) => {
         const cons = row.consistency || { level: 'warn', score: 0 }
-        return (
+        return cons.level === 'pass' ? (
+          <span className="omnimux-social-muted-tag">{`${consistencyLabel(cons.level, t)} ${cons.score}`}</span>
+        ) : (
           <Badge variant={consistencyBadgeVariant(cons.level)}>
             {`${consistencyLabel(cons.level, t)} ${cons.score}`}
           </Badge>
@@ -92,16 +97,22 @@ export function AccountTable({
       id: 'agent',
       header: t('colAgent'),
       cell: ({ row }) => (
-        <Button
-          variant={row.agent_usable ? 'primary' : 'outline'}
-          size="xs"
-          role="switch"
-          aria-checked={Boolean(row.agent_usable)}
-          disabled={busyId === row.id}
-          onClick={() => onToggleAgent(row, !row.agent_usable)}
-        >
-          {row.agent_usable ? t('agentUsableOn') : t('agentUsableOff')}
-        </Button>
+        <div className="omnimux-social-inline-switch-wrap">
+          <Button
+            variant="ghost"
+            size="xs"
+            staticScale
+            className="omnimux-social-switch"
+            role="switch"
+            aria-checked={Boolean(row.agent_usable)}
+            aria-label={row.agent_usable ? t('agentUsableOn') : t('agentUsableOff')}
+            disabled={busyId === row.id}
+            onClick={() => onToggleAgent(row, !row.agent_usable)}
+          >
+            <span className="omnimux-social-switch-thumb" />
+          </Button>
+          <span>{row.agent_usable ? t('agentUsableOn') : t('agentUsableOff')}</span>
+        </div>
       ),
     },
     {
@@ -110,11 +121,11 @@ export function AccountTable({
       align: 'right',
       cell: ({ row }) => (
         <div className="omnimux-social-row">
-          <Button variant="secondary" size="xs" onClick={() => onSelect(row)}>
+          <Button variant="ghost" size="xs" onClick={() => onSelect(row)}>
             {t('inspectAction')}
           </Button>
           <Button
-            variant="primary"
+            variant="secondary"
             size="xs"
             disabled={busyId === row.id || !row.profileId}
             onClick={() => onLaunchBrowser(row)}

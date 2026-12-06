@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Badge, Button } from 'dsh-ui-kit'
+import { Button } from 'dsh-ui-kit'
 import { api } from './api.js'
 import { PlatformGlyph, resolvePlatformInfo } from './platforms.js'
 
@@ -54,7 +54,6 @@ export function PublishPreviewCard({
     <aside className="omnimux-social-card omnimux-social-pub-preview-col" aria-label={t('pubPreviewTitle')}>
       <div className="omnimux-social-card-head">
         <h2 className="omnimux-social-card-title">{t('pubPreviewTitle')}</h2>
-        <Badge variant="neutral">{t('pubPreviewLocalBadge')}</Badge>
       </div>
 
       {mode !== 'text' && (
@@ -124,30 +123,15 @@ export function PublishPreviewCard({
         )}
       </div>
 
-      <div className="omnimux-social-kv-list omnimux-social-preview-meta">
-        <div className="omnimux-social-kv">
-          <span className="omnimux-social-kv-k">{t('pubSummaryPlatform')}</span>
-          <span className="omnimux-social-kv-v omnimux-social-inline-val">
-            <PlatformGlyph platform={platformInfo.id} size={13} />
-            <span>{platformInfo.label}</span>
-          </span>
-        </div>
-        <div className="omnimux-social-kv">
-          <span className="omnimux-social-kv-k">{t('pubSummaryAccounts')}</span>
-          <span className="omnimux-social-kv-v">{accountSummary}</span>
-        </div>
-        <div className="omnimux-social-kv">
-          <span className="omnimux-social-kv-k">{t('pubFieldMode')}</span>
-          <span className="omnimux-social-kv-v">{modeLabel}</span>
-        </div>
-        <div className="omnimux-social-kv">
-          <span className="omnimux-social-kv-k">{t('pubSummaryVisibility')}</span>
-          <span className="omnimux-social-kv-v">{visibilityLabel}</span>
-        </div>
-        <div className="omnimux-social-kv">
-          <span className="omnimux-social-kv-k">{t('pubSummaryMode')}</span>
-          <span className="omnimux-social-kv-v">{headless ? t('pubHeadlessOn') : t('pubHeadlessOff')}</span>
-        </div>
+      <div className="omnimux-social-pub-preview-foot">
+        <span className="omnimux-social-inline-val">
+          <PlatformGlyph platform={platformInfo.id} size={13} />
+          <span>{platformInfo.label}</span>
+        </span>
+        <span>{accountSummary}</span>
+        <span>{modeLabel}</span>
+        <span>{visibilityLabel}</span>
+        <span>{headless ? t('pubHeadlessOn') : t('pubHeadlessOff')}</span>
       </div>
     </aside>
   )

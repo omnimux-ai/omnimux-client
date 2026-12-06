@@ -5,7 +5,6 @@ import {
   EmptyState,
   FilterBar,
   SearchField,
-  StatBar,
 } from 'dsh-ui-kit'
 import { api } from './api.js'
 import { AccountCard } from './AccountCard.jsx'
@@ -57,12 +56,9 @@ export function AccountsMatrixTab({
 
   const stats = overview?.accountStats || {}
   const riskAlerts = Number(stats.highRiskAccounts || 0) + Number(stats.warnAccounts || 0)
-  const kpiItems = [
-    { key: 'total', label: t('kpiTotal'), value: stats.accountsTotal ?? accounts.length },
-    { key: 'logged', label: t('kpiLoggedIn'), value: stats.loggedInAccounts ?? 0 },
-    { key: 'agent', label: t('kpiAgentUsable'), value: stats.agentUsableAccounts ?? 0 },
-    { key: 'risk', label: t('kpiRiskWarn'), value: riskAlerts },
-  ]
+  const totalAccounts = stats.accountsTotal ?? accounts.length
+  const loggedInCount = stats.loggedInAccounts ?? 0
+  const agentUsableCount = stats.agentUsableAccounts ?? 0
 
   const platformOptions = [
     { value: 'all', label: t('filterAll') },
@@ -78,6 +74,7 @@ export function AccountsMatrixTab({
     { value: 'paused', label: t('statusPaused') },
     { value: 'archived', label: t('statusArchived') },
   ]
+  const hasCustomGroups = groups.some((g) => g && g !== 'default') || groups.length > 1
 
   const handleToggleAgent = async (account, nextValue) => {
     setBusyId(account.id)
@@ -95,18 +92,6 @@ export function AccountsMatrixTab({
     setBusyId(account.id)
     try {
       await api.launchAccountBrowser(account.id)
-      await reloadAll({ silent: true })
-    } catch (err) {
-      notify(err instanceof Error ? err.message : t('errorOperation'), true)
-    } finally {
-      setBusyId(null)
-    }
-  }
-
-  const handleProbeLogin = async (account) => {
-    setBusyId(account.id)
-    try {
-      await api.probeAccountLogin(account.id)
       await reloadAll({ silent: true })
     } catch (err) {
       notify(err instanceof Error ? err.message : t('errorOperation'), true)
@@ -142,7 +127,26 @@ export function AccountsMatrixTab({
 
   return (
     <>
-      <StatBar items={kpiItems} />
+      <div className="omnimux-social-summary-strip" aria-label={t('tabAccounts')}>
+        <span className="omnimux-social-summary-item">
+          <span>{t('kpiTotal')}</span>
+          <strong>{totalAccounts}</strong>
+        </span>
+        <span className="omnimux-social-summary-item">
+          <span>{t('kpiLoggedIn')}</span>
+          <strong>{loggedInCount}</strong>
+        </span>
+        <span className="omnimux-social-summary-item">
+          <span>{t('kpiAgentUsable')}</span>
+          <strong>{agentUsableCount}</strong>
+        </span>
+        {riskAlerts > 0 && (
+          <span className="omnimux-social-summary-item" data-tone="warn">
+            <span>{t('kpiRiskWarn')}</span>
+            <strong>{riskAlerts}</strong>
+          </span>
+        )}
+      </div>
 
       <FilterBar
         className="omnimux-social-filterbar"
@@ -161,12 +165,14 @@ export function AccountsMatrixTab({
               onChange={setPlatformFilter}
               aria-label={t('colPlatform')}
             />
-            <DropdownSelect
-              value={groupFilter}
-              options={groupOptions}
-              onChange={setGroupFilter}
-              aria-label={t('colGroup')}
-            />
+            {hasCustomGroups && (
+              <DropdownSelect
+                value={groupFilter}
+                options={groupOptions}
+                onChange={setGroupFilter}
+                aria-label={t('colGroup')}
+              />
+            )}
             <DropdownSelect
               value={statusFilter}
               options={statusOptions}
@@ -178,7 +184,7 @@ export function AccountsMatrixTab({
         actions={
           <div className="omnimux-social-row">
             <Button
-              variant="outline"
+              variant="ghost"
               size="sm"
               loading={auditing}
               onClick={handleAuditMatrix}
@@ -186,22 +192,30 @@ export function AccountsMatrixTab({
               <ShieldIcon size={14} />
               <span>{t('checkAllConsistency')}</span>
             </Button>
-            <Button
-              variant={viewMode === 'cards' ? 'secondary' : 'outline'}
-              size="sm"
-              onClick={() => setViewMode('cards')}
-            >
-              <GridViewIcon size={14} />
-              <span>{t('viewCards')}</span>
-            </Button>
-            <Button
-              variant={viewMode === 'table' ? 'secondary' : 'outline'}
-              size="sm"
-              onClick={() => setViewMode('table')}
-            >
-              <TableViewIcon size={14} />
-              <span>{t('viewTable')}</span>
-            </Button>
+            <div className="omnimux-social-seg-group" role="group" aria-label={t('colActions')}>
+              <Button
+                variant="ghost"
+                size="xs"
+                staticScale
+                className="omnimux-social-seg-btn"
+                data-active={viewMode === 'cards' ? 'true' : 'false'}
+                onClick={() => setViewMode('cards')}
+              >
+                <GridViewIcon size={13} />
+                <span>{t('viewCards')}</span>
+              </Button>
+              <Button
+                variant="ghost"
+                size="xs"
+                staticScale
+                className="omnimux-social-seg-btn"
+                data-active={viewMode === 'table' ? 'true' : 'false'}
+                onClick={() => setViewMode('table')}
+              >
+                <TableViewIcon size={13} />
+                <span>{t('viewTable')}</span>
+              </Button>
+            </div>
             <Button variant="primary" size="sm" onClick={() => setAddOpen(true)}>
               {t('addAccount')}
             </Button>
@@ -230,7 +244,6 @@ export function AccountsMatrixTab({
               onSelect={(row) => setSelectedId(row.id)}
               onToggleAgent={handleToggleAgent}
               onLaunchBrowser={handleLaunchBrowser}
-              onProbeLogin={handleProbeLogin}
             />
           ))}
         </div>

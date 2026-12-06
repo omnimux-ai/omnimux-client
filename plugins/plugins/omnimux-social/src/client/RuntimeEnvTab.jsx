@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Badge, Button, ConfirmModal, InputField, ModalDialog } from 'dsh-ui-kit'
+import { Badge, Button, ConfirmModal, DropdownSelect, InputField, ModalDialog } from 'dsh-ui-kit'
 import { requestFilePicker } from 'dsh-ui-kit/native-file-picker'
 import { api } from './api.js'
 
@@ -27,6 +27,8 @@ export function RuntimeEnvTab({
 }) {
   const [busyKey, setBusyKey] = useState(null)
   const [pathsOpen, setPathsOpen] = useState(false)
+  const [addProfileOpen, setAddProfileOpen] = useState(false)
+  const [addProxyOpen, setAddProxyOpen] = useState(false)
   const [clearCacheOpen, setClearCacheOpen] = useState(false)
   const [deleteProxyTarget, setDeleteProxyTarget] = useState(null)
   const [disconnectOpen, setDisconnectOpen] = useState(false)
@@ -95,192 +97,146 @@ export function RuntimeEnvTab({
     if (res?.ok && res.body?.path) setter(res.body.path)
   }
 
+  const proxyKindOptions = [
+    { value: 'http', label: 'HTTP' },
+    { value: 'socks5', label: 'SOCKS5' },
+  ]
+
   return (
     <>
-      <div className="omnimux-social-two-col">
-        <div className="omnimux-social-card">
-          <div className="omnimux-social-card-head">
+      <div className="omnimux-social-card">
+        <div className="omnimux-social-card-head">
+          <div className="omnimux-social-row">
             <h2 className="omnimux-social-card-title">{t('envDriverCard')}</h2>
-            <Badge variant={sidecar.running ? 'success' : sidecar.state === 'error' ? 'error' : 'neutral'}>
-              {sidecar.running ? t('statusRunning') : sidecar.state === 'error' ? t('statusError') : t('statusStopped')}
-            </Badge>
-          </div>
-          <div className="omnimux-social-kv-list">
-            <div className="omnimux-social-kv">
-              <span className="omnimux-social-kv-k">{t('autoStartBgLabel')}</span>
-              <Button
-                variant={autoStartEnabled ? 'primary' : 'outline'}
-                size="xs"
-                role="switch"
-                aria-checked={autoStartEnabled}
-                loading={busyKey === 'auto_start'}
-                onClick={() =>
-                  runAction('auto_start', () =>
-                    api.configurePaths({ autoStartSidecar: !autoStartEnabled, confirm: true }),
-                  )
-                }
-              >
-                {autoStartEnabled ? t('toggleOn') : t('toggleOff')}
-              </Button>
-            </div>
-            <div className="omnimux-social-kv">
-              <span className="omnimux-social-kv-k">{t('envPlatformLabel')}</span>
-              <span className="omnimux-social-kv-v omnimux-social-mono">{platform.targetKey || 'unknown'}</span>
-            </div>
-            <div className="omnimux-social-kv">
-              <span className="omnimux-social-kv-k">{t('envSocketLabel')}</span>
-              <span className="omnimux-social-kv-path omnimux-social-mono" title={overview?.paths?.socketPath || undefined}>{overview?.paths?.socketPath || ''}</span>
-            </div>
-            <div className="omnimux-social-kv">
-              <span className="omnimux-social-kv-k">{t('envDataDirLabel')}</span>
-              <span className="omnimux-social-kv-path omnimux-social-mono" title={overview?.paths?.dataDir || undefined}>{overview?.paths?.dataDir || ''}</span>
-            </div>
-          </div>
-          <div className="omnimux-social-row">
             {sidecar.running ? (
-              <>
-                <Button variant="secondary" size="sm" loading={busyKey === 'restart'} onClick={() => runAction('restart', () => api.runtime({ action: 'restart' }))}>
-                  {t('restartSidecar')}
-                </Button>
-                <Button variant="outline" size="sm" loading={busyKey === 'stop'} onClick={() => runAction('stop', () => api.runtime({ action: 'stop' }))}>
-                  {t('stopSidecar')}
-                </Button>
-              </>
-            ) : (
-              <Button variant="primary" size="sm" loading={busyKey === 'start'} onClick={() => runAction('start', () => api.runtime({ action: 'start' }))}>
-                {t('startSidecar')}
-              </Button>
-            )}
-            <Button variant="outline" size="sm" onClick={() => setPathsOpen(true)}>
-              {t('configurePaths')}
-            </Button>
-          </div>
-        </div>
-
-        <div className="omnimux-social-card">
-          <div className="omnimux-social-card-head">
-            <h2 className="omnimux-social-card-title">{t('envCoreCard')}</h2>
-            <Badge variant={core.installed ? 'success' : 'warning'}>
-              {core.installed ? t('statusRunning') : t('statusNeedsSetup')}
-            </Badge>
-          </div>
-          <div className="omnimux-social-kv-list">
-            <div className="omnimux-social-kv">
-              <span className="omnimux-social-kv-k">fury-agent</span>
-              <div className="omnimux-social-kv-right">
-                {agentSourceLabel && <Badge variant="info">{agentSourceLabel}</Badge>}
-                <span className="omnimux-social-kv-path omnimux-social-mono" title={agent.installed ? agent.path : undefined}>
-                  {agent.installed ? agent.path : t('notInstalled')}
-                </span>
-              </div>
-            </div>
-            <div className="omnimux-social-kv">
-              <span className="omnimux-social-kv-k">Chromium Core</span>
-              <div className="omnimux-social-kv-right">
-                {coreSourceLabel && <Badge variant="info">{coreSourceLabel}</Badge>}
-                <span className="omnimux-social-kv-path omnimux-social-mono" title={core.installed ? core.path : undefined}>
-                  {core.installed ? core.path : t('notInstalled')}
-                </span>
-              </div>
-            </div>
-            <div className="omnimux-social-kv">
-              <span className="omnimux-social-kv-k">Widevine</span>
-              <span className="omnimux-social-kv-v">{widevine.available ? t('widevineAvailable') : t('widevineNotBundled')}</span>
-            </div>
-          </div>
-          {isDownloadingOrExtracting && (
-            <div className="omnimux-social-notice-col">
-              <span className="omnimux-social-subline">
-                {`${canDownloadAgent ? t('downloadingAgent') : canDownloadCore ? t('downloadingCore') : t('statusPreparing')}${typeof activePct === 'number' ? ` ${activePct}%` : ''}`}
+              <span className="omnimux-social-status-dot" data-tone="success">
+                <span className="omnimux-social-dot" aria-hidden="true" />
+                <span>{t('statusRunning')}</span>
               </span>
-              <div className="omnimux-social-progress-track">
-                <div className="omnimux-social-progress-fill" style={{ '--social-progress': (activePct ?? 15) / 100 }} />
-              </div>
-            </div>
-          )}
-          <div className="omnimux-social-row">
-            {platform.prebuiltSupported && (!agent.installed || !core.installed) && (
-              <Button variant="primary" size="sm" loading={bootstrapping || busyKey === 'auto_setup'} onClick={() => void (onAutoSetup ? onAutoSetup() : runAction('auto_setup', () => api.runtime({ action: 'ensure_ready', autoInstall: true, force: true })))}>
-                {t('setupOneClick')}
-              </Button>
+            ) : (
+              <Badge variant={sidecar.state === 'error' ? 'error' : !core.installed ? 'warning' : 'neutral'}>
+                {sidecar.state === 'error' ? t('statusError') : !core.installed ? t('statusNeedsSetup') : t('statusStopped')}
+              </Badge>
             )}
-            {(canDownloadAgent || canDownloadCore) && (
-              <Button variant="outline" size="sm" onClick={() => void (onCancelSetup ? onCancelSetup() : runAction('cancel_install', () => api.runtime({ action: 'cancel_install', target: 'all' })))}>
-                {t('cancelDownload')}
-              </Button>
-            )}
-            {platform.prebuiltSupported && (
-              <Button variant="secondary" size="sm" loading={busyKey === 'install_agent'} onClick={() => runAction('install_agent', () => api.runtime({ action: 'install_agent' }))}>
-                {t('installAgent')}
-              </Button>
-            )}
-            <Button variant="outline" size="sm" loading={busyKey === 'reuse'} onClick={() => runAction('reuse', () => api.runtime({ action: 'reuse_standalone' }))}>
-              {t('reuseStandalone')}
-            </Button>
-            {sidecar.running && (
-              <Button variant="secondary" size="sm" loading={busyKey === 'install_core'} onClick={() => runAction('install_core', () => api.runtime({ action: 'install_core' }))}>
-                {t('installCore')}
-              </Button>
-            )}
-            <Button variant="outline" size="sm" onClick={() => setClearCacheOpen(true)}>
-              {t('clearCache')}
+          </div>
+          <div className="omnimux-social-inline-switch-wrap">
+            <span>{t('autoStartBgLabel')}</span>
+            <Button
+              variant="ghost"
+              size="xs"
+              staticScale
+              className="omnimux-social-switch"
+              role="switch"
+              aria-checked={autoStartEnabled}
+              aria-label={t('autoStartBgLabel')}
+              disabled={busyKey === 'auto_start'}
+              onClick={() =>
+                runAction('auto_start', () =>
+                  api.configurePaths({ autoStartSidecar: !autoStartEnabled, confirm: true }),
+                )
+              }
+            >
+              <span className="omnimux-social-switch-thumb" />
             </Button>
           </div>
         </div>
+
+        {isDownloadingOrExtracting && (
+          <div className="omnimux-social-notice-col">
+            <span className="omnimux-social-subline">
+              {`${canDownloadAgent ? t('downloadingAgent') : canDownloadCore ? t('downloadingCore') : t('statusPreparing')}${typeof activePct === 'number' ? ` ${activePct}%` : ''}`}
+            </span>
+            <div className="omnimux-social-progress-track">
+              <div className="omnimux-social-progress-fill" style={{ '--social-progress': (activePct ?? 15) / 100 }} />
+            </div>
+          </div>
+        )}
+
+        <div className="omnimux-social-row">
+          {platform.prebuiltSupported && (!agent.installed || !core.installed) && (
+            <Button variant="primary" size="sm" loading={bootstrapping || busyKey === 'auto_setup'} onClick={() => void (onAutoSetup ? onAutoSetup() : runAction('auto_setup', () => api.runtime({ action: 'ensure_ready', autoInstall: true, force: true })))}>
+              {t('setupOneClick')}
+            </Button>
+          )}
+          {(canDownloadAgent || canDownloadCore) && (
+            <Button variant="outline" size="sm" onClick={() => void (onCancelSetup ? onCancelSetup() : runAction('cancel_install', () => api.runtime({ action: 'cancel_install', target: 'all' })))}>
+              {t('cancelDownload')}
+            </Button>
+          )}
+          {sidecar.running ? (
+            <>
+              <Button variant="secondary" size="sm" loading={busyKey === 'restart'} onClick={() => runAction('restart', () => api.runtime({ action: 'restart' }))}>
+                {t('restartSidecar')}
+              </Button>
+              <Button variant="ghost" size="sm" loading={busyKey === 'stop'} onClick={() => runAction('stop', () => api.runtime({ action: 'stop' }))}>
+                {t('stopSidecar')}
+              </Button>
+            </>
+          ) : (
+            <Button variant={agent.installed && core.installed ? 'primary' : 'secondary'} size="sm" loading={busyKey === 'start'} onClick={() => runAction('start', () => api.runtime({ action: 'start' }))}>
+              {t('startSidecar')}
+            </Button>
+          )}
+          <Button variant="ghost" size="sm" onClick={() => setPathsOpen(true)}>
+            {t('configurePaths')}
+          </Button>
+        </div>
       </div>
 
       <div className="omnimux-social-card">
         <div className="omnimux-social-card-head">
-          <h2 className="omnimux-social-card-title">{t('envMcpCard')}</h2>
-          <Badge variant={mcp.registered ? 'success' : 'neutral'}>
-            {`${mcp.liveToolsCount ?? 0} / ${mcp.expectedToolsCount ?? 19}`}
-          </Badge>
-        </div>
-        <div className="omnimux-social-row">
-          <Button variant="outline" size="sm" loading={busyKey === 'probe_mcp'} onClick={() => runAction('probe_mcp', () => api.runtime({ action: 'probe_mcp' }))}>
-            {t('probeMcp')}
-          </Button>
-          <Button variant="secondary" size="sm" loading={busyKey === 'reconnect_mcp'} onClick={() => runAction('reconnect_mcp', () => api.runtime({ action: 'reconnect_mcp' }))}>
-            {t('reconnectMcp')}
+          <span className="omnimux-social-row">
+            <h2 className="omnimux-social-card-title">{t('proxiesTitle')}</h2>
+            <span className="omnimux-social-muted-tag">{proxies.length}</span>
+          </span>
+          <Button variant="primary" size="sm" disabled={!sidecar.running} onClick={() => setAddProxyOpen(true)}>
+            {t('addProxy')}
           </Button>
         </div>
+        {proxies.length > 0 && (
+          <div className="omnimux-social-item-list">
+            {proxies.map((px) => (
+              <div key={px.id} className="omnimux-social-list-row">
+                <div>
+                  <div className="omnimux-social-card-title">{px.name || `${px.host}:${px.port}`}</div>
+                  <div className="omnimux-social-subline omnimux-social-mono">
+                    {`${px.kind || 'http'}://${px.host}:${px.port}${px.last_country ? ` (${px.last_country} ${px.last_ip || ''})` : ''}`}
+                  </div>
+                </div>
+                <div className="omnimux-social-row">
+                  <Button variant="secondary" size="xs" loading={busyKey === `chk_${px.id}`} onClick={() => runAction(`chk_${px.id}`, () => api.checkProxy({ proxyId: px.id }))}>
+                    {t('proxyCheck')}
+                  </Button>
+                  <Button variant="ghost" size="xs" onClick={() => setDeleteProxyTarget(px)}>
+                    {t('proxyDelete')}
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="omnimux-social-card">
         <div className="omnimux-social-card-head">
-          <h2 className="omnimux-social-card-title">{t('profilesTitle')}</h2>
-          <Badge variant="neutral">{profiles.length}</Badge>
-        </div>
-        <div className="omnimux-social-row">
-          <InputField
-            value={newProfileName}
-            placeholder={t('profileNamePlaceholder')}
-            onChange={(e) => setNewProfileName(e.target.value)}
-            aria-label={t('profileNamePlaceholder')}
-          />
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={!sidecar.running || !newProfileName.trim()}
-            loading={busyKey === 'add_profile'}
-            onClick={() =>
-              runAction('add_profile', async () => {
-                await api.upsertProfile({ name: newProfileName.trim() })
-                setNewProfileName('')
-              })
-            }
-          >
+          <span className="omnimux-social-row">
+            <h2 className="omnimux-social-card-title">{t('profilesTitle')}</h2>
+            <span className="omnimux-social-muted-tag">{profiles.length}</span>
+          </span>
+          <Button variant="secondary" size="sm" disabled={!sidecar.running} onClick={() => setAddProfileOpen(true)}>
             {t('addProfile')}
           </Button>
         </div>
-        <div className="omnimux-social-item-list">
-          {profiles.map((prof) => (
-            <div key={prof.id} className="omnimux-social-list-row">
-              <div>
-                <div className="omnimux-social-card-title">{prof.name}</div>
-                <div className="omnimux-social-subline omnimux-social-mono">{prof.id}</div>
-              </div>
-              <div className="omnimux-social-row">
+        {profiles.length > 0 && (
+          <div className="omnimux-social-item-list">
+            {profiles.map((prof) => (
+              <div key={prof.id} className="omnimux-social-list-row">
+                <div className="omnimux-social-row">
+                  <span className="omnimux-social-card-title">{prof.name}</span>
+                  {prof.id && prof.id !== prof.name && (
+                    <span className="omnimux-social-muted-tag omnimux-social-mono">{prof.id}</span>
+                  )}
+                </div>
                 <Button
                   variant={prof.running ? 'outline' : 'secondary'}
                   size="xs"
@@ -294,100 +250,218 @@ export function RuntimeEnvTab({
                   {prof.running ? t('stopBrowser') : t('openBrowser')}
                 </Button>
               </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="omnimux-social-card">
-        <div className="omnimux-social-card-head">
-          <h2 className="omnimux-social-card-title">{t('proxiesTitle')}</h2>
-          <Badge variant="neutral">{proxies.length}</Badge>
-        </div>
-        <div className="omnimux-social-row">
-          <InputField value={proxyKind} placeholder={t('proxyKindPlaceholder')} onChange={(e) => setProxyKind(e.target.value)} aria-label={t('proxyKindPlaceholder')} />
-          <InputField value={proxyHost} placeholder={t('proxyHostPlaceholder')} onChange={(e) => setProxyHost(e.target.value)} aria-label={t('proxyHostPlaceholder')} />
-          <InputField value={proxyPort} placeholder={t('proxyPortPlaceholder')} onChange={(e) => setProxyPort(e.target.value)} aria-label={t('proxyPortPlaceholder')} />
-          <InputField value={proxyUser} placeholder={t('proxyUserPlaceholder')} onChange={(e) => setProxyUser(e.target.value)} aria-label={t('proxyUserPlaceholder')} />
-          <InputField type="password" value={proxyPass} placeholder={t('proxyPassPlaceholder')} onChange={(e) => setProxyPass(e.target.value)} aria-label={t('proxyPassPlaceholder')} />
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={!sidecar.running || !proxyHost.trim() || !proxyPort.trim()}
-            loading={busyKey === 'add_proxy'}
-            onClick={() =>
-              runAction('add_proxy', async () => {
-                await api.upsertProxy({ kind: proxyKind, host: proxyHost.trim(), port: Number(proxyPort), username: proxyUser || undefined, password: proxyPass || undefined })
-                setProxyHost('')
-                setProxyPort('')
-                setProxyUser('')
-                setProxyPass('')
-              })
-            }
-          >
-            {t('addProxy')}
-          </Button>
-        </div>
-        <div className="omnimux-social-item-list">
-          {proxies.map((px) => (
-            <div key={px.id} className="omnimux-social-list-row">
-              <div>
-                <div className="omnimux-social-card-title">{px.name || `${px.host}:${px.port}`}</div>
-                <div className="omnimux-social-subline omnimux-social-mono">
-                  {`${px.kind || 'http'}://${px.host}:${px.port}${px.last_country ? ` (${px.last_country} ${px.last_ip || ''})` : ''}`}
-                </div>
-              </div>
-              <div className="omnimux-social-row">
-                <Button variant="secondary" size="xs" loading={busyKey === `chk_${px.id}`} onClick={() => runAction(`chk_${px.id}`, () => api.checkProxy({ proxyId: px.id }))}>
-                  {t('proxyCheck')}
-                </Button>
-                <Button variant="outline" size="xs" onClick={() => setDeleteProxyTarget(px)}>
-                  {t('proxyDelete')}
-                </Button>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="omnimux-social-two-col">
-        <div className="omnimux-social-card">
-          <div className="omnimux-social-card-head">
-            <h2 className="omnimux-social-card-title">{t('blocklistsTitle')}</h2>
-            <Badge variant="neutral">{blocklists.length}</Badge>
+            ))}
           </div>
-          <div className="omnimux-social-subline">{`${t('extensionsCountLabel')} ${extensions.length}`}</div>
-        </div>
+        )}
+      </div>
 
-        <div className="omnimux-social-card">
-          <div className="omnimux-social-card-head">
-            <h2 className="omnimux-social-card-title">{t('extensionsTeamTitle')}</h2>
-            <Badge variant={team.signedIn ? 'success' : 'neutral'}>
+      <details className="omnimux-social-disclosure">
+        <summary>
+          <span className="omnimux-social-row">
+            <span>{t('envAdvancedTitle')}</span>
+            <span className="omnimux-social-muted-tag">
+              {`MCP ${mcp.liveToolsCount ?? 0} / ${mcp.expectedToolsCount ?? 19}`}
+            </span>
+          </span>
+        </summary>
+        <div className="omnimux-social-disclosure-body">
+          <div className="omnimux-social-kv-list">
+            <div className="omnimux-social-kv">
+              <span className="omnimux-social-kv-k">{t('envPlatformLabel')}</span>
+              <span className="omnimux-social-kv-v omnimux-social-mono">{platform.targetKey || 'unknown'}</span>
+            </div>
+            <div className="omnimux-social-kv">
+              <span className="omnimux-social-kv-k">{t('envSocketLabel')}</span>
+              <span className="omnimux-social-kv-path omnimux-social-mono" title={overview?.paths?.socketPath || undefined}>{overview?.paths?.socketPath || ''}</span>
+            </div>
+            <div className="omnimux-social-kv">
+              <span className="omnimux-social-kv-k">{t('envDataDirLabel')}</span>
+              <span className="omnimux-social-kv-path omnimux-social-mono" title={overview?.paths?.dataDir || undefined}>{overview?.paths?.dataDir || ''}</span>
+            </div>
+            <div className="omnimux-social-kv">
+              <span className="omnimux-social-kv-k">fury-agent</span>
+              <div className="omnimux-social-kv-right">
+                {agentSourceLabel && <span className="omnimux-social-muted-tag">{agentSourceLabel}</span>}
+                <span className="omnimux-social-kv-path omnimux-social-mono" title={agent.installed ? agent.path : undefined}>
+                  {agent.installed ? agent.path : t('notInstalled')}
+                </span>
+              </div>
+            </div>
+            <div className="omnimux-social-kv">
+              <span className="omnimux-social-kv-k">Chromium Core</span>
+              <div className="omnimux-social-kv-right">
+                {coreSourceLabel && <span className="omnimux-social-muted-tag">{coreSourceLabel}</span>}
+                <span className="omnimux-social-kv-path omnimux-social-mono" title={core.installed ? core.path : undefined}>
+                  {core.installed ? core.path : t('notInstalled')}
+                </span>
+              </div>
+            </div>
+            <div className="omnimux-social-kv">
+              <span className="omnimux-social-kv-k">Widevine</span>
+              <span className="omnimux-social-kv-v">{widevine.available ? t('widevineAvailable') : t('widevineNotBundled')}</span>
+            </div>
+            <div className="omnimux-social-kv">
+              <span className="omnimux-social-kv-k">{t('envMcpCard')}</span>
+              <span className="omnimux-social-kv-v omnimux-social-mono">{`${mcp.liveToolsCount ?? 0} / ${mcp.expectedToolsCount ?? 19}`}</span>
+            </div>
+          </div>
+
+          <div className="omnimux-social-row">
+            {platform.prebuiltSupported && (
+              <Button variant="secondary" size="xs" loading={busyKey === 'install_agent'} onClick={() => runAction('install_agent', () => api.runtime({ action: 'install_agent' }))}>
+                {t('installAgent')}
+              </Button>
+            )}
+            <Button variant="outline" size="xs" loading={busyKey === 'reuse'} onClick={() => runAction('reuse', () => api.runtime({ action: 'reuse_standalone' }))}>
+              {t('reuseStandalone')}
+            </Button>
+            {sidecar.running && (
+              <Button variant="secondary" size="xs" loading={busyKey === 'install_core'} onClick={() => runAction('install_core', () => api.runtime({ action: 'install_core' }))}>
+                {t('installCore')}
+              </Button>
+            )}
+            <Button variant="outline" size="xs" loading={busyKey === 'probe_mcp'} onClick={() => runAction('probe_mcp', () => api.runtime({ action: 'probe_mcp' }))}>
+              {t('probeMcp')}
+            </Button>
+            <Button variant="secondary" size="xs" loading={busyKey === 'reconnect_mcp'} onClick={() => runAction('reconnect_mcp', () => api.runtime({ action: 'reconnect_mcp' }))}>
+              {t('reconnectMcp')}
+            </Button>
+            <Button variant="ghost" size="xs" onClick={() => setClearCacheOpen(true)}>
+              {t('clearCache')}
+            </Button>
+          </div>
+        </div>
+      </details>
+
+      <details className="omnimux-social-disclosure" open={Boolean(team.signedIn)}>
+        <summary>
+          <span className="omnimux-social-row">
+            <span>{t('envTeamAndExtTitle')}</span>
+            <span className="omnimux-social-muted-tag">
               {team.signedIn ? (team.email || t('teamSignedInFallback')) : t('statusStopped')}
-            </Badge>
+            </span>
+          </span>
+        </summary>
+        <div className="omnimux-social-disclosure-body">
+          <div className="omnimux-social-kv-list">
+            <div className="omnimux-social-kv">
+              <span className="omnimux-social-kv-k">{t('blocklistsTitle')}</span>
+              <span className="omnimux-social-kv-v">{blocklists.length}</span>
+            </div>
+            <div className="omnimux-social-kv">
+              <span className="omnimux-social-kv-k">{t('extensionsCountLabel')}</span>
+              <span className="omnimux-social-kv-v">{extensions.length}</span>
+            </div>
           </div>
           {!team.signedIn ? (
             <div className="omnimux-social-kv-list">
               <InputField value={teamUrl} placeholder={t('teamServerLabel')} onChange={(e) => setTeamUrl(e.target.value)} aria-label={t('teamServerLabel')} />
               <InputField value={teamEmail} placeholder={t('teamEmailLabel')} onChange={(e) => setTeamEmail(e.target.value)} aria-label={t('teamEmailLabel')} />
               <InputField type="password" value={teamPassword} placeholder={t('teamPasswordLabel')} onChange={(e) => setTeamPassword(e.target.value)} aria-label={t('teamPasswordLabel')} />
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={!teamUrl.trim() || !teamEmail.trim() || !teamPassword}
-                loading={busyKey === 'team_login'}
-                onClick={() => runAction('team_login', () => api.teamLogin({ serverUrl: teamUrl, email: teamEmail, password: teamPassword }))}
-              >
-                {t('teamLogin')}
-              </Button>
+              <div>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={!teamUrl.trim() || !teamEmail.trim() || !teamPassword}
+                  loading={busyKey === 'team_login'}
+                  onClick={() => runAction('team_login', () => api.teamLogin({ serverUrl: teamUrl, email: teamEmail, password: teamPassword }))}
+                >
+                  {t('teamLogin')}
+                </Button>
+              </div>
             </div>
           ) : (
-            <Button variant="outline" size="sm" onClick={() => setDisconnectOpen(true)}>
-              {t('teamDisconnect')}
-            </Button>
+            <div>
+              <Button variant="outline" size="sm" onClick={() => setDisconnectOpen(true)}>
+                {t('teamDisconnect')}
+              </Button>
+            </div>
           )}
         </div>
-      </div>
+      </details>
+
+      <ModalDialog
+        open={addProfileOpen}
+        onClose={() => setAddProfileOpen(false)}
+        title={t('addProfile')}
+        footer={
+          <div className="omnimux-social-row">
+            <Button variant="secondary" onClick={() => setAddProfileOpen(false)}>{t('cancel')}</Button>
+            <Button
+              variant="primary"
+              disabled={!sidecar.running || !newProfileName.trim()}
+              loading={busyKey === 'add_profile'}
+              onClick={async () => {
+                const ok = await runAction('add_profile', async () => {
+                  await api.upsertProfile({ name: newProfileName.trim() })
+                  setNewProfileName('')
+                })
+                if (ok) setAddProfileOpen(false)
+              }}
+            >
+              {t('addProfile')}
+            </Button>
+          </div>
+        }
+      >
+        <InputField
+          label={t('colProfile')}
+          value={newProfileName}
+          placeholder={t('profileNamePlaceholder')}
+          onChange={(e) => setNewProfileName(e.target.value)}
+          aria-label={t('profileNamePlaceholder')}
+        />
+      </ModalDialog>
+
+      <ModalDialog
+        open={addProxyOpen}
+        onClose={() => setAddProxyOpen(false)}
+        title={t('addProxy')}
+        footer={
+          <div className="omnimux-social-row">
+            <Button variant="secondary" onClick={() => setAddProxyOpen(false)}>{t('cancel')}</Button>
+            <Button
+              variant="primary"
+              disabled={!sidecar.running || !proxyHost.trim() || !proxyPort.trim()}
+              loading={busyKey === 'add_proxy'}
+              onClick={async () => {
+                const ok = await runAction('add_proxy', async () => {
+                  await api.upsertProxy({
+                    kind: proxyKind,
+                    host: proxyHost.trim(),
+                    port: Number(proxyPort),
+                    username: proxyUser || undefined,
+                    password: proxyPass || undefined,
+                  })
+                  setProxyHost('')
+                  setProxyPort('')
+                  setProxyUser('')
+                  setProxyPass('')
+                })
+                if (ok) setAddProxyOpen(false)
+              }}
+            >
+              {t('addProxy')}
+            </Button>
+          </div>
+        }
+      >
+        <div className="omnimux-social-kv-list">
+          <div className="omnimux-social-field-group">
+            <label className="omnimux-social-field-label">{t('proxyKindLabel')}</label>
+            <DropdownSelect
+              value={proxyKind}
+              options={proxyKindOptions}
+              onChange={setProxyKind}
+              aria-label={t('proxyKindLabel')}
+            />
+          </div>
+          <InputField label={t('proxyHostPlaceholder')} value={proxyHost} placeholder={t('proxyHostPlaceholder')} onChange={(e) => setProxyHost(e.target.value)} aria-label={t('proxyHostPlaceholder')} />
+          <InputField label={t('proxyPortPlaceholder')} value={proxyPort} placeholder={t('proxyPortPlaceholder')} onChange={(e) => setProxyPort(e.target.value)} aria-label={t('proxyPortPlaceholder')} />
+          <InputField label={t('proxyUserPlaceholder')} value={proxyUser} placeholder={t('proxyUserPlaceholder')} onChange={(e) => setProxyUser(e.target.value)} aria-label={t('proxyUserPlaceholder')} />
+          <InputField label={t('proxyPassPlaceholder')} type="password" value={proxyPass} placeholder={t('proxyPassPlaceholder')} onChange={(e) => setProxyPass(e.target.value)} aria-label={t('proxyPassPlaceholder')} />
+        </div>
+      </ModalDialog>
 
       <ModalDialog
         open={pathsOpen}

@@ -1,4 +1,3 @@
-import { Badge } from 'dsh-ui-kit'
 import { getPlatformMeta } from 'dsh-ui-kit/social-platforms'
 import { formatCompactNumber, formatPercent, formatSignedNumber } from './format.js'
 
@@ -29,11 +28,9 @@ export function AnalyticsKpiGrid({ kpi = {}, t }) {
         <div className="omnimux-social-card-head">
           <span className="omnimux-social-subline">{t('anaKpiFollowers')}</span>
           {hasFollowerDiff ? (
-            <Badge variant={followerDiffVal >= 0 ? 'success' : 'error'}>
-              {formatSignedNumber(followerDiffVal)}
-            </Badge>
+            <span className="omnimux-social-muted-tag">{formatSignedNumber(followerDiffVal)}</span>
           ) : (
-            <Badge variant="neutral">{t('anaDay1Tag')}</Badge>
+            <span className="omnimux-social-muted-tag">{t('anaDay1Tag')}</span>
           )}
         </div>
         <div className="omnimux-social-analytics-kpi-val">
@@ -51,7 +48,7 @@ export function AnalyticsKpiGrid({ kpi = {}, t }) {
       <div className="omnimux-social-card">
         <div className="omnimux-social-card-head">
           <span className="omnimux-social-subline">{t('anaKpiBest')}</span>
-          {bestMeta && <Badge variant="neutral">{bestMeta.label}</Badge>}
+          {bestMeta && <span className="omnimux-social-muted-tag">{bestMeta.label}</span>}
         </div>
         <div className="omnimux-social-analytics-kpi-val omnimux-social-analytics-kpi-title" title={best?.title || ''}>
           {best?.title || '—'}

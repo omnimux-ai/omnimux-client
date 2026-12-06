@@ -1,4 +1,4 @@
-import { Badge, Button } from 'dsh-ui-kit'
+import { Button } from 'dsh-ui-kit'
 import { getPlatformMeta } from 'dsh-ui-kit/social-platforms'
 import { formatCompactNumber, formatPercent } from './format.js'
 import { HeatmapGrid, HorizontalBarChart, LineAreaChart, SimpleBarChart } from './SvgChart.jsx'
@@ -48,12 +48,15 @@ export function AnalyticsChartsSection({
       <div className="omnimux-social-card">
         <div className="omnimux-social-card-head">
           <h2 className="omnimux-social-card-title">{t('anaEngagementTitle')}</h2>
-          <div className="omnimux-social-row">
+          <div className="omnimux-social-seg-group" role="group" aria-label={t('anaEngagementTitle')}>
             {ENGAGEMENT_METRICS.map(([key, labelKey]) => (
               <Button
                 key={key}
-                size="sm"
-                variant={metric === key ? 'primary' : 'outline'}
+                size="xs"
+                variant="ghost"
+                staticScale
+                className="omnimux-social-seg-btn"
+                data-active={metric === key ? 'true' : 'false'}
                 onClick={() => onMetricChange?.(key)}
               >
                 {t(labelKey)}
@@ -121,55 +124,71 @@ export function AnalyticsChartsSection({
         </div>
       </div>
 
-      <div className="omnimux-social-card">
-        <div className="omnimux-social-card-head">
-          <h2 className="omnimux-social-card-title">{t('anaFollowerTitle')}</h2>
-          {!followerEvo.hasTrend && <Badge variant="neutral">{t('anaDay1Tag')}</Badge>}
-        </div>
-        {!followerEvo.hasTrend && (
-          <div className="omnimux-social-subline">{t('anaFollowerDay1Note')}</div>
-        )}
-        <LineAreaChart
-          series={followerSeries}
-          labels={followerDates}
-          formatValue={formatCompactNumber}
-          emptyLabel={t('anaFollowerDay1Note')}
-        />
-      </div>
-
-      <div className="omnimux-social-two-col">
+      {followerEvo.hasTrend ? (
         <div className="omnimux-social-card">
           <div className="omnimux-social-card-head">
-            <h2 className="omnimux-social-card-title">{t('anaStrategyCadence')}</h2>
+            <h2 className="omnimux-social-card-title">{t('anaFollowerTitle')}</h2>
           </div>
-          <div className="omnimux-social-kv-list">
-            {cadence.map((row) => (
-              <div key={row.bracket} className="omnimux-social-kv">
-                <span className="omnimux-social-kv-k">{row.bracket}</span>
-                <span className="omnimux-social-kv-v">
-                  {row.avgEr != null ? formatPercent(row.avgEr) : '—'}
-                </span>
-              </div>
-            ))}
-          </div>
+          <LineAreaChart
+            series={followerSeries}
+            labels={followerDates}
+            formatValue={formatCompactNumber}
+            emptyLabel={t('anaFollowerDay1Note')}
+          />
         </div>
-
-        <div className="omnimux-social-card">
+      ) : (
+        <div className="omnimux-social-card omnimux-social-card-compact">
           <div className="omnimux-social-card-head">
-            <h2 className="omnimux-social-card-title">{t('anaStrategyDecay')}</h2>
-          </div>
-          <div className="omnimux-social-kv-list">
-            {decay.map((row) => (
-              <div key={row.bucket} className="omnimux-social-kv">
-                <span className="omnimux-social-kv-k">{row.bucket}</span>
-                <span className="omnimux-social-kv-v">
-                  {`${row.postsCount} / ${formatCompactNumber(row.views)}`}
-                </span>
-              </div>
-            ))}
+            <span className="omnimux-social-row">
+              <h2 className="omnimux-social-card-title">{t('anaFollowerTitle')}</h2>
+              <span className="omnimux-social-muted-tag">{t('anaDay1Tag')}</span>
+            </span>
+            <span className="omnimux-social-subline">{t('anaFollowerDay1Note')}</span>
           </div>
         </div>
-      </div>
+      )}
+
+      {(cadence.length > 0 || decay.length > 0) && (
+        <details className="omnimux-social-disclosure">
+          <summary>
+            <span className="omnimux-social-row">
+              <span>{t('anaStrategyTitle')}</span>
+              <span className="omnimux-social-muted-tag">{cadence.length + decay.length}</span>
+            </span>
+          </summary>
+          <div className="omnimux-social-disclosure-body">
+            <div className="omnimux-social-two-col">
+              <div>
+                <h3 className="omnimux-social-section-title">{t('anaStrategyCadence')}</h3>
+                <div className="omnimux-social-kv-list">
+                  {cadence.map((row) => (
+                    <div key={row.bracket} className="omnimux-social-kv">
+                      <span className="omnimux-social-kv-k">{row.bracket}</span>
+                      <span className="omnimux-social-kv-v">
+                        {row.avgEr != null ? formatPercent(row.avgEr) : '—'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <h3 className="omnimux-social-section-title">{t('anaStrategyDecay')}</h3>
+                <div className="omnimux-social-kv-list">
+                  {decay.map((row) => (
+                    <div key={row.bucket} className="omnimux-social-kv">
+                      <span className="omnimux-social-kv-k">{row.bucket}</span>
+                      <span className="omnimux-social-kv-v">
+                        {`${row.postsCount} / ${formatCompactNumber(row.views)}`}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        </details>
+      )}
     </>
   )
 }

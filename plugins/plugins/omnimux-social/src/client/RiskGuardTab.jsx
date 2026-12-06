@@ -8,9 +8,9 @@ import {
   InputField,
   ModalDialog,
   SearchField,
-  StatBar,
 } from 'dsh-ui-kit'
 import { api } from './api.js'
+import { PlatformGlyph, resolvePlatformInfo } from './platforms.js'
 
 function riskStageBadge(stage, t) {
   switch (stage) {
@@ -60,12 +60,10 @@ export function RiskGuardTab({
     })
   }, [accounts, stageFilter, search])
 
-  const kpiItems = [
-    { key: 'active', label: t('riskKpiActive'), value: summary.active ?? 0 },
-    { key: 'cooling', label: t('riskKpiCooling'), value: summary.cooling ?? 0 },
-    { key: 'restricted', label: t('riskKpiRestricted'), value: summary.restricted ?? 0 },
-    { key: 'breakers', label: t('riskKpiBreakers'), value: summary.openBreakers ?? activeBreakers.length },
-  ]
+  const activeCount = summary.active ?? 0
+  const coolingCount = summary.cooling ?? 0
+  const restrictedCount = summary.restricted ?? 0
+  const openBreakersCount = summary.openBreakers ?? activeBreakers.length
 
   const stageFilterOptions = [
     { value: 'all', label: t('filterAll') },
@@ -97,7 +95,30 @@ export function RiskGuardTab({
 
   return (
     <>
-      <StatBar items={kpiItems} />
+      <div className="omnimux-social-summary-strip" aria-label={t('tabRisk')}>
+        <span className="omnimux-social-summary-item">
+          <span>{t('riskKpiActive')}</span>
+          <strong>{activeCount}</strong>
+        </span>
+        {coolingCount > 0 && (
+          <span className="omnimux-social-summary-item" data-tone="warn">
+            <span>{t('riskKpiCooling')}</span>
+            <strong>{coolingCount}</strong>
+          </span>
+        )}
+        {restrictedCount > 0 && (
+          <span className="omnimux-social-summary-item" data-tone="error">
+            <span>{t('riskKpiRestricted')}</span>
+            <strong>{restrictedCount}</strong>
+          </span>
+        )}
+        {openBreakersCount > 0 && (
+          <span className="omnimux-social-summary-item" data-tone="error">
+            <span>{t('riskKpiBreakers')}</span>
+            <strong>{openBreakersCount}</strong>
+          </span>
+        )}
+      </div>
 
       <FilterBar
         className="omnimux-social-filterbar"
@@ -118,38 +139,42 @@ export function RiskGuardTab({
         }
       />
 
-      <div className="omnimux-social-card">
-        <div className="omnimux-social-card-head">
-          <h2 className="omnimux-social-card-title">{t('riskBreakersTitle')}</h2>
-          <Badge variant={activeBreakers.length > 0 ? 'error' : 'neutral'}>
-            {activeBreakers.length + activeLocks.length}
-          </Badge>
+      {activeBreakers.length === 0 && activeLocks.length === 0 ? (
+        <div className="omnimux-social-card omnimux-social-card-compact">
+          <div className="omnimux-social-card-head">
+            <h2 className="omnimux-social-card-title">{t('riskBreakersTitle')}</h2>
+            <span className="omnimux-social-subline">{t('riskNoBreakers')}</span>
+          </div>
         </div>
-
-        {activeBreakers.length === 0 && activeLocks.length === 0 ? (
-          <div className="omnimux-social-subline">{t('riskNoBreakers')}</div>
-        ) : (
+      ) : (
+        <div className="omnimux-social-card">
+          <div className="omnimux-social-card-head">
+            <span className="omnimux-social-row">
+              <h2 className="omnimux-social-card-title">{t('riskBreakersTitle')}</h2>
+              <Badge variant={activeBreakers.length > 0 ? 'error' : 'warning'}>
+                {activeBreakers.length + activeLocks.length}
+              </Badge>
+            </span>
+          </div>
           <div className="omnimux-social-item-list">
             {activeBreakers.map((breaker) => (
               <div key={`breaker:${breaker.exitKey}`} className="omnimux-social-list-row">
-                <div className="omnimux-social-notice-col">
-                  <div className="omnimux-social-row">
-                    <Badge variant="error">{breaker.exitKey}</Badge>
-                    <span className="omnimux-social-subline">{breaker.reason}</span>
-                  </div>
-                  <span className="omnimux-social-subline">{breaker.openUntil}</span>
+                <div className="omnimux-social-row">
+                  <Badge variant="error">{breaker.exitKey}</Badge>
+                  <span className="omnimux-social-subline">{breaker.reason}</span>
                 </div>
+                <span className="omnimux-social-muted-tag omnimux-social-mono">{breaker.openUntil}</span>
               </div>
             ))}
             {activeLocks.map((lock) => (
               <div key={`lock:${lock.exitKey}`} className="omnimux-social-list-row">
                 <div className="omnimux-social-row">
                   <Badge variant="warning">{lock.exitKey}</Badge>
-                  <span className="omnimux-social-subline">{lock.taskId}</span>
+                  <span className="omnimux-social-subline omnimux-social-mono">{lock.taskId}</span>
                 </div>
                 <Button
                   variant="outline"
-                  size="sm"
+                  size="xs"
                   loading={busyKey === `lock:${lock.exitKey}`}
                   onClick={() => runOp(`lock:${lock.exitKey}`, () => api.clearRiskLock({ exitKey: lock.exitKey, confirm: true }))}
                 >
@@ -158,13 +183,15 @@ export function RiskGuardTab({
               </div>
             ))}
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
-      <div className="omnimux-social-card">
-        <div className="omnimux-social-card-head">
-          <h2 className="omnimux-social-card-title">{t('riskAccountsTitle')}</h2>
-          <Badge variant="neutral">{filteredAccounts.length}</Badge>
+      <div className="omnimux-social-section">
+        <div className="omnimux-social-section-head">
+          <span className="omnimux-social-row">
+            <h2 className="omnimux-social-card-title">{t('riskAccountsTitle')}</h2>
+            <span className="omnimux-social-muted-tag">{filteredAccounts.length}</span>
+          </span>
         </div>
 
         {filteredAccounts.length === 0 ? (
@@ -174,88 +201,102 @@ export function RiskGuardTab({
           />
         ) : (
           <div className="omnimux-social-card-grid">
-            {filteredAccounts.map((item) => (
-              <div key={item.accountId} className="omnimux-social-card">
-                <div className="omnimux-social-card-head">
+            {filteredAccounts.map((item) => {
+              const pInfo = resolvePlatformInfo(item.platform)
+              return (
+                <div key={item.accountId} className="omnimux-social-card">
+                  <div className="omnimux-social-card-head">
+                    <span className="omnimux-social-card-title">
+                      <PlatformGlyph platform={item.platform} size={14} />
+                      <span>{item.handle}</span>
+                      <span className="omnimux-social-muted-tag">{pInfo.label}</span>
+                    </span>
+                    {riskStageBadge(item.stage, t)}
+                  </div>
+
+                  <div className="omnimux-social-kv-list">
+                    <div className="omnimux-social-kv">
+                      <span className="omnimux-social-kv-k">{t('colProxy')}</span>
+                      <span className="omnimux-social-kv-v omnimux-social-mono">{item.exitKey}</span>
+                    </div>
+                    <div className="omnimux-social-kv">
+                      <span className="omnimux-social-kv-k">{t('riskQuotaLabel')}</span>
+                      <span className="omnimux-social-kv-v">
+                        {`${item.quota.writesLastHour}/${item.quota.maxWritesPerHour} | ${item.quota.writesLastDay}/${item.quota.maxWritesPerDay}`}
+                      </span>
+                    </div>
+                    <div className="omnimux-social-kv">
+                      <span className="omnimux-social-kv-k">{t('riskProbeLabel')}</span>
+                      <span className="omnimux-social-kv-v">
+                        {`${item.recoveryProbesPassed}/${item.recoveryProbesRequired}`}
+                      </span>
+                    </div>
+                  </div>
+
+                  {item.lastFailureReason && (
+                    <div className="omnimux-social-subline">{item.lastFailureReason}</div>
+                  )}
+
                   <div className="omnimux-social-row">
-                    <strong>{item.handle}</strong>
-                    <Badge variant="neutral">{item.platform}</Badge>
-                  </div>
-                  {riskStageBadge(item.stage, t)}
-                </div>
-
-                <div className="omnimux-social-kv-list">
-                  <div className="omnimux-social-kv">
-                    <span className="omnimux-social-kv-k">{t('colProxy')}</span>
-                    <span className="omnimux-social-kv-v omnimux-social-mono">{item.exitKey}</span>
-                  </div>
-                  <div className="omnimux-social-kv">
-                    <span className="omnimux-social-kv-k">{t('riskQuotaLabel')}</span>
-                    <span className="omnimux-social-kv-v">
-                      {`${item.quota.writesLastHour}/${item.quota.maxWritesPerHour} | ${item.quota.writesLastDay}/${item.quota.maxWritesPerDay}`}
-                    </span>
-                  </div>
-                  <div className="omnimux-social-kv">
-                    <span className="omnimux-social-kv-k">{t('riskProbeLabel')}</span>
-                    <span className="omnimux-social-kv-v">
-                      {`${item.recoveryProbesPassed}/${item.recoveryProbesRequired}`}
-                    </span>
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      loading={busyKey === `probe:${item.accountId}`}
+                      onClick={() => runOp(`probe:${item.accountId}`, () => api.runRiskProbe({ accountId: item.accountId }))}
+                    >
+                      {t('riskRunProbe')}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => {
+                        setOverrideStage('active')
+                        setOverrideReason('')
+                        setOverrideTarget(item)
+                      }}
+                    >
+                      {t('riskManualOverride')}
+                    </Button>
                   </div>
                 </div>
-
-                {item.lastFailureReason && (
-                  <div className="omnimux-social-subline">{item.lastFailureReason}</div>
-                )}
-
-                <div className="omnimux-social-row">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    loading={busyKey === `probe:${item.accountId}`}
-                    onClick={() => runOp(`probe:${item.accountId}`, () => api.runRiskProbe({ accountId: item.accountId }))}
-                  >
-                    {t('riskRunProbe')}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setOverrideStage('active')
-                      setOverrideReason('')
-                      setOverrideTarget(item)
-                    }}
-                  >
-                    {t('riskManualOverride')}
-                  </Button>
-                </div>
-              </div>
-            ))}
+              )
+            })}
           </div>
         )}
       </div>
 
-      <div className="omnimux-social-card">
-        <div className="omnimux-social-card-head">
-          <h2 className="omnimux-social-card-title">{t('riskAuditTitle')}</h2>
-          <Badge variant="neutral">{auditLog.length}</Badge>
+      <details className="omnimux-social-disclosure">
+        <summary>
+          <span className="omnimux-social-row">
+            <span>{t('riskAuditTitle')}</span>
+            {auditLog.length > 0 && (
+              <span className="omnimux-social-muted-tag">{auditLog.length}</span>
+            )}
+          </span>
+        </summary>
+        <div className="omnimux-social-disclosure-body">
+          {auditLog.length === 0 ? (
+            <div className="omnimux-social-subline">{t('riskAuditEmpty')}</div>
+          ) : (
+            <div className="omnimux-social-item-list">
+              {auditLog.slice(0, 12).map((entry) => (
+                <div key={entry.id} className="omnimux-social-list-row">
+                  <div className="omnimux-social-row">
+                    {entry.type === 'manual_override' ? (
+                      <Badge variant="warning">{entry.type}</Badge>
+                    ) : (
+                      <span className="omnimux-social-mono">{entry.type}</span>
+                    )}
+                    <span className="omnimux-social-muted-tag">{entry.caller}</span>
+                    <span className="omnimux-social-subline">{entry.reason || entry.stage || entry.exitKey}</span>
+                  </div>
+                  <span className="omnimux-social-muted-tag omnimux-social-mono">{entry.at}</span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
-        {auditLog.length === 0 ? (
-          <div className="omnimux-social-subline">{t('riskAuditEmpty')}</div>
-        ) : (
-          <div className="omnimux-social-item-list">
-            {auditLog.slice(0, 12).map((entry) => (
-              <div key={entry.id} className="omnimux-social-list-row">
-                <div className="omnimux-social-row">
-                  <Badge variant={entry.type === 'manual_override' ? 'warning' : 'neutral'}>{entry.type}</Badge>
-                  <Badge variant="neutral">{entry.caller}</Badge>
-                  <span>{entry.reason || entry.stage || entry.exitKey}</span>
-                </div>
-                <span className="omnimux-social-subline">{entry.at}</span>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+      </details>
 
       <ModalDialog
         open={Boolean(overrideTarget)}

@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react'
 import {
-  Badge,
   Button,
   Table,
   TableBody,
@@ -56,8 +55,10 @@ export function AnalyticsTablesSection({ dashboard = {}, onExportCsv, t }) {
     <>
       <div className="omnimux-social-card">
         <div className="omnimux-social-card-head">
-          <h2 className="omnimux-social-card-title">{t('anaPlatformTableTitle')}</h2>
-          <Badge variant="neutral">{platformRows.length}</Badge>
+          <span className="omnimux-social-row">
+            <h2 className="omnimux-social-card-title">{t('anaPlatformTableTitle')}</h2>
+            <span className="omnimux-social-muted-tag">{platformRows.length}</span>
+          </span>
         </div>
         <div className="omnimux-social-analytics-table-scroll">
           <Table stickyHeader dense>
@@ -109,13 +110,13 @@ export function AnalyticsTablesSection({ dashboard = {}, onExportCsv, t }) {
 
       <div className="omnimux-social-card">
         <div className="omnimux-social-card-head">
-          <h2 className="omnimux-social-card-title">{t('anaTopPostsTitle')}</h2>
-          <div className="omnimux-social-row">
-            <Badge variant="neutral">{postRows.length}</Badge>
-            <Button variant="outline" size="sm" onClick={() => onExportCsv?.(postRows)}>
-              {t('anaExportCsv')}
-            </Button>
-          </div>
+          <span className="omnimux-social-row">
+            <h2 className="omnimux-social-card-title">{t('anaTopPostsTitle')}</h2>
+            <span className="omnimux-social-muted-tag">{postRows.length}</span>
+          </span>
+          <Button variant="outline" size="xs" onClick={() => onExportCsv?.(postRows)}>
+            {t('anaExportCsv')}
+          </Button>
         </div>
         {postRows.length === 0 ? (
           <div className="omnimux-social-subline">{t('anaNoMatchedWorks')}</div>
