@@ -87,6 +87,26 @@ Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476
 SHA-256: 033d0d41f9e1e5a522120ebdc2453e4c5a2f93293f3795613df0da63746f66c9
 License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
 
+src/vendor/local-agents/lines.js is the unmodified DS Bot v0.4.3 implementation of 64 MiB linear-cost newline stream framing.
+Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/host/local-agents/lines.js
+SHA-256: 939aa36ae83c0193408523278b990eacc614461f756db934231ab0e088b9561d
+License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
+
+src/vendor/local-agents/jsonrpc.js is adapted under Apache-2.0 §4(b) from DS Bot v0.4.3 (2026-12-06: updated error-handler comment branding from 'DS Bot' to 'OmniMux Bots').
+Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/host/local-agents/jsonrpc.js
+SHA-256: 349dec91b3e9727fcb7e3fd9d59f47b1e5089ab7428cecd6094725621677b72d
+License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
+
+src/vendor/local-agents/mcp.js is adapted under Apache-2.0 §4(b) from DS Bot v0.4.3 (2026-12-06: de-branded serverInfo to 'omnimux-bots', added constant-time Bearer token comparison via SHA-256 + timingSafeEqual, loopback Host validation, Origin rejection, JSON Content-Type enforcement, and streaming 4 MiB body cap).
+Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/host/local-agents/mcp.js
+SHA-256: cddf755deb869ea55ad049c736f6c6441871693194c05984085e158d8a2ee492
+License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
+
+src/vendor/local-agents/mcp-stdio.js is adapted under Apache-2.0 §4(b) from DS Bot v0.4.3 (2026-12-06: updated env var names from 'DSBOT_MCP_URL' / 'DSBOT_MCP_TOKEN' to 'OMNIMUX_BOTS_MCP_URL' / 'OMNIMUX_BOTS_MCP_TOKEN' while retaining argv fallback and zero relative imports for standalone app.asar extraction).
+Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/host/local-agents/mcp-stdio.js
+SHA-256: e15a7b69895d7e04bcf2f1d31cc2bdaaa00c43480e2c18bbb6ffe1dec73b6e77
+License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
+
 The rest of this package is licensed under the GNU Affero General Public License,
 version 3 only, with the additional terms in the accompanying NOTICE.
 

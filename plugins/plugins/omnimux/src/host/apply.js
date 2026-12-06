@@ -211,6 +211,7 @@ export function apply(ctx, config = {}) {
       const providers = llm.listProviders()
       const groups = await Promise.all((Array.isArray(providers) ? providers : []).map(async (entry) => {
         if (!entry || typeof entry.id !== 'string' || !entry.id.trim()) return null
+        if (entry.id.startsWith('local-')) return null
         try {
           const models = await llm.listModels(entry.id)
           if (!Array.isArray(models) || models.length === 0) return null
@@ -459,6 +460,11 @@ export function apply(ctx, config = {}) {
         } else if (event?.type === 'memory-changed') {
           hubEvents.emit({
             type: 'omnimux:bots-memory-changed',
+            ...(event?.payload !== undefined ? { payload: event.payload } : {}),
+          })
+        } else if (event?.type === 'local-agents-changed') {
+          hubEvents.emit({
+            type: 'omnimux:bots-local-agents-changed',
             ...(event?.payload !== undefined ? { payload: event.payload } : {}),
           })
         } else {

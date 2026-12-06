@@ -1,0 +1,592 @@
+/**
+ * Catalog, route parsing, isolated profile validation, custom ACP schema,
+ * mode/effort normalization, and security denylists for local CLI agents.
+ */
+import { lstatSync, mkdirSync, realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
+
+export const ROUTE_PREFIX = 'local-'
+export const CUSTOM_PREFIX = 'local-acp-'
+export const PROFILE_SEPARATOR = '@'
+export const PROFILE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/u
+export const KINDS = Object.freeze(['acp', 'codex', 'claude'])
+export const MODES = Object.freeze(['read-only', 'workspace-write', 'danger-full-access'])
+export const EFFORT_ORDER = Object.freeze(['off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
+
+export const MCP_SERVER_NAME = 'omnimux_bots'
+export const LOCAL_TEAM_TOOL_RE = /^(?:mcp(?:__|_)omnimux_bots(?=[_:]|$)|omnimux_bots(?=[_:]|$))/i
+export const INJECTED_GIT_CONFIG_ENV_RE = /^GIT_CONFIG_(?:COUNT|PARAMETERS|(?:KEY|VALUE)_\d+)$/i
+
+export const META_TOOL_NAMES = new Set([
+  'search_tool',
+  'search_tools',
+  'use_tool',
+  'list_tools',
+  'tool_search',
+  'toolsearch',
+  'load_tool',
+  'discover_tool',
+  'discover_tools',
+])
+
+const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/u
+const BLOCKED_ENV_EXACT = new Set([
+  'PATH',
+  'NODE_OPTIONS',
+  'LD_PRELOAD',
+  'LD_LIBRARY_PATH',
+  'ACP_BACKEND',
+  'OPENAI_API_KEY',
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+  'ANTHROPIC_BASE_URL',
+  'CLAUDE_CODE_OAUTH_TOKEN',
+  'GEMINI_API_KEY',
+  'GOOGLE_API_KEY',
+  'XAI_API_KEY',
+  'ELECTRON_RUN_AS_NODE',
+])
+const BLOCKED_ENV_PREFIXES = Object.freeze([
+  'OMNIMUX_',
+  'DS_BOT_',
+  'DSH_',
+  'ANTIGRAVITY_',
+  'AGY_',
+  'DEEPSEEK_',
+  'DYLD_',
+])
+
+export function isInjectedGitConfigEnvKey(key) {
+  return typeof key === 'string' && INJECTED_GIT_CONFIG_ENV_RE.test(key)
+}
+
+export function isBlockedProfileEnvKey(key) {
+  if (typeof key !== 'string') return true
+  const upper = key.toUpperCase()
+  if (BLOCKED_ENV_EXACT.has(upper) || isInjectedGitConfigEnvKey(upper)) return true
+  return BLOCKED_ENV_PREFIXES.some(prefix => upper.startsWith(prefix))
+}
+
+export function bareToolName(name) {
+  const clean = String(name ?? '').trim()
+  if (!clean) return ''
+  return clean
+    .replace(/^mcp(?:__|_)[^_:]+(?:__|_|:)/i, '')
+    .replace(/^omnimux_bots(?:__|:|_)/i, '')
+    .toLowerCase()
+}
+
+export function isMetaToolCall(name) {
+  return META_TOOL_NAMES.has(bareToolName(name))
+}
+
+export function sortEfforts(efforts = []) {
+  return [...efforts].sort((a, b) => {
+    const ia = EFFORT_ORDER.indexOf(String(a?.id ?? a ?? '').toLowerCase())
+    const ib = EFFORT_ORDER.indexOf(String(b?.id ?? b ?? '').toLowerCase())
+    if (ia !== -1 && ib !== -1) return ia - ib
+    if (ia !== -1) return -1
+    if (ib !== -1) return 1
+    return 0
+  })
+}
+
+export const ENGINES = Object.freeze({
+  'local-claude-code': {
+    id: 'local-claude-code',
+    name: 'Claude Code',
+    kind: 'claude',
+    cmd: 'claude',
+    args: [],
+    profileEnv: 'CLAUDE_CONFIG_DIR',
+    defaultConfigDir: ['.claude'],
+    supportsProfiles: true,
+    signIn: 'claude auth login',
+    signedIn: {
+      args: ['auth', 'status'],
+      jsonFlag: 'loggedIn',
+      fallback: { type: 'file', parts: ['.claude', '.credentials.json'], envDir: 'CLAUDE_CONFIG_DIR', jsonKeys: ['claudeAiOauth', 'oauthAccount'] },
+    },
+    modes: { 'read-only': 'plan', 'workspace-write': 'acceptEdits', 'danger-full-access': 'bypassPermissions' },
+  },
+  'local-codex-cli': {
+    id: 'local-codex-cli',
+    name: 'Codex CLI',
+    kind: 'codex',
+    cmd: 'codex',
+    args: ['app-server', '--listen', 'stdio://'],
+    profileEnv: 'CODEX_HOME',
+    defaultConfigDir: ['.codex'],
+    supportsProfiles: true,
+    signIn: 'codex login',
+    signedIn: {
+      args: ['login', 'status'],
+      okPattern: /logged in|authenticated|signed in/i,
+      fallback: { type: 'file', parts: ['.codex', 'auth.json'], envDir: 'CODEX_HOME', jsonKeys: ['tokens', 'OPENAI_API_KEY'] },
+    },
+    modes: { 'read-only': 'read-only', 'workspace-write': 'workspace-write', 'danger-full-access': 'danger-full-access' },
+  },
+  'local-devin-cli': {
+    id: 'local-devin-cli',
+    name: 'Devin CLI',
+    kind: 'acp',
+    cmd: 'devin',
+    args: ['acp'],
+    signIn: 'devin auth login',
+    signedIn: {
+      args: ['auth', 'status'],
+      fallback: { type: 'platformFile', parts: ['devin', 'credentials.toml'], tomlKeys: ['windsurf_api_key', 'api_key'] },
+    },
+  },
+  'local-cursor-cli': {
+    id: 'local-cursor-cli',
+    name: 'Cursor Agent',
+    kind: 'acp',
+    cmd: 'cursor-agent',
+    args: ['acp'],
+    signIn: 'cursor-agent login',
+    signedIn: {
+      args: ['status'],
+      okPattern: /logged in|authenticated|cursor/i,
+      fallback: { type: 'macKeychain', services: ['cursor-access-token', 'cursor-api-key'] },
+    },
+  },
+  'local-copilot-cli': {
+    id: 'local-copilot-cli',
+    name: 'GitHub Copilot CLI',
+    kind: 'acp',
+    cmd: 'copilot',
+    args: ['--acp'],
+    signIn: 'copilot login',
+    signedIn: { args: ['auth', 'status'] },
+  },
+  'local-gemini-cli': {
+    id: 'local-gemini-cli',
+    name: 'Gemini CLI',
+    kind: 'acp',
+    cmd: 'gemini',
+    args: ['--acp'],
+    signIn: 'gemini',
+    signedIn: { fallback: { type: 'file', parts: ['.gemini', 'oauth_creds.json'], jsonKeys: ['access_token', 'refresh_token'] } },
+  },
+  'local-antigravity': {
+    id: 'local-antigravity',
+    name: 'Antigravity',
+    kind: 'acp',
+    cmd: 'agy',
+    args: ['acp'],
+    modelsArgs: ['models'],
+    cwdPerProcess: true,
+    modes: {
+      'read-only': ['default'],
+      'workspace-write': ['accept-edits'],
+      'danger-full-access': ['auto'],
+    },
+    signIn: 'agy acp --login',
+    signedIn: {
+      type: 'macKeychain',
+      services: ['gemini', 'antigravity'],
+      fallback: { type: 'file', parts: ['.gemini', 'antigravity-acp', 'acp_token.json'], jsonKeys: ['refresh_token'] },
+    },
+  },
+  'local-opencode': {
+    id: 'local-opencode',
+    name: 'OpenCode',
+    kind: 'acp',
+    cmd: 'opencode',
+    args: ['acp'],
+    signIn: 'opencode auth login',
+  },
+  'local-cline': {
+    id: 'local-cline',
+    name: 'Cline',
+    kind: 'acp',
+    cmd: 'cline',
+    args: ['--acp'],
+    env: { CLINE_SESSION_BACKEND_MODE: 'local' },
+    signIn: 'cline auth',
+  },
+  'local-kilo': {
+    id: 'local-kilo',
+    name: 'Kilo Code',
+    kind: 'acp',
+    cmd: 'kilo',
+    cmds: ['kilo', 'kilocode'],
+    args: ['acp'],
+    signIn: 'kilo auth',
+  },
+  'local-goose': {
+    id: 'local-goose',
+    name: 'Goose',
+    kind: 'acp',
+    cmd: 'goose',
+    args: ['acp'],
+    signIn: 'goose configure',
+  },
+  'local-grok-cli': {
+    id: 'local-grok-cli',
+    name: 'Grok Build',
+    kind: 'acp',
+    cmd: 'grok',
+    args: ['agent', 'stdio'],
+    signIn: 'grok login',
+  },
+  'local-kimi-cli': {
+    id: 'local-kimi-cli',
+    name: 'Kimi CLI',
+    kind: 'acp',
+    cmd: 'kimi',
+    args: ['acp'],
+    signIn: 'kimi login',
+  },
+  'local-qwen-code': {
+    id: 'local-qwen-code',
+    name: 'Qwen Code',
+    kind: 'acp',
+    cmd: 'qwen',
+    args: ['--acp'],
+    signIn: 'qwen',
+    signedIn: { fallback: { type: 'file', parts: ['.qwen', 'oauth_creds.json'], jsonKeys: ['access_token'] } },
+  },
+  'local-codebuddy': {
+    id: 'local-codebuddy',
+    name: 'CodeBuddy',
+    kind: 'acp',
+    cmd: 'codebuddy',
+    cmds: ['codebuddy', 'codebuddy-code'],
+    args: ['--acp'],
+    signIn: 'codebuddy login',
+    signedIn: {
+      fallback: {
+        type: 'appDataFile',
+        parts: ['CodeBuddyExtension', 'Data', 'Public', 'auth', 'Tencent-Cloud.coding-copilot.info'],
+        loggedOutMarker: '.logged-out',
+      },
+    },
+  },
+  'local-qoder': {
+    id: 'local-qoder',
+    name: 'Qoder',
+    kind: 'acp',
+    cmd: 'qodercli',
+    cmds: ['qodercli', 'qoder', 'qoderclicn', 'qodercn', 'qoder-cn'],
+    args: ['--acp'],
+    signIn: 'qodercli login',
+  },
+  'local-minimax-code': {
+    id: 'local-minimax-code',
+    name: 'MiniMax Code',
+    kind: 'acp',
+    cmd: 'mcode',
+    args: ['acp'],
+    signIn: 'mcode auth',
+  },
+  'local-glm-cli': {
+    id: 'local-glm-cli',
+    name: 'GLM Agent',
+    kind: 'acp',
+    cmd: 'glm-acp-agent',
+    args: [],
+    signIn: 'glm-acp-agent',
+  },
+  'local-kiro-cli': {
+    id: 'local-kiro-cli',
+    name: 'Kiro CLI',
+    kind: 'acp',
+    cmd: 'kiro-cli',
+    args: ['acp'],
+    signIn: 'kiro-cli login',
+  },
+  'local-factory-droid': {
+    id: 'local-factory-droid',
+    name: 'Factory Droid',
+    kind: 'acp',
+    cmd: 'droid',
+    args: ['exec', '--output-format', 'acp-daemon'],
+    signIn: 'droid login',
+  },
+  'local-auggie': {
+    id: 'local-auggie',
+    name: 'Auggie',
+    kind: 'acp',
+    cmd: 'auggie',
+    args: ['--acp'],
+    signIn: 'auggie login',
+  },
+  'local-mistral-vibe': {
+    id: 'local-mistral-vibe',
+    name: 'Mistral Vibe',
+    kind: 'acp',
+    cmd: 'vibe-acp',
+    args: [],
+    signIn: 'vibe login',
+  },
+  'local-junie': {
+    id: 'local-junie',
+    name: 'Junie',
+    kind: 'acp',
+    cmd: 'junie',
+    args: ['--acp=true'],
+    signIn: 'junie login',
+  },
+  'local-iflow': {
+    id: 'local-iflow',
+    name: 'iFlow',
+    kind: 'acp',
+    cmd: 'iflow',
+    args: ['--experimental-acp'],
+    signIn: 'iflow login',
+  },
+})
+
+export function customRoute(id) {
+  return `${CUSTOM_PREFIX}${id}`
+}
+
+export function profileRoute(baseRoute, profileId) {
+  return `${baseRoute}${PROFILE_SEPARATOR}${profileId}`
+}
+
+export function splitProfileRoute(route) {
+  if (typeof route !== 'string') return null
+  const idx = route.indexOf(PROFILE_SEPARATOR)
+  if (idx <= 0 || idx === route.length - 1) return null
+  const baseRoute = route.slice(0, idx)
+  const profileId = route.slice(idx + 1)
+  if (!ENGINES[baseRoute] || !PROFILE_ID_RE.test(profileId)) return null
+  return { baseRoute, profileId }
+}
+
+export function baseRouteOf(route) {
+  return splitProfileRoute(route)?.baseRoute ?? route
+}
+
+export function isLocalAgentRoute(route) {
+  if (typeof route !== 'string' || route === '') return false
+  if (Object.hasOwn(ENGINES, route)) return true
+  if (route.startsWith(CUSTOM_PREFIX) && route.length > CUSTOM_PREFIX.length) return true
+  return splitProfileRoute(route) !== null
+}
+
+const VALID_CMD_RE = /^(?:\/|~\/|[A-Za-z]:[\\/]|[\w.-]+$)/u
+
+export function validateCustom({ name, command, args } = {}) {
+  const cleanName = String(name ?? '').trim()
+  if (!cleanName || cleanName.length > 40) {
+    return { error: 'Agent name must be 1 to 40 characters.' }
+  }
+  const cleanCmd = String(command ?? '').trim()
+  if (!cleanCmd || /\s/u.test(cleanCmd) || /[\0\r\n]/u.test(cleanCmd) || !VALID_CMD_RE.test(cleanCmd)) {
+    return { error: 'Command must be a single program name or executable path without spaces.' }
+  }
+  const rawArgs = Array.isArray(args)
+    ? args
+    : (typeof args === 'string' && args.trim() !== '' ? args.trim().split(/\s+/u) : [])
+  const cleanArgs = []
+  for (const item of rawArgs) {
+    const piece = String(item ?? '').trim()
+    if (!piece) continue
+    if (/[\0\r\n]/u.test(piece)) {
+      return { error: 'Arguments cannot contain null bytes or line breaks.' }
+    }
+    cleanArgs.push(piece)
+  }
+  return { name: cleanName, command: cleanCmd, args: cleanArgs }
+}
+
+export function slugifyProfileId(name) {
+  const slug = String(name ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/gu, '-')
+    .replace(/^[^a-z0-9]+|-+$/gu, '')
+    .slice(0, 32)
+  return PROFILE_ID_RE.test(slug) ? slug : `p-${Date.now().toString(36).slice(-6)}`
+}
+
+export function canonicalizeProfileDir(dirPath, { home = homedir(), platform = process.platform } = {}) {
+  if (typeof dirPath !== 'string') return ''
+  let raw = dirPath.trim()
+  if (!raw || /[\u0000-\u001f\u007f]/u.test(raw)) return ''
+  if (raw === '~') raw = home
+  else if (raw.startsWith('~/') || raw.startsWith('~\\')) raw = join(home, raw.slice(2))
+  if (!isAbsolute(raw)) return ''
+  const resolved = resolve(raw)
+  const remainder = []
+  let probe = resolved
+  while (true) {
+    try {
+      lstatSync(probe)
+      const realBase = realpathSync(probe)
+      const finalPath = remainder.length > 0 ? join(realBase, ...remainder.reverse()) : realBase
+      return platform === 'win32' ? finalPath.toLowerCase() : finalPath
+    } catch (err) {
+      if (err && typeof err === 'object' && err.code === 'EINVAL') throw err
+      const parent = dirname(probe)
+      if (parent === probe) {
+        return platform === 'win32' ? resolved.toLowerCase() : resolved
+      }
+      remainder.push(probe.slice(parent.length).replace(/^[\\/]+/u, ''))
+      probe = parent
+    }
+  }
+}
+
+export function validateProfileEnv(env) {
+  if (env === undefined || env === null) return { env: {} }
+  if (typeof env !== 'object' || Array.isArray(env)) {
+    return { error: 'Profile environment variables must be a key-value map.' }
+  }
+  const clean = {}
+  for (const [k, v] of Object.entries(env)) {
+    if (!ENV_KEY_RE.test(k)) {
+      return { error: `Invalid environment variable name "${k}".` }
+    }
+    if (isBlockedProfileEnvKey(k)) {
+      return { error: `Environment variable "${k}" cannot be overridden on a local profile.` }
+    }
+    if (typeof v !== 'string' || /[\0\r\n]/u.test(v)) {
+      return { error: `Environment variable "${k}" must be a single-line string.` }
+    }
+    clean[k] = v
+  }
+  return { env: clean }
+}
+
+function dirsOverlap(a, b, platform = process.platform) {
+  if (!a || !b) return false
+  if (a === b) return true
+  const s = platform === 'win32' ? '\\' : sep
+  const prefixA = a.endsWith(s) ? a : `${a}${s}`
+  const prefixB = b.endsWith(s) ? b : `${b}${s}`
+  return a.startsWith(prefixB) || b.startsWith(prefixA)
+}
+
+export function validateProfileDirUnique(candidateDir, {
+  baseRoute,
+  profiles = [],
+  excludeRoute,
+  homeDir = homedir(),
+  platform = process.platform,
+  env = process.env,
+} = {}) {
+  const canon = canonicalizeProfileDir(candidateDir, { home: homeDir, platform })
+  if (!canon) return { error: 'Profile directory must be a clean absolute path without control characters.' }
+  const canonHome = canonicalizeProfileDir(homeDir, { home: homeDir, platform })
+  const canonRoot = canonicalizeProfileDir(platform === 'win32' ? 'C:\\' : '/', { home: homeDir, platform })
+  if (canon === canonHome || canon === canonRoot) {
+    return { error: 'Profile directory cannot be the user home directory or filesystem root.' }
+  }
+  const engine = ENGINES[baseRoute]
+  if (engine?.defaultConfigDir) {
+    const globalDir = canonicalizeProfileDir(join(homeDir, ...engine.defaultConfigDir), { home: homeDir, platform })
+    if (dirsOverlap(canon, globalDir, platform)) {
+      return { error: `Profile directory cannot overlap ${engine.name}'s default global directory.` }
+    }
+  }
+  if (engine?.profileEnv && env?.[engine.profileEnv]) {
+    const hostEnvDir = canonicalizeProfileDir(env[engine.profileEnv], { home: homeDir, platform })
+    if (hostEnvDir && dirsOverlap(canon, hostEnvDir, platform)) {
+      return { error: `Profile directory cannot overlap host ${engine.profileEnv}.` }
+    }
+  }
+  for (const other of profiles) {
+    if (!other || profileRoute(other.baseRoute, other.id) === excludeRoute) continue
+    if (!other.configDir) continue
+    const otherCanon = canonicalizeProfileDir(other.configDir, { home: homeDir, platform })
+    if (dirsOverlap(canon, otherCanon, platform)) {
+      return { error: `Profile directory overlaps existing profile "${other.name}".` }
+    }
+  }
+  return { configDir: canon }
+}
+
+export function validateProfile({
+  baseRoute,
+  id,
+  name,
+  configDir,
+  env,
+  profiles = [],
+  retiredProfiles = [],
+  reservedProfileIds = new Set(),
+  profilesRoot,
+  homeDir = homedir(),
+  platform = process.platform,
+  hostEnv = process.env,
+} = {}) {
+  const engine = ENGINES[baseRoute]
+  if (!engine || !engine.supportsProfiles || !engine.profileEnv) {
+    return { error: 'Selected CLI does not support isolated profiles.' }
+  }
+  const cleanName = String(name ?? '').trim()
+  if (!cleanName || cleanName.length > 32) {
+    return { error: 'Profile name must be 1 to 32 characters.' }
+  }
+  const profileId = typeof id === 'string' && id.trim() !== '' ? id.trim() : slugifyProfileId(cleanName)
+  if (!PROFILE_ID_RE.test(profileId)) {
+    return { error: 'Profile ID must be lowercase alphanumeric, dash, or underscore (1-32 chars).' }
+  }
+  const route = profileRoute(baseRoute, profileId)
+  if (profiles.some(p => p && profileRoute(p.baseRoute, p.id) === route)) {
+    return { error: `Profile "${route}" already exists.` }
+  }
+  if (retiredProfiles.includes(route) || reservedProfileIds.has(route)) {
+    return { error: `Profile "${route}" was previously used or retired and cannot be reused.` }
+  }
+  const rawDir = typeof configDir === 'string' && configDir.trim() !== ''
+    ? configDir.trim()
+    : join(profilesRoot ?? join(homeDir, '.omnimux-cli-profiles'), `${engine.id}-${profileId}`)
+  const dirCheck = validateProfileDirUnique(rawDir, {
+    baseRoute,
+    profiles,
+    excludeRoute: route,
+    homeDir,
+    platform,
+    env: hostEnv,
+  })
+  if (dirCheck.error) return { error: dirCheck.error }
+  const envCheck = validateProfileEnv(env)
+  if (envCheck.error) return { error: envCheck.error }
+  return {
+    profile: {
+      id: profileId,
+      baseRoute,
+      route,
+      name: cleanName,
+      profileEnv: engine.profileEnv,
+      configDir: dirCheck.configDir,
+      ...(Object.keys(envCheck.env).length > 0 ? { env: envCheck.env } : {}),
+    },
+  }
+}
+
+export function ensureProfileDir(configDir) {
+  mkdirSync(configDir, { recursive: true, mode: 0o700 })
+  return configDir
+}
+
+function quotePosix(value) {
+  return `'${String(value).replace(/'/gu, "'\"'\"'")}'`
+}
+
+export function signInFor(spec, { configDir, profileEnv, platform = process.platform } = {}) {
+  const baseCmd = spec?.signIn ?? spec?.cmd ?? ''
+  if (!configDir || !profileEnv) return baseCmd
+  if (platform === 'win32') {
+    const escaped = String(configDir).replace(/'/gu, "''")
+    return `$__p=$env:${profileEnv}; $env:${profileEnv}='${escaped}'; try { ${baseCmd} } finally { $env:${profileEnv}=$__p }`
+  }
+  return `${profileEnv}=${quotePosix(configDir)} ${baseCmd}`
+}
+
+export function acpModeCandidates(spec, preset) {
+  if (spec?.modes && Array.isArray(spec.modes[preset])) {
+    return spec.modes[preset]
+  }
+  if (preset === 'read-only') return ['ask', 'plan', 'read-only', 'readonly']
+  if (preset === 'workspace-write') return ['accept-edits', 'accept_edits', 'acceptEdits']
+  if (preset === 'danger-full-access') return ['bypass', 'bypassPermissions', 'bypass-permissions', 'yolo', 'full-access', 'auto-approve']
+  return []
+}

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { test } from 'node:test'
 import { createRequire } from 'node:module'
+import { LlmRuntime } from '@deepseek-ai/dsh-llm'
 import { createBotLlmBridge } from './bot-llm-bridge.js'
 import { apply } from './apply.js'
 
@@ -444,4 +445,126 @@ test('completeAuxiliary normalizes prompt and string message content to ContentB
   })
   assert.equal(res2.text, 'OK')
   assert.deepEqual(seenMessages[1], { role: 'user', content: [{ type: 'text', text: 'Hello string message' }] })
+})
+
+test('registerLocalAgentAdapter wraps plain objects in LlmAdapter and exposes notifyModelsUpdated + listRegisteredProviders', async (t) => {
+  const events = []
+  const registered = []
+  const llm = {
+    listProviders: () => [{ id: 'deepseek', name: 'DeepSeek' }, { id: 'local-claude-code', name: 'Claude Code' }],
+    registerAdapter(providers, adapter) {
+      registered.push({ providers, adapter })
+      return () => {}
+    },
+  }
+  const bridge = createBotLlmBridge({
+    get: (name) => (name === 'llm' ? llm : undefined),
+    emit: (ev, arg) => events.push([ev, arg]),
+  })
+  bridge.registerLocalAgentAdapter(['local-claude-code'], {
+    providerInfo: (id) => ({ id, name: 'Claude Code' }),
+    stream: () => (async function* () { yield { type: 'finish', reason: { kind: 'stop' } } })(),
+  })
+  const wrapped = registered[0].adapter
+  assert.equal(typeof wrapped.providerInfo, 'function')
+  assert.equal(typeof wrapped.providerRetryPolicy, 'function')
+  assert.equal(typeof wrapped.imageRequestPricing, 'function')
+  assert.equal(typeof wrapped.imageRequestTarget, 'function')
+  assert.equal(typeof wrapped.listModels, 'function')
+  assert.equal(typeof wrapped.resolveModel, 'function')
+  assert.equal(typeof wrapped.prepareCall, 'function')
+  assert.equal(typeof wrapped.stream, 'function')
+  const prep = await wrapped.prepareCall('local-claude-code', 'default')
+  assert.equal(prep.model.provider, 'local-claude-code')
+  assert.equal(typeof prep.stream, 'function')
+
+  bridge.notifyModelsUpdated('local-claude-code')
+  assert.deepEqual(events, [['llm/models-updated', 'local-claude-code']])
+  assert.deepEqual(bridge.listRegisteredProviders().map((p) => p.id), ['deepseek', 'local-claude-code'])
+
+  // Verify apply() forwards local-agents-changed AND skips local-* providers in toolModel catalog
+  const root = new Context()
+  const subscribers = new Set()
+  const receivedEvents = []
+  const hostServices = root.plugin({
+    name: 'test-host-local-ev',
+    apply(c) {
+      c.provide('tools', { register: () => () => {} })
+      c.provide('systemPrompt', { section: () => () => {}, context: () => () => {} })
+      c.provide('agents', { list: () => [], get: () => undefined })
+      c.provide('llm', {
+        listProviders: () => [{ id: 'local-claude-code', name: 'Claude Code' }],
+        listModels: async () => [{ id: 'sonnet', name: 'Sonnet' }],
+      })
+      c.provide('webServer', { register: () => () => {}, registerUpgrade: () => () => {} })
+      c.provide('omnimuxBots', {
+        snapshot: () => ({ bots: [], ownedSessionIds: [], blockedSessionIds: [] }),
+        subscribe(fn) { subscribers.add(fn); return () => subscribers.delete(fn) },
+        run: async () => ({}),
+      })
+    },
+  })
+  await hostServices
+  const hubFiber = root.plugin({
+    name: 'omnimux-test-local-ev',
+    inject: ['tools', 'systemPrompt', 'agents', 'llm'],
+    apply: (ctx) => apply(ctx, { official: { mount: false }, catalog: { remote: false }, apps: { remote: false } }),
+  })
+  await hubFiber
+  t.after(async () => {
+    await hubFiber.dispose()
+    await hostServices.dispose()
+  })
+
+  const hubEvents = root.get('hubEvents')
+  const off = hubEvents.subscribe((ev) => receivedEvents.push(ev))
+  t.after(off)
+  for (const sub of subscribers) {
+    sub({ type: 'local-agents-changed', payload: { route: 'local-claude-code' } })
+  }
+  assert.deepEqual(receivedEvents.map(({ type, payload }) => ({ type, payload })), [
+    { type: 'omnimux:bots-local-agents-changed', payload: { route: 'local-claude-code' } },
+  ])
+  const modelCatalog = root.get('modelCatalog').list()
+  assert.equal((modelCatalog.tools ?? []).some((item) => String(item.id).startsWith('local-')), false)
+})
+
+test('bridge + real DSH LlmRuntime lists and resolves registered local-* routes', async (t) => {
+  const root = new Context()
+  const llmFiber = root.plugin(LlmRuntime)
+  await llmFiber
+  t.after(async () => {
+    await llmFiber.dispose()
+  })
+
+  const bridge = createBotLlmBridge(root)
+  const dispose = bridge.registerLocalAgentAdapter(['local-codex-cli', 'local-claude-code'], {
+    providerInfo: (id) => ({ id, name: id === 'local-codex-cli' ? 'Codex CLI' : 'Claude Code' }),
+    listModels: async (provider) => (
+      provider === 'local-codex-cli'
+        ? [{ provider, id: 'default', name: 'CLI default' }]
+        : [{ provider, id: 'sonnet', name: 'Sonnet' }]
+    ),
+    resolveModel: async (provider, model) => ({
+      provider,
+      id: model,
+      name: model === 'default' ? 'CLI default' : 'Sonnet',
+      context: { contextWindow: 200_000 },
+      reasoning: { efforts: [{ id: 'high', name: 'High' }], defaultEffort: 'high' },
+    }),
+    stream: () => (async function* () { yield { type: 'finish', reason: { kind: 'stop' } } })(),
+  })
+  t.after(dispose)
+
+  const selectable = await bridge.listSelectableModels({ fresh: true })
+  assert.deepEqual(
+    selectable.map((entry) => ({ ref: entry.ref, isLocalCli: entry.isLocalCli, selectable: entry.selectable })),
+    [
+      { ref: 'local-codex-cli/default', isLocalCli: true, selectable: true },
+      { ref: 'local-claude-code/sonnet', isLocalCli: true, selectable: true },
+    ],
+  )
+  const resolved = await bridge.resolveModelInfo('local-codex-cli', 'default')
+  assert.equal(resolved.provider, 'local-codex-cli')
+  assert.equal(resolved.id, 'default')
 })

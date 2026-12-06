@@ -6,6 +6,7 @@
  * without making eager calls at plugin activation time and without leaking
  * credentials or mutating frozen `GenerateOptions` passed on `llm/stream`.
  */
+import { LlmAdapter } from '@deepseek-ai/dsh-llm'
 
 const CATALOG_TTL_MS = 10_000
 const RESOLVE_CONCURRENCY = 6
@@ -136,6 +137,52 @@ function streamError(code, message, failure, cause) {
     code,
     ...(failure ? { failure } : {}),
   })
+}
+
+class BridgedLocalAgentAdapter extends LlmAdapter {
+  constructor(impl) {
+    super()
+    this._impl = impl
+  }
+
+  providerInfo(provider) {
+    if (typeof this._impl.providerInfo === 'function') return this._impl.providerInfo(provider)
+    return super.providerInfo(provider)
+  }
+
+  providerRetryPolicy(provider) {
+    if (typeof this._impl.providerRetryPolicy === 'function') return this._impl.providerRetryPolicy(provider)
+    return super.providerRetryPolicy(provider)
+  }
+
+  imageRequestPricing(provider, model) {
+    if (typeof this._impl.imageRequestPricing === 'function') return this._impl.imageRequestPricing(provider, model)
+    return super.imageRequestPricing(provider, model)
+  }
+
+  imageRequestTarget(provider, model, image) {
+    if (typeof this._impl.imageRequestTarget === 'function') return this._impl.imageRequestTarget(provider, model, image)
+    return super.imageRequestTarget(provider, model, image)
+  }
+
+  listModels(provider) {
+    if (typeof this._impl.listModels === 'function') return this._impl.listModels(provider)
+    return super.listModels(provider)
+  }
+
+  resolveModel(provider, model, signal) {
+    if (typeof this._impl.resolveModel === 'function') return this._impl.resolveModel(provider, model, signal)
+    return super.resolveModel(provider, model, signal)
+  }
+
+  prepareCall(provider, model, signal) {
+    if (typeof this._impl.prepareCall === 'function') return this._impl.prepareCall(provider, model, signal)
+    return super.prepareCall(provider, model, signal)
+  }
+
+  stream(options) {
+    return this._impl.stream(options)
+  }
 }
 
 async function consumeStream(stream) {
@@ -468,7 +515,25 @@ export function createBotLlmBridge(ctx, deps = {}) {
     if (!llm || typeof llm.registerAdapter !== 'function') {
       throw streamError('unavailable', 'LLM adapter registration is unavailable.')
     }
-    return llm.registerAdapter(providers, adapter)
+    if (!adapter || typeof adapter.stream !== 'function') {
+      throw streamError('invalid', 'Local agent adapter must provide a stream() method.')
+    }
+    const wrapped = adapter instanceof LlmAdapter ? adapter : new BridgedLocalAgentAdapter(adapter)
+    return llm.registerAdapter(providers, wrapped)
+  }
+
+  function notifyModelsUpdated(provider) {
+    invalidateCache()
+    if (typeof provider === 'string' && provider.trim() !== '') {
+      ctx?.emit?.('llm/models-updated', provider.trim())
+    }
+  }
+
+  function listRegisteredProviders() {
+    const llm = getLlm()
+    if (!llm || typeof llm.listProviders !== 'function') return []
+    const list = llm.listProviders()
+    return Array.isArray(list) ? list.map((p) => (p && typeof p === 'object' ? { ...p } : p)) : []
   }
 
   function registerZeroLlmInterceptor(predicateOrListener, fixedReply) {
@@ -497,6 +562,8 @@ export function createBotLlmBridge(ctx, deps = {}) {
     providerRetryPolicy,
     completeAuxiliary,
     registerLocalAgentAdapter,
+    notifyModelsUpdated,
+    listRegisteredProviders,
     registerZeroLlmInterceptor,
   })
 }

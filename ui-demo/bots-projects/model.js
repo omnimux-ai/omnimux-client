@@ -19,10 +19,11 @@ export const INSPECTOR_TABS = [
 ]
 
 export const LOCAL_ENGINES = [
-  { id: 'default', label: 'DeepSeek Chat (云端)', effort: 'medium', isLocal: false, cliStatus: '已就绪' },
-  { id: 'local-claude-code', label: 'Claude Code CLI', effort: 'high', isLocal: true, cliStatus: '已登录' },
-  { id: 'local-codex-cli', label: 'Codex CLI', effort: 'high', isLocal: true, cliStatus: '已登录' },
-  { id: 'local-acp-gemini', label: 'Gemini ACP', effort: 'medium', isLocal: true, cliStatus: '已探测' },
+  { id: 'default', label: 'DeepSeek Chat (云端)', effort: 'medium', efforts: ['low', 'medium', 'high'], isLocal: false, cliStatus: '已就绪' },
+  { id: 'local-claude-code', label: 'Claude Code CLI', effort: '', efforts: [], isLocal: true, supportsProfiles: true, profileEnv: 'CLAUDE_CONFIG_DIR', version: '1.0.32', signInCmd: 'claude auth login', cliStatus: '已登录' },
+  { id: 'local-codex-cli', label: 'Codex CLI', effort: 'high', efforts: ['low', 'medium', 'high', 'xhigh'], isLocal: true, supportsProfiles: true, profileEnv: 'CODEX_HOME', version: '0.166.0', signInCmd: 'codex login', cliStatus: '已登录' },
+  { id: 'local-cursor-cli', label: 'Cursor Agent', effort: '', efforts: [], isLocal: true, supportsProfiles: false, version: '2026.11', signInCmd: 'cursor-agent login', cliStatus: '未登录' },
+  { id: 'local-gemini-cli', label: 'Gemini CLI', effort: 'medium', efforts: ['low', 'medium', 'high'], isLocal: true, supportsProfiles: false, version: '0.19.1', signInCmd: 'gemini', cliStatus: '已探测' },
 ]
 
 function line(author, text, time, kind = 'normal', extra = {}) {
@@ -229,7 +230,7 @@ function buildFullTeamSeed(theme = 'light') {
       { id: 'note-1', from: 'editor', to: 'writer', text: '片尾字幕字号保持 14px 以上，不加促销倒计时。', time: '09:43', acked: false },
     ],
     approvals: [
-      { id: 'appr-1', botId: 'visual', title: '允许视觉编辑写入 projects/media-library/storyboard.json', status: 'pending' },
+      { id: 'appr-1', botId: 'visual', tool: 'omnimux_bot_approve_cli_action', title: '允许 Claude Code 执行写入 projects/media-library/storyboard.json', status: 'pending' },
     ],
     memories: {
       bots: {
@@ -263,6 +264,16 @@ function buildFullTeamSeed(theme = 'light') {
     privateArchives: [
       { id: 'arch-1', botName: '旧法务专员', workDir: 'private/legacy-legal', sessionIds: ['priv-legacy-01'], deletedAt: '昨天 18:20' },
     ],
+    localAgents: {
+      refreshedAt: '09:42',
+      profiles: [
+        { route: 'local-claude-code@work', baseRoute: 'local-claude-code', id: 'work', name: '工作账号', profileEnv: 'CLAUDE_CONFIG_DIR', configDir: '~/.omnimux-profiles/claude-work', cliStatus: '已登录' },
+      ],
+      custom: [
+        { id: 'agent-custom-1', route: 'local-acp-custom-1', name: '本地沙箱审查器', command: 'custom-acp', args: '--stdio --plan' },
+      ],
+      retiredProfiles: [],
+    },
     choice: null,
     drafts: {},
     activities: [
@@ -416,6 +427,28 @@ export function viewModel(state, transient = {}) {
     memoryJournal: state.memoryJournal ?? [],
     tidyBatches: state.tidyBatches ?? [],
     privateArchives: state.privateArchives ?? [],
+    localAgents: state.localAgents ?? { refreshedAt: '09:40', profiles: [], custom: [], retiredProfiles: [] },
+    localEngines: [
+      ...LOCAL_ENGINES,
+      ...(state.localAgents?.profiles ?? []).map(p => ({
+        id: p.route,
+        label: `${LOCAL_ENGINES.find(e => e.id === p.baseRoute)?.label ?? p.baseRoute} (${p.name})`,
+        effort: '',
+        efforts: LOCAL_ENGINES.find(e => e.id === p.baseRoute)?.efforts ?? [],
+        isLocal: true,
+        isProfile: true,
+        cliStatus: p.cliStatus ?? '未登录',
+      })),
+      ...(state.localAgents?.custom ?? []).map(c => ({
+        id: c.route,
+        label: `${c.name} (自定义 ACP)`,
+        effort: '',
+        efforts: [],
+        isLocal: true,
+        isCustom: true,
+        cliStatus: '已探测',
+      })),
+    ],
     messages: history(state, selected),
     segmentHits: readOwnChat(state, activeBot?.id ?? Object.keys(state.bots ?? {})[0] ?? 'editor', state.segmentQuery),
     draft: state.drafts?.[selected?.id] ?? '',
@@ -1032,12 +1065,100 @@ export function togglePrivacy(state, botId) {
   return ''
 }
 
-export function setBotEngine(state, botId, modelId) {
+export function setBotEngine(state, botId, modelId, time = '09:58') {
   const bot = state.bots?.[botId]
-  const engine = LOCAL_ENGINES.find(e => e.id === modelId)
+  const allEngines = [
+    ...LOCAL_ENGINES,
+    ...(state.localAgents?.profiles ?? []).map(p => ({
+      id: p.route,
+      effort: '',
+      efforts: LOCAL_ENGINES.find(e => e.id === p.baseRoute)?.efforts ?? [],
+      isLocal: true,
+    })),
+    ...(state.localAgents?.custom ?? []).map(c => ({ id: c.route, effort: '', efforts: [], isLocal: true })),
+  ]
+  const engine = allEngines.find(e => e.id === modelId)
   if (!bot || !engine) return '未知模型或 CLI 引擎。'
+  const prevEngine = bot.model ?? 'default'
   bot.model = engine.id
-  bot.effort = engine.effort
+  bot.effort = (engine.efforts?.length ?? 0) > 0 ? (engine.effort || engine.efforts[0]) : ''
+  if (engine.isLocal) {
+    bot.extraDirs = []
+  }
+  if (prevEngine !== engine.id) {
+    nextPart(state, time, botId)
+    state.activities.unshift({ time, text: `${bot.name} 切换引擎为 ${engine.id} 并开启新分段` })
+  }
+  return ''
+}
+
+export function refreshLocalAgents(state, time = '09:58') {
+  state.localAgents ??= { refreshedAt: time, profiles: [], custom: [], retiredProfiles: [] }
+  state.localAgents.refreshedAt = time
+  for (const p of state.localAgents.profiles ?? []) {
+    if (p.cliStatus === '检测中') p.cliStatus = '已登录'
+  }
+  state.activities.unshift({ time, text: '已刷新本地 CLI 探测状态与登录核验' })
+  return ''
+}
+
+export function addLocalProfile(state, { baseRoute, name, configDir }, time = '09:58') {
+  const cleanName = String(name ?? '').trim()
+  const base = LOCAL_ENGINES.find(e => e.id === baseRoute && e.supportsProfiles)
+  if (!base) return '仅支持隔离目录的本地 CLI 可新增环境。'
+  if (!cleanName || cleanName.length > 32) return '请输入 32 字以内的环境名称。'
+  state.localAgents ??= { refreshedAt: time, profiles: [], custom: [], retiredProfiles: [] }
+  const slug = cleanName.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || `env-${(state.localAgents.profiles?.length ?? 0) + 1}`
+  const route = `${baseRoute}@${slug}`
+  if ((state.localAgents.profiles ?? []).some(p => p.route === route) || (state.localAgents.retiredProfiles ?? []).includes(route)) {
+    return `隔离环境标识 ${route} 已被占用或已停用，不可重复使用。`
+  }
+  const cleanDir = String(configDir ?? '').trim() || `~/.omnimux-profiles/${slug}`
+  if (cleanDir === '~' || cleanDir === '/' || cleanDir === '~/.claude' || cleanDir === '~/.codex' || (state.localAgents.profiles ?? []).some(p => p.configDir === cleanDir)) {
+    return '隔离配置目录不得与全局配置目录或其他环境重叠。'
+  }
+  state.localAgents.profiles.push({
+    route,
+    baseRoute,
+    id: slug,
+    name: cleanName,
+    profileEnv: base.profileEnv,
+    configDir: cleanDir,
+    cliStatus: '已配置',
+  })
+  return ''
+}
+
+export function removeLocalProfile(state, route) {
+  state.localAgents ??= { refreshedAt: '09:58', profiles: [], custom: [], retiredProfiles: [] }
+  state.localAgents.profiles = (state.localAgents.profiles ?? []).filter(p => p.route !== route)
+  if (!state.localAgents.retiredProfiles.includes(route)) {
+    state.localAgents.retiredProfiles.push(route)
+  }
+  return ''
+}
+
+export function addCustomLocalAgent(state, { name, command, args = '' }) {
+  const cleanName = String(name ?? '').trim()
+  const cleanCmd = String(command ?? '').trim()
+  if (!cleanName || cleanName.length > 40) return '请输入 40 字以内的智能体名称。'
+  if (!cleanCmd || /\s/.test(cleanCmd)) return '请输入不含空格的命令或可执行路径。'
+  state.localAgents ??= { refreshedAt: '09:58', profiles: [], custom: [], retiredProfiles: [] }
+  const idx = (state.localAgents.custom?.length ?? 0) + 2
+  const id = `agent-custom-${idx}`
+  state.localAgents.custom.push({
+    id,
+    route: `local-acp-custom-${idx}`,
+    name: cleanName,
+    command: cleanCmd,
+    args: String(args ?? '').trim(),
+  })
+  return ''
+}
+
+export function removeCustomLocalAgent(state, id) {
+  state.localAgents ??= { refreshedAt: '09:58', profiles: [], custom: [], retiredProfiles: [] }
+  state.localAgents.custom = (state.localAgents.custom ?? []).filter(c => c.id !== id)
   return ''
 }
 

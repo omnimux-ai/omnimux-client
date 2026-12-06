@@ -513,14 +513,18 @@ function inspectorSettings(vm) {
   const bot = vm.activeBot ?? vm.bots[0]
   if (!bot) return ''
   const blocker = getPrivacyBlocker(vm, bot.id)
+  const engines = vm.localEngines ?? LOCAL_ENGINES
+  const activeEngine = engines.find(e => e.id === bot.model)
   return `<div class="wb-insp-group">
     <section class="wb-subsec">
       <h4>模型与本地 CLI</h4>
+      <p class="wb-muted">切换模型与本地 CLI 引擎时将自动开启新对话分段；本地 CLI 模式清空额外目录。</p>
       <div class="wb-engine-list">
-        ${LOCAL_ENGINES.map(e => `<button ${action('set-engine', `${bot.id}:${e.id}`)} class="wb-engine-opt ${bot.model === e.id ? 'is-active' : ''}">
+        ${engines.map(e => `<button ${action('set-engine', `${bot.id}:${e.id}`)} class="wb-engine-opt ${bot.model === e.id ? 'is-active' : ''}">
           <span>${html(e.label)}</span><small>${html(e.cliStatus)}</small>
         </button>`).join('')}
       </div>
+      ${activeEngine?.isLocal && bot.private ? '<p class="wb-muted">安全明示：隐私 Bot 的内置文件与 Shell 隔离不覆盖本地 CLI 自带工具。</p>' : ''}
     </section>
     <section class="wb-subsec">
       <h4>隐私隔离边界</h4>
@@ -621,20 +625,54 @@ function portalOverlay(vm) {
         </div>
       </div>`
     } else if (vm.modal.type === 'team-settings') {
+      const tsTab = vm.teamSettingsTab === 'localAgents' ? 'localAgents' : 'privacy'
+      const la = vm.localAgents ?? { refreshedAt: '', profiles: [], custom: [] }
       dialog = `<div class="wb-modal" role="dialog" aria-modal="true" aria-label="团队设置">
         <div class="wb-modal-head"><h3>团队设置</h3>${iconButton('close-modal', '', 'close', '关闭弹窗')}</div>
+        <div class="wb-tabs wb-tabs-two" role="tablist" aria-label="团队设置分栏">
+          <button ${action('team-settings-tab', 'privacy')} role="tab" aria-selected="${tsTab === 'privacy'}">隐私保护</button>
+          <button ${action('team-settings-tab', 'localAgents')} role="tab" aria-selected="${tsTab === 'localAgents'}">本地智能体</button>
+        </div>
         <div class="wb-modal-body">
-          <section class="wb-subsec">
-            <h4>本地 CLI 探测状态</h4>
-            ${LOCAL_ENGINES.filter(e => e.isLocal).map(e => `<div class="wb-kv"><span>${html(e.label)}</span><strong>${html(e.cliStatus)}</strong></div>`).join('')}
-          </section>
-          <section class="wb-subsec">
+          ${tsTab === 'privacy' ? `<section class="wb-subsec">
             <h4>已删除隐私 Bot 保护档案</h4>
             ${vm.privateArchives.map(a => `<div class="wb-work-row">
               <div class="wb-work-top"><strong>${html(a.botName)}</strong><button ${action('open-modal', `release:${a.id}`)} class="wb-mini-btn">解除保护</button></div>
               <small>${html(a.workDir)}（保留 ${html(a.sessionIds.length)} 个历史会话，删除于 ${html(a.deletedAt)}）</small>
             </div>`).join('') || '<p class="wb-muted">当前无受保护的已删隐私档案。</p>'}
+          </section>` : `<section class="wb-subsec">
+            <div class="wb-subsec-head">
+              <h4>已检测本地 CLI</h4>
+              <button ${action('refresh-local-agents')} class="wb-mini-btn">刷新探测${la.refreshedAt ? `（${html(la.refreshedAt)}）` : ''}</button>
+            </div>
+            ${LOCAL_ENGINES.filter(e => e.isLocal).map(e => `<div class="wb-work-row">
+              <div class="wb-work-top"><strong>${html(e.label)} ${html(e.version ?? '')}</strong><small>${html(e.cliStatus)}</small></div>
+              <div class="wb-work-top"><small>登录命令：${html(e.signInCmd)}</small><button ${action('copy-signin', e.signInCmd)} class="wb-link-btn">复制命令</button></div>
+            </div>`).join('')}
           </section>
+          <section class="wb-subsec">
+            <h4>隔离环境 Profile（Claude / Codex）</h4>
+            <div class="wb-inline-form">
+              <input type="text" id="demo-profile-name" class="wb-inline-input" placeholder="输入环境名称，如 research">
+              <button ${action('add-local-profile', 'local-codex-cli')} class="wb-mini-btn is-primary">新增环境</button>
+            </div>
+            ${(la.profiles ?? []).map(p => `<div class="wb-work-row">
+              <div class="wb-work-top"><strong>${html(p.route)}</strong><button ${action('remove-local-profile', p.route)} class="wb-link-btn">移除</button></div>
+              <small>${html(p.profileEnv)} = ${html(p.configDir)}</small>
+            </div>`).join('') || '<p class="wb-muted">暂无隔离环境。</p>'}
+          </section>
+          <section class="wb-subsec">
+            <h4>自定义 ACP 智能体</h4>
+            <div class="wb-inline-form">
+              <input type="text" id="demo-custom-name" class="wb-inline-input" placeholder="名称">
+              <input type="text" id="demo-custom-cmd" class="wb-inline-input" placeholder="命令">
+              <button ${action('add-custom-agent')} class="wb-mini-btn">添加</button>
+            </div>
+            ${(la.custom ?? []).map(c => `<div class="wb-work-row">
+              <div class="wb-work-top"><strong>${html(c.name)} (${html(c.route)})</strong><button ${action('remove-custom-agent', c.id)} class="wb-link-btn">删除</button></div>
+              <small>${html(c.command)} ${html(c.args)}</small>
+            </div>`).join('')}
+          </section>`}
         </div>
         <div class="wb-modal-foot"><button ${action('close-modal')} class="wb-btn-primary">完成</button></div>
       </div>`

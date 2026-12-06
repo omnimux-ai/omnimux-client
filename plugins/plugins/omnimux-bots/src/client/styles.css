@@ -1660,3 +1660,30 @@ body[data-ds-dark-theme] .omx-avatar[data-color='graphite'] {
   border: 1px solid var(--dsw-alias-state-warn-primary);
   min-width: 0;
 }
+
+.omx-local-agents-panel,
+.omx-local-agent-form {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.omx-local-cli-toolbar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.omx-local-cli-disclosure {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--dsw-alias-state-warn-tertiary);
+  border: 1px solid var(--dsw-alias-state-warn-primary);
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}

@@ -333,9 +333,11 @@ test('HTTP-only private flag: omitted from AI tool schemas, rejected in tool exe
 
   const createTool = h.tools.get('omnimux_bot_create').def
   const updateTool = h.tools.get('omnimux_bot_update').def
+  const approveCliTool = h.tools.get('omnimux_bot_approve_cli_action')?.def
   assert.equal(createTool.parameters.properties?.private, undefined)
   assert.equal(updateTool.parameters.properties?.private, undefined)
-  assert.equal(h.tools.size, 27)
+  assert.equal(approveCliTool?.parameters?.properties?.private, undefined)
+  assert.equal(h.tools.size, 28)
 
   const mainBot = await runtime.run({
     action: 'createBot',

@@ -1411,6 +1411,7 @@ export function install(rt) {
       bare: options.bare === true,
       folder: options.folder === true,
       engine: options.engine === true,
+      engineLabel: options.engineLabel,
       preset: options.preset === true,
       resume: options.resume === true,
       runtimeLost: options.runtimeLost === true,
@@ -1568,6 +1569,7 @@ export function install(rt) {
         failed: job.failed,
         bare: job.bare,
         folder: job.folder ? dir : undefined,
+        engine: job.engine ? (job.engineLabel ?? 'the selected engine') : undefined,
         preset: job.preset,
       })
       freshPartSizes.set(freshId, estimateTokensSimple(handoffText))
@@ -1579,7 +1581,9 @@ export function install(rt) {
         source: { kind: BOTS_SOURCE_KIND, handoff: true, ...(job.resume ? { resume: true } : {}) },
       })
 
-      const queuedMsgs = [...job.carry.splice(0), ...(agent.inbox?.nextStep ?? []), ...(agent.inbox?.nextTurn ?? [])]
+      const drainedNextStep = Array.isArray(agent.inbox?.nextStep) ? agent.inbox.nextStep.splice(0) : []
+      const drainedNextTurn = Array.isArray(agent.inbox?.nextTurn) ? agent.inbox.nextTurn.splice(0) : []
+      const queuedMsgs = [...job.carry.splice(0), ...drainedNextStep, ...drainedNextTurn]
       for (const msg of queuedMsgs) {
         const text = textOf(msg?.content ?? msg)
         if (!text) continue
@@ -1667,6 +1671,8 @@ export function install(rt) {
     }
   }
 
+  const sessionLostRetries = new Map()
+
   if (typeof ctx?.on === 'function') {
     const offStop = ctx.on('workspace/session-stop', keepSessionLive)
     if (typeof offStop === 'function') disposers.push(offStop)
@@ -1683,6 +1689,33 @@ export function install(rt) {
       }
     })
     if (typeof offStatus === 'function') disposers.push(offStatus)
+
+    const offReqErr = ctx.on('agent/request-error', async ({ agent, failure }, next) => {
+      if (failure?.code !== 'LOCAL_AGENT_SESSION_LOST' || !agent?.id || isReadOnly()) {
+        return next()
+      }
+      if (!rt.isBotSession?.(agent.id) || rt.roomOf?.(agent.id) !== undefined) {
+        return next()
+      }
+      const ownerKey = rt.selfOf?.(agent.id) ?? agent.id
+      const attempts = sessionLostRetries.get(ownerKey) ?? 0
+      if (attempts >= 2 || activeSwitches.has(agent.id)) {
+        return next()
+      }
+      sessionLostRetries.set(ownerKey, attempts + 1)
+      try {
+        await rt.forgetLocalAgentSession?.(agent.id)
+        await startSwitch(agent, {
+          runtimeLost: true,
+          resume: true,
+          hard: true,
+        })
+      } catch (err) {
+        rt.warn('omnimux-bots: could not recover LOCAL_AGENT_SESSION_LOST for %s: %s', agent.id, err)
+      }
+      return next()
+    })
+    if (typeof offReqErr === 'function') disposers.push(offReqErr)
 
     const offDisposed = ctx.on('agent/disposed', ({ agent }) => {
       const sid = agent?.id
@@ -1726,6 +1759,7 @@ export function install(rt) {
 
   function forgetBotParts(bot) {
     if (!bot) return
+    sessionLostRetries.delete(bot.id)
     const ids = [
       bot.sessionId,
       ...(bot.segments ?? []).map(s => s?.sessionId),
@@ -1758,6 +1792,60 @@ export function install(rt) {
     wrappedEngines.clear()
   }
 
+  async function finishEngineSwitchHandoff({
+    oldSessionId,
+    newSessionId,
+    bot,
+    engineLabel,
+  } = {}) {
+    if (!oldSessionId || !newSessionId || !bot) return false
+    await rt.forgetLocalAgentSession?.(oldSessionId)?.catch?.(() => {})
+    const coordDb = typeof rt.existingCoordDb === 'function' ? rt.existingCoordDb() : rt.coordDb
+    if (coordDb && !coordDb.readonly && !coordDb.isClosed?.() && bot.id) {
+      const fgWork = coordDb.getForegroundWork?.(bot.id)
+      if (fgWork && fgWork.sessionId === oldSessionId) {
+        coordDb.rebindSession?.(fgWork.workId, newSessionId)
+      }
+      const bySession = coordDb.getWorkBySessionId?.(oldSessionId)
+      if (bySession && !TERMINAL_WORK_STATUSES.has(bySession.status) && bySession.workId !== fgWork?.workId) {
+        coordDb.rebindSession?.(bySession.workId, newSessionId)
+      }
+    }
+    await rt.moveSilentNotes?.(oldSessionId, newSessionId).catch(() => {})
+    await rt.moveSchedules?.(oldSessionId, newSessionId).catch(() => {})
+
+    const oldSess = ctx.sessions?.get?.(oldSessionId)
+    const oldTokens = oldSess ? workingSizeOf(oldSess) : undefined
+    const lines = oldSess ? await resolveLinesForSession(oldSess).catch(() => undefined) : undefined
+    const parts = partsOfThread(bot.id, newSessionId)
+    const number = Math.max(parts.length, 1)
+    const budget = Math.min(RECENT_TOKENS_CAP, Math.floor((lines?.check ?? 4 * RECENT_TOKENS_CAP) / 4))
+    const segment = (bot.segments ?? []).at(-1) ?? { sessionId: oldSessionId, endedAt: Date.now(), fallback: 'engine' }
+    const carried = await handoffLines(oldSessionId, { budget, group: false, number: Math.max(number - 1, 1) })
+      .catch(() => ({ recent: [], earlier: [], tools: [], unlisted: 0, complete: true }))
+
+    if ((carried.recent?.length ?? 0) > 0 || (carried.earlier?.length ?? 0) > 0 || (carried.tools?.length ?? 0) > 0) {
+      const handoffText = handoffPackage({
+        self: false,
+        segment: { ...segment, ...(oldTokens !== undefined ? { tokens: oldTokens } : {}) },
+        lines: carried,
+        number,
+        engine: engineLabel ?? 'the selected engine',
+      })
+      freshPartSizes.set(newSessionId, estimateTokensSimple(handoffText))
+      await deliverPrompt(ctx, {
+        sessionId: newSessionId,
+        requestId: `handoff:${randomUUID()}`,
+        text: handoffText,
+        mode: 'queue',
+        source: { kind: BOTS_SOURCE_KIND, handoff: true },
+      }).catch(err => rt.warn('omnimux-bots: engine switch handoff delivery skipped for %s: %s', newSessionId, err))
+    }
+
+    await ctx.workspaceRegistry?.archiveSession?.(oldSessionId, { stopActivity: true }).catch(() => {})
+    return true
+  }
+
   function close() {
     restoreCompaction()
     for (const timer of scheduledWakes.values()) clearTimeout(timer)
@@ -1788,6 +1876,7 @@ export function install(rt) {
     condense,
     condenseRange,
     startSwitch,
+    finishEngineSwitchHandoff,
     heldBack,
     checkContext,
     forgetSessionParts,

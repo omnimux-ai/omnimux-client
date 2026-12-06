@@ -75,6 +75,7 @@ export function installWebSocketHmr(ctx, events, document, options = {}) {
     const timer = setTimeout(() => request.abort(), 5000)
     try {
       const response = await fetchSnapshot('/omnimux/hmr/revisions', { signal: request.signal })
+      if (response.status === 503) return
       if (!response.ok) throw new Error(`HMR snapshot HTTP ${response.status}`)
       const snapshot = await response.json()
       if (disposed || snapshotRequest !== request) return

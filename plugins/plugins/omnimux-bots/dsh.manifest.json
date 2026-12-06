@@ -197,6 +197,13 @@
         "category": "bot",
         "isWriteOperation": false,
         "requiresAuth": true
+      },
+      {
+        "name": "omnimux_bot_approve_cli_action",
+        "summary": "将本地 CLI 智能体的待审批命令或写入请求桥接至用户审批卡片并返回允许或拒绝决议",
+        "category": "bot",
+        "isWriteOperation": true,
+        "requiresAuth": true
       }
     ],
     "seamsProvided": ["omnimuxBots", "omnimuxBotsClient"],
@@ -204,7 +211,8 @@
     "slots": [
       { "target": "omnimux.bots.tree", "componentPath": "src/client/tree.jsx" },
       { "target": "main", "componentPath": "src/client/GroupChatView.jsx" },
-      { "target": "sidebar.right.pane.tab", "componentPath": "src/client/inspector.jsx" }
+      { "target": "sidebar.right.pane.tab", "componentPath": "src/client/inspector.jsx" },
+      { "target": "plugins.detail.section", "componentPath": "src/client/LocalAgentsPanel.jsx" }
     ],
     "storageDomains": ["omnimux_bots"]
   },

@@ -1,7 +1,8 @@
-import { BOTS_APPROVAL, BOTS_CHANGED, BOTS_MEMORY_CHANGED, BOTS_ROOM_EVENT, BOTS_ROUTE } from '../protocol.js'
+import { BOTS_APPROVAL, BOTS_CHANGED, BOTS_LOCAL_AGENTS_CHANGED, BOTS_MEMORY_CHANGED, BOTS_ROOM_EVENT, BOTS_ROUTE } from '../protocol.js'
 
 const empty = Object.freeze([])
 const emptyObject = Object.freeze({})
+const emptyLocalAgents = Object.freeze({ builtIn: empty, custom: empty, profiles: empty, retiredProfiles: empty, dirs: empty, refreshedAt: null })
 const ACTION_ROUTE_THRESHOLD_BYTES = 24 * 1024
 const ACTIVE_ROOM_STORAGE_KEY = 'omnimux:bots:activeRoomId'
 const ACTIVE_TASK_STATUSES = new Set(['running', 'waiting_work', 'waiting_approval'])
@@ -15,6 +16,7 @@ const loading = {
   roomSpeakers: emptyObject,
   activeRoomId: undefined,
   privateArchives: empty,
+  localAgents: emptyLocalAgents,
   prefs: emptyObject,
   ownedSessionIds: empty,
   blockedSessionIds: empty,
@@ -44,6 +46,7 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
   const listeners = new Set()
   const roomEventListeners = new Set()
   const memoryEventListeners = new Set()
+  const localAgentEventListeners = new Set()
   const pending = new Map()
   const inFlightCatalogs = new Map()
   const liveSpeakersByRoom = new Map()
@@ -137,6 +140,7 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
         roomSpeakers: snapshotRoomSpeakers(),
         activeRoomId,
         privateArchives: Array.isArray(next.privateArchives) ? next.privateArchives : empty,
+        localAgents: next.localAgents && typeof next.localAgents === 'object' ? next.localAgents : emptyLocalAgents,
         prefs: next.prefs && typeof next.prefs === 'object' ? next.prefs : emptyObject,
         readOnly: next.readOnly === true,
         tasks: Array.isArray(next.tasks) ? next.tasks : empty,
@@ -323,10 +327,17 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
     return result
   }
 
+  function handleLocalAgentEvent(raw) {
+    const ev = raw?.payload ?? raw
+    void refresh()
+    for (const listener of localAgentEventListeners) listener(ev)
+  }
+
   const unsubscribeChanges = events.subscribe(BOTS_CHANGED, refresh)
   const unsubscribeApprovals = events.subscribe(BOTS_APPROVAL, refresh)
   const unsubscribeRoomEvents = events.subscribe(BOTS_ROOM_EVENT, handleRoomEvent)
   const unsubscribeMemoryEvents = events.subscribe(BOTS_MEMORY_CHANGED, handleMemoryEvent)
+  const unsubscribeLocalAgentEvents = events.subscribe(BOTS_LOCAL_AGENTS_CHANGED, handleLocalAgentEvent)
   const unsubscribeReconnect = events.subscribe('omnimux:connected', refresh)
   void refresh()
 
@@ -342,6 +353,10 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
     subscribeMemoryEvents(listener) {
       memoryEventListeners.add(listener)
       return () => memoryEventListeners.delete(listener)
+    },
+    subscribeLocalAgents(listener) {
+      localAgentEventListeners.add(listener)
+      return () => localAgentEventListeners.delete(listener)
     },
     getSnapshot: () => snapshot,
     getActiveRoomId: () => activeRoomId,
@@ -361,6 +376,35 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
       return postSubroute(`private-archives/${encodeURIComponent(archiveId)}/release`, {
         confirmed: confirmed === true,
       })
+    },
+    async readLocalAgents({ probe = false } = {}) {
+      const qs = probe ? '?probe=1' : ''
+      const { result } = await request(lifetime.signal, undefined, `${route}/local-agents${qs}`)
+      return result
+    },
+    refreshLocalAgents() {
+      return mutateSubroute('local-agents/refresh', {}, 'POST')
+    },
+    async readLocalAgentModels(targetRoute, { fresh = false, cwd } = {}) {
+      const params = new URLSearchParams()
+      if (targetRoute) params.set('route', String(targetRoute))
+      if (fresh) params.set('fresh', '1')
+      if (cwd) params.set('cwd', String(cwd))
+      const qs = params.toString()
+      const { result } = await request(lifetime.signal, undefined, `${route}/local-agents/models${qs ? `?${qs}` : ''}`)
+      return result
+    },
+    addCustomLocalAgent({ name, command, args } = {}) {
+      return mutateSubroute('local-agents/custom', { name, command, args }, 'POST')
+    },
+    removeCustomLocalAgent(id) {
+      return mutateSubroute(`local-agents/custom/${encodeURIComponent(id)}`, undefined, 'DELETE')
+    },
+    addLocalProfile({ baseRoute, name, configDir, env } = {}) {
+      return mutateSubroute('local-agents/profiles', { baseRoute, name, configDir, env }, 'POST')
+    },
+    removeLocalProfile(profileRoute) {
+      return mutateSubroute(`local-agents/profiles/${encodeURIComponent(profileRoute)}`, undefined, 'DELETE')
     },
     async readRoomRows(roomId, { seq, beforeSeq, afterSeq, limit = 40, query } = {}) {
       const params = new URLSearchParams()
@@ -553,9 +597,11 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
       unsubscribeApprovals()
       unsubscribeRoomEvents()
       unsubscribeMemoryEvents()
+      unsubscribeLocalAgentEvents()
       unsubscribeReconnect()
       roomEventListeners.clear()
       memoryEventListeners.clear()
+      localAgentEventListeners.clear()
       listeners.clear()
     },
   }

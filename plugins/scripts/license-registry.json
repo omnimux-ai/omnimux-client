@@ -51,7 +51,11 @@
             "src/vendor/secret-mask.js",
             "src/vendor/quoted-text-fence.js",
             "src/vendor/memory-copy.js",
-            "src/vendor/memory-tidy-planner.js"
+            "src/vendor/memory-tidy-planner.js",
+            "src/vendor/local-agents/lines.js",
+            "src/vendor/local-agents/jsonrpc.js",
+            "src/vendor/local-agents/mcp.js",
+            "src/vendor/local-agents/mcp-stdio.js"
           ]
         }
       ]

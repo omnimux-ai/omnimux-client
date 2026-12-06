@@ -42,6 +42,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   const [editing, setEditing] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [teamSettingsOpen, setTeamSettingsOpen] = useState(false)
+  const [teamSettingsTab, setTeamSettingsTab] = useState('privacy')
   const [reportTask, setReportTask] = useState()
   const [taskBusyKey, setTaskBusyKey] = useState()
   const [taskActionError, setTaskActionError] = useState()
@@ -73,6 +74,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
     setEditing(false)
     setDeleting(false)
     setTeamSettingsOpen(false)
+    setTeamSettingsTab('privacy')
     setReportTask(undefined)
     setTaskBusyKey(undefined)
     setTaskActionError(undefined)
@@ -112,11 +114,13 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
     () => (catalogs.models ?? []).find(item => item.ref === match?.bot?.model),
     [catalogs.models, match?.bot?.model],
   )
+  const isLocalModel = Boolean(match?.bot?.model && (match.bot.model.startsWith('local-') || selectedModelMeta?.isLocal === true))
+  const hideEffort = isLocalModel && !(selectedModelMeta?.reasoning?.efforts?.length > 0)
 
   const effortOptions = useMemo(() => {
     const raw = selectedModelMeta?.reasoning?.efforts?.length
       ? selectedModelMeta.reasoning.efforts
-      : EFFORT_LEVELS.map(id => ({ id, name: id }))
+      : (isLocalModel ? [] : EFFORT_LEVELS.map(id => ({ id, name: id })))
     const opts = [{ value: '', label: t('effortDefault') }]
     const seen = new Set([''])
     for (const item of raw) {
@@ -124,11 +128,11 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
       seen.add(item.id)
       opts.push({ value: item.id, label: item.name || item.id })
     }
-    if (match?.bot?.effort && !seen.has(match.bot.effort)) {
+    if (!hideEffort && match?.bot?.effort && !seen.has(match.bot.effort)) {
       opts.push({ value: match.bot.effort, label: match.bot.effort })
     }
     return opts
-  }, [selectedModelMeta, match?.bot?.effort, t])
+  }, [selectedModelMeta, isLocalModel, hideEffort, match?.bot?.effort, t])
 
   const presetOptions = useMemo(() => {
     const opts = [{ value: '', label: t('agentPresetDefault') }]
@@ -608,24 +612,29 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
             options={modelOptions}
             disabled={busy || readOnly}
             onChange={next => {
+              const nextIsLocal = Boolean(next && next.startsWith('local-'))
               const nextMeta = next ? (catalogs.models ?? []).find(item => item.ref === next) : undefined
               const allowedEfforts = nextMeta?.reasoning?.efforts
               const effortUnsupported = Boolean(
-                bot.effort
-                && Array.isArray(allowedEfforts)
-                && allowedEfforts.length > 0
-                && !allowedEfforts.some(e => e.id === bot.effort),
+                nextIsLocal && (!Array.isArray(allowedEfforts) || allowedEfforts.length === 0)
+                  ? bot.effort
+                  : (bot.effort && Array.isArray(allowedEfforts) && allowedEfforts.length > 0 && !allowedEfforts.some(e => e.id === bot.effort)),
               )
               void submit({
                 action: 'updateBot',
                 botId: bot.id,
                 model: next || null,
                 ...(!next || effortUnsupported ? { effort: null } : {}),
+              }, result => {
+                const nextSessionId = result?.bot?.sessionId
+                if (nextSessionId && nextSessionId !== sessionId) {
+                  openSession(nextSessionId, { details: true, from: sessionId })
+                }
               })
             }}
           />
         </div>
-        <div className="omx-bot-field">
+        {!hideEffort && <div className="omx-bot-field">
           <span className="omx-bot-field-label">{t('effort')}</span>
           <DropdownSelect
             aria-label={t('effort')}
@@ -636,18 +645,19 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
               void submit({ action: 'updateBot', botId: bot.id, effort: next || null })
             }}
           />
-        </div>
+        </div>}
         <div className="omx-bot-field">
           <span className="omx-bot-field-label">{t('agentPreset')}</span>
           <DropdownSelect
             aria-label={t('agentPreset')}
-            value={bot.agentPreset ?? ''}
+            value={isLocalModel ? '' : (bot.agentPreset ?? '')}
             options={presetOptions}
-            disabled={busy || readOnly}
+            disabled={busy || readOnly || isLocalModel}
             onChange={next => {
               void submit({ action: 'updateBot', botId: bot.id, agentPreset: next || null })
             }}
           />
+          {isLocalModel && <span className="omx-bot-caption">{t('localCliPresetDisabledHint')}</span>}
         </div>
         <div className="omx-bot-field">
           <span className="omx-bot-field-label">{t('permission')}</span>
@@ -762,7 +772,10 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
             size="sm"
             variant="outline"
             leadingIcon={<IconSettingsOutlineRegular size={14} />}
-            onClick={() => setTeamSettingsOpen(true)}
+            onClick={() => {
+              setTeamSettingsTab('privacy')
+              setTeamSettingsOpen(true)
+            }}
           >
             {t('teamSettings')}
           </Button>
@@ -797,9 +810,29 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
 
       <Divider />
 
-      <div className="omx-bot-placeholder-note">
-        <span className="omx-bot-placeholder-title">{t('m6CliTitle')}</span>
-        <p className="omx-bot-placeholder-desc">{t('m6CliPlaceholder')}</p>
+      <div className="omx-bot-card omx-privacy-card">
+        <div className="omx-privacy-head">
+          <span className="omx-privacy-title">{t('m6CliTitle')}</span>
+          <Badge size="sm" variant={isLocalModel ? 'info' : 'neutral'}>
+            {isLocalModel ? (selectedModelMeta?.label || selectedModelMeta?.name || bot.model) : t('engineBuiltIn')}
+          </Badge>
+        </div>
+        {isPrivate && isLocalModel && (
+          <p className="omx-local-cli-disclosure" role="note">{t('privateLocalCliDisclosure')}</p>
+        )}
+        <div className="omx-bot-inspector-actions">
+          <Button
+            size="sm"
+            variant="outline"
+            leadingIcon={<IconSettingsOutlineRegular size={14} />}
+            onClick={() => {
+              setTeamSettingsTab('local-agents')
+              setTeamSettingsOpen(true)
+            }}
+          >
+            {t('manageLocalAgents')}
+          </Button>
+        </div>
       </div>
     </div>}
 
@@ -841,6 +874,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
 
     <TeamSettingsDialog
       open={teamSettingsOpen}
+      initialTab={teamSettingsTab}
       onClose={() => setTeamSettingsOpen(false)}
       privateArchives={privateArchives}
       botsClient={botsClient}

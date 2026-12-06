@@ -33,7 +33,7 @@ export function fileTargetsOf(name, args) {
   return []
 }
 
-export function installExtraFolders(ctx, { getState, ownerOf, getTeamDir, getDataRoots } = {}) {
+export function installExtraFolders(ctx, { getState, ownerOf, getTeamDir, getDataRoots, isLocalSession } = {}) {
   const escalating = new Map()
   const rootDisposers = new Map()
   const callKey = (sessionId, callId) => `${sessionId}\n${callId}`
@@ -47,6 +47,7 @@ export function installExtraFolders(ctx, { getState, ownerOf, getTeamDir, getDat
   function extraDirsOfSession(sessionId) {
     const owner = ownerOf?.(sessionId)
     if (!owner?.bot || owner.blocked || owner.bot.private === true) return []
+    if (isLocalSession?.(sessionId, owner.bot) === true) return []
     const room = owner.room
     const botDirs = room?.workDir !== undefined ? [] : (owner.bot.extraDirs ?? [])
     return [...new Set([...botDirs, ...(room?.extraDirs ?? [])])]
@@ -70,6 +71,7 @@ export function installExtraFolders(ctx, { getState, ownerOf, getTeamDir, getDat
     clearWritableRoots(key)
     const owner = ownerOf?.(key)
     if (owner?.bot?.private === true) return []
+    if (isLocalSession?.(key, owner?.bot) === true) return []
     const session = typeof sessionOrId === 'string'
       ? (ctx.sessions?.get?.(sessionOrId) ?? ctx.agents?.get?.(sessionOrId)?.session)
       : sessionOrId

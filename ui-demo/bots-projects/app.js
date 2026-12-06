@@ -24,6 +24,11 @@ import {
   undoTidyBatch,
   togglePrivacy,
   setBotEngine,
+  refreshLocalAgents,
+  addLocalProfile,
+  removeLocalProfile,
+  addCustomLocalAgent,
+  removeCustomLocalAgent,
   deleteBot,
   releasePrivateArchive,
 } from './model.js'
@@ -35,6 +40,7 @@ const systemTheme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' 
 const transient = {
   drawer: null,
   modal: null,
+  teamSettingsTab: 'privacy',
   createForm: null,
   mentionOpen: false,
   mentionQuery: '',
@@ -295,9 +301,41 @@ function act(action, id = '') {
       break
     case 'set-engine': {
       const [bid, eid] = id.split(':')
-      transient.error = setBotEngine(state, bid, eid)
+      transient.error = setBotEngine(state, bid, eid, time)
       break
     }
+    case 'team-settings-tab':
+      transient.teamSettingsTab = id === 'localAgents' ? 'localAgents' : 'privacy'
+      break
+    case 'refresh-local-agents':
+      transient.error = refreshLocalAgents(state, time)
+      break
+    case 'copy-signin':
+      navigator.clipboard?.writeText?.(id)?.catch?.(() => {})
+      state.activities.unshift({ time, text: `已复制登录命令：${id}` })
+      break
+    case 'add-local-profile': {
+      const input = root.querySelector('#demo-profile-name')
+      transient.error = addLocalProfile(state, { baseRoute: id, name: input?.value ?? 'research' }, time)
+      if (!transient.error && input) input.value = ''
+      break
+    }
+    case 'remove-local-profile':
+      transient.error = removeLocalProfile(state, id)
+      break
+    case 'add-custom-agent': {
+      const nameInput = root.querySelector('#demo-custom-name')
+      const cmdInput = root.querySelector('#demo-custom-cmd')
+      transient.error = addCustomLocalAgent(state, { name: nameInput?.value ?? '', command: cmdInput?.value ?? '' })
+      if (!transient.error) {
+        if (nameInput) nameInput.value = ''
+        if (cmdInput) cmdInput.value = ''
+      }
+      break
+    }
+    case 'remove-custom-agent':
+      transient.error = removeCustomLocalAgent(state, id)
+      break
     case 'open-modal':
       if (id === 'create-bot') {
         const isFirst = Object.keys(state.bots ?? {}).length === 0

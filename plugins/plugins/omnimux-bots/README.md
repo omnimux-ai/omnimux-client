@@ -22,6 +22,10 @@ DS Bot v0.4.3 的 [线程源码](src/vendor/threads.js) 负责 `foreground:<botI
 
 从任务栏继续发送时，同一标签页重试同一份追问沿用请求 ID。HTTP 调用方也可传入 `requestId`，以原任务、正文及投递方式重试。回执中断时，Host 从原 Session 核对已保存的消息。无法确认时返回 `unknown-delivery`。结束与停止同时发生时，已提交的终态用于任务快照和协调工作结果。
 
+## 本地 CLI 智能体与 MCP 审批桥
+
+`omnimux-bots` 支持以本地 CLI（Claude Code、Codex CLI、22 个内置 ACP CLI 及自定义 `local-acp-<id>`）和隔离 Profile 运行 Bot。插件启动零子进程探测，运行期以 `cleanEnv()` 剥离宿主密钥与 `OMNIMUX_*`/`DSH_*` 环境变量，经回环 Streamable HTTP/stdio MCP（服务名 `omnimux_bots`）复用 `omnimux_bot_*` 工具并通过第 28 号工具 `omnimux_bot_approve_cli_action` 桥接权限审批；用户可经团队设置面板或插件详情页管理本地 CLI 与隔离 Profile。
+
 ## 验证
 
 ```sh
@@ -30,4 +34,4 @@ corepack pnpm --filter omnimux-bots test
 node ui-demo/bots-projects/build.mjs --verify-vendor
 ```
 
-[实施规格与验收项](../../../specs/bots-projects-demo.spec.md)
+[实施规格与验收项](../../../specs/bots-projects-demo.spec.md) | [M6 本地 CLI 规格](../../../specs/bots-m6-local-cli.spec.md)

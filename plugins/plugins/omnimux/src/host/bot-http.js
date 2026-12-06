@@ -5,13 +5,15 @@ const BOTS_ROUTE = '/omnimux/bots'
 const MAX_BODY_BYTES = 32 * 1024
 const SUBROUTE_MAX_BODY_BYTES = 256 * 1024
 const STATUS = new Map([
-  ['invalid', 400], ['bad-request', 400], ['bot/invalid', 400], ['memory/empty', 400], ['memory/refused', 400],
-  ['forbidden', 403], ['memory/denied', 403],
-  ['not-found', 404], ['not_found', 404], ['bot/not-found', 404], ['memory/bot-gone', 404], ['workspace-not-found', 404],
+  ['invalid', 400], ['bad-request', 400], ['bot/invalid', 400], ['memory/empty', 400], ['memory/refused', 400], ['local-agent/invalid', 400],
+  ['forbidden', 403], ['memory/denied', 403], ['local-agent/forbidden', 403],
+  ['not-found', 404], ['not_found', 404], ['bot/not-found', 404], ['memory/bot-gone', 404], ['workspace-not-found', 404], ['local-agent/not-found', 404],
   ['closed', 409], ['stale', 409], ['conflict', 409], ['busy', 409], ['limit', 409], ['readonly', 409],
   ['bot/read-only', 409], ['bot/busy', 409], ['memory/no-match', 409], ['memory/recent-removal', 409], ['memory/pending', 409],
+  ['local-agent/conflict', 409], ['local-agent/busy', 409],
   ['body-too-large', 413],
-  ['unavailable', 503], ['unknown-delivery', 503], ['creation-unknown', 503], ['memory/failed', 503], ['memory/unreadable', 503],
+  ['unavailable', 503], ['unknown-delivery', 503], ['creation-unknown', 503], ['memory/failed', 503], ['memory/unreadable', 503], ['local-agent/unavailable', 503],
+  ['timeout', 504],
 ])
 
 function json(res, status, data) {
