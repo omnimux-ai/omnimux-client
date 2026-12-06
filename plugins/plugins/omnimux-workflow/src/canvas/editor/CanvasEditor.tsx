@@ -73,6 +73,7 @@ import { deliverToConversation } from '../hooks/useAddToConversation';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { useConnectionMenu } from './hooks/useConnectionMenu';
 import { useCanvasClipboard } from './hooks/useCanvasClipboard';
+import { useCanvasPaste } from './hooks/useCanvasPaste.ts';
 import { useCanvasContextMenu } from './hooks/useCanvasContextMenu';
 import { useT } from '../i18n';
 import { CANVAS_ZOOM_CONFIG } from './utils/nodeSizeConfig';
@@ -998,6 +999,19 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     [applyCanvasInputMutation],
   );
 
+  const canvasPaste = useCanvasPaste({
+    workspaceId,
+    canvasContainerRef,
+    screenToFlowPosition,
+    getCanvasScreenCenter,
+    reactFlowInstance,
+    clipboard,
+    applyCanvasInputMutation,
+    setSelectedElement,
+    importGuard,
+    t,
+  });
+
   const {
     menu,
     handleNodeContextMenu,
@@ -1009,8 +1023,10 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   } = useCanvasContextMenu({
     screenToFlowPosition,
     setNodes,
-    copySelectedNodes: clipboard.copySelectedNodes,
-    pasteNodes: clipboard.pasteNodes,
+    copySelectedNodes: canvasPaste.copySelectedNodesWithSystemSync,
+    pasteNodes: (targetPosition) => {
+      void canvasPaste.pasteAtPosition(targetPosition);
+    },
     duplicateSelectedNodes: clipboard.duplicateSelectedNodes,
     deleteSelectedNodes: clipboard.deleteSelectedNodes,
     selectAllNodes: clipboard.selectAllNodes,
@@ -1339,6 +1355,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   useKeyboardShortcuts({
     onCopy: clipboard.copySelectedNodes,
     onPaste: () => clipboard.pasteNodes(),
+    delegateClipboardToNative: true,
     onSelectAll: clipboard.selectAllNodes,
     onDeleteSelected: clipboard.deleteSelectedNodes,
     onClearSelection: clipboard.clearSelection,
@@ -1410,6 +1427,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   );
 
   const handlePaneClick = useCallback(() => {
+    canvasContainerRef.current?.focus?.({ preventScroll: true });
     if (useCanvasStore.getState().refPickSession) {
       setTabAddMenu(null);
       closeMenu();
@@ -1481,6 +1499,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     <div
       ref={canvasContainerRef}
       className="wf-canvas-editor"
+      tabIndex={-1}
       data-pointer-mode={pointerMode}
       data-ref-pick-active={refPickSession ? 'true' : undefined}
       style={{ position: 'relative', height: '100%' }}
@@ -1714,6 +1733,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
         canUndo={canUndo}
         canRedo={canRedo}
         hasClipboard={clipboard.hasClipboard}
+        canPaste
         hasSelection={hasSelection}
       />
 

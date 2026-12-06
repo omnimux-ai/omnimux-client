@@ -15,6 +15,17 @@ export interface AudioBytesResponse {
   rev: number;
 }
 
+export const MEDIA_BYTES_SAVE_LIMITS = {
+  bytes: 100 * 1024 * 1024,
+  timeoutMs: 60_000,
+  maxConcurrent: 4,
+} as const;
+
+export interface MediaBytesResponse {
+  item: ProjectAssetsItem;
+  rev: number;
+}
+
 export const PROJECT_ASSET_FILE_TYPES = ['image', 'video', 'audio', 'doc'] as const;
 export type ProjectAssetFileType = (typeof PROJECT_ASSET_FILE_TYPES)[number];
 

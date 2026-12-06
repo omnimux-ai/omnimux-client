@@ -36,7 +36,7 @@ const SHORTCUT_GROUPS: Array<{ title: string; items: ShortcutItem[] }> = [
       { keys: ['⌘', 'L'], description: '多选节点快速连线（扇入 / 串联）', category: 'node' },
       { keys: ['Option + 拖拽'], description: '原地拖拽复制节点', category: 'node' },
       { keys: ['⌘', 'C'], description: '复制选中节点', category: 'node' },
-      { keys: ['⌘', 'V'], description: '粘贴节点', category: 'node' },
+      { keys: ['⌘', 'V'], description: '粘贴节点或视频/音频/图片/文本', category: 'node' },
       { keys: ['⌘', 'D'], description: '快速制作副本 (Duplicate)', category: 'node' },
       { keys: ['Delete / Backspace'], description: '删除选中节点', category: 'node' },
       { keys: ['⌘', 'A'], description: '全选所有节点', category: 'node' },

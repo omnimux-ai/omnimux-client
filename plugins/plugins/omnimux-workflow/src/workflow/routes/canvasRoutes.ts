@@ -20,6 +20,7 @@
  *   PUT  /omnimux-workflow/api/workspaces/:id/assets          save (independent rev)
  *   POST /omnimux-workflow/api/workspaces/:id/assets/mkdir    create folder record
  *   POST /omnimux-workflow/api/workspaces/:id/assets/ingest   copy into project assets/imported/
+ *   POST /omnimux-workflow/api/workspaces/:id/assets/media-bytes bounded pasted/uploaded media bytes into assets/imported/
  *   POST /omnimux-workflow/api/workspaces/:id/assets/index    deprecated alias of ingest
  *   GET  /omnimux-workflow/api/workspaces/:id/file?rel=       stream project-relative file
  *   GET  /omnimux-workflow/api/project-file?workspace=&rel=   alias of workspace file
@@ -69,6 +70,7 @@ import { createMediaRoutes } from './mediaRoutes';
 import { createLocalFileRoutes } from './localFileRoutes';
 import { createProjectAssetsRoutes } from './projectAssetsRoutes';
 import { createAudioBytesRoutes, assertAudioRequestOrigin } from './audioBytesRoutes.ts';
+import { createMediaBytesRoutes } from './mediaBytesRoutes.ts';
 import { createLibraryServiceClient } from '../library/libraryService';
 import { createProjectAssetsStore } from '../workspace/ProjectAssetsStore';
 import { createProjectStore } from '../../projects/ProjectStore';
@@ -363,6 +365,7 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
   }
 
   const audioRoutes = createAudioBytesRoutes(assetsStore, () => deps.getSeam?.('connection'));
+  const mediaBytesRoutes = createMediaBytesRoutes(assetsStore, () => deps.getSeam?.('connection'));
   const directorBytes = createDirectorBytesRoutes({ store, assetsStore, getSeam: deps.getSeam });
   const authorizeHostRequest = (request: IncomingMessage, peer?: unknown): number | undefined => {
     // When WebServer enforces route-level auth (DSH 0.2.3+), the admitted Peer is passed directly.
@@ -383,7 +386,7 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
     return refreshed?.epoch === session.epoch && deps.directorSessionFactory.isCurrent(session);
   };
   const accountCatalogScoped = () => Boolean((deps.getSeam?.('modelCatalog') as { isAccountScoped?: () => boolean } | undefined)?.isAccountScoped?.());
-  return { dispatch, versionedBundle: staticRoutes.versionedBundle, authorizeHostRequest, accountCatalogScoped, directorSession, directorSessionCurrent, handleAudioRequest: audioRoutes.handle, handleDirectorRequest: directorBytes.handle };
+  return { dispatch, versionedBundle: staticRoutes.versionedBundle, authorizeHostRequest, accountCatalogScoped, directorSession, directorSessionCurrent, handleAudioRequest: audioRoutes.handle, handleMediaBytesRequest: mediaBytesRoutes.handle, handleDirectorRequest: directorBytes.handle };
 }
 
 /**
@@ -437,6 +440,7 @@ export function registerWorkflowRoutes(
         }
         if (await dispatcher.handleDirectorRequest(req, res, peer)) return;
         if (await dispatcher.handleAudioRequest(req, res, peer)) return;
+        if (await dispatcher.handleMediaBytesRequest(req, res, peer)) return;
         const method = (req.method || 'GET').toUpperCase();
         let body: unknown;
         if (method === 'POST' || method === 'PUT' || method === 'PATCH') {

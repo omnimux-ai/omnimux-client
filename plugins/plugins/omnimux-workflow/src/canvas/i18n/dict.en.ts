@@ -991,6 +991,13 @@ const en: Record<DictKey, string> = {
   'preset.actionSave': 'Save Preset',
   'preset.saveEmptyBody': 'Prompt body is empty; add instructions before saving',
   'preset.saveEmptyTitle': 'Enter a preset name first',
+  'paste.unsupported': 'Clipboard files are not supported. Supported formats: video, audio, image, or text',
+  'paste.partialUnsupported': 'Skipped some unsupported clipboard items',
+  'paste.textTooLarge': 'Pasted text is too large to create a node',
+  'paste.mediaTooLarge': 'Pasted media exceeds the 100 MB limit and was skipped',
+  'paste.noWorkspace': 'Workspace is not ready to save pasted media',
+  'paste.uploadFailed': 'Failed to save pasted media. Please try again',
+  'paste.useShortcut': 'Use the paste shortcut to paste from the system clipboard',
 };
 
 export default en;

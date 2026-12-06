@@ -9,7 +9,8 @@
 import { randomUUID } from 'node:crypto';
 import type { Readable } from 'node:stream';
 import { ingestAudioBytes } from '../ingest/AudioBytesIngest.ts';
-import type { AudioBytesResponse } from '../../shared/projectAssets.ts';
+import { ingestMediaBytes as ingestMediaStream } from '../ingest/MediaBytesIngest.ts';
+import type { AudioBytesResponse, MediaBytesResponse } from '../../shared/projectAssets.ts';
 import {
   existsSync,
   mkdirSync,
@@ -82,6 +83,12 @@ export interface ProjectAssetsStore {
   mkdir(workspaceId: string, payload: MkdirProjectAssetsPayload): ProjectAssetsDocument;
   ingest(workspaceId: string, payload: IngestProjectAssetsPayload): Promise<ProjectAssetsDocument>;
   ingestAudio(workspaceId: string, source: Readable, signal: AbortSignal): Promise<AudioBytesResponse>;
+  ingestMediaBytes(
+    workspaceId: string,
+    source: Readable,
+    signal: AbortSignal,
+    opts?: { originalName?: string },
+  ): Promise<MediaBytesResponse>;
   /** Deprecated alias — forwards to ingest (physical copy). */
   index(workspaceId: string, payload: IngestProjectAssetsPayload): Promise<ProjectAssetsDocument>;
   instantiate(workspaceId: string, payload: InstantiateProjectAssetsPayload): Promise<ProjectAssetsDocument>;
@@ -580,6 +587,46 @@ export function createProjectAssetsStore(opts: {
             relative_path: audio.relativePath, size: audio.size, sizeBytes: audio.size,
             mimeType: audio.mimeType, durationSec: null,
             ...(normalizeSha256(audio.sha256) ? { sha256: audio.sha256 } : {}),
+            updatedAt: Date.now(),
+          };
+          const document = persist(filePath, current, { folders: current.folders, items: [...current.items, item] });
+          return { item, rev: document.rev };
+        },
+      });
+    },
+
+    async ingestMediaBytes(
+      workspaceId: string,
+      source: Readable,
+      signal: AbortSignal,
+      opts: { originalName?: string } = {},
+    ): Promise<MediaBytesResponse> {
+      const bound = requireBoundProject(workspaceId);
+      return ingestMediaStream({
+        projectRoot: bound.projectRoot,
+        source,
+        signal,
+        originalName: opts.originalName,
+        register(media) {
+          signal.throwIfAborted();
+          // The stream crossed awaits: reload, then append and persist synchronously.
+          const { current, filePath, projectRoot } = load(workspaceId);
+          if (projectRoot !== bound.projectRoot || filePath !== bound.assetsFile) {
+            throw new WorkflowStoreError('path-denied', 'workspace project changed');
+          }
+          assertProjectWriteSafe(join(projectRoot, '.omnimux'), projectRoot);
+          assertProjectWriteSafe(filePath, projectRoot);
+          const item: ProjectAssetsItem = {
+            id: newItemId(),
+            name: media.name,
+            type: media.type,
+            parentId: null,
+            relative_path: media.relativePath,
+            size: media.size,
+            sizeBytes: media.size,
+            mimeType: media.mimeType,
+            durationSec: null,
+            ...(normalizeSha256(media.sha256) ? { sha256: media.sha256 } : {}),
             updatedAt: Date.now(),
           };
           const document = persist(filePath, current, { folders: current.folders, items: [...current.items, item] });

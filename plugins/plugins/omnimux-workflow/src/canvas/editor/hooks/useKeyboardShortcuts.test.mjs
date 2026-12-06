@@ -277,3 +277,16 @@ test('resolveKeyboardShortcutAction: 识别 Cmd+F / Cmd+L / Cmd+Enter 与 Option
     'quickAddAtCursor',
   );
 });
+
+test('resolveKeyboardShortcutAction: delegateClipboardToNative 放行 Cmd/Ctrl+C 与 Cmd/Ctrl+V 给原生剪贴板事件', () => {
+  const copyEvt = { metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, key: 'c', target: { tagName: 'DIV' } };
+  const pasteEvt = { metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, key: 'v', target: { tagName: 'DIV' } };
+  const winPasteEvt = { metaKey: false, ctrlKey: true, altKey: false, shiftKey: false, key: 'v', target: { tagName: 'DIV' } };
+
+  assert.equal(resolveKeyboardShortcutAction(copyEvt, {}, true), 'copy');
+  assert.equal(resolveKeyboardShortcutAction(pasteEvt, {}, true), 'paste');
+
+  assert.equal(resolveKeyboardShortcutAction(copyEvt, { delegateClipboardToNative: true }, true), null);
+  assert.equal(resolveKeyboardShortcutAction(pasteEvt, { delegateClipboardToNative: true }, true), null);
+  assert.equal(resolveKeyboardShortcutAction(winPasteEvt, { delegateClipboardToNative: true }, false), null);
+});

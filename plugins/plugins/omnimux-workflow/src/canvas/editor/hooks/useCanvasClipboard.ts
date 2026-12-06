@@ -4,6 +4,7 @@
  * does not own copy/paste/delete/select-all mechanics.
  */
 import { useCallback, useRef, type MutableRefObject } from 'react';
+import { v4 as uuidv4 } from 'uuid';
 import { useCanvasStore } from '../../store/canvasStore';
 import { copyNodesToClipboard, pasteFromClipboard, type ClipboardData } from '../utils/clipboardUtils';
 import {
@@ -14,6 +15,7 @@ import {
 
 export interface CanvasClipboard {
   clipboardRef: MutableRefObject<ClipboardData>;
+  clipboardTokenRef: MutableRefObject<string | null>;
   hasClipboard: boolean;
   copySelectedNodes: () => boolean;
   pasteNodes: (targetPosition?: { x: number; y: number }) => void;
@@ -29,6 +31,7 @@ export function useCanvasClipboard(
   onConfirmGroupDelete?: (plan: PendingGroupDelete) => void,
 ): CanvasClipboard {
   const clipboardRef = useRef<ClipboardData>({ nodes: [], edges: [] });
+  const clipboardTokenRef = useRef<string | null>(null);
   const lastPastePositionRef = useRef<{ x: number; y: number } | null>(null);
   const hasClipboard = clipboardRef.current.nodes.length > 0;
 
@@ -38,6 +41,7 @@ export function useCanvasClipboard(
     const clipboard = copyNodesToClipboard(visibleNodes, visibleEdges);
     if (clipboard.nodes.length > 0) {
       clipboardRef.current = clipboard;
+      clipboardTokenRef.current = uuidv4();
       lastPastePositionRef.current = null;
       return true;
     }
@@ -101,6 +105,7 @@ export function useCanvasClipboard(
 
   return {
     clipboardRef,
+    clipboardTokenRef,
     hasClipboard,
     copySelectedNodes,
     pasteNodes,

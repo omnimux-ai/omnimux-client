@@ -7101,6 +7101,10 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-edge-disconnect__button:focus-visib
   overflow: hidden;
 }
 
+.wf-canvas-editor:focus {
+  outline: none;
+}
+
 .wf-group-header-pill .wf-group-header-pill__ungroup {
   display: none;
 }

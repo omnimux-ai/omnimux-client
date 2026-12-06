@@ -1,0 +1,70 @@
+{
+  "status": "PASS_SCOPED",
+  "issue": 702,
+  "viewports": [
+    "1440x900-dark",
+    "1440x900-light",
+    "640x900-narrow"
+  ],
+  "checks": {
+    "focusGuardPassed": true,
+    "modalBlocksPaste": true,
+    "mediaBytesPostCount": 3,
+    "persistedAssetCount": 3,
+    "persistedTypes": [
+      "image",
+      "audio",
+      "video"
+    ],
+    "importedFileCount": 3,
+    "pastedNodesCount": 4,
+    "pastedMaterialTypes": [
+      "text",
+      "image",
+      "audio",
+      "video"
+    ],
+    "anyBlobUrl": false,
+    "allProjectFilesMatchRoute": true,
+    "domMedia": {
+      "imgComplete": true,
+      "imgNaturalWidth": 160,
+      "videoWidth": 160,
+      "videoReadyState": 4,
+      "audioDurationSec": 1.5,
+      "audioReadyState": 4
+    },
+    "toastTextsAfterSuccessPaste": [],
+    "menuInfo": {
+      "menuVisible": true,
+      "withinViewport": true,
+      "pasteLabel": "粘贴",
+      "pasteDisabled": false
+    },
+    "shortcutsInfo": {
+      "open": true,
+      "pasteRowText": "粘贴节点或视频/音频/图片/文本",
+      "hasMidDot": false
+    },
+    "copyEventsAfterMenuCopyCount": 1,
+    "clonedNodeCount": 5,
+    "externalOverrideContent": "外部剪贴板新文本覆盖画布旧复制",
+    "localFileResult": {
+      "addedCount": 1,
+      "materialType": "image",
+      "nodeKind": "import",
+      "hasLocalPath": true
+    },
+    "undoBatchResult": {
+      "before": 7,
+      "afterPaste": 9,
+      "afterUndo": 7
+    }
+  },
+  "screenshots": [
+    "01-dark-wide-pasted-nodes.png",
+    "02-dark-context-menu.png",
+    "03-light-wide-pasted-nodes.png",
+    "04-narrow-pasted-nodes.png"
+  ]
+}
