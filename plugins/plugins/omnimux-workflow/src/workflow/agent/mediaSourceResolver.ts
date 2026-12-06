@@ -4,13 +4,13 @@
  * and global asset-library references into canonical MaterialNode import data.
  */
 
-import { realpath, stat } from 'node:fs/promises';
+import { realpath } from 'node:fs/promises';
 import { basename, isAbsolute } from 'node:path';
 import { withRegularFile } from '../../projects/asyncFiles.ts';
+import { ProjectPathError } from '../../projects/paths.ts';
 import type { MaterialType } from '../../shared/canvasTypes.ts';
 import {
   buildImportedMediaData,
-  detectMimeFromHandle,
   displayNameOf,
   extensionOf,
   isAllowedImportedMedia,
@@ -22,6 +22,7 @@ import {
   projectFileMediaUrl,
 } from '../../shared/localMedia.ts';
 import { projectRelativePathFromMediaUrl } from '../execution/executionMediaSource.ts';
+import { identifyPastedMedia } from '../ingest/MediaBytesIngest.ts';
 import { isSafeHttpUrlLexical } from '../videoExtraction/urlGuard.ts';
 import type { FetchLibraryDetail, ProjectAssetsStore } from '../workspace/ProjectAssetsStore.ts';
 import { WorkflowStoreError } from '../workspace/WorkflowStoreError.ts';
@@ -55,17 +56,19 @@ const BLOCKED_MEDIA_MIMES = new Set([
   'application/javascript',
   'text/javascript',
 ]);
-const BLOCKED_EXTENSIONS = new Set(['svg', 'html', 'htm', 'xhtml', 'js', 'mjs', 'cjs']);
+const BLOCKED_EXTENSIONS = new Set(['svg', 'svgz', 'html', 'htm', 'xhtml', 'js', 'mjs', 'cjs']);
+const SNIFF_HEAD_BYTES = 4096;
+const VALID_BMP_DIB_SIZES = new Set([12, 40, 52, 56, 64, 108, 124]);
 const DISALLOWED_URL_SCHEME_RE = /^(?:blob|data|javascript|file|vbscript):/i;
 const WORKSPACE_FILE_PATH_RE = /^\/omnimux-workflow\/api\/workspaces\/[^/]+\/file$/;
 
-function fail(error: string, message: string): ResolveMediaSourceResult {
+function fail(error: string, message: string): { ok: false; error: string; message: string } {
   return { ok: false, error, message };
 }
 
 function isSensitivePath(rawPath: string): boolean {
   const normalized = rawPath.replace(/\\/g, '/');
-  if (/^\/(?:private\/)?(?:etc|proc|sys)(?:\/|$)/i.test(normalized)) {
+  if (/^\/(?:private\/)?(?:etc|var\/run|proc|sys|dev)(?:\/|$)/i.test(normalized)) {
     return true;
   }
   const segments = normalized.split('/').filter(Boolean);
@@ -80,6 +83,110 @@ function isBlockedMimeOrExtension(filePathOrName: string, mime?: string | null):
   if (normalizedMime && BLOCKED_MEDIA_MIMES.has(normalizedMime)) return true;
   const ext = extensionOf(filePathOrName);
   return Boolean(ext && BLOCKED_EXTENSIONS.has(ext));
+}
+
+function isValidBmpHeader(head: Uint8Array, fileSize: number): boolean {
+  if (head.length < 26 || fileSize < 26) return false;
+  if (head[0] !== 0x42 || head[1] !== 0x4d) return false;
+  if (head[6] !== 0 || head[7] !== 0 || head[8] !== 0 || head[9] !== 0) return false;
+  const view = new DataView(head.buffer, head.byteOffset, head.byteLength);
+  const pixelOffset = view.getUint32(10, true);
+  const dibSize = view.getUint32(14, true);
+  if (!VALID_BMP_DIB_SIZES.has(dibSize)) return false;
+  return pixelOffset >= 14 + dibSize && pixelOffset <= fileSize;
+}
+
+function isValidMp3Header(head: Uint8Array): boolean {
+  if (head.length < 4) return false;
+  if (head[0] === 0x49 && head[1] === 0x44 && head[2] === 0x33) {
+    return head.length >= 10
+      && head[3]! < 0xff
+      && head[4]! < 0xff
+      && (head[6]! & 0x80) === 0
+      && (head[7]! & 0x80) === 0
+      && (head[8]! & 0x80) === 0
+      && (head[9]! & 0x80) === 0;
+  }
+  // Reject UTF-16LE BOM (0xFF 0xFE) which otherwise resembles an MPEG frame sync.
+  if (head[0] === 0xff && head[1] === 0xfe) return false;
+  if (head[0] !== 0xff || (head[1]! & 0xe0) !== 0xe0) return false;
+  const mpegVersion = (head[1]! >> 3) & 0x03;
+  const layer = (head[1]! >> 1) & 0x03;
+  const bitrateIdx = (head[2]! >> 4) & 0x0f;
+  const sampleRateIdx = (head[2]! >> 2) & 0x03;
+  return mpegVersion !== 0x01 && layer !== 0x00 && bitrateIdx !== 0x0f && sampleRateIdx !== 0x03;
+}
+
+type InspectedRegularMedia =
+  | { ok: true; mimeType: string; sizeBytes: number }
+  | { ok: false; error: string; message: string };
+
+async function inspectImportedRegularFile(
+  absPath: string,
+  materialType: Exclude<MaterialType, 'text'>,
+  notFoundPrefix: string,
+): Promise<InspectedRegularMedia> {
+  if (isBlockedMimeOrExtension(absPath)) {
+    return fail('unsupported-media', `unsupported media extension for import (${extensionOf(absPath) || absPath})`);
+  }
+
+  let head: Buffer;
+  let sizeBytes: number;
+  try {
+    const inspected = await withRegularFile(
+      absPath,
+      undefined,
+      async (handle, info) => {
+        const len = Math.min(SNIFF_HEAD_BYTES, Math.max(0, Number(info.size)));
+        const buf = Buffer.allocUnsafe(len);
+        let offset = 0;
+        while (offset < len) {
+          const { bytesRead } = await handle.read(buf, offset, len - offset, offset);
+          if (bytesRead <= 0) break;
+          offset += bytesRead;
+        }
+        return {
+          head: offset === len ? buf : buf.subarray(0, offset),
+          size: Number(info.size),
+        };
+      },
+      true,
+    );
+    head = inspected.head;
+    sizeBytes = inspected.size;
+  } catch (err) {
+    const code = (err as { code?: unknown } | null)?.code;
+    if (code === 'not-a-file') {
+      return fail('invalid-args', 'source must point to a regular file');
+    }
+    return fail('not-found', `${notFoundPrefix}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  // Strictly sniff magic bytes without falling back to filename extension so spoofed HTML/JS/text fails closed.
+  const identified = identifyPastedMedia(head);
+  if (!identified) {
+    return fail('unsupported-media', 'unsupported or unrecognized media signature for import');
+  }
+  if (identified.mimeType === 'image/bmp' && !isValidBmpHeader(head, sizeBytes)) {
+    return fail('unsupported-media', 'invalid BMP media signature for import');
+  }
+  if (identified.mimeType === 'audio/mpeg' && !isValidMp3Header(head)) {
+    return fail('unsupported-media', 'invalid MP3 media signature for import');
+  }
+
+  const sniffed = identified.mimeType;
+  if (isBlockedMimeOrExtension(absPath, sniffed) || !isAllowedImportedMedia(absPath, sniffed)) {
+    return fail('unsupported-media', `unsupported media type for import (${sniffed})`);
+  }
+
+  if (identified.type !== materialType) {
+    return fail(
+      'invalid-args',
+      `source media type "${identified.type}" does not match material_type "${materialType}"`,
+    );
+  }
+
+  return { ok: true, mimeType: sniffed, sizeBytes };
 }
 
 function safeDecodeFilename(rawName: string): string {
@@ -196,49 +303,11 @@ async function resolveLocalPathSource(
     return fail('path-denied', 'access to sensitive system or credential paths is denied');
   }
 
-  let fileStat;
-  try {
-    fileStat = await stat(real);
-  } catch (err) {
-    return fail('not-found', `source file not accessible: ${err instanceof Error ? err.message : String(err)}`);
+  const inspected = await inspectImportedRegularFile(real, materialType, 'cannot read source file');
+  if (!inspected.ok) {
+    return inspected;
   }
-  if (!fileStat.isFile()) {
-    return fail('invalid-args', 'source.path must point to a regular file');
-  }
-
-  let sniffed: string;
-  let sizeBytes: number;
-  try {
-    const inspected = await withRegularFile(
-      real,
-      undefined,
-      async (handle, info) => ({
-        mime: await detectMimeFromHandle(handle, real),
-        size: Number(info.size),
-      }),
-      true,
-    );
-    sniffed = inspected.mime;
-    sizeBytes = inspected.size;
-  } catch (err) {
-    const code = (err as { code?: unknown } | null)?.code;
-    if (code === 'not-a-file') {
-      return fail('invalid-args', 'source.path must point to a regular file');
-    }
-    return fail('not-found', `cannot read source file: ${err instanceof Error ? err.message : String(err)}`);
-  }
-
-  if (isBlockedMimeOrExtension(real, sniffed) || !isAllowedImportedMedia(real, sniffed)) {
-    return fail('unsupported-media', `unsupported media type for import (${sniffed})`);
-  }
-
-  const detectedType = materialTypeFromFilename(real, sniffed);
-  if (detectedType !== materialType) {
-    return fail(
-      'invalid-args',
-      `source media type "${detectedType ?? 'unknown'}" does not match material_type "${materialType}"`,
-    );
-  }
+  const { mimeType: sniffed, sizeBytes } = inspected;
 
   const name = displayNameOf(real);
   const imported = buildImportedMediaData({
@@ -282,41 +351,17 @@ async function resolveWorkspaceProjectFile(
   try {
     absPath = assetsStore.resolveProjectFile(workspaceId, relativePath);
   } catch (err) {
-    if (err instanceof WorkflowStoreError) {
+    if (err instanceof WorkflowStoreError || err instanceof ProjectPathError) {
       return fail(err.code, err.message);
     }
     return fail('not-found', err instanceof Error ? err.message : String(err));
   }
 
-  let sniffed: string;
-  let sizeBytes: number;
-  try {
-    const inspected = await withRegularFile(
-      absPath,
-      undefined,
-      async (handle, info) => ({
-        mime: await detectMimeFromHandle(handle, absPath),
-        size: Number(info.size),
-      }),
-      true,
-    );
-    sniffed = inspected.mime;
-    sizeBytes = inspected.size;
-  } catch (err) {
-    return fail('not-found', `cannot read project asset file: ${err instanceof Error ? err.message : String(err)}`);
+  const inspected = await inspectImportedRegularFile(absPath, materialType, 'cannot read project asset file');
+  if (!inspected.ok) {
+    return inspected;
   }
-
-  if (isBlockedMimeOrExtension(absPath, sniffed) || !isAllowedImportedMedia(absPath, sniffed)) {
-    return fail('unsupported-media', `unsupported media type for import (${sniffed})`);
-  }
-
-  const detectedType = materialTypeFromFilename(absPath, sniffed);
-  if (detectedType !== materialType) {
-    return fail(
-      'invalid-args',
-      `source media type "${detectedType ?? 'unknown'}" does not match material_type "${materialType}"`,
-    );
-  }
+  const { mimeType: sniffed, sizeBytes } = inspected;
 
   const ledgerItem = (() => {
     if (extra?.assetId !== undefined) return undefined;
@@ -496,7 +541,7 @@ async function resolveAssetSource(
       if (err instanceof WorkflowStoreError && err.code === 'project-required') {
         // Free unbound canvases have no project ledger; fall through to global asset library.
         items = undefined;
-      } else if (err instanceof WorkflowStoreError) {
+      } else if (err instanceof WorkflowStoreError || err instanceof ProjectPathError) {
         return fail(err.code, err.message);
       } else {
         return fail('asset-lookup-failed', err instanceof Error ? err.message : String(err));

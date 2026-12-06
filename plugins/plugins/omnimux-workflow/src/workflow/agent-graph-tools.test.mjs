@@ -667,11 +667,13 @@ test('workflow_node_add (#706): source imports local/URL/project/library media, 
   const mp4Path = join(srcDir, 'clip.mp4');
   const mp3Path = join(srcDir, 'voice.mp3');
   const svgPath = join(srcDir, 'bad.svg');
+  const disguisedHtmlPath = join(srcDir, 'disguised-html.png');
   writeFileSync(pngPath, PNG_BYTES);
   writeFileSync(altPngPath, PNG_BYTES);
   writeFileSync(mp4Path, MP4_BYTES);
   writeFileSync(mp3Path, MP3_BYTES);
   writeFileSync(svgPath, SVG_BYTES);
+  writeFileSync(disguisedHtmlPath, Buffer.from('<!doctype html><script>alert(1)</script>', 'utf8'));
 
   const h = makeHarness({
     assetLibrary: {
@@ -859,6 +861,11 @@ test('workflow_node_add (#706): source imports local/URL/project/library media, 
       workspace_id: wsId,
       material_type: 'image',
       source: { path: svgPath },
+    })).error, 'unsupported-media');
+    assert.equal((await h.tool('workflow_node_add').execute({
+      workspace_id: wsId,
+      material_type: 'image',
+      source: { path: disguisedHtmlPath },
     })).error, 'unsupported-media');
     assert.equal((await h.tool('workflow_node_add').execute({
       workspace_id: wsId,

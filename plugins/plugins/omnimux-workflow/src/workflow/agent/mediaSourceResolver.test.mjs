@@ -97,12 +97,28 @@ test('resolveMediaSource: blocks unsafe paths, SVG/HTML, relative paths, and mod
   try {
     const svgPath = join(dir, 'vector.svg');
     const disguisedSvg = join(dir, 'fake.png');
+    const disguisedHtml = join(dir, 'evil.png');
+    const disguisedJs = join(dir, 'evil.mp4');
+    const disguisedJson = join(dir, 'evil.jpg');
+    const emptyPng = join(dir, 'empty.png');
+    const utf16SvgMp3 = join(dir, 'utf16-svg.mp3');
+    const invalidBmp = join(dir, 'tiny.bmp');
+    const disguisedMp4 = join(dir, 'actually-mp4.png');
+    const polyglotHtml = join(dir, 'polyglot.html');
     const mp4Path = join(dir, 'clip.mp4');
     const envDir = join(dir, '.env');
     mkdirSync(join(dir, '.ssh'), { recursive: true });
     const sshKey = join(dir, '.ssh', 'id_rsa');
     writeFileSync(svgPath, SVG_BYTES);
     writeFileSync(disguisedSvg, SVG_BYTES);
+    writeFileSync(disguisedHtml, Buffer.from('<!doctype html><script>alert(1)</script>', 'utf8'));
+    writeFileSync(disguisedJs, Buffer.from("const x = require('fs');", 'utf8'));
+    writeFileSync(disguisedJson, Buffer.from('{"hello":"world"}', 'utf8'));
+    writeFileSync(emptyPng, Buffer.alloc(0));
+    writeFileSync(utf16SvgMp3, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('<svg></svg>', 'utf16le')]));
+    writeFileSync(invalidBmp, Buffer.concat([Buffer.from('BM', 'ascii'), Buffer.alloc(12)]));
+    writeFileSync(disguisedMp4, MP4_BYTES);
+    writeFileSync(polyglotHtml, Buffer.concat([PNG_BYTES, Buffer.from('<script>alert(1)</script>')]));
     writeFileSync(mp4Path, MP4_BYTES);
     writeFileSync(envDir, PNG_BYTES);
     writeFileSync(sshKey, PNG_BYTES);
@@ -134,6 +150,24 @@ test('resolveMediaSource: blocks unsafe paths, SVG/HTML, relative paths, and mod
     const spoofedSvg = await resolveMediaSource({ path: disguisedSvg }, { workspaceId: 'ws_demo', materialType: 'image' });
     assert.equal(spoofedSvg.ok, false);
     assert.equal(spoofedSvg.error, 'unsupported-media');
+
+    for (const [label, targetPath, targetType] of [
+      ['html-as-png', disguisedHtml, 'image'],
+      ['js-as-mp4', disguisedJs, 'video'],
+      ['json-as-jpg', disguisedJson, 'image'],
+      ['empty-png', emptyPng, 'image'],
+      ['utf16-bom-mp3', utf16SvgMp3, 'audio'],
+      ['tiny-bmp', invalidBmp, 'image'],
+      ['polyglot-html', polyglotHtml, 'image'],
+    ]) {
+      const spoofed = await resolveMediaSource({ path: targetPath }, { workspaceId: 'ws_demo', materialType: targetType });
+      assert.equal(spoofed.ok, false, `expected rejection for ${label}`);
+      assert.equal(spoofed.error, 'unsupported-media', `expected unsupported-media for ${label}`);
+    }
+
+    const spoofedVideoAsImg = await resolveMediaSource({ path: disguisedMp4 }, { workspaceId: 'ws_demo', materialType: 'image' });
+    assert.equal(spoofedVideoAsImg.ok, false);
+    assert.equal(spoofedVideoAsImg.error, 'invalid-args');
 
     const mismatch = await resolveMediaSource({ path: mp4Path }, { workspaceId: 'ws_demo', materialType: 'image' });
     assert.equal(mismatch.ok, false);
@@ -189,6 +223,13 @@ test('resolveMediaSource: public URL validation and SSRF/scheme rejections', asy
   assert.equal(svgUrl.ok, false);
   assert.equal(svgUrl.error, 'unsupported-media');
 
+  const svgzUrl = await resolveMediaSource(
+    { url: 'https://cdn.example.com/icon.svgz' },
+    { workspaceId: 'ws_demo', materialType: 'image' },
+  );
+  assert.equal(svgzUrl.ok, false);
+  assert.equal(svgzUrl.error, 'unsupported-media');
+
   const wrongModality = await resolveMediaSource(
     { url: 'https://cdn.example.com/clip.mp4' },
     { workspaceId: 'ws_demo', materialType: 'image' },
@@ -238,6 +279,13 @@ test('resolveMediaSource: resolves project assetId, workspace file URL, and libr
     );
     assert.equal(crossWs.ok, false);
     assert.equal(crossWs.error, 'path-denied');
+
+    const traversalWs = await resolveMediaSource(
+      { url: `/omnimux-workflow/api/workspaces/${env.workspaceId}/file?rel=${encodeURIComponent('../../etc/passwd')}` },
+      { workspaceId: env.workspaceId, materialType: 'image', assetsStore: env.assetsStore },
+    );
+    assert.equal(traversalWs.ok, false);
+    assert.equal(traversalWs.error, 'path-denied');
 
     const fetchLibraryDetail = async (id) => {
       if (id !== 'lib_hero') return null;
