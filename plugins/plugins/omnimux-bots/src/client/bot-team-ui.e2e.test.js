@@ -3632,3 +3632,143 @@ test('edit dialog does not overwrite an avatar changed elsewhere while it is ope
   assert.equal(Object.hasOwn(save.body, 'avatar'), false, 'an untouched avatar must not be written back')
   assert.equal(h.db.bots[0].avatar.shape, 'g1:octo.crown.bowtie.focus')
 })
+
+test('M5 navigate preserves session rotation and BotInspector reveal when archiveSession unmounts from -> undefined, while blocking hijack of another mounted session', async t => {
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        {
+          id: 'bot-rot',
+          name: 'M5可隔离',
+          sessionId: 's-new',
+          segments: [{ sessionId: 's-old', endedAt: 1700000000000 }],
+          tasks: [],
+        },
+      ],
+      mainBotIds: [],
+      sections: [],
+      rooms: [],
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-old', 's-new', 's-other'],
+      blockedSessionIds: [],
+    },
+  })
+
+  const prevFetch = globalThis.fetch
+  globalThis.fetch = h.fetcher
+  const cleanups = []
+  t.after(() => {
+    globalThis.fetch = prevFetch
+    while (cleanups.length > 0) {
+      try { cleanups.pop()() } catch {}
+    }
+  })
+
+  let currentMounted = 's-old'
+  const mountedListeners = new Set()
+  const openedSessions = []
+  const openedContents = []
+  const slotEntries = []
+  const fakeLocale = {
+    bind: () => key => key,
+    register: () => () => {},
+    subscribe: () => () => {},
+  }
+  const fakeSlots = {
+    register: (def, component) => ({ ...def, component }),
+    inject: (slotName, factory) => {
+      slotEntries.push({ slotName, entry: factory() })
+      return () => {}
+    },
+  }
+  const fakeCtx = {
+    locale: fakeLocale,
+    effect: fn => {
+      const cleanup = fn()
+      if (typeof cleanup === 'function') cleanups.push(cleanup)
+      return () => {}
+    },
+    omnimuxHubEventClient: h.events,
+    uiWorkspace: { openSession: id => { openedSessions.push(id) } },
+    reflect: { provide: () => () => {} },
+    slots: fakeSlots,
+    inject: (_deps, fn) => {
+      const scope = {
+        effect: fn2 => {
+          const cleanup = fn2()
+          if (typeof cleanup === 'function') cleanups.push(cleanup)
+          return () => {}
+        },
+        locale: fakeLocale,
+        conversation: {
+          blocks: {
+            storeFor: () => ({ getSnapshot: () => undefined, subscribe: () => () => {} }),
+            set: () => {},
+          },
+        },
+        uiConversation: {
+          views: { register: () => () => {} },
+          binding: () => ({ activate: () => {} }),
+        },
+        sessions: {
+          binding: () => undefined,
+          list: { subscribe: () => () => {} },
+        },
+        sidebarRight: {
+          mounted: {
+            getSnapshot: () => currentMounted,
+            subscribe: listener => {
+              mountedListeners.add(listener)
+              return () => mountedListeners.delete(listener)
+            },
+          },
+          openContent: (tab, params, opts) => {
+            openedContents.push({ tab, params, opts })
+          },
+        },
+        sidebarRightTabs: { register: () => () => {} },
+        slots: fakeSlots,
+      }
+      fn(scope)
+      return () => {}
+    },
+  }
+
+  h.ui.applyPlugin(fakeCtx)
+  await h.flush()
+
+  const inspectorEntry = slotEntries.find(e => e.slotName === 'sidebar.right.pane.tab' && e.entry.key === 'omnimux-bot-details')?.entry
+  assert.ok(inspectorEntry)
+  const navigate = inspectorEntry.inject().openSession
+  assert.equal(typeof navigate, 'function')
+
+  const setMounted = next => {
+    currentMounted = next
+    for (const listener of [...mountedListeners]) listener()
+  }
+
+  // Case 1: archiveSession unmounts 's-old' to undefined while updateBot HTTP response is in flight
+  setMounted(undefined)
+  navigate('s-new', { details: true, from: 's-old' })
+  assert.deepEqual(openedSessions, ['s-new'])
+
+  // sidebar.mounted fires before DockKit surface mounts; must not prematurely consume pendingDetails
+  setMounted('s-new')
+  assert.deepEqual(openedContents, [])
+
+  // After conversation header mounts, BotDetailsAction invokes revealPendingDetails to open BotInspector
+  const headerEntry = slotEntries.find(e => e.slotName === 'conversation.session.header.actions' && e.entry.id === 'omnimux-bot-details')?.entry
+  assert.ok(headerEntry)
+  const { revealPendingDetails } = headerEntry.inject('s-new')
+  revealPendingDetails('s-new')
+  assert.deepEqual(openedContents, [
+    { tab: 'omnimux-bot-details', params: { sessionId: 's-new' }, opts: { key: 's-new', destination: 'sidebar' } },
+  ])
+
+  // Case 2: if the user actively moved to another mounted session, do not steal focus
+  setMounted('s-other')
+  navigate('s-stale', { details: true, from: 's-old' })
+  assert.deepEqual(openedSessions, ['s-new'])
+})

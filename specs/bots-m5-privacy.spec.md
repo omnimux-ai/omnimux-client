@@ -37,3 +37,11 @@
 - 属性用例：`plugins/plugins/omnimux-bots/src/client/bot-team-ui.e2e.test.js`
 - 撤回后失败：暂时撤回 `TeamSettingsDialog.jsx` 的同步签名刷新、序号防护与 `inFlightRef`（`git apply -R` 对提交 `4f067a74`）后执行 `node --test plugins/plugins/omnimux-bots/src/client/bot-team-ui.e2e.test.js`，`M5 TeamSettingsDialog syncs live privateArchives updates while open, ignores stale fetch, and reconciles confirmArchive` 在 `bot-team-ui.e2e.test.js:3298:3` 超时失败（`waitFor timed out after 2000ms`），且 `M5 TeamSettingsDialog synchronous inFlightRef blocks same-frame double click on confirm release` 断言 `2 !== 1` 失败（位于 `bot-team-ui.e2e.test.js:3367:10`）。
 - 恢复后通过：恢复 `TeamSettingsDialog.jsx` 修复后执行同一命令 `node --test plugins/plugins/omnimux-bots/src/client/bot-team-ui.e2e.test.js`，全部 `33/33` 用例通过（退出码 0）。
+
+### 隐私切换轮换会话时客户端 navigate 对归档卸载态的误拦截
+
+- 输入范围：Bot 开启隐私模式或编辑轮换 `sessionId` 触发服务端先行归档旧会话 `from`，导致 `sidebar.mounted.getSnapshot()` 暂落为 `undefined` 后再收到新会话 `sessionId` 跳转请求；对比用户主动切换到另一会话 `otherSid` 的非预期抢焦点场景。
+- 性质：`mounted` 处于 `undefined`/`null`/空串（旧会话被归档卸载、当前无其他挂载会话）时，`navigate(nextSid, { details: true, from })` 应继续打开 `nextSid`，且不在 `sidebar.mounted.subscribe` 过早消费 `pendingDetails`，待会话及 DockKit 表面挂载完成后由 `BotDetailsAction` 调用 `revealPendingDetails(nextSid)` 并经 `ownSession` 校验后展开 `BotInspector`；仅当 `mounted` 非空且不等于 `from` 时阻止跳转。
+- 属性用例：`plugins/plugins/omnimux-bots/src/client/bot-team-ui.e2e.test.js`
+- 撤回后失败：暂时撤回 `plugins/plugins/omnimux-bots/src/client/index.js` 的 `navigate`、`revealPendingDetails` 与 `sidebar.mounted.subscribe` 修复后执行 `node --test plugins/plugins/omnimux-bots/src/client/bot-team-ui.e2e.test.js`，新增用例 `M5 navigate preserves session rotation and BotInspector reveal when archiveSession unmounts from -> undefined, while blocking hijack of another mounted session` 断言 `[]` 与 `['s-new']` 严格相等失败（位于 `bot-team-ui.e2e.test.js:3755:10`）。
+- 恢复后通过：恢复 `plugins/plugins/omnimux-bots/src/client/index.js` 修复后执行同一命令 `node --test plugins/plugins/omnimux-bots/src/client/bot-team-ui.e2e.test.js`，全部 `34/34` 用例通过（退出码 0）。

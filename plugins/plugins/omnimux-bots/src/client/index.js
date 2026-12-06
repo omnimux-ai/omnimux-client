@@ -123,18 +123,19 @@ export function apply(ctx) {
     }
     function navigate(sessionId, { details, from } = {}) {
       const mounted = sidebar.mounted.getSnapshot()
-      if (mounted === sessionId || (from !== undefined && mounted !== from)) return
+      if (mounted === sessionId || (from !== undefined && mounted != null && mounted !== '' && mounted !== from)) return
       pendingDetails = details ? { from, sessionId } : undefined
       openSession(sessionId)
     }
     function revealPendingDetails(sessionId) {
       if (pendingDetails?.sessionId !== sessionId || sidebar.mounted.getSnapshot() !== sessionId) return
+      if (!ownSession(client.getSnapshot().bots, sessionId)) return
       pendingDetails = undefined
       showDetails(sessionId)
     }
     scope.effect(() => sidebar.mounted.subscribe(() => {
       const id = sidebar.mounted.getSnapshot()
-      if (pendingDetails && id !== undefined && id !== pendingDetails.sessionId && id !== pendingDetails.from) {
+      if (pendingDetails && id != null && id !== '' && id !== pendingDetails.sessionId && id !== pendingDetails.from) {
         pendingDetails = undefined
       }
     }), 'omnimux-bots: pending inspector navigation')

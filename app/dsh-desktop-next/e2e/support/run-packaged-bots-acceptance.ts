@@ -15,6 +15,7 @@ import {
 import { runBotsM2ParityFlow } from './bots-m2-flow.ts'
 import { runBotsM3ParityFlow } from './bots-m3-flow.ts'
 import { installM4GatewayFallbacks, runBotsM4ParityFlow } from './bots-m4-flow.ts'
+import { runBotsM5ParityFlow } from './bots-m5-flow.ts'
 import { createGoldenSandbox, type GoldenSandbox } from './electron-harness.ts'
 import { launchPackagedMacApp, resolvePackagedAppBundle, type PackagedMacSession } from './packaged-mac-harness.ts'
 import { ScriptedGateway } from './scripted-gateway.ts'
@@ -34,6 +35,7 @@ const M1_CASE_ORDER = ['AC-1', 'AC-2', 'AC-3', 'AC-4', 'AC-5'] as const
 const M2_CASE_ORDER = ['AC-1', 'AC-2', 'AC-3', 'AC-4', 'AC-5', 'AC-6'] as const
 const M3_CASE_ORDER = ['AC-1', 'AC-2', 'AC-3', 'AC-4', 'AC-5', 'AC-6', 'AC-7'] as const
 const M4_CASE_ORDER = ['AC-1', 'AC-2', 'AC-3', 'AC-4', 'AC-5', 'AC-6', 'AC-7', 'AC-8'] as const
+const M5_CASE_ORDER = ['AC-1', 'AC-2', 'AC-3', 'AC-4', 'AC-5', 'AC-6', 'AC-7', 'AC-8', 'AC-9'] as const
 
 function sha256File(filePath: string): string {
   const bytes = readFileSync(filePath)
@@ -120,18 +122,26 @@ async function main(): Promise<void> {
         ? 'm3'
         : (values.milestone === 'm4'
           ? 'm4'
-          : (() => {
-            throw new Error(`Invalid milestone: ${String(values.milestone)} (expected m1, m2, m3, or m4)`)
-          })())))
+          : (values.milestone === 'm5'
+            ? 'm5'
+            : (() => {
+              throw new Error(`Invalid milestone: ${String(values.milestone)} (expected m1, m2, m3, m4, or m5)`)
+            })()))))
   const caseOrder = milestone === 'm1'
     ? M1_CASE_ORDER
-    : (milestone === 'm2' ? M2_CASE_ORDER : (milestone === 'm3' ? M3_CASE_ORDER : M4_CASE_ORDER))
-  const defaultIssue = milestone === 'm1' ? '534' : (milestone === 'm2' ? '579' : (milestone === 'm3' ? '590' : '592'))
+    : (milestone === 'm2'
+      ? M2_CASE_ORDER
+      : (milestone === 'm3' ? M3_CASE_ORDER : (milestone === 'm4' ? M4_CASE_ORDER : M5_CASE_ORDER)))
+  const defaultIssue = milestone === 'm1'
+    ? '534'
+    : (milestone === 'm2' ? '579' : (milestone === 'm3' ? '590' : (milestone === 'm4' ? '592' : '646')))
   const defaultOutRel = milestone === 'm1'
     ? '.workbuddy/evidence/bots-m1-desktop-ac'
     : (milestone === 'm2'
       ? '.workbuddy/evidence/bots-m2-desktop-ac'
-      : (milestone === 'm3' ? '.workbuddy/evidence/bots-m3-desktop-ac' : '.workbuddy/evidence/bots-m4-desktop-ac'))
+      : (milestone === 'm3'
+        ? '.workbuddy/evidence/bots-m3-desktop-ac'
+        : (milestone === 'm4' ? '.workbuddy/evidence/bots-m4-desktop-ac' : '.workbuddy/evidence/bots-m5-desktop-ac')))
 
   const defaultAppPath = resolve(repoRoot, 'app/dsh-desktop-next/dist/mac-smoke/mac-arm64/OmniMux.app')
   const appOrDmgPath = resolve(values.app ?? defaultAppPath)
@@ -221,17 +231,21 @@ async function main(): Promise<void> {
     const m1Outcome = await runBotsM1ParityFlow(wrappedInitial, gateway, recorder)
     currentSession = m1Outcome.finalSession
 
-    if (milestone === 'm2' || milestone === 'm3' || milestone === 'm4') {
+    if (milestone === 'm2' || milestone === 'm3' || milestone === 'm4' || milestone === 'm5') {
       const m2Outcome = await runBotsM2ParityFlow(currentSession, gateway, { recorder })
       currentSession = m2Outcome.finalSession
     }
-    if (milestone === 'm3' || milestone === 'm4') {
+    if (milestone === 'm3' || milestone === 'm4' || milestone === 'm5') {
       const m3Outcome = await runBotsM3ParityFlow(currentSession, gateway, { recorder })
       currentSession = m3Outcome.finalSession
     }
-    if (milestone === 'm4') {
+    if (milestone === 'm4' || milestone === 'm5') {
       const m4Outcome = await runBotsM4ParityFlow(currentSession, gateway, { recorder })
       currentSession = m4Outcome.finalSession
+    }
+    if (milestone === 'm5') {
+      const m5Outcome = await runBotsM5ParityFlow(currentSession, gateway, { recorder })
+      currentSession = m5Outcome.finalSession
     }
 
     if (gateway.getUnexpectedRequests().length > 0) {
