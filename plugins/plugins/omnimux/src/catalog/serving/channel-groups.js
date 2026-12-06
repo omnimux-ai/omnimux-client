@@ -387,7 +387,7 @@ export function snapshotChannelGroups(modelId, snapshot, supportedGroups) {
 
   return orderedGroups.map((wireGroup) => {
     const override = overrideByWire.get(wireGroup)
-    const pricing = gatewayPricingBlock(snapshotModel, ratios(snapshot, wireGroup))
+    const pricing = gatewayPricingBlock(snapshotModel, ratios(snapshot, wireGroup), { wireGroup })
     const gatewayLabel = typeof labels[wireGroup] === 'string' && labels[wireGroup].trim() ? labels[wireGroup].trim() : ''
     return {
       id: typeof override?.id === 'string' && override.id.trim() ? override.id : wireGroup,
@@ -794,6 +794,9 @@ export function pointsOf(group, _modelId) {
 
   const points = group.pricing?.pointsEstimate
   if (typeof points === 'number' && Number.isFinite(points)) return points
+
+  const rangeMin = group.pricing?.pointsRange?.min
+  if (typeof rangeMin === 'number' && Number.isFinite(rangeMin)) return rangeMin
 
   // 网关不给可比对积分口径时（表达式计费 / 按词元计费），用快照分组倍率折算排序权重
   // （仅用于排序，不当作积分展示），绝不猜一个价格。

@@ -181,4 +181,29 @@ describe('price comparison against a gateway billing expression', () => {
     assert.deepEqual(diff.uncomparablePrices, [])
     assert.equal(diff.summary.uncomparablePrices, 0)
   })
+
+  it('compares structured billing_quote linear/fixed prices cleanly without false uncomparable errors', () => {
+    const gateway = normalizePricingPayload({
+      group_ratio: { default: 0.5 },
+      data: [{
+        id: 'seedance-2-5',
+        enable_groups: ['default'],
+        billing_mode: 'tiered_expr',
+        model_price: 0,
+        billing_expr: 'tier("base", u("seconds") * 0.8)',
+        billing_quote: {
+          kind: 'linear',
+          unit: 'second',
+          quantity_field: 'seconds',
+          base_usd: 0.8,
+          groups: { default: { ratio: 0.5, unit_usd: 0.4 } },
+        },
+      }],
+    }).snapshot
+    const hub = hubCatalog([hubModel('seedance-2-5', [{ id: 'default', wireGroup: 'default', billingMode: 'per_second', pointsEstimate: 20 }])])
+    const diff = diffGatewayAgainstHub({ gateway, hub })
+    assert.equal(diff.summary.comparablePrices, 1)
+    assert.deepEqual(diff.priceChanged, [])
+    assert.deepEqual(diff.uncomparablePrices, [])
+  })
 })

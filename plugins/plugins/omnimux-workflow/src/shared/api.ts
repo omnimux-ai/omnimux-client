@@ -306,10 +306,24 @@ export interface CatalogChannelGroupPricingDto {
   unitPriceUsd?: number | null;
   /** Snapshot group ratio of this line. */
   groupRatio?: number | null;
-  /** Comparable points estimate; `null` when the gateway publishes no number. */
+  /** Comparable points estimate; `null` when the gateway publishes no single number. */
   pointsEstimate?: number | null;
-  /** Why no comparable number exists (expression / per-token billing). */
+  /** Why no single comparable number exists (tiered range / expression / per-token / dynamic). */
   pointsNote?: string;
+  /** Structured quote classification from gateway `billing_quote`. */
+  quoteKind?: 'fixed' | 'linear' | 'tiered' | 'token' | 'dynamic';
+  /** Structured quote billing unit (e.g. `second`, `image`, `request`, `1m_tokens`). */
+  quoteUnit?: string;
+  /** Group-adjusted USD unit price when a single scalar rate applies. */
+  effectiveUnitPriceUsd?: number | null;
+  /** Min/max points range across tiers when `quoteKind === 'tiered'` has multiple distinct tiers. */
+  pointsRange?: { min: number; max: number };
+  /** Min/max USD unit price range across tiers when `quoteKind === 'tiered'`. */
+  unitPriceRangeUsd?: { min: number; max: number };
+  /** Resolved per-tier quotes for `quoteKind === 'tiered'`. */
+  tiers?: Array<{ tier?: string; when: Record<string, string>; unitUsd: number; points: number }>;
+  /** Group-adjusted per-1M token USD rates when `quoteKind === 'token'`. */
+  tokenRates?: Record<string, number>;
   /** Alias of `groupRatio` kept for existing consumers. */
   discountRate?: number | null;
   /** Alias of `groupRatio` kept for existing consumers. */

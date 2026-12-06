@@ -199,6 +199,199 @@ function normalizeBrandsMap(rawBrands, issues) {
   return out
 }
 
+const BILLING_QUOTE_KINDS = new Set(['fixed', 'linear', 'tiered', 'token', 'dynamic'])
+
+/** @param {unknown} value @returns {number|null} */
+function nonNegativeFiniteNumber(value) {
+  const num = finiteNumber(value)
+  return num !== null && num >= 0 ? num : null
+}
+
+/** @param {unknown} raw @returns {Record<string, number>|null} */
+function normalizeNumericMap(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  /** @type {Record<string, number>} */
+  const out = {}
+  for (const [key, value] of Object.entries(raw)) {
+    const k = text(key)
+    const num = nonNegativeFiniteNumber(value)
+    if (!k || num === null) return null
+    out[k] = num
+  }
+  return Object.keys(out).length > 0 ? out : null
+}
+
+/**
+ * @param {unknown} rawTiers
+ * @param {'base_usd'|'unit_usd'} valueField
+ * @returns {Array<Record<string, unknown>>|null}
+ */
+function normalizeQuoteTiers(rawTiers, valueField) {
+  if (!Array.isArray(rawTiers) || rawTiers.length === 0) return null
+  /** @type {Array<Record<string, unknown>>} */
+  const out = []
+  for (const raw of rawTiers) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+    const entry = /** @type {Record<string, unknown>} */ (raw)
+    const tier = text(entry.tier)
+    const rawWhen = entry.when
+    if (!rawWhen || typeof rawWhen !== 'object' || Array.isArray(rawWhen)) return null
+    /** @type {Record<string, string>} */
+    const when = {}
+    for (const [dimKey, dimVal] of Object.entries(rawWhen)) {
+      const dk = text(dimKey)
+      const dv = typeof dimVal === 'string' ? dimVal.trim() : String(dimVal ?? '').trim()
+      if (!dk || !dv) return null
+      when[dk] = dv
+    }
+    if (Object.keys(when).length === 0) return null
+    const usd = nonNegativeFiniteNumber(entry[valueField])
+    if (usd === null) return null
+    out.push({
+      ...(tier ? { tier } : {}),
+      when,
+      [valueField]: usd,
+    })
+  }
+  return out
+}
+
+/**
+ * Validate and normalize the gateway's read-only `billing_quote` projection (§6.8).
+ * Returns `undefined` fail-closed and records an issue when malformed.
+ *
+ * @param {unknown} rawQuote
+ * @param {Array<{ code: string, detail?: string }>} issues
+ * @param {string} modelId
+ * @returns {Record<string, unknown>|undefined}
+ */
+function normalizeBillingQuote(rawQuote, issues, modelId) {
+  if (rawQuote === undefined || rawQuote === null) return undefined
+  if (typeof rawQuote !== 'object' || Array.isArray(rawQuote)) {
+    issues.push({ code: 'invalid-billing-quote', detail: modelId })
+    return undefined
+  }
+  const q = /** @type {Record<string, unknown>} */ (rawQuote)
+  const kind = text(q.kind)
+  if (!BILLING_QUOTE_KINDS.has(kind)) {
+    issues.push({ code: 'invalid-billing-quote', detail: modelId })
+    return undefined
+  }
+
+  const unit = text(q.unit)
+  const quantityField = text(q.quantity_field ?? q.quantityField)
+  const rawBaseUsd = q.base_usd !== undefined ? q.base_usd : q.baseUsd
+  const hasBaseUsd = rawBaseUsd !== undefined && rawBaseUsd !== null
+  const baseUsd = hasBaseUsd ? nonNegativeFiniteNumber(rawBaseUsd) : null
+  if (hasBaseUsd && baseUsd === null) {
+    issues.push({ code: 'invalid-billing-quote', detail: modelId })
+    return undefined
+  }
+
+  let dimensions
+  if (q.dimensions !== undefined) {
+    if (!Array.isArray(q.dimensions)) {
+      issues.push({ code: 'invalid-billing-quote', detail: modelId })
+      return undefined
+    }
+    dimensions = stringList(q.dimensions)
+  }
+
+  let tiers
+  if (q.tiers !== undefined) {
+    tiers = normalizeQuoteTiers(q.tiers, 'base_usd')
+    if (!tiers) {
+      issues.push({ code: 'invalid-billing-quote', detail: modelId })
+      return undefined
+    }
+  }
+
+  let tokenRates
+  if (q.token_rates !== undefined) {
+    tokenRates = normalizeNumericMap(q.token_rates)
+    if (!tokenRates) {
+      issues.push({ code: 'invalid-billing-quote', detail: modelId })
+      return undefined
+    }
+  }
+
+  let groups
+  if (q.groups !== undefined) {
+    if (!q.groups || typeof q.groups !== 'object' || Array.isArray(q.groups)) {
+      issues.push({ code: 'invalid-billing-quote', detail: modelId })
+      return undefined
+    }
+    /** @type {Record<string, Record<string, unknown>>} */
+    const normalizedGroups = {}
+    for (const [groupName, rawGroup] of Object.entries(q.groups)) {
+      const name = text(groupName)
+      if (!name || !rawGroup || typeof rawGroup !== 'object' || Array.isArray(rawGroup)) {
+        issues.push({ code: 'invalid-billing-quote', detail: modelId })
+        return undefined
+      }
+      const g = /** @type {Record<string, unknown>} */ (rawGroup)
+      const ratio = nonNegativeFiniteNumber(g.ratio)
+      if (ratio === null) {
+        issues.push({ code: 'invalid-billing-quote', detail: modelId })
+        return undefined
+      }
+      /** @type {Record<string, unknown>} */
+      const entry = { ratio }
+      if (g.unit_usd !== undefined) {
+        const unitUsd = nonNegativeFiniteNumber(g.unit_usd)
+        if (unitUsd === null) {
+          issues.push({ code: 'invalid-billing-quote', detail: modelId })
+          return undefined
+        }
+        entry.unit_usd = unitUsd
+      }
+      if (g.tiers !== undefined) {
+        const groupTiers = normalizeQuoteTiers(g.tiers, 'unit_usd')
+        if (!groupTiers) {
+          issues.push({ code: 'invalid-billing-quote', detail: modelId })
+          return undefined
+        }
+        entry.tiers = groupTiers
+      }
+      if (g.token_rates !== undefined) {
+        const groupRates = normalizeNumericMap(g.token_rates)
+        if (!groupRates) {
+          issues.push({ code: 'invalid-billing-quote', detail: modelId })
+          return undefined
+        }
+        entry.token_rates = groupRates
+      }
+      normalizedGroups[name] = entry
+    }
+    groups = normalizedGroups
+  }
+
+  const groupEntries = groups ? Object.values(groups) : []
+  if ((kind === 'fixed' || kind === 'linear') && baseUsd === null && !groupEntries.some((g) => g.unit_usd !== undefined)) {
+    issues.push({ code: 'invalid-billing-quote', detail: modelId })
+    return undefined
+  }
+  if (kind === 'tiered' && (!tiers || tiers.length === 0)) {
+    issues.push({ code: 'invalid-billing-quote', detail: modelId })
+    return undefined
+  }
+  if (kind === 'token' && !tokenRates && !groupEntries.some((g) => g.token_rates)) {
+    issues.push({ code: 'invalid-billing-quote', detail: modelId })
+    return undefined
+  }
+
+  /** @type {Record<string, unknown>} */
+  const out = { kind }
+  if (unit) out.unit = unit
+  if (quantityField) out.quantity_field = quantityField
+  if (baseUsd !== null) out.base_usd = baseUsd
+  if (dimensions && dimensions.length > 0) out.dimensions = dimensions
+  if (tiers) out.tiers = tiers
+  if (tokenRates) out.token_rates = tokenRates
+  if (groups) out.groups = groups
+  return out
+}
+
 /**
  * Normalize a `/api/pricing` payload.
  *
@@ -261,9 +454,15 @@ export function normalizePricingPayload(payload, opts = {}) {
     const brandName = text(row.brand_name ?? row.brandName)
       || (contractMatchesBrand ? text(contract.brand_name ?? contract.brandName) : '')
       || (brandId && Object.hasOwn(brands, brandId) ? brands[brandId].name : '')
+    const rawDisplayName = text(row.display_name ?? row.displayName)
+    const rawModelName = text(row.model_name)
+    const displayName = (rawDisplayName && rawDisplayName !== id ? rawDisplayName : '')
+      || (rawModelName && rawModelName !== id ? rawModelName : '')
+    const rawBillingQuote = Object.hasOwn(row, 'billing_quote') ? row.billing_quote : row.billingQuote
+    const billingQuote = normalizeBillingQuote(rawBillingQuote, issues, id)
     models.set(id, {
       id,
-      displayName: text(row.model_name) === id ? text(row.display_name) || id : text(row.model_name) || id,
+      ...(displayName ? { displayName } : {}),
       ...(brandId ? { brandId } : {}),
       ...(brandName ? { brandName } : {}),
       enableGroups,
@@ -282,6 +481,7 @@ export function normalizePricingPayload(payload, opts = {}) {
         // is present.
         expr: text(row.billing_expr ?? row.billingExpr) || null,
       },
+      ...(billingQuote ? { billingQuote } : {}),
       contract,
       contractPresent: Object.keys(contract).length > 0,
       // Presence with no usable group is authoritative. An invalid declaration
@@ -471,6 +671,8 @@ function stripPresentationBrandFields(content) {
     delete model.brand_id
     delete model.brand_name
     delete model.brand_icon_path
+    delete model.billingQuote
+    delete model.billing_quote
     if (model.contract && typeof model.contract === 'object' && !Array.isArray(model.contract)) {
       const contract = { .../** @type {Record<string, unknown>} */ (model.contract) }
       delete contract.brand_id

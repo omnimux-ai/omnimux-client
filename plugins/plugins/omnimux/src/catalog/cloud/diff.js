@@ -8,7 +8,7 @@
  * the gateway's own numbers reproduce the hub's estimate.
  */
 
-import { USD_TO_POINTS_RATE } from '../pricing-calculator.js'
+import { USD_TO_POINTS_RATE, estimatePointsFromGateway } from '../pricing-calculator.js'
 
 /**
  * The hub's `pointsEstimate` for per-second billing is quoted on a 5-second
@@ -173,6 +173,8 @@ export function diffGatewayAgainstHub(input) {
       const billing = objectOrEmpty(gatewayModel.billing)
       const expected = expectedPoints({
         billing,
+        billingQuote: gatewayModel.billingQuote,
+        wireGroup: group.wireGroup,
         billingMode: group.billingMode,
         groupRatio: finiteNumber(groupRatio[group.wireGroup]),
         baselineSeconds,
@@ -226,15 +228,23 @@ export function diffGatewayAgainstHub(input) {
 /**
  * Reproduce the hub's points estimate from the gateway's own numbers.
  *
- * Returns null when the two sides are not comparable: unknown unit price, no
- * group ratio, a billing mode this comparison does not model (such as per-token
- * text billing), or a `billing_expr` that overrides `model_price` upstream
- * (see `docs/evidence/2026-10-21-hub-gateway-drift-audit.md` §3 note 2).
- * Those rows are reported as uncomparable rather than as price drift.
+ * Delegates to `estimatePointsFromGateway` when `billing_quote` is present, so
+ * structured `fixed`/`linear` quotes compare cleanly while legacy `billing_expr`
+ * rows without `billing_quote` remain uncomparable.
  *
- * @param {{ billing: object, billingMode: string|null, groupRatio: number|null, baselineSeconds: number }} input
+ * @param {{ billing: object, billingQuote?: object, wireGroup?: string, billingMode: string|null, groupRatio: number|null, baselineSeconds: number }} input
  */
 export function expectedPoints(input) {
+  if (input.billingQuote && typeof input.billingQuote === 'object') {
+    return estimatePointsFromGateway({
+      billing: input.billing,
+      billingQuote: input.billingQuote,
+      wireGroup: input.wireGroup,
+      billingMode: input.billingMode,
+      groupRatio: input.groupRatio,
+      baselineSeconds: input.baselineSeconds,
+    })
+  }
   const expr = text(input.billing?.expr)
   if (expr) return null
   const modelPrice = finiteNumber(input.billing?.modelPrice)
