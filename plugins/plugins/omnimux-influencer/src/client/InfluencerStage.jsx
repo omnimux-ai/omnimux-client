@@ -19,7 +19,7 @@ import {
   PresetPreviewDialog,
   ReferencePickerModal,
 } from './components/Dialogs.jsx'
-import { parseTaskMeta } from './domain/history-helpers.js'
+import { isTerminalStatus, parseTaskMeta, partitionTasks } from './domain/history-helpers.js'
 import {
   formatContractErrorMessage,
   resolveSurfaceMediaContracts,
@@ -77,9 +77,15 @@ export function InfluencerStage({ t, store, visible = true }) {
   const [loading, setLoading] = useState(true)
   const [busySheet, setBusySheet] = useState(false)
   const [busyMotion, setBusyMotion] = useState(false)
+  const [busyMultiView, setBusyMultiView] = useState(false)
   const [busyPlan, setBusyPlan] = useState(false)
   const [busyModelSave, setBusyModelSave] = useState(false)
   const [busyDelete, setBusyDelete] = useState(false)
+
+  const overviewSeqRef = useRef(0)
+  const overviewActiveCountRef = useRef(0)
+  const submittingMvRef = useRef(new Set())
+  const retryingTaskIdsRef = useRef(new Set())
 
   const [pickerState, setPickerState] = useState(null) // { kind: 'image' | 'video', target: 'builderRef' | 'motionChar' | 'motionVideo' }
   const pickerSessionRef = useRef(0)
@@ -121,13 +127,19 @@ export function InfluencerStage({ t, store, visible = true }) {
     if (message) notify(message, true)
   }, [notify, t])
 
-  const loadOverview = useCallback(async () => {
+  const loadOverview = useCallback(async ({ silent = false, coalesce = false } = {}) => {
+    if (coalesce && overviewActiveCountRef.current > 0) return
+    const reqSeq = ++overviewSeqRef.current
+    overviewActiveCountRef.current += 1
     try {
       const data = await api.getOverview()
-      setOverview(data)
+      if (reqSeq === overviewSeqRef.current) {
+        setOverview(data)
+      }
     } catch (err) {
-      notifyError(err, 'Request failed')
+      if (!silent) notifyError(err, 'Request failed')
     } finally {
+      overviewActiveCountRef.current = Math.max(0, overviewActiveCountRef.current - 1)
       setLoading(false)
     }
   }, [notifyError])
@@ -135,6 +147,22 @@ export function InfluencerStage({ t, store, visible = true }) {
   useEffect(() => {
     if (visible) loadOverview()
   }, [visible, loadOverview])
+
+  const ensureHistoryTab = useCallback(() => {
+    setRightTab('history')
+    setMobilePane('main')
+  }, [])
+
+  const canSwitchHistoryImmediately = useCallback(
+    () => typeof window === 'undefined' || window.__omnimuxAuth?.isLoggedIn?.() !== false,
+    [],
+  )
+
+  const mergeCreatedTask = useCallback((task) => {
+    if (!task?.task_id) return
+    overviewSeqRef.current += 1
+    setOverview((prev) => (prev ? { ...prev, tasks: [task, ...(prev.tasks || []).filter((x) => x.task_id !== task.task_id)] } : prev))
+  }, [])
 
   const taxonomy = overview?.taxonomy || EMPTY_TAXONOMY
   const handleTierTrimmed = useCallback((count) => {
@@ -181,20 +209,20 @@ export function InfluencerStage({ t, store, visible = true }) {
     if (!events || typeof events.subscribe !== 'function') return undefined
     const unsubs = [
       events.subscribe('influencer:task-updated', () => {
-        loadOverview()
+        loadOverview({ silent: true })
       }),
       events.subscribe('omnimux:assets:changed', () => {
-        loadOverview()
+        loadOverview({ silent: true })
       }),
       events.subscribe('influencer:recreate-progress', (payload) => {
         const nextStage = payload?.stage ?? payload?.payload?.stage
         if (nextStage) setRecreateStage(nextStage)
       }),
       events.subscribe('omnimux:model-catalog-updated', () => {
-        loadOverview()
+        loadOverview({ silent: true })
       }),
       events.subscribe('omnimux:connected', () => {
-        loadOverview()
+        loadOverview({ silent: true })
       }),
     ]
     return () => {
@@ -205,9 +233,37 @@ export function InfluencerStage({ t, store, visible = true }) {
   }, [loadOverview, setRecreateStage])
 
   const tasks = useMemo(() => overview?.tasks || [], [overview])
+  const { childByParent } = useMemo(() => partitionTasks(tasks), [tasks])
+  const hasActiveTasks = useMemo(
+    () => tasks.some((item) => !isTerminalStatus(item?.status)),
+    [tasks],
+  )
+
+  useEffect(() => {
+    if (!visible || !hasActiveTasks) return undefined
+    const timer = setInterval(() => {
+      void loadOverview({ silent: true, coalesce: true })
+    }, 2500)
+    return () => clearInterval(timer)
+  }, [visible, hasActiveTasks, loadOverview])
+
+  const livePreviewTarget = useMemo(() => {
+    if (!previewTarget?.task?.task_id) return null
+    const liveTask = tasks.find((item) => item.task_id === previewTarget.task.task_id) || previewTarget.task
+    const liveChild = childByParent.get(previewTarget.task.task_id) ?? previewTarget.child ?? null
+    return { task: liveTask, child: liveChild }
+  }, [previewTarget, tasks, childByParent])
+
+  const liveMvTarget = useMemo(() => {
+    if (!mvTarget?.parent?.task_id) return null
+    const liveParent = tasks.find((item) => item.task_id === mvTarget.parent.task_id) || mvTarget.parent
+    const liveChild = childByParent.get(mvTarget.parent.task_id) ?? mvTarget.child ?? null
+    return { parent: liveParent, child: liveChild }
+  }, [mvTarget, tasks, childByParent])
 
   const handleGenerateCharacter = async () => {
-    if (!designMediaValidation.valid) return
+    if (!designMediaValidation.valid || busySheet) return
+    if (canSwitchHistoryImmediately()) ensureHistoryTab()
     setBusySheet(true)
     try {
       const res = await api.generateCharacter({
@@ -217,10 +273,9 @@ export function InfluencerStage({ t, store, visible = true }) {
         referenceImage: builder.referenceImage,
       })
       builder.markSubmitted()
-      setOverview((prev) => (prev ? { ...prev, tasks: [res.task, ...(prev.tasks || []).filter((x) => x.task_id !== res.task.task_id)] } : prev))
-      void loadOverview()
-      setRightTab('history')
-      setMobilePane('main')
+      mergeCreatedTask(res.task)
+      ensureHistoryTab()
+      void loadOverview({ silent: true })
     } catch (err) {
       notifyError(err, 'Could not submit the task. Please try again.')
     } finally {
@@ -229,13 +284,21 @@ export function InfluencerStage({ t, store, visible = true }) {
   }
 
   const handleGenerateMultiView = async (parentTaskId) => {
+    if (!parentTaskId || submittingMvRef.current.has(parentTaskId)) return
+    submittingMvRef.current.add(parentTaskId)
+    if (canSwitchHistoryImmediately()) ensureHistoryTab()
+    setBusyMultiView(true)
     try {
       const res = await api.generateMultiView({ parentTaskId })
-      setOverview((prev) => (prev ? { ...prev, tasks: [res.task, ...(prev.tasks || []).filter((x) => x.task_id !== res.task.task_id)] } : prev))
+      mergeCreatedTask(res.task)
+      ensureHistoryTab()
       setMvTarget((prev) => (prev ? { ...prev, child: res.task } : prev))
-      void loadOverview()
+      void loadOverview({ silent: true })
     } catch (err) {
       notifyError(err, 'Could not submit the multi-view task. Please try again.')
+    } finally {
+      submittingMvRef.current.delete(parentTaskId)
+      setBusyMultiView(submittingMvRef.current.size > 0)
     }
   }
 
@@ -306,7 +369,8 @@ export function InfluencerStage({ t, store, visible = true }) {
   }
 
   const handleGenerateMotion = async () => {
-    if (!motion.mediaValidation.valid) return
+    if (!motion.mediaValidation.valid || busyMotion) return
+    if (canSwitchHistoryImmediately()) ensureHistoryTab()
     setBusyMotion(true)
     try {
       const res = await api.generateMotion({
@@ -321,10 +385,9 @@ export function InfluencerStage({ t, store, visible = true }) {
         resolution: motion.effectiveParams.resolution,
         sound: motion.effectiveParams.sound,
       })
-      setOverview((prev) => (prev ? { ...prev, tasks: [res.task, ...(prev.tasks || []).filter((x) => x.task_id !== res.task.task_id)] } : prev))
-      void loadOverview()
-      setRightTab('history')
-      setMobilePane('main')
+      mergeCreatedTask(res.task)
+      ensureHistoryTab()
+      void loadOverview({ silent: true })
     } catch (err) {
       notifyError(err, 'Could not submit the video task. Please try again.')
     } finally {
@@ -597,6 +660,8 @@ export function InfluencerStage({ t, store, visible = true }) {
       await api.deleteTask(taskId)
       setDeleteTargetId('')
       if (previewTarget?.task?.task_id === taskId) setPreviewTarget(null)
+      if (mvTarget?.parent?.task_id === taskId) setMvTarget(null)
+      overviewSeqRef.current += 1
       setOverview((prev) => (prev ? { ...prev, tasks: (prev.tasks || []).filter((x) => x.task_id !== taskId && x.parent_task_id !== taskId) } : prev))
     } catch (err) {
       notifyError(err, 'Request failed')
@@ -606,12 +671,18 @@ export function InfluencerStage({ t, store, visible = true }) {
   }
 
   const handleRetryTask = async (taskId) => {
+    if (!taskId || retryingTaskIdsRef.current.has(taskId)) return
+    retryingTaskIdsRef.current.add(taskId)
+    if (canSwitchHistoryImmediately()) ensureHistoryTab()
     try {
       const res = await api.retryTask(taskId)
-      setOverview((prev) => (prev ? { ...prev, tasks: [res.task, ...(prev.tasks || [])] } : prev))
-      void loadOverview()
+      mergeCreatedTask(res.task)
+      ensureHistoryTab()
+      void loadOverview({ silent: true })
     } catch (err) {
       notifyError(err, 'Request failed')
+    } finally {
+      retryingTaskIdsRef.current.delete(taskId)
     }
   }
 
@@ -810,9 +881,9 @@ export function InfluencerStage({ t, store, visible = true }) {
 
       <HistoryPreviewDialog
         t={t}
-        open={Boolean(previewTarget)}
-        task={previewTarget?.task}
-        multiViewChild={previewTarget?.child}
+        open={Boolean(livePreviewTarget)}
+        task={livePreviewTarget?.task}
+        multiViewChild={livePreviewTarget?.child}
         onClose={() => setPreviewTarget(null)}
         onGenerateMultiView={handleGenerateMultiView}
         onUseInMotion={handleUseInMotion}
@@ -865,10 +936,10 @@ export function InfluencerStage({ t, store, visible = true }) {
 
       <MultiViewDialog
         t={t}
-        open={Boolean(mvTarget)}
-        parentTask={mvTarget?.parent}
-        childTask={mvTarget?.child}
-        busy={busySheet}
+        open={Boolean(liveMvTarget)}
+        parentTask={liveMvTarget?.parent}
+        childTask={liveMvTarget?.child}
+        busy={busyMultiView}
         onClose={() => setMvTarget(null)}
         onGenerate={handleGenerateMultiView}
         onUseInMotion={handleUseInMotion}

@@ -65,6 +65,9 @@ export function apply(ctx, config = {}) {
       ctx.effect(() => disposeRecovery, 'omnimux-influencer: hubEvents recovery')
     }
   }
+  if (typeof ctx.effect === 'function' && typeof service.runner?.cancelAll === 'function') {
+    ctx.effect(() => () => service.runner.cancelAll(), 'omnimux-influencer: runner cleanup')
+  }
 
   const mountHttp = (httpCtx) => {
     const webServer = httpCtx.webServer ?? httpCtx.get?.('webServer')
@@ -136,6 +139,7 @@ export function apply(ctx, config = {}) {
         selection: { type: 'object', description: 'Category -> option ID array selection map' },
         brief: { type: 'string', description: 'Additional direction prompt' },
         referenceImage: { type: 'string', description: 'Optional reference image path or URL' },
+        wait: { type: 'boolean', description: 'Wait for completion (true by default); pass false to return immediately with the created RUNNING task' },
       }),
       output: jsonOut,
       execute: async (args) => ({ task: await service.generateCharacterSheet(args) }),
@@ -146,6 +150,7 @@ export function apply(ctx, config = {}) {
       description: 'Generate a 16:9 multi-view turnaround sheet (5 full-body views and 3 close-up portraits) derived from a completed character sheet task and automatically attach it to the character asset.',
       parameters: objectParams({
         parentTaskId: { type: 'string', required: true, description: 'Completed root character sheet task_id' },
+        wait: { type: 'boolean', description: 'Wait for completion (true by default); pass false to return immediately with the created RUNNING task' },
       }),
       output: jsonOut,
       execute: async (args) => ({ task: await service.generateMultiView(args) }),
@@ -201,6 +206,7 @@ export function apply(ctx, config = {}) {
         durationSec: { type: 'number' },
         resolution: { type: 'string' },
         sound: { type: 'boolean' },
+        wait: { type: 'boolean', description: 'Wait for completion (true by default); pass false to return immediately with the created RUNNING task' },
       }),
       output: jsonOut,
       execute: async (args) => ({ task: await service.generateMotionVideo(args) }),
