@@ -17,8 +17,10 @@ import {
   installTabViewportReconciler,
   resolveCurrentTabId,
 } from './tab-viewport-reconciler.js'
-import { enterHostRightSidebarFullscreen } from './host-fullscreen.js'
+import { bindWorkbenchDeps, resetWorkbenchHostAdapter } from './host-adapter.js'
+import { enterHostRightSidebarFullscreen, resetHostFullscreenGuardForTests } from './host-fullscreen.js'
 import { ensureConversationVisible } from './ensure-conversation-visible.js'
+import { setWorkbenchFocus } from './split-layout.js'
 import { resetConversationCollapseForTests } from '../conversation-collapse.js'
 
 let dom
@@ -26,6 +28,8 @@ const previousWindow = globalThis.window
 const previousDocument = globalThis.document
 
 afterEach(() => {
+  resetHostFullscreenGuardForTests(dom?.window.document)
+  resetWorkbenchHostAdapter()
   resetConversationCollapseForTests()
   dom?.window.close()
   dom = undefined
@@ -268,5 +272,112 @@ test('ensureConversationVisible 退出全屏仅抑制同会话手势，不得阻
 
   assert.deepEqual(closes, ['sess-b'], '跨会话切换必须继续执行目标会话关闭/恢复，不得被程序化退全屏抑制')
   assert.ok(focusCalls.includes('chat'))
+  reconciler.reset()
+})
+
+test('跨会话切到无三栏记忆会话：调和器先退出全屏再调用原生 toggleExpanded 收起右栏', () => {
+  const doc = setupDom(`
+    <div data-sidebar-right-panel="fullscreen" data-sidebar-right-open="true" id="panel">
+      <section data-dockkit-pane="pane-1">
+        <button type="button" data-sidebar-right-mode="push" id="mode-push"></button>
+      </section>
+    </div>
+  `)
+  const panel = doc.getElementById('panel')
+  const state = { expanded: true, mode: 'fullscreen', session: 'sess-a' }
+  const events = []
+
+  doc.getElementById('mode-push').addEventListener('click', () => {
+    if (!state.expanded) return
+    state.mode = 'push'
+    panel.setAttribute('data-sidebar-right-panel', 'push')
+    events.push('exit-fullscreen')
+  })
+
+  bindWorkbenchDeps({
+    sidebarRight: {
+      isExpanded: () => state.expanded,
+      toggleExpanded: () => {
+        state.expanded = !state.expanded
+        if (!state.expanded) panel.removeAttribute('data-sidebar-right-open')
+        events.push(`toggle-expanded:${state.expanded}`)
+      },
+    },
+  })
+
+  const reconciler = createTabViewportReconciler({
+    getDoc: () => doc,
+    getSessionId: () => state.session,
+    getTabId: () => 'omnimux-market:plaza',
+    isFullscreen: () => state.mode === 'fullscreen' && state.expanded,
+    loadSessionThreeColumn: (id) => id === 'sess-a',
+    closePanel: () => setWorkbenchFocus('chat', null, { doc }),
+    setFocus: (mode) => setWorkbenchFocus(mode, null, { doc }),
+  })
+
+  reconciler.sync()
+  assert.deepEqual(events, [])
+
+  state.session = 'sess-b'
+  reconciler.sync()
+
+  assert.equal(state.mode, 'push')
+  assert.equal(state.expanded, false)
+  assert.deepEqual(events, ['exit-fullscreen', 'toggle-expanded:false'])
+  reconciler.reset()
+})
+
+test('E2E 回归（04-bots-m1 / 07-bots-m4）：经收起会话切到新会话后再点开 push 原生面板（如 Bot 详情）不得被旧会话身份误关', () => {
+  const doc = setupDom('<div data-sidebar-right-panel="push" id="panel"></div>')
+  const panel = doc.getElementById('panel')
+  const state = { expanded: true, session: 'bot-main' }
+  let toggleCalls = 0
+  panel.setAttribute('data-sidebar-right-open', 'true')
+
+  bindWorkbenchDeps({
+    sidebarRight: {
+      isExpanded: () => state.expanded,
+      toggleExpanded: () => {
+        toggleCalls += 1
+        state.expanded = !state.expanded
+        if (state.expanded) panel.setAttribute('data-sidebar-right-open', 'true')
+        else panel.removeAttribute('data-sidebar-right-open')
+      },
+    },
+  })
+
+  const reconciler = createTabViewportReconciler({
+    getDoc: () => doc,
+    getSessionId: () => state.session,
+    getTabId: () => 'omnimux-bots:inspector',
+    isFullscreen: () => false,
+    loadSessionThreeColumn: () => false,
+    closePanel: () => setWorkbenchFocus('chat', null, { doc }),
+    setFocus: (mode) => setWorkbenchFocus(mode, null, { doc }),
+  })
+
+  // 1. 会话 A（主助理）打开 Bot 详情后，reconciler 记录 lastSessionId = bot-main
+  reconciler.sync()
+  assert.equal(toggleCalls, 0)
+
+  // 2. 切到无右侧打开面板的会话 B（策划编辑 / M4整理Bot）
+  state.session = 'bot-worker'
+  state.expanded = false
+  panel.removeAttribute('data-sidebar-right-open')
+  reconciler.sync()
+  assert.equal(toggleCalls, 0)
+
+  // 3. 在会话 B 手动点「Bot 详情」打开 push 原生面板后，reconciler 再次 sync 不得误关
+  state.expanded = true
+  panel.setAttribute('data-sidebar-right-open', 'true')
+  reconciler.sync()
+  assert.equal(toggleCalls, 0, '收起态已更新 lastSessionId，打开 push 面板后不得调用 toggleExpanded 误关')
+  assert.equal(state.expanded, true)
+
+  // 4. 直接从有 push 面板的会话 B 切到也有 push 面板的会话 C，同样不得误关 push 原生面板
+  state.session = 'bot-worker-2'
+  reconciler.sync()
+  assert.equal(toggleCalls, 0, '跨会话 push 分栏按会话独立保存，不得调用 toggleExpanded 误关')
+  assert.equal(state.expanded, true)
   reconciler.reset()
 })

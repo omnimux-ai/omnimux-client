@@ -44,6 +44,7 @@ import {
   triggerClick,
 } from './sidebar-toggle-topbar.js'
 import { ensureConversationVisible } from './workbench/ensure-conversation-visible.js'
+import { isHostRightSidebarFullscreen } from './workbench/host-fullscreen.js'
 import { subscribeWorkbench } from './workbench/event-bus.js'
 import {
   currentSessionId,
@@ -61,7 +62,6 @@ import {
   releaseCurrentProductStage,
   withForcedWorkbenchFocus,
 } from './workbench/sidebar-controller.js'
-import { setWorkbenchFocus } from './workbench/split-layout.js'
 
 export const NAV_RAIL_ID = 'omnimux-nav-rail'
 export const NAV_RAIL_STYLE_ID = 'omnimux-nav-rail-styles'
@@ -864,15 +864,41 @@ export function setSecondarySidebarCollapsed(doc, collapsed) {
 
 const HOME_EXIT_TRANSITION_MS = 400
 const homeExitTransitionUntil = new WeakMap()
+const homeExitTimers = new WeakMap()
+const homeExitSyncHandlers = new WeakMap()
+
+function clearHomeExitTimer(doc) {
+  if (!doc || typeof doc !== 'object') return
+  const timer = homeExitTimers.get(doc)
+  if (timer !== undefined) {
+    clearTimeout(timer)
+    homeExitTimers.delete(doc)
+  }
+}
 
 function markHomeExitTransition(doc) {
-  if (doc && typeof doc === 'object') {
-    homeExitTransitionUntil.set(doc, Date.now() + HOME_EXIT_TRANSITION_MS)
-  }
+  if (!doc || typeof doc !== 'object') return
+  clearHomeExitTimer(doc)
+  homeExitTransitionUntil.set(doc, Date.now() + HOME_EXIT_TRANSITION_MS)
+  const timer = setTimeout(() => {
+    if (homeExitTimers.get(doc) === timer) homeExitTimers.delete(doc)
+    homeExitTransitionUntil.delete(doc)
+    const onExpire = homeExitSyncHandlers.get(doc)
+    if (typeof onExpire === 'function') {
+      try {
+        onExpire()
+      } catch (error) {
+        console.debug('[omnimux-nav-rail] home exit expiry self-heal sync failed', error)
+      }
+    }
+  }, HOME_EXIT_TRANSITION_MS + 20)
+  timer?.unref?.()
+  homeExitTimers.set(doc, timer)
 }
 
 function clearHomeExitTransition(doc) {
   if (doc && typeof doc === 'object') {
+    clearHomeExitTimer(doc)
     homeExitTransitionUntil.delete(doc)
   }
 }
@@ -881,7 +907,10 @@ function isHomeExitTransitionActive(doc) {
   if (!doc || typeof doc !== 'object') return false
   const until = homeExitTransitionUntil.get(doc) || 0
   if (until > Date.now()) return true
-  if (until) homeExitTransitionUntil.delete(doc)
+  if (until) {
+    clearHomeExitTimer(doc)
+    homeExitTransitionUntil.delete(doc)
+  }
   return false
 }
 
@@ -917,17 +946,16 @@ export function activateHomeView(doc = resolveDoc()) {
   }
 
   const currentState = computeCurrentNavRailState(doc)
+  const leavingFullscreen = currentState.view === 'business' || isHostRightSidebarFullscreen(doc)
   let exitedFullscreen = false
-  if (currentState.view === 'business') {
+  if (leavingFullscreen) {
     markHomeExitTransition(doc)
     try {
-      setWorkbenchFocus('chat', undefined, {}, undefined, { persistUserIntent: false })
-    } catch (error) {
-      console.debug('[omnimux-nav-rail] setWorkbenchFocus(chat) on Home click failed', error)
-    }
-    try {
-      const convResult = ensureConversationVisible(doc, win?.__omnimuxWorkbench, { sessionId: currentSessionId() })
-      exitedFullscreen = Boolean(convResult?.hostFullscreenExited)
+      const convResult = ensureConversationVisible(doc, win?.__omnimuxWorkbench, {
+        sessionId: currentSessionId(),
+        forceCloseRightSidebar: true,
+      })
+      exitedFullscreen = Boolean(convResult?.hostFullscreenExited || convResult?.rightSidebarCollapsed)
     } catch (error) {
       console.debug('[omnimux-nav-rail] ensureConversationVisible on Home click failed', error)
     }
@@ -1502,6 +1530,7 @@ export function installNavRail(doc = resolveDoc()) {
       syncing = false
     }
   }
+  homeExitSyncHandlers.set(doc, syncAll)
 
   const handleMoreClick = (btn) => {
     if (wasMoreMenuOpenOnPointerDown) {
@@ -1898,6 +1927,9 @@ export function installNavRail(doc = resolveDoc()) {
     observedFooter = null
     clearPendingSecondaryCollapse(doc)
     clearHomeExitTransition(doc)
+    if (homeExitSyncHandlers.get(doc) === syncAll) {
+      homeExitSyncHandlers.delete(doc)
+    }
     rail.remove()
     tooltip.remove()
     doc.getElementById(NAV_RAIL_STYLE_ID)?.remove()

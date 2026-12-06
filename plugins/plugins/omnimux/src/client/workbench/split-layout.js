@@ -36,7 +36,11 @@ import {
   workbenchSplitMaxPanelPx,
 } from './geometry.js'
 import { notifyWorkbenchChange } from './event-bus.js'
-import { isHostRightSidebarFullscreen } from './host-fullscreen.js'
+import {
+  collapseHostRightSidebar,
+  exitHostRightSidebarFullscreen,
+  isHostRightSidebarFullscreen,
+} from './host-fullscreen.js'
 import {
   getShellSplitDragObservationCount,
   isShellSplitDragging,
@@ -593,7 +597,7 @@ function updateFocusRecord(mode, sessionId, effectiveTabId, persistUserIntent) {
  * @param {object} [store]
  * @param {object} [env]
  * @param {string} [targetTabId]
- * @param {{ persistUserIntent?: boolean }} [opts] 默认打开 / 智能体打开不得写成用户选择。
+ * @param {{ persistUserIntent?: boolean, collapseNativeRightbar?: boolean }} [opts] 默认打开 / 智能体打开不得写成用户选择。
  * @returns {boolean}
  */
 export function setWorkbenchFocus(mode, store = getAttachedStore(), env = {}, targetTabId = undefined, opts = {}) {
@@ -614,8 +618,16 @@ export function setWorkbenchFocus(mode, store = getAttachedStore(), env = {}, ta
   syncConversationCollapsedForFocus(mode, sessionId)
 
   if (!store || typeof store.reduce !== 'function') {
+    let changed = false
+    if (mode === WORKBENCH_FOCUS.chat && opts.collapseNativeRightbar !== false) {
+      const doc = env?.doc || hostDocument()
+      if (isHostRightSidebarFullscreen(doc)) {
+        exitHostRightSidebarFullscreen(doc, { allowFallback: false })
+      }
+      changed = collapseHostRightSidebar(doc)
+    }
     notifyWorkbenchChange()
-    return false
+    return changed
   }
   const options = { mode, record, env, sessionId }
   store.reduce((current) => resolveNextFocusState(current, options))

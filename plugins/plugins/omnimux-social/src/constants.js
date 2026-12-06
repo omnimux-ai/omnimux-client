@@ -103,15 +103,15 @@ export const PUBLISH_STATUSES = Object.freeze([
 ])
 
 export const PLATFORM_LOGIN_URLS = Object.freeze({
-  tiktok: 'https://www.tiktok.com/',
+  tiktok: 'https://www.tiktok.com/login',
   x: 'https://x.com/i/flow/login',
   youtube: 'https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F',
-  instagram: 'https://www.instagram.com/',
+  instagram: 'https://www.instagram.com/accounts/login/',
   facebook: 'https://www.facebook.com/login/',
   douyin: 'https://creator.douyin.com/',
-  xhs: 'https://www.xiaohongshu.com/explore',
-  kuaishou: 'https://cp.kuaishou.com/',
-  'wechat-channels': 'https://channels.weixin.qq.com/',
+  xhs: 'https://creator.xiaohongshu.com/login',
+  kuaishou: 'https://passport.kuaishou.com/pc/account/login/?sid=kuaishou.web.cp.api&callback=https%3A%2F%2Fcp.kuaishou.com%2Frest%2Finfra%2Fsts%3FfollowUrl%3Dhttps%253A%252F%252Fcp.kuaishou.com%252Fprofile%26setRootDomain%3Dtrue',
+  'wechat-channels': 'https://channels.weixin.qq.com/login.html',
   bilibili: 'https://passport.bilibili.com/login',
 })
 
