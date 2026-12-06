@@ -1174,103 +1174,104 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
     assert.deepEqual(harness.agentDefaultModel.selections, [])
   })
 
-  for (const [id, providerId, otherId] of [
-    ['cursor', 'cursor-cli', 'grok'],
-    ['antigravity', 'antigravity-cli', 'cursor'],
-    ['grok', 'grok-cli', 'antigravity'],
-  ]) {
-    it(`uses the actual composer catalog and keeps the local tool independent for ${id}`, async () => {
-      const idBefore = 'codex'
-      const modelBefore = 'retained-local-model'
-      const settings = fakeSettings({
-        runtimeAgentId: idBefore, runtimeAgentUseCli: true, runtimeAgentModel: modelBefore,
-        localCliChatAgents: [otherId], qwenCliConnected: true,
-      })
-      const cliModel = `${id}-test-model (account)`
-      const models = [{ id: cliModel, name: 'Account model' }]
-      let authState = 'signed-in'
-      let catalogReady = id !== 'antigravity'
-      let selected = { provider: 'deepseek', model: 'current-default' }
-      const notifications = []
-      const handlers = register({
-        settings,
-        probe: installedProbe(),
-        probeModels: async () => models,
-        authProbe: async () => ({ state: authState, method: 'acp' }),
-        scan: async () => [agentRow({ id, models: [cliModel], modelsSource: 'live' })],
-        llm: { listProviders: () => [{ id: providerId }] },
-        getComposerCatalog: async () => ({
-          default: selected,
-          groups: catalogReady && settings.value.localCliChatAgents.includes(id) ? [{ id: providerId, models }] : [],
-        }),
-        agentDefaultModel: {
-          currentSelection: () => selected,
-          saveSelection: async (choice) => { selected = choice },
-        },
-        notifyLlmModelsUpdated: (provider) => notifications.push(provider),
-      })
-
-      const before = fakeRes()
-      await handlers.get('/omnimux/agents')(fakeReq('GET'), before)
-      assert.equal(before.body().agents[0].subscription.usesLocalCli, true)
-      assert.equal(before.body().agents[0].subscription.connected, false)
-      assert.deepEqual(before.body().agents[0].cliModels, [cliModel])
-
-      const connect = async (model = cliModel) => {
-        const res = fakeRes()
-        await handlers.get('/omnimux/agents/select')(fakeReq('POST', {
-          id, model, requireComposer: true, composerOnly: true,
-        }), res)
-        return res
-      }
-      if (!catalogReady) {
-        const pending = await connect()
-        assert.equal(pending.status, 503)
-        assert.equal(pending.body().error, 'composer-models-unavailable')
-        assert.deepEqual(selected, { provider: 'deepseek', model: 'current-default' })
-        assert.ok(settings.value.localCliChatAgents.includes(id))
-        catalogReady = true
-      }
-      const connected = await connect()
-      assert.equal(connected.status, 200, connected.text)
-      assert.equal(connected.body().composerConnected, true)
-      assert.deepEqual(selected, { provider: providerId, model: cliModel })
-      assert.equal(settings.value.runtimeAgentId, idBefore)
-      assert.equal(settings.value.runtimeAgentModel, modelBefore)
-      assert.ok(notifications.includes(providerId))
-
-      const withdrawn = await connect('withdrawn-test-model')
-      assert.equal(withdrawn.status, 422)
-      assert.deepEqual(selected, { provider: providerId, model: cliModel })
-
-      authState = 'signed-out'
-      const countBeforeLogout = notifications.length
-      const signedOut = fakeRes()
-      await handlers.get('/omnimux/agents')(fakeReq('GET'), signedOut)
-      assert.equal(signedOut.body().agents[0].subscription.connected, false)
-      assert.equal(signedOut.body().agents[0].subscription.routeConfigured, true)
-      assert.deepEqual(signedOut.body().agents[0].cliModels, [])
-      assert.equal(signedOut.body().agents[0].cliModelsSource, 'unavailable')
-      assert.deepEqual(notifications.slice(countBeforeLogout), [providerId])
-
-      const wrongLocalSave = fakeRes()
-      await handlers.get('/omnimux/agents/select')(fakeReq('POST', { id, requireComposer: false }), wrongLocalSave)
-      assert.equal(wrongLocalSave.status, 409)
-      assert.equal(settings.value.runtimeAgentId, idBefore)
-
-      const signedOutConnect = await connect()
-      assert.equal(signedOutConnect.status, 409)
-      assert.equal(signedOutConnect.body().error, 'authorization-required')
-      assert.deepEqual(selected, { provider: providerId, model: cliModel })
-
-      const disconnected = fakeRes()
-      await handlers.get('/omnimux/agents/disconnect')(fakeReq('POST', { id }), disconnected)
-      assert.equal(disconnected.status, 200, disconnected.text)
-      assert.deepEqual(settings.value.localCliChatAgents, [otherId])
-      assert.equal(settings.value.qwenCliConnected, true)
-      assert.equal(settings.value.runtimeAgentModel, modelBefore)
+  async function verifyLocalCliChat(id, providerId, otherId) {
+    const idBefore = 'codex'
+    const modelBefore = 'retained-local-model'
+    const settings = fakeSettings({
+      runtimeAgentId: idBefore, runtimeAgentUseCli: true, runtimeAgentModel: modelBefore,
+      localCliChatAgents: [otherId], qwenCliConnected: true,
     })
+    const cliModel = `${id}-test-model (account)`
+    const models = [{ id: cliModel, name: 'Account model' }]
+    let authState = 'signed-in'
+    let catalogReady = id !== 'antigravity'
+    let selected = { provider: 'deepseek', model: 'current-default' }
+    const notifications = []
+    const handlers = register({
+      settings,
+      probe: installedProbe(),
+      probeModels: async () => models,
+      authProbe: async () => ({ state: authState, method: 'acp' }),
+      scan: async () => [agentRow({ id, models: [cliModel], modelsSource: 'live' })],
+      llm: { listProviders: () => [{ id: providerId }] },
+      getComposerCatalog: async () => ({
+        default: selected,
+        groups: catalogReady && settings.value.localCliChatAgents.includes(id) ? [{ id: providerId, models }] : [],
+      }),
+      agentDefaultModel: {
+        currentSelection: () => selected,
+        saveSelection: async (choice) => { selected = choice },
+      },
+      notifyLlmModelsUpdated: (provider) => notifications.push(provider),
+    })
+
+    const before = fakeRes()
+    await handlers.get('/omnimux/agents')(fakeReq('GET'), before)
+    assert.equal(before.body().agents[0].subscription.usesLocalCli, true)
+    assert.equal(before.body().agents[0].subscription.connected, false)
+    assert.deepEqual(before.body().agents[0].cliModels, [cliModel])
+
+    const connect = async (model = cliModel) => {
+      const res = fakeRes()
+      await handlers.get('/omnimux/agents/select')(fakeReq('POST', {
+        id, model, requireComposer: true, composerOnly: true,
+      }), res)
+      return res
+    }
+    if (!catalogReady) {
+      const pending = await connect()
+      assert.equal(pending.status, 503)
+      assert.equal(pending.body().error, 'composer-models-unavailable')
+      assert.deepEqual(selected, { provider: 'deepseek', model: 'current-default' })
+      assert.ok(settings.value.localCliChatAgents.includes(id))
+      catalogReady = true
+    }
+    const connected = await connect()
+    assert.equal(connected.status, 200, connected.text)
+    assert.equal(connected.body().composerConnected, true)
+    assert.deepEqual(selected, { provider: providerId, model: cliModel })
+    assert.equal(settings.value.runtimeAgentId, idBefore)
+    assert.equal(settings.value.runtimeAgentModel, modelBefore)
+    assert.ok(notifications.includes(providerId))
+
+    const withdrawn = await connect('withdrawn-test-model')
+    assert.equal(withdrawn.status, 422)
+    assert.deepEqual(selected, { provider: providerId, model: cliModel })
+
+    authState = 'signed-out'
+    const countBeforeLogout = notifications.length
+    const signedOut = fakeRes()
+    await handlers.get('/omnimux/agents')(fakeReq('GET'), signedOut)
+    assert.equal(signedOut.body().agents[0].subscription.connected, false)
+    assert.equal(signedOut.body().agents[0].subscription.routeConfigured, true)
+    assert.deepEqual(signedOut.body().agents[0].cliModels, [])
+    assert.equal(signedOut.body().agents[0].cliModelsSource, 'unavailable')
+    assert.deepEqual(notifications.slice(countBeforeLogout), [providerId])
+
+    const wrongLocalSave = fakeRes()
+    await handlers.get('/omnimux/agents/select')(fakeReq('POST', { id, requireComposer: false }), wrongLocalSave)
+    assert.equal(wrongLocalSave.status, 409)
+    assert.equal(settings.value.runtimeAgentId, idBefore)
+
+    const signedOutConnect = await connect()
+    assert.equal(signedOutConnect.status, 409)
+    assert.equal(signedOutConnect.body().error, 'authorization-required')
+    assert.deepEqual(selected, { provider: providerId, model: cliModel })
+
+    const disconnected = fakeRes()
+    await handlers.get('/omnimux/agents/disconnect')(fakeReq('POST', { id }), disconnected)
+    assert.equal(disconnected.status, 200, disconnected.text)
+    assert.deepEqual(settings.value.localCliChatAgents, [otherId])
+    assert.equal(settings.value.qwenCliConnected, true)
+    assert.equal(settings.value.runtimeAgentModel, modelBefore)
   }
+
+  it('uses the actual composer catalog and keeps the local tool independent for cursor', () =>
+    verifyLocalCliChat('cursor', 'cursor-cli', 'grok'))
+  it('uses the actual composer catalog and keeps the local tool independent for antigravity', () =>
+    verifyLocalCliChat('antigravity', 'antigravity-cli', 'cursor'))
+  it('uses the actual composer catalog and keeps the local tool independent for grok', () =>
+    verifyLocalCliChat('grok', 'grok-cli', 'antigravity'))
 
   it('rejects a retired model selected during CLI onboarding before changing settings', async () => {
     const settings = fakeSettings({ runtimeAgentId: 'codex', runtimeAgentModel: 'previous-local' })

@@ -68,3 +68,24 @@
 - 属性用例：`plugins/plugins/omnimux/src/agents/acp-cli.test.js`
 - 撤回后失败：设置扫描重复读取聊天目录，DSH 在每家 16 个模型、三个品牌的夹具下读取模型目录 51 次。
 - 恢复后通过：同一 DSH 夹具读取 3 次，刷新后移除的模型与空目录均按当前结果处理。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux/src/client/NativeRuntimeSetup.behavior.test.mjs` :: `initial pending agent scan renders 4 skeleton cards instead of empty state and converges once resolved`
+  - 原断言固定为四张骨架卡。扩充到七个已知品牌后，断言改为每个注册品牌保留一个骨架位，继续验证首次加载不会闪出空状态且能完成加载。
+- `plugins/plugins/omnimux/src/client/NativeRuntimeSetup.behavior.test.mjs` :: `pending first scan reserves its loading state until the first response`
+  - 原断言在首个响应之前固定保留四张骨架卡。新断言使用注册表数量，继续检查请求中的占位和响应后的状态转换。
+- `plugins/plugins/omnimux/src/client/agent-live-view.test.js` :: `reserves 4 skeleton slots matching the known local CLI set`
+  - 原断言固定为四个槽位。新断言核对骨架位与品牌表同源，新增品牌后与已注册数量一致。
+- `plugins/plugins/omnimux/src/client/agent-scan-loading.e2e.test.js` :: `reserves 4 skeleton cards during initial scan without empty flash, matches dark/light geometry, and recovers from errors`
+  - 原用例在加载、完成、重扫和错误重试中固定检查四张卡。浏览器用例改按品牌表构造数据及预期数量，保留亮暗几何、无空态闪烁和错误恢复断言。
+- `plugins/plugins/omnimux/src/client/runtime-mode-obsolete-healing.test.js` :: `uses current host-discovered models without listing a removed choice`
+  - 原断言把所有入口的下架模型都归为空值。普通文字设置继续显示 CLI 默认项，首次引导保留已选模型并标记不可用。React 行为测试和隔离桌面分别核对两个入口的选择与提交。
+- `plugins/plugins/omnimux/src/client/runtime-mode-obsolete-healing.test.js` :: `stages a model choice locally and submits it through the Host on continue`
+  - 原断言要求只提交目录仍包含的值。新断言要求按入口提交已暂存值，保留 Host 提交流程，并对下架的首次引导选择实测 422。
+- `plugins/plugins/omnimux/src/agents/http-refresh.test.js` :: `does not let the update check read a stale scan`
+  - 保留原有强制刷新断言，并核对更新检查使用仅版本路径，ACP 夹具覆盖不增加模型探测次数的结果。
+- `plugins/plugins/omnimux/src/agents/local.test.js` :: `marks only the binaries that answer --version as installed`
+  - 原断言列出四个已知 CLI。追加三个新增品牌的扫描行，仍只有回应版本命令的夹具被视为已安装。
+- `plugins/plugins/omnimux/src/agents/http.test.js` :: `GET /omnimux/agents/updates forwards ?refresh=1 and only then`
+  - 保留普通请求和手动刷新原断言，并核对两种更新请求都使用仅版本路径。
