@@ -41,8 +41,8 @@
 
 ### 平台登录入口直达登录页
 
-- 输入范围：`SUPPORTED_PLATFORMS` 全部 10 个受支持平台（`tiktok`、`x`、`youtube`、`instagram`、`facebook`、`douyin`、`xhs`、`kuaishou`、`wechat-channels`、`bilibili`），覆盖 `PLATFORM_LOGIN_URLS` 配置、`PLATFORM_LOGIN_SPECS.loginUrlRe` 正则、`extractIdentityFromSnapshot` 未登录态判定，以及 `createLoginFlowManager.startLogin()` 传给 `driver.openUrl` 的初始跳转目标与 `waitUntilLoad: false` 参数（Issue `#683`）。
+- 输入范围：`SUPPORTED_PLATFORMS` 全部 10 个受支持平台（`tiktok`、`x`、`youtube`、`instagram`、`facebook`、`douyin`、`xhs`、`kuaishou`、`wechat-channels`、`bilibili`），覆盖 `PLATFORM_LOGIN_URLS` 配置、`PLATFORM_LOGIN_SPECS.loginUrlRe` 正则、`extractIdentityFromSnapshot` 未登录态判定，以及 `createLoginFlowManager.startLogin()` 针对全 10 个平台传给 `driver.openUrl` 的初始跳转目标与 `waitUntilLoad: false` 参数（Issue `#683`）。
 - 性质：所有平台登录入口必须使用 `https://` 直达登录页（不得落在 `/explore` 等公共推荐流或营销落地页），在未持登录 Cookie 时必须判定 `loggedIn: false`，且交互式登录启动时 `driver.openUrl` 必须直接导航到对应平台的 `PLATFORM_LOGIN_URLS[platform]`。
-- 属性用例：`plugins/plugins/omnimux-social/src/accounts/login-flow.test.js`
-- 撤回后失败：运行 `node --test plugins/plugins/omnimux-social/src/accounts/login-flow.test.js`，第 5 条用例在 `https://www.tiktok.com/` 与预期 `https://www.tiktok.com/login` 比对处失败（`AssertionError [ERR_ASSERTION]: actual 'https://www.tiktok.com/' !== expected 'https://www.tiktok.com/login'`），5 条中 4 通过、1 失败。
-- 恢复后通过：同一命令与同一测试输入在 5/5 全部通过，退出码为 0。
+- 属性用例：`plugins/plugins/omnimux-social/src/accounts/login-urls.test.js`
+- 撤回后失败：运行 `node --test plugins/plugins/omnimux-social/src/accounts/login-urls.test.js`，用例在 `https://www.tiktok.com/` 与预期 `https://www.tiktok.com/login` 比对处失败（`AssertionError [ERR_ASSERTION]: actual 'https://www.tiktok.com/' !== expected 'https://www.tiktok.com/login'`），0 通过、1 失败。
+- 恢复后通过：同一命令与同一测试输入通过（1/1 pass，退出码为 0），覆盖全部 10 个平台端到端 `startLogin` 导航断言。
