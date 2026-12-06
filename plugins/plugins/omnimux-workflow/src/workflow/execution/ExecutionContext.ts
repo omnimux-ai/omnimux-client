@@ -17,6 +17,11 @@
 
 import { randomUUID } from 'node:crypto';
 import { createWorkflowLogger } from './logger';
+import type { GenerationErrorDetail } from '../../shared/api.ts';
+import {
+  extractGenerationErrorDetail,
+  normalizeGenerationErrorDetail,
+} from '../../shared/validation/generationErrorDetail.ts';
 import type { UpstreamTaskRef } from '../seam/gateway';
 import { readUpstreamTaskRef } from './upstreamTask';
 
@@ -98,6 +103,7 @@ export interface ExecutionEventPayloads {
     executionId: string;
     nodeId: string;
     error: string;
+    errorDetail?: GenerationErrorDetail;
     duration: number;
   };
   node_skipped: {
@@ -125,6 +131,7 @@ export interface ExecutionEventPayloads {
     executionId: string;
     workflowId: string;
     error: string;
+    errorDetail?: GenerationErrorDetail;
     failedNode: string | null;
     duration: number;
   };
@@ -192,6 +199,7 @@ export interface NodeStateSnapshot {
   startedAt: number | null;
   completedAt: number | null;
   error: string | null;
+  errorDetail?: GenerationErrorDetail;
   skipReason?: string;
   /**
    * #1382: the upstream task this node is currently waiting on, cleared once the
@@ -217,6 +225,7 @@ export interface SerializedContext {
   startedAt: number | null;
   completedAt: number | null;
   error: string | null;
+  errorDetail?: GenerationErrorDetail;
   totalNodes: number;
   completedNodes: number;
 }
@@ -282,6 +291,7 @@ export class ExecutionContext {
   startedAt: number | null = null;
   completedAt: number | null = null;
   error: string | null = null;
+  errorDetail: GenerationErrorDetail | undefined = undefined;
   totalNodes = 0;
   completedNodes = 0;
 
@@ -418,6 +428,9 @@ export class ExecutionContext {
     this.status = ExecutionStatus.ERROR;
     this.completedAt = Date.now();
     this.error = error instanceof Error ? error.message : String(error);
+    const errorDetail = extractGenerationErrorDetail(error)
+      ?? (nodeId ? this.nodeStates.get(nodeId)?.errorDetail : undefined);
+    this.errorDetail = errorDetail;
     const durationMs = this.completedAt - (this.startedAt ?? this.completedAt);
     // In-flight siblings (maxParallel > 1) get no node_error of their own.
     const settled = this.settleInFlightNodes(NodeStatus.ERROR, this.error);
@@ -434,6 +447,7 @@ export class ExecutionContext {
       executionId: this.id,
       workflowId: this.workflowId,
       error: this.error,
+      ...(errorDetail ? { errorDetail } : {}),
       failedNode: nodeId,
       duration: durationMs,
     });
@@ -513,6 +527,7 @@ export class ExecutionContext {
     };
     state.status = NodeStatus.COMPLETED;
     state.completedAt = Date.now();
+    delete state.errorDetail;
     if (clearUpstreamTask) delete state.upstreamTask;
     this.nodeStates.set(nodeId, state);
 
@@ -543,6 +558,9 @@ export class ExecutionContext {
     state.status = NodeStatus.ERROR;
     state.completedAt = Date.now();
     state.error = error instanceof Error ? error.message : String(error);
+    const errorDetail = extractGenerationErrorDetail(error);
+    if (errorDetail) state.errorDetail = errorDetail;
+    else delete state.errorDetail;
     this.nodeStates.set(nodeId, state);
 
     const durationMs = state.completedAt - (state.startedAt ?? state.completedAt);
@@ -558,6 +576,7 @@ export class ExecutionContext {
       executionId: this.id,
       nodeId,
       error: state.error,
+      ...(errorDetail ? { errorDetail } : {}),
       duration: durationMs,
     });
   }
@@ -701,6 +720,7 @@ export class ExecutionContext {
       startedAt: this.startedAt,
       completedAt: this.completedAt,
       error: this.error,
+      ...(this.errorDetail ? { errorDetail: this.errorDetail } : {}),
       totalNodes: this.totalNodes,
       completedNodes: this.completedNodes,
     };
@@ -722,9 +742,12 @@ export class ExecutionContext {
       // in so a malformed value reads as "no reference" instead of steering a
       // reconcile at something unusable.
       const upstreamTask = readUpstreamTaskRef(state.upstreamTask);
+      const errorDetail = normalizeGenerationErrorDetail(state.errorDetail);
       const normalized: NodeStateSnapshot = { ...state };
       if (upstreamTask) normalized.upstreamTask = upstreamTask;
       else delete normalized.upstreamTask;
+      if (errorDetail) normalized.errorDetail = errorDetail;
+      else delete normalized.errorDetail;
       ctx.nodeStates.set(nodeId, normalized);
     }
     for (const [nodeId, assets] of Object.entries(data.mediaAssets)) {
@@ -733,6 +756,7 @@ export class ExecutionContext {
     ctx.startedAt = data.startedAt;
     ctx.completedAt = data.completedAt;
     ctx.error = data.error;
+    ctx.errorDetail = normalizeGenerationErrorDetail(data.errorDetail);
     ctx.totalNodes = data.totalNodes;
     ctx.completedNodes = data.completedNodes;
     return ctx;

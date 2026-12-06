@@ -1,6 +1,12 @@
 import type { CapabilityCatalog } from '../../shared/api.ts';
 import { prepareExecutionSlotGraph, readPreparedExecutionInputs, type RunSnapshotProof } from '../../shared/graph/feedSlot/prepareExecutionSlotGraph.ts';
-import { EXECUTION_INPUT_CHANGED, findExecutionReadinessFailure, type ExecutionReadinessGraph } from '../../shared/validation/executionReadiness.ts';
+import {
+  buildExecutionReadinessErrorDetail,
+  EXECUTION_INPUT_CHANGED,
+  findExecutionReadinessFailure,
+  type ExecutionReadinessFailure,
+  type ExecutionReadinessGraph,
+} from '../../shared/validation/executionReadiness.ts';
 import type { ExecutionManager } from './ExecutionManager.ts';
 import type { ResolveExecutionProjectFile } from './executionMediaSource.ts';
 import { executionInputSignatures, readExecutionSourceIdentities } from './executionIdentity.ts';
@@ -47,7 +53,7 @@ export async function prepareExecutionAdmission<
     }
   }
   if (recoveryTasks instanceof UnverifiedLegacyTask) {
-    return { subgraph: selected, readiness: { nodeId: recoveryTasks.nodeId, reasonCode: recoveryTasks.reasonCode, message: recoveryTasks.message },
+    return { subgraph: selected, readiness: { nodeId: recoveryTasks.nodeId, reasonCode: recoveryTasks.reasonCode, message: recoveryTasks.message } as ExecutionReadinessFailure,
       sourceGraph: { id: workspaceId, ...graph }, recovery: {} };
   }
   const needsSubmission = selected.nodes.some(node => !Object.hasOwn(recoveryTasks, node.id));
@@ -80,7 +86,7 @@ export async function prepareExecutionAdmission<
     const additional = lookup(scope.subgraph, recoveryTasks);
     if (additional instanceof UnverifiedLegacyTask) {
       return { subgraph: scope.subgraph,
-        readiness: { nodeId: additional.nodeId, reasonCode: additional.reasonCode, message: additional.message },
+        readiness: { nodeId: additional.nodeId, reasonCode: additional.reasonCode, message: additional.message } as ExecutionReadinessFailure,
         sourceGraph: { id: workspaceId, nodes: scope.nodes, edges: scope.edges, catalog }, recovery: {} };
     }
     if (Object.keys(additional).some(nodeId => !Object.hasOwn(recoveryTasks, nodeId))) {
@@ -98,6 +104,12 @@ export async function prepareExecutionAdmission<
     if (snapshot?.fingerprint !== expectedInput.fingerprint || snapshot?.contractFingerprint !== expectedInput.contractFingerprint) {
       readiness = { nodeId: target.id, reasonCode: 'input_changed', message: EXECUTION_INPUT_CHANGED };
     }
+  }
+  if (readiness && !readiness.errorDetail) {
+    const errorDetail = buildExecutionReadinessErrorDetail(readiness, submitting, catalog, {
+      nodes, edges, workspaceId, scheduledNodeIds: mode === 'single' ? undefined : subgraph.nodeIdSet,
+    });
+    if (errorDetail) readiness = { ...readiness, errorDetail };
   }
   return {
     subgraph, readiness,

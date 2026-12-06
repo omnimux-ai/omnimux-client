@@ -108,6 +108,7 @@ function snapshotOfEntry(entry: ExecutionEntry): ExecutionSnapshot {
     startedAt: json.startedAt,
     completedAt: json.completedAt,
     error: json.error,
+    ...(json.errorDetail ? { errorDetail: json.errorDetail } : {}),
     totalNodes: json.totalNodes,
     completedNodes: json.completedNodes,
     progress,
@@ -129,6 +130,7 @@ function snapshotOfRecord(record: PersistedExecutionRecord): ExecutionSnapshot {
     startedAt: record.startedAt,
     completedAt: record.completedAt,
     error: record.error,
+    ...(record.errorDetail ? { errorDetail: record.errorDetail } : {}),
     totalNodes: record.totalNodes,
     completedNodes: record.completedNodes,
     progress: {

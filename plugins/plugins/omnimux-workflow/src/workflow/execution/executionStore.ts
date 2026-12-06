@@ -19,6 +19,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import type { GenerationErrorDetail } from '../../shared/api.ts';
 import { DEFAULT_MAX_PARALLEL } from '../../shared/canvasTypes.ts';
 import {
   ExecutionStatus,
@@ -50,6 +51,7 @@ export interface PersistedExecutionRecord {
   startedAt: number | null;
   completedAt: number | null;
   error: string | null;
+  errorDetail?: GenerationErrorDetail;
   totalNodes: number;
   completedNodes: number;
   variables: Record<string, unknown>;
@@ -121,6 +123,7 @@ export function loadExecutionRecord(
     startedAt: raw.startedAt ?? null,
     completedAt: raw.completedAt ?? null,
     error: raw.error ?? null,
+    ...(raw.errorDetail ? { errorDetail: raw.errorDetail } : {}),
     totalNodes: raw.totalNodes ?? raw.nodes.length,
     completedNodes: raw.completedNodes ?? 0,
     variables: raw.variables ?? {},
@@ -190,6 +193,7 @@ export function buildExecutionRecord(input: {
     startedAt: input.context.startedAt,
     completedAt: input.context.completedAt,
     error: input.context.error,
+    ...(input.context.errorDetail ? { errorDetail: input.context.errorDetail } : {}),
     totalNodes: input.context.totalNodes,
     completedNodes: input.context.completedNodes,
     variables: input.context.variables,

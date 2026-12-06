@@ -11,6 +11,8 @@ import type {
   ExecutionSnapshot,
 } from '../execution/ExecutionManager';
 import type { CanvasWorkspaceSnapshot } from '../../shared/canvasTypes';
+import type { GenerationErrorDetail } from '../../shared/api.ts';
+import { normalizeGenerationErrorDetail } from '../../shared/validation/generationErrorDetail.ts';
 import {
   MATERIAL_TOOLS,
   DEFAULT_MATERIAL_TOOL,
@@ -191,6 +193,7 @@ export interface NodeRunSummary {
   type: string;
   status: string;
   error?: string;
+  errorDetail?: GenerationErrorDetail;
   textExcerpt?: string;
   mediaAssets?: Array<{ type: unknown; url: unknown; path: string | null }>;
 }
@@ -238,6 +241,8 @@ export function summarizeNodes(
       status: typeof state.status === 'string' ? state.status : 'pending',
     };
     if (typeof state.error === 'string' && state.error) row.error = state.error;
+    const errorDetail = normalizeGenerationErrorDetail(state.errorDetail);
+    if (errorDetail) row.errorDetail = errorDetail;
     if (typeof output.text === 'string' && output.text) row.textExcerpt = excerptText(output.text);
     if (assets.length > 0) {
       row.mediaAssets = assets.map((asset) => ({

@@ -24,7 +24,12 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 import { WORKFLOW_API_ROUTES } from '../../shared/api';
-import type { ExecutionSnapshotDto, NodeExecutionApiStatus } from '../../shared/api';
+import type {
+  ExecutionSnapshotDto,
+  GenerationErrorDetail,
+  NodeExecutionApiStatus,
+} from '../../shared/api';
+import { normalizeGenerationErrorDetail } from '../../shared/validation/generationErrorDetail.ts';
 import type { RunSnapshotProof } from '../../shared/graph/feedSlot/prepareExecutionSlotGraph.ts';
 import {
   createExecution,
@@ -69,6 +74,7 @@ interface SseEventData {
   /** 中间帧地址的别名（兼容上游可能采用的 frame 命名）。 */
   frameUrl?: string;
   error?: string;
+  errorDetail?: GenerationErrorDetail;
   reason?: string;
   duration?: number;
   totalNodes?: number;
@@ -236,6 +242,7 @@ export function settleInFlightNodes(
     writeNodeData(nodeId, {
       executionStatus: status,
       executionError: status === 'error' ? (error ?? t('error.nodeExecutionFailed')) : undefined,
+      executionErrorDetail: undefined,
       // 运行级终态（完成/失败/取消）收敛时一并抹掉实时进度与中间帧地址：
       // 失败与取消必须正确清理，不能让中间帧留在最终产物位置。
       ...progressClearPatch(),
@@ -352,6 +359,7 @@ export function dispatchExecutionEvent(
       writeNodeData(data.nodeId, {
         executionStatus: 'running',
         executionError: undefined,
+        executionErrorDetail: undefined,
         // 重跑同一节点时先抹掉上一轮的进度与中间帧，避免旧帧挂在新一轮上。
         ...progressClearPatch(),
       });
@@ -402,6 +410,7 @@ export function dispatchExecutionEvent(
       applyExecutionNodeOutput(data.nodeId, data.output ?? {}, {
         executionStatus: 'completed',
         executionError: undefined,
+        executionErrorDetail: undefined,
         taskId: 'exec-' + executionId,
         ...progressClearPatch(),
       });
@@ -418,9 +427,11 @@ export function dispatchExecutionEvent(
       exec.patchRun(executionId, {
         progress: { ...progress, running: Math.max(0, progress.running - 1) },
       });
+      const errorDetail = normalizeGenerationErrorDetail(data.errorDetail);
       writeNodeData(data.nodeId, {
         executionStatus: 'error',
         executionError: data.error ?? t('error.nodeExecutionFailed'),
+        executionErrorDetail: errorDetail,
         ...progressClearPatch(),
       });
       break;
@@ -434,6 +445,7 @@ export function dispatchExecutionEvent(
       writeNodeData(data.nodeId, {
         executionStatus: 'skipped',
         executionError: undefined,
+        executionErrorDetail: undefined,
         ...progressClearPatch(),
       });
       break;
@@ -665,7 +677,12 @@ export function useExecutionController(
         durationMs: hostDurationMs,
       });
       const patch: Record<string, unknown> = { executionStatus: state.status };
-      if (state.status === 'error' && state.error) patch.executionError = state.error;
+      if (state.status === 'error' && state.error) {
+        patch.executionError = state.error;
+        patch.executionErrorDetail = normalizeGenerationErrorDetail(state.errorDetail);
+      } else {
+        patch.executionErrorDetail = undefined;
+      }
       // 终态快照回填：实时进度与中间帧地址是瞬态数据，快照里本就不含，回填时
       // 必须清掉——否则重新订阅后终态节点会挂着上一轮的中间帧。
       if (state.status === 'completed' || state.status === 'error' || state.status === 'skipped') {
@@ -752,6 +769,7 @@ export function useExecutionController(
           writeNodeData(opts.nodeIds[0], {
             executionStatus: 'pending',
             executionError: undefined,
+            executionErrorDetail: undefined,
           });
         }
         subscribe(result.body.execution.id);

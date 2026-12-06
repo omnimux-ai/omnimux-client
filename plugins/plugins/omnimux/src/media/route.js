@@ -1,5 +1,7 @@
 import { OmnimuxError } from './errors.js'
+import { attachGenerationErrorDetail, buildHubGenerationErrorDetail } from './generation-error-detail.js'
 import { resolveCurrentSnapshot } from '../catalog/cloud/current.js'
+import { getRuntimeContractIndex } from '../catalog/runtime-index.js'
 import { findSnapshotModel } from '../catalog/cloud/view.js'
 import { effectiveVideoRequestedGroup } from '../catalog/serving/channel-groups.js'
 import {
@@ -161,11 +163,26 @@ export function resolveMediaRoute(capability, request, media, env = process.env,
   const allowedGroups = hasAllowedIntent ? request.allowedGroups : undefined
   const callerIntent = Boolean(requestedGroup || hasAllowedIntent || explicitStrategy)
   const catalogModel = providerId === 'omnimux' ? findSnapshotModel(snapshot, modelId) : undefined
+  const throwUnknownGroup = (message, groupValue) => {
+    const err = new OmnimuxError('unknown-group', message)
+    const contractModel = providerId === 'omnimux'
+      ? getRuntimeContractIndex({ snapshot }).index.get(modelId)
+      : undefined
+    const detail = buildHubGenerationErrorDetail({
+      code: 'unknown-group',
+      modelId,
+      group: groupValue,
+      operation: typeof request.operation === 'string' ? request.operation : undefined,
+      contractModel,
+      channelGroups: providerId === 'omnimux' ? getModelChannelGroups(modelId, snapshot) : [],
+    })
+    throw attachGenerationErrorDetail(err, detail)
+  }
   const isCollect = [request.taskId, request.taskRef].some((id) => typeof id === 'string' && id.trim())
   const effective = capability === 'video' && !isCollect ? catalogModel?.effectiveVideo : undefined
   const effectiveGroup = effective ? effectiveVideoRequestedGroup(request) : undefined
   if (effective && !effectiveGroup) {
-    throw new OmnimuxError('unknown-group', '请选择一条可用的视频线路并传入 group')
+    throwUnknownGroup('请选择一条可用的视频线路并传入 group', requestedGroup)
   }
 
   const hasPublishedDefault = Object.hasOwn(catalogModel ?? {}, 'defaultGroup')
@@ -201,8 +218,11 @@ export function resolveMediaRoute(capability, request, media, env = process.env,
   if (!lineSelectionRequired && hasRoutingIntent && plan.candidates.length === 0) {
     // Fail closed: an empty plan means every requested channel was excluded or
     // unknown. Falling back to the bare model would silently widen the pool.
-    const detail = plan.unresolvedGroups.length > 0 ? plan.unresolvedGroups.join(', ') : 'no enabled channel group'
-    throw new OmnimuxError('unknown-group', `所选渠道分组不可用于 ${modelId}（${detail}）`)
+    const detailText = plan.unresolvedGroups.length > 0 ? plan.unresolvedGroups.join(', ') : 'no enabled channel group'
+    throwUnknownGroup(
+      `所选渠道分组不可用于 ${modelId}（${detailText}）`,
+      effectiveGroup ?? requestedGroup ?? plan.unresolvedGroups[0],
+    )
   }
 
   const apiKey = readProviderKey(providerId, row.apiKeyEnv, row.apiKey, env)

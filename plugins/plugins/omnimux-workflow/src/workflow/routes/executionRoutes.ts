@@ -179,6 +179,7 @@ export function createExecutionRoutes(opts: {
                 reasonCode: readiness.reasonCode,
                 nodeId: readiness.nodeId,
                 message: readiness.message,
+                ...(readiness.errorDetail ? { errorDetail: readiness.errorDetail } : {}),
               },
             };
           }

@@ -12,6 +12,7 @@
  */
 
 import type { MaterialType } from '../canvasTypes.ts';
+import type { GenerationErrorDetail } from '../api.ts';
 import type { SlotBindings, SlotConflict } from './feedSlot/types.ts';
 import {
   type MaterialTool,
@@ -110,6 +111,8 @@ export interface MaterialNodeData {
   isMissing?: boolean;
   taskId?: string;
   errorMessage?: string;
+  /** Structured generation failure metadata (transient runtime state). */
+  executionErrorDetail?: GenerationErrorDetail;
   generatedContent?: string;
   /** Raw UTF-8 text of an imported JSON document (Issue #27). */
   documentText?: string;

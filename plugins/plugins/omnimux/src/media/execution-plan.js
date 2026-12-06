@@ -1,10 +1,35 @@
-import { parseModelAndGroup, resolveRequestChannelIntent, resolveChannelPlan } from '../catalog/serving/channel-groups.js'
+import {
+  getModelChannelGroups,
+  parseModelAndGroup,
+  resolveChannelPlan,
+  resolveRequestChannelIntent,
+} from '../catalog/serving/channel-groups.js'
 import { resolveCurrentSnapshot } from '../catalog/cloud/current.js'
+import { getRuntimeContractIndex } from '../catalog/runtime-index.js'
 import { DEFAULT_MEDIA } from './route.js'
 import { findMediaModel } from './catalog.js'
 import { resolveScenarioChoice, assertScenarioRequestIntent } from '../settings/runtime-mode.js'
 import { OmnimuxError } from './errors.js'
+import { attachGenerationErrorDetail, buildHubGenerationErrorDetail } from './generation-error-detail.js'
 import { buildModelCatalog } from '../catalog/list.js'
+
+function throwUnknownGroup(message, req, snapshot, fallbackGroup) {
+  const err = new OmnimuxError('unknown-group', message)
+  const parsed = parseModelAndGroup(req?.model)
+  const modelId = parsed.modelId
+  if (!modelId) throw err
+  const groupValue = (typeof req?.group === 'string' && req.group.trim()) || parsed.group || fallbackGroup
+  const contractModel = getRuntimeContractIndex({ snapshot }).index.get(modelId)
+  const detail = buildHubGenerationErrorDetail({
+    code: 'unknown-group',
+    modelId,
+    group: groupValue,
+    operation: typeof req?.operation === 'string' ? req.operation : undefined,
+    contractModel,
+    channelGroups: getModelChannelGroups(modelId, snapshot),
+  })
+  throw attachGenerationErrorDetail(err, detail)
+}
 
 /** @typedef {{modelId:string, channelIntent:object, isOfficialRequest:boolean, isOfficialBypass:boolean, isTaskCollect:boolean, isByok:boolean, requireListed:boolean, finalReq:object}} RouteDecision */
 
@@ -32,16 +57,16 @@ export function resolveExecutionPlan({ kind, req, current, media, env }) {
   const explicitProvider = typeof req.provider === 'string' ? req.provider.trim().toLowerCase() : ''
   const target = channelIntent.requestedChannel || channelIntent.effectiveChannel
   if (target && !channelIntent.isByokChannel && !channelIntent.isOfficialChannel) {
-    throw new OmnimuxError('unknown-group', '所选媒体渠道不可用')
+    throwUnknownGroup('所选媒体渠道不可用', req, snapshot, target)
   }
   const explicitOfficial = channelIntent.isOfficialChannel || explicitProvider === 'omnimux'
     || Boolean(requestModelId && findMediaModel(kind, requestModelId) && !target && !explicitProvider)
   if (channelIntent.isOfficialChannel && target && requestModelId) {
     const lines = resolveChannelPlan(req.model, { group: req.group, allowedGroups: req.allowedGroups, snapshot })
-    if (!lines.candidates.length) throw new OmnimuxError('unknown-group', '所选线路尚未配置或已停用')
+    if (!lines.candidates.length) throwUnknownGroup('所选线路尚未配置或已停用', req, snapshot, target)
   }
   const explicitByok = channelIntent.isByokChannel || (explicitProvider && explicitProvider !== 'omnimux')
-  if (explicitByok && explicitOfficial) throw new OmnimuxError('unknown-group', '所选媒体渠道相互冲突')
+  if (explicitByok && explicitOfficial) throwUnknownGroup('所选媒体渠道相互冲突', req, snapshot, target)
   const provider = channelIntent.byokProvider || explicitProvider
   const settings = explicitOfficial || explicitByok
     ? { ...current, scenarioBindings: { ...current?.scenarioBindings,

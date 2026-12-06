@@ -585,6 +585,41 @@ export interface ExecutionSummaryDto {
   request?: ExecutionRequestMeta;
 }
 
+/** Operation entry surfaced inside structured generation error metadata. */
+export interface GenerationErrorOperationDto {
+  id: string;
+  label: string;
+  labelEn?: string;
+}
+
+/** Candidate channel group suggestion with real gateway pricing & operations. */
+export interface GenerationErrorSuggestedGroupDto {
+  id: string;
+  label: string;
+  wireGroup?: string;
+  badge?: string;
+  default?: boolean;
+  pricing?: CatalogChannelGroupPricingDto;
+  supportedOperations?: GenerationErrorOperationDto[];
+}
+
+/**
+ * Structured generation error payload (Issue 708).
+ * Carried on SeamGatewayError.details, ExecutionContext snapshots/SSE,
+ * workflow_run summaries, and canvas MaterialNode failure cards.
+ */
+export interface GenerationErrorDetail {
+  code?: string;
+  model?: string;
+  group?: string;
+  groupLabel?: string;
+  operation?: string;
+  operationLabel?: string;
+  supportedOperations?: GenerationErrorOperationDto[];
+  suggestedGroups?: GenerationErrorSuggestedGroupDto[];
+  pricing?: CatalogChannelGroupPricingDto;
+}
+
 /** GET /executions/:id response (status snapshot; SSE missed-event backfill). */
 export interface ExecutionSnapshotDto {
   id: string;
@@ -594,6 +629,7 @@ export interface ExecutionSnapshotDto {
   startedAt: number | null;
   completedAt: number | null;
   error: string | null;
+  errorDetail?: GenerationErrorDetail;
   totalNodes: number;
   completedNodes: number;
   progress: {
@@ -605,7 +641,13 @@ export interface ExecutionSnapshotDto {
   };
   nodeStates: Record<
     string,
-    { status: NodeExecutionApiStatus; startedAt: number | null; completedAt: number | null; error: string | null }
+    {
+      status: NodeExecutionApiStatus;
+      startedAt: number | null;
+      completedAt: number | null;
+      error: string | null;
+      errorDetail?: GenerationErrorDetail;
+    }
   >;
   nodeOutputs: Record<string, unknown>;
   mediaAssets: Record<string, Array<Record<string, unknown>>>;
