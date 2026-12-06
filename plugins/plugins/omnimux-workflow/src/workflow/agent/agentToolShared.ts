@@ -66,6 +66,8 @@ export interface WorkflowAgentDeps {
   directorHost?: import('../director/directorHost.ts').DirectorHost;
   directorOperations?: import('../director/directorOperations.ts').DirectorOperations;
   projectStore?: import('../../projects/ProjectStore.ts').ProjectStore;
+  assetsStore?: import('../workspace/ProjectAssetsStore.ts').ProjectAssetsStore;
+  fetchLibraryDetail?: import('../workspace/ProjectAssetsStore.ts').FetchLibraryDetail;
   resolveSessionWorkspaceDir?: (sessionId: string) => string | undefined;
   executionManager: ExecutionManager;
   /** Plugin media root (absolute) — resolves media URLs to local paths. */
@@ -372,6 +374,8 @@ export type WorkspaceResolutionSource =
 export interface ResolveWorkspaceOptions {
   getActiveView?: WorkbenchMailboxSeat['getActiveView'];
   projectStore?: import('../../projects/ProjectStore.ts').ProjectStore;
+  assetsStore?: import('../workspace/ProjectAssetsStore.ts').ProjectAssetsStore;
+  fetchLibraryDetail?: import('../workspace/ProjectAssetsStore.ts').FetchLibraryDetail;
   resolveSessionWorkspaceDir?: (sessionId: string) => string | undefined;
   sessionContext?: { sessionId?: string; workspaceDir?: string };
 }

@@ -14,7 +14,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -25,6 +25,8 @@ function makeHarness(options = {}) {
   const tools = [];
   const seats = {
     workbenchMailbox: options.workbenchMailbox,
+    assetLibrary: options.assetLibrary,
+    modelCatalog: options.modelCatalog,
   };
   const ctx = {
     tools: {
@@ -641,5 +643,235 @@ test('workflow_node_add defaults workspace from ui_context without workflow_list
   } finally {
     dispose();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('workflow_node_add (#706): source imports local/URL/project/library media, tool=import sets nodeKind=import, and non-text content fails', async () => {
+  const PNG_BYTES = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  ]);
+  const MP4_BYTES = Buffer.from([
+    0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70,
+    0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00,
+  ]);
+  const MP3_BYTES = Buffer.from([
+    0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x21, 0x54, 0x49, 0x54, 0x32,
+  ]);
+  const SVG_BYTES = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>', 'utf8');
+
+  const srcDir = mkdtempSync(join(tmpdir(), 'omnimux-node-add-src-'));
+  const pngPath = join(srcDir, 'ref.png');
+  const altPngPath = join(srcDir, 'alt-ref.png');
+  const mp4Path = join(srcDir, 'clip.mp4');
+  const mp3Path = join(srcDir, 'voice.mp3');
+  const svgPath = join(srcDir, 'bad.svg');
+  writeFileSync(pngPath, PNG_BYTES);
+  writeFileSync(altPngPath, PNG_BYTES);
+  writeFileSync(mp4Path, MP4_BYTES);
+  writeFileSync(mp3Path, MP3_BYTES);
+  writeFileSync(svgPath, SVG_BYTES);
+
+  const h = makeHarness({
+    assetLibrary: {
+      getAsset(id) {
+        if (id !== 'lib_pack') return null;
+        return {
+          id: 'lib_pack',
+          name: 'Ref Pack',
+          files: [
+            { id: 'f_png_1', real_path: pngPath, original_name: 'ref.png', kind: 'file', visible: true },
+            { id: 'f_png_2', real_path: altPngPath, original_name: 'alt-ref.png', kind: 'file', visible: true },
+            { id: 'f_mp4_1', real_path: mp4Path, original_name: 'clip.mp4', kind: 'file', visible: true },
+          ],
+        };
+      },
+      async saveTypedAsset() {
+        return { asset: null };
+      },
+    },
+  });
+
+  try {
+    const created = await h.tool('workflow_create').execute({ name: '导入测试画布' });
+    const wsId = created.workspace.id;
+    bindProject(h, wsId);
+
+    // 1. Non-text content MUST error with invalid-args (never silently ignored)
+    for (const badType of ['image', 'video', 'audio']) {
+      const badContent = await h.tool('workflow_node_add').execute({
+        workspace_id: wsId,
+        material_type: badType,
+        content: 'should fail',
+      });
+      assert.equal(badContent.error, 'invalid-args', badType);
+    }
+    assert.equal((await h.tool('workflow_snapshot').execute({ workspace_id: wsId })).summary.nodeCount, 0);
+
+    // 2. tool: 'import' without source sets nodeKind: 'import' and status: 'empty'
+    const emptyImport = await h.tool('workflow_node_add').execute({
+      workspace_id: wsId,
+      material_type: 'image',
+      tool: 'import',
+    });
+    assert.equal(emptyImport.error, undefined);
+    assert.equal(emptyImport.node.data.nodeKind, 'import');
+    assert.equal(emptyImport.node.data.selectedTool, 'import');
+    assert.equal(emptyImport.node.data.status, 'empty');
+
+    // 3. Local path source (image / video / audio)
+    const imgLocal = await h.tool('workflow_node_add').execute({
+      workspace_id: wsId,
+      material_type: 'image',
+      source: { path: pngPath },
+      label: '首帧图',
+    });
+    assert.equal(imgLocal.error, undefined, JSON.stringify(imgLocal));
+    assert.equal(imgLocal.node.data.nodeKind, 'import');
+    assert.equal(imgLocal.node.data.selectedTool, 'import');
+    assert.equal(imgLocal.node.data.status, 'ready');
+    assert.equal(imgLocal.node.data.label, '首帧图');
+    assert.equal(imgLocal.node.data.mimeType, 'image/png');
+    assert.equal(imgLocal.node.data.sizeBytes, PNG_BYTES.length);
+    assert.equal(imgLocal.node.data.fileSize, PNG_BYTES.length);
+    assert.match(imgLocal.node.data.mediaUrl, /^\/omnimux-workflow\/api\/local-file\?path=/);
+    assert.equal(imgLocal.node.data.mediaAssets[0].type, 'image');
+    assert.equal(imgLocal.node.data.mediaAssets[0].mimeType, 'image/png');
+    assert.equal(imgLocal.node.data.mediaAssets[0].sizeBytes, PNG_BYTES.length);
+
+    const vidLocal = await h.tool('workflow_node_add').execute({
+      workspace_id: wsId,
+      material_type: 'video',
+      source: mp4Path,
+    });
+    assert.equal(vidLocal.error, undefined);
+    assert.equal(vidLocal.node.data.nodeKind, 'import');
+    assert.equal(vidLocal.node.data.mimeType, 'video/mp4');
+    assert.equal(vidLocal.node.data.sizeBytes, MP4_BYTES.length);
+
+    const audLocal = await h.tool('workflow_node_add').execute({
+      workspace_id: wsId,
+      material_type: 'audio',
+      source: { path: mp3Path },
+    });
+    assert.equal(audLocal.error, undefined);
+    assert.equal(audLocal.node.data.nodeKind, 'import');
+    assert.equal(audLocal.node.data.mimeType, 'audio/mpeg');
+    assert.equal(audLocal.node.data.sizeBytes, MP3_BYTES.length);
+
+    // 4. Connect imported image to downstream image-to-image node and run end-to-end
+    const genImg = await h.tool('workflow_node_add').execute({
+      workspace_id: wsId,
+      material_type: 'image',
+      tool: 'image-to-image',
+      prompt: '增强光照细节',
+    });
+    assert.equal(genImg.error, undefined);
+    const connected = await h.tool('workflow_connect').execute({
+      workspace_id: wsId,
+      source: imgLocal.node.id,
+      target: genImg.node.id,
+    });
+    assert.equal(connected.error, undefined, JSON.stringify(connected));
+    const run = await h.tool('workflow_run').execute({
+      workspace_id: wsId,
+      mode: 'subset',
+      node_ids: [genImg.node.id],
+      wait: true,
+      timeout_ms: 10_000,
+    });
+    assert.equal(run.status, 'completed', JSON.stringify(run));
+    assert.ok(run.nodes.every((row) => row.status === 'completed'));
+
+    // 5. Public HTTPS URL source
+    const imgUrl = await h.tool('workflow_node_add').execute({
+      workspace_id: wsId,
+      material_type: 'image',
+      source: { url: 'https://cdn.example.com/scene.png' },
+    });
+    assert.equal(imgUrl.error, undefined);
+    assert.equal(imgUrl.node.data.nodeKind, 'import');
+    assert.equal(imgUrl.node.data.mediaUrl, 'https://cdn.example.com/scene.png');
+    assert.equal(imgUrl.node.data.mimeType, 'image/png');
+    assert.equal(imgUrl.node.data.mediaAssets[0].url, 'https://cdn.example.com/scene.png');
+
+    // 6. Project assetId source
+    const projectAssets = host.createProjectAssetsStore({
+      workspacesDir: join(h.dir, 'workspaces'),
+      resolveProjectRoot: (id) => host.createProjectStore({ libraryRoot: h.libraryRoot }).findByCanvasWorkspaceId(id),
+    });
+    const doc = await projectAssets.ingest(wsId, { paths: [pngPath] });
+    const ingestedItem = doc.items.find((row) => row.name === 'ref.png');
+    assert.ok(ingestedItem?.id);
+    const projectAssetId = ingestedItem.id;
+    const imgProject = await h.tool('workflow_node_add').execute({
+      workspace_id: wsId,
+      material_type: 'image',
+      source: { assetId: projectAssetId },
+    });
+    assert.equal(imgProject.error, undefined, JSON.stringify(imgProject));
+    assert.equal(imgProject.node.data.nodeKind, 'import');
+    assert.equal(imgProject.node.data.assetId, projectAssetId);
+    assert.equal(imgProject.node.data.relativePath, ingestedItem.relative_path);
+    assert.equal(imgProject.node.data.mimeType, 'image/png');
+    assert.equal(imgProject.node.data.sizeBytes, PNG_BYTES.length);
+    assert.ok(imgProject.node.data.mediaUrl.includes(`/api/workspaces/${wsId}/file?rel=`));
+
+    // 7. Global assetLibrary assetId + fileId (and ambiguous rejection without fileId)
+    const ambiguous = await h.tool('workflow_node_add').execute({
+      workspace_id: wsId,
+      material_type: 'image',
+      source: { assetId: 'lib_pack' },
+    });
+    assert.equal(ambiguous.error, 'ambiguous-asset');
+
+    const imgLib = await h.tool('workflow_node_add').execute({
+      workspace_id: wsId,
+      material_type: 'image',
+      source: { assetId: 'lib_pack', fileId: 'f_png_2' },
+    });
+    assert.equal(imgLib.error, undefined, JSON.stringify(imgLib));
+    assert.equal(imgLib.node.data.nodeKind, 'import');
+    assert.equal(imgLib.node.data.assetId, 'lib_pack');
+    assert.equal(imgLib.node.data.fileId, 'f_png_2');
+    assert.equal(imgLib.node.data.mimeType, 'image/png');
+
+    // 8. Validation rejections
+    assert.equal((await h.tool('workflow_node_add').execute({
+      workspace_id: wsId,
+      material_type: 'text',
+      source: { path: pngPath },
+    })).error, 'invalid-args');
+    assert.equal((await h.tool('workflow_node_add').execute({
+      workspace_id: wsId,
+      material_type: 'image',
+      tool: 'text-to-image',
+      source: { path: pngPath },
+    })).error, 'invalid-args');
+    assert.equal((await h.tool('workflow_node_add').execute({
+      workspace_id: wsId,
+      material_type: 'image',
+      prompt: 'conflict',
+      source: { path: pngPath },
+    })).error, 'invalid-args');
+    assert.equal((await h.tool('workflow_node_add').execute({
+      workspace_id: wsId,
+      material_type: 'image',
+      source: { path: svgPath },
+    })).error, 'unsupported-media');
+    assert.equal((await h.tool('workflow_node_add').execute({
+      workspace_id: wsId,
+      material_type: 'image',
+      source: { path: mp4Path },
+    })).error, 'invalid-args');
+    assert.equal((await h.tool('workflow_node_add').execute({
+      workspace_id: wsId,
+      material_type: 'image',
+      source: { url: 'blob:https://example.com/1' },
+    })).error, 'invalid-args');
+  } finally {
+    h.cleanup();
+    rmSync(srcDir, { recursive: true, force: true });
   }
 });

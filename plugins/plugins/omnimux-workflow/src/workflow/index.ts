@@ -324,6 +324,8 @@ export function mountWorkflowHost(ctx: HostContext, opts: MountWorkflowHostOptio
           directorHost,
           directorOperations,
           projectStore,
+          assetsStore,
+          fetchLibraryDetail: libraryHttp.fetchLibraryDetail,
           resolveSessionWorkspaceDir: readSessionWorkspaceDir,
           resolveProjectFile: (workspaceId, relativePath) => assetsStore.resolveProjectFile(workspaceId, relativePath),
           executionManager,
