@@ -39,3 +39,15 @@
 2. 主机侧未调用 `setLineConstraintResolver` 时，非托管模型 `constraints.operations` 在 `narrowCatalogByRouting` 中失效。
 3. 界面未展示“当前线路支持的生成方式”清单，或点击清单中的受支持生成方式后未能清除标红并恢复生成按钮。
 4. 可执行验证命令：`corepack pnpm --dir plugins --filter omnimux-workflow run build`、`corepack pnpm --dir plugins --filter omnimux-workflow run typecheck`、`corepack pnpm --dir plugins --filter omnimux-workflow test`、`corepack pnpm --dir plugins run lint:i18n`、`corepack pnpm --dir plugins run verify:tools`、`node scripts/workspace-check.mjs --check`。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux-workflow/src/shared/graph/catalogReconcile.test.mjs` :: `retains the retired-line draft when the default is missing or lacks required parameter choices`
+  - 原断言：`assert.deepEqual(next.nodes[1].data, node.data)` 要求整包 `node.data`（含未更新的旧 `compat` 字段）与输入节点逐字相等。
+  - 必须改的理由：`#707` 要求 `keepUnresolvedVisualDraft` 早返回路径在保留用户草稿的同时立即刷新 `data.compat`（将过期兼容态收敛为 `status: 'configuration_error'`、`readyToSubmit: false`、`reasonCodes: ['line_selection_required']`），否则画布节点会残留过期可提交状态。
+  - 新期望与证据：解构剥离 `compat` 后断言 `assert.deepEqual(draft, node.data)`（保留全部草稿、参数与槽位绑定），并显式断言 `compat.status === 'configuration_error'`、`compat.readyToSubmit === false` 与 `reasonCodes` 深等 `['line_selection_required']`；`catalogReconcile.test.mjs` 与全量 `omnimux-workflow` 测试实跑通过。
+
+- `plugins/plugins/omnimux-workflow/src/shared/graph/catalogReconcile.test.mjs` :: `does not reinterpret a quoted managed route as legacy when its variant catalog disappears`
+  - 原断言：`assert.deepEqual(result.nodes[0].data, node.data)` 要求整包 `node.data` 与输入节点逐字相等。
+  - 必须改的理由：`#707` 要求托管模型缺少 `effectiveVideoVersion` 进入 `keepUnresolvedVisualDraft` 时同步刷新 `data.compat`（`status: 'configuration_error'`、`readyToSubmit: false`、`reasonCodes: ['line_selection_required']`），避免画布继续显示旧可提交态。
+  - 新期望与证据：解构剥离 `compat` 后断言 `assert.deepEqual(draft, node.data)` 保留原草稿与参数，并显式断言刷新后的 `compat` 阻断提交；`catalogReconcile.test.mjs` 与全量 `omnimux-workflow` 测试实跑通过。
