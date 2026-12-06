@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   Badge,
   Button,
@@ -11,7 +11,9 @@ import {
   StatBar,
 } from 'dsh-ui-kit'
 import { api } from './api.js'
-import { SOCIAL_PLATFORMS } from './platforms.js'
+import { PlatformGlyph, resolvePlatformInfo, SOCIAL_PLATFORMS } from './platforms.js'
+import { clampPublishOptionsForPlatform, formatFileSize, getPlatformPublishCapability } from './publish-capabilities.js'
+import { PublishComposer } from './PublishComposer.jsx'
 
 function taskStatusBadge(status, t) {
   switch (status) {
@@ -43,24 +45,34 @@ const VISIBILITY_LABEL_KEY = {
   unlisted: 'pubVisUnlisted',
 }
 
+function resolveInitialPlatform(accounts = []) {
+  const active = accounts.filter((a) => a.status !== 'archived')
+  if (active.some((a) => a.platform === 'tiktok') || active.length === 0) return 'tiktok'
+  return active[0].platform || 'tiktok'
+}
+
 export function PublishHubTab({
   accounts,
   publishRecords,
+  onOpenAccounts,
   t,
   notify,
   reloadAll,
 }) {
+  const [subTab, setSubTab] = useState(() => (publishRecords.length > 0 ? 'records' : 'compose'))
   const [search, setSearch] = useState('')
   const [platformFilter, setPlatformFilter] = useState('all')
   const [statusFilter, setStatusFilter] = useState('all')
-  const [createOpen, setCreateOpen] = useState(false)
-  const [platform, setPlatform] = useState('tiktok')
+
+  const [platform, setPlatform] = useState(() => resolveInitialPlatform(accounts))
+  const [mode, setMode] = useState(() => getPlatformPublishCapability(resolveInitialPlatform(accounts)).defaultMode)
+  const [visibility, setVisibility] = useState(() => getPlatformPublishCapability(resolveInitialPlatform(accounts)).visibilities[0])
+  const [headless, setHeadless] = useState(true)
   const [title, setTitle] = useState('')
   const [caption, setCaption] = useState('')
-  const [tagsText, setTagsText] = useState('')
-  const [mediaPath, setMediaPath] = useState('')
-  const [visibility, setVisibility] = useState('public')
-  const [headless, setHeadless] = useState(true)
+  const [tags, setTags] = useState([])
+  const [mediaItems, setMediaItems] = useState([])
+  const [uploadingMedia, setUploadingMedia] = useState(false)
   const [selectedAccountIds, setSelectedAccountIds] = useState([])
   const [busyKey, setBusyKey] = useState(null)
 
@@ -69,6 +81,28 @@ export function PublishHubTab({
   const [verifyTarget, setVerifyTarget] = useState(null)
   const [verifyReason, setVerifyReason] = useState('')
   const [deleteTargetId, setDeleteTargetId] = useState(null)
+
+  useEffect(() => {
+    const validIds = new Set(accounts.filter((a) => a.platform === platform && a.status !== 'archived').map((a) => a.id))
+    setSelectedAccountIds((prev) => prev.filter((id) => validIds.has(id)))
+  }, [accounts, platform])
+
+  const handlePlatformChange = (nextPlatform) => {
+    setPlatform(nextPlatform)
+    const clamped = clampPublishOptionsForPlatform(nextPlatform, {
+      mode,
+      visibility,
+      hasMedia: mediaItems.length > 0,
+    })
+    setMode(clamped.mode)
+    setVisibility(clamped.visibility)
+    const matching = accounts.filter((a) => a.platform === nextPlatform && a.status !== 'archived')
+    setSelectedAccountIds(matching.length === 1 ? [matching[0].id] : [])
+  }
+
+  const handleModeChange = (nextMode) => {
+    setMode(nextMode)
+  }
 
   const filteredRecords = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -123,13 +157,7 @@ export function PublishHubTab({
     { value: 'published', label: t('pubStagePublished') },
     { value: 'failed', label: t('pubStageFailed') },
   ]
-  const visibilityOptions = [
-    { value: 'public', label: t('pubVisPublic') },
-    { value: 'friends', label: t('pubVisFriends') },
-    { value: 'private', label: t('pubVisPrivate') },
-    { value: 'unlisted', label: t('pubVisUnlisted') },
-  ]
-  const createPlatformOptions = SOCIAL_PLATFORMS.map((p) => ({ value: p.id, label: p.label }))
+
   const eligibleAccounts = useMemo(
     () => accounts.filter((a) => a.platform === platform && a.status !== 'archived'),
     [accounts, platform],
@@ -151,366 +179,430 @@ export function PublishHubTab({
     }
   }
 
-  const buildDraftPayload = () => {
-    const tags = tagsText
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
-    return {
-      platform,
-      title: title.trim(),
-      caption: caption.trim(),
-      tags,
-      visibility,
-      headless,
-      autoClose: true,
-      mediaPaths: mediaPath.trim() ? [mediaPath.trim()] : [],
-      accountIds: selectedAccountIds,
+  const appendStagedItems = (items) => {
+    setMediaItems((prev) => {
+      const seen = new Set(prev.map((m) => m.sha256))
+      const next = mode === 'video' ? [] : [...prev]
+      for (const item of items) {
+        if (!item?.sha256) continue
+        if (mode !== 'video' && seen.has(item.sha256)) continue
+        seen.add(item.sha256)
+        next.push(item)
+      }
+      return next
+    })
+  }
+
+  const handleStageLocalPaths = async (paths = []) => {
+    setUploadingMedia(true)
+    try {
+      const stagedList = []
+      for (const sourcePath of paths) {
+        const res = await api.stagePublishMedia({ sourcePath })
+        if (res?.media) {
+          stagedList.push({
+            ...res.media,
+            previewUrl: api.publishMediaUrl(res.media.sha256),
+          })
+        }
+      }
+      appendStagedItems(stagedList)
+    } catch (err) {
+      notify(err instanceof Error ? err.message : t('errorOperation'), true)
+    } finally {
+      setUploadingMedia(false)
     }
   }
 
-  const resetDraftForm = () => {
-    setCreateOpen(false)
+  const handleUploadWebFiles = async (fileList) => {
+    const files = Array.from(fileList || [])
+    if (files.length === 0) return
+    setUploadingMedia(true)
+    try {
+      const uploadedList = []
+      for (const file of files) {
+        const res = await api.uploadPublishMedia(file)
+        if (res?.media) {
+          uploadedList.push({
+            ...res.media,
+            fileName: res.media.fileName || file.name,
+            previewUrl: api.publishMediaUrl(res.media.sha256),
+          })
+        }
+      }
+      appendStagedItems(uploadedList)
+    } catch (err) {
+      notify(err instanceof Error ? err.message : t('errorOperation'), true)
+    } finally {
+      setUploadingMedia(false)
+    }
+  }
+
+  const handleRemoveMediaItem = (idx) => {
+    setMediaItems((prev) => prev.filter((_, i) => i !== idx))
+  }
+
+  const handleMoveMediaItem = (idx, delta) => {
+    setMediaItems((prev) => {
+      const target = idx + delta
+      if (target < 0 || target >= prev.length) return prev
+      const copy = [...prev]
+      const temp = copy[idx]
+      copy[idx] = copy[target]
+      copy[target] = temp
+      return copy
+    })
+  }
+
+  const buildDraftPayload = () => ({
+    platform,
+    mode,
+    title: title.trim(),
+    caption: caption.trim(),
+    tags: tags.map((tag) => tag.trim()).filter(Boolean),
+    visibility,
+    headless,
+    autoClose: true,
+    mediaHashes: mode === 'text' ? [] : mediaItems.map((m) => m.sha256).filter(Boolean),
+    accountIds: selectedAccountIds,
+  })
+
+  const resetDraftForm = ({ toRecords = true } = {}) => {
     setTitle('')
     setCaption('')
-    setTagsText('')
-    setMediaPath('')
-    setVisibility('public')
-    setHeadless(true)
+    setTags([])
+    setMediaItems([])
     setSelectedAccountIds([])
+    if (toRecords && publishRecords.length > 0) {
+      setSubTab('records')
+    }
   }
 
   const handleCreateDraft = async () => {
     const payload = buildDraftPayload()
     await runOp('create-draft', async () => {
       await api.createPublishDraft(payload)
-      resetDraftForm()
+      setTitle('')
+      setCaption('')
+      setTags([])
+      setMediaItems([])
+      setSelectedAccountIds([])
+      setSubTab('records')
     })
   }
 
   const canCreate = (title.trim().length > 0 || caption.trim().length > 0) && selectedAccountIds.length > 0
 
+  const selectedAccountHandles = useMemo(
+    () => accounts.filter((a) => selectedAccountIds.includes(a.id)).map((a) => a.handle),
+    [accounts, selectedAccountIds],
+  )
+
   return (
     <>
-      <StatBar items={stats} />
+      <div className="omnimux-social-pub-subbar">
+        <div className="omnimux-social-pub-subtabs" role="tablist" aria-label={t('tabPublish')}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'compose'}
+            className="omnimux-social-pub-subtab"
+            data-active={subTab === 'compose' ? 'true' : 'false'}
+            onClick={() => setSubTab('compose')}
+          >
+            {t('pubSubTabCompose')}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'records'}
+            className="omnimux-social-pub-subtab"
+            data-active={subTab === 'records' ? 'true' : 'false'}
+            onClick={() => setSubTab('records')}
+          >
+            <span>{t('pubSubTabRecords')}</span>
+            {publishRecords.length > 0 && (
+              <span className="omnimux-social-pub-subcount">{publishRecords.length}</span>
+            )}
+          </button>
+        </div>
+      </div>
 
-      <FilterBar
-        className="omnimux-social-filterbar"
-        search={
-          <SearchField
-            value={search}
-            placeholder={t('pubSearchPlaceholder')}
-            onValueChange={setSearch}
-          />
-        }
-        filters={
-          <>
-            <DropdownSelect
-              value={platformFilter}
-              options={platformOptions}
-              onChange={setPlatformFilter}
-              aria-label={t('colPlatform')}
-            />
-            <DropdownSelect
-              value={statusFilter}
-              options={statusOptions}
-              onChange={setStatusFilter}
-              aria-label={t('colStatus')}
-            />
-          </>
-        }
-        actions={
-          <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
-            {t('pubAddDraft')}
-          </Button>
-        }
-      />
-
-      {filteredRecords.length === 0 ? (
-        <EmptyState
-          title={t('pubEmptyTitle')}
-          description={t('pubEmptyDesc')}
-          action={
-            <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
-              {t('pubAddDraft')}
-            </Button>
-          }
+      {subTab === 'compose' ? (
+        <PublishComposer
+          accounts={accounts}
+          platform={platform}
+          onPlatformChange={handlePlatformChange}
+          selectedAccountIds={selectedAccountIds}
+          onToggleAccount={toggleAccount}
+          onSelectAllAccounts={() => setSelectedAccountIds(eligibleAccounts.map((a) => a.id))}
+          onClearAccounts={() => setSelectedAccountIds([])}
+          mode={mode}
+          onModeChange={handleModeChange}
+          title={title}
+          onTitleChange={setTitle}
+          caption={caption}
+          onCaptionChange={setCaption}
+          tags={tags}
+          onTagsChange={setTags}
+          visibility={visibility}
+          onVisibilityChange={setVisibility}
+          headless={headless}
+          onHeadlessChange={setHeadless}
+          mediaItems={mediaItems}
+          onStageLocalPaths={handleStageLocalPaths}
+          onUploadWebFiles={handleUploadWebFiles}
+          onRemoveMediaItem={handleRemoveMediaItem}
+          onMoveMediaItem={handleMoveMediaItem}
+          uploadingMedia={uploadingMedia}
+          onOpenAccounts={onOpenAccounts}
+          onCancel={() => resetDraftForm({ toRecords: true })}
+          onSaveDraft={handleCreateDraft}
+          onPublishNow={() => {
+            const payload = buildDraftPayload()
+            setConfirmNowTarget({
+              mode: 'create',
+              payload,
+              summary: {
+                platformLabel: resolvePlatformInfo(platform).label,
+                handles: selectedAccountHandles.join('、'),
+                visibilityLabel: t(VISIBILITY_LABEL_KEY[visibility] || 'pubVisPublic'),
+                executionLabel: headless ? t('pubHeadlessOn') : t('pubHeadlessOff'),
+              },
+            })
+          }}
+          canSubmit={canCreate}
+          busyKey={busyKey}
+          t={t}
         />
       ) : (
-        <div className="omnimux-social-item-list">
-          {filteredRecords.map((rec) => (
-            <div key={rec.id} className="omnimux-social-card">
-              <div className="omnimux-social-card-head">
-                <div className="omnimux-social-row">
-                  <Badge variant="neutral">{rec.platform}</Badge>
-                  <h2 className="omnimux-social-card-title">{rec.title}</h2>
-                  {taskStatusBadge(rec.status, t)}
-                  {rec.visibility && rec.visibility !== 'public' && (
-                    <Badge variant="info">{t(VISIBILITY_LABEL_KEY[rec.visibility] || 'pubVisPrivate')}</Badge>
-                  )}
-                </div>
-                <div className="omnimux-social-row">
-                  {(rec.tasks || []).some((tk) => tk.status === 'draft' || tk.status === 'failed') && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      loading={busyKey === `pre:${rec.id}`}
-                      onClick={() => runOp(`pre:${rec.id}`, () => api.preflightPublish(rec.id, {}))}
-                    >
-                      {t('pubRunPreflight')}
-                    </Button>
-                  )}
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setDeleteTargetId(rec.id)}
-                  >
-                    {t('pubDeleteDraft')}
-                  </Button>
-                </div>
-              </div>
+        <>
+          <StatBar items={stats} />
 
-              {rec.caption && <div className="omnimux-social-subline">{rec.caption}</div>}
+          <FilterBar
+            className="omnimux-social-filterbar"
+            search={
+              <SearchField
+                value={search}
+                placeholder={t('pubSearchPlaceholder')}
+                onValueChange={setSearch}
+              />
+            }
+            filters={
+              <>
+                <DropdownSelect
+                  value={platformFilter}
+                  options={platformOptions}
+                  onChange={setPlatformFilter}
+                  aria-label={t('colPlatform')}
+                />
+                <DropdownSelect
+                  value={statusFilter}
+                  options={statusOptions}
+                  onChange={setStatusFilter}
+                  aria-label={t('colStatus')}
+                />
+              </>
+            }
+            actions={
+              <Button variant="primary" size="sm" onClick={() => setSubTab('compose')}>
+                {t('pubAddDraft')}
+              </Button>
+            }
+          />
 
-              {Array.isArray(rec.media) && rec.media.length > 0 && (
-                <div className="omnimux-social-row">
-                  {rec.media.map((m) => (
-                    <Badge key={m.sha256} variant="neutral">
-                      {`${m.kind} ${m.sha256.slice(0, 10)}`}
-                    </Badge>
-                  ))}
-                </div>
-              )}
-
-              <div className="omnimux-social-item-list">
-                {(rec.tasks || []).map((task) => {
-                  const keyPrefix = `${rec.id}:${task.id}`
-                  return (
-                    <div key={task.id} className="omnimux-social-task-row">
-                      <div className="omnimux-social-notice-col">
-                        <div className="omnimux-social-row">
-                          <strong>{task.handle}</strong>
-                          {taskStatusBadge(task.status, t)}
-                          {task.exitKey && <Badge variant="neutral">{task.exitKey}</Badge>}
-                        </div>
-                        {task.message && <span className="omnimux-social-subline">{task.message}</span>}
-                      </div>
-
+          {filteredRecords.length === 0 ? (
+            <EmptyState
+              title={t('pubEmptyTitle')}
+              description={t('pubEmptyDesc')}
+              action={
+                <Button variant="primary" size="sm" onClick={() => setSubTab('compose')}>
+                  {t('pubAddDraft')}
+                </Button>
+              }
+            />
+          ) : (
+            <div className="omnimux-social-item-list">
+              {filteredRecords.map((rec) => {
+                const pInfo = resolvePlatformInfo(rec.platform)
+                return (
+                  <div key={rec.id} className="omnimux-social-card">
+                    <div className="omnimux-social-card-head">
                       <div className="omnimux-social-row">
-                        {(task.status === 'draft' || task.status === 'failed') && (
-                          <>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              loading={busyKey === `${keyPrefix}:pre`}
-                              onClick={() => runOp(`${keyPrefix}:pre`, () => api.preflightPublish(rec.id, { taskId: task.id }))}
-                            >
-                              {t('pubRunPreflight')}
-                            </Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              onClick={() => setConfirmNowTarget({ mode: 'record', recordId: rec.id, task })}
-                            >
-                              {t('pubNowBtn')}
-                            </Button>
-                          </>
+                        <Badge variant="neutral">
+                          <span className="omnimux-social-inline-val">
+                            <PlatformGlyph platform={pInfo.id} size={12} />
+                            <span>{pInfo.label}</span>
+                          </span>
+                        </Badge>
+                        <h2 className="omnimux-social-card-title">{rec.title}</h2>
+                        {taskStatusBadge(rec.status, t)}
+                        {rec.visibility && rec.visibility !== 'public' && (
+                          <Badge variant="info">{t(VISIBILITY_LABEL_KEY[rec.visibility] || 'pubVisPrivate')}</Badge>
                         )}
-                        {task.status === 'preflight' && (
-                          <>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              loading={busyKey === `${keyPrefix}:inject`}
-                              onClick={() => runOp(`${keyPrefix}:inject`, () => api.injectPublish(rec.id, { taskId: task.id }))}
-                            >
-                              {t('pubInjectStudio')}
-                            </Button>
-                            <Button
-                              variant="primary"
-                              size="sm"
-                              onClick={() => setConfirmNowTarget({ mode: 'record', recordId: rec.id, task })}
-                            >
-                              {t('pubNowBtn')}
-                            </Button>
-                          </>
-                        )}
-                        {task.status === 'awaiting_confirm' && (
+                      </div>
+                      <div className="omnimux-social-row">
+                        {(rec.tasks || []).some((tk) => tk.status === 'draft' || tk.status === 'failed') && (
                           <Button
-                            variant="primary"
+                            variant="outline"
                             size="sm"
-                            onClick={() => setConfirmPublishTarget({ recordId: rec.id, task })}
+                            loading={busyKey === `pre:${rec.id}`}
+                            onClick={() => runOp(`pre:${rec.id}`, () => api.preflightPublish(rec.id, {}))}
                           >
-                            {t('pubConfirmBtn')}
+                            {t('pubRunPreflight')}
                           </Button>
                         )}
-                        {task.status === 'needs_human_auth' && (
-                          <>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              loading={busyKey === `${keyPrefix}:open`}
-                              onClick={() => runOp(`${keyPrefix}:open`, () => api.launchAccountBrowser(task.accountId))}
-                            >
-                              {t('pubOpenWindow')}
-                            </Button>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              loading={busyKey === `${keyPrefix}:retry`}
-                              onClick={() => runOp(`${keyPrefix}:retry`, () => api.retryPublishTask(rec.id, { taskId: task.id }))}
-                            >
-                              {t('pubRetry')}
-                            </Button>
-                          </>
-                        )}
-                        {task.status === 'uncertain' && (
-                          <>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              loading={busyKey === `${keyPrefix}:open`}
-                              onClick={() => runOp(`${keyPrefix}:open`, () => api.launchAccountBrowser(task.accountId))}
-                            >
-                              {t('pubOpenWindow')}
-                            </Button>
-                            <Button
-                              variant="primary"
-                              size="sm"
-                              onClick={() => {
-                                setVerifyReason('')
-                                setVerifyTarget({ recordId: rec.id, task })
-                              }}
-                            >
-                              {t('pubVerifyUncertain')}
-                            </Button>
-                          </>
-                        )}
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setDeleteTargetId(rec.id)}
+                        >
+                          {t('pubDeleteDraft')}
+                        </Button>
                       </div>
                     </div>
-                  )
-                })}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
 
-      <ModalDialog
-        open={createOpen}
-        onClose={() => setCreateOpen(false)}
-        title={t('pubAddDraft')}
-        footer={
-          <div className="omnimux-social-row">
-            <Button variant="secondary" onClick={() => setCreateOpen(false)}>
-              {t('cancel')}
-            </Button>
-            <Button
-              variant="outline"
-              loading={busyKey === 'create-draft'}
-              disabled={!canCreate}
-              onClick={handleCreateDraft}
-            >
-              {t('pubSubmitCreate')}
-            </Button>
-            <Button
-              variant="primary"
-              disabled={!canCreate}
-              onClick={() => {
-                const payload = buildDraftPayload()
-                setConfirmNowTarget({ mode: 'create', payload })
-              }}
-            >
-              {t('pubNowBtn')}
-            </Button>
-          </div>
-        }
-      >
-        <div className="omnimux-social-kv-list">
-          <div className="omnimux-social-field-group">
-            <label className="omnimux-social-field-label">{t('fieldPlatform')}</label>
-            <DropdownSelect
-              value={platform}
-              options={createPlatformOptions}
-              onChange={(next) => {
-                setPlatform(next)
-                setSelectedAccountIds([])
-              }}
-              aria-label={t('fieldPlatform')}
-            />
-          </div>
-          <div className="omnimux-social-field-group">
-            <label className="omnimux-social-field-label">{t('pubFieldVisibility')}</label>
-            <DropdownSelect
-              value={visibility}
-              options={visibilityOptions}
-              onChange={setVisibility}
-              aria-label={t('pubFieldVisibility')}
-            />
-          </div>
-          <div className="omnimux-social-toolbar-row">
-            <span className="omnimux-social-field-label">{t('pubFieldHeadless')}</span>
-            <Button
-              variant={headless ? 'primary' : 'outline'}
-              size="sm"
-              role="switch"
-              aria-checked={headless}
-              onClick={() => setHeadless((prev) => !prev)}
-            >
-              {headless ? t('pubHeadlessOn') : t('pubHeadlessOff')}
-            </Button>
-          </div>
-          <InputField
-            label={t('pubFieldTitle')}
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-          />
-          <div className="omnimux-social-field-group">
-            <label className="omnimux-social-field-label" htmlFor="omx-pub-caption">{t('pubFieldCaption')}</label>
-            <textarea
-              id="omx-pub-caption"
-              className="omnimux-social-textarea"
-              value={caption}
-              onChange={(e) => setCaption(e.target.value)}
-            />
-          </div>
-          <InputField
-            label={t('pubFieldTags')}
-            value={tagsText}
-            onChange={(e) => setTagsText(e.target.value)}
-          />
-          <InputField
-            label={t('pubFieldMediaPath')}
-            value={mediaPath}
-            onChange={(e) => setMediaPath(e.target.value)}
-          />
-          <div className="omnimux-social-field-group">
-            <label className="omnimux-social-field-label">{t('pubFieldAccounts')}</label>
-            <div className="omnimux-social-item-list">
-              {eligibleAccounts.map((acc) => (
-                <label key={acc.id} className="omnimux-social-account-check">
-                  <span className="omnimux-social-row">
-                    <input
-                      type="checkbox"
-                      checked={selectedAccountIds.includes(acc.id)}
-                      onChange={() => toggleAccount(acc.id)}
-                    />
-                    <span>{acc.handle}</span>
-                  </span>
-                  <span className="omnimux-social-row">
-                    <Badge variant={acc.agent_usable ? 'success' : 'neutral'}>
-                      {acc.agent_usable ? t('agentUsableOn') : t('agentUsableOff')}
-                    </Badge>
-                    <Badge variant={acc.profileId ? 'info' : 'warning'}>
-                      {acc.profileName || acc.profileId || t('unassigned')}
-                    </Badge>
-                  </span>
-                </label>
-              ))}
+                    {rec.caption && <div className="omnimux-social-subline">{rec.caption}</div>}
+
+                    {Array.isArray(rec.media) && rec.media.length > 0 && (
+                      <div className="omnimux-social-record-media-row">
+                        {rec.media.map((m) => (
+                          <div key={m.sha256} className="omnimux-social-record-media-item">
+                            {m.kind === 'image' ? (
+                              <img
+                                className="omnimux-social-record-thumb"
+                                src={api.publishMediaUrl(m.sha256)}
+                                alt={m.fileName || m.sha256.slice(0, 10)}
+                              />
+                            ) : (
+                              <Badge variant="neutral">
+                                {`${t('pubModeVideo')} ${m.fileName || m.sha256.slice(0, 10)}`}
+                              </Badge>
+                            )}
+                            {m.bytes > 0 && (
+                              <span className="omnimux-social-subline">{formatFileSize(m.bytes)}</span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="omnimux-social-item-list">
+                      {(rec.tasks || []).map((task) => {
+                        const keyPrefix = `${rec.id}:${task.id}`
+                        return (
+                          <div key={task.id} className="omnimux-social-task-row">
+                            <div className="omnimux-social-notice-col">
+                              <div className="omnimux-social-row">
+                                <strong>{task.handle}</strong>
+                                {taskStatusBadge(task.status, t)}
+                                {task.exitKey && <Badge variant="neutral">{task.exitKey}</Badge>}
+                              </div>
+                              {task.message && <span className="omnimux-social-subline">{task.message}</span>}
+                            </div>
+
+                            <div className="omnimux-social-row">
+                              {(task.status === 'draft' || task.status === 'failed') && (
+                                <>
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    loading={busyKey === `${keyPrefix}:pre`}
+                                    onClick={() => runOp(`${keyPrefix}:pre`, () => api.preflightPublish(rec.id, { taskId: task.id }))}
+                                  >
+                                    {t('pubRunPreflight')}
+                                  </Button>
+                                  <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    onClick={() => setConfirmNowTarget({ mode: 'record', recordId: rec.id, task })}
+                                  >
+                                    {t('pubNowBtn')}
+                                  </Button>
+                                </>
+                              )}
+                              {task.status === 'preflight' && (
+                                <>
+                                  <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    loading={busyKey === `${keyPrefix}:inject`}
+                                    onClick={() => runOp(`${keyPrefix}:inject`, () => api.injectPublish(rec.id, { taskId: task.id }))}
+                                  >
+                                    {t('pubInjectStudio')}
+                                  </Button>
+                                  <Button
+                                    variant="primary"
+                                    size="sm"
+                                    onClick={() => setConfirmNowTarget({ mode: 'record', recordId: rec.id, task })}
+                                  >
+                                    {t('pubNowBtn')}
+                                  </Button>
+                                </>
+                              )}
+                              {task.status === 'awaiting_confirm' && (
+                                <Button
+                                  variant="primary"
+                                  size="sm"
+                                  onClick={() => setConfirmPublishTarget({ recordId: rec.id, task })}
+                                >
+                                  {t('pubConfirmBtn')}
+                                </Button>
+                              )}
+                              {task.status === 'needs_human_auth' && (
+                                <>
+                                  <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    loading={busyKey === `${keyPrefix}:open`}
+                                    onClick={() => runOp(`${keyPrefix}:open`, () => api.launchAccountBrowser(task.accountId))}
+                                  >
+                                    {t('pubOpenWindow')}
+                                  </Button>
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    loading={busyKey === `${keyPrefix}:retry`}
+                                    onClick={() => runOp(`${keyPrefix}:retry`, () => api.retryPublishTask(rec.id, { taskId: task.id }))}
+                                  >
+                                    {t('pubRetry')}
+                                  </Button>
+                                </>
+                              )}
+                              {task.status === 'uncertain' && (
+                                <>
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    loading={busyKey === `${keyPrefix}:open`}
+                                    onClick={() => runOp(`${keyPrefix}:open`, () => api.launchAccountBrowser(task.accountId))}
+                                  >
+                                    {t('pubOpenWindow')}
+                                  </Button>
+                                  <Button
+                                    variant="primary"
+                                    size="sm"
+                                    onClick={() => {
+                                      setVerifyReason('')
+                                      setVerifyTarget({ recordId: rec.id, task })
+                                    }}
+                                  >
+                                    {t('pubVerifyUncertain')}
+                                  </Button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )
+              })}
             </div>
-          </div>
-        </div>
-      </ModalDialog>
+          )}
+        </>
+      )}
 
       <ModalDialog
         open={Boolean(confirmPublishTarget)}
@@ -567,7 +659,12 @@ export function PublishHubTab({
                 void runOp('publish-now', async () => {
                   if (target.mode === 'create') {
                     await api.publishNow({ ...target.payload, confirm: true })
-                    resetDraftForm()
+                    setTitle('')
+                    setCaption('')
+                    setTags([])
+                    setMediaItems([])
+                    setSelectedAccountIds([])
+                    setSubTab('records')
                   } else {
                     await api.publishRecordNow(target.recordId, {
                       taskId: target.task.id,
@@ -587,6 +684,26 @@ export function PublishHubTab({
       >
         <div className="omnimux-social-kv-list">
           <div className="omnimux-social-subline">{t('pubNowModalDesc')}</div>
+          {confirmNowTarget?.summary && (
+            <>
+              <div className="omnimux-social-kv">
+                <span className="omnimux-social-kv-k">{t('pubSummaryPlatform')}</span>
+                <span className="omnimux-social-kv-v">{confirmNowTarget.summary.platformLabel}</span>
+              </div>
+              <div className="omnimux-social-kv">
+                <span className="omnimux-social-kv-k">{t('pubSummaryAccounts')}</span>
+                <span className="omnimux-social-kv-v">{confirmNowTarget.summary.handles}</span>
+              </div>
+              <div className="omnimux-social-kv">
+                <span className="omnimux-social-kv-k">{t('pubSummaryVisibility')}</span>
+                <span className="omnimux-social-kv-v">{confirmNowTarget.summary.visibilityLabel}</span>
+              </div>
+              <div className="omnimux-social-kv">
+                <span className="omnimux-social-kv-k">{t('pubSummaryMode')}</span>
+                <span className="omnimux-social-kv-v">{confirmNowTarget.summary.executionLabel}</span>
+              </div>
+            </>
+          )}
           {confirmNowTarget?.task && (
             <div className="omnimux-social-kv">
               <span className="omnimux-social-kv-k">{t('colAccount')}</span>

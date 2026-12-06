@@ -473,6 +473,21 @@ export function createSocialDispatcher(deps) {
     }
   }
 
+  async function uploadPublishMedia({ bytes, fileName } = {}) {
+    if (!publishOrchestrator) {
+      throw new SocialError('runtime-unavailable', 'Publish orchestrator is not configured')
+    }
+    const media = await publishOrchestrator.stageMediaBytes({ bytes, fileName })
+    return { ok: true, media }
+  }
+
+  async function openPublishMediaPreview(sha256) {
+    if (!publishOrchestrator) {
+      throw new SocialError('runtime-unavailable', 'Publish orchestrator is not configured')
+    }
+    return publishOrchestrator.openMediaPreview(sha256)
+  }
+
   async function managePublish(params = {}, opts = {}) {
     if (!publishOrchestrator) {
       throw new SocialError('runtime-unavailable', 'Publish orchestrator is not configured')
@@ -720,6 +735,8 @@ export function createSocialDispatcher(deps) {
     configurePaths,
     listPublishRecords,
     managePublish,
+    uploadPublishMedia,
+    openPublishMediaPreview,
     getRiskOverview,
     manageRisk,
     getAnalyticsDashboard,

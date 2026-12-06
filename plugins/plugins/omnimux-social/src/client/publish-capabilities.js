@@ -1,0 +1,128 @@
+import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
+
+/**
+ * Per-platform publish capability metadata derived directly from
+ * `src/publish/adapters/*.js` so UI controls never offer unsupported options.
+ */
+export const PUBLISH_PLATFORM_CAPABILITIES = Object.freeze({
+  tiktok: Object.freeze({
+    id: 'tiktok',
+    modes: Object.freeze(['video', 'image']),
+    defaultMode: 'video',
+    visibilities: Object.freeze(['public', 'friends', 'private']),
+    titleMax: null,
+    supportsMultipleImages: true,
+  }),
+  x: Object.freeze({
+    id: 'x',
+    modes: Object.freeze(['text', 'image', 'video']),
+    defaultMode: 'image',
+    visibilities: Object.freeze(['public']),
+    titleMax: null,
+    supportsMultipleImages: true,
+  }),
+  youtube: Object.freeze({
+    id: 'youtube',
+    modes: Object.freeze(['video']),
+    defaultMode: 'video',
+    visibilities: Object.freeze(['public', 'unlisted', 'private']),
+    titleMax: 100,
+    supportsMultipleImages: false,
+  }),
+  instagram: Object.freeze({
+    id: 'instagram',
+    modes: Object.freeze(['image', 'video']),
+    defaultMode: 'image',
+    visibilities: Object.freeze(['public']),
+    titleMax: null,
+    supportsMultipleImages: true,
+  }),
+  facebook: Object.freeze({
+    id: 'facebook',
+    modes: Object.freeze(['text', 'image', 'video']),
+    defaultMode: 'image',
+    visibilities: Object.freeze(['public', 'friends', 'private']),
+    titleMax: null,
+    supportsMultipleImages: true,
+  }),
+  douyin: Object.freeze({
+    id: 'douyin',
+    modes: Object.freeze(['video', 'image']),
+    defaultMode: 'video',
+    visibilities: Object.freeze(['public', 'friends', 'private']),
+    titleMax: 30,
+    supportsMultipleImages: true,
+  }),
+  xhs: Object.freeze({
+    id: 'xhs',
+    modes: Object.freeze(['image', 'video']),
+    defaultMode: 'image',
+    visibilities: Object.freeze(['public', 'friends', 'private']),
+    titleMax: 20,
+    supportsMultipleImages: true,
+  }),
+  kuaishou: Object.freeze({
+    id: 'kuaishou',
+    modes: Object.freeze(['video', 'image']),
+    defaultMode: 'video',
+    visibilities: Object.freeze(['public', 'friends', 'private']),
+    titleMax: null,
+    supportsMultipleImages: true,
+  }),
+  'wechat-channels': Object.freeze({
+    id: 'wechat-channels',
+    modes: Object.freeze(['video', 'image']),
+    defaultMode: 'video',
+    visibilities: Object.freeze(['public']),
+    titleMax: 16,
+    supportsMultipleImages: true,
+  }),
+  bilibili: Object.freeze({
+    id: 'bilibili',
+    modes: Object.freeze(['video', 'image', 'text']),
+    defaultMode: 'video',
+    visibilities: Object.freeze(['public', 'private']),
+    titleMax: 80,
+    supportsMultipleImages: true,
+  }),
+})
+
+export function getPlatformPublishCapability(platformId) {
+  const canonical = normalizePlatformId(platformId) || 'tiktok'
+  return PUBLISH_PLATFORM_CAPABILITIES[canonical] || PUBLISH_PLATFORM_CAPABILITIES.tiktok
+}
+
+export function clampPublishOptionsForPlatform(platformId, { mode, visibility, hasMedia = false } = {}) {
+  const cap = getPlatformPublishCapability(platformId)
+  const nextMode = (hasMedia && cap.modes.includes(mode)) ? mode : cap.defaultMode
+  const nextVisibility = cap.visibilities.includes(visibility) ? visibility : cap.visibilities[0]
+  return { mode: nextMode, visibility: nextVisibility }
+}
+
+/**
+ * Split and clean raw tag input (`Enter`, comma, or pasted lists) into deduplicated tags without leading `#`.
+ * @param {string} raw
+ * @param {string[]} [existing]
+ */
+export function normalizeTagInput(raw, existing = []) {
+  const current = Array.isArray(existing) ? [...existing] : []
+  const seen = new Set(current.map((item) => item.toLowerCase()))
+  const parts = String(raw || '').split(/[,，\n\r]+/)
+  for (const part of parts) {
+    const cleaned = part.replace(/^#+/, '').trim()
+    if (!cleaned) continue
+    const key = cleaned.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    current.push(cleaned)
+  }
+  return current
+}
+
+export function formatFileSize(bytes) {
+  const size = Number(bytes)
+  if (!Number.isFinite(size) || size <= 0) return '0 B'
+  if (size < 1024) return `${size} B`
+  if (size < 1024 * 1024) return `${Math.max(1, Math.round(size / 1024))} KB`
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`
+}
