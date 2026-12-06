@@ -22,7 +22,7 @@
 - 未传 `source` 但显式指定 `tool: 'import'` 且 `material_type !== 'text'` 时，写入 `nodeKind: 'import'`、`selectedTool: 'import'`、`status: 'empty'`；若同时传非空 `prompt` 则返回 `invalid-args`。
 
 ### 2. 共享媒体解析器 (`mediaSourceResolver.ts`)
-- **本地路径 (`path`)**：异步 `realpath` + `stat` + `withRegularFile` + `detectMimeFromHandle` 魔数嗅探；拒绝相对路径、NUL、`blob:`、敏感路径（`.ssh`/`.aws`/`.gnupg`/`.env`/`/etc` 等）、SVG/HTML/脚本（`unsupported-media`）及跨模态文件（`invalid-args`）；复用 `buildImportedMediaData` 写入 `nodeKind: 'import'`、`selectedTool: 'import'`、`status: 'ready'`、`isMissing: false`、`mediaUrl`、`realPath`、`mimeType`、`sizeBytes`、`fileSize` 及含 `mimeType`/`sizeBytes` 的 `mediaAssets`。
+- **本地路径 (`path`)**：异步 `realpath` + `withRegularFile` + `inspectImportedRegularFile` 严格魔数嗅探（`identifyPastedMedia`、`isValidBmpHeader`、`isValidMp3Header`，禁止按文件扩展名回退）；拒绝相对路径、NUL、`blob:`、敏感路径（`.ssh`/`.aws`/`.gnupg`/`.env`/`/etc`/`/var/run`/`/dev` 等）、SVG/SVGZ/HTML/脚本及伪装文件（`unsupported-media`）以及跨模态文件（`invalid-args`）；同步对工作区项目文件解析传播 `ProjectPathError`（`path-denied`）；复用 `buildImportedMediaData` 写入 `nodeKind: 'import'`、`selectedTool: 'import'`、`status: 'ready'`、`isMissing: false`、`mediaUrl`、`realPath`、`mimeType`、`sizeBytes`、`fileSize` 及含 `mimeType`/`sizeBytes` 的 `mediaAssets`。
 - **URL (`url`)**：拒绝 `blob:`、`data:`、`javascript:`、`file:`、`vbscript:` 与内嵌凭据；支持同工作区 `/omnimux-workflow/api/workspaces/<ws>/file?rel=...`（校验工作区边界、文件存在性及模态匹配）与公网 `http(s)://`（复用 `isSafeHttpUrlLexical` 拒绝私网/环回/元数据主机，校验扩展名模态），写入 `nodeKind: 'import'`、`mediaUrl`、`mediaAssets`、`mimeType`、`sizeBytes`。
 - **资产引用 (`assetId` / `fileId`)**：先查项目私有资产账本（`assetsStore.get` + `resolveProjectFile`），命中则写入 `relativePath`、`assetId`、`mediaUrl`、`mimeType`、`sizeBytes` 与 `mediaAssets`；未命中时回退查询全局资产库（`fetchLibraryDetail`），按 `fileId` 或模态筛选唯一文件后校验物理文件并附带 `assetId` / `fileId`（多文件缺 `fileId` 报 `ambiguous-asset`）。
 
@@ -31,7 +31,7 @@
 
 ## 假设
 
-假设通过异步 `mediaSourceResolver.ts` 复用 `buildImportedMediaData`、`isSafeHttpUrlLexical` 与 `detectMimeFromHandle` 为 `workflow_node_add` 写入标准的 `nodeKind: 'import'`、`mediaUrl`、`mediaAssets`、`mimeType` 与 `sizeBytes` 字段，能够让 Agent 创建的导入节点在画布展示、下游连线兼容性判定与 `importExecutor` 执行透传上与界面手动导入完全一致，同时在不阻塞宿主主线程的前提下拦截非文本 `content`、敏感路径、SSRF 主机、不安全 MIME 与跨模态文件。
+假设通过异步 `mediaSourceResolver.ts` 复用 `buildImportedMediaData`、`isSafeHttpUrlLexical` 与 `inspectImportedRegularFile`（基于 `identifyPastedMedia`、`isValidBmpHeader`、`isValidMp3Header` 无扩展名回退严格嗅探）为 `workflow_node_add` 写入标准的 `nodeKind: 'import'`、`mediaUrl`、`mediaAssets`、`mimeType` 与 `sizeBytes` 字段，能够让 Agent 创建的导入节点在画布展示、下游连线兼容性判定与 `importExecutor` 执行透传上与界面手动导入完全一致，同时在不阻塞宿主主线程的前提下拦截非文本 `content`、敏感路径、SSRF 主机、不安全或伪装 MIME（含 SVG/SVGZ/HTML/JS/0 字节/UTF-16LE BOM）与跨模态文件。
 
 ## 证伪方式
 
@@ -40,3 +40,13 @@
 2. 通过本地路径、公网 URL、项目 `assetId` 或资产库 `assetId+fileId` 导入媒体后，节点缺少 `nodeKind: 'import'`、`mediaUrl`、`mediaAssets`、`mimeType` 或 `sizeBytes`，或下游连线与 `workflow_run` 无法识别该节点产物。
 3. 传入 `.env`/`.ssh`、`.svg`、`http://127.0.0.1/...`、`blob:` 或跨模态文件未被安全边界拒绝。
 4. 可执行验证命令：`corepack pnpm --dir plugins --filter omnimux-workflow run build`、`corepack pnpm --dir plugins --filter omnimux-workflow run typecheck`、`corepack pnpm --dir plugins --filter omnimux-workflow test`、`corepack pnpm --dir plugins run verify:tools`、`corepack pnpm --dir plugins run test:agent-tools -- --budget`、`node scripts/workspace-check.mjs --check`。
+
+## 回归验证
+
+### 媒体导入魔数嗅探伪装文件绕过
+
+- 输入范围：合法 PNG/MP4/MP3、伪装成媒体扩展名的 HTML/JS/JSON/0 字节/UTF-16LE BOM（`0xFF 0xFE`）/无效短 BMP/PNG+`<script>` 拼接多义体、`.svgz` 链接、跨模态 MP4 冒充 `.png`，以及工作区项目文件越界路径（`../../etc/passwd`）；本地路径与工作区项目文件两条兄弟路径共用 `inspectImportedRegularFile`。
+- 性质：严格魔数校验（零扩展名回退）须以 `unsupported-media` 拒绝伪装/非媒体载荷，跨模态返回 `invalid-args`，工作区路径越界传播 `ProjectPathError` 返回 `path-denied`，合法媒体返回规范导入字段。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/workflow/agent/mediaSourceResolver.test.mjs`
+- 撤回后失败：仅将 `mediaSourceResolver.ts` 撤回至 `41118508` 运行 `node --import ./test-setup.mjs --test src/workflow/agent/mediaSourceResolver.test.mjs`，4 组测试失败 3 组（`REVERTED_EXIT=1`）：`html-as-png` 断言 `expected rejection for html-as-png (true !== false)` 失败、`.svgz` URL 返回 `true !== false` 失败、工作区越界返回 `'not-found'` 而非 `'path-denied'`。
+- 恢复后通过：恢复 `inspectImportedRegularFile`（`identifyPastedMedia` + `isValidBmpHeader` + `isValidMp3Header`）与 `ProjectPathError` 捕获后重跑同一命令，`4/4` 全部通过（`fail 0`，`RESTORED_EXIT=0`）。
