@@ -187,6 +187,8 @@ export function createTabViewportReconciler(deps = {}) {
     // 检查当前会话面板是否展开展示（rc.3 的隐藏旧会话面板不算）
     const panel = currentRightbarPanel(doc)
     if (!panel || !panel.hasAttribute?.('data-sidebar-right-open')) {
+      const closedSessionId = getSessionId()
+      if (closedSessionId) lastSessionId = closedSessionId
       lastActiveTabId = null
       lastMode = null
       lastPanelOpen = false
@@ -210,21 +212,23 @@ export function createTabViewportReconciler(deps = {}) {
       const threeColumn = loadThreeColumn(sessionId)
       isReconciling = true
       try {
+        // DSH 原生右侧栏按会话独立保存 expanded/mode；跨会话只收口全屏防串屏，
+        // 不得误关目标会话在 push 分栏态下已展开的原生面板（如 omnimux-bots:inspector、Files）。
+        if (currentMode !== 'fullscreen') {
+          applyCollapsedAttr(false, doc)
+          return
+        }
         if (threeColumn) {
-          if (currentMode === 'fullscreen') {
-            try { setFocus('split') } catch {}
-            applyCollapsedAttr(false, doc)
-            if (doc?.documentElement) {
-              doc.documentElement.removeAttribute('data-omnimux-fullscreen-collapse-snapshot')
-            }
+          try { setFocus('split') } catch (error) { console.debug('[omnimux-tab-viewport] setFocus(split) on session switch failed', error) }
+          applyCollapsedAttr(false, doc)
+          if (doc?.documentElement) {
+            doc.documentElement.removeAttribute('data-omnimux-fullscreen-collapse-snapshot')
           }
         } else {
-          if (currentMode === 'fullscreen') {
-            try {
-              exitHostRightSidebarFullscreen(doc, { allowFallback: false })
-            } catch (error) {
-              console.debug('[omnimux-tab-viewport] exitHostRightSidebarFullscreen on session switch failed', error)
-            }
+          try {
+            exitHostRightSidebarFullscreen(doc, { allowFallback: false })
+          } catch (error) {
+            console.debug('[omnimux-tab-viewport] exitHostRightSidebarFullscreen on session switch failed', error)
           }
           try {
             closePanel()

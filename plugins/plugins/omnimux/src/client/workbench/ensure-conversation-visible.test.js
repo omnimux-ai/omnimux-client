@@ -278,3 +278,45 @@ test('无 legacy store 时 setWorkbenchFocus(chat) 与 closeWorkbenchPanel 通�
   assert.deepEqual(dshState, { expanded: false, mode: 'push' })
   assert.deepEqual(events, ['mode:push', 'expanded:false'])
 })
+
+test('push 模式原生右栏（如 Bot 详情 / Files）：会话点击与新对话不误关旧会话分栏，仅点首页强制收起', () => {
+  dom = new JSDOM(`<!doctype html><html><body>
+    <div data-sidebar-right-session="sess-bot">
+      <div data-sidebar-right-panel="push" data-sidebar-right-open="true" id="right-panel"></div>
+    </div>
+  </body></html>`)
+  globalThis.window = dom.window
+  globalThis.document = dom.window.document
+  const doc = dom.window.document
+  const panel = doc.getElementById('right-panel')
+
+  let expanded = true
+  let toggleCalls = 0
+  const sidebarRight = {
+    isExpanded: () => expanded,
+    active: () => (expanded ? { id: 'omnimux-bots:inspector', kind: 'omnimux-bots:inspector' } : null),
+    toggleExpanded: () => {
+      toggleCalls += 1
+      expanded = !expanded
+      if (expanded) panel.setAttribute('data-sidebar-right-open', 'true')
+      else panel.removeAttribute('data-sidebar-right-open')
+    },
+  }
+  bindWorkbenchDeps({ sidebarRight })
+  const api = { setFocus: setWorkbenchFocus, closePanel: closeWorkbenchPanel, getConversationCollapsed: () => false }
+
+  const resNew = ensureConversationVisible(doc, api, { newSession: true })
+  assert.equal(resNew.rightSidebarCollapsed, false)
+  assert.equal(toggleCalls, 0, '捕获阶段新对话不得调用 toggleExpanded 误关旧会话 push 面板')
+  assert.equal(expanded, true)
+
+  const resOther = ensureConversationVisible(doc, api, { sessionId: 'other-sess', newSession: false })
+  assert.equal(resOther.rightSidebarCollapsed, false)
+  assert.equal(toggleCalls, 0, '捕获阶段点击普通会话行不得调用 toggleExpanded 误关旧会话 push 面板')
+  assert.equal(expanded, true)
+
+  const resHome = ensureConversationVisible(doc, api, { sessionId: 'sess-bot', forceCloseRightSidebar: true })
+  assert.equal(resHome.rightSidebarCollapsed, true)
+  assert.equal(toggleCalls, 1, '首页点击传入 forceCloseRightSidebar=true 才收起 push 原生右栏')
+  assert.equal(expanded, false)
+})

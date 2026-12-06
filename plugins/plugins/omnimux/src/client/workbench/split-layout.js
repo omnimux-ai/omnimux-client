@@ -597,7 +597,7 @@ function updateFocusRecord(mode, sessionId, effectiveTabId, persistUserIntent) {
  * @param {object} [store]
  * @param {object} [env]
  * @param {string} [targetTabId]
- * @param {{ persistUserIntent?: boolean }} [opts] 默认打开 / 智能体打开不得写成用户选择。
+ * @param {{ persistUserIntent?: boolean, collapseNativeRightbar?: boolean }} [opts] 默认打开 / 智能体打开不得写成用户选择。
  * @returns {boolean}
  */
 export function setWorkbenchFocus(mode, store = getAttachedStore(), env = {}, targetTabId = undefined, opts = {}) {
@@ -619,7 +619,7 @@ export function setWorkbenchFocus(mode, store = getAttachedStore(), env = {}, ta
 
   if (!store || typeof store.reduce !== 'function') {
     let changed = false
-    if (mode === WORKBENCH_FOCUS.chat) {
+    if (mode === WORKBENCH_FOCUS.chat && opts.collapseNativeRightbar !== false) {
       const doc = env?.doc || hostDocument()
       if (isHostRightSidebarFullscreen(doc)) {
         exitHostRightSidebarFullscreen(doc, { allowFallback: false })

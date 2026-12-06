@@ -24,7 +24,8 @@ import { loadSessionThreeColumn } from '../conversation-collapse.js'
 export function ensureConversationVisible(doc, api, opts = {}) {
   const reconciler = doc?.defaultView?.__omnimuxTabViewport
     || (typeof window !== 'undefined' ? window.__omnimuxTabViewport : null)
-  if (isHostRightSidebarFullscreen(doc) && typeof reconciler?.suppressModeGesture === 'function') {
+  const wasHostFullscreen = isHostRightSidebarFullscreen(doc)
+  if (wasHostFullscreen && typeof reconciler?.suppressModeGesture === 'function') {
     try {
       reconciler.suppressModeGesture()
     } catch (error) {
@@ -41,28 +42,37 @@ export function ensureConversationVisible(doc, api, opts = {}) {
   }
 
   const forceClose = Boolean(opts.forceCloseRightSidebar)
+  // 原生 `push` 分栏（如 omnimux-bots:inspector、Files）按会话存储；仅当从首页强制收起
+  // 或原本处于全屏业务态时收起原生右栏，不在会话行/新对话捕获点击时误关旧会话分栏。
+  const shouldCollapseNativeRightbar = forceClose || wasHostFullscreen
   const sessionFullscreen = forceClose
     || Boolean(opts.newSession)
     || (Boolean(opts.sessionId) && !loadSessionThreeColumn(opts.sessionId))
-  const focusOpts = { persistUserIntent: false }
+  const focusOpts = {
+    persistUserIntent: false,
+    collapseNativeRightbar: shouldCollapseNativeRightbar,
+  }
 
   if (sessionFullscreen) {
     let collapseCleared = false
     let rightSidebarCollapsed = false
     if (typeof api?.setFocus === 'function') {
       try {
-        rightSidebarCollapsed = Boolean(api.setFocus('chat', undefined, { doc }, undefined, focusOpts) === true)
+        const focusRes = api.setFocus('chat', undefined, { doc }, undefined, focusOpts)
+        rightSidebarCollapsed = shouldCollapseNativeRightbar && focusRes === true
         collapseCleared = true
       } catch (error) {
         console.debug('[omnimux-ensure-conversation-visible] api.setFocus(chat) failed', error)
-        try {
-          rightSidebarCollapsed = Boolean(api.closePanel?.() === true)
-          collapseCleared = true
-        } catch (closeError) {
-          console.debug('[omnimux-ensure-conversation-visible] api.closePanel fallback failed', closeError)
+        if (shouldCollapseNativeRightbar) {
+          try {
+            rightSidebarCollapsed = Boolean(api.closePanel?.() === true)
+            collapseCleared = true
+          } catch (closeError) {
+            console.debug('[omnimux-ensure-conversation-visible] api.closePanel fallback failed', closeError)
+          }
         }
       }
-    } else if (typeof api?.closePanel === 'function') {
+    } else if (shouldCollapseNativeRightbar && typeof api?.closePanel === 'function') {
       try {
         rightSidebarCollapsed = Boolean(api.closePanel() === true)
         collapseCleared = true
@@ -70,7 +80,7 @@ export function ensureConversationVisible(doc, api, opts = {}) {
         console.debug('[omnimux-ensure-conversation-visible] api.closePanel failed', error)
       }
     }
-    if (!rightSidebarCollapsed) {
+    if (shouldCollapseNativeRightbar && !rightSidebarCollapsed) {
       try {
         if (collapseHostRightSidebar(doc)) {
           rightSidebarCollapsed = true

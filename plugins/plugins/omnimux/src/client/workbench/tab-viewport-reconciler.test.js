@@ -326,3 +326,58 @@ test('跨会话切到无三栏记忆会话：调和器先退出全屏再调用�
   assert.deepEqual(events, ['exit-fullscreen', 'toggle-expanded:false'])
   reconciler.reset()
 })
+
+test('E2E 回归（04-bots-m1 / 07-bots-m4）：经收起会话切到新会话后再点开 push 原生面板（如 Bot 详情）不得被旧会话身份误关', () => {
+  const doc = setupDom('<div data-sidebar-right-panel="push" id="panel"></div>')
+  const panel = doc.getElementById('panel')
+  const state = { expanded: true, session: 'bot-main' }
+  let toggleCalls = 0
+  panel.setAttribute('data-sidebar-right-open', 'true')
+
+  bindWorkbenchDeps({
+    sidebarRight: {
+      isExpanded: () => state.expanded,
+      toggleExpanded: () => {
+        toggleCalls += 1
+        state.expanded = !state.expanded
+        if (state.expanded) panel.setAttribute('data-sidebar-right-open', 'true')
+        else panel.removeAttribute('data-sidebar-right-open')
+      },
+    },
+  })
+
+  const reconciler = createTabViewportReconciler({
+    getDoc: () => doc,
+    getSessionId: () => state.session,
+    getTabId: () => 'omnimux-bots:inspector',
+    isFullscreen: () => false,
+    loadSessionThreeColumn: () => false,
+    closePanel: () => setWorkbenchFocus('chat', null, { doc }),
+    setFocus: (mode) => setWorkbenchFocus(mode, null, { doc }),
+  })
+
+  // 1. 会话 A（主助理）打开 Bot 详情后，reconciler 记录 lastSessionId = bot-main
+  reconciler.sync()
+  assert.equal(toggleCalls, 0)
+
+  // 2. 切到无右侧打开面板的会话 B（策划编辑 / M4整理Bot）
+  state.session = 'bot-worker'
+  state.expanded = false
+  panel.removeAttribute('data-sidebar-right-open')
+  reconciler.sync()
+  assert.equal(toggleCalls, 0)
+
+  // 3. 在会话 B 手动点「Bot 详情」打开 push 原生面板后，reconciler 再次 sync 不得误关
+  state.expanded = true
+  panel.setAttribute('data-sidebar-right-open', 'true')
+  reconciler.sync()
+  assert.equal(toggleCalls, 0, '收起态已更新 lastSessionId，打开 push 面板后不得调用 toggleExpanded 误关')
+  assert.equal(state.expanded, true)
+
+  // 4. 直接从有 push 面板的会话 B 切到也有 push 面板的会话 C，同样不得误关 push 原生面板
+  state.session = 'bot-worker-2'
+  reconciler.sync()
+  assert.equal(toggleCalls, 0, '跨会话 push 分栏按会话独立保存，不得调用 toggleExpanded 误关')
+  assert.equal(state.expanded, true)
+  reconciler.reset()
+})
