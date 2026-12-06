@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import { build } from 'esbuild';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -230,4 +231,9 @@ test('Issue #710 UI: renders zero strip for plain prompt, shows live bindings fo
   assert.match(warnBanner.textContent ?? '', /@图片2 → @图片1/);
   assert.equal(document.querySelector('[data-testid="wf-prompt-template-errors"]'), null);
   assert.equal(document.querySelector('[data-submission-state]').getAttribute('aria-disabled'), 'false');
+
+  // 7. CSS defines semantic [data-template-state="error"|"warning"] rules in components.css
+  const css = readFileSync(resolve(root, 'src/canvas/theme/components.css'), 'utf8');
+  assert.match(css, /\.wf-prompt-editor-container\[data-template-state="error"\]/);
+  assert.match(css, /\.wf-prompt-editor-container\[data-template-state="warning"\]/);
 });

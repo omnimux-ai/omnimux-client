@@ -11910,6 +11910,16 @@ body:has(.wf-voice-picker-modal) > .wf-custom-select-dropdown .wf-custom-select-
   }
 }
 
+.wf-prompt-editor-container[data-template-state="error"] {
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--dsw-alias-state-error-primary, var(--wb-danger)) 55%, transparent);
+}
+
+.wf-prompt-editor-container[data-template-state="warning"] {
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--wb-warning)) 55%, transparent);
+}
+
 .wf-prompt-template-strip {
   display: flex;
   flex-direction: column;
@@ -11941,11 +11951,11 @@ body:has(.wf-voice-picker-modal) > .wf-custom-select-dropdown .wf-custom-select-
 }
 
 .wf-prompt-template-chip--ok {
-  border-color: color-mix(in srgb, var(--wb-success, var(--dsw-alias-label-success)) 42%, transparent);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary, var(--wb-success)) 42%, transparent);
 }
 
 .wf-prompt-template-chip--ok svg {
-  color: var(--wb-success, var(--dsw-alias-label-success));
+  color: var(--dsw-alias-state-success-primary, var(--wb-success));
   flex-shrink: 0;
 }
 
@@ -11978,6 +11988,13 @@ body:has(.wf-voice-picker-modal) > .wf-custom-select-dropdown .wf-custom-select-
   color: var(--dsw-alias-state-error-primary, var(--wb-danger));
 }
 
+.wf-prompt-template-chip__label {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .wf-prompt-template-chip__target {
   max-width: 128px;
   overflow: hidden;
@@ -12007,7 +12024,7 @@ body:has(.wf-voice-picker-modal) > .wf-custom-select-dropdown .wf-custom-select-
 }
 
 .wf-prompt-template-banner--warning {
-  background: color-mix(in srgb, var(--wb-warning, var(--dsw-alias-label-warning)) 10%, var(--wb-surface));
-  border: 1px solid color-mix(in srgb, var(--wb-warning, var(--dsw-alias-label-warning)) 38%, transparent);
-  color: var(--wb-warning, var(--dsw-alias-label-warning));
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--wb-warning)) 10%, var(--wb-surface));
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--wb-warning)) 38%, transparent);
+  color: var(--dsw-alias-state-warn-label, var(--wb-warning));
 }

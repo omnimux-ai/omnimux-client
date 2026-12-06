@@ -311,7 +311,7 @@ export function createMaterialGatewayExecutor(opts: {
       const compiled = compileMultimodalPrompt({
         rawPrompt,
         assignedReferences,
-        ignoreMockSentinel: !String(upstream.localText ?? '').includes(MOCK_PROMPT_SENTINEL),
+        ignoreMockSentinel: !String(upstream.localText ?? resolveGenerationPrompt(data)).includes(MOCK_PROMPT_SENTINEL),
         // The resolved Slot population alone authorizes media consumption, not legacy caches.
         slotState: undefined,
         upstreamOutputs,

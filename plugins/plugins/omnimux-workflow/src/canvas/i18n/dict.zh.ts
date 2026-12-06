@@ -169,7 +169,7 @@ const zh = {
   'panel.reason.prompt_slot_out_of_range': '提示词中引用的媒体槽位不存在或超出已连接数量，请补充参考素材或修正序号',
   'panel.promptTemplate.unfilled': '待填写',
   'panel.promptTemplate.missing': '未连接',
-  'panel.promptTemplate.outOfRange': '超出 {count} 个',
+  'panel.promptTemplate.outOfRange': '仅 {count} 个',
   'panel.promptTemplate.invalidIndex': '序号无效',
   'panel.promptTemplate.jumpToPlaceholder': '定位到占位符 {raw}',
   'panel.reason.catalog_unavailable': '正在获取模型，请稍候',

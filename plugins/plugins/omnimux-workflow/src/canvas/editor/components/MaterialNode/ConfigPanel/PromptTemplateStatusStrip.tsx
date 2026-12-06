@@ -116,7 +116,7 @@ const PromptTemplateStatusStrip: React.FC<PromptTemplateStatusStripProps> = ({
                   onSelectPlaceholder(localMatch.start, localMatch.end);
                 }}
               >
-                <span>{placeholder.raw}</span>
+                <span className="wf-prompt-template-chip__label">{placeholder.raw}</span>
                 <span className="wf-prompt-template-chip__meta">{t('panel.promptTemplate.unfilled')}</span>
                 <PenLine size={10} aria-hidden="true" />
               </button>
@@ -130,7 +130,7 @@ const PromptTemplateStatusStrip: React.FC<PromptTemplateStatusStripProps> = ({
               data-testid="wf-prompt-placeholder-chip"
               data-placeholder-raw={placeholder.raw}
             >
-              <span>{placeholder.raw}</span>
+              <span className="wf-prompt-template-chip__label">{placeholder.raw}</span>
               <span className="wf-prompt-template-chip__meta">{t('panel.promptTemplate.unfilled')}</span>
             </span>
           );
