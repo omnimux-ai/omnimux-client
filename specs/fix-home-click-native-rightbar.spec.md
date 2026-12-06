@@ -37,7 +37,7 @@
 
 ## 4. 假设与证伪方式
 
-- 假设：严格保持「先 `exitHostRightSidebarFullscreen` 切为 `push`，再经 `ctx.sidebarRight.toggleExpanded()` 收起右栏」与「点击前确保焦点处于可见 docked pane」以及「`homeExitTransitionUntil` 到期自愈重算」后，可在 DSH `0.2.3-alpha.2` 原生 `SidebarRight` 与 `AppFrame` 契约下彻底消除点首页导致的 280px 空白区与卡死面板。
+- 假设：严格保持「先 `exitHostRightSidebarFullscreen` 切为 `push`，再经 `ctx.sidebarRight.toggleExpanded()` 收起右栏」与「点击前确保焦点处于可见 docked pane」以及「`homeExitTransitionUntil` 到期自愈重算」后，可在 DSH `0.2.3-alpha.2` 原生 `SidebarRight` 与 `AppFrame` 契约下避免点首页导致的 280px 空白区与卡死面板。
 - 证伪方式：在隔离工作树使用忠实建模 DSH `0.2.3-alpha.2` `SidebarRight` 状态机与 `commandTarget` 的 `fast-check` 属性用例，分别仅撤回各模块核心修复并执行同一测试命令，验证必定触发对应业务断言失败；恢复后重跑全量 `omnimux` 单测、真实 headless Chromium `nav-rail.e2e.test.js` 及静态门禁全绿。
 
 ## 5. 验收标准
@@ -70,7 +70,7 @@
 - 性质：跨会话清理右栏必须先触发 `'exit-fullscreen'` 使 `mode === 'push'`，再触发 `'toggle-expanded:false'`，绝不在收起后再尝试退出全屏。
 - 属性用例：`plugins/plugins/omnimux/src/client/workbench/tab-viewport-reconciler.test.js`
 - 撤回后失败：撤回 `tab-viewport-reconciler.js` 与 `split-layout.js` 修复后运行 `node --test plugins/plugins/omnimux/src/client/workbench/tab-viewport-reconciler.test.js`，报错 `AssertionError: Expected values to be strictly equal: + 'fullscreen' - 'push'`。
-- 恢复后通过：同一命令全部 12 项通过（pass 12, fail 0, exit 0）。
+- 恢复后通过：同一命令全部 13 项通过（pass 13, fail 0, exit 0）。
 
 ### 固定轨点击「首页」完整状态收敛与 400ms 过渡到期自愈
 
