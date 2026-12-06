@@ -11614,3 +11614,142 @@ body:has(.wf-voice-picker-modal) > .wf-custom-select-dropdown .wf-custom-select-
     flex: 1 1 100%;
   }
 }
+
+/* ==================== 节点线路 × 生成方式不兼容警示态 (Issue 707) ==================== */
+
+.wf-material-node--compat-error .wf-material-node__card {
+  border-color: var(--dsw-alias-state-error-primary, var(--wb-danger));
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--dsw-alias-state-error-primary, var(--wb-danger)) 36%, transparent),
+    var(--wb-shadow-card);
+}
+
+.react-flow__node:hover .wf-material-node--compat-error .wf-material-node__card,
+.wf-material-node--compat-error:hover .wf-material-node__card {
+  outline: 1.5px solid color-mix(in srgb, var(--dsw-alias-state-error-primary, var(--wb-danger)) 65%, transparent);
+  outline-offset: 2px;
+}
+
+.react-flow__node.selected .wf-material-node--compat-error .wf-material-node__card,
+.wf-material-node--compat-error.wf-material-node--selected .wf-material-node__card {
+  border-color: var(--dsw-alias-state-error-primary, var(--wb-danger));
+  outline: 2px solid var(--dsw-alias-state-error-primary, var(--wb-danger));
+  outline-offset: 3px;
+}
+
+.wf-config-panel__compat-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, var(--wb-danger)) 9%, var(--wb-surface));
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary, var(--wb-danger)) 36%, transparent);
+}
+
+.wf-config-panel__compat-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.wf-config-panel__compat-msg {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 200px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--dsw-alias-state-error-primary, var(--wb-danger));
+}
+
+.wf-compat-switch-btn {
+  appearance: none;
+  min-height: 30px;
+  padding: 4px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l2, var(--wb-border-strong));
+  background: var(--wb-surface);
+  color: var(--dsw-alias-label-primary, var(--wb-text-primary));
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out),
+    transform var(--omnimux-motion-dur-press) ease-out;
+}
+
+.wf-compat-switch-btn:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover, var(--wb-dock-item-hover));
+}
+
+.wf-compat-switch-btn:active:not(:disabled) {
+  transform: scale(var(--omnimux-motion-press-scale));
+}
+
+.wf-compat-switch-btn:focus-visible,
+.wf-compat-op-chip:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--wb-border-strong));
+  outline-offset: 2px;
+}
+
+.wf-config-panel__compat-ops {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wf-config-panel__compat-ops-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary, var(--wb-text-secondary));
+}
+
+.wf-config-panel__compat-ops-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wf-compat-op-chip {
+  appearance: none;
+  min-height: 30px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--dsw-alias-border-l2, var(--wb-border-strong));
+  background: var(--wb-surface);
+  color: var(--dsw-alias-label-primary, var(--wb-text-primary));
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out),
+    border-color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out),
+    transform var(--omnimux-motion-dur-press) ease-out;
+}
+
+.wf-compat-op-chip:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover, var(--wb-dock-item-hover));
+  border-color: var(--dsw-alias-label-primary, var(--wb-text-primary));
+}
+
+.wf-compat-op-chip:active:not(:disabled) {
+  transform: scale(var(--omnimux-motion-press-scale));
+}
+
+.wf-compat-switch-btn:disabled,
+.wf-compat-op-chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wf-compat-switch-btn,
+  .wf-compat-op-chip {
+    transition: none;
+    transform: none;
+  }
+}

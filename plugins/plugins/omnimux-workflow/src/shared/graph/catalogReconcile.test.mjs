@@ -193,7 +193,11 @@ it('retains the retired-line draft when the default is missing or lacks required
   for (const groups of [[survivor], [survivor, requiresChoice]]) {
     const nextCatalog = managedCatalog('retired', groups);
     const next = reconcileCanvasForCatalog({ nodes: [source, node], edges, catalog: nextCatalog, previousFingerprint: 'old' });
-    assert.deepEqual(next.nodes[1].data, node.data);
+    const { compat, ...draft } = next.nodes[1].data;
+    assert.deepEqual(draft, node.data);
+    assert.equal(compat?.status, 'configuration_error');
+    assert.equal(compat?.readyToSubmit, false);
+    assert.deepEqual(compat?.reasonCodes, ['line_selection_required']);
     assert.deepEqual(next.edges, edges);
     assert.equal(visualLineSelectionMessage(nextCatalog, next.nodes[1].data.params), '原线路已下线，请重选');
   }
@@ -259,6 +263,10 @@ it('does not reinterpret a quoted managed route as legacy when its variant catal
   const model = directory.models.find(row => row.id === modelId);
   delete model.effectiveVideoVersion;
   const result = reconcileCanvasForCatalog({ nodes: [node], edges: [], catalog: directory, previousFingerprint: 'old' });
-  assert.deepEqual(result.nodes[0].data, node.data);
+  const { compat, ...draft } = result.nodes[0].data;
+  assert.deepEqual(draft, node.data);
+  assert.equal(compat?.status, 'configuration_error');
+  assert.equal(compat?.readyToSubmit, false);
+  assert.deepEqual(compat?.reasonCodes, ['line_selection_required']);
   assert.equal(visualLineSelectionMessage(directory, result.nodes[0].data.params), '请选择当前可用的生成线路');
 });

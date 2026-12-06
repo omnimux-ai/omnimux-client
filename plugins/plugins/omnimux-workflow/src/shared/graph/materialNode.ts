@@ -138,6 +138,19 @@ export interface MaterialNodeData {
   slotConflicts?: SlotConflict[];
   /** Lip-sync selection parked while editing the same model's text-to-video operation. */
   parkedLipSyncInputs?: { model: string; bindings: SlotBindings; conflicts?: SlotConflict[] };
+  /** 节点兼容判定结果（由 recomputeCanvasSlots 与执行准入统一刷新）。 */
+  compat?: {
+    status: 'ok' | 'configuration_error';
+    acceptsCurrentInputs: boolean;
+    readyToSubmit: boolean;
+    operation?: string;
+    reasonCodes: string[];
+    groupId?: string;
+    groupLabel?: string;
+    supportedOperations?: Array<{ id: string; label: string; labelEn?: string }>;
+    fingerprint: string;
+    catalogFingerprint: string;
+  };
   /** Incoming edge IDs explicitly kept outside the active input slots. */
   slotStandbyEdgeIds?: string[];
   /**
