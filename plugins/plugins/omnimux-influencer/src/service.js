@@ -387,6 +387,7 @@ export function createInfluencerService(options = {}) {
     const cfg = getModelConfig()
     return runner.runCharacterSheet({
       ...input,
+      wait: input.wait !== false,
       surfaceContract: cfg.mediaContracts?.design || null,
       effectiveRole: cfg.roles.sheetImage,
     })
@@ -396,6 +397,7 @@ export function createInfluencerService(options = {}) {
     const cfg = getModelConfig()
     return runner.runMultiView({
       parentTaskId: input.parentTaskId || input.taskId,
+      wait: input.wait !== false,
       effectiveRole: cfg.roles.sheetImage,
     })
   }
@@ -557,6 +559,7 @@ export function createInfluencerService(options = {}) {
     )
     return runner.runMotionVideo({
       ...input,
+      wait: input.wait !== false,
       surfaceContract,
       effectiveRole: cfg.roles.motionVideo,
     })
@@ -578,14 +581,20 @@ export function createInfluencerService(options = {}) {
     if (confirm !== true) {
       throw new InfluencerError('confirm-required', 'Deleting a task requires confirm: true', 400)
     }
+    const children = taskStore.listTasks({ parentTaskId: taskId })
     const ok = taskStore.deleteTask(taskId)
     if (!ok) throw new InfluencerError('not-found', `Task "${taskId}" not found`, 404)
+    runner.cancelTask?.(taskId)
+    for (const child of children) {
+      if (child?.task_id) runner.cancelTask?.(child.task_id)
+    }
     return { deleted: true, taskId }
   }
 
-  async function retryTask(taskId) {
+  async function retryTask(taskId, options = {}) {
     const existing = taskStore.getTask(taskId)
     if (!existing) throw new InfluencerError('not-found', `Task "${taskId}" not found`, 404)
+    const wait = options?.wait !== false
     let meta = {}
     try {
       meta = JSON.parse(existing.properties?.input || '{}')
@@ -593,7 +602,7 @@ export function createInfluencerService(options = {}) {
       logger?.warn?.('omnimux-influencer: parse retry task meta failed', { error: err?.message })
     }
     if (existing.kind === 'multiview') {
-      return generateMultiView({ parentTaskId: existing.parent_task_id || meta.parent_task_id })
+      return generateMultiView({ parentTaskId: existing.parent_task_id || meta.parent_task_id, wait })
     }
     if (existing.kind === 'sheet') {
       return generateCharacterSheet({
@@ -601,6 +610,7 @@ export function createInfluencerService(options = {}) {
         selection: meta.selection || {},
         brief: meta.brief || '',
         referenceImage: meta.image_url || '',
+        wait,
       })
     }
     return generateMotionVideo({
@@ -613,6 +623,7 @@ export function createInfluencerService(options = {}) {
       durationSec: meta.duration_sec || 5,
       resolution: meta.resolution || '720p',
       sound: Boolean(meta.sound),
+      wait,
     })
   }
 

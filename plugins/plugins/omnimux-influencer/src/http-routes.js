@@ -241,10 +241,10 @@ export function createHttpHandler(service, logger) {
         return { status: 200, body: service.randomize(body) }
       }
       if (method === 'POST' && pathname === '/generate/character') {
-        return { status: 200, body: { task: await service.generateCharacterSheet(body) } }
+        return { status: 200, body: { task: await service.generateCharacterSheet({ ...body, wait: body.wait === true }) } }
       }
       if (method === 'POST' && pathname === '/generate/multiview') {
-        return { status: 200, body: { task: await service.generateMultiView(body) } }
+        return { status: 200, body: { task: await service.generateMultiView({ ...body, wait: body.wait === true }) } }
       }
       if (method === 'POST' && pathname === '/plan/motion') {
         return { status: 200, body: await service.planMotion(body) }
@@ -256,7 +256,7 @@ export function createHttpHandler(service, logger) {
         return { status: 200, body: service.cancelRecreate(body) }
       }
       if (method === 'POST' && pathname === '/generate/motion') {
-        return { status: 200, body: { task: await service.generateMotionVideo(body) } }
+        return { status: 200, body: { task: await service.generateMotionVideo({ ...body, wait: body.wait === true }) } }
       }
       if (method === 'GET' && pathname === '/tasks') {
         return { status: 200, body: service.listTasks() }
@@ -276,7 +276,7 @@ export function createHttpHandler(service, logger) {
       }
       const taskRetryMatch = /^\/tasks\/([^/]+)\/retry$/.exec(pathname)
       if (method === 'POST' && taskRetryMatch) {
-        return { status: 200, body: { task: await service.retryTask(decodeURIComponent(taskRetryMatch[1])) } }
+        return { status: 200, body: { task: await service.retryTask(decodeURIComponent(taskRetryMatch[1]), { wait: body.wait === true }) } }
       }
       if (method === 'GET' && pathname === '/references') {
         return { status: 200, body: await service.listReferences() }

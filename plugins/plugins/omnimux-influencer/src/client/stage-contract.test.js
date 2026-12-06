@@ -2305,3 +2305,314 @@ it('property #606 refreshes the open reference picker after each library change 
     },
   ), { examples: [['create', 1], ['update', 2], ['delete', 3]], seed: 606, numRuns: 12 })
 })
+
+it('property #693 switches right panel to History on submit and unlocks generate button for unlimited concurrent tasks', async () => {
+  const previousAuth = window.__omnimuxAuth
+  const previousQuota = window.__omnimuxQuota
+  const previousHubEvents = window.__omnimuxHubEvents
+  try {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.constantFrom('explore', 'models'),
+        fc.constantFrom('design', 'motion'),
+        fc.integer({ min: 2, max: 4 }),
+        async (startTab, surface, batchCount) => {
+          const subscribers = new Map()
+          const pendingPosts = []
+          let serverTasks = []
+          let overviewReads = 0
+          let staleOverviewDeferred = null
+
+          window.__omnimuxAuth = {
+            isLoggedIn: () => true,
+            getSnapshot: () => ({ phase: 'closed' }),
+          }
+          window.__omnimuxQuota = {
+            getSnapshot: () => ({ phase: 'closed' }),
+            notify() {},
+            ensureQuota: async () => ({ ok: true }),
+          }
+          window.__omnimuxHubEvents = {
+            subscribe(type, callback) {
+              subscribers.set(type, callback)
+              return () => subscribers.delete(type)
+            },
+          }
+
+          const prevFetch = globalThis.fetch
+          const host = document.createElement('div')
+          document.body.append(host)
+          const root = createRoot(host)
+
+          globalThis.fetch = async (url, init = {}) => {
+            const target = String(url)
+            if (target.endsWith('/overview')) {
+              overviewReads += 1
+              if (overviewReads === 2) {
+                staleOverviewDeferred = {}
+                staleOverviewDeferred.promise = new Promise((resolve) => {
+                  staleOverviewDeferred.resolve = resolve
+                })
+                const tasksSnapshot = await staleOverviewDeferred.promise
+                return {
+                  ok: true,
+                  status: 200,
+                  json: async () => ({
+                    auth: { logged_in: true, authenticated: true },
+                    taxonomy,
+                    presets: { hero: [], items: [] },
+                    motionExplore: { hero: [], presets: [], community: [] },
+                    visualStyles: [],
+                    references: { library: [], uploaded: [], generated: [] },
+                    localPresets: [],
+                    tasks: tasksSnapshot,
+                    modelConfig: {
+                      roles: {
+                        sheetImage: { status: 'selected', effectiveModel: 'muse-image' },
+                        motionVideo: { status: 'selected', effectiveModel: 'seedance-2-5', constraints: { aspectRatios: ['9:16'], durations: [5], resolutions: ['720p'] } },
+                      },
+                    },
+                  }),
+                }
+              }
+              return {
+                ok: true,
+                status: 200,
+                json: async () => ({
+                  auth: { logged_in: true, authenticated: true },
+                  taxonomy,
+                  presets: { hero: [], items: [] },
+                  motionExplore: { hero: [], presets: [], community: [] },
+                  visualStyles: [],
+                  references: { library: [], uploaded: [], generated: [] },
+                  localPresets: [],
+                  tasks: [...serverTasks],
+                  modelConfig: {
+                    roles: {
+                      sheetImage: { status: 'selected', effectiveModel: 'muse-image' },
+                      motionVideo: { status: 'selected', effectiveModel: 'seedance-2-5', constraints: { aspectRatios: ['9:16'], durations: [5], resolutions: ['720p'] } },
+                    },
+                  },
+                }),
+              }
+            }
+
+            if (target.includes('/generate/character') || target.includes('/generate/motion')) {
+              const parsed = init.body ? JSON.parse(init.body) : {}
+              const deferred = { url: target, body: parsed }
+              deferred.promise = new Promise((resolve) => {
+                deferred.resolve = resolve
+              })
+              pendingPosts.push(deferred)
+              const task = await deferred.promise
+              return { ok: true, status: 200, json: async () => ({ task }) }
+            }
+
+            return { ok: true, status: 200, json: async () => ({}) }
+          }
+
+          try {
+            await act(async () => { root.render(h(InfluencerStage, { t: tZh, visible: true })) })
+            await act(async () => { await new Promise((r) => setTimeout(r, 15)) })
+
+            // Trigger an in-flight older overview load right before submit to prove mergeCreatedTask isn't clobbered by stale snapshots
+            await act(async () => {
+              subscribers.get('omnimux:assets:changed')?.({ type: 'omnimux:assets:changed' })
+            })
+
+            if (startTab === 'models') {
+              await clickVisibleControl(host, '.inf-tabs-bar [role="tab"]', tZh('Model settings'))
+            } else {
+              await clickVisibleControl(host, '.inf-tabs-bar [role="tab"]', tZh('Explore'))
+            }
+
+            if (surface === 'motion') {
+              await clickVisibleControl(host, '.inf-seg-btn', tZh('Motion video'))
+            }
+
+            const ctaLabel = surface === 'design' ? tZh('Generate character') : tZh('Generate video')
+
+            for (let step = 1; step <= batchCount; step += 1) {
+              const genBtn = host.querySelector('.inf-gen-bar .inf-cta-primary')
+              assert.ok(genBtn && genBtn.textContent.includes(ctaLabel))
+              assert.equal(genBtn.disabled, false, `Generate CTA must be unlocked before concurrent submission #${step}`)
+
+              await act(async () => { genBtn.click() })
+              await act(async () => { await new Promise((r) => setTimeout(r, 5)) })
+
+              // Even before POST /generate/* settles, right panel must already be on History tab
+              const activeTab = host.querySelector('.inf-tabs-bar [role="tab"][aria-selected="true"]')
+              assert.ok(activeTab?.textContent.trim().startsWith(tZh('History')), 'Right panel must switch to History tab immediately on submit')
+
+              const latestPost = pendingPosts.at(-1)
+              assert.ok(latestPost, `Expected pending POST for submission #${step}`)
+              assert.equal(latestPost.body.wait, false, 'UI submission must pass wait=false so HTTP returns upon task creation')
+
+              const createdTask = {
+                task_id: `conc_ui_${surface}_${step}`,
+                kind: surface === 'design' ? 'sheet' : 'motion',
+                status: 'RUNNING',
+                progress: '10%',
+                created_at: Date.now(),
+              }
+              serverTasks.unshift(createdTask)
+
+              await act(async () => { latestPost.resolve(createdTask) })
+              await act(async () => { await new Promise((r) => setTimeout(r, 10)) })
+
+              if (step === 1 && staleOverviewDeferred) {
+                await act(async () => { staleOverviewDeferred.resolve([]) })
+                await act(async () => { await new Promise((r) => setTimeout(r, 10)) })
+              }
+
+              // CTA unlocks immediately after task creation even while all earlier tasks remain RUNNING
+              const unlockedBtn = host.querySelector('.inf-gen-bar .inf-cta-primary')
+              assert.equal(unlockedBtn.disabled, false, `Generate CTA must unlock immediately after task #${step} creation while prior tasks remain RUNNING`)
+
+              const runningCards = [...host.querySelectorAll('.inf-history-card[data-status="running"]')]
+              assert.equal(runningCards.length, step, `History tab must display all ${step} concurrent RUNNING cards simultaneously`)
+            }
+
+            // Simulate background task completion events arriving
+            serverTasks = serverTasks.map((task, idx) => ({
+              ...task,
+              status: 'SUCCESS',
+              progress: '100%',
+              outputUrl: `https://example.invalid/out-${idx}.png`,
+            }))
+            await act(async () => {
+              subscribers.get('influencer:task-updated')?.({ type: 'influencer:task-updated' })
+            })
+            await act(async () => { await new Promise((r) => setTimeout(r, 15)) })
+
+            const readyCards = [...host.querySelectorAll('.inf-history-card[data-status="ready"]')]
+            assert.equal(readyCards.length, batchCount)
+          } finally {
+            if (staleOverviewDeferred) staleOverviewDeferred.resolve([])
+            for (const entry of pendingPosts) entry.resolve({ task_id: 'cleanup', status: 'FAILED' })
+            await act(async () => { root.unmount() })
+            globalThis.fetch = prevFetch
+            host.remove()
+          }
+        },
+      ),
+      { numRuns: 10, seed: 693 },
+    )
+  } finally {
+    if (previousAuth === undefined) delete window.__omnimuxAuth
+    else window.__omnimuxAuth = previousAuth
+    if (previousQuota === undefined) delete window.__omnimuxQuota
+    else window.__omnimuxQuota = previousQuota
+    if (previousHubEvents === undefined) delete window.__omnimuxHubEvents
+    else window.__omnimuxHubEvents = previousHubEvents
+  }
+})
+
+it('handles sibling retry and multiview concurrency independently and updates live dialog progress', async () => {
+  const previousAuth = window.__omnimuxAuth
+  const previousQuota = window.__omnimuxQuota
+  const previousHubEvents = window.__omnimuxHubEvents
+  const subscribers = new Map()
+  const postBodies = []
+  let overviewCall = 0
+  const sheetTask = {
+    task_id: 'sheet_ready_mv',
+    kind: 'sheet',
+    status: 'SUCCESS',
+    outputUrl: '/omnimux/influencer/media/outputs/sheet_ready_mv.png',
+    properties: { input: JSON.stringify({ tier: 'normal', selection: { gender: ['female'] } }) },
+  }
+  const failedA = { task_id: 'failed_a', kind: 'sheet', status: 'FAILED', fail_reason: 'err-a' }
+  const failedB = { task_id: 'failed_b', kind: 'sheet', status: 'FAILED', fail_reason: 'err-b' }
+  let serverTasks = [sheetTask, failedA, failedB]
+
+  window.__omnimuxAuth = { isLoggedIn: () => true, getSnapshot: () => ({ phase: 'closed' }) }
+  window.__omnimuxQuota = { getSnapshot: () => ({ phase: 'closed' }), notify() {}, ensureQuota: async () => ({ ok: true }) }
+  window.__omnimuxHubEvents = {
+    subscribe(type, callback) {
+      subscribers.set(type, callback)
+      return () => subscribers.delete(type)
+    },
+  }
+
+  try {
+    await withHistoryStage({
+      t: tZh,
+      overview: () => {
+        overviewCall += 1
+        return {
+          tasks: [...serverTasks],
+          modelConfig: { roles: { sheetImage: { status: 'selected', effectiveModel: 'muse-image' } } },
+        }
+      },
+      respond: async (url, init) => {
+        const body = init.body ? JSON.parse(init.body) : {}
+        postBodies.push({ url, body })
+        if (url.includes('/generate/multiview')) {
+          const mvTask = {
+            task_id: 'mv_child_live',
+            parent_task_id: sheetTask.task_id,
+            kind: 'multiview',
+            status: 'RUNNING',
+            progress: '15%',
+          }
+          serverTasks = [mvTask, ...serverTasks]
+          return { ok: true, status: 200, json: async () => ({ task: mvTask }) }
+        }
+        if (url.includes('/retry')) {
+          const retryId = url.includes('failed_a') ? 'retry_a' : 'retry_b'
+          const retried = { task_id: retryId, kind: 'sheet', status: 'RUNNING', progress: '10%' }
+          serverTasks = [retried, ...serverTasks]
+          return { ok: true, status: 200, json: async () => ({ task: retried }) }
+        }
+        return { ok: true, status: 200, json: async () => ({}) }
+      },
+    }, async (host) => {
+      await openHistory(host, tZh)
+
+      // Concurrent retries on two distinct failed cards
+      for (const id of ['failed_a', 'failed_b']) {
+        const card = host.querySelector(`[data-task-id="${id}"]`)
+        assert.ok(card)
+        const retryBtn = [...card.querySelectorAll('button')].find((b) => b.textContent.trim() === tZh('Retry'))
+        assert.ok(retryBtn)
+        await act(async () => { retryBtn.click() })
+      }
+      assert.equal(postBodies.filter((entry) => entry.url.includes('/retry') && entry.body.wait === false).length, 2)
+      assert.ok(host.querySelector('[data-task-id="retry_a"][data-status="running"]'))
+      assert.ok(host.querySelector('[data-task-id="retry_b"][data-status="running"]'))
+
+      // Open MultiViewDialog from sheet menu/preview -> clicking Generate multi-view does not disable BuilderPanel CTA and live-updates dialog
+      const sheetCard = host.querySelector('[data-task-id="sheet_ready_mv"]')
+      assert.ok(sheetCard)
+      await act(async () => { sheetCard.click() })
+      const previewDlg = document.querySelector('[role="dialog"]')
+      assert.ok(previewDlg)
+      await clickVisibleControl(previewDlg, 'button', tZh('Multi-view'))
+      await act(async () => { await new Promise((r) => setTimeout(r, 15)) })
+
+      assert.equal(postBodies.some((entry) => entry.url.includes('/generate/multiview') && entry.body.wait === false), true)
+      const builderCta = host.querySelector('.inf-gen-bar .inf-cta-primary')
+      assert.equal(builderCta.disabled, false, 'Multiview creation must not disable Character design CTA')
+
+      // Simulate background multiview completion event -> open preview dialog updates live
+      serverTasks = serverTasks.map((row) => (
+        row.task_id === 'mv_child_live'
+          ? { ...row, status: 'SUCCESS', progress: '100%', outputUrl: '/omnimux/influencer/media/outputs/mv_child_live.png' }
+          : row
+      ))
+      await act(async () => {
+        subscribers.get('influencer:task-updated')?.({ type: 'influencer:task-updated' })
+      })
+      await act(async () => { await new Promise((r) => setTimeout(r, 15)) })
+      assert.ok(overviewCall >= 2)
+    })
+  } finally {
+    if (previousAuth === undefined) delete window.__omnimuxAuth
+    else window.__omnimuxAuth = previousAuth
+    if (previousQuota === undefined) delete window.__omnimuxQuota
+    else window.__omnimuxQuota = previousQuota
+    if (previousHubEvents === undefined) delete window.__omnimuxHubEvents
+    else window.__omnimuxHubEvents = previousHubEvents
+  }
+})

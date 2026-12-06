@@ -30,6 +30,44 @@ export function normalizeAuthStatus(raw, fallbackSignedIn = false) {
 
 export function createInfluencerRunner({ store, dirs, uploads, getService, taxonomy, configStore, logger, onCharacterReady = null }) {
   const controllers = new Map()
+  const pendingRuns = new Map()
+  const activeMultiViewParents = new Set()
+
+  function launchTaskExecution(task, ctrl, executeFn, { wait = true, fallbackError = 'Generation failed' } = {}) {
+    controllers.set(task.task_id, ctrl)
+    const runPromise = (async () => {
+      try {
+        return await executeFn(ctrl.signal)
+      } catch (err) {
+        const stillExists = Boolean(store.getTask(task.task_id))
+        const updated = stillExists
+          ? store.updateTask(task.task_id, {
+              status: ctrl.signal.aborted ? 'CANCELLED' : 'FAILED',
+              fail_reason: err?.message || fallbackError,
+            })
+          : null
+        if (updated) {
+          emitTaskEvent('influencer:task-updated', updated)
+        }
+        if (wait !== false) throw err
+        logger?.warn?.('omnimux-influencer: background task failed', {
+          taskId: task.task_id,
+          kind: task.kind,
+          error: err?.message,
+        })
+        return updated || null
+      } finally {
+        controllers.delete(task.task_id)
+        pendingRuns.delete(task.task_id)
+      }
+    })()
+
+    pendingRuns.set(task.task_id, runPromise)
+    if (wait === false) {
+      return task
+    }
+    return runPromise
+  }
 
   function emitTaskEvent(type, payload) {
     try {
@@ -99,6 +137,7 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
     referenceImage = '',
     surfaceContract = null,
     effectiveRole,
+    wait = true,
   }) {
     await requireAuth()
     const normalized = normalizeSelection(taxonomy, tier, selection)
@@ -164,177 +203,186 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
 
     const dest = join(dirs.outputsDir, `${task.task_id}.png`)
     const ctrl = new AbortController()
-    controllers.set(task.task_id, ctrl)
 
-    try {
-      const execRes = await imageGenerate.execute({
-        prompt,
-        dest,
-        model: effectiveRole.effectiveModel,
-        group: effectiveRole.effectiveGroup || undefined,
-        operation: refPath ? refOp : 'text_to_image',
-        aspectRatio: '16:9',
-        resolution: pickPreferredResolution(effectiveRole, '2K'),
-        references: refPath ? [{ type: 'image', role: 'reference', pathOrUrl: refPath }] : undefined,
-        requestKey: task.task_id,
-        wait: true,
-        signal: ctrl.signal,
-      })
+    return launchTaskExecution(
+      task,
+      ctrl,
+      async (signal) => {
+        const execRes = await imageGenerate.execute({
+          prompt,
+          dest,
+          model: effectiveRole.effectiveModel,
+          group: effectiveRole.effectiveGroup || undefined,
+          operation: refPath ? refOp : 'text_to_image',
+          aspectRatio: '16:9',
+          resolution: pickPreferredResolution(effectiveRole, '2K'),
+          references: refPath ? [{ type: 'image', role: 'reference', pathOrUrl: refPath }] : undefined,
+          requestKey: task.task_id,
+          wait: true,
+          signal,
+        })
 
-      const saved = persistLocalOutput({ dest, ...execRes }, task.task_id, '.png')
-      const updated = store.updateTask(task.task_id, {
-        status: 'SUCCESS',
-        progress: '100%',
-        hubTaskId: execRes?.taskId || '',
-        hubTaskRef: execRes?.taskRef || '',
-        outputPath: saved.outputPath,
-        outputUrl: saved.outputUrl,
-      })
-      if (typeof onCharacterReady === 'function') {
-        try {
-          await onCharacterReady(updated)
-        } catch (syncErr) {
-          logger?.warn?.('omnimux-influencer: onCharacterReady callback failed', { taskId: task.task_id, error: syncErr?.message })
+        if (!store.getTask(task.task_id)) return null
+        const saved = persistLocalOutput({ dest, ...execRes }, task.task_id, '.png')
+        if (!store.getTask(task.task_id)) return null
+        const updated = store.updateTask(task.task_id, {
+          status: 'SUCCESS',
+          progress: '100%',
+          hubTaskId: execRes?.taskId || '',
+          hubTaskRef: execRes?.taskRef || '',
+          outputPath: saved.outputPath,
+          outputUrl: saved.outputUrl,
+        })
+        if (!updated) return null
+        if (typeof onCharacterReady === 'function') {
+          try {
+            await onCharacterReady(updated)
+          } catch (syncErr) {
+            logger?.warn?.('omnimux-influencer: onCharacterReady callback failed', { taskId: task.task_id, error: syncErr?.message })
+          }
         }
-      }
-      const finalTask = store.getTask(task.task_id) || updated
-      emitTaskEvent('influencer:task-updated', finalTask)
-      return finalTask
-    } catch (err) {
-      const updated = store.updateTask(task.task_id, {
-        status: ctrl.signal.aborted ? 'CANCELLED' : 'FAILED',
-        fail_reason: err?.message || 'Image generation failed',
-      })
-      emitTaskEvent('influencer:task-updated', updated)
-      throw err
-    } finally {
-      controllers.delete(task.task_id)
-    }
+        const finalTask = store.getTask(task.task_id)
+        if (!finalTask) return null
+        emitTaskEvent('influencer:task-updated', finalTask)
+        return finalTask
+      },
+      { wait: wait !== false, fallbackError: 'Image generation failed' },
+    )
   }
 
-  async function runMultiView({ parentTaskId, effectiveRole }) {
-    await requireAuth()
-    const parent = store.getTask(parentTaskId)
-    if (!parent) {
-      throw new InfluencerError('not-found', `Parent character task "${parentTaskId}" not found`, 404)
-    }
-    const parentStatus = String(parent.status || '').toUpperCase()
-    if (parentStatus !== 'SUCCESS' && parentStatus !== 'SUCCEEDED') {
-      throw new InfluencerError('invalid-input', 'Multi-view requires a completed character sheet task', 400)
-    }
-    let meta = {}
-    try {
-      meta = JSON.parse(parent.properties?.input || '{}')
-    } catch (err) {
-      logger?.warn?.('omnimux-influencer: failed parsing parent input meta', { error: err?.message })
-    }
-    if (meta.image_mode === 'edit' || meta.image_mode === 'masked_edit') {
-      throw new InfluencerError('invalid-input', 'Multi-view cannot derive from reference edit jobs', 400)
-    }
-    const existingChildren = store.listTasks({ parentTaskId })
-    if (existingChildren.some((c) => !['SUCCESS', 'SUCCEEDED', 'FAILURE', 'FAILED', 'CANCELLED', 'CANCELED'].includes(String(c.status || '').toUpperCase()))) {
+  async function runMultiView({ parentTaskId, effectiveRole, wait = true }) {
+    if (parentTaskId && activeMultiViewParents.has(parentTaskId)) {
       throw new InfluencerError('invalid-input', 'A multi-view generation is already queued for this character', 409)
     }
-
-    if (!effectiveRole?.effectiveModel) {
-      throw new InfluencerError('hub-unavailable', 'Image generation model not found in Hub catalog (requires active Hub modelCatalog)', 503)
-    }
-    if (effectiveRole.status === 'delisted') {
-      throw new InfluencerError(
-        'model-delisted',
-        `Selected sheet model "${effectiveRole.configuredModel}" is delisted or not found in Hub catalog; please select another model in Models tab.`,
-        409,
-        { role: 'sheetImage', configuredModel: effectiveRole.configuredModel },
-      )
-    }
-    const imageGenerate = getService?.('imageGenerate')
-    if (!imageGenerate || typeof imageGenerate.execute !== 'function') {
-      throw new InfluencerError('hub-unavailable', 'Hub imageGenerate service is offline or unavailable (needs-hub)', 503)
-    }
-
-    const imgSlot = effectiveRole.constraints?.mediaSlots?.image || null
-    if (imgSlot && !imgSlot.supported) {
-      throw new InfluencerError('invalid-input', 'Selected character model does not support reference images for multi-view generation', 400)
-    }
-
+    if (parentTaskId) activeMultiViewParents.add(parentTaskId)
+    let child
+    let imageGenerate
     let parentRef = ''
-    if (parent.outputPath && existsSync(parent.outputPath)) {
-      await uploads.validateResolvedLocalFile(parent.outputPath, 'image', imgSlot)
-      parentRef = parent.outputPath
-    } else {
-      parentRef = await resolveInputRef(parent.outputUrl, 'image', imgSlot)
-    }
-    if (!parentRef) {
-      throw new InfluencerError('not-found', 'The character image is no longer available.', 404)
-    }
+    let prompt = ''
+    try {
+      await requireAuth()
+      const parent = store.getTask(parentTaskId)
+      if (!parent) {
+        throw new InfluencerError('not-found', `Parent character task "${parentTaskId}" not found`, 404)
+      }
+      const parentStatus = String(parent.status || '').toUpperCase()
+      if (parentStatus !== 'SUCCESS' && parentStatus !== 'SUCCEEDED') {
+        throw new InfluencerError('invalid-input', 'Multi-view requires a completed character sheet task', 400)
+      }
+      let meta = {}
+      try {
+        meta = JSON.parse(parent.properties?.input || '{}')
+      } catch (err) {
+        logger?.warn?.('omnimux-influencer: failed parsing parent input meta', { error: err?.message })
+      }
+      if (meta.image_mode === 'edit' || meta.image_mode === 'masked_edit') {
+        throw new InfluencerError('invalid-input', 'Multi-view cannot derive from reference edit jobs', 400)
+      }
+      const existingChildren = store.listTasks({ parentTaskId })
+      if (existingChildren.some((c) => !['SUCCESS', 'SUCCEEDED', 'FAILURE', 'FAILED', 'CANCELLED', 'CANCELED'].includes(String(c.status || '').toUpperCase()))) {
+        throw new InfluencerError('invalid-input', 'A multi-view generation is already queued for this character', 409)
+      }
 
-    const prompt = buildMultiViewPrompt(taxonomy, meta)
-    const child = store.createTask({
-      parent_task_id: parentTaskId,
-      kind: 'multiview',
-      status: 'RUNNING',
-      progress: '15%',
-      model: effectiveRole.effectiveModel,
-      group: effectiveRole.effectiveGroup,
-      prompt,
-      inputMeta: {
-        kind: 'multiview',
+      if (!effectiveRole?.effectiveModel) {
+        throw new InfluencerError('hub-unavailable', 'Image generation model not found in Hub catalog (requires active Hub modelCatalog)', 503)
+      }
+      if (effectiveRole.status === 'delisted') {
+        throw new InfluencerError(
+          'model-delisted',
+          `Selected sheet model "${effectiveRole.configuredModel}" is delisted or not found in Hub catalog; please select another model in Models tab.`,
+          409,
+          { role: 'sheetImage', configuredModel: effectiveRole.configuredModel },
+        )
+      }
+      imageGenerate = getService?.('imageGenerate')
+      if (!imageGenerate || typeof imageGenerate.execute !== 'function') {
+        throw new InfluencerError('hub-unavailable', 'Hub imageGenerate service is offline or unavailable (needs-hub)', 503)
+      }
+
+      const imgSlot = effectiveRole.constraints?.mediaSlots?.image || null
+      if (imgSlot && !imgSlot.supported) {
+        throw new InfluencerError('invalid-input', 'Selected character model does not support reference images for multi-view generation', 400)
+      }
+
+      if (parent.outputPath && existsSync(parent.outputPath)) {
+        await uploads.validateResolvedLocalFile(parent.outputPath, 'image', imgSlot)
+        parentRef = parent.outputPath
+      } else {
+        parentRef = await resolveInputRef(parent.outputUrl, 'image', imgSlot)
+      }
+      if (!parentRef) {
+        throw new InfluencerError('not-found', 'The character image is no longer available.', 404)
+      }
+
+      prompt = buildMultiViewPrompt(taxonomy, meta)
+      child = store.createTask({
         parent_task_id: parentTaskId,
-        tier: meta.tier || 'normal',
-        image_url: parent.outputUrl || null,
-        aspect_ratio: '16:9',
-      },
-    })
-    emitTaskEvent('influencer:task-updated', child)
+        kind: 'multiview',
+        status: 'RUNNING',
+        progress: '15%',
+        model: effectiveRole.effectiveModel,
+        group: effectiveRole.effectiveGroup,
+        prompt,
+        inputMeta: {
+          kind: 'multiview',
+          parent_task_id: parentTaskId,
+          tier: meta.tier || 'normal',
+          image_url: parent.outputUrl || null,
+          aspect_ratio: '16:9',
+        },
+      })
+      emitTaskEvent('influencer:task-updated', child)
+    } finally {
+      if (parentTaskId) activeMultiViewParents.delete(parentTaskId)
+    }
 
     const dest = join(dirs.outputsDir, `${child.task_id}.png`)
     const ctrl = new AbortController()
-    controllers.set(child.task_id, ctrl)
 
-    try {
-      const execRes = await imageGenerate.execute({
-        prompt,
-        dest,
-        model: effectiveRole.effectiveModel,
-        group: effectiveRole.effectiveGroup || undefined,
-        operation: resolveImageRefOperation(effectiveRole),
-        aspectRatio: '16:9',
-        resolution: pickPreferredResolution(effectiveRole, '2K'),
-        references: [{ type: 'image', role: 'reference', pathOrUrl: parentRef }],
-        requestKey: child.task_id,
-        wait: true,
-        signal: ctrl.signal,
-      })
+    return launchTaskExecution(
+      child,
+      ctrl,
+      async (signal) => {
+        const execRes = await imageGenerate.execute({
+          prompt,
+          dest,
+          model: effectiveRole.effectiveModel,
+          group: effectiveRole.effectiveGroup || undefined,
+          operation: resolveImageRefOperation(effectiveRole),
+          aspectRatio: '16:9',
+          resolution: pickPreferredResolution(effectiveRole, '2K'),
+          references: [{ type: 'image', role: 'reference', pathOrUrl: parentRef }],
+          requestKey: child.task_id,
+          wait: true,
+          signal,
+        })
 
-      const saved = persistLocalOutput({ dest, ...execRes }, child.task_id, '.png')
-      const updated = store.updateTask(child.task_id, {
-        status: 'SUCCESS',
-        progress: '100%',
-        hubTaskId: execRes?.taskId || '',
-        hubTaskRef: execRes?.taskRef || '',
-        outputPath: saved.outputPath,
-        outputUrl: saved.outputUrl,
-      })
-      if (typeof onCharacterReady === 'function') {
-        try {
-          await onCharacterReady(updated)
-        } catch (syncErr) {
-          logger?.warn?.('omnimux-influencer: onCharacterReady callback failed', { taskId: child.task_id, error: syncErr?.message })
+        if (!store.getTask(child.task_id)) return null
+        const saved = persistLocalOutput({ dest, ...execRes }, child.task_id, '.png')
+        if (!store.getTask(child.task_id)) return null
+        const updated = store.updateTask(child.task_id, {
+          status: 'SUCCESS',
+          progress: '100%',
+          hubTaskId: execRes?.taskId || '',
+          hubTaskRef: execRes?.taskRef || '',
+          outputPath: saved.outputPath,
+          outputUrl: saved.outputUrl,
+        })
+        if (!updated) return null
+        if (typeof onCharacterReady === 'function') {
+          try {
+            await onCharacterReady(updated)
+          } catch (syncErr) {
+            logger?.warn?.('omnimux-influencer: onCharacterReady callback failed', { taskId: child.task_id, error: syncErr?.message })
+          }
         }
-      }
-      const finalChild = store.getTask(child.task_id) || updated
-      emitTaskEvent('influencer:task-updated', finalChild)
-      return finalChild
-    } catch (err) {
-      const updated = store.updateTask(child.task_id, {
-        status: ctrl.signal.aborted ? 'CANCELLED' : 'FAILED',
-        fail_reason: err?.message || 'Multi-view generation failed',
-      })
-      emitTaskEvent('influencer:task-updated', updated)
-      throw err
-    } finally {
-      controllers.delete(child.task_id)
-    }
+        const finalChild = store.getTask(child.task_id)
+        if (!finalChild) return null
+        emitTaskEvent('influencer:task-updated', finalChild)
+        return finalChild
+      },
+      { wait: wait !== false, fallbackError: 'Multi-view generation failed' },
+    )
   }
 
   async function runMotionVideo({
@@ -350,6 +398,7 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
     sound = false,
     surfaceContract = null,
     effectiveRole,
+    wait = true,
   }) {
     await requireAuth()
     if (!effectiveRole?.effectiveModel) {
@@ -468,53 +517,63 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
 
     const dest = join(dirs.outputsDir, `${task.task_id}.mp4`)
     const ctrl = new AbortController()
-    controllers.set(task.task_id, ctrl)
 
-    try {
-      const execRes = await videoGenerate.execute({
-        prompt: combinedPrompt,
-        dest,
-        model: effectiveRole.effectiveModel,
-        group: effectiveRole.effectiveGroup || undefined,
-        operation,
-        duration: params.durationSec,
-        aspectRatio: params.aspectRatio,
-        resolution: params.resolution,
-        sound: params.sound,
-        references,
-        requestKey: task.task_id,
-        wait: true,
-        signal: ctrl.signal,
-      })
+    return launchTaskExecution(
+      task,
+      ctrl,
+      async (signal) => {
+        const execRes = await videoGenerate.execute({
+          prompt: combinedPrompt,
+          dest,
+          model: effectiveRole.effectiveModel,
+          group: effectiveRole.effectiveGroup || undefined,
+          operation,
+          duration: params.durationSec,
+          aspectRatio: params.aspectRatio,
+          resolution: params.resolution,
+          sound: params.sound,
+          references,
+          requestKey: task.task_id,
+          wait: true,
+          signal,
+        })
 
-      const saved = persistLocalOutput({ dest, ...execRes }, task.task_id, '.mp4')
-      const finalStatus = execRes?.mode === 'submitted' && !saved.outputUrl && !saved.outputPath ? 'QUEUED' : 'SUCCESS'
-      const updated = store.updateTask(task.task_id, {
-        status: finalStatus,
-        progress: finalStatus === 'SUCCESS' ? '100%' : '20%',
-        hubTaskId: execRes?.taskId || '',
-        hubTaskRef: execRes?.taskRef || '',
-        outputPath: saved.outputPath,
-        outputUrl: saved.outputUrl,
-      })
-      emitTaskEvent('influencer:task-updated', updated)
-      return updated
-    } catch (err) {
-      const updated = store.updateTask(task.task_id, {
-        status: ctrl.signal.aborted ? 'CANCELLED' : 'FAILED',
-        fail_reason: err?.message || 'Video generation failed',
-      })
-      emitTaskEvent('influencer:task-updated', updated)
-      throw err
-    } finally {
-      controllers.delete(task.task_id)
-    }
+        if (!store.getTask(task.task_id)) return null
+        const saved = persistLocalOutput({ dest, ...execRes }, task.task_id, '.mp4')
+        if (!store.getTask(task.task_id)) return null
+        const finalStatus = execRes?.mode === 'submitted' && !saved.outputUrl && !saved.outputPath ? 'QUEUED' : 'SUCCESS'
+        const updated = store.updateTask(task.task_id, {
+          status: finalStatus,
+          progress: finalStatus === 'SUCCESS' ? '100%' : '20%',
+          hubTaskId: execRes?.taskId || '',
+          hubTaskRef: execRes?.taskRef || '',
+          outputPath: saved.outputPath,
+          outputUrl: saved.outputUrl,
+        })
+        if (!updated) return null
+        emitTaskEvent('influencer:task-updated', updated)
+        return updated
+      },
+      { wait: wait !== false, fallbackError: 'Video generation failed' },
+    )
   }
 
   function cancelTask(taskId) {
     const ctrl = controllers.get(taskId)
     if (ctrl) ctrl.abort()
     return Boolean(ctrl)
+  }
+
+  function cancelAll() {
+    for (const ctrl of controllers.values()) {
+      ctrl.abort()
+    }
+  }
+
+  async function waitForPendingTasks() {
+    while (pendingRuns.size > 0) {
+      await Promise.allSettled([...pendingRuns.values()])
+    }
   }
 
   function startRecoverySubscription() {
@@ -530,6 +589,8 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
     runMultiView,
     runMotionVideo,
     cancelTask,
+    cancelAll,
+    waitForPendingTasks,
     startRecoverySubscription,
   }
 }
