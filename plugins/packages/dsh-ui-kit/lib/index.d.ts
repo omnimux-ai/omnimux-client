@@ -417,6 +417,9 @@ interface DropdownOption {
   disabled?: boolean;
   icon?: ReactNode;
   danger?: boolean;
+  group?: string;
+  meta?: ReactNode;
+  searchText?: string;
 }
 interface DropdownSelectProps {
   value?: string;
@@ -428,11 +431,15 @@ interface DropdownSelectProps {
   "aria-label"?: string;
   id?: string;
   align?: "start" | "end";
+  searchable?: boolean;
+  searchPlaceholder?: string;
+  emptyText?: string;
+  maxVisibleRows?: number;
 }
 /**
  * 32px select built on the official Menu. Never renders a native `<select>`.
  */
-declare function DropdownSelect({ value, options, onChange, placeholder, disabled, className, "aria-label": ariaLabel, id, align }: DropdownSelectProps): import("react").JSX.Element;
+declare function DropdownSelect({ value, options, onChange, placeholder, disabled, className, "aria-label": ariaLabel, id, align, searchable, searchPlaceholder, emptyText, maxVisibleRows }: DropdownSelectProps): import("react").JSX.Element;
 interface ToolbarProps extends HTMLAttributes<HTMLDivElement> {
   left?: ReactNode;
   right?: ReactNode;

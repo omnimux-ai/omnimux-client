@@ -10,6 +10,7 @@ import {
 import { DEFAULT_BOT_COLORS, EFFORT_LEVELS, PERMISSION_PRESETS } from '../protocol.js'
 import { encodeAvatarShape, randomAvatarDna } from '../avatar.js'
 import { BotAvatar } from './avatar-art.jsx'
+import { buildModelOptions } from './model-options.js'
 import {
   BotFormModal, CommandError, CreateDialog, DeleteBotConfirmModal, TaskReportModal, errorKey, useBotCommand,
 } from './commands.jsx'
@@ -47,6 +48,10 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   const [taskBusyKey, setTaskBusyKey] = useState()
   const [taskActionError, setTaskActionError] = useState()
   const [catalogs, setCatalogs] = useState({ models: [], agentPresets: [], permissions: { options: [] } })
+  const [soulEditing, setSoulEditing] = useState(false)
+  const [soulDraft, setSoulDraft] = useState('')
+  const [pendingModel, setPendingModel] = useState()
+  const [pendingPrivate, setPendingPrivate] = useState()
 
   const { busy, error, dismissError, submit } = useBotCommand(run)
   const botId = match?.bot?.id
@@ -78,6 +83,10 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
     setReportTask(undefined)
     setTaskBusyKey(undefined)
     setTaskActionError(undefined)
+    setSoulEditing(false)
+    setSoulDraft('')
+    setPendingModel(undefined)
+    setPendingPrivate(undefined)
   }
 
   useEffect(() => {
@@ -91,24 +100,10 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
     return () => { cancelled = true }
   }, [activeTab, readCatalogs])
 
-  const modelOptions = useMemo(() => {
-    const opts = [{ value: '', label: t('modelDefault') }]
-    const seen = new Set([''])
-    for (const item of catalogs.models ?? []) {
-      if (!item?.ref || seen.has(item.ref)) continue
-      seen.add(item.ref)
-      const baseLabel = item.label || item.name || item.id || item.ref
-      opts.push({
-        value: item.ref,
-        label: item.selectable === false && item.needsKey ? `${baseLabel} (${t('modelNeedsKey')})` : baseLabel,
-        disabled: item.selectable === false,
-      })
-    }
-    if (match?.bot?.model && !seen.has(match.bot.model)) {
-      opts.push({ value: match.bot.model, label: match.bot.model })
-    }
-    return opts
-  }, [catalogs.models, match?.bot?.model, t])
+  const modelOptions = useMemo(
+    () => buildModelOptions(catalogs.models, match?.bot?.model, t),
+    [catalogs.models, match?.bot?.model, t],
+  )
 
   const selectedModelMeta = useMemo(
     () => (catalogs.models ?? []).find(item => item.ref === match?.bot?.model),
@@ -307,7 +302,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
 
     <Tabs
       className="omx-bot-tabs"
-      size="default"
+      size="sm"
       variant="underline"
       items={tabItems}
       activeId={activeTab}
@@ -332,7 +327,70 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
       </div>}
 
       <div className="omx-bot-card">
-        <p className="omx-bot-instructions">{bot.instructions || t('noInstructions')}</p>
+        <div className="omx-bot-card-head">
+          <span className="omx-bot-field-label">{t('instructions')}</span>
+          {!soulEditing && (
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={busy || readOnly}
+              onClick={() => {
+                setSoulDraft(bot.instructions ?? '')
+                setSoulEditing(true)
+              }}
+            >
+              {t('soulEdit')}
+            </Button>
+          )}
+        </div>
+        {soulEditing ? (
+          <>
+            <div className="omx-bot-field">
+              <textarea
+                aria-label={t('instructions')}
+                value={soulDraft}
+                maxLength={32000}
+                placeholder={t('instructionsPlaceholder')}
+                disabled={busy || readOnly}
+                onChange={event => setSoulDraft(event.target.value)}
+              />
+            </div>
+            <div className="omx-bot-form-actions">
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => {
+                  setSoulEditing(false)
+                  setSoulDraft(bot.instructions ?? '')
+                }}
+              >
+                {t('cancel')}
+              </Button>
+              <Button
+                size="xs"
+                variant="primary"
+                disabled={busy || readOnly}
+                loading={busy}
+                onClick={() => {
+                  const targetScope = scopeKey
+                  void submit(
+                    { action: 'updateBot', botId: bot.id, instructions: soulDraft.trim() || null },
+                    () => {
+                      if (mountedRef.current && scopeKeyRef.current === targetScope) {
+                        setSoulEditing(false)
+                      }
+                    },
+                  )
+                }}
+              >
+                {t('save')}
+              </Button>
+            </div>
+          </>
+        ) : (
+          <p className="omx-bot-instructions">{bot.instructions || t('noInstructions')}</p>
+        )}
         <Divider />
         <dl className="omx-bot-kv-list">
           <div className="omx-bot-kv-row">
@@ -608,10 +666,15 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
           <span className="omx-bot-field-label">{t('model')}</span>
           <DropdownSelect
             aria-label={t('model')}
-            value={bot.model ?? ''}
+            value={pendingModel !== undefined ? pendingModel : (bot.model ?? '')}
             options={modelOptions}
+            searchable
+            searchPlaceholder={t('modelSearchPlaceholder')}
+            emptyText={t('modelEmptySearch')}
             disabled={busy || readOnly}
             onChange={next => {
+              const callVersion = scopeVersionRef.current
+              setPendingModel(next)
               const nextIsLocal = Boolean(next && next.startsWith('local-'))
               const nextMeta = next ? (catalogs.models ?? []).find(item => item.ref === next) : undefined
               const allowedEfforts = nextMeta?.reasoning?.efforts
@@ -626,10 +689,13 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
                 model: next || null,
                 ...(!next || effortUnsupported ? { effort: null } : {}),
               }, result => {
+                if (mountedRef.current && scopeVersionRef.current === callVersion) setPendingModel(undefined)
                 const nextSessionId = result?.bot?.sessionId
                 if (nextSessionId && nextSessionId !== sessionId) {
                   openSession(nextSessionId, { details: true, from: sessionId })
                 }
+              }).finally(() => {
+                if (mountedRef.current && scopeVersionRef.current === callVersion) setPendingModel(undefined)
               })
             }}
           />
@@ -754,19 +820,25 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
         <div className="omx-bot-inspector-actions">
           <Button
             size="sm"
-            variant={isPrivate ? 'outline' : 'primary'}
+            variant={(pendingPrivate ?? isPrivate) ? 'outline' : 'primary'}
             disabled={busy || readOnly || Boolean(privacyToggleBlocker)}
             title={privacyToggleBlocker}
             onClick={() => {
-              void submit({ action: 'updateBot', botId: bot.id, private: !isPrivate }, result => {
+              const callVersion = scopeVersionRef.current
+              const nextPriv = !(pendingPrivate ?? isPrivate)
+              setPendingPrivate(nextPriv)
+              void submit({ action: 'updateBot', botId: bot.id, private: nextPriv }, result => {
+                if (mountedRef.current && scopeVersionRef.current === callVersion) setPendingPrivate(undefined)
                 const nextSessionId = result?.bot?.sessionId
                 if (nextSessionId && nextSessionId !== sessionId) {
                   openSession(nextSessionId, { details: true, from: sessionId })
                 }
+              }).finally(() => {
+                if (mountedRef.current && scopeVersionRef.current === callVersion) setPendingPrivate(undefined)
               })
             }}
           >
-            {t(isPrivate ? 'privacyDisable' : 'privacyEnable')}
+            {t((pendingPrivate ?? isPrivate) ? 'privacyDisable' : 'privacyEnable')}
           </Button>
           <Button
             size="sm"
@@ -786,9 +858,6 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
       </div>
 
       <div className="omx-bot-danger-zone">
-        <Button size="sm" variant="outline" disabled={busy || readOnly} onClick={() => setEditing(true)}>
-          {t('editBot')}
-        </Button>
         <Button
           size="sm"
           variant="outline"
@@ -796,15 +865,6 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
           onClick={() => { void submit({ action: 'stopBot', botId: bot.id }) }}
         >
           {t('stopBot')}
-        </Button>
-        <Button
-          size="sm"
-          variant="danger"
-          disabled={busy || readOnly || deleteBlocked}
-          title={deleteBlocked ? t('deleteMainBlocked') : undefined}
-          onClick={() => setDeleting(true)}
-        >
-          {t('deleteBot')}
         </Button>
       </div>
 
@@ -877,6 +937,8 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
       initialTab={teamSettingsTab}
       onClose={() => setTeamSettingsOpen(false)}
       privateArchives={privateArchives}
+      bots={bots}
+      prefs={snapshot.prefs}
       botsClient={botsClient}
       readOnly={readOnly}
       t={t}

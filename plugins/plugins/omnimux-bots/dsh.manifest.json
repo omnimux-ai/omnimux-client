@@ -212,7 +212,8 @@
       { "target": "omnimux.bots.tree", "componentPath": "src/client/tree.jsx" },
       { "target": "main", "componentPath": "src/client/GroupChatView.jsx" },
       { "target": "sidebar.right.pane.tab", "componentPath": "src/client/inspector.jsx" },
-      { "target": "plugins.detail.section", "componentPath": "src/client/LocalAgentsPanel.jsx" }
+      { "target": "plugins.detail.section", "componentPath": "src/client/LocalAgentsPanel.jsx" },
+      { "target": "tool.call.toolview", "componentPath": "src/client/BotToolViews.jsx" }
     ],
     "storageDomains": ["omnimux_bots"]
   },

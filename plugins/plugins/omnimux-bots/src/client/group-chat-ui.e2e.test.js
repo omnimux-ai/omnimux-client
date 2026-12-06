@@ -682,10 +682,13 @@ test('GroupChatView, MentionInput, approvals/pauses, live streaming, and all 4 G
   assert.ok(stage)
   assert.equal(stage.textContent.includes('\u00b7'), false)
 
-  // Verify ledger loaded & XSS stripped safely + zero-echo & lateReply badges rendered
+  // Verify ledger loaded & XSS stripped safely + zero-echo mention tooltip & lateReply badges rendered
   assert.ok(h.requests.some(r => r.path === '/omnimux/bots/groups/room-1/rows?limit=40'))
   assert.equal(stage.querySelectorAll('script').length, 0)
-  assert.match(stage.textContent, /仅展示不唤醒/)
+  const zeroEchoMention = stage.querySelector('mark.omx-room-mention[data-zero-echo="true"]')
+  assert.ok(zeroEchoMention)
+  assert.match(zeroEchoMention.getAttribute('title') ?? '', /视觉提及/)
+  assert.equal(stage.querySelector('.omx-room-zero-echo'), null)
   assert.match(stage.textContent, /迟到回复/)
 
   // Load earlier messages via pagination button (beforeSeq=2)
@@ -1354,4 +1357,68 @@ test('M4 GroupDrawer MemoryPanel handles group add/history-undo, 390px narrow dr
   // Verify styles.css enforces opaque background on .omx-mem-move-menu (guard:popover)
   const stylesCss = readFileSync(join(here, 'styles.css'), 'utf8')
   assert.match(stylesCss, /\.omx-mem-move-menu\s*\{[^}]*background:\s*var\(--dsw-alias-bg-layer-2\)/s)
+})
+
+test('Wave 1: GroupChatView renders [PASS] and [Stopped] as quiet inline event rows without boxed cards or raw sentinel tokens', async t => {
+  const h = mountM3Harness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        { id: 'bot-a', name: '策划编辑', color: 'blue', sessionId: 's-a', workDir: '/p' },
+        { id: 'bot-b', name: '视觉导演', color: 'green', sessionId: 's-b', workDir: '/p' },
+      ],
+      rooms: [
+        { id: 'room-1', name: '视觉对齐群', members: ['bot-a', 'bot-b'], mode: 'everyone' },
+      ],
+      roomRows: [
+        { id: 'room-1', name: '视觉对齐群', memberCount: 2, members: ['bot-a', 'bot-b'], seq: 3, activeSpeakers: [] },
+      ],
+      approvals: [],
+      pausedWorks: [],
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-a', 's-b'],
+      blockedSessionIds: [],
+    },
+    ledgerPages: {
+      initial: {
+        roomId: 'room-1',
+        seq: 3,
+        hasMore: false,
+        rows: [
+          { seq: 1, ts: 1700000001000, from: 'bot-a', fromName: '策划编辑', kind: 'passed', text: '[PASS]', route: { kind: 'visible' } },
+          { seq: 2, ts: 1700000002000, from: 'bot-b', fromName: '视觉导演', kind: 'stopped', text: '[Stopped]', route: { kind: 'visible' } },
+          { seq: 3, ts: 1700000003000, from: 'bot-a', fromName: '策划编辑', text: '正常发言内容', route: { kind: 'visible' } },
+        ],
+      },
+    },
+  })
+
+  await h.client.refresh()
+  h.client.setActiveRoomId('room-1')
+
+  function StageApp() {
+    const snap = h.React.useSyncExternalStore(h.client.subscribe, h.client.getSnapshot)
+    return h.React.createElement(h.ui.GroupChatView, {
+      t: h.translate,
+      useBots: sel => sel(snap),
+      hooks: { bots: h.client, panelInfo: h.panelBridge },
+      botsClient: h.client,
+      readCatalogs: h.client.readCatalogs,
+      closeRoom: h.closeRoom,
+    })
+  }
+  await h.act(async () => { h.root.render(h.React.createElement(StageApp)) })
+  await h.flush()
+
+  const stage = h.container.querySelector('.omx-room-stage')
+  const passRow = stage.querySelector('li.omx-room-event[data-room-event="pass"]')
+  const stoppedRow = stage.querySelector('li.omx-room-event[data-room-event="stopped"]')
+  assert.ok(passRow)
+  assert.ok(stoppedRow)
+  assert.match(passRow.textContent, /策划编辑 已跳过本轮发言/)
+  assert.match(stoppedRow.textContent, /视觉导演 已停止回复/)
+  assert.equal(stage.textContent.includes('[PASS]'), false)
+  assert.equal(stage.textContent.includes('[Stopped]'), false)
+  assert.equal(stage.querySelectorAll('li.omx-room-msg').length, 1)
 })

@@ -600,6 +600,11 @@ export async function runBotsM5ParityFlow(
   const workspaceTrigger = createModal.locator('button[aria-label="工作目录"], button[aria-label="Working directory"]').first()
   assert.equal(await workspaceTrigger.isDisabled(), true, 'Team workspace selector must be disabled in private mode')
 
+  const advToggle = createModal.locator('.omx-bot-advanced-toggle').first()
+  if ((await advToggle.count()) > 0 && (await advToggle.getAttribute('aria-expanded')) !== 'true') {
+    await advToggle.click()
+  }
+
   const extraDirInput = createModal.locator('input[aria-label="附加可读目录"], input[aria-label="Extra directories"]').first()
   assert.equal(await extraDirInput.isDisabled(), true, 'extraDirs input must be disabled in private mode')
 

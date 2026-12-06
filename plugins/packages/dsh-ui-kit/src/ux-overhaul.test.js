@@ -5,6 +5,7 @@ import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { resolveKitLocale } from './internal/locale.ts'
 import { createSidebarEntry } from './stage/createSidebarEntry.ts'
+import { buildDropdownMenuEntries, filterDropdownOptions } from './field/dropdown-model.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const read = (rel) => readFileSync(join(here, rel), 'utf8')
@@ -170,5 +171,39 @@ describe('Layer 1 dsh-ui-kit UX overhaul', () => {
     assert.match(tsx, /autoProgress = false/)
     assert.match(tsx, /shouldShowBadge = progress !== undefined \|\| autoProgress === true/)
     assert.match(tsx, /if \(showBadgeRef\.current\)/)
+  })
+
+  it('DropdownSelect supports grouped menu entries, option meta, searchable filtering, and empty states', () => {
+    const options = [
+      { value: 'deepseek/chat', label: 'DeepSeek Chat', group: '云端模型', meta: 'DeepSeek', searchText: 'deepseek chat cloud' },
+      { value: 'local-codex-cli/gpt-5', label: 'GPT-5 Codex', group: '本地 CLI', meta: 'Codex CLI', searchText: 'codex local' },
+      { value: 'anthropic/claude', label: 'Claude', group: '云端模型', meta: 'Anthropic', searchText: 'claude' },
+    ]
+    assert.equal(filterDropdownOptions(options, '').length, 3)
+    assert.deepEqual(
+      filterDropdownOptions(options, 'codex').map((o) => o.value),
+      ['local-codex-cli/gpt-5'],
+    )
+    assert.deepEqual(filterDropdownOptions(options, 'anthropic').map((o) => o.value), ['anthropic/claude'])
+    assert.deepEqual(filterDropdownOptions(options, 'does-not-exist'), [])
+
+    const entries = buildDropdownMenuEntries(options, (opt) => ({ id: opt.value, label: opt.label }))
+    assert.deepEqual(entries, [
+      { type: 'label', id: '__group-label-0', text: '云端模型' },
+      { id: 'deepseek/chat', label: 'DeepSeek Chat' },
+      { id: 'anthropic/claude', label: 'Claude' },
+      { type: 'separator', id: '__group-sep-1' },
+      { type: 'label', id: '__group-label-1', text: '本地 CLI' },
+      { id: 'local-codex-cli/gpt-5', label: 'GPT-5 Codex' },
+    ])
+
+    const tsx = read('field/DropdownSelect.tsx')
+    const css = read('field/DropdownSelect.module.css')
+    assert.match(tsx, /minWidthFromAnchor/)
+    assert.match(tsx, /maxVisibleRows=\{maxVisibleRows \?\? \(searchable \? 9 : undefined\)\}/)
+    assert.match(tsx, /emptyMessage:/)
+    assert.match(tsx, /css\.optionRow/)
+    assert.match(tsx, /css\.optionMeta/)
+    assert.match(css, /\.optionMeta\s*\{[^}]*font-size:\s*12px/s)
   })
 })

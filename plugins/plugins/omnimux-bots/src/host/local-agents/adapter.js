@@ -269,7 +269,7 @@ export function createLocalAgentAdapter(deps = {}) {
     return [{ id: 'default', name: 'CLI default' }]
   }
 
-  function toModelInfo(entry, liveCtxSize, provider) {
+  function toModelInfo(entry, liveCtxSize, provider, localInstalled) {
     const contextWindow = Number.isInteger(entry?.contextWindow) && entry.contextWindow > 0
       ? entry.contextWindow
       : (Number.isInteger(liveCtxSize) && liveCtxSize > 0 ? liveCtxSize : DEFAULT_CONTEXT_WINDOW)
@@ -293,6 +293,7 @@ export function createLocalAgentAdapter(deps = {}) {
       ...(typeof entry.description === 'string' && entry.description ? { description: entry.description } : {}),
       context: { contextWindow },
       ...(efforts.length > 0 ? { reasoning: { efforts, ...(defaultEffort ? { defaultEffort } : {}) } } : {}),
+      ...(typeof localInstalled === 'boolean' ? { localInstalled } : {}),
     }
   }
 
@@ -691,7 +692,13 @@ export function createLocalAgentAdapter(deps = {}) {
     listModels(provider) {
       const meta = resolveRouteMeta?.(provider)
       const list = catalogForRoute(meta)
-      return Promise.resolve(list.map(m => toModelInfo(m, undefined, provider)))
+      const localInstalled = meta !== undefined ? Boolean(meta?.executable) : undefined
+      return Promise.resolve(list.map(m => toModelInfo(m, undefined, provider, localInstalled)))
+    },
+
+    isRouteInstalled(provider) {
+      const meta = resolveRouteMeta?.(provider)
+      return meta !== undefined ? Boolean(meta?.executable) : undefined
     },
 
     resolveModel(provider, model, _signal) {

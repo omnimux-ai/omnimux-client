@@ -26,6 +26,7 @@ const loading = {
   pausedWorks: empty,
   waiting: emptyObject,
   approvals: empty,
+  botActivity: emptyObject,
 }
 
 function failure(code) {
@@ -148,6 +149,7 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
         pausedWorks: Array.isArray(next.pausedWorks) ? next.pausedWorks : empty,
         waiting: next.waiting && typeof next.waiting === 'object' ? next.waiting : emptyObject,
         approvals: Array.isArray(next.approvals) ? next.approvals : empty,
+        botActivity: next.botActivity && typeof next.botActivity === 'object' ? next.botActivity : emptyObject,
         phase: 'ready',
       })
     } catch (error) {

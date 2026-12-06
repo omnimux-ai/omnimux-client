@@ -1784,8 +1784,48 @@ const InputField = forwardRef(function InputField({ label, hint, error, prefix, 
 		]
 	});
 });
+// src/field/dropdown-model.ts
+function filterDropdownOptions(options, query) {
+	const needle = query.trim().toLowerCase();
+	if (!needle) return [...options];
+	return options.filter((option) => {
+		return [
+			option.searchText ?? "",
+			typeof option.label === "string" ? option.label : "",
+			option.group ?? "",
+			option.value,
+			typeof option.meta === "string" ? option.meta : ""
+		].some((part) => part.toLowerCase().includes(needle));
+	});
+}
+function buildDropdownMenuEntries(options, createItem) {
+	if (!options.some((option) => typeof option.group === "string" && option.group.trim() !== "")) return options.map(createItem);
+	const buckets = /* @__PURE__ */ new Map();
+	for (const option of options) {
+		const group = typeof option.group === "string" ? option.group.trim() : "";
+		const existing = buckets.get(group);
+		if (existing) existing.push(option);
+		else buckets.set(group, [option]);
+	}
+	const entries = [];
+	let groupIndex = 0;
+	for (const [group, groupOptions] of buckets.entries()) {
+		if (entries.length > 0) entries.push({
+			type: "separator",
+			id: `__group-sep-${groupIndex}`
+		});
+		if (group) entries.push({
+			type: "label",
+			id: `__group-label-${groupIndex}`,
+			text: group
+		});
+		groupIndex += 1;
+		for (const option of groupOptions) entries.push(createItem(option));
+	}
+	return entries;
+}
 // \0dsh-ui-kit-css:src/field/DropdownSelect.module.css.mjs
-injectCss("DropdownSelect.module.css", ".dshUk-DropdownSelect-anchor {\n  display: inline-flex;\n  flex-shrink: 0;\n  min-width: 0;\n}\n\n.dshUk-DropdownSelect-trigger {\n  display: inline-flex;\n  align-items: center;\n  gap: 8px;\n  box-sizing: border-box;\n  width: 100%;\n  min-width: 112px;\n  height: 32px;\n  margin: 0;\n  padding: 0 10px;\n  border: 1px solid var(--dsw-alias-border-l2);\n  border-radius: 8px;\n  background: var(--dsw-alias-bg-layer-1);\n  color: var(--dsw-alias-label-primary);\n  cursor: pointer;\n  font: inherit;\n  font-size: 13px;\n  line-height: 18px;\n  text-align: left;\n  transition:\n    background-color var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),\n    border-color var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));\n}\n\n.dshUk-DropdownSelect-trigger:hover:not(:disabled) {\n  border-color: var(--dsw-alias-border-l3);\n  background: var(--dsw-alias-interactive-bg-hover);\n}\n\n.dshUk-DropdownSelect-trigger:focus {\n  outline: none;\n}\n\n.dshUk-DropdownSelect-trigger:focus-visible {\n  outline: 2px solid var(--dsw-alias-brand-primary);\n  outline-offset: 2px;\n}\n\n.dshUk-DropdownSelect-trigger:disabled {\n  opacity: 0.4;\n  cursor: not-allowed;\n}\n\n.dshUk-DropdownSelect-open {\n  border-color: var(--dsw-alias-brand-primary);\n}\n\n.dshUk-DropdownSelect-label {\n  flex: 1;\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.dshUk-DropdownSelect-placeholder {\n  color: var(--dsw-alias-label-secondary);\n}\n\nbody[data-ds-dark-theme] .dshUk-DropdownSelect-placeholder {\n  color: var(--dsw-alias-label-tertiary);\n}\n\n.dshUk-DropdownSelect-chevron {\n  display: inline-flex;\n  width: 14px;\n  height: 14px;\n  align-items: center;\n  justify-content: center;\n  flex: none;\n  color: var(--dsw-alias-label-tertiary);\n  transition: transform var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));\n}\n\n.dshUk-DropdownSelect-chevronOpen {\n  transform: rotate(180deg);\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .dshUk-DropdownSelect-trigger,\n  .dshUk-DropdownSelect-chevron {\n    transition: none;\n  }\n}\n");
+injectCss("DropdownSelect.module.css", ".dshUk-DropdownSelect-anchor {\n  display: inline-flex;\n  flex-shrink: 0;\n  min-width: 0;\n}\n\n.dshUk-DropdownSelect-trigger {\n  display: inline-flex;\n  align-items: center;\n  gap: 8px;\n  box-sizing: border-box;\n  width: 100%;\n  min-width: 112px;\n  height: 32px;\n  margin: 0;\n  padding: 0 10px;\n  border: 1px solid var(--dsw-alias-border-l2);\n  border-radius: 8px;\n  background: var(--dsw-alias-bg-layer-1);\n  color: var(--dsw-alias-label-primary);\n  cursor: pointer;\n  font: inherit;\n  font-size: 13px;\n  line-height: 18px;\n  text-align: left;\n  transition:\n    background-color var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),\n    border-color var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));\n}\n\n.dshUk-DropdownSelect-trigger:hover:not(:disabled) {\n  border-color: var(--dsw-alias-border-l3);\n  background: var(--dsw-alias-interactive-bg-hover);\n}\n\n.dshUk-DropdownSelect-trigger:focus {\n  outline: none;\n}\n\n.dshUk-DropdownSelect-trigger:focus-visible {\n  outline: 2px solid var(--dsw-alias-brand-primary);\n  outline-offset: 2px;\n}\n\n.dshUk-DropdownSelect-trigger:disabled {\n  opacity: 0.4;\n  cursor: not-allowed;\n}\n\n.dshUk-DropdownSelect-open {\n  border-color: var(--dsw-alias-brand-primary);\n}\n\n.dshUk-DropdownSelect-label {\n  flex: 1;\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.dshUk-DropdownSelect-placeholder {\n  color: var(--dsw-alias-label-secondary);\n}\n\nbody[data-ds-dark-theme] .dshUk-DropdownSelect-placeholder {\n  color: var(--dsw-alias-label-tertiary);\n}\n\n.dshUk-DropdownSelect-chevron {\n  display: inline-flex;\n  width: 14px;\n  height: 14px;\n  align-items: center;\n  justify-content: center;\n  flex: none;\n  color: var(--dsw-alias-label-tertiary);\n  transition: transform var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));\n}\n\n.dshUk-DropdownSelect-chevronOpen {\n  transform: rotate(180deg);\n}\n\n.dshUk-DropdownSelect-optionRow {\n  display: flex;\n  align-items: baseline;\n  justify-content: space-between;\n  gap: 10px;\n  width: 100%;\n  min-width: 0;\n}\n\n.dshUk-DropdownSelect-optionLabel {\n  flex: 1 1 auto;\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.dshUk-DropdownSelect-optionMeta {\n  flex: 0 0 auto;\n  font-size: 12px;\n  line-height: 16px;\n  color: var(--dsw-alias-label-secondary);\n  white-space: nowrap;\n}\n\nbody[data-ds-dark-theme] .dshUk-DropdownSelect-optionMeta {\n  color: var(--dsw-alias-label-tertiary);\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .dshUk-DropdownSelect-trigger,\n  .dshUk-DropdownSelect-chevron {\n    transition: none;\n  }\n}\n");
 var DropdownSelect_module_css_default = {
 	"anchor": "dshUk-DropdownSelect-anchor",
 	"trigger": "dshUk-DropdownSelect-trigger",
@@ -1793,30 +1833,51 @@ var DropdownSelect_module_css_default = {
 	"label": "dshUk-DropdownSelect-label",
 	"placeholder": "dshUk-DropdownSelect-placeholder",
 	"chevron": "dshUk-DropdownSelect-chevron",
-	"chevronOpen": "dshUk-DropdownSelect-chevronOpen"
+	"chevronOpen": "dshUk-DropdownSelect-chevronOpen",
+	"optionRow": "dshUk-DropdownSelect-optionRow",
+	"optionLabel": "dshUk-DropdownSelect-optionLabel",
+	"optionMeta": "dshUk-DropdownSelect-optionMeta"
 };
 // src/field/DropdownSelect.tsx
 const Menu = primitives.Menu;
 /**
 * 32px select built on the official Menu. Never renders a native `<select>`.
 */
-function DropdownSelect({ value, options, onChange, placeholder, disabled = false, className, "aria-label": ariaLabel, id, align = "start" }) {
-	const resolvedPlaceholder = placeholder ?? (resolveKitLocale() === "en" ? "Select" : "请选择");
+function DropdownSelect({ value, options, onChange, placeholder, disabled = false, className, "aria-label": ariaLabel, id, align = "start", searchable = false, searchPlaceholder, emptyText, maxVisibleRows }) {
+	const locale = resolveKitLocale();
+	const resolvedPlaceholder = placeholder ?? (locale === "en" ? "Select" : "请选择");
 	const [open, setOpen] = useState(false);
+	const [query, setQuery] = useState("");
 	const triggerRef = useRef(null);
 	const generatedId = useId();
 	const triggerId = id ?? generatedId;
 	const selected = options.find((option) => option.value === value);
-	const items = useMemo(() => options.map((option) => {
-		const item = {
-			id: option.value,
-			label: option.label
-		};
-		if (option.disabled === true) item.disabled = true;
-		if (option.icon !== void 0) item.icon = option.icon;
-		if (option.danger === true) item.danger = true;
-		return item;
-	}), [options]);
+	const items = useMemo(() => {
+		return buildDropdownMenuEntries(searchable ? filterDropdownOptions(options, query) : options, (option) => {
+			const label = option.meta !== void 0 ? /* @__PURE__ */ jsxs("span", {
+				className: DropdownSelect_module_css_default.optionRow,
+				children: [/* @__PURE__ */ jsx("span", {
+					className: DropdownSelect_module_css_default.optionLabel,
+					children: option.label
+				}), /* @__PURE__ */ jsx("span", {
+					className: DropdownSelect_module_css_default.optionMeta,
+					children: option.meta
+				})]
+			}) : option.label;
+			const item = {
+				id: option.value,
+				label
+			};
+			if (option.disabled === true) item.disabled = true;
+			if (option.icon !== void 0) item.icon = option.icon;
+			if (option.danger === true) item.danger = true;
+			return item;
+		});
+	}, [
+		options,
+		query,
+		searchable
+	]);
 	const handleTriggerKeyDown = (event) => {
 		if (disabled || open) return;
 		if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -1829,16 +1890,27 @@ function DropdownSelect({ value, options, onChange, placeholder, disabled = fals
 		portal: true,
 		compact: true,
 		autoFocus: true,
+		minWidthFromAnchor: true,
+		maxVisibleRows: maxVisibleRows ?? (searchable ? 9 : void 0),
 		align,
 		anchorRef: triggerRef,
 		returnFocus: () => triggerRef.current,
 		selectedId: value,
 		items,
+		search: searchable ? {
+			label: searchPlaceholder ?? (locale === "en" ? "Search..." : "搜索…"),
+			clearLabel: locale === "en" ? "Clear" : "清除",
+			value: query,
+			onChange: setQuery,
+			emptyMessage: emptyText ?? (locale === "en" ? "No matching options" : "没有匹配项")
+		} : void 0,
 		onSelect: (next) => {
 			onChange(next);
+			setQuery("");
 			setOpen(false);
 		},
 		onClose: () => {
+			setQuery("");
 			setOpen(false);
 		},
 		className: cx(DropdownSelect_module_css_default.anchor, className),
@@ -1852,7 +1924,10 @@ function DropdownSelect({ value, options, onChange, placeholder, disabled = fals
 			"aria-expanded": open,
 			disabled,
 			onClick: () => {
-				if (!disabled) setOpen((prev) => !prev);
+				if (!disabled) setOpen((prev) => {
+					if (prev) setQuery("");
+					return !prev;
+				});
 			},
 			onKeyDown: handleTriggerKeyDown,
 			children: [/* @__PURE__ */ jsx("span", {

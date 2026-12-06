@@ -5,6 +5,7 @@ import { GroupChatView } from './GroupChatView.jsx'
 import { LocalAgentsPanel } from './LocalAgentsPanel.jsx'
 import { TaskActionDock, TaskHeaderBar } from './TaskHeaderBar.jsx'
 import { NS, zh, en } from './locales.js'
+import { registerBotToolViews } from './BotToolViews.jsx'
 import { bindBotConversationPresentation } from './conversation-presentation.js'
 import styles from './styles.css'
 
@@ -88,8 +89,8 @@ export function apply(ctx) {
   ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main', key: ROOM_PANEL_ID, id: ROOM_PANEL_ID, locale: NS, inject: injectData,
   }, GroupChatView)), 'omnimux-bots: group chat main view')
-  ctx.effect(() => ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
-    name: 'conversation.session.header.actions',
+  ctx.effect(() => ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
+    name: 'conversation.session.header.utilities',
     id: TASK_HEADER_SLOT_ID,
     order: 20,
     locale: NS,
@@ -112,6 +113,14 @@ export function apply(ctx) {
       openSession,
     }),
   }, TaskActionDock)), 'omnimux-bots: task action dock')
+  ctx.effect(() => {
+    const disposers = registerBotToolViews(ctx, { client, openSession, openRoom })
+    return () => {
+      for (const dispose of disposers) {
+        try { dispose() } catch {}
+      }
+    }
+  }, 'omnimux-bots: in-chat bot tool views')
   ctx.inject(['conversation'], scope => {
     scope.effect(() => bindComposerBlocks(client, scope.conversation.blocks, scope.locale, () => t('blocked')), 'omnimux-bots: composer blocks')
   })

@@ -42,31 +42,71 @@ export function botStatus(native) {
   return 'idle'
 }
 
-export function SessionRow({ sessionId, selected, openSession, label, icon: Icon, leading, badge, state, t }) {
+export function formatCompactRelativeTime(ts, t) {
+  if (!Number.isFinite(ts) || ts <= 0) return ''
+  const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60_000))
+  if (diffMin < 1) return t('sidebarJustNow')
+  if (diffMin < 60) return t('sidebarMinsAgo', { count: diffMin })
+  const diffHour = Math.floor(diffMin / 60)
+  if (diffHour < 24) return t('sidebarHoursAgo', { count: diffHour })
+  return t('sidebarDaysAgo', { count: Math.floor(diffHour / 24) })
+}
+
+export function SessionRow({ sessionId, selected, openSession, label, icon: Icon, leading, badge, state, subtitle, urgent = false, timeLabel, t }) {
+  const hasTwoLine = Boolean(subtitle || timeLabel)
   return <button /* exempt-ui01: sidebar tree row matches native workspace row geometry with dsw tokens */ type="button" className="omx-bot-session" title={label}
     aria-current={sessionId === selected ? 'page' : undefined} onClick={() => openSession(sessionId)}>
     {leading ?? (Icon ? <Icon size={14} aria-hidden="true" /> : null)}
-    <span className="omx-bot-row-name">{label}</span>
-    {badge}
+    {hasTwoLine ? (
+      <span className="omx-bot-row-body">
+        <span className="omx-bot-row-top">
+          <span className="omx-bot-row-name">{label}</span>
+          {badge}
+          {timeLabel && <span className="omx-bot-row-time">{timeLabel}</span>}
+        </span>
+        {subtitle && <span className="omx-bot-row-sub" data-urgent={urgent ? 'true' : undefined}>{subtitle}</span>}
+      </span>
+    ) : (
+      <>
+        <span className="omx-bot-row-name">{label}</span>
+        {badge}
+      </>
+    )}
     {state && state !== 'waiting' && <span className="omx-bot-status-dot" data-state={state} role="img" aria-label={t(state)} title={t(state)} />}
   </button>
 }
 
-function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSession, statuses, approvals = [], pausedWorks = [] }) {
+function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSession, statuses, approvals = [], pausedWorks = [], activity }) {
   const ownsSelection = bot.sessionId === selected || (bot.tasks ?? []).some(task => task.sessionId === selected
     || (task.segments ?? []).some(part => part.sessionId === selected))
   const [expanded, setExpanded] = useState()
   const open = expanded ?? ownsSelection
   const childrenId = useId()
   const Chevron = open ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular
-  const botHasApproval = approvals.some(a => a.botId === bot.id)
-    || pausedWorks.some(p => p.from === bot.id || p.to === bot.id)
-  const botHasRunningTask = (bot.tasks ?? []).some(task => task.status === 'running')
+  const approvalHits = approvals.filter(a => a.botId === bot.id).length
+    + pausedWorks.filter(p => p.from === bot.id || p.to === bot.id).length
   const nativeBotStatus = botStatus(statuses?.get?.(bot.sessionId))
-  const liveStatus = botHasApproval && nativeBotStatus === 'idle'
+  const urgentCount = Math.max(activity?.pendingApprovalCount ?? 0, approvalHits)
+  const hasUrgent = nativeBotStatus === 'waitingApproval' || urgentCount > 0
+  const displayUrgent = urgentCount > 0 ? urgentCount : (hasUrgent ? 1 : 0)
+  const taskRunningCount = (bot.tasks ?? []).filter(task => task.status === 'running').length
+  const runningCount = Math.max(
+    activity?.runningTaskCount ?? 0,
+    taskRunningCount + (nativeBotStatus === 'running' ? 1 : 0),
+  )
+  // Attention priority: waitingApproval > running > failed > idle (never mask pending approvals behind running/failed).
+  const liveStatus = hasUrgent
     ? 'waitingApproval'
-    : (botHasRunningTask && nativeBotStatus === 'idle' ? 'running' : nativeBotStatus)
-  const avatar = <BotAvatar bot={bot} size={20} />
+    : ((nativeBotStatus === 'running' || runningCount > 0) ? 'running' : nativeBotStatus)
+
+  const subtitle = hasUrgent
+    ? t('sidebarPendingCount', { count: displayUrgent })
+    : (liveStatus === 'running'
+        ? (runningCount > 1 ? t('sidebarRunningTasks', { count: runningCount }) : t('running'))
+        : (activity?.lastMessagePreview || bot.role || ''))
+  const timeLabel = formatCompactRelativeTime(activity?.lastActivityAt, t)
+
+  const avatar = <BotAvatar bot={bot} size={22} />
   const mainBadge = isMain
     ? <Badge variant="brand" size="sm" className="omx-bot-main-badge">{t('mainBotBadge')}</Badge>
     : null
@@ -88,9 +128,12 @@ function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSe
         label={bot.name}
         badge={rowBadges}
         state={liveStatus}
+        subtitle={subtitle}
+        urgent={hasUrgent}
+        timeLabel={timeLabel}
         t={t}
       />
-      <IconButton size="xs" variant="ghost" title={t('createTask')} aria-label={t('createTask')}
+      <IconButton size="xs" variant="ghost" className="omx-bot-hover-action" title={t('createTask')} aria-label={t('createTask')}
         disabled={readOnly}
         onClick={() => createTask(() => setExpanded(true))}><IconPlusOutlineRegular size={14} /></IconButton>
     </div>
@@ -135,6 +178,7 @@ export function BotTree({
   const {
     phase, bots = [], mainBotIds = [], sections = [], rooms = [], activeRoomId,
     privateArchives = [], readOnly = false, approvals = [], pausedWorks = [],
+    botActivity = {}, prefs,
   } = snapshot
   const activePanelId = useResolvedPanelId(usePanelInfo, panelBridge ?? hooks?.panelInfo)
   const isRoomActive = activePanelId === 'omnimux-bots:room'
@@ -176,11 +220,22 @@ export function BotTree({
     [workspaces],
   )
 
-  if (!wide) return <div className="omx-bot-rail">
-    <IconButton size="sm" variant="ghost" aria-label={t('bots')} title={t('bots')} onClick={() => { setExpanded(true); expandSidebar() }}>
-      <IconAgentPresetOutlineRegular size={16} />
-    </IconButton>
-  </div>
+  if (!wide) {
+    const railUrgent = approvals.length + pausedWorks.length
+    return <div className="omx-bot-rail">
+      <IconButton size="sm" variant="ghost" aria-label={t('bots')} title={t('bots')} onClick={() => { setExpanded(true); expandSidebar() }}>
+        <IconAgentPresetOutlineRegular size={16} />
+      </IconButton>
+      {railUrgent > 0 && (
+        <span
+          className="omx-bot-rail-urgent"
+          role="img"
+          aria-label={t('sidebarPendingCount', { count: railUrgent })}
+          title={t('sidebarPendingCount', { count: railUrgent })}
+        />
+      )}
+    </div>
+  }
 
   const Chevron = expanded ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular
   const GroupsChevron = groupsExpanded ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular
@@ -283,7 +338,7 @@ export function BotTree({
               <span className="omx-bot-row-name">{sec.name}</span>
               <span className="omx-bot-section-count">{secBots.length}</span>
             </button>
-            <div className="omx-bot-section-actions">
+            <div className="omx-bot-section-actions omx-bot-hover-action">
               <IconButton size="xs" variant="ghost" aria-label={t('renameSection')} title={t('renameSection')}
                 disabled={readOnly}
                 onClick={() => setForm({ kind: 'renameSection', section: sec })}>
@@ -307,6 +362,7 @@ export function BotTree({
               statuses={statuses}
               approvals={approvals}
               pausedWorks={pausedWorks}
+              activity={botActivity?.[bot.id]}
               openSession={openSession}
               createTask={onCreated => setForm({ kind: 'createTask', botId: bot.id, onCreated })}
             />)}
@@ -328,6 +384,7 @@ export function BotTree({
         statuses={statuses}
         approvals={approvals}
         pausedWorks={pausedWorks}
+        activity={botActivity?.[bot.id]}
         openSession={openSession}
         createTask={onCreated => setForm({ kind: 'createTask', botId: bot.id, onCreated })}
       />)}
@@ -357,6 +414,8 @@ export function BotTree({
       open={form?.kind === 'teamSettings'}
       onClose={() => setForm(undefined)}
       privateArchives={privateArchives}
+      bots={bots}
+      prefs={prefs}
       botsClient={botsClient}
       readOnly={readOnly}
       t={t}
@@ -424,31 +483,49 @@ export function BotTree({
       {ready && rooms.length === 0 && (
         <p className="omx-bot-caption">{eligibleGroupBots.length < 2 ? t('needTwoBotsForGroup') : t('noGroups')}</p>
       )}
-      {rooms.map(room => {
-        const speakers = activeSpeakersForRoom(snapshot, room.id)
-        const roomApprovals = approvalsForRoom(snapshot, room.id)
-        const roomPaused = pausedWorksForRoom(snapshot, room.id)
-        const roomState = (roomApprovals.length > 0 || roomPaused.length > 0)
-          ? 'waitingApproval'
-          : (speakers.length > 0 ? 'running' : 'idle')
-        const isCurrentRoom = isRoomActive && (activeRoomId ? activeRoomId === room.id : rooms[0]?.id === room.id)
-        return <div key={room.id} className="omx-bot-line">
-          <button /* exempt-ui01: sidebar tree row matches native workspace row geometry with dsw tokens */
-            type="button"
-            className="omx-bot-session"
-            title={room.name}
-            aria-current={isCurrentRoom ? 'page' : undefined}
-            onClick={() => openRoom?.(room.id)}
-          >
-            <IconUsersOutlineRegular size={14} aria-hidden="true" />
-            <span className="omx-bot-row-name">{room.name}</span>
-            <Badge size="sm" variant="neutral">{room.members?.length ?? 0}</Badge>
-            {roomState !== 'idle' && (
-              <span className="omx-bot-status-dot" data-state={roomState} role="img" aria-label={t(roomState)} title={t(roomState)} />
-            )}
-          </button>
-        </div>
-      })}
+      {(() => {
+        const renderRoomButton = (room) => {
+          const speakers = activeSpeakersForRoom(snapshot, room.id)
+          const roomApprovals = approvalsForRoom(snapshot, room.id)
+          const roomPaused = pausedWorksForRoom(snapshot, room.id)
+          const roomState = (roomApprovals.length > 0 || roomPaused.length > 0)
+            ? 'waitingApproval'
+            : (speakers.length > 0 ? 'running' : 'idle')
+          const isCurrentRoom = isRoomActive && (activeRoomId ? activeRoomId === room.id : rooms[0]?.id === room.id)
+          return <div key={room.id} className="omx-bot-line">
+            <button /* exempt-ui01: sidebar tree row matches native workspace row geometry with dsw tokens */
+              type="button"
+              className="omx-bot-session"
+              title={room.name}
+              aria-current={isCurrentRoom ? 'page' : undefined}
+              onClick={() => openRoom?.(room.id)}
+            >
+              <IconUsersOutlineRegular size={14} aria-hidden="true" />
+              <span className="omx-bot-row-name">{room.name}</span>
+              <Badge size="sm" variant="neutral">{room.members?.length ?? 0}</Badge>
+              {roomState !== 'idle' && (
+                <span className="omx-bot-status-dot" data-state={roomState} role="img" aria-label={t(roomState)} title={t(roomState)} />
+              )}
+            </button>
+          </div>
+        }
+        const sectioned = sortedSections
+          .map(sec => ({ sec, list: rooms.filter(r => r.sectionId === sec.id) }))
+          .filter(group => group.list.length > 0)
+        const ungroupedRooms = rooms.filter(r => !r.sectionId || !sectionIds.has(r.sectionId))
+        return <>
+          {sectioned.map(({ sec, list }) => (
+            <div key={sec.id} className="omx-bot-section-block">
+              <div className="omx-bot-ungrouped-label">{sec.name}</div>
+              {list.map(renderRoomButton)}
+            </div>
+          ))}
+          {sectioned.length > 0 && ungroupedRooms.length > 0 && (
+            <div className="omx-bot-ungrouped-label">{t('ungrouped')}</div>
+          )}
+          {ungroupedRooms.map(renderRoomButton)}
+        </>
+      })()}
     </div>
 
     {form?.kind === 'createGroup' && <GroupFormModal
