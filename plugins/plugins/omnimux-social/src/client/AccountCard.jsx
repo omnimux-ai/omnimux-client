@@ -5,6 +5,7 @@ import {
   Button,
   CopyButton,
   IconButton,
+  IconCheckOutline16,
   IconCloseOutline16,
   IconEditOutline16,
   IconEllipsisOutline16,
@@ -60,6 +61,7 @@ export function formatPersonaLabel(personaId) {
 
 export function buildAccountCardMenuItems({ account, t, isBusy }) {
   const hasProfile = Boolean(account?.profileId)
+  const hasProxy = Boolean(account?.resolvedProxyId || account?.proxyId || account?.proxyLabel)
   const isRunning = Boolean(account?.profileRunning && hasProfile)
   const items = []
 
@@ -90,6 +92,12 @@ export function buildAccountCardMenuItems({ account, t, isBusy }) {
       label: t('inspectorTitle'),
       icon: <IconEditOutline16 size={14} />,
       disabled: isBusy,
+    },
+    {
+      id: 'check_network',
+      label: t('checkNetwork'),
+      icon: <GlobePinIcon size={14} />,
+      disabled: isBusy || !hasProxy,
     },
     {
       id: 'detect_suite',
@@ -127,15 +135,53 @@ function stopNestedKey(e) {
   }
 }
 
+export function SelectionCheckbox({ checked, label, dataProps, onToggle }) {
+  const ariaChecked = checked === 'mixed' ? 'mixed' : checked ? 'true' : 'false'
+  return (
+    <span
+      role="checkbox"
+      tabIndex={0}
+      aria-checked={ariaChecked}
+      aria-label={label}
+      className="omnimux-social-checkbox"
+      {...dataProps}
+      onMouseDown={(e) => {
+        if (e.shiftKey) e.preventDefault()
+      }}
+      onClick={(e) => {
+        e.stopPropagation()
+        onToggle?.(Boolean(e.shiftKey))
+      }}
+      onKeyDown={(e) => {
+        if (e.key === ' ' || e.key === 'Enter') {
+          e.preventDefault()
+          e.stopPropagation()
+          onToggle?.(Boolean(e.shiftKey))
+        }
+      }}
+    >
+      {ariaChecked === 'true' ? (
+        <IconCheckOutline16 size={11} />
+      ) : ariaChecked === 'mixed' ? (
+        <span className="omnimux-social-checkbox-minus" aria-hidden="true" />
+      ) : null}
+    </span>
+  )
+}
+
 export function AccountCard({
   account,
   t,
   busyId,
+  selected = false,
+  networkResult = null,
   onSelect,
+  onToggleSelect,
   onLaunchBrowser,
   onStopBrowser,
   onProbeLogin,
   onRelogin,
+  onCheckNetwork,
   onDetectFingerprint,
   onRandomizeFingerprint,
   onToggleArchive,
@@ -150,6 +196,21 @@ export function AccountCard({
   const proxyKindLabel = account.proxyKind ? String(account.proxyKind).toUpperCase() : null
   const effectiveMenuOpen = menuOpen && !isBusy
   const menuItems = buildAccountCardMenuItems({ account, t, isBusy })
+  const currentProxyId = account.resolvedProxyId || account.proxyId || null
+  const matchedNetworkResult =
+    networkResult && (!('proxyId' in networkResult) || (networkResult.proxyId ?? null) === currentProxyId)
+      ? networkResult
+      : null
+  const netStatus = matchedNetworkResult || (
+    typeof account.proxyLastOk === 'boolean'
+      ? {
+          status: account.proxyLastOk ? 'ok' : 'failed',
+          ok: account.proxyLastOk,
+          latencyMs: typeof account.proxyLatencyMs === 'number' ? account.proxyLatencyMs : null,
+          error: account.proxyLastError || null,
+        }
+      : null
+  )
 
   const handleMenuSelect = (itemId) => {
     setMenuOpen(false)
@@ -165,6 +226,9 @@ export function AccountCard({
         break
       case 'details':
         onSelect?.(account)
+        break
+      case 'check_network':
+        onCheckNetwork?.(account)
         break
       case 'detect_suite':
         onDetectFingerprint?.(account)
@@ -188,11 +252,18 @@ export function AccountCard({
       className="omnimux-social-card omnimux-social-card-interactive omnimux-social-acc-card"
       data-account-id={account.id}
       data-archived={account.status === 'archived' ? 'true' : undefined}
+      data-selected={selected ? 'true' : undefined}
       data-menu-open={effectiveMenuOpen ? 'true' : undefined}
       role="button"
       tabIndex={0}
       aria-label={account.handle}
-      onClick={() => onSelect(account)}
+      onClick={(e) => {
+        if ((e.metaKey || e.ctrlKey || e.shiftKey) && onToggleSelect) {
+          onToggleSelect(account, Boolean(e.shiftKey))
+          return
+        }
+        onSelect(account)
+      }}
       onKeyDown={(e) => {
         if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
           e.preventDefault()
@@ -202,6 +273,14 @@ export function AccountCard({
     >
       <div className="omnimux-social-acc-head">
         <div className="omnimux-social-acc-identity">
+          {onToggleSelect && (
+            <SelectionCheckbox
+              checked={selected}
+              label={`${t('selectAccount')} ${account.handle}`}
+              dataProps={{ 'data-account-check': account.id }}
+              onToggle={(shiftKey) => onToggleSelect(account, shiftKey)}
+            />
+          )}
           <PlatformGlyph platform={account.platform} size={15} />
           <span className="omnimux-social-acc-handle" title={account.handle}>
             {account.handle}
@@ -272,6 +351,18 @@ export function AccountCard({
           </span>
           {proxyKindLabel && (
             <span className="omnimux-social-acc-meta-pill">{proxyKindLabel}</span>
+          )}
+          {account.proxyLabel && netStatus && netStatus.status !== 'skipped' && (
+            <span
+              className="omnimux-social-net-pill"
+              data-tone={netStatus.ok ? 'ok' : 'error'}
+              data-account-net={account.id}
+              title={netStatus.ok ? (netStatus.exitIp || t('networkOk')) : (netStatus.error || t('networkFailed'))}
+            >
+              {netStatus.ok
+                ? (typeof netStatus.latencyMs === 'number' ? `${netStatus.latencyMs}ms` : t('networkOk'))
+                : t('networkFailed')}
+            </span>
           )}
         </div>
 

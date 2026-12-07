@@ -360,7 +360,7 @@ export function apply(ctx, config = {}) {
 
   ctx.tools.register({
     name: 'social_accounts_manage',
-    description: 'Create or edit social accounts, run interactive browser login auto-import with auto-close, bind isolated browser profiles, launch windows, probe login, or archive/delete (confirm: true). AI cannot toggle agent_usable.',
+    description: 'Create or edit social accounts, run interactive browser login auto-import with auto-close, bind isolated browser profiles, launch windows, probe login, check proxy network, archive/delete (confirm: true), or execute batch actions across multiple accounts.',
     parameters: objectParams({
       action: {
         type: 'string',
@@ -372,6 +372,8 @@ export function apply(ctx, config = {}) {
           'launch_browser',
           'stop_browser',
           'probe_login',
+          'check_network',
+          'batch',
           'start_login',
           'login_status',
           'cancel_login',
@@ -382,6 +384,25 @@ export function apply(ctx, config = {}) {
         description: 'Account action to execute',
       },
       accountId: { type: 'string', description: 'Target account ID' },
+      accountIds: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Target account IDs when action=batch (1 to 100 unique IDs)',
+      },
+      batchAction: {
+        type: 'string',
+        enum: [
+          'launch_browser',
+          'stop_browser',
+          'check_network',
+          'probe_login',
+          'check_consistency',
+          'archive',
+          'restore',
+          'delete',
+        ],
+        description: 'Batch operation when action=batch',
+      },
       sessionId: { type: 'string', description: 'Interactive login session ID for login_status or cancel_login' },
       platform: { type: 'string', enum: [...SUPPORTED_PLATFORMS], description: 'Target platform' },
       handle: { type: 'string', description: 'Account handle (e.g. @studio)' },
@@ -398,7 +419,7 @@ export function apply(ctx, config = {}) {
       timeoutSeconds: { type: 'number', description: 'Login wait timeout in seconds (default 300)' },
       createProfile: { type: 'boolean', description: 'Create a new browser profile when binding without profileId' },
       profileName: { type: 'string', description: 'Optional name for newly created profile when binding' },
-      confirm: { type: 'boolean', description: 'Required true when action=delete' },
+      confirm: { type: 'boolean', description: 'Required true when action=delete or batchAction=delete' },
     }),
     output: jsonOut,
     execute: (args) => safeTool((a) => dispatcher.manageAccount(a, { caller: 'agent' }), args),
