@@ -1221,7 +1221,6 @@ export function createTestEnvironmentStarter(deps = {}) {
         initialSettings['ui-onboarding'] = { welcomeNoticeVersion: '2026-09-28.1' };
         initialSettings.omnimux = {
           defaultTextModel: 'gemini-3.8-flash',
-          defaultVideoModel: 'minimax-h3',
           runtimeAgentId: 'codex',
           runtimeAgentVerified: true,
           runtimeMode: 'agent',

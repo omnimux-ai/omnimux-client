@@ -27,7 +27,25 @@ export function ScenarioSelection({ t, scope, value, busy, setBusy, setError }) 
       }
     }
     if (!options.some((option) => option.value === selected)) {
-      options.push({ value: selected, label: t('runtime.needsConfirmation') })
+      if (selected === 'pending') {
+        options.push({ value: selected, label: t('runtime.needsConfirmation'), disabled: true })
+      } else if (selected === 'agent') {
+        options.push({ value: selected, label: `${t('runtime.agent')} (${t('models.unavailable')})`, disabled: true })
+      } else if (selected.startsWith('byok:')) {
+        const isPendingByok = providers.some(
+          (provider) => `byok:${provider.provider}` === selected && provider.saveState === 'pending',
+        )
+        const rawName = selected.slice(5)
+        options.push({
+          value: selected,
+          label: isPendingByok
+            ? `${rawName} (${t('runtime.needsConfirmation')})`
+            : `${rawName} (${t('models.unavailable')})`,
+          disabled: true,
+        })
+      } else {
+        options.push({ value: selected, label: `${selected} (${t('models.unavailable')})`, disabled: true })
+      }
     }
     if (options.length <= 1) return null
     return { scenario, selected, options }
