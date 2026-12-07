@@ -1,11 +1,19 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, DropdownSelect, SelectableTile } from 'dsh-ui-kit'
 import { filterComposerHubRows } from '../catalog/composer-list.js'
 import { RuntimeModeSection } from './RuntimeModeSection.jsx'
 import { useStagedConfigScope } from './staged-config-scope.js'
+import {
+  DEFAULT_OPERATION_AUTO,
+  findCatalogModel,
+  isSelectableCatalogRow,
+  listedOperationsForModel,
+  resolveModeRowState,
+  resolveModelRowState,
+  resolveToolRowState,
+} from './model-settings-state.js'
 
-/** Sentinel the hub stores for "no explicit choice"; the picker shows the resolved mode instead. */
-const DEFAULT_OPERATION_AUTO = 'auto'
+
 
 /** Four type groups, each rendered as one card with one row per setting. */
 const GROUPS = [
@@ -158,22 +166,33 @@ export function ModelsSettingsCard({ t, scope }) {
   const snapshot = draft.snapshot
   const formScope = draft.scope
 
-  const [catalog, setCatalog] = useState(null)
+  const [catalogState, setCatalogState] = useState({ status: 'loading', data: null })
+  const catalog = catalogState.data
+  const catalogStatus = catalogState.status
+  const catalogLoadSeq = useRef(0)
   const [error, setError] = useState('')
 
   useEffect(() => {
     let cancelled = false
     const load = () => {
+      const seq = catalogLoadSeq.current + 1
+      catalogLoadSeq.current = seq
       fetch('/omnimux/model-catalog')
         .then(async (response) => {
           if (!response.ok) throw new Error(`HTTP ${response.status}`)
           return response.json()
         })
         .then((body) => {
-          if (!cancelled) setCatalog(body)
+          if (!cancelled && seq === catalogLoadSeq.current) {
+            setCatalogState({ status: 'ready', data: body })
+            setError('')
+          }
         })
         .catch((caught) => {
-          if (!cancelled) setError(caught instanceof Error ? caught.message : String(caught))
+          if (!cancelled && seq === catalogLoadSeq.current) {
+            setCatalogState((prev) => (prev.data ? prev : { status: 'error', data: null }))
+            setError(caught instanceof Error ? caught.message : String(caught))
+          }
         })
     }
     load()
@@ -183,7 +202,16 @@ export function ModelsSettingsCard({ t, scope }) {
       cancelled = true
       window.removeEventListener?.('omnimux:model-catalog-updated', onUpdated)
     }
-  }, [snapshot?.value?.defaultTextModel, snapshot?.value?.defaultImageModel, snapshot?.value?.defaultVideoModel, snapshot?.value?.defaultAudioModel, snapshot?.value?.defaultImageOperation, snapshot?.value?.defaultVideoOperation])
+  }, [
+    snapshot?.value?.defaultTextModel,
+    snapshot?.value?.defaultAnalysisModel,
+    snapshot?.value?.toolModel,
+    snapshot?.value?.defaultImageModel,
+    snapshot?.value?.defaultVideoModel,
+    snapshot?.value?.defaultAudioModel,
+    snapshot?.value?.defaultImageOperation,
+    snapshot?.value?.defaultVideoOperation,
+  ])
 
   const value = snapshot?.value && typeof snapshot.value === 'object' ? snapshot.value : {}
   const user = snapshot?.user && typeof snapshot.user === 'object' ? snapshot.user : {}
@@ -192,15 +220,15 @@ export function ModelsSettingsCard({ t, scope }) {
 
   /** Modes the given model publishes for the given output type, in contract order. */
   const listedOperationsFor = useCallback((kind, modelId) => {
-    const model = (catalog?.models ?? []).find((row) => row && row.id === modelId)
-    return (model?.operations ?? [])
-      .filter((op) => op && op.listed === true && op.output?.type === kind)
+    return listedOperationsForModel(catalog, kind, modelId)
   }, [catalog])
 
   /** The model a kind's mode row follows: the configured one, else the catalog default. */
   const currentModelIdFor = useCallback((kind) => {
     const chosen = value[`default${cap(kind)}Model`]
-    return (typeof chosen === 'string' && chosen) || catalog?.defaults?.[kind] || ''
+    return (typeof chosen === 'string' && chosen && chosen !== DEFAULT_OPERATION_AUTO)
+      ? chosen
+      : (catalog?.defaults?.[kind] || '')
   }, [value, catalog])
 
   /**
@@ -209,8 +237,15 @@ export function ModelsSettingsCard({ t, scope }) {
    * shows this value, so no "auto" concept reaches the user.
    */
   const effectiveOperationId = useCallback((kind) => {
+    const chosen = value[`default${cap(kind)}Model`]
+    const explicitModel = typeof chosen === 'string' && chosen && chosen !== DEFAULT_OPERATION_AUTO ? chosen : ''
+    const selectableBucket = Array.isArray(catalog?.[kind])
+      ? catalog[kind].filter((item) => isSelectableCatalogRow(item))
+      : []
+    const modelUnavailable = Boolean(explicitModel && catalogStatus === 'ready'
+      && !selectableBucket.some((item) => item.id === explicitModel))
     const modelId = currentModelIdFor(kind)
-    const operations = listedOperationsFor(kind, modelId)
+    const operations = modelUnavailable ? [] : listedOperationsFor(kind, modelId)
     const configured = value[`default${cap(kind)}Operation`]
     if (typeof configured === 'string' && configured && configured !== DEFAULT_OPERATION_AUTO) {
       return configured
@@ -221,47 +256,44 @@ export function ModelsSettingsCard({ t, scope }) {
       return recommended.operationId
     }
     return operations[0]?.id ?? ''
-  }, [catalog, currentModelIdFor, listedOperationsFor, value])
+  }, [catalog, catalogStatus, currentModelIdFor, listedOperationsFor, value])
 
-  const optionsForRow = useCallback((group, row) => {
+  const rowStateFor = useCallback((group, row) => {
     if (row.mode) {
-      const options = listedOperationsFor(group.kind, currentModelIdFor(group.kind))
-        .map((op) => ({ value: op.id, label: op.label || op.id }))
-      const stored = value[row.key]
-      if (typeof stored === 'string' && stored && stored !== DEFAULT_OPERATION_AUTO
-        && !options.some((option) => option.value === stored)) options.push({ value: stored, label: `${stored} (${t('runtime.needsConfirmation')})` })
-      return options
+      const storedModel = typeof value[`default${cap(group.kind)}Model`] === 'string'
+        ? value[`default${cap(group.kind)}Model`]
+        : ''
+      const storedOperation = typeof value[row.key] === 'string' ? value[row.key] : ''
+      return {
+        ...resolveModeRowState({
+          catalog,
+          catalogStatus,
+          kind: group.kind,
+          storedModel,
+          storedOperation,
+          t,
+        }),
+        note: '',
+      }
     }
     if (row.tool) {
-      // Session-reachable provider:model pairs; 'auto' means "not configured".
-      const stored = typeof value.toolModel === 'string' ? value.toolModel.trim() : ''
-      const tools = Array.isArray(catalog?.tools) ? catalog.tools : []
-      const options = [{ value: 'auto', label: t('models.toolAuto') }]
-      for (const item of tools) {
-        if (item && item.id) options.push({ value: item.id, label: item.label || item.id })
-      }
-      // A stored pair no longer listed must stay visible — hide it and the
-      // user cannot see what their tools are running on.
-      if (stored && !tools.some((item) => item.id === stored)) {
-        options.push({ value: stored, label: stored })
-      }
-      return options
+      const stored = typeof value.toolModel === 'string' ? value.toolModel : ''
+      return resolveToolRowState({ catalog, catalogStatus, stored, t })
     }
-    const rows = Array.isArray(catalog?.[group.kind]) ? catalog[group.kind] : []
-    const filtered = row.analysisOnly
-      ? rows.filter((item) => (item?.inputCapability?.modalities ?? item?.input ?? []).some((modality) => modality !== 'text'))
-      : rows
-    const options = [{ value: 'auto', label: t('models.operationAutoBare') }]
-    for (const item of filtered) options.push({ value: item.id, label: item.label || item.id })
-    const stored = value[row.key]
-    if (typeof stored === 'string' && stored && !options.some((option) => option.value === stored)) {
-      options.push({ value: stored, label: `${stored} (${t('runtime.needsConfirmation')})` })
-    }
-    return options
-  }, [catalog, currentModelIdFor, listedOperationsFor, t, value])
+    const stored = typeof value[row.key] === 'string' ? value[row.key] : ''
+    return resolveModelRowState({
+      catalog,
+      catalogStatus,
+      kind: group.kind,
+      analysisOnly: Boolean(row.analysisOnly),
+      stored,
+      t,
+    })
+  }, [catalog, catalogStatus, t, value])
 
   const currentValueForRow = useCallback((group, row) => {
-    const stored = typeof value[row.key] === 'string' && value[row.key] ? value[row.key] : ''
+    const raw = typeof value[row.key] === 'string' ? value[row.key] : ''
+    const stored = row.tool ? raw.trim() : raw
     if (row.tool) return stored || 'auto'
     if (row.mode) return effectiveOperationId(group.kind) || stored || ''
     return stored || 'auto'
@@ -372,11 +404,12 @@ export function ModelsSettingsCard({ t, scope }) {
               <p className="omnimux-models-card__group-title">{t(group.titleKey)}</p>
               <div className="omnimux-models-card__group-card">
                 {group.rows.map((row) => {
-                  const options = optionsForRow(group, row)
+                  const rowState = rowStateFor(group, row)
+                  const options = rowState.options
                   const current = currentValueForRow(group, row)
                   const overridden = Object.prototype.hasOwnProperty.call(user, row.key)
-                  return (
-                    <div key={row.key} className="omnimux-models-card__row">
+                  const controls = (
+                    <>
                       <span className="omnimux-models-card__row-label">{t(row.labelKey)}</span>
                       <div className="omnimux-models-card__row-body">
                         {overridden ? (
@@ -396,11 +429,26 @@ export function ModelsSettingsCard({ t, scope }) {
                           aria-label={`${t(group.titleKey)} ${t(row.labelKey)}`}
                           value={current}
                           options={options}
-                          disabled={!writable || draft.state.saving || options.length === 0}
-                          placeholder={t('models.loading')}
+                          disabled={!writable || draft.state.saving || rowState.disabled}
+                          placeholder={rowState.placeholder}
                           onChange={(next) => { void onChange(row.key, next) }}
                         />
                       </div>
+                    </>
+                  )
+                  return (
+                    <div
+                      key={row.key}
+                      className={rowState.note
+                        ? 'omnimux-models-card__row omnimux-models-card__row--with-note'
+                        : 'omnimux-models-card__row'}
+                    >
+                      <div className="omnimux-models-card__row-main">{controls}</div>
+                      {rowState.note ? (
+                        <p className="omnimux-models-card__row-note" data-unavailable-hint={row.key} role="status">
+                          {rowState.note}
+                        </p>
+                      ) : null}
                     </div>
                   )
                 })}
