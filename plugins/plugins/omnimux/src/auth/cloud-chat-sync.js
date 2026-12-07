@@ -1,3 +1,4 @@
+import { isRouteReasoningCompatible } from '../catalog/composer-list.js'
 import { findDescriptor, OMNIMUX_PROVIDER, PI_AI_NAMESPACE } from '../catalog/composer-sync.js'
 import { readPiAiProviderProfile } from '../agents/llm-route-sync.js'
 
@@ -145,7 +146,15 @@ export function createCloudChatRouteSync(deps) {
             return config
           }
           const effective = { ...(baseRoute || {}), ...(rawRoute || {}) }
-          if (nonEmptyString(effective.apiKeyEnv) === targetRef) {
+          const nextRoute = { ...effective, apiKeyEnv: targetRef }
+          const hasIncompatibleReasoning = Array.isArray(nextRoute.models)
+            && nextRoute.models.length > 0
+            && nextRoute.reasoning !== undefined
+            && !isRouteReasoningCompatible(nextRoute.models, nextRoute.reasoning)
+          if (hasIncompatibleReasoning) {
+            delete nextRoute.reasoning
+          }
+          if (nonEmptyString(effective.apiKeyEnv) === targetRef && !hasIncompatibleReasoning) {
             alreadySame = true
             return config
           }
@@ -153,7 +162,7 @@ export function createCloudChatRouteSync(deps) {
             ...config,
             providers: {
               ...rawProviders,
-              [OMNIMUX_PROVIDER]: { ...effective, apiKeyEnv: targetRef },
+              [OMNIMUX_PROVIDER]: nextRoute,
             },
           }
         })

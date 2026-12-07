@@ -676,4 +676,79 @@ describe('cloud chat route synchronization', () => {
       h.dispose()
     }
   })
+
+  it('strips incompatible route-level reasoning when configEditor.edit writes apiKeyEnv alongside heterogeneous models', async () => {
+    const h = createHarness({
+      baseOmnimux: {
+        apiKeyEnv: OMNIMUX_EXPLICIT_API_KEY_REF,
+        baseURL: 'https://api.omnimux.ai/v1',
+        api: 'openai-completions',
+        reasoning: 'max',
+        models: [
+          { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', reasoningEfforts: { low: 'low', medium: 'medium', high: 'high' } },
+          { id: 'seed-evolving', name: 'seed-evolving' },
+        ],
+      },
+      initialCreds: [['OMNIMUX_ACCESS_TOKEN', 'pat-signed-in']],
+    })
+    let persistedConfig = {
+      providers: {
+        omnimux: {
+          apiKeyEnv: OMNIMUX_EXPLICIT_API_KEY_REF,
+          baseURL: 'https://api.omnimux.ai/v1',
+          api: 'openai-completions',
+          reasoning: 'max',
+          models: [
+            { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', reasoningEfforts: { low: 'low', medium: 'medium', high: 'high' } },
+            { id: 'seed-evolving', name: 'seed-evolving' },
+          ],
+        },
+      },
+    }
+    const configEditor = {
+      entries: () => [{ options: { id: 'llm-pi-ai', config: structuredClone(persistedConfig) } }],
+      edit: async (_entry, change) => {
+        persistedConfig = change(
+          structuredClone(persistedConfig),
+          structuredClone({ providers: persistedConfig.providers }),
+        )
+      },
+    }
+    const fetcher = async (url, init = {}) => {
+      const target = String(url)
+      if (target.endsWith('/api/user/self')) return jsonRes(200, { success: true, data: { id: 7, username: 'ada' } })
+      if (target.includes('/api/token/?')) return jsonRes(200, { success: true, data: [{ id: 13, status: 1, expired_time: -1, unlimited_quota: true, remain_quota: 0 }] })
+      if (target.endsWith('/api/token/13')) return jsonRes(200, { success: true, data: { id: 13, status: 1, expired_time: -1, unlimited_quota: true, remain_quota: 0 } })
+      if (target.endsWith('/api/token/13/key') && init.method === 'POST') return jsonRes(200, { success: true, data: { key: KEY_1 } })
+      return jsonRes(404, { success: false })
+    }
+    try {
+      const identity = createIdentity({ store: h.store, siteBaseUrl: 'https://omnimux.ai', fetcher })
+      const modelKeys = createAccountModelKeyService({
+        store: h.store,
+        identity,
+        siteBaseUrl: 'https://omnimux.ai',
+        catalogGatewayBaseUrl: 'https://api.omnimux.ai',
+        credentials: h.credentials,
+        env: {},
+        fetcher,
+      })
+      const sync = createCloudChatRouteSync({
+        modelKeys,
+        siteBaseUrl: 'https://omnimux.ai',
+        catalogGatewayBaseUrl: 'https://api.omnimux.ai',
+        getCredentials: () => h.credentials,
+        getSettings: () => undefined,
+        getConfigEditor: () => configEditor,
+      })
+
+      const res = await sync.sync({ verify: true })
+      assert.equal(res.ok, true)
+      assert.equal(res.state, 'cloud')
+      assert.equal(persistedConfig.providers.omnimux.apiKeyEnv, OMNIMUX_CLOUD_API_KEY_REF)
+      assert.equal(Object.hasOwn(persistedConfig.providers.omnimux, 'reasoning'), false)
+    } finally {
+      h.dispose()
+    }
+  })
 })

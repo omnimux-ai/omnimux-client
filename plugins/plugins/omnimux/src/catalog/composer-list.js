@@ -10,6 +10,106 @@
  * Pure by construction: no I/O, no context. Callers supply both authorities.
  */
 
+const THINKING_LEVELS = new Set(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+
+function nonEmptyString(value) {
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : '';
+}
+
+/**
+ * Sanitize a gateway or profile `reasoningEfforts` map to the schema accepted by
+ * `@deepseek-ai/dsh-llm-pi-ai`. Returns `undefined` when no non-`off` level
+ * carries a non-empty wire spelling so empty `{}` or invalid entries are
+ * omitted rather than rejected at route resolution.
+ *
+ * @param {unknown} value
+ * @returns {Record<string, string | null> | undefined}
+ */
+export function sanitizeReasoningEfforts(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const input = /** @type {Record<string, unknown>} */ (value);
+  /** @type {Record<string, string | null>} */
+  const out = {};
+  let hasThinkingLevel = false;
+  for (const level of THINKING_LEVELS) {
+    if (!Object.prototype.hasOwnProperty.call(input, level)) continue;
+    const raw = input[level];
+    if (level === 'off' && raw === null) {
+      out.off = null;
+      continue;
+    }
+    const wire = nonEmptyString(raw);
+    if (!wire) continue;
+    out[level] = wire;
+    if (level !== 'off') hasThinkingLevel = true;
+  }
+  return hasThinkingLevel ? out : undefined;
+}
+
+/**
+ * Whether one model row supports the given Harness reasoning effort at the
+ * adapter level (`getSupportedThinkingLevels`). A model without
+ * `reasoningEfforts` (or with `reasoningEfforts: false`) returns `true` only
+ * for `'off'` because pi-ai treats `model.reasoning === false` as `['off']`.
+ *
+ * @param {unknown} modelRow
+ * @param {unknown} effort
+ * @returns {boolean}
+ */
+export function modelSupportsReasoningEffort(modelRow, effort) {
+  const level = nonEmptyString(effort);
+  if (!level) return true;
+  if (!THINKING_LEVELS.has(level)) return false;
+  const row = modelRow && typeof modelRow === 'object' ? /** @type {Record<string, unknown>} */ (modelRow) : null;
+  const rawEfforts = row?.reasoningEfforts;
+  if (!rawEfforts || rawEfforts === false || typeof rawEfforts !== 'object' || Array.isArray(rawEfforts)) {
+    return level === 'off';
+  }
+  const efforts = /** @type {Record<string, unknown>} */ (rawEfforts);
+  if (!Object.prototype.hasOwnProperty.call(efforts, level)) return false;
+  const wire = efforts[level];
+  return level === 'off' ? (wire === null || Boolean(nonEmptyString(wire))) : Boolean(nonEmptyString(wire));
+}
+
+/**
+ * Whether an explicit `options.reasoningEffort` (such as a persisted
+ * `agentDefaultModel.reasoningEffort`) is accepted by `dsh-llm`'s
+ * `resolveCallWithInfo` for the given model row.
+ *
+ * When a model declares no usable thinking efforts (`sanitizeReasoningEfforts`
+ * returns `undefined`), `dsh-llm-pi-ai`'s `reasoningInfo` omits `reasoning`
+ * completely, so `dsh-llm` rejects EVERY explicit `reasoningEffort` —
+ * including `'off'` — with `UNSUPPORTED_REASONING_EFFORT`.
+ *
+ * @param {unknown} modelRow
+ * @param {unknown} effort
+ * @returns {boolean}
+ */
+export function modelSupportsRequestReasoningEffort(modelRow, effort) {
+  const level = nonEmptyString(effort);
+  if (!level) return true;
+  const row = modelRow && typeof modelRow === 'object' ? /** @type {Record<string, unknown>} */ (modelRow) : null;
+  if (!sanitizeReasoningEfforts(row?.reasoningEfforts)) {
+    return false;
+  }
+  return modelSupportsReasoningEffort(modelRow, level);
+}
+
+/**
+ * Whether every model row in a route supports the route-level `reasoning`
+ * default. An absent/empty route-level default is compatible with any list.
+ *
+ * @param {unknown} models
+ * @param {unknown} reasoning
+ * @returns {boolean}
+ */
+export function isRouteReasoningCompatible(models, reasoning) {
+  const level = nonEmptyString(reasoning);
+  if (!level) return true;
+  if (!Array.isArray(models) || models.length === 0) return true;
+  return models.every((row) => modelSupportsReasoningEffort(row, level));
+}
+
 /** Trimmed, de-duplicated ids of catalog rows, in row order. */
 export function catalogIds(rows) {
   const out = [];
@@ -80,8 +180,9 @@ function profileFields(hubRow) {
     const modalities = [...new Set(input.inputModalities.filter((item) => item === 'text' || item === 'image'))];
     if (modalities.length > 0) out.input = modalities;
   }
-  if (input.reasoningEfforts && typeof input.reasoningEfforts === 'object' && !Array.isArray(input.reasoningEfforts)) {
-    out.reasoningEfforts = structuredClone(input.reasoningEfforts);
+  const sanitizedEfforts = sanitizeReasoningEfforts(input.reasoningEfforts);
+  if (sanitizedEfforts) {
+    out.reasoningEfforts = sanitizedEfforts;
   }
   return out;
 }
@@ -152,7 +253,12 @@ export function composeComposerModels(input) {
     const id = typeof record.id === 'string' ? record.id.trim() : '';
     if (!id || emitted.has(id) || !inHub.has(id) || hidden.has(id)) continue;
     emitted.add(id);
-    out.push({ ...structuredClone(record), ...profileFields(byId.get(id)) });
+    const hubRow = byId.get(id);
+    const nextRow = { ...structuredClone(record), ...profileFields(hubRow) };
+    if (hubRow?.executionProfile?.source === 'gateway' && !sanitizeReasoningEfforts(hubRow.executionProfile.reasoningEfforts)) {
+      delete nextRow.reasoningEfforts;
+    }
+    out.push(nextRow);
   }
 
   for (const id of hubIds) {

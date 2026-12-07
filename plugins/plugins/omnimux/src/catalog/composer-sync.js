@@ -12,7 +12,14 @@
  * because the hub is unreachable, and never throws into plugin startup.
  */
 
-import { catalogIds, composeComposerModels, filterComposerHubRows, sameModelList } from './composer-list.js';
+import {
+  catalogIds,
+  composeComposerModels,
+  filterComposerHubRows,
+  isRouteReasoningCompatible,
+  modelSupportsRequestReasoningEffort,
+  sameModelList,
+} from './composer-list.js';
 
 /** Settings namespace the pi-ai adapter registers its configurable providers under. */
 export const PI_AI_NAMESPACE = 'llm-pi-ai';
@@ -56,6 +63,24 @@ export function providerModels(layer, provider = OMNIMUX_PROVIDER) {
 }
 
 /**
+ * Read a provider route's configured `reasoning` default from a settings layer.
+ * @param {unknown} layer
+ * @param {string} provider
+ * @returns {string | undefined}
+ */
+export function providerReasoning(layer, provider = OMNIMUX_PROVIDER) {
+  const root = layer && typeof layer === 'object' ? /** @type {Record<string, unknown>} */ (layer) : null;
+  const providers = root && root.providers && typeof root.providers === 'object'
+    ? /** @type {Record<string, unknown>} */ (root.providers)
+    : null;
+  const profile = providers && providers[provider] && typeof providers[provider] === 'object'
+    ? /** @type {Record<string, unknown>} */ (providers[provider])
+    : null;
+  const raw = typeof profile?.reasoning === 'string' ? profile.reasoning.trim() : '';
+  return raw || undefined;
+}
+
+/**
  * One sync attempt's outcome, for logging and tests. `reason` names the branch
  * that ran; only `written` means the document changed.
  * @typedef {{ written: boolean, reason: string, modelIds?: string[], error?: unknown }} ComposerSyncResult
@@ -74,7 +99,45 @@ export function providerModels(layer, provider = OMNIMUX_PROVIDER) {
 export function createComposerListSync(deps) {
   const getSettings = () => (typeof deps?.getSettings === 'function' ? deps.getSettings() : deps?.settings);
   const getConfigEditor = () => (typeof deps?.getConfigEditor === 'function' ? deps.getConfigEditor() : deps?.configEditor);
+  const getAgentDefaultModel = () => (typeof deps?.getAgentDefaultModel === 'function' ? deps.getAgentDefaultModel() : deps?.agentDefaultModel);
   const log = typeof deps?.log === 'function' ? deps.log : () => {};
+
+  /**
+   * Clear a stale persisted `agentDefaultModel.reasoningEffort` when the
+   * default selection points at an `omnimux` model that cannot accept that
+   * effort (for example `max` saved under an older route default).
+   * @param {Array<Record<string, unknown>>} target
+   */
+  async function reconcileAgentDefaultReasoning(target) {
+    const defaults = getAgentDefaultModel();
+    if (!defaults || typeof defaults.currentSelection !== 'function' || typeof defaults.saveSelection !== 'function') {
+      return;
+    }
+    let selection;
+    try {
+      selection = defaults.currentSelection();
+    } catch (error) {
+      log('composer-default-reasoning-read-failed', { message: error instanceof Error ? error.message : String(error) });
+      return;
+    }
+    if (!selection || typeof selection !== 'object') return;
+    if (selection.provider !== OMNIMUX_PROVIDER) return;
+    const modelId = typeof selection.model === 'string' ? selection.model.trim() : '';
+    const effort = typeof selection.reasoningEffort === 'string' ? selection.reasoningEffort.trim() : '';
+    if (!modelId || !effort) return;
+    const row = target.find((item) => item && item.id === modelId);
+    if (!row || modelSupportsRequestReasoningEffort(row, effort)) return;
+    try {
+      await defaults.saveSelection({ provider: OMNIMUX_PROVIDER, model: modelId });
+      log('composer-default-reasoning-cleared', { model: modelId, clearedEffort: effort });
+    } catch (error) {
+      log('composer-default-reasoning-clear-failed', {
+        model: modelId,
+        clearedEffort: effort,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
 
   function configEntry() {
     const configEditor = getConfigEditor();
@@ -112,13 +175,17 @@ export function createComposerListSync(deps) {
 
     try {
       const current = providerModels(entry.options?.config);
+      const currentReasoning = providerReasoning(entry.options?.config);
       const target = composeComposerModels({
         hubText: eligibleHub,
         shippedModels: current,
         hiddenIds: input?.hiddenIds,
       });
       if (target.length === 0) return { written: false, reason: 'hidden-all' };
-      if (sameModelList(current, target)) {
+      const modelsChanged = !sameModelList(current, target);
+      const clearReasoning = currentReasoning !== undefined && !isRouteReasoningCompatible(target, currentReasoning);
+      if (!modelsChanged && !clearReasoning) {
+        await reconcileAgentDefaultReasoning(target);
         return { written: false, reason: 'unchanged', modelIds: target.map((row) => String(row.id)) };
       }
       await configEditor.edit(entry, (raw, inherited) => {
@@ -140,15 +207,20 @@ export function createComposerListSync(deps) {
           && !Array.isArray(providers[OMNIMUX_PROVIDER])
           ? providers[OMNIMUX_PROVIDER]
           : {};
+        const nextOmnimux = { ...inheritedOmnimux, ...previous, models: target };
+        if (!isRouteReasoningCompatible(target, nextOmnimux.reasoning)) {
+          delete nextOmnimux.reasoning;
+        }
         return {
           ...config,
           providers: {
             ...providers,
-            [OMNIMUX_PROVIDER]: { ...inheritedOmnimux, ...previous, models: target },
+            [OMNIMUX_PROVIDER]: nextOmnimux,
           },
         };
       });
-      log('composer-list-written', { count: target.length, via: 'config-editor' });
+      await reconcileAgentDefaultReasoning(target);
+      log('composer-list-written', { count: target.length, via: 'config-editor', clearedReasoning: clearReasoning });
       return { written: true, reason: 'written', modelIds: target.map((row) => String(row.id)) };
     } catch (error) {
       log('composer-list-write-failed', { message: error instanceof Error ? error.message : String(error) });
@@ -203,17 +275,71 @@ export function createComposerListSync(deps) {
       if (target.length === 0) return { written: false, reason: 'hidden-all' };
 
       const current = providerModels(descriptor.user);
-      if (sameModelList(current, target)) {
+      const modelsChanged = !sameModelList(current, target);
+      const userReasoning = providerReasoning(descriptor.user);
+      const baseReasoning = providerReasoning(descriptor.base);
+      const userReasoningIncompatible = userReasoning !== undefined
+        && !isRouteReasoningCompatible(target, userReasoning);
+      const baseReasoningIncompatible = baseReasoning !== undefined
+        && !isRouteReasoningCompatible(target, baseReasoning);
+      const clearReasoning = userReasoningIncompatible || baseReasoningIncompatible;
+
+      if (!modelsChanged && !clearReasoning) {
+        await reconcileAgentDefaultReasoning(target);
         return { written: false, reason: 'unchanged', modelIds: target.map((row) => String(row.id)) };
       }
 
       try {
-        await settings.update(
-          PI_AI_NAMESPACE,
-          { providers: { [OMNIMUX_PROVIDER]: { models: target } } },
-          descriptor.revision,
-        );
-        log('composer-list-written', { count: target.length });
+        let clearedReasoning = false;
+        if (clearReasoning) {
+          if (baseReasoningIncompatible) {
+            if (configEditor && typeof configEditor.edit === 'function') {
+              return syncViaConfigEditor(input);
+            }
+            // SettingsForms.mutate restores inherited `base` values on `unset`;
+            // calling `mutate` without `configEditor` would re-trigger
+            // `settings/document-updated` in a loop without removing `base.reasoning`.
+            if (modelsChanged) {
+              await settings.update(
+                PI_AI_NAMESPACE,
+                { providers: { [OMNIMUX_PROVIDER]: { models: target } } },
+                descriptor.revision,
+              );
+            } else {
+              log('composer-reasoning-unset-unsupported', { effectiveReasoning: baseReasoning });
+              await reconcileAgentDefaultReasoning(target);
+              return { written: false, reason: 'reasoning-unset-unsupported', modelIds: target.map((row) => String(row.id)) };
+            }
+          } else if (typeof settings.mutate === 'function') {
+            const ops = [];
+            if (modelsChanged) {
+              ops.push({ op: 'set', path: ['providers', OMNIMUX_PROVIDER, 'models'], value: target });
+            }
+            ops.push({ op: 'unset', path: ['providers', OMNIMUX_PROVIDER, 'reasoning'] });
+            await settings.mutate(PI_AI_NAMESPACE, ops, descriptor.revision);
+            clearedReasoning = true;
+          } else if (configEditor && typeof configEditor.edit === 'function') {
+            return syncViaConfigEditor(input);
+          } else if (modelsChanged) {
+            await settings.update(
+              PI_AI_NAMESPACE,
+              { providers: { [OMNIMUX_PROVIDER]: { models: target } } },
+              descriptor.revision,
+            );
+          } else {
+            log('composer-reasoning-unset-unsupported', { effectiveReasoning: userReasoning });
+            await reconcileAgentDefaultReasoning(target);
+            return { written: false, reason: 'reasoning-unset-unsupported', modelIds: target.map((row) => String(row.id)) };
+          }
+        } else {
+          await settings.update(
+            PI_AI_NAMESPACE,
+            { providers: { [OMNIMUX_PROVIDER]: { models: target } } },
+            descriptor.revision,
+          );
+        }
+        await reconcileAgentDefaultReasoning(target);
+        log('composer-list-written', { count: target.length, clearedReasoning });
         return { written: true, reason: 'written', modelIds: target.map((row) => String(row.id)) };
       } catch (error) {
         const stale = Boolean(error && typeof error === 'object' && error.code === 'SETTINGS_CONFLICT');

@@ -6,6 +6,7 @@ import {
   createComposerListSync,
   findDescriptor,
   providerModels,
+  providerReasoning,
 } from './composer-sync.js'
 
 /** The composition layer `cordis.patch.yml` writes. */
@@ -369,5 +370,236 @@ describe('createComposerListSync', () => {
     })
     assert.equal(emptyRes.written, false)
     assert.equal(emptyRes.reason, 'hub-empty')
+  })
+
+  it('clears incompatible route-level reasoning: max on upgraded profiles across settings.mutate and configEditor even when models match', async () => {
+    const hubText = [
+      {
+        id: 'gemini-3.8-flash',
+        label: 'Gemini 3.8 Flash',
+        executionProfile: { source: 'gateway', reasoningEfforts: { low: 'low', medium: 'medium', high: 'high' } },
+      },
+      {
+        id: 'seed-evolving',
+        label: 'seed-evolving',
+        executionProfile: { source: 'gateway' },
+      },
+    ]
+    const expectedModels = [
+      { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', reasoningEfforts: { low: 'low', medium: 'medium', high: 'high' } },
+      { id: 'seed-evolving', name: 'seed-evolving' },
+    ]
+
+    // 1. settings.mutate path: models already match, user layer still has stale reasoning: max
+    let userLayer = {
+      providers: {
+        omnimux: {
+          apiKeyEnv: 'OMNIMUX_CLOUD_API_KEY',
+          reasoning: 'max',
+          models: structuredClone(expectedModels),
+        },
+        'openai-codex': { apiKeyEnv: 'CODEX_TOKEN', models: [{ id: 'gpt-5.3-codex' }] },
+      },
+    }
+    const baseLayerWithoutReasoning = {
+      providers: {
+        omnimux: {
+          apiKeyEnv: 'OMNIMUX_API_KEY',
+          baseURL: 'https://api.omnimux.ai/v1',
+          api: 'openai-completions',
+          models: [{ id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' }],
+        },
+      },
+    }
+    const mutatedOps = []
+    const settingsMutate = {
+      describe: () => [{
+        ns: PI_AI_NAMESPACE,
+        base: baseLayerWithoutReasoning,
+        user: structuredClone(userLayer),
+        value: {
+          providers: {
+            ...baseLayerWithoutReasoning.providers,
+            omnimux: {
+              ...baseLayerWithoutReasoning.providers.omnimux,
+              ...userLayer.providers.omnimux,
+            },
+          },
+        },
+        revision: 4,
+      }],
+      update: async () => {
+        throw new Error('update should not be called when unsetting reasoning')
+      },
+      mutate: async (ns, ops, revision) => {
+        assert.equal(ns, PI_AI_NAMESPACE)
+        assert.equal(revision, 4)
+        for (const op of ops) {
+          mutatedOps.push(op)
+          if (op.op === 'unset' && op.path.join('.') === 'providers.omnimux.reasoning') {
+            delete userLayer.providers.omnimux.reasoning
+          }
+          if (op.op === 'set' && op.path.join('.') === 'providers.omnimux.models') {
+            userLayer.providers.omnimux.models = op.value
+          }
+        }
+      },
+    }
+    const mutateRes = await createComposerListSync({ settings: settingsMutate }).sync({ hubText })
+    assert.equal(mutateRes.written, true)
+    assert.equal(mutateRes.reason, 'written')
+    assert.deepEqual(mutatedOps, [{ op: 'unset', path: ['providers', 'omnimux', 'reasoning'] }])
+    assert.equal(providerReasoning({ providers: userLayer.providers }), undefined)
+    assert.equal(userLayer.providers.omnimux.apiKeyEnv, 'OMNIMUX_CLOUD_API_KEY')
+    assert.deepEqual(userLayer.providers['openai-codex'].models, [{ id: 'gpt-5.3-codex' }])
+
+    // Second sync immediately converges as unchanged (no repeat mutations)
+    const mutateResAgain = await createComposerListSync({ settings: settingsMutate }).sync({ hubText })
+    assert.equal(mutateResAgain.written, false)
+    assert.equal(mutateResAgain.reason, 'unchanged')
+
+    // 1b. Incompatible base reasoning without configEditor must NOT loop via settings.mutate unset
+    let baseMutateCalls = 0
+    const baseIncompatibleSettings = {
+      describe: () => [{
+        ns: PI_AI_NAMESPACE,
+        base: {
+          providers: {
+            omnimux: {
+              apiKeyEnv: 'OMNIMUX_API_KEY',
+              baseURL: 'https://api.omnimux.ai/v1',
+              api: 'openai-completions',
+              reasoning: 'max',
+              models: [{ id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' }],
+            },
+          },
+        },
+        user: {
+          providers: {
+            omnimux: {
+              models: structuredClone(expectedModels),
+            },
+          },
+        },
+        value: {
+          providers: {
+            omnimux: {
+              apiKeyEnv: 'OMNIMUX_API_KEY',
+              baseURL: 'https://api.omnimux.ai/v1',
+              api: 'openai-completions',
+              reasoning: 'max',
+              models: structuredClone(expectedModels),
+            },
+          },
+        },
+        revision: 5,
+      }],
+      update: async () => {
+        throw new Error('update should not run when models already match')
+      },
+      mutate: async () => {
+        baseMutateCalls += 1
+      },
+    }
+    const baseBlockedRes = await createComposerListSync({ settings: baseIncompatibleSettings }).sync({ hubText })
+    assert.equal(baseBlockedRes.written, false)
+    assert.equal(baseBlockedRes.reason, 'reasoning-unset-unsupported')
+    assert.equal(baseMutateCalls, 0)
+
+    // 2. configEditor-only host: clears incompatible reasoning: max even when models match
+    const editorConfig = {
+      providers: {
+        omnimux: {
+          apiKeyEnv: 'OMNIMUX_CLOUD_API_KEY',
+          baseURL: 'https://api.omnimux.ai/v1',
+          api: 'openai-completions',
+          reasoning: 'max',
+          models: structuredClone(expectedModels),
+        },
+      },
+    }
+    let editedConfig = null
+    const configEditor = {
+      entries: () => [{ options: { id: PI_AI_NAMESPACE, config: structuredClone(editorConfig) } }],
+      edit: async (_entry, change) => {
+        editedConfig = change(structuredClone(editorConfig), structuredClone(baseLayerWithoutReasoning))
+      },
+    }
+    const editorRes = await createComposerListSync({
+      settings: fakeSettings({ describe: () => [] }),
+      configEditor,
+    }).sync({ hubText })
+    assert.equal(editorRes.written, true)
+    assert.equal(providerReasoning(editedConfig), undefined)
+    assert.equal(editedConfig.providers.omnimux.apiKeyEnv, 'OMNIMUX_CLOUD_API_KEY')
+
+    // 3. Compatible route-level reasoning (e.g. high when every model offers high) stays intact
+    const highConfig = {
+      providers: {
+        omnimux: {
+          apiKeyEnv: 'OMNIMUX_CLOUD_API_KEY',
+          baseURL: 'https://api.omnimux.ai/v1',
+          api: 'openai-completions',
+          reasoning: 'high',
+          models: [{ id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', reasoningEfforts: { low: 'low', medium: 'medium', high: 'high' } }],
+        },
+      },
+    }
+    const compatibleEditor = {
+      entries: () => [{ options: { id: PI_AI_NAMESPACE, config: structuredClone(highConfig) } }],
+      edit: async () => {
+        throw new Error('compatible route reasoning must not be rewritten')
+      },
+    }
+    const compatibleRes = await createComposerListSync({
+      settings: fakeSettings({ describe: () => [] }),
+      configEditor: compatibleEditor,
+    }).sync({ hubText: [hubText[0]] })
+    assert.equal(compatibleRes.written, false)
+    assert.equal(compatibleRes.reason, 'unchanged')
+  })
+
+  it('clears stale incompatible agentDefaultModel.reasoningEffort on omnimux while preserving valid or foreign defaults', async () => {
+    const hubText = [
+      {
+        id: 'gemini-3.8-flash',
+        label: 'Gemini 3.8 Flash',
+        executionProfile: { source: 'gateway', reasoningEfforts: { low: 'low', medium: 'medium', high: 'high' } },
+      },
+      { id: 'seed-evolving', label: 'seed-evolving', executionProfile: { source: 'gateway' } },
+    ]
+    const makeDefaults = (selection) => {
+      const saved = []
+      return {
+        saved,
+        currentSelection: () => selection,
+        saveSelection: async (next) => { saved.push(next) },
+      }
+    }
+
+    // Stale seed-evolving + max -> cleared to { provider: 'omnimux', model: 'seed-evolving' }
+    const seedDefaults = makeDefaults({ provider: 'omnimux', model: 'seed-evolving', reasoningEffort: 'max' })
+    await createComposerListSync({ settings: fakeSettings(), agentDefaultModel: seedDefaults }).sync({ hubText })
+    assert.deepEqual(seedDefaults.saved, [{ provider: 'omnimux', model: 'seed-evolving' }])
+
+    // Stale seed-evolving + off -> also cleared because dsh-llm rejects any explicit effort when reasoning metadata is absent
+    const seedOffDefaults = makeDefaults({ provider: 'omnimux', model: 'seed-evolving', reasoningEffort: 'off' })
+    await createComposerListSync({ settings: fakeSettings(), agentDefaultModel: seedOffDefaults }).sync({ hubText })
+    assert.deepEqual(seedOffDefaults.saved, [{ provider: 'omnimux', model: 'seed-evolving' }])
+
+    // Stale gemini-3.8-flash + max -> cleared
+    const geminiBadDefaults = makeDefaults({ provider: 'omnimux', model: 'gemini-3.8-flash', reasoningEffort: 'max' })
+    await createComposerListSync({ settings: fakeSettings(), agentDefaultModel: geminiBadDefaults }).sync({ hubText })
+    assert.deepEqual(geminiBadDefaults.saved, [{ provider: 'omnimux', model: 'gemini-3.8-flash' }])
+
+    // Valid gemini-3.8-flash + high -> preserved untouched
+    const geminiGoodDefaults = makeDefaults({ provider: 'omnimux', model: 'gemini-3.8-flash', reasoningEffort: 'high' })
+    await createComposerListSync({ settings: fakeSettings(), agentDefaultModel: geminiGoodDefaults }).sync({ hubText })
+    assert.deepEqual(geminiGoodDefaults.saved, [])
+
+    // Foreign provider (e.g. openai-codex) -> never touched
+    const foreignDefaults = makeDefaults({ provider: 'openai-codex', model: 'gpt-5.3-codex', reasoningEffort: 'max' })
+    await createComposerListSync({ settings: fakeSettings(), agentDefaultModel: foreignDefaults }).sync({ hubText })
+    assert.deepEqual(foreignDefaults.saved, [])
   })
 })

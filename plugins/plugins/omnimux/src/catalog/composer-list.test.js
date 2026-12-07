@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { composeComposerModels, filterComposerHubRows, hiddenIdSet, sameModelList } from './composer-list.js'
+import {
+  composeComposerModels,
+  filterComposerHubRows,
+  hiddenIdSet,
+  isRouteReasoningCompatible,
+  modelSupportsReasoningEffort,
+  modelSupportsRequestReasoningEffort,
+  sameModelList,
+  sanitizeReasoningEfforts,
+} from './composer-list.js'
 
 /** Shipped rows: what the profile says each model looks like. */
 function shipped() {
@@ -181,5 +190,96 @@ describe('sameModelList', () => {
   it('treats non-arrays as empty', () => {
     assert.equal(sameModelList(undefined, []), true)
     assert.equal(sameModelList(null, []), true)
+  })
+})
+
+describe('reasoning effort sanitization & compatibility', () => {
+  it('sanitizes gateway reasoningEfforts and strips empty or malformed maps', () => {
+    assert.equal(sanitizeReasoningEfforts(undefined), undefined)
+    assert.equal(sanitizeReasoningEfforts({}), undefined)
+    assert.equal(sanitizeReasoningEfforts({ off: null }), undefined)
+    assert.equal(sanitizeReasoningEfforts({ low: '', high: '  ' }), undefined)
+    assert.deepEqual(
+      sanitizeReasoningEfforts({ off: null, low: ' low ', high: 'high', unknown: 'x' }),
+      { off: null, low: 'low', high: 'high' },
+    )
+  })
+
+  it('drops stale reasoningEfforts on shipped rows when a gateway profile omits them', () => {
+    const out = composeComposerModels({
+      hubText: [
+        {
+          id: 'gemini-3.8-flash',
+          label: 'Gemini 3.8 Flash',
+          executionProfile: {
+            source: 'gateway',
+            reasoningEfforts: { low: 'low', medium: 'medium', high: 'high' },
+          },
+        },
+        {
+          id: 'seed-evolving',
+          label: 'seed-evolving',
+          executionProfile: { source: 'gateway' },
+        },
+        {
+          id: 'empty-efforts',
+          label: 'Empty Efforts',
+          executionProfile: { source: 'gateway', reasoningEfforts: {} },
+        },
+      ],
+      shippedModels: [
+        {
+          id: 'gemini-3.8-flash',
+          name: 'Gemini 3.8 Flash',
+          reasoningEfforts: { low: 'low', medium: 'medium', high: 'high', max: 'max' },
+        },
+        {
+          id: 'seed-evolving',
+          name: 'seed-evolving',
+          reasoningEfforts: { low: 'low', max: 'max' },
+        },
+      ],
+    })
+    assert.deepEqual(out.find((r) => r.id === 'gemini-3.8-flash')?.reasoningEfforts, {
+      low: 'low',
+      medium: 'medium',
+      high: 'high',
+    })
+    assert.equal(Object.hasOwn(out.find((r) => r.id === 'seed-evolving'), 'reasoningEfforts'), false)
+    assert.equal(Object.hasOwn(out.find((r) => r.id === 'empty-efforts'), 'reasoningEfforts'), false)
+  })
+
+  it('checks per-model and heterogeneous route-level reasoning compatibility accurately', () => {
+    const seedEvolving = { id: 'seed-evolving' }
+    const gemini38 = { id: 'gemini-3.8-flash', reasoningEfforts: { low: 'low', medium: 'medium', high: 'high' } }
+    const gemini4Neon = { id: 'gemini-4-neon', reasoningEfforts: { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh' } }
+    const deepseekFlash = { id: 'deepseek-flash', reasoningEfforts: { low: 'low', high: 'high', max: 'max' } }
+    const withOff = { id: 'with-off', reasoningEfforts: { off: null, high: 'high' } }
+
+    assert.equal(modelSupportsReasoningEffort(seedEvolving, undefined), true)
+    assert.equal(modelSupportsReasoningEffort(seedEvolving, 'off'), true)
+    assert.equal(modelSupportsReasoningEffort(seedEvolving, 'max'), false)
+    assert.equal(modelSupportsReasoningEffort({ id: 'valueless', reasoningEfforts: null }, 'high'), false)
+    assert.equal(modelSupportsReasoningEffort({ id: 'valueless', reasoningEfforts: null }, 'off'), true)
+    assert.equal(isRouteReasoningCompatible([{ id: 'valueless', reasoningEfforts: null }], 'high'), false)
+    assert.equal(modelSupportsRequestReasoningEffort({ id: 'valueless', reasoningEfforts: null }, 'off'), false)
+    assert.equal(modelSupportsReasoningEffort(gemini38, 'high'), true)
+    assert.equal(modelSupportsReasoningEffort(gemini38, 'max'), false)
+    assert.equal(modelSupportsReasoningEffort(withOff, 'off'), true)
+    assert.equal(modelSupportsReasoningEffort(deepseekFlash, 'max'), true)
+
+    assert.equal(isRouteReasoningCompatible([seedEvolving, gemini38, gemini4Neon, deepseekFlash], undefined), true)
+    assert.equal(isRouteReasoningCompatible([seedEvolving, gemini38, gemini4Neon, deepseekFlash], 'max'), false)
+    assert.equal(isRouteReasoningCompatible([gemini38, gemini4Neon, deepseekFlash], 'high'), true)
+    assert.equal(isRouteReasoningCompatible([gemini38, gemini4Neon, deepseekFlash], 'medium'), false)
+    assert.equal(isRouteReasoningCompatible([gemini38, gemini4Neon, deepseekFlash], 'off'), false)
+
+    assert.equal(modelSupportsRequestReasoningEffort(seedEvolving, undefined), true)
+    assert.equal(modelSupportsRequestReasoningEffort(seedEvolving, 'off'), false)
+    assert.equal(modelSupportsRequestReasoningEffort(seedEvolving, 'max'), false)
+    assert.equal(modelSupportsRequestReasoningEffort(withOff, 'off'), true)
+    assert.equal(modelSupportsRequestReasoningEffort(gemini38, 'high'), true)
+    assert.equal(modelSupportsRequestReasoningEffort(gemini38, 'max'), false)
+    assert.equal(modelSupportsRequestReasoningEffort(gemini38, 'off'), false)
   })
 })
