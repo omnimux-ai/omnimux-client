@@ -4219,3 +4219,162 @@ test('Wave 2: sidebar prioritizes waitingApproval over running/failed, surfaces 
   assert.match(privDlg.textContent, /创建任意 Bot 后即可在此管理团队共享记忆/)
   assert.equal(privH.requests.some(r => r.path.startsWith('/omnimux/bots/memory')), false)
 })
+
+test('Modal UI standard (#728): TeamSettingsDialog omits footer Close and locks teamOnly MemoryPanel, and sibling modals unify widths and button hierarchy', async t => {
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        { id: 'bot-a', name: '主助理', sessionId: 's-a', workDir: '/projects/launch', segments: [], tasks: [{ id: 'task-bg', title: '脚本拆解', sessionId: 's-task-bg', status: 'running', origin: 'task', startedAt: 100, hasReport: true, segments: [] }] },
+        { id: 'bot-b', name: '文案编导', sessionId: 's-b', workDir: '/projects/launch', segments: [], tasks: [] },
+      ],
+      mainBotIds: ['bot-a'],
+      sections: [{ id: 'sec-1', name: '内容组', color: 'blue', order: 0 }],
+      rooms: [],
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-a', 's-b', 's-task-bg'],
+      blockedSessionIds: [],
+      tasks: [{ id: 'task-bg', botId: 'bot-a', sessionId: 's-task-bg', title: '脚本拆解', status: 'running', origin: 'task', startedAt: 100, hasReport: true }],
+    },
+  })
+  await h.mount()
+
+  const setInput = (input, value) => {
+    const prev = input.value
+    input.value = value
+    if (input._valueTracker) input._valueTracker.setValue(prev)
+    input.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }))
+  }
+
+  // 1. TeamSettingsDialog: pinned tabs + no primary footer Close + no redundant privacy caption
+  const tsBtn = h.container.querySelector('button[aria-label="团队设置"]')
+  await h.act(async () => { tsBtn.click() })
+  await h.flush()
+  const tsDialog = h.dom.window.document.querySelector('[role="dialog"].omx-team-settings-dialog')
+  assert.ok(tsDialog)
+  assert.ok(tsDialog.querySelector('.omx-team-settings-tabs'))
+  assert.ok(tsDialog.querySelector('.omx-team-settings-pane'))
+  assert.equal([...tsDialog.querySelectorAll('button')].some(b => b.textContent.trim() === '关闭'), false)
+  assert.equal(tsDialog.textContent.includes('查看已删除隐私 Bot'), false)
+
+  // Switch to team-memory: hides own scope entries, omits scope picker, submits scope: 'team', outline Ask CTA
+  const memTab = [...tsDialog.querySelectorAll('[role="tab"]')].find(el => el.textContent.includes('团队记忆'))
+  await h.act(async () => { memTab.click() })
+  await h.flush()
+  const entriesTab = [...tsDialog.querySelectorAll('.omx-mem-nav [role="tab"]')].find(el => el.textContent.includes('条目'))
+  await h.act(async () => { entriesTab.click() })
+  await h.flush()
+  assert.equal(tsDialog.querySelector('.omx-mem-scope-picker'), null)
+  assert.equal(tsDialog.textContent.includes('发布前必须核验字幕时间轴'), true)
+  assert.equal(tsDialog.textContent.includes('优先输出 16:9 暖色分镜方案'), false)
+
+  const addInput = tsDialog.querySelector('.omx-mem-add-form input[aria-label="输入一条待保存的记忆…"]')
+  await h.act(async () => { setInput(addInput, 'TEAM_ONLY_RULE_728') })
+  const addSubmit = tsDialog.querySelector('.omx-mem-add-form button[type="submit"]')
+  assert.match(addSubmit.className, /dshUk-Button-primary/)
+  await h.act(async () => { addSubmit.click() })
+  await h.waitFor(() => tsDialog.textContent.includes('TEAM_ONLY_RULE_728'))
+  const addReq = h.requests.find(r => r.path === '/omnimux/bots/memory/add' && r.body?.text === 'TEAM_ONLY_RULE_728')
+  assert.equal(addReq?.body?.scope, 'team')
+
+  const askSubmit = tsDialog.querySelector('.omx-mem-ask-form button[type="submit"]')
+  assert.match(askSubmit.className, /dshUk-Button-outline/)
+  assert.equal(/dshUk-Button-primary/.test(askSubmit.className), false)
+
+  // Close TeamSettingsDialog cleanly via header icon Close button
+  const headerCloseBtn = tsDialog.querySelector('button[aria-label="关闭"]')
+  assert.ok(headerCloseBtn)
+  await h.act(async () => { headerCloseBtn.click() })
+  await h.flush()
+  assert.equal(h.dom.window.document.querySelector('[role="dialog"]'), null)
+
+  // 2. BotFormModal: .omx-bot-form-dialog + outline Cancel + primary Submit
+  await h.act(async () => { h.container.querySelector('button[aria-label="新建 Bot"]').click() })
+  await h.flush()
+  const botDlg = h.dom.window.document.querySelector('[role="dialog"].omx-bot-form-dialog')
+  assert.ok(botDlg)
+  assert.match([...botDlg.querySelectorAll('.omx-bot-form-actions button')].find(b => b.textContent.trim() === '取消').className, /dshUk-Button-outline/)
+  assert.match(botDlg.querySelector('.omx-bot-form-actions button[type="submit"]').className, /dshUk-Button-primary/)
+  await h.act(async () => { botDlg.querySelector('button[aria-label="关闭"]').click() })
+  await h.flush()
+
+  // 3. GroupFormModal: .omx-bot-form-dialog + outline Cancel + primary Submit
+  await h.act(async () => { h.container.querySelector('button[aria-label="新建群聊"]').click() })
+  await h.flush()
+  const grpDlg = h.dom.window.document.querySelector('[role="dialog"].omx-bot-form-dialog')
+  assert.ok(grpDlg)
+  assert.match([...grpDlg.querySelectorAll('.omx-bot-form-actions button')].find(b => b.textContent.trim() === '取消').className, /dshUk-Button-outline/)
+  assert.match(grpDlg.querySelector('.omx-bot-form-actions button[type="submit"]').className, /dshUk-Button-primary/)
+  await h.act(async () => { grpDlg.querySelector('button[aria-label="关闭"]').click() })
+  await h.flush()
+
+  // 4. SectionFormModal: footer sits outside <form>
+  await h.act(async () => { h.container.querySelector('button[aria-label="新建分组"]').click() })
+  await h.flush()
+  const secDlg = h.dom.window.document.querySelector('[role="dialog"]')
+  assert.ok(secDlg)
+  const secForm = secDlg.querySelector('form.omx-bot-form')
+  assert.ok(secForm?.id)
+  assert.equal(secForm.querySelector('.omx-bot-form-actions'), null)
+  const secSubmit = secDlg.querySelector('.omx-bot-form-actions button[type="submit"]')
+  assert.equal(secSubmit.getAttribute('form'), secForm.id)
+  assert.match([...secDlg.querySelectorAll('.omx-bot-form-actions button')].find(b => b.textContent.trim() === '取消').className, /dshUk-Button-outline/)
+  await h.act(async () => { secDlg.querySelector('button[aria-label="关闭"]').click() })
+  await h.flush()
+
+  // 5. CreateDialog (task): footer sits outside <form>
+  await h.act(async () => { h.container.querySelector('.omx-bot-line button[aria-label="新建任务"]').click() })
+  await h.flush()
+  const taskDlg = h.dom.window.document.querySelector('[role="dialog"]')
+  assert.ok(taskDlg)
+  const taskForm = taskDlg.querySelector('form.omx-bot-form')
+  assert.ok(taskForm?.id)
+  assert.equal(taskForm.querySelector('.omx-bot-form-actions'), null)
+  const taskSubmit = taskDlg.querySelector('.omx-bot-form-actions button[type="submit"]')
+  assert.equal(taskSubmit.getAttribute('form'), taskForm.id)
+  assert.match([...taskDlg.querySelectorAll('.omx-bot-form-actions button')].find(b => b.textContent.trim() === '取消').className, /dshUk-Button-outline/)
+  await h.act(async () => { taskDlg.querySelector('button[aria-label="关闭"]').click() })
+  await h.flush()
+
+  // 6. TaskReportModal: Close button uses outline variant (not primary)
+  await h.act(async () => { h.openSession('s-a') })
+  const pill = await h.waitFor(() => h.container.querySelector('.omx-task-pill'))
+  await h.act(async () => { pill.click() })
+  const popover = await h.waitFor(() => h.dom.window.document.body.querySelector('.omx-task-popover'))
+  const viewReportBtn = [...popover.querySelectorAll('button')].find(b => b.textContent.trim() === '查看报告')
+  await h.act(async () => { viewReportBtn.click() })
+  await h.flush()
+  const repClose = [...h.dom.window.document.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === '关闭')
+  assert.ok(repClose)
+  assert.match(repClose.className, /dshUk-Button-outline/)
+  assert.equal(/dshUk-Button-primary/.test(repClose.className), false)
+  assert.equal(h.dom.window.document.body.textContent.includes('\u00b7'), false)
+  await h.act(async () => { repClose.click() })
+  await h.flush()
+  await h.dispose()
+
+  // 7. English TeamSettingsDialog Team memory renders zero middle dots
+  const enH = mountHarness(t, {
+    locale: 'en',
+    initialSnapshot: {
+      revision: 1,
+      bots: [{ id: 'bot-en', name: 'Chief', sessionId: 's-en', workDir: '/projects/en', segments: [], tasks: [] }],
+      mainBotIds: ['bot-en'],
+      sections: [],
+      rooms: [],
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-en'],
+      blockedSessionIds: [],
+    },
+  })
+  await enH.mount()
+  await enH.act(async () => { enH.container.querySelector('button[aria-label="Team settings"]').click() })
+  await enH.flush()
+  const enDlg = enH.dom.window.document.querySelector('[role="dialog"].omx-team-settings-dialog')
+  await enH.act(async () => { [...enDlg.querySelectorAll('[role="tab"]')].find(el => el.textContent.includes('Team memory')).click() })
+  await enH.flush()
+  assert.equal(enDlg.textContent.includes('\u00b7'), false)
+  await enH.dispose()
+})

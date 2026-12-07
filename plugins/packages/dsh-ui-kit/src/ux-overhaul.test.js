@@ -206,4 +206,14 @@ describe('Layer 1 dsh-ui-kit UX overhaul', () => {
     assert.match(tsx, /css\.optionMeta/)
     assert.match(css, /\.optionMeta\s*\{[^}]*font-size:\s*12px/s)
   })
+
+  it('ModalDialog uses double-class specificity to outrank host Modal.module.css and clears headless padding/gap', () => {
+    const tsx = read('dialog/Dialog.tsx')
+    const css = read('dialog/Dialog.module.css')
+    assert.match(css, /\.dialog\.dialog\s*\{[^}]*width:\s*min\(480px,\s*100%\)/s)
+    assert.match(css, /\.dialog\.sm\s*\{[^}]*width:\s*min\(380px,\s*100%\)/s)
+    assert.match(css, /\.dialog\.lg\s*\{[^}]*width:\s*min\(640px,\s*100%\)/s)
+    assert.match(css, /\.dialog\.headlessDialog\s*\{[^}]*padding:\s*0;[^}]*gap:\s*0;/s)
+    assert.match(tsx, /hasTitleIcon\s*&&\s*css\.headlessDialog/)
+  })
 })

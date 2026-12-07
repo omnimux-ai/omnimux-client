@@ -36,4 +36,12 @@ describe('Field and SearchField placeholder contrast contract', () => {
     assert.match(built, /body\[data-ds-dark-theme\]\s+\.dshUk-InputField-input::placeholder/)
     assert.match(built, /body\[data-ds-dark-theme\]\s+\.dshUk-DropdownSelect-placeholder/)
   })
+
+  it('SearchField stretch removes the default 260px max-width cap in source and built CSS', () => {
+    assert.match(searchCss, /\.stretch\s*\{[^}]*max-width:\s*none;/s)
+    const builtPath = join(pkgRoot, 'lib', 'index.js')
+    assert.equal(existsSync(builtPath), true)
+    const built = readFileSync(builtPath, 'utf8')
+    assert.match(built, /\.dshUk-SearchField-stretch\s*\{[^}]*max-width:\s*none;/s)
+  })
 })

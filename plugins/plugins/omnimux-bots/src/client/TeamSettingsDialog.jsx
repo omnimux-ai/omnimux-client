@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Badge, Button, Divider, EmptyState, ModalDialog, Tabs } from 'dsh-ui-kit'
+import { Badge, Button, EmptyState, ModalDialog, Tabs } from 'dsh-ui-kit'
 import { IconSettingsOutlineRegular, IconShieldOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { errorKey } from './commands.jsx'
 import { LocalAgentsPanel } from './LocalAgentsPanel.jsx'
@@ -151,7 +151,7 @@ export function TeamSettingsDialog({
   }
 
   const tabItems = [
-    { id: 'privacy', label: t('privateArchivesTitle') },
+    { id: 'privacy', label: t('privateArchivesTitle'), badge: archives.length || undefined },
     { id: 'local-agents', label: t('m6CliTitle') },
     ...(botsClient ? [{ id: 'team-memory', label: t('teamMemoryTab') }] : []),
   ]
@@ -159,16 +159,15 @@ export function TeamSettingsDialog({
 
   return <ModalDialog
     open={open}
-    size="md"
+    size="lg"
+    className="omx-team-settings-dialog"
+    contentClassName="omx-team-settings-content"
     title={t('teamSettings')}
     titleIcon={<IconSettingsOutlineRegular size={16} />}
     onClose={close}
     closeLabel={t('close')}
-    footer={<div className="omx-bot-form-actions">
-      <Button size="sm" variant="primary" disabled={Boolean(busyId)} onClick={close}>{t('close')}</Button>
-    </div>}
   >
-    <div className="omx-team-settings-body">
+    <div className="omx-team-settings-tabs">
       <Tabs
         size="sm"
         variant="underline"
@@ -176,19 +175,12 @@ export function TeamSettingsDialog({
         activeId={activeTab}
         onChange={setActiveTab}
       />
+    </div>
 
+    <div className="omx-team-settings-pane">
       {activeTab === 'privacy' && (
         <>
-          <p className="omx-bot-caption">{t('teamSettingsDesc')}</p>
           {readOnly && <p className="omx-bot-caption">{t('readOnlyWindowHint')}</p>}
-
-          <Divider />
-
-          <div className="omx-team-section-head">
-            <span className="omx-task-section-title">{t('privateArchivesTitle')}</span>
-            <Badge size="sm" variant={archives.length > 0 ? 'warning' : 'neutral'}>{archives.length}</Badge>
-          </div>
-
           {errorCode && <p className="omx-task-error" role="alert">{t(errorKey(errorCode))}</p>}
 
           {confirmArchive && (
@@ -270,6 +262,7 @@ export function TeamSettingsDialog({
         memoryOwnerBot ? (
           <MemoryPanel
             owner={{ botId: memoryOwnerBot.id, name: memoryOwnerBot.name || t('teamMemoryTab') }}
+            teamOnly
             botsClient={botsClient}
             readOnly={readOnly}
             prefs={prefs}

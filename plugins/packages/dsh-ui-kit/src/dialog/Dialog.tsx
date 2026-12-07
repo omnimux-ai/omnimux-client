@@ -51,9 +51,15 @@ export function ModalDialog({
   contentClassName,
 }: ModalDialogProps) {
   const resolvedCloseLabel = closeLabel ?? (resolveKitLocale() === "en" ? "Close" : "关闭");
-  const modalProps = { open, onClose, title, className: cx(css.dialog, SIZE_CLASS[size], className) };
+  const hasTitleIcon = titleIcon != null && titleIcon !== false;
+  const modalProps = {
+    open,
+    onClose,
+    title,
+    className: cx(css.dialog, SIZE_CLASS[size], hasTitleIcon && css.headlessDialog, className),
+  };
 
-  if (titleIcon != null && titleIcon !== false) {
+  if (hasTitleIcon) {
     return (
       <Modal {...modalProps} headless>
         <div className={css.iconContent}>
