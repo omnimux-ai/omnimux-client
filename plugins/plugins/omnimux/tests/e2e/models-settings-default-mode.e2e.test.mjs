@@ -60,11 +60,8 @@ const ZH = {
   'models.groupAudio': '音频',
   'models.rowModel': '默认模型',
   'models.rowMode': '默认模式',
-  'models.rowReasoning': '思考等级',
-  'models.reasoning.low': '低',
-  'models.reasoning.medium': '中',
-  'models.reasoning.high': '高',
-  'models.reasoning.max': '最高',
+  'models.rowToolModel': '工具模型',
+  'models.toolAuto': '自动（跟随当前对话）',
   'models.loading': '加载模型列表…',
   'models.reset': '恢复默认',
 };
@@ -97,6 +94,7 @@ async function loadCard() {
     if (id === 'dsh-ui-kit') {
       return {
         Button: ({ children, ...rest }) => React.createElement('button', rest, children),
+        ConfirmModal: () => null,
         InputField: ({ value, ...rest }) => React.createElement('input', { value, ...rest }),
         DropdownSelect: ({ id, value, options, onChange, ...rest }) => React.createElement(
           'select',
@@ -138,12 +136,11 @@ describe('E2E: 设置页分组卡片与默认模式', () => {
     const groupTitles = [...document.querySelectorAll('.omnimux-models-card__group-title')].map((el) => el.textContent.trim());
     assert.deepEqual(groupTitles.slice(0, 4), ['文本', '图片', '视频', '音频']);
 
-    // 2. 文本组思考等级行
-    const textReasoning = document.querySelector('[data-testid="omnimux-defaultTextReasoning"]');
-    assert.ok(textReasoning, 'text group must render defaultTextReasoning select');
-    const reasoningOptions = [...textReasoning.querySelectorAll('option')].map((opt) => opt.textContent);
-    assert.deepEqual(reasoningOptions, ['低', '中', '高', '最高']);
-    assert.equal(textReasoning.value, 'max');
+    // 2. 死控件 defaultTextReasoning 已移除，文本组提供 toolModel 选择器
+    assert.equal(document.querySelector('[data-testid="omnimux-defaultTextReasoning"]'), null, 'dead defaultTextReasoning select must not render');
+    const toolSelect = document.querySelector('[data-testid="omnimux-toolModel"]');
+    assert.ok(toolSelect, 'text group must render toolModel select');
+    assert.equal(toolSelect.value, 'auto');
 
     // 3. 视频默认模式行：仅显示纯模式名，无“自动”前缀
     const videoMode = document.querySelector('[data-testid="omnimux-defaultVideoOperation"]');
@@ -164,9 +161,10 @@ describe('E2E: 设置页分组卡片与默认模式', () => {
     await act(() => root.unmount());
   });
 
-  it('uses the gateway default reasoning effort when the model publishes one', async () => {
+  it('renders toolModel options from catalog.tools and never revives defaultTextReasoning', async () => {
     const catalog = {
       ...CATALOG,
+      tools: [{ id: 'openai-codex:gpt-5.4', label: 'GPT-5.4 (Codex)' }],
       models: [...CATALOG.models, {
         id: 'gemini-3.8-flash',
         executionProfile: {
@@ -176,10 +174,11 @@ describe('E2E: 设置页分组卡片与默认模式', () => {
       }],
     };
     const { document, root } = await renderCard({}, catalog);
-    const select = document.querySelector('[data-testid="omnimux-defaultTextReasoning"]');
-    assert.ok(select, 'reasoning select must render');
-    assert.deepEqual([...select.querySelectorAll('option')].map((option) => option.textContent), ['低', '中', '高']);
-    assert.equal(select.value, 'medium');
+    assert.equal(document.querySelector('[data-testid="omnimux-defaultTextReasoning"]'), null);
+    const select = document.querySelector('[data-testid="omnimux-toolModel"]');
+    assert.ok(select, 'toolModel select must render');
+    assert.deepEqual([...select.querySelectorAll('option')].map((option) => option.textContent), ['自动（跟随当前对话）', 'GPT-5.4 (Codex)']);
+    assert.equal(select.value, 'auto');
     await act(() => root.unmount());
   });
 });

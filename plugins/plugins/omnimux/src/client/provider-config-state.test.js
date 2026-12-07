@@ -56,7 +56,7 @@ function snapshot(revision, credentialVersion, endpoint, model) {
   return {
     revision,
     providers: [{ provider: 'custom', revision, credentialVersion, configured: true,
-      endpoint, models: { text: model }, capabilities: ['text'], saveState: 'saved' }],
+      endpoint, models: { image: model }, capabilities: ['image'], saveState: 'saved' }],
   }
 }
 function response(body, status = 200) {
@@ -72,7 +72,7 @@ const scope = {
     else throw new Error('unexpected settings write')
     settings = Object.assign({}, settings, { value: next })
     config = snapshot(config.revision + 1, config.providers[0].credentialVersion,
-      config.providers[0].endpoint, config.providers[0].models.text)
+      config.providers[0].endpoint, config.providers[0].models.image)
     for (const listener of listeners) listener()
   },
   async unset(field) { settingWrites.push({ method: 'unset', field }); throw new Error('unexpected settings unset') },
@@ -114,7 +114,7 @@ window.fetch = async (path, init = {}) => {
     return response(config)
   }
   if (path === '/omnimux/byok/config' && method === 'PUT') {
-    const saved = snapshot(2, 2, body.endpoint, body.models.text)
+    const saved = snapshot(2, 2, body.endpoint, body.models.image)
     config = saved
     if (holdSave) return new Promise((resolve) => { releaseSave = () => resolve(response(Object.assign({ saved: true }, saved))) })
     if (holdRead) return response(Object.assign({ saved: true }, saved))
@@ -225,14 +225,19 @@ async function run() {
       video: document.getElementById('omnimux-defaultVideoModel').textContent,
       imageOperation: document.getElementById('omnimux-defaultImageOperation').textContent,
       videoOperation: document.getElementById('omnimux-defaultVideoOperation').textContent,
+      reasoningControl: document.getElementById('omnimux-defaultTextReasoning'),
       writes: requests.filter((item) => item.method !== 'GET').length + settingWrites.length,
     }
   } else {
     await mount()
     if (caseName === 'initial') {
       observed = { endpoint: field('runtime.endpoint').value,
-        model: field('runtime.scenario.text runtime.model').value,
-        key: field('runtime.keyField').value, placeholder: field('runtime.keyField').placeholder }
+        model: field('runtime.scenario.image runtime.model').value,
+        key: field('runtime.keyField').value, placeholder: field('runtime.keyField').placeholder,
+        hasTextInput: !!document.querySelector('input[aria-label="runtime.scenario.text runtime.model"]'),
+        hasAnalysisInput: !!document.querySelector('input[aria-label="runtime.scenario.analysis runtime.model"]'),
+        hasTextScenario: !!document.getElementById('omnimux-scenario-text'),
+        hasAnalysisScenario: !!document.getElementById('omnimux-scenario-analysis') }
     }
     if (caseName === 'credential') {
       await check()
@@ -273,7 +278,7 @@ async function run() {
         else releaseRead()
         await until(() => idle(), 'late save settles')
         const afterSave = { notice: notice(), key: field('runtime.keyField').value,
-          endpoint: field('runtime.endpoint').value, model: field('runtime.scenario.text runtime.model').value }
+          endpoint: field('runtime.endpoint').value, model: field('runtime.scenario.image runtime.model').value }
         await check()
         const lastCheck = requests.filter((item) => item.path === '/omnimux/byok/test').at(-1)
         observed = Object.assign({}, afterSave, { checked: checkedText(), expectedRevision: lastCheck.body.expectedRevision })
@@ -291,15 +296,15 @@ async function run() {
       await check()
       const sent = requests.filter((item) => item.path === '/omnimux/byok/test').at(-1)
       observed = { expectedRevision: sent.body.expectedRevision, checked: checkedText(),
-        endpoint: field('runtime.endpoint').value, model: field('runtime.scenario.text runtime.model').value }
+        endpoint: field('runtime.endpoint').value, model: field('runtime.scenario.image runtime.model').value }
     }
     if (caseName === 'conflict') {
       edit('runtime.keyField', 'synthetic-preserved-draft')
-      const trigger = document.getElementById('omnimux-scenario-text')
+      const trigger = document.getElementById('omnimux-scenario-image')
       flushSync(() => trigger.click())
       await until(() => Array.from(document.querySelectorAll('button')).some((item) => item.textContent === 'custom / saved-unknown-model'), 'scenario menu')
       click('custom / saved-unknown-model')
-      await until(() => idle() && document.getElementById('omnimux-scenario-text').textContent.includes('custom'), 'scenario write')
+      await until(() => idle() && document.getElementById('omnimux-scenario-image').textContent.includes('custom'), 'scenario write')
       config = snapshot(3, 1, 'https://saved.example/v1', 'saved-unknown-model')
       conflictNext = true
       await check()
@@ -309,7 +314,7 @@ async function run() {
       const checks = requests.filter((item) => item.path === '/omnimux/byok/test')
       observed = { conflict, afterConflictKey, retryError: error(), checked: checkedText(),
         firstRevision: checks[0].body.expectedRevision, retryRevision: checks[1].body.expectedRevision,
-        selected: document.getElementById('omnimux-scenario-text').textContent,
+        selected: document.getElementById('omnimux-scenario-image').textContent,
         saves: requests.filter((item) => item.method === 'PUT').length }
     }
   }
@@ -358,12 +363,16 @@ async function probe(caseName) {
   return result.observed
 }
 
-test('F4: first custom read renders the saved endpoint and unknown model without revealing a key', async () => {
+test('F4: first custom read renders the saved endpoint and unknown media model without non-media inputs', async () => {
   const result = await probe('initial')
   assert.equal(result.endpoint, 'https://saved.example/v1')
   assert.equal(result.model, 'saved-unknown-model')
   assert.equal(result.key, '')
   assert.equal(result.placeholder, 'runtime.keyStored')
+  assert.equal(result.hasTextInput, false)
+  assert.equal(result.hasAnalysisInput, false)
+  assert.equal(result.hasTextScenario, false)
+  assert.equal(result.hasAnalysisScenario, false)
 })
 
 test('F1: a credential event immediately withdraws a completed check before its refresh resolves', async () => {
@@ -430,6 +439,7 @@ test('F5: stored unknown defaults and operations remain visible in the actual dr
   assert.equal(result.audio, 'retired-audio (runtime.needsConfirmation)')
   assert.equal(result.imageOperation, 'retired-image-op (runtime.needsConfirmation)')
   assert.equal(result.videoOperation, 'retired-video-op (runtime.needsConfirmation)')
+  assert.equal(result.reasoningControl, null)
   assert.equal(result.writes, 0)
 })
 

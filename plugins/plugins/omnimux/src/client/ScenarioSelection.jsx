@@ -1,7 +1,7 @@
 import { DropdownSelect } from 'dsh-ui-kit'
-import { CONSUMPTION_SCENARIOS, resolveScenarioBindings } from '../settings/runtime-mode.js'
+import { MEDIA_SCENARIOS, resolveScenarioBindings } from '../settings/runtime-mode.js'
 
-/** Each saved choice affects one consumption scenario only. */
+/** Each saved choice affects one media consumption scenario only. */
 export function ScenarioSelection({ t, scope, value, busy, setBusy, setError }) {
   const bindings = resolveScenarioBindings(value)
   const providers = Array.isArray(value.byokProviders) ? value.byokProviders : []
@@ -17,13 +17,10 @@ export function ScenarioSelection({ t, scope, value, busy, setBusy, setError }) 
     } catch (caught) { setError(caught instanceof Error ? caught.message : t('runtime.error')) }
     finally { setBusy(false) }
   }
-  const visibleRows = CONSUMPTION_SCENARIOS.map((scenario) => {
+  const visibleRows = MEDIA_SCENARIOS.map((scenario) => {
     const binding = bindings[scenario]
     const selected = binding.channel === 'byok' ? `byok:${binding.provider}` : binding.channel
     const options = [{ value: 'official', label: t('runtime.official') }]
-    if (scenario === 'text' && value.runtimeAgentId && value.runtimeAgentVerified) {
-      options.push({ value: 'agent', label: t('runtime.agent') })
-    }
     for (const provider of providers) {
       if (provider.saveState !== 'pending' && provider.models?.[scenario] && provider.capabilities?.includes(scenario)) {
         options.push({ value: `byok:${provider.provider}`, label: `${provider.provider} / ${provider.models[scenario]}` })

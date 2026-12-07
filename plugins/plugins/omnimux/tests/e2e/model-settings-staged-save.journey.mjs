@@ -23,29 +23,28 @@ export default async function stagedSaveJourney({ send, sleep, evidenceDir, io }
     check('model-settings-item-visible', await waitFor(`!!document.querySelector('[data-plugin-item="omnimux-model-settings"]')`))
     await evaluate(`document.querySelector('[data-plugin-item="omnimux-model-settings"] button')?.click()`)
     check('model-settings-detail-visible', await waitFor(`!!document.querySelector('[data-plugin-item-detail="omnimux-model-settings"]')`))
-    check('reasoning-select-visible', await waitFor(`!!document.querySelector('#omnimux-defaultTextReasoning')`))
+    check('text-model-select-visible', await waitFor(`!!document.querySelector('#omnimux-defaultTextModel')`))
     const before = await evaluate(`(() => ({
-      value: document.querySelector('#omnimux-defaultTextReasoning')?.textContent?.trim() || '',
+      value: document.querySelector('#omnimux-defaultTextModel')?.textContent?.trim() || '',
       savebar: !!document.querySelector('.omnimux-settings-savebar'),
     }))()`)
     check('no-savebar-before-edit', before.savebar === false, JSON.stringify(before))
-    await evaluate(`document.querySelector('#omnimux-defaultTextReasoning')?.click()`)
-    check('reasoning-menu-visible', await waitFor(`document.querySelectorAll('[role="menuitem"]').length > 1`))
+    await evaluate(`document.querySelector('#omnimux-defaultTextModel')?.click()`)
+    check('text-model-menu-visible', await waitFor(`document.querySelectorAll('[role="menuitem"]').length > 1`))
     const picked = await evaluate(`(() => {
-      const current = document.querySelector('#omnimux-defaultTextReasoning')?.textContent?.trim() || ''
-      const labels = new Set(['低', '中', '高', '最高', 'Low', 'Medium', 'High', 'Max'])
+      const current = document.querySelector('#omnimux-defaultTextModel')?.textContent?.trim() || ''
       const items = [...document.querySelectorAll('[role="menuitem"]')]
-      const target = items.find((item) => labels.has(item.textContent.trim()) && item.textContent.trim() !== current)
+      const target = items.find((item) => item.textContent.trim() && item.textContent.trim() !== current)
       const label = target?.textContent?.trim() || ''
       target?.click()
       return label
     })()`)
-    check('reasoning-option-picked', typeof picked === 'string' && picked.length > 0, String(picked))
+    check('text-model-option-picked', typeof picked === 'string' && picked.length > 0, String(picked))
     check('savebar-visible-after-edit', await waitFor(`!!document.querySelector('.omnimux-settings-savebar')`))
     const afterEdit = await evaluate(`(() => ({
       label: document.querySelector('.omnimux-settings-savebar__label')?.textContent || '',
       stillDetail: !!document.querySelector('[data-plugin-item-detail="omnimux-model-settings"]'),
-      value: document.querySelector('#omnimux-defaultTextReasoning')?.textContent?.trim() || '',
+      value: document.querySelector('#omnimux-defaultTextModel')?.textContent?.trim() || '',
     }))()`)
     if (evidenceDir && io?.writeFileSync) io.writeFileSync(`${evidenceDir}/debug-after-edit.json`, JSON.stringify({ before, picked, afterEdit }, null, 2))
     check('savebar-copy', afterEdit.label.includes('未保存') || afterEdit.label.includes('Unsaved'), JSON.stringify(afterEdit))

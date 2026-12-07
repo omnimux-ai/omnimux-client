@@ -32,7 +32,7 @@ export const SETTINGS_DEFAULTS = Object.freeze({
   defaultAudioModel: '',
   defaultImageOperation: DEFAULT_OPERATION_AUTO,
   defaultVideoOperation: DEFAULT_OPERATION_AUTO,
-  /** Route default declared in cordis.patch.yml (reasoning: max). */
+  /** Deprecated UI field retained only for backward-compatible parsing of existing configs. */
   defaultTextReasoning: 'max',
   /**
    * One-shot tool completions (Twitter copilot, canvas text nodes, the
