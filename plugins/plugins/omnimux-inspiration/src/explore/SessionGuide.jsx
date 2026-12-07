@@ -10,7 +10,7 @@ import { BulkCreateAdsModal } from './BulkCreateAdsModal.jsx'
 import { CreativePresetsModal } from '../../../omnimux/src/client/presets/CreativePresetsModal.jsx'
 import { TrendingReplicateSection } from './trending/TrendingReplicateSection.jsx'
 import { ExploreTemplatesSection, attachCardToConversation, removeCardFromConversation } from './templates/ExploreTemplatesSection.jsx'
-import { LIBRARY_STAGE_PROMPT_EVENT, mergeLibraryPrompt } from '../../../omnimux/src/client/composer-add/library-stage-model.js'
+import { LIBRARY_STAGE_PROMPT_EVENT, mergeLibraryPrompt, removeLibraryPrompt } from '../../../omnimux/src/client/composer-add/library-stage-model.js'
 import { useComposerDocking, ICON_CHEVRON_DOWN } from './useComposerDocking.js'
 import { getRightSidebarCollapsedSnapshot, getSplitCompactSnapshot, subscribeSplitCompactLayout } from '../../../omnimux/src/client/split-compact-layout.js'
 import { publishActiveSkill, requestSkillAttach } from '../../../omnimux/src/client/composer-add/skill-event.ts'
@@ -183,6 +183,7 @@ function BlankSessionGuide({
     if (!sessionId || sessionId === 'default') return false
     return getCurrentSessionId() === sessionId
   }
+  live.current = { input, state, inputActions, isSessionActive }
 
   function focusEditor() {
     const root = guideRef.current?.closest('[data-omnimux-starter-host]') ||
@@ -193,14 +194,35 @@ function BlankSessionGuide({
 
   useEffect(() => {
     const onPrompt = (event) => {
+      if (event?.defaultPrevented) return
       const detail = event.detail || {}
-      if (detail.sessionId && detail.sessionId !== sessionId) return
+      if (detail.sessionId && detail.sessionId !== 'default' && detail.sessionId !== sessionId) return
       const prompt = String(detail.prompt || '')
       if (!prompt) return
-      applyDraftRef.current?.(mergeLibraryPrompt(live.current?.input?.draft || '', prompt), {
+      const currentInput = live.current?.input || {}
+      // 与 AttachmentSubmitBridge 保持同一写保护：非 plain 相位或存在原生 occurrences 引用时
+      // 严禁回退调用 setDraft，防止扁平化链接引用或污染执行中草稿。
+      if ((currentInput.phase && currentInput.phase !== 'plain') || currentInput.occurrences?.length) {
+        return
+      }
+      const currentDraft = String(currentInput.draft || '')
+      const nextDraft = detail.mode === 'remove'
+        ? removeLibraryPrompt(currentDraft, prompt)
+        : mergeLibraryPrompt(currentDraft, prompt)
+      if (nextDraft === currentDraft) {
+        if (live.current?.isSessionActive?.() && live.current?.inputActions?.setDraft) {
+          event.preventDefault?.()
+          focusEditor()
+        }
+        return
+      }
+      const applied = applyDraftRef.current?.(nextDraft, {
         toastKey: null,
         restoreNotice: true,
       })
+      if (applied) {
+        event.preventDefault?.()
+      }
     }
     window.addEventListener(LIBRARY_STAGE_PROMPT_EVENT, onPrompt)
     return () => {
@@ -289,7 +311,7 @@ function BlankSessionGuide({
   function applyDraftToComposer(prompt, { toastKey = null, restoreNotice = false, copy = false }) {
     if (!isSessionActive() || !inputActions?.setDraft) {
       setNotice('unavailable')
-      return
+      return false
     }
     try {
       inputActions.setDraft(prompt)
@@ -298,8 +320,10 @@ function BlankSessionGuide({
       if (restoreNotice) setNotice(null)
       if (toastKey) showToast(t(toastKey))
       focusEditor()
+      return true
     } catch {
       setNotice('unavailable')
+      return false
     }
   }
 

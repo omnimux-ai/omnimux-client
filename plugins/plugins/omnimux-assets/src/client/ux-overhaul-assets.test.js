@@ -1512,7 +1512,11 @@ describe('UX overhaul regression: omnimux-assets', () => {
       `,
       '../../../omnimux/src/client/composer-add/library-stage-model.js': `
         export const LIBRARY_STAGE_PROMPT_EVENT = 'omx-prompt'
+        export const COMPOSER_DRAFT_CHANGED_EVENT = 'omx-draft-changed'
         export function promptForCard() { return '' }
+        export function mergeLibraryPrompt(draft, prompt) { return draft ? draft + '\\n' + prompt : prompt }
+        export function removeLibraryPrompt(draft) { return String(draft || '') }
+        export function draftContainsLibraryPrompt() { return false }
       `,
       '../../../omnimux/src/client/workbench/host-fullscreen.js': `
         export function isHostRightSidebarFullscreen() { return false }
