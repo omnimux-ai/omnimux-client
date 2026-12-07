@@ -45,8 +45,8 @@
 - 输入范围：`plugins/plugins/omnimux/cordis.patch.yml` 中 `llm-pi-ai.config.providers.omnimux` 的路由声明、`CHAT_MODEL_IDS` 及内置 `pricing.json` 网关快照与 `buildModelCatalog` 合成列表。
 - 性质：`providers.omnimux` 不声明路由级 `reasoning`，每个路由模型的 `reasoningEfforts` 与内置网关快照一致，且 `isRouteReasoningCompatible` 对包含 `seed-evolving` 的合成对话列表成立。
 - 属性用例：`plugins/plugins/omnimux/src/text/reasoning-patch.test.js`
-- 撤回后失败：在隔离工作树暂时恢复 `cordis.patch.yml` 中的 `reasoning: max` 与 `gemini-3.8-flash` `max: max` 后运行 `node --test plugins/plugins/omnimux/src/text/reasoning-patch.test.js`，3/3 用例失败：`true !== false`（路由仍含 `reasoning`）、`actual: { low: 'low', medium: 'medium', high: 'high', max: 'max' }` 不匹配网关 `{ high: 'high', low: 'low', medium: 'medium' }`、`false !== true`（`isRouteReasoningCompatible` 失败）；`pnpm --dir plugins run verify:models` 亦退出码 1（`reasoning contract mismatch (gemini-3.8-flash); unexpected route reasoning (max)`）。
-- 恢复后通过：恢复 `cordis.patch.yml` 修复后以同一命令重跑 `node --test plugins/plugins/omnimux/src/text/reasoning-patch.test.js`（3/3 通过，退出码 0）及 `pnpm --dir plugins run verify:models`（通过，退出码 0）。
+- 撤回后失败：在隔离工作树暂时恢复 `cordis.patch.yml` 中的 `reasoning: max` 与 `gemini-3.8-flash` `max: max` 后运行 `node --test plugins/plugins/omnimux/src/text/reasoning-patch.test.js`，前 3 条新增断言用例全部失败：`true !== false`（路由仍含 `reasoning`）、`actual: { low: 'low', medium: 'medium', high: 'high', max: 'max' }` 不匹配网关 `{ high: 'high', low: 'low', medium: 'medium' }`、`false !== true`（`isRouteReasoningCompatible` 失败）；`pnpm --dir plugins run verify:models` 亦退出码 1（`reasoning contract mismatch (gemini-3.8-flash); unexpected route reasoning (max)`）。
+- 恢复后通过：恢复 `cordis.patch.yml` 修复后以同一命令重跑 `node --test plugins/plugins/omnimux/src/text/reasoning-patch.test.js`（4/4 通过，退出码 0）及 `pnpm --dir plugins run verify:models`（通过，退出码 0）。
 
 ### 清洗网关 reasoningEfforts 并清理旧行残留档位
 
@@ -63,3 +63,13 @@
 - 属性用例：`plugins/plugins/omnimux/src/catalog/composer-sync.test.js`
 - 撤回后失败：在隔离工作树暂时撤回 `composer-sync.js` 中的 `clearReasoning` / `reconcileAgentDefaultReasoning` 与 `cloud-chat-sync.js` 中的 `hasIncompatibleReasoning` 清除分支并在隔离 `DSH_HOME` 下运行 `node --test plugins/plugins/omnimux/src/catalog/composer-sync.test.js plugins/plugins/omnimux/src/auth/cloud-chat-sync.test.js plugins/plugins/omnimux/src/host/apply.test.js`，40 用例中 4 条失败：`composer-sync.test.js` 报 `false !== true` 与 `[] !== [{ provider: 'omnimux', model: 'seed-evolving' }]`、`cloud-chat-sync.test.js` 报 `true !== false`（残留 `reasoning`）、`apply.test.js` 报 `true !== false`（启动同步后仍残留 `reasoning`）。
 - 恢复后通过：恢复上述三处自愈逻辑后以同一命令和隔离环境重跑，`composer-sync.test.js`、`cloud-chat-sync.test.js` 与 `apply.test.js` 40/40 用例全部通过，退出码为 0。
+
+## 旧标准变更
+
+因 OmniMux Cloud 现役流式文本模型推理档位交集为空（`seed-evolving` 无推理档位，`gemini-3.8-flash` 网关合同仅提供 `low`/`medium`/`high`），原强制要求路由级 `reasoning: max` 与每行 `reasoningEfforts.max` 的旧断言会直接导致 `UNSUPPORTED_REASONING_EFFORT`（#701），必须替换为「禁止路由级 `reasoning` 且每行 `reasoningEfforts` 对齐内置网关快照合同」的新契约：
+
+- `plugins/plugins/omnimux/src/text/reasoning-patch.test.js` :: `sets the omnimux route default to max`
+- `plugins/plugins/omnimux/src/text/reasoning-patch.test.js` :: `declares reasoningEfforts.max on every chat-directory model`
+- `plugins/plugins/omnimux/src/text/reasoning-patch.test.js` :: `maps every declared UI max to a legal wire value after the single-model alignment`
+
+原断言分别强制 `cordis.patch.yml` 声明 `reasoning: max`、强制所有 `CHAT_MODEL_IDS` 声明 `reasoningEfforts.max` 及 `gemini-3.8-flash` 声明 `max: max`。新期望以 `plugins/plugins/omnimux/src/catalog/cloud/bundled/pricing.json` 网关快照为唯一真源（`gemini-3.8-flash` 仅声明 `low`/`medium`/`high`，路由级省略 `reasoning`），并已通过真实 `@deepseek-ai/dsh-llm-pi-ai` 异构模型验证。

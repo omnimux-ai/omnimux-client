@@ -434,8 +434,8 @@ describe('createComposerListSync', () => {
       mutate: async (ns, ops, revision) => {
         assert.equal(ns, PI_AI_NAMESPACE)
         assert.equal(revision, 4)
-        mutatedOps.push(...ops)
         for (const op of ops) {
+          mutatedOps.push(op)
           if (op.op === 'unset' && op.path.join('.') === 'providers.omnimux.reasoning') {
             delete userLayer.providers.omnimux.reasoning
           }

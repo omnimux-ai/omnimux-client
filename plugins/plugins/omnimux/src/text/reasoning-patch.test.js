@@ -14,18 +14,41 @@ import { getContractIndex, resolveModelId } from '../catalog/contract/index.js'
 const patchPath = join(dirname(fileURLToPath(import.meta.url)), '../../cordis.patch.yml')
 const contractIndex = getContractIndex()
 
+/**
+ * Split the llm-pi-ai model list into per-id blocks so structural checks
+ * report the exact failing id.
+ * @param {string} text
+ */
+function modelBlocks(text) {
+  const start = text.indexOf('\n- id: llm-pi-ai\n')
+  assert.notEqual(start, -1, 'cordis.patch.yml has no llm-pi-ai row')
+  const modelsAt = text.indexOf('\n        models:\n', start)
+  assert.notEqual(modelsAt, -1, 'llm-pi-ai row has no models list')
+  const slice = text.slice(modelsAt)
+  const parts = slice.split(/\n          - id: /).slice(1)
+  return parts.map((part) => {
+    const nl = part.indexOf('\n')
+    const id = (nl === -1 ? part : part.slice(0, nl)).trim()
+    return { id, body: part }
+  })
+}
+
 describe('omnimux patch reasoning offer', () => {
   const text = readFileSync(patchPath, 'utf8')
+  const blocks = modelBlocks(text)
   const doc = parse(text)
   const piAiRow = doc.find((row) => row && row.id === 'llm-pi-ai')
   const omnimuxProfile = piAiRow?.config?.providers?.omnimux
-  const blocks = Array.isArray(omnimuxProfile?.models) ? omnimuxProfile.models : []
+  const parsedModels = Array.isArray(omnimuxProfile?.models) ? omnimuxProfile.models : []
   const byCanonicalId = new Map()
+  const byCanonicalBody = new Map()
   for (const row of blocks) {
     const canonical = resolveModelId(contractIndex, row.id)
     assert.ok(canonical, `cordis.patch.yml model ${row.id} is neither a contract model nor a declared alias`)
     assert.equal(byCanonicalId.has(canonical), false, `cordis.patch.yml declares ${canonical} twice`)
-    byCanonicalId.set(canonical, row)
+    const parsedRow = parsedModels.find((item) => item && item.id === row.id)
+    byCanonicalId.set(canonical, parsedRow)
+    byCanonicalBody.set(canonical, row.body)
   }
 
   it('omits route-level reasoning on providers.omnimux so heterogeneous models stay callable', () => {
@@ -55,10 +78,15 @@ describe('omnimux patch reasoning offer', () => {
     const catalog = buildModelCatalog({ env: {}, snapshot: read.snapshot, snapshotSource: 'bundled' })
     const composed = composeComposerModels({
       hubText: catalog.text,
-      shippedModels: blocks,
+      shippedModels: parsedModels,
     })
     assert.ok(composed.some((row) => row.id === 'seed-evolving'), 'bundled catalog should expose seed-evolving in composer')
     assert.equal(isRouteReasoningCompatible(composed, omnimuxProfile?.reasoning), true)
     assert.equal(isRouteReasoningCompatible(composed, 'max'), false)
+  })
+
+  it('declares no Off mapping now that no listed model can disable thinking', () => {
+    assert.doesNotMatch(text, /'off':/)
+    assert.doesNotMatch(byCanonicalBody.get('gemini-3.8-flash') ?? '', /'off':/, 'gemini must not offer Off')
   })
 })
