@@ -354,8 +354,8 @@ test('复刻联动：底部药丸点 ✕ 移除技能 → 复刻对象一并撤�
 test('复刻联动：附件挂载失败时不假装接管成功（卡片不标 active）', async () => {
   const view = await renderSection()
   try {
-    // 附件栏满额：8 条占满配额后，复刻对象挂不进去
-    for (let i = 0; i < 8; i += 1) {
+    // 附件栏满额：占满会话上限（20 条）后，复刻对象挂不进去
+    for (let i = 0; i < 20; i += 1) {
       view.store.addAttachment(view.sessionId, {
         sourcePlugin: 'omnimux',
         kind: 'asset',
@@ -364,12 +364,12 @@ test('复刻联动：附件挂载失败时不假装接管成功（卡片不标 a
         relativePath: `assets/${i}.png`,
       })
     }
-    assert.equal(view.attachments().length, 8)
+    assert.equal(view.attachments().length, 20)
 
     await click(view.cards()[0].querySelector('.omnimux-trending-recreate-btn'))
     await flush()
 
-    assert.equal(view.attachments().length, 8, '满额时不得把配额顶掉')
+    assert.equal(view.attachments().length, 20, '满额时不得把配额顶掉')
     assert.equal(view.activeCardId(), null, '附件没挂上就不该显示成已接管')
     assert.ok(!window.__omnimuxActiveSkill, '附件没挂上就不得激活技能')
   } finally {

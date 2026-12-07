@@ -3,6 +3,7 @@ import { toast } from '../../../../ui';
 import zh from '../../../../i18n/dict.zh';
 import type { AssetItem, CanvasNodeItem, ViewMode } from '../types';
 import type { DrawerTranslateFn, PromptRequest } from './assetsImportService';
+import { formatMediaDuration, normalizeWorkflowMediaUrl } from '../../../utils/nodeToolbarLogic.ts';
 
 const defaultDrawerT: DrawerTranslateFn = (key) => (zh as Record<string, string>)[key] ?? key;
 
@@ -44,6 +45,29 @@ export interface ConversationItemCandidate {
   real_path?: string;
   relative_path?: string;
   type?: string;
+  materialType?: string;
+  duration?: string | number;
+  prompt?: string;
+  textPreview?: string;
+  content?: string;
+}
+
+const IMAGE_EXTS = new Set(['PNG', 'JPG', 'JPEG', 'WEBP', 'GIF', 'SVG', 'BMP', 'ICO', 'AVIF', 'HEIC', 'TIFF']);
+const VIDEO_EXTS = new Set(['MP4', 'MOV', 'WEBM', 'MKV', 'AVI', 'M4V', 'FLV', 'OGV']);
+const AUDIO_EXTS = new Set(['MP3', 'WAV', 'OGG', 'M4A', 'FLAC', 'AAC', 'OPUS']);
+const DOC_EXTS = new Set(['MD', 'TXT', 'JSON', 'YAML', 'YML', 'CSV', 'LOG', 'SRT', 'PDF', 'DOC', 'DOCX']);
+
+function resolveDrawerConversationKind(
+  item: ConversationItemCandidate,
+  extension: string,
+): 'image' | 'video' | 'audio' | 'document' | 'table' | 'asset' {
+  const hint = (item.materialType || item.type || '').trim().toLowerCase();
+  if (hint === 'image' || IMAGE_EXTS.has(extension)) return 'image';
+  if (hint === 'video' || VIDEO_EXTS.has(extension)) return 'video';
+  if (hint === 'audio' || AUDIO_EXTS.has(extension)) return 'audio';
+  if (hint === 'table' || extension === 'HTABLE') return 'table';
+  if (hint === 'document' || hint === 'text' || DOC_EXTS.has(extension)) return 'document';
+  return 'asset';
 }
 
 export function createConversationItem(
@@ -57,15 +81,33 @@ export function createConversationItem(
   }
   const sourcePlugin: 'omnimux-workflow' | 'omnimux-assets' =
     kind === 'canvas' ? 'omnimux-workflow' : 'omnimux-assets';
+  const resolvedKind = resolveDrawerConversationKind(item, extension);
+  if (extension === 'FILE') {
+    if (resolvedKind === 'video') extension = 'MP4';
+    else if (resolvedKind === 'image') extension = 'PNG';
+    else if (resolvedKind === 'audio') extension = 'AUDIO';
+    else if (resolvedKind === 'document' && (item.materialType || item.type)?.toLowerCase() === 'text') extension = 'MD';
+  }
+
+  const normalizedPreview = normalizeWorkflowMediaUrl(item.previewUrl);
+  const formattedDuration = formatMediaDuration(item.duration);
+  const prompt = typeof item.prompt === 'string' && item.prompt.trim() ? item.prompt.trim().slice(0, 8000) : undefined;
+  const rawText = typeof item.textPreview === 'string' ? item.textPreview : typeof item.content === 'string' ? item.content : undefined;
+  const textPreview = rawText && rawText.trim() ? rawText.trim().slice(0, 20000) : undefined;
+  const metadata = prompt || textPreview
+    ? { ...(prompt ? { prompt } : {}), ...(textPreview ? { textPreview } : {}) }
+    : undefined;
 
   return {
     sourcePlugin,
-    kind: 'asset' as const,
+    kind: resolvedKind,
     entityId: item.id || item.name,
     title: item.name,
     extension,
     relativePath: itemPath(item),
-    previewUrl: item.previewUrl,
+    previewUrl: normalizedPreview,
+    ...(formattedDuration ? { duration: formattedDuration } : {}),
+    ...(metadata ? { metadata } : {}),
   };
 }
 

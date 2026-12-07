@@ -5,6 +5,17 @@
 import { currentSessionId } from '../workbench/host-adapter.js';
 import { submittedAttachmentStore } from './submittedAttachmentStore.ts';
 import { resolveProductPreview } from '../components/product-picker/product-attachment-sync.js';
+import {
+  hasExplicitVideoExtension,
+  isVideoAttachment,
+  normalizeAttachmentPreviewUrl,
+  PREVIEW_ATTACHMENT_EVENT,
+  resolveAttachmentPreviewTarget,
+  resolveMediaThumbMode,
+  seekVideoFirstFrame,
+  withVideoFirstFrameHash,
+  type PreviewTarget,
+} from './media-detector.ts';
 import type { ConversationAttachment } from './types.ts';
 
 const USER_BUBBLE_SELECTOR = 'div[class*="userRow"] div[class*="bubble"], div[class*="userStack"] div[class*="bubble"]';
@@ -58,11 +69,26 @@ ${NATIVE_ATTACHMENTS_SELECTOR}[${HIDDEN_NATIVE_ATTR}="true"] {
   cursor: pointer;
 }
 
-.omx-user-att-card--media img {
+.omx-user-att-card--media img,
+.omx-user-att-card--media video {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
+  pointer-events: none;
+}
+
+.omx-user-att-card--clickable {
+  cursor: pointer;
+}
+
+.omx-user-att-card--clickable:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
+
+.omx-user-att-card--placeholder .omx-user-att-play-badge {
+  display: none;
 }
 
 /* 视频播放小图标与角标 */
@@ -223,16 +249,77 @@ function ensureStyles(doc: Document) {
   doc.head.appendChild(style);
 }
 
+function bindCardPreviewInteraction(
+  card: HTMLElement,
+  att: ConversationAttachment,
+  previewTarget: PreviewTarget | null,
+  doc: Document,
+  sessionId?: string | null,
+): void {
+  if (!previewTarget) return;
+  card.classList.add('omx-user-att-card--clickable');
+  card.tabIndex = 0;
+  card.setAttribute('role', 'button');
+  card.setAttribute('aria-label', `预览 ${att.title || '附件'}`);
+
+  const openPreview = () => {
+    const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
+    if (!win || typeof win.dispatchEvent !== 'function') return;
+    const EventCtor = (win as unknown as { CustomEvent?: typeof CustomEvent }).CustomEvent || CustomEvent;
+    win.dispatchEvent(
+      new EventCtor(PREVIEW_ATTACHMENT_EVENT, {
+        detail: {
+          target: previewTarget,
+          sessionId: sessionId || undefined,
+        },
+      }),
+    );
+  };
+
+  card.addEventListener('click', openPreview);
+  card.addEventListener('keydown', (event: KeyboardEvent) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      openPreview();
+    }
+  });
+}
+
+function createMediaVideoElement(
+  url: string,
+  doc: Document,
+  onFailed: () => void,
+): HTMLVideoElement {
+  const video = doc.createElement('video');
+  video.src = withVideoFirstFrameHash(url);
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = 'metadata';
+  video.addEventListener('loadedmetadata', () => {
+    seekVideoFirstFrame(video, 'userMessageAttachmentsEnhancer');
+  });
+  video.onerror = () => {
+    video.remove();
+    onFailed();
+  };
+  return video;
+}
+
 /**
  * 构造单个附件展示卡片 DOM
  */
-export function createAttachmentCardElement(att: ConversationAttachment, doc: Document = document): HTMLElement {
+export function createAttachmentCardElement(
+  att: ConversationAttachment,
+  doc: Document = document,
+  sessionId?: string | null,
+): HTMLElement {
+  const previewTarget = resolveAttachmentPreviewTarget(att, 'submitted');
   const extImage = Boolean(att.extension && /^(PNG|JPG|JPEG|WEBP|GIF|SVG|BMP|ICO|AVIF|HEIC|TIFF)$/i.test(att.extension));
   const extVideo = Boolean(att.extension && /^(MP4|MOV|AVI|MKV|WEBM|M4V|FLV)$/i.test(att.extension));
   // An `asset`/`audio` row can still carry a real image (multimodal 图像+音频):
   // when the preview is an image URL/data-URI, render the thumbnail instead of a
   // file/AUDIO pill. Pure audio (no image preview) keeps the audio pill.
-  const preview = typeof att.previewUrl === 'string' ? att.previewUrl.trim() : '';
+  const preview = normalizeAttachmentPreviewUrl(att.previewUrl);
   const previewIsImage = Boolean(preview) && (
     preview.startsWith('data:image/')
     || /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif|heic|tiff)(?:[?#]|$)/i.test(preview)
@@ -240,7 +327,7 @@ export function createAttachmentCardElement(att: ConversationAttachment, doc: Do
   const previewIsVideo = Boolean(preview) && /\.(mp4|mov|avi|mkv|webm|m4v|flv)(?:[?#]|$)/i.test(preview);
   const assetLike = att.kind === 'asset' || att.kind === 'audio';
   const isImage = att.kind === 'image' || extImage || (assetLike && previewIsImage && !previewIsVideo);
-  const isVideo = att.kind === 'video' || extVideo || (assetLike && previewIsVideo);
+  const isVideo = isVideoAttachment(att) || extVideo || (assetLike && previewIsVideo);
   const isProduct = att.kind === 'product';
 
   // 1. 优先为商品附件渲染专属商品微卡片（缩略图 + 商品名称 + 关联商品角标）
@@ -252,15 +339,9 @@ export function createAttachmentCardElement(att: ConversationAttachment, doc: Do
     const thumbWrap = doc.createElement('div');
     thumbWrap.className = 'omx-user-att-card__thumb-wrapper';
 
-    let previewUrl = '';
-    if (typeof att.previewUrl === 'string') {
-      const trimmed = att.previewUrl.trim();
-      if (trimmed && !trimmed.includes('[object Object]')) {
-        previewUrl = trimmed;
-      }
-    }
+    let previewUrl = preview;
     if (!previewUrl) {
-      previewUrl = resolveProductPreview(att.metadata?.product || att);
+      previewUrl = normalizeAttachmentPreviewUrl(resolveProductPreview(att.metadata?.product || att));
     }
 
     if (previewUrl && !previewUrl.endsWith('.json')) {
@@ -294,6 +375,7 @@ export function createAttachmentCardElement(att: ConversationAttachment, doc: Do
     card.appendChild(thumbWrap);
     card.appendChild(info);
 
+    bindCardPreviewInteraction(card, att, previewTarget, doc, sessionId);
     return card;
   }
 
@@ -302,11 +384,60 @@ export function createAttachmentCardElement(att: ConversationAttachment, doc: Do
     card.className = 'omx-user-att-card omx-user-att-card--media';
     card.title = att.title || '媒体文件';
 
-    const img = doc.createElement('img');
-    img.src = att.previewUrl || att.relativePath || '';
-    img.alt = att.title || '';
-    img.loading = 'lazy';
-    card.appendChild(img);
+    const mediaSrc = normalizeAttachmentPreviewUrl(
+      att.previewUrl || (!isVideo ? att.relativePath : ''),
+    );
+    const thumbMode = resolveMediaThumbMode({
+      kind: att.kind,
+      previewUrl: mediaSrc,
+      extension: att.extension,
+      sourcePlugin: att.sourcePlugin,
+      duration: att.duration,
+    });
+
+    const markPlaceholder = () => {
+      card.classList.add('omx-user-att-card--placeholder');
+    };
+
+    const appendImage = (allowVideoFallback: boolean) => {
+      const img = doc.createElement('img');
+      img.src = mediaSrc;
+      img.alt = att.title || '';
+      img.loading = 'lazy';
+      img.onerror = () => {
+        img.remove();
+        if (allowVideoFallback) {
+          const fallbackVideo = createMediaVideoElement(mediaSrc, doc, markPlaceholder);
+          card.insertBefore(fallbackVideo, card.firstChild);
+        } else {
+          markPlaceholder();
+        }
+      };
+      card.appendChild(img);
+    };
+
+    if (mediaSrc) {
+      if (thumbMode === 'video') {
+        const video = createMediaVideoElement(mediaSrc, doc, () => {
+          if (!hasExplicitVideoExtension(mediaSrc)) {
+            const fallbackImg = doc.createElement('img');
+            fallbackImg.src = mediaSrc;
+            fallbackImg.alt = att.title || '';
+            fallbackImg.loading = 'lazy';
+            fallbackImg.onerror = () => {
+              fallbackImg.remove();
+              markPlaceholder();
+            };
+            card.insertBefore(fallbackImg, card.firstChild);
+          } else {
+            markPlaceholder();
+          }
+        });
+        card.appendChild(video);
+      } else {
+        appendImage(isVideo);
+      }
+    }
 
     if (isVideo) {
       const play = doc.createElement('span');
@@ -322,6 +453,7 @@ export function createAttachmentCardElement(att: ConversationAttachment, doc: Do
       }
     }
 
+    bindCardPreviewInteraction(card, att, previewTarget, doc, sessionId);
     return card;
   }
 
@@ -341,6 +473,8 @@ export function createAttachmentCardElement(att: ConversationAttachment, doc: Do
   card.appendChild(ext);
   card.appendChild(title);
 
+  bindCardPreviewInteraction(card, att, previewTarget, doc, sessionId);
+  bindCardPreviewInteraction(card, att, previewTarget, doc, sessionId);
   return card;
 }
 
@@ -397,7 +531,7 @@ export function scanAndEnhanceUserAttachments(root: Element | Document = documen
       rail.setAttribute('data-omx-user-attachments-rail', 'true');
 
       for (const att of attachments) {
-        rail.appendChild(createAttachmentCardElement(att, doc));
+        rail.appendChild(createAttachmentCardElement(att, doc, sessionId));
       }
 
       // 插入到消息卡片正上方

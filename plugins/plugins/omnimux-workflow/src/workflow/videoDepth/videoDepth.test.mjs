@@ -126,8 +126,17 @@ test('service: 成功后返回落盘路径、媒体 URL，并以 video_depth 调
   assert.ok(result.depthPath.endsWith('.mp4'));
   assert.ok(existsSync(result.depthPath));
   assert.equal(result.mediaUrl, `/omnimux-workflow/media/video-depth/ws_ok/${result.depthPath.split('/').pop()}`);
-  assert.ok(result.previewUrl.includes('/api/local-file?path='));
+  assert.ok(result.previewUrl.startsWith('/omnimux-workflow/api/local-file?path='));
   assert.equal(result.title, '产品视频 深度视频');
+
+  const noMediaDeps = { ...deps, mediaDir: undefined };
+  const fallbackResult = await createVideoDepthService(noMediaDeps)('ws_ok', {
+    nodeId: 'n2',
+    videoPath: source,
+    title: '无 mediaDir 深度视频',
+  });
+  assert.ok(fallbackResult.mediaUrl.startsWith('/omnimux-workflow/api/local-file?path='));
+  assert.ok(fallbackResult.previewUrl.startsWith('/omnimux-workflow/api/local-file?path='));
 });
 
 test('service: 缺 Python 依赖时抛 deps-missing，源视频路径不变', async (t) => {

@@ -246,4 +246,47 @@ describe('multimodal asset rendering', () => {
     assert.ok(card.classList.contains('omx-user-att-card--file'));
     assert.equal(card.querySelector('.omx-user-att-ext-badge')?.textContent, 'AUDIO');
   });
+
+  it('renders <video> for submitted video stream attachment and dispatches preview event on click / Enter', () => {
+    const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>');
+    const doc = dom.window.document;
+    const events: any[] = [];
+    dom.window.addEventListener('omnimux:attachments:preview', (event: any) => {
+      events.push(event.detail);
+    });
+
+    const att = {
+      id: 'att-vid-stream',
+      fingerprint: 'fp-vid-stream',
+      sessionId: 'sess-9',
+      sourcePlugin: 'omnimux-workflow',
+      kind: 'video',
+      entityId: 'node-v9',
+      title: '成片.mp4',
+      extension: 'MP4',
+      relativePath: '/omnimux-workflow/media/clip.mp4',
+      previewUrl: '/api/local-file?path=%2Ftmp%2Fclip.mp4',
+      duration: '0:18',
+      status: 'ready',
+      createdAt: 2,
+      metadata: { prompt: '电影级夜景雨滴' },
+    } as ConversationAttachment;
+
+    const card = createAttachmentCardElement(att, doc, 'sess-9');
+    const video = card.querySelector('video');
+    assert.ok(video, 'submitted video stream must render <video>, not <img>');
+    assert.equal(card.querySelector('img'), null);
+    assert.equal(video.getAttribute('src'), '/omnimux-workflow/api/local-file?path=%2Ftmp%2Fclip.mp4#t=0.001');
+    assert.ok(card.classList.contains('omx-user-att-card--clickable'));
+
+    card.click();
+    assert.equal(events.length, 1);
+    assert.equal(events[0].sessionId, 'sess-9');
+    assert.equal(events[0].target.source, 'submitted');
+    assert.equal(events[0].target.mediaKind, 'video');
+    assert.match(events[0].target.textContent || '', /电影级夜景雨滴/);
+
+    card.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    assert.equal(events.length, 2);
+  });
 });

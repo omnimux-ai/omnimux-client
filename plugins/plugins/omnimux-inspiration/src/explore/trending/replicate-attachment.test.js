@@ -127,9 +127,10 @@ test('addReplicateAttachment：附件栏满额时返回 null，不顶掉已有�
   const env = withWindow()
   try {
     const section = await loadModule('./TrendingReplicateSection.jsx')
-    const store = (await loadModule('../../../../omnimux/src/client/attachments/store.ts')).getGlobalAttachmentStore()
+    const { getGlobalAttachmentStore, MAX_ATTACHMENTS_PER_SESSION } = await loadModule('../../../../omnimux/src/client/attachments/store.ts')
+    const store = getGlobalAttachmentStore()
     store.setActiveSessionId('sess-1')
-    for (let i = 0; i < 8; i += 1) {
+    for (let i = 0; i < MAX_ATTACHMENTS_PER_SESSION; i += 1) {
       store.addAttachment('sess-1', {
         sourcePlugin: 'omnimux',
         kind: 'asset',
@@ -141,7 +142,7 @@ test('addReplicateAttachment：附件栏满额时返回 null，不顶掉已有�
 
     const attachment = section.addReplicateAttachment(CARD)
     assert.equal(attachment, null, '满额时必须明确失败，交回调用方决定')
-    assert.equal(store.getSnapshot('sess-1').length, 8, '不得顶掉已有附件')
+    assert.equal(store.getSnapshot('sess-1').length, MAX_ATTACHMENTS_PER_SESSION, '不得顶掉已有附件')
   } finally {
     env.restore()
   }

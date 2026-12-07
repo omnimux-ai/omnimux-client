@@ -2,6 +2,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceStore } from '../workspace/WorkspaceStore.ts';
+import { localFileMediaUrl } from '../../shared/localMedia.ts';
 import { resolveVideoAbsolutePath } from '../videoDeconstruct/service.ts';
 import { AudioExtractError } from './errors.ts';
 import type { ExtractAudioRequest, ExtractAudioResult } from './schema.ts';
@@ -34,7 +35,7 @@ export function createAudioExtractService(deps: AudioExtractServiceDeps) {
     } else {
       const baseDir = deps.store.workspacesDir || process.cwd();
       audioDir = join(baseDir, workspaceId, '.omnimux', 'media', 'extracted-audio');
-      getMediaUrl = (filename: string) => `/api/local-file?path=${encodeURIComponent(join(audioDir, filename))}`;
+      getMediaUrl = (filename: string) => localFileMediaUrl(join(audioDir, filename));
     }
 
     if (!existsSync(audioDir)) {
@@ -84,7 +85,7 @@ export function createAudioExtractService(deps: AudioExtractServiceDeps) {
 
     // 7. 成功返回产物信息
     const mediaUrl = getMediaUrl(filename);
-    const previewUrl = `/api/local-file?path=${encodeURIComponent(destAudioPath)}`;
+    const previewUrl = localFileMediaUrl(destAudioPath);
     const duration = typeof extractResult?.result?.duration === 'number'
       ? extractResult.result.duration
       : undefined;

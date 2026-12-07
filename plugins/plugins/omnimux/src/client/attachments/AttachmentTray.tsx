@@ -2,7 +2,14 @@ import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore }
 import { AttachmentCard } from './AttachmentCard.tsx';
 import { ClipContextChip } from './ClipContextChip.jsx';
 import type { createClipComposer } from './clipComposer.js';
-import { isMediaAttachment, isVideoAttachment } from './media-detector.ts';
+import {
+  isMediaAttachment,
+  isVideoAttachment,
+  normalizeAttachmentPreviewUrl,
+  PREVIEW_ATTACHMENT_EVENT,
+  resolveAttachmentPreviewTarget,
+  resolveMediaThumbMode,
+} from './media-detector.ts';
 import { Button } from 'dsh-ui-kit';
 import { getGlobalAttachmentStore } from './store.ts';
 import type { ConversationAttachment, DraftFileUpload } from './types.ts';
@@ -74,6 +81,22 @@ function translate(
   return interpolate(fallback, vars);
 }
 
+function resolvePreviewLabel(
+  t: AttachmentTrayProps['t'],
+  mediaKind?: PreviewTarget['mediaKind'],
+): string {
+  switch (mediaKind) {
+    case 'video':
+      return translate(t, 'attachments.previewVideo', '视频预览');
+    case 'audio':
+      return translate(t, 'attachments.previewAudio', '音频预览');
+    case 'text':
+      return translate(t, 'attachments.previewDocument', '文档预览');
+    default:
+      return translate(t, 'attachments.preview', '图片预览');
+  }
+}
+
 const LinkIcon = ({ size = 14 }: { size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
     <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
@@ -114,8 +137,10 @@ const AttachmentTrayRail: React.FC<AttachmentTrayRailProps> = (props) => {
 
   return (
     <div className="omx-attachment-tray" role="list" aria-label={label}>
-      {omnimuxAttachments.map((att) => (
-        isMediaAttachment(att) ? (
+      {omnimuxAttachments.map((att) => {
+        const previewTarget = resolveAttachmentPreviewTarget(att, 'draft');
+        const thumbMode = resolveMediaThumbMode(att);
+        return isMediaAttachment(att) ? (
           <NativeAttachmentCard
             key={att.id}
             attachment={{
@@ -123,9 +148,11 @@ const AttachmentTrayRail: React.FC<AttachmentTrayRailProps> = (props) => {
               kind: isVideoAttachment(att) ? 'video' : 'image',
               previewUrl: att.previewUrl,
               title: att.title,
+              thumbMode: thumbMode === 'video' ? 'video' : 'image',
+              duration: att.duration,
             }}
             onOpen={() => {
-              if (att.previewUrl) onOpenOmnimux(att);
+              if (previewTarget) onOpenOmnimux(att);
             }}
             onRemove={onRemoveOmnimux}
             removeAriaLabel={`移除 ${att.title}`}
@@ -135,10 +162,10 @@ const AttachmentTrayRail: React.FC<AttachmentTrayRailProps> = (props) => {
             key={att.id}
             attachment={att}
             onRemove={onRemoveOmnimux}
-            onOpen={att.previewUrl ? onOpenOmnimux : undefined}
+            onOpen={previewTarget ? onOpenOmnimux : undefined}
           />
-        )
-      ))}
+        );
+      })}
       {nativeAttachments.map((att) => {
         const draft = uploads?.[att.id];
         const upload: NativeAttachmentUpload | undefined = draft
@@ -170,6 +197,7 @@ const SHOW_MANUAL_LINK_BUTTON = false;
 
 /** 中枢「把视线带到附件区」事件：跨插件调用方只在拿不到能力时静默跳过。 */
 export const REVEAL_ATTACHMENTS_EVENT = 'omnimux:attachments:reveal';
+export { PREVIEW_ATTACHMENT_EVENT };
 /** 复用既有 omx-att-card--highlight / omx-att-pulse（0.6s 脉冲）的清理余量，总时长 ≤1.2s。 */
 const REVEAL_HIGHLIGHT_MS = 900;
 /** 附件落库通知与 React 重渲染之间有一拍延迟，首次未命中时补一次。 */
@@ -339,14 +367,44 @@ export const AttachmentTray: React.FC<AttachmentTrayProps> = (props) => {
 
   const omnimuxAttachments = useSyncExternalStore(subscribe, getSnapshot, () => []);
 
+  const prevSessionIdRef = useRef<string>(currentSessionId);
   useEffect(() => {
-    if (!preview) return;
-    const stillOmnimux = omnimuxAttachments.some((item) => item.previewUrl === preview.src);
-    const stillNative = nativeAttachments.some((item) => item.previewUrl === preview.src);
+    if (prevSessionIdRef.current !== currentSessionId) {
+      prevSessionIdRef.current = currentSessionId;
+      setPreview(null);
+    }
+  }, [currentSessionId]);
+
+  useEffect(() => {
+    if (!preview || preview.source === 'submitted') return;
+    const stillOmnimux = omnimuxAttachments.some((item) =>
+      preview.attachmentId
+        ? item.id === preview.attachmentId
+        : Boolean(preview.src) && normalizeAttachmentPreviewUrl(item.previewUrl) === preview.src,
+    );
+    const stillNative = nativeAttachments.some((item) =>
+      preview.attachmentId
+        ? item.id === preview.attachmentId
+        : Boolean(preview.src) && normalizeAttachmentPreviewUrl(item.previewUrl) === preview.src,
+    );
     if (!stillOmnimux && !stillNative) {
       setPreview(null);
     }
   }, [omnimuxAttachments, nativeAttachments, preview]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handleExternalPreview = (event: Event) => {
+      const detail = (event as CustomEvent<{ target?: PreviewTarget; sessionId?: string }>).detail;
+      if (!detail?.target) return;
+      if (detail.sessionId && currentSessionId && detail.sessionId !== currentSessionId) {
+        return;
+      }
+      setPreview(detail.target);
+    };
+    window.addEventListener(PREVIEW_ATTACHMENT_EVENT, handleExternalPreview);
+    return () => window.removeEventListener(PREVIEW_ATTACHMENT_EVENT, handleExternalPreview);
+  }, [currentSessionId]);
 
   const handleClosePopover = useCallback((reason?: LinkPopoverCloseReason) => {
     setLinkPopover(null);
@@ -363,13 +421,28 @@ export const AttachmentTray: React.FC<AttachmentTrayProps> = (props) => {
   );
 
   const handleOpenOmnimux = useCallback((attachment: ConversationAttachment) => {
-    if (!attachment.previewUrl) return;
-    setPreview({ src: attachment.previewUrl, alt: attachment.title || 'image' });
+    const target = resolveAttachmentPreviewTarget(attachment, 'draft');
+    if (target) setPreview(target);
   }, []);
 
   const handleOpenNative = useCallback((attachment: NativeComposerAttachment) => {
-    if (!attachment.previewUrl) return;
-    setPreview({ src: attachment.previewUrl, alt: resolveNativeTitle(attachment) });
+    const normalized = normalizeAttachmentPreviewUrl(attachment.previewUrl);
+    if (!normalized) return;
+    const isVideo =
+      attachment.thumbMode === 'video' ||
+      attachment.kind === 'video' ||
+      resolveMediaThumbMode({
+        kind: attachment.kind,
+        previewUrl: normalized,
+        duration: attachment.duration,
+      }) === 'video';
+    setPreview({
+      src: normalized,
+      alt: resolveNativeTitle(attachment),
+      mediaKind: isVideo ? 'video' : 'image',
+      attachmentId: attachment.id,
+      source: 'draft',
+    });
   }, []);
 
   const handleRemoveNative = useCallback((id: string) => {
@@ -515,8 +588,11 @@ export const AttachmentTray: React.FC<AttachmentTrayProps> = (props) => {
       <AttachmentPreviewModal
         preview={preview}
         onClose={closePreview}
-        previewLabel={translate(props.t, 'attachments.preview', '图片预览')}
+        previewLabel={resolvePreviewLabel(props.t, preview?.mediaKind)}
         closeLabel={translate(props.t, 'attachments.closePreview', '关闭预览')}
+        errorLabel={translate(props.t, 'attachments.previewFailed', '无法加载预览内容')}
+        truncatedLabel={translate(props.t, 'attachments.previewTruncated', '内容过长，仅展示前 128 KB')}
+        filesLabel={translate(props.t, 'attachments.previewFiles', '包含文件')}
       />
     </>
   );

@@ -127,6 +127,82 @@ describe('NativeAttachmentCard media chip', () => {
     const doc = new JSDOM(`<div id="root">${markup}</div>`).window.document;
     assert.ok(doc.querySelector('.omx-att-card__play-icon'));
   });
+
+  it('renders a <video> thumbnail with #t=0.001 and duration badge for video stream URLs', () => {
+    const markup = renderToStaticMarkup(React.createElement(NativeAttachmentCard, {
+      attachment: {
+        id: 'att_vid_stream',
+        kind: 'video',
+        previewUrl: '/api/local-file?path=%2Ftmp%2Fclip.mp4',
+        title: '成片',
+        duration: '0:31',
+      },
+      onOpen: noop,
+      onRemove: noop,
+    }));
+    const doc = new JSDOM(`<div id="root">${markup}</div>`).window.document;
+    const video = doc.querySelector('video.omx-att-card__media-thumb');
+    assert.ok(video, 'video stream URL should render <video>, not <img>');
+    assert.equal(doc.querySelector('img.omx-att-card__media-thumb'), null);
+    assert.equal(video.getAttribute('src'), '/omnimux-workflow/api/local-file?path=%2Ftmp%2Fclip.mp4#t=0.001');
+    assert.ok(doc.querySelector('.omx-att-card__play-icon'));
+    assert.equal(doc.querySelector('.omx-att-card__duration-badge')?.textContent, '0:31');
+  });
+
+  it('does not overlay .omx-att-card__play-icon when video previewUrl is missing (placeholder only)', () => {
+    const markup = renderToStaticMarkup(React.createElement(NativeAttachmentCard, {
+      attachment: { id: 'att_vid_broken', kind: 'video', previewUrl: '', title: '断链视频' },
+      onOpen: noop,
+      onRemove: noop,
+    }));
+    const doc = new JSDOM(`<div id="root">${markup}</div>`).window.document;
+    assert.ok(doc.querySelector('.omx-att-card__media-placeholder'));
+    assert.equal(doc.querySelector('.omx-att-card__play-icon'), null);
+  });
+});
+
+describe('AttachmentCard file click & video fallback', () => {
+  it('wires onOpen click & clickable class on file cards', async () => {
+    const output = await require('esbuild').build({
+      entryPoints: [join(here, 'AttachmentCard.tsx')],
+      bundle: true,
+      packages: 'external',
+      platform: 'node',
+      format: 'cjs',
+      jsx: 'automatic',
+      write: false,
+    });
+    const mod = { exports: {} };
+    new Function('module', 'exports', 'require', output.outputFiles[0].text)(
+      mod,
+      mod.exports,
+      (name) => require(name),
+    );
+    const { AttachmentCard } = mod.exports;
+    const markup = renderToStaticMarkup(React.createElement(AttachmentCard, {
+      attachment: {
+        id: 'att_doc_1',
+        fingerprint: 'fp_doc_1',
+        sessionId: 'sess_1',
+        sourcePlugin: 'omnimux-workflow',
+        kind: 'document',
+        entityId: 'txt_1',
+        title: '口播脚本.md',
+        extension: 'MD',
+        relativePath: 'assets/texts/txt_1.md',
+        status: 'ready',
+        createdAt: 1,
+        metadata: { textPreview: '欢迎来到产品评测' },
+      },
+      onRemove: noop,
+      onOpen: noop,
+    }));
+    const doc = new JSDOM(`<div id="root">${markup}</div>`).window.document;
+    const card = doc.querySelector('.omx-att-card--file');
+    assert.ok(card);
+    assert.ok(card.classList.contains('omx-att-card--clickable'));
+    assert.equal(card.getAttribute('tabindex'), '0');
+  });
 });
 
 describe('resolveRetryHandler', () => {

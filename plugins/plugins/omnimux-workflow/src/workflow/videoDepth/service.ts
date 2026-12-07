@@ -2,6 +2,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceStore } from '../workspace/WorkspaceStore.ts';
+import { localFileMediaUrl } from '../../shared/localMedia.ts';
 import { VideoDepthError } from './errors.ts';
 import type { VideoDepthRequest, VideoDepthResult } from './schema.ts';
 
@@ -93,7 +94,7 @@ export function createVideoDepthService(deps: VideoDepthServiceDeps) {
     } else {
       const baseDir = deps.store.workspacesDir || process.cwd();
       depthDir = join(baseDir, workspaceId, '.omnimux', 'media', 'video-depth');
-      getMediaUrl = (filename: string) => `/api/local-file?path=${encodeURIComponent(join(depthDir, filename))}`;
+      getMediaUrl = (filename: string) => localFileMediaUrl(join(depthDir, filename));
     }
 
     if (!existsSync(depthDir)) {
@@ -143,7 +144,7 @@ export function createVideoDepthService(deps: VideoDepthServiceDeps) {
     return {
       depthPath: destDepthPath,
       mediaUrl: getMediaUrl(filename),
-      previewUrl: `/api/local-file?path=${encodeURIComponent(destDepthPath)}`,
+      previewUrl: localFileMediaUrl(destDepthPath),
       title: input.title,
     };
   };

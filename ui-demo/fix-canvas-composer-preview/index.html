@@ -1,0 +1,1230 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>画布添加到输入框素材预览优化对比演示</title>
+<style>
+:root {
+  --dsw-static-neutral-00: rgb(255, 255, 255);
+  --dsw-static-neutral-50: rgb(250, 250, 250);
+  --dsw-static-neutral-100: rgb(245, 245, 245);
+  --dsw-static-neutral-bluish-00: rgb(255, 255, 255);
+  --dsw-static-neutral-bluish-50: rgb(248, 249, 251);
+  --dsw-static-neutral-bluish-100: rgb(235, 238, 242);
+  --dsw-static-neutral-bluish-600: rgb(92, 97, 105);
+  --dsw-static-neutral-bluish-700: rgb(74, 79, 85);
+  --dsw-static-neutral-bluish-800: rgb(53, 54, 56);
+  --dsw-static-neutral-bluish-850: rgb(44, 44, 46);
+  --dsw-static-neutral-bluish-900: rgb(27, 27, 28);
+  --dsw-static-neutral-bluish-950: rgb(21, 21, 23);
+  --dsw-static-neutral-bluish-1000: rgb(15, 17, 21);
+  --dsw-static-deepseek-50: rgb(237, 243, 254);
+  --dsw-static-deepseek-400: rgb(122, 170, 255);
+  --dsw-static-deepseek-500: rgb(65, 118, 230);
+  --dsw-static-red-400: rgb(242, 90, 90);
+  --dsw-static-red-600: rgb(198, 24, 24);
+  --dsw-static-green-400: rgb(78, 209, 126);
+  --dsw-static-green-700: rgb(21, 128, 61);
+
+  --dsw-alias-bg-base: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-bg-layer-1: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-bg-layer-2: var(--dsw-static-neutral-bluish-50);
+  --dsw-alias-bg-layer-3: var(--dsw-static-neutral-bluish-100);
+  --dsw-specific-input-major: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-bg-mask-1: rgba(15, 17, 21, 0.62);
+  --dsw-alias-border-l1: rgba(0, 0, 0, 0.08);
+  --dsw-alias-border-l2: rgba(0, 0, 0, 0.13);
+  --dsw-alias-border-l3: rgba(0, 0, 0, 0.22);
+  --dsw-alias-label-primary: var(--dsw-static-neutral-bluish-1000);
+  --dsw-alias-label-secondary: var(--dsw-static-neutral-bluish-700);
+  --dsw-alias-label-tertiary: var(--dsw-static-neutral-bluish-600);
+  --dsw-alias-state-business-primary: var(--dsw-static-deepseek-500);
+  --dsw-alias-state-error-primary: var(--dsw-static-red-600);
+  --dsw-alias-state-success-primary: var(--dsw-static-green-700);
+  --dsw-specific-bubble: var(--dsw-static-deepseek-50);
+  --dsw-shadow-lv1: 0 2px 6px rgba(0, 0, 0, 0.12);
+  --dsw-shadow-lv3: 0 18px 48px rgba(0, 0, 0, 0.28);
+}
+
+html[data-theme="dark"] {
+  --dsw-alias-bg-base: var(--dsw-static-neutral-bluish-950);
+  --dsw-alias-bg-layer-1: var(--dsw-static-neutral-bluish-900);
+  --dsw-alias-bg-layer-2: var(--dsw-static-neutral-bluish-850);
+  --dsw-alias-bg-layer-3: var(--dsw-static-neutral-bluish-800);
+  --dsw-specific-input-major: var(--dsw-static-neutral-bluish-900);
+  --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.72);
+  --dsw-alias-border-l1: rgba(255, 255, 255, 0.07);
+  --dsw-alias-border-l2: rgba(255, 255, 255, 0.13);
+  --dsw-alias-border-l3: rgba(255, 255, 255, 0.24);
+  --dsw-alias-label-primary: var(--dsw-static-neutral-50);
+  --dsw-alias-label-secondary: rgb(198, 203, 211);
+  --dsw-alias-label-tertiary: rgb(155, 162, 173);
+  --dsw-alias-state-business-primary: var(--dsw-static-deepseek-400);
+  --dsw-alias-state-error-primary: var(--dsw-static-red-400);
+  --dsw-alias-state-success-primary: var(--dsw-static-green-400);
+  --dsw-specific-bubble: var(--dsw-static-neutral-bluish-850);
+  --dsw-shadow-lv1: 0 2px 6px rgba(0, 0, 0, 0.35);
+  --dsw-shadow-lv3: 0 20px 56px rgba(0, 0, 0, 0.65);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  line-height: 1.5;
+}
+
+.demo-shell {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 20px 24px 48px;
+}
+
+.demo-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l2);
+  margin-bottom: 18px;
+}
+
+.demo-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.demo-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.demo-subtitle {
+  margin: 0;
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.demo-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.demo-btn {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.demo-btn:hover {
+  border-color: var(--dsw-alias-border-l3);
+}
+
+.demo-btn.is-active {
+  border-color: var(--dsw-alias-state-business-primary);
+  color: var(--dsw-alias-state-business-primary);
+}
+
+.demo-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.demo-grid.is-narrow {
+  grid-template-columns: 1fr;
+  max-width: 390px;
+  margin: 0 auto;
+}
+
+.demo-panel {
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 14px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.demo-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.demo-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--dsw-alias-border-l2);
+}
+
+.demo-badge--before {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.demo-badge--after {
+  color: var(--dsw-alias-state-success-primary);
+}
+
+.demo-section-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.composer-card {
+  background: var(--dsw-specific-input-major);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 16px;
+  padding: 8px 0 10px;
+  box-shadow: var(--dsw-shadow-lv1);
+  min-width: 0;
+}
+
+.omx-attachment-dock {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 12px 2px 12px;
+  margin: 0;
+}
+
+.omx-attachment-tray {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 8px;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  padding: 6px 0 2px 0;
+}
+
+.omx-attachment-tray::-webkit-scrollbar { display: none; }
+
+.omx-att-card {
+  position: relative;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l2);
+  user-select: none;
+}
+
+.omx-att-card--media {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  padding: 0;
+  justify-content: center;
+  cursor: zoom-in;
+}
+
+.omx-att-card__media-frame {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 8px;
+}
+
+.omx-att-card__media-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  pointer-events: none;
+}
+
+.omx-att-card__media-placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.omx-att-card__play-icon {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--dsw-alias-bg-mask-1);
+  border-radius: 50%;
+  color: var(--dsw-static-neutral-00);
+  pointer-events: none;
+}
+
+.omx-att-card__duration-badge {
+  position: absolute;
+  bottom: 2px;
+  right: 2px;
+  background: var(--dsw-alias-bg-mask-1);
+  color: var(--dsw-static-neutral-00);
+  font-size: 9px;
+  font-weight: 500;
+  line-height: 11px;
+  padding: 0 3px;
+  border-radius: 4px;
+  pointer-events: none;
+}
+
+.omx-att-card--file {
+  height: 40px;
+  min-width: 110px;
+  max-width: 165px;
+  border-radius: 8px;
+  padding: 4px 8px;
+  gap: 6px;
+}
+
+.omx-att-card--clickable {
+  cursor: pointer;
+}
+
+.omx-att-card--clickable:hover,
+.omx-att-card--media:hover {
+  background: var(--dsw-alias-bg-layer-2);
+  border-color: var(--dsw-alias-border-l3);
+}
+
+.omx-att-card__file-icon {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.omx-att-card__file-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+}
+
+.omx-att-card__file-title {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 15px;
+  color: var(--dsw-alias-label-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100px;
+}
+
+.omx-att-card__file-ext {
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 11px;
+  color: var(--dsw-alias-label-tertiary);
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+.omx-att-card__remove-btn {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--dsw-alias-bg-layer-3);
+  border: 1px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  opacity: 0;
+  z-index: 6;
+}
+
+.omx-att-card:hover .omx-att-card__remove-btn {
+  opacity: 1;
+}
+
+.composer-placeholder {
+  padding: 8px 14px 4px;
+  font-size: 13px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.composer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px 0;
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.user-bubble-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-2);
+  border: 1px solid var(--dsw-alias-border-l1);
+}
+
+.omx-user-attachments-rail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.omx-user-att-card {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  user-select: none;
+}
+
+.omx-user-att-card--media {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-2);
+  cursor: pointer;
+}
+
+.omx-user-att-card--media img,
+.omx-user-att-card--media video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  pointer-events: none;
+}
+
+.omx-user-att-play-badge {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--dsw-alias-bg-mask-1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dsw-static-neutral-00);
+  pointer-events: none;
+}
+
+.omx-user-att-duration {
+  position: absolute;
+  bottom: 2px;
+  right: 2px;
+  font-size: 9px;
+  line-height: 11px;
+  padding: 0 3px;
+  border-radius: 4px;
+  background: var(--dsw-alias-bg-mask-1);
+  color: var(--dsw-static-neutral-00);
+}
+
+.omx-user-att-card--file {
+  height: 30px;
+  padding: 0 10px 0 6px;
+  gap: 6px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+  max-width: 200px;
+}
+
+.omx-user-att-card--clickable {
+  cursor: pointer;
+}
+
+.omx-user-att-ext-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.omx-user-att-title {
+  font-size: 12px;
+  color: var(--dsw-alias-label-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.user-bubble-text {
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--dsw-specific-bubble);
+  font-size: 13px;
+}
+
+.capacity-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.toast-inline {
+  font-size: 12px;
+  color: var(--dsw-alias-state-business-primary);
+  min-height: 18px;
+}
+
+/* Preview Modal */
+.omx-att-preview[hidden] {
+  display: none !important;
+}
+
+.omx-att-preview {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  padding: 36px;
+}
+
+.omx-att-preview__mask {
+  position: absolute;
+  inset: 0;
+  background: var(--dsw-alias-bg-mask-1);
+}
+
+.omx-att-preview__dialog {
+  position: relative;
+  z-index: 1;
+  width: min(920px, calc(100vw - 48px));
+  max-height: calc(100vh - 72px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-specific-input-major);
+  box-shadow: var(--dsw-shadow-lv3);
+  overflow: hidden;
+}
+
+.omx-att-preview__dialog--split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(260px, 1fr);
+  min-height: 360px;
+}
+
+.omx-att-preview__stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 20px;
+  background: var(--dsw-alias-bg-layer-2);
+  min-width: 0;
+  min-height: 240px;
+}
+
+.omx-att-preview__image,
+.omx-att-preview__video {
+  max-width: 100%;
+  max-height: calc(100vh - 140px);
+  border-radius: 10px;
+  object-fit: contain;
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.omx-att-preview__video {
+  width: 100%;
+}
+
+.omx-att-preview__audio {
+  width: 100%;
+  max-width: 420px;
+}
+
+.omx-att-preview__audio-card,
+.omx-att-preview__text-card,
+.omx-att-preview__error {
+  position: relative;
+  z-index: 1;
+  width: min(640px, calc(100vw - 48px));
+  max-height: calc(100vh - 80px);
+  padding: 20px;
+  border-radius: 14px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-specific-input-major);
+  box-shadow: var(--dsw-shadow-lv3);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.omx-att-preview__sidebar {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  background: var(--dsw-specific-input-major);
+  border-left: 1px solid var(--dsw-alias-border-l1);
+}
+
+.omx-att-preview__header-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.omx-att-preview__details {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.omx-att-preview__detail-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.omx-att-preview__detail-label {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.omx-att-preview__text-body {
+  margin: 0;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-2);
+  border: 1px solid var(--dsw-alias-border-l1);
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-y: auto;
+  max-height: 360px;
+}
+
+.omx-att-preview__file-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.omx-att-preview__close {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 999px;
+  background: var(--dsw-specific-input-major);
+  color: var(--dsw-alias-label-primary);
+  cursor: pointer;
+}
+
+@media (max-width: 768px) {
+  .demo-grid { grid-template-columns: 1fr; }
+  .omx-att-preview { padding: 16px; }
+  .omx-att-preview__dialog--split {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+  .omx-att-preview__sidebar {
+    border-left: none;
+    border-top: 1px solid var(--dsw-alias-border-l1);
+  }
+}
+</style>
+</head>
+<body>
+<div class="demo-shell">
+  <div class="demo-toolbar">
+    <div class="demo-title-group">
+      <h1 class="demo-title">画布添加到输入框素材预览优化对比</h1>
+      <p class="demo-subtitle">零新增实体复用既有流地址与 metadata，支持首帧缩略图、音视频弹窗播放、纯文本/JSON 只读预览、图文复合双栏与 20 项容量</p>
+    </div>
+    <div class="demo-controls">
+      <button type="button" class="demo-btn" id="btn-theme">切换亮色主题</button>
+      <button type="button" class="demo-btn" id="btn-width">切换窄屏 (390px)</button>
+      <button type="button" class="demo-btn" id="btn-fill-20">填充 20 项测试容量</button>
+    </div>
+  </div>
+
+  <div class="demo-grid" id="demo-grid">
+    <section class="demo-panel">
+      <div class="demo-panel__head">
+        <span class="demo-section-label">修改前（现网故障态）</span>
+        <span class="demo-badge demo-badge--before">上限 8 个 / 无法预览</span>
+      </div>
+      <div class="composer-card">
+        <div class="omx-attachment-dock">
+          <div class="omx-attachment-tray" id="before-tray"></div>
+        </div>
+        <div class="composer-placeholder">发消息或创建任务，/ 调用指令，@ 文件或对话</div>
+        <div class="composer-footer">
+          <span>容量 4 / 8</span>
+          <span>点击视频仅弹破图，音频与纯文本不可点</span>
+        </div>
+      </div>
+      <div class="demo-section-label">发送后消息气泡（修改前）</div>
+      <div class="user-bubble-wrap">
+        <div class="omx-user-attachments-rail" id="before-bubble"></div>
+        <div class="user-bubble-text">帮我按这几个深度视频和分镜脚本重制开场</div>
+      </div>
+    </section>
+
+    <section class="demo-panel">
+      <div class="demo-panel__head">
+        <span class="demo-section-label">修改后（方案 A 预期效果）</span>
+        <span class="demo-badge demo-badge--after" id="after-cap-badge">上限 20 个 / 全类型可预览</span>
+      </div>
+      <div class="composer-card">
+        <div class="omx-attachment-dock">
+          <div class="omx-attachment-tray" id="after-tray"></div>
+        </div>
+        <div class="composer-placeholder">发消息或创建任务，/ 调用指令，@ 文件或对话</div>
+        <div class="composer-footer">
+          <span id="after-count-label">容量 9 / 20</span>
+          <span id="after-hint-label">点击任意卡片打开自适应预览弹窗</span>
+        </div>
+      </div>
+      <div class="toast-inline" id="demo-toast"></div>
+      <div class="demo-section-label">发送后消息气泡（修改后，点击复用同一弹窗）</div>
+      <div class="user-bubble-wrap">
+        <div class="omx-user-attachments-rail" id="after-bubble"></div>
+        <div class="user-bubble-text">帮我按这几个深度视频、角色参考、产品和分镜脚本重制开场</div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<div class="omx-att-preview" id="preview-modal" hidden role="dialog" aria-modal="true" aria-label="附件预览">
+  <div class="omx-att-preview__mask" id="preview-mask"></div>
+  <div id="preview-content"></div>
+  <button type="button" class="omx-att-preview__close" id="preview-close" aria-label="关闭预览">
+    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+      <path d="M18 6L6 18M6 6l12 12" />
+    </svg>
+  </button>
+</div>
+
+<script>
+const svgImg = (bg, fg, label) =>
+  'data:image/svg+xml;utf8,' +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 320 320">` +
+      `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${bg}"/><stop offset="100%" stop-color="${fg}"/></linearGradient></defs>` +
+      `<rect width="320" height="320" fill="url(#g)"/>` +
+      `<circle cx="160" cy="128" r="46" fill="rgba(255,255,255,0.22)"/>` +
+      `<rect x="76" y="196" width="168" height="44" rx="12" fill="rgba(0,0,0,0.34)"/>` +
+      `<text x="160" y="224" font-family="sans-serif" font-size="20" font-weight="700" text-anchor="middle" fill="#ffffff">${label}</text>` +
+    `</svg>`
+  );
+
+function buildSampleWavUrl() {
+  const sampleRate = 8000;
+  const seconds = 1.2;
+  const numSamples = Math.floor(sampleRate * seconds);
+  const buffer = new ArrayBuffer(44 + numSamples * 2);
+  const view = new DataView(buffer);
+  const writeStr = (offset, s) => { for (let i = 0; i < s.length; i++) view.setUint8(offset + i, s.charCodeAt(i)); };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + numSamples * 2, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, numSamples * 2, true);
+  for (let i = 0; i < numSamples; i++) {
+    const t = i / sampleRate;
+    const val = Math.sin(2 * Math.PI * 440 * t) * 0.22 * (1 - i / numSamples);
+    view.setInt16(44 + i * 2, Math.floor(val * 32767), true);
+  }
+  return URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
+}
+
+async function buildSampleVideoUrl(titleText, accentColor) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 320;
+  canvas.height = 180;
+  const ctx = canvas.getContext('2d');
+  if (!ctx || typeof canvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined') return '';
+  const stream = canvas.captureStream(20);
+  const mime = ['video/webm;codecs=vp8', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m));
+  if (!mime) return '';
+  const recorder = new MediaRecorder(stream, { mimeType: mime });
+  const chunks = [];
+  recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
+  const done = new Promise((resolve) => {
+    recorder.onstop = () => resolve(URL.createObjectURL(new Blob(chunks, { type: 'video/webm' })));
+  });
+  let frame = 0;
+  const draw = () => {
+    ctx.fillStyle = '#141720';
+    ctx.fillRect(0, 0, 320, 180);
+    const grad = ctx.createLinearGradient(0, 0, 320, 180);
+    grad.addColorStop(0, accentColor);
+    grad.addColorStop(1, '#1d2230');
+    ctx.fillStyle = grad;
+    ctx.fillRect(14, 14, 292, 152);
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    ctx.beginPath();
+    ctx.arc(80 + frame * 7, 92, 28, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 18px sans-serif';
+    ctx.fillText(titleText, 28, 52);
+    ctx.font = '13px monospace';
+    ctx.fillText(`FRAME ${String(frame + 1).padStart(2, '0')} / 0:10`, 28, 140);
+  };
+  draw();
+  recorder.start();
+  await new Promise((resolve) => {
+    const timer = setInterval(() => {
+      frame += 1;
+      draw();
+      if (frame >= 14) {
+        clearInterval(timer);
+        recorder.stop();
+        resolve();
+      }
+    }, 55);
+  });
+  return done;
+}
+
+const ICONS = {
+  play: '<svg width="8" height="8" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>',
+  close: '<svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>',
+  mediaPlaceholder: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>',
+  videoPlaceholder: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 9l5 3-5 3V9z"/></svg>',
+  audio: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>',
+  doc: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>',
+};
+
+let activeItems = [];
+let showTwenty = false;
+
+function buildBeforeRail(items, container, isBubble = false) {
+  container.innerHTML = '';
+  for (const item of items.slice(0, 4)) {
+    if (item.kind === 'video' || item.kind === 'image' || item.kind === 'product') {
+      const card = document.createElement('div');
+      card.className = isBubble ? 'omx-user-att-card omx-user-att-card--media' : 'omx-att-card omx-att-card--media';
+      card.title = item.title;
+      const inner = document.createElement('div');
+      inner.className = isBubble ? '' : 'omx-att-card__media-frame';
+      if (item.kind === 'video') {
+        // 模拟旧代码：用 <img> 加载视频 URL 导致破图占位与居中播放图标叠成一点
+        inner.innerHTML = `<div class="omx-att-card__media-placeholder">${ICONS.mediaPlaceholder}</div>` +
+          `<div class="${isBubble ? 'omx-user-att-play-badge' : 'omx-att-card__play-icon'}">${ICONS.play}</div>`;
+      } else {
+        inner.innerHTML = `<img class="omx-att-card__media-thumb" src="${item.previewUrl}" alt="${item.title}">`;
+      }
+      card.appendChild(inner);
+      if (!isBubble) {
+        card.onclick = () => openModal({ mediaKind: 'image', src: 'broken://video.mp4', alt: item.title });
+      }
+      container.appendChild(card);
+    } else {
+      const card = document.createElement('div');
+      card.className = isBubble ? 'omx-user-att-card omx-user-att-card--file' : 'omx-att-card omx-att-card--file';
+      card.innerHTML = isBubble
+        ? `<span class="omx-user-att-ext-badge">${item.extension}</span><span class="omx-user-att-title">${item.title}</span>`
+        : `<div class="omx-att-card__file-icon">${ICONS.doc}</div><div class="omx-att-card__file-info"><span class="omx-att-card__file-title">${item.title}</span><span class="omx-att-card__file-ext">${item.extension}</span></div>`;
+      container.appendChild(card);
+    }
+  }
+}
+
+function buildAfterRail(items, container, isBubble = false) {
+  container.innerHTML = '';
+  for (const item of items) {
+    if (item.isMedia) {
+      const card = document.createElement('div');
+      card.className = isBubble ? 'omx-user-att-card omx-user-att-card--media omx-user-att-card--clickable' : 'omx-att-card omx-att-card--media';
+      card.title = item.title;
+      const frame = document.createElement('div');
+      frame.className = isBubble ? '' : 'omx-att-card__media-frame';
+      if (!isBubble) frame.style.cssText = 'position:absolute;inset:0;overflow:hidden;border-radius:8px;';
+      if (item.broken) {
+        frame.innerHTML = `<div class="omx-att-card__media-placeholder">${item.kind === 'video' ? ICONS.videoPlaceholder : ICONS.mediaPlaceholder}</div>`;
+      } else if (item.thumbMode === 'video' && item.videoUrl) {
+        const video = document.createElement('video');
+        video.className = 'omx-att-card__media-thumb';
+        video.src = item.videoUrl + '#t=0.001';
+        video.muted = true;
+        video.playsInline = true;
+        video.preload = 'metadata';
+        video.addEventListener('loadedmetadata', () => {
+          if (video.currentTime === 0 && video.duration > 0.01) {
+            try { video.currentTime = 0.001; } catch {}
+          }
+        });
+        frame.appendChild(video);
+      } else {
+        const img = document.createElement('img');
+        img.className = 'omx-att-card__media-thumb';
+        img.src = item.previewUrl;
+        img.alt = item.title;
+        frame.appendChild(img);
+      }
+      if (item.kind === 'video' && !item.broken) {
+        const play = document.createElement('div');
+        play.className = isBubble ? 'omx-user-att-play-badge' : 'omx-att-card__play-icon';
+        play.innerHTML = ICONS.play;
+        frame.appendChild(play);
+        if (item.duration) {
+          const dur = document.createElement('span');
+          dur.className = isBubble ? 'omx-user-att-duration' : 'omx-att-card__duration-badge';
+          dur.textContent = item.duration;
+          frame.appendChild(dur);
+        }
+      }
+      card.appendChild(frame);
+      if (!isBubble) {
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.className = 'omx-att-card__remove-btn';
+        rm.setAttribute('aria-label', `移除 ${item.title}`);
+        rm.innerHTML = ICONS.close;
+        rm.onclick = (e) => {
+          e.stopPropagation();
+          activeItems = activeItems.filter((x) => x.id !== item.id);
+          renderAll();
+        };
+        card.appendChild(rm);
+      }
+      card.onclick = () => openModal(item.modalTarget);
+      container.appendChild(card);
+    } else {
+      const card = document.createElement('div');
+      card.className = isBubble
+        ? 'omx-user-att-card omx-user-att-card--file omx-user-att-card--clickable'
+        : 'omx-att-card omx-att-card--file omx-att-card--clickable';
+      card.title = item.title;
+      if (isBubble) {
+        card.innerHTML = `<span class="omx-user-att-ext-badge">${item.extension}</span><span class="omx-user-att-title">${item.title}</span>`;
+      } else {
+        card.innerHTML = `<div class="omx-att-card__file-icon">${item.kind === 'audio' ? ICONS.audio : ICONS.doc}</div>` +
+          `<div class="omx-att-card__file-info"><span class="omx-att-card__file-title">${item.title}</span>` +
+          `<span class="omx-att-card__file-ext">${item.extension}</span></div>`;
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.className = 'omx-att-card__remove-btn';
+        rm.setAttribute('aria-label', `移除 ${item.title}`);
+        rm.innerHTML = ICONS.close;
+        rm.onclick = (e) => {
+          e.stopPropagation();
+          activeItems = activeItems.filter((x) => x.id !== item.id);
+          renderAll();
+        };
+        card.appendChild(rm);
+      }
+      card.onclick = () => openModal(item.modalTarget);
+      container.appendChild(card);
+    }
+  }
+}
+
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+}
+
+function closeModal() {
+  const modal = document.getElementById('preview-modal');
+  const content = document.getElementById('preview-content');
+  content.querySelectorAll('video, audio').forEach((el) => {
+    try { el.pause(); el.currentTime = 0; } catch {}
+  });
+  content.innerHTML = '';
+  modal.hidden = true;
+}
+
+function openModal(target) {
+  const modal = document.getElementById('preview-modal');
+  const content = document.getElementById('preview-content');
+  const hasRichText = Boolean((target.details && target.details.length) || target.textContent || (target.fileList && target.fileList.length) || target.audioSrc);
+
+  if (target.broken) {
+    content.innerHTML = `<div class="omx-att-preview__error"><h3 class="omx-att-preview__header-title">${escapeHtml(target.alt)}</h3><p style="margin:0;color:var(--dsw-alias-label-secondary);font-size:13px;">预览内容加载失败，文件可能已移动或失效</p></div>`;
+  } else if (target.mediaKind === 'audio' && !hasRichText) {
+    content.innerHTML = `<div class="omx-att-preview__audio-card"><h3 class="omx-att-preview__header-title">${escapeHtml(target.alt)}</h3><audio class="omx-att-preview__audio" src="${target.src}" controls preload="metadata"></audio></div>`;
+  } else if (target.mediaKind === 'text' && !target.src) {
+    content.innerHTML = `<div class="omx-att-preview__text-card"><h3 class="omx-att-preview__header-title">${escapeHtml(target.alt)}</h3><pre class="omx-att-preview__text-body">${escapeHtml(target.textContent || '')}</pre></div>`;
+  } else if (hasRichText) {
+    const mediaHtml = target.mediaKind === 'video'
+      ? `<video class="omx-att-preview__video" src="${target.src}" ${target.poster ? `poster="${target.poster}"` : ''} controls playsinline preload="metadata"></video>`
+      : `<img class="omx-att-preview__image" src="${target.src}" alt="${escapeHtml(target.alt)}">`;
+    const audioHtml = target.audioSrc
+      ? `<audio class="omx-att-preview__audio" src="${target.audioSrc}" controls preload="metadata"></audio>`
+      : '';
+    const detailsHtml = (target.details || []).length
+      ? `<div class="omx-att-preview__details">${target.details.map((d) => `<div class="omx-att-preview__detail-row"><span class="omx-att-preview__detail-label">${escapeHtml(d.label)}</span><span>${escapeHtml(d.value)}</span></div>`).join('')}</div>`
+      : '';
+    const textHtml = target.textContent
+      ? `<pre class="omx-att-preview__text-body">${escapeHtml(target.textContent)}</pre>`
+      : '';
+    const filesHtml = (target.fileList || []).length
+      ? `<ul class="omx-att-preview__file-list">${target.fileList.map((f) => `<li>${escapeHtml(f)}</li>`).join('')}</ul>`
+      : '';
+    content.innerHTML = `<div class="omx-att-preview__dialog omx-att-preview__dialog--split"><div class="omx-att-preview__stage">${mediaHtml}${audioHtml}</div><div class="omx-att-preview__sidebar"><h3 class="omx-att-preview__header-title">${escapeHtml(target.alt)}</h3>${detailsHtml}${textHtml}${filesHtml}</div></div>`;
+  } else if (target.mediaKind === 'video') {
+    content.innerHTML = `<div class="omx-att-preview__dialog"><div class="omx-att-preview__stage"><video class="omx-att-preview__video" src="${target.src}" controls playsinline preload="metadata"></video></div></div>`;
+  } else {
+    content.innerHTML = `<img class="omx-att-preview__image" src="${target.src}" alt="${escapeHtml(target.alt)}" onerror="this.outerHTML='<div class=omx-att-preview__error><h3 class=omx-att-preview__header-title>${escapeHtml(target.alt)}</h3><p style=margin:0;font-size:13px;color:var(--dsw-alias-label-secondary)>预览加载失败</p></div>'">`;
+  }
+  modal.hidden = false;
+}
+
+function renderAll() {
+  buildBeforeRail(activeItems, document.getElementById('before-tray'), false);
+  buildBeforeRail(activeItems, document.getElementById('before-bubble'), true);
+  buildAfterRail(activeItems, document.getElementById('after-tray'), false);
+  buildAfterRail(activeItems, document.getElementById('after-bubble'), true);
+  document.getElementById('after-count-label').textContent = `容量 ${activeItems.length} / 20`;
+}
+
+async function init() {
+  const wavUrl = buildSampleWavUrl();
+  const depthVideoUrl = await buildSampleVideoUrl('深度视频成片', '#4338ca');
+  const clipVideoUrl = await buildSampleVideoUrl('剪辑合成成片', '#0f766e');
+  const coverUrl = svgImg('#6d28d9', '#1e293b', '角色立绘');
+  const productUrl = svgImg('#0369a1', '#0f172a', '核心商品');
+
+  const baseItems = [
+    {
+      id: 'att-depth',
+      kind: 'video',
+      title: '视频合成_成片 深度视频.mp4',
+      extension: 'MP4',
+      isMedia: true,
+      thumbMode: 'video',
+      videoUrl: depthVideoUrl,
+      duration: '0:10',
+      modalTarget: { mediaKind: 'video', src: depthVideoUrl, alt: '视频合成_成片 深度视频.mp4' },
+    },
+    {
+      id: 'att-clip',
+      kind: 'video',
+      title: '视频合成_成片.mp4',
+      extension: 'MP4',
+      isMedia: true,
+      thumbMode: 'video',
+      videoUrl: clipVideoUrl,
+      duration: '0:31',
+      modalTarget: {
+        mediaKind: 'video',
+        src: clipVideoUrl,
+        alt: '视频合成_成片.mp4',
+        details: [{ label: '来源', value: '创作画布节点' }],
+        textContent: '提示词：俯拍健身房哑铃推举动作，肌肉高光突出，电影级景深。',
+      },
+    },
+    {
+      id: 'att-char',
+      kind: 'asset',
+      title: '科技Vlogger Yuna',
+      extension: 'PNG',
+      isMedia: true,
+      thumbMode: 'image',
+      previewUrl: coverUrl,
+      modalTarget: {
+        mediaKind: 'image',
+        src: coverUrl,
+        audioSrc: wavUrl,
+        alt: '科技Vlogger Yuna（立绘 + 音色复合资产）',
+        details: [{ label: '分类', value: '数字人角色' }, { label: '音色', value: '活力女声' }],
+        fileList: ['assets/imported/yuna/portrait.png', 'assets/imported/yuna/voice.wav'],
+      },
+    },
+    {
+      id: 'att-prod',
+      kind: 'product',
+      title: '便携控油喷雾',
+      extension: 'JSON',
+      isMedia: true,
+      thumbMode: 'image',
+      previewUrl: productUrl,
+      modalTarget: {
+        mediaKind: 'image',
+        src: productUrl,
+        alt: '便携控油喷雾',
+        details: [{ label: '价格', value: '¥89' }, { label: 'SKU', value: 'SP-204' }],
+        textContent: '核心卖点：3 秒成膜，持妆 12 小时，随身可登机。',
+      },
+    },
+    {
+      id: 'att-audio',
+      kind: 'audio',
+      title: '提取背景人声.mp3',
+      extension: 'MP3',
+      isMedia: false,
+      modalTarget: { mediaKind: 'audio', src: wavUrl, alt: '提取背景人声.mp3' },
+    },
+    {
+      id: 'att-text',
+      kind: 'document',
+      title: '开场旁白脚本.md',
+      extension: 'MD',
+      isMedia: false,
+      modalTarget: {
+        mediaKind: 'text',
+        alt: '开场旁白脚本.md',
+        textContent: '# 开场 3 秒钩子\n\n别再用传统滤镜遮瑕疵，看这套动作如何直接拉开质感差距。\n\n## 镜头节奏\n- 0:00-0:03 局部高光特写\n- 0:03-0:10 深度景别切换',
+      },
+    },
+    {
+      id: 'att-json',
+      kind: 'document',
+      title: '分镜参数.json',
+      extension: 'JSON',
+      isMedia: false,
+      modalTarget: {
+        mediaKind: 'text',
+        alt: '分镜参数.json',
+        textContent: JSON.stringify({ scenes: 4, aspectRatio: '9:16', fps: 30, style: 'cinematic' }, null, 2),
+      },
+    },
+    {
+      id: 'att-offline',
+      kind: 'video',
+      title: '已移动的视频.mp4',
+      extension: 'MP4',
+      isMedia: true,
+      broken: true,
+      modalTarget: { mediaKind: 'video', broken: true, alt: '已移动的视频.mp4' },
+    },
+  ];
+
+  activeItems = [...baseItems];
+  renderAll();
+
+  document.getElementById('btn-theme').onclick = () => {
+    const html = document.documentElement;
+    const dark = html.getAttribute('data-theme') === 'dark';
+    html.setAttribute('data-theme', dark ? 'light' : 'dark');
+    document.getElementById('btn-theme').textContent = dark ? '切换暗色主题' : '切换亮色主题';
+  };
+
+  document.getElementById('btn-width').onclick = () => {
+    const grid = document.getElementById('demo-grid');
+    const narrow = grid.classList.toggle('is-narrow');
+    document.getElementById('btn-width').textContent = narrow ? '恢复宽屏布局' : '切换窄屏 (390px)';
+  };
+
+  document.getElementById('btn-fill-20').onclick = () => {
+    showTwenty = !showTwenty;
+    if (showTwenty) {
+      const filled = [...baseItems];
+      while (filled.length < 20) {
+        const idx = filled.length + 1;
+        filled.push({
+          id: `att-extra-${idx}`,
+          kind: 'image',
+          title: `镜头_${idx}.png`,
+          extension: 'PNG',
+          isMedia: true,
+          thumbMode: 'image',
+          previewUrl: svgImg('#334155', '#0f172a', `镜头 ${idx}`),
+          modalTarget: { mediaKind: 'image', src: svgImg('#334155', '#0f172a', `镜头 ${idx}`), alt: `镜头_${idx}.png` },
+        });
+      }
+      activeItems = filled;
+      document.getElementById('demo-toast').textContent = '已测试 20 项上限（第 21 项触发统一提示：附件最多 20 个）';
+      document.getElementById('btn-fill-20').textContent = '恢复基础样本';
+    } else {
+      activeItems = [...baseItems];
+      document.getElementById('demo-toast').textContent = '';
+      document.getElementById('btn-fill-20').textContent = '填充 20 项测试容量';
+    }
+    renderAll();
+  };
+
+  document.getElementById('preview-close').onclick = closeModal;
+  document.getElementById('preview-mask').onmousedown = closeModal;
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !document.getElementById('preview-modal').hidden) closeModal();
+  });
+}
+
+void init();
+</script>
+</body>
+</html>

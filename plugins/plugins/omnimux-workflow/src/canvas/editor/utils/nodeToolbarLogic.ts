@@ -5,6 +5,7 @@
 
 import { resolveNodeLifecycle } from './nodeMaterialLifecycle.ts';
 import { localFilePathFromUrl, projectFileMediaUrl } from '../../../shared/localMedia.ts';
+import { readCurrentText } from '../../../shared/graph/nodeInputSource.ts';
 import { isSupportedSocialVideoUrl } from './socialMediaVideoUrl.ts';
 
 export const DEFAULT_PILL_MAX_WIDTH = 380;
@@ -53,8 +54,11 @@ export interface ConversationPayloadInput {
   previewUrl?: string;
   relativePath?: string;
   outputVideoUrl?: string;
-  duration?: string;
+  duration?: string | number;
   tablePath?: string;
+  prompt?: string;
+  textPreview?: string;
+  metadata?: Record<string, unknown>;
 }
 
 export interface NodeConversationPayload {
@@ -66,6 +70,7 @@ export interface NodeConversationPayload {
   relativePath: string;
   previewUrl?: string;
   duration?: string;
+  metadata?: Record<string, unknown>;
 }
 
 const MEDIA_TYPES = new Set(['image', 'video', 'audio']);
@@ -530,6 +535,78 @@ export function partitionToolbarActions(
   return { visible: primary.slice(0, 1), overflow: [...primary.slice(1), ...secondary] };
 }
 
+const MAX_NODE_PROMPT_CHARS = 8000;
+const MAX_NODE_TEXT_PREVIEW_CHARS = 20000;
+
+function nonEmptyString(raw: unknown): string | undefined {
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : undefined;
+}
+
+export function normalizeWorkflowMediaUrl(raw?: unknown): string | undefined {
+  const trimmed = nonEmptyString(raw);
+  if (!trimmed || trimmed.includes('[object Object]') || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    return undefined;
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('javascript:') || lower.startsWith('vbscript:')) {
+    return undefined;
+  }
+  if (lower.startsWith('data:') && !lower.startsWith('data:image/')) {
+    return undefined;
+  }
+  if (trimmed === '/api/local-file' || trimmed.startsWith('/api/local-file?')) {
+    return `/omnimux-workflow${trimmed}`;
+  }
+  const hostLocalMatch = /^(https?:\/\/[^/]+)\/api\/local-file(\?.*)?$/i.exec(trimmed);
+  if (hostLocalMatch) {
+    return `${hostLocalMatch[1]}/omnimux-workflow/api/local-file${hostLocalMatch[2] || ''}`;
+  }
+  return trimmed;
+}
+
+export function formatMediaDuration(raw: unknown): string | undefined {
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return undefined;
+    if (/^\d{1,2}:\d{2}(?::\d{2})?$/.test(trimmed)) return trimmed;
+    const numeric = Number(trimmed);
+    if (Number.isFinite(numeric) && numeric > 0) {
+      return formatMediaDuration(numeric);
+    }
+    return undefined;
+  }
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    const total = Math.round(raw);
+    const hours = Math.floor(total / 3600);
+    const mins = Math.floor((total % 3600) / 60);
+    const secs = total % 60;
+    if (hours > 0) {
+      return `${hours}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    }
+    return `${mins}:${String(secs).padStart(2, '0')}`;
+  }
+  return undefined;
+}
+
+function buildOptionalNodeMetadata(input: {
+  prompt?: unknown;
+  textPreview?: unknown;
+  metadata?: Record<string, unknown>;
+}): Record<string, unknown> | undefined {
+  const next: Record<string, unknown> = {};
+  if (input.metadata && typeof input.metadata === 'object' && !Array.isArray(input.metadata)) {
+    for (const [key, value] of Object.entries(input.metadata)) {
+      if (key === 'summary') continue;
+      if (value !== undefined) next[key] = value;
+    }
+  }
+  const prompt = nonEmptyString(input.prompt)?.slice(0, MAX_NODE_PROMPT_CHARS);
+  if (prompt) next.prompt = prompt;
+  const textPreview = nonEmptyString(input.textPreview)?.slice(0, MAX_NODE_TEXT_PREVIEW_CHARS);
+  if (textPreview) next.textPreview = textPreview;
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
 function mediaFileMeta(materialType: string | undefined): { ext: string; extension: string } {
   if (materialType === 'video') return { ext: 'mp4', extension: 'VIDEO' };
   if (materialType === 'image') return { ext: 'png', extension: 'IMAGE' };
@@ -544,6 +621,11 @@ export function buildConversationPayloadFromNode(
   const nodeId = input.nodeId;
   if (!nodeId) return null;
 
+  const normalizedPreview = normalizeWorkflowMediaUrl(input.previewUrl);
+  const normalizedOutputVideo = normalizeWorkflowMediaUrl(input.outputVideoUrl);
+  const formattedDuration = formatMediaDuration(input.duration);
+  const metadata = buildOptionalNodeMetadata(input);
+
   // ComfyUI 工作流节点（Issue #3751）：带进会话的是「这条工作流」，不是素材文件，
   // 因此走画布/工作流这一类（kind=canvas），名字用卡片上的工作流名（缺省未命名）。
   if (input.nodeType === 'comfy-page') {
@@ -554,6 +636,7 @@ export function buildConversationPayloadFromNode(
       entityId: nodeId,
       title: name,
       relativePath: input.relativePath || `workflows/${nodeId}.workflow.json`,
+      ...(metadata ? { metadata } : {}),
     };
   }
 
@@ -566,20 +649,23 @@ export function buildConversationPayloadFromNode(
       title,
       extension: 'HTABLE',
       relativePath: input.tablePath || input.relativePath || `.hilo/tables/${nodeId}.htable`,
+      ...(metadata ? { metadata } : {}),
     };
   }
 
   if (input.nodeType === 'video_composition') {
     const titleBase = input.label || '视频合成';
+    const videoUrl = normalizedOutputVideo || normalizedPreview;
     return {
       sourcePlugin: 'omnimux-workflow',
       kind: 'video',
       entityId: nodeId,
       title: titleBase.endsWith('.mp4') ? titleBase : `${titleBase}.mp4`,
       extension: 'MP4',
-      relativePath: input.outputVideoUrl || input.relativePath || `assets/videos/${nodeId}.mp4`,
-      previewUrl: input.outputVideoUrl || input.previewUrl,
-      duration: input.duration,
+      relativePath: input.relativePath || videoUrl || `assets/videos/${nodeId}.mp4`,
+      previewUrl: videoUrl,
+      ...(formattedDuration ? { duration: formattedDuration } : {}),
+      ...(metadata ? { metadata } : {}),
     };
   }
 
@@ -593,8 +679,9 @@ export function buildConversationPayloadFromNode(
       entityId: nodeId,
       title,
       extension: 'MD',
-      relativePath: input.relativePath || input.previewUrl || `assets/texts/${nodeId}.md`,
-      previewUrl: input.previewUrl,
+      relativePath: input.relativePath || normalizedPreview || `assets/texts/${nodeId}.md`,
+      previewUrl: normalizedPreview,
+      ...(metadata ? { metadata } : {}),
     };
   }
 
@@ -609,8 +696,9 @@ export function buildConversationPayloadFromNode(
       entityId: nodeId,
       title,
       extension: 'JSON',
-      relativePath: input.relativePath || input.previewUrl || `assets/documents/${nodeId}.json`,
-      previewUrl: input.previewUrl,
+      relativePath: input.relativePath || normalizedPreview || `assets/documents/${nodeId}.json`,
+      previewUrl: normalizedPreview,
+      ...(metadata ? { metadata } : {}),
     };
   }
 
@@ -622,7 +710,69 @@ export function buildConversationPayloadFromNode(
     entityId: nodeId,
     title: `${input.label || materialType}.${ext}`,
     extension,
-    relativePath: input.relativePath || input.previewUrl || `assets/${materialType}s/${nodeId}.${ext}`,
-    previewUrl: input.previewUrl,
+    relativePath: input.relativePath || normalizedPreview || `assets/${materialType}s/${nodeId}.${ext}`,
+    previewUrl: normalizedPreview,
+    ...(formattedDuration ? { duration: formattedDuration } : {}),
+    ...(metadata ? { metadata } : {}),
   };
+}
+
+export function buildConversationPayloadFromMaterialNodeData(
+  nodeId: string,
+  data: Record<string, unknown>,
+  options?: {
+    materialType?: string;
+    label?: string;
+    previewUrl?: string;
+  },
+): NodeConversationPayload | null {
+  const materialType =
+    options?.materialType ??
+    nonEmptyString(data.materialType);
+  const label =
+    options?.label ??
+    nonEmptyString(data.label) ??
+    nonEmptyString(data.title);
+  const resolvedPreview = normalizeWorkflowMediaUrl(
+    options?.previewUrl ??
+      nonEmptyString(data.previewUrl) ??
+      nonEmptyString(data.outputVideoUrl),
+  );
+  const relativePath =
+    nonEmptyString(data.relativePath) ??
+    nonEmptyString(data.relPath) ??
+    nonEmptyString(data.filePath) ??
+    nonEmptyString(data.realPath) ??
+    resolvedPreview;
+
+  const duration =
+    data.duration ??
+    data.durationText ??
+    data.durationSeconds ??
+    data.durationSec;
+
+  const prompt = nonEmptyString(data.prompt);
+  let textPreview: string | undefined;
+  if (materialType === 'text') {
+    const rawText =
+      'generatedContent' in data || 'content' in data
+        ? readCurrentText(data)
+        : typeof data.text === 'string'
+          ? data.text
+          : '';
+    textPreview = nonEmptyString(rawText);
+  }
+
+  return buildConversationPayloadFromNode({
+    nodeType: 'material',
+    nodeId,
+    materialType,
+    label,
+    previewUrl: resolvedPreview,
+    relativePath,
+    outputVideoUrl: nonEmptyString(data.outputVideoUrl),
+    duration: typeof duration === 'string' || typeof duration === 'number' ? duration : undefined,
+    prompt,
+    textPreview,
+  });
 }

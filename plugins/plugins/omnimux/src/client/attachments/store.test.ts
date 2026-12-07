@@ -100,7 +100,7 @@ test('AttachmentStore: 基础增删与多会话隔离', () => {
   unsubB();
 });
 
-test('AttachmentStore: 单会话上限约束 (MAX_ATTACHMENTS_PER_SESSION = 8)', () => {
+test('AttachmentStore: 单会话上限约束 (MAX_ATTACHMENTS_PER_SESSION = 20)', () => {
   const store = createAttachmentStore();
   const sessionId = 'session-limit-test';
 
@@ -115,9 +115,9 @@ test('AttachmentStore: 单会话上限约束 (MAX_ATTACHMENTS_PER_SESSION = 8)',
     assert.equal(res.ok, true);
   }
 
-  assert.equal(store.getSnapshot(sessionId).length, 8);
+  assert.equal(store.getSnapshot(sessionId).length, 20);
 
-  // 第 9 个应该被拒绝
+  // 第 21 个应该被拒绝
   const resOverflow = store.addAttachment(sessionId, {
     sourcePlugin: 'omnimux-workflow',
     kind: 'document',
@@ -127,7 +127,7 @@ test('AttachmentStore: 单会话上限约束 (MAX_ATTACHMENTS_PER_SESSION = 8)',
   });
   assert.equal(resOverflow.ok, false);
   assert.equal(resOverflow.reason, 'quota-exceeded');
-  assert.equal(store.getSnapshot(sessionId).length, 8);
+  assert.equal(store.getSnapshot(sessionId).length, 20);
 });
 
 test('AttachmentStore: Stage 无 sessionId 落入 default，claimPendingAttachments 认领到目标会话并通知', () => {
@@ -273,8 +273,8 @@ test('AttachmentStore: claimPendingAttachments 遵守单会话容量上限', () 
   const store = createAttachmentStore();
   const targetSession = 'session-claim-cap';
 
-  // 目标会话已有 6 项，default 待认领 4 项 → 只能再迁入 2 项
-  for (let i = 0; i < 6; i++) {
+  // 目标会话已有 MAX_ATTACHMENTS_PER_SESSION - 2 项，default 待认领 4 项 → 只能再迁入 2 项
+  for (let i = 0; i < MAX_ATTACHMENTS_PER_SESSION - 2; i++) {
     const res = store.addAttachment(targetSession, makePayload({
       entityId: `existing-${i}`,
       title: `已有_${i}.md`,

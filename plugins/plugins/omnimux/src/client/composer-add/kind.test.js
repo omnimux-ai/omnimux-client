@@ -12,6 +12,6 @@ describe('kind inference', () => {
   })
 
   it('keeps the composer-domain attachment cap', () => {
-    assert.equal(MAX_ATTACHMENTS, 8)
+    assert.equal(MAX_ATTACHMENTS, 20)
   })
 })

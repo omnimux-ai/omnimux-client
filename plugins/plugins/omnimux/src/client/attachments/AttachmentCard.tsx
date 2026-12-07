@@ -7,6 +7,11 @@ import {
   VIDEO_EXTENSIONS,
   isMediaAttachment,
   isVideoAttachment,
+  normalizeAttachmentPreviewUrl,
+  resolveEffectiveThumbMode,
+  resolveMediaThumbMode,
+  seekVideoFirstFrame,
+  withVideoFirstFrameHash,
 } from './media-detector.ts';
 
 export {
@@ -77,27 +82,55 @@ const AudioFileIcon = () => (
   </svg>
 );
 
+const VideoPlaceholderIcon: React.FC = () => (
+  <svg
+    width="16"
+    height="16"
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.4"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <rect x="2" y="3.5" width="9" height="9" rx="1.6" />
+    <path d="M11 6.5L14 4.8V11.2L11 9.5V6.5Z" />
+  </svg>
+);
+
 export const AttachmentCard: React.FC<AttachmentCardProps> = ({
   attachment,
   onRemove,
   onOpen,
   isHighlighted,
 }) => {
-  const [imageError, setImageError] = useState(false);
+  const [imgFailedUrl, setImgFailedUrl] = useState<string | null>(null);
+  const [videoFailedUrl, setVideoFailedUrl] = useState<string | null>(null);
 
-  const validPreviewUrl = useMemo(() => {
-    if (typeof attachment.previewUrl === 'string') {
-      const trimmed = attachment.previewUrl.trim();
-      if (trimmed && !trimmed.includes('[object Object]')) {
-        return trimmed;
-      }
-    }
-    return '';
-  }, [attachment.previewUrl]);
+  const validPreviewUrl = useMemo(
+    () => normalizeAttachmentPreviewUrl(attachment.previewUrl),
+    [attachment.previewUrl],
+  );
 
   const ext = (attachment.extension || '').toUpperCase();
   const isMedia = isMediaAttachment(attachment);
   const isVideo = isVideoAttachment(attachment);
+  const baseMode = resolveMediaThumbMode({
+    kind: attachment.kind,
+    previewUrl: validPreviewUrl,
+    extension: attachment.extension,
+    sourcePlugin: attachment.sourcePlugin,
+    duration: attachment.duration,
+  });
+  const effectiveMode = resolveEffectiveThumbMode({
+    baseMode,
+    normalizedUrl: validPreviewUrl,
+    isVideoKind: isVideo,
+    imgFailedUrl,
+    videoFailedUrl,
+  });
+  const hasRenderedMedia = effectiveMode === 'image' || effectiveMode === 'video';
 
   const fileIcon = useMemo(() => {
     if (attachment.kind === 'table') {
@@ -121,31 +154,51 @@ export const AttachmentCard: React.FC<AttachmentCardProps> = ({
     onOpen?.(attachment);
   };
 
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!onOpen) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      handleOpen();
+    }
+  };
+
   if (isMedia) {
     return (
       <div
-        className={`omx-att-card omx-att-card--media ${isHighlighted ? 'omx-att-card--highlight' : ''}`}
+        className={`omx-att-card omx-att-card--media ${onOpen ? 'omx-att-card--clickable' : ''} ${isHighlighted ? 'omx-att-card--highlight' : ''}`}
         data-omnimux-attachment-id={attachment.id}
         role="listitem"
+        tabIndex={onOpen ? 0 : undefined}
         title={`${attachment.title} (${attachment.relativePath})`}
         onClick={onOpen ? handleOpen : undefined}
+        onKeyDown={handleKeyDown}
       >
         {/* 圆角裁剪收敛到内部 frame，外凸的移除按钮不再被 overflow 裁掉 */}
         <div className="omx-att-card__media-frame">
-          {validPreviewUrl && !imageError ? (
+          {effectiveMode === 'video' ? (
+            <video
+              src={withVideoFirstFrameHash(validPreviewUrl)}
+              muted
+              playsInline
+              preload="metadata"
+              className="omx-att-card__media-thumb"
+              onLoadedMetadata={(e) => seekVideoFirstFrame(e.currentTarget, 'AttachmentCard')}
+              onError={() => setVideoFailedUrl(validPreviewUrl)}
+            />
+          ) : effectiveMode === 'image' ? (
             <img
               src={validPreviewUrl}
               alt={attachment.title}
               className="omx-att-card__media-thumb"
-              onError={() => setImageError(true)}
+              onError={() => setImgFailedUrl(validPreviewUrl)}
             />
           ) : (
             <div className="omx-att-card__media-placeholder">
-              <MediaPlaceholderIcon />
+              {isVideo ? <VideoPlaceholderIcon /> : <MediaPlaceholderIcon />}
             </div>
           )}
 
-          {isVideo && (
+          {isVideo && hasRenderedMedia && (
             <>
               <div className="omx-att-card__play-icon">
                 <PlayTriangleIcon />
@@ -173,10 +226,13 @@ export const AttachmentCard: React.FC<AttachmentCardProps> = ({
 
   return (
     <div
-      className={`omx-att-card omx-att-card--file ${isHighlighted ? 'omx-att-card--highlight' : ''}`}
+      className={`omx-att-card omx-att-card--file ${onOpen ? 'omx-att-card--clickable' : ''} ${isHighlighted ? 'omx-att-card--highlight' : ''}`}
       data-omnimux-attachment-id={attachment.id}
       role="listitem"
+      tabIndex={onOpen ? 0 : undefined}
       title={`${attachment.title} (${attachment.relativePath})`}
+      onClick={onOpen ? handleOpen : undefined}
+      onKeyDown={handleKeyDown}
     >
       <div className="omx-att-card__file-icon">
         {fileIcon}

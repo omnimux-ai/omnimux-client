@@ -2,8 +2,9 @@ import type {
   AttachmentPayload,
   ConversationAttachment,
 } from './types.ts';
+import { normalizeAttachmentPreviewUrl } from './media-detector.ts';
 
-export const MAX_ATTACHMENTS_PER_SESSION = 8;
+export const MAX_ATTACHMENTS_PER_SESSION = 20;
 
 export interface AddAttachmentResult {
   ok: boolean;
@@ -146,7 +147,7 @@ export function createAttachmentStore(): AttachmentStore {
     const targetId = sessionId || (activeSessionId !== 'default' ? activeSessionId : 'default');
     const currentList = sessionMap.get(targetId) || [];
 
-    // 1. 容量上限检查 (最大 8 项)
+    // 1. 容量上限检查 (最大 20 项)
     if (currentList.length >= MAX_ATTACHMENTS_PER_SESSION) {
       return { ok: false, reason: 'quota-exceeded' };
     }
@@ -164,10 +165,7 @@ export function createAttachmentStore(): AttachmentStore {
     const extension = inferExtension(payload.title, payload.relativePath, payload.extension);
     let sanitizedPreviewUrl = '';
     if (typeof payload.previewUrl === 'string') {
-      const trimmed = payload.previewUrl.trim();
-      if (trimmed && !trimmed.includes('[object Object]') && !trimmed.startsWith('javascript:')) {
-        sanitizedPreviewUrl = trimmed;
-      }
+      sanitizedPreviewUrl = normalizeAttachmentPreviewUrl(payload.previewUrl);
     } else if (payload.previewUrl && typeof payload.previewUrl === 'object') {
       try {
         const raw = payload.previewUrl as any;
@@ -179,7 +177,9 @@ export function createAttachmentStore(): AttachmentStore {
         } else if (cover && typeof cover === 'object' && typeof cover.real_path === 'string') {
           sanitizedPreviewUrl = `file://${cover.real_path}`;
         }
-      } catch {}
+      } catch (err) {
+        console.warn('[AttachmentStore] previewUrl object sanitize failed:', err);
+      }
     }
 
     const now = Date.now();

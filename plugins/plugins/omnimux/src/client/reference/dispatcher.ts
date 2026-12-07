@@ -192,7 +192,7 @@ export async function deliverReference(
     if (ok) {
       notifyToast(win, `已引用：${ref.title}`, 'success');
     } else if (reason === 'quota-exceeded') {
-      notifyToast(win, '附件最多 8 个，请先移除一个再添加', 'warning');
+      notifyToast(win, '附件最多 20 个，请先移除一个再添加', 'warning');
     } else {
       notifyToast(win, '引用失败，请重试', 'warning');
     }
