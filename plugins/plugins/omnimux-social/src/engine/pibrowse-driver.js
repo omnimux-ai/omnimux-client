@@ -1542,6 +1542,10 @@ export function createPiBrowseDriver(deps) {
       throw lastErr
     },
 
+    isSidecarRunning() {
+      return Boolean(sidecar.getStatus().running)
+    },
+
     async dispose() {
       liveEndpoints.clear()
       mcpBridge.dispose()

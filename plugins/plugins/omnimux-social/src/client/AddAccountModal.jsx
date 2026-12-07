@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Badge, Button, DropdownSelect, InputField, ModalDialog, Tabs } from 'dsh-ui-kit'
-import { SOCIAL_PLATFORMS } from './platforms.js'
+import { formatProxyOptionLabel, resolvePlatformInfo, SOCIAL_PLATFORMS } from './platforms.js'
 import { LOGIN_STATUS_KEYS, loginBadgeVariant, useLoginSession } from './use-login-session.js'
 
 export function AddAccountModal({
@@ -9,20 +9,20 @@ export function AddAccountModal({
   onSubmit,
   onLoggedIn,
   onNotify,
-  profiles,
   proxies,
   t,
   submitting,
+  loginPollIntervalMs = 900,
 }) {
   const [mode, setMode] = useState('login')
   const [platform, setPlatform] = useState('tiktok')
   const [handle, setHandle] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [group, setGroup] = useState('default')
-  const [profileId, setProfileId] = useState('none')
   const [proxyId, setProxyId] = useState('none')
 
   const loginWatcher = useLoginSession({
+    pollIntervalMs: loginPollIntervalMs,
     onCompleted: (session) => {
       onLoggedIn?.(session)
     },
@@ -38,7 +38,6 @@ export function AddAccountModal({
       setHandle('')
       setDisplayName('')
       setGroup('default')
-      setProfileId('none')
       setProxyId('none')
       loginWatcher.reset()
     } else {
@@ -47,21 +46,15 @@ export function AddAccountModal({
   }, [open])
 
   const platformOptions = SOCIAL_PLATFORMS.map((p) => ({ value: p.id, label: p.label }))
-  const profileOptions = [
-    { value: 'none', label: t('unassigned') },
-    ...profiles.map((p) => ({ value: p.id, label: p.name || p.id })),
-  ]
   const proxyOptions = [
     { value: 'none', label: t('unassigned') },
-    ...proxies.map((px) => ({ value: px.id, label: `${px.name || px.host}:${px.port}` })),
+    ...proxies.map((px) => ({ value: px.id, label: formatProxyOptionLabel(px) })),
   ]
 
   const canSaveManual = handle.trim().length > 0 && !submitting
 
   const handleClose = () => {
-    if (loginWatcher.active) {
-      void loginWatcher.cancel()
-    }
+    loginWatcher.reset({ cancelActive: true })
     onClose?.()
   }
 
@@ -72,7 +65,6 @@ export function AddAccountModal({
       handle: handle.trim(),
       displayName: displayName.trim() || handle.trim(),
       group: group.trim() || 'default',
-      profileId: profileId !== 'none' ? profileId : null,
       proxyId: proxyId !== 'none' ? proxyId : null,
     })
   }
@@ -81,13 +73,16 @@ export function AddAccountModal({
     void loginWatcher.start({
       platform,
       group: group.trim() || 'default',
-      profileId: profileId !== 'none' ? profileId : null,
       proxyId: proxyId !== 'none' ? proxyId : null,
       autoClose: true,
     })
   }
 
-  const statusKey = loginWatcher.session ? LOGIN_STATUS_KEYS[loginWatcher.session.status] || 'loginStateWaiting' : null
+  const loginSession = loginWatcher.session
+  const statusKey = loginSession ? LOGIN_STATUS_KEYS[loginSession.status] || 'loginStateWaiting' : null
+  const showInlineReason = Boolean(
+    loginSession?.reason && ['blocked', 'timeout', 'error'].includes(loginSession.status),
+  )
 
   return (
     <ModalDialog
@@ -182,15 +177,6 @@ export function AddAccountModal({
                 aria-label={t('fieldGroup')}
               />
             </div>
-            <div className="omnimux-social-field-group">
-              <label className="omnimux-social-field-label">{t('fieldProfile')}</label>
-              <DropdownSelect
-                value={profileId}
-                options={profileOptions}
-                onChange={setProfileId}
-                aria-label={t('fieldProfile')}
-              />
-            </div>
             {mode === 'manual' && (
               <div className="omnimux-social-field-group">
                 <label className="omnimux-social-field-label">{t('fieldProxy')}</label>
@@ -205,15 +191,26 @@ export function AddAccountModal({
           </div>
         </details>
 
-        {mode === 'login' && loginWatcher.session && (
-          <div className="omnimux-social-list-row">
-            <span className="omnimux-social-subline">
-              {loginWatcher.session.account?.handle || loginWatcher.session.profileId}
-            </span>
-            <Badge variant={loginBadgeVariant(loginWatcher.session.status)}>
-              {t(statusKey)}
-            </Badge>
-          </div>
+        {mode === 'login' && loginSession && (
+          <>
+            <div className="omnimux-social-list-row">
+              <span className="omnimux-social-subline">
+                {loginSession.account?.handle || resolvePlatformInfo(loginSession.platform || platform).label}
+              </span>
+              <Badge variant={loginBadgeVariant(loginSession.status)}>
+                {t(statusKey)}
+              </Badge>
+            </div>
+            {showInlineReason && (
+              <div
+                className="omnimux-social-notice"
+                data-tone={loginSession.status === 'error' ? 'error' : undefined}
+                role={loginSession.status === 'error' ? 'alert' : 'status'}
+              >
+                <span>{loginSession.reason}</span>
+              </div>
+            )}
+          </>
         )}
       </div>
     </ModalDialog>

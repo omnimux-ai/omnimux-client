@@ -19,6 +19,18 @@ export function resolvePlatformInfo(platformId) {
 }
 
 /**
+ * Format proxy option display label without duplicating `:port` when already included in `name`.
+ */
+export function formatProxyOptionLabel(proxy) {
+  const name = String(proxy?.name || '').trim()
+  const host = String(proxy?.host || '').trim()
+  const port = proxy?.port != null && String(proxy.port).trim() ? String(proxy.port).trim() : ''
+  if (!name) return port ? `${host}:${port}` : host
+  if (!port || name.endsWith(`:${port}`)) return name
+  return `${name} (${host}:${port})`
+}
+
+/**
  * Geometric original vector glyphs keyed cleanly to canonical platform IDs.
  */
 export function PlatformGlyph({ platform, size = 14 }) {

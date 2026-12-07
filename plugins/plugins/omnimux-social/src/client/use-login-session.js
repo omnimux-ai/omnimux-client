@@ -20,10 +20,18 @@ export function loginBadgeVariant(status) {
   return 'info'
 }
 
-export function useLoginSession({ onCompleted, onError } = {}) {
+export function useLoginSession({
+  onCompleted,
+  onError,
+  pollIntervalMs = 900,
+  maxTransientErrors = 5,
+} = {}) {
   const [session, setSession] = useState(null)
   const [starting, setStarting] = useState(false)
   const timerRef = useRef(null)
+  const genRef = useRef(0)
+  const consecutiveErrorsRef = useRef(0)
+  const completedSessionIdRef = useRef(null)
   const sessionRef = useRef(null)
   const onCompletedRef = useRef(onCompleted)
   const onErrorRef = useRef(onError)
@@ -34,7 +42,7 @@ export function useLoginSession({ onCompleted, onError } = {}) {
 
   const stopPolling = useCallback(() => {
     if (timerRef.current) {
-      clearInterval(timerRef.current)
+      clearTimeout(timerRef.current)
       timerRef.current = null
     }
   }, [])
@@ -53,6 +61,9 @@ export function useLoginSession({ onCompleted, onError } = {}) {
 
   const reset = useCallback(({ cancelActive = false } = {}) => {
     stopPolling()
+    genRef.current += 1
+    consecutiveErrorsRef.current = 0
+    completedSessionIdRef.current = null
     const cur = sessionRef.current
     if (cancelActive && cur?.id && !TERMINAL_STATES.has(cur.status)) {
       void cancelById(cur.id)
@@ -61,59 +72,136 @@ export function useLoginSession({ onCompleted, onError } = {}) {
     setStarting(false)
   }, [cancelById, stopPolling])
 
-  const pollOnce = useCallback(async (sessionId) => {
+  const schedulePoll = useCallback((fn) => {
+    stopPolling()
+    timerRef.current = setTimeout(fn, pollIntervalMs)
+  }, [pollIntervalMs, stopPolling])
+
+  const pollOnce = useCallback(async (sessionId, gen) => {
+    if (gen !== genRef.current) return
     try {
       const res = await api.getLoginSession(sessionId)
+      if (gen !== genRef.current) return
+      consecutiveErrorsRef.current = 0
       const next = res?.session || null
-      if (!next) return
+      if (!next) {
+        schedulePoll(() => void pollOnce(sessionId, gen))
+        return
+      }
       setSession(next)
       if (TERMINAL_STATES.has(next.status)) {
         stopPolling()
         if (next.status === 'completed') {
-          onCompletedRef.current?.(next)
+          if (completedSessionIdRef.current !== next.id) {
+            completedSessionIdRef.current = next.id
+            onCompletedRef.current?.(next)
+          }
         } else if (next.status === 'error' && next.reason) {
           onErrorRef.current?.(next.reason)
         }
+        return
       }
+      schedulePoll(() => void pollOnce(sessionId, gen))
     } catch (err) {
+      if (gen !== genRef.current) return
+      const message = err instanceof Error ? err.message : String(err)
+      const isNotFound = err?.status === 404 || err?.code === 'not-found'
+      consecutiveErrorsRef.current += 1
+      if (!isNotFound && consecutiveErrorsRef.current < maxTransientErrors) {
+        schedulePoll(() => void pollOnce(sessionId, gen))
+        return
+      }
       stopPolling()
-      onErrorRef.current?.(err instanceof Error ? err.message : String(err))
+      setSession((cur) => (
+        cur && cur.id === sessionId && !TERMINAL_STATES.has(cur.status)
+          ? { ...cur, status: 'error', reason: message }
+          : cur
+      ))
+      onErrorRef.current?.(message)
     }
-  }, [stopPolling])
+  }, [maxTransientErrors, schedulePoll, stopPolling])
 
   const start = useCallback(async (payload) => {
     stopPolling()
+    const gen = ++genRef.current
+    consecutiveErrorsRef.current = 0
+    completedSessionIdRef.current = null
     setStarting(true)
     try {
       const res = await api.startAccountLogin(payload)
       const started = res?.session || null
+      if (gen !== genRef.current) {
+        if (started?.id && !TERMINAL_STATES.has(started.status)) {
+          void api.cancelLoginSession(started.id).catch(() => {})
+        }
+        return null
+      }
       setSession(started)
-      if (started?.id && !TERMINAL_STATES.has(started.status)) {
-        timerRef.current = setInterval(() => {
-          void pollOnce(started.id)
-        }, 900)
+      if (started?.id) {
+        if (!TERMINAL_STATES.has(started.status)) {
+          schedulePoll(() => void pollOnce(started.id, gen))
+        } else if (started.status === 'completed') {
+          if (completedSessionIdRef.current !== started.id) {
+            completedSessionIdRef.current = started.id
+            onCompletedRef.current?.(started)
+          }
+        } else if (started.status === 'error' && started.reason) {
+          onErrorRef.current?.(started.reason)
+        }
       }
       return started
     } catch (err) {
-      onErrorRef.current?.(err instanceof Error ? err.message : String(err))
+      if (gen === genRef.current) {
+        onErrorRef.current?.(err instanceof Error ? err.message : String(err))
+      }
       return null
     } finally {
-      setStarting(false)
+      if (gen === genRef.current) {
+        setStarting(false)
+      }
     }
-  }, [pollOnce, stopPolling])
+  }, [pollOnce, schedulePoll, stopPolling])
 
   const cancel = useCallback(async () => {
     stopPolling()
-    if (!session?.id) return
+    const gen = ++genRef.current
+    consecutiveErrorsRef.current = 0
+    const activeId = sessionRef.current?.id
+    if (!activeId) return
     try {
-      const res = await api.cancelLoginSession(session.id)
-      if (res?.session) setSession(res.session)
+      const res = await api.cancelLoginSession(activeId)
+      if (gen === genRef.current) {
+        if (res?.session) {
+          setSession(
+            TERMINAL_STATES.has(res.session.status)
+              ? res.session
+              : { ...res.session, status: 'cancelled' },
+          )
+        } else {
+          setSession((cur) => (
+            cur && cur.id === activeId && !TERMINAL_STATES.has(cur.status)
+              ? { ...cur, status: 'cancelled' }
+              : cur
+          ))
+        }
+      }
     } catch (err) {
-      onErrorRef.current?.(err instanceof Error ? err.message : String(err))
+      if (gen === genRef.current) {
+        const message = err instanceof Error ? err.message : String(err)
+        setSession((cur) => (
+          cur && cur.id === activeId && !TERMINAL_STATES.has(cur.status)
+            ? { ...cur, status: 'error', reason: message }
+            : cur
+        ))
+        onErrorRef.current?.(message)
+      }
     }
-  }, [session?.id, stopPolling])
+  }, [stopPolling])
 
-  useEffect(() => () => stopPolling(), [stopPolling])
+  useEffect(() => () => {
+    genRef.current += 1
+    stopPolling()
+  }, [stopPolling])
 
   return {
     session,

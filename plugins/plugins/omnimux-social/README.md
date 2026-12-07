@@ -4,7 +4,7 @@ OmniMux 统一社媒运营插件，覆盖 10 大主流平台（TikTok、X、YouT
 
 ## 核心设计原则
 
-- **账号为一等实体与登录自动导入**：支持在真实隔离指纹容器内完成登录授权后自动采集平台标识并入库、支持 `forceReauth` 清 Cookie 重登与 `finally` 优雅关窗（`profile.stop`）；修改 `agent_usable` 与 `manualOverride` 永久仅限 UI。
+- **账号为一等实体、1:1 浏览器环境与登录自动导入**：新建与登录导入采用 1:1 隐式专属浏览器环境（支持运行态就绪时自动创建与代理变更同步），完成登录授权后自动采集平台标识并入库、支持 `forceReauth` 清 Cookie 重登与 `finally` 优雅关窗（`profile.stop`），取消或失败的新号登录自动清理孤立环境，删除账号（单删与批量）同步停用、移入回收站并永久清理未共享的专属浏览器环境；修改 `agent_usable` 与 `manualOverride` 永久仅限 UI。
 - **10 平台干净隔离 CDP 发布**：内置零 `Runtime.enable` 的本地 loopback CDP 会话层，支持 `background: true` 后台焦点模拟静默发布、非公开可见性发布前强校验、单次提交守卫与 `uncertain` 锁。
 - **浏览器账号内本地数据采集与分析（`数据分析` 工作区）**：无需外部云端 API，在隔离浏览器已登录会话内通过 `Network` 响应截获、SSR 解析与 DOM 兜底采集 10 平台已发布作品及粉丝快照，按日落盘提供 KPI、趋势图表、热力图、粉丝演化与 CSV 导出，支持手动同步与发布后自动补采。
 - **跨平台驱动抽象（2A）**：通过 `src/engine/driver.js` 隔离平台差异，P0 接入基于 [aronhy/pibrowse](https://github.com/aronhy/pibrowse) `v0.5.5` 的 `PiBrowseDriver`，支持四级只读二进制自动发现（用户显式配置 -> 受管安装目录 -> `$DSH_HOME/omnimux/pibrowse` 历史二进制 -> 本机 PiBrowse/Fury 应用包）、打开工作台自动拉起 Sidecar 与单飞 `ensure_ready` 一键/按需安装。

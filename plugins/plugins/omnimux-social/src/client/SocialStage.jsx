@@ -227,7 +227,6 @@ export function SocialStage({ t, stage, store, visible = true }) {
               overview={overview}
               accounts={accounts}
               groups={groups}
-              profiles={profiles}
               proxies={proxies}
               t={t}
               notify={notify}

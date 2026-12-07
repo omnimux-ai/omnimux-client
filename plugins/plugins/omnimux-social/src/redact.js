@@ -59,7 +59,7 @@ const SECRET_KEY_NAMES = new Set([
 ])
 
 export const SECRET_VALUE_PATTERN =
-  /sk-[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._~+/=-]{8,}|\b(?:https?|socks5h?|socks4a?):\/\/[^/\s:@"'`]+:(?!\*\*\*@)[^/\s@"'`]+@|(?:password|passwd|access_token|refresh_token|session_token|lock_token|rotate_url|api[_-]?key|client_secret|authorization|profile_key|cookie_key|org_root_key|private_key)\s*["']?\s*[:=]\s*["']?(?!\[REDACTED\])[A-Za-z0-9+/=._:-]{6,}/i
+  /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._~+/=-]{8,}|\b(?:https?|socks5h?|socks4a?):\/\/[^/\s:@"'`]+:(?!\*\*\*@)[^/\s@"'`]+@|(?:password|passwd|access_token|refresh_token|session_token|lock_token|rotate_url|api[_-]?key|client_secret|authorization|profile_key|cookie_key|org_root_key|private_key)\s*["']?\s*[:=]\s*["']?(?!\[REDACTED\])[A-Za-z0-9+/=._:-]{6,}/i
 
 /**
  * Recursively convert any value into lossless JSON (zero `undefined` properties,

@@ -465,8 +465,8 @@ superseded_by: null
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
-| 查询 10 平台社媒账号实体、绑定容器、代理出口与一致性评级 | 账号矩阵列表 / `GET /omnimux/social/accounts` | `social_accounts_list` | L2 | `Implemented` | 否 |
-| 新建/更新 10 平台账号、绑定容器、交互登录自动导入/强制重登并自动关窗（`start_login`/`login_status`/`cancel_login`）、启停浏览窗（`launch_browser` 默认打开账号主页并支持可选 `url`）、单/批量代理测活（`check_network`）及多账号批量操作（`batch`）或归档删除 | 账号弹窗、详情抽屉、多选悬浮批量栏 / `{GET,POST,PATCH,DELETE} /omnimux/social/accounts*`、`POST /omnimux/social/accounts/batch` | `social_accounts_manage` | L1 | `Implemented` | 条件 (`action=delete` 或 `batchAction=delete` 需 `confirm: true`) |
+| 查询 10 平台社媒账号实体、绑定浏览器环境、代理出口与一致性评级 | 账号矩阵列表 / `GET /omnimux/social/accounts` | `social_accounts_list` | L2 | `Implemented` | 否 |
+| 新建（运行态就绪时自动分配 1:1 浏览器环境）/更新（同步代理到专属环境）10 平台账号、初始化环境、交互登录自动导入/强制重登并自动关窗（`start_login`/`login_status`/`cancel_login`）、启停浏览窗（`launch_browser` 默认打开账号主页并支持可选 `url`）、单/批量代理测活（`check_network`）及多账号批量操作（`batch`）或归档删除（同步永久清理未被他号共享的专属浏览器环境） | 账号弹窗、详情抽屉、多选悬浮批量栏 / `{GET,POST,PATCH,DELETE} /omnimux/social/accounts*`、`POST /omnimux/social/accounts/batch` | `social_accounts_manage` | L1 | `Implemented` | 条件 (`action=delete` 或 `batchAction=delete` 需 `confirm: true`) |
 | 静态校验账号与代理出口的时区、语言一致性和同平台共享出口密度 | 矩阵预检与详情抽屉 / `POST /omnimux/social/accounts/consistency` | `social_consistency_check` | L2 | `Implemented` | 否 |
 | 查询浏览器驱动兼容态、Sidecar、Chromium Core、Widevine、MCP 与账号/团队总览 | 运行环境总览 / `GET /omnimux/social/overview` | `social_runtime_status` | L2 | `Implemented` | 否 |
 | 启停/自动就绪（`ensure_ready`）Sidecar、按需安装组件、管理指纹容器、代理测活/换 IP、规则与扩展镜像 | 运行环境管理卡片 / `POST /omnimux/social/{runtime,profiles,proxies,blocklists,extensions}` | `social_runtime_manage` | L1 | `Implemented` | 条件 (`clear_cache`/`purge`/`delete_proxy`/`delete_blocklist`/`remove_extension` 需 `confirm: true`) |
