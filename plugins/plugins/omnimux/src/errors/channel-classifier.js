@@ -21,7 +21,7 @@ const GROUP_SWITCH_PATTERNS = [
   /model[_\s-]*not[_\s-]*found/i,
 ]
 
-const ERROR_FIELDS = ['code', 'error', 'body', 'data', 'message', 'detail', 'details', 'cause', 'type']
+const ERROR_FIELDS = ['code', 'error', 'body', 'data', 'message', 'detail', 'details', 'cause', 'type', 'fail_reason', 'failure_reason']
 
 const EXPLICIT_USER_QUOTA_CODES = new Set(['QUOTA', 'quota-exceeded', 'insufficient_user_quota'])
 const EXPLICIT_USER_QUOTA_TEXT_RE = /预扣费额度失败|用户额度不足|insufficient[\s_-]+user[\s_-]+(?:quota|balance|credits?)/i
@@ -57,6 +57,8 @@ const GATEWAY_OR_GENERIC_ERROR_TYPES = new Set([
   'unknown_error',
 ])
 
+const NON_VENDOR_TYPE_FRAGMENT_RE = /(?:^|[_-])(?:user|wallet|credits?|quota|balance|account|billing|payment|omnimux|new[_-]?api|one[_-]?api|rix[_-]?api|file[_-]?download|invalid|auth|authentication|permission|rate[_-]?limit|request|server|internal|timeout|conflict|not[_-]?found|bad[_-]?request|service[_-]?unavailable|validation|unknown|tokens?|moderation|policy|content|safety|media)(?:[_-]|$)/i
+
 const UPSTREAM_CHANNEL_ORIGIN_CODES = new Set([
   'upstream_error',
   'channel_error',
@@ -72,20 +74,58 @@ const UPSTREAM_CHANNEL_ORIGIN_CODES = new Set([
   'arrearage',
 ])
 
-const GENERIC_BALANCE_OR_QUOTA_RE = /insufficient[\s_-]+(?:quota|balance|credits?)|(?:quota|usage[\s_-]+limit)[\s_-]+(?:exceeded|exhausted|reached)|exceeded[\s_-]+current[\s_-]+quota|(?:balance|credits?)[\s_-]+(?:exhausted|depleted)|(?:arrears|arrearage|accountoverdueerror|欠费|余额不足)/i
-const UPSTREAM_ORIGIN_TEXT_RE = /\[token_id=\d+\]|bad response status code\s+\d+|\b(?:AccountOverdueError|Arrearage)\b|(?:upstream|provider|vendor|channel|relay|上游|渠道)[\s:_-]+.*?(?:insufficient[\s_-]+(?:quota|balance|credits?)|(?:quota|balance|credits?)[\s_-]+(?:exceeded|exhausted|depleted)|欠费|余额不足)/i
+const GENERIC_BALANCE_OR_QUOTA_RE = /insufficient[\s_-]+(?:quota|balance|credits?)|(?:quota|usage[\s_-]+limit)[\s_-]+(?:exceeded|exhausted|reached)|exceeded[\s_-]+current[\s_-]+quota|(?:balance|credits?)[\s_-]+(?:exhausted|depleted)|(?:arrears|arrearage|accountoverdueerror|欠费|余额不足|额度不足|额度耗尽)/i
+const UPSTREAM_ORIGIN_TEXT_RE = /\[token_id=\d+\]|bad response status code\s+\d+|\b(?:AccountOverdueError|Arrearage)\b|(?:(?:upstream|provider|vendor|channel|relay)[\s:_-]+|(?:上游|渠道)[\s:_-]*).*?(?:insufficient[\s_-]+(?:quota|balance|credits?)|(?:quota|balance|credits?)[\s_-]+(?:exceeded|exhausted|depleted)|欠费|余额不足|额度不足|额度耗尽)/i
 
-function parseEmbeddedJson(value) {
+/**
+ * Extract an embedded JSON object or array from a diagnostic string, tolerating
+ * leading prefixes (e.g. `[omnimux:ADAPTER_FAILED] ...: {...}`, `[402] {...}`)
+ * and trailing diagnostic suffixes (e.g. `{...} (request id: 123)`).
+ * @param {unknown} value
+ * @returns {unknown}
+ */
+export function parseEmbeddedJson(value) {
   if (typeof value !== 'string') return null
   const text = value.trim()
   if (!text) return null
   if (text[0] === '{' || text[0] === '[') {
-    try { return JSON.parse(text) } catch { return null }
+    try { return JSON.parse(text) } catch { /* scan embedded object candidates below */ }
   }
-  const brace = text.indexOf('{')
-  const end = text.lastIndexOf('}')
-  if (brace > 0 && end > brace) {
-    try { return JSON.parse(text.slice(brace, end + 1)) } catch { return null }
+  let attempts = 0
+  let start = text.indexOf('{')
+  while (start !== -1 && attempts < 16) {
+    attempts += 1
+    let depth = 0
+    let inString = false
+    let escaped = false
+    for (let i = start; i < text.length; i += 1) {
+      const ch = text[i]
+      if (inString) {
+        if (escaped) {
+          escaped = false
+        } else if (ch === '\\') {
+          escaped = true
+        } else if (ch === '"') {
+          inString = false
+        }
+        continue
+      }
+      if (ch === '"') {
+        inString = true
+      } else if (ch === '{') {
+        depth += 1
+      } else if (ch === '}') {
+        depth -= 1
+        if (depth === 0) {
+          try {
+            return JSON.parse(text.slice(start, i + 1))
+          } catch {
+            break
+          }
+        }
+      }
+    }
+    start = text.indexOf('{', start + 1)
   }
   return null
 }
@@ -94,28 +134,37 @@ function isUpstreamVendorErrorType(value) {
   if (typeof value !== 'string') return false
   const normalized = value.trim().toLowerCase()
   if (!normalized || GATEWAY_OR_GENERIC_ERROR_TYPES.has(normalized)) return false
-  return /^(?:[a-z0-9][a-z0-9_-]*_error|upstream(?:[._-].+)?)$/.test(normalized)
+  if (/^(?:upstream|provider|vendor|channel|relay|shell_api)(?:[._-].+)?$/.test(normalized)) return true
+  if (!/^[a-z0-9][a-z0-9_-]*_error$/.test(normalized)) return false
+  return !NON_VENDOR_TYPE_FRAGMENT_RE.test(normalized)
+}
+
+function extractStatus(value, seen = new Set(), depth = 0) {
+  if (!value || typeof value !== 'object' || depth > 6 || seen.has(value)) return undefined
+  seen.add(value)
+  const rec = /** @type {{ status?: unknown, cause?: unknown, error?: unknown }} */ (value)
+  return Number(rec.status) || extractStatus(rec.cause, seen, depth + 1) || extractStatus(rec.error, seen, depth + 1)
 }
 
 function collectQuotaOriginSignals(value) {
   const signals = { explicitUserQuota: false, upstreamOrigin: false, balanceOrQuota: false }
   const seen = new Set()
 
-  function inspect(entry, depth = 0, parentKey = '') {
+  function inspect(entry, depth = 0) {
     if (entry == null || depth > 8) return
     if (typeof entry === 'string') {
-      if (parentKey !== 'reason' && EXPLICIT_USER_QUOTA_CODES.has(entry.trim())) signals.explicitUserQuota = true
+      if (EXPLICIT_USER_QUOTA_CODES.has(entry.trim())) signals.explicitUserQuota = true
       if (EXPLICIT_USER_QUOTA_TEXT_RE.test(entry)) signals.explicitUserQuota = true
       if (UPSTREAM_ORIGIN_TEXT_RE.test(entry)) signals.upstreamOrigin = true
       if (GENERIC_BALANCE_OR_QUOTA_RE.test(entry)) signals.balanceOrQuota = true
       const parsed = parseEmbeddedJson(entry)
-      if (parsed) inspect(parsed, depth + 1, parentKey)
+      if (parsed) inspect(parsed, depth + 1)
       return
     }
     if (typeof entry !== 'object' || seen.has(entry)) return
     seen.add(entry)
     if (Array.isArray(entry)) {
-      for (const item of entry) inspect(item, depth + 1, parentKey)
+      for (const item of entry) inspect(item, depth + 1)
       return
     }
     if (entry instanceof Error) {
@@ -127,16 +176,16 @@ function collectQuotaOriginSignals(value) {
     if (isUpstreamVendorErrorType(rec.type)) signals.upstreamOrigin = true
     if (typeof rec.code === 'string') {
       const code = rec.code.trim()
-      if (parentKey !== 'reason' && EXPLICIT_USER_QUOTA_CODES.has(code)) signals.explicitUserQuota = true
+      if (EXPLICIT_USER_QUOTA_CODES.has(code)) signals.explicitUserQuota = true
       if (UPSTREAM_CHANNEL_ORIGIN_CODES.has(code.toLowerCase())) signals.upstreamOrigin = true
     }
     for (const key of ERROR_FIELDS) {
       if (!(key in rec)) continue
       const child = rec[key]
-      if ((key === 'code' || key === 'error') && typeof child === 'string' && parentKey !== 'reason') {
+      if ((key === 'code' || key === 'error') && typeof child === 'string') {
         if (EXPLICIT_USER_QUOTA_CODES.has(child.trim())) signals.explicitUserQuota = true
       }
-      inspect(child, depth + 1, key)
+      inspect(child, depth + 1)
     }
   }
 
@@ -164,7 +213,8 @@ export function hasExplicitUserQuotaEvidence(value) {
 export function hasUpstreamChannelQuotaEvidence(value, { status } = {}) {
   const signals = collectQuotaOriginSignals(value)
   if (signals.explicitUserQuota || !signals.upstreamOrigin) return false
-  return Number(status) === 402 || signals.balanceOrQuota
+  const effectiveStatus = Number(status) || extractStatus(value) || undefined
+  return effectiveStatus === 402 || signals.balanceOrQuota
 }
 
 /**

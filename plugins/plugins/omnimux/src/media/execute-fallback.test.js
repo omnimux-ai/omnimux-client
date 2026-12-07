@@ -247,4 +247,31 @@ test('upstream vendor balance exhaustion maps to sanitized CHANNEL_UNAVAILABLE o
   const result = await executeOmnimuxMedia('image', multiGroupInput)
   assert.equal(result.mode, 'live')
   assert.equal(calls, 2)
+
+  // Vendor 402 with generic 'payment required' text must sanitize & fail over cleanly too.
+  let generic402Calls = 0
+  const vendorPaymentReqInput = inputFor(t, {
+    group: 'economy',
+    allowedGroups: ['economy', 'standard'],
+    runtime: {
+      execute: async () => {
+        if (++generic402Calls === 1) {
+          throw Object.assign(
+            new Error('Adapter openai-compatible failed'),
+            {
+              code: 'ADAPTER_FAILED',
+              cause: Object.assign(
+                new Error(JSON.stringify({ error: { type: 'apimart_error', message: 'payment required' } })),
+                { status: 402 },
+              ),
+            },
+          )
+        }
+        return output()
+      },
+    },
+  })
+  const failoverRes = await executeOmnimuxMedia('image', vendorPaymentReqInput)
+  assert.equal(failoverRes.mode, 'live')
+  assert.equal(generic402Calls, 2)
 })

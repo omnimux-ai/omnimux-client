@@ -106,6 +106,78 @@ test('property: upstream vendor channel balance errors classify as channel-unava
   assert.equal(classifyQuotaFailure({
     prompt: JSON.stringify({ error: { type: 'apimart_error', message: '[token_id=12345] insufficient balance' } }),
   }).kind, 'other')
+  assert.equal(hasQuotaEvidence({
+    prompt: JSON.stringify({ error: { type: 'apimart_error', message: '[token_id=12345] insufficient balance' } }),
+  }), false)
+  assert.equal(classifyQuotaFailure({ body: { prompt: 'insufficient balance' } }).kind, 'other')
+  assert.equal(hasQuotaEvidence({ body: { prompt: 'insufficient_user_quota' } }), false)
+
+  // Prefixed and suffixed embedded JSON strings ([omnimux:ADAPTER_FAILED], [402], {...} (request id: ...)).
+  for (const wrappedJsonInput of [
+    { error: Object.assign(new Error(`[omnimux:ADAPTER_FAILED] Adapter openai-compatible failed: ${JSON.stringify({ error: { code: '', message: 'insufficient balance', type: 'apimart_error' } })}`), { code: 'ADAPTER_FAILED' }) },
+    { body: `[402] ${JSON.stringify({ error: { code: '', message: 'insufficient balance', type: 'apimart_error' } })}` },
+    { body: `${JSON.stringify({ error: { code: '', message: 'insufficient balance', type: 'apimart_error' } })} (request id: req-test-suffix)` },
+  ]) {
+    assert.equal(hasQuotaEvidence(wrappedJsonInput), false)
+    assert.equal(classifyQuotaFailure(wrappedJsonInput).kind, 'channel-unavailable')
+  }
+
+  // Gateway poll envelopes carrying fail_reason / failure_reason (shallow and nested data).
+  for (const pollFailure of [
+    { body: { status: 'failed', fail_reason: '[token_id=12345] insufficient balance' } },
+    { body: { status: 'failed', failure_reason: '[token_id=12345] insufficient balance' } },
+    { body: { status: 'failed', data: { fail_reason: JSON.stringify({ error: { type: 'apimart_error', message: 'insufficient balance' } }) } } },
+  ]) {
+    assert.equal(hasQuotaEvidence(pollFailure), false)
+    assert.equal(classifyQuotaFailure(pollFailure).kind, 'channel-unavailable')
+  }
+
+  // Unspaced Chinese upstream balance phrasing still differentiates upstream vs user quota.
+  for (const zhUpstream of [
+    { status: 402, body: { error: { message: '上游余额不足' } } },
+    { body: { error: { message: '渠道余额不足，请切换渠道' } } },
+    { body: { error: { message: '上游供应商欠费' } } },
+  ]) {
+    assert.equal(hasQuotaEvidence(zhUpstream), false)
+    assert.equal(classifyQuotaFailure(zhUpstream).kind, 'channel-unavailable')
+  }
+
+  // Non-vendor user/account/wallet/internal *_error types under HTTP 402 must NEVER be mislabeled as upstream channel failures.
+  for (const nonVendorType of [
+    'user_balance_error',
+    'account_quota_error',
+    'insufficient_credits_error',
+    'wallet_error',
+    'omnimux_quota_error',
+    'file_download_error',
+  ]) {
+    assert.equal(classifyQuotaFailure({
+      status: 402,
+      body: { error: { type: nonVendorType, message: 'payment required' } },
+    }).kind, 'quota-exceeded', `non-vendor 402 type=${nonVendorType} must stay quota-exceeded`)
+  }
+  for (const nonBalanceNonQuotaType of [
+    'user_balance_error',
+    'account_quota_error',
+    'wallet_error',
+    'omnimux_quota_error',
+    'file_download_error',
+  ]) {
+    assert.equal(classifyQuotaFailure({
+      status: 400,
+      body: { error: { type: nonBalanceNonQuotaType, message: 'request failed' } },
+    }).kind, 'other', `non-vendor 400 non-balance type=${nonBalanceNonQuotaType} must stay other`)
+  }
+  assert.equal(classifyQuotaFailure({
+    status: 400,
+    body: { error: { type: 'insufficient_credits_error', message: 'request failed' } },
+  }).kind, 'quota-exceeded')
+
+  // Vendor 402 with generic 'payment required' text (no balance wording) still classifies as channel-unavailable.
+  assert.equal(classifyQuotaFailure({
+    status: 402,
+    body: { error: { type: 'apimart_error', message: 'payment required' } },
+  }).kind, 'channel-unavailable')
 
   const cyclic = { error: { type: 'apimart_error', message: '[token_id=12345] insufficient balance' } }
   cyclic.cause = cyclic

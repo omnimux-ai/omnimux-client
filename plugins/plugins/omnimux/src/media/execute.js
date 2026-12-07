@@ -764,11 +764,15 @@ export async function executeOmnimuxMedia(capability, input) {
       // "model not found" tells the alias nothing new, so it keeps the narrow
       // channel-evidence rule.
       const channelUnavailable = unwrapped?.code === 'CHANNEL_UNAVAILABLE'
+        || classified.kind === 'channel-unavailable'
         || (isChannelRouting ? hasGroupFailoverEvidence(unwrapped) : hasChannelEvidence(unwrapped))
       if (channelUnavailable && classified.kind === 'needs-omnimux') {
         throw enrichFailure(new OmnimuxError(classified.code, classified.message), failOverrides)
       }
       if (channelUnavailable && !submitted && !input.signal?.aborted && attempt + 1 < candidates.length) continue
+      if (classified.kind === 'channel-unavailable' && unwrapped?.code !== 'CHANNEL_UNAVAILABLE') {
+        throw enrichFailure(new OmnimuxError(classified.code, classified.message), failOverrides)
+      }
       throw enrichFailure(unwrapped, failOverrides)
     }
   }

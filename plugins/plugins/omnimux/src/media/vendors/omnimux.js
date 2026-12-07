@@ -341,7 +341,7 @@ const FAILURE_HINTS = Object.freeze([
     hint: '内容未通过审核，请调整提示词或更换参考图',
   },
   {
-    match: /\[token_id=\d+\].*(?:insufficient|balance|quota|arrears|欠费|余额)|(?:upstream|provider|vendor|channel|apimart|上游|渠道).*(?:insufficient|balance|quota|arrears|欠费|余额)/i,
+    match: /\[token_id=\d+\].*(?:insufficient|balance|quota|credits?|arrears|arrearage|accountoverdueerror|欠费|余额|额度)|(?:upstream|provider|vendor|channel|apimart|上游|渠道).*(?:insufficient|balance|quota|credits?|arrears|arrearage|accountoverdueerror|欠费|余额|额度)|\b(?:AccountOverdueError|Arrearage)\b/i,
     hint: '当前模型上游渠道额度异常，请更换模型或渠道分组重试',
   },
   {

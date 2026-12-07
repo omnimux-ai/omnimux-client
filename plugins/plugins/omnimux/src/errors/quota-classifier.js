@@ -4,6 +4,7 @@ import {
   classifyChannelFailure,
   hasExplicitUserQuotaEvidence,
   hasUpstreamChannelQuotaEvidence,
+  parseEmbeddedJson,
 } from './channel-classifier.js'
 
 export const QUOTA_EXCEEDED_CODE = 'quota-exceeded'
@@ -19,18 +20,7 @@ const QUOTA_PATTERNS = [
 const AUTH_CODES = new Set(['needs-omnimux'])
 
 function parseJson(value) {
-  if (typeof value !== 'string') return value
-  const text = value.trim()
-  if (!text) return value
-  if (text[0] === '{' || text[0] === '[') {
-    try { return JSON.parse(text) } catch { return value }
-  }
-  const brace = text.indexOf('{')
-  const end = text.lastIndexOf('}')
-  if (brace > 0 && end > brace) {
-    try { return JSON.parse(text.slice(brace, end + 1)) } catch { return value }
-  }
-  return value
+  return typeof value === 'string' ? (parseEmbeddedJson(value) ?? value) : value
 }
 
 function walk(value, seen = new Set(), depth = 0) {
@@ -42,7 +32,7 @@ function walk(value, seen = new Set(), depth = 0) {
   seen.add(value)
   const record = /** @type {Record<string, unknown>} */ (value)
   const out = []
-  for (const key of ['code', 'error', 'data', 'message', 'detail', 'details', 'cause', 'type']) {
+  for (const key of ['code', 'error', 'body', 'data', 'message', 'detail', 'details', 'cause', 'type', 'fail_reason', 'failure_reason']) {
     if (key in record) out.push(...walk(record[key], seen, depth + 1))
   }
   return out
@@ -61,8 +51,9 @@ export function hasQuotaEvidence(value) {
     seen.add(current)
     if (current instanceof Error && QUOTA_PATTERNS.some((pattern) => pattern.test(current.message))) return true
     for (const [key, child] of Object.entries(current)) {
+      if (key === 'reason' || key === 'prompt') continue
       if ((key === 'code' || key === 'error') && (child === 'QUOTA' || child === 'quota-exceeded' || child === 'insufficient_user_quota')) return true
-      if (key !== 'reason' && inspect(child, seen, depth + 1)) return true
+      if (inspect(child, seen, depth + 1)) return true
     }
     return false
   }

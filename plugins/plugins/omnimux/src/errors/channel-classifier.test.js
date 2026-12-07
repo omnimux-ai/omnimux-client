@@ -82,18 +82,26 @@ test('unrelated errors retain their existing identity and adapter details', () =
 
 test('upstream vendor balance exhaustion wrapped in ADAPTER_FAILED maps to sanitized CHANNEL_UNAVAILABLE while non-balance validation stays untouched', () => {
   const upstreamRaw = 'Adapter openai-compatible failed: {"error":{"code":"","message":"[token_id=12345] insufficient balance (current: 0.04 USD, required: 0.05 USD). Please top up to continue","param":"","type":"apimart_error"}}'
-  const wrapped = Object.assign(new Error(upstreamRaw), { code: 'ADAPTER_FAILED' })
-  assert.equal(hasChannelEvidence(wrapped), true)
-  assert.equal(hasGroupFailoverEvidence(wrapped), true)
-  const classified = classifyChannelFailure(wrapped)
-  assert.equal(classified.kind, 'channel-unavailable')
-  assert.equal(classified.code, 'CHANNEL_UNAVAILABLE')
-  assert.equal(classified.message, SAFE_CHANNEL_MESSAGE)
-  const unwrapped = unwrapAdapterError(wrapped)
-  assert.ok(unwrapped instanceof OmnimuxError)
-  assert.equal(unwrapped.code, 'CHANNEL_UNAVAILABLE')
-  assert.equal(unwrapped.message, SAFE_CHANNEL_MESSAGE)
-  assert.doesNotMatch(JSON.stringify(unwrapped), /apimart_error|token_id|12345|0\.04 USD/)
+  const seamPrefixedRaw = `[omnimux:ADAPTER_FAILED] ${upstreamRaw} (request id: req-test-123)`
+  for (const wrapped of [
+    Object.assign(new Error(upstreamRaw), { code: 'ADAPTER_FAILED' }),
+    Object.assign(new Error(seamPrefixedRaw), { code: 'ADAPTER_FAILED' }),
+    { status: 402, body: { error: { type: 'apimart_error', message: 'payment required' } } },
+  ]) {
+    assert.equal(hasChannelEvidence(wrapped), true)
+    assert.equal(hasGroupFailoverEvidence(wrapped), true)
+    const classified = classifyChannelFailure(wrapped)
+    assert.equal(classified.kind, 'channel-unavailable')
+    assert.equal(classified.code, 'CHANNEL_UNAVAILABLE')
+    assert.equal(classified.message, SAFE_CHANNEL_MESSAGE)
+    if (wrapped instanceof Error) {
+      const unwrapped = unwrapAdapterError(wrapped)
+      assert.ok(unwrapped instanceof OmnimuxError)
+      assert.equal(unwrapped.code, 'CHANNEL_UNAVAILABLE')
+      assert.equal(unwrapped.message, SAFE_CHANNEL_MESSAGE)
+      assert.doesNotMatch(JSON.stringify(unwrapped), /apimart_error|token_id|12345|0\.04 USD|req-test-123/)
+    }
+  }
 
   const nonBalanceVendor = Object.assign(
     new Error('Adapter openai-compatible failed: {"error":{"message":"invalid aspect ratio","type":"apimart_error"}}'),
