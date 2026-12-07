@@ -410,3 +410,77 @@ test('含原样保留的顶层断言 helper 时：完整归因迁移可通过，
     assert.equal(weakenExistingRes.violations[0].declarable, false)
   })
 })
+
+test('仅被具名用例调用的顶层纯断言 helper 原位改写须按调用方用例声明，逃逸/无主调用仍硬拒 (#773)', () => {
+  withFixtureRepo(repo => {
+    const baseSource = [
+      "import test from 'node:test'",
+      "import assert from 'node:assert/strict'",
+      'function check(v) { assert.equal(v, 1) }',
+      "test('case A', () => { check(1) })",
+      "test('case B', () => { check(1) })",
+    ].join('\n')
+
+    repo.write(TEST_FILE, baseSource)
+    const base = repo.commit('base sole-named-case helper with two callers')
+
+    // 1. 未声明时阻断，并精确点名两个调用方用例且允许声明
+    repo.write(TEST_FILE, baseSource.replace('v, 1', 'v, 2'))
+    repo.commit('rewrite helper assertion without declaration')
+    const undeclared = verifyTestStandardDeclarations({ root: repo.root, base })
+    assert.equal(undeclared.violations.length, 1)
+    assert.equal(undeclared.violations[0].declarable, true)
+    assert.deepEqual(undeclared.violations[0].missing, ['case A', 'case B'])
+
+    // 2. 只声明 case A 仍缺失 case B
+    repo.write(SPEC_FILE, `${SPEC_HEADER}\n## 旧标准变更\n\n- \`${TEST_FILE}\` :: \`case A\`\n  - 理由：只声明一个调用方。\n`)
+    repo.commit('declare only case A')
+    const partial = verifyTestStandardDeclarations({ root: repo.root, base })
+    assert.equal(partial.violations.length, 1)
+    assert.equal(partial.violations[0].declarable, true)
+    assert.deepEqual(partial.violations[0].missing, ['case B'])
+
+    // 3. 补全全部调用方具名声明后放行
+    repo.write(
+      SPEC_FILE,
+      `${SPEC_HEADER}\n## 旧标准变更\n\n- \`${TEST_FILE}\` :: \`case A\`\n- \`${TEST_FILE}\` :: \`case B\`\n  - 理由：需求更新契约期望值。\n`,
+    )
+    repo.commit('declare both calling cases')
+    assert.deepEqual(verifyTestStandardDeclarations({ root: repo.root, base }).violations, [])
+
+    // 4. 对抗：即使同时写了文件级 :: * 与具名声明，逃逸 / 无主调用 / 死 helper / 掏空 helper 一律硬拒（declarable: false）
+    const adversarialCases = [
+      [baseSource + '\nexport { check }', 'escaped helper'],
+      [baseSource + '\ncheck(0)', 'unattributed top-level caller'],
+      ["import test from 'node:test'\nimport assert from 'node:assert/strict'\nfunction check(v) { assert.equal(v, 1) }\n", 'dead helper'],
+    ]
+    for (const [advBefore, label] of adversarialCases) {
+      repo.write(TEST_FILE, advBefore)
+      repo.write(SPEC_FILE, SPEC_HEADER)
+      const advBase = repo.commit(`base for ${label}`)
+      repo.write(TEST_FILE, advBefore.replace('v, 1', 'v, 9'))
+      repo.write(
+        SPEC_FILE,
+        `${SPEC_HEADER}\n## 旧标准变更\n\n- \`${TEST_FILE}\` :: \`*\`\n- \`${TEST_FILE}\` :: \`case A\`\n- \`${TEST_FILE}\` :: \`case B\`\n  - 理由：试图声明。\n`,
+      )
+      repo.commit(`edit ${label} behind declarations`)
+      const advRes = verifyTestStandardDeclarations({ root: repo.root, base: advBase })
+      assert.equal(advRes.violations.length, 1, label)
+      assert.equal(advRes.violations[0].declarable, false, label)
+    }
+
+    // 掏空 helper 体也须硬拒
+    repo.write(TEST_FILE, baseSource)
+    repo.write(SPEC_FILE, SPEC_HEADER)
+    const emptyBase = repo.commit('base before emptying helper')
+    repo.write(TEST_FILE, baseSource.replace('assert.equal(v, 1)', ''))
+    repo.write(
+      SPEC_FILE,
+      `${SPEC_HEADER}\n## 旧标准变更\n\n- \`${TEST_FILE}\` :: \`*\`\n- \`${TEST_FILE}\` :: \`case A\`\n- \`${TEST_FILE}\` :: \`case B\`\n  - 理由：试图声明掏空 helper。\n`,
+    )
+    repo.commit('empty helper behind declarations')
+    const emptyRes = verifyTestStandardDeclarations({ root: repo.root, base: emptyBase })
+    assert.equal(emptyRes.violations.length, 1)
+    assert.equal(emptyRes.violations[0].declarable, false)
+  })
+})

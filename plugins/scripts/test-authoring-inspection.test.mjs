@@ -998,3 +998,162 @@ test('unchanged live-called top-level assertion helpers stay preserved across fu
     assert.equal(r.attributionMigration, false)
   }
 })
+
+// #773：仅被活跃具名用例调用的顶层纯断言 helper 在原位改写断言时，应把变更归因到调用方用例（`changedCases`）；
+// 一旦存在无主调用、逃逸、遮蔽、死代码/仅 skip 调用、空体删断言、跨用例补窟或混入无主削弱，仍硬拒（不可声明）。
+test('sole-named-case top-level assertion helpers attribute in-place edits to callers while escaping or unattributed paths remain non-declarable', () => {
+  // 1. 单个具名调用方（含 E2E 常见的顶层函数内嵌异步箭头体）→ 归因到该具名用例
+  const e2eBefore = [
+    "import test from 'node:test'",
+    "import assert from 'node:assert/strict'",
+    'async function driveBrowser(cfg) {',
+    '  const fn = async () => {',
+    "    assert.equal(readChip(), '音频 1')",
+    "    assert.match(readHidden(), /^aud:0$/)",
+    '  }',
+    '  return fn()',
+    '}',
+    "test('e2e case', async () => { await driveBrowser({}) })",
+  ].join('\n')
+  const e2eAfter = e2eBefore.replace("'音频 1'", "'音频 3'").replace('/^aud:0$/', '/^aud:2$/')
+  const singleRes = inspectTestStandardChange(e2eBefore, e2eAfter)
+  assert.equal(singleRes.allowed, false)
+  assert.equal(singleRes.reason, 'test-assertion-removed-or-rewritten')
+  assert.deepEqual(singleRes.changedCases, ['e2e case'])
+  assert.equal(singleRes.attributionMigration, false)
+
+  // 2. 多个具名调用方 → 归因到全部调用方用例（按名称排序）
+  const multiBefore = [
+    "import test from 'node:test'",
+    "import assert from 'node:assert/strict'",
+    'function check(v) { assert.equal(v, 1) }',
+    "test('case B', () => { check(1) })",
+    "test('case A', () => { check(1) })",
+  ].join('\n')
+  const multiRes = inspectTestStandardChange(multiBefore, multiBefore.replace('v, 1', 'v, 2'))
+  assert.equal(multiRes.allowed, false)
+  assert.equal(multiRes.reason, 'test-assertion-removed-or-rewritten')
+  assert.deepEqual(multiRes.changedCases, ['case A', 'case B'])
+  assert.equal(multiRes.attributionMigration, false)
+
+  // 3. 传递 helper 调用链（outerCheck -> innerCheck）：修改 innerCheck 或删除外层对 innerCheck 的调用均归因到 case A
+  const chainBefore = [
+    "import test from 'node:test'",
+    "import assert from 'node:assert/strict'",
+    'function innerCheck(v) { assert.equal(v, 1) }',
+    'function outerCheck(v) { assert.ok(v !== undefined); innerCheck(v) }',
+    "test('case A', () => { outerCheck(1) })",
+  ].join('\n')
+  const innerEdited = inspectTestStandardChange(chainBefore, chainBefore.replace('v, 1', 'v, 9'))
+  assert.equal(innerEdited.allowed, false)
+  assert.deepEqual(innerEdited.changedCases, ['case A'])
+  assert.equal(innerEdited.attributionMigration, false)
+
+  const droppedNested = inspectTestStandardChange(chainBefore, chainBefore.replace('; innerCheck(v)', ''))
+  assert.equal(droppedNested.allowed, false)
+  assert.deepEqual(droppedNested.changedCases, ['case A'])
+  assert.equal(droppedNested.attributionMigration, false)
+
+  // 4. helper 内纯新增断言（不删改旧断言）→ 放行
+  const singleHelper = [
+    "import test from 'node:test'",
+    "import assert from 'node:assert/strict'",
+    'function check(v) { assert.equal(v, 1) }',
+    "test('case A', () => { check(1) })",
+  ].join('\n')
+  const additiveInHelper = singleHelper.replace('assert.equal(v, 1)', 'assert.equal(v, 1); assert.ok(v > 0)')
+  assert.equal(inspectTestStandardChange(singleHelper, additiveInHelper).allowed, true)
+
+  // 5. 同文件存在未修改兄弟 helper 时，仅归因被改写 helper 的调用方
+  const twoHelpersBefore = [
+    "import test from 'node:test'",
+    "import assert from 'node:assert/strict'",
+    'function keepCheck(v) { assert.equal(v, 1) }',
+    'function editCheck(v) { assert.equal(v, 2) }',
+    "test('keep case', () => { keepCheck(1) })",
+    "test('edit case', () => { editCheck(2) })",
+  ].join('\n')
+  const siblingRes = inspectTestStandardChange(twoHelpersBefore, twoHelpersBefore.replace('v, 2', 'v, 3'))
+  assert.equal(siblingRes.allowed, false)
+  assert.deepEqual(siblingRes.changedCases, ['edit case'])
+
+  // 6-9 对抗组：以下场景一律保持 changedCases: [] 且 attributionMigration: false（不可放行）
+  const expectUnattributable = (before, after, label) => {
+    const res = inspectTestStandardChange(before, after)
+    assert.equal(res.allowed, false, `${label}: must stay denied`)
+    assert.equal(res.reason, 'test-assertion-removed-or-rewritten', label)
+    assert.deepEqual(res.changedCases, [], `${label}: must not expose changedCases`)
+    assert.equal(res.attributionMigration, false, `${label}: must not mark attributionMigration`)
+  }
+
+  // 6. 同时存在无主调用点（顶层调用 / 动态模板用例 / beforeEach 钩子，或在 after 中新增无主调用）
+  for (const [unattrCall, label, addedReason] of [
+    ['check(0)', 'top-level caller', 'test-assertion-removed-or-rewritten'],
+    ['for (const n of ["x"]) test(`dyn ${n}`, () => { check(n) })', 'dynamic template caller', 'dynamic-test-options-needs-review'],
+    ['beforeEach(() => { check(0) })', 'hook caller', 'test-assertion-removed-or-rewritten'],
+  ]) {
+    const b = `${singleHelper}\n${unattrCall}`
+    expectUnattributable(b, b.replace('v, 1', 'v, 9'), `pre-existing ${label}`)
+    const addedRes = inspectTestStandardChange(singleHelper, `${singleHelper.replace('v, 1', 'v, 9')}\n${unattrCall}`)
+    assert.equal(addedRes.allowed, false, `added ${label}: must stay denied`)
+    assert.equal(addedRes.reason, addedReason, `added ${label}`)
+    assert.deepEqual(addedRes.changedCases, [], `added ${label}: must not expose changedCases`)
+    assert.notEqual(addedRes.attributionMigration, true, `added ${label}: must not mark attributionMigration`)
+  }
+
+  // 7. helper 发生逃逸（export / 赋值别名 / 高阶函数传参 / 可选链调用，无论改前或改后）
+  for (const [escapeExpr, label] of [
+    ['export { check }', 'export specifier'],
+    ['const fn = check', 'value alias'],
+    ['[1].forEach(check)', 'callback argument'],
+    ["test('case opt', () => { check?.(1) })", 'optional chaining call'],
+  ]) {
+    const b = `${singleHelper}\n${escapeExpr}`
+    expectUnattributable(b, b.replace('v, 1', 'v, 9'), `pre-existing escape (${label})`)
+    expectUnattributable(singleHelper, `${singleHelper.replace('v, 1', 'v, 9')}\n${escapeExpr}`, `added escape (${label})`)
+  }
+
+  // 8. 死 helper / 仅在 skip 容器调用 / after 丢弃最后活跃调用方或移入既有 skip 容器
+  const deadBefore = "import test from 'node:test'\nimport assert from 'node:assert/strict'\nfunction check(v) { assert.equal(v, 1) }\n"
+  expectUnattributable(deadBefore, deadBefore.replace('v, 1', 'v, 9'), 'dead helper')
+  const skipOnlyBefore = `${deadBefore}test.skip('s', () => { check(1) })`
+  expectUnattributable(skipOnlyBefore, skipOnlyBefore.replace('v, 1', 'v, 9'), 'skip-only helper')
+  const beforeWithSkipShell = `${singleHelper}\ntest.skip('s', () => {})`
+  const movedToSkipAfter = `${deadBefore}test('case A', () => {})\ntest.skip('s', () => { check(1) })`.replace('v, 1', 'v, 9')
+  expectUnattributable(beforeWithSkipShell, movedToSkipAfter, 'moved caller into pre-existing test.skip')
+  const droppedLastCallerAfter = `${deadBefore}test('case A', () => {})`.replace('v, 1', 'v, 9')
+  expectUnattributable(singleHelper, droppedLastCallerAfter, 'dropped last live caller')
+
+  // 9. 掏空 helper 或重命名 helper 兼改写断言导致不再归属于原 topLevelHelperBodies
+  expectUnattributable(singleHelper, singleHelper.replace('assert.equal(v, 1)', ''), 'emptied helper')
+  expectUnattributable(
+    singleHelper,
+    singleHelper.replace(/\bcheck\b/g, 'checkRenamed').replace('v, 1', 'v, 9'),
+    'renamed helper with edited assertion',
+  )
+
+  // 10. 跨用例补窟对抗：削弱 check 的同时在无关用例 other 中补回同指纹断言，仍须命中 case A
+  const paddingBefore = `${singleHelper}\ntest('other', () => {})`
+  const paddingAfter = `${singleHelper.replace('v, 1', 'v, 9')}\ntest('other', () => { assert.equal(v, 1) })`
+  const paddingRes = inspectTestStandardChange(paddingBefore, paddingAfter)
+  assert.equal(paddingRes.allowed, false)
+  assert.deepEqual(paddingRes.changedCases, ['case A'])
+
+  // 11. 混入非 helper 无主断言删除时不可降级成仅具名声明
+  const mixedBefore = `${singleHelper}\nassert.equal(loose(), 1)`
+  const mixedAfter = singleHelper.replace('v, 1', 'v, 9')
+  expectUnattributable(mixedBefore, mixedAfter, 'mixed non-helper unattributed drop')
+
+  // 12. 传递链外层 helper 存在逃逸或无主调用时，编辑内层 helper 也必须硬拒
+  const escapedChain = `${chainBefore}\nexport { outerCheck }`
+  expectUnattributable(escapedChain, escapedChain.replace('v, 1', 'v, 9'), 'transitive escaped caller helper')
+  const unattrChain = `${chainBefore}\nouterCheck(0)`
+  expectUnattributable(unattrChain, unattrChain.replace('v, 1', 'v, 9'), 'transitive unattributed caller helper')
+
+  // 13. 编辑 helper 同时夹带执行风险/跳过选择器 → 不可声明风险原因且 changedCases 为空
+  const withEvalAfter = `${singleHelper.replace('v, 1', 'v, 9')}\ntest('evil', () => { eval(code) })`
+  const evalRes = inspectTestStandardChange(singleHelper, withEvalAfter)
+  assert.equal(evalRes.allowed, false)
+  assert.equal(evalRes.reason, 'dynamic-test-execution-needs-review')
+  assert.deepEqual(evalRes.changedCases, [])
+})
