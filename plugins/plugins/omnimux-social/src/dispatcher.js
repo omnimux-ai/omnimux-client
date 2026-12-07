@@ -5,6 +5,19 @@ import { SocialError } from './errors.js'
 import { redactAny } from './redact.js'
 import { resolveExitKey } from './risk/controller.js'
 
+const MAX_BATCH_ACCOUNTS = 100
+const NETWORK_PROBE_CONCURRENCY = 4
+const BATCH_ACCOUNT_ACTIONS = new Set([
+  'launch_browser',
+  'stop_browser',
+  'check_network',
+  'probe_login',
+  'check_consistency',
+  'archive',
+  'restore',
+  'delete',
+])
+
 function requireConfirm(confirm, actionLabel) {
   if (confirm !== true) {
     return {
@@ -14,6 +27,39 @@ function requireConfirm(confirm, actionLabel) {
     }
   }
   return null
+}
+
+function resolveAccountProxyId(acc, profiles = []) {
+  if (acc?.proxyId) return acc.proxyId
+  const profile = acc?.profileId ? profiles.find((p) => p && p.id === acc.profileId) || null : null
+  return profile?.proxy_id || profile?.proxy?.id || null
+}
+
+function extractNetworkProbeInfo(raw) {
+  const result = raw?.result && typeof raw.result === 'object' ? raw.result : raw && typeof raw === 'object' ? raw : {}
+  const ok = result.ok !== false && !result.error
+  const rawLatency = result.latency_ms ?? result.latencyMs
+  const latencyMs = typeof rawLatency === 'number' && Number.isFinite(rawLatency) ? Math.round(rawLatency) : null
+  return {
+    ok,
+    exitIp: result.ip || result.exit_ip || null,
+    exitCountry: result.country || result.country_code || null,
+    latencyMs,
+    error: ok ? null : String(result.error || result.message || 'Network check failed'),
+  }
+}
+
+async function mapWithConcurrency(items, concurrency, worker) {
+  const out = new Array(items.length)
+  let nextIdx = 0
+  const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (nextIdx < items.length) {
+      const idx = nextIdx++
+      out[idx] = await worker(items[idx], idx)
+    }
+  })
+  await Promise.all(runners)
+  return out
 }
 
 /**
@@ -84,8 +130,13 @@ export function createSocialDispatcher(deps) {
         profileName: profile?.name || null,
         profilePersona: profile?.persona_id || profile?.persona || null,
         profileRunning: Boolean(profile && (profile.running === true || profile.status === 'running')),
+        resolvedProxyId: proxyId,
         proxyLabel: proxy ? `${proxy.name || proxy.host}${proxy.last_country ? ` (${proxy.last_country})` : ''}` : null,
         proxyKind: proxy?.kind || proxy?.scheme || proxy?.protocol || null,
+        proxyLatencyMs: typeof proxy?.last_latency_ms === 'number' ? proxy.last_latency_ms : typeof proxy?.latency_ms === 'number' ? proxy.latency_ms : null,
+        proxyLastOk: typeof proxy?.last_ok === 'boolean' ? proxy.last_ok : typeof proxy?.ok === 'boolean' ? proxy.ok : null,
+        proxyLastError: proxy?.last_error || proxy?.error || null,
+        proxyCheckedAt: proxy?.last_checked_at || proxy?.checked_at || null,
         exitIp: proxy?.last_ip || null,
         exitCountry: proxy?.last_country || null,
         consistency,
@@ -272,6 +323,181 @@ export function createSocialDispatcher(deps) {
           })
         })
         return { ok: true, deleted: removed }
+      }
+      case 'check_network': {
+        const acc = await accountsStore.getById(params.accountId || params.id)
+        let proxyId = acc.proxyId || null
+        if (!proxyId && acc.profileId) {
+          const { profiles } = await safeLoadDriverContext()
+          proxyId = resolveAccountProxyId(acc, profiles)
+        }
+        if (!proxyId) {
+          return {
+            ok: true,
+            accountId: acc.id,
+            handle: acc.handle,
+            proxyId: null,
+            status: 'skipped',
+            reason: 'direct_connection',
+            exitIp: null,
+            exitCountry: null,
+            latencyMs: null,
+            error: null,
+          }
+        }
+        const raw = await driver.checkProxy({ proxyId, action: 'check', geoipPath: params.geoipPath })
+        const probe = extractNetworkProbeInfo(raw)
+        return {
+          ok: probe.ok,
+          accountId: acc.id,
+          handle: acc.handle,
+          proxyId,
+          status: probe.ok ? 'ok' : 'failed',
+          ...probe,
+        }
+      }
+      case 'batch': {
+        const batchAction = String(params.batchAction || '').trim()
+        if (!BATCH_ACCOUNT_ACTIONS.has(batchAction)) {
+          throw new SocialError(
+            'invalid-input',
+            `Unsupported batchAction "${batchAction}". Allowed: ${[...BATCH_ACCOUNT_ACTIONS].join(', ')}`,
+          )
+        }
+        const rawIds = Array.isArray(params.accountIds) ? params.accountIds : []
+        const seenIds = new Set()
+        const accountIds = []
+        for (const item of rawIds) {
+          const id = typeof item === 'string' ? item.trim() : ''
+          if (id && !seenIds.has(id)) {
+            seenIds.add(id)
+            accountIds.push(id)
+          }
+        }
+        if (accountIds.length === 0) {
+          throw new SocialError('invalid-input', 'accountIds must be a non-empty array of account IDs')
+        }
+        if (accountIds.length > MAX_BATCH_ACCOUNTS) {
+          throw new SocialError('invalid-input', `accountIds exceeds maximum batch size of ${MAX_BATCH_ACCOUNTS}`)
+        }
+        if (batchAction === 'delete') {
+          const guard = requireConfirm(params.confirm, 'batch_delete_accounts')
+          if (guard) return guard
+        }
+
+        let results
+        if (batchAction === 'check_network') {
+          const { profiles } = await safeLoadDriverContext()
+          const resolved = await Promise.all(
+            accountIds.map(async (accountId) => {
+              try {
+                const acc = await accountsStore.getById(accountId)
+                return { accountId, acc, proxyId: resolveAccountProxyId(acc, profiles), error: null }
+              } catch (err) {
+                return { accountId, acc: null, proxyId: null, error: err instanceof Error ? err.message : String(err) }
+              }
+            }),
+          )
+          const uniqueProxyIds = [...new Set(resolved.map((r) => r.proxyId).filter(Boolean))]
+          const proxyOutcomes = new Map()
+          await mapWithConcurrency(uniqueProxyIds, NETWORK_PROBE_CONCURRENCY, async (proxyId) => {
+            try {
+              const raw = await driver.checkProxy({ proxyId, action: 'check', geoipPath: params.geoipPath })
+              proxyOutcomes.set(proxyId, extractNetworkProbeInfo(raw))
+            } catch (err) {
+              proxyOutcomes.set(proxyId, {
+                ok: false,
+                exitIp: null,
+                exitCountry: null,
+                latencyMs: null,
+                error: err instanceof Error ? err.message : String(err),
+              })
+            }
+          })
+          results = resolved.map((entry) => {
+            if (entry.error || !entry.acc) {
+              return { accountId: entry.accountId, handle: null, proxyId: null, status: 'failed', ok: false, error: entry.error || 'Account not found' }
+            }
+            if (!entry.proxyId) {
+              return { accountId: entry.accountId, handle: entry.acc.handle, proxyId: null, status: 'skipped', ok: true, reason: 'direct_connection' }
+            }
+            const probe = proxyOutcomes.get(entry.proxyId)
+            return {
+              accountId: entry.accountId,
+              handle: entry.acc.handle,
+              proxyId: entry.proxyId,
+              status: probe.ok ? 'ok' : 'failed',
+              ...probe,
+            }
+          })
+        } else {
+          const profilesCtx = batchAction === 'stop_browser' ? await safeLoadDriverContext() : null
+          results = []
+          for (const accountId of accountIds) {
+            let acc = null
+            try {
+              acc = await accountsStore.getById(accountId)
+              if (batchAction === 'launch_browser' || batchAction === 'probe_login') {
+                if (!acc.profileId) {
+                  results.push({ accountId, handle: acc.handle, status: 'skipped', ok: true, reason: 'unassigned_profile' })
+                  continue
+                }
+                const res = await manageAccount(
+                  batchAction === 'launch_browser'
+                    ? { action: 'launch_browser', accountId, url: params.url, cdp: params.cdp }
+                    : { action: 'probe_login', accountId },
+                  { caller },
+                )
+                results.push({ accountId, handle: acc.handle, status: 'ok', ok: true, ...res })
+              } else if (batchAction === 'stop_browser') {
+                const profile = acc.profileId ? profilesCtx.profiles.find((p) => p && p.id === acc.profileId) || null : null
+                const isRunning = Boolean(profile && (profile.running === true || profile.status === 'running'))
+                if (!acc.profileId || !isRunning) {
+                  results.push({
+                    accountId,
+                    handle: acc.handle,
+                    status: 'skipped',
+                    ok: true,
+                    reason: !acc.profileId ? 'unassigned_profile' : 'not_running',
+                  })
+                  continue
+                }
+                const res = await manageAccount({ action: 'stop_browser', accountId }, { caller })
+                results.push({ accountId, handle: acc.handle, status: 'ok', ok: true, ...res })
+              } else if (batchAction === 'check_consistency') {
+                const res = await checkConsistency({ accountId })
+                results.push({ accountId, handle: acc.handle, status: 'ok', ok: true, ...res })
+              } else if (batchAction === 'archive' || batchAction === 'restore') {
+                const res = await manageAccount({ action: batchAction, accountId }, { caller })
+                results.push({ accountId, handle: acc.handle, status: 'ok', ok: true, ...res })
+              } else if (batchAction === 'delete') {
+                const res = await manageAccount({ action: 'delete', accountId, confirm: true }, { caller })
+                results.push({ accountId, handle: acc.handle, status: 'ok', ok: true, ...res })
+              }
+            } catch (err) {
+              results.push({
+                accountId,
+                handle: acc?.handle || null,
+                status: 'failed',
+                ok: false,
+                error: err instanceof Error ? err.message : String(err),
+              })
+            }
+          }
+        }
+
+        const succeeded = results.filter((r) => r.status === 'ok').length
+        const failed = results.filter((r) => r.status === 'failed').length
+        const skipped = results.filter((r) => r.status === 'skipped').length
+        return {
+          ok: failed === 0,
+          batchAction,
+          total: results.length,
+          succeeded,
+          failed,
+          skipped,
+          results,
+        }
       }
       default:
         throw new SocialError('invalid-input', `Unknown account action "${action}"`)

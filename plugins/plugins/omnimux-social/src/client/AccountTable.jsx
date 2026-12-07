@@ -1,4 +1,5 @@
 import { Badge, Button, DataTable } from 'dsh-ui-kit'
+import { SelectionCheckbox } from './AccountCard.jsx'
 import { PlatformGlyph, resolvePlatformInfo } from './platforms.js'
 
 function loginBadgeVariant(state) {
@@ -32,21 +33,49 @@ export function AccountTable({
   accounts,
   t,
   busyId,
+  selectedIds,
+  allSelected = false,
+  someSelected = false,
   onSelect,
+  onToggleSelect,
+  onToggleSelectAll,
   onToggleAgent,
   onLaunchBrowser,
 }) {
   const columns = [
     {
       id: 'handle',
-      header: t('colAccount'),
-      cell: ({ row }) => (
-        <Button variant="ghost" size="sm" onClick={() => onSelect(row)}>
-          <PlatformGlyph platform={row.platform} size={14} />
-          <span>{row.handle}</span>
-          <span className="omnimux-social-muted-tag">{resolvePlatformInfo(row.platform).label}</span>
-        </Button>
-      ),
+      header: onToggleSelectAll ? (
+        <div className="omnimux-social-table-acc-head">
+          <SelectionCheckbox
+            checked={allSelected ? true : someSelected ? 'mixed' : false}
+            label={t('selectAllAccounts')}
+            dataProps={{ 'data-account-select-all': 'table' }}
+            onToggle={() => onToggleSelectAll()}
+          />
+          <span>{t('colAccount')}</span>
+        </div>
+      ) : t('colAccount'),
+      cell: ({ row }) => {
+        const isSel = Boolean(selectedIds?.has?.(row.id))
+        return (
+          <div className="omnimux-social-table-acc-cell">
+            {onToggleSelect && (
+              <SelectionCheckbox
+                checked={isSel}
+                label={`${t('selectAccount')} ${row.handle}`}
+                dataProps={{ 'data-account-check': row.id }}
+                onToggle={(shiftKey) => onToggleSelect(row, shiftKey)}
+              />
+            )}
+            <Button variant="ghost" size="sm" onClick={() => onSelect(row)}>
+              <PlatformGlyph platform={row.platform} size={14} />
+              <span>{row.handle}</span>
+              <span className="omnimux-social-muted-tag">{resolvePlatformInfo(row.platform).label}</span>
+            </Button>
+          </div>
+        )
+      },
     },
     {
       id: 'group',

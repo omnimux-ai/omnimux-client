@@ -254,6 +254,9 @@ export function createHttpHandler(dispatcher, logger) {
       if (method === 'POST' && pathname === '/accounts/consistency') {
         return { status: 200, body: await dispatcher.checkConsistency({}) }
       }
+      if (method === 'POST' && pathname === '/accounts/batch') {
+        return withConfirmStatus(await dispatcher.manageAccount({ ...body, action: 'batch' }, { caller: 'ui' }))
+      }
       if (method === 'POST' && pathname === '/accounts/login/start') {
         return { status: 200, body: await dispatcher.manageAccount({ ...body, action: 'start_login' }, { caller: 'ui' }) }
       }
@@ -329,6 +332,16 @@ export function createHttpHandler(dispatcher, logger) {
         return {
           status: 200,
           body: await dispatcher.checkConsistency({ accountId: decodeURIComponent(accConsistencyMatch[1]) }),
+        }
+      }
+      const accNetworkMatch = /^\/accounts\/([^/]+)\/check-network$/.exec(pathname)
+      if (method === 'POST' && accNetworkMatch) {
+        return {
+          status: 200,
+          body: await dispatcher.manageAccount(
+            { ...body, action: 'check_network', accountId: decodeURIComponent(accNetworkMatch[1]) },
+            { caller: 'ui' },
+          ),
         }
       }
       const accItemMatch = /^\/accounts\/([^/]+)$/.exec(pathname)
