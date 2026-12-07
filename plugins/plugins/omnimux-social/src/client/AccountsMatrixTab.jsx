@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   Button,
+  ConfirmModal,
   DropdownSelect,
   EmptyState,
   FilterBar,
@@ -34,6 +35,8 @@ export function AccountsMatrixTab({
   const [submittingAdd, setSubmittingAdd] = useState(false)
   const [busyId, setBusyId] = useState(null)
   const [auditing, setAuditing] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState(null)
+  const [reloginRequest, setReloginRequest] = useState(null)
 
   const filteredAccounts = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -104,6 +107,42 @@ export function AccountsMatrixTab({
     } finally {
       setBusyId(null)
     }
+  }
+
+  const runAccountAction = async (account, fn) => {
+    setBusyId(account.id)
+    try {
+      await fn()
+      await reloadAll({ silent: true })
+    } catch (err) {
+      notify(err instanceof Error ? err.message : t('errorOperation'), true)
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const handleStopBrowser = (account) => runAccountAction(account, () => api.stopAccountBrowser(account.id))
+  const handleProbeLogin = (account) => runAccountAction(account, () => api.probeAccountLogin(account.id))
+  const handleRelogin = (account) => {
+    setSelectedId(account.id)
+    setReloginRequest({ accountId: account.id, nonce: Date.now() })
+  }
+  const handleDetectFingerprint = (account) =>
+    runAccountAction(account, () => api.manageProfiles({ action: 'detect_suite', profileId: account.profileId }))
+  const handleRandomizeFingerprint = (account) =>
+    runAccountAction(account, () => api.manageProfiles({ action: 'rerandomize', profileId: account.profileId }))
+  const handleToggleArchive = (account) =>
+    runAccountAction(account, () =>
+      api.updateAccount(account.id, { status: account.status === 'archived' ? 'active' : 'archived' }),
+    )
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return
+    const target = deleteTarget
+    setDeleteTarget(null)
+    await runAccountAction(target, async () => {
+      await api.deleteAccount(target.id, true)
+      if (selectedId === target.id) setSelectedId(null)
+    })
   }
 
   const handleCreateAccount = async (payload) => {
@@ -250,6 +289,13 @@ export function AccountsMatrixTab({
               onSelect={(row) => setSelectedId(row.id)}
               onToggleAgent={handleToggleAgent}
               onLaunchBrowser={handleLaunchBrowser}
+              onStopBrowser={handleStopBrowser}
+              onProbeLogin={handleProbeLogin}
+              onRelogin={handleRelogin}
+              onDetectFingerprint={handleDetectFingerprint}
+              onRandomizeFingerprint={handleRandomizeFingerprint}
+              onToggleArchive={handleToggleArchive}
+              onRequestDelete={setDeleteTarget}
             />
           ))}
         </div>
@@ -284,9 +330,25 @@ export function AccountsMatrixTab({
         profiles={profiles}
         proxies={proxies}
         t={t}
+        reloginRequest={reloginRequest}
+        onReloginHandled={() => setReloginRequest(null)}
         onClose={() => setSelectedId(null)}
         onNotify={notify}
         onChanged={() => reloadAll({ silent: true })}
+      />
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        title={deleteTarget ? `${t('confirmDeleteAccountTitle')} ${deleteTarget.handle}` : t('confirmDeleteAccountTitle')}
+        message={t('confirmDeleteAccountDesc')}
+        confirmVariant="danger"
+        confirmLabel={t('deleteAccount')}
+        cancelLabel={t('cancel')}
+        confirmLoading={Boolean(deleteTarget && busyId === deleteTarget.id)}
+        onConfirm={() => {
+          void handleConfirmDelete()
+        }}
       />
     </>
   )

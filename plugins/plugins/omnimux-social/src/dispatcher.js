@@ -82,8 +82,10 @@ export function createSocialDispatcher(deps) {
       return {
         ...acc,
         profileName: profile?.name || null,
+        profilePersona: profile?.persona_id || profile?.persona || null,
         profileRunning: Boolean(profile && (profile.running === true || profile.status === 'running')),
         proxyLabel: proxy ? `${proxy.name || proxy.host}${proxy.last_country ? ` (${proxy.last_country})` : ''}` : null,
+        proxyKind: proxy?.kind || proxy?.scheme || proxy?.protocol || null,
         exitIp: proxy?.last_ip || null,
         exitCountry: proxy?.last_country || null,
         consistency,

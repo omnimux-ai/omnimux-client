@@ -47,3 +47,49 @@ export function ShieldIcon({ size = 14 }) {
     </svg>
   )
 }
+
+export function BrowserWindowIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="2" y="2.8" width="12" height="10.4" rx="1.6" />
+      <path d="M2 6h12" />
+    </svg>
+  )
+}
+
+export function GlobePinIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="8" cy="8" r="5.5" />
+      <path d="M2.7 8h10.6M8 2.5c1.7 1.5 1.7 9.5 0 11M8 2.5c-1.7 1.5-1.7 9.5 0 11" />
+    </svg>
+  )
+}
+
+export function FolderTagIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2.5 3.5h4.7l5.8 5.8-4.2 4.2L3 7.7V3.5Z" />
+      <circle cx="5.4" cy="6" r="0.8" fill="currentColor" stroke="none" />
+    </svg>
+  )
+}
+
+export function FingerprintIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M8 3.2A4.8 4.8 0 0 0 3.2 8M12.8 8A4.8 4.8 0 0 0 8 3.2" />
+      <path d="M5.5 11.6v-3.1a2.5 2.5 0 0 1 5 0v2.6" />
+      <path d="M8 8.2v4.6" />
+    </svg>
+  )
+}
+
+export function ArchiveIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="2" y="2.8" width="12" height="3" rx="0.8" />
+      <path d="M3.2 5.8v7a1 1 0 0 0 1 1h7.6a1 1 0 0 0 1-1v-7M6.4 8.5h3.2" />
+    </svg>
+  )
+}

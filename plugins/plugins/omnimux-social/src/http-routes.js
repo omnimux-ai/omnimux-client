@@ -314,6 +314,16 @@ export function createHttpHandler(dispatcher, logger) {
           ),
         }
       }
+      const accStopMatch = /^\/accounts\/([^/]+)\/stop$/.exec(pathname)
+      if (method === 'POST' && accStopMatch) {
+        return {
+          status: 200,
+          body: await dispatcher.manageAccount(
+            { action: 'stop_browser', accountId: decodeURIComponent(accStopMatch[1]), ...body },
+            { caller: 'ui' },
+          ),
+        }
+      }
       const accConsistencyMatch = /^\/accounts\/([^/]+)\/consistency$/.exec(pathname)
       if (method === 'POST' && accConsistencyMatch) {
         return {
