@@ -286,6 +286,9 @@ describe('AccountCard Plan A compact layout, grouped overflow menu & backend sto
       act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
       await flushUi()
 
+      assert.equal(zh.openBrowser, '启动')
+      assert.equal(en.openBrowser, 'Launch')
+
       const runCard = host.querySelector('[data-account-id="acc_run"]')
       const idleCard = host.querySelector('[data-account-id="acc_idle"]')
       assert.ok(runCard && idleCard)
@@ -296,11 +299,30 @@ describe('AccountCard Plan A compact layout, grouped overflow menu & backend sto
       assert.ok(idleCard.textContent.includes(zh.directProxyShort))
       assert.equal(idleCard.textContent.includes('default'), false, 'default group row must stay hidden')
 
-      // Open overflow menu on running card and verify separators + disabled rerandomize
+      const launchWrap = runCard.querySelector('.omnimux-social-acc-launch-wrap')
+      const launchBtn = launchWrap?.querySelector('.omnimux-social-acc-launch-btn')
+      assert.ok(launchWrap && launchBtn)
+      assert.equal(launchBtn.textContent, '启动')
+
+      const styleText = document.getElementById('omnimux-social-styles')?.textContent || ''
+      assert.ok(styleText.includes('.omnimux-social-acc-launch-wrap'))
+      assert.ok(styleText.includes('opacity: 0'))
+      assert.ok(styleText.includes('pointer-events: none'))
+      assert.ok(styleText.includes('.omnimux-social-acc-card:hover .omnimux-social-acc-launch-wrap'))
+      assert.ok(styleText.includes('.omnimux-social-acc-card:has(:focus-visible) .omnimux-social-acc-launch-wrap'))
+      assert.ok(styleText.includes('.omnimux-social-acc-card[data-menu-open="true"] .omnimux-social-acc-launch-wrap'))
+      assert.ok(styleText.includes('@media (hover: none)'))
+      assert.equal(/transition:\s*all\b/i.test(styleText), false, 'transition: all must remain forbidden')
+
+      // Open overflow menu on running card and verify separators + disabled rerandomize + data-menu-open sync
       const runMenuBtn = host.querySelector('[data-account-menu="acc_run"]')
       assert.ok(runMenuBtn)
+      assert.equal(runCard.hasAttribute('data-menu-open'), false)
+      assert.equal(runMenuBtn.getAttribute('aria-expanded'), 'false')
       await act(async () => { runMenuBtn.click() })
       await flushUi()
+      assert.equal(runCard.getAttribute('data-menu-open'), 'true')
+      assert.equal(runMenuBtn.getAttribute('aria-expanded'), 'true')
       assert.equal(document.querySelectorAll('[role="separator"]').length, 2)
       const menuStop = [...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent === zh.stopBrowser)
       const menuRerand = [...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent === zh.menuRandomizeFingerprint)
@@ -308,6 +330,8 @@ describe('AccountCard Plan A compact layout, grouped overflow menu & backend sto
       assert.equal(menuRerand.disabled, true)
       await act(async () => { menuStop.click() })
       await flushUi()
+      assert.equal(runCard.hasAttribute('data-menu-open'), false)
+      assert.equal(runMenuBtn.getAttribute('aria-expanded'), 'false')
       assert.ok(apiCalls.some((c) => c.method === 'POST' && c.url.endsWith('/accounts/acc_run/stop')))
 
       // Open overflow menu on idle card and trigger probe + detect_suite + rerandomize + archive + delete confirm
