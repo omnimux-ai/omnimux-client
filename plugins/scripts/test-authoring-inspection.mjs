@@ -250,6 +250,7 @@ export function collectAssertionFacts(code) {
   let ast
   try { ast = parse(code, { ecmaVersion: 'latest', sourceType: 'module', allowHashBang: true }) }
   catch { return null }
+  const references = referenceIdentifiers(ast)
   const assertions = new Map()
   const cases = new Set()
   const caseAssertions = new Map()
@@ -268,6 +269,10 @@ export function collectAssertionFacts(code) {
   const helperCallsInNonHelperUnattributed = new Map()
   const helperCallEdges = new Map()
   const shadowedHelpers = new Set()
+  const helperOwnAssertions = new Map()
+  const helperNestedCalls = new Map()
+  const helperCallerCases = new Map()
+  const escapedHelpers = new Set()
   const runners = new Set(['test', 'it', 'describe'])
   const caseRunners = new Set(['test', 'it'])
   for (const statement of ast.body) {
@@ -396,6 +401,10 @@ export function collectAssertionFacts(code) {
         let ownNonHelperTemplate = nonHelperUnattributedTemplates.get(template ?? 'top')
         if (!ownNonHelperTemplate) nonHelperUnattributedTemplates.set(template ?? 'top', ownNonHelperTemplate = new Map())
         bump(ownNonHelperTemplate, structuralFingerprint)
+      } else {
+        let ownHelper = helperOwnAssertions.get(activeHelper)
+        if (!ownHelper) helperOwnAssertions.set(activeHelper, ownHelper = new Map())
+        bump(ownHelper, fingerprint)
       }
     } else {
       let own = caseAssertions.get(caseName)
@@ -406,22 +415,29 @@ export function collectAssertionFacts(code) {
       bump(ownStructural, structuralFingerprint)
     }
   }
-  function visit(node, caseName, template, activeHelper, inSkipped) {
+  function visit(node, parent, caseName, template, activeHelper, inSkipped) {
     if (!node || typeof node !== 'object') return
-    if (Array.isArray(node)) { node.forEach(child => visit(child, caseName, template, activeHelper, inSkipped)); return }
+    if (Array.isArray(node)) { node.forEach(child => visit(child, parent, caseName, template, activeHelper, inSkipped)); return }
     if (!node.type) return
+    if (node.type === 'Identifier' && topLevelHelperBodies.has(node.name) && references.has(node)) {
+      const isDirectCall = parent?.type === 'CallExpression' && parent.callee === node && !parent.optional
+      if (!isDirectCall) escapedHelpers.add(node.name)
+    }
     const nextHelper = topLevelHelperNodes.has(node) ? topLevelHelperNodes.get(node) : activeHelper
     if (!topLevelHelperNodes.has(node)) {
       if ((node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression' || node.type === 'ClassDeclaration' || node.type === 'ClassExpression') && node.id?.name && topLevelHelperBodies.has(node.id.name)) {
         shadowedHelpers.add(node.id.name)
       }
-      if (functions.has(node.type) && Array.isArray(node.params)) node.params.forEach(checkShadowPattern)
-      if (node.type === 'VariableDeclarator') checkShadowPattern(node.id)
-      if (node.type === 'CatchClause' && node.param) checkShadowPattern(node.param)
-      if (node.type === 'AssignmentExpression') checkShadowPattern(node.left)
-      if ((node.type === 'ForOfStatement' || node.type === 'ForInStatement') && node.left?.type !== 'VariableDeclaration') checkShadowPattern(node.left)
-      if (node.type === 'UpdateExpression') checkShadowPattern(node.argument)
     }
+    // Check parameter/binding shadowing even on top-level helper declarations themselves
+    // so `function outer(v, inner = () => {})` or `function check(v, check = () => {})`
+    // cannot silently neuter inner or recursive helper assertions.
+    if (functions.has(node.type) && Array.isArray(node.params)) node.params.forEach(checkShadowPattern)
+    if (node.type === 'VariableDeclarator') checkShadowPattern(node.id)
+    if (node.type === 'CatchClause' && node.param) checkShadowPattern(node.param)
+    if (node.type === 'AssignmentExpression') checkShadowPattern(node.left)
+    if ((node.type === 'ForOfStatement' || node.type === 'ForInStatement') && node.left?.type !== 'VariableDeclaration') checkShadowPattern(node.left)
+    if (node.type === 'UpdateExpression') checkShadowPattern(node.argument)
     let childCase = caseName
     let childInSkipped = inSkipped
     // 无主断言的「模板分组」：顶层 for 循环内的断言各成一组。多种模板循环共存时，
@@ -432,11 +448,19 @@ export function collectAssertionFacts(code) {
       if (!inSkipped && node.callee.type === 'Identifier' && topLevelHelperBodies.has(node.callee.name)) {
         const calleeName = node.callee.name
         bump(helperCallsTotal, calleeName)
-        if (caseName !== null) bump(helperCallsInCases, calleeName)
-        else if (nextHelper !== null) {
+        if (caseName !== null) {
+          bump(helperCallsInCases, calleeName)
+          let callers = helperCallerCases.get(calleeName)
+          if (!callers) helperCallerCases.set(calleeName, callers = new Set())
+          callers.add(caseName)
+        } else if (nextHelper !== null) {
           let edges = helperCallEdges.get(nextHelper)
           if (!edges) helperCallEdges.set(nextHelper, edges = new Set())
           edges.add(calleeName)
+          const nestedCallFp = JSON.stringify(canonical({ type: 'HelperCall', name: calleeName, arguments: node.arguments }))
+          let nested = helperNestedCalls.get(nextHelper)
+          if (!nested) helperNestedCalls.set(nextHelper, nested = new Map())
+          bump(nested, nestedCallFp)
         } else {
           bump(helperCallsInNonHelperUnattributed, calleeName)
         }
@@ -468,16 +492,17 @@ export function collectAssertionFacts(code) {
       }
     }
     for (const value of Object.values(node)) {
-      if (Array.isArray(value)) value.forEach(child => visit(child, childCase, childTemplate, nextHelper, childInSkipped))
-      else if (value && typeof value === 'object') visit(value, childCase, childTemplate, nextHelper, childInSkipped)
+      if (Array.isArray(value)) value.forEach(child => visit(child, node, childCase, childTemplate, nextHelper, childInSkipped))
+      else if (value && typeof value === 'object') visit(value, node, childCase, childTemplate, nextHelper, childInSkipped)
     }
   }
-  visit(ast, null, null, null, false)
+  visit(ast, null, null, null, null, false)
   return {
     assertions, cases, caseAssertions, unattributedAssertions, structuralAssertions, caseStructural,
     unattributedStructural, unattributedTemplates, topLevelHelperBodies, helperCallsTotal,
     helperCallsInCases, helperCallsInNonHelperUnattributed, helperCallEdges, shadowedHelpers,
     nonHelperUnattributedAssertions, nonHelperUnattributedStructural, nonHelperUnattributedTemplates,
+    helperOwnAssertions, helperNestedCalls, helperCallerCases, escapedHelpers,
   }
 }
 
@@ -595,6 +620,57 @@ function isAttributionMigration(beforeFacts, afterFacts) {
   return true
 }
 
+function hasDroppedCount(beforeMap, afterMap) {
+  if (!beforeMap) return false
+  for (const [fingerprint, count] of beforeMap) {
+    if (((afterMap && afterMap.get(fingerprint)) || 0) < count) return true
+  }
+  return false
+}
+
+function buildReverseHelperEdges(facts) {
+  const reverse = new Map()
+  for (const [caller, callees] of facts.helperCallEdges) {
+    for (const callee of callees) {
+      let callers = reverse.get(callee)
+      if (!callers) reverse.set(callee, callers = new Set())
+      callers.add(caller)
+    }
+  }
+  return reverse
+}
+
+/**
+ * Attribute a top-level pure assertion helper to its live named calling cases
+ * only when the helper (and every transitive caller helper) stays unescaped,
+ * unshadowed, exclusively reached from named test/it cases, and has >= 1 live caller.
+ */
+function analyzeHelperAttribution(facts, helperName, reverseEdges) {
+  if (!facts.topLevelHelperBodies.has(helperName)) {
+    return { attributable: false, cases: new Set() }
+  }
+  const cases = new Set()
+  const visited = new Set([helperName])
+  const queue = [helperName]
+  while (queue.length) {
+    const current = queue.shift()
+    if (facts.escapedHelpers.has(current) || facts.shadowedHelpers.has(current)) {
+      return { attributable: false, cases: new Set() }
+    }
+    if ((facts.helperCallsInNonHelperUnattributed.get(current) || 0) > 0) {
+      return { attributable: false, cases: new Set() }
+    }
+    for (const name of facts.helperCallerCases.get(current) || []) cases.add(name)
+    for (const parentHelper of reverseEdges.get(current) || []) {
+      if (!visited.has(parentHelper) && facts.topLevelHelperBodies.has(parentHelper)) {
+        visited.add(parentHelper)
+        queue.push(parentHelper)
+      }
+    }
+  }
+  return { attributable: cases.size > 0, cases }
+}
+
 /**
  * Evaluation-contract comparison that also names the cases it would reject.
  *
@@ -631,74 +707,101 @@ export function inspectTestStandardChange(before, after, trustedFacts = {}) {
       }
     }
   }
-  // A: per-fingerprint compensation — an assertion may move from the
-  // unattributed bucket into a named case, but only if the named side really
-  // gained the same fingerprint. Comparing totals (or only the before
-  // unattributed side) would let a real removal slip through whenever the same
-  // fingerprint still exists inside some named case (review F1).
-  const beforeNamed = mergeCounts([...beforeFacts.caseAssertions.values()])
-  const afterNamed = mergeCounts([...afterFacts.caseAssertions.values()])
-  // 归因迁移必须一次交清：一旦检测到无主断言真的减少（迁移发生），after 不得
-  // 残留任何非「原样保留且仍被具名用例调用的顶层断言 helper」的无主断言
-  // （否则「迁一半、留一半」会绕过完整迁移审查，review F3）。
-  // 只有「减少后仍有非保留 helper 的残留」才是削弱信号；无主断言原样不动（例如追加用例）不算。
-  const afterUnattributedTotal = sumCounts(afterFacts.unattributedAssertions)
-  let anyUnattributedDropped = false
-  for (const [fingerprint, count] of beforeFacts.unattributedAssertions) {
-    if ((afterFacts.unattributedAssertions.get(fingerprint) || 0) < count) {
-      anyUnattributedDropped = true
-      break
+  // When in-place edits only touch top-level pure assertion helpers that remain
+  // unescaped, unshadowed, and exclusively invoked by live named test cases
+  // in both `before` and `after`, attribute those edits to the calling cases
+  // so `## 旧标准变更` can declare and review them case-by-case instead of
+  // hitting a non-declarable deadlock. Any unattributable drop still falls back
+  // to the strict unattributed deficit / attribution-migration check below.
+  const nonHelperDropped = hasDroppedCount(beforeFacts.nonHelperUnattributedAssertions, afterFacts.nonHelperUnattributedAssertions)
+  const beforeReverse = buildReverseHelperEdges(beforeFacts)
+  const afterReverse = buildReverseHelperEdges(afterFacts)
+  const helperWeakenedCases = new Set()
+  let unattributableHelperDropped = false
+  for (const helperName of beforeFacts.topLevelHelperBodies.keys()) {
+    const droppedOwn = hasDroppedCount(beforeFacts.helperOwnAssertions.get(helperName), afterFacts.helperOwnAssertions.get(helperName))
+    const droppedNested = hasDroppedCount(beforeFacts.helperNestedCalls.get(helperName), afterFacts.helperNestedCalls.get(helperName))
+    if (!droppedOwn && !droppedNested) continue
+    const beforeAttr = analyzeHelperAttribution(beforeFacts, helperName, beforeReverse)
+    const afterAttr = analyzeHelperAttribution(afterFacts, helperName, afterReverse)
+    if (beforeAttr.attributable && afterAttr.attributable) {
+      for (const name of beforeAttr.cases) helperWeakenedCases.add(name)
+    } else {
+      unattributableHelperDropped = true
     }
   }
-  const onlyPreservedHelpersRemain = afterUnattributedTotal > 0
-    && sumCounts(afterFacts.nonHelperUnattributedAssertions) === 0
-    && preservedTopLevelHelpers(beforeFacts, afterFacts)
-  let assertionDeficit = anyUnattributedDropped && afterUnattributedTotal > 0 && !onlyPreservedHelpersRemain
-  // When migrating dynamic loops in a file with preserved helpers (Path A),
-  // verify that migrated helper calls and assertions landed inside new named
-  // cases matching pre-existing template shapes (preventing dropping helper
-  // calls from one migrated loop while padding another or an existing test).
-  if (!assertionDeficit && anyUnattributedDropped && onlyPreservedHelpersRemain) {
-    const templateShapeSets = [...beforeFacts.nonHelperUnattributedTemplates.values()]
-      .map(map => [...map.keys()].sort().join('\u0000'))
-    const newCaseNames = [...afterFacts.caseStructural.keys()].filter(name => !beforeFacts.cases.has(name))
-    if (!newCaseNames.length) {
-      assertionDeficit = true
-    } else {
-      const newAttributed = mergeCounts(newCaseNames.map(name => afterFacts.caseStructural.get(name)))
-      for (const [fingerprint, count] of beforeFacts.nonHelperUnattributedStructural) {
-        if ((newAttributed.get(fingerprint) || 0) < count) { assertionDeficit = true; break }
+  const helperOnlyAttribution = !nonHelperDropped && !unattributableHelperDropped && helperWeakenedCases.size > 0
+
+  if (!helperOnlyAttribution) {
+    // A: per-fingerprint compensation — an assertion may move from the
+    // unattributed bucket into a named case, but only if the named side really
+    // gained the same fingerprint. Comparing totals (or only the before
+    // unattributed side) would let a real removal slip through whenever the same
+    // fingerprint still exists inside some named case (review F1).
+    const beforeNamed = mergeCounts([...beforeFacts.caseAssertions.values()])
+    const afterNamed = mergeCounts([...afterFacts.caseAssertions.values()])
+    // 归因迁移必须一次交清：一旦检测到无主断言真的减少（迁移发生），after 不得
+    // 残留任何非「原样保留且仍被具名用例调用的顶层断言 helper」的无主断言
+    // （否则「迁一半、留一半」会绕过完整迁移审查，review F3）。
+    // 只有「减少后仍有非保留 helper 的残留」才是削弱信号；无主断言原样不动（例如追加用例）不算。
+    const afterUnattributedTotal = sumCounts(afterFacts.unattributedAssertions)
+    let anyUnattributedDropped = false
+    for (const [fingerprint, count] of beforeFacts.unattributedAssertions) {
+      if ((afterFacts.unattributedAssertions.get(fingerprint) || 0) < count) {
+        anyUnattributedDropped = true
+        break
       }
-      if (!assertionDeficit) {
-        for (const name of newCaseNames) {
-          const own = afterFacts.caseStructural.get(name)
-          if (!templateShapeSets.includes([...own.keys()].sort().join('\u0000'))) {
-            assertionDeficit = true
-            break
+    }
+    const onlyPreservedHelpersRemain = afterUnattributedTotal > 0
+      && sumCounts(afterFacts.nonHelperUnattributedAssertions) === 0
+      && preservedTopLevelHelpers(beforeFacts, afterFacts)
+    let assertionDeficit = anyUnattributedDropped && afterUnattributedTotal > 0 && !onlyPreservedHelpersRemain
+    // When migrating dynamic loops in a file with preserved helpers (Path A),
+    // verify that migrated helper calls and assertions landed inside new named
+    // cases matching pre-existing template shapes (preventing dropping helper
+    // calls from one migrated loop while padding another or an existing test).
+    if (!assertionDeficit && anyUnattributedDropped && onlyPreservedHelpersRemain) {
+      const templateShapeSets = [...beforeFacts.nonHelperUnattributedTemplates.values()]
+        .map(map => [...map.keys()].sort().join('\u0000'))
+      const newCaseNames = [...afterFacts.caseStructural.keys()].filter(name => !beforeFacts.cases.has(name))
+      if (!newCaseNames.length) {
+        assertionDeficit = true
+      } else {
+        const newAttributed = mergeCounts(newCaseNames.map(name => afterFacts.caseStructural.get(name)))
+        for (const [fingerprint, count] of beforeFacts.nonHelperUnattributedStructural) {
+          if ((newAttributed.get(fingerprint) || 0) < count) { assertionDeficit = true; break }
+        }
+        if (!assertionDeficit) {
+          for (const name of newCaseNames) {
+            const own = afterFacts.caseStructural.get(name)
+            if (!templateShapeSets.includes([...own.keys()].sort().join('\u0000'))) {
+              assertionDeficit = true
+              break
+            }
           }
         }
       }
     }
-  }
-  const fingerprints = new Set([...beforeFacts.unattributedAssertions.keys(), ...beforeNamed.keys()])
-  if (!assertionDeficit) {
-    for (const fingerprint of fingerprints) {
-      const drop = (beforeFacts.unattributedAssertions.get(fingerprint) || 0) - (afterFacts.unattributedAssertions.get(fingerprint) || 0)
-      if (drop <= 0) continue
-      // 负增量按 0 处理：具名侧本来就有同指纹断言不等于本次新增。
-      const increase = Math.max(0, (afterNamed.get(fingerprint) || 0) - (beforeNamed.get(fingerprint) || 0))
-      if (drop > increase) { assertionDeficit = true; break }
+    const fingerprints = new Set([...beforeFacts.unattributedAssertions.keys(), ...beforeNamed.keys()])
+    if (!assertionDeficit) {
+      for (const fingerprint of fingerprints) {
+        const drop = (beforeFacts.unattributedAssertions.get(fingerprint) || 0) - (afterFacts.unattributedAssertions.get(fingerprint) || 0)
+        if (drop <= 0) continue
+        // 负增量按 0 处理：具名侧本来就有同指纹断言不等于本次新增。
+        const increase = Math.max(0, (afterNamed.get(fingerprint) || 0) - (beforeNamed.get(fingerprint) || 0))
+        if (drop > increase) { assertionDeficit = true; break }
+      }
     }
-  }
-  if (assertionDeficit) {
-    // B: the remaining way to a named-case contract is a reviewed attribution
-    // migration. It must never mask a real removal or a loosened assertion.
-    return {
-      allowed: false,
-      reason: 'test-assertion-removed-or-rewritten',
-      scope,
-      changedCases: [],
-      attributionMigration: isAttributionMigration(beforeFacts, afterFacts),
+    if (assertionDeficit) {
+      // B: the remaining way to a named-case contract is a reviewed attribution
+      // migration. It must never mask a real removal or a loosened assertion.
+      return {
+        allowed: false,
+        reason: 'test-assertion-removed-or-rewritten',
+        scope,
+        changedCases: [],
+        attributionMigration: isAttributionMigration(beforeFacts, afterFacts),
+      }
     }
   }
   const removedCases = []
@@ -712,6 +815,9 @@ export function inspectTestStandardChange(before, after, trustedFacts = {}) {
   }
   for (const name of beforeFacts.cases) {
     if (!afterFacts.cases.has(name) && !removedCases.includes(name)) removedCases.push(name)
+  }
+  for (const name of helperWeakenedCases) {
+    if (!removedCases.includes(name) && !weakenedCases.includes(name)) weakenedCases.push(name)
   }
   if (removedCases.length || weakenedCases.length) {
     return {
