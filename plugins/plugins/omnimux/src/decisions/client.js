@@ -138,6 +138,12 @@ export async function postDecisions(deps, body, options = {}) {
       if (classification.kind === 'needs-omnimux') {
         throw new OmnimuxError('needs-omnimux', classification.message, { status: res.status })
       }
+      if (classification.kind === 'channel-unavailable') {
+        throw new OmnimuxError(classification.code, classification.message, {
+          status: res.status,
+          retryable: classification.retryable,
+        })
+      }
     }
 
     let errMsg = `Gateway decisions API failed with status ${res.status}`

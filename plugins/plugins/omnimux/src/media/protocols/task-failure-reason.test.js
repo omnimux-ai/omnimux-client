@@ -142,6 +142,18 @@ test('describeTaskFailure maps moderation, quota and timeout reasons', () => {
     /账户额度不足/,
   )
   assert.match(
+    describeTaskFailure({ capability: 'image', taskId: 't', reason: '[token_id=12345] insufficient balance' }),
+    /当前模型上游渠道额度异常/,
+  )
+  assert.match(
+    describeTaskFailure({ capability: 'image', taskId: 't', reason: 'channel account arrearage / AccountOverdueError' }),
+    /当前模型上游渠道额度异常/,
+  )
+  assert.match(
+    describeTaskFailure({ capability: 'image', taskId: 't', reason: 'upstream provider credits exhausted' }),
+    /当前模型上游渠道额度异常/,
+  )
+  assert.match(
     describeTaskFailure({ capability: 'video', taskId: 't', reason: 'upstream timed out' }),
     /上游生成超时/,
   )

@@ -179,3 +179,32 @@ test('executeJevDecision handles gateway quota failure with classified error', a
     (err) => err instanceof OmnimuxError && err.code === 'quota-exceeded',
   )
 })
+
+test('executeJevDecision maps upstream vendor balance exhaustion to sanitized CHANNEL_UNAVAILABLE', async () => {
+  const mockFetcher = async () => ({
+    ok: false,
+    status: 500,
+    text: async () => JSON.stringify({
+      error: {
+        type: 'apimart_error',
+        message: '[token_id=12345] insufficient balance (current: 0.04 USD, required: 0.05 USD)',
+      },
+    }),
+  })
+
+  await assert.rejects(
+    () =>
+      executeJevDecision(
+        { fetcher: mockFetcher, env: { OMNIMUX_API_KEY: 'sk-test' } },
+        {
+          state: 'Channel check',
+          choices: ['A', 'B'],
+        },
+      ),
+    (err) => err instanceof OmnimuxError
+      && err.code === 'CHANNEL_UNAVAILABLE'
+      && err.retryable === true
+      && !err.message.includes('token_id')
+      && !err.message.includes('12345'),
+  )
+})
