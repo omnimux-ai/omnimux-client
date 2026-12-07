@@ -1,5 +1,6 @@
 import { evaluateAccountConsistency, evaluateMatrixConsistency } from './engine/consistency.js'
 import { probeAccountLogin } from './accounts/login-probe.js'
+import { resolveAccountProfileUrl, validateNavigationUrl } from './accounts/profile-url.js'
 import { SocialError } from './errors.js'
 import { redactAny } from './redact.js'
 import { resolveExitKey } from './risk/controller.js'
@@ -21,6 +22,33 @@ function requireConfirm(confirm, actionLabel) {
  */
 export function createSocialDispatcher(deps) {
   const { driver, accountsStore, loginFlow, teamClient, configStore, riskController, publishOrchestrator, analyticsService, logger } = deps
+
+  async function launchInteractiveWindow({ profileId, url, cdp = true }) {
+    const useCdp = cdp !== false
+    const res = url && typeof driver.openUrl === 'function'
+      ? await driver.openUrl({
+          profileId,
+          url,
+          background: false,
+          cdp: useCdp,
+          reuseIfRunning: true,
+          waitUntilLoad: false,
+        })
+      : await driver.launchProfile({
+          id: profileId,
+          ...(url ? { url } : {}),
+          cdp: useCdp,
+        })
+    if (res?.reused && typeof driver.focusProfile === 'function') {
+      await driver.focusProfile({ id: profileId }).catch((err) => {
+        logger?.warn?.('omnimux-social: launchInteractiveWindow focusProfile warning', {
+          profileId,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      })
+    }
+    return res
+  }
 
   async function safeLoadDriverContext() {
     const [{ profiles }, { proxies }] = await Promise.all([
@@ -162,11 +190,24 @@ export function createSocialDispatcher(deps) {
         if (!acc.profileId) {
           throw new SocialError('invalid-input', '该账号尚未绑定独立指纹容器，请先绑定后再打开窗口')
         }
-        const launchRes = await driver.launchProfile({ id: acc.profileId, cdp: params.cdp !== false })
+        const explicitUrl = validateNavigationUrl(params.url)
+        const targetUrl = explicitUrl || resolveAccountProfileUrl(acc)
+        const launchRes = await launchInteractiveWindow({
+          profileId: acc.profileId,
+          url: targetUrl,
+          cdp: params.cdp !== false,
+        })
         await accountsStore.update(acc.id, { lastUsedAt: new Date().toISOString() }, { caller: 'ui' }).catch((err) => {
           logger?.warn?.('omnimux-social: lastUsedAt update warning', { error: err?.message })
         })
-        return { ok: true, accountId: acc.id, profileId: acc.profileId, launch: launchRes.launch }
+        return {
+          ok: true,
+          accountId: acc.id,
+          profileId: acc.profileId,
+          url: targetUrl,
+          reused: Boolean(launchRes?.reused),
+          launch: launchRes?.launch,
+        }
       }
       case 'stop_browser': {
         const acc = await accountsStore.getById(params.accountId || params.id)
@@ -324,8 +365,40 @@ export function createSocialDispatcher(deps) {
         return driver.upsertProfile(params.profile || params)
       case 'batch_profiles':
         return driver.batchCreateProfiles(params)
-      case 'launch_profile':
-        return driver.launchProfile({ id: params.profileId || params.id, cdp: params.cdp !== false })
+      case 'launch_profile': {
+        const profileId = params.profileId || params.id
+        const cdp = params.cdp !== false
+        let targetUrl = validateNavigationUrl(params.url)
+        if (!targetUrl && profileId) {
+          const nonArchived = (await accountsStore.list().catch(() => []))
+            .filter((a) => a && a.profileId === profileId && a.status !== 'archived')
+          const boundAccount = nonArchived.find((a) => a.status === 'active') || nonArchived[0] || null
+          if (boundAccount) {
+            const listed = typeof driver.listProfiles === 'function'
+              ? await driver.listProfiles().catch(() => ({ profiles: [] }))
+              : { profiles: [] }
+            const prof = Array.isArray(listed?.profiles)
+              ? listed.profiles.find((p) => p && p.id === profileId)
+              : null
+            const hasCustomStartUrls = Array.isArray(prof?.start_urls) && prof.start_urls.some((u) => String(u || '').trim())
+            if (!hasCustomStartUrls) {
+              targetUrl = resolveAccountProfileUrl(boundAccount)
+            }
+          }
+        }
+        if (targetUrl) {
+          const res = await launchInteractiveWindow({ profileId, url: targetUrl, cdp })
+          return {
+            ok: true,
+            id: profileId,
+            profileId,
+            url: targetUrl,
+            reused: Boolean(res?.reused),
+            launch: res?.launch,
+          }
+        }
+        return driver.launchProfile({ id: profileId, cdp })
+      }
       case 'stop_profile':
         return driver.stopProfile({ id: params.profileId || params.id })
       case 'clone':
