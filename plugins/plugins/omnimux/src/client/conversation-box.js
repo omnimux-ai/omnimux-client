@@ -419,6 +419,7 @@ function shellNewSessionControl(target) {
   if (button.closest('[role="treeitem"]')) return false
   if (String(button.className).includes('newSession')) return true
   if (button.hasAttribute('data-omnimux-topbar-new-session')) return true
+  if (button.hasAttribute('data-omnimux-projects-new-session')) return true
   const aria = (button.getAttribute('aria-label') || '').trim()
   return /^(新建会话|新会话|新建对话|新对话|New session)$/i.test(aria)
 }
