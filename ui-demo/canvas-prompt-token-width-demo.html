@@ -1,0 +1,772 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Issue #763 — 画布提示词 @ 引用格式、字数口径与面板宽度对照演示</title>
+  <style>
+    :root {
+      --dsw-alias-bg-base: #f3f5f8;
+      --dsw-alias-bg-layer-1: #ffffff;
+      --dsw-alias-bg-layer-2: #f6f7fa;
+      --dsw-alias-bg-secondary: #f2f4f8;
+      --dsw-alias-bg-mask-1: rgba(15, 23, 42, 0.14);
+      --dsw-alias-border-l1: rgba(0, 0, 0, 0.06);
+      --dsw-alias-border-l2: rgba(0, 0, 0, 0.12);
+      --dsw-alias-border-l3: rgba(0, 0, 0, 0.2);
+      --dsw-alias-interactive-bg-hover: rgba(38, 49, 72, 0.07);
+      --dsw-alias-interactive-bg-active: rgba(38, 49, 72, 0.12);
+      --dsw-alias-interactive-bg-hover-danger: rgba(236, 19, 19, 0.09);
+      --dsw-alias-label-primary: #111827;
+      --dsw-alias-label-secondary: #4b5563;
+      --dsw-alias-label-tertiary: #6b7280;
+      --dsw-alias-state-business-primary: #4d6bfe;
+      --dsw-alias-state-error-primary: #dc2626;
+      --dsw-alias-control-primary: #111827;
+      --dsw-specific-menu: #ffffff;
+    }
+
+    body[data-ds-dark-theme] {
+      --dsw-alias-bg-base: #131417;
+      --dsw-alias-bg-layer-1: #1d1e22;
+      --dsw-alias-bg-layer-2: #25262b;
+      --dsw-alias-bg-secondary: #222328;
+      --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.45);
+      --dsw-alias-border-l1: rgba(255, 255, 255, 0.07);
+      --dsw-alias-border-l2: rgba(255, 255, 255, 0.14);
+      --dsw-alias-border-l3: rgba(255, 255, 255, 0.24);
+      --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+      --dsw-alias-interactive-bg-active: rgba(255, 255, 255, 0.14);
+      --dsw-alias-interactive-bg-hover-danger: rgba(242, 90, 90, 0.18);
+      --dsw-alias-label-primary: #f3f4f6;
+      --dsw-alias-label-secondary: #c5c8d1;
+      --dsw-alias-label-tertiary: #9ca3af;
+      --dsw-alias-state-business-primary: #7c93ff;
+      --dsw-alias-state-error-primary: #f87171;
+      --dsw-alias-control-primary: #f3f4f6;
+      --dsw-specific-menu: #2d2e33;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+      background: var(--dsw-alias-bg-base);
+      color: var(--dsw-alias-label-primary);
+      line-height: 1.5;
+    }
+
+    .demo-shell {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .demo-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+      border-radius: 14px;
+      background: var(--dsw-alias-bg-layer-1);
+      border: 1px solid var(--dsw-alias-border-l2);
+    }
+
+    .demo-title {
+      font-size: 15px;
+      font-weight: 600;
+      margin: 0;
+    }
+
+    .demo-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .demo-btn {
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-primary);
+    }
+
+    .demo-btn[aria-pressed="true"] {
+      background: var(--dsw-alias-interactive-bg-active);
+      border-color: var(--dsw-alias-state-business-primary);
+      color: var(--dsw-alias-state-business-primary);
+    }
+
+    .demo-stages {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .stage-card {
+      background: var(--dsw-alias-bg-layer-1);
+      border: 1px solid var(--dsw-alias-border-l2);
+      border-radius: 16px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .stage-card__head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .stage-title-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .stage-badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--dsw-alias-interactive-bg-hover);
+      color: var(--dsw-alias-label-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .stage-badge--before { color: var(--dsw-alias-state-error-primary); }
+    .stage-badge--after { color: var(--dsw-alias-state-business-primary); }
+
+    .stage-canvas-area {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 14px;
+      overflow-x: auto;
+      padding: 4px 0;
+    }
+
+    .wf-panel-shell__card {
+      border-radius: 16px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-1);
+      box-shadow: 0 10px 32px var(--dsw-alias-bg-mask-1);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-width: 100%;
+    }
+
+    .panel-before {
+      width: 480px;
+    }
+
+    .panel-after {
+      width: min(600px, calc(100vw - 72px));
+    }
+
+    .panel-after--narrow {
+      width: min(600px, 516px);
+    }
+
+    .prompt-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 4px;
+    }
+
+    .slot-strip {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .slot-well {
+      position: relative;
+      width: 44px;
+      height: 44px;
+      border-radius: 10px;
+      border: 1.5px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-secondary);
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--dsw-alias-label-primary);
+      cursor: pointer;
+    }
+
+    .slot-well--img1 { background: linear-gradient(135deg, #4b5563, #1f2937); color: #f9fafb; }
+    .slot-well--img2 { background: linear-gradient(135deg, #9a3412, #431407); color: #fff7ed; }
+    .slot-well--img3 { background: linear-gradient(135deg, #334155, #0f172a); color: #f8fafc; }
+
+    .slot-well--append {
+      border-style: dashed;
+      background: transparent;
+      color: var(--dsw-alias-label-tertiary);
+      font-size: 20px;
+      font-weight: 400;
+    }
+
+    .slot-well__pos {
+      position: absolute;
+      inset: auto 1px 1px;
+      padding: 1px 2px;
+      border-radius: 0 0 7px 7px;
+      background: var(--dsw-alias-bg-secondary);
+      color: var(--dsw-alias-label-primary);
+      font-size: 9px;
+      line-height: 12px;
+      text-align: center;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-left: auto;
+    }
+
+    .header-chip {
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-primary);
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .editor-area {
+      font-size: 14px;
+      line-height: 1.6;
+      color: var(--dsw-alias-label-primary);
+      white-space: pre-wrap;
+      word-break: break-word;
+      min-height: 54px;
+    }
+
+    .wf-prompt-token {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      vertical-align: middle;
+      margin: 0 2px;
+      padding: 1px 6px 1px 4px;
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 20px;
+      color: var(--dsw-alias-label-primary);
+      background: var(--dsw-alias-interactive-bg-hover);
+      border: 1px solid var(--dsw-alias-border-l2);
+      border-radius: 6px;
+      user-select: none;
+    }
+
+    .wf-prompt-token--after {
+      gap: 4px;
+      margin: 0 3px;
+      font-size: 13px;
+      vertical-align: -2px;
+    }
+
+    .wf-prompt-token__thumb {
+      width: 16px;
+      height: 16px;
+      border-radius: 3px;
+      border: 1px solid var(--dsw-alias-border-l1);
+      background: linear-gradient(135deg, #64748b, #1e293b);
+      flex-shrink: 0;
+    }
+
+    .wf-prompt-token__icon {
+      width: 14px;
+      height: 14px;
+      color: var(--dsw-alias-label-secondary);
+      flex-shrink: 0;
+    }
+
+    .wf-prompt-token__label {
+      max-width: 148px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .wf-prompt-token__slot-tag {
+      font-size: 10px;
+      line-height: 14px;
+      color: var(--dsw-alias-label-tertiary);
+      background: var(--dsw-alias-interactive-bg-hover);
+      padding: 0 4px;
+      border-radius: 3px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .wf-prompt-token__delete {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      border: none;
+      background: transparent;
+      color: var(--dsw-alias-label-tertiary);
+      font-size: 13px;
+      cursor: pointer;
+    }
+
+    .meta-bar {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--dsw-alias-label-tertiary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .meta-type {
+      font-weight: 600;
+      color: var(--dsw-alias-label-secondary);
+    }
+
+    .bottom-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-height: 32px;
+    }
+
+    .params-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .pill {
+      height: 32px;
+      padding: 0 10px;
+      border-radius: 10px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-primary);
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .send-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 999px;
+      border: none;
+      background: var(--dsw-alias-control-primary);
+      color: var(--dsw-alias-bg-layer-1);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+
+    .after-interactive-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      gap: 16px;
+      width: 100%;
+    }
+
+    .wf-mention-popover {
+      width: 280px;
+      border-radius: 12px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-specific-menu);
+      box-shadow: 0 8px 24px var(--dsw-alias-bg-mask-1);
+      padding: 4px;
+      flex-shrink: 0;
+    }
+
+    .wf-mention-popover__header {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--dsw-alias-label-tertiary);
+      padding: 6px 8px 4px;
+    }
+
+    .wf-mention-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      padding: 6px 8px;
+      border: none;
+      background: transparent;
+      border-radius: 8px;
+      color: var(--dsw-alias-label-primary);
+      text-align: left;
+    }
+
+    .wf-mention-item--highlighted {
+      background: var(--dsw-alias-interactive-bg-hover);
+    }
+
+    .wf-mention-item__text {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      flex: 1;
+      gap: 2px;
+    }
+
+    .wf-mention-item__name {
+      font-size: 13px;
+      line-height: 1.35;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .wf-mention-item__text small {
+      color: var(--dsw-alias-label-secondary);
+      font-size: 11px;
+      line-height: 1.3;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .wf-mention-item__badge {
+      font-size: 10px;
+      line-height: 16px;
+      padding: 0 5px;
+      border-radius: 4px;
+      color: var(--dsw-alias-label-tertiary);
+      background: var(--dsw-alias-interactive-bg-hover);
+      flex-shrink: 0;
+    }
+
+    .compile-box {
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--dsw-alias-border-l1);
+      background: var(--dsw-alias-bg-layer-2);
+      font-size: 12px;
+      color: var(--dsw-alias-label-secondary);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .compile-box code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11.5px;
+      color: var(--dsw-alias-label-primary);
+      word-break: break-all;
+    }
+  </style>
+</head>
+<body data-ds-dark-theme="true">
+  <div class="demo-shell">
+    <div class="demo-bar">
+      <h1 class="demo-title" id="demo-heading">Issue #763 — 输入框 @ 引用胶囊、字数统计与默认宽度对照</h1>
+      <div class="demo-controls">
+        <button type="button" class="demo-btn" id="btn-theme" aria-pressed="true">暗色主题</button>
+        <button type="button" class="demo-btn" id="btn-locale" aria-pressed="false">English</button>
+        <button type="button" class="demo-btn" id="btn-narrow" aria-pressed="false">模拟 540px 窄屏</button>
+        <button type="button" class="demo-btn" id="btn-swap" title="调换图片 3 与图片 1 槽位顺序">调换槽位</button>
+      </div>
+    </div>
+
+    <div class="demo-stages">
+      <!-- Before -->
+      <section class="stage-card" id="stage-before">
+        <div class="stage-card__head">
+          <div class="stage-title-row">
+            <strong>改前 (Before)</strong>
+            <span class="stage-badge stage-badge--before">宽度 480px / 文件名 + #3 徽标 / 虚高计数 100</span>
+          </div>
+        </div>
+        <div class="stage-canvas-area">
+          <div class="wf-panel-shell__card panel-before" id="panel-before">
+            <div class="prompt-header">
+              <div class="slot-strip">
+                <div class="slot-well slot-well--img1"><span class="slot-well__pos">起始图</span></div>
+                <div class="slot-well slot-well--img2"><span class="slot-well__pos">参考图</span></div>
+                <div class="slot-well slot-well--img3"><span class="slot-well__pos">参考图</span></div>
+                <div class="slot-well slot-well--append">+</div>
+              </div>
+              <div class="header-actions">
+                <span class="header-chip">画布点选</span>
+                <span class="header-chip">预设</span>
+              </div>
+            </div>
+            <div class="editor-area">哑光米白石膏台面搭配简洁阶梯几何块，清晨侧逆光穿过百叶投射温暖光影，低饱和莫兰迪色调烘托家居与美妆高级质感。<span class="wf-prompt-token"><span class="wf-prompt-token__thumb"></span><span class="wf-prompt-token__label">分镜2关键帧｜双人偶教...</span><span class="wf-prompt-token__slot-tag">#3</span><button type="button" class="wf-prompt-token__delete">×</button></span> <span class="wf-prompt-token"><span class="wf-prompt-token__thumb"></span><span class="wf-prompt-token__label">分镜2关键帧｜双人偶教...</span><span class="wf-prompt-token__slot-tag">#3</span><button type="button" class="wf-prompt-token__delete">×</button></span></div>
+            <div class="meta-bar">
+              <span class="meta-type">T</span><span>|</span><span id="before-count">100/7000</span>
+            </div>
+            <div class="bottom-bar">
+              <div class="params-group">
+                <span class="pill">muse-video</span>
+                <span class="pill">图片参考 | 16:9 | 5s</span>
+              </div>
+              <button type="button" class="send-btn" aria-label="生成">↑</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- After -->
+      <section class="stage-card" id="stage-after">
+        <div class="stage-card__head">
+          <div class="stage-title-row">
+            <strong id="after-title">改后 (After)</strong>
+            <span class="stage-badge stage-badge--after" id="after-badge">宽度 600px (窄屏自适应) / 图片 N + 视频 N + 音频 N / 字数 1:1 对齐</span>
+          </div>
+        </div>
+        <div class="stage-canvas-area">
+          <div class="after-interactive-row">
+            <div class="wf-panel-shell__card panel-after" id="panel-after">
+              <div class="prompt-header">
+                <div class="slot-strip">
+                  <div class="slot-well slot-well--img1" id="well-1"><span class="slot-well__pos" id="pos-1">起始图</span></div>
+                  <div class="slot-well slot-well--img2" id="well-2"><span class="slot-well__pos" id="pos-2">参考图</span></div>
+                  <div class="slot-well slot-well--img3" id="well-3"><span class="slot-well__pos" id="pos-3">参考图</span></div>
+                  <div class="slot-well slot-well--append">+</div>
+                </div>
+                <div class="header-actions">
+                  <span class="header-chip" id="chip-pick">画布点选</span>
+                  <span class="header-chip" id="chip-preset">预设</span>
+                </div>
+              </div>
+              <div class="editor-area" id="after-editor"></div>
+              <div class="meta-bar">
+                <span class="meta-type">T</span><span>|</span><span id="after-count">0/7000</span>
+              </div>
+              <div class="bottom-bar">
+                <div class="params-group">
+                  <span class="pill">muse-video</span>
+                  <span class="pill" id="after-params">图片参考 | 16:9 | 5s</span>
+                </div>
+                <button type="button" class="send-btn" aria-label="生成">↑</button>
+              </div>
+            </div>
+
+            <div class="wf-mention-popover" role="listbox" id="mention-popover"></div>
+          </div>
+
+          <div class="compile-box">
+            <div id="parity-status"></div>
+            <code id="compiled-preview"></code>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    let dark = true;
+    let locale = 'zh';
+    let narrow = false;
+    let swapped = false;
+
+    const baseText = '哑光米白石膏台面搭配简洁阶梯几何块，清晨侧逆光穿过百叶投射温暖光影，低饱和莫兰迪色调烘托家居与美妆高级质感。';
+    const rawFileImg = '分镜2关键帧｜双人偶教学互动场景特写图.png';
+    const rawFileVid = '运镜参考_推镜头稳定测试片段.mp4';
+    const rawFileAud = '雨夜街角环境声与轻柔钢琴配乐.wav';
+
+    const labels = {
+      zh: {
+        image: '图片',
+        video: '视频',
+        audio: '音频',
+        headerCurrent: '当前参考素材',
+        badgeImg: '参考图',
+        badgeVid: '参考视频',
+        badgeAud: '参考音频',
+        pick: '画布点选',
+        preset: '预设',
+        params: '图片参考 | 16:9 | 5s',
+        themeBtn: '暗色主题',
+        localeBtn: 'English',
+        narrowBtn: '模拟 540px 窄屏',
+        swapBtn: '调换槽位',
+      },
+      en: {
+        image: 'Image',
+        video: 'Video',
+        audio: 'Audio',
+        headerCurrent: 'Current references',
+        badgeImg: 'Reference image',
+        badgeVid: 'Reference video',
+        badgeAud: 'Reference audio',
+        pick: 'Pick from canvas',
+        preset: 'Presets',
+        params: 'Image ref | 16:9 | 5s',
+        themeBtn: 'Dark theme',
+        localeBtn: '中文',
+        narrowBtn: 'Simulate 540px',
+        swapBtn: 'Swap slots',
+      },
+    };
+
+    function formatDisplay(type, slotIndex) {
+      return `${labels[locale][type]} ${slotIndex + 1}`;
+    }
+
+    function createChip(type, slotIndex, rawName) {
+      const display = formatDisplay(type, slotIndex);
+      const span = document.createElement('span');
+      span.className = 'wf-prompt-token wf-prompt-token--after';
+      span.title = `${display} (${rawName})`;
+      if (type === 'image') {
+        const thumb = document.createElement('span');
+        thumb.className = 'wf-prompt-token__thumb';
+        span.appendChild(thumb);
+      } else {
+        const icon = document.createElement('span');
+        icon.className = 'wf-prompt-token__icon';
+        icon.textContent = type === 'video' ? '▶' : '♪';
+        span.appendChild(icon);
+      }
+      const lbl = document.createElement('span');
+      lbl.className = 'wf-prompt-token__label';
+      lbl.textContent = display;
+      span.appendChild(lbl);
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'wf-prompt-token__delete';
+      del.textContent = '×';
+      span.appendChild(del);
+      return span;
+    }
+
+    function render() {
+      const dict = labels[locale];
+      const imgIdx = swapped ? 0 : 2;
+      const t1 = formatDisplay('image', imgIdx);
+      const t2 = formatDisplay('video', 0);
+      const t3 = formatDisplay('audio', 0);
+
+      const editor = document.getElementById('after-editor');
+      editor.innerHTML = '';
+      editor.appendChild(document.createTextNode(baseText + ' '));
+      editor.appendChild(createChip('image', imgIdx, rawFileImg));
+      editor.appendChild(document.createTextNode(' '));
+      editor.appendChild(createChip('image', imgIdx, rawFileImg));
+      editor.appendChild(document.createTextNode(' '));
+      editor.appendChild(createChip('video', 0, rawFileVid));
+      editor.appendChild(document.createTextNode(' '));
+      editor.appendChild(createChip('audio', 0, rawFileAud));
+
+      const compiled = `${baseText} ${t1} ${t1} ${t2} ${t3}`;
+      const visibleLen = Array.from(compiled).length;
+      const beforeLen = Array.from(`${baseText}${rawFileImg} #3 ${rawFileImg} #3`).length;
+
+      document.getElementById('before-count').textContent = `${beforeLen}/7000`;
+      document.getElementById('after-count').textContent = `${visibleLen}/7000`;
+      document.getElementById('parity-status').textContent =
+        `输入框显示长度 ${visibleLen} === 提交编译长度 ${Array.from(compiled).length}（原长文件名同句为 ${beforeLen}）`;
+      document.getElementById('compiled-preview').textContent = compiled;
+
+      document.getElementById('chip-pick').textContent = dict.pick;
+      document.getElementById('chip-preset').textContent = dict.preset;
+      document.getElementById('after-params').textContent = dict.params;
+
+      const pop = document.getElementById('mention-popover');
+      pop.innerHTML = `
+        <div class="wf-mention-popover__header">${dict.headerCurrent}</div>
+        <div class="wf-mention-item wf-mention-item--highlighted">
+          <span class="wf-prompt-token__thumb"></span>
+          <span class="wf-mention-item__text">
+            <span class="wf-mention-item__name">${t1}</span>
+            <small>${rawFileImg}</small>
+          </span>
+          <span class="wf-mention-item__badge">${dict.badgeImg}</span>
+        </div>
+        <div class="wf-mention-item">
+          <span class="wf-prompt-token__icon">▶</span>
+          <span class="wf-mention-item__text">
+            <span class="wf-mention-item__name">${t2}</span>
+            <small>${rawFileVid}</small>
+          </span>
+          <span class="wf-mention-item__badge">${dict.badgeVid}</span>
+        </div>
+        <div class="wf-mention-item">
+          <span class="wf-prompt-token__icon">♪</span>
+          <span class="wf-mention-item__text">
+            <span class="wf-mention-item__name">${t3}</span>
+            <small>${rawFileAud}</small>
+          </span>
+          <span class="wf-mention-item__badge">${dict.badgeAud}</span>
+        </div>
+      `;
+
+      const afterPanel = document.getElementById('panel-after');
+      afterPanel.classList.toggle('panel-after--narrow', narrow);
+      const afterWidth = afterPanel.getBoundingClientRect().width;
+      document.getElementById('after-badge').textContent =
+        `实测面板宽度 ${Math.round(afterWidth)}px / 胶囊 ${t1} / ${t2} / ${t3}`;
+
+      document.getElementById('btn-theme').setAttribute('aria-pressed', String(dark));
+      document.getElementById('btn-theme').textContent = dict.themeBtn;
+      document.getElementById('btn-locale').setAttribute('aria-pressed', String(locale === 'en'));
+      document.getElementById('btn-locale').textContent = dict.localeBtn;
+      document.getElementById('btn-narrow').setAttribute('aria-pressed', String(narrow));
+      document.getElementById('btn-narrow').textContent = dict.narrowBtn;
+      document.getElementById('btn-swap').textContent = dict.swapBtn;
+    }
+
+    document.getElementById('btn-theme').addEventListener('click', () => {
+      dark = !dark;
+      if (dark) document.body.setAttribute('data-ds-dark-theme', 'true');
+      else document.body.removeAttribute('data-ds-dark-theme');
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+      render();
+    });
+    document.getElementById('btn-locale').addEventListener('click', () => {
+      locale = locale === 'zh' ? 'en' : 'zh';
+      render();
+    });
+    document.getElementById('btn-narrow').addEventListener('click', () => {
+      narrow = !narrow;
+      render();
+    });
+    document.getElementById('btn-swap').addEventListener('click', () => {
+      swapped = !swapped;
+      render();
+    });
+    window.addEventListener('resize', render);
+    render();
+  </script>
+</body>
+</html>

@@ -151,3 +151,15 @@ test('5. extractPromptTokens：准确抽取所有引用 Token', () => {
   assert.equal(tokens[1].slotIndex, 1);
   assert.equal(tokens[1].label, 'pic2.jpg');
 });
+
+test('6. calculatePromptVisualLength：按展示标签计数与实时 slotIndex 覆盖', () => {
+  const md = '镜头前：@ref[node_abc_123456789:0:character_main.png] 微笑。';
+  const displayStats = calculatePromptVisualLength(md, { countTokenAs: 'display', locale: 'zh' });
+  assert.equal(displayStats.visualLength, 4 + '图片 1'.length + 4);
+  const reorderedStats = calculatePromptVisualLength(md, {
+    countTokenAs: 'display',
+    locale: 'zh',
+    references: [{ raw: '', nodeId: 'node_abc_123456789', slotIndex: 2, label: 'character_main.png', materialType: 'image' }],
+  });
+  assert.equal(reorderedStats.visualLength, 4 + '图片 3'.length + 4);
+});

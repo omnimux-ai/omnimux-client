@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { measurePromptDisplayLength } from '../../shared/graph/promptRefFormat.ts';
 import {
   compileMultimodalPrompt,
   MultimodalCompiler,
@@ -44,10 +45,14 @@ describe('T05: 多模态执行编译网关 (multimodalCompiler)', () => {
       },
     });
 
-    // 验证纯文本清洗
+    // 验证纯文本清洗（展示文本与字符数同输入框保持一致）
     assert.equal(
       result.cleanedPrompt,
-      '开头特写：[参考图: hero.png] 随后转场至 [参考图: cyberpunk_city.jpg] 结束画面。',
+      '开头特写：图片 1 随后转场至 图片 2 结束画面。',
+    );
+    assert.equal(
+      measurePromptDisplayLength(rawPrompt, { locale: 'zh' }),
+      Array.from(result.cleanedPrompt).length,
     );
 
     // 验证 interleavedParts 切片
@@ -107,7 +112,11 @@ describe('T05: 多模态执行编译网关 (multimodalCompiler)', () => {
     });
 
     // 语法无污染验证
-    assert.equal(result.cleanedPrompt, '生成电影级特写：参考 [参考图: character_sheet.png] 的角色形象与着装。');
+    assert.equal(result.cleanedPrompt, '生成电影级特写：参考 图片 1 的角色形象与着装。');
+    assert.equal(
+      measurePromptDisplayLength(rawPrompt, { locale: 'zh' }),
+      Array.from(result.cleanedPrompt).length,
+    );
     assert.equal(result.interleavedParts, undefined, '传统非交错模型不应附带 interleavedParts');
 
     // resolvedReferences 提取规范
@@ -144,7 +153,7 @@ describe('T05: 多模态执行编译网关 (multimodalCompiler)', () => {
     // 文本清洗模态标签区分
     assert.equal(
       result.cleanedPrompt,
-      '主体参考 [参考图: main.png]，运镜参考 [参考视频: camera.mp4]，背景音 [参考音频: bgm.mp3]。',
+      '主体参考 图片 1，运镜参考 视频 2，背景音 音频 3。',
     );
 
     // 验证 resolvedReferences 中三种不同模态的准确识别
@@ -189,7 +198,7 @@ describe('T05: 多模态执行编译网关 (multimodalCompiler)', () => {
       // 清洗文本平滑回退
       assert.equal(
         result.cleanedPrompt,
-        '存在素材 [参考图: ready.png] 和缺失素材 [参考图: deleted.png] 以及未连入 [参考图: ghost.jpg]',
+        '存在素材 图片 1 和缺失素材 图片 2 以及未连入 图片 3',
       );
 
       // resolvedReferences 仅包含真实就绪的素材
@@ -198,7 +207,7 @@ describe('T05: 多模态执行编译网关 (multimodalCompiler)', () => {
 
       // interleavedParts 中缺失素材平滑降级为文本切片
       const missingPart = result.interleavedParts?.find(
-        (p) => p.type === 'text' && p.text?.includes('deleted.png'),
+        (p) => p.type === 'text' && p.text?.includes('图片 2'),
       );
       assert.ok(missingPart, '未就绪素材应平滑降级为纯文本切片');
     });
@@ -231,22 +240,23 @@ describe('T05: 多模态执行编译网关 (multimodalCompiler)', () => {
 
     assert.equal(result.resolvedReferences.length, 1);
     assert.equal(result.resolvedReferences[0].mediaUrl, 'https://cdn.example.com/slot_fallback.png');
-    assert.equal(result.cleanedPrompt, '基于 [参考图: fallback.png] 生成场景');
+    assert.equal(result.cleanedPrompt, '基于 图片 1 生成场景');
   });
 
   it('6. MultimodalCompiler 类静态包装与工具函数契约', () => {
     assert.equal(inferMaterialType('test.png'), 'image');
     assert.equal(inferMaterialType('clip.mp4'), 'video');
     assert.equal(inferMaterialType('song.wav'), 'audio');
-    assert.equal(formatFriendlyTag('image', 'photo.jpg'), '[参考图: photo.jpg]');
-    assert.equal(formatFriendlyTag('video', 'movie.mp4'), '[参考视频: movie.mp4]');
-    assert.equal(formatFriendlyTag('audio', 'voice.mp3'), '[参考音频: voice.mp3]');
+    assert.equal(formatFriendlyTag('image', 'photo.jpg', 0), '图片 1');
+    assert.equal(formatFriendlyTag('video', 'movie.mp4', 0), '视频 1');
+    assert.equal(formatFriendlyTag('audio', 'voice.mp3', 0), '音频 1');
+    assert.equal(formatFriendlyTag('image', 'photo.jpg'), '图片');
 
     const payload = MultimodalCompiler.compile({
       rawPrompt: '参考 @ref[n1:0:a.png]',
       upstreamOutputs: { n1: { mediaUrl: 'https://test/a.png' } },
     });
-    assert.equal(payload.cleanedPrompt, '参考 [参考图: a.png]');
+    assert.equal(payload.cleanedPrompt, '参考 图片 1');
     assert.equal(payload.resolvedReferences.length, 1);
   });
 
@@ -298,7 +308,7 @@ describe('T05: 多模态执行编译网关 (multimodalCompiler)', () => {
     const req = submissions[0];
     assert.equal(req.capability, 'image');
     // 验证 prompt 已经被清洗为自然文本标签，脏语法被完全清除
-    assert.equal(req.prompt, '根据 [参考图: character.png] 的外观生成机甲战士');
+    assert.equal(req.prompt, '根据 图片 1 的外观生成机甲战士');
     // 验证 references 正确填充
     assert.ok(Array.isArray(req.references), 'references 应为数组');
     assert.equal(req.references.length, 1);
@@ -323,7 +333,24 @@ describe('T05: 多模态执行编译网关 (multimodalCompiler)', () => {
     assert.equal(result.templateValidation?.valid, true);
     assert.equal(
       result.cleanedPrompt,
-      '让 @图片1 与 @image2 站在雨中，动作参考 @视频1，并混入 [参考图: bg.png]。',
+      '让 @图片1 与 @image2 站在雨中，动作参考 @视频1，并混入 图片 1。',
+    );
+    const longMixedPrompt = '结合 @ref[n_img1:2:分镜2关键帧_双人偶教学互动场景特写图.png] 与 @ref[n_vid1:-2:运镜参考视频片段.mp4]';
+    const longMixedAssigned = [
+      { mediaType: 'image', index: 1, sourceNodeId: 'n_img1', label: '分镜2关键帧_双人偶教学互动场景特写图.png', url: 'https://cdn.example.com/hero.png', mimeType: 'image/png' },
+      { mediaType: 'video', index: 1, sourceNodeId: 'n_vid1', label: '运镜参考视频片段.mp4', url: 'https://cdn.example.com/move.mp4', mimeType: 'video/mp4' },
+    ];
+    const longCompiled = compileMultimodalPrompt({
+      rawPrompt: longMixedPrompt,
+      assignedReferences: longMixedAssigned,
+    });
+    assert.equal(longCompiled.cleanedPrompt, '结合 图片 1 与 视频 1');
+    assert.equal(
+      measurePromptDisplayLength(longMixedPrompt, {
+        locale: 'zh',
+        references: longMixedAssigned.map((r) => ({ nodeId: r.sourceNodeId, materialType: r.mediaType, slotIndex: r.index - 1 })),
+      }),
+      Array.from(longCompiled.cleanedPrompt).length,
     );
     assert.deepEqual(
       result.resolvedReferences.map((item) => ({ type: item.type, slotIndex: item.slotIndex, pathOrUrl: item.pathOrUrl })),

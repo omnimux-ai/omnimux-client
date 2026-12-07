@@ -112,7 +112,8 @@ describe('E2E: 创作画布配置面板跟随节点下方且无上下分栏', ()
       assert.equal(editorEl.style.getPropertyValue('--wf-config-dock-reserve'), '', '不得设置底部预留区高度压缩 .react-flow');
       assert.equal(inlineShell.style.top, 'calc(100% + 12px)');
       assert.equal(inlineShell.style.left, '50%');
-      assert.equal(inlineShell.style.marginLeft, '-240px');
+      assert.equal(inlineShell.style.width, '600px');
+      assert.equal(inlineShell.style.marginLeft, '-300px');
       assert.equal(inlineShell.style.transform, `scale(${inverseScaleForZoom(0.75)})`);
       assert.equal(inlineShell.style.transformOrigin, 'top center');
     } finally {

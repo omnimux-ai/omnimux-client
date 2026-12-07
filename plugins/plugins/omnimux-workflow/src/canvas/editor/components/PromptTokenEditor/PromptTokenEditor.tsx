@@ -25,6 +25,13 @@ import type {
   PromptReferenceToken,
 } from '../../../../shared/graph/slotContractTypes.ts';
 import {
+  formatPromptTokenDisplayLabel,
+  formatPromptTokenTitle,
+  measurePromptDisplayLength,
+  type PromptRefLocale,
+  type PromptRefResolveEntry,
+} from '../../../../shared/graph/promptRefFormat.ts';
+import {
   parseMarkdownToTokenSegments,
 } from './promptTokenCompiler.ts';
 import MentionPopover from './MentionPopover.tsx';
@@ -63,7 +70,7 @@ export interface PromptTokenEditorProps {
 
 const EMPTY_REFS: ReferenceCandidate[] = [];
 const BLOCK_TAGS = new Set(['DIV', 'P', 'LI', 'BLOCKQUOTE']);
-const AT_TRIGGER_RE = /(?:^|(?<![A-Za-z0-9._%+-]))[@＠]([^@＠\s\[\]]*)$/;
+const AT_TRIGGER_RE = /(?:^|(?<![A-Za-z0-9._%+-]))[@＠]((?:图片|图|视频|音频|image|img|video|vid|audio)\s\d*|[^@＠\s\[\]]*)$/i;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 function isSentinelBrBlock(el: HTMLElement): boolean {
@@ -223,7 +230,10 @@ function createTokenSpan(
   onDelete: (span: HTMLElement) => void,
   disabled: boolean,
   deleteLabel: string,
+  locale: PromptRefLocale = 'zh',
 ): HTMLElement {
+  const displayLabel = formatPromptTokenDisplayLabel(token, locale);
+  const titleText = formatPromptTokenTitle(token, locale);
   const span = document.createElement('span');
   span.className = 'wf-prompt-token nodrag';
   span.setAttribute('contenteditable', 'false');
@@ -231,14 +241,15 @@ function createTokenSpan(
   span.setAttribute('data-node-id', token.nodeId);
   span.setAttribute('data-slot-index', String(token.slotIndex));
   span.setAttribute('data-label', token.label);
+  span.setAttribute('data-display-label', displayLabel);
   span.setAttribute('data-material-type', token.materialType);
-  span.title = token.label;
+  span.title = titleText;
 
   // 缩略图或按模态区分的矢量图标（裂图时自动降级为图片矢量图标）
   if (token.mediaUrl && token.materialType === 'image') {
     const img = document.createElement('img');
     img.src = token.mediaUrl;
-    img.alt = token.label;
+    img.alt = displayLabel;
     img.className = 'wf-prompt-token__thumb';
     img.addEventListener('error', () => {
       img.replaceWith(createMaterialIconSvg('image'));
@@ -248,19 +259,11 @@ function createTokenSpan(
     span.appendChild(createMaterialIconSvg(token.materialType));
   }
 
-  // Label
+  // Label（媒体类型显示“图片 1 / 视频 1 / 音频 1”，文本/文档保持节点名）
   const labelSpan = document.createElement('span');
   labelSpan.className = 'wf-prompt-token__label';
-  labelSpan.textContent = token.label;
+  labelSpan.textContent = displayLabel;
   span.appendChild(labelSpan);
-
-  // 仅媒体槽位显示 #N 序号；文本节点引用永远无序号徽标
-  if (token.materialType !== 'text' && token.slotIndex >= 0) {
-    const slotTag = document.createElement('span');
-    slotTag.className = 'wf-prompt-token__slot-tag';
-    slotTag.textContent = `#${token.slotIndex + 1}`;
-    span.appendChild(slotTag);
-  }
 
   // ✕ 删除小按钮
   const delBtn = document.createElement('button');
@@ -362,6 +365,7 @@ export const PromptTokenEditor = forwardRef<PromptTokenEditorRef, PromptTokenEdi
     ref,
   ) => {
     const t = useT();
+    const locale: PromptRefLocale = t('node.type.image') === 'Image' ? 'en' : 'zh';
     const deleteLabel = t('mention.deleteToken');
     const composingRef = useRef(false);
     const mentionRangeRef = useRef<Range | null>(null);
@@ -383,12 +387,28 @@ export const PromptTokenEditor = forwardRef<PromptTokenEditorRef, PromptTokenEdi
     // 最大字数：生图 7500，视频及其他默认 7000，或由外部传入
     const effectiveMaxLength = maxLength ?? (materialType === 'image' ? 7500 : 7000);
 
-    // 计算纯可视文本字符数（剥离 @ref[nodeId:slotIndex:label] 语法壳，保留 label）
-    const visualLength = useMemo(() => {
-      if (!value) return 0;
-      const clean = value.replace(/@ref\[[^:]+:[^:]+:([^\]]+)\]/g, '$1');
-      return clean.length;
-    }, [value]);
+    const resolveEntries = useMemo<PromptRefResolveEntry[]>(() => {
+      const seen = new Set<string>();
+      const entries: PromptRefResolveEntry[] = [];
+      const push = (nodeId: string, refMaterialType?: MaterialType, slotIndex?: number) => {
+        if (!nodeId || seen.has(nodeId)) return;
+        seen.add(nodeId);
+        entries.push({ nodeId, materialType: refMaterialType, slotIndex });
+      };
+      for (const item of currentReferences) push(item.nodeId, item.materialType, item.slotIndex);
+      if (slotState) {
+        for (const item of slotState.activeSlots) push(item.sourceNodeId, item.materialType, item.slotIndex);
+        for (const item of slotState.overflowPool) push(item.sourceNodeId, item.materialType, undefined);
+      }
+      for (const item of canvasReferences) push(item.nodeId, item.materialType, item.slotIndex);
+      return entries;
+    }, [currentReferences, canvasReferences, slotState]);
+
+    // 按当前展示格式（图片 N / 视频 N / 音频 N）计算可视字符数，确保与模型侧口径一致
+    const visualLength = useMemo(
+      () => measurePromptDisplayLength(value, { references: resolveEntries, locale }),
+      [value, resolveEntries, locale],
+    );
 
     // 展示计数与超限态：外部闸门计数优先，保证与生成阻断口径一致
     const displayCount = countOverride ?? visualLength;
@@ -464,16 +484,16 @@ export const PromptTokenEditor = forwardRef<PromptTokenEditorRef, PromptTokenEdi
               }
             });
           } else {
-            const tokenSpan = createTokenSpan(seg.token, seg.raw, stableTokenDelete, disabledRef.current, deleteLabel);
+            const tokenSpan = createTokenSpan(seg.token, seg.raw, stableTokenDelete, disabledRef.current, deleteLabel, locale);
             editor.appendChild(tokenSpan);
           }
         }
         lastRenderedMarkdownRef.current = md;
       },
-      [stableTokenDelete, deleteLabel],
+      [stableTokenDelete, deleteLabel, locale],
     );
 
-    // Refresh atomic token media & disabled state; retain text nodes, selection and listeners.
+    // Refresh atomic token label, slot ordinal, media & disabled state; retain text nodes, selection and listeners.
     const syncTokenMedia = useCallback(() => {
       if (!editorRef.current || composingRef.current) return;
       const { slotState: state, currentReferences: currRefs, canvasReferences: canvasRefs } = metaRef.current;
@@ -483,21 +503,31 @@ export const PromptTokenEditor = forwardRef<PromptTokenEditorRef, PromptTokenEdi
         const segment = parseMarkdownToTokenSegments(raw, state, refs)[0];
         if (segment?.type !== 'token') continue;
         const token = segment.token;
+        const displayLabel = formatPromptTokenDisplayLabel(token, locale);
+        const titleText = formatPromptTokenTitle(token, locale);
+        const labelEl = span.querySelector<HTMLElement>('.wf-prompt-token__label');
+        if (labelEl && labelEl.textContent !== displayLabel) {
+          labelEl.textContent = displayLabel;
+        }
+        if (span.title !== titleText) span.title = titleText;
+        span.setAttribute('data-slot-index', String(token.slotIndex));
+        span.setAttribute('data-display-label', displayLabel);
         const delBtn = span.querySelector<HTMLButtonElement>('.wf-prompt-token__delete');
         if (delBtn) delBtn.disabled = disabledRef.current;
         const prevMaterialType = span.getAttribute('data-material-type');
         const media = span.querySelector('.wf-prompt-token__thumb, .wf-prompt-token__icon');
         if (media?.tagName === 'IMG' && token.materialType === 'image' && token.mediaUrl) {
           if (media.getAttribute('src') !== token.mediaUrl) media.setAttribute('src', token.mediaUrl);
+          if (media.getAttribute('alt') !== displayLabel) media.setAttribute('alt', displayLabel);
         } else if (media && ((token.mediaUrl && token.materialType === 'image') || media.tagName === 'IMG' || prevMaterialType !== token.materialType)) {
-          const replacement = createTokenSpan(token, raw, stableTokenDelete, disabledRef.current, deleteLabel).firstChild;
+          const replacement = createTokenSpan(token, raw, stableTokenDelete, disabledRef.current, deleteLabel, locale).firstChild;
           if (replacement) media.replaceWith(replacement);
         }
         span.setAttribute('data-material-type', token.materialType);
       }
-    }, [stableTokenDelete, deleteLabel]);
+    }, [stableTokenDelete, deleteLabel, locale]);
 
-    useEffect(syncTokenMedia, [syncTokenMedia, slotState, currentReferences, canvasReferences]);
+    useEffect(syncTokenMedia, [syncTokenMedia, slotState, currentReferences, canvasReferences, locale]);
 
     useEffect(() => {
       if (!editorRef.current) return;
@@ -640,7 +670,10 @@ export const PromptTokenEditor = forwardRef<PromptTokenEditorRef, PromptTokenEdi
         if (!editor || disabled || composingRef.current) return;
         const before = domToMarkdown(editor);
         const safeLabel = sanitizePromptRefLabel(token.label);
-        const normalizedSlotIndex = token.materialType === 'text' ? -1 : token.slotIndex;
+        const liveRef = metaRef.current.currentReferences.find((item) => item.nodeId === token.nodeId);
+        const normalizedSlotIndex = token.materialType === 'text'
+          ? -1
+          : (liveRef && liveRef.slotIndex >= 0 ? liveRef.slotIndex : token.slotIndex);
         const expectedRaw = `@ref[${token.nodeId}:${normalizedSlotIndex}:${safeLabel}]`;
         const normalizedToken: PromptReferenceToken = {
           ...token,
@@ -650,7 +683,7 @@ export const PromptTokenEditor = forwardRef<PromptTokenEditorRef, PromptTokenEdi
             ? token.raw
             : expectedRaw,
         };
-        const tokenSpan = createTokenSpan(normalizedToken, normalizedToken.raw, stableTokenDelete, disabledRef.current, deleteLabel);
+        const tokenSpan = createTokenSpan(normalizedToken, normalizedToken.raw, stableTokenDelete, disabledRef.current, deleteLabel, locale);
 
         if (typeof window !== 'undefined' && window.getSelection) {
           const sel = window.getSelection();
@@ -710,7 +743,7 @@ export const PromptTokenEditor = forwardRef<PromptTokenEditorRef, PromptTokenEdi
         setMentionOpen(false);
         editor.focus();
       },
-      [onChange, onCommitReference, syncMarkdownToDom, stableTokenDelete, deleteLabel, mentionOpen, disabled],
+      [onChange, onCommitReference, syncMarkdownToDom, stableTokenDelete, deleteLabel, mentionOpen, disabled, locale],
     );
 
     // 键盘事件处理（拦截 Backspace/Delete 防止字符破碎，路由 Undo/Redo 与弹层键位）

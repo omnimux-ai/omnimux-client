@@ -17,6 +17,7 @@ import React, { memo, useCallback, useRef, useState } from 'react';
 import SlotHoverPreview from './SlotHoverPreview.tsx';
 import { ArrowLeftRight, FileJson, FileText, Image as ImageIcon, Loader2, Music, Play, Plus, X } from 'lucide-react';
 import type { MaterialType } from '../../../../../../shared/canvasTypes.ts';
+import { isNumberedMediaType } from '../../../../../../shared/graph/promptRefFormat.ts';
 import { remainingSlotCapacity, remainingTypeCapacity, totalSlotGroupCapacity } from '../../../../../../shared/graph/feedSlot/autoFillSlots.ts';
 import type { SlotOccupant, SlotSpec } from '../../../../../../shared/graph/feedSlot/index.ts';
 import { isOrderedImageReferenceSlot, isPromptInput, isVisualGeneration } from '../../../../../../shared/validation/compatKernel.ts';
@@ -180,11 +181,25 @@ const SlotWells: React.FC<SlotWellsProps> = (props) => {
       }
       if (occupant) {
         if (onInsertToken && model.upstream) {
+          const clickedType = (model.upstream?.materialType ?? (spec.type as MaterialType) ?? 'image') as MaterialType;
+          let modalitySlotIndex = -1;
+          if (clickedType === 'text') {
+            modalitySlotIndex = -1;
+          } else if (isNumberedMediaType(clickedType)) {
+            const activeMedia = Object.values(props.bindings).flat().filter((item) => {
+              if (item.use === 'inactive') return false;
+              const matchedType = upstreamByEdge.get(item.edgeId)?.materialType;
+              return matchedType ? matchedType === clickedType : true;
+            });
+            modalitySlotIndex = activeMedia.findIndex((item) => item === occupant);
+          } else {
+            modalitySlotIndex = Object.values(props.bindings).flat().findIndex((item) => item === occupant);
+          }
           onInsertToken({
             sourceNodeId: model.upstream.nodeId,
-            slotIndex: Object.values(props.bindings).flat().findIndex((item) => item === occupant),
+            slotIndex: modalitySlotIndex,
             label: model.upstream?.label ?? label,
-            materialType: (model.upstream?.materialType ?? (spec.type as MaterialType) ?? 'image') as MaterialType,
+            materialType: clickedType,
             mediaUrl: model.upstream?.url,
           });
         } else if (anchor) {

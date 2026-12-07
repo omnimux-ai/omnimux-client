@@ -7,12 +7,17 @@
  * 3. 针对支持 Interleaved（交错多模态）模型：
  *    将 Prompt 切割为交织数组 interleavedParts（包含 text 与 image_url/video_url/audio_url）
  * 4. 针对传统固定槽位生成模型（Flux, SDXL, Kling, Hailuo 等）：
- *    - cleanedPrompt：将 @ref[...] 替换为用户友好标签 [参考图: fileName] 等，避免脏语法污染
+ *    - cleanedPrompt：将 @ref[...] 替换为与输入框一致的编号短标签（图片 N / 视频 N / 音频 N）
  *    - resolvedReferences：提取规范引用素材列表供 API 打包
  * 5. 容错回退机制：引用的素材丢失或未就绪时，平滑降级为纯文本友好标签，杜绝 fatal crash
  */
 
 import type { MaterialType } from '../../shared/canvasTypes.ts';
+import {
+  formatPromptTokenDisplayLabel,
+  inferPromptRefMaterialType,
+  isNumberedMediaType,
+} from '../../shared/graph/promptRefFormat.ts';
 import type {
   NodeSlotEngineState,
   CompiledExecutionPayload,
@@ -102,34 +107,28 @@ export function inferMaterialType(fileName: string, mimeType?: string): Material
     if (mimeType.startsWith('audio/')) return 'audio';
     if (mimeType.startsWith('text/')) return 'text';
   }
-
-  const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
-  if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp', 'avif'].includes(ext)) {
-    return 'image';
-  }
-  if (['mp4', 'mov', 'webm', 'mkv', 'avi', 'm4v'].includes(ext)) {
-    return 'video';
-  }
-  if (['mp3', 'wav', 'm4a', 'aac', 'flac', 'ogg'].includes(ext)) {
-    return 'audio';
-  }
-  return 'image';
+  return inferPromptRefMaterialType(fileName);
 }
 
 /**
- * 将引用 Token 格式化为纯文本友好标签。
+ * 将引用 Token 格式化为与输入框展示一致的标签（如“图片 1 / 视频 1 / 音频 1”）。
  */
-export function formatFriendlyTag(materialType: MaterialType | string, fileName: string): string {
-  switch (materialType) {
-    case 'video':
-      return `[参考视频: ${fileName}]`;
-    case 'audio':
-      return `[参考音频: ${fileName}]`;
-    case 'image':
-      return `[参考图: ${fileName}]`;
-    default:
-      return `[参考: ${fileName}]`;
+export function formatFriendlyTag(
+  materialType: MaterialType | string,
+  fileName: string,
+  slotIndex?: number,
+): string {
+  if (isNumberedMediaType(materialType)) {
+    return formatPromptTokenDisplayLabel(
+      {
+        materialType,
+        slotIndex: typeof slotIndex === 'number' && Number.isInteger(slotIndex) ? slotIndex : -2,
+        label: fileName,
+      },
+      'zh',
+    );
   }
+  return fileName;
 }
 
 /**
@@ -237,13 +236,13 @@ export function compileMultimodalPrompt(args: CompileMultimodalPromptArgs): Comp
   PROMPT_REF_REGEX.lastIndex = 0;
   let match: RegExpExecArray | null = null;
   while ((match = PROMPT_REF_REGEX.exec(rawPrompt)) !== null) {
-    const slotIndex = Number.parseInt(match[2] ?? '0', 10);
+    const slotIndex = Number.parseInt(match[2] ?? '-2', 10);
     scanTokens.push({
       kind: 'legacy',
       start: match.index,
       end: PROMPT_REF_REGEX.lastIndex,
       nodeId: match[1] ?? '',
-      slotIndex: Number.isNaN(slotIndex) ? 0 : slotIndex,
+      slotIndex: Number.isNaN(slotIndex) ? -2 : slotIndex,
       fileName: match[3] ?? '',
     });
   }
@@ -283,42 +282,46 @@ export function compileMultimodalPrompt(args: CompileMultimodalPromptArgs): Comp
     if (item.kind === 'legacy') {
       const { nodeId, slotIndex: validSlotIndex, fileName } = item;
       const { mediaUrl, mimeType, materialType } = resolveTokenData(nodeId, validSlotIndex, fileName);
-      const friendlyTag = formatFriendlyTag(materialType, fileName);
+      const assignedMatch = assignedReferences?.find((ref) => ref.sourceNodeId === nodeId);
+      const effectiveMaterialType = assignedMatch?.mediaType ?? materialType;
+      const effectiveSlotIndex = assignedMatch ? assignedMatch.index - 1 : validSlotIndex;
+      const resolvedSlotIndex = effectiveSlotIndex >= 0 ? effectiveSlotIndex : validSlotIndex;
+      const friendlyTag = formatFriendlyTag(effectiveMaterialType, fileName, effectiveSlotIndex);
       cleanedPrompt += friendlyTag;
 
       if (mediaUrl) {
-        const refKey = `${nodeId}:${validSlotIndex}:${mediaUrl}`;
+        const refKey = `${nodeId}:${resolvedSlotIndex}:${mediaUrl}`;
         if (!seenRefKeys.has(refKey)) {
           seenRefKeys.add(refKey);
           resolvedReferences.push({
             role: 'reference',
-            type: materialType,
-            materialType,
+            type: effectiveMaterialType,
+            materialType: effectiveMaterialType,
             pathOrUrl: mediaUrl,
             mediaUrl,
             sourceNodeId: nodeId,
-            slotIndex: validSlotIndex,
+            slotIndex: resolvedSlotIndex,
             label: fileName,
             ...(mimeType ? { mimeType } : {}),
           });
         }
 
         if (supportsInterleaved) {
-          const partType = `${materialType}_url`;
+          const partType = `${effectiveMaterialType}_url`;
           interleavedParts.push({
             type: partType,
             [partType]: { url: mediaUrl },
             url: mediaUrl,
             mediaUrl,
             mimeType,
-            slotIndex: validSlotIndex,
+            slotIndex: resolvedSlotIndex,
             sourceNodeId: nodeId,
             label: fileName,
-            materialType,
+            materialType: effectiveMaterialType,
           });
         }
       } else {
-        if (materialType !== 'text') logger.warn('多模态编译警告：引用素材未就绪或丢失，平滑降级为文本标签', {
+        if (effectiveMaterialType !== 'text') logger.warn('多模态编译警告：引用素材未就绪或丢失，平滑降级为文本标签', {
           nodeId,
           slotIndex: validSlotIndex,
           fileName,

@@ -158,6 +158,23 @@ test('R4: overflow keeps a single-operation duration schema and its validation i
   assert.ok(invalid.assignment.blocked.some(issue => issue.code === 'parameter_unsupported' && issue.meta?.field === 'duration'));
   assert.equal(invalid.effective.duration, '');
   assert.deepEqual(invalid.effective.blocked.map(issue => issue.field), ['duration']);
+
+  // @ref token length uses display text ("图片 1" = 4 chars) rather than raw @ref[...] or long filename
+  const refPrompt = `${'景'.repeat(35)} @ref[node-0:0:非常非常非常长的图片素材名称测试文件.png]`;
+  const withinLimit = validateVideoParamsForUi({
+    prompt: refPrompt,
+    rawParams: validRaw,
+    params: valid.effective,
+    upstreams: [imageUpstream(0)],
+  });
+  assert.equal(withinLimit.length, 0);
+  const overLimit = validateVideoParamsForUi({
+    prompt: `${refPrompt}超`,
+    rawParams: validRaw,
+    params: valid.effective,
+    upstreams: [imageUpstream(0)],
+  });
+  assert.deepEqual(overLimit, ['提示词最多 40 个字符']);
 });
 
 test('ConfigPanel 导入并消费 VideoTriggerBar / VideoParamPopover', () => {

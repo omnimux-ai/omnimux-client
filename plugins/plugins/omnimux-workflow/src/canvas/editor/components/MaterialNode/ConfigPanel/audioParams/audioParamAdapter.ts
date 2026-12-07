@@ -27,6 +27,11 @@ import {
   type EffectiveOpsUiState,
   type UpstreamMediaSnapshot,
 } from '../../../../../../shared/validation/operationUi.ts';
+import {
+  measurePromptDisplayLength,
+  type PromptRefLocale,
+  type PromptRefResolveEntry,
+} from '../../../../../../shared/graph/promptRefFormat.ts';
 import type {
   AudioNodeParams,
   EffectiveAudioParams,
@@ -41,12 +46,18 @@ export const AUDIO_PROMPT_MAX_CHARS = 10000;
  * T03：朗读正文字数闸门。Array.from 按 Unicode code point 准确统计；
  * exceeded 时宿主禁用 GenerateButton 并提示「朗读正文不能超过 10000 字符」。
  */
-export function resolveAudioPromptGate(prompt: string | undefined | null): {
+export function resolveAudioPromptGate(
+  prompt: string | undefined | null,
+  options?: {
+    references?: readonly PromptRefResolveEntry[];
+    locale?: PromptRefLocale;
+  },
+): {
   count: number;
   max: number;
   exceeded: boolean;
 } {
-  const count = Array.from(prompt ?? '').length;
+  const count = measurePromptDisplayLength(prompt ?? '', options);
   return { count, max: AUDIO_PROMPT_MAX_CHARS, exceeded: count > AUDIO_PROMPT_MAX_CHARS };
 }
 

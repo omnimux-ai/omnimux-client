@@ -96,7 +96,7 @@ test('managed video uses selected references and runs only active pending upstre
   assert.deepEqual(capture[0].references.map(ref => ref.sourceNodeId), ['input-b', 'input-a']);
   assert.equal(capture[0].image, undefined);
   assert.equal(capture[0].duration, 4);
-  assert.match(capture[0].prompt, /active-a/);
+  assert.equal(capture[0].prompt, 'Use 图片 2 and ignore .');
   assert.doesNotMatch(capture[0].prompt, /hidden-c|Hidden configuration/);
   assert.doesNotMatch(capture[0].localText, /hidden-c/);
 

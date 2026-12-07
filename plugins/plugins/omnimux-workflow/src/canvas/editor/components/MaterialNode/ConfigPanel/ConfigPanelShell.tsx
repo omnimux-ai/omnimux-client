@@ -5,7 +5,7 @@
  * 通过 scale(1/zoom) 抵消画布缩放，保持面板屏幕尺寸恒定且不切分画布。
  */
 
-import React, { memo, useMemo } from 'react';
+import React, { memo, useEffect, useMemo, useState } from 'react';
 import { useViewport } from '@xyflow/react';
 import { inverseScaleForZoom } from '../../../utils/nodeVisualMath';
 
@@ -15,13 +15,35 @@ export interface ConfigPanelShellProps {
   width?: number;
 }
 
-const DEFAULT_WIDTH = 480;
+export const DEFAULT_CONFIG_PANEL_WIDTH = 600;
+const MIN_RESPONSIVE_PANEL_WIDTH = 320;
+const VIEWPORT_HORIZONTAL_GUTTER = 24;
+
+export function resolveConfigPanelWidth(preferredWidth: number, viewportWidth?: number): number {
+  if (typeof viewportWidth === 'number' && Number.isFinite(viewportWidth) && viewportWidth > 0) {
+    return Math.min(preferredWidth, Math.max(MIN_RESPONSIVE_PANEL_WIDTH, viewportWidth - VIEWPORT_HORIZONTAL_GUTTER));
+  }
+  return preferredWidth;
+}
 
 const ConfigPanelShell: React.FC<ConfigPanelShellProps> = ({
   children,
-  width = DEFAULT_WIDTH,
+  width = DEFAULT_CONFIG_PANEL_WIDTH,
 }) => {
   const { zoom } = useViewport();
+  const [viewportWidth, setViewportWidth] = useState<number | undefined>(
+    () => (typeof window !== 'undefined' ? window.innerWidth : undefined),
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const syncViewportWidth = () => setViewportWidth(window.innerWidth);
+    syncViewportWidth();
+    window.addEventListener('resize', syncViewportWidth);
+    return () => window.removeEventListener('resize', syncViewportWidth);
+  }, []);
+
+  const effectiveWidth = resolveConfigPanelWidth(width, viewportWidth);
 
   // 反向缩放：抵消画布缩放，面板屏幕尺寸恒定
   const counterScale = useMemo(() => inverseScaleForZoom(zoom), [zoom]);
@@ -30,10 +52,10 @@ const ConfigPanelShell: React.FC<ConfigPanelShellProps> = ({
     <div
       className="wf-panel-shell nodrag nowheel nopan"
       style={{
-        width,
+        width: effectiveWidth,
         top: 'calc(100% + 12px)',
         left: '50%',
-        marginLeft: -width / 2,
+        marginLeft: -effectiveWidth / 2,
         transform: `scale(${counterScale})`,
         transformOrigin: 'top center',
       }}

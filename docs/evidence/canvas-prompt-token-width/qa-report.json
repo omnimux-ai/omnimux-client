@@ -1,0 +1,71 @@
+{
+  "status": "PASS_SCOPED",
+  "issue": 763,
+  "viewports": [
+    "1280x860-dark",
+    "1280x860-light",
+    "540x820-dark-narrow"
+  ],
+  "checks": {
+    "dark": {
+      "shellWidth": 600,
+      "chips": [
+        {
+          "type": "image",
+          "label": "图片 1",
+          "hasSlotTag": false,
+          "title": "图片 1 (分镜2关键帧｜双人偶教学互动场景特写图.png)"
+        },
+        {
+          "type": "audio",
+          "label": "音频 1",
+          "hasSlotTag": false,
+          "title": "音频 1 (雨夜背景音_超长原始文件名.wav)"
+        },
+        {
+          "type": "text",
+          "label": "镜头文案",
+          "hasSlotTag": false,
+          "title": "镜头文案"
+        }
+      ],
+      "countText": "22/7000"
+    },
+    "light": {
+      "shellWidth": 600,
+      "chips": [
+        {
+          "type": "image",
+          "label": "图片 1",
+          "hasSlotTag": false,
+          "title": "图片 1 (分镜2关键帧｜双人偶教学互动场景特写图.png)"
+        },
+        {
+          "type": "audio",
+          "label": "音频 1",
+          "hasSlotTag": false,
+          "title": "音频 1 (雨夜背景音_超长原始文件名.wav)"
+        },
+        {
+          "type": "text",
+          "label": "镜头文案",
+          "hasSlotTag": false,
+          "title": "镜头文案"
+        }
+      ],
+      "countText": "22/7000"
+    },
+    "narrow": {
+      "panelWidth": 516,
+      "fitsViewportWidth": true,
+      "wiredChipLabel": "图片 1",
+      "countText": "5/7500"
+    }
+  },
+  "screenshots": [
+    "01-dark-mention-popover.png",
+    "02-dark-chips-wide.png",
+    "03-light-chips-wide.png",
+    "04-dark-narrow-wired.png"
+  ]
+}
