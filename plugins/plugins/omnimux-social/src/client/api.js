@@ -50,6 +50,7 @@ export const api = {
     request(`/accounts/${encodeURIComponent(id)}/agent-usable`, { method: 'POST', body: { agent_usable: agentUsable } }),
   probeAccountLogin: (id) => request(`/accounts/${encodeURIComponent(id)}/probe-login`, { method: 'POST', body: {} }),
   launchAccountBrowser: (id) => request(`/accounts/${encodeURIComponent(id)}/launch`, { method: 'POST', body: {} }),
+  stopAccountBrowser: (id) => request(`/accounts/${encodeURIComponent(id)}/stop`, { method: 'POST', body: {} }),
   startAccountLogin: (body) => request('/accounts/login/start', { method: 'POST', body }),
   getLoginSession: (sessionId) => request(`/accounts/login/${encodeURIComponent(sessionId)}`),
   cancelLoginSession: (sessionId) => request(`/accounts/login/${encodeURIComponent(sessionId)}/cancel`, { method: 'POST', body: {} }),

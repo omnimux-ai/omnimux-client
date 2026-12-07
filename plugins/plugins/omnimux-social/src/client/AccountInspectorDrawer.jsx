@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Badge, Button, ConfirmModal, Drawer, DropdownSelect } from 'dsh-ui-kit'
+import { useEffect, useRef, useState } from 'react'
+import { Badge, Button, ConfirmModal, Drawer, DropdownSelect, InputField } from 'dsh-ui-kit'
 import { api } from './api.js'
 import { PlatformGlyph, resolvePlatformInfo } from './platforms.js'
 import { LOGIN_STATUS_KEYS, loginBadgeVariant, useLoginSession } from './use-login-session.js'
@@ -21,12 +21,18 @@ export function AccountInspectorDrawer({
   profiles,
   proxies,
   t,
+  reloginRequest,
+  onReloginHandled,
   onClose,
   onNotify,
   onChanged,
 }) {
   const [busy, setBusy] = useState(false)
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
+  const [displayName, setDisplayName] = useState('')
+  const [group, setGroup] = useState('default')
+  const [notes, setNotes] = useState('')
+  const handledReloginNonceRef = useRef(null)
   const loginWatcher = useLoginSession({
     onCompleted: () => {
       void onChanged?.()
@@ -40,6 +46,25 @@ export function AccountInspectorDrawer({
     loginWatcher.reset({ cancelActive: true })
   }, [account?.id])
 
+  useEffect(() => {
+    if (!account) return
+    setDisplayName(account.displayName || account.handle || '')
+    setGroup(account.group || 'default')
+    setNotes(account.notes || '')
+  }, [account?.id, account?.displayName, account?.handle, account?.group, account?.notes])
+
+  useEffect(() => {
+    if (!reloginRequest || !account || reloginRequest.accountId !== account.id) return
+    if (handledReloginNonceRef.current === reloginRequest.nonce) return
+    handledReloginNonceRef.current = reloginRequest.nonce
+    onReloginHandled?.()
+    void loginWatcher.start({
+      accountId: account.id,
+      forceReauth: true,
+      autoClose: true,
+    })
+  }, [reloginRequest, account?.id])
+
   if (!account) return null
 
   const handleCloseDrawer = () => {
@@ -49,6 +74,12 @@ export function AccountInspectorDrawer({
 
   const plat = resolvePlatformInfo(account.platform)
   const cons = account.consistency || { level: 'warn', score: 0, checks: [], remediation: [] }
+  const nextDisplayName = displayName.trim() || account.handle
+  const nextGroup = group.trim() || 'default'
+  const origDisplayName = account.displayName || account.handle
+  const origGroup = account.group || 'default'
+  const origNotes = account.notes || ''
+  const basicDirty = nextDisplayName !== origDisplayName || nextGroup !== origGroup || notes !== origNotes
 
   const profileOptions = [
     { value: 'none', label: t('unassigned') },
@@ -104,6 +135,16 @@ export function AccountInspectorDrawer({
               >
                 {account.status === 'archived' ? t('restoreAccount') : t('archiveAccount')}
               </Button>
+              {account.profileRunning && account.profileId && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => runAction(() => api.stopAccountBrowser(account.id))}
+                >
+                  {t('stopBrowser')}
+                </Button>
+              )}
               <Button
                 variant="primary"
                 size="sm"
@@ -137,6 +178,57 @@ export function AccountInspectorDrawer({
               <span className="omnimux-social-kv-v">{account.group}</span>
             </div>
           )}
+        </div>
+
+        <div className="omnimux-social-drawer-section">
+          <div className="omnimux-social-card-head">
+            <h3 className="omnimux-social-section-title">{t('inspectorSectionBasic')}</h3>
+            <Button
+              variant="secondary"
+              size="xs"
+              disabled={busy || !basicDirty}
+              onClick={() =>
+                runAction(() =>
+                  api.updateAccount(account.id, {
+                    displayName: nextDisplayName,
+                    group: nextGroup,
+                    notes,
+                  }),
+                )
+              }
+            >
+              {t('save')}
+            </Button>
+          </div>
+          <div className="omnimux-social-field-group">
+            <label className="omnimux-social-field-label">{t('fieldDisplayName')}</label>
+            <InputField
+              value={displayName}
+              disabled={busy}
+              onChange={(e) => setDisplayName(e.target.value)}
+              aria-label={t('fieldDisplayName')}
+            />
+          </div>
+          <div className="omnimux-social-field-group">
+            <label className="omnimux-social-field-label">{t('fieldGroup')}</label>
+            <InputField
+              value={group}
+              disabled={busy}
+              placeholder="default"
+              onChange={(e) => setGroup(e.target.value)}
+              aria-label={t('fieldGroup')}
+            />
+          </div>
+          <div className="omnimux-social-field-group">
+            <label className="omnimux-social-field-label">{t('fieldNotes')}</label>
+            <InputField
+              value={notes}
+              disabled={busy}
+              placeholder={t('notesPlaceholder')}
+              onChange={(e) => setNotes(e.target.value)}
+              aria-label={t('fieldNotes')}
+            />
+          </div>
         </div>
 
         <div className="omnimux-social-drawer-section">
