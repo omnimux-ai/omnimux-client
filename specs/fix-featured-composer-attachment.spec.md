@@ -43,14 +43,14 @@
 ## 旧标准变更
 
 - `plugins/plugins/omnimux-assets/src/asset-hub/asset-hub.test.js` :: `T09: 六路数据归一化、Click-to-Attach 载荷与路由适配（Issue #2636 / Spec 5.5）`
-  - 原断言：期望 `adaptCardToAttachmentPayload({ id: 'tmpl-demo', lane: 'featured', ... })` 与 `createComposerAddController().pickCard('featured', ...)` 均返回 `null` / `added: 0`（仅当纯文本提示词处理）。
-  - 必须改的理由：Issue #744 修复目标要求「精选（`featured`）」卡片点击后在输入框顶部附件托盘生成真实封面缩略图附件并携带模板上下文，而非仅插入文本；与此同时保留 `skills` 仍为非物理附件（返回 `null` / `promptOnly: true`）。
-  - 新期望与证据：`adaptCardToAttachmentPayload` 对 `featured` 返回 `sourcePlugin: 'omnimux'`、`kind: 'inspiration'`、`extension: 'TPL'` 的完整 `AttachmentPayload`；`skills` 仍严格断言 `null` 与 `promptOnly: true`。本地 `node --test plugins/plugins/omnimux-assets/src/asset-hub/asset-hub.test.js` 12 项全部通过。
+  - 原断言：期望 `adaptCardToAttachmentPayload({ id: 'tpl_demo', lane: 'featured', ... })` 返回 `null`（仅当纯文本提示词处理）。
+  - 必须改的理由：Issue #744 修复目标要求「精选（`featured`）」卡片点击后在输入框顶部附件托盘生成真实封面缩略图附件并携带模板上下文，而非仅插入文本；与此同时保留 `skills` 仍为非物理附件（返回 `null`）。
+  - 新期望与证据：`adaptCardToAttachmentPayload` 对 `tpl_demo`（`lane: 'featured'`）返回 `sourcePlugin: 'omnimux'`、`kind: 'inspiration'`、`entityId: 'tpl_demo'`、`extension: 'TPL'`、`relativePath: 'materials/templates/tpl_demo.tpl'` 与 `metadata.entityType: 'template'`；`skills` 仍严格断言 `null`。本地 `node --test plugins/plugins/omnimux-assets/src/asset-hub/asset-hub.test.js` 12 项全部通过。
 
 - `plugins/plugins/omnimux-assets/src/asset-hub/asset-hub.test.js` :: `T10: 审秋毫 14 项审查缺陷（6 High + 8 Medium）闭环防护验证`
-  - 原断言：期望 `pickCard('featured', ...)` 保持 `{ added: 0, promptOnly: true }` 且只调用 `onPrompt` 不入队物理附件。
-  - 必须改的理由：随 Issue #744 统一 `featured` 主路径与加号菜单兄弟入口（`controller.js`），点击或选取精选卡片时应同时挂入物理附件与写入提示词，仅 `skills` 维持 `added: 0, promptOnly: true`。
-  - 新期望与证据：校验 `pickCard('featured', ...)` 返回 `{ added: 1, promptOnly: false }` 并将 `TPL` 载荷写入 `AttachmentStore`，同时继续断言 `skills` 返回 `{ added: 0, promptOnly: true }`。本地 `asset-hub.test.js` 与 `featured-attachment.test.js` 全部通过。
+  - 原断言：期望 `stageProps.onPick`（底层调用 `pickCard`）处理 `featured` 卡片时保持 `{ added: 0, promptOnly: true }` 且只调用 `onPrompt` 不入队物理附件。
+  - 必须改的理由：随 Issue #744 统一 `featured` 主路径与加号菜单兄弟入口（`controller.js`），点击或选取精选卡片时应同时挂入物理附件与写入提示词，仅 `skills` 维持 `{ added: 0, promptOnly: true }`。
+  - 新期望与证据：校验 `stageProps.onPick(featuredCard)` 断言 `resFeatured?.added === 1`、`store.getSnapshot('sess_t10').length === 1` 及 `extension === 'TPL'`，同时继续断言 `skills` 返回 `{ added: 0, promptOnly: true }` 且不增加物理附件。本地 `asset-hub.test.js` 12 项与 `featured-attachment.test.js` 2 项全部通过。
 
 - `plugins/plugins/omnimux-assets/src/asset-hub/featured-card-click.e2e.test.js` :: `E2E: 非空白活跃对话中点击「精选」应用卡与模板卡写入提示词、同步勾选态、支持反选并聚焦真实编辑器`
   - 原断言：旧版用例名与断言仅覆盖文本事件派发与勾选态，未挂载真实 `AttachmentTray` 组件验证缩略图 DOM 与托盘反选。
