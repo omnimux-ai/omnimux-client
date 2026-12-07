@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -1131,4 +1131,78 @@ test('LOCAL_AGENT_SESSION_LOST forwards pending nextStep and nextTurn inbox mess
   assert.equal(promptTexts.filter(txt => txt.includes('QUEUE_ONCE')).length, 1)
   assert.equal(lostInbox.nextStep.length, 0)
   assert.equal(lostInbox.nextTurn.length, 0)
+})
+
+test('persisted localAgents.modelCache hydrates real models with zero startup spawns and invalidates on executable mismatch or TTL expiry', async t => {
+  const { binDir, homeDir, dshHome } = makeFakeWorkspace(t)
+  const customAcp = writeExecutableWrapper(binDir, 'cached-acp', 'fake-acp.mjs')
+  const customAcpReal = realpathSync(customAcp)
+
+  let clock = 1_000_000
+  let spawnCount = 0
+  let state = {
+    localAgents: {
+      custom: [{ id: 'cached', route: 'local-acp-cached', name: 'CachedACP', command: customAcpReal, args: [] }],
+      profiles: [],
+      modelCache: {},
+    },
+  }
+  const makeRt = () => ({
+    home: dshHome,
+    get state() { return state },
+    llmBridge: () => makeBridgeStub(),
+    emitLocalAgentsChanged() {},
+    async updateState(mutator) {
+      const draft = structuredClone(state)
+      await mutator(draft)
+      state = draft
+    },
+  })
+
+  // Phase 1: fresh probe persists modelCache
+  const facade1 = installLocalAgents(makeRt(), {
+    homeDir,
+    searchDirs: [binDir],
+    env: { PATH: `${binDir}:${process.env.PATH ?? ''}` },
+    now: () => clock,
+    probeModelsOnRefresh: false,
+  })
+  t.after(() => facade1.dispose())
+  const fresh = await facade1.localAgentsEndpoint('models', { route: 'local-acp-cached', fresh: true })
+  assert.equal(fresh.models.some(m => m.id === 'acp-fast'), true)
+  const cachedRecord = state.localAgents.modelCache['local-acp-cached']
+  assert.equal(cachedRecord.executable, customAcpReal)
+  assert.ok(cachedRecord.models.some(m => m.id === 'acp-fast'))
+
+  // Phase 2: fresh instance reads persisted modelCache without spawning any subprocess
+  const facade2 = installLocalAgents(makeRt(), {
+    homeDir,
+    searchDirs: [binDir],
+    env: { PATH: `${binDir}:${process.env.PATH ?? ''}` },
+    now: () => clock + 60_000,
+    spawnChild() {
+      spawnCount += 1
+      throw new Error('Must not spawn on startup or listModels cache hit')
+    },
+  })
+  t.after(() => facade2.dispose())
+  const warmModels = await facade2.adapter.listModels('local-acp-cached')
+  assert.equal(spawnCount, 0)
+  assert.equal(warmModels.some(m => m.id === 'acp-fast'), true)
+
+  // Phase 3: expired TTL invalidates cache back to default without spawning
+  clock += 25 * 60 * 60 * 1000
+  const expiredModels = await facade2.adapter.listModels('local-acp-cached')
+  assert.equal(spawnCount, 0)
+  assert.deepEqual(expiredModels.map(m => m.id), ['default'])
+
+  // Phase 4: executable mismatch invalidates cache even when TTL is fresh
+  state.localAgents.modelCache['local-acp-cached'] = {
+    executable: '/different/binary/path',
+    updatedAt: clock,
+    models: [{ id: 'stale-model', name: 'Stale' }],
+  }
+  const mismatchModels = await facade2.adapter.listModels('local-acp-cached')
+  assert.equal(spawnCount, 0)
+  assert.deepEqual(mismatchModels.map(m => m.id), ['default'])
 })

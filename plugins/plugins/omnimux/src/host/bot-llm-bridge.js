@@ -165,9 +165,10 @@ class BridgedLocalAgentAdapter extends LlmAdapter {
     return super.imageRequestTarget(provider, model, image)
   }
 
-  listModels(provider) {
-    if (typeof this._impl.listModels === 'function') return this._impl.listModels(provider)
-    return super.listModels(provider)
+  listModels(_provider) {
+    // Bots' local-* CLI routes stay executable via resolveModel/prepareCall/stream
+    // without polluting DSH's global buildModelCatalog(ctx) used by main-chat pickers.
+    return Promise.resolve([])
   }
 
   resolveModel(provider, model, signal) {
@@ -285,6 +286,14 @@ export function createBotLlmBridge(ctx, deps = {}) {
     return llm.resolveModelInfo(provider, model, signal)
   }
 
+  function resolveCallConfig(config, signal) {
+    const llm = getLlm()
+    if (!llm || typeof llm.resolveCallConfig !== 'function') {
+      return Promise.resolve(config)
+    }
+    return llm.resolveCallConfig(config, signal)
+  }
+
   function providerRetryPolicy(provider) {
     const llm = getLlm()
     if (!llm || typeof llm.providerRetryPolicy !== 'function') return undefined
@@ -331,9 +340,12 @@ export function createBotLlmBridge(ctx, deps = {}) {
       if (!provider || typeof provider.id !== 'string' || !provider.id.trim()) continue
       const providerId = provider.id.trim()
       const providerName = typeof provider.name === 'string' && provider.name.trim() ? provider.name.trim() : providerId
+      const localAdapter = localAdapters.get(providerId)
       let models = []
       try {
-        models = await llm.listModels(providerId)
+        models = typeof localAdapter?.listModels === 'function'
+          ? await localAdapter.listModels(providerId)
+          : await llm.listModels(providerId)
       } catch {
         continue
       }
@@ -390,6 +402,7 @@ export function createBotLlmBridge(ctx, deps = {}) {
       const localInstalled = localInstalledByProvider.has(providerId)
         ? localInstalledByProvider.get(providerId)
         : (typeof model.localInstalled === 'boolean' ? model.localInstalled : undefined)
+      const selectable = !needsKey && localInstalled !== false
       return {
         ref,
         id: modelId,
@@ -405,7 +418,7 @@ export function createBotLlmBridge(ctx, deps = {}) {
         ...(reasoning ? { reasoning } : {}),
         ...(typeof info?.context?.contextWindow === 'number' ? { contextWindow: info.context.contextWindow } : {}),
         ...(typeof info?.defaultMaxTokens === 'number' ? { defaultMaxTokens: info.defaultMaxTokens } : {}),
-        selectable: !needsKey,
+        selectable,
         ...(needsKey ? { needsKey: true } : {}),
         ...(needsKey && cat?.missingKeyReason ? { missingKeyReason: cat.missingKeyReason } : {}),
       }
@@ -584,6 +597,7 @@ export function createBotLlmBridge(ctx, deps = {}) {
   return Object.freeze({
     listSelectableModels,
     resolveModelInfo,
+    resolveCallConfig,
     providerRetryPolicy,
     completeAuxiliary,
     registerLocalAgentAdapter,

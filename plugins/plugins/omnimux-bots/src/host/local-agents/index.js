@@ -28,6 +28,63 @@ import {
 } from './engines.js'
 
 const PROBE_CONCURRENCY = 4
+const MODEL_CACHE_TTL_MS = 24 * 60 * 60 * 1000
+const MAX_CACHED_MODELS = 200
+
+function sanitizeCachedModels(list) {
+  if (!Array.isArray(list)) return []
+  const out = []
+  const seen = new Set()
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue
+    const id = typeof item.id === 'string' ? item.id.trim() : ''
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    const entry = {
+      id,
+      name: typeof item.name === 'string' && item.name.trim() ? item.name.trim() : id,
+      ...(typeof item.description === 'string' && item.description ? { description: item.description } : {}),
+      ...(Number.isInteger(item.contextWindow) && item.contextWindow > 0 ? { contextWindow: item.contextWindow } : {}),
+    }
+    if (item.reasoning && typeof item.reasoning === 'object' && Array.isArray(item.reasoning.efforts)) {
+      const efforts = []
+      const seenEff = new Set()
+      for (const eff of item.reasoning.efforts) {
+        const effId = typeof eff?.id === 'string' ? eff.id.trim() : ''
+        if (!effId || seenEff.has(effId)) continue
+        seenEff.add(effId)
+        efforts.push({
+          id: effId,
+          name: typeof eff?.name === 'string' && eff.name.trim() ? eff.name.trim() : effId,
+          ...(typeof eff?.description === 'string' && eff.description ? { description: eff.description } : {}),
+        })
+      }
+      if (efforts.length > 0) {
+        const rawDefault = item.reasoning.defaultEffort
+        entry.reasoning = {
+          efforts,
+          ...(typeof rawDefault === 'string' && seenEff.has(rawDefault) ? { defaultEffort: rawDefault } : {}),
+        }
+      }
+    }
+    out.push(entry)
+    if (out.length >= MAX_CACHED_MODELS) break
+  }
+  return out
+}
+
+function readPersistedModelCache(modelCache, route, baseRoute, executable, nowMs, ttlMs = MODEL_CACHE_TTL_MS) {
+  if (!executable || !modelCache || typeof modelCache !== 'object') return undefined
+  const candidates = [modelCache[route], ...(baseRoute && baseRoute !== route ? [modelCache[baseRoute]] : [])]
+  for (const entry of candidates) {
+    if (!entry || typeof entry !== 'object') continue
+    if (entry.executable !== executable) continue
+    if (!Number.isFinite(entry.updatedAt) || nowMs - entry.updatedAt >= ttlMs) continue
+    const models = sanitizeCachedModels(entry.models)
+    if (models.length > 0) return models
+  }
+  return undefined
+}
 
 function debug(msg, err) {
   if (process.env.OMNIMUX_DEBUG_LOCAL_AGENTS) {
@@ -65,15 +122,21 @@ export function installLocalAgents(rt, opts = {}) {
   const profilesRoot = opts.profilesRoot ?? join(rt.home ?? homeDir, 'cli-profiles')
   const env = opts.env ?? process.env
   const searchDirsOpt = opts.searchDirs
+  const now = typeof opts.now === 'function' ? opts.now : Date.now
+  const modelCacheTtlMs = typeof opts.modelCacheTtlMs === 'number' && opts.modelCacheTtlMs > 0
+    ? opts.modelCacheTtlMs
+    : MODEL_CACHE_TTL_MS
 
   const probeCache = new Map()    // route -> { version, signedIn, models, probedAt }
   const modelCatalogs = new Map() // route -> { models, updatedAt }
+  const bgRefreshControllers = new Set()
   let registeredRoutes = new Set()
   let registrationHandle
   let lastScan = null
   let scanPromise = null
   let scanPromiseEpoch = -1
   let mutationEpoch = 0
+  let disposed = false
 
   const readSection = () => {
     const raw = rt.state?.localAgents ?? {}
@@ -82,6 +145,7 @@ export function installLocalAgents(rt, opts = {}) {
       profiles: Array.isArray(raw.profiles) ? raw.profiles : [],
       retiredProfiles: Array.isArray(raw.retiredProfiles) ? raw.retiredProfiles : [],
       sessions: raw.sessions && typeof raw.sessions === 'object' && !Array.isArray(raw.sessions) ? raw.sessions : {},
+      modelCache: raw.modelCache && typeof raw.modelCache === 'object' && !Array.isArray(raw.modelCache) ? raw.modelCache : {},
     }
   }
 
@@ -143,6 +207,7 @@ export function installLocalAgents(rt, opts = {}) {
 
     const cachedModels = modelCatalogs.get(route)?.models
       ?? (profile ? modelCatalogs.get(baseRoute)?.models : undefined)
+      ?? readPersistedModelCache(sec.modelCache, route, baseRoute, executable, now(), modelCacheTtlMs)
     return {
       route,
       baseRoute,
@@ -452,11 +517,58 @@ export function installLocalAgents(rt, opts = {}) {
         eng.dispose()
       }
     }
+    if (disposed) return { route, models }
     if (models.length > 0) {
-      modelCatalogs.set(route, { models, updatedAt: Date.now() })
+      const cleanModels = sanitizeCachedModels(models)
+      const list = cleanModels.length > 0 ? cleanModels : models
+      const stampedAt = now()
+      modelCatalogs.set(route, { models: list, updatedAt: stampedAt })
+      if (rt.readOnly?.() === undefined && typeof rt.updateState === 'function') {
+        await rt.updateState((draft) => {
+          draft.localAgents ??= {}
+          draft.localAgents.modelCache = (draft.localAgents.modelCache && typeof draft.localAgents.modelCache === 'object' && !Array.isArray(draft.localAgents.modelCache))
+            ? draft.localAgents.modelCache
+            : {}
+          draft.localAgents.modelCache[route] = {
+            executable: meta.executable,
+            updatedAt: stampedAt,
+            models: list,
+          }
+        }).catch(err => warn('omnimux-bots: could not persist local CLI model cache', err))
+      }
       rt.llmBridge?.()?.notifyModelsUpdated?.(route)
+      return { route, models: list }
     }
-    return { route, models: models.length > 0 ? models : await adapter.listModels(route) }
+    return { route, models: await adapter.listModels(route) }
+  }
+
+  function scheduleBackgroundModelRefresh(scanView) {
+    if (disposed || opts.probeModelsOnRefresh === false || !scanView) return
+    const sec = readSection()
+    const currentNow = now()
+    const candidateRoutes = []
+    for (const item of [...(scanView.builtIn ?? []), ...(scanView.custom ?? []), ...(scanView.profiles ?? [])]) {
+      if (!item?.available || !item?.route || item.kind === 'claude') continue
+      const meta = resolveRouteMeta(item.route)
+      if (!meta?.executable) continue
+      const memEntry = modelCatalogs.get(item.route)
+      const memFresh = memEntry && currentNow - memEntry.updatedAt < modelCacheTtlMs
+      const persisted = readPersistedModelCache(sec.modelCache, item.route, item.baseRoute, meta.executable, currentNow, modelCacheTtlMs)
+      if (!memFresh && !persisted) candidateRoutes.push(item.route)
+    }
+    if (candidateRoutes.length === 0) return
+    const controller = new AbortController()
+    bgRefreshControllers.add(controller)
+    void mapBounded(candidateRoutes, PROBE_CONCURRENCY, async (route) => {
+      if (disposed || controller.signal.aborted) return
+      try {
+        await freshList(route)
+      } catch (err) {
+        debug(`background model probe skipped for ${route}`, err)
+      }
+    }).finally(() => {
+      bgRefreshControllers.delete(controller)
+    })
   }
 
   function emitChanged(extra = {}) {
@@ -483,6 +595,7 @@ export function installLocalAgents(rt, opts = {}) {
       const res = await scan({ probe: true, signal: payload.signal })
       applyRoutes()
       emitChanged({ op: 'refresh' })
+      scheduleBackgroundModelRefresh(res)
       return res
     }
     if (action === 'models') {
@@ -535,7 +648,11 @@ export function installLocalAgents(rt, opts = {}) {
       await rt.updateState((draft) => {
         draft.localAgents ??= {}
         draft.localAgents.custom = (draft.localAgents.custom ?? []).filter(c => c.id !== target.id)
+        if (draft.localAgents.modelCache && typeof draft.localAgents.modelCache === 'object') {
+          delete draft.localAgents.modelCache[target.route]
+        }
       })
+      modelCatalogs.delete(target.route)
       mutationEpoch += 1
       applyRoutes()
       const view = await scan({ probe: false, force: true })
@@ -597,7 +714,11 @@ export function installLocalAgents(rt, opts = {}) {
         const retired = new Set(Array.isArray(draft.localAgents.retiredProfiles) ? draft.localAgents.retiredProfiles : [])
         retired.add(target.route)
         draft.localAgents.retiredProfiles = [...retired]
+        if (draft.localAgents.modelCache && typeof draft.localAgents.modelCache === 'object') {
+          delete draft.localAgents.modelCache[target.route]
+        }
       })
+      modelCatalogs.delete(target.route)
       mutationEpoch += 1
       applyRoutes()
       const view = await scan({ probe: false, force: true })
@@ -747,6 +868,11 @@ export function installLocalAgents(rt, opts = {}) {
     scan,
     freshList,
     dispose() {
+      disposed = true
+      for (const ctrl of bgRefreshControllers) {
+        try { ctrl.abort() } catch (err) { debug('bgRefreshControllers abort skipped', err) }
+      }
+      bgRefreshControllers.clear()
       try { unbindLlmWatch?.() } catch (err) { debug('unbindLlmWatch skipped', err) }
       try { unregisterTool?.() } catch (err) { debug('unregisterTool skipped', err) }
       try { registrationHandle?.() } catch (err) { debug('registrationHandle skipped', err) }

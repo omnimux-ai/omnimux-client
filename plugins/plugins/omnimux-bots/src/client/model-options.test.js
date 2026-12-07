@@ -95,3 +95,62 @@ test('buildModelOptions filters uninstalled local CLIs, retains current bound mo
   assert.ok(fallback)
   assert.equal(fallback.group, '本地 CLI')
 })
+
+test('buildModelOptions converges CLI default placeholders to engine labels for single-default CLIs and localized defaults for multi-model CLIs', () => {
+  const models = [
+    {
+      ref: 'local-grok-cli/default',
+      id: 'default',
+      provider: 'local-grok-cli',
+      providerName: 'Grok Build',
+      name: 'CLI default',
+      isLocalCli: true,
+      localInstalled: true,
+      selectable: true,
+    },
+    {
+      ref: 'local-claude-code/default',
+      id: 'default',
+      provider: 'local-claude-code',
+      providerName: 'Claude Code',
+      name: 'CLI default',
+      isLocalCli: true,
+      localInstalled: true,
+      selectable: true,
+    },
+    {
+      ref: 'local-claude-code/sonnet',
+      id: 'sonnet',
+      provider: 'local-claude-code',
+      providerName: 'Claude Code',
+      name: 'Sonnet',
+      isLocalCli: true,
+      localInstalled: true,
+      selectable: true,
+    },
+  ]
+
+  const zhOpts = buildModelOptions(models, '', makeT(zh))
+  const grokZh = zhOpts.find(o => o.value === 'local-grok-cli/default')
+  assert.equal(grokZh?.label, 'Grok Build')
+  assert.equal(grokZh?.meta, '默认配置')
+  assert.match(grokZh?.searchText ?? '', /Grok Build/)
+
+  const claudeDefaultZh = zhOpts.find(o => o.value === 'local-claude-code/default')
+  assert.equal(claudeDefaultZh?.label, '默认配置')
+  assert.equal(claudeDefaultZh?.meta, 'Claude Code')
+
+  const claudeSonnetZh = zhOpts.find(o => o.value === 'local-claude-code/sonnet')
+  assert.equal(claudeSonnetZh?.label, 'Sonnet')
+  assert.equal(claudeSonnetZh?.meta, 'Claude Code')
+
+  assert.equal(zhOpts.some(o => o.label === 'CLI default'), false)
+
+  const enOpts = buildModelOptions(models, '', makeT(en))
+  const grokEn = enOpts.find(o => o.value === 'local-grok-cli/default')
+  assert.equal(grokEn?.label, 'Grok Build')
+  assert.equal(grokEn?.meta, 'Default')
+  const claudeDefaultEn = enOpts.find(o => o.value === 'local-claude-code/default')
+  assert.equal(claudeDefaultEn?.label, 'Default')
+  assert.equal(claudeDefaultEn?.meta, 'Claude Code')
+})

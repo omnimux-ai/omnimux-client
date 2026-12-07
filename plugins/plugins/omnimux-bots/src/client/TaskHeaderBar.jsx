@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Badge, Button, IconButton, IconCloseOutline16, InputField, createPortalSafe } from 'dsh-ui-kit'
 import {
-  IconChecklistOutlineRegular, IconLayersOutlineRegular,
+  IconAgentPresetOutlineRegular, IconChecklistOutlineRegular, IconLayersOutlineRegular,
   IconPaperPlaneOutlineRegular, IconStopFillRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { TaskReportModal, errorKey } from './commands.jsx'
@@ -610,4 +610,42 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
       </div>
     ))}
   </section>
+}
+
+export function BotComposerModelPill({ t, sessionId, useBots, hooks, botsClient: botsClientProp, openDetails }) {
+  const botsClient = botsClientProp ?? hooks?.bots
+  const snapshot = useResolvedSnapshot(useBots, botsClient)
+  const bots = snapshot?.bots ?? []
+  const match = ownSession(bots, sessionId)
+  const rawRef = String(match?.bot?.model || match?.bot?.appliedModel || '').trim()
+  if (!match?.bot || !rawRef.startsWith('local-')) return null
+
+  const slash = rawRef.indexOf('/')
+  const routeId = slash > 0 ? rawRef.slice(0, slash) : rawRef
+  const modelId = slash > 0 ? rawRef.slice(slash + 1) : 'default'
+  const localAgents = snapshot?.localAgents ?? {}
+  const entries = [
+    ...(Array.isArray(localAgents.builtIn) ? localAgents.builtIn : []),
+    ...(Array.isArray(localAgents.custom) ? localAgents.custom : []),
+    ...(Array.isArray(localAgents.profiles) ? localAgents.profiles : []),
+  ]
+  const engineEntry = entries.find(item => item && (item.route === routeId || item.id === routeId))
+  const engineLabel = engineEntry?.name || routeId.replace(/^local-(?:acp-)?/, '')
+  const displayLabel = modelId && modelId !== 'default' ? `${engineLabel} / ${modelId}` : engineLabel
+  const tooltip = typeof t === 'function' ? t('botLocalEngineTooltip') : engineLabel
+
+  return (
+    <Button
+      size="xs"
+      variant="ghost"
+      className="omx-bot-composer-model-pill"
+      data-omx-bot-local-model="true"
+      leadingIcon={<IconAgentPresetOutlineRegular size={14} aria-hidden="true" />}
+      title={tooltip}
+      aria-label={`${displayLabel} (${tooltip})`}
+      onClick={() => openDetails?.(sessionId)}
+    >
+      <span className="omx-bot-composer-model-pill-label">{displayLabel}</span>
+    </Button>
+  )
 }

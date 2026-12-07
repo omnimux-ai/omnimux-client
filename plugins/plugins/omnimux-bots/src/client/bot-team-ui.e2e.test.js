@@ -30,7 +30,7 @@ async function compileClientUiBundle() {
         export { createBotClient, isMainBot, ownSession } from './store.js'
         export { BotTree } from './tree.jsx'
         export { BotInspector } from './inspector.jsx'
-        export { TaskHeaderBar, TaskActionDock } from './TaskHeaderBar.jsx'
+        export { BotComposerModelPill, TaskHeaderBar, TaskActionDock } from './TaskHeaderBar.jsx'
         export { BotFormModal, DeleteBotConfirmModal, GroupFormModal, errorKey } from './commands.jsx'
         export { LocalAgentsPanel } from './LocalAgentsPanel.jsx'
         export { TeamSettingsDialog } from './TeamSettingsDialog.jsx'
@@ -4443,5 +4443,177 @@ test('Sidebar nests Groups inside Bots, cascades Bots collapse, and hides Groups
   assert.equal(botsToggle.getAttribute('aria-expanded'), 'false')
   assert.notEqual(groupsTree.closest('[hidden]'), null)
 
+  await h.dispose()
+})
+
+test('BotComposerModelPill registers in conversation.input.right, displays local CLI Bot engine labels cleanly, and opens Bot details on click', async t => {
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        {
+          id: 'bot-grok',
+          name: 'Grok Bot',
+          sessionId: 's-grok',
+          workDir: '/projects/grok',
+          model: 'local-grok-cli/default',
+          segments: [],
+          tasks: [],
+        },
+        {
+          id: 'bot-codex',
+          name: 'Codex Bot',
+          sessionId: 's-codex',
+          workDir: '/projects/codex',
+          model: 'local-codex-cli/gpt-5-codex',
+          segments: [],
+          tasks: [],
+        },
+        {
+          id: 'bot-cloud',
+          name: 'Cloud Bot',
+          sessionId: 's-cloud',
+          workDir: '/projects/cloud',
+          model: 'deepseek/deepseek-chat',
+          segments: [],
+          tasks: [],
+        },
+      ],
+      mainBotIds: ['bot-cloud'],
+      sections: [],
+      rooms: [],
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-grok', 's-codex', 's-cloud'],
+      blockedSessionIds: [],
+      localAgents: {
+        builtIn: [
+          { route: 'local-grok-cli', id: 'local-grok-cli', name: 'Grok Build', available: true },
+          { route: 'local-codex-cli', id: 'local-codex-cli', name: 'Codex CLI', available: true },
+        ],
+        custom: [],
+        profiles: [],
+        retiredProfiles: [],
+        dirs: [],
+        refreshedAt: null,
+      },
+    },
+  })
+
+  await h.mount()
+  const slotEntries = []
+  const openedContents = []
+  let mountedSession = 's-grok'
+  const zhDict = new Map(Object.entries(h.ui.zh))
+  const enDict = new Map(Object.entries(h.ui.en))
+  const translateUi = key => zhDict.get(key) ?? enDict.get(key) ?? key
+  const cleanups = []
+  const fakeLocale = {
+    bind: () => translateUi,
+    register: () => () => {},
+    subscribe: () => () => {},
+  }
+  const fakeSlots = {
+    inject: (_name, fn) => fn(),
+    register: (entry, Component) => {
+      slotEntries.push({ entry, Component })
+      return () => {}
+    },
+  }
+  const fakeCtx = {
+    locale: fakeLocale,
+    effect: fn => {
+      const cleanup = fn()
+      if (typeof cleanup === 'function') cleanups.push(cleanup)
+      return () => {}
+    },
+    omnimuxHubEventClient: h.events,
+    uiWorkspace: { openSession: h.openSession },
+    reflect: { provide: () => () => {} },
+    slots: fakeSlots,
+    inject: (_deps, fn) => {
+      fn({
+        effect: fn2 => {
+          const cleanup = fn2()
+          if (typeof cleanup === 'function') cleanups.push(cleanup)
+          return () => {}
+        },
+        locale: fakeLocale,
+        conversation: { blocks: { storeFor: () => ({ getSnapshot: () => undefined, subscribe: () => () => {} }), set: () => {} } },
+        uiConversation: { views: { register: () => () => {} }, binding: () => ({ activate: () => {} }) },
+        sessions: { binding: () => undefined, list: { subscribe: () => () => {} } },
+        sidebarRight: {
+          mounted: { getSnapshot: () => mountedSession, subscribe: () => () => {} },
+          openContent: (tab, params, opts) => { openedContents.push({ tab, params, opts }) },
+        },
+        sidebarRightTabs: { register: () => () => {} },
+        slots: fakeSlots,
+      })
+      return () => {}
+    },
+  }
+
+  const prevFetch = globalThis.fetch
+  globalThis.fetch = h.fetcher
+  t.after(() => {
+    globalThis.fetch = prevFetch
+  })
+
+  h.ui.applyPlugin(fakeCtx)
+  const pillReg = slotEntries.find(e => e.entry?.name === 'conversation.input.right' && e.entry?.id === 'omnimux-bot-local-model')
+  assert.ok(pillReg)
+  await h.act(async () => {
+    await pillReg.entry.inject('s-grok').botsClient.refresh()
+  })
+
+  const mountPill = async (sessionId) => {
+    mountedSession = sessionId
+    const div = h.dom.window.document.createElement('div')
+    h.container.appendChild(div)
+    const root = h.createRoot(div)
+    const props = pillReg.entry.inject(sessionId)
+    await h.act(async () => {
+      root.render(h.React.createElement(pillReg.Component, {
+        t: translateUi,
+        sessionId: props.sessionId,
+        botsClient: props.botsClient,
+        openDetails: props.openDetails,
+      }))
+    })
+    await h.flush()
+    return { div, root }
+  }
+
+  // 1. Default local CLI bot renders clean engine name & opens Bot details on click
+  const grokMount = await mountPill('s-grok')
+  const grokBtn = grokMount.div.querySelector('button[data-omx-bot-local-model="true"]')
+  assert.ok(grokBtn)
+  assert.equal(grokBtn.textContent.trim(), 'Grok Build')
+  assert.equal(grokBtn.textContent.includes('\u00b7'), false)
+  await h.act(async () => { grokBtn.click() })
+  assert.equal(openedContents.length, 1)
+  assert.equal(openedContents[0].tab, 'omnimux-bot-details')
+  assert.equal(openedContents[0].params.sessionId, 's-grok')
+
+  // 2. Named sub-model local CLI bot displays engine + model
+  const codexMount = await mountPill('s-codex')
+  const codexBtn = codexMount.div.querySelector('button[data-omx-bot-local-model="true"]')
+  assert.ok(codexBtn)
+  assert.equal(codexBtn.textContent.trim(), 'Codex CLI / gpt-5-codex')
+  assert.equal(codexBtn.textContent.includes('\u00b7'), false)
+
+  // 3. Cloud Bot and ordinary main-chat sessions render nothing
+  const cloudMount = await mountPill('s-cloud')
+  assert.equal(cloudMount.div.querySelector('button'), null)
+  const mainMount = await mountPill('ordinary-main-session')
+  assert.equal(mainMount.div.querySelector('button'), null)
+
+  await h.act(async () => {
+    grokMount.root.unmount()
+    codexMount.root.unmount()
+    cloudMount.root.unmount()
+    mainMount.root.unmount()
+  })
+  for (const cleanup of cleanups) cleanup()
   await h.dispose()
 })

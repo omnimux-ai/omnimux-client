@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { test } from 'node:test'
 import { createRequire } from 'node:module'
-import { LlmRuntime } from '@deepseek-ai/dsh-llm'
+import { LlmAdapter, LlmRuntime } from '@deepseek-ai/dsh-llm'
 import { createBotLlmBridge } from './bot-llm-bridge.js'
 import { apply } from './apply.js'
 
@@ -28,6 +28,7 @@ test('createBotLlmBridge does not touch ctx.llm eagerly during construction', ()
   })
   assert.equal(getCalls, 0)
   assert.equal(typeof bridge.listSelectableModels, 'function')
+  assert.equal(typeof bridge.resolveCallConfig, 'function')
   assert.equal(typeof bridge.completeAuxiliary, 'function')
   assert.equal(typeof bridge.registerLocalAgentAdapter, 'function')
   assert.equal(typeof bridge.registerZeroLlmInterceptor, 'function')
@@ -471,6 +472,7 @@ test('registerLocalAgentAdapter wraps plain objects in LlmAdapter and exposes no
   assert.equal(typeof wrapped.imageRequestPricing, 'function')
   assert.equal(typeof wrapped.imageRequestTarget, 'function')
   assert.equal(typeof wrapped.listModels, 'function')
+  assert.deepEqual(await wrapped.listModels('local-claude-code'), [])
   assert.equal(typeof wrapped.resolveModel, 'function')
   assert.equal(typeof wrapped.prepareCall, 'function')
   assert.equal(typeof wrapped.stream, 'function')
@@ -557,6 +559,11 @@ test('bridge + real DSH LlmRuntime lists and resolves registered local-* routes'
   })
   t.after(dispose)
 
+  const globalCodex = await root.llm.listModels('local-codex-cli')
+  const globalClaude = await root.llm.listModels('local-claude-code')
+  assert.deepEqual(globalCodex, [])
+  assert.deepEqual(globalClaude, [])
+
   const selectable = await bridge.listSelectableModels({ fresh: true })
   assert.deepEqual(
     selectable.map((entry) => ({
@@ -567,10 +574,75 @@ test('bridge + real DSH LlmRuntime lists and resolves registered local-* routes'
     })),
     [
       { ref: 'local-codex-cli/default', isLocalCli: true, localInstalled: true, selectable: true },
-      { ref: 'local-claude-code/sonnet', isLocalCli: true, localInstalled: false, selectable: true },
+    ],
+  )
+  const allEntries = await bridge.listSelectableModels({ fresh: true, includeUnavailable: true })
+  assert.deepEqual(
+    allEntries.map((entry) => ({
+      ref: entry.ref,
+      isLocalCli: entry.isLocalCli,
+      localInstalled: entry.localInstalled,
+      selectable: entry.selectable,
+    })),
+    [
+      { ref: 'local-codex-cli/default', isLocalCli: true, localInstalled: true, selectable: true },
+      { ref: 'local-claude-code/sonnet', isLocalCli: true, localInstalled: false, selectable: false },
     ],
   )
   const resolved = await bridge.resolveModelInfo('local-codex-cli', 'default')
   assert.equal(resolved.provider, 'local-codex-cli')
   assert.equal(resolved.id, 'default')
+  const resolvedCall = await bridge.resolveCallConfig({ provider: 'local-codex-cli', model: 'default' })
+  assert.equal(resolvedCall.provider, 'local-codex-cli')
+  assert.equal(resolvedCall.model, 'default')
+  assert.equal(resolvedCall.reasoningEffort, 'high')
+  await assert.rejects(
+    () => bridge.resolveCallConfig({ provider: 'local-codex-cli', model: 'default', reasoningEffort: 'unsupported' }),
+    { code: 'UNSUPPORTED_REASONING_EFFORT' },
+  )
+  const prepared = await root.llm.prepareCall({ provider: 'local-codex-cli', model: 'default' })
+  assert.equal(prepared.config.provider, 'local-codex-cli')
+})
+
+test('global LLM catalog hides registered local-* CLI routes while keeping cloud routes and Bots selection intact', async (t) => {
+  const root = new Context()
+  const llmFiber = root.plugin(LlmRuntime)
+  await llmFiber
+  t.after(async () => {
+    await llmFiber.dispose()
+  })
+
+  class CloudAdapter extends LlmAdapter {
+    providerInfo() { return { id: 'omnimux', name: 'OmniMux Cloud' } }
+    listModels() { return Promise.resolve([{ provider: 'omnimux', id: 'seed-evolving', name: 'Seed Evolving' }]) }
+    resolveModel() { return Promise.resolve({ provider: 'omnimux', id: 'seed-evolving', name: 'Seed Evolving' }) }
+    stream() { return (async function* () { yield { type: 'finish', reason: { kind: 'stop' } } })() }
+  }
+  const cloudDispose = root.llm.registerAdapter(['omnimux'], new CloudAdapter())
+  t.after(cloudDispose)
+
+  const bridge = createBotLlmBridge(root)
+  const localRoutes = ['local-opencode', 'local-cline', 'local-grok-cli', 'local-kimi-cli']
+  const localDispose = bridge.registerLocalAgentAdapter(localRoutes, {
+    providerInfo: (id) => ({ id, name: id }),
+    isRouteInstalled: (id) => id === 'local-grok-cli',
+    listModels: async (id) => [{ provider: id, id: 'default', name: 'CLI default', localInstalled: id === 'local-grok-cli' }],
+    resolveModel: async (id, model) => ({ provider: id, id: model, name: 'CLI default' }),
+    stream: () => (async function* () { yield { type: 'finish', reason: { kind: 'stop' } } })(),
+  })
+  t.after(localDispose)
+
+  // Global DSH catalog (buildModelCatalog) lists providers whose llm.listModels() is non-empty.
+  const globalVisible = []
+  for (const p of root.llm.listProviders()) {
+    const models = await root.llm.listModels(p.id)
+    if (models.length > 0) globalVisible.push(p.id)
+  }
+  assert.deepEqual(globalVisible, ['omnimux'])
+
+  const botSelectable = await bridge.listSelectableModels({ fresh: true })
+  assert.deepEqual(
+    botSelectable.map((entry) => entry.ref),
+    ['omnimux/seed-evolving', 'local-grok-cli/default'],
+  )
 })

@@ -88,13 +88,42 @@ export function createRuntimeConfig(ctx, { getState, isLocalAgentRoute, warn = (
   }
 
   /**
-   * C16-safe serialized `selectModel`: snapshots `agentDefaultModel` before calling
-   * `sessionController.selectModel` and awaits `saveSelection(before)` immediately after
-   * so Bot model switches never overwrite the user's global default.
+   * Persist a session's model selection. Local CLI (`local-*`) routes bind
+   * directly on the resolved live Agent after `resolveCallConfig` validation so
+   * Bots never require `ctx.llm.listModels()` membership or overwrite `agentDefaultModel`.
+   * Cloud/BYOK routes preserve C16-safe serialized `sessionController.selectModel`.
    */
   function selectSessionModel(sessionId, { provider, model, reasoningEffort }) {
     const run = selecting.then(async () => {
       const route = { provider, model, ...(reasoningEffort !== undefined ? { reasoningEffort } : {}) }
+      const isLocal = typeof isLocalAgentRoute === 'function'
+        ? isLocalAgentRoute(provider) === true
+        : (typeof provider === 'string' && provider.startsWith('local-'))
+      if (isLocal && typeof ctx.sessionController?.resolveAgent === 'function') {
+        const resolvedAgent = await ctx.sessionController.resolveAgent(sessionId)
+        if (resolvedAgent && typeof resolvedAgent === 'object' && 'error' in resolvedAgent && resolvedAgent.error) {
+          throw resolvedAgent.error
+        }
+        const agent = resolvedAgent?.agent ?? resolvedAgent
+        if (agent?.model && typeof agent.model.select === 'function') {
+          const selected = { ...route }
+          const svc = bridge()
+          if (typeof svc?.resolveCallConfig === 'function') {
+            await svc.resolveCallConfig(selected)
+          }
+          agent.model.select(selected)
+          const selectionRecord = { requested: { ...route }, resolved: { ...selected } }
+          const state = getState?.()
+          if (state) {
+            state.sessionModelSelections ??= {}
+            state.sessionModelSelections[sessionId] = selectionRecord
+          }
+          return { selected: { ...selected }, selectionRecord }
+        }
+        if (typeof ctx.sessionController?.selectModel !== 'function') {
+          throw new BotError('unavailable', `Cannot select local CLI model for session "${sessionId}".`)
+        }
+      }
       const defaults = defaultsService()
       const rawBefore = defaults?.currentSelection?.()
       const before = rawBefore && typeof rawBefore === 'object' ? { ...rawBefore } : undefined
