@@ -140,24 +140,6 @@ export function PublishHubTab({
     })
   }, [publishRecords, platformFilter, statusFilter, search])
 
-  const stats = useMemo(() => {
-    let draft = 0
-    let awaiting = 0
-    let auth = 0
-    let uncertain = 0
-    let published = 0
-    for (const r of publishRecords) {
-      for (const tk of r.tasks || []) {
-        if (tk.status === 'draft' || tk.status === 'queued' || tk.status === 'preflight' || tk.status === 'inject' || tk.status === 'submitting') draft += 1
-        else if (tk.status === 'awaiting_confirm') awaiting += 1
-        else if (tk.status === 'needs_human_auth') auth += 1
-        else if (tk.status === 'uncertain') uncertain += 1
-        else if (tk.status === 'published') published += 1
-      }
-    }
-    return { total: publishRecords.length, draft, awaiting, auth, uncertain, published }
-  }, [publishRecords])
-
   const platformOptions = [
     { value: 'all', label: t('filterAll') },
     ...SOCIAL_PLATFORMS.map((p) => ({ value: p.id, label: p.label })),
@@ -449,45 +431,6 @@ export function PublishHubTab({
         />
       ) : (
         <>
-          {publishRecords.length > 0 && (
-            <div className="omnimux-social-summary-strip" aria-label={t('pubSubTabRecords')}>
-              <span className="omnimux-social-summary-item">
-                <span>{t('pubSummaryRecordsTotal')}</span>
-                <strong>{stats.total}</strong>
-              </span>
-              {stats.draft > 0 && (
-                <span className="omnimux-social-summary-item">
-                  <span>{t('pubKpiDraft')}</span>
-                  <strong>{stats.draft}</strong>
-                </span>
-              )}
-              {stats.awaiting > 0 && (
-                <span className="omnimux-social-summary-item" data-tone="warn">
-                  <span>{t('pubKpiAwaiting')}</span>
-                  <strong>{stats.awaiting}</strong>
-                </span>
-              )}
-              {stats.auth > 0 && (
-                <span className="omnimux-social-summary-item" data-tone="warn">
-                  <span>{t('pubKpiAuth')}</span>
-                  <strong>{stats.auth}</strong>
-                </span>
-              )}
-              {stats.uncertain > 0 && (
-                <span className="omnimux-social-summary-item" data-tone="error">
-                  <span>{t('pubKpiUncertain')}</span>
-                  <strong>{stats.uncertain}</strong>
-                </span>
-              )}
-              {stats.published > 0 && (
-                <span className="omnimux-social-summary-item">
-                  <span>{t('pubKpiPublished')}</span>
-                  <strong>{stats.published}</strong>
-                </span>
-              )}
-            </div>
-          )}
-
           <FilterBar
             className="omnimux-social-filterbar"
             search={

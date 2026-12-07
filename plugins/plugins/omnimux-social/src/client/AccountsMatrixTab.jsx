@@ -19,7 +19,6 @@ import { ArchiveIcon, GridViewIcon, ShieldIcon, TableViewIcon } from './icons.js
 import { SOCIAL_PLATFORMS } from './platforms.js'
 
 export function AccountsMatrixTab({
-  overview,
   accounts,
   groups,
   profiles,
@@ -67,12 +66,6 @@ export function AccountsMatrixTab({
     () => accounts.find((a) => a.id === selectedId) || null,
     [accounts, selectedId],
   )
-
-  const stats = overview?.accountStats || {}
-  const riskAlerts = Number(stats.highRiskAccounts || 0) + Number(stats.warnAccounts || 0)
-  const totalAccounts = stats.accountsTotal ?? accounts.length
-  const loggedInCount = stats.loggedInAccounts ?? 0
-  const agentUsableCount = stats.agentUsableAccounts ?? 0
 
   const platformOptions = [
     { value: 'all', label: t('filterAll') },
@@ -439,27 +432,6 @@ export function AccountsMatrixTab({
 
   return (
     <>
-      <div className="omnimux-social-summary-strip" aria-label={t('tabAccounts')}>
-        <span className="omnimux-social-summary-item">
-          <span>{t('kpiTotal')}</span>
-          <strong>{totalAccounts}</strong>
-        </span>
-        <span className="omnimux-social-summary-item">
-          <span>{t('kpiLoggedIn')}</span>
-          <strong>{loggedInCount}</strong>
-        </span>
-        <span className="omnimux-social-summary-item">
-          <span>{t('kpiAgentUsable')}</span>
-          <strong>{agentUsableCount}</strong>
-        </span>
-        {riskAlerts > 0 && (
-          <span className="omnimux-social-summary-item" data-tone="warn">
-            <span>{t('kpiRiskWarn')}</span>
-            <strong>{riskAlerts}</strong>
-          </span>
-        )}
-      </div>
-
       <FilterBar
         className="omnimux-social-filterbar"
         search={
