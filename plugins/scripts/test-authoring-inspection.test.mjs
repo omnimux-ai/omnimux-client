@@ -1150,7 +1150,27 @@ test('sole-named-case top-level assertion helpers attribute in-place edits to ca
   const unattrChain = `${chainBefore}\nouterCheck(0)`
   expectUnattributable(unattrChain, unattrChain.replace('v, 1', 'v, 9'), 'transitive unattributed caller helper')
 
-  // 13. 编辑 helper 同时夹带执行风险/跳过选择器 → 不可声明风险原因且 changedCases 为空
+  // 13. 顶层 helper 自身形参遮蔽同行/自身 helper（默认参数/解构参数/自遮蔽/改前已遮蔽）→ 一律硬拒（不可声明）
+  for (const [paramSig, label] of [
+    ['function outerCheck(v, innerCheck = () => {})', 'default param shadowing innerCheck'],
+    ['function outerCheck(v, { innerCheck = () => {} } = {})', 'destructured param shadowing innerCheck'],
+  ]) {
+    const paramShadowAfter = chainBefore.replace('function outerCheck(v)', paramSig)
+    expectUnattributable(chainBefore, paramShadowAfter, label)
+  }
+  const preShadowChain = chainBefore.replace('function outerCheck(v)', 'function outerCheck(innerCheck)')
+  expectUnattributable(preShadowChain, preShadowChain.replace('v, 1', 'v, 9'), 'pre-existing helper param shadowing')
+
+  const recursiveBefore = [
+    "import test from 'node:test'",
+    "import assert from 'node:assert/strict'",
+    'function check(v) { assert.equal(v, 1); if (v > 0) check(v - 1) }',
+    "test('rec case', () => { check(1) })",
+  ].join('\n')
+  const recursiveParamShadow = recursiveBefore.replace('function check(v)', 'function check(v, check = () => {})')
+  expectUnattributable(recursiveBefore, recursiveParamShadow, 'recursive self-parameter shadowing')
+
+  // 14. 编辑 helper 同时夹带执行风险/跳过选择器 → 不可声明风险原因且 changedCases 为空
   const withEvalAfter = `${singleHelper.replace('v, 1', 'v, 9')}\ntest('evil', () => { eval(code) })`
   const evalRes = inspectTestStandardChange(singleHelper, withEvalAfter)
   assert.equal(evalRes.allowed, false)

@@ -40,3 +40,11 @@
 - 属性用例：`plugins/scripts/verify-test-standard-declarations.test.mjs`
 - 撤回后失败：在修复前运行 `node --test plugins/scripts/test-authoring-inspection.test.mjs plugins/scripts/verify-test-standard-declarations.test.mjs`，`plugins/scripts/verify-test-standard-declarations.test.mjs:432` 报 `AssertionError [ERR_ASSERTION]: false !== true`（`undeclared.violations[0].declarable` 为 `false`，未点名调用方 `['case A', 'case B']`）。
 - 恢复后通过：应用修复并重跑 `node --test plugins/scripts/test-authoring-inspection.test.mjs plugins/scripts/verify-test-standard-declarations.test.mjs plugins/scripts/guard-anti-cheat.test.mjs`，全部 141 条用例通过（`pass 141, fail 0, skipped 0`），退出码为 0。
+
+### 顶层纯断言 helper 形参遮蔽防护
+
+- 输入范围：顶层纯断言 helper 在形参位置遮蔽同级/内层 helper 或递归自遮蔽（默认参数 `outerCheck(v, innerCheck = () => {})`、解构默认参数 `outerCheck(v, { innerCheck = () => {} } = {})`、递归自遮蔽 `check(v, check = () => {})` 以及 `before` 已存在 `outerCheck(innerCheck)` 参数遮蔽）。
+- 性质：即使遮蔽发生于 `topLevelHelperNodes` 自身形参位，`shadowedHelpers` 也必须捕获该绑定使 `inspectTestStandardChange` 返回 `allowed: false`、`reason: 'test-assertion-removed-or-rewritten'`、`changedCases: []`、`attributionMigration: false`。
+- 属性用例：`plugins/scripts/test-authoring-inspection.test.mjs`
+- 撤回后失败：当 `node.params.forEach(checkShadowPattern)` 仍被误包裹在 `if (!topLevelHelperNodes.has(node))` 内时运行 `node --test plugins/scripts/test-authoring-inspection.test.mjs`，`plugins/scripts/test-authoring-inspection.test.mjs:1083` 报 `AssertionError [ERR_ASSERTION]: default param shadowing innerCheck: must stay denied (true !== false)`。
+- 恢复后通过：将形参及内层绑定遮蔽检查移出 `!topLevelHelperNodes.has(node)` 门控并重跑 `node --test plugins/scripts/test-authoring-inspection.test.mjs plugins/scripts/verify-test-standard-declarations.test.mjs plugins/scripts/guard-anti-cheat.test.mjs`，全部 141 条用例通过（`pass 141, fail 0, skipped 0`），退出码为 0。

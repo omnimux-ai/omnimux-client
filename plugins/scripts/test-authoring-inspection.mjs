@@ -428,13 +428,16 @@ export function collectAssertionFacts(code) {
       if ((node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression' || node.type === 'ClassDeclaration' || node.type === 'ClassExpression') && node.id?.name && topLevelHelperBodies.has(node.id.name)) {
         shadowedHelpers.add(node.id.name)
       }
-      if (functions.has(node.type) && Array.isArray(node.params)) node.params.forEach(checkShadowPattern)
-      if (node.type === 'VariableDeclarator') checkShadowPattern(node.id)
-      if (node.type === 'CatchClause' && node.param) checkShadowPattern(node.param)
-      if (node.type === 'AssignmentExpression') checkShadowPattern(node.left)
-      if ((node.type === 'ForOfStatement' || node.type === 'ForInStatement') && node.left?.type !== 'VariableDeclaration') checkShadowPattern(node.left)
-      if (node.type === 'UpdateExpression') checkShadowPattern(node.argument)
     }
+    // Check parameter/binding shadowing even on top-level helper declarations themselves
+    // so `function outer(v, inner = () => {})` or `function check(v, check = () => {})`
+    // cannot silently neuter inner or recursive helper assertions.
+    if (functions.has(node.type) && Array.isArray(node.params)) node.params.forEach(checkShadowPattern)
+    if (node.type === 'VariableDeclarator') checkShadowPattern(node.id)
+    if (node.type === 'CatchClause' && node.param) checkShadowPattern(node.param)
+    if (node.type === 'AssignmentExpression') checkShadowPattern(node.left)
+    if ((node.type === 'ForOfStatement' || node.type === 'ForInStatement') && node.left?.type !== 'VariableDeclaration') checkShadowPattern(node.left)
+    if (node.type === 'UpdateExpression') checkShadowPattern(node.argument)
     let childCase = caseName
     let childInSkipped = inSkipped
     // 无主断言的「模板分组」：顶层 for 循环内的断言各成一组。多种模板循环共存时，
