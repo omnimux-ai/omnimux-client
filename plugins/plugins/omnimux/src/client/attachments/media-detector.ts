@@ -602,8 +602,25 @@ export function resolveAttachmentPreviewTarget(
       : null;
   }
 
-  // 4. 图片 / 商品 / 视觉资产 / 灵感分支
+  // 4. 图片 / 商品 / 视觉资产 / 灵感分支（含未带扩展名的视频资产兜底）
   if (previewUrl && (isMediaAttachment(att) || kind === 'rival_post' || kind === 'product' || kind === 'asset' || kind === 'inspiration')) {
+    const fallbackThumbMode = resolveMediaThumbMode({
+      kind: att.kind,
+      previewUrl,
+      extension: att.extension,
+      sourcePlugin: att.sourcePlugin,
+      duration: att.duration,
+    });
+    if (fallbackThumbMode === 'video') {
+      return {
+        src: previewUrl,
+        alt,
+        mediaKind: 'video',
+        attachmentId: att.id,
+        source,
+        ...richFields,
+      };
+    }
     const audioSrc =
       meta.mediaUrl && (meta.mediaType === 'audio' || isAudioUrl(meta.mediaUrl))
         ? meta.mediaUrl

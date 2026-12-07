@@ -288,5 +288,25 @@ describe('multimodal asset rendering', () => {
 
     card.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     assert.equal(events.length, 2);
+
+    const docAtt = {
+      id: 'att-doc-sub',
+      fingerprint: 'fp-doc-sub',
+      sessionId: 'sess-9',
+      sourcePlugin: 'omnimux-workflow',
+      kind: 'document',
+      entityId: 'node-txt-9',
+      title: '分镜旁白.md',
+      extension: 'MD',
+      relativePath: 'assets/texts/node-txt-9.md',
+      status: 'ready',
+      createdAt: 3,
+      metadata: { textPreview: '第一幕旁白内容' },
+    } as ConversationAttachment;
+    const docCard = createAttachmentCardElement(docAtt, doc, 'sess-9');
+    docCard.click();
+    assert.equal(events.length, 3, 'file capsule click must dispatch preview event exactly once');
+    assert.equal(events[2].target.mediaKind, 'text');
+    assert.equal(events[2].target.textContent, '第一幕旁白内容');
   });
 });

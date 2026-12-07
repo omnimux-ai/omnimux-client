@@ -474,7 +474,6 @@ export function createAttachmentCardElement(
   card.appendChild(title);
 
   bindCardPreviewInteraction(card, att, previewTarget, doc, sessionId);
-  bindCardPreviewInteraction(card, att, previewTarget, doc, sessionId);
   return card;
 }
 

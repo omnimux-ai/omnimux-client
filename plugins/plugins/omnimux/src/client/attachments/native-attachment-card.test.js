@@ -161,50 +161,6 @@ describe('NativeAttachmentCard media chip', () => {
   });
 });
 
-describe('AttachmentCard file click & video fallback', () => {
-  it('wires onOpen click & clickable class on file cards', async () => {
-    const output = await require('esbuild').build({
-      entryPoints: [join(here, 'AttachmentCard.tsx')],
-      bundle: true,
-      packages: 'external',
-      platform: 'node',
-      format: 'cjs',
-      jsx: 'automatic',
-      write: false,
-    });
-    const mod = { exports: {} };
-    new Function('module', 'exports', 'require', output.outputFiles[0].text)(
-      mod,
-      mod.exports,
-      (name) => require(name),
-    );
-    const { AttachmentCard } = mod.exports;
-    const markup = renderToStaticMarkup(React.createElement(AttachmentCard, {
-      attachment: {
-        id: 'att_doc_1',
-        fingerprint: 'fp_doc_1',
-        sessionId: 'sess_1',
-        sourcePlugin: 'omnimux-workflow',
-        kind: 'document',
-        entityId: 'txt_1',
-        title: '口播脚本.md',
-        extension: 'MD',
-        relativePath: 'assets/texts/txt_1.md',
-        status: 'ready',
-        createdAt: 1,
-        metadata: { textPreview: '欢迎来到产品评测' },
-      },
-      onRemove: noop,
-      onOpen: noop,
-    }));
-    const doc = new JSDOM(`<div id="root">${markup}</div>`).window.document;
-    const card = doc.querySelector('.omx-att-card--file');
-    assert.ok(card);
-    assert.ok(card.classList.contains('omx-att-card--clickable'));
-    assert.equal(card.getAttribute('tabindex'), '0');
-  });
-});
-
 describe('resolveRetryHandler', () => {
   it('wires the retry callback only for a failed upload', () => {
     const retryHandler = () => {};

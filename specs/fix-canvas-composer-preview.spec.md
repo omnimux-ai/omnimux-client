@@ -52,13 +52,21 @@
 - 撤回后失败：仅撤回 `videoDepth/service.ts` 对 `localFileMediaUrl` 的调用为 `/api/local-file?path=...` 后运行 `node --test plugins/plugins/omnimux-workflow/src/workflow/videoDepth/videoDepth.test.mjs`，`result.previewUrl.startsWith('/omnimux-workflow/api/local-file?path=')` 断言为 `false` 失败。
 - 恢复后通过：恢复修复后重跑同一命令，33/33 联合用例通过（退出码 0）。
 
-### 原生视频首帧渲染与文件卡片点击入口
+### 原生视频首帧渲染与占位图标
 
-- 输入范围：视频流 URL 缩略卡、缺省 `previewUrl` 视频卡、以及携带 `onOpen` 与正文预览元信息的文档 `AttachmentCard`。
-- 性质：视频流卡渲染 `<video>` 并带 `#t=0.001` 与时长角标，断链占位态不叠加 `.omx-att-card__play-icon`，文件卡具备 `omx-att-card--clickable` 与键盘焦点入口。
+- 输入范围：视频流 URL 缩略卡与缺省 `previewUrl` 视频卡。
+- 性质：视频流卡渲染 `<video>` 并带 `#t=0.001` 与时长角标，断链占位态不叠加 `.omx-att-card__play-icon`。
 - 属性用例：`plugins/plugins/omnimux/src/client/attachments/native-attachment-card.test.js`
-- 撤回后失败：仅撤回 `media-detector.ts` 视频分支与 `AttachmentCard.tsx` 文件分支 `omx-att-card--clickable` 后运行该测试，分别报「video stream URL should render `<video>`, not `<img>`」及缺失 `omx-att-card--clickable` 类失败。
+- 撤回后失败：仅撤回 `media-detector.ts` 视频分支后运行该测试，报「video stream URL should render `<video>`, not `<img>`」断言失败。
 - 恢复后通过：恢复实现后运行同一命令，全部断言通过（退出码 0）。
+
+### 文件卡片点击入口与缩略图容错
+
+- 输入范围：携带 `onOpen` 与正文预览元信息的文档 `AttachmentCard`、视频流 URL `AttachmentCard` 与缺省 `previewUrl` `AttachmentCard`。
+- 性质：文档/文本 `AttachmentCard` 具备 `omx-att-card--clickable` 类与 `tabIndex=0` 键盘可聚焦入口，视频流渲染 `<video>`，缺失地址占位不叠播放标。
+- 属性用例：`plugins/plugins/omnimux/src/client/attachments/AttachmentCard.test.js`
+- 撤回后失败：仅撤回 `AttachmentCard.tsx` 文件分支 `omx-att-card--clickable` 与点击监听后运行该测试，`card.classList.contains('omx-att-card--clickable')` 断言为 `false` 失败。
+- 恢复后通过：恢复实现后运行 `node --test plugins/plugins/omnimux/src/client/attachments/AttachmentCard.test.js`，2/2 用例全部通过（退出码 0）。
 
 ### 自适应预览弹窗多形态与关闭清理
 
@@ -99,3 +107,18 @@
 - 属性用例：`plugins/plugins/omnimux/src/client/attachments/store.test.ts`
 - 撤回后失败：仅将 `store.ts` 的 `MAX_ATTACHMENTS_PER_SESSION` 撤回为 `8` 后运行该测试，`assert.equal(..., 20)` 实际得 `8` 失败。
 - 恢复后通过：恢复上限 `20` 后重跑 `store.test.ts`，19/19 联合用例通过（退出码 0）。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux/src/client/composer-add/kind.test.js` :: `keeps the composer-domain attachment cap`
+  - 原断言：`assert.equal(MAX_ATTACHMENTS, 8)`；原因：按本次统一单会话附件上限决定，与 DSH 核心 `maxImagesPerMessage = 20` 对齐；新期望：`assert.equal(MAX_ATTACHMENTS, 20)`（实测通过）。
+- `plugins/plugins/omnimux-workflow/src/canvas/hooks/useAddToConversation.test.mjs` :: `配额已满：仍然先展开会话栏，并给可执行的警告文案`
+  - 原断言：提示文案包含 `最多 8 个`；原因：统一上限 20 后用户提示文案随之更新为 20；新期望：提示文案包含 `最多 20 个`（实测通过）。
+- `plugins/plugins/omnimux-workflow/tests/attach-to-conversation-reveal.e2e.test.mjs` :: `C1：附件已达 8 个上限时给可执行的警告，不报成功也不做视线引导`
+  - 原断言：灌入 8 条即触发上限拦截且文案匹配 `最多 8 个`；原因：实际产品单会话上限已提升至 20；新期望：灌入 20 条触发上限拦截并校验 `20` 提示（实测通过）。
+- `plugins/plugins/omnimux-inspiration/src/explore/trending/replicate-attachment.test.js` :: `addReplicateAttachment：附件栏满额时返回 null，不顶掉已有附件`
+  - 原断言：循环写入 8 条即视为满额并断言长度为 8；原因：底层共享 `AttachmentStore` 容量上限已提升为 `MAX_ATTACHMENTS_PER_SESSION = 20`；新期望：循环写入 `MAX_ATTACHMENTS_PER_SESSION`（20）条满额后再添加返回 `null` 且保持 20 条（实测通过）。
+- `plugins/plugins/omnimux-inspiration/src/explore/trending/replicate-flow.test.js` :: `复刻联动：附件挂载失败时不假装接管成功（卡片不标 active）`
+  - 原断言：写入 8 条视为满额并断言拦截后仍为 8；原因：共享附件上限提升至 20；新期望：写入 20 条占满配额后拦截第 21 条且保持 20 条（实测通过）。
+- `plugins/plugins/omnimux-inspiration/src/explore/trending/replicate-flow.test.js` :: `复刻联动：附件栏已满时，换片靠替换名额完成（不因为满额卡死）`
+  - 原断言：复刻占 1 条后再塞入 7 条视为 8 条满额；原因：会话上限提升至 20 后 8 条仍余 12 个名额；新期望：再塞入 19 条凑满 20 条，换片后保留唯一复刻对象且总数维持 20（实测通过）。

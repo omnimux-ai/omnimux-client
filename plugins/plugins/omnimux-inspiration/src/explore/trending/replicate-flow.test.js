@@ -397,8 +397,8 @@ test('复刻联动：附件栏已满时，换片靠替换名额完成（不因�
   try {
     await click(view.cards()[0].querySelector('.omnimux-trending-recreate-btn'))
     await flush()
-    // 再用其它附件把剩余名额填满
-    for (let i = 0; i < 7; i += 1) {
+    // 再用其它附件把剩余名额填满（总共 20 个名额，已占 1 个，再加 19 个）
+    for (let i = 0; i < 19; i += 1) {
       view.store.addAttachment(view.sessionId, {
         sourcePlugin: 'omnimux',
         kind: 'asset',
@@ -407,7 +407,7 @@ test('复刻联动：附件栏已满时，换片靠替换名额完成（不因�
         relativePath: `assets/${i}.png`,
       })
     }
-    assert.equal(view.attachments().length, 8, '名额已被填满')
+    assert.equal(view.attachments().length, 20, '名额已被填满')
 
     await click(view.cards()[1].querySelector('.omnimux-trending-recreate-btn'))
     await flush()
@@ -415,7 +415,7 @@ test('复刻联动：附件栏已满时，换片靠替换名额完成（不因�
     const replicate = view.attachments().filter((item) => item.metadata?.isRecreateTarget === true)
     assert.equal(replicate.length, 1, '换片后仍只挂一个复刻对象')
     assert.equal(replicate[0].entityId, view.cards()[1].getAttribute('data-trending-id'))
-    assert.equal(view.attachments().length, 8, '其它附件不受影响')
+    assert.equal(view.attachments().length, 20, '其它附件不受影响')
   } finally {
     await view.teardown()
   }

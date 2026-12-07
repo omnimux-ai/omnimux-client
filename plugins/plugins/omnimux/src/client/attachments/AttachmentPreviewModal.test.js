@@ -189,6 +189,40 @@ describe('AttachmentPreviewModal', () => {
         await new Promise((r) => setTimeout(r, 10));
       });
       assert.equal(dom.window.document.querySelector('.omx-att-preview__error')?.textContent, '无法加载预览内容');
+
+      let cancelled = false;
+      const chunkBytes = new TextEncoder().encode('X'.repeat(70 * 1024));
+      let pullCount = 0;
+      globalThis.fetch = async () => ({
+        ok: true,
+        status: 200,
+        body: {
+          getReader() {
+            return {
+              async read() {
+                pullCount += 1;
+                if (pullCount <= 3) return { value: chunkBytes, done: false };
+                return { value: undefined, done: true };
+              },
+              async cancel() {
+                cancelled = true;
+              },
+            };
+          },
+        },
+      });
+      await act(async () => {
+        root.render(React.createElement(AttachmentPreviewModal, {
+          preview: { mediaKind: 'text', src: '/stream-large.log', alt: 'stream-large.log' },
+          truncatedLabel: '内容过长，仅展示前 128 KB',
+          onClose: () => {},
+        }));
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 10));
+      });
+      assert.equal(cancelled, true, 'streaming reader must cancel once 128 KB limit is reached');
+      assert.match(dom.window.document.querySelector('.omx-att-preview__notice')?.textContent || '', /128 KB/);
     } finally {
       await cleanup();
     }

@@ -124,8 +124,14 @@ const VideoCompositionNode: React.FC<NodeProps> = ({ id, data, selected }) => {
 
   const handleAddToConversation = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
+    const rawDurationMs = (nodeData as { outputDurationMs?: unknown }).outputDurationMs;
+    const msDurationSec =
+      typeof rawDurationMs === 'number' && Number.isFinite(rawDurationMs) && rawDurationMs > 0
+        ? rawDurationMs / 1000
+        : undefined;
     const durationRaw =
       (nodeData as { duration?: unknown; durationText?: unknown; durationSeconds?: unknown }).durationText ??
+      msDurationSec ??
       (nodeData as { duration?: unknown }).duration ??
       (nodeData as { durationSeconds?: unknown }).durationSeconds;
     const payload = buildConversationPayloadFromNode({

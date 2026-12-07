@@ -72,4 +72,17 @@ test('createConversationItem：保留真实媒体类型、规范化工作流 URL
   );
   assert.equal(bundleAsset.sourcePlugin, 'omnimux-assets');
   assert.equal(bundleAsset.kind, 'asset');
+
+  const compItem = createConversationItem(
+    {
+      id: 'comp-1',
+      name: '最终混剪',
+      type: 'video_composition',
+      previewUrl: '/api/local-file?path=%2Ftmp%2Fout.mp4',
+    },
+    'canvas',
+  );
+  assert.equal(compItem.kind, 'video');
+  assert.equal(compItem.extension, 'MP4');
+  assert.equal(compItem.previewUrl, '/omnimux-workflow/api/local-file?path=%2Ftmp%2Fout.mp4');
 });

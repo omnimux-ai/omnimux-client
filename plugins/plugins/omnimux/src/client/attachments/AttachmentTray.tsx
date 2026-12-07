@@ -151,9 +151,7 @@ const AttachmentTrayRail: React.FC<AttachmentTrayRailProps> = (props) => {
               thumbMode: thumbMode === 'video' ? 'video' : 'image',
               duration: att.duration,
             }}
-            onOpen={() => {
-              if (previewTarget) onOpenOmnimux(att);
-            }}
+            onOpen={previewTarget ? () => onOpenOmnimux(att) : undefined}
             onRemove={onRemoveOmnimux}
             removeAriaLabel={`移除 ${att.title}`}
           />

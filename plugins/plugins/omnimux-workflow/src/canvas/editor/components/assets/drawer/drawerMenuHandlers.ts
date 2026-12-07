@@ -63,7 +63,7 @@ function resolveDrawerConversationKind(
 ): 'image' | 'video' | 'audio' | 'document' | 'table' | 'asset' {
   const hint = (item.materialType || item.type || '').trim().toLowerCase();
   if (hint === 'image' || IMAGE_EXTS.has(extension)) return 'image';
-  if (hint === 'video' || VIDEO_EXTS.has(extension)) return 'video';
+  if (hint === 'video' || hint === 'video_composition' || VIDEO_EXTS.has(extension)) return 'video';
   if (hint === 'audio' || AUDIO_EXTS.has(extension)) return 'audio';
   if (hint === 'table' || extension === 'HTABLE') return 'table';
   if (hint === 'document' || hint === 'text' || DOC_EXTS.has(extension)) return 'document';

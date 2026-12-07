@@ -194,4 +194,13 @@ test('resolveAttachmentPreviewTarget: 覆盖视频、文本节点、复合商品
   assert.equal(emptyTable, null);
   const pdfDoc = resolveAttachmentPreviewTarget(createMockAttachment({ kind: 'document', extension: 'PDF', previewUrl: 'https://cdn.example.com/manual.pdf' }));
   assert.equal(pdfDoc, null);
+
+  const assetCompTarget = resolveAttachmentPreviewTarget(createMockAttachment({
+    id: 'comp-asset-1',
+    kind: 'asset',
+    extension: 'FILE',
+    title: '混剪成品',
+    previewUrl: '/omnimux-workflow/media/clip/out.mp4',
+  }));
+  assert.equal(assetCompTarget?.mediaKind, 'video');
 });

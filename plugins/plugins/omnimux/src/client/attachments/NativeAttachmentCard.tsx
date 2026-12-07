@@ -44,7 +44,7 @@ export interface NativeAttachmentUpload {
 
 export interface NativeAttachmentCardProps {
   attachment: NativeComposerAttachment;
-  onOpen: (attachment: NativeComposerAttachment) => void;
+  onOpen?: (attachment: NativeComposerAttachment) => void;
   onRemove: (id: string) => void;
   removeAriaLabel?: string;
   upload?: NativeAttachmentUpload;
@@ -243,15 +243,17 @@ export const NativeAttachmentCard: React.FC<NativeAttachmentCardProps> = (props)
     );
   }
 
+  const canOpen = Boolean(onOpen);
   return (
     <div
-      className="omx-att-card omx-att-card--media omx-att-card--clickable"
+      className={`omx-att-card omx-att-card--media ${canOpen ? 'omx-att-card--clickable' : ''}`}
       data-omnimux-attachment-id={attachment.id}
       role="listitem"
-      tabIndex={0}
+      tabIndex={canOpen ? 0 : undefined}
       title={title}
-      onClick={() => onOpen(attachment)}
+      onClick={canOpen ? () => onOpen?.(attachment) : undefined}
       onKeyDown={(e) => {
+        if (!onOpen) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           onOpen(attachment);

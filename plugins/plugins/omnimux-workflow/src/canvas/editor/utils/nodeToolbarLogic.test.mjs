@@ -9,12 +9,15 @@ import {
   EMPTY_IMAGE_PILL_ACTION_ID,
   EMPTY_VIDEO_PILL_ACTION_ID,
   PILL_NODE_OVERHANG,
+  buildConversationPayloadFromMaterialNodeData,
   buildConversationPayloadFromNode,
   buildEmptyImagePillActionSpec,
   buildEmptyMediaPillActionSpec,
+  formatMediaDuration,
   hasNodeMaterial,
   isEmptyImageGenerateNode,
   isEmptyMediaGenerateNode,
+  normalizeWorkflowMediaUrl,
   partitionToolbarActions,
   pillMaxWidthForNode,
   shouldShowNodeToolbar,
@@ -708,13 +711,7 @@ test('canExtractAudioFromVideoNode / buildExtractAudioPillActionSpec：提取音
   assert.equal(resolveVideoAudioExtractPath({ realPath: '/a.mp4' }), '/a.mp4');
 });
 
-test('buildConversationPayloadFromMaterialNodeData：透传真实路径、时长、prompt 与纯文本正文且不写 summary', async () => {
-  const {
-    buildConversationPayloadFromMaterialNodeData,
-    formatMediaDuration,
-    normalizeWorkflowMediaUrl,
-  } = await import('./nodeToolbarLogic.ts');
-
+test('buildConversationPayloadFromMaterialNodeData：透传真实路径、时长、prompt 与纯文本正文且不写 summary', () => {
   assert.equal(
     normalizeWorkflowMediaUrl('/api/local-file?path=%2Ftmp%2Fa.mp4'),
     '/omnimux-workflow/api/local-file?path=%2Ftmp%2Fa.mp4',
