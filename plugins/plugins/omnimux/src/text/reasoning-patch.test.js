@@ -41,14 +41,13 @@ describe('omnimux patch reasoning offer', () => {
   const omnimuxProfile = piAiRow?.config?.providers?.omnimux
   const parsedModels = Array.isArray(omnimuxProfile?.models) ? omnimuxProfile.models : []
   const byCanonicalId = new Map()
-  const byCanonicalBody = new Map()
+  const byCanonicalModel = new Map()
   for (const row of blocks) {
     const canonical = resolveModelId(contractIndex, row.id)
     assert.ok(canonical, `cordis.patch.yml model ${row.id} is neither a contract model nor a declared alias`)
     assert.equal(byCanonicalId.has(canonical), false, `cordis.patch.yml declares ${canonical} twice`)
-    const parsedRow = parsedModels.find((item) => item && item.id === row.id)
-    byCanonicalId.set(canonical, parsedRow)
-    byCanonicalBody.set(canonical, row.body)
+    byCanonicalId.set(canonical, row.body)
+    byCanonicalModel.set(canonical, parsedModels.find((item) => item && item.id === row.id))
   }
 
   it('omits route-level reasoning on providers.omnimux so heterogeneous models stay callable', () => {
@@ -62,12 +61,12 @@ describe('omnimux patch reasoning offer', () => {
     assert.ok(read.snapshot, 'bundled gateway snapshot must be readable')
     const snapshotModels = usableSnapshotModels(read.snapshot)
     for (const id of CHAT_MODEL_IDS) {
-      const row = byCanonicalId.get(id)
+      const row = byCanonicalModel.get(id)
       assert.ok(row, `patch is missing chat-directory model ${id}`)
       const expected = snapshotModels.get(id)?.contract?.reasoning_efforts ?? undefined
       assert.deepEqual(row.reasoningEfforts, expected, `${id} reasoningEfforts must match bundled gateway contract`)
     }
-    const gemini = byCanonicalId.get('gemini-3.8-flash')
+    const gemini = byCanonicalModel.get('gemini-3.8-flash')
     assert.deepEqual(gemini?.reasoningEfforts, { low: 'low', medium: 'medium', high: 'high' })
     assert.equal(Object.hasOwn(gemini?.reasoningEfforts ?? {}, 'max'), false)
     assert.equal(Object.hasOwn(gemini?.reasoningEfforts ?? {}, 'off'), false)
@@ -86,7 +85,8 @@ describe('omnimux patch reasoning offer', () => {
   })
 
   it('declares no Off mapping now that no listed model can disable thinking', () => {
+    // gpt-5.6-sol / deepseek-v4-* 已不在路由声明里；唯一现役 gemini 不提供 Off。
     assert.doesNotMatch(text, /'off':/)
-    assert.doesNotMatch(byCanonicalBody.get('gemini-3.8-flash') ?? '', /'off':/, 'gemini must not offer Off')
+    assert.doesNotMatch(byCanonicalId.get('gemini-3.8-flash') ?? '', /'off':/, 'gemini must not offer Off')
   })
 })
