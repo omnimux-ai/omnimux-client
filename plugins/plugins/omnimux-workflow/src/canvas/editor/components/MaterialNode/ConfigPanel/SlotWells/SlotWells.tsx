@@ -18,6 +18,7 @@ import SlotHoverPreview from './SlotHoverPreview.tsx';
 import { ArrowLeftRight, FileJson, FileText, Image as ImageIcon, Loader2, Music, Play, Plus, X } from 'lucide-react';
 import type { MaterialType } from '../../../../../../shared/canvasTypes.ts';
 import { isNumberedMediaType } from '../../../../../../shared/graph/promptRefFormat.ts';
+import { mediaSlotKey, resolveVisibleMediaSlotOrdinals } from '../../../../../../shared/graph/slotDisplayOrder.ts';
 import { remainingSlotCapacity, remainingTypeCapacity, totalSlotGroupCapacity } from '../../../../../../shared/graph/feedSlot/autoFillSlots.ts';
 import type { SlotOccupant, SlotSpec } from '../../../../../../shared/graph/feedSlot/index.ts';
 import { isOrderedImageReferenceSlot, isPromptInput, isVisualGeneration } from '../../../../../../shared/validation/compatKernel.ts';
@@ -33,6 +34,15 @@ function isNamedAssetTile(model: WellModel): boolean {
   const { occupant, upstream } = model;
   if (!occupant || !upstream || upstream.availability !== 'ready' || !upstream.hasMedia) return false;
   return isTextLikeMaterial(upstream.materialType) || upstream.materialType === 'audio';
+}
+
+function formatSlotVideoDuration(durationSec: number | undefined): string | null {
+  if (typeof durationSec !== 'number' || !Number.isFinite(durationSec) || durationSec <= 0) return null;
+  if (durationSec < 60) return `${Number(durationSec.toFixed(1))}s`;
+  const rounded = Math.round(durationSec);
+  const minutes = Math.floor(rounded / 60);
+  const seconds = rounded % 60;
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
 }
 
 /** labelKey 未入典时回退到 slot 原名，绝不渲染裸 key。 */
@@ -92,10 +102,14 @@ function WellThumb({ model }: { model: WellModel }) {
     );
   }
   if (upstream.url && upstream.materialType === 'video') {
+    const durationText = formatSlotVideoDuration(upstream.durationSec);
     return (
       <span className="wf-slot-well__video-box">
-        <video className="wf-slot-well__media" src={upstream.url} muted />
-        <Play size={12} className="wf-slot-well__overlay-icon" aria-hidden="true" />
+        <video className="wf-slot-well__media" src={upstream.url} muted playsInline preload="metadata" />
+        <span className="wf-slot-well__play-badge" aria-hidden="true">
+          <Play size={10} fill="currentColor" className="wf-slot-well__overlay-icon" aria-hidden="true" />
+        </span>
+        {durationText ? <span className="wf-slot-well__duration">{durationText}</span> : null}
       </span>
     );
   }
@@ -149,6 +163,12 @@ const SlotWells: React.FC<SlotWellsProps> = (props) => {
     props.upstreams.filter((item) => item.edgeId).map((item) => [item.edgeId as string, item]),
   );
   const conflictedEdges = new Set((props.conflicts ?? []).map((conflict) => conflict.occupant.edgeId));
+  const resolvedOrdinals = props.mediaSlotOrdinals ?? resolveVisibleMediaSlotOrdinals({
+    layout,
+    records: props.records,
+    bindings: props.bindings,
+    upstreams: props.upstreams,
+  }).ordinals;
 
   if (layout.slots.length === 0 && !props.records?.length) return null;
 
@@ -167,9 +187,28 @@ const SlotWells: React.FC<SlotWellsProps> = (props) => {
     const isPromptSlot = isPromptReferenceSlot(spec);
     const label = model.positionLabel ?? slotLabel(spec);
     const conflicted = occupant ? conflictedEdges.has(occupant.edgeId) : false;
+    const effectiveType = model.upstream?.materialType ?? (spec.type as MaterialType);
+    const isEligibleMedia = Boolean(
+      occupant
+      && model.state !== 'inactive'
+      && model.state !== 'invalid'
+      && !isPromptSlot
+      && isNumberedMediaType(effectiveType),
+    );
+    const rawSlotKey = mediaSlotKey(spec.slot, occupant?.edgeId);
+    const zeroBasedOrdinal = isEligibleMedia
+      ? ((rawSlotKey ? resolvedOrdinals.get(rawSlotKey) : undefined)
+        ?? (occupant?.edgeId ? resolvedOrdinals.get(occupant.edgeId) : undefined)
+        ?? (model.upstream?.nodeId ? resolvedOrdinals.get(model.upstream.nodeId) : undefined)
+        ?? (occupant?.sourceNodeId ? resolvedOrdinals.get(occupant.sourceNodeId) : undefined))
+      : undefined;
+    const ordinalNumber = typeof zeroBasedOrdinal === 'number' && zeroBasedOrdinal >= 0
+      ? zeroBasedOrdinal + 1
+      : undefined;
     const className = [
       'wf-slot-well',
       occupant ? 'wf-slot-well--filled' : 'wf-slot-well--empty',
+      ordinalNumber !== undefined ? 'wf-slot-well--has-ordinal' : '',
       model.requiredEmpty ? 'wf-slot-well--required' : '',
       conflicted ? 'wf-slot-well--conflict' : '',
     ].filter(Boolean).join(' ');
@@ -185,11 +224,13 @@ const SlotWells: React.FC<SlotWellsProps> = (props) => {
           let modalitySlotIndex = -1;
           if (clickedType === 'text') {
             modalitySlotIndex = -1;
+          } else if (ordinalNumber !== undefined) {
+            modalitySlotIndex = ordinalNumber - 1;
           } else if (isNumberedMediaType(clickedType)) {
             const activeMedia = Object.values(props.bindings).flat().filter((item) => {
               if (item.use === 'inactive') return false;
               const matchedType = upstreamByEdge.get(item.edgeId)?.materialType;
-              return matchedType ? matchedType === clickedType : true;
+              return matchedType ? isNumberedMediaType(matchedType) : true;
             });
             modalitySlotIndex = activeMedia.findIndex((item) => item === occupant);
           } else {
@@ -238,6 +279,9 @@ const SlotWells: React.FC<SlotWellsProps> = (props) => {
         }}
       >
         <WellThumb model={model} />
+        {ordinalNumber !== undefined
+          ? <span className="wf-slot-well__ordinal" data-slot-ordinal={ordinalNumber} aria-hidden="true">{ordinalNumber}</span>
+          : null}
         {model.positionLabel && !isNamedAssetTile(model)
           ? <span className="wf-slot-well__position">{model.positionLabel}</span>
           : null}
@@ -350,7 +394,6 @@ const SlotWells: React.FC<SlotWellsProps> = (props) => {
     const first = models[0];
     return models.map((model, index) => ({
       ...model,
-      positionLabel: t(index === 0 ? 'panel.slot.startImage' : 'panel.slot.referenceImage'),
       onUseAsStart: index > 0 && spec.max !== 2 && first?.state === 'ready' && model.state === 'ready'
         ? () => props.onSwapOrderedSlot?.(spec.slot, first.occupant!.edgeId, model.occupant!.edgeId)
         : undefined,

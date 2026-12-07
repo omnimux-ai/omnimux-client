@@ -132,14 +132,14 @@ describe('Issue #739/#1760 Acceptance: 图像槽严格来自所选操作', () =>
   });
 
   it('TC-739-06: 视觉规格核查：44x44px 虚线加号框与样式规范', () => {
-    // 检查 CSS 中卡槽与空态规范
-    assert.match(themeCss, /\.wf-slot-well\s*\{[\s\S]*?width:\s*44px;/);
-    assert.match(themeCss, /\.wf-slot-well\s*\{[\s\S]*?height:\s*44px;/);
-    assert.match(themeCss, /\.wf-slot-well\s*\{[\s\S]*?border-radius:\s*10px;/);
-    assert.match(themeCss, /\.wf-slot-well--empty\s*\{[\s\S]*?border-style:\s*dashed;/);
-    assert.match(themeCss, /\.wf-slot-well--append\s*\{[\s\S]*?width:\s*44px;/);
-    assert.match(themeCss, /\.wf-slot-well--append\s*\{[\s\S]*?height:\s*44px;/);
-    assert.match(themeCss, /\.wf-slot-well--append\s*\{[\s\S]*?border:\s*1\.5px dashed/);
+    // 检查 CSS 中卡槽与空态规范（升级为 56x56px 容纳序号角标）
+    assert.match(themeCss, /\.wf-slot-well\s*\{[^}]*?width:\s*56px;/);
+    assert.match(themeCss, /\.wf-slot-well\s*\{[^}]*?height:\s*56px;/);
+    assert.match(themeCss, /\.wf-slot-well\s*\{[^}]*?border-radius:\s*10px;/);
+    assert.match(themeCss, /\.wf-slot-well--empty\s*\{[^}]*?border-style:\s*dashed;/);
+    assert.match(themeCss, /\.wf-slot-well--append\s*\{[^}]*?width:\s*56px;/);
+    assert.match(themeCss, /\.wf-slot-well--append\s*\{[^}]*?height:\s*56px;/);
+    assert.match(themeCss, /\.wf-slot-well--append\s*\{[^}]*?border:\s*1\.5px dashed/);
 
     // 检查 SlotWells.tsx 渲染逻辑
     assert.match(slotWellsSrc, /<Plus\s+size=\{20\}/, '加号图标尺寸应为 20');

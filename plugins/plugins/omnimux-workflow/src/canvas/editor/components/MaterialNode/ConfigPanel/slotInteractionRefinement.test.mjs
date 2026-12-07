@@ -114,3 +114,45 @@ test('任何槽位状态都不再渲染卡槽下方常驻文案（Issue #4048）
   for (const word of ['不兼容','不可用','等待中','未使用','无效']) assert.doesNotMatch(html,new RegExp(word), `${state}: 不得出现「${word}」`);
  }
 });
+
+test('56px filled media slots render 1-based left-to-right ordinal badges, clean ordered images, and conditional video duration', () => {
+  const imgSpec = { slot: 'reference_images', type: 'image', role: 'reference', firstItemRole: 'first_frame', min: 0, max: 4, labelKey: 'panel.slot.reference_image' };
+  const vidSpec = { slot: 'reference_videos', type: 'video', role: 'reference', min: 0, max: 4, labelKey: 'panel.slot.reference_video' };
+  const txtSpec = { slot: 'prompt', type: 'text', role: 'prompt', min: 0, max: 1, labelKey: 'panel.slot.prompt' };
+  const imgRec = { slot: imgSpec, occupant: { edgeId: 'e-img1', sourceNodeId: 'img-1', ordinal: 0 }, state: 'ready' };
+  const vidRec1 = { slot: vidSpec, occupant: { edgeId: 'e-vid2', sourceNodeId: 'vid-2', ordinal: 1 }, state: 'ready' };
+  const vidRec2 = { slot: vidSpec, occupant: { edgeId: 'e-vid3', sourceNodeId: 'vid-3', ordinal: 2 }, state: 'ready' };
+  const txtRec = { slot: txtSpec, occupant: { edgeId: 'e-txt', sourceNodeId: 'txt-1', ordinal: 3 }, state: 'ready' };
+  const mixedUpstreams = [
+    { edgeId: 'e-img1', nodeId: 'img-1', label: '人物.png', materialType: 'image', availability: 'ready', hasMedia: true, url: 'https://example.test/p.png' },
+    { edgeId: 'e-vid2', nodeId: 'vid-2', label: '动作.mp4', materialType: 'video', availability: 'ready', hasMedia: true, url: 'https://example.test/a.mp4', durationSec: 9.3 },
+    { edgeId: 'e-vid3', nodeId: 'vid-3', label: '结尾.mp4', materialType: 'video', availability: 'ready', hasMedia: true, url: 'https://example.test/b.mp4' },
+    { edgeId: 'e-txt', nodeId: 'txt-1', label: '台词', materialType: 'text', availability: 'ready', hasMedia: true, textContent: 'hello' },
+  ];
+
+  const html = render({
+    layout: { preset: 'strip', slots: [imgSpec, vidSpec, txtSpec], addButton: true },
+    bindings: {},
+    records: [imgRec, vidRec1, vidRec2, txtRec],
+    upstreams: mixedUpstreams,
+    onPickSlot() {},
+    onClearOccupant() {},
+  });
+
+  const badges = [...html.matchAll(/data-slot-ordinal="(\d+)"/g)].map((m) => m[1]);
+  assert.deepEqual(badges, ['1', '2', '3']);
+  assert.equal((html.match(/wf-slot-well__play-badge/g) ?? []).length, 2);
+  assert.match(html, /class="wf-slot-well__duration">9\.3s<\/span>/);
+  assert.equal((html.match(/wf-slot-well__duration/g) ?? []).length, 1, 'missing durationSec must never render placeholder duration');
+  assert.doesNotMatch(html, /wf-slot-well__position/, 'filled strip ordered images must omit startImage/referenceImage overlay bar');
+
+  const invalidOnly = render({
+    layout: { preset: 'strip', slots: [imgSpec], addButton: true },
+    bindings: {},
+    records: [{ ...imgRec, state: 'invalid', reasonCode: 'role_conflict' }],
+    upstreams: mixedUpstreams,
+    onPickSlot() {},
+    onClearOccupant() {},
+  });
+  assert.doesNotMatch(invalidOnly, /wf-slot-well__ordinal/);
+});

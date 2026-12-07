@@ -202,7 +202,7 @@ function collectLegacyMaterialSlotInputs(data: Record<string, unknown>, ctx: Exe
       }
     }
   }
-  return { ...effective, ...(currentVersion ? { localText, textInputs } : {}),
+  return { ...effective, slotLayout: layout, ...(currentVersion ? { localText, textInputs } : {}),
     ...(managed?.group && variant ? { managedGroup: managed.group, variant, effectiveVideoVersion: managed.model.effectiveVideoVersion } : {}),
     ...(documentDuration !== undefined ? { documentDuration } : {}),
     texts: layout.acceptsText === false ? [] : texts, operationId, modelId: model?.id ?? modelId };
@@ -291,7 +291,7 @@ function collectSnapshotInputs(data: Record<string, unknown>, ctx: ExecutionCont
   const texts = promptSources.sort((left, right) => left.ordinal - right.ordinal).map(source => source.text);
   return {
     prompt: layout.acceptsText === false ? '' : resolveGenerationPrompt({ prompt: snapshot.localText, materialType: data.materialType }, texts, composition),
-    references, audioTrack, localText: snapshot.localText, textInputs, texts, documentDuration,
+    references, audioTrack, slotLayout: layout, localText: snapshot.localText, textInputs, texts, documentDuration,
     ...(managed?.group && variant ? { managedGroup: managed.group, variant, effectiveVideoVersion: managed.model.effectiveVideoVersion } : {}),
     operationId: snapshot.operationId, modelId: snapshot.modelId,
   };

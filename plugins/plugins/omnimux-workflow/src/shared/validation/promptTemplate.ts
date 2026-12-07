@@ -18,6 +18,8 @@ export interface AssignedMediaSlotRef {
   mediaType: SlottedMediaType;
   /** 1-based ordinal within this mediaType (e.g. @图片1 => 1, @视频1 => 1). */
   index: number;
+  /** 1-based left-to-right ordinal across all assigned media slots (e.g. 图片 1, 视频 2, 视频 3). */
+  globalIndex?: number;
   slotName?: string;
   role?: string;
   sourceNodeId?: string;
@@ -246,6 +248,7 @@ export function collectAssignedMediaSlotRefs(
     result.push({
       mediaType,
       index: nextIndex,
+      globalIndex: result.length + 1,
       ...(item.targetSlot || item.slot ? { slotName: item.targetSlot ?? item.slot } : {}),
       ...(item.role ? { role: item.role } : {}),
       ...(item.sourceNodeId ? { sourceNodeId: item.sourceNodeId } : {}),

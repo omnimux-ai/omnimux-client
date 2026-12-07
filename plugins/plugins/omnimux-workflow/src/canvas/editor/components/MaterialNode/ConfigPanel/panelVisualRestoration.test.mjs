@@ -45,10 +45,10 @@ test('TC-737-02: PromptTokenEditor 字数与元数据统计栏对齐图 2', () =
 });
 
 test('TC-737-03: SlotWells 空态 44px 大方圆角虚线框且绝无截断文字', () => {
-  // CSS 尺寸升级为 44px，圆角 10px
-  assert.match(themeCss, /\.wf-slot-well\s*\{[\s\S]*?width:\s*44px/);
-  assert.match(themeCss, /\.wf-slot-well\s*\{[\s\S]*?height:\s*44px/);
-  assert.match(themeCss, /\.wf-slot-well\s*\{[\s\S]*?border-radius:\s*10px/);
+  // CSS 尺寸升级为 56px，圆角 10px
+  assert.match(themeCss, /\.wf-slot-well\s*\{[^}]*?width:\s*56px/);
+  assert.match(themeCss, /\.wf-slot-well\s*\{[^}]*?height:\s*56px/);
+  assert.match(themeCss, /\.wf-slot-well\s*\{[^}]*?border-radius:\s*10px/);
   // 空态强制隐藏文字标签
   assert.match(themeCss, /\.wf-slot-well--empty\s+\.wf-slot-well__label\s*\{[\s\S]*?display:\s*none\s*!important/);
   // SlotWells.tsx 中彻底移除文字浮层，保持纯净预览（Issue #755）

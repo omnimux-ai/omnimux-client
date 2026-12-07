@@ -399,35 +399,57 @@ async function driveBrowser(config) {
               label: chip.querySelector('.wf-prompt-token__label')?.textContent,
               title: chip.getAttribute('title'),
               hasBadge: Boolean(chip.querySelector('.wf-prompt-token__slot-tag')),
+              hasDelete: Boolean(chip.querySelector('.wf-prompt-token__delete')),
+              borderRadius: parseFloat(st.borderRadius),
               contrast: (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05),
               borderAlpha: bd[3] / 255,
             };
           });
+          const slotOrdinals = [...ed.closest('.wf-config-panel').querySelectorAll('.wf-slot-well__ordinal')].map((el) => el.textContent);
           const panelWidth = Math.round(ed.closest('.wf-panel-shell').getBoundingClientRect().width);
           const countText = ed.closest('.wf-prompt-editor-container')?.querySelector('.wf-prompt-token-meta-count')?.textContent;
-          return { hiddenVal: hidden?.value, chipInfo, panelWidth, countText };
+          return { hiddenVal: hidden?.value, chipInfo, slotOrdinals, panelWidth, countText };
         }, editor);
 
         assert.equal(editorSnapshot.panelWidth, 600, `${theme}: default config panel width must be 600px`);
-        assert.match(editorSnapshot.hiddenVal, /^结合@ref\[aud-bgm:0:雨夜背景音\.wav\] 配文案 @ref\[txt-script:-1:镜头文案\] 联系 dev@example\.com\n第二行$/);
+        assert.equal(JSON.stringify(editorSnapshot.slotOrdinals), JSON.stringify(['1', '2', '3']), `${theme}: slot wells must render 1..3 badges left-to-right`);
+        assert.match(editorSnapshot.hiddenVal, /^结合@ref\[aud-bgm:2:雨夜背景音\.wav\] 配文案 @ref\[txt-script:-1:镜头文案\] 联系 dev@example\.com\n第二行$/);
         assert.equal(editorSnapshot.chipInfo[0].type, 'audio');
-        assert.equal(editorSnapshot.chipInfo[0].label, '音频 1', `${theme}: audio chip must render 音频 1`);
-        assert.equal(editorSnapshot.chipInfo[0].title, '音频 1 (雨夜背景音.wav)');
-        assert.equal(editorSnapshot.chipInfo[0].hasBadge, false, `${theme}: audio chip must omit #1 badge`);
+        assert.equal(editorSnapshot.chipInfo[0].label, '音频 3', `${theme}: audio chip must match left-to-right slot ordinal 音频 3`);
+        assert.equal(editorSnapshot.chipInfo[0].title, '音频 3 (雨夜背景音.wav)');
+        assert.equal(editorSnapshot.chipInfo[0].hasBadge, false, `${theme}: audio chip must omit #N badge`);
         assert.equal(editorSnapshot.chipInfo[1].type, 'text');
         assert.equal(editorSnapshot.chipInfo[1].label, '镜头文案');
-        assert.equal(editorSnapshot.chipInfo[1].hasBadge, false, `${theme}: text chip must omit #1 badge`);
+        assert.equal(editorSnapshot.chipInfo[1].hasBadge, false, `${theme}: text chip must omit #N badge`);
         assert.equal(
           editorSnapshot.countText,
-          `${Array.from('结合音频 1 配文案 镜头文案 联系 dev@example.com\n第二行').length}/7000`,
+          `${Array.from('结合音频 3 配文案 镜头文案 联系 dev@example.com\n第二行').length}/7000`,
           `${theme}: counter must equal visible display length`,
         );
         for (const chip of editorSnapshot.chipInfo) {
+          assert.equal(chip.hasDelete, false, `${theme} ${chip.type} chip must omit inline delete button`);
+          assert.ok(chip.borderRadius >= 10, `${theme} ${chip.type} chip borderRadius ${chip.borderRadius} < 10px`);
           assert.ok(chip.contrast >= 4.5, `${theme} ${chip.type} chip contrast ${chip.contrast.toFixed(2)} < 4.5`);
           assert.ok(chip.borderAlpha > 0, `${theme} ${chip.type} chip must have visible border`);
         }
         await page.screenshot({ path: `${cfg.run}/${theme}-02-chips-multiline.png` });
-        summary[theme] = { chipInfo: editorSnapshot.chipInfo };
+
+        // Verify keyboard Backspace atomically deletes the token after removing trailing text
+        await page.evaluate((edSel) => {
+          const ed = document.querySelector(edSel);
+          const secondToken = ed.querySelectorAll('.wf-prompt-token')[1];
+          const range = document.createRange();
+          range.setStartAfter(secondToken);
+          range.collapse(true);
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }, editor);
+        await page.keyboard.press('Backspace');
+        await new Promise((r) => setTimeout(r, 120));
+        const remainingCount = await page.evaluate((edSel) => document.querySelectorAll(`${edSel} .wf-prompt-token`).length, editor);
+        assert.equal(remainingCount, 1, `${theme}: Backspace must atomically delete the preceding token`);
+        summary[theme] = { chipInfo: editorSnapshot.chipInfo, slotOrdinals: editorSnapshot.slotOrdinals };
       }
 
       // === 2. Unconnected empty image node -> wire + consume via @ -> single Undo ===

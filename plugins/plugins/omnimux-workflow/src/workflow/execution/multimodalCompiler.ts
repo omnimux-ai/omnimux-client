@@ -284,7 +284,8 @@ export function compileMultimodalPrompt(args: CompileMultimodalPromptArgs): Comp
       const { mediaUrl, mimeType, materialType } = resolveTokenData(nodeId, validSlotIndex, fileName);
       const assignedMatch = assignedReferences?.find((ref) => ref.sourceNodeId === nodeId);
       const effectiveMaterialType = assignedMatch?.mediaType ?? materialType;
-      const effectiveSlotIndex = assignedMatch ? assignedMatch.index - 1 : validSlotIndex;
+      const resolvedAssignedIndex = assignedMatch ? (assignedMatch.globalIndex ?? assignedMatch.index) - 1 : -2;
+      const effectiveSlotIndex = resolvedAssignedIndex >= 0 ? resolvedAssignedIndex : validSlotIndex;
       const resolvedSlotIndex = effectiveSlotIndex >= 0 ? effectiveSlotIndex : validSlotIndex;
       const friendlyTag = formatFriendlyTag(effectiveMaterialType, fileName, effectiveSlotIndex);
       cleanedPrompt += friendlyTag;

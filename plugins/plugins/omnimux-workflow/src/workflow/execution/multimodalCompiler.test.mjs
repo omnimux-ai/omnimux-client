@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { measurePromptDisplayLength } from '../../shared/graph/promptRefFormat.ts';
+import { collectAssignedMediaSlotRefs } from '../../shared/validation/promptTemplate.ts';
 import {
   compileMultimodalPrompt,
   MultimodalCompiler,
@@ -458,5 +459,44 @@ describe('T05: 多模态执行编译网关 (multimodalCompiler)', () => {
       mockTextCtx,
     );
     assert.equal(submitCount, 1);
+  });
+
+  it('10. 混排 [image, video, video] 时 globalIndex 从左往右连续编号为 图片 1、视频 2、视频 3，与展示计数 1:1 对齐', () => {
+    const assigned = collectAssignedMediaSlotRefs([
+      { type: 'image', sourceNodeId: 'img-1', label: '造型拼接.png', url: 'https://cdn.example.com/a.png' },
+      { type: 'video', sourceNodeId: 'vid-2', label: '转场运镜.mp4', url: 'https://cdn.example.com/b.mp4' },
+      { type: 'video', sourceNodeId: 'vid-3', label: '舞蹈特写.mp4', url: 'https://cdn.example.com/c.mp4' },
+    ]);
+    assert.deepEqual(
+      assigned.map((item) => ({ nodeId: item.sourceNodeId, index: item.index, globalIndex: item.globalIndex })),
+      [
+        { nodeId: 'img-1', index: 1, globalIndex: 1 },
+        { nodeId: 'vid-2', index: 1, globalIndex: 2 },
+        { nodeId: 'vid-3', index: 2, globalIndex: 3 },
+      ],
+    );
+
+    const rawPrompt = '以 @ref[vid-2:1:转场运镜.mp4] 开场，参考 @ref[img-1:0:造型拼接.png] 过渡至 @ref[vid-3:2:舞蹈特写.mp4]';
+    const compiled = compileMultimodalPrompt({
+      rawPrompt,
+      assignedReferences: assigned,
+      upstreamOutputs: {
+        'img-1': { mediaUrl: 'https://cdn.example.com/a.png', mimeType: 'image/png' },
+        'vid-2': { mediaUrl: 'https://cdn.example.com/b.mp4', mimeType: 'video/mp4' },
+        'vid-3': { mediaUrl: 'https://cdn.example.com/c.mp4', mimeType: 'video/mp4' },
+      },
+    });
+    assert.equal(compiled.cleanedPrompt, '以 视频 2 开场，参考 图片 1 过渡至 视频 3');
+    assert.equal(
+      measurePromptDisplayLength(rawPrompt, {
+        references: assigned.map((item) => ({
+          nodeId: item.sourceNodeId,
+          materialType: item.mediaType,
+          slotIndex: (item.globalIndex ?? item.index) - 1,
+        })),
+        locale: 'zh',
+      }),
+      Array.from(compiled.cleanedPrompt).length,
+    );
   });
 });

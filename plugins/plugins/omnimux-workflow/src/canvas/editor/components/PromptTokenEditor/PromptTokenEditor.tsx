@@ -3,7 +3,7 @@
  *
  * 核心特性：
  * 1. 受控 ContentEditable + React Atomic Span 胶囊容器；
- * 2. Token 胶囊：<span class="wf-prompt-token nodrag" contenteditable="false">，内含按类型区分的缩略图/图标、Label 与 ✕ 按钮；
+ * 2. Token 胶囊：<span class="wf-prompt-token nodrag" contenteditable="false">，内含按类型区分的缩略图/图标与编号标签（通过 Backspace/Delete 整块删除）；
  * 3. 按键与输入边界：Backspace/Delete 原子删除 Token，键入 @ 呼出 MentionPopover（避开邮箱误触），支持多行换行与纯文本粘贴；
  * 4. 对外暴露 ref: { insertToken, focus, getMarkdown }，支持卡槽卡片点击一键注入；
  * 5. 100% 消费 DSH --dsw-* tokens，亮/暗双主题对比达标；右下角渲染 Copy 助手与字数统计元数据栏。
@@ -223,13 +223,38 @@ function createMaterialIconSvg(materialType: MaterialType | string): SVGSVGEleme
   return icon;
 }
 
+/** 创建引用胶囊内的图片/视频缩略图或模态矢量图标。 */
+function createTokenMediaNode(token: PromptReferenceToken, displayLabel: string): HTMLElement | SVGSVGElement {
+  if (token.mediaUrl && token.materialType === 'image') {
+    const img = document.createElement('img');
+    img.src = token.mediaUrl;
+    img.alt = displayLabel;
+    img.className = 'wf-prompt-token__thumb';
+    img.addEventListener('error', () => {
+      img.replaceWith(createMaterialIconSvg('image'));
+    }, { once: true });
+    return img;
+  }
+  if (token.mediaUrl && token.materialType === 'video') {
+    const video = document.createElement('video');
+    video.src = token.mediaUrl;
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = 'metadata';
+    video.setAttribute('aria-hidden', 'true');
+    video.className = 'wf-prompt-token__thumb';
+    video.addEventListener('error', () => {
+      video.replaceWith(createMaterialIconSvg('video'));
+    }, { once: true });
+    return video;
+  }
+  return createMaterialIconSvg(token.materialType);
+}
+
 /** 创建原子化 Token Span 元素 */
 function createTokenSpan(
   token: PromptReferenceToken,
   raw: string,
-  onDelete: (span: HTMLElement) => void,
-  disabled: boolean,
-  deleteLabel: string,
   locale: PromptRefLocale = 'zh',
 ): HTMLElement {
   const displayLabel = formatPromptTokenDisplayLabel(token, locale);
@@ -245,42 +270,14 @@ function createTokenSpan(
   span.setAttribute('data-material-type', token.materialType);
   span.title = titleText;
 
-  // 缩略图或按模态区分的矢量图标（裂图时自动降级为图片矢量图标）
-  if (token.mediaUrl && token.materialType === 'image') {
-    const img = document.createElement('img');
-    img.src = token.mediaUrl;
-    img.alt = displayLabel;
-    img.className = 'wf-prompt-token__thumb';
-    img.addEventListener('error', () => {
-      img.replaceWith(createMaterialIconSvg('image'));
-    }, { once: true });
-    span.appendChild(img);
-  } else {
-    span.appendChild(createMaterialIconSvg(token.materialType));
-  }
+  // 图片/视频缩略图或按模态区分的矢量图标（裂图时自动降级对应图标）
+  span.appendChild(createTokenMediaNode(token, displayLabel));
 
   // Label（媒体类型显示“图片 1 / 视频 1 / 音频 1”，文本/文档保持节点名）
   const labelSpan = document.createElement('span');
   labelSpan.className = 'wf-prompt-token__label';
   labelSpan.textContent = displayLabel;
   span.appendChild(labelSpan);
-
-  // ✕ 删除小按钮
-  const delBtn = document.createElement('button');
-  delBtn.type = 'button';
-  delBtn.className = 'wf-prompt-token__delete';
-  delBtn.setAttribute('aria-label', deleteLabel);
-  delBtn.textContent = '×';
-  delBtn.disabled = disabled;
-  delBtn.addEventListener('mousedown', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-  });
-  delBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    if (!delBtn.disabled) onDelete(span);
-  });
-  span.appendChild(delBtn);
 
   return span;
 }
@@ -366,7 +363,6 @@ export const PromptTokenEditor = forwardRef<PromptTokenEditorRef, PromptTokenEdi
   ) => {
     const t = useT();
     const locale: PromptRefLocale = t('node.type.image') === 'Image' ? 'en' : 'zh';
-    const deleteLabel = t('mention.deleteToken');
     const composingRef = useRef(false);
     const mentionRangeRef = useRef<Range | null>(null);
     const caretRangeRef = useRef<Range | null>(null);
@@ -457,12 +453,6 @@ export const PromptTokenEditor = forwardRef<PromptTokenEditorRef, PromptTokenEdi
       [onChange],
     );
 
-    const handleTokenDeleteRef = useRef(handleTokenDelete);
-    handleTokenDeleteRef.current = handleTokenDelete;
-    const stableTokenDelete = useCallback((span: HTMLElement) => {
-      if (!disabledRef.current) handleTokenDeleteRef.current(span);
-    }, []);
-
     // 同步 Markdown 串到 ContentEditable DOM（引用稳定，避免重渲染重置光标）
     const syncMarkdownToDom = useCallback(
       (md: string) => {
@@ -484,16 +474,16 @@ export const PromptTokenEditor = forwardRef<PromptTokenEditorRef, PromptTokenEdi
               }
             });
           } else {
-            const tokenSpan = createTokenSpan(seg.token, seg.raw, stableTokenDelete, disabledRef.current, deleteLabel, locale);
+            const tokenSpan = createTokenSpan(seg.token, seg.raw, locale);
             editor.appendChild(tokenSpan);
           }
         }
         lastRenderedMarkdownRef.current = md;
       },
-      [stableTokenDelete, deleteLabel, locale],
+      [locale],
     );
 
-    // Refresh atomic token label, slot ordinal, media & disabled state; retain text nodes, selection and listeners.
+    // Refresh atomic token label, slot ordinal and media; retain text nodes and selection.
     const syncTokenMedia = useCallback(() => {
       if (!editorRef.current || composingRef.current) return;
       const { slotState: state, currentReferences: currRefs, canvasReferences: canvasRefs } = metaRef.current;
@@ -512,29 +502,28 @@ export const PromptTokenEditor = forwardRef<PromptTokenEditorRef, PromptTokenEdi
         if (span.title !== titleText) span.title = titleText;
         span.setAttribute('data-slot-index', String(token.slotIndex));
         span.setAttribute('data-display-label', displayLabel);
-        const delBtn = span.querySelector<HTMLButtonElement>('.wf-prompt-token__delete');
-        if (delBtn) delBtn.disabled = disabledRef.current;
         const prevMaterialType = span.getAttribute('data-material-type');
         const media = span.querySelector('.wf-prompt-token__thumb, .wf-prompt-token__icon');
-        if (media?.tagName === 'IMG' && token.materialType === 'image' && token.mediaUrl) {
+        if (
+          ((media?.tagName === 'IMG' && token.materialType === 'image') || (media?.tagName === 'VIDEO' && token.materialType === 'video'))
+          && token.mediaUrl
+        ) {
           if (media.getAttribute('src') !== token.mediaUrl) media.setAttribute('src', token.mediaUrl);
-          if (media.getAttribute('alt') !== displayLabel) media.setAttribute('alt', displayLabel);
-        } else if (media && ((token.mediaUrl && token.materialType === 'image') || media.tagName === 'IMG' || prevMaterialType !== token.materialType)) {
-          const replacement = createTokenSpan(token, raw, stableTokenDelete, disabledRef.current, deleteLabel, locale).firstChild;
-          if (replacement) media.replaceWith(replacement);
+          if (media.tagName === 'IMG' && media.getAttribute('alt') !== displayLabel) media.setAttribute('alt', displayLabel);
+        } else if (
+          media
+          && ((token.mediaUrl && (token.materialType === 'image' || token.materialType === 'video'))
+            || media.tagName === 'IMG'
+            || media.tagName === 'VIDEO'
+            || prevMaterialType !== token.materialType)
+        ) {
+          media.replaceWith(createTokenMediaNode(token, displayLabel));
         }
         span.setAttribute('data-material-type', token.materialType);
       }
-    }, [stableTokenDelete, deleteLabel, locale]);
+    }, [locale]);
 
     useEffect(syncTokenMedia, [syncTokenMedia, slotState, currentReferences, canvasReferences, locale]);
-
-    useEffect(() => {
-      if (!editorRef.current) return;
-      for (const btn of editorRef.current.querySelectorAll<HTMLButtonElement>('.wf-prompt-token__delete')) {
-        btn.disabled = disabled;
-      }
-    }, [disabled]);
 
     // 仅当外部受控 value 实质发生变化且与当前编辑器内容不一致时才重建 DOM，绝不在本地输入期间重置光标
     useEffect(() => {
@@ -683,7 +672,7 @@ export const PromptTokenEditor = forwardRef<PromptTokenEditorRef, PromptTokenEdi
             ? token.raw
             : expectedRaw,
         };
-        const tokenSpan = createTokenSpan(normalizedToken, normalizedToken.raw, stableTokenDelete, disabledRef.current, deleteLabel, locale);
+        const tokenSpan = createTokenSpan(normalizedToken, normalizedToken.raw, locale);
 
         if (typeof window !== 'undefined' && window.getSelection) {
           const sel = window.getSelection();
@@ -743,13 +732,17 @@ export const PromptTokenEditor = forwardRef<PromptTokenEditorRef, PromptTokenEdi
         setMentionOpen(false);
         editor.focus();
       },
-      [onChange, onCommitReference, syncMarkdownToDom, stableTokenDelete, deleteLabel, mentionOpen, disabled, locale],
+      [onChange, onCommitReference, syncMarkdownToDom, mentionOpen, disabled, locale],
     );
 
     // 键盘事件处理（拦截 Backspace/Delete 防止字符破碎，路由 Undo/Redo 与弹层键位）
     const handleKeyDown = useCallback(
       (e: React.KeyboardEvent<HTMLDivElement>) => {
-        if (disabled || composingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) return;
+        if (disabledRef.current) {
+          e.preventDefault();
+          return;
+        }
+        if (composingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (onHistoryStep && (e.metaKey || e.ctrlKey) && ['z', 'y'].includes(e.key.toLowerCase())) {
           e.preventDefault(); e.stopPropagation(); setMentionOpen(false);
           onHistoryStep(e.shiftKey || e.key.toLowerCase() === 'y');

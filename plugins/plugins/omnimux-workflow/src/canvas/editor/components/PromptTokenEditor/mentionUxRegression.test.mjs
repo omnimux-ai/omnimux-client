@@ -169,7 +169,7 @@ describe('Issue #705 regressions: caret stability, references, input hygiene, an
     assert.equal(txtRef.raw, '@ref[txt-1:-1:镜头文案]');
     assert.equal(txtRef.previewText, '雨后的霓虹街角');
     assert.equal(imgRef.slotIndex, 0);
-    assert.equal(audRef.slotIndex, 0, 'audio slot index must be scoped per slot rather than flat cross-modality index');
+    assert.equal(audRef.slotIndex, 1, 'audio slot index follows left-to-right global media ordinal across modalities');
 
     const compiled = resolveGenerationPrompt({ prompt: `请参考 ${txtRef.raw} 生成画面` }, ['雨后的霓虹街角']);
     assert.doesNotMatch(compiled, /@ref\[/, 'text token must be cleanly stripped without leaking raw @ref syntax');
@@ -326,9 +326,17 @@ describe('Issue #705 regressions: caret stability, references, input hygiene, an
 
   test('disabled editor blocks @ menu opening and disables token delete buttons', async () => {
     const tok = candidate('i1', 'image', { label: '锁定图.png', slotIndex: 0 });
-    const { editor } = await mount({ value: tok.raw, disabled: true, currentReferences: [tok] });
-    const delBtn = editor.querySelector('.wf-prompt-token__delete');
-    assert.equal(delBtn?.disabled, true);
+    const { editor, changes } = await mount({ value: tok.raw, disabled: true, currentReferences: [tok] });
+    assert.equal(editor.querySelector('.wf-prompt-token__delete'), null, 'prompt token pills omit inline delete buttons');
+    const tokenEl = editor.querySelector('.wf-prompt-token');
+    const range = document.createRange();
+    range.setStartAfter(tokenEl);
+    range.collapse(true);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+    await pressKey(editor, 'Backspace');
+    assert.equal(changes.length, 0);
+    assert.equal(editor.querySelectorAll('.wf-prompt-token').length, 1);
     await typeInto(editor, '@');
     assert.equal(document.querySelector('.wf-mention-popover'), null);
   });
@@ -459,26 +467,28 @@ describe('Issue #705 regressions: caret stability, references, input hygiene, an
       });
       return document.querySelector('[role="textbox"]');
     };
+    const placeCaretAfterToken = (ed) => {
+      const tokenEl = ed.querySelector('.wf-prompt-token');
+      const range = document.createRange();
+      range.setStartAfter(tokenEl);
+      range.collapse(true);
+      window.getSelection().removeAllRanges();
+      window.getSelection().addRange(range);
+    };
 
     let editor = await render(false);
-    let delBtn = editor.querySelector('.wf-prompt-token__delete');
-    assert.equal(delBtn?.disabled, false);
+    assert.equal(editor.querySelector('.wf-prompt-token__delete'), null);
 
     editor = await render(true);
-    delBtn = editor.querySelector('.wf-prompt-token__delete');
-    assert.equal(delBtn?.disabled, true, 'mounted delete button must disable when disabled flips true with unchanged value');
-    await act(async () => {
-      delBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    });
+    assert.equal(editor.querySelector('.wf-prompt-token__delete'), null);
+    placeCaretAfterToken(editor);
+    await pressKey(editor, 'Backspace');
     assert.equal(changes.length, 0);
     assert.equal(editor.querySelectorAll('.wf-prompt-token').length, 1);
 
     editor = await render(false);
-    delBtn = editor.querySelector('.wf-prompt-token__delete');
-    assert.equal(delBtn?.disabled, false, 'mounted delete button must re-enable when disabled flips back to false');
-    await act(async () => {
-      delBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    });
+    placeCaretAfterToken(editor);
+    await pressKey(editor, 'Backspace');
     assert.deepEqual(changes, ['']);
     assert.equal(editor.querySelectorAll('.wf-prompt-token').length, 0);
   });
@@ -539,7 +549,7 @@ describe('Issue #705 regressions: caret stability, references, input hygiene, an
     const refs = currentReferenceCandidates(upstreams, bindings);
     assert.deepEqual(
       refs.map((r) => [r.nodeId, r.slotIndex]),
-      [['ff', 0], ['lf', 1], ['vid', 0], ['aud', 0]],
+      [['ff', 0], ['lf', 1], ['vid', 2], ['aud', 3]],
     );
 
     const { editor } = await mount({ currentReferences: refs, canvasReferences: [] });
@@ -548,5 +558,48 @@ describe('Issue #705 regressions: caret stability, references, input hygiene, an
     assert.equal(items.length, 1);
     assert.match(items[0].textContent, /图片 2/);
     assert.match(items[0].textContent, /尾帧背景\.png/);
+
+    await typeInto(editor, '@视频 3');
+    const vidItems = [...document.querySelectorAll('.wf-mention-popover [role="option"]')];
+    assert.equal(vidItems.length, 1);
+    assert.match(vidItems[0].textContent, /视频 3/);
+    assert.match(vidItems[0].textContent, /运镜\.mp4/);
+
+    await typeInto(editor, '@音频 4');
+    const audItems = [...document.querySelectorAll('.wf-mention-popover [role="option"]')];
+    assert.equal(audItems.length, 1);
+    assert.match(audItems[0].textContent, /音频 4/);
+    assert.match(audItems[0].textContent, /配乐\.wav/);
+  });
+
+  test('video tokens with mediaUrl render rounded video thumbs, fallback on error, and support Delete key removal', async () => {
+    const vid = candidate('v1', 'video', { label: '运镜.mp4', slotIndex: 1, mediaUrl: 'https://example.test/clip.mp4' });
+    const img = candidate('i1', 'image', { label: '首图.png', slotIndex: 0, mediaUrl: 'https://example.test/first.png' });
+    const { editor, changes } = await mount({
+      value: `${vid.raw} ${img.raw}`,
+      currentReferences: [img, vid],
+    });
+    const tokens = [...editor.querySelectorAll('.wf-prompt-token')];
+    assert.equal(tokens.length, 2);
+    assert.equal(editor.querySelectorAll('.wf-prompt-token__delete').length, 0);
+    const videoThumb = tokens[0].querySelector('video.wf-prompt-token__thumb');
+    assert.ok(videoThumb);
+    assert.equal(videoThumb.getAttribute('src'), 'https://example.test/clip.mp4');
+    assert.equal(tokens[0].querySelector('.wf-prompt-token__label')?.textContent, '视频 2');
+
+    // Simulate video decode/load error -> falls back to SVG icon
+    await act(() => videoThumb.dispatchEvent(new window.Event('error')));
+    assert.equal(tokens[0].querySelector('video'), null);
+    assert.ok(tokens[0].querySelector('svg.wf-prompt-token__icon'));
+
+    // Atomic Delete key when caret sits before second token removes it cleanly
+    const range = document.createRange();
+    range.setStartBefore(tokens[1]);
+    range.collapse(true);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+    await pressKey(editor, 'Delete');
+    assert.equal(changes.at(-1), `${vid.raw} `);
+    assert.equal(editor.querySelectorAll('.wf-prompt-token').length, 1);
   });
 });

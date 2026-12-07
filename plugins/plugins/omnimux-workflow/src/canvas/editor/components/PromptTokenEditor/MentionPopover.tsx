@@ -54,6 +54,18 @@ function CandidateIcon({ candidate }: { candidate: ReferenceCandidate }) {
       />
     );
   }
+  if (candidate.mediaUrl && candidate.materialType === 'video' && !imgFailed) {
+    return (
+      <video
+        src={candidate.mediaUrl}
+        muted
+        playsInline
+        preload="metadata"
+        className="wf-mention-item__thumb"
+        onError={() => setImgFailed(true)}
+      />
+    );
+  }
   return (
     <span className="wf-mention-item__icon-box">
       <MaterialGlyph type={candidate.materialType} size={14} />
