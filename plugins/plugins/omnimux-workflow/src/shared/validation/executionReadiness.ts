@@ -4,6 +4,7 @@ import { buildGenerationErrorDetailFromCatalog } from './generationErrorDetail.t
 import { findDeclaredParameterFailure } from './declaredParameterValidation.ts';
 import { buildContractView, buildUpstreamFingerprint, isVisualGeneration } from './compatKernel.ts';
 import {
+  formatRequiredParameterLabel,
   readVisualLineSelection,
   requiredEffectiveVideoParameter,
   resolveEffectiveVideoGroup,
@@ -92,7 +93,7 @@ function checkPreparedNode(node: ExecutionReadinessNode, catalog: CapabilityCata
   const operation = model.operations.find(candidate => candidate.id === assignment.operationId && candidate.listed);
   if (!operation) return failure('operation_incompatible', '当前模型没有可用的生成方式');
   const requiredParameter = variant && requiredEffectiveVideoParameter(variant, params);
-  if (requiredParameter) return failure('parameter_required', `请选择参数“${requiredParameter}”`);
+  if (requiredParameter) return failure('parameter_required', `请设置参数「${formatRequiredParameterLabel(requiredParameter)}」`);
   const invalidParameter = findDeclaredParameterFailure(params, operation.parameters, model.parameters);
   if (invalidParameter) return failure('parameter_unsupported', invalidParameter.message);
   if (documentFailure) return failure(documentFailure.availability === 'waiting' ? 'input_waiting' : 'input_unavailable',

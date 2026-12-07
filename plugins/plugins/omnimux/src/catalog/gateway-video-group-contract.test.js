@@ -137,7 +137,7 @@ test('the gateway-generated examples retain whole group variants and required pa
     assert.equal(item.selectable, true)
     assert.deepEqual(item.channelGroups.map((group) => group.id), ['default', 'narrow'])
     const request = { model, group: 'default', operation: 'first_frame' }
-    assert.match(validate(snapshot, request).message, /请设置参数「duration」/)
+    assert.match(validate(snapshot, request).message, /请设置参数「时长」/)
     assert.match(validate(snapshot, { ...request, duration: 7 }).message, /duration.*outside/)
     assert.equal(validate(snapshot, { ...request, group: 'fixture-hidden', duration: 5 }).ok, false)
     const accepted = validate(snapshot, { ...request, duration: 5 })
@@ -667,4 +667,27 @@ test('seedance openai_video fixture retains all multimodal operations, inherits 
     prompt: 'repriced', duration: 5, aspectRatio: '16:9', wait: false, uploadLocalAssets: false, dest, fetcher, env,
   }), { code: 'unknown-group' })
   assert.equal(sent.length, 4)
+
+  // Every effective_video option projected for canvas and submit-guard must carry a non-empty label.
+  const projectedCatalog = buildModelCatalog({ snapshot, env: {} })
+  const projectedSeedance = projectedCatalog.video.find((row) => row.id === 'seedance-2-5')
+  for (const group of projectedSeedance.channelGroups) {
+    for (const op of group.effectiveOperations) {
+      for (const [key, def] of Object.entries(op.parameters ?? {})) {
+        for (const option of def?.options ?? []) {
+          assert.equal(typeof option?.label, 'string', `${group.id}.${op.id}.${key} option missing label`)
+          assert.ok(option.label.trim().length > 0, `${group.id}.${op.id}.${key} option blank label`)
+        }
+      }
+    }
+  }
+  const g720 = projectedSeedance.channelGroups.find((g) => g.id === 'seedance-2-5-720p')
+  const t2v720 = g720.effectiveOperations.find((op) => op.id === 'text_to_video')
+  assert.deepEqual(t2v720.parameters.resolution.options, [{ value: '720p', label: '720p' }])
+  assert.deepEqual(
+    t2v720.parameters.aspectRatio.options,
+    ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9'].map((value) => ({ value, label: value })),
+  )
+  const ff720 = g720.effectiveOperations.find((op) => op.id === 'first_frame')
+  assert.deepEqual(ff720.parameters.aspectRatio.options, [{ value: 'adaptive', label: '自适应' }])
 })

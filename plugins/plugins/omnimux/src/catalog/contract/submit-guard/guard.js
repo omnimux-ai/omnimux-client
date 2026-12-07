@@ -493,6 +493,24 @@ export function assertGuardOutput(plan, result, opts = {}) {
   return check.result
 }
 
+const REQUIRED_PARAMETER_LABELS = Object.freeze({
+  duration: '时长',
+  aspectRatio: '比例',
+  resolution: '清晰度',
+  sound: '声音',
+  seed: '随机种子',
+  watermark: '水印',
+  outputFormat: '输出格式',
+  referenceTaskType: '参考任务类型',
+  generationType: '生成类型',
+  returnLastFrame: '返回尾帧',
+  webSearch: '联网搜索',
+  nsfwCheck: '内容审核',
+  quality: '质量',
+  voice: '音色',
+  instrumental: '纯音乐',
+})
+
 /**
  * Validate only values the caller actually supplied. Operation declarations
  * override model declarations; absent declarations intentionally impose no
@@ -525,7 +543,7 @@ function validateDeclaredParameters(request, operationParameters, modelParameter
     message: `parameter "${field}" has an invalid or unresolved ${source === 'default' ? 'defaultValue' : 'definition'}`,
   }
   if (result.result.reason === 'required') return {
-    ok: false, code: GUARD_CODES.PARAMETER_UNSUPPORTED, field, message: `请设置参数「${field}」`,
+    ok: false, code: GUARD_CODES.PARAMETER_UNSUPPORTED, field, message: `请设置参数「${REQUIRED_PARAMETER_LABELS[field] ?? field}」`,
   }
   const suffix = {
     boolean: 'must be boolean', unsupported: 'is not supported', integer: 'must be an integer',

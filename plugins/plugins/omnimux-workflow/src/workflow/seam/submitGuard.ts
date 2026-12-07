@@ -1,7 +1,13 @@
 import type { CapabilityCatalog } from '../../shared/api.ts';
 import { buildContractView, buildUpstreamFingerprint, matchOperationInputs, operationAcceptsText, resolveModelView } from '../../shared/validation/compatKernel.ts';
 import { buildEffectiveOpsUiState } from '../../shared/validation/operationUi.ts';
-import { narrowCatalogByRouting, requiredEffectiveVideoParameter, resolveEffectiveVideoGroup, resolveEffectiveVideoOperation } from '../../shared/validation/lineConstraints.ts';
+import {
+  formatRequiredParameterLabel,
+  narrowCatalogByRouting,
+  requiredEffectiveVideoParameter,
+  resolveEffectiveVideoGroup,
+  resolveEffectiveVideoOperation,
+} from '../../shared/validation/lineConstraints.ts';
 import type { GenerationGateway, ReferenceAssetPayload, SubmitRequest, WorkflowSubmission } from './gateway.ts';
 import { SeamGatewayError } from './SeamGatewayError.ts';
 import { submissionFingerprint, submissionReferences } from './submissionInputs.ts';
@@ -65,7 +71,7 @@ export function resolveCanvasSubmission(req: SubmitRequest, inputCatalog: Capabi
   const variant = managed?.group ? resolveEffectiveVideoOperation(managed.group, req.operation, params) : undefined;
   if (managed && !variant) throw new SeamGatewayError('operation-not-allowed', '当前线路不支持所选生成方式或参数，请重新选择');
   const required = variant && requiredEffectiveVideoParameter(variant, params);
-  if (required) throw new SeamGatewayError('parameter_required', `请选择参数“${required}”`);
+  if (required) throw new SeamGatewayError('parameter_required', `请设置参数「${formatRequiredParameterLabel(required)}」`);
   const catalog = managed ? narrowCatalogByRouting(inputCatalog, modelId, req, { ...params, operation: variant?.id }) ?? inputCatalog : inputCatalog;
   const model = submissionModel(req, catalog);
   if (typeof req.operation !== 'string' || !req.operation.trim()) throw new SeamGatewayError('operation-required', '请选择生成方式后再提交');

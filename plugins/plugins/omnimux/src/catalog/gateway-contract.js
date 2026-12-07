@@ -153,6 +153,19 @@ function stringList(value) {
   return array(value).map(text).filter(Boolean)
 }
 
+function formatOptionLabel(name, value) {
+  if (name === 'aspectRatio') {
+    return value === 'adaptive' || value === 'auto' ? '自适应' : String(value)
+  }
+  if (name === 'duration') {
+    if (value === -1 || value === '-1' || value === 'auto') return '自动'
+    const raw = String(value).trim()
+    return /s$/i.test(raw) ? raw : `${raw}s`
+  }
+  if (typeof value === 'boolean') return value ? '开启' : '关闭'
+  return String(value)
+}
+
 /**
  * One gateway parameter's local definition. The gateway uses an array of
  * declarative entries; local contracts use a keyed definition object.
@@ -176,7 +189,7 @@ function toLocalParameter(parameter, effective = false) {
     const fixed = normalizeEnumValue(parameter.fixed)
     const fixedBoolean = type === 'boolean' || (effective && type === 'enum' && typeof fixed === 'boolean')
     definition.type = type === 'integer' || type === 'number' ? type : fixedBoolean ? 'boolean' : 'string'
-    definition.options = [{ value: fixed }]
+    definition.options = [{ value: fixed, label: formatOptionLabel(name, fixed) }]
     definition.defaultValue = fixed
     return { name, definition }
   }
@@ -187,7 +200,7 @@ function toLocalParameter(parameter, effective = false) {
   if (type === 'boolean' || booleanEnum) {
     definition.type = 'boolean'
     if (effective) {
-      if (values.length > 0) definition.options = values.map((value) => ({ value }))
+      if (values.length > 0) definition.options = values.map((value) => ({ value, label: formatOptionLabel(name, value) }))
       // The canvas renders a switch only when both positions can be submitted.
       if (values.length === 0 || (values.includes(true) && values.includes(false))) definition.supported = true
       if (parameter.default !== undefined) definition.defaultValue = parameter.default
@@ -202,9 +215,9 @@ function toLocalParameter(parameter, effective = false) {
     if (values.length === 0) return null
     const normalizedValues = values.map(normalizeEnumValue)
     definition.type = normalizedValues.every((value) => typeof value === 'number') ? 'number' : 'string'
-    definition.options = normalizedValues.map((value) => ({ value }))
+    definition.options = normalizedValues.map((value) => ({ value, label: formatOptionLabel(name, value) }))
     if (parameter.default !== undefined) definition.defaultValue = normalizeEnumValue(parameter.default)
-    else if (!effective || normalizedValues.length === 1) definition.defaultValue = normalizedValues[0]
+    else if (normalizedValues.length === 1) definition.defaultValue = normalizedValues[0]
     if (name === 'resolution') definition.caseInsensitive = true
     return { name, definition }
   }
@@ -216,7 +229,7 @@ function toLocalParameter(parameter, effective = false) {
     if (parameter.maximum !== undefined) range.max = parameter.maximum
     if (parameter.step !== undefined) range.step = parameter.step
     if (effective && Array.isArray(parameter.enum) && parameter.enum.length > 0) {
-      definition.options = parameter.enum.map((value) => ({ value }))
+      definition.options = parameter.enum.map((value) => ({ value, label: formatOptionLabel(name, value) }))
       if (parameter.enum.length === 1) definition.defaultValue = parameter.enum[0]
     } else if (Object.keys(range).length > 0) definition.range = range
     if (parameter.default !== undefined) definition.defaultValue = parameter.default
@@ -256,19 +269,19 @@ export function localParameterDefinitions(parameters, effective = false) {
  * list maps back to those buckets without inventing unsupported pixel values.
  *
  * @param {unknown} sizes
- * @returns {{ type: 'string', options: Array<{ value: string }>, defaultValue: string } | null}
+ * @returns {{ type: 'string', options: Array<{ value: string, label: string }>, defaultValue: string } | null}
  */
 function resolutionFromOutputSizes(sizes) {
   const values = stringList(sizes).map((value) => value.trim())
   if (values.length === 0) return null
   const tokens = values.map((value) => value.toLowerCase())
-  if (tokens.some((value) => value === '4k')) return { type: 'string', options: [{ value: '4K' }], defaultValue: '4K' }
-  if (tokens.some((value) => value === '2k')) return { type: 'string', options: [{ value: '2K' }], defaultValue: '2K' }
-  if (tokens.some((value) => value === '1k')) return { type: 'string', options: [{ value: '1K' }], defaultValue: '1K' }
+  if (tokens.some((value) => value === '4k')) return { type: 'string', options: [{ value: '4K', label: '4K' }], defaultValue: '4K' }
+  if (tokens.some((value) => value === '2k')) return { type: 'string', options: [{ value: '2K', label: '2K' }], defaultValue: '2K' }
+  if (tokens.some((value) => value === '1k')) return { type: 'string', options: [{ value: '1K', label: '1K' }], defaultValue: '1K' }
   // Pixel-size lists such as 1024x1024 / 1536x1024 are the gateway's standard
   // image tier; the local catalog calls that tier 1K.
   if (tokens.every((value) => /^\d+x\d+$/.test(value))) {
-    return { type: 'string', options: [{ value: '1K' }], defaultValue: '1K' }
+    return { type: 'string', options: [{ value: '1K', label: '1K' }], defaultValue: '1K' }
   }
   return null
 }
@@ -279,7 +292,7 @@ function schemaOptions(definition) {
     const row = object(option)
     return {
       value: row.value,
-      ...(typeof row.label === 'string' ? { label: row.label } : {}),
+      ...(typeof row.label === 'string' && row.label.trim() ? { label: row.label } : {}),
     }
   })
 }
@@ -309,20 +322,24 @@ export function modelParameterSchema(operations, contract) {
         if (options.length === 0) continue
         schema[name] = {
           options,
-          defaultValue: String(definition.defaultValue ?? options[0].value),
+          ...(definition.defaultValue !== undefined ? { defaultValue: String(definition.defaultValue) } : {}),
         }
         if (name === 'resolution') schema[name].caseInsensitive = true
       } else if (name === 'duration') {
         if (definition.range) {
           schema.duration = {
             range: definition.range,
-            defaultValue: typeof definition.defaultValue === 'number' ? definition.defaultValue : Number(definition.range.min ?? 0),
+            ...(typeof definition.defaultValue === 'number' ? { defaultValue: definition.defaultValue } : {}),
             ...(definition.allowAuto === true ? { allowAuto: true } : {}),
           }
         } else if (definition.options) {
           schema.duration = {
             options: schemaOptions(definition).map((option) => ({ ...option, value: Number(option.value) })),
-            defaultValue: Number(definition.defaultValue ?? 0),
+            ...(typeof definition.defaultValue === 'number'
+              ? { defaultValue: definition.defaultValue }
+              : definition.defaultValue !== undefined
+                ? { defaultValue: Number(definition.defaultValue) }
+                : {}),
           }
         }
       } else if (name === 'sound') {
@@ -566,7 +583,9 @@ function toLocalOperation(gatewayOperation, localModel, profiles, family, option
   const localModelParameters = localModel?.parameters && typeof localModel.parameters === 'object'
     ? structuredClone(localModel.parameters)
     : undefined
-  const effectiveParameters = localModelParameters && (family === 'video' || family === 'audio')
+  // Video parameters come solely from remote gateway contracts. Audio retains
+  // temporary local merge only for models whose gateway contract still omits parameters.
+  const effectiveParameters = localModelParameters && family === 'audio'
     ? { ...parameters, ...localModelParameters }
     : parameters
 
@@ -813,12 +832,11 @@ function toRuntimeModel(snapshotModel, localModel, profiles, snapshotBrands = {}
   const localParameters = localModel?.parameters && typeof localModel.parameters === 'object'
     ? structuredClone(localModel.parameters)
     : undefined
-  // Local adapter parameters are stricter/more precise for media execution. Keep
-  // gateway fields, but let the adapter override overlapping controls so the
-  // existing video/audio parameter contracts do not regress when overlay expands.
-  const effectiveParameters = parameters && localParameters && (gatewayFamily === 'video' || gatewayFamily === 'audio')
-    ? { ...parameters, ...localParameters }
-    : parameters ?? localParameters
+  // Video parameters come solely from remote gateway contracts. Audio retains
+  // temporary local merge only for models whose gateway contract still sends empty parameters.
+  const effectiveParameters = gatewayFamily === 'audio' && localParameters
+    ? { ...(parameters ?? {}), ...localParameters }
+    : parameters
   const executionProfile = mergeExecutionProfiles(localModel?.executionProfile, executionProfileFromContract(contract))
   const model = {
     id,

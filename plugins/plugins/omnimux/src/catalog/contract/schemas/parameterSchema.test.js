@@ -111,10 +111,25 @@ test('parameterSchema: options non-empty, scalar-or-{value}, unique values', () 
   assert.equal(duplicated[0].path, 'parameters.resolution.options[2].value');
 
   const duplicatedObjects = validateParameterDomain(
-    { quality: { options: [{ value: 'hd' }, { value: 'hd' }] } },
+    { quality: { options: [{ value: 'hd', label: 'HD' }, { value: 'hd', label: 'HD' }] } },
     'parameters',
   );
   assert.deepEqual(codesOf(duplicatedObjects), ['parameter_options_invalid']);
+
+  const missingOptionLabel = validateParameterDomain(
+    { quality: { options: [{ value: 'hd' }] } },
+    'parameters',
+  );
+  assert.deepEqual(codesOf(missingOptionLabel), ['parameter_options_invalid']);
+  assert.equal(missingOptionLabel[0].path, 'parameters.quality.options[0].label');
+
+  const emptyOptionLabel = validateParameterDomain(
+    { quality: { options: [{ value: 'hd', label: '' }, { value: 'sd', label: '   ' }] } },
+    'parameters',
+  );
+  assert.deepEqual(codesOf(emptyOptionLabel), ['parameter_options_invalid', 'parameter_options_invalid']);
+  assert.equal(emptyOptionLabel[0].path, 'parameters.quality.options[0].label');
+  assert.equal(emptyOptionLabel[1].path, 'parameters.quality.options[1].label');
 
   const duplicatedCaseFold = validateParameterDomain(
     { quality: { options: ['HD', 'hd'], caseInsensitive: true } },
@@ -165,7 +180,7 @@ test('parameterSchema: defaultValue must be declared by options/range', () => {
   assert.deepEqual(codesOf(outOfRange), ['parameter_default_unmatched']);
 
   const outsideOptionsInsideRange = validateParameterDomain(
-    { duration: { options: [{ value: -1 }], range: { min: 4, max: 30 }, defaultValue: 5, allowAuto: true } },
+    { duration: { options: [{ value: -1, label: '自动' }], range: { min: 4, max: 30 }, defaultValue: 5, allowAuto: true } },
     'parameters',
   );
   assert.deepEqual(outsideOptionsInsideRange, []);

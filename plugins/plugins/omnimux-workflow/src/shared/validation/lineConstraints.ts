@@ -137,6 +137,39 @@ export function resolveEffectiveVideoOperation(group: CatalogChannelGroupDto | u
   return selected;
 }
 
+const REQUIRED_PARAM_LABELS: Readonly<Record<string, string>> = {
+  duration: '时长',
+  aspectRatio: '比例',
+  resolution: '清晰度',
+  sound: '声音',
+  seed: '随机种子',
+  watermark: '水印',
+  outputFormat: '输出格式',
+  referenceTaskType: '参考任务类型',
+  generationType: '生成类型',
+  returnLastFrame: '返回尾帧',
+  webSearch: '联网搜索',
+  nsfwCheck: '内容审核',
+  quality: '质量',
+  voice: '音色',
+  instrumental: '纯音乐',
+};
+
+export function formatRequiredParameterLabel(field: string): string {
+  return REQUIRED_PARAM_LABELS[field] ?? field;
+}
+
+function formatConstraintOptionLabel(field: string, value: unknown): string {
+  if (field === 'aspectRatio' && (value === 'adaptive' || value === 'auto')) return '自适应';
+  if (field === 'duration') {
+    if (value === -1 || value === '-1' || value === 'auto') return '自动';
+    const raw = String(value).trim();
+    return /s$/i.test(raw) ? raw : `${raw}s`;
+  }
+  if (typeof value === 'boolean') return value ? '开启' : '关闭';
+  return String(value);
+}
+
 export function requiredEffectiveVideoParameter(variant: OperationContractDto, params: AnyRecord): string | undefined {
   return Object.entries(variant.parameters ?? {}).find(([key, value]) => {
     const definition = asRecord(value);
@@ -221,7 +254,7 @@ function restrictOptions(options: unknown[], allowed: unknown[]): unknown[] {
  * Apply one field's line constraint to a contract parameter declaration.
  * Returns `null` when the constraint cannot be honoured, so the caller keeps the contract.
  */
-function applyParameterConstraint(definition: AnyRecord, constraint: LineParameterConstraint): AnyRecord | null {
+function applyParameterConstraint(field: string, definition: AnyRecord, constraint: LineParameterConstraint): AnyRecord | null {
   if (constraint.supported === false) return { supported: false, options: [] };
   const options = Array.isArray(definition.options) ? definition.options : [];
   const range = asRecord(definition.range);
@@ -234,7 +267,13 @@ function applyParameterConstraint(definition: AnyRecord, constraint: LineParamet
       return { ...definition, options: kept, defaultValue: constraint.fixed, range: undefined, allowAuto: undefined };
     }
     if (range && !withinBounds(range, constraint.fixed)) return null;
-    return { ...definition, options: [{ value: constraint.fixed }], defaultValue: constraint.fixed, range: undefined, allowAuto: undefined };
+    return {
+      ...definition,
+      options: [{ value: constraint.fixed, label: formatConstraintOptionLabel(field, constraint.fixed) }],
+      defaultValue: constraint.fixed,
+      range: undefined,
+      allowAuto: undefined,
+    };
   }
 
   if (Array.isArray(constraint.only)) {
@@ -254,7 +293,7 @@ function narrowParameterMap(parameters: AnyRecord, constraints: Record<string, L
   for (const [field, constraint] of Object.entries(constraints)) {
     const definition = asRecord(parameters[field]);
     if (!definition || !constraint) continue;
-    const applied = applyParameterConstraint(definition, constraint);
+    const applied = applyParameterConstraint(field, definition, constraint);
     if (!applied) continue;
     next[field] = applied;
     changed = true;

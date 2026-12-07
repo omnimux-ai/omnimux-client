@@ -12,7 +12,12 @@ import type {
   ModelParameterSchema,
 } from '../../../../../../shared/api.ts';
 import type { LineConstraints } from '../../../../../../shared/validation/lineConstraints.ts';
-import { effectiveVideoOperations, requiredEffectiveVideoParameter, resolveEffectiveVideoOperation } from '../../../../../../shared/validation/lineConstraints.ts';
+import {
+  effectiveVideoOperations,
+  formatRequiredParameterLabel,
+  requiredEffectiveVideoParameter,
+  resolveEffectiveVideoOperation,
+} from '../../../../../../shared/validation/lineConstraints.ts';
 import { resolveOperationLabel } from '../../../../../../shared/validation/operationLabels.ts';
 import {
   buildEffectiveOpsUiState,
@@ -165,7 +170,7 @@ export function resolveEffectiveVideoParams(
   const missing = variant ? requiredEffectiveVideoParameter(variant, (params ?? {}) as Record<string, unknown>) : undefined;
   const normalized = managed ? {
     params: (params ?? {}) as Record<string, unknown>,
-    blocked: missing ? [{ field: missing, message: `请设置参数「${missing}」`, required: true }] : [],
+    blocked: missing ? [{ field: missing, message: `请设置参数「${formatRequiredParameterLabel(missing)}」`, required: true }] : [],
   } : args.assignment?.videoNormalization ?? normalizeVideoParamsForSchema({
     params: (args.assignment?.paramsProjection?.params ?? capability?.paramsProjection?.params ?? params ?? {}) as Record<string, unknown>,
     modelItem: args.modelItem,

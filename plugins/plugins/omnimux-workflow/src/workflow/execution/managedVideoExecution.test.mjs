@@ -113,7 +113,7 @@ test('managed submission rejects an unpinned group or a parameter valid only in 
   const req = { model: modelId, capability: 'video', operation: 'video_multi_ref', duration: 4, prompt: 'Fixture', dest: '/tmp/out.mp4' };
   assert.throws(() => resolveCanvasSubmission(req, catalog), { code: 'line_selection_required' });
   assert.throws(() => resolveCanvasSubmission({ ...req, duration: 10, allowedGroups: ['line-a'] }, catalog), { code: 'operation-not-allowed' });
-  assert.throws(() => resolveCanvasSubmission({ ...req, duration: undefined, allowedGroups: ['line-a'] }, catalog), { code: 'parameter_required' });
+  assert.throws(() => resolveCanvasSubmission({ ...req, duration: undefined, allowedGroups: ['line-a'] }, catalog), { code: 'parameter_required', message: /请设置参数「时长」/ });
 });
 
 test('a managed video canvas passes an empty prompt and only selected references to the execution hub', async () => {
