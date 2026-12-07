@@ -127,6 +127,38 @@ describe('NativeAttachmentCard media chip', () => {
     const doc = new JSDOM(`<div id="root">${markup}</div>`).window.document;
     assert.ok(doc.querySelector('.omx-att-card__play-icon'));
   });
+
+  it('renders a <video> thumbnail with #t=0.001 and duration badge for video stream URLs', () => {
+    const markup = renderToStaticMarkup(React.createElement(NativeAttachmentCard, {
+      attachment: {
+        id: 'att_vid_stream',
+        kind: 'video',
+        previewUrl: '/api/local-file?path=%2Ftmp%2Fclip.mp4',
+        title: '成片',
+        duration: '0:31',
+      },
+      onOpen: noop,
+      onRemove: noop,
+    }));
+    const doc = new JSDOM(`<div id="root">${markup}</div>`).window.document;
+    const video = doc.querySelector('video.omx-att-card__media-thumb');
+    assert.ok(video, 'video stream URL should render <video>, not <img>');
+    assert.equal(doc.querySelector('img.omx-att-card__media-thumb'), null);
+    assert.equal(video.getAttribute('src'), '/omnimux-workflow/api/local-file?path=%2Ftmp%2Fclip.mp4#t=0.001');
+    assert.ok(doc.querySelector('.omx-att-card__play-icon'));
+    assert.equal(doc.querySelector('.omx-att-card__duration-badge')?.textContent, '0:31');
+  });
+
+  it('does not overlay .omx-att-card__play-icon when video previewUrl is missing (placeholder only)', () => {
+    const markup = renderToStaticMarkup(React.createElement(NativeAttachmentCard, {
+      attachment: { id: 'att_vid_broken', kind: 'video', previewUrl: '', title: '断链视频' },
+      onOpen: noop,
+      onRemove: noop,
+    }));
+    const doc = new JSDOM(`<div id="root">${markup}</div>`).window.document;
+    assert.ok(doc.querySelector('.omx-att-card__media-placeholder'));
+    assert.equal(doc.querySelector('.omx-att-card__play-icon'), null);
+  });
 });
 
 describe('resolveRetryHandler', () => {

@@ -235,7 +235,7 @@ export function deliverToConversation(
       if (attached) {
         toast.success(`已添加到会话：${payload.title}`);
       } else if (receipt.reason === 'quota-exceeded') {
-        toast.warning('附件最多 8 个，请先移除一个再添加');
+        toast.warning('附件最多 20 个，请先移除一个再添加');
       } else {
         toast.warning('添加失败，请重试');
       }

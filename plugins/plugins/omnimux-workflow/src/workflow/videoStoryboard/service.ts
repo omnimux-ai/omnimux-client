@@ -3,6 +3,7 @@ import { isAbsolute, join, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceStore } from '../workspace/WorkspaceStore.ts';
+import { localFileMediaUrl } from '../../shared/localMedia.ts';
 import type { ParsedStoryboardVideoRequest, StoryboardVideoResult } from './schema.ts';
 import { VideoStoryboardError } from './errors.ts';
 import { describeVideoAnalyzeFailure } from '../videoAnalyzeFailure.ts';
@@ -228,7 +229,7 @@ export function createVideoStoryboardService(deps: VideoStoryboardServiceDeps) {
       getMediaUrl = (filename: string) => `/omnimux-workflow/media/storyboard/${tableId}/${filename}`;
     } else {
       framesDir = join(deps.store.workspacesDir, workspaceId, '.omnimux', 'media', 'storyboard', tableId);
-      getMediaUrl = (filename: string) => `/api/local-file?path=${encodeURIComponent(join(framesDir, filename))}`;
+      getMediaUrl = (filename: string) => localFileMediaUrl(join(framesDir, filename));
     }
 
     if (!existsSync(framesDir)) {

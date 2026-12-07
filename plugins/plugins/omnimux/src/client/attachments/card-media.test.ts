@@ -108,3 +108,99 @@ test('isVideoAttachment: 视频格式或具有时长判定为视频', () => {
   const pngAtt = createMockAttachment({ kind: 'image', extension: 'PNG' });
   assert.equal(isVideoAttachment(pngAtt), false);
 });
+
+test('normalizeAttachmentPreviewUrl & withVideoFirstFrameHash: 规范化工作流前缀并过滤不安全地址', async () => {
+  const { normalizeAttachmentPreviewUrl, withVideoFirstFrameHash } = await import('./media-detector.ts');
+  assert.equal(
+    normalizeAttachmentPreviewUrl(' /api/local-file?path=%2Ftmp%2Fa.mp4 '),
+    '/omnimux-workflow/api/local-file?path=%2Ftmp%2Fa.mp4',
+  );
+  assert.equal(normalizeAttachmentPreviewUrl('http://127.0.0.1:3000/api/local-file?path=x.png'), 'http://127.0.0.1:3000/omnimux-workflow/api/local-file?path=x.png');
+  assert.equal(normalizeAttachmentPreviewUrl('javascript:alert(1)'), '');
+  assert.equal(normalizeAttachmentPreviewUrl('data:text/html,<script>1</script>'), '');
+  assert.equal(normalizeAttachmentPreviewUrl('[object Object]'), '');
+
+  assert.equal(
+    withVideoFirstFrameHash('/omnimux-workflow/media/videos/clip.mp4'),
+    '/omnimux-workflow/media/videos/clip.mp4#t=0.001',
+  );
+  assert.equal(
+    withVideoFirstFrameHash('/omnimux-workflow/media/videos/clip.mp4#t=2'),
+    '/omnimux-workflow/media/videos/clip.mp4#t=2',
+  );
+});
+
+test('resolveMediaThumbMode: 区分视频流、独立封面图、音频与文档', async () => {
+  const { resolveMediaThumbMode } = await import('./media-detector.ts');
+  assert.equal(resolveMediaThumbMode({ kind: 'video', previewUrl: '/omnimux-workflow/media/videos/demo.mp4' }), 'video');
+  assert.equal(resolveMediaThumbMode({ kind: 'video', previewUrl: '/api/local-file?path=%2Ftmp%2Fdepth.mp4' }), 'video');
+  assert.equal(resolveMediaThumbMode({ kind: 'video', previewUrl: '/cover.jpg' }), 'image');
+  assert.equal(resolveMediaThumbMode({ kind: 'inspiration', duration: '0:30', previewUrl: '/omnimux/assets/cloud/media?id=1&which=cover' }), 'image');
+  assert.equal(resolveMediaThumbMode({ kind: 'video', sourcePlugin: 'omnimux-workflow', previewUrl: '/omnimux-workflow/media/video-depth/ws1/out' }), 'video');
+  assert.equal(resolveMediaThumbMode({ kind: 'audio', previewUrl: '/omnimux-workflow/media/extracted-audio/ws1/a.mp3' }), 'none');
+  assert.equal(resolveMediaThumbMode({ kind: 'document', previewUrl: '/omnimux-workflow/media/docs/script.json' }), 'none');
+  assert.equal(resolveMediaThumbMode({ kind: 'image', previewUrl: 'javascript:alert(1)' }), 'none');
+});
+
+test('resolveAttachmentPreviewTarget: 覆盖视频、文本节点、复合商品/灵感/云端音色资产与不可预览拦截', async () => {
+  const { resolveAttachmentPreviewTarget } = await import('./media-detector.ts');
+
+  const videoWithPrompt = resolveAttachmentPreviewTarget(createMockAttachment({
+    id: 'vid-1',
+    kind: 'video',
+    extension: 'MP4',
+    title: '深度视频.mp4',
+    previewUrl: '/api/local-file?path=%2Ftmp%2Fdepth.mp4',
+    metadata: { prompt: '深景运动镜头' },
+  }), 'draft');
+  assert.equal(videoWithPrompt?.mediaKind, 'video');
+  assert.equal(videoWithPrompt?.src, '/omnimux-workflow/api/local-file?path=%2Ftmp%2Fdepth.mp4');
+  assert.match(videoWithPrompt?.textContent || '', /深景运动镜头/);
+
+  const pureTextNode = resolveAttachmentPreviewTarget(createMockAttachment({
+    id: 'txt-1',
+    kind: 'document',
+    extension: 'MD',
+    title: '分镜旁白.md',
+    previewUrl: '',
+    metadata: { textPreview: '第一幕：晨光洒在桌面上。' },
+  }));
+  assert.equal(pureTextNode?.mediaKind, 'text');
+  assert.equal(pureTextNode?.textContent, '第一幕：晨光洒在桌面上。');
+
+  const productTarget = resolveAttachmentPreviewTarget(createMockAttachment({
+    id: 'prod-1',
+    kind: 'product',
+    title: '智能咖啡机',
+    previewUrl: 'https://cdn.example.com/coffee.jpg',
+    metadata: { product: { brand: 'Aroma', price: 299, selling_points: ['秒速萃取'] } },
+  }));
+  assert.equal(productTarget?.mediaKind, 'image');
+  assert.equal(productTarget?.details?.[0]?.value, 'Aroma');
+  assert.match(productTarget?.textContent || '', /秒速萃取/);
+
+  const voicePackTarget = resolveAttachmentPreviewTarget(createMockAttachment({
+    id: 'ast-voice',
+    kind: 'asset',
+    extension: 'AUDIO',
+    title: '精灵弓手',
+    previewUrl: '/omnimux/assets/cloud/media?id=voice-1&which=cover',
+    metadata: { media_type: 'audio', media_url: '/omnimux/assets/cloud/media?id=voice-1&which=media', tags: ['清晰', '叙事'] },
+  }));
+  assert.equal(voicePackTarget?.mediaKind, 'image');
+  assert.equal(voicePackTarget?.audioSrc, '/omnimux/assets/cloud/media?id=voice-1&which=media');
+
+  const emptyTable = resolveAttachmentPreviewTarget(createMockAttachment({ kind: 'table', extension: 'HTABLE', previewUrl: '' }));
+  assert.equal(emptyTable, null);
+  const pdfDoc = resolveAttachmentPreviewTarget(createMockAttachment({ kind: 'document', extension: 'PDF', previewUrl: 'https://cdn.example.com/manual.pdf' }));
+  assert.equal(pdfDoc, null);
+
+  const assetCompTarget = resolveAttachmentPreviewTarget(createMockAttachment({
+    id: 'comp-asset-1',
+    kind: 'asset',
+    extension: 'FILE',
+    title: '混剪成品',
+    previewUrl: '/omnimux-workflow/media/clip/out.mp4',
+  }));
+  assert.equal(assetCompTarget?.mediaKind, 'video');
+});

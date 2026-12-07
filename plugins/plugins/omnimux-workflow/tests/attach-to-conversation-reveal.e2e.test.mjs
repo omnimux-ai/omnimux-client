@@ -420,10 +420,10 @@ test('B1：会话栏已展开时不写任何布局，附件照常落库、提示
 
 /* ------------------------------------------------------------ 关键旅程 C：提示如实 */
 
-test('C1：附件已达 8 个上限时给可执行的警告，不报成功也不做视线引导', async () => {
+test('C1：附件已达 20 个上限时给可执行的警告，不报成功也不做视线引导', async () => {
   const scene = await createScene({ collapsed: true });
   try {
-    for (let index = 0; index < 8; index += 1) {
+    for (let index = 0; index < 20; index += 1) {
       scene.seedAttachment({
         entityId: `node-fill-${index}`,
         title: `fill-${index}.png`,
@@ -431,16 +431,16 @@ test('C1：附件已达 8 个上限时给可执行的警告，不报成功也不
       });
     }
     await scene.flush();
-    assert.equal(scene.cards().length, 8, '前置：附件区已满 8 张');
+    assert.equal(scene.cards().length, 20, '前置：附件区已满 20 张');
 
     const result = await act(async () => scene.hook.deliverToConversation(CANVAS_PAYLOAD, scene.window));
     assert.equal(result.receipt?.reason, 'quota-exceeded');
     assert.equal(result.attached, false);
-    assert.equal(scene.store.getSnapshot(SESSION_ID).length, 8, '达上限时不写入');
-    assert.equal(scene.collapsed(), false, '仍然先展开会话栏，用户才看得到「满 8 个」在哪清理');
+    assert.equal(scene.store.getSnapshot(SESSION_ID).length, 20, '达上限时不写入');
+    assert.equal(scene.collapsed(), false, '仍然先展开会话栏，用户才看得到「满 20 个」在哪清理');
 
     await scene.flush(150);
-    assert.deepEqual(scene.toasts(), [{ variant: 'wf-toast--warning', text: '附件最多 8 个，请先移除一个再添加' }]);
+    assert.deepEqual(scene.toasts(), [{ variant: 'wf-toast--warning', text: '附件最多 20 个，请先移除一个再添加' }]);
     assert.deepEqual(scene.highlightIds(), [], '未挂上时不做视线引导');
     assert.equal(scene.scroll.calls.length, 0);
   } finally {

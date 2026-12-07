@@ -1,4 +1,11 @@
 import React, { useState } from 'react';
+import {
+  normalizeAttachmentPreviewUrl,
+  resolveEffectiveThumbMode,
+  resolveMediaThumbMode,
+  seekVideoFirstFrame,
+  withVideoFirstFrameHash,
+} from './media-detector.ts';
 
 export interface NativeComposerAttachment {
   id: string;
@@ -6,7 +13,26 @@ export interface NativeComposerAttachment {
   file?: { name?: string } | File;
   previewUrl?: string;
   title?: string;
+  thumbMode?: 'image' | 'video';
+  duration?: string;
 }
+
+const VideoPlaceholderIcon: React.FC = () => (
+  <svg
+    width="16"
+    height="16"
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.4"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <rect x="2" y="3.5" width="9" height="9" rx="1.6" />
+    <path d="M11 6.5L14 4.8V11.2L11 9.5V6.5Z" />
+  </svg>
+);
 
 /** Host upload state for one draft file; file-kind attachments only. */
 export interface NativeAttachmentUpload {
@@ -18,7 +44,7 @@ export interface NativeAttachmentUpload {
 
 export interface NativeAttachmentCardProps {
   attachment: NativeComposerAttachment;
-  onOpen: (attachment: NativeComposerAttachment) => void;
+  onOpen?: (attachment: NativeComposerAttachment) => void;
   onRemove: (id: string) => void;
   removeAriaLabel?: string;
   upload?: NativeAttachmentUpload;
@@ -117,7 +143,25 @@ const SpinnerIcon = ({ size = 14 }: { size?: number }) => (
 export const NativeAttachmentCard: React.FC<NativeAttachmentCardProps> = (props) => {
   const { attachment, onOpen, onRemove, removeAriaLabel, upload, onRetry, labels } = props;
   const title = resolveNativeTitle(attachment);
-  const [imageError, setImageError] = useState(false);
+  const [imgFailedUrl, setImgFailedUrl] = useState<string | null>(null);
+  const [videoFailedUrl, setVideoFailedUrl] = useState<string | null>(null);
+  const normalizedUrl = normalizeAttachmentPreviewUrl(attachment.previewUrl);
+  const isVideoKind = attachment.kind === 'video';
+  const baseMode =
+    attachment.thumbMode ??
+    resolveMediaThumbMode({
+      kind: attachment.kind,
+      previewUrl: normalizedUrl,
+      duration: attachment.duration,
+    });
+  const effectiveMode = resolveEffectiveThumbMode({
+    baseMode,
+    normalizedUrl,
+    isVideoKind,
+    imgFailedUrl,
+    videoFailedUrl,
+  });
+  const hasRenderedMedia = effectiveMode === 'image' || effectiveMode === 'video';
   const removeLabel = removeAriaLabel || `移除 ${title}`;
 
   const handleRemoveClick = (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -199,31 +243,55 @@ export const NativeAttachmentCard: React.FC<NativeAttachmentCardProps> = (props)
     );
   }
 
+  const canOpen = Boolean(onOpen);
   return (
     <div
-      className="omx-att-card omx-att-card--media"
+      className={`omx-att-card omx-att-card--media ${canOpen ? 'omx-att-card--clickable' : ''}`}
       data-omnimux-attachment-id={attachment.id}
       role="listitem"
+      tabIndex={canOpen ? 0 : undefined}
       title={title}
-      onClick={() => onOpen(attachment)}
+      onClick={canOpen ? () => onOpen?.(attachment) : undefined}
+      onKeyDown={(e) => {
+        if (!onOpen) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onOpen(attachment);
+        }
+      }}
     >
       <div className="omx-att-card__media-frame">
-        {attachment.previewUrl && !imageError ? (
+        {effectiveMode === 'video' ? (
+          <video
+            src={withVideoFirstFrameHash(normalizedUrl)}
+            muted
+            playsInline
+            preload="metadata"
+            className="omx-att-card__media-thumb"
+            onLoadedMetadata={(e) => seekVideoFirstFrame(e.currentTarget, 'NativeAttachmentCard')}
+            onError={() => setVideoFailedUrl(normalizedUrl)}
+          />
+        ) : effectiveMode === 'image' ? (
           <img
-            src={attachment.previewUrl}
+            src={normalizedUrl}
             alt={title}
             className="omx-att-card__media-thumb"
-            onError={() => setImageError(true)}
+            onError={() => setImgFailedUrl(normalizedUrl)}
           />
         ) : (
           <div className="omx-att-card__media-placeholder">
-            <MediaPlaceholderIcon />
+            {isVideoKind ? <VideoPlaceholderIcon /> : <MediaPlaceholderIcon />}
           </div>
         )}
-        {attachment.kind === 'video' ? (
+        {isVideoKind && hasRenderedMedia ? (
           <div className="omx-att-card__play-icon">
             <PlayTriangleIcon />
           </div>
+        ) : null}
+        {isVideoKind && attachment.duration ? (
+          <span className="omx-att-card__duration-badge">
+            {attachment.duration}
+          </span>
         ) : null}
       </div>
       {removeButton}

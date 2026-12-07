@@ -14,7 +14,9 @@ import type { CanvasNode } from './canvasInputMutationGateway';
 import { calculateGroupBounds, resolveSpawnNodeDimensions } from './nodeVisualMath.ts';
 import { validateConnectionDetailed } from './connectionValidator.ts';
 import {
+  buildConversationPayloadFromMaterialNodeData,
   buildConversationPayloadFromNode,
+  formatMediaDuration,
   hasNodeMaterial,
   type NodeConversationPayload,
 } from './nodeToolbarLogic.ts';
@@ -275,20 +277,30 @@ export function planBatchConversationPayloads(selectedNodes: readonly CanvasNode
       continue;
     }
 
-    const payload = buildConversationPayloadFromNode({
-      nodeType: node.type || 'material',
-      nodeId: node.id,
-      materialType,
-      label: (typeof data.label === 'string' && data.label) || (typeof data.title === 'string' ? data.title : undefined),
-      previewUrl: resolvedPreview || (typeof data.previewUrl === 'string' ? data.previewUrl : undefined),
-      relativePath:
-        (typeof data.relativePath === 'string' && data.relativePath)
-        || (typeof data.filePath === 'string' && data.filePath)
-        || (typeof data.realPath === 'string' && data.realPath)
-        || resolvedPreview,
-      outputVideoUrl: typeof data.outputVideoUrl === 'string' ? data.outputVideoUrl : undefined,
-      tablePath: typeof data.tablePath === 'string' ? data.tablePath : undefined,
-    });
+    const nodeType = node.type || 'material';
+    const label = (typeof data.label === 'string' && data.label) || (typeof data.title === 'string' ? data.title : undefined);
+    const payload = nodeType === 'material'
+      ? buildConversationPayloadFromMaterialNodeData(node.id, data, {
+          materialType,
+          label,
+          previewUrl: resolvedPreview,
+        })
+      : buildConversationPayloadFromNode({
+          nodeType,
+          nodeId: node.id,
+          materialType,
+          label,
+          previewUrl: resolvedPreview || (typeof data.previewUrl === 'string' ? data.previewUrl : undefined),
+          relativePath:
+            (typeof data.relativePath === 'string' && data.relativePath)
+            || (typeof data.relPath === 'string' && data.relPath)
+            || (typeof data.filePath === 'string' && data.filePath)
+            || (typeof data.realPath === 'string' && data.realPath)
+            || resolvedPreview,
+          outputVideoUrl: typeof data.outputVideoUrl === 'string' ? data.outputVideoUrl : undefined,
+          duration: formatMediaDuration(data.duration ?? data.durationText ?? data.durationSeconds ?? data.durationSec),
+          tablePath: typeof data.tablePath === 'string' ? data.tablePath : undefined,
+        });
 
     if (payload) {
       payloads.push(payload);

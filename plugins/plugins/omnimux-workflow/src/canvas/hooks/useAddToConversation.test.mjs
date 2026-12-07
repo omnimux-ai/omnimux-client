@@ -133,7 +133,7 @@ test('配额已满：仍然先展开会话栏，并给可执行的警告文案',
   const result = host.hook.deliverToConversation(payload, host.win);
 
   assert.ok(indexOf(host, 'setConversationCollapsed') < indexOf(host, 'addAttachment'));
-  assert.deepEqual(plain(host.toasts), [['warning', '附件最多 8 个，请先移除一个再添加']]);
+  assert.deepEqual(plain(host.toasts), [['warning', '附件最多 20 个，请先移除一个再添加']]);
   assert.equal(result.attached, false);
   assert.equal(indexOf(host, 'revealAttachments'), -1, '未挂上时不做视线引导');
 });

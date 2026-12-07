@@ -78,7 +78,22 @@ test('planBatchConversationPayloads: filters out empty unready nodes and emits v
   assert.equal(skippedCount, 1);
   assert.equal(payloads.length, 2);
   assert.equal(payloads[0].entityId, 't1');
+  assert.equal(payloads[0].metadata?.textPreview, 'ready copy');
+  assert.equal(payloads[0].metadata?.summary, undefined);
   assert.equal(payloads[1].entityId, 'i-ok');
+
+  const multiMedia = planBatchConversationPayloads([
+    materialNode('v-rel', 'video', 0, 600, {
+      realPath: '/tmp/shot.mp4',
+      previewUrl: '/api/local-file?path=%2Ftmp%2Fshot.mp4',
+      duration: 12,
+      prompt: '推近特写',
+    }),
+  ]);
+  assert.equal(multiMedia.payloads[0].relativePath, '/tmp/shot.mp4');
+  assert.equal(multiMedia.payloads[0].previewUrl, '/omnimux-workflow/api/local-file?path=%2Ftmp%2Fshot.mp4');
+  assert.equal(multiMedia.payloads[0].duration, '0:12');
+  assert.equal(multiMedia.payloads[0].metadata?.prompt, '推近特写');
 });
 
 test('planQuickConnectEdges: supports smart fan-in and left-to-right chain without duplicates', () => {

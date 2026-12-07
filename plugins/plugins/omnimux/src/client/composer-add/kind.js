@@ -26,4 +26,4 @@ export function inferKindFromName(title, relativePath) {
 }
 
 /** composer 域附件上限（共享组件不设硬编码，由适配层注入） */
-export const MAX_ATTACHMENTS = 8
+export const MAX_ATTACHMENTS = 20

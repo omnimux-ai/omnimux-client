@@ -292,7 +292,7 @@ describe('composer add controller', () => {
     f.model.onConfirm([{ id: 'dup-1', title: '灵感1' }])
     assert.equal(f.store.getSnapshot('a').length, 1)
 
-    // 再次添加相同项（此时远未达到 MAX_ATTACHMENTS 8 项上限）
+    // 再次添加相同项（此时远未达到 MAX_ATTACHMENTS 20 项上限）
     f.controller.openInspiration('a')
     f.model.onConfirm([{ id: 'dup-1', title: '灵感1' }])
     assert.match(f.notices.at(-1), /已在会话中/)

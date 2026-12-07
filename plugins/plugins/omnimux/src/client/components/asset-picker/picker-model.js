@@ -1,6 +1,6 @@
 /**
  * 资产选择逻辑模型（共享层，composer-add 迁出并泛化）。
- * 上限不再硬编码：max 由调用方注入（composer 域注入 8，画布等场景可注入 1）。
+ * 上限不再硬编码：max 由调用方注入（composer 域注入 20，画布等场景可注入 1）。
  */
 
 export const ASSET_CATEGORIES = Object.freeze([

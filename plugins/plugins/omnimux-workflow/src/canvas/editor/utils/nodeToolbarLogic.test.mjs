@@ -9,12 +9,15 @@ import {
   EMPTY_IMAGE_PILL_ACTION_ID,
   EMPTY_VIDEO_PILL_ACTION_ID,
   PILL_NODE_OVERHANG,
+  buildConversationPayloadFromMaterialNodeData,
   buildConversationPayloadFromNode,
   buildEmptyImagePillActionSpec,
   buildEmptyMediaPillActionSpec,
+  formatMediaDuration,
   hasNodeMaterial,
   isEmptyImageGenerateNode,
   isEmptyMediaGenerateNode,
+  normalizeWorkflowMediaUrl,
   partitionToolbarActions,
   pillMaxWidthForNode,
   shouldShowNodeToolbar,
@@ -706,4 +709,48 @@ test('canExtractAudioFromVideoNode / buildExtractAudioPillActionSpec：提取音
   assert.equal(spec.width, 88);
 
   assert.equal(resolveVideoAudioExtractPath({ realPath: '/a.mp4' }), '/a.mp4');
+});
+
+test('buildConversationPayloadFromMaterialNodeData：透传真实路径、时长、prompt 与纯文本正文且不写 summary', () => {
+  assert.equal(
+    normalizeWorkflowMediaUrl('/api/local-file?path=%2Ftmp%2Fa.mp4'),
+    '/omnimux-workflow/api/local-file?path=%2Ftmp%2Fa.mp4',
+  );
+  assert.equal(formatMediaDuration(75), '1:15');
+  assert.equal(formatMediaDuration('0:31'), '0:31');
+
+  const videoPayload = buildConversationPayloadFromMaterialNodeData('n-vid', {
+    materialType: 'video',
+    label: '深度视频',
+    relPath: 'assets/depth/v1.mp4',
+    realPath: '/abs/v1.mp4',
+    previewUrl: '/api/local-file?path=%2Fabs%2Fv1.mp4',
+    durationSeconds: 19,
+    prompt: '雨夜霓虹追踪镜头',
+  });
+  assert.equal(videoPayload?.relativePath, 'assets/depth/v1.mp4');
+  assert.equal(videoPayload?.previewUrl, '/omnimux-workflow/api/local-file?path=%2Fabs%2Fv1.mp4');
+  assert.equal(videoPayload?.duration, '0:19');
+  assert.equal(videoPayload?.metadata?.prompt, '雨夜霓虹追踪镜头');
+  assert.equal(videoPayload?.metadata?.summary, undefined);
+
+  const textPayload = buildConversationPayloadFromMaterialNodeData('n-txt', {
+    materialType: 'text',
+    label: '口播文案',
+    generatedContent: '新生成正文内容',
+    content: '旧版正文不应覆盖当前结果',
+    prompt: '写一段开场白',
+  });
+  assert.equal(textPayload?.kind, 'document');
+  assert.equal(textPayload?.metadata?.textPreview, '新生成正文内容');
+  assert.equal(textPayload?.metadata?.prompt, '写一段开场白');
+  assert.equal(textPayload?.metadata?.summary, undefined);
+
+  const clearedTextPayload = buildConversationPayloadFromMaterialNodeData('n-txt-cleared', {
+    materialType: 'text',
+    label: '已清空',
+    generatedContent: '',
+    content: '残留旧文本',
+  });
+  assert.equal(clearedTextPayload?.metadata?.textPreview, undefined);
 });

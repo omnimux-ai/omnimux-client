@@ -19,7 +19,9 @@ import FloatingTopPill, { type FloatingPillAction } from '../../editor/component
 import { useAddToConversation } from '../../hooks/useAddToConversation';
 import {
   buildConversationPayloadFromNode,
+  formatMediaDuration,
   hasNodeMaterial,
+  normalizeWorkflowMediaUrl,
   pillMaxWidthForNode,
   shouldShowNodeToolbar,
 } from '../../editor/utils/nodeToolbarLogic';
@@ -122,15 +124,25 @@ const VideoCompositionNode: React.FC<NodeProps> = ({ id, data, selected }) => {
 
   const handleAddToConversation = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
+    const rawDurationMs = (nodeData as { outputDurationMs?: unknown }).outputDurationMs;
+    const msDurationSec =
+      typeof rawDurationMs === 'number' && Number.isFinite(rawDurationMs) && rawDurationMs > 0
+        ? rawDurationMs / 1000
+        : undefined;
+    const durationRaw =
+      (nodeData as { duration?: unknown; durationText?: unknown; durationSeconds?: unknown }).durationText ??
+      msDurationSec ??
+      (nodeData as { duration?: unknown }).duration ??
+      (nodeData as { durationSeconds?: unknown }).durationSeconds;
     const payload = buildConversationPayloadFromNode({
       nodeType: 'video_composition',
       nodeId: id,
       label: projectFileName(title),
-      outputVideoUrl: nodeData.outputVideoUrl,
-      duration: (nodeData as { durationText?: string }).durationText || '0:31',
+      outputVideoUrl: normalizeWorkflowMediaUrl(nodeData.outputVideoUrl),
+      duration: formatMediaDuration(durationRaw) || '0:31',
     });
     if (payload) addToConversation(payload);
-  }, [addToConversation, id, nodeData.outputVideoUrl, title]);
+  }, [addToConversation, id, nodeData, title]);
 
   const handleDownload = useCallback(() => {
     const url = nodeData.outputVideoUrl;

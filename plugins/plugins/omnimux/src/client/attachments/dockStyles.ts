@@ -308,6 +308,16 @@ export const DOCK_STYLES = `
   padding: 4px 8px;
   gap: 6px;
 }
+.omx-att-card--clickable {
+  cursor: pointer;
+}
+.omx-att-card--media.omx-att-card--clickable {
+  cursor: zoom-in;
+}
+.omx-att-card--clickable:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
 .omx-att-card__file-icon {
   flex-shrink: 0;
   width: 20px;

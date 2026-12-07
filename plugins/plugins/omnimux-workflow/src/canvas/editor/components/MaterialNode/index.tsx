@@ -37,7 +37,7 @@ import {
 } from '../../utils/nodeSizeConfig';
 import { calculateGroupBounds, isConfigPanelVisible, mapNodeToGenerationStatus } from '../../utils/nodeVisualMath';
 import {
-  buildConversationPayloadFromNode,
+  buildConversationPayloadFromMaterialNodeData,
   canExtractVideoFromTextNode,
   canRunSpeechToText,
   canRunVideoDeconstruct,
@@ -980,16 +980,11 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   }, [applyCanvasInputMutation, id, isConvertingDepth, label, mediaUrl, nodeData.__workspaceId, nodeData.realPath, nodeData.relativePath, nodeWidth, previewUrl, setNodes, t]);
 
   const handleAddToConversation = useCallback(() => {
-    const payload = buildConversationPayloadFromNode({
-      nodeType: 'material',
-      nodeId: id,
-      materialType,
-      label,
-      previewUrl,
-      relativePath:
-        (data as { filePath?: string; previewUrl?: string }).filePath
-        || (data as { previewUrl?: string }).previewUrl,
-    });
+    const payload = buildConversationPayloadFromMaterialNodeData(
+      id,
+      data as Record<string, unknown>,
+      { materialType, label, previewUrl },
+    );
     if (payload) addToConversation(payload);
   }, [addToConversation, data, id, label, materialType, previewUrl]);
 
