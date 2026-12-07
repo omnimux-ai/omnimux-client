@@ -61,7 +61,9 @@ export function VideoParamPopover({
 }: VideoParamPopoverProps): ReactElement | null {
   const resolutionOptions = schema.resolution?.options ?? [];
   const durationOptions = schema.duration?.options ?? [];
-  const hasAutoDurationSupport = Boolean(
+  const positiveDurationOptions = durationOptions.filter((opt) => typeof opt.value === 'number' && opt.value > 0);
+  const hasCustomDurationSupport = Boolean(schema.duration?.range || positiveDurationOptions.length > 0);
+  const hasAutoDurationSupport = hasCustomDurationSupport && Boolean(
     schema.duration?.allowAuto || durationOptions.some((opt) => opt.value === -1),
   );
   const durationRange = useMemo(() => {

@@ -421,11 +421,7 @@ describe('muse-video openai_video submit contract', () => {
       duration: 5,
       size: 'adaptive',
       resolution: '720p',
-      generate_audio: true,
-      watermark: false,
-      output_format: 'mp4',
-      return_last_frame: false,
-      nsfw_check: false,
+      generate_audio: false,
     })
 
     const textToVideo = guardSubmit({
@@ -435,6 +431,7 @@ describe('muse-video openai_video submit contract', () => {
       duration: 5,
       resolution: '720p',
       aspectRatio: '16:9',
+      outputFormat: 'mov',
     }, { index: runtime.index, seam: 'videoGenerate', capability: 'video', outputType: 'video' })
     assert.equal(textToVideo.ok, true, textToVideo.message)
     assert.deepEqual(textToVideo.vendorPayload, {
@@ -443,11 +440,8 @@ describe('muse-video openai_video submit contract', () => {
       duration: 5,
       size: '16:9',
       resolution: '720p',
-      generate_audio: true,
-      watermark: false,
-      output_format: 'mp4',
-      return_last_frame: false,
-      nsfw_check: false,
+      generate_audio: false,
+      output_format: 'mov',
     })
   })
 
@@ -468,9 +462,7 @@ describe('muse-video openai_video submit contract', () => {
       duration: 5,
       size: 'adaptive',
       resolution: '720P',
-      audio: true,
-      watermark: false,
-      nsfw_check: false,
+      audio: false,
     })
   })
 })

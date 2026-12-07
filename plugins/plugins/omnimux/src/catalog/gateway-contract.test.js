@@ -52,8 +52,8 @@ test('Gateway Contract v2 fills text and image buckets without local YAML', () =
   const gpt = catalog.models.find((row) => row.id === 'gpt-image-2.5')
   const reference = gpt?.operations.find((operation) => operation.id === 'multi_reference')?.inputs.find((input) => input.type === 'image')
   assert.equal(reference?.max, 1)
-  assert.deepEqual(gpt?.parameters?.quality?.options, [{ value: 'medium' }])
-  assert.deepEqual(gpt?.parameters?.resolution?.options, [{ value: '1K' }])
+  assert.deepEqual(gpt?.parameters?.quality?.options, [{ value: 'medium', label: 'medium' }])
+  assert.deepEqual(gpt?.parameters?.resolution?.options, [{ value: '1K', label: '1K' }])
 
   const museVideo = catalog.models.find((row) => row.id === 'muse-video')
   assert.equal(museVideo?.family, 'muse')
@@ -280,4 +280,42 @@ test('a sold model with no v2 contract is reported as missingContract, not adapt
   assert.deepEqual(catalog.gateway.missingContract, ['synthetic-no-contract'])
   assert.equal(catalog.gateway.adapterUnsupported.includes('synthetic-no-contract'), false)
   assert.equal(catalog.models.some((row) => row.id === 'synthetic-no-contract'), false)
+})
+
+test('video models follow remote gateway parameters strictly with non-empty option labels and no local YAML leakage', () => {
+  const catalog = buildModelCatalog({ env: {}, snapshot })
+  const s20 = catalog.models.find((row) => row.id === 'seedance-2-0')
+  const wan = catalog.models.find((row) => row.id === 'wan-3.0')
+  const h3 = catalog.models.find((row) => row.id === 'minimax-h3-video')
+  assert.ok(s20 && wan && h3)
+
+  // Local-only video YAML parameters must never leak into gateway-backed video models.
+  for (const field of ['watermark', 'returnLastFrame', 'webSearch', 'nsfwCheck']) {
+    assert.equal(Object.hasOwn(s20.parameters ?? {}, field), false, `seedance-2-0 should not inherit local ${field}`)
+    assert.equal(Object.hasOwn(wan.parameters ?? {}, field), false, `wan-3.0 should not inherit local ${field}`)
+  }
+  assert.equal(s20.parameters?.resolution?.defaultValue, undefined)
+  assert.equal(s20.parameters?.aspectRatio?.defaultValue, undefined)
+  assert.equal(h3.parameters?.duration?.range?.max, 15)
+  assert.equal(h3.parameters?.resolution?.defaultValue, undefined)
+
+  // Every projected option across all catalog models, operations, and groups
+  // must be an object exposing a non-empty string label.
+  const scanParams = (where, params) => {
+    for (const [key, def] of Object.entries(params ?? {})) {
+      for (const option of def?.options ?? []) {
+        const isObj = option !== null && typeof option === 'object'
+        assert.equal(isObj, true, `${where}.${key} option must be an object`)
+        assert.equal(typeof option.label, 'string', `${where}.${key} option missing string label`)
+        assert.ok(option.label.trim().length > 0, `${where}.${key} option has blank label`)
+      }
+    }
+  }
+  for (const model of catalog.models) {
+    scanParams(model.id, model.parameters)
+    for (const op of model.operations ?? []) scanParams(`${model.id}.${op.id}`, op.parameters)
+    for (const group of model.channelGroups ?? []) {
+      for (const op of group.effectiveOperations ?? []) scanParams(`${model.id}@${group.id}.${op.id}`, op.parameters)
+    }
+  }
 })

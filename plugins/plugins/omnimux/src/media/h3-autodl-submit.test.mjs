@@ -72,8 +72,6 @@ const expectedLipSync = {
   model: MODEL,
   operation: 'digital_human',
   duration: 5,
-  resolution: '768p',
-  aspect_ratio: '16:9',
   metadata: { ref_image_0: IMAGE, ref_audio_0: AUDIO, audio_duration: 5 },
   audio_urls: [AUDIO],
 }
@@ -124,7 +122,11 @@ test('H3 submits lip-sync with both media slots on minimax-h3-video-pro', async 
 test('H3 can infer lip-sync from the original saved slot IDs', async (t) => {
   const { execute, submissions } = fixture(t)
   await execute({ operation: undefined, references: LEGACY_SLOTS })
-  assert.deepEqual(submissions().map(({ body }) => body), [expectedLipSync])
+  await execute({ operation: undefined, resolution: '768p', aspectRatio: '16:9', references: LEGACY_SLOTS })
+  assert.deepEqual(submissions().map(({ body }) => body), [
+    expectedLipSync,
+    { ...expectedLipSync, resolution: '768p', aspect_ratio: '16:9' },
+  ])
 })
 
 test('H3 rejects missing driving audio before submitting', async (t) => {

@@ -180,17 +180,29 @@ test('3312: a 720p request refuses the allowed 480p tail fixed at 480p before a 
 }))
 
 test('3312: an omitted resolution cannot carry the head default of 720p into a fixed-480p tail', async () => isolated(async (home) => {
-  const calls = []
-  const input = videoInput(home, 'omitted-resolution-tail')
-  delete input.resolution
-  input.group = 'seedance-2-5-720p'
-  input.allowedGroups = ['seedance-2-5-480p', 'seedance-2-5-720p']
-  input.strategy = 'cost_first'
-  input.runtime = capturedRuntime(calls)
-  await assert.rejects(() => executeOmnimuxMedia('video', input), { code: 'omnimux-invalid-request' })
-  assert.equal(calls.length, 1)
-  assertVideoCall(calls[0], 'seedance-2-5', 5)
-  assert.equal(Object.hasOwn(input, 'resolution'), false)
+  const snapshot = structuredClone(readBundledSnapshot().snapshot)
+  const resolutionParam = snapshot.models
+    .find((row) => row.id === 'seedance-2-5')
+    ?.contract?.operations?.find((op) => op.id === 'text_to_video')
+    ?.parameters?.find((param) => param.name === 'resolution')
+  assert.ok(resolutionParam)
+  resolutionParam.default = '720p'
+  setCurrentSnapshotResolver(() => ({ snapshot }))
+  try {
+    const calls = []
+    const input = videoInput(home, 'omitted-resolution-tail')
+    delete input.resolution
+    input.group = 'seedance-2-5-720p'
+    input.allowedGroups = ['seedance-2-5-480p', 'seedance-2-5-720p']
+    input.strategy = 'cost_first'
+    input.runtime = capturedRuntime(calls)
+    await assert.rejects(() => executeOmnimuxMedia('video', input), { code: 'omnimux-invalid-request' })
+    assert.equal(calls.length, 1)
+    assertVideoCall(calls[0], 'seedance-2-5', 5)
+    assert.equal(Object.hasOwn(input, 'resolution'), false)
+  } finally {
+    resetCurrentSnapshotResolver()
+  }
 }))
 
 test('3312: the default 720p tier keeps a legal submission with the original logical intent and accepted task record', async () => isolated(async (home) => {
@@ -206,7 +218,12 @@ test('3312: the default 720p tier keeps a legal submission with the original log
   assert.equal(result.mode, 'submitted')
   assert.equal(result.taskId, 'synthetic-default-task-3312')
   assert.equal(calls.length, 1)
-  assertVideoCall(calls[0], 'seedance-2-5', 5)
+  assert.equal(calls[0].providerId, 'omnimux')
+  assert.equal(calls[0].modelId, 'omnimux-video')
+  assert.equal(calls[0].input.model, 'seedance-2-5')
+  assert.equal(calls[0].input.duration, 5)
+  assert.equal(calls[0].input.resolution, undefined)
+  assert.equal(calls[0].metadata.wait, false)
   assert.equal(input.model, 'seedance-2-5')
   const record = getMediaTaskRecord(result.taskRef)
   assert.equal(record.model, 'seedance-2-5')

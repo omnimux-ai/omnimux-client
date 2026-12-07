@@ -21,7 +21,12 @@ models:
           - { slot: "audio_input", type: "audio", role: "source", source: "upstream_edge", min: 1, max: 1 }
     parameters:
       response_format:
-        options: ["json", "text", "verbose_json", "srt", "vtt"]
+        options:
+          - { value: "json", label: "JSON" }
+          - { value: "text", label: "纯文本" }
+          - { value: "verbose_json", label: "详细 JSON" }
+          - { value: "srt", label: "SRT" }
+          - { value: "vtt", label: "VTT" }
         defaultValue: "json"
     research:
       status: "verified"
@@ -65,7 +70,12 @@ models:
               note: "官方限制：文件 < 512MB、时长 < 5 小时（原文 File Size | < 512MB、Audio Duration | < 5 hours，均为严格小于）。本行不写 maxSizeMb/maxDurationSec 上限：URL-first 提交没有本地字节与时长，声明上限会让每次 URL 提交在 METADATA_UNKNOWN 上被拒。本模型上限有官方确定值（上游档案 max_input_bytes=536870912、max_input_seconds=18000、编码 8 项），不声明是主动取舍；doubao-asr-bigmodel 不声明则是上限未知（其档案 max_input_bytes/max_input_seconds 记 null、input_formats 记空数组），两者证据等级不同，不可类比。支持的编码官方列为 OPUS、WAV、MP3、SPX、OGG、AMR、AAC、M4A。"
     parameters:
       response_format:
-        options: ["json", "text", "verbose_json", "srt", "vtt"]
+        options:
+          - { value: "json", label: "JSON" }
+          - { value: "text", label: "纯文本" }
+          - { value: "verbose_json", label: "详细 JSON" }
+          - { value: "srt", label: "SRT" }
+          - { value: "vtt", label: "VTT" }
         defaultValue: "json"
     research:
       status: "verified"
@@ -117,7 +127,10 @@ models:
         range: {}
         defaultValue: 1.0
       format:
-        options: ["mp3", "wav", "pcm"]
+        options:
+          - { value: "mp3", label: "MP3" }
+          - { value: "wav", label: "WAV" }
+          - { value: "pcm", label: "PCM" }
         defaultValue: "mp3"
     research:
       status: "verified"
@@ -264,7 +277,8 @@ models:
               accent: "平缓舒展"
               tags: ["官方音色"]
       format:
-        options: ["wav"]
+        options:
+          - { value: "wav", label: "WAV" }
         defaultValue: "wav"
     research:
       status: "verified"
@@ -423,7 +437,12 @@ models:
     parameters:
       # 与 doubao-asr-bigmodel 现役 speech_to_text 契约同形：枚举在提交前拦截非法格式（#3516）。
       response_format:
-        options: ["json", "text", "verbose_json", "srt", "vtt"]
+        options:
+          - { value: "json", label: "JSON" }
+          - { value: "text", label: "纯文本" }
+          - { value: "verbose_json", label: "详细 JSON" }
+          - { value: "srt", label: "SRT" }
+          - { value: "vtt", label: "VTT" }
         defaultValue: "json"
     research:
       status: "verified"

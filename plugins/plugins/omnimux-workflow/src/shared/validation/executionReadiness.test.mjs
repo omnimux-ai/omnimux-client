@@ -245,7 +245,7 @@ test('Seedance 2.0: video_multi_ref with reference image upstream passes executi
       params: {
         model: 'seedance-2-0',
         operation: 'video_multi_ref',
-        aspectRatio: 'adaptive',
+        aspectRatio: '16:9',
         duration: 10,
         resolution: '1080p',
       },
@@ -306,8 +306,8 @@ test('Seedance 2.0: invalid parameters strictly intercepted with parameter_unsup
     },
   };
 
-  // 1. Duration outside the published 4–15s range
-  for (const badDuration of [3, 16, 0, -1]) {
+  // 1. Duration outside the published 4–30s range
+  for (const badDuration of [3, 31, 0, -1]) {
     const node = structuredClone(baseNode);
     node.data.params.duration = badDuration;
     const failure = findExecutionReadinessFailure([node], realHubCatalog);

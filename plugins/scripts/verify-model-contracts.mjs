@@ -34,6 +34,57 @@ export const EXIT_FAIL = 1;
 export const EXIT_USAGE = 2;
 
 /**
+ * Scan every projected model, operation, and effective_video variant in a built
+ * catalog to verify option entries carry non-empty string labels.
+ *
+ * @param {object} catalog
+ * @returns {object[]}
+ */
+export function verifyProjectedOptionLabels(catalog) {
+  const issues = [];
+  const models = Array.isArray(catalog?.models) ? catalog.models : [];
+  const checkParameterMap = (modelId, prefix, parameters) => {
+    if (!parameters || typeof parameters !== 'object') return;
+    for (const [paramKey, paramDef] of Object.entries(parameters)) {
+      if (!paramDef || typeof paramDef !== 'object' || !Array.isArray(paramDef.options)) continue;
+      for (let i = 0; i < paramDef.options.length; i++) {
+        const opt = paramDef.options[i];
+        const hasLabel = opt !== null && typeof opt === 'object'
+          && typeof opt.label === 'string' && opt.label.trim().length > 0;
+        if (!hasLabel) {
+          issues.push({
+            level: 'error',
+            code: 'projected_option_label_missing',
+            modelId,
+            path: `${prefix}.${paramKey}.options[${i}].label`,
+            message: `Projected option in "${modelId}" (${prefix}.${paramKey}.options[${i}]) must carry a non-empty string label`,
+          });
+        }
+      }
+    }
+  };
+
+  for (const model of models) {
+    if (!model || typeof model.id !== 'string') continue;
+    checkParameterMap(model.id, 'parameters', model.parameters);
+    for (const op of Array.isArray(model.operations) ? model.operations : []) {
+      if (op?.id) {
+        checkParameterMap(model.id, `operations.${op.id}.parameters`, op.parameters);
+      }
+    }
+    for (const group of Array.isArray(model.channelGroups) ? model.channelGroups : []) {
+      const groupId = group?.id ?? 'unknown';
+      for (const op of Array.isArray(group?.effectiveOperations) ? group.effectiveOperations : []) {
+        if (op?.id) {
+          checkParameterMap(model.id, `channelGroups.${groupId}.effectiveOperations.${op.id}.parameters`, op.parameters);
+        }
+      }
+    }
+  }
+  return issues;
+}
+
+/**
  * Scan model parameters to forbid hardcoded physical pixel dimensions (No-Concrete-Pixels Lint).
  * @param {object} index
  * @returns {object[]}
@@ -465,6 +516,16 @@ export async function runVerify(opts = {}, deps = {}) {
       extraGateIssues.push(...verifyNoConcretePixels(index));
       if (profiles) {
         extraGateIssues.push(...verifyParameterDispatchClosure(index, profiles));
+      }
+    }
+    if (!deps.verifyContracts) {
+      const bundledRead = readBundledSnapshot();
+      if (bundledRead?.snapshot) {
+        const catalog = buildModelCatalog({
+          ...(index ? { contractIndex: index } : {}),
+          snapshot: bundledRead.snapshot,
+        });
+        extraGateIssues.push(...verifyProjectedOptionLabels(catalog));
       }
     }
   } catch (_e) {

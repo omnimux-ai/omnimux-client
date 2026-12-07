@@ -15,9 +15,12 @@ import { executionProfileFromContract, isExecutionProfileComplete, mergeExecutio
 
 export const GATEWAY_CONTRACT_SCHEMA_VERSION = '2.0'
 
-const OPENAI_VIDEO_OPERATIONS = new Set(['text_to_video', 'first_frame', 'first_last_frame', 'video_multi_ref'])
+const OPENAI_VIDEO_OPERATIONS = new Set([
+  'text_to_video', 'first_frame', 'first_last_frame', 'video_multi_ref', 'digital_human',
+])
 const NATIVE_VIDEO_OPERATIONS = new Set([
-  ...OPENAI_VIDEO_OPERATIONS, 'end_frame', 'video_edit', 'video_extend',
+  'text_to_video', 'first_frame', 'first_last_frame', 'video_multi_ref',
+  'end_frame', 'video_edit', 'video_extend',
   'document_to_video', 'webpage_to_video',
 ])
 const OPENAI_VIDEO_PARAMETERS = new Set(['duration', 'aspectRatio', 'resolution', 'outputFormat'])
@@ -153,6 +156,19 @@ function stringList(value) {
   return array(value).map(text).filter(Boolean)
 }
 
+function formatOptionLabel(name, value) {
+  if (name === 'aspectRatio') {
+    return value === 'adaptive' || value === 'auto' ? '自适应' : String(value)
+  }
+  if (name === 'duration') {
+    if (value === -1 || value === '-1' || value === 'auto') return '自动'
+    const raw = String(value).trim()
+    return /s$/i.test(raw) ? raw : `${raw}s`
+  }
+  if (typeof value === 'boolean') return value ? '开启' : '关闭'
+  return String(value)
+}
+
 /**
  * One gateway parameter's local definition. The gateway uses an array of
  * declarative entries; local contracts use a keyed definition object.
@@ -176,7 +192,7 @@ function toLocalParameter(parameter, effective = false) {
     const fixed = normalizeEnumValue(parameter.fixed)
     const fixedBoolean = type === 'boolean' || (effective && type === 'enum' && typeof fixed === 'boolean')
     definition.type = type === 'integer' || type === 'number' ? type : fixedBoolean ? 'boolean' : 'string'
-    definition.options = [{ value: fixed }]
+    definition.options = [{ value: fixed, label: formatOptionLabel(name, fixed) }]
     definition.defaultValue = fixed
     return { name, definition }
   }
@@ -187,7 +203,7 @@ function toLocalParameter(parameter, effective = false) {
   if (type === 'boolean' || booleanEnum) {
     definition.type = 'boolean'
     if (effective) {
-      if (values.length > 0) definition.options = values.map((value) => ({ value }))
+      if (values.length > 0) definition.options = values.map((value) => ({ value, label: formatOptionLabel(name, value) }))
       // The canvas renders a switch only when both positions can be submitted.
       if (values.length === 0 || (values.includes(true) && values.includes(false))) definition.supported = true
       if (parameter.default !== undefined) definition.defaultValue = parameter.default
@@ -202,9 +218,9 @@ function toLocalParameter(parameter, effective = false) {
     if (values.length === 0) return null
     const normalizedValues = values.map(normalizeEnumValue)
     definition.type = normalizedValues.every((value) => typeof value === 'number') ? 'number' : 'string'
-    definition.options = normalizedValues.map((value) => ({ value }))
+    definition.options = normalizedValues.map((value) => ({ value, label: formatOptionLabel(name, value) }))
     if (parameter.default !== undefined) definition.defaultValue = normalizeEnumValue(parameter.default)
-    else if (!effective || normalizedValues.length === 1) definition.defaultValue = normalizedValues[0]
+    else if (normalizedValues.length === 1) definition.defaultValue = normalizedValues[0]
     if (name === 'resolution') definition.caseInsensitive = true
     return { name, definition }
   }
@@ -216,7 +232,7 @@ function toLocalParameter(parameter, effective = false) {
     if (parameter.maximum !== undefined) range.max = parameter.maximum
     if (parameter.step !== undefined) range.step = parameter.step
     if (effective && Array.isArray(parameter.enum) && parameter.enum.length > 0) {
-      definition.options = parameter.enum.map((value) => ({ value }))
+      definition.options = parameter.enum.map((value) => ({ value, label: formatOptionLabel(name, value) }))
       if (parameter.enum.length === 1) definition.defaultValue = parameter.enum[0]
     } else if (Object.keys(range).length > 0) definition.range = range
     if (parameter.default !== undefined) definition.defaultValue = parameter.default
@@ -256,19 +272,19 @@ export function localParameterDefinitions(parameters, effective = false) {
  * list maps back to those buckets without inventing unsupported pixel values.
  *
  * @param {unknown} sizes
- * @returns {{ type: 'string', options: Array<{ value: string }>, defaultValue: string } | null}
+ * @returns {{ type: 'string', options: Array<{ value: string, label: string }>, defaultValue: string } | null}
  */
 function resolutionFromOutputSizes(sizes) {
   const values = stringList(sizes).map((value) => value.trim())
   if (values.length === 0) return null
   const tokens = values.map((value) => value.toLowerCase())
-  if (tokens.some((value) => value === '4k')) return { type: 'string', options: [{ value: '4K' }], defaultValue: '4K' }
-  if (tokens.some((value) => value === '2k')) return { type: 'string', options: [{ value: '2K' }], defaultValue: '2K' }
-  if (tokens.some((value) => value === '1k')) return { type: 'string', options: [{ value: '1K' }], defaultValue: '1K' }
+  if (tokens.some((value) => value === '4k')) return { type: 'string', options: [{ value: '4K', label: '4K' }], defaultValue: '4K' }
+  if (tokens.some((value) => value === '2k')) return { type: 'string', options: [{ value: '2K', label: '2K' }], defaultValue: '2K' }
+  if (tokens.some((value) => value === '1k')) return { type: 'string', options: [{ value: '1K', label: '1K' }], defaultValue: '1K' }
   // Pixel-size lists such as 1024x1024 / 1536x1024 are the gateway's standard
   // image tier; the local catalog calls that tier 1K.
   if (tokens.every((value) => /^\d+x\d+$/.test(value))) {
-    return { type: 'string', options: [{ value: '1K' }], defaultValue: '1K' }
+    return { type: 'string', options: [{ value: '1K', label: '1K' }], defaultValue: '1K' }
   }
   return null
 }
@@ -279,7 +295,7 @@ function schemaOptions(definition) {
     const row = object(option)
     return {
       value: row.value,
-      ...(typeof row.label === 'string' ? { label: row.label } : {}),
+      ...(typeof row.label === 'string' && row.label.trim() ? { label: row.label } : {}),
     }
   })
 }
@@ -309,20 +325,24 @@ export function modelParameterSchema(operations, contract) {
         if (options.length === 0) continue
         schema[name] = {
           options,
-          defaultValue: String(definition.defaultValue ?? options[0].value),
+          ...(definition.defaultValue !== undefined ? { defaultValue: String(definition.defaultValue) } : {}),
         }
         if (name === 'resolution') schema[name].caseInsensitive = true
       } else if (name === 'duration') {
         if (definition.range) {
           schema.duration = {
             range: definition.range,
-            defaultValue: typeof definition.defaultValue === 'number' ? definition.defaultValue : Number(definition.range.min ?? 0),
+            ...(typeof definition.defaultValue === 'number' ? { defaultValue: definition.defaultValue } : {}),
             ...(definition.allowAuto === true ? { allowAuto: true } : {}),
           }
         } else if (definition.options) {
           schema.duration = {
             options: schemaOptions(definition).map((option) => ({ ...option, value: Number(option.value) })),
-            defaultValue: Number(definition.defaultValue ?? 0),
+            ...(typeof definition.defaultValue === 'number'
+              ? { defaultValue: definition.defaultValue }
+              : definition.defaultValue !== undefined
+                ? { defaultValue: Number(definition.defaultValue) }
+                : {}),
           }
         }
       } else if (name === 'sound') {
@@ -337,8 +357,96 @@ export function modelParameterSchema(operations, contract) {
 
 /** @param {unknown} type */
 function normalizeInputType(type) {
-  if (type === 'pdf' || type === 'url') return 'document'
+  if (type === 'pdf' || type === 'url' || type === 'file') return 'document'
   return type
+}
+
+/**
+ * Resolve canonical slot/type/role/source for one gateway input.
+ *
+ * Gateway contracts publish `wan-3.0` node-field inputs with `{ slot: "file", type: "file" }`
+ * or `{ slot: "url", type: "url" }`; canonicalize them to the client/profile slot contract
+ * (`file_url` / `link_url` with `node_field` source) while leaving LLM `pdf` slots intact.
+ *
+ * @param {string} rawSlot
+ * @param {string} rawType
+ * @param {unknown} [rawRole]
+ * @param {unknown} [rawSource]
+ * @returns {{ slot: string, type: string, role: string, source: string }}
+ */
+function canonicalDocumentSlot(rawSlot, rawType) {
+  if (normalizeInputType(rawType) !== 'document') return rawSlot
+  if (rawType === 'file' || rawSlot === 'file' || rawSlot === 'file_url') return 'file_url'
+  if (rawType === 'url' || rawSlot === 'url' || rawSlot === 'link_url') return 'link_url'
+  return rawSlot
+}
+
+function resolveCanonicalInputDescriptor(rawSlot, rawType, rawRole, rawSource) {
+  const type = normalizeInputType(rawType)
+  const slot = canonicalDocumentSlot(rawSlot, rawType)
+  const defaultRole = slot === 'file_url'
+    ? 'document'
+    : slot === 'link_url'
+      ? 'webpage'
+      : slot === 'prompt'
+        ? 'prompt'
+        : 'reference'
+  const defaultSource = slot === 'file_url' || slot === 'link_url' || slot === 'prompt'
+    ? 'node_field'
+    : 'upstream_edge'
+  return {
+    slot,
+    type,
+    role: text(rawRole) || defaultRole,
+    source: text(rawSource) || defaultSource,
+  }
+}
+
+/**
+ * Translate gateway `inputGroups` (`minTotal` -> `min`) and validate every
+ * referenced slot against the converted non-text inputs.
+ *
+ * @param {unknown} rawInputGroups
+ * @param {Array<Record<string, unknown>>} mappedInputs
+ * @returns {{ ok: boolean, inputGroups?: Array<{ slots: string[], min: number, hint?: string }> }}
+ */
+function parseGatewayInputGroups(rawInputGroups, mappedInputs) {
+  if (rawInputGroups === undefined || rawInputGroups === null) {
+    return { ok: true, inputGroups: undefined }
+  }
+  if (!Array.isArray(rawInputGroups)) return { ok: false }
+  const knownMediaSlots = new Set(
+    mappedInputs.filter((input) => input?.type !== 'text' && typeof input?.slot === 'string' && input.slot).map((input) => input.slot),
+  )
+  const knownDocSlots = new Set(
+    mappedInputs.filter((input) => input?.type === 'document' && typeof input?.slot === 'string' && input.slot).map((input) => input.slot),
+  )
+  /** @type {Array<{ slots: string[], min: number, hint?: string }>} */
+  const parsed = []
+  for (const entry of rawInputGroups) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return { ok: false }
+    if (!Array.isArray(entry.slots) || entry.slots.length === 0) return { ok: false }
+    const min = Object.hasOwn(entry, 'minTotal') ? entry.minTotal : entry.min
+    if (typeof min !== 'number' || !Number.isSafeInteger(min) || min < 1) return { ok: false }
+    /** @type {string[]} */
+    const slots = []
+    const seen = new Set()
+    for (const rawName of entry.slots) {
+      const rawSlotName = text(rawName)
+      const canonicalDocName = rawSlotName === 'file' ? 'file_url' : rawSlotName === 'url' ? 'link_url' : ''
+      const slotName = knownMediaSlots.has(rawSlotName)
+        ? rawSlotName
+        : (canonicalDocName && knownDocSlots.has(canonicalDocName) ? canonicalDocName : '')
+      if (!slotName || seen.has(slotName) || !knownMediaSlots.has(slotName)) return { ok: false }
+      seen.add(slotName)
+      slots.push(slotName)
+    }
+    /** @type {{ slots: string[], min: number, hint?: string }} */
+    const group = { slots, min }
+    if (typeof entry.hint === 'string' && entry.hint.trim()) group.hint = entry.hint.trim()
+    parsed.push(group)
+  }
+  return { ok: true, inputGroups: parsed.length > 0 ? parsed : undefined }
 }
 
 /**
@@ -367,8 +475,8 @@ function inputCapabilityFor(operations) {
  * @returns {Record<string, unknown> | null}
  */
 export function localInputSlot(input) {
-  const slot = text(input.slot)
-  const type = normalizeInputType(text(input.type))
+  const descriptor = resolveCanonicalInputDescriptor(text(input.slot), text(input.type), input.role, input.source)
+  const { slot, type, role, source } = descriptor
   if (!slot || !['text', 'image', 'video', 'audio', 'document'].includes(type)) return null
   const required = input.required === true
   const declaredMin = typeof input.min === 'number' && Number.isSafeInteger(input.min) ? input.min : 0
@@ -376,9 +484,6 @@ export function localInputSlot(input) {
   const max = input.max === null || input.max === undefined
     ? (required ? min : null)
     : input.max
-  const role = text(input.role) || (slot === 'prompt' ? 'prompt' : 'reference')
-  /** @type {Record<string, unknown>} */
-  const source = text(input.source) || (slot === 'prompt' ? 'node_field' : 'upstream_edge')
   const out = {
     slot,
     type,
@@ -566,9 +671,16 @@ function toLocalOperation(gatewayOperation, localModel, profiles, family, option
   const localModelParameters = localModel?.parameters && typeof localModel.parameters === 'object'
     ? structuredClone(localModel.parameters)
     : undefined
-  const effectiveParameters = localModelParameters && (family === 'video' || family === 'audio')
+  // Video parameters come solely from remote gateway contracts. Audio retains
+  // temporary local merge only for models whose gateway contract still omits parameters.
+  const effectiveParameters = localModelParameters && family === 'audio'
     ? { ...parameters, ...localModelParameters }
     : parameters
+
+  const parsedInputGroups = parseGatewayInputGroups(gatewayOperation.inputGroups, inputs)
+  if (options.effective && !parsedInputGroups.ok) return null
+  const inputGroups = parsedInputGroups.inputGroups
+    ?? (!options.effective && Array.isArray(localOp?.inputGroups) ? structuredClone(localOp.inputGroups) : undefined)
 
   const modeKind = family === 'video' ? text(gatewayOperation.modeKind) : ''
   const modeLabels = modeKind ? approvedVideoModeLabels(operationId, modeKind) : undefined
@@ -601,7 +713,7 @@ function toLocalOperation(gatewayOperation, localModel, profiles, family, option
     execution: localOp?.execution ?? (profile?.id
       ? { status: 'stub', profileId: profile.id, seam: profile.seam, notes: 'Gateway Contract v2' }
       : { status: 'none' }),
-    ...(localOp?.inputGroups ? { inputGroups: structuredClone(localOp.inputGroups) } : {}),
+    ...(inputGroups ? { inputGroups } : {}),
     ...(localOp?.aliases ? { aliases: [...localOp.aliases] } : {}),
   }
   if (operationId !== gatewayId) operation.aliases = [...(operation.aliases ?? []), gatewayId]
@@ -633,6 +745,7 @@ function transportConsumesSlot(operation, protocol, input) {
     if (input.role === 'first_frame') return input.max === 1 && (id === 'first_frame' || id === 'first_last_frame')
     if (input.role === 'last_frame') return input.max === 1 && (id === 'first_last_frame' || (protocol === 'video_generations' && id === 'end_frame'))
     return input.role === 'reference' && (id === 'video_multi_ref'
+      || (protocol === 'openai_video' && id === 'digital_human' && input.max === 1)
       || (protocol === 'video_generations' && (id === 'video_edit' || id === 'video_extend')))
   }
   if (input.type === 'video') {
@@ -643,6 +756,7 @@ function transportConsumesSlot(operation, protocol, input) {
   }
   if (input.type === 'audio') {
     return input.role === 'reference' && (id === 'video_multi_ref'
+      || (protocol === 'openai_video' && id === 'digital_human' && input.max === 1)
       || (protocol === 'video_generations' && (id === 'video_edit' || id === 'video_extend')))
   }
   if (protocol !== 'video_generations') return false
@@ -675,14 +789,16 @@ function inheritVariantMediaLimits(rawVariant, contractOperations) {
   const inputs = array(rawVariant.inputs).map((entry) => {
     if (!entry || typeof entry !== 'object') return entry
     const rawInput = /** @type {Record<string, unknown>} */ (entry)
-    const slot = text(rawInput.slot)
-    const role = text(rawInput.role) || (slot === 'prompt' ? 'prompt' : 'reference')
-    const type = normalizeInputType(text(rawInput.type))
-    const matched = (slot ? contractInputs.find((candidate) => text(candidate.slot) === slot) : undefined)
+    const { slot, role, type } = resolveCanonicalInputDescriptor(
+      text(rawInput.slot), text(rawInput.type), rawInput.role, rawInput.source,
+    )
+    const matched = (slot ? contractInputs.find((candidate) =>
+      canonicalDocumentSlot(text(candidate.slot), text(candidate.type)) === slot) : undefined)
       ?? contractInputs.find((candidate) => {
-        const cSlot = text(candidate.slot)
-        const cRole = text(candidate.role) || (cSlot === 'prompt' ? 'prompt' : 'reference')
-        return cRole === role && normalizeInputType(text(candidate.type)) === type
+        const desc = resolveCanonicalInputDescriptor(
+          text(candidate.slot), text(candidate.type), candidate.role, candidate.source,
+        )
+        return desc.role === role && desc.type === type
       })
     if (!matched) return rawInput
     /** @type {Record<string, unknown>} */
@@ -718,8 +834,17 @@ function effectiveVideoOperations(groups, profiles, contract) {
         : protocol === 'video_generations' ? NATIVE_VIDEO_OPERATIONS : null
       const supportedParameters = protocol === 'openai_video' ? OPENAI_VIDEO_PARAMETERS : NATIVE_VIDEO_PARAMETERS
       if (!supportedOperations?.has(raw.id) || raw.output?.type !== 'video') return []
-      if (raw.inputs.some((input) => !input || (input.type !== 'text'
-        && (!Number.isSafeInteger(input.min) || !Number.isSafeInteger(input.max) || input.min < 0 || input.min > input.max)))) return []
+      if (raw.inputGroups !== undefined && raw.inputGroups !== null && !Array.isArray(raw.inputGroups)) return []
+      if (raw.inputs.some((input) => {
+        if (!input || typeof input !== 'object') return true
+        if (input.type === 'text') return false
+        const isRequiredScalarDoc = normalizeInputType(text(input.type)) === 'document'
+          && input.required === true
+          && input.min === undefined
+          && input.max === undefined
+        if (isRequiredScalarDoc) return false
+        return !Number.isSafeInteger(input.min) || !Number.isSafeInteger(input.max) || input.min < 0 || input.min > input.max
+      })) return []
       const parameters = array(raw.parameters).filter((parameter) =>
         supportedParameters.has(PARAMETER_NAME_MAP[parameter?.name] ?? parameter?.name)
         && ['enum', 'integer', 'number', 'boolean', 'string'].includes(parameter?.type)
@@ -813,12 +938,11 @@ function toRuntimeModel(snapshotModel, localModel, profiles, snapshotBrands = {}
   const localParameters = localModel?.parameters && typeof localModel.parameters === 'object'
     ? structuredClone(localModel.parameters)
     : undefined
-  // Local adapter parameters are stricter/more precise for media execution. Keep
-  // gateway fields, but let the adapter override overlapping controls so the
-  // existing video/audio parameter contracts do not regress when overlay expands.
-  const effectiveParameters = parameters && localParameters && (gatewayFamily === 'video' || gatewayFamily === 'audio')
-    ? { ...parameters, ...localParameters }
-    : parameters ?? localParameters
+  // Video parameters come solely from remote gateway contracts. Audio retains
+  // temporary local merge only for models whose gateway contract still sends empty parameters.
+  const effectiveParameters = gatewayFamily === 'audio' && localParameters
+    ? { ...(parameters ?? {}), ...localParameters }
+    : parameters
   const executionProfile = mergeExecutionProfiles(localModel?.executionProfile, executionProfileFromContract(contract))
   const model = {
     id,

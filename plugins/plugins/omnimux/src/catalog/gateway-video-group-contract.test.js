@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -137,7 +137,7 @@ test('the gateway-generated examples retain whole group variants and required pa
     assert.equal(item.selectable, true)
     assert.deepEqual(item.channelGroups.map((group) => group.id), ['default', 'narrow'])
     const request = { model, group: 'default', operation: 'first_frame' }
-    assert.match(validate(snapshot, request).message, /请设置参数「duration」/)
+    assert.match(validate(snapshot, request).message, /请设置参数「时长」/)
     assert.match(validate(snapshot, { ...request, duration: 7 }).message, /duration.*outside/)
     assert.equal(validate(snapshot, { ...request, group: 'fixture-hidden', duration: 5 }).ok, false)
     const accepted = validate(snapshot, { ...request, duration: 5 })
@@ -667,4 +667,493 @@ test('seedance openai_video fixture retains all multimodal operations, inherits 
     prompt: 'repriced', duration: 5, aspectRatio: '16:9', wait: false, uploadLocalAssets: false, dest, fetcher, env,
   }), { code: 'unknown-group' })
   assert.equal(sent.length, 4)
+
+  // Every effective_video option projected for canvas and submit-guard must carry a non-empty label.
+  const projectedCatalog = buildModelCatalog({ snapshot, env: {} })
+  const projectedSeedance = projectedCatalog.video.find((row) => row.id === 'seedance-2-5')
+  for (const group of projectedSeedance.channelGroups) {
+    for (const op of group.effectiveOperations) {
+      for (const [key, def] of Object.entries(op.parameters ?? {})) {
+        for (const option of def?.options ?? []) {
+          assert.equal(typeof option?.label, 'string', `${group.id}.${op.id}.${key} option missing label`)
+          assert.ok(option.label.trim().length > 0, `${group.id}.${op.id}.${key} option blank label`)
+        }
+      }
+    }
+  }
+  const g720 = projectedSeedance.channelGroups.find((g) => g.id === 'seedance-2-5-720p')
+  const t2v720 = g720.effectiveOperations.find((op) => op.id === 'text_to_video')
+  assert.deepEqual(t2v720.parameters.resolution.options, [{ value: '720p', label: '720p' }])
+  assert.deepEqual(
+    t2v720.parameters.aspectRatio.options,
+    ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9'].map((value) => ({ value, label: value })),
+  )
+  const ff720 = g720.effectiveOperations.find((op) => op.id === 'first_frame')
+  assert.deepEqual(ff720.parameters.aspectRatio.options, [{ value: 'adaptive', label: '自适应' }])
+})
+
+test('effective_video inputGroups translates minTotal to min, enforces OR-slot minimums in SubmitGuard, and fail-closes malformed groups', () => {
+  const payload = groupedResponse()
+  const [row] = payload.data
+  const multiRef = {
+    id: 'video_multi_ref',
+    modeKind: 'multimodal_reference',
+    gateway_protocol: 'openai_video',
+    executable: true,
+    inputs: [
+      { type: 'text', slot: 'prompt', required: true },
+      { type: 'image', slot: 'reference_images', role: 'reference', min: 0, max: 30, required: false },
+      { type: 'video', slot: 'reference_videos', role: 'reference', min: 0, max: 10, required: false },
+      { type: 'audio', slot: 'reference_audios', role: 'reference', min: 0, max: 10, required: false },
+    ],
+    inputGroups: [{ slots: ['reference_images', 'reference_videos', 'reference_audios'], minTotal: 1 }],
+    parameters: variant(5, '16:9', '1080p'),
+    output: { type: 'video', formats: ['mp4'] },
+  }
+  row.contract.operations = [multiRef]
+  row.effective_video = {
+    version: 'input-groups-v1',
+    groups: {
+      premium: [
+        multiRef,
+        { ...multiRef, inputGroups: [{ slots: ['missing_slot'], minTotal: 1 }] },
+        { ...multiRef, inputGroups: [{ slots: ['prompt'], minTotal: 1 }] },
+        { ...multiRef, inputGroups: [{ slots: ['reference_images'], minTotal: 0 }] },
+        { ...multiRef, inputGroups: 'malformed' },
+      ],
+    },
+  }
+  const snapshot = snapshotOf(payload)
+  const catalog = buildModelCatalog({ snapshot, env: {} })
+  const premium = catalog.video.find((m) => m.id === MODEL).channelGroups.find((g) => g.id === 'premium')
+  assert.equal(premium.effectiveOperations.length, 1, 'only the valid inputGroups variant may survive effective_video admission')
+  assert.deepEqual(premium.effectiveOperations[0].inputGroups, [
+    { slots: ['reference_images', 'reference_videos', 'reference_audios'], min: 1 },
+  ])
+
+  const zeroRefs = validate(snapshot, {
+    group: 'premium',
+    operation: 'video_multi_ref',
+    duration: 5,
+    aspectRatio: '16:9',
+    assets: [],
+  })
+  assert.equal(zeroRefs.ok, false)
+  assert.equal(zeroRefs.code, 'min_unsatisfied')
+
+  const videoOnly = validate(snapshot, {
+    group: 'premium',
+    operation: 'video_multi_ref',
+    duration: 5,
+    aspectRatio: '16:9',
+    assets: [{ type: 'video', role: 'reference', mime: 'video/mp4', pathOrUrl: 'https://media.example.test/clip.mp4' }],
+  })
+  assert.equal(videoOnly.ok, true, videoOnly.message)
+  assert.deepEqual(videoOnly.vendorPayload.video_urls, ['https://media.example.test/clip.mp4'])
+
+  const audioOnly = validate(snapshot, {
+    group: 'premium',
+    operation: 'video_multi_ref',
+    duration: 5,
+    aspectRatio: '16:9',
+    assets: [{ type: 'audio', role: 'reference', mime: 'audio/mpeg', pathOrUrl: 'https://media.example.test/beat.mp3' }],
+  })
+  assert.equal(audioOnly.ok, true, audioOnly.message)
+  assert.deepEqual(audioOnly.vendorPayload.audio_urls, ['https://media.example.test/beat.mp3'])
+})
+
+test('minimax-h3-video effective_video retains digital_human on openai_video, hosts metadata uploads, submits /v1/videos, and downloads via /content', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'gateway-h3-openai-video-'))
+  const previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  t.after(async () => {
+    setCurrentSnapshotResolver(null)
+    if (previousHome !== undefined) process.env.DSH_HOME = previousHome
+    else delete process.env.DSH_HOME
+    await rm(home, { recursive: true, force: true })
+  })
+
+  const localFace = join(home, 'face.png')
+  const localAudio = join(home, 'voice.wav')
+  const wav = Buffer.alloc(44 + 5 * 16_000)
+  wav.write('RIFF', 0)
+  wav.writeUInt32LE(wav.length - 8, 4)
+  wav.write('WAVEfmt ', 8)
+  wav.writeUInt32LE(16, 16)
+  wav.writeUInt16LE(1, 20)
+  wav.writeUInt16LE(1, 22)
+  wav.writeUInt32LE(8_000, 24)
+  wav.writeUInt32LE(16_000, 28)
+  wav.writeUInt16LE(2, 32)
+  wav.writeUInt16LE(16, 34)
+  wav.write('data', 36)
+  wav.writeUInt32LE(wav.length - 44, 40)
+  await Promise.all([writeFile(localFace, PNG), writeFile(localAudio, wav)])
+
+  const digitalHumanOp = {
+    id: 'digital_human',
+    modeKind: 'digital_human',
+    gateway_protocol: 'openai_video',
+    executable: true,
+    inputs: [
+      { slot: 'reference_image', type: 'image', min: 1, max: 1, required: true },
+      { slot: 'reference_audio', type: 'audio', min: 1, max: 1, required: true },
+    ],
+    parameters: [
+      { name: 'duration', type: 'integer', minimum: 1, maximum: 15, step: 1 },
+      { name: 'resolution', type: 'enum', enum: ['480p', '768p'], default: '768p' },
+      { name: 'aspect_ratio', type: 'enum', enum: ['16:9', '9:16'], default: '9:16' },
+    ],
+    output: { type: 'video', formats: ['mp4'] },
+  }
+  const firstLastOp = {
+    id: 'first_last_frame',
+    modeKind: 'first_last_frame',
+    gateway_protocol: 'openai_video',
+    executable: true,
+    inputs: [
+      { slot: 'prompt', type: 'text', required: true },
+      { slot: 'first_frame', type: 'image', role: 'first_frame', min: 1, max: 1, required: true },
+      { slot: 'last_frame', type: 'image', role: 'last_frame', min: 1, max: 1, required: true },
+    ],
+    parameters: [
+      { name: 'duration', type: 'integer', minimum: 1, maximum: 15, step: 1 },
+      { name: 'resolution', type: 'enum', enum: ['480p', '768p'], default: '768p' },
+      { name: 'aspect_ratio', type: 'enum', enum: ['adaptive'], fixed: 'adaptive', default: 'adaptive' },
+    ],
+    output: { type: 'video', formats: ['mp4'] },
+  }
+  const multiRefOp = {
+    id: 'video_multi_ref',
+    modeKind: 'multimodal_reference',
+    gateway_protocol: 'openai_video',
+    executable: true,
+    inputs: [
+      { slot: 'prompt', type: 'text', required: true },
+      { slot: 'reference_images', type: 'image', role: 'reference', min: 0, max: 9, required: false },
+      { slot: 'reference_audios', type: 'audio', role: 'reference', min: 0, max: 3, required: false },
+    ],
+    inputGroups: [{ slots: ['reference_images', 'reference_audios'], minTotal: 1 }],
+    parameters: [
+      { name: 'duration', type: 'integer', minimum: 1, maximum: 15, step: 1 },
+      { name: 'resolution', type: 'enum', enum: ['480p', '768p'], default: '768p' },
+      { name: 'aspect_ratio', type: 'enum', enum: ['16:9', '9:16', '1:1'] },
+    ],
+    output: { type: 'video', formats: ['mp4'] },
+  }
+  const payload = {
+    data: [{
+      model_name: 'minimax-h3-video',
+      billing_mode: 'per_second',
+      model_price: 0.05,
+      enable_groups: ['default', 'minimax-h3-video-digital-human', 'minimax-h3-video-first-last-frame', 'native-disallowed'],
+      contract: {
+        family: 'video',
+        schemaVersion: '2.0',
+        contractVersion: 'h3-openai-v1',
+        operations: [digitalHumanOp, firstLastOp, multiRefOp],
+      },
+      effective_video: {
+        version: 'h3-eff-v1',
+        groups: {
+          default: [digitalHumanOp, firstLastOp, multiRefOp],
+          'minimax-h3-video-digital-human': [digitalHumanOp],
+          'minimax-h3-video-first-last-frame': [firstLastOp],
+          'native-disallowed': [{ ...digitalHumanOp, gateway_protocol: 'video_generations' }],
+        },
+      },
+    }],
+    usable_group: {
+      default: '标准版',
+      'minimax-h3-video-digital-human': 'H3 数字人口播',
+      'minimax-h3-video-first-last-frame': 'H3 首尾帧',
+      'native-disallowed': 'Native Disallowed',
+    },
+    group_ratio: {
+      default: 1,
+      'minimax-h3-video-digital-human': 1,
+      'minimax-h3-video-first-last-frame': 1,
+      'native-disallowed': 1,
+    },
+  }
+  const snapshot = snapshotOf(payload)
+  const catalog = buildModelCatalog({ snapshot, env: {} })
+  const h3 = catalog.video.find((m) => m.id === 'minimax-h3-video')
+  assert.deepEqual(h3.channelGroups.map((g) => g.id), [
+    'default',
+    'minimax-h3-video-digital-human',
+    'minimax-h3-video-first-last-frame',
+  ], 'digital_human must be admitted only under openai_video, never under video_generations')
+
+  setCurrentSnapshotResolver(() => ({
+    snapshot,
+    accountViewKey: 'h3-openai-account',
+    async resolveGenerationKey() { return KEY },
+  }))
+
+  const uploads = []
+  const requests = []
+  const mp4Bytes = Buffer.from(TEST_MP4)
+  const fetcher = async (url, init = {}) => {
+    const address = String(url)
+    const method = init.method ?? 'GET'
+    if (method === 'GET' && (address === FIRST_FRAME || address === 'https://media.example.test/last.png')) {
+      return new Response(PNG, { status: 200, headers: { 'content-type': 'image/png', 'content-length': String(PNG.length) } })
+    }
+    if (method === 'GET' && address === 'https://media.example.test/ref.mp3') {
+      return new Response(TEST_MP3, { status: 200, headers: { 'content-type': 'audio/mpeg', 'content-length': String(TEST_MP3.length) } })
+    }
+    if (address.endsWith('/files/upload/presign')) return new Response(null, { status: 501 })
+    if (address.endsWith('/files/upload/stream')) {
+      const category = init.body.get('upload_path')
+      uploads.push(category)
+      return Response.json({
+        data: {
+          file_url: `https://hosted.example.test/${category}/${uploads.length}`,
+          expires_at: new Date(Date.now() + 30_000).toISOString(),
+        },
+      })
+    }
+    requests.push({
+      address,
+      method,
+      group: new Headers(init.headers).get('X-Omnimux-Group'),
+      body: init.body ? JSON.parse(init.body) : undefined,
+    })
+    if (method === 'POST' && address === `${GATEWAY_BASE}/videos`) {
+      return Response.json({ id: 'vid_h3_openai_1', object: 'video', status: 'queued' })
+    }
+    if (method === 'GET' && address === `${GATEWAY_BASE}/videos/vid_h3_openai_1`) {
+      return Response.json({ id: 'vid_h3_openai_1', object: 'video', status: 'completed', model: 'minimax-h3-video' })
+    }
+    if (method === 'GET' && address === `${GATEWAY_BASE}/videos/vid_h3_openai_1/content`) {
+      return new Response(mp4Bytes, { status: 200, headers: { 'content-type': 'video/mp4' } })
+    }
+    throw new Error(`Unexpected H3 request: ${method} ${address}`)
+  }
+
+  const dest = join(home, 'h3-dh.mp4')
+  const env = { OMNIMUX_API_KEY: KEY, OMNIMUX_BASE_URL: GATEWAY_BASE }
+  const dhResult = await executeOmnimuxVideo({
+    model: 'minimax-h3-video',
+    allowedGroups: ['minimax-h3-video-digital-human'],
+    operation: 'digital_human',
+    prompt: 'must be suppressed',
+    references: [
+      { type: 'image', role: 'reference', targetSlot: 'reference_image', pathOrUrl: localFace },
+      { type: 'audio', role: 'reference', targetSlot: 'reference_audio', pathOrUrl: localAudio },
+    ],
+    duration: 5,
+    aspectRatio: '9:16',
+    resolution: '768p',
+    wait: true,
+    dest,
+    fetcher,
+    env,
+  })
+  assert.equal(dhResult.mode, 'live')
+  assert.equal(dhResult.url, `${GATEWAY_BASE}/videos/vid_h3_openai_1/content`)
+  assert.deepEqual(await readFile(dest), mp4Bytes)
+  assert.deepEqual([...uploads].sort(), ['audios', 'photos'])
+  const dhPost = requests.find((r) => r.method === 'POST')
+  assert.equal(dhPost.address, `${GATEWAY_BASE}/videos`)
+  assert.equal(dhPost.group, 'minimax-h3-video-digital-human')
+  assert.equal(Object.hasOwn(dhPost.body, 'prompt'), false)
+  assert.equal(dhPost.body.operation, 'digital_human')
+  assert.equal(dhPost.body.aspect_ratio, '9:16')
+  assert.equal(dhPost.body.resolution, '768p')
+  assert.match(dhPost.body.metadata.ref_image_0, /^https:\/\/hosted\.example\.test\/photos\//)
+  assert.match(dhPost.body.metadata.ref_audio_0, /^https:\/\/hosted\.example\.test\/audios\//)
+  assert.equal(dhPost.body.metadata.audio_duration, 5)
+
+  await executeOmnimuxVideo({
+    model: 'minimax-h3-video',
+    allowedGroups: ['minimax-h3-video-first-last-frame'],
+    operation: 'first_last_frame',
+    prompt: 'frames',
+    references: [
+      { type: 'image', role: 'first_frame', mime: 'image/png', sizeBytes: PNG.length, pathOrUrl: FIRST_FRAME },
+      { type: 'image', role: 'last_frame', mime: 'image/png', sizeBytes: PNG.length, pathOrUrl: 'https://media.example.test/last.png' },
+    ],
+    duration: 5,
+    wait: false,
+    uploadLocalAssets: false,
+    dest: join(home, 'h3-flf.mp4'),
+    fetcher,
+    env,
+  })
+  const flfPost = requests.filter((r) => r.method === 'POST').at(-1)
+  assert.equal(flfPost.address, `${GATEWAY_BASE}/videos`)
+  assert.equal(flfPost.body.metadata.first_frame, FIRST_FRAME)
+  assert.equal(flfPost.body.metadata.last_frame, 'https://media.example.test/last.png')
+  assert.equal(flfPost.body.image_with_roles, undefined)
+
+  await executeOmnimuxVideo({
+    model: 'minimax-h3-video',
+    allowedGroups: ['default'],
+    operation: 'video_multi_ref',
+    prompt: 'audio ref',
+    references: [{ type: 'audio', role: 'reference', mime: 'audio/mpeg', sizeBytes: TEST_MP3.length, pathOrUrl: 'https://media.example.test/ref.mp3' }],
+    duration: 5,
+    aspectRatio: '16:9',
+    wait: false,
+    uploadLocalAssets: false,
+    dest: join(home, 'h3-audio.mp4'),
+    fetcher,
+    env,
+  })
+  const audioPost = requests.filter((r) => r.method === 'POST').at(-1)
+  assert.equal(audioPost.address, `${GATEWAY_BASE}/videos`)
+  assert.deepEqual(audioPost.body.metadata, { ref_audio_0: 'https://media.example.test/ref.mp3' })
+  assert.equal(audioPost.body.audio_urls, undefined)
+})
+
+test('wan-3.0 effective_video canonicalizes file/url document slots while preserving LLM pdf and audio file slots', () => {
+  const docOp = {
+    id: 'document_to_video',
+    modeKind: 'document_to_video',
+    gateway_protocol: 'video_generations',
+    executable: true,
+    inputs: [
+      { type: 'text', slot: 'prompt', required: true },
+      { type: 'file', slot: 'file', required: true },
+    ],
+    parameters: [{ name: 'duration', type: 'integer', minimum: 4, maximum: 30, step: 1 }],
+    output: { type: 'video', formats: ['mp4'] },
+  }
+  const webOp = {
+    id: 'webpage_to_video',
+    modeKind: 'webpage_to_video',
+    gateway_protocol: 'video_generations',
+    executable: true,
+    inputs: [
+      { type: 'text', slot: 'prompt', required: true },
+      { type: 'url', slot: 'url', required: true },
+    ],
+    parameters: [{ name: 'duration', type: 'integer', minimum: 4, maximum: 30, step: 1 }],
+    output: { type: 'video', formats: ['mp4'] },
+  }
+  const t2vOp = { ...operation('text_to_video', 'text_to_video', [], variant(5, '16:9', '720P')), gateway_protocol: 'video_generations' }
+  const payload = {
+    data: [
+      {
+        model_name: 'wan-3.0',
+        billing_mode: 'per_second',
+        model_price: 0.1,
+        enable_groups: ['wan-3.0-standard', 'wan-3.0-720p'],
+        contract: {
+          family: 'video',
+          schemaVersion: '2.0',
+          contractVersion: 'wan-v2',
+          operations: [
+            {
+              ...docOp,
+              inputs: [
+                { type: 'text', slot: 'prompt', required: true },
+                { type: 'document', slot: 'file_url', role: 'document', source: 'node_field', min: 1, max: 1, allowedMimes: ['application/pdf'], maxSizeMb: 20 },
+              ],
+            },
+            webOp,
+            t2vOp,
+          ],
+        },
+        effective_video: {
+          version: 'wan-eff-v1',
+          groups: {
+            'wan-3.0-standard': [t2vOp, docOp, webOp],
+            'wan-3.0-720p': [{ ...t2vOp, gateway_protocol: 'openai_video' }, { ...docOp, gateway_protocol: 'openai_video' }],
+          },
+        },
+      },
+      {
+        model_name: 'fixture-llm-doc',
+        billing_mode: 'per_token',
+        model_price: 0.001,
+        enable_groups: ['default'],
+        contract: {
+          family: 'llm',
+          schemaVersion: '2.0',
+          operations: [{
+            id: 'document_analyze',
+            executable: true,
+            inputs: [{ slot: 'prompt', type: 'text', required: true }, { slot: 'pdf', type: 'pdf', required: false }],
+            parameters: [],
+            output: { type: 'text' },
+          }],
+        },
+      },
+      {
+        model_name: 'fixture-asr-file',
+        billing_mode: 'per_second',
+        model_price: 0.001,
+        enable_groups: ['default'],
+        contract: {
+          family: 'audio',
+          schemaVersion: '2.0',
+          operations: [{
+            id: 'speech_to_text',
+            executable: true,
+            inputs: [{ slot: 'file', type: 'audio', required: true }],
+            parameters: [],
+            output: { type: 'text' },
+          }],
+        },
+      },
+    ],
+    usable_group: { 'wan-3.0-standard': 'Wan 3.0 标准档', 'wan-3.0-720p': 'Wan 3.0 720p 档', default: '默认' },
+    group_ratio: { 'wan-3.0-standard': 1, 'wan-3.0-720p': 1, default: 1 },
+  }
+
+  const snapshot = snapshotOf(payload)
+  const catalog = buildModelCatalog({ snapshot, env: {} })
+  const wan = catalog.video.find((m) => m.id === 'wan-3.0')
+  const stdGroup = wan.channelGroups.find((g) => g.id === 'wan-3.0-standard')
+  assert.deepEqual(stdGroup.effectiveOperations.map((o) => o.id), ['text_to_video', 'document_to_video', 'webpage_to_video'])
+  const stdDoc = stdGroup.effectiveOperations.find((o) => o.id === 'document_to_video')
+  assert.deepEqual(stdDoc.inputs[1], {
+    slot: 'file_url',
+    type: 'document',
+    role: 'document',
+    source: 'node_field',
+    min: 1,
+    max: 1,
+    valueSources: ['local_field', 'upstream_output'],
+    allowedMimes: ['application/pdf'],
+    maxSizeMb: 20,
+  })
+  const stdWeb = stdGroup.effectiveOperations.find((o) => o.id === 'webpage_to_video')
+  assert.equal(stdWeb.inputs[1].slot, 'link_url')
+  assert.equal(stdWeb.inputs[1].role, 'webpage')
+  assert.equal(stdWeb.inputs[1].source, 'node_field')
+
+  const oaiGroup = wan.channelGroups.find((g) => g.id === 'wan-3.0-720p')
+  assert.deepEqual(oaiGroup.effectiveOperations.map((o) => o.id), ['text_to_video'], 'openai_video must fail-close document_to_video')
+
+  const llmDocSlot = catalog.models.find((m) => m.id === 'fixture-llm-doc').operations[0].inputs.find((i) => i.type === 'document')
+  assert.equal(llmDocSlot.slot, 'pdf', 'LLM pdf slot name must remain untouched')
+  const asrFileSlot = catalog.models.find((m) => m.id === 'fixture-asr-file').operations[0].inputs[0]
+  assert.equal(asrFileSlot.slot, 'file', 'non-document file slot name must remain untouched')
+
+  const docPlan = validate(snapshot, {
+    model: 'wan-3.0',
+    group: 'wan-3.0-standard',
+    operation: 'document_to_video',
+    duration: 5,
+    fileUrl: 'https://media.example.test/brief.pdf',
+    assetMeta: { 'https://media.example.test/brief.pdf': { mime: 'application/pdf', sizeBytes: 1024 } },
+    assets: [],
+  })
+  assert.equal(docPlan.ok, true, docPlan.message)
+  assert.equal(docPlan.vendorPayload.file_url, 'https://media.example.test/brief.pdf')
+
+  const webPlan = validate(snapshot, {
+    model: 'wan-3.0',
+    group: 'wan-3.0-standard',
+    operation: 'webpage_to_video',
+    duration: 5,
+    linkUrl: 'https://media.example.test/page',
+    assets: [],
+  })
+  assert.equal(webPlan.ok, true, webPlan.message)
+  assert.equal(webPlan.vendorPayload.link_url, 'https://media.example.test/page')
 })

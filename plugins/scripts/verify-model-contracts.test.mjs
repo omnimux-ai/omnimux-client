@@ -15,7 +15,9 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { verifyGatewayMembership } from './verify-model-contracts.mjs';
+import { verifyGatewayMembership, verifyProjectedOptionLabels } from './verify-model-contracts.mjs';
+import { buildModelCatalog } from '../plugins/omnimux/src/catalog/list.js';
+import { readBundledSnapshot } from '../plugins/omnimux/src/catalog/cloud/bundled.js';
 
 /** Contract index stub: two listed models, one of which the snapshot sells. */
 function fixtureIndex() {
@@ -195,4 +197,86 @@ test('real repository data: the shipped snapshot reconciles with the contract in
     !report.missingContract.includes('whisper-1'),
     'an exempted model must never be reported as missing a call contract',
   );
+});
+
+test('real repository data: all projected gateway options expose non-empty labels', () => {
+  const bundled = readBundledSnapshot();
+  assert.ok(bundled?.snapshot, 'bundled snapshot must be readable');
+  const catalog = buildModelCatalog({ snapshot: bundled.snapshot });
+  const issues = verifyProjectedOptionLabels(catalog);
+  assert.deepEqual(issues, []);
+});
+
+test('falsification D: projected option missing or blank label turns verifyProjectedOptionLabels red', () => {
+  const missingLabelCatalog = {
+    models: [
+      {
+        id: 'synthetic-video',
+        managementGroup: 'video',
+        parameters: {
+          resolution: { options: [{ value: '720p' }] },
+        },
+        operations: [
+          {
+            id: 'text_to_video',
+            parameters: {
+              aspectRatio: { options: [{ value: '16:9', label: '   ' }] },
+            },
+          },
+        ],
+        channelGroups: [
+          {
+            id: 'eco',
+            effectiveOperations: [
+              {
+                id: 'first_frame',
+                parameters: {
+                  duration: { options: [{ value: 5 }] },
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  const issues = verifyProjectedOptionLabels(missingLabelCatalog);
+  assert.equal(issues.length, 3);
+  for (const issue of issues) {
+    assert.equal(issue.code, 'projected_option_label_missing');
+  }
+
+  const fixedCatalog = {
+    models: [
+      {
+        id: 'synthetic-video',
+        managementGroup: 'video',
+        parameters: {
+          resolution: { options: [{ value: '720p', label: '720p' }] },
+        },
+        operations: [
+          {
+            id: 'text_to_video',
+            parameters: {
+              aspectRatio: { options: [{ value: '16:9', label: '16:9' }] },
+            },
+          },
+        ],
+        channelGroups: [
+          {
+            id: 'eco',
+            effectiveOperations: [
+              {
+                id: 'first_frame',
+                parameters: {
+                  duration: { options: [{ value: 5, label: '5s' }] },
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  assert.deepEqual(verifyProjectedOptionLabels(fixedCatalog), []);
 });

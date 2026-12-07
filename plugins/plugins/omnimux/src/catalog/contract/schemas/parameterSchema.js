@@ -256,6 +256,15 @@ function validateOptions(def, path, ctx, out) {
       );
       continue;
     }
+    if (isObjectItem && (typeof item.label !== 'string' || item.label.trim().length === 0)) {
+      out.push(
+        issue('parameter_options_invalid', `options[${i}].label must be a nonempty string at ${path}`, {
+          ...ctx,
+          path: `${path}.options[${i}].label`,
+        }),
+      );
+      continue;
+    }
     const key = valueKey(value, caseInsensitive);
     if (keys.has(key)) {
       out.push(
