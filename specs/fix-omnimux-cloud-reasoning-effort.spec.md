@@ -50,10 +50,10 @@
 
 ### 清洗网关 reasoningEfforts 并清理旧行残留档位
 
-- 输入范围：来自网关契约或本地配置的 `reasoningEfforts` 映射（缺失、空对象 `{}`、仅含 `off: null`、空字符串、未知键及合法组合）、以及 `shippedModels` 与 `hubText` 组合输入（覆盖 `seed-evolving`、`gemini-3.8-flash`、`gemini-4-neon`、`deepseek-flash`）。
-- 性质：`sanitizeReasoningEfforts` 剔除无效条目与空映射；`composeComposerModels` 在 `source: 'gateway'` 合同省略 `reasoningEfforts` 时清除 `shipped` 行旧 `reasoningEfforts`；`modelSupportsRequestReasoningEffort` 对无推理能力的模型拒绝显式 `'off'`；`isRouteReasoningCompatible` 仅当列表全员支持该档位时返回 `true`。
+- 输入范围：来自网关契约或本地配置的 `reasoningEfforts` 映射（缺失、`null`、空对象 `{}`、仅含 `off: null`、空字符串、未知键及合法组合）、以及 `shippedModels` 与 `hubText` 组合输入（覆盖 `seed-evolving`、`gemini-3.8-flash`、`gemini-4-neon`、`deepseek-flash`）。
+- 性质：`sanitizeReasoningEfforts` 剔除无效条目与空映射；`composeComposerModels` 在 `source: 'gateway'` 合同省略 `reasoningEfforts` 时清除 `shipped` 行旧 `reasoningEfforts`；`modelSupportsReasoningEffort` 对 `reasoningEfforts: null` 安全返回仅 `'off'` 而不抛 `TypeError`；`modelSupportsRequestReasoningEffort` 对无推理能力的模型拒绝显式 `'off'`；`isRouteReasoningCompatible` 仅当列表全员支持该档位时返回 `true`。
 - 属性用例：`plugins/plugins/omnimux/src/catalog/composer-list.test.js`
-- 撤回后失败：暂时撤回 `composer-list.js` 中 `sanitizeReasoningEfforts` 的过滤逻辑、`modelSupportsRequestReasoningEffort` 的无能力拒绝与 `composeComposerModels` 的旧 `reasoningEfforts` 清除分支后运行 `node --test plugins/plugins/omnimux/src/catalog/composer-list.test.js`，`actual: {} !== expected: undefined`、`actual: true !== expected: false`（`seed-evolving` 保留旧 `reasoningEfforts` 及 `modelSupportsRequestReasoningEffort(seedEvolving, 'off')` 误返回 `true`）业务断言失败。
+- 撤回后失败：暂时撤回 `composer-list.js` 中 `sanitizeReasoningEfforts` 的过滤逻辑、`!rawEfforts` 空值守卫、`modelSupportsRequestReasoningEffort` 的无能力拒绝与 `composeComposerModels` 的旧 `reasoningEfforts` 清除分支后运行 `node --test plugins/plugins/omnimux/src/catalog/composer-list.test.js`，`actual: {} !== expected: undefined`、`actual: true !== expected: false`（`seed-evolving` 保留旧 `reasoningEfforts` 及 `modelSupportsRequestReasoningEffort(seedEvolving, 'off')` 误返回 `true`）及 `TypeError: Cannot convert undefined or null to object`（`reasoningEfforts: null`）失败。
 - 恢复后通过：恢复 `composer-list.js` 修复后以同一命令重跑 `node --test plugins/plugins/omnimux/src/catalog/composer-list.test.js`，20/20 用例全部通过，退出码为 0。
 
 ### 升级 Profile 不兼容推理档位自愈（providers.omnimux.reasoning 与 agentDefaultModel）

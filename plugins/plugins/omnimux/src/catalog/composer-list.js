@@ -62,7 +62,7 @@ export function modelSupportsReasoningEffort(modelRow, effort) {
   if (!THINKING_LEVELS.has(level)) return false;
   const row = modelRow && typeof modelRow === 'object' ? /** @type {Record<string, unknown>} */ (modelRow) : null;
   const rawEfforts = row?.reasoningEfforts;
-  if (rawEfforts === undefined || rawEfforts === false || typeof rawEfforts !== 'object' || Array.isArray(rawEfforts)) {
+  if (!rawEfforts || rawEfforts === false || typeof rawEfforts !== 'object' || Array.isArray(rawEfforts)) {
     return level === 'off';
   }
   const efforts = /** @type {Record<string, unknown>} */ (rawEfforts);

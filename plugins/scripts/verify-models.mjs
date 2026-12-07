@@ -127,7 +127,8 @@ function extract(text) {
       const current = models[models.length - 1]
       const effortMatch = trimmed.match(/^([^:]+):\s*(.*)$/)
       if (effortMatch && current.reasoningEfforts) {
-        current.reasoningEfforts[unquote(effortMatch[1].trim())] = unquote(effortMatch[2].trim())
+        const rawWire = unquote(effortMatch[2].trim())
+        current.reasoningEfforts[unquote(effortMatch[1].trim())] = rawWire === '' ? null : rawWire
       }
     }
   }
