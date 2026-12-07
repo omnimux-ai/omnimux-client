@@ -294,10 +294,26 @@ describe('DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence', () => 
       },
       user: {
         providers: {
-          omnimux: {},
+          omnimux: {
+            reasoning: 'max',
+          },
         },
       },
       revision: 1,
+    }
+    const defaultModelState = {
+      provider: 'omnimux',
+      model: 'gemini-3.8-flash',
+      reasoningEffort: 'max',
+    }
+    const agentDefaultModel = {
+      currentSelection: () => ({ ...defaultModelState }),
+      saveSelection: async (next) => {
+        defaultModelState.provider = next.provider
+        defaultModelState.model = next.model
+        if (next.reasoningEffort === undefined) delete defaultModelState.reasoningEffort
+        else defaultModelState.reasoningEffort = next.reasoningEffort
+      },
     }
     const omnimuxState = {
       value: { composerHiddenModels: ['seed-evolving'] },
@@ -331,8 +347,13 @@ describe('DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence', () => 
       mutate: async (ns, ops) => {
         assert.equal(ns, 'llm-pi-ai')
         for (const op of ops) {
-          if (op.op === 'set' && op.path.join('.') === 'providers.omnimux.apiKeyEnv') {
+          const path = op.path.join('.')
+          if (op.op === 'set' && path === 'providers.omnimux.apiKeyEnv') {
             piAiState.user.providers.omnimux.apiKeyEnv = op.value
+          } else if (op.op === 'set' && path === 'providers.omnimux.models') {
+            piAiState.user.providers.omnimux.models = op.value
+          } else if (op.op === 'unset' && path === 'providers.omnimux.reasoning') {
+            delete piAiState.user.providers.omnimux.reasoning
           }
         }
         piAiState.revision += 1
@@ -387,6 +408,7 @@ describe('DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence', () => 
           if (name === 'settings') return settings
           if (name === 'credentials') return credentials
           if (name === 'webServer') return webServer
+          if (name === 'agentDefaultModel') return agentDefaultModel
           if (name === 'connection') return { requestRejection: () => undefined }
           return undefined
         },
@@ -408,6 +430,8 @@ describe('DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence', () => 
       // Composer list excluded seed-evolving (hidden) and gemini-4-argon (selectable: false)
       assert.deepEqual(afterBoot.providers.omnimux.models.map((row) => row.id), ['gemini-3.8-flash'])
       assert.equal(afterBoot.providers.omnimux.apiKeyEnv, 'OMNIMUX_CLOUD_API_KEY')
+      assert.equal(Object.hasOwn(afterBoot.providers.omnimux, 'reasoning'), false)
+      assert.equal(Object.hasOwn(defaultModelState, 'reasoningEffort'), false)
       assert.equal(credValues.get('OMNIMUX_CLOUD_API_KEY'), sampleKey)
       assert.deepEqual(afterBoot.providers['openai-codex'].models.map((row) => row.id), ['gpt-5.3-codex'])
       assert.equal(createCalls, 0)

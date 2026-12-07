@@ -14,12 +14,14 @@
 //   2. Expert whitelist (always runs): every id in CHAT_MODELS must appear on
 //      the patch model list. The one-shot tool cannot name a model the chat
 //      adapter does not advertise.
-//   3. Reasoning declaration (always runs): every patch model must declare
-//      `reasoningEfforts` that includes `max`, and the omnimux route must set
-//      `reasoning: max`. The composer hides the effort pane when that field is
-//      absent; a missing `max` would leave the route default unset on that row.
-//      Levels themselves follow the measured gateway matrix in
-//      docs/evidence/omnimux-reasoning-2026-08-20.md.
+//   3. Reasoning declaration (always runs): `providers.omnimux` must NOT set a
+//      route-level `reasoning` default, because OmniMux Cloud serves
+//      heterogeneous streaming text models whose supported effort intersection
+//      is empty (e.g. `seed-evolving` has no reasoning levels, while
+//      `gemini-3.8-flash` offers `low`/`medium`/`high`). Each patch model's
+//      `reasoningEfforts` must align exactly with the bundled gateway snapshot
+//      contract (`pricing.json`) — never inventing unsupported levels such as
+//      `max`.
 //   4. Shipped-snapshot existence (always runs, offline): every declared model
 //      id must be sold by the bundled gateway snapshot
 //      (plugins/omnimux/src/catalog/cloud/bundled/pricing.json), the same floor
@@ -174,15 +176,31 @@ if (!read.snapshot) {
   process.stderr.write(`verify-models: bundled gateway snapshot is unusable (${read.code ?? 'unknown'})\n`)
   process.exit(1)
 }
-const onShippedSnapshot = new Set(usableSnapshotModels(read.snapshot).keys())
+const snapshotModels = usableSnapshotModels(read.snapshot)
+const onShippedSnapshot = new Set(snapshotModels.keys())
+
+function stableEfforts(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const entries = Object.entries(value)
+    .filter(([, wire]) => wire === null || typeof wire === 'string')
+    .sort(([a], [b]) => a.localeCompare(b))
+  return entries.length > 0 ? Object.fromEntries(entries) : null
+}
 
 const mismatches = modalityMismatches(models, CHAT_MODELS)
 const patchIds = new Set(models.map((model) => model.id))
 const whitelistMissing = CHAT_MODELS.filter((row) => !patchIds.has(row.id)).map((row) => row.id)
-const reasoningMissing = models
-  .filter((model) => model.reasoningEfforts == null || !Object.prototype.hasOwnProperty.call(model.reasoningEfforts, 'max'))
-  .map((model) => model.id)
-const reasoningDefaultWrong = reasoning === 'max' ? [] : [reasoning]
+const reasoningContractMismatches = []
+for (const model of models) {
+  const snapshotRow = snapshotModels.get(model.id)
+  if (!snapshotRow) continue
+  const expected = stableEfforts(snapshotRow.contract?.reasoning_efforts)
+  const declared = stableEfforts(model.reasoningEfforts)
+  if (JSON.stringify(expected) !== JSON.stringify(declared)) {
+    reasoningContractMismatches.push({ id: model.id, declared, expected })
+  }
+}
+const reasoningDefaultWrong = reasoning === null ? [] : [reasoning]
 
 const table = models.map((model) => ({
   id: model.id,
@@ -204,7 +222,7 @@ process.stdout.write(`${JSON.stringify({
   missing,
   modalityMismatches: mismatches,
   whitelistMissing,
-  reasoningMissing,
+  reasoningContractMismatches,
   reasoningDefaultWrong,
   existence: 'bundled-snapshot',
   snapshotPath: relative(root, read.path).split('\\').join('/'),
@@ -213,8 +231,8 @@ process.stdout.write(`${JSON.stringify({
   checkedAt: new Date().toISOString(),
 })}\n`)
 
-if (missing.length > 0 || mismatches.length > 0 || whitelistMissing.length > 0 || reasoningMissing.length > 0 || reasoningDefaultWrong.length > 0) {
-  process.stderr.write(`verify-models: not in the shipped snapshot (${missing.join(', ')}); modality mismatch (${mismatches.map((row) => row.id).join(', ')}); whitelist not on patch (${whitelistMissing.join(', ')}); missing reasoning max (${reasoningMissing.join(', ')}); route reasoning (${reasoning})\n`)
+if (missing.length > 0 || mismatches.length > 0 || whitelistMissing.length > 0 || reasoningContractMismatches.length > 0 || reasoningDefaultWrong.length > 0) {
+  process.stderr.write(`verify-models: not in the shipped snapshot (${missing.join(', ')}); modality mismatch (${mismatches.map((row) => row.id).join(', ')}); whitelist not on patch (${whitelistMissing.join(', ')}); reasoning contract mismatch (${reasoningContractMismatches.map((row) => row.id).join(', ')}); unexpected route reasoning (${reasoning})\n`)
   process.exit(1)
 }
 process.stderr.write('verify-models: ok (offline, no credential, no network; existence = bundled gateway snapshot; modality + whitelist + reasoning)\n')

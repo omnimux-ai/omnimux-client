@@ -509,6 +509,7 @@ export function apply(ctx, config = {}) {
   const composerSync = createComposerListSync({
     getSettings: () => (typeof ctx.get === 'function' ? ctx.get('settings') : undefined),
     getConfigEditor,
+    getAgentDefaultModel: () => (typeof ctx.get === 'function' ? ctx.get('agentDefaultModel') : undefined),
     log: logHubSync,
   })
   let composerRetryTimer = null
