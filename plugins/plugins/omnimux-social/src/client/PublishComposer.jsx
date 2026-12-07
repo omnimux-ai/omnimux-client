@@ -1,11 +1,16 @@
 import { useMemo, useRef, useState } from 'react'
-import { Button, DropdownSelect, InputField } from 'dsh-ui-kit'
+import { Button, DropdownSelect, IconCloseOutline16, IconPlusOutline16, InputField, SearchField } from 'dsh-ui-kit'
 import { hasDesktopFilePicker, requestFilePicker } from 'dsh-ui-kit/native-file-picker'
 import { api } from './api.js'
-import { PlatformGlyph, SOCIAL_PLATFORMS } from './platforms.js'
+import { resolvePlatformInfo } from './platforms.js'
 import { formatFileSize, normalizeTagInput, resolvePlatformCapabilitiesForMode } from './publish-capabilities.js'
-import { PublishAccountPicker } from './PublishAccountPicker.jsx'
-import { PublishPreviewCard } from './PublishPreviewCard.jsx'
+import { PublishAccountAvatar, resolveAccountDisplayName, resolveAccountLoginStatus } from './PublishAccountPicker.jsx'
+import {
+  isAuthAlertAccount,
+  resolveAccountEffectiveDraft,
+  resolveBatchCapabilities,
+  validateAccountDraft,
+} from './publish-draft-state.js'
 
 const MODE_LABEL_KEY = {
   video: 'pubModeVideo',
@@ -39,19 +44,40 @@ function UploadCloudGlyph() {
   )
 }
 
-function CloseGlyph({ size = 12 }) {
+function LayersGlyph() {
   return (
     <svg
-      width={size}
-      height={size}
-      viewBox="0 0 12 12"
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="2" y="2.5" width="12" height="4.2" rx="1" />
+      <rect x="2" y="9.3" width="12" height="4.2" rx="1" />
+    </svg>
+  )
+}
+
+function AlertCircleGlyph() {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"
       strokeWidth="1.5"
       strokeLinecap="round"
+      strokeLinejoin="round"
       aria-hidden="true"
     >
-      <path d="M3 3l6 6M9 3 3 9" />
+      <circle cx="8" cy="8" r="6" />
+      <path d="M8 5v3.5M8 11.2v.1" />
     </svg>
   )
 }
@@ -76,27 +102,22 @@ function ArrowGlyph({ direction = 'left' }) {
   )
 }
 
+/**
+ * Left-right split publish workspace:
+ * - Left: publish account rail with `+ 选择账号`, `批量设置`, search, and per-account selection/status.
+ * - Right: conditional login-health alert banner, batch/account-scoped publish fields, and sticky submission footer.
+ */
 export function PublishComposer({
-  accounts = [],
-  platform,
-  onPlatformChange,
-  selectedAccountIds = [],
-  onToggleAccount,
-  onSelectAllAccounts,
-  onClearAccounts,
-  mode,
-  onModeChange,
-  title,
-  onTitleChange,
-  caption,
-  onCaptionChange,
-  tags = [],
-  onTagsChange,
-  visibility,
-  onVisibilityChange,
-  headless,
-  onHeadlessChange,
-  mediaItems = [],
+  selectedAccounts = [],
+  activeEditorTarget = 'batch',
+  onSelectEditorTarget,
+  onOpenAccountDrawer,
+  onRemoveAccount,
+  batchDraft,
+  accountOverrides = {},
+  onUpdateActiveDraft,
+  onSyncBatchToAll,
+  onResetAccountOverride,
   onStageLocalPaths,
   onUploadWebFiles,
   onRemoveMediaItem,
@@ -104,6 +125,7 @@ export function PublishComposer({
   uploadingMedia = false,
   onNotify,
   onOpenAccounts,
+  onLaunchAccount,
   onCancel,
   onSaveDraft,
   onPublishNow,
@@ -116,47 +138,118 @@ export function PublishComposer({
   const composingRef = useRef(false)
   const [dragging, setDragging] = useState(false)
   const [tagDraft, setTagDraft] = useState('')
+  const [railQuery, setRailQuery] = useState('')
 
-  const capability = useMemo(
-    () => resolvePlatformCapabilitiesForMode(platform, mode),
-    [platform, mode],
+  const activeAccount = useMemo(
+    () => (activeEditorTarget && activeEditorTarget !== 'batch'
+      ? selectedAccounts.find((a) => a.id === activeEditorTarget) || null
+      : null),
+    [selectedAccounts, activeEditorTarget],
   )
 
-  const accountCounts = useMemo(() => {
-    const map = new Map()
-    for (const acc of accounts) {
-      if (acc.status === 'archived') continue
-      map.set(acc.platform, (map.get(acc.platform) || 0) + 1)
-    }
-    return map
-  }, [accounts])
+  const targetScope = activeAccount ? activeAccount.id : 'batch'
 
-  const eligibleAccounts = useMemo(
-    () => accounts.filter((a) => a.platform === platform && a.status !== 'archived'),
-    [accounts, platform],
+  const activeDraft = useMemo(
+    () => (activeAccount
+      ? resolveAccountEffectiveDraft(activeAccount, batchDraft, accountOverrides)
+      : batchDraft),
+    [activeAccount, batchDraft, accountOverrides],
   )
 
-  const selectedAccounts = useMemo(
-    () => eligibleAccounts.filter((a) => selectedAccountIds.includes(a.id)),
-    [eligibleAccounts, selectedAccountIds],
+  const batchCap = useMemo(
+    () => resolveBatchCapabilities(selectedAccounts, activeDraft.mode),
+    [selectedAccounts, activeDraft.mode],
   )
+
+  const activeAccountCap = useMemo(
+    () => (activeAccount
+      ? resolvePlatformCapabilitiesForMode(activeAccount.platform, activeDraft.mode)
+      : null),
+    [activeAccount, activeDraft.mode],
+  )
+
+  const visibleModes = activeAccountCap ? activeAccountCap.modes : batchCap.modes
+  const allowedVisibilities = activeAccountCap ? activeAccountCap.visibilities : batchCap.visibilities
+  const effectiveVisibility = allowedVisibilities.includes(activeDraft.visibility)
+    ? activeDraft.visibility
+    : (allowedVisibilities[0] || 'public')
 
   const visibilityOptions = useMemo(
-    () => capability.visibilities.map((v) => ({ value: v, label: t(VISIBILITY_LABEL_KEY[v] || 'pubVisPublic') })),
-    [capability.visibilities, t],
+    () => allowedVisibilities.map((v) => ({ value: v, label: t(VISIBILITY_LABEL_KEY[v] || 'pubVisPublic') })),
+    [allowedVisibilities, t],
   )
 
-  const acceptAttr = mode === 'video'
+  const titleMax = activeAccountCap ? activeAccountCap.titleMax : batchCap.strictestTitleMax
+  const titleText = String(activeDraft.title || '')
+  const captionText = String(activeDraft.caption || '')
+  const tagsList = Array.isArray(activeDraft.tags) ? activeDraft.tags : []
+  const mediaList = Array.isArray(activeDraft.mediaItems) ? activeDraft.mediaItems : []
+  const headless = activeDraft.headless !== false
+
+  const titleCountText = titleMax
+    ? `${titleText.length} / ${titleMax}`
+    : `${titleText.length} ${t('pubCharsUnit')}`
+  const titleOverLimit = Boolean(titleMax && titleText.length > titleMax)
+  const titleNearLimit = Boolean(titleMax && !titleOverLimit && titleText.length >= titleMax - 2)
+
+  const filteredRailAccounts = useMemo(() => {
+    const q = railQuery.trim().toLowerCase()
+    if (!q) return selectedAccounts
+    return selectedAccounts.filter((acc) => {
+      const name = resolveAccountDisplayName(acc, t).toLowerCase()
+      const handle = String(acc.handle || '').toLowerCase()
+      const plat = resolvePlatformInfo(acc.platform).label.toLowerCase()
+      return name.includes(q) || handle.includes(q) || plat.includes(q)
+    })
+  }, [selectedAccounts, railQuery, t])
+
+  const accountValidations = useMemo(() => {
+    const map = new Map()
+    for (const acc of selectedAccounts) {
+      const eff = resolveAccountEffectiveDraft(acc, batchDraft, accountOverrides)
+      map.set(acc.id, { effective: eff, validation: validateAccountDraft(acc, eff) })
+    }
+    return map
+  }, [selectedAccounts, batchDraft, accountOverrides])
+
+  const invalidConstraintAccount = useMemo(
+    () => selectedAccounts.find((acc) => {
+      const entry = accountValidations.get(acc.id)
+      return entry && (entry.validation.issues.includes('mode_incompatible') || entry.validation.issues.includes('title_over_limit'))
+    }) || null,
+    [selectedAccounts, accountValidations],
+  )
+
+  const missingContentEverywhere = useMemo(
+    () => selectedAccounts.some((acc) => accountValidations.get(acc.id)?.validation.issues.includes('missing_content')),
+    [selectedAccounts, accountValidations],
+  )
+
+  const hasAnyOverrides = useMemo(
+    () => Object.keys(accountOverrides || {}).some((id) => selectedAccounts.some((a) => a.id === id) && Object.keys(accountOverrides[id] || {}).length > 0),
+    [accountOverrides, selectedAccounts],
+  )
+
+  const authWarnAccounts = useMemo(
+    () => selectedAccounts.filter(isAuthAlertAccount),
+    [selectedAccounts],
+  )
+
+  const singleLaunchableWarnAccount = authWarnAccounts.length === 1 && authWarnAccounts[0]?.profileId
+    ? authWarnAccounts[0]
+    : null
+
+  const acceptAttr = activeDraft.mode === 'video'
     ? 'video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,.m4v'
     : 'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp'
 
   const triggerMediaPicker = async () => {
     if (hasDesktopFilePicker()) {
-      const extensions = mode === 'video' ? ['mp4', 'mov', 'webm', 'm4v'] : ['jpg', 'jpeg', 'png', 'webp']
+      const extensions = activeDraft.mode === 'video' ? ['mp4', 'mov', 'webm', 'm4v'] : ['jpg', 'jpeg', 'png', 'webp']
       const res = await requestFilePicker(
         {
           kind: 'file',
-          multiple: mode !== 'video',
+          multiple: activeDraft.mode !== 'video',
           extensions,
           prompt: t('pubPickMedia'),
         },
@@ -172,7 +265,7 @@ export function PublishComposer({
           ? [res.body.path]
           : []
       if (paths.length > 0 && typeof onStageLocalPaths === 'function') {
-        await onStageLocalPaths(paths)
+        await onStageLocalPaths(paths, targetScope, activeDraft.mode)
       }
       return
     }
@@ -180,418 +273,545 @@ export function PublishComposer({
   }
 
   const commitTagDraft = (rawText) => {
-    const next = normalizeTagInput(rawText, tags)
-    if (next.length !== tags.length) onTagsChange(next)
+    const next = normalizeTagInput(rawText, tagsList)
+    if (next.length !== tagsList.length) onUpdateActiveDraft({ tags: next }, targetScope)
     setTagDraft('')
   }
 
-  const titleCountText = capability.titleMax
-    ? `${title.length} / ${capability.titleMax}`
-    : `${title.length} ${t('pubCharsUnit')}`
-  const titleOverLimit = Boolean(capability.titleMax && title.length > capability.titleMax)
-  const titleNearLimit = Boolean(capability.titleMax && !titleOverLimit && title.length >= capability.titleMax - 2)
-
   const readinessHint = uploadingMedia
     ? t('pubUploadingHint')
-    : selectedAccountIds.length === 0
+    : selectedAccounts.length === 0
       ? t('pubNeedAccountHint')
-      : (!title.trim() && !caption.trim())
-          ? t('pubNeedContentHint')
-          : titleOverLimit
-            ? t('pubTitleTooLongHint')
-            : ''
+      : titleOverLimit
+        ? t('pubTitleTooLongHint')
+        : invalidConstraintAccount
+          ? t('pubNeedFixAccountsHint')
+          : missingContentEverywhere
+            ? t('pubNeedContentHint')
+            : t('pubSubmitReadyCount').replace('{n}', String(selectedAccounts.length))
 
   return (
     <div className="omnimux-social-pub-workbench">
-      <div className="omnimux-social-card omnimux-social-pub-form">
-        {/* Platform Selector */}
-        <div className="omnimux-social-field-group">
-          <div className="omnimux-social-platform-bar" role="group" aria-label={t('fieldPlatform')}>
-            {SOCIAL_PLATFORMS.map((p) => {
-              const count = accountCounts.get(p.id) || 0
-              const active = p.id === platform
-              return (
-                <Button
-                  key={p.id}
-                  variant="ghost"
-                  size="sm"
-                  staticScale
-                  className="omnimux-social-platform-pill"
-                  data-platform-pill={p.id}
-                  data-active={active ? 'true' : 'false'}
-                  onClick={() => onPlatformChange(p.id)}
-                >
-                  <PlatformGlyph platform={p.id} size={13} />
-                  <span>{p.label}</span>
-                  {count > 0 && (
-                    <span className="omnimux-social-platform-count">{count}</span>
-                  )}
-                </Button>
-              )
-            })}
-          </div>
-        </div>
-
-        {/* Account Selection */}
-        <div className="omnimux-social-field-group">
-          <div className="omnimux-social-field-head">
-            <span className="omnimux-social-field-label">{t('pubFieldAccounts')}</span>
-            {eligibleAccounts.length > 1 && (
-              <div className="omnimux-social-row">
-                <span className="omnimux-social-char-count">
-                  {t('pubSelectedAccountsCount').replace('{n}', String(selectedAccounts.length))}
-                </span>
-                <Button variant="ghost" size="xs" onClick={onSelectAllAccounts}>
-                  {t('pubSelectAllAccounts')}
-                </Button>
-                <Button variant="ghost" size="xs" onClick={onClearAccounts}>
-                  {t('pubClearAccounts')}
-                </Button>
-              </div>
-            )}
-          </div>
-
-          {eligibleAccounts.length === 0 ? (
-            <div className="omnimux-social-inline-empty">
-              <span className="omnimux-social-subline">{t('pubNoPlatformAccounts')}</span>
-              {typeof onOpenAccounts === 'function' && (
-                <Button variant="outline" size="xs" onClick={onOpenAccounts}>
-                  {t('pubGoAccounts')}
-                </Button>
-              )}
-            </div>
-          ) : (
-            <PublishAccountPicker
-              accounts={eligibleAccounts}
-              selectedAccountIds={selectedAccountIds}
-              onToggleAccount={onToggleAccount}
-              t={t}
-            />
-          )}
-        </div>
-
-        {/* Content Type Segmented Switch */}
-        {capability.modes.length > 0 && (
-          <div className="omnimux-social-field-group">
-            <div className="omnimux-social-seg-group" role="group" aria-label={t('pubFieldMode')}>
-              {capability.modes.map((m) => (
-                <Button
-                  key={m}
-                  variant="ghost"
-                  size="xs"
-                  staticScale
-                  className="omnimux-social-seg-btn"
-                  data-mode-option={m}
-                  data-active={m === mode ? 'true' : 'false'}
-                  onClick={() => onModeChange(m)}
-                >
-                  {t(MODE_LABEL_KEY[m] || 'pubModeVideo')}
-                </Button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Media Upload Dropzone & Thumbnail Strip */}
-        {mode !== 'text' && (
-          <div className="omnimux-social-field-group">
-            <div
-              className="omnimux-social-dropzone"
-              data-dragging={dragging ? 'true' : 'false'}
-              role="button"
-              tabIndex={0}
-              aria-label={t('pubDropTitle')}
-              onClick={() => void triggerMediaPicker()}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault()
-                  void triggerMediaPicker()
-                }
-              }}
-              onDragOver={(e) => {
-                e.preventDefault()
-                setDragging(true)
-              }}
-              onDragLeave={() => setDragging(false)}
-              onDrop={(e) => {
-                e.preventDefault()
-                setDragging(false)
-                if (e.dataTransfer?.files?.length && typeof onUploadWebFiles === 'function') {
-                  void onUploadWebFiles(e.dataTransfer.files)
-                }
-              }}
-            >
-              <input
-                ref={fileInputRef}
-                type="file"
-                hidden
-                multiple={mode !== 'video'}
-                accept={acceptAttr}
-                aria-label={t('pubPickMedia')}
-                onChange={(e) => {
-                  const list = e.target.files
-                  if (list?.length && typeof onUploadWebFiles === 'function') {
-                    void onUploadWebFiles(list)
-                  }
-                  e.target.value = ''
-                }}
-              />
-              <div className="omnimux-social-dropzone-icon">
-                <UploadCloudGlyph />
-              </div>
-              <div className="omnimux-social-dropzone-copy">
-                <div className="omnimux-social-dropzone-title">
-                  {uploadingMedia ? t('pubUploadingMedia') : t('pubDropTitle')}
-                </div>
-                <div className="omnimux-social-subline">
-                  {mode === 'video' ? t('pubDropHintVideo') : t('pubDropHintImage')}
-                </div>
-              </div>
-            </div>
-
-            {mediaItems.length > 0 && (
-              <div className="omnimux-social-media-strip">
-                {mediaItems.map((item, idx) => {
-                  const thumbUrl = item.previewUrl || (item.sha256 ? api.publishMediaUrl(item.sha256) : '')
-                  return (
-                    <div key={item.sha256 || `${item.fileName}-${idx}`} className="omnimux-social-media-thumb">
-                      <div className="omnimux-social-media-thumb-stage">
-                        {item.kind === 'video' ? (
-                          <video src={thumbUrl} muted preload="metadata" className="omnimux-social-media-thumb-el" />
-                        ) : (
-                          <img src={thumbUrl} alt={item.fileName || item.sha256} className="omnimux-social-media-thumb-el" />
-                        )}
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          staticScale
-                          className="omnimux-social-media-thumb-remove"
-                          aria-label={t('pubRemoveMedia')}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            onRemoveMediaItem(idx)
-                          }}
-                        >
-                          <CloseGlyph size={10} />
-                        </Button>
-                      </div>
-                      <div className="omnimux-social-media-thumb-meta">
-                        <span className="omnimux-social-media-thumb-name" title={item.fileName || item.sha256}>
-                          {item.fileName || item.sha256?.slice(0, 12)}
-                        </span>
-                        <div className="omnimux-social-media-thumb-sub">
-                          <span>{formatFileSize(item.bytes)}</span>
-                          {mediaItems.length > 1 && (
-                            <span className="omnimux-social-media-arrows">
-                              <Button
-                                variant="ghost"
-                                size="xs"
-                                staticScale
-                                className="omnimux-social-mini-arrow"
-                                disabled={idx === 0}
-                                aria-label={t('pubMoveMediaLeft')}
-                                onClick={() => onMoveMediaItem(idx, -1)}
-                              >
-                                <ArrowGlyph direction="left" />
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="xs"
-                                staticScale
-                                className="omnimux-social-mini-arrow"
-                                disabled={idx === mediaItems.length - 1}
-                                aria-label={t('pubMoveMediaRight')}
-                                onClick={() => onMoveMediaItem(idx, 1)}
-                              >
-                                <ArrowGlyph direction="right" />
-                              </Button>
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Title with live counter */}
-        <div className="omnimux-social-field-group">
-          <div className="omnimux-social-field-head">
-            <label className="omnimux-social-field-label" htmlFor="omx-pub-title">{t('pubFieldTitle')}</label>
-            <span
-              className="omnimux-social-char-count"
-              data-warn={titleNearLimit ? 'true' : 'false'}
-              data-over={titleOverLimit ? 'true' : 'false'}
-            >
-              {titleCountText}
+      {/* Left Rail: Selected Publish Accounts */}
+      <aside className="omnimux-social-card omnimux-social-pub-accounts-rail" aria-label={t('pubRailTitle')}>
+        <div className="omnimux-social-pub-rail-head">
+          <div className="omnimux-social-pub-rail-meta">
+            <h2 className="omnimux-social-pub-rail-title">{t('pubRailTitle')}</h2>
+            <span className="omnimux-social-char-count">
+              {t('pubRailCount').replace('{n}', String(selectedAccounts.length))}
             </span>
           </div>
-          <InputField
-            id="omx-pub-title"
-            value={title}
-            placeholder={t('pubTitlePlaceholder')}
-            onChange={(e) => onTitleChange(e.target.value)}
-            aria-label={t('pubFieldTitle')}
-          />
-        </div>
-
-        {/* Caption with live counter */}
-        <div className="omnimux-social-field-group">
-          <div className="omnimux-social-field-head">
-            <label className="omnimux-social-field-label" htmlFor="omx-pub-caption">{t('pubFieldCaption')}</label>
-            <span className="omnimux-social-char-count">{`${caption.length} ${t('pubCharsUnit')}`}</span>
-          </div>
-          <textarea
-            id="omx-pub-caption"
-            className="omnimux-social-textarea"
-            rows={4}
-            placeholder={t('pubCaptionPlaceholder')}
-            value={caption}
-            onChange={(e) => onCaptionChange(e.target.value)}
-          />
-        </div>
-
-        {/* Interactive Tag Chips */}
-        <div className="omnimux-social-field-group">
-          <div className="omnimux-social-field-head">
-            <label className="omnimux-social-field-label" htmlFor="omx-pub-tags-input">{t('pubFieldTags')}</label>
-            <span className="omnimux-social-char-count">{`${tags.length} ${t('pubTagsCountUnit')}`}</span>
-          </div>
-          <div
-            className="omnimux-social-tag-box"
-            onClick={() => tagInputRef.current?.focus()}
+          <Button
+            variant="outline"
+            size="sm"
+            leadingIcon={<IconPlusOutline16 size={14} />}
+            data-open-account-drawer="true"
+            onClick={onOpenAccountDrawer}
           >
-            {tags.map((tag, idx) => (
-              <span key={tag} className="omnimux-social-tag-chip">
-                <span>{`#${tag}`}</span>
+            {t('pubOpenAccountDrawer')}
+          </Button>
+        </div>
+
+        <Button
+          variant="ghost"
+          staticScale
+          className="omnimux-social-pub-batch-btn"
+          data-editor-target="batch"
+          data-active={activeEditorTarget === 'batch' ? 'true' : 'false'}
+          onClick={() => onSelectEditorTarget?.('batch')}
+        >
+          <LayersGlyph />
+          <span>{t('pubBatchSetup')}</span>
+        </Button>
+
+        {selectedAccounts.length > 0 && (
+          <SearchField
+            value={railQuery}
+            onValueChange={setRailQuery}
+            placeholder={t('pubRailSearchPlaceholder')}
+            aria-label={t('pubRailSearchPlaceholder')}
+            className="omnimux-social-search-full"
+          />
+        )}
+
+        <div className="omnimux-social-pub-rail-list">
+          {selectedAccounts.length === 0 ? (
+            <div className="omnimux-social-pub-rail-empty">
+              <div className="omnimux-social-card-title">{t('pubRailEmptyTitle')}</div>
+              <div className="omnimux-social-subline">{t('pubRailEmptyDesc')}</div>
+              <Button
+                variant="primary"
+                size="sm"
+                data-open-account-drawer="true"
+                onClick={onOpenAccountDrawer}
+              >
+                {t('pubOpenAccountDrawer')}
+              </Button>
+            </div>
+          ) : filteredRailAccounts.length === 0 ? (
+            <div className="omnimux-social-pub-rail-empty">
+              <div className="omnimux-social-subline">{t('pubDrawerEmptyTitle')}</div>
+              <Button variant="ghost" size="xs" onClick={() => setRailQuery('')}>
+                {t('pubDrawerClearFilter')}
+              </Button>
+            </div>
+          ) : (
+            filteredRailAccounts.map((acc) => {
+              const displayLabel = resolveAccountDisplayName(acc, t)
+              const entry = accountValidations.get(acc.id)
+              const loginMeta = resolveAccountLoginStatus(acc.loginState, t)
+              let dotTone = loginMeta.tone
+              let dotLabel = loginMeta.label
+              if (entry?.validation.issues.includes('mode_incompatible')) {
+                dotTone = 'error'
+                dotLabel = t('pubIssueModeIncompatible')
+              } else if (entry?.validation.issues.includes('title_over_limit')) {
+                dotTone = 'error'
+                dotLabel = t('pubIssueTitleTooLong')
+              }
+              const isActive = activeEditorTarget === acc.id
+              return (
+                <div
+                  key={acc.id}
+                  className="omnimux-social-pub-rail-item"
+                  data-rail-account-id={acc.id}
+                  data-active={isActive ? 'true' : 'false'}
+                >
+                  <Button
+                    variant="ghost"
+                    staticScale
+                    className="omnimux-social-pub-rail-select"
+                    aria-pressed={isActive}
+                    onClick={() => onSelectEditorTarget?.(acc.id)}
+                  >
+                    <PublishAccountAvatar account={acc} label={displayLabel} />
+                    <span className="omnimux-social-account-info">
+                      <span className="omnimux-social-pub-rail-name-row">
+                        <span className="omnimux-social-account-name" title={displayLabel}>
+                          {displayLabel}
+                        </span>
+                        {entry?.effective.hasOverride && (
+                          <span className="omnimux-social-pub-custom-tag">{t('pubCustomTag')}</span>
+                        )}
+                      </span>
+                      <span
+                        className="omnimux-social-status-dot omnimux-social-account-status"
+                        data-tone={dotTone}
+                      >
+                        <span className="omnimux-social-dot" aria-hidden="true" />
+                        <span>{dotLabel}</span>
+                      </span>
+                    </span>
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    staticScale
+                    className="omnimux-social-pub-rail-remove"
+                    data-remove-rail-account={acc.id}
+                    aria-label={`${t('pubRemoveAccount')} ${displayLabel}`}
+                    onClick={() => onRemoveAccount?.(acc.id)}
+                  >
+                    <IconCloseOutline16 size={12} />
+                  </Button>
+                </div>
+              )
+            })
+          )}
+        </div>
+      </aside>
+
+      {/* Right Column: Conditional Auth Alert Banner + Publish Form */}
+      <div className="omnimux-social-pub-form-col">
+        {authWarnAccounts.length > 0 && (
+          <div className="omnimux-social-pub-auth-alert" role="alert">
+            <div className="omnimux-social-pub-auth-copy">
+              <span className="omnimux-social-pub-auth-icon" aria-hidden="true">
+                <AlertCircleGlyph />
+              </span>
+              <div className="omnimux-social-pub-auth-text">
+                <div className="omnimux-social-pub-auth-title">
+                  {t('pubAuthAlertTitle').replace('{n}', String(authWarnAccounts.length))}
+                </div>
+                <div className="omnimux-social-subline">{t('pubAuthAlertDesc')}</div>
+              </div>
+            </div>
+            {singleLaunchableWarnAccount ? (
+              <Button
+                variant="outline"
+                size="sm"
+                loading={busyKey === `launch-acc:${singleLaunchableWarnAccount.id}`}
+                onClick={() => onLaunchAccount?.(singleLaunchableWarnAccount.id)}
+              >
+                {t('openBrowser')}
+              </Button>
+            ) : typeof onOpenAccounts === 'function' ? (
+              <Button variant="outline" size="sm" onClick={onOpenAccounts}>
+                {t('pubGoAccounts')}
+              </Button>
+            ) : null}
+          </div>
+        )}
+
+        <div className="omnimux-social-card omnimux-social-pub-form">
+          <div className="omnimux-social-pub-context-bar">
+            <div className="omnimux-social-row">
+              <span className="omnimux-social-card-title">
+                {activeAccount
+                  ? t('pubContextAccountTitle').replace('{name}', resolveAccountDisplayName(activeAccount, t))
+                  : t('pubBatchSetup')}
+              </span>
+              <span className="omnimux-social-subline">
+                {activeAccount
+                  ? resolvePlatformInfo(activeAccount.platform).label
+                  : t('pubContextBatchDesc').replace('{n}', String(selectedAccounts.length))}
+              </span>
+            </div>
+            <div className="omnimux-social-row">
+              {!activeAccount && hasAnyOverrides && (
+                <Button variant="ghost" size="xs" onClick={onSyncBatchToAll}>
+                  {t('pubSyncBatchToAll')}
+                </Button>
+              )}
+              {activeAccount && activeDraft.hasOverride && (
+                <Button variant="ghost" size="xs" onClick={() => onResetAccountOverride?.(activeAccount.id)}>
+                  {t('pubRestoreBatch')}
+                </Button>
+              )}
+              {activeAccount && (
+                <Button variant="ghost" size="xs" onClick={() => onSelectEditorTarget?.('batch')}>
+                  {t('pubBackToBatch')}
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {/* Content Type Segmented Switch */}
+          {visibleModes.length > 0 && (
+            <div className="omnimux-social-field-group">
+              <div className="omnimux-social-field-head">
+                <span className="omnimux-social-field-label">{t('pubFieldMode')}</span>
+              </div>
+              <div className="omnimux-social-seg-group" role="group" aria-label={t('pubFieldMode')}>
+                {visibleModes.map((m) => (
+                  <Button
+                    key={m}
+                    variant="ghost"
+                    size="xs"
+                    staticScale
+                    className="omnimux-social-seg-btn"
+                    data-mode-option={m}
+                    data-active={m === activeDraft.mode ? 'true' : 'false'}
+                    onClick={() => onUpdateActiveDraft({ mode: m }, targetScope)}
+                  >
+                    {t(MODE_LABEL_KEY[m] || 'pubModeVideo')}
+                  </Button>
+                ))}
+              </div>
+              {!activeAccount && batchCap.incompatibleModeAccounts.length > 0 && (
+                <span className="omnimux-social-pub-field-hint">
+                  {t('pubModeMismatchBatchHint').replace(
+                    '{platforms}',
+                    [...new Set(batchCap.incompatibleModeAccounts.map((a) => resolvePlatformInfo(a.platform).label))].join('、'),
+                  )}
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* Media Upload Dropzone & Thumbnail Strip */}
+          {activeDraft.mode !== 'text' && (
+            <div className="omnimux-social-field-group">
+              <div className="omnimux-social-field-head">
+                <span className="omnimux-social-field-label">{t('pubFieldMedia')}</span>
+                <Button variant="outline" size="xs" onClick={() => void triggerMediaPicker()}>
+                  {t('pubPickMedia')}
+                </Button>
+              </div>
+              <div
+                className="omnimux-social-dropzone"
+                data-dragging={dragging ? 'true' : 'false'}
+                role="button"
+                tabIndex={0}
+                aria-label={t('pubDropTitle')}
+                onClick={() => void triggerMediaPicker()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    void triggerMediaPicker()
+                  }
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault()
+                  setDragging(true)
+                }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  setDragging(false)
+                  if (e.dataTransfer?.files?.length && typeof onUploadWebFiles === 'function') {
+                    void onUploadWebFiles(e.dataTransfer.files, targetScope, activeDraft.mode)
+                  }
+                }}
+              >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  hidden
+                  multiple={activeDraft.mode !== 'video'}
+                  accept={acceptAttr}
+                  aria-label={t('pubPickMedia')}
+                  onChange={(e) => {
+                    const list = e.target.files
+                    if (list?.length && typeof onUploadWebFiles === 'function') {
+                      void onUploadWebFiles(list, targetScope, activeDraft.mode)
+                    }
+                    e.target.value = ''
+                  }}
+                />
+                <div className="omnimux-social-dropzone-icon">
+                  <UploadCloudGlyph />
+                </div>
+                <div className="omnimux-social-dropzone-copy">
+                  <div className="omnimux-social-dropzone-title">
+                    {uploadingMedia ? t('pubUploadingMedia') : t('pubDropTitle')}
+                  </div>
+                  <div className="omnimux-social-subline">
+                    {activeDraft.mode === 'video' ? t('pubDropHintVideo') : t('pubDropHintImage')}
+                  </div>
+                </div>
+              </div>
+
+              {mediaList.length > 0 && (
+                <div className="omnimux-social-media-strip">
+                  {mediaList.map((item, idx) => {
+                    const thumbUrl = item.previewUrl || (item.sha256 ? api.publishMediaUrl(item.sha256) : '')
+                    return (
+                      <div key={item.sha256 || `${item.fileName}-${idx}`} className="omnimux-social-media-thumb">
+                        <div className="omnimux-social-media-thumb-stage">
+                          {item.kind === 'video' ? (
+                            <video src={thumbUrl} muted preload="metadata" className="omnimux-social-media-thumb-el" />
+                          ) : (
+                            <img src={thumbUrl} alt={item.fileName || item.sha256} className="omnimux-social-media-thumb-el" />
+                          )}
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            staticScale
+                            className="omnimux-social-media-thumb-remove"
+                            aria-label={t('pubRemoveMedia')}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              onRemoveMediaItem?.(idx, targetScope)
+                            }}
+                          >
+                            <IconCloseOutline16 size={10} />
+                          </Button>
+                        </div>
+                        <div className="omnimux-social-media-thumb-meta">
+                          <span className="omnimux-social-media-thumb-name" title={item.fileName || item.sha256}>
+                            {item.fileName || item.sha256?.slice(0, 12)}
+                          </span>
+                          <div className="omnimux-social-media-thumb-sub">
+                            <span>{formatFileSize(item.bytes)}</span>
+                            {mediaList.length > 1 && (
+                              <span className="omnimux-social-media-arrows">
+                                <Button
+                                  variant="ghost"
+                                  size="xs"
+                                  staticScale
+                                  className="omnimux-social-mini-arrow"
+                                  disabled={idx === 0}
+                                  aria-label={t('pubMoveMediaLeft')}
+                                  onClick={() => onMoveMediaItem?.(idx, -1, targetScope)}
+                                >
+                                  <ArrowGlyph direction="left" />
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="xs"
+                                  staticScale
+                                  className="omnimux-social-mini-arrow"
+                                  disabled={idx === mediaList.length - 1}
+                                  aria-label={t('pubMoveMediaRight')}
+                                  onClick={() => onMoveMediaItem?.(idx, 1, targetScope)}
+                                >
+                                  <ArrowGlyph direction="right" />
+                                </Button>
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Title with live counter */}
+          <div className="omnimux-social-field-group">
+            <div className="omnimux-social-field-head">
+              <label className="omnimux-social-field-label" htmlFor="omx-pub-title">{t('pubFieldTitle')}</label>
+              <span
+                className="omnimux-social-char-count"
+                data-warn={titleNearLimit ? 'true' : 'false'}
+                data-over={titleOverLimit ? 'true' : 'false'}
+              >
+                {titleCountText}
+              </span>
+            </div>
+            <InputField
+              id="omx-pub-title"
+              value={titleText}
+              placeholder={t('pubTitlePlaceholder')}
+              onChange={(e) => onUpdateActiveDraft({ title: e.target.value }, targetScope)}
+              aria-label={t('pubFieldTitle')}
+            />
+          </div>
+
+          {/* Caption with live counter */}
+          <div className="omnimux-social-field-group">
+            <div className="omnimux-social-field-head">
+              <label className="omnimux-social-field-label" htmlFor="omx-pub-caption">{t('pubFieldCaption')}</label>
+              <span className="omnimux-social-char-count">{`${captionText.length} ${t('pubCharsUnit')}`}</span>
+            </div>
+            <textarea
+              id="omx-pub-caption"
+              className="omnimux-social-textarea"
+              rows={4}
+              placeholder={t('pubCaptionPlaceholder')}
+              value={captionText}
+              onChange={(e) => onUpdateActiveDraft({ caption: e.target.value }, targetScope)}
+            />
+          </div>
+
+          {/* Interactive Tag Chips */}
+          <div className="omnimux-social-field-group">
+            <div className="omnimux-social-field-head">
+              <label className="omnimux-social-field-label" htmlFor="omx-pub-tags-input">{t('pubFieldTags')}</label>
+              <span className="omnimux-social-char-count">{`${tagsList.length} ${t('pubTagsCountUnit')}`}</span>
+            </div>
+            <div
+              className="omnimux-social-tag-box"
+              onClick={() => tagInputRef.current?.focus()}
+            >
+              {tagsList.map((tag, idx) => (
+                <span key={tag} className="omnimux-social-tag-chip">
+                  <span>{`#${tag}`}</span>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    staticScale
+                    className="omnimux-social-tag-chip-del"
+                    aria-label={`${t('pubRemoveTag')} ${tag}`}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onUpdateActiveDraft({ tags: tagsList.filter((_, i) => i !== idx) }, targetScope)
+                    }}
+                  >
+                    <IconCloseOutline16 size={10} />
+                  </Button>
+                </span>
+              ))}
+              <input
+                ref={tagInputRef}
+                id="omx-pub-tags-input"
+                className="omnimux-social-tag-input"
+                placeholder={t('pubTagsPlaceholder')}
+                value={tagDraft}
+                onChange={(e) => setTagDraft(e.target.value)}
+                onCompositionStart={() => { composingRef.current = true }}
+                onCompositionEnd={() => { composingRef.current = false }}
+                onKeyDown={(e) => {
+                  if (composingRef.current || e.nativeEvent?.isComposing) return
+                  if (e.key === 'Enter' || e.key === ',' || e.key === '，') {
+                    e.preventDefault()
+                    commitTagDraft(tagDraft)
+                  } else if (e.key === 'Backspace' && !tagDraft && tagsList.length > 0) {
+                    onUpdateActiveDraft({ tags: tagsList.slice(0, -1) }, targetScope)
+                  }
+                }}
+                onBlur={() => {
+                  if (!composingRef.current && tagDraft.trim()) commitTagDraft(tagDraft)
+                }}
+                onPaste={(e) => {
+                  const pasted = e.clipboardData?.getData('text') || ''
+                  if (/[,，\n\r]/.test(pasted)) {
+                    e.preventDefault()
+                    commitTagDraft(`${tagDraft},${pasted}`)
+                  }
+                }}
+              />
+            </div>
+          </div>
+
+          {/* Publish Settings (flat two-column row) */}
+          <div className="omnimux-social-pub-settings-grid">
+            <div className="omnimux-social-field-group">
+              <div className="omnimux-social-field-head">
+                <span className="omnimux-social-field-label">{t('pubFieldVisibility')}</span>
+                {visibilityOptions.length === 1 && (
+                  <span className="omnimux-social-muted-tag">{t('pubMediaOnlyPublicHint')}</span>
+                )}
+              </div>
+              <DropdownSelect
+                value={effectiveVisibility}
+                options={visibilityOptions}
+                onChange={(nextVis) => onUpdateActiveDraft({ visibility: nextVis }, targetScope)}
+                aria-label={t('pubFieldVisibility')}
+              />
+            </div>
+
+            <div className="omnimux-social-field-group">
+              <span className="omnimux-social-field-label">{t('pubFieldHeadless')}</span>
+              <div className="omnimux-social-switch-row">
+                <span className="omnimux-social-switch-label">
+                  {headless ? t('pubHeadlessOn') : t('pubHeadlessOff')}
+                </span>
                 <Button
                   variant="ghost"
                   size="xs"
                   staticScale
-                  className="omnimux-social-tag-chip-del"
-                  aria-label={`${t('pubRemoveTag')} ${tag}`}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    onTagsChange(tags.filter((_, i) => i !== idx))
-                  }}
+                  className="omnimux-social-switch"
+                  role="switch"
+                  aria-checked={headless}
+                  aria-label={t('pubFieldHeadless')}
+                  onClick={() => onUpdateActiveDraft({ headless: !headless }, targetScope)}
                 >
-                  <CloseGlyph size={10} />
+                  <span className="omnimux-social-switch-thumb" />
                 </Button>
-              </span>
-            ))}
-            <input
-              ref={tagInputRef}
-              id="omx-pub-tags-input"
-              className="omnimux-social-tag-input"
-              placeholder={t('pubTagsPlaceholder')}
-              value={tagDraft}
-              onChange={(e) => setTagDraft(e.target.value)}
-              onCompositionStart={() => { composingRef.current = true }}
-              onCompositionEnd={() => { composingRef.current = false }}
-              onKeyDown={(e) => {
-                if (composingRef.current || e.nativeEvent?.isComposing) return
-                if (e.key === 'Enter' || e.key === ',' || e.key === '，') {
-                  e.preventDefault()
-                  commitTagDraft(tagDraft)
-                } else if (e.key === 'Backspace' && !tagDraft && tags.length > 0) {
-                  onTagsChange(tags.slice(0, -1))
-                }
-              }}
-              onBlur={() => {
-                if (!composingRef.current && tagDraft.trim()) commitTagDraft(tagDraft)
-              }}
-              onPaste={(e) => {
-                const pasted = e.clipboardData?.getData('text') || ''
-                if (/[,，\n\r]/.test(pasted)) {
-                  e.preventDefault()
-                  commitTagDraft(`${tagDraft},${pasted}`)
-                }
-              }}
-            />
-          </div>
-        </div>
-
-        {/* Publish Settings (flat two-column row) */}
-        <div className="omnimux-social-pub-settings-grid">
-          <div className="omnimux-social-field-group">
-            <div className="omnimux-social-field-head">
-              <span className="omnimux-social-field-label">{t('pubFieldVisibility')}</span>
-              {capability.visibilities.length === 1 && (
-                <span className="omnimux-social-muted-tag">{t('pubMediaOnlyPublicHint')}</span>
-              )}
+              </div>
             </div>
-            <DropdownSelect
-              value={visibility}
-              options={visibilityOptions}
-              onChange={onVisibilityChange}
-              aria-label={t('pubFieldVisibility')}
-            />
           </div>
 
-          <div className="omnimux-social-field-group">
-            <span className="omnimux-social-field-label">{t('pubFieldHeadless')}</span>
-            <div className="omnimux-social-switch-row">
-              <span className="omnimux-social-switch-label">
-                {headless ? t('pubHeadlessOn') : t('pubHeadlessOff')}
-              </span>
+          {/* Sticky Bottom Footer */}
+          <div className="omnimux-social-pub-footer">
+            <span className="omnimux-social-subline">{readinessHint}</span>
+            <div className="omnimux-social-row omnimux-social-row-end">
+              <Button variant="ghost" onClick={onCancel}>
+                {t('cancel')}
+              </Button>
               <Button
-                variant="ghost"
-                size="xs"
-                staticScale
-                className="omnimux-social-switch"
-                role="switch"
-                aria-checked={headless}
-                aria-label={t('pubFieldHeadless')}
-                onClick={() => onHeadlessChange(!headless)}
+                variant="secondary"
+                loading={busyKey === 'create-draft'}
+                disabled={!canSubmit}
+                onClick={onSaveDraft}
               >
-                <span className="omnimux-social-switch-thumb" />
+                {t('pubSubmitCreate')}
+              </Button>
+              <Button
+                variant="primary"
+                disabled={!canSubmit}
+                onClick={onPublishNow}
+              >
+                {t('pubNowBtn')}
               </Button>
             </div>
           </div>
         </div>
-
-        {/* Action Footer */}
-        <div className="omnimux-social-pub-footer">
-          <span className="omnimux-social-subline">{readinessHint}</span>
-          <div className="omnimux-social-row omnimux-social-row-end">
-            <Button variant="ghost" onClick={onCancel}>
-              {t('cancel')}
-            </Button>
-            <Button
-              variant="secondary"
-              loading={busyKey === 'create-draft'}
-              disabled={!canSubmit}
-              onClick={onSaveDraft}
-            >
-              {t('pubSubmitCreate')}
-            </Button>
-            <Button
-              variant="primary"
-              disabled={!canSubmit}
-              onClick={onPublishNow}
-            >
-              {t('pubNowBtn')}
-            </Button>
-          </div>
-        </div>
       </div>
-
-      <PublishPreviewCard
-        platform={platform}
-        mode={mode}
-        mediaItems={mediaItems}
-        title={title}
-        caption={caption}
-        tags={tags}
-        selectedAccounts={selectedAccounts}
-        visibilityLabel={t(VISIBILITY_LABEL_KEY[visibility] || 'pubVisPublic')}
-        headless={headless}
-        modeLabel={t(MODE_LABEL_KEY[mode] || 'pubModeVideo')}
-        t={t}
-      />
     </div>
   )
 }
