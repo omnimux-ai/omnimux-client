@@ -132,7 +132,6 @@ export function AccountCard({
   t,
   busyId,
   onSelect,
-  onToggleAgent,
   onLaunchBrowser,
   onStopBrowser,
   onProbeLogin,
@@ -304,24 +303,6 @@ export function AccountCard({
         onClick={(e) => e.stopPropagation()}
         onKeyDown={stopNestedKey}
       >
-        <div className="omnimux-social-inline-switch-wrap">
-          <Button
-            variant="ghost"
-            size="xs"
-            staticScale
-            className="omnimux-social-switch"
-            role="switch"
-            aria-checked={Boolean(account.agent_usable)}
-            aria-label={account.agent_usable ? t('agentUsableOn') : t('agentUsableOff')}
-            disabled={isBusy}
-            data-agent-toggle={account.id}
-            onClick={() => onToggleAgent(account, !account.agent_usable)}
-          >
-            <span className="omnimux-social-switch-thumb" />
-          </Button>
-          <span>{account.agent_usable ? t('agentUsableOn') : t('agentUsableOff')}</span>
-        </div>
-
         <div className="omnimux-social-acc-actions">
           <span className="omnimux-social-acc-launch-wrap">
             <Button

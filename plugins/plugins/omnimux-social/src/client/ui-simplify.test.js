@@ -286,8 +286,22 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       assert.ok(okCard && warnCard)
       assert.equal(okCard.textContent.includes(zh.consistencyPass), false, 'healthy card must hide redundant pass badge')
       assert.equal(okCard.textContent.includes(zh.probeLogin), false, 'card footer must drop redundant probe button')
-      assert.equal(okCard.querySelector('[role="switch"]')?.getAttribute('aria-checked'), 'true')
+      assert.equal(okCard.querySelector('[role="switch"]'), null, 'account card must not render agent toggle switch')
+      assert.equal(okCard.textContent.includes(zh.agentUsableOff), false, 'account card must hide Manual Only label')
+      assert.equal(okCard.textContent.includes(zh.agentUsableOn), false, 'account card must hide AI Allowed label')
       assert.ok(warnCard.textContent.includes(zh.consistencyWarn), 'non-pass card must still warn')
+
+      // Opening card opens drawer with AI pill switch enabled
+      await act(async () => { okCard.click() })
+      await flushUi()
+      const drawerSwitch = document.querySelector('[data-drawer-agent-toggle="acc_ok"]')
+      assert.ok(drawerSwitch, 'inspector drawer must render pill agent switch')
+      assert.equal(drawerSwitch.getAttribute('role'), 'switch')
+      assert.equal(drawerSwitch.classList.contains('omnimux-social-switch'), true)
+      assert.equal(drawerSwitch.getAttribute('aria-checked'), 'true')
+      const drawerClose = document.querySelector('[role="dialog"] button[aria-label]')
+      await act(async () => { drawerClose?.click() })
+      await flushUi()
 
       // Table mode merges platform into Account column
       const tableModeBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.includes(zh.viewTable))

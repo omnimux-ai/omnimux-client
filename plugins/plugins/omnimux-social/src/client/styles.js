@@ -1026,7 +1026,7 @@ export const STYLES = `
   font-size: 13px;
   color: var(--dsw-alias-label-primary);
 }
-.omnimux-social-stage .omnimux-social-switch {
+button.omnimux-social-switch[role="switch"] {
   position: relative;
   width: 36px;
   min-width: 36px;
@@ -1040,12 +1040,12 @@ export const STYLES = `
   flex-shrink: 0;
   transition: background 150ms ease, border-color 150ms ease;
 }
-.omnimux-social-stage .omnimux-social-switch:hover:not(:disabled):not([aria-disabled="true"]) {
+button.omnimux-social-switch[role="switch"]:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--dsw-alias-border-l4);
   border-color: var(--dsw-alias-border-l4);
 }
-.omnimux-social-stage .omnimux-social-switch[aria-checked="true"],
-.omnimux-social-stage .omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria-disabled="true"]) {
+button.omnimux-social-switch.omnimux-social-switch[aria-checked="true"],
+button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--dsw-alias-brand-primary);
   border-color: var(--dsw-alias-brand-primary);
 }
@@ -1273,6 +1273,7 @@ export const STYLES = `
 .omnimux-social-acc-foot {
   margin-top: auto;
   padding-top: 2px;
+  justify-content: flex-end;
 }
 .omnimux-social-acc-actions {
   display: inline-flex;

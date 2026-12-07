@@ -344,16 +344,20 @@ export function AccountInspectorDrawer({
         <div className="omnimux-social-drawer-section">
           <h3 className="omnimux-social-section-title">{t('inspectorSectionSecurity')}</h3>
           <div className="omnimux-social-toolbar-row">
-            <span className="omnimux-social-subline">{t('agentUsableOwnerNote')}</span>
+            <span className="omnimux-social-field-label">{t('agentUsableOn')}</span>
             <Button
-              variant={account.agent_usable ? 'primary' : 'outline'}
-              size="sm"
+              variant="ghost"
+              size="xs"
+              staticScale
+              className="omnimux-social-switch"
               role="switch"
               aria-checked={Boolean(account.agent_usable)}
+              aria-label={t('agentUsableOn')}
+              data-drawer-agent-toggle={account.id}
               disabled={busy}
               onClick={() => runAction(() => api.setAgentUsable(account.id, !account.agent_usable))}
             >
-              {account.agent_usable ? t('agentUsableOn') : t('agentUsableOff')}
+              <span className="omnimux-social-switch-thumb" />
             </Button>
           </div>
         </div>

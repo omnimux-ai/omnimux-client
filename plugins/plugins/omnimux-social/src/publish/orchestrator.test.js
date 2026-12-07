@@ -137,6 +137,7 @@ describe('PublishOrchestrator, MediaStore, and TikTokAdapter safety gates', () =
       handle: '@tt_studio',
       profileId: 'prof_tt',
       proxyId: 'px_us',
+      agent_usable: false,
     })
 
     // Agent caller is blocked when agent_usable is false
