@@ -209,3 +209,42 @@ test('agent mode rejects a non-official media model without touching any channel
     fetcher: async () => { calls++; return json({}) } })
   await assert.rejects(() => executeOmnimuxMedia('image', input), (error) => error instanceof OmnimuxError && error.code === 'omnimux-unconfigured'); assert.equal(calls, 0)
 })
+
+test('upstream vendor balance exhaustion maps to sanitized CHANNEL_UNAVAILABLE on HTTP 402 and enables multi-group failover', async (t) => {
+  const vendorBody = {
+    error: {
+      code: '',
+      message: '[token_id=12345] insufficient balance (current: 0.04 USD, required: 0.05 USD). Please top up to continue',
+      param: '',
+      type: 'apimart_error',
+    },
+  }
+  const singleGroupInput = inputFor(t, { fetcher: async () => json(vendorBody, 402) })
+  await assert.rejects(() => executeOmnimuxMedia('image', singleGroupInput), (error) => {
+    assert.ok(error instanceof OmnimuxError)
+    assert.equal(error.code, 'CHANNEL_UNAVAILABLE')
+    assert.equal(error.message, SAFE_CHANNEL_MESSAGE)
+    assert.doesNotMatch(`${error.stack}${JSON.stringify(error)}`, /apimart_error|token_id|12345|0\.04 USD/)
+    return true
+  })
+
+  let calls = 0
+  const multiGroupInput = inputFor(t, {
+    group: 'economy',
+    allowedGroups: ['economy', 'standard'],
+    runtime: {
+      execute: async () => {
+        if (++calls === 1) {
+          throw Object.assign(
+            new Error(`Adapter openai-compatible failed: ${JSON.stringify(vendorBody)}`),
+            { code: 'ADAPTER_FAILED' },
+          )
+        }
+        return output()
+      },
+    },
+  })
+  const result = await executeOmnimuxMedia('image', multiGroupInput)
+  assert.equal(result.mode, 'live')
+  assert.equal(calls, 2)
+})

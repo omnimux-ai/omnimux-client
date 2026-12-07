@@ -1,4 +1,10 @@
-import { classifyChannelFailure } from './channel-classifier.js'
+import {
+  CHANNEL_UNAVAILABLE_CODE,
+  SAFE_CHANNEL_MESSAGE,
+  classifyChannelFailure,
+  hasExplicitUserQuotaEvidence,
+  hasUpstreamChannelQuotaEvidence,
+} from './channel-classifier.js'
 
 export const QUOTA_EXCEEDED_CODE = 'quota-exceeded'
 export const SAFE_QUOTA_MESSAGE = '当前操作需要更多额度，充值后即可继续使用 OmniMux。'
@@ -15,8 +21,16 @@ const AUTH_CODES = new Set(['needs-omnimux'])
 function parseJson(value) {
   if (typeof value !== 'string') return value
   const text = value.trim()
-  if (!text || (text[0] !== '{' && text[0] !== '[')) return value
-  try { return JSON.parse(text) } catch { return value }
+  if (!text) return value
+  if (text[0] === '{' || text[0] === '[') {
+    try { return JSON.parse(text) } catch { return value }
+  }
+  const brace = text.indexOf('{')
+  const end = text.lastIndexOf('}')
+  if (brace > 0 && end > brace) {
+    try { return JSON.parse(text.slice(brace, end + 1)) } catch { return value }
+  }
+  return value
 }
 
 function walk(value, seen = new Set(), depth = 0) {
@@ -35,6 +49,8 @@ function walk(value, seen = new Set(), depth = 0) {
 }
 
 export function hasQuotaEvidence(value) {
+  if (hasExplicitUserQuotaEvidence(value)) return true
+  if (hasUpstreamChannelQuotaEvidence(value)) return false
   const parsed = parseJson(value)
   const inspect = (entry, seen = new Set(), depth = 0) => {
     if (entry == null || depth > 6) return false
@@ -65,14 +81,40 @@ function causeStatus(value, seen = new Set(), depth = 0) {
   return Number(value.status) || causeStatus(value.cause, seen, depth + 1) || causeStatus(value.error, seen, depth + 1)
 }
 
+function hasChannelUnavailableError(value, seen = new Set(), depth = 0) {
+  if (!value || typeof value !== 'object' || depth > 6 || seen.has(value)) return false
+  seen.add(value)
+  if (value instanceof Error && /** @type {Error & { code?: unknown }} */ (value).code === CHANNEL_UNAVAILABLE_CODE) {
+    return true
+  }
+  const rec = /** @type {{ cause?: unknown, error?: unknown }} */ (value)
+  return hasChannelUnavailableError(rec.cause, seen, depth + 1) || hasChannelUnavailableError(rec.error, seen, depth + 1)
+}
+
 export function classifyQuotaFailure({ status, body, data, error, cause, message, reason, code } = {}) {
   const numericStatus = Number(status) || causeStatus(error) || causeStatus(cause) || undefined
   const combined = { status: numericStatus, body, data, error, cause, message, reason, code }
-  const quota = numericStatus === 402 || hasQuotaEvidence(combined)
+  const explicitUserQuota = hasExplicitUserQuotaEvidence(combined)
+  const upstreamChannelQuota = !explicitUserQuota && (
+    hasUpstreamChannelQuotaEvidence(combined, { status: numericStatus })
+    || hasChannelUnavailableError(combined)
+  )
+  const quota = !upstreamChannelQuota && (numericStatus === 402 || hasQuotaEvidence(combined))
   const auth = numericStatus === 401
   if (auth) return { kind: 'needs-omnimux', code: 'needs-omnimux', message: '请先登录 OmniMux。', ...(numericStatus ? { status: numericStatus } : {}), retryable: false }
   if (!quota && walk(combined).some((part) => AUTH_CODES.has(part))) return { kind: 'needs-omnimux', code: 'needs-omnimux', message: '请先登录 OmniMux。', ...(numericStatus ? { status: numericStatus } : {}), retryable: false }
   if (quota) return { kind: 'quota-exceeded', code: QUOTA_EXCEEDED_CODE, message: SAFE_QUOTA_MESSAGE, ...(numericStatus ? { status: numericStatus } : {}), retryable: false }
+  if (upstreamChannelQuota) {
+    return {
+      kind: 'channel-unavailable',
+      code: CHANNEL_UNAVAILABLE_CODE,
+      message: SAFE_CHANNEL_MESSAGE,
+      userMessage: SAFE_CHANNEL_MESSAGE,
+      retryable: true,
+      hideFromPicker: true,
+      ...(numericStatus ? { status: numericStatus } : {}),
+    }
+  }
   const channel = classifyChannelFailure(combined)
   if (channel) return { ...channel, ...(numericStatus ? { status: numericStatus } : {}) }
   return { kind: 'other', code: typeof error?.code === 'string' ? error.code : 'omnimux-request-failed', message: safeMessage(message || error) || '请求失败。', ...(numericStatus ? { status: numericStatus } : {}), retryable: false }

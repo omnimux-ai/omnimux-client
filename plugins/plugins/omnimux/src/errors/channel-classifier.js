@@ -23,6 +23,150 @@ const GROUP_SWITCH_PATTERNS = [
 
 const ERROR_FIELDS = ['code', 'error', 'body', 'data', 'message', 'detail', 'details', 'cause', 'type']
 
+const EXPLICIT_USER_QUOTA_CODES = new Set(['QUOTA', 'quota-exceeded', 'insufficient_user_quota'])
+const EXPLICIT_USER_QUOTA_TEXT_RE = /预扣费额度失败|用户额度不足|insufficient[\s_-]+user[\s_-]+(?:quota|balance|credits?)/i
+
+const GATEWAY_OR_GENERIC_ERROR_TYPES = new Set([
+  'new_api_error',
+  'one_api_error',
+  'rix_api_error',
+  'omnimux_error',
+  'invalid_request_error',
+  'authentication_error',
+  'permission_error',
+  'rate_limit_error',
+  'billing_error',
+  'quota_error',
+  'insufficient_quota_error',
+  'insufficient_balance_error',
+  'payment_required_error',
+  'user_quota_error',
+  'quota_exceeded_error',
+  'api_error',
+  'server_error',
+  'tokens_error',
+  'token_error',
+  'internal_error',
+  'internal_server_error',
+  'service_unavailable_error',
+  'bad_request_error',
+  'not_found_error',
+  'timeout_error',
+  'validation_error',
+  'conflict_error',
+  'unknown_error',
+])
+
+const UPSTREAM_CHANNEL_ORIGIN_CODES = new Set([
+  'upstream_error',
+  'channel_error',
+  'provider_error',
+  'vendor_error',
+  'bad_response_status_code',
+  'do_request_failed',
+  'channel_quota_exceeded',
+  'upstream_quota_exceeded',
+  'upstream_insufficient_balance',
+  'provider_insufficient_balance',
+  'accountoverdueerror',
+  'arrearage',
+])
+
+const GENERIC_BALANCE_OR_QUOTA_RE = /insufficient[\s_-]+(?:quota|balance|credits?)|(?:quota|usage[\s_-]+limit)[\s_-]+(?:exceeded|exhausted|reached)|exceeded[\s_-]+current[\s_-]+quota|(?:balance|credits?)[\s_-]+(?:exhausted|depleted)|(?:arrears|arrearage|accountoverdueerror|欠费|余额不足)/i
+const UPSTREAM_ORIGIN_TEXT_RE = /\[token_id=\d+\]|bad response status code\s+\d+|\b(?:AccountOverdueError|Arrearage)\b|(?:upstream|provider|vendor|channel|relay|上游|渠道)[\s:_-]+.*?(?:insufficient[\s_-]+(?:quota|balance|credits?)|(?:quota|balance|credits?)[\s_-]+(?:exceeded|exhausted|depleted)|欠费|余额不足)/i
+
+function parseEmbeddedJson(value) {
+  if (typeof value !== 'string') return null
+  const text = value.trim()
+  if (!text) return null
+  if (text[0] === '{' || text[0] === '[') {
+    try { return JSON.parse(text) } catch { return null }
+  }
+  const brace = text.indexOf('{')
+  const end = text.lastIndexOf('}')
+  if (brace > 0 && end > brace) {
+    try { return JSON.parse(text.slice(brace, end + 1)) } catch { return null }
+  }
+  return null
+}
+
+function isUpstreamVendorErrorType(value) {
+  if (typeof value !== 'string') return false
+  const normalized = value.trim().toLowerCase()
+  if (!normalized || GATEWAY_OR_GENERIC_ERROR_TYPES.has(normalized)) return false
+  return /^(?:[a-z0-9][a-z0-9_-]*_error|upstream(?:[._-].+)?)$/.test(normalized)
+}
+
+function collectQuotaOriginSignals(value) {
+  const signals = { explicitUserQuota: false, upstreamOrigin: false, balanceOrQuota: false }
+  const seen = new Set()
+
+  function inspect(entry, depth = 0, parentKey = '') {
+    if (entry == null || depth > 8) return
+    if (typeof entry === 'string') {
+      if (parentKey !== 'reason' && EXPLICIT_USER_QUOTA_CODES.has(entry.trim())) signals.explicitUserQuota = true
+      if (EXPLICIT_USER_QUOTA_TEXT_RE.test(entry)) signals.explicitUserQuota = true
+      if (UPSTREAM_ORIGIN_TEXT_RE.test(entry)) signals.upstreamOrigin = true
+      if (GENERIC_BALANCE_OR_QUOTA_RE.test(entry)) signals.balanceOrQuota = true
+      const parsed = parseEmbeddedJson(entry)
+      if (parsed) inspect(parsed, depth + 1, parentKey)
+      return
+    }
+    if (typeof entry !== 'object' || seen.has(entry)) return
+    seen.add(entry)
+    if (Array.isArray(entry)) {
+      for (const item of entry) inspect(item, depth + 1, parentKey)
+      return
+    }
+    if (entry instanceof Error) {
+      if (EXPLICIT_USER_QUOTA_TEXT_RE.test(entry.message)) signals.explicitUserQuota = true
+      if (UPSTREAM_ORIGIN_TEXT_RE.test(entry.message)) signals.upstreamOrigin = true
+      if (GENERIC_BALANCE_OR_QUOTA_RE.test(entry.message)) signals.balanceOrQuota = true
+    }
+    const rec = /** @type {Record<string, unknown>} */ (entry)
+    if (isUpstreamVendorErrorType(rec.type)) signals.upstreamOrigin = true
+    if (typeof rec.code === 'string') {
+      const code = rec.code.trim()
+      if (parentKey !== 'reason' && EXPLICIT_USER_QUOTA_CODES.has(code)) signals.explicitUserQuota = true
+      if (UPSTREAM_CHANNEL_ORIGIN_CODES.has(code.toLowerCase())) signals.upstreamOrigin = true
+    }
+    for (const key of ERROR_FIELDS) {
+      if (!(key in rec)) continue
+      const child = rec[key]
+      if ((key === 'code' || key === 'error') && typeof child === 'string' && parentKey !== 'reason') {
+        if (EXPLICIT_USER_QUOTA_CODES.has(child.trim())) signals.explicitUserQuota = true
+      }
+      inspect(child, depth + 1, key)
+    }
+  }
+
+  inspect(value)
+  return signals
+}
+
+/**
+ * Whether an error carries explicit OmniMux user quota markers (which must
+ * never be downgraded to upstream channel unavailability).
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+export function hasExplicitUserQuotaEvidence(value) {
+  return collectQuotaOriginSignals(value).explicitUserQuota
+}
+
+/**
+ * Whether an error represents an upstream provider channel's own balance /
+ * quota exhaustion rather than the signed-in OmniMux user's account balance.
+ * @param {unknown} value
+ * @param {{ status?: number }} [options]
+ * @returns {boolean}
+ */
+export function hasUpstreamChannelQuotaEvidence(value, { status } = {}) {
+  const signals = collectQuotaOriginSignals(value)
+  if (signals.explicitUserQuota || !signals.upstreamOrigin) return false
+  return Number(status) === 402 || signals.balanceOrQuota
+}
+
 /**
  * Walk an error envelope for wording evidence. Never infers routing failure from
  * HTTP status alone.
@@ -36,7 +180,8 @@ function matchesEvidence(value, patterns, seen = new Set(), depth = 0) {
   if (value == null || depth > 8) return false
   if (typeof value === 'string') {
     if (value === CHANNEL_UNAVAILABLE_CODE || patterns.some((pattern) => pattern.test(value))) return true
-    try { return matchesEvidence(JSON.parse(value), patterns, seen, depth + 1) } catch { return false }
+    const parsed = parseEmbeddedJson(value)
+    return parsed ? matchesEvidence(parsed, patterns, seen, depth + 1) : false
   }
   if (typeof value !== 'object' || seen.has(value)) return false
   seen.add(value)
@@ -45,23 +190,25 @@ function matchesEvidence(value, patterns, seen = new Set(), depth = 0) {
 }
 
 /**
- * Inspect only error envelopes for an empty-channel-set failure.
+ * Inspect only error envelopes for an empty-channel-set or upstream channel
+ * balance exhaustion failure.
  * @param {unknown} value
  * @returns {boolean}
  */
 export function hasChannelEvidence(value) {
-  return matchesEvidence(value, CHANNEL_PATTERNS)
+  return matchesEvidence(value, CHANNEL_PATTERNS) || hasUpstreamChannelQuotaEvidence(value)
 }
 
 /**
  * Evidence that another channel group of a routing plan may still serve the
- * request: empty channel set, a group this key cannot access, or a model this
- * group does not serve. Still never inferred from HTTP status alone.
+ * request: empty channel set, upstream channel balance exhaustion, a group this
+ * key cannot access, or a model this group does not serve. Still never inferred
+ * from HTTP status alone.
  * @param {unknown} value
  * @returns {boolean}
  */
 export function hasGroupFailoverEvidence(value) {
-  return matchesEvidence(value, GROUP_SWITCH_PATTERNS)
+  return matchesEvidence(value, GROUP_SWITCH_PATTERNS) || hasUpstreamChannelQuotaEvidence(value)
 }
 
 /**
