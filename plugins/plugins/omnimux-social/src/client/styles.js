@@ -1778,6 +1778,11 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   border-radius: 1px;
   background: var(--dsw-alias-label-primary-foreground);
 }
+.omnimux-social-checkbox[aria-disabled="true"] {
+  opacity: 0.4;
+  cursor: not-allowed;
+  pointer-events: none;
+}
 .omnimux-social-acc-card[data-selected="true"] {
   border-color: var(--dsw-alias-brand-primary);
   background: var(--dsw-alias-card-fill-hover);
@@ -1849,6 +1854,43 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   background: var(--dsw-alias-border-l2);
   flex-shrink: 0;
 }
+.omnimux-social-pub-batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-height: 40px;
+  padding: 6px 12px;
+  border-radius: var(--dsw-radius-md);
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+}
+.omnimux-social-pub-batch-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.omnimux-social-pub-batch-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.omnimux-social-pub-batch-count {
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.omnimux-social-stage .omnimux-social-pub-batch-delete-btn {
+  color: var(--dsw-alias-state-error-primary);
+}
+.omnimux-social-stage .omnimux-social-pub-batch-delete-btn:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--dsw-alias-interactive-bg-hover-danger);
+  color: var(--dsw-alias-state-error-primary);
+}
 .omnimux-social-pub-list {
   width: 100%;
   box-sizing: border-box;
@@ -1865,6 +1907,16 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   align-items: center;
   gap: 10px;
   padding: 10px 14px;
+}
+.omnimux-social-pub-list[data-batch-mode="true"] .omnimux-social-pub-list-head,
+.omnimux-social-pub-list[data-batch-mode="true"] .omnimux-social-pub-row {
+  grid-template-columns: 28px minmax(170px, 2.5fr) minmax(96px, 1.1fr) minmax(108px, 1.3fr) minmax(108px, 1fr) minmax(110px, auto);
+}
+.omnimux-social-pub-check-col,
+.omnimux-social-pub-check-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .omnimux-social-pub-list-head {
   font-size: 11px;
@@ -1888,6 +1940,14 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
 }
 .omnimux-social-pub-row:hover {
   background: var(--dsw-alias-interactive-bg-hover);
+}
+.omnimux-social-pub-row[data-selected="true"],
+.omnimux-social-pub-row[data-selected="true"]:hover {
+  background: var(--dsw-alias-interactive-bg-active);
+}
+.omnimux-social-pub-row[data-locked="true"] {
+  cursor: not-allowed;
+  opacity: 0.72;
 }
 .omnimux-social-pub-row:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary));
@@ -2079,6 +2139,18 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
     gap: 8px;
     padding: 12px;
   }
+  .omnimux-social-pub-list[data-batch-mode="true"] .omnimux-social-pub-row {
+    grid-template-columns: 24px minmax(0, 1fr);
+    align-items: start;
+  }
+  .omnimux-social-pub-list[data-batch-mode="true"] .omnimux-social-pub-check-cell {
+    grid-column: 1;
+    grid-row: 1;
+    padding-top: 4px;
+  }
+  .omnimux-social-pub-list[data-batch-mode="true"] .omnimux-social-pub-row > :not(.omnimux-social-pub-check-cell) {
+    grid-column: 2;
+  }
   .omnimux-social-pub-actions-cell {
     justify-content: flex-start;
   }
@@ -2094,6 +2166,18 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
     grid-template-columns: minmax(0, 1fr);
     gap: 8px;
     padding: 12px;
+  }
+  .omnimux-social-pub-list[data-batch-mode="true"] .omnimux-social-pub-row {
+    grid-template-columns: 24px minmax(0, 1fr);
+    align-items: start;
+  }
+  .omnimux-social-pub-list[data-batch-mode="true"] .omnimux-social-pub-check-cell {
+    grid-column: 1;
+    grid-row: 1;
+    padding-top: 4px;
+  }
+  .omnimux-social-pub-list[data-batch-mode="true"] .omnimux-social-pub-row > :not(.omnimux-social-pub-check-cell) {
+    grid-column: 2;
   }
   .omnimux-social-pub-actions-cell {
     justify-content: flex-start;

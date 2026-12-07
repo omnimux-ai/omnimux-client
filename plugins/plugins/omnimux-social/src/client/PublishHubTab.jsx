@@ -4,6 +4,8 @@ import {
   DropdownSelect,
   EmptyState,
   FilterBar,
+  IconCloseOutline16,
+  IconTrashOutline16,
   InputField,
   ModalDialog,
   SearchField,
@@ -11,6 +13,7 @@ import {
 import { api } from './api.js'
 import { resolvePlatformInfo, SOCIAL_PLATFORMS } from './platforms.js'
 import { filterMediaForMode, getPlatformPublishCapability, isMediaCompatibleWithMode, resolvePlatformCapabilitiesForMode } from './publish-capabilities.js'
+import { SelectionCheckbox } from './AccountCard.jsx'
 import { resolveAccountDisplayName } from './PublishAccountPicker.jsx'
 import { PublishAccountSelectorDrawer } from './PublishAccountSelectorDrawer.jsx'
 import { PublishComposer } from './PublishComposer.jsx'
@@ -21,7 +24,7 @@ import {
   resolveBatchCapabilities,
   validateAccountDraft,
 } from './publish-draft-state.js'
-import { PublishRecordDrawer, PublishRecordList } from './PublishRecordList.jsx'
+import { isRecordDeleteLocked, PublishRecordDrawer, PublishRecordList } from './PublishRecordList.jsx'
 
 const VISIBILITY_LABEL_KEY = {
   public: 'pubVisPublic',
@@ -68,6 +71,10 @@ export function PublishHubTab({
   const [verifyReason, setVerifyReason] = useState('')
   const [deleteTargetId, setDeleteTargetId] = useState(null)
   const [selectedRecordId, setSelectedRecordId] = useState(null)
+  const [batchMode, setBatchMode] = useState(false)
+  const [batchSelectedIds, setBatchSelectedIds] = useState(() => new Set())
+  const [batchDeleteOpen, setBatchDeleteOpen] = useState(false)
+  const lastCheckedRecordIdRef = useRef(null)
 
   const activeAccounts = useMemo(
     () => accounts.filter((a) => a.status !== 'archived'),
@@ -407,6 +414,163 @@ export function PublishHubTab({
     { value: 'failed', label: t('pubStageFailed') },
   ]
 
+  const isBatchDeleting = busyKey === 'batch-delete-records'
+
+  const selectableRecords = useMemo(
+    () => filteredRecords.filter((rec) => !isRecordDeleteLocked(rec, inflightKeys)),
+    [filteredRecords, inflightKeys],
+  )
+
+  const selectableRecordIdSet = useMemo(
+    () => new Set(selectableRecords.map((rec) => rec.id)),
+    [selectableRecords],
+  )
+
+  const visibleBatchSelectedIds = useMemo(
+    () => [...batchSelectedIds].filter((id) => selectableRecordIdSet.has(id)),
+    [batchSelectedIds, selectableRecordIdSet],
+  )
+
+  const allSelectableSelected =
+    selectableRecords.length > 0 && visibleBatchSelectedIds.length === selectableRecords.length
+  const someSelectableSelected = visibleBatchSelectedIds.length > 0 && !allSelectableSelected
+
+  useEffect(() => {
+    setBatchSelectedIds((prev) => {
+      if (prev.size === 0) return prev
+      const next = new Set([...prev].filter((id) => selectableRecordIdSet.has(id)))
+      return next.size === prev.size ? prev : next
+    })
+  }, [selectableRecordIdSet])
+
+  useEffect(() => {
+    if (subTab !== 'records') {
+      setBatchMode(false)
+      setBatchSelectedIds(new Set())
+      setBatchDeleteOpen(false)
+      lastCheckedRecordIdRef.current = null
+    }
+  }, [subTab])
+
+  useEffect(() => {
+    if (batchMode && filteredRecords.length === 0 && !isBatchDeleting) {
+      setBatchMode(false)
+      setBatchSelectedIds(new Set())
+      setBatchDeleteOpen(false)
+      lastCheckedRecordIdRef.current = null
+    }
+  }, [batchMode, filteredRecords.length, isBatchDeleting])
+
+  useEffect(() => {
+    if (!batchMode || batchDeleteOpen || isBatchDeleting) return undefined
+    const onKeyDown = (e) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return
+      const activeEl = document.activeElement
+      if (
+        activeEl instanceof HTMLElement &&
+        (activeEl.tagName === 'INPUT' ||
+          activeEl.tagName === 'TEXTAREA' ||
+          activeEl.tagName === 'SELECT' ||
+          activeEl.isContentEditable)
+      ) {
+        return
+      }
+      setBatchMode(false)
+      setBatchSelectedIds(new Set())
+      lastCheckedRecordIdRef.current = null
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [batchMode, batchDeleteOpen, isBatchDeleting])
+
+  const enterBatchMode = () => {
+    if (filteredRecords.length === 0) return
+    setSelectedRecordId(null)
+    setBatchSelectedIds(new Set())
+    lastCheckedRecordIdRef.current = null
+    setBatchMode(true)
+  }
+
+  const exitBatchMode = () => {
+    if (isBatchDeleting) return
+    setBatchDeleteOpen(false)
+    setBatchSelectedIds(new Set())
+    lastCheckedRecordIdRef.current = null
+    setBatchMode(false)
+  }
+
+  const handleToggleRecordSelect = (rec, shiftKey) => {
+    if (!rec?.id || !selectableRecordIdSet.has(rec.id) || isBatchDeleting) return
+    const anchorId = lastCheckedRecordIdRef.current
+    const curIdx = selectableRecords.findIndex((r) => r.id === rec.id)
+    setBatchSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (shiftKey && anchorId) {
+        const anchorIdx = selectableRecords.findIndex((r) => r.id === anchorId)
+        if (anchorIdx !== -1 && curIdx !== -1) {
+          const lo = Math.min(anchorIdx, curIdx)
+          const hi = Math.max(anchorIdx, curIdx)
+          for (let i = lo; i <= hi; i += 1) {
+            next.add(selectableRecords[i].id)
+          }
+          return next
+        }
+      }
+      if (next.has(rec.id)) next.delete(rec.id)
+      else next.add(rec.id)
+      return next
+    })
+    lastCheckedRecordIdRef.current = rec.id
+  }
+
+  const handleToggleSelectAllRecords = () => {
+    if (isBatchDeleting || selectableRecords.length === 0) return
+    setBatchSelectedIds((prev) => {
+      const allSel = selectableRecords.every((rec) => prev.has(rec.id))
+      return allSel ? new Set() : new Set(selectableRecords.map((rec) => rec.id))
+    })
+    lastCheckedRecordIdRef.current = null
+  }
+
+  const handleConfirmBatchDelete = () => {
+    const ids = [...visibleBatchSelectedIds]
+    if (ids.length === 0 || isBatchDeleting) return
+    setBatchDeleteOpen(false)
+    void runOp('batch-delete-records', async () => {
+      const deletedIds = new Set()
+      const failedIds = []
+      let firstErrMsg = ''
+      for (const id of ids) {
+        try {
+          await api.deletePublishRecord(id, true)
+          deletedIds.add(id)
+        } catch (err) {
+          failedIds.push(id)
+          if (!firstErrMsg) {
+            firstErrMsg = err instanceof Error ? err.message : t('errorOperation')
+          }
+        }
+      }
+      if (selectedRecordId && deletedIds.has(selectedRecordId)) {
+        setSelectedRecordId(null)
+      }
+      if (failedIds.length > 0) {
+        setBatchSelectedIds(new Set(failedIds))
+        const msg = deletedIds.size === 0 && firstErrMsg
+          ? firstErrMsg
+          : t('pubBatchDeletePartialErr')
+              .replace('{deleted}', String(deletedIds.size))
+              .replace('{failed}', String(failedIds.length))
+        notify(msg, true)
+      } else {
+        setBatchSelectedIds(new Set())
+        setBatchMode(false)
+        lastCheckedRecordIdRef.current = null
+      }
+    })
+  }
+
   const runOp = async (key, fn) => {
     setBusyKey(key)
     setInflightKeys((prev) => {
@@ -592,37 +756,97 @@ export function PublishHubTab({
         />
       ) : (
         <>
-          <FilterBar
-            className="omnimux-social-filterbar"
-            search={
-              <SearchField
-                value={search}
-                placeholder={t('pubSearchPlaceholder')}
-                onValueChange={setSearch}
-              />
-            }
-            filters={
-              <>
-                <DropdownSelect
-                  value={platformFilter}
-                  options={platformOptions}
-                  onChange={setPlatformFilter}
-                  aria-label={t('colPlatform')}
-                />
-                <DropdownSelect
-                  value={statusFilter}
-                  options={statusOptions}
-                  onChange={setStatusFilter}
-                  aria-label={t('colStatus')}
-                />
-              </>
-            }
-            actions={
-              <Button variant="primary" size="sm" onClick={handleOpenComposeEntry}>
-                {t('pubAddDraft')}
+          {batchMode ? (
+            <div
+              className="omnimux-social-pub-batch-bar"
+              role="toolbar"
+              data-pub-batch-bar="true"
+              aria-label={t('pubBatchModeBtn')}
+            >
+              <div className="omnimux-social-pub-batch-left">
+                <div className="omnimux-social-pub-batch-select-all">
+                  <SelectionCheckbox
+                    checked={allSelectableSelected ? true : someSelectableSelected ? 'mixed' : false}
+                    disabled={selectableRecords.length === 0 || isBatchDeleting}
+                    label={t('pubBatchSelectAll')}
+                    dataProps={{ 'data-pub-select-all': 'true' }}
+                    onToggle={handleToggleSelectAllRecords}
+                  />
+                  <span className="omnimux-social-pub-batch-count" data-pub-selected-count="true">
+                    {t('pubBatchSelectedCount').replace('{n}', String(visibleBatchSelectedIds.length))}
+                  </span>
+                </div>
+                <span className="omnimux-social-batch-divider" aria-hidden="true" />
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  staticScale
+                  className="omnimux-social-pub-batch-delete-btn"
+                  data-pub-batch-delete="true"
+                  disabled={visibleBatchSelectedIds.length === 0 || isBatchDeleting}
+                  loading={isBatchDeleting}
+                  leadingIcon={<IconTrashOutline16 size={14} />}
+                  onClick={() => setBatchDeleteOpen(true)}
+                >
+                  {t('pubBatchDeleteBtn')}
+                </Button>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                staticScale
+                data-pub-batch-cancel="true"
+                disabled={isBatchDeleting}
+                leadingIcon={<IconCloseOutline16 size={14} />}
+                onClick={exitBatchMode}
+              >
+                {t('cancel')}
               </Button>
-            }
-          />
+            </div>
+          ) : (
+            <FilterBar
+              className="omnimux-social-filterbar"
+              search={
+                <SearchField
+                  value={search}
+                  placeholder={t('pubSearchPlaceholder')}
+                  onValueChange={setSearch}
+                />
+              }
+              filters={
+                <>
+                  <DropdownSelect
+                    value={platformFilter}
+                    options={platformOptions}
+                    onChange={setPlatformFilter}
+                    aria-label={t('colPlatform')}
+                  />
+                  <DropdownSelect
+                    value={statusFilter}
+                    options={statusOptions}
+                    onChange={setStatusFilter}
+                    aria-label={t('colStatus')}
+                  />
+                </>
+              }
+              actions={
+                <div className="omnimux-social-row">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    data-pub-batch-enter="true"
+                    disabled={filteredRecords.length === 0}
+                    onClick={enterBatchMode}
+                  >
+                    {t('pubBatchModeBtn')}
+                  </Button>
+                  <Button variant="primary" size="sm" onClick={handleOpenComposeEntry}>
+                    {t('pubAddDraft')}
+                  </Button>
+                </div>
+              }
+            />
+          )}
 
           {filteredRecords.length === 0 ? (
             <EmptyState
@@ -639,6 +863,10 @@ export function PublishHubTab({
               records={filteredRecords}
               inflightKeys={inflightKeys}
               busyKey={busyKey}
+              batchMode={batchMode}
+              batchBusy={isBatchDeleting}
+              selectedIds={batchSelectedIds}
+              onToggleSelect={handleToggleRecordSelect}
               t={t}
               onInspect={(rec) => setSelectedRecordId(rec.id)}
               onPreflight={(recId, body, opKey) => runOp(opKey, () => api.preflightPublish(recId, body))}
@@ -884,6 +1112,30 @@ export function PublishHubTab({
         }
       >
         <div className="omnimux-social-subline">{t('pubConfirmDeleteDesc')}</div>
+      </ModalDialog>
+      <ModalDialog
+        open={batchDeleteOpen}
+        onClose={() => { if (!isBatchDeleting) setBatchDeleteOpen(false) }}
+        title={t('pubBatchDeleteModalTitle')}
+        footer={
+          <div className="omnimux-social-row">
+            <Button variant="secondary" disabled={isBatchDeleting} onClick={() => setBatchDeleteOpen(false)}>
+              {t('cancel')}
+            </Button>
+            <Button
+              variant="danger"
+              data-pub-batch-confirm-delete="true"
+              loading={isBatchDeleting}
+              onClick={handleConfirmBatchDelete}
+            >
+              {t('pubBatchDeleteConfirmBtn')}
+            </Button>
+          </div>
+        }
+      >
+        <div className="omnimux-social-subline">
+          {t('pubBatchDeleteModalDesc').replace('{n}', String(visibleBatchSelectedIds.length))}
+        </div>
       </ModalDialog>
     </>
   )
