@@ -278,8 +278,8 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       const headerDot = host.querySelector('header .omnimux-social-status-dot[data-tone="success"]')
       assert.ok(headerDot && headerDot.textContent.includes(zh.statusRunning), 'header must use status dot when running')
 
-      // 2. Accounts tab uses summary strip (no StatBar), hides default-only group dropdown, separates healthy pass vs warn badge
-      assert.ok(host.querySelector('.omnimux-social-summary-strip'))
+      // 2. Accounts tab omits summary strip (FilterBar leads directly), hides default-only group dropdown, separates healthy pass vs warn badge
+      assert.equal(host.querySelector('.omnimux-social-summary-strip'), null, 'accounts tab must not render summary strip')
       assert.equal(host.querySelector(`[aria-label="${zh.colGroup}"]`), null, 'default-only groups must hide group DropdownSelect')
       const okCard = host.querySelector('[data-account-id="acc_ok"]')
       const warnCard = host.querySelector('[data-account-id="acc_warn"]')
@@ -320,11 +320,11 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       await act(async () => { cancelModalBtn.click() })
       await flushUi()
 
-      // 3. Publish tab: Records removes 0-StatBar and deduplicates single-task badge/preflight; Compose removes preview table bloat
+      // 3. Publish tab: Records removes summary strip & 0-StatBar and deduplicates single-task badge/preflight; Compose removes preview table bloat
       const publishTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
       await act(async () => { publishTab.click() })
       await flushUi()
-      assert.ok(host.querySelector('.omnimux-social-summary-strip'))
+      assert.equal(host.querySelector('.omnimux-social-summary-strip'), null, 'publish records tab must not render summary strip')
       const recCard = [...host.querySelectorAll('.omnimux-social-card')].find((c) => c.textContent.includes('Single Task Draft'))
       const preflightButtons = [...recCard.querySelectorAll('button')].filter((b) => b.textContent.trim() === zh.pubRunPreflight)
       assert.equal(preflightButtons.length, 1, 'single-task record must not render duplicate header preflight button')
