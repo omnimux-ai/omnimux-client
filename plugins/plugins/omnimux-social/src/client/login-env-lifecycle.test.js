@@ -584,4 +584,131 @@ describe('Client login completion polling, proxy label formatting & 1:1 env UI',
       host.remove()
     }
   })
+
+  it('exits settling cleanly when cancel returns non-terminal or fails, and warns on trashed_only delete cleanup', async () => {
+    const prevFetch = globalThis.fetch
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    const notifications = []
+
+    let cancelCallCount = 0
+    globalThis.fetch = async (rawUrl, init = {}) => {
+      const url = String(rawUrl)
+      if (url.endsWith('/accounts/login/start')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            session: { id: 'ls_cancel_settle', platform: 'tiktok', status: 'settling' },
+          }),
+        }
+      }
+      if (url.includes('/accounts/login/ls_cancel_settle/cancel')) {
+        cancelCallCount += 1
+        if (cancelCallCount === 1) {
+          // Simulate non-terminal payload returned on cancel race
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({
+              ok: true,
+              session: { id: 'ls_cancel_settle', platform: 'tiktok', status: 'settling' },
+            }),
+          }
+        }
+        return {
+          ok: false,
+          status: 500,
+          text: async () => JSON.stringify({ ok: false, error: 'cancel-failed' }),
+        }
+      }
+      if (url.includes('/accounts/') && init?.method === 'DELETE') {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            deleted: { id: 'acc_trash', profileId: 'prof_trash' },
+            profileCleanup: { profileId: 'prof_trash', status: 'trashed_only', purged: false, error: 'purge failed' },
+          }),
+        }
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) }
+    }
+
+    try {
+      act(() => {
+        root.render(h(AddAccountModal, {
+          open: true,
+          onClose: () => {},
+          onSubmit: () => {},
+          onLoggedIn: () => {},
+          onNotify: (msg, isErr) => notifications.push({ msg, isErr }),
+          proxies: [],
+          t: tZh,
+          submitting: false,
+          loginPollIntervalMs: 50,
+        }))
+      })
+      await flushUi()
+
+      // Case 1: Start enters settling, click cancelLogin -> even non-terminal response unblocks out of settling
+      const startBtn = [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent === zh.startLogin)
+      await act(async () => { startBtn.click() })
+      await flushUi()
+      const cancelBtn = [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent === zh.cancelLogin)
+      assert.ok(cancelBtn)
+      await act(async () => { cancelBtn.click() })
+      await flushUi()
+      assert.equal(document.querySelector('[role="dialog"]').textContent.includes(zh.loginStateSettling), false)
+      assert.ok([...document.querySelectorAll('[role="dialog"] button')].some((b) => b.textContent === zh.startLogin))
+
+      // Case 2: Cancel rejects -> transitions out of settling into recoverable error
+      const restartBtn = [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent === zh.startLogin)
+      await act(async () => { restartBtn.click() })
+      await flushUi()
+      const cancelBtn2 = [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent === zh.cancelLogin)
+      await act(async () => { cancelBtn2.click() })
+      await flushUi()
+      assert.equal(document.querySelector('[role="dialog"]').textContent.includes(zh.loginStateSettling), false)
+      assert.ok(document.querySelector('[role="dialog"] [role="alert"]'))
+
+      // Case 3: AccountInspectorDrawer surfaces deleteProfileCleanupWarn on trashed_only
+      notifications.length = 0
+      act(() => {
+        root.render(h(AccountInspectorDrawer, {
+          account: {
+            id: 'acc_trash',
+            platform: 'tiktok',
+            handle: '@trash_only',
+            profileId: 'prof_trash',
+            status: 'active',
+            loginState: 'logged_in',
+            consistency: { level: 'pass', score: 100, checks: [] },
+          },
+          proxies: [],
+          t: tZh,
+          onClose: () => {},
+          onNotify: (msg, isErr) => notifications.push({ msg, isErr }),
+          onChanged: async () => {},
+        }))
+      })
+      await flushUi()
+      const delBtn = [...document.querySelectorAll('button')].find((b) => b.textContent === zh.deleteAccount)
+      await act(async () => { delBtn.click() })
+      await flushUi()
+      const dialogs = [...document.querySelectorAll('[role="dialog"]')]
+      const confirmDialog = dialogs.find((d) => d.textContent.includes(zh.confirmDeleteAccountDesc))
+      const confirmDelBtn = [...confirmDialog.querySelectorAll('button')].find((b) => b.textContent === zh.deleteAccount)
+      await act(async () => { confirmDelBtn.click() })
+      await flushUi()
+      assert.ok(notifications.some((n) => n.isErr && n.msg === zh.deleteProfileCleanupWarn))
+    } finally {
+      globalThis.fetch = prevFetch
+      act(() => { root.unmount() })
+      host.remove()
+    }
+  })
 })

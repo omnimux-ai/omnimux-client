@@ -170,10 +170,30 @@ export function useLoginSession({
     if (!activeId) return
     try {
       const res = await api.cancelLoginSession(activeId)
-      if (gen === genRef.current && res?.session) setSession(res.session)
+      if (gen === genRef.current) {
+        if (res?.session) {
+          setSession(
+            TERMINAL_STATES.has(res.session.status)
+              ? res.session
+              : { ...res.session, status: 'cancelled' },
+          )
+        } else {
+          setSession((cur) => (
+            cur && cur.id === activeId && !TERMINAL_STATES.has(cur.status)
+              ? { ...cur, status: 'cancelled' }
+              : cur
+          ))
+        }
+      }
     } catch (err) {
       if (gen === genRef.current) {
-        onErrorRef.current?.(err instanceof Error ? err.message : String(err))
+        const message = err instanceof Error ? err.message : String(err)
+        setSession((cur) => (
+          cur && cur.id === activeId && !TERMINAL_STATES.has(cur.status)
+            ? { ...cur, status: 'error', reason: message }
+            : cur
+        ))
+        onErrorRef.current?.(message)
       }
     }
   }, [stopPolling])

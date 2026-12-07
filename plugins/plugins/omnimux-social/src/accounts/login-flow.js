@@ -375,7 +375,7 @@ export function createLoginFlowManager({
       if (rt && rt.sidecar?.running === false) return
     }
     try {
-      const existingAccounts = await accountsStore.list().catch(() => [])
+      const existingAccounts = await accountsStore.list()
       if (existingAccounts.some((acc) => acc && acc.profileId === profileId)) return
       await driver.trashProfile({ profileId }).catch((err) => {
         logger?.warn?.('omnimux-social: login-flow orphan profile trash warning', {
@@ -516,6 +516,7 @@ export function createLoginFlowManager({
     let hadLiveBrowser = Boolean(cdpSession)
     let consecutiveDisconnects = 0
     let consecutiveCdpErrors = 0
+    let loopExited = false
     try {
       while (!abortSignal.aborted) {
         if (Date.now() > deadline) {
@@ -606,11 +607,16 @@ export function createLoginFlowManager({
 
           const probeTask = (async () => {
             if (!cdpSession && typeof driver.openCdpPage === 'function') {
-              cdpSession = await driver.openCdpPage({
+              const opened = await driver.openCdpPage({
                 profileId: session.profileId,
                 background: false,
                 urlHint: PLATFORM_LOGIN_SPECS[session.platform]?.hosts?.[0] || '',
               }).catch(() => null)
+              if (loopExited || abortSignal.aborted) {
+                await opened?.dispose?.().catch(() => {})
+                return { identity, staleCdp: false }
+              }
+              cdpSession = opened
             }
             return await inspectOnce({
               platform: session.platform,
@@ -635,6 +641,7 @@ export function createLoginFlowManager({
           } finally {
             if (probeTimer) clearTimeout(probeTimer)
           }
+          if (abortSignal.aborted) break
           if (finalProbe.staleCdp && cdpSession) {
             await cdpSession.dispose?.().catch(() => {})
             cdpSession = null
@@ -689,6 +696,7 @@ export function createLoginFlowManager({
       session.finishedAt = now()
       logger?.warn?.('omnimux-social: login-flow poll loop error', { sessionId: session.id, error: session.reason })
     } finally {
+      loopExited = true
       await cdpSession?.dispose?.().catch(() => {})
       if (session.autoClose) {
         await driver.stopProfile({ id: session.profileId }).catch((err) => {
@@ -861,7 +869,7 @@ export function createLoginFlowManager({
     if (ac && !ac.signal.aborted) {
       ac.abort()
     }
-    if (session.status === 'waiting' || session.status === 'blocked') {
+    if (session.status === 'waiting' || session.status === 'blocked' || session.status === 'settling') {
       session.status = 'cancelled'
       session.reason = '已取消登录监听'
       session.updatedAt = now()

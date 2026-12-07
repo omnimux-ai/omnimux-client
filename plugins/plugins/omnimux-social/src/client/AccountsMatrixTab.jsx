@@ -347,7 +347,7 @@ export function AccountsMatrixTab({
         )
       } else if (
         batchAction === 'delete' &&
-        (res?.results || []).some((r) => r?.profileCleanup?.status === 'failed')
+        (res?.results || []).some((r) => ['failed', 'trashed_only'].includes(r?.profileCleanup?.status))
       ) {
         notify(t('deleteProfileCleanupWarn'), true)
       }
@@ -402,7 +402,7 @@ export function AccountsMatrixTab({
     await runAccountAction(target, async () => {
       const res = await api.deleteAccount(target.id, true)
       if (selectedId === target.id) setSelectedId(null)
-      if (res?.profileCleanup?.status === 'failed') {
+      if (['failed', 'trashed_only'].includes(res?.profileCleanup?.status)) {
         notify(t('deleteProfileCleanupWarn'), true)
       }
     })

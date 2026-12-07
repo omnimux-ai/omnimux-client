@@ -402,7 +402,7 @@ export function AccountInspectorDrawer({
           setConfirmDeleteOpen(false)
           void runAction(async () => {
             const res = await api.deleteAccount(account.id, true)
-            if (res?.profileCleanup?.status === 'failed') {
+            if (['failed', 'trashed_only'].includes(res?.profileCleanup?.status)) {
               onNotify?.(t('deleteProfileCleanupWarn'), true)
             }
           }, { closeOnSuccess: true })

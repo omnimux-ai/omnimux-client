@@ -95,7 +95,23 @@ export function createSocialDispatcher(deps) {
     if (deleteProfile === false) {
       return { profileId, status: 'skipped', reason: 'opt_out' }
     }
-    const remaining = await accountsStore.list().catch(() => [])
+    let remaining
+    try {
+      remaining = await accountsStore.list()
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      logger?.warn?.('omnimux-social: shared-profile check failed during account delete', {
+        profileId,
+        error: message,
+      })
+      return {
+        profileId,
+        status: 'failed',
+        purged: false,
+        reason: 'reference_check_failed',
+        error: message,
+      }
+    }
     const shared = remaining.filter((acc) => acc && acc.profileId === profileId)
     if (shared.length > 0) {
       return {

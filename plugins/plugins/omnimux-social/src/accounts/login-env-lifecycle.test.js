@@ -292,4 +292,164 @@ describe('Login completion resilience, secret guard boundaries & 1:1 browser env
       await loginFlow.dispose()
     }
   })
+
+  it('cancels mid-settling cleanly (disposing late CDP & never saving account), honors HTTP DELETE deleteProfile=false, and fails closed on shared check read failure', async () => {
+    const dir = await makeDir()
+    const accountsStore = createAccountsStore({ accountsFile: join(dir, 'accounts.json') })
+    const configStore = createConfigStore({ configFile: join(dir, 'config.json') })
+    const profiles = new Map()
+    const callLog = []
+    let lateDisposed = 0
+    let cdpOpenCount = 0
+    const deferredLateOpen = Promise.withResolvers()
+
+    const driver = {
+      isSidecarRunning: () => true,
+      getRuntimeStatus: async () => ({ sidecar: { running: true } }),
+      listProfiles: async () => ({ profiles: [...profiles.values()], trash: [], groups: [] }),
+      listProxies: async () => ({ proxies: [] }),
+      upsertProfile: async (payload) => {
+        const id = payload.id || `prof_settle_${profiles.size + 1}`
+        const prof = { id, name: payload.name || id }
+        profiles.set(id, prof)
+        return { ok: true, id, profile: prof }
+      },
+      openUrl: async () => ({ ok: true }),
+      stopProfile: async ({ id }) => {
+        callLog.push(['stopProfile', id])
+        return { ok: true }
+      },
+      trashProfile: async ({ profileId }) => {
+        callLog.push(['trashProfile', profileId])
+        profiles.delete(profileId)
+        return { ok: true }
+      },
+      purgeTrash: async ({ profileId }) => {
+        callLog.push(['purgeTrash', profileId])
+        return { ok: true }
+      },
+      openCdpPage: async () => {
+        cdpOpenCount += 1
+        const idx = cdpOpenCount
+        if (idx <= 2) {
+          return {
+            evalMain: async () => ({
+              url: 'https://www.tiktok.com/creator-center',
+              title: 'TikTok Studio',
+              bodyText: 'Upload',
+              extra: { tiktokUser: { uniqueId: 'late_cancel', nickName: 'Late Cancel', uid: '9001' } },
+            }),
+            getCookies: async () => {
+              if (idx === 2) {
+                // Force staleCdp=true alongside valid DOM login so probeTask triggers a fresh openCdpPage
+                throw new Error('Target closed')
+              }
+              return [{ name: 'sessionid', value: 'tt_live_1' }]
+            },
+            dispose: async () => {},
+          }
+        }
+        return await deferredLateOpen.promise
+      },
+    }
+
+    const loginFlow = createLoginFlowManager({
+      driver,
+      accountsStore,
+      pollIntervalMs: 5,
+      settleDelayMs: 25,
+      finalProbeTimeoutMs: 20,
+    })
+    const dispatcher = createSocialDispatcher({
+      driver,
+      accountsStore,
+      loginFlow,
+      teamClient: { getStatus: async () => ({ signedIn: false }) },
+      configStore,
+    })
+    const http = createHttpHandler(dispatcher)
+
+    try {
+      // 1a. Cancel mid-settling: transitions immediately to cancelled, skips account persistence, and cleans orphan profile
+      const started = await loginFlow.startLogin({ platform: 'tiktok', autoClose: true }, { caller: 'ui' })
+      let settled = false
+      for (let i = 0; i < 40; i += 1) {
+        if (loginFlow.getSession(started.session.id).status === 'settling') {
+          settled = true
+          break
+        }
+        await new Promise((r) => setTimeout(r, 5))
+      }
+      assert.equal(settled, true)
+      const cancelRes = await loginFlow.cancelSession(started.session.id)
+      assert.equal(cancelRes.session.status, 'cancelled')
+      await new Promise((r) => setTimeout(r, 50))
+      assert.equal((await accountsStore.list()).length, 0, 'cancelled settling flow must not persist account')
+      assert.equal(profiles.has(started.session.profileId), false, 'orphan settling profile must be cleaned up')
+
+      // 1b. When finalProbe opens a late CDP page that resolves after loop exit (autoClose=false), dispose it cleanly
+      const lateStarted = await loginFlow.startLogin({ platform: 'tiktok', autoClose: false }, { caller: 'ui' })
+      for (let i = 0; i < 60; i += 1) {
+        if (loginFlow.getSession(lateStarted.session.id).status === 'completed') break
+        await new Promise((r) => setTimeout(r, 5))
+      }
+      assert.equal(loginFlow.getSession(lateStarted.session.id).status, 'completed')
+      deferredLateOpen.resolve({
+        evalMain: async () => ({}),
+        getCookies: async () => [],
+        dispose: async () => { lateDisposed += 1 },
+      })
+      await new Promise((r) => setTimeout(r, 20))
+      assert.equal(lateDisposed, 1, 'late openCdpPage resolving after finalProbe timeout must be disposed')
+      await accountsStore.remove(loginFlow.getSession(lateStarted.session.id).account.id)
+
+      // 2. HTTP DELETE /accounts/:id respects deleteProfile=false opt-out flag
+      const created = await dispatcher.manageAccount({
+        action: 'create',
+        platform: 'tiktok',
+        handle: '@opt_out_http',
+      }, { caller: 'ui' })
+      const optProfId = created.account.profileId
+      assert.equal(profiles.has(optProfId), true)
+      const httpDel = await http.dispatch({
+        method: 'DELETE',
+        url: `/omnimux/social/accounts/${encodeURIComponent(created.account.id)}`,
+        host: '127.0.0.1:45120',
+        origin: 'http://127.0.0.1:45120',
+        body: { confirm: true, deleteProfile: false },
+      })
+      assert.equal(httpDel.status, 200)
+      assert.deepEqual(httpDel.body.profileCleanup, { profileId: optProfId, status: 'skipped', reason: 'opt_out' })
+      assert.equal(profiles.has(optProfId), true)
+
+      // 3. Fail-closed shared check when accountsStore.list() rejects during delete cleanup
+      const failCloseAcc = await accountsStore.create({
+        platform: 'x',
+        handle: '@fail_closed_acc',
+        profileId: optProfId,
+      })
+      callLog.length = 0
+      const origList = accountsStore.list
+      accountsStore.list = async () => {
+        throw new Error('corrupted accounts storage read')
+      }
+      try {
+        const failRes = await dispatcher.manageAccount({
+          action: 'delete',
+          accountId: failCloseAcc.id,
+          confirm: true,
+        }, { caller: 'ui' })
+        assert.equal(failRes.ok, true)
+        assert.equal(failRes.profileCleanup.status, 'failed')
+        assert.equal(failRes.profileCleanup.reason, 'reference_check_failed')
+        assert.equal(failRes.profileCleanup.purged, false)
+        assert.equal(profiles.has(optProfId), true, 'must preserve profile on list read failure')
+        assert.equal(callLog.some(([m]) => m === 'trashProfile' || m === 'purgeTrash'), false)
+      } finally {
+        accountsStore.list = origList
+      }
+    } finally {
+      await loginFlow.dispose()
+    }
+  })
 })

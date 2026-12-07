@@ -356,8 +356,22 @@ export function createHttpHandler(dispatcher, logger) {
           )
         }
         if (method === 'DELETE') {
+          const rawDeleteProfile = body.deleteProfile ?? query.deleteProfile
+          const deleteProfile = rawDeleteProfile === undefined
+            ? undefined
+            : typeof rawDeleteProfile === 'boolean'
+              ? rawDeleteProfile
+              : !/^(0|false|no|off)$/i.test(String(rawDeleteProfile).trim())
           return withConfirmStatus(
-            await dispatcher.manageAccount({ action: 'delete', accountId, confirm: body.confirm ?? query.confirm }, { caller: 'ui' }),
+            await dispatcher.manageAccount(
+              {
+                action: 'delete',
+                accountId,
+                confirm: body.confirm ?? query.confirm,
+                ...(deleteProfile !== undefined ? { deleteProfile } : {}),
+              },
+              { caller: 'ui' },
+            ),
           )
         }
       }
