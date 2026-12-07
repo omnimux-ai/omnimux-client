@@ -287,7 +287,6 @@ export function AccountsMatrixTab({
               t={t}
               busyId={busyId}
               onSelect={(row) => setSelectedId(row.id)}
-              onToggleAgent={handleToggleAgent}
               onLaunchBrowser={handleLaunchBrowser}
               onStopBrowser={handleStopBrowser}
               onProbeLogin={handleProbeLogin}

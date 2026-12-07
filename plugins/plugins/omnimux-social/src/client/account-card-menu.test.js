@@ -250,6 +250,11 @@ describe('AccountCard Plan A compact layout, grouped overflow menu & backend sto
       if (url.includes('/accounts/login/') && method === 'POST') {
         return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, session: { id: 'login_reauth_1', status: 'cancelled' } }) }
       }
+      if (url.includes('/accounts/') && url.endsWith('/agent-usable') && method === 'POST') {
+        const id = url.split('/accounts/')[1].split('/agent-usable')[0]
+        accountsState = accountsState.map((a) => (a.id === id ? { ...a, agent_usable: Boolean(parsedBody.agent_usable) } : a))
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, account: accountsState.find((a) => a.id === id) }) }
+      }
       if (url.includes('/accounts/') && method === 'PATCH') {
         const id = url.split('/accounts/')[1]
         accountsState = accountsState.map((a) => (a.id === id ? { ...a, ...parsedBody } : a))
@@ -298,6 +303,10 @@ describe('AccountCard Plan A compact layout, grouped overflow menu & backend sto
       assert.ok(runCard.textContent.includes('us-team'))
       assert.ok(idleCard.textContent.includes(zh.directProxyShort))
       assert.equal(idleCard.textContent.includes('default'), false, 'default group row must stay hidden')
+      assert.equal(runCard.querySelector('[role="switch"]'), null)
+      assert.equal(idleCard.querySelector('[role="switch"]'), null)
+      assert.equal(runCard.textContent.includes(zh.agentUsableOn), false)
+      assert.equal(idleCard.textContent.includes(zh.agentUsableOff), false)
 
       const launchWrap = runCard.querySelector('.omnimux-social-acc-launch-wrap')
       const launchBtn = launchWrap?.querySelector('.omnimux-social-acc-launch-btn')
@@ -374,6 +383,16 @@ describe('AccountCard Plan A compact layout, grouped overflow menu & backend sto
       await act(async () => { saveBasicBtn.click() })
       await flushUi()
       assert.ok(apiCalls.some((c) => c.method === 'PATCH' && c.url.endsWith('/accounts/acc_run') && c.body?.displayName === 'US Studio Updated' && c.body?.group === 'vip-launch' && c.body?.notes === 'ready for Q4'))
+
+      const drawerSwitch = document.querySelector('[data-drawer-agent-toggle="acc_run"]')
+      assert.ok(drawerSwitch)
+      assert.equal(drawerSwitch.getAttribute('role'), 'switch')
+      assert.equal(drawerSwitch.classList.contains('omnimux-social-switch'), true)
+      assert.equal(drawerSwitch.getAttribute('aria-checked'), 'true')
+      await act(async () => { drawerSwitch.click() })
+      await flushUi()
+      assert.ok(apiCalls.some((c) => c.method === 'POST' && c.url.endsWith('/accounts/acc_run/agent-usable') && c.body?.agent_usable === false))
+      assert.equal(document.querySelector('[data-drawer-agent-toggle="acc_run"]')?.getAttribute('aria-checked'), 'false')
 
       const closeBtn = [...document.querySelectorAll('button')].find((b) => b.textContent === zh.close || b.getAttribute('aria-label') === zh.close)
       await act(async () => { closeBtn?.click() })

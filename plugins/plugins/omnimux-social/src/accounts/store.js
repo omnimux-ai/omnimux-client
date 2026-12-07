@@ -123,11 +123,13 @@ export function createAccountsStore({ accountsFile, now = () => new Date().toISO
       platformUid: typeof input.platformUid === 'string' && input.platformUid.trim() ? input.platformUid.trim() : null,
       status,
       loginState,
-      agent_usable: caller === 'ui' && typeof input.agent_usable === 'boolean'
-        ? input.agent_usable
-        : caller === 'ui' && typeof input.agentUsable === 'boolean'
-          ? input.agentUsable
-          : false,
+      agent_usable: caller === 'ui'
+        ? (typeof input.agent_usable === 'boolean'
+          ? input.agent_usable
+          : typeof input.agentUsable === 'boolean'
+            ? input.agentUsable
+            : true)
+        : false,
       notes: typeof input.notes === 'string' ? input.notes : '',
       lastProbedAt: input.lastProbedAt || null,
       lastUsedAt: input.lastUsedAt || null,

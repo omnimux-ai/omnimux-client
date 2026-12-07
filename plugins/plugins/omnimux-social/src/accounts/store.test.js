@@ -79,4 +79,18 @@ describe('AccountsStore CRUD and UI-only agent_usable owner lock', () => {
     const unlocked = await store.update(acc.id, { agent_usable: true }, { caller: 'ui' })
     assert.equal(unlocked.agent_usable, true)
   })
+
+  it('defaults UI accounts to agent_usable=true while preserving explicit overrides and agent false lock', async () => {
+    const dir = await makeTempDir()
+    const store = createAccountsStore({ accountsFile: join(dir, 'accounts.json') })
+
+    const uiDefaultAcc = await store.create({ platform: 'tiktok', handle: '@ui_default' }, { caller: 'ui' })
+    assert.equal(uiDefaultAcc.agent_usable, true)
+
+    const uiExplicitFalse = await store.create({ platform: 'x', handle: '@ui_manual', agent_usable: false }, { caller: 'ui' })
+    assert.equal(uiExplicitFalse.agent_usable, false)
+
+    const agentDefaultAcc = await store.create({ platform: 'instagram', handle: '@agent_default' }, { caller: 'agent' })
+    assert.equal(agentDefaultAcc.agent_usable, false)
+  })
 })
