@@ -401,4 +401,81 @@ describe('Publish records batch actions toggle & batch delete workflow', () => {
       host.remove()
     }
   })
+
+  it('disables row checkboxes while batch delete is in flight and keeps target checked until settled', async () => {
+    const prevFetch = globalThis.fetch
+    let releaseDelete = null
+    let records = [
+      { id: 'rec_1', platform: 'tiktok', title: 'Item 1', caption: 'C1', mode: 'text', status: 'draft', media: [], tasks: [{ id: 't1', accountId: 'a1', handle: '@a1', status: 'draft' }] },
+      { id: 'rec_2', platform: 'tiktok', title: 'Item 2', caption: 'C2', mode: 'text', status: 'draft', media: [], tasks: [{ id: 't2', accountId: 'a1', handle: '@a1', status: 'draft' }] },
+    ]
+    globalThis.fetch = async (rawUrl, init = {}) => {
+      const url = String(rawUrl)
+      if (url.endsWith('/overview')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            driver: 'pibrowse',
+            platform: { targetKey: 'darwin-arm64', prebuiltSupported: true },
+            agent: { installed: true, path: '/mock/fury-agent' },
+            core: { installed: true, path: '/mock/chrome' },
+            widevine: { available: false },
+            sidecar: { running: true, state: 'running' },
+            mcp: { registered: true, liveToolsCount: 19, expectedToolsCount: 19 },
+            accountStats: { accountsTotal: 1, loggedInAccounts: 1, agentUsableAccounts: 1, highRiskAccounts: 0, warnAccounts: 0 },
+          }),
+        }
+      }
+      if (url.includes('/accounts')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, groups: [], accounts: [{ id: 'a1', platform: 'tiktok', handle: '@a1', status: 'active', loginState: 'logged_in' }] }) }
+      }
+      if (url.includes('/publish/records/') && init.method === 'DELETE') {
+        await new Promise((resolve) => { releaseDelete = resolve })
+        records = records.filter((r) => r.id !== 'rec_1')
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, deleted: 'rec_1' }) }
+      }
+      if (url.includes('/publish/records')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, records }) }
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) }
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
+      await flushUi()
+
+      const publishTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
+      await act(async () => { publishTab.click() })
+      await flushUi()
+
+      await act(async () => { host.querySelector('[data-pub-batch-enter="true"]').click() })
+      await flushUi()
+      await act(async () => { host.querySelector('[data-publish-record-check="rec_1"]').click() })
+      await flushUi()
+      await act(async () => { host.querySelector('[data-pub-batch-delete="true"]').click() })
+      await flushUi()
+      await act(async () => { document.querySelector('[data-pub-batch-confirm-delete="true"]').click() })
+      await flushUi()
+
+      // While DELETE is pending: both row checkboxes disable, rec_1 stays checked until request settles
+      assert.equal(host.querySelector('[data-publish-record-check="rec_1"]')?.getAttribute('aria-disabled'), 'true')
+      assert.equal(host.querySelector('[data-publish-record-check="rec_1"]')?.getAttribute('aria-checked'), 'true')
+      assert.equal(host.querySelector('[data-publish-record-check="rec_2"]')?.getAttribute('aria-disabled'), 'true')
+
+      // Settle DELETE -> exits batch mode and leaves rec_2 in normal toolbar
+      await act(async () => { releaseDelete?.() })
+      await flushUi()
+      assert.equal(host.querySelector('[data-publish-record-id="rec_1"]'), null)
+      assert.ok(host.querySelector('[data-pub-batch-enter="true"]'))
+    } finally {
+      releaseDelete?.()
+      globalThis.fetch = prevFetch
+      act(() => { root.unmount() })
+      host.remove()
+    }
+  })
 })

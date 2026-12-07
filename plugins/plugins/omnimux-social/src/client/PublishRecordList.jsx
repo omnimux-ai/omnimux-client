@@ -343,6 +343,7 @@ export function PublishRecordList({
   inflightKeys,
   busyKey,
   batchMode = false,
+  batchBusy = false,
   selectedIds,
   onToggleSelect,
   t,
@@ -401,8 +402,9 @@ export function PublishRecordList({
         const timeText = formatDateTime(rec.updatedAt || rec.createdAt)
         const expanded = !batchMode && !isSingleTask && expandedIds.has(rec.id)
         const canMultiPreflight = !isSingleTask && tasks.some((tk) => tk.status === 'draft' || tk.status === 'failed')
-        const deleteLocked = hasActiveTask || isRecordInFlight
-        const isSelected = batchMode && !deleteLocked && Boolean(selectedIds?.has?.(rec.id))
+        const recordLocked = hasActiveTask || isRecordInFlight
+        const interactionDisabled = recordLocked || batchBusy
+        const isSelected = batchMode && !recordLocked && Boolean(selectedIds?.has?.(rec.id))
 
         return (
           <div key={rec.id} className="omnimux-social-pub-row-wrap">
@@ -410,16 +412,16 @@ export function PublishRecordList({
               className="omnimux-social-pub-row"
               data-publish-record-id={rec.id}
               data-selected={isSelected ? 'true' : undefined}
-              data-locked={batchMode && deleteLocked ? 'true' : undefined}
+              data-locked={batchMode && recordLocked ? 'true' : undefined}
               role="button"
               tabIndex={0}
               onMouseDown={(e) => {
-                if (batchMode && !deleteLocked && e.shiftKey) e.preventDefault()
+                if (batchMode && !interactionDisabled && e.shiftKey) e.preventDefault()
               }}
               onClick={(e) => {
                 if (stopRowTrigger(e.target)) return
                 if (batchMode) {
-                  if (!deleteLocked) onToggleSelect?.(rec, Boolean(e.shiftKey))
+                  if (!interactionDisabled) onToggleSelect?.(rec, Boolean(e.shiftKey))
                   return
                 }
                 onInspect?.(rec)
@@ -429,7 +431,7 @@ export function PublishRecordList({
                 if (stopRowTrigger(e.target)) return
                 e.preventDefault()
                 if (batchMode) {
-                  if (!deleteLocked) onToggleSelect?.(rec, Boolean(e.shiftKey))
+                  if (!interactionDisabled) onToggleSelect?.(rec, Boolean(e.shiftKey))
                   return
                 }
                 onInspect?.(rec)
@@ -439,8 +441,8 @@ export function PublishRecordList({
                 <div className="omnimux-social-pub-check-cell">
                   <SelectionCheckbox
                     checked={isSelected}
-                    disabled={deleteLocked}
-                    label={deleteLocked ? t('pubBatchLockedHint') : `${t('pubBatchSelectRecord')} ${titleText}`}
+                    disabled={interactionDisabled}
+                    label={recordLocked ? t('pubBatchLockedHint') : `${t('pubBatchSelectRecord')} ${titleText}`}
                     dataProps={{ 'data-publish-record-check': rec.id }}
                     onToggle={(shiftKey) => onToggleSelect?.(rec, shiftKey)}
                   />

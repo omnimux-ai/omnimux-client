@@ -864,6 +864,7 @@ export function PublishHubTab({
               inflightKeys={inflightKeys}
               busyKey={busyKey}
               batchMode={batchMode}
+              batchBusy={isBatchDeleting}
               selectedIds={batchSelectedIds}
               onToggleSelect={handleToggleRecordSelect}
               t={t}
