@@ -325,7 +325,7 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       await act(async () => { publishTab.click() })
       await flushUi()
       assert.equal(host.querySelector('.omnimux-social-summary-strip'), null, 'publish records tab must not render summary strip')
-      const recCard = [...host.querySelectorAll('.omnimux-social-card')].find((c) => c.textContent.includes('Single Task Draft'))
+      const recCard = [...host.querySelectorAll('[data-publish-record-id]')].find((c) => c.textContent.includes('Single Task Draft'))
       const preflightButtons = [...recCard.querySelectorAll('button')].filter((b) => b.textContent.trim() === zh.pubRunPreflight)
       assert.equal(preflightButtons.length, 1, 'single-task record must not render duplicate header preflight button')
 
