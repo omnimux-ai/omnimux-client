@@ -39,6 +39,7 @@ let freezeConfigRead = false
 let releaseConfigRead
 let readCount = 0
 let staleReadBody = null
+let catalogStatusOverride = 'ok'
 const subscribers = new Set()
 const publicHubEvents = {
   subscribe(type, listener) {
@@ -129,15 +130,22 @@ window.fetch = async (path, init = {}) => {
       checkedAt: '2026-10-14T15:00:00Z' })
   }
   if (path === '/omnimux/model-catalog?view=diagnostics' && method === 'GET') return response({ snapshot: { source: 'fixture', generatedAt: '2026-11-10T00:00:00Z', stale: false }, refresh: {} })
-  if (path === '/omnimux/model-catalog' && method === 'GET') return response({
-    text: [{ id: 'known-text', label: 'Known text' }], image: [{ id: 'known-image', label: 'Known image' }],
-    video: [{ id: 'known-video', label: 'Known video' }], audio: [{ id: 'known-audio', label: 'Known audio' }],
-    models: [{ id: 'known-image', operations: [{ id: 'recommended-image-op', listed: true, output: { type: 'image' } }] },
-      { id: 'known-video', operations: [{ id: 'recommended-video-op', listed: true, output: { type: 'video' } }] }],
-    defaults: { text: 'known-text', image: 'known-image', video: 'known-video', audio: 'known-audio' },
-    defaultOperations: { image: { modelId: 'known-image', operationId: 'recommended-image-op' },
-      video: { modelId: 'known-video', operationId: 'recommended-video-op' } }, tools: [],
-  })
+  if (path === '/omnimux/model-catalog' && method === 'GET') {
+    if (catalogStatusOverride === 'error') return response({ error: 'catalog-unavailable' }, 503)
+    return response({
+      text: [{ id: 'known-text', label: 'Known text' }], image: [{ id: 'known-image', label: 'Known image' }],
+      video: [{ id: 'known-video', label: 'Known video' }], audio: [{ id: 'known-audio', label: 'Known audio' }],
+      models: [
+        { id: 'minimax-h3', label: 'MiniMax H3', listed: false, operations: [] },
+        { id: 'known-image', label: 'Known image', operations: [{ id: 'recommended-image-op', listed: true, output: { type: 'image' } }] },
+        { id: 'known-video', label: 'Known video', operations: [{ id: 'recommended-video-op', listed: true, output: { type: 'video' } }] },
+      ],
+      defaults: { text: 'known-text', image: 'known-image', video: 'known-video', audio: 'known-audio' },
+      defaultsMeta: { video: { modelId: 'known-video', source: 'gateway-recommended', needsConfirmation: true } },
+      defaultOperations: { image: { modelId: 'known-image', operationId: 'recommended-image-op' },
+        video: { modelId: 'known-video', operationId: 'recommended-video-op' } }, tools: [],
+    })
+  }
   if (path === '/omnimux/agents' && method === 'GET') return response({ agents: [] })
   if (path === '/omnimux/agents/updates' && method === 'GET') return response({ updates: {} })
   if (path === '/omnimux/auth/status' && method === 'GET') return response({ logged_in: false })
@@ -226,7 +234,68 @@ async function run() {
       imageOperation: document.getElementById('omnimux-defaultImageOperation').textContent,
       videoOperation: document.getElementById('omnimux-defaultVideoOperation').textContent,
       reasoningControl: document.getElementById('omnimux-defaultTextReasoning'),
+      videoHint: document.querySelector('[data-unavailable-hint="defaultVideoModel"]')?.textContent || '',
       writes: requests.filter((item) => item.method !== 'GET').length + settingWrites.length,
+    }
+  } else if (caseName === 'delisted-h3') {
+    settings = Object.assign({}, settings, { value: Object.assign({}, settings.value, {
+      defaultVideoModel: 'minimax-h3',
+    }) })
+    flushSync(() => root.render(<ModelsSettingsCard t={t} scope={scope} />))
+    await until(() => Array.from(document.querySelectorAll('[role="checkbox"]')).some((item) => item.textContent.includes('Known text')), 'catalog loaded for delisted-h3')
+    const trigger = document.getElementById('omnimux-defaultVideoModel')
+    flushSync(() => trigger.click())
+    await until(() => document.querySelectorAll('[role="menuitem"]').length > 1, 'video model dropdown menu opens')
+    const menuItems = Array.from(document.querySelectorAll('[role="menuitem"]'))
+    const h3Item = menuItems.find((item) => item.textContent.includes('MiniMax H3'))
+    const h3Disabled = Boolean(h3Item && (h3Item.disabled || h3Item.getAttribute('aria-disabled') === 'true'))
+    observed = {
+      video: trigger.textContent,
+      videoMode: document.getElementById('omnimux-defaultVideoOperation').textContent,
+      videoModeDisabled: document.getElementById('omnimux-defaultVideoOperation').disabled,
+      videoHint: document.querySelector('[data-unavailable-hint="defaultVideoModel"]')?.textContent || '',
+      h3MenuLabel: h3Item?.textContent || '',
+      h3Disabled,
+      writes: requests.filter((item) => item.method !== 'GET').length + settingWrites.length,
+    }
+  } else if (caseName === 'catalog-error') {
+    catalogStatusOverride = 'error'
+    settings = Object.assign({}, settings, { value: Object.assign({}, settings.value, {
+      defaultVideoModel: 'minimax-h3',
+    }) })
+    flushSync(() => root.render(<ModelsSettingsCard t={t} scope={scope} />))
+    await until(() => Boolean(document.querySelector('.omnimux-models-card__error')?.textContent), 'catalog error rendered')
+    observed = {
+      video: document.getElementById('omnimux-defaultVideoModel').textContent,
+      videoDisabled: document.getElementById('omnimux-defaultVideoModel').disabled,
+      videoMode: document.getElementById('omnimux-defaultVideoOperation').textContent,
+      videoModeDisabled: document.getElementById('omnimux-defaultVideoOperation').disabled,
+      videoHint: document.querySelector('[data-unavailable-hint="defaultVideoModel"]')?.textContent || '',
+      writes: requests.filter((item) => item.method !== 'GET').length + settingWrites.length,
+    }
+  } else if (caseName === 'scenario-unavailable') {
+    settings = Object.assign({}, settings, { value: {
+      byokProviders: [
+        { provider: 'pending-prov', saveState: 'pending', capabilities: ['image'], models: { image: 'm1' } },
+      ],
+      scenarioBindings: {
+        image: { channel: 'byok', provider: 'pending-prov' },
+        video: { channel: 'byok', provider: 'removed' },
+        audio: { channel: 'pending' },
+      },
+    } })
+    flushSync(() => root.render(<App />))
+    await until(() => Boolean(document.getElementById('omnimux-scenario-video')), 'scenario rows rendered')
+    const trigger = document.getElementById('omnimux-scenario-video')
+    flushSync(() => trigger.click())
+    await until(() => document.querySelectorAll('[role="menuitem"]').length > 1, 'scenario menu opened')
+    const removedItem = Array.from(document.querySelectorAll('[role="menuitem"]')).find((el) => el.textContent.includes('removed'))
+    observed = {
+      hasTextScenario: Boolean(document.getElementById('omnimux-scenario-text')),
+      imageScenario: document.getElementById('omnimux-scenario-image').textContent,
+      videoScenario: trigger.textContent,
+      audioScenario: document.getElementById('omnimux-scenario-audio').textContent,
+      removedDisabled: Boolean(removedItem && (removedItem.disabled || removedItem.getAttribute('aria-disabled') === 'true')),
     }
   } else {
     await mount()
@@ -435,17 +504,48 @@ test('F3: scenario change and a 409 check refresh the revision and allow an expl
 
 test('F5: stored unknown defaults and operations remain visible in the actual dropdown controls', async () => {
   const result = await probe('unknown')
-  assert.equal(result.text, 'retired-text (runtime.needsConfirmation)')
-  assert.equal(result.audio, 'retired-audio (runtime.needsConfirmation)')
-  assert.equal(result.imageOperation, 'retired-image-op (runtime.needsConfirmation)')
-  assert.equal(result.videoOperation, 'retired-video-op (runtime.needsConfirmation)')
+  assert.equal(result.text, 'retired-text (models.unavailable)')
+  assert.equal(result.audio, 'retired-audio (models.unavailable)')
+  assert.equal(result.imageOperation, 'retired-image-op (models.unavailable)')
+  assert.equal(result.videoOperation, 'retired-video-op (models.unavailable)')
   assert.equal(result.reasoningControl, null)
   assert.equal(result.writes, 0)
 })
 
 test('F5: unknown saved image and video models remain visible without replacing stored preferences', async () => {
   const result = await probe('unknown-models')
-  assert.equal(result.image, 'retired-image (runtime.needsConfirmation)')
-  assert.equal(result.video, 'retired-video (runtime.needsConfirmation)')
+  assert.equal(result.image, 'retired-image (models.unavailable)')
+  assert.equal(result.video, 'retired-video (models.unavailable)')
+  assert.equal(result.videoHint, 'models.unavailableFallback')
   assert.equal(result.writes, 0)
+})
+
+test('F6: delisted minimax-h3 shows friendly label disabled in menu, fallback hint, and modeUnavailable placeholder', async () => {
+  const result = await probe('delisted-h3')
+  assert.equal(result.video, 'MiniMax H3 (models.unavailable)')
+  assert.equal(result.h3MenuLabel, 'MiniMax H3 (models.unavailable)')
+  assert.equal(result.h3Disabled, true)
+  assert.equal(result.videoHint, 'models.unavailableFallback')
+  assert.equal(result.videoMode, 'models.modeUnavailable')
+  assert.equal(result.videoModeDisabled, true)
+  assert.equal(result.writes, 0)
+})
+
+test('F6: catalog load failure shows loadFailed instead of marking saved defaults unavailable', async () => {
+  const result = await probe('catalog-error')
+  assert.equal(result.video, 'minimax-h3')
+  assert.equal(result.videoDisabled, true)
+  assert.equal(result.videoMode, 'models.loadFailed')
+  assert.equal(result.videoModeDisabled, true)
+  assert.equal(result.videoHint, '')
+  assert.equal(result.writes, 0)
+})
+
+test('F6: ScenarioSelection distinguishes pending BYOK, pending binding, and removed channels', async () => {
+  const result = await probe('scenario-unavailable')
+  assert.equal(result.hasTextScenario, false)
+  assert.equal(result.imageScenario, 'pending-prov (runtime.needsConfirmation)')
+  assert.equal(result.videoScenario, 'removed (models.unavailable)')
+  assert.equal(result.audioScenario, 'runtime.needsConfirmation')
+  assert.equal(result.removedDisabled, true)
 })
