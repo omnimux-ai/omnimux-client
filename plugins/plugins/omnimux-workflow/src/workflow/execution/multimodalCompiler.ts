@@ -7,7 +7,7 @@
  * 3. 针对支持 Interleaved（交错多模态）模型：
  *    将 Prompt 切割为交织数组 interleavedParts（包含 text 与 image_url/video_url/audio_url）
  * 4. 针对传统固定槽位生成模型（Flux, SDXL, Kling, Hailuo 等）：
- *    - cleanedPrompt：将 @ref[...] 替换为用户友好标签 [参考图: fileName] 等，避免脏语法污染
+ *    - cleanedPrompt：将 @ref[...] 替换为与输入框一致的编号短标签（图片 N / 视频 N / 音频 N）
  *    - resolvedReferences：提取规范引用素材列表供 API 打包
  * 5. 容错回退机制：引用的素材丢失或未就绪时，平滑降级为纯文本友好标签，杜绝 fatal crash
  */
@@ -236,13 +236,13 @@ export function compileMultimodalPrompt(args: CompileMultimodalPromptArgs): Comp
   PROMPT_REF_REGEX.lastIndex = 0;
   let match: RegExpExecArray | null = null;
   while ((match = PROMPT_REF_REGEX.exec(rawPrompt)) !== null) {
-    const slotIndex = Number.parseInt(match[2] ?? '0', 10);
+    const slotIndex = Number.parseInt(match[2] ?? '-2', 10);
     scanTokens.push({
       kind: 'legacy',
       start: match.index,
       end: PROMPT_REF_REGEX.lastIndex,
       nodeId: match[1] ?? '',
-      slotIndex: Number.isNaN(slotIndex) ? 0 : slotIndex,
+      slotIndex: Number.isNaN(slotIndex) ? -2 : slotIndex,
       fileName: match[3] ?? '',
     });
   }

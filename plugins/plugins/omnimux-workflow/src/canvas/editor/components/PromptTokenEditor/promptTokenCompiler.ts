@@ -64,7 +64,7 @@ export function parseMarkdownToTokenSegments(
     const slotIndexStr = match[2] ?? '0';
     const label = match[3] ?? '';
     const parsedSlotIndex = parseInt(slotIndexStr, 10);
-    let resolvedSlotIndex = Number.isNaN(parsedSlotIndex) ? 0 : parsedSlotIndex;
+    let resolvedSlotIndex = Number.isNaN(parsedSlotIndex) ? -2 : parsedSlotIndex;
 
     // 前置纯文本切片
     if (matchStart > lastIndex) {

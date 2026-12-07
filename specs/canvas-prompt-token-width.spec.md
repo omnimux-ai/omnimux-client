@@ -32,3 +32,44 @@
 - **AC-3（字数统计与提交文本一致）**：`PromptTokenEditor` 右下角计数器、`resolveAudioPromptGate`、`validateVideoParamsForUi` 与 `multimodalCompiler.cleanedPrompt` 共用同一展示格式，使长文件名素材不再导致虚高字数，可见标签长度与实际提交文本长度 1:1 一致。
 - **AC-4（默认宽度放宽与窄视口适配）**：`ConfigPanelShell` 默认宽度为 `600px`（`marginLeft: -300px`），窄视口按 `Math.min(width, Math.max(320, viewportWidth - 24))` 自动收敛并响应 `resize`，不破坏现有显式传 `width` 用例。
 - **AC-5（质量闭环与双主题）**：新增及既有单元测试、类型检查、`build:all`、真实 Chromium（`ego-browser`）E2E 与亮/暗双主题截图验收全部通过。
+
+## 旧标准变更
+
+由于本次需求将媒体 `@ref` 胶囊文本与执行输出从原始文件名 + `#N` 徽标收口为模态编号短标签（`图片 N` / `视频 N` / `音频 N`），并将默认面板宽度从 `480px` 放宽至 `600px`，以下既有测试断言已同步至新契约：
+
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/ConfigPanel/ConfigPanelShell.followNode.test.mjs` :: `mounts inline inside owner node below card (+12px) and never mutates .wf-canvas-editor into dock split mode`
+  - 原断言：`shell.style.width === '480px'` 与 `shell.style.marginLeft === '-240px'`；必须改的理由：`ConfigPanelShell` 默认宽度放宽至 `600px`；新期望：`600px` / `-300px`，且新增窄视口响应式限宽回归用例通过。
+
+- `plugins/plugins/omnimux-workflow/tests/canvas-config-panel-follow-node.e2e.test.mjs` :: `选中分组内节点时面板直接渲染于节点正下方 12px，画布无 dock 属性与预留高度变量`
+  - 原断言：`inlineShell.style.marginLeft === '-240px'`；必须改的理由：`ConfigPanelShell` 默认宽度升级为 `600px`；新期望：`inlineShell.style.width === '600px'` 与 `inlineShell.style.marginLeft === '-300px'`。
+
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/PromptTokenEditor/mentionUxRegression.test.mjs` :: `multimodal token spans render distinct icons/badges and omit #N on text tokens`
+  - 原断言：媒体胶囊显示原始文件名、`#2` 后缀徽标与按文件名累加的字数；必须改的理由：媒体胶囊改为 `图片 N` / `视频 N` / `音频 N`，移除 `#N` 徽标并把原始文件名保留在 `title` 中，计数器同步按展示长度统计；新期望：`视频 1` / `音频 1` / `图片 2`、无 `.wf-prompt-token__slot-tag`、`title === '图片 2 (主图.png)'` 与对齐后的可视字数计数。
+
+- `plugins/plugins/omnimux-workflow/src/workflow/execution/managedVideoExecution.test.mjs` :: `managed video uses selected references and runs only active pending upstream images`
+  - 原断言：`capture[0].prompt` 匹配 `/active-a/`（旧 `[参考图: active-a.png]`）；必须改的理由：`input-b` 为槽位 1、`input-a` 为槽位 2，编译输出对齐输入框展示为 `'Use 图片 2 and ignore .'`；新期望：精确断言 `capture[0].prompt === 'Use 图片 2 and ignore .'`。
+
+- `plugins/plugins/omnimux-workflow/src/workflow/execution/multimodalCompiler.test.mjs` :: `1. Interleaved 多模态切片编译（图文交错结构）`
+  - 原断言：`cleanedPrompt` 为 `[参考图: hero.png]` / `[参考图: cyberpunk_city.jpg]`；必须改的理由：`multimodalCompiler` 统一消费 `图片 N` 格式使编译字符与输入框保持 1:1；新期望：`开头特写：图片 1 随后转场至 图片 2 结束画面。` 并断言与 `measurePromptDisplayLength` 相等。
+
+- `plugins/plugins/omnimux-workflow/src/workflow/execution/multimodalCompiler.test.mjs` :: `2. 传统模型纯文本清洗与 resolvedReferences 提取`
+  - 原断言：`cleanedPrompt` 含 `[参考图: character_sheet.png]`；必须改的理由：同上统一编号标签契约；新期望：`生成电影级特写：参考 图片 1 的角色形象与着装。`。
+
+- `plugins/plugins/omnimux-workflow/src/workflow/execution/multimodalCompiler.test.mjs` :: `3. 混合模态引用（图片 + 音频 + 视频）编译`
+  - 原断言：`cleanedPrompt` 含 `[参考图: main.png]` / `[参考视频: camera.mp4]` / `[参考音频: bgm.mp3]`；必须改的理由：同上统一编号标签契约；新期望：`主体参考 图片 1，运镜参考 视频 2，背景音 音频 3。`。
+
+- `plugins/plugins/omnimux-workflow/src/workflow/execution/multimodalCompiler.test.mjs` :: `4. 缺失素材平滑降级容错（不抛出致命异常）`
+  - 原断言：降级文本与 `interleavedParts` 匹配 `[参考图: ...]` / `deleted.png`；必须改的理由：缺失素材平滑降级同样使用 `图片 1` / `图片 2` / `图片 3` 短标签；新期望：`存在素材 图片 1 和缺失素材 图片 2 以及未连入 图片 3`。
+
+- `plugins/plugins/omnimux-workflow/src/workflow/execution/multimodalCompiler.test.mjs` :: `5. slotState 备用查找（在 upstreamOutputs 缺失时能从卡槽状态恢复）`
+  - 原断言：`cleanedPrompt` 为 `基于 [参考图: fallback.png] 生成场景`；必须改的理由：同上统一编号标签契约；新期望：`基于 图片 1 生成场景`。
+
+- `plugins/plugins/omnimux-workflow/src/workflow/execution/multimodalCompiler.test.mjs` :: `6. MultimodalCompiler 类静态包装与工具函数契约`
+  - 原断言：`formatFriendlyTag` 返回 `[参考图: photo.jpg]` 等；必须改的理由：`formatFriendlyTag` 对外统一返回按模态编号短标签；新期望：`formatFriendlyTag('image', 'photo.jpg', 0) === '图片 1'`、未带序号返回 `'图片'`、`cleanedPrompt === '参考 图片 1'`。
+
+- `plugins/plugins/omnimux-workflow/src/workflow/execution/multimodalCompiler.test.mjs` :: `7. 集成调度：materialGatewayExecutor 运行时自动触发编译并注入 cleanedPrompt 与 references`
+  - 原断言：`req.prompt` 为 `根据 [参考图: character.png] 的外观生成机甲战士`；必须改的理由：同上统一编号标签契约；新期望：`根据 图片 1 的外观生成机甲战士`。
+
+- `plugins/plugins/omnimux-workflow/src/workflow/execution/multimodalCompiler.test.mjs` :: `8. Issue #710: 槽位化提示词 @图片1/@视频1 编译出确定顺序 references 与交错 interleavedParts`
+  - 原断言：混入的旧 `@ref[legacy_1:0:bg.png]` 编译为 `[参考图: bg.png]`；必须改的理由：同上统一编号标签契约；新期望：混入编译为 `图片 1` 且验证长文件名混编后展示长度与 `cleanedPrompt` 相等。
+

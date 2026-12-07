@@ -193,7 +193,7 @@ describe('ConfigPanelShell follow-node restoration', () => {
     const prevDocument = globalThis.document;
     globalThis.window = dom.window;
     globalThis.document = dom.window.document;
-    Object.defineProperty(dom.window, 'innerWidth', { configurable: true, writable: true, value: 540 });
+    dom.window.innerWidth = 540;
 
     const ownerEl = dom.window.document.getElementById('owner');
     const mountEl = dom.window.document.getElementById('mount');

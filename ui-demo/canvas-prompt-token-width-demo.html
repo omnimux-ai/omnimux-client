@@ -513,7 +513,7 @@
         <div class="stage-card__head">
           <div class="stage-title-row">
             <strong>改前 (Before)</strong>
-            <span class="stage-badge stage-badge--before">宽度 480px / 文件名 + #3 徽标 / 虚高计数 92</span>
+            <span class="stage-badge stage-badge--before">宽度 480px / 文件名 + #3 徽标 / 虚高计数 100</span>
           </div>
         </div>
         <div class="stage-canvas-area">
@@ -690,7 +690,7 @@
 
       const compiled = `${baseText} ${t1} ${t1} ${t2} ${t3}`;
       const visibleLen = Array.from(compiled).length;
-      const beforeLen = Array.from(`${baseText}${rawFileImg}${rawFileImg}`).length;
+      const beforeLen = Array.from(`${baseText}${rawFileImg} #3 ${rawFileImg} #3`).length;
 
       document.getElementById('before-count').textContent = `${beforeLen}/7000`;
       document.getElementById('after-count').textContent = `${visibleLen}/7000`;

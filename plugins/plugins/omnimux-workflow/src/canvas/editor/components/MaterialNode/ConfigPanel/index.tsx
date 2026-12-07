@@ -960,10 +960,15 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
     [currentMentionReferences],
   );
 
+  const editorDisplayPrompt = useMemo(
+    () => retainAssignedPromptReferences(prompt ?? '', activeAssignedSources),
+    [prompt, activeAssignedSources],
+  );
+
   // T03：朗读正文字数闸门（与编辑器一致，按当前引用展示标签计数，10000 上限）
   const audioPromptGate = useMemo(
-    () => (materialType === 'audio' && !isAsrTool ? resolveAudioPromptGate(prompt, { references: promptRefResolveEntries, locale }) : null),
-    [materialType, isAsrTool, prompt, promptRefResolveEntries, locale],
+    () => (materialType === 'audio' && !isAsrTool ? resolveAudioPromptGate(editorDisplayPrompt, { references: promptRefResolveEntries, locale }) : null),
+    [materialType, isAsrTool, editorDisplayPrompt, promptRefResolveEntries, locale],
   );
 
   const currentRefNodeIds = useMemo(
@@ -1180,10 +1185,6 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
     [documentValidationErrors, materialType, consumedFingerprint.prompt, params, consumedUpstreams, videoEffectiveParams, opsState.effectiveOps, videoSelection, promptRefResolveEntries, locale],
   );
 
-  const editorDisplayPrompt = useMemo(
-    () => retainAssignedPromptReferences(prompt ?? '', activeAssignedSources),
-    [prompt, activeAssignedSources],
-  );
   const localPlaceholders = useMemo(
     () => parseSlottedPromptTemplate(editorDisplayPrompt, { ignoreMockSentinel: false }).placeholders,
     [editorDisplayPrompt],
