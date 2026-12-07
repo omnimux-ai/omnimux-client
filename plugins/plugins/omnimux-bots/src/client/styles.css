@@ -2021,3 +2021,24 @@ body[data-ds-dark-theme] .omx-bot-swatch[data-color='graphite'] {
   gap: 6px;
   min-width: 0;
 }
+
+.omx-bot-composer-model-pill {
+  max-width: 200px;
+  min-width: 0;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.omx-bot-composer-model-pill:hover {
+  color: var(--dsw-alias-label-primary);
+}
+
+.omx-bot-composer-model-pill-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-slot="conversation.input.right"]:has([data-omx-bot-local-model="true"]) ~ [data-slot="conversation.input.model"] > * {
+  display: none;
+}

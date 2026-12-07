@@ -429,7 +429,7 @@ export function createGroupsService(ctx, {
       agentPreset: bot.agentPreset,
     })
 
-    await runtimeConfig?.applyBotModel?.(bot, sessionId)
+    await runtimeConfig?.applyBotModel?.(bot, { sessions: [sessionId] })
     await runtimeConfig?.applyBotAgentPreset?.(bot, sessionId)
     await runtimeConfig?.applyPermission?.(bot, sessionId, latestRoom)
     const sessionObj = ctx.sessions?.get?.(sessionId) ?? ctx.agents?.get?.(sessionId)?.session ?? sessionId

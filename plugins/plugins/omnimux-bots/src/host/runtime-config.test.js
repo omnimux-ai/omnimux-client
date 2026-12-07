@@ -235,3 +235,102 @@ test('applyPermission("review") succeeds with real DSH PermissionPresetService (
   assert.deepEqual(presetCalls, [[session, 'workspace-write']])
   assert.deepEqual(policyCalls, [[agent, 'ask']])
 })
+
+test('selectSessionModel binds local-* routes via resolveAgent + resolveCallConfig without sessionController.selectModel or agentDefaultModel', async () => {
+  const globalDefault = { provider: 'omnimux', model: 'seed-evolving' }
+  const saveDefaultCalls = []
+  const sessionSelectCalls = []
+  const agentModelSelections = []
+  const resolvedConfigs = []
+  const state = { sessionModelSelections: {} }
+
+  const ctx = {
+    get(name) {
+      if (name === 'agentDefaultModel') {
+        return {
+          currentSelection: () => ({ ...globalDefault }),
+          async saveSelection(next) {
+            saveDefaultCalls.push(next)
+          },
+        }
+      }
+      if (name === 'omnimuxBotLlmBridge') {
+        return {
+          async resolveCallConfig(cfg) {
+            resolvedConfigs.push(cfg)
+            if (cfg.reasoningEffort === 'bad') {
+              const err = new Error(`unsupported effort "${cfg.reasoningEffort}"`)
+              err.code = 'UNSUPPORTED_REASONING_EFFORT'
+              throw err
+            }
+            return cfg
+          },
+        }
+      }
+      return undefined
+    },
+    sessionController: {
+      async resolveAgent(sessionId) {
+        return {
+          agent: {
+            id: sessionId,
+            model: {
+              select(selection) {
+                agentModelSelections.push({ sessionId, selection })
+              },
+            },
+          },
+        }
+      },
+      async selectModel(req) {
+        sessionSelectCalls.push(req)
+        throw new Error('session/model-unavailable: empty global listModels')
+      },
+    },
+  }
+
+  const rc = createRuntimeConfig(ctx, {
+    getState: () => state,
+    isLocalAgentRoute: route => route.startsWith('local-'),
+  })
+
+  const res = await rc.selectSessionModel('sess-bot-local', {
+    provider: 'local-codex-cli',
+    model: 'gpt-5-codex',
+    reasoningEffort: 'high',
+  })
+
+  assert.deepEqual(res.selected, {
+    provider: 'local-codex-cli',
+    model: 'gpt-5-codex',
+    reasoningEffort: 'high',
+  })
+  assert.equal(sessionSelectCalls.length, 0)
+  assert.equal(saveDefaultCalls.length, 0)
+  assert.deepEqual(resolvedConfigs, [{ provider: 'local-codex-cli', model: 'gpt-5-codex', reasoningEffort: 'high' }])
+  assert.deepEqual(agentModelSelections, [{
+    sessionId: 'sess-bot-local',
+    selection: { provider: 'local-codex-cli', model: 'gpt-5-codex', reasoningEffort: 'high' },
+  }])
+  assert.deepEqual(state.sessionModelSelections['sess-bot-local'].resolved, {
+    provider: 'local-codex-cli',
+    model: 'gpt-5-codex',
+    reasoningEffort: 'high',
+  })
+
+  await assert.rejects(
+    () => rc.selectSessionModel('sess-bot-local', { provider: 'local-codex-cli', model: 'gpt-5-codex', reasoningEffort: 'bad' }),
+    { code: 'UNSUPPORTED_REASONING_EFFORT' },
+  )
+  assert.equal(agentModelSelections.length, 1)
+
+  // applyBotModel with explicit sessions targets only that session (e.g. group member session)
+  await rc.applyBotModel(
+    { sessionId: 'bot-main-sess', model: 'local-codex-cli/default' },
+    { sessions: ['group-member-sess'] },
+  )
+  assert.deepEqual(agentModelSelections.at(-1), {
+    sessionId: 'group-member-sess',
+    selection: { provider: 'local-codex-cli', model: 'default' },
+  })
+})

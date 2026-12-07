@@ -851,7 +851,7 @@ async function mountRuntime(ctx, domain, options = {}) {
       const bot = botId ? state.bots?.[botId] : undefined
       const room = roomId ? state.rooms?.[roomId] : undefined
       if (!sessionId || !bot) return
-      if (bot.model && typeof ctx.sessionController?.selectModel === 'function') {
+      if (bot.model && (typeof ctx.sessionController?.selectModel === 'function' || typeof ctx.sessionController?.resolveAgent === 'function')) {
         const pendingSelections = {}
         await runtimeConfig.applyBotModel(structuredClone(bot), {
           sessions: [sessionId],

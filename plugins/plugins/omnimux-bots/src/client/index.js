@@ -3,7 +3,7 @@ import { BotDetailsAction, BotTree } from './tree.jsx'
 import { BotInspector } from './inspector.jsx'
 import { GroupChatView } from './GroupChatView.jsx'
 import { LocalAgentsPanel } from './LocalAgentsPanel.jsx'
-import { TaskActionDock, TaskHeaderBar } from './TaskHeaderBar.jsx'
+import { BotComposerModelPill, TaskActionDock, TaskHeaderBar } from './TaskHeaderBar.jsx'
 import { NS, zh, en } from './locales.js'
 import { registerBotToolViews } from './BotToolViews.jsx'
 import { bindBotConversationPresentation } from './conversation-presentation.js'
@@ -14,6 +14,7 @@ export const inject = ['slots', 'locale', 'uiWorkspace', 'omnimuxHubEventClient'
 const TAB = 'omnimux-bot-details'
 const TASK_HEADER_SLOT_ID = 'omnimux-bot-tasks'
 const TASK_DOCK_SLOT_ID = 'omnimux-bot-dock'
+const BOT_LOCAL_MODEL_SLOT_ID = 'omnimux-bot-local-model'
 const ROOM_PANEL_ID = 'omnimux-bots:room'
 
 export function apply(ctx) {
@@ -162,5 +163,17 @@ export function apply(ctx) {
         hooks: { bots: client }, botsClient: client, sessionId, openDetails: () => showDetails(sessionId), revealPendingDetails,
       }),
     }, BotDetailsAction)), 'omnimux-bots: conversation action')
+    scope.effect(() => scope.slots.inject('conversation.input.right', () => scope.slots.register({
+      name: 'conversation.input.right',
+      id: BOT_LOCAL_MODEL_SLOT_ID,
+      order: 10,
+      locale: NS,
+      inject: sessionId => ({
+        hooks: { bots: client },
+        botsClient: client,
+        sessionId,
+        openDetails: () => showDetails(sessionId),
+      }),
+    }, BotComposerModelPill)), 'omnimux-bots: composer local model pill')
   })
 }
