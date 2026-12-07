@@ -185,8 +185,14 @@ describe('Publish account selector UI, avatar capture & store persistence', () =
       await act(async () => { publishTab.click() })
       await flushUi()
 
-      const grid = host.querySelector('.omnimux-social-pub-account-grid')
-      assert.ok(grid, 'publish account picker grid renders')
+      // Empty publish records auto-triggers right slide-over account selector drawer in document.body
+      const drawer = document.querySelector('[data-account-drawer="true"]')
+      assert.ok(drawer, 'account selector drawer must open before entering compose workspace')
+      await act(async () => { drawer.querySelector('[data-drawer-platform="tiktok"]')?.click() })
+      await flushUi()
+
+      const grid = drawer.querySelector('.omnimux-social-pub-account-grid')
+      assert.ok(grid, 'publish account picker grid renders inside drawer')
       const cards = [...grid.querySelectorAll('.omnimux-social-account-check')]
       assert.equal(cards.length, 2, 'filters to active TikTok accounts')
 
@@ -223,9 +229,9 @@ describe('Publish account selector UI, avatar capture & store persistence', () =
       assert.equal(namedCard.getAttribute('data-selected'), 'true')
 
       // Switch platform to Xiaohongshu -> checks image data URI avatar + expired error tone
-      await act(async () => { host.querySelector('[data-platform-pill="xhs"]').click() })
+      await act(async () => { drawer.querySelector('[data-drawer-platform="xhs"]').click() })
       await flushUi()
-      const xhsCard = host.querySelector('[data-account-id="acc_xhs_exp"]')
+      const xhsCard = drawer.querySelector('[data-account-id="acc_xhs_exp"]')
       assert.ok(xhsCard)
       assert.equal(xhsCard.querySelector('img.omnimux-social-account-avatar-img')?.getAttribute('src'), avatarPng)
       assert.ok(xhsCard.querySelector('[data-platform-badge="xhs"]'))
@@ -233,13 +239,18 @@ describe('Publish account selector UI, avatar capture & store persistence', () =
       assert.equal(xhsCard.querySelector('.omnimux-social-account-status')?.textContent, zh.loginExpired)
 
       // Switch to X -> handle fallback & suspended status
-      await act(async () => { host.querySelector('[data-platform-pill="x"]').click() })
+      await act(async () => { drawer.querySelector('[data-drawer-platform="x"]').click() })
       await flushUi()
-      const xCard = host.querySelector('[data-account-id="acc_x_susp"]')
+      const xCard = drawer.querySelector('[data-account-id="acc_x_susp"]')
       assert.equal(xCard.querySelector('.omnimux-social-account-name')?.textContent, '@signal_x')
       assert.equal(xCard.querySelector('.omnimux-social-account-avatar-fallback')?.textContent, 'S')
       assert.equal(xCard.querySelector('.omnimux-social-account-status')?.getAttribute('data-tone'), 'error')
       assert.equal(xCard.querySelector('.omnimux-social-account-status')?.textContent, zh.loginSuspended)
+
+      // Confirm selected TikTok account -> closes drawer and populates left accounts rail
+      await act(async () => { document.querySelector('[data-drawer-confirm-accounts="true"]')?.click() })
+      await flushUi()
+      assert.ok(host.querySelector('.omnimux-social-pub-accounts-rail [data-rail-account-id="acc_tt_named"]'))
     } finally {
       globalThis.fetch = prevFetch
       act(() => { root.unmount() })

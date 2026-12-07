@@ -355,14 +355,21 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
       const pubToolbarText = host.querySelector('[role="toolbar"]')?.textContent || ''
       assert.ok(pubToolbarText.includes('全部'))
 
-      // Open Create Draft modal and verify visibility selector, headless toggle, and one-shot background publish CTA
+      // Click New Draft -> opens right slide-over account drawer -> select @alpha_tt -> confirm enters left-right compose workbench
       const newDraftBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.includes(zh.pubAddDraft))
       await act(async () => { newDraftBtn?.click() })
       await flushUi()
+      const selectorCheckbox = document.querySelector('[data-account-drawer="true"] [data-account-id="a1"] input[type="checkbox"]')
+      assert.ok(selectorCheckbox, 'slide-over account selector drawer must show @alpha_tt')
+      await act(async () => { selectorCheckbox?.click() })
+      await flushUi()
+      await act(async () => { document.querySelector('[data-drawer-confirm-accounts="true"]')?.click() })
+      await flushUi()
+      assert.ok(host.querySelector('.omnimux-social-pub-accounts-rail [data-rail-account-id="a1"]'))
       assert.ok(document.body.textContent.includes(zh.pubFieldVisibility))
       assert.ok(document.body.textContent.includes(zh.pubHeadlessOn))
       assert.ok(document.body.textContent.includes(zh.pubNowBtn))
-      const cancelDraftBtn = [...document.querySelectorAll('button')].find((b) => b.textContent === zh.cancel)
+      const cancelDraftBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === zh.cancel)
       await act(async () => { cancelDraftBtn?.click() })
       await flushUi()
 

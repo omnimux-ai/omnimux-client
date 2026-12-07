@@ -4,7 +4,7 @@ import { EXTENDED_SOCIAL_PLATFORMS, getPlatformMeta } from 'dsh-ui-kit/social-pl
 export const SOCIAL_PLATFORMS = Object.freeze(
   EXTENDED_SOCIAL_PLATFORMS.map((id) => {
     const meta = getPlatformMeta(id)
-    return Object.freeze({ id: meta.id, label: meta.label })
+    return Object.freeze({ id: meta.id, label: meta.label, color: meta.color })
   }),
 )
 

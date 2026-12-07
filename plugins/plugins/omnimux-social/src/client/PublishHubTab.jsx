@@ -10,14 +10,16 @@ import {
 } from 'dsh-ui-kit'
 import { api } from './api.js'
 import { resolvePlatformInfo, SOCIAL_PLATFORMS } from './platforms.js'
-import {
-  clampPublishOptionsForPlatform,
-  filterMediaForMode,
-  getPlatformPublishCapability,
-  isMediaCompatibleWithMode,
-  resolvePlatformCapabilitiesForMode,
-} from './publish-capabilities.js'
+import { filterMediaForMode, getPlatformPublishCapability, isMediaCompatibleWithMode, resolvePlatformCapabilitiesForMode } from './publish-capabilities.js'
+import { resolveAccountDisplayName } from './PublishAccountPicker.jsx'
+import { PublishAccountSelectorDrawer } from './PublishAccountSelectorDrawer.jsx'
 import { PublishComposer } from './PublishComposer.jsx'
+import {
+  buildSubmissionGroups,
+  createEmptyBatchDraft,
+  resolveAccountEffectiveDraft,
+  validateAccountDraft,
+} from './publish-draft-state.js'
 import { PublishRecordDrawer, PublishRecordList } from './PublishRecordList.jsx'
 
 const VISIBILITY_LABEL_KEY = {
@@ -46,20 +48,18 @@ export function PublishHubTab({
   const [platformFilter, setPlatformFilter] = useState('all')
   const [statusFilter, setStatusFilter] = useState('all')
 
-  const [platform, setPlatform] = useState(() => resolveInitialPlatform(accounts))
-  const [mode, setMode] = useState(() => getPlatformPublishCapability(resolveInitialPlatform(accounts)).defaultMode)
-  const [visibility, setVisibility] = useState(() => getPlatformPublishCapability(resolveInitialPlatform(accounts)).visibilities[0])
-  const [headless, setHeadless] = useState(true)
-  const [title, setTitle] = useState('')
-  const [caption, setCaption] = useState('')
-  const [tags, setTags] = useState([])
-  const [mediaItems, setMediaItems] = useState([])
-  const [uploadingMedia, setUploadingMedia] = useState(false)
   const [selectedAccountIds, setSelectedAccountIds] = useState([])
+  const [activeEditorTarget, setActiveEditorTarget] = useState('batch')
+  const [batchDraft, setBatchDraft] = useState(() => createEmptyBatchDraft(resolveInitialPlatform(accounts)))
+  const [accountOverrides, setAccountOverrides] = useState({})
+  const [accountDrawerOpen, setAccountDrawerOpen] = useState(false)
+
+  const [uploadingMedia, setUploadingMedia] = useState(false)
   const [busyKey, setBusyKey] = useState(null)
   const [inflightKeys, setInflightKeys] = useState(() => new Set())
 
   const draftEpochRef = useRef(0)
+  const hasAutoPromptedRef = useRef(false)
 
   const [confirmPublishTarget, setConfirmPublishTarget] = useState(null)
   const [confirmNowTarget, setConfirmNowTarget] = useState(null)
@@ -68,41 +68,280 @@ export function PublishHubTab({
   const [deleteTargetId, setDeleteTargetId] = useState(null)
   const [selectedRecordId, setSelectedRecordId] = useState(null)
 
+  const activeAccounts = useMemo(
+    () => accounts.filter((a) => a.status !== 'archived'),
+    [accounts],
+  )
+
+  const selectedAccounts = useMemo(() => {
+    const byId = new Map(activeAccounts.map((a) => [a.id, a]))
+    return selectedAccountIds.map((id) => byId.get(id)).filter(Boolean)
+  }, [activeAccounts, selectedAccountIds])
+
   const selectedRecord = useMemo(
     () => publishRecords.find((r) => r.id === selectedRecordId) || null,
     [publishRecords, selectedRecordId],
   )
 
   useEffect(() => {
-    const validIds = new Set(accounts.filter((a) => a.platform === platform && a.status !== 'archived').map((a) => a.id))
-    setSelectedAccountIds((prev) => prev.filter((id) => validIds.has(id)))
-  }, [accounts, platform])
-
-  const handlePlatformChange = (nextPlatform) => {
-    draftEpochRef.current += 1
-    setUploadingMedia(false)
-    setPlatform(nextPlatform)
-    const clamped = clampPublishOptionsForPlatform(nextPlatform, {
-      mode,
-      visibility,
-      hasMedia: mediaItems.length > 0,
+    const validIds = new Set(activeAccounts.map((a) => a.id))
+    setSelectedAccountIds((prev) => {
+      const next = prev.filter((id) => validIds.has(id))
+      return next.length === prev.length ? prev : next
     })
-    setMode(clamped.mode)
-    setVisibility(clamped.visibility)
-    setMediaItems((prev) => filterMediaForMode(prev, clamped.mode))
-    const matching = accounts.filter((a) => a.platform === nextPlatform && a.status !== 'archived')
-    setSelectedAccountIds(matching.length === 1 ? [matching[0].id] : [])
+    setAccountOverrides((prev) => {
+      let changed = false
+      const next = {}
+      for (const [id, val] of Object.entries(prev)) {
+        if (validIds.has(id)) next[id] = val
+        else changed = true
+      }
+      return changed ? next : prev
+    })
+    setActiveEditorTarget((cur) => (cur !== 'batch' && !validIds.has(cur) ? 'batch' : cur))
+  }, [activeAccounts])
+
+  useEffect(() => {
+    if (subTab === 'compose' && selectedAccountIds.length === 0 && activeAccounts.length > 0 && !hasAutoPromptedRef.current) {
+      hasAutoPromptedRef.current = true
+      setAccountDrawerOpen(true)
+    }
+  }, [subTab, selectedAccountIds.length, activeAccounts.length])
+
+  const openAccountSelector = () => {
+    hasAutoPromptedRef.current = true
+    setAccountDrawerOpen(true)
   }
 
-  const handleModeChange = (nextMode) => {
+  const handleConfirmAccountSelection = (nextIds) => {
+    const valid = new Set(activeAccounts.map((a) => a.id))
+    const cleanedIds = nextIds.filter((id) => valid.has(id))
+    if (cleanedIds.length === 0) return
+
+    if (selectedAccountIds.length === 0 && batchDraft.mediaItems.length === 0 && !batchDraft.title && !batchDraft.caption) {
+      const firstAcc = activeAccounts.find((a) => a.id === cleanedIds[0])
+      if (firstAcc) {
+        const cap = getPlatformPublishCapability(firstAcc.platform)
+        setBatchDraft((prev) => ({
+          ...prev,
+          mode: cap.defaultMode,
+          visibility: cap.visibilities[0] || 'public',
+        }))
+      }
+    }
+
+    setSelectedAccountIds(cleanedIds)
+    const nextSet = new Set(cleanedIds)
+    setActiveEditorTarget((cur) => (cur !== 'batch' && !nextSet.has(cur) ? 'batch' : cur))
+    setAccountOverrides((prev) => {
+      const next = {}
+      for (const [id, ov] of Object.entries(prev)) {
+        if (nextSet.has(id)) next[id] = ov
+      }
+      return next
+    })
+    setAccountDrawerOpen(false)
+    setSubTab('compose')
+  }
+
+  const handleRemoveAccount = (accountId) => {
+    setSelectedAccountIds((prev) => prev.filter((id) => id !== accountId))
+    setAccountOverrides((prev) => {
+      if (!(accountId in prev)) return prev
+      const next = { ...prev }
+      delete next[accountId]
+      return next
+    })
+    setActiveEditorTarget((cur) => (cur === accountId ? 'batch' : cur))
+  }
+
+  const handleSelectEditorTarget = (target) => {
     draftEpochRef.current += 1
     setUploadingMedia(false)
-    setMode(nextMode)
-    const modeCap = resolvePlatformCapabilitiesForMode(platform, nextMode)
-    if (!modeCap.visibilities.includes(visibility)) {
-      setVisibility(modeCap.visibilities[0])
+    setActiveEditorTarget(target)
+  }
+
+  const handleUpdateActiveDraft = (patch, targetScope = activeEditorTarget) => {
+    if (patch.mode !== undefined) {
+      draftEpochRef.current += 1
+      setUploadingMedia(false)
     }
-    setMediaItems((prev) => filterMediaForMode(prev, nextMode))
+
+    if (targetScope === 'batch') {
+      setBatchDraft((prev) => {
+        const nextMode = patch.mode !== undefined ? patch.mode : prev.mode
+        const nextMedia = patch.mode !== undefined
+          ? filterMediaForMode(prev.mediaItems, nextMode)
+          : patch.mediaItems !== undefined
+            ? patch.mediaItems
+            : prev.mediaItems
+        return {
+          ...prev,
+          ...patch,
+          mode: nextMode,
+          mediaItems: nextMedia,
+        }
+      })
+      return
+    }
+
+    const account = selectedAccounts.find((a) => a.id === targetScope)
+    if (!account) return
+    setAccountOverrides((prev) => {
+      const baseEff = resolveAccountEffectiveDraft(account, batchDraft, prev)
+      const nextMode = patch.mode !== undefined ? patch.mode : baseEff.mode
+      const modeCap = resolvePlatformCapabilitiesForMode(account.platform, nextMode)
+      const nextVisibility = patch.visibility !== undefined
+        ? patch.visibility
+        : modeCap.visibilities.includes(baseEff.visibility)
+          ? baseEff.visibility
+          : (modeCap.visibilities[0] || 'public')
+      const nextMedia = patch.mode !== undefined
+        ? filterMediaForMode(baseEff.mediaItems, nextMode)
+        : patch.mediaItems !== undefined
+          ? patch.mediaItems
+          : prev[targetScope]?.mediaItems
+      return {
+        ...prev,
+        [targetScope]: {
+          ...(prev[targetScope] || {}),
+          ...patch,
+          ...(patch.mode !== undefined ? { mode: nextMode, visibility: nextVisibility } : {}),
+          ...(nextMedia !== undefined ? { mediaItems: nextMedia } : {}),
+        },
+      }
+    })
+  }
+
+  const mutateTargetMedia = (targetScope, updater) => {
+    if (targetScope === 'batch') {
+      setBatchDraft((prev) => ({
+        ...prev,
+        mediaItems: updater(prev.mediaItems || []),
+      }))
+      return
+    }
+    const account = selectedAccounts.find((a) => a.id === targetScope)
+    if (!account) return
+    setAccountOverrides((prev) => {
+      const eff = resolveAccountEffectiveDraft(account, batchDraft, prev)
+      return {
+        ...prev,
+        [targetScope]: {
+          ...(prev[targetScope] || {}),
+          mediaItems: updater(eff.mediaItems || []),
+        },
+      }
+    })
+  }
+
+  const appendCompatibleStagedItems = (items, activeMode, targetScope) => {
+    if (activeMode === 'text') return
+    const mismatched = items.filter((item) => !isMediaCompatibleWithMode(item, activeMode))
+    const compatible = items.filter((item) => isMediaCompatibleWithMode(item, activeMode))
+    if (mismatched.length > 0) {
+      notify(activeMode === 'video' ? t('pubMediaModeMismatchVideo') : t('pubMediaModeMismatchImage'), true)
+    }
+    if (compatible.length === 0) return
+    mutateTargetMedia(targetScope, (prev) => {
+      if (activeMode === 'video') {
+        return [compatible[0]]
+      }
+      const seen = new Set(prev.map((m) => m.sha256))
+      const next = [...prev]
+      for (const item of compatible) {
+        if (!item?.sha256 || seen.has(item.sha256)) continue
+        seen.add(item.sha256)
+        next.push(item)
+      }
+      return next
+    })
+  }
+
+  const handleStageLocalPaths = async (paths = [], targetScope = activeEditorTarget, expectedMode = null) => {
+    const targetAcc = targetScope === 'batch' ? null : selectedAccounts.find((a) => a.id === targetScope)
+    const activeMode = expectedMode || (targetAcc ? resolveAccountEffectiveDraft(targetAcc, batchDraft, accountOverrides).mode : batchDraft.mode)
+    if (activeMode === 'text') return
+    const queue = activeMode === 'video' ? paths.slice(0, 1) : paths
+    if (queue.length === 0) return
+    const epoch = draftEpochRef.current
+    setUploadingMedia(true)
+    try {
+      const stagedList = []
+      for (const sourcePath of queue) {
+        if (draftEpochRef.current !== epoch) return
+        const res = await api.stagePublishMedia({ sourcePath })
+        if (draftEpochRef.current !== epoch) return
+        if (res?.media) {
+          stagedList.push({
+            ...res.media,
+            previewUrl: api.publishMediaUrl(res.media.sha256),
+          })
+        }
+      }
+      if (draftEpochRef.current !== epoch) return
+      appendCompatibleStagedItems(stagedList, activeMode, targetScope)
+    } catch (err) {
+      if (draftEpochRef.current === epoch) {
+        notify(err instanceof Error ? err.message : t('errorOperation'), true)
+      }
+    } finally {
+      if (draftEpochRef.current === epoch) {
+        setUploadingMedia(false)
+      }
+    }
+  }
+
+  const handleUploadWebFiles = async (fileList, targetScope = activeEditorTarget, expectedMode = null) => {
+    const targetAcc = targetScope === 'batch' ? null : selectedAccounts.find((a) => a.id === targetScope)
+    const activeMode = expectedMode || (targetAcc ? resolveAccountEffectiveDraft(targetAcc, batchDraft, accountOverrides).mode : batchDraft.mode)
+    if (activeMode === 'text') return
+    const allFiles = Array.from(fileList || [])
+    const files = activeMode === 'video' ? allFiles.slice(0, 1) : allFiles
+    if (files.length === 0) return
+    const epoch = draftEpochRef.current
+    setUploadingMedia(true)
+    try {
+      const uploadedList = []
+      for (const file of files) {
+        if (draftEpochRef.current !== epoch) return
+        const res = await api.uploadPublishMedia(file)
+        if (draftEpochRef.current !== epoch) return
+        if (res?.media) {
+          uploadedList.push({
+            ...res.media,
+            fileName: res.media.fileName || file.name,
+            previewUrl: api.publishMediaUrl(res.media.sha256),
+          })
+        }
+      }
+      if (draftEpochRef.current !== epoch) return
+      appendCompatibleStagedItems(uploadedList, activeMode, targetScope)
+    } catch (err) {
+      if (draftEpochRef.current === epoch) {
+        notify(err instanceof Error ? err.message : t('errorOperation'), true)
+      }
+    } finally {
+      if (draftEpochRef.current === epoch) {
+        setUploadingMedia(false)
+      }
+    }
+  }
+
+  const handleRemoveMediaItem = (idx, targetScope = activeEditorTarget) => {
+    mutateTargetMedia(targetScope, (prev) => prev.filter((_, i) => i !== idx))
+  }
+
+  const handleMoveMediaItem = (idx, delta, targetScope = activeEditorTarget) => {
+    mutateTargetMedia(targetScope, (prev) => {
+      const target = idx + delta
+      if (target < 0 || target >= prev.length) return prev
+      const copy = [...prev]
+      const temp = copy[idx]
+      copy[idx] = copy[target]
+      copy[target] = temp
+      return copy
+    })
   }
 
   const filteredRecords = useMemo(() => {
@@ -136,15 +375,6 @@ export function PublishHubTab({
     { value: 'failed', label: t('pubStageFailed') },
   ]
 
-  const eligibleAccounts = useMemo(
-    () => accounts.filter((a) => a.platform === platform && a.status !== 'archived'),
-    [accounts, platform],
-  )
-
-  const toggleAccount = (id) => {
-    setSelectedAccountIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
-  }
-
   const runOp = async (key, fn) => {
     setBusyKey(key)
     setInflightKeys((prev) => {
@@ -167,165 +397,76 @@ export function PublishHubTab({
     }
   }
 
-  const appendCompatibleStagedItems = (items, activeMode) => {
-    if (activeMode === 'text') return
-    const mismatched = items.filter((item) => !isMediaCompatibleWithMode(item, activeMode))
-    const compatible = items.filter((item) => isMediaCompatibleWithMode(item, activeMode))
-    if (mismatched.length > 0) {
-      notify(activeMode === 'video' ? t('pubMediaModeMismatchVideo') : t('pubMediaModeMismatchImage'), true)
-    }
-    if (compatible.length === 0) return
-    setMediaItems((prev) => {
-      if (activeMode === 'video') {
-        return [compatible[0]]
-      }
-      const seen = new Set(prev.map((m) => m.sha256))
-      const next = [...prev]
-      for (const item of compatible) {
-        if (!item?.sha256 || seen.has(item.sha256)) continue
-        seen.add(item.sha256)
-        next.push(item)
-      }
-      return next
-    })
-  }
-
-  const handleStageLocalPaths = async (paths = []) => {
-    if (mode === 'text') return
-    const queue = mode === 'video' ? paths.slice(0, 1) : paths
-    if (queue.length === 0) return
-    const epoch = draftEpochRef.current
-    const activeMode = mode
-    setUploadingMedia(true)
-    try {
-      const stagedList = []
-      for (const sourcePath of queue) {
-        if (draftEpochRef.current !== epoch) return
-        const res = await api.stagePublishMedia({ sourcePath })
-        if (draftEpochRef.current !== epoch) return
-        if (res?.media) {
-          stagedList.push({
-            ...res.media,
-            previewUrl: api.publishMediaUrl(res.media.sha256),
-          })
-        }
-      }
-      if (draftEpochRef.current !== epoch) return
-      appendCompatibleStagedItems(stagedList, activeMode)
-    } catch (err) {
-      if (draftEpochRef.current === epoch) {
-        notify(err instanceof Error ? err.message : t('errorOperation'), true)
-      }
-    } finally {
-      if (draftEpochRef.current === epoch) {
-        setUploadingMedia(false)
-      }
-    }
-  }
-
-  const handleUploadWebFiles = async (fileList) => {
-    if (mode === 'text') return
-    const allFiles = Array.from(fileList || [])
-    const files = mode === 'video' ? allFiles.slice(0, 1) : allFiles
-    if (files.length === 0) return
-    const epoch = draftEpochRef.current
-    const activeMode = mode
-    setUploadingMedia(true)
-    try {
-      const uploadedList = []
-      for (const file of files) {
-        if (draftEpochRef.current !== epoch) return
-        const res = await api.uploadPublishMedia(file)
-        if (draftEpochRef.current !== epoch) return
-        if (res?.media) {
-          uploadedList.push({
-            ...res.media,
-            fileName: res.media.fileName || file.name,
-            previewUrl: api.publishMediaUrl(res.media.sha256),
-          })
-        }
-      }
-      if (draftEpochRef.current !== epoch) return
-      appendCompatibleStagedItems(uploadedList, activeMode)
-    } catch (err) {
-      if (draftEpochRef.current === epoch) {
-        notify(err instanceof Error ? err.message : t('errorOperation'), true)
-      }
-    } finally {
-      if (draftEpochRef.current === epoch) {
-        setUploadingMedia(false)
-      }
-    }
-  }
-
-  const handleRemoveMediaItem = (idx) => {
-    setMediaItems((prev) => prev.filter((_, i) => i !== idx))
-  }
-
-  const handleMoveMediaItem = (idx, delta) => {
-    setMediaItems((prev) => {
-      const target = idx + delta
-      if (target < 0 || target >= prev.length) return prev
-      const copy = [...prev]
-      const temp = copy[idx]
-      copy[idx] = copy[target]
-      copy[target] = temp
-      return copy
-    })
-  }
-
-  const buildDraftPayload = () => ({
-    platform,
-    mode,
-    title: title.trim(),
-    caption: caption.trim(),
-    tags: tags.map((tag) => tag.trim()).filter(Boolean),
-    visibility,
-    headless,
-    autoClose: true,
-    mediaHashes: mode === 'text' ? [] : mediaItems.map((m) => m.sha256).filter(Boolean),
-    accountIds: selectedAccountIds,
-  })
-
   const resetDraftForm = ({ toRecords = true } = {}) => {
     draftEpochRef.current += 1
     setUploadingMedia(false)
-    setTitle('')
-    setCaption('')
-    setTags([])
-    setMediaItems([])
+    setBatchDraft(createEmptyBatchDraft(resolveInitialPlatform(accounts)))
+    setAccountOverrides({})
+    setActiveEditorTarget('batch')
     setSelectedAccountIds([])
     if (toRecords && publishRecords.length > 0) {
       setSubTab('records')
     }
   }
 
-  const handleCreateDraft = async () => {
-    const payload = buildDraftPayload()
-    await runOp('create-draft', async () => {
-      await api.createPublishDraft(payload)
-      draftEpochRef.current += 1
-      setUploadingMedia(false)
-      setTitle('')
-      setCaption('')
-      setTags([])
-      setMediaItems([])
-      setSelectedAccountIds([])
+  const removeCompletedAccountIds = (succeededIds) => {
+    if (!succeededIds || succeededIds.size === 0) return
+    setSelectedAccountIds((prev) => prev.filter((id) => !succeededIds.has(id)))
+    setAccountOverrides((prev) => {
+      const next = { ...prev }
+      for (const id of succeededIds) delete next[id]
+      return next
+    })
+    setActiveEditorTarget((cur) => (cur !== 'batch' && succeededIds.has(cur) ? 'batch' : cur))
+  }
+
+  const submitGroupsSequentially = async (groups, submitGroupFn, { switchToRecordsImmediately = false } = {}) => {
+    const succeededIds = new Set()
+    if (switchToRecordsImmediately) {
       setSubTab('records')
+    }
+    try {
+      for (const group of groups) {
+        await submitGroupFn(group)
+        for (const id of group.accountIds) succeededIds.add(id)
+      }
+      resetDraftForm({ toRecords: false })
+      setSubTab('records')
+    } catch (err) {
+      removeCompletedAccountIds(succeededIds)
+      if (switchToRecordsImmediately) {
+        setSubTab('compose')
+      }
+      throw err
+    }
+  }
+
+  const canCreate = useMemo(() => {
+    if (uploadingMedia || selectedAccounts.length === 0) return false
+    return selectedAccounts.every((acc) => {
+      const eff = resolveAccountEffectiveDraft(acc, batchDraft, accountOverrides)
+      return validateAccountDraft(acc, eff).valid
+    })
+  }, [uploadingMedia, selectedAccounts, batchDraft, accountOverrides])
+
+  const handleCreateDraft = async () => {
+    const groups = buildSubmissionGroups(selectedAccounts, batchDraft, accountOverrides)
+    if (groups.length === 0) return
+    await runOp('create-draft', async () => {
+      await submitGroupsSequentially(
+        groups,
+        (group) => api.createPublishDraft({ ...group.payload, accountIds: group.accountIds }),
+      )
     })
   }
 
-  const activeCapability = useMemo(() => resolvePlatformCapabilitiesForMode(platform, mode), [platform, mode])
-  const titleOverLimit = Boolean(activeCapability.titleMax && title.length > activeCapability.titleMax)
-  const canCreate = !uploadingMedia
-    && !titleOverLimit
-    && (title.trim().length > 0 || caption.trim().length > 0)
-    && selectedAccountIds.length > 0
-
-  const selectedAccountHandles = useMemo(
-    () => accounts.filter((a) => selectedAccountIds.includes(a.id)).map((a) => a.handle),
-    [accounts, selectedAccountIds],
-  )
+  const handleOpenComposeEntry = () => {
+    if (selectedAccountIds.length === 0 && activeAccounts.length > 0) {
+      openAccountSelector()
+      return
+    }
+    setSubTab('compose')
+  }
 
   return (
     <>
@@ -339,7 +480,7 @@ export function PublishHubTab({
             aria-selected={subTab === 'compose'}
             className="omnimux-social-pub-subtab"
             data-active={subTab === 'compose' ? 'true' : 'false'}
-            onClick={() => setSubTab('compose')}
+            onClick={handleOpenComposeEntry}
           >
             {t('pubSubTabCompose')}
           </Button>
@@ -363,26 +504,23 @@ export function PublishHubTab({
 
       {subTab === 'compose' ? (
         <PublishComposer
-          accounts={accounts}
-          platform={platform}
-          onPlatformChange={handlePlatformChange}
-          selectedAccountIds={selectedAccountIds}
-          onToggleAccount={toggleAccount}
-          onSelectAllAccounts={() => setSelectedAccountIds(eligibleAccounts.map((a) => a.id))}
-          onClearAccounts={() => setSelectedAccountIds([])}
-          mode={mode}
-          onModeChange={handleModeChange}
-          title={title}
-          onTitleChange={setTitle}
-          caption={caption}
-          onCaptionChange={setCaption}
-          tags={tags}
-          onTagsChange={setTags}
-          visibility={visibility}
-          onVisibilityChange={setVisibility}
-          headless={headless}
-          onHeadlessChange={setHeadless}
-          mediaItems={mediaItems}
+          selectedAccounts={selectedAccounts}
+          activeEditorTarget={activeEditorTarget}
+          onSelectEditorTarget={handleSelectEditorTarget}
+          onOpenAccountDrawer={openAccountSelector}
+          onRemoveAccount={handleRemoveAccount}
+          batchDraft={batchDraft}
+          accountOverrides={accountOverrides}
+          onUpdateActiveDraft={handleUpdateActiveDraft}
+          onSyncBatchToAll={() => setAccountOverrides({})}
+          onResetAccountOverride={(id) => {
+            setAccountOverrides((prev) => {
+              if (!(id in prev)) return prev
+              const next = { ...prev }
+              delete next[id]
+              return next
+            })
+          }}
           onStageLocalPaths={handleStageLocalPaths}
           onUploadWebFiles={handleUploadWebFiles}
           onRemoveMediaItem={handleRemoveMediaItem}
@@ -390,18 +528,23 @@ export function PublishHubTab({
           uploadingMedia={uploadingMedia}
           onNotify={notify}
           onOpenAccounts={onOpenAccounts}
+          onLaunchAccount={(accountId) => runOp(`launch-acc:${accountId}`, () => api.launchAccountBrowser(accountId))}
           onCancel={() => resetDraftForm({ toRecords: true })}
           onSaveDraft={handleCreateDraft}
           onPublishNow={() => {
-            const payload = buildDraftPayload()
+            const groups = buildSubmissionGroups(selectedAccounts, batchDraft, accountOverrides)
+            if (groups.length === 0) return
+            const platformLabels = [...new Set(groups.map((g) => resolvePlatformInfo(g.platform).label))]
+            const visibilityLabels = [...new Set(groups.map((g) => t(VISIBILITY_LABEL_KEY[g.payload.visibility] || 'pubVisPublic')))]
+            const executionLabels = [...new Set(groups.map((g) => (g.payload.headless ? t('pubHeadlessOn') : t('pubHeadlessOff'))))]
             setConfirmNowTarget({
               mode: 'create',
-              payload,
+              groups,
               summary: {
-                platformLabel: resolvePlatformInfo(platform).label,
-                handles: selectedAccountHandles.join('、'),
-                visibilityLabel: t(VISIBILITY_LABEL_KEY[visibility] || 'pubVisPublic'),
-                executionLabel: headless ? t('pubHeadlessOn') : t('pubHeadlessOff'),
+                platformLabel: platformLabels.join('、'),
+                handles: selectedAccounts.map((acc) => resolveAccountDisplayName(acc, t)).join('、'),
+                visibilityLabel: visibilityLabels.join('、'),
+                executionLabel: executionLabels.join('、'),
               },
             })
           }}
@@ -437,7 +580,7 @@ export function PublishHubTab({
               </>
             }
             actions={
-              <Button variant="primary" size="sm" onClick={() => setSubTab('compose')}>
+              <Button variant="primary" size="sm" onClick={handleOpenComposeEntry}>
                 {t('pubAddDraft')}
               </Button>
             }
@@ -448,7 +591,7 @@ export function PublishHubTab({
               title={t('pubEmptyTitle')}
               description={t('pubEmptyDesc')}
               action={
-                <Button variant="primary" size="sm" onClick={() => setSubTab('compose')}>
+                <Button variant="primary" size="sm" onClick={handleOpenComposeEntry}>
                   {t('pubAddDraft')}
                 </Button>
               }
@@ -475,6 +618,16 @@ export function PublishHubTab({
           )}
         </>
       )}
+
+      <PublishAccountSelectorDrawer
+        open={accountDrawerOpen}
+        accounts={accounts}
+        initialSelectedIds={selectedAccountIds}
+        onClose={() => setAccountDrawerOpen(false)}
+        onConfirm={handleConfirmAccountSelection}
+        onOpenAccounts={onOpenAccounts}
+        t={t}
+      />
 
       <PublishRecordDrawer
         record={selectedRecord}
@@ -551,18 +704,13 @@ export function PublishHubTab({
                 const opKey = target.mode === 'create'
                   ? 'publish-now:create'
                   : `publish-now:${target.recordId}:${target.task.id}`
-                if (target.mode === 'create') {
-                  setSubTab('records')
-                }
                 void runOp(opKey, async () => {
                   if (target.mode === 'create') {
-                    await api.publishNow({ ...target.payload, confirm: true })
-                    setTitle('')
-                    setCaption('')
-                    setTags([])
-                    setMediaItems([])
-                    setSelectedAccountIds([])
-                    setSubTab('records')
+                    await submitGroupsSequentially(
+                      target.groups || [],
+                      (group) => api.publishNow({ ...group.payload, accountIds: group.accountIds, confirm: true }),
+                      { switchToRecordsImmediately: true },
+                    )
                   } else {
                     await api.publishRecordNow(target.recordId, {
                       taskId: target.task.id,

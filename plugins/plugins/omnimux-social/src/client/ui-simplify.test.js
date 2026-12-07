@@ -332,14 +332,19 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       const composeSubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.pubSubTabCompose))
       await act(async () => { composeSubTab.click() })
       await flushUi()
-      // TikTok (count 1) shows count, X (count 0) hides 0
-      assert.equal(host.querySelector('[data-platform-pill="tiktok"]').textContent.includes('1'), true)
-      assert.equal(host.querySelector('[data-platform-pill="x"]').textContent.includes('0'), false)
-      // Preview removes 本地预览 pill & 5-row KV table -> single compact footer line
-      const preview = host.querySelector('.omnimux-social-pub-preview-col')
-      assert.equal(preview.textContent.includes(zh.pubPreviewLocalBadge), false)
-      assert.ok(preview.querySelector('.omnimux-social-pub-preview-foot'))
-      assert.equal(preview.querySelector('.omnimux-social-kv-list'), null)
+      // Empty selection opens slide-over account drawer; active TikTok platform shows count 1 while X (0) hides 0
+      const drawer = document.querySelector('[data-account-drawer="true"]')
+      assert.ok(drawer, 'entering compose with zero accounts opens slide-over selector drawer')
+      assert.equal(drawer.querySelector('[data-drawer-platform="tiktok"]').textContent.includes('1'), true)
+      assert.equal(drawer.querySelector('[data-drawer-platform="x"]').textContent.includes('0'), false)
+      await act(async () => { drawer.querySelector('[data-account-id="acc_ok"] input[type="checkbox"]')?.click() })
+      await flushUi()
+      await act(async () => { document.querySelector('[data-drawer-confirm-accounts="true"]')?.click() })
+      await flushUi()
+      // Split workspace renders left accounts rail + right form without bloated preview KV table
+      assert.ok(host.querySelector('.omnimux-social-pub-accounts-rail [data-rail-account-id="acc_ok"]'))
+      assert.ok(host.querySelector('.omnimux-social-pub-form'))
+      assert.equal(host.querySelector('.omnimux-social-kv-list'), null)
 
       // 4. Analytics tab hides redundant account dropdown when <=1 active account, folds strategy cards into <details>, compacts Day-1 card
       const analyticsTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabAnalytics))

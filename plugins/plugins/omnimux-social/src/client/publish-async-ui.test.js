@@ -245,15 +245,19 @@ describe('PublishHubTab Async Non-Blocking UI & 1500ms Polling', () => {
       assert.equal(recordNowPayloads[0]?.headless, false)
       assert.equal(recordNowPayloads[0]?.autoClose, false)
 
-      // 3. Create new publish-now closes modal immediately, switches to records tab, shows 排队中 with delete disabled, and auto-polls
+      // 3. Create new publish-now opens account drawer -> confirm -> submits immediately, switches to records tab, shows 排队中 with delete disabled, and auto-polls
       const composeBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.pubAddDraft)
       await act(async () => { composeBtn.click() })
       await flushUi()
 
-      const accCheckbox = host.querySelector('.omnimux-social-account-check input[type="checkbox"]')
+      const accCheckbox = document.querySelector('[data-account-drawer="true"] .omnimux-social-account-check input[type="checkbox"]')
       if (accCheckbox && !accCheckbox.checked) {
         await act(async () => { accCheckbox.click() })
       }
+      await act(async () => {
+        document.querySelector('[data-drawer-confirm-accounts="true"]')?.click()
+      })
+      await flushUi()
       await act(async () => {
         setReactInputValue(host.querySelector('#omx-pub-title'), 'Async UI Post')
         setReactInputValue(host.querySelector('#omx-pub-caption'), 'Async UI caption')

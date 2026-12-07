@@ -159,8 +159,34 @@ function installMockFetch({ records = [], onCreateDraft, onUpload } = {}) {
   }
 }
 
+async function selectSingleAccountInDrawer(host, domWin, accountId) {
+  let drawer = document.querySelector('[data-account-drawer="true"]')
+  if (!drawer || drawer.closest('[aria-hidden="true"]')) {
+    const triggerBtn = host.querySelector('[data-open-account-drawer="true"]')
+    await act(async () => { triggerBtn?.click() })
+    await flushUi()
+    drawer = document.querySelector('[data-account-drawer="true"]')
+  }
+  assert.ok(drawer, 'account selector drawer must be open')
+  const clearBtn = [...drawer.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.pubClearAccounts)
+  if (clearBtn) {
+    await act(async () => { clearBtn.click() })
+    await flushUi()
+  }
+  const checkbox = drawer.querySelector(`[data-account-id="${accountId}"] input[type="checkbox"]`)
+  assert.ok(checkbox, `account ${accountId} must exist in drawer`)
+  if (!checkbox.checked) {
+    await act(async () => { checkbox.click() })
+    await flushUi()
+  }
+  const confirmBtn = document.querySelector('[data-drawer-confirm-accounts="true"]')
+  assert.ok(confirmBtn && !confirmBtn.disabled)
+  await act(async () => { confirmBtn.click() })
+  await flushUi()
+}
+
 describe('omnimux-social Publish Workbench UI alignment', () => {
-  it('opens directly into 2-column compose workbench when publishRecords is empty without legacy raw path field', async () => {
+  it('opens pre-entry account drawer and 2-column left-rail split compose workbench when publishRecords is empty without legacy raw path field', async () => {
     const prevFetch = globalThis.fetch
     globalThis.fetch = installMockFetch({ records: [] })
     const host = document.createElement('div')
@@ -174,12 +200,12 @@ describe('omnimux-social Publish Workbench UI alignment', () => {
       await act(async () => { publishTab.click() })
       await flushUi()
 
-      assert.ok(host.querySelector('.omnimux-social-pub-workbench'), 'must render full-page 2-column publish workbench')
-      assert.ok(host.querySelector('.omnimux-social-pub-preview-col'), 'must render sticky live preview column')
-      assert.ok(host.textContent.includes(zh.pubPreviewTitle))
+      assert.ok(host.querySelector('.omnimux-social-pub-workbench'), 'must render full-page 2-column split workbench')
+      assert.ok(host.querySelector('.omnimux-social-pub-accounts-rail'), 'must render left selected accounts rail')
+      assert.ok(document.querySelector('[data-account-drawer="true"]'), 'must open slide-over account drawer before selecting accounts')
       assert.ok(host.textContent.includes(zh.pubDropTitle))
       assert.equal(host.textContent.includes(zh.pubFieldMediaPath), false, 'raw path field must be replaced by dropzone')
-      assert.equal(host.querySelector('[role="dialog"]'), null, 'creation must be inline rather than cramped modal')
+      assert.equal(host.textContent.includes(zh.pubPreviewTitle), false, 'legacy preview column must be removed')
     } finally {
       globalThis.fetch = prevFetch
       act(() => { root.unmount() })
@@ -200,23 +226,24 @@ describe('omnimux-social Publish Workbench UI alignment', () => {
       await act(async () => { publishTab.click() })
       await flushUi()
 
-      // Switch to Xiaohongshu -> 20-char limit & Image default
-      await act(async () => { host.querySelector('[data-platform-pill="xhs"]').click() })
-      await flushUi()
+      // Select Xiaohongshu -> 20-char limit & Image default
+      await selectSingleAccountInDrawer(host, dom.window, 'acc_xhs')
       assert.ok(host.textContent.includes('0 / 20'))
-      assert.ok(host.textContent.includes('@xhs_notes'))
+      assert.ok(host.querySelector('.omnimux-social-pub-accounts-rail').textContent.includes('@xhs_notes'))
 
       // Switch to YouTube -> Video-only mode & 100-char limit
-      await act(async () => { host.querySelector('[data-platform-pill="youtube"]').click() })
+      await selectSingleAccountInDrawer(host, dom.window, 'acc_yt')
+      await act(async () => { host.querySelector('[data-mode-option="video"]')?.click() })
       await flushUi()
       assert.ok(host.textContent.includes('0 / 100'))
+      await act(async () => { host.querySelector('[data-rail-account-id="acc_yt"] .omnimux-social-pub-rail-select')?.click() })
+      await flushUi()
       assert.equal(host.querySelectorAll('[data-mode-option]').length, 1)
       assert.ok(host.querySelector('[data-mode-option="video"]'))
 
       // Switch to X -> includes Pure Text mode & hides dropzone when text active
-      await act(async () => { host.querySelector('[data-platform-pill="x"]').click() })
-      await flushUi()
-      await act(async () => { host.querySelector('[data-mode-option="text"]').click() })
+      await selectSingleAccountInDrawer(host, dom.window, 'acc_x')
+      await act(async () => { host.querySelector('[data-mode-option="text"]')?.click() })
       await flushUi()
       assert.equal(host.querySelector('.omnimux-social-dropzone'), null, 'text-only mode must hide media dropzone')
       assert.ok(host.textContent.includes(zh.pubMediaOnlyPublicHint))
@@ -227,7 +254,7 @@ describe('omnimux-social Publish Workbench UI alignment', () => {
     }
   })
 
-  it('supports IME-guarded hashtag chips, real pill switch, live preview sync, and draft creation with mediaHashes', async () => {
+  it('supports IME-guarded hashtag chips, real pill switch, and draft creation with mediaHashes', async () => {
     const prevFetch = globalThis.fetch
     let capturedDraft = null
     let uploadCalls = 0
@@ -246,11 +273,10 @@ describe('omnimux-social Publish Workbench UI alignment', () => {
       await act(async () => { publishTab.click() })
       await flushUi()
 
-      // Switch to XHS (1 account -> auto-selected @xhs_notes)
-      await act(async () => { host.querySelector('[data-platform-pill="xhs"]').click() })
-      await flushUi()
+      // Select XHS in drawer
+      await selectSingleAccountInDrawer(host, dom.window, 'acc_xhs')
 
-      // Upload mock file through file input -> triggers upload endpoint & adds thumbnail + preview img
+      // Upload mock file through file input -> triggers upload endpoint & adds thumbnail
       const fileInput = host.querySelector('input[type="file"]')
       const file = new dom.window.File(['pngbytes'], 'cover.png', { type: 'image/png' })
       Object.defineProperty(fileInput, 'files', { configurable: true, value: [file] })
@@ -259,17 +285,14 @@ describe('omnimux-social Publish Workbench UI alignment', () => {
       })
       await flushUi()
       assert.equal(uploadCalls, 1)
-      assert.ok(host.querySelector('.omnimux-social-preview-img')?.getAttribute('src').includes('b'.repeat(64)))
+      assert.ok(host.querySelector('.omnimux-social-media-thumb-el')?.getAttribute('src').includes('b'.repeat(64)))
 
-      // Title + caption live sync to preview & counters
+      // Title + caption live counters
       await act(async () => {
         setReactInputValue(host.querySelector('#omx-pub-title'), '测试笔记标题')
-        setReactInputValue(host.querySelector('#omx-pub-caption'), '这是同步到预览卡片的正文')
+        setReactInputValue(host.querySelector('#omx-pub-caption'), '这是同步到发布请求的正文')
       })
       await flushUi()
-      const previewText = host.querySelector('.omnimux-social-pub-preview-col')?.textContent || ''
-      assert.ok(previewText.includes('测试笔记标题'))
-      assert.ok(previewText.includes('这是同步到预览卡片的正文'))
       assert.ok(host.textContent.includes('6 / 20'))
 
       // Hashtag chip input respects compositionstart (IME) and commits on Enter outside IME
@@ -288,7 +311,6 @@ describe('omnimux-social Publish Workbench UI alignment', () => {
       })
       await flushUi()
       assert.equal(host.querySelectorAll('.omnimux-social-tag-chip').length, 1)
-      assert.ok(host.querySelector('.omnimux-social-pub-preview-col').textContent.includes('#中文候选'))
 
       // Toggle real execution switch -> headless false
       const sw = host.querySelector('.omnimux-social-switch')
@@ -297,7 +319,6 @@ describe('omnimux-social Publish Workbench UI alignment', () => {
       await act(async () => { sw.click() })
       await flushUi()
       assert.equal(sw.getAttribute('aria-checked'), 'false')
-      assert.ok(host.querySelector('.omnimux-social-pub-preview-col').textContent.includes(zh.pubHeadlessOff))
 
       // Save Draft submits clean payload with mediaHashes & switches to Records tab
       const saveBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === zh.pubSubmitCreate)
@@ -317,8 +338,10 @@ describe('omnimux-social Publish Workbench UI alignment', () => {
       }
       for (const [k, val] of Object.entries(zh).filter(([key]) => key.startsWith('pub'))) {
         assert.equal(val.includes('一键'), false, `unexpected hype copy in publish locale "${k}": ${val}`)
+        assert.equal(val.includes('检测到'), false, `unexpected translationese copy in publish locale "${k}": ${val}`)
       }
       assert.ok(STYLES.includes('.omnimux-social-pub-workbench'))
+      assert.ok(STYLES.includes('.omnimux-social-pub-accounts-rail'))
     } finally {
       globalThis.fetch = prevFetch
       act(() => { root.unmount() })
@@ -404,8 +427,9 @@ describe('omnimux-social Publish Workbench UI alignment', () => {
       await act(async () => { publishTab.click() })
       await flushUi()
 
-      // Switch to Bilibili: video mode allows 80-char title & public/private
-      await act(async () => { host.querySelector('[data-platform-pill="bilibili"]').click() })
+      // Select Bilibili: video mode allows 80-char title & public/private
+      await selectSingleAccountInDrawer(host, dom.window, 'acc_bili')
+      await act(async () => { host.querySelector('[data-mode-option="video"]')?.click() })
       await flushUi()
       assert.ok(host.textContent.includes('0 / 80'))
 
@@ -415,8 +439,9 @@ describe('omnimux-social Publish Workbench UI alignment', () => {
       assert.ok(host.textContent.includes(zh.pubMediaOnlyPublicHint))
       assert.equal(host.textContent.includes('0 / 80'), false)
 
-      // Upload image on XHS, enforce over-limit title blocks Save Draft, then verify switching to YouTube clears incompatible PNG
-      await act(async () => { host.querySelector('[data-platform-pill="xhs"]').click() })
+      // Select XHS, upload image, enforce over-limit title blocks Save Draft
+      await selectSingleAccountInDrawer(host, dom.window, 'acc_xhs')
+      await act(async () => { host.querySelector('[data-mode-option="image"]')?.click() })
       await flushUi()
       const fileInput = host.querySelector('input[type="file"]')
       const imgFile = new dom.window.File(['png'], 'pic.png', { type: 'image/png' })
@@ -430,8 +455,9 @@ describe('omnimux-social Publish Workbench UI alignment', () => {
       const saveBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === zh.pubSubmitCreate)
       assert.equal(saveBtn.disabled, true, 'over-limit title must disable draft creation')
 
-      // Switching from XHS (with image staged) to YouTube (video-only) strips incompatible image item
-      await act(async () => { host.querySelector('[data-platform-pill="youtube"]').click() })
+      // Switching to YouTube & selecting video mode strips incompatible image item
+      await selectSingleAccountInDrawer(host, dom.window, 'acc_yt')
+      await act(async () => { host.querySelector('[data-mode-option="video"]')?.click() })
       await flushUi()
       assert.equal(host.querySelectorAll('.omnimux-social-media-thumb').length, 0)
 
