@@ -215,14 +215,14 @@ describe('PublishHubTab Async Non-Blocking UI & 1500ms Polling', () => {
       await act(async () => { modalConfirmBtn.click() })
       // Modal must already be closed BEFORE confirmGate resolves, and card actions stay disabled while request is in flight
       assert.equal(host.querySelector('[role="dialog"]'), null)
-      const awaitingCardInFlight = [...host.querySelectorAll('.omnimux-social-card')].find((c) => c.textContent.includes('Ready Single Confirm'))
+      const awaitingCardInFlight = [...host.querySelectorAll('[data-publish-record-id]')].find((c) => c.textContent.includes('Ready Single Confirm'))
       const confirmCardBtnInFlight = [...awaitingCardInFlight.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.pubConfirmBtn)
       const deleteCardBtnInFlight = [...awaitingCardInFlight.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.pubDeleteDraft)
       assert.equal(confirmCardBtnInFlight.disabled, true)
       assert.equal(deleteCardBtnInFlight.disabled, true)
 
       // Launch a second op concurrently on the failed card and verify card #1 remains disabled independently (inflightKeys Set)
-      const failedCardBeforeResolve = [...host.querySelectorAll('.omnimux-social-card')].find((c) => c.textContent.includes('Visible Retry Record'))
+      const failedCardBeforeResolve = [...host.querySelectorAll('[data-publish-record-id]')].find((c) => c.textContent.includes('Visible Retry Record'))
       const preflightCard2Btn = [...failedCardBeforeResolve.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.pubRunPreflight)
       await act(async () => { preflightCard2Btn.click() })
       assert.equal(deleteCardBtnInFlight.disabled, true)
@@ -231,7 +231,7 @@ describe('PublishHubTab Async Non-Blocking UI & 1500ms Polling', () => {
       await flushUi()
 
       // 2. Retry failed record with headless=false preserves headless: false
-      const failedCard = [...host.querySelectorAll('.omnimux-social-card')].find((c) => c.textContent.includes('Visible Retry Record'))
+      const failedCard = [...host.querySelectorAll('[data-publish-record-id]')].find((c) => c.textContent.includes('Visible Retry Record'))
       assert.ok(failedCard)
       const retryNowBtn = [...failedCard.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.pubNowBtn)
       await act(async () => { retryNowBtn.click() })
@@ -274,7 +274,7 @@ describe('PublishHubTab Async Non-Blocking UI & 1500ms Polling', () => {
       publishNowGate.resolve()
       await flushUi()
 
-      const queuedCard = [...host.querySelectorAll('.omnimux-social-card')].find((c) => c.textContent.includes('Async UI Post'))
+      const queuedCard = [...host.querySelectorAll('[data-publish-record-id]')].find((c) => c.textContent.includes('Async UI Post'))
       assert.ok(queuedCard)
       assert.ok(queuedCard.textContent.includes(zh.pubStageQueued))
       const delBtnWhileQueued = [...queuedCard.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.pubDeleteDraft)
@@ -289,7 +289,7 @@ describe('PublishHubTab Async Non-Blocking UI & 1500ms Polling', () => {
       await flushUi()
       assert.ok(recordListCalls > callsBeforePoll)
 
-      const settledCard = [...host.querySelectorAll('.omnimux-social-card')].find((c) => c.textContent.includes('Async UI Post'))
+      const settledCard = [...host.querySelectorAll('[data-publish-record-id]')].find((c) => c.textContent.includes('Async UI Post'))
       const delBtnAfterSettled = [...settledCard.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.pubDeleteDraft)
       assert.equal(delBtnAfterSettled.disabled, false)
     } finally {
