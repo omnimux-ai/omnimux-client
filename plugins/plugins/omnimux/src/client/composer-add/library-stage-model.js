@@ -16,6 +16,12 @@ import {
   mergeLibraryPrompt,
   removeLibraryPrompt,
 } from './library-prompt.js'
+import {
+  publishActiveSkill,
+  readActiveSkill,
+  requestSkillAttach,
+  subscribeSkillChanged,
+} from './skill-event.ts'
 
 export const LIBRARY_STAGE_EVENT = 'omnimux:library-stage'
 export const LIBRARY_STAGE_DOCK_ID = 'omnimux-library-stage'
@@ -25,6 +31,10 @@ export {
   draftContainsLibraryPrompt,
   mergeLibraryPrompt,
   removeLibraryPrompt,
+  publishActiveSkill,
+  readActiveSkill,
+  requestSkillAttach,
+  subscribeSkillChanged,
 }
 
 export const LIBRARY_TABS = Object.freeze(

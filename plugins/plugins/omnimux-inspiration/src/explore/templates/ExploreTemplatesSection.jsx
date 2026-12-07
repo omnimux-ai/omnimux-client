@@ -55,42 +55,11 @@ function resolveSkillCover(cover, coverIndex) {
  */
 export function buildCardAttachmentPayload(cardOrItem) {
   if (!cardOrItem) return null;
-
-  let payload = adaptCardToAttachmentPayload(cardOrItem);
-  if (!payload) {
-    const raw = cardOrItem.raw || cardOrItem.trending || cardOrItem;
-    const isTemplate = cardOrItem.type === 'template' || raw.type === 'template' || cardOrItem.lane === 'featured' || raw.lane === 'featured' || Boolean(raw.categorySlug);
-    if (isTemplate && !raw.isApp && raw.type !== 'app') {
-      const entityId = String(raw.id || cardOrItem.id || `tpl-${Date.now()}`);
-      const title = String(cardOrItem.title || raw.title || raw.name || '创意模板');
-      const previewUrl = cardOrItem.thumbnailUrl || raw.thumbnailUrl || raw.coverUrl || raw.cover || '';
-      payload = {
-        sourcePlugin: 'omnimux',
-        kind: 'inspiration',
-        entityId,
-        title,
-        extension: 'TPL',
-        relativePath: `materials/templates/${entityId}.tpl`,
-        previewUrl,
-        duration: raw.duration || '15s',
-        metadata: {
-          entityType: 'template',
-          templateId: entityId,
-          categorySlug: raw.categorySlug || 'video',
-          prompt: raw.localizedPrompt || raw.prompt || '',
-          workflow: raw.workflow,
-          sourcePlatform: raw.sourcePlatform || 'creatify',
-          summary: `灵感模板：${title}`,
-          agentContext: {
-            entityType: 'template',
-            summary: `模板名称：${title}；分类：${raw.categorySlug || 'video'}；预置指令：${raw.localizedPrompt || raw.prompt || '无'}`,
-            details: raw,
-          },
-        },
-      };
-    }
+  const raw = cardOrItem.raw || cardOrItem.trending || cardOrItem;
+  if (raw.isApp || raw.type === 'app' || cardOrItem.isApp || cardOrItem.type === 'app') {
+    return null;
   }
-  return payload;
+  return adaptCardToAttachmentPayload(cardOrItem);
 }
 
 function findCardAttachments(store, sessionId, payload) {

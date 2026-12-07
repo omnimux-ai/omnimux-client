@@ -1,6 +1,7 @@
 import { inferKindFromName, MAX_ATTACHMENTS } from './kind.js'
 import { resolveProductPreview } from '../components/product-picker/product-attachment-sync.js'
 import { promptForCard, tabForKind } from './library-stage-model.js'
+import { adaptCardToAttachmentPayload } from '../workbench/asset-hub-data.js'
 import { getGlobalAssetHubNavStore } from '../workbench/asset-hub-store.js'
 import { ASSET_HUB_TAB_ID } from '../workbench/geometry.js'
 
@@ -149,9 +150,14 @@ export function createComposerAddController(options) {
       if (prompt && result?.added) options.onPrompt?.(prompt)
       return result
     }
-    if (card.lane === 'featured' || card.lane === 'skills') {
+    if (card.lane === 'skills') {
       if (prompt) options.onPrompt?.(prompt)
       return Promise.resolve({ added: 0, promptOnly: true })
+    }
+    if (card.lane === 'featured') {
+      return Promise.resolve(
+        confirmDirect(operation, [card], adaptCardToAttachmentPayload, { keepOpen: true }),
+      ).then(finish)
     }
     if (card.lane === 'assets') {
       return Promise.resolve(confirmLibrary(operation, [card.raw], { keepOpen: true })).then(finish, (error) => {
