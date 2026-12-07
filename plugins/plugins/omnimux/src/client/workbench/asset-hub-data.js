@@ -675,6 +675,59 @@ export function adaptCardToAttachmentPayload(card) {
     }
   }
 
-  // featured (在素材工作台右栏规范中，模板属于纯 Prompt，绝不生成物理附件载荷)
-  return null
+  // featured（精选应用与创意模板均生成标准模板附件载荷，挂入输入框附件托盘并携带结构化上下文）
+  const isApp = Boolean(raw.isApp || raw.type === 'app' || card.mediaType === 'app' || raw.appId)
+  const previewUrl = card.thumbnailUrl || raw.thumbnailUrl || raw.coverUrl || raw.cover || ''
+  const previewVideoUrl = card.previewVideoUrl || raw.previewVideoUrl || raw.videoUrl || ''
+  const categorySlug = raw.categorySlug || raw.categoryKey || raw.category || card.dimensionsOrSize || 'video'
+  const resolvedPrompt = String(
+    raw.localizedPrompt ||
+    card.localizedPrompt ||
+    raw.promptZh ||
+    raw.prompt ||
+    raw.descZh ||
+    raw.descEn ||
+    raw.manifest?.metadata?.description ||
+    raw.manifest?.formSchema?.properties?.copywriting?.default ||
+    ''
+  ).trim()
+  const resolvedTitle = String(
+    card.localizedTitle ||
+    raw.localizedTitle ||
+    card.title ||
+    raw.titleZh ||
+    raw.title ||
+    raw.name ||
+    title
+  )
+  const duration = raw.duration || card.durationText || (previewVideoUrl ? '15s' : undefined)
+
+  return {
+    sourcePlugin: 'omnimux',
+    kind: 'inspiration',
+    entityId,
+    title: resolvedTitle,
+    extension: 'TPL',
+    relativePath: raw.relativePath || `materials/templates/${entityId}.tpl`,
+    previewUrl,
+    ...(duration ? { duration } : {}),
+    metadata: {
+      entityType: isApp ? 'featured_app' : 'template',
+      templateId: entityId,
+      ...(raw.appId ? { appId: raw.appId } : {}),
+      categorySlug,
+      coverUrl: previewUrl,
+      ...(previewVideoUrl ? { previewVideoUrl, media_url: previewVideoUrl, media_type: 'video' } : {}),
+      prompt: resolvedPrompt,
+      workflow: raw.workflow || raw.manifest?.workflowBinding,
+      sourcePlatform: raw.sourcePlatform || 'omnimux',
+      summary: resolvedPrompt ? `精选模板：${resolvedTitle}；${resolvedPrompt}` : `精选模板：${resolvedTitle}`,
+      agentContext: {
+        entityType: isApp ? 'featured_app' : 'template',
+        summary: `模板名称：${resolvedTitle}；分类：${categorySlug}；预置指令：${resolvedPrompt || '无'}`,
+        details: raw,
+      },
+      template: raw,
+    },
+  }
 }

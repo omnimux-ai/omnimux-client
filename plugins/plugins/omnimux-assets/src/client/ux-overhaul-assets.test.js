@@ -1507,6 +1507,7 @@ describe('UX overhaul regression: omnimux-assets', () => {
           getActiveSessionId: () => 'sess_test',
           getAttachments: () => EMPTY,
           addAttachment: () => ({ ok: true }),
+          removeAttachment: () => {},
         }
         export function getGlobalAttachmentStore() { return ATT_STORE }
       `,
@@ -1517,6 +1518,10 @@ describe('UX overhaul regression: omnimux-assets', () => {
         export function mergeLibraryPrompt(draft, prompt) { return draft ? draft + '\\n' + prompt : prompt }
         export function removeLibraryPrompt(draft) { return String(draft || '') }
         export function draftContainsLibraryPrompt() { return false }
+        export function publishActiveSkill() { return null }
+        export function readActiveSkill() { return null }
+        export function requestSkillAttach() {}
+        export function subscribeSkillChanged() { return () => {} }
       `,
       '../../../omnimux/src/client/workbench/host-fullscreen.js': `
         export function isHostRightSidebarFullscreen() { return false }

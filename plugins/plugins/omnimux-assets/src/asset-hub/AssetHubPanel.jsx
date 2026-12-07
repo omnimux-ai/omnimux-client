@@ -13,7 +13,11 @@ import {
   draftContainsLibraryPrompt,
   mergeLibraryPrompt,
   promptForCard,
+  publishActiveSkill,
+  readActiveSkill,
   removeLibraryPrompt,
+  requestSkillAttach,
+  subscribeSkillChanged,
 } from '../../../omnimux/src/client/composer-add/library-stage-model.js'
 import {
   isHostRightSidebarFullscreen,
@@ -195,10 +199,17 @@ export function AssetHubPanel(props) {
   }, [attachments])
 
   const [composerDraft, setComposerDraft] = useState('')
+  const [activeSkill, setActiveSkill] = useState(() => {
+    const doc = hostDocument() || (typeof document !== 'undefined' ? document : null)
+    const win = doc?.defaultView || (typeof window !== 'undefined' ? window : null)
+    return readActiveSkill(win)
+  })
 
   useEffect(() => {
     const doc = hostDocument() || (typeof document !== 'undefined' ? document : null)
     const win = doc?.defaultView || (typeof window !== 'undefined' ? window : null)
+    setActiveSkill(readActiveSkill(win))
+    const unsubscribeSkill = subscribeSkillChanged(setActiveSkill, win)
     try {
       const initial = win?.__omnimuxComposerActions?.getDraft?.()
       setComposerDraft(String(initial || ''))
@@ -206,7 +217,11 @@ export function AssetHubPanel(props) {
       console.debug('[omnimux-assets] AssetHubPanel initial draft read failed:', err)
       setComposerDraft('')
     }
-    if (!win || typeof win.addEventListener !== 'function') return undefined
+    if (!win || typeof win.addEventListener !== 'function') {
+      return () => {
+        unsubscribeSkill?.()
+      }
+    }
     const handleDraftChanged = (event) => {
       const detail = event?.detail || {}
       const targetSession = normalizeSessionId(detail.sessionId)
@@ -215,6 +230,7 @@ export function AssetHubPanel(props) {
     }
     win.addEventListener(COMPOSER_DRAFT_CHANGED_EVENT, handleDraftChanged)
     return () => {
+      unsubscribeSkill?.()
       win.removeEventListener(COMPOSER_DRAFT_CHANGED_EVENT, handleDraftChanged)
     }
   }, [explicitSessionId])
@@ -281,16 +297,23 @@ export function AssetHubPanel(props) {
 
   const selectedCardIds = useMemo(() => {
     const ids = new Set(attachedIds)
-    if (!composerDraft) return ids
+    const activeSlug = String(activeSkill?.id || activeSkill?.slug || activeSkill?.skill || '')
     for (const item of data) {
-      if (!item?.id || (item.lane !== 'featured' && item.lane !== 'skills')) continue
-      const cardPrompt = getAssetHubCardPrompt(item)
-      if (cardPrompt && draftContainsLibraryPrompt(composerDraft, cardPrompt)) {
+      if (!item?.id || item.lane !== 'skills') continue
+      const itemSlug = String(item.raw?.skill || item.skill || '')
+      if (activeSlug && (activeSlug === item.id || (itemSlug && activeSlug === itemSlug))) {
         ids.add(item.id)
+        continue
+      }
+      if (composerDraft) {
+        const cardPrompt = getAssetHubCardPrompt(item)
+        if (cardPrompt && draftContainsLibraryPrompt(composerDraft, cardPrompt)) {
+          ids.add(item.id)
+        }
       }
     }
     return ids
-  }, [attachedIds, composerDraft, data])
+  }, [activeSkill, attachedIds, composerDraft, data])
 
   // 6. 交互处理
   const revealConversationIfHidden = (doc, wb) => {
@@ -342,12 +365,8 @@ export function AssetHubPanel(props) {
     const win = doc?.defaultView || (typeof window !== 'undefined' ? window : null)
     const wb = props.workbench || win?.__omnimuxWorkbench || (typeof window !== 'undefined' ? window.__omnimuxWorkbench : null)
 
-    // 当卡片为 featured / skills 等纯 Prompt 模板类型（无需物理附件）时：
-    if (!payload) {
-      if (!prompt) return
-      const isAlreadySelected = Boolean(item?.id && selectedCardIds.has(item.id))
-      const mode = isAlreadySelected ? 'remove' : 'append'
-      revealConversationIfHidden(doc, wb)
+    const dispatchPromptEvent = (mode) => {
+      if (!prompt) return { handled: false }
       const promptEvent = win && typeof win.CustomEvent === 'function'
         ? new win.CustomEvent(LIBRARY_STAGE_PROMPT_EVENT, {
             detail: { prompt, sessionId: explicitSessionId || undefined, mode },
@@ -363,17 +382,65 @@ export function AssetHubPanel(props) {
       const handled = Boolean(promptEvent?.defaultPrevented || (mode === 'append' && typeof props.onPrompt === 'function'))
       if (handled) {
         setComposerDraft((prev) => (mode === 'remove' ? removeLibraryPrompt(prev, prompt) : mergeLibraryPrompt(prev, prompt)))
+      }
+      return { handled }
+    }
+
+    // 1. 纯 Prompt/技能卡（如 Skills）：不进入 AttachmentStore，联动输入框与底部技能胶囊
+    if (!payload) {
+      if (!prompt) return
+      const isAlreadySelected = Boolean(item?.id && selectedCardIds.has(item.id))
+      const mode = isAlreadySelected ? 'remove' : 'append'
+      revealConversationIfHidden(doc, wb)
+      const { handled } = dispatchPromptEvent(mode)
+      if (handled) {
+        if (item?.lane === 'skills' && win) {
+          const skillSlug = String(item.raw?.skill || item.skill || item.id || '')
+          if (mode === 'append') {
+            requestSkillAttach({
+              id: item.id,
+              slug: skillSlug,
+              skill: skillSlug,
+              name: item.title,
+              title: item.title,
+              summary: item.raw?.summaryZh || item.raw?.summary || '',
+              category: item.raw?.category || '',
+              origin: 'custom',
+            }, win)
+          } else {
+            const curSlug = String(activeSkill?.id || activeSkill?.slug || activeSkill?.skill || '')
+            if (curSlug && (curSlug === item.id || (skillSlug && curSlug === skillSlug))) {
+              publishActiveSkill(null, win)
+            }
+          }
+        }
         focusComposerInput(doc)
       } else if (mode === 'remove') {
         focusComposerInput(doc)
-        showNotice(isEn ? 'Cannot remove template automatically; edit the composer directly' : '当前输入框暂无法自动撤回，请手动编辑')
+        showNotice(isEn ? 'Cannot remove skill automatically; edit the composer directly' : '当前输入框暂无法自动撤回，请手动编辑')
       } else {
         showNotice(isEn ? 'Composer is not ready' : '当前会话输入框未就绪')
       }
       return
     }
 
+    // 2. 附件型卡片（featured / assets / inspiration / products / trending）：双向同步 AttachmentStore 与提示词
     revealConversationIfHidden(doc, wb)
+    const existingAttachment = attachments.find(
+      (att) => att && (att.entityId === payload.entityId || (item?.id && att.id === item.id)),
+    )
+    if (existingAttachment) {
+      attachmentStore.removeAttachment(resolvedSessionId, existingAttachment.id)
+      if (prompt) {
+        const { handled } = dispatchPromptEvent('remove')
+        if (!handled && draftContainsLibraryPrompt(composerDraft, prompt)) {
+          showNotice(isEn ? 'Cannot remove template automatically; edit the composer directly' : '当前输入框暂无法自动撤回，请手动编辑')
+        }
+      }
+      focusComposerInput(doc)
+      return
+    }
+
     const result = attachmentStore.addAttachment(resolvedSessionId, payload)
     if (!result.ok) {
       if (result.reason === 'duplicate') {
@@ -385,27 +452,18 @@ export function AssetHubPanel(props) {
       } else {
         showNotice(isEn ? 'Could not add attachment' : '添加失败')
       }
-    } else {
-      // 成功注入附件槽后，将素材对应的提示词追加到中间会话输入框草稿中（打通 Prompt 管道）
-      if (prompt) {
-        if (typeof props.onPrompt === 'function') {
-          props.onPrompt(prompt, resolvedSessionId)
-        }
-        const promptEvent = win && typeof win.CustomEvent === 'function'
-          ? new win.CustomEvent(LIBRARY_STAGE_PROMPT_EVENT, {
-              detail: { prompt, sessionId: explicitSessionId || undefined, mode: 'append' },
-              cancelable: true,
-            })
-          : null
-        if (promptEvent) {
-          win.dispatchEvent(promptEvent)
-        }
-        if (promptEvent?.defaultPrevented) {
-          setComposerDraft((prev) => mergeLibraryPrompt(prev, prompt))
-          focusComposerInput(doc)
-        }
-      }
+      return
     }
+
+    if (win && typeof win.CustomEvent === 'function') {
+      win.dispatchEvent(new win.CustomEvent('omnimux:attachments:reveal', {
+        detail: { sessionId: resolvedSessionId },
+      }))
+    }
+    if (prompt) {
+      dispatchPromptEvent('append')
+    }
+    focusComposerInput(doc)
   }
 
   const deriveUploadAssetName = (filePath) => {

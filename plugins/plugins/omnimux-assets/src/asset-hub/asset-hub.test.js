@@ -620,9 +620,14 @@ describe('Asset Hub (三栏状态右侧素材工作台) 前端架构与规格测
     assert.equal(skill.lane, 'skills')
     assert.equal(skill.formatText, 'SKILL')
 
-    // 2. Click-to-Attach 载荷转换与 Spec 5.5 对齐（featured 与 skills 仅注入 prompt，不产生物理附件；trending 正常转换）
+    // 2. Click-to-Attach 载荷转换契约：featured 生成模板附件载荷并保留结构化上下文；skills 仅注入 prompt 不生成物理附件；trending 正常转换
     const featuredPayload = adaptCardToAttachmentPayload(featured)
-    assert.equal(featuredPayload, null, 'featured 卡片严禁生成物理附件载荷')
+    assert.equal(featuredPayload.sourcePlugin, 'omnimux')
+    assert.equal(featuredPayload.kind, 'inspiration')
+    assert.equal(featuredPayload.entityId, 'tpl_demo')
+    assert.equal(featuredPayload.extension, 'TPL')
+    assert.equal(featuredPayload.relativePath, 'materials/templates/tpl_demo.tpl')
+    assert.equal(featuredPayload.metadata.entityType, 'template')
 
     const trendingPayload = adaptCardToAttachmentPayload(trending)
     assert.equal(trendingPayload.sourcePlugin, 'omnimux-inspiration')
@@ -664,7 +669,7 @@ describe('Asset Hub (三栏状态右侧素材工作台) 前端架构与规格测
   })
 
   it('T10: 审秋毫 14 项审查缺陷（6 High + 8 Medium）闭环防护验证', async () => {
-    // 1. controller.js pickCard 守卫分支：featured 与 skills 不得映射为附件，仅注入 prompt
+    // 1. controller.js pickCard 分支：featured 挂入附件并追加 prompt；skills 不得映射为附件，仅注入 prompt
     const store = createAttachmentStore()
     const promptInjected = []
     let stageProps = null
@@ -687,8 +692,9 @@ describe('Asset Hub (三栏状态右侧素材工作台) 前端架构与规格测
       raw: { id: 'feat_1', title: '高转化脚本' },
     }
     const resFeatured = await stageProps.onPick(featuredCard)
-    assert.deepEqual(resFeatured, { added: 0, promptOnly: true })
-    assert.equal(store.getSnapshot('sess_t10').length, 0, 'featured 卡片绝不增加物理附件')
+    assert.equal(resFeatured?.added, 1)
+    assert.equal(store.getSnapshot('sess_t10').length, 1, 'featured 卡片应挂入会话附件槽')
+    assert.equal(store.getSnapshot('sess_t10')[0].extension, 'TPL')
     assert.equal(promptInjected.length, 1)
     assert.ok(promptInjected[0].includes('高转化脚本'))
 
@@ -700,7 +706,7 @@ describe('Asset Hub (三栏状态右侧素材工作台) 前端架构与规格测
     }
     const resSkill = await stageProps.onPick(skillCard)
     assert.deepEqual(resSkill, { added: 0, promptOnly: true })
-    assert.equal(store.getSnapshot('sess_t10').length, 0, 'skills 卡片绝不增加物理附件')
+    assert.equal(store.getSnapshot('sess_t10').length, 1, 'skills 卡片绝不增加物理附件')
     assert.equal(promptInjected.length, 2)
     assert.ok(promptInjected[1].includes('黄金Hook'))
     controller.dispose()
