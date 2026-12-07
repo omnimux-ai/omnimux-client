@@ -570,6 +570,7 @@ const NEW_SESSION_LABEL_RE = /新会话|新建会话|新对话|新建对话|new 
  */
 function looksLikeNewSessionButton(el) {
   if (!isButtonEl(el)) return false
+  if (el.hasAttribute('data-omnimux-projects-new-session') || el.hasAttribute('data-omnimux-topbar-new-session')) return false
   const cls = typeof el.className === 'string' ? el.className : String(el.className ?? '')
   if (/(?:^|\s)[\w-]*_brand(?:\s|$)/.test(cls)) return false
   if (/newSession/i.test(cls)) return true

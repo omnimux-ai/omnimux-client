@@ -1,0 +1,743 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-viewport="desktop">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Sidebar New Session Relocation Demo</title>
+<style>
+  :root {
+    --dsw-alias-bg-base: #111214;
+    --dsw-alias-bg-layer-1: #181a1d;
+    --dsw-alias-bg-layer-2: #202327;
+    --dsw-alias-bg-module-platform: rgba(255, 255, 255, 0.06);
+    --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+    --dsw-alias-bg-multi-select: rgba(77, 107, 254, 0.16);
+    --dsw-alias-border-l1: rgba(255, 255, 255, 0.07);
+    --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+    --dsw-alias-border-l3: rgba(255, 255, 255, 0.16);
+    --dsw-alias-border-l4: rgba(255, 255, 255, 0.22);
+    --dsw-alias-button-elevated-fill: rgba(255, 255, 255, 0.06);
+    --dsw-alias-label-primary: #eceef2;
+    --dsw-alias-label-secondary: #a1a7b3;
+    --dsw-alias-label-tertiary: #747b87;
+    --dsw-alias-state-business-primary: #4d6bfe;
+    --dsw-alias-state-business-tertiary: rgba(77, 107, 254, 0.14);
+    --dsw-radius-xs: 6px;
+    --dsw-radius-sm: 8px;
+    --dsw-radius-md: 10px;
+    --dsw-radius-lg: 14px;
+    --omnimux-motion-dur-fast: 140ms;
+    --omnimux-motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  html[data-theme="light"] {
+    --dsw-alias-bg-base: #f6f7f9;
+    --dsw-alias-bg-layer-1: #ffffff;
+    --dsw-alias-bg-layer-2: #eff1f5;
+    --dsw-alias-bg-module-platform: rgba(15, 23, 42, 0.05);
+    --dsw-alias-interactive-bg-hover: rgba(15, 23, 42, 0.07);
+    --dsw-alias-bg-multi-select: rgba(77, 107, 254, 0.12);
+    --dsw-alias-border-l1: rgba(15, 23, 42, 0.08);
+    --dsw-alias-border-l2: rgba(15, 23, 42, 0.14);
+    --dsw-alias-border-l3: rgba(15, 23, 42, 0.16);
+    --dsw-alias-border-l4: rgba(15, 23, 42, 0.22);
+    --dsw-alias-button-elevated-fill: rgba(15, 23, 42, 0.04);
+    --dsw-alias-label-primary: #15181e;
+    --dsw-alias-label-secondary: #5a6270;
+    --dsw-alias-label-tertiary: #848d9b;
+    --dsw-alias-state-business-primary: #3b5bfd;
+    --dsw-alias-state-business-tertiary: rgba(59, 91, 253, 0.12);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--dsw-alias-bg-base);
+    color: var(--dsw-alias-label-primary);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", sans-serif;
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+  .demo-shell {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 20px 24px 36px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  html[data-viewport="narrow"] .demo-shell {
+    max-width: 390px;
+    padding: 12px 10px 24px;
+  }
+  .demo-topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    background: var(--dsw-alias-bg-layer-1);
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: var(--dsw-radius-md);
+  }
+  .demo-title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--dsw-alias-label-primary);
+  }
+  .demo-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .demo-pill {
+    appearance: none;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: var(--dsw-radius-xs);
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-2);
+    color: var(--dsw-alias-label-primary);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .demo-pill[aria-pressed="true"] {
+    border-color: var(--dsw-alias-state-business-primary);
+    background: var(--dsw-alias-state-business-tertiary);
+    color: var(--dsw-alias-state-business-primary);
+  }
+  .demo-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+    align-items: start;
+  }
+  html[data-viewport="narrow"] .demo-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .panel-card {
+    background: var(--dsw-alias-bg-layer-1);
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: var(--dsw-radius-lg);
+    overflow: hidden;
+  }
+  .panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--dsw-alias-border-l1);
+    background: var(--dsw-alias-bg-layer-2);
+  }
+  .panel-head-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--dsw-alias-label-primary);
+  }
+  .panel-tag {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--dsw-alias-bg-module-platform);
+    color: var(--dsw-alias-label-secondary);
+  }
+  .panel-tag.after {
+    background: var(--dsw-alias-state-business-tertiary);
+    color: var(--dsw-alias-state-business-primary);
+  }
+  .app-frame {
+    display: grid;
+    grid-template-columns: 272px minmax(0, 1fr);
+    min-height: 460px;
+  }
+  html[data-viewport="narrow"] .app-frame {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: auto;
+  }
+  .sidebar-sim {
+    border-right: 1px solid var(--dsw-alias-border-l1);
+    background: var(--dsw-alias-bg-layer-1);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  html[data-viewport="narrow"] .sidebar-sim {
+    border-right: 0;
+    border-bottom: 1px solid var(--dsw-alias-border-l1);
+  }
+  .new-session-row {
+    padding: 10px 10px 4px;
+  }
+  .new-session-row[data-omnimux-top-new-session-hidden="1"][data-omnimux-top-new-session-hidden="1"] {
+    display: none;
+  }
+  .new-session-wide-btn {
+    width: 100%;
+    height: 38px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border: 1px solid var(--dsw-alias-border-l3);
+    border-radius: var(--dsw-radius-md);
+    background: var(--dsw-alias-button-elevated-fill);
+    color: var(--dsw-alias-label-primary);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .new-session-wide-btn:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+  .omx-bots-tree {
+    padding: 8px 10px 10px;
+    border-bottom: 1px solid var(--dsw-alias-border-l2);
+  }
+  .omx-bot-line {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+  }
+  .omx-bot-group, .omx-bot-session {
+    appearance: none;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    flex: 1;
+    min-height: 29px;
+    padding: 4px 6px;
+    border: 0;
+    border-radius: var(--dsw-radius-xs);
+    background: transparent;
+    color: var(--dsw-alias-label-primary);
+    font: inherit;
+    font-size: 13px;
+    text-align: start;
+    cursor: pointer;
+  }
+  .omx-bot-group {
+    color: var(--dsw-alias-label-secondary);
+    font-weight: 600;
+  }
+  .omx-bot-group:hover, .omx-bot-session:hover {
+    background: var(--dsw-alias-bg-module-platform);
+  }
+  .omx-bot-session[aria-current="page"] {
+    background: var(--dsw-alias-bg-multi-select);
+    font-weight: 600;
+  }
+  .omx-bot-group svg, .omx-bot-session svg {
+    flex: none;
+    transition: transform var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out);
+  }
+  .omx-bot-group[aria-expanded="false"] svg {
+    transform: rotate(-90deg);
+  }
+  .omx-icon-btn {
+    appearance: none;
+    width: 24px;
+    height: 24px;
+    border: 0;
+    border-radius: var(--dsw-radius-xs);
+    background: transparent;
+    color: var(--dsw-alias-label-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex: none;
+  }
+  .omx-icon-btn:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+  .omx-bot-badge {
+    font-size: 11px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--dsw-alias-bg-module-platform);
+    color: var(--dsw-alias-label-secondary);
+    font-weight: 500;
+  }
+  .bot-avatar {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .omx-groups-nested {
+    margin-top: 6px;
+    padding-top: 6px;
+    padding-left: 10px;
+    border-top: 1px solid var(--dsw-alias-border-l1);
+  }
+  .ws-browser {
+    padding: 8px 10px 12px;
+  }
+  .ws-header {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+    min-height: 36px;
+  }
+  .ws-label-native {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--dsw-alias-label-tertiary);
+    margin-right: auto;
+    padding-left: 6px;
+  }
+  .ws-header[data-omnimux-projects-enhanced="1"] > .ws-label-native {
+    display: none;
+  }
+  [data-omnimux-projects-toggle="1"] {
+    order: -1;
+    flex: 0 1 auto;
+    min-width: 0;
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 29px;
+    padding: 4px 6px;
+    margin-left: -4px;
+    border: 0;
+    border-radius: var(--dsw-radius-xs);
+    background: transparent;
+    color: var(--dsw-alias-label-secondary);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 20px;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  [data-omnimux-projects-toggle="1"]:hover {
+    background: var(--dsw-alias-bg-module-platform);
+  }
+  [data-omnimux-projects-toggle="1"] > svg {
+    flex: none;
+    transition: transform var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out);
+  }
+  [data-omnimux-projects-toggle="1"][aria-expanded="false"] > svg {
+    transform: rotate(-90deg);
+  }
+  .ws-search-slot {
+    flex: 1;
+    max-width: 28px;
+    min-width: 0;
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    transition: max-width 160ms ease;
+  }
+  .ws-search-slot.expanded {
+    max-width: 100%;
+  }
+  .ws-search-box {
+    width: 100%;
+    height: 28px;
+    display: flex;
+    align-items: center;
+    border-radius: var(--dsw-radius-sm);
+    border: 0.5px solid transparent;
+    padding: 0;
+    overflow: hidden;
+  }
+  .ws-search-box.expanded {
+    height: 30px;
+    padding: 0 4px 0 0;
+    border-color: var(--dsw-alias-border-l4);
+  }
+  .ws-header:has(.ws-search-box.expanded) [data-omnimux-projects-toggle="1"],
+  .ws-header:has(.ws-search-box.expanded) .ws-header-actions,
+  .ws-header:has(.ws-search-box.expanded) [data-omnimux-projects-new-session="1"] {
+    max-width: 0;
+    width: 0;
+    padding: 0;
+    margin: 0;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    overflow: hidden;
+  }
+  .ws-search-input {
+    flex: 1;
+    min-width: 0;
+    width: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--dsw-alias-label-primary);
+    font: inherit;
+    font-size: 12px;
+  }
+  .ws-header-actions {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow: hidden;
+  }
+  .ws-icon-btn,
+  [data-omnimux-projects-new-session="1"] {
+    flex: none;
+    appearance: none;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    border-radius: var(--dsw-radius-sm);
+    background: transparent;
+    color: var(--dsw-alias-label-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  [data-omnimux-projects-new-session="1"] {
+    order: 1;
+  }
+  .ws-icon-btn:hover,
+  [data-omnimux-projects-new-session="1"]:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+  .ws-icon-btn:focus-visible,
+  [data-omnimux-projects-new-session="1"]:focus-visible,
+  [data-omnimux-projects-toggle="1"]:focus-visible {
+    outline: 2px solid var(--dsw-alias-state-business-primary);
+    outline-offset: -2px;
+  }
+  [data-omnimux-projects-collapsed="true"][data-omnimux-projects-collapsed="true"] > .ws-list-area {
+    display: none;
+  }
+  .ws-folder-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 30px;
+    padding: 4px 6px;
+    border-radius: var(--dsw-radius-sm);
+    color: var(--dsw-alias-label-primary);
+    font-size: 13px;
+  }
+  .ws-session-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 28px;
+    padding: 4px 8px 4px 26px;
+    border-radius: var(--dsw-radius-sm);
+    color: var(--dsw-alias-label-secondary);
+    font-size: 12px;
+  }
+  .ws-session-row[aria-current="page"] {
+    background: var(--dsw-alias-bg-module-platform);
+    color: var(--dsw-alias-label-primary);
+  }
+  .stage-sim {
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+  .stage-badge {
+    align-self: flex-start;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: var(--dsw-alias-state-business-tertiary);
+    color: var(--dsw-alias-state-business-primary);
+  }
+  .stage-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--dsw-alias-label-primary);
+  }
+  .stage-meta {
+    font-size: 12px;
+    color: var(--dsw-alias-label-secondary);
+  }
+  .highlight-box {
+    outline: 1.5px solid var(--dsw-alias-state-business-primary);
+    outline-offset: 2px;
+  }
+</style>
+</head>
+<body>
+<div class="demo-shell">
+  <header class="demo-topbar">
+    <h1 class="demo-title">左侧边栏「新对话」位置收敛前后对比</h1>
+    <div class="demo-controls">
+      <button type="button" class="demo-pill" id="btn-theme" aria-pressed="false">深色主题</button>
+      <button type="button" class="demo-pill" id="btn-viewport" aria-pressed="false">1440px 宽栏</button>
+      <button type="button" class="demo-pill" id="btn-reset-room">模拟在群聊页</button>
+    </div>
+  </header>
+
+  <main class="demo-grid">
+    <!-- BEFORE -->
+    <section class="panel-card" aria-label="调整前">
+      <div class="panel-head">
+        <span class="panel-head-title">调整前</span>
+        <span class="panel-tag">顶部通栏占高 38px</span>
+      </div>
+      <div class="app-frame">
+        <aside class="sidebar-sim">
+          <div class="new-session-row">
+            <button type="button" class="new-session-wide-btn">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8.00003 0.3237C3.76075 0.3237 0.32373 3.76072 0.32373 8C0.32373 9.17603 0.589121 10.2922 1.0632 11.2901L1.35291 11.8989L2.5705 11.3205L2.28079 10.7117C1.89079 9.89074 1.67301 8.97167 1.67301 8C1.67301 4.50546 4.50549 1.67298 8.00003 1.67298C11.4946 1.67298 14.3271 4.50546 14.3271 8C14.3271 11.4945 11.4946 14.327 8.00003 14.327C7.28473 14.327 6.76077 14.277 6.29621 14.1487C5.83857 14.0224 5.40441 13.8109 4.88514 13.4488C4.12569 12.919 3.03778 12.7316 2.141 13.2978L2.12682 13.307L2.11264 13.3171L1.34886 13.854L1.79659 15.188L2.86122 14.4384C3.19068 14.2305 3.68325 14.2542 4.11326 14.5539C4.72789 14.9826 5.30042 15.2724 5.93762 15.4484C6.56803 15.6224 7.22776 15.6763 8.00003 15.6763C12.2393 15.6763 15.6763 12.2393 15.6763 8C15.6763 3.76072 12.2393 0.3237 8.00003 0.3237ZM7.32033 4.82535V7.32536H4.82538V8.67464H7.32033V11.1747H8.6696V8.67464H11.1747V7.32536H8.6696V4.82535H7.32033Z" fill="currentColor"/></svg>
+              <span>新对话</span>
+            </button>
+          </div>
+          <section class="omx-bots-tree">
+            <div class="omx-bot-line">
+              <button type="button" class="omx-bot-group" aria-expanded="true">
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg>
+                <span>Bots</span>
+                <span class="omx-bot-badge">2</span>
+              </button>
+              <button type="button" class="omx-icon-btn" aria-label="设置">+</button>
+            </div>
+            <div class="omx-bot-line">
+              <button type="button" class="omx-bot-session">
+                <span class="bot-avatar" style="background:#eab308">主</span>
+                <span>主 bot</span>
+              </button>
+            </div>
+            <div class="omx-bot-line">
+              <button type="button" class="omx-bot-session">
+                <span class="bot-avatar" style="background:#22c55e">测</span>
+                <span>测试</span>
+              </button>
+            </div>
+            <div class="omx-groups-nested">
+              <div class="omx-bot-line">
+                <button type="button" class="omx-bot-group" aria-expanded="true">
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg>
+                  <span>群聊</span>
+                </button>
+              </div>
+            </div>
+          </section>
+          <div class="ws-browser">
+            <div class="ws-header">
+              <span class="ws-label-native">项目</span>
+              <button type="button" class="ws-icon-btn" aria-label="搜索">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L13.5 13.5"/></svg>
+              </button>
+              <button type="button" class="ws-icon-btn" aria-label="视图选项">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 5h12M2 11h12"/><circle cx="5.5" cy="5" r="1.5" fill="currentColor"/><circle cx="10.5" cy="11" r="1.5" fill="currentColor"/></svg>
+              </button>
+              <button type="button" class="ws-icon-btn" aria-label="添加工作区">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 4.5a1.5 1.5 0 0 1 1.5-1.5h3l1.3 1.5h4.7A1.5 1.5 0 0 1 14 6v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12V4.5z"/><path d="M8 7.5v3M6.5 9h3"/></svg>
+              </button>
+            </div>
+            <div class="ws-list-area">
+              <div class="ws-folder-row">默认工作区</div>
+              <div class="ws-session-row"><span>读取画布中的参考素材和...</span><span>17h</span></div>
+            </div>
+          </div>
+        </aside>
+        <div class="stage-sim">
+          <span class="stage-badge">参考旧版</span>
+          <div class="stage-title">顶部「新对话」通栏占一行高度</div>
+          <div class="stage-meta">项目栏只有搜索、筛选和添加工作区 3 个按钮</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- AFTER -->
+    <section class="panel-card" aria-label="调整后">
+      <div class="panel-head">
+        <span class="panel-head-title">调整后</span>
+        <span class="panel-tag after">顶部隐藏 + 项目栏右侧新对话</span>
+      </div>
+      <div class="app-frame">
+        <aside class="sidebar-sim" id="after-sidebar">
+          <div class="new-session-row" id="after-top-new-session-row" data-omnimux-top-new-session-hidden="1">
+            <button type="button" class="new-session-wide-btn" id="after-official-new-session" aria-label="新对话" aria-keyshortcuts="Meta+N">
+              <span>新对话</span>
+            </button>
+          </div>
+          <section class="omx-bots-tree">
+            <div class="omx-bot-line">
+              <button type="button" class="omx-bot-group" aria-expanded="true">
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg>
+                <span>Bots</span>
+                <span class="omx-bot-badge">2</span>
+              </button>
+              <button type="button" class="omx-icon-btn" aria-label="新建 Bot">+</button>
+            </div>
+            <div class="omx-bot-line">
+              <button type="button" class="omx-bot-session" id="after-bot-row">
+                <span class="bot-avatar" style="background:#eab308">主</span>
+                <span>主 bot</span>
+              </button>
+            </div>
+            <div class="omx-bot-line">
+              <button type="button" class="omx-bot-session">
+                <span class="bot-avatar" style="background:#22c55e">测</span>
+                <span>测试</span>
+              </button>
+            </div>
+            <div class="omx-groups-nested">
+              <div class="omx-bot-line">
+                <button type="button" class="omx-bot-group" aria-expanded="true">
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg>
+                  <span>群聊</span>
+                  <span class="omx-bot-badge">1</span>
+                </button>
+              </div>
+              <div class="omx-bot-line">
+                <button type="button" class="omx-bot-session" id="after-group-row" aria-current="page">
+                  <span>内容制作群</span>
+                </button>
+              </div>
+            </div>
+          </section>
+          <div class="ws-browser" id="after-ws-root" data-omnimux-projects-collapsed="false">
+            <div class="ws-header" id="after-ws-header" data-sidebar-workspace-header="" data-omnimux-projects-enhanced="1">
+              <span class="ws-label-native">项目</span>
+              <div class="ws-search-slot" id="after-search-slot">
+                <div class="ws-search-box" id="after-search-box">
+                  <button type="button" class="ws-icon-btn" id="after-search-btn" aria-label="搜索会话" title="搜索">
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L13.5 13.5"/></svg>
+                  </button>
+                  <input type="text" class="ws-search-input" id="after-search-input" placeholder="搜索..." />
+                  <button type="button" class="ws-icon-btn" id="after-search-clear" aria-label="清除" hidden>
+                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 3l6 6M9 3l-6 6"/></svg>
+                  </button>
+                </div>
+              </div>
+              <div class="ws-header-actions" id="after-header-actions">
+                <button type="button" class="ws-icon-btn" id="after-view-btn" aria-haspopup="menu" aria-label="视图选项" title="视图选项">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 5h12M2 11h12"/><circle cx="5.5" cy="5" r="1.5" fill="currentColor"/><circle cx="10.5" cy="11" r="1.5" fill="currentColor"/></svg>
+                </button>
+                <button type="button" class="ws-icon-btn" id="after-add-btn" aria-label="添加工作区" title="添加工作区">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 4.5a1.5 1.5 0 0 1 1.5-1.5h3l1.3 1.5h4.7A1.5 1.5 0 0 1 14 6v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12V4.5z"/><path d="M8 7.5v3M6.5 9h3"/></svg>
+                </button>
+              </div>
+              <button type="button" id="after-projects-toggle" data-omnimux-projects-toggle="1" aria-expanded="true" title="折叠 项目" aria-label="折叠 项目">
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg>
+                <span>项目</span>
+              </button>
+              <button type="button" id="after-new-session-btn" class="highlight-box" data-omnimux-projects-new-session="1" aria-label="新对话" title="新对话" aria-keyshortcuts="Meta+N">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8.00003 0.3237C3.76075 0.3237 0.32373 3.76072 0.32373 8C0.32373 9.17603 0.589121 10.2922 1.0632 11.2901L1.35291 11.8989L2.5705 11.3205L2.28079 10.7117C1.89079 9.89074 1.67301 8.97167 1.67301 8C1.67301 4.50546 4.50549 1.67298 8.00003 1.67298C11.4946 1.67298 14.3271 4.50546 14.3271 8C14.3271 11.4945 11.4946 14.327 8.00003 14.327C7.28473 14.327 6.76077 14.277 6.29621 14.1487C5.83857 14.0224 5.40441 13.8109 4.88514 13.4488C4.12569 12.919 3.03778 12.7316 2.141 13.2978L2.12682 13.307L2.11264 13.3171L1.34886 13.854L1.79659 15.188L2.86122 14.4384C3.19068 14.2305 3.68325 14.2542 4.11326 14.5539C4.72789 14.9826 5.30042 15.2724 5.93762 15.4484C6.56803 15.6224 7.22776 15.6763 8.00003 15.6763C12.2393 15.6763 15.6763 12.2393 15.6763 8C15.6763 3.76072 12.2393 0.3237 8.00003 0.3237ZM7.32033 4.82535V7.32536H4.82538V8.67464H7.32033V11.1747H8.6696V8.67464H11.1747V7.32536H8.6696V4.82535H7.32033Z" fill="currentColor"/></svg>
+              </button>
+            </div>
+            <div class="ws-list-area" id="after-ws-list" data-sidebar-list-area="">
+              <div class="ws-folder-row">默认工作区</div>
+              <div class="ws-session-row" id="after-session-row"><span>读取画布中的参考素材和...</span><span>17h</span></div>
+            </div>
+          </div>
+        </aside>
+        <div class="stage-sim" id="after-stage">
+          <span class="stage-badge" id="after-stage-badge">当前在群聊舞台</span>
+          <div class="stage-title" id="after-stage-title">内容制作群</div>
+          <div class="stage-meta" id="after-stage-meta">点击项目栏最右新对话图标可直接退出群聊并开启新对话</div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+  const html = document.documentElement
+  const btnTheme = document.getElementById('btn-theme')
+  const btnViewport = document.getElementById('btn-viewport')
+  const btnResetRoom = document.getElementById('btn-reset-room')
+  const wsRoot = document.getElementById('after-ws-root')
+  const projectsToggle = document.getElementById('after-projects-toggle')
+  const newSessionBtn = document.getElementById('after-new-session-btn')
+  const officialBtn = document.getElementById('after-official-new-session')
+  const searchBtn = document.getElementById('after-search-btn')
+  const searchClear = document.getElementById('after-search-clear')
+  const searchSlot = document.getElementById('after-search-slot')
+  const searchBox = document.getElementById('after-search-box')
+  const searchInput = document.getElementById('after-search-input')
+  const groupRow = document.getElementById('after-group-row')
+  const stageBadge = document.getElementById('after-stage-badge')
+  const stageTitle = document.getElementById('after-stage-title')
+  const stageMeta = document.getElementById('after-stage-meta')
+
+  let officialClickCount = 0
+
+  btnTheme.addEventListener('click', () => {
+    const next = html.getAttribute('data-theme') === 'light' ? 'dark' : 'light'
+    html.setAttribute('data-theme', next)
+    btnTheme.textContent = next === 'light' ? '浅色主题' : '深色主题'
+    btnTheme.setAttribute('aria-pressed', String(next === 'light'))
+  })
+
+  btnViewport.addEventListener('click', () => {
+    const next = html.getAttribute('data-viewport') === 'narrow' ? 'desktop' : 'narrow'
+    html.setAttribute('data-viewport', next)
+    btnViewport.textContent = next === 'narrow' ? '390px 窄屏' : '1440px 宽栏'
+    btnViewport.setAttribute('aria-pressed', String(next === 'narrow'))
+  })
+
+  projectsToggle.addEventListener('click', () => {
+    const next = projectsToggle.getAttribute('aria-expanded') === 'true' ? false : true
+    projectsToggle.setAttribute('aria-expanded', String(next))
+    projectsToggle.title = next ? '折叠 项目' : '展开 项目'
+    wsRoot.setAttribute('data-omnimux-projects-collapsed', String(!next))
+  })
+
+  function setSearchExpanded(expanded) {
+    searchSlot.classList.toggle('expanded', expanded)
+    searchBox.classList.toggle('expanded', expanded)
+    searchClear.hidden = !expanded
+    if (expanded) {
+      projectsToggle.setAttribute('aria-expanded', 'true')
+      wsRoot.setAttribute('data-omnimux-projects-collapsed', 'false')
+      searchInput.focus()
+    } else {
+      searchInput.value = ''
+    }
+  }
+
+  searchBtn.addEventListener('click', () => setSearchExpanded(true))
+  searchClear.addEventListener('click', () => setSearchExpanded(false))
+
+  officialBtn.addEventListener('click', () => {
+    officialClickCount += 1
+    groupRow.removeAttribute('aria-current')
+    stageBadge.textContent = '已开启新对话'
+    stageTitle.textContent = '新对话'
+    stageMeta.textContent = `触发原生入口次数：${officialClickCount}`
+  })
+
+  newSessionBtn.addEventListener('click', () => {
+    officialBtn.click()
+  })
+
+  btnResetRoom.addEventListener('click', () => {
+    groupRow.setAttribute('aria-current', 'page')
+    stageBadge.textContent = '当前在群聊舞台'
+    stageTitle.textContent = '内容制作群'
+    stageMeta.textContent = '点击项目栏最右新对话图标可直接退出群聊并开启新对话'
+  })
+</script>
+</body>
+</html>

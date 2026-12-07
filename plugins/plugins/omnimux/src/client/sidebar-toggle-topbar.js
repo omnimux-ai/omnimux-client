@@ -73,6 +73,8 @@ export const LEFT_COLLAPSED_HTML_ATTR = 'data-omnimux-left-collapsed'
 export const SIDEBAR_ORIGINAL_TOGGLE_ATTR = 'data-omnimux-original-sidebar-toggle'
 /** Injected topbar "new session" control (collapsed rail only). */
 export const TOPBAR_NEW_SESSION_ATTR = 'data-omnimux-topbar-new-session'
+/** Injected projects section header "new session" control. */
+export const PROJECTS_NEW_SESSION_ATTR = 'data-omnimux-projects-new-session'
 /** Injected topbar right sidebar expand button (shown when right panel is closed). */
 export const TOPBAR_RIGHT_EXPAND_ATTR = 'data-omnimux-topbar-right-expand'
 
@@ -217,7 +219,7 @@ export function findVisibleOfficialSidebarToggle(doc) {
  */
 export function findOfficialNewSessionButton(doc) {
   if (!doc || typeof doc.querySelector !== 'function') return null
-  const notInjected = `:not([${TOPBAR_NEW_SESSION_ATTR}])`
+  const notInjected = `:not([${TOPBAR_NEW_SESSION_ATTR}]):not([${PROJECTS_NEW_SESSION_ATTR}])`
   for (const label of NEW_SESSION_ARIA_LABELS) {
     const byAria = doc.querySelector(`button[aria-label="${label}"]${notInjected}`)
     if (byAria instanceof HTMLElement) return byAria

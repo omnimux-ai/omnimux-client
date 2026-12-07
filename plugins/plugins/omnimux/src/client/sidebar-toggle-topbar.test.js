@@ -643,6 +643,22 @@ describe('topbar new-session control (collapsed only)', () => {
     assert.doesNotMatch(String(btn.className), /brand/)
   })
 
+  it('does not treat projects-header new-session button as official new session', () => {
+    const doc = setup(`<!doctype html><html><body>
+      <div class="sidebarCol_x">
+        <div data-sidebar-workspace-header="">
+          <button type="button" data-omnimux-projects-new-session="1" aria-label="新对话">H</button>
+        </div>
+        <button type="button" class="newSession_n" aria-label="新对话">新对话</button>
+      </div>
+    </body></html>`)
+    const btn = findOfficialNewSessionButton(doc)
+    assert.ok(btn)
+    assert.equal(btn.getAttribute('aria-label'), '新对话')
+    assert.equal(btn.hasAttribute('data-omnimux-projects-new-session'), false)
+    assert.match(String(btn.className), /newSession/)
+  })
+
   it('source never treats hashed brand class as new session', () => {
     assert.doesNotMatch(moduleSource, /x-Wl6W_brand/)
     assert.doesNotMatch(moduleSource, /button\.x-Wl6W_brand/)

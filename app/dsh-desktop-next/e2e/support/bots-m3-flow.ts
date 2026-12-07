@@ -677,8 +677,35 @@ export async function runBotsM3ParityFlow(
   await nestedGroupsSec.waitFor({ state: 'visible', timeout: 10_000 })
 
   const projectsToggleBtn = session.page.locator('[data-sidebar-workspace-header] [data-omnimux-projects-toggle="1"]').first()
+  const projectsNewSessionBtn = session.page.locator('[data-sidebar-workspace-header] [data-omnimux-projects-new-session="1"]').first()
   const projectsListArea = session.page.locator('[data-sidebar-list-area]').first()
   await projectsToggleBtn.waitFor({ state: 'visible', timeout: 10_000 })
+  await projectsNewSessionBtn.waitFor({ state: 'visible', timeout: 10_000 })
+  const headerGeometry = await session.page.evaluate(() => {
+    const topRow = document.querySelector('[data-pane="sidebar"] [class*="newSessionRow"], [class*="sidebarCol"] [class*="newSessionRow"]')
+    const actionsBtns = Array.from(document.querySelectorAll('[data-sidebar-workspace-header] [class*="headerActions"] button'))
+    const lastAction = actionsBtns[actionsBtns.length - 1]
+    const newBtn = document.querySelector('[data-sidebar-workspace-header] [data-omnimux-projects-new-session="1"]')
+    const topStyle = topRow ? getComputedStyle(topRow) : null
+    const topRect = topRow ? topRow.getBoundingClientRect() : null
+    const addRect = lastAction ? lastAction.getBoundingClientRect() : null
+    const newRect = newBtn ? newBtn.getBoundingClientRect() : null
+    return {
+      topDisplay: topStyle?.display ?? null,
+      topHeight: topRect ? Math.round(topRect.height) : null,
+      addRight: addRect ? addRect.right : null,
+      addTop: addRect ? addRect.top : null,
+      newLeft: newRect ? newRect.left : null,
+      newTop: newRect ? newRect.top : null,
+      newWidth: newRect ? newRect.width : null,
+    }
+  })
+  assert.equal(headerGeometry.topDisplay, 'none', 'Top newSessionRow must be hidden when expanded')
+  assert.equal(headerGeometry.topHeight, 0, 'Hidden top newSessionRow must occupy 0px height')
+  assert.ok(headerGeometry.addRight !== null && headerGeometry.newLeft !== null)
+  assert.ok(headerGeometry.newLeft >= headerGeometry.addRight - 1, `Projects new-session (${headerGeometry.newLeft}) must sit to the right of add-workspace (${headerGeometry.addRight})`)
+  assert.ok(Math.abs((headerGeometry.newTop ?? 0) - (headerGeometry.addTop ?? 0)) <= 2, 'Projects new-session must align vertically with header actions')
+
   assert.equal(await projectsToggleBtn.getAttribute('aria-expanded'), 'true')
   await projectsToggleBtn.click()
   assert.equal(await projectsToggleBtn.getAttribute('aria-expanded'), 'false')
@@ -698,6 +725,15 @@ export async function runBotsM3ParityFlow(
     { timeout: 10_000 },
   )
   await projectsListArea.waitFor({ state: 'visible', timeout: 10_000 })
+  await session.page.waitForFunction(
+    () => {
+      const btn = document.querySelector('[data-sidebar-workspace-header] [data-omnimux-projects-new-session="1"]')
+      if (!(btn instanceof HTMLElement)) return false
+      return getComputedStyle(btn).visibility === 'hidden' || btn.getBoundingClientRect().width <= 1
+    },
+    undefined,
+    { timeout: 10_000 },
+  )
   await session.page.keyboard.press('Escape')
   const clearSearchBtn = session.page.locator('[data-sidebar-workspace-header] button[class*="clearButton"]').first()
   if (await clearSearchBtn.isVisible().catch(() => false)) {
@@ -708,6 +744,29 @@ export async function runBotsM3ParityFlow(
     undefined,
     { timeout: 10_000 },
   ).catch(() => {})
+  await session.page.waitForFunction(
+    () => {
+      const btn = document.querySelector('[data-sidebar-workspace-header] [data-omnimux-projects-new-session="1"]')
+      return btn instanceof HTMLElement && getComputedStyle(btn).visibility === 'visible' && btn.getBoundingClientRect().width >= 20
+    },
+    undefined,
+    { timeout: 10_000 },
+  )
+
+  // Clicking Projects header new-session leaves group room stage and activates a fresh conversation
+  await projectsNewSessionBtn.click()
+  await session.page.waitForFunction(
+    () => {
+      const room = document.querySelector('[data-panel-id="omnimux-bots:room"]')
+      const roomHidden = !(room instanceof HTMLElement) || getComputedStyle(room).display === 'none' || room.getBoundingClientRect().width === 0
+      const conv = document.querySelector('[data-conversation-content][data-content-phase="hero"], [data-phase="hero"], [data-conversation-content], [data-slot="conversation"]')
+      return roomHidden && conv instanceof HTMLElement && conv.getBoundingClientRect().width > 0
+    },
+    undefined,
+    { timeout: 10_000 },
+  )
+  await clickGroupRow(session.page, new RegExp(groupName, 'u'))
+  await session.page.locator('[data-panel-id="omnimux-bots:room"]').first().waitFor({ state: 'visible', timeout: 10_000 })
 
   // Verify pinned notice toggle
   const noticeBarBtn = session.page.locator('.omx-room-notice-bar button').first()

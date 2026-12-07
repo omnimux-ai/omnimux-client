@@ -7,13 +7,19 @@ import {
   PROJECTS_COLLAPSE_STYLE_ID,
   PROJECTS_COLLAPSED_ATTR,
   PROJECTS_ENHANCED_ATTR,
+  PROJECTS_NEW_SESSION_ATTR,
   PROJECTS_TOGGLE_ATTR,
+  TOP_NEW_SESSION_HIDDEN_ATTR,
   installProjectsCollapse,
 } from './projects-collapse.js'
 
-function createWorkspaceDom(label = '项目', lang = 'zh-CN') {
+function createWorkspaceDom(label = '项目', lang = 'zh-CN', { withNewSession = false } = {}) {
+  const topSessionMarkup = withNewSession
+    ? `<div class="newSessionRow"><button type="button" class="newSession" aria-label="${lang.startsWith('zh') ? '新对话' : 'New session'}" aria-keyshortcuts="Meta+N"><span>${lang.startsWith('zh') ? '新对话' : 'New session'}</span></button></div>`
+    : ''
   const dom = new JSDOM(`<!doctype html><html lang="${lang}"><body>
     <div data-pane="sidebar">
+      ${topSessionMarkup}
       <div class="ws-root">
         <div class="sectionHeader" data-sidebar-workspace-header="">
           <span class="sectionLabel wide">${label}</span>
@@ -135,4 +141,125 @@ test('projects-collapse CSS uses pure dsw tokens, zero !important, zero raw hex,
   assert.equal(/#[0-9a-f]{3,8}\b|rgba?\(/i.test(PROJECTS_COLLAPSE_CSS), false)
   assert.equal(PROJECTS_COLLAPSE_CSS.includes('\u00b7'), false)
   assert.equal(PROJECTS_COLLAPSE_CSS.includes('.dshDesktop'), false)
+})
+
+test('hides top newSessionRow, mounts header new-session button trailing toggle, delegates native and React clicks without expanding Projects, and restores on rail/dispose', async () => {
+  const dom = createWorkspaceDom('项目', 'zh-CN', { withNewSession: true })
+  const { document } = dom.window
+  const dispose = installProjectsCollapse(document)
+
+  const header = document.querySelector('[data-sidebar-workspace-header]')
+  const label = header.querySelector('.sectionLabel')
+  const actions = header.querySelector('.headerActions')
+  const topRow = document.querySelector('.newSessionRow')
+  const official = document.querySelector('.newSession')
+  const toggle = header.querySelector(`[${PROJECTS_TOGGLE_ATTR}="1"]`)
+  const headerNewBtn = header.querySelector(`[${PROJECTS_NEW_SESSION_ATTR}="1"]`)
+
+  assert.ok(headerNewBtn)
+  assert.equal(topRow.getAttribute(TOP_NEW_SESSION_HIDDEN_ATTR), '1')
+  assert.equal(header.lastElementChild, headerNewBtn, 'header new-session button must be trailing child')
+  assert.equal(toggle.nextElementSibling, headerNewBtn, 'toggle stays immediately before header new-session button')
+  assert.equal(headerNewBtn.getAttribute('aria-label'), '新对话')
+  assert.equal(headerNewBtn.getAttribute('title'), '新对话')
+  assert.equal(headerNewBtn.getAttribute('aria-keyshortcuts'), 'Meta+N')
+  assert.equal(headerNewBtn.hidden, false)
+
+  // Click delegation while Projects is collapsed must trigger official button and bubble WITHOUT expanding Projects
+  toggle.click()
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false')
+  let nativeClicks = 0
+  let docBubbles = 0
+  official.addEventListener('click', () => { nativeClicks += 1 })
+  document.addEventListener('click', event => {
+    if (event.target instanceof dom.window.Element && event.target.closest(`[${PROJECTS_NEW_SESSION_ATTR}="1"]`)) {
+      docBubbles += 1
+    }
+  })
+  headerNewBtn.click()
+  assert.equal(nativeClicks, 1)
+  assert.equal(docBubbles, 1)
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false', 'clicking new-session must not auto-expand Projects')
+
+  // __reactProps$ onClick delegation
+  let reactPropClicks = 0
+  official.__reactProps$test = {
+    onClick: () => { reactPropClicks += 1 },
+  }
+  headerNewBtn.click()
+  assert.equal(reactPropClicks, 1)
+  delete official.__reactProps$test
+
+  // Collapsing to rail (sectionLabel removed) hides header new-session and restores top row
+  label.remove()
+  await tick()
+  assert.equal(headerNewBtn.hidden, true)
+  assert.equal(topRow.hasAttribute(TOP_NEW_SESSION_HIDDEN_ATTR), false)
+
+  // Restoring wide mode hides top row again and keeps trailing [toggle, headerNewBtn] order
+  header.insertBefore(label, actions)
+  await tick()
+  assert.equal(headerNewBtn.hidden, false)
+  assert.equal(topRow.getAttribute(TOP_NEW_SESSION_HIDDEN_ATTR), '1')
+  assert.equal(toggle.nextElementSibling, headerNewBtn)
+  assert.equal(header.lastElementChild, headerNewBtn)
+
+  // Removal of official newSession (canStartSession=false) hides header new-session and restores top row attr
+  topRow.remove()
+  await tick()
+  assert.equal(headerNewBtn.hidden, true)
+
+  dispose()
+  assert.equal(header.querySelector(`[${PROJECTS_NEW_SESSION_ATTR}="1"]`), null)
+})
+
+test('does not render header new-session button when official newSession control is absent (canStartSession=false)', () => {
+  const dom = createWorkspaceDom('Projects', 'en', { withNewSession: false })
+  const { document } = dom.window
+  const dispose = installProjectsCollapse(document)
+  assert.equal(document.querySelector(`[${PROJECTS_NEW_SESSION_ATTR}="1"]`), null)
+  assert.equal(document.querySelector(`[${TOP_NEW_SESSION_HIDDEN_ATTR}="1"]`), null)
+  dispose()
+})
+
+test('mirrors disabled state without MutationObserver microtask loop and prefers outer newSessionRow over inner inline-row', async () => {
+  const dom = createWorkspaceDom('项目', 'zh-CN', { withNewSession: true })
+  const { document } = dom.window
+  const outerRow = document.querySelector('.newSessionRow')
+  const official = document.querySelector('.newSession')
+  const wsRoot = document.querySelector('.ws-root')
+
+  // Wrap official button with an inner .omnimux-sidebar-inline-row inside .newSessionRow
+  const inlineWrapper = document.createElement('div')
+  inlineWrapper.className = 'omnimux-sidebar-inline-row'
+  outerRow.appendChild(inlineWrapper)
+  inlineWrapper.appendChild(official)
+
+  const dispose = installProjectsCollapse(document)
+  const headerNewBtn = document.querySelector(`[${PROJECTS_NEW_SESSION_ATTR}="1"]`)
+  assert.ok(headerNewBtn)
+  assert.equal(outerRow.getAttribute(TOP_NEW_SESSION_HIDDEN_ATTR), '1', 'outer newSessionRow must receive hidden marker')
+  assert.equal(inlineWrapper.hasAttribute(TOP_NEW_SESSION_HIDDEN_ATTR), false)
+
+  // Disable official button + mutate observed class -> must quiesce without starving setTimeout
+  let clickCount = 0
+  official.addEventListener('click', () => { clickCount += 1 })
+  official.disabled = true
+  wsRoot.classList.add('benign-class-mutation')
+  await new Promise(resolve => setTimeout(resolve, 60))
+  assert.equal(headerNewBtn.disabled, true)
+
+  // Clicking disabled header button does not delegate while disabled
+  headerNewBtn.click()
+  assert.equal(clickCount, 0)
+
+  // Re-enable official button -> recovers cleanly without observer churn
+  official.disabled = false
+  wsRoot.classList.remove('benign-class-mutation')
+  await new Promise(resolve => setTimeout(resolve, 60))
+  assert.equal(headerNewBtn.disabled, false)
+  headerNewBtn.click()
+  assert.equal(clickCount, 1)
+
+  dispose()
 })
