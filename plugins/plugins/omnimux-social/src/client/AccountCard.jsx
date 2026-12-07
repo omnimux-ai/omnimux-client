@@ -135,24 +135,29 @@ function stopNestedKey(e) {
   }
 }
 
-export function SelectionCheckbox({ checked, label, dataProps, onToggle }) {
+export function SelectionCheckbox({ checked, disabled = false, label, dataProps, onToggle }) {
   const ariaChecked = checked === 'mixed' ? 'mixed' : checked ? 'true' : 'false'
   return (
     <span
       role="checkbox"
-      tabIndex={0}
+      tabIndex={disabled ? -1 : 0}
       aria-checked={ariaChecked}
+      aria-disabled={disabled ? 'true' : undefined}
       aria-label={label}
+      data-disabled={disabled ? 'true' : undefined}
       className="omnimux-social-checkbox"
       {...dataProps}
       onMouseDown={(e) => {
+        if (disabled) return
         if (e.shiftKey) e.preventDefault()
       }}
       onClick={(e) => {
         e.stopPropagation()
+        if (disabled) return
         onToggle?.(Boolean(e.shiftKey))
       }}
       onKeyDown={(e) => {
+        if (disabled) return
         if (e.key === ' ' || e.key === 'Enter') {
           e.preventDefault()
           e.stopPropagation()

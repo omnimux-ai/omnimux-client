@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Badge, Button, Drawer } from 'dsh-ui-kit'
+import { SelectionCheckbox } from './AccountCard.jsx'
 import { formatDateTime } from './analytics/format.js'
 import { api } from './api.js'
 import { PlatformGlyph, resolvePlatformInfo } from './platforms.js'
@@ -191,6 +192,11 @@ function computeRecordFlags(rec, inflightKeys) {
   return { tasks, hasActiveTask, isRecordInFlight }
 }
 
+export function isRecordDeleteLocked(rec, inflightKeys) {
+  const { hasActiveTask, isRecordInFlight } = computeRecordFlags(rec, inflightKeys)
+  return hasActiveTask || isRecordInFlight
+}
+
 function isTaskLocked(recId, taskId, hasActiveTask, inflightKeys) {
   const keyPrefix = `${recId}:${taskId}`
   if (hasActiveTask) return true
@@ -336,6 +342,9 @@ export function PublishRecordList({
   records,
   inflightKeys,
   busyKey,
+  batchMode = false,
+  selectedIds,
+  onToggleSelect,
   t,
   onInspect,
   onPreflight,
@@ -349,6 +358,10 @@ export function PublishRecordList({
 }) {
   const [expandedIds, setExpandedIds] = useState(() => new Set())
 
+  useEffect(() => {
+    if (batchMode) setExpandedIds(new Set())
+  }, [batchMode])
+
   const toggleExpanded = (recordId) => {
     setExpandedIds((prev) => {
       const next = new Set(prev)
@@ -359,8 +372,9 @@ export function PublishRecordList({
   }
 
   return (
-    <div className="omnimux-social-pub-list">
+    <div className="omnimux-social-pub-list" data-batch-mode={batchMode ? 'true' : undefined}>
       <div className="omnimux-social-pub-list-head" aria-hidden="true">
+        {batchMode && <span className="omnimux-social-pub-check-col" />}
         <span>{t('pubColWork')}</span>
         <span>{t('colAccount')}</span>
         <span>{t('colStatus')}</span>
@@ -385,27 +399,53 @@ export function PublishRecordList({
         const rowHintTone = actionableTask?.status === 'needs_human_auth' ? 'warn' : 'error'
         const titleText = rec.title || rec.caption || t('pubModeText')
         const timeText = formatDateTime(rec.updatedAt || rec.createdAt)
-        const expanded = !isSingleTask && expandedIds.has(rec.id)
+        const expanded = !batchMode && !isSingleTask && expandedIds.has(rec.id)
         const canMultiPreflight = !isSingleTask && tasks.some((tk) => tk.status === 'draft' || tk.status === 'failed')
+        const deleteLocked = hasActiveTask || isRecordInFlight
+        const isSelected = batchMode && !deleteLocked && Boolean(selectedIds?.has?.(rec.id))
 
         return (
           <div key={rec.id} className="omnimux-social-pub-row-wrap">
             <div
               className="omnimux-social-pub-row"
               data-publish-record-id={rec.id}
+              data-selected={isSelected ? 'true' : undefined}
+              data-locked={batchMode && deleteLocked ? 'true' : undefined}
               role="button"
               tabIndex={0}
+              onMouseDown={(e) => {
+                if (batchMode && !deleteLocked && e.shiftKey) e.preventDefault()
+              }}
               onClick={(e) => {
                 if (stopRowTrigger(e.target)) return
+                if (batchMode) {
+                  if (!deleteLocked) onToggleSelect?.(rec, Boolean(e.shiftKey))
+                  return
+                }
                 onInspect?.(rec)
               }}
               onKeyDown={(e) => {
                 if (e.key !== 'Enter' && e.key !== ' ') return
                 if (stopRowTrigger(e.target)) return
                 e.preventDefault()
+                if (batchMode) {
+                  if (!deleteLocked) onToggleSelect?.(rec, Boolean(e.shiftKey))
+                  return
+                }
                 onInspect?.(rec)
               }}
             >
+              {batchMode && (
+                <div className="omnimux-social-pub-check-cell">
+                  <SelectionCheckbox
+                    checked={isSelected}
+                    disabled={deleteLocked}
+                    label={deleteLocked ? t('pubBatchLockedHint') : `${t('pubBatchSelectRecord')} ${titleText}`}
+                    dataProps={{ 'data-publish-record-check': rec.id }}
+                    onToggle={(shiftKey) => onToggleSelect?.(rec, shiftKey)}
+                  />
+                </div>
+              )}
               <div className="omnimux-social-pub-work-cell">
                 <PublishWorkThumb record={rec} t={t} />
                 <div className="omnimux-social-pub-work-copy">
@@ -451,58 +491,62 @@ export function PublishRecordList({
               <div className="omnimux-social-pub-time-cell">{timeText}</div>
 
               <div className="omnimux-social-pub-actions-cell" onClick={(e) => e.stopPropagation()}>
-                {singleTask ? (
-                  <TaskStageButtons
-                    rec={rec}
-                    task={singleTask}
-                    isTaskPublishing={isTaskLocked(rec.id, singleTask.id, hasActiveTask, inflightKeys)}
-                    inflightKeys={inflightKeys}
-                    busyKey={busyKey}
-                    size="xs"
-                    t={t}
-                    onPreflight={onPreflight}
-                    onInject={onInject}
-                    onConfirmPublish={onConfirmPublish}
-                    onPublishNow={onPublishNow}
-                    onOpenWindow={onOpenWindow}
-                    onRetry={onRetry}
-                    onVerifyUncertain={onVerifyUncertain}
-                  />
-                ) : (
+                {!batchMode && (
                   <>
-                    {canMultiPreflight && (
-                      <Button
-                        variant="outline"
+                    {singleTask ? (
+                      <TaskStageButtons
+                        rec={rec}
+                        task={singleTask}
+                        isTaskPublishing={isTaskLocked(rec.id, singleTask.id, hasActiveTask, inflightKeys)}
+                        inflightKeys={inflightKeys}
+                        busyKey={busyKey}
                         size="xs"
-                        disabled={hasActiveTask || isRecordInFlight}
-                        loading={inflightKeys.has(`pre:${rec.id}`)}
-                        onClick={() => onPreflight?.(rec.id, {}, `pre:${rec.id}`)}
-                      >
-                        {t('pubRunPreflight')}
-                      </Button>
+                        t={t}
+                        onPreflight={onPreflight}
+                        onInject={onInject}
+                        onConfirmPublish={onConfirmPublish}
+                        onPublishNow={onPublishNow}
+                        onOpenWindow={onOpenWindow}
+                        onRetry={onRetry}
+                        onVerifyUncertain={onVerifyUncertain}
+                      />
+                    ) : (
+                      <>
+                        {canMultiPreflight && (
+                          <Button
+                            variant="outline"
+                            size="xs"
+                            disabled={hasActiveTask || isRecordInFlight}
+                            loading={inflightKeys.has(`pre:${rec.id}`)}
+                            onClick={() => onPreflight?.(rec.id, {}, `pre:${rec.id}`)}
+                          >
+                            {t('pubRunPreflight')}
+                          </Button>
+                        )}
+                        {tasks.length > 1 && (
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            aria-expanded={expanded}
+                            onClick={() => toggleExpanded(rec.id)}
+                          >
+                            {expanded
+                              ? t('pubDetailCollapseTasks')
+                              : t('pubDetailExpandTasks').replace('{n}', String(tasks.length))}
+                          </Button>
+                        )}
+                      </>
                     )}
-                    {tasks.length > 1 && (
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        aria-expanded={expanded}
-                        onClick={() => toggleExpanded(rec.id)}
-                      >
-                        {expanded
-                          ? t('pubDetailCollapseTasks')
-                          : t('pubDetailExpandTasks').replace('{n}', String(tasks.length))}
-                      </Button>
-                    )}
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      disabled={hasActiveTask || isRecordInFlight}
+                      onClick={() => onDelete?.(rec.id)}
+                    >
+                      {t('pubDeleteDraft')}
+                    </Button>
                   </>
                 )}
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  disabled={hasActiveTask || isRecordInFlight}
-                  onClick={() => onDelete?.(rec.id)}
-                >
-                  {t('pubDeleteDraft')}
-                </Button>
               </div>
             </div>
 
