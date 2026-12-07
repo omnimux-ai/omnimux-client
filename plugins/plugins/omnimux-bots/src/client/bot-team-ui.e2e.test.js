@@ -4378,3 +4378,70 @@ test('Modal UI standard (#728): TeamSettingsDialog omits footer Close and locks 
   assert.equal(enDlg.textContent.includes('\u00b7'), false)
   await enH.dispose()
 })
+
+test('Sidebar nests Groups inside Bots, cascades Bots collapse, and hides Groups in empty onboarding (#742)', async t => {
+  const emptyH = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [],
+      mainBotIds: [],
+      sections: [],
+      rooms: [],
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: [],
+      blockedSessionIds: [],
+    },
+  })
+  await emptyH.mount()
+  const emptyStack = emptyH.container.querySelector('.omx-bots-tree-stack')
+  assert.equal([...emptyStack.children].filter(el => el.tagName === 'SECTION').length, 1)
+  assert.equal(emptyH.container.querySelector('.omx-groups-tree'), null)
+  await emptyH.dispose()
+
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        { id: 'bot-a', name: 'A Bot', sessionId: 's-a', workDir: '/projects/a', segments: [], tasks: [] },
+        { id: 'bot-b', name: 'B Bot', sessionId: 's-b', workDir: '/projects/b', segments: [], tasks: [] },
+      ],
+      mainBotIds: ['bot-a'],
+      sections: [],
+      rooms: [{ id: 'r-1', name: '联调群', members: ['bot-a', 'bot-b'], seq: 0 }],
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-a', 's-b'],
+      blockedSessionIds: [],
+    },
+  })
+  await h.mount()
+
+  const stack = h.container.querySelector('.omx-bots-tree-stack')
+  const botsTree = h.container.querySelector('.omx-bots-tree')
+  const groupsTree = h.container.querySelector('.omx-groups-tree')
+  assert.equal([...stack.children].filter(el => el.tagName === 'SECTION').length, 1)
+  assert.equal(botsTree.contains(groupsTree), true)
+
+  const botsToggle = botsTree.querySelector(':scope > .omx-bot-line > .omx-bot-group')
+  const groupsToggle = groupsTree.querySelector('.omx-groups-subtoggle')
+  assert.ok(botsToggle?.title)
+  assert.ok(groupsToggle?.title)
+
+  // Collapse nested groups only -> Bots rows stay visible, room row hidden
+  await h.act(async () => { groupsToggle.click() })
+  await h.flush()
+  assert.equal(groupsToggle.getAttribute('aria-expanded'), 'false')
+  assert.equal(Boolean(groupsTree.querySelector('[hidden]')), true)
+  assert.equal(botsTree.querySelector('.omx-bot-session[title="A Bot"]').closest('[hidden]'), null)
+
+  // Re-expand groups, then collapse Bots -> whole Bots body including nested groups becomes hidden
+  await h.act(async () => { groupsToggle.click() })
+  await h.flush()
+  await h.act(async () => { botsToggle.click() })
+  await h.flush()
+  assert.equal(botsToggle.getAttribute('aria-expanded'), 'false')
+  assert.notEqual(groupsTree.closest('[hidden]'), null)
+
+  await h.dispose()
+})

@@ -1,0 +1,622 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-viewport="desktop">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Sidebar Projects Collapse and Nested Groups Demo</title>
+<style>
+  :root {
+    --dsw-alias-bg-base: #111214;
+    --dsw-alias-bg-layer-1: #181a1d;
+    --dsw-alias-bg-layer-2: #202327;
+    --dsw-alias-bg-module-platform: rgba(255, 255, 255, 0.06);
+    --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+    --dsw-alias-bg-multi-select: rgba(77, 107, 254, 0.16);
+    --dsw-alias-border-l1: rgba(255, 255, 255, 0.07);
+    --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+    --dsw-alias-label-primary: #eceef2;
+    --dsw-alias-label-secondary: #a1a7b3;
+    --dsw-alias-label-tertiary: #747b87;
+    --dsw-alias-state-business-primary: #4d6bfe;
+    --dsw-alias-state-business-tertiary: rgba(77, 107, 254, 0.14);
+    --dsw-alias-state-warn-primary: #e09f3e;
+    --dsw-radius-xs: 6px;
+    --dsw-radius-sm: 8px;
+    --dsw-radius-md: 10px;
+    --dsw-radius-lg: 14px;
+    --omnimux-motion-dur-fast: 140ms;
+    --omnimux-motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  html[data-theme="light"] {
+    --dsw-alias-bg-base: #f6f7f9;
+    --dsw-alias-bg-layer-1: #ffffff;
+    --dsw-alias-bg-layer-2: #eff1f5;
+    --dsw-alias-bg-module-platform: rgba(15, 23, 42, 0.05);
+    --dsw-alias-interactive-bg-hover: rgba(15, 23, 42, 0.07);
+    --dsw-alias-bg-multi-select: rgba(77, 107, 254, 0.12);
+    --dsw-alias-border-l1: rgba(15, 23, 42, 0.08);
+    --dsw-alias-border-l2: rgba(15, 23, 42, 0.14);
+    --dsw-alias-label-primary: #15181e;
+    --dsw-alias-label-secondary: #5a6270;
+    --dsw-alias-label-tertiary: #848d9b;
+    --dsw-alias-state-business-primary: #3b5bfd;
+    --dsw-alias-state-business-tertiary: rgba(59, 91, 253, 0.12);
+    --dsw-alias-state-warn-primary: #b87414;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--dsw-alias-bg-base);
+    color: var(--dsw-alias-label-primary);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", sans-serif;
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+  .demo-shell {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 20px 24px 36px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  html[data-viewport="narrow"] .demo-shell {
+    max-width: 390px;
+    padding: 12px 10px 24px;
+  }
+  .demo-topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    background: var(--dsw-alias-bg-layer-1);
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: var(--dsw-radius-md);
+  }
+  .demo-title-wrap { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .demo-title { margin: 0; font-size: 15px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+  .demo-sub { margin: 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+  .demo-controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .demo-pill {
+    appearance: none;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: var(--dsw-radius-xs);
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-2);
+    color: var(--dsw-alias-label-primary);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .demo-pill[aria-pressed="true"] {
+    border-color: var(--dsw-alias-state-business-primary);
+    background: var(--dsw-alias-state-business-tertiary);
+    color: var(--dsw-alias-state-business-primary);
+  }
+  .demo-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+    align-items: start;
+  }
+  html[data-viewport="narrow"] .demo-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .stage-card {
+    background: var(--dsw-alias-bg-layer-1);
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: var(--dsw-radius-lg);
+    overflow: hidden;
+  }
+  .stage-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--dsw-alias-border-l1);
+    background: var(--dsw-alias-bg-layer-2);
+  }
+  .stage-card-title { font-size: 13px; font-weight: 600; margin: 0; }
+  .stage-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: var(--dsw-alias-bg-module-platform);
+    color: var(--dsw-alias-label-secondary);
+  }
+  .stage-badge.after {
+    background: var(--dsw-alias-state-business-tertiary);
+    color: var(--dsw-alias-state-business-primary);
+  }
+  .stage-body {
+    display: flex;
+    justify-content: center;
+    padding: 16px;
+    background: var(--dsw-alias-bg-base);
+  }
+  html[data-viewport="narrow"] .stage-body { padding: 10px; }
+  .sidebar-sim {
+    width: 280px;
+    max-width: 100%;
+    background: var(--dsw-alias-bg-layer-1);
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: var(--dsw-radius-md);
+    overflow: hidden;
+    --dsh-sidebar-row-padding: 10px;
+  }
+  html[data-viewport="narrow"] .sidebar-sim {
+    width: 100%;
+  }
+  .omx-bots-tree, .before-groups-tree {
+    padding: 8px 10px 10px;
+    border-bottom: 1px solid var(--dsw-alias-border-l2);
+  }
+  .omx-bot-line { display: flex; align-items: center; gap: 2px; min-width: 0; }
+  .omx-bot-group, .omx-bot-session {
+    appearance: none;
+    display: flex;
+    align-items: center;
+    text-align: start;
+    gap: 7px;
+    min-width: 0;
+    flex: 1;
+    min-height: 29px;
+    padding: 4px 6px;
+    border: 0;
+    border-radius: var(--dsw-radius-xs);
+    color: inherit;
+    background: transparent;
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .omx-bot-group {
+    color: var(--dsw-alias-label-secondary);
+    font-weight: 600;
+  }
+  .omx-bot-group:hover, .omx-bot-session:hover, .ws-row:hover {
+    background: var(--dsw-alias-bg-module-platform);
+  }
+  .omx-bot-session[aria-current="page"] {
+    background: var(--dsw-alias-bg-multi-select);
+    font-weight: 600;
+  }
+  .omx-bot-row-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .badge-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--dsw-alias-bg-module-platform);
+    color: var(--dsw-alias-label-secondary);
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .badge-brand {
+    border-radius: 4px;
+    background: var(--dsw-alias-state-business-tertiary);
+    color: var(--dsw-alias-state-business-primary);
+    font-size: 10px;
+  }
+  .icon-btn {
+    appearance: none;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border: 0;
+    border-radius: var(--dsw-radius-xs);
+    background: transparent;
+    color: var(--dsw-alias-label-secondary);
+    cursor: pointer;
+    padding: 0;
+  }
+  .icon-btn:hover { background: var(--dsw-alias-interactive-bg-hover); }
+  .omx-bot-section-count {
+    margin-inline-start: auto;
+    font-size: 11px;
+    color: var(--dsw-alias-label-tertiary);
+    font-variant-numeric: tabular-nums;
+  }
+  .bot-avatar {
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+    background: var(--dsw-alias-state-business-primary);
+    color: #fff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    font-weight: 700;
+    flex: none;
+  }
+  .omx-groups-tree.omx-groups-nested {
+    margin-top: 8px;
+    padding: 6px 0 0;
+    border-top: 1px solid var(--dsw-alias-border-l1);
+  }
+  .omx-groups-subtoggle {
+    min-height: 26px;
+    font-size: 12px;
+    padding: 3px 6px;
+  }
+  .ws-region { padding: 4px 10px 10px; }
+  .ws-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    min-height: 36px;
+    position: relative;
+  }
+  .ws-header[data-omnimux-projects-enhanced="1"] > .native-label { display: none; }
+  .native-label {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--dsw-alias-label-tertiary);
+    padding-left: 4px;
+  }
+  .projects-toggle {
+    order: -1;
+    appearance: none;
+    flex: none;
+    max-width: 45%;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 29px;
+    padding: 4px 6px;
+    border: 0;
+    border-radius: var(--dsw-radius-xs);
+    background: transparent;
+    color: var(--dsw-alias-label-secondary);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .projects-toggle:hover { background: var(--dsw-alias-bg-module-platform); }
+  .projects-toggle svg {
+    flex: none;
+    transition: transform var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out);
+  }
+  .projects-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
+  .ws-header.is-search-open .projects-toggle { display: none; }
+  .ws-search-slot { display: flex; align-items: center; margin-left: auto; }
+  .ws-search-slot[hidden] { display: none; }
+  .ws-header.is-search-open .ws-search-slot { flex: 1; }
+  .ws-search-box {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    height: 28px;
+    padding: 0 8px;
+    border-radius: var(--dsw-radius-xs);
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-2);
+  }
+  .ws-search-box input {
+    border: 0;
+    outline: none;
+    background: transparent;
+    color: var(--dsw-alias-label-primary);
+    font: inherit;
+    font-size: 12px;
+    min-width: 0;
+    flex: 1;
+  }
+  .ws-header.is-search-open .ws-actions { display: none; }
+  .ws-actions { display: inline-flex; align-items: center; gap: 2px; }
+  .ws-region[data-omnimux-projects-collapsed="true"] > [data-sidebar-list-area] { display: none; }
+  .ws-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 30px;
+    padding: 4px 8px;
+    border-radius: var(--dsw-radius-xs);
+    color: var(--dsw-alias-label-primary);
+    font-size: 13px;
+    border: 0;
+    background: transparent;
+    text-align: start;
+    cursor: pointer;
+  }
+  .ws-row.sub { padding-left: 24px; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+  .tooltip-chip {
+    margin-top: 8px;
+    padding: 6px 8px;
+    border-radius: var(--dsw-radius-xs);
+    border: 1px dashed var(--dsw-alias-border-l2);
+    font-size: 11px;
+    color: var(--dsw-alias-label-secondary);
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+</style>
+</head>
+<body>
+<div class="demo-shell">
+  <header class="demo-topbar">
+    <div class="demo-title-wrap">
+      <h1 class="demo-title">左侧边栏一级结构收敛与「项目」折叠对比演示</h1>
+      <p class="demo-sub">Before：3 个一级区块（Bots / 群聊 / 不可折叠项目）｜ After：2 个一级折叠区块（Bots 内含群聊子分组 + 可折叠项目）</p>
+    </div>
+    <div class="demo-controls">
+      <button type="button" class="demo-pill" id="btn-theme" aria-pressed="true">深色主题</button>
+      <button type="button" class="demo-pill" id="btn-viewport" aria-pressed="false">1440px 桌面</button>
+    </div>
+  </header>
+
+  <main class="demo-grid">
+    <section class="stage-card" aria-label="Before">
+      <div class="stage-card-head">
+        <h2 class="stage-card-title">Before（现状）</h2>
+        <span class="stage-badge" id="before-top-count">3 个一级分区</span>
+      </div>
+      <div class="stage-body">
+        <div class="sidebar-sim" data-testid="sidebar-before">
+          <section class="omx-bots-tree">
+            <div class="omx-bot-line">
+              <button type="button" class="omx-bot-group" aria-expanded="true">
+                <span aria-hidden="true">⌄</span>
+                <span class="omx-bot-row-name">Bots</span>
+                <span class="badge-pill">2</span>
+              </button>
+              <button type="button" class="icon-btn" aria-label="新建分组">▤</button>
+              <button type="button" class="icon-btn" aria-label="团队设置">⚙</button>
+              <button type="button" class="icon-btn" aria-label="新建 Bot">+</button>
+            </div>
+            <div class="omx-bot-line">
+              <button type="button" class="omx-bot-session" aria-current="page">
+                <span class="bot-avatar">主</span>
+                <span class="omx-bot-row-name">主 bot</span>
+                <span class="badge-pill badge-brand">主 Bot</span>
+              </button>
+            </div>
+            <div class="omx-bot-line">
+              <button type="button" class="omx-bot-session">
+                <span class="bot-avatar">审</span>
+                <span class="omx-bot-row-name">测试专员</span>
+              </button>
+            </div>
+          </section>
+
+          <section class="before-groups-tree" aria-label="群聊">
+            <div class="omx-bot-line">
+              <button type="button" class="omx-bot-group" aria-expanded="true">
+                <span aria-hidden="true">⌄</span>
+                <span class="omx-bot-row-name">群聊</span>
+                <span class="badge-pill">1</span>
+              </button>
+              <button type="button" class="icon-btn" aria-label="新建群聊">+</button>
+            </div>
+            <div class="omx-bot-line">
+              <button type="button" class="omx-bot-session">
+                <span aria-hidden="true">👥</span>
+                <span class="omx-bot-row-name">宣发协作群</span>
+              </button>
+            </div>
+          </section>
+
+          <div class="ws-region">
+            <div class="ws-header">
+              <span class="native-label">项目</span>
+              <div class="ws-actions">
+                <button type="button" class="icon-btn" aria-label="搜索">⌕</button>
+                <button type="button" class="icon-btn" aria-label="视图">⊶</button>
+                <button type="button" class="icon-btn" aria-label="添加工作区">📁</button>
+              </div>
+            </div>
+            <div data-sidebar-list-area="">
+              <button type="button" class="ws-row">📁 默认工作区</button>
+              <button type="button" class="ws-row sub">✓ Codex Chat - Codex</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="stage-card" aria-label="After">
+      <div class="stage-card-head">
+        <h2 class="stage-card-title">After（收敛并支持折叠项目）</h2>
+        <span class="stage-badge after" id="after-top-count">2 个一级分区</span>
+      </div>
+      <div class="stage-body">
+        <div class="sidebar-sim" data-testid="sidebar-after">
+          <section class="omx-bots-tree" aria-label="Bots" id="after-bots-section">
+            <div class="omx-bot-line">
+              <button type="button" class="omx-bot-group" id="after-bots-toggle" aria-expanded="true" title="折叠 Bots">
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg>
+                <span class="omx-bot-row-name">Bots</span>
+                <span class="badge-pill">2</span>
+              </button>
+              <button type="button" class="icon-btn" aria-label="新建分组" title="新建分组">▤</button>
+              <button type="button" class="icon-btn" aria-label="团队设置" title="团队设置">⚙</button>
+              <button type="button" class="icon-btn" aria-label="新建 Bot" title="新建 Bot">+</button>
+            </div>
+
+            <div id="after-bots-content">
+              <div class="omx-bot-line">
+                <button type="button" class="omx-bot-session" aria-current="page">
+                  <span class="bot-avatar">主</span>
+                  <span class="omx-bot-row-name">主 bot</span>
+                  <span class="badge-pill badge-brand">主 Bot</span>
+                </button>
+              </div>
+              <div class="omx-bot-line">
+                <button type="button" class="omx-bot-session">
+                  <span class="bot-avatar">审</span>
+                  <span class="omx-bot-row-name">测试专员</span>
+                </button>
+              </div>
+
+              <section class="omx-groups-tree omx-groups-nested" aria-label="群聊" id="after-groups-section">
+                <div class="omx-bot-line">
+                  <button type="button" class="omx-bot-group omx-groups-subtoggle" id="after-groups-toggle" aria-expanded="true" title="折叠 群聊">
+                    <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg>
+                    <span class="omx-bot-row-name">群聊</span>
+                    <span class="omx-bot-section-count">1</span>
+                  </button>
+                  <button type="button" class="icon-btn" aria-label="新建群聊" title="新建群聊">+</button>
+                </div>
+                <div id="after-groups-content">
+                  <div class="omx-bot-line">
+                    <button type="button" class="omx-bot-session">
+                      <span aria-hidden="true">👥</span>
+                      <span class="omx-bot-row-name">宣发协作群</span>
+                    </button>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </section>
+
+          <div class="ws-region" id="after-projects-region" data-omnimux-projects-collapsed="false">
+            <div class="ws-header" id="after-ws-header" data-sidebar-workspace-header="" data-omnimux-projects-enhanced="1">
+              <span class="native-label sectionLabel">项目</span>
+              <div class="ws-search-slot" id="after-search-slot" hidden>
+                <div class="ws-search-box">
+                  <input type="text" id="after-search-input" placeholder="搜索工作区会话..." />
+                  <button type="button" class="icon-btn" id="after-search-close" aria-label="清除搜索">✕</button>
+                </div>
+              </div>
+              <div class="ws-actions">
+                <button type="button" class="icon-btn" id="after-search-btn" aria-label="搜索">⌕</button>
+                <button type="button" class="icon-btn" aria-label="视图">⊶</button>
+                <button type="button" class="icon-btn" id="after-add-ws-btn" aria-label="添加工作区">📁</button>
+              </div>
+              <button type="button" class="projects-toggle" id="after-projects-toggle" data-omnimux-projects-toggle="1" aria-expanded="true" aria-label="折叠 项目" title="折叠 项目">
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg>
+                <span data-omnimux-projects-label="1">项目</span>
+              </button>
+            </div>
+            <div id="after-projects-list" data-sidebar-list-area="">
+              <button type="button" class="ws-row">📁 默认工作区</button>
+              <button type="button" class="ws-row sub">✓ Codex Chat - Codex</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="tooltip-chip" id="demo-status-bar">
+    <span id="status-bots">Bots：展开（内含 群聊：展开）</span>
+    <span id="status-projects">项目：展开｜Tooltip：折叠 项目</span>
+  </div>
+</div>
+
+<script>
+  const htmlEl = document.documentElement;
+  const btnTheme = document.getElementById('btn-theme');
+  const btnViewport = document.getElementById('btn-viewport');
+  const botsToggle = document.getElementById('after-bots-toggle');
+  const botsContent = document.getElementById('after-bots-content');
+  const groupsToggle = document.getElementById('after-groups-toggle');
+  const groupsContent = document.getElementById('after-groups-content');
+  const projectsRegion = document.getElementById('after-projects-region');
+  const projectsToggle = document.getElementById('after-projects-toggle');
+  const wsHeader = document.getElementById('after-ws-header');
+  const searchBtn = document.getElementById('after-search-btn');
+  const searchSlot = document.getElementById('after-search-slot');
+  const searchClose = document.getElementById('after-search-close');
+  const searchInput = document.getElementById('after-search-input');
+  const addWsBtn = document.getElementById('after-add-ws-btn');
+  const statusBots = document.getElementById('status-bots');
+  const statusProjects = document.getElementById('status-projects');
+
+  let botsOpen = true;
+  let groupsOpen = true;
+  let projectsCollapsed = false;
+
+  function renderStatus() {
+    botsToggle.setAttribute('aria-expanded', String(botsOpen));
+    botsToggle.title = botsOpen ? '折叠 Bots' : '展开 Bots';
+    botsContent.hidden = !botsOpen;
+
+    groupsToggle.setAttribute('aria-expanded', String(groupsOpen));
+    groupsToggle.title = groupsOpen ? '折叠 群聊' : '展开 群聊';
+    groupsContent.hidden = !groupsOpen;
+
+    projectsRegion.setAttribute('data-omnimux-projects-collapsed', String(projectsCollapsed));
+    projectsToggle.setAttribute('aria-expanded', String(!projectsCollapsed));
+    const tip = projectsCollapsed ? '展开 项目' : '折叠 项目';
+    projectsToggle.title = tip;
+    projectsToggle.setAttribute('aria-label', tip);
+
+    statusBots.textContent = `Bots：${botsOpen ? '展开' : '折叠'}（内含 群聊：${groupsOpen ? '展开' : '折叠'}）`;
+    statusProjects.textContent = `项目：${projectsCollapsed ? '折叠' : '展开'}｜Tooltip：${tip}`;
+  }
+
+  btnTheme.addEventListener('click', () => {
+    const next = htmlEl.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    htmlEl.setAttribute('data-theme', next);
+    btnTheme.setAttribute('aria-pressed', String(next === 'dark'));
+    btnTheme.textContent = next === 'dark' ? '深色主题' : '浅色主题';
+  });
+
+  btnViewport.addEventListener('click', () => {
+    const next = htmlEl.getAttribute('data-viewport') === 'desktop' ? 'narrow' : 'desktop';
+    htmlEl.setAttribute('data-viewport', next);
+    btnViewport.setAttribute('aria-pressed', String(next === 'narrow'));
+    btnViewport.textContent = next === 'narrow' ? '390px 窄屏' : '1440px 桌面';
+  });
+
+  botsToggle.addEventListener('click', () => { botsOpen = !botsOpen; renderStatus(); });
+  groupsToggle.addEventListener('click', () => { groupsOpen = !groupsOpen; renderStatus(); });
+  projectsToggle.addEventListener('click', () => { projectsCollapsed = !projectsCollapsed; renderStatus(); });
+
+  searchBtn.addEventListener('click', () => {
+    if (projectsCollapsed) projectsCollapsed = false;
+    wsHeader.classList.add('is-search-open');
+    searchSlot.hidden = false;
+    renderStatus();
+    searchInput.focus();
+  });
+
+  addWsBtn.addEventListener('click', () => {
+    if (projectsCollapsed) {
+      projectsCollapsed = false;
+      renderStatus();
+    }
+  });
+
+  function closeSearch() {
+    wsHeader.classList.remove('is-search-open');
+    searchSlot.hidden = true;
+    searchInput.value = '';
+  }
+
+  searchClose.addEventListener('click', closeSearch);
+  searchInput.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSearch(); });
+  renderStatus();
+</script>
+</body>
+</html>

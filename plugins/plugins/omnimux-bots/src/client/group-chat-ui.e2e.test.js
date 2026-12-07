@@ -635,6 +635,12 @@ test('BotTree renders Bots and Groups side-by-side, creates Group via modal, and
   assert.match(activeNavRows[0].textContent, /宣发讨论群/)
   assert.equal(h.container.querySelectorAll('.omx-bots-tree').length, 1)
   assert.equal(h.container.querySelectorAll('.omx-groups-tree').length, 1)
+  const treeStack = h.container.querySelector('.omx-bots-tree-stack')
+  const botsTreeEl = h.container.querySelector('.omx-bots-tree')
+  const groupsTreeEl = h.container.querySelector('.omx-groups-tree')
+  assert.equal([...treeStack.children].filter(el => el.tagName === 'SECTION').length, 1)
+  assert.equal(botsTreeEl.contains(groupsTreeEl), true)
+  assert.equal(groupsTreeEl.classList.contains('omx-groups-nested'), true)
   assert.equal(h.container.textContent.includes('\u00b7'), false)
 
   // Click + to create a new group via GroupFormModal

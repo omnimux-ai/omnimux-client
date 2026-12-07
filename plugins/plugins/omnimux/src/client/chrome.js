@@ -17,6 +17,7 @@ import { installTabViewportReconciler } from './workbench/tab-viewport-reconcile
 import { installAgentPresetAvatarEnhancer } from './agent-preset-enhancer.js'
 import { installSidebarToggleTopbar, setTopbarGeometryHook } from './sidebar-toggle-topbar.js'
 import { installSidebarPanelChrome } from './sidebar-panel-chrome.js'
+import { installProjectsCollapse } from './projects-collapse.js'
 import { installNavRail } from './nav-rail.js'
 import { installCollapsedPanelFill } from './rightbar-collapsed-fill.js'
 import { registerBotWorkspace } from './bot-workspace/index.js'
@@ -158,6 +159,7 @@ export function installHubChrome(ctx) {
     const unsubSidebarTopbar = installSidebarToggleTopbar()
     // 官方 panel 行对齐产品行度量 + 官方「更多」菜单右侧弹出并去透明（#3802）。
     const unsubPanelChrome = installSidebarPanelChrome()
+    const unsubProjectsCollapse = installProjectsCollapse()
     // 缩放后中栏按新比例重算，右栏面板宽与分隔线把手必须同一次跟上（D7-S1′）：
     // 顶栏模块只写中栏变量，面板宽由工作台协调写，两者挂在同一次 resize 上（透传 doc 杜绝分叉，M-2）。
     setTopbarGeometryHook((doc) => { reconcileRightbarFromRatio(undefined, { doc }) })
@@ -182,6 +184,7 @@ export function installHubChrome(ctx) {
       unsubCompact?.()
       unsubSidebarTopbar?.()
       unsubPanelChrome?.()
+      unsubProjectsCollapse?.()
       setTopbarGeometryHook(null)
       unsubCollapsedFill?.()
       unsubPresetAvatars?.()
