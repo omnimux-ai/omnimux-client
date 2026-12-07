@@ -14,6 +14,7 @@ export function resolvePlatformInfo(platformId) {
     id: meta.id,
     label: meta.label,
     tone: meta.tone,
+    color: meta.color,
   }
 }
 

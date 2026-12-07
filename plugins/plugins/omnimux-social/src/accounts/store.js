@@ -35,6 +35,13 @@ function cleanOptionalIso(value) {
   return typeof value === 'string' && value.trim() ? value.trim() : null
 }
 
+function cleanOptionalAvatarUrl(value) {
+  if (value === null || value === undefined || value === '') return null
+  const trimmed = typeof value === 'string' ? value.trim() : ''
+  if (!trimmed || trimmed.length > 2048 || !/^https?:\/\//i.test(trimmed)) return null
+  return trimmed
+}
+
 /**
  * Atomic JSON account matrix store under `$DSH_HOME/omnimux/social/accounts.json`.
  * Enforces strict UI-Only owner lock on `agent_usable` / `agentUsable`.
@@ -121,6 +128,7 @@ export function createAccountsStore({ accountsFile, now = () => new Date().toISO
       profileId: typeof input.profileId === 'string' && input.profileId.trim() ? input.profileId.trim() : null,
       proxyId: typeof input.proxyId === 'string' && input.proxyId.trim() ? input.proxyId.trim() : null,
       platformUid: typeof input.platformUid === 'string' && input.platformUid.trim() ? input.platformUid.trim() : null,
+      avatarUrl: cleanOptionalAvatarUrl(input.avatarUrl),
       status,
       loginState,
       agent_usable: caller === 'ui'
@@ -164,6 +172,7 @@ export function createAccountsStore({ accountsFile, now = () => new Date().toISO
     if (patch.profileId !== undefined) next.profileId = patch.profileId ? String(patch.profileId).trim() : null
     if (patch.proxyId !== undefined) next.proxyId = patch.proxyId ? String(patch.proxyId).trim() : null
     if (patch.platformUid !== undefined) next.platformUid = patch.platformUid ? String(patch.platformUid).trim() : null
+    if (patch.avatarUrl !== undefined) next.avatarUrl = cleanOptionalAvatarUrl(patch.avatarUrl)
     if (patch.notes !== undefined) next.notes = String(patch.notes || '')
     if (patch.lastProbedAt !== undefined) next.lastProbedAt = patch.lastProbedAt
     if (patch.lastUsedAt !== undefined) next.lastUsedAt = patch.lastUsedAt

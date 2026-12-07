@@ -440,16 +440,22 @@ export const STYLES = `
   padding-bottom: 2px;
 }
 .omnimux-social-account-check {
+  position: relative;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: var(--dsw-radius-md);
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: var(--dsw-radius-lg);
   border: 1px solid var(--dsw-alias-border-l2);
   background: var(--dsw-alias-bg-layer-1);
   font-size: 13px;
   cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+.omnimux-social-account-check:hover {
+  border-color: var(--dsw-alias-border-l4);
+  background: var(--dsw-alias-interactive-bg-hover-solid);
 }
 .omnimux-social-textarea {
   width: 100%;
@@ -768,21 +774,124 @@ export const STYLES = `
 }
 .omnimux-social-pub-account-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
+  gap: 10px;
 }
 .omnimux-social-account-check[data-selected="true"] {
   border-color: var(--dsw-alias-brand-primary);
   background: var(--dsw-alias-bg-layer-2);
 }
-.omnimux-social-account-main {
-  min-width: 0;
+.omnimux-social-account-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
 }
-.omnimux-social-account-handle {
+.omnimux-social-account-check-box {
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  border-radius: var(--dsw-radius-xs);
+  border: 1.5px solid var(--dsw-alias-border-l4);
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary-foreground);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.omnimux-social-account-check[data-selected="true"] .omnimux-social-account-check-box {
+  background: var(--dsw-alias-brand-primary);
+  border-color: var(--dsw-alias-brand-primary);
+}
+.omnimux-social-account-input:focus-visible + .omnimux-social-account-check-box {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary));
+  outline-offset: 2px;
+}
+.omnimux-social-account-avatar-wrap {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+}
+.omnimux-social-account-avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 14px;
   font-weight: 600;
+}
+.omnimux-social-account-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.omnimux-social-account-avatar-fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.omnimux-social-account-plat-badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--stage-social-plat-bg, var(--dsw-alias-bg-layer-3));
+  background-clip: padding-box;
+  color: var(--dsw-alias-label-on-color);
+  border: 2px solid var(--dsw-alias-bg-layer-1);
+  transition: border-color 120ms ease;
+}
+.omnimux-social-account-plat-badge[data-platform-badge="wechat-channels"],
+.omnimux-social-account-plat-badge[data-platform-badge="bilibili"] {
+  color: var(--dsw-static-neutral-bluish-1000);
+}
+.omnimux-social-account-plat-badge[data-platform-badge="unknown"] {
+  background: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-primary);
+}
+.omnimux-social-account-check:hover .omnimux-social-account-plat-badge {
+  border-color: var(--dsw-alias-interactive-bg-hover-solid);
+}
+.omnimux-social-account-check[data-selected="true"] .omnimux-social-account-plat-badge {
+  border-color: var(--dsw-alias-bg-layer-2);
+}
+.omnimux-social-account-info {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.omnimux-social-account-name {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--dsw-alias-label-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.omnimux-social-account-status {
+  line-height: 1.3;
 }
 .omnimux-social-inline-empty {
   display: flex;

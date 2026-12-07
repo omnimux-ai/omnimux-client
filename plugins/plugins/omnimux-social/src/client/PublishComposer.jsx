@@ -1,9 +1,10 @@
 import { useMemo, useRef, useState } from 'react'
-import { Badge, Button, DropdownSelect, InputField } from 'dsh-ui-kit'
+import { Button, DropdownSelect, InputField } from 'dsh-ui-kit'
 import { hasDesktopFilePicker, requestFilePicker } from 'dsh-ui-kit/native-file-picker'
 import { api } from './api.js'
 import { PlatformGlyph, SOCIAL_PLATFORMS } from './platforms.js'
 import { formatFileSize, normalizeTagInput, resolvePlatformCapabilitiesForMode } from './publish-capabilities.js'
+import { PublishAccountPicker } from './PublishAccountPicker.jsx'
 import { PublishPreviewCard } from './PublishPreviewCard.jsx'
 
 const MODE_LABEL_KEY = {
@@ -260,38 +261,12 @@ export function PublishComposer({
               )}
             </div>
           ) : (
-            <div className="omnimux-social-pub-account-grid">
-              {eligibleAccounts.map((acc) => {
-                const checked = selectedAccountIds.includes(acc.id)
-                return (
-                  <label
-                    key={acc.id}
-                    className="omnimux-social-account-check"
-                    data-selected={checked ? 'true' : 'false'}
-                  >
-                    <span className="omnimux-social-row omnimux-social-account-main">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => onToggleAccount(acc.id)}
-                      />
-                      <span className="omnimux-social-account-handle">{acc.handle}</span>
-                      {acc.loginState === 'logged_in' ? (
-                        <span className="omnimux-social-status-dot" data-tone="success">
-                          <span className="omnimux-social-dot" aria-hidden="true" />
-                          <span>{t('loginLoggedIn')}</span>
-                        </span>
-                      ) : (
-                        <Badge variant="warning">{t('loginNeedsLogin')}</Badge>
-                      )}
-                    </span>
-                    <span className="omnimux-social-muted-tag omnimux-social-mono">
-                      {acc.profileName || acc.profileId || t('unassigned')}
-                    </span>
-                  </label>
-                )
-              })}
-            </div>
+            <PublishAccountPicker
+              accounts={eligibleAccounts}
+              selectedAccountIds={selectedAccountIds}
+              onToggleAccount={onToggleAccount}
+              t={t}
+            />
           )}
         </div>
 

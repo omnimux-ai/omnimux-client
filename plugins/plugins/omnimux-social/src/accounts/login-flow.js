@@ -18,6 +18,7 @@ const COMMON_DOM_COLLECTOR = `(() => {
     return el ? String(el.getAttribute(attr) || '').trim() : '';
   };
   let extra = {};
+  const pickStr = (...vals) => vals.find((v) => typeof v === 'string' && v.trim()) || '';
   try {
     const univ = document.querySelector('#__UNIVERSAL_DATA_FOR_REHYDRATION__');
     if (univ && univ.textContent) {
@@ -28,6 +29,7 @@ const COMMON_DOM_COLLECTOR = `(() => {
           uniqueId: user.uniqueId || '',
           nickName: user.nickName || '',
           uid: String(user.uid || user.secUid || ''),
+          avatarUrl: pickStr(user.avatarThumb, user.avatarMedium, user.avatarLarger, Array.isArray(user.avatarUri) ? user.avatarUri[0] : ''),
         };
       }
     }
@@ -39,7 +41,8 @@ const COMMON_DOM_COLLECTOR = `(() => {
       const nick = decoded.match(/"nickname"\\s*:\\s*"([^"]+)"/)?.[1] || '';
       const uid = decoded.match(/"uid"\\s*:\\s*"?(\\d+)"?/)?.[1] || '';
       const uniqueId = decoded.match(/"unique_id"\\s*:\\s*"([^"]+)"/)?.[1] || '';
-      if (nick || uid || uniqueId) extra.douyinUser = { nick, uid, uniqueId };
+      const avatarUrl = decoded.match(/"avatar_thumb"\\s*:\\s*\\{[^}]*"url_list"\\s*:\\s*\\[\\s*"([^"]+)"/)?.[1] || '';
+      if (nick || uid || uniqueId) extra.douyinUser = { nick, uid, uniqueId, avatarUrl };
     }
   } catch {}
   try {
@@ -48,8 +51,9 @@ const COMMON_DOM_COLLECTOR = `(() => {
       const redId = txt.match(/"redId"\\s*:\\s*"([^"]+)"/)?.[1] || '';
       const nickname = txt.match(/"nickname"\\s*:\\s*"([^"]+)"/)?.[1] || '';
       const userId = txt.match(/"userId"\\s*:\\s*"([^"]+)"/)?.[1] || '';
+      const avatarUrl = txt.match(/"(?:images|imageb)"\\s*:\\s*"(https?:[^"]+)"/)?.[1] || '';
       if (redId || nickname || userId) {
-        extra.xhsUser = { redId, nickname, userId };
+        extra.xhsUser = { redId, nickname, userId, avatarUrl };
         break;
       }
     }
@@ -60,12 +64,15 @@ const COMMON_DOM_COLLECTOR = `(() => {
     bodyText,
     xProfileHref: safeAttr('a[data-testid="AppTabBar_Profile_Link"][href^="/"]', 'href'),
     xSwitcherText: safeText('[data-testid="SideNav_AccountSwitcher_Button"]'),
+    xAvatarSrc: safeAttr('[data-testid="SideNav_AccountSwitcher_Button"] img, a[data-testid="AppTabBar_Profile_Link"] img', 'src'),
     ytAvatarPresent: Boolean(document.querySelector('ytd-topbar-menu-button-renderer #avatar-btn, ytcp-entity-page')),
+    ytAvatarSrc: safeAttr('ytd-topbar-menu-button-renderer #avatar-btn img, ytcp-entity-page img, #avatar-btn img', 'src'),
     ytChannelName: safeText('#channel-handle, .entity-name, #account-name'),
     tiktokProfileHref: safeAttr('a[href^="/@"]', 'href'),
     igProfileHref: safeAttr('a[role="link"][href^="/"]:not([href="/explore/"]):not([href="/reels/"]):not([href="/direct/inbox/"])', 'href'),
     fbProfileName: safeAttr('[aria-label="Your profile"], [aria-label*="个人主页"]', 'aria-label') || safeText('[role="navigation"] a[href*="/profile.php"]'),
     creatorName: safeText('.finder-nickname, .account-name, .user-name, .name-box, [class*="userName"], [class*="nickname"]'),
+    creatorAvatarSrc: safeAttr('.avatar img, [class*="avatar"] img', 'src'),
     extra,
   };
 })()`
@@ -181,6 +188,13 @@ export function extractIdentityFromSnapshot({ platform, url = '', cookies = [], 
   let handle = null
   let displayName = null
   let platformUid = null
+  const cleanAvatar = (...candidates) => {
+    for (const raw of candidates) {
+      const val = typeof raw === 'string' ? raw.trim() : ''
+      if (val && val.length <= 2048 && /^https?:\/\//i.test(val)) return val
+    }
+    return null
+  }
 
   if (canonical === 'tiktok') {
     const tu = dom?.extra?.tiktokUser
@@ -195,7 +209,7 @@ export function extractIdentityFromSnapshot({ platform, url = '', cookies = [], 
     if (authenticated && !handle && dom?.tiktokProfileHref) {
       handle = normalizeHandleCandidate(dom.tiktokProfileHref)
     }
-    return { loggedIn: authenticated, blocked: false, handle, displayName, platformUid, url: activeUrl }
+    return { loggedIn: authenticated, blocked: false, handle, displayName, platformUid, avatarUrl: cleanAvatar(tu?.avatarUrl, dom?.creatorAvatarSrc), url: activeUrl }
   }
 
   if (canonical === 'x') {
@@ -212,7 +226,7 @@ export function extractIdentityFromSnapshot({ platform, url = '', cookies = [], 
     const uidMatch = decodeURIComponent(twid).match(/u=(\d+)/)
     platformUid = uidMatch?.[1] || null
     const loggedIn = Boolean(onHost && !onLoginGate && (hasAuthCookie || handle))
-    return { loggedIn, blocked: false, handle, displayName, platformUid, url: activeUrl }
+    return { loggedIn, blocked: false, handle, displayName, platformUid, avatarUrl: cleanAvatar(dom?.xAvatarSrc, dom?.creatorAvatarSrc), url: activeUrl }
   }
 
   if (canonical === 'youtube') {
@@ -222,7 +236,7 @@ export function extractIdentityFromSnapshot({ platform, url = '', cookies = [], 
       displayName = cleaned
     }
     const loggedIn = Boolean(onHost && !onLoginGate && (dom?.ytAvatarPresent || hasAuthCookie))
-    return { loggedIn, blocked: false, handle, displayName, platformUid, url: activeUrl }
+    return { loggedIn, blocked: false, handle, displayName, platformUid, avatarUrl: cleanAvatar(dom?.ytAvatarSrc, dom?.creatorAvatarSrc), url: activeUrl }
   }
 
   if (canonical === 'instagram') {
@@ -231,14 +245,14 @@ export function extractIdentityFromSnapshot({ platform, url = '', cookies = [], 
     if (authenticated && dom?.igProfileHref && !/^\/(?:accounts|explore|reels|direct)\b/i.test(dom.igProfileHref)) {
       handle = normalizeHandleCandidate(dom.igProfileHref)
     }
-    return { loggedIn: authenticated, blocked: false, handle, displayName: handle, platformUid, url: activeUrl }
+    return { loggedIn: authenticated, blocked: false, handle, displayName: handle, platformUid, avatarUrl: cleanAvatar(dom?.creatorAvatarSrc), url: activeUrl }
   }
 
   if (canonical === 'facebook') {
     platformUid = cmap.get('c_user') || null
     displayName = dom?.fbProfileName ? String(dom.fbProfileName).trim() : null
     const loggedIn = Boolean(onHost && !onLoginGate && (hasAuthCookie || displayName))
-    return { loggedIn, blocked: false, handle, displayName, platformUid, url: activeUrl }
+    return { loggedIn, blocked: false, handle, displayName, platformUid, avatarUrl: cleanAvatar(dom?.creatorAvatarSrc), url: activeUrl }
   }
 
   if (canonical === 'douyin') {
@@ -250,7 +264,7 @@ export function extractIdentityFromSnapshot({ platform, url = '', cookies = [], 
       handle = normalizeHandleCandidate(du?.uniqueId || '')
       displayName = String(du?.nick || dom?.creatorName || '').trim() || null
     }
-    return { loggedIn: authenticated, blocked: false, handle, displayName, platformUid, url: activeUrl }
+    return { loggedIn: authenticated, blocked: false, handle, displayName, platformUid, avatarUrl: cleanAvatar(du?.avatarUrl, dom?.creatorAvatarSrc), url: activeUrl }
   }
 
   if (canonical === 'xhs') {
@@ -259,14 +273,14 @@ export function extractIdentityFromSnapshot({ platform, url = '', cookies = [], 
     displayName = String(xu?.nickname || dom?.creatorName || '').trim() || null
     platformUid = xu?.userId ? String(xu.userId) : null
     const loggedIn = Boolean(onHost && !onLoginGate && (hasAuthCookie || xu?.userId || xu?.redId))
-    return { loggedIn, blocked: false, handle, displayName, platformUid, url: activeUrl }
+    return { loggedIn, blocked: false, handle, displayName, platformUid, avatarUrl: cleanAvatar(xu?.avatarUrl, dom?.creatorAvatarSrc), url: activeUrl }
   }
 
   if (canonical === 'kuaishou') {
     platformUid = cmap.get('userId') || null
     displayName = dom?.creatorName ? String(dom.creatorName).trim() : null
     const loggedIn = Boolean(onHost && !onLoginGate && (hasAuthCookie || displayName))
-    return { loggedIn, blocked: false, handle, displayName, platformUid, url: activeUrl }
+    return { loggedIn, blocked: false, handle, displayName, platformUid, avatarUrl: cleanAvatar(dom?.creatorAvatarSrc), url: activeUrl }
   }
 
   if (canonical === 'wechat-channels') {
@@ -274,17 +288,17 @@ export function extractIdentityFromSnapshot({ platform, url = '', cookies = [], 
     displayName = dom?.creatorName ? String(dom.creatorName).trim() : null
     const inPlatform = lowerUrl.includes('/platform') && !onLoginGate
     const loggedIn = Boolean(onHost && !onLoginGate && (hasAuthCookie || inPlatform || displayName))
-    return { loggedIn, blocked: false, handle, displayName, platformUid, url: activeUrl }
+    return { loggedIn, blocked: false, handle, displayName, platformUid, avatarUrl: cleanAvatar(dom?.creatorAvatarSrc), url: activeUrl }
   }
 
   if (canonical === 'bilibili') {
     platformUid = cmap.get('DedeUserID') || null
     displayName = dom?.creatorName ? String(dom.creatorName).trim() : null
     const loggedIn = Boolean(onHost && !onLoginGate && hasAuthCookie)
-    return { loggedIn, blocked: false, handle, displayName, platformUid, url: activeUrl }
+    return { loggedIn, blocked: false, handle, displayName, platformUid, avatarUrl: cleanAvatar(dom?.creatorAvatarSrc), url: activeUrl }
   }
 
-  return { loggedIn: false, blocked: false, handle: null, displayName: null, platformUid: null, url: activeUrl }
+  return { loggedIn: false, blocked: false, handle: null, displayName: null, platformUid: null, avatarUrl: null, url: activeUrl }
 }
 
 /**
@@ -382,6 +396,7 @@ export function createLoginFlowManager({
           handle: resolvedHandle,
           displayName: resolvedDisplayName,
           ...(detected.platformUid ? { platformUid: detected.platformUid } : {}),
+          ...(detected.avatarUrl ? { avatarUrl: detected.avatarUrl } : {}),
           profileId,
           ...(proxyId !== undefined ? { proxyId } : {}),
           loginState: 'logged_in',
@@ -406,6 +421,7 @@ export function createLoginFlowManager({
           handle: resolvedHandle,
           displayName: resolvedDisplayName,
           ...(detected.platformUid ? { platformUid: detected.platformUid } : {}),
+          ...(detected.avatarUrl ? { avatarUrl: detected.avatarUrl } : {}),
           profileId,
           ...(proxyId !== undefined ? { proxyId } : {}),
           loginState: 'logged_in',
@@ -421,6 +437,7 @@ export function createLoginFlowManager({
         handle: resolvedHandle,
         displayName: resolvedDisplayName,
         ...(detected.platformUid ? { platformUid: detected.platformUid } : {}),
+        ...(detected.avatarUrl ? { avatarUrl: detected.avatarUrl } : {}),
         group: group || 'default',
         profileId,
         proxyId: proxyId ?? null,
@@ -548,6 +565,7 @@ export function createLoginFlowManager({
             handle: finalIdentity.handle || identity.handle,
             displayName: finalIdentity.displayName || identity.displayName,
             platformUid: finalIdentity.platformUid || identity.platformUid,
+            avatarUrl: finalIdentity.avatarUrl || identity.avatarUrl || null,
           }
           const saved = await upsertLoggedInAccount({
             accountId,
