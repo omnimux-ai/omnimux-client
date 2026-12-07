@@ -643,12 +643,14 @@ export async function runBotsM3ParityFlow(
     const activeGroup = Array.from(document.querySelectorAll('.omx-groups-tree .omx-bot-session[aria-current="page"]'))
       .map(el => (el.textContent ?? '').trim())
     const activeBots = Array.from(document.querySelectorAll('.omx-bots-tree .omx-bot-session[aria-current="page"]'))
+      .filter(el => !el.closest('.omx-groups-tree'))
       .map(el => (el.textContent ?? '').trim())
     return {
       stageVisible: stage instanceof HTMLElement && stage.getBoundingClientRect().width > 0,
       navView,
       botsVisible: botsTree instanceof HTMLElement && botsTree.getBoundingClientRect().width > 0,
       groupsVisible: groupsTree instanceof HTMLElement && groupsTree.getBoundingClientRect().width > 0,
+      groupsInsideBots: Boolean(botsTree && groupsTree && botsTree.contains(groupsTree)),
       projectsVisible: projectsTree instanceof HTMLElement && projectsTree.getBoundingClientRect().width > 0,
       activeGroup,
       activeBots,
@@ -658,8 +660,54 @@ export async function runBotsM3ParityFlow(
   assert.equal(shellState.stageVisible, true, 'GroupChatView stage must render in main slot')
   assert.equal(shellState.navView, 'home', 'HOME_SCOPED_MAIN_PANELS must keep data-omnimux-nav-view="home"')
   assert.equal(shellState.botsVisible && shellState.groupsVisible && shellState.projectsVisible, true, 'Left Bots/Groups/Projects sidebar must stay expanded')
+  assert.equal(shellState.groupsInsideBots, true, 'Groups section must be nested inside Bots section')
   assert.equal(shellState.matchesTarget, true, 'Active group row must carry aria-current="page"')
   assert.deepEqual(shellState.activeBots, [], 'Bot rows must clear aria-current="page" when group room is active')
+
+  // Verify top-level collapse for Bots (cascades nested Groups) and Projects (with Search auto-expand)
+  const botsToggleBtn = session.page.locator('.omx-bots-tree > .omx-bot-line > .omx-bot-group').first()
+  const nestedGroupsSec = session.page.locator('section.omx-groups-tree').first()
+  assert.equal(await botsToggleBtn.getAttribute('aria-expanded'), 'true')
+  await botsToggleBtn.click()
+  assert.equal(await botsToggleBtn.getAttribute('aria-expanded'), 'false')
+  await nestedGroupsSec.waitFor({ state: 'hidden', timeout: 10_000 })
+  assert.equal(await nestedGroupsSec.isVisible(), false, 'Collapsing Bots must hide nested Groups section')
+  await botsToggleBtn.click()
+  assert.equal(await botsToggleBtn.getAttribute('aria-expanded'), 'true')
+  await nestedGroupsSec.waitFor({ state: 'visible', timeout: 10_000 })
+
+  const projectsToggleBtn = session.page.locator('[data-sidebar-workspace-header] [data-omnimux-projects-toggle="1"]').first()
+  const projectsListArea = session.page.locator('[data-sidebar-list-area]').first()
+  await projectsToggleBtn.waitFor({ state: 'visible', timeout: 10_000 })
+  assert.equal(await projectsToggleBtn.getAttribute('aria-expanded'), 'true')
+  await projectsToggleBtn.click()
+  assert.equal(await projectsToggleBtn.getAttribute('aria-expanded'), 'false')
+  await projectsListArea.waitFor({ state: 'hidden', timeout: 10_000 })
+  assert.equal(await projectsListArea.isVisible(), false, 'Collapsing Projects must hide sidebar workspace list')
+  await projectsToggleBtn.click()
+  assert.equal(await projectsToggleBtn.getAttribute('aria-expanded'), 'true')
+  await projectsListArea.waitFor({ state: 'visible', timeout: 10_000 })
+
+  await projectsToggleBtn.click()
+  assert.equal(await projectsToggleBtn.getAttribute('aria-expanded'), 'false')
+  const projectSearchBtn = session.page.locator('[data-sidebar-workspace-header] button[class*="searchButton"]').first()
+  await projectSearchBtn.click()
+  await session.page.waitForFunction(
+    () => document.querySelector('[data-sidebar-workspace-header] [data-omnimux-projects-toggle="1"]')?.getAttribute('aria-expanded') === 'true',
+    undefined,
+    { timeout: 10_000 },
+  )
+  await projectsListArea.waitFor({ state: 'visible', timeout: 10_000 })
+  await session.page.keyboard.press('Escape')
+  const clearSearchBtn = session.page.locator('[data-sidebar-workspace-header] button[class*="clearButton"]').first()
+  if (await clearSearchBtn.isVisible().catch(() => false)) {
+    await clearSearchBtn.click()
+  }
+  await session.page.waitForFunction(
+    () => !document.querySelector('[data-sidebar-workspace-header] [class*="searchExpanded"]'),
+    undefined,
+    { timeout: 10_000 },
+  ).catch(() => {})
 
   // Verify pinned notice toggle
   const noticeBarBtn = session.page.locator('.omx-room-notice-bar button').first()

@@ -268,7 +268,7 @@ export function BotTree({
   return <div className="omx-bots-tree-stack">
     <section className="omx-bots-tree" aria-label={t('bots')}>
     <div className="omx-bot-line">
-      <button /* exempt-ui01: sidebar section header matches native workspace row geometry with dsw tokens */ type="button" className="omx-bot-group" aria-expanded={expanded} aria-controls={contentId} onClick={() => setExpanded(!expanded)}>
+      <button /* exempt-ui01: sidebar section header matches native workspace row geometry with dsw tokens */ type="button" className="omx-bot-group" title={t(expanded ? 'collapse' : 'expand', { name: t('bots') })} aria-expanded={expanded} aria-controls={contentId} onClick={() => setExpanded(!expanded)}>
         <Chevron size={12} aria-hidden="true" />
         <span className="omx-bot-row-name">{t('bots')}</span>
         {visibleBots.length > 0 && <Badge size="sm" variant="neutral">{visibleBots.length}</Badge>}
@@ -388,6 +388,77 @@ export function BotTree({
         openSession={openSession}
         createTask={onCreated => setForm({ kind: 'createTask', botId: bot.id, onCreated })}
       />)}
+
+      {(visibleBots.length > 0 || rooms.length > 0) && (
+        <section className="omx-groups-tree omx-groups-nested" aria-label={t('groups')}>
+          <div className="omx-bot-section-head">
+            <button /* exempt-ui01: sidebar nested group header matches section toggle geometry with dsw tokens */ type="button" className="omx-bot-group omx-groups-subtoggle" title={t(groupsExpanded ? 'collapse' : 'expand', { name: t('groups') })} aria-expanded={groupsExpanded} aria-controls={groupsContentId} onClick={() => setGroupsExpanded(!groupsExpanded)}>
+              <GroupsChevron size={11} aria-hidden="true" />
+              <span className="omx-bot-row-name">{t('groups')}</span>
+              {rooms.length > 0 && <span className="omx-bot-section-count">{rooms.length}</span>}
+            </button>
+            <IconButton
+              variant="ghost"
+              size="xs"
+              title={eligibleGroupBots.length < 2 ? t('needTwoBotsForGroup') : t('createGroup')}
+              aria-label={t('createGroup')}
+              disabled={!canCreateGroup}
+              onClick={() => { setGroupsExpanded(true); setForm({ kind: 'createGroup' }) }}
+            >
+              <IconPlusOutlineRegular size={13} />
+            </IconButton>
+          </div>
+
+          <div id={groupsContentId} hidden={!groupsExpanded}>
+            {ready && rooms.length === 0 && (
+              <p className="omx-bot-caption omx-groups-empty">{eligibleGroupBots.length < 2 ? t('needTwoBotsForGroup') : t('noGroups')}</p>
+            )}
+            {(() => {
+              const renderRoomButton = (room) => {
+                const speakers = activeSpeakersForRoom(snapshot, room.id)
+                const roomApprovals = approvalsForRoom(snapshot, room.id)
+                const roomPaused = pausedWorksForRoom(snapshot, room.id)
+                const roomState = (roomApprovals.length > 0 || roomPaused.length > 0)
+                  ? 'waitingApproval'
+                  : (speakers.length > 0 ? 'running' : 'idle')
+                const isCurrentRoom = isRoomActive && (activeRoomId ? activeRoomId === room.id : rooms[0]?.id === room.id)
+                return <div key={room.id} className="omx-bot-line">
+                  <button /* exempt-ui01: sidebar tree row matches native workspace row geometry with dsw tokens */
+                    type="button"
+                    className="omx-bot-session"
+                    title={room.name}
+                    aria-current={isCurrentRoom ? 'page' : undefined}
+                    onClick={() => openRoom?.(room.id)}
+                  >
+                    <IconUsersOutlineRegular size={14} aria-hidden="true" />
+                    <span className="omx-bot-row-name">{room.name}</span>
+                    <Badge size="sm" variant="neutral">{room.members?.length ?? 0}</Badge>
+                    {roomState !== 'idle' && (
+                      <span className="omx-bot-status-dot" data-state={roomState} role="img" aria-label={t(roomState)} title={t(roomState)} />
+                    )}
+                  </button>
+                </div>
+              }
+              const sectioned = sortedSections
+                .map(sec => ({ sec, list: rooms.filter(r => r.sectionId === sec.id) }))
+                .filter(group => group.list.length > 0)
+              const ungroupedRooms = rooms.filter(r => !r.sectionId || !sectionIds.has(r.sectionId))
+              return <>
+                {sectioned.map(({ sec, list }) => (
+                  <div key={sec.id} className="omx-bot-section-block">
+                    <div className="omx-bot-ungrouped-label">{sec.name}</div>
+                    {list.map(renderRoomButton)}
+                  </div>
+                ))}
+                {sectioned.length > 0 && ungroupedRooms.length > 0 && (
+                  <div className="omx-bot-ungrouped-label">{t('ungrouped')}</div>
+                )}
+                {ungroupedRooms.map(renderRoomButton)}
+              </>
+            })()}
+          </div>
+        </section>
+      )}
     </div>
 
     <CommandError t={t} code={cmdError} dismiss={dismissError} />
@@ -407,6 +478,22 @@ export function BotTree({
       onSaved={result => {
         setForm(undefined)
         if (result?.sessionId) openSession(result.sessionId)
+      }}
+    />}
+
+    {form?.kind === 'createGroup' && <GroupFormModal
+      open
+      mode="create"
+      bots={bots}
+      workspaces={workspaces}
+      sections={sections}
+      readCatalogs={readCatalogs}
+      createGroup={resolvedCreateGroup}
+      t={t}
+      onClose={() => setForm(undefined)}
+      onSaved={created => {
+        setForm(undefined)
+        if (created?.id) openRoom?.(created.id)
       }}
     />}
 
@@ -456,91 +543,6 @@ export function BotTree({
         void submit({ action: 'deleteSection', id: deleteSectionTarget.id }, () => {
           setDeleteSectionTarget(undefined)
         })
-      }}
-    />}
-  </section>
-
-  <section className="omx-groups-tree" aria-label={t('groups')}>
-    <div className="omx-bot-line">
-      <button /* exempt-ui01: sidebar section header matches native workspace row geometry with dsw tokens */ type="button" className="omx-bot-group" aria-expanded={groupsExpanded} aria-controls={groupsContentId} onClick={() => setGroupsExpanded(!groupsExpanded)}>
-        <GroupsChevron size={12} aria-hidden="true" />
-        <span className="omx-bot-row-name">{t('groups')}</span>
-        {rooms.length > 0 && <Badge size="sm" variant="neutral">{rooms.length}</Badge>}
-      </button>
-      <IconButton
-        variant="ghost"
-        size="xs"
-        title={eligibleGroupBots.length < 2 ? t('needTwoBotsForGroup') : t('createGroup')}
-        aria-label={t('createGroup')}
-        disabled={!canCreateGroup}
-        onClick={() => { setGroupsExpanded(true); setForm({ kind: 'createGroup' }) }}
-      >
-        <IconPlusOutlineRegular size={14} />
-      </IconButton>
-    </div>
-
-    <div id={groupsContentId} hidden={!groupsExpanded}>
-      {ready && rooms.length === 0 && (
-        <p className="omx-bot-caption">{eligibleGroupBots.length < 2 ? t('needTwoBotsForGroup') : t('noGroups')}</p>
-      )}
-      {(() => {
-        const renderRoomButton = (room) => {
-          const speakers = activeSpeakersForRoom(snapshot, room.id)
-          const roomApprovals = approvalsForRoom(snapshot, room.id)
-          const roomPaused = pausedWorksForRoom(snapshot, room.id)
-          const roomState = (roomApprovals.length > 0 || roomPaused.length > 0)
-            ? 'waitingApproval'
-            : (speakers.length > 0 ? 'running' : 'idle')
-          const isCurrentRoom = isRoomActive && (activeRoomId ? activeRoomId === room.id : rooms[0]?.id === room.id)
-          return <div key={room.id} className="omx-bot-line">
-            <button /* exempt-ui01: sidebar tree row matches native workspace row geometry with dsw tokens */
-              type="button"
-              className="omx-bot-session"
-              title={room.name}
-              aria-current={isCurrentRoom ? 'page' : undefined}
-              onClick={() => openRoom?.(room.id)}
-            >
-              <IconUsersOutlineRegular size={14} aria-hidden="true" />
-              <span className="omx-bot-row-name">{room.name}</span>
-              <Badge size="sm" variant="neutral">{room.members?.length ?? 0}</Badge>
-              {roomState !== 'idle' && (
-                <span className="omx-bot-status-dot" data-state={roomState} role="img" aria-label={t(roomState)} title={t(roomState)} />
-              )}
-            </button>
-          </div>
-        }
-        const sectioned = sortedSections
-          .map(sec => ({ sec, list: rooms.filter(r => r.sectionId === sec.id) }))
-          .filter(group => group.list.length > 0)
-        const ungroupedRooms = rooms.filter(r => !r.sectionId || !sectionIds.has(r.sectionId))
-        return <>
-          {sectioned.map(({ sec, list }) => (
-            <div key={sec.id} className="omx-bot-section-block">
-              <div className="omx-bot-ungrouped-label">{sec.name}</div>
-              {list.map(renderRoomButton)}
-            </div>
-          ))}
-          {sectioned.length > 0 && ungroupedRooms.length > 0 && (
-            <div className="omx-bot-ungrouped-label">{t('ungrouped')}</div>
-          )}
-          {ungroupedRooms.map(renderRoomButton)}
-        </>
-      })()}
-    </div>
-
-    {form?.kind === 'createGroup' && <GroupFormModal
-      open
-      mode="create"
-      bots={bots}
-      workspaces={workspaces}
-      sections={sections}
-      readCatalogs={readCatalogs}
-      createGroup={resolvedCreateGroup}
-      t={t}
-      onClose={() => setForm(undefined)}
-      onSaved={created => {
-        setForm(undefined)
-        if (created?.id) openRoom?.(created.id)
       }}
     />}
   </section>
