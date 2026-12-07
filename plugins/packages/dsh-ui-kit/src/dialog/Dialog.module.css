@@ -1,15 +1,20 @@
-.dialog {
+.dialog.dialog {
   width: min(480px, 100%);
-  max-height: min(80vh, 720px);
+  max-height: min(82vh, 760px);
   border-radius: 16px;
 }
 
-.sm {
+.dialog.sm {
   width: min(380px, 100%);
 }
 
-.lg {
+.dialog.lg {
   width: min(640px, 100%);
+}
+
+.dialog.headlessDialog {
+  padding: 0;
+  gap: 0;
 }
 
 .body {
@@ -19,6 +24,7 @@
 
 .iconContent {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
 }
@@ -28,7 +34,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 22px 18px 0 24px;
+  flex: none;
+  padding: 20px 20px 0 24px;
 }
 
 .title {
@@ -59,9 +66,15 @@
 }
 
 .iconBody {
+  flex: 1 1 auto;
   min-height: 0;
-  margin-top: 16px;
-  padding: 0 24px;
+  max-height: none;
+  margin-top: 14px;
+  padding: 0 24px 20px;
+}
+
+.iconContent:last-child .iconBody {
+  padding-bottom: 24px;
 }
 
 .footer {
@@ -76,6 +89,7 @@
   box-sizing: border-box;
   flex: none;
   padding: 12px 24px 20px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
 }
 
 .message {

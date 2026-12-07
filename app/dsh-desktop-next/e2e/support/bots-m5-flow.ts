@@ -1245,13 +1245,18 @@ export async function runBotsM5ParityFlow(
   for (const theme of ['light', 'dark'] as const) {
     const isDark = theme === 'dark'
     await inspectOverlayAndLayout(session.page, isDark, { width: 1440, height: 900 })
+    const desktopRect = await teamDialog.evaluate(el => {
+      const r = el.getBoundingClientRect()
+      return { width: r.width, left: r.left, right: r.right }
+    })
+    assert.ok(desktopRect.width >= 600, `Expected TeamSettingsDialog desktop width >= 600px, got ${JSON.stringify(desktopRect)}`)
     await assertIconSpriteHealthy(session.page, '[role="dialog"]')
     await assertNoMiddleDotsInContainers(session.page, '[role="dialog"]')
     await recordStep(
       'AC-9',
       `team-settings-${theme}-1440`,
       `Inspect TeamSettingsDialog with open release confirmation at 1440x900 (${theme} theme)`,
-      `ModalDialog + .omx-team-confirm-box rendered cleanly with healthy ICON_SYMBOLS and 0 middle dots`,
+      `ModalDialog (${Math.round(desktopRect.width)}px) + .omx-team-confirm-box rendered cleanly with healthy ICON_SYMBOLS and 0 middle dots`,
     )
   }
 
@@ -1296,7 +1301,7 @@ export async function runBotsM5ParityFlow(
   await session.page.locator('.omx-bots-tree .omx-team-archives-badge').waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
   assert.equal(await session.page.locator('.omx-bots-tree .omx-team-archives-badge').count(), 0)
 
-  await teamDialog.locator('button', { hasText: /^(?:关闭|Close)$/u }).first().click()
+  await teamDialog.locator('button[aria-label="关闭"], button[aria-label="Close"]').first().click()
   await teamDialog.waitFor({ state: 'hidden', timeout: 10_000 })
 
   // Post-release: non-private Bot (策划编辑) can now read the released vault file!

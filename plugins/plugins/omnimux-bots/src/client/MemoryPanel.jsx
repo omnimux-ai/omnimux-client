@@ -175,15 +175,16 @@ function tidyOpLabel(op, t) {
   return typeof op === 'string' && op.trim() !== '' ? op.trim() : ''
 }
 
-export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
+export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = false, prefs, t }) {
   const isGroup = Boolean(owner?.roomId)
   const targetId = isGroup ? owner?.roomId : owner?.botId
-  const targetKey = isGroup ? `room:${targetId ?? ''}` : `bot:${targetId ?? ''}`
+  const targetKey = `${teamOnly ? 'team:' : ''}${isGroup ? `room:${targetId ?? ''}` : `bot:${targetId ?? ''}`}`
   const targetName = owner?.name ?? ''
   const targetParams = useMemo(
     () => (isGroup ? { roomId: owner?.roomId } : { botId: owner?.botId }),
     [isGroup, owner?.roomId, owner?.botId],
   )
+  const defaultScope = teamOnly ? 'team' : (isGroup ? 'group' : 'own')
 
   const [lastTargetKey, setLastTargetKey] = useState(targetKey)
   const [subView, setSubView] = useState('summary')
@@ -199,7 +200,7 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
   const [confirmRestoreId, setConfirmRestoreId] = useState()
 
   const [searchQuery, setSearchQuery] = useState('')
-  const [addScope, setAddScope] = useState(isGroup ? 'group' : 'own')
+  const [addScope, setAddScope] = useState(defaultScope)
   const [addDraft, setAddDraft] = useState('')
   const [addTopic, setAddTopic] = useState('')
 
@@ -259,7 +260,7 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
     setHistoryError(undefined)
     setConfirmRestoreId(undefined)
     setSearchQuery('')
-    setAddScope(isGroup ? 'group' : 'own')
+    setAddScope(defaultScope)
     setAddDraft('')
     setAddTopic('')
     setEditingKey(undefined)
@@ -410,13 +411,14 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
 
   useEffect(() => {
     if (subView !== 'summary' || !view) return
-    const list = Array.isArray(view.entries) ? view.entries : []
+    const raw = Array.isArray(view.entries) ? view.entries : []
+    const list = teamOnly ? raw.filter(e => e.scope === 'team') : raw
     if (list.length === 0 || view.summary || view.summarizing || view.error) return
     const sig = summarizeSignature(targetKeyRef.current, versionRef.current, list)
     if (autoSummarizeAttemptRef.current === sig) return
     autoSummarizeAttemptRef.current = sig
     void loadView({ summarize: true, quiet: true })
-  }, [subView, targetKey, view, loadView])
+  }, [subView, targetKey, teamOnly, view, loadView])
 
   useEffect(() => {
     if (subView === 'history' && !historyLoaded) {
@@ -473,7 +475,15 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
     }
   }, [moveMenu !== null])
 
-  const entries = Array.isArray(view?.entries) ? view.entries : []
+  const rawEntries = Array.isArray(view?.entries) ? view.entries : []
+  const entries = useMemo(
+    () => (teamOnly ? rawEntries.filter(e => e.scope === 'team') : rawEntries),
+    [teamOnly, rawEntries],
+  )
+  const visibleHistoryRows = useMemo(
+    () => (teamOnly ? history.rows.filter(r => r.scope === 'team') : history.rows),
+    [teamOnly, history.rows],
+  )
 
   const filteredEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
@@ -484,7 +494,8 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
     ))
   }, [entries, searchQuery])
 
-  const scopeOrder = isGroup ? ['group'] : ['own', 'team']
+  const scopeOrder = teamOnly ? ['team'] : (isGroup ? ['group'] : ['own', 'team'])
+  const effectiveWriteScope = teamOnly ? 'team' : (isGroup ? 'group' : addScope)
   const scopeOptions = useMemo(() => (
     isGroup
       ? [{ value: 'group', label: t('memScopeGroup') }]
@@ -559,7 +570,7 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
     const topic = addTopic.trim()
     const res = await runMemoryAction(() => botsClient.addMemory({
       ...targetParams,
-      scope: isGroup ? 'group' : addScope,
+      scope: effectiveWriteScope,
       ...(topic ? { topic } : {}),
       text,
     }))
@@ -675,7 +686,7 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
     if (!botsClient?.tidyMemory) return
     await runMemoryAction(() => botsClient.tidyMemory({
       ...targetParams,
-      scope: isGroup ? 'group' : addScope,
+      scope: effectiveWriteScope,
     }))
   }
 
@@ -836,7 +847,7 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
         compact
         icon={<IconLayersOutlineRegular size={22} />}
         title={t('memEmptyTitle')}
-        description={t(isGroup ? 'memEmptyGroupDesc' : 'memEmptyBotDesc')}
+        description={t(teamOnly ? 'memEmptyTeamDesc' : (isGroup ? 'memEmptyGroupDesc' : 'memEmptyBotDesc'))}
       />}
 
       {view && entries.length > 0 && <>
@@ -956,7 +967,7 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
           clearLabel={t('memSearchClear')}
         />
         <div className="omx-mem-toolbar-row">
-          {!isGroup && <div className="omx-mem-scope-picker">
+          {!isGroup && !teamOnly && <div className="omx-mem-scope-picker">
             <DropdownSelect
               aria-label={t('memAddScopeLabel')}
               value={addScope}
@@ -966,9 +977,9 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
             />
           </div>}
           <Button
-            size="xs"
+            size="sm"
             variant="outline"
-            leadingIcon={<IconSparkleRegular size={12} />}
+            leadingIcon={<IconSparkleRegular size={13} />}
             disabled={readOnly || actionBusy || entries.length === 0}
             onClick={() => void handleTidyNow()}
           >
@@ -1030,7 +1041,7 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
           : (scopeTag === 'group' ? t('memScopeGroupHint') : '')
         const topicGroups = groupByTopic(scopedEntries)
 
-        return <div key={scopeTag} className="omx-bot-card omx-mem-scope-card">
+        return <section key={scopeTag} className="omx-mem-scope-section">
           <div className="omx-mem-scope-head">
             <div className="omx-mem-scope-title-wrap">
               <span className="omx-task-section-title">{scopeTitle}</span>
@@ -1042,7 +1053,7 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
           </div>
 
           {scopedEntries.length === 0 ? (
-            <p className="omx-mem-meta-item">{t('memScopeEmpty')}</p>
+            <p className="omx-mem-meta-item omx-mem-scope-empty">{t('memScopeEmpty')}</p>
           ) : topicGroups.map(group => (
             <div key={group.topic ?? '__main__'} className="omx-mem-topic-group">
               <span className="omx-mem-topic-label">
@@ -1165,7 +1176,7 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
               </ul>
             </div>
           ))}
-        </div>
+        </section>
       })}
     </div>}
 
@@ -1182,14 +1193,14 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
         </Button>
       </div>}
 
-      {historyLoaded && history.rows.length === 0 && !historyError && <EmptyState
+      {historyLoaded && visibleHistoryRows.length === 0 && !historyError && <EmptyState
         compact
         icon={<IconClockOutlineRegular size={20} />}
         title={t('memHistoryEmpty')}
       />}
 
-      {history.rows.length > 0 && <ul className="omx-mem-history-list">
-        {history.rows.map(row => {
+      {visibleHistoryRows.length > 0 && <ul className="omx-mem-history-list">
+        {visibleHistoryRows.map(row => {
           const opKey = row.op === 'remove'
             ? 'memHistoryOpRemove'
             : (row.op === 'replace' ? 'memHistoryOpReplace' : 'memHistoryOpAdd')
@@ -1263,46 +1274,48 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
         />
       </div>
 
-      <form className="omx-bot-card omx-mem-config-form" onSubmit={handleSaveLimits}>
-        <InputField
-          label={t('memLimitBotLabel')}
-          type="number"
-          min={1}
-          max={LIMIT_MAX}
-          value={limitInputs.bot}
-          disabled={readOnly || configBusy}
-          onChange={e => {
-            setLimitsDirty(true)
-            setConfigError(undefined)
-            setLimitInputs(prev => ({ ...prev, bot: e.target.value }))
-          }}
-        />
-        <InputField
-          label={t('memLimitGroupLabel')}
-          type="number"
-          min={1}
-          max={LIMIT_MAX}
-          value={limitInputs.group}
-          disabled={readOnly || configBusy}
-          onChange={e => {
-            setLimitsDirty(true)
-            setConfigError(undefined)
-            setLimitInputs(prev => ({ ...prev, group: e.target.value }))
-          }}
-        />
-        <InputField
-          label={t('memLimitTeamLabel')}
-          type="number"
-          min={1}
-          max={LIMIT_MAX}
-          value={limitInputs.team}
-          disabled={readOnly || configBusy}
-          onChange={e => {
-            setLimitsDirty(true)
-            setConfigError(undefined)
-            setLimitInputs(prev => ({ ...prev, team: e.target.value }))
-          }}
-        />
+      <form className="omx-mem-config-form" onSubmit={handleSaveLimits}>
+        <div className="omx-mem-limits-grid">
+          <InputField
+            label={t('memLimitBotLabel')}
+            type="number"
+            min={1}
+            max={LIMIT_MAX}
+            value={limitInputs.bot}
+            disabled={readOnly || configBusy}
+            onChange={e => {
+              setLimitsDirty(true)
+              setConfigError(undefined)
+              setLimitInputs(prev => ({ ...prev, bot: e.target.value }))
+            }}
+          />
+          <InputField
+            label={t('memLimitGroupLabel')}
+            type="number"
+            min={1}
+            max={LIMIT_MAX}
+            value={limitInputs.group}
+            disabled={readOnly || configBusy}
+            onChange={e => {
+              setLimitsDirty(true)
+              setConfigError(undefined)
+              setLimitInputs(prev => ({ ...prev, group: e.target.value }))
+            }}
+          />
+          <InputField
+            label={t('memLimitTeamLabel')}
+            type="number"
+            min={1}
+            max={LIMIT_MAX}
+            value={limitInputs.team}
+            disabled={readOnly || configBusy}
+            onChange={e => {
+              setLimitsDirty(true)
+              setConfigError(undefined)
+              setLimitInputs(prev => ({ ...prev, team: e.target.value }))
+            }}
+          />
+        </div>
         {configError && <p className="omx-task-error" role="alert">
           {configError === 'limit-validation' ? t('memLimitInvalid') : t(errorKey(configError))}
         </p>}
@@ -1361,7 +1374,7 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
         <Button
           type="submit"
           size="sm"
-          variant="primary"
+          variant="outline"
           leadingIcon={<IconPaperPlaneOutlineRegular size={13} />}
           disabled={readOnly || askBusy || !view || !askDraft.trim()}
           loading={askBusy}

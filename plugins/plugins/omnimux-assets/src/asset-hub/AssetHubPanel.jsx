@@ -7,7 +7,14 @@ import { AssetHubGrid } from './AssetHubGrid.jsx'
 import { getGlobalAssetHubNavStore } from '../../../omnimux/src/client/workbench/asset-hub-store.js'
 import { loadAssetHubData, filterAssetHubItems, adaptCardToAttachmentPayload } from '../../../omnimux/src/client/workbench/asset-hub-data.js'
 import { getGlobalAttachmentStore } from '../../../omnimux/src/client/attachments/store.ts'
-import { LIBRARY_STAGE_PROMPT_EVENT, promptForCard } from '../../../omnimux/src/client/composer-add/library-stage-model.js'
+import {
+  COMPOSER_DRAFT_CHANGED_EVENT,
+  LIBRARY_STAGE_PROMPT_EVENT,
+  draftContainsLibraryPrompt,
+  mergeLibraryPrompt,
+  promptForCard,
+  removeLibraryPrompt,
+} from '../../../omnimux/src/client/composer-add/library-stage-model.js'
 import {
   isHostRightSidebarFullscreen,
   enterHostRightSidebarFullscreen,
@@ -35,6 +42,38 @@ function getAssetHubCardPrompt(item) {
   }
   if (item.lane === 'skills') return `为我运行技能「${title}」，指导下一步创作流程。`
   return promptForCard(item)
+}
+
+const COMPOSER_EDITOR_SELECTOR = [
+  '[data-composer-card] [contenteditable="true"]',
+  '[data-lexical-editor="true"]',
+  '[data-composer-input="true"]',
+  '[data-composer-input]',
+  'div[role="textbox"][contenteditable="true"]',
+].join(', ')
+
+function normalizeSessionId(id) {
+  return typeof id === 'string' && id && id !== 'default' ? id : ''
+}
+
+function isElementHidden(el) {
+  return Boolean(el?.closest?.('[hidden], [aria-hidden="true"]'))
+}
+
+function focusComposerInput(doc) {
+  if (!doc || typeof doc.querySelectorAll !== 'function') return
+  const active = doc.activeElement
+  if (
+    active &&
+    typeof active.matches === 'function' &&
+    active.matches(COMPOSER_EDITOR_SELECTOR) &&
+    !isElementHidden(active)
+  ) {
+    return
+  }
+  const candidates = [...doc.querySelectorAll(COMPOSER_EDITOR_SELECTOR)]
+  const visibleTarget = candidates.find((el) => !isElementHidden(el))
+  visibleTarget?.focus?.({ preventScroll: true })
 }
 
 /**
@@ -105,7 +144,25 @@ export function AssetHubPanel(props) {
     }
   }, [navStore])
 
-  // 3. 订阅当前会话的附件列表（会话响应式监听：通过 useSyncExternalStore 响应式监听 props.sessions.list.subscribe）
+  // 3. 订阅当前会话与附件列表（优先经 __omnimuxWorkbench.getCurrentSessionId() 取真正在屏会话）
+  const workbench = props.workbench || (typeof window !== 'undefined' ? window.__omnimuxWorkbench : null)
+  const workbenchSessionId = useSyncExternalStore(
+    useCallback((listener) => {
+      if (typeof workbench?.subscribe === 'function') {
+        return workbench.subscribe(listener)
+      }
+      return () => {}
+    }, [workbench]),
+    () => {
+      try {
+        return workbench?.getCurrentSessionId?.() || ''
+      } catch (err) {
+        console.debug('[omnimux-assets] AssetHubPanel workbench session lookup failed:', err)
+        return ''
+      }
+    },
+    () => '',
+  )
   const currentSessionFromStore = useSyncExternalStore(
     useCallback((listener) => {
       if (typeof props.sessions?.list?.subscribe === 'function') {
@@ -116,7 +173,12 @@ export function AssetHubPanel(props) {
     () => props.sessions?.list?.getSnapshot?.()?.current,
     () => props.sessions?.list?.getSnapshot?.()?.current
   )
-  const resolvedSessionId = props.sessionId || currentSessionFromStore || attachmentStore.getActiveSessionId()
+  const explicitSessionId =
+    normalizeSessionId(props.sessionId) ||
+    normalizeSessionId(workbenchSessionId) ||
+    normalizeSessionId(currentSessionFromStore) ||
+    normalizeSessionId(attachmentStore.getActiveSessionId())
+  const resolvedSessionId = explicitSessionId || attachmentStore.getActiveSessionId()
   const attachments = useSyncExternalStore(
     useCallback((listener) => attachmentStore.subscribe(resolvedSessionId, listener), [attachmentStore, resolvedSessionId]),
     () => attachmentStore.getSnapshot(resolvedSessionId),
@@ -131,6 +193,31 @@ export function AssetHubPanel(props) {
     }
     return ids
   }, [attachments])
+
+  const [composerDraft, setComposerDraft] = useState('')
+
+  useEffect(() => {
+    const doc = hostDocument() || (typeof document !== 'undefined' ? document : null)
+    const win = doc?.defaultView || (typeof window !== 'undefined' ? window : null)
+    try {
+      const initial = win?.__omnimuxComposerActions?.getDraft?.()
+      setComposerDraft(String(initial || ''))
+    } catch (err) {
+      console.debug('[omnimux-assets] AssetHubPanel initial draft read failed:', err)
+      setComposerDraft('')
+    }
+    if (!win || typeof win.addEventListener !== 'function') return undefined
+    const handleDraftChanged = (event) => {
+      const detail = event?.detail || {}
+      const targetSession = normalizeSessionId(detail.sessionId)
+      if (targetSession && explicitSessionId && targetSession !== explicitSessionId) return
+      setComposerDraft(String(detail.draft || ''))
+    }
+    win.addEventListener(COMPOSER_DRAFT_CHANGED_EVENT, handleDraftChanged)
+    return () => {
+      win.removeEventListener(COMPOSER_DRAFT_CHANGED_EVENT, handleDraftChanged)
+    }
+  }, [explicitSessionId])
 
   // 4. 数据加载
   const [data, setData] = useState([])
@@ -187,12 +274,49 @@ export function AssetHubPanel(props) {
     }
   }, [activeTab, reloadToken])
 
-  // 5. 过滤后的卡片
+  // 5. 过滤后的卡片与已选状态映射（覆盖附件型与纯 Prompt 模板/技能卡）
   const displayItems = useMemo(() => {
     return filterAssetHubItems(data, currentFilter, searchQuery)
   }, [data, currentFilter, searchQuery])
 
+  const selectedCardIds = useMemo(() => {
+    const ids = new Set(attachedIds)
+    if (!composerDraft) return ids
+    for (const item of data) {
+      if (!item?.id || (item.lane !== 'featured' && item.lane !== 'skills')) continue
+      const cardPrompt = getAssetHubCardPrompt(item)
+      if (cardPrompt && draftContainsLibraryPrompt(composerDraft, cardPrompt)) {
+        ids.add(item.id)
+      }
+    }
+    return ids
+  }, [attachedIds, composerDraft, data])
+
   // 6. 交互处理
+  const revealConversationIfHidden = (doc, wb) => {
+    const hasCollapsedAttr = Boolean(doc?.documentElement?.hasAttribute?.('data-omnimux-conversation-collapsed'))
+    const needsReveal = isHostRightSidebarFullscreen(doc) || hasCollapsedAttr
+    if (!needsReveal) return
+    let revealed = false
+    if (typeof wb?.ensureConversationVisible === 'function') {
+      try {
+        wb.ensureConversationVisible()
+        revealed = true
+      } catch (err) {
+        console.debug('[omnimux-assets] AssetHubPanel ensureConversationVisible failed:', err)
+      }
+    }
+    if (!revealed) {
+      try {
+        exitHostRightSidebarFullscreen(doc)
+      } catch (err) {
+        console.debug('[omnimux-assets] AssetHubPanel exitHostRightSidebarFullscreen failed:', err)
+      }
+    }
+    setIsFullscreen(false)
+    navStore.setIsFullscreen(false)
+  }
+
   const handleToggleFullscreen = () => {
     const doc = hostDocument()
     if (isHostRightSidebarFullscreen(doc)) {
@@ -214,30 +338,48 @@ export function AssetHubPanel(props) {
   const handleAttach = (item) => {
     const payload = adaptCardToAttachmentPayload(item)
     const prompt = getAssetHubCardPrompt(item)
+    const doc = hostDocument() || (typeof document !== 'undefined' ? document : null)
+    const win = doc?.defaultView || (typeof window !== 'undefined' ? window : null)
+    const wb = props.workbench || win?.__omnimuxWorkbench || (typeof window !== 'undefined' ? window.__omnimuxWorkbench : null)
 
     // 当卡片为 featured / skills 等纯 Prompt 模板类型（无需物理附件）时：
     if (!payload) {
-      if (prompt) {
-        if (typeof props.onPrompt === 'function') {
-          props.onPrompt(prompt, resolvedSessionId)
-        }
-        const doc = hostDocument() || (typeof document !== 'undefined' ? document : null)
-        const win = doc?.defaultView || (typeof window !== 'undefined' ? window : null)
-        win?.dispatchEvent?.(new win.CustomEvent(LIBRARY_STAGE_PROMPT_EVENT, {
-          detail: { prompt, sessionId: resolvedSessionId },
-        }))
-        doc?.querySelector?.('[data-composer-input="true"]')?.focus?.({ preventScroll: true })
+      if (!prompt) return
+      const isAlreadySelected = Boolean(item?.id && selectedCardIds.has(item.id))
+      const mode = isAlreadySelected ? 'remove' : 'append'
+      revealConversationIfHidden(doc, wb)
+      const promptEvent = win && typeof win.CustomEvent === 'function'
+        ? new win.CustomEvent(LIBRARY_STAGE_PROMPT_EVENT, {
+            detail: { prompt, sessionId: explicitSessionId || undefined, mode },
+            cancelable: true,
+          })
+        : null
+      if (promptEvent) {
+        win.dispatchEvent(promptEvent)
+      }
+      if (mode === 'append' && typeof props.onPrompt === 'function') {
+        props.onPrompt(prompt, resolvedSessionId)
+      }
+      const handled = Boolean(promptEvent?.defaultPrevented || (mode === 'append' && typeof props.onPrompt === 'function'))
+      if (handled) {
+        setComposerDraft((prev) => (mode === 'remove' ? removeLibraryPrompt(prev, prompt) : mergeLibraryPrompt(prev, prompt)))
+        focusComposerInput(doc)
+      } else if (mode === 'remove') {
+        focusComposerInput(doc)
+        showNotice(isEn ? 'Cannot remove template automatically; edit the composer directly' : '当前输入框暂无法自动撤回，请手动编辑')
+      } else {
+        showNotice(isEn ? 'Composer is not ready' : '当前会话输入框未就绪')
       }
       return
     }
 
+    revealConversationIfHidden(doc, wb)
     const result = attachmentStore.addAttachment(resolvedSessionId, payload)
     if (!result.ok) {
       if (result.reason === 'duplicate') {
         const dupMsg = props.t?.('composerAdd.toast.duplicate') || (isEn ? 'Already added' : '已在附件列表中')
         showNotice(dupMsg)
-        const doc = hostDocument() || (typeof document !== 'undefined' ? document : null)
-        doc?.querySelector?.('[data-composer-input="true"]')?.focus?.({ preventScroll: true })
+        focusComposerInput(doc)
       } else if (result.reason === 'quota-exceeded') {
         showNotice(props.t?.('composerAdd.toast.quota') || (isEn ? 'Attachment limit reached' : '附件数量已达上限'))
       } else {
@@ -249,11 +391,19 @@ export function AssetHubPanel(props) {
         if (typeof props.onPrompt === 'function') {
           props.onPrompt(prompt, resolvedSessionId)
         }
-        const doc = hostDocument() || (typeof document !== 'undefined' ? document : null)
-        const win = doc?.defaultView || (typeof window !== 'undefined' ? window : null)
-        win?.dispatchEvent?.(new win.CustomEvent(LIBRARY_STAGE_PROMPT_EVENT, {
-          detail: { prompt, sessionId: resolvedSessionId },
-        }))
+        const promptEvent = win && typeof win.CustomEvent === 'function'
+          ? new win.CustomEvent(LIBRARY_STAGE_PROMPT_EVENT, {
+              detail: { prompt, sessionId: explicitSessionId || undefined, mode: 'append' },
+              cancelable: true,
+            })
+          : null
+        if (promptEvent) {
+          win.dispatchEvent(promptEvent)
+        }
+        if (promptEvent?.defaultPrevented) {
+          setComposerDraft((prev) => mergeLibraryPrompt(prev, prompt))
+          focusComposerInput(doc)
+        }
       }
     }
   }
@@ -372,7 +522,7 @@ export function AssetHubPanel(props) {
         <AssetHubGrid
           activeTab={activeTab}
           items={displayItems}
-          attachedIds={attachedIds}
+          attachedIds={selectedCardIds}
           loading={loading}
           error={error}
           isSearching={Boolean(searchQuery.trim())}

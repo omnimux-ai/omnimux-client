@@ -9,10 +9,23 @@ import { SHARED_PRIMARY_TABS, resolveCloudCategory } from '../shared/asset-hub-t
 import { resolveProductPreview } from '../components/product-picker/product-attachment-sync.js'
 import { loadCreativeTemplates } from '../session-guide/templates/creative-templates-client.js'
 import FEATURED_SKILLS_JSON from '../session-guide/skills/featured-skills.json' with { type: 'json' }
+import {
+  COMPOSER_DRAFT_CHANGED_EVENT,
+  LIBRARY_STAGE_PROMPT_EVENT,
+  draftContainsLibraryPrompt,
+  mergeLibraryPrompt,
+  removeLibraryPrompt,
+} from './library-prompt.js'
 
 export const LIBRARY_STAGE_EVENT = 'omnimux:library-stage'
-export const LIBRARY_STAGE_PROMPT_EVENT = 'omnimux:library-stage:prompt'
 export const LIBRARY_STAGE_DOCK_ID = 'omnimux-library-stage'
+export {
+  COMPOSER_DRAFT_CHANGED_EVENT,
+  LIBRARY_STAGE_PROMPT_EVENT,
+  draftContainsLibraryPrompt,
+  mergeLibraryPrompt,
+  removeLibraryPrompt,
+}
 
 export const LIBRARY_TABS = Object.freeze(
   SHARED_PRIMARY_TABS.map((t) => ({ id: t.id, label: t.nameZh }))
@@ -59,15 +72,7 @@ export function promptForCard(card) {
   return ''
 }
 
-/** 空输入框写入；已有文字接在后面；同一句不重复。 */
-export function mergeLibraryPrompt(draft, prompt) {
-  const next = String(prompt || '').trim()
-  if (!next) return String(draft || '')
-  const current = String(draft || '')
-  if (!current.trim()) return next
-  if (current.split('\n').some((line) => line.trim() === next)) return current
-  return `${current.replace(/\s+$/, '')}\n${next}`
-}
+/** 空输入框写入；已有文字接在后面；同一句不重复（实现收敛于 ./library-prompt.js）。 */
 
 async function requestJson(path, fetchImpl, signal) {
   const fetchFn = fetchImpl || globalThis.fetch

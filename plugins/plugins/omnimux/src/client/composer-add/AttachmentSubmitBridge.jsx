@@ -14,6 +14,13 @@ import {
 import { notifyQuickLinkChipChange, resolveComposerCard } from '../composer-quick-shortcuts/dom.js'
 import { publishActiveSkill, readActiveSkill, subscribeSkillChanged } from './skill-event.ts'
 import { draftHasSkillToken, findSkillTokenRange, removeSkillTokenFromDraft } from './skill-token.ts'
+import {
+  COMPOSER_DRAFT_CHANGED_EVENT,
+  LIBRARY_STAGE_PROMPT_EVENT,
+  draftContainsLibraryPrompt,
+  mergeLibraryPrompt,
+  removeLibraryPrompt,
+} from './library-prompt.js'
 
 /**
  * 立即把本会话的 viewport 信封推给宿主，不等 2s 心跳。
@@ -116,6 +123,19 @@ export function AttachmentSubmitBridge({ sessionId, useInput, inputActions, inse
     }
   })
 
+  // 广播当前会话草稿快照，供右栏素材工作台同步选中状态
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.CustomEvent !== 'function') return undefined
+    try {
+      window.dispatchEvent(new window.CustomEvent(COMPOSER_DRAFT_CHANGED_EVENT, {
+        detail: { sessionId, draft: String(input?.draft || '') },
+      }))
+    } catch (err) {
+      console.debug('[AttachmentSubmitBridge] draft-changed dispatch failed:', err)
+    }
+    return undefined
+  }, [sessionId, input?.draft])
+
   // 跨组件输入框草稿同步桥接 (供 ComposerModeTabs 模式切换时清空/恢复输入框)
   useLayoutEffect(() => {
     if (typeof window === 'undefined') return
@@ -179,12 +199,126 @@ export function AttachmentSubmitBridge({ sessionId, useInput, inputActions, inse
       if ((!targetSessionId || targetSessionId === sessionId) && !live.current?.input?.occurrences?.length) {
         try {
           live.current?.inputActions?.setDraft?.(draft || '')
-        } catch {}
+        } catch (err) {
+          console.debug('[AttachmentSubmitBridge] set-draft event failed:', err)
+        }
       }
     }
+    const focusScopedEditor = () => {
+      const scope = anchor.current?.closest?.('[data-phase]')
+        || anchor.current?.ownerDocument
+        || (typeof document !== 'undefined' ? document : null)
+      focusEditorElement(scope, { preventScroll: true })
+    }
+    const notifyDraftChanged = (nextDraft) => {
+      if (typeof window === 'undefined' || typeof window.CustomEvent !== 'function') return
+      try {
+        window.dispatchEvent(new window.CustomEvent(COMPOSER_DRAFT_CHANGED_EVENT, {
+          detail: { sessionId, draft: nextDraft },
+        }))
+      } catch (err) {
+        console.debug('[AttachmentSubmitBridge] draft-changed notify failed:', err)
+      }
+    }
+    const handleLibraryStagePrompt = (event) => {
+      if (event?.defaultPrevented) return
+      const detail = event?.detail || {}
+      const prompt = String(detail.prompt || '').trim()
+      if (!prompt) return
+
+      const rawTarget = typeof detail.sessionId === 'string' ? detail.sessionId : ''
+      const explicitSessionId = rawTarget && rawTarget !== 'default' ? rawTarget : ''
+      const activeSessionId = typeof getCurrentSessionId === 'function' ? getCurrentSessionId() : ''
+      if (explicitSessionId) {
+        if (explicitSessionId !== sessionId) return
+      } else if (activeSessionId && activeSessionId !== sessionId) {
+        return
+      }
+
+      const currentInput = live.current?.input || {}
+      if (currentInput.phase && currentInput.phase !== 'plain') return
+
+      const mode = detail.mode === 'remove' ? 'remove' : 'append'
+      const currentDraft = String(currentInput.draft || '')
+      const hasOccurrences = Boolean(currentInput.occurrences?.length)
+
+      if (mode === 'remove') {
+        if (!draftContainsLibraryPrompt(currentDraft, prompt)) {
+          event.preventDefault?.()
+          focusScopedEditor()
+          return
+        }
+        if (hasOccurrences) {
+          focusScopedEditor()
+          return
+        }
+        const actions = live.current?.inputActions
+        if (!actions || typeof actions.setDraft !== 'function') return
+        const nextDraft = removeLibraryPrompt(currentDraft, prompt)
+        let applied = false
+        try {
+          applied = actions.setDraft(nextDraft) !== false
+        } catch (err) {
+          console.warn('[AttachmentSubmitBridge] remove library prompt failed:', err)
+          applied = false
+        }
+        if (!applied) return
+        live.current = { ...live.current, input: { ...currentInput, draft: nextDraft } }
+        event.preventDefault?.()
+        notifyDraftChanged(nextDraft)
+        focusScopedEditor()
+        return
+      }
+
+      const merged = mergeLibraryPrompt(currentDraft, prompt)
+      if (merged === currentDraft) {
+        event.preventDefault?.()
+        focusScopedEditor()
+        return
+      }
+
+      if (hasOccurrences) {
+        const insert = live.current?.insertText
+        if (typeof insert !== 'function' || !Number.isSafeInteger(currentInput.draftRev)) return
+        const end = detectOffset(
+          { ...currentInput, occurrences: currentInput.occurrences || [] },
+          currentDraft.length,
+        )
+        if (end === null) return
+        const suffix = currentDraft.trim() ? `\n${prompt}` : prompt
+        let applied = false
+        try {
+          applied = insert(suffix, { start: end, end, draftRev: currentInput.draftRev }) === true
+        } catch (err) {
+          console.warn('[AttachmentSubmitBridge] insertText library prompt failed:', err)
+          applied = false
+        }
+        if (!applied) return
+        event.preventDefault?.()
+        focusScopedEditor()
+        return
+      }
+
+      const actions = live.current?.inputActions
+      if (!actions || typeof actions.setDraft !== 'function') return
+      let applied = false
+      try {
+        applied = actions.setDraft(merged) !== false
+      } catch (err) {
+        console.warn('[AttachmentSubmitBridge] setDraft library prompt failed:', err)
+        applied = false
+      }
+      if (!applied) return
+      live.current = { ...live.current, input: { ...currentInput, draft: merged } }
+      event.preventDefault?.()
+      notifyDraftChanged(merged)
+      focusScopedEditor()
+    }
     window.addEventListener('omnimux:composer:set-draft', handleSetDraftEvent)
+    window.addEventListener(LIBRARY_STAGE_PROMPT_EVENT, handleLibraryStagePrompt)
     return () => {
       window.removeEventListener('omnimux:composer:set-draft', handleSetDraftEvent)
+      window.removeEventListener(LIBRARY_STAGE_PROMPT_EVENT, handleLibraryStagePrompt)
       if (window.__omnimuxComposerActions?.setDraft) {
         window.__omnimuxComposerActions = null
       }

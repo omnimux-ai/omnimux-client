@@ -62,8 +62,10 @@ export function installComposerAddCapture(doc, { t, store, sessions }) {
     },
     onPrompt(prompt) {
       const sessionId = currentSessionId(sessions)
+      const explicitSessionId = sessionId && sessionId !== 'default' ? sessionId : undefined
       doc.defaultView?.dispatchEvent(new doc.defaultView.CustomEvent(LIBRARY_STAGE_PROMPT_EVENT, {
-        detail: { prompt, sessionId },
+        detail: { prompt, sessionId: explicitSessionId },
+        cancelable: true,
       }))
     },
   })
