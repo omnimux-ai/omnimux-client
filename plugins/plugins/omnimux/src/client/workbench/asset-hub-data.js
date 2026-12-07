@@ -717,7 +717,7 @@ export function adaptCardToAttachmentPayload(card) {
       ...(raw.appId ? { appId: raw.appId } : {}),
       categorySlug,
       coverUrl: previewUrl,
-      ...(previewVideoUrl ? { previewVideoUrl } : {}),
+      ...(previewVideoUrl ? { previewVideoUrl, media_url: previewVideoUrl, media_type: 'video' } : {}),
       prompt: resolvedPrompt,
       workflow: raw.workflow || raw.manifest?.workflowBinding,
       sourcePlatform: raw.sourcePlatform || 'omnimux',

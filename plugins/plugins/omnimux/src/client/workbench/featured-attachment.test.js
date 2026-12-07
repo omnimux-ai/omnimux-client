@@ -4,7 +4,7 @@ import fc from 'fast-check'
 import { FEATURED_APPS_LIST } from '../../templates/featured-apps-data.js'
 import { adaptCardToAttachmentPayload, normalizeFeaturedItem, normalizeSkillItem } from './asset-hub-data.js'
 import { createAttachmentStore } from '../attachments/store.ts'
-import { isMediaAttachment, isVideoAttachment } from '../attachments/media-detector.ts'
+import { isMediaAttachment, isVideoAttachment, resolveAttachmentPreviewTarget } from '../attachments/media-detector.ts'
 import { createComposerAddController } from '../composer-add/controller.js'
 
 const NON_EMPTY_LABEL = fc.stringMatching(/^[A-Za-z0-9\u4e00-\u9fa5_-]{2,24}$/)
@@ -52,11 +52,26 @@ test('property: adaptCardToAttachmentPayload maps featured cards to media/templa
         assert.equal(payload.metadata.entityType, isTemplate ? 'template' : 'featured_app')
         assert.match(payload.metadata.agentContext.summary, new RegExp(customTitle))
 
+        const hasPreviewVideo = !isTemplate || hasVideo
+        if (hasPreviewVideo) {
+          assert.equal(payload.metadata.media_url, seedApp.previewVideoUrl)
+          assert.equal(payload.metadata.media_type, 'video')
+        } else {
+          assert.equal(payload.metadata.media_url, undefined)
+        }
+
         const store = createAttachmentStore()
         const added = store.addAttachment('sess-prop', payload)
         assert.equal(added.ok, true)
         assert.equal(isMediaAttachment(added.attachment), true)
-        assert.equal(isVideoAttachment(added.attachment), !isTemplate || hasVideo)
+        assert.equal(isVideoAttachment(added.attachment), hasPreviewVideo)
+        const previewTarget = resolveAttachmentPreviewTarget(added.attachment, 'draft')
+        assert.ok(previewTarget)
+        assert.equal(previewTarget.mediaKind, hasPreviewVideo ? 'video' : 'image')
+        assert.equal(previewTarget.src, hasPreviewVideo ? seedApp.previewVideoUrl : seedApp.coverUrl)
+        if (hasPreviewVideo) {
+          assert.equal(previewTarget.poster, seedApp.coverUrl)
+        }
 
         const skillItem = normalizeSkillItem({
           id: `sk-${slug}`,

@@ -42,7 +42,7 @@ const assetHubBundle = await bundleEntry(
   `export { AssetHubPanel } from './AssetHubPanel.jsx'
    export { resetCreativeTemplates } from '../../../omnimux/src/client/session-guide/templates/creative-templates-client.js'
    export { getGlobalAssetHubNavStore } from '../../../omnimux/src/client/workbench/asset-hub-store.js'
-   export { getGlobalAttachmentStore } from '../../../omnimux/src/client/attachments/store.ts'
+   export { getGlobalAttachmentStore, MAX_ATTACHMENTS_PER_SESSION } from '../../../omnimux/src/client/attachments/store.ts'
    export { buildAttachedContextBlock } from '../../../omnimux/src/client/attachments/prompt-assembly.ts'`,
   assetHubDir,
 )
@@ -453,7 +453,7 @@ test('E2E: 非空白活跃对话中点击「精选」应用卡与模板卡挂入
   }
 })
 
-test('E2E: 兄弟路径「Skills」同步底部技能胶囊、「资产库」双向撤回及精选 8 项上限拦截', async () => {
+test('E2E: 兄弟路径「Skills」同步底部技能胶囊、「资产库」双向撤回及精选 20 项上限拦截', async () => {
   const env = await mountWorkspace({
     sessionId: 'sess-sibling-tabs',
     blankSession: false,
@@ -510,12 +510,14 @@ test('E2E: 兄弟路径「Skills」同步底部技能胶囊、「资产库」双
     assert.equal(env.attachmentStore.getSnapshot('sess-sibling-tabs').length, 0)
     assert.equal(env.getDraft(), '')
 
-    // 3. 切回精选页签并填满 8 项上限 -> 第 9 项失败显式提示且不写入草稿或虚标选中
+    // 3. 切回精选页签并填满 MAX_ATTACHMENTS_PER_SESSION (20 项) 上限 -> 第 21 项失败显式提示且不写入草稿或虚标选中
+    const maxAttachments = assetHubBundle.MAX_ATTACHMENTS_PER_SESSION
+    assert.equal(maxAttachments, 20)
     const featuredTab = [...env.doc.querySelectorAll('button')].find((b) => b.textContent?.includes('精选'))
     await env.clickElement(featuredTab)
     const featuredCards = await waitForSelector(env.doc, '.omx-inspiration-pick-card')
     await act(async () => {
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < maxAttachments; i++) {
         env.attachmentStore.addAttachment('sess-sibling-tabs', {
           sourcePlugin: 'omnimux',
           kind: 'image',
@@ -526,7 +528,7 @@ test('E2E: 兄弟路径「Skills」同步底部技能胶囊、「资产库」双
       }
     })
     await env.clickElement(featuredCards[0])
-    assert.equal(env.attachmentStore.getSnapshot('sess-sibling-tabs').length, 8)
+    assert.equal(env.attachmentStore.getSnapshot('sess-sibling-tabs').length, maxAttachments)
     assert.equal(featuredCards[0].getAttribute('aria-checked'), 'false')
     assert.equal(env.getDraft(), '')
     assert.equal(env.doc.querySelector('.omx-hub-notice-toast')?.textContent, '附件数量已达上限')

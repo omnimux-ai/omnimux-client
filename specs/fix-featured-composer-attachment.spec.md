@@ -16,9 +16,9 @@
 ## 3. 设计方案
 
 1. **统一 `adaptCardToAttachmentPayload()` 映射**：
-   - 保持 `skills` 严格返回 `null`；对 `featured`（含 `FEATURED_APPS_LIST` 应用卡与创意模板卡）返回标准 `AttachmentPayload`（`sourcePlugin: 'omnimux'`、`kind: 'inspiration'`、`extension: 'TPL'`、`relativePath: materials/templates/<id>.tpl`、`previewUrl` 封面图、`duration` 视频角标，及完整 `metadata.agentContext`）。
+   - 保持 `skills` 严格返回 `null`；对 `featured`（含 `FEATURED_APPS_LIST` 应用卡与创意模板卡）返回标准 `AttachmentPayload`（`sourcePlugin: 'omnimux'`、`kind: 'inspiration'`、`extension: 'TPL'`、`relativePath: materials/templates/<id>.tpl`、`previewUrl` 封面图、`duration` 视频角标、`media_url`/`media_type` 预览字段及完整 `metadata.agentContext`）。
 2. **统一 `AssetHubPanel` 附件型与技能型双通道行为**：
-   - 附件型（`featured` / `assets` / `inspiration` / `products` / `trending`）以 `AttachmentStore` 为选中态真源，加入时派发 `omnimux:attachments:reveal` 与追加提示词；再点卡片或点击托盘内 `×` 均可实时取消卡片勾选态，并遵循 8 项容量上限拦截。
+   - 附件型（`featured` / `assets` / `inspiration` / `products` / `trending`）以 `AttachmentStore` 为选中态真源，加入时派发 `omnimux:attachments:reveal` 与追加提示词；再点卡片或点击托盘内 `×` 均可实时取消卡片勾选态，并遵循 20 项容量上限（`MAX_ATTACHMENTS_PER_SESSION = 20`）拦截。
    - 技能型（`skills`）不进入物理附件托盘，写入/撤销提示词时经 `library-stage-model.js` 公开导出同步 `requestSkillAttach` / `publishActiveSkill`。
 3. **收敛兄弟入口**：`controller.js` `pickCard('featured')` 改为走 `confirmDirect(..., adaptCardToAttachmentPayload)`；`ExploreTemplatesSection.jsx` 收敛复用同一适配器。
 
@@ -27,15 +27,15 @@
 ### 精选卡片附件载荷契约与加号选择器路径
 
 - 输入范围：`fast-check`（seed `744`，50 组随机生成的应用卡/创意模板卡与 `skills` 卡），以及真实 `createComposerAddController.pickCard()` 在精选与技能分支下的集成调用。
-- 性质：任意 `featured` 卡片经 `adaptCardToAttachmentPayload()` 必返回合法 `omnimux` / `inspiration` / `TPL` 附件载荷、写入 `AttachmentStore` 后 `isMediaAttachment` 恒为 `true`，且 `pickCard('featured')` 必增加 1 项附件并回调 `onPrompt`；`skills` 卡片保持返回 `null` 与 `{ added: 0, promptOnly: true }`。
+- 性质：任意 `featured` 卡片经 `adaptCardToAttachmentPayload()` 必返回合法 `omnimux` / `inspiration` / `TPL` 附件载荷、写入 `AttachmentStore` 后 `isMediaAttachment` 恒为 `true` 且 `resolveAttachmentPreviewTarget()` 解析为对应的视频/图片预览目标，`pickCard('featured')` 必增加 1 项附件并回调 `onPrompt`；`skills` 卡片保持返回 `null` 与 `{ added: 0, promptOnly: true }`。
 - 属性用例：`plugins/plugins/omnimux/src/client/workbench/featured-attachment.test.js`
 - 撤回后失败：撤回 `asset-hub-data.js`、`controller.js` 与 `AssetHubPanel.jsx` 核心修复后执行 `node --test plugins/plugins/omnimux/src/client/workbench/featured-attachment.test.js`，2 项全部失败（pass 0, fail 2）：`adaptCardToAttachmentPayload` 在首个随机反例（`isTemplate: false, slug: "0一"`）处返回 `null` 触发 `featured 卡片必须产出 AttachmentPayload` 失败；`pickCard` 用例断言 `store.getSnapshot('sess-pick').length === 1` 失败（`0 !== 1`）。
 - 恢复后通过：恢复核心修复后同一命令 2 项全部通过（pass 2, fail 0, exit 0）。
 
 ### 精选、Skills 与资产库接入真实 AttachmentTray 的端到端链路
 
-- 输入范围：真实 esbuild 打包的 `AssetHubPanel`、`AttachmentTray`（含 `dsh-ui-kit`）、`AttachmentSubmitBridge` 与 `SessionGuide`，覆盖 `FEATURED_APPS_LIST[0..1]` 精选应用卡、创意模板卡、`Skills` 与 `资产库` 兄弟路径、8 项附件上限拦截、空白会话与 `occurrences`/`claimed` 写保护。
-- 性质：点击「精选」卡片必在真实 `[data-composer-card]` 内渲染 `.omx-att-card--media` 封面缩略图卡片并派发 `omnimux:attachments:reveal`、写入提示词、支持点托盘 `×` 与再点卡片双向取消同步；`Skills` 激活 `__omnimuxActiveSkill` 且不产生托盘附件；超出 8 项上限显式报错 `附件数量已达上限` 且不写入草稿或虚标勾选。
+- 输入范围：真实 esbuild 打包的 `AssetHubPanel`、`AttachmentTray`（含 `dsh-ui-kit`）、`AttachmentSubmitBridge` 与 `SessionGuide`，覆盖 `FEATURED_APPS_LIST[0..1]` 精选应用卡、创意模板卡、`Skills` 与 `资产库` 兄弟路径、20 项附件上限（`MAX_ATTACHMENTS_PER_SESSION`）拦截、空白会话与 `occurrences`/`claimed` 写保护。
+- 性质：点击「精选」卡片必在真实 `[data-composer-card]` 内渲染 `.omx-att-card--media` 封面缩略图卡片并派发 `omnimux:attachments:reveal`、写入提示词、支持点托盘 `×` 与再点卡片双向取消同步；`Skills` 激活 `__omnimuxActiveSkill` 且不产生托盘附件；超出 20 项上限显式报错 `附件数量已达上限` 且不写入草稿或虚标勾选。
 - 属性用例：`plugins/plugins/omnimux-assets/src/asset-hub/featured-card-click.e2e.test.js`
 - 撤回后失败：撤回 `asset-hub-data.js`、`controller.js` 与 `AssetHubPanel.jsx` 核心修复后运行 `node --test plugins/plugins/omnimux-assets/src/asset-hub/featured-card-click.e2e.test.js plugins/plugins/omnimux-assets/src/asset-hub/asset-hub.test.js`，`featured-card-click.e2e.test.js` 3 项端到端全部失败（`revealEvents.length` / 附件数量断言 `0 !== 1`），`asset-hub.test.js` 中 `T09`（`Cannot read properties of null (reading 'sourcePlugin')`）与 `T10`（`0 !== 1`）失败。
 - 恢复后通过：恢复核心修复后同一命令中 `featured-card-click.e2e.test.js` 3 项与 `asset-hub.test.js` 12 项（共 15 项）全部通过（pass 15, fail 0, exit 0）。
@@ -58,9 +58,9 @@
   - 新期望与证据：重构升级为 `E2E: 非空白活跃对话中点击「精选」应用卡与模板卡挂入输入框附件托盘、写入提示词并支持双向取消同步`，覆盖 `.omx-att-card--media` 渲染、`omnimux:attachments:reveal`、托盘 `×` 与再点卡片取消勾选，本地运行 3 项 E2E 全部通过。
 
 - `plugins/plugins/omnimux-assets/src/asset-hub/featured-card-click.e2e.test.js` :: `E2E: 兄弟路径「Skills」与「资产库」在非空白会话中均可点击写入并同步激活/附件状态`
-  - 原断言：旧版用例仅验证提示词同步，未覆盖 `Skills` 底部技能胶囊事件、`AttachmentTray` 零附件隔离及 8 项容量上限拦截。
-  - 必须改的理由：随 Issue #744 增强 `Skills` 技能胶囊同步（`requestSkillAttach` / `__omnimuxActiveSkill`）、`资产库` 托盘双向撤回及 8 项上限守卫验证，用例名称与断言同步升级。
-  - 新期望与证据：重构升级为 `E2E: 兄弟路径「Skills」同步底部技能胶囊、「资产库」双向撤回及精选 8 项上限拦截`，本地实跑通过。
+  - 原断言：旧版用例仅验证提示词同步，未覆盖 `Skills` 底部技能胶囊事件、`AttachmentTray` 零附件隔离及容量上限拦截。
+  - 必须改的理由：随 Issue #744 增强 `Skills` 技能胶囊同步（`requestSkillAttach` / `__omnimuxActiveSkill`）、`资产库` 托盘双向撤回及 20 项上限守卫（`MAX_ATTACHMENTS_PER_SESSION = 20`）验证，用例名称与断言同步升级。
+  - 新期望与证据：重构升级为 `E2E: 兄弟路径「Skills」同步底部技能胶囊、「资产库」双向撤回及精选 20 项上限拦截`，本地实跑通过。
 
 - `plugins/plugins/omnimux-assets/src/asset-hub/featured-card-click.e2e.test.js` :: `E2E: 空白对话双挂载不重复写入、全屏态选卡自动露出对话、无桥接时 fail-loud 且不虚标选中`
   - 原断言：旧版用例聚焦空白态文本去重与无桥接保护，未同步检验双挂载下 `AttachmentTray` 附件去重及无 `requestSkillAttach` 桥接场景。
