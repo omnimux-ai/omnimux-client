@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, DropdownSelect, InputField } from 'dsh-ui-kit'
-import { CONSUMPTION_SCENARIOS } from '../settings/runtime-mode.js'
+import { MEDIA_SCENARIOS } from '../settings/runtime-mode.js'
 
 async function request(path, init) {
   const response = await fetch(path, init)
@@ -240,7 +240,7 @@ export function ProviderConfigPanel({ t, value, busy, setBusy, setError, setNoti
           )}
           onChange={(event) => editDraft(() => setApiKey(event.target.value))} />
       </div>
-      {CONSUMPTION_SCENARIOS.map((scenario) => (
+      {MEDIA_SCENARIOS.map((scenario) => (
         <div key={scenario} className="omx-form-row">
           <span className="omx-section-title">{t(`runtime.scenario.${scenario}`)}</span>
           <InputField aria-label={`${t(`runtime.scenario.${scenario}`)} ${t('runtime.model')}`} value={models[scenario] || ''}

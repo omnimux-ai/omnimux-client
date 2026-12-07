@@ -169,19 +169,39 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
     }))
     assert.equal(singleHtml, '')
 
-    const multiHtml = renderToStaticMarkup(React.createElement(ScenarioSelection, {
-      t: (k) => zh[k] || k,
+    // Text/analysis providers and verified local CLI alone never render scenario dropdowns.
+    const nonMediaOnlyHtml = renderToStaticMarkup(React.createElement(ScenarioSelection, {
+      t: (k) => k,
       scope: { getSnapshot: () => ({ value: {} }) },
       value: {
+        runtimeAgentId: 'codex',
+        runtimeAgentVerified: true,
         byokProviders: [
-          { provider: 'openai', capabilities: ['text'], models: { text: 'gpt-5' }, saveState: 'saved' },
+          { provider: 'openai', capabilities: ['text', 'analysis'], models: { text: 'gpt-5', analysis: 'gpt-5' }, saveState: 'saved' },
         ],
       },
       busy: false,
       setBusy: () => {},
       setError: () => {},
     }))
-    assert.match(multiHtml, /openai \/ gpt-5/)
+    assert.equal(nonMediaOnlyHtml, '')
+
+    const multiHtml = renderToStaticMarkup(React.createElement(ScenarioSelection, {
+      t: (k) => zh[k] || k,
+      scope: { getSnapshot: () => ({ value: {} }) },
+      value: {
+        byokProviders: [
+          { provider: 'openai', capabilities: ['image'], models: { image: 'gpt-image-1' }, saveState: 'saved' },
+        ],
+      },
+      busy: false,
+      setBusy: () => {},
+      setError: () => {},
+    }))
+    assert.match(multiHtml, /openai \/ gpt-image-1/)
+    assert.match(multiHtml, /omnimux-scenario-image/)
+    assert.doesNotMatch(multiHtml, /omnimux-scenario-text/)
+    assert.doesNotMatch(multiHtml, /omnimux-scenario-analysis/)
     assert.ok(!multiHtml.includes('·'))
   })
 

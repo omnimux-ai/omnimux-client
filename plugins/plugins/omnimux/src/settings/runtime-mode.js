@@ -20,6 +20,7 @@ export const DEFAULT_MEDIA_MODELS = Object.freeze({
 /** @typedef {'text'|'analysis'|'image'|'video'|'audio'} ConsumptionScenario */
 /** @typedef {{ channel: 'official'|'agent'|'byok'|'pending', provider?: string }} ScenarioBinding */
 export const CONSUMPTION_SCENARIOS = Object.freeze(['text', 'analysis', 'image', 'video', 'audio'])
+export const MEDIA_SCENARIOS = Object.freeze(['image', 'video', 'audio'])
 export const DEFAULT_SCENARIO_BINDINGS = Object.freeze(Object.fromEntries(
   CONSUMPTION_SCENARIOS.map((kind) => [kind, Object.freeze({ channel: 'official' })]),
 ))

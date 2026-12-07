@@ -26,9 +26,9 @@ OAuth 按发起入口恢复。切换入口并发起新授权时，替换仍可�
 
 ## 文字工具的 CLI 设置
 
-已安装的 CLI 可以独立保存为文字工具。设置页选择器读取 `GET /omnimux/agents` 返回的 `cliModels`，使用 `agents/select` 与 `requireComposer: false` 保存。指定模型须在当前 CLI 目录中可选，模型为空时由 CLI 自选默认值。
+已安装的 CLI 可通过 `POST /omnimux/agents/select`（`requireComposer: false`）独立保存本机文字执行配置（后端兼容保留）。设置页顶部的用途选择器仅覆盖媒体生成场景（`image`、`video`、`audio`），不再渲染「文字工具」与「素材理解」分流下拉框；桌面端后台文字工具默认跟随当前会话模型，或由 `omnimux.toolModel` 显式覆盖。
 
-已授权主聊天时，设置页仍查询本机 CLI 的登录状态。CLI 已退出且提供登录入口时，先完成本机登录，再保存文字线路。
+已授权主聊天时，设置页仍查询本机 CLI 的登录状态。CLI 已退出且提供登录入口时，可先完成本机登录再保存配置。
 
 设置页的授权导入、应用内登录和主聊天默认使用 `composerOnly: true`，保留文字工具已保存的设置。重新授权或重试时，同渠道的主聊天默认模型仍可选就继续使用。扫描返回的 `subscription.isChatDefault` 指示该渠道是否已是主聊天的有效默认渠道。 [设置面板](../../plugins/omnimux/src/client/RuntimeModeSection.jsx) [文字工具契约](plugin-agent-tools-inventory.md#31-omnimux执行中枢-hub)
 

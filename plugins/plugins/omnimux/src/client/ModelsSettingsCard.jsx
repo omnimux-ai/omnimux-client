@@ -6,9 +6,6 @@ import { useStagedConfigScope } from './staged-config-scope.js'
 
 /** Sentinel the hub stores for "no explicit choice"; the picker shows the resolved mode instead. */
 const DEFAULT_OPERATION_AUTO = 'auto'
-/** Route default declared in cordis.patch.yml; the picker offers the levels the model publishes. */
-const DEFAULT_REASONING = 'max'
-const REASONING_LEVELS = ['low', 'medium', 'high', 'max']
 
 /** Four type groups, each rendered as one card with one row per setting. */
 const GROUPS = [
@@ -18,7 +15,6 @@ const GROUPS = [
     rows: [
       { key: 'defaultTextModel', labelKey: 'models.rowModel' },
       { key: 'defaultAnalysisModel', labelKey: 'taskModels.analysis', analysisOnly: true },
-      { key: 'defaultTextReasoning', labelKey: 'models.rowReasoning', reasoning: true },
       { key: 'toolModel', labelKey: 'models.rowToolModel', tool: true },
     ],
   },
@@ -227,25 +223,7 @@ export function ModelsSettingsCard({ t, scope }) {
     return operations[0]?.id ?? ''
   }, [catalog, currentModelIdFor, listedOperationsFor, value])
 
-  const reasoningOptionsFor = useCallback(() => {
-    const model = (catalog?.models ?? []).find((row) => row.id === currentModelIdFor('text'))
-    const efforts = model?.executionProfile?.reasoningEfforts
-    const levels = efforts && typeof efforts === 'object' && !Array.isArray(efforts)
-      ? Object.keys(efforts)
-      : REASONING_LEVELS
-    return levels.map((level) => ({ value: level, label: t(`models.reasoning.${level}`) }))
-  }, [catalog, currentModelIdFor, t])
-
-  const defaultReasoningFor = useCallback(() => {
-    const model = (catalog?.models ?? []).find((row) => row.id === currentModelIdFor('text'))
-    const effort = model?.executionProfile?.defaultReasoningEffort
-    return typeof effort === 'string' ? effort : ''
-  }, [catalog, currentModelIdFor])
-
   const optionsForRow = useCallback((group, row) => {
-    if (row.reasoning) {
-      return reasoningOptionsFor()
-    }
     if (row.mode) {
       const options = listedOperationsFor(group.kind, currentModelIdFor(group.kind))
         .map((op) => ({ value: op.id, label: op.label || op.id }))
@@ -280,21 +258,14 @@ export function ModelsSettingsCard({ t, scope }) {
       options.push({ value: stored, label: `${stored} (${t('runtime.needsConfirmation')})` })
     }
     return options
-  }, [catalog, currentModelIdFor, listedOperationsFor, reasoningOptionsFor, t, value])
+  }, [catalog, currentModelIdFor, listedOperationsFor, t, value])
 
-  const currentValueForRow = useCallback((group, row, options) => {
+  const currentValueForRow = useCallback((group, row) => {
     const stored = typeof value[row.key] === 'string' && value[row.key] ? value[row.key] : ''
     if (row.tool) return stored || 'auto'
-    if (row.reasoning) {
-      const explicit = typeof user[row.key] === 'string' ? user[row.key].trim() : ''
-      if (explicit && options.some((option) => option.value === explicit)) return explicit
-      const preferred = defaultReasoningFor()
-      if (preferred && options.some((option) => option.value === preferred)) return preferred
-      return options.find((option) => option.value === DEFAULT_REASONING)?.value || options[0]?.value || DEFAULT_REASONING
-    }
     if (row.mode) return effectiveOperationId(group.kind) || stored || ''
     return stored || 'auto'
-  }, [defaultReasoningFor, effectiveOperationId, user, value])
+  }, [effectiveOperationId, value])
 
   const onChange = useCallback(async (field, next) => {
     if (!writable || draft.state.saving) return
@@ -402,7 +373,7 @@ export function ModelsSettingsCard({ t, scope }) {
               <div className="omnimux-models-card__group-card">
                 {group.rows.map((row) => {
                   const options = optionsForRow(group, row)
-                  const current = currentValueForRow(group, row, options)
+                  const current = currentValueForRow(group, row)
                   const overridden = Object.prototype.hasOwnProperty.call(user, row.key)
                   return (
                     <div key={row.key} className="omnimux-models-card__row">
