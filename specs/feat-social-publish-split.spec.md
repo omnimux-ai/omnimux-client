@@ -3,12 +3,12 @@
 ## Scope
 
 - Refactor the `omnimux-social` Publish Compose workspace into a two-column split layout (`PublishComposer.jsx`), replacing the inline account grid and `PublishPreviewCard.jsx` preview panel:
-  - Left fixed-width (`272px`) selected accounts rail (`批量设置` global entry, account search, per-account cards with avatar, platform badge, status/validation dot, single-click switch to standalone edit, `独立` override badge, and hover/focus remove control), plus `+ 选择账号` to open the drawer.
-  - Right composition form anchored by a conditional login-health alert banner (rendered only when at least one selected account has `expired` / `needs_login` / `suspended` state, offering `打开窗口` for single-profile issues or `前往账号矩阵`) and a sticky bottom submission bar (`保存草稿` / `立即发布`).
+  - Left fixed-width (`272px`) selected accounts rail (`批量设置` global entry, account search, per-account cards with avatar, platform badge, status/validation dot, single-click switch to standalone edit, `已自定义` override badge, and hover/focus remove control), plus `+ 选择账号` to open the drawer.
+  - Right composition form anchored by a conditional login-health alert banner (rendered only when at least one selected account has `expired` / `needs_login` / `suspended` state, offering `启动` for single-profile issues or `前往账号矩阵`) and a sticky bottom submission bar (`保存草稿` / `立即发布`).
 - Add a right slide-over two-column account selector drawer (`PublishAccountSelectorDrawer.jsx`) triggered before entering compose (`新建发布`, clicking `撰写内容` with zero selected accounts, initial mount of empty-records compose with active accounts, or `+ 选择账号` in the rail):
   - Left column (`204px`) provides platform search and filter list with real brand icon backgrounds (`platforms.js`) and active counts (omitting `0`).
   - Right column provides visible `全选` checkbox with indeterminate state, `清空`, account search, and `PublishAccountPicker` selection cards, plus bottom bar (`已选择 N 个账号`, `取消`, `确认添加`).
-- Introduce pure client draft state and submission grouping (`publish-draft-state.js`, `PublishHubTab.jsx`) supporting shared batch defaults, per-account overrides (`独立`), strict capability/title-limit validation across selected accounts, stale upload epoch guarding, and sequential grouped submission via `/publish/records` and `/publish/now` with partial-failure retention.
+- Introduce pure client draft state and submission grouping (`publish-draft-state.js`, `PublishHubTab.jsx`) supporting shared batch defaults, per-account overrides (`已自定义`), strict capability/title-limit validation across selected accounts, stale upload epoch guarding, visibility clamping across multi-platform intersections, and sequential grouped submission via `/publish/records` and `/publish/now` with partial-failure retention.
 
 ## Acceptance Criteria
 
@@ -17,6 +17,15 @@
 3. Confirming selected accounts enters the split workspace rendering `.omnimux-social-pub-accounts-rail` on the left and `.omnimux-social-pub-form` on the right; clicking any rail account allows standalone overrides without corrupting batch defaults, and per-account constraint violations disable submit with inline account-level status errors.
 4. Submitting multi-platform or individually customized accounts groups payloads by `(platform, payloadSignature)`, invokes `/publish/records` and `/publish/now` sequentially, and on mid-batch failure retains only unsent accounts cleanly.
 5. Light theme, dark theme, and `390px` narrow viewports show zero horizontal overflow (`scrollWidth <= 390`) in built-bundle Chromium verification, with `omnimux-social` tests passing (`118/118`), `verify:dsw-tokens`, `guard:popover`, `doc-lint`, `verify-test-standard-declarations`, and `copy-lint` passing (`0` violations).
+
+## 假设
+
+1. 后端既有 `POST /publish/records` 与 `POST /publish/now` 为单平台请求契约，因此在前端按 `(platform, payloadSignature)` 顺序分组提交可在零后端协议改动的条件下同时满足同平台批量合并与多平台单账号独立设置。
+2. 抽屉确认后才将所选账号写入编排态，取消抽屉可无损保留原列表视图与草稿数据；当多平台交集将批量可见性收敛为仅公开时，同步收窄 `batchDraft.visibility` 可保证显示状态与最终提交载荷一致。
+
+## 证伪方式
+
+- 在隔离工作树运行 `omnimux-social` 全量单测、UI 规则门禁（`test:ui` / `verify:dsw-tokens` / `guard:popover` / `copy-lint`）及真实构建产物 Chromium 多主题与 `390px` 视口验证；若出现 `UI01` 违规、抽屉取消误清列表、分组提交跨平台串包、详情抽屉媒体溢出或窄屏横向滚动（`scrollWidth > 390`）即证伪并修复。
 
 ## 旧标准变更
 

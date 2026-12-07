@@ -312,8 +312,9 @@ export function PublishComposer({
           </Button>
         </div>
 
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          staticScale
           className="omnimux-social-pub-batch-btn"
           data-editor-target="batch"
           data-active={activeEditorTarget === 'batch' ? 'true' : 'false'}
@@ -321,7 +322,7 @@ export function PublishComposer({
         >
           <LayersGlyph />
           <span>{t('pubBatchSetup')}</span>
-        </button>
+        </Button>
 
         {selectedAccounts.length > 0 && (
           <SearchField
@@ -376,8 +377,9 @@ export function PublishComposer({
                   data-rail-account-id={acc.id}
                   data-active={isActive ? 'true' : 'false'}
                 >
-                  <button
-                    type="button"
+                  <Button
+                    variant="ghost"
+                    staticScale
                     className="omnimux-social-pub-rail-select"
                     aria-pressed={isActive}
                     onClick={() => onSelectEditorTarget?.(acc.id)}
@@ -400,16 +402,18 @@ export function PublishComposer({
                         <span>{dotLabel}</span>
                       </span>
                     </span>
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    staticScale
                     className="omnimux-social-pub-rail-remove"
                     data-remove-rail-account={acc.id}
                     aria-label={`${t('pubRemoveAccount')} ${displayLabel}`}
                     onClick={() => onRemoveAccount?.(acc.id)}
                   >
                     <IconCloseOutline16 size={12} />
-                  </button>
+                  </Button>
                 </div>
               )
             })

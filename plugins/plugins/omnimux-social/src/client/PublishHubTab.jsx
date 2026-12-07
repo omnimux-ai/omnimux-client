@@ -18,6 +18,7 @@ import {
   buildSubmissionGroups,
   createEmptyBatchDraft,
   resolveAccountEffectiveDraft,
+  resolveBatchCapabilities,
   validateAccountDraft,
 } from './publish-draft-state.js'
 import { PublishRecordDrawer, PublishRecordList } from './PublishRecordList.jsx'
@@ -118,16 +119,29 @@ export function PublishHubTab({
     const cleanedIds = nextIds.filter((id) => valid.has(id))
     if (cleanedIds.length === 0) return
 
+    const byId = new Map(activeAccounts.map((a) => [a.id, a]))
+    const nextAccounts = cleanedIds.map((id) => byId.get(id)).filter(Boolean)
+
     if (selectedAccountIds.length === 0 && batchDraft.mediaItems.length === 0 && !batchDraft.title && !batchDraft.caption) {
-      const firstAcc = activeAccounts.find((a) => a.id === cleanedIds[0])
+      const firstAcc = nextAccounts[0]
       if (firstAcc) {
         const cap = getPlatformPublishCapability(firstAcc.platform)
+        const nextBatchCap = resolveBatchCapabilities(nextAccounts, cap.defaultMode)
+        const clampedVisibility = nextBatchCap.visibilities.includes(cap.visibilities[0])
+          ? cap.visibilities[0]
+          : (nextBatchCap.visibilities[0] || 'public')
         setBatchDraft((prev) => ({
           ...prev,
           mode: cap.defaultMode,
-          visibility: cap.visibilities[0] || 'public',
+          visibility: clampedVisibility,
         }))
       }
+    } else {
+      setBatchDraft((prev) => {
+        const nextBatchCap = resolveBatchCapabilities(nextAccounts, prev.mode)
+        if (nextBatchCap.visibilities.includes(prev.visibility)) return prev
+        return { ...prev, visibility: nextBatchCap.visibilities[0] || 'public' }
+      })
     }
 
     setSelectedAccountIds(cleanedIds)
@@ -145,7 +159,17 @@ export function PublishHubTab({
   }
 
   const handleRemoveAccount = (accountId) => {
-    setSelectedAccountIds((prev) => prev.filter((id) => id !== accountId))
+    draftEpochRef.current += 1
+    setUploadingMedia(false)
+    const nextIds = selectedAccountIds.filter((id) => id !== accountId)
+    const byId = new Map(activeAccounts.map((a) => [a.id, a]))
+    const remainingAccounts = nextIds.map((id) => byId.get(id)).filter(Boolean)
+    setSelectedAccountIds(nextIds)
+    setBatchDraft((prev) => {
+      const nextBatchCap = resolveBatchCapabilities(remainingAccounts, prev.mode)
+      if (nextBatchCap.visibilities.includes(prev.visibility)) return prev
+      return { ...prev, visibility: nextBatchCap.visibilities[0] || 'public' }
+    })
     setAccountOverrides((prev) => {
       if (!(accountId in prev)) return prev
       const next = { ...prev }
@@ -175,10 +199,18 @@ export function PublishHubTab({
           : patch.mediaItems !== undefined
             ? patch.mediaItems
             : prev.mediaItems
+        const nextBatchCap = resolveBatchCapabilities(selectedAccounts, nextMode)
+        const candidateVisibility = patch.visibility !== undefined ? patch.visibility : prev.visibility
+        const nextVisibility = patch.visibility !== undefined
+          ? patch.visibility
+          : nextBatchCap.visibilities.includes(candidateVisibility)
+            ? candidateVisibility
+            : (nextBatchCap.visibilities[0] || 'public')
         return {
           ...prev,
           ...patch,
           mode: nextMode,
+          visibility: nextVisibility,
           mediaItems: nextMedia,
         }
       })
@@ -512,8 +544,14 @@ export function PublishHubTab({
           batchDraft={batchDraft}
           accountOverrides={accountOverrides}
           onUpdateActiveDraft={handleUpdateActiveDraft}
-          onSyncBatchToAll={() => setAccountOverrides({})}
+          onSyncBatchToAll={() => {
+            draftEpochRef.current += 1
+            setUploadingMedia(false)
+            setAccountOverrides({})
+          }}
           onResetAccountOverride={(id) => {
+            draftEpochRef.current += 1
+            setUploadingMedia(false)
             setAccountOverrides((prev) => {
               if (!(id in prev)) return prev
               const next = { ...prev }

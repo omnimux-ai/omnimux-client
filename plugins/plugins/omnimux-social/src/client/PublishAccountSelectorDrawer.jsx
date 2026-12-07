@@ -164,8 +164,10 @@ export function PublishAccountSelectorDrawer({
             className="omnimux-social-search-full"
           />
           <div className="omnimux-social-acc-drawer-plat-list">
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="sm"
+              staticScale
               className="omnimux-social-acc-drawer-plat-btn"
               data-drawer-platform="all"
               data-active={activePlatform === 'all' ? 'true' : 'false'}
@@ -180,7 +182,7 @@ export function PublishAccountSelectorDrawer({
               {activeAccounts.length > 0 && (
                 <span className="omnimux-social-char-count">{activeAccounts.length}</span>
               )}
-            </button>
+            </Button>
 
             {visiblePlatforms.map((plat) => {
               const info = resolvePlatformInfo(plat.id)
@@ -189,9 +191,11 @@ export function PublishAccountSelectorDrawer({
               const hasBrandHex = typeof info.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(info.color)
               const iconStyle = hasBrandHex ? { '--stage-social-plat-bg': info.color } : undefined
               return (
-                <button
+                <Button
                   key={plat.id}
-                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  staticScale
                   className="omnimux-social-acc-drawer-plat-btn"
                   data-drawer-platform={plat.id}
                   data-active={active ? 'true' : 'false'}
@@ -211,7 +215,7 @@ export function PublishAccountSelectorDrawer({
                   {count > 0 && (
                     <span className="omnimux-social-char-count">{count}</span>
                   )}
-                </button>
+                </Button>
               )
             })}
           </div>

@@ -343,4 +343,101 @@ describe('Left-Right Split Publish Page & Slide-Over Account Selector Drawer', (
       host.remove()
     }
   })
+
+  it('clamps narrowed batch visibility to public when combining private-capable and public-only platforms and keeps record drawer preview styles', async () => {
+    const prevFetch = globalThis.fetch
+    const draftCalls = []
+    const accounts = [
+      { id: 'acc_tt', platform: 'tiktok', displayName: 'TT Main', handle: '@tt_main', status: 'active', loginState: 'logged_in' },
+      { id: 'acc_x', platform: 'x', displayName: 'X Main', handle: '@x_main', status: 'active', loginState: 'logged_in' },
+    ]
+    globalThis.fetch = async (rawUrl, init = {}) => {
+      const url = String(rawUrl)
+      if (url.endsWith('/overview')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            driver: 'pibrowse',
+            platform: { targetKey: 'darwin-arm64', prebuiltSupported: true },
+            agent: { installed: true, path: '/mock/fury-agent' },
+            core: { installed: true, path: '/mock/chrome' },
+            widevine: { available: false },
+            sidecar: { running: true, state: 'running' },
+            mcp: { registered: true, liveToolsCount: 19, expectedToolsCount: 19 },
+            accountStats: { accountsTotal: accounts.length, loggedInAccounts: 2, agentUsableAccounts: 2, highRiskAccounts: 0, warnAccounts: 0 },
+          }),
+        }
+      }
+      if (url.includes('/accounts')) return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, groups: [], accounts }) }
+      if (url.includes('/publish/records') && init.method === 'POST') {
+        const body = JSON.parse(String(init.body || '{}'))
+        draftCalls.push(body)
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, record: { id: `pub_${draftCalls.length}`, ...body, status: 'draft', tasks: [] } }) }
+      }
+      if (url.includes('/publish/records')) return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, records: [] }) }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) }
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
+      await flushUi()
+
+      const publishTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
+      await act(async () => { publishTab.click() })
+      await flushUi()
+
+      // Pick TikTok only -> set batch visibility to Private
+      const drawer1 = document.querySelector('[data-account-drawer="true"]')
+      await act(async () => { drawer1.querySelector('[data-account-id="acc_tt"] input[type="checkbox"]').click() })
+      await flushUi()
+      await act(async () => { document.querySelector('[data-drawer-confirm-accounts="true"]').click() })
+      await flushUi()
+
+      const visTrigger = host.querySelector('.omnimux-social-pub-settings-grid button[aria-label]')
+      await act(async () => { visTrigger.click() })
+      await flushUi()
+      const privOpt = [...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent.includes(zh.pubVisPrivate))
+      assert.ok(privOpt, 'Private option must be available for TikTok-only video batch')
+      await act(async () => { privOpt.click() })
+      await flushUi()
+
+      // Reopen drawer and add X (public-only) -> batch visibility must clamp down to public matching UI
+      await act(async () => { host.querySelector('[data-open-account-drawer="true"]').click() })
+      await flushUi()
+      const drawer2 = document.querySelector('[data-account-drawer="true"]')
+      await act(async () => { drawer2.querySelector('[data-account-id="acc_x"] input[type="checkbox"]').click() })
+      await flushUi()
+      await act(async () => { document.querySelector('[data-drawer-confirm-accounts="true"]').click() })
+      await flushUi()
+
+      await act(async () => { setReactInputValue(host.querySelector('#omx-pub-caption'), 'Cross platform clamped check') })
+      await flushUi()
+      const saveBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.pubSubmitCreate)
+      await act(async () => { saveBtn.click() })
+      await flushUi()
+
+      assert.equal(draftCalls.length, 2)
+      assert.equal(draftCalls[0].visibility, 'public')
+      assert.equal(draftCalls[1].visibility, 'public')
+
+      for (const cls of [
+        '.omnimux-social-preview-img',
+        '.omnimux-social-preview-video',
+        '.omnimux-social-preview-tags',
+        '.omnimux-social-preview-tag',
+        '.omnimux-social-stage .omnimux-social-pub-batch-btn',
+        '.omnimux-social-acc-drawer .omnimux-social-acc-drawer-plat-btn',
+      ]) {
+        assert.ok(STYLES.includes(cls), `expected stylesheet rule ${cls}`)
+      }
+    } finally {
+      globalThis.fetch = prevFetch
+      act(() => { root.unmount() })
+      host.remove()
+    }
+  })
 })
