@@ -80,6 +80,7 @@ function normalizeDuration(duration: number | string | undefined): string {
 /** Use the same catalog option as the mode selector. */
 function resolveModeText(params: EffectiveVideoParams, locale: OperationLabelLocale): string {
   if (!params.showModeUi) return '';
+  if (!params.operation?.trim()) return locale === 'en' ? 'Choose mode' : '选择模式';
   const selected = params.effectiveOperations?.find(option => option.id === params.operation);
   return resolveOperationLabel(selected ?? { id: params.operation, label: params.operationLabel }, locale);
 }

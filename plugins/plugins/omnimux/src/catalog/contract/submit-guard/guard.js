@@ -303,7 +303,8 @@ export function guardSubmit(request, opts = {}) {
 
 function validateAndMapSubmission({ request, opts, normalized, modelAdmit, opAdmit, disp,
   operationInferred, diagnostics, managed }) {
-  const h3LipSync = !managed && isH3AutoDlLipSync(modelAdmit.modelId, opAdmit.operationId)
+  const h3LipSync = isH3AutoDlLipSync(modelAdmit.modelId, opAdmit.operationId)
+    && (!opAdmit.operation?.gatewayProtocol || opAdmit.operation.gatewayProtocol === 'openai_video')
   const prompt = h3LipSync ? '' : normalized.prompt
   const deferPrompt = opts.deferVisualPrompt === true
     && ['image', 'video'].includes(opAdmit.operation.output?.type) && !prompt.trim()

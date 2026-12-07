@@ -42,6 +42,38 @@
 - 撤回后失败：在 `plugins/plugins/omnimux/src/catalog/contract/submit-guard/guard.js` 与 `plugins/plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/ConfigPanel/videoParams/videoParamAdapter.ts` 临时恢复裸字段拼接 `请设置参数「${field}」` 后，运行 `node --test plugins/plugins/omnimux/src/catalog/gateway-video-group-contract.test.js plugins/plugins/omnimux-workflow/tests/gateway-catalog-param-popover.e2e.test.mjs` 退出码 1（11 项 2 项失败）：断言 `raw key leaked in blocked alert: 请设置参数「duration」` 与正则 `/请设置参数「时长」/` 匹配 `'请设置参数「duration」'` 均触发 `ERR_ASSERTION`。
 - 恢复后通过：恢复 `guard.js` 与 `lineConstraints.ts` 映射表（及 `videoParamAdapter.ts` / `executionReadiness.ts` / `submitGuard.ts` 调用）后重跑上述测试退出码 0（全部通过）。
 
+### 缺陷四：网关 `inputGroups`（`minTotal -> min`）透传与 fail-closed 校验
+
+- 输入范围：包含 `inputGroups`（如 `["reference_images", "reference_videos", "reference_audios"]` 至少 `1` 项、`minTotal >= 1`）的 `effective_video` 多模态变体及畸形/未知槽位/文本槽位异常 `inputGroups` 声明。
+- 性质：Hub `toLocalOperation()` 必须将网关 `minTotal` 翻译为运行时契约 `min` 并写入 `effectiveOperations[].inputGroups`；畸形结构或引用未知/文本槽位时严格 fail-closed 拒绝该变体；`SubmitGuard` 与画布就绪校验共同按组合下限放行纯视频或纯音频参考并拦截全空输入。
+- 属性用例：`plugins/plugins/omnimux/src/catalog/gateway-video-group-contract.test.js`
+- 撤回后失败：在 `plugins/plugins/omnimux/src/catalog/gateway-contract.js` 临时屏蔽 `parsedInputGroups.inputGroups` 写入后，运行两项测试均退出码 1（2 项失败）：`gateway-video-group-contract.test.js` 无法保留并校验 `inputGroups`，`plugins/plugins/omnimux-workflow/tests/gateway-catalog-param-popover.e2e.test.mjs` 在 `minimax-h3-video` 零参考素材就绪校验时未返回 `min_unsatisfied`。
+- 恢复后通过：恢复 `parseGatewayInputGroups()` 与 `toLocalOperation()` 透传后两项测试退出码 0（11/11 与 6/6 全过）。
+
+### 缺陷五：`minimax-h3-video` 在受管 `openai_video` 协议下的准入、发包、托管与 `/content` 下载
+
+- 输入范围：`minimax-h3-video` `effective_video`（`gateway_protocol: "openai_video"`）全部分组，覆盖 `digital_human`（`H3 数字人口播`）、`first_last_frame`、`video_multi_ref`、本地素材上传及 OpenAI Video `/v1/videos/:id/content` 取片路径。
+- 性质：`digital_human` 仅在 `openai_video` 白名单中准入（不放开 `video_generations`）；受管模式下仍启用 H3 `metadata` 映射、对口型免 prompt 与本地 `metadata.*` 托管上传；轮询 `GET /v1/videos/:id` 完成响应携带 `object: "video"` 但省略直链 URL 时自动拼接 `.../videos/:id/content` 下载成片。
+- 属性用例：`plugins/plugins/omnimux/src/catalog/gateway-video-group-contract.test.js`
+- 撤回后失败：从 `OPENAI_VIDEO_OPERATIONS` 临时移除 `'digital_human'` 后运行 `gateway-video-group-contract.test.js` 退出码 1（11 项 1 项失败）：`minimax-h3-video` 分组列表丢失 `minimax-h3-video-digital-human`（实际仅剩 `['default', 'minimax-h3-video-first-last-frame']`）。
+- 恢复后通过：恢复 `gateway-contract.js`、`guard.js`、`map.js`、`execute.js` 与 `openai-media.js` 后全套测试退出码 0（11/11 全过）。
+
+### 缺陷六：`wan-3.0` 文档与网页参考槽位规范化且不误伤非文档同名槽位
+
+- 输入范围：网关 `wan-3.0-standard` / `wan-3.0-prime` 发布的标量必填输入 `{ slot: "file", type: "file", required: true }`、`{ slot: "url", type: "url", required: true }`，以及非文档类的 LLM `{ slot: "pdf", type: "pdf" }` 与 ASR `{ slot: "file", type: "audio" }` 槽位。
+- 性质：`file` / `url` 文档槽位在受管 `video_generations` 下规范化为 `file_url` / `link_url`（`type: "document"`、`source: "node_field"`、`min: 1, max: 1`），并可从模型顶层同名或规范槽位继承上传限制；同时保持 LLM `pdf` 槽位名及非文档类型同名槽位原样不变，`openai_video` 协议保持 fail-closed。
+- 属性用例：`plugins/plugins/omnimux/src/catalog/gateway-video-group-contract.test.js`
+- 撤回后失败：在 `plugins/plugins/omnimux/src/catalog/gateway-contract.js` 的 `normalizeInputType()` 临时移除 `'file'` 映射后运行两项测试（含 `plugins/plugins/omnimux-workflow/tests/gateway-catalog-param-popover.e2e.test.mjs`）均退出码 1：`wan-3.0-standard` 丢失 `document_to_video` 操作，画布端 `wf-video-file-url-section` 文档地址输入框缺失。
+- 恢复后通过：恢复 `canonicalDocumentSlot()` 与 `resolveCanonicalInputDescriptor()`（仅限 `document` 类型重写）后全部测试退出码 0（11/11 与 6/6 全过）。
+
+### 缺陷七：未选模式诚实摘要与零死点击、跨模型合法模式保留、固定自动时长去冗余开关
+
+- 输入范围：多模式受管分组未选 `operation` 状态、跨模型切换合法 `operation` 继承场景，以及仅支持 `duration: -1`（如 `seedance-2-5-flash` `video_edit`）的浮层时长区域。
+- 性质：未选模式时摘要胶囊显示「选择模式」（英文「Choose mode」），不伪造「文生视频」标签，且参数浮层仅渲染模式按钮而隐藏其余无效点击区；跨模型切换时仅在目标分组支持同一 `operation` 时保留模式并清空旧参数值；仅支持 `-1` 自动时长时不渲染冗余「自定义 | 自动」切换。
+- 属性用例：`plugins/plugins/omnimux-workflow/tests/gateway-catalog-param-popover.e2e.test.mjs`
+- 撤回后失败：在 `lineConstraints.ts`、`summaryFormatter.ts` 与 `VideoParamPopover.tsx` 临时撤回上述三处修复后运行 `gateway-catalog-param-popover.e2e.test.mjs` 退出码 1（6 项 2 项失败）：`modeText` 退化为空串且 `VideoParamPopover` 暴露冗余控件。
+- 恢复后通过：恢复后 `gateway-catalog-param-popover.e2e.test.mjs` 退出码 0（6/6 全过）。
+
 ## 旧标准变更
 
 - `plugins/plugins/omnimux-workflow/src/workflow/execution/managedVideoExecution.test.mjs` :: `managed submission rejects an unpinned group or a parameter valid only in a different group`

@@ -105,7 +105,8 @@ export function mapValidatedPlanToVendor(args) {
   const profileId = profile.id
   const opId = args.operation.id
   const speech = profileId === 'audioGenerate' && opId === 'text_to_speech'
-  const h3LipSync = !args.managed && isH3AutoDlLipSync(args.modelId, opId)
+  const h3LipSync = isH3AutoDlLipSync(args.modelId, opId)
+    && (!args.operation.gatewayProtocol || args.operation.gatewayProtocol === 'openai_video')
   /** @type {Record<string, unknown>} */
   let vendor = {}
   /** @type {Record<string, unknown>} */
@@ -124,7 +125,8 @@ export function mapValidatedPlanToVendor(args) {
   // Old snapshots predate protocol declarations. Keep their legacy wire shape.
   const openAiVideo = args.operation.gatewayProtocol === 'openai_video'
     || (!args.managed && !args.operation.gatewayProtocol && args.modelId === 'muse-video')
-  const autoDlVideo = !args.managed && !args.operation.gatewayProtocol && args.modelId === H3_AUTODL_MODEL
+  const autoDlVideo = args.modelId === H3_AUTODL_MODEL
+    && (!args.operation.gatewayProtocol || args.operation.gatewayProtocol === 'openai_video')
   const {
     firstFrames, lastFrames, references, audioTracks, sources,
     genericImages, genericAudio, genericVideo, sourceVideos,

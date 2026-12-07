@@ -566,7 +566,7 @@ export async function executeOmnimuxMedia(capability, input) {
 
   const shouldHost = (input.uploadLocalAssets ?? !input.runtime) && isRemoteGateway(route.baseUrl) && Boolean(auth.apiKey)
   const useReferenceStorage = ['image', 'video', 'audio'].includes(capability) && input.runtimeSettings?.referenceStorage?.enabled === true
-  const hostH3Metadata = !managedVideo && !isByok && guardPlan.modelId === H3_AUTODL_MODEL
+  const hostH3Metadata = !isByok && guardPlan.modelId === H3_AUTODL_MODEL
   const finalInput = useReferenceStorage
     ? await prepareReferencePayload(mappedInput, {
       config: input.runtimeSettings.referenceStorage,

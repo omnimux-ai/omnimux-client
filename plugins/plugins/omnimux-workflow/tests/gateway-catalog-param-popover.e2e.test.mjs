@@ -26,6 +26,7 @@ const bundleResult = await build({
       export { VideoParamPopover } from './src/canvas/editor/components/MaterialNode/ConfigPanel/videoParams/VideoParamPopover.tsx';
       export { ImageParamPopover } from './src/canvas/editor/components/MaterialNode/ConfigPanel/imageParams/ImageParamPopover.tsx';
       export { resolveEffectiveVideoParams } from './src/canvas/editor/components/MaterialNode/ConfigPanel/videoParams/videoParamAdapter.ts';
+      export { formatVideoSummary } from './src/canvas/editor/components/MaterialNode/ConfigPanel/videoParams/summaryFormatter.ts';
       export { resolveEffectiveImageParams } from './src/canvas/editor/components/MaterialNode/ConfigPanel/imageParams/imageParamAdapter.ts';
       export {
         resolveEffectiveVideoGroup,
@@ -449,4 +450,273 @@ test('sibling constraints and guards preserve fixed-range labels and localize mi
     ),
     { code: 'parameter_required', message: /请设置参数「时长」/ },
   );
+});
+
+test('unset multi-mode group avoids fake mode summary/controls and preserves valid mode across model switch', () => {
+  const fixturePath = join(hubRoot, 'src/catalog/testdata/gateway-grouped-video/seedance-openai-catalog.json');
+  const pricing = JSON.parse(readFileSync(fixturePath, 'utf8'))['/api/pricing'];
+  const { snapshot } = normalizePricingPayload(pricing);
+  const catalog = buildModelCatalog({ snapshot, env: {} });
+  const routing = { channelGroupId: 'seedance-2-5-720p', allowedGroups: ['seedance-2-5-720p'], sourceType: 'official' };
+
+  const unset = renderVideoPopover(catalog, 'seedance-2-5', routing, '');
+  assert.equal(unset.effective.operation, '');
+  assert.equal(unset.effective.operationLabel, '');
+  assert.equal(ui.formatVideoSummary(unset.effective, 'zh').modeText, '选择模式');
+  assert.equal(ui.formatVideoSummary(unset.effective, 'en').modeText, 'Choose mode');
+
+  const unsetDom = parseHtml(unset.html);
+  try {
+    assert.deepEqual([...unsetDom.radioTexts].sort(), ['文生视频', '首帧', '首尾帧', '全能参考'].sort(), 'unset mode must render only mode buttons');
+    assert.equal(unsetDom.document.querySelector('[data-testid="wf-video-quality-section"]'), null);
+    assert.equal(unsetDom.document.querySelector('[data-testid="wf-video-duration-section"]'), null);
+  } finally {
+    unsetDom.cleanup();
+  }
+
+  const seedanceGroup = ui.resolveEffectiveVideoGroup(catalog, 'seedance-2-5', routing);
+  const previousFromMuse = {
+    model: 'muse-video',
+    operation: 'text_to_video',
+    duration: 5,
+    aspectRatio: '16:9',
+    routing: { allowedGroups: ['pool'] },
+  };
+  const switched = ui.transitionEffectiveVideoParams(catalog, seedanceGroup, previousFromMuse, routing);
+  assert.equal(switched.operation, 'text_to_video', 'valid operation must survive cross-model switch');
+  assert.equal(switched.resolution, '720p');
+  assert.equal(switched.duration, undefined, 'previous model duration must reset rather than carry over');
+  assert.equal(switched.aspectRatio, undefined, 'unadvertised aspectRatio default must reset');
+});
+
+test('wan-3.0 document_to_video, webpage_to_video, generate_audio, minimax-h3 digital_human, inputGroups readiness, and flash fixed-auto render cleanly', () => {
+  const wanOps = [
+    {
+      id: 'document_to_video',
+      modeKind: 'document_to_video',
+      gateway_protocol: 'video_generations',
+      executable: true,
+      inputs: [{ slot: 'prompt', type: 'text', required: true }, { slot: 'file', type: 'file', required: true }],
+      parameters: [
+        { name: 'duration', type: 'integer', minimum: 4, maximum: 30, step: 1 },
+        { name: 'resolution', type: 'enum', enum: ['480P', '720P', '1080P'] },
+        { name: 'aspect_ratio', type: 'enum', enum: ['16:9', '9:16', 'adaptive'] },
+        { name: 'generate_audio', type: 'boolean', default: false },
+      ],
+      output: { type: 'video', formats: ['mp4'] },
+    },
+    {
+      id: 'webpage_to_video',
+      modeKind: 'webpage_to_video',
+      gateway_protocol: 'video_generations',
+      executable: true,
+      inputs: [{ slot: 'prompt', type: 'text', required: true }, { slot: 'url', type: 'url', required: true }],
+      parameters: [
+        { name: 'duration', type: 'integer', minimum: 4, maximum: 30, step: 1 },
+        { name: 'resolution', type: 'enum', enum: ['480P', '720P', '1080P'] },
+        { name: 'aspect_ratio', type: 'enum', enum: ['16:9', '9:16', 'adaptive'] },
+        { name: 'generate_audio', type: 'boolean', default: false },
+      ],
+      output: { type: 'video', formats: ['mp4'] },
+    },
+  ];
+  const h3DhOp = {
+    id: 'digital_human',
+    modeKind: 'digital_human',
+    gateway_protocol: 'openai_video',
+    executable: true,
+    inputs: [
+      { slot: 'reference_image', type: 'image', min: 1, max: 1, required: true },
+      { slot: 'reference_audio', type: 'audio', min: 1, max: 1, required: true },
+    ],
+    parameters: [
+      { name: 'duration', type: 'integer', minimum: 1, maximum: 15, step: 1 },
+      { name: 'resolution', type: 'enum', enum: ['480p', '768p'], default: '768p' },
+      { name: 'aspect_ratio', type: 'enum', enum: ['16:9', '9:16'], default: '9:16' },
+    ],
+    output: { type: 'video', formats: ['mp4'] },
+  };
+  const h3DramaSd = {
+    id: 'video_multi_ref',
+    modeKind: 'multimodal_reference',
+    gateway_protocol: 'openai_video',
+    executable: true,
+    inputs: [
+      { slot: 'prompt', type: 'text', required: true },
+      { slot: 'reference_images', type: 'image', role: 'reference', min: 0, max: 9, required: false },
+      { slot: 'reference_audios', type: 'audio', role: 'reference', min: 0, max: 3, required: false },
+    ],
+    inputGroups: [{ slots: ['reference_images', 'reference_audios'], minTotal: 1 }],
+    parameters: [
+      { name: 'duration', type: 'integer', minimum: 1, maximum: 15, step: 1 },
+      { name: 'resolution', type: 'enum', enum: ['480p', '768p'], default: '768p' },
+      { name: 'aspect_ratio', type: 'enum', enum: ['16:9', '9:16', '1:1'] },
+    ],
+    output: { type: 'video', formats: ['mp4'] },
+  };
+  const h3DramaHd = {
+    ...h3DramaSd,
+    parameters: [
+      { name: 'duration', type: 'integer', minimum: 1, maximum: 15, step: 1 },
+      { name: 'resolution', type: 'enum', enum: ['1088p', '1440p'], default: '768p' },
+      { name: 'aspect_ratio', type: 'enum', enum: ['16:9', '9:16'], default: '9:16' },
+    ],
+  };
+  const flashEditOp = {
+    id: 'video_edit',
+    modeKind: 'video_edit',
+    gateway_protocol: 'video_generations',
+    executable: true,
+    inputs: [
+      { slot: 'prompt', type: 'text', required: true },
+      { slot: 'source_videos', type: 'video', role: 'source', min: 1, max: 1, required: true },
+    ],
+    parameters: [
+      { name: 'duration', type: 'integer', fixed: -1 },
+      { name: 'resolution', type: 'enum', enum: ['480p', '720p'] },
+      { name: 'aspect_ratio', type: 'enum', enum: ['adaptive'], fixed: 'adaptive', default: 'adaptive' },
+    ],
+    output: { type: 'video', formats: ['mp4'] },
+  };
+  const payload = {
+    data: [
+      {
+        model_name: 'wan-3.0',
+        billing_mode: 'per_second',
+        model_price: 0.1,
+        enable_groups: ['wan-3.0-standard'],
+        contract: {
+          family: 'video',
+          schemaVersion: '2.0',
+          operations: wanOps,
+        },
+        effective_video: {
+          version: 'e2e-wan-v1',
+          groups: {
+            'wan-3.0-standard': wanOps,
+          },
+        },
+      },
+      {
+        model_name: 'minimax-h3-video',
+        billing_mode: 'per_second',
+        model_price: 0.05,
+        enable_groups: ['minimax-h3-video-digital-human', 'minimax-h3-video-short-drama'],
+        contract: { family: 'video', schemaVersion: '2.0', operations: [h3DhOp, h3DramaSd] },
+        effective_video: {
+          version: 'e2e-h3-v1',
+          groups: {
+            'minimax-h3-video-digital-human': [h3DhOp],
+            'minimax-h3-video-short-drama': [h3DramaSd, h3DramaHd],
+          },
+        },
+      },
+      {
+        model_name: 'seedance-2-5-flash',
+        billing_mode: 'per_second',
+        model_price: 0.04,
+        enable_groups: ['default'],
+        contract: { family: 'video', schemaVersion: '2.0', operations: [flashEditOp] },
+        effective_video: {
+          version: 'e2e-flash-v1',
+          groups: {
+            default: [flashEditOp],
+          },
+        },
+      },
+    ],
+    usable_group: {
+      'wan-3.0-standard': 'Wan 3.0 标准档',
+      'minimax-h3-video-digital-human': 'H3 数字人口播',
+      'minimax-h3-video-short-drama': 'H3 短剧分镜',
+      default: '标准版',
+    },
+    group_ratio: {
+      'wan-3.0-standard': 1,
+      'minimax-h3-video-digital-human': 1,
+      'minimax-h3-video-short-drama': 1,
+      default: 1,
+    },
+  };
+  const { snapshot } = normalizePricingPayload(payload);
+  const catalog = buildModelCatalog({ snapshot, env: {} });
+
+  // 1. Wan 3.0 document_to_video, webpage_to_video, generate_audio toggle
+  const wanRouting = { channelGroupId: 'wan-3.0-standard', allowedGroups: ['wan-3.0-standard'], sourceType: 'official' };
+  const wanDoc = renderVideoPopover(catalog, 'wan-3.0', wanRouting, 'document_to_video', { duration: 5, resolution: '720P', aspectRatio: '16:9' });
+  const wanDocDom = parseHtml(wanDoc.html);
+  try {
+    assert.ok(wanDocDom.document.querySelector('[data-testid="wf-video-file-url-section"] input[type="url"]'));
+    assert.ok(wanDocDom.document.querySelector('[aria-label="音效"]'));
+  } finally {
+    wanDocDom.cleanup();
+  }
+  const wanWeb = renderVideoPopover(catalog, 'wan-3.0', wanRouting, 'webpage_to_video', { duration: 5, resolution: '720P', aspectRatio: '16:9' });
+  const wanWebDom = parseHtml(wanWeb.html);
+  try {
+    const headings = [...wanWebDom.document.querySelectorAll('h4')].map((el) => el.textContent?.trim());
+    assert.ok(headings.includes('网页地址'));
+  } finally {
+    wanWebDom.cleanup();
+  }
+
+  // 2. MiniMax H3 digital_human + multi-variant switching + inputGroups readiness
+  const dhRouting = { channelGroupId: 'minimax-h3-video-digital-human', allowedGroups: ['minimax-h3-video-digital-human'], sourceType: 'official' };
+  const dhView = renderVideoPopover(catalog, 'minimax-h3-video', dhRouting, 'digital_human', { duration: 5, resolution: '768p', aspectRatio: '9:16' });
+  assert.equal(dhView.effective.showModeUi, false);
+  const dhDom = parseHtml(dhView.html);
+  try {
+    assert.deepEqual(dhDom.radioTexts, ['16:9', '9:16', '480p', '768p']);
+  } finally {
+    dhDom.cleanup();
+  }
+
+  const dramaRouting = {
+    channelGroupId: 'minimax-h3-video-short-drama',
+    allowedGroups: ['minimax-h3-video-short-drama'],
+    sourceType: 'official',
+    effectiveVideoVersion: 'e2e-h3-v1',
+  };
+  const dramaSel = ui.resolveEffectiveVideoGroup(catalog, 'minimax-h3-video', dramaRouting);
+  const dramaStart = ui.transitionEffectiveVideoParams(catalog, dramaSel, { model: 'minimax-h3-video', routing: dramaRouting }, dramaRouting, { operationId: 'video_multi_ref' });
+  const drama1088 = ui.transitionEffectiveVideoParams(catalog, dramaSel, dramaStart, dramaRouting, { parameter: { key: 'resolution', value: '1088p' } });
+  assert.equal(drama1088.resolution, '1088p');
+  assert.equal(drama1088.aspectRatio, '9:16');
+
+  const noMediaNode = {
+    id: 'h3-node-1',
+    type: 'material',
+    data: {
+      materialType: 'video',
+      selectedTool: 'video-generation',
+      prompt: 'Animate with reference audio',
+      params: drama1088,
+    },
+  };
+  const zeroRefFailure = ui.findExecutionReadinessFailure([noMediaNode], catalog, { nodes: [noMediaNode], edges: [] });
+  assert.equal(zeroRefFailure?.reasonCode, 'min_unsatisfied');
+
+  const audioSource = {
+    id: 'audio-in-1',
+    type: 'material',
+    data: { materialType: 'audio', nodeKind: 'import', selectedTool: 'import', mediaUrl: 'https://fixture.test/voice.mp3', mimeType: 'audio/mpeg' },
+  };
+  const withAudioReady = ui.findExecutionReadinessFailure(
+    [noMediaNode],
+    catalog,
+    { nodes: [audioSource, noMediaNode], edges: [{ id: 'e-audio', source: 'audio-in-1', target: 'h3-node-1' }] },
+  );
+  assert.equal(withAudioReady, null, 'audio-only reference must satisfy inputGroups OR-minimum');
+
+  // 3. Seedance 2.5 Flash video_edit fixed duration (-1) omits redundant [自定义 | 自动] toggle
+  const flashRouting = { channelGroupId: 'default', allowedGroups: ['default'], sourceType: 'official' };
+  const flashEdit = renderVideoPopover(catalog, 'seedance-2-5-flash', flashRouting, 'video_edit', { duration: -1, resolution: '720p', aspectRatio: 'adaptive' });
+  assert.equal(ui.formatVideoSummary(flashEdit.effective).durationText, '自动');
+  const flashDom = parseHtml(flashEdit.html);
+  try {
+    assert.equal(flashDom.document.querySelector('[aria-label="时长模式"]'), null);
+    assert.ok(flashDom.radioTexts.includes('自动'));
+  } finally {
+    flashDom.cleanup();
+  }
 });

@@ -182,7 +182,9 @@ export function resolveEffectiveVideoParams(
   const operation = typeof normalizedParams.operation === 'string' && normalizedParams.operation.trim()
     ? normalizedParams.operation.trim()
     : requestedOperation;
-  const operationOption = effectiveOperations.find((option) => option.id === operation) ?? baseOperationOption;
+  const operationOption = operation
+    ? effectiveOperations.find((option) => option.id === operation)
+    : (managed ? undefined : baseOperationOption);
   const schema = mergeVideoParameterSchema(managed ? undefined : args.schema, operationOption?.parameters);
   const choiceSchema = args.effectiveVideoGroup ? effectiveVideoChoices(args.effectiveVideoGroup, operation, schema) : undefined;
   const aspectRatio = typeof normalizedParams.aspectRatio === 'string' ? normalizedParams.aspectRatio : '';
@@ -195,7 +197,7 @@ export function resolveEffectiveVideoParams(
   const result: EffectiveVideoParams = {
     model: typeof normalizedParams.model === 'string' ? normalizedParams.model : model,
     operation,
-    operationLabel: resolveOperationLabel({ id: operation, label: operationOption?.label }),
+    operationLabel: operation ? resolveOperationLabel({ id: operation, label: operationOption?.label }) : '',
     effectiveOperations,
     showModeUi: effectiveOperations.length >= 2,
     schema,

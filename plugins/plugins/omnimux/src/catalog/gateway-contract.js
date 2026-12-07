@@ -15,9 +15,12 @@ import { executionProfileFromContract, isExecutionProfileComplete, mergeExecutio
 
 export const GATEWAY_CONTRACT_SCHEMA_VERSION = '2.0'
 
-const OPENAI_VIDEO_OPERATIONS = new Set(['text_to_video', 'first_frame', 'first_last_frame', 'video_multi_ref'])
+const OPENAI_VIDEO_OPERATIONS = new Set([
+  'text_to_video', 'first_frame', 'first_last_frame', 'video_multi_ref', 'digital_human',
+])
 const NATIVE_VIDEO_OPERATIONS = new Set([
-  ...OPENAI_VIDEO_OPERATIONS, 'end_frame', 'video_edit', 'video_extend',
+  'text_to_video', 'first_frame', 'first_last_frame', 'video_multi_ref',
+  'end_frame', 'video_edit', 'video_extend',
   'document_to_video', 'webpage_to_video',
 ])
 const OPENAI_VIDEO_PARAMETERS = new Set(['duration', 'aspectRatio', 'resolution', 'outputFormat'])
@@ -354,8 +357,96 @@ export function modelParameterSchema(operations, contract) {
 
 /** @param {unknown} type */
 function normalizeInputType(type) {
-  if (type === 'pdf' || type === 'url') return 'document'
+  if (type === 'pdf' || type === 'url' || type === 'file') return 'document'
   return type
+}
+
+/**
+ * Resolve canonical slot/type/role/source for one gateway input.
+ *
+ * Gateway contracts publish `wan-3.0` node-field inputs with `{ slot: "file", type: "file" }`
+ * or `{ slot: "url", type: "url" }`; canonicalize them to the client/profile slot contract
+ * (`file_url` / `link_url` with `node_field` source) while leaving LLM `pdf` slots intact.
+ *
+ * @param {string} rawSlot
+ * @param {string} rawType
+ * @param {unknown} [rawRole]
+ * @param {unknown} [rawSource]
+ * @returns {{ slot: string, type: string, role: string, source: string }}
+ */
+function canonicalDocumentSlot(rawSlot, rawType) {
+  if (normalizeInputType(rawType) !== 'document') return rawSlot
+  if (rawType === 'file' || rawSlot === 'file' || rawSlot === 'file_url') return 'file_url'
+  if (rawType === 'url' || rawSlot === 'url' || rawSlot === 'link_url') return 'link_url'
+  return rawSlot
+}
+
+function resolveCanonicalInputDescriptor(rawSlot, rawType, rawRole, rawSource) {
+  const type = normalizeInputType(rawType)
+  const slot = canonicalDocumentSlot(rawSlot, rawType)
+  const defaultRole = slot === 'file_url'
+    ? 'document'
+    : slot === 'link_url'
+      ? 'webpage'
+      : slot === 'prompt'
+        ? 'prompt'
+        : 'reference'
+  const defaultSource = slot === 'file_url' || slot === 'link_url' || slot === 'prompt'
+    ? 'node_field'
+    : 'upstream_edge'
+  return {
+    slot,
+    type,
+    role: text(rawRole) || defaultRole,
+    source: text(rawSource) || defaultSource,
+  }
+}
+
+/**
+ * Translate gateway `inputGroups` (`minTotal` -> `min`) and validate every
+ * referenced slot against the converted non-text inputs.
+ *
+ * @param {unknown} rawInputGroups
+ * @param {Array<Record<string, unknown>>} mappedInputs
+ * @returns {{ ok: boolean, inputGroups?: Array<{ slots: string[], min: number, hint?: string }> }}
+ */
+function parseGatewayInputGroups(rawInputGroups, mappedInputs) {
+  if (rawInputGroups === undefined || rawInputGroups === null) {
+    return { ok: true, inputGroups: undefined }
+  }
+  if (!Array.isArray(rawInputGroups)) return { ok: false }
+  const knownMediaSlots = new Set(
+    mappedInputs.filter((input) => input?.type !== 'text' && typeof input?.slot === 'string' && input.slot).map((input) => input.slot),
+  )
+  const knownDocSlots = new Set(
+    mappedInputs.filter((input) => input?.type === 'document' && typeof input?.slot === 'string' && input.slot).map((input) => input.slot),
+  )
+  /** @type {Array<{ slots: string[], min: number, hint?: string }>} */
+  const parsed = []
+  for (const entry of rawInputGroups) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return { ok: false }
+    if (!Array.isArray(entry.slots) || entry.slots.length === 0) return { ok: false }
+    const min = Object.hasOwn(entry, 'minTotal') ? entry.minTotal : entry.min
+    if (typeof min !== 'number' || !Number.isSafeInteger(min) || min < 1) return { ok: false }
+    /** @type {string[]} */
+    const slots = []
+    const seen = new Set()
+    for (const rawName of entry.slots) {
+      const rawSlotName = text(rawName)
+      const canonicalDocName = rawSlotName === 'file' ? 'file_url' : rawSlotName === 'url' ? 'link_url' : ''
+      const slotName = knownMediaSlots.has(rawSlotName)
+        ? rawSlotName
+        : (canonicalDocName && knownDocSlots.has(canonicalDocName) ? canonicalDocName : '')
+      if (!slotName || seen.has(slotName) || !knownMediaSlots.has(slotName)) return { ok: false }
+      seen.add(slotName)
+      slots.push(slotName)
+    }
+    /** @type {{ slots: string[], min: number, hint?: string }} */
+    const group = { slots, min }
+    if (typeof entry.hint === 'string' && entry.hint.trim()) group.hint = entry.hint.trim()
+    parsed.push(group)
+  }
+  return { ok: true, inputGroups: parsed.length > 0 ? parsed : undefined }
 }
 
 /**
@@ -384,8 +475,8 @@ function inputCapabilityFor(operations) {
  * @returns {Record<string, unknown> | null}
  */
 export function localInputSlot(input) {
-  const slot = text(input.slot)
-  const type = normalizeInputType(text(input.type))
+  const descriptor = resolveCanonicalInputDescriptor(text(input.slot), text(input.type), input.role, input.source)
+  const { slot, type, role, source } = descriptor
   if (!slot || !['text', 'image', 'video', 'audio', 'document'].includes(type)) return null
   const required = input.required === true
   const declaredMin = typeof input.min === 'number' && Number.isSafeInteger(input.min) ? input.min : 0
@@ -393,9 +484,6 @@ export function localInputSlot(input) {
   const max = input.max === null || input.max === undefined
     ? (required ? min : null)
     : input.max
-  const role = text(input.role) || (slot === 'prompt' ? 'prompt' : 'reference')
-  /** @type {Record<string, unknown>} */
-  const source = text(input.source) || (slot === 'prompt' ? 'node_field' : 'upstream_edge')
   const out = {
     slot,
     type,
@@ -589,6 +677,11 @@ function toLocalOperation(gatewayOperation, localModel, profiles, family, option
     ? { ...parameters, ...localModelParameters }
     : parameters
 
+  const parsedInputGroups = parseGatewayInputGroups(gatewayOperation.inputGroups, inputs)
+  if (options.effective && !parsedInputGroups.ok) return null
+  const inputGroups = parsedInputGroups.inputGroups
+    ?? (!options.effective && Array.isArray(localOp?.inputGroups) ? structuredClone(localOp.inputGroups) : undefined)
+
   const modeKind = family === 'video' ? text(gatewayOperation.modeKind) : ''
   const modeLabels = modeKind ? approvedVideoModeLabels(operationId, modeKind) : undefined
   // Older contracts retain the approved operation label and the existing YAML fallback.
@@ -620,7 +713,7 @@ function toLocalOperation(gatewayOperation, localModel, profiles, family, option
     execution: localOp?.execution ?? (profile?.id
       ? { status: 'stub', profileId: profile.id, seam: profile.seam, notes: 'Gateway Contract v2' }
       : { status: 'none' }),
-    ...(localOp?.inputGroups ? { inputGroups: structuredClone(localOp.inputGroups) } : {}),
+    ...(inputGroups ? { inputGroups } : {}),
     ...(localOp?.aliases ? { aliases: [...localOp.aliases] } : {}),
   }
   if (operationId !== gatewayId) operation.aliases = [...(operation.aliases ?? []), gatewayId]
@@ -652,6 +745,7 @@ function transportConsumesSlot(operation, protocol, input) {
     if (input.role === 'first_frame') return input.max === 1 && (id === 'first_frame' || id === 'first_last_frame')
     if (input.role === 'last_frame') return input.max === 1 && (id === 'first_last_frame' || (protocol === 'video_generations' && id === 'end_frame'))
     return input.role === 'reference' && (id === 'video_multi_ref'
+      || (protocol === 'openai_video' && id === 'digital_human' && input.max === 1)
       || (protocol === 'video_generations' && (id === 'video_edit' || id === 'video_extend')))
   }
   if (input.type === 'video') {
@@ -662,6 +756,7 @@ function transportConsumesSlot(operation, protocol, input) {
   }
   if (input.type === 'audio') {
     return input.role === 'reference' && (id === 'video_multi_ref'
+      || (protocol === 'openai_video' && id === 'digital_human' && input.max === 1)
       || (protocol === 'video_generations' && (id === 'video_edit' || id === 'video_extend')))
   }
   if (protocol !== 'video_generations') return false
@@ -694,14 +789,16 @@ function inheritVariantMediaLimits(rawVariant, contractOperations) {
   const inputs = array(rawVariant.inputs).map((entry) => {
     if (!entry || typeof entry !== 'object') return entry
     const rawInput = /** @type {Record<string, unknown>} */ (entry)
-    const slot = text(rawInput.slot)
-    const role = text(rawInput.role) || (slot === 'prompt' ? 'prompt' : 'reference')
-    const type = normalizeInputType(text(rawInput.type))
-    const matched = (slot ? contractInputs.find((candidate) => text(candidate.slot) === slot) : undefined)
+    const { slot, role, type } = resolveCanonicalInputDescriptor(
+      text(rawInput.slot), text(rawInput.type), rawInput.role, rawInput.source,
+    )
+    const matched = (slot ? contractInputs.find((candidate) =>
+      canonicalDocumentSlot(text(candidate.slot), text(candidate.type)) === slot) : undefined)
       ?? contractInputs.find((candidate) => {
-        const cSlot = text(candidate.slot)
-        const cRole = text(candidate.role) || (cSlot === 'prompt' ? 'prompt' : 'reference')
-        return cRole === role && normalizeInputType(text(candidate.type)) === type
+        const desc = resolveCanonicalInputDescriptor(
+          text(candidate.slot), text(candidate.type), candidate.role, candidate.source,
+        )
+        return desc.role === role && desc.type === type
       })
     if (!matched) return rawInput
     /** @type {Record<string, unknown>} */
@@ -737,8 +834,17 @@ function effectiveVideoOperations(groups, profiles, contract) {
         : protocol === 'video_generations' ? NATIVE_VIDEO_OPERATIONS : null
       const supportedParameters = protocol === 'openai_video' ? OPENAI_VIDEO_PARAMETERS : NATIVE_VIDEO_PARAMETERS
       if (!supportedOperations?.has(raw.id) || raw.output?.type !== 'video') return []
-      if (raw.inputs.some((input) => !input || (input.type !== 'text'
-        && (!Number.isSafeInteger(input.min) || !Number.isSafeInteger(input.max) || input.min < 0 || input.min > input.max)))) return []
+      if (raw.inputGroups !== undefined && raw.inputGroups !== null && !Array.isArray(raw.inputGroups)) return []
+      if (raw.inputs.some((input) => {
+        if (!input || typeof input !== 'object') return true
+        if (input.type === 'text') return false
+        const isRequiredScalarDoc = normalizeInputType(text(input.type)) === 'document'
+          && input.required === true
+          && input.min === undefined
+          && input.max === undefined
+        if (isRequiredScalarDoc) return false
+        return !Number.isSafeInteger(input.min) || !Number.isSafeInteger(input.max) || input.min < 0 || input.min > input.max
+      })) return []
       const parameters = array(raw.parameters).filter((parameter) =>
         supportedParameters.has(PARAMETER_NAME_MAP[parameter?.name] ?? parameter?.name)
         && ['enum', 'integer', 'number', 'boolean', 'string'].includes(parameter?.type)

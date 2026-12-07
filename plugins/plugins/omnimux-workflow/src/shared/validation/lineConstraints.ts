@@ -194,7 +194,7 @@ export function transitionEffectiveVideoParams(
   const advertisedDefault = group.defaultOperationId;
   const modeIds = [...new Set(variants.map(variant => variant.id))];
   const priorMode = typeof previous.operation === 'string' && modeIds.includes(previous.operation) ? previous.operation : undefined;
-  const operationId = change.operationId ?? (sameModel ? priorMode : undefined)
+  const operationId = change.operationId ?? priorMode
     ?? (advertisedDefault && modeIds.includes(advertisedDefault) ? advertisedDefault : undefined)
     ?? (modeIds.length === 1 ? modeIds[0] : undefined);
   const next: AnyRecord = { model: selection.model.id, routing };

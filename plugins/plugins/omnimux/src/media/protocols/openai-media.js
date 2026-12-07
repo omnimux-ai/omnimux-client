@@ -243,6 +243,9 @@ export async function pollOpenAiMediaTask(options) {
             throw new OmnimuxError('omnimux-artifact-pending', '视频任务已完成，成片暂未就绪。请稍后重试取回原任务。', { retryable: true })
           }
         }
+        if (options.capability === 'video' && path === 'videos' && !pickMediaUrl(json) && json.object === 'video') {
+          return { ...json, content_url: `${options.baseUrl}/${path}/${options.taskId}/content` }
+        }
         return json
       }
       if (status === 'failed' || status === 'error' || status === 'failure') {
