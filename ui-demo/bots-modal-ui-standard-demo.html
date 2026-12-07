@@ -1,0 +1,1221 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OmniMux Bots 弹窗 UI 标准化前后对比演示</title>
+<style>
+:root {
+  --dsw-static-amber-100: rgb(254, 245, 231);
+  --dsw-static-amber-400: rgb(247, 173, 49);
+  --dsw-static-amber-500: rgb(245, 158, 11);
+  --dsw-static-amber-600: rgb(180, 96, 12);
+  --dsw-static-amber-900: rgb(39, 36, 31);
+  --dsw-static-blue-400: rgb(96, 165, 250);
+  --dsw-static-blue-450: rgb(72, 146, 250);
+  --dsw-static-blue-500: rgb(59, 130, 246);
+  --dsw-static-blue-600: rgb(37, 99, 235);
+  --dsw-static-deepseek-100: rgb(228, 237, 253);
+  --dsw-static-deepseek-400: rgb(122, 170, 255);
+  --dsw-static-deepseek-500: rgb(65, 118, 230);
+  --dsw-static-deepseek-800: rgb(52, 65, 91);
+  --dsw-static-green-100: rgb(230, 250, 237);
+  --dsw-static-green-400: rgb(78, 209, 126);
+  --dsw-static-green-500: rgb(34, 197, 94);
+  --dsw-static-green-900: rgb(35, 60, 44);
+  --dsw-static-neutral-00: rgb(255, 255, 255);
+  --dsw-static-neutral-500: rgb(105, 108, 114);
+  --dsw-static-neutral-700: rgb(60, 60, 61);
+  --dsw-static-neutral-850: rgb(33, 33, 35);
+  --dsw-static-neutral-bluish-00: rgb(255, 255, 255);
+  --dsw-static-neutral-bluish-50: rgb(248, 249, 251);
+  --dsw-static-neutral-bluish-60: rgb(242, 244, 247);
+  --dsw-static-neutral-bluish-75: rgb(238, 241, 245);
+  --dsw-static-neutral-bluish-100: rgb(235, 238, 242);
+  --dsw-static-neutral-bluish-400: rgb(118, 124, 134);
+  --dsw-static-neutral-bluish-600: rgb(92, 97, 105);
+  --dsw-static-neutral-bluish-700: rgb(74, 79, 85);
+  --dsw-static-neutral-bluish-750: rgb(67, 69, 74);
+  --dsw-static-neutral-bluish-800: rgb(53, 54, 56);
+  --dsw-static-neutral-bluish-850: rgb(44, 44, 46);
+  --dsw-static-neutral-bluish-875: rgb(35, 35, 36);
+  --dsw-static-neutral-bluish-900: rgb(27, 27, 28);
+  --dsw-static-neutral-bluish-950: rgb(21, 21, 23);
+  --dsw-static-neutral-bluish-1000: rgb(15, 17, 21);
+  --dsw-static-red-400: rgb(242, 90, 90);
+  --dsw-static-red-500: rgb(239, 68, 68);
+  --dsw-static-red-600: rgb(236, 19, 19);
+  --dsw-static-violet-400: rgb(167, 139, 250);
+  --dsw-static-violet-600: rgb(124, 58, 237);
+
+  --dsw-alias-bg-base: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-bg-layer-1: var(--dsw-static-neutral-bluish-50);
+  --dsw-alias-bg-layer-2: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-bg-layer-3: var(--dsw-static-neutral-bluish-75);
+  --dsw-alias-bg-module-platform: var(--dsw-static-neutral-bluish-60);
+  --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.24);
+  --dsw-alias-border-l1: rgba(0, 0, 0, 0.06);
+  --dsw-alias-border-l2: rgba(0, 0, 0, 0.11);
+  --dsw-alias-border-l3: rgba(0, 0, 0, 0.16);
+  --dsw-alias-label-primary: var(--dsw-static-neutral-bluish-1000);
+  --dsw-alias-label-secondary: var(--dsw-static-neutral-bluish-700);
+  --dsw-alias-label-tertiary: var(--dsw-static-neutral-bluish-600);
+  --dsw-alias-label-primary-foreground: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-label-on-color: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-brand-primary: var(--dsw-static-neutral-bluish-1000);
+  --dsw-alias-button-primary-fill: var(--dsw-static-neutral-bluish-1000);
+  --dsw-alias-button-primary-hover: var(--dsw-static-neutral-bluish-750);
+  --dsw-alias-interactive-bg-hover: rgba(38, 49, 72, 0.06);
+  --dsw-alias-interactive-bg-active: rgba(38, 49, 72, 0.11);
+  --dsw-alias-state-business-primary: var(--dsw-static-deepseek-500);
+  --dsw-alias-state-business-tertiary: var(--dsw-static-deepseek-100);
+  --dsw-alias-state-warn-primary: var(--dsw-static-amber-500);
+  --dsw-alias-state-warn-tertiary: var(--dsw-static-amber-100);
+  --dsw-alias-state-success-primary: var(--dsw-static-green-500);
+  --dsw-alias-state-error-primary: var(--dsw-static-red-600);
+  --dsw-radius-xs: 6px;
+  --dsw-radius-sm: 8px;
+  --dsw-radius-md: 12px;
+  --dsw-radius-panel: 16px;
+  --dsw-elevation-prominent: 0 20px 60px rgba(0, 0, 0, 0.18), 0 0 1px rgba(0, 0, 0, 0.12);
+}
+
+html[data-theme="dark"] body {
+  --dsw-alias-bg-base: var(--dsw-static-neutral-bluish-950);
+  --dsw-alias-bg-layer-1: var(--dsw-static-neutral-bluish-875);
+  --dsw-alias-bg-layer-2: var(--dsw-static-neutral-bluish-850);
+  --dsw-alias-bg-layer-3: var(--dsw-static-neutral-bluish-800);
+  --dsw-alias-bg-module-platform: var(--dsw-static-neutral-bluish-800);
+  --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.56);
+  --dsw-alias-border-l1: rgba(255, 255, 255, 0.06);
+  --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+  --dsw-alias-border-l3: rgba(255, 255, 255, 0.18);
+  --dsw-alias-label-primary: var(--dsw-static-neutral-bluish-50);
+  --dsw-alias-label-secondary: rgb(198, 203, 211);
+  --dsw-alias-label-tertiary: rgb(155, 162, 173);
+  --dsw-alias-label-primary-foreground: var(--dsw-static-neutral-bluish-1000);
+  --dsw-alias-brand-primary: var(--dsw-static-neutral-bluish-50);
+  --dsw-alias-button-primary-fill: var(--dsw-static-neutral-bluish-50);
+  --dsw-alias-button-primary-hover: var(--dsw-static-neutral-bluish-100);
+  --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+  --dsw-alias-interactive-bg-active: rgba(255, 255, 255, 0.14);
+  --dsw-alias-state-business-primary: var(--dsw-static-deepseek-400);
+  --dsw-alias-state-business-tertiary: var(--dsw-static-deepseek-800);
+  --dsw-alias-state-warn-primary: var(--dsw-static-amber-400);
+  --dsw-alias-state-warn-tertiary: var(--dsw-static-amber-900);
+  --dsw-alias-state-success-primary: var(--dsw-static-green-400);
+  --dsw-alias-state-error-primary: var(--dsw-static-red-400);
+  --dsw-elevation-prominent: 0 24px 64px rgba(0, 0, 0, 0.52), 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+button, input, textarea, select { font: inherit; color: inherit; }
+
+/* 顶部控制台 */
+.demo-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 10px 16px;
+  background: var(--dsw-alias-bg-layer-1);
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+}
+.demo-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.demo-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--dsw-alias-bg-layer-3);
+  border: 1px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-secondary);
+}
+.demo-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.seg {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-base);
+  border: 1px solid var(--dsw-alias-border-l2);
+}
+.seg button {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.seg button[aria-pressed="true"] {
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+/* 场景网格与视口容器 */
+.stage-outer {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+.screen-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+.screen-bar button {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.screen-bar button[aria-pressed="true"] {
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-foreground);
+  border-color: transparent;
+  font-weight: 600;
+}
+
+.compare-grid {
+  width: 100%;
+  max-width: 1520px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  justify-items: center;
+}
+.compare-grid[data-mode="split"] {
+  grid-template-columns: repeat(auto-fit, minmax(560px, 1fr));
+}
+.viewport-frame {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+}
+.viewport-frame[data-width="narrow"] {
+  max-width: 390px;
+}
+.frame-label {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  padding: 0 4px;
+}
+.frame-label strong {
+  color: var(--dsw-alias-label-primary);
+}
+.canvas-backdrop {
+  position: relative;
+  width: 100%;
+  min-height: 620px;
+  padding: 24px;
+  border-radius: 16px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background:
+    radial-gradient(circle at 20% 15%, var(--dsw-alias-bg-layer-1), transparent 55%),
+    var(--dsw-alias-bg-base);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.viewport-frame[data-width="narrow"] .canvas-backdrop {
+  padding: 16px 12px;
+  min-height: 680px;
+}
+.canvas-mask {
+  position: absolute;
+  inset: 0;
+  background: var(--dsw-alias-bg-mask-1);
+}
+
+/* dsh-ui-kit 控件仿真 */
+.kit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+.kit-btn.sm { height: 28px; padding: 0 10px; font-size: 12px; border-radius: 7px; }
+.kit-btn.xs { height: 24px; padding: 0 8px; font-size: 12px; border-radius: 6px; }
+.kit-btn.primary {
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-foreground);
+}
+.kit-btn.secondary {
+  background: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-primary);
+}
+.kit-btn.outline {
+  background: transparent;
+  border-color: var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-primary);
+}
+.kit-btn.ghost {
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+}
+.kit-btn.ghost:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+.kit-btn.danger {
+  background: var(--dsw-alias-state-error-primary);
+  color: var(--dsw-static-neutral-00);
+}
+.kit-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  flex: none;
+}
+.kit-icon-btn.xs { width: 22px; height: 22px; }
+.kit-icon-btn:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+
+.kit-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-secondary);
+  white-space: nowrap;
+}
+.kit-badge.brand {
+  background: var(--dsw-alias-state-business-tertiary);
+  color: var(--dsw-alias-state-business-primary);
+}
+.kit-badge.success {
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 16%, transparent);
+  color: var(--dsw-alias-state-success-primary);
+}
+.kit-badge.warn {
+  background: var(--dsw-alias-state-warn-tertiary);
+  color: var(--dsw-alias-state-warn-primary);
+}
+
+.kit-input, .kit-select {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+}
+.kit-textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 76px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  resize: vertical;
+}
+.kit-select-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+}
+
+.kit-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  width: 100%;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-tertiary);
+}
+.kit-search.before-capped {
+  max-width: 260px;
+}
+.kit-search.after-stretch {
+  max-width: none;
+  flex: 1 1 200px;
+}
+
+/* Modal 底座对照（Before = 被宿主 380px + padding 24px 覆盖；After = 修复后真实尺寸） */
+.dlg {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  max-height: min(82vh, 720px);
+  border-radius: 16px;
+  background: var(--dsw-alias-bg-layer-2);
+  box-shadow: var(--dsw-elevation-prominent);
+  overflow: hidden;
+  border: 1px solid var(--dsw-alias-border-l1);
+}
+.dlg.before-cramped {
+  width: min(380px, 100%);
+  padding: 0 0 24px;
+  gap: 20px;
+}
+.dlg.after-settings {
+  width: min(680px, 100%);
+  padding: 0;
+  gap: 0;
+}
+.dlg.after-form {
+  width: min(560px, 100%);
+  padding: 0;
+  gap: 0;
+}
+.dlg.after-report {
+  width: min(640px, 100%);
+  padding: 0;
+  gap: 0;
+}
+.dlg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 20px 20px 0 24px;
+  flex: none;
+}
+.dlg.before-cramped .dlg-head {
+  padding: 22px 18px 0 24px;
+}
+.dlg-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+.dlg-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: none;
+  padding: 12px 24px 20px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+.dlg.before-cramped .dlg-foot {
+  border-top: none;
+}
+
+/* Underline Tabs & Pill Tabs */
+.tabs-underline {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  height: 36px;
+}
+.tabs-underline button {
+  position: relative;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0 2px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.tabs-underline button[aria-selected="true"] {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 600;
+}
+.tabs-underline button[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--dsw-alias-label-primary);
+}
+
+.tabs-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  height: 28px;
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l1);
+}
+.tabs-pill button {
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.tabs-pill button[aria-selected="true"] {
+  background: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-primary);
+  font-weight: 600;
+}
+
+/* Before / After 内容区差异 */
+.before-body {
+  padding: 0 24px;
+  display: grid;
+  gap: 10px;
+  overflow: auto;
+  max-height: 460px;
+}
+.after-pinned-tabs {
+  margin-top: 8px;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1);
+  flex: none;
+}
+.after-scroll-pane {
+  padding: 16px 24px 24px;
+  display: grid;
+  gap: 14px;
+  overflow: auto;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+.after-form-body {
+  padding: 16px 24px 20px;
+  display: grid;
+  gap: 12px;
+  overflow: auto;
+  min-height: 0;
+}
+.viewport-frame[data-width="narrow"] .after-pinned-tabs { padding: 0 16px; }
+.viewport-frame[data-width="narrow"] .after-scroll-pane { padding: 14px 16px 20px; }
+
+/* Card-ception vs Clean Hairline */
+.before-scope-card {
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l2);
+  display: grid;
+  gap: 8px;
+}
+.before-entry-row {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-base);
+  border: 1px solid var(--dsw-alias-border-l1);
+  display: grid;
+  gap: 6px;
+}
+.after-mem-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.after-composer {
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l1);
+  display: grid;
+  gap: 8px;
+}
+.after-composer-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.after-scope-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.after-mem-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+.after-mem-row {
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1);
+  display: grid;
+  gap: 6px;
+}
+.row-between {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.row-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.meta-txt {
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+}
+.field-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.field-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.viewport-frame[data-width="narrow"] .field-grid-2,
+.viewport-frame[data-width="narrow"] .field-grid-3 {
+  grid-template-columns: minmax(0, 1fr);
+}
+.field-block {
+  display: grid;
+  gap: 5px;
+}
+.field-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+}
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 1px solid var(--dsw-alias-border-l2);
+}
+.swatch.active {
+  box-shadow: 0 0 0 2px var(--dsw-alias-bg-layer-2), 0 0 0 4px var(--dsw-alias-brand-primary);
+}
+.avatar-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
+  gap: 6px;
+}
+.avatar-tile {
+  height: 44px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.avatar-tile.active {
+  box-shadow: 0 0 0 2px var(--dsw-alias-bg-layer-2), 0 0 0 4px var(--dsw-alias-brand-primary);
+}
+.inset-card {
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l1);
+  display: grid;
+  gap: 10px;
+}
+.warn-card {
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--dsw-alias-state-warn-tertiary);
+  border: 1px solid var(--dsw-alias-state-warn-primary);
+  display: grid;
+  gap: 8px;
+}
+.empty-well {
+  padding: 28px 16px;
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px dashed var(--dsw-alias-border-l2);
+  text-align: center;
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+}
+.ask-bar {
+  padding-top: 10px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.callout-list {
+  width: 100%;
+  max-width: 1520px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+}
+.callout-item {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l1);
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+.callout-item strong {
+  display: block;
+  color: var(--dsw-alias-label-primary);
+  margin-bottom: 2px;
+}
+</style>
+</head>
+<body>
+  <header class="demo-topbar">
+    <div class="demo-title">
+      <span>OmniMux Bots 弹窗 UI 标准化改造前后对比</span>
+      <span class="demo-badge">dsh-ui-kit + omnimux-bots</span>
+    </div>
+    <div class="demo-controls">
+      <div class="seg" role="group" aria-label="对比模式">
+        <button type="button" data-ctrl="mode" data-val="split" aria-pressed="true">改前 / 改后并排</button>
+        <button type="button" data-ctrl="mode" data-val="after" aria-pressed="false">仅看改后</button>
+        <button type="button" data-ctrl="mode" data-val="before" aria-pressed="false">仅看改前</button>
+      </div>
+      <div class="seg" role="group" aria-label="主题">
+        <button type="button" data-ctrl="theme" data-val="dark" aria-pressed="true">深色主题</button>
+        <button type="button" data-ctrl="theme" data-val="light" aria-pressed="false">浅色主题</button>
+      </div>
+      <div class="seg" role="group" aria-label="视口">
+        <button type="button" data-ctrl="width" data-val="desktop" aria-pressed="true">1440px 桌面</button>
+        <button type="button" data-ctrl="width" data-val="narrow" aria-pressed="false">390px 窄屏</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="stage-outer">
+    <div class="screen-bar" role="tablist" aria-label="场景切换">
+      <button type="button" data-screen="team-memory-entries" aria-pressed="true">团队设置：团队记忆（条目）</button>
+      <button type="button" data-screen="team-memory-config" aria-pressed="false">团队设置：团队记忆（配置）</button>
+      <button type="button" data-screen="team-privacy" aria-pressed="false">团队设置：隐私保护</button>
+      <button type="button" data-screen="team-local" aria-pressed="false">团队设置：本地智能体</button>
+      <button type="button" data-screen="bot-form" aria-pressed="false">新建 / 编辑 Bot 表单</button>
+      <button type="button" data-screen="group-form" aria-pressed="false">新建群聊表单</button>
+      <button type="button" data-screen="task-report" aria-pressed="false">任务报告弹窗</button>
+    </div>
+
+    <section id="compareRoot" class="compare-grid" data-mode="split"></section>
+    <section id="calloutRoot" class="callout-list"></section>
+  </main>
+
+<script>
+const STATE = {
+  mode: 'split',
+  theme: 'dark',
+  width: 'desktop',
+  screen: 'team-memory-entries',
+}
+
+const SWATCHES = [
+  'rgb(34,197,94)', 'rgb(59,130,246)', 'rgb(167,139,250)', 'rgb(245,158,11)',
+  'rgb(124,58,237)', 'rgb(96,165,250)', 'rgb(239,68,68)', 'rgb(247,173,49)',
+  'rgb(180,96,12)', 'rgb(105,108,114)', 'rgb(242,90,90)', 'rgb(72,146,250)',
+]
+
+function closeIcon() {
+  return '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>'
+}
+function gearIcon() {
+  return '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="2.3"/><path d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/></svg>'
+}
+function searchIcon() {
+  return '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14" stroke-linecap="round"/></svg>'
+}
+function miniBotSvg(color) {
+  return `<svg width="24" height="24" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="6" fill="${color}"/><circle cx="9.5" cy="11.5" r="1.4" fill="white"/><circle cx="14.5" cy="11.5" r="1.4" fill="white"/></svg>`
+}
+
+function renderTeamMemoryEntries(isAfter) {
+  if (!isAfter) {
+    return `<div class="dlg before-cramped" role="dialog" aria-label="团队设置">
+      <div class="dlg-head">
+        <h2 class="dlg-title">${gearIcon()} 团队设置</h2>
+        <button type="button" class="kit-icon-btn" aria-label="关闭">${closeIcon()}</button>
+      </div>
+      <div class="before-body">
+        <div class="tabs-underline">
+          <button type="button" aria-selected="false">隐私保护</button>
+          <button type="button" aria-selected="false">本地智能体</button>
+          <button type="button" aria-selected="true">团队记忆</button>
+        </div>
+        <div class="tabs-pill">
+          <button type="button" aria-selected="false">摘要</button>
+          <button type="button" aria-selected="true">条目 1</button>
+          <button type="button" aria-selected="false">变更</button>
+          <button type="button" aria-selected="false">配置</button>
+        </div>
+        <div class="kit-search before-capped">${searchIcon()} <span>筛选记忆条目…</span></div>
+        <div class="row-between">
+          <button type="button" class="kit-select-btn" style="flex:1"><span>主 bot 记忆</span><span>▾</span></button>
+          <button type="button" class="kit-btn xs outline">立即整理</button>
+        </div>
+        <input class="kit-input" value="" placeholder="输入一条待保存的记忆…" />
+        <div class="row-inline">
+          <input class="kit-input" style="flex:1" placeholder="主题名（选填）" />
+          <button type="button" class="kit-btn sm primary">+ 保存条目</button>
+        </div>
+        <div class="before-scope-card">
+          <div class="row-between"><strong>主 bot 记忆</strong><span class="kit-badge">0 / 8000</span></div>
+          <span class="meta-txt">当前范围内暂无条目</span>
+        </div>
+        <div class="before-scope-card">
+          <div class="row-between"><strong>团队共享</strong><span class="kit-badge">140 / 4000</span></div>
+          <span class="meta-txt">所有 Bot 会话均可读取</span>
+          <div class="before-entry-row">
+            <div>发布前必须统一核对字幕与封面文案规格。</div>
+            <div class="meta-txt">2026-12-06 由 主助理 写入</div>
+          </div>
+        </div>
+        <div class="ask-bar">
+          <input class="kit-input" placeholder="提问或下达记忆调整指令…" />
+          <button type="button" class="kit-btn sm primary">发送</button>
+        </div>
+      </div>
+      <div class="dlg-foot">
+        <button type="button" class="kit-btn sm primary">关闭</button>
+      </div>
+    </div>`
+  }
+
+  return `<div class="dlg after-settings" role="dialog" aria-label="团队设置">
+    <div class="dlg-head">
+      <h2 class="dlg-title">${gearIcon()} 团队设置</h2>
+      <button type="button" class="kit-icon-btn" aria-label="关闭">${closeIcon()}</button>
+    </div>
+    <div class="after-pinned-tabs">
+      <div class="tabs-underline">
+        <button type="button" aria-selected="false">隐私保护</button>
+        <button type="button" aria-selected="false">本地智能体</button>
+        <button type="button" aria-selected="true">团队记忆</button>
+      </div>
+    </div>
+    <div class="after-scroll-pane">
+      <div class="row-between">
+        <div class="tabs-pill">
+          <button type="button" aria-selected="false">摘要</button>
+          <button type="button" aria-selected="true">条目 <span class="kit-badge" style="height:15px;padding:0 5px">2</span></button>
+          <button type="button" aria-selected="false">变更</button>
+          <button type="button" aria-selected="false">配置</button>
+        </div>
+      </div>
+      <div class="after-mem-toolbar">
+        <div class="kit-search after-stretch">${searchIcon()} <span>筛选记忆条目…</span></div>
+        <button type="button" class="kit-btn sm outline">立即整理</button>
+      </div>
+      <div class="after-composer">
+        <input class="kit-input" placeholder="输入一条待保存的记忆…" />
+        <div class="after-composer-row">
+          <input class="kit-input" style="flex:1 1 180px" placeholder="主题名（选填）" />
+          <button type="button" class="kit-btn sm primary">+ 保存条目</button>
+        </div>
+      </div>
+      <section style="display:grid;gap:8px">
+        <div class="after-scope-head">
+          <div class="row-inline">
+            <strong>团队共享</strong>
+            <span class="meta-txt">所有 Bot 会话均可读取</span>
+          </div>
+          <span class="kit-badge">140 / 4000</span>
+        </div>
+        <ul class="after-mem-list">
+          <li class="after-mem-row">
+            <div>发布前必须统一核对字幕与封面文案规格。</div>
+            <div class="row-between">
+              <div class="row-inline"><span class="kit-badge brand">已置顶</span><span class="meta-txt">2026-12-06 由 主助理 写入</span></div>
+              <div class="row-inline"><button type="button" class="kit-btn xs ghost">按需加载</button><button type="button" class="kit-btn xs ghost">编辑</button></div>
+            </div>
+          </li>
+          <li class="after-mem-row">
+            <div>社媒发布前先经过合规与事实核查 Bot 复核。</div>
+            <div class="row-between">
+              <div class="row-inline"><span class="meta-txt">2026-12-05 由你写入</span></div>
+              <div class="row-inline"><button type="button" class="kit-btn xs ghost">常驻加载</button><button type="button" class="kit-btn xs ghost">编辑</button></div>
+            </div>
+          </li>
+        </ul>
+      </section>
+      <div class="ask-bar">
+        <input class="kit-input" placeholder="提问或下达记忆调整指令…" />
+        <button type="button" class="kit-btn sm outline">发送</button>
+      </div>
+    </div>
+  </div>`
+}
+
+function renderTeamMemoryConfig(isAfter) {
+  if (!isAfter) {
+    return `<div class="dlg before-cramped" role="dialog" aria-label="团队设置">
+      <div class="dlg-head"><h2 class="dlg-title">${gearIcon()} 团队设置</h2><button type="button" class="kit-icon-btn">${closeIcon()}</button></div>
+      <div class="before-body">
+        <div class="tabs-underline"><button type="button">隐私保护</button><button type="button">本地智能体</button><button type="button" aria-selected="true">团队记忆</button></div>
+        <div class="tabs-pill"><button type="button">摘要</button><button type="button">条目</button><button type="button">变更</button><button type="button" aria-selected="true">配置</button></div>
+        <div class="before-scope-card">
+          <div class="field-block"><span class="field-label">个人记忆上限（字符）</span><input class="kit-input" value="8000"/></div>
+          <div class="field-block"><span class="field-label">群聊记忆上限（字符）</span><input class="kit-input" value="12000"/></div>
+          <div class="field-block"><span class="field-label">团队记忆上限（字符）</span><input class="kit-input" value="4000"/></div>
+          <div style="display:flex;justify-content:flex-end"><button type="button" class="kit-btn sm primary">保存配置</button></div>
+        </div>
+      </div>
+      <div class="dlg-foot"><button type="button" class="kit-btn sm primary">关闭</button></div>
+    </div>`
+  }
+  return `<div class="dlg after-settings" role="dialog" aria-label="团队设置">
+    <div class="dlg-head"><h2 class="dlg-title">${gearIcon()} 团队设置</h2><button type="button" class="kit-icon-btn">${closeIcon()}</button></div>
+    <div class="after-pinned-tabs"><div class="tabs-underline"><button type="button">隐私保护</button><button type="button">本地智能体</button><button type="button" aria-selected="true">团队记忆</button></div></div>
+    <div class="after-scroll-pane">
+      <div class="tabs-pill"><button type="button">摘要</button><button type="button">条目</button><button type="button">变更</button><button type="button" aria-selected="true">配置</button></div>
+      <div class="inset-card">
+        <div class="row-between">
+          <div><strong>自动召回相关记忆</strong><div class="meta-txt">每轮对话前自动检索并注入最相关的记忆条目。</div></div>
+          <span class="kit-badge success">已开启</span>
+        </div>
+      </div>
+      <div class="inset-card">
+        <div class="field-grid-3">
+          <div class="field-block"><span class="field-label">个人上限</span><input class="kit-input" value="8000"/></div>
+          <div class="field-block"><span class="field-label">群聊上限</span><input class="kit-input" value="12000"/></div>
+          <div class="field-block"><span class="field-label">团队上限</span><input class="kit-input" value="4000"/></div>
+        </div>
+        <div style="display:flex;justify-content:flex-end"><button type="button" class="kit-btn sm primary">保存配置</button></div>
+      </div>
+    </div>
+  </div>`
+}
+
+function renderTeamPrivacy(isAfter) {
+  if (!isAfter) {
+    return `<div class="dlg before-cramped" role="dialog" aria-label="团队设置">
+      <div class="dlg-head"><h2 class="dlg-title">${gearIcon()} 团队设置</h2><button type="button" class="kit-icon-btn">${closeIcon()}</button></div>
+      <div class="before-body">
+        <div class="tabs-underline"><button type="button" aria-selected="true">隐私保护</button><button type="button">本地智能体</button><button type="button">团队记忆</button></div>
+        <p class="meta-txt" style="margin:0">查看已删除隐私 Bot 的目录保护记录，按需二次确认解除。</p>
+        <hr style="border:0;border-top:1px solid var(--dsw-alias-border-l1);margin:0"/>
+        <div class="row-between"><strong>隐私保护</strong><span class="kit-badge warn">1</span></div>
+        <div class="warn-card">
+          <strong>解除「法务审校」目录保护？</strong>
+          <div class="meta-txt">/workspace/legal-vault</div>
+          <div class="row-inline" style="justify-content:flex-end"><button type="button" class="kit-btn sm outline">取消</button><button type="button" class="kit-btn sm danger">确认解除</button></div>
+        </div>
+        <div class="before-scope-card">
+          <div class="row-between"><strong>法务审校</strong><button type="button" class="kit-btn xs outline">解除保护</button></div>
+          <div class="meta-txt">/workspace/legal-vault</div>
+        </div>
+      </div>
+      <div class="dlg-foot"><button type="button" class="kit-btn sm primary">关闭</button></div>
+    </div>`
+  }
+  return `<div class="dlg after-settings" role="dialog" aria-label="团队设置">
+    <div class="dlg-head"><h2 class="dlg-title">${gearIcon()} 团队设置</h2><button type="button" class="kit-icon-btn">${closeIcon()}</button></div>
+    <div class="after-pinned-tabs"><div class="tabs-underline"><button type="button" aria-selected="true">隐私保护 <span class="kit-badge warn" style="height:16px;padding:0 5px">1</span></button><button type="button">本地智能体</button><button type="button">团队记忆</button></div></div>
+    <div class="after-scroll-pane">
+      <div class="warn-card">
+        <strong>解除「法务审校」目录保护？</strong>
+        <div class="meta-txt">/workspace/legal-vault</div>
+        <div class="meta-txt">原磁盘文件不会被删除。解除后其他 Bot 将恢复访问该目录及关联历史记忆。</div>
+        <div class="row-inline" style="justify-content:flex-end"><button type="button" class="kit-btn sm outline">取消</button><button type="button" class="kit-btn sm danger">确认解除</button></div>
+      </div>
+      <div class="inset-card">
+        <div class="row-between">
+          <div><strong>法务审校</strong><div class="meta-txt">/workspace/legal-vault</div></div>
+          <button type="button" class="kit-btn sm outline">解除保护</button>
+        </div>
+      </div>
+    </div>
+  </div>`
+}
+
+function renderTeamLocal(isAfter) {
+  if (!isAfter) {
+    return `<div class="dlg before-cramped" role="dialog" aria-label="团队设置">
+      <div class="dlg-head"><h2 class="dlg-title">${gearIcon()} 团队设置</h2><button type="button" class="kit-icon-btn">${closeIcon()}</button></div>
+      <div class="before-body">
+        <div class="tabs-underline"><button type="button">隐私保护</button><button type="button" aria-selected="true">本地智能体</button><button type="button">团队记忆</button></div>
+        <div class="row-between"><strong>可用本地 CLI</strong><button type="button" class="kit-btn xs outline">刷新检测</button></div>
+        <div class="before-scope-card"><div class="row-between"><strong>Claude Code</strong><span class="kit-badge success">可用</span></div><span class="meta-txt">claude</span></div>
+        <div class="inset-card">
+          <div class="field-block"><span class="field-label">基础 CLI</span><button class="kit-select-btn"><span>Codex CLI</span><span>▾</span></button></div>
+          <div class="field-block"><span class="field-label">Profile 名称</span><input class="kit-input" placeholder="名称（例如 work）"/></div>
+          <div style="display:flex;justify-content:flex-end"><button type="button" class="kit-btn sm outline">+ 新建 Profile</button></div>
+        </div>
+      </div>
+      <div class="dlg-foot"><button type="button" class="kit-btn sm primary">关闭</button></div>
+    </div>`
+  }
+  return `<div class="dlg after-settings" role="dialog" aria-label="团队设置">
+    <div class="dlg-head"><h2 class="dlg-title">${gearIcon()} 团队设置</h2><button type="button" class="kit-icon-btn">${closeIcon()}</button></div>
+    <div class="after-pinned-tabs"><div class="tabs-underline"><button type="button">隐私保护</button><button type="button" aria-selected="true">本地智能体</button><button type="button">团队记忆</button></div></div>
+    <div class="after-scroll-pane">
+      <div class="row-between"><strong>可用本地 CLI</strong><div class="row-inline"><button type="button" class="kit-btn xs ghost">显示全部 (3)</button><button type="button" class="kit-btn xs outline">刷新检测</button></div></div>
+      <div class="inset-card">
+        <div class="row-between">
+          <div class="row-inline"><strong>Claude Code</strong><span class="kit-badge success">可用</span><span class="kit-badge brand">已登录</span></div>
+          <button type="button" class="kit-btn xs outline">复制登录命令</button>
+        </div>
+      </div>
+      <div class="row-between"><strong>隔离 Profile</strong><span class="kit-badge">1</span></div>
+      <div class="inset-card">
+        <div class="field-grid-2">
+          <button type="button" class="kit-select-btn"><span>Codex CLI</span><span>▾</span></button>
+          <input class="kit-input" placeholder="名称（例如 work）"/>
+        </div>
+        <input class="kit-input" placeholder="可选独立目录路径"/>
+        <div style="display:flex;justify-content:flex-end"><button type="button" class="kit-btn sm outline">+ 新建 Profile</button></div>
+      </div>
+    </div>
+  </div>`
+}
+
+function renderBotForm(isAfter) {
+  const swatches = SWATCHES.map((c, idx) => `<span class="swatch ${idx === 0 ? 'active' : ''}" style="background:${c}"></span>`).join('')
+  const tiles = SWATCHES.slice(0, 8).map((c, idx) => `<div class="avatar-tile ${idx === 0 ? 'active' : ''}">${miniBotSvg(c)}</div>`).join('')
+  if (!isAfter) {
+    return `<div class="dlg before-cramped" role="dialog" aria-label="新建 Bot">
+      <div class="dlg-head"><h2 class="dlg-title">新建 Bot</h2><button type="button" class="kit-icon-btn">${closeIcon()}</button></div>
+      <div class="before-body">
+        <div class="field-block"><span class="field-label">Bot 名称</span><input class="kit-input" placeholder="输入 Bot 名称"/></div>
+        <div class="field-block"><span class="field-label">角色短标</span><input class="kit-input" placeholder="例如 主编、编导"/></div>
+        <div class="field-block"><span class="field-label">头像</span><div class="avatar-grid">${tiles}</div></div>
+        <div class="field-block"><span class="field-label">主题色</span><div class="swatches">${swatches}</div></div>
+        <div class="field-block"><span class="field-label">角色指令</span><textarea class="kit-textarea" placeholder="说明职责分工…"></textarea></div>
+      </div>
+      <div class="dlg-foot">
+        <button type="button" class="kit-btn secondary">取消</button>
+        <button type="button" class="kit-btn primary">新建 Bot</button>
+      </div>
+    </div>`
+  }
+  return `<div class="dlg after-form" role="dialog" aria-label="新建 Bot">
+    <div class="dlg-head"><h2 class="dlg-title">新建 Bot</h2><button type="button" class="kit-icon-btn">${closeIcon()}</button></div>
+    <div class="after-form-body">
+      <div class="field-grid-2">
+        <div class="field-block"><span class="field-label">Bot 名称</span><input class="kit-input" placeholder="输入 Bot 名称"/></div>
+        <div class="field-block"><span class="field-label">角色短标</span><input class="kit-input" placeholder="例如 主编、编导"/></div>
+      </div>
+      <div class="field-block"><span class="field-label">头像</span><div class="avatar-grid">${tiles}</div></div>
+      <div class="field-block"><span class="field-label">主题色</span><div class="swatches">${swatches}</div></div>
+      <div class="field-block"><span class="field-label">工作目录</span><button type="button" class="kit-select-btn"><span>社媒运营</span><span>▾</span></button></div>
+      <div class="field-block"><span class="field-label">角色指令</span><textarea class="kit-textarea" placeholder="说明职责分工、输出标准或协作边界"></textarea></div>
+    </div>
+    <div class="dlg-foot">
+      <button type="button" class="kit-btn outline">取消</button>
+      <button type="button" class="kit-btn primary">新建 Bot</button>
+    </div>
+  </div>`
+}
+
+function renderGroupForm(isAfter) {
+  if (!isAfter) {
+    return `<div class="dlg before-cramped" role="dialog" aria-label="新建群聊">
+      <div class="dlg-head"><h2 class="dlg-title">新建群聊</h2><button type="button" class="kit-icon-btn">${closeIcon()}</button></div>
+      <div class="before-body">
+        <div class="field-block"><span class="field-label">群名称</span><input class="kit-input" placeholder="留空则按成员自动命名"/></div>
+        <div class="field-block"><span class="field-label">回复策略</span><button class="kit-select-btn"><span>全员并行</span><span>▾</span></button></div>
+        <div class="field-block"><span class="field-label">群管理员</span><button class="kit-select-btn"><span>主助理</span><span>▾</span></button></div>
+        <div class="field-block"><span class="field-label">权限预设</span><button class="kit-select-btn"><span>跟随默认权限</span><span>▾</span></button></div>
+        <div class="field-block"><span class="field-label">所属分组</span><button class="kit-select-btn"><span>未分组</span><span>▾</span></button></div>
+      </div>
+      <div class="dlg-foot">
+        <button type="button" class="kit-btn secondary">取消</button>
+        <button type="button" class="kit-btn primary">新建群聊</button>
+      </div>
+    </div>`
+  }
+  return `<div class="dlg after-form" role="dialog" aria-label="新建群聊">
+    <div class="dlg-head"><h2 class="dlg-title">新建群聊</h2><button type="button" class="kit-icon-btn">${closeIcon()}</button></div>
+    <div class="after-form-body">
+      <div class="field-block"><span class="field-label">群名称</span><input class="kit-input" placeholder="留空则按成员自动命名"/></div>
+      <div class="field-grid-2">
+        <div class="field-block"><span class="field-label">回复策略</span><button class="kit-select-btn"><span>全员并行</span><span>▾</span></button></div>
+        <div class="field-block"><span class="field-label">群管理员</span><button class="kit-select-btn"><span>主助理</span><span>▾</span></button></div>
+        <div class="field-block"><span class="field-label">权限预设</span><button class="kit-select-btn"><span>跟随默认权限</span><span>▾</span></button></div>
+        <div class="field-block"><span class="field-label">所属分组</span><button class="kit-select-btn"><span>未分组</span><span>▾</span></button></div>
+      </div>
+      <div class="field-block"><span class="field-label">群公告</span><textarea class="kit-textarea" placeholder="置顶给全员看的规则、目标或背景说明（选填）"></textarea></div>
+    </div>
+    <div class="dlg-foot">
+      <button type="button" class="kit-btn outline">取消</button>
+      <button type="button" class="kit-btn primary">新建群聊</button>
+    </div>
+  </div>`
+}
+
+function renderTaskReport(isAfter) {
+  return `<div class="dlg ${isAfter ? 'after-report' : 'before-cramped'}" role="dialog" aria-label="脚本拆解">
+    <div class="dlg-head"><h2 class="dlg-title">脚本拆解</h2><button type="button" class="kit-icon-btn">${closeIcon()}</button></div>
+    <div class="after-form-body">
+      <div class="row-inline"><span class="kit-badge success">执行中</span><span class="meta-txt">已加载 420 / 420 字符</span></div>
+      <div class="inset-card" style="font-family: ui-monospace, monospace; font-size: 12px">1. 完成竞品拆解<br/>2. 输出首版脚本草稿<br/>3. 核验镜头切换与旁白时长</div>
+    </div>
+    <div class="dlg-foot">
+      <button type="button" class="kit-btn sm outline">加载更多</button>
+      <button type="button" class="kit-btn sm ${isAfter ? 'outline' : 'primary'}">关闭</button>
+    </div>
+  </div>`
+}
+
+function screenHtml(isAfter) {
+  if (STATE.screen === 'team-memory-entries') return renderTeamMemoryEntries(isAfter)
+  if (STATE.screen === 'team-memory-config') return renderTeamMemoryConfig(isAfter)
+  if (STATE.screen === 'team-privacy') return renderTeamPrivacy(isAfter)
+  if (STATE.screen === 'team-local') return renderTeamLocal(isAfter)
+  if (STATE.screen === 'bot-form') return renderBotForm(isAfter)
+  if (STATE.screen === 'group-form') return renderGroupForm(isAfter)
+  return renderTaskReport(isAfter)
+}
+
+function render() {
+  document.documentElement.dataset.theme = STATE.theme
+  document.querySelectorAll('[data-ctrl]').forEach(btn => {
+    btn.setAttribute('aria-pressed', String(STATE[btn.dataset.ctrl] === btn.dataset.val))
+  })
+  document.querySelectorAll('[data-screen]').forEach(btn => {
+    btn.setAttribute('aria-pressed', String(STATE.screen === btn.dataset.screen))
+  })
+
+  const root = document.getElementById('compareRoot')
+  root.dataset.mode = STATE.mode
+  const frames = []
+  if (STATE.mode === 'split' || STATE.mode === 'before') {
+    frames.push(`<div class="viewport-frame" data-width="${STATE.width}">
+      <div class="frame-label"><span><strong>改造前（Before）</strong></span><span>Modal.module.css 覆盖宽度为 380px / 堆叠卡片</span></div>
+      <div class="canvas-backdrop"><div class="canvas-mask"></div>${screenHtml(false)}</div>
+    </div>`)
+  }
+  if (STATE.mode === 'split' || STATE.mode === 'after') {
+    frames.push(`<div class="viewport-frame" data-width="${STATE.width}">
+      <div class="frame-label"><span><strong>改造后（After）</strong></span><span>统一 560 / 680px 宽度 / 单主按钮 / 团队作用域</span></div>
+      <div class="canvas-backdrop"><div class="canvas-mask"></div>${screenHtml(true)}</div>
+    </div>`)
+  }
+  root.innerHTML = frames.join('')
+
+  document.getElementById('calloutRoot').innerHTML = [
+    ['1. 底座宽度与无头间距修复', 'dsh-ui-kit Dialog.module.css 提升双类选择器权重，修复宿主 380px 覆盖与 titleIcon 弹窗底部双倍留白；SearchField .stretch 解除 max-width: 260px 限制。'],
+    ['2. 团队设置 680px 固定顶栏与去重', 'TeamSettingsDialog 升级 680px 宽与固定标签条，移除底部突兀白色「关闭」主按钮以及「隐私保护」重复说明与分隔线。'],
+    ['3. 团队记忆严格隔离 teamOnly', '团队设置「团队记忆」仅显示与写入团队共享记忆，不再混入某个 Bot 的个人记忆；拍扁框套框、统一工具栏与单主按钮层级。'],
+    ['4. 同族表单与报告弹窗一致化', 'BotFormModal / GroupFormModal 升至 560px 恢复双列与单排头像色板，SectionFormModal / CreateDialog 统一走 footer，报告弹窗「关闭」降为 outline。'],
+  ].map(([k, v]) => `<div class="callout-item"><strong>${k}</strong>${v}</div>`).join('')
+}
+
+document.addEventListener('click', e => {
+  const ctrl = e.target.closest('[data-ctrl]')
+  if (ctrl) {
+    STATE[ctrl.dataset.ctrl] = ctrl.dataset.val
+    render()
+    return
+  }
+  const scr = e.target.closest('[data-screen]')
+  if (scr) {
+    STATE.screen = scr.dataset.screen
+    render()
+  }
+})
+
+render()
+</script>
+</body>
+</html>

@@ -413,12 +413,13 @@ export function BotFormModal({
   return <ModalDialog
     open={open}
     size="md"
+    className="omx-bot-form-dialog"
     title={t(isEdit ? 'editBot' : 'createBot')}
     titleIcon={<IconAgentPresetOutlineRegular size={16} />}
     onClose={close}
     closeLabel={t('close')}
     footer={<div className="omx-bot-form-actions">
-      <Button disabled={busy} onClick={close}>{t('cancel')}</Button>
+      <Button variant="outline" disabled={busy} onClick={close}>{t('cancel')}</Button>
       <Button type="submit" form={formId} variant="primary" disabled={!canSave} loading={busy}>
         {t(isEdit ? 'save' : 'createBot')}
       </Button>
@@ -744,14 +745,27 @@ export function DeleteBotConfirmModal({ open, bot, run, t, onClose, onDeleted })
 
 export function SectionFormModal({ open = true, mode = 'create', section, run, t, onClose, onSaved }) {
   const isRename = mode === 'rename' && Boolean(section)
+  const formId = useId()
   const [name, setName] = useState(isRename ? (section.name ?? '') : '')
   const [color, setColor] = useState(isRename ? (section.color ?? 'blue') : 'blue')
   const { busy, error, dismissError, submit } = useBotCommand(run)
   const canSave = name.trim() !== ''
   const close = () => { if (!busy) onClose() }
 
-  return <ModalDialog open={open} size="sm" title={t(isRename ? 'renameSection' : 'createSection')} onClose={close} closeLabel={t('close')}>
-    <form className="omx-bot-form" onSubmit={event => {
+  return <ModalDialog
+    open={open}
+    size="sm"
+    title={t(isRename ? 'renameSection' : 'createSection')}
+    onClose={close}
+    closeLabel={t('close')}
+    footer={<div className="omx-bot-form-actions">
+      <Button variant="outline" disabled={busy} onClick={close}>{t('cancel')}</Button>
+      <Button type="submit" form={formId} variant="primary" disabled={!canSave} loading={busy}>
+        {t(isRename ? 'save' : 'createSection')}
+      </Button>
+    </div>}
+  >
+    <form id={formId} className="omx-bot-form" onSubmit={event => {
       event.preventDefault()
       if (!canSave) return
       void submit({
@@ -789,17 +803,12 @@ export function SectionFormModal({ open = true, mode = 'create', section, run, t
         </div>
       </div>
       <CommandError t={t} code={error} dismiss={dismissError} />
-      <div className="omx-bot-form-actions">
-        <Button disabled={busy} onClick={close}>{t('cancel')}</Button>
-        <Button type="submit" variant="primary" disabled={!canSave} loading={busy}>
-          {t(isRename ? 'save' : 'createSection')}
-        </Button>
-      </div>
     </form>
   </ModalDialog>
 }
 
 export function CreateDialog({ target, t, hasAnyBot = false, bots = [], rooms = [], workspaces = [], sections = [], readCatalogs, run, onClose, onCreated }) {
+  const formId = useId()
   const [name, setName] = useState('')
   const [brief, setBrief] = useState('')
   const { busy, error, dismissError, submit } = useBotCommand(run)
@@ -823,8 +832,18 @@ export function CreateDialog({ target, t, hasAnyBot = false, bots = [], rooms = 
 
   const canCreate = name.trim() !== ''
   const close = () => { if (!busy) onClose() }
-  return <ModalDialog open size="sm" title={t('createTask')} onClose={close} closeLabel={t('close')}>
-    <form className="omx-bot-form" onSubmit={event => {
+  return <ModalDialog
+    open
+    size="sm"
+    title={t('createTask')}
+    onClose={close}
+    closeLabel={t('close')}
+    footer={<div className="omx-bot-form-actions">
+      <Button variant="outline" disabled={busy} onClick={close}>{t('cancel')}</Button>
+      <Button type="submit" form={formId} variant="primary" disabled={!canCreate} loading={busy}>{t('createTask')}</Button>
+    </div>}
+  >
+    <form id={formId} className="omx-bot-form" onSubmit={event => {
       event.preventDefault()
       if (!canCreate) return
       const value = name.trim()
@@ -840,10 +859,6 @@ export function CreateDialog({ target, t, hasAnyBot = false, bots = [], rooms = 
         <textarea value={brief} maxLength={6000} disabled={busy} onChange={event => setBrief(event.target.value)} />
       </label>
       <CommandError t={t} code={error} dismiss={dismissError} />
-      <div className="omx-bot-form-actions">
-        <Button disabled={busy} onClick={close}>{t('cancel')}</Button>
-        <Button type="submit" variant="primary" disabled={!canCreate} loading={busy}>{t('createTask')}</Button>
-      </div>
     </form>
   </ModalDialog>
 }
@@ -913,7 +928,7 @@ export function TaskReportModal({ open, task, botId, readTaskReport, t, onClose 
       {hasMore && <Button size="sm" variant="outline" loading={loadingMore} onClick={handleLoadMore}>
         {t('loadMoreReport')}
       </Button>}
-      <Button size="sm" variant="primary" onClick={onClose}>{t('close')}</Button>
+      <Button size="sm" variant="outline" onClick={onClose}>{t('close')}</Button>
     </div>}
   >
     <div className="omx-report-body">
@@ -1081,12 +1096,13 @@ export function GroupFormModal({
   return <ModalDialog
     open={open}
     size="md"
+    className="omx-bot-form-dialog"
     title={t(isEdit ? 'editGroup' : 'createGroup')}
     titleIcon={<IconUsersOutlineRegular size={16} />}
     onClose={close}
     closeLabel={t('close')}
     footer={<div className="omx-bot-form-actions">
-      <Button disabled={busy} onClick={close}>{t('cancel')}</Button>
+      <Button variant="outline" disabled={busy} onClick={close}>{t('cancel')}</Button>
       <Button type="submit" form={formId} variant="primary" disabled={!canSave} loading={busy}>
         {t(isEdit ? 'save' : 'createGroup')}
       </Button>

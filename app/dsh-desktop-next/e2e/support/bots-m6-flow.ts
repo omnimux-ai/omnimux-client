@@ -332,7 +332,7 @@ export async function runBotsM6ParityFlow(
   assert.ok(createdCustom, 'Created FakeACP custom entry must appear in snapshot')
 
   await assertNoMiddleDotsInContainers(session.page, '[role="dialog"]')
-  await teamDialog.locator('button', { hasText: /^(?:关闭|Close)$/iu }).first().click()
+  await teamDialog.locator('button[aria-label="关闭"], button[aria-label="Close"]').first().click()
   await teamDialog.waitFor({ state: 'hidden', timeout: 10_000 })
 
   // Verify `plugins.detail.section` renders LocalAgentsPanel inside omnimux-bots bundle detail page.
@@ -452,12 +452,17 @@ export async function runBotsM6ParityFlow(
 
   for (const theme of ['light', 'dark'] as const) {
     await inspectOverlayAndLayout(session.page, theme === 'dark', { width: 1440, height: 900 })
+    const desktopRect = await deepDialog.evaluate(el => {
+      const r = el.getBoundingClientRect()
+      return { width: r.width, left: r.left, right: r.right }
+    })
+    assert.ok(desktopRect.width >= 600, `Expected LocalAgents TeamSettingsDialog desktop width >= 600px, got ${JSON.stringify(desktopRect)}`)
     await assertIconSpriteHealthy(session.page, '[role="dialog"]')
     await assertNoMiddleDotsInContainers(session.page, '[role="dialog"]')
     await recordStep(
       `m6-local-agents-${theme}-1440`,
       `Inspect TeamSettingsDialog Local Agents tab at 1440x900 (${theme} theme)`,
-      `Local Agents modal rendered cleanly in ${theme} theme with healthy ICON_SYMBOLS and 0 middle dots`,
+      `Local Agents modal (${Math.round(desktopRect.width)}px) rendered cleanly in ${theme} theme with healthy ICON_SYMBOLS and 0 middle dots`,
     )
   }
 
@@ -475,7 +480,7 @@ export async function runBotsM6ParityFlow(
     `Dialog fits cleanly (${narrowRect.left}..${narrowRect.right}), scrollWidth=${narrowRect.scrollWidth} <= 390, 0 middle dots`,
   )
   await inspectOverlayAndLayout(session.page, false, { width: 1440, height: 900 })
-  await deepDialog.locator('button', { hasText: /^(?:关闭|Close)$/iu }).first().click()
+  await deepDialog.locator('button[aria-label="关闭"], button[aria-label="Close"]').first().click()
   await deepDialog.waitFor({ state: 'hidden', timeout: 10_000 })
 
   // ── 3. Live local CLI turn: Loopback MCP team tool + omnimux_bot_approve_cli_action user approval + Codex private turn ──
@@ -542,7 +547,7 @@ export async function runBotsM6ParityFlow(
     await confirmModal.waitFor({ state: 'hidden', timeout: 10_000 })
     await teamAgentsDialog.locator(`text=${removedPattern}`).first().waitFor({ state: 'hidden', timeout: 10_000 })
   }
-  await teamAgentsDialog.locator('button', { hasText: /^(?:关闭|Close)$/iu }).first().click()
+  await teamAgentsDialog.locator('button[aria-label="关闭"], button[aria-label="Close"]').first().click()
   await teamAgentsDialog.waitFor({ state: 'hidden', timeout: 10_000 })
 
   await recordStep(
