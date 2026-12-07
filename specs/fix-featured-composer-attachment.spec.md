@@ -39,3 +39,30 @@
 - 属性用例：`plugins/plugins/omnimux-assets/src/asset-hub/featured-card-click.e2e.test.js`
 - 撤回后失败：撤回 `asset-hub-data.js`、`controller.js` 与 `AssetHubPanel.jsx` 核心修复后运行 `node --test plugins/plugins/omnimux-assets/src/asset-hub/featured-card-click.e2e.test.js plugins/plugins/omnimux-assets/src/asset-hub/asset-hub.test.js`，`featured-card-click.e2e.test.js` 3 项端到端全部失败（`revealEvents.length` / 附件数量断言 `0 !== 1`），`asset-hub.test.js` 中 `T09`（`Cannot read properties of null (reading 'sourcePlugin')`）与 `T10`（`0 !== 1`）失败。
 - 恢复后通过：恢复核心修复后同一命令中 `featured-card-click.e2e.test.js` 3 项与 `asset-hub.test.js` 12 项（共 15 项）全部通过（pass 15, fail 0, exit 0）。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux-assets/src/asset-hub/asset-hub.test.js` :: `T09: 六路数据归一化、Click-to-Attach 载荷与路由适配（Issue #2636 / Spec 5.5）`
+  - 原断言：期望 `adaptCardToAttachmentPayload({ id: 'tmpl-demo', lane: 'featured', ... })` 与 `createComposerAddController().pickCard('featured', ...)` 均返回 `null` / `added: 0`（仅当纯文本提示词处理）。
+  - 必须改的理由：Issue #744 修复目标要求「精选（`featured`）」卡片点击后在输入框顶部附件托盘生成真实封面缩略图附件并携带模板上下文，而非仅插入文本；与此同时保留 `skills` 仍为非物理附件（返回 `null` / `promptOnly: true`）。
+  - 新期望与证据：`adaptCardToAttachmentPayload` 对 `featured` 返回 `sourcePlugin: 'omnimux'`、`kind: 'inspiration'`、`extension: 'TPL'` 的完整 `AttachmentPayload`；`skills` 仍严格断言 `null` 与 `promptOnly: true`。本地 `node --test plugins/plugins/omnimux-assets/src/asset-hub/asset-hub.test.js` 12 项全部通过。
+
+- `plugins/plugins/omnimux-assets/src/asset-hub/asset-hub.test.js` :: `T10: 审秋毫 14 项审查缺陷（6 High + 8 Medium）闭环防护验证`
+  - 原断言：期望 `pickCard('featured', ...)` 保持 `{ added: 0, promptOnly: true }` 且只调用 `onPrompt` 不入队物理附件。
+  - 必须改的理由：随 Issue #744 统一 `featured` 主路径与加号菜单兄弟入口（`controller.js`），点击或选取精选卡片时应同时挂入物理附件与写入提示词，仅 `skills` 维持 `added: 0, promptOnly: true`。
+  - 新期望与证据：校验 `pickCard('featured', ...)` 返回 `{ added: 1, promptOnly: false }` 并将 `TPL` 载荷写入 `AttachmentStore`，同时继续断言 `skills` 返回 `{ added: 0, promptOnly: true }`。本地 `asset-hub.test.js` 与 `featured-attachment.test.js` 全部通过。
+
+- `plugins/plugins/omnimux-assets/src/asset-hub/featured-card-click.e2e.test.js` :: `E2E: 非空白活跃对话中点击「精选」应用卡与模板卡写入提示词、同步勾选态、支持反选并聚焦真实编辑器`
+  - 原断言：旧版用例名与断言仅覆盖文本事件派发与勾选态，未挂载真实 `AttachmentTray` 组件验证缩略图 DOM 与托盘反选。
+  - 必须改的理由：随 Issue #744 将端到端测试升级为挂载真实 `AttachmentTray`（含 `dsh-ui-kit`）与 `AttachmentSubmitBridge`，校验从点击卡片到托盘渲染、提示词写入及双向撤回的完整交互，用例名称同步更新以反映新覆盖契约。
+  - 新期望与证据：重构升级为 `E2E: 非空白活跃对话中点击「精选」应用卡与模板卡挂入输入框附件托盘、写入提示词并支持双向取消同步`，覆盖 `.omx-att-card--media` 渲染、`omnimux:attachments:reveal`、托盘 `×` 与再点卡片取消勾选，本地运行 3 项 E2E 全部通过。
+
+- `plugins/plugins/omnimux-assets/src/asset-hub/featured-card-click.e2e.test.js` :: `E2E: 兄弟路径「Skills」与「资产库」在非空白会话中均可点击写入并同步激活/附件状态`
+  - 原断言：旧版用例仅验证提示词同步，未覆盖 `Skills` 底部技能胶囊事件、`AttachmentTray` 零附件隔离及 8 项容量上限拦截。
+  - 必须改的理由：随 Issue #744 增强 `Skills` 技能胶囊同步（`requestSkillAttach` / `__omnimuxActiveSkill`）、`资产库` 托盘双向撤回及 8 项上限守卫验证，用例名称与断言同步升级。
+  - 新期望与证据：重构升级为 `E2E: 兄弟路径「Skills」同步底部技能胶囊、「资产库」双向撤回及精选 8 项上限拦截`，本地实跑通过。
+
+- `plugins/plugins/omnimux-assets/src/asset-hub/featured-card-click.e2e.test.js` :: `E2E: 空白对话双挂载不重复写入、全屏态选卡自动露出对话、无桥接时 fail-loud 且不虚标选中`
+  - 原断言：旧版用例聚焦空白态文本去重与无桥接保护，未同步检验双挂载下 `AttachmentTray` 附件去重及无 `requestSkillAttach` 桥接场景。
+  - 必须改的理由：随 Issue #744 在同一测试中补充空白对话附件去重、全屏态选卡同时露出托盘附件与 `Skills` 无桥接报错保护，用例名同步调整。
+  - 新期望与证据：重构升级为 `E2E: 空白对话双挂载不重复写入、全屏态选卡自动露出对话、无桥接与写保护场景`，本地实跑通过。
