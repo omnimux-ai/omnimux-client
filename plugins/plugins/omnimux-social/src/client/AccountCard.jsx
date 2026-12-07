@@ -149,6 +149,7 @@ export function AccountCard({
   const isBusy = busyId === account.id
   const personaLabel = formatPersonaLabel(account.profilePersona)
   const proxyKindLabel = account.proxyKind ? String(account.proxyKind).toUpperCase() : null
+  const effectiveMenuOpen = menuOpen && !isBusy
   const menuItems = buildAccountCardMenuItems({ account, t, isBusy })
 
   const handleMenuSelect = (itemId) => {
@@ -188,6 +189,7 @@ export function AccountCard({
       className="omnimux-social-card omnimux-social-card-interactive omnimux-social-acc-card"
       data-account-id={account.id}
       data-archived={account.status === 'archived' ? 'true' : undefined}
+      data-menu-open={effectiveMenuOpen ? 'true' : undefined}
       role="button"
       tabIndex={0}
       aria-label={account.handle}
@@ -321,17 +323,19 @@ export function AccountCard({
         </div>
 
         <div className="omnimux-social-acc-actions">
-          <Button
-            variant="secondary"
-            size="xs"
-            className="omnimux-social-acc-launch-btn"
-            disabled={isBusy || !account.profileId}
-            onClick={() => onLaunchBrowser(account)}
-          >
-            {t('openBrowser')}
-          </Button>
+          <span className="omnimux-social-acc-launch-wrap">
+            <Button
+              variant="secondary"
+              size="xs"
+              className="omnimux-social-acc-launch-btn"
+              disabled={isBusy || !account.profileId}
+              onClick={() => onLaunchBrowser(account)}
+            >
+              {t('openBrowser')}
+            </Button>
+          </span>
           <Menu
-            open={menuOpen && !isBusy}
+            open={effectiveMenuOpen}
             portal
             dense
             align="end"
@@ -349,7 +353,7 @@ export function AccountCard({
                 className="omnimux-social-acc-more-btn"
                 aria-label={t('accountMoreActions')}
                 aria-haspopup="menu"
-                aria-expanded={menuOpen}
+                aria-expanded={effectiveMenuOpen}
                 data-account-menu={account.id}
                 disabled={isBusy}
                 onClick={() => setMenuOpen((prev) => !prev)}

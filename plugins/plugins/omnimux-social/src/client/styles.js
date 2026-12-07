@@ -1280,6 +1280,25 @@ export const STYLES = `
   gap: 4px;
   flex-shrink: 0;
 }
+.omnimux-social-acc-launch-wrap {
+  display: inline-flex;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+.omnimux-social-acc-card:hover .omnimux-social-acc-launch-wrap,
+.omnimux-social-acc-card:focus-visible .omnimux-social-acc-launch-wrap,
+.omnimux-social-acc-card:has(:focus-visible) .omnimux-social-acc-launch-wrap,
+.omnimux-social-acc-card[data-menu-open="true"] .omnimux-social-acc-launch-wrap {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .omnimux-social-acc-launch-wrap {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
 .omnimux-social-acc-launch-btn {
   transition: border-color 120ms ease, background 120ms ease;
 }
