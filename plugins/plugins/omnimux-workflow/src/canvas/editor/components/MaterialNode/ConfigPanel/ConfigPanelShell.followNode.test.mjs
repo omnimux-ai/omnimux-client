@@ -95,8 +95,8 @@ describe('ConfigPanelShell follow-node restoration', () => {
       assert.equal(shell.dataset.placement, undefined);
       assert.equal(shell.style.top, 'calc(100% + 12px)');
       assert.equal(shell.style.left, '50%');
-      assert.equal(shell.style.width, '480px');
-      assert.equal(shell.style.marginLeft, '-240px');
+      assert.equal(shell.style.width, '600px');
+      assert.equal(shell.style.marginLeft, '-300px');
       assert.equal(shell.style.transformOrigin, 'top center');
       assert.equal(shell.style.transform, `scale(${inverseScaleForZoom(1)})`);
       assert.equal(shell.classList.contains('nodrag'), true);
@@ -168,6 +168,65 @@ describe('ConfigPanelShell follow-node restoration', () => {
         );
       });
       assert.equal(shell.style.transform, `scale(${inverseScaleForZoom(1.5)})`);
+    } finally {
+      flushSync(() => root.unmount());
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      globalThis.window = prevWindow;
+      globalThis.document = prevDocument;
+      dom.window.close();
+    }
+  });
+
+  it('clamps default 600px width on narrow viewports and restores on desktop resize', async () => {
+    const zoomRef = { current: 1 };
+    const ConfigPanelShell = await loadConfigPanelShell(zoomRef);
+    const dom = new JSDOM(
+      `<!doctype html><html><body>
+        <div class="wf-canvas-editor">
+          <div class="react-flow__node selected" id="owner"><div id="mount"></div></div>
+        </div>
+      </body></html>`,
+      { url: 'http://127.0.0.1/' },
+    );
+
+    const prevWindow = globalThis.window;
+    const prevDocument = globalThis.document;
+    globalThis.window = dom.window;
+    globalThis.document = dom.window.document;
+    Object.defineProperty(dom.window, 'innerWidth', { configurable: true, writable: true, value: 540 });
+
+    const ownerEl = dom.window.document.getElementById('owner');
+    const mountEl = dom.window.document.getElementById('mount');
+    const root = createRoot(mountEl);
+
+    try {
+      flushSync(() => {
+        root.render(
+          React.createElement(
+            ConfigPanelShell,
+            null,
+            React.createElement('div', null, 'Prompt body'),
+          ),
+        );
+      });
+
+      const shell = ownerEl.querySelector('.wf-panel-shell');
+      assert.equal(shell.style.width, '516px');
+      assert.equal(shell.style.marginLeft, '-258px');
+
+      dom.window.innerWidth = 390;
+      flushSync(() => {
+        dom.window.dispatchEvent(new dom.window.Event('resize'));
+      });
+      assert.equal(shell.style.width, '366px');
+      assert.equal(shell.style.marginLeft, '-183px');
+
+      dom.window.innerWidth = 1280;
+      flushSync(() => {
+        dom.window.dispatchEvent(new dom.window.Event('resize'));
+      });
+      assert.equal(shell.style.width, '600px');
+      assert.equal(shell.style.marginLeft, '-300px');
     } finally {
       flushSync(() => root.unmount());
       await new Promise((resolve) => setTimeout(resolve, 20));

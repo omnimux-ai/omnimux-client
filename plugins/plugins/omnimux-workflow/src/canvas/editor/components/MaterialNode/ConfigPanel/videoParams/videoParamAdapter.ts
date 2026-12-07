@@ -26,6 +26,12 @@ import { findDeclaredParameterFailure } from '../../../../../../shared/validatio
 import type { InputAssignment } from '../../../../../../shared/validation/inputAssignment.ts';
 import { buildInputCapability } from '../../../../../../shared/validation/inputCapability.ts';
 import { resolveGenerationPrompt } from '../../../../../../shared/graph/generationPrompt.ts';
+import {
+  isNumberedMediaType,
+  measurePromptDisplayLength,
+  type PromptRefLocale,
+  type PromptRefResolveEntry,
+} from '../../../../../../shared/graph/promptRefFormat.ts';
 import { mergeVideoParameterSchema, normalizeVideoParamsForSchema } from './videoParamNormalization.ts';
 import type { EffectiveVideoParams, VideoNodeParams } from './types.ts';
 
@@ -345,6 +351,8 @@ export function validateVideoParamsForUi(input: {
   rawParams?: Record<string, unknown>;
   params: EffectiveVideoParams;
   upstreams?: UpstreamMediaSnapshot[];
+  references?: readonly PromptRefResolveEntry[];
+  locale?: PromptRefLocale;
 }): string[] {
   const { params } = input;
   const errors: string[] = [];
@@ -371,7 +379,21 @@ export function validateVideoParamsForUi(input: {
   if (declaredFailure) errors.push(declaredFailure.message);
   const prompt = resolveGenerationPrompt(input, (input.upstreams ?? []).filter((item) => item.materialType === 'text').map((item) => item.textContent));
   const operation = params.effectiveOperations.find((entry) => entry.id === params.operation);
-  const promptLength = Array.from(prompt).length;
+  const derivedReferences: PromptRefResolveEntry[] = input.references ? [...input.references] : (() => {
+    const counts = { image: 0, video: 0, audio: 0 };
+    const list: PromptRefResolveEntry[] = [];
+    for (const item of input.upstreams ?? []) {
+      const mType = item.materialType;
+      if (!item.nodeId || !isNumberedMediaType(mType)) continue;
+      list.push({ nodeId: item.nodeId, materialType: mType, slotIndex: counts[mType] });
+      counts[mType] += 1;
+    }
+    return list;
+  })();
+  const promptLength = measurePromptDisplayLength(prompt, {
+    references: derivedReferences,
+    locale: input.locale ?? 'zh',
+  });
   if (
     promptLength > 0
     && typeof params.schema.prompt?.minLength === 'number'

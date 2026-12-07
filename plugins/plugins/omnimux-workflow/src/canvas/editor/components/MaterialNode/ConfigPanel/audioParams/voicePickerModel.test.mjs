@@ -221,6 +221,16 @@ describe('resolveAudioPromptGate - 朗读正文字数闸门（T03）', () => {
     assert.deepEqual(resolveAudioPromptGate(undefined), { count: 0, max: 10000, exceeded: false });
     assert.deepEqual(resolveAudioPromptGate(null), { count: 0, max: 10000, exceeded: false });
   });
+
+  it('@ref 引用按“音频 N”展示长度统计而非底层节点/文件名长度', () => {
+    const raw = `朗读 @ref[node_very_long_id:0:非常长的原始音频文件名.wav]`;
+    const gate = resolveAudioPromptGate(raw, {
+      locale: 'zh',
+      references: [{ nodeId: 'node_very_long_id', materialType: 'audio', slotIndex: 0 }],
+    });
+    assert.equal(gate.count, '朗读 音频 1'.length);
+    assert.equal(gate.exceeded, false);
+  });
 });
 
 describe('preview DTO 消费（Issue #3058：候选项由 hub 下发，前端不拼 URL）', () => {

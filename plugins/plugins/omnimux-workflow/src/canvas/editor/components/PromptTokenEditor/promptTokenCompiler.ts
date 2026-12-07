@@ -14,6 +14,11 @@
  */
 
 import type { MaterialType } from '../../../../shared/graph/materialNode.ts';
+import {
+  formatPromptTokenDisplayLabel,
+  inferPromptRefMaterialType,
+  type PromptRefLocale,
+} from '../../../../shared/graph/promptRefFormat.ts';
 import type {
   NodeSlotEngineState,
   PromptReferenceToken,
@@ -31,23 +36,6 @@ export type TokenSegment =
       token: PromptReferenceToken;
       raw: string;
     };
-
-function inferMaterialType(fileName: string): MaterialType {
-  const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
-  if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp', 'avif'].includes(ext)) {
-    return 'image';
-  }
-  if (['mp4', 'mov', 'webm', 'mkv', 'avi', 'm4v'].includes(ext)) {
-    return 'video';
-  }
-  if (['mp3', 'wav', 'm4a', 'aac', 'flac', 'ogg'].includes(ext)) {
-    return 'audio';
-  }
-  if (['json', 'jsonl'].includes(ext)) {
-    return 'document';
-  }
-  return 'image';
-}
 
 /**
  * 将存储的 Markdown 串解析为包含纯文本切片与 Token 胶囊切片的结构化数组。
@@ -75,7 +63,8 @@ export function parseMarkdownToTokenSegments(
     const nodeId = match[1] ?? '';
     const slotIndexStr = match[2] ?? '0';
     const label = match[3] ?? '';
-    const slotIndex = parseInt(slotIndexStr, 10);
+    const parsedSlotIndex = parseInt(slotIndexStr, 10);
+    let resolvedSlotIndex = Number.isNaN(parsedSlotIndex) ? 0 : parsedSlotIndex;
 
     // 前置纯文本切片
     if (matchStart > lastIndex) {
@@ -86,16 +75,21 @@ export function parseMarkdownToTokenSegments(
     }
 
     // 从 slotState 查找丰富信息
-    let materialType: MaterialType = slotIndex === -1 ? 'text' : inferMaterialType(label);
+    let materialType: MaterialType = inferPromptRefMaterialType(label, resolvedSlotIndex);
     let mediaUrl: string | undefined;
 
     if (slotState) {
       const activeItem = slotState.activeSlots.find(
-        (s) => s.sourceNodeId === nodeId && s.slotIndex === slotIndex,
-      );
+        (s) => s.sourceNodeId === nodeId && s.slotIndex === resolvedSlotIndex,
+      ) ?? slotState.activeSlots.find((s) => s.sourceNodeId === nodeId);
       if (activeItem) {
         materialType = activeItem.materialType;
         mediaUrl = activeItem.mediaUrl;
+        if (materialType === 'text') {
+          resolvedSlotIndex = -1;
+        } else if (activeItem.slotIndex >= 0) {
+          resolvedSlotIndex = activeItem.slotIndex;
+        }
       } else {
         const overflowItem = slotState.overflowPool.find(
           (o) => o.sourceNodeId === nodeId,
@@ -111,6 +105,11 @@ export function parseMarkdownToTokenSegments(
     if (reference) {
       materialType = reference.materialType;
       mediaUrl = reference.mediaUrl;
+      if (materialType === 'text') {
+        resolvedSlotIndex = -1;
+      } else if (reference.slotIndex >= 0) {
+        resolvedSlotIndex = reference.slotIndex;
+      }
     }
 
     segments.push({
@@ -118,7 +117,7 @@ export function parseMarkdownToTokenSegments(
       token: {
         raw,
         nodeId,
-        slotIndex: Number.isNaN(slotIndex) ? 0 : slotIndex,
+        slotIndex: resolvedSlotIndex,
         label,
         materialType,
         mediaUrl,
@@ -156,28 +155,40 @@ export function serializeSegmentsToMarkdown(segments: TokenSegment[]): string {
 
 /**
  * 计算 Prompt 视觉字数与底层字数。
- * 每个 Token 在视觉计数上计为 1 个字符（或指定为其 Label 长度），而不是底层长 ID 字符。
+ * 每个 Token 在视觉计数上支持按 1 字符、原始 Label 长度，或展示标签（如“图片 1”）计数。
  */
 export function calculatePromptVisualLength(
   markdown: string,
-  options?: { countTokenAs?: 'single' | 'label' },
+  options?: {
+    countTokenAs?: 'single' | 'label' | 'display';
+    locale?: PromptRefLocale;
+    slotState?: NodeSlotEngineState;
+    references?: PromptReferenceToken[];
+  },
 ): { visualLength: number; rawLength: number; tokenCount: number } {
   if (!markdown) {
     return { visualLength: 0, rawLength: 0, tokenCount: 0 };
   }
 
   const rawLength = markdown.length;
-  const segments = parseMarkdownToTokenSegments(markdown);
+  const segments = parseMarkdownToTokenSegments(markdown, options?.slotState, options?.references ?? []);
   let visualLength = 0;
   let tokenCount = 0;
   const countMode = options?.countTokenAs ?? 'single';
+  const locale = options?.locale ?? 'zh';
 
   for (const seg of segments) {
     if (seg.type === 'text') {
-      visualLength += seg.text.length;
+      visualLength += countMode === 'display' ? Array.from(seg.text).length : seg.text.length;
     } else {
       tokenCount += 1;
-      visualLength += countMode === 'label' ? seg.token.label.length : 1;
+      if (countMode === 'display') {
+        visualLength += Array.from(formatPromptTokenDisplayLabel(seg.token, locale)).length;
+      } else if (countMode === 'label') {
+        visualLength += seg.token.label.length;
+      } else {
+        visualLength += 1;
+      }
     }
   }
 

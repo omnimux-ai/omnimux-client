@@ -208,19 +208,28 @@ describe('Issue #705 regressions: caret stability, references, input hygiene, an
     const tokens = [...editor.querySelectorAll('.wf-prompt-token')];
     assert.equal(tokens.length, 5);
 
-    const textToken = tokens[0];
-    assert.equal(textToken.getAttribute('data-material-type'), 'text');
-    assert.equal(textToken.querySelector('.wf-prompt-token__slot-tag'), null, 'text token must not render #1 badge');
-    assert.equal(textToken.querySelector('.wf-prompt-token__label')?.textContent, '分镜[A］:1');
+    const expected = new Map([
+      ['t1', '分镜[A］:1'],
+      ['v1', '视频 1'],
+      ['a1', '音频 1'],
+      ['d1', '参数.json'],
+      ['i1', '图片 2'],
+    ]);
+    for (const tok of tokens) {
+      assert.equal(tok.querySelector('.wf-prompt-token__slot-tag'), null, 'must never render redundant #N badge');
+      const id = tok.getAttribute('data-node-id');
+      assert.equal(tok.querySelector('.wf-prompt-token__label')?.textContent, expected.get(id));
+    }
+    assert.equal(tokens[4].title, '图片 2 (主图.png)');
+    assert.equal(tokens[4].title.includes('·'), false);
 
     const iconPaths = tokens.slice(0, 4).map((tok) => tok.querySelector('svg')?.innerHTML ?? '');
     assert.equal(new Set(iconPaths).size, 4, 'text, video, audio, and document tokens must render 4 distinct vector icons');
     assert.equal(tokens[4].querySelector('img')?.getAttribute('src'), 'https://example.test/main.png');
-    assert.equal(tokens[4].querySelector('.wf-prompt-token__slot-tag')?.textContent, '#2');
 
-    // Verify visual length counts escaped colon-containing labels accurately
+    // Verify visual length counts display labels ("图片 2" / "视频 1" / "音频 1") rather than raw filenames
     const counter = document.querySelector('.wf-prompt-token-meta-count');
-    assert.ok(counter.textContent.startsWith(`${'分镜[A］:1 运镜.mp4 风声.wav 参数.json 主图.png'.length}/`));
+    assert.ok(counter.textContent.startsWith(`${'分镜[A］:1 视频 1 音频 1 参数.json 图片 2'.length}/`));
 
     // Verify bracket-escaped label survives markdown parse/serialize roundtrip
     const escaped = sanitizePromptRefLabel('场景[1]');
@@ -244,7 +253,11 @@ describe('Issue #705 regressions: caret stability, references, input hygiene, an
       ['前文 @示例', true],
       ['（@示例', true],
       ['结合＠示例', true],
+      ['@图片 1', true],
+      ['参考 @图片 ', true],
+      ['@图片 1 站', false],
       ['dev@example.com', false],
+      ['dev@image 1', false],
       ['user.name+1@sub.domain.cn', false],
       ['a_b@c', false],
     ];
@@ -477,7 +490,63 @@ describe('Issue #705 regressions: caret stability, references, input hygiene, an
     await typeInto(editor, '@雨夜');
     const pop = document.querySelector('.wf-mention-popover');
     assert.ok(pop);
+    assert.match(pop.textContent, /音频 1/);
     assert.match(pop.textContent, /雨夜背景音\.wav/);
     assert.doesNotMatch(pop.textContent, /没有匹配的节点/);
+  });
+
+  test('long filename chips display numbered media labels, update live on slot reorder, and align visual count', async () => {
+    const baseText = '哑光米白石膏台面搭配简洁阶梯几何块，清晨侧逆光穿过百叶投射温暖光影。';
+    const longImg = candidate('img-long', 'image', {
+      connected: true,
+      slotIndex: 2,
+      label: '分镜2关键帧｜双人偶教学互动场景特写图.png',
+    });
+    const prompt = `${baseText}${longImg.raw} ${longImg.raw}`;
+    const { editor } = await mount({ value: prompt, currentReferences: [longImg] });
+    const labels = () => [...editor.querySelectorAll('.wf-prompt-token__label')].map((el) => el.textContent);
+    assert.deepEqual(labels(), ['图片 3', '图片 3']);
+    assert.equal(document.querySelector('.wf-prompt-token-meta-count')?.textContent, `${baseText.length + '图片 3'.length * 2 + 1}/7000`);
+
+    // Reorder slotIndex from 2 -> 0 while mounted without touching raw markdown prop
+    const reorderedImg = { ...longImg, slotIndex: 0 };
+    await act(() =>
+      root.render(
+        React.createElement(Editor, {
+          value: prompt,
+          currentReferences: [reorderedImg],
+          onChange: () => {},
+        }),
+      ),
+    );
+    assert.deepEqual(labels(), ['图片 1', '图片 1']);
+    assert.equal(document.querySelector('.wf-prompt-token-meta-count')?.textContent, `${baseText.length + '图片 1'.length * 2 + 1}/7000`);
+  });
+
+  test('currentReferenceCandidates scopes numbered ordinals per modality (first_frame + last_frame + video + audio) and MentionPopover matches @图片1', async () => {
+    const upstreams = [
+      { nodeId: 'ff', edgeId: 'e-ff', label: '首帧人物.png', materialType: 'image', availability: 'ready', hasMedia: true },
+      { nodeId: 'lf', edgeId: 'e-lf', label: '尾帧背景.png', materialType: 'image', availability: 'ready', hasMedia: true },
+      { nodeId: 'vid', edgeId: 'e-vid', label: '运镜.mp4', materialType: 'video', availability: 'ready', hasMedia: true },
+      { nodeId: 'aud', edgeId: 'e-aud', label: '配乐.wav', materialType: 'audio', availability: 'ready', hasMedia: true },
+    ];
+    const bindings = {
+      first_frame: [{ edgeId: 'e-ff', sourceNodeId: 'ff', role: 'first_frame', pinned: true }],
+      last_frame: [{ edgeId: 'e-lf', sourceNodeId: 'lf', role: 'last_frame', pinned: true }],
+      reference_videos: [{ edgeId: 'e-vid', sourceNodeId: 'vid', role: 'reference', pinned: true }],
+      reference_audios: [{ edgeId: 'e-aud', sourceNodeId: 'aud', role: 'reference', pinned: true }],
+    };
+    const refs = currentReferenceCandidates(upstreams, bindings);
+    assert.deepEqual(
+      refs.map((r) => [r.nodeId, r.slotIndex]),
+      [['ff', 0], ['lf', 1], ['vid', 0], ['aud', 0]],
+    );
+
+    const { editor } = await mount({ currentReferences: refs, canvasReferences: [] });
+    await typeInto(editor, '@图片2');
+    const items = [...document.querySelectorAll('.wf-mention-popover [role="option"]')];
+    assert.equal(items.length, 1);
+    assert.match(items[0].textContent, /图片 2/);
+    assert.match(items[0].textContent, /尾帧背景\.png/);
   });
 });

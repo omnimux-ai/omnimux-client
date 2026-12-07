@@ -396,18 +396,32 @@ async function driveBrowser(config) {
             return {
               type: chip.getAttribute('data-material-type'),
               slotIndex: chip.getAttribute('data-slot-index'),
+              label: chip.querySelector('.wf-prompt-token__label')?.textContent,
+              title: chip.getAttribute('title'),
               hasBadge: Boolean(chip.querySelector('.wf-prompt-token__slot-tag')),
               contrast: (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05),
               borderAlpha: bd[3] / 255,
             };
           });
-          return { hiddenVal: hidden?.value, chipInfo };
+          const panelWidth = Math.round(ed.closest('.wf-panel-shell').getBoundingClientRect().width);
+          const countText = ed.closest('.wf-prompt-editor-container')?.querySelector('.wf-prompt-token-meta-count')?.textContent;
+          return { hiddenVal: hidden?.value, chipInfo, panelWidth, countText };
         }, editor);
 
+        assert.equal(editorSnapshot.panelWidth, 600, `${theme}: default config panel width must be 600px`);
         assert.match(editorSnapshot.hiddenVal, /^结合@ref\[aud-bgm:0:雨夜背景音\.wav\] 配文案 @ref\[txt-script:-1:镜头文案\] 联系 dev@example\.com\n第二行$/);
         assert.equal(editorSnapshot.chipInfo[0].type, 'audio');
+        assert.equal(editorSnapshot.chipInfo[0].label, '音频 1', `${theme}: audio chip must render 音频 1`);
+        assert.equal(editorSnapshot.chipInfo[0].title, '音频 1 (雨夜背景音.wav)');
+        assert.equal(editorSnapshot.chipInfo[0].hasBadge, false, `${theme}: audio chip must omit #1 badge`);
         assert.equal(editorSnapshot.chipInfo[1].type, 'text');
+        assert.equal(editorSnapshot.chipInfo[1].label, '镜头文案');
         assert.equal(editorSnapshot.chipInfo[1].hasBadge, false, `${theme}: text chip must omit #1 badge`);
+        assert.equal(
+          editorSnapshot.countText,
+          `${Array.from('结合音频 1 配文案 镜头文案 联系 dev@example.com\n第二行').length}/7000`,
+          `${theme}: counter must equal visible display length`,
+        );
         for (const chip of editorSnapshot.chipInfo) {
           assert.ok(chip.contrast >= 4.5, `${theme} ${chip.type} chip contrast ${chip.contrast.toFixed(2)} < 4.5`);
           assert.ok(chip.borderAlpha > 0, `${theme} ${chip.type} chip must have visible border`);
@@ -432,11 +446,13 @@ async function driveBrowser(config) {
       await new Promise((r) => setTimeout(r, 250));
       const afterCanvasWire = await page.evaluate((sel) => ({
         tokens: document.querySelectorAll(`${sel} .wf-prompt-token`).length,
+        wiredLabel: document.querySelector(`${sel} .wf-prompt-token__label`)?.textContent,
         slotFilled: document.querySelectorAll('.react-flow__node[data-id="empty-img"] .wf-slot-well--filled').length,
         edgesToEmpty: [...document.querySelectorAll('.react-flow__edge')].length,
         toastErrors: document.querySelectorAll('.wf-toast--error, [role="alert"].error').length,
       }), emptyEditor);
       assert.equal(afterCanvasWire.tokens, 1, 'canvas @ pick must insert token');
+      assert.equal(afterCanvasWire.wiredLabel, '图片 1', 'canvas @ pick must resolve chip label to 图片 1');
       assert.equal(afterCanvasWire.slotFilled, 1, 'canvas @ pick must fill slot well');
       assert.equal(afterCanvasWire.edgesToEmpty, 6, 'canvas @ pick must add supply edge to empty node');
       assert.equal(afterCanvasWire.toastErrors, 0, 'canvas @ pick must not raise toast errors');
@@ -501,11 +517,13 @@ async function driveBrowser(config) {
         const mainRect = main.getBoundingClientRect();
         const subRect = sub.getBoundingClientRect();
         const edRect = document.querySelector(edSel).getBoundingClientRect();
+        const shellWidth = Math.round(document.querySelector('.react-flow__node[data-id="ff-video"] .wf-panel-shell').getBoundingClientRect().width);
         const disabledReason = sub.querySelector('[aria-disabled="true"] small')?.textContent ?? '';
         const fits = [mainRect, subRect].every((r) => r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight);
-        return { fits, disabledReason, mainTop: mainRect.top, mainBottom: mainRect.bottom, edTop: edRect.top };
+        return { fits, disabledReason, mainTop: mainRect.top, mainBottom: mainRect.bottom, edTop: edRect.top, shellWidth };
       }, ffEditor);
       assert.equal(narrowCheck.fits, true, 'narrow viewport menus must fit inside screen');
+      assert.ok(narrowCheck.shellWidth <= 516, `narrow panel width ${narrowCheck.shellWidth} must clamp within 540px viewport`);
       assert.match(narrowCheck.disabledReason, /超过上限|数量/, 'full first_frame slot must explain capacity limit');
       await page.screenshot({ path: `${cfg.run}/dark-05-narrow-capacity.png` });
       summary.narrowCapacity = narrowCheck;

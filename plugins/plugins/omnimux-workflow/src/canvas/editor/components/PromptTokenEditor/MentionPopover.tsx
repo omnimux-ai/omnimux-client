@@ -2,6 +2,12 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { createPortal } from 'react-dom';
 import { ChevronRight, FileJson, FileText, ImageIcon, Music, Video } from 'lucide-react';
 import type { MaterialType } from '../../../../shared/canvasTypes.ts';
+import {
+  formatPromptTokenDisplayLabel,
+  formatPromptTokenTitle,
+  isNumberedMediaType,
+  type PromptRefLocale,
+} from '../../../../shared/graph/promptRefFormat.ts';
 import { useT } from '../../../i18n';
 import { useCanvasDismissLayer } from '../../utils/canvasDismissLayer.ts';
 import { calculatePopoverPosition } from '../MaterialNode/ConfigPanel/cfg/viewportPositioner.ts';
@@ -85,6 +91,7 @@ export default function MentionPopover({
   onClose,
 }: MentionPopoverProps) {
   const t = useT();
+  const locale: PromptRefLocale = t('node.type.image') === 'Image' ? 'en' : 'zh';
   const [category, setCategory] = useState<MaterialType | null>(null);
   const originRef = useRef<{ x: number; y: number } | null>(null);
   const [index, setIndex] = useState(0);
@@ -98,9 +105,18 @@ export default function MentionPopover({
   const trimmedQuery = query.trim();
   const matches = useMemo(() => {
     const q = trimmedQuery.toLocaleLowerCase();
-    return (item: ReferenceCandidate) => !q || item.label.toLocaleLowerCase().includes(q)
-      || (item.previewText ? item.previewText.toLocaleLowerCase().includes(q) : false);
-  }, [trimmedQuery]);
+    const compactQ = q.replace(/\s+/g, '');
+    return (item: ReferenceCandidate) => {
+      if (!q) return true;
+      if (item.label.toLocaleLowerCase().includes(q)) return true;
+      if (item.previewText && item.previewText.toLocaleLowerCase().includes(q)) return true;
+      if (item.connected && isNumberedMediaType(item.materialType) && item.slotIndex >= 0) {
+        const display = formatPromptTokenDisplayLabel(item, locale).toLocaleLowerCase();
+        if (display.includes(q) || display.replace(/\s+/g, '').includes(compactQ)) return true;
+      }
+      return false;
+    };
+  }, [trimmedQuery, locale]);
 
   const references = useMemo(() => current.filter(matches), [current, matches]);
 
@@ -278,12 +294,22 @@ export default function MentionPopover({
 
   const renderCandidate = (item: ReferenceCandidate, itemIndex: number, submenu: boolean) => {
     const selected = inSubmenu === submenu && index === itemIndex;
-    const secondaryText = item.reasonCode
+    const isNumberedCurrentMedia = !submenu && isNumberedMediaType(item.materialType) && item.slotIndex >= 0;
+    const primaryLabel = isNumberedCurrentMedia
+      ? formatPromptTokenDisplayLabel(item, locale)
+      : item.label;
+    const statusText = item.reasonCode
       ? t(mentionReasonKey(item.reasonCode))
       : item.availability !== 'ready'
         ? t(item.availability === 'waiting' ? 'mention.waiting' : 'mention.unavailable')
-        : item.previewText;
+        : undefined;
+    const secondaryText = isNumberedCurrentMedia
+      ? (statusText
+          ? (item.label && item.label !== primaryLabel ? `${item.label} (${statusText})` : statusText)
+          : (item.label && item.label !== primaryLabel ? item.label : undefined))
+      : (statusText ?? item.previewText);
     const badge = item.roleLabel ?? (submenu ? undefined : t(`node.type.${item.materialType}`));
+    const titleText = isNumberedCurrentMedia ? formatPromptTokenTitle(item, locale) : item.label;
 
     return (
       <button
@@ -292,7 +318,7 @@ export default function MentionPopover({
         role="option"
         aria-selected={selected}
         aria-disabled={Boolean(item.reasonCode)}
-        title={item.label}
+        title={titleText}
         className={`wf-mention-item ${selected ? 'wf-mention-item--highlighted' : ''}`}
         onMouseEnter={() => {
           setInSubmenu(submenu);
@@ -304,9 +330,13 @@ export default function MentionPopover({
         <CandidateIcon candidate={item} />
         <span className="wf-mention-item__text">
           <span className="wf-mention-item__name">
-            <HighlightLabel label={item.label} query={trimmedQuery} />
+            <HighlightLabel label={primaryLabel} query={trimmedQuery} />
           </span>
-          {secondaryText ? <small>{secondaryText}</small> : null}
+          {secondaryText ? (
+            <small>
+              <HighlightLabel label={secondaryText} query={trimmedQuery} />
+            </small>
+          ) : null}
         </span>
         {badge ? <span className="wf-mention-item__badge">{badge}</span> : null}
       </button>

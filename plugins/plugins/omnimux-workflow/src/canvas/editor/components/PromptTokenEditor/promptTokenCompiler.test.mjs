@@ -130,6 +130,16 @@ test('4. calculatePromptVisualLength：视觉字数统计与底层长 ID 隔离'
   const labelStats = calculatePromptVisualLength(md, { countTokenAs: 'label' });
   assert.equal(labelStats.visualLength, 4 + 'character_main.png'.length + 4);
 
+  // 指定按实际展示文本计数（“图片 1”= 4 字符）并支持实时 references 覆写序号
+  const displayStats = calculatePromptVisualLength(md, { countTokenAs: 'display', locale: 'zh' });
+  assert.equal(displayStats.visualLength, 4 + '图片 1'.length + 4);
+  const reorderedStats = calculatePromptVisualLength(md, {
+    countTokenAs: 'display',
+    locale: 'zh',
+    references: [{ raw: '', nodeId: 'node_abc_123456789', slotIndex: 2, label: 'character_main.png', materialType: 'image' }],
+  });
+  assert.equal(reorderedStats.visualLength, 4 + '图片 3'.length + 4);
+
   // 空串
   const emptyStats = calculatePromptVisualLength('');
   assert.equal(emptyStats.visualLength, 0);
@@ -137,7 +147,7 @@ test('4. calculatePromptVisualLength：视觉字数统计与底层长 ID 隔离'
   assert.equal(emptyStats.tokenCount, 0);
 });
 
-test('5. extractPromptTokens：准确抽取所有引用 Token', () => {
+test('6. extractPromptTokens：准确抽取所有引用 Token', () => {
   const md = '特写 @ref[node_1:0:pic1.png] 与 @ref[node_2:1:pic2.jpg]';
   const tokens = extractPromptTokens(md);
 

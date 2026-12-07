@@ -54,11 +54,11 @@
 .wf-prompt-token {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  vertical-align: middle;
-  margin: 0 2px;
+  gap: 4px;
+  vertical-align: -2px;
+  margin: 0 3px;
   padding: 1px 6px 1px 4px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   line-height: 20px;
   color: var(--dsw-alias-label-primary, var(--wb-text-primary));
@@ -95,20 +95,11 @@
 }
 
 .wf-prompt-token__label {
-  max-width: 148px;
+  max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
-}
-
-.wf-prompt-token__slot-tag {
-  font-size: 10px;
-  line-height: 14px;
-  color: var(--dsw-alias-label-tertiary, var(--wb-text-muted));
-  background: var(--dsw-alias-interactive-bg-hover);
-  padding: 0 4px;
-  border-radius: 3px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 

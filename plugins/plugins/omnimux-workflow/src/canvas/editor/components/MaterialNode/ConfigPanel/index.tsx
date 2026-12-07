@@ -121,6 +121,7 @@ import {
   parseSlottedPromptTemplate,
   validateSlottedPromptTemplate,
 } from '../../../../../shared/validation/promptTemplate.ts';
+import type { PromptRefResolveEntry } from '../../../../../shared/graph/promptRefFormat.ts';
 import { projectCanvasInputSources } from '../../../../../shared/graph/feedSlot/legacyH3Slots.ts';
 import { isCatalogGeneration, type RunSnapshotProof } from '../../../../../shared/graph/feedSlot/prepareExecutionSlotGraph.ts';
 import { createMaterialNode } from '../../../../../shared/graph/nodeFactory.ts';
@@ -693,12 +694,6 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
     [voiceCatalogOptions, audioEffectiveParams],
   );
 
-  // T03：朗读正文字数闸门（Unicode code point 计，10000 上限）
-  const audioPromptGate = useMemo(
-    () => (materialType === 'audio' && !isAsrTool ? resolveAudioPromptGate(prompt) : null),
-    [materialType, isAsrTool, prompt],
-  );
-
   const patchSlotBindings = useCallback(
     (next: SlotBindings) => {
       useCanvasStore.getState().applyCanvasInputMutation({
@@ -929,9 +924,46 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
     return map;
   }, [assignment.records, slotLabelOf, t]);
 
+  const mediaSlotOrdinals = useMemo(() => {
+    const refs = collectAssignedMediaSlotRefs(
+      assignment.records
+        .filter((record) => record.state === 'ready' || record.state === 'pending')
+        .map((record) => ({
+          type: record.slot.type,
+          slot: record.slot.slot,
+          role: record.slot.role,
+          sourceNodeId: record.occupant.sourceNodeId,
+          edgeId: record.occupant.edgeId,
+        })),
+    );
+    const map = new Map<string, number>();
+    for (const ref of refs) {
+      if (ref.edgeId) map.set(ref.edgeId, ref.index - 1);
+      if (ref.sourceNodeId && !map.has(ref.sourceNodeId)) map.set(ref.sourceNodeId, ref.index - 1);
+    }
+    return map;
+  }, [assignment.records]);
+
   const currentMentionReferences = useMemo(
-    () => currentReferenceCandidates(activeUpstreams, slotBindings, { roleLabels: roleLabelByNodeId }),
-    [activeUpstreams, slotBindings, roleLabelByNodeId],
+    () => currentReferenceCandidates(activeUpstreams, slotBindings, { roleLabels: roleLabelByNodeId, mediaSlotOrdinals }),
+    [activeUpstreams, slotBindings, roleLabelByNodeId, mediaSlotOrdinals],
+  );
+
+  const locale: 'zh' | 'en' = t('panel.compat.switchLine') === 'Switch line' ? 'en' : 'zh';
+
+  const promptRefResolveEntries = useMemo<PromptRefResolveEntry[]>(
+    () => currentMentionReferences.map((item) => ({
+      nodeId: item.nodeId,
+      materialType: item.materialType,
+      slotIndex: item.slotIndex,
+    })),
+    [currentMentionReferences],
+  );
+
+  // T03：朗读正文字数闸门（与编辑器一致，按当前引用展示标签计数，10000 上限）
+  const audioPromptGate = useMemo(
+    () => (materialType === 'audio' && !isAsrTool ? resolveAudioPromptGate(prompt, { references: promptRefResolveEntries, locale }) : null),
+    [materialType, isAsrTool, prompt, promptRefResolveEntries, locale],
   );
 
   const currentRefNodeIds = useMemo(
@@ -1140,13 +1172,14 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
               rawParams: params as Record<string, unknown>,
               params: { ...videoEffectiveParams, effectiveOperations: opsState.effectiveOps },
               upstreams: consumedUpstreams.filter((source) => ['image', 'video', 'audio'].includes(source.materialType)),
+              references: promptRefResolveEntries,
+              locale,
             })]
         : []),
     ])],
-    [documentValidationErrors, materialType, consumedFingerprint.prompt, params, consumedUpstreams, videoEffectiveParams, opsState.effectiveOps, videoSelection],
+    [documentValidationErrors, materialType, consumedFingerprint.prompt, params, consumedUpstreams, videoEffectiveParams, opsState.effectiveOps, videoSelection, promptRefResolveEntries, locale],
   );
 
-  const locale: 'zh' | 'en' = t('panel.compat.switchLine') === 'Switch line' ? 'en' : 'zh';
   const editorDisplayPrompt = useMemo(
     () => retainAssignedPromptReferences(prompt ?? '', activeAssignedSources),
     [prompt, activeAssignedSources],

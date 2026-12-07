@@ -5,6 +5,7 @@ import { validateCanvasConnectionStructure } from '../../../../shared/graph/canv
 import { rejectReasonKey } from '../../utils/connectionValidator.ts';
 import { pickerReasonKey } from '../../utils/resourcePickerPolicy.ts';
 import { readNodeInputSource, type InputAvailability } from '../../../../shared/graph/nodeInputSource.ts';
+import { isNumberedMediaType } from '../../../../shared/graph/promptRefFormat.ts';
 import type { PromptReferenceToken } from '../../../../shared/graph/slotContractTypes.ts';
 import type { SlotBindings } from '../../../../shared/graph/feedSlot/index.ts';
 import type { UpstreamMediaItem } from '../../hooks/useUpstreamMedia.ts';
@@ -54,6 +55,8 @@ export function referenceToken(
 
 export interface CurrentReferenceOptions {
   roleLabels?: ReadonlyMap<string, string>;
+  /** 0-based per-modality ordinal keyed by edgeId or sourceNodeId. */
+  mediaSlotOrdinals?: ReadonlyMap<string, number>;
 }
 
 /** Slot bindings and real inbound edges, not the retired slotState cache, own this list. */
@@ -68,9 +71,10 @@ export function currentReferenceCandidates(
   const occupied = bindingEntries.map((entry) => entry.occupant);
   const ordered = [...occupied.flatMap((slot) => upstreams.filter((item) => item.edgeId === slot.edgeId)), ...upstreams];
   const seen = new Set<string>();
+  const upstreamByEdge = new Map(upstreams.flatMap((item) => (item.edgeId ? [[item.edgeId, item] as const] : [])));
   const activeBindingEntries = bindingEntries.filter(({ slotName, occupant }) => {
     if (occupant.use === 'inactive' || slotName === 'prompt') return false;
-    const matched = upstreams.find((item) => item.edgeId === occupant.edgeId);
+    const matched = upstreamByEdge.get(occupant.edgeId);
     return matched ? matched.materialType !== 'text' : true;
   });
 
@@ -82,6 +86,19 @@ export function currentReferenceCandidates(
     let slotIndex: number | undefined;
     if (item.materialType === 'text') {
       slotIndex = -1;
+    } else if (isNumberedMediaType(item.materialType)) {
+      const explicitOrdinal = (item.edgeId ? options?.mediaSlotOrdinals?.get(item.edgeId) : undefined)
+        ?? options?.mediaSlotOrdinals?.get(item.nodeId);
+      if (typeof explicitOrdinal === 'number' && explicitOrdinal >= 0) {
+        slotIndex = explicitOrdinal;
+      } else if (slotName) {
+        const sameModalityEntries = activeBindingEntries.filter((entry) => {
+          const matched = upstreamByEdge.get(entry.occupant.edgeId);
+          return matched ? matched.materialType === item.materialType : entry.slotName === slotName;
+        });
+        const idx = sameModalityEntries.findIndex((entry) => entry.occupant.edgeId === item.edgeId);
+        slotIndex = idx < 0 ? undefined : idx;
+      }
     } else if (slotName) {
       const sameSlotEntries = activeBindingEntries.filter((entry) => entry.slotName === slotName);
       const idx = sameSlotEntries.findIndex((entry) => entry.occupant.edgeId === item.edgeId);
