@@ -388,7 +388,7 @@ export const STYLES = `
   position: fixed;
   right: 20px;
   bottom: 20px;
-  z-index: 600;
+  z-index: 1200;
   max-width: min(420px, calc(100vw - 32px));
   padding: 10px 14px;
   border-radius: var(--dsw-radius-md);

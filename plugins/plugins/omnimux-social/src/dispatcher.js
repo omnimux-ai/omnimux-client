@@ -62,12 +62,117 @@ async function mapWithConcurrency(items, concurrency, worker) {
   return out
 }
 
+function isProfileNotFoundError(err) {
+  return Boolean(
+    err &&
+      ((err instanceof SocialError && err.code === 'not-found') ||
+        /not found|does not exist/i.test(err instanceof Error ? err.message : String(err || ''))),
+  )
+}
+
 /**
  * Single authoritative domain dispatcher shared by `/omnimux/social/*` HTTP routes
  * and `ctx.tools` (`social_*` tools).
  */
 export function createSocialDispatcher(deps) {
   const { driver, accountsStore, loginFlow, teamClient, configStore, riskController, publishOrchestrator, analyticsService, logger } = deps
+
+  async function isDriverSidecarRunning() {
+    if (typeof driver.isSidecarRunning === 'function') {
+      return Boolean(driver.isSidecarRunning())
+    }
+    const status = typeof driver.getRuntimeStatus === 'function'
+      ? await driver.getRuntimeStatus().catch(() => null)
+      : null
+    return Boolean(status?.sidecar?.running)
+  }
+
+  async function cleanupAccountProfile(removedAccount, { deleteProfile = true } = {}) {
+    const profileId = removedAccount?.profileId || null
+    if (!profileId) {
+      return { profileId: null, status: 'skipped', reason: 'unassigned_profile' }
+    }
+    if (deleteProfile === false) {
+      return { profileId, status: 'skipped', reason: 'opt_out' }
+    }
+    const remaining = await accountsStore.list().catch(() => [])
+    const shared = remaining.filter((acc) => acc && acc.profileId === profileId)
+    if (shared.length > 0) {
+      return {
+        profileId,
+        status: 'skipped',
+        reason: 'shared_by_other_accounts',
+        referencingAccountIds: shared.map((acc) => acc.id),
+      }
+    }
+    if (typeof driver.trashProfile !== 'function') {
+      return { profileId, status: 'skipped', reason: 'driver_unsupported' }
+    }
+    if (typeof driver.isSidecarRunning === 'function') {
+      if (!driver.isSidecarRunning()) {
+        return {
+          profileId,
+          status: 'failed',
+          purged: false,
+          reason: 'sidecar_offline',
+          error: 'Browser runtime is stopped',
+        }
+      }
+    } else if (typeof driver.getRuntimeStatus === 'function') {
+      const rt = await driver.getRuntimeStatus().catch(() => null)
+      if (rt && rt.sidecar?.running === false) {
+        return {
+          profileId,
+          status: 'failed',
+          purged: false,
+          reason: 'sidecar_offline',
+          error: 'Browser runtime is stopped',
+        }
+      }
+    }
+    if (typeof driver.stopProfile === 'function') {
+      await driver.stopProfile({ id: profileId }).catch((err) => {
+        logger?.warn?.('omnimux-social: stopProfile before account delete cleanup warning', {
+          profileId,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      })
+    }
+    let alreadyMissing = false
+    try {
+      await driver.trashProfile({ profileId })
+    } catch (err) {
+      if (!isProfileNotFoundError(err)) {
+        const message = err instanceof Error ? err.message : String(err)
+        logger?.warn?.('omnimux-social: trashProfile on account delete failed', {
+          profileId,
+          error: message,
+        })
+        return { profileId, status: 'failed', purged: false, error: message }
+      }
+      alreadyMissing = true
+    }
+    if (typeof driver.purgeTrash === 'function') {
+      try {
+        await driver.purgeTrash({ profileId })
+      } catch (err) {
+        if (!isProfileNotFoundError(err)) {
+          const message = err instanceof Error ? err.message : String(err)
+          logger?.warn?.('omnimux-social: purgeTrash on account delete failed', {
+            profileId,
+            error: message,
+          })
+          return { profileId, status: 'trashed_only', purged: false, error: message }
+        }
+      }
+    }
+    return {
+      profileId,
+      status: 'purged',
+      purged: true,
+      ...(alreadyMissing ? { alreadyMissing: true } : {}),
+    }
+  }
 
   async function launchInteractiveWindow({ profileId, url, cdp = true }) {
     const useCdp = cdp !== false
@@ -206,19 +311,57 @@ export function createSocialDispatcher(deps) {
 
     switch (action) {
       case 'create': {
-        const created = await accountsStore.create(params, { caller })
+        let created = await accountsStore.create(params, { caller })
+        if (
+          !created.profileId &&
+          params.autoCreateProfile !== false &&
+          typeof driver.upsertProfile === 'function' &&
+          (await isDriverSidecarRunning())
+        ) {
+          try {
+            const handleSlug = created.handle.replace(/^@/, '') || created.id
+            const createdProf = await driver.upsertProfile({
+              name: params.profileName || `${created.platform}-${handleSlug}-${Date.now().toString(36)}`,
+              ...(created.proxyId ? { proxyId: created.proxyId } : {}),
+              ...(created.group && created.group !== 'default' ? { tags: [created.group] } : {}),
+            })
+            const profileId = createdProf?.profile?.id || createdProf?.id || null
+            if (profileId) {
+              created = await accountsStore.update(created.id, { profileId }, { caller })
+            }
+          } catch (err) {
+            logger?.warn?.('omnimux-social: autoCreateProfile on create skipped', {
+              accountId: created.id,
+              error: err instanceof Error ? err.message : String(err),
+            })
+          }
+        }
         const [enriched] = await enrichAccounts([created])
         return { ok: true, account: enriched }
       }
       case 'update': {
         const updated = await accountsStore.update(params.accountId || params.id, params, { caller })
+        if (
+          params.proxyId !== undefined &&
+          updated.profileId &&
+          typeof driver.upsertProfile === 'function' &&
+          (await isDriverSidecarRunning())
+        ) {
+          await driver.upsertProfile({ id: updated.profileId, proxyId: updated.proxyId }).catch((err) => {
+            logger?.warn?.('omnimux-social: sync proxyId to 1:1 profile warning', {
+              accountId: updated.id,
+              profileId: updated.profileId,
+              error: err instanceof Error ? err.message : String(err),
+            })
+          })
+        }
         const [enriched] = await enrichAccounts([updated])
         return { ok: true, account: enriched }
       }
       case 'bind_profile': {
         const accountId = params.accountId || params.id
         const acc = await accountsStore.getById(accountId)
-        let profileId = params.profileId || null
+        let profileId = params.profileId || acc.profileId || null
         if (!profileId && params.createProfile !== false) {
           const createdProf = await driver.upsertProfile({
             name: params.profileName || `${acc.platform}-${acc.handle.replace(/^@/, '')}`,
@@ -241,7 +384,7 @@ export function createSocialDispatcher(deps) {
       case 'launch_browser': {
         const acc = await accountsStore.getById(params.accountId || params.id)
         if (!acc.profileId) {
-          throw new SocialError('invalid-input', '该账号尚未绑定独立指纹容器，请先绑定后再打开窗口')
+          throw new SocialError('invalid-input', '该账号尚未初始化独立浏览器环境，请先初始化后再启动')
         }
         const explicitUrl = validateNavigationUrl(params.url)
         const targetUrl = explicitUrl || resolveAccountProfileUrl(acc)
@@ -265,7 +408,7 @@ export function createSocialDispatcher(deps) {
       case 'stop_browser': {
         const acc = await accountsStore.getById(params.accountId || params.id)
         if (!acc.profileId) {
-          throw new SocialError('invalid-input', '该账号尚未绑定独立指纹容器')
+          throw new SocialError('invalid-input', '该账号尚未初始化独立浏览器环境')
         }
         const stopRes = await driver.stopProfile({ id: acc.profileId })
         return { ok: true, accountId: acc.id, profileId: acc.profileId, stopped: stopRes.stopped }
@@ -290,8 +433,16 @@ export function createSocialDispatcher(deps) {
         if (params.sessionId) {
           const session = loginFlow.getSession(params.sessionId)
           if (session.account) {
-            const [enriched] = await enrichAccounts([session.account])
-            return { ok: true, session: { ...session, account: enriched } }
+            try {
+              const [enriched] = await enrichAccounts([session.account])
+              return { ok: true, session: { ...session, account: enriched } }
+            } catch (err) {
+              logger?.warn?.('omnimux-social: login_status enrichAccounts fallback', {
+                sessionId: session.id,
+                error: err instanceof Error ? err.message : String(err),
+              })
+              return { ok: true, session }
+            }
           }
           return { ok: true, session }
         }
@@ -322,7 +473,10 @@ export function createSocialDispatcher(deps) {
             error: err instanceof Error ? err.message : String(err),
           })
         })
-        return { ok: true, deleted: removed }
+        const profileCleanup = await cleanupAccountProfile(removed, {
+          deleteProfile: params.deleteProfile !== false,
+        })
+        return { ok: true, deleted: removed, profileCleanup }
       }
       case 'check_network': {
         const acc = await accountsStore.getById(params.accountId || params.id)
@@ -471,7 +625,15 @@ export function createSocialDispatcher(deps) {
                 const res = await manageAccount({ action: batchAction, accountId }, { caller })
                 results.push({ accountId, handle: acc.handle, status: 'ok', ok: true, ...res })
               } else if (batchAction === 'delete') {
-                const res = await manageAccount({ action: 'delete', accountId, confirm: true }, { caller })
+                const res = await manageAccount(
+                  {
+                    action: 'delete',
+                    accountId,
+                    confirm: true,
+                    ...(params.deleteProfile !== undefined ? { deleteProfile: params.deleteProfile } : {}),
+                  },
+                  { caller },
+                )
                 results.push({ accountId, handle: acc.handle, status: 'ok', ok: true, ...res })
               }
             } catch (err) {

@@ -81,15 +81,15 @@ export function evaluateAccountConsistency({ account, accounts = [], profiles = 
     checks.push({
       id: 'profile_bound',
       level: 'warn',
-      message: '未绑定独立指纹容器',
+      message: '未初始化独立浏览器环境',
     })
-    remediation.push('在账号抽屉中绑定或新建一个独立指纹容器')
+    remediation.push('在账号详情中初始化专属浏览器环境')
     score -= 25
   } else {
     checks.push({
       id: 'profile_bound',
       level: 'pass',
-      message: `已绑定指纹容器 ${profile.name || profile.id}`,
+      message: `已绑定独立浏览器环境 ${profile.name || profile.id}`,
     })
   }
 
@@ -99,7 +99,7 @@ export function evaluateAccountConsistency({ account, accounts = [], profiles = 
       level: 'warn',
       message: '未配置独立出口代理',
     })
-    remediation.push('为账号或绑定容器分配独立代理节点并测活')
+    remediation.push('为账号或其浏览器环境分配独立代理节点并测活')
     score -= 20
   } else {
     const exitIp = proxy.last_ip || null
@@ -116,9 +116,9 @@ export function evaluateAccountConsistency({ account, accounts = [], profiles = 
       checks.push({
         id: 'timezone_country',
         level: 'warn',
-        message: `时区不一致：出口国家 ${exitCountry} 与容器时区 ${tzCheck.actual} 不匹配`,
+        message: `时区不一致：出口国家 ${exitCountry} 与环境时区 ${tzCheck.actual} 不匹配`,
       })
-      remediation.push(`将容器时区对齐至 ${tzCheck.expected[0]}`)
+      remediation.push(`将浏览器环境时区对齐至 ${tzCheck.expected[0]}`)
       score -= 20
     } else if (tzCheck.status === 'pass') {
       checks.push({
@@ -136,7 +136,7 @@ export function evaluateAccountConsistency({ account, accounts = [], profiles = 
         level: 'warn',
         message: `语言区域偏差：出口国家 ${exitCountry} 与语言 ${langCheck.actual} 不匹配`,
       })
-      remediation.push(`调整容器 Accept-Language 至 ${langCheck.expected[0]}`)
+      remediation.push(`调整浏览器环境 Accept-Language 至 ${langCheck.expected[0]}`)
       score -= 15
     } else if (langCheck.status === 'pass') {
       checks.push({

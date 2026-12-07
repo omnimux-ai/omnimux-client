@@ -2,8 +2,31 @@ import { randomUUID } from 'node:crypto'
 import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
 import { PLATFORM_LOGIN_URLS, SUPPORTED_PLATFORMS } from '../constants.js'
 import { SocialError } from '../errors.js'
+import { containsLeakedSecret } from '../redact.js'
 
 const SUPPORTED_SET = new Set(SUPPORTED_PLATFORMS)
+
+function sanitizePublicUrl(raw) {
+  if (typeof raw !== 'string') return ''
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return ''
+    const clean = `${parsed.origin}${parsed.pathname}`
+    return containsLeakedSecret(clean) ? '' : clean
+  } catch {
+    return ''
+  }
+}
+
+function cleanAvatar(...candidates) {
+  for (const raw of candidates) {
+    const val = typeof raw === 'string' ? raw.trim() : ''
+    if (val && val.length <= 2048 && /^https?:\/\//i.test(val) && !containsLeakedSecret(val)) return val
+  }
+  return null
+}
 
 const COMMON_DOM_COLLECTOR = `(() => {
   const href = String(location.href || '');
@@ -188,13 +211,6 @@ export function extractIdentityFromSnapshot({ platform, url = '', cookies = [], 
   let handle = null
   let displayName = null
   let platformUid = null
-  const cleanAvatar = (...candidates) => {
-    for (const raw of candidates) {
-      const val = typeof raw === 'string' ? raw.trim() : ''
-      if (val && val.length <= 2048 && /^https?:\/\//i.test(val)) return val
-    }
-    return null
-  }
 
   if (canonical === 'tiktok') {
     const tu = dom?.extra?.tiktokUser
@@ -312,6 +328,7 @@ export function createLoginFlowManager({
   logger,
   pollIntervalMs = 500,
   settleDelayMs = 800,
+  finalProbeTimeoutMs = 4000,
   defaultTimeoutMs = 300_000,
   now = () => new Date().toISOString(),
 }) {
@@ -320,6 +337,18 @@ export function createLoginFlowManager({
   const activeLoops = new Set()
 
   function toPublicSession(session) {
+    const detected = session.detected
+      ? {
+          ...session.detected,
+          url: sanitizePublicUrl(session.detected.url),
+          avatarUrl:
+            typeof session.detected.avatarUrl === 'string' &&
+            /^https?:\/\//i.test(session.detected.avatarUrl) &&
+            !containsLeakedSecret(session.detected.avatarUrl)
+              ? session.detected.avatarUrl
+              : null,
+        }
+      : null
     return {
       id: session.id,
       platform: session.platform,
@@ -329,11 +358,44 @@ export function createLoginFlowManager({
       autoClose: session.autoClose,
       status: session.status,
       reason: session.reason || null,
-      detected: session.detected || null,
+      detected,
       account: session.account || null,
       createdAt: session.createdAt,
       updatedAt: session.updatedAt,
       finishedAt: session.finishedAt || null,
+    }
+  }
+
+  async function cleanupUnboundCreatedProfile(profileId) {
+    if (!profileId || typeof driver.trashProfile !== 'function') return
+    if (typeof driver.isSidecarRunning === 'function') {
+      if (!driver.isSidecarRunning()) return
+    } else if (typeof driver.getRuntimeStatus === 'function') {
+      const rt = await driver.getRuntimeStatus().catch(() => null)
+      if (rt && rt.sidecar?.running === false) return
+    }
+    try {
+      const existingAccounts = await accountsStore.list().catch(() => [])
+      if (existingAccounts.some((acc) => acc && acc.profileId === profileId)) return
+      await driver.trashProfile({ profileId }).catch((err) => {
+        logger?.warn?.('omnimux-social: login-flow orphan profile trash warning', {
+          profileId,
+          error: err?.message,
+        })
+      })
+      if (typeof driver.purgeTrash === 'function') {
+        await driver.purgeTrash({ profileId }).catch((err) => {
+          logger?.warn?.('omnimux-social: login-flow orphan profile purge warning', {
+            profileId,
+            error: err?.message,
+          })
+        })
+      }
+    } catch (err) {
+      logger?.warn?.('omnimux-social: login-flow orphan profile cleanup warning', {
+        profileId,
+        error: err?.message,
+      })
     }
   }
 
@@ -449,7 +511,7 @@ export function createLoginFlowManager({
     )
   }
 
-  async function runPollLoop(session, { accountId, proxyId, group, notes, handleHint, caller, timeoutMs, intervalMs, cdpSession, abortSignal }) {
+  async function runPollLoop(session, { accountId, proxyId, group, notes, handleHint, caller, timeoutMs, intervalMs, cdpSession, abortSignal, createdProfileByFlow = false }) {
     const deadline = Date.now() + timeoutMs
     let hadLiveBrowser = Boolean(cdpSession)
     let consecutiveDisconnects = 0
@@ -537,23 +599,42 @@ export function createLoginFlowManager({
           session.updatedAt = now()
         } else if (identity.loggedIn) {
           session.status = 'settling'
-          session.reason = '已检测到登录状态，正在等待会话持久化写入容器'
+          session.reason = '已检测到登录状态，正在保存账号信息'
           session.updatedAt = now()
           await new Promise((r) => setTimeout(r, settleDelayMs))
           if (abortSignal.aborted) break
 
-          if (!cdpSession && typeof driver.openCdpPage === 'function') {
-            cdpSession = await driver.openCdpPage({
+          const probeTask = (async () => {
+            if (!cdpSession && typeof driver.openCdpPage === 'function') {
+              cdpSession = await driver.openCdpPage({
+                profileId: session.profileId,
+                background: false,
+                urlHint: PLATFORM_LOGIN_SPECS[session.platform]?.hosts?.[0] || '',
+              }).catch(() => null)
+            }
+            return await inspectOnce({
+              platform: session.platform,
               profileId: session.profileId,
-              background: false,
-              urlHint: PLATFORM_LOGIN_SPECS[session.platform]?.hosts?.[0] || '',
-            }).catch(() => null)
+              cdpSession,
+            }).catch(() => ({ identity, staleCdp: false }))
+          })()
+          probeTask.catch(() => {})
+          let probeTimer = null
+          let finalProbe
+          try {
+            if (Number.isFinite(finalProbeTimeoutMs) && finalProbeTimeoutMs > 0) {
+              finalProbe = await Promise.race([
+                probeTask,
+                new Promise((resolve) => {
+                  probeTimer = setTimeout(() => resolve({ identity, staleCdp: false, timedOut: true }), finalProbeTimeoutMs)
+                }),
+              ])
+            } else {
+              finalProbe = await probeTask
+            }
+          } finally {
+            if (probeTimer) clearTimeout(probeTimer)
           }
-          const finalProbe = await inspectOnce({
-            platform: session.platform,
-            profileId: session.profileId,
-            cdpSession,
-          }).catch(() => ({ identity, staleCdp: false }))
           if (finalProbe.staleCdp && cdpSession) {
             await cdpSession.dispose?.().catch(() => {})
             cdpSession = null
@@ -565,7 +646,8 @@ export function createLoginFlowManager({
             handle: finalIdentity.handle || identity.handle,
             displayName: finalIdentity.displayName || identity.displayName,
             platformUid: finalIdentity.platformUid || identity.platformUid,
-            avatarUrl: finalIdentity.avatarUrl || identity.avatarUrl || null,
+            avatarUrl: cleanAvatar(finalIdentity.avatarUrl, identity.avatarUrl),
+            url: sanitizePublicUrl(finalIdentity.url || identity.url),
           }
           const saved = await upsertLoggedInAccount({
             accountId,
@@ -616,6 +698,9 @@ export function createLoginFlowManager({
           })
         })
       }
+      if (createdProfileByFlow && session.status !== 'completed' && !session.account) {
+        await cleanupUnboundCreatedProfile(session.profileId)
+      }
       abortControllers.delete(session.id)
     }
   }
@@ -645,6 +730,7 @@ export function createLoginFlowManager({
     let profileId = account?.profileId || params.profileId || null
     const proxyId = account?.proxyId ?? params.proxyId ?? null
     const group = account?.group || params.group || 'default'
+    let createdProfileByFlow = false
 
     if (!profileId) {
       const created = await driver.upsertProfile({
@@ -656,6 +742,7 @@ export function createLoginFlowManager({
       if (!profileId) {
         throw new SocialError('runtime-unavailable', 'Failed creating isolated browser profile for login flow')
       }
+      createdProfileByFlow = true
       if (account) {
         account = await accountsStore.update(account.id, { profileId }, { caller })
       }
@@ -710,6 +797,9 @@ export function createLoginFlowManager({
           logger?.warn?.('omnimux-social: startLogin error cleanup stopProfile warning', { error: stopErr?.message })
         })
       }
+      if (createdProfileByFlow) {
+        await cleanupUnboundCreatedProfile(profileId)
+      }
       throw err
     }
 
@@ -745,6 +835,7 @@ export function createLoginFlowManager({
       intervalMs,
       cdpSession,
       abortSignal: ac.signal,
+      createdProfileByFlow,
     }).finally(() => {
       activeLoops.delete(loopPromise)
     })

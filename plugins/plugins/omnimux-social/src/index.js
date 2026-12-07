@@ -360,7 +360,7 @@ export function apply(ctx, config = {}) {
 
   ctx.tools.register({
     name: 'social_accounts_manage',
-    description: 'Create or edit social accounts, run interactive browser login auto-import with auto-close, bind isolated browser profiles, launch windows, probe login, check proxy network, archive/delete (confirm: true), or execute batch actions across multiple accounts.',
+    description: 'Create or edit social accounts, auto-provision or initialize isolated 1:1 browser environments, run interactive browser login auto-import with auto-close, launch windows, probe login, check proxy network, archive/delete with exclusive environment cleanup (confirm: true), or execute batch actions across multiple accounts.',
     parameters: objectParams({
       action: {
         type: 'string',
@@ -415,8 +415,10 @@ export function apply(ctx, config = {}) {
       url: { type: 'string', description: 'Optional initial http(s) URL when action=launch_browser (defaults to the account homepage)' },
       cdp: { type: 'boolean', description: 'Enable CDP debugging when launching browser (default true)' },
       forceReauth: { type: 'boolean', description: 'Clear existing browser cookies before interactive login' },
-      autoClose: { type: 'boolean', description: 'Automatically stop isolated browser container after login settles (default true)' },
+      autoClose: { type: 'boolean', description: 'Automatically stop isolated browser environment after login settles (default true)' },
       timeoutSeconds: { type: 'number', description: 'Login wait timeout in seconds (default 300)' },
+      autoCreateProfile: { type: 'boolean', description: 'Automatically provision an isolated 1:1 browser environment on account create when runtime is ready (default true)' },
+      deleteProfile: { type: 'boolean', description: 'Stop and permanently clean up the exclusive browser environment on account delete (default true; skipped if shared)' },
       createProfile: { type: 'boolean', description: 'Create a new browser profile when binding without profileId' },
       profileName: { type: 'string', description: 'Optional name for newly created profile when binding' },
       confirm: { type: 'boolean', description: 'Required true when action=delete or batchAction=delete' },

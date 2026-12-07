@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { Badge, Button, ConfirmModal, Drawer, DropdownSelect, InputField } from 'dsh-ui-kit'
+import { Badge, Button, ConfirmModal, CopyButton, Drawer, DropdownSelect, InputField } from 'dsh-ui-kit'
+import { formatPersonaLabel } from './AccountCard.jsx'
 import { api } from './api.js'
-import { PlatformGlyph, resolvePlatformInfo } from './platforms.js'
+import { formatProxyOptionLabel, PlatformGlyph, resolvePlatformInfo } from './platforms.js'
 import { LOGIN_STATUS_KEYS, loginBadgeVariant, useLoginSession } from './use-login-session.js'
 
 function consistencyVariant(level) {
@@ -18,7 +19,6 @@ function consistencyLabel(level, t) {
 
 export function AccountInspectorDrawer({
   account,
-  profiles,
   proxies,
   t,
   reloginRequest,
@@ -26,6 +26,7 @@ export function AccountInspectorDrawer({
   onClose,
   onNotify,
   onChanged,
+  loginPollIntervalMs = 900,
 }) {
   const [busy, setBusy] = useState(false)
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
@@ -34,6 +35,7 @@ export function AccountInspectorDrawer({
   const [notes, setNotes] = useState('')
   const handledReloginNonceRef = useRef(null)
   const loginWatcher = useLoginSession({
+    pollIntervalMs: loginPollIntervalMs,
     onCompleted: () => {
       void onChanged?.()
     },
@@ -74,6 +76,7 @@ export function AccountInspectorDrawer({
 
   const plat = resolvePlatformInfo(account.platform)
   const cons = account.consistency || { level: 'warn', score: 0, checks: [], remediation: [] }
+  const personaLabel = formatPersonaLabel(account.profilePersona)
   const nextDisplayName = displayName.trim() || account.handle
   const nextGroup = group.trim() || 'default'
   const origDisplayName = account.displayName || account.handle
@@ -81,13 +84,9 @@ export function AccountInspectorDrawer({
   const origNotes = account.notes || ''
   const basicDirty = nextDisplayName !== origDisplayName || nextGroup !== origGroup || notes !== origNotes
 
-  const profileOptions = [
-    { value: 'none', label: t('unassigned') },
-    ...profiles.map((p) => ({ value: p.id, label: p.name || p.id })),
-  ]
   const proxyOptions = [
     { value: 'none', label: t('unassigned') },
-    ...proxies.map((px) => ({ value: px.id, label: `${px.name || px.host}:${px.port}` })),
+    ...proxies.map((px) => ({ value: px.id, label: formatProxyOptionLabel(px) })),
   ]
 
   const runAction = async (fn, { closeOnSuccess = false } = {}) => {
@@ -235,15 +234,45 @@ export function AccountInspectorDrawer({
           <h3 className="omnimux-social-section-title">{t('inspectorSectionEnv')}</h3>
           <div className="omnimux-social-field-group">
             <label className="omnimux-social-field-label">{t('colProfile')}</label>
-            <DropdownSelect
-              value={account.profileId || 'none'}
-              options={profileOptions}
-              disabled={busy}
-              onChange={(val) =>
-                runAction(() => api.updateAccount(account.id, { profileId: val === 'none' ? null : val }))
-              }
-              aria-label={t('colProfile')}
-            />
+            <div className="omnimux-social-list-row">
+              <div className="omnimux-social-row">
+                <span className={account.profileId ? 'omnimux-social-card-title' : 'omnimux-social-subline'}>
+                  {account.profileId ? (account.profileName || account.profileId) : t('envStatusUnassigned')}
+                </span>
+                {personaLabel && (
+                  <span className="omnimux-social-acc-meta-pill">{personaLabel}</span>
+                )}
+              </div>
+              {account.profileId ? (
+                <CopyButton
+                  text={account.profileId}
+                  label=""
+                  copiedLabel=""
+                  errorLabel=""
+                  size="xs"
+                  variant="ghost"
+                  staticScale
+                  aria-label={t('copyProfileId')}
+                  title={t('copyProfileId')}
+                />
+              ) : (
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  disabled={busy}
+                  onClick={() =>
+                    runAction(() =>
+                      api.updateAccount(account.id, {
+                        action: 'bind_profile',
+                        createProfile: true,
+                      }),
+                    )
+                  }
+                >
+                  {t('bindProfile')}
+                </Button>
+              )}
+            </div>
           </div>
           <div className="omnimux-social-field-group">
             <label className="omnimux-social-field-label">{t('colProxy')}</label>
@@ -258,21 +287,6 @@ export function AccountInspectorDrawer({
             />
           </div>
           <div className="omnimux-social-row">
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={busy}
-              onClick={() =>
-                runAction(() =>
-                  api.updateAccount(account.id, {
-                    action: 'bind_profile',
-                    createProfile: true,
-                  }),
-                )
-              }
-            >
-              {t('bindProfile')}
-            </Button>
             <Button
               variant="secondary"
               size="sm"
@@ -308,14 +322,26 @@ export function AccountInspectorDrawer({
             )}
           </div>
           {loginWatcher.session && (
-            <div className="omnimux-social-list-row">
-              <span className="omnimux-social-subline">
-                {loginWatcher.session.account?.handle || account.handle}
-              </span>
-              <Badge variant={loginBadgeVariant(loginWatcher.session.status)}>
-                {t(LOGIN_STATUS_KEYS[loginWatcher.session.status] || 'loginStateWaiting')}
-              </Badge>
-            </div>
+            <>
+              <div className="omnimux-social-list-row">
+                <span className="omnimux-social-subline">
+                  {loginWatcher.session.account?.handle || account.handle}
+                </span>
+                <Badge variant={loginBadgeVariant(loginWatcher.session.status)}>
+                  {t(LOGIN_STATUS_KEYS[loginWatcher.session.status] || 'loginStateWaiting')}
+                </Badge>
+              </div>
+              {loginWatcher.session.reason &&
+                ['blocked', 'timeout', 'error'].includes(loginWatcher.session.status) && (
+                <div
+                  className="omnimux-social-notice"
+                  data-tone={loginWatcher.session.status === 'error' ? 'error' : undefined}
+                  role={loginWatcher.session.status === 'error' ? 'alert' : 'status'}
+                >
+                  <span>{loginWatcher.session.reason}</span>
+                </div>
+              )}
+            </>
           )}
         </div>
 
@@ -374,7 +400,12 @@ export function AccountInspectorDrawer({
         confirmLoading={busy}
         onConfirm={() => {
           setConfirmDeleteOpen(false)
-          void runAction(() => api.deleteAccount(account.id, true), { closeOnSuccess: true })
+          void runAction(async () => {
+            const res = await api.deleteAccount(account.id, true)
+            if (res?.profileCleanup?.status === 'failed') {
+              onNotify?.(t('deleteProfileCleanupWarn'), true)
+            }
+          }, { closeOnSuccess: true })
         }}
       />
     </>

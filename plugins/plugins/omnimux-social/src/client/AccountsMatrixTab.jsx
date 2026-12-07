@@ -21,7 +21,6 @@ import { SOCIAL_PLATFORMS } from './platforms.js'
 export function AccountsMatrixTab({
   accounts,
   groups,
-  profiles,
   proxies,
   t,
   notify,
@@ -346,6 +345,11 @@ export function AccountsMatrixTab({
             .replace('{fail}', String(res.failed || 0)),
           true,
         )
+      } else if (
+        batchAction === 'delete' &&
+        (res?.results || []).some((r) => r?.profileCleanup?.status === 'failed')
+      ) {
+        notify(t('deleteProfileCleanupWarn'), true)
       }
     } catch (err) {
       notify(err instanceof Error ? err.message : t('errorOperation'), true)
@@ -396,8 +400,11 @@ export function AccountsMatrixTab({
     const target = deleteTarget
     setDeleteTarget(null)
     await runAccountAction(target, async () => {
-      await api.deleteAccount(target.id, true)
+      const res = await api.deleteAccount(target.id, true)
       if (selectedId === target.id) setSelectedId(null)
+      if (res?.profileCleanup?.status === 'failed') {
+        notify(t('deleteProfileCleanupWarn'), true)
+      }
     })
   }
   const handleConfirmBatchDelete = async () => {
@@ -574,7 +581,6 @@ export function AccountsMatrixTab({
           void reloadAll({ silent: true })
         }}
         onNotify={notify}
-        profiles={profiles}
         proxies={proxies}
         t={t}
         submitting={submittingAdd}
@@ -582,7 +588,6 @@ export function AccountsMatrixTab({
 
       <AccountInspectorDrawer
         account={selectedAccount}
-        profiles={profiles}
         proxies={proxies}
         t={t}
         reloginRequest={reloginRequest}

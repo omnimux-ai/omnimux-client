@@ -4,6 +4,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { ACCOUNT_STATUSES, LOGIN_STATES, SUPPORTED_PLATFORMS } from '../constants.js'
 import { SocialError } from '../errors.js'
+import { containsLeakedSecret } from '../redact.js'
 
 const PLATFORM_SET = new Set(SUPPORTED_PLATFORMS)
 const STATUS_SET = new Set(ACCOUNT_STATUSES)
@@ -39,6 +40,7 @@ function cleanOptionalAvatarUrl(value) {
   if (value === null || value === undefined || value === '') return null
   const trimmed = typeof value === 'string' ? value.trim() : ''
   if (!trimmed || trimmed.length > 2048 || !/^https?:\/\//i.test(trimmed)) return null
+  if (containsLeakedSecret(trimmed)) return null
   return trimmed
 }
 
