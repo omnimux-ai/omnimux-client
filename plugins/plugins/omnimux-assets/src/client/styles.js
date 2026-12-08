@@ -24,6 +24,8 @@ export const ASSETS_CSS = `
   color: var(--dsw-alias-label-primary, inherit);
   overflow: hidden;
   pointer-events: auto;
+  container-type: inline-size;
+  container-name: assets-stage;
 }
 html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-PageHeader-pageHeader,
 .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-PageHeader-pageHeader {
@@ -52,6 +54,59 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
 }
 .omnimux-assets-search-wrap {
   width: 220px;
+}
+.omnimux-assets-stage-toolbar [role="tab"] {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+@container assets-stage (max-width: 680px) {
+  .omnimux-assets-stage .omnimux-assets-stage-toolbar,
+  .omnimux-assets-stage-toolbar.dshUk-Toolbar-bar,
+  .omnimux-assets-stage-toolbar[class*="Toolbar-bar"],
+  .omnimux-assets-stage-toolbar [class*="Toolbar-bar"] {
+    height: auto;
+    max-height: none;
+    flex-wrap: wrap;
+    row-gap: 8px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+    overflow: visible;
+  }
+  .omnimux-assets-stage .omnimux-assets-stage-toolbar [class*="Toolbar-left"],
+  .omnimux-assets-stage .omnimux-assets-stage-toolbar [class*="Toolbar-right"] {
+    flex: 1 1 100%;
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    margin-left: 0;
+  }
+  .omnimux-assets-stage .omnimux-assets-stage-toolbar [class*="Toolbar-left"] {
+    overflow-x: visible;
+  }
+  .omnimux-assets-stage .omnimux-assets-tools-cluster {
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  .omnimux-assets-stage .omnimux-assets-search-wrap {
+    flex: 1 1 150px;
+    width: auto;
+    min-width: 120px;
+  }
+}
+@container assets-stage (max-width: 580px) {
+  .omnimux-assets-stage .omnimux-assets-action-row,
+  .omnimux-assets-stage .omnimux-assets-stage-toolbar,
+  .omnimux-assets-stage .omnimux-assets-local-nav {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  .omnimux-assets-stage .omnimux-assets-local-grid,
+  .omnimux-assets-stage .omnimux-generations-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(180px, 100%), 1fr));
+    column-gap: 12px;
+    row-gap: 16px;
+  }
 }
 /* ---- local category nav --------------------------------------------------
    The local tab's filter row, sitting under the toolbar. Layout only: the pill

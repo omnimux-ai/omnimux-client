@@ -16,6 +16,13 @@ const requireFromHere = createRequire(import.meta.url)
 interface LoadedClientModule {
   apply: (ctx: unknown) => void
   LayoutController: new (...args: unknown[]) => ILayout
+  computeColumns: (
+    viewport: number,
+    sidebar: number,
+    rightbar: number,
+    collapsedWidth?: number,
+    centeredSidebar?: boolean,
+  ) => { sidebar: number; center: number; rightbar: number }
 }
 
 function loadPatchedUiLayoutClient(viewportWidth = 1728): LoadedClientModule {
@@ -233,6 +240,33 @@ describe('DP-007: dsh-client-ui-layout@0.2.3-alpha.2 LayoutController contract',
       const after = layout.getSnapshot()
       expect(after?.rightbar).toBe(seeded)
       expect(after?.rightbarAuthored).toBe(false)
+    } finally {
+      disposeAll()
+    }
+  })
+
+  it('DP-007 computeColumns clamps expanded sidebar on >= 964px three-column split to preserve rightbar canShow while restoring on wide windows and keeping < 1024 openRightbar collapse', () => {
+    const mod = loadPatchedUiLayoutClient(1076)
+    expect(typeof mod.computeColumns).toBe('function')
+
+    // 1. Wide sidebar preference (420 / 360) in mid-width split preserves rightbar >= 300 (canShow = true)
+    expect(mod.computeColumns(1076, 420, 440, 0, false)).toEqual({ sidebar: 376, center: 400, rightbar: 300 })
+    expect(mod.computeColumns(1024, 360, 440, 0, false)).toEqual({ sidebar: 324, center: 400, rightbar: 300 })
+
+    // 2. Non-destructive restore when window grows back to 1440px
+    expect(mod.computeColumns(1440, 360, 440, 0, false)).toEqual({ sidebar: 360, center: 640, rightbar: 440 })
+
+    // 3. Unclamped when rightbar is closed (pure chat) and upstream < 964 zero-rightbar fallback preserved
+    expect(mod.computeColumns(1024, 360, 0, 0, false)).toEqual({ sidebar: 360, center: 664, rightbar: 0 })
+    expect(mod.computeColumns(960, 280, 350, 0, false)).toEqual({ sidebar: 280, center: 680, rightbar: 0 })
+
+    // 4. Upstream < 1024 openRightbar collapse remains intact
+    const { layout, disposeAll } = mountLayoutService(960)
+    try {
+      layout.toggleSidebar()
+      expect(layout.getSnapshot()?.narrowExpanded).toBe(true)
+      layout.openRightbar(true, false)
+      expect(layout.getSnapshot()?.narrowExpanded).toBe(false)
     } finally {
       disposeAll()
     }

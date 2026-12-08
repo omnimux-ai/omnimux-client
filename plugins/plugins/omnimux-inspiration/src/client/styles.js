@@ -29,6 +29,8 @@ export const INSPIRATION_CSS = `
   overflow: hidden;
   box-sizing: border-box;
   pointer-events: auto;
+  container-type: inline-size;
+  container-name: inspiration-stage;
 }
 .omnimux-inspiration-stage[data-visible="false"] {
   display: none !important;
@@ -298,25 +300,25 @@ export const INSPIRATION_CSS = `
   width: 100%;
   max-width: 100%;
 }
-@media (min-width: 1600px) {
+@container inspiration-stage (min-width: 1280px) {
   .omnimux-inspiration-skeleton {
     grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 18px;
   }
 }
-@media (max-width: 1100px) {
+@container inspiration-stage (max-width: 1100px) {
   .omnimux-inspiration-skeleton {
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 14px;
   }
 }
-@media (max-width: 840px) {
+@container inspiration-stage (max-width: 840px) {
   .omnimux-inspiration-skeleton {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 12px;
   }
 }
-@media (max-width: 640px) {
+@container inspiration-stage (max-width: 640px) {
   .omnimux-inspiration-skeleton {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
@@ -2464,8 +2466,8 @@ dialog.omnimux-inspiration-preview-layer::backdrop { background: transparent; ba
   }
 }
 
-/* Narrow viewports: docked inspector gracefully elevates as floating right sheet */
-@media (max-width: 1024px) {
+/* Narrow panes: docked inspector gracefully elevates as floating right sheet */
+@container inspiration-stage (max-width: 780px) {
   .omnimux-inspiration-detail-sidebar {
     position: fixed;
     top: 44px;
@@ -2483,7 +2485,7 @@ dialog.omnimux-inspiration-preview-layer::backdrop { background: transparent; ba
     display: none;
   }
 }
-@media (max-width: 720px) {
+@container inspiration-stage (max-width: 560px) {
   .omnimux-inspiration-list-time,
   .omnimux-inspiration-list-actions button:first-child {
     display: none;
@@ -2717,7 +2719,11 @@ body:not([data-ds-dark-theme]) .omnimux-inspiration-stage {
   --wf-shimmer-bg-opacity: 0.72;
   --wf-shimmer-svg-url: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22600%22%20height%3D%22600%22%20viewBox%3D%220%200%20600%20600%22%20preserveAspectRatio%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22wf_shm_g%22%20gradientUnits%3D%22userSpaceOnUse%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%22600%22%20y2%3D%22600%22%3E%3Cstop%20offset%3D%220.0000%22%20stop-color%3D%22%23eef0f4%22%20stop-opacity%3D%221%22%2F%3E%3Cstop%20offset%3D%220.3236%22%20stop-color%3D%22%23eef0f4%22%20stop-opacity%3D%221%22%2F%3E%3Cstop%20offset%3D%220.4008%22%20stop-color%3D%22%23eef0f4%22%20stop-opacity%3D%220.75%22%2F%3E%3Cstop%20offset%3D%220.4603%22%20stop-color%3D%22%23eef0f4%22%20stop-opacity%3D%220.3%22%2F%3E%3Cstop%20offset%3D%220.5000%22%20stop-color%3D%22%23eef0f4%22%20stop-opacity%3D%220%22%2F%3E%3Cstop%20offset%3D%220.5397%22%20stop-color%3D%22%23eef0f4%22%20stop-opacity%3D%220.3%22%2F%3E%3Cstop%20offset%3D%220.5992%22%20stop-color%3D%22%23eef0f4%22%20stop-opacity%3D%220.75%22%2F%3E%3Cstop%20offset%3D%220.6764%22%20stop-color%3D%22%23eef0f4%22%20stop-opacity%3D%221%22%2F%3E%3Cstop%20offset%3D%221.0000%22%20stop-color%3D%22%23eef0f4%22%20stop-opacity%3D%221%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20x%3D%220%22%20y%3D%220%22%20width%3D%22600%22%20height%3D%22600%22%20fill%3D%22url(%23wf_shm_g)%22%2F%3E%3C%2Fsvg%3E");
 }
-@media (max-width: 960px) {
+.omnimux-inspiration-stage .omnimux-inspiration-toolbar [role="tab"] {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+@container inspiration-stage (max-width: 760px) {
   .omnimux-inspiration-stage .omnimux-inspiration-toolbar,
   .omnimux-inspiration-stage .omnimux-inspiration-toolbar [class*="Toolbar-bar"] {
     height: auto;
@@ -2732,6 +2738,10 @@ body:not([data-ds-dark-theme]) .omnimux-inspiration-stage {
     flex: 1 1 100%;
     flex-wrap: wrap;
     margin-left: 0;
+    overflow-x: visible;
+  }
+  .omnimux-inspiration-stage .omnimux-inspiration-toolbar [class*="tools"] {
+    flex-wrap: wrap;
   }
 }
 @container omx-card (max-width: 210px) {

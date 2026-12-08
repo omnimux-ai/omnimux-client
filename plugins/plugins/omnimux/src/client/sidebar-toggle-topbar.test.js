@@ -32,6 +32,7 @@ import {
   findVisibleWorkbenchPanel,
   findOfficialNewSessionButton,
   findOfficialSidebarToggle,
+  getBusinessForcedLeftCollapse,
   getExplicitLeftCollapseIntent,
   installSidebarToggleTopbar,
   isLeftSidebarCollapsed,
@@ -45,6 +46,7 @@ import {
   resetConversationRatioAuthorityForTests,
   resolveConversationRatio,
   resolveTopbarMountHost,
+  setBusinessForcedLeftCollapse,
   setExplicitLeftCollapseIntent,
   syncLeftCollapsedHtmlAttr,
   syncNativeRightbarControls,
@@ -2636,5 +2638,33 @@ describe('generated sidebar chrome states', () => {
         doc.defaultView.close()
       }
     }), { seed: 524, numRuns: 8, examples: [[true, [false, true, false]]] })
+  })
+
+  it('isolates businessForcedLeftCollapse from explicitLeftCollapseIntent across chrome sync, toggle click, and teardown', () => {
+    const doc = setup()
+    const frame = doc.querySelector('.frame_abc')
+    frame.removeAttribute('data-sidebar-collapsed')
+
+    const dispose = installSidebarToggleTopbar(doc)
+    try {
+      setExplicitLeftCollapseIntent(false)
+      setBusinessForcedLeftCollapse(true)
+      syncLeftCollapsedHtmlAttr(doc)
+
+      assert.equal(getExplicitLeftCollapseIntent(), false, 'business forced collapse must not overwrite user Home intent')
+      assert.equal(getBusinessForcedLeftCollapse(), true)
+      assert.equal(doc.documentElement.hasAttribute(LEFT_COLLAPSED_HTML_ATTR), true)
+      assert.equal(computeChromeLayout(doc).collapsed, true)
+
+      const btn = ensureSidebarToggleTopbar(doc, { allowBodyFallback: true })
+      btn.click()
+      assert.equal(getBusinessForcedLeftCollapse(), false, 'explicit topbar toggle must clear businessForcedLeftCollapse')
+      assert.equal(getExplicitLeftCollapseIntent(), false)
+    } finally {
+      dispose()
+      assert.equal(getBusinessForcedLeftCollapse(), false)
+      assert.equal(getExplicitLeftCollapseIntent(), null)
+      doc.defaultView.close()
+    }
   })
 })

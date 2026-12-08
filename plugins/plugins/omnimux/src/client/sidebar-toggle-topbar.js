@@ -341,6 +341,7 @@ export function isLeftSidebarCollapsed(doc) {
  * @type {boolean | null}
  */
 let explicitLeftCollapseIntent = null
+let businessForcedLeftCollapse = false
 
 export function setExplicitLeftCollapseIntent(val) {
   explicitLeftCollapseIntent = typeof val === 'boolean' ? val : null
@@ -348,6 +349,14 @@ export function setExplicitLeftCollapseIntent(val) {
 
 export function getExplicitLeftCollapseIntent() {
   return explicitLeftCollapseIntent
+}
+
+export function setBusinessForcedLeftCollapse(val) {
+  businessForcedLeftCollapse = Boolean(val)
+}
+
+export function getBusinessForcedLeftCollapse() {
+  return businessForcedLeftCollapse
 }
 
 /**
@@ -362,10 +371,11 @@ export function syncLeftCollapsedHtmlAttr(doc) {
     doc.body?.hasAttribute?.('data-dsh-sidebar-dragging') ||
     doc.querySelector?.('[data-dragging]')
   )
+  const effectiveIntent = businessForcedLeftCollapse ? true : explicitLeftCollapseIntent
   let collapsed = isLeftSidebarCollapsed(doc)
-  if (explicitLeftCollapseIntent === true) {
+  if (effectiveIntent === true) {
     if (isDragging || !collapsed) collapsed = true
-  } else if (explicitLeftCollapseIntent === false) {
+  } else if (effectiveIntent === false) {
     if (isDragging && collapsed) collapsed = false
   }
   if (collapsed) {
@@ -1115,10 +1125,11 @@ export function readShellRailWidthPx(doc) {
  */
 export function computeChromeLayout(doc) {
   const isDragging = isShellSplitDragging(doc)
+  const effectiveIntent = businessForcedLeftCollapse ? true : explicitLeftCollapseIntent
   let collapsed = isLeftSidebarCollapsed(doc)
-  if (explicitLeftCollapseIntent === true && (isDragging || !collapsed)) {
+  if (effectiveIntent === true && (isDragging || !collapsed)) {
     collapsed = true
-  } else if (explicitLeftCollapseIntent === false && (isDragging || collapsed)) {
+  } else if (effectiveIntent === false && (isDragging || collapsed)) {
     collapsed = false
   }
   let leftRailW = 0
@@ -1525,6 +1536,7 @@ export function injectTopbarToggleButton(doc, options = {}) {
       const shellCollapsed = isLeftSidebarCollapsed(doc)
       const effectiveCollapsed = shellCollapsed || Boolean(doc.documentElement?.hasAttribute?.(LEFT_COLLAPSED_HTML_ATTR))
       const willCollapse = !effectiveCollapsed
+      setBusinessForcedLeftCollapse(false)
       setExplicitLeftCollapseIntent(willCollapse)
       // 仅在宿主当前折叠态与目标态不一致时才触发原生按钮；若窗口从 <1024px 拉宽到 >=1024px
       // 时宿主已自动展开、仅由 explicitLeftCollapseIntent 保持折叠，则直接重同步展开即可，
@@ -2402,6 +2414,7 @@ export function installSidebarToggleTopbar(doc = typeof document !== 'undefined'
       resizeListener = null
     }
     setExplicitLeftCollapseIntent(null)
+    setBusinessForcedLeftCollapse(false)
     const root = doc.documentElement
     if (root) {
       root.removeAttribute(SIDEBAR_TOGGLE_TOPBAR_HTML_ATTR)

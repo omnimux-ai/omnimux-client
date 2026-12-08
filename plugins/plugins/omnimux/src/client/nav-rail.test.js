@@ -9,7 +9,13 @@ import {
   SIDEBAR_GLOBAL,
 } from './sidebar-coordinator.js'
 import { installSidebarPanelChrome, MORE_MENU_SELECTOR } from './sidebar-panel-chrome.js'
-import { installSidebarToggleTopbar } from './sidebar-toggle-topbar.js'
+import {
+  getBusinessForcedLeftCollapse,
+  getExplicitLeftCollapseIntent,
+  installSidebarToggleTopbar,
+  setBusinessForcedLeftCollapse,
+  setExplicitLeftCollapseIntent,
+} from './sidebar-toggle-topbar.js'
 import { installSidebarActivation, resetSidebarActivationForTests } from './workbench/sidebar-activation.js'
 import { bindWorkbenchDeps, resetWorkbenchHostAdapter } from './workbench/host-adapter.js'
 import { resetHostFullscreenGuardForTests } from './workbench/host-fullscreen.js'
@@ -313,6 +319,8 @@ describe('nav-rail 固定左侧导航轨', () => {
       active: () => ({ id: 'omnimux-clip:studio', kind: 'omnimux-clip:studio' }),
     }
     bindWorkbenchDeps({ sidebarRight: fakeSidebarRight })
+    setBusinessForcedLeftCollapse(false)
+    setExplicitLeftCollapseIntent(null)
     const disposeActivation = installSidebarActivation({ document: doc, deps: { sidebarRight: fakeSidebarRight }, notify: () => {} })
     const disposeRail = installNavRail(doc)
     try {
@@ -353,23 +361,31 @@ describe('nav-rail 固定左侧导航轨', () => {
     try {
       assert.equal(frame.hasAttribute('data-sidebar-collapsed'), false, '初始首页展开')
 
-      // 进入分屏态（push + 对话列可见）
+      // 进入分屏态（push + 对话列可见）：保持用户左栏展开态，不再由 D8 自动收起
       expanded = true
       rightPanel.setAttribute('data-sidebar-right-panel', 'push')
       rightPanel.setAttribute('data-sidebar-right-open', 'true')
       await new Promise((resolve) => setTimeout(resolve, 25))
       assert.equal(doc.querySelector('[data-omnimux-rail-item="home"]')?.getAttribute('data-active'), 'true')
       assert.equal(doc.documentElement.getAttribute(NAV_RAIL_VIEW_ATTR), 'home')
-      assert.equal(frame.hasAttribute('data-sidebar-collapsed'), true, '切入分屏时次级栏默认收起')
+      assert.equal(frame.hasAttribute('data-sidebar-collapsed'), false, '切入分屏时必须保留次级栏展开态')
 
-      // 用户手动在分屏态下拉开会话栏 → 不得被再次强行收起
+      // 模拟跨会话切换导致的右栏卸载→重建瞬态，仍然保持用户展开偏好
+      expanded = false
+      rightPanel.removeAttribute('data-sidebar-right-open')
+      await new Promise((resolve) => setTimeout(resolve, 15))
+      expanded = true
+      rightPanel.setAttribute('data-sidebar-right-open', 'true')
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      assert.equal(frame.hasAttribute('data-sidebar-collapsed'), false, '分屏会话切换瞬态重挂不得自动收起')
+
+      // 用户手动折叠并重同步 → 保持用户手动折叠态；手动再次展开 → 恢复展开态
       doc.querySelector('.toggle_qa').click()
       await new Promise((resolve) => setTimeout(resolve, 25))
-      assert.equal(frame.hasAttribute('data-sidebar-collapsed'), false, '分屏态允许手动重新展开会话栏')
-      // 模拟一次重同步
-      doc.documentElement.setAttribute('data-sidebar-right-open', 'true')
+      assert.equal(frame.hasAttribute('data-sidebar-collapsed'), true, '允许用户在分屏态手动折叠会话栏')
+      doc.querySelector('.toggle_qa').click()
       await new Promise((resolve) => setTimeout(resolve, 25))
-      assert.equal(frame.hasAttribute('data-sidebar-collapsed'), false, '保持用户手动展开状态')
+      assert.equal(frame.hasAttribute('data-sidebar-collapsed'), false, '允许用户在分屏态手动重新展开会话栏')
     } finally {
       disposeRail()
       disposeActivation()
@@ -1023,6 +1039,8 @@ describe('nav-rail 固定左侧导航轨', () => {
       active: () => (activeRightTab ? { id: activeRightTab, kind: activeRightTab } : null),
     }
     bindWorkbenchDeps({ sidebarRight: fakeSidebarRight })
+    setBusinessForcedLeftCollapse(false)
+    setExplicitLeftCollapseIntent(null)
     const disposeActivation = installSidebarActivation({ document: doc, deps: { sidebarRight: fakeSidebarRight }, notify: () => {} })
     const disposeRail = installNavRail(doc)
 
@@ -1221,8 +1239,8 @@ describe('nav-rail 固定左侧导航轨', () => {
         rightPanel2.setAttribute('data-sidebar-right-panel', 'push')
         rightPanel2.setAttribute('data-sidebar-right-open', 'true')
         conv2.getBoundingClientRect = () => ({ left: 316, top: 0, width: 520, height: 800, right: 836, bottom: 800, x: 316, y: 0 })
-        await waitFor(() => frame2.hasAttribute('data-sidebar-collapsed'))
-        assert.equal(frame2.hasAttribute('data-sidebar-collapsed'), true, '全屏回到干净首页后 400ms 内首开分栏仍须按 D8 自动折叠')
+        await new Promise((r) => setTimeout(r, 40))
+        assert.equal(frame2.hasAttribute('data-sidebar-collapsed'), false, '从全屏点首页展开后首开分栏须继续保持展开，不得由 D8 自动重折')
       } finally {
         dRail2()
         dTop2()
@@ -1445,22 +1463,31 @@ describe('nav-rail 固定左侧导航轨', () => {
       syncReentryToggle.setAttribute('aria-label', '展开侧边栏')
     })
 
+    let activePanel = null
     const rightPanel = doc.getElementById('official-right-panel')
     const fakeSidebarRight = {
       isExpanded: () => rightPanel.hasAttribute('data-sidebar-right-open'),
-      active: () => null,
+      active: () => activePanel,
     }
     bindWorkbenchDeps({ sidebarRight: fakeSidebarRight })
+    setBusinessForcedLeftCollapse(false)
+    setExplicitLeftCollapseIntent(null)
     const disposeActivation = installSidebarActivation({ document: doc, deps: { sidebarRight: fakeSidebarRight }, notify: () => {} })
     const disposeRail = installNavRail(doc)
 
     try {
       assert.equal(doc.documentElement.getAttribute(NAV_RAIL_VIEW_ATTR), 'home')
+      activePanel = { id: 'omnimux-workflow:library', kind: 'omnimux-workflow:library' }
       rightPanel.setAttribute('data-sidebar-right-panel', 'push')
       rightPanel.setAttribute('data-sidebar-right-open', '')
-      // 对话仍可见但右侧分栏展开：state.view === 'home' && state.isSplit === true
       notifyWorkbenchChange()
-      assert.equal(sidebarClicks, 1, '同步重入期间仅允许点击一次官方折叠按钮')
+      assert.equal(sidebarClicks, 0, '首页打开分栏不得触发折叠点击')
+      assert.equal(frame.hasAttribute('data-sidebar-collapsed'), false)
+
+      // 切入全屏 business 视图，同步重入期间仅允许点击一次官方折叠按钮
+      rightPanel.setAttribute('data-sidebar-right-panel', 'fullscreen')
+      notifyWorkbenchChange()
+      assert.equal(sidebarClicks, 1, '同步重入切入 business 时仅允许点击一次官方折叠按钮')
       assert.equal(frame.hasAttribute('data-sidebar-collapsed'), true)
     } finally {
       disposeRail()
@@ -1721,5 +1748,184 @@ describe('nav-rail 固定左侧导航轨', () => {
       disposeRail()
       disposeActivation()
     }
+  })
+
+  it('点击或切换分屏会话（含 SidebarRight 卸载重挂瞬态）始终保持首页左栏展开态，且 business 往返保留用户手动偏好', async () => {
+    const waitFor = async (predicate, timeoutMs = 800) => {
+      const deadline = Date.now() + timeoutMs
+      while (Date.now() < deadline) {
+        if (predicate()) return
+        await new Promise((r) => setTimeout(r, 10))
+      }
+      assert.fail('condition not met before timeout')
+    }
+    const { doc, frame } = setupDom()
+    const toggleBtn = doc.querySelector('.toggle_qa')
+    let sidebarClicks = 0
+    toggleBtn.addEventListener('click', () => {
+      sidebarClicks += 1
+    })
+
+    let activePanel = null
+    let rightOpen = false
+    const rightPanel = doc.getElementById('official-right-panel')
+    const conv = doc.querySelector('[data-slot="conversation"]')
+    const fakeSidebarRight = {
+      isExpanded: () => rightOpen,
+      active: () => activePanel,
+    }
+    bindWorkbenchDeps({ sidebarRight: fakeSidebarRight })
+    setBusinessForcedLeftCollapse(false)
+    setExplicitLeftCollapseIntent(null)
+    const disposeActivation = installSidebarActivation({ document: doc, deps: { sidebarRight: fakeSidebarRight }, notify: () => {} })
+    const disposeTopbar = installSidebarToggleTopbar(doc)
+    const disposeRail = installNavRail(doc)
+
+    try {
+      assert.equal(frame.hasAttribute('data-sidebar-collapsed'), false)
+      assert.equal(doc.documentElement.hasAttribute('data-omnimux-left-collapsed'), false)
+
+      // 1. 纯对话 → 创作画布分屏
+      activePanel = { id: 'omnimux-workflow:library', kind: 'omnimux-workflow:library' }
+      rightOpen = true
+      rightPanel.setAttribute('data-sidebar-right-panel', 'push')
+      rightPanel.setAttribute('data-sidebar-right-open', 'true')
+      conv.getBoundingClientRect = () => ({ left: 316, top: 0, width: 520, height: 800, right: 836, bottom: 800, x: 316, y: 0 })
+      notifyWorkbenchChange()
+      await new Promise((r) => setTimeout(r, 25))
+
+      assert.equal(frame.hasAttribute('data-sidebar-collapsed'), false)
+      assert.equal(doc.documentElement.hasAttribute('data-omnimux-left-collapsed'), false)
+      assert.equal(sidebarClicks, 0)
+
+      // 2. split → unmount(shown:false) → split(资产库) 瞬态切换
+      rightOpen = false
+      activePanel = null
+      rightPanel.removeAttribute('data-sidebar-right-open')
+      notifyWorkbenchChange()
+      await new Promise((r) => setTimeout(r, 15))
+      rightOpen = true
+      activePanel = { id: 'omnimux-assets:library', kind: 'omnimux-assets:library' }
+      rightPanel.setAttribute('data-sidebar-right-panel', 'push')
+      rightPanel.setAttribute('data-sidebar-right-open', 'true')
+      notifyWorkbenchChange()
+      await new Promise((r) => setTimeout(r, 25))
+
+      assert.equal(frame.hasAttribute('data-sidebar-collapsed'), false, 'split→unmount→split 瞬态不得自动折叠左栏')
+      assert.equal(sidebarClicks, 0)
+
+      // 3. 切入 business 全屏临时隐藏（不得覆写用户展开偏好），切回首页分屏自动恢复展开
+      activePanel = { id: 'omnimux-inspiration:library', kind: 'omnimux-inspiration:library' }
+      rightPanel.setAttribute('data-sidebar-right-panel', 'fullscreen')
+      conv.getBoundingClientRect = () => ({ left: 0, top: 0, width: 0, height: 800, right: 0, bottom: 800, x: 0, y: 0 })
+      notifyWorkbenchChange()
+      await waitFor(() => frame.hasAttribute('data-sidebar-collapsed') && getBusinessForcedLeftCollapse() === true)
+      assert.equal(getExplicitLeftCollapseIntent(), null, 'business 临时强制隐藏不得覆写用户首页折叠意图')
+
+      rightPanel.setAttribute('data-sidebar-right-panel', 'push')
+      conv.getBoundingClientRect = () => ({ left: 316, top: 0, width: 520, height: 800, right: 836, bottom: 800, x: 316, y: 0 })
+      notifyWorkbenchChange()
+      await waitFor(() => !frame.hasAttribute('data-sidebar-collapsed'))
+      assert.equal(getBusinessForcedLeftCollapse(), false)
+      assert.equal(doc.documentElement.hasAttribute('data-omnimux-left-collapsed'), false)
+    } finally {
+      disposeRail()
+      disposeTopbar()
+      disposeActivation()
+      setBusinessForcedLeftCollapse(false)
+      setExplicitLeftCollapseIntent(null)
+    }
+  })
+
+  it('属性测试（TC-P0-03）：任意首页会话切换、分屏瞬态重挂与 business 往返序列下左栏偏好不变量', async () => {
+    const actionArb = fc.array(
+      fc.constantFrom('chat', 'split-workflow', 'split-assets', 'unmount-split', 'toggle', 'business', 'home-btn'),
+      { minLength: 3, maxLength: 14 },
+    )
+    await fc.assert(fc.asyncProperty(actionArb, async (steps) => {
+      const { doc, frame } = setupDom()
+      let rightOpen = false
+      let activePanel = null
+      const rightPanel = doc.getElementById('official-right-panel')
+      const conv = doc.querySelector('[data-slot="conversation"]')
+      const fakeSidebarRight = {
+        isExpanded: () => rightOpen,
+        active: () => activePanel,
+      }
+      bindWorkbenchDeps({ sidebarRight: fakeSidebarRight })
+      const disposeActivation = installSidebarActivation({ document: doc, deps: { sidebarRight: fakeSidebarRight }, notify: () => {} })
+      const disposeTopbar = installSidebarToggleTopbar(doc)
+      const disposeRail = installNavRail(doc)
+
+      let expectedView = 'home'
+      let expectedUserCollapsed = false
+
+      try {
+        for (const step of steps) {
+          if (step === 'chat') {
+            expectedView = 'home'
+            rightOpen = false
+            activePanel = null
+            rightPanel.setAttribute('data-sidebar-right-panel', 'push')
+            rightPanel.removeAttribute('data-sidebar-right-open')
+            conv.getBoundingClientRect = () => ({ left: 316, top: 0, width: 900, height: 800, right: 1216, bottom: 800, x: 316, y: 0 })
+          } else if (step === 'split-workflow' || step === 'split-assets') {
+            expectedView = 'home'
+            rightOpen = true
+            activePanel = {
+              id: step === 'split-workflow' ? 'omnimux-workflow:library' : 'omnimux-assets:library',
+              kind: step === 'split-workflow' ? 'omnimux-workflow:library' : 'omnimux-assets:library',
+            }
+            rightPanel.setAttribute('data-sidebar-right-panel', 'push')
+            rightPanel.setAttribute('data-sidebar-right-open', 'true')
+            conv.getBoundingClientRect = () => ({ left: 316, top: 0, width: 520, height: 800, right: 836, bottom: 800, x: 316, y: 0 })
+          } else if (step === 'unmount-split') {
+            expectedView = 'home'
+            rightOpen = false
+            activePanel = null
+            rightPanel.removeAttribute('data-sidebar-right-open')
+            notifyWorkbenchChange()
+            await Promise.resolve()
+            rightOpen = true
+            activePanel = { id: 'omnimux-inspiration:library', kind: 'omnimux-inspiration:library' }
+            rightPanel.setAttribute('data-sidebar-right-panel', 'push')
+            rightPanel.setAttribute('data-sidebar-right-open', 'true')
+            conv.getBoundingClientRect = () => ({ left: 316, top: 0, width: 520, height: 800, right: 836, bottom: 800, x: 316, y: 0 })
+          } else if (step === 'business') {
+            expectedView = 'business'
+            rightOpen = true
+            activePanel = { id: 'omnimux-assets:library', kind: 'omnimux-assets:library' }
+            rightPanel.setAttribute('data-sidebar-right-panel', 'fullscreen')
+            rightPanel.setAttribute('data-sidebar-right-open', 'true')
+            conv.getBoundingClientRect = () => ({ left: 0, top: 0, width: 0, height: 800, right: 0, bottom: 800, x: 0, y: 0 })
+          } else if (step === 'toggle') {
+            if (expectedView === 'home') {
+              const btn = doc.querySelector('[data-omnimux-sidebar-toggle-topbar="1"]') || doc.querySelector('.toggle_qa')
+              btn.click()
+              expectedUserCollapsed = !expectedUserCollapsed
+            }
+          } else if (step === 'home-btn') {
+            expectedView = 'home'
+            expectedUserCollapsed = false
+            rightOpen = false
+            activePanel = null
+            rightPanel.setAttribute('data-sidebar-right-panel', 'push')
+            rightPanel.removeAttribute('data-sidebar-right-open')
+            conv.getBoundingClientRect = () => ({ left: 316, top: 0, width: 900, height: 800, right: 1216, bottom: 800, x: 316, y: 0 })
+            doc.querySelector('[data-omnimux-rail-item="home"]').click()
+          }
+          notifyWorkbenchChange()
+          await new Promise((r) => setTimeout(r, 15))
+          const expectedCollapsed = expectedView === 'business' ? true : expectedUserCollapsed
+          assert.equal(frame.hasAttribute('data-sidebar-collapsed'), expectedCollapsed, `step=${step} failed collapsed invariant`)
+        }
+      } finally {
+        disposeRail()
+        disposeTopbar()
+        disposeActivation()
+        setBusinessForcedLeftCollapse(false)
+        setExplicitLeftCollapseIntent(null)
+      }
+    }), { seed: 784, numRuns: 10 })
   })
 })

@@ -53,6 +53,10 @@ export const WORKFLOW_CSS = `
 .omnimux-workflow-stage {
   overflow: hidden;
 }
+.omnimux-workflow-library-page {
+  container-type: inline-size;
+  container-name: workflow-library;
+}
 .omnimux-workflow-library-page .dshUk-PageHeader-pageHeader,
 .omnimux-workflow-library-page .dshUk-PageHeader-heading,
 .omnimux-workflow-library-page .dshUk-PageHeader-controls {
@@ -127,22 +131,41 @@ export const WORKFLOW_CSS = `
   gap: 8px;
   flex: 0 0 auto;
 }
-@media (max-width: 820px) {
-  .omnimux-workflow-library-filter {
+.omnimux-workflow-library-filter [role="tab"] {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+@container workflow-library (max-width: 720px) {
+  .omnimux-workflow-library-page .omnimux-workflow-library-filter,
+  .omnimux-workflow-library-filter.dshUk-Toolbar-bar,
+  .omnimux-workflow-library-filter[class*="Toolbar-bar"],
+  .omnimux-workflow-library-filter [class*="Toolbar-bar"] {
     height: auto;
     max-height: none;
     flex-wrap: wrap;
     row-gap: 8px;
     padding-top: 6px;
+    padding-bottom: 6px;
+    overflow: visible;
   }
+  .omnimux-workflow-library-page .omnimux-workflow-library-filter [class*="Toolbar-left"] {
+    flex: 1 1 100%;
+    width: 100%;
+    overflow-x: visible;
+  }
+  .omnimux-workflow-library-page .omnimux-workflow-library-filter [class*="Toolbar-right"],
+  .omnimux-workflow-library-filter [class*="Toolbar-right"],
   .omnimux-workflow-library-filter .dshUk-Toolbar-right {
     width: 100%;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
     margin-left: 0;
     justify-content: space-between;
   }
   .omnimux-workflow-library-filter .dshUk-SearchField-root,
-  .omnimux-workflow-library-filter .dshUk-SearchField-stretch {
-    flex: 1 1 160px;
+  .omnimux-workflow-library-filter .dshUk-SearchField-stretch,
+  .omnimux-workflow-library-filter [class*="SearchField-root"] {
+    flex: 1 1 140px;
     width: auto;
     max-width: none;
   }
@@ -379,25 +402,26 @@ export const WORKFLOW_CSS = `
   opacity: 1;
   pointer-events: auto;
 }
-@media (max-width: 720px) {
-  .omnimux-workflow-action-row,
-  .omnimux-workflow-library-action-row,
-  .omnimux-workflow-library-filter,
-  .omnimux-workflow-body,
-  .omnimux-workflow-library-body {
+@container workflow-library (max-width: 580px) {
+  .omnimux-workflow-library-page .omnimux-workflow-action-row,
+  .omnimux-workflow-library-page .omnimux-workflow-library-action-row,
+  .omnimux-workflow-library-page .omnimux-workflow-library-filter,
+  .omnimux-workflow-library-page .omnimux-workflow-body,
+  .omnimux-workflow-library-page .omnimux-workflow-library-body {
     padding-left: 12px;
     padding-right: 12px;
   }
-  .dshUk-PageHeader-controls .omnimux-workflow-library-action-row {
+  .omnimux-workflow-library-page .dshUk-PageHeader-controls .omnimux-workflow-library-action-row {
     padding-left: 0;
     padding-right: 0;
   }
-  .omnimux-workflow-library-filter {
+  .omnimux-workflow-library-page .omnimux-workflow-library-filter {
     flex-wrap: wrap;
     height: auto;
+    max-height: none;
     gap: 8px;
   }
-  .omnimux-workflow-grid {
+  .omnimux-workflow-library-page .omnimux-workflow-grid {
     grid-template-columns: repeat(auto-fill, minmax(min(180px, 100%), 1fr));
     gap: 12px;
   }

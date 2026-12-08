@@ -1,0 +1,1006 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OmniMux 左栏会话切换与分屏窄右栏自适应演示</title>
+  <style>
+    :root {
+      --omnimux-motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+      --omnimux-motion-dur-fast: 140ms;
+      --omnimux-motion-dur-base: 200ms;
+      --dsw-static-deepseek-400: rgb(122, 170, 255);
+      --dsw-static-deepseek-500: rgb(65, 118, 230);
+      --dsw-static-green-400: rgb(78, 209, 126);
+      --dsw-static-amber-400: rgb(247, 173, 49);
+      --dsw-static-red-400: rgb(242, 90, 90);
+    }
+
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --page-backdrop: rgb(11, 12, 14);
+      --dsw-alias-bg-base: rgb(21, 21, 23);
+      --dsw-alias-bg-layer-1: rgb(32, 33, 36);
+      --dsw-alias-bg-layer-2: rgb(42, 43, 47);
+      --dsw-alias-bg-layer-3: rgb(53, 54, 58);
+      --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.56);
+      --dsw-specific-sidebar-fill: rgb(27, 27, 29);
+      --dsw-specific-nav-rail-fill: rgb(22, 22, 24);
+      --dsw-specific-sidebar-nav-item-active: rgba(255, 255, 255, 0.12);
+      --dsw-alias-card-fill: rgb(30, 31, 34);
+      --dsw-alias-label-primary: rgb(249, 250, 251);
+      --dsw-alias-label-secondary: rgb(207, 211, 214);
+      --dsw-alias-label-tertiary: rgb(151, 157, 166);
+      --dsw-alias-border-l1: rgba(255, 255, 255, 0.08);
+      --dsw-alias-border-l2: rgba(255, 255, 255, 0.14);
+      --dsw-alias-border-l3: rgba(255, 255, 255, 0.2);
+      --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+      --dsw-alias-interactive-bg-active: rgba(255, 255, 255, 0.14);
+      --dsw-alias-button-primary-fill: rgb(245, 247, 250);
+      --dsw-alias-button-primary-label: rgb(15, 17, 21);
+      --dsw-alias-state-business-primary: rgb(122, 170, 255);
+      --dsw-alias-state-business-tertiary: rgba(86, 134, 254, 0.18);
+      --dsw-alias-state-success-primary: rgb(78, 209, 126);
+      --dsw-alias-state-error-primary: rgb(242, 90, 90);
+      --dsw-alias-brand-primary: rgb(122, 170, 255);
+    }
+
+    html[data-theme="light"] {
+      color-scheme: light;
+      --page-backdrop: rgb(241, 243, 246);
+      --dsw-alias-bg-base: rgb(255, 255, 255);
+      --dsw-alias-bg-layer-1: rgb(245, 246, 248);
+      --dsw-alias-bg-layer-2: rgb(235, 237, 241);
+      --dsw-alias-bg-layer-3: rgb(225, 228, 234);
+      --dsw-alias-bg-mask-1: rgba(15, 23, 42, 0.36);
+      --dsw-specific-sidebar-fill: rgb(247, 248, 250);
+      --dsw-specific-nav-rail-fill: rgb(240, 242, 245);
+      --dsw-specific-sidebar-nav-item-active: rgba(15, 23, 42, 0.08);
+      --dsw-alias-card-fill: rgb(249, 250, 251);
+      --dsw-alias-label-primary: rgb(15, 23, 42);
+      --dsw-alias-label-secondary: rgb(71, 85, 105);
+      --dsw-alias-label-tertiary: rgb(100, 116, 139);
+      --dsw-alias-border-l1: rgba(15, 23, 42, 0.08);
+      --dsw-alias-border-l2: rgba(15, 23, 42, 0.14);
+      --dsw-alias-border-l3: rgba(15, 23, 42, 0.22);
+      --dsw-alias-interactive-bg-hover: rgba(15, 23, 42, 0.06);
+      --dsw-alias-interactive-bg-active: rgba(15, 23, 42, 0.12);
+      --dsw-alias-button-primary-fill: rgb(15, 23, 42);
+      --dsw-alias-button-primary-label: rgb(255, 255, 255);
+      --dsw-alias-state-business-primary: rgb(65, 118, 230);
+      --dsw-alias-state-business-tertiary: rgba(65, 118, 230, 0.14);
+      --dsw-alias-state-success-primary: rgb(22, 163, 74);
+      --dsw-alias-state-error-primary: rgb(220, 38, 38);
+      --dsw-alias-brand-primary: rgb(65, 118, 230);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px;
+      background: var(--page-backdrop);
+      color: var(--dsw-alias-label-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    button:focus-visible, input:focus-visible {
+      outline: 2px solid var(--dsw-alias-brand-primary);
+      outline-offset: 2px;
+    }
+
+    .demo-shell {
+      max-width: 1520px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .demo-topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+      background: var(--dsw-alias-bg-base);
+      border: 1px solid var(--dsw-alias-border-l2);
+      border-radius: 12px;
+    }
+
+    .demo-title-group {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .demo-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--dsw-alias-label-primary);
+    }
+
+    .demo-subtitle {
+      margin: 0;
+      font-size: 12px;
+      color: var(--dsw-alias-label-tertiary);
+    }
+
+    .demo-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .seg-group {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: 8px;
+      background: var(--dsw-alias-bg-layer-1);
+      border: 1px solid var(--dsw-alias-border-l1);
+      gap: 2px;
+    }
+
+    .seg-btn {
+      border: 0;
+      background: transparent;
+      color: var(--dsw-alias-label-secondary);
+      padding: 5px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out),
+        color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out);
+    }
+
+    .seg-btn[aria-pressed="true"] {
+      background: var(--dsw-alias-button-primary-fill);
+      color: var(--dsw-alias-button-primary-label);
+    }
+
+    .seg-btn[aria-pressed="false"]:hover {
+      background: var(--dsw-alias-interactive-bg-hover);
+      color: var(--dsw-alias-label-primary);
+    }
+
+    /* P0 Window Mockup */
+    .p0-stage-card {
+      background: var(--dsw-alias-bg-base);
+      border: 1px solid var(--dsw-alias-border-l2);
+      border-radius: 14px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow-x: auto;
+    }
+
+    .status-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--dsw-alias-label-secondary);
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-1);
+      font-size: 12px;
+      white-space: nowrap;
+    }
+
+    .status-pill.is-ok {
+      border-color: var(--dsw-alias-state-success-primary);
+      color: var(--dsw-alias-state-success-primary);
+    }
+
+    .status-pill.is-bug {
+      border-color: var(--dsw-alias-state-error-primary);
+      color: var(--dsw-alias-state-error-primary);
+    }
+
+    .app-window {
+      position: relative;
+      height: 520px;
+      min-width: 680px;
+      background: var(--dsw-alias-bg-base);
+      border: 1px solid var(--dsw-alias-border-l2);
+      border-radius: 12px;
+      overflow: hidden;
+      display: grid;
+      transition: width var(--omnimux-motion-dur-base) var(--omnimux-motion-ease-out);
+    }
+
+    .rail {
+      grid-column: 1;
+      width: 52px;
+      background: var(--dsw-specific-nav-rail-fill);
+      border-right: 1px solid var(--dsw-alias-border-l1);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 46px 6px 12px;
+      gap: 8px;
+      position: relative;
+      z-index: 20;
+    }
+
+    .traffic-lights {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      display: flex;
+      gap: 6px;
+      z-index: 30;
+    }
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--dsw-alias-border-l3);
+    }
+
+    .rail-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 8px;
+      border: 0;
+      background: transparent;
+      color: var(--dsw-alias-label-secondary);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+    }
+    .rail-btn[aria-current="page"] {
+      background: var(--dsw-specific-sidebar-nav-item-active);
+      color: var(--dsw-alias-label-primary);
+    }
+    .rail-btn:hover {
+      background: var(--dsw-alias-interactive-bg-hover);
+    }
+
+    .sidebar-col {
+      grid-column: 2;
+      background: var(--dsw-specific-sidebar-fill);
+      border-right: 1px solid var(--dsw-alias-border-l1);
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      overflow: hidden;
+    }
+
+    .app-window[data-drawer="true"] .sidebar-col {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 52px;
+      width: 264px;
+      z-index: 40;
+      box-shadow: 12px 0 32px var(--dsw-alias-bg-mask-1);
+    }
+    .app-window[data-drawer="true"][data-sidebar-collapsed="true"] .sidebar-col {
+      display: none;
+    }
+
+    .drawer-mask {
+      display: none;
+      position: absolute;
+      inset: 0 0 0 52px;
+      background: var(--dsw-alias-bg-mask-1);
+      z-index: 35;
+    }
+    .app-window[data-drawer="true"][data-sidebar-collapsed="false"] .drawer-mask {
+      display: block;
+    }
+
+    .sidebar-head {
+      height: 44px;
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
+      border-bottom: 1px solid var(--dsw-alias-border-l1);
+    }
+
+    .icon-btn {
+      height: 28px;
+      min-width: 28px;
+      padding: 0 8px;
+      border-radius: 6px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-1);
+      color: var(--dsw-alias-label-primary);
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .icon-btn:hover { background: var(--dsw-alias-interactive-bg-hover); }
+
+    .floating-topbar {
+      position: absolute;
+      top: 8px;
+      left: 66px;
+      z-index: 45;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .floating-topbar[hidden] { display: none; }
+
+    .session-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .session-group-label {
+      font-size: 11px;
+      color: var(--dsw-alias-label-tertiary);
+      padding: 6px 8px 2px;
+    }
+    .session-item {
+      width: 100%;
+      text-align: left;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--dsw-alias-label-secondary);
+      font-size: 13px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .session-item:hover {
+      background: var(--dsw-alias-interactive-bg-hover);
+      color: var(--dsw-alias-label-primary);
+    }
+    .session-item[aria-selected="true"] {
+      background: var(--dsw-specific-sidebar-nav-item-active);
+      border-color: var(--dsw-alias-border-l2);
+      color: var(--dsw-alias-label-primary);
+      font-weight: 500;
+    }
+    .session-tag {
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-tertiary);
+      flex-shrink: 0;
+    }
+
+    .center-col {
+      grid-column: 3;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--dsw-alias-bg-base);
+    }
+    .col-header {
+      height: 44px;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--dsw-alias-border-l1);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .chat-body {
+      flex: 1;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+      overflow-y: auto;
+    }
+    .chat-bubble {
+      align-self: flex-end;
+      padding: 8px 12px;
+      border-radius: 12px;
+      background: var(--dsw-alias-bg-layer-2);
+      font-size: 13px;
+    }
+    .composer-box {
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-1);
+      color: var(--dsw-alias-label-tertiary);
+      font-size: 12px;
+    }
+
+    .rightbar-col {
+      grid-column: 4;
+      min-width: 0;
+      border-left: 1px solid var(--dsw-alias-border-l1);
+      background: var(--dsw-alias-bg-base);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .rightbar-col[hidden] { display: none; }
+
+    /* P1 Workbench Stage Showcase using real Container Queries */
+    .p1-stage-host {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .p1-workflow-stage {
+      container-type: inline-size;
+      container-name: workflow-library;
+      width: 100%;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .p1-assets-stage {
+      container-type: inline-size;
+      container-name: assets-stage;
+      width: 100%;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .p1-inspiration-stage {
+      container-type: inline-size;
+      container-name: inspiration-stage;
+      width: 100%;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .stage-sticky-bar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: var(--dsw-alias-bg-base);
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--dsw-alias-border-l1);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .stage-head-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+    }
+    .stage-h2 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .primary-btn {
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 0;
+      background: var(--dsw-alias-button-primary-fill);
+      color: var(--dsw-alias-button-primary-label);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    /* Before mode intentionally keeps inflexible single-row layout to contrast bug */
+    .filter-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+    }
+    .tabs-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+    .tab-item {
+      border: 0;
+      background: transparent;
+      color: var(--dsw-alias-label-secondary);
+      padding: 4px 2px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .tab-item[aria-selected="true"] {
+      color: var(--dsw-alias-label-primary);
+      border-bottom: 2px solid var(--dsw-alias-label-primary);
+    }
+
+    /* Simulate broken legacy before-fix clipping on tabs & overflow */
+    .is-legacy .tabs-row {
+      overflow: hidden;
+      flex: 1 1 0;
+    }
+    .is-legacy .tab-item {
+      flex-shrink: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .is-legacy .tools-row {
+      flex-wrap: nowrap;
+      flex-shrink: 0;
+    }
+
+    .tools-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .search-input {
+      width: 150px;
+      min-width: 88px;
+      height: 28px;
+      border-radius: 6px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-1);
+      color: var(--dsw-alias-label-primary);
+      padding: 0 8px;
+      font-size: 12px;
+    }
+    .mini-chip {
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 6px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-1);
+      color: var(--dsw-alias-label-secondary);
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .stage-grid {
+      padding: 14px;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(min(180px, 100%), 1fr));
+      gap: 12px;
+    }
+
+    .is-legacy .stage-grid {
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    }
+
+    .demo-card {
+      background: var(--dsw-alias-card-fill);
+      border: 1px solid var(--dsw-alias-border-l1);
+      border-radius: 10px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .demo-card-thumb {
+      height: 76px;
+      border-radius: 6px;
+      background: var(--dsw-alias-bg-layer-2);
+    }
+    .demo-card-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--dsw-alias-label-primary);
+    }
+    .demo-card-meta {
+      font-size: 12px;
+      color: var(--dsw-alias-label-tertiary);
+    }
+
+    /* Fixed container queries (After mode) */
+    @container workflow-library (max-width: 720px) {
+      .p1-workflow-stage:not(.is-legacy) .filter-toolbar {
+        flex-wrap: wrap;
+      }
+      .p1-workflow-stage:not(.is-legacy) .tools-row {
+        width: 100%;
+        justify-content: space-between;
+      }
+      .p1-workflow-stage:not(.is-legacy) .search-input {
+        flex: 1 1 120px;
+      }
+    }
+    @container workflow-library (max-width: 580px) {
+      .p1-workflow-stage:not(.is-legacy) .stage-grid {
+        padding: 12px;
+        grid-template-columns: repeat(auto-fill, minmax(min(180px, 100%), 1fr));
+      }
+    }
+
+    @container assets-stage (max-width: 680px) {
+      .p1-assets-stage:not(.is-legacy) .filter-toolbar {
+        flex-wrap: wrap;
+      }
+      .p1-assets-stage:not(.is-legacy) .tools-row {
+        width: 100%;
+        flex-wrap: wrap;
+        justify-content: space-between;
+      }
+      .p1-assets-stage:not(.is-legacy) .search-input {
+        flex: 1 1 140px;
+      }
+    }
+
+    @container inspiration-stage (max-width: 680px) {
+      .p1-inspiration-stage:not(.is-legacy) .filter-toolbar {
+        flex-wrap: wrap;
+      }
+      .p1-inspiration-stage:not(.is-legacy) .tools-row {
+        width: 100%;
+        flex-wrap: wrap;
+      }
+      .p1-inspiration-stage:not(.is-legacy) .stage-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="demo-shell">
+    <div class="demo-topbar">
+      <div class="demo-title-group">
+        <h1 class="demo-title">左栏会话切换稳定性与分屏窄右栏适配演示</h1>
+        <p class="demo-subtitle">验证切会话保留左栏展开偏好、中等视口三栏安全钳位及工作台容器查询断点</p>
+      </div>
+      <div class="demo-controls">
+        <div class="seg-group" role="group" aria-label="行为版本切换">
+          <button type="button" class="seg-btn" id="mode-before" aria-pressed="false">修改前（旧 D8）</button>
+          <button type="button" class="seg-btn" id="mode-after" aria-pressed="true">修改后（P0 + P1）</button>
+        </div>
+        <div class="seg-group" role="group" aria-label="窗口宽度预设">
+          <button type="button" class="seg-btn" data-vw="1440" aria-pressed="true">1440px 宽屏</button>
+          <button type="button" class="seg-btn" data-vw="1100" aria-pressed="false">1100px 钳位</button>
+          <button type="button" class="seg-btn" data-vw="720" aria-pressed="false">720px 抽屉</button>
+        </div>
+        <div class="seg-group" role="group" aria-label="右栏面板选择">
+          <button type="button" class="seg-btn" data-plugin="workflow" aria-pressed="true">创作画布</button>
+          <button type="button" class="seg-btn" data-plugin="assets" aria-pressed="false">资产库</button>
+          <button type="button" class="seg-btn" data-plugin="inspiration" aria-pressed="false">灵感社区</button>
+        </div>
+        <div class="seg-group" role="group" aria-label="主题切换">
+          <button type="button" class="seg-btn" id="theme-dark" aria-pressed="true">深色</button>
+          <button type="button" class="seg-btn" id="theme-light" aria-pressed="false">浅色</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="p0-stage-card">
+      <div class="status-strip" id="status-strip">
+        <span class="status-pill" id="pill-mode">模式：修改后</span>
+        <span class="status-pill" id="pill-cols">轨道：rail 52px | sidebar 360px | center 548px | right 480px</span>
+        <span class="status-pill" id="pill-prefs">userHomeCollapsed: false | businessForced: false</span>
+        <span class="status-pill is-ok" id="pill-verdict">状态正常</span>
+      </div>
+
+      <div class="app-window" id="app-window" data-drawer="false" data-sidebar-collapsed="false" style="width: 1440px;">
+        <div class="traffic-lights" aria-hidden="true">
+          <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+        </div>
+
+        <div class="floating-topbar" id="floating-topbar">
+          <button type="button" class="icon-btn" id="btn-toggle-sidebar" aria-label="收起或展开会话栏">收起会话栏</button>
+          <button type="button" class="icon-btn" id="btn-drag-wide" aria-pressed="true">左栏宽 360px</button>
+        </div>
+
+        <aside class="rail" aria-label="主导航栏">
+          <button type="button" class="rail-btn" data-rail="home" aria-current="page" aria-label="首页">首页</button>
+          <button type="button" class="rail-btn" data-rail="workflow" aria-current="false" aria-label="项目">项目</button>
+          <button type="button" class="rail-btn" data-rail="assets" aria-current="false" aria-label="资产">资产</button>
+          <button type="button" class="rail-btn" data-rail="inspiration" aria-current="false" aria-label="灵感">灵感</button>
+        </aside>
+
+        <div class="drawer-mask" id="drawer-mask" aria-hidden="true"></div>
+
+        <aside class="sidebar-col" aria-label="工作区会话栏">
+          <div class="sidebar-head"></div>
+          <div class="session-list" role="listbox" aria-label="会话列表">
+            <div class="session-group-label">项目会话（点击测试切换）</div>
+            <button type="button" class="session-item" data-session="hi" data-split="0" aria-selected="true">
+              <span>hi（纯对话）</span>
+              <span class="session-tag">纯对话</span>
+            </button>
+            <button type="button" class="session-item" data-session="canvas-split" data-split="1" aria-selected="false">
+              <span>读取画布中的参考素材</span>
+              <span class="session-tag">创作画布分屏</span>
+            </button>
+            <button type="button" class="session-item" data-session="assets-split" data-split="1" aria-selected="false">
+              <span>整理资产库产品图</span>
+              <span class="session-tag">资产库分屏</span>
+            </button>
+            <button type="button" class="session-item" data-session="insp-split" data-split="1" aria-selected="false">
+              <span>社媒爆款灵感拆解</span>
+              <span class="session-tag">灵感分屏</span>
+            </button>
+          </div>
+        </aside>
+
+        <main class="center-col">
+          <div class="col-header">
+            <span id="center-title">hi（纯对话）</span>
+            <span id="center-width-badge">440px</span>
+          </div>
+          <div class="chat-body">
+            <div>
+              <div class="chat-bubble" id="chat-msg">请检查切换到分屏会话时左侧会话栏是否稳定保持展开。</div>
+            </div>
+            <div class="composer-box">发消息或创建任务</div>
+          </div>
+        </main>
+
+        <section class="rightbar-col" id="rightbar-col" aria-label="右侧工作台">
+          <div class="col-header">
+            <span id="right-panel-label">项目工作台</span>
+            <span id="right-width-badge">480px</span>
+          </div>
+          <div class="p1-stage-host" id="p1-stage-host">
+            <div class="p1-workflow-stage" id="p1-stage-box">
+              <div class="stage-sticky-bar">
+                <div class="stage-head-row">
+                  <h2 class="stage-h2" id="stage-title">创作画布</h2>
+                  <button type="button" class="primary-btn">新建项目</button>
+                </div>
+                <div class="filter-toolbar" id="filter-toolbar">
+                  <div class="tabs-row" role="tablist">
+                    <button type="button" class="tab-item" role="tab" aria-selected="true">本地项目</button>
+                    <button type="button" class="tab-item" role="tab" aria-selected="false" id="tab-ai-apps">AI应用</button>
+                  </div>
+                  <div class="tools-row">
+                    <input class="search-input" type="search" aria-label="搜索项目" value="搜索项目名称" readonly />
+                    <span class="mini-chip">全部</span>
+                    <span class="mini-chip">最近更新</span>
+                  </div>
+                </div>
+              </div>
+              <div class="stage-grid">
+                <div class="demo-card">
+                  <div class="demo-card-thumb"></div>
+                  <div class="demo-card-title">社媒运营</div>
+                  <div class="demo-card-meta">2026.12.08 7 页</div>
+                </div>
+                <div class="demo-card">
+                  <div class="demo-card-thumb"></div>
+                  <div class="demo-card-title">主播运营</div>
+                  <div class="demo-card-meta">2026.12.06 1 页</div>
+                </div>
+                <div class="demo-card">
+                  <div class="demo-card-thumb"></div>
+                  <div class="demo-card-title">产品图生视频</div>
+                  <div class="demo-card-meta">2026.12.05 3 页</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      mode: 'after',
+      viewportWidth: 1440,
+      plugin: 'workflow',
+      theme: 'dark',
+      view: 'home',
+      sessionId: 'hi',
+      isSplit: false,
+      preferredSidebarPx: 360,
+      userHomeCollapsed: false,
+      businessForced: false,
+      narrowExpanded: false,
+      prevSplit: false,
+    };
+
+    const SESSIONS = {
+      hi: { title: 'hi（纯对话）', split: false, plugin: null },
+      'canvas-split': { title: '读取画布中的参考素材', split: true, plugin: 'workflow' },
+      'assets-split': { title: '整理资产库产品图', split: true, plugin: 'assets' },
+      'insp-split': { title: '社媒爆款灵感拆解', split: true, plugin: 'inspiration' },
+    };
+
+    const PLUGIN_META = {
+      workflow: { stageClass: 'p1-workflow-stage', title: '创作画布', tab1: '本地项目', tab2: 'AI应用', header: '项目工作台' },
+      assets: { stageClass: 'p1-assets-stage', title: '资产库', tab1: '本地资产', tab2: '云端产品库', header: '资产工作台' },
+      inspiration: { stageClass: 'p1-inspiration-stage', title: '灵感社区', tab1: '灵感库', tab2: '账号监控', header: '灵感工作台' },
+    };
+
+    function computeClampedSidebar(viewport, prefPx, hasRightbar) {
+      if (viewport < 768) return 0;
+      const availableForShell = viewport - 52;
+      if (state.mode === 'after' && hasRightbar && availableForShell >= 964) {
+        return Math.min(prefPx, Math.max(264, availableForShell - 700));
+      }
+      return prefPx;
+    }
+
+    function render() {
+      document.documentElement.setAttribute('data-theme', state.theme);
+      document.getElementById('mode-before').setAttribute('aria-pressed', String(state.mode === 'before'));
+      document.getElementById('mode-after').setAttribute('aria-pressed', String(state.mode === 'after'));
+      document.getElementById('theme-dark').setAttribute('aria-pressed', String(state.theme === 'dark'));
+      document.getElementById('theme-light').setAttribute('aria-pressed', String(state.theme === 'light'));
+      for (const btn of document.querySelectorAll('[data-vw]')) {
+        btn.setAttribute('aria-pressed', String(Number(btn.dataset.vw) === state.viewportWidth));
+      }
+      for (const btn of document.querySelectorAll('[data-plugin]')) {
+        btn.setAttribute('aria-pressed', String(btn.dataset.plugin === state.plugin));
+      }
+      for (const btn of document.querySelectorAll('[data-rail]')) {
+        const active = (state.view === 'home' && btn.dataset.rail === 'home') || (state.view === 'business' && btn.dataset.rail === state.plugin);
+        btn.setAttribute('aria-current', active ? 'page' : 'false');
+      }
+      for (const item of document.querySelectorAll('[data-session]')) {
+        item.setAttribute('aria-selected', String(item.dataset.session === state.sessionId));
+      }
+
+      const appWin = document.getElementById('app-window');
+      const shellW = state.viewportWidth - 52;
+      const isDrawer = state.viewportWidth < 768;
+      const collapsed = state.businessForced
+        ? true
+        : (state.viewportWidth < 1024 ? !state.narrowExpanded : state.userHomeCollapsed);
+
+      const showRight = state.view === 'business' || state.isSplit;
+      const rightW = state.view === 'business' ? shellW : (showRight ? Math.max(300, Math.min(520, Math.round(shellW * 0.44))) : 0);
+      const sideW = (collapsed || isDrawer) ? 0 : computeClampedSidebar(state.viewportWidth, state.preferredSidebarPx, showRight);
+      const centerW = state.view === 'business' ? 0 : Math.max(0, shellW - sideW - rightW);
+
+      appWin.style.width = `${state.viewportWidth}px`;
+      appWin.style.gridTemplateColumns = `52px ${sideW}px ${centerW}px ${rightW}px`;
+      appWin.setAttribute('data-drawer', String(isDrawer));
+      appWin.setAttribute('data-sidebar-collapsed', String(collapsed));
+
+      const topbar = document.getElementById('floating-topbar');
+      topbar.hidden = state.view === 'business';
+      document.getElementById('btn-toggle-sidebar').textContent = collapsed ? '展开会话栏' : '收起会话栏';
+      document.getElementById('btn-drag-wide').textContent = `左栏宽 ${state.preferredSidebarPx}px`;
+
+      const rightCol = document.getElementById('rightbar-col');
+      rightCol.hidden = !showRight;
+
+      const meta = PLUGIN_META[state.plugin];
+      const box = document.getElementById('p1-stage-box');
+      box.className = `${meta.stageClass}${state.mode === 'before' ? ' is-legacy' : ''}`;
+      document.getElementById('stage-title').textContent = meta.title;
+      document.getElementById('right-panel-label').textContent = meta.header;
+      document.querySelector('.tabs-row .tab-item:first-child').textContent = meta.tab1;
+      document.getElementById('tab-ai-apps').textContent = meta.tab2;
+
+      document.getElementById('center-title').textContent = SESSIONS[state.sessionId].title;
+      document.getElementById('center-width-badge').textContent = `${centerW}px`;
+      document.getElementById('right-width-badge').textContent = `${rightW}px`;
+
+      document.getElementById('pill-mode').textContent = `模式：${state.mode === 'before' ? '修改前（旧 D8 + 视口断点）' : '修改后（P0 + P1）'}`;
+      document.getElementById('pill-cols').textContent = `轨道：rail 52px | sidebar ${sideW}px | center ${centerW}px | right ${rightW}px`;
+      document.getElementById('pill-prefs').textContent = `userHomeCollapsed: ${state.userHomeCollapsed} | businessForced: ${state.businessForced}`;
+
+      const verdict = document.getElementById('pill-verdict');
+      if (state.mode === 'before' && state.isSplit && state.userHomeCollapsed) {
+        verdict.textContent = '复现缺陷：切到分屏会话自动收起了左栏';
+        verdict.className = 'status-pill is-bug';
+      } else if (state.mode === 'after' && state.isSplit && !collapsed && state.viewportWidth >= 1024) {
+        verdict.textContent = '通过：切会话保持左栏展开且右栏无裁切';
+        verdict.className = 'status-pill is-ok';
+      } else {
+        verdict.textContent = '布局正常';
+        verdict.className = 'status-pill is-ok';
+      }
+    }
+
+    document.getElementById('mode-before').addEventListener('click', () => { state.mode = 'before'; render(); });
+    document.getElementById('mode-after').addEventListener('click', () => { state.mode = 'after'; render(); });
+    document.getElementById('theme-dark').addEventListener('click', () => { state.theme = 'dark'; render(); });
+    document.getElementById('theme-light').addEventListener('click', () => { state.theme = 'light'; render(); });
+
+    for (const btn of document.querySelectorAll('[data-vw]')) {
+      btn.addEventListener('click', () => {
+        state.viewportWidth = Number(btn.dataset.vw);
+        if (state.viewportWidth < 1024) state.narrowExpanded = false;
+        render();
+      });
+    }
+
+    for (const btn of document.querySelectorAll('[data-plugin]')) {
+      btn.addEventListener('click', () => {
+        state.plugin = btn.dataset.plugin;
+        render();
+      });
+    }
+
+    for (const btn of document.querySelectorAll('[data-rail]')) {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.rail;
+        if (id === 'home') {
+          state.view = 'home';
+          state.businessForced = false;
+          state.userHomeCollapsed = false;
+          if (state.viewportWidth < 1024) state.narrowExpanded = true;
+        } else {
+          state.view = 'business';
+          state.plugin = id;
+          state.businessForced = true;
+        }
+        render();
+      });
+    }
+
+    for (const item of document.querySelectorAll('[data-session]')) {
+      item.addEventListener('click', () => {
+        const s = SESSIONS[item.dataset.session];
+        state.view = 'home';
+        state.businessForced = false;
+        state.sessionId = item.dataset.session;
+        state.isSplit = s.split;
+        if (s.plugin) state.plugin = s.plugin;
+        if (state.mode === 'before' && !state.prevSplit && state.isSplit) {
+          state.userHomeCollapsed = true;
+        }
+        state.prevSplit = state.isSplit;
+        render();
+      });
+    }
+
+    document.getElementById('btn-toggle-sidebar').addEventListener('click', () => {
+      state.businessForced = false;
+      if (state.viewportWidth < 1024) state.narrowExpanded = !state.narrowExpanded;
+      else state.userHomeCollapsed = !state.userHomeCollapsed;
+      render();
+    });
+
+    document.getElementById('btn-drag-wide').addEventListener('click', () => {
+      state.preferredSidebarPx = state.preferredSidebarPx === 360 ? 280 : 360;
+      render();
+    });
+
+    document.getElementById('drawer-mask').addEventListener('click', () => {
+      state.narrowExpanded = false;
+      render();
+    });
+
+    render();
+  </script>
+</body>
+</html>
