@@ -15,7 +15,9 @@ export interface CfgSegmentOption<T extends string | number | boolean> {
   icon?: ReactNode;
   /** 禁用态（禁用时点击不触发 onChange） */
   disabled?: boolean;
-  /** 禁用态提示文案（title） */
+  /** 只读高亮态（单选项锁定：保留正常对比度、禁点击并标 aria-readonly） */
+  readOnly?: boolean;
+  /** 禁用态或只读态提示文案（title） */
   title?: string;
 }
 
@@ -42,21 +44,27 @@ export function CfgSegment<T extends string | number | boolean>({
     <div className={containerClass} role="radiogroup" aria-label={ariaLabel}>
       {options.map((opt) => {
         const isActive = opt.value === value;
-        const cls = isActive ? 'wf-cfg-seg__item wf-cfg-seg__item--active' : 'wf-cfg-seg__item';
         const isDisabled = opt.disabled ?? false;
+        const isReadOnly = opt.readOnly ?? false;
+        const cls = [
+          'wf-cfg-seg__item',
+          isActive ? 'wf-cfg-seg__item--active' : '',
+          isReadOnly && !isDisabled ? 'wf-cfg-seg__item--readonly' : '',
+        ].filter(Boolean).join(' ');
         return (
           <button
             key={String(opt.value)}
             type="button"
             role="radio"
             aria-checked={isActive}
-            aria-disabled={isDisabled}
+            aria-disabled={isDisabled || undefined}
+            aria-readonly={isReadOnly || undefined}
             disabled={isDisabled}
             title={opt.title}
             className={cls}
             data-operation-id={typeof opt.value === 'string' ? opt.value : undefined}
             onClick={() => {
-              if (!isDisabled) {
+              if (!isDisabled && !isReadOnly) {
                 onChange(opt.value);
               }
             }}

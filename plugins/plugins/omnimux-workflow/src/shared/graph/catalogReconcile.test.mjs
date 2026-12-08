@@ -189,6 +189,7 @@ it('retains the retired-line draft when the default is missing or lacks required
   const edges = [{ id: 'e', source: source.id, target: node.id, data: { role: 'reference' } }];
   const requiresChoice = { ...replacement, effectiveOperations: [{ ...videoMode, parameters: {
     duration: { range: { min: 4, max: 8 }, required: true },
+    aspectRatio: { options: [{ value: '16:9', label: '16:9' }, { value: '9:16', label: '9:16' }], required: true },
   } }] };
   for (const groups of [[survivor], [survivor, requiresChoice]]) {
     const nextCatalog = managedCatalog('retired', groups);

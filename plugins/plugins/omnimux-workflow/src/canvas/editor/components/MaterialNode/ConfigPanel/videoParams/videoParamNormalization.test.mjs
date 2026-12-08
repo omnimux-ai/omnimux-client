@@ -176,12 +176,12 @@ describe('normalizeVideoParamsForSchema', () => {
       catalog: requiredCatalog,
     });
     assert.equal(result.params.aspectRatio, undefined);
-    assert.equal(result.params.duration, undefined);
+    assert.equal(result.params.duration, 8);
     assert.equal(result.params.resolution, undefined);
     assert.equal(result.params.quality, undefined);
     assert.deepEqual(
       result.blocked.map((item) => item.field).sort(),
-      ['aspectRatio', 'duration', 'quality', 'resolution'],
+      ['aspectRatio', 'quality', 'resolution'],
     );
     assert.ok(result.blocked.every((item) => item.required === true));
   });

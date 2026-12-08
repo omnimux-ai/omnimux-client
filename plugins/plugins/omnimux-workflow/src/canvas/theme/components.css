@@ -9013,6 +9013,21 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-edge-disconnect__button:focus-visib
   cursor: not-allowed;
 }
 
+.wf-cfg-seg__item--readonly,
+.wf-video-seg__item--readonly {
+  cursor: default;
+}
+
+.wf-cfg-seg__item--readonly:hover,
+.wf-video-seg__item--readonly:hover {
+  background: transparent;
+}
+
+.wf-cfg-seg__item--active.wf-cfg-seg__item--readonly:hover,
+.wf-video-seg__item--active.wf-video-seg__item--readonly:hover {
+  background: var(--dsw-alias-interactive-bg-active, var(--wb-pill-hover));
+}
+
 /* ---- 紧凑两态开关 (Compact Toggle)：160px 定宽，禁止通栏 ---- */
 .wf-cfg-compact-toggle,
 .wf-video-compact-toggle {

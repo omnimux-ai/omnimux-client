@@ -89,11 +89,15 @@ export function VideoParamPopover({
   const isAutoDuration = params.duration === -1 || (typeof params.duration === 'string' && (params.duration === 'auto' || params.duration === '-1'));
   const numericDuration = typeof params.duration === 'number'
     ? params.duration
-    : params.duration.trim() ? Number(params.duration) : undefined;
+    : typeof params.duration === 'string' && params.duration.trim() ? Number(params.duration) : undefined;
   const validCustomDuration = numericDuration !== undefined && Number.isFinite(numericDuration) && numericDuration > 0
     ? numericDuration
     : undefined;
-  const durationDisplayValue = isAutoDuration ? '自动' : validCustomDuration === undefined ? '未设置' : `${validCustomDuration}s`;
+  const defaultNumericDuration = schema.duration?.range
+    ? durationRange.min
+    : (positiveDurationOptions.length > 0 ? Math.min(...positiveDurationOptions.map((opt) => opt.value)) : undefined);
+  const effectiveCustomDuration = validCustomDuration ?? (!isAutoDuration ? defaultNumericDuration : undefined);
+  const durationDisplayValue = isAutoDuration ? '自动' : effectiveCustomDuration === undefined ? '未设置' : `${effectiveCustomDuration}s`;
   const showModeUi = Boolean(params.showModeUi) && (params.effectiveOperations?.length ?? 0) >= 2;
   const activeOperation = params.effectiveOperations.find((operation) => operation.id === params.operation);
 
@@ -200,12 +204,12 @@ export function VideoParamPopover({
                     { value: 'custom', label: '自定义' },
                     { value: 'auto', label: '自动' },
                   ]}
-                  value={isAutoDuration ? 'auto' : validCustomDuration === undefined ? '' : 'custom'}
+                  value={isAutoDuration ? 'auto' : effectiveCustomDuration === undefined ? '' : 'custom'}
                   onChange={(mode) => {
                     if (mode === 'auto') {
                       onParamChange('duration', -1);
                     } else {
-                      onParamChange('duration', validCustomDuration ?? durationRange.min);
+                      onParamChange('duration', effectiveCustomDuration ?? durationRange.min);
                     }
                   }}
                   ariaLabel="时长模式"
@@ -214,17 +218,7 @@ export function VideoParamPopover({
               </div>
             ) : null}
 
-            {!isAutoDuration && validCustomDuration === undefined && schema.duration?.range ? (
-              <button
-                type="button"
-                className="wf-cfg-duration-pill"
-                onClick={() => onParamChange('duration', durationRange.min)}
-              >
-                设为 {durationRange.min}s
-              </button>
-            ) : null}
-
-            {!isAutoDuration && validCustomDuration !== undefined && schema.duration?.range ? (
+            {!isAutoDuration && effectiveCustomDuration !== undefined && schema.duration?.range ? (
               <div className="wf-video-param-popover__duration-slider-container">
                 <div className="wf-video-param-popover__range-row">
                   <CustomSlider
@@ -232,7 +226,7 @@ export function VideoParamPopover({
                     min={durationRange.min}
                     max={durationRange.max}
                     step={durationRange.step}
-                    value={validCustomDuration}
+                    value={effectiveCustomDuration}
                     onChange={(value) => onParamChange('duration', value)}
                   />
                 </div>
@@ -245,7 +239,7 @@ export function VideoParamPopover({
 
             {durationOptions.length > 0 && !schema.duration?.range ? (
               <DurationGrid
-                value={isAutoDuration ? -1 : validCustomDuration ?? Number.NaN}
+                value={isAutoDuration ? -1 : effectiveCustomDuration ?? Number.NaN}
                 options={durationOptions}
                 onChange={(v) => onParamChange('duration', v)}
               />

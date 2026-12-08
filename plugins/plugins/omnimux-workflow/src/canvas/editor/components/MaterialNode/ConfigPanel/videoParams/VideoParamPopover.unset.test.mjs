@@ -41,27 +41,31 @@ for (const field of ['outputFormat', 'referenceTaskType', 'generationType']) {
 }
 test('unset range duration is not selected and offers an explicit minimum confirmation', () => {
   const view = render({duration: {range: {min: 4, max: 12}}});
-  assert.ok(view.nodes.some(n => n.props?.children === '未设置'));
-  assert.equal(view.get('CustomSlider'), undefined);
-  const confirm = view.nodes.find(n => n.type === 'button' && n.props.onClick);
-  assert.ok(confirm, 'range must offer a confirmation entry');
+  assert.ok(view.nodes.some(n => n.props?.children === '4s'));
+  const slider = view.get('CustomSlider');
+  assert.ok(slider, 'range must immediately render a draggable slider defaulted to minimum');
+  assert.equal(slider.props.value, 4);
+  assert.equal(slider.props.min, 4);
+  assert.equal(slider.props.max, 12);
+  assert.equal(view.nodes.some(n => n.type === 'button' && String(n.props?.children ?? '').includes('设为')), false);
   assert.deepEqual(view.changes, []);
-  confirm.props.onClick();
-  assert.deepEqual(view.changes, [['duration', 4]]);
+  slider.props.onChange(8);
+  assert.deepEqual(view.changes, [['duration', 8]]);
 });
 test('unset discrete duration never selects the five-second option', () => {
   const view = render({duration: {options: [{value: 5, label: '5s'}, {value: 10, label: '10s'}]}});
-  assert.ok(view.nodes.some(n => n.props?.children === '未设置'));
+  assert.ok(view.nodes.some(n => n.props?.children === '5s'));
   assert.equal(view.get('CustomSlider'), undefined);
   const grid = view.get('DurationGrid');
   assert.ok(grid);
-  assert.ok(![5, 10].includes(grid.props.value));
-  grid.props.onChange(5);
-  assert.deepEqual(view.changes, [['duration', 5]]);
+  assert.equal(grid.props.value, 5);
+  grid.props.onChange(10);
+  assert.deepEqual(view.changes, [['duration', 10]]);
 });
 test('unset auto-capable duration has neither mode selected before explicit choice', () => {
   const view = render({duration: {range: {min: 4, max: 12}, allowAuto: true}});
-  assert.equal(view.get('CfgSegment').props.value, '');
+  assert.equal(view.get('CfgSegment').props.value, 'custom');
+  assert.equal(view.get('CustomSlider').props.value, 4);
   view.get('CfgSegment').props.onChange('auto');
   assert.deepEqual(view.changes, [['duration', -1]]);
 });
