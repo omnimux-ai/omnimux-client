@@ -1177,3 +1177,138 @@ test('sole-named-case top-level assertion helpers attribute in-place edits to ca
   assert.equal(evalRes.reason, 'dynamic-test-execution-needs-review')
   assert.deepEqual(evalRes.changedCases, [])
 })
+
+// #791：仅被存活具名用例以零参 `.toString()` 序列化的顶层纯断言 helper 在原位改写断言时，
+// 应归因到调用方具名用例；非零参、计算属性、可选链、无主位置、遮蔽、掏空与跨用例补窟仍硬拒。
+test('live named-case zero-arg helper.toString() serialization attributes in-place edits while blocking escapes', () => {
+  const e2eBefore = [
+    "import test from 'node:test'",
+    'async function driveBrowser(config) {',
+    "  const assert = (await import('node:assert/strict')).default",
+    '  for (const tile of config.tiles) {',
+    '    assert.equal(tile.width, 44)',
+    '    assert.equal(tile.height, 44)',
+    '  }',
+    '}',
+    "test('Issue #339: unified text and audio slot wells', async () => {",
+    '  const config = { tiles: [] }',
+    '  child.stdin.end(`const driveBrowser = ${driveBrowser.toString()}; await driveBrowser(${JSON.stringify(config)});`)',
+    '})',
+  ].join('\n')
+
+  // 1. 单个具名用例序列化 driveBrowser.toString()，原位改写 44 -> 56 应归因到该具名用例
+  const e2eAfter56 = e2eBefore
+    .replace('assert.equal(tile.width, 44)', 'assert.equal(tile.width, 56)')
+    .replace('assert.equal(tile.height, 44)', 'assert.equal(tile.height, 56)')
+  const singleRes = inspectTestStandardChange(e2eBefore, e2eAfter56)
+  assert.equal(singleRes.allowed, false)
+  assert.equal(singleRes.reason, 'test-assertion-removed-or-rewritten')
+  assert.deepEqual(singleRes.changedCases, ['Issue #339: unified text and audio slot wells'])
+  assert.equal(singleRes.attributionMigration, false)
+
+  // 2. 多个具名用例共用同一 serialized helper → changedCases 列出排序后的全部调用方
+  const multiBefore = [
+    "import test from 'node:test'",
+    'async function driveBrowser(config) {',
+    "  const assert = (await import('node:assert/strict')).default",
+    '  assert.equal(config.width, 44)',
+    '}',
+    "test('case Z', () => { run(`const d = ${driveBrowser.toString()}`) })",
+    "test('case A', () => { run(`const d = ${driveBrowser.toString()}`) })",
+  ].join('\n')
+  const multiRes = inspectTestStandardChange(multiBefore, multiBefore.replace('44', '56'))
+  assert.equal(multiRes.allowed, false)
+  assert.equal(multiRes.reason, 'test-assertion-removed-or-rewritten')
+  assert.deepEqual(multiRes.changedCases, ['case A', 'case Z'])
+  assert.equal(multiRes.attributionMigration, false)
+
+  // 3. helper 内纯新增断言不触发削弱拦截
+  const additiveAfter = e2eBefore.replace(
+    'assert.equal(tile.height, 44)',
+    'assert.equal(tile.height, 44)\n    assert.ok(tile.alpha > 0)',
+  )
+  assert.equal(inspectTestStandardChange(e2eBefore, additiveAfter).allowed, true)
+
+  // 4. 删掉用例内的 driveBrowser.toString() 调用点，或偷换成直接调用 driveBrowser()，必须命中调用方用例
+  const droppedSerializeAfter = e2eBefore.replace(
+    'child.stdin.end(`const driveBrowser = ${driveBrowser.toString()}; await driveBrowser(${JSON.stringify(config)});`)',
+    'child.stdin.end("")',
+  )
+  const droppedSerializeRes = inspectTestStandardChange(e2eBefore, droppedSerializeAfter)
+  assert.equal(droppedSerializeRes.allowed, false)
+  assert.deepEqual(droppedSerializeRes.changedCases, ['Issue #339: unified text and audio slot wells'])
+
+  const swappedToDirectAfter = e2eBefore.replace(
+    'child.stdin.end(`const driveBrowser = ${driveBrowser.toString()}; await driveBrowser(${JSON.stringify(config)});`)',
+    'driveBrowser()',
+  )
+  const swappedRes = inspectTestStandardChange(e2eBefore, swappedToDirectAfter)
+  assert.equal(swappedRes.allowed, false)
+  assert.deepEqual(swappedRes.changedCases, ['Issue #339: unified text and audio slot wells'])
+
+  // 5. 跨用例补窟对抗：削弱 driveBrowser 同时在无关用例 other 补回旧断言，仍须命中原调用方
+  const padBefore = `${e2eBefore}\ntest('other', () => {})`
+  const padAfter = `${e2eAfter56}\ntest('other', () => { assert.equal(tile.width, 44); assert.equal(tile.height, 44) })`
+  const padRes = inspectTestStandardChange(padBefore, padAfter)
+  assert.equal(padRes.allowed, false)
+  assert.deepEqual(padRes.changedCases, ['Issue #339: unified text and audio slot wells'])
+
+  // 6. 对抗矩阵：以下越界/逃逸/无主/遮蔽/掏空场景必须一律不可归因（changedCases: [], attributionMigration: false）
+  const expectDenied = (before, after, label) => {
+    const res = inspectTestStandardChange(before, after)
+    assert.equal(res.allowed, false, `${label}: must stay denied`)
+    assert.deepEqual(res.changedCases, [], `${label}: must not expose changedCases`)
+    assert.notEqual(res.attributionMigration, true, `${label}: must not mark attributionMigration`)
+  }
+
+  // 6a. 非具名存活容器（顶层 / beforeEach / describe 作用域 / 非 helper 普通函数 / test.skip / test.only / 动态标题）
+  const serializeHelper = [
+    "import test from 'node:test'",
+    'async function driveBrowser(cfg) {',
+    "  const assert = (await import('node:assert/strict')).default",
+    '  assert.equal(cfg.w, 44)',
+    '}',
+  ].join('\n')
+  const liveSerializeBase = `${serializeHelper}\ntest('live case', () => { run(\`\${driveBrowser.toString()}\`) })`
+  for (const [outsideExpr, label] of [
+    ['const topSerialized = driveBrowser.toString()', 'module top-level toString'],
+    ['beforeEach(() => { run(driveBrowser.toString()) })', 'beforeEach toString'],
+    ["describe('suite', () => { const s = driveBrowser.toString(); test('inner', () => run(s)) })", 'describe-scope toString'],
+    ['function wrapper() { return driveBrowser.toString() }', 'plain helper wrapper toString'],
+    ["test.skip('skipped', () => { run(driveBrowser.toString()) })", 'test.skip toString'],
+    ["test.only('focused', () => { run(driveBrowser.toString()) })", 'test.only toString'],
+    ['for (const n of ["a"]) test(`dyn ${n}`, () => { run(driveBrowser.toString()) })', 'dynamic title test toString'],
+  ]) {
+    const pre = `${liveSerializeBase}\n${outsideExpr}`
+    expectDenied(pre, pre.replace('44', '56'), `pre-existing ${label}`)
+    expectDenied(liveSerializeBase, `${liveSerializeBase.replace('44', '56')}\n${outsideExpr}`, `added ${label}`)
+  }
+
+  // 6b. 非严格零参 `.toString()` 变体（引用逃逸 / 传参 / 计算属性 / 可选链 / .call / 逗号表达式 / 重写 / delete）
+  for (const [escapeStmt, label] of [
+    ['const ref = driveBrowser.toString', 'unbound toString property'],
+    ['driveBrowser.toString(1)', 'non-zero arg toString'],
+    ["driveBrowser['toString']()", 'computed toString'],
+    ['driveBrowser?.toString()', 'optional object chaining'],
+    ['driveBrowser.toString?.()', 'optional call chaining'],
+    ['driveBrowser.toString.call(other)', 'toString.call escape'],
+    ['(0, driveBrowser.toString)()', 'indirect sequence call'],
+    ["driveBrowser.toString = () => ''", 'overwrite toString property'],
+    ['delete driveBrowser.toString', 'delete toString property'],
+  ]) {
+    const withStmt = `${serializeHelper}\ntest('live case', () => { ${escapeStmt} })`
+    expectDenied(withStmt, withStmt.replace('44', '56'), `pre-existing ${label}`)
+    expectDenied(liveSerializeBase, `${liveSerializeBase.replace('44', '56')}\ntest('esc', () => { ${escapeStmt} })`, `added ${label}`)
+  }
+
+  // 6c. 局部/形参遮蔽、掏空断言、删改名、丢弃最后存活调用点
+  const shadowedLocal = `${liveSerializeBase}\ntest('shadow', () => { const driveBrowser = () => {} })`
+  expectDenied(liveSerializeBase, shadowedLocal.replace('44', '56'), 'local shadowing inside another test')
+  const shadowedParam = liveSerializeBase.replace('async function driveBrowser(cfg)', 'async function driveBrowser(cfg, driveBrowser = () => {})')
+  expectDenied(liveSerializeBase, shadowedParam.replace('44', '56'), 'self param shadowing')
+  expectDenied(liveSerializeBase, liveSerializeBase.replace('assert.equal(cfg.w, 44)', ''), 'emptied serialized helper')
+  expectDenied(liveSerializeBase, liveSerializeBase.replace(/driveBrowser/g, 'driveRenamed').replace('44', '56'), 'renamed serialized helper')
+  expectDenied(liveSerializeBase, `${serializeHelper}\ntest('live case', () => {})`.replace('44', '56'), 'dropped last live toString caller with weakened body')
+  const deadSerialized = `${serializeHelper}\ntest('other', () => {})`
+  expectDenied(deadSerialized, `${deadSerialized.replace('44', '56')}\ntest('added', () => { run(driveBrowser.toString()) })`, 'dead helper newly serialized in after')
+})
