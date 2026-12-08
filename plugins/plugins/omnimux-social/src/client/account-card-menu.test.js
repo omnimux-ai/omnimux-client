@@ -320,7 +320,9 @@ describe('AccountCard Plan A compact layout, grouped overflow menu & backend sto
       const lead = runCard.querySelector('.omnimux-social-acc-lead[data-selectable="true"]')
       assert.ok(lead?.querySelector('.omnimux-social-acc-lead-glyph'))
       assert.ok(lead?.querySelector('.omnimux-social-acc-lead-check [data-account-check="acc_run"]'))
-      assert.ok(runCard.querySelector('button.omnimux-social-acc-handle'))
+      const handleBtn = runCard.querySelector('button.omnimux-social-acc-handle')
+      assert.ok(handleBtn, 'account card handle button must exist')
+      assert.equal(/\bdshUk-Button-button\b/.test(handleBtn.className), true, 'account card handle trigger must use dsh-ui-kit Button')
 
       await act(async () => { idleCard.click() })
       await flushUi()
