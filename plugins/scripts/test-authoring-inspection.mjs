@@ -415,13 +415,28 @@ export function collectAssertionFacts(code) {
       bump(ownStructural, structuralFingerprint)
     }
   }
-  function visit(node, parent, caseName, template, activeHelper, inSkipped) {
+  function visit(node, parent, grandparent, caseName, template, activeHelper, inSkipped) {
     if (!node || typeof node !== 'object') return
-    if (Array.isArray(node)) { node.forEach(child => visit(child, parent, caseName, template, activeHelper, inSkipped)); return }
+    if (Array.isArray(node)) { node.forEach(child => visit(child, parent, grandparent, caseName, template, activeHelper, inSkipped)); return }
     if (!node.type) return
     if (node.type === 'Identifier' && topLevelHelperBodies.has(node.name) && references.has(node)) {
       const isDirectCall = parent?.type === 'CallExpression' && parent.callee === node && !parent.optional
-      if (!isDirectCall) escapedHelpers.add(node.name)
+      const isLiveCaseToStringCall = (
+        !inSkipped
+        && caseName !== null
+        && activeHelper === null
+        && parent?.type === 'MemberExpression'
+        && parent.object === node
+        && !parent.optional
+        && !parent.computed
+        && parent.property?.type === 'Identifier'
+        && parent.property.name === 'toString'
+        && grandparent?.type === 'CallExpression'
+        && grandparent.callee === parent
+        && !grandparent.optional
+        && grandparent.arguments.length === 0
+      )
+      if (!isDirectCall && !isLiveCaseToStringCall) escapedHelpers.add(node.name)
     }
     const nextHelper = topLevelHelperNodes.has(node) ? topLevelHelperNodes.get(node) : activeHelper
     if (!topLevelHelperNodes.has(node)) {
@@ -475,6 +490,30 @@ export function collectAssertionFacts(code) {
           recordFact(callFingerprint, callStructuralFingerprint, caseName, childTemplate, null, inSkipped)
         }
       }
+      if (
+        !inSkipped
+        && caseName !== null
+        && nextHelper === null
+        && !node.optional
+        && node.arguments.length === 0
+        && node.callee.type === 'MemberExpression'
+        && !node.callee.optional
+        && !node.callee.computed
+        && node.callee.object.type === 'Identifier'
+        && topLevelHelperBodies.has(node.callee.object.name)
+        && node.callee.property?.type === 'Identifier'
+        && node.callee.property.name === 'toString'
+      ) {
+        const calleeName = node.callee.object.name
+        bump(helperCallsTotal, calleeName)
+        bump(helperCallsInCases, calleeName)
+        let callers = helperCallerCases.get(calleeName)
+        if (!callers) helperCallerCases.set(calleeName, callers = new Set())
+        callers.add(caseName)
+        const serializeFingerprint = JSON.stringify(canonical({ type: 'HelperToString', name: calleeName }))
+        const serializeStructuralFingerprint = JSON.stringify({ type: 'HelperToString', name: calleeName })
+        recordFact(serializeFingerprint, serializeStructuralFingerprint, caseName, childTemplate, null, inSkipped)
+      }
       const root = calleeRoot(node.callee)
       if (root === 'assert' || root === 'expect') {
         const fingerprint = JSON.stringify(canonical({ callee: node.callee, arguments: node.arguments }))
@@ -492,11 +531,11 @@ export function collectAssertionFacts(code) {
       }
     }
     for (const value of Object.values(node)) {
-      if (Array.isArray(value)) value.forEach(child => visit(child, node, childCase, childTemplate, nextHelper, childInSkipped))
-      else if (value && typeof value === 'object') visit(value, node, childCase, childTemplate, nextHelper, childInSkipped)
+      if (Array.isArray(value)) value.forEach(child => visit(child, node, parent, childCase, childTemplate, nextHelper, childInSkipped))
+      else if (value && typeof value === 'object') visit(value, node, parent, childCase, childTemplate, nextHelper, childInSkipped)
     }
   }
-  visit(ast, null, null, null, null, false)
+  visit(ast, null, null, null, null, null, false)
   return {
     assertions, cases, caseAssertions, unattributedAssertions, structuralAssertions, caseStructural,
     unattributedStructural, unattributedTemplates, topLevelHelperBodies, helperCallsTotal,
@@ -643,7 +682,8 @@ function buildReverseHelperEdges(facts) {
 /**
  * Attribute a top-level pure assertion helper to its live named calling cases
  * only when the helper (and every transitive caller helper) stays unescaped,
- * unshadowed, exclusively reached from named test/it cases, and has >= 1 live caller.
+ * unshadowed, exclusively invoked directly or via zero-arg `.toString()` inside
+ * live named test/it cases, and has >= 1 live caller.
  */
 function analyzeHelperAttribution(facts, helperName, reverseEdges) {
   if (!facts.topLevelHelperBodies.has(helperName)) {
@@ -708,11 +748,12 @@ export function inspectTestStandardChange(before, after, trustedFacts = {}) {
     }
   }
   // When in-place edits only touch top-level pure assertion helpers that remain
-  // unescaped, unshadowed, and exclusively invoked by live named test cases
-  // in both `before` and `after`, attribute those edits to the calling cases
-  // so `## 旧标准变更` can declare and review them case-by-case instead of
-  // hitting a non-declarable deadlock. Any unattributable drop still falls back
-  // to the strict unattributed deficit / attribution-migration check below.
+  // unescaped, unshadowed, and exclusively invoked (directly or serialized via
+  // zero-arg `helper.toString()`) by live named test cases in both `before` and
+  // `after`, attribute those edits to the calling cases so `## 旧标准变更` can
+  // declare and review them case-by-case instead of hitting a deadlock. Any
+  // unattributable drop still falls back to the strict unattributed deficit /
+  // attribution-migration check below.
   const nonHelperDropped = hasDroppedCount(beforeFacts.nonHelperUnattributedAssertions, afterFacts.nonHelperUnattributedAssertions)
   const beforeReverse = buildReverseHelperEdges(beforeFacts)
   const afterReverse = buildReverseHelperEdges(afterFacts)

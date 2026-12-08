@@ -484,3 +484,71 @@ test('仅被具名用例调用的顶层纯断言 helper 原位改写须按调用
     assert.equal(emptyRes.violations[0].declarable, false)
   })
 })
+
+test('零参 helper.toString() 序列化的具名用例原位改写可按用例声明放行，越界逃逸仍硬拒 (#791)', () => {
+  withFixtureRepo(repo => {
+    const baseSource = [
+      "import test from 'node:test'",
+      'async function driveBrowser(cfg) {',
+      "  const assert = (await import('node:assert/strict')).default",
+      '  assert.equal(cfg.width, 44)',
+      '}',
+      "test('e2e serialized', () => {",
+      '  run(`const d = ${driveBrowser.toString()};`)',
+      '})',
+    ].join('\n')
+
+    repo.write(TEST_FILE, baseSource)
+    const base = repo.commit('base serialized helper e2e')
+
+    // 1. 未声明时阻断，但开放该具名调用方声明通道
+    repo.write(TEST_FILE, baseSource.replace('44', '56'))
+    repo.commit('update serialized assertion without declaration')
+    const undeclared = verifyTestStandardDeclarations({ root: repo.root, base })
+    assert.equal(undeclared.violations.length, 1)
+    assert.equal(undeclared.violations[0].declarable, true)
+    assert.deepEqual(undeclared.violations[0].missing, ['e2e serialized'])
+
+    // 2. 补充匹配的具名声明后放行
+    repo.write(
+      SPEC_FILE,
+      `${SPEC_HEADER}\n## 旧标准变更\n\n- \`${TEST_FILE}\` :: \`e2e serialized\`\n  - 理由：卡片尺寸规格从 44 升级为 56。\n`,
+    )
+    repo.commit('declare serialized e2e case')
+    assert.deepEqual(verifyTestStandardDeclarations({ root: repo.root, base }).violations, [])
+
+    // 3. 越界逃逸（带参 toString(1) / 顶层 toString() / test.skip 内 toString() / 掏空 body）即使同时写 :: * 与具名声明也须硬拒
+    const advVariants = [
+      [baseSource + "\ntest('bad arg', () => { driveBrowser.toString(1) })", 'non-zero arg toString'],
+      [baseSource + '\nconst x = driveBrowser.toString()', 'top-level toString'],
+      ["import test from 'node:test'\nasync function driveBrowser(cfg) {\n  const assert = (await import('node:assert/strict')).default\n  assert.equal(cfg.width, 44)\n}\ntest.skip('e2e serialized', () => { run(driveBrowser.toString()) })", 'skip-only toString'],
+    ]
+    for (const [advBefore, label] of advVariants) {
+      repo.write(TEST_FILE, advBefore)
+      repo.write(SPEC_FILE, SPEC_HEADER)
+      const advBase = repo.commit(`base for ${label}`)
+      repo.write(TEST_FILE, advBefore.replace('44', '56'))
+      repo.write(
+        SPEC_FILE,
+        `${SPEC_HEADER}\n## 旧标准变更\n\n- \`${TEST_FILE}\` :: \`*\`\n- \`${TEST_FILE}\` :: \`e2e serialized\`\n  - 理由：尝试绕过。\n`,
+      )
+      repo.commit(`edit ${label} behind declarations`)
+      const advRes = verifyTestStandardDeclarations({ root: repo.root, base: advBase })
+      assert.equal(advRes.violations.length, 1, label)
+      assert.equal(advRes.violations[0].declarable, false, label)
+    }
+
+    repo.write(TEST_FILE, baseSource)
+    repo.write(SPEC_FILE, SPEC_HEADER)
+    const emptyBase = repo.commit('base before emptying serialized helper')
+    repo.write(TEST_FILE, baseSource.replace('assert.equal(cfg.width, 44)', ''))
+    repo.write(
+      SPEC_FILE,
+      `${SPEC_HEADER}\n## 旧标准变更\n\n- \`${TEST_FILE}\` :: \`*\`\n- \`${TEST_FILE}\` :: \`e2e serialized\`\n  - 理由：尝试声明掏空。\n`,
+    )
+    repo.commit('empty serialized helper behind declarations')
+    const emptyRes = verifyTestStandardDeclarations({ root: repo.root, base: emptyBase })
+    assert.equal(emptyRes.violations.length, 1)
+    assert.equal(emptyRes.violations[0].declarable, false)
+  })
+})
