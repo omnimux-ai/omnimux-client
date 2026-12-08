@@ -57,7 +57,7 @@ export function AddAccountModal({
     } else {
       setCloseWarn(false)
       setCancellingLogin(false)
-      loginWatcher.reset()
+      loginWatcher.reset({ cancelActive: true })
     }
   }, [open])
 

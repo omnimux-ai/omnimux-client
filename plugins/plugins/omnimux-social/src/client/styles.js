@@ -5,7 +5,7 @@ export const STYLES = `
   position: sticky;
   top: 0;
   z-index: 20;
-  background: var(--dsw-alias-bg-base);
+  background: var(--dsw-alias-bg-base, var(--dsw-bg, #111215));
 }
 .omx-stage-scroll {
   flex: 1 1 auto;
@@ -14,6 +14,7 @@ export const STYLES = `
   overflow-x: hidden;
 }
 .omnimux-social-stage {
+  --dsw-bg: var(--dsw-alias-bg-base);
   position: relative;
   width: 100%;
   height: 100%;

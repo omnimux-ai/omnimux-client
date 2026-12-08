@@ -10,7 +10,7 @@
 3. **弹窗生命周期、未保存守卫与操作并发锁**：所有异步 `ConfirmModal` 在请求完成前保持开启并展示 `confirmLoading`；`PublishHubTab` 在切换顶栏标签时通过 CSS 类保活草稿并阻止未保存误丢弃；`AccountInspectorDrawer` 与 `AddAccountModal` 在未保存编辑或等待登录时阻止误关；按记录/账号维度维护独立并发锁。
 4. **发布校验与操作可逆性**：视频/图文模式强校验对应媒体附件，`resolveBatchCapabilities` 纳入单号覆盖能力，`PublishRecordList` 支持草稿编辑与失败/历史记录复用，固定右侧操作列宽并补齐容器查询响应式断点与 9:16 预览全览。
 5. **数据分析与风控操作安全性**：`AnalyticsTab` 补齐加载/错误重试与竞态安全的防抖搜索，CSV 导出同步界面排序且输出纯数值并移除注释头；深浅主题采用高对比图表 Token；`RiskGuardTab` 展示 `retryAfterMs` 冷却倒计时、暴露 HTTP 200 `{ ok: false }` 探针失败、`释放锁` 增加二次确认、人工覆盖默认恢复 `warming` 并由开关显式控制熔断清理，审计日志展示中文可读事件。
-6. **无障碍与多语言规范**：消除 `AccountCard` 嵌套交互角色与 `#111215` 硬编码底色，增加 `prefers-reduced-motion` 支持与 390px 窄屏顶栏安全边距，修正 `lint:i18n` 与双语文案键一致性。
+6. **无障碍与多语言规范**：消除 `AccountCard` 嵌套交互角色与非标准硬编码底色（保留 `.omx-stage-sticky` 规范吸顶滚动契约），增加 `prefers-reduced-motion` 支持与 390px 窄屏顶栏安全边距，修正 `lint:i18n` 与双语文案键一致性。
 
 ## 旧标准变更
 

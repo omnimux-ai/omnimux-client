@@ -730,4 +730,95 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       host.remove()
     }
   })
+
+  it('renders AccountInspectorDrawer consistency check badges without ReferenceError and closes portaled overlays when SocialStage becomes hidden', async () => {
+    const prevFetch = globalThis.fetch
+    const accountsWithChecks = [
+      {
+        id: 'acc_chk',
+        platform: 'tiktok',
+        handle: '@chk_tt',
+        displayName: 'Check Account',
+        status: 'active',
+        loginState: 'logged_in',
+        profileId: 'p1',
+        profileName: 'tt-chk',
+        agent_usable: true,
+        consistency: {
+          level: 'warn',
+          score: 68,
+          checks: [{ id: 'c_tz', level: 'warn', message: 'Timezone offset mismatch check' }],
+        },
+      },
+    ]
+    const baseFetch = createMockFetch({ accounts: accountsWithChecks })
+    globalThis.fetch = async (rawUrl, init = {}) => {
+      const url = String(rawUrl)
+      if (url.includes('/risk/overview')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            accounts: [],
+            activeBreakers: [],
+            activeLocks: [{ exitKey: 'ip:203.0.113.9', taskId: 'job_keepalive', ttlMs: 15000 }],
+            auditLog: [],
+            summary: { active: 0, warming: 0, cooling: 0, restricted: 0, openBreakers: 0, activeLocks: 1 },
+          }),
+        }
+      }
+      return baseFetch(rawUrl, init)
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
+      await flushUi()
+
+      // 1. Open Inspector Drawer and verify consistency check row renders cleanly with consistencyBadgeVariant
+      const inspectBtn = [...host.querySelector('[data-account-id="acc_chk"]').querySelectorAll('button')].find((b) => b.textContent.trim() === zh.inspectAction)
+      assert.ok(inspectBtn)
+      await act(async () => { inspectBtn.click() })
+      await flushUi()
+      assert.ok(document.body.textContent.includes('Timezone offset mismatch check'))
+      const closeDrawerBtn = document.querySelector('[role="dialog"] button[aria-label="Close drawer"], [role="dialog"] button[aria-label="关闭抽屉"]')
+      await act(async () => { closeDrawerBtn?.click() })
+      await flushUi()
+
+      // 2. Open portaled modal in PublishHubTab (record details) then hide stage -> must close portaled overlay
+      const pubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
+      await act(async () => { pubTab.click() })
+      await flushUi()
+      const recRow = host.querySelector('[data-publish-record-id="rec_1"]')
+      assert.ok(recRow)
+      await act(async () => { recRow.click() })
+      await flushUi()
+      assert.ok(document.querySelector('[role="dialog"]'), 'PublishRecordDrawer should be open before stage hides')
+      act(() => { root.render(h(SocialStage, { t: tZh, visible: false })) })
+      await flushUi()
+      assert.equal(document.querySelector('[role="dialog"]'), null, 'Publish portaled drawer must close when stageVisible turns false')
+
+      // 3. Re-show stage, open RiskGuardTab unlock ConfirmModal, then hide stage -> must close portaled dialog
+      act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
+      await flushUi()
+      const riskTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabRisk))
+      await act(async () => { riskTab.click() })
+      await flushUi()
+      const releaseBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.riskReleaseLock)
+      assert.ok(releaseBtn)
+      await act(async () => { releaseBtn.click() })
+      await flushUi()
+      assert.ok(document.querySelector('[role="dialog"]'), 'Risk lock confirm dialog should be open before stage hides')
+      act(() => { root.render(h(SocialStage, { t: tZh, visible: false })) })
+      await flushUi()
+      assert.equal(document.querySelector('[role="dialog"]'), null, 'RiskGuard portaled dialog must close when stageVisible turns false')
+    } finally {
+      globalThis.fetch = prevFetch
+      act(() => { root.unmount() })
+      host.remove()
+    }
+  })
 })

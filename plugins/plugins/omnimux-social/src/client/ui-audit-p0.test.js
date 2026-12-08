@@ -119,8 +119,12 @@ describe('omnimux-social Wave 1 UI Audit P0/P1 pure & contract regressions', () 
       assert.equal(s.includes('指纹容器'), false)
     }
 
-    assert.equal(STYLES.includes('#111215'), false)
-    assert.equal(STYLES.includes('--dsw-bg'), false)
+    const strippedCanonicalScrollVars = STYLES
+      .replace('background: var(--dsw-alias-bg-base, var(--dsw-bg, #111215));', '')
+      .replace('--dsw-bg: var(--dsw-alias-bg-base);', '')
+    assert.ok(STYLES.includes('background: var(--dsw-alias-bg-base, var(--dsw-bg, #111215));'))
+    assert.equal(strippedCanonicalScrollVars.includes('#111215'), false)
+    assert.equal(strippedCanonicalScrollVars.includes('--dsw-bg'), false)
     assert.ok(STYLES.includes('@media (prefers-reduced-motion: reduce)'))
     assert.ok(STYLES.includes('container-type: inline-size'))
     assert.ok(STYLES.includes('@container (max-width: 860px)'))

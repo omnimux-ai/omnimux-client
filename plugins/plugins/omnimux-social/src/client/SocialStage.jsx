@@ -309,7 +309,7 @@ export function SocialStage({ t, stage, store, visible = true }) {
               <PublishHubTab
                 accounts={accounts}
                 publishRecords={publishRecords}
-                active={activeTab === 'publish'}
+                active={activeTab === 'publish' && visible}
                 stageVisible={visible}
                 onOpenAccounts={() => setActiveTab('accounts')}
                 t={t}
@@ -332,6 +332,7 @@ export function SocialStage({ t, stage, store, visible = true }) {
           {activeTab === 'risk' && (
             <RiskGuardTab
               riskOverview={riskOverview}
+              stageVisible={visible}
               t={t}
               notify={notify}
               reloadAll={reloadAll}

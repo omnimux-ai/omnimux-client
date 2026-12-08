@@ -435,7 +435,7 @@ export function AccountInspectorDrawer({
             {(cons.checks || []).map((chk) => (
               <div key={chk.id} className="omnimux-social-check-item">
                 <span>{chk.message}</span>
-                <Badge variant={consistencyVariant(chk.level)}>{consistencyLabel(chk.level, t)}</Badge>
+                <Badge variant={consistencyBadgeVariant(chk.level)}>{consistencyLabel(chk.level, t)}</Badge>
               </div>
             ))}
           </div>

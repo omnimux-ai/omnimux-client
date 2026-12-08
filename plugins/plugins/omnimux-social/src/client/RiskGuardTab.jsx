@@ -129,6 +129,7 @@ function resolveAuditReason(entry, isEn) {
 
 export function RiskGuardTab({
   riskOverview,
+  stageVisible = true,
   t,
   notify,
   reloadAll,
@@ -157,6 +158,13 @@ export function RiskGuardTab({
     setSnapshotAt(ts)
     setNowMs(ts)
   }, [riskOverview])
+
+  useEffect(() => {
+    if (!stageVisible) {
+      setReleaseLockTarget(null)
+      setOverrideTarget(null)
+    }
+  }, [stageVisible])
 
   const hasActiveCooldown = useMemo(() => {
     for (const breaker of activeBreakers) {

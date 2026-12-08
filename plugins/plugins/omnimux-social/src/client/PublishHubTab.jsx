@@ -58,8 +58,10 @@ export function PublishHubTab({
   notify,
   reloadAll,
   active = true,
+  stageVisible = true,
   onDirtyChange,
 }) {
+  const effectiveActive = Boolean(active && stageVisible)
   const [subTab, setSubTab] = useState(() => (publishRecords.length > 0 ? 'records' : 'compose'))
   const [search, setSearch] = useState('')
   const [platformFilter, setPlatformFilter] = useState('all')
@@ -131,7 +133,7 @@ export function PublishHubTab({
   }, [isComposeDirty])
 
   useEffect(() => {
-    if (active) return
+    if (effectiveActive) return
     setAccountDrawerOpen(false)
     setSelectedRecordId(null)
     setConfirmPublishTarget(null)
@@ -141,7 +143,7 @@ export function PublishHubTab({
     setBatchDeleteOpen(false)
     setDiscardConfirmAction(null)
     setSyncAllConfirmOpen(false)
-  }, [active])
+  }, [effectiveActive])
 
   useEffect(() => {
     const validIds = new Set(activeAccounts.map((a) => a.id))
@@ -217,7 +219,7 @@ export function PublishHubTab({
   }
 
   useEffect(() => {
-    if (!active) return
+    if (!effectiveActive) return
     if (subTab === 'compose' && selectedAccountIds.length === 0 && activeAccounts.length > 0 && !hasAutoPromptedRef.current) {
       hasAutoPromptedRef.current = true
       if (activeAccounts.length === 1 && !isComposeDirty && !editingRecordId) {
@@ -226,7 +228,7 @@ export function PublishHubTab({
         setAccountDrawerOpen(true)
       }
     }
-  }, [active, subTab, selectedAccountIds.length, activeAccounts.length])
+  }, [effectiveActive, subTab, selectedAccountIds.length, activeAccounts.length])
 
   const handleRemoveAccount = (accountId) => {
     draftEpochRef.current += 1
@@ -528,7 +530,7 @@ export function PublishHubTab({
   }, [batchMode, filteredRecords.length, isBatchDeleting])
 
   useEffect(() => {
-    if (!active || !batchMode || batchDeleteOpen || isBatchDeleting) return undefined
+    if (!effectiveActive || !batchMode || batchDeleteOpen || isBatchDeleting) return undefined
     const onKeyDown = (e) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return
       if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return
@@ -548,7 +550,7 @@ export function PublishHubTab({
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [active, batchMode, batchDeleteOpen, isBatchDeleting])
+  }, [effectiveActive, batchMode, batchDeleteOpen, isBatchDeleting])
 
   const enterBatchMode = () => {
     if (filteredRecords.length === 0) return
@@ -1190,7 +1192,7 @@ export function PublishHubTab({
 
       <PublishAccountSelectorDrawer
         open={accountDrawerOpen}
-        active={active}
+        active={effectiveActive}
         accounts={accounts}
         initialSelectedIds={selectedAccountIds}
         onClose={() => setAccountDrawerOpen(false)}
