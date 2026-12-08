@@ -154,6 +154,11 @@ export function SocialStage({ t, stage, store, visible = true }) {
           : missingCore && activeTab !== 'runtime'
             ? t('setupNeedCoreHint')
             : null
+  const runtimeErrorDetail =
+    (!overview?.sidecar?.running && typeof overview?.sidecar?.lastError === 'string' && overview.sidecar.lastError.trim()) ||
+    (typeof overview?.core?.problem === 'string' && overview.core.problem.trim()) ||
+    (typeof overview?.agent?.problem === 'string' && overview.agent.problem.trim()) ||
+    null
   const showSidecarStoppedBanner = Boolean(
     !overviewError &&
     !overviewLoading &&
@@ -247,9 +252,12 @@ export function SocialStage({ t, stage, store, visible = true }) {
           )}
 
           {!overviewError && !instStage.active && setupBannerText && (
-            <div className="omnimux-social-notice" data-tone={overview?.bootstrap?.error ? 'error' : undefined} role="status">
+            <div className="omnimux-social-notice" data-tone={overview?.bootstrap?.error || runtimeErrorDetail ? 'error' : undefined} role={overview?.bootstrap?.error || runtimeErrorDetail ? 'alert' : 'status'}>
               <div className="omnimux-social-notice-col">
                 <span>{setupBannerText}</span>
+                {!overview?.bootstrap?.error && runtimeErrorDetail && (
+                  <span data-stage-runtime-error="true">{runtimeErrorDetail}</span>
+                )}
               </div>
               <div className="omnimux-social-row">
                 {!unsupportedMissing && (missingAgent || missingCore) && overview?.platform?.prebuiltSupported && activeTab !== 'runtime' && (
@@ -271,8 +279,10 @@ export function SocialStage({ t, stage, store, visible = true }) {
               <div className="omnimux-social-banner-copy">
                 <span className="omnimux-social-banner-title">{t('sidecarStoppedBannerTitle')}</span>
                 <span className="omnimux-social-banner-desc">{t('sidecarStoppedBannerDesc')}</span>
-                {autoStartError && (
-                  <span className="omnimux-social-field-error">{autoStartError}</span>
+                {(autoStartError || runtimeErrorDetail) && (
+                  <span className="omnimux-social-field-error" data-stage-runtime-error="true">
+                    {autoStartError || runtimeErrorDetail}
+                  </span>
                 )}
               </div>
               <div className="omnimux-social-row">

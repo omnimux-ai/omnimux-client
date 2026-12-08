@@ -155,7 +155,7 @@ export function AccountInspectorDrawer({
         open={Boolean(account)}
         onClose={handleCloseDrawer}
         title={t('inspectorTitle')}
-        width={440}
+        width="min(440px, 100vw)"
         footer={
           <div className="omnimux-social-toolbar-row">
             <Button
