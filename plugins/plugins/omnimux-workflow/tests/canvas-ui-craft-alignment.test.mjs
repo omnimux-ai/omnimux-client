@@ -6,7 +6,8 @@
  */
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -565,9 +566,103 @@ test('AC-1..AC-6: All aligned CSS slices enforce neutral tokens, zero backdrop-f
   assert.match(alignedCssTail, /\.wf-preset-grid\s*\{[\s\S]*?display:\s*grid;/);
   assert.match(alignedCssTail, /\.wf-preset-card__cta\s*\{[\s\S]*?--dsw-alias-label-primary/);
   assert.match(alignedCssTail, /\.wf-preset-save-btn\s*\{[\s\S]*?--dsw-alias-label-primary/);
-  assert.match(alignedCssTail, /\.wf-config-panel__header-chip\s*\{[\s\S]*?height:\s*24px;[\s\S]*?border:\s*none;/);
+  assert.match(alignedCssTail, /\.wf-config-panel__header-chip\s*\{[\s\S]*?height:\s*28px;[\s\S]*?border:\s*none;/);
   assert.match(alignedCssTail, /\.wf-ref-pick-banner\s*\{[\s\S]*?flex-wrap:\s*nowrap;/);
   assert.match(alignedCssTail, /\.wf-ref-pick-banner__close\s*\{[\s\S]*?border:\s*none;/);
   assert.match(floatCss, /\.wf-floating-selection-bar__btn--cta\s*\{[\s\S]*?--dsw-alias-label-primary/);
   assert.match(floatCss, /\.wf-multi-select-handle:hover\s*\{/);
+});
+
+test('AC-1 (#799): PromptPresetPopover displays Prompt Presets and English templates when locale is en', async () => {
+  const window = installDom();
+  const React = pluginRequire('react');
+  const { createRoot } = pluginRequire('react-dom/client');
+  const { act } = React;
+
+  const tmpDir = mkdtempSync(join(tmpdir(), 'omnimux-en-preset-'));
+  const outfile = join(tmpDir, 'en-preset.cjs');
+  let root = null;
+  let setLocaleFn = null;
+  globalThis.__wfEnDeps = {
+    react: React,
+    'react-dom': pluginRequire('react-dom'),
+    'react-dom/client': pluginRequire('react-dom/client'),
+    'react/jsx-runtime': pluginRequire('react/jsx-runtime'),
+  };
+  try {
+    await esbuild.build({
+      stdin: {
+        contents: [
+          `export { default as PromptPresetPopover } from './src/canvas/editor/components/MaterialNode/ConfigPanel/PromptPresetPopover.tsx';`,
+          `export { setLocale } from './src/canvas/i18n/index.ts';`,
+        ].join('\n'),
+        resolveDir: WORKFLOW_ROOT,
+        loader: 'ts',
+      },
+      bundle: true,
+      format: 'cjs',
+      platform: 'node',
+      jsx: 'automatic',
+      outfile,
+      logLevel: 'silent',
+      plugins: [{
+        name: 'en-preset-stubs',
+        setup(build) {
+          build.onResolve({ filter: /^lucide-react$/ }, (args) => ({ path: args.path, namespace: 'stub-icons-en' }));
+          build.onResolve({ filter: /^react(-dom(\/client)?|\/jsx-runtime)?$/ }, (args) => ({
+            path: args.path,
+            namespace: 'stub-react-en',
+          }));
+          build.onLoad({ filter: /./, namespace: 'stub-react-en' }, (args) => ({
+            contents: `module.exports = globalThis.__wfEnDeps[${JSON.stringify(args.path)}];`,
+            loader: 'js',
+          }));
+          build.onLoad({ filter: /./, namespace: 'stub-icons-en' }, () => ({
+            contents: [
+              'const React = globalThis.__wfEnDeps.react;',
+              "const icon = (name) => (props) => React.createElement('span', { 'data-icon': name, 'aria-hidden': props['aria-hidden'] });",
+              "module.exports = { ArrowUpRight: icon('ArrowUpRight'), BookMarked: icon('BookMarked'), ListPlus: icon('ListPlus'), Search: icon('Search'), Trash2: icon('Trash2'), X: icon('X') };",
+            ].join('\n'),
+            loader: 'js',
+          }));
+        },
+      }],
+    });
+    const { PromptPresetPopover, setLocale } = pluginRequire(outfile);
+    setLocaleFn = setLocale;
+
+    const container = window.document.getElementById('root');
+    root = createRoot(container);
+    setLocale('en');
+    await act(async () => {
+      root.render(React.createElement(PromptPresetPopover, {
+        currentPrompt: '',
+        materialType: 'video',
+        onApplyPrompt: () => {},
+        onSpawnTextNode: () => {},
+      }));
+    });
+    const trigger = container.querySelector('[data-testid="wf-prompt-preset-btn"]');
+    assert.equal(trigger?.textContent?.trim(), 'Prompt Presets');
+    await act(async () => {
+      clickEl(window, trigger);
+    });
+    const modal = window.document.querySelector('[data-testid="wf-prompt-preset-popover"]');
+    assert.equal(modal?.getAttribute('aria-label'), 'Prompt Presets');
+    const firstCat = modal?.querySelector('.wf-preset-cat')?.textContent?.trim();
+    assert.ok(firstCat && !/[\u4e00-\u9fa5]/.test(firstCat), `Expected English category label, got "${firstCat}"`);
+    const firstTitle = modal?.querySelector('.wf-preset-card__title')?.textContent?.trim();
+    assert.ok(firstTitle && !/[\u4e00-\u9fa5]/.test(firstTitle), `Expected English preset title, got "${firstTitle}"`);
+  } finally {
+    if (root) {
+      await act(async () => {
+        root.unmount();
+      });
+    }
+    setLocaleFn?.('zh');
+    rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    delete globalThis.__wfEnDeps;
+    window.document.body.innerHTML = '';
+    window.localStorage.clear();
+  }
 });

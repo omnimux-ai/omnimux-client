@@ -465,6 +465,35 @@ async function driveBrowser(config) {
       await page.waitForSelector(`loc=css:${emptyNode}`);
       await page.click(`loc=css:${emptyNode} .wf-node-header`, { label: 'Select empty image node' });
       await page.waitForSelector(`loc=css:${emptyEditor}`);
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const box = await page.evaluate((sel) => {
+          const ed = document.querySelector(sel);
+          const r = ed.getBoundingClientRect();
+          const dockTop = document.querySelector('.wf-canvas-toolbar')?.getBoundingClientRect()?.top ?? innerHeight;
+          const cx = (r.left + r.right) / 2;
+          const cy = (r.top + r.bottom) / 2;
+          const hit = document.elementFromPoint(cx, cy);
+          let paneX = 40;
+          for (const x of [36, 80, 120, 1160, 1220]) {
+            if (document.elementFromPoint(x, 460)?.classList?.contains('react-flow__pane')) {
+              paneX = x;
+              break;
+            }
+          }
+          return {
+            bottom: r.bottom,
+            clearance: Math.min(innerHeight, dockTop) - 24,
+            hittable: Boolean(hit && (hit === ed || ed.contains(hit))),
+            paneX,
+          };
+        }, emptyEditor);
+        if (box.bottom <= box.clearance && box.hittable) break;
+        await page.mouse.move(box.paneX, 460);
+        await page.mouse.down({ button: 'middle' });
+        await page.mouse.move(box.paneX, 220, { steps: 10 });
+        await page.mouse.up({ button: 'middle' });
+        await new Promise((r) => setTimeout(r, 120));
+      }
       await page.click(`loc=css:${emptyEditor}`, { label: 'Focus empty editor' });
       await page.keyboard.insertText('@');
       await page.waitForSelector('loc=css:.wf-mention-popover');

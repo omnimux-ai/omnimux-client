@@ -56,7 +56,7 @@ test('AC-1 & AC-6: ConfigPanel places compact triggers in prompt-header-actions 
   const pr2Css = cssSrc.slice(cssSrc.indexOf('PR 2: Canvas Click-to-Pick Reference Mode'));
   assert.ok(pr2Css.length > 100);
   assert.equal(pr2Css.includes('backdrop-filter'), false, 'PR 2 popovers/banners must never use backdrop-filter');
-  assert.match(pr2Css, /\.wf-config-panel__header-chip\s*\{[\s\S]*?height:\s*24px;/);
+  assert.match(pr2Css, /\.wf-config-panel__header-chip\s*\{[\s\S]*?height:\s*28px;/);
 });
 
 test('AC-2 & AC-3: CanvasRefPickBanner uses LIFO dismiss layer and CanvasEditor prevents selection theft while committing undoable edges', () => {
@@ -173,4 +173,16 @@ test('AC-4, AC-5 & AC-6: Prompt preset categories, CRUD, @ref preservation, and 
     'replace',
   );
   assert.equal(merged, '@ref[n1:0:Main Shot 1] @ref[n2:1:Bg Tile] 全新电商主图光线');
+});
+
+test('AC-1 & AC-6 (#799): Updated trigger labels and top toolbar placement above slot row', () => {
+  const panelSrc = readRel('src/canvas/editor/components/MaterialNode/ConfigPanel/index.tsx');
+  assert.equal(zhDict['refPick.triggerLabel'], '画布参考');
+  assert.equal(zhDict['preset.triggerLabel'], '预设提示词');
+  assert.equal(enDict['refPick.triggerLabel'], 'Canvas Reference');
+  assert.equal(enDict['preset.triggerLabel'], 'Prompt Presets');
+
+  const toolbarIdx = panelSrc.indexOf('data-testid="wf-prompt-toolbar"');
+  const slotRowIdx = panelSrc.indexOf('data-testid="wf-prompt-slot-row"');
+  assert.ok(toolbarIdx !== -1 && slotRowIdx !== -1 && toolbarIdx < slotRowIdx, 'wf-prompt-toolbar must precede wf-prompt-slot-row');
 });

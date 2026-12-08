@@ -1,0 +1,703 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Canvas ConfigPanel Top Toolbar Redesign Demo (#799)</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --dsw-radius-sm: 6px;
+      --dsw-radius-md: 12px;
+      --dsw-radius-lg: 16px;
+      --dsw-alias-bg-base: #121318;
+      --dsw-alias-bg-layer-1: #1b1c22;
+      --dsw-alias-bg-layer-2: #24262e;
+      --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.5);
+      --dsw-alias-bg-mask-photo: rgba(0, 0, 0, 0.88);
+      --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+      --dsw-alias-interactive-bg-active: rgba(255, 255, 255, 0.14);
+      --dsw-alias-border-l1: rgba(255, 255, 255, 0.06);
+      --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+      --dsw-alias-border-l2-darkmode-thin: rgba(255, 255, 255, 0.06);
+      --dsw-alias-border-l3: rgba(255, 255, 255, 0.16);
+      --dsw-alias-label-primary: #f5f7fb;
+      --dsw-alias-label-secondary: #a1a7b3;
+      --dsw-alias-label-tertiary: #757c8a;
+      --dsw-alias-label-on-color: #ffffff;
+      --dsw-alias-control-primary: #f5f7fb;
+      --dsw-specific-menu: #22242c;
+    }
+
+    html[data-theme="light"] {
+      color-scheme: light;
+      --dsw-alias-bg-base: #f4f5f8;
+      --dsw-alias-bg-layer-1: #ffffff;
+      --dsw-alias-bg-layer-2: #f8f9fb;
+      --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.18);
+      --dsw-alias-bg-mask-photo: rgba(0, 0, 0, 0.86);
+      --dsw-alias-interactive-bg-hover: rgba(38, 49, 72, 0.06);
+      --dsw-alias-interactive-bg-active: rgba(38, 49, 72, 0.11);
+      --dsw-alias-border-l1: rgba(0, 0, 0, 0.05);
+      --dsw-alias-border-l2: rgba(0, 0, 0, 0.1);
+      --dsw-alias-border-l2-darkmode-thin: rgba(0, 0, 0, 0.1);
+      --dsw-alias-border-l3: rgba(0, 0, 0, 0.16);
+      --dsw-alias-label-primary: #141821;
+      --dsw-alias-label-secondary: #586070;
+      --dsw-alias-label-tertiary: #7c8494;
+      --dsw-alias-label-on-color: #ffffff;
+      --dsw-alias-control-primary: #141821;
+      --dsw-specific-menu: #ffffff;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 20px;
+      background: var(--dsw-alias-bg-base);
+      color: var(--dsw-alias-label-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .demo-toolbar {
+      max-width: 1280px;
+      margin: 0 auto 20px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: var(--dsw-alias-bg-layer-1);
+      border: 1px solid var(--dsw-alias-border-l2);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .demo-title {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .demo-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .demo-btn {
+      height: 30px;
+      padding: 0 12px;
+      border-radius: 8px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-primary);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .demo-btn:hover { background: var(--dsw-alias-interactive-bg-hover); }
+    .demo-btn[aria-pressed="true"] {
+      background: var(--dsw-alias-interactive-bg-active);
+      border-color: var(--dsw-alias-border-l3);
+    }
+
+    .demo-grid {
+      max-width: 1280px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 580px), 1fr));
+      gap: 24px;
+      align-items: start;
+    }
+
+    .stage-block {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .stage-heading {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--dsw-alias-label-secondary);
+    }
+
+    .wf-panel-shell__card {
+      width: 600px;
+      max-width: 100%;
+      border-radius: 16px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-1);
+      box-shadow: 0 10px 32px var(--dsw-alias-bg-mask-1);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: width 160ms ease;
+    }
+
+    body[data-viewport="narrow"] .wf-panel-shell__card {
+      width: 366px;
+    }
+
+    /* Before layout: single flex-wrap row */
+    .wf-header-before {
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 8px;
+      min-height: 44px;
+    }
+    .wf-header-before--empty {
+      min-height: 24px;
+      margin-bottom: 4px;
+      justify-content: flex-end;
+    }
+    .wf-actions-before {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-left: auto;
+    }
+
+    /* After layout: two independent rows */
+    .wf-config-panel__prompt-header {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .wf-config-panel__prompt-header--empty-slots {
+      margin-bottom: 4px;
+    }
+
+    .wf-config-panel__prompt-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      gap: 8px;
+      min-height: 28px;
+    }
+
+    .wf-config-panel__prompt-header-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      flex-wrap: wrap;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .wf-config-panel__slot-row {
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      flex-wrap: wrap;
+      gap: 8px;
+      min-height: 44px;
+    }
+
+    .wf-slot-wells {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      max-width: 100%;
+    }
+
+    .wf-config-panel__header-chip {
+      height: 28px;
+      padding: 0 10px 0 8px;
+      border-radius: 8px;
+      border: none;
+      background: var(--dsw-alias-interactive-bg-hover);
+      color: var(--dsw-alias-label-secondary);
+      font-size: 12px;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background-color 120ms ease, color 120ms ease;
+    }
+    .wf-config-panel__header-chip--old {
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 6px;
+      gap: 4px;
+    }
+    .wf-config-panel__header-chip:hover {
+      background: var(--dsw-alias-interactive-bg-active);
+      color: var(--dsw-alias-label-primary);
+    }
+    .wf-config-panel__header-chip[aria-pressed="true"],
+    .wf-config-panel__header-chip[aria-expanded="true"] {
+      background: var(--dsw-alias-interactive-bg-active);
+      color: var(--dsw-alias-label-primary);
+      font-weight: 500;
+    }
+
+    .wf-config-panel__expand-btn {
+      background: transparent;
+      border: none;
+      color: var(--dsw-alias-label-secondary);
+      cursor: pointer;
+      padding: 0;
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      margin-left: auto;
+      transition: color 150ms ease, background 150ms ease;
+    }
+    .wf-config-panel__expand-btn:hover {
+      color: var(--dsw-alias-label-primary);
+      background: var(--dsw-alias-interactive-bg-hover);
+    }
+
+    /* Slot wells */
+    .wf-slot-well {
+      position: relative;
+      width: 56px;
+      height: 56px;
+      border-radius: 10px;
+      border: 1px solid var(--dsw-alias-border-l2-darkmode-thin, var(--dsw-alias-border-l2));
+      background: var(--dsw-alias-bg-layer-2);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      overflow: hidden;
+      padding: 0;
+      color: var(--dsw-alias-label-primary);
+    }
+    .wf-slot-well--append {
+      border: 1.5px dashed var(--dsw-alias-border-l3);
+      background: transparent;
+      color: var(--dsw-alias-label-tertiary);
+      cursor: pointer;
+    }
+    .wf-slot-well--append:hover {
+      border-color: var(--dsw-alias-control-primary);
+      color: var(--dsw-alias-label-primary);
+      background: var(--dsw-alias-interactive-bg-hover);
+    }
+    .wf-slot-well__thumb {
+      width: 100%;
+      height: 100%;
+      display: grid;
+      place-items: center;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--dsw-alias-label-secondary);
+      background: linear-gradient(145deg, var(--dsw-alias-bg-layer-2), var(--dsw-alias-interactive-bg-hover));
+    }
+    .wf-slot-well__ordinal {
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      min-width: 17px;
+      height: 17px;
+      padding: 0 4px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--dsw-alias-bg-mask-photo);
+      color: var(--dsw-alias-label-on-color);
+      font-size: 10px;
+      font-weight: 600;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+    }
+    .wf-slot-well__duration {
+      position: absolute;
+      bottom: 3px;
+      left: 3px;
+      padding: 2px 5px;
+      border-radius: 4px;
+      background: var(--dsw-alias-bg-mask-photo);
+      color: var(--dsw-alias-label-on-color);
+      font-size: 10px;
+      font-weight: 500;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+    }
+    .wf-slot-well__play-badge {
+      position: absolute;
+      width: 20px;
+      height: 20px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--dsw-alias-bg-mask-photo);
+      color: var(--dsw-alias-label-on-color);
+    }
+    .wf-slot-wells__swap {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    /* Prompt input & bottom bar */
+    .wf-prompt-editor {
+      min-height: 48px;
+      font-size: 14px;
+      line-height: 1.6;
+      color: var(--dsw-alias-label-primary);
+      transition: min-height 160ms ease;
+      white-space: pre-wrap;
+    }
+    .wf-prompt-editor--expanded {
+      min-height: 160px;
+    }
+    .wf-prompt-meta {
+      display: flex;
+      justify-content: flex-end;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--dsw-alias-label-tertiary);
+      padding-top: 2px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .wf-bottom-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 2px;
+    }
+    .wf-bottom-pills {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .wf-pill {
+      height: 30px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-primary);
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .wf-send-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 999px;
+      border: none;
+      background: var(--dsw-alias-control-primary);
+      color: var(--dsw-alias-bg-layer-1);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    /* Banner & preset modal preview */
+    .wf-modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: var(--dsw-alias-bg-mask-1);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 40;
+    }
+    .wf-modal-backdrop[data-open="true"] { display: flex; }
+    .wf-preset-modal {
+      width: min(560px, 100%);
+      border-radius: 16px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-specific-menu);
+      padding: 16px;
+      box-shadow: 0 18px 48px var(--dsw-alias-bg-mask-1);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .wf-preset-modal__head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .wf-preset-modal__title {
+      font-size: 14px;
+      font-weight: 600;
+      margin: 0;
+    }
+    .wf-preset-modal__list {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .wf-preset-card {
+      padding: 10px;
+      border-radius: 10px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      font-size: 12px;
+      text-align: left;
+      color: var(--dsw-alias-label-primary);
+      cursor: pointer;
+    }
+    .wf-preset-card:hover { background: var(--dsw-alias-interactive-bg-hover); }
+  </style>
+</head>
+<body data-viewport="desktop">
+  <div class="demo-toolbar">
+    <h1 class="demo-title">ConfigPanel 顶栏重排对比演示（#799：操作条置顶 + 文案更新）</h1>
+    <div class="demo-controls">
+      <button type="button" class="demo-btn" id="btn-theme" aria-pressed="true">暗色主题</button>
+      <button type="button" class="demo-btn" id="btn-locale" aria-pressed="false">English</button>
+      <button type="button" class="demo-btn" id="btn-narrow" aria-pressed="false">窄屏 390px</button>
+      <button type="button" class="demo-btn" data-scenario="multi" aria-pressed="true">多卡槽（6+ 换行）</button>
+      <button type="button" class="demo-btn" data-scenario="pair" aria-pressed="false">首尾帧</button>
+      <button type="button" class="demo-btn" data-scenario="empty" aria-pressed="false">无卡槽（文生视频）</button>
+    </div>
+  </div>
+
+  <div class="demo-grid" id="demo-grid"></div>
+
+  <div class="wf-modal-backdrop" id="preset-modal" data-open="false" role="dialog" aria-modal="true" aria-label="提示词预设库">
+    <div class="wf-preset-modal">
+      <div class="wf-preset-modal__head">
+        <h2 class="wf-preset-modal__title" id="preset-modal-title">提示词预设库</h2>
+        <button type="button" class="demo-btn" id="preset-modal-close">关闭</button>
+      </div>
+      <div class="wf-preset-modal__list">
+        <button type="button" class="wf-preset-card" data-preset-text="哑光米白石膏台面搭配简洁阶梯几何块，清晨侧逆光穿过百叶投射温暖光影。">电商主图：晨光石膏</button>
+        <button type="button" class="wf-preset-card" data-preset-text="商品主体居于画面中心，微距镜头缓慢推进，保留材质纹理与真实反光。">商品视频：微距推进</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      theme: 'dark',
+      locale: 'zh',
+      narrow: false,
+      scenario: 'multi',
+      refPickActive: false,
+      expanded: false,
+      prompt: '哑光米白石膏台面搭配简洁阶梯几何块，清晨侧逆光穿过百叶投射温暖光影，低饱和莫兰迪色调烘托家居与美妆高级质感。',
+    };
+
+    const COPY = {
+      zh: {
+        beforeHeading: '修改前（图 1）：多卡槽将按钮挤到下方右侧',
+        afterHeading: '修改后（图 2 布局）：画布参考 + 预设提示词置顶左排，展开靠右',
+        oldRef: '画布点选',
+        oldPreset: '预设',
+        newRef: '画布参考',
+        newPreset: '预设提示词',
+        model: 'Wan 3.0 / Wan 3.0 720p 档',
+        modeMulti: '全能参考 | 未设置 | 720P | 4s',
+        modePair: '首尾帧 | 16:9 | 720P | 5s',
+        modeEmpty: '文生视频 | 16:9 | 720P | 5s',
+        expandLabel: '展开',
+        modalTitle: '提示词预设库',
+      },
+      en: {
+        beforeHeading: 'Before: wrapped slots push action chips below on the right',
+        afterHeading: 'After: Canvas Reference + Prompt Presets top-left, expand top-right',
+        oldRef: 'Pick on Canvas',
+        oldPreset: 'Presets',
+        newRef: 'Canvas Reference',
+        newPreset: 'Prompt Presets',
+        model: 'Wan 3.0 / 720p Tier',
+        modeMulti: 'Reference | Auto | 720P | 4s',
+        modePair: 'First & Last | 16:9 | 720P | 5s',
+        modeEmpty: 'Text to Video | 16:9 | 720P | 5s',
+        expandLabel: 'Expand',
+        modalTitle: 'Prompt Presets',
+      },
+    };
+
+    const ICONS = {
+      crosshair: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="22" y1="12" x2="18" y2="12"/><line x1="6" y1="12" x2="2" y2="12"/><line x1="12" y1="6" x2="12" y2="2"/><line x1="12" y1="22" x2="12" y2="18"/></svg>',
+      book: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2v8l3-3 3 3V2"/><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/></svg>',
+      expand: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
+      collapse: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
+      plus: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
+      play: '<svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>',
+      swap: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/></svg>',
+      arrowUp: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>',
+    };
+
+    function renderSlotsMarkup() {
+      if (state.scenario === 'empty') return '';
+      if (state.scenario === 'pair') {
+        return `
+          <div class="wf-slot-wells">
+            <div class="wf-slot-well"><span class="wf-slot-well__ordinal">1</span><div class="wf-slot-well__thumb">首帧</div></div>
+            <button type="button" class="wf-slot-wells__swap" aria-label="Swap">${ICONS.swap}</button>
+            <div class="wf-slot-well"><span class="wf-slot-well__ordinal">2</span><div class="wf-slot-well__thumb">尾帧</div></div>
+          </div>`;
+      }
+      const items = [
+        { ord: 1, kind: 'image', label: '图 1' },
+        { ord: 2, kind: 'image', label: '图 2' },
+        { ord: 3, kind: 'image', label: '图 3' },
+        { ord: 4, kind: 'video', label: '视频', dur: '5.2s' },
+        { ord: 5, kind: 'video', label: '视频', dur: '10.2s' },
+        { ord: 6, kind: 'video', label: '视频', dur: '10.2s' },
+        { ord: 7, kind: 'image', label: '图 7' },
+        { ord: 8, kind: 'image', label: '图 8' },
+      ];
+      return `
+        <div class="wf-slot-wells">
+          ${items.map((item) => `
+            <div class="wf-slot-well">
+              <span class="wf-slot-well__ordinal">${item.ord}</span>
+              <div class="wf-slot-well__thumb">${item.label}</div>
+              ${item.kind === 'video' ? `<span class="wf-slot-well__play-badge">${ICONS.play}</span><span class="wf-slot-well__duration">${item.dur}</span>` : ''}
+            </div>
+          `).join('')}
+          <button type="button" class="wf-slot-well wf-slot-well--append" aria-label="添加参考素材">${ICONS.plus}</button>
+        </div>`;
+    }
+
+    function renderBottomBar(c) {
+      const modeText = state.scenario === 'empty' ? c.modeEmpty : state.scenario === 'pair' ? c.modePair : c.modeMulti;
+      return `
+        <div class="wf-bottom-bar">
+          <div class="wf-bottom-pills">
+            <span class="wf-pill">${c.model}</span>
+            <span class="wf-pill">${modeText}</span>
+          </div>
+          <button type="button" class="wf-send-btn" aria-label="生成">${ICONS.arrowUp}</button>
+        </div>`;
+    }
+
+    function render() {
+      const c = COPY[state.locale];
+      const slots = renderSlotsMarkup();
+      const emptyCls = state.scenario === 'empty' ? ' wf-header-before--empty' : '';
+      const emptyAfterCls = state.scenario === 'empty' ? ' wf-config-panel__prompt-header--empty-slots' : '';
+      const expandIcon = state.expanded ? ICONS.collapse : ICONS.expand;
+      const promptCls = `wf-prompt-editor${state.expanded ? ' wf-prompt-editor--expanded' : ''}`;
+      const countText = `${state.prompt.length}/7000`;
+
+      document.getElementById('preset-modal-title').textContent = c.modalTitle;
+      document.getElementById('demo-grid').innerHTML = `
+        <section class="stage-block">
+          <div class="stage-heading"><span>${c.beforeHeading}</span></div>
+          <div class="wf-panel-shell__card">
+            <div class="wf-header-before${emptyCls}">
+              ${slots}
+              <div class="wf-actions-before">
+                <button type="button" class="wf-config-panel__header-chip wf-config-panel__header-chip--old">${ICONS.crosshair}<span>${c.oldRef}</span></button>
+                <button type="button" class="wf-config-panel__header-chip wf-config-panel__header-chip--old">${ICONS.book}<span>${c.oldPreset}</span></button>
+                <button type="button" class="wf-config-panel__expand-btn" aria-label="${c.expandLabel}">${expandIcon}</button>
+              </div>
+            </div>
+            <div class="${promptCls}">${state.prompt}</div>
+            <div class="wf-prompt-meta"><span>T</span><span>|</span><span>${countText}</span></div>
+            ${renderBottomBar(c)}
+          </div>
+        </section>
+
+        <section class="stage-block" data-testid="demo-after">
+          <div class="stage-heading"><span>${c.afterHeading}</span></div>
+          <div class="wf-panel-shell__card">
+            <div class="wf-config-panel__prompt-header${emptyAfterCls}">
+              <div class="wf-config-panel__prompt-toolbar" data-testid="demo-after-toolbar">
+                <div class="wf-config-panel__prompt-header-actions">
+                  <button type="button" id="after-ref-btn" class="wf-config-panel__header-chip" aria-pressed="${state.refPickActive}">${ICONS.crosshair}<span>${c.newRef}</span></button>
+                  <button type="button" id="after-preset-btn" class="wf-config-panel__header-chip">${ICONS.book}<span>${c.newPreset}</span></button>
+                </div>
+                <button type="button" id="after-expand-btn" class="wf-config-panel__expand-btn" aria-label="${c.expandLabel}">${expandIcon}</button>
+              </div>
+              ${slots ? `<div class="wf-config-panel__slot-row" data-testid="demo-after-slot-row">${slots}</div>` : ''}
+            </div>
+            <div class="${promptCls}">${state.prompt}</div>
+            <div class="wf-prompt-meta"><span>T</span><span>|</span><span>${countText}</span></div>
+            ${renderBottomBar(c)}
+          </div>
+        </section>
+      `;
+
+      document.getElementById('after-ref-btn')?.addEventListener('click', () => {
+        state.refPickActive = !state.refPickActive;
+        render();
+      });
+      document.getElementById('after-preset-btn')?.addEventListener('click', () => {
+        document.getElementById('preset-modal').setAttribute('data-open', 'true');
+      });
+      document.getElementById('after-expand-btn')?.addEventListener('click', () => {
+        state.expanded = !state.expanded;
+        render();
+      });
+    }
+
+    document.getElementById('btn-theme').addEventListener('click', (e) => {
+      state.theme = state.theme === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', state.theme);
+      e.currentTarget.setAttribute('aria-pressed', String(state.theme === 'dark'));
+      e.currentTarget.textContent = state.theme === 'dark' ? '暗色主题' : '亮色主题';
+    });
+    document.getElementById('btn-locale').addEventListener('click', (e) => {
+      state.locale = state.locale === 'zh' ? 'en' : 'zh';
+      e.currentTarget.setAttribute('aria-pressed', String(state.locale === 'en'));
+      render();
+    });
+    document.getElementById('btn-narrow').addEventListener('click', (e) => {
+      state.narrow = !state.narrow;
+      document.body.setAttribute('data-viewport', state.narrow ? 'narrow' : 'desktop');
+      e.currentTarget.setAttribute('aria-pressed', String(state.narrow));
+      render();
+    });
+    document.querySelectorAll('[data-scenario]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        state.scenario = e.currentTarget.getAttribute('data-scenario');
+        document.querySelectorAll('[data-scenario]').forEach((b) => b.setAttribute('aria-pressed', String(b === e.currentTarget)));
+        render();
+      });
+    });
+    document.getElementById('preset-modal-close').addEventListener('click', () => {
+      document.getElementById('preset-modal').setAttribute('data-open', 'false');
+    });
+    document.querySelectorAll('[data-preset-text]').forEach((card) => {
+      card.addEventListener('click', (e) => {
+        state.prompt = e.currentTarget.getAttribute('data-preset-text');
+        document.getElementById('preset-modal').setAttribute('data-open', 'false');
+        render();
+      });
+    });
+
+    render();
+  </script>
+</body>
+</html>

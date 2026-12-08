@@ -1,0 +1,80 @@
+{
+  "status": "PASS_SCOPED",
+  "issue": 799,
+  "viewports": [
+    "1280x860-dark",
+    "1280x860-light",
+    "640x820-dark-narrow"
+  ],
+  "checks": {
+    "darkMulti": {
+      "hasToolbar": true,
+      "hasSlotRow": true,
+      "slotCount": 11,
+      "refText": "画布参考",
+      "presetText": "预设提示词",
+      "chipHeight": 28,
+      "toolbarAboveSlotRow": true,
+      "chipsLeftToRight": true,
+      "expandRightOfPreset": true,
+      "sameToolbarRow": true,
+      "expandNearRightEdge": true,
+      "refNearLeftEdge": true,
+      "slotWrapped": true,
+      "horizontalOverflow": false
+    },
+    "lightMulti": {
+      "hasToolbar": true,
+      "hasSlotRow": true,
+      "slotCount": 11,
+      "refText": "画布参考",
+      "presetText": "预设提示词",
+      "chipHeight": 28,
+      "toolbarAboveSlotRow": true,
+      "chipsLeftToRight": true,
+      "expandRightOfPreset": true,
+      "sameToolbarRow": true,
+      "expandNearRightEdge": true,
+      "refNearLeftEdge": true,
+      "slotWrapped": true,
+      "horizontalOverflow": false
+    },
+    "darkEmpty": {
+      "hasToolbar": true,
+      "hasSlotRow": false,
+      "slotCount": 0,
+      "refText": "画布参考",
+      "presetText": "预设提示词",
+      "chipHeight": 28,
+      "toolbarAboveSlotRow": true,
+      "chipsLeftToRight": true,
+      "expandRightOfPreset": true,
+      "sameToolbarRow": true,
+      "expandNearRightEdge": true,
+      "refNearLeftEdge": true,
+      "slotWrapped": false,
+      "horizontalOverflow": false
+    },
+    "narrowMulti": {
+      "hasToolbar": true,
+      "hasSlotRow": true,
+      "slotCount": 11,
+      "refText": "画布参考",
+      "presetText": "预设提示词",
+      "chipHeight": 28,
+      "toolbarAboveSlotRow": true,
+      "chipsLeftToRight": true,
+      "expandRightOfPreset": true,
+      "sameToolbarRow": true,
+      "expandNearRightEdge": true,
+      "refNearLeftEdge": true,
+      "slotWrapped": true,
+      "horizontalOverflow": false
+    },
+    "interactions": {
+      "refPickActivated": true,
+      "presetModalOpaque": true,
+      "expandToggled": true
+    }
+  }
+}
