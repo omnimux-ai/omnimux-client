@@ -227,4 +227,15 @@ describe('dsh-ui-kit/model-brands resolution', () => {
     assert.equal(getBrandMonogram({ brandName: '通义万相' }), '通')
     assert.equal(getBrandMonogram({}), 'M')
   })
+
+  it('resolves happywan to canonical alibaba brand across exact, prefix, and pattern rules', () => {
+    assert.equal(resolveModelBrand('happywan'), 'alibaba')
+    assert.equal(resolveModelBrand('happywan-1.0'), 'alibaba')
+    assert.equal(resolveModelBrand('model/happywan'), 'alibaba')
+    assert.ok(BRAND_CATALOG.alibaba.models.includes('happywan'))
+
+    const visual = resolveBrandVisual({ modelId: 'happywan' })
+    assert.equal(visual.kind, 'svg')
+    assert.equal(visual.brandId, 'alibaba')
+  })
 })

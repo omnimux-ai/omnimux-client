@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BRAND_SVGS, resolveModelBrand } from 'dsh-ui-kit/model-brands';
+import { BRAND_SVGS, resolveBrandVisual, resolveModelBrand } from 'dsh-ui-kit/model-brands';
 import { groupPickerCandidates } from '../../src/canvas/editor/components/MaterialNode/ConfigPanel/modelPickerCandidates.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -41,4 +41,47 @@ test('e2e: model cascade menu groups gxgenai/index-tts as Index TTS2 brand', () 
   assert.equal(resolveModelBrand('gxgenai'), 'indextts');
   assert.match(BRAND_SVGS.indextts, /^<svg\b/, 'BRAND_SVGS.indextts must be a valid SVG');
   assert.match(BRAND_SVGS.indextts, /#9460EF/, 'BRAND_SVGS.indextts must preserve the Index TTS2 mark color');
+});
+
+test('e2e: model cascade menu merges wan-3.0 and happywan under single Wan brand', () => {
+  const workflowGroups = groupPickerCandidates([
+    {
+      id: 'wan-3.0',
+      label: 'Wan 3.0',
+      family: 'wan',
+      familyLabel: 'Wan',
+      brandId: 'alibaba',
+      brandName: 'Alibaba',
+    },
+    {
+      id: 'happywan',
+      label: 'HappyWan',
+      family: 'wan',
+      familyLabel: 'Wan',
+      brandId: 'alibaba',
+      brandName: 'Alibaba',
+    },
+    {
+      id: 'happywan-legacy',
+      label: 'HappyWan Legacy',
+      family: 'alibaba',
+      brandId: 'alibaba',
+    },
+  ]);
+
+  const workflowWanGroups = workflowGroups.filter((g) => g.name === 'Wan');
+  assert.equal(workflowWanGroups.length, 1);
+  assert.equal(workflowWanGroups[0].id, 'alibaba');
+  assert.equal(workflowWanGroups[0].brandId, 'alibaba');
+  assert.deepEqual(
+    workflowWanGroups[0].rows.map((r) => r.id).sort(),
+    ['happywan', 'happywan-legacy', 'wan-3.0'],
+  );
+
+  assert.equal(resolveModelBrand('happywan'), 'alibaba');
+  assert.equal(resolveModelBrand('happywan-1.0'), 'alibaba');
+  const visual = resolveBrandVisual({ modelId: 'happywan' });
+  assert.equal(visual.kind, 'svg');
+  assert.equal(visual.brandId, 'alibaba');
+  assert.match(BRAND_SVGS.alibaba, /^<svg\b/);
 });

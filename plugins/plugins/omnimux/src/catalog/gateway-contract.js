@@ -117,7 +117,7 @@ function familyFor(id, contract, brandId = '') {
       if (prefix.startsWith('seedream')) return 'seedream'
     }
     if (brandId === 'alibaba') {
-      if (prefix.startsWith('wan')) return 'wan'
+      if (prefix.startsWith('wan') || prefix.startsWith('happywan')) return 'wan'
       if (prefix.startsWith('happyhorse')) return 'happyhorse'
     }
     return brandId
@@ -132,7 +132,7 @@ function familyFor(id, contract, brandId = '') {
   if (prefix.startsWith('suno')) return 'suno'
   if (prefix.startsWith('seedance')) return 'seedance'
   if (prefix.startsWith('seedream')) return 'seedream'
-  if (prefix.startsWith('wan')) return 'wan'
+  if (prefix.startsWith('wan') || prefix.startsWith('happywan')) return 'wan'
   if (prefix.startsWith('minimax') || prefix.startsWith('hailuo')) return 'minimax'
   if (prefix.startsWith('muse')) return 'muse'
   if (prefix.startsWith('indextts') || prefix.startsWith('index-tts')) return 'indextts'

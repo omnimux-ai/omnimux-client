@@ -2123,3 +2123,44 @@ describe('Issue #2994 首帧/尾帧成对空卡槽视觉适配契约', () => {
     assert.ok(!/is-frame-(first|last) \.omx-slot-card/.test(MEDIA_VIEWER_CSS), '倾斜不得作用于已填入素材卡');
   });
 });
+
+describe('Wan brand grouping for happywan', () => {
+  it('merges happywan (with wan or legacy alibaba family) and wan-3.0 under a single Wan cascade group', () => {
+    const cascade = parseCatalogToCascade([
+      {
+        id: 'wan-3.0',
+        label: 'Wan 3.0',
+        family: 'wan',
+        familyLabel: 'Wan',
+        brandId: 'alibaba',
+        brandName: 'Alibaba',
+        channelGroups: projectChannelGroups('wan-3.0'),
+      },
+      {
+        id: 'happywan',
+        label: 'HappyWan',
+        family: 'alibaba',
+        familyLabel: 'Wan',
+        brandId: 'alibaba',
+        brandName: 'Alibaba',
+        channelGroups: [{ id: 'standard', name: '标准版', default: true }],
+      },
+    ]);
+
+    const wanGroups = cascade.filter((brand) => brand.brandName === 'Wan');
+    assert.equal(wanGroups.length, 1, 'wan-3.0 and happywan must not split into duplicate Wan groups');
+    assert.equal(wanGroups[0].brandId, 'wan');
+    assert.deepEqual(wanGroups[0].models.map((m) => m.id), ['wan-3.0', 'happywan']);
+
+    const [fallbackBrand] = parseCatalogToCascade([
+      {
+        id: 'happywan',
+        label: 'HappyWan',
+        family: 'alibaba',
+        channelGroups: [{ id: 'standard', name: '标准版', default: true }],
+      },
+    ]);
+    assert.equal(fallbackBrand.brandId, 'wan');
+    assert.equal(fallbackBrand.brandName, 'Wan');
+  });
+});

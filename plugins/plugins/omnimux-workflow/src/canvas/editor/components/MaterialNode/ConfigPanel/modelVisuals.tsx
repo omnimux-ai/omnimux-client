@@ -42,6 +42,10 @@ interface VisualRule {
   getSubtitle?: (id: string) => string;
 }
 
+function wanSeriesSubtitle(id: string): string {
+  return id.toLowerCase().startsWith('happywan') ? '480P-1080P / 2-45s' : '720P-1080P / 5-15s';
+}
+
 /**
  * Family-keyed rules. `kind` guards families that span output types (e.g. `openai` covers both
  * text and image rows), so a text model never inherits the image badge/subtitle.
@@ -74,7 +78,7 @@ const FAMILY_RULES: ReadonlyArray<readonly [string, VisualRule & { kind?: string
       },
     },
   ],
-  ['wan', { kind: 'video', getSubtitle: () => '720P-1080P / 5-15s' }],
+  ['wan', { kind: 'video', getSubtitle: wanSeriesSubtitle }],
   ['veo', { kind: 'video', getSubtitle: () => '720p-1080p / 8s' }],
 ];
 
@@ -117,8 +121,11 @@ const LEGACY_ID_RULES: ReadonlyArray<VisualRule & { brandIds: readonly string[];
   {
     brandIds: ['alibaba'],
     kind: 'video',
-    match: (id) => id.startsWith('wan'),
-    getSubtitle: () => '720P-1080P / 5-15s',
+    match: (id) => {
+      const lower = id.toLowerCase();
+      return lower.startsWith('wan') || lower.startsWith('happywan');
+    },
+    getSubtitle: wanSeriesSubtitle,
   },
   {
     brandIds: ['google', 'veo'],

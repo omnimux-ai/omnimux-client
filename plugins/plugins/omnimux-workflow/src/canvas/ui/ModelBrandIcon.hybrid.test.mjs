@@ -354,6 +354,29 @@ describe('Workflow hybrid model-brand propagation, cache decoupling, and DOM ren
     assert.equal(googleVisuals.badge, undefined);
     assert.equal(googleVisuals.subtitle, 'auto-4K');
 
+    const happywanWanVisuals = getModelVisuals('happywan', {
+      kind: 'video',
+      family: 'wan',
+      brandId: 'alibaba',
+      brandName: 'Alibaba',
+    });
+    assert.equal(happywanWanVisuals.subtitle, '480P-1080P / 2-45s');
+
+    const happywanLegacyVisuals = getModelVisuals('happywan', {
+      kind: 'video',
+      brandId: 'alibaba',
+      brandName: 'Alibaba',
+    });
+    assert.equal(happywanLegacyVisuals.subtitle, '480P-1080P / 2-45s');
+
+    const wan3Visuals = getModelVisuals('wan-3.0', {
+      kind: 'video',
+      family: 'wan',
+      brandId: 'alibaba',
+      brandName: 'Alibaba',
+    });
+    assert.equal(wan3Visuals.subtitle, '720P-1080P / 5-15s');
+
     const dom = new JSDOM('<!DOCTYPE html><html><body><div id="root"></div></body></html>');
     const prevWindow = global.window;
     const prevDocument = global.document;
@@ -422,6 +445,16 @@ describe('Workflow hybrid model-brand propagation, cache decoupling, and DOM ren
       assert.equal(icons[4].getAttribute('data-brand-id'), '');
       assert.equal(icons[4].querySelector('svg'), null);
       assert.equal(icons[4].textContent, 'O');
+
+      // Tier 1: happywan resolves to alibaba brand SVG icon without altering Tier 1-4 fixture assertions above
+      await React.act(async () => {
+        root.render(React.createElement(ModelBrandIcon, { modelId: 'happywan', brandId: 'alibaba', size: 18 }));
+      });
+      const happywanIcon = rootEl.querySelector('.wf-brand-icon');
+      assert.ok(happywanIcon);
+      assert.equal(happywanIcon.getAttribute('data-brand-source'), 'local');
+      assert.equal(happywanIcon.getAttribute('data-brand-id'), 'alibaba');
+      assert.ok(happywanIcon.querySelector('svg'));
     } finally {
       await React.act(async () => root.unmount());
       dom.window.close();
