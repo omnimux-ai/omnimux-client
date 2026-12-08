@@ -136,17 +136,53 @@ test('④ submitting a delisted model is rejected with a clear reason', () => {
 
 test('⑤ gateway-sold models without a local adapter stay visible and are marked unsupported', () => {
   const catalog = buildModelCatalog({ env: {}, snapshot: bundled.snapshot })
-  // The bundled v2 snapshot has a contract for every on-sale model; the only
-  // gateway-sold model without a local adapter profile is suno-sounds.
+  // The bundled v2 snapshot has a contract and live adapter profile for every on-sale model,
+  // including suno-sounds (sound_effect_generation on audioGenerate).
   assert.deepEqual(catalog.gateway.missingContract, [])
-  assert.deepEqual(catalog.gateway.adapterUnsupported, ['suno-sounds'])
-  const sold = usableSnapshotModels(bundled.snapshot)
-  for (const id of catalog.gateway.adapterUnsupported) {
+  assert.deepEqual(catalog.gateway.adapterUnsupported, [])
+  const sunoSounds = catalog.models.find((model) => model.id === 'suno-sounds')
+  assert.equal(sunoSounds?.visible, true)
+  assert.equal(sunoSounds?.selectable, true)
+  assert.equal(sunoSounds?.executionStatus, 'ready')
+  assert.equal(catalog.audio.some((model) => model.id === 'suno-sounds'), true)
+
+  const unsupportedSnapshot = structuredClone(bundled.snapshot)
+  unsupportedSnapshot.models.push({
+    id: 'jev',
+    displayName: 'Jev',
+    enableGroups: ['default'],
+    defaultGroup: 'default',
+    groupOrder: ['default'],
+    supportedEndpointTypes: ['openai'],
+    billing: { mode: 'tiered_expr', modelPrice: 0, modelRatio: 0, quotaType: 0, expr: 'tier("base", u("input_tokens") * 0.042 / 1000000)' },
+    contract: {
+      model_id: 'jev',
+      schemaVersion: '2.0',
+      contractVersion: 'fixture-judgment',
+      execution_status: 'live',
+      family: 'llm',
+      status: 'partial',
+      operation_ids: ['judgment'],
+      operations: [{
+        id: 'judgment',
+        executable: true,
+        inputs: [{ slot: 'prompt', type: 'text', required: true }],
+        parameters: [],
+        output: { type: 'text' },
+      }],
+    },
+    contractPresent: true,
+  })
+  const unsupportedCatalog = buildModelCatalog({ env: {}, snapshot: unsupportedSnapshot })
+  assert.deepEqual(unsupportedCatalog.gateway.adapterUnsupported, ['jev'])
+  const sold = usableSnapshotModels(unsupportedSnapshot)
+  for (const id of unsupportedCatalog.gateway.adapterUnsupported) {
     assert.equal(sold.has(id), true, `${id} must be sold by the gateway`)
-    const row = catalog.models.find((model) => model.id === id)
+    const row = unsupportedCatalog.models.find((model) => model.id === id)
     assert.equal(row?.visible, true, `${id} stays in the directory projection`)
     assert.equal(row?.selectable, false, `${id} is not selectable`)
     assert.equal(row?.executionStatus, 'unsupported', `${id} must be marked unsupported`)
+    assert.equal(row?.availabilityReason, 'adapter_missing')
   }
   const drift = diffGatewayAgainstHub({ gateway: bundled.snapshot, hub: catalog })
   assert.equal(drift.summary.unreachable, 0)

@@ -86,6 +86,10 @@ export const DEFAULT_PROFILE_PAYLOADS = Object.freeze({
         allow: Object.freeze(['model', 'prompt', 'title', 'tags', 'style', 'instrumental', 'duration']),
         require: Object.freeze(['prompt']),
       }),
+      sound_effect_generation: Object.freeze({
+        allow: Object.freeze(['model', 'prompt']),
+        require: Object.freeze(['prompt']),
+      }),
     }),
   }),
   speechToText: Object.freeze({
