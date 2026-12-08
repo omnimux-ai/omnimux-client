@@ -1673,25 +1673,39 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
     pointer-events: none;
   }
 }
-.omnimux-social-acc-handle {
-  appearance: none;
-  border: none;
-  background: transparent;
+.omnimux-social-stage .omnimux-social-acc-handle,
+.omnimux-social-stage .omnimux-social-acc-handle:hover:not(:disabled):not([aria-disabled="true"]),
+.omnimux-social-stage .omnimux-social-acc-handle:active:not(:disabled):not([aria-disabled="true"]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex: 1 1 auto;
+  min-width: 56px;
+  width: auto;
+  height: auto;
   padding: 0;
   margin: 0;
+  border: none;
+  border-radius: var(--dsw-radius-xs);
+  background: transparent;
+  box-shadow: none;
   font-family: inherit;
-  text-align: left;
-  cursor: pointer;
   font-size: 14px;
   font-weight: 600;
+  line-height: 20px;
   color: var(--dsw-alias-label-primary);
+  text-align: left;
+  cursor: pointer;
+}
+.omnimux-social-stage .omnimux-social-acc-handle > span {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  flex: 1 1 auto;
-  min-width: 56px;
 }
-.omnimux-social-acc-handle:focus-visible {
+.omnimux-social-stage .omnimux-social-acc-handle:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary));
   outline-offset: 2px;
   border-radius: var(--dsw-radius-xs);

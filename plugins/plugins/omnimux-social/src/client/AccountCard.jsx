@@ -305,13 +305,15 @@ export function AccountCard({
               </span>
             )}
           </span>
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="xs"
+            staticScale
             className="omnimux-social-acc-handle"
             title={hasDistinctDisplayName ? account.displayName : account.handle}
           >
             {hasDistinctDisplayName ? account.displayName : account.handle}
-          </button>
+          </Button>
           {hasDistinctDisplayName && (
             <span className="omnimux-social-acc-meta-val omnimux-social-acc-meta-val-muted" title={account.handle}>
               {account.handle}
