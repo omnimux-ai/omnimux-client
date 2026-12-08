@@ -532,10 +532,11 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       await flushUi()
       assert.equal(host.querySelectorAll('[data-account-id]').length, 2)
 
-      // 3. Drawer dirty-close confirm guard
-      const inspectBtn = [...host.querySelector('[data-account-id="acc_ok"]').querySelectorAll('button')].find((b) => b.textContent.trim() === zh.inspectAction)
-      assert.ok(inspectBtn)
-      await act(async () => { inspectBtn.click() })
+      // 3. Drawer dirty-close confirm guard (open via card click)
+      const accOkCard = host.querySelector('[data-account-id="acc_ok"]')
+      assert.ok(accOkCard)
+      assert.equal([...accOkCard.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.inspectAction), undefined)
+      await act(async () => { accOkCard.click() })
       await flushUi()
       const displayInput = document.querySelector(`[role="dialog"] input[aria-label="${zh.fieldDisplayName}"]`)
       assert.ok(displayInput)
@@ -778,10 +779,10 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
       await flushUi()
 
-      // 1. Open Inspector Drawer and verify consistency check row renders cleanly with consistencyBadgeVariant
-      const inspectBtn = [...host.querySelector('[data-account-id="acc_chk"]').querySelectorAll('button')].find((b) => b.textContent.trim() === zh.inspectAction)
-      assert.ok(inspectBtn)
-      await act(async () => { inspectBtn.click() })
+      // 1. Open Inspector Drawer via card click and verify consistency check row renders cleanly with consistencyBadgeVariant
+      const accChkCard = host.querySelector('[data-account-id="acc_chk"]')
+      assert.ok(accChkCard)
+      await act(async () => { accChkCard.click() })
       await flushUi()
       assert.ok(document.body.textContent.includes('Timezone offset mismatch check'))
       const closeDrawerBtn = document.querySelector('[role="dialog"] button[aria-label="Close drawer"], [role="dialog"] button[aria-label="关闭抽屉"]')

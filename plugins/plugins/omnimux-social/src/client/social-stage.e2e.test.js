@@ -336,11 +336,20 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
       await flushUi()
       assert.equal(host.querySelectorAll('[data-account-id]').length, 2)
 
-      // Card avoids invalid nested role="button" and provides an accessible inspect action button
+      // Card avoids invalid nested role="button", omits text details button, provides keyboard-accessible handle button, and opens drawer on card click
       const firstCard = host.querySelector('[data-account-id="a1"]')
       assert.equal(firstCard.getAttribute('role'), null)
       const inspectBtn = [...firstCard.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.inspectAction)
-      assert.ok(inspectBtn, 'accessible inspect button must be present on account card')
+      assert.equal(inspectBtn, undefined, 'redundant text inspect button must be removed from account card')
+      const handleBtn = firstCard.querySelector('button.omnimux-social-acc-handle')
+      assert.ok(handleBtn, 'keyboard-accessible handle trigger must be present on account card')
+      await act(async () => { firstCard.click() })
+      await flushUi()
+      const cardDrawer = document.querySelector('[role="dialog"]')
+      assert.ok(cardDrawer && cardDrawer.textContent.includes(zh.inspectorTitle), 'clicking card must open AccountInspectorDrawer')
+      const closeCardDrawerBtn = cardDrawer.querySelector(`button[aria-label="Close drawer"], button[aria-label="关闭抽屉"], button[aria-label="${zh.close}"]`)
+      await act(async () => { closeCardDrawerBtn?.click() })
+      await flushUi()
 
       // Switch to Publish tab and verify uncertain record blocks blind retry & shows manual verification
       const publishTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes('内容发布'))
