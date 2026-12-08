@@ -391,13 +391,13 @@ export function validateVideoParamsForUi(input: {
   const prompt = resolveGenerationPrompt(input, (input.upstreams ?? []).filter((item) => item.materialType === 'text').map((item) => item.textContent));
   const operation = params.effectiveOperations.find((entry) => entry.id === params.operation);
   const derivedReferences: PromptRefResolveEntry[] = input.references ? [...input.references] : (() => {
-    const counts = { image: 0, video: 0, audio: 0 };
+    let mediaIndex = 0;
     const list: PromptRefResolveEntry[] = [];
     for (const item of input.upstreams ?? []) {
       const mType = item.materialType;
       if (!item.nodeId || !isNumberedMediaType(mType)) continue;
-      list.push({ nodeId: item.nodeId, materialType: mType, slotIndex: counts[mType] });
-      counts[mType] += 1;
+      list.push({ nodeId: item.nodeId, materialType: mType, slotIndex: mediaIndex });
+      mediaIndex += 1;
     }
     return list;
   })();

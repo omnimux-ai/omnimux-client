@@ -122,6 +122,7 @@ import {
   validateSlottedPromptTemplate,
 } from '../../../../../shared/validation/promptTemplate.ts';
 import type { PromptRefResolveEntry } from '../../../../../shared/graph/promptRefFormat.ts';
+import { resolveVisibleMediaSlotOrdinals } from '../../../../../shared/graph/slotDisplayOrder.ts';
 import { projectCanvasInputSources } from '../../../../../shared/graph/feedSlot/legacyH3Slots.ts';
 import { isCatalogGeneration, type RunSnapshotProof } from '../../../../../shared/graph/feedSlot/prepareExecutionSlotGraph.ts';
 import { createMaterialNode } from '../../../../../shared/graph/nodeFactory.ts';
@@ -924,25 +925,15 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
     return map;
   }, [assignment.records, slotLabelOf, t]);
 
-  const mediaSlotOrdinals = useMemo(() => {
-    const refs = collectAssignedMediaSlotRefs(
-      assignment.records
-        .filter((record) => record.state === 'ready' || record.state === 'pending')
-        .map((record) => ({
-          type: record.slot.type,
-          slot: record.slot.slot,
-          role: record.slot.role,
-          sourceNodeId: record.occupant.sourceNodeId,
-          edgeId: record.occupant.edgeId,
-        })),
-    );
-    const map = new Map<string, number>();
-    for (const ref of refs) {
-      if (ref.edgeId) map.set(ref.edgeId, ref.index - 1);
-      if (ref.sourceNodeId && !map.has(ref.sourceNodeId)) map.set(ref.sourceNodeId, ref.index - 1);
-    }
-    return map;
-  }, [assignment.records]);
+  const mediaSlotOrdinals = useMemo(
+    () => resolveVisibleMediaSlotOrdinals({
+      layout: displayedSlotLayout,
+      records: assignment.records,
+      bindings: slotBindings,
+      upstreams,
+    }).ordinals,
+    [displayedSlotLayout, assignment.records, slotBindings, upstreams],
+  );
 
   const currentMentionReferences = useMemo(
     () => currentReferenceCandidates(activeUpstreams, slotBindings, { roleLabels: roleLabelByNodeId, mediaSlotOrdinals }),
@@ -1538,6 +1529,7 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
               onSwapOrderedSlot={handleSwapOrderedSlot}
               onClearOccupant={handleClearOccupant}
               onInsertToken={handleInsertToken}
+              mediaSlotOrdinals={mediaSlotOrdinals}
             />
           )}
 

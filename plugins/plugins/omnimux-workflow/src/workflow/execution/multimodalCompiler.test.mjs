@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { measurePromptDisplayLength } from '../../shared/graph/promptRefFormat.ts';
+import { collectAssignedMediaSlotRefs } from '../../shared/validation/promptTemplate.ts';
 import {
   compileMultimodalPrompt,
   MultimodalCompiler,
@@ -458,5 +459,110 @@ describe('T05: 多模态执行编译网关 (multimodalCompiler)', () => {
       mockTextCtx,
     );
     assert.equal(submitCount, 1);
+  });
+
+  it('10. 混排 [image, video, video] 时 globalIndex 从左往右连续编号为 图片 1、视频 2、视频 3，与展示计数 1:1 对齐', () => {
+    const assigned = collectAssignedMediaSlotRefs([
+      { type: 'image', sourceNodeId: 'img-1', label: '造型拼接.png', url: 'https://cdn.example.com/a.png' },
+      { type: 'video', sourceNodeId: 'vid-2', label: '转场运镜.mp4', url: 'https://cdn.example.com/b.mp4' },
+      { type: 'video', sourceNodeId: 'vid-3', label: '舞蹈特写.mp4', url: 'https://cdn.example.com/c.mp4' },
+    ]);
+    assert.deepEqual(
+      assigned.map((item) => ({ nodeId: item.sourceNodeId, index: item.index, globalIndex: item.globalIndex })),
+      [
+        { nodeId: 'img-1', index: 1, globalIndex: 1 },
+        { nodeId: 'vid-2', index: 1, globalIndex: 2 },
+        { nodeId: 'vid-3', index: 2, globalIndex: 3 },
+      ],
+    );
+
+    const rawPrompt = '以 @ref[vid-2:1:转场运镜.mp4] 开场，参考 @ref[img-1:0:造型拼接.png] 过渡至 @ref[vid-3:2:舞蹈特写.mp4]';
+    const compiled = compileMultimodalPrompt({
+      rawPrompt,
+      assignedReferences: assigned,
+      upstreamOutputs: {
+        'img-1': { mediaUrl: 'https://cdn.example.com/a.png', mimeType: 'image/png' },
+        'vid-2': { mediaUrl: 'https://cdn.example.com/b.mp4', mimeType: 'video/mp4' },
+        'vid-3': { mediaUrl: 'https://cdn.example.com/c.mp4', mimeType: 'video/mp4' },
+      },
+    });
+    assert.equal(compiled.cleanedPrompt, '以 视频 2 开场，参考 图片 1 过渡至 视频 3');
+    assert.equal(
+      measurePromptDisplayLength(rawPrompt, {
+        references: assigned.map((item) => ({
+          nodeId: item.sourceNodeId,
+          materialType: item.mediaType,
+          slotIndex: (item.globalIndex ?? item.index) - 1,
+        })),
+        locale: 'zh',
+      }),
+      Array.from(compiled.cleanedPrompt).length,
+    );
+
+    // 混用 @视频1 与位于全局 2 号槽位的 @ref[vid-2:...] 时 resolvedReferences 保持唯一不重复
+    const dedupMixed = compileMultimodalPrompt({
+      rawPrompt: '@ref[vid-2:1:转场运镜.mp4] 与 @视频1 同步节拍',
+      assignedReferences: assigned,
+      upstreamOutputs: {
+        'img-1': { mediaUrl: 'https://cdn.example.com/a.png', mimeType: 'image/png' },
+        'vid-2': { mediaUrl: 'https://cdn.example.com/b.mp4', mimeType: 'video/mp4' },
+        'vid-3': { mediaUrl: 'https://cdn.example.com/c.mp4', mimeType: 'video/mp4' },
+      },
+    });
+    assert.equal(dedupMixed.resolvedReferences.length, 1);
+  });
+
+  it('11. 非 snapshot 路径 collectLegacyMaterialSlotInputs 在 strip 先连视频后连图时按 UI 从左到右顺序编译为 图片 1 / 视频 2', async () => {
+    const submissions = [];
+    const mockGateway = {
+      submit: async (req) => {
+        submissions.push(req);
+        return { taskId: 't_strip_legacy', mode: 'stub' };
+      },
+      awaitTask: async () => ({ url: '/tmp/out_strip.mp4' }),
+      capabilities: async () => ({
+        ...catalogFor('video', 'v-strip', [
+          operation('video_multi_ref', 'video', [
+            slot('image', 'reference', 0, 4, 'reference_images'),
+            slot('video', 'reference', 0, 2, 'reference_videos'),
+          ]),
+        ]),
+        defaults: { video: 'v-strip' },
+      }),
+      mode: 'mock',
+    };
+
+    const executor = createMaterialGatewayExecutor({ gateway: mockGateway });
+    await executor.execute(
+      {
+        id: 'gen-strip-legacy',
+        type: 'material',
+        data: {
+          materialType: 'video',
+          inputBindingVersion: 1,
+          params: { model: 'v-strip', operation: 'video_multi_ref' },
+          slotBindings: {
+            reference_videos: [{ edgeId: 'e-vid', sourceNodeId: 'vid-1', role: 'reference', pinned: true, ordinal: 0 }],
+            reference_images: [{ edgeId: 'e-img', sourceNodeId: 'img-1', role: 'reference', pinned: true, ordinal: 1 }],
+          },
+          prompt: '先看 @ref[img-1:0:hero.png] 再接 @ref[vid-1:1:clip.mp4]',
+        },
+      },
+      {
+        upstreamBindings: [
+          { edgeId: 'e-vid', sourceNodeId: 'vid-1', role: 'reference', targetSlot: 'reference_videos', ordinal: 0, output: { mediaAssets: [{ type: 'video', url: 'https://cdn.example.com/clip.mp4' }] } },
+          { edgeId: 'e-img', sourceNodeId: 'img-1', role: 'reference', targetSlot: 'reference_images', ordinal: 1, output: { mediaAssets: [{ type: 'image', url: 'https://cdn.example.com/hero.png' }] } },
+        ],
+        upstreamOutputs: new Map([
+          ['vid-1', { mediaAssets: [{ type: 'video', url: 'https://cdn.example.com/clip.mp4' }] }],
+          ['img-1', { mediaAssets: [{ type: 'image', url: 'https://cdn.example.com/hero.png' }] }],
+        ]),
+        signal: new AbortController().signal,
+        mediaDir: '/tmp/workflow/media/executions/e_strip_legacy',
+      },
+    );
+
+    assert.equal(submissions.length, 1);
+    assert.equal(submissions[0].prompt, '先看 图片 1 再接 视频 2');
   });
 });

@@ -1,0 +1,855 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Token Pills, Slot Ordinal Badges &amp; Left-to-Right Numbering Demo (#767)</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --dsw-radius-xs: 4px;
+      --dsw-radius-sm: 6px;
+      --dsw-radius-md: 12px;
+      --dsw-radius-lg: 16px;
+      --dsw-alias-bg-base: #121318;
+      --dsw-alias-bg-layer-1: #1b1c22;
+      --dsw-alias-bg-layer-2: #24262e;
+      --dsw-alias-bg-layer-3: #2e303a;
+      --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.5);
+      --dsw-alias-bg-mask-3: rgba(0, 0, 0, 0.48);
+      --dsw-alias-bg-mask-photo: rgba(0, 0, 0, 0.88);
+      --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+      --dsw-alias-interactive-bg-active: rgba(255, 255, 255, 0.14);
+      --dsw-alias-interactive-bg-hover-danger: rgba(242, 90, 90, 0.15);
+      --dsw-alias-border-l1: rgba(255, 255, 255, 0.06);
+      --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+      --dsw-alias-border-l2-darkmode-thin: rgba(255, 255, 255, 0.06);
+      --dsw-alias-border-l3: rgba(255, 255, 255, 0.16);
+      --dsw-alias-label-primary: #f5f7fb;
+      --dsw-alias-label-secondary: #a1a7b3;
+      --dsw-alias-label-tertiary: #757c8a;
+      --dsw-alias-label-on-color: #ffffff;
+      --dsw-alias-control-primary: #f5f7fb;
+      --dsw-alias-state-error-primary: #ef4444;
+      --dsw-alias-state-warn-primary: #f59e0b;
+      --dsw-specific-menu: #22242c;
+    }
+
+    html[data-theme="light"] {
+      color-scheme: light;
+      --dsw-alias-bg-base: #f4f5f8;
+      --dsw-alias-bg-layer-1: #ffffff;
+      --dsw-alias-bg-layer-2: #f8f9fb;
+      --dsw-alias-bg-layer-3: #eef0f5;
+      --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.24);
+      --dsw-alias-bg-mask-3: rgba(0, 0, 0, 0.48);
+      --dsw-alias-bg-mask-photo: rgba(0, 0, 0, 0.88);
+      --dsw-alias-interactive-bg-hover: rgba(38, 49, 72, 0.06);
+      --dsw-alias-interactive-bg-active: rgba(38, 49, 72, 0.1);
+      --dsw-alias-interactive-bg-hover-danger: rgba(236, 19, 19, 0.05);
+      --dsw-alias-border-l1: rgba(0, 0, 0, 0.05);
+      --dsw-alias-border-l2: rgba(0, 0, 0, 0.1);
+      --dsw-alias-border-l2-darkmode-thin: rgba(0, 0, 0, 0.1);
+      --dsw-alias-border-l3: rgba(0, 0, 0, 0.16);
+      --dsw-alias-label-primary: #141821;
+      --dsw-alias-label-secondary: #586070;
+      --dsw-alias-label-tertiary: #7c8494;
+      --dsw-alias-label-on-color: #ffffff;
+      --dsw-alias-control-primary: #141821;
+      --dsw-alias-state-error-primary: #dc2626;
+      --dsw-alias-state-warn-primary: #d97706;
+      --dsw-specific-menu: #ffffff;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px;
+      background: var(--dsw-alias-bg-base);
+      color: var(--dsw-alias-label-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .demo-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      max-width: 1260px;
+      margin: 0 auto 20px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: var(--dsw-alias-bg-layer-1);
+      border: 1px solid var(--dsw-alias-border-l2);
+    }
+
+    .demo-title {
+      font-size: 14px;
+      font-weight: 600;
+      margin: 0;
+    }
+
+    .demo-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .demo-btn {
+      height: 30px;
+      padding: 0 12px;
+      border-radius: 8px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-primary);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .demo-btn:hover { background: var(--dsw-alias-interactive-bg-hover); }
+    .demo-btn[aria-pressed="true"] {
+      background: var(--dsw-alias-interactive-bg-active);
+      border-color: var(--dsw-alias-border-l3);
+    }
+
+    .demo-grid {
+      max-width: 1260px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 580px), 1fr));
+      gap: 24px;
+      align-items: start;
+    }
+
+    .stage-block {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .stage-heading {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--dsw-alias-label-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .panel-shell {
+      width: 600px;
+      max-width: 100%;
+      background: var(--dsw-alias-bg-layer-1);
+      border: 1px solid var(--dsw-alias-border-l2);
+      border-radius: 18px;
+      padding: 14px 16px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      box-shadow: 0 12px 32px var(--dsw-alias-bg-mask-1);
+    }
+
+    .panel-shell--old { width: 480px; }
+
+    .prompt-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .slot-wells {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    /* Old 44px slot well */
+    .slot-well-old {
+      position: relative;
+      width: 44px;
+      height: 44px;
+      border-radius: 10px;
+      border: 1.5px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+
+    .slot-well-old img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .slot-well-old__position {
+      position: absolute;
+      inset: auto 1px 1px;
+      padding: 1px 2px;
+      border-radius: 0 0 7px 7px;
+      background: var(--dsw-alias-bg-mask-photo);
+      color: var(--dsw-alias-label-on-color);
+      font-size: 9px;
+      line-height: 12px;
+      text-align: center;
+    }
+
+    .slot-well-old--add {
+      border-style: dashed;
+      border-color: var(--dsw-alias-border-l3);
+      background: transparent;
+      display: grid;
+      place-items: center;
+      color: var(--dsw-alias-label-tertiary);
+      font-size: 20px;
+    }
+
+    /* New 56px slot well */
+    .wf-slot-well {
+      box-sizing: border-box;
+      position: relative;
+      width: 56px;
+      height: 56px;
+      border-radius: 10px;
+      border: 1px solid var(--dsw-alias-border-l2-darkmode-thin, var(--dsw-alias-border-l2));
+      background: var(--dsw-alias-bg-layer-2);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      padding: 0;
+      cursor: pointer;
+      color: var(--dsw-alias-label-primary);
+      transition: border-color 150ms ease, background 150ms ease;
+    }
+
+    .wf-slot-well:hover {
+      border-color: var(--dsw-alias-border-l3);
+      background: var(--dsw-alias-interactive-bg-hover);
+    }
+
+    .wf-slot-well--append {
+      border: 1.5px dashed var(--dsw-alias-border-l3);
+      background: transparent;
+      color: var(--dsw-alias-label-tertiary);
+      font-size: 20px;
+      line-height: 1;
+    }
+
+    .wf-slot-well--append:hover {
+      border-color: var(--dsw-alias-control-primary);
+      color: var(--dsw-alias-label-primary);
+      background: var(--dsw-alias-interactive-bg-hover);
+    }
+
+    .wf-slot-well__media {
+      width: 100%;
+      height: 100%;
+      border-radius: 9px;
+      object-fit: cover;
+      display: block;
+    }
+
+    .wf-slot-well__video-box {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 9px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--dsw-alias-bg-mask-1);
+    }
+
+    .wf-slot-well__ordinal {
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      z-index: 2;
+      min-width: 17px;
+      height: 17px;
+      padding: 0 4px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--dsw-alias-bg-mask-photo);
+      color: var(--dsw-alias-label-on-color);
+      font-size: 10px;
+      font-weight: 600;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+      pointer-events: none;
+    }
+
+    .wf-slot-well__play-badge {
+      position: absolute;
+      width: 20px;
+      height: 20px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--dsw-alias-bg-mask-3);
+      color: var(--dsw-alias-label-on-color);
+      pointer-events: none;
+    }
+
+    .wf-slot-well__play-badge svg {
+      transform: translateX(0.5px);
+    }
+
+    .wf-slot-well__duration {
+      position: absolute;
+      bottom: 3px;
+      left: 3px;
+      z-index: 2;
+      padding: 1px 4px;
+      border-radius: 4px;
+      background: var(--dsw-alias-bg-mask-photo);
+      color: var(--dsw-alias-label-on-color);
+      font-size: 9px;
+      font-weight: 500;
+      line-height: 11px;
+      font-variant-numeric: tabular-nums;
+      pointer-events: none;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .header-chip {
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-secondary);
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+    }
+
+    .editor-surface {
+      min-height: 54px;
+      font-size: 14px;
+      line-height: 1.7;
+      outline: none;
+      word-break: break-word;
+    }
+
+    /* Old boxy token with delete button */
+    .token-old {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      margin: 0 3px;
+      padding: 1px 6px 1px 4px;
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 20px;
+      border-radius: 6px;
+      background: var(--dsw-alias-interactive-bg-hover);
+      border: 1px solid var(--dsw-alias-border-l2);
+      vertical-align: -2px;
+    }
+
+    .token-old__thumb {
+      width: 16px;
+      height: 16px;
+      border-radius: 3px;
+      object-fit: cover;
+    }
+
+    .token-old__del {
+      border: none;
+      background: transparent;
+      color: var(--dsw-alias-label-tertiary);
+      padding: 0 2px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+
+    /* New rounded pill token without delete button */
+    .wf-prompt-token {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      vertical-align: -3px;
+      margin: 0 3px;
+      padding: 2px 10px 2px 4px;
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 20px;
+      color: var(--dsw-alias-label-primary);
+      background: var(--dsw-alias-interactive-bg-hover);
+      border: 1px solid var(--dsw-alias-border-l2-darkmode-thin, var(--dsw-alias-border-l2));
+      border-radius: var(--dsw-radius-md, 12px);
+      user-select: none;
+      transition: background-color 140ms ease, border-color 140ms ease;
+    }
+
+    .wf-prompt-token:hover {
+      background: var(--dsw-alias-interactive-bg-active);
+      border-color: var(--dsw-alias-border-l3);
+    }
+
+    .wf-prompt-token__thumb {
+      width: 18px;
+      height: 18px;
+      border-radius: 6px;
+      object-fit: cover;
+      flex-shrink: 0;
+      display: block;
+    }
+
+    .wf-prompt-token__label {
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .meta-bar {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--dsw-alias-label-tertiary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .footer-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 2px;
+    }
+
+    .model-pill {
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 999px;
+      background: var(--dsw-alias-bg-layer-2);
+      border: 1px solid var(--dsw-alias-border-l2);
+      color: var(--dsw-alias-label-primary);
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .send-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 999px;
+      border: none;
+      background: var(--dsw-alias-control-primary);
+      color: var(--dsw-alias-bg-layer-1);
+      font-weight: 700;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+    }
+
+    .narrow-frame {
+      width: 540px;
+      max-width: 100%;
+      padding: 12px;
+      border-radius: 14px;
+      border: 1px dashed var(--dsw-alias-border-l3);
+      background: var(--dsw-alias-bg-base);
+    }
+
+    .narrow-frame .panel-shell {
+      width: 516px;
+      max-width: 100%;
+    }
+
+    .popover-preview {
+      margin-top: 6px;
+      width: 248px;
+      background: var(--dsw-specific-menu);
+      border: 1px solid var(--dsw-alias-border-l2);
+      border-radius: 12px;
+      padding: 4px;
+      box-shadow: 0 8px 24px var(--dsw-alias-bg-mask-1);
+    }
+
+    .popover-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: 8px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .popover-row:hover {
+      background: var(--dsw-alias-interactive-bg-hover);
+    }
+
+    .popover-row img {
+      width: 20px;
+      height: 20px;
+      border-radius: 6px;
+      object-fit: cover;
+      flex-shrink: 0;
+    }
+
+    .popover-row__meta {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .popover-row__sub {
+      font-size: 11px;
+      color: var(--dsw-alias-label-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .swap-inline {
+      width: 24px;
+      height: 24px;
+      border-radius: 999px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-secondary);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="demo-toolbar">
+    <h1 class="demo-title" id="demoHeading">Token 胶囊、卡槽序号角标与从左往右编号</h1>
+    <div class="demo-actions">
+      <button type="button" class="demo-btn" id="btnTheme" aria-pressed="true">浅色切换</button>
+      <button type="button" class="demo-btn" id="btnLocale" aria-pressed="false">EN</button>
+      <button type="button" class="demo-btn" id="btnRotateOrder">调换卡槽序</button>
+      <button type="button" class="demo-btn" id="btnBackspace">模拟退格删</button>
+      <button type="button" class="demo-btn" id="btnReset">恢复默认</button>
+    </div>
+  </div>
+
+  <div class="demo-grid">
+    <section class="stage-block">
+      <div class="stage-heading">
+        <span id="beforeTitle">改造前（方角带 × 胶囊 / 44px 卡槽 / 按类型分叉序号）</span>
+      </div>
+      <div class="panel-shell panel-shell--old">
+        <div class="prompt-header">
+          <div class="slot-wells">
+            <div class="slot-well-old">
+              <img alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64'%3E%3Cdefs%3E%3ClinearGradient id='g1' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23f4d8cb'/%3E%3Cstop offset='1' stop-color='%23b5796e'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' fill='url(%23g1)'/%3E%3C/svg%3E" />
+              <span class="slot-well-old__position">起始图</span>
+            </div>
+            <div class="slot-well-old">
+              <img alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64'%3E%3Crect width='64' height='64' fill='%235b5f69'/%3E%3C/svg%3E" />
+            </div>
+            <div class="slot-well-old">
+              <img alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64'%3E%3Crect width='64' height='64' fill='%238c7b77'/%3E%3C/svg%3E" />
+            </div>
+            <div class="slot-well-old slot-well-old--add">+</div>
+          </div>
+          <div class="header-actions">
+            <button type="button" class="header-chip">画布点选</button>
+            <button type="button" class="header-chip">预设</button>
+          </div>
+        </div>
+        <div class="editor-surface">
+          以
+          <span class="token-old"><img class="token-old__thumb" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Crect width='32' height='32' fill='%235b5f69'/%3E%3C/svg%3E" /><span>视频 1</span><button type="button" class="token-old__del" aria-label="删除引用">×</button></span>
+          开场，参考
+          <span class="token-old"><img class="token-old__thumb" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Crect width='32' height='32' fill='%23f4d8cb'/%3E%3C/svg%3E" /><span>图片 1</span><button type="button" class="token-old__del" aria-label="删除引用">×</button></span>
+          过渡至
+          <span class="token-old"><img class="token-old__thumb" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Crect width='32' height='32' fill='%238c7b77'/%3E%3C/svg%3E" /><span>视频 2</span><button type="button" class="token-old__del" aria-label="删除引用">×</button></span>
+        </div>
+        <div class="meta-bar">
+          <span>T</span>
+          <span>19/7000</span>
+        </div>
+        <div class="footer-bar">
+          <div class="model-pill">seedance-2.0-fast</div>
+          <button type="button" class="send-btn" aria-label="生成">↑</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="stage-block">
+      <div class="stage-heading">
+        <span id="afterTitle">改造后（圆润去 × 胶囊 / 56px 左上角序号 / 从左往右一致编号）</span>
+      </div>
+      <div class="panel-shell" id="afterPanel">
+        <div class="prompt-header">
+          <div class="slot-wells" id="afterSlots"></div>
+          <div class="header-actions">
+            <button type="button" class="header-chip" id="btnCanvasPick">画布点选</button>
+            <button type="button" class="header-chip" id="btnPreset">预设</button>
+          </div>
+        </div>
+        <div class="editor-surface" id="afterEditor"></div>
+        <div class="meta-bar">
+          <span>T</span>
+          <span id="afterCounter">0/7000</span>
+        </div>
+        <div class="footer-bar">
+          <div class="model-pill">seedance-2.0-fast</div>
+          <button type="button" class="send-btn" aria-label="生成">↑</button>
+        </div>
+      </div>
+      <div class="popover-preview" id="popoverPreview" aria-label="引用菜单对齐预览"></div>
+    </section>
+
+    <section class="stage-block">
+      <div class="stage-heading">
+        <span id="narrowTitle">窄视口（540px 自适应收敛 + 首尾帧对调一致）</span>
+      </div>
+      <div class="narrow-frame">
+        <div class="panel-shell">
+          <div class="prompt-header">
+            <div class="slot-wells" id="pairSlots"></div>
+          </div>
+          <div class="editor-surface" id="pairEditor"></div>
+          <div class="meta-bar">
+            <span>T</span>
+            <span id="pairCounter">0/7000</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const IMG_A = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cdefs%3E%3ClinearGradient id='g1' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23f4d8cb'/%3E%3Cstop offset='1' stop-color='%23b5796e'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='120' height='120' fill='url(%23g1)'/%3E%3Ccircle cx='34' cy='38' r='16' fill='%23fff2eb'/%3E%3Crect x='24' y='62' width='72' height='46' rx='12' fill='%239b5d54'/%3E%3C/svg%3E";
+    const VID_A = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cdefs%3E%3ClinearGradient id='g2' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2350545e'/%3E%3Cstop offset='1' stop-color='%232e313a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='120' height='120' fill='url(%23g2)'/%3E%3C/svg%3E";
+    const VID_B = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cdefs%3E%3ClinearGradient id='g3' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23b89c94'/%3E%3Cstop offset='1' stop-color='%236c5752'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='120' height='120' fill='url(%23g3)'/%3E%3Ccircle cx='62' cy='42' r='18' fill='%23f7e2dc'/%3E%3Crect x='34' y='66' width='56' height='42' rx='10' fill='%238c6d67'/%3E%3C/svg%3E";
+
+    const DEFAULT_ITEMS = [
+      { id: 'img-1', type: 'image', rawName: '造型拼接图.png', thumb: IMG_A },
+      { id: 'vid-1', type: 'video', rawName: '转场运镜.mp4', thumb: VID_A, durationSec: 9.3 },
+      { id: 'vid-2', type: 'video', rawName: '舞蹈特写.mp4', thumb: VID_B, durationSec: 12.4 },
+    ];
+
+    const state = {
+      theme: 'dark',
+      locale: 'zh',
+      rotated: false,
+      pairSwapped: false,
+      items: DEFAULT_ITEMS.map((item) => ({ ...item })),
+      promptIds: ['vid-1', 'img-1', 'vid-2'],
+    };
+
+    function nounFor(type, locale) {
+      if (locale === 'en') return type === 'video' ? 'Video' : type === 'audio' ? 'Audio' : 'Image';
+      return type === 'video' ? '视频' : type === 'audio' ? '音频' : '图片';
+    }
+
+    function playSvg() {
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('width', '10');
+      svg.setAttribute('height', '10');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('fill', 'currentColor');
+      const poly = document.createElementNS(ns, 'polygon');
+      poly.setAttribute('points', '6 3 20 12 6 21 6 3');
+      svg.appendChild(poly);
+      return svg;
+    }
+
+    function createPill(item, ordinal) {
+      const span = document.createElement('span');
+      span.className = 'wf-prompt-token';
+      span.setAttribute('data-node-id', item.id);
+      const label = `${nounFor(item.type, state.locale)} ${ordinal}`;
+      span.title = `${label} (${item.rawName})`;
+      const img = document.createElement('img');
+      img.className = 'wf-prompt-token__thumb';
+      img.src = item.thumb;
+      img.alt = label;
+      const text = document.createElement('span');
+      text.className = 'wf-prompt-token__label';
+      text.textContent = label;
+      span.append(img, text);
+      return span;
+    }
+
+    function renderSlotWell(item, ordinal, extraClass = '') {
+      const el = document.createElement('div');
+      el.className = `wf-slot-well ${extraClass}`.trim();
+      el.title = item.rawName;
+
+      const badge = document.createElement('span');
+      badge.className = 'wf-slot-well__ordinal';
+      badge.textContent = String(ordinal);
+
+      if (item.type === 'video') {
+        const box = document.createElement('span');
+        box.className = 'wf-slot-well__video-box';
+        const img = document.createElement('img');
+        img.className = 'wf-slot-well__media';
+        img.src = item.thumb;
+        img.alt = '';
+        const play = document.createElement('span');
+        play.className = 'wf-slot-well__play-badge';
+        play.appendChild(playSvg());
+        box.append(img, play);
+        if (typeof item.durationSec === 'number') {
+          const dur = document.createElement('span');
+          dur.className = 'wf-slot-well__duration';
+          dur.textContent = `${item.durationSec}s`;
+          box.appendChild(dur);
+        }
+        el.appendChild(box);
+      } else {
+        const img = document.createElement('img');
+        img.className = 'wf-slot-well__media';
+        img.src = item.thumb;
+        img.alt = '';
+        el.appendChild(img);
+      }
+
+      el.appendChild(badge);
+      return el;
+    }
+
+    function render() {
+      document.documentElement.setAttribute('data-theme', state.theme);
+      document.getElementById('btnTheme').textContent = state.theme === 'dark' ? '浅色切换' : '暗色切换';
+      document.getElementById('btnLocale').textContent = state.locale === 'zh' ? 'EN' : '中文';
+      document.getElementById('btnRotateOrder').textContent = state.rotated
+        ? (state.locale === 'zh' ? '恢复卡槽序' : 'Reset order')
+        : (state.locale === 'zh' ? '调换卡槽序' : 'Swap order');
+
+      const slotsEl = document.getElementById('afterSlots');
+      slotsEl.replaceChildren();
+      const ordinalById = new Map();
+      state.items.forEach((item, index) => {
+        const ordinal = index + 1;
+        ordinalById.set(item.id, ordinal);
+        slotsEl.appendChild(renderSlotWell(item, ordinal));
+      });
+      const addBtn = document.createElement('button');
+      addBtn.type = 'button';
+      addBtn.className = 'wf-slot-well wf-slot-well--append';
+      addBtn.textContent = '+';
+      addBtn.setAttribute('aria-label', state.locale === 'zh' ? '添加素材' : 'Add asset');
+      slotsEl.appendChild(addBtn);
+
+      const editorEl = document.getElementById('afterEditor');
+      editorEl.replaceChildren();
+      const visibleLabels = [];
+      state.promptIds.forEach((id, idx) => {
+        const item = state.items.find((entry) => entry.id === id);
+        const ordinal = ordinalById.get(id);
+        if (!item || !ordinal) return;
+        if (idx > 0) editorEl.appendChild(document.createTextNode(' '));
+        editorEl.appendChild(createPill(item, ordinal));
+        visibleLabels.push(`${nounFor(item.type, state.locale)} ${ordinal}`);
+      });
+      const compiled = visibleLabels.join(' ');
+      document.getElementById('afterCounter').textContent = `${Array.from(compiled).length}/7000`;
+
+      const popoverEl = document.getElementById('popoverPreview');
+      popoverEl.replaceChildren();
+      state.items.forEach((item, index) => {
+        const ordinal = index + 1;
+        const row = document.createElement('div');
+        row.className = 'popover-row';
+        const img = document.createElement('img');
+        img.src = item.thumb;
+        img.alt = '';
+        const meta = document.createElement('div');
+        meta.className = 'popover-row__meta';
+        const main = document.createElement('strong');
+        main.textContent = `${nounFor(item.type, state.locale)} ${ordinal}`;
+        const sub = document.createElement('span');
+        sub.className = 'popover-row__sub';
+        sub.textContent = item.rawName;
+        meta.append(main, sub);
+        row.append(img, meta);
+        popoverEl.appendChild(row);
+      });
+
+      const pairSlotsEl = document.getElementById('pairSlots');
+      pairSlotsEl.replaceChildren();
+      const firstItem = state.pairSwapped ? DEFAULT_ITEMS[2] : DEFAULT_ITEMS[0];
+      const secondItem = state.pairSwapped ? DEFAULT_ITEMS[0] : DEFAULT_ITEMS[2];
+      pairSlotsEl.appendChild(renderSlotWell(firstItem, 1));
+      const swapBtn = document.createElement('button');
+      swapBtn.type = 'button';
+      swapBtn.className = 'swap-inline';
+      swapBtn.textContent = '⇆';
+      swapBtn.title = state.locale === 'zh' ? '对调位置' : 'Swap';
+      swapBtn.addEventListener('click', () => {
+        state.pairSwapped = !state.pairSwapped;
+        render();
+      });
+      pairSlotsEl.appendChild(swapBtn);
+      pairSlotsEl.appendChild(renderSlotWell(secondItem, 2));
+
+      const pairEditorEl = document.getElementById('pairEditor');
+      pairEditorEl.replaceChildren(
+        document.createTextNode(state.locale === 'zh' ? '从 ' : 'Transition '),
+        createPill(firstItem, 1),
+        document.createTextNode(state.locale === 'zh' ? ' 切到 ' : ' to '),
+        createPill(secondItem, 2),
+      );
+      const pairCompiled = `${state.locale === 'zh' ? '从 ' : 'Transition '}${nounFor(firstItem.type, state.locale)} 1${state.locale === 'zh' ? ' 切到 ' : ' to '}${nounFor(secondItem.type, state.locale)} 2`;
+      document.getElementById('pairCounter').textContent = `${Array.from(pairCompiled).length}/7000`;
+    }
+
+    document.getElementById('btnTheme').addEventListener('click', () => {
+      state.theme = state.theme === 'dark' ? 'light' : 'dark';
+      render();
+    });
+    document.getElementById('btnLocale').addEventListener('click', () => {
+      state.locale = state.locale === 'zh' ? 'en' : 'zh';
+      render();
+    });
+    document.getElementById('btnRotateOrder').addEventListener('click', () => {
+      state.rotated = !state.rotated;
+      state.items = state.rotated
+        ? [DEFAULT_ITEMS[1], DEFAULT_ITEMS[0], DEFAULT_ITEMS[2]]
+        : DEFAULT_ITEMS.map((item) => ({ ...item }));
+      render();
+    });
+    document.getElementById('btnBackspace').addEventListener('click', () => {
+      if (state.promptIds.length > 0) state.promptIds.pop();
+      render();
+    });
+    document.getElementById('btnReset').addEventListener('click', () => {
+      state.rotated = false;
+      state.pairSwapped = false;
+      state.items = DEFAULT_ITEMS.map((item) => ({ ...item }));
+      state.promptIds = ['vid-1', 'img-1', 'vid-2'];
+      render();
+    });
+
+    render();
+  </script>
+</body>
+</html>

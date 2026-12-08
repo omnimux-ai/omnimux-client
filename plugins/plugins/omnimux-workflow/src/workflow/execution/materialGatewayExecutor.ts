@@ -26,6 +26,7 @@ import {
   collectAssignedMediaSlotRefs,
   MOCK_PROMPT_SENTINEL,
 } from '../../shared/validation/promptTemplate.ts';
+import { orderMediaSlotItemsForDisplay } from '../../shared/graph/slotDisplayOrder.ts';
 import type { AwaitTaskResult, GenerationGateway, SubmitRequest } from '../seam/gateway';
 import { SeamGatewayError } from '../seam/SeamGatewayError.ts';
 import { openWorkflowSubmission } from '../seam/submitGuard.ts';
@@ -311,7 +312,17 @@ export function createMaterialGatewayExecutor(opts: {
       const upstreamOutputs = new Map(inputReferences.flatMap(ref => ref.sourceNodeId
         ? [[ref.sourceNodeId, { mediaUrl: ref.pathOrUrl, mimeType: ref.mimeType }] as const] : []));
 
-      const assignedReferences = collectAssignedMediaSlotRefs(inputReferences);
+      const displayOrderedReferences = orderMediaSlotItemsForDisplay(
+        upstream.slotLayout,
+        inputReferences,
+        (ref) => ({
+          slot: ref.targetSlot,
+          edgeId: ref.edgeId,
+          sourceNodeId: ref.sourceNodeId,
+          mediaType: ref.type,
+        }),
+      );
+      const assignedReferences = collectAssignedMediaSlotRefs(displayOrderedReferences);
       const compiled = compileMultimodalPrompt({
         rawPrompt,
         assignedReferences,

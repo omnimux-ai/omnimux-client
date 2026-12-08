@@ -1,0 +1,42 @@
+{
+  "status": "PASS_SCOPED",
+  "issue": 767,
+  "scenario": "seedance-2-5 video_multi_ref [image, video(9.3s), video(12.4s)]",
+  "viewports": [
+    "1280x860-dark",
+    "1280x860-light",
+    "540x820-dark-narrow"
+  ],
+  "checks": {
+    "dark": {
+      "shellWidth": 600,
+      "wells": [
+        { "width": 56, "height": 56, "ordinal": "1", "hasPlayBadge": false, "duration": null, "hasPositionLabel": false },
+        { "width": 56, "height": 56, "ordinal": "2", "hasPlayBadge": true, "duration": "9.3s", "hasPositionLabel": false },
+        { "width": 56, "height": 56, "ordinal": "3", "hasPlayBadge": true, "duration": "12.4s", "hasPositionLabel": false }
+      ],
+      "chips": [
+        { "type": "video", "label": "视频 2", "title": "视频 2 (转场运镜.mp4)", "thumbTag": "VIDEO", "hasDelete": false, "borderRadius": 12 },
+        { "type": "image", "label": "图片 1", "title": "图片 1 (造型拼接.png)", "thumbTag": "IMG", "hasDelete": false, "borderRadius": 12 },
+        { "type": "video", "label": "视频 3", "title": "视频 3 (舞蹈特写.mp4)", "thumbTag": "VIDEO", "hasDelete": false, "borderRadius": 12 }
+      ],
+      "countText": "26/7000"
+    },
+    "light": {
+      "shellWidth": 600,
+      "wells": [
+        { "width": 56, "height": 56, "ordinal": "1", "hasPlayBadge": false, "duration": null, "hasPositionLabel": false },
+        { "width": 56, "height": 56, "ordinal": "2", "hasPlayBadge": true, "duration": "9.3s", "hasPositionLabel": false },
+        { "width": 56, "height": 56, "ordinal": "3", "hasPlayBadge": true, "duration": "12.4s", "hasPositionLabel": false }
+      ],
+      "chips": [
+        { "type": "video", "label": "视频 2", "title": "视频 2 (转场运镜.mp4)", "thumbTag": "VIDEO", "hasDelete": false, "borderRadius": 12 },
+        { "type": "image", "label": "图片 1", "title": "图片 1 (造型拼接.png)", "thumbTag": "IMG", "hasDelete": false, "borderRadius": 12 },
+        { "type": "video", "label": "视频 3", "title": "视频 3 (舞蹈特写.mp4)", "thumbTag": "VIDEO", "hasDelete": false, "borderRadius": 12 }
+      ],
+      "countText": "26/7000"
+    },
+    "popoverLabels": ["图片 1", "视频 2", "视频 3"],
+    "narrowShellWidth": 516
+  }
+}

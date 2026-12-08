@@ -241,7 +241,7 @@ async function browserJourney(config) {
     await shot(scene,stage);
     scene.screenshots.at(-1).plusMeasurement=actual;
     check(scene,!actual.missing,`${stage}: actual SVG paths exist`,actual);
-    check(scene,actual.offsetWidth===44 && actual.offsetHeight===44,`${stage}: unscaled well is 44x44`,actual);
+    check(scene,actual.offsetWidth===56 && actual.offsetHeight===56,`${stage}: unscaled well is 56x56`,actual);
     check(scene,actual.icon.width>0 && actual.icon.height>0 && parseFloat(actual.strokeWidth)>0 && parseFloat(actual.opacity)>0 && actual.visibility==='visible' && actual.stroke!=='none',`${stage}: rendered stroke geometry`,actual);
     // Contrast is calculated later from actual computed colors and real PNG.
   };

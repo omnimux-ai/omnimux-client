@@ -50,21 +50,21 @@
   display: block;
 }
 
-/* Token 胶囊容器与原子化 Span（语义化双主题 Token，兼顾亮色与暗色对比度） */
+/* Token 胶囊容器与原子化 Span（语义化双主题 Token，大圆角去 × 按钮） */
 .wf-prompt-token {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  vertical-align: -2px;
+  gap: 5px;
+  vertical-align: -3px;
   margin: 0 3px;
-  padding: 1px 6px 1px 4px;
+  padding: 2px 10px 2px 4px;
   font-size: 13px;
   font-weight: 500;
   line-height: 20px;
   color: var(--dsw-alias-label-primary, var(--wb-text-primary));
   background: var(--dsw-alias-interactive-bg-hover);
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-sm, 6px);
+  border: 1px solid var(--dsw-alias-border-l2-darkmode-thin, var(--dsw-alias-border-l2));
+  border-radius: var(--dsw-radius-md, 12px);
   user-select: none;
   cursor: default;
   transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
@@ -76,12 +76,12 @@
 }
 
 .wf-prompt-token__thumb {
-  width: 16px;
-  height: 16px;
-  border-radius: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--dsw-radius-sm, 6px);
   object-fit: cover;
   flex-shrink: 0;
-  border: 1px solid var(--dsw-alias-border-l1);
+  display: block;
 }
 
 .wf-prompt-token__icon {
@@ -101,35 +101,6 @@
   white-space: nowrap;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
-}
-
-.wf-prompt-token__delete {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  border: none;
-  background: transparent;
-  color: var(--dsw-alias-label-tertiary, var(--wb-text-muted));
-  cursor: pointer;
-  padding: 0;
-  margin-left: 1px;
-  font-size: 13px;
-  line-height: 1;
-  flex-shrink: 0;
-  transition: background-color var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), color var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
-}
-
-.wf-prompt-token__delete:hover {
-  background: var(--dsw-alias-interactive-bg-hover-danger);
-  color: var(--dsw-alias-state-error-primary, var(--wb-danger));
-}
-
-.wf-prompt-token__delete:focus-visible {
-  outline: 2px solid var(--dsw-alias-state-business-primary);
-  outline-offset: 1px;
 }
 
 /* 右下方字数统计与工具状态栏（对齐图 2） */
@@ -404,7 +375,6 @@
 @media (prefers-reduced-motion: reduce) {
   .wf-prompt-token-editor,
   .wf-prompt-token,
-  .wf-prompt-token__delete,
   .wf-mention-item,
   .wf-mention-popover__action {
     transition: none;

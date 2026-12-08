@@ -1776,11 +1776,11 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-gsc__loading-overlay {
 
 .wf-slot-well {
   box-sizing: border-box;
-  width: 44px;
-  height: 44px;
+  width: 56px;
+  height: 56px;
   border-radius: 10px;
-  border: 1.5px solid var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.15));
-  background: var(--dsw-alias-bg-secondary, rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--dsw-alias-border-l2-darkmode-thin, var(--dsw-alias-border-l2));
+  background: var(--dsw-alias-bg-layer-2);
   position: relative;
   overflow: visible;
   display: flex;
@@ -1792,11 +1792,32 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-gsc__loading-overlay {
   transition: border-color 150ms ease, background 150ms ease;
 }
 
+.wf-slot-well__ordinal {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  z-index: 2;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--dsw-alias-bg-mask-photo);
+  color: var(--dsw-alias-label-on-color);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
 .wf-slot-well__position {
   position: absolute;
   inset: auto 1px 1px;
   padding: 1px 2px;
-  border-radius: 0 0 7px 7px;
+  border-radius: 0 0 8px 8px;
   background: var(--dsw-alias-bg-secondary, var(--wb-surface));
   color: var(--dsw-alias-label-primary, var(--wb-text-primary));
   font-size: 9px;
@@ -1807,11 +1828,15 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-gsc__loading-overlay {
   text-overflow: ellipsis;
   pointer-events: none;
 }
+.wf-slot-well--filled .wf-slot-well__position {
+  background: var(--dsw-alias-bg-mask-photo);
+  color: var(--dsw-alias-label-on-color);
+}
 .wf-slot-well--empty:has(.wf-slot-well__position) > svg { transform: translateY(-5px); }
 
 .wf-slot-well--filled {
-  width: 44px;
-  height: 44px;
+  width: 56px;
+  height: 56px;
   border-radius: 10px;
 }
 
@@ -1826,7 +1851,7 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-gsc__loading-overlay {
   height: 100%;
   min-width: 0;
   min-height: 0;
-  padding: 4px 3px 3px;
+  padding: 4px 4px 3px;
   border-radius: 9px;
   overflow: hidden;
   display: flex;
@@ -1837,6 +1862,11 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-gsc__loading-overlay {
   background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-secondary);
   transition: background 150ms ease;
+}
+
+.wf-slot-well--has-ordinal .wf-slot-well__tile {
+  padding: 18px 4px 4px;
+  gap: 2px;
 }
 
 .wf-slot-well--filled:hover .wf-slot-well__tile {
@@ -1916,9 +1946,38 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-gsc__loading-overlay {
   background: var(--dsw-alias-bg-mask-1, var(--wb-surface));
 }
 
-.wf-slot-well__overlay-icon {
+.wf-slot-well__play-badge {
   position: absolute;
-  color: var(--dsw-alias-label-primary-foreground, var(--wb-text-primary));
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--dsw-alias-bg-mask-3);
+  color: var(--dsw-alias-label-on-color);
+  pointer-events: none;
+}
+
+.wf-slot-well__overlay-icon {
+  color: var(--dsw-alias-label-on-color);
+  transform: translateX(0.5px);
+}
+
+.wf-slot-well__duration {
+  position: absolute;
+  bottom: 3px;
+  left: 3px;
+  z-index: 2;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--dsw-alias-bg-mask-photo);
+  color: var(--dsw-alias-label-on-color);
+  font-size: 9px;
+  font-weight: 500;
+  line-height: 11px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
 
 .wf-slot-well__placeholder {
@@ -2091,9 +2150,9 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-gsc__loading-overlay {
    靠提高特异性无法取胜（!important 压过普通声明），只能改名规避。
    本仓先例：.wf-add-node-menu* → .wf-node-menu*。 */
 button.wf-slot-well.wf-slot-well--append {
-  width: 44px;
-  height: 44px;
-  min-width: 44px;
+  width: 56px;
+  height: 56px;
+  min-width: 56px;
   border-radius: 10px;
   border: 1.5px dashed var(--wb-border-strong, var(--dsw-alias-border-l3, rgba(255, 255, 255, 0.2)));
   background: transparent;

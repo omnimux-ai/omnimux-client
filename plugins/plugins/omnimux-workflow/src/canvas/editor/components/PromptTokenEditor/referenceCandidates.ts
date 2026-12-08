@@ -94,7 +94,7 @@ export function currentReferenceCandidates(
       } else if (slotName) {
         const sameModalityEntries = activeBindingEntries.filter((entry) => {
           const matched = upstreamByEdge.get(entry.occupant.edgeId);
-          return matched ? matched.materialType === item.materialType : entry.slotName === slotName;
+          return matched ? isNumberedMediaType(matched.materialType) : true;
         });
         const idx = sameModalityEntries.findIndex((entry) => entry.occupant.edgeId === item.edgeId);
         slotIndex = idx < 0 ? undefined : idx;

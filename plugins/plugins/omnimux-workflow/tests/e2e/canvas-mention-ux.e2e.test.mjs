@@ -149,67 +149,73 @@ async function mountFixture(run, canvasBundle, themeCss) {
     return data;
   }
 
-  // Scenario 1: rich graph with connected multimodal node, pending bound upstream, unconnected assets, cycle node, and empty image node
-  const richWs = (await api('/api/workspaces', 'POST', { name: 'Mention UX Rich' })).workspace.id;
-  workspaceIds.set('rich', richWs);
-  await api(`/api/workspaces/${richWs}`, 'PUT', {
-    expectedVersion: 0,
-    nodes: [
-      { id: 'img-hero', type: 'material', position: { x: 20, y: 20 }, data: { label: '主角特写.png', materialType: 'image', nodeKind: 'import', selectedTool: 'import', status: 'ready', mediaUrl: `${origin}/assets/hero.png`, mimeType: 'image/png', sizeBytes: pngA.length, mediaAssets: [{ type: 'image', url: `${origin}/assets/hero.png`, mimeType: 'image/png', sizeBytes: pngA.length }], params: {} } },
-      { id: 'aud-bgm', type: 'material', position: { x: 20, y: 210 }, data: { label: '雨夜背景音.wav', materialType: 'audio', nodeKind: 'import', selectedTool: 'import', status: 'ready', mediaUrl: `${origin}/assets/bgm.wav`, mimeType: 'audio/wav', sizeBytes: wav.length, mediaAssets: [{ type: 'audio', url: `${origin}/assets/bgm.wav`, mimeType: 'audio/wav', sizeBytes: wav.length }], params: {} } },
-      { id: 'txt-script', type: 'material', position: { x: 20, y: 390 }, data: { label: '镜头文案', materialType: 'text', nodeKind: 'import', selectedTool: 'text-editor', status: 'ready', content: '雨后的霓虹街角，主角回眸微笑。', params: {} } },
-      { id: 'img-wait', type: 'material', position: { x: 20, y: 560 }, data: { label: '待生成分镜', materialType: 'image', nodeKind: 'generate', selectedTool: 'text-to-image', status: 'empty', params: { model: 'gpt-image-2.5', operation: 'text_to_image' } } },
-      { id: 'img-beach', type: 'material', position: { x: 860, y: 20 }, data: { label: '海滩夜景.png', materialType: 'image', nodeKind: 'import', selectedTool: 'import', status: 'ready', mediaUrl: `${origin}/assets/beach.png`, mimeType: 'image/png', sizeBytes: pngB.length, mediaAssets: [{ type: 'image', url: `${origin}/assets/beach.png`, mimeType: 'image/png', sizeBytes: pngB.length }], params: {} } },
-      { id: 'txt-canvas', type: 'material', position: { x: 860, y: 210 }, data: { label: '画布未连线文案', materialType: 'text', nodeKind: 'import', selectedTool: 'text-editor', status: 'ready', content: '补充镜头运动与逆光氛围。', params: {} } },
-      { id: 'img-downstream', type: 'material', position: { x: 860, y: 420 }, data: { label: '下游成环图', materialType: 'image', nodeKind: 'generate', selectedTool: 'text-to-image', status: 'empty', params: { model: 'gpt-image-2.5', operation: 'text_to_image' } } },
-      {
-        id: 'chat-target',
-        type: 'material',
-        position: { x: 390, y: 120 },
-        data: {
-          label: '多模态目标',
-          materialType: 'text',
-          nodeKind: 'generate',
-          selectedTool: 'text-to-text',
-          status: 'empty',
-          prompt: '',
-          inputBindingVersion: 1,
-          params: { model: 'gemini-3.8-flash', operation: 'chat' },
-          slotBindings: {
-            image: [
-              { edgeId: 'e-hero', sourceNodeId: 'img-hero', role: 'reference', pinned: true, ordinal: 0 },
-              { edgeId: 'e-wait', sourceNodeId: 'img-wait', role: 'reference', pinned: true, ordinal: 1 },
-            ],
-            audio: [{ edgeId: 'e-bgm', sourceNodeId: 'aud-bgm', role: 'reference', pinned: true, ordinal: 0 }],
-            prompt: [{ edgeId: 'e-script', sourceNodeId: 'txt-script', role: 'prompt', pinned: true, use: 'active' }],
+  // Scenario 1: rich graph with connected multimodal node, pending bound upstream, unconnected assets, cycle node, and empty image node.
+  // Seed isolated copies per theme/stage so debounced canvas autosaves in one loop cannot bleed into the next.
+  async function seedRichWorkspace(scenarioKey, name) {
+    const richWs = (await api('/api/workspaces', 'POST', { name })).workspace.id;
+    workspaceIds.set(scenarioKey, richWs);
+    await api(`/api/workspaces/${richWs}`, 'PUT', {
+      expectedVersion: 0,
+      nodes: [
+        { id: 'img-hero', type: 'material', position: { x: 20, y: 20 }, data: { label: '主角特写.png', materialType: 'image', nodeKind: 'import', selectedTool: 'import', status: 'ready', mediaUrl: `${origin}/assets/hero.png`, mimeType: 'image/png', sizeBytes: pngA.length, mediaAssets: [{ type: 'image', url: `${origin}/assets/hero.png`, mimeType: 'image/png', sizeBytes: pngA.length }], params: {} } },
+        { id: 'aud-bgm', type: 'material', position: { x: 20, y: 210 }, data: { label: '雨夜背景音.wav', materialType: 'audio', nodeKind: 'import', selectedTool: 'import', status: 'ready', mediaUrl: `${origin}/assets/bgm.wav`, mimeType: 'audio/wav', sizeBytes: wav.length, mediaAssets: [{ type: 'audio', url: `${origin}/assets/bgm.wav`, mimeType: 'audio/wav', sizeBytes: wav.length }], params: {} } },
+        { id: 'txt-script', type: 'material', position: { x: 20, y: 390 }, data: { label: '镜头文案', materialType: 'text', nodeKind: 'import', selectedTool: 'text-editor', status: 'ready', content: '雨后的霓虹街角，主角回眸微笑。', params: {} } },
+        { id: 'img-wait', type: 'material', position: { x: 20, y: 560 }, data: { label: '待生成分镜', materialType: 'image', nodeKind: 'generate', selectedTool: 'text-to-image', status: 'empty', params: { model: 'gpt-image-2.5', operation: 'text_to_image' } } },
+        { id: 'img-beach', type: 'material', position: { x: 860, y: 20 }, data: { label: '海滩夜景.png', materialType: 'image', nodeKind: 'import', selectedTool: 'import', status: 'ready', mediaUrl: `${origin}/assets/beach.png`, mimeType: 'image/png', sizeBytes: pngB.length, mediaAssets: [{ type: 'image', url: `${origin}/assets/beach.png`, mimeType: 'image/png', sizeBytes: pngB.length }], params: {} } },
+        { id: 'txt-canvas', type: 'material', position: { x: 860, y: 210 }, data: { label: '画布未连线文案', materialType: 'text', nodeKind: 'import', selectedTool: 'text-editor', status: 'ready', content: '补充镜头运动与逆光氛围。', params: {} } },
+        { id: 'img-downstream', type: 'material', position: { x: 860, y: 420 }, data: { label: '下游成环图', materialType: 'image', nodeKind: 'generate', selectedTool: 'text-to-image', status: 'empty', params: { model: 'gpt-image-2.5', operation: 'text_to_image' } } },
+        {
+          id: 'chat-target',
+          type: 'material',
+          position: { x: 390, y: 120 },
+          data: {
+            label: '多模态目标',
+            materialType: 'text',
+            nodeKind: 'generate',
+            selectedTool: 'text-to-text',
+            status: 'empty',
+            prompt: '',
+            inputBindingVersion: 1,
+            params: { model: 'gemini-3.8-flash', operation: 'chat' },
+            slotBindings: {
+              image: [
+                { edgeId: 'e-hero', sourceNodeId: 'img-hero', role: 'reference', pinned: true, ordinal: 0 },
+                { edgeId: 'e-wait', sourceNodeId: 'img-wait', role: 'reference', pinned: true, ordinal: 1 },
+              ],
+              audio: [{ edgeId: 'e-bgm', sourceNodeId: 'aud-bgm', role: 'reference', pinned: true, ordinal: 0 }],
+              prompt: [{ edgeId: 'e-script', sourceNodeId: 'txt-script', role: 'prompt', pinned: true, use: 'active' }],
+            },
           },
         },
-      },
-      {
-        id: 'empty-img',
-        type: 'material',
-        position: { x: 390, y: 470 },
-        data: {
-          label: '空生图节点',
-          materialType: 'image',
-          nodeKind: 'generate',
-          selectedTool: 'text-to-image',
-          status: 'empty',
-          prompt: '',
-          inputBindingVersion: 1,
-          params: { model: 'gpt-image-2.5', operation: 'text_to_image' },
-          slotBindings: {},
+        {
+          id: 'empty-img',
+          type: 'material',
+          position: { x: 390, y: 470 },
+          data: {
+            label: '空生图节点',
+            materialType: 'image',
+            nodeKind: 'generate',
+            selectedTool: 'text-to-image',
+            status: 'empty',
+            prompt: '',
+            inputBindingVersion: 1,
+            params: { model: 'gpt-image-2.5', operation: 'text_to_image' },
+            slotBindings: {},
+          },
         },
-      },
-    ],
-    edges: [
-      { id: 'e-hero', source: 'img-hero', target: 'chat-target', sourceHandle: 'out', targetHandle: 'in', type: 'animated' },
-      { id: 'e-wait', source: 'img-wait', target: 'chat-target', sourceHandle: 'out', targetHandle: 'in', type: 'animated' },
-      { id: 'e-bgm', source: 'aud-bgm', target: 'chat-target', sourceHandle: 'out', targetHandle: 'in', type: 'animated' },
-      { id: 'e-script', source: 'txt-script', target: 'chat-target', sourceHandle: 'out', targetHandle: 'in', type: 'animated' },
-      { id: 'e-cycle', source: 'chat-target', target: 'img-downstream', sourceHandle: 'out', targetHandle: 'in', type: 'animated' },
-    ],
-  });
+      ],
+      edges: [
+        { id: 'e-hero', source: 'img-hero', target: 'chat-target', sourceHandle: 'out', targetHandle: 'in', type: 'animated' },
+        { id: 'e-wait', source: 'img-wait', target: 'chat-target', sourceHandle: 'out', targetHandle: 'in', type: 'animated' },
+        { id: 'e-bgm', source: 'aud-bgm', target: 'chat-target', sourceHandle: 'out', targetHandle: 'in', type: 'animated' },
+        { id: 'e-script', source: 'txt-script', target: 'chat-target', sourceHandle: 'out', targetHandle: 'in', type: 'animated' },
+        { id: 'e-cycle', source: 'chat-target', target: 'img-downstream', sourceHandle: 'out', targetHandle: 'in', type: 'animated' },
+      ],
+    });
+  }
+  await seedRichWorkspace('rich-light', 'Mention UX Rich Light');
+  await seedRichWorkspace('rich-dark', 'Mention UX Rich Dark');
+  await seedRichWorkspace('rich', 'Mention UX Rich Wire');
 
   // Scenario 2: single-node blank canvas
   const blankWs = (await api('/api/workspaces', 'POST', { name: 'Mention Blank' })).workspace.id;
@@ -296,7 +302,7 @@ async function driveBrowser(config) {
       // === 1. Light & Dark theme multimodal mention flow + contrast + caret preservation ===
       for (const theme of ['light', 'dark']) {
         await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 820, deviceScaleFactor: 2, mobile: false });
-        await page.goto(`${cfg.origin}/?scenario=rich&theme=${theme}`);
+        await page.goto(`${cfg.origin}/?scenario=rich-${theme}&theme=${theme}`);
         const node = '.react-flow__node[data-id="chat-target"]';
         const editor = `${node} .wf-prompt-token-editor`;
         await page.waitForSelector(`loc=css:${node}`);
@@ -399,35 +405,57 @@ async function driveBrowser(config) {
               label: chip.querySelector('.wf-prompt-token__label')?.textContent,
               title: chip.getAttribute('title'),
               hasBadge: Boolean(chip.querySelector('.wf-prompt-token__slot-tag')),
+              hasDelete: Boolean(chip.querySelector('.wf-prompt-token__delete')),
+              borderRadius: parseFloat(st.borderRadius),
               contrast: (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05),
               borderAlpha: bd[3] / 255,
             };
           });
+          const slotOrdinals = [...ed.closest('.wf-config-panel').querySelectorAll('.wf-slot-well__ordinal')].map((el) => el.textContent);
           const panelWidth = Math.round(ed.closest('.wf-panel-shell').getBoundingClientRect().width);
           const countText = ed.closest('.wf-prompt-editor-container')?.querySelector('.wf-prompt-token-meta-count')?.textContent;
-          return { hiddenVal: hidden?.value, chipInfo, panelWidth, countText };
+          return { hiddenVal: hidden?.value, chipInfo, slotOrdinals, panelWidth, countText };
         }, editor);
 
         assert.equal(editorSnapshot.panelWidth, 600, `${theme}: default config panel width must be 600px`);
-        assert.match(editorSnapshot.hiddenVal, /^结合@ref\[aud-bgm:0:雨夜背景音\.wav\] 配文案 @ref\[txt-script:-1:镜头文案\] 联系 dev@example\.com\n第二行$/);
+        assert.equal(JSON.stringify(editorSnapshot.slotOrdinals), JSON.stringify(['1', '2', '3']), `${theme}: slot wells must render 1..3 badges left-to-right`);
+        assert.match(editorSnapshot.hiddenVal, /^结合@ref\[aud-bgm:2:雨夜背景音\.wav\] 配文案 @ref\[txt-script:-1:镜头文案\] 联系 dev@example\.com\n第二行$/);
         assert.equal(editorSnapshot.chipInfo[0].type, 'audio');
-        assert.equal(editorSnapshot.chipInfo[0].label, '音频 1', `${theme}: audio chip must render 音频 1`);
-        assert.equal(editorSnapshot.chipInfo[0].title, '音频 1 (雨夜背景音.wav)');
-        assert.equal(editorSnapshot.chipInfo[0].hasBadge, false, `${theme}: audio chip must omit #1 badge`);
+        assert.equal(editorSnapshot.chipInfo[0].label, '音频 3', `${theme}: audio chip must match left-to-right slot ordinal 音频 3`);
+        assert.equal(editorSnapshot.chipInfo[0].title, '音频 3 (雨夜背景音.wav)');
+        assert.equal(editorSnapshot.chipInfo[0].hasBadge, false, `${theme}: audio chip must omit #N badge`);
         assert.equal(editorSnapshot.chipInfo[1].type, 'text');
         assert.equal(editorSnapshot.chipInfo[1].label, '镜头文案');
-        assert.equal(editorSnapshot.chipInfo[1].hasBadge, false, `${theme}: text chip must omit #1 badge`);
+        assert.equal(editorSnapshot.chipInfo[1].hasBadge, false, `${theme}: text chip must omit #N badge`);
         assert.equal(
           editorSnapshot.countText,
-          `${Array.from('结合音频 1 配文案 镜头文案 联系 dev@example.com\n第二行').length}/7000`,
+          `${Array.from('结合音频 3 配文案 镜头文案 联系 dev@example.com\n第二行').length}/7000`,
           `${theme}: counter must equal visible display length`,
         );
         for (const chip of editorSnapshot.chipInfo) {
+          assert.equal(chip.hasDelete, false, `${theme} ${chip.type} chip must omit inline delete button`);
+          assert.ok(chip.borderRadius >= 10, `${theme} ${chip.type} chip borderRadius ${chip.borderRadius} < 10px`);
           assert.ok(chip.contrast >= 4.5, `${theme} ${chip.type} chip contrast ${chip.contrast.toFixed(2)} < 4.5`);
           assert.ok(chip.borderAlpha > 0, `${theme} ${chip.type} chip must have visible border`);
         }
         await page.screenshot({ path: `${cfg.run}/${theme}-02-chips-multiline.png` });
-        summary[theme] = { chipInfo: editorSnapshot.chipInfo };
+
+        // Verify keyboard Backspace atomically deletes the token after removing trailing text
+        await page.evaluate((edSel) => {
+          const ed = document.querySelector(edSel);
+          const secondToken = ed.querySelectorAll('.wf-prompt-token')[1];
+          const range = document.createRange();
+          range.setStartAfter(secondToken);
+          range.collapse(true);
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }, editor);
+        await page.keyboard.press('Backspace');
+        await new Promise((r) => setTimeout(r, 120));
+        const remainingCount = await page.evaluate((edSel) => document.querySelectorAll(`${edSel} .wf-prompt-token`).length, editor);
+        assert.equal(remainingCount, 1, `${theme}: Backspace must atomically delete the preceding token`);
+        summary[theme] = { chipInfo: editorSnapshot.chipInfo, slotOrdinals: editorSnapshot.slotOrdinals };
       }
 
       // === 2. Unconnected empty image node -> wire + consume via @ -> single Undo ===

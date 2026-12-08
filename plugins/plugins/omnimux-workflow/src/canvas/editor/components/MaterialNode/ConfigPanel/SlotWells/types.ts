@@ -63,4 +63,6 @@ export interface SlotWellsProps {
     materialType: MaterialType;
     mediaUrl?: string;
   }) => void;
+  /** 从左往右统一的活跃媒体 0-based 序号映射（key 为 slot:edgeId / edgeId / sourceNodeId）。 */
+  mediaSlotOrdinals?: ReadonlyMap<string, number>;
 }
