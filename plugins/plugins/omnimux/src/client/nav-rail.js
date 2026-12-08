@@ -36,8 +36,11 @@ import {
   ensureSidebarToggleTopbar,
   findOfficialSidebarToggle,
   findVisibleOfficialSidebarToggle,
+  getBusinessForcedLeftCollapse,
+  getExplicitLeftCollapseIntent,
   isLeftSidebarCollapsed,
   LEFT_COLLAPSED_HTML_ATTR,
+  setBusinessForcedLeftCollapse,
   setExplicitLeftCollapseIntent,
   SIDEBAR_ORIGINAL_TOGGLE_ATTR,
   syncLeftCollapsedHtmlAttr,
@@ -816,17 +819,29 @@ function clearPendingSecondaryCollapse(doc) {
   }
 }
 
+const userHomeCollapsedByDoc = new WeakMap()
+
 /**
- * 同步设置次级 Agent 会话栏的折叠态，不误翻用户原有状态。
+ * 同步设置次级 Agent 会话栏的折叠态，区分「business 临时强制收起」与「用户首页偏好」。
  * 含异步提交窗口防重入守卫：宿主侧栏 toggle 异步提交前不会二次点击造成 `false → true → false` 抵消。
  * @param {Document} doc
  * @param {boolean} collapsed
+ * @param {{ source?: 'user' | 'home' | 'home-restore' | 'business' }} [options]
  * @returns {boolean}
  */
-export function setSecondarySidebarCollapsed(doc, collapsed) {
+export function setSecondarySidebarCollapsed(doc, collapsed, options = {}) {
   if (!doc?.documentElement) return false
   const targetCollapsed = Boolean(collapsed)
-  setExplicitLeftCollapseIntent(targetCollapsed)
+  const source = options?.source ?? 'user'
+  if (source === 'business') {
+    setBusinessForcedLeftCollapse(targetCollapsed)
+  } else {
+    setBusinessForcedLeftCollapse(false)
+    setExplicitLeftCollapseIntent(targetCollapsed)
+    if (source !== 'home-restore') {
+      userHomeCollapsedByDoc.set(doc, targetCollapsed)
+    }
+  }
   const shellCollapsed = isLeftSidebarCollapsed(doc)
   const domCollapsed = doc.documentElement.hasAttribute(LEFT_COLLAPSED_HTML_ATTR)
   if (shellCollapsed === targetCollapsed) {
@@ -961,7 +976,7 @@ export function activateHomeView(doc = resolveDoc()) {
     }
   }
 
-  const expandedSidebar = setSecondarySidebarCollapsed(doc, false)
+  const expandedSidebar = setSecondarySidebarCollapsed(doc, false, { source: 'home' })
   requestRailActivationSync()
   return { closedGlobalPanel, releasedStage, exitedFullscreen, expandedSidebar }
 }
@@ -1142,7 +1157,6 @@ export function installNavRail(doc = resolveDoc()) {
   let wasMoreMenuOpenOnPointerDown = false
   let wasSettingsMenuOpenOnPointerDown = false
   let prevView = null
-  let prevSplit = false
   let activeTooltipBtn = null
   let observedFooter = null
   let bindFooterObserver = null
@@ -1431,28 +1445,39 @@ export function installNavRail(doc = resolveDoc()) {
       clearPendingSecondaryCollapse(doc)
     }
 
-    // 边缘触发次级会话栏自动收起，并在 business 视图下兜底保持折叠态，绝不滞留 280px 空洞
+    // 仅对 business 全屏视图做临时强制隐藏并隔离保存首页偏好；首页切会话或进/切分屏不再自动折叠次级栏
     const wasHomeExit = isHomeExitTransitionActive(doc)
     const oldView = prevView
     prevView = state.view
-    const returningFromBusiness = oldView === 'business' && state.view === 'home'
     if (state.view !== 'business') {
       clearHomeExitTransition(doc)
     }
     if (oldView !== state.view) {
       const leavingHome = oldView === 'home' || oldView === null
       if (state.view === 'business' && leavingHome) {
-        setSecondarySidebarCollapsed(doc, true)
+        if (oldView === 'home') {
+          const explicitIntent = getExplicitLeftCollapseIntent()
+          userHomeCollapsedByDoc.set(doc, explicitIntent !== null ? explicitIntent : isLeftSidebarCollapsed(doc))
+        }
+        setSecondarySidebarCollapsed(doc, true, { source: 'business' })
       } else if (state.view === 'home' && oldView === 'business') {
-        ensureSidebarToggleTopbar(doc, { allowBodyFallback: isLeftSidebarCollapsed(doc) })
+        setBusinessForcedLeftCollapse(false)
+        if (!wasHomeExit) {
+          const preferredCollapsed = userHomeCollapsedByDoc.has(doc) ? userHomeCollapsedByDoc.get(doc) : false
+          if (!preferredCollapsed && isLeftSidebarCollapsed(doc)) {
+            setSecondarySidebarCollapsed(doc, false, { source: 'home-restore' })
+          } else {
+            syncLeftCollapsedHtmlAttr(doc)
+            ensureSidebarToggleTopbar(doc, { allowBodyFallback: isLeftSidebarCollapsed(doc) })
+          }
+        } else {
+          ensureSidebarToggleTopbar(doc, { allowBodyFallback: isLeftSidebarCollapsed(doc) })
+        }
       }
     } else if (state.view === 'business' && !isLeftSidebarCollapsed(doc) && !wasHomeExit) {
-      setSecondarySidebarCollapsed(doc, true)
-    }
-    const wasSplit = prevSplit
-    prevSplit = state.isSplit
-    if (state.view === 'home' && !wasSplit && state.isSplit && !returningFromBusiness && !wasHomeExit) {
-      setSecondarySidebarCollapsed(doc, true)
+      setSecondarySidebarCollapsed(doc, true, { source: 'business' })
+    } else if (state.view === 'home' && getBusinessForcedLeftCollapse()) {
+      setBusinessForcedLeftCollapse(false)
     }
 
     for (const item of NAV_RAIL_TOP_ITEMS) {
@@ -1926,6 +1951,8 @@ export function installNavRail(doc = resolveDoc()) {
     stopFooterWaitObserver()
     observedFooter = null
     clearPendingSecondaryCollapse(doc)
+    userHomeCollapsedByDoc.delete(doc)
+    setBusinessForcedLeftCollapse(false)
     clearHomeExitTransition(doc)
     if (homeExitSyncHandlers.get(doc) === syncAll) {
       homeExitSyncHandlers.delete(doc)

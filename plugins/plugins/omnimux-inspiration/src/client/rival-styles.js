@@ -1001,13 +1001,13 @@ export const RIVAL_CSS = `
 .omnimux-rival-content {
   min-width: 0;
 }
-@media (max-width: 960px) {
+@container inspiration-stage (max-width: 760px) {
   .omnimux-rival-layout {
     grid-template-columns: 200px minmax(0, 1fr);
     gap: 12px;
   }
 }
-@media (max-width: 720px) {
+@container inspiration-stage (max-width: 620px) {
   .omnimux-rival-layout {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1119,7 +1119,7 @@ export const RIVAL_CSS = `
   overflow-y: auto;
   padding-right: 2px;
 }
-@media (max-width: 960px) {
+@container inspiration-stage (max-width: 760px) {
   .omnimux-rival-filter-jump {
     display: none;
   }
@@ -1129,8 +1129,8 @@ export const RIVAL_CSS = `
   .omnimux-rival-retry-icon {
     display: inline-flex;
   }
-  }
-@media (max-width: 720px) {
+}
+@container inspiration-stage (max-width: 620px) {
   .omnimux-rival-accounts {
     position: static;
     max-height: 240px;

@@ -3,7 +3,7 @@ import { afterEach, describe, it } from 'node:test'
 import fc from 'fast-check'
 import { JSDOM } from 'jsdom'
 import { resetSidebarCoordinatorForTests, setReleaseChannelForTests } from './sidebar-coordinator.js'
-import { setExplicitLeftCollapseIntent } from './sidebar-toggle-topbar.js'
+import { setBusinessForcedLeftCollapse, setExplicitLeftCollapseIntent } from './sidebar-toggle-topbar.js'
 import { resetSidebarActivationForTests } from './workbench/sidebar-activation.js'
 import { resetWorkbenchHostAdapter } from './workbench/host-adapter.js'
 import { notifyWorkbenchChange } from './workbench/event-bus.js'
@@ -31,6 +31,7 @@ const savedGlobals = {
 function resetReentrancyDom() {
   if (!dom) return
   setReleaseChannelForTests(null)
+  setBusinessForcedLeftCollapse(false)
   setExplicitLeftCollapseIntent(null)
   resetNavRailPinsForTests()
   resetSidebarCoordinatorForTests()
@@ -153,7 +154,15 @@ describe('nav-rail synchronous re-entrancy guard', () => {
 
     const dispose = installNavRail(doc)
     try {
+      // Split entry inside Home preserves user sidebar state with 0 collapse clicks
       rightPanel.setAttribute('data-sidebar-right-open', 'true')
+      notifyWorkbenchChange()
+      assert.deepEqual(capturedErrors, [])
+      assert.equal(getClickCount(), 0, 'split entry in Home must not trigger collapse clicks')
+      assert.equal(frame.hasAttribute('data-sidebar-collapsed'), false)
+
+      // Business entry with deferred DOM commit deduplicates re-entrant collapse clicks
+      doc.documentElement.dataset.dshProductStage = 'omnimux-assets'
       notifyWorkbenchChange()
       notifyWorkbenchChange()
 

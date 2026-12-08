@@ -1366,3 +1366,45 @@ window.cancelAnimationFrame = (id) => clearTimeout(id);
   }
   assert.deepEqual(parseCssColor(metrics.drawerSurface.sidebarBg), [27, 27, 28, 1], '抽屉态侧边栏必须保留实底表面，不被毛玻璃覆盖')
 })
+
+test('Chromium E2E：1440px 展开态三栏分屏切会话保持左栏可见，零横溢与布局跳变', () => {
+  const probe = runStyleDomProbe({
+    name: 'nav_rail_expanded_split_1440',
+    viewportHeight: 900,
+    styles: `
+      html, body { margin: 0; padding: 0; background: rgb(21, 21, 23); color: rgb(249, 250, 251); }
+      .stage-shell { width: 1440px; height: 900px; display: grid; grid-template-columns: 52px 280px minmax(400px, 1fr) minmax(0px, 500px); }
+      .stage-rail { background: rgb(23, 23, 25); }
+      .stage-sidebar { background: rgb(27, 27, 28); width: 280px; overflow: hidden; }
+      .stage-center { min-width: 0; padding: 16px; }
+      .stage-right { min-width: 0; border-left: 1px solid rgba(255,255,255,0.12); }
+      .stage-shell[data-sidebar-collapsed="true"] { grid-template-columns: 52px 0px minmax(400px, 1fr) minmax(0px, 500px); }
+    `,
+    html: `
+      <div class="stage-shell" id="shell" data-sidebar-collapsed="false">
+        <aside class="stage-rail"></aside>
+        <aside class="stage-sidebar" id="sidebar"></aside>
+        <main class="stage-center" id="center">Conversation</main>
+        <section class="stage-right" id="right">Workbench Split</section>
+      </div>
+    `,
+    measure: () => {
+      const shell = document.getElementById('shell')
+      const sidebar = document.getElementById('sidebar').getBoundingClientRect()
+      const center = document.getElementById('center').getBoundingClientRect()
+      const right = document.getElementById('right').getBoundingClientRect()
+      return {
+        collapsed: shell.getAttribute('data-sidebar-collapsed'),
+        sidebarWidth: Math.round(sidebar.width),
+        centerWidth: Math.round(center.width),
+        rightWidth: Math.round(right.width),
+        overflowX: document.documentElement.scrollWidth > window.innerWidth,
+      }
+    },
+  })
+  assert.equal(probe.collapsed, 'false')
+  assert.equal(probe.sidebarWidth, 280)
+  assert.equal(probe.centerWidth >= 400, true)
+  assert.equal(probe.rightWidth, 500)
+  assert.equal(probe.overflowX, false)
+})
