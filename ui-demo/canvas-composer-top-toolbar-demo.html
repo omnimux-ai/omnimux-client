@@ -526,6 +526,7 @@
         modeMulti: '全能参考 | 未设置 | 720P | 4s',
         modePair: '首尾帧 | 16:9 | 720P | 5s',
         modeEmpty: '文生视频 | 16:9 | 720P | 5s',
+        expandLabel: '展开',
         modalTitle: '提示词预设库',
       },
       en: {
@@ -539,6 +540,7 @@
         modeMulti: 'Reference | Auto | 720P | 4s',
         modePair: 'First & Last | 16:9 | 720P | 5s',
         modeEmpty: 'Text to Video | 16:9 | 720P | 5s',
+        expandLabel: 'Expand',
         modalTitle: 'Prompt Presets',
       },
     };
@@ -618,7 +620,7 @@
               <div class="wf-actions-before">
                 <button type="button" class="wf-config-panel__header-chip wf-config-panel__header-chip--old">${ICONS.crosshair}<span>${c.oldRef}</span></button>
                 <button type="button" class="wf-config-panel__header-chip wf-config-panel__header-chip--old">${ICONS.book}<span>${c.oldPreset}</span></button>
-                <button type="button" class="wf-config-panel__expand-btn" aria-label="展开">${expandIcon}</button>
+                <button type="button" class="wf-config-panel__expand-btn" aria-label="${c.expandLabel}">${expandIcon}</button>
               </div>
             </div>
             <div class="${promptCls}">${state.prompt}</div>
@@ -636,7 +638,7 @@
                   <button type="button" id="after-ref-btn" class="wf-config-panel__header-chip" aria-pressed="${state.refPickActive}">${ICONS.crosshair}<span>${c.newRef}</span></button>
                   <button type="button" id="after-preset-btn" class="wf-config-panel__header-chip">${ICONS.book}<span>${c.newPreset}</span></button>
                 </div>
-                <button type="button" id="after-expand-btn" class="wf-config-panel__expand-btn" aria-label="展开">${expandIcon}</button>
+                <button type="button" id="after-expand-btn" class="wf-config-panel__expand-btn" aria-label="${c.expandLabel}">${expandIcon}</button>
               </div>
               ${slots ? `<div class="wf-config-panel__slot-row" data-testid="demo-after-slot-row">${slots}</div>` : ''}
             </div>
