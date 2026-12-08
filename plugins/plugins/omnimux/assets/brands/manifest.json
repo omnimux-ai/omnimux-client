@@ -42,7 +42,7 @@
       "company": "阿里",
       "series": { "zh": "万相 / 通义", "en": "Wan / Qwen" },
       "primaryColor": "#6366F1",
-      "models": ["wan-3.0", "wan3.0", "wan30", "wan-2.7", "wan2.7", "wan-2.6", "wan2.6", "wan26", "wanxiang-v2-6", "happyhorse-1", "happyhorse-1.0", "qwen-max", "qwen-vl"]
+      "models": ["wan-3.0", "wan3.0", "wan30", "wan-2.7", "wan2.7", "wan-2.6", "wan2.6", "wan26", "wanxiang-v2-6", "happyhorse-1", "happyhorse-1.0", "happywan", "qwen-max", "qwen-vl"]
     },
     "bytedance": {
       "id": "bytedance",
@@ -128,7 +128,7 @@
     { "brand": "google", "pattern": "(^gemini|\\bgemini\\b|google|nano[- ]?banana)" },
     { "brand": "anthropic", "pattern": "(^claude|\\bclaude\\b|anthropic)" },
     { "brand": "kling", "pattern": "(^kling|\\bkling\\b|可灵)" },
-    { "brand": "alibaba", "pattern": "(^wan|\\bwan\\b|wanxiang|万相|通义|qwen|happyhorse)" },
+    { "brand": "alibaba", "pattern": "(^wan|\\bwan\\b|wanxiang|万相|通义|qwen|happyhorse|happywan)" },
     { "brand": "deepseek", "pattern": "(^deepseek|\\bdeepseek\\b|深度求索)" },
     { "brand": "bytedance", "pattern": "(^seed|seedance|seedream|doubao|豆包|即梦)" },
     { "brand": "openai", "pattern": "(^gpt|^o1|^o3|openai|sora|dall[- ]?e|chatgpt)" },

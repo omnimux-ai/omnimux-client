@@ -16,6 +16,7 @@ export const BRAND_NAME_MAP = {
   anthropic: 'Claude',
   muse: 'Muse',
   wan: 'Wan',
+  alibaba: 'Wan',
 };
 
 /** Client-side image task counts. This is not a gateway `n` parameter. */
@@ -34,6 +35,7 @@ export function parseCatalogToCascade(rawList = []) {
     if (!item || !item.id) continue;
     let fam = (item.family || 'common').toLowerCase();
     if (fam === 'bytedance') fam = 'seedance';
+    if (fam === 'alibaba') fam = 'wan';
     const brandName = item.familyLabel || BRAND_NAME_MAP[fam] || item.family || '通用';
 
     if (!brandMap.has(fam)) {
