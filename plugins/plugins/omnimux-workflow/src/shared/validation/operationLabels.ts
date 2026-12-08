@@ -23,6 +23,7 @@ export const OPERATION_LABELS: Readonly<Record<string, { zh: string; en: string 
   chat: { zh: '纯文本对话', en: 'Text chat' },
   vision_chat: { zh: '图文多模态对话', en: 'Multimodal chat' },
   document_analyze: { zh: '文档解析', en: 'Document analysis' },
+  judgment: { zh: '结构化判定', en: 'Structured judgment' },
   text_to_image: { zh: '文生图', en: 'Text to image' },
   image_to_image: { zh: '图生图', en: 'Image to image' },
   multi_reference: { zh: '多图主体参考', en: 'Multi-image reference' },
@@ -40,6 +41,7 @@ export const OPERATION_LABELS: Readonly<Record<string, { zh: string; en: string 
   text_to_speech: { zh: '语音合成', en: 'Text to speech' },
   voice_clone: { zh: '声音克隆', en: 'Voice clone' },
   text_to_music: { zh: '音乐创作', en: 'Music generation' },
+  sound_effect_generation: { zh: '音效生成', en: 'Sound effect' },
   speech_to_text: { zh: '语音转文字', en: 'Speech to text' },
   webpage_read: { zh: '网页读取', en: 'Webpage read' },
 });

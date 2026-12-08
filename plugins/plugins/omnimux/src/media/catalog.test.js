@@ -123,7 +123,7 @@ describe('hub media catalog facade (contract-derived)', () => {
 
   it('mediaModelIds matches the table rows', () => {
     assert.deepEqual(mediaModelIds('image'), [...IMAGE_MODEL_SPECS.map((row) => row.id), 'muse-image', 'nano-banana-2-1', 'nano-banana-2-lite', 'seedream-5-5'])
-    assert.deepEqual(mediaModelIds('audio'), AUDIO_MODEL_SPECS.map((row) => row.id))
+    assert.deepEqual(mediaModelIds('audio'), [...AUDIO_MODEL_SPECS.map((row) => row.id), 'suno-sounds'])
   })
 
   it('model row labels never contain ASCII hyphen-minus', () => {

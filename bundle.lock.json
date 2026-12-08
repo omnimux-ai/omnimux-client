@@ -10,7 +10,7 @@
       "version": "0.1.8",
       "path": "plugins/plugins/omnimux",
       "spec": "link:../../plugins/plugins/omnimux",
-      "contentHash": "sha256:1ed4ee709b1fa927588db3dfabe34586408c37b3d154a92f22069c04beca13ae"
+      "contentHash": "sha256:d42eb87cea56e100ae097a5340e7a5cb094b309a3ac3e9987930d18e7857bbf2"
     },
     {
       "name": "omnimux-analytics",
@@ -87,7 +87,7 @@
       "version": "1.0.0-rc.3",
       "path": "plugins/plugins/omnimux-workflow",
       "spec": "link:../../plugins/plugins/omnimux-workflow",
-      "contentHash": "sha256:833d5cb63da10eb64d042e777a997decf0f430dcd3bee592dc480e0e6d17e2d0"
+      "contentHash": "sha256:9a44eef824d18e228f9522ae80cbc67420784c4de227e077364cabebab19bbb3"
     }
   ]
 }

@@ -238,7 +238,7 @@ describe('image / audio / text matrices (real catalog)', () => {
     assert.equal(stateOf(audio, 'voice_clone')?.usable, true);
   });
 
-  it('suno keeps its text operation and suno-sounds stays unlisted with or without audio', () => {
+  it('suno and suno-sounds keep their text-only operations without media slots', () => {
     for (const supply of [[], ['audio']]) {
       const suno = selected('suno', supply, 'audio');
       assert.equal(suno.selectedOperationId, 'text_to_music');
@@ -246,9 +246,9 @@ describe('image / audio / text matrices (real catalog)', () => {
       assert.equal(suno.hasMedia, false);
 
       const sounds = selected('suno-sounds', supply, 'audio');
-      assert.equal(sounds.selectedOperationId, undefined);
-      assert.equal(sounds.blocked, true);
-      assert.equal(sounds.reasonCode, 'not_listed');
+      assert.equal(sounds.selectedOperationId, 'sound_effect_generation');
+      assert.equal(sounds.blocked, false);
+      assert.equal(sounds.hasMedia, false);
     }
   });
 

@@ -5,7 +5,8 @@ import { test } from 'node:test'
 import { buildModelCatalog } from './list.js'
 import { getGatewayTextRows, getRuntimeContractIndex } from './runtime-index.js'
 import { parseTextConfig, resolveTextRoute } from '../text/catalog.js'
-import { guardSubmit } from './contract/submit-guard/index.js'
+import { normalizePricingPayload } from './cloud/snapshot.js'
+import { assertVendorBodyAllowed, guardSubmit } from './contract/submit-guard/index.js'
 
 const bundled = JSON.parse(readFileSync(new URL('./cloud/bundled/pricing.json', import.meta.url), 'utf8'))
 const snapshot = bundled
@@ -15,7 +16,7 @@ test('Gateway Contract v2 fills text and image buckets without local YAML', () =
   assert.deepEqual(catalog.text.map((row) => row.id).sort(), ['gemini-3.8-flash', 'gemini-4-argon', 'seed-evolving'])
   assert.deepEqual(catalog.image.map((row) => row.id).sort(), ['gpt-image-2.5', 'muse-image', 'nano-banana-2-1', 'nano-banana-2-lite', 'seedream-5-5'])
   assert.equal(catalog.gateway.missingContract.length, 0)
-  assert.deepEqual(catalog.gateway.adapterUnsupported, ['suno-sounds'])
+  assert.deepEqual(catalog.gateway.adapterUnsupported, [])
 
   const seedream = catalog.image.find((row) => row.id === 'seedream-5-5')
   assert.equal(seedream?.label, 'Seedream 5.5')
@@ -106,7 +107,7 @@ test('a v1 cached snapshot supplements missing contracts from bundled v2', () =>
   assert.deepEqual(catalog.text.map((row) => row.id).sort(), ['gemini-3.8-flash', 'gemini-4-argon', 'seed-evolving'])
   assert.deepEqual(catalog.image.map((row) => row.id).sort(), ['gpt-image-2.5', 'muse-image', 'nano-banana-2-1', 'nano-banana-2-lite', 'seedream-5-5'])
   assert.deepEqual(catalog.gateway.missingContract, [])
-  assert.deepEqual(catalog.gateway.adapterUnsupported, ['suno-sounds'])
+  assert.deepEqual(catalog.gateway.adapterUnsupported, [])
 })
 
 test('video/audio gateway contracts overlay without per-model YAML', () => {
@@ -115,7 +116,10 @@ test('video/audio gateway contracts overlay without per-model YAML', () => {
   assert.equal(wan?.executionStatus, 'ready')
   assert.equal(wan?.selectable, true)
   assert.equal(wan?.operations?.filter((operation) => operation.listed).length, 6)
-  assert.equal(catalog.audio.some((row) => row.id === 'suno-sounds'), false)
+  const suno = catalog.audio.find((row) => row.id === 'suno-sounds')
+  assert.equal(suno?.executionStatus, 'ready')
+  assert.equal(suno?.selectable, true)
+  assert.deepEqual(suno?.operations?.map((op) => op.id), ['sound_effect_generation'])
 })
 
 test('Muse ordered reference slots keep the gateway minimum through catalog and submission', () => {
@@ -318,4 +322,126 @@ test('video models follow remote gateway parameters strictly with non-empty opti
       for (const op of group.effectiveOperations ?? []) scanParams(`${model.id}@${group.id}.${op.id}`, op.parameters)
     }
   }
+})
+
+test('suno-sounds guardSubmit, jev judgment adapter_missing, and gemini-4-argon limits resolution', () => {
+  const { index: runtimeIndex } = getRuntimeContractIndex({ snapshot })
+  const validSuno = guardSubmit(
+    {
+      prompt: 'thunderclap over ocean',
+      model: 'suno-sounds',
+      operation: 'sound_effect_generation',
+      assets: [],
+    },
+    { seam: 'audioGenerate', capability: 'audio', outputType: 'audio', snapshot, index: runtimeIndex },
+  )
+  assert.equal(validSuno.ok, true)
+  assert.deepEqual(validSuno.vendorPayload, { prompt: 'thunderclap over ocean' })
+
+  const strippedSunoStyle = guardSubmit(
+    {
+      prompt: 'thunderclap over ocean',
+      model: 'suno-sounds',
+      operation: 'sound_effect_generation',
+      style: 'cinematic',
+      instrumental: true,
+      assets: [],
+    },
+    { seam: 'audioGenerate', capability: 'audio', outputType: 'audio', snapshot, index: runtimeIndex },
+  )
+  assert.equal(strippedSunoStyle.ok, true)
+  assert.deepEqual(strippedSunoStyle.vendorPayload, { prompt: 'thunderclap over ocean' })
+
+  const forbiddenStyle = assertVendorBodyAllowed(
+    { prompt: 'thunderclap over ocean', style: 'cinematic' },
+    validSuno.profile,
+    'sound_effect_generation',
+  )
+  assert.equal(forbiddenStyle.ok, false)
+  assert.equal(forbiddenStyle.code, 'vendor_field_forbidden')
+  assert.equal(forbiddenStyle.field, 'style')
+
+  const forbiddenInstrumental = assertVendorBodyAllowed(
+    { prompt: 'thunderclap over ocean', instrumental: true },
+    validSuno.profile,
+    'sound_effect_generation',
+  )
+  assert.equal(forbiddenInstrumental.ok, false)
+  assert.equal(forbiddenInstrumental.code, 'vendor_field_forbidden')
+  assert.equal(forbiddenInstrumental.field, 'instrumental')
+
+  const { snapshot: contractSnapshot, issues } = normalizePricingPayload({
+    data: [
+      {
+        model_name: 'gemini-4-argon',
+        display_name: 'Gemini 4 Argon',
+        quota_type: 0,
+        model_ratio: 2,
+        enable_groups: ['default'],
+        contract: {
+          model_id: 'gemini-4-argon',
+          schemaVersion: '2.0',
+          contractVersion: 'fixture-argon',
+          execution_status: 'live',
+          family: 'llm',
+          status: 'partial',
+          basis: 'line_restricted',
+          context_window_tokens: 1048576,
+          max_output_tokens: 65536,
+          operation_ids: ['chat'],
+          operations: [
+            {
+              id: 'chat',
+              executable: true,
+              inputs: [{ slot: 'prompt', type: 'text', required: true }],
+              parameters: [],
+              output: { type: 'text' },
+            },
+          ],
+        },
+      },
+      {
+        model_name: 'jev',
+        display_name: 'Jev',
+        quota_type: 0,
+        model_ratio: 0.021,
+        enable_groups: ['default'],
+        contract: {
+          model_id: 'jev',
+          schemaVersion: '2.0',
+          contractVersion: 'fixture-jev',
+          execution_status: 'live',
+          family: 'llm',
+          status: 'partial',
+          context_window_tokens: 65536,
+          operation_ids: ['judgment'],
+          operations: [
+            {
+              id: 'judgment',
+              executable: true,
+              inputs: [{ slot: 'prompt', type: 'text', required: true }],
+              parameters: [],
+              output: { type: 'text' },
+            },
+          ],
+        },
+      },
+    ],
+    group_ratio: { default: 1 },
+    usable_group: { default: 'Default' },
+  })
+  assert.deepEqual(issues, [])
+
+  const projected = buildModelCatalog({ env: {}, snapshot: contractSnapshot })
+  const argon = projected.models.find((row) => row.id === 'gemini-4-argon')
+  assert.equal(argon?.executionStatus, 'ready')
+  assert.equal(argon?.selectable, true)
+  assert.equal(argon?.executionProfile?.contextWindowTokens, 1048576)
+  assert.equal(argon?.executionProfile?.maxOutputTokens, 65536)
+
+  const jev = projected.models.find((row) => row.id === 'jev')
+  assert.equal(jev?.executionStatus, 'unsupported')
+  assert.equal(jev?.availabilityReason, 'adapter_missing')
+  assert.equal(jev?.selectable, false)
+  assert.deepEqual(projected.gateway.adapterUnsupported, ['jev'])
 })

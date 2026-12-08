@@ -84,8 +84,8 @@ describe('buildModelCatalog (H2 contract projection)', () => {
     assert.equal(catalog.image.some((row) => row.id === 'grok-imagine-image-2-0'), false)
     // #3516: minimax-h3 上游渠道停用；P1b：seedance-2-0-fast / -mini 契约仍在但网关不售。
     assert.deepEqual(catalog.video.map((row) => row.id), ['minimax-h3-video', 'muse-video', 'seedance-2-0', 'seedance-2-5', 'wan-3.0'])
-    // #3516: 音频桶收敛为在架 suno；TTS 三行转为仅登记不上架。
-    assert.deepEqual(catalog.audio.map((row) => row.id), ['indextts-2', 'suno'])
+    // #3516: 音频桶收敛为在架 suno 与 suno-sounds；TTS 三行转为仅登记不上架。
+    assert.deepEqual(catalog.audio.map((row) => row.id), ['indextts-2', 'suno', 'suno-sounds'])
     // Text bucket includes implementation-ready models without requiring live history.
     // #3516: claude-sonnet-4-6 上游渠道停用，文本桶只剩 gemini-3.8-flash。
     assert.deepEqual(catalog.text.map((row) => row.id), ['gemini-3.8-flash', 'gemini-4-argon', 'seed-evolving'])
@@ -126,18 +126,16 @@ describe('buildModelCatalog (H2 contract projection)', () => {
     assert.equal(catalog.text.length, 3)
 
     // P1b: the catalog reports the gateway truth it was built against. Every
-    // on-sale model now has a v2 contract; suno-sounds is the only model with
-    // no local adapter profile, so it is adapterUnsupported rather than missing.
+    // on-sale model now has both a v2 contract and a live adapter profile.
     assert.equal(catalog.gateway.source, 'bundled')
     assert.ok(catalog.gateway.models > 0, 'the gateway snapshot must report its own membership')
     assert.deepEqual(catalog.gateway.missingContract, [])
-    assert.deepEqual(catalog.gateway.adapterUnsupported, ['suno-sounds'])
-    for (const id of catalog.gateway.adapterUnsupported) {
-      const row = catalog.models.find((model) => model.id === id)
-      assert.equal(row?.visible, true, id + ' stays in the directory projection')
-      assert.equal(row?.selectable, false, id + ' must not enter the generation picker')
-      assert.equal(row?.executionStatus, 'unsupported')
-    }
+    assert.deepEqual(catalog.gateway.adapterUnsupported, [])
+    const sunoSounds = catalog.models.find((model) => model.id === 'suno-sounds')
+    assert.equal(sunoSounds?.visible, true)
+    assert.equal(sunoSounds?.selectable, true)
+    assert.equal(sunoSounds?.executionStatus, 'ready')
+    assert.equal(catalog.audio.some((model) => model.id === 'suno-sounds'), true)
     assert.equal(catalog.models.find((row) => row.id === 'seedance-2-0-fast')?.gatewayListed, false)
     assert.equal(catalog.models.find((row) => row.id === 'gpt-image-2.5')?.gatewayListed, true)
   })
