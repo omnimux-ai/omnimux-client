@@ -322,7 +322,8 @@ export const STYLES = `
 }
 .omnimux-social-notice[data-tone="error"] {
   border-color: var(--dsw-alias-state-error-primary);
-  background: var(--dsw-alias-interactive-bg-hover-danger);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, var(--dsw-alias-bg-layer-1));
+  color: var(--dsw-alias-label-primary);
 }
 .omnimux-social-notice[data-tone="info"] {
   border-color: var(--dsw-alias-brand-primary);
@@ -408,9 +409,9 @@ export const STYLES = `
   bottom: 84px;
 }
 .omnimux-social-toast[data-error="true"] {
-  background: var(--dsw-alias-bg-layer-2);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, var(--dsw-alias-bg-layer-2));
   border-color: var(--dsw-alias-state-error-primary);
-  color: var(--dsw-alias-state-error-primary);
+  color: var(--dsw-alias-label-primary);
 }
 .omnimux-social-item-list {
   display: flex;
@@ -1370,6 +1371,8 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
 }
 .omnimux-social-switch[aria-checked="true"] .omnimux-social-switch-thumb {
   transform: translateX(16px);
+  background: var(--dsw-alias-bg-base);
+  border-color: transparent;
 }
 .omnimux-social-pub-footer {
   position: sticky;
@@ -1788,18 +1791,21 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
 .omnimux-social-net-pill {
   padding: 1px 6px;
   border-radius: var(--dsw-radius-sm);
+  border: 1px solid transparent;
   font-size: 12px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
 .omnimux-social-net-pill[data-tone="ok"] {
-  background: var(--dsw-alias-state-success-secondary);
-  color: var(--dsw-alias-state-success-primary);
+  border-color: var(--dsw-alias-state-success-primary);
+  background: var(--dsw-alias-state-success-tertiary);
+  color: var(--dsw-alias-label-primary);
 }
 .omnimux-social-net-pill[data-tone="error"] {
-  background: var(--dsw-alias-interactive-bg-hover-danger);
-  color: var(--dsw-alias-state-error-primary);
+  border-color: var(--dsw-alias-state-error-primary);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, var(--dsw-alias-bg-layer-1));
+  color: var(--dsw-alias-label-primary);
 }
 .omnimux-social-table-acc-head,
 .omnimux-social-table-acc-cell {
@@ -2204,13 +2210,16 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
 .omnimux-social-banner[data-tone="warn"] {
   border-color: var(--dsw-alias-state-warn-primary);
   background: var(--dsw-alias-state-warn-tertiary);
+  color: var(--dsw-alias-label-primary);
 }
 .omnimux-social-banner[data-tone="error"] {
   border-color: var(--dsw-alias-state-error-primary);
-  background: var(--dsw-alias-interactive-bg-hover-danger);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, var(--dsw-alias-bg-layer-1));
+  color: var(--dsw-alias-label-primary);
 }
-.omnimux-social-banner[data-tone="error"] .omnimux-social-banner-title {
-  color: var(--dsw-alias-state-error-primary);
+.omnimux-social-banner .omnimux-social-field-error {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
 }
 .omnimux-social-banner-copy {
   display: flex;
@@ -2238,8 +2247,9 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   align-items: center;
   padding: 2px 8px;
   border-radius: var(--dsw-radius-sm);
+  border: 1px solid var(--dsw-alias-state-warn-primary);
   background: var(--dsw-alias-state-warn-tertiary);
-  color: var(--dsw-alias-state-warn-label);
+  color: var(--dsw-alias-label-primary);
   font-size: 12px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;

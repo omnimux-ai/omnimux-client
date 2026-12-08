@@ -169,7 +169,17 @@ export function PublishComposer({
   )
 
   const visibleModes = activeAccountCap ? activeAccountCap.modes : batchCap.modes
-  const allowedVisibilities = activeAccountCap ? activeAccountCap.visibilities : batchCap.visibilities
+  const isActiveAccountModeIncompatible = Boolean(
+    activeAccount && visibleModes.length > 0 && !visibleModes.includes(activeDraft.mode),
+  )
+  const effectiveEditorMode = isActiveAccountModeIncompatible ? visibleModes[0] : activeDraft.mode
+  const compatibleEditorCaps = useMemo(
+    () => (activeAccount && isActiveAccountModeIncompatible
+      ? resolvePlatformCapabilitiesForMode(activeAccount.platform, effectiveEditorMode)
+      : activeAccountCap),
+    [activeAccount, isActiveAccountModeIncompatible, effectiveEditorMode, activeAccountCap],
+  )
+  const allowedVisibilities = compatibleEditorCaps ? compatibleEditorCaps.visibilities : batchCap.visibilities
   const effectiveVisibility = allowedVisibilities.includes(activeDraft.visibility)
     ? activeDraft.visibility
     : (allowedVisibilities[0] || 'public')
@@ -179,7 +189,7 @@ export function PublishComposer({
     [allowedVisibilities, t],
   )
 
-  const titleMax = activeAccountCap ? activeAccountCap.titleMax : batchCap.strictestTitleMax
+  const titleMax = compatibleEditorCaps ? compatibleEditorCaps.titleMax : batchCap.strictestTitleMax
   const titleText = String(activeDraft.title || '')
   const captionText = String(activeDraft.caption || '')
   const tagsList = Array.isArray(activeDraft.tags) ? activeDraft.tags : []
@@ -236,13 +246,14 @@ export function PublishComposer({
   )
 
   const compatibleMediaForActive = useMemo(
-    () => (activeDraft.mode === 'text' ? [] : filterMediaForMode(mediaList, activeDraft.mode)),
-    [mediaList, activeDraft.mode],
+    () => (effectiveEditorMode === 'text' ? [] : filterMediaForMode(mediaList, effectiveEditorMode)),
+    [mediaList, effectiveEditorMode],
   )
+  const displayedMediaList = isActiveAccountModeIncompatible ? compatibleMediaForActive : mediaList
 
-  const activeMediaRequirementHint = activeDraft.mode === 'video' && compatibleMediaForActive.length === 0
+  const activeMediaRequirementHint = effectiveEditorMode === 'video' && compatibleMediaForActive.length === 0
     ? t('pubMediaRequiredVideo')
-    : activeDraft.mode === 'image' && compatibleMediaForActive.length === 0
+    : effectiveEditorMode === 'image' && compatibleMediaForActive.length === 0
       ? t('pubMediaRequiredImage')
       : ''
 
@@ -260,17 +271,17 @@ export function PublishComposer({
     ? authWarnAccounts[0]
     : null
 
-  const acceptAttr = activeDraft.mode === 'video'
+  const acceptAttr = effectiveEditorMode === 'video'
     ? 'video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,.m4v'
     : 'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp'
 
   const triggerMediaPicker = async () => {
     if (hasDesktopFilePicker()) {
-      const extensions = activeDraft.mode === 'video' ? ['mp4', 'mov', 'webm', 'm4v'] : ['jpg', 'jpeg', 'png', 'webp']
+      const extensions = effectiveEditorMode === 'video' ? ['mp4', 'mov', 'webm', 'm4v'] : ['jpg', 'jpeg', 'png', 'webp']
       const res = await requestFilePicker(
         {
           kind: 'file',
-          multiple: activeDraft.mode !== 'video',
+          multiple: effectiveEditorMode !== 'video',
           extensions,
           prompt: t('pubPickMedia'),
         },
@@ -286,7 +297,10 @@ export function PublishComposer({
           ? [res.body.path]
           : []
       if (paths.length > 0 && typeof onStageLocalPaths === 'function') {
-        await onStageLocalPaths(paths, targetScope, activeDraft.mode)
+        if (isActiveAccountModeIncompatible) {
+          onUpdateActiveDraft({ mode: effectiveEditorMode }, targetScope)
+        }
+        await onStageLocalPaths(paths, targetScope, effectiveEditorMode)
       }
       return
     }
@@ -546,11 +560,46 @@ export function PublishComposer({
                   )}
                 </span>
               )}
+              {isActiveAccountModeIncompatible && (
+                <div
+                  className="omnimux-social-notice"
+                  data-tone="error"
+                  role="status"
+                  data-mode-incompatible-notice="true"
+                >
+                  <span>
+                    {t('pubAccountModeIncompatibleHint')
+                      .replace('{current}', t(MODE_LABEL_KEY[activeDraft.mode] || 'pubModeVideo'))
+                      .replace('{platform}', resolvePlatformInfo(activeAccount.platform).label)
+                      .replace('{supported}', visibleModes.map((m) => t(MODE_LABEL_KEY[m] || 'pubModeVideo')).join(' / '))}
+                  </span>
+                  <div className="omnimux-social-row">
+                    <Button
+                      variant="primary"
+                      size="xs"
+                      data-switch-account-mode={effectiveEditorMode}
+                      onClick={() => onUpdateActiveDraft({ mode: effectiveEditorMode }, targetScope)}
+                    >
+                      {t('pubSwitchAccountModeAction').replace('{mode}', t(MODE_LABEL_KEY[effectiveEditorMode] || 'pubModeVideo'))}
+                    </Button>
+                    {typeof onRemoveAccount === 'function' && (
+                      <Button
+                        variant="outline"
+                        size="xs"
+                        data-remove-incompatible-account={activeAccount.id}
+                        onClick={() => onRemoveAccount(activeAccount.id)}
+                      >
+                        {t('pubRemoveIncompatibleAccount')}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
           {/* Media Upload Dropzone & Thumbnail Strip */}
-          {activeDraft.mode !== 'text' && (
+          {effectiveEditorMode !== 'text' && (
             <div className="omnimux-social-field-group">
               <div className="omnimux-social-field-head">
                 <span className="omnimux-social-field-label">{t('pubFieldMedia')}</span>
@@ -580,7 +629,10 @@ export function PublishComposer({
                   e.preventDefault()
                   setDragging(false)
                   if (e.dataTransfer?.files?.length && typeof onUploadWebFiles === 'function') {
-                    void onUploadWebFiles(e.dataTransfer.files, targetScope, activeDraft.mode)
+                    if (isActiveAccountModeIncompatible) {
+                      onUpdateActiveDraft({ mode: effectiveEditorMode }, targetScope)
+                    }
+                    void onUploadWebFiles(e.dataTransfer.files, targetScope, effectiveEditorMode)
                   }
                 }}
               >
@@ -588,13 +640,16 @@ export function PublishComposer({
                   ref={fileInputRef}
                   type="file"
                   hidden
-                  multiple={activeDraft.mode !== 'video'}
+                  multiple={effectiveEditorMode !== 'video'}
                   accept={acceptAttr}
                   aria-label={t('pubPickMedia')}
                   onChange={(e) => {
                     const list = e.target.files
                     if (list?.length && typeof onUploadWebFiles === 'function') {
-                      void onUploadWebFiles(list, targetScope, activeDraft.mode)
+                      if (isActiveAccountModeIncompatible) {
+                        onUpdateActiveDraft({ mode: effectiveEditorMode }, targetScope)
+                      }
+                      void onUploadWebFiles(list, targetScope, effectiveEditorMode)
                     }
                     e.target.value = ''
                   }}
@@ -607,14 +662,16 @@ export function PublishComposer({
                     {uploadingMedia ? t('pubUploadingMedia') : t('pubDropTitle')}
                   </div>
                   <div className="omnimux-social-subline">
-                    {activeDraft.mode === 'video' ? t('pubDropHintVideo') : t('pubDropHintImage')}
+                    {effectiveEditorMode === 'video' ? t('pubDropHintVideo') : t('pubDropHintImage')}
                   </div>
                 </div>
               </div>
 
-              {mediaList.length > 0 && (
+              {displayedMediaList.length > 0 && (
                 <div className="omnimux-social-media-strip">
-                  {mediaList.map((item, idx) => {
+                  {displayedMediaList.map((item, idx) => {
+                    const rawIdx = mediaList.indexOf(item)
+                    const mediaIndex = rawIdx >= 0 ? rawIdx : idx
                     const thumbUrl = item.previewUrl || (item.sha256 ? api.publishMediaUrl(item.sha256) : '')
                     return (
                       <div key={item.sha256 || `${item.fileName}-${idx}`} className="omnimux-social-media-thumb">
@@ -632,7 +689,7 @@ export function PublishComposer({
                             aria-label={t('pubRemoveMedia')}
                             onClick={(e) => {
                               e.stopPropagation()
-                              onRemoveMediaItem?.(idx, targetScope)
+                              onRemoveMediaItem?.(mediaIndex, targetScope)
                             }}
                           >
                             <IconCloseOutline16 size={10} />
@@ -644,7 +701,7 @@ export function PublishComposer({
                           </span>
                           <div className="omnimux-social-media-thumb-sub">
                             <span>{formatFileSize(item.bytes)}</span>
-                            {mediaList.length > 1 && (
+                            {displayedMediaList.length > 1 && (
                               <span className="omnimux-social-media-arrows">
                                 <Button
                                   variant="ghost"
@@ -653,7 +710,7 @@ export function PublishComposer({
                                   className="omnimux-social-mini-arrow"
                                   disabled={idx === 0}
                                   aria-label={t('pubMoveMediaLeft')}
-                                  onClick={() => onMoveMediaItem?.(idx, -1, targetScope)}
+                                  onClick={() => onMoveMediaItem?.(mediaIndex, -1, targetScope)}
                                 >
                                   <ArrowGlyph direction="left" />
                                 </Button>
@@ -662,9 +719,9 @@ export function PublishComposer({
                                   size="xs"
                                   staticScale
                                   className="omnimux-social-mini-arrow"
-                                  disabled={idx === mediaList.length - 1}
+                                  disabled={idx === displayedMediaList.length - 1}
                                   aria-label={t('pubMoveMediaRight')}
-                                  onClick={() => onMoveMediaItem?.(idx, 1, targetScope)}
+                                  onClick={() => onMoveMediaItem?.(mediaIndex, 1, targetScope)}
                                 >
                                   <ArrowGlyph direction="right" />
                                 </Button>

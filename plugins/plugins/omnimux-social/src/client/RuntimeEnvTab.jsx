@@ -119,6 +119,17 @@ export function RuntimeEnvTab({
         ? coreInst?.progress?.percent
         : null
   const sidecarStopped = Boolean(overview?.sidecar && !sidecar.running)
+  const runtimeIssues = []
+  const seenIssueDetails = new Set()
+  const pushRuntimeIssue = (key, labelKey, detail) => {
+    const text = typeof detail === 'string' ? detail.trim() : ''
+    if (!text || seenIssueDetails.has(text)) return
+    seenIssueDetails.add(text)
+    runtimeIssues.push({ key, label: t(labelKey), detail: text })
+  }
+  if (!sidecar.running) pushRuntimeIssue('sidecar', 'envDiagSidecarError', sidecar.lastError)
+  pushRuntimeIssue('agent', 'envDiagAgentProblem', agent.problem)
+  pushRuntimeIssue('core', 'envDiagCoreProblem', core.problem)
 
   const runAction = async (key, fn) => {
     setBusyKey(key)
@@ -311,6 +322,20 @@ export function RuntimeEnvTab({
             </span>
             <div className="omnimux-social-progress-track">
               <div className="omnimux-social-progress-fill" style={{ '--social-progress': (activePct ?? 15) / 100 }} />
+            </div>
+          </div>
+        )}
+
+        {!isPreparing && runtimeIssues.length > 0 && (
+          <div className="omnimux-social-notice" data-tone="error" role="alert" data-runtime-diagnostics="true">
+            <div className="omnimux-social-notice-col">
+              {runtimeIssues.map((issue) => (
+                <div key={issue.key}>
+                  <strong>{issue.label}</strong>
+                  {' '}
+                  <span>{issue.detail}</span>
+                </div>
+              ))}
             </div>
           </div>
         )}
