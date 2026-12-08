@@ -47,7 +47,7 @@ const PromptPresetPopover: React.FC<PromptPresetPopoverProps> = ({
   onSpawnTextNode,
 }) => {
   const t = useT();
-  const locale = t('preset.triggerLabel') === 'Presets' ? 'en' : 'zh';
+  const locale = t('preset.dialogTitle') === 'Prompt Presets' ? 'en' : 'zh';
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<PresetTab>('official');
   const [category, setCategory] = useState<'all' | PromptPresetCategoryId>('all');
@@ -197,7 +197,7 @@ const PromptPresetPopover: React.FC<PromptPresetPopoverProps> = ({
           setOpen((prev) => !prev);
         }}
       >
-        <BookMarked size={12} aria-hidden="true" />
+        <BookMarked size={13} aria-hidden="true" />
         <span>{t('preset.triggerLabel')}</span>
       </button>
 

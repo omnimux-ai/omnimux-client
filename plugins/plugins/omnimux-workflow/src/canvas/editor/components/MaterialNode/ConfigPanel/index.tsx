@@ -1409,161 +1409,168 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
       {/* 2. Prompt 输入区容器 */}
       <div className="wf-config-panel__prompt-container">
         <div className={`wf-config-panel__prompt-header${!hasSlots && !textOnlySources.length && !documentSources.length ? ' wf-config-panel__prompt-header--empty-slots' : ''}`}>
-          {documentSources.length > 0 && (
-            <div className="wf-slot-wells wf-slot-wells--strip" data-testid="wf-document-inputs">
-              {documentSources.map(({ source, parsed }) => {
-                const invalid = source.availability !== 'ready' || !parsed.ok;
-                const status = source.availability === 'waiting'
-                  ? t('panel.documentInput.reading')
-                  : invalid
-                    ? (source.availabilityMessage ?? parsed.error ?? t('panel.documentInput.invalid'))
-                    : t('panel.documentInput.readFields').replace('{fields}', [
-                        parsed.prompt !== undefined ? 'prompt' : '',
-                        parsed.duration !== undefined ? 'duration' : '',
-                      ].filter(Boolean).join('、'));
-                return (
-                  <div
-                    key={source.nodeId}
-                    className={`wf-document-input${invalid ? ' wf-document-input--invalid' : ''}`}
-                    data-testid="wf-document-input"
-                    data-document-node-id={source.nodeId}
-                    data-document-state={invalid ? 'invalid' : 'ready'}
-                    title={source.label}
-                  >
-                    <span className="wf-document-input__icon"><FileJson size={18} aria-hidden="true" /></span>
-                    <span className="wf-document-input__copy">
-                      <strong className="wf-document-input__name">{source.label}</strong>
-                      <span className="wf-document-input__meta">
-                        <span className="wf-document-input__type">{t('panel.documentInput.typeJson')}</span>
-                        <span>{t('panel.documentInput.source').replace('{source}', source.label)}</span>
-                        {parsed.ignoredFields.length > 0 && !invalid ? (
-                          <span className="wf-document-input__ignored">{t('panel.documentInput.ignored').replace('{fields}', parsed.ignoredFields.join('、'))}</span>
-                        ) : null}
-                      </span>
-                      <span className="wf-document-input__status">{status}</span>
-                    </span>
-                    <button
-                      type="button"
-                      className="wf-document-input__remove nodrag"
-                      title={t('panel.documentInput.remove')}
-                      aria-label={t('panel.documentInput.remove')}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        handleClearTextSource(source.nodeId);
-                      }}
-                    >
-                      <X size={12} aria-hidden="true" />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-          {textOnlySources.length > 0 && (
-            <div className="wf-slot-wells wf-slot-wells--strip" data-testid="wf-text-inputs">
-              {textOnlySources.map((source) => {
-                const displayName = source.sourceLabel || source.sourceNodeId;
-                return (
-                  <div
-                    key={source.sourceNodeId}
-                    className="wf-slot-well wf-slot-well--filled wf-effective-text wf-effective-text--slot nodrag"
-                    data-source-node-id={source.sourceNodeId}
-                    data-input-state={source.availability}
-                    aria-label={displayName}
-                    role="button"
-                    tabIndex={0}
-                    onMouseEnter={(event) => setTextPreview({ anchor: event.currentTarget, sourceId: source.sourceNodeId })}
-                    onFocus={(event) => {
-                      if (suppressTextPreviewFocus.current === event.currentTarget) return;
-                      if (event.target === event.currentTarget) setTextPreview({ anchor: event.currentTarget, sourceId: source.sourceNodeId });
-                    }}
-                    onClick={(event) => setTextPreview({ anchor: event.currentTarget, sourceId: source.sourceNodeId })}
-                    onKeyDown={(event) => {
-                      if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
-                        event.preventDefault();
-                        setTextPreview({ anchor: event.currentTarget, sourceId: source.sourceNodeId });
-                      }
-                    }}
-                  >
-                    {source.availability === 'unavailable' ? (
-                      <span className="wf-slot-well__placeholder wf-slot-well__placeholder--broken">
-                        <ImageIcon size={18} aria-hidden="true" />
-                      </span>
-                    ) : source.availability === 'waiting' ? (
-                      <span className="wf-slot-well__placeholder wf-slot-well__placeholder--loading">
-                        <Loader2 size={18} className="wf-slot-well__spin" aria-hidden="true" />
-                      </span>
-                    ) : (
-                      <span className="wf-slot-well__tile wf-slot-well__tile--text">
-                        <FileText size={16} strokeWidth={1.85} aria-hidden="true" />
-                        <span className="wf-slot-well__tile-name">{displayName}</span>
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      className="wf-slot-well__clear nodrag"
-                      title={t('mention.unbind')}
-                      aria-label={t('mention.unbind')}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleClearTextSource(source.sourceNodeId);
-                      }}
-                    >
-                      <X size={10} aria-hidden="true" />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-          {hasSlots && (
-            <SlotWells
-              layout={displayedSlotLayout}
-              bindings={slotBindings}
-              records={assignment.records}
-              onSetUse={currentInputs ? handleSetUse : undefined}
-              conflicts={slotConflicts}
-              upstreams={upstreams}
-              onPickSlot={handlePickSlot}
-              onSwapSlots={handleSwapSlots}
-              onSwapOrderedSlot={handleSwapOrderedSlot}
-              onClearOccupant={handleClearOccupant}
-              onInsertToken={handleInsertToken}
-              mediaSlotOrdinals={mediaSlotOrdinals}
-            />
-          )}
-
-          <div className="wf-config-panel__prompt-header-actions">
-            {allowedRefTypes.length > 0 ? (
-              <button
-                type="button"
-                className="wf-config-panel__header-chip nodrag"
-                data-testid="wf-pick-from-canvas-btn"
+          <div className="wf-config-panel__prompt-toolbar" data-testid="wf-prompt-toolbar">
+            <div className="wf-config-panel__prompt-header-actions">
+              {allowedRefTypes.length > 0 ? (
+                <button
+                  type="button"
+                  className="wf-config-panel__header-chip nodrag"
+                  data-testid="wf-pick-from-canvas-btn"
+                  disabled={execBusy}
+                  aria-pressed={isPickingThisNode}
+                  title={t('refPick.triggerTooltip')}
+                  onClick={handleToggleRefPick}
+                >
+                  <Crosshair size={13} aria-hidden="true" />
+                  <span>{t('refPick.triggerLabel')}</span>
+                </button>
+              ) : null}
+              <PromptPresetPopover
+                currentPrompt={prompt ?? ''}
+                materialType={materialType}
                 disabled={execBusy}
-                aria-pressed={isPickingThisNode}
-                title={t('refPick.triggerTooltip')}
-                onClick={handleToggleRefPick}
-              >
-                <Crosshair size={12} aria-hidden="true" />
-                <span>{t('refPick.triggerLabel')}</span>
-              </button>
-            ) : null}
-            <PromptPresetPopover
-              currentPrompt={prompt ?? ''}
-              materialType={materialType}
-              disabled={execBusy}
-              onApplyPrompt={(nextPrompt) => onUpdateNodeData({ prompt: nextPrompt })}
-              onSpawnTextNode={handleSpawnPresetTextNode}
-            />
+                onApplyPrompt={(nextPrompt) => onUpdateNodeData({ prompt: nextPrompt })}
+                onSpawnTextNode={handleSpawnPresetTextNode}
+              />
+            </div>
             <button
               type="button"
               className="wf-config-panel__expand-btn"
               onClick={() => setIsExpanded((prev) => !prev)}
               title={isExpanded ? t('panel.collapse') : t('panel.expand')}
+              aria-label={isExpanded ? t('panel.collapse') : t('panel.expand')}
             >
               {isExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
             </button>
           </div>
+
+          {(hasSlots || textOnlySources.length > 0 || documentSources.length > 0) ? (
+            <div className="wf-config-panel__slot-row" data-testid="wf-prompt-slot-row">
+              {documentSources.length > 0 && (
+                <div className="wf-slot-wells wf-slot-wells--strip" data-testid="wf-document-inputs">
+                  {documentSources.map(({ source, parsed }) => {
+                    const invalid = source.availability !== 'ready' || !parsed.ok;
+                    const status = source.availability === 'waiting'
+                      ? t('panel.documentInput.reading')
+                      : invalid
+                        ? (source.availabilityMessage ?? parsed.error ?? t('panel.documentInput.invalid'))
+                        : t('panel.documentInput.readFields').replace('{fields}', [
+                            parsed.prompt !== undefined ? 'prompt' : '',
+                            parsed.duration !== undefined ? 'duration' : '',
+                          ].filter(Boolean).join('、'));
+                    return (
+                      <div
+                        key={source.nodeId}
+                        className={`wf-document-input${invalid ? ' wf-document-input--invalid' : ''}`}
+                        data-testid="wf-document-input"
+                        data-document-node-id={source.nodeId}
+                        data-document-state={invalid ? 'invalid' : 'ready'}
+                        title={source.label}
+                      >
+                        <span className="wf-document-input__icon"><FileJson size={18} aria-hidden="true" /></span>
+                        <span className="wf-document-input__copy">
+                          <strong className="wf-document-input__name">{source.label}</strong>
+                          <span className="wf-document-input__meta">
+                            <span className="wf-document-input__type">{t('panel.documentInput.typeJson')}</span>
+                            <span>{t('panel.documentInput.source').replace('{source}', source.label)}</span>
+                            {parsed.ignoredFields.length > 0 && !invalid ? (
+                              <span className="wf-document-input__ignored">{t('panel.documentInput.ignored').replace('{fields}', parsed.ignoredFields.join('、'))}</span>
+                            ) : null}
+                          </span>
+                          <span className="wf-document-input__status">{status}</span>
+                        </span>
+                        <button
+                          type="button"
+                          className="wf-document-input__remove nodrag"
+                          title={t('panel.documentInput.remove')}
+                          aria-label={t('panel.documentInput.remove')}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            handleClearTextSource(source.nodeId);
+                          }}
+                        >
+                          <X size={12} aria-hidden="true" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {textOnlySources.length > 0 && (
+                <div className="wf-slot-wells wf-slot-wells--strip" data-testid="wf-text-inputs">
+                  {textOnlySources.map((source) => {
+                    const displayName = source.sourceLabel || source.sourceNodeId;
+                    return (
+                      <div
+                        key={source.sourceNodeId}
+                        className="wf-slot-well wf-slot-well--filled wf-effective-text wf-effective-text--slot nodrag"
+                        data-source-node-id={source.sourceNodeId}
+                        data-input-state={source.availability}
+                        aria-label={displayName}
+                        role="button"
+                        tabIndex={0}
+                        onMouseEnter={(event) => setTextPreview({ anchor: event.currentTarget, sourceId: source.sourceNodeId })}
+                        onFocus={(event) => {
+                          if (suppressTextPreviewFocus.current === event.currentTarget) return;
+                          if (event.target === event.currentTarget) setTextPreview({ anchor: event.currentTarget, sourceId: source.sourceNodeId });
+                        }}
+                        onClick={(event) => setTextPreview({ anchor: event.currentTarget, sourceId: source.sourceNodeId })}
+                        onKeyDown={(event) => {
+                          if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+                            event.preventDefault();
+                            setTextPreview({ anchor: event.currentTarget, sourceId: source.sourceNodeId });
+                          }
+                        }}
+                      >
+                        {source.availability === 'unavailable' ? (
+                          <span className="wf-slot-well__placeholder wf-slot-well__placeholder--broken">
+                            <ImageIcon size={18} aria-hidden="true" />
+                          </span>
+                        ) : source.availability === 'waiting' ? (
+                          <span className="wf-slot-well__placeholder wf-slot-well__placeholder--loading">
+                            <Loader2 size={18} className="wf-slot-well__spin" aria-hidden="true" />
+                          </span>
+                        ) : (
+                          <span className="wf-slot-well__tile wf-slot-well__tile--text">
+                            <FileText size={16} strokeWidth={1.85} aria-hidden="true" />
+                            <span className="wf-slot-well__tile-name">{displayName}</span>
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          className="wf-slot-well__clear nodrag"
+                          title={t('mention.unbind')}
+                          aria-label={t('mention.unbind')}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleClearTextSource(source.sourceNodeId);
+                          }}
+                        >
+                          <X size={10} aria-hidden="true" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {hasSlots && (
+                <SlotWells
+                  layout={displayedSlotLayout}
+                  bindings={slotBindings}
+                  records={assignment.records}
+                  onSetUse={currentInputs ? handleSetUse : undefined}
+                  conflicts={slotConflicts}
+                  upstreams={upstreams}
+                  onPickSlot={handlePickSlot}
+                  onSwapSlots={handleSwapSlots}
+                  onSwapOrderedSlot={handleSwapOrderedSlot}
+                  onClearOccupant={handleClearOccupant}
+                  onInsertToken={handleInsertToken}
+                  mediaSlotOrdinals={mediaSlotOrdinals}
+                />
+              )}
+            </div>
+          ) : null}
         </div>
 
         <PromptTokenEditor

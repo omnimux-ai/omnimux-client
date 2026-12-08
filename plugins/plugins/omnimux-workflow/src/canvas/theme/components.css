@@ -1603,18 +1603,32 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-gsc__loading-overlay {
 
 .wf-config-panel__prompt-header {
   display: flex;
-  align-items: center;
-  justify-content: flex-start;
+  flex-direction: column;
+  align-items: stretch;
   gap: 8px;
-  /* 卡槽行与 Prompt 文案：单一间距源，避免再叠 input 上 padding */
+  /* 头部区块与 Prompt 文案：单一间距源，避免再叠 input 上 padding */
   margin-bottom: 8px;
-  min-height: 44px;
 }
 
 .wf-config-panel__prompt-header--empty-slots {
-  min-height: 24px;
   margin-bottom: 4px;
-  justify-content: flex-end;
+}
+
+.wf-config-panel__prompt-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  min-height: 28px;
+}
+
+.wf-config-panel__slot-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 44px;
 }
 
 /* ==================== Feed-Slot 卡槽（T03 SlotWells / Issue #737 对齐图 2） ==================== */
@@ -1625,8 +1639,7 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-gsc__loading-overlay {
   gap: 8px;
 }
 
-.wf-config-panel__prompt-header { flex-wrap: wrap; }
-.wf-config-panel__prompt-header > .wf-slot-wells { flex-wrap: wrap; max-width: 100%; }
+.wf-config-panel__slot-row > .wf-slot-wells { flex-wrap: wrap; max-width: 100%; }
 /* Issue #27 — JSON document input card in the prompt header. */
 .wf-document-input {
   box-sizing: border-box;
@@ -2215,6 +2228,7 @@ button.wf-slot-well.wf-slot-well--append:hover {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  margin-left: auto;
   transition: color 150ms ease, background 150ms ease;
 }
 
@@ -8543,8 +8557,10 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-edge-disconnect__button:focus-visib
 .wf-config-panel__prompt-header-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
+  flex-wrap: wrap;
   gap: 6px;
-  margin-left: auto;
+  min-width: 0;
 }
 
 /* 非破坏性降级/超限警示徽标（黄色） */
@@ -11289,9 +11305,9 @@ body:has(.wf-voice-picker-modal) > .wf-custom-select-dropdown .wf-custom-select-
 /* ==================== PR 2: Canvas Click-to-Pick Reference Mode & Prompt Preset Library (UI Alignment) ==================== */
 
 .wf-config-panel__header-chip {
-  height: 24px;
-  padding: 0 8px;
-  border-radius: 6px;
+  height: 28px;
+  padding: 0 10px 0 8px;
+  border-radius: 8px;
   border: none;
   background: var(--dsw-alias-interactive-bg-hover, var(--wb-dock-item-hover));
   color: var(--dsw-alias-label-secondary, var(--wb-text-secondary));
@@ -11299,7 +11315,7 @@ body:has(.wf-voice-picker-modal) > .wf-custom-select-dropdown .wf-custom-select-
   line-height: 1;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   white-space: nowrap;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;

@@ -241,3 +241,19 @@ test('automatic model adaptation hint stays out of the DOM (Epic #63)', () => {
   assert.doesNotMatch(html,/wf-model-adaptation/);
   assert.doesNotMatch(html,/已切换至 Gemini 3.8 Flash，以处理视频输入/);
 });
+
+test('top prompt toolbar renders above slot row with new labels and omits slot row when empty (#799)', () => {
+  const imageHtml = render(node('image', { prompt: 'Draw' }), fixture('image'));
+  const toolbarIdx = imageHtml.indexOf('data-testid="wf-prompt-toolbar"');
+  const slotRowIdx = imageHtml.indexOf('data-testid="wf-prompt-slot-row"');
+  const wellsIdx = imageHtml.indexOf('data-testid="wf-slot-wells"');
+  assert.ok(toolbarIdx !== -1 && slotRowIdx !== -1 && wellsIdx !== -1);
+  assert.ok(toolbarIdx < slotRowIdx && slotRowIdx < wellsIdx, 'toolbar must render strictly before slot row and SlotWells');
+  assert.match(imageHtml, />画布参考<\/span>/);
+  assert.match(imageHtml, />预设提示词<\/span>/);
+
+  const emptyTextHtml = render(node('text', { prompt: '' }), fixture('text', false));
+  assert.match(emptyTextHtml, /data-testid="wf-prompt-toolbar"/);
+  assert.match(emptyTextHtml, />预设提示词<\/span>/);
+  assert.doesNotMatch(emptyTextHtml, /data-testid="wf-prompt-slot-row"/);
+});

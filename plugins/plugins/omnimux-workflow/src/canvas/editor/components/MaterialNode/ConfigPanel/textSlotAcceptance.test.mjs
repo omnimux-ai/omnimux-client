@@ -356,20 +356,22 @@ describe('场景 2 验收：纯文本模型卡槽不展示（none 预设），�
   });
 
   it('TC-T02-03: CSS 规范核查：empty-slots 自适应高度 24px，消除 44px 强制留白', () => {
-    // 默认 prompt-header 高度为 44px
-    assert.match(themeCss, /\.wf-config-panel__prompt-header\s*\{[\s\S]*?min-height:\s*44px;/);
-    // empty-slots 覆盖为 24px，紧凑对齐
-    assert.match(themeCss, /\.wf-config-panel__prompt-header--empty-slots\s*\{[\s\S]*?min-height:\s*24px;/);
+    // 头部容器采用纵向两层结构，默认底距 8px，empty-slots 收紧底距至 4px
+    assert.match(themeCss, /\.wf-config-panel__prompt-header\s*\{[\s\S]*?flex-direction:\s*column;/);
+    assert.match(themeCss, /\.wf-config-panel__prompt-header\s*\{[\s\S]*?margin-bottom:\s*8px;/);
     assert.match(themeCss, /\.wf-config-panel__prompt-header--empty-slots\s*\{[\s\S]*?margin-bottom:\s*4px;/);
-    assert.match(themeCss, /\.wf-config-panel__prompt-header--empty-slots\s*\{[\s\S]*?justify-content:\s*flex-end;/);
+    // 顶栏工具条高度 28px，卡槽行仅在有输入时渲染（min-height: 44px）
+    assert.match(themeCss, /\.wf-config-panel__prompt-toolbar\s*\{[\s\S]*?min-height:\s*28px;/);
+    assert.match(themeCss, /\.wf-config-panel__slot-row\s*\{[\s\S]*?min-height:\s*44px;/);
   });
 
   it('TC-T02-04: CSS 规范核查：prompt-header 靠左对齐且具备 8px gap，操作区 margin-left: auto 吸附右侧 (Issue #2651)', () => {
-    // 默认 prompt-header 靠左流式排布，消除多卡槽间距被推到 50% 居中问题
-    assert.match(themeCss, /\.wf-config-panel__prompt-header\s*\{[^}]*justify-content:\s*flex-start;[^}]*\}/);
-    assert.match(themeCss, /\.wf-config-panel__prompt-header\s*\{[^}]*gap:\s*8px;[^}]*\}/);
-    // 右侧操作区 margin-left: auto 保证展开/收起按钮始终吸附在最右端
-    assert.match(themeCss, /\.wf-config-panel__prompt-header-actions\s*\{[^}]*margin-left:\s*auto;[^}]*\}/);
+    // 卡槽行靠左流式排布，消除多卡槽间距被推到 50% 居中问题
+    assert.match(themeCss, /\.wf-config-panel__slot-row\s*\{[^}]*justify-content:\s*flex-start;[^}]*\}/);
+    assert.match(themeCss, /\.wf-config-panel__slot-row\s*\{[^}]*gap:\s*8px;[^}]*\}/);
+    // 动作胶囊在顶栏左排，展开按钮通过 margin-left: auto 始终吸附最右端
+    assert.match(themeCss, /\.wf-config-panel__prompt-header-actions\s*\{[^}]*justify-content:\s*flex-start;[^}]*\}/);
+    assert.match(themeCss, /\.wf-config-panel__expand-btn\s*\{[\s\S]*?margin-left:\s*auto;/);
   });
 });
 
