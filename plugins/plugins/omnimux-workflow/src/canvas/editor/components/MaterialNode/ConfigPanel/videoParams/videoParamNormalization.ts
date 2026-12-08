@@ -253,6 +253,23 @@ function normalizeAspectRatio(
   }
 }
 
+function defaultNumericDuration(definition: NonNullable<ModelParameterSchema['duration']>): number | undefined {
+  if (typeof definition.defaultValue === 'number' && durationIsValid(definition.defaultValue, definition)) {
+    return definition.defaultValue;
+  }
+  if (definition.range && typeof definition.range.min === 'number' && durationIsValid(definition.range.min, definition)) {
+    return definition.range.min;
+  }
+  const validOptions = (definition.options ?? [])
+    .map((option) => option?.value)
+    .filter((value): value is number => typeof value === 'number' && Number.isFinite(value) && durationIsValid(value, definition));
+  if (validOptions.length > 0) {
+    const positives = validOptions.filter((value) => value > 0);
+    return positives.length > 0 ? Math.min(...positives) : Math.min(...validOptions);
+  }
+  return undefined;
+}
+
 function normalizeDuration(
   next: AnyRecord,
   schema: ModelParameterSchema,
@@ -266,8 +283,9 @@ function normalizeDuration(
   }
   const raw = next.duration;
   if (raw === undefined || raw === null || raw === '') {
-    if (typeof definition.defaultValue === 'number' && durationIsValid(definition.defaultValue, definition)) {
-      next.duration = definition.defaultValue;
+    const resolvedDefault = defaultNumericDuration(definition);
+    if (resolvedDefault !== undefined) {
+      next.duration = resolvedDefault;
     } else if (isRequired(definition)) {
       delete next.duration;
       blocked.push({ field: 'duration', message: '请设置时长：当前契约没有合法默认值', required: true });

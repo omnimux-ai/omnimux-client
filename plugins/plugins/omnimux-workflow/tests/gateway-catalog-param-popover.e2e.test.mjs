@@ -231,8 +231,16 @@ test('seedance-2-5 gateway effective_video fixture renders real aspect ratio car
     assert.deepEqual(ratioLabels, ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9']);
     const segLabels = [...t2vDom.document.querySelectorAll('.wf-cfg-seg__label')].map((el) => el.textContent?.trim());
     assert.ok(segLabels.includes('720p'), `expected 720p in resolution segment labels, got ${JSON.stringify(segLabels)}`);
-    assert.equal(t2v.effective.blocked?.[0]?.field, 'duration');
-    assert.equal(t2v.effective.blocked?.[0]?.message, '请设置参数「时长」');
+    assert.equal(t2v.effective.duration, 5);
+    assert.equal(t2v.effective.blocked?.[0]?.field, 'aspectRatio');
+    assert.equal(t2v.effective.blocked?.[0]?.message, '请设置参数「比例」');
+    const slider = t2vDom.document.querySelector('input[type="range"][min="5"][max="30"]');
+    assert.ok(slider, 'duration range slider must render immediately at default minimum');
+    assert.equal(slider.getAttribute('value'), '5');
+    assert.equal([...t2vDom.document.querySelectorAll('button')].some((btn) => btn.textContent?.includes('设为')), false);
+    const resBtn = [...t2vDom.document.querySelectorAll('button[role="radio"]')].find((btn) => btn.textContent?.trim() === '720p');
+    assert.ok(resBtn?.classList.contains('wf-cfg-seg__item--readonly'));
+    assert.equal(resBtn.hasAttribute('disabled'), false);
   } finally {
     t2vDom.cleanup();
   }
@@ -404,13 +412,14 @@ test('sibling constraints and guards preserve fixed-range labels and localize mi
 
   // 2. Both executionReadiness and seam submitGuard must emit localized parameter names.
   assert.equal(ui.formatRequiredParameterLabel('duration'), '时长');
+  assert.equal(ui.formatRequiredParameterLabel('aspectRatio'), '比例');
   const routing = {
     channelGroupId: 'seedance-2-5-720p',
     allowedGroups: ['seedance-2-5-720p'],
     sourceType: 'official',
     effectiveVideoVersion: seedance.effectiveVideoVersion,
   };
-  const missingDurationNode = {
+  const defaultedDurationNode = {
     id: 'video-node-1',
     type: 'material',
     data: {
@@ -426,13 +435,45 @@ test('sibling constraints and guards preserve fixed-range labels and localize mi
       },
     },
   };
-  const readinessFailure = ui.findExecutionReadinessFailure(
-    [missingDurationNode],
+  assert.equal(
+    ui.findExecutionReadinessFailure([defaultedDurationNode], catalog, { nodes: [defaultedDurationNode], edges: [] }),
+    null,
+    'omitted range duration defaults to minimum 5 and passes readiness',
+  );
+  const submittedWithMinDuration = ui.resolveCanvasSubmission(
+    {
+      model: 'seedance-2-5',
+      capability: 'video',
+      operation: 'text_to_video',
+      routing,
+      allowedGroups: ['seedance-2-5-720p'],
+      aspectRatio: '16:9',
+      resolution: '720p',
+      prompt: 'A quiet harbor at sunrise',
+    },
     catalog,
-    { nodes: [missingDurationNode], edges: [] },
+  );
+  assert.equal(submittedWithMinDuration.duration, 5);
+
+  const missingAspectRatioNode = {
+    ...defaultedDurationNode,
+    data: {
+      ...defaultedDurationNode.data,
+      params: {
+        model: 'seedance-2-5',
+        routing,
+        operation: 'text_to_video',
+        resolution: '720p',
+      },
+    },
+  };
+  const readinessFailure = ui.findExecutionReadinessFailure(
+    [missingAspectRatioNode],
+    catalog,
+    { nodes: [missingAspectRatioNode], edges: [] },
   );
   assert.equal(readinessFailure?.reasonCode, 'parameter_required');
-  assert.equal(readinessFailure?.message, '请设置参数「时长」');
+  assert.equal(readinessFailure?.message, '请设置参数「比例」');
 
   assert.throws(
     () => ui.resolveCanvasSubmission(
@@ -442,13 +483,12 @@ test('sibling constraints and guards preserve fixed-range labels and localize mi
         operation: 'text_to_video',
         routing,
         allowedGroups: ['seedance-2-5-720p'],
-        aspectRatio: '16:9',
         resolution: '720p',
         prompt: 'A quiet harbor at sunrise',
       },
       catalog,
     ),
-    { code: 'parameter_required', message: /请设置参数「时长」/ },
+    { code: 'parameter_required', message: /请设置参数「比例」/ },
   );
 });
 
@@ -478,14 +518,14 @@ test('unset multi-mode group avoids fake mode summary/controls and preserves val
   const previousFromMuse = {
     model: 'muse-video',
     operation: 'text_to_video',
-    duration: 5,
+    duration: 10,
     aspectRatio: '16:9',
     routing: { allowedGroups: ['pool'] },
   };
   const switched = ui.transitionEffectiveVideoParams(catalog, seedanceGroup, previousFromMuse, routing);
   assert.equal(switched.operation, 'text_to_video', 'valid operation must survive cross-model switch');
   assert.equal(switched.resolution, '720p');
-  assert.equal(switched.duration, undefined, 'previous model duration must reset rather than carry over');
+  assert.equal(switched.duration, 5, 'cross-model switch resets old duration (10) and initializes target minimum (5)');
   assert.equal(switched.aspectRatio, undefined, 'unadvertised aspectRatio default must reset');
 });
 
@@ -718,5 +758,75 @@ test('wan-3.0 document_to_video, webpage_to_video, generate_audio, minimax-h3 di
     assert.ok(flashDom.radioTexts.includes('自动'));
   } finally {
     flashDom.cleanup();
+  }
+});
+
+test('single-option resolution is read-only without disabled greying and seed never receives numeric min default', () => {
+  const payload = {
+    data: [
+      {
+        model_name: 'min-default-seed-check',
+        billing_mode: 'per_second',
+        model_price: 0.1,
+        enable_groups: ['default'],
+        contract: {
+          family: 'video',
+          schemaVersion: '2.0',
+          operations: [{
+            id: 'text_to_video',
+            modeKind: 'text_to_video',
+            gateway_protocol: 'openai_video',
+            executable: true,
+            inputs: [{ slot: 'prompt', type: 'text', required: true }],
+            parameters: [
+              { name: 'duration', type: 'integer', required: true, minimum: 4, maximum: 20, step: 1 },
+              { name: 'resolution', type: 'enum', enum: ['720p'], fixed: '720p' },
+              { name: 'seed', type: 'integer', minimum: 0, maximum: 2147483647, step: 1 },
+            ],
+            output: { type: 'video', formats: ['mp4'] },
+          }],
+        },
+        effective_video: {
+          version: 'v1',
+          groups: {
+            default: [{
+              id: 'text_to_video',
+              modeKind: 'text_to_video',
+              gateway_protocol: 'openai_video',
+              executable: true,
+              inputs: [{ slot: 'prompt', type: 'text', required: true }],
+              parameters: [
+                { name: 'duration', type: 'integer', required: true, minimum: 4, maximum: 20, step: 1 },
+                { name: 'resolution', type: 'enum', enum: ['720p'], fixed: '720p' },
+                { name: 'seed', type: 'integer', minimum: 0, maximum: 2147483647, step: 1 },
+              ],
+              output: { type: 'video', formats: ['mp4'] },
+            }],
+          },
+        },
+      },
+    ],
+    usable_group: { default: '标准档' },
+    group_ratio: { default: 1 },
+  };
+  const { snapshot } = normalizePricingPayload(payload);
+  const catalog = buildModelCatalog({ snapshot, env: {} });
+  const routing = { channelGroupId: 'default', allowedGroups: ['default'], sourceType: 'official' };
+  const rendered = renderVideoPopover(catalog, 'min-default-seed-check', routing, 'text_to_video');
+  assert.equal(rendered.effective.duration, 4);
+  assert.equal(rendered.effective.seed, undefined);
+  assert.equal(ui.formatVideoSummary(rendered.effective).durationText, '4s');
+  const dom = parseHtml(rendered.html);
+  try {
+    const resBtn = [...dom.document.querySelectorAll('button[role="radio"]')].find((btn) => btn.textContent?.trim() === '720p');
+    assert.ok(resBtn, '720p radio must render');
+    assert.equal(resBtn.hasAttribute('disabled'), false, 'single-option resolution must not use disabled grey state');
+    assert.equal(resBtn.getAttribute('aria-readonly'), 'true');
+    assert.ok(resBtn.classList.contains('wf-cfg-seg__item--readonly'));
+    const slider = dom.document.querySelector('input[type="range"][min="4"][max="20"]');
+    assert.ok(slider && slider.getAttribute('value') === '4');
+    assert.equal([...dom.document.querySelectorAll('button')].some((b) => b.textContent?.includes('设为')), false);
+  } finally {
+    dom.cleanup();
   }
 });

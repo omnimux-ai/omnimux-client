@@ -2,6 +2,7 @@ import type { CapabilityCatalog } from '../../shared/api.ts';
 import { buildContractView, buildUpstreamFingerprint, matchOperationInputs, operationAcceptsText, resolveModelView } from '../../shared/validation/compatKernel.ts';
 import { buildEffectiveOpsUiState } from '../../shared/validation/operationUi.ts';
 import {
+  applyEffectiveVideoDefaults,
   formatRequiredParameterLabel,
   narrowCatalogByRouting,
   requiredEffectiveVideoParameter,
@@ -70,7 +71,8 @@ export function resolveCanvasSubmission(req: SubmitRequest, inputCatalog: Capabi
   const params = { ...req };
   const variant = managed?.group ? resolveEffectiveVideoOperation(managed.group, req.operation, params) : undefined;
   if (managed && !variant) throw new SeamGatewayError('operation-not-allowed', '当前线路不支持所选生成方式或参数，请重新选择');
-  const required = variant && requiredEffectiveVideoParameter(variant, params);
+  const defaultedParams = variant ? applyEffectiveVideoDefaults(variant, params) : params;
+  const required = variant && requiredEffectiveVideoParameter(variant, defaultedParams);
   if (required) throw new SeamGatewayError('parameter_required', `请设置参数「${formatRequiredParameterLabel(required)}」`);
   const catalog = managed ? narrowCatalogByRouting(inputCatalog, modelId, req, { ...params, operation: variant?.id }) ?? inputCatalog : inputCatalog;
   const model = submissionModel(req, catalog);
@@ -115,7 +117,7 @@ export function resolveCanvasSubmission(req: SubmitRequest, inputCatalog: Capabi
   }
   const trackReference = req.audioTrack && references.find((ref) => ref.pathOrUrl === req.audioTrack!.pathOrUrl
     && ref.role === req.audioTrack!.role && ref.targetSlot === req.audioTrack!.targetSlot);
-  const resolved = { ...req, model: model.id,
+  const resolved: SubmitRequest = { ...(defaultedParams as SubmitRequest), model: model.id,
     ...(managed?.group && variant ? {
       operation: variant.id,
       allowedGroups: [managed.group.wireGroup ?? managed.group.id],

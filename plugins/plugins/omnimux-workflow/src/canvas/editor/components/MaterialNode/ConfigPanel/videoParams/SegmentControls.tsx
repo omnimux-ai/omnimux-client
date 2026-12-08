@@ -133,7 +133,7 @@ export function ResolutionSegment({
   const segOptions: Array<CfgSegmentOption<string>> = options.map((opt) => ({
     value: opt.value,
     label: opt.label,
-    disabled: singleReadOnly,
+    readOnly: singleReadOnly,
     title: singleReadOnly ? '当前模型仅支持此分辨率' : undefined,
   }));
 

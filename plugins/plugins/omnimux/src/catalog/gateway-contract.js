@@ -169,6 +169,15 @@ function formatOptionLabel(name, value) {
   return String(value)
 }
 
+/** Default numeric enum/range parameters to their positive minimum when undeclared (never guess seed). */
+function numericMinDefault(name, values) {
+  if (name === 'seed') return undefined
+  const nums = values.filter((value) => typeof value === 'number' && Number.isFinite(value))
+  if (nums.length === 0) return undefined
+  const positives = nums.filter((value) => value > 0)
+  return positives.length > 0 ? Math.min(...positives) : Math.min(...nums)
+}
+
 /**
  * One gateway parameter's local definition. The gateway uses an array of
  * declarative entries; local contracts use a keyed definition object.
@@ -221,6 +230,10 @@ function toLocalParameter(parameter, effective = false) {
     definition.options = normalizedValues.map((value) => ({ value, label: formatOptionLabel(name, value) }))
     if (parameter.default !== undefined) definition.defaultValue = normalizeEnumValue(parameter.default)
     else if (normalizedValues.length === 1) definition.defaultValue = normalizedValues[0]
+    else if (name !== 'seed' && normalizedValues.every((value) => typeof value === 'number' && Number.isFinite(value))) {
+      const minDefault = numericMinDefault(name, normalizedValues)
+      if (minDefault !== undefined) definition.defaultValue = minDefault
+    }
     if (name === 'resolution') definition.caseInsensitive = true
     return { name, definition }
   }
@@ -234,7 +247,16 @@ function toLocalParameter(parameter, effective = false) {
     if (effective && Array.isArray(parameter.enum) && parameter.enum.length > 0) {
       definition.options = parameter.enum.map((value) => ({ value, label: formatOptionLabel(name, value) }))
       if (parameter.enum.length === 1) definition.defaultValue = parameter.enum[0]
-    } else if (Object.keys(range).length > 0) definition.range = range
+      else if (name !== 'seed') {
+        const minDefault = numericMinDefault(name, parameter.enum)
+        if (minDefault !== undefined) definition.defaultValue = minDefault
+      }
+    } else if (Object.keys(range).length > 0) {
+      definition.range = range
+      if (name !== 'seed' && typeof range.min === 'number' && Number.isFinite(range.min)) {
+        definition.defaultValue = range.min
+      }
+    }
     if (parameter.default !== undefined) definition.defaultValue = parameter.default
     return { name, definition }
   }

@@ -170,10 +170,47 @@ function formatConstraintOptionLabel(field: string, value: unknown): string {
   return String(value);
 }
 
+/** Resolve declared default, sole option, or positive minimum numeric default (never guessing seed or string enums). */
+export function resolveEffectiveParameterDefault(key: string, definition: AnyRecord | null | undefined): unknown {
+  if (!definition || definition.supported === false) return undefined;
+  if (hasValue(definition.defaultValue)) return definition.defaultValue;
+  const options = Array.isArray(definition.options) ? definition.options : [];
+  const range = asRecord(definition.range);
+  if (options.length === 1 && !range) return valueOf(options[0]);
+  if (key !== 'seed') {
+    if (range && typeof range.min === 'number' && Number.isFinite(range.min)) return range.min;
+    if (options.length > 0) {
+      const values = options.map(valueOf);
+      if (values.every((value): value is number => typeof value === 'number' && Number.isFinite(value))) {
+        const positives = values.filter((value) => value > 0);
+        return positives.length > 0 ? Math.min(...positives) : Math.min(...values);
+      }
+    }
+  }
+  return undefined;
+}
+
+/** Return params with missing numeric/single-option contract defaults materialized. */
+export function applyEffectiveVideoDefaults(variant: OperationContractDto | undefined, params: AnyRecord): AnyRecord {
+  if (!variant?.parameters) return { ...params };
+  const next: AnyRecord = { ...params };
+  for (const [key, value] of Object.entries(variant.parameters)) {
+    if (hasValue(next[key])) continue;
+    const definition = asRecord(value);
+    const candidate = resolveEffectiveParameterDefault(key, definition);
+    if (hasValue(candidate) && !findDeclaredParameterFailure({ [key]: candidate }, { [key]: definition }, undefined)) {
+      next[key] = candidate;
+    }
+  }
+  return next;
+}
+
 export function requiredEffectiveVideoParameter(variant: OperationContractDto, params: AnyRecord): string | undefined {
   return Object.entries(variant.parameters ?? {}).find(([key, value]) => {
     const definition = asRecord(value);
-    return definition?.required === true && !hasValue(params[key]);
+    return definition?.required === true
+      && !hasValue(params[key])
+      && !hasValue(resolveEffectiveParameterDefault(key, definition));
   })?.[0];
 }
 
@@ -214,14 +251,10 @@ export function transitionEffectiveVideoParams(
   for (const [key, value] of Object.entries(variant.parameters ?? {})) {
     const definition = asRecord(value);
     if (!definition || definition.supported === false) continue;
-    const options = Array.isArray(definition.options) ? definition.options : [];
-    const range = asRecord(definition.range);
-    const singleOption = options.length === 1 && !range ? valueOf(options[0]) : undefined;
-    const fixedRange = range && options.length === 0 && typeof range.min === 'number' && range.max === range.min
-      ? range.min : undefined;
+    const fallbackDefault = resolveEffectiveParameterDefault(key, definition);
     const oldValue = key === edit?.key ? edit.value : oldValues[key];
     const candidate = hasValue(oldValue) && !findDeclaredParameterFailure({ [key]: oldValue }, { [key]: definition }, undefined)
-      ? oldValue : definition.defaultValue ?? singleOption ?? fixedRange;
+      ? oldValue : fallbackDefault;
     if (hasValue(candidate) && !findDeclaredParameterFailure({ [key]: candidate }, { [key]: definition }, undefined)) next[key] = candidate;
   }
   for (const key of effectiveVideoAssetFields(variant)) {

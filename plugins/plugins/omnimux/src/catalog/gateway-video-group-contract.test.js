@@ -136,8 +136,12 @@ test('the gateway-generated examples retain whole group variants and required pa
     const item = buildModelCatalog({ snapshot, env: {} }).video.find((row) => row.id === model)
     assert.equal(item.selectable, true)
     assert.deepEqual(item.channelGroups.map((group) => group.id), ['default', 'narrow'])
+    const firstFrame = item.channelGroups[0].effectiveOperations.find((op) => op.id === 'first_frame')
+    assert.equal(firstFrame.parameters.duration.defaultValue, 4)
     const request = { model, group: 'default', operation: 'first_frame' }
-    assert.match(validate(snapshot, request).message, /请设置参数「时长」/)
+    const defaulted = validate(snapshot, request)
+    assert.equal(defaulted.ok, true, defaulted.message)
+    assert.equal(defaulted.vendorPayload.duration, 4)
     assert.match(validate(snapshot, { ...request, duration: 7 }).message, /duration.*outside/)
     assert.equal(validate(snapshot, { ...request, group: 'fixture-hidden', duration: 5 }).ok, false)
     const accepted = validate(snapshot, { ...request, duration: 5 })
@@ -164,9 +168,23 @@ test('deferring a managed visual prompt keeps required parameters, media and ups
   const snapshot = await mixedProtocolSnapshot()
   const request = { model: MODEL_MIXED, group: 'default', operation: 'first_frame', prompt: '' }
   const options = { deferVisualPrompt: true }
-  assert.equal(validate(snapshot, request, options).details.field, 'duration')
-  assert.equal(validate(snapshot, { ...request, duration: 5, assets: [] }, options).code, 'min_unsatisfied')
+  const defaultedPlan = validate(snapshot, request, options)
+  assert.equal(defaultedPlan.ok, true, defaultedPlan.message)
+  assert.equal(defaultedPlan.vendorPayload.duration, 4)
+  assert.equal(validate(snapshot, { ...request, assets: [] }, options).code, 'min_unsatisfied')
   assert.equal(validate(snapshot, { ...request, duration: 5 }, options).ok, true)
+
+  const requiredRatio = groupedResponse()
+  const [reqOp] = requiredRatio.data[0].effective_video.groups.premium
+  reqOp.parameters = [
+    { name: 'duration', type: 'integer', required: true, minimum: 5, maximum: 12, step: 1 },
+    { name: 'aspect_ratio', type: 'enum', required: true, enum: ['16:9', '9:16'] },
+  ]
+  requiredRatio.data[0].effective_video.groups.premium = [reqOp]
+  const missingRatio = validate(snapshotOf(requiredRatio), { prompt: '' }, options)
+  assert.equal(missingRatio.ok, false)
+  assert.equal(missingRatio.details.field, 'aspectRatio')
+  assert.match(missingRatio.message, /请设置参数「比例」/)
 
   const upstreamOnly = groupedResponse()
   const [firstFrame] = upstreamOnly.data[0].effective_video.groups.premium
@@ -1156,4 +1174,85 @@ test('wan-3.0 effective_video canonicalizes file/url document slots while preser
   })
   assert.equal(webPlan.ok, true, webPlan.message)
   assert.equal(webPlan.vendorPayload.link_url, 'https://media.example.test/page')
+})
+
+test('undeclared numeric range/enum parameters default to positive minimum, respect explicit default, and leave seed unset', () => {
+  const payload = groupedResponse()
+  const [row] = payload.data
+  const opBase = row.effective_video.groups.premium[0]
+  row.effective_video.groups.premium = [
+    {
+      ...opBase,
+      id: 'text_to_video',
+      modeKind: 'text_to_video',
+      inputs: [{ type: 'text', slot: 'prompt', required: true }],
+      parameters: [
+        { name: 'duration', type: 'integer', required: true, minimum: 5, maximum: 30, step: 1 },
+        { name: 'aspect_ratio', type: 'enum', required: true, enum: ['16:9', '9:16'] },
+        { name: 'seed', type: 'integer', minimum: 0, maximum: 2147483647, step: 1 },
+      ],
+    },
+    {
+      ...opBase,
+      id: 'first_frame',
+      modeKind: 'first_frame',
+      parameters: [
+        { name: 'duration', type: 'enum', required: true, enum: [-1, 8, 5] },
+      ],
+    },
+    {
+      ...opBase,
+      id: 'first_last_frame',
+      modeKind: 'first_last_frame',
+      inputs: [
+        { type: 'text', slot: 'prompt', required: true },
+        { type: 'image', slot: 'first_frame', role: 'first_frame', min: 1, max: 1, required: true },
+        { type: 'image', slot: 'last_frame', role: 'last_frame', min: 1, max: 1, required: true },
+      ],
+      parameters: [
+        { name: 'duration', type: 'integer', required: true, minimum: 5, maximum: 15, step: 1, default: 10 },
+      ],
+    },
+  ]
+  row.contract.operations[0].parameters = [
+    ...(row.contract.operations[0].parameters ?? []),
+    { name: 'seed', type: 'integer', minimum: 0, maximum: 2147483647, step: 1 },
+  ]
+  const snapshot = snapshotOf(payload)
+  const catalog = buildModelCatalog({ snapshot, env: {} })
+  const contractModel = catalog.models.find((m) => m.id === MODEL)
+  assert.deepEqual(contractModel.operations[0].parameters.seed, { type: 'integer', range: { min: 0, max: 2147483647, step: 1 } })
+  const premium = catalog.video.find((m) => m.id === MODEL).channelGroups.find((g) => g.id === 'premium')
+  const t2v = premium.effectiveOperations.find((o) => o.id === 'text_to_video')
+  const ff = premium.effectiveOperations.find((o) => o.id === 'first_frame')
+  const flf = premium.effectiveOperations.find((o) => o.id === 'first_last_frame')
+
+  assert.equal(t2v.parameters.duration.defaultValue, 5)
+  assert.equal(t2v.parameters.aspectRatio.defaultValue, undefined)
+  assert.equal(contractModel.operations[0].parameters.seed.defaultValue, undefined)
+  assert.equal(ff.parameters.duration.defaultValue, 5)
+  assert.equal(flf.parameters.duration.defaultValue, 10)
+
+  const missingRatio = validate(snapshot, { group: 'premium', operation: 'text_to_video', assets: [] })
+  assert.equal(missingRatio.ok, false)
+  assert.equal(missingRatio.details?.field, 'aspectRatio')
+  assert.match(missingRatio.message, /请设置参数「比例」/)
+
+  const t2vOk = validate(snapshot, { group: 'premium', operation: 'text_to_video', aspectRatio: '16:9', assets: [] })
+  assert.equal(t2vOk.ok, true, t2vOk.message)
+  assert.equal(t2vOk.vendorPayload.duration, 5)
+  assert.equal(Object.hasOwn(t2vOk.vendorPayload, 'seed'), false)
+
+  assert.equal(validate(snapshot, { group: 'premium', operation: 'text_to_video', aspectRatio: '16:9', duration: 99, assets: [] }).ok, false)
+
+  const flfOk = validate(snapshot, {
+    group: 'premium',
+    operation: 'first_last_frame',
+    assets: [
+      { type: 'image', role: 'first_frame', mime: 'image/png', pathOrUrl: FIRST_FRAME },
+      { type: 'image', role: 'last_frame', mime: 'image/png', pathOrUrl: FIRST_FRAME },
+    ],
+  })
+  assert.equal(flfOk.ok, true, flfOk.message)
+  assert.equal(flfOk.vendorPayload.duration, 10)
 })
