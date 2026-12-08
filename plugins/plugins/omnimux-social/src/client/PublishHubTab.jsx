@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Badge,
   Button,
+  ConfirmModal,
   DropdownSelect,
   EmptyState,
   FilterBar,
@@ -9,6 +11,7 @@ import {
   InputField,
   ModalDialog,
   SearchField,
+  Tabs,
 } from 'dsh-ui-kit'
 import { api } from './api.js'
 import { resolvePlatformInfo, SOCIAL_PLATFORMS } from './platforms.js'
@@ -20,6 +23,8 @@ import { PublishComposer } from './PublishComposer.jsx'
 import {
   buildSubmissionGroups,
   createEmptyBatchDraft,
+  isPublishDraftDirty,
+  reconcileDraftForAccounts,
   resolveAccountEffectiveDraft,
   resolveBatchCapabilities,
   validateAccountDraft,
@@ -31,6 +36,12 @@ const VISIBILITY_LABEL_KEY = {
   friends: 'pubVisFriends',
   private: 'pubVisPrivate',
   unlisted: 'pubVisUnlisted',
+}
+
+const MODE_LABEL_KEY = {
+  video: 'pubModeVideo',
+  image: 'pubModeImage',
+  text: 'pubModeText',
 }
 
 function resolveInitialPlatform(accounts = []) {
@@ -46,7 +57,11 @@ export function PublishHubTab({
   t,
   notify,
   reloadAll,
+  active = true,
+  stageVisible = true,
+  onDirtyChange,
 }) {
+  const effectiveActive = Boolean(active && stageVisible)
   const [subTab, setSubTab] = useState(() => (publishRecords.length > 0 ? 'records' : 'compose'))
   const [search, setSearch] = useState('')
   const [platformFilter, setPlatformFilter] = useState('all')
@@ -57,19 +72,30 @@ export function PublishHubTab({
   const [batchDraft, setBatchDraft] = useState(() => createEmptyBatchDraft(resolveInitialPlatform(accounts)))
   const [accountOverrides, setAccountOverrides] = useState({})
   const [accountDrawerOpen, setAccountDrawerOpen] = useState(false)
+  const [editingRecordId, setEditingRecordId] = useState(null)
+  const [initialEditSnapshot, setInitialEditSnapshot] = useState(null)
 
   const [uploadingMedia, setUploadingMedia] = useState(false)
   const [busyKey, setBusyKey] = useState(null)
   const [inflightKeys, setInflightKeys] = useState(() => new Set())
+  const [busyRecordIds, setBusyRecordIds] = useState(() => new Set())
+  const [busyTaskIds, setBusyTaskIds] = useState(() => new Set())
 
   const draftEpochRef = useRef(0)
   const hasAutoPromptedRef = useRef(false)
+  const inflightOpKeysRef = useRef(new Set())
+  const busyRecordIdsRef = useRef(new Set())
+  const busyTaskIdsRef = useRef(new Set())
+  const onDirtyChangeRef = useRef(onDirtyChange)
+  onDirtyChangeRef.current = onDirtyChange
 
   const [confirmPublishTarget, setConfirmPublishTarget] = useState(null)
   const [confirmNowTarget, setConfirmNowTarget] = useState(null)
   const [verifyTarget, setVerifyTarget] = useState(null)
   const [verifyReason, setVerifyReason] = useState('')
   const [deleteTargetId, setDeleteTargetId] = useState(null)
+  const [discardConfirmAction, setDiscardConfirmAction] = useState(null)
+  const [syncAllConfirmOpen, setSyncAllConfirmOpen] = useState(false)
   const [selectedRecordId, setSelectedRecordId] = useState(null)
   const [batchMode, setBatchMode] = useState(false)
   const [batchSelectedIds, setBatchSelectedIds] = useState(() => new Set())
@@ -91,37 +117,66 @@ export function PublishHubTab({
     [publishRecords, selectedRecordId],
   )
 
-  useEffect(() => {
-    const validIds = new Set(activeAccounts.map((a) => a.id))
-    setSelectedAccountIds((prev) => {
-      const next = prev.filter((id) => validIds.has(id))
-      return next.length === prev.length ? prev : next
-    })
-    setAccountOverrides((prev) => {
-      let changed = false
-      const next = {}
-      for (const [id, val] of Object.entries(prev)) {
-        if (validIds.has(id)) next[id] = val
-        else changed = true
-      }
-      return changed ? next : prev
-    })
-    setActiveEditorTarget((cur) => (cur !== 'batch' && !validIds.has(cur) ? 'batch' : cur))
-  }, [activeAccounts])
+  const isComposeDirty = useMemo(
+    () => isPublishDraftDirty({
+      batchDraft,
+      accountOverrides,
+      selectedAccountIds,
+      editingRecordId,
+      initialSnapshot: initialEditSnapshot,
+    }),
+    [batchDraft, accountOverrides, selectedAccountIds, editingRecordId, initialEditSnapshot],
+  )
 
   useEffect(() => {
-    if (subTab === 'compose' && selectedAccountIds.length === 0 && activeAccounts.length > 0 && !hasAutoPromptedRef.current) {
-      hasAutoPromptedRef.current = true
-      setAccountDrawerOpen(true)
+    onDirtyChangeRef.current?.(isComposeDirty)
+  }, [isComposeDirty])
+
+  useEffect(() => {
+    if (effectiveActive) return
+    setAccountDrawerOpen(false)
+    setSelectedRecordId(null)
+    setConfirmPublishTarget(null)
+    setConfirmNowTarget(null)
+    setVerifyTarget(null)
+    setDeleteTargetId(null)
+    setBatchDeleteOpen(false)
+    setDiscardConfirmAction(null)
+    setSyncAllConfirmOpen(false)
+  }, [effectiveActive])
+
+  useEffect(() => {
+    const validIds = new Set(activeAccounts.map((a) => a.id))
+    const nextIds = selectedAccountIds.filter((id) => validIds.has(id))
+    const hasStaleSelection = nextIds.length !== selectedAccountIds.length
+    let overridesChanged = false
+    const nextOverrides = {}
+    for (const [id, val] of Object.entries(accountOverrides)) {
+      if (validIds.has(id)) nextOverrides[id] = val
+      else overridesChanged = true
     }
-  }, [subTab, selectedAccountIds.length, activeAccounts.length])
+    if (hasStaleSelection) {
+      const byId = new Map(activeAccounts.map((a) => [a.id, a]))
+      const remainingAccounts = nextIds.map((id) => byId.get(id)).filter(Boolean)
+      const reconciled = reconcileDraftForAccounts(remainingAccounts, batchDraft, nextOverrides)
+      setSelectedAccountIds(nextIds)
+      setBatchDraft(reconciled.batchDraft)
+      setAccountOverrides(reconciled.accountOverrides)
+      setActiveEditorTarget((cur) => (cur !== 'batch' && !validIds.has(cur) ? 'batch' : cur))
+    } else if (overridesChanged) {
+      setAccountOverrides(nextOverrides)
+      setActiveEditorTarget((cur) => (cur !== 'batch' && !validIds.has(cur) ? 'batch' : cur))
+    } else if (activeEditorTarget !== 'batch' && !validIds.has(activeEditorTarget)) {
+      setActiveEditorTarget('batch')
+    }
+  }, [activeAccounts])
 
   const openAccountSelector = () => {
     hasAutoPromptedRef.current = true
     setAccountDrawerOpen(true)
   }
 
-  const handleConfirmAccountSelection = (nextIds) => {
+  const applyAccountSelection = (nextIds, { notifyAdjustment = true } = {}) => {
     const valid = new Set(activeAccounts.map((a) => a.id))
     const cleanedIds = nextIds.filter((id) => valid.has(id))
     if (cleanedIds.length === 0) return
@@ -129,11 +184,11 @@ export function PublishHubTab({
     const byId = new Map(activeAccounts.map((a) => [a.id, a]))
     const nextAccounts = cleanedIds.map((id) => byId.get(id)).filter(Boolean)
 
-    if (selectedAccountIds.length === 0 && batchDraft.mediaItems.length === 0 && !batchDraft.title && !batchDraft.caption) {
+    if (selectedAccountIds.length === 0 && !isComposeDirty && !editingRecordId) {
       const firstAcc = nextAccounts[0]
       if (firstAcc) {
         const cap = getPlatformPublishCapability(firstAcc.platform)
-        const nextBatchCap = resolveBatchCapabilities(nextAccounts, cap.defaultMode)
+        const nextBatchCap = resolveBatchCapabilities(nextAccounts, cap.defaultMode, accountOverrides)
         const clampedVisibility = nextBatchCap.visibilities.includes(cap.visibilities[0])
           ? cap.visibilities[0]
           : (nextBatchCap.visibilities[0] || 'public')
@@ -144,26 +199,36 @@ export function PublishHubTab({
         }))
       }
     } else {
-      setBatchDraft((prev) => {
-        const nextBatchCap = resolveBatchCapabilities(nextAccounts, prev.mode)
-        if (nextBatchCap.visibilities.includes(prev.visibility)) return prev
-        return { ...prev, visibility: nextBatchCap.visibilities[0] || 'public' }
-      })
+      const reconciled = reconcileDraftForAccounts(nextAccounts, batchDraft, accountOverrides)
+      setBatchDraft(reconciled.batchDraft)
+      setAccountOverrides(reconciled.accountOverrides)
+      if (notifyAdjustment && reconciled.adjusted) {
+        notify(t('pubModeAdjustedNotice').replace('{mode}', t(MODE_LABEL_KEY[reconciled.nextMode] || 'pubModeVideo')))
+      }
     }
 
     setSelectedAccountIds(cleanedIds)
     const nextSet = new Set(cleanedIds)
     setActiveEditorTarget((cur) => (cur !== 'batch' && !nextSet.has(cur) ? 'batch' : cur))
-    setAccountOverrides((prev) => {
-      const next = {}
-      for (const [id, ov] of Object.entries(prev)) {
-        if (nextSet.has(id)) next[id] = ov
-      }
-      return next
-    })
     setAccountDrawerOpen(false)
     setSubTab('compose')
   }
+
+  const handleConfirmAccountSelection = (nextIds) => {
+    applyAccountSelection(nextIds, { notifyAdjustment: true })
+  }
+
+  useEffect(() => {
+    if (!effectiveActive) return
+    if (subTab === 'compose' && selectedAccountIds.length === 0 && activeAccounts.length > 0 && !hasAutoPromptedRef.current) {
+      hasAutoPromptedRef.current = true
+      if (activeAccounts.length === 1 && !isComposeDirty && !editingRecordId) {
+        applyAccountSelection([activeAccounts[0].id], { notifyAdjustment: false })
+      } else {
+        setAccountDrawerOpen(true)
+      }
+    }
+  }, [effectiveActive, subTab, selectedAccountIds.length, activeAccounts.length])
 
   const handleRemoveAccount = (accountId) => {
     draftEpochRef.current += 1
@@ -172,17 +237,12 @@ export function PublishHubTab({
     const byId = new Map(activeAccounts.map((a) => [a.id, a]))
     const remainingAccounts = nextIds.map((id) => byId.get(id)).filter(Boolean)
     setSelectedAccountIds(nextIds)
-    setBatchDraft((prev) => {
-      const nextBatchCap = resolveBatchCapabilities(remainingAccounts, prev.mode)
-      if (nextBatchCap.visibilities.includes(prev.visibility)) return prev
-      return { ...prev, visibility: nextBatchCap.visibilities[0] || 'public' }
-    })
-    setAccountOverrides((prev) => {
-      if (!(accountId in prev)) return prev
-      const next = { ...prev }
-      delete next[accountId]
-      return next
-    })
+    const reconciled = reconcileDraftForAccounts(remainingAccounts, batchDraft, accountOverrides)
+    setBatchDraft(reconciled.batchDraft)
+    setAccountOverrides(reconciled.accountOverrides)
+    if (reconciled.adjusted) {
+      notify(t('pubModeAdjustedNotice').replace('{mode}', t(MODE_LABEL_KEY[reconciled.nextMode] || 'pubModeVideo')))
+    }
     setActiveEditorTarget((cur) => (cur === accountId ? 'batch' : cur))
   }
 
@@ -206,7 +266,7 @@ export function PublishHubTab({
           : patch.mediaItems !== undefined
             ? patch.mediaItems
             : prev.mediaItems
-        const nextBatchCap = resolveBatchCapabilities(selectedAccounts, nextMode)
+        const nextBatchCap = resolveBatchCapabilities(selectedAccounts, nextMode, accountOverrides)
         const candidateVisibility = patch.visibility !== undefined ? patch.visibility : prev.visibility
         const nextVisibility = patch.visibility !== undefined
           ? patch.visibility
@@ -414,11 +474,19 @@ export function PublishHubTab({
     { value: 'failed', label: t('pubStageFailed') },
   ]
 
-  const isBatchDeleting = busyKey === 'batch-delete-records'
+  const hasActiveFilters = Boolean(search.trim() || platformFilter !== 'all' || statusFilter !== 'all')
+
+  const clearRecordFilters = () => {
+    setSearch('')
+    setPlatformFilter('all')
+    setStatusFilter('all')
+  }
+
+  const isBatchDeleting = busyKey === 'batch-delete-records' || inflightKeys.has('batch-delete-records')
 
   const selectableRecords = useMemo(
-    () => filteredRecords.filter((rec) => !isRecordDeleteLocked(rec, inflightKeys)),
-    [filteredRecords, inflightKeys],
+    () => filteredRecords.filter((rec) => !isRecordDeleteLocked(rec, inflightKeys, busyRecordIds)),
+    [filteredRecords, inflightKeys, busyRecordIds],
   )
 
   const selectableRecordIdSet = useMemo(
@@ -462,7 +530,7 @@ export function PublishHubTab({
   }, [batchMode, filteredRecords.length, isBatchDeleting])
 
   useEffect(() => {
-    if (!batchMode || batchDeleteOpen || isBatchDeleting) return undefined
+    if (!effectiveActive || !batchMode || batchDeleteOpen || isBatchDeleting) return undefined
     const onKeyDown = (e) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return
       if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return
@@ -482,7 +550,7 @@ export function PublishHubTab({
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [batchMode, batchDeleteOpen, isBatchDeleting])
+  }, [effectiveActive, batchMode, batchDeleteOpen, isBatchDeleting])
 
   const enterBatchMode = () => {
     if (filteredRecords.length === 0) return
@@ -533,64 +601,144 @@ export function PublishHubTab({
     lastCheckedRecordIdRef.current = null
   }
 
-  const handleConfirmBatchDelete = () => {
-    const ids = [...visibleBatchSelectedIds]
-    if (ids.length === 0 || isBatchDeleting) return
-    setBatchDeleteOpen(false)
-    void runOp('batch-delete-records', async () => {
-      const deletedIds = new Set()
-      const failedIds = []
-      let firstErrMsg = ''
-      for (const id of ids) {
-        try {
-          await api.deletePublishRecord(id, true)
-          deletedIds.add(id)
-        } catch (err) {
-          failedIds.push(id)
-          if (!firstErrMsg) {
-            firstErrMsg = err instanceof Error ? err.message : t('errorOperation')
-          }
-        }
-      }
-      if (selectedRecordId && deletedIds.has(selectedRecordId)) {
-        setSelectedRecordId(null)
-      }
-      if (failedIds.length > 0) {
-        setBatchSelectedIds(new Set(failedIds))
-        const msg = deletedIds.size === 0 && firstErrMsg
-          ? firstErrMsg
-          : t('pubBatchDeletePartialErr')
-              .replace('{deleted}', String(deletedIds.size))
-              .replace('{failed}', String(failedIds.length))
-        notify(msg, true)
-      } else {
-        setBatchSelectedIds(new Set())
-        setBatchMode(false)
-        lastCheckedRecordIdRef.current = null
-      }
-    })
+  const reloadAllAfterMutation = async () => {
+    let res = await reloadAll({ silent: true })
+    for (let attempt = 0; attempt < 6 && res === null; attempt += 1) {
+      await new Promise((r) => setTimeout(r, 30))
+      res = await reloadAll({ silent: true })
+    }
+    if (res === null) {
+      await reloadAll()
+    }
   }
 
-  const runOp = async (key, fn) => {
+  const deriveOpLockScope = (key, recordId, taskId) => {
+    let resolvedRecordId = recordId || null
+    let resolvedTaskId = taskId || null
+    if (!resolvedRecordId || !resolvedTaskId) {
+      const parts = String(key || '').split(':')
+      if (parts[0] === 'pre' && parts[1]) {
+        resolvedRecordId = resolvedRecordId || parts[1]
+      } else if (parts[0] === 'delete' && parts[1]) {
+        resolvedRecordId = resolvedRecordId || parts[1]
+      } else if (['publish-now', 'confirm-publish', 'verify'].includes(parts[0]) && parts[1] && parts[1] !== 'create') {
+        resolvedRecordId = resolvedRecordId || parts[1]
+        if (parts[2]) resolvedTaskId = resolvedTaskId || parts[2]
+      } else if (parts[0] && parts[1] && ['pre', 'inject', 'retry', 'open'].includes(parts[2])) {
+        resolvedRecordId = resolvedRecordId || parts[0]
+        resolvedTaskId = resolvedTaskId || parts[1]
+      }
+    }
+    return { recordId: resolvedRecordId, taskId: resolvedTaskId }
+  }
+
+  const runOp = async (key, fn, { recordId = null, taskId = null, onSettledSuccess } = {}) => {
+    const scope = deriveOpLockScope(key, recordId, taskId)
+    if (inflightOpKeysRef.current.has(key)) return false
+    if (scope.taskId && busyTaskIdsRef.current.has(scope.taskId)) return false
+    if (scope.recordId && !scope.taskId && busyRecordIdsRef.current.has(scope.recordId)) return false
+
+    inflightOpKeysRef.current.add(key)
+    if (scope.recordId && !scope.taskId) busyRecordIdsRef.current.add(scope.recordId)
+    if (scope.taskId) busyTaskIdsRef.current.add(scope.taskId)
+
     setBusyKey(key)
     setInflightKeys((prev) => {
       const next = new Set(prev)
       next.add(key)
       return next
     })
+    if (scope.recordId && !scope.taskId) {
+      setBusyRecordIds((prev) => {
+        const next = new Set(prev)
+        next.add(scope.recordId)
+        return next
+      })
+    }
+    if (scope.taskId) {
+      setBusyTaskIds((prev) => {
+        const next = new Set(prev)
+        next.add(scope.taskId)
+        return next
+      })
+    }
+
     try {
       await fn()
-      await reloadAll({ silent: true })
+      await reloadAllAfterMutation()
+      onSettledSuccess?.()
+      return true
     } catch (err) {
       notify(err instanceof Error ? err.message : t('errorOperation'), true)
+      return false
     } finally {
+      inflightOpKeysRef.current.delete(key)
+      if (scope.recordId && !scope.taskId) busyRecordIdsRef.current.delete(scope.recordId)
+      if (scope.taskId) busyTaskIdsRef.current.delete(scope.taskId)
       setBusyKey((cur) => (cur === key ? null : cur))
       setInflightKeys((prev) => {
         const next = new Set(prev)
         next.delete(key)
         return next
       })
+      if (scope.recordId && !scope.taskId) {
+        setBusyRecordIds((prev) => {
+          const next = new Set(prev)
+          next.delete(scope.recordId)
+          return next
+        })
+      }
+      if (scope.taskId) {
+        setBusyTaskIds((prev) => {
+          const next = new Set(prev)
+          next.delete(scope.taskId)
+          return next
+        })
+      }
     }
+  }
+
+  const handleConfirmBatchDelete = () => {
+    const ids = [...visibleBatchSelectedIds]
+    if (ids.length === 0 || isBatchDeleting) return
+    void runOp(
+      'batch-delete-records',
+      async () => {
+        const deletedIds = new Set()
+        const failedIds = []
+        let firstErrMsg = ''
+        for (const id of ids) {
+          try {
+            await api.deletePublishRecord(id, true)
+            deletedIds.add(id)
+          } catch (err) {
+            failedIds.push(id)
+            if (!firstErrMsg) {
+              firstErrMsg = err instanceof Error ? err.message : t('errorOperation')
+            }
+          }
+        }
+        if (selectedRecordId && deletedIds.has(selectedRecordId)) {
+          setSelectedRecordId(null)
+        }
+        if (failedIds.length > 0) {
+          setBatchSelectedIds(new Set(failedIds))
+          const msg = deletedIds.size === 0 && firstErrMsg
+            ? firstErrMsg
+            : t('pubBatchDeletePartialErr')
+                .replace('{deleted}', String(deletedIds.size))
+                .replace('{failed}', String(failedIds.length))
+          notify(msg, true)
+        } else {
+          setBatchSelectedIds(new Set())
+          setBatchMode(false)
+          lastCheckedRecordIdRef.current = null
+        }
+      },
+      {
+        onSettledSuccess: () => setBatchDeleteOpen(false),
+      },
+    )
   }
 
   const resetDraftForm = ({ toRecords = true } = {}) => {
@@ -600,6 +748,8 @@ export function PublishHubTab({
     setAccountOverrides({})
     setActiveEditorTarget('batch')
     setSelectedAccountIds([])
+    setEditingRecordId(null)
+    setInitialEditSnapshot(null)
     if (toRecords && publishRecords.length > 0) {
       setSubTab('records')
     }
@@ -616,25 +766,121 @@ export function PublishHubTab({
     setActiveEditorTarget((cur) => (cur !== 'batch' && succeededIds.has(cur) ? 'batch' : cur))
   }
 
-  const submitGroupsSequentially = async (groups, submitGroupFn, { switchToRecordsImmediately = false } = {}) => {
+  const submitGroupsSequentially = async (groups, submitGroupFn) => {
     const succeededIds = new Set()
-    if (switchToRecordsImmediately) {
-      setSubTab('records')
-    }
+    const prevEditingId = editingRecordId
     try {
       for (const group of groups) {
         await submitGroupFn(group)
         for (const id of group.accountIds) succeededIds.add(id)
       }
-      resetDraftForm({ toRecords: false })
-      setSubTab('records')
+      if (prevEditingId) {
+        try {
+          await api.deletePublishRecord(prevEditingId, true)
+        } catch (delErr) {
+          if (delErr?.code !== 'not-found' && delErr?.status !== 404) {
+            notify(delErr instanceof Error ? delErr.message : t('errorOperation'), true)
+          }
+        }
+      }
     } catch (err) {
       removeCompletedAccountIds(succeededIds)
-      if (switchToRecordsImmediately) {
-        setSubTab('compose')
-      }
       throw err
     }
+  }
+
+  const applyRecordToComposer = (rec, { asEdit = false } = {}) => {
+    if (!rec) return
+    draftEpochRef.current += 1
+    setUploadingMedia(false)
+    const validIds = new Set(activeAccounts.map((a) => a.id))
+    let taskAccountIds = [...new Set((rec.tasks || []).map((tk) => tk.accountId).filter((id) => validIds.has(id)))]
+    if (taskAccountIds.length === 0 && activeAccounts.length === 1) {
+      taskAccountIds = [activeAccounts[0].id]
+    }
+    const byId = new Map(activeAccounts.map((a) => [a.id, a]))
+    const nextAccounts = taskAccountIds.map((id) => byId.get(id)).filter(Boolean)
+
+    const mediaItems = (Array.isArray(rec.media) ? rec.media : []).map((m) => ({
+      ...m,
+      previewUrl: m.previewUrl || (m.sha256 ? api.publishMediaUrl(m.sha256) : ''),
+    }))
+    const inferredMode = rec.mode || (
+      mediaItems.some((m) => isMediaCompatibleWithMode(m, 'video'))
+        ? 'video'
+        : mediaItems.length > 0
+          ? 'image'
+          : 'text'
+    )
+    const rawDraft = {
+      mode: inferredMode,
+      title: String(rec.title || ''),
+      caption: String(rec.caption || ''),
+      tags: Array.isArray(rec.tags) ? [...rec.tags] : [],
+      visibility: rec.visibility || 'public',
+      headless: rec.headless !== false,
+      scheduledAt: rec.scheduledAt || null,
+      mediaItems,
+    }
+    const rawOverrides = {}
+    if (rec.accountOverrides && typeof rec.accountOverrides === 'object') {
+      for (const id of taskAccountIds) {
+        if (rec.accountOverrides[id] && typeof rec.accountOverrides[id] === 'object') {
+          rawOverrides[id] = { ...rec.accountOverrides[id] }
+        }
+      }
+    }
+    const reconciled = nextAccounts.length > 0
+      ? reconcileDraftForAccounts(nextAccounts, rawDraft, rawOverrides)
+      : { batchDraft: rawDraft, accountOverrides: rawOverrides }
+
+    setBatchDraft(reconciled.batchDraft)
+    setAccountOverrides(reconciled.accountOverrides)
+    setSelectedAccountIds(taskAccountIds)
+    setActiveEditorTarget('batch')
+    hasAutoPromptedRef.current = true
+    if (asEdit) {
+      setEditingRecordId(rec.id)
+      setInitialEditSnapshot({
+        batchDraft: reconciled.batchDraft,
+        accountOverrides: reconciled.accountOverrides,
+        selectedAccountIds: taskAccountIds,
+      })
+    } else {
+      setEditingRecordId(null)
+      setInitialEditSnapshot(null)
+    }
+    setSelectedRecordId(null)
+    setSubTab('compose')
+    if (taskAccountIds.length === 0 && activeAccounts.length > 1) {
+      setAccountDrawerOpen(true)
+    }
+  }
+
+  const executeDiscardAction = (action) => {
+    if (!action) return
+    if (action.type === 'cancel') {
+      resetDraftForm({ toRecords: true })
+    } else if (action.type === 'switch_records') {
+      resetDraftForm({ toRecords: false })
+      setSubTab('records')
+    } else if (action.type === 'open_accounts') {
+      resetDraftForm({ toRecords: false })
+      onOpenAccounts?.()
+    } else if (action.type === 'edit') {
+      applyRecordToComposer(action.record, { asEdit: true })
+    } else if (action.type === 'reuse') {
+      applyRecordToComposer(action.record, { asEdit: false })
+    }
+  }
+
+  const requestGuardedAction = (action) => {
+    if (isComposeDirty) {
+      setAccountDrawerOpen(false)
+      setDiscardConfirmAction(action)
+      return
+    }
+    executeDiscardAction(action)
   }
 
   const canCreate = useMemo(() => {
@@ -648,54 +894,88 @@ export function PublishHubTab({
   const handleCreateDraft = async () => {
     const groups = buildSubmissionGroups(selectedAccounts, batchDraft, accountOverrides)
     if (groups.length === 0) return
-    await runOp('create-draft', async () => {
-      await submitGroupsSequentially(
-        groups,
-        (group) => api.createPublishDraft({ ...group.payload, accountIds: group.accountIds }),
-      )
-    })
+    await runOp(
+      'create-draft',
+      async () => {
+        await submitGroupsSequentially(
+          groups,
+          (group) => api.createPublishDraft({ ...group.payload, accountIds: group.accountIds }),
+        )
+      },
+      {
+        onSettledSuccess: () => {
+          resetDraftForm({ toRecords: false })
+          setSubTab('records')
+        },
+      },
+    )
   }
 
   const handleOpenComposeEntry = () => {
-    if (selectedAccountIds.length === 0 && activeAccounts.length > 0) {
-      openAccountSelector()
-      return
+    if (selectedAccountIds.length === 0 && !isComposeDirty && !editingRecordId) {
+      if (activeAccounts.length === 1) {
+        hasAutoPromptedRef.current = true
+        applyAccountSelection([activeAccounts[0].id], { notifyAdjustment: false })
+        return
+      }
+      if (activeAccounts.length > 1) {
+        openAccountSelector()
+        return
+      }
     }
     setSubTab('compose')
   }
 
+  const handleSubTabChange = (nextTab) => {
+    if (nextTab === subTab) return
+    if (nextTab === 'compose') {
+      handleOpenComposeEntry()
+      return
+    }
+    requestGuardedAction({ type: 'switch_records' })
+  }
+
+  const overriddenAccountCount = useMemo(
+    () => Object.keys(accountOverrides || {}).filter((id) => Object.keys(accountOverrides[id] || {}).length > 0).length,
+    [accountOverrides],
+  )
+
+  const handleSyncBatchToAll = () => {
+    if (overriddenAccountCount === 0) return
+    setSyncAllConfirmOpen(true)
+  }
+
+  const isConfirmPublishLoading = Boolean(
+    confirmPublishTarget &&
+    (inflightKeys.has(`confirm-publish:${confirmPublishTarget.recordId}:${confirmPublishTarget.task.id}`) ||
+      (busyKey && busyKey.startsWith('confirm-publish:'))),
+  )
+  const isPublishingNowLoading = Boolean(
+    confirmNowTarget &&
+    (confirmNowTarget.mode === 'create'
+      ? inflightKeys.has('publish-now:create') || busyKey === 'publish-now:create'
+      : inflightKeys.has(`publish-now:${confirmNowTarget.recordId}:${confirmNowTarget.task.id}`) ||
+        (busyKey && busyKey.startsWith('publish-now:'))),
+  )
+  const isDeletingDraftLoading = Boolean(
+    deleteTargetId &&
+    (inflightKeys.has(`delete:${deleteTargetId}`) || busyKey === `delete:${deleteTargetId}`),
+  )
+
   return (
     <>
       <div className="omnimux-social-pub-subbar">
-        <div className="omnimux-social-pub-subtabs" role="tablist" aria-label={t('tabPublish')}>
-          <Button
-            variant="ghost"
-            size="sm"
-            staticScale
-            role="tab"
-            aria-selected={subTab === 'compose'}
-            className="omnimux-social-pub-subtab"
-            data-active={subTab === 'compose' ? 'true' : 'false'}
-            onClick={handleOpenComposeEntry}
-          >
-            {t('pubSubTabCompose')}
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            staticScale
-            role="tab"
-            aria-selected={subTab === 'records'}
-            className="omnimux-social-pub-subtab"
-            data-active={subTab === 'records' ? 'true' : 'false'}
-            onClick={() => setSubTab('records')}
-          >
-            <span>{t('pubSubTabRecords')}</span>
-            {publishRecords.length > 0 && (
-              <span className="omnimux-social-pub-subcount">{publishRecords.length}</span>
-            )}
-          </Button>
-        </div>
+        <Tabs
+          variant="pill"
+          size="sm"
+          aria-label={t('tabPublish')}
+          items={[
+            { id: 'compose', label: t('pubSubTabCompose') },
+            { id: 'records', label: t('pubSubTabRecords'), badge: publishRecords.length || undefined },
+          ]}
+          activeId={subTab}
+          onChange={handleSubTabChange}
+        />
       </div>
 
       {subTab === 'compose' ? (
@@ -708,11 +988,7 @@ export function PublishHubTab({
           batchDraft={batchDraft}
           accountOverrides={accountOverrides}
           onUpdateActiveDraft={handleUpdateActiveDraft}
-          onSyncBatchToAll={() => {
-            draftEpochRef.current += 1
-            setUploadingMedia(false)
-            setAccountOverrides({})
-          }}
+          onSyncBatchToAll={handleSyncBatchToAll}
           onResetAccountOverride={(id) => {
             draftEpochRef.current += 1
             setUploadingMedia(false)
@@ -729,9 +1005,9 @@ export function PublishHubTab({
           onMoveMediaItem={handleMoveMediaItem}
           uploadingMedia={uploadingMedia}
           onNotify={notify}
-          onOpenAccounts={onOpenAccounts}
+          onOpenAccounts={onOpenAccounts ? () => requestGuardedAction({ type: 'open_accounts' }) : undefined}
           onLaunchAccount={(accountId) => runOp(`launch-acc:${accountId}`, () => api.launchAccountBrowser(accountId))}
-          onCancel={() => resetDraftForm({ toRecords: true })}
+          onCancel={() => requestGuardedAction({ type: 'cancel' })}
           onSaveDraft={handleCreateDraft}
           onPublishNow={() => {
             const groups = buildSubmissionGroups(selectedAccounts, batchDraft, accountOverrides)
@@ -776,6 +1052,17 @@ export function PublishHubTab({
                     {t('pubBatchSelectedCount').replace('{n}', String(visibleBatchSelectedIds.length))}
                   </span>
                 </div>
+                {hasActiveFilters && (
+                  <>
+                    <span className="omnimux-social-batch-divider" aria-hidden="true" />
+                    <Badge variant="neutral">
+                      {`${filteredRecords.length}/${publishRecords.length}`}
+                    </Badge>
+                    <Button variant="ghost" size="xs" disabled={isBatchDeleting} onClick={clearRecordFilters}>
+                      {t('clearFilters')}
+                    </Button>
+                  </>
+                )}
                 <span className="omnimux-social-batch-divider" aria-hidden="true" />
                 <Button
                   variant="ghost"
@@ -816,12 +1103,14 @@ export function PublishHubTab({
               filters={
                 <>
                   <DropdownSelect
+                    prefix={t('filterPrefixPlatform')}
                     value={platformFilter}
                     options={platformOptions}
                     onChange={setPlatformFilter}
                     aria-label={t('colPlatform')}
                   />
                   <DropdownSelect
+                    prefix={t('filterPrefixStatus')}
                     value={statusFilter}
                     options={statusOptions}
                     onChange={setStatusFilter}
@@ -849,32 +1138,48 @@ export function PublishHubTab({
           )}
 
           {filteredRecords.length === 0 ? (
-            <EmptyState
-              title={t('pubEmptyTitle')}
-              description={t('pubEmptyDesc')}
-              action={
-                <Button variant="primary" size="sm" onClick={handleOpenComposeEntry}>
-                  {t('pubAddDraft')}
-                </Button>
-              }
-            />
+            publishRecords.length > 0 && hasActiveFilters ? (
+              <EmptyState
+                title={t('filteredEmptyTitle')}
+                description={t('filteredEmptyDesc')}
+                action={
+                  <Button variant="outline" size="sm" onClick={clearRecordFilters}>
+                    {t('clearFilters')}
+                  </Button>
+                }
+              />
+            ) : (
+              <EmptyState
+                title={t('pubEmptyTitle')}
+                description={t('pubEmptyDesc')}
+                action={
+                  <Button variant="primary" size="sm" onClick={handleOpenComposeEntry}>
+                    {t('pubAddDraft')}
+                  </Button>
+                }
+              />
+            )
           ) : (
             <PublishRecordList
               records={filteredRecords}
               inflightKeys={inflightKeys}
               busyKey={busyKey}
+              busyRecordIds={busyRecordIds}
+              busyTaskIds={busyTaskIds}
               batchMode={batchMode}
               batchBusy={isBatchDeleting}
               selectedIds={batchSelectedIds}
               onToggleSelect={handleToggleRecordSelect}
               t={t}
               onInspect={(rec) => setSelectedRecordId(rec.id)}
-              onPreflight={(recId, body, opKey) => runOp(opKey, () => api.preflightPublish(recId, body))}
-              onInject={(recId, body, opKey) => runOp(opKey, () => api.injectPublish(recId, body))}
+              onEditRecord={(rec) => requestGuardedAction({ type: 'edit', record: rec })}
+              onReuseRecord={(rec) => requestGuardedAction({ type: 'reuse', record: rec })}
+              onPreflight={(recId, body, opKey) => runOp(opKey, () => api.preflightPublish(recId, body), { recordId: recId, taskId: body?.taskId })}
+              onInject={(recId, body, opKey) => runOp(opKey, () => api.injectPublish(recId, body), { recordId: recId, taskId: body?.taskId })}
               onConfirmPublish={(recordId, task) => setConfirmPublishTarget({ recordId, task })}
               onPublishNow={(rec, task) => setConfirmNowTarget({ mode: 'record', recordId: rec.id, record: rec, task })}
-              onOpenWindow={(accountId, opKey) => runOp(opKey, () => api.launchAccountBrowser(accountId))}
-              onRetry={(recId, body, opKey) => runOp(opKey, () => api.retryPublishTask(recId, body))}
+              onOpenWindow={(accountId, opKey, recId, taskId) => runOp(opKey, () => api.launchAccountBrowser(accountId), { recordId: recId, taskId })}
+              onRetry={(recId, body, opKey) => runOp(opKey, () => api.retryPublishTask(recId, body), { recordId: recId, taskId: body?.taskId })}
               onVerifyUncertain={(recordId, task) => {
                 setVerifyReason('')
                 setVerifyTarget({ recordId, task })
@@ -887,11 +1192,12 @@ export function PublishHubTab({
 
       <PublishAccountSelectorDrawer
         open={accountDrawerOpen}
+        active={effectiveActive}
         accounts={accounts}
         initialSelectedIds={selectedAccountIds}
         onClose={() => setAccountDrawerOpen(false)}
         onConfirm={handleConfirmAccountSelection}
-        onOpenAccounts={onOpenAccounts}
+        onOpenAccounts={onOpenAccounts ? () => requestGuardedAction({ type: 'open_accounts' }) : undefined}
         t={t}
       />
 
@@ -899,14 +1205,18 @@ export function PublishHubTab({
         record={selectedRecord}
         inflightKeys={inflightKeys}
         busyKey={busyKey}
+        busyRecordIds={busyRecordIds}
+        busyTaskIds={busyTaskIds}
         t={t}
         onClose={() => setSelectedRecordId(null)}
-        onPreflight={(recId, body, opKey) => runOp(opKey, () => api.preflightPublish(recId, body))}
-        onInject={(recId, body, opKey) => runOp(opKey, () => api.injectPublish(recId, body))}
+        onEditRecord={(rec) => requestGuardedAction({ type: 'edit', record: rec })}
+        onReuseRecord={(rec) => requestGuardedAction({ type: 'reuse', record: rec })}
+        onPreflight={(recId, body, opKey) => runOp(opKey, () => api.preflightPublish(recId, body), { recordId: recId, taskId: body?.taskId })}
+        onInject={(recId, body, opKey) => runOp(opKey, () => api.injectPublish(recId, body), { recordId: recId, taskId: body?.taskId })}
         onConfirmPublish={(recordId, task) => setConfirmPublishTarget({ recordId, task })}
         onPublishNow={(rec, task) => setConfirmNowTarget({ mode: 'record', recordId: rec.id, record: rec, task })}
-        onOpenWindow={(accountId, opKey) => runOp(opKey, () => api.launchAccountBrowser(accountId))}
-        onRetry={(recId, body, opKey) => runOp(opKey, () => api.retryPublishTask(recId, body))}
+        onOpenWindow={(accountId, opKey, recId, taskId) => runOp(opKey, () => api.launchAccountBrowser(accountId), { recordId: recId, taskId })}
+        onRetry={(recId, body, opKey) => runOp(opKey, () => api.retryPublishTask(recId, body), { recordId: recId, taskId: body?.taskId })}
         onVerifyUncertain={(recordId, task) => {
           setVerifyReason('')
           setVerifyTarget({ recordId, task })
@@ -914,31 +1224,29 @@ export function PublishHubTab({
         onDelete={(recId) => setDeleteTargetId(recId)}
       />
 
-      <ModalDialog
+      <ConfirmModal
         open={Boolean(confirmPublishTarget)}
         onClose={() => setConfirmPublishTarget(null)}
         title={t('pubConfirmModalTitle')}
-        footer={
-          <div className="omnimux-social-row">
-            <Button variant="secondary" onClick={() => setConfirmPublishTarget(null)}>
-              {t('cancel')}
-            </Button>
-            <Button
-              variant="primary"
-              loading={Boolean(busyKey && busyKey.startsWith('confirm-publish:'))}
-              onClick={() => {
-                const target = confirmPublishTarget
-                if (!target) return
-                setConfirmPublishTarget(null)
-                void runOp(`confirm-publish:${target.recordId}:${target.task.id}`, async () => {
-                  await api.confirmPublish(target.recordId, { taskId: target.task.id, confirm: true })
-                })
-              }}
-            >
-              {t('pubConfirmBtn')}
-            </Button>
-          </div>
-        }
+        confirmLabel={t('pubConfirmBtn')}
+        cancelLabel={t('cancel')}
+        confirmVariant="primary"
+        confirmLoading={isConfirmPublishLoading}
+        onConfirm={() => {
+          const target = confirmPublishTarget
+          if (!target) return
+          void runOp(
+            `confirm-publish:${target.recordId}:${target.task.id}`,
+            async () => {
+              await api.confirmPublish(target.recordId, { taskId: target.task.id, confirm: true })
+            },
+            {
+              recordId: target.recordId,
+              taskId: target.task.id,
+              onSettledSuccess: () => setConfirmPublishTarget(null),
+            },
+          )
+        }}
       >
         <div className="omnimux-social-kv-list">
           <div className="omnimux-social-subline">{t('pubConfirmModalDesc')}</div>
@@ -949,49 +1257,52 @@ export function PublishHubTab({
             </div>
           )}
         </div>
-      </ModalDialog>
+      </ConfirmModal>
 
-      <ModalDialog
+      <ConfirmModal
         open={Boolean(confirmNowTarget)}
         onClose={() => setConfirmNowTarget(null)}
         title={t('pubNowModalTitle')}
-        footer={
-          <div className="omnimux-social-row">
-            <Button variant="secondary" onClick={() => setConfirmNowTarget(null)}>
-              {t('cancel')}
-            </Button>
-            <Button
-              variant="primary"
-              loading={Boolean(busyKey && busyKey.startsWith('publish-now:'))}
-              onClick={() => {
-                const target = confirmNowTarget
-                if (!target) return
-                setConfirmNowTarget(null)
-                const opKey = target.mode === 'create'
-                  ? 'publish-now:create'
-                  : `publish-now:${target.recordId}:${target.task.id}`
-                void runOp(opKey, async () => {
-                  if (target.mode === 'create') {
-                    await submitGroupsSequentially(
-                      target.groups || [],
-                      (group) => api.publishNow({ ...group.payload, accountIds: group.accountIds, confirm: true }),
-                      { switchToRecordsImmediately: true },
-                    )
-                  } else {
-                    await api.publishRecordNow(target.recordId, {
-                      taskId: target.task.id,
-                      confirm: true,
-                      headless: target.record?.headless !== false,
-                      autoClose: target.record?.autoClose !== false,
-                    })
-                  }
+        confirmLabel={t('pubNowBtn')}
+        cancelLabel={t('cancel')}
+        confirmVariant="primary"
+        confirmLoading={isPublishingNowLoading}
+        onConfirm={() => {
+          const target = confirmNowTarget
+          if (!target) return
+          const opKey = target.mode === 'create'
+            ? 'publish-now:create'
+            : `publish-now:${target.recordId}:${target.task.id}`
+          void runOp(
+            opKey,
+            async () => {
+              if (target.mode === 'create') {
+                await submitGroupsSequentially(
+                  target.groups || [],
+                  (group) => api.publishNow({ ...group.payload, accountIds: group.accountIds, confirm: true }),
+                )
+              } else {
+                await api.publishRecordNow(target.recordId, {
+                  taskId: target.task.id,
+                  confirm: true,
+                  headless: target.record?.headless !== false,
+                  autoClose: target.record?.autoClose !== false,
                 })
-              }}
-            >
-              {t('pubNowBtn')}
-            </Button>
-          </div>
-        }
+              }
+            },
+            {
+              recordId: target.mode === 'record' ? target.recordId : null,
+              taskId: target.mode === 'record' ? target.task?.id : null,
+              onSettledSuccess: () => {
+                if (target.mode === 'create') {
+                  resetDraftForm({ toRecords: false })
+                  setSubTab('records')
+                }
+                setConfirmNowTarget(null)
+              },
+            },
+          )
+        }}
       >
         <div className="omnimux-social-kv-list">
           <div className="omnimux-social-subline">{t('pubNowModalDesc')}</div>
@@ -1022,51 +1333,67 @@ export function PublishHubTab({
             </div>
           )}
         </div>
-      </ModalDialog>
+      </ConfirmModal>
 
       <ModalDialog
         open={Boolean(verifyTarget)}
-        onClose={() => setVerifyTarget(null)}
+        onClose={() => { if (busyKey !== 'verify-uncertain') setVerifyTarget(null) }}
         title={t('pubVerifyModalTitle')}
         footer={
           <div className="omnimux-social-row">
-            <Button variant="secondary" onClick={() => setVerifyTarget(null)}>
+            <Button variant="secondary" disabled={busyKey === 'verify-uncertain'} onClick={() => setVerifyTarget(null)}>
               {t('cancel')}
             </Button>
             <Button
               variant="outline"
+              disabled={busyKey === 'verify-uncertain'}
               loading={busyKey === 'verify-uncertain'}
               onClick={() => {
                 const target = verifyTarget
                 if (!target) return
-                void runOp('verify-uncertain', async () => {
-                  await api.resolveUncertainPublish(target.recordId, {
+                void runOp(
+                  'verify-uncertain',
+                  async () => {
+                    await api.resolveUncertainPublish(target.recordId, {
+                      taskId: target.task.id,
+                      resolution: 'confirmed_not_published',
+                      reason: verifyReason.trim(),
+                      confirm: true,
+                    })
+                  },
+                  {
+                    recordId: target.recordId,
                     taskId: target.task.id,
-                    resolution: 'confirmed_not_published',
-                    reason: verifyReason.trim(),
-                    confirm: true,
-                  })
-                  setVerifyTarget(null)
-                })
+                    onSettledSuccess: () => setVerifyTarget(null),
+                  },
+                )
               }}
             >
               {t('pubConfirmNotPublished')}
             </Button>
             <Button
               variant="primary"
+              disabled={busyKey === 'verify-uncertain'}
               loading={busyKey === 'verify-uncertain'}
               onClick={() => {
                 const target = verifyTarget
                 if (!target) return
-                void runOp('verify-uncertain', async () => {
-                  await api.resolveUncertainPublish(target.recordId, {
+                void runOp(
+                  'verify-uncertain',
+                  async () => {
+                    await api.resolveUncertainPublish(target.recordId, {
+                      taskId: target.task.id,
+                      resolution: 'confirmed_published',
+                      reason: verifyReason.trim(),
+                      confirm: true,
+                    })
+                  },
+                  {
+                    recordId: target.recordId,
                     taskId: target.task.id,
-                    resolution: 'confirmed_published',
-                    reason: verifyReason.trim(),
-                    confirm: true,
-                  })
-                  setVerifyTarget(null)
-                })
+                    onSettledSuccess: () => setVerifyTarget(null),
+                  },
+                )
               }}
             >
               {t('pubConfirmPublished')}
@@ -1084,35 +1411,34 @@ export function PublishHubTab({
         </div>
       </ModalDialog>
 
-      <ModalDialog
+      <ConfirmModal
         open={Boolean(deleteTargetId)}
         onClose={() => setDeleteTargetId(null)}
         title={t('pubDeleteModalTitle')}
-        footer={
-          <div className="omnimux-social-row">
-            <Button variant="secondary" onClick={() => setDeleteTargetId(null)}>
-              {t('cancel')}
-            </Button>
-            <Button
-              variant="danger"
-              loading={busyKey === 'delete-draft'}
-              onClick={() => {
-                const id = deleteTargetId
-                if (!id) return
-                void runOp('delete-draft', async () => {
-                  await api.deletePublishRecord(id, true)
-                  setDeleteTargetId(null)
-                  setSelectedRecordId((prev) => (prev === id ? null : prev))
-                })
-              }}
-            >
-              {t('pubDeleteConfirmBtn')}
-            </Button>
-          </div>
-        }
-      >
-        <div className="omnimux-social-subline">{t('pubConfirmDeleteDesc')}</div>
-      </ModalDialog>
+        message={t('pubConfirmDeleteDesc')}
+        confirmVariant="danger"
+        confirmLabel={t('pubDeleteConfirmBtn')}
+        cancelLabel={t('cancel')}
+        confirmLoading={isDeletingDraftLoading}
+        onConfirm={() => {
+          const id = deleteTargetId
+          if (!id) return
+          void runOp(
+            `delete:${id}`,
+            async () => {
+              await api.deletePublishRecord(id, true)
+            },
+            {
+              recordId: id,
+              onSettledSuccess: () => {
+                setDeleteTargetId(null)
+                setSelectedRecordId((prev) => (prev === id ? null : prev))
+              },
+            },
+          )
+        }}
+      />
+
       <ModalDialog
         open={batchDeleteOpen}
         onClose={() => { if (!isBatchDeleting) setBatchDeleteOpen(false) }}
@@ -1137,6 +1463,37 @@ export function PublishHubTab({
           {t('pubBatchDeleteModalDesc').replace('{n}', String(visibleBatchSelectedIds.length))}
         </div>
       </ModalDialog>
+
+      <ConfirmModal
+        open={Boolean(discardConfirmAction)}
+        onClose={() => setDiscardConfirmAction(null)}
+        title={t('pubDiscardDraftTitle')}
+        message={t('pubDiscardDraftDesc')}
+        confirmVariant="danger"
+        confirmLabel={t('pubDiscardConfirm')}
+        cancelLabel={t('pubContinueEditing')}
+        onConfirm={() => {
+          const pending = discardConfirmAction
+          setDiscardConfirmAction(null)
+          executeDiscardAction(pending)
+        }}
+      />
+
+      <ConfirmModal
+        open={syncAllConfirmOpen}
+        onClose={() => setSyncAllConfirmOpen(false)}
+        title={t('pubSyncAllConfirmTitle')}
+        message={t('pubSyncAllConfirmDesc').replace('{n}', String(overriddenAccountCount))}
+        confirmVariant="primary"
+        confirmLabel={t('pubSyncAllConfirmBtn')}
+        cancelLabel={t('cancel')}
+        onConfirm={() => {
+          draftEpochRef.current += 1
+          setUploadingMedia(false)
+          setAccountOverrides({})
+          setSyncAllConfirmOpen(false)
+        }}
+      />
     </>
   )
 }

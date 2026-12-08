@@ -11,6 +11,7 @@ import {
 import { getPlatformMeta } from 'dsh-ui-kit/social-platforms'
 import { formatCompactNumber, formatDateTime, formatPercent } from './format.js'
 import { nextSortState, sortRows } from './sort.js'
+import { resolveChartPlatformColor } from './SvgChart.jsx'
 
 const PLATFORM_COLS = [
   ['label', 'anaColPlatform', 'left'],
@@ -38,9 +39,28 @@ const POST_COLS = [
   ['publishedAtMs', 'anaColPublished', 'right'],
 ]
 
-export function AnalyticsTablesSection({ dashboard = {}, onExportCsv, t }) {
+export function AnalyticsTablesSection({
+  dashboard = {},
+  onExportCsv,
+  sortKey,
+  sortDir,
+  onSortChange,
+  t,
+}) {
   const [platformSort, setPlatformSort] = useState({ key: 'views', dir: 'desc' })
-  const [postSort, setPostSort] = useState({ key: 'views', dir: 'desc' })
+  const [localPostSort, setLocalPostSort] = useState({ key: 'views', dir: 'desc' })
+  const isControlledSort = sortKey !== undefined
+  const postSort = useMemo(
+    () => (isControlledSort ? { key: sortKey, dir: sortDir || 'desc' } : localPostSort),
+    [isControlledSort, sortKey, sortDir, localPostSort],
+  )
+  const handlePostSort = (colKey) => {
+    const next = nextSortState(postSort, colKey)
+    if (!isControlledSort) {
+      setLocalPostSort(next)
+    }
+    onSortChange?.(next)
+  }
 
   const platformRows = useMemo(
     () => sortRows(dashboard?.platformBreakdown || [], platformSort),
@@ -86,20 +106,20 @@ export function AnalyticsTablesSection({ dashboard = {}, onExportCsv, t }) {
                     <TableCell>
                       <span className="omnimux-social-row">
                         <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
-                          <circle cx="4" cy="4" r="4" fill={meta.color} />
+                          <circle cx="4" cy="4" r="4" fill={resolveChartPlatformColor(row.platform)} />
                         </svg>
                         <span>{row.label || meta.label}</span>
                       </span>
                     </TableCell>
-                    <TableCell align="right">{formatCompactNumber(row.accountsCount)}</TableCell>
-                    <TableCell align="right">{formatCompactNumber(row.followersCount)}</TableCell>
-                    <TableCell align="right">{formatCompactNumber(row.postsCount)}</TableCell>
-                    <TableCell align="right">{formatCompactNumber(row.views)}</TableCell>
-                    <TableCell align="right">{formatCompactNumber(row.likes)}</TableCell>
-                    <TableCell align="right">{formatCompactNumber(row.comments)}</TableCell>
-                    <TableCell align="right">{formatCompactNumber(row.shares)}</TableCell>
-                    <TableCell align="right">{formatCompactNumber(row.collects)}</TableCell>
-                    <TableCell align="right">{formatPercent(row.er)}</TableCell>
+                    <TableCell align="right" className="omnimux-social-table-num">{formatCompactNumber(row.accountsCount)}</TableCell>
+                    <TableCell align="right" className="omnimux-social-table-num">{formatCompactNumber(row.followersCount)}</TableCell>
+                    <TableCell align="right" className="omnimux-social-table-num">{formatCompactNumber(row.postsCount)}</TableCell>
+                    <TableCell align="right" className="omnimux-social-table-num">{formatCompactNumber(row.views)}</TableCell>
+                    <TableCell align="right" className="omnimux-social-table-num">{formatCompactNumber(row.likes)}</TableCell>
+                    <TableCell align="right" className="omnimux-social-table-num">{formatCompactNumber(row.comments)}</TableCell>
+                    <TableCell align="right" className="omnimux-social-table-num">{formatCompactNumber(row.shares)}</TableCell>
+                    <TableCell align="right" className="omnimux-social-table-num">{formatCompactNumber(row.collects)}</TableCell>
+                    <TableCell align="right" className="omnimux-social-table-num">{formatPercent(row.er)}</TableCell>
                   </TableRow>
                 )
               })}
@@ -114,9 +134,17 @@ export function AnalyticsTablesSection({ dashboard = {}, onExportCsv, t }) {
             <h2 className="omnimux-social-card-title">{t('anaTopPostsTitle')}</h2>
             <span className="omnimux-social-muted-tag">{postRows.length}</span>
           </span>
-          <Button variant="outline" size="xs" onClick={() => onExportCsv?.(postRows)}>
-            {t('anaExportCsv')}
-          </Button>
+          <div className="omnimux-social-row">
+            <span className="omnimux-social-muted-tag">{t('anaCsvSortedNote')}</span>
+            <Button
+              variant="outline"
+              size="xs"
+              disabled={postRows.length === 0 && platformRows.length === 0}
+              onClick={() => onExportCsv?.(postRows, postSort)}
+            >
+              {t('anaExportCsv')}
+            </Button>
+          </div>
         </div>
         {postRows.length === 0 ? (
           <div className="omnimux-social-subline">{t('anaNoMatchedWorks')}</div>
@@ -132,7 +160,7 @@ export function AnalyticsTablesSection({ dashboard = {}, onExportCsv, t }) {
                       align={align}
                       sortable
                       sortDirection={postSort.key === key ? postSort.dir : null}
-                      onClick={() => setPostSort((cur) => nextSortState(cur, key))}
+                      onClick={() => handlePostSort(key)}
                     >
                       {t(labelKey)}
                     </TableHead>
@@ -158,13 +186,13 @@ export function AnalyticsTablesSection({ dashboard = {}, onExportCsv, t }) {
                     </TableCell>
                     <TableCell>{post.platformLabel || post.platform}</TableCell>
                     <TableCell>{post.handle}</TableCell>
-                    <TableCell align="right">{formatCompactNumber(post.views)}</TableCell>
-                    <TableCell align="right">{formatCompactNumber(post.likes)}</TableCell>
-                    <TableCell align="right">{formatCompactNumber(post.comments)}</TableCell>
-                    <TableCell align="right">{formatCompactNumber(post.shares)}</TableCell>
-                    <TableCell align="right">{formatCompactNumber(post.collects)}</TableCell>
-                    <TableCell align="right">{formatPercent(post.er)}</TableCell>
-                    <TableCell align="right">{formatDateTime(post.publishedAt || post.publishedAtMs)}</TableCell>
+                    <TableCell align="right" className="omnimux-social-table-num">{formatCompactNumber(post.views)}</TableCell>
+                    <TableCell align="right" className="omnimux-social-table-num">{formatCompactNumber(post.likes)}</TableCell>
+                    <TableCell align="right" className="omnimux-social-table-num">{formatCompactNumber(post.comments)}</TableCell>
+                    <TableCell align="right" className="omnimux-social-table-num">{formatCompactNumber(post.shares)}</TableCell>
+                    <TableCell align="right" className="omnimux-social-table-num">{formatCompactNumber(post.collects)}</TableCell>
+                    <TableCell align="right" className="omnimux-social-table-num">{formatPercent(post.er)}</TableCell>
+                    <TableCell align="right" className="omnimux-social-table-num">{formatDateTime(post.publishedAt || post.publishedAtMs)}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>

@@ -1,38 +1,21 @@
 import { Badge, Button, DataTable } from 'dsh-ui-kit'
-import { SelectionCheckbox } from './AccountCard.jsx'
-import { PlatformGlyph, resolvePlatformInfo } from './platforms.js'
-
-function loginBadgeVariant(state) {
-  if (state === 'logged_in') return 'success'
-  if (state === 'expired' || state === 'suspended') return 'error'
-  if (state === 'needs_login') return 'warning'
-  return 'neutral'
-}
-
-function loginLabel(state, t) {
-  if (state === 'logged_in') return t('loginLoggedIn')
-  if (state === 'expired') return t('loginExpired')
-  if (state === 'suspended') return t('loginSuspended')
-  if (state === 'needs_login') return t('loginNeedsLogin')
-  return t('loginUnknown')
-}
-
-function consistencyBadgeVariant(level) {
-  if (level === 'pass') return 'success'
-  if (level === 'high') return 'error'
-  return 'warning'
-}
-
-function consistencyLabel(level, t) {
-  if (level === 'pass') return t('consistencyPass')
-  if (level === 'high') return t('consistencyHigh')
-  return t('consistencyWarn')
-}
+import {
+  consistencyBadgeVariant,
+  consistencyLabel,
+  formatNetStatusLabel,
+  loginBadgeVariant,
+  loginLabel,
+  resolveAccountNetStatus,
+  SelectionCheckbox,
+} from './AccountCard.jsx'
+import { formatGroupLabel, PlatformGlyph, resolvePlatformInfo } from './platforms.js'
 
 export function AccountTable({
   accounts,
   t,
   busyId,
+  busyIds,
+  networkResults = {},
   selectedIds,
   allSelected = false,
   someSelected = false,
@@ -42,6 +25,8 @@ export function AccountTable({
   onToggleAgent,
   onLaunchBrowser,
 }) {
+  const isRowBusy = (id) => Boolean(busyIds?.has?.(id) || busyId === id)
+
   const columns = [
     {
       id: 'handle',
@@ -58,6 +43,9 @@ export function AccountTable({
       ) : t('colAccount'),
       cell: ({ row }) => {
         const isSel = Boolean(selectedIds?.has?.(row.id))
+        const hasDistinctDisplayName = Boolean(
+          row.displayName && row.displayName.trim() && row.displayName.trim() !== row.handle,
+        )
         return (
           <div className="omnimux-social-table-acc-cell">
             {onToggleSelect && (
@@ -70,7 +58,10 @@ export function AccountTable({
             )}
             <Button variant="ghost" size="sm" onClick={() => onSelect(row)}>
               <PlatformGlyph platform={row.platform} size={14} />
-              <span>{row.handle}</span>
+              <span>{hasDistinctDisplayName ? row.displayName : row.handle}</span>
+              {hasDistinctDisplayName && (
+                <span className="omnimux-social-muted-tag">{row.handle}</span>
+              )}
               <span className="omnimux-social-muted-tag">{resolvePlatformInfo(row.platform).label}</span>
             </Button>
           </div>
@@ -80,7 +71,7 @@ export function AccountTable({
     {
       id: 'group',
       header: t('colGroup'),
-      cell: ({ row }) => <span>{row.group || 'default'}</span>,
+      cell: ({ row }) => <span>{formatGroupLabel(row.group ?? row.groupName, t)}</span>,
     },
     {
       id: 'profile',
@@ -90,7 +81,26 @@ export function AccountTable({
     {
       id: 'proxy',
       header: t('colProxy'),
-      cell: ({ row }) => <span>{row.proxyLabel || t('unassigned')}</span>,
+      cell: ({ row }) => {
+        const currentProxyId = row.resolvedProxyId || row.proxyId || null
+        const netStatus = resolveAccountNetStatus(row, networkResults[row.id] || null)
+        const netLabel = formatNetStatusLabel(netStatus, t)
+        return (
+          <div className="omnimux-social-row">
+            <span>{row.proxyLabel || t('directProxyShort')}</span>
+            {(row.proxyLabel || currentProxyId) && netLabel && (
+              <span
+                className="omnimux-social-net-pill"
+                data-tone={netStatus.ok ? 'ok' : 'error'}
+                data-account-net={row.id}
+                title={netStatus.ok ? (netStatus.exitIp || t('networkOk')) : (netStatus.error || t('networkFailed'))}
+              >
+                {netLabel}
+              </span>
+            )}
+          </div>
+        )
+      },
     },
     {
       id: 'login',
@@ -125,24 +135,27 @@ export function AccountTable({
     {
       id: 'agent',
       header: t('colAgent'),
-      cell: ({ row }) => (
-        <div className="omnimux-social-inline-switch-wrap">
-          <Button
-            variant="ghost"
-            size="xs"
-            staticScale
-            className="omnimux-social-switch"
-            role="switch"
-            aria-checked={Boolean(row.agent_usable)}
-            aria-label={row.agent_usable ? t('agentUsableOn') : t('agentUsableOff')}
-            disabled={busyId === row.id}
-            onClick={() => onToggleAgent(row, !row.agent_usable)}
-          >
-            <span className="omnimux-social-switch-thumb" />
-          </Button>
-          <span>{row.agent_usable ? t('agentUsableOn') : t('agentUsableOff')}</span>
-        </div>
-      ),
+      cell: ({ row }) => {
+        const agentEnabled = Boolean(row.agent_usable ?? row.agentUsable)
+        return (
+          <div className="omnimux-social-inline-switch-wrap">
+            <Button
+              variant="ghost"
+              size="xs"
+              staticScale
+              className="omnimux-social-switch"
+              role="switch"
+              aria-checked={agentEnabled}
+              aria-label={t('agentUsableOn')}
+              disabled={isRowBusy(row.id)}
+              onClick={() => onToggleAgent(row, !agentEnabled)}
+            >
+              <span className="omnimux-social-switch-thumb" />
+            </Button>
+            <span>{agentEnabled ? t('agentUsableOn') : t('agentUsableOff')}</span>
+          </div>
+        )
+      },
     },
     {
       id: 'actions',
@@ -156,7 +169,7 @@ export function AccountTable({
           <Button
             variant="secondary"
             size="xs"
-            disabled={busyId === row.id || !row.profileId}
+            disabled={isRowBusy(row.id) || !row.profileId}
             onClick={() => onLaunchBrowser(row)}
           >
             {t('openBrowser')}

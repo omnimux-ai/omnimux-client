@@ -2,6 +2,7 @@ import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
 import {
   filterMediaForMode,
   getPlatformPublishCapability,
+  isMediaCompatibleWithMode,
   resolvePlatformCapabilitiesForMode,
 } from './publish-capabilities.js'
 
@@ -30,6 +31,7 @@ export function createEmptyBatchDraft(defaultPlatform = 'tiktok') {
     tags: [],
     visibility: cap.visibilities[0] || 'public',
     headless: true,
+    scheduledAt: null,
     mediaItems: [],
   }
 }
@@ -48,6 +50,7 @@ export function resolveAccountEffectiveDraft(account, batchDraft, accountOverrid
     tags: Array.isArray(ov?.tags) ? ov.tags : (Array.isArray(base.tags) ? base.tags : []),
     visibility: ov?.visibility !== undefined ? ov.visibility : (base.visibility || 'public'),
     headless: ov?.headless !== undefined ? ov.headless : (base.headless !== false),
+    scheduledAt: ov?.scheduledAt !== undefined ? ov.scheduledAt : (base.scheduledAt || null),
     mediaItems: Array.isArray(ov?.mediaItems) ? ov.mediaItems : (Array.isArray(base.mediaItems) ? base.mediaItems : []),
     hasOverride,
   }
@@ -74,10 +77,17 @@ export function validateAccountDraft(account, effectiveDraft) {
   const compatibleMedia = effectiveMode === 'text' || !modeSupported
     ? []
     : filterMediaForMode(effectiveDraft?.mediaItems || [], effectiveMode)
+  const requiresVideo = modeSupported && effectiveMode === 'video'
+  const requiresImage = modeSupported && effectiveMode === 'image'
+  const missingVideo = requiresVideo && compatibleMedia.length === 0
+  const missingImage = requiresImage && compatibleMedia.length === 0
+  const hasRequiredMedia = !missingVideo && !missingImage
 
   const issues = []
   if (!modeSupported) issues.push('mode_incompatible')
   if (titleOverLimit) issues.push('title_over_limit')
+  if (missingVideo) issues.push('missing_video')
+  if (missingImage) issues.push('missing_image')
   if (!hasContent) issues.push('missing_content')
 
   return {
@@ -90,6 +100,7 @@ export function validateAccountDraft(account, effectiveDraft) {
     effectiveMode,
     titleOverLimit,
     hasContent,
+    hasRequiredMedia,
     effectiveVisibility,
     compatibleMedia,
   }
@@ -97,8 +108,9 @@ export function validateAccountDraft(account, effectiveDraft) {
 
 /**
  * Computes combined batch capability bounds across all selected accounts.
+ * Honors valid per-account mode overrides when checking batch mode compatibility.
  */
-export function resolveBatchCapabilities(selectedAccounts = [], batchMode = 'video') {
+export function resolveBatchCapabilities(selectedAccounts = [], batchMode = 'video', accountOverrides = {}) {
   if (!Array.isArray(selectedAccounts) || selectedAccounts.length === 0) {
     const cap = resolvePlatformCapabilitiesForMode('tiktok', batchMode)
     return {
@@ -119,10 +131,14 @@ export function resolveBatchCapabilities(selectedAccounts = [], batchMode = 'vid
   for (const acc of selectedAccounts) {
     const base = getPlatformPublishCapability(acc.platform)
     for (const m of base.modes) modeSet.add(m)
-    const modeSupported = base.modes.includes(batchMode)
+
+    const overrideMode = acc?.id && accountOverrides ? accountOverrides[acc.id]?.mode : undefined
+    const hasValidOverrideMode = Boolean(overrideMode && base.modes.includes(overrideMode))
+    const resolvedMode = hasValidOverrideMode ? overrideMode : batchMode
+    const modeSupported = base.modes.includes(resolvedMode)
     if (!modeSupported) incompatibleModeAccounts.push(acc)
 
-    const effectiveMode = modeSupported ? batchMode : base.defaultMode
+    const effectiveMode = modeSupported ? resolvedMode : base.defaultMode
     const modeCap = resolvePlatformCapabilitiesForMode(acc.platform, effectiveMode)
     visLists.push(modeCap.visibilities)
 
@@ -143,6 +159,130 @@ export function resolveBatchCapabilities(selectedAccounts = [], batchMode = 'vid
     strictestTitlePlatform,
     incompatibleModeAccounts,
   }
+}
+
+/**
+ * Reconciles batch draft & per-account overrides non-destructively when target accounts change:
+ * preserves compatible staged media and valid overrides, and adjusts batch mode only when
+ * no remaining selected account supports the current mode.
+ */
+export function reconcileDraftForAccounts(selectedAccounts = [], batchDraft = createEmptyBatchDraft(), accountOverrides = {}) {
+  const base = batchDraft || createEmptyBatchDraft()
+  const accountsList = Array.isArray(selectedAccounts) ? selectedAccounts.filter((acc) => acc?.id) : []
+  if (accountsList.length === 0) {
+    return {
+      batchDraft: { ...base },
+      accountOverrides: {},
+      adjusted: false,
+      nextMode: base.mode,
+    }
+  }
+
+  const supportedModeSet = new Set()
+  for (const acc of accountsList) {
+    const cap = getPlatformPublishCapability(acc.platform)
+    for (const m of cap.modes) supportedModeSet.add(m)
+  }
+  const supportedModes = CANONICAL_MODES.filter((m) => supportedModeSet.has(m))
+  const existingMedia = Array.isArray(base.mediaItems) ? base.mediaItems : []
+
+  let nextMode = base.mode
+  let adjusted = false
+  if (!supportedModeSet.has(base.mode)) {
+    const hasCompatibleVideo = supportedModeSet.has('video') && existingMedia.some((item) => isMediaCompatibleWithMode(item, 'video'))
+    const hasCompatibleImage = supportedModeSet.has('image') && existingMedia.some((item) => isMediaCompatibleWithMode(item, 'image'))
+    const firstDefault = getPlatformPublishCapability(accountsList[0].platform).defaultMode
+    if (hasCompatibleVideo) nextMode = 'video'
+    else if (hasCompatibleImage) nextMode = 'image'
+    else if (supportedModeSet.has(firstDefault)) nextMode = firstDefault
+    else nextMode = supportedModes[0] || base.mode
+    adjusted = nextMode !== base.mode
+  }
+
+  const nextMediaItems = nextMode === 'text' ? [] : filterMediaForMode(existingMedia, nextMode)
+
+  const nextOverrides = {}
+  for (const acc of accountsList) {
+    const rawOv = accountOverrides?.[acc.id]
+    if (!rawOv || typeof rawOv !== 'object') continue
+    const cap = getPlatformPublishCapability(acc.platform)
+    const cleaned = { ...rawOv }
+    if (cleaned.mode !== undefined && !cap.modes.includes(cleaned.mode)) {
+      cleaned.mode = cap.defaultMode
+    }
+    const effMode = cleaned.mode !== undefined ? cleaned.mode : (cap.modes.includes(nextMode) ? nextMode : cap.defaultMode)
+    const modeCap = resolvePlatformCapabilitiesForMode(acc.platform, effMode)
+    if (cleaned.visibility !== undefined && !modeCap.visibilities.includes(cleaned.visibility)) {
+      cleaned.visibility = modeCap.visibilities[0] || 'public'
+    }
+    if (Array.isArray(cleaned.mediaItems)) {
+      cleaned.mediaItems = effMode === 'text' ? [] : filterMediaForMode(cleaned.mediaItems, effMode)
+    }
+    if (Object.keys(cleaned).length > 0) {
+      nextOverrides[acc.id] = cleaned
+    }
+  }
+
+  const nextBatchCap = resolveBatchCapabilities(accountsList, nextMode, nextOverrides)
+  const nextVisibility = nextBatchCap.visibilities.includes(base.visibility)
+    ? base.visibility
+    : (nextBatchCap.visibilities[0] || 'public')
+
+  return {
+    batchDraft: {
+      ...base,
+      mode: nextMode,
+      visibility: nextVisibility,
+      mediaItems: nextMediaItems,
+    },
+    accountOverrides: nextOverrides,
+    adjusted,
+    nextMode,
+  }
+}
+
+function serializeMediaSignature(items = []) {
+  return (Array.isArray(items) ? items : []).map((m) => m?.sha256 || m?.fileName || '').join(',')
+}
+
+function serializeDraftSnapshot({ batchDraft, accountOverrides, selectedAccountIds }) {
+  return JSON.stringify({
+    mode: batchDraft?.mode || 'video',
+    title: String(batchDraft?.title || ''),
+    caption: String(batchDraft?.caption || ''),
+    tags: Array.isArray(batchDraft?.tags) ? batchDraft.tags : [],
+    visibility: batchDraft?.visibility || 'public',
+    headless: batchDraft?.headless !== false,
+    scheduledAt: batchDraft?.scheduledAt || null,
+    media: serializeMediaSignature(batchDraft?.mediaItems),
+    selectedAccountIds: Array.isArray(selectedAccountIds) ? selectedAccountIds : [],
+    accountOverrides: accountOverrides || {},
+  })
+}
+
+/**
+ * Returns true when the composer contains unsaved user edits or an edited draft differs from its loaded snapshot.
+ */
+export function isPublishDraftDirty({
+  batchDraft,
+  accountOverrides = {},
+  selectedAccountIds = [],
+  editingRecordId = null,
+  initialSnapshot = null,
+}) {
+  if (editingRecordId && initialSnapshot) {
+    return serializeDraftSnapshot({ batchDraft, accountOverrides, selectedAccountIds }) !== serializeDraftSnapshot(initialSnapshot)
+  }
+  const titleNonEmpty = String(batchDraft?.title || '').trim().length > 0
+  const captionNonEmpty = String(batchDraft?.caption || '').trim().length > 0
+  const tagsNonEmpty = Array.isArray(batchDraft?.tags) && batchDraft.tags.length > 0
+  const mediaNonEmpty = Array.isArray(batchDraft?.mediaItems) && batchDraft.mediaItems.length > 0
+  const scheduledSet = Boolean(batchDraft?.scheduledAt)
+  const hasOverrides = Boolean(
+    accountOverrides &&
+    Object.values(accountOverrides).some((ov) => ov && Object.keys(ov).length > 0),
+  )
+  return titleNonEmpty || captionNonEmpty || tagsNonEmpty || mediaNonEmpty || scheduledSet || hasOverrides
 }
 
 /**

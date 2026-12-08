@@ -1,16 +1,19 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   Badge,
   Button,
+  ConfirmModal,
   DropdownSelect,
   EmptyState,
   FilterBar,
+  IconCheckOutline16,
   InputField,
   ModalDialog,
   SearchField,
 } from 'dsh-ui-kit'
+import { formatDateTime } from './analytics/format.js'
 import { api } from './api.js'
-import { PlatformGlyph, resolvePlatformInfo } from './platforms.js'
+import { PlatformGlyph, resolvePlatformInfo, SOCIAL_PLATFORMS } from './platforms.js'
 
 function riskStageBadge(stage, t) {
   switch (stage) {
@@ -29,41 +32,186 @@ function riskStageBadge(stage, t) {
   }
 }
 
+function parseEpochMs(raw) {
+  if (raw === null || raw === undefined || raw === '') return null
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null
+  const trimmed = String(raw).trim()
+  if (!trimmed) return null
+  if (/^\d+$/.test(trimmed)) {
+    const n = Number(trimmed)
+    return Number.isFinite(n) ? n : null
+  }
+  const parsed = Date.parse(trimmed)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+function resolveCooldownDeadlineMs(item, snapshotAtMs) {
+  const relMsRaw = item?.retryAfterMs ?? item?.cooldownRemainingMs
+  if (relMsRaw !== null && relMsRaw !== undefined && Number.isFinite(Number(relMsRaw))) {
+    const relMs = Number(relMsRaw)
+    return relMs > 0 ? snapshotAtMs + relMs : 0
+  }
+  const tsMs = parseEpochMs(item?.cooldownUntil ?? item?.openUntil ?? item?.exitBreakerUntil)
+  return tsMs ?? 0
+}
+
+function formatCooldownMmSs(ms) {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000))
+  const mins = Math.floor(totalSec / 60)
+  const secs = totalSec % 60
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+}
+
+const AUDIT_EVENT_META = {
+  manual_override: { zh: '人工覆盖解封', en: 'Manual override', variant: 'warning' },
+  circuit_breaker_opened: { zh: '触发出口熔断', en: 'Circuit breaker opened', variant: 'error' },
+  breaker_opened: { zh: '触发出口熔断', en: 'Circuit breaker opened', variant: 'error' },
+  write_failure_backoff: { zh: '进入退避冷却', en: 'Cooldown started', variant: 'warning' },
+  cooldown_started: { zh: '进入退避冷却', en: 'Cooldown started', variant: 'warning' },
+  recovery_probe_passed: { zh: '恢复探针通过', en: 'Recovery probe passed', variant: 'success' },
+  probe_passed: { zh: '恢复探针通过', en: 'Recovery probe passed', variant: 'success' },
+  probe_ok: { zh: '恢复探针通过', en: 'Recovery probe passed', variant: 'success' },
+  recovery_probe_failed: { zh: '恢复探针失败', en: 'Recovery probe failed', variant: 'error' },
+  probe_failed: { zh: '恢复探针失败', en: 'Recovery probe failed', variant: 'error' },
+  recovery_restored: { zh: '账号恢复正常', en: 'Account recovered', variant: 'success' },
+  clear_exit_lock: { zh: '释放并发锁', en: 'Lock released', variant: 'neutral' },
+  lock_released: { zh: '释放并发锁', en: 'Lock released', variant: 'neutral' },
+  stage_changed: { zh: '风控阶段变更', en: 'Stage changed', variant: 'info' },
+  write_success: { zh: '发布写入成功', en: 'Publish write succeeded', variant: 'success' },
+}
+
+const AUDIT_REASON_MAP = {
+  manual_lock_release: { zh: '人工释放并发锁', en: 'Manual lock release' },
+  lock_not_present: { zh: '锁已释放', en: 'Lock already released' },
+  publish_succeeded: { zh: '发布成功', en: 'Publish succeeded' },
+  probe_unhealthy: { zh: '会话状态异常', en: 'Session unhealthy' },
+  'consecutive failures': { zh: '连续失败触发', en: 'Consecutive failures' },
+  healthy: { zh: '会话正常', en: 'Session healthy' },
+  risk_challenge: { zh: '平台风控验证', en: 'Platform risk challenge' },
+  write_failed: { zh: '写入操作失败', en: 'Write failed' },
+}
+
+function resolveAuditEventInfo(entry, isEn) {
+  const rawType = String(entry?.type || entry?.action || '').trim()
+  const known = AUDIT_EVENT_META[rawType]
+  if (known) {
+    return {
+      rawType,
+      label: isEn ? known.en : known.zh,
+      variant: known.variant,
+    }
+  }
+  return {
+    rawType,
+    label: isEn ? 'Risk event' : '风控事件',
+    variant: 'neutral',
+  }
+}
+
+function resolveAuditCallerLabel(caller, isEn) {
+  if (caller === 'ui') return isEn ? 'Owner UI' : '界面操作'
+  if (caller === 'system') return isEn ? 'System' : '系统'
+  if (caller === 'agent') return isEn ? 'Agent' : 'AI 代理'
+  return caller || (isEn ? 'System' : '系统')
+}
+
+function resolveAuditReason(entry, isEn) {
+  const raw = String(entry?.reason || '').trim()
+  if (raw) {
+    const mapped = AUDIT_REASON_MAP[raw.toLowerCase()]
+    if (mapped) return isEn ? mapped.en : mapped.zh
+    return raw
+  }
+  if (entry?.stage) return entry.stage
+  if (entry?.exitKey) return entry.exitKey
+  return ''
+}
+
 export function RiskGuardTab({
   riskOverview,
+  stageVisible = true,
   t,
   notify,
   reloadAll,
 }) {
   const [search, setSearch] = useState('')
+  const [platformFilter, setPlatformFilter] = useState('all')
   const [stageFilter, setStageFilter] = useState('all')
   const [busyKey, setBusyKey] = useState(null)
   const [overrideTarget, setOverrideTarget] = useState(null)
-  const [overrideStage, setOverrideStage] = useState('active')
+  const [overrideStage, setOverrideStage] = useState('warming')
   const [overrideReason, setOverrideReason] = useState('')
+  const [overrideClearBreaker, setOverrideClearBreaker] = useState(false)
+  const [releaseLockTarget, setReleaseLockTarget] = useState(null)
+  const [snapshotAt, setSnapshotAt] = useState(() => Date.now())
+  const [nowMs, setNowMs] = useState(() => Date.now())
 
+  const isEn = t('tabRisk') === 'Risk Guard'
   const accounts = riskOverview?.accounts || []
   const activeBreakers = riskOverview?.activeBreakers || []
   const activeLocks = riskOverview?.activeLocks || []
   const auditLog = riskOverview?.auditLog || []
   const summary = riskOverview?.summary || {}
 
+  useEffect(() => {
+    const ts = Date.now()
+    setSnapshotAt(ts)
+    setNowMs(ts)
+  }, [riskOverview])
+
+  useEffect(() => {
+    if (!stageVisible) {
+      setReleaseLockTarget(null)
+      setOverrideTarget(null)
+    }
+  }, [stageVisible])
+
+  const hasActiveCooldown = useMemo(() => {
+    for (const breaker of activeBreakers) {
+      if (resolveCooldownDeadlineMs(breaker, snapshotAt) > nowMs) return true
+    }
+    for (const acc of accounts) {
+      if (resolveCooldownDeadlineMs(acc, snapshotAt) > nowMs) return true
+    }
+    return false
+  }, [activeBreakers, accounts, snapshotAt, nowMs])
+
+  useEffect(() => {
+    if (!hasActiveCooldown) return undefined
+    const timer = setInterval(() => {
+      setNowMs(Date.now())
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [hasActiveCooldown])
+
+  const accountById = useMemo(
+    () => new Map(accounts.map((acc) => [acc.accountId, acc])),
+    [accounts],
+  )
+
   const filteredAccounts = useMemo(() => {
     const q = search.trim().toLowerCase()
     return accounts.filter((item) => {
+      if (platformFilter !== 'all' && item.platform !== platformFilter) return false
       if (stageFilter !== 'all' && item.stage !== stageFilter) return false
       if (q) {
-        const hay = `${item.handle} ${item.platform} ${item.exitKey || ''} ${item.stage}`.toLowerCase()
+        const pInfo = resolvePlatformInfo(item.platform)
+        const hay = `${item.handle} ${item.platform} ${pInfo.label} ${item.exitKey || ''} ${item.stage} ${item.lastFailureReason || ''}`.toLowerCase()
         if (!hay.includes(q)) return false
       }
       return true
     })
-  }, [accounts, stageFilter, search])
+  }, [accounts, platformFilter, stageFilter, search])
 
   const activeCount = summary.active ?? 0
   const coolingCount = summary.cooling ?? 0
   const restrictedCount = summary.restricted ?? 0
   const openBreakersCount = summary.openBreakers ?? activeBreakers.length
+
+  const platformFilterOptions = useMemo(() => ([
+    { value: 'all', label: t('filterAll') },
+    ...SOCIAL_PLATFORMS.map((p) => ({ value: p.id, label: p.label })),
+  ]), [t])
 
   const stageFilterOptions = [
     { value: 'all', label: t('filterAll') },
@@ -74,21 +222,49 @@ export function RiskGuardTab({
     { value: 'restricted', label: t('riskStageRestricted') },
   ]
   const overrideStageOptions = [
-    { value: 'active', label: t('riskStageActive') },
     { value: 'warming', label: t('riskStageWarming') },
+    { value: 'active', label: t('riskStageActive') },
     { value: 'new', label: t('riskStageNew') },
   ]
 
-  const runOp = async (key, fn) => {
+  const runOp = async (key, fn, { onSuccess } = {}) => {
     setBusyKey(key)
     try {
-      await fn()
-      await reloadAll({ silent: true })
+      const res = await fn()
+      await reloadAll?.({ silent: true })
+      onSuccess?.(res)
+      return res
     } catch (err) {
-      notify(err instanceof Error ? err.message : t('errorOperation'), true)
+      notify?.(err instanceof Error ? err.message : t('errorOperation'), true)
+      return null
     } finally {
       setBusyKey(null)
     }
+  }
+
+  const handleRunProbe = async (item) => {
+    setBusyKey(`probe:${item.accountId}`)
+    try {
+      const res = await api.runRiskProbe({ accountId: item.accountId })
+      await reloadAll?.({ silent: true })
+      if (res && res.ok === false) {
+        const reason = res.probe?.reason || res.error || res.reason || res.message || t('errorOperation')
+        notify?.(t('riskProbeFailErr').replace('{reason}', String(reason)), true)
+        return
+      }
+      notify?.(t('riskProbeOkMsg'), false)
+    } catch (err) {
+      notify?.(err instanceof Error ? err.message : t('errorOperation'), true)
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  const hasActiveFilters = search.trim() !== '' || platformFilter !== 'all' || stageFilter !== 'all'
+  const resetFilters = () => {
+    setSearch('')
+    setPlatformFilter('all')
+    setStageFilter('all')
   }
 
   const canConfirmOverride = overrideReason.trim().length > 0 && busyKey !== 'override'
@@ -122,20 +298,30 @@ export function RiskGuardTab({
 
       <FilterBar
         className="omnimux-social-filterbar"
-        search={
-          <SearchField
-            value={search}
-            placeholder={t('riskSearchPlaceholder')}
-            onValueChange={setSearch}
-          />
-        }
-        filters={
-          <DropdownSelect
-            value={stageFilter}
-            options={stageFilterOptions}
-            onChange={setStageFilter}
-            aria-label={t('colStatus')}
-          />
+        left={
+          <>
+            <SearchField
+              value={search}
+              placeholder={t('riskSearchPlaceholder')}
+              onValueChange={setSearch}
+            />
+            <div className="omnimux-social-filterbar-group">
+              <DropdownSelect
+                value={platformFilter}
+                options={platformFilterOptions}
+                onChange={setPlatformFilter}
+                prefix={t('filterPrefixPlatform')}
+                aria-label={t('colPlatform')}
+              />
+              <DropdownSelect
+                value={stageFilter}
+                options={stageFilterOptions}
+                onChange={setStageFilter}
+                prefix={t('filterPrefixRisk')}
+                aria-label={t('colStatus')}
+              />
+            </div>
+          </>
         }
       />
 
@@ -157,26 +343,41 @@ export function RiskGuardTab({
             </span>
           </div>
           <div className="omnimux-social-item-list">
-            {activeBreakers.map((breaker) => (
-              <div key={`breaker:${breaker.exitKey}`} className="omnimux-social-list-row">
-                <div className="omnimux-social-row">
-                  <Badge variant="error">{breaker.exitKey}</Badge>
-                  <span className="omnimux-social-subline">{breaker.reason}</span>
+            {activeBreakers.map((breaker) => {
+              const deadlineMs = resolveCooldownDeadlineMs(breaker, snapshotAt)
+              const remainingMs = Math.max(0, deadlineMs - nowMs)
+              const formattedOpenUntil = formatDateTime(breaker.openUntil)
+              return (
+                <div key={`breaker:${breaker.exitKey}`} className="omnimux-social-list-row">
+                  <div className="omnimux-social-row">
+                    <Badge variant="error">{breaker.exitKey}</Badge>
+                    <span className="omnimux-social-subline">{breaker.reason}</span>
+                  </div>
+                  {remainingMs > 0 ? (
+                    <span className="omnimux-social-cooldown-pill" title={breaker.openUntil || ''}>
+                      {t('riskCooldownRemaining').replace('{time}', formatCooldownMmSs(remainingMs))}
+                    </span>
+                  ) : (
+                    <span className="omnimux-social-muted-tag omnimux-social-mono" title={breaker.openUntil || ''}>
+                      {formattedOpenUntil !== '—' ? formattedOpenUntil : breaker.openUntil}
+                    </span>
+                  )}
                 </div>
-                <span className="omnimux-social-muted-tag omnimux-social-mono">{breaker.openUntil}</span>
-              </div>
-            ))}
+              )
+            })}
             {activeLocks.map((lock) => (
               <div key={`lock:${lock.exitKey}`} className="omnimux-social-list-row">
                 <div className="omnimux-social-row">
                   <Badge variant="warning">{lock.exitKey}</Badge>
-                  <span className="omnimux-social-subline omnimux-social-mono">{lock.taskId}</span>
+                  <span className="omnimux-social-subline omnimux-social-mono" title={lock.taskId}>
+                    {lock.taskId}
+                  </span>
                 </div>
                 <Button
                   variant="outline"
                   size="xs"
                   loading={busyKey === `lock:${lock.exitKey}`}
-                  onClick={() => runOp(`lock:${lock.exitKey}`, () => api.clearRiskLock({ exitKey: lock.exitKey, confirm: true }))}
+                  onClick={() => setReleaseLockTarget(lock)}
                 >
                   {t('riskReleaseLock')}
                 </Button>
@@ -195,14 +396,29 @@ export function RiskGuardTab({
         </div>
 
         {filteredAccounts.length === 0 ? (
-          <EmptyState
-            title={t('emptyAccountsTitle')}
-            description={t('emptyAccountsDesc')}
-          />
+          hasActiveFilters && accounts.length > 0 ? (
+            <EmptyState
+              title={t('filteredEmptyTitle')}
+              description={t('filteredEmptyDesc')}
+              action={(
+                <Button variant="primary" size="sm" onClick={resetFilters}>
+                  {t('clearFilters')}
+                </Button>
+              )}
+            />
+          ) : (
+            <EmptyState
+              title={t('emptyAccountsTitle')}
+              description={t('emptyAccountsDesc')}
+            />
+          )
         ) : (
           <div className="omnimux-social-card-grid">
             {filteredAccounts.map((item) => {
               const pInfo = resolvePlatformInfo(item.platform)
+              const quota = item.quota || {}
+              const deadlineMs = resolveCooldownDeadlineMs(item, snapshotAt)
+              const remainingMs = Math.max(0, deadlineMs - nowMs)
               return (
                 <div key={item.accountId} className="omnimux-social-card">
                   <div className="omnimux-social-card-head">
@@ -211,24 +427,33 @@ export function RiskGuardTab({
                       <span>{item.handle}</span>
                       <span className="omnimux-social-muted-tag">{pInfo.label}</span>
                     </span>
-                    {riskStageBadge(item.stage, t)}
+                    <div className="omnimux-social-row">
+                      {remainingMs > 0 && (
+                        <span className="omnimux-social-cooldown-pill">
+                          {t('riskCooldownRemaining').replace('{time}', formatCooldownMmSs(remainingMs))}
+                        </span>
+                      )}
+                      {riskStageBadge(item.stage, t)}
+                    </div>
                   </div>
 
                   <div className="omnimux-social-kv-list">
                     <div className="omnimux-social-kv">
                       <span className="omnimux-social-kv-k">{t('colProxy')}</span>
-                      <span className="omnimux-social-kv-v omnimux-social-mono">{item.exitKey}</span>
+                      <span className="omnimux-social-kv-v omnimux-social-mono" title={item.exitKey}>
+                        {item.exitKey}
+                      </span>
                     </div>
                     <div className="omnimux-social-kv">
                       <span className="omnimux-social-kv-k">{t('riskQuotaLabel')}</span>
-                      <span className="omnimux-social-kv-v">
-                        {`${item.quota.writesLastHour}/${item.quota.maxWritesPerHour} | ${item.quota.writesLastDay}/${item.quota.maxWritesPerDay}`}
+                      <span className="omnimux-social-kv-v omnimux-social-table-num">
+                        {`${quota.writesLastHour ?? 0}/${quota.maxWritesPerHour ?? 0} | ${quota.writesLastDay ?? 0}/${quota.maxWritesPerDay ?? 0}`}
                       </span>
                     </div>
                     <div className="omnimux-social-kv">
                       <span className="omnimux-social-kv-k">{t('riskProbeLabel')}</span>
-                      <span className="omnimux-social-kv-v">
-                        {`${item.recoveryProbesPassed}/${item.recoveryProbesRequired}`}
+                      <span className="omnimux-social-kv-v omnimux-social-table-num">
+                        {`${item.recoveryProbesPassed ?? 0}/${item.recoveryProbesRequired ?? 3}`}
                       </span>
                     </div>
                   </div>
@@ -242,7 +467,7 @@ export function RiskGuardTab({
                       variant="secondary"
                       size="xs"
                       loading={busyKey === `probe:${item.accountId}`}
-                      onClick={() => runOp(`probe:${item.accountId}`, () => api.runRiskProbe({ accountId: item.accountId }))}
+                      onClick={() => void handleRunProbe(item)}
                     >
                       {t('riskRunProbe')}
                     </Button>
@@ -250,8 +475,9 @@ export function RiskGuardTab({
                       variant="ghost"
                       size="xs"
                       onClick={() => {
-                        setOverrideStage('active')
+                        setOverrideStage('warming')
                         setOverrideReason('')
+                        setOverrideClearBreaker(false)
                         setOverrideTarget(item)
                       }}
                     >
@@ -279,32 +505,82 @@ export function RiskGuardTab({
             <div className="omnimux-social-subline">{t('riskAuditEmpty')}</div>
           ) : (
             <div className="omnimux-social-item-list">
-              {auditLog.slice(0, 12).map((entry) => (
-                <div key={entry.id} className="omnimux-social-list-row">
-                  <div className="omnimux-social-row">
-                    {entry.type === 'manual_override' ? (
-                      <Badge variant="warning">{entry.type}</Badge>
-                    ) : (
-                      <span className="omnimux-social-mono">{entry.type}</span>
-                    )}
-                    <span className="omnimux-social-muted-tag">{entry.caller}</span>
-                    <span className="omnimux-social-subline">{entry.reason || entry.stage || entry.exitKey}</span>
+              {auditLog.map((entry) => {
+                const eventInfo = resolveAuditEventInfo(entry, isEn)
+                const callerLabel = resolveAuditCallerLabel(entry.caller, isEn)
+                const reasonText = resolveAuditReason(entry, isEn)
+                const targetAccount = entry.accountId ? (accountById.get(entry.accountId)?.handle || entry.accountId) : ''
+                const formattedAt = formatDateTime(entry.at)
+                return (
+                  <div key={entry.id} className="omnimux-social-list-row">
+                    <div className="omnimux-social-row">
+                      <Badge variant={eventInfo.variant} title={eventInfo.rawType}>
+                        {eventInfo.label}
+                      </Badge>
+                      <span className="omnimux-social-muted-tag">{callerLabel}</span>
+                      {targetAccount && (
+                        <span className="omnimux-social-kv-v" title={targetAccount}>
+                          {targetAccount}
+                        </span>
+                      )}
+                      {entry.exitKey && (
+                        <span className="omnimux-social-muted-tag omnimux-social-mono" title={entry.exitKey}>
+                          {entry.exitKey}
+                        </span>
+                      )}
+                      {reasonText && (
+                        <span className="omnimux-social-subline" title={reasonText}>
+                          {reasonText}
+                        </span>
+                      )}
+                    </div>
+                    <span className="omnimux-social-muted-tag omnimux-social-mono omnimux-social-table-num" title={entry.at || ''}>
+                      {formattedAt !== '—' ? formattedAt : entry.at}
+                    </span>
                   </div>
-                  <span className="omnimux-social-muted-tag omnimux-social-mono">{entry.at}</span>
-                </div>
-              ))}
+                )
+              })}
             </div>
           )}
         </div>
       </details>
 
+      <ConfirmModal
+        open={Boolean(releaseLockTarget)}
+        onClose={() => setReleaseLockTarget(null)}
+        title={t('riskReleaseLockTitle')}
+        message={t('riskReleaseLockDesc').replace('{key}', releaseLockTarget?.exitKey || '')}
+        confirmVariant="danger"
+        confirmLabel={t('riskReleaseLockConfirm')}
+        cancelLabel={t('cancel')}
+        confirmLoading={Boolean(releaseLockTarget && busyKey === `lock:${releaseLockTarget.exitKey}`)}
+        onConfirm={() => {
+          const target = releaseLockTarget
+          if (!target) return
+          void runOp(`lock:${target.exitKey}`, async () => {
+            const res = await api.clearRiskLock({ exitKey: target.exitKey, confirm: true })
+            if (res && res.ok === false) {
+              throw new Error(res.message || res.error || t('errorOperation'))
+            }
+            setReleaseLockTarget(null)
+            return res
+          })
+        }}
+      />
+
       <ModalDialog
         open={Boolean(overrideTarget)}
-        onClose={() => setOverrideTarget(null)}
+        onClose={() => {
+          if (busyKey !== 'override') setOverrideTarget(null)
+        }}
         title={t('riskOverrideTitle')}
         footer={
           <div className="omnimux-social-row">
-            <Button variant="secondary" onClick={() => setOverrideTarget(null)}>
+            <Button
+              variant="secondary"
+              disabled={busyKey === 'override'}
+              onClick={() => setOverrideTarget(null)}
+            >
               {t('cancel')}
             </Button>
             <Button
@@ -315,15 +591,19 @@ export function RiskGuardTab({
                 const target = overrideTarget
                 if (!target) return
                 void runOp('override', async () => {
-                  await api.manualRiskOverride({
+                  const res = await api.manualRiskOverride({
                     accountId: target.accountId,
                     exitKey: target.exitKey,
                     stage: overrideStage,
                     reason: overrideReason.trim(),
                     confirm: true,
-                    clearExitBreaker: true,
+                    clearExitBreaker: Boolean(overrideClearBreaker),
                   })
+                  if (res && res.ok === false) {
+                    throw new Error(res.message || res.error || t('errorOperation'))
+                  }
                   setOverrideTarget(null)
+                  return res
                 })
               }}
             >
@@ -348,6 +628,7 @@ export function RiskGuardTab({
               onChange={setOverrideStage}
               aria-label={t('riskOverrideTargetStage')}
             />
+            <div className="omnimux-social-subline">{t('riskOverrideTargetHint')}</div>
           </div>
           <InputField
             label={t('riskOverrideReasonLabel')}
@@ -356,6 +637,22 @@ export function RiskGuardTab({
             value={overrideReason}
             onChange={(e) => setOverrideReason(e.target.value)}
           />
+          <label
+            className="omnimux-social-drawer-select-all"
+            data-checked={overrideClearBreaker ? 'true' : 'false'}
+          >
+            <input
+              type="checkbox"
+              className="omnimux-social-account-input"
+              checked={overrideClearBreaker}
+              disabled={busyKey === 'override'}
+              onChange={(e) => setOverrideClearBreaker(e.target.checked)}
+            />
+            <span className="omnimux-social-account-check-box" aria-hidden="true">
+              {overrideClearBreaker ? <IconCheckOutline16 size={11} /> : null}
+            </span>
+            <span>{t('riskClearBreakerLabel')}</span>
+          </label>
         </div>
       </ModalDialog>
     </>

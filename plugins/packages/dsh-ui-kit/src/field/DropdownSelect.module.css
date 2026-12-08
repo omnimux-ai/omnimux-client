@@ -51,6 +51,14 @@
   border-color: var(--dsw-alias-brand-primary);
 }
 
+.prefix {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
 .label {
   flex: 1;
   min-width: 0;

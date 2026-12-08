@@ -2,6 +2,23 @@ import { Badge } from 'dsh-ui-kit'
 import { getPlatformMeta } from 'dsh-ui-kit/social-platforms'
 import { formatAxisTick, formatCompactNumber } from './format.js'
 
+const SOLID_PLATFORM_COLOR_TOKENS = {
+  tiktok: 'var(--dsw-alias-brand-primary)',
+  douyin: 'var(--dsw-alias-state-warn-primary)',
+  x: 'var(--dsw-alias-label-primary)',
+  threads: 'var(--dsw-alias-label-secondary)',
+}
+
+export function resolveChartPlatformColor(platformId) {
+  const meta = getPlatformMeta(platformId)
+  if (meta.tone === 'solid') {
+    return SOLID_PLATFORM_COLOR_TOKENS[meta.id] || 'var(--dsw-alias-label-primary)'
+  }
+  return meta.color
+}
+
+const HEATMAP_AXIS_HOURS = new Set([0, 6, 12, 18, 23])
+
 function computeNiceMax(maxValue) {
   if (!Number.isFinite(maxValue) || maxValue <= 0) return 1
   const power = 10 ** Math.floor(Math.log10(maxValue))
@@ -30,7 +47,7 @@ export function HorizontalBarChart({ items = [], formatValue = formatCompactNumb
         const y = topPad + idx * rowH
         const val = Number(item.value) || 0
         const barW = Math.max(4, Math.round((val / maxVal) * plotW))
-        const meta = item.platform ? getPlatformMeta(item.platform) : null
+        const barColor = item.platform ? resolveChartPlatformColor(item.platform) : null
         return (
           <g key={item.platform || item.label || idx} transform={`translate(0, ${y})`}>
             <text x={leftW - 8} y={15} textAnchor="end" className="omnimux-social-analytics-svg-axis">
@@ -42,8 +59,8 @@ export function HorizontalBarChart({ items = [], formatValue = formatCompactNumb
               width={barW}
               height={14}
               rx={3}
-              fill={meta ? meta.color : undefined}
-              className={meta ? undefined : 'omnimux-social-analytics-bar'}
+              fill={barColor || undefined}
+              className={barColor ? undefined : 'omnimux-social-analytics-bar'}
             />
             <text x={leftW + barW + 6} y={15} textAnchor="start" className="omnimux-social-analytics-svg-axis">
               {formatValue(val)}
@@ -223,6 +240,7 @@ export function HeatmapGrid({
   topSlots = [],
   dayLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
   topSlotsLabel = 'Peak Hours',
+  axisHint = '',
   emptyLabel = '—',
 }) {
   const safeCells = Array.isArray(cells) ? cells : []
@@ -236,6 +254,14 @@ export function HeatmapGrid({
     <div>
       <div className="omnimux-social-analytics-table-scroll">
         <div className="omnimux-social-analytics-heatmap">
+          <div className="omnimux-social-analytics-hm-row" aria-hidden="true">
+            <span className="omnimux-social-analytics-hm-day" />
+            {hours.map((hour) => (
+              <span key={`head:${hour}`} className="omnimux-social-analytics-hm-head">
+                {HEATMAP_AXIS_HOURS.has(hour) ? String(hour).padStart(2, '0') : ''}
+              </span>
+            ))}
+          </div>
           {dayLabels.map((dayName, dayIdx) => (
             <div key={dayName} className="omnimux-social-analytics-hm-row">
               <span className="omnimux-social-analytics-hm-day">{dayName}</span>
@@ -252,6 +278,19 @@ export function HeatmapGrid({
                 )
               })}
             </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="omnimux-social-analytics-hm-legend">
+        <span>{axisHint}</span>
+        <div className="omnimux-social-analytics-hm-scale" aria-hidden="true">
+          {[0, 1, 2, 3, 4].map((level) => (
+            <span
+              key={level}
+              className="omnimux-social-analytics-hm-cell omnimux-social-analytics-hm-swatch"
+              data-level={String(level)}
+            />
           ))}
         </div>
       </div>

@@ -30,6 +30,12 @@ export function formatProxyOptionLabel(proxy) {
   return `${name} (${host}:${port})`
 }
 
+export function formatGroupLabel(group, t) {
+  const raw = String(group || '').trim()
+  if (!raw || raw === 'default') return t('envDefaultGroupName')
+  return raw
+}
+
 /**
  * Geometric original vector glyphs keyed cleanly to canonical platform IDs.
  */
@@ -41,7 +47,7 @@ export function PlatformGlyph({ platform, size = 14 }) {
     viewBox: '0 0 16 16',
     fill: 'none',
     stroke: 'currentColor',
-    strokeWidth: '1.4',
+    strokeWidth: '1.6',
     strokeLinecap: 'round',
     strokeLinejoin: 'round',
     'aria-hidden': 'true',
@@ -99,11 +105,17 @@ export function PlatformGlyph({ platform, size = 14 }) {
         createElement('path', { key: 'b4', d: 'M5.6 8v1.3M10.4 8v1.3' }),
       ])
     case 'instagram':
-    default:
       return createElement('svg', base, [
         createElement('rect', { key: 'i1', x: '2.2', y: '2.2', width: '11.6', height: '11.6', rx: '3.2' }),
         createElement('circle', { key: 'i2', cx: '8', cy: '8', r: '2.6' }),
         createElement('circle', { key: 'i3', cx: '11.3', cy: '4.7', r: '0.6', fill: 'currentColor', stroke: 'none' }),
+      ])
+    default:
+      return createElement('svg', base, [
+        createElement('circle', { key: 'g1', cx: '8', cy: '8', r: '5.5' }),
+        createElement('path', { key: 'g2', d: 'M2.7 8h10.6' }),
+        createElement('path', { key: 'g3', d: 'M8 2.5c1.7 1.5 1.7 9.5 0 11' }),
+        createElement('path', { key: 'g4', d: 'M8 2.5c-1.7 1.5-1.7 9.5 0 11' }),
       ])
   }
 }

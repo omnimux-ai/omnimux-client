@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Button, Drawer, IconCheckOutline16, SearchField } from 'dsh-ui-kit'
+import { Button, Drawer, EmptyState, IconCheckOutline16, SearchField } from 'dsh-ui-kit'
 import { PlatformGlyph, resolvePlatformInfo, SOCIAL_PLATFORMS } from './platforms.js'
 import { PublishAccountPicker, resolveAccountDisplayName } from './PublishAccountPicker.jsx'
 
@@ -36,6 +36,7 @@ function IndeterminateDashGlyph() {
  */
 export function PublishAccountSelectorDrawer({
   open,
+  active = true,
   accounts = [],
   initialSelectedIds = [],
   onClose,
@@ -60,15 +61,22 @@ export function PublishAccountSelectorDrawer({
   const [accountQuery, setAccountQuery] = useState('')
 
   useEffect(() => {
-    if (open && !prevOpenRef.current) {
+    if (!active && open) {
+      onClose?.()
+    }
+  }, [active, open, onClose])
+
+  useEffect(() => {
+    const effectiveOpen = Boolean(open && active)
+    if (effectiveOpen && !prevOpenRef.current) {
       const valid = new Set(activeAccounts.map((a) => a.id))
       setDraftSelectedIds(initialSelectedIds.filter((id) => valid.has(id)))
       setActivePlatform('all')
       setPlatformQuery('')
       setAccountQuery('')
     }
-    prevOpenRef.current = open
-  }, [open, initialSelectedIds, activeAccounts])
+    prevOpenRef.current = effectiveOpen
+  }, [open, active, initialSelectedIds, activeAccounts])
 
   const platformCounts = useMemo(() => {
     const map = new Map()
@@ -127,7 +135,7 @@ export function PublishAccountSelectorDrawer({
 
   return (
     <Drawer
-      open={open}
+      open={Boolean(open && active)}
       onClose={onClose}
       title={t('pubDrawerTitle')}
       placement="right"
@@ -184,40 +192,52 @@ export function PublishAccountSelectorDrawer({
               )}
             </Button>
 
-            {visiblePlatforms.map((plat) => {
-              const info = resolvePlatformInfo(plat.id)
-              const count = platformCounts.get(plat.id) || 0
-              const active = activePlatform === plat.id
-              const hasBrandHex = typeof info.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(info.color)
-              const iconStyle = hasBrandHex ? { '--stage-social-plat-bg': info.color } : undefined
-              return (
-                <Button
-                  key={plat.id}
-                  variant="ghost"
-                  size="sm"
-                  staticScale
-                  className="omnimux-social-acc-drawer-plat-btn"
-                  data-drawer-platform={plat.id}
-                  data-active={active ? 'true' : 'false'}
-                  onClick={() => setActivePlatform(plat.id)}
-                >
-                  <span className="omnimux-social-acc-drawer-plat-main">
-                    <span
-                      className="omnimux-social-acc-drawer-plat-icon"
-                      data-platform-badge={hasBrandHex ? plat.id : 'unknown'}
-                      style={iconStyle}
-                      aria-hidden="true"
-                    >
-                      <PlatformGlyph platform={plat.id} size={13} />
+            {visiblePlatforms.length === 0 && platformQuery.trim() ? (
+              <EmptyState
+                compact
+                title={t('pubDrawerEmptyTitle')}
+                action={
+                  <Button variant="outline" size="xs" onClick={() => setPlatformQuery('')}>
+                    {t('pubDrawerClearFilter')}
+                  </Button>
+                }
+              />
+            ) : (
+              visiblePlatforms.map((plat) => {
+                const info = resolvePlatformInfo(plat.id)
+                const count = platformCounts.get(plat.id) || 0
+                const activePlat = activePlatform === plat.id
+                const hasBrandHex = typeof info.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(info.color)
+                const iconStyle = hasBrandHex ? { '--stage-social-plat-bg': info.color } : undefined
+                return (
+                  <Button
+                    key={plat.id}
+                    variant="ghost"
+                    size="sm"
+                    staticScale
+                    className="omnimux-social-acc-drawer-plat-btn"
+                    data-drawer-platform={plat.id}
+                    data-active={activePlat ? 'true' : 'false'}
+                    onClick={() => setActivePlatform(plat.id)}
+                  >
+                    <span className="omnimux-social-acc-drawer-plat-main">
+                      <span
+                        className="omnimux-social-acc-drawer-plat-icon"
+                        data-platform-badge={hasBrandHex ? plat.id : 'unknown'}
+                        style={iconStyle}
+                        aria-hidden="true"
+                      >
+                        <PlatformGlyph platform={plat.id} size={13} />
+                      </span>
+                      <span className="omnimux-social-acc-drawer-plat-label">{plat.label}</span>
                     </span>
-                    <span className="omnimux-social-acc-drawer-plat-label">{plat.label}</span>
-                  </span>
-                  {count > 0 && (
-                    <span className="omnimux-social-char-count">{count}</span>
-                  )}
-                </Button>
-              )
-            })}
+                    {count > 0 && (
+                      <span className="omnimux-social-char-count">{count}</span>
+                    )}
+                  </Button>
+                )
+              })
+            )}
           </div>
         </aside>
 
@@ -258,34 +278,35 @@ export function PublishAccountSelectorDrawer({
 
           <div className="omnimux-social-acc-drawer-scroll">
             {filteredAccounts.length === 0 ? (
-              <div className="omnimux-social-inline-empty">
-                <span className="omnimux-social-subline">
-                  {activeAccounts.length === 0 ? t('pubNoPlatformAccounts') : t('pubDrawerEmptyTitle')}
-                </span>
-                {activeAccounts.length === 0 && typeof onOpenAccounts === 'function' ? (
-                  <Button
-                    variant="outline"
-                    size="xs"
-                    onClick={() => {
-                      onClose?.()
-                      onOpenAccounts()
-                    }}
-                  >
-                    {t('pubGoAccounts')}
-                  </Button>
-                ) : (
-                  <Button
-                    variant="outline"
-                    size="xs"
-                    onClick={() => {
-                      setActivePlatform('all')
-                      setAccountQuery('')
-                    }}
-                  >
-                    {t('pubDrawerClearFilter')}
-                  </Button>
-                )}
-              </div>
+              <EmptyState
+                compact
+                title={activeAccounts.length === 0 ? t('pubNoPlatformAccounts') : t('pubDrawerEmptyTitle')}
+                action={
+                  activeAccounts.length === 0 && typeof onOpenAccounts === 'function' ? (
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      onClick={() => {
+                        onClose?.()
+                        onOpenAccounts()
+                      }}
+                    >
+                      {t('pubGoAccounts')}
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      onClick={() => {
+                        setActivePlatform('all')
+                        setAccountQuery('')
+                      }}
+                    >
+                      {t('pubDrawerClearFilter')}
+                    </Button>
+                  )
+                }
+              />
             ) : (
               <PublishAccountPicker
                 accounts={filteredAccounts}

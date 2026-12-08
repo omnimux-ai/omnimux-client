@@ -103,7 +103,7 @@ function makeDeferred() {
 }
 
 describe('PublishHubTab Async Non-Blocking UI & 1500ms Polling', () => {
-  it('closes confirm modals immediately while network is pending, displays queued badge with disabled delete, preserves headless on retry, and polls until settled', async () => {
+  it('keeps confirm modals open with loading while network is pending, displays queued badge with disabled delete, preserves headless on retry, and polls until settled', async () => {
     const prevFetch = globalThis.fetch
     let records = [
       {
@@ -158,6 +158,16 @@ describe('PublishHubTab Async Non-Blocking UI & 1500ms Polling', () => {
           }),
         }
       }
+      if (url.includes('/publish/media/upload')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            media: { sha256: 'a'.repeat(64), ext: '.mp4', kind: 'video', mimeType: 'video/mp4', fileName: 'async-clip.mp4', bytes: 2048 },
+          }),
+        }
+      }
       if (url.includes('/publish/now')) {
         const body = JSON.parse(String(init.body || '{}'))
         await publishNowGate.promise
@@ -203,7 +213,7 @@ describe('PublishHubTab Async Non-Blocking UI & 1500ms Polling', () => {
       await act(async () => { publishTab.click() })
       await flushUi()
 
-      // 1. Test non-blocking single-click confirm modal closes immediately even before confirm fetch resolves
+      // 1. Test single-click confirm modal stays open with loading while confirm fetch is pending, then settles cleanly
       const confirmBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.pubConfirmBtn)
       assert.ok(confirmBtn)
       await act(async () => { confirmBtn.click() })
@@ -213,11 +223,11 @@ describe('PublishHubTab Async Non-Blocking UI & 1500ms Polling', () => {
       assert.ok(dialog)
       const modalConfirmBtn = [...dialog.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.pubConfirmBtn)
       await act(async () => { modalConfirmBtn.click() })
-      // Modal must already be closed BEFORE confirmGate resolves, and card actions stay disabled while request is in flight
-      assert.equal(host.querySelector('[role="dialog"]'), null)
+      assert.ok(host.querySelector('[role="dialog"]'), 'ConfirmModal must remain open with loading while pending')
+      assert.equal(modalConfirmBtn.disabled, true)
       const awaitingCardInFlight = [...host.querySelectorAll('[data-publish-record-id]')].find((c) => c.textContent.includes('Ready Single Confirm'))
       const confirmCardBtnInFlight = [...awaitingCardInFlight.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.pubConfirmBtn)
-      const deleteCardBtnInFlight = [...awaitingCardInFlight.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.pubDeleteDraft)
+      const deleteCardBtnInFlight = [...awaitingCardInFlight.querySelectorAll('button')].find((b) => (b.textContent.trim() === zh.pubDeleteDraft || b.getAttribute('aria-label') === zh.pubDeleteDraft))
       assert.equal(confirmCardBtnInFlight.disabled, true)
       assert.equal(deleteCardBtnInFlight.disabled, true)
 
@@ -229,6 +239,7 @@ describe('PublishHubTab Async Non-Blocking UI & 1500ms Polling', () => {
 
       confirmGate.resolve()
       await flushUi()
+      assert.equal(host.querySelector('[role="dialog"]'), null)
 
       // 2. Retry failed record with headless=false preserves headless: false
       const failedCard = [...host.querySelectorAll('[data-publish-record-id]')].find((c) => c.textContent.includes('Visible Retry Record'))
@@ -240,24 +251,23 @@ describe('PublishHubTab Async Non-Blocking UI & 1500ms Polling', () => {
       assert.ok(dialog)
       const dialogPublishNowBtn = [...dialog.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.pubNowBtn)
       await act(async () => { dialogPublishNowBtn.click() })
-      assert.equal(host.querySelector('[role="dialog"]'), null)
       await flushUi()
       assert.equal(recordNowPayloads[0]?.headless, false)
       assert.equal(recordNowPayloads[0]?.autoClose, false)
 
-      // 3. Create new publish-now opens account drawer -> confirm -> submits immediately, switches to records tab, shows 排队中 with delete disabled, and auto-polls
+      // 3. Create new publish-now auto-selects the sole active account directly into compose -> upload video -> submits -> switches to records on settle -> auto-polls
       const composeBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.pubAddDraft)
       await act(async () => { composeBtn.click() })
       await flushUi()
+      assert.ok(host.querySelector('.omnimux-social-pub-accounts-rail [data-rail-account-id="acc_tt"]'))
 
-      const accCheckbox = document.querySelector('[data-account-drawer="true"] .omnimux-social-account-check input[type="checkbox"]')
-      if (accCheckbox && !accCheckbox.checked) {
-        await act(async () => { accCheckbox.click() })
-      }
-      await act(async () => {
-        document.querySelector('[data-drawer-confirm-accounts="true"]')?.click()
-      })
+      const fileInput = host.querySelector('input[type="file"]')
+      const videoFile = new dom.window.File(['mp4'], 'async-clip.mp4', { type: 'video/mp4' })
+      const dropEvt = new dom.window.Event('drop', { bubbles: true, cancelable: true })
+      dropEvt.dataTransfer = { files: [videoFile] }
+      await act(async () => { fileInput.parentElement.dispatchEvent(dropEvt) })
       await flushUi()
+
       await act(async () => {
         setReactInputValue(host.querySelector('#omx-pub-title'), 'Async UI Post')
         setReactInputValue(host.querySelector('#omx-pub-caption'), 'Async UI caption')
@@ -265,23 +275,25 @@ describe('PublishHubTab Async Non-Blocking UI & 1500ms Polling', () => {
       await flushUi()
 
       const submitNowBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.pubNowBtn)
+      assert.equal(submitNowBtn.disabled, false)
       await act(async () => { submitNowBtn.click() })
       await flushUi()
       dialog = host.querySelector('[role="dialog"]')
       assert.ok(dialog)
       const finalNowBtn = [...dialog.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.pubNowBtn)
       await act(async () => { finalNowBtn.click() })
-      // Modal must close immediately and tab switch to records while fetch is still pending
-      assert.equal(host.querySelector('[role="dialog"]'), null)
-      assert.ok(host.textContent.includes(zh.pubSubTabRecords))
+      // Modal remains open with confirmLoading while fetch is pending without premature tab flash
+      assert.ok(host.querySelector('[role="dialog"]'))
 
       publishNowGate.resolve()
       await flushUi()
+      assert.equal(host.querySelector('[role="dialog"]'), null)
+      assert.ok(host.textContent.includes(zh.pubSubTabRecords))
 
       const queuedCard = [...host.querySelectorAll('[data-publish-record-id]')].find((c) => c.textContent.includes('Async UI Post'))
       assert.ok(queuedCard)
       assert.ok(queuedCard.textContent.includes(zh.pubStageQueued))
-      const delBtnWhileQueued = [...queuedCard.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.pubDeleteDraft)
+      const delBtnWhileQueued = [...queuedCard.querySelectorAll('button')].find((b) => (b.textContent.trim() === zh.pubDeleteDraft || b.getAttribute('aria-label') === zh.pubDeleteDraft))
       assert.equal(delBtnWhileQueued.disabled, true)
 
       // Verify 1500ms background poll fires and stops once record finishes
@@ -294,7 +306,7 @@ describe('PublishHubTab Async Non-Blocking UI & 1500ms Polling', () => {
       assert.ok(recordListCalls > callsBeforePoll)
 
       const settledCard = [...host.querySelectorAll('[data-publish-record-id]')].find((c) => c.textContent.includes('Async UI Post'))
-      const delBtnAfterSettled = [...settledCard.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.pubDeleteDraft)
+      const delBtnAfterSettled = [...settledCard.querySelectorAll('button')].find((b) => (b.textContent.trim() === zh.pubDeleteDraft || b.getAttribute('aria-label') === zh.pubDeleteDraft))
       assert.equal(delBtnAfterSettled.disabled, false)
     } finally {
       act(() => { root.unmount() })

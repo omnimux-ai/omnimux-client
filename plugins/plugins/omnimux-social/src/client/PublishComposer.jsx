@@ -3,7 +3,7 @@ import { Button, DropdownSelect, IconCloseOutline16, IconPlusOutline16, InputFie
 import { hasDesktopFilePicker, requestFilePicker } from 'dsh-ui-kit/native-file-picker'
 import { api } from './api.js'
 import { resolvePlatformInfo } from './platforms.js'
-import { formatFileSize, normalizeTagInput, resolvePlatformCapabilitiesForMode } from './publish-capabilities.js'
+import { formatFileSize, filterMediaForMode, normalizeTagInput, resolvePlatformCapabilitiesForMode, withVideoThumbnailTimeHint } from './publish-capabilities.js'
 import { PublishAccountAvatar, resolveAccountDisplayName, resolveAccountLoginStatus } from './PublishAccountPicker.jsx'
 import {
   isAuthAlertAccount,
@@ -157,8 +157,8 @@ export function PublishComposer({
   )
 
   const batchCap = useMemo(
-    () => resolveBatchCapabilities(selectedAccounts, activeDraft.mode),
-    [selectedAccounts, activeDraft.mode],
+    () => resolveBatchCapabilities(selectedAccounts, activeDraft.mode, accountOverrides),
+    [selectedAccounts, activeDraft.mode, accountOverrides],
   )
 
   const activeAccountCap = useMemo(
@@ -225,6 +225,27 @@ export function PublishComposer({
     [selectedAccounts, accountValidations],
   )
 
+  const missingVideoAccount = useMemo(
+    () => selectedAccounts.some((acc) => accountValidations.get(acc.id)?.validation.issues.includes('missing_video')),
+    [selectedAccounts, accountValidations],
+  )
+
+  const missingImageAccount = useMemo(
+    () => selectedAccounts.some((acc) => accountValidations.get(acc.id)?.validation.issues.includes('missing_image')),
+    [selectedAccounts, accountValidations],
+  )
+
+  const compatibleMediaForActive = useMemo(
+    () => (activeDraft.mode === 'text' ? [] : filterMediaForMode(mediaList, activeDraft.mode)),
+    [mediaList, activeDraft.mode],
+  )
+
+  const activeMediaRequirementHint = activeDraft.mode === 'video' && compatibleMediaForActive.length === 0
+    ? t('pubMediaRequiredVideo')
+    : activeDraft.mode === 'image' && compatibleMediaForActive.length === 0
+      ? t('pubMediaRequiredImage')
+      : ''
+
   const hasAnyOverrides = useMemo(
     () => Object.keys(accountOverrides || {}).some((id) => selectedAccounts.some((a) => a.id === id) && Object.keys(accountOverrides[id] || {}).length > 0),
     [accountOverrides, selectedAccounts],
@@ -286,9 +307,16 @@ export function PublishComposer({
         ? t('pubTitleTooLongHint')
         : invalidConstraintAccount
           ? t('pubNeedFixAccountsHint')
-          : missingContentEverywhere
-            ? t('pubNeedContentHint')
-            : t('pubSubmitReadyCount').replace('{n}', String(selectedAccounts.length))
+          : missingVideoAccount
+            ? t('pubMediaRequiredVideo')
+            : missingImageAccount
+              ? t('pubMediaRequiredImage')
+              : missingContentEverywhere
+                ? t('pubNeedContentHint')
+                : t('pubSubmitReadyCount').replace('{n}', String(selectedAccounts.length))
+
+  const isSavingDraft = busyKey === 'create-draft'
+  const isPublishingNow = Boolean(busyKey && busyKey.startsWith('publish-now:'))
 
   return (
     <div className="omnimux-social-pub-workbench">
@@ -318,6 +346,7 @@ export function PublishComposer({
           className="omnimux-social-pub-batch-btn"
           data-editor-target="batch"
           data-active={activeEditorTarget === 'batch' ? 'true' : 'false'}
+          aria-pressed={activeEditorTarget === 'batch'}
           onClick={() => onSelectEditorTarget?.('batch')}
         >
           <LayersGlyph />
@@ -502,6 +531,7 @@ export function PublishComposer({
                     className="omnimux-social-seg-btn"
                     data-mode-option={m}
                     data-active={m === activeDraft.mode ? 'true' : 'false'}
+                    aria-pressed={m === activeDraft.mode}
                     onClick={() => onUpdateActiveDraft({ mode: m }, targetScope)}
                   >
                     {t(MODE_LABEL_KEY[m] || 'pubModeVideo')}
@@ -590,7 +620,7 @@ export function PublishComposer({
                       <div key={item.sha256 || `${item.fileName}-${idx}`} className="omnimux-social-media-thumb">
                         <div className="omnimux-social-media-thumb-stage">
                           {item.kind === 'video' ? (
-                            <video src={thumbUrl} muted preload="metadata" className="omnimux-social-media-thumb-el" />
+                            <video src={withVideoThumbnailTimeHint(thumbUrl)} muted preload="metadata" className="omnimux-social-media-thumb-el" />
                           ) : (
                             <img src={thumbUrl} alt={item.fileName || item.sha256} className="omnimux-social-media-thumb-el" />
                           )}
@@ -647,6 +677,12 @@ export function PublishComposer({
                   })}
                 </div>
               )}
+
+              {activeMediaRequirementHint && !uploadingMedia && (
+                <span className="omnimux-social-pub-field-hint" data-media-requirement="true">
+                  {activeMediaRequirementHint}
+                </span>
+              )}
             </div>
           )}
 
@@ -666,6 +702,8 @@ export function PublishComposer({
               id="omx-pub-title"
               value={titleText}
               placeholder={t('pubTitlePlaceholder')}
+              data-error={titleOverLimit ? 'true' : undefined}
+              error={titleOverLimit ? t('pubTitleTooLongHint') : undefined}
               onChange={(e) => onUpdateActiveDraft({ title: e.target.value }, targetScope)}
               aria-label={t('pubFieldTitle')}
             />
@@ -790,20 +828,21 @@ export function PublishComposer({
           <div className="omnimux-social-pub-footer">
             <span className="omnimux-social-subline">{readinessHint}</span>
             <div className="omnimux-social-row omnimux-social-row-end">
-              <Button variant="ghost" onClick={onCancel}>
+              <Button variant="ghost" disabled={isSavingDraft || isPublishingNow} onClick={onCancel}>
                 {t('cancel')}
               </Button>
               <Button
                 variant="secondary"
-                loading={busyKey === 'create-draft'}
-                disabled={!canSubmit}
+                loading={isSavingDraft}
+                disabled={!canSubmit || isPublishingNow}
                 onClick={onSaveDraft}
               >
                 {t('pubSubmitCreate')}
               </Button>
               <Button
                 variant="primary"
-                disabled={!canSubmit}
+                loading={isPublishingNow}
+                disabled={!canSubmit || isSavingDraft}
                 onClick={onPublishNow}
               >
                 {t('pubNowBtn')}

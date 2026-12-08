@@ -21,16 +21,16 @@ import {
   GlobePinIcon,
   ShieldIcon,
 } from './icons.jsx'
-import { PlatformGlyph, resolvePlatformInfo } from './platforms.js'
+import { formatGroupLabel, PlatformGlyph, resolvePlatformInfo } from './platforms.js'
 
-function loginBadgeVariant(state) {
+export function loginBadgeVariant(state) {
   if (state === 'logged_in') return 'success'
   if (state === 'expired' || state === 'suspended') return 'error'
   if (state === 'needs_login') return 'warning'
   return 'neutral'
 }
 
-function loginLabel(state, t) {
+export function loginLabel(state, t) {
   if (state === 'logged_in') return t('loginLoggedIn')
   if (state === 'expired') return t('loginExpired')
   if (state === 'suspended') return t('loginSuspended')
@@ -38,16 +38,44 @@ function loginLabel(state, t) {
   return t('loginUnknown')
 }
 
-function consistencyBadgeVariant(level) {
+export function consistencyBadgeVariant(level) {
   if (level === 'pass') return 'success'
   if (level === 'high') return 'error'
   return 'warning'
 }
 
-function consistencyLabel(level, t) {
+export function consistencyLabel(level, t) {
   if (level === 'pass') return t('consistencyPass')
   if (level === 'high') return t('consistencyHigh')
   return t('consistencyWarn')
+}
+
+export function resolveAccountNetStatus(account, networkResult) {
+  const currentProxyId = account?.resolvedProxyId || account?.proxyId || null
+  const matchedNetworkResult =
+    networkResult && (!('proxyId' in networkResult) || (networkResult.proxyId ?? null) === currentProxyId)
+      ? networkResult
+      : null
+  return matchedNetworkResult || (
+    typeof account?.proxyLastOk === 'boolean'
+      ? {
+          status: account.proxyLastOk ? 'ok' : 'failed',
+          ok: account.proxyLastOk,
+          latencyMs: typeof account.proxyLatencyMs === 'number' ? account.proxyLatencyMs : null,
+          exitIp: account.exitIp || null,
+          error: account.proxyLastError || null,
+        }
+      : null
+  )
+}
+
+export function formatNetStatusLabel(netStatus, t) {
+  if (!netStatus || netStatus.status === 'skipped') return null
+  if (!netStatus.ok) return t('networkFailed')
+  if (typeof netStatus.latencyMs === 'number') {
+    return t('networkCheckResultLatency').replace('{ms}', String(netStatus.latencyMs))
+  }
+  return t('networkOk')
 }
 
 export function formatPersonaLabel(personaId) {
@@ -178,6 +206,7 @@ export function AccountCard({
   account,
   t,
   busyId,
+  busyIds,
   selected = false,
   networkResult = null,
   onSelect,
@@ -196,26 +225,18 @@ export function AccountCard({
   const triggerRef = useRef(null)
   const plat = resolvePlatformInfo(account.platform)
   const cons = account.consistency || { level: 'warn', score: 0 }
-  const isBusy = busyId === account.id
+  const isBusy = Boolean(busyIds?.has?.(account.id) || busyId === account.id)
   const personaLabel = formatPersonaLabel(account.profilePersona)
   const proxyKindLabel = account.proxyKind ? String(account.proxyKind).toUpperCase() : null
   const effectiveMenuOpen = menuOpen && !isBusy
   const menuItems = buildAccountCardMenuItems({ account, t, isBusy })
   const currentProxyId = account.resolvedProxyId || account.proxyId || null
-  const matchedNetworkResult =
-    networkResult && (!('proxyId' in networkResult) || (networkResult.proxyId ?? null) === currentProxyId)
-      ? networkResult
-      : null
-  const netStatus = matchedNetworkResult || (
-    typeof account.proxyLastOk === 'boolean'
-      ? {
-          status: account.proxyLastOk ? 'ok' : 'failed',
-          ok: account.proxyLastOk,
-          latencyMs: typeof account.proxyLatencyMs === 'number' ? account.proxyLatencyMs : null,
-          error: account.proxyLastError || null,
-        }
-      : null
+  const netStatus = resolveAccountNetStatus(account, networkResult)
+  const netLabel = formatNetStatusLabel(netStatus, t)
+  const hasDistinctDisplayName = Boolean(
+    account.displayName && account.displayName.trim() && account.displayName.trim() !== account.handle,
   )
+  const groupLabel = formatGroupLabel(account.group ?? account.groupName, t)
 
   const handleMenuSelect = (itemId) => {
     setMenuOpen(false)
@@ -259,21 +280,12 @@ export function AccountCard({
       data-archived={account.status === 'archived' ? 'true' : undefined}
       data-selected={selected ? 'true' : undefined}
       data-menu-open={effectiveMenuOpen ? 'true' : undefined}
-      role="button"
-      tabIndex={0}
-      aria-label={account.handle}
       onClick={(e) => {
         if ((e.metaKey || e.ctrlKey || e.shiftKey) && onToggleSelect) {
           onToggleSelect(account, Boolean(e.shiftKey))
           return
         }
         onSelect(account)
-      }}
-      onKeyDown={(e) => {
-        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
-          e.preventDefault()
-          onSelect(account)
-        }
       }}
     >
       <div className="omnimux-social-acc-head">
@@ -287,9 +299,17 @@ export function AccountCard({
             />
           )}
           <PlatformGlyph platform={account.platform} size={15} />
-          <span className="omnimux-social-acc-handle" title={account.handle}>
-            {account.handle}
+          <span
+            className="omnimux-social-acc-handle"
+            title={hasDistinctDisplayName ? account.displayName : account.handle}
+          >
+            {hasDistinctDisplayName ? account.displayName : account.handle}
           </span>
+          {hasDistinctDisplayName && (
+            <span className="omnimux-social-acc-meta-val omnimux-social-acc-meta-val-muted" title={account.handle}>
+              {account.handle}
+            </span>
+          )}
           <span className="omnimux-social-muted-tag">{plat.label}</span>
         </div>
         <div className="omnimux-social-acc-status-wrap">
@@ -357,30 +377,26 @@ export function AccountCard({
           {proxyKindLabel && (
             <span className="omnimux-social-acc-meta-pill">{proxyKindLabel}</span>
           )}
-          {account.proxyLabel && netStatus && netStatus.status !== 'skipped' && (
+          {(account.proxyLabel || currentProxyId) && netLabel && (
             <span
               className="omnimux-social-net-pill"
               data-tone={netStatus.ok ? 'ok' : 'error'}
               data-account-net={account.id}
               title={netStatus.ok ? (netStatus.exitIp || t('networkOk')) : (netStatus.error || t('networkFailed'))}
             >
-              {netStatus.ok
-                ? (typeof netStatus.latencyMs === 'number' ? `${netStatus.latencyMs}ms` : t('networkOk'))
-                : t('networkFailed')}
+              {netLabel}
             </span>
           )}
         </div>
 
-        {account.group && account.group !== 'default' && (
-          <div className="omnimux-social-acc-meta-row">
-            <span className="omnimux-social-acc-meta-icon" aria-hidden="true">
-              <FolderTagIcon size={14} />
-            </span>
-            <span className="omnimux-social-acc-meta-val" title={account.group}>
-              {account.group}
-            </span>
-          </div>
-        )}
+        <div className="omnimux-social-acc-meta-row">
+          <span className="omnimux-social-acc-meta-icon" aria-hidden="true">
+            <FolderTagIcon size={14} />
+          </span>
+          <span className="omnimux-social-acc-meta-val" title={groupLabel}>
+            {groupLabel}
+          </span>
+        </div>
 
         {cons.level !== 'pass' && (
           <div className="omnimux-social-acc-meta-row">
@@ -400,6 +416,13 @@ export function AccountCard({
         onKeyDown={stopNestedKey}
       >
         <div className="omnimux-social-acc-actions">
+          <Button
+            variant="ghost"
+            size="xs"
+            onClick={() => onSelect(account)}
+          >
+            {t('inspectAction')}
+          </Button>
           <span className="omnimux-social-acc-launch-wrap">
             <Button
               variant="secondary"

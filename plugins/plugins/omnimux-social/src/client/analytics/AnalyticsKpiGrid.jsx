@@ -2,10 +2,11 @@ import { getPlatformMeta } from 'dsh-ui-kit/social-platforms'
 import { formatCompactNumber, formatPercent, formatSignedNumber } from './format.js'
 
 export function AnalyticsKpiGrid({ kpi = {}, t }) {
-  const snapshotDays = Number(kpi?.followerDiff?.snapshotDays ?? 0)
-  const followerDiffVal = kpi?.followerDiff?.value ?? null
+  const safeKpi = kpi || {}
+  const snapshotDays = Number(safeKpi?.followerDiff?.snapshotDays ?? 0)
+  const followerDiffVal = safeKpi?.followerDiff?.value ?? null
   const hasFollowerDiff = snapshotDays >= 2 && followerDiffVal !== null && followerDiffVal !== undefined
-  const best = kpi?.bestPost || null
+  const best = safeKpi?.bestPost || null
   const bestMeta = best?.platform ? getPlatformMeta(best.platform) : null
 
   return (
@@ -13,14 +14,14 @@ export function AnalyticsKpiGrid({ kpi = {}, t }) {
       <div className="omnimux-social-card">
         <div className="omnimux-social-subline">{t('anaKpiEr')}</div>
         <div className="omnimux-social-analytics-kpi-val">
-          {formatPercent(kpi?.engagementRate?.value)}
+          {formatPercent(safeKpi?.engagementRate?.value)}
         </div>
       </div>
 
       <div className="omnimux-social-card">
         <div className="omnimux-social-subline">{t('anaKpiViews')}</div>
         <div className="omnimux-social-analytics-kpi-val">
-          {formatCompactNumber(kpi?.totalViews?.value)}
+          {formatCompactNumber(safeKpi?.totalViews?.value)}
         </div>
       </div>
 
@@ -34,14 +35,14 @@ export function AnalyticsKpiGrid({ kpi = {}, t }) {
           )}
         </div>
         <div className="omnimux-social-analytics-kpi-val">
-          {formatCompactNumber(kpi?.totalFollowers?.value)}
+          {formatCompactNumber(safeKpi?.totalFollowers?.value)}
         </div>
       </div>
 
       <div className="omnimux-social-card">
         <div className="omnimux-social-subline">{t('anaKpiPosts')}</div>
         <div className="omnimux-social-analytics-kpi-val">
-          {formatCompactNumber(kpi?.postsCount?.value)}
+          {formatCompactNumber(safeKpi?.postsCount?.value)}
         </div>
       </div>
 
@@ -54,7 +55,7 @@ export function AnalyticsKpiGrid({ kpi = {}, t }) {
           {best?.title || '—'}
         </div>
         {best && (
-          <div className="omnimux-social-subline">
+          <div className="omnimux-social-subline omnimux-social-table-num">
             {best.views != null ? `${t('anaColViews')} ${formatCompactNumber(best.views)}` : `${t('anaColLikes')} ${formatCompactNumber(best.likes)}`}
           </div>
         )}
