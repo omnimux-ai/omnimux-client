@@ -821,4 +821,63 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       host.remove()
     }
   })
+
+  it('keeps overview status badge healthy when /accounts returns 500 and distinguishes server errors from offline errors on /overview', async () => {
+    const prevFetch = globalThis.fetch
+    let failMode = 'accounts500'
+    const baseFetch = createMockFetch()
+    globalThis.fetch = async (rawUrl, init = {}) => {
+      const url = String(rawUrl)
+      if (failMode === 'accounts500' && url.endsWith('/accounts')) {
+        return {
+          ok: false,
+          status: 500,
+          text: async () => JSON.stringify({
+            ok: false,
+            error: 'secret-redaction-guard',
+            message: 'Refused to emit secret material',
+          }),
+        }
+      }
+      if (failMode === 'overview500' && url.endsWith('/overview')) {
+        return {
+          ok: false,
+          status: 500,
+          text: async () => JSON.stringify({
+            ok: false,
+            error: 'internal',
+            message: 'Ledger JSON corrupted',
+          }),
+        }
+      }
+      return baseFetch(rawUrl, init)
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
+      await flushUi()
+
+      assert.ok(host.textContent.includes(zh.statusRunning), 'header badge must reflect live runtime even if /accounts fails')
+      assert.equal(host.textContent.includes(zh.statusWaitingInit), false)
+      assert.equal(host.textContent.includes(zh.serviceOfflineTitle), false)
+      assert.ok(host.textContent.includes('Refused to emit secret material'))
+
+      failMode = 'overview500'
+      const refreshBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.refresh)
+      assert.ok(refreshBtn)
+      await act(async () => { refreshBtn.click() })
+      await flushUi()
+
+      assert.ok(host.textContent.includes(zh.serviceRequestErrorTitle))
+      assert.ok(host.textContent.includes('Ledger JSON corrupted'))
+      assert.equal(host.textContent.includes(zh.serviceOfflineTitle), false)
+    } finally {
+      globalThis.fetch = prevFetch
+      act(() => { root.unmount() })
+      host.remove()
+    }
+  })
 })

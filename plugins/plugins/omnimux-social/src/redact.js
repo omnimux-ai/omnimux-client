@@ -61,6 +61,53 @@ const SECRET_KEY_NAMES = new Set([
 export const SECRET_VALUE_PATTERN =
   /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._~+/=-]{8,}|\b(?:https?|socks5h?|socks4a?):\/\/[^/\s:@"'`]+:(?!\*\*\*@)[^/\s@"'`]+@|(?:password|passwd|access_token|refresh_token|session_token|lock_token|rotate_url|api[_-]?key|client_secret|authorization|profile_key|cookie_key|org_root_key|private_key)\s*["']?\s*[:=]\s*["']?(?!\[REDACTED\])[A-Za-z0-9+/=._:-]{6,}/i
 
+const PUBLIC_SIGNED_MEDIA_CDN_HOST_RE =
+  /(?:^|\.)(?:tiktokcdn(?:-[a-z0-9]+)?\.com|ibyteimg\.com|byteimg\.com|douyinpic\.com|muscdn\.com)$/i
+
+function maskBenignSignedPublicMediaUrls(text) {
+  if (typeof text !== 'string' || !text.includes('https://') || !/refresh_token/i.test(text)) {
+    return text
+  }
+  return text.replace(/https:\/\/[^/\s"'`<>\\@]+\/[^\s"'`<>\\]*/gi, (candidate) => {
+    try {
+      const parsed = new URL(candidate)
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return candidate
+      if (!PUBLIC_SIGNED_MEDIA_CDN_HOST_RE.test(parsed.hostname)) return candidate
+      let hasSigningParam = false
+      let hasRefreshToken = false
+      for (const [key, val] of parsed.searchParams.entries()) {
+        const lower = key.toLowerCase()
+        if ((lower === 'x-signature' || lower === 'x-expires') && val.length > 0) hasSigningParam = true
+        if (lower === 'refresh_token') hasRefreshToken = true
+      }
+      if (!hasSigningParam || !hasRefreshToken) return candidate
+      const qIdx = candidate.indexOf('?')
+      if (qIdx === -1) return candidate
+      const head = candidate.slice(0, qIdx + 1)
+      const queryAndHash = candidate.slice(qIdx + 1)
+      const hIdx = queryAndHash.indexOf('#')
+      const rawQuery = hIdx === -1 ? queryAndHash : queryAndHash.slice(0, hIdx)
+      const rawHash = hIdx === -1 ? '' : queryAndHash.slice(hIdx)
+      // Only neutralize query `refresh_token` on allowlisted signed CDN image/video URLs so sibling secrets stay blocked.
+      const maskedQuery = rawQuery.replace(
+        /(^|&)(refresh_token)=([^&]*)/gi,
+        (_, sep, key) => `${sep}${key}=[REDACTED]`,
+      )
+      return `${head}${maskedQuery}${rawHash}`
+    } catch {
+      return candidate
+    }
+  })
+}
+
+export function sanitizeSafeHttpUrl(value, { maxLength = 2048 } = {}) {
+  if (value === null || value === undefined || value === '') return null
+  const trimmed = typeof value === 'string' ? value.trim() : ''
+  if (!trimmed || trimmed.length > maxLength || !/^https?:\/\//i.test(trimmed)) return null
+  if (containsLeakedSecret(trimmed)) return null
+  return trimmed
+}
+
 /**
  * Recursively convert any value into lossless JSON (zero `undefined` properties,
  * zero sparse array holes, no NaN/Infinity).
@@ -211,10 +258,10 @@ export function redactLogLine(line) {
  */
 export function containsLeakedSecret(input) {
   if (input === null || input === undefined) return false
-  if (typeof input === 'string') return SECRET_VALUE_PATTERN.test(input)
+  if (typeof input === 'string') return SECRET_VALUE_PATTERN.test(maskBenignSignedPublicMediaUrls(input))
   try {
-    return SECRET_VALUE_PATTERN.test(JSON.stringify(input) || '')
+    return SECRET_VALUE_PATTERN.test(maskBenignSignedPublicMediaUrls(JSON.stringify(input) || ''))
   } catch {
-    return SECRET_VALUE_PATTERN.test(String(input))
+    return SECRET_VALUE_PATTERN.test(maskBenignSignedPublicMediaUrls(String(input)))
   }
 }

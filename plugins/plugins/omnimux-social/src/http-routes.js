@@ -35,9 +35,13 @@ export function assertLocalWrite(req) {
   }
 }
 
-export function sendJson(res, status, body) {
+export function sendJson(res, status, body, meta = {}) {
   const text = JSON.stringify(body)
   if (containsLeakedSecret(text)) {
+    meta.logger?.warn?.('omnimux-social: secret-redaction-guard blocked HTTP response', {
+      route: meta.route || 'unknown',
+      status,
+    })
     res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' })
     res.end(JSON.stringify({ ok: false, error: 'secret-redaction-guard', message: 'Refused to emit secret material' }))
     return
@@ -616,18 +620,23 @@ export function registerSocialRoutes(webServer, dispatcher, logger, deps = {}) {
     path: ROUTE_PREFIX,
     auth: 'required',
     async handler(req, res, peer) {
+      const method = String(req.method || 'GET').toUpperCase()
+      const rawUrl = req.url || `${ROUTE_PREFIX}/overview`
+      let routeLabel = `${method} ${ROUTE_PREFIX}`
       try {
         const rejection = hostRequestRejection(req, deps.getConnection, peer)
         if (rejection !== undefined) {
-          sendJson(res, rejection, { ok: false, error: 'request-denied', message: 'Host authentication required' })
+          sendJson(res, rejection, { ok: false, error: 'request-denied', message: 'Host authentication required' }, {
+            logger,
+            route: routeLabel,
+          })
           return
         }
-        const method = String(req.method || 'GET').toUpperCase()
-        const rawUrl = req.url || `${ROUTE_PREFIX}/overview`
         const parsedUrl = new URL(rawUrl, 'http://127.0.0.1')
         const pathname = parsedUrl.pathname.startsWith(ROUTE_PREFIX)
           ? parsedUrl.pathname.slice(ROUTE_PREFIX.length) || '/'
           : parsedUrl.pathname
+        routeLabel = `${method} ${pathname}`
 
         const writeContext = {
           host: headerOf(req, 'host'),
@@ -641,7 +650,7 @@ export function registerSocialRoutes(webServer, dispatcher, logger, deps = {}) {
           const bytes = await readBinaryBody(req, MAX_UPLOAD_BYTES)
           const fileName = decodeHeaderFileName(headerOf(req, 'x-file-name'), logger)
           const uploaded = await dispatcher.uploadPublishMedia({ bytes, fileName })
-          sendJson(res, 200, uploaded)
+          sendJson(res, 200, uploaded, { logger, route: routeLabel })
           return
         }
 
@@ -659,7 +668,7 @@ export function registerSocialRoutes(webServer, dispatcher, logger, deps = {}) {
           ...writeContext,
           body,
         })
-        sendJson(res, result.status, result.body)
+        sendJson(res, result.status, result.body, { logger, route: routeLabel })
       } catch (err) {
         const status = httpStatusForError(err)
         const safeMessage = redactLogLine(err instanceof Error ? err.message : 'Internal error')
@@ -667,11 +676,16 @@ export function registerSocialRoutes(webServer, dispatcher, logger, deps = {}) {
         if (status === 413 && !res.headersSent) {
           res.setHeader?.('Connection', 'close')
         }
-        sendJson(res, status, {
-          ok: false,
-          error: err instanceof SocialError ? err.code : 'internal',
-          message: safeMessage,
-        })
+        sendJson(
+          res,
+          status,
+          {
+            ok: false,
+            error: err instanceof SocialError ? err.code : 'internal',
+            message: safeMessage,
+          },
+          { logger, route: routeLabel },
+        )
       }
     },
   })

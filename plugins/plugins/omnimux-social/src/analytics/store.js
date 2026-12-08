@@ -2,6 +2,7 @@ import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
 import { SUPPORTED_PLATFORMS } from '../constants.js'
 import { SocialError } from '../errors.js'
 import { readJsonFile, writeJsonFileAtomic } from '../storage/json-file.js'
+import { sanitizeSafeHttpUrl } from '../redact.js'
 
 const PLATFORM_SET = new Set(SUPPORTED_PLATFORMS)
 
@@ -68,8 +69,8 @@ function normalizeWorkRecord({ accountId, platform, raw = {}, fetchedAtIso }) {
     itemId,
     title: String(raw.title || raw.desc || '').replace(/\s+/g, ' ').trim().slice(0, 220),
     mediaType: raw.mediaType === 'image' || raw.mediaType === 'images' ? 'image' : raw.mediaType === 'text' ? 'text' : 'video',
-    url: raw.url ? String(raw.url).trim() : null,
-    coverUrl: raw.coverUrl ? String(raw.coverUrl).trim() : null,
+    url: sanitizeSafeHttpUrl(raw.url),
+    coverUrl: sanitizeSafeHttpUrl(raw.coverUrl),
     publishedAt,
     publishedAtMs,
     viewCount: toMetricIntOrNull(raw.viewCount ?? raw.playCount ?? raw.views),
@@ -103,7 +104,13 @@ export function createAnalyticsStore({ paths, now = () => Date.now(), logger }) 
       version: 1,
       lastSync: raw.lastSync && typeof raw.lastSync === 'object' ? { ...defaultWorksDoc().lastSync, ...raw.lastSync } : defaultWorksDoc().lastSync,
       accountStates: raw.accountStates && typeof raw.accountStates === 'object' ? { ...raw.accountStates } : {},
-      works: Array.isArray(raw.works) ? raw.works : [],
+      works: Array.isArray(raw.works)
+        ? raw.works.map((w) => (
+          w && typeof w === 'object'
+            ? { ...w, url: sanitizeSafeHttpUrl(w.url), coverUrl: sanitizeSafeHttpUrl(w.coverUrl) }
+            : w
+        ))
+        : [],
     }
   }
 

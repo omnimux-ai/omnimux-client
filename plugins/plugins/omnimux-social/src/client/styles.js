@@ -322,7 +322,7 @@ export const STYLES = `
 }
 .omnimux-social-notice[data-tone="error"] {
   border-color: var(--dsw-alias-state-error-primary);
-  background: var(--dsw-alias-state-error-secondary);
+  background: var(--dsw-alias-interactive-bg-hover-danger);
 }
 .omnimux-social-notice[data-tone="info"] {
   border-color: var(--dsw-alias-brand-primary);
@@ -408,9 +408,9 @@ export const STYLES = `
   bottom: 84px;
 }
 .omnimux-social-toast[data-error="true"] {
-  background: var(--dsw-alias-state-error-secondary);
+  background: var(--dsw-alias-bg-layer-2);
   border-color: var(--dsw-alias-state-error-primary);
-  color: var(--dsw-alias-label-primary);
+  color: var(--dsw-alias-state-error-primary);
 }
 .omnimux-social-item-list {
   display: flex;
@@ -1798,7 +1798,7 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   color: var(--dsw-alias-state-success-primary);
 }
 .omnimux-social-net-pill[data-tone="error"] {
-  background: var(--dsw-alias-state-error-secondary);
+  background: var(--dsw-alias-interactive-bg-hover-danger);
   color: var(--dsw-alias-state-error-primary);
 }
 .omnimux-social-table-acc-head,
@@ -2203,11 +2203,14 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
 }
 .omnimux-social-banner[data-tone="warn"] {
   border-color: var(--dsw-alias-state-warn-primary);
-  background: var(--dsw-alias-state-warn-secondary);
+  background: var(--dsw-alias-state-warn-tertiary);
 }
 .omnimux-social-banner[data-tone="error"] {
   border-color: var(--dsw-alias-state-error-primary);
-  background: var(--dsw-alias-state-error-secondary);
+  background: var(--dsw-alias-interactive-bg-hover-danger);
+}
+.omnimux-social-banner[data-tone="error"] .omnimux-social-banner-title {
+  color: var(--dsw-alias-state-error-primary);
 }
 .omnimux-social-banner-copy {
   display: flex;
@@ -2235,8 +2238,8 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   align-items: center;
   padding: 2px 8px;
   border-radius: var(--dsw-radius-sm);
-  background: var(--dsw-alias-state-warn-secondary);
-  color: var(--dsw-alias-state-warn-primary);
+  background: var(--dsw-alias-state-warn-tertiary);
+  color: var(--dsw-alias-state-warn-label);
   font-size: 12px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;

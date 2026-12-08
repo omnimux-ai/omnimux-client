@@ -4,7 +4,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { ACCOUNT_STATUSES, LOGIN_STATES, SUPPORTED_PLATFORMS } from '../constants.js'
 import { SocialError } from '../errors.js'
-import { containsLeakedSecret } from '../redact.js'
+import { sanitizeSafeHttpUrl } from '../redact.js'
 
 const PLATFORM_SET = new Set(SUPPORTED_PLATFORMS)
 const STATUS_SET = new Set(ACCOUNT_STATUSES)
@@ -37,11 +37,7 @@ function cleanOptionalIso(value) {
 }
 
 function cleanOptionalAvatarUrl(value) {
-  if (value === null || value === undefined || value === '') return null
-  const trimmed = typeof value === 'string' ? value.trim() : ''
-  if (!trimmed || trimmed.length > 2048 || !/^https?:\/\//i.test(trimmed)) return null
-  if (containsLeakedSecret(trimmed)) return null
-  return trimmed
+  return sanitizeSafeHttpUrl(value)
 }
 
 /**
@@ -60,7 +56,11 @@ export function createAccountsStore({ accountsFile, now = () => new Date().toISO
     }
     const items = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.accounts) ? parsed.accounts : null
     if (!items) throw new SocialError('runtime-unavailable', 'Invalid accounts ledger format')
-    return items
+    return items.map((acc) => (
+      acc && typeof acc === 'object'
+        ? { ...acc, avatarUrl: cleanOptionalAvatarUrl(acc.avatarUrl) }
+        : acc
+    ))
   }
 
   async function writeAll(accounts) {
