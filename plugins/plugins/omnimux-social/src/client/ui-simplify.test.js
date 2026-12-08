@@ -477,4 +477,257 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       host.remove()
     }
   })
+
+  it('guards offline startup, filtered empty reset, drawer dirty close, runtime proxy port validation, and publish draft Edit/discard flow', async () => {
+    const prevFetch = globalThis.fetch
+    let failOverview = true
+    const proxyUpserts = []
+    const baseFetch = createMockFetch({
+      onProxyUpsert: (b) => { proxyUpserts.push(b) },
+    })
+
+    globalThis.fetch = async (rawUrl, init = {}) => {
+      const url = String(rawUrl)
+      if (url.endsWith('/overview') && failOverview) {
+        return { ok: false, status: 503, text: async () => JSON.stringify({ error: 'Offline' }) }
+      }
+      if (url.includes('/proxies') && init.method === 'POST') {
+        const body = JSON.parse(String(init.body || '{}'))
+        proxyUpserts.push(body)
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, proxy: { id: 'px_new', ...body } }) }
+      }
+      return baseFetch(rawUrl, init)
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
+      await flushUi()
+
+      // 1. Offline banner + retry recovery
+      assert.ok(host.textContent.includes(zh.serviceOfflineTitle))
+      failOverview = false
+      const retryBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.overviewRetry)
+      assert.ok(retryBtn)
+      await act(async () => { retryBtn.click() })
+      await flushUi()
+      assert.equal(host.querySelectorAll('[data-account-id]').length, 2)
+
+      // 2. Chinese platform search + filtered empty state reset
+      const searchInput = host.querySelector(`input[placeholder="${zh.searchPlaceholder}"]`)
+      assert.ok(searchInput)
+      await act(async () => { setInputVal(searchInput, '小红书') })
+      await flushUi()
+      assert.equal(host.querySelectorAll('[data-account-id]').length, 1)
+      assert.ok(host.querySelector('[data-account-id="acc_warn"]'))
+
+      await act(async () => { setInputVal(searchInput, 'no-such-match') })
+      await flushUi()
+      assert.ok(host.textContent.includes(zh.filteredEmptyTitle))
+      const clearFiltersBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.clearFilters)
+      assert.ok(clearFiltersBtn)
+      await act(async () => { clearFiltersBtn.click() })
+      await flushUi()
+      assert.equal(host.querySelectorAll('[data-account-id]').length, 2)
+
+      // 3. Drawer dirty-close confirm guard
+      const inspectBtn = [...host.querySelector('[data-account-id="acc_ok"]').querySelectorAll('button')].find((b) => b.textContent.trim() === zh.inspectAction)
+      assert.ok(inspectBtn)
+      await act(async () => { inspectBtn.click() })
+      await flushUi()
+      const displayInput = document.querySelector(`[role="dialog"] input[aria-label="${zh.fieldDisplayName}"]`)
+      assert.ok(displayInput)
+      await act(async () => { setInputVal(displayInput, 'Changed Name') })
+      await flushUi()
+      const drawerDialog = document.querySelector('[role="dialog"]')
+      const drawerCloseBtn = drawerDialog?.querySelector(`button[aria-label="Close drawer"], button[aria-label="关闭抽屉"], button[aria-label="${zh.close}"]`)
+      assert.ok(drawerCloseBtn)
+      await act(async () => { drawerCloseBtn.click() })
+      await flushUi()
+      assert.ok(document.body.textContent.includes(zh.drawerUnsavedTitle))
+      const discardDrawerBtn = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.drawerDiscardConfirm)
+      assert.ok(discardDrawerBtn)
+      await act(async () => { discardDrawerBtn.click() })
+      await flushUi()
+
+      // 4. Runtime proxy port validation rejects invalid port before network
+      const runtimeTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabEnv))
+      await act(async () => { runtimeTab.click() })
+      await flushUi()
+      const openAddProxyBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.addProxy)
+      assert.ok(openAddProxyBtn)
+      await act(async () => { openAddProxyBtn.click() })
+      await flushUi()
+      const proxyDialog = document.querySelector('[role="dialog"]')
+      const hostInput = proxyDialog?.querySelector(`input[placeholder="${zh.proxyHostPlaceholder}"]`)
+      const portInput = proxyDialog?.querySelector(`input[placeholder="${zh.proxyPortPlaceholder}"]`)
+      assert.ok(proxyDialog && hostInput && portInput)
+      await act(async () => {
+        setInputVal(hostInput, '203.0.113.10')
+        setInputVal(portInput, '99999')
+      })
+      await flushUi()
+      const submitProxyBtn = [...proxyDialog.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.addProxy)
+      await act(async () => { submitProxyBtn.click() })
+      await flushUi()
+      assert.ok(document.body.textContent.includes(zh.proxyPortInvalid))
+      assert.equal(proxyUpserts.length, 0)
+      const cancelProxyBtn = [...proxyDialog.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.cancel)
+      await act(async () => { cancelProxyBtn?.click() })
+      await flushUi()
+
+      // 5. Publish draft Edit -> Compose + dirty Cancel confirmation guard
+      const publishTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
+      await act(async () => { publishTab.click() })
+      await flushUi()
+      const editDraftBtn = host.querySelector('[data-pub-edit-record="rec_1"]')
+      assert.ok(editDraftBtn)
+      await act(async () => { editDraftBtn.click() })
+      await flushUi()
+      const titleField = host.querySelector('#omx-pub-title')
+      assert.equal(titleField?.value, 'Single Task Draft')
+      await act(async () => { setInputVal(titleField, 'Modified Draft Headline') })
+      await flushUi()
+      const cancelComposeBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.cancel)
+      await act(async () => { cancelComposeBtn.click() })
+      await flushUi()
+      assert.ok(document.body.textContent.includes(zh.pubDiscardDraftTitle))
+    } finally {
+      globalThis.fetch = prevFetch
+      act(() => { root.unmount() })
+      host.remove()
+    }
+  })
+
+  it('renders Analytics loading skeleton/retry and enforces RiskGuard cooldowns, {ok:false} probe error, unlock confirm & warming override default', async () => {
+    const prevFetch = globalThis.fetch
+    let analyticsAttempt = 0
+    let resolvePendingAnalytics
+    const pendingFirstAnalytics = new Promise((r) => { resolvePendingAnalytics = r })
+    const overridePayloads = []
+    let releaseLockCalls = 0
+    const baseFetch = createMockFetch()
+
+    globalThis.fetch = async (rawUrl, init = {}) => {
+      const url = String(rawUrl)
+      if (url.includes('/analytics/dashboard')) {
+        analyticsAttempt += 1
+        if (analyticsAttempt === 1) {
+          await pendingFirstAnalytics
+          return { ok: false, status: 500, text: async () => JSON.stringify({ error: 'SQLite locked' }) }
+        }
+        return baseFetch(rawUrl, init)
+      }
+      if (url.includes('/risk/overview')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            accounts: [
+              {
+                accountId: 'acc_cool',
+                handle: '@cooling_tt',
+                platform: 'tiktok',
+                exitKey: 'ip:198.51.100.9',
+                stage: 'cooling',
+                retryAfterMs: 134000,
+                quota: { writesLastHour: 1, maxWritesPerHour: 3, writesLastDay: 2, maxWritesPerDay: 10 },
+                recoveryProbesPassed: 1,
+                recoveryProbesRequired: 3,
+              },
+            ],
+            activeBreakers: [{ exitKey: 'ip:198.51.100.9', retryAfterMs: 90000, reason: 'rate_limit' }],
+            activeLocks: [{ exitKey: 'ip:198.51.100.9', taskId: 'task_lock_1', ttlMs: 12000 }],
+            auditLog: [{ id: 'a1', type: 'circuit_breaker_opened', caller: 'policy', reason: 'rate_limit', at: '2026-12-06T12:00:00Z' }],
+            summary: { active: 0, warming: 0, cooling: 1, restricted: 0, openBreakers: 1, activeLocks: 1 },
+          }),
+        }
+      }
+      if (url.includes('/risk/probe')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: false, error: 'Checkpoint blocked probe' }) }
+      }
+      if (url.includes('/risk/clear-lock')) {
+        releaseLockCalls += 1
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) }
+      }
+      if (url.includes('/risk/override')) {
+        overridePayloads.push(JSON.parse(String(init.body || '{}')))
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) }
+      }
+      return baseFetch(rawUrl, init)
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
+      await flushUi()
+
+      // 1. Analytics loading skeleton -> error retry -> success
+      const anaTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabAnalytics))
+      await act(async () => { anaTab.click() })
+      await flushUi()
+      assert.ok(host.querySelector('.omnimux-social-skeleton-grid'), 'must render loading skeleton on first Analytics fetch')
+      assert.equal(host.textContent.includes(zh.anaDay1Tag), false, 'must NOT fake baseline while loading')
+
+      resolvePendingAnalytics()
+      await flushUi()
+      assert.ok(host.textContent.includes(zh.anaErrorTitle))
+      const retryAnaBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.anaRetry)
+      assert.ok(retryAnaBtn)
+      await act(async () => { retryAnaBtn.click() })
+      await flushUi()
+      assert.ok(host.textContent.includes(zh.anaKpiViews))
+
+      // 2. Risk Guard FilterBar alignment, cooldown countdown, HTTP-200 {ok:false} probe error, confirmed lock release, safe override
+      const riskTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabRisk))
+      await act(async () => { riskTab.click() })
+      await flushUi()
+
+      const riskToolbar = host.querySelector('[role="toolbar"]')
+      assert.ok(riskToolbar)
+      const searchInBar = riskToolbar.querySelector(`input[placeholder="${zh.riskSearchPlaceholder}"]`)
+      const firstFilterBtn = riskToolbar.querySelector('button')
+      assert.ok(searchInBar && firstFilterBtn)
+      assert.ok(searchInBar.compareDocumentPosition(firstFilterBtn) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING, 'Search must precede filter dropdowns in FilterBar')
+      assert.ok(host.textContent.includes('02:14'))
+
+      const probeBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.riskRunProbe)
+      await act(async () => { probeBtn.click() })
+      await flushUi()
+      const errToast = host.querySelector('.omnimux-social-toast[data-error="true"]')
+      assert.ok(errToast && errToast.textContent.includes('Checkpoint blocked probe'))
+
+      const releaseBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.riskReleaseLock)
+      await act(async () => { releaseBtn.click() })
+      await flushUi()
+      assert.equal(releaseLockCalls, 0, 'releasing lock must require explicit ConfirmModal first')
+      assert.ok(document.body.textContent.includes(zh.riskReleaseLockTitle))
+      const confirmReleaseBtn = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.riskReleaseLockConfirm)
+      await act(async () => { confirmReleaseBtn.click() })
+      await flushUi()
+      assert.equal(releaseLockCalls, 1)
+
+      const overrideBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.riskManualOverride)
+      await act(async () => { overrideBtn.click() })
+      await flushUi()
+      const reasonInput = document.querySelector(`[role="dialog"] input`)
+      assert.ok(reasonInput)
+      await act(async () => { setInputVal(reasonInput, 'Verified in creator studio') })
+      await flushUi()
+      const confirmOverrideBtn = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.riskOverrideConfirm)
+      await act(async () => { confirmOverrideBtn.click() })
+      await flushUi()
+      assert.equal(overridePayloads[0]?.stage, 'warming')
+      assert.equal(overridePayloads[0]?.clearExitBreaker, false)
+    } finally {
+      globalThis.fetch = prevFetch
+      act(() => { root.unmount() })
+      host.remove()
+    }
+  })
 })

@@ -1,7 +1,13 @@
 import { Button } from 'dsh-ui-kit'
 import { getPlatformMeta } from 'dsh-ui-kit/social-platforms'
 import { formatCompactNumber, formatPercent } from './format.js'
-import { HeatmapGrid, HorizontalBarChart, LineAreaChart, SimpleBarChart } from './SvgChart.jsx'
+import {
+  HeatmapGrid,
+  HorizontalBarChart,
+  LineAreaChart,
+  resolveChartPlatformColor,
+  SimpleBarChart,
+} from './SvgChart.jsx'
 
 const ENGAGEMENT_METRICS = [
   ['er', 'anaMetricEr', true],
@@ -36,7 +42,7 @@ export function AnalyticsChartsSection({
   const followerSeries = (followerEvo.series || []).map((s) => ({
     key: s.platform,
     label: s.label || getPlatformMeta(s.platform).label,
-    color: getPlatformMeta(s.platform).color,
+    color: resolveChartPlatformColor(s.platform),
     values: s.values || [],
   }))
 
@@ -119,6 +125,7 @@ export function AnalyticsChartsSection({
             topSlots={dashboard?.heatmap?.topSlots || []}
             dayLabels={dayLabels}
             topSlotsLabel={t('anaTopSlotsLabel')}
+            axisHint={t('anaHeatmapAxisHint')}
             emptyLabel={t('anaNoMatchedWorks')}
           />
         </div>

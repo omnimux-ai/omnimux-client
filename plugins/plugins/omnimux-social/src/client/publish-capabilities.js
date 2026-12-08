@@ -113,10 +113,30 @@ export function resolvePlatformCapabilitiesForMode(platformId, mode) {
   }
 }
 
+function resolveMediaKind(item) {
+  if (!item || typeof item !== 'object') return null
+  if (item.kind === 'video' || item.kind === 'image') return item.kind
+  if (item.type === 'video' || item.type === 'image') return item.type
+  const mime = String(item.mimeType || item.mime || '').trim().toLowerCase()
+  if (mime.startsWith('video/')) return 'video'
+  if (mime.startsWith('image/')) return 'image'
+  const nameOrExt = String(item.ext || item.fileName || item.name || '').trim().toLowerCase()
+  if (/\.(?:mp4|mov|webm|m4v)$/.test(nameOrExt)) return 'video'
+  if (/\.(?:jpe?g|png|webp|gif|avif)$/.test(nameOrExt)) return 'image'
+  return null
+}
+
 export function isMediaCompatibleWithMode(item, mode) {
   if (!item || typeof item !== 'object') return false
-  if (mode === 'video') return item.kind === 'video'
-  if (mode === 'image') return item.kind === 'image'
+  const kind = resolveMediaKind(item)
+  if (mode === 'video') {
+    if (kind === 'video') return true
+    if (kind === 'image') return false
+    const explicitKind = String(item.kind || item.type || '').trim().toLowerCase()
+    const mime = String(item.mimeType || item.mime || '').trim().toLowerCase()
+    return !explicitKind && !mime
+  }
+  if (mode === 'image') return kind === 'image'
   return false
 }
 
@@ -126,12 +146,14 @@ export function filterMediaForMode(items = [], mode) {
   return mode === 'video' ? compatible.slice(0, 1) : compatible
 }
 
-export function clampPublishOptionsForPlatform(platformId, { mode, visibility, hasMedia = false } = {}) {
-  const base = getPlatformPublishCapability(platformId)
-  const nextMode = (hasMedia && base.modes.includes(mode)) ? mode : base.defaultMode
-  const modeCap = resolvePlatformCapabilitiesForMode(platformId, nextMode)
-  const nextVisibility = modeCap.visibilities.includes(visibility) ? visibility : modeCap.visibilities[0]
-  return { mode: nextMode, visibility: nextVisibility }
+/**
+ * Append `#t=0.1` to non-data video URLs so `<video preload="metadata">` renders an initial frame thumbnail.
+ */
+export function withVideoThumbnailTimeHint(src) {
+  const raw = String(src || '').trim()
+  if (!raw) return ''
+  if (/^data:/i.test(raw) || raw.includes('#t=') || raw.includes('#')) return raw
+  return `${raw}#t=0.1`
 }
 
 /**

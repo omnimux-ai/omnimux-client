@@ -511,7 +511,7 @@ describe('Account matrix multi-select, batch environment actions & network check
       await flushUi()
       const batchNetCall = apiCalls.find((c) => c.url.endsWith('/accounts/batch') && c.body?.batchAction === 'check_network')
       assert.ok(batchNetCall && batchNetCall.body.accountIds.length === 3)
-      assert.equal(host.querySelector('[data-account-net="acc_1"]')?.textContent, '82ms')
+      assert.equal(host.querySelector('[data-account-net="acc_1"]')?.textContent, zh.networkCheckResultLatency.replace('{ms}', '82'))
       assert.equal(host.querySelector('[data-account-net="acc_2"]')?.textContent, zh.networkFailed)
       assert.equal(host.querySelector('[data-account-net="acc_3"]'), null, 'direct account stays clean')
 

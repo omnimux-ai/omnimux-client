@@ -89,6 +89,11 @@ export function SocialStage({ t, stage, store, visible = true }) {
 
   const [activeTab, setActiveTab] = useState('accounts')
   const [everOpened, setEverOpened] = useState(visible)
+  const [publishMounted, setPublishMounted] = useState(false)
+
+  if (activeTab === 'publish' && !publishMounted) {
+    setPublishMounted(true)
+  }
 
   useEffect(() => {
     if (visible) setEverOpened(true)
@@ -105,12 +110,17 @@ export function SocialStage({ t, stage, store, visible = true }) {
     blocklists,
     extensions,
     loading,
-    loadError,
+    overviewLoading,
+    overviewError,
+    pollError,
+    autoStartError,
     bootstrapping,
+    startingSidecar,
     toast,
     notify,
     reloadAll,
     triggerAutoSetup,
+    startSidecar,
     cancelSetup,
   } = useSocialData({ visible, t })
 
@@ -129,21 +139,31 @@ export function SocialStage({ t, stage, store, visible = true }) {
     { id: 'runtime', label: t('tabEnv') },
   ]
 
-  const missingAgent = Boolean(overview && !overview.agent?.installed)
-  const missingCore = Boolean(overview && overview.agent?.installed && !overview.core?.installed)
+  const missingAgent = Boolean(overview?.agent && !overview.agent.installed)
+  const missingCore = Boolean(overview?.core && overview.agent?.installed && !overview.core.installed)
   const instStage = resolveInstallerStage(overview, t, bootstrapping)
-  const unsupportedMissing = Boolean(overview && !overview.platform?.prebuiltSupported && !overview.agent?.installed)
+  const unsupportedMissing = Boolean(overview && !overview.platform?.prebuiltSupported && overview.agent && !overview.agent.installed)
   const setupBannerText = !overview || instStage.active
     ? null
     : unsupportedMissing
       ? overview.platform.unsupportedGuidance
       : overview.bootstrap?.error
         ? overview.bootstrap.error
-        : missingAgent
+        : missingAgent && activeTab !== 'runtime'
           ? t('setupReadyHint')
           : missingCore && activeTab !== 'runtime'
             ? t('setupNeedCoreHint')
             : null
+  const showSidecarStoppedBanner = Boolean(
+    !overviewError &&
+    !overviewLoading &&
+    !instStage.active &&
+    !setupBannerText &&
+    overview?.sidecar &&
+    !overview.sidecar.running &&
+    !missingAgent &&
+    !missingCore,
+  )
 
   return (
     <div
@@ -170,16 +190,40 @@ export function SocialStage({ t, stage, store, visible = true }) {
         </div>
 
         <div className="omnimux-social-content">
-          {loadError && (
-            <div className="omnimux-social-notice" data-tone="error" role="alert">
-              <span>{loadError}</span>
-              <Button variant="secondary" size="sm" onClick={() => reloadAll()}>
+          {overviewError && (
+            <div className="omnimux-social-banner" data-tone="error" role="alert">
+              <div className="omnimux-social-banner-copy">
+                <span className="omnimux-social-banner-title">{t('serviceOfflineTitle')}</span>
+                <span className="omnimux-social-banner-desc">{t('serviceOfflineDesc')}</span>
+              </div>
+              <Button variant="secondary" size="sm" loading={loading} onClick={() => void reloadAll()}>
+                {t('overviewRetry')}
+              </Button>
+            </div>
+          )}
+
+          {!overviewError && overviewLoading && (
+            <div className="omnimux-social-banner" role="status">
+              <div className="omnimux-social-banner-copy">
+                <span className="omnimux-social-banner-title">{t('overviewLoadingTitle')}</span>
+              </div>
+            </div>
+          )}
+
+          {!overviewError && pollError && (
+            <div className="omnimux-social-banner" data-tone="warn" role="status">
+              <div className="omnimux-social-banner-copy">
+                <span className="omnimux-social-banner-title">
+                  {t('pollErrorBanner').replace('{reason}', pollError)}
+                </span>
+              </div>
+              <Button variant="secondary" size="sm" loading={loading} onClick={() => void reloadAll()}>
                 {t('refresh')}
               </Button>
             </div>
           )}
 
-          {!loadError && instStage.active && (
+          {!overviewError && instStage.active && activeTab !== 'runtime' && (
             <div className="omnimux-social-notice" data-tone="info" role="status">
               <div className="omnimux-social-notice-col">
                 <span>
@@ -202,17 +246,39 @@ export function SocialStage({ t, stage, store, visible = true }) {
             </div>
           )}
 
-          {!loadError && !instStage.active && setupBannerText && (
+          {!overviewError && !instStage.active && setupBannerText && (
             <div className="omnimux-social-notice" data-tone={overview?.bootstrap?.error ? 'error' : undefined} role="status">
               <div className="omnimux-social-notice-col">
                 <span>{setupBannerText}</span>
               </div>
               <div className="omnimux-social-row">
-                {!unsupportedMissing && (missingAgent || missingCore) && overview?.platform?.prebuiltSupported && (
+                {!unsupportedMissing && (missingAgent || missingCore) && overview?.platform?.prebuiltSupported && activeTab !== 'runtime' && (
                   <Button variant="primary" size="sm" loading={bootstrapping} onClick={() => void triggerAutoSetup()}>
                     {t('setupOneClick')}
                   </Button>
                 )}
+                {activeTab !== 'runtime' && (
+                  <Button variant="secondary" size="sm" onClick={() => setActiveTab('runtime')}>
+                    {t('goEnv')}
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {showSidecarStoppedBanner && (
+            <div className="omnimux-social-banner" data-tone="warn" role="status">
+              <div className="omnimux-social-banner-copy">
+                <span className="omnimux-social-banner-title">{t('sidecarStoppedBannerTitle')}</span>
+                <span className="omnimux-social-banner-desc">{t('sidecarStoppedBannerDesc')}</span>
+                {autoStartError && (
+                  <span className="omnimux-social-field-error">{autoStartError}</span>
+                )}
+              </div>
+              <div className="omnimux-social-row">
+                <Button variant="primary" size="sm" loading={startingSidecar} onClick={() => void startSidecar()}>
+                  {t('startSidecar')}
+                </Button>
                 {activeTab !== 'runtime' && (
                   <Button variant="secondary" size="sm" onClick={() => setActiveTab('runtime')}>
                     {t('goEnv')}
@@ -228,21 +294,29 @@ export function SocialStage({ t, stage, store, visible = true }) {
               accounts={accounts}
               groups={groups}
               proxies={proxies}
+              overviewLoading={overviewLoading}
+              overviewError={overviewError}
+              onRetry={reloadAll}
+              stageVisible={visible}
               t={t}
               notify={notify}
               reloadAll={reloadAll}
             />
           )}
 
-          {activeTab === 'publish' && (
-            <PublishHubTab
-              accounts={accounts}
-              publishRecords={publishRecords}
-              onOpenAccounts={() => setActiveTab('accounts')}
-              t={t}
-              notify={notify}
-              reloadAll={reloadAll}
-            />
+          {publishMounted && (
+            <div className="omnimux-social-tab-panel" data-active={activeTab === 'publish' ? 'true' : 'false'}>
+              <PublishHubTab
+                accounts={accounts}
+                publishRecords={publishRecords}
+                active={activeTab === 'publish'}
+                stageVisible={visible}
+                onOpenAccounts={() => setActiveTab('accounts')}
+                t={t}
+                notify={notify}
+                reloadAll={reloadAll}
+              />
+            </div>
           )}
 
           {activeTab === 'analytics' && (
@@ -267,6 +341,10 @@ export function SocialStage({ t, stage, store, visible = true }) {
           {activeTab === 'runtime' && (
             <RuntimeEnvTab
               overview={overview}
+              overviewLoading={overviewLoading}
+              overviewError={overviewError}
+              onRetry={reloadAll}
+              stageVisible={visible}
               profiles={profiles}
               proxies={proxies}
               blocklists={blocklists}

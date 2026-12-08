@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Button,
   DropdownSelect,
@@ -16,6 +16,7 @@ import { formatRelativeSync } from './format.js'
 
 const DEFAULT_DAYS_ZH = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
 const DEFAULT_DAYS_EN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+const SEARCH_DEBOUNCE_MS = 280
 
 export function AnalyticsTab({
   accounts = [],
@@ -27,30 +28,59 @@ export function AnalyticsTab({
   const [timeRange, setTimeRange] = useState('30d')
   const [platform, setPlatform] = useState('all')
   const [accountId, setAccountId] = useState('all')
-  const [searchQuery, setSearchQuery] = useState('')
+  const [searchInput, setSearchInput] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
   const [metric, setMetric] = useState('er')
+  const [postSort, setPostSort] = useState({ key: 'views', dir: 'desc' })
   const [dashboard, setDashboard] = useState(null)
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(null)
   const [syncing, setSyncing] = useState(false)
   const [syncError, setSyncError] = useState(null)
 
+  const requestSeqRef = useRef(0)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (searchInput === debouncedSearch) return undefined
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchInput)
+    }, SEARCH_DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+  }, [searchInput, debouncedSearch])
+
   const loadDashboard = useCallback(async ({ silent = false } = {}) => {
-    if (!silent) setLoading(true)
+    const seq = ++requestSeqRef.current
+    if (!silent) {
+      setLoading(true)
+      setLoadError(null)
+    }
     try {
       const res = await api.getAnalyticsDashboard({
         timeRange,
         platform,
         accountId,
-        searchQuery,
+        searchQuery: debouncedSearch,
       })
+      if (!mountedRef.current || seq !== requestSeqRef.current) return
       setDashboard(res?.dashboard ?? res)
-      setSyncError(null)
+      setLoadError(null)
     } catch (err) {
-      setSyncError(err instanceof Error ? err.message : t('errorOperation'))
+      if (!mountedRef.current || seq !== requestSeqRef.current) return
+      setLoadError(err instanceof Error ? err.message : t('errorOperation'))
     } finally {
-      if (!silent) setLoading(false)
+      if (mountedRef.current && seq === requestSeqRef.current) {
+        setLoading(false)
+      }
     }
-  }, [timeRange, platform, accountId, searchQuery, t])
+  }, [timeRange, platform, accountId, debouncedSearch, t])
 
   useEffect(() => {
     void loadDashboard()
@@ -86,6 +116,24 @@ export function AnalyticsTab({
     }
   }, [accountId, accountOptions])
 
+  const handlePlatformChange = (nextPlatform) => {
+    setPlatform(nextPlatform)
+    if (accountId !== 'all') {
+      const stillValid = (accounts || []).some(
+        (acc) => acc.id === accountId && acc.status !== 'archived' && (nextPlatform === 'all' || acc.platform === nextPlatform),
+      )
+      if (!stillValid) setAccountId('all')
+    }
+  }
+
+  const handleResetFilters = () => {
+    setTimeRange('30d')
+    setPlatform('all')
+    setAccountId('all')
+    setSearchInput('')
+    setDebouncedSearch('')
+  }
+
   const handleSyncNow = async () => {
     setSyncing(true)
     setSyncError(null)
@@ -115,9 +163,13 @@ export function AnalyticsTab({
     }
   }
 
-  const handleExportCsv = () => {
+  const handleExportCsv = (sortedPosts) => {
     if (!dashboard) return
-    const csv = buildAnalyticsCsv(dashboard)
+    const csv = buildAnalyticsCsv(dashboard, {
+      sortedPosts: Array.isArray(sortedPosts) ? sortedPosts : undefined,
+      sortKey: postSort.key,
+      sortDir: postSort.dir,
+    })
     downloadCsv(csv, `omnimux-social-analytics-${timeRange}.csv`)
   }
 
@@ -127,43 +179,59 @@ export function AnalyticsTab({
   const lastSyncedLabel = formatRelativeSync(dashboard?.syncStatus?.lastSyncedAt, t)
   const hasAccounts = (accounts || []).some((acc) => acc.status !== 'archived')
   const isEmptyView = emptyState?.code === 'no_accounts' || emptyState?.code === 'no_data'
+  const hasNarrowingFilter = platform !== 'all' || accountId !== 'all' || debouncedSearch.trim() !== ''
+  const isFilteredEmpty = Boolean(
+    dashboard
+    && !isEmptyView
+    && (hasNarrowingFilter || (timeRange !== '30d' && (dashboard.platformBreakdown?.length ?? 0) === 0))
+    && (dashboard.kpi?.postsCount?.value ?? 0) === 0
+    && (dashboard.topPosts?.length ?? 0) === 0
+    && (dashboard.engagementOverTime?.buckets?.length ?? 0) === 0
+    && !(dashboard.followerEvolution?.hasTrend),
+  )
 
   return (
     <div className="omnimux-social-analytics-wrap">
       <FilterBar
         className="omnimux-social-filterbar"
-        filters={
+        left={
           <>
-            <DropdownSelect
-              value={timeRange}
-              options={rangeOptions}
-              onChange={setTimeRange}
-              aria-label={t('anaRange30d')}
+            <SearchField
+              value={searchInput}
+              placeholder={t('anaSearchPlaceholder')}
+              onValueChange={setSearchInput}
+              onClear={() => {
+                setSearchInput('')
+                setDebouncedSearch('')
+              }}
             />
-            <DropdownSelect
-              value={platform}
-              options={platformOptions}
-              onChange={setPlatform}
-              aria-label={t('anaColPlatform')}
-            />
-            {accountOptions.length > 2 && (
+            <div className="omnimux-social-filterbar-group">
               <DropdownSelect
-                value={accountId}
-                options={accountOptions}
-                onChange={setAccountId}
-                aria-label={t('anaColAccount')}
+                value={timeRange}
+                options={rangeOptions}
+                onChange={setTimeRange}
+                aria-label={t('anaRange30d')}
               />
-            )}
+              <DropdownSelect
+                value={platform}
+                options={platformOptions}
+                onChange={handlePlatformChange}
+                prefix={t('filterPrefixPlatform')}
+                aria-label={t('anaColPlatform')}
+              />
+              {accountOptions.length > 2 && (
+                <DropdownSelect
+                  value={accountId}
+                  options={accountOptions}
+                  onChange={setAccountId}
+                  prefix={t('anaColAccount')}
+                  aria-label={t('anaColAccount')}
+                />
+              )}
+            </div>
           </>
         }
-        search={
-          <SearchField
-            value={searchQuery}
-            placeholder={t('anaSearchPlaceholder')}
-            onValueChange={setSearchQuery}
-          />
-        }
-        actions={isEmptyView ? undefined : (
+        actions={(!dashboard || isEmptyView) ? undefined : (
           <div className="omnimux-social-analytics-actions">
             <span className="omnimux-social-analytics-sync-note">{lastSyncedLabel}</span>
             <Button
@@ -178,6 +246,18 @@ export function AnalyticsTab({
           </div>
         )}
       />
+
+      {loadError && (
+        <div className="omnimux-social-banner" data-tone="error" role="alert">
+          <div className="omnimux-social-banner-copy">
+            <div className="omnimux-social-banner-title">{t('anaErrorTitle')}</div>
+            <div className="omnimux-social-banner-desc">{loadError}</div>
+          </div>
+          <Button variant="primary" size="sm" onClick={() => void loadDashboard()}>
+            {t('anaRetry')}
+          </Button>
+        </div>
+      )}
 
       {syncError && (
         <div className="omnimux-social-notice" data-tone="error" role="alert">
@@ -201,7 +281,32 @@ export function AnalyticsTab({
         </div>
       )}
 
-      {emptyState?.code === 'no_accounts' ? (
+      {loading && !dashboard ? (
+        <div
+          className="omnimux-social-section"
+          role="status"
+          aria-busy="true"
+          aria-label={t('anaLoadingTitle')}
+        >
+          <div className="omnimux-social-skeleton-grid">
+            {[0, 1, 2, 3].map((idx) => (
+              <div key={idx} className="omnimux-social-skeleton-card">
+                <div className="omnimux-social-skeleton-line omnimux-social-skeleton-line-sm" />
+                <div className="omnimux-social-skeleton-line omnimux-social-skeleton-line-lg" />
+              </div>
+            ))}
+          </div>
+          <div className="omnimux-social-two-col">
+            {[0, 1].map((idx) => (
+              <div key={idx} className="omnimux-social-skeleton-card">
+                <div className="omnimux-social-skeleton-line omnimux-social-skeleton-line-sm" />
+                <div className="omnimux-social-skeleton-line omnimux-social-skeleton-line-lg" />
+                <div className="omnimux-social-skeleton-line" />
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : !dashboard ? null : emptyState?.code === 'no_accounts' ? (
         <div className="omnimux-social-analytics-empty-box">
           <EmptyState
             title={t('anaEmptyNoAccountsTitle')}
@@ -230,6 +335,18 @@ export function AnalyticsTab({
             ) : undefined}
           />
         </div>
+      ) : isFilteredEmpty ? (
+        <div className="omnimux-social-analytics-empty-box">
+          <EmptyState
+            title={t('filteredEmptyTitle')}
+            description={t('filteredEmptyDesc')}
+            action={(
+              <Button variant="primary" size="sm" onClick={handleResetFilters}>
+                {t('clearFilters')}
+              </Button>
+            )}
+          />
+        </div>
       ) : (
         <>
           <AnalyticsKpiGrid kpi={dashboard?.kpi} t={t} />
@@ -242,6 +359,12 @@ export function AnalyticsTab({
           />
           <AnalyticsTablesSection
             dashboard={dashboard}
+            sortKey={postSort.key}
+            sortDir={postSort.dir}
+            onSortChange={(nextKey, nextDir) => {
+              if (nextKey && typeof nextKey === 'object') setPostSort(nextKey)
+              else if (nextKey) setPostSort({ key: nextKey, dir: nextDir || 'desc' })
+            }}
             onExportCsv={handleExportCsv}
             t={t}
           />

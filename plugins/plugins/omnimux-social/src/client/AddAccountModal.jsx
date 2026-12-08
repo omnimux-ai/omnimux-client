@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Badge, Button, DropdownSelect, InputField, ModalDialog, Tabs } from 'dsh-ui-kit'
 import { formatProxyOptionLabel, resolvePlatformInfo, SOCIAL_PLATFORMS } from './platforms.js'
 import { LOGIN_STATUS_KEYS, loginBadgeVariant, useLoginSession } from './use-login-session.js'
@@ -14,16 +14,20 @@ export function AddAccountModal({
   submitting,
   loginPollIntervalMs = 900,
 }) {
+  const baseId = useId()
   const [mode, setMode] = useState('login')
   const [platform, setPlatform] = useState('tiktok')
   const [handle, setHandle] = useState('')
   const [displayName, setDisplayName] = useState('')
-  const [group, setGroup] = useState('default')
+  const [group, setGroup] = useState('')
   const [proxyId, setProxyId] = useState('none')
+  const [closeWarn, setCloseWarn] = useState(false)
+  const [cancellingLogin, setCancellingLogin] = useState(false)
 
   const loginWatcher = useLoginSession({
     pollIntervalMs: loginPollIntervalMs,
     onCompleted: (session) => {
+      setCloseWarn(false)
       onLoggedIn?.(session)
     },
     onError: (msg) => {
@@ -31,16 +35,28 @@ export function AddAccountModal({
     },
   })
 
+  const loginBusy = Boolean(loginWatcher.starting || loginWatcher.active)
+
+  useEffect(() => {
+    if (!loginBusy) {
+      setCloseWarn(false)
+    }
+  }, [loginBusy])
+
   useEffect(() => {
     if (open) {
       setMode('login')
       setPlatform('tiktok')
       setHandle('')
       setDisplayName('')
-      setGroup('default')
+      setGroup('')
       setProxyId('none')
+      setCloseWarn(false)
+      setCancellingLogin(false)
       loginWatcher.reset()
     } else {
+      setCloseWarn(false)
+      setCancellingLogin(false)
       loginWatcher.reset()
     }
   }, [open])
@@ -54,8 +70,25 @@ export function AddAccountModal({
   const canSaveManual = handle.trim().length > 0 && !submitting
 
   const handleClose = () => {
+    if (submitting) return
+    if (loginBusy) {
+      setCloseWarn(true)
+      onNotify?.(t('loginActiveCloseWarn'), true)
+      return
+    }
+    setCloseWarn(false)
     loginWatcher.reset({ cancelActive: true })
     onClose?.()
+  }
+
+  const handleCancelLogin = async () => {
+    setCancellingLogin(true)
+    setCloseWarn(false)
+    try {
+      await loginWatcher.cancel()
+    } finally {
+      setCancellingLogin(false)
+    }
   }
 
   const handleSaveManual = () => {
@@ -70,6 +103,7 @@ export function AddAccountModal({
   }
 
   const handleStartLogin = () => {
+    setCloseWarn(false)
     void loginWatcher.start({
       platform,
       group: group.trim() || 'default',
@@ -91,7 +125,7 @@ export function AddAccountModal({
       title={t('modalAddAccountTitle')}
       footer={
         <div className="omnimux-social-row">
-          <Button variant="secondary" onClick={handleClose}>
+          <Button variant="secondary" disabled={submitting} onClick={handleClose}>
             {t('cancel')}
           </Button>
           {mode === 'manual' ? (
@@ -99,7 +133,7 @@ export function AddAccountModal({
               {t('submitAdd')}
             </Button>
           ) : loginWatcher.active ? (
-            <Button variant="outline" onClick={() => void loginWatcher.cancel()}>
+            <Button variant="outline" loading={cancellingLogin} onClick={() => void handleCancelLogin()}>
               {t('cancelLogin')}
             </Button>
           ) : (
@@ -114,17 +148,31 @@ export function AddAccountModal({
         <Tabs
           items={[
             { id: 'login', label: t('tabLoginImport') },
-            { id: 'manual', label: t('tabManualCreate') },
+            { id: 'manual', label: t('tabManualCreate'), disabled: loginBusy },
           ]}
           activeId={mode}
-          onChange={setMode}
+          onChange={(next) => {
+            if (loginBusy || submitting) {
+              if (loginBusy) setCloseWarn(true)
+              return
+            }
+            setMode(next)
+          }}
         />
 
+        {closeWarn && loginBusy && (
+          <div className="omnimux-social-notice" role="alert">
+            <span>{t('loginActiveCloseWarn')}</span>
+          </div>
+        )}
+
         <div className="omnimux-social-field-group">
-          <label className="omnimux-social-field-label">{t('fieldPlatform')}</label>
+          <label className="omnimux-social-field-label" htmlFor={`${baseId}-platform`}>{t('fieldPlatform')}</label>
           <DropdownSelect
+            id={`${baseId}-platform`}
             value={platform}
             options={platformOptions}
+            disabled={loginBusy || submitting}
             onChange={setPlatform}
             aria-label={t('fieldPlatform')}
           />
@@ -133,18 +181,22 @@ export function AddAccountModal({
         {mode === 'manual' && (
           <>
             <div className="omnimux-social-field-group">
-              <label className="omnimux-social-field-label">{t('fieldHandle')}</label>
+              <label className="omnimux-social-field-label" htmlFor={`${baseId}-handle`}>{t('fieldHandle')}</label>
               <InputField
+                id={`${baseId}-handle`}
                 value={handle}
+                disabled={submitting}
                 placeholder="@brand_account"
                 onChange={(e) => setHandle(e.target.value)}
                 aria-label={t('fieldHandle')}
               />
             </div>
             <div className="omnimux-social-field-group">
-              <label className="omnimux-social-field-label">{t('fieldDisplayName')}</label>
+              <label className="omnimux-social-field-label" htmlFor={`${baseId}-display-name`}>{t('fieldDisplayName')}</label>
               <InputField
+                id={`${baseId}-display-name`}
                 value={displayName}
+                disabled={submitting}
                 placeholder="@brand_account"
                 onChange={(e) => setDisplayName(e.target.value)}
                 aria-label={t('fieldDisplayName')}
@@ -155,10 +207,12 @@ export function AddAccountModal({
 
         {mode === 'login' && (
           <div className="omnimux-social-field-group">
-            <label className="omnimux-social-field-label">{t('fieldProxy')}</label>
+            <label className="omnimux-social-field-label" htmlFor={`${baseId}-login-proxy`}>{t('fieldProxy')}</label>
             <DropdownSelect
+              id={`${baseId}-login-proxy`}
               value={proxyId}
               options={proxyOptions}
+              disabled={loginBusy}
               onChange={setProxyId}
               aria-label={t('fieldProxy')}
             />
@@ -169,20 +223,24 @@ export function AddAccountModal({
           <summary>{t('addAccountMoreOptions')}</summary>
           <div className="omnimux-social-disclosure-body">
             <div className="omnimux-social-field-group">
-              <label className="omnimux-social-field-label">{t('fieldGroup')}</label>
+              <label className="omnimux-social-field-label" htmlFor={`${baseId}-group`}>{t('fieldGroup')}</label>
               <InputField
+                id={`${baseId}-group`}
                 value={group}
-                placeholder="default"
+                disabled={loginBusy || submitting}
+                placeholder={t('envDefaultGroupName')}
                 onChange={(e) => setGroup(e.target.value)}
                 aria-label={t('fieldGroup')}
               />
             </div>
             {mode === 'manual' && (
               <div className="omnimux-social-field-group">
-                <label className="omnimux-social-field-label">{t('fieldProxy')}</label>
+                <label className="omnimux-social-field-label" htmlFor={`${baseId}-manual-proxy`}>{t('fieldProxy')}</label>
                 <DropdownSelect
+                  id={`${baseId}-manual-proxy`}
                   value={proxyId}
                   options={proxyOptions}
+                  disabled={submitting}
                   onChange={setProxyId}
                   aria-label={t('fieldProxy')}
                 />

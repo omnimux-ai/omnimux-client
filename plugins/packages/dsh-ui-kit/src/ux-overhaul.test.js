@@ -204,6 +204,9 @@ describe('Layer 1 dsh-ui-kit UX overhaul', () => {
     assert.match(tsx, /emptyMessage:/)
     assert.match(tsx, /css\.optionRow/)
     assert.match(tsx, /css\.optionMeta/)
+    assert.match(tsx, /prefix\?:\s*ReactNode/)
+    assert.match(tsx, /css\.prefix/)
+    assert.match(css, /\.prefix\s*\{/)
     assert.match(css, /\.optionMeta\s*\{[^}]*font-size:\s*12px/s)
   })
 

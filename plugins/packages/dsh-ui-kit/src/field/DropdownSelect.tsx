@@ -37,6 +37,7 @@ export interface DropdownSelectProps {
   searchPlaceholder?: string;
   emptyText?: string;
   maxVisibleRows?: number;
+  prefix?: ReactNode;
 }
 
 /**
@@ -56,6 +57,7 @@ export function DropdownSelect({
   searchPlaceholder,
   emptyText,
   maxVisibleRows,
+  prefix,
 }: DropdownSelectProps) {
   const locale = resolveKitLocale();
   const resolvedPlaceholder = placeholder ?? (locale === "en" ? "Select" : "请选择");
@@ -140,6 +142,7 @@ export function DropdownSelect({
           }}
           onKeyDown={handleTriggerKeyDown}
         >
+          {prefix != null && <span className={css.prefix}>{prefix}</span>}
           <span className={cx(css.label, !selected && css.placeholder)}>
             {selected ? selected.label : resolvedPlaceholder}
           </span>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Badge, Button, ConfirmModal, DropdownSelect, InputField, ModalDialog } from 'dsh-ui-kit'
 import { requestFilePicker } from 'dsh-ui-kit/native-file-picker'
 import { api } from './api.js'
@@ -14,6 +14,9 @@ function formatBinarySource(source, t) {
 
 export function RuntimeEnvTab({
   overview,
+  overviewLoading = false,
+  overviewError = null,
+  stageVisible = true,
   profiles,
   proxies,
   blocklists,
@@ -25,10 +28,12 @@ export function RuntimeEnvTab({
   notify,
   reloadAll,
 }) {
+  const baseId = useId()
   const [busyKey, setBusyKey] = useState(null)
   const [pathsOpen, setPathsOpen] = useState(false)
   const [addProfileOpen, setAddProfileOpen] = useState(false)
-  const [addProxyOpen, setAddProxyOpen] = useState(false)
+  const [proxyModalOpen, setProxyModalOpen] = useState(false)
+  const [editingProxy, setEditingProxy] = useState(null)
   const [clearCacheOpen, setClearCacheOpen] = useState(false)
   const [deleteProxyTarget, setDeleteProxyTarget] = useState(null)
   const [disconnectOpen, setDisconnectOpen] = useState(false)
@@ -36,11 +41,14 @@ export function RuntimeEnvTab({
   const [agentPathInput, setAgentPathInput] = useState(overview?.config?.agentPath || '')
   const [corePathInput, setCorePathInput] = useState(overview?.config?.corePath || '')
   const [newProfileName, setNewProfileName] = useState('')
+  const [proxyName, setProxyName] = useState('')
   const [proxyKind, setProxyKind] = useState('http')
   const [proxyHost, setProxyHost] = useState('')
   const [proxyPort, setProxyPort] = useState('')
   const [proxyUser, setProxyUser] = useState('')
   const [proxyPass, setProxyPass] = useState('')
+  const [proxyFieldErrors, setProxyFieldErrors] = useState({})
+  const [proxyResults, setProxyResults] = useState({})
   const [teamUrl, setTeamUrl] = useState(overview?.team?.configuredServerUrl || '')
   const [teamEmail, setTeamEmail] = useState('')
   const [teamPassword, setTeamPassword] = useState('')
@@ -50,6 +58,36 @@ export function RuntimeEnvTab({
     setCorePathInput(overview?.config?.corePath || '')
     if (overview?.team?.configuredServerUrl) setTeamUrl(overview.team.configuredServerUrl)
   }, [overview?.config?.agentPath, overview?.config?.corePath, overview?.team?.configuredServerUrl])
+
+  useEffect(() => {
+    if (stageVisible === false) {
+      setPathsOpen(false)
+      setAddProfileOpen(false)
+      setProxyModalOpen(false)
+      setEditingProxy(null)
+      setClearCacheOpen(false)
+      setDeleteProxyTarget(null)
+      setDisconnectOpen(false)
+    }
+  }, [stageVisible])
+
+  if (overviewLoading && !overview) {
+    return (
+      <div className="omnimux-social-skeleton-grid" aria-busy="true" aria-label={t('overviewLoadingTitle')}>
+        {[0, 1, 2].map((idx) => (
+          <div key={idx} className="omnimux-social-skeleton-card">
+            <div className="omnimux-social-skeleton-line omnimux-social-skeleton-line-lg" />
+            <div className="omnimux-social-skeleton-line" />
+            <div className="omnimux-social-skeleton-line omnimux-social-skeleton-line-sm" />
+          </div>
+        ))}
+      </div>
+    )
+  }
+
+  if (overviewError && !overview) {
+    return null
+  }
 
   const sidecar = overview?.sidecar || {}
   const platform = overview?.platform || {}
@@ -68,12 +106,19 @@ export function RuntimeEnvTab({
   const isDownloadingOrExtracting =
     ['downloading', 'extracting'].includes(agentInst?.status) ||
     ['downloading', 'extracting'].includes(coreInst?.status)
+  const isPreparing = Boolean(
+    bootstrapping ||
+    isDownloadingOrExtracting ||
+    ['installing_agent', 'installing_core', 'starting'].includes(overview?.bootstrap?.status) ||
+    sidecar.state === 'starting',
+  )
   const activePct =
     canDownloadAgent
       ? agentInst?.progress?.percent
       : canDownloadCore
         ? coreInst?.progress?.percent
         : null
+  const sidecarStopped = Boolean(overview?.sidecar && !sidecar.running)
 
   const runAction = async (key, fn) => {
     setBusyKey(key)
@@ -97,6 +142,122 @@ export function RuntimeEnvTab({
     if (res?.ok && res.body?.path) setter(res.body.path)
   }
 
+  const openAddProxyModal = () => {
+    setEditingProxy(null)
+    setProxyName('')
+    setProxyKind('http')
+    setProxyHost('')
+    setProxyPort('')
+    setProxyUser('')
+    setProxyPass('')
+    setProxyFieldErrors({})
+    setProxyModalOpen(true)
+  }
+
+  const openEditProxyModal = (px) => {
+    const defaultLabel = px?.host && px?.port != null ? `${px.host}:${px.port}` : ''
+    const rawName = String(px?.name || '').trim()
+    setEditingProxy(px)
+    setProxyName(rawName && rawName !== defaultLabel ? rawName : '')
+    setProxyKind(String(px?.kind || px?.scheme || px?.protocol || 'http').toLowerCase() === 'socks5' ? 'socks5' : 'http')
+    setProxyHost(String(px?.host || ''))
+    setProxyPort(px?.port != null ? String(px.port) : '')
+    setProxyUser(String(px?.username || ''))
+    setProxyPass('')
+    setProxyFieldErrors({})
+    setProxyModalOpen(true)
+  }
+
+  const handleSaveProxy = async () => {
+    const trimmedHost = proxyHost.trim()
+    const trimmedPort = proxyPort.trim()
+    const portNum = Number(trimmedPort)
+    const errors = {}
+    if (!trimmedHost) {
+      errors.host = t('proxyHostRequired')
+    }
+    if (!trimmedPort || !/^\d+$/.test(trimmedPort) || !Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+      errors.port = t('proxyPortInvalid')
+    }
+    if (errors.host || errors.port) {
+      setProxyFieldErrors(errors)
+      return
+    }
+    setProxyFieldErrors({})
+
+    const trimmedName = proxyName.trim()
+    const trimmedUser = proxyUser.trim()
+    const isEdit = Boolean(editingProxy?.id)
+    const payload = {
+      ...(isEdit ? { id: editingProxy.id } : {}),
+      ...(trimmedName
+        ? { name: trimmedName }
+        : isEdit
+          ? { name: `${trimmedHost}:${portNum}` }
+          : {}),
+      kind: proxyKind,
+      host: trimmedHost,
+      port: portNum,
+      ...(trimmedUser
+        ? { username: trimmedUser }
+        : isEdit
+          ? { username: null }
+          : {}),
+      ...(proxyPass ? { password: proxyPass } : {}),
+    }
+
+    const ok = await runAction('save_proxy', async () => {
+      await api.upsertProxy(payload)
+      if (isEdit && editingProxy?.id) {
+        setProxyResults((prev) => {
+          if (!(editingProxy.id in prev)) return prev
+          const next = { ...prev }
+          delete next[editingProxy.id]
+          return next
+        })
+      }
+      setProxyName('')
+      setProxyHost('')
+      setProxyPort('')
+      setProxyUser('')
+      setProxyPass('')
+    })
+    if (ok) {
+      setProxyModalOpen(false)
+      setEditingProxy(null)
+    }
+  }
+
+  const handleCheckProxy = async (px) => {
+    setBusyKey(`chk_${px.id}`)
+    try {
+      const raw = await api.checkProxy({ proxyId: px.id })
+      const result = raw?.result && typeof raw.result === 'object' ? raw.result : raw || {}
+      const ok = raw?.ok !== false && result.ok !== false && !result.error
+      const rawLat = result.latency_ms ?? result.latencyMs ?? raw?.latency_ms ?? raw?.latencyMs
+      const ms = typeof rawLat === 'number' && Number.isFinite(rawLat) ? Math.round(rawLat) : null
+      const ip = result.ip || result.exit_ip || raw?.ip || raw?.exitIp || null
+      const reason = ok ? null : String(result.error || result.message || raw?.error || raw?.message || t('errorOperation'))
+      setProxyResults((prev) => ({
+        ...prev,
+        [px.id]: { ok, ms, ip, reason },
+      }))
+      if (!ok) {
+        notify(t('proxyProbeFail').replace('{reason}', reason), true)
+      }
+      await reloadAll({ silent: true })
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : t('errorOperation')
+      setProxyResults((prev) => ({
+        ...prev,
+        [px.id]: { ok: false, ms: null, ip: null, reason },
+      }))
+      notify(t('proxyProbeFail').replace('{reason}', reason), true)
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
   const proxyKindOptions = [
     { value: 'http', label: 'HTTP' },
     { value: 'socks5', label: 'SOCKS5' },
@@ -113,6 +274,8 @@ export function RuntimeEnvTab({
                 <span className="omnimux-social-dot" aria-hidden="true" />
                 <span>{t('statusRunning')}</span>
               </span>
+            ) : isPreparing ? (
+              <Badge variant="info">{t('statusPreparing')}</Badge>
             ) : (
               <Badge variant={sidecar.state === 'error' ? 'error' : !core.installed ? 'warning' : 'neutral'}>
                 {sidecar.state === 'error' ? t('statusError') : !core.installed ? t('statusNeedsSetup') : t('statusStopped')}
@@ -141,7 +304,7 @@ export function RuntimeEnvTab({
           </div>
         </div>
 
-        {isDownloadingOrExtracting && (
+        {isPreparing && (
           <div className="omnimux-social-notice-col">
             <span className="omnimux-social-subline">
               {`${canDownloadAgent ? t('downloadingAgent') : canDownloadCore ? t('downloadingCore') : t('statusPreparing')}${typeof activePct === 'number' ? ` ${activePct}%` : ''}`}
@@ -153,8 +316,8 @@ export function RuntimeEnvTab({
         )}
 
         <div className="omnimux-social-row">
-          {platform.prebuiltSupported && (!agent.installed || !core.installed) && (
-            <Button variant="primary" size="sm" loading={bootstrapping || busyKey === 'auto_setup'} onClick={() => void (onAutoSetup ? onAutoSetup() : runAction('auto_setup', () => api.runtime({ action: 'ensure_ready', autoInstall: true, force: true })))}>
+          {!isPreparing && platform.prebuiltSupported && (!agent.installed || !core.installed) && (
+            <Button variant="primary" size="sm" loading={busyKey === 'auto_setup'} onClick={() => void (onAutoSetup ? onAutoSetup() : runAction('auto_setup', () => api.runtime({ action: 'ensure_ready', autoInstall: true, force: true })))}>
               {t('setupOneClick')}
             </Button>
           )}
@@ -173,7 +336,13 @@ export function RuntimeEnvTab({
               </Button>
             </>
           ) : (
-            <Button variant={agent.installed && core.installed ? 'primary' : 'secondary'} size="sm" loading={busyKey === 'start'} onClick={() => runAction('start', () => api.runtime({ action: 'start' }))}>
+            <Button
+              variant={agent.installed && core.installed ? 'primary' : 'secondary'}
+              size="sm"
+              disabled={isPreparing}
+              loading={busyKey === 'start'}
+              onClick={() => runAction('start', () => api.runtime({ action: 'start' }))}
+            >
               {t('startSidecar')}
             </Button>
           )}
@@ -187,32 +356,62 @@ export function RuntimeEnvTab({
         <div className="omnimux-social-card-head">
           <span className="omnimux-social-row">
             <h2 className="omnimux-social-card-title">{t('proxiesTitle')}</h2>
-            <span className="omnimux-social-muted-tag">{proxies.length}</span>
+            {!sidecarStopped && <span className="omnimux-social-muted-tag">{proxies.length}</span>}
           </span>
-          <Button variant="primary" size="sm" disabled={!sidecar.running} onClick={() => setAddProxyOpen(true)}>
+          <Button variant="primary" size="sm" disabled={!sidecar.running} onClick={openAddProxyModal}>
             {t('addProxy')}
           </Button>
         </div>
+        {sidecarStopped && (
+          <div className="omnimux-social-subline">{t('runtimeStoppedZeroHint')}</div>
+        )}
         {proxies.length > 0 && (
           <div className="omnimux-social-item-list">
-            {proxies.map((px) => (
-              <div key={px.id} className="omnimux-social-list-row">
-                <div>
-                  <div className="omnimux-social-card-title">{px.name || `${px.host}:${px.port}`}</div>
-                  <div className="omnimux-social-subline omnimux-social-mono">
-                    {`${px.kind || 'http'}://${px.host}:${px.port}${px.last_country ? ` (${px.last_country} ${px.last_ip || ''})` : ''}`}
+            {proxies.map((px) => {
+              const probe = proxyResults[px.id] || null
+              const probeText = probe
+                ? probe.ok
+                  ? (probe.ip
+                      ? t('proxyProbeOkExit')
+                          .replace('{ms}', String(probe.ms ?? 0))
+                          .replace('{ip}', probe.ip)
+                      : t('proxyProbeOk').replace('{ms}', String(probe.ms ?? 0)))
+                  : t('proxyProbeFail').replace('{reason}', probe.reason || t('errorOperation'))
+                : null
+              return (
+                <div key={px.id} className="omnimux-social-list-row">
+                  <div>
+                    <div className="omnimux-social-row">
+                      <span className="omnimux-social-card-title">{px.name || `${px.host}:${px.port}`}</span>
+                      {probe && (
+                        <span
+                          className="omnimux-social-net-pill"
+                          data-tone={probe.ok ? 'ok' : 'error'}
+                          data-proxy-probe={px.id}
+                          title={probe.ok ? (probe.ip || undefined) : (probe.reason || undefined)}
+                        >
+                          {probeText}
+                        </span>
+                      )}
+                    </div>
+                    <div className="omnimux-social-subline omnimux-social-mono">
+                      {`${px.kind || 'http'}://${px.host}:${px.port}${px.last_country ? ` (${px.last_country} ${px.last_ip || ''})` : ''}`}
+                    </div>
+                  </div>
+                  <div className="omnimux-social-row">
+                    <Button variant="secondary" size="xs" loading={busyKey === `chk_${px.id}`} onClick={() => void handleCheckProxy(px)}>
+                      {t('proxyCheck')}
+                    </Button>
+                    <Button variant="ghost" size="xs" onClick={() => openEditProxyModal(px)}>
+                      {t('proxyEdit')}
+                    </Button>
+                    <Button variant="ghost" size="xs" onClick={() => setDeleteProxyTarget(px)}>
+                      {t('proxyDelete')}
+                    </Button>
                   </div>
                 </div>
-                <div className="omnimux-social-row">
-                  <Button variant="secondary" size="xs" loading={busyKey === `chk_${px.id}`} onClick={() => runAction(`chk_${px.id}`, () => api.checkProxy({ proxyId: px.id }))}>
-                    {t('proxyCheck')}
-                  </Button>
-                  <Button variant="ghost" size="xs" onClick={() => setDeleteProxyTarget(px)}>
-                    {t('proxyDelete')}
-                  </Button>
-                </div>
-              </div>
-            ))}
+              )
+            })}
           </div>
         )}
       </div>
@@ -221,12 +420,15 @@ export function RuntimeEnvTab({
         <div className="omnimux-social-card-head">
           <span className="omnimux-social-row">
             <h2 className="omnimux-social-card-title">{t('profilesTitle')}</h2>
-            <span className="omnimux-social-muted-tag">{profiles.length}</span>
+            {!sidecarStopped && <span className="omnimux-social-muted-tag">{profiles.length}</span>}
           </span>
           <Button variant="secondary" size="sm" disabled={!sidecar.running} onClick={() => setAddProfileOpen(true)}>
             {t('addProfile')}
           </Button>
         </div>
+        {sidecarStopped && (
+          <div className="omnimux-social-subline">{t('runtimeStoppedZeroHint')}</div>
+        )}
         {profiles.length > 0 && (
           <div className="omnimux-social-item-list">
             {profiles.map((prof) => (
@@ -260,7 +462,7 @@ export function RuntimeEnvTab({
           <span className="omnimux-social-row">
             <span>{t('envAdvancedTitle')}</span>
             <span className="omnimux-social-muted-tag">
-              {`MCP ${mcp.liveToolsCount ?? 0} / ${mcp.expectedToolsCount ?? 19}`}
+              {sidecarStopped ? t('statusStopped') : `MCP ${mcp.liveToolsCount ?? 0} / ${mcp.expectedToolsCount ?? 19}`}
             </span>
           </span>
         </summary>
@@ -302,7 +504,9 @@ export function RuntimeEnvTab({
             </div>
             <div className="omnimux-social-kv">
               <span className="omnimux-social-kv-k">{t('envMcpCard')}</span>
-              <span className="omnimux-social-kv-v omnimux-social-mono">{`${mcp.liveToolsCount ?? 0} / ${mcp.expectedToolsCount ?? 19}`}</span>
+              <span className="omnimux-social-kv-v omnimux-social-mono">
+                {sidecarStopped ? t('runtimeStoppedZeroHint') : `${mcp.liveToolsCount ?? 0} / ${mcp.expectedToolsCount ?? 19}`}
+              </span>
             </div>
           </div>
 
@@ -343,14 +547,17 @@ export function RuntimeEnvTab({
           </span>
         </summary>
         <div className="omnimux-social-disclosure-body">
+          {sidecarStopped && (
+            <div className="omnimux-social-subline">{t('runtimeStoppedZeroHint')}</div>
+          )}
           <div className="omnimux-social-kv-list">
             <div className="omnimux-social-kv">
               <span className="omnimux-social-kv-k">{t('blocklistsTitle')}</span>
-              <span className="omnimux-social-kv-v">{blocklists.length}</span>
+              <span className="omnimux-social-kv-v">{sidecarStopped ? '—' : blocklists.length}</span>
             </div>
             <div className="omnimux-social-kv">
               <span className="omnimux-social-kv-k">{t('extensionsCountLabel')}</span>
-              <span className="omnimux-social-kv-v">{extensions.length}</span>
+              <span className="omnimux-social-kv-v">{sidecarStopped ? '—' : extensions.length}</span>
             </div>
           </div>
           {!team.signedIn ? (
@@ -382,11 +589,13 @@ export function RuntimeEnvTab({
 
       <ModalDialog
         open={addProfileOpen}
-        onClose={() => setAddProfileOpen(false)}
+        onClose={() => {
+          if (busyKey !== 'add_profile') setAddProfileOpen(false)
+        }}
         title={t('addProfile')}
         footer={
           <div className="omnimux-social-row">
-            <Button variant="secondary" onClick={() => setAddProfileOpen(false)}>{t('cancel')}</Button>
+            <Button variant="secondary" disabled={busyKey === 'add_profile'} onClick={() => setAddProfileOpen(false)}>{t('cancel')}</Button>
             <Button
               variant="primary"
               disabled={!sidecar.running || !newProfileName.trim()}
@@ -405,6 +614,7 @@ export function RuntimeEnvTab({
         }
       >
         <InputField
+          id={`${baseId}-profile-name`}
           label={t('colProfile')}
           value={newProfileName}
           placeholder={t('profileNamePlaceholder')}
@@ -414,62 +624,125 @@ export function RuntimeEnvTab({
       </ModalDialog>
 
       <ModalDialog
-        open={addProxyOpen}
-        onClose={() => setAddProxyOpen(false)}
-        title={t('addProxy')}
+        open={proxyModalOpen}
+        onClose={() => {
+          if (busyKey !== 'save_proxy') {
+            setProxyModalOpen(false)
+            setEditingProxy(null)
+            setProxyFieldErrors({})
+          }
+        }}
+        title={editingProxy ? t('proxyEdit') : t('addProxy')}
         footer={
           <div className="omnimux-social-row">
-            <Button variant="secondary" onClick={() => setAddProxyOpen(false)}>{t('cancel')}</Button>
             <Button
-              variant="primary"
-              disabled={!sidecar.running || !proxyHost.trim() || !proxyPort.trim()}
-              loading={busyKey === 'add_proxy'}
-              onClick={async () => {
-                const ok = await runAction('add_proxy', async () => {
-                  await api.upsertProxy({
-                    kind: proxyKind,
-                    host: proxyHost.trim(),
-                    port: Number(proxyPort),
-                    username: proxyUser || undefined,
-                    password: proxyPass || undefined,
-                  })
-                  setProxyHost('')
-                  setProxyPort('')
-                  setProxyUser('')
-                  setProxyPass('')
-                })
-                if (ok) setAddProxyOpen(false)
+              variant="secondary"
+              disabled={busyKey === 'save_proxy'}
+              onClick={() => {
+                setProxyModalOpen(false)
+                setEditingProxy(null)
+                setProxyFieldErrors({})
               }}
             >
-              {t('addProxy')}
+              {t('cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              disabled={!sidecar.running}
+              loading={busyKey === 'save_proxy'}
+              onClick={() => void handleSaveProxy()}
+            >
+              {editingProxy ? t('proxySaveEdit') : t('addProxy')}
             </Button>
           </div>
         }
       >
         <div className="omnimux-social-kv-list">
+          <InputField
+            id={`${baseId}-proxy-name`}
+            label={t('proxyNamePlaceholder')}
+            value={proxyName}
+            placeholder={t('proxyNamePlaceholder')}
+            onChange={(e) => setProxyName(e.target.value)}
+            aria-label={t('proxyNamePlaceholder')}
+          />
           <div className="omnimux-social-field-group">
-            <label className="omnimux-social-field-label">{t('proxyKindLabel')}</label>
+            <label className="omnimux-social-field-label" htmlFor={`${baseId}-proxy-kind`}>{t('proxyKindLabel')}</label>
             <DropdownSelect
+              id={`${baseId}-proxy-kind`}
               value={proxyKind}
               options={proxyKindOptions}
               onChange={setProxyKind}
               aria-label={t('proxyKindLabel')}
             />
           </div>
-          <InputField label={t('proxyHostPlaceholder')} value={proxyHost} placeholder={t('proxyHostPlaceholder')} onChange={(e) => setProxyHost(e.target.value)} aria-label={t('proxyHostPlaceholder')} />
-          <InputField label={t('proxyPortPlaceholder')} value={proxyPort} placeholder={t('proxyPortPlaceholder')} onChange={(e) => setProxyPort(e.target.value)} aria-label={t('proxyPortPlaceholder')} />
-          <InputField label={t('proxyUserPlaceholder')} value={proxyUser} placeholder={t('proxyUserPlaceholder')} onChange={(e) => setProxyUser(e.target.value)} aria-label={t('proxyUserPlaceholder')} />
-          <InputField label={t('proxyPassPlaceholder')} type="password" value={proxyPass} placeholder={t('proxyPassPlaceholder')} onChange={(e) => setProxyPass(e.target.value)} aria-label={t('proxyPassPlaceholder')} />
+          <div className="omnimux-social-field-group">
+            <InputField
+              id={`${baseId}-proxy-host`}
+              label={t('proxyHostPlaceholder')}
+              value={proxyHost}
+              placeholder={t('proxyHostPlaceholder')}
+              aria-invalid={Boolean(proxyFieldErrors.host) || undefined}
+              onChange={(e) => {
+                setProxyHost(e.target.value)
+                if (proxyFieldErrors.host) {
+                  setProxyFieldErrors((prev) => ({ ...prev, host: undefined }))
+                }
+              }}
+              aria-label={t('proxyHostPlaceholder')}
+            />
+            {proxyFieldErrors.host && (
+              <div className="omnimux-social-field-error" role="alert">{proxyFieldErrors.host}</div>
+            )}
+          </div>
+          <div className="omnimux-social-field-group">
+            <InputField
+              id={`${baseId}-proxy-port`}
+              label={t('proxyPortPlaceholder')}
+              value={proxyPort}
+              placeholder={t('proxyPortPlaceholder')}
+              aria-invalid={Boolean(proxyFieldErrors.port) || undefined}
+              onChange={(e) => {
+                setProxyPort(e.target.value)
+                if (proxyFieldErrors.port) {
+                  setProxyFieldErrors((prev) => ({ ...prev, port: undefined }))
+                }
+              }}
+              aria-label={t('proxyPortPlaceholder')}
+            />
+            {proxyFieldErrors.port && (
+              <div className="omnimux-social-field-error" role="alert">{proxyFieldErrors.port}</div>
+            )}
+          </div>
+          <InputField
+            id={`${baseId}-proxy-user`}
+            label={t('proxyUserPlaceholder')}
+            value={proxyUser}
+            placeholder={t('proxyUserPlaceholder')}
+            onChange={(e) => setProxyUser(e.target.value)}
+            aria-label={t('proxyUserPlaceholder')}
+          />
+          <InputField
+            id={`${baseId}-proxy-pass`}
+            label={t('proxyPassPlaceholder')}
+            type="password"
+            value={proxyPass}
+            placeholder={t('proxyPassPlaceholder')}
+            onChange={(e) => setProxyPass(e.target.value)}
+            aria-label={t('proxyPassPlaceholder')}
+          />
         </div>
       </ModalDialog>
 
       <ModalDialog
         open={pathsOpen}
-        onClose={() => setPathsOpen(false)}
+        onClose={() => {
+          if (busyKey !== 'paths') setPathsOpen(false)
+        }}
         title={t('configurePaths')}
         footer={
           <div className="omnimux-social-row">
-            <Button variant="secondary" onClick={() => setPathsOpen(false)}>{t('cancel')}</Button>
+            <Button variant="secondary" disabled={busyKey === 'paths'} onClick={() => setPathsOpen(false)}>{t('cancel')}</Button>
             <Button
               variant="primary"
               loading={busyKey === 'paths'}
@@ -491,18 +764,18 @@ export function RuntimeEnvTab({
       >
         <div className="omnimux-social-kv-list">
           <div className="omnimux-social-field-group">
-            <label className="omnimux-social-field-label">{t('pathAgentLabel')}</label>
+            <label className="omnimux-social-field-label" htmlFor={`${baseId}-agent-path`}>{t('pathAgentLabel')}</label>
             <div className="omnimux-social-row">
-              <InputField value={agentPathInput} onChange={(e) => setAgentPathInput(e.target.value)} aria-label={t('pathAgentLabel')} />
+              <InputField id={`${baseId}-agent-path`} value={agentPathInput} onChange={(e) => setAgentPathInput(e.target.value)} aria-label={t('pathAgentLabel')} />
               <Button variant="outline" size="sm" onClick={() => pickFile(setAgentPathInput, 'file', t('pathAgentLabel'))}>
                 {t('browse')}
               </Button>
             </div>
           </div>
           <div className="omnimux-social-field-group">
-            <label className="omnimux-social-field-label">{t('pathCoreLabel')}</label>
+            <label className="omnimux-social-field-label" htmlFor={`${baseId}-core-path`}>{t('pathCoreLabel')}</label>
             <div className="omnimux-social-row">
-              <InputField value={corePathInput} onChange={(e) => setCorePathInput(e.target.value)} aria-label={t('pathCoreLabel')} />
+              <InputField id={`${baseId}-core-path`} value={corePathInput} onChange={(e) => setCorePathInput(e.target.value)} aria-label={t('pathCoreLabel')} />
               <Button variant="outline" size="sm" onClick={() => pickFile(setCorePathInput, 'directory', t('pathCoreLabel'))}>
                 {t('browse')}
               </Button>
@@ -513,47 +786,62 @@ export function RuntimeEnvTab({
 
       <ConfirmModal
         open={clearCacheOpen}
-        onClose={() => setClearCacheOpen(false)}
+        onClose={() => {
+          if (busyKey !== 'clear_cache') setClearCacheOpen(false)
+        }}
         title={t('clearCache')}
         message={t('confirmClearCache')}
         confirmVariant="danger"
         confirmLabel={t('clearCache')}
         cancelLabel={t('cancel')}
         confirmLoading={busyKey === 'clear_cache'}
-        onConfirm={() => {
-          setClearCacheOpen(false)
-          void runAction('clear_cache', () => api.runtime({ action: 'clear_cache', confirm: true }))
+        onConfirm={async () => {
+          const ok = await runAction('clear_cache', () => api.runtime({ action: 'clear_cache', confirm: true }))
+          if (ok) setClearCacheOpen(false)
         }}
       />
 
       <ConfirmModal
         open={Boolean(deleteProxyTarget)}
-        onClose={() => setDeleteProxyTarget(null)}
+        onClose={() => {
+          if (busyKey !== 'del_proxy') setDeleteProxyTarget(null)
+        }}
         title={t('proxyDelete')}
         message={t('confirmDeleteProxyDesc')}
         confirmVariant="danger"
         confirmLabel={t('proxyDelete')}
         cancelLabel={t('cancel')}
         confirmLoading={busyKey === 'del_proxy'}
-        onConfirm={() => {
+        onConfirm={async () => {
           const target = deleteProxyTarget
-          setDeleteProxyTarget(null)
-          if (target) void runAction('del_proxy', () => api.deleteProxy({ proxyId: target.id, confirm: true }))
+          if (!target) return
+          const ok = await runAction('del_proxy', () => api.deleteProxy({ proxyId: target.id, confirm: true }))
+          if (ok) {
+            setProxyResults((prev) => {
+              if (!(target.id in prev)) return prev
+              const next = { ...prev }
+              delete next[target.id]
+              return next
+            })
+            setDeleteProxyTarget(null)
+          }
         }}
       />
 
       <ConfirmModal
         open={disconnectOpen}
-        onClose={() => setDisconnectOpen(false)}
+        onClose={() => {
+          if (busyKey !== 'team_disconnect') setDisconnectOpen(false)
+        }}
         title={t('teamDisconnect')}
         message={t('confirmDisconnectDesc')}
         confirmVariant="danger"
         confirmLabel={t('teamDisconnect')}
         cancelLabel={t('cancel')}
         confirmLoading={busyKey === 'team_disconnect'}
-        onConfirm={() => {
-          setDisconnectOpen(false)
-          void runAction('team_disconnect', () => api.teamSync({ action: 'disconnect', confirm: true }))
+        onConfirm={async () => {
+          const ok = await runAction('team_disconnect', () => api.teamSync({ action: 'disconnect', confirm: true }))
+          if (ok) setDisconnectOpen(false)
         }}
       />
     </>

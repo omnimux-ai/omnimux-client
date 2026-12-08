@@ -310,15 +310,13 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
       // Both account cards render initially
       assert.equal(host.querySelectorAll('[data-account-id]').length, 2)
 
-      // Filter dropdown triggers show canonical "全部" (never 全部平台/全部分组/全部状态)
-      const toolbarText = host.querySelector('[role="toolbar"]')?.textContent || ''
-      assert.ok(toolbarText.includes('全部'))
-      assert.equal(toolbarText.includes('全部平台'), false)
-      assert.equal(toolbarText.includes('全部分组'), false)
-      assert.equal(toolbarText.includes('全部状态'), false)
+      // Filter dropdown triggers show dimension prefix + canonical "全部" (never 全部平台/全部分组/全部状态)
+      const toolbarButtons = [...host.querySelectorAll('[role="toolbar"] button')].map((b) => (b.textContent || '').trim())
+      assert.ok(toolbarButtons.some((txt) => txt.includes('全部')))
+      assert.equal(toolbarButtons.some((txt) => txt.includes('全部平台') || txt.includes('全部分组') || txt.includes('全部状态')), false)
 
       // Typing into SearchField triggers onValueChange and filters live!
-      const searchInput = host.querySelector('input[placeholder="搜索账号句柄或分组"]')
+      const searchInput = host.querySelector(`input[placeholder="${zh.searchPlaceholder}"]`)
       assert.ok(searchInput, 'SearchField input must render inside FilterBar')
       const nativeSetter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set
       await act(async () => {
@@ -338,10 +336,11 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
       await flushUi()
       assert.equal(host.querySelectorAll('[data-account-id]').length, 2)
 
-      // Card has keyboard accessibility role=button and Enter opens inspector
+      // Card avoids invalid nested role="button" and provides an accessible inspect action button
       const firstCard = host.querySelector('[data-account-id="a1"]')
-      assert.equal(firstCard.getAttribute('role'), 'button')
-      assert.equal(firstCard.getAttribute('tabindex'), '0')
+      assert.equal(firstCard.getAttribute('role'), null)
+      const inspectBtn = [...firstCard.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.inspectAction)
+      assert.ok(inspectBtn, 'accessible inspect button must be present on account card')
 
       // Switch to Publish tab and verify uncertain record blocks blind retry & shows manual verification
       const publishTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes('内容发布'))
@@ -395,7 +394,8 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
       assert.ok(host.textContent.includes(zh.riskBreakersTitle))
       assert.ok(host.textContent.includes(zh.riskAccountsTitle))
       assert.ok(host.textContent.includes('1/3'))
-      assert.ok(host.textContent.includes('circuit_breaker_opened'))
+      assert.ok(host.textContent.includes('触发出口熔断'))
+      assert.ok(host.querySelector('[title="circuit_breaker_opened"]'))
       const overrideBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.includes(zh.riskManualOverride))
       assert.ok(overrideBtn)
       await act(async () => { overrideBtn.click() })

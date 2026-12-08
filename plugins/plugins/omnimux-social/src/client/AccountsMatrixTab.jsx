@@ -16,12 +16,28 @@ import { AccountInspectorDrawer } from './AccountInspectorDrawer.jsx'
 import { AccountTable } from './AccountTable.jsx'
 import { AddAccountModal } from './AddAccountModal.jsx'
 import { ArchiveIcon, GridViewIcon, ShieldIcon, TableViewIcon } from './icons.jsx'
-import { SOCIAL_PLATFORMS } from './platforms.js'
+import { resolvePlatformInfo, SOCIAL_PLATFORMS } from './platforms.js'
+
+const PLATFORM_SEARCH_ALIASES = Object.freeze({
+  tiktok: 'tiktok 抖音国际版',
+  x: 'x twitter',
+  youtube: 'youtube yt',
+  instagram: 'instagram ins ig',
+  facebook: 'facebook fb',
+  douyin: 'douyin 抖音',
+  xhs: 'xhs xiaohongshu rednote 小红书',
+  kuaishou: 'kuaishou 快手',
+  'wechat-channels': 'wechat channels shipinhao 微信视频号 视频号',
+  bilibili: 'bilibili b站 哔哩哔哩',
+})
 
 export function AccountsMatrixTab({
   accounts,
   groups,
   proxies,
+  overviewLoading = false,
+  overviewError = null,
+  stageVisible = true,
   t,
   notify,
   reloadAll,
@@ -34,7 +50,7 @@ export function AccountsMatrixTab({
   const [selectedId, setSelectedId] = useState(null)
   const [addOpen, setAddOpen] = useState(false)
   const [submittingAdd, setSubmittingAdd] = useState(false)
-  const [busyId, setBusyId] = useState(null)
+  const [busyCounts, setBusyCounts] = useState({})
   const [auditing, setAuditing] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState(null)
   const [reloginRequest, setReloginRequest] = useState(null)
@@ -47,19 +63,54 @@ export function AccountsMatrixTab({
   const lastCheckedIdRef = useRef(null)
   const batchMoreRef = useRef(null)
 
+  const busyIds = useMemo(
+    () => new Set(Object.keys(busyCounts).filter((id) => busyCounts[id] > 0)),
+    [busyCounts],
+  )
+
+  const addBusyId = (id) => {
+    if (!id) return
+    setBusyCounts((prev) => ({ ...prev, [id]: (prev[id] || 0) + 1 }))
+  }
+
+  const removeBusyId = (id) => {
+    if (!id) return
+    setBusyCounts((prev) => {
+      const nextCount = (prev[id] || 1) - 1
+      if (nextCount > 0) return { ...prev, [id]: nextCount }
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
+  }
+
+  useEffect(() => {
+    if (stageVisible === false) {
+      setAddOpen(false)
+      setSelectedId(null)
+      setDeleteTarget(null)
+      setBatchDeleteOpen(false)
+      setBatchMoreOpen(false)
+    }
+  }, [stageVisible])
+
   const filteredAccounts = useMemo(() => {
     const q = search.trim().toLowerCase()
     return accounts.filter((acc) => {
+      const rawGroup = acc.group ?? acc.groupName ?? 'default'
       if (platformFilter !== 'all' && acc.platform !== platformFilter) return false
-      if (groupFilter !== 'all' && acc.group !== groupFilter) return false
+      if (groupFilter !== 'all' && rawGroup !== groupFilter) return false
       if (statusFilter !== 'all' && acc.status !== statusFilter) return false
       if (q) {
-        const hay = `${acc.handle} ${acc.displayName || ''} ${acc.group || ''} ${acc.platform}`.toLowerCase()
+        const platInfo = resolvePlatformInfo(acc.platform)
+        const aliasText = PLATFORM_SEARCH_ALIASES[platInfo.id] || PLATFORM_SEARCH_ALIASES[acc.platform] || ''
+        const groupText = rawGroup === 'default' ? `${rawGroup} ${t('envDefaultGroupName')}` : rawGroup
+        const hay = `${acc.handle || ''} ${acc.displayName || ''} ${groupText} ${acc.platform || ''} ${platInfo.label || ''} ${aliasText}`.toLowerCase()
         if (!hay.includes(q)) return false
       }
       return true
     })
-  }, [accounts, platformFilter, groupFilter, statusFilter, search])
+  }, [accounts, platformFilter, groupFilter, statusFilter, search, t])
 
   const selectedAccount = useMemo(
     () => accounts.find((a) => a.id === selectedId) || null,
@@ -72,7 +123,7 @@ export function AccountsMatrixTab({
   ]
   const groupOptions = [
     { value: 'all', label: t('filterAll') },
-    ...groups.map((g) => ({ value: g, label: g })),
+    ...groups.map((g) => ({ value: g, label: g === 'default' ? t('envDefaultGroupName') : g })),
   ]
   const statusOptions = [
     { value: 'all', label: t('filterAll') },
@@ -187,42 +238,31 @@ export function AccountsMatrixTab({
     lastCheckedIdRef.current = null
   }
 
-  const handleToggleAgent = async (account, nextValue) => {
-    setBusyId(account.id)
-    try {
-      await api.setAgentUsable(account.id, nextValue)
-      await reloadAll({ silent: true })
-    } catch (err) {
-      notify(err instanceof Error ? err.message : t('errorOperation'), true)
-    } finally {
-      setBusyId(null)
-    }
-  }
-
-  const handleLaunchBrowser = async (account) => {
-    setBusyId(account.id)
-    try {
-      await api.launchAccountBrowser(account.id)
-      await reloadAll({ silent: true })
-    } catch (err) {
-      notify(err instanceof Error ? err.message : t('errorOperation'), true)
-    } finally {
-      setBusyId(null)
-    }
+  const handleResetFilters = () => {
+    setSearch('')
+    setPlatformFilter('all')
+    setGroupFilter('all')
+    setStatusFilter('all')
   }
 
   const runAccountAction = async (account, fn) => {
-    setBusyId(account.id)
+    addBusyId(account.id)
     try {
       await fn()
       await reloadAll({ silent: true })
+      return true
     } catch (err) {
       notify(err instanceof Error ? err.message : t('errorOperation'), true)
+      return false
     } finally {
-      setBusyId(null)
+      removeBusyId(account.id)
     }
   }
 
+  const handleToggleAgent = (account, nextValue) =>
+    runAccountAction(account, () => api.setAgentUsable(account.id, nextValue))
+  const handleLaunchBrowser = (account) =>
+    runAccountAction(account, () => api.launchAccountBrowser(account.id))
   const handleStopBrowser = (account) => runAccountAction(account, () => api.stopAccountBrowser(account.id))
   const handleProbeLogin = (account) => runAccountAction(account, () => api.probeAccountLogin(account.id))
   const handleRelogin = (account) => {
@@ -238,7 +278,7 @@ export function AccountsMatrixTab({
       api.updateAccount(account.id, { status: account.status === 'archived' ? 'active' : 'archived' }),
     )
   const handleCheckNetwork = async (account) => {
-    setBusyId(account.id)
+    addBusyId(account.id)
     try {
       const res = await api.checkAccountNetwork(account.id)
       const resolvedProxyId = res.proxyId ?? account.resolvedProxyId ?? account.proxyId ?? null
@@ -273,13 +313,13 @@ export function AccountsMatrixTab({
       }))
       notify(message, true)
     } finally {
-      setBusyId(null)
+      removeBusyId(account.id)
     }
   }
 
   const runBatchAction = async (batchAction, extra = {}) => {
     const ids = visibleSelectedAccounts.map((a) => a.id)
-    if (ids.length === 0) return
+    if (ids.length === 0) return false
     setBatchPendingAction(batchAction)
     setBatchMoreOpen(false)
     try {
@@ -313,7 +353,7 @@ export function AccountsMatrixTab({
         } else if (Number(res.succeeded || 0) === 0 && Number(res.skipped || 0) > 0) {
           notify(t('batchNetworkDirectOnly'), true)
         }
-        return
+        return true
       }
 
       if (batchAction === 'delete') {
@@ -351,8 +391,10 @@ export function AccountsMatrixTab({
       ) {
         notify(t('deleteProfileCleanupWarn'), true)
       }
+      return true
     } catch (err) {
       notify(err instanceof Error ? err.message : t('errorOperation'), true)
+      return false
     } finally {
       setBatchPendingAction(null)
     }
@@ -396,20 +438,22 @@ export function AccountsMatrixTab({
   }, [t, batchBusy, anySelectedBound, anySelectedActive, anySelectedArchived])
 
   const handleConfirmDelete = async () => {
-    if (!deleteTarget) return
+    if (!deleteTarget || busyIds.has(deleteTarget.id)) return
     const target = deleteTarget
-    setDeleteTarget(null)
-    await runAccountAction(target, async () => {
+    const ok = await runAccountAction(target, async () => {
       const res = await api.deleteAccount(target.id, true)
       if (selectedId === target.id) setSelectedId(null)
       if (['failed', 'trashed_only'].includes(res?.profileCleanup?.status)) {
         notify(t('deleteProfileCleanupWarn'), true)
       }
     })
+    if (ok) setDeleteTarget(null)
   }
+
   const handleConfirmBatchDelete = async () => {
-    setBatchDeleteOpen(false)
-    await runBatchAction('delete', { confirm: true })
+    if (batchBusy) return
+    const ok = await runBatchAction('delete', { confirm: true })
+    if (ok) setBatchDeleteOpen(false)
   }
 
   const handleCreateAccount = async (payload) => {
@@ -451,6 +495,7 @@ export function AccountsMatrixTab({
         filters={
           <>
             <DropdownSelect
+              prefix={t('filterPrefixPlatform')}
               value={platformFilter}
               options={platformOptions}
               onChange={setPlatformFilter}
@@ -458,6 +503,7 @@ export function AccountsMatrixTab({
             />
             {hasCustomGroups && (
               <DropdownSelect
+                prefix={t('filterPrefixGroup')}
                 value={groupFilter}
                 options={groupOptions}
                 onChange={setGroupFilter}
@@ -465,6 +511,7 @@ export function AccountsMatrixTab({
               />
             )}
             <DropdownSelect
+              prefix={t('filterPrefixStatus')}
               value={statusFilter}
               options={statusOptions}
               onChange={setStatusFilter}
@@ -514,13 +561,33 @@ export function AccountsMatrixTab({
         }
       />
 
-      {filteredAccounts.length === 0 ? (
+      {accounts.length === 0 && overviewLoading && !overviewError ? (
+        <div className="omnimux-social-skeleton-grid" aria-busy="true" aria-label={t('overviewLoadingTitle')}>
+          {[0, 1, 2].map((idx) => (
+            <div key={idx} className="omnimux-social-skeleton-card">
+              <div className="omnimux-social-skeleton-line omnimux-social-skeleton-line-lg" />
+              <div className="omnimux-social-skeleton-line" />
+              <div className="omnimux-social-skeleton-line omnimux-social-skeleton-line-sm" />
+            </div>
+          ))}
+        </div>
+      ) : accounts.length === 0 && overviewError ? null : accounts.length === 0 ? (
         <EmptyState
           title={t('emptyAccountsTitle')}
           description={t('emptyAccountsDesc')}
           action={
             <Button variant="primary" size="sm" onClick={() => setAddOpen(true)}>
               {t('addAccount')}
+            </Button>
+          }
+        />
+      ) : filteredAccounts.length === 0 ? (
+        <EmptyState
+          title={t('filteredEmptyTitle')}
+          description={t('filteredEmptyDesc')}
+          action={
+            <Button variant="secondary" size="sm" onClick={handleResetFilters}>
+              {t('clearFilters')}
             </Button>
           }
         />
@@ -534,7 +601,7 @@ export function AccountsMatrixTab({
               key={acc.id}
               account={acc}
               t={t}
-              busyId={busyId}
+              busyIds={busyIds}
               selected={selectedIds.has(acc.id)}
               networkResult={networkResults[acc.id] || null}
               onSelect={(row) => setSelectedId(row.id)}
@@ -559,7 +626,8 @@ export function AccountsMatrixTab({
           <AccountTable
             accounts={filteredAccounts}
             t={t}
-            busyId={busyId}
+            busyIds={busyIds}
+            networkResults={networkResults}
             selectedIds={selectedIds}
             allSelected={allVisibleSelected}
             someSelected={someVisibleSelected}
@@ -599,13 +667,15 @@ export function AccountsMatrixTab({
 
       <ConfirmModal
         open={Boolean(deleteTarget)}
-        onClose={() => setDeleteTarget(null)}
+        onClose={() => {
+          if (!deleteTarget || !busyIds.has(deleteTarget.id)) setDeleteTarget(null)
+        }}
         title={deleteTarget ? `${t('confirmDeleteAccountTitle')} ${deleteTarget.handle}` : t('confirmDeleteAccountTitle')}
         message={t('confirmDeleteAccountDesc')}
         confirmVariant="danger"
         confirmLabel={t('deleteAccount')}
         cancelLabel={t('cancel')}
-        confirmLoading={Boolean(deleteTarget && busyId === deleteTarget.id)}
+        confirmLoading={Boolean(deleteTarget && busyIds.has(deleteTarget.id))}
         onConfirm={() => {
           void handleConfirmDelete()
         }}
@@ -707,7 +777,9 @@ export function AccountsMatrixTab({
 
       <ConfirmModal
         open={batchDeleteOpen}
-        onClose={() => setBatchDeleteOpen(false)}
+        onClose={() => {
+          if (!batchBusy) setBatchDeleteOpen(false)
+        }}
         title={t('batchDeleteTitle')}
         message={t('batchDeleteDesc').replace('{n}', String(visibleSelectedAccounts.length))}
         confirmVariant="danger"

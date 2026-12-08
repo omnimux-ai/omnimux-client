@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Badge, Button, Drawer } from 'dsh-ui-kit'
+import { Badge, Button, Drawer, IconButton, IconTrashOutline16 } from 'dsh-ui-kit'
 import { SelectionCheckbox } from './AccountCard.jsx'
 import { formatDateTime } from './analytics/format.js'
 import { api } from './api.js'
 import { PlatformGlyph, resolvePlatformInfo } from './platforms.js'
-import { formatFileSize } from './publish-capabilities.js'
+import { formatFileSize, withVideoThumbnailTimeHint } from './publish-capabilities.js'
 
 const VISIBILITY_LABEL_KEY = {
   public: 'pubVisPublic',
@@ -136,7 +136,7 @@ export function PublishWorkThumb({ record, t }) {
         <>
           <video
             className="omnimux-social-pub-thumb-media"
-            src={`${mediaSrc}#t=0.1`}
+            src={withVideoThumbnailTimeHint(mediaSrc)}
             muted
             playsInline
             preload="metadata"
@@ -175,38 +175,48 @@ export function PublishWorkThumb({ record, t }) {
   )
 }
 
-function computeRecordFlags(rec, inflightKeys) {
+function computeRecordFlags(rec, inflightKeys, busyRecordIds) {
   const tasks = Array.isArray(rec?.tasks) ? rec.tasks : []
   const hasActiveTask =
     rec?.status === 'queued' ||
     rec?.status === 'inject' ||
     rec?.status === 'submitting' ||
     tasks.some((tk) => tk.status === 'queued' || tk.status === 'inject' || tk.status === 'submitting')
-  const isRecordInFlight = [...inflightKeys].some(
-    (k) =>
-      k === `pre:${rec?.id}` ||
-      k.startsWith(`publish-now:${rec?.id}:`) ||
-      k.startsWith(`confirm-publish:${rec?.id}:`) ||
-      k.startsWith(`${rec?.id}:`),
+  const isRecordInFlight = Boolean(
+    (rec?.id && busyRecordIds?.has?.(rec.id)) ||
+    [...(inflightKeys || [])].some(
+      (k) =>
+        k === `pre:${rec?.id}` ||
+        k === `delete:${rec?.id}` ||
+        k.startsWith(`publish-now:${rec?.id}:`) ||
+        k.startsWith(`confirm-publish:${rec?.id}:`) ||
+        k.startsWith(`verify:${rec?.id}:`) ||
+        k.startsWith(`${rec?.id}:`),
+    ),
   )
   return { tasks, hasActiveTask, isRecordInFlight }
 }
 
-export function isRecordDeleteLocked(rec, inflightKeys) {
-  const { hasActiveTask, isRecordInFlight } = computeRecordFlags(rec, inflightKeys)
+export function isRecordDeleteLocked(rec, inflightKeys, busyRecordIds) {
+  const { hasActiveTask, isRecordInFlight } = computeRecordFlags(rec, inflightKeys, busyRecordIds)
   return hasActiveTask || isRecordInFlight
 }
 
-function isTaskLocked(recId, taskId, hasActiveTask, inflightKeys) {
+function isTaskLocked(recId, taskId, hasActiveTask, inflightKeys, busyRecordIds, busyTaskIds) {
   const keyPrefix = `${recId}:${taskId}`
   if (hasActiveTask) return true
-  return [...inflightKeys].some(
+  if (busyRecordIds?.has?.(recId) || busyTaskIds?.has?.(taskId)) return true
+  return [...(inflightKeys || [])].some(
     (k) =>
       k === `pre:${recId}` ||
+      k === `delete:${recId}` ||
       k === `publish-now:${keyPrefix}` ||
       k === `confirm-publish:${keyPrefix}` ||
+      k === `verify:${keyPrefix}` ||
       k === `${keyPrefix}:pre` ||
-      k === `${keyPrefix}:inject`,
+      k === `${keyPrefix}:inject` ||
+      k === `${keyPrefix}:retry` ||
+      k === `${keyPrefix}:open`,
   )
 }
 
@@ -294,15 +304,17 @@ function TaskStageButtons({
         <Button
           variant="secondary"
           size={size}
-          loading={busyKey === `${keyPrefix}:open`}
-          onClick={() => onOpenWindow?.(task.accountId, `${keyPrefix}:open`)}
+          disabled={isTaskPublishing}
+          loading={inflightKeys.has(`${keyPrefix}:open`) || busyKey === `${keyPrefix}:open`}
+          onClick={() => onOpenWindow?.(task.accountId, `${keyPrefix}:open`, rec.id, task.id)}
         >
           {t('pubOpenWindow')}
         </Button>
         <Button
           variant="outline"
           size={size}
-          loading={busyKey === `${keyPrefix}:retry`}
+          disabled={isTaskPublishing}
+          loading={inflightKeys.has(`${keyPrefix}:retry`) || busyKey === `${keyPrefix}:retry`}
           onClick={() => onRetry?.(rec.id, { taskId: task.id }, `${keyPrefix}:retry`)}
         >
           {t('pubRetry')}
@@ -316,14 +328,17 @@ function TaskStageButtons({
         <Button
           variant="outline"
           size={size}
-          loading={busyKey === `${keyPrefix}:open`}
-          onClick={() => onOpenWindow?.(task.accountId, `${keyPrefix}:open`)}
+          disabled={isTaskPublishing}
+          loading={inflightKeys.has(`${keyPrefix}:open`) || busyKey === `${keyPrefix}:open`}
+          onClick={() => onOpenWindow?.(task.accountId, `${keyPrefix}:open`, rec.id, task.id)}
         >
           {t('pubOpenWindow')}
         </Button>
         <Button
           variant="primary"
           size={size}
+          disabled={isTaskPublishing}
+          loading={inflightKeys.has(`verify:${keyPrefix}`)}
           onClick={() => onVerifyUncertain?.(rec.id, task)}
         >
           {t('pubVerifyUncertain')}
@@ -342,12 +357,16 @@ export function PublishRecordList({
   records,
   inflightKeys,
   busyKey,
+  busyRecordIds,
+  busyTaskIds,
   batchMode = false,
   batchBusy = false,
   selectedIds,
   onToggleSelect,
   t,
   onInspect,
+  onEditRecord,
+  onReuseRecord,
   onPreflight,
   onInject,
   onConfirmPublish,
@@ -385,7 +404,7 @@ export function PublishRecordList({
 
       {records.map((rec) => {
         const pInfo = resolvePlatformInfo(rec.platform)
-        const { tasks, hasActiveTask, isRecordInFlight } = computeRecordFlags(rec, inflightKeys)
+        const { tasks, hasActiveTask, isRecordInFlight } = computeRecordFlags(rec, inflightKeys, busyRecordIds)
         const isSingleTask = tasks.length === 1
         const singleTask = isSingleTask ? tasks[0] : null
         const primaryTask = tasks[0] || null
@@ -396,8 +415,16 @@ export function PublishRecordList({
         const actionableTask = (ACTIONABLE_HINT_STATUSES.has(displayStatus)
           ? tasks.find((tk) => tk.status === displayStatus && tk.message)
           : null) || fallbackActionableTask
-        const rowHint = actionableTask ? actionableTask.message : ''
-        const rowHintTone = actionableTask?.status === 'needs_human_auth' ? 'warn' : 'error'
+        const failedTasks = tasks.filter((tk) => tk.status === 'failed')
+        const isMultiFailed = !isSingleTask && displayStatus === 'failed' && failedTasks.length > 1
+        const firstFailedName = failedTasks[0]?.handle || primaryTask?.handle || t('unassigned')
+        const rowHint = isMultiFailed
+          ? t('pubMultiTaskSummary').replace('{n}', String(failedTasks.length)).replace('{name}', firstFailedName)
+          : (actionableTask ? actionableTask.message : '')
+        const rowHintTitle = isMultiFailed && actionableTask?.message
+          ? `${rowHint} (${actionableTask.message})`
+          : rowHint
+        const rowHintTone = !isMultiFailed && actionableTask?.status === 'needs_human_auth' ? 'warn' : 'error'
         const titleText = rec.title || rec.caption || t('pubModeText')
         const timeText = formatDateTime(rec.updatedAt || rec.createdAt)
         const expanded = !batchMode && !isSingleTask && expandedIds.has(rec.id)
@@ -405,6 +432,12 @@ export function PublishRecordList({
         const recordLocked = hasActiveTask || isRecordInFlight
         const interactionDisabled = recordLocked || batchBusy
         const isSelected = batchMode && !recordLocked && Boolean(selectedIds?.has?.(rec.id))
+
+        const isDraftRecord = displayStatus === 'draft'
+        const isReusableRecord = displayStatus === 'failed' || displayStatus === 'published' || displayStatus === 'cancelled'
+        const useIconDelete = singleTask
+          ? ['draft', 'failed', 'needs_human_auth', 'uncertain'].includes(singleTask.status)
+          : Boolean(canMultiPreflight && (isDraftRecord || isReusableRecord))
 
         return (
           <div key={rec.id} className="omnimux-social-pub-row-wrap">
@@ -483,7 +516,7 @@ export function PublishRecordList({
                   <div
                     className="omnimux-social-pub-row-hint"
                     data-tone={rowHintTone}
-                    title={rowHint}
+                    title={rowHintTitle}
                   >
                     {rowHint}
                   </div>
@@ -499,7 +532,7 @@ export function PublishRecordList({
                       <TaskStageButtons
                         rec={rec}
                         task={singleTask}
-                        isTaskPublishing={isTaskLocked(rec.id, singleTask.id, hasActiveTask, inflightKeys)}
+                        isTaskPublishing={isTaskLocked(rec.id, singleTask.id, hasActiveTask, inflightKeys, busyRecordIds, busyTaskIds)}
                         inflightKeys={inflightKeys}
                         busyKey={busyKey}
                         size="xs"
@@ -539,14 +572,52 @@ export function PublishRecordList({
                         )}
                       </>
                     )}
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      disabled={hasActiveTask || isRecordInFlight}
-                      onClick={() => onDelete?.(rec.id)}
-                    >
-                      {t('pubDeleteDraft')}
-                    </Button>
+                    {isDraftRecord && (
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        data-pub-edit-record={rec.id}
+                        disabled={hasActiveTask || isRecordInFlight}
+                        onClick={() => onEditRecord?.(rec)}
+                      >
+                        {t('pubEditDraftAction')}
+                      </Button>
+                    )}
+                    {isReusableRecord && (
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        data-pub-reuse-record={rec.id}
+                        disabled={hasActiveTask || isRecordInFlight}
+                        onClick={() => onReuseRecord?.(rec)}
+                      >
+                        {t('pubReuseAction')}
+                      </Button>
+                    )}
+                    {useIconDelete ? (
+                      <IconButton
+                        variant="ghost"
+                        size="xs"
+                        staticScale
+                        data-pub-delete-record={rec.id}
+                        aria-label={t('pubDeleteDraft')}
+                        title={t('pubDeleteDraft')}
+                        disabled={hasActiveTask || isRecordInFlight}
+                        onClick={() => onDelete?.(rec.id)}
+                      >
+                        <IconTrashOutline16 size={13} />
+                      </IconButton>
+                    ) : (
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        data-pub-delete-record={rec.id}
+                        disabled={hasActiveTask || isRecordInFlight}
+                        onClick={() => onDelete?.(rec.id)}
+                      >
+                        {t('pubDeleteDraft')}
+                      </Button>
+                    )}
                   </>
                 )}
               </div>
@@ -569,7 +640,7 @@ export function PublishRecordList({
                       <TaskStageButtons
                         rec={rec}
                         task={task}
-                        isTaskPublishing={isTaskLocked(rec.id, task.id, hasActiveTask, inflightKeys)}
+                        isTaskPublishing={isTaskLocked(rec.id, task.id, hasActiveTask, inflightKeys, busyRecordIds, busyTaskIds)}
                         inflightKeys={inflightKeys}
                         busyKey={busyKey}
                         size="xs"
@@ -598,8 +669,12 @@ export function PublishRecordDrawer({
   record,
   inflightKeys,
   busyKey,
+  busyRecordIds,
+  busyTaskIds,
   t,
   onClose,
+  onEditRecord,
+  onReuseRecord,
   onPreflight,
   onInject,
   onConfirmPublish,
@@ -609,9 +684,12 @@ export function PublishRecordDrawer({
   onVerifyUncertain,
   onDelete,
 }) {
-  const { tasks, hasActiveTask, isRecordInFlight } = computeRecordFlags(record, inflightKeys)
+  const { tasks, hasActiveTask, isRecordInFlight } = computeRecordFlags(record, inflightKeys, busyRecordIds)
   const plat = record ? resolvePlatformInfo(record.platform) : null
   const media = Array.isArray(record?.media) ? record.media : []
+  const drawerStatus = tasks.length === 1 ? tasks[0].status : record?.status
+  const canEdit = drawerStatus === 'draft' && typeof onEditRecord === 'function'
+  const canReuse = ['failed', 'published', 'cancelled'].includes(drawerStatus) && typeof onReuseRecord === 'function'
 
   return (
     <Drawer
@@ -630,6 +708,34 @@ export function PublishRecordDrawer({
             >
               {t('pubDeleteConfirmBtn')}
             </Button>
+            <div className="omnimux-social-row">
+              {canEdit && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={hasActiveTask || isRecordInFlight}
+                  onClick={() => {
+                    onClose?.()
+                    onEditRecord?.(record)
+                  }}
+                >
+                  {t('pubEditDraftAction')}
+                </Button>
+              )}
+              {canReuse && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={hasActiveTask || isRecordInFlight}
+                  onClick={() => {
+                    onClose?.()
+                    onReuseRecord?.(record)
+                  }}
+                >
+                  {t('pubReuseAction')}
+                </Button>
+              )}
+            </div>
           </div>
         ) : null
       }
@@ -759,7 +865,7 @@ export function PublishRecordDrawer({
                     <TaskStageButtons
                       rec={record}
                       task={task}
-                      isTaskPublishing={isTaskLocked(record.id, task.id, hasActiveTask, inflightKeys)}
+                      isTaskPublishing={isTaskLocked(record.id, task.id, hasActiveTask, inflightKeys, busyRecordIds, busyTaskIds)}
                       inflightKeys={inflightKeys}
                       busyKey={busyKey}
                       size="xs"

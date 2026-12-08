@@ -1,4 +1,5 @@
-import { formatCompactNumber, formatDateTime, formatPercent } from './format.js'
+import { formatDateTime } from './format.js'
+import { sortRows } from './sort.js'
 
 const FORMULA_START_RE = /^[\t\r ]*[=+\-@]|^[\t\r]/
 
@@ -12,20 +13,50 @@ export function sanitizeCsvCell(raw) {
   return safe
 }
 
+function formatRawInt(value) {
+  if (value === null || value === undefined || value === '') return ''
+  const n = Number(value)
+  if (!Number.isFinite(n)) return ''
+  return String(Math.round(n))
+}
+
+function formatRawFloat(value) {
+  if (value === null || value === undefined || value === '') return ''
+  const n = Number(value)
+  if (!Number.isFinite(n)) return ''
+  return String(Number(n.toFixed(6)))
+}
+
 const DEFAULT_POST_COLUMNS = [
-  ['title', 'Title', (r) => r.title || r.itemId],
-  ['platformLabel', 'Platform', (r) => r.platformLabel || r.platform],
-  ['handle', 'Account', (r) => r.handle],
-  ['views', 'Views', (r) => (r.views != null ? Math.trunc(r.views) : '—')],
-  ['likes', 'Likes', (r) => (r.likes != null ? Math.trunc(r.likes) : '—')],
-  ['comments', 'Comments', (r) => (r.comments != null ? Math.trunc(r.comments) : '—')],
-  ['shares', 'Shares', (r) => (r.shares != null ? Math.trunc(r.shares) : '—')],
-  ['collects', 'Collects', (r) => (r.collects != null ? Math.trunc(r.collects) : '—')],
-  ['er', 'ER', (r) => formatPercent(r.er)],
-  ['publishedAt', 'Published', (r) => formatDateTime(r.publishedAt || r.publishedAtMs)],
+  ['title', 'Title', (r) => r.title || r.itemId || ''],
+  ['platformLabel', 'Platform', (r) => r.platformLabel || r.platform || ''],
+  ['handle', 'Account', (r) => r.handle || ''],
+  ['views', 'Views', (r) => formatRawInt(r.views)],
+  ['likes', 'Likes', (r) => formatRawInt(r.likes)],
+  ['comments', 'Comments', (r) => formatRawInt(r.comments)],
+  ['shares', 'Shares', (r) => formatRawInt(r.shares)],
+  ['collects', 'Collects', (r) => formatRawInt(r.collects)],
+  ['er', 'ER', (r) => formatRawFloat(r.er)],
+  ['publishedAt', 'Published', (r) => {
+    const val = formatDateTime(r.publishedAt || r.publishedAtMs)
+    return val === '—' ? '' : val
+  }],
 ]
 
-export function buildTopPostsCsv(rows = [], columns = DEFAULT_POST_COLUMNS) {
+const PLATFORM_BREAKDOWN_COLUMNS = [
+  ['label', 'Platform', (r) => r.label || r.platform || ''],
+  ['accountsCount', 'Accounts', (r) => formatRawInt(r.accountsCount ?? 0)],
+  ['followersCount', 'Followers', (r) => formatRawInt(r.followersCount)],
+  ['postsCount', 'Posts', (r) => formatRawInt(r.postsCount ?? 0)],
+  ['views', 'Views', (r) => formatRawInt(r.views)],
+  ['likes', 'Likes', (r) => formatRawInt(r.likes)],
+  ['comments', 'Comments', (r) => formatRawInt(r.comments)],
+  ['shares', 'Shares', (r) => formatRawInt(r.shares)],
+  ['collects', 'Collects', (r) => formatRawInt(r.collects)],
+  ['er', 'ER', (r) => formatRawFloat(r.er)],
+]
+
+function buildTableCsv(rows = [], columns = DEFAULT_POST_COLUMNS) {
   const safeRows = Array.isArray(rows) ? rows : []
   const header = columns.map(([, label]) => sanitizeCsvCell(label)).join(',')
   const lines = safeRows.map((row) => columns
@@ -37,25 +68,23 @@ export function buildTopPostsCsv(rows = [], columns = DEFAULT_POST_COLUMNS) {
   return `\uFEFF${[header, ...lines].join('\n')}\n`
 }
 
-export function buildAnalyticsCsv(dashboard) {
+export function buildTopPostsCsv(rows = [], columns = DEFAULT_POST_COLUMNS) {
+  return buildTableCsv(rows, columns)
+}
+
+export function buildAnalyticsCsv(dashboard, { sortedPosts, sortKey, sortDir = 'desc' } = {}) {
+  const rawPosts = Array.isArray(dashboard?.topPosts) ? dashboard.topPosts : []
+  const posts = Array.isArray(sortedPosts)
+    ? sortedPosts
+    : (sortKey ? sortRows(rawPosts, { key: sortKey, dir: sortDir }) : rawPosts)
+  if (posts.length > 0) {
+    return buildTableCsv(posts, DEFAULT_POST_COLUMNS)
+  }
   const platforms = Array.isArray(dashboard?.platformBreakdown) ? dashboard.platformBreakdown : []
-  const posts = Array.isArray(dashboard?.topPosts) ? dashboard.topPosts : []
-  const platformCols = [
-    ['label', 'Platform', (r) => r.label || r.platform],
-    ['accountsCount', 'Accounts', (r) => r.accountsCount ?? 0],
-    ['followersCount', 'Followers', (r) => (r.followersCount != null ? Math.trunc(r.followersCount) : '—')],
-    ['postsCount', 'Posts', (r) => r.postsCount ?? 0],
-    ['views', 'Views', (r) => formatCompactNumber(r.views)],
-    ['likes', 'Likes', (r) => formatCompactNumber(r.likes)],
-    ['comments', 'Comments', (r) => formatCompactNumber(r.comments)],
-    ['shares', 'Shares', (r) => formatCompactNumber(r.shares)],
-    ['collects', 'Collects', (r) => formatCompactNumber(r.collects)],
-    ['er', 'ER', (r) => formatPercent(r.er)],
-  ]
-  const pHeader = platformCols.map(([, label]) => sanitizeCsvCell(label)).join(',')
-  const pBody = platforms.map((row) => platformCols.map(([, , get]) => sanitizeCsvCell(get(row))).join(','))
-  const postsCsv = buildTopPostsCsv(posts).replace(/^\uFEFF/, '')
-  return `\uFEFF# Platform Breakdown\n${[pHeader, ...pBody].join('\n')}\n\n# Top Posts\n${postsCsv}`
+  if (platforms.length > 0) {
+    return buildTableCsv(platforms, PLATFORM_BREAKDOWN_COLUMNS)
+  }
+  return buildTableCsv([], DEFAULT_POST_COLUMNS)
 }
 
 export function downloadCsv(csvText, filename = 'social-analytics.csv') {

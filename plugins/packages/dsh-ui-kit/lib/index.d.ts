@@ -435,11 +435,12 @@ interface DropdownSelectProps {
   searchPlaceholder?: string;
   emptyText?: string;
   maxVisibleRows?: number;
+  prefix?: ReactNode;
 }
 /**
  * 32px select built on the official Menu. Never renders a native `<select>`.
  */
-declare function DropdownSelect({ value, options, onChange, placeholder, disabled, className, "aria-label": ariaLabel, id, align, searchable, searchPlaceholder, emptyText, maxVisibleRows }: DropdownSelectProps): import("react").JSX.Element;
+declare function DropdownSelect({ value, options, onChange, placeholder, disabled, className, "aria-label": ariaLabel, id, align, searchable, searchPlaceholder, emptyText, maxVisibleRows, prefix }: DropdownSelectProps): import("react").JSX.Element;
 interface ToolbarProps extends HTMLAttributes<HTMLDivElement> {
   left?: ReactNode;
   right?: ReactNode;

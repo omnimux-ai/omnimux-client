@@ -224,6 +224,7 @@ import { IconPlusOutline16, IconRefreshOutline16 } from '@deepseek-ai/dsh-client
 
 <DropdownSelect
   aria-label="状态"
+  prefix="状态"
   value={status}
   options={[
     { value: 'all', label: '全部' },
@@ -232,6 +233,8 @@ import { IconPlusOutline16, IconRefreshOutline16 } from '@deepseek-ai/dsh-client
   onChange={setStatus}
 />
 ```
+
+`DropdownSelect` 支持可选 `prefix?: ReactNode`，用于在收起态按钮内左侧展示轻量筛选维度前缀（例如 `平台`、`分组`、`状态`），同时首项下拉选项仍严格保持 `全部`。
 
 ---
 

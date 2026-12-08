@@ -1825,11 +1825,12 @@ function buildDropdownMenuEntries(options, createItem) {
 	return entries;
 }
 // \0dsh-ui-kit-css:src/field/DropdownSelect.module.css.mjs
-injectCss("DropdownSelect.module.css", ".dshUk-DropdownSelect-anchor {\n  display: inline-flex;\n  flex-shrink: 0;\n  min-width: 0;\n}\n\n.dshUk-DropdownSelect-trigger {\n  display: inline-flex;\n  align-items: center;\n  gap: 8px;\n  box-sizing: border-box;\n  width: 100%;\n  min-width: 112px;\n  height: 32px;\n  margin: 0;\n  padding: 0 10px;\n  border: 1px solid var(--dsw-alias-border-l2);\n  border-radius: 8px;\n  background: var(--dsw-alias-bg-layer-1);\n  color: var(--dsw-alias-label-primary);\n  cursor: pointer;\n  font: inherit;\n  font-size: 13px;\n  line-height: 18px;\n  text-align: left;\n  transition:\n    background-color var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),\n    border-color var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));\n}\n\n.dshUk-DropdownSelect-trigger:hover:not(:disabled) {\n  border-color: var(--dsw-alias-border-l3);\n  background: var(--dsw-alias-interactive-bg-hover);\n}\n\n.dshUk-DropdownSelect-trigger:focus {\n  outline: none;\n}\n\n.dshUk-DropdownSelect-trigger:focus-visible {\n  outline: 2px solid var(--dsw-alias-brand-primary);\n  outline-offset: 2px;\n}\n\n.dshUk-DropdownSelect-trigger:disabled {\n  opacity: 0.4;\n  cursor: not-allowed;\n}\n\n.dshUk-DropdownSelect-open {\n  border-color: var(--dsw-alias-brand-primary);\n}\n\n.dshUk-DropdownSelect-label {\n  flex: 1;\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.dshUk-DropdownSelect-placeholder {\n  color: var(--dsw-alias-label-secondary);\n}\n\nbody[data-ds-dark-theme] .dshUk-DropdownSelect-placeholder {\n  color: var(--dsw-alias-label-tertiary);\n}\n\n.dshUk-DropdownSelect-chevron {\n  display: inline-flex;\n  width: 14px;\n  height: 14px;\n  align-items: center;\n  justify-content: center;\n  flex: none;\n  color: var(--dsw-alias-label-tertiary);\n  transition: transform var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));\n}\n\n.dshUk-DropdownSelect-chevronOpen {\n  transform: rotate(180deg);\n}\n\n.dshUk-DropdownSelect-optionRow {\n  display: flex;\n  align-items: baseline;\n  justify-content: space-between;\n  gap: 10px;\n  width: 100%;\n  min-width: 0;\n}\n\n.dshUk-DropdownSelect-optionLabel {\n  flex: 1 1 auto;\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.dshUk-DropdownSelect-optionMeta {\n  flex: 0 0 auto;\n  font-size: 12px;\n  line-height: 16px;\n  color: var(--dsw-alias-label-secondary);\n  white-space: nowrap;\n}\n\nbody[data-ds-dark-theme] .dshUk-DropdownSelect-optionMeta {\n  color: var(--dsw-alias-label-tertiary);\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .dshUk-DropdownSelect-trigger,\n  .dshUk-DropdownSelect-chevron {\n    transition: none;\n  }\n}\n");
+injectCss("DropdownSelect.module.css", ".dshUk-DropdownSelect-anchor {\n  display: inline-flex;\n  flex-shrink: 0;\n  min-width: 0;\n}\n\n.dshUk-DropdownSelect-trigger {\n  display: inline-flex;\n  align-items: center;\n  gap: 8px;\n  box-sizing: border-box;\n  width: 100%;\n  min-width: 112px;\n  height: 32px;\n  margin: 0;\n  padding: 0 10px;\n  border: 1px solid var(--dsw-alias-border-l2);\n  border-radius: 8px;\n  background: var(--dsw-alias-bg-layer-1);\n  color: var(--dsw-alias-label-primary);\n  cursor: pointer;\n  font: inherit;\n  font-size: 13px;\n  line-height: 18px;\n  text-align: left;\n  transition:\n    background-color var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),\n    border-color var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));\n}\n\n.dshUk-DropdownSelect-trigger:hover:not(:disabled) {\n  border-color: var(--dsw-alias-border-l3);\n  background: var(--dsw-alias-interactive-bg-hover);\n}\n\n.dshUk-DropdownSelect-trigger:focus {\n  outline: none;\n}\n\n.dshUk-DropdownSelect-trigger:focus-visible {\n  outline: 2px solid var(--dsw-alias-brand-primary);\n  outline-offset: 2px;\n}\n\n.dshUk-DropdownSelect-trigger:disabled {\n  opacity: 0.4;\n  cursor: not-allowed;\n}\n\n.dshUk-DropdownSelect-open {\n  border-color: var(--dsw-alias-brand-primary);\n}\n\n.dshUk-DropdownSelect-prefix {\n  flex: none;\n  color: var(--dsw-alias-label-tertiary);\n  font-size: 12px;\n  line-height: 16px;\n  white-space: nowrap;\n}\n\n.dshUk-DropdownSelect-label {\n  flex: 1;\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.dshUk-DropdownSelect-placeholder {\n  color: var(--dsw-alias-label-secondary);\n}\n\nbody[data-ds-dark-theme] .dshUk-DropdownSelect-placeholder {\n  color: var(--dsw-alias-label-tertiary);\n}\n\n.dshUk-DropdownSelect-chevron {\n  display: inline-flex;\n  width: 14px;\n  height: 14px;\n  align-items: center;\n  justify-content: center;\n  flex: none;\n  color: var(--dsw-alias-label-tertiary);\n  transition: transform var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));\n}\n\n.dshUk-DropdownSelect-chevronOpen {\n  transform: rotate(180deg);\n}\n\n.dshUk-DropdownSelect-optionRow {\n  display: flex;\n  align-items: baseline;\n  justify-content: space-between;\n  gap: 10px;\n  width: 100%;\n  min-width: 0;\n}\n\n.dshUk-DropdownSelect-optionLabel {\n  flex: 1 1 auto;\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.dshUk-DropdownSelect-optionMeta {\n  flex: 0 0 auto;\n  font-size: 12px;\n  line-height: 16px;\n  color: var(--dsw-alias-label-secondary);\n  white-space: nowrap;\n}\n\nbody[data-ds-dark-theme] .dshUk-DropdownSelect-optionMeta {\n  color: var(--dsw-alias-label-tertiary);\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .dshUk-DropdownSelect-trigger,\n  .dshUk-DropdownSelect-chevron {\n    transition: none;\n  }\n}\n");
 var DropdownSelect_module_css_default = {
 	"anchor": "dshUk-DropdownSelect-anchor",
 	"trigger": "dshUk-DropdownSelect-trigger",
 	"open": "dshUk-DropdownSelect-open",
+	"prefix": "dshUk-DropdownSelect-prefix",
 	"label": "dshUk-DropdownSelect-label",
 	"placeholder": "dshUk-DropdownSelect-placeholder",
 	"chevron": "dshUk-DropdownSelect-chevron",
@@ -1843,7 +1844,7 @@ const Menu = primitives.Menu;
 /**
 * 32px select built on the official Menu. Never renders a native `<select>`.
 */
-function DropdownSelect({ value, options, onChange, placeholder, disabled = false, className, "aria-label": ariaLabel, id, align = "start", searchable = false, searchPlaceholder, emptyText, maxVisibleRows }) {
+function DropdownSelect({ value, options, onChange, placeholder, disabled = false, className, "aria-label": ariaLabel, id, align = "start", searchable = false, searchPlaceholder, emptyText, maxVisibleRows, prefix }) {
 	const locale = resolveKitLocale();
 	const resolvedPlaceholder = placeholder ?? (locale === "en" ? "Select" : "请选择");
 	const [open, setOpen] = useState(false);
@@ -1930,14 +1931,21 @@ function DropdownSelect({ value, options, onChange, placeholder, disabled = fals
 				});
 			},
 			onKeyDown: handleTriggerKeyDown,
-			children: [/* @__PURE__ */ jsx("span", {
-				className: cx(DropdownSelect_module_css_default.label, !selected && DropdownSelect_module_css_default.placeholder),
-				children: selected ? selected.label : resolvedPlaceholder
-			}), /* @__PURE__ */ jsx("span", {
-				className: cx(DropdownSelect_module_css_default.chevron, open && DropdownSelect_module_css_default.chevronOpen),
-				"aria-hidden": "true",
-				children: /* @__PURE__ */ jsx(IconChevronDownOutline14, { size: 14 })
-			})]
+			children: [
+				prefix != null && /* @__PURE__ */ jsx("span", {
+					className: DropdownSelect_module_css_default.prefix,
+					children: prefix
+				}),
+				/* @__PURE__ */ jsx("span", {
+					className: cx(DropdownSelect_module_css_default.label, !selected && DropdownSelect_module_css_default.placeholder),
+					children: selected ? selected.label : resolvedPlaceholder
+				}),
+				/* @__PURE__ */ jsx("span", {
+					className: cx(DropdownSelect_module_css_default.chevron, open && DropdownSelect_module_css_default.chevronOpen),
+					"aria-hidden": "true",
+					children: /* @__PURE__ */ jsx(IconChevronDownOutline14, { size: 14 })
+				})
+			]
 		})
 	});
 }

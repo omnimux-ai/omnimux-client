@@ -189,6 +189,16 @@ describe('Left-Right Split Publish Page & Slide-Over Account Selector Drawer', (
       if (url.includes('/accounts')) {
         return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, groups: [], accounts }) }
       }
+      if (url.includes('/publish/media/upload')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            media: { sha256: 'v'.repeat(64), ext: '.mp4', kind: 'video', mimeType: 'video/mp4', fileName: 'clip.mp4', bytes: 4096 },
+          }),
+        }
+      }
       if (url.includes('/publish/records') && init.method === 'POST') {
         const body = JSON.parse(String(init.body || '{}'))
         draftCalls.push(body)
@@ -278,7 +288,13 @@ describe('Left-Right Split Publish Page & Slide-Over Account Selector Drawer', (
       await flushUi()
       assert.equal(launchCalls.length, 1)
 
-      // Typing over 20 chars in Batch marks XHS row as Title Too Long and disables submit
+      // Attach valid video clip via drop event on upload zone, then typing over 20 chars in Batch marks XHS row as Title Too Long and disables submit
+      const fileInput1 = host.querySelector('input[type="file"]')
+      const videoFile1 = new dom.window.File(['mp4'], 'clip.mp4', { type: 'video/mp4' })
+      const dropEvt1 = new dom.window.Event('drop', { bubbles: true, cancelable: true })
+      dropEvt1.dataTransfer = { files: [videoFile1] }
+      await act(async () => { fileInput1.parentElement.dispatchEvent(dropEvt1) })
+      await flushUi()
       await act(async () => {
         setReactInputValue(host.querySelector('#omx-pub-title'), '超过二十个字符的标题会自动标红提醒小红书超限')
         setReactInputValue(host.querySelector('#omx-pub-caption'), '多账号同步正文')
@@ -370,6 +386,16 @@ describe('Left-Right Split Publish Page & Slide-Over Account Selector Drawer', (
         }
       }
       if (url.includes('/accounts')) return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, groups: [], accounts }) }
+      if (url.includes('/publish/media/upload')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            media: { sha256: 'v'.repeat(64), ext: '.mp4', kind: 'video', mimeType: 'video/mp4', fileName: 'clip.mp4', bytes: 4096 },
+          }),
+        }
+      }
       if (url.includes('/publish/records') && init.method === 'POST') {
         const body = JSON.parse(String(init.body || '{}'))
         draftCalls.push(body)
@@ -414,6 +440,12 @@ describe('Left-Right Split Publish Page & Slide-Over Account Selector Drawer', (
       await act(async () => { document.querySelector('[data-drawer-confirm-accounts="true"]').click() })
       await flushUi()
 
+      const fileInput2 = host.querySelector('input[type="file"]')
+      const videoFile2 = new dom.window.File(['mp4'], 'clip.mp4', { type: 'video/mp4' })
+      const dropEvt2 = new dom.window.Event('drop', { bubbles: true, cancelable: true })
+      dropEvt2.dataTransfer = { files: [videoFile2] }
+      await act(async () => { fileInput2.parentElement.dispatchEvent(dropEvt2) })
+      await flushUi()
       await act(async () => { setReactInputValue(host.querySelector('#omx-pub-caption'), 'Cross platform clamped check') })
       await flushUi()
       const saveBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.pubSubmitCreate)
