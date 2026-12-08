@@ -112,6 +112,7 @@ export function SocialStage({ t, stage, store, visible = true }) {
     loading,
     overviewLoading,
     overviewError,
+    overviewErrorKind,
     pollError,
     autoStartError,
     bootstrapping,
@@ -198,11 +199,22 @@ export function SocialStage({ t, stage, store, visible = true }) {
           {overviewError && (
             <div className="omnimux-social-banner" data-tone="error" role="alert">
               <div className="omnimux-social-banner-copy">
-                <span className="omnimux-social-banner-title">{t('serviceOfflineTitle')}</span>
-                <span className="omnimux-social-banner-desc">{t('serviceOfflineDesc')}</span>
+                <span className="omnimux-social-banner-title">
+                  {overviewErrorKind === 'server' ? t('serviceRequestErrorTitle') : t('serviceOfflineTitle')}
+                </span>
+                <span className="omnimux-social-banner-desc">
+                  {overviewErrorKind === 'server'
+                    ? t('serviceRequestErrorDesc').replace('{reason}', overviewError)
+                    : t('serviceOfflineDesc')}
+                </span>
+                {overviewErrorKind !== 'server' && overviewError && (
+                  <span className="omnimux-social-banner-desc">
+                    {t('serviceOfflineDetail').replace('{reason}', overviewError)}
+                  </span>
+                )}
               </div>
               <Button variant="secondary" size="sm" loading={loading} onClick={() => void reloadAll()}>
-                {t('overviewRetry')}
+                {overviewErrorKind === 'server' ? t('retryAction') : t('overviewRetry')}
               </Button>
             </div>
           )}
@@ -306,6 +318,7 @@ export function SocialStage({ t, stage, store, visible = true }) {
               proxies={proxies}
               overviewLoading={overviewLoading}
               overviewError={overviewError}
+              pollError={pollError}
               onRetry={reloadAll}
               stageVisible={visible}
               t={t}
@@ -354,6 +367,7 @@ export function SocialStage({ t, stage, store, visible = true }) {
               overview={overview}
               overviewLoading={overviewLoading}
               overviewError={overviewError}
+              pollError={pollError}
               onRetry={reloadAll}
               stageVisible={visible}
               profiles={profiles}

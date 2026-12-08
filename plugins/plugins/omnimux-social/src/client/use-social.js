@@ -14,6 +14,7 @@ export function useSocialData({ visible, t }) {
   const [hasSettled, setHasSettled] = useState(false)
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState(null)
+  const [loadErrorKind, setLoadErrorKind] = useState(null)
   const [pollError, setPollError] = useState(null)
   const [autoStartError, setAutoStartError] = useState(null)
   const [toast, setToast] = useState(null)
@@ -59,6 +60,7 @@ export function useSocialData({ visible, t }) {
         pendingReloadSilentRef.current = false
         setLoading(true)
         setLoadError(null)
+        setLoadErrorKind(null)
       }
       return new Promise((resolve) => {
         pendingResolversRef.current.push(resolve)
@@ -69,6 +71,7 @@ export function useSocialData({ visible, t }) {
     if (!silent) {
       setLoading(true)
       setLoadError(null)
+      setLoadErrorKind(null)
     }
 
     const syncErrors = []
@@ -80,15 +83,17 @@ export function useSocialData({ visible, t }) {
     try {
       const [ovRes, accRes, pubRes, riskRes] = await Promise.all([
         api.getOverview(),
-        api.listAccounts(),
+        api.listAccounts().catch(catchSub({ accounts: [], groups: [] })),
         api.listPublishRecords().catch(catchSub({ records: [] })),
         api.getRiskOverview().catch(catchSub({ riskOverview: null })),
       ])
       if (unmountedRef.current) return ovRes
 
       setOverview(ovRes)
-      setAccounts(Array.isArray(accRes?.accounts) ? accRes.accounts : [])
-      setGroups(Array.isArray(accRes?.groups) ? accRes.groups : [])
+      if (!accRes?.__failed) {
+        setAccounts(Array.isArray(accRes?.accounts) ? accRes.accounts : [])
+        setGroups(Array.isArray(accRes?.groups) ? accRes.groups : [])
+      }
       if (!pubRes?.__failed) {
         setPublishRecords(Array.isArray(pubRes?.records) ? pubRes.records : [])
       }
@@ -116,6 +121,7 @@ export function useSocialData({ visible, t }) {
       }
 
       setLoadError(null)
+      setLoadErrorKind(null)
       if (syncErrors.length > 0) {
         setPollError(syncErrors[0])
         if (!outageToastShownRef.current) {
@@ -130,8 +136,13 @@ export function useSocialData({ visible, t }) {
     } catch (err) {
       if (unmountedRef.current) return null
       const msg = err instanceof Error ? err.message : t('errorLoadOverview')
+      const status = err && typeof err === 'object' ? Number(err.status) : NaN
+      const errKind = !Number.isFinite(status) || status === 502 || status === 503 || status === 504
+        ? 'offline'
+        : 'server'
       if (!silent) {
         setLoadError(msg)
+        setLoadErrorKind(errKind)
         setPollError(null)
       } else {
         setPollError(msg)
@@ -283,6 +294,7 @@ export function useSocialData({ visible, t }) {
     overviewLoading,
     loadError,
     overviewError: loadError,
+    overviewErrorKind: loadErrorKind,
     pollError,
     autoStartError,
     bootstrapping,

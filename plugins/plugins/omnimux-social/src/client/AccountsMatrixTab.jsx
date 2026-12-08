@@ -37,6 +37,7 @@ export function AccountsMatrixTab({
   proxies,
   overviewLoading = false,
   overviewError = null,
+  pollError = null,
   stageVisible = true,
   t,
   notify,
@@ -571,7 +572,7 @@ export function AccountsMatrixTab({
             </div>
           ))}
         </div>
-      ) : accounts.length === 0 && overviewError ? null : accounts.length === 0 ? (
+      ) : accounts.length === 0 && (overviewError || pollError) ? null : accounts.length === 0 ? (
         <EmptyState
           title={t('emptyAccountsTitle')}
           description={t('emptyAccountsDesc')}

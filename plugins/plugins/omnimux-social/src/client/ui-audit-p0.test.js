@@ -132,6 +132,11 @@ describe('omnimux-social Wave 1 UI Audit P0/P1 pure & contract regressions', () 
     assert.ok(STYLES.includes('bottom: 72px'))
     assert.ok(STYLES.includes('object-fit: contain'))
     assert.equal(/font-size:\s*(?:8|9|10|11)px/.test(STYLES), false, 'all typography must stay >= 12px')
+    assert.equal(
+      /background:\s*var\(--dsw-alias-state-(?:error|warn)-secondary\)/.test(STYLES),
+      false,
+      'banners, notices, toasts, and pills must not use oversaturated secondary hover fills',
+    )
 
     const svgChartSrc = readFileSync(resolve(here, './analytics/SvgChart.jsx'), 'utf8')
     assert.ok(svgChartSrc.includes('resolveChartPlatformColor'))

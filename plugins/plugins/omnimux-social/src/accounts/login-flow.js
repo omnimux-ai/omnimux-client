@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
 import { PLATFORM_LOGIN_URLS, SUPPORTED_PLATFORMS } from '../constants.js'
 import { SocialError } from '../errors.js'
-import { containsLeakedSecret } from '../redact.js'
+import { containsLeakedSecret, sanitizeSafeHttpUrl } from '../redact.js'
 
 const SUPPORTED_SET = new Set(SUPPORTED_PLATFORMS)
 
@@ -22,8 +22,8 @@ function sanitizePublicUrl(raw) {
 
 function cleanAvatar(...candidates) {
   for (const raw of candidates) {
-    const val = typeof raw === 'string' ? raw.trim() : ''
-    if (val && val.length <= 2048 && /^https?:\/\//i.test(val) && !containsLeakedSecret(val)) return val
+    const clean = sanitizeSafeHttpUrl(raw)
+    if (clean) return clean
   }
   return null
 }
@@ -341,12 +341,7 @@ export function createLoginFlowManager({
       ? {
           ...session.detected,
           url: sanitizePublicUrl(session.detected.url),
-          avatarUrl:
-            typeof session.detected.avatarUrl === 'string' &&
-            /^https?:\/\//i.test(session.detected.avatarUrl) &&
-            !containsLeakedSecret(session.detected.avatarUrl)
-              ? session.detected.avatarUrl
-              : null,
+          avatarUrl: sanitizeSafeHttpUrl(session.detected.avatarUrl),
         }
       : null
     return {
