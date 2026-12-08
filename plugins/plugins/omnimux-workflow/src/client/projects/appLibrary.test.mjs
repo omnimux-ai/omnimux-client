@@ -27,6 +27,7 @@ import {
   resolveAppEditTarget,
   resolveOwningProject,
   restoreBuiltinAppDefault,
+  resolveAppCoverUrl,
   toPublishedAppEntry,
 } from './appLibrary.js'
 
@@ -317,6 +318,103 @@ describe('appLibrary: 标签页 id 与卡片文案', () => {
       const res = restoreBuiltinAppDefault('app-creatify-app-demo', storage)
       assert.equal(res.ok, true)
       assert.equal(listPublishedApps(storage).length, 0)
+    })
+  })
+
+  describe('resolveAppCoverUrl 与 toPublishedAppEntry 封面解析', () => {
+    it('无 metadata.coverUrl 时从 showcase.items[0].posterUrl 取封面（对齐模板卡片写入形态）', () => {
+      const featured = {
+        appId: 'app-creatify-3d-cute-vfx',
+        metadata: { name: '3D 裸眼粒子与动态破屏大片', category: 'video' },
+        showcase: {
+          mode: 'carousel',
+          items: [
+            {
+              id: 'showcase-01',
+              mediaType: 'video',
+              mediaUrl: 'https://files.example.test/demo.mp4',
+              posterUrl: 'https://files.example.test/poster.webp',
+            },
+          ],
+        },
+      }
+      assert.equal(resolveAppCoverUrl(featured), 'https://files.example.test/poster.webp')
+      const entry = toPublishedAppEntry(featured)
+      assert.equal(entry.coverUrl, 'https://files.example.test/poster.webp')
+    })
+
+    it('metadata.coverUrl 优先于 showcase posterUrl；图片应用无 posterUrl 时取 image mediaUrl', () => {
+      const withDirect = {
+        appId: 'app_direct',
+        metadata: { name: 'Direct', category: 'video', coverUrl: 'https://files.example.test/direct.webp' },
+        showcase: {
+          items: [{ mediaType: 'video', mediaUrl: 'https://files.example.test/v.mp4', posterUrl: 'https://files.example.test/poster.webp' }],
+        },
+      }
+      assert.equal(resolveAppCoverUrl(withDirect), 'https://files.example.test/direct.webp')
+
+      const imageApp = {
+        appId: 'app_image_published',
+        metadata: { name: '商品精修图', category: 'image' },
+        showcase: {
+          items: [{ id: 's1', mediaType: 'image', mediaUrl: 'https://files.example.test/output.png' }],
+        },
+      }
+      assert.equal(resolveAppCoverUrl(imageApp), 'https://files.example.test/output.png')
+      assert.equal(toPublishedAppEntry(imageApp).coverUrl, 'https://files.example.test/output.png')
+    })
+
+    it('音视频应用缺少 posterUrl 时不将音视频地址当封面，返回空串', () => {
+      for (const mediaType of ['video', 'audio', '']) {
+        const entry = toPublishedAppEntry({
+          appId: `app_${mediaType || 'unknown'}`,
+          metadata: { name: '无封面音视频', category: 'video' },
+          showcase: {
+            items: [{ mediaType, mediaUrl: 'https://files.example.test/output.mp4' }],
+          },
+        })
+        assert.equal(entry.coverUrl, '', `mediaType=${mediaType} 不得把 mediaUrl 塞进 img src`)
+      }
+    })
+
+    it('接受相对路径与栅格位图 data URL，拒绝不安全协议并回落到下一个安全候选', () => {
+      assert.equal(
+        resolveAppCoverUrl({
+          metadata: { coverUrl: '  /omnimux-workflow/api/media/cover.png  ' },
+        }),
+        '/omnimux-workflow/api/media/cover.png',
+      )
+      assert.equal(
+        resolveAppCoverUrl({
+          metadata: { coverUrl: 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4' },
+        }),
+        'data:image/webp;base64,UklGRh4AAABXRUJQVlA4',
+      )
+
+      const unsafeCases = [
+        'javascript:alert(1)',
+        '//evil.example/cover.png',
+        'data:image/svg+xml;base64,PHN2Zz4=',
+        'ftp://files.example.test/cover.png',
+        'https://files.example.test/a.png\ninjected',
+      ]
+      for (const bad of unsafeCases) {
+        assert.equal(
+          resolveAppCoverUrl({
+            metadata: { coverUrl: bad },
+            showcase: { items: [{ posterUrl: 'https://files.example.test/safe-fallback.webp' }] },
+          }),
+          'https://files.example.test/safe-fallback.webp',
+          `不安全地址 ${bad} 必须被拒并回退安全候选`,
+        )
+        assert.equal(
+          resolveAppCoverUrl({
+            metadata: { coverUrl: bad },
+          }),
+          '',
+          `无安全候选时 ${bad} 必须返回空串`,
+        )
+      }
     })
   })
 })

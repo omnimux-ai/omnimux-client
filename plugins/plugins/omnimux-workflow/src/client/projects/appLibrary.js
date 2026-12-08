@@ -1,13 +1,9 @@
 /**
- * 已发布 AI 应用清单（「项目」页「AI应用」分类的**用户自发布**数据源）。
+ * 已发布 AI 应用清单（「项目」页「AI应用」分类的数据源）。
  *
  * 唯一真实落点：浏览器 `localStorage['omnimux_apps_manifests']`，
  * 结构 `Record<appId, ApplicationManifest>`；写入方是创作画布的发布向导
- * （`src/canvas/editor/components/publish/PublishWizardModalV2.tsx`）。
- *
- * 官方随包内置应用是**另一个**数据源，只走 `omnimux-apps` 的只读 HTTP 缝
- * （见 `builtinApps.js`，`GET /omnimux-apps/api/apps`）；它们从不写这份 localStorage，
- * 两者由 `mergeAppEntries` 合并展示，同 `appId` 以用户版本为准。
+ * （`src/canvas/editor/components/publish/PublishWizardModalV2.tsx`）与探索模板卡片。
  *
  * 本模块只做纯数据变换 + 存储读写，不依赖 React，便于单测。
  */
@@ -43,6 +39,54 @@ function textOf(value) {
 
 function plainObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : null
+}
+
+/** 仅允许站内相对路径、http(s) URL 与栅格位图 base64 data URL。 */
+function safeCoverUrl(value) {
+  const trimmed = textOf(value)
+  if (!trimmed || /[\r\n]/.test(trimmed)) return ''
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed
+  if (/^data:image\/(png|jpe?g|gif|webp|avif|bmp);base64,/i.test(trimmed)) return trimmed
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed)
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return trimmed
+    } catch {
+      return ''
+    }
+  }
+  return ''
+}
+
+/**
+ * 解析应用卡片封面地址：
+ * 1. `metadata.coverUrl`
+ * 2. `showcase.items` 中首个安全 `posterUrl`
+ * 3. `showcase.items` 中首个 `mediaType === 'image'` 的安全 `mediaUrl`
+ *
+ * @param {unknown} manifest
+ * @returns {string}
+ */
+export function resolveAppCoverUrl(manifest) {
+  const row = plainObject(manifest)
+  if (!row) return ''
+  const metadata = plainObject(row.metadata) || {}
+  const direct = safeCoverUrl(metadata.coverUrl)
+  if (direct) return direct
+  const showcase = plainObject(row.showcase)
+  const items = Array.isArray(showcase?.items) ? showcase.items : []
+  for (const item of items) {
+    const poster = safeCoverUrl(plainObject(item)?.posterUrl)
+    if (poster) return poster
+  }
+  for (const item of items) {
+    const entry = plainObject(item)
+    if (!entry) continue
+    if (textOf(entry.mediaType).toLowerCase() !== 'image') continue
+    const media = safeCoverUrl(entry.mediaUrl)
+    if (media) return media
+  }
+  return ''
 }
 
 /** 宿主 localStorage；不可用（SSR / 隐私模式）时返回 null。 */
@@ -115,7 +159,7 @@ export function toPublishedAppEntry(manifest, fallbackAppId = '') {
     name: textOf(metadata.name) || appId,
     category: textOf(metadata.category),
     description: textOf(metadata.description),
-    coverUrl: textOf(metadata.coverUrl),
+    coverUrl: resolveAppCoverUrl(row),
     iconSvg: typeof metadata.iconSvg === 'string' ? metadata.iconSvg : '',
     version: textOf(row.version),
     createdAt: textOf(row.createdAt),

@@ -1,0 +1,606 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>创作画布 AI应用 修复前后对比演示</title>
+<style>
+  :root {
+    --dsw-alias-bg-base: #ffffff;
+    --dsw-alias-bg-layer-1: #f5f6f8;
+    --dsw-alias-bg-layer-2: #edeff2;
+    --dsw-specific-sidebar-fill: #f5f6f8;
+    --dsw-alias-label-primary: #111318;
+    --dsw-alias-label-secondary: #535862;
+    --dsw-alias-label-tertiary: #666c78;
+    --dsw-alias-border-l1: rgba(17, 19, 24, 0.08);
+    --dsw-alias-border-l2: rgba(17, 19, 24, 0.14);
+    --dsw-alias-border-l3: rgba(17, 19, 24, 0.24);
+    --dsw-alias-interactive-bg-hover: rgba(17, 19, 24, 0.06);
+    --dsw-alias-interactive-bg-active: rgba(17, 19, 24, 0.11);
+    --dsw-alias-brand-primary: #111318;
+    --dsw-alias-state-error-primary: #d92d20;
+    --dsw-alias-bg-elevated: #ffffff;
+  }
+
+  body[data-ds-dark-theme] {
+    --dsw-alias-bg-base: #151517;
+    --dsw-alias-bg-layer-1: #1e1e21;
+    --dsw-alias-bg-layer-2: #28282c;
+    --dsw-specific-sidebar-fill: #121214;
+    --dsw-alias-label-primary: #f9fafb;
+    --dsw-alias-label-secondary: #9aa0a8;
+    --dsw-alias-label-tertiary: #757b84;
+    --dsw-alias-border-l1: rgba(255, 255, 255, 0.08);
+    --dsw-alias-border-l2: rgba(255, 255, 255, 0.14);
+    --dsw-alias-border-l3: rgba(255, 255, 255, 0.24);
+    --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+    --dsw-alias-interactive-bg-active: rgba(255, 255, 255, 0.14);
+    --dsw-alias-brand-primary: #f9fafb;
+    --dsw-alias-state-error-primary: #f97066;
+    --dsw-alias-bg-elevated: #242428;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    min-height: 100%;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--dsw-alias-bg-base);
+    color: var(--dsw-alias-label-primary);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .demo-bar {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-1);
+    font-size: 12px;
+  }
+  .demo-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .demo-btn {
+    height: 28px;
+    padding: 0 11px;
+    border-radius: 7px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: transparent;
+    color: var(--dsw-alias-label-secondary);
+    font: inherit;
+    cursor: pointer;
+  }
+  .demo-btn:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+  .demo-btn.active {
+    background: var(--dsw-alias-interactive-bg-active);
+    border-color: var(--dsw-alias-border-l3);
+    color: var(--dsw-alias-label-primary);
+    font-weight: 600;
+  }
+
+  .stage {
+    padding: 20px;
+    display: flex;
+    justify-content: center;
+  }
+  .shell {
+    width: 1120px;
+    max-width: 100%;
+    min-height: 620px;
+    display: flex;
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: 12px;
+    overflow: hidden;
+    background: var(--dsw-alias-bg-base);
+  }
+  .shell.narrow {
+    width: 420px;
+  }
+
+  .nav-rail {
+    width: 48px;
+    flex: none;
+    background: var(--dsw-specific-sidebar-fill);
+    border-right: 1px solid var(--dsw-alias-border-l1);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 14px 0;
+    gap: 8px;
+  }
+  .rail-icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--dsw-alias-label-secondary);
+  }
+  .rail-icon.active {
+    background: var(--dsw-alias-interactive-bg-active);
+    color: var(--dsw-alias-label-primary);
+  }
+
+  .main {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .page-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 20px 20px 10px;
+  }
+  .page-title {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 28px;
+  }
+  .primary-btn {
+    height: 34px;
+    padding: 0 14px;
+    border-radius: 8px;
+    border: 0;
+    background: var(--dsw-alias-brand-primary);
+    color: var(--dsw-alias-bg-base);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .filter-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 2px 20px 10px;
+    border-bottom: 1px solid var(--dsw-alias-border-l1);
+    flex-wrap: wrap;
+  }
+  .tabs {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+  }
+  .tab {
+    position: relative;
+    padding: 8px 0;
+    border: 0;
+    background: transparent;
+    color: var(--dsw-alias-label-secondary);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .tab.active {
+    color: var(--dsw-alias-label-primary);
+    font-weight: 600;
+  }
+  .tab.active::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -1px;
+    height: 2px;
+    background: var(--dsw-alias-label-primary);
+  }
+  .search-input {
+    width: 200px;
+    max-width: 100%;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-1);
+    color: var(--dsw-alias-label-primary);
+    font: inherit;
+    font-size: 12px;
+  }
+  .shell.narrow .search-input {
+    width: 100%;
+  }
+
+  .error-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 20px;
+    font-size: 12px;
+    color: var(--dsw-alias-state-error-primary);
+  }
+  .error-banner[hidden] {
+    display: none;
+  }
+  .body {
+    padding: 16px 20px 24px;
+    flex: 1 1 auto;
+  }
+  .shell.narrow .page-header,
+  .shell.narrow .filter-bar,
+  .shell.narrow .error-banner,
+  .shell.narrow .body {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(224px, 100%), 1fr));
+    gap: 16px;
+  }
+  .shell.narrow .grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(176px, 100%), 1fr));
+    gap: 12px;
+  }
+
+  .card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--dsw-alias-border-l1);
+    border-radius: 8px;
+    background: var(--dsw-alias-bg-layer-1);
+    overflow: hidden;
+    cursor: pointer;
+  }
+  .card:hover {
+    border-color: var(--dsw-alias-border-l3);
+  }
+  .cover-wrap {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    background: var(--dsw-alias-bg-layer-2);
+    overflow: hidden;
+  }
+  .cover-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .cover-placeholder {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--dsw-alias-label-tertiary);
+  }
+  .actions-overlay {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    display: flex;
+    align-items: center;
+    padding: 2px;
+    border-radius: 6px;
+    background: var(--dsw-alias-bg-layer-1);
+    border: 1px solid var(--dsw-alias-border-l2);
+    opacity: 0;
+    transition: opacity 120ms ease;
+  }
+  .card:hover .actions-overlay,
+  .card.menu-open .actions-overlay {
+    opacity: 1;
+  }
+  .icon-btn {
+    width: 26px;
+    height: 26px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--dsw-alias-label-primary);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .icon-btn:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+  .card-body {
+    padding: 10px 12px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .card-title {
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 18px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .card-sub {
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--dsw-alias-label-secondary);
+  }
+
+  .menu-popover {
+    position: absolute;
+    right: 8px;
+    top: 8px;
+    z-index: 20;
+    min-width: 112px;
+    padding: 4px;
+    border-radius: 8px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-elevated);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .menu-item {
+    border: 0;
+    border-radius: 6px;
+    padding: 6px 10px;
+    background: transparent;
+    color: var(--dsw-alias-label-primary);
+    font: inherit;
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .menu-item:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+  .menu-item.danger {
+    color: var(--dsw-alias-state-error-primary);
+  }
+
+  .empty-state {
+    min-height: 280px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 8px;
+  }
+  .empty-title {
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .empty-sub {
+    font-size: 13px;
+    color: var(--dsw-alias-label-secondary);
+  }
+  .status-pill {
+    font-size: 12px;
+    color: var(--dsw-alias-label-secondary);
+  }
+</style>
+</head>
+<body data-ds-dark-theme="true">
+  <div class="demo-bar">
+    <div class="demo-controls">
+      <button type="button" class="demo-btn" id="btn-before">修改前（404 报错与缺封面）</button>
+      <button type="button" class="demo-btn active" id="btn-after">修改后（零报错与封面恢复）</button>
+      <button type="button" class="demo-btn" id="btn-empty">切换空列表</button>
+      <button type="button" class="demo-btn" id="btn-menu">打开卡片菜单</button>
+      <button type="button" class="demo-btn" id="btn-theme">切换亮暗主题</button>
+      <button type="button" class="demo-btn" id="btn-width">切换窄屏 420px</button>
+    </div>
+    <div class="status-pill" id="network-log">GET /omnimux-apps/api/apps：未发起（0 次请求）</div>
+  </div>
+
+  <div class="stage">
+    <div class="shell" id="shell">
+      <aside class="nav-rail" aria-label="侧栏导航">
+        <div class="rail-icon">H</div>
+        <div class="rail-icon active">P</div>
+        <div class="rail-icon">A</div>
+      </aside>
+
+      <main class="main">
+        <header class="page-header">
+          <h1 class="page-title">创作画布</h1>
+          <button type="button" class="primary-btn">+ 新建项目</button>
+        </header>
+
+        <div class="filter-bar">
+          <div class="tabs" role="tablist">
+            <button type="button" class="tab" role="tab" aria-selected="false">本地项目</button>
+            <button type="button" class="tab active" role="tab" aria-selected="true">AI应用</button>
+          </div>
+          <input class="search-input" type="search" id="search-input" placeholder="搜索项目名称..." />
+        </div>
+
+        <div class="error-banner" id="error-banner" role="alert" hidden>
+          <span>官方内置应用暂时读取失败，请刷新后重试。</span>
+        </div>
+
+        <section class="body" id="apps-body"></section>
+      </main>
+    </div>
+  </div>
+
+<script>
+  function makePreviewPng(c1, c2, badgeText) {
+    const canvas = document.createElement('canvas')
+    canvas.width = 480
+    canvas.height = 270
+    const ctx = canvas.getContext('2d')
+    const grad = ctx.createLinearGradient(0, 0, 480, 270)
+    grad.addColorStop(0, c1)
+    grad.addColorStop(1, c2)
+    ctx.fillStyle = grad
+    ctx.fillRect(0, 0, 480, 270)
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.16)'
+    ctx.beginPath()
+    ctx.arc(380, 90, 68, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = '#ffffff'
+    ctx.font = 'bold 24px sans-serif'
+    ctx.fillText(badgeText, 28, 226)
+    return canvas.toDataURL('image/png')
+  }
+
+  const state = {
+    mode: 'after',
+    empty: false,
+    dark: true,
+    narrow: false,
+    menuOpenIndex: -1,
+    query: '',
+  }
+
+  const samples = [
+    {
+      appId: 'app-creatify-3d-cute-vfx',
+      name: '3D 裸眼粒子与动态破屏大片',
+      subtitle: '视频应用',
+      metadataCover: '',
+      posterUrl: makePreviewPng('#243b55', '#141e30', '3D 裸眼粒子'),
+      mediaType: 'video',
+      mediaUrl: 'https://example.invalid/demo.mp4',
+    },
+    {
+      appId: 'app-creatify-ugc-selfie',
+      name: '海外达人自拍第一视角口播评测',
+      subtitle: '视频应用',
+      metadataCover: '',
+      posterUrl: makePreviewPng('#3a6186', '#89253e', 'UGC 口播评测'),
+      mediaType: 'video',
+      mediaUrl: 'https://example.invalid/ugc.mp4',
+    },
+    {
+      appId: 'app_published_image_poster',
+      name: '电商主图白底精修应用',
+      subtitle: '图片应用',
+      metadataCover: '',
+      posterUrl: '',
+      mediaType: 'image',
+      mediaUrl: makePreviewPng('#134e5e', '#71b280', '图片直出封面'),
+    },
+    {
+      appId: 'app_published_video_no_poster',
+      name: '自建无封面视频应用',
+      subtitle: '视频应用',
+      metadataCover: '',
+      posterUrl: '',
+      mediaType: 'video',
+      mediaUrl: 'https://example.invalid/raw.mp4',
+    },
+  ]
+
+  function resolveCover(item) {
+    if (state.mode === 'before') return item.metadataCover || ''
+    if (item.metadataCover) return item.metadataCover
+    if (item.posterUrl) return item.posterUrl
+    if (item.mediaType === 'image') return item.mediaUrl
+    return ''
+  }
+
+  function render() {
+    document.body.toggleAttribute('data-ds-dark-theme', state.dark)
+    document.getElementById('shell').classList.toggle('narrow', state.narrow)
+    document.getElementById('btn-before').classList.toggle('active', state.mode === 'before')
+    document.getElementById('btn-after').classList.toggle('active', state.mode === 'after')
+    document.getElementById('btn-empty').classList.toggle('active', state.empty)
+    document.getElementById('btn-menu').classList.toggle('active', state.menuOpenIndex === 0)
+    document.getElementById('btn-width').classList.toggle('active', state.narrow)
+
+    const banner = document.getElementById('error-banner')
+    const netLog = document.getElementById('network-log')
+    if (state.mode === 'before') {
+      banner.hidden = false
+      netLog.textContent = 'GET /omnimux-apps/api/apps：404 Not Found'
+    } else {
+      banner.hidden = true
+      netLog.textContent = 'GET /omnimux-apps/api/apps：未发起（0 次请求）'
+    }
+
+    const body = document.getElementById('apps-body')
+    const list = state.empty
+      ? []
+      : samples.filter((item) => !state.query || item.name.toLowerCase().includes(state.query.toLowerCase()))
+
+    if (list.length === 0) {
+      body.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-title">还没有 AI 应用</div>
+          <div class="empty-sub">在创作画布中把工作流打组后点「发布应用」，发布的应用会出现在这里。</div>
+        </div>
+      `
+      return
+    }
+
+    body.innerHTML = '<div class="grid"></div>'
+    const grid = body.firstElementChild
+    list.forEach((item, index) => {
+      const cover = resolveCover(item)
+      const card = document.createElement('div')
+      card.className = 'card' + (state.menuOpenIndex === index ? ' menu-open' : '')
+      card.setAttribute('role', 'button')
+      card.innerHTML = `
+        <div class="cover-wrap">
+          ${cover
+            ? `<img class="cover-img" src="${cover}" alt="" />`
+            : `<div class="cover-placeholder"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg></div>`
+          }
+          <div class="actions-overlay">
+            <button type="button" class="icon-btn" aria-label="更多操作">⋯</button>
+          </div>
+          ${state.menuOpenIndex === index ? `
+            <div class="menu-popover" role="menu">
+              <button type="button" class="menu-item" role="menuitem">编辑</button>
+              <button type="button" class="menu-item danger" role="menuitem">删除</button>
+            </div>
+          ` : ''}
+        </div>
+        <div class="card-body">
+          <div class="card-title">${item.name}</div>
+          <div class="card-sub">${item.subtitle}</div>
+        </div>
+      `
+      card.querySelector('.icon-btn').addEventListener('click', (e) => {
+        e.stopPropagation()
+        state.menuOpenIndex = state.menuOpenIndex === index ? -1 : index
+        render()
+      })
+      grid.appendChild(card)
+    })
+  }
+
+  document.getElementById('btn-before').addEventListener('click', () => { state.mode = 'before'; render() })
+  document.getElementById('btn-after').addEventListener('click', () => { state.mode = 'after'; render() })
+  document.getElementById('btn-empty').addEventListener('click', () => { state.empty = !state.empty; state.menuOpenIndex = -1; render() })
+  document.getElementById('btn-menu').addEventListener('click', () => { state.menuOpenIndex = state.menuOpenIndex === 0 ? -1 : 0; render() })
+  document.getElementById('btn-theme').addEventListener('click', () => { state.dark = !state.dark; render() })
+  document.getElementById('btn-width').addEventListener('click', () => { state.narrow = !state.narrow; render() })
+  document.getElementById('search-input').addEventListener('input', (e) => { state.query = e.target.value; render() })
+
+  render()
+</script>
+</body>
+</html>
