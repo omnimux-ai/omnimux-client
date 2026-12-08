@@ -59,18 +59,18 @@ export function orderMediaSlotItemsForDisplay<T>(
     if (!slotRank.has(spec.slot)) slotRank.set(spec.slot, idx);
   });
 
+  const compareEntries = (a: (typeof indexed)[number], b: (typeof indexed)[number]): number => {
+    const rankA = a.meta.slot !== undefined ? (slotRank.get(a.meta.slot) ?? Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER;
+    const rankB = b.meta.slot !== undefined ? (slotRank.get(b.meta.slot) ?? Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER;
+    if (rankA !== rankB) return rankA - rankB;
+    const ordA = a.meta.ordinal ?? a.inputIndex;
+    const ordB = b.meta.ordinal ?? b.inputIndex;
+    if (ordA !== ordB) return ordA - ordB;
+    return a.inputIndex - b.inputIndex;
+  };
+
   if (layout.preset === 'pair' || layout.preset === 'named') {
-    return indexed
-      .sort((a, b) => {
-        const rankA = a.meta.slot !== undefined ? (slotRank.get(a.meta.slot) ?? Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER;
-        const rankB = b.meta.slot !== undefined ? (slotRank.get(b.meta.slot) ?? Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER;
-        if (rankA !== rankB) return rankA - rankB;
-        const ordA = a.meta.ordinal ?? a.inputIndex;
-        const ordB = b.meta.ordinal ?? b.inputIndex;
-        if (ordA !== ordB) return ordA - ordB;
-        return a.inputIndex - b.inputIndex;
-      })
-      .map((entry) => entry.item);
+    return indexed.sort(compareEntries).map((entry) => entry.item);
   }
 
   const referenceSlotNames = new Set(
@@ -96,22 +96,8 @@ export function orderMediaSlotItemsForDisplay<T>(
     }
   }
 
-  referenceEntries.sort((a, b) => {
-    const ordA = a.meta.ordinal ?? a.inputIndex;
-    const ordB = b.meta.ordinal ?? b.inputIndex;
-    if (ordA !== ordB) return ordA - ordB;
-    return a.inputIndex - b.inputIndex;
-  });
-
-  namedEntries.sort((a, b) => {
-    const rankA = a.meta.slot ? (slotRank.get(a.meta.slot) ?? Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER;
-    const rankB = b.meta.slot ? (slotRank.get(b.meta.slot) ?? Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER;
-    if (rankA !== rankB) return rankA - rankB;
-    const ordA = a.meta.ordinal ?? a.inputIndex;
-    const ordB = b.meta.ordinal ?? b.inputIndex;
-    if (ordA !== ordB) return ordA - ordB;
-    return a.inputIndex - b.inputIndex;
-  });
+  referenceEntries.sort(compareEntries);
+  namedEntries.sort(compareEntries);
 
   return [...referenceEntries, ...namedEntries, ...extraEntries].map((entry) => entry.item);
 }

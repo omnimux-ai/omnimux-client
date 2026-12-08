@@ -2,7 +2,7 @@
  * Issue #339 — 真实生产包 + 真实 DSH 主题 + 真实 Chromium（ego-browser）端到端验收：
  *
  * 1. 首帧（named）+ 长名称文本：图片与文本同处顶部 wf-slot-wells，无底部 wf-prompt-references；
- * 2. 全能参考（strip）+ 图片 + 长名称文本 + 长名称音频：全部排在 + 添加位之前，44×44 单行省略截断，无溢出；
+ * 2. 全能参考（strip）+ 图片 + 长名称文本 + 长名称音频：全部排在 + 添加位之前，56×56 单行省略截断，无溢出；
  * 3. 首尾帧（pair）+ 文本：保留首尾帧互换按钮，文本并排顶部；
  * 4. 数字人（named）+ 驱动音频：已填音频展示图标 + 节点名，不与底标重叠；
  * 5. 亮/暗双主题与窄屏下悬停预览（标题 + 正文/音频播放 + 不透明表面 ≥4.5:1 对比度 + 替换/停用）完整可用。
@@ -388,8 +388,8 @@ async function driveBrowser(config) {
       assert.ok(metrics.firstAdd > 0);
       assert.deepEqual(metrics.addButtons, [{ slot: null, ariaLabel: '添加素材', hasPositionLabel: false }]);
       for (const tile of [metrics.textTile, metrics.audioTile]) {
-        assert.equal(tile.width, 44);
-        assert.equal(tile.height, 44);
+        assert.equal(tile.width, 56);
+        assert.equal(tile.height, 56);
         assert.ok(tile.tileAlpha > 0, `${theme} tile background must be visible (alpha=${tile.tileAlpha})`);
         assert.ok(tile.index >= 0 && tile.index < metrics.firstAdd);
         assert.ok(tile.nameHeight > 0 && tile.nameHeight <= 14);

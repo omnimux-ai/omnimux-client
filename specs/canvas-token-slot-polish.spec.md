@@ -36,6 +36,16 @@
 - **AC-4（设计 Token 与亮/暗对比）**：新增与改动样式 100% 使用 `--dsw-*` 上游白名单 Token，零硬编码 Hex/rgba 与中点 `·`，亮/暗主题胶囊对比度 `>= 4.5:1`。
 - **AC-5（全量校验与真实浏览器实测）**：高保真 HTML 演示、单测、类型检查、`build:all`、静态门禁与真实 Chromium（`ego-browser`）E2E 全部通过并附双主题截图证据。
 
+## 回归验证
+
+### `strip` 跨卡槽先连视频后连图片时的从左往右统一序号
+
+- 输入范围：`strip` 多模态布局（`[reference_images, reference_videos]`）中 `reference_videos` 占用者 `vid-1` 的连线 `ordinal: 0` 先于 `reference_images` 占用者 `img-1` 的 `ordinal: 1`，覆盖无 `records` 的 `bindings` 入口、`orderMediaSlotItemsForDisplay`、非快照 `createMaterialGatewayExecutor` 路径以及混合手写 `@视频1` 与 `@ref[...]` 的 `compileMultimodalPrompt` 去重场景。
+- 性质：`strip` 布局下跨参考卡槽必须先按 `layout.slots` 从左到右分槽（`reference_images` 优先于 `reference_videos`）、再按槽内 `ordinal` 排序，确保 UI 角标、提示词胶囊与非快照执行编译产物均固定为 `[img-1 -> 图片 1, vid-1 -> 视频 2]` 且同一素材不重复入 `references`。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/shared/graph/slotDisplayOrder.test.mjs`
+- 撤回后失败：撤回 `slotDisplayOrder.ts` 中 `referenceEntries` 共享的 `compareEntries`（`slotRank` 优先）排序并运行 `node --import ./plugins/plugins/omnimux-workflow/test-setup.mjs --test plugins/plugins/omnimux-workflow/src/shared/graph/slotDisplayOrder.test.mjs`，`slotDisplayOrder.test.mjs:115` 报 `AssertionError [ERR_ASSERTION]: actual: [ [ 'reference_videos', 'vid-1', 1 ], [ 'reference_images', 'img-1', 2 ] ] vs expected: [ [ 'reference_images', 'img-1', 1 ], [ 'reference_videos', 'vid-1', 2 ] ]`（退出码 `1`）。
+- 恢复后通过：恢复 `compareEntries` 并在 `multimodalCompiler.test.mjs` 及 `slotDisplayOrder.test.mjs` 复跑定向测试及 `omnimux-workflow` 全量单测，分别通过 `2 / 2`（退出码 `0`）及全量套件 100% 通过。
+
 ## 旧标准变更
 
 由于本次需求将 `.wf-slot-well` 由 `44px × 44px` 升级为 `56px × 56px`，移除 `.wf-prompt-token__delete` 删除按钮，并将媒体 `@ref` 编号从分模态独立序号调整为从左到右全局连续序号（如 `[image, video, video]` 为 `图片 1 / 视频 2 / 视频 3`），以下既有测试断言已同步至新契约：
@@ -60,3 +70,6 @@
 
 - `plugins/plugins/omnimux-workflow/tests/e2e/canvas-mention-ux.e2e.test.mjs` :: `Issue #705 real-browser E2E: canvas @-mention flows across light/dark, multimodal, wiring, undo, and narrow viewports`
   - 原断言：在包含图片、音频的多模态节点中音频胶囊显示 `音频 1`，且不校验去掉删除按钮与大圆角；必须改的理由：需求改为从左往右全局序号、移除 `×` 按钮与改用 `>= 10px` 胶囊圆角，场景中 `aud-bgm` 在左起第 3 个媒体槽；新期望：验证卡槽角标从左往右为 `1`、`2`、`3`，音频胶囊同步为 `音频 3`、无 `.wf-prompt-token__delete`、圆角 `>= 10px` 且支持 `Backspace` 原子删除。
+
+- `plugins/plugins/omnimux-workflow/tests/e2e/unified-text-audio-slot-wells.e2e.test.mjs` :: `Issue #339: unified text and audio slot wells render in top material bar across presets and themes`
+  - 原断言：`assert.equal(tile.width, 44)` / `assert.equal(tile.height, 44)`（`strip` 节点下已填文本与音频卡槽尺寸）；必须改的理由：卡槽规格按需求统一升级为 `56px × 56px`；新期望：`assert.equal(tile.width, 56)` 与 `assert.equal(tile.height, 56)`，其余文本截断、不透明背景、顺序排布与悬浮预览对比度保持不变。

@@ -291,7 +291,7 @@ export function compileMultimodalPrompt(args: CompileMultimodalPromptArgs): Comp
       cleanedPrompt += friendlyTag;
 
       if (mediaUrl) {
-        const refKey = `${nodeId}:${resolvedSlotIndex}:${mediaUrl}`;
+        const refKey = `${nodeId}:${mediaUrl}`;
         if (!seenRefKeys.has(refKey)) {
           seenRefKeys.add(refKey);
           resolvedReferences.push({
@@ -344,7 +344,7 @@ export function compileMultimodalPrompt(args: CompileMultimodalPromptArgs): Comp
       const sourceNodeId = bound?.sourceNodeId ?? '';
 
       if (mediaUrl) {
-        const refKey = `${sourceNodeId || token.canonicalTag}:${zeroSlotIndex}:${mediaUrl}`;
+        const refKey = sourceNodeId ? `${sourceNodeId}:${mediaUrl}` : `${token.canonicalTag}:${zeroSlotIndex}:${mediaUrl}`;
         if (!seenRefKeys.has(refKey)) {
           seenRefKeys.add(refKey);
           resolvedReferences.push({

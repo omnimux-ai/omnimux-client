@@ -93,4 +93,40 @@ test('resolveVisibleMediaSlotOrdinals skips text, document, inactive and invalid
     (item) => ({ slot: item.targetSlot, edgeId: item.edgeId, mediaType: item.type }),
   );
   assert.deepEqual(reorderedRefs.map((r) => r.edgeId), ['e-img', 'e-aud']);
+
+  const stripCrossSlotLayout = {
+    preset: 'strip',
+    slots: [
+      { slot: 'reference_images', type: 'image', role: 'reference', min: 0, max: 4, labelKey: '' },
+      { slot: 'reference_videos', type: 'video', role: 'reference', min: 0, max: 4, labelKey: '' },
+    ],
+  };
+  const crossSlotBindingsResult = resolveVisibleMediaSlotOrdinals({
+    layout: stripCrossSlotLayout,
+    bindings: {
+      reference_videos: [{ edgeId: 'e-vid-first', sourceNodeId: 'vid-1', ordinal: 0, pinned: true }],
+      reference_images: [{ edgeId: 'e-img-second', sourceNodeId: 'img-1', ordinal: 1, pinned: true }],
+    },
+    upstreams: [
+      { edgeId: 'e-vid-first', nodeId: 'vid-1', materialType: 'video' },
+      { edgeId: 'e-img-second', nodeId: 'img-1', materialType: 'image' },
+    ],
+  });
+  assert.deepEqual(
+    crossSlotBindingsResult.entries.map((e) => [e.slot, e.sourceNodeId, e.displayNumber]),
+    [['reference_images', 'img-1', 1], ['reference_videos', 'vid-1', 2]],
+  );
+  const unorderedInputs = [
+    { targetSlot: 'reference_videos', edgeId: 'e-vid-first', sourceNodeId: 'vid-1', type: 'video' },
+    { targetSlot: 'reference_images', edgeId: 'e-img-second', sourceNodeId: 'img-1', type: 'image' },
+  ];
+  assert.deepEqual(
+    orderMediaSlotItemsForDisplay(stripCrossSlotLayout, unorderedInputs, (r) => ({
+      slot: r.targetSlot,
+      edgeId: r.edgeId,
+      sourceNodeId: r.sourceNodeId,
+      mediaType: r.type,
+    })).map((r) => r.sourceNodeId),
+    ['img-1', 'vid-1'],
+  );
 });

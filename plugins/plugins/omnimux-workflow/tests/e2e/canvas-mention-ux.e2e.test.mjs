@@ -149,67 +149,73 @@ async function mountFixture(run, canvasBundle, themeCss) {
     return data;
   }
 
-  // Scenario 1: rich graph with connected multimodal node, pending bound upstream, unconnected assets, cycle node, and empty image node
-  const richWs = (await api('/api/workspaces', 'POST', { name: 'Mention UX Rich' })).workspace.id;
-  workspaceIds.set('rich', richWs);
-  await api(`/api/workspaces/${richWs}`, 'PUT', {
-    expectedVersion: 0,
-    nodes: [
-      { id: 'img-hero', type: 'material', position: { x: 20, y: 20 }, data: { label: '主角特写.png', materialType: 'image', nodeKind: 'import', selectedTool: 'import', status: 'ready', mediaUrl: `${origin}/assets/hero.png`, mimeType: 'image/png', sizeBytes: pngA.length, mediaAssets: [{ type: 'image', url: `${origin}/assets/hero.png`, mimeType: 'image/png', sizeBytes: pngA.length }], params: {} } },
-      { id: 'aud-bgm', type: 'material', position: { x: 20, y: 210 }, data: { label: '雨夜背景音.wav', materialType: 'audio', nodeKind: 'import', selectedTool: 'import', status: 'ready', mediaUrl: `${origin}/assets/bgm.wav`, mimeType: 'audio/wav', sizeBytes: wav.length, mediaAssets: [{ type: 'audio', url: `${origin}/assets/bgm.wav`, mimeType: 'audio/wav', sizeBytes: wav.length }], params: {} } },
-      { id: 'txt-script', type: 'material', position: { x: 20, y: 390 }, data: { label: '镜头文案', materialType: 'text', nodeKind: 'import', selectedTool: 'text-editor', status: 'ready', content: '雨后的霓虹街角，主角回眸微笑。', params: {} } },
-      { id: 'img-wait', type: 'material', position: { x: 20, y: 560 }, data: { label: '待生成分镜', materialType: 'image', nodeKind: 'generate', selectedTool: 'text-to-image', status: 'empty', params: { model: 'gpt-image-2.5', operation: 'text_to_image' } } },
-      { id: 'img-beach', type: 'material', position: { x: 860, y: 20 }, data: { label: '海滩夜景.png', materialType: 'image', nodeKind: 'import', selectedTool: 'import', status: 'ready', mediaUrl: `${origin}/assets/beach.png`, mimeType: 'image/png', sizeBytes: pngB.length, mediaAssets: [{ type: 'image', url: `${origin}/assets/beach.png`, mimeType: 'image/png', sizeBytes: pngB.length }], params: {} } },
-      { id: 'txt-canvas', type: 'material', position: { x: 860, y: 210 }, data: { label: '画布未连线文案', materialType: 'text', nodeKind: 'import', selectedTool: 'text-editor', status: 'ready', content: '补充镜头运动与逆光氛围。', params: {} } },
-      { id: 'img-downstream', type: 'material', position: { x: 860, y: 420 }, data: { label: '下游成环图', materialType: 'image', nodeKind: 'generate', selectedTool: 'text-to-image', status: 'empty', params: { model: 'gpt-image-2.5', operation: 'text_to_image' } } },
-      {
-        id: 'chat-target',
-        type: 'material',
-        position: { x: 390, y: 120 },
-        data: {
-          label: '多模态目标',
-          materialType: 'text',
-          nodeKind: 'generate',
-          selectedTool: 'text-to-text',
-          status: 'empty',
-          prompt: '',
-          inputBindingVersion: 1,
-          params: { model: 'gemini-3.8-flash', operation: 'chat' },
-          slotBindings: {
-            image: [
-              { edgeId: 'e-hero', sourceNodeId: 'img-hero', role: 'reference', pinned: true, ordinal: 0 },
-              { edgeId: 'e-wait', sourceNodeId: 'img-wait', role: 'reference', pinned: true, ordinal: 1 },
-            ],
-            audio: [{ edgeId: 'e-bgm', sourceNodeId: 'aud-bgm', role: 'reference', pinned: true, ordinal: 0 }],
-            prompt: [{ edgeId: 'e-script', sourceNodeId: 'txt-script', role: 'prompt', pinned: true, use: 'active' }],
+  // Scenario 1: rich graph with connected multimodal node, pending bound upstream, unconnected assets, cycle node, and empty image node.
+  // Seed isolated copies per theme/stage so debounced canvas autosaves in one loop cannot bleed into the next.
+  async function seedRichWorkspace(scenarioKey, name) {
+    const richWs = (await api('/api/workspaces', 'POST', { name })).workspace.id;
+    workspaceIds.set(scenarioKey, richWs);
+    await api(`/api/workspaces/${richWs}`, 'PUT', {
+      expectedVersion: 0,
+      nodes: [
+        { id: 'img-hero', type: 'material', position: { x: 20, y: 20 }, data: { label: '主角特写.png', materialType: 'image', nodeKind: 'import', selectedTool: 'import', status: 'ready', mediaUrl: `${origin}/assets/hero.png`, mimeType: 'image/png', sizeBytes: pngA.length, mediaAssets: [{ type: 'image', url: `${origin}/assets/hero.png`, mimeType: 'image/png', sizeBytes: pngA.length }], params: {} } },
+        { id: 'aud-bgm', type: 'material', position: { x: 20, y: 210 }, data: { label: '雨夜背景音.wav', materialType: 'audio', nodeKind: 'import', selectedTool: 'import', status: 'ready', mediaUrl: `${origin}/assets/bgm.wav`, mimeType: 'audio/wav', sizeBytes: wav.length, mediaAssets: [{ type: 'audio', url: `${origin}/assets/bgm.wav`, mimeType: 'audio/wav', sizeBytes: wav.length }], params: {} } },
+        { id: 'txt-script', type: 'material', position: { x: 20, y: 390 }, data: { label: '镜头文案', materialType: 'text', nodeKind: 'import', selectedTool: 'text-editor', status: 'ready', content: '雨后的霓虹街角，主角回眸微笑。', params: {} } },
+        { id: 'img-wait', type: 'material', position: { x: 20, y: 560 }, data: { label: '待生成分镜', materialType: 'image', nodeKind: 'generate', selectedTool: 'text-to-image', status: 'empty', params: { model: 'gpt-image-2.5', operation: 'text_to_image' } } },
+        { id: 'img-beach', type: 'material', position: { x: 860, y: 20 }, data: { label: '海滩夜景.png', materialType: 'image', nodeKind: 'import', selectedTool: 'import', status: 'ready', mediaUrl: `${origin}/assets/beach.png`, mimeType: 'image/png', sizeBytes: pngB.length, mediaAssets: [{ type: 'image', url: `${origin}/assets/beach.png`, mimeType: 'image/png', sizeBytes: pngB.length }], params: {} } },
+        { id: 'txt-canvas', type: 'material', position: { x: 860, y: 210 }, data: { label: '画布未连线文案', materialType: 'text', nodeKind: 'import', selectedTool: 'text-editor', status: 'ready', content: '补充镜头运动与逆光氛围。', params: {} } },
+        { id: 'img-downstream', type: 'material', position: { x: 860, y: 420 }, data: { label: '下游成环图', materialType: 'image', nodeKind: 'generate', selectedTool: 'text-to-image', status: 'empty', params: { model: 'gpt-image-2.5', operation: 'text_to_image' } } },
+        {
+          id: 'chat-target',
+          type: 'material',
+          position: { x: 390, y: 120 },
+          data: {
+            label: '多模态目标',
+            materialType: 'text',
+            nodeKind: 'generate',
+            selectedTool: 'text-to-text',
+            status: 'empty',
+            prompt: '',
+            inputBindingVersion: 1,
+            params: { model: 'gemini-3.8-flash', operation: 'chat' },
+            slotBindings: {
+              image: [
+                { edgeId: 'e-hero', sourceNodeId: 'img-hero', role: 'reference', pinned: true, ordinal: 0 },
+                { edgeId: 'e-wait', sourceNodeId: 'img-wait', role: 'reference', pinned: true, ordinal: 1 },
+              ],
+              audio: [{ edgeId: 'e-bgm', sourceNodeId: 'aud-bgm', role: 'reference', pinned: true, ordinal: 0 }],
+              prompt: [{ edgeId: 'e-script', sourceNodeId: 'txt-script', role: 'prompt', pinned: true, use: 'active' }],
+            },
           },
         },
-      },
-      {
-        id: 'empty-img',
-        type: 'material',
-        position: { x: 390, y: 470 },
-        data: {
-          label: '空生图节点',
-          materialType: 'image',
-          nodeKind: 'generate',
-          selectedTool: 'text-to-image',
-          status: 'empty',
-          prompt: '',
-          inputBindingVersion: 1,
-          params: { model: 'gpt-image-2.5', operation: 'text_to_image' },
-          slotBindings: {},
+        {
+          id: 'empty-img',
+          type: 'material',
+          position: { x: 390, y: 470 },
+          data: {
+            label: '空生图节点',
+            materialType: 'image',
+            nodeKind: 'generate',
+            selectedTool: 'text-to-image',
+            status: 'empty',
+            prompt: '',
+            inputBindingVersion: 1,
+            params: { model: 'gpt-image-2.5', operation: 'text_to_image' },
+            slotBindings: {},
+          },
         },
-      },
-    ],
-    edges: [
-      { id: 'e-hero', source: 'img-hero', target: 'chat-target', sourceHandle: 'out', targetHandle: 'in', type: 'animated' },
-      { id: 'e-wait', source: 'img-wait', target: 'chat-target', sourceHandle: 'out', targetHandle: 'in', type: 'animated' },
-      { id: 'e-bgm', source: 'aud-bgm', target: 'chat-target', sourceHandle: 'out', targetHandle: 'in', type: 'animated' },
-      { id: 'e-script', source: 'txt-script', target: 'chat-target', sourceHandle: 'out', targetHandle: 'in', type: 'animated' },
-      { id: 'e-cycle', source: 'chat-target', target: 'img-downstream', sourceHandle: 'out', targetHandle: 'in', type: 'animated' },
-    ],
-  });
+      ],
+      edges: [
+        { id: 'e-hero', source: 'img-hero', target: 'chat-target', sourceHandle: 'out', targetHandle: 'in', type: 'animated' },
+        { id: 'e-wait', source: 'img-wait', target: 'chat-target', sourceHandle: 'out', targetHandle: 'in', type: 'animated' },
+        { id: 'e-bgm', source: 'aud-bgm', target: 'chat-target', sourceHandle: 'out', targetHandle: 'in', type: 'animated' },
+        { id: 'e-script', source: 'txt-script', target: 'chat-target', sourceHandle: 'out', targetHandle: 'in', type: 'animated' },
+        { id: 'e-cycle', source: 'chat-target', target: 'img-downstream', sourceHandle: 'out', targetHandle: 'in', type: 'animated' },
+      ],
+    });
+  }
+  await seedRichWorkspace('rich-light', 'Mention UX Rich Light');
+  await seedRichWorkspace('rich-dark', 'Mention UX Rich Dark');
+  await seedRichWorkspace('rich', 'Mention UX Rich Wire');
 
   // Scenario 2: single-node blank canvas
   const blankWs = (await api('/api/workspaces', 'POST', { name: 'Mention Blank' })).workspace.id;
@@ -296,7 +302,7 @@ async function driveBrowser(config) {
       // === 1. Light & Dark theme multimodal mention flow + contrast + caret preservation ===
       for (const theme of ['light', 'dark']) {
         await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 820, deviceScaleFactor: 2, mobile: false });
-        await page.goto(`${cfg.origin}/?scenario=rich&theme=${theme}`);
+        await page.goto(`${cfg.origin}/?scenario=rich-${theme}&theme=${theme}`);
         const node = '.react-flow__node[data-id="chat-target"]';
         const editor = `${node} .wf-prompt-token-editor`;
         await page.waitForSelector(`loc=css:${node}`);

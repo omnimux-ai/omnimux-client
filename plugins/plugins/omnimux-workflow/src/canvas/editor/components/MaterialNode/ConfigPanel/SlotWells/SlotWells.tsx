@@ -8,9 +8,8 @@
  *   - named → 各具名卡槽并列（角色图 / 音频驱动等）。
  *
  * 视觉规格（对齐图 2）：
- *   - 空态与添加卡槽为 44px × 44px 大方圆角虚线加号框，圆角 10px，居中清爽 Plus(size=20) 图标；
- *   - 有独立用途的卡槽显示角色；
- *   - 填入素材后展示完整圆角大方块预览，悬浮显示小叉号 ✕ 卸装填。
+ *   - 空态与添加卡槽为 56px × 56px 大方圆角虚线加号框，圆角 10px，居中清爽 Plus(size=20) 图标；
+ *   - 有独立用途的卡槽显示角色；已填且有效媒体左上角显示圆形从左往右序号角标，支持悬浮操作与退格删。
  */
 
 import React, { memo, useCallback, useRef, useState } from 'react';
@@ -387,8 +386,19 @@ const SlotWells: React.FC<SlotWellsProps> = (props) => {
   const optionalAvailable = available.filter(({ spec, occupied }) => !(spec.min > 0 && occupied < spec.min));
   const displayOrder = new Map(props.records?.map(({ slot, occupant }, index) => [slot.slot + ':' + occupant.edgeId, index]));
   const upstreamOrder = new Map(props.upstreams.map(({ edgeId }, index) => [edgeId, index]));
-  const orderOf = ({ spec, occupant }: WellModel) => displayOrder.get(spec.slot + ':' + occupant?.edgeId)
-    ?? occupant?.ordinal ?? upstreamOrder.get(occupant?.edgeId) ?? 0;
+  const slotRank = new Map(layout.slots.map((spec, index) => [spec.slot, index]));
+  const orderOf = ({ spec, occupant }: WellModel): readonly [number, number] => {
+    const explicit = displayOrder.get(spec.slot + ':' + occupant?.edgeId);
+    if (explicit !== undefined) return [0, explicit];
+    const rank = slotRank.get(spec.slot) ?? Number.MAX_SAFE_INTEGER;
+    const ord = occupant?.ordinal ?? upstreamOrder.get(occupant?.edgeId) ?? 0;
+    return [rank + 1, ord];
+  };
+  const compareReferenceCards = (first: WellModel, second: WellModel): number => {
+    const [r1, o1] = orderOf(first);
+    const [r2, o2] = orderOf(second);
+    return r1 !== r2 ? r1 - r2 : o1 - o2;
+  };
   const mediaReferenceCards = references.flatMap(({ spec, models }) => {
     if (!isOrderedImageReferenceSlot(spec)) return models;
     const first = models[0];
@@ -400,7 +410,7 @@ const SlotWells: React.FC<SlotWellsProps> = (props) => {
     }));
   });
   const referenceCards = [...mediaReferenceCards, ...promptWellModels]
-    .sort((first, second) => orderOf(first) - orderOf(second));
+    .sort(compareReferenceCards);
   return (
     <div className="wf-slot-wells wf-slot-wells--strip" data-testid="wf-slot-wells" data-preset="strip">
       {referenceCards.map(renderWell)}
