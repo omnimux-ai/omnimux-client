@@ -64,11 +64,24 @@ export const SECRET_VALUE_PATTERN =
 const PUBLIC_SIGNED_MEDIA_CDN_HOST_RE =
   /(?:^|\.)(?:tiktokcdn(?:-[a-z0-9]+)?\.com|ibyteimg\.com|byteimg\.com|douyinpic\.com|muscdn\.com)$/i
 
+const SIGNING_EXPIRES_RE = /^\d{9,13}$/
+const SIGNING_SIGNATURE_RE = /^[A-Za-z0-9+/=%_-]{8,128}$/
+const BENIGN_CDN_REFRESH_TOKEN_RE = /^[A-Za-z0-9_-]{6,64}$/
+
+function hasUnsafeWhitespaceOrControl(text) {
+  if (/\s/.test(text)) return true
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i)
+    if (code < 0x20 || code === 0x7f) return true
+  }
+  return false
+}
+
 function maskBenignSignedPublicMediaUrls(text) {
   if (typeof text !== 'string' || !text.includes('https://') || !/refresh_token/i.test(text)) {
     return text
   }
-  return text.replace(/https:\/\/[^/\s"'`<>\\@]+\/[^\s"'`<>\\]*/gi, (candidate) => {
+  return text.replace(/https:\/\/[^/\s"'`<>\\@,;)\]]+\/[^\s"'`<>\\,;)\]]*/gi, (candidate) => {
     try {
       const parsed = new URL(candidate)
       if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return candidate
@@ -77,7 +90,8 @@ function maskBenignSignedPublicMediaUrls(text) {
       let hasRefreshToken = false
       for (const [key, val] of parsed.searchParams.entries()) {
         const lower = key.toLowerCase()
-        if ((lower === 'x-signature' || lower === 'x-expires') && val.length > 0) hasSigningParam = true
+        if (lower === 'x-expires' && SIGNING_EXPIRES_RE.test(val)) hasSigningParam = true
+        if (lower === 'x-signature' && SIGNING_SIGNATURE_RE.test(val)) hasSigningParam = true
         if (lower === 'refresh_token') hasRefreshToken = true
       }
       if (!hasSigningParam || !hasRefreshToken) return candidate
@@ -88,10 +102,14 @@ function maskBenignSignedPublicMediaUrls(text) {
       const hIdx = queryAndHash.indexOf('#')
       const rawQuery = hIdx === -1 ? queryAndHash : queryAndHash.slice(0, hIdx)
       const rawHash = hIdx === -1 ? '' : queryAndHash.slice(hIdx)
-      // Only neutralize query `refresh_token` on allowlisted signed CDN image/video URLs so sibling secrets stay blocked.
+      // Only neutralize benign CDN cache `refresh_token` values on allowlisted signed URLs so smuggled secrets fail.
       const maskedQuery = rawQuery.replace(
         /(^|&)(refresh_token)=([^&]*)/gi,
-        (_, sep, key) => `${sep}${key}=[REDACTED]`,
+        (full, sep, key, val) => (
+          BENIGN_CDN_REFRESH_TOKEN_RE.test(val) && !/^sk-/i.test(val) && !SECRET_VALUE_PATTERN.test(val)
+            ? `${sep}${key}=[REDACTED]`
+            : full
+        ),
       )
       return `${head}${maskedQuery}${rawHash}`
     } catch {
@@ -103,7 +121,14 @@ function maskBenignSignedPublicMediaUrls(text) {
 export function sanitizeSafeHttpUrl(value, { maxLength = 2048 } = {}) {
   if (value === null || value === undefined || value === '') return null
   const trimmed = typeof value === 'string' ? value.trim() : ''
-  if (!trimmed || trimmed.length > maxLength || !/^https?:\/\//i.test(trimmed)) return null
+  if (!trimmed || trimmed.length > maxLength || hasUnsafeWhitespaceOrControl(trimmed)) return null
+  try {
+    const parsed = new URL(trimmed)
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) return null
+    if (parsed.username || parsed.password) return null
+  } catch {
+    return null
+  }
   if (containsLeakedSecret(trimmed)) return null
   return trimmed
 }

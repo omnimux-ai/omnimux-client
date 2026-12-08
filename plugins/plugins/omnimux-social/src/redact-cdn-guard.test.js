@@ -9,7 +9,7 @@ import { createAnalyticsStore } from './analytics/store.js'
 import { createSocialDispatcher } from './dispatcher.js'
 import { createConfigStore } from './engine/config-store.js'
 import { createHttpHandler, sendJson } from './http-routes.js'
-import { containsLeakedSecret } from './redact.js'
+import { containsLeakedSecret, sanitizeSafeHttpUrl } from './redact.js'
 
 const dirs = []
 async function makeDir() {
@@ -190,5 +190,52 @@ describe('Signed public media CDN redaction guard & read-time sanitization', () 
     assert.equal(warnings.length, 1)
     assert.equal(warnings[0].meta.route, 'GET /accounts')
     assert.equal(JSON.stringify(warnings).includes('super_secret_token_9999'), false)
+  })
+
+  it('rejects refresh_token credential smuggling, %26/delimiter bypasses, invalid signing params, and malformed URLs while preserving realistic 8-char signed TikTok avatars', () => {
+    const realisticTikTokAvatar =
+      'https://p16-common-sign.tiktokcdn-us.com/tos-useast8-avt-0068-tx2/9036d7720bad7a11149e4f1a88bfafb5~tplv-tiktokx-cropcenter:100:100.jpeg?dr=14579&refresh_token=a1b2c3d4&x-expires=1796799999&x-signature=AbCdEfGhIjKlMnOpQrStUvWxYz%3D%3D&idc=useast8'
+    assert.equal(containsLeakedSecret(realisticTikTokAvatar), false)
+    assert.equal(sanitizeSafeHttpUrl(realisticTikTokAvatar), realisticTikTokAvatar)
+
+    // Smuggling real credentials inside or alongside refresh_token MUST still be blocked
+    const syntheticApiToken = ['sk', '0000aaaa1111bbbb2222cccc'].join('-')
+    assert.equal(
+      containsLeakedSecret({ avatarUrl: `https://p16-sign-va.tiktokcdn.com/a.jpg?x-expires=1799999999&refresh_token=${syntheticApiToken}` }),
+      true,
+    )
+    assert.equal(
+      containsLeakedSecret({ avatarUrl: 'https://p16-sign-va.tiktokcdn.com/a.jpg?x-expires=1799999999&refresh_token=abc%26access_token=secret123' }),
+      true,
+    )
+    assert.equal(
+      containsLeakedSecret('https://p16-sign-va.tiktokcdn.com/a.jpg?x-expires=1799999999&refresh_token=abc%26refresh_token=REAL_SECRET'),
+      true,
+    )
+    assert.equal(
+      containsLeakedSecret({ msg: 'failed url=https://p16-sign-va.tiktokcdn.com/a.jpg?x-expires=1799999999&refresh_token=abcdef12,password=secret123' }),
+      true,
+    )
+    assert.equal(
+      containsLeakedSecret({ msg: 'failed url=https://p16-sign-va.tiktokcdn.com/a.jpg?x-expires=1799999999&refresh_token=abcdef12;access_token=secret123' }),
+      true,
+    )
+    assert.equal(
+      containsLeakedSecret({ msg: '(https://p16-sign-va.tiktokcdn.com/a.jpg?x-expires=1799999999&refresh_token=abcdef12)password=secret123' }),
+      true,
+    )
+    assert.equal(
+      containsLeakedSecret({ msg: '[https://p16-sign-va.tiktokcdn.com/a.jpg?x-expires=1799999999&refresh_token=abcdef12]password=secret123' }),
+      true,
+    )
+    assert.equal(
+      containsLeakedSecret('https://p16-sign-va.tiktokcdn.com/a.jpg?x-expires=foo&refresh_token=REAL_SECRET_TOKEN'),
+      true,
+    )
+
+    // URL syntax and control-char rejections
+    assert.equal(sanitizeSafeHttpUrl('https://'), null)
+    assert.equal(sanitizeSafeHttpUrl('https://example.com/a.jpg\nSet-Cookie: a=b'), null)
+    assert.equal(sanitizeSafeHttpUrl('https://u:p@example.com/a.jpg'), null)
   })
 })

@@ -863,6 +863,7 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       assert.ok(host.textContent.includes(zh.statusRunning), 'header badge must reflect live runtime even if /accounts fails')
       assert.equal(host.textContent.includes(zh.statusWaitingInit), false)
       assert.equal(host.textContent.includes(zh.serviceOfflineTitle), false)
+      assert.equal(host.textContent.includes(zh.emptyAccountsTitle), false, 'must not render empty accounts CTA when /accounts failed')
       assert.ok(host.textContent.includes('Refused to emit secret material'))
 
       failMode = 'overview500'
