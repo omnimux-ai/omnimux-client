@@ -37,9 +37,9 @@
 4. `plugins/plugins/omnimux-workflow/src/client/styles.js`：
    - `.omnimux-workflow-library-page` 启用 `container-type: inline-size; container-name: workflow-library;`；筛选栏折行规则切换为 `@container workflow-library (max-width: 720px)`，小尺寸内边距与窄网格规则切换为 `@container workflow-library (max-width: 580px)`；保证 `min-width: 0` 与 `flex-shrink: 0` 防二级 tab 文字截断。
 5. `plugins/plugins/omnimux-assets/src/client/styles.js`：
-   - `.omnimux-assets-stage` 启用 `container-type: inline-size; container-name: assets-stage;`；在 `@container assets-stage (max-width: 680px)` 下令工具栏与 `.omnimux-assets-tools-cluster` / 搜索框折行自适应并在 `480px` 以下网格保持合理列宽与零水平溢出，同时保留既有 `.omx-stage-sticky` / `.omx-stage-scroll` 与 `assets-list` 表格容器规则。
+   - `.omnimux-assets-stage` 启用 `container-type: inline-size; container-name: assets-stage;`；在 `@container assets-stage (max-width: 680px)` 下令工具栏与 `.omnimux-assets-tools-cluster` / 搜索框折行自适应，并在 `@container assets-stage (max-width: 580px)` 下收紧内边距、网格列保持合理宽度与零水平溢出，同时保留既有 `.omx-stage-sticky` / `.omx-stage-scroll` 与 `assets-list` 表格容器规则。
 6. `plugins/plugins/omnimux-inspiration/src/client/styles.js` 与 `plugins/plugins/omnimux-inspiration/src/client/rival-styles.js`：
-   - `.omnimux-inspiration-stage` 启用 `container-type: inline-size; container-name: inspiration-stage;`；骨架屏列数与阶段工具栏（非弹出层组件）的响应式规则切换为 `@container inspiration-stage (...)`；账号监控两栏 `.omnimux-rival-layout` 在 `@container inspiration-stage (max-width: 640px)` 收敛为单栏并在 `540px` 内适度隐藏次要控件、放开工具栏窄屏换行的同时维持下拉浮层 `overflow: visible !important`。
+   - `.omnimux-inspiration-stage` 启用 `container-type: inline-size; container-name: inspiration-stage;`；骨架屏列数与阶段工具栏（非弹出层组件）的响应式规则切换为 `@container inspiration-stage (...)`（列表 `max-width: 780px` / `560px`、工具栏 `max-width: 760px`）；账号监控两栏 `.omnimux-rival-layout` 在 `@container inspiration-stage (max-width: 620px)` 收敛为单栏并在 `@container inspiration-stage (max-width: 760px)` 隐藏次要跳栏控件、放开工具栏窄屏换行的同时维持下拉浮层 `overflow: visible !important`。
    - `omnimux-clip` 已采用 `container: clip-stage / inline-size`，本任务不改产品样式，仅验证既有与窄栏回归用例。
 
 ## 假设
@@ -98,11 +98,19 @@
 - 撤回后失败：暂时将 `plugins/plugins/omnimux-workflow/src/client/styles.js` 的 `@container workflow-library` 回退为 `@media (max-width: 820px / 720px)` 后执行 `node --test plugins/plugins/omnimux-workflow/src/client/narrow-split-layout.e2e.test.js`，`dark` 与 `light` 两条测试均断言 `rightWrappedBelowTabs === true` 失败（实际 `false !== true`，位于 `narrow-split-layout.e2e.test.js:141:12`）。
 - 恢复后通过：恢复 `@container workflow-library` 规则后执行同一命令，`2/2` 用例通过（退出码 0）。
 
-### P1 资产库与灵感社区窄分屏容器查询（工具栏自适应、多 Tab 完整、下拉防裁切与单栏监控）
+### P1 资产库窄分屏容器查询（Toolbar 折行、四项一级 Tab 零裁切与窄网格）
 
-- 输入范围：在 `1600px` 视口、`dark` 与 `light` 双主题下分别渲染 `460px/480px`（窄分栏）与 `1100px`（宽全屏）的 `.omnimux-assets-stage` 与 `.omnimux-inspiration-stage`（真实 `ASSETS_CSS` / `INSPIRATION_CSS` + `RIVAL_CSS` + `dsh-ui-kit` 编译样式）。
-- 性质：窄分栏下工具栏自适应换行、`4` 个一级资产页签零裁切、搜索框与集群零水平溢出、灵感骨架屏缩为 `2` 列且 `.omnimux-rival-layout` 收敛为单栏，同时保留工具栏 `overflow: visible` 使下拉菜单完整溢出不被裁切。
+- 输入范围：在 `1600px` 视口、`dark` 与 `light` 双主题下分别渲染 `460px`（窄分栏）与 `1100px`（宽全屏）的 `.omnimux-assets-stage`（真实 `ASSETS_CSS` 与 `dsh-ui-kit` 编译样式），包含 `本地` / `公共` / `产品库` / `AI生成` 四项一级页签与搜索集群。
+- 性质：窄分栏下工具栏自适应换行、`4` 个一级资产页签零裁切、搜索框与集群零水平溢出、sticky 吸顶生效且卡片维持 `>= 2` 列；`1100px` 仍为单行工具栏。
+- 属性用例：`plugins/plugins/omnimux-assets/src/client/narrow-split-layout.e2e.test.js`
+- 撤回后失败：暂时将 `plugins/plugins/omnimux-assets/src/client/styles.js` 的 `@container assets-stage` 回退为视口 `@media (max-width: 820px / 720px)` 后执行 `node --test plugins/plugins/omnimux-assets/src/client/narrow-split-layout.e2e.test.js`，`dark` 与 `light` 两条测试均在 `narrow-split-layout.e2e.test.js:139:12` 断言 `narrowToolbarWrapped` 失败（`false !== true`）。
+- 恢复后通过：恢复 `@container assets-stage` 规则后执行同一命令，全部 `2/2` 用例通过（退出码 0）。
+
+### P1 灵感社区窄分屏容器查询（工具栏自适应、下拉防裁切与单栏监控）
+
+- 输入范围：在 `1600px` 视口、`dark` 与 `light` 双主题下分别渲染 `480px`（窄分栏）与 `1100px`（宽全屏）的 `.omnimux-inspiration-stage`（真实 `INSPIRATION_CSS` + `RIVAL_CSS` + `dsh-ui-kit` 编译样式）。
+- 性质：窄分栏下工具栏自适应换行、页签零裁切、零水平溢出、骨架屏缩为 `2` 列且 `.omnimux-rival-layout` 收敛为单栏，同时保留工具栏 `overflow: visible` 使下拉菜单完整溢出不被裁切。
 - 属性用例：`plugins/plugins/omnimux-inspiration/src/client/narrow-split-layout.e2e.test.js`
-- 撤回后失败：暂时将 `omnimux-assets/src/client/styles.js` 与 `omnimux-inspiration/src/client/styles.js` / `rival-styles.js` 的 `@container` 规则回退为视口 `@media` 后执行 `node --test plugins/plugins/omnimux-assets/src/client/narrow-split-layout.e2e.test.js plugins/plugins/omnimux-inspiration/src/client/narrow-split-layout.e2e.test.js`，资产库 `dark/light` 两条均在 `narrow-split-layout.e2e.test.js:139:12` 断言 `narrowToolbarWrapped` 失败（`false !== true`），灵感社区 `dark/light` 两条均在 `narrow-split-layout.e2e.test.js:148:12` 断言 `narrowOverflowX` 失败（`true !== false`）。
-- 恢复后通过：恢复全部 `@container` 规则后执行同一命令，资产库 `2/2` 与灵感社区 `2/2` 用例全部通过（退出码 0）。
+- 撤回后失败：暂时将 `plugins/plugins/omnimux-inspiration/src/client/styles.js` 与 `rival-styles.js` 的 `@container inspiration-stage` 回退为视口 `@media` 后执行 `node --test plugins/plugins/omnimux-inspiration/src/client/narrow-split-layout.e2e.test.js`，`dark` 与 `light` 两条均在 `narrow-split-layout.e2e.test.js:148:12` 断言 `narrowOverflowX` 失败（`true !== false`）。
+- 恢复后通过：恢复全部 `@container inspiration-stage` 规则后执行同一命令，全部 `2/2` 用例通过（退出码 0）。
 
