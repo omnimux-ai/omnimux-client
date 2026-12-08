@@ -56,6 +56,8 @@ plugins/    产品插件；仓库根单一 pnpm workspace；含共享包（如 p
 
 报告只写真正跑过的命令与真实输出；CI 负责全量矩阵。
 
+- **禁止沿袭同会话前序大任务的验证模板惯性超配**：普通 `plugins/` 或单点 UI 改动只跑对应插件构建/单测/静态门禁、HTML 演示及与改动直接相关的定向浏览器或单条 E2E 验证，不得默认触发本地打包（`dist:mac` / `dist:mac-smoke`）、跨里程碑打包验收套件（如 `run-packaged-bots-acceptance`）或全量无关桌面单测；仅当改动触及打包/发版链路，或工单明确标记「必验桌面交互」且要求 [桌面验收证据](app/docs/desktop-acceptance.md) 回执时，才执行本地打包与打包验收。
+
 ### 一坑一测试
 
 `fix` 类改动修改产品源码或运行脚本时，逐缺陷提交[回归验证记录](docs/fix-regression-evidence.md)，并在 PR 验收区链接记录和摘要结果。[一坑一测试门禁](plugins/scripts/verify-fix-regression-test.mjs)核对本次记录和所引用的测试文件，评审核实实际证据。
