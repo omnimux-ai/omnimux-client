@@ -79,7 +79,7 @@
       "id": "audioGenerate",
       "seam": "audioGenerate",
       "status": "live",
-      "operations": ["text_to_speech", "voice_clone", "text_to_music"],
+      "operations": ["text_to_speech", "voice_clone", "text_to_music", "sound_effect_generation"],
       "outputTypes": ["audio"],
       "logicalFields": ["prompt", "input", "model", "voice", "style", "instrumental", "speed", "speech", "audio", "references", "audioTrack", "duration", "format", "response_format", "title", "tags", "prompt_text", "prompt_simple", "emo_control_method", "emo_happy", "emo_sad", "emo_angry"],
       "vendorFields": ["model", "prompt", "input", "voice", "speed", "response_format", "format", "duration", "image", "images", "references", "audioTrack", "metadata", "title", "tags", "style", "instrumental", "prompt_text", "prompt_simple", "emo_control_method", "emo_happy", "emo_sad", "emo_angry"],
@@ -93,12 +93,16 @@
           "allow": ["model", "prompt", "title", "tags", "style", "instrumental", "duration"],
           "require": ["prompt"]
         },
+        "sound_effect_generation": {
+          "allow": ["model", "prompt"],
+          "require": ["prompt"]
+        },
         "voice_clone": {
           "allow": ["model", "prompt_text", "prompt_simple", "emo_control_method", "emo_happy", "emo_sad", "emo_angry"],
           "require": ["prompt_text", "prompt_simple", "emo_control_method"]
         }
       },
-      "notes": "同步语音使用 input/voice/speed/response_format；音乐保留异步任务载荷；声音克隆（indextts-2）使用 prompt_text/prompt_simple/emo_control_method 走 AutoDL 任务通道 tasks/autodl（Issue #3063）"
+      "notes": "同步语音使用 input/voice/speed/response_format；音乐与音效保留异步任务载荷；声音克隆（indextts-2）使用 prompt_text/prompt_simple/emo_control_method 走 AutoDL 任务通道 tasks/autodl（Issue #3063）"
     },
     {
       "id": "speechToText",

@@ -29,6 +29,15 @@
       "notes": "document 输入；画布 document 消费不在 H1"
     },
     {
+      "id": "judgment",
+      "label": "结构化判定",
+      "labelEn": "Structured judgment",
+      "group": "text",
+      "defaultOutputType": "text",
+      "promptPolicy": "required",
+      "notes": "TypeSafe System One 结构化判定，非聊天流式接口；无 textComplete 适配器"
+    },
+    {
       "id": "text_to_image",
       "label": "文生图",
       "labelEn": "Text to image",
@@ -162,6 +171,14 @@
       "id": "text_to_music",
       "label": "音乐创作",
       "labelEn": "Music generation",
+      "group": "audio",
+      "defaultOutputType": "audio",
+      "promptPolicy": "required"
+    },
+    {
+      "id": "sound_effect_generation",
+      "label": "音效生成",
+      "labelEn": "Sound effect",
       "group": "audio",
       "defaultOutputType": "audio",
       "promptPolicy": "required"

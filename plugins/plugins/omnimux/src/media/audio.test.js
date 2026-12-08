@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { normalizePricingPayload } from '../catalog/cloud/snapshot.js'
+import { guardSubmit } from '../catalog/contract/submit-guard/index.js'
+import { getRuntimeContractIndex } from '../catalog/runtime-index.js'
 import {
   executeOmnimuxAudio,
   readOmnimuxAudioConfig,
 } from './audio.js'
 import { parseMediaConfig, resolveMediaRoute } from './route.js'
-import { mapOmnimuxInput } from './vendors/omnimux.js'
+import { mapOmnimuxInput, taskPathFor } from './vendors/omnimux.js'
 
 describe('omnimux audio helpers', () => {
   it('defaults to Suno on the openai-media row', () => {
@@ -62,5 +64,65 @@ describe('omnimux audio helpers', () => {
     })
     assert.equal(input.prompt, 'a piano melody')
     assert.deepEqual(input.metadata, { style: 'minimal' })
+  })
+
+  it('routes suno-sounds sound_effect_generation to video/generations with stripped vendorPayload', () => {
+    const { snapshot, issues } = normalizePricingPayload({
+      data: [
+        {
+          model_name: 'suno-sounds',
+          display_name: 'Suno Sounds',
+          quota_type: 2,
+          model_price: 0.01,
+          enable_groups: ['default'],
+          contract: {
+            model_id: 'suno-sounds',
+            schemaVersion: '2.0',
+            contractVersion: 'fixture-suno-sounds',
+            execution_status: 'live',
+            family: 'audio',
+            status: 'documented',
+            operation_ids: ['sound_effect_generation'],
+            operations: [
+              {
+                id: 'sound_effect_generation',
+                executable: true,
+                inputs: [{ slot: 'prompt', type: 'text', required: true }],
+                parameters: [],
+                output: { type: 'audio', formats: ['mp3'] },
+              },
+            ],
+            audio_kind: 'sound_effect',
+            input_formats: ['text'],
+            output_formats: ['mp3'],
+          },
+        },
+      ],
+      group_ratio: { default: 1 },
+      usable_group: { default: 'Default' },
+    })
+    assert.deepEqual(issues, [])
+
+    assert.equal(taskPathFor('audio', 'suno-sounds'), 'video/generations')
+    const { index } = getRuntimeContractIndex({ snapshot })
+    const plan = guardSubmit(
+      {
+        prompt: 'thunderclap',
+        model: 'suno-sounds',
+        operation: 'sound_effect_generation',
+        assets: [],
+      },
+      { seam: 'audioGenerate', capability: 'audio', outputType: 'audio', snapshot, index },
+    )
+    assert.equal(plan.ok, true)
+    assert.deepEqual(plan.vendorPayload, { prompt: 'thunderclap' })
+
+    const mapped = mapOmnimuxInput('audio', {
+      prompt: 'thunderclap',
+      model: 'suno-sounds',
+      operation: 'sound_effect_generation',
+      guardPlan: plan,
+    })
+    assert.deepEqual(mapped, { prompt: 'thunderclap' })
   })
 })
