@@ -290,21 +290,30 @@ export function AccountCard({
     >
       <div className="omnimux-social-acc-head">
         <div className="omnimux-social-acc-identity">
-          {onToggleSelect && (
-            <SelectionCheckbox
-              checked={selected}
-              label={`${t('selectAccount')} ${account.handle}`}
-              dataProps={{ 'data-account-check': account.id }}
-              onToggle={(shiftKey) => onToggleSelect(account, shiftKey)}
-            />
-          )}
-          <PlatformGlyph platform={account.platform} size={15} />
-          <span
+          <span className="omnimux-social-acc-lead" data-selectable={onToggleSelect ? 'true' : undefined}>
+            <span className="omnimux-social-acc-lead-glyph" aria-hidden="true">
+              <PlatformGlyph platform={account.platform} size={15} />
+            </span>
+            {onToggleSelect && (
+              <span className="omnimux-social-acc-lead-check">
+                <SelectionCheckbox
+                  checked={selected}
+                  label={`${t('selectAccount')} ${account.handle}`}
+                  dataProps={{ 'data-account-check': account.id }}
+                  onToggle={(shiftKey) => onToggleSelect(account, shiftKey)}
+                />
+              </span>
+            )}
+          </span>
+          <Button
+            variant="ghost"
+            size="xs"
+            staticScale
             className="omnimux-social-acc-handle"
             title={hasDistinctDisplayName ? account.displayName : account.handle}
           >
             {hasDistinctDisplayName ? account.displayName : account.handle}
-          </span>
+          </Button>
           {hasDistinctDisplayName && (
             <span className="omnimux-social-acc-meta-val omnimux-social-acc-meta-val-muted" title={account.handle}>
               {account.handle}
@@ -416,13 +425,6 @@ export function AccountCard({
         onKeyDown={stopNestedKey}
       >
         <div className="omnimux-social-acc-actions">
-          <Button
-            variant="ghost"
-            size="xs"
-            onClick={() => onSelect(account)}
-          >
-            {t('inspectAction')}
-          </Button>
           <span className="omnimux-social-acc-launch-wrap">
             <Button
               variant="secondary"

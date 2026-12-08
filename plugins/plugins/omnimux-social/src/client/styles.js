@@ -1615,15 +1615,100 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   min-width: 0;
   flex: 1;
 }
-.omnimux-social-acc-handle {
+.omnimux-social-acc-lead {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.omnimux-social-acc-lead-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 1;
+  transition: opacity 120ms ease;
+}
+.omnimux-social-acc-lead-check {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+.omnimux-social-acc-lead-check .omnimux-social-checkbox {
+  position: relative;
+}
+.omnimux-social-acc-lead-check .omnimux-social-checkbox::before {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+.omnimux-social-acc-card:hover .omnimux-social-acc-lead[data-selectable="true"] .omnimux-social-acc-lead-check,
+.omnimux-social-acc-card:has(:focus-visible) .omnimux-social-acc-lead[data-selectable="true"] .omnimux-social-acc-lead-check,
+.omnimux-social-acc-card[data-selected="true"] .omnimux-social-acc-lead[data-selectable="true"] .omnimux-social-acc-lead-check,
+.omnimux-social-card-grid[data-selecting="true"] .omnimux-social-acc-lead[data-selectable="true"] .omnimux-social-acc-lead-check {
+  opacity: 1;
+  pointer-events: auto;
+}
+.omnimux-social-acc-card:hover .omnimux-social-acc-lead[data-selectable="true"] .omnimux-social-acc-lead-glyph,
+.omnimux-social-acc-card:has(:focus-visible) .omnimux-social-acc-lead[data-selectable="true"] .omnimux-social-acc-lead-glyph,
+.omnimux-social-acc-card[data-selected="true"] .omnimux-social-acc-lead[data-selectable="true"] .omnimux-social-acc-lead-glyph,
+.omnimux-social-card-grid[data-selecting="true"] .omnimux-social-acc-lead[data-selectable="true"] .omnimux-social-acc-lead-glyph {
+  opacity: 0;
+  pointer-events: none;
+}
+@media (hover: none) {
+  .omnimux-social-acc-lead[data-selectable="true"] .omnimux-social-acc-lead-check {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .omnimux-social-acc-lead[data-selectable="true"] .omnimux-social-acc-lead-glyph {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+.omnimux-social-stage .omnimux-social-acc-handle,
+.omnimux-social-stage .omnimux-social-acc-handle:hover:not(:disabled):not([aria-disabled="true"]),
+.omnimux-social-stage .omnimux-social-acc-handle:active:not(:disabled):not([aria-disabled="true"]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex: 1 1 auto;
+  min-width: 56px;
+  width: auto;
+  height: auto;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: var(--dsw-radius-xs);
+  background: transparent;
+  box-shadow: none;
+  font-family: inherit;
   font-size: 14px;
   font-weight: 600;
+  line-height: 20px;
   color: var(--dsw-alias-label-primary);
+  text-align: left;
+  cursor: pointer;
+}
+.omnimux-social-stage .omnimux-social-acc-handle > span {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  flex: 1 1 auto;
-  min-width: 56px;
+}
+.omnimux-social-stage .omnimux-social-acc-handle:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary));
+  outline-offset: 2px;
+  border-radius: var(--dsw-radius-xs);
 }
 .omnimux-social-acc-identity .omnimux-social-muted-tag {
   flex-shrink: 0;
@@ -1669,6 +1754,8 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 16px;
+  height: 16px;
   flex-shrink: 0;
 }
 .omnimux-social-acc-meta-val {
@@ -1693,12 +1780,20 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
 .omnimux-social-acc-copy {
   margin-left: auto;
   flex-shrink: 0;
-  opacity: 0.72;
+  opacity: 0;
+  pointer-events: none;
   transition: opacity 120ms ease;
 }
 .omnimux-social-acc-card:hover .omnimux-social-acc-copy,
-.omnimux-social-acc-card:focus-within .omnimux-social-acc-copy {
+.omnimux-social-acc-card:has(:focus-visible) .omnimux-social-acc-copy {
   opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .omnimux-social-acc-copy {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 .omnimux-social-acc-foot {
   margin-top: auto;
