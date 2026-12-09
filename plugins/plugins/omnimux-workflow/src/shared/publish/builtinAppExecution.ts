@@ -90,11 +90,15 @@ export function isValidAppWorkspaceId(workspaceId: unknown): workspaceId is stri
  * keeps disk layout 100% aligned with security regexes without relaxing them.
  */
 export function toExecutionWorkspaceId(rawWorkspaceId: string): string {
-  if (STORAGE_WORKSPACE_ID_RE.test(rawWorkspaceId)) return rawWorkspaceId;
-  const converted = rawWorkspaceId.startsWith('ws-')
-    ? `ws_${rawWorkspaceId.slice(3)}`
-    : `ws_${rawWorkspaceId}`;
-  if (!STORAGE_WORKSPACE_ID_RE.test(converted)) {
+  const trimmed = String(rawWorkspaceId || '').trim();
+  if (!trimmed || trimmed === 'ws_' || trimmed === 'ws-') {
+    throw new AppExecutionInputError('invalid-workspace-id', '工作区标识格式无效');
+  }
+  if (STORAGE_WORKSPACE_ID_RE.test(trimmed)) return trimmed;
+  const converted = trimmed.startsWith('ws-')
+    ? `ws_${trimmed.slice(3)}`
+    : `ws_${trimmed}`;
+  if (!STORAGE_WORKSPACE_ID_RE.test(converted) || converted === 'ws_') {
     throw new AppExecutionInputError('invalid-workspace-id', '工作区标识格式无效');
   }
   return converted;
@@ -104,19 +108,33 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }
 
+const UNSAFE_PROP_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 function toSafeMediaUrl(candidate: string): string {
   const trimmed = candidate.trim();
   if (!trimmed || /[\r\n\0]/.test(trimmed)) return '';
   if (trimmed.startsWith('/')) {
-    if (trimmed.startsWith('//') || trimmed.split('/').some((seg) => seg === '..')) return '';
+    if (
+      trimmed.startsWith('//') ||
+      trimmed.includes('\\') ||
+      /%2e/i.test(trimmed) ||
+      trimmed.split('/').some((seg) => seg === '..')
+    ) {
+      return '';
+    }
     return trimmed;
   }
-  if (/^data:(?:image|video|audio)\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+$/i.test(trimmed)) {
+  if (
+    /^data:(?:image\/(?:png|jpe?g|webp|gif|bmp)|video\/(?:mp4|webm|quicktime)|audio\/(?:mpeg|mp3|wav|ogg|aac));base64,[a-z0-9+/=]+$/i.test(
+      trimmed,
+    )
+  ) {
     return trimmed;
   }
   if (/^https?:\/\//i.test(trimmed)) {
     try {
       const parsed = new URL(trimmed);
+      if (parsed.username || parsed.password) return '';
       if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
         return trimmed;
       }
@@ -386,12 +404,14 @@ function assignNodeField(
   const paramMatch = /^(?:data\.)?params\.(.+)$/.exec(targetField);
   if (paramMatch && paramMatch[1]) {
     const paramPath = paramMatch[1];
+    if (UNSAFE_PROP_KEYS.has(paramPath)) return;
     const params = isPlainRecord(data.params) ? { ...data.params } : {};
     params[paramPath] = value;
     data.params = params;
     return;
   }
 
+  if (UNSAFE_PROP_KEYS.has(targetField)) return;
   const capabilityInputs = isPlainRecord(data.capabilityInputs) ? { ...data.capabilityInputs } : {};
   data.capabilityInputs = { ...capabilityInputs, [targetField]: value };
 }

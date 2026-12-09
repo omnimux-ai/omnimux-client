@@ -12,7 +12,7 @@
 ## 假设
 
 1. 内置 AI 应用官方 manifest 在 `workflowBinding.snapshot` 缺失时，由 `omnimux-workflow` 后端根据单一真源 [presetWorkflows.ts](../plugins/plugins/omnimux-workflow/src/shared/publish/presetWorkflows.ts) 解析规范化节点图并生成临时执行 `publishPlan`；既保持用户前端 `manifest` 轻量与升级保护（`isUserOverridden`），又消除客户端双份维护快照。
-2. 对 `appId` 匹配官方预置映射表或已有合法 `snapshot + publishPlan` 的执行请求，若内置应用工作区尚未绑定本地项目，`mountWorkflowHost` 在 `workspacesDir/<workspaceId>` 下按路径 containment 校验分配独立运行根（写入 `.app-workspace.json` 标记），使媒体生成产物正常落盘并通过 `/omnimux-workflow/api/workspaces/:id/file` 读取，同时不向 `ProjectStore` 注入伪项目。
+2. 对 `appId` 匹配官方预置映射表或已有合法 `snapshot + publishPlan` 的执行请求，若内置应用工作区尚未绑定本地项目，`mountWorkflowHost` 在 `workspacesDir/<workspaceId>` 下按路径 containment 校验分配独立运行根（调用 `store.create(...)` 写入独立画布工作区 `canvas.json`），使媒体生成产物正常落盘并通过 `/omnimux-workflow/api/workspaces/:id/file` 读取，同时不向 `ProjectStore` 注入伪项目。
 3. 表单提交字段（`product_image`、商品选择器 JSON 负载、`copywriting`、`aspect_ratio` 及 `__model__`）通过统一解析逻辑映射到槽位节点与生成节点参数，支持在真实 `omnimux` `modelCatalog` 契约下通过 `prepareExecutionAdmission` 就绪校验。
 4. 默认自动化 E2E 使用免密钥 `mock` 网关完成完整 HTTP/SSE/文件流与浏览器真实交互验证；真实付费模型调用仅由用户显式传入 `--dev --live` 时运行。
 
@@ -24,13 +24,13 @@
 
 ## 回归验证
 
-- **测试文件**：
-  - [appRoutes.test.mjs](../plugins/plugins/omnimux-workflow/src/workflow/routes/appRoutes.test.mjs)
-  - [builtin-apps-execution.e2e.test.mjs](../plugins/plugins/omnimux-workflow/tests/builtin-apps-execution.e2e.test.mjs)
-  - [builtin-apps-browser-qa.mjs](../plugins/scripts/builtin-apps-browser-qa.mjs)
-- **双向证伪记录**：
-  - 撤回核心修复验证：临时关闭 [builtinAppExecution.ts](../plugins/plugins/omnimux-workflow/src/shared/publish/builtinAppExecution.ts) 中的预置拓扑解析分支（`if (false && workspaceId && preset ...)`），运行 `builtin-apps-execution.e2e.test.mjs` 结果为 `4 pass / 3 fail`，全量内置应用与表单覆写/管控线路用例均触发 HTTP `400 {"error":"invalid-manifest","message":"应用 manifest 缺少执行所需快照"}` 失败。
-  - 恢复核心修复验证：恢复该分支后复测 `builtin-apps-execution.e2e.test.mjs`，结果 `7 pass / 0 fail`；无 Running OmniMux Dev 端口环境下执行 `node scripts/builtin-apps-browser-qa.mjs --live` 与 `--dev` 严格返回退出码 `2`（BLOCKED）。
+### 内置 AI 应用端到端执行缺失快照与工作区对齐
+
+- 输入范围：全部 7 款 `FEATURED_APPS_CARDS` 清单与表单输入（含 `product_image` JSON/URL/`data:image/svg+xml`、`copywriting`、`aspect_ratio`、`__model__`），以及 `ws-`/`ws_`/`../` 边界与 `managedCatalog` 管控视频线路。
+- 性质：合法官方内置应用通过 `PRESET_WORKFLOW_MAP` 解析并映射表单与 `ws_*` 独立画布根，返回 HTTP 200 并完成执行及产物下载且不污染 `ProjectStore`；非法 SVG/blob/凭证链接、空/越界 `workspaceId`、无默认组管控线路及非内置未绑定工作区分别严格 Fail-Closed 返回 HTTP 400 或 `project_required`。
+- 属性用例：`plugins/plugins/omnimux-workflow/tests/builtin-apps-execution.e2e.test.mjs`
+- 撤回后失败：运行 `node --import ./test-setup.mjs --test tests/builtin-apps-execution.e2e.test.mjs`，将 [builtinAppExecution.ts](../plugins/plugins/omnimux-workflow/src/shared/publish/builtinAppExecution.ts) 中的预置拓扑解析分支设为关闭条件后结果为 `4 pass / 3 fail`，预期 HTTP 200 的内置应用与表单/管控线路用例均触发 HTTP `400 {"error":"invalid-manifest","message":"应用 manifest 缺少执行所需快照"}` 失败。
+- 恢复后通过：恢复分支后同一命令与夹具全量通过（`7 pass / 0 fail`，退出码 `0`）；`omnimux-workflow` 全量单测及双模式浏览器脚本全部退出码 `0`。
 
 ## 验收项
 

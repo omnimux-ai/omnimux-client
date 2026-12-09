@@ -397,6 +397,36 @@ test('E2E: Fail-Closed security guards reject blob URLs, traversal workspaceId, 
     });
     assert.equal(unknownAppRes.status, 400);
     assert.equal(unknownAppRes.body?.error, 'invalid-manifest');
+
+    for (const badWorkspaceId of ['ws_', 'ws-']) {
+      const badWsRes = await host.request('/omnimux-workflow/api/apps/executions', {
+        method: 'POST',
+        body: {
+          manifest: {
+            appId: appDemo.appId,
+            workflowBinding: { workspaceId: badWorkspaceId },
+          },
+          inputs: buildDefaultInputs(appDemo.manifest),
+        },
+      });
+      assert.equal(badWsRes.status, 400, `Expected 400 for workspaceId=${badWorkspaceId}`);
+      assert.equal(badWsRes.body?.error, 'invalid-workspace-id');
+    }
+
+    for (const unsafeUrl of [
+      'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+      '/%2e%2e/secret.png',
+      'https://user:pass@files.omnimux.ai/a.png',
+    ]) {
+      const unsafeMediaRes = await host.request('/omnimux-workflow/api/apps/executions', {
+        method: 'POST',
+        body: {
+          manifest: compactManifestForExecution(appDemo.manifest),
+          inputs: { product_image: unsafeUrl, copywriting: 'test' },
+        },
+      });
+      assert.equal(unsafeMediaRes.status, 400, `Expected 400 for unsafe media URL ${unsafeUrl}`);
+    }
   } finally {
     await host.close();
   }

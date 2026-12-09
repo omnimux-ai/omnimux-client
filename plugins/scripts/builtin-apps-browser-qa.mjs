@@ -1122,7 +1122,7 @@ async function runHeadlessDefaultQa({ targetApps, timeoutMs, evidenceDir }) {
 async function runDevCdpQa({ cdpPort, live, targetApps, timeoutMs, evidenceDir }) {
   const reportBase = {
     mode: live ? 'dev-live' : 'dev-attach',
-    evidenceTier: live ? 'tier4_live_gateway_model' : 'tier3_worktree_browser_mock_gateway',
+    evidenceTier: live ? 'tier4_live_gateway_model' : 'tier3_dev_cdp_attach',
     cdpPort,
     live,
     targetApps: targetApps.map((c) => c.appId),

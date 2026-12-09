@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createAppExecutionRoutes } from './appRoutes.ts';
 
-test('POST /api/apps/executions starts the headless group execution for explicit snapshot manifest', async () => {
+test('POST /api/apps/executions starts the headless group execution', async () => {
   let called = null;
   const routes = createAppExecutionRoutes({
     headlessSeam: {
