@@ -68,3 +68,13 @@
   - 原断言：校验 `ConfigPanel/index.tsx` 中 `--empty-slots` 的修饰符拼接正则仅包含 `!hasSlots && !textOnlySources.length && !documentSources.length`。
   - 必须改的理由：同上，纯文本模型或文生图模型在未附带风格卡槽（`!attachedStyleRefs.length`）时仍保持原 `--empty-slots` 高度收紧表现；挂载风格卡槽后需同步展示 47px 风格卡槽行。
   - 新期望证据：`textSlotAcceptance.test.mjs` 更新正则后通过，且全量 `omnimux-workflow` 单测套件全绿通过。
+
+## 回归验证
+
+### ASR 转写节点与风格上下文隔离对称性
+
+- 输入范围：携带非空 `styleRefs` 的 `materialType: 'audio'` 音频节点及 `materialType: 'text', selectedTool: 'audio-transcription'` 语音转写节点输入与本地 `prompt` 文本。
+- 性质：`resolveGenerationPrompt` 与配置面板 `supportsStyleLibrary` 保持对称，对音频与 `audio-transcription`（ASR）节点均不拼接任何风格提示词上下文。
+- 属性用例：`plugins/plugins/omnimux-workflow/tests/canvas-style-library.test.mjs`
+- 撤回后失败：在工作树隔离撤回 `generationPrompt.ts` 中 `data.selectedTool === 'audio-transcription'` 排除分支后，执行 `node --test plugins/plugins/omnimux-workflow/tests/canvas-style-library.test.mjs` 失败（6/7 通过，1 项失败），行 209 抛出 `AssertionError [ERR_ASSERTION]`，实际值为 `听写校正要求\n\n日系赛璐珞，日系平涂插画风格， 2D` 而非期望值 `听写校正要求`。
+- 恢复后通过：恢复 `generationPrompt.ts` 完整条件并执行同一命令 `node --test plugins/plugins/omnimux-workflow/tests/canvas-style-library.test.mjs`，全部 7/7 用例通过，退出码为 0。
