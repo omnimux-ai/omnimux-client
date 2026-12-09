@@ -161,3 +161,54 @@ test('卡片不新增自造皮肤与裸色：类名走既有卡片契约，无�
     assert.doesNotMatch(container.innerHTML, /#[0-9a-fA-F]{3,8}\b/, '卡片不得出现裸色硬编码')
   } finally { await act(async () => root.unmount()); dom.window.close() }
 })
+
+test('「更多」按钮位于标题行 titleActions 槽而非封面浮层，且键盘 Enter/Space 不误触发打开卡片', async () => {
+  const { dom, act, container, root, calls } = await mountCard()
+  try {
+    const card = container.firstElementChild
+    const coverWrapper = card.querySelector('.dshUk-MediaCard-coverWrapper')
+    const titleRow = card.querySelector('.dshUk-MediaCard-titleRow')
+    const titleActions = titleRow?.querySelector('.dshUk-MediaCard-titleActions')
+    const trigger = card.querySelector('[aria-haspopup="menu"]')
+
+    assert.equal(card.querySelector('.dshUk-MediaCard-actionsOverlay'), null, '封面区域不得再渲染 actionsOverlay 浮层')
+    assert.equal(coverWrapper?.querySelector('[aria-haspopup="menu"]'), null, '封面区域内不得存在更多菜单按钮')
+    assert.ok(titleRow, '卡片必须使用 MediaCard 的标题行 titleRow')
+    assert.ok(titleActions, '标题行内必须存在 titleActions 槽位')
+    assert.ok(trigger, '缺少更多菜单按钮')
+    assert.ok(titleActions.contains(trigger), '「更多」按钮必须位于 .dshUk-MediaCard-titleActions 内')
+    assert.ok(trigger.className.split(/\s+/).includes('omnimux-workflow-app-card-more'), '触发按钮必须带 .omnimux-workflow-app-card-more')
+
+    for (const key of ['Enter', ' ']) {
+      await act(async () => {
+        trigger.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+      })
+    }
+    assert.equal(calls.open.length, 0, '在「更多」按钮上按 Enter/Space 不得误触发打开应用')
+  } finally { await act(async () => root.unmount()); dom.window.close() }
+})
+
+test('菜单展开态保持卡片 data-menu-open="true" 与悬停显隐样式规则完备', async () => {
+  const { dom, act, container, root } = await mountCard()
+  try {
+    const card = container.firstElementChild
+    const trigger = card.querySelector('[aria-haspopup="menu"]')
+    assert.equal(card.getAttribute('data-menu-open'), null, '未展开时卡片不得有 data-menu-open')
+
+    await act(async () => trigger.click())
+    assert.equal(card.getAttribute('data-menu-open'), 'true', '展开菜单后卡片必须标记 data-menu-open="true"')
+    assert.equal(trigger.getAttribute('aria-expanded'), 'true')
+
+    await act(async () => menuItems()[0].click())
+    assert.equal(card.getAttribute('data-menu-open'), null, '关闭菜单后应清除 data-menu-open')
+    assert.equal(trigger.getAttribute('aria-expanded'), 'false')
+
+    const styleEl = dom.window.document.getElementById('omnimux-workflow-styles')
+    const css = styleEl?.textContent || ''
+    assert.match(css, /\.omnimux-workflow-app-card\s+\.omnimux-workflow-app-card-more[\s\S]*opacity:\s*0/, '默认静息态应隐藏更多按钮')
+    assert.match(css, /\.omnimux-workflow-app-card:hover\s+\.omnimux-workflow-app-card-more/, '悬停时应显示更多按钮')
+    assert.match(css, /\.omnimux-workflow-app-card:focus-within\s+\.omnimux-workflow-app-card-more/, '聚焦时应显示更多按钮')
+    assert.match(css, /\.omnimux-workflow-app-card\[data-menu-open="true"\]\s+\.omnimux-workflow-app-card-more/, 'Portal 菜单展开时应保持更多按钮可见')
+    assert.match(css, /@media\s*\(hover:\s*none\)[\s\S]*\.omnimux-workflow-app-card\s+\.omnimux-workflow-app-card-more[\s\S]*opacity:\s*1/, '无悬停能力设备应保持可见')
+  } finally { await act(async () => root.unmount()); dom.window.close() }
+})
