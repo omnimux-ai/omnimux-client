@@ -193,13 +193,20 @@ test('resolveGenerationPrompt & prepareExecutionSlotGraph + materialSlotInputs c
     '来源 1：\n深夜霓虹街道背景\n\n补充要求：\n主体站在雨中\n\n日系赛璐珞，日系平涂插画风格， 2D',
   );
 
-  // Audio node must ignore styleRefs
+  // Audio and audio-transcription (ASR) nodes must ignore styleRefs
   const audioPrompt = resolveGenerationPrompt({
     prompt: '旁白脚本正文',
     materialType: 'audio',
     styleRefs: [styleRef],
   });
   assert.equal(audioPrompt, '旁白脚本正文');
+  const asrPrompt = resolveGenerationPrompt({
+    prompt: '听写校正要求',
+    materialType: 'text',
+    selectedTool: 'audio-transcription',
+    styleRefs: [styleRef],
+  });
+  assert.equal(asrPrompt, '听写校正要求');
 });
 
 test('createMaterialGatewayExecutor submits concatenated prompt & @ref mentions cleanly', async () => {

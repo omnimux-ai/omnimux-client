@@ -225,6 +225,8 @@ export const StyleLibraryModal: React.FC<StyleLibraryModalProps> = ({
     return [...packs];
   }, [myItems, officialItems, recentItems, tab]);
 
+  const effectivePack = selectedPack !== 'all' && availablePacks.includes(selectedPack) ? selectedPack : 'all';
+
   const visibleItems = useMemo(() => {
     let list: StyleLibraryItem[];
     if (tab === 'official') {
@@ -240,11 +242,11 @@ export const StyleLibraryModal: React.FC<StyleLibraryModalProps> = ({
             || item.tags.some((tag) => tag.toLowerCase().includes(q)))
         : recentItems;
     }
-    if (selectedPack !== 'all') {
-      list = list.filter((item) => item.pack === selectedPack);
+    if (effectivePack !== 'all') {
+      list = list.filter((item) => item.pack === effectivePack);
     }
     return list;
-  }, [debouncedQuery, myItems, officialItems, recentItems, selectedPack, tab]);
+  }, [debouncedQuery, effectivePack, myItems, officialItems, recentItems, tab]);
 
   const resolvePromptText = useCallback(async (item: StyleLibraryItem): Promise<string> => {
     if (item.source === 'local' && !item.description && item.textFileId) {
@@ -325,6 +327,7 @@ export const StyleLibraryModal: React.FC<StyleLibraryModalProps> = ({
           data-testid={testId}
           onClick={() => {
             setTab(key);
+            setSelectedPack('all');
             setDetailItem(null);
             setPackMenuOpen(false);
           }}
@@ -337,7 +340,7 @@ export const StyleLibraryModal: React.FC<StyleLibraryModalProps> = ({
 
   const isLoading = tab === 'official' ? officialLoading : tab === 'my' ? myLoading : false;
   const activeError = tab === 'official' ? officialError : tab === 'my' ? myError : null;
-  const packLabel = selectedPack === 'all' ? t('styleLib.packAll') : selectedPack;
+  const packLabel = effectivePack === 'all' ? t('styleLib.packAll') : effectivePack;
 
   return (
     <CustomModal
@@ -441,8 +444,8 @@ export const StyleLibraryModal: React.FC<StyleLibraryModalProps> = ({
                   <button
                     type="button"
                     role="menuitemradio"
-                    aria-checked={selectedPack === 'all'}
-                    className={`wf-style-pack-item${selectedPack === 'all' ? ' wf-style-pack-item--active' : ''}`}
+                    aria-checked={effectivePack === 'all'}
+                    className={`wf-style-pack-item${effectivePack === 'all' ? ' wf-style-pack-item--active' : ''}`}
                     data-style-pack="all"
                     onClick={() => {
                       setSelectedPack('all');
@@ -456,8 +459,8 @@ export const StyleLibraryModal: React.FC<StyleLibraryModalProps> = ({
                       key={pack}
                       type="button"
                       role="menuitemradio"
-                      aria-checked={selectedPack === pack}
-                      className={`wf-style-pack-item${selectedPack === pack ? ' wf-style-pack-item--active' : ''}`}
+                      aria-checked={effectivePack === pack}
+                      className={`wf-style-pack-item${effectivePack === pack ? ' wf-style-pack-item--active' : ''}`}
                       data-style-pack={pack}
                       onClick={() => {
                         setSelectedPack(pack);

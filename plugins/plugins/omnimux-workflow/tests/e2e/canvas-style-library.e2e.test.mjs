@@ -398,15 +398,45 @@ async function driveBrowser(config) {
                 break;
               }
             }
+            const overlap = r.bottom - (dockTop - 28);
             return {
-              ok: r.bottom <= dockTop - 24 && Boolean(hit && (hit === btn || btn.contains(hit))),
+              ok: overlap <= 0 && Boolean(hit && (hit === btn || btn.contains(hit))),
               paneX,
+              dy: Math.max(80, Math.min(160, Math.ceil(overlap) + 20)),
             };
           }, nodeSel);
           if (box.ok) break;
           await page.mouse.move(box.paneX, 380);
           await page.mouse.down({ button: 'middle' });
-          await page.mouse.move(box.paneX, 180, { steps: 10 });
+          await page.mouse.move(box.paneX, 380 - box.dy, { steps: 10 });
+          await page.mouse.up({ button: 'middle' });
+          await new Promise((r) => setTimeout(r, 150));
+        }
+      };
+
+      const ensureHeaderClear = async (nodeSel) => {
+        for (let attempt = 0; attempt < 6; attempt += 1) {
+          const box = await page.evaluate((sel) => {
+            const hdr = document.querySelector(`${sel} .wf-node-header`);
+            if (!hdr) return { ok: true };
+            const r = hdr.getBoundingClientRect();
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            let paneX = 60;
+            for (const x of [48, 80, 1180, 1220]) {
+              if (document.elementFromPoint(x, 300)?.classList?.contains('react-flow__pane')) {
+                paneX = x;
+                break;
+              }
+            }
+            return {
+              ok: r.top >= 90 && Boolean(hit && (hit === hdr || hdr.contains(hit))),
+              paneX,
+            };
+          }, nodeSel);
+          if (box.ok) break;
+          await page.mouse.move(box.paneX, 240);
+          await page.mouse.down({ button: 'middle' });
+          await page.mouse.move(box.paneX, 360, { steps: 10 });
           await page.mouse.up({ button: 'middle' });
           await new Promise((r) => setTimeout(r, 150));
         }
@@ -633,6 +663,7 @@ async function driveBrowser(config) {
       assert.equal(submits2[1].prompt.includes(detailPromptText), false, 'Cleared style prompt no longer submitted');
 
       // 2. Video node submission with style attached
+      await ensureHeaderClear('.react-flow__node[data-id="target-video"]');
       await page.click('loc=css:.react-flow__node[data-id="target-video"] .wf-node-header', { label: 'Select video node' });
       await page.waitForSelector('loc=css:.react-flow__node[data-id="target-video"].selected [data-testid="wf-style-library-btn"]');
       await ensureClearAboveDock('.react-flow__node[data-id="target-video"]');
@@ -717,15 +748,17 @@ test('Issue #812 real-browser E2E: StyleLibraryModal, omnimux-assets save, 47px 
       taskName: `OmniMux #812 Style Library E2E ${randomUUID().slice(0, 8)}`,
     });
 
-    await mkdir(EVIDENCE_DIR, { recursive: true });
-    for (const file of [
-      '01-dark-style-modal.png',
-      '02-dark-detail-preview.png',
-      '03-dark-slot-and-hover.png',
-      '04-light-style-modal.png',
-      '05-narrow-style-modal.png',
-    ]) {
-      await cp(join(scratch, file), join(EVIDENCE_DIR, file));
+    if (process.env.OMNIMUX_WRITE_EVIDENCE === '1') {
+      await mkdir(EVIDENCE_DIR, { recursive: true });
+      for (const file of [
+        '01-dark-style-modal.png',
+        '02-dark-detail-preview.png',
+        '03-dark-slot-and-hover.png',
+        '04-light-style-modal.png',
+        '05-narrow-style-modal.png',
+      ]) {
+        await cp(join(scratch, file), join(EVIDENCE_DIR, file));
+      }
     }
   } finally {
     await fixture.close();

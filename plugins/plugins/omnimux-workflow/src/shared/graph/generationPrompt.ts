@@ -21,7 +21,7 @@ export function retainAssignedPromptReferences(prompt: string, assigned: readonl
 
 /** Compose ordered source content, local instructions, and attached style prompt context. */
 export function resolveGenerationPrompt(
-  data: { prompt?: unknown; content?: unknown; materialType?: unknown; styleRefs?: unknown },
+  data: { prompt?: unknown; content?: unknown; materialType?: unknown; selectedTool?: unknown; styleRefs?: unknown },
   upstreamTexts: unknown[] = [],
   composition?: TextComposition,
 ): string {
@@ -30,7 +30,8 @@ export function resolveGenerationPrompt(
   const baseInstruction = typeof local === 'string'
     ? local.replace(/@ref\[([^:]+):-1:([^\]]+)\]/g, '').trim()
     : '';
-  const instruction = data.materialType === 'audio'
+  const ignoresStyleContext = data.materialType === 'audio' || data.selectedTool === 'audio-transcription';
+  const instruction = ignoresStyleContext
     ? baseInstruction
     : composeLocalPromptWithStyles(baseInstruction, data.styleRefs);
   const texts = upstreamTexts.filter((value): value is string => typeof value === 'string' && Boolean(value.trim()))

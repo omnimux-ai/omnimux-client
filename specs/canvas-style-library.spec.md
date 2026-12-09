@@ -39,7 +39,7 @@
   - `plugins/plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/index.tsx`（挂载 `<StyleLibraryModal />` 并处理撤销栈写入）
   - `plugins/plugins/omnimux-workflow/src/canvas/i18n/dict.zh.ts` & `dict.en.ts`、`plugins/plugins/omnimux-workflow/src/canvas/theme/components.css`
 - **演示与测试**：
-  - `plugins/plugins/omnimux-workflow/ui-demo/canvas-style-library-demo.html`
+  - `ui-demo/canvas-style-library-demo.html`
   - `plugins/plugins/omnimux-workflow/tests/canvas-style-library.test.mjs`
   - `plugins/plugins/omnimux-workflow/tests/e2e/canvas-style-library.e2e.test.mjs`
   - `plugins/plugins/omnimux-workflow/tests/canvas-pick-ref-and-presets.test.mjs`（同步 `wf-config-panel__prompt-header` 判空条件）
@@ -64,3 +64,7 @@
   - 原断言：`panelSrc` 中 `.wf-config-panel__prompt-header` 的 `--empty-slots` 修饰符判断精准匹配 `!hasSlots && !textOnlySources.length && !documentSources.length`。
   - 必须改的理由：纯文生图/文生视频节点本身没有传统媒体或文本连线卡槽，挂载风格卡槽（`attachedStyleRefs.length > 0`）时必须展开 `.wf-config-panel__slot-row` 并移除 `--empty-slots` 紧凑修饰符，因此判空条件需纳入 `&& !attachedStyleRefs.length`（而在无任何风格与卡槽时仍保持原 `--empty-slots` 紧凑表现）。
   - 新期望证据：`canvas-pick-ref-and-presets.test.mjs` 更新后通过、`canvas-composer-top-toolbar.e2e.test.mjs`（校验空槽节点仍省略 `wf-prompt-slot-row`）与 `canvas-style-library.e2e.test.mjs`（校验纯文生图/文生视频节点选中风格后出现 47px `wf-style-slot`）均全绿通过。
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/ConfigPanel/textSlotAcceptance.test.mjs` :: `TC-T02-02: ConfigPanel 对纯文本模型追加 wf-config-panel__prompt-header--empty-slots 且不渲染空 span`
+  - 原断言：校验 `ConfigPanel/index.tsx` 中 `--empty-slots` 的修饰符拼接正则仅包含 `!hasSlots && !textOnlySources.length && !documentSources.length`。
+  - 必须改的理由：同上，纯文本模型或文生图模型在未附带风格卡槽（`!attachedStyleRefs.length`）时仍保持原 `--empty-slots` 高度收紧表现；挂载风格卡槽后需同步展示 47px 风格卡槽行。
+  - 新期望证据：`textSlotAcceptance.test.mjs` 更新正则后通过，且全量 `omnimux-workflow` 单测套件全绿通过。

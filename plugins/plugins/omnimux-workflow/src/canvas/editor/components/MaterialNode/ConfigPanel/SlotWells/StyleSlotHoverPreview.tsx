@@ -33,6 +33,11 @@ export default function StyleSlotHoverPreview({
   const t = useT();
   const panelRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<PopoverPosition | null>(null);
+  const [coverFailed, setCoverFailed] = useState(false);
+
+  useEffect(() => {
+    setCoverFailed(false);
+  }, [styleRef.coverUrl]);
 
   useEffect(() => {
     let frame = 0;
@@ -123,8 +128,13 @@ export default function StyleSlotHoverPreview({
     >
       <div className="wf-slot-hover-preview__card wf-style-slot-preview__card">
         <div className="wf-style-slot-preview__head">
-          {styleRef.coverUrl ? (
-            <img className="wf-style-slot-preview__thumb" src={styleRef.coverUrl} alt={styleRef.name} />
+          {styleRef.coverUrl && !coverFailed ? (
+            <img
+              className="wf-style-slot-preview__thumb"
+              src={styleRef.coverUrl}
+              alt={styleRef.name}
+              onError={() => setCoverFailed(true)}
+            />
           ) : (
             <span className="wf-style-slot-preview__thumb-fallback" aria-hidden="true">
               <Wand2 size={14} />
