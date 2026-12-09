@@ -8,6 +8,7 @@
 
 import { WORKFLOW_ROUTE_PREFIX } from '../../shared/api.ts';
 import { assertLocalWrite, jsonBodyProblem } from '../../http/helpers.ts';
+import { resolveAppExecutionRequest } from '../../shared/publish/builtinAppExecution.ts';
 import { createWorkflowLogger } from '../execution/logger.ts';
 import type { HeadlessExecutionSeam } from '../execution/HeadlessExecutionSeam.ts';
 import type { RouteTry, WorkflowDispatchRequest } from './dispatch.ts';
@@ -46,23 +47,22 @@ export function createAppExecutionRoutes(deps: AppExecutionRouteDeps): { tryHand
       const problem = jsonBodyProblem(req.body);
       if (problem) return problem;
       const body = req.body as AppExecutionBody;
-      const workspaceId = body.manifest?.workflowBinding?.workspaceId;
-      const snapshot = body.manifest?.workflowBinding?.snapshot;
-      const publishPlan = body.manifest?.publishPlan;
-      if (!workspaceId || !snapshot || !Array.isArray(snapshot.nodes) || snapshot.nodes.length === 0 || !publishPlan) {
-        return { status: 400, body: { error: 'invalid-manifest', message: '应用 manifest 缺少执行所需快照' } };
+      const resolved = resolveAppExecutionRequest(body.manifest);
+      if (!resolved.ok) {
+        return { status: resolved.status, body: { error: resolved.error, message: resolved.message } };
       }
       const started = Date.now();
       try {
         const job = await deps.headlessSeam.executeHeadless({
-          workspaceId,
-          snapshot: snapshot as never,
+          workspaceId: resolved.workspaceId,
+          snapshot: resolved.snapshot as never,
           inputs: body.inputs,
-          publishPlan: publishPlan as never,
-          caller: { appId: body.manifest?.appId },
+          publishPlan: resolved.publishPlan as never,
+          ...(resolved.fieldMappings ? { fieldMappings: resolved.fieldMappings } : {}),
+          caller: { appId: resolved.appId ?? body.manifest?.appId },
         });
         logger.info('app execution started', {
-          appId: body.manifest?.appId,
+          appId: resolved.appId ?? body.manifest?.appId,
           executionId: job.executionId,
           durationMs: Date.now() - started,
         });
@@ -71,13 +71,14 @@ export function createAppExecutionRoutes(deps: AppExecutionRouteDeps): { tryHand
           body: {
             executionId: job.executionId,
             jobId: job.jobId,
-            workspaceId,
+            workspaceId: resolved.workspaceId,
             status: job.status,
+            outputNodeIds: resolved.outputNodeIds,
           },
         };
       } catch (error) {
         logger.error('app execution failed to start', {
-          appId: body.manifest?.appId,
+          appId: resolved.appId ?? body.manifest?.appId,
           message: error instanceof Error ? error.message : String(error),
         });
         return {

@@ -15,17 +15,10 @@ const __dirname = dirname(__filename);
 const REPO_ROOT = resolve(__dirname, '..');
 
 export const SCANNED_FILES = [
-  resolve(REPO_ROOT, 'plugins/omnimux-apps/catalog/builtin-apps.json'),
-  resolve(REPO_ROOT, 'plugins/omnimux-apps/src/shared/builtinCatalogData.ts'),
+  resolve(REPO_ROOT, 'plugins/omnimux/src/templates/featured-apps-data.js'),
+  resolve(REPO_ROOT, 'plugins/omnimux-workflow/src/shared/publish/presetWorkflows.ts'),
   resolve(REPO_ROOT, 'plugins/omnimux-workflow/src/client/projects/presetWorkflows.js'),
   resolve(REPO_ROOT, 'plugins/omnimux-workflow/src/client/projects/AppTab.jsx'),
-  resolve(REPO_ROOT, 'plugins/omnimux-apps/catalog/presets/app-creatify-3d-cute-vfx.workflow.json'),
-  resolve(REPO_ROOT, 'plugins/omnimux-apps/catalog/presets/app-creatify-app-demo.workflow.json'),
-  resolve(REPO_ROOT, 'plugins/omnimux-apps/catalog/presets/app-creatify-apparel-tryon.workflow.json'),
-  resolve(REPO_ROOT, 'plugins/omnimux-apps/catalog/presets/app-creatify-chasing-product.workflow.json'),
-  resolve(REPO_ROOT, 'plugins/omnimux-apps/catalog/presets/app-creatify-fall-down-durability.workflow.json'),
-  resolve(REPO_ROOT, 'plugins/omnimux-apps/catalog/presets/app-creatify-product-spotlight.workflow.json'),
-  resolve(REPO_ROOT, 'plugins/omnimux-apps/catalog/presets/app-creatify-ugc-selfie.workflow.json'),
 ];
 
 export const FORBIDDEN_CDN_PATTERNS = [

@@ -34,6 +34,8 @@ import { createProjectAssetsStore } from './workspace/ProjectAssetsStore';
 import { createProjectStore } from '../projects/ProjectStore';
 import { createWorkspaceProjectBinder } from '../projects/workspaceProjectBinding';
 import { ensureLibraryRoot } from '../projects/library';
+import { assertProjectWriteSafe } from '../projects/paths.ts';
+import { STORAGE_WORKSPACE_ID_RE } from '../shared/publish/builtinAppExecution.ts';
 import { TemplateStore } from './templates/TemplateStore.ts';
 import type { GenerationGateway } from './seam/gateway';
 import {
@@ -122,13 +124,28 @@ export function mountWorkflowHost(ctx: HostContext, opts: MountWorkflowHostOptio
   const resolveAssetsRoot = (workspaceId: string) => {
     const project = projectStore.findByCanvasWorkspaceId(workspaceId);
     if (project) return project;
+    if (!STORAGE_WORKSPACE_ID_RE.test(workspaceId)) return null;
     const freeRoot = join(paths.workspacesDir, workspaceId);
+    try {
+      assertProjectWriteSafe(freeRoot, paths.workspacesDir);
+    } catch {
+      return null;
+    }
     return existsSync(join(freeRoot, 'canvas.json')) ? { path: freeRoot } : null;
   };
   const store = createWorkspaceStore({
     workspacesDir: paths.workspacesDir,
     resolveProjectRoot,
   });
+  const ensureAppWorkspaceRoot = (workspaceId: string, label?: string) => {
+    const existing = resolveAssetsRoot(workspaceId);
+    if (existing) return existing;
+    if (!STORAGE_WORKSPACE_ID_RE.test(workspaceId)) return null;
+    const freeRoot = join(paths.workspacesDir, workspaceId);
+    assertProjectWriteSafe(freeRoot, paths.workspacesDir);
+    store.create(label || workspaceId, workspaceId);
+    return { path: freeRoot };
+  };
   const generationPreferences = createGenerationPreferencesStore(join(paths.root, 'generation-preferences.json'));
   const templates = new TemplateStore({ templatesDir });
   const gateway =
@@ -169,6 +186,8 @@ export function mountWorkflowHost(ctx: HostContext, opts: MountWorkflowHostOptio
   const headlessSeam = createHeadlessExecutionSeam({
     executionManager,
     workspaceStore: store as any,
+    resolveAssetsRoot,
+    ensureAppWorkspaceRoot,
     getCatalog: () => Promise.resolve(gateway.capabilities()),
     mediaDir: paths.mediaDir,
     resolveProjectFile: (workspaceId, relativePath) => assetsStore.resolveProjectFile(workspaceId, relativePath),

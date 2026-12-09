@@ -2032,6 +2032,17 @@ export const WORKFLOW_CSS = `
   border-radius: 6px;
   object-fit: contain;
 }
+.omx-apptab-text-output {
+  padding: 12px;
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-base);
+  border: 1px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 .omx-apptab-error-box {
   padding: 8px 12px;
   border-radius: 6px;
