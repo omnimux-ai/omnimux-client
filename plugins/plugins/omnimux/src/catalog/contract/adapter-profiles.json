@@ -18,8 +18,8 @@
       "status": "live",
       "operations": ["text_to_image", "image_to_image", "multi_reference", "inpaint_outpaint"],
       "outputTypes": ["image"],
-      "logicalFields": ["prompt", "image", "images", "references", "duration", "aspectRatio", "resolution", "quality", "n", "watermark"],
-      "vendorFields": ["prompt", "image", "images", "image_urls", "references", "duration", "metadata", "size", "aspect_ratio", "resolution", "quality", "n", "watermark"],
+      "logicalFields": ["prompt", "image", "images", "references", "duration", "aspectRatio", "resolution", "size", "quality", "n", "watermark", "version", "complexity", "background", "outputFormat", "seed"],
+      "vendorFields": ["prompt", "image", "images", "image_urls", "references", "duration", "metadata", "size", "aspect_ratio", "resolution", "quality", "n", "watermark", "version", "complexity", "background", "output_format", "seed"],
       "unknownFieldPolicy": "reject",
       "notes": "图生成"
     },

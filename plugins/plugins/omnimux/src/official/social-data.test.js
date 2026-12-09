@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { OmnimuxError } from '../media/errors.js'
 import { createOfficialClient } from './client.js'
+import * as socialDataModule from './social-data.js'
 import {
   SOCIAL_DATA_CATALOG,
   SOCIAL_DATA_CHANNEL_UNAVAILABLE_MESSAGE,
-  SOCIAL_DATA_GROUP,
   extractTikTokAwemeId,
   extractTweetId,
   extractTikTokShopProductId,
@@ -33,7 +33,7 @@ describe('social data catalog', () => {
         assert.equal(calls.length, 1)
         assert.equal(calls[0].path, '/v1/chat/completions')
         assert.equal(calls[0].options.body[field], 'sample_name')
-        assert.equal(calls[0].options.headers['X-Omnimux-Group'], 'social-data-tikhub')
+        assert.equal(calls[0].options.headers?.['X-Omnimux-Group'], undefined)
         assert.equal(args.id, id)
       }
     }
@@ -54,7 +54,7 @@ describe('social data catalog', () => {
     const signal = new AbortController().signal
     const pairs = Object.entries(SOCIAL_DATA_CATALOG).flatMap(([platform, capabilities]) =>
       Object.entries(capabilities).map(([capability, model]) => ({ platform, capability, model })))
-    assert.equal(SOCIAL_DATA_GROUP, 'social-data-tikhub')
+    assert.equal('SOCIAL_DATA_GROUP' in socialDataModule, false)
     assert.equal(pairs.length, 38)
     for (const { platform, capability, model } of pairs) {
       await fetchSocialData(client, { platform, capability, id: '12345678' }, { signal, allowPublicTweet: false })
@@ -63,16 +63,18 @@ describe('social data catalog', () => {
       assert.equal(JSON.parse(init.body).model, model)
       assert.equal(init.headers.authorization, 'Bearer fixture-key')
       assert.equal(init.signal, signal)
-      assert.equal(init.headers['X-Omnimux-Group'], SOCIAL_DATA_GROUP, model)
+      assert.equal(init.headers['X-Omnimux-Group'], undefined, model)
     }
-    // Verify non-social calls on the same shared client never inherit X-Omnimux-Group.
+    // Verify explicit per-request group option does not leak to subsequent client calls.
+    await fetchSocialData(client, { platform: 'tiktok', capability: 'user', id: '12345678' }, { signal, group: 'custom-group' })
+    assert.equal(requests.at(-1).init.headers['X-Omnimux-Group'], 'custom-group')
     await client.withSk('/v1/models')
     assert.equal(requests.at(-1).url, 'https://api.example/v1/models')
     assert.equal(requests.at(-1).init.headers['X-Omnimux-Group'], undefined)
-    assert.equal(requests.length, pairs.length + 1)
+    assert.equal(requests.length, pairs.length + 2)
   })
 
-  it('sends X-Omnimux-Group social-data-tikhub for TikTok Shop search, product detail, reviews, and creator videos', async () => {
+  it('uses default routing without X-Omnimux-Group for TikTok Shop search, product detail, reviews, and creator videos', async () => {
     const requests = []
     const client = createOfficialClient({
       siteBaseUrl: 'https://site.example', apiBaseUrl: 'https://api.example',
@@ -88,7 +90,7 @@ describe('social data catalog', () => {
     await fetchSocialData(client, { platform: 'tiktok', capability: 'creator_search_videos', query: 'serum', region: 'US' })
     assert.equal(requests.length, 4)
     for (const req of requests) {
-      assert.equal(req.headers['X-Omnimux-Group'], 'social-data-tikhub')
+      assert.equal(req.headers['X-Omnimux-Group'], undefined)
     }
     assert.equal(requests[0].body.model, 'tiktok-shop-search-v2')
     assert.equal(requests[0].body.search_word, 'serum')
@@ -110,7 +112,7 @@ describe('social data catalog', () => {
       siteBaseUrl: 'https://site.example', resolveApiKey: () => 'fixture-key', resolveAccess: async () => ({ token: '' }),
       fetcher: async (_url, init) => {
         requests += 1
-        assert.equal(init.headers['X-Omnimux-Group'], 'social-data-tikhub')
+        assert.equal(init.headers['X-Omnimux-Group'], undefined)
         return new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true }))
       },
     })
@@ -128,13 +130,13 @@ describe('social data catalog', () => {
     for (const [status, body, expected] of [
       [401, { error: 'unauthorized' }, 'needs-omnimux'],
       [402, { error: 'payment required' }, 'quota-exceeded'],
-      [503, { error: { message: '分组 social-data-tikhub 下模型 x-user 无可用渠道（distributor）' } }, 'CHANNEL_UNAVAILABLE'],
+      [503, { error: { message: '分组 default 下模型 x-user 无可用渠道（distributor）' } }, 'CHANNEL_UNAVAILABLE'],
       [200, { success: false, data: { nickname: 'Sample' } }, 'omnimux-request-failed'],
     ]) {
       const client = createOfficialClient({
         siteBaseUrl: 'https://site.example', resolveApiKey: () => 'fixture-key', resolveAccess: async () => ({ token: '' }),
         fetcher: async (_url, init) => {
-          assert.equal(init.headers['X-Omnimux-Group'], 'social-data-tikhub')
+          assert.equal(init.headers['X-Omnimux-Group'], undefined)
           return { ok: status < 400, status, json: async () => body }
         },
       })

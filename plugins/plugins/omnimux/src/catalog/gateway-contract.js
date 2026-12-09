@@ -64,6 +64,10 @@ const MIME_BY_FORMAT = Object.freeze({
   m4a: 'audio/mp4',
   ogg: 'audio/ogg',
   flac: 'audio/flac',
+  opus: 'audio/opus',
+  spx: 'audio/speex',
+  amr: 'audio/amr',
+  aac: 'audio/aac',
   pdf: 'application/pdf',
 })
 
@@ -194,7 +198,11 @@ function toLocalParameter(parameter, effective = false) {
   /** @type {Record<string, unknown>} */
   const definition = {}
 
-  const normalizeEnumValue = (value) => (!effective && name === 'resolution' && typeof value === 'string' ? value.toLowerCase() : value)
+  const normalizeEnumValue = (value) => {
+    if (effective || typeof value !== 'string') return value
+    if (name === 'resolution' && /^\d+p$/i.test(value)) return value.toLowerCase()
+    return value
+  }
   if (effective && parameter.required === true) definition.required = true
 
   if (parameter.fixed !== undefined) {
@@ -203,6 +211,7 @@ function toLocalParameter(parameter, effective = false) {
     definition.type = type === 'integer' || type === 'number' ? type : fixedBoolean ? 'boolean' : 'string'
     definition.options = [{ value: fixed, label: formatOptionLabel(name, fixed) }]
     definition.defaultValue = fixed
+    if (name === 'resolution') definition.caseInsensitive = true
     return { name, definition }
   }
 
@@ -234,7 +243,9 @@ function toLocalParameter(parameter, effective = false) {
       const minDefault = numericMinDefault(name, normalizedValues)
       if (minDefault !== undefined) definition.defaultValue = minDefault
     }
-    if (name === 'resolution') definition.caseInsensitive = true
+    if (name === 'resolution' || (name === 'size' && normalizedValues.every((value) => typeof value === 'string' && /^\d+(?:\.\d+)?k$/i.test(value)))) {
+      definition.caseInsensitive = true
+    }
     return { name, definition }
   }
 
@@ -267,6 +278,24 @@ function toLocalParameter(parameter, effective = false) {
 }
 
 /**
+ * Detect gateway-internal `quality` parameters that only mirror `resolution` as an
+ * upstream transport alias (e.g. nano-banana-2-1), so they do not leak into client UI or payloads.
+ *
+ * @param {Record<string, unknown>} entry
+ * @param {Array<unknown>} allEntries
+ * @returns {boolean}
+ */
+function isInternalResolutionQualityAlias(entry, allEntries) {
+  if (text(entry?.name) !== 'quality') return false
+  const hasResolution = allEntries.some((item) => item && typeof item === 'object' && text(item.name) === 'resolution')
+  if (!hasResolution) return false
+  const note = text(object(entry.limitSource).note)
+  if (/内部传输别名|internal transport alias/i.test(note)) return true
+  const enumValues = array(entry.enum)
+  return enumValues.length > 0 && enumValues.every((value) => typeof value === 'string' && /^\d+(?:\.\d+)?k$/i.test(value.trim()))
+}
+
+/**
  * Convert gateway operation parameters to the local keyed definition map.
  *
  * @param {unknown} parameters
@@ -279,9 +308,12 @@ export function localParameterDefinitions(parameters, effective = false) {
   }
   /** @type {Record<string, unknown>} */
   const out = {}
-  for (const entry of array(parameters)) {
+  const rawEntries = array(parameters)
+  for (const entry of rawEntries) {
     if (!entry || typeof entry !== 'object') continue
-    const converted = toLocalParameter(/** @type {Record<string, unknown>} */ (entry), effective)
+    const record = /** @type {Record<string, unknown>} */ (entry)
+    if (isInternalResolutionQualityAlias(record, rawEntries)) continue
+    const converted = toLocalParameter(record, effective)
     if (!converted) continue
     out[converted.name] = converted.definition
   }
@@ -290,23 +322,44 @@ export function localParameterDefinitions(parameters, effective = false) {
 
 /**
  * Legacy resolution compatibility for image contracts that publish only output
- * pixel sizes. Local images historically expose 1K/2K/4K; the gateway's pixel
- * list maps back to those buckets without inventing unsupported pixel values.
+ * pixel sizes. Preserves all declared semantic K tiers (1K / 1.5K / 2K / 4K)
+ * without collapsing multi-tier lists to a single tier.
  *
  * @param {unknown} sizes
- * @returns {{ type: 'string', options: Array<{ value: string, label: string }>, defaultValue: string } | null}
+ * @param {unknown} [preferredDefault]
+ * @returns {{ type: 'string', options: Array<{ value: string, label: string }>, defaultValue?: string, caseInsensitive: boolean } | null}
  */
-function resolutionFromOutputSizes(sizes) {
+function resolutionFromOutputSizes(sizes, preferredDefault) {
   const values = stringList(sizes).map((value) => value.trim())
   if (values.length === 0) return null
-  const tokens = values.map((value) => value.toLowerCase())
-  if (tokens.some((value) => value === '4k')) return { type: 'string', options: [{ value: '4K', label: '4K' }], defaultValue: '4K' }
-  if (tokens.some((value) => value === '2k')) return { type: 'string', options: [{ value: '2K', label: '2K' }], defaultValue: '2K' }
-  if (tokens.some((value) => value === '1k')) return { type: 'string', options: [{ value: '1K', label: '1K' }], defaultValue: '1K' }
+  const kTiers = []
+  const seen = new Set()
+  for (const value of values) {
+    if (/^\d+(?:\.\d+)?k$/i.test(value)) {
+      const canonical = value.toUpperCase()
+      if (!seen.has(canonical)) {
+        seen.add(canonical)
+        kTiers.push(canonical)
+      }
+    }
+  }
+  if (kTiers.length > 0) {
+    const matchedDefault = typeof preferredDefault === 'string'
+      ? kTiers.find((tier) => tier.toLowerCase() === preferredDefault.trim().toLowerCase())
+      : undefined
+    const defaultValue = matchedDefault ?? (kTiers.length === 1 ? kTiers[0] : undefined)
+    return {
+      type: 'string',
+      options: kTiers.map((value) => ({ value, label: value })),
+      ...(defaultValue !== undefined ? { defaultValue } : {}),
+      caseInsensitive: true,
+    }
+  }
   // Pixel-size lists such as 1024x1024 / 1536x1024 are the gateway's standard
   // image tier; the local catalog calls that tier 1K.
+  const tokens = values.map((value) => value.toLowerCase())
   if (tokens.every((value) => /^\d+x\d+$/.test(value))) {
-    return { type: 'string', options: [{ value: '1K', label: '1K' }], defaultValue: '1K' }
+    return { type: 'string', options: [{ value: '1K', label: '1K' }], defaultValue: '1K', caseInsensitive: true }
   }
   return null
 }
@@ -342,14 +395,15 @@ export function modelParameterSchema(operations, contract) {
     const definitions = localParameterDefinitions(operation.parameters)
     for (const [name, definition] of Object.entries(definitions)) {
       if (schema[name] !== undefined) continue
-      if (name === 'aspectRatio' || name === 'resolution' || name === 'quality' || name === 'outputFormat') {
+      if (name === 'aspectRatio' || name === 'resolution' || name === 'quality' || name === 'outputFormat'
+        || name === 'size' || name === 'version' || name === 'complexity' || name === 'background') {
         const options = schemaOptions(definition)
         if (options.length === 0) continue
         schema[name] = {
           options,
           ...(definition.defaultValue !== undefined ? { defaultValue: String(definition.defaultValue) } : {}),
         }
-        if (name === 'resolution') schema[name].caseInsensitive = true
+        if (name === 'resolution' || definition.caseInsensitive === true) schema[name].caseInsensitive = true
       } else if (name === 'duration') {
         if (definition.range) {
           schema.duration = {
@@ -403,7 +457,7 @@ function canonicalDocumentSlot(rawSlot, rawType) {
   return rawSlot
 }
 
-function resolveCanonicalInputDescriptor(rawSlot, rawType, rawRole, rawSource) {
+function resolveCanonicalInputDescriptor(rawSlot, rawType, rawRole, rawSource, operationId = '') {
   const type = normalizeInputType(rawType)
   const slot = canonicalDocumentSlot(rawSlot, rawType)
   const defaultRole = slot === 'file_url'
@@ -412,7 +466,9 @@ function resolveCanonicalInputDescriptor(rawSlot, rawType, rawRole, rawSource) {
       ? 'webpage'
       : slot === 'prompt'
         ? 'prompt'
-        : 'reference'
+        : (type === 'audio' && operationId === 'speech_to_text')
+          ? 'source'
+          : 'reference'
   const defaultSource = slot === 'file_url' || slot === 'link_url' || slot === 'prompt'
     ? 'node_field'
     : 'upstream_edge'
@@ -494,10 +550,13 @@ function inputCapabilityFor(operations) {
  * Convert one gateway input slot to a local InputSlotDto.
  *
  * @param {Record<string, unknown>} input
+ * @param {{ operationId?: string }} [options]
  * @returns {Record<string, unknown> | null}
  */
-export function localInputSlot(input) {
-  const descriptor = resolveCanonicalInputDescriptor(text(input.slot), text(input.type), input.role, input.source)
+export function localInputSlot(input, options = {}) {
+  const descriptor = resolveCanonicalInputDescriptor(
+    text(input.slot), text(input.type), input.role, input.source, options.operationId,
+  )
   const { slot, type, role, source } = descriptor
   if (!slot || !['text', 'image', 'video', 'audio', 'document'].includes(type)) return null
   const required = input.required === true
@@ -656,7 +715,7 @@ function toLocalOperation(gatewayOperation, localModel, profiles, family, option
   const inputs = array(gatewayOperation.inputs)
     .map((rawInput) => {
       const gatewayInput = object(rawInput)
-      const mapped = localInputSlot(gatewayInput)
+      const mapped = localInputSlot(gatewayInput, { operationId })
       if (!mapped) return null
       const localInput = family === 'audio' && localOp
         ? findLocalAudioInput(localOp, gatewayInput)
@@ -686,9 +745,13 @@ function toLocalOperation(gatewayOperation, localModel, profiles, family, option
     })
     .filter(Boolean)
   const parameters = localParameterDefinitions(gatewayOperation.parameters, options.effective === true)
+  let resolutionDerivedFromOutputSizes = false
   if (!options.effective && !parameters.resolution) {
-    const resolution = resolutionFromOutputSizes(output.sizes)
-    if (resolution) parameters.resolution = resolution
+    const resolution = resolutionFromOutputSizes(output.sizes, parameters.size?.defaultValue)
+    if (resolution) {
+      parameters.resolution = resolution
+      resolutionDerivedFromOutputSizes = true
+    }
   }
   const localModelParameters = localModel?.parameters && typeof localModel.parameters === 'object'
     ? structuredClone(localModel.parameters)
@@ -724,6 +787,7 @@ function toLocalOperation(gatewayOperation, localModel, profiles, family, option
     },
     inputs,
     ...(Object.keys(effectiveParameters).length > 0 ? { parameters: effectiveParameters } : {}),
+    ...(resolutionDerivedFromOutputSizes ? { resolutionDerivedFromOutputSizes: true } : {}),
     // The gateway's executable bit is the admission signal. A missing local
     // adapter profile is a local implementation gap, not a model capability.
     listed: executable && adapterSupported,

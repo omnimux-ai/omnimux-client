@@ -455,6 +455,10 @@ export async function executeOmnimuxMedia(capability, input) {
       model: route.modelId,
       group: splitRoutingCandidate(route.candidates[0] || route.modelId).group ?? route.group,
       quality: input.quality,
+      size: input.size,
+      version: input.version,
+      complexity: input.complexity,
+      background: input.background,
       n: input.n,
       operation: input.operation,
       effectiveVideoVersion: input.effectiveVideoVersion,
@@ -718,7 +722,7 @@ export async function executeOmnimuxMedia(capability, input) {
         // Asset hosting is independent of the line's size protocol. Preserve its
         // public URLs and remap only the line-dependent generation parameters.
         candidateInput = { ...finalInput }
-        for (const key of ['size', 'resolution', 'quality', 'n']) {
+        for (const key of ['size', 'resolution', 'quality', 'n', 'version', 'complexity', 'background', 'output_format', 'seed', 'watermark']) {
           delete candidateInput[key]
           if (remapped[key] !== undefined) candidateInput[key] = remapped[key]
         }

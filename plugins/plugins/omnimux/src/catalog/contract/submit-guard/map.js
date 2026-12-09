@@ -238,7 +238,11 @@ export function mapValidatedPlanToVendor(args) {
     if (audioUrl) {
       logical.audio = audioUrl
       vendor.file = audioUrl
-      if (args.modelId === 'doubao-asr-bigmodel' || String(args.modelId ?? '').startsWith('doubao-asr')) {
+      const isUrlFirstAsr = args.modelId === 'doubao-asr-bigmodel'
+        || String(args.modelId ?? '').startsWith('doubao-asr')
+        || args.modelId === 'seedasr-auc'
+        || args.modelId === 'bigasr-auc'
+      if (isUrlFirstAsr) {
         vendor.url = audioUrl
         vendor.audio_url = audioUrl
       }
@@ -279,6 +283,9 @@ export function mapValidatedPlanToVendor(args) {
 
   // Extras have passed the effective model + operation parameter contract.
   if (profileId === 'imageGenerate') {
+    const supplied = args.suppliedFields instanceof Set ? args.suppliedFields : null
+    const isSupplied = (key) => !supplied || supplied.has(key)
+    const hasDeclaredParam = (name) => Boolean(args.operation?.parameters?.[name] || args.model?.parameters?.[name])
     const isOpneAi = args.family === 'openai'
       || args.model?.family === 'openai'
       || String(args.modelId ?? '').startsWith('gpt-image')
@@ -332,21 +339,73 @@ export function mapValidatedPlanToVendor(args) {
       // 严禁向 vendor 注入 aspect_ratio
     } else {
       const isSeedreamFamily = args.family === 'seedream' || String(args.modelId ?? '').startsWith('seedream')
-      if (typeof extras.aspectRatio === 'string' && extras.aspectRatio) {
-        // doubao-seedream 家族不接受 aspect_ratio，比例以 size 表达（2026-10-05 真机）。
-        if (isSeedreamFamily) vendor.size = extras.aspectRatio
-        else vendor.aspect_ratio = extras.aspectRatio
-        logical.aspectRatio = extras.aspectRatio
+      const isMuseImage = args.family === 'muse' || String(args.modelId ?? '').startsWith('muse-image')
+      const declaredSizeDef = args.operation?.parameters?.size
+      if (isSeedreamFamily && declaredSizeDef) {
+        // Gateway seedream contracts accept semantic resolution tiers (1K/1.5K/2K) in `size`
+        // and reject aspect ratios / `resolution`.
+        let resolvedSize
+        if (isSupplied('size') && typeof extras.size === 'string' && extras.size) {
+          resolvedSize = extras.size
+        } else if (isSupplied('resolution') && typeof extras.resolution === 'string' && extras.resolution) {
+          const matched = Array.isArray(declaredSizeDef.options)
+            ? declaredSizeDef.options.find((opt) => typeof opt?.value === 'string'
+                && opt.value.toLowerCase() === extras.resolution.trim().toLowerCase())?.value
+            : undefined
+          resolvedSize = matched ?? extras.resolution
+        } else if (typeof extras.size === 'string' && extras.size) {
+          resolvedSize = extras.size
+        }
+        if (resolvedSize) {
+          vendor.size = resolvedSize
+          logical.size = resolvedSize
+          logical.resolution = resolvedSize
+        }
+      } else {
+        if (typeof extras.aspectRatio === 'string' && extras.aspectRatio) {
+          // doubao-seedream and muse-image expect the ratio in `size` rather than `aspect_ratio`.
+          if (isSeedreamFamily || isMuseImage) vendor.size = extras.aspectRatio
+          else vendor.aspect_ratio = extras.aspectRatio
+          logical.aspectRatio = extras.aspectRatio
+        }
+        if (typeof extras.resolution === 'string' && extras.resolution) {
+          logical.resolution = extras.resolution
+          const omitSyntheticResolution = args.operation?.resolutionDerivedFromOutputSizes === true
+            && !isSupplied('resolution')
+          if (!isSeedreamFamily && !omitSyntheticResolution) vendor.resolution = extras.resolution
+        }
       }
-      if (typeof extras.resolution === 'string' && extras.resolution) {
-        // doubao-seedream 家族不接受 resolution：2026-10-05 真机 400
-        // `unsupported parameter for doubao-seedream-5.0-pro: resolution`，故只留逻辑值不下发。
-        logical.resolution = extras.resolution
-        if (!isSeedreamFamily) vendor.resolution = extras.resolution
-      }
-      if (typeof extras.quality === 'string' && extras.quality) {
+      if (typeof extras.quality === 'string' && extras.quality
+        && (!args.operation?.gatewaySource || hasDeclaredParam('quality'))) {
         vendor.quality = extras.quality
         logical.quality = extras.quality
+      }
+    }
+
+    if (!standardGptImage) {
+      if (isSupplied('version') && typeof extras.version === 'string' && extras.version) {
+        vendor.version = extras.version
+        logical.version = extras.version
+      }
+      if (isSupplied('complexity') && typeof extras.complexity === 'string' && extras.complexity) {
+        vendor.complexity = extras.complexity
+        logical.complexity = extras.complexity
+      }
+      if (isSupplied('outputFormat') && typeof extras.outputFormat === 'string' && extras.outputFormat) {
+        vendor.output_format = extras.outputFormat
+        logical.outputFormat = extras.outputFormat
+      }
+      if (isSupplied('background') && typeof extras.background === 'string' && extras.background) {
+        vendor.background = extras.background
+        logical.background = extras.background
+      }
+      if (isSupplied('seed') && typeof extras.seed === 'number' && Number.isInteger(extras.seed)) {
+        vendor.seed = extras.seed
+        logical.seed = extras.seed
+      }
+      if (isSupplied('watermark') && typeof extras.watermark === 'boolean') {
+        vendor.watermark = extras.watermark
+        logical.watermark = extras.watermark
       }
     }
 

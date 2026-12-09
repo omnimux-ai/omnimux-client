@@ -117,7 +117,6 @@ export const SOCIAL_DATA_EXTRA_FIELDS = Object.freeze({
 })
 
 const DEFAULT_SHOP_REGION = 'SG'
-export const SOCIAL_DATA_GROUP = 'social-data-tikhub'
 export const SOCIAL_DATA_CHANNEL_UNAVAILABLE_MESSAGE = '社媒数据通道暂不可用，请稍后重试'
 
 /**
@@ -387,7 +386,7 @@ function extractDigitsId(value) {
 /**
  * @param {{ withSk: Function }} client
  * @param {{ platform?: string, capability?: string, id?: string, url?: string, query?: string, region?: string }} args
- * @param {{ fetcher?: typeof fetch, signal?: AbortSignal, allowPublicTweet?: boolean }} [options]
+ * @param {{ fetcher?: typeof fetch, signal?: AbortSignal, allowPublicTweet?: boolean, group?: string }} [options]
  */
 export async function fetchSocialData(client, args, options = {}) {
   const { model, platform, capability, field, value, extras } = resolveSocialDataModel(args)
@@ -402,11 +401,12 @@ export async function fetchSocialData(client, args, options = {}) {
     }
   }
   options.signal?.throwIfAborted()
+  const explicitGroup = typeof options.group === 'string' ? options.group.trim() : ''
   let raw
   try {
     raw = await client.withSk('/v1/chat/completions', {
       method: 'POST',
-      headers: { 'X-Omnimux-Group': SOCIAL_DATA_GROUP },
+      ...(explicitGroup ? { headers: { 'X-Omnimux-Group': explicitGroup } } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
       body: {
         model,

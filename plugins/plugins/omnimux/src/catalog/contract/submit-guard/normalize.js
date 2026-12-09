@@ -249,9 +249,14 @@ export function normalizeLogicalRequest(request = {}) {
     style: ['style'],
     instrumental: ['instrumental'],
     speed: ['speed'],
-    aspectRatio: ['aspectRatio', 'aspect_ratio', 'size', 'ratio'],
+    aspectRatio: ['aspectRatio', 'aspect_ratio', 'ratio'],
+    size: ['size'],
     resolution: ['resolution'],
     quality: ['quality'],
+    version: ['version'],
+    complexity: ['complexity'],
+    background: ['background'],
+    n: ['n'],
     language: ['language'],
     system: ['system'],
     maxTokens: ['maxTokens', 'max_tokens'],
@@ -275,6 +280,12 @@ export function normalizeLogicalRequest(request = {}) {
         extras[key] = raw[candidate]
         break
       }
+    }
+  }
+  if (extras.aspectRatio === undefined && typeof raw.size === 'string') {
+    const trimmedSize = raw.size.trim()
+    if (trimmedSize && !/^\d+(?:\.\d+)?k$/i.test(trimmedSize)) {
+      extras.aspectRatio = trimmedSize
     }
   }
   if (Array.isArray(raw.tools)) {
