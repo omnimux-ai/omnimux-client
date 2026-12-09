@@ -555,6 +555,17 @@ describe('P0 client request-format and gateway parameter alignment', () => {
       { seed: 705, numRuns: 24 },
     )
 
+    // Sibling seedance-2-0 declares lowercase "4k" in Gateway Contract v2; preserve its exact casing
+    const seedance20 = catalog.video.find((m) => m.id === 'seedance-2-0')
+    assert.ok(seedance20?.parameters?.resolution?.options.some((o) => o.value === '4k'))
+    assert.equal(seedance20?.parameters?.resolution?.options.some((o) => o.value === '4K'), false)
+    const s20Plan = guardSubmit(
+      { model: 'seedance-2-0', operation: 'text_to_video', prompt: 'aerial ocean', resolution: '4K', duration: 5 },
+      { index, snapshot, seam: 'videoGenerate', outputType: 'video' },
+    )
+    assert.equal(s20Plan.ok, true, s20Plan.message)
+    assert.equal(s20Plan.vendorPayload.resolution, '4k')
+
     // Sibling nano-banana-2-lite declares no resolution parameter (only output.sizes: ["1K"]):
     // omitting resolution must NOT inject undeclared vendor.resolution.
     const litePlan = guardSubmit(
@@ -679,6 +690,44 @@ describe('P0 client request-format and gateway parameter alignment', () => {
       output_format: 'webp',
       n: 1,
     })
+
+    // Mixed-pool failover on gpt-image-2.5 (economy -> default): economy accepts background/seed
+    // while default (standardGptImage) must strip them from the remapped candidateInput
+    const gptFailoverCalls = []
+    await executeOmnimuxMedia('image', {
+      model: 'gpt-image-2.5',
+      group: 'economy',
+      allowedGroups: ['economy', 'standard'],
+      operation: 'text_to_image',
+      prompt: 'failover check',
+      aspectRatio: '1:1',
+      background: 'transparent',
+      seed: 7,
+      dest: join(home, 'gpt25-failover.png'),
+      env: { OMNIMUX_API_KEY: 'sk-img-fixture' },
+      fetcher: async (_url, init) => {
+        const group = new Headers(init.headers).get('X-Omnimux-Group')
+        const body = JSON.parse(init.body)
+        gptFailoverCalls.push({ group, body })
+        if (group === 'gpt-image-2.5-economy') {
+          return new Response(JSON.stringify({ error: { code: 'get_channel_failed', message: 'temporarily unavailable' } }), {
+            status: 503,
+            headers: { 'content-type': 'application/json' },
+          })
+        }
+        return new Response(JSON.stringify({ data: [{ b64_json: 'cG5n' }] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      },
+    })
+    assert.equal(gptFailoverCalls.length, 2)
+    assert.equal(gptFailoverCalls[0].group, 'gpt-image-2.5-economy')
+    assert.equal(gptFailoverCalls[0].body.background, 'transparent')
+    assert.equal(gptFailoverCalls[0].body.seed, 7)
+    assert.equal(gptFailoverCalls[1].group, 'default')
+    assert.equal('background' in gptFailoverCalls[1].body, false)
+    assert.equal('seed' in gptFailoverCalls[1].body, false)
 
     const seedreamBodies = []
     await executeOmnimuxMedia('image', {

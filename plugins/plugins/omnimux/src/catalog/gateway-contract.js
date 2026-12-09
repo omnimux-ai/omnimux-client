@@ -200,12 +200,7 @@ function toLocalParameter(parameter, effective = false) {
 
   const normalizeEnumValue = (value) => {
     if (effective || typeof value !== 'string') return value
-    if (name === 'resolution') {
-      if (/^\d+(?:\.\d+)?k$/i.test(value)) return value.toUpperCase()
-      if (/^\d+p$/i.test(value)) return value.toLowerCase()
-      return value
-    }
-    if (name === 'size' && /^\d+(?:\.\d+)?k$/i.test(value)) return value.toUpperCase()
+    if (name === 'resolution' && /^\d+p$/i.test(value)) return value.toLowerCase()
     return value
   }
   if (effective && parameter.required === true) definition.required = true

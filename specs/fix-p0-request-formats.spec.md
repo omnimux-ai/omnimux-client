@@ -1,4 +1,4 @@
-# 修复客户端 5 处 P0 请求格式缺陷并补齐图像已声明参数透传
+# 修复客户端请求格式与声明参数透传的 6 项问题
 
 - **影响范围**：`plugins/plugins/omnimux`、`plugins/docs/contracts/plugin-agent-tools-inventory.md`
 - **追踪豁免**：本批次按既定公开契约复核问题直接执行多缺陷集中收敛修复，未额外新建 GitHub Tracking Issue，所有变更依据、回归验证与旧标准变更均在本规格文件及 PR 正文中完整留痕。
@@ -59,7 +59,7 @@
 - 性质：`nano-banana-2-1` 的目录选项与 `vendorPayload.resolution` 必须保持大写 `1K` / `2K` / `4K`，网关内部传输别名 `quality` 必须被彻底隔离且不进入默认与显式载荷；`nano-banana-2-lite` 不得因 `output.sizes` 推导未声明的 `vendorPayload.resolution`。
 - 属性用例：`plugins/plugins/omnimux/src/catalog/contract/submit-guard/p0-request-formats.test.js`
 - 撤回后失败：暂退 `gateway-contract.js` 分辨率 K 档大写保留与 `isInternalResolutionQualityAlias` 隔离改动后执行回归测试退出码 `1`，断言目录选项实得 `['1k', '2k', '4k']` 而非 `['1K', '2K', '4K']` 失败。
-- 恢复后通过：恢复 `gateway-contract.js` 改动后重新执行测试退出码 `0`，选项大小写、24 次属性采样、别名隔离与 `nano-banana-2-lite` 兄弟约束全部通过。
+- 恢复后通过：恢复 `gateway-contract.js` 改动后重新执行测试退出码 `0`，选项大小写、`seedance-2-0` 原有小写 `4k` 保留、24 次属性采样、别名隔离与 `nano-banana-2-lite` 兄弟约束全部通过。
 
 ### 缺陷 6：gpt-image-2.6 与同族图像已声明参数全链路透传
 
@@ -67,7 +67,7 @@
 - 性质：所有网关已声明且由调用方显式传入的图像参数必须完整经 `normalize`、`guardSubmit`、`mapValidatedPlanToVendor`、`execute.js` 与 `direct-http.js` 到达最终请求体（`outputFormat` 映射为 `output_format`），未声明或未传默认参数不主动注入。
 - 属性用例：`plugins/plugins/omnimux/src/catalog/contract/submit-guard/p0-request-formats.test.js`
 - 撤回后失败：暂退 `map.js` 的图像已声明共享字段（`version` / `complexity` / `output_format` / `background` / `seed`）透传块后执行回归测试退出码 `1`，断言 `vendorPayload.version` 实得 `undefined` 而非 `'flare'` 失败。
-- 恢复后通过：恢复 `map.js` 改动后重新执行测试退出码 `0`，24 次属性采样及两条 `executeOmnimuxMedia` 端到端请求体断言全部通过。
+- 恢复后通过：恢复 `map.js` 与 `execute.js` 回退重映射字段集改动后重新执行测试退出码 `0`，24 次属性采样、`gpt-image-2.5` 混合池回退剔除与两条 `executeOmnimuxMedia` 端到端请求体断言全部通过。
 
 ## 旧标准变更
 

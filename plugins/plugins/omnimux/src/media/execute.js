@@ -722,7 +722,7 @@ export async function executeOmnimuxMedia(capability, input) {
         // Asset hosting is independent of the line's size protocol. Preserve its
         // public URLs and remap only the line-dependent generation parameters.
         candidateInput = { ...finalInput }
-        for (const key of ['size', 'resolution', 'quality', 'n']) {
+        for (const key of ['size', 'resolution', 'quality', 'n', 'version', 'complexity', 'background', 'output_format', 'seed', 'watermark']) {
           delete candidateInput[key]
           if (remapped[key] !== undefined) candidateInput[key] = remapped[key]
         }
