@@ -30,40 +30,15 @@ import { buildInitialOutputs } from './executionInputs.ts';
 import type { ResolveExecutionProjectFile } from './executionMediaSource.ts';
 import type { CapabilityCatalog } from '../../shared/api.ts';
 import { createWorkflowLogger } from './logger.ts';
-import type { PublishPlan } from '../../canvas/editor/components/publish/publishTypes.ts';
+import type { FieldMappingEntry, PublishPlan } from '../../canvas/editor/components/publish/publishTypes.ts';
 import { DEFAULT_MAX_PARALLEL } from '../../shared/canvasTypes.ts';
+import {
+  AppExecutionInputError,
+  applyAppExecutionInputs,
+  applyDefaultManagedLineForPreset,
+} from '../../shared/publish/builtinAppExecution.ts';
 
 const logger = createWorkflowLogger('HeadlessExecutionSeam');
-
-
-function applyPublishPlanInputs(
-  nodes: Array<{ id: string; type?: string; data?: Record<string, unknown>; [key: string]: unknown }>,
-  plan: PublishPlan | undefined,
-  inputs: Record<string, unknown> | undefined,
-): void {
-  if (!plan || !inputs) return;
-  const byId = new Map(nodes.map((node) => [node.id, node]));
-  for (const input of plan.inputs) {
-    const value = inputs[input.key];
-    if (value === undefined || value === null) continue;
-    const node = byId.get(input.nodeId);
-    if (!node) continue;
-    const data = (node.data ??= {});
-    if (input.slotId === 'content') {
-      data.content = String(value);
-    } else if (input.slotId === 'mediaUrl') {
-      data.mediaUrl = String(value);
-    } else {
-      const capabilityInputs = (data.capabilityInputs && typeof data.capabilityInputs === 'object')
-        ? data.capabilityInputs as Record<string, unknown>
-        : {};
-      data.capabilityInputs = { ...capabilityInputs, [input.slotId]: value };
-    }
-    if (!data.outputCapabilityId && input.capabilityId) {
-      data.outputCapabilityId = input.capabilityId;
-    }
-  }
-}
 
 export class HeadlessExecutionError extends Error {
   public readonly code: string;
@@ -168,6 +143,8 @@ export interface WorkflowExecutionParams {
   inputs?: Record<string, unknown>;
   /** Auto-derived publish contract used by app executions. */
   publishPlan?: PublishPlan;
+  /** Form field mappings used for parameter overrides (e.g. aspect_ratio). */
+  fieldMappings?: Record<string, FieldMappingEntry>;
   nodeIds?: string[];
   mode?: ExecutionMode;
   caller?: {
@@ -228,6 +205,7 @@ export interface HeadlessExecutionSeamDeps {
   executionManager: ExecutionManager;
   workspaceStore?: HeadlessWorkspaceProvider;
   resolveAssetsRoot?: (workspaceId: string) => { path: string } | null;
+  ensureAppWorkspaceRoot?: (workspaceId: string, label?: string) => { path: string } | null;
   getCatalog?: () => Promise<CapabilityCatalog | null>;
   mediaDir?: string;
   resolveProjectFile?: ResolveExecutionProjectFile;
@@ -310,7 +288,18 @@ export function createHeadlessExecutionSeam(deps: HeadlessExecutionSeamDeps): He
       }
 
       // Apply app form inputs before comparing the snapshot with previously accepted tasks.
-      applyPublishPlanInputs(rawNodes, params.publishPlan, params.inputs);
+      try {
+        applyAppExecutionInputs(rawNodes, {
+          publishPlan: params.publishPlan,
+          fieldMappings: params.fieldMappings,
+          inputs: params.inputs,
+        });
+      } catch (error) {
+        if (error instanceof AppExecutionInputError) {
+          throw new HeadlessExecutionError(error.code, error.message);
+        }
+        throw error;
+      }
 
       // Resolve the requested subgraph before reading model capabilities.
       const planNodeIds = params.publishPlan
@@ -328,9 +317,26 @@ export function createHeadlessExecutionSeam(deps: HeadlessExecutionSeamDeps): He
         throw new HeadlessExecutionError('empty_subgraph', 'Resolved execution subgraph contains no executable nodes');
       }
 
+      let prefetchedCatalog: CapabilityCatalog | null = null;
+      let hasPrefetchedCatalog = false;
+      const getCatalogForAdmission = deps.getCatalog
+        ? async (): Promise<CapabilityCatalog | null> => {
+            if (hasPrefetchedCatalog) return prefetchedCatalog;
+            prefetchedCatalog = (await Promise.resolve().then(deps.getCatalog!)) ?? null;
+            hasPrefetchedCatalog = true;
+            return prefetchedCatalog;
+          }
+        : undefined;
+      if (params.publishPlan?.graphHash?.startsWith('preset:') && getCatalogForAdmission) {
+        const catalog = await getCatalogForAdmission().catch(() => null);
+        if (catalog) {
+          applyDefaultManagedLineForPreset(rawNodes, catalog);
+        }
+      }
+
       // Validate new work and resolve accepted tasks through the same admission as HTTP and Agent.
       const { subgraph, readiness: readinessFailure, sourceGraph, recovery } = await prepareExecutionAdmission(
-        workspaceId, { nodes: rawNodes, edges: rawEdges }, selected, mode, deps.executionManager, deps.getCatalog, deps.resolveProjectFile,
+        workspaceId, { nodes: rawNodes, edges: rawEdges }, selected, mode, deps.executionManager, getCatalogForAdmission, deps.resolveProjectFile,
       );
 
       if (readinessFailure) {
@@ -341,12 +347,14 @@ export function createHeadlessExecutionSeam(deps: HeadlessExecutionSeamDeps): He
         );
       }
 
-      // Media output requires a bound project.
+      // Media output requires a bound project or an initialized free/app workspace root.
       if (
         subgraphContainsMediaGenerate(subgraph.nodes as Array<{ type?: string; data?: Record<string, unknown> }>) &&
         deps.workspaceStore &&
         typeof deps.workspaceStore.resolveProjectRoot === 'function' &&
-        !deps.workspaceStore.resolveProjectRoot(workspaceId)
+        !deps.workspaceStore.resolveProjectRoot(workspaceId) &&
+        !deps.resolveAssetsRoot?.(workspaceId) &&
+        !(params.caller?.appId && deps.ensureAppWorkspaceRoot?.(workspaceId, params.caller.appId))
       ) {
         throw new HeadlessExecutionError(
           'project_required',

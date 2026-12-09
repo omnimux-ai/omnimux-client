@@ -86,6 +86,7 @@
     "verify:smoke": "node scripts/verify-dev-smoke.mjs",
     "verify:live": "node scripts/agent-live-qa.mjs",
     "test:worktree-web": "node scripts/worktree-web-qa.mjs",
+    "qa:builtin-apps": "node scripts/builtin-apps-browser-qa.mjs",
     "qa:starter-row-align": "node scripts/starter-workspace-row-align-qa.mjs",
     "qa:composer-side-margin": "node scripts/composer-side-margin-qa.mjs",
     "test:worktree-web:unit": "node --test scripts/worktree-web-qa.test.mjs",

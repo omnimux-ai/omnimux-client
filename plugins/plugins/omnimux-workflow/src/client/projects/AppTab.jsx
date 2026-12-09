@@ -1028,6 +1028,9 @@ export function AppTab(props) {
       let artifacts = []
       let mediaUrl = ''
       let executionWorkspaceId = String(manifest?.workflowBinding?.workspaceId || '')
+      let executionOutputNodeIds = Array.isArray(manifest?.publishPlan?.outputs)
+        ? manifest.publishPlan.outputs.map((out) => out?.nodeId).filter((id) => typeof id === 'string' && id.length > 0)
+        : []
 
       const win = typeof window !== 'undefined' ? window : null
       if (win && typeof win.__OMNIMUX_APPS_EXECUTE__ === 'function') {
@@ -1055,6 +1058,9 @@ export function AppTab(props) {
         const data = await response.json().catch(() => ({}))
         executionId = data.executionId || data.jobId || ''
         if (data.workspaceId) executionWorkspaceId = data.workspaceId
+        if (Array.isArray(data.outputNodeIds) && data.outputNodeIds.length > 0) {
+          executionOutputNodeIds = data.outputNodeIds
+        }
         if (data.artifacts) artifacts = data.artifacts
         if (data.mediaUrl) mediaUrl = data.mediaUrl
       }
@@ -1107,19 +1113,42 @@ export function AppTab(props) {
 
             const currentStatus = String(statusResult.status || '').toUpperCase()
             if (currentStatus === 'COMPLETED') {
-              const declaredOutput = manifest?.publishPlan?.outputs?.[0]
-              const nodeOutput = declaredOutput ? statusResult.nodeOutputs?.[declaredOutput.nodeId] : null
-              const nodeAsset = Array.isArray(nodeOutput?.mediaAssets) ? nodeOutput.mediaAssets[0] : null
+              const nodeOutputs = statusResult.nodeOutputs && typeof statusResult.nodeOutputs === 'object'
+                ? statusResult.nodeOutputs
+                : {}
+              let resolvedNodeOutput = null
+              for (const nodeId of executionOutputNodeIds) {
+                const candidate = nodeOutputs[nodeId]
+                if (candidate && ((Array.isArray(candidate.mediaAssets) && candidate.mediaAssets[0]?.url) || candidate.text)) {
+                  resolvedNodeOutput = candidate
+                  break
+                }
+              }
+              if (!resolvedNodeOutput) {
+                resolvedNodeOutput = Object.entries(nodeOutputs)
+                  .filter(([id]) => !String(id).startsWith('node-slot-'))
+                  .map(([, value]) => value)
+                  .find((candidate) => candidate && ((Array.isArray(candidate.mediaAssets) && candidate.mediaAssets[0]?.url) || candidate.text)) || null
+              }
+              const primaryOutputNodeId = executionOutputNodeIds[0]
+              const indexedAsset = primaryOutputNodeId && Array.isArray(statusResult.mediaAssets?.[primaryOutputNodeId])
+                ? statusResult.mediaAssets[primaryOutputNodeId][0]
+                : null
+              const nodeAsset = Array.isArray(resolvedNodeOutput?.mediaAssets) ? resolvedNodeOutput.mediaAssets[0] : indexedAsset
               const finalMediaUrl =
                 nodeAsset?.url ||
                 statusResult.mediaUrl ||
                 statusResult.artifacts?.[0]?.url ||
                 statusResult.outputs?.mediaUrl ||
                 ''
+              const finalText = typeof resolvedNodeOutput?.text === 'string' && resolvedNodeOutput.text.trim()
+                ? resolvedNodeOutput.text
+                : (typeof statusResult.outputs?.text === 'string' ? statusResult.outputs.text : '')
               markTaskTerminal(taskId, 'completed', {
                 outputs: {
                   mediaUrl: finalMediaUrl,
-                  artifacts: statusResult.artifacts || [],
+                  ...(finalText ? { text: finalText } : {}),
+                  artifacts: statusResult.artifacts || (nodeAsset ? [nodeAsset] : []),
                 },
               })
             } else if (
@@ -2186,6 +2215,12 @@ export function AppTab(props) {
                               className="omx-apptab-media-img"
                             />
                           )}
+                        </div>
+                      )}
+
+                      {task.status === 'completed' && !task.outputs?.mediaUrl && task.outputs?.text && (
+                        <div className="omx-apptab-text-output">
+                          {task.outputs.text}
                         </div>
                       )}
 

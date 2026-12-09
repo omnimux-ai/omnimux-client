@@ -86,7 +86,7 @@ export function speechToTextDefaultSources(options = {}) {
 
 /** Shipped templates that hardcode a model id; checked against the hub index. */
 export const TEMPLATE_MODEL_SOURCES = Object.freeze([
-  'plugins/omnimux-workflow/src/client/projects/presetWorkflows.js',
+  'plugins/omnimux-workflow/src/shared/publish/presetWorkflows.ts',
   'plugins/omnimux-apps/src/shared/builtinCatalogData.ts',
 ]);
 

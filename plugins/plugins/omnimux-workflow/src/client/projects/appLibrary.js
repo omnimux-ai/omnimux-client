@@ -9,6 +9,7 @@
  */
 
 import { PRESET_WORKFLOW_MAP } from './presetWorkflows.js'
+import { normalizeWorkflowTopology } from '../../shared/publish/topology.ts'
 import { createCanvasProjectPage, createProject, workflowRequest } from '../api.js'
 
 /** 发布向导写入的存储键（与 AppTab / 向导保持一致，改名即破坏读回）。 */
@@ -380,124 +381,7 @@ export function getPresetWorkflowSnapshot(appId) {
   return PRESET_WORKFLOW_MAP[id] || null
 }
 
-/**
- * 对工作流节点和连线进行防御性自愈归一化，修复历史遗留与第三方不合规的 Handle 与模型层级配置。
- *
- * @param {Array<object>} rawNodes
- * @param {Array<object>} rawEdges
- * @returns {{ nodes: Array<object>, edges: Array<object> }}
- */
-export function normalizeWorkflowTopology(rawNodes = [], rawEdges = []) {
-  const nodes = Array.isArray(rawNodes)
-    ? rawNodes.map((node) => {
-        if (!node || typeof node !== 'object') return node
-        const data = node.data
-        if (!data || typeof data !== 'object') return node
-
-        let nextData = data
-        let mutated = false
-
-        // 1. 若 node.data.model 存在且 node.data.params?.model 缺失，自动补全 params.model
-        if (data.model && (!data.params || typeof data.params !== 'object' || !data.params.model)) {
-          const safeParams = (nextData.params && typeof nextData.params === 'object' && !Array.isArray(nextData.params)) ? nextData.params : {}
-          nextData = {
-            ...nextData,
-            params: {
-              ...safeParams,
-              model: data.model,
-            },
-          }
-          mutated = true
-        }
-
-        // 2. 卡槽节点判定：不仅检查 data.isSlot，与宿主 executionBridge.ts 保持一致
-        const looksLikeSlot = Boolean(
-          data.isSlot ||
-          data.slotRole ||
-          (typeof node.id === 'string' && node.id.startsWith('node-slot-')) ||
-          data.tool === 'import-image' ||
-          data.tool === 'prompt-template'
-        )
-        if (looksLikeSlot) {
-          if (
-            nextData.nodeKind !== 'import' ||
-            nextData.selectedTool !== 'import' ||
-            nextData.status !== 'completed'
-          ) {
-            nextData = {
-              ...nextData,
-              nodeKind: 'import',
-              selectedTool: 'import',
-              status: 'completed',
-            }
-            mutated = true
-          }
-        }
-
-        return mutated ? { ...node, data: nextData } : node
-      })
-    : []
-
-  const edges = Array.isArray(rawEdges)
-    ? rawEdges.map((edge) => {
-        if (!edge || typeof edge !== 'object') return edge
-
-        let mutated = false
-        let sourceHandle = edge.sourceHandle
-        let targetHandle = edge.targetHandle
-        const rawEdgeData = edge.data
-        const hasPlainData = rawEdgeData && typeof rawEdgeData === 'object' && !Array.isArray(rawEdgeData)
-        let data = hasPlainData ? { ...rawEdgeData } : undefined
-
-        // 1. 自动补齐缺失的 sourceHandle: 'out'
-        if (!sourceHandle) {
-          sourceHandle = 'out'
-          mutated = true
-        }
-
-        // 2. 连线自愈语义：targetHandle 统一为物理句柄 'in'（'input' 仅为历史别名，物理桩只有 'in'）
-        if (targetHandle !== 'in') {
-          const oldTargetHandle = targetHandle
-          const KNOWN_SLOTS = ['first_frame', 'end_frame', 'reference']
-          if (!data?.targetSlot) {
-            if (oldTargetHandle === 'image') {
-              data = {
-                ...(data || {}),
-                targetSlot: 'first_frame',
-              }
-            } else if (KNOWN_SLOTS.includes(oldTargetHandle)) {
-              data = {
-                ...(data || {}),
-                targetSlot: oldTargetHandle,
-              }
-            }
-          }
-          targetHandle = 'in'
-          mutated = true
-        }
-
-        if (rawEdgeData !== undefined && !hasPlainData) {
-          mutated = true
-        }
-
-        if (!mutated) return edge
-
-        const nextEdge = {
-          ...edge,
-          sourceHandle,
-          targetHandle,
-        }
-        if (data !== undefined) {
-          nextEdge.data = data
-        } else if (rawEdgeData !== undefined) {
-          delete nextEdge.data
-        }
-        return nextEdge
-      })
-    : []
-
-  return { nodes, edges }
-}
+export { normalizeWorkflowTopology }
 
 /**
  * 将一组节点和边封装在工作流组（GroupNode）容器内部。
