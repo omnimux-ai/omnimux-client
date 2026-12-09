@@ -413,8 +413,8 @@ html[${NAV_RAIL_ACTIVE_ATTR}="1"] :is(.dshDesktopSidebarSurface, [data-pane="sid
   display: none !important;
 }
 
-/* 确保产品舞台与工作区内容不受次级栏折叠缝隙影响 */
-html[${NAV_RAIL_ACTIVE_ATTR}="1"] :is(.dshDesktopSidebarSurface, [data-pane="sidebar"], [class*="sidebarCol"]) [class*="scrollArea"] {
+/* 确保产品舞台与工作区内容不受次级栏折叠缝隙影响（挂载双分栏时交由 projects-collapse 管理 4 行网格） */
+html[${NAV_RAIL_ACTIVE_ATTR}="1"] :is(.dshDesktopSidebarSurface, [data-pane="sidebar"], [class*="sidebarCol"]) [class*="scrollArea"]:not(:has(.omx-sidebar-split)) {
   grid-template-rows: max-content !important;
 }
 

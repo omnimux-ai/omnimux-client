@@ -263,3 +263,14 @@ test('mirrors disabled state without MutationObserver microtask loop and prefers
 
   dispose()
 })
+
+test('projects-collapse CSS overrides nav-rail scrollArea grid rows cleanly when dual-pane split is mounted', () => {
+  assert.match(
+    PROJECTS_COLLAPSE_CSS,
+    /html\[data-omnimux-nav-rail-active="1"\]\s+\[data-sidebar-scrollport\]:has\(\.omx-sidebar-split\)\s*\{[^}]*grid-template-rows:\s*0px max-content 0px minmax\(208px,\s*1fr\);[^}]*align-content:\s*stretch;/,
+  )
+  assert.match(
+    PROJECTS_COLLAPSE_CSS,
+    /html\[data-omnimux-nav-rail-active="1"\]\s+\[data-sidebar-scrollport\]:has\(\.omx-sidebar-split\):has\(\[data-omnimux-projects-collapsed="true"\]\)\s*\{[^}]*grid-template-rows:\s*0px max-content 0px minmax\(124px,\s*1fr\);/,
+  )
+})

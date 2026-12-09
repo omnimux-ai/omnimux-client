@@ -93,3 +93,13 @@
   - 原断言：直接点击 `.omx-bots-tree button[aria-label="新建 Bot"]` 与 `section.omx-groups-tree button[aria-label="新建群聊"]`。
   - 必须改的理由：新建 Bot 与新建群聊统一从 `+` 菜单进入。
   - 新期望证据：改为打开 `+` 菜单后点击对应 `[role="menuitem"]`。
+
+## 回归验证
+
+### 导航轨启用时侧边栏 Bots 上方出现空白塌陷
+
+- 输入范围：固定左侧导航轨开关 `[true, false]`、视口高度 `[960, 760, 560]`、Bot 条目数 `[2, 7, 16]`、`Bots` 与「项目」全部 4 种折叠组合以及分栏高度模式 `[自动上限, 160px 自定义]` 共 144 组状态，叠加无 `.omx-sidebar-split` 的降级兄弟路径。
+- 性质：启用固定导航轨且挂载 `.omx-sidebar-split` 时，`scrollport` 维持 4 行显式网格（`0px max-content 0px minmax(208px, 1fr)` / 项目收起时 `minmax(124px, 1fr)`），隐藏后的官方导航区不产生隐式 `auto` 行拉伸，`.omx-sidebar-split` 与 `Bots` 始终贴齐 `scrollport` 顶部且铺满剩余高度，收起后的「项目」在所有组合下贴底；未启用固定导航轨与无分栏降级路径亦保持原有间距与顶齐约束。
+- 属性用例：`plugins/plugins/omnimux/src/client/sidebar-split-layout.e2e.test.js`
+- 撤回后失败：固定相同真实 Chromium 用例与 144 组状态矩阵，撤回 `nav-rail.js` 与 `projects-collapse.js` 核心网格规则修复后运行 `node --test plugins/plugins/omnimux/src/client/sidebar-split-layout.e2e.test.js`，业务断言在 `navRail=true h=960 bots=2 botsCol=false projCol=false custom=null` 失败，`splitTop`（`451`）大幅偏离 `scrollTop`（`98`），产生 `353px` 顶部空白塌陷，退出码 `1`。
+- 恢复后通过：恢复 `nav-rail.js` 与 `projects-collapse.js` 修复后运行同一命令，全部 144 组布局组合与无分栏兄弟路径断言通过，退出码 `0`。
