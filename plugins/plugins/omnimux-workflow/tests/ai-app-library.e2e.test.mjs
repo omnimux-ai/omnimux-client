@@ -9,7 +9,7 @@
  *
  *   - 分类栏：`.omnimux-workflow-library-filter [role="tab"]`，三项，第二项 disabled
  *   - 卡片：`.dshUk-MediaCard-card.omnimux-workflow-app-card[role="button"]`
- *   - 更多：`button[aria-label=...][aria-haspopup="menu"][aria-expanded]`
+ *   - 更多：`.dshUk-MediaCard-titleRow > .dshUk-MediaCard-titleActions > button.omnimux-workflow-app-card-more[aria-haspopup="menu"]`
  *   - 菜单：`document.body` 下的 `[role="menu"]`（portal），项为 `[role="menuitem"]`
  *   - 二次确认：`.dshUk-Dialog-dialog`，按钮文案来自真实字典
  *   - 空态：`.omnimux-workflow-library-empty-title` / `-empty-sub`
@@ -24,6 +24,7 @@ import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { zh } from '../src/client/locales.js'
+import { WORKFLOW_CSS } from '../src/client/styles.js'
 import { APP_MANIFESTS_STORAGE_KEY, APP_TAB_ID_PREFIX } from '../src/client/projects/appLibrary.js'
 import { APP_TAB_ID } from '../src/client/projects/projectCanvas.js'
 
@@ -685,5 +686,49 @@ test('旅程 8：零死接口请求、showcase 封面端到端渲染与 AppTab �
     )
   } finally {
     await tab.teardown()
+  }
+})
+
+test('端到端旅程 9：AI 应用卡片「更多」按钮迁至标题行右侧且封面零遮挡、菜单展开持久化', async () => {
+  const sidebar = makeSidebar()
+  const page = await mountPage({ sidebar })
+  try {
+    seedTwoApps(page.dom.window)
+    await page.act(async () => categoryTabs(page.container)[1].click())
+    const cards = cardEls(page.container)
+    assert.equal(cards.length, 2)
+
+    assert.equal(
+      page.container.querySelectorAll('.dshUk-MediaCard-actionsOverlay').length,
+      0,
+      '迁移后整页卡片封面区域不得再出现 actionsOverlay',
+    )
+
+    for (const card of cards) {
+      const cover = card.querySelector('.dshUk-MediaCard-coverWrapper')
+      const titleRow = card.querySelector('.dshUk-MediaCard-titleRow')
+      const titleActions = titleRow?.querySelector('.dshUk-MediaCard-titleActions')
+      const trigger = titleActions?.querySelector('button.omnimux-workflow-app-card-more[aria-haspopup="menu"]')
+      assert.equal(cover?.querySelector('[aria-haspopup="menu"]'), null, '封面区内不得存在菜单按钮')
+      assert.ok(trigger, '「更多」按钮必须位于标题行 .dshUk-MediaCard-titleActions 内')
+      assert.equal(card.getAttribute('data-menu-open'), null)
+    }
+
+    const firstCard = cards[0]
+    const firstTrigger = firstCard.querySelector('button.omnimux-workflow-app-card-more')
+    await page.act(async () => firstTrigger.click())
+    assert.equal(firstCard.getAttribute('data-menu-open'), 'true', '展开 Portal 菜单时卡片必须保持 data-menu-open="true"')
+    assert.equal(firstTrigger.getAttribute('aria-expanded'), 'true')
+    assert.equal(menuItemEls().length, 2, '展开菜单必须呈现在 body Portal 中')
+
+    await page.act(async () => {
+      menuEl()?.dispatchEvent(new globalThis.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    assert.equal(firstCard.getAttribute('data-menu-open'), null, 'Esc 关菜单后应清理 data-menu-open')
+    assert.equal(firstTrigger.getAttribute('aria-expanded'), 'false')
+    assert.match(WORKFLOW_CSS, /\.omnimux-workflow-app-card:hover\s+\.omnimux-workflow-app-card-more/)
+    assert.match(WORKFLOW_CSS, /\.omnimux-workflow-app-card\[data-menu-open="true"\]\s+\.omnimux-workflow-app-card-more/)
+  } finally {
+    await page.teardown()
   }
 })

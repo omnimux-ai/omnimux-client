@@ -402,6 +402,34 @@ export const WORKFLOW_CSS = `
   opacity: 1;
   pointer-events: auto;
 }
+.omnimux-workflow-app-card .omnimux-workflow-app-card-more {
+  color: var(--dsw-alias-label-secondary);
+  opacity: 0;
+  transition:
+    opacity var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    background-color var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    color var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+.omnimux-workflow-app-card:hover .omnimux-workflow-app-card-more,
+.omnimux-workflow-app-card:focus-within .omnimux-workflow-app-card-more,
+.omnimux-workflow-app-card[data-menu-open="true"] .omnimux-workflow-app-card-more,
+.omnimux-workflow-app-card .omnimux-workflow-app-card-more[aria-expanded="true"] {
+  opacity: 1;
+}
+.omnimux-workflow-app-card .omnimux-workflow-app-card-more:hover:not(:disabled):not([aria-disabled="true"]),
+.omnimux-workflow-app-card .omnimux-workflow-app-card-more[aria-expanded="true"] {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.omnimux-workflow-app-card .omnimux-workflow-app-card-more:active:not(:disabled):not([aria-disabled="true"]) {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-active);
+}
+@media (hover: none) {
+  .omnimux-workflow-app-card .omnimux-workflow-app-card-more {
+    opacity: 1;
+  }
+}
 @container workflow-library (max-width: 580px) {
   .omnimux-workflow-library-page .omnimux-workflow-action-row,
   .omnimux-workflow-library-page .omnimux-workflow-library-action-row,
@@ -2602,6 +2630,7 @@ export const WORKFLOW_CSS = `
 }
 @media (prefers-reduced-motion: reduce) {
   .omnimux-workflow-card-actions,
+  .omnimux-workflow-app-card .omnimux-workflow-app-card-more,
   .omnimux-new-project-name,
   .omnimux-project-crumb-link,
   .omnimux-tab-info-icon,
