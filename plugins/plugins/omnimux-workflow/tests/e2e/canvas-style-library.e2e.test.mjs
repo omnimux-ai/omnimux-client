@@ -23,13 +23,6 @@ import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readBundledSnapshot } from '../../../omnimux/src/catalog/cloud/bundled.js';
 import { buildModelCatalog } from '../../../omnimux/src/catalog/list.js';
-import { createCloudCatalog } from '../../../omnimux-assets/src/cloud-catalog.js';
-import { createAssetsDispatcher, registerAssetsRoutes } from '../../../omnimux-assets/src/http-routes.js';
-import { createArtifactStore } from '../../../omnimux-assets/src/artifacts.js';
-import { createLibraryStore } from '../../../omnimux-assets/src/library.js';
-import { createMappingStore } from '../../../omnimux-assets/src/mappings.js';
-import { resolveAssetsPaths } from '../../../omnimux-assets/src/paths.js';
-import { createTextVersionStore } from '../../../omnimux-assets/src/text-versions.js';
 
 const plugin = fileURLToPath(new URL('../..', import.meta.url));
 const root = fileURLToPath(new URL('../../../../../', import.meta.url));
@@ -161,52 +154,22 @@ async function mountFixture(run, canvasBundle, themeCss) {
 
   let origin = '';
   const routes = [];
+  const routeDisposers = [];
   const webServer = {
     register(route) {
       routes.push(route);
-      return () => {};
+      const dispose = () => {
+        const idx = routes.indexOf(route);
+        if (idx >= 0) routes.splice(idx, 1);
+      };
+      routeDisposers.push(dispose);
+      return dispose;
     },
   };
   const seams = {
     modelCatalog: { list: () => catalog },
     connection: { requestRejection: () => undefined },
   };
-
-  // Mount real omnimux-assets routes backed by copied cloud-catalog + isolated local vault
-  const offlineCatalogDir = await prepareOfflineStyleCatalog(run, 'http://local-stub.invalid/cover.png');
-  const assetsPaths = resolveAssetsPaths({ homeDir: join(run, 'assets-home') });
-  const mappings = createMappingStore({ paths: assetsPaths });
-  const artifacts = createArtifactStore({ paths: assetsPaths });
-  const textVersions = createTextVersionStore({ paths: assetsPaths });
-  const library = createLibraryStore({
-    paths: assetsPaths,
-    onRemoveAsset: (assetId) => textVersions.recycleAssetSnapshots(assetId),
-  });
-  const cloud = createCloudCatalog({
-    catalogDir: offlineCatalogDir,
-    library,
-    fetchImpl: async () => ({
-      ok: true,
-      status: 200,
-      headers: new Map([
-        ['content-type', 'image/png'],
-        ['content-length', String(VALID_1X1_PNG.length)],
-      ]),
-      async arrayBuffer() {
-        return VALID_1X1_PNG.buffer.slice(VALID_1X1_PNG.byteOffset, VALID_1X1_PNG.byteOffset + VALID_1X1_PNG.byteLength);
-      },
-    }),
-  });
-  const dispatcher = createAssetsDispatcher({
-    mappings,
-    artifacts,
-    library,
-    cloud,
-    paths: assetsPaths,
-  });
-  const disposeAssets = registerAssetsRoutes(webServer, dispatcher, {
-    getConnection: () => seams.connection,
-  });
 
   const appRoot = join(run, 'workflow');
   const disposeWorkflow = mountWorkflowHost(
@@ -280,6 +243,27 @@ async function mountFixture(run, canvasBundle, themeCss) {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   origin = `http://127.0.0.1:${server.address().port}`;
 
+  // Mount real omnimux-assets plugin through its declared public entrypoint (isolated DSH_HOME + loopback cover stub)
+  const offlineCatalogDir = await prepareOfflineStyleCatalog(run, `${origin}/stub-cover.png`);
+  const assetsPkg = JSON.parse(await readFile(join(assetsPluginDir, 'package.json'), 'utf8'));
+  const assetsEntrySpec = typeof assetsPkg.exports?.['.'] === 'string' ? assetsPkg.exports['.'] : assetsPkg.main;
+  const { apply: applyAssetsPlugin } = await import(pathToFileURL(join(assetsPluginDir, assetsEntrySpec)).href);
+  const prevDshHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = join(run, 'assets-home');
+  try {
+    applyAssetsPlugin(
+      {
+        tools: { register() {} },
+        webServer,
+        get: (name) => seams[name],
+      },
+      { catalogDir: offlineCatalogDir },
+    );
+  } finally {
+    if (prevDshHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = prevDshHome;
+  }
+
   async function api(path, method = 'GET', body) {
     const res = await fetch(`${origin}/omnimux-workflow${path}`, {
       method,
@@ -351,7 +335,7 @@ async function mountFixture(run, canvasBundle, themeCss) {
     origin,
     capturedSubmits,
     async close() {
-      disposeAssets();
+      for (const dispose of routeDisposers) dispose();
       disposeWorkflow();
       server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));
