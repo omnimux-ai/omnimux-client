@@ -273,13 +273,11 @@ async function clickBotRow(page: Page, namePattern: RegExp): Promise<void> {
 
 async function clickGroupRow(page: Page, namePattern: RegExp): Promise<void> {
   await ensureLeftSidebarVisible(page)
-  const groupsSection = page.locator('section.omx-groups-tree').first()
-  await groupsSection.waitFor({ state: 'visible', timeout: 15_000 })
-  const toggleBtn = groupsSection.locator('.omx-bot-group').first()
-  if ((await toggleBtn.getAttribute('aria-expanded')) === 'false') {
-    await toggleBtn.click()
+  const botsToggle = page.locator('.omx-bots-tree > .omx-bot-line > .omx-bot-group').first()
+  if ((await botsToggle.getAttribute('aria-expanded')) === 'false') {
+    await botsToggle.click()
   }
-  const row = groupsSection.locator('.omx-bot-session', { hasText: namePattern }).first()
+  const row = page.locator('.omx-bots-tree .omx-bot-session[data-row-kind="group"]', { hasText: namePattern }).first()
   await row.waitFor({ state: 'visible', timeout: 15_000 })
   await row.click()
   await page.locator('.omx-room-stage[data-panel-id="omnimux-bots:room"]').waitFor({ state: 'visible', timeout: 15_000 })

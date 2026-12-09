@@ -1,0 +1,917 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-viewport="desktop">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Sidebar Unified Bots + Groups & Dual-Pane Split Demo</title>
+<style>
+  :root {
+    --dsw-alias-bg-base: #111214;
+    --dsw-alias-bg-layer-1: #181a1d;
+    --dsw-alias-bg-layer-2: #202327;
+    --dsw-specific-sidebar-fill: #141518;
+    --dsw-alias-bg-module-platform: rgba(255, 255, 255, 0.06);
+    --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+    --dsw-alias-bg-multi-select: rgba(77, 107, 254, 0.16);
+    --dsw-alias-border-l1: rgba(255, 255, 255, 0.07);
+    --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+    --dsw-alias-label-primary: #eceef2;
+    --dsw-alias-label-secondary: #a1a7b3;
+    --dsw-alias-label-tertiary: #747b87;
+    --dsw-alias-state-business-primary: #4d6bfe;
+    --dsw-alias-state-business-tertiary: rgba(77, 107, 254, 0.14);
+    --dsw-alias-state-warn-primary: #e09f3e;
+    --dsw-alias-label-on-color: #ffffff;
+    --dsw-shadow-lv3: 0 12px 32px rgba(0, 0, 0, 0.42);
+    --dsw-radius-xs: 6px;
+    --dsw-radius-sm: 8px;
+    --dsw-radius-md: 10px;
+    --dsw-radius-lg: 14px;
+    --omnimux-motion-dur-fast: 140ms;
+    --omnimux-motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  html[data-theme="light"] {
+    --dsw-alias-bg-base: #f6f7f9;
+    --dsw-alias-bg-layer-1: #ffffff;
+    --dsw-alias-bg-layer-2: #ffffff;
+    --dsw-specific-sidebar-fill: #f2f4f7;
+    --dsw-alias-bg-module-platform: rgba(15, 23, 42, 0.05);
+    --dsw-alias-interactive-bg-hover: rgba(15, 23, 42, 0.07);
+    --dsw-alias-bg-multi-select: rgba(77, 107, 254, 0.12);
+    --dsw-alias-border-l1: rgba(15, 23, 42, 0.08);
+    --dsw-alias-border-l2: rgba(15, 23, 42, 0.14);
+    --dsw-alias-label-primary: #15181e;
+    --dsw-alias-label-secondary: #5a6270;
+    --dsw-alias-label-tertiary: #848d9b;
+    --dsw-alias-state-business-primary: #3b5bfd;
+    --dsw-alias-state-business-tertiary: rgba(59, 91, 253, 0.12);
+    --dsw-alias-state-warn-primary: #b87414;
+    --dsw-shadow-lv3: 0 12px 28px rgba(15, 23, 42, 0.14);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--dsw-alias-bg-base);
+    color: var(--dsw-alias-label-primary);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", sans-serif;
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+  .demo-shell {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 18px 24px 32px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  html[data-viewport="narrow"] .demo-shell {
+    max-width: 390px;
+    padding: 10px 10px 24px;
+  }
+  .demo-topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    background: var(--dsw-alias-bg-layer-1);
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: var(--dsw-radius-md);
+  }
+  .demo-title-wrap { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .demo-title { margin: 0; font-size: 15px; font-weight: 600; }
+  .demo-sub { margin: 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+  .demo-controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .demo-pill {
+    appearance: none;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: var(--dsw-radius-xs);
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-2);
+    color: var(--dsw-alias-label-primary);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .demo-pill[aria-pressed="true"] {
+    border-color: var(--dsw-alias-state-business-primary);
+    background: var(--dsw-alias-state-business-tertiary);
+    color: var(--dsw-alias-state-business-primary);
+  }
+  .demo-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+    align-items: start;
+  }
+  html[data-viewport="narrow"] .demo-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .stage-card {
+    background: var(--dsw-alias-bg-layer-1);
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: var(--dsw-radius-lg);
+    overflow: hidden;
+  }
+  .stage-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--dsw-alias-border-l1);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--dsw-alias-label-secondary);
+  }
+  .stage-card-tag {
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--dsw-alias-bg-module-platform);
+    font-variant-numeric: tabular-nums;
+  }
+  .stage-card-body {
+    padding: 14px;
+    display: flex;
+    justify-content: center;
+  }
+  /* Simulated DSH Left Sidebar */
+  .sim-sidebar {
+    width: 268px;
+    height: 600px;
+    background: var(--dsw-specific-sidebar-fill);
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: var(--dsw-radius-md);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    position: relative;
+  }
+  .sim-top-nav {
+    flex: none;
+    padding: 8px 8px 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    border-bottom: 1px solid var(--dsw-alias-border-l1);
+  }
+  .sim-nav-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 30px;
+    padding: 0 8px;
+    border-radius: var(--dsw-radius-sm);
+    color: var(--dsw-alias-label-secondary);
+    font-size: 13px;
+  }
+  .sim-scrollport {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .sim-foot {
+    flex: none;
+    height: 40px;
+    padding: 0 10px;
+    border-top: 1px solid var(--dsw-alias-border-l1);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: var(--dsw-alias-label-secondary);
+    font-size: 12px;
+  }
+
+  /* BEFORE layout styles */
+  .before-scroll {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+  }
+  .before-groups-nested {
+    margin-top: 8px;
+    padding-top: 6px;
+    border-top: 1px solid var(--dsw-alias-border-l1);
+  }
+  .before-groups-subtoggle {
+    min-height: 26px;
+    font-size: 12px;
+    padding: 3px 6px;
+  }
+
+  /* AFTER Option A Dual-Pane Split */
+  .omx-sidebar-split {
+    flex: 1 1 0%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .omx-sidebar-bots-pane {
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: var(--omnimux-sidebar-bots-max, 40%);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .omx-sidebar-split[data-omnimux-split-custom="1"] > .omx-sidebar-bots-pane {
+    flex: 0 0 auto;
+    height: var(--omnimux-sidebar-bots-height);
+    max-height: none;
+  }
+  .omx-sidebar-projects-pane {
+    flex: 1 1 0%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .omx-sidebar-split-handle {
+    position: relative;
+    flex: none;
+    height: 9px;
+    margin: -4px 0;
+    z-index: 2;
+    cursor: row-resize;
+    touch-action: none;
+    display: flex;
+    align-items: center;
+    outline: none;
+  }
+  .omx-sidebar-split-handle::before {
+    content: "";
+    display: block;
+    width: 100%;
+    height: 1px;
+    background: var(--dsw-alias-border-l2);
+    transition: height 120ms ease, background 120ms ease;
+  }
+  .omx-sidebar-split-handle:hover::before,
+  .omx-sidebar-split-handle:focus-visible::before,
+  .omx-sidebar-split-handle[data-dragging="true"]::before {
+    height: 2px;
+    background: var(--dsw-alias-state-business-primary);
+  }
+
+  /* Collapsed Bots */
+  .omx-sidebar-split:has([data-omnimux-bots-collapsed="true"]) > .omx-sidebar-bots-pane {
+    flex: none;
+    height: auto;
+    max-height: none;
+  }
+  .omx-sidebar-split:has([data-omnimux-bots-collapsed="true"]) > .omx-sidebar-split-handle {
+    display: none;
+  }
+  .omx-sidebar-split:has([data-omnimux-bots-collapsed="true"]) > .omx-sidebar-projects-pane {
+    border-top: 1px solid var(--dsw-alias-border-l2);
+  }
+
+  /* Collapsed Projects ALWAYS pinned bottom */
+  .omx-sidebar-split:has([data-omnimux-projects-collapsed="true"]) > .omx-sidebar-split-handle {
+    display: none;
+  }
+  .omx-sidebar-split:has([data-omnimux-projects-collapsed="true"]) > .omx-sidebar-projects-pane {
+    flex: none;
+    margin-top: auto;
+    border-top: 1px solid var(--dsw-alias-border-l2);
+  }
+  .omx-sidebar-split:has([data-omnimux-projects-collapsed="true"]) [data-sidebar-list-area] {
+    display: none;
+  }
+  .omx-sidebar-split:has([data-omnimux-projects-collapsed="true"]):not(:has([data-omnimux-bots-collapsed="true"])) > .omx-sidebar-bots-pane {
+    flex: 1 1 0%;
+    height: auto;
+    max-height: none;
+  }
+
+  /* Shared Bots & Projects inner styling */
+  .omx-bots-tree-stack {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+  }
+  .omx-bots-tree {
+    box-sizing: border-box;
+    padding: 8px 10px 6px;
+    color: var(--dsw-alias-label-primary);
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+  }
+  .omx-bots-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-gutter: stable;
+  }
+  .omx-bots-scroll[hidden] { display: none; }
+  .omx-bot-line { display: flex; align-items: center; gap: 2px; min-width: 0; }
+  .omx-icon-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--dsw-alias-label-secondary);
+    width: 24px;
+    height: 24px;
+    border-radius: var(--dsw-radius-xs);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    cursor: pointer;
+    padding: 0;
+  }
+  .omx-icon-btn:hover { background: var(--dsw-alias-interactive-bg-hover); }
+  .omx-bot-chevron-spacer { width: 24px; height: 24px; flex: none; display: inline-block; }
+  .omx-bot-group, .omx-bot-session {
+    appearance: none;
+    display: flex;
+    align-items: center;
+    text-align: start;
+    gap: 6px;
+    min-width: 0;
+    flex: 1;
+    min-height: 29px;
+    padding: 4px 6px;
+    border: 0;
+    border-radius: var(--dsw-radius-xs);
+    color: inherit;
+    background: transparent;
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .omx-bot-group { color: var(--dsw-alias-label-secondary); font-weight: 600; }
+  .omx-bot-group:hover, .omx-bot-session:hover { background: var(--dsw-alias-bg-module-platform); }
+  .omx-bot-session[aria-current="page"] { background: var(--dsw-alias-bg-multi-select); font-weight: 600; }
+  .omx-bot-row-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; flex: 1 1 auto; }
+  .omx-bot-row-top { display: flex; align-items: center; gap: 5px; min-width: 0; }
+  .omx-bot-row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
+  .omx-bot-row-time { margin-inline-start: auto; flex: none; font-size: 11px; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
+  .omx-bot-row-sub { font-size: 12px; line-height: 16px; color: var(--dsw-alias-label-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .omx-bot-row-sub[data-urgent="true"] { color: var(--dsw-alias-state-warn-primary); font-weight: 500; }
+  .omx-badge {
+    display: inline-flex;
+    align-items: center;
+    height: 18px;
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 500;
+    flex: none;
+    background: var(--dsw-alias-bg-module-platform);
+    color: var(--dsw-alias-label-secondary);
+    border: 1px solid var(--dsw-alias-border-l2);
+  }
+  .omx-badge-main {
+    border-color: var(--dsw-alias-state-business-primary);
+    color: var(--dsw-alias-state-business-primary);
+    background: var(--dsw-alias-state-business-tertiary);
+  }
+  .omx-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--dsw-alias-label-tertiary); }
+  .omx-dot[data-state="running"] { background: var(--dsw-alias-state-business-primary); }
+  .omx-dot[data-state="waitingApproval"] { background: var(--dsw-alias-state-warn-primary); }
+
+  /* Icon-only Avatars & Stacked Group Cluster */
+  .omx-avatar { display: inline-flex; align-items: center; justify-content: center; flex: none; line-height: 0; }
+  .omx-avatar .av-ink { fill: var(--dsw-alias-bg-base); }
+  .omx-group-avatar-cluster {
+    position: relative;
+    width: 18px;
+    height: 18px;
+    flex: none;
+    display: inline-block;
+  }
+  .omx-group-avatar-back {
+    position: absolute;
+    top: 0;
+    right: 0;
+    opacity: 0.9;
+  }
+  .omx-group-avatar-front {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    filter: drop-shadow(0 0 1.2px var(--dsw-alias-bg-base));
+  }
+
+  /* Projects section */
+  .sim-ws-root {
+    flex: 1 1 0%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .sim-ws-header {
+    flex: none;
+    height: 36px;
+    padding: 0 10px 0 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+  }
+  .omx-projects-toggle {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--dsw-alias-label-secondary);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 29px;
+    padding: 4px 6px;
+    border-radius: var(--dsw-radius-xs);
+    cursor: pointer;
+  }
+  .omx-projects-toggle:hover { background: var(--dsw-alias-bg-module-platform); }
+  .omx-projects-toggle svg { transition: transform 140ms var(--omnimux-motion-ease-out); }
+  .omx-projects-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
+  .sim-ws-actions { display: inline-flex; align-items: center; gap: 2px; }
+  .sim-ws-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 2px 10px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .sim-project-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 30px;
+    padding: 4px 8px;
+    border-radius: var(--dsw-radius-xs);
+    color: var(--dsw-alias-label-primary);
+    font-size: 13px;
+  }
+  .sim-project-row.sub { padding-left: 24px; color: var(--dsw-alias-label-secondary); }
+  .sim-project-row.sub .time { margin-left: auto; font-size: 11px; color: var(--dsw-alias-label-tertiary); }
+
+  /* Opaque + Creation Menu */
+  .omx-bot-create-menu {
+    position: fixed;
+    z-index: 990;
+    width: 148px;
+    padding: 4px;
+    display: grid;
+    gap: 2px;
+    background: var(--dsw-alias-bg-layer-2);
+    color: var(--dsw-alias-label-primary);
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: var(--dsw-radius-sm);
+    box-shadow: var(--dsw-shadow-lv3);
+  }
+  .omx-bot-create-menu[hidden] { display: none; }
+  .omx-bot-create-item {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 12px;
+    height: 30px;
+    padding: 0 8px;
+    border-radius: var(--dsw-radius-xs);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    text-align: start;
+  }
+  .omx-bot-create-item:not(:disabled):hover { background: var(--dsw-alias-interactive-bg-hover); }
+  .omx-bot-create-item:disabled { opacity: 0.45; cursor: not-allowed; }
+</style>
+</head>
+<body>
+<div class="demo-shell">
+  <div class="demo-topbar">
+    <div class="demo-title-wrap">
+      <h1 class="demo-title">左侧边栏改造方案 A：Bots 与群聊统一列表及可拖拽双分栏</h1>
+      <p class="demo-sub">一级仅保留 Bots 与项目；群聊按「主 Bot → 群聊 → 其余 Bot」混排并对齐头像轴线；收起的项目标题条始终贴底</p>
+    </div>
+    <div class="demo-controls">
+      <button type="button" class="demo-pill" id="btn-theme" aria-pressed="true">深色主题</button>
+      <button type="button" class="demo-pill" id="btn-viewport" aria-pressed="false">窄屏 390px</button>
+      <button type="button" class="demo-pill" id="btn-state-both" aria-pressed="true">双展开 (默认 40%)</button>
+      <button type="button" class="demo-pill" id="btn-state-proj-collapsed" aria-pressed="false">收起项目 (贴底)</button>
+      <button type="button" class="demo-pill" id="btn-state-bots-collapsed" aria-pressed="false">收起 Bots</button>
+      <button type="button" class="demo-pill" id="btn-state-both-collapsed" aria-pressed="false">双收起 (项目仍贴底)</button>
+      <button type="button" class="demo-pill" id="btn-few-bots" aria-pressed="false">少于 2 个非隐私 Bot</button>
+    </div>
+  </div>
+
+  <div class="demo-grid">
+    <!-- BEFORE CARD -->
+    <section class="stage-card" aria-label="Before">
+      <div class="stage-card-head">
+        <span>改造前（Before）</span>
+        <span class="stage-card-tag">群聊独立二级标题 + 收起后悬空留白</span>
+      </div>
+      <div class="stage-card-body">
+        <div class="sim-sidebar">
+          <div class="sim-top-nav">
+            <div class="sim-nav-row">资产库</div>
+            <div class="sim-nav-row">社媒运营</div>
+          </div>
+          <div class="before-scroll">
+            <div class="omx-bots-tree" style="flex:none; border-bottom: 1px solid var(--dsw-alias-border-l2);">
+              <div class="omx-bot-line">
+                <button type="button" class="omx-bot-group">▾ <span>Bots</span> <span class="omx-badge">6</span></button>
+                <button type="button" class="omx-icon-btn">+</button>
+              </div>
+              <div class="omx-bot-line">
+                <button type="button" class="omx-icon-btn">›</button>
+                <div class="omx-bot-session" aria-current="page">
+                  <span class="omx-avatar" style="color:#f59e0b"><svg width="18" height="18" viewBox="14 14 92 92"><path fill="currentColor" d="M58 16.5C67 19.5 69 27 68 30.5 83 34 92 46 91.5 60 91 73 94.5 81 96 87.5 97.2 93 93 98.5 87 98.5 81 98.5 78.5 93 73 93 67.5 93 66 99.5 60 99.5 54 99.5 52.5 93 47 93 41.5 93 39 98.5 33 98.5 27 98.5 22.8 93 24 87.5 25.5 81 29 73 28.5 60 28 46 36.5 34.5 51 30.5 56 29 59 23.5 55.5 18.5Z"/></svg></span>
+                  <span class="omx-bot-row-body"><span class="omx-bot-row-top"><span class="omx-bot-row-name">主 bot</span><span class="omx-badge omx-badge-main">主 Bot</span></span><span class="omx-bot-row-sub">执行中</span></span>
+                  <span class="omx-dot" data-state="running"></span>
+                </div>
+              </div>
+              <div class="omx-bot-line">
+                <button type="button" class="omx-icon-btn">›</button>
+                <div class="omx-bot-session">
+                  <span class="omx-avatar" style="color:#10b981"><svg width="18" height="18" viewBox="14 14 92 92"><path fill="currentColor" d="M59.5 25.5C63 26.5 64 29.5 64 31.5 68 32 71 32.8 74 34 77.5 24 83.5 18.5 86.5 20.5 89.5 22.5 90.5 32 88.5 41.5 91.5 47.5 92.5 54 92 61 91.5 73 94.5 81 96 87.5 97 93 93 98.5 87 98.5 81 98.5 78.5 93 73 93 67.5 93 66 99 60 99 54 99 52.5 93 47 93 41.5 93 39 98.5 33 98.5 27 98.5 23 93 24 87.5 25.5 81 28.5 73 28 61 27.5 54 28.5 47.5 31.5 41.5 29.5 32 30.5 22.5 33.5 20.5 36.5 18.5 42.5 24 46 34 49.5 32.8 52.5 32 56 31.5Z"/></svg></span>
+                  <span class="omx-bot-row-body"><span class="omx-bot-row-top"><span class="omx-bot-row-name">社媒研究员</span><span class="omx-bot-row-time">2分钟</span></span><span class="omx-bot-row-sub">研究复盘</span></span>
+                  <span class="omx-dot"></span>
+                </div>
+              </div>
+              <div class="before-groups-nested">
+                <div class="omx-bot-line">
+                  <button type="button" class="omx-bot-group before-groups-subtoggle">▾ <span>群聊</span> <span style="margin-left:auto;font-size:11px;">1</span></button>
+                  <button type="button" class="omx-icon-btn">+</button>
+                </div>
+                <div class="omx-bot-line">
+                  <div class="omx-bot-session">
+                    <span>👥</span>
+                    <span class="omx-bot-row-name">社媒运营团队</span>
+                    <span class="omx-badge">5</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="sim-ws-header">
+              <span class="omx-projects-toggle">▸ 项目</span>
+              <div class="sim-ws-actions">🔍 ☷ 🗂 ✎</div>
+            </div>
+          </div>
+          <div class="sim-foot"><span>设置</span><span>v1</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- AFTER CARD -->
+    <section class="stage-card" aria-label="After">
+      <div class="stage-card-head">
+        <span>改造后（After Option A）</span>
+        <span class="stage-card-tag" id="after-metrics">模式：双展开 40% 默认上限</span>
+      </div>
+      <div class="stage-card-body">
+        <div class="sim-sidebar" id="after-sidebar">
+          <div class="sim-top-nav">
+            <div class="sim-nav-row">资产库</div>
+            <div class="sim-nav-row">社媒运营</div>
+          </div>
+          <div class="sim-scrollport">
+            <div class="omx-sidebar-split" id="after-split" data-omnimux-split-custom="0">
+              <div class="omx-sidebar-bots-pane" id="after-bots-pane">
+                <div class="omx-bots-tree-stack" id="after-bots-stack" data-omnimux-bots-collapsed="false">
+                  <section class="omx-bots-tree" aria-label="Bots">
+                    <div class="omx-bot-line">
+                      <button type="button" class="omx-bot-group" id="after-bots-toggle" aria-expanded="true">
+                        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg>
+                        <span class="omx-bot-row-name">Bots</span>
+                        <span class="omx-badge">8</span>
+                      </button>
+                      <button type="button" class="omx-icon-btn" title="新建分组" aria-label="新建分组">📁</button>
+                      <button type="button" class="omx-icon-btn" title="团队设置" aria-label="团队设置">⚙</button>
+                      <button type="button" class="omx-icon-btn" id="after-create-trigger" title="新建" aria-label="新建" aria-haspopup="menu" aria-expanded="false">
+                        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M7 2.5v9M2.5 7h9"/></svg>
+                      </button>
+                    </div>
+                    <div class="omx-bots-scroll" id="after-bots-scroll">
+                      <!-- Order: Main Bot -> Groups -> Other Bots -->
+                      <div class="omx-bot-line" data-row-kind="bot">
+                        <button type="button" class="omx-icon-btn" aria-label="展开主 bot">›</button>
+                        <button type="button" class="omx-bot-session" data-row-kind="bot" aria-current="page">
+                          <span class="omx-avatar" style="width:18px;height:18px;color:#f59e0b" data-shape="classic"></span>
+                          <span class="omx-bot-row-body">
+                            <span class="omx-bot-row-top">
+                              <span class="omx-bot-row-name">主 bot</span>
+                              <span class="omx-badge omx-badge-main">主 Bot</span>
+                            </span>
+                            <span class="omx-bot-row-sub">执行中</span>
+                          </span>
+                          <span class="omx-dot" data-state="running"></span>
+                        </button>
+                      </div>
+                      <div class="omx-bot-line" data-row-kind="group">
+                        <span class="omx-bot-chevron-spacer" aria-hidden="true"></span>
+                        <button type="button" class="omx-bot-session" data-row-kind="group">
+                          <span class="omx-group-avatar-cluster" aria-hidden="true">
+                            <span class="omx-avatar omx-group-avatar-back" style="width:12px;height:12px;color:#10b981" data-shape="cat"></span>
+                            <span class="omx-avatar omx-group-avatar-front" style="width:12px;height:12px;color:#6366f1" data-shape="chubby"></span>
+                          </span>
+                          <span class="omx-bot-row-body">
+                            <span class="omx-bot-row-top">
+                              <span class="omx-bot-row-name">社媒运营团队</span>
+                              <span class="omx-badge">5</span>
+                              <span class="omx-bot-row-time">刚刚</span>
+                            </span>
+                            <span class="omx-bot-row-sub">主 bot、社媒研究员、社媒文案</span>
+                          </span>
+                          <span class="omx-dot" data-state="waitingApproval"></span>
+                        </button>
+                      </div>
+                      <div class="omx-bot-line" data-row-kind="group">
+                        <span class="omx-bot-chevron-spacer" aria-hidden="true"></span>
+                        <button type="button" class="omx-bot-session" data-row-kind="group">
+                          <span class="omx-group-avatar-cluster" aria-hidden="true">
+                            <span class="omx-avatar omx-group-avatar-back" style="width:12px;height:12px;color:#0ea5e9" data-shape="cloud"></span>
+                            <span class="omx-avatar omx-group-avatar-front" style="width:12px;height:12px;color:#10b981" data-shape="mecha"></span>
+                          </span>
+                          <span class="omx-bot-row-body">
+                            <span class="omx-bot-row-top">
+                              <span class="omx-bot-row-name">增长复盘群</span>
+                              <span class="omx-badge">3</span>
+                              <span class="omx-bot-row-time">5分钟</span>
+                            </span>
+                            <span class="omx-bot-row-sub" data-urgent="true">1 项待确认</span>
+                          </span>
+                          <span class="omx-dot" data-state="waitingApproval"></span>
+                        </button>
+                      </div>
+                      <div class="omx-bot-line" data-row-kind="bot">
+                        <button type="button" class="omx-icon-btn">›</button>
+                        <button type="button" class="omx-bot-session" data-row-kind="bot">
+                          <span class="omx-avatar" style="width:18px;height:18px;color:#10b981" data-shape="cat"></span>
+                          <span class="omx-bot-row-body"><span class="omx-bot-row-top"><span class="omx-bot-row-name">社媒研究员</span><span class="omx-bot-row-time">2分钟</span></span><span class="omx-bot-row-sub">研究复盘</span></span>
+                          <span class="omx-dot"></span>
+                        </button>
+                      </div>
+                      <div class="omx-bot-line" data-row-kind="bot">
+                        <button type="button" class="omx-icon-btn">›</button>
+                        <button type="button" class="omx-bot-session" data-row-kind="bot">
+                          <span class="omx-avatar" style="width:18px;height:18px;color:#6366f1" data-shape="chubby"></span>
+                          <span class="omx-bot-row-body"><span class="omx-bot-row-top"><span class="omx-bot-row-name">社媒文案</span><span class="omx-bot-row-time">2分钟</span></span><span class="omx-bot-row-sub">内容创作</span></span>
+                          <span class="omx-dot"></span>
+                        </button>
+                      </div>
+                      <div class="omx-bot-line" data-row-kind="bot">
+                        <button type="button" class="omx-icon-btn">›</button>
+                        <button type="button" class="omx-bot-session" data-row-kind="bot">
+                          <span class="omx-avatar" style="width:18px;height:18px;color:#0ea5e9" data-shape="cloud"></span>
+                          <span class="omx-bot-row-body"><span class="omx-bot-row-top"><span class="omx-bot-row-name">视觉制作</span><span class="omx-bot-row-time">2分钟</span></span><span class="omx-bot-row-sub">视觉制作</span></span>
+                          <span class="omx-dot"></span>
+                        </button>
+                      </div>
+                      <div class="omx-bot-line" data-row-kind="bot">
+                        <button type="button" class="omx-icon-btn">›</button>
+                        <button type="button" class="omx-bot-session" data-row-kind="bot">
+                          <span class="omx-avatar" style="width:18px;height:18px;color:#10b981" data-shape="mecha"></span>
+                          <span class="omx-bot-row-body"><span class="omx-bot-row-top"><span class="omx-bot-row-name">发布审核</span><span class="omx-bot-row-time">1分钟</span></span><span class="omx-bot-row-sub">发布审核</span></span>
+                          <span class="omx-dot"></span>
+                        </button>
+                      </div>
+                      <div class="omx-bot-line" data-row-kind="bot">
+                        <button type="button" class="omx-icon-btn">›</button>
+                        <button type="button" class="omx-bot-session" data-row-kind="bot">
+                          <span class="omx-avatar" style="width:18px;height:18px;color:#f43f5e" data-shape="flame"></span>
+                          <span class="omx-bot-row-body"><span class="omx-bot-row-top"><span class="omx-bot-row-name">测试专员</span><span class="omx-bot-row-time">4天</span></span><span class="omx-bot-row-sub">回归验证</span></span>
+                          <span class="omx-dot"></span>
+                        </button>
+                      </div>
+                    </div>
+                  </section>
+                </div>
+              </div>
+
+              <div
+                class="omx-sidebar-split-handle"
+                id="after-split-handle"
+                role="separator"
+                tabindex="0"
+                aria-orientation="horizontal"
+                aria-label="调整 Bots 与项目分栏高度"
+                title="拖动调整高度，双击恢复默认"
+              ></div>
+
+              <div class="omx-sidebar-projects-pane" id="after-projects-pane">
+                <div class="sim-ws-root" id="after-projects-root" data-omnimux-projects-collapsed="false">
+                  <div class="sim-ws-header" id="after-projects-header" data-sidebar-workspace-header="">
+                    <button type="button" class="omx-projects-toggle" id="after-projects-toggle" aria-expanded="true" title="折叠 项目">
+                      <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg>
+                      <span>项目</span>
+                    </button>
+                    <div class="sim-ws-actions">🔍 ☷ 🗂 ✎</div>
+                  </div>
+                  <div class="sim-ws-list" data-sidebar-list-area="">
+                    <div class="sim-project-row">📁 主播运营</div>
+                    <div class="sim-project-row sub"><span>读取画布参考素材</span><span class="time">17小时</span></div>
+                    <div class="sim-project-row">📁 browser-sessions</div>
+                    <div class="sim-project-row">📁 OmniMux 运营</div>
+                    <div class="sim-project-row">📁 社媒运营</div>
+                    <div class="sim-project-row sub"><span>社媒营销案例拆解</span><span class="time">6天</span></div>
+                    <div class="sim-project-row">📁 未分组</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="sim-foot"><span>设置</span><span>v1</span></div>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<div class="omx-bot-create-menu" id="create-menu-popover" role="menu" aria-label="新建" hidden>
+  <button type="button" class="omx-bot-create-item" role="menuitem" id="menu-create-bot">🤖 新建 Bot</button>
+  <button type="button" class="omx-bot-create-item" role="menuitem" id="menu-create-group">👥 新建群聊</button>
+</div>
+
+<script>
+const SHAPES = {
+  classic: { vb: '16 14 88 88', d: 'M 58.0 16.5 C 67.0 19.5, 69 27, 68 30.5 C 83 34, 92 46, 91.5 60 C 91 73, 94.5 81, 96 87.5 C 97.2 93, 93 98.5, 87 98.5 C 81 98.5, 78.5 93, 73 93 C 67.5 93, 66 99.5, 60 99.5 C 54 99.5, 52.5 93, 47 93 C 41.5 93, 39 98.5, 33 98.5 C 27 98.5, 22.8 93, 24 87.5 C 25.5 81, 29 73, 28.5 60 C 28 46, 36.5 34.5, 51 30.5 C 56 29, 59 23.5, 55.5 18.5 C 54.5 17, 56.2 16, 58.0 16.5 Z', lx: 43, rx: 69, ey: 49 },
+  cat: { vb: '18 16 84 85', d: 'M 59.5 25.5 C 63 26.5, 64 29.5, 64 31.5 C 68 32, 71 32.8, 74 34 C 77.5 24, 83.5 18.5, 86.5 20.5 C 89.5 22.5, 90.5 32, 88.5 41.5 C 91.5 47.5, 92.5 54, 92 61 C 91.5 73, 94.5 81, 96 87.5 C 97 93, 93 98.5, 87 98.5 C 81 98.5, 78.5 93, 73 93 C 67.5 93, 66 99.0, 60 99.0 C 54 99.0, 52.5 93, 47 93 C 41.5 93, 39 98.5, 33 98.5 C 27 98.5, 23 93, 24 87.5 C 25.5 81, 28.5 73, 28 61 C 27.5 54, 28.5 47.5, 31.5 41.5 C 29.5 32, 30.5 22.5, 33.5 20.5 C 36.5 18.5, 42.5 24, 46 34 C 49.5 32.8, 52.5 32, 56 31.5 C 57.5 29.5, 57.5 27, 57.5 26 C 58.0 25.2, 58.8 25.2, 59.5 25.5 Z', lx: 42, rx: 69, ey: 50 },
+  chubby: { vb: '18 18 84 84', d: 'M 59.0 21 C 65.0 22.5, 67 27, 67 30 C 85 32.5, 96 45, 96 62 C 96 76, 97.5 85, 95 91.5 C 92.5 97.5, 86 98.5, 81 95.5 C 76 92.5, 73 98, 67 98.5 C 62 99, 60 93.5, 60 93.5 C 60 93.5, 58 99, 53 98.5 C 47 98, 44 92.5, 39 95.5 C 34 98.5, 27.5 97.5, 25 91.5 C 22.5 85, 24 76, 24 62 C 24 45, 35 32.5, 52.5 30 C 56 29.5, 58 25, 56.0 22 C 55.0 20.8, 57.0 20.5, 59.0 21 Z', lx: 41, rx: 70, ey: 50 },
+  cloud: { vb: '17 17 86 85', d: 'M 58.0 20 C 66.0 20.5, 70 26, 71 31 C 81 29.5, 90 36, 89 45.5 C 96.5 49, 98.5 59, 94.5 67.5 C 97 75.5, 95 85.5, 89.5 91 C 85 95.5, 78 96.5, 73 93.5 C 68.5 98, 63 99.5, 60 99.5 C 57 99.5, 51.5 98, 47 93.5 C 42 96.5, 35 95.5, 30.5 91 C 25 85.5, 23 75.5, 25.5 67.5 C 21.5 59, 23.5 49, 31 45.5 C 30 36, 39 29.5, 49 31 C 51 25, 54.5 19.8, 58.0 20 Z', lx: 42, rx: 69, ey: 50 },
+  mecha: { vb: '17 17 86 86', d: 'M 56.0 19.5 L 65.0 23 L 67.5 31 L 79 31 Q 93 31, 93 45 L 93 77 Q 93 90, 88 95.5 Q 85 98, 81 95.5 L 75 91.5 L 67 97.5 Q 60 100.5, 53 97.5 L 45 91.5 L 39 95.5 Q 35 98, 32 95.5 Q 27 90, 27 77 L 27 45 Q 27 31, 41 31 L 52.5 31 L 54.0 20.5 Q 54.8 19, 56.0 19.5 Z', lx: 42, rx: 69, ey: 49 },
+  flame: { vb: '16 12 88 90', d: 'M 60.0 14 C 68.0 22, 74 30, 79 38 C 88 45, 93 56, 92 68 C 91.5 76, 95 83, 95 89.5 C 95 95, 89 98.5, 83.5 96.5 C 78.5 94.5, 76 91, 72 92.5 C 67.5 94, 65 99.5, 60 99.5 C 55 99.5, 52.5 94, 48 92.5 C 44 91, 41.5 94.5, 36.5 96.5 C 31 98.5, 25 95, 25 89.5 C 25 83, 28.5 76, 28 68 C 27 54, 34 42, 45 34 C 51 28, 54.0 20, 60.0 14 Z', lx: 43, rx: 68, ey: 52 },
+};
+for (const el of document.querySelectorAll('.omx-avatar[data-shape]')) {
+  const s = SHAPES[el.dataset.shape] || SHAPES.classic;
+  const size = parseInt(el.style.width || '18', 10);
+  el.innerHTML = `<svg viewBox="${s.vb}" width="${size}" height="${size}" focusable="false"><path fill="currentColor" d="${s.d}"/><rect class="av-ink" x="${s.lx}" y="${s.ey}" width="8" height="16" rx="4"/><rect class="av-ink" x="${s.rx}" y="${s.ey}" width="8" height="16" rx="4"/></svg>`;
+}
+
+const afterSplit = document.getElementById('after-split');
+const botsPane = document.getElementById('after-bots-pane');
+const botsStack = document.getElementById('after-bots-stack');
+const projectsRoot = document.getElementById('after-projects-root');
+const botsToggle = document.getElementById('after-bots-toggle');
+const projectsToggle = document.getElementById('after-projects-toggle');
+const botsScroll = document.getElementById('after-bots-scroll');
+const splitHandle = document.getElementById('after-split-handle');
+const metrics = document.getElementById('after-metrics');
+const menuTrigger = document.getElementById('after-create-trigger');
+const menuPopover = document.getElementById('create-menu-popover');
+const menuGroupBtn = document.getElementById('menu-create-group');
+
+let botsCollapsed = false;
+let projectsCollapsed = false;
+let customHeight = null;
+
+function clampHeight(raw) {
+  const splitH = afterSplit.getBoundingClientRect().height || 520;
+  const headerH = document.getElementById('after-projects-header').getBoundingClientRect().height || 36;
+  const maxH = Math.max(88, Math.floor(splitH - headerH - 120));
+  return Math.max(88, Math.min(maxH, Math.round(raw)));
+}
+
+function renderState() {
+  botsStack.setAttribute('data-omnimux-bots-collapsed', String(botsCollapsed));
+  botsToggle.setAttribute('aria-expanded', String(!botsCollapsed));
+  botsScroll.hidden = botsCollapsed;
+  projectsRoot.setAttribute('data-omnimux-projects-collapsed', String(projectsCollapsed));
+  projectsToggle.setAttribute('aria-expanded', String(!projectsCollapsed));
+  if (customHeight != null && !botsCollapsed && !projectsCollapsed) {
+    const clamped = clampHeight(customHeight);
+    afterSplit.setAttribute('data-omnimux-split-custom', '1');
+    afterSplit.style.setProperty('--omnimux-sidebar-bots-height', clamped + 'px');
+  } else {
+    afterSplit.setAttribute('data-omnimux-split-custom', '0');
+    afterSplit.style.removeProperty('--omnimux-sidebar-bots-height');
+  }
+  document.getElementById('btn-state-both').setAttribute('aria-pressed', String(!botsCollapsed && !projectsCollapsed));
+  document.getElementById('btn-state-proj-collapsed').setAttribute('aria-pressed', String(!botsCollapsed && projectsCollapsed));
+  document.getElementById('btn-state-bots-collapsed').setAttribute('aria-pressed', String(botsCollapsed && !projectsCollapsed));
+  document.getElementById('btn-state-both-collapsed').setAttribute('aria-pressed', String(botsCollapsed && projectsCollapsed));
+
+  requestAnimationFrame(() => {
+    const botsH = Math.round(botsPane.getBoundingClientRect().height);
+    const projTop = Math.round(projectsRoot.getBoundingClientRect().top - afterSplit.getBoundingClientRect().top);
+    const splitH = Math.round(afterSplit.getBoundingClientRect().height);
+    const label = botsCollapsed && projectsCollapsed
+      ? '双收起 项目贴底'
+      : (projectsCollapsed ? '项目收起贴底 Bots 最大化' : (botsCollapsed ? 'Bots 收起' : (customHeight ? `拖拽高度 ${botsH}px` : '双展开 40% 默认')));
+    metrics.textContent = `${label} (${botsH}px / ${splitH}px 项目top=${projTop})`;
+  });
+}
+
+botsToggle.addEventListener('click', () => { botsCollapsed = !botsCollapsed; renderState(); });
+projectsToggle.addEventListener('click', () => { projectsCollapsed = !projectsCollapsed; renderState(); });
+
+document.getElementById('btn-state-both').addEventListener('click', () => { botsCollapsed = false; projectsCollapsed = false; renderState(); });
+document.getElementById('btn-state-proj-collapsed').addEventListener('click', () => { botsCollapsed = false; projectsCollapsed = true; renderState(); });
+document.getElementById('btn-state-bots-collapsed').addEventListener('click', () => { botsCollapsed = true; projectsCollapsed = false; renderState(); });
+document.getElementById('btn-state-both-collapsed').addEventListener('click', () => { botsCollapsed = true; projectsCollapsed = true; renderState(); });
+
+document.getElementById('btn-theme').addEventListener('click', (e) => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  e.currentTarget.setAttribute('aria-pressed', String(next === 'dark'));
+  e.currentTarget.textContent = next === 'dark' ? '深色主题' : '浅色主题';
+});
+document.getElementById('btn-viewport').addEventListener('click', (e) => {
+  const next = document.documentElement.dataset.viewport === 'desktop' ? 'narrow' : 'desktop';
+  document.documentElement.dataset.viewport = next;
+  e.currentTarget.setAttribute('aria-pressed', String(next === 'narrow'));
+});
+document.getElementById('btn-few-bots').addEventListener('click', (e) => {
+  const few = e.currentTarget.getAttribute('aria-pressed') !== 'true';
+  e.currentTarget.setAttribute('aria-pressed', String(few));
+  menuGroupBtn.disabled = few;
+  menuGroupBtn.title = few ? '至少需要 2 个非隐私 Bot 才能创建群聊' : '新建群聊';
+});
+
+for (const row of document.querySelectorAll('#after-bots-scroll .omx-bot-session')) {
+  row.addEventListener('click', () => {
+    for (const r of document.querySelectorAll('#after-bots-scroll .omx-bot-session')) r.removeAttribute('aria-current');
+    row.setAttribute('aria-current', 'page');
+  });
+}
+
+splitHandle.addEventListener('mousedown', (e) => {
+  if (e.button !== 0 || botsCollapsed || projectsCollapsed) return;
+  e.preventDefault();
+  const startY = e.clientY;
+  const startH = botsPane.getBoundingClientRect().height;
+  splitHandle.setAttribute('data-dragging', 'true');
+  const onMove = (ev) => {
+    customHeight = clampHeight(startH + (ev.clientY - startY));
+    renderState();
+  };
+  const onUp = () => {
+    splitHandle.removeAttribute('data-dragging');
+    document.removeEventListener('mousemove', onMove);
+    document.removeEventListener('mouseup', onUp);
+  };
+  document.addEventListener('mousemove', onMove);
+  document.addEventListener('mouseup', onUp);
+});
+splitHandle.addEventListener('dblclick', () => { customHeight = null; renderState(); });
+splitHandle.addEventListener('keydown', (e) => {
+  if (botsCollapsed || projectsCollapsed) return;
+  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    e.preventDefault();
+    const cur = customHeight ?? botsPane.getBoundingClientRect().height;
+    customHeight = clampHeight(cur + (e.key === 'ArrowDown' ? 8 : -8));
+    renderState();
+  }
+});
+
+menuTrigger.addEventListener('click', () => {
+  const nextOpen = menuPopover.hidden;
+  if (!nextOpen) {
+    menuPopover.hidden = true;
+    menuTrigger.setAttribute('aria-expanded', 'false');
+    return;
+  }
+  const rect = menuTrigger.getBoundingClientRect();
+  menuPopover.style.top = (rect.bottom + 4) + 'px';
+  menuPopover.style.left = Math.max(8, rect.right - 148) + 'px';
+  menuPopover.hidden = false;
+  menuTrigger.setAttribute('aria-expanded', 'true');
+});
+document.addEventListener('mousedown', (e) => {
+  if (!menuPopover.hidden && !menuPopover.contains(e.target) && !menuTrigger.contains(e.target)) {
+    menuPopover.hidden = true;
+    menuTrigger.setAttribute('aria-expanded', 'false');
+  }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !menuPopover.hidden) {
+    menuPopover.hidden = true;
+    menuTrigger.setAttribute('aria-expanded', 'false');
+    menuTrigger.focus();
+  }
+});
+
+renderState();
+</script>
+</body>
+</html>

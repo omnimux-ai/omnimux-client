@@ -12,6 +12,7 @@ import {
   ensureLeftSidebarVisible,
   fetchBotsSnapshot,
   inspectOverlayAndLayout,
+  openBotsCreateMenuItem,
   sendComposerPrompt,
   waitForResponseText,
   type BotsFlowSession,
@@ -584,8 +585,7 @@ export async function runBotsM5ParityFlow(
   const companionBot = setupSnap.bots.find(b => b.name === 'M5随行助理')!
 
   // ── Step 1: HTTP-only Private Bot Creation via BotFormModal & BotInspector Disclosure ──
-  await ensureLeftSidebarVisible(session.page)
-  await session.page.locator('.omx-bots-tree button[aria-label="新建 Bot"], .omx-bots-tree button[aria-label="New bot"]').click()
+  await openBotsCreateMenuItem(session.page, 'bot')
   const createModal = session.page.locator('[role="dialog"]').last()
   await createModal.waitFor({ state: 'visible', timeout: 10_000 })
 
@@ -648,9 +648,7 @@ export async function runBotsM5ParityFlow(
   )
 
   // ── Step 2: GroupFormModal Excludes Private Bots + BotInspector Blockers + AI 27-Tool Guard ──
-  await ensureLeftSidebarVisible(session.page)
-  const newGroupBtn = session.page.locator('section.omx-groups-tree button[aria-label="新建群聊"], section.omx-groups-tree button[aria-label="New group"]').first()
-  await newGroupBtn.click()
+  await openBotsCreateMenuItem(session.page, 'group')
   const groupModal = session.page.locator('[role="dialog"]').last()
   await groupModal.waitFor({ state: 'visible', timeout: 10_000 })
   const groupMemberText = await groupModal.locator('.omx-group-member-grid').innerText()

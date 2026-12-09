@@ -594,9 +594,14 @@ test('BotTree disables Create Group button when fewer than 2 non-private Bots ex
   }
   await hFew.act(async () => { hFew.root.render(hFew.React.createElement(TreeOnly)) })
   await hFew.flush()
-  const disabledCreateBtn = hFew.container.querySelector('button[aria-label="新建群聊"]')
+  const menuTriggerFew = hFew.container.querySelector('button[aria-label="新建"]')
+  assert.ok(menuTriggerFew)
+  await hFew.act(async () => { menuTriggerFew.click() })
+  await hFew.flush()
+  const disabledCreateBtn = hFew.dom.window.document.querySelector('.omx-bot-create-menu [role="menuitem"][aria-label="新建群聊"]')
   assert.ok(disabledCreateBtn)
   assert.equal(disabledCreateBtn.disabled, true)
+  await hFew.dispose()
 })
 
 test('BotTree renders Bots and Groups side-by-side, creates Group via modal, and switches aria-current', async t => {
@@ -633,18 +638,24 @@ test('BotTree renders Bots and Groups side-by-side, creates Group via modal, and
   const activeNavRows = [...h.container.querySelectorAll('[aria-current="page"]')]
   assert.equal(activeNavRows.length, 1)
   assert.match(activeNavRows[0].textContent, /宣发讨论群/)
+  assert.equal(activeNavRows[0].getAttribute('data-row-kind'), 'group')
   assert.equal(h.container.querySelectorAll('.omx-bots-tree').length, 1)
-  assert.equal(h.container.querySelectorAll('.omx-groups-tree').length, 1)
+  assert.equal(h.container.querySelectorAll('.omx-groups-tree').length, 0)
   const treeStack = h.container.querySelector('.omx-bots-tree-stack')
-  const botsTreeEl = h.container.querySelector('.omx-bots-tree')
-  const groupsTreeEl = h.container.querySelector('.omx-groups-tree')
   assert.equal([...treeStack.children].filter(el => el.tagName === 'SECTION').length, 1)
-  assert.equal(botsTreeEl.contains(groupsTreeEl), true)
-  assert.equal(groupsTreeEl.classList.contains('omx-groups-nested'), true)
+  const sectionBlock = h.container.querySelector('.omx-bot-section-block')
+  assert.ok(sectionBlock)
+  assert.equal(sectionBlock.querySelector('[data-row-kind="group"]')?.getAttribute('data-room-id'), 'room-1')
+  const ungroupedFirst = [...h.container.querySelectorAll('.omx-bots-scroll > [data-row-kind]')][0]
+  assert.equal(ungroupedFirst?.getAttribute('data-row-kind'), 'bot')
+  assert.match(ungroupedFirst?.textContent ?? '', /主编/)
   assert.equal(h.container.textContent.includes('\u00b7'), false)
 
-  // Click + to create a new group via GroupFormModal
-  const createBtn = h.container.querySelector('button[aria-label="新建群聊"]')
+  // Open unified + menu and click New group to open GroupFormModal
+  const createMenuTrigger = h.container.querySelector('button[aria-label="新建"]')
+  await h.act(async () => { createMenuTrigger.click() })
+  await h.flush()
+  const createBtn = h.dom.window.document.querySelector('.omx-bot-create-menu [role="menuitem"][aria-label="新建群聊"]')
   assert.equal(createBtn.disabled, false)
   await h.act(async () => { createBtn.click() })
   await h.flush()

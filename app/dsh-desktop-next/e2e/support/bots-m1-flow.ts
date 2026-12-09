@@ -315,6 +315,19 @@ export async function ensureLeftSidebarVisible(page: Page): Promise<void> {
   await tree.waitFor({ state: 'visible', timeout: 10_000 })
 }
 
+export async function openBotsCreateMenuItem(page: Page, kind: 'bot' | 'group'): Promise<void> {
+  await ensureLeftSidebarVisible(page)
+  const trigger = page.locator('.omx-bots-tree button[aria-label="新建"], .omx-bots-tree button[aria-label="Create"]').first()
+  await trigger.waitFor({ state: 'visible', timeout: 10_000 })
+  await trigger.click()
+  const itemSelector = kind === 'bot'
+    ? '.omx-bot-create-menu [role="menuitem"][aria-label="新建 Bot"], .omx-bot-create-menu [role="menuitem"][aria-label="New bot"]'
+    : '.omx-bot-create-menu [role="menuitem"][aria-label="新建群聊"], .omx-bot-create-menu [role="menuitem"][aria-label="New group"]'
+  const item = page.locator(itemSelector).first()
+  await item.waitFor({ state: 'visible', timeout: 10_000 })
+  await item.click()
+}
+
 export async function ensureBotInspectorOpen(page: Page, expectedTitle?: string | RegExp): Promise<Locator> {
   const base = expectedTitle
     ? page.locator('.omx-bot-inspector >> visible=true').filter({ hasText: expectedTitle })
@@ -995,7 +1008,7 @@ export async function runBotsM1ParityFlow(
       res => res.url().includes('/omnimux/bots/catalogs') && res.status() === 200,
       { timeout: 15_000 },
     )
-    await session.page.locator('.omx-bots-tree button[aria-label="新建 Bot"], .omx-bots-tree button[aria-label="New bot"]').click()
+    await openBotsCreateMenuItem(session.page, 'bot')
     const modal = session.page.locator('[role="dialog"]').last()
     await modal.waitFor({ state: 'visible', timeout: 10_000 })
     await catalogsLoaded

@@ -7,6 +7,7 @@ import {
   ensureLeftSidebarVisible,
   fetchBotsSnapshot,
   inspectOverlayAndLayout,
+  openBotsCreateMenuItem,
   selectDropdownOption,
   sendComposerPrompt,
   waitForResponseText,
@@ -137,7 +138,11 @@ async function waitForM3Snapshot(
 
 async function clickBotRow(page: Page, namePattern: RegExp): Promise<void> {
   await ensureLeftSidebarVisible(page)
-  const row = page.locator('.omx-bots-tree .omx-bot-line > .omx-bot-session', { hasText: namePattern }).first()
+  const botsToggle = page.locator('.omx-bots-tree > .omx-bot-line > .omx-bot-group').first()
+  if ((await botsToggle.getAttribute('aria-expanded')) === 'false') {
+    await botsToggle.click()
+  }
+  const row = page.locator('.omx-bots-tree .omx-bot-session[data-row-kind="bot"]', { hasText: namePattern }).first()
   await row.waitFor({ state: 'visible', timeout: 15_000 })
   await row.click()
   await page.waitForTimeout(150)
@@ -145,13 +150,11 @@ async function clickBotRow(page: Page, namePattern: RegExp): Promise<void> {
 
 async function clickGroupRow(page: Page, namePattern: RegExp): Promise<void> {
   await ensureLeftSidebarVisible(page)
-  const groupsSection = page.locator('section.omx-groups-tree').first()
-  await groupsSection.waitFor({ state: 'visible', timeout: 15_000 })
-  const toggleBtn = groupsSection.locator('.omx-bot-group').first()
-  if ((await toggleBtn.getAttribute('aria-expanded')) === 'false') {
-    await toggleBtn.click()
+  const botsToggle = page.locator('.omx-bots-tree > .omx-bot-line > .omx-bot-group').first()
+  if ((await botsToggle.getAttribute('aria-expanded')) === 'false') {
+    await botsToggle.click()
   }
-  const row = groupsSection.locator('.omx-bot-session', { hasText: namePattern }).first()
+  const row = page.locator('.omx-bots-tree .omx-bot-session[data-row-kind="group"]', { hasText: namePattern }).first()
   await row.waitFor({ state: 'visible', timeout: 15_000 })
   await row.click()
   await page.locator('.omx-room-stage[data-panel-id="omnimux-bots:room"]').waitFor({ state: 'visible', timeout: 15_000 })
@@ -638,19 +641,19 @@ export async function runBotsM3ParityFlow(
     const stage = document.querySelector('.omx-room-stage[data-panel-id="omnimux-bots:room"]')
     const navView = document.documentElement.getAttribute('data-omnimux-nav-view')
     const botsTree = document.querySelector('.omx-bots-tree')
-    const groupsTree = document.querySelector('.omx-groups-tree')
+    const groupsTreeCount = document.querySelectorAll('.omx-groups-tree').length
     const projectsTree = document.querySelector('[data-row-key^="workspace:"]') ?? document.querySelector('[data-pane="sidebar"]')
-    const activeGroup = Array.from(document.querySelectorAll('.omx-groups-tree .omx-bot-session[aria-current="page"]'))
+    const activeGroup = Array.from(document.querySelectorAll('.omx-bots-tree .omx-bot-session[data-row-kind="group"][aria-current="page"]'))
       .map(el => (el.textContent ?? '').trim())
-    const activeBots = Array.from(document.querySelectorAll('.omx-bots-tree .omx-bot-session[aria-current="page"]'))
-      .filter(el => !el.closest('.omx-groups-tree'))
+    const activeBots = Array.from(document.querySelectorAll('.omx-bots-tree .omx-bot-session[data-row-kind="bot"][aria-current="page"]'))
       .map(el => (el.textContent ?? '').trim())
+    const groupRow = document.querySelector('.omx-bots-tree .omx-bot-session[data-row-kind="group"]')
     return {
       stageVisible: stage instanceof HTMLElement && stage.getBoundingClientRect().width > 0,
       navView,
       botsVisible: botsTree instanceof HTMLElement && botsTree.getBoundingClientRect().width > 0,
-      groupsVisible: groupsTree instanceof HTMLElement && groupsTree.getBoundingClientRect().width > 0,
-      groupsInsideBots: Boolean(botsTree && groupsTree && botsTree.contains(groupsTree)),
+      groupsTreeCount,
+      groupInsideBots: Boolean(botsTree && groupRow && botsTree.contains(groupRow)),
       projectsVisible: projectsTree instanceof HTMLElement && projectsTree.getBoundingClientRect().width > 0,
       activeGroup,
       activeBots,
@@ -659,22 +662,23 @@ export async function runBotsM3ParityFlow(
   }, groupName)
   assert.equal(shellState.stageVisible, true, 'GroupChatView stage must render in main slot')
   assert.equal(shellState.navView, 'home', 'HOME_SCOPED_MAIN_PANELS must keep data-omnimux-nav-view="home"')
-  assert.equal(shellState.botsVisible && shellState.groupsVisible && shellState.projectsVisible, true, 'Left Bots/Groups/Projects sidebar must stay expanded')
-  assert.equal(shellState.groupsInsideBots, true, 'Groups section must be nested inside Bots section')
+  assert.equal(shellState.botsVisible && shellState.projectsVisible, true, 'Left Bots and Projects sidebar must stay expanded')
+  assert.equal(shellState.groupsTreeCount, 0, 'Separate .omx-groups-tree section must not exist')
+  assert.equal(shellState.groupInsideBots, true, 'Group rows must live inside unified Bots section')
   assert.equal(shellState.matchesTarget, true, 'Active group row must carry aria-current="page"')
   assert.deepEqual(shellState.activeBots, [], 'Bot rows must clear aria-current="page" when group room is active')
 
-  // Verify top-level collapse for Bots (cascades nested Groups) and Projects (with Search auto-expand)
+  // Verify top-level collapse for Bots (cascades unified Group rows) and Projects (with Search auto-expand)
   const botsToggleBtn = session.page.locator('.omx-bots-tree > .omx-bot-line > .omx-bot-group').first()
-  const nestedGroupsSec = session.page.locator('section.omx-groups-tree').first()
+  const unifiedGroupRow = session.page.locator('.omx-bots-tree .omx-bot-session[data-row-kind="group"]').first()
   assert.equal(await botsToggleBtn.getAttribute('aria-expanded'), 'true')
   await botsToggleBtn.click()
   assert.equal(await botsToggleBtn.getAttribute('aria-expanded'), 'false')
-  await nestedGroupsSec.waitFor({ state: 'hidden', timeout: 10_000 })
-  assert.equal(await nestedGroupsSec.isVisible(), false, 'Collapsing Bots must hide nested Groups section')
+  await unifiedGroupRow.waitFor({ state: 'hidden', timeout: 10_000 })
+  assert.equal(await unifiedGroupRow.isVisible(), false, 'Collapsing Bots must hide unified group rows')
   await botsToggleBtn.click()
   assert.equal(await botsToggleBtn.getAttribute('aria-expanded'), 'true')
-  await nestedGroupsSec.waitFor({ state: 'visible', timeout: 10_000 })
+  await unifiedGroupRow.waitFor({ state: 'visible', timeout: 10_000 })
 
   const projectsToggleBtn = session.page.locator('[data-sidebar-workspace-header] [data-omnimux-projects-toggle="1"]').first()
   const projectsNewSessionBtn = session.page.locator('[data-sidebar-workspace-header] [data-omnimux-projects-new-session="1"]').first()
@@ -994,16 +998,14 @@ export async function runBotsM3ParityFlow(
   )
 
   // ── Clause 5: UI create temp group + omnimux_bot_group_delete confirm:false guard -> confirm:true + read_own_chat ──
-  await ensureLeftSidebarVisible(session.page)
-  const newGroupBtn = session.page.locator('.omx-groups-tree button[aria-label="新建群聊"], .omx-groups-tree button[aria-label="New group"]').first()
-  await newGroupBtn.click()
+  await openBotsCreateMenuItem(session.page, 'group')
   const groupModal = session.page.locator('[role="dialog"]').last()
   await groupModal.waitFor({ state: 'visible', timeout: 10_000 })
   const groupNameInput = groupModal.locator('input[placeholder="留空则按成员自动命名"], input[placeholder="Leave blank to auto-name from members"]').first()
   await groupNameInput.fill(tempGroupName)
   await groupModal.locator('button[type="submit"]', { hasText: /^(?:新建群聊|New group)$/u }).click()
   await groupModal.waitFor({ state: 'hidden', timeout: 15_000 })
-  await session.page.locator('.omx-groups-tree .omx-bot-session', { hasText: tempGroupName }).waitFor({ state: 'visible', timeout: 15_000 })
+  await session.page.locator('.omx-bots-tree .omx-bot-session[data-row-kind="group"]', { hasText: tempGroupName }).waitFor({ state: 'visible', timeout: 15_000 })
 
   await clickBotRow(session.page, /(?:主助理|Coordinator)/u)
   await waitForResponseText(session.page, 'M3_MAIN_GOAL_OUTCOME_ACK', 25_000)
@@ -1068,7 +1070,7 @@ export async function runBotsM3ParityFlow(
         ?? document.querySelector('[data-pane="sidebar"]')
         ?? document.body
       const nonBotRows = Array.from(sidebar.querySelectorAll('[data-row-key], [role="treeitem"]')).filter(
-        el => !el.closest('.omx-bots-tree, .omx-groups-tree'),
+        el => !el.closest('.omx-bots-tree'),
       )
       const leaks: string[] = []
       const text = nonBotRows.map(el => el.textContent ?? '').join('\n')
@@ -1126,7 +1128,7 @@ export async function runBotsM3ParityFlow(
   assert.equal(snapPostSigkill.roomSpeakers?.[roomId]?.length ?? 0, 0, 'Interrupted room_work must be reconciled on startup')
 
   // ── Clause 7: Dual themes (light/dark), open overlays, 390px narrow drawer & mention popover, ICON_SYMBOLS sprite ──
-  const iconScope = '.omx-groups-tree, .omx-room-stage, .omx-room-drawer, .omx-room-drawer-sheet, .omx-mention-popover'
+  const iconScope = '.omx-bots-tree, .omx-room-stage, .omx-room-drawer, .omx-room-drawer-sheet, .omx-mention-popover'
 
   for (const theme of ['light', 'dark'] as const) {
     const isDark = theme === 'dark'
