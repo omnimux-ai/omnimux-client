@@ -12,7 +12,7 @@ import {
   AVATAR_VARIANTS,
   avatarFromSeed,
 } from '../avatar.js'
-import { AVATAR_SHAPES } from './avatar-shapes.js'
+import { AVATAR_SHAPES, computeAvatarViewBox } from './avatar-shapes.js'
 import { en, zh } from './locales.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -52,20 +52,43 @@ test('every variant has a body path and complete anchors inside the 120 unit can
       assert.equal(typeof shape.anchors[key], 'number', `${id}.${key}`)
     }
     assert.ok(shape.anchors.crownY >= 12 && shape.anchors.neckY <= 90, id)
+
+    let pMinX = Infinity, pMaxX = -Infinity, pMinY = Infinity, pMaxY = -Infinity
+    for (const [, xs, ys] of shape.path.matchAll(/(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/g)) {
+      const x = Number(xs)
+      const y = Number(ys)
+      if (x < pMinX) pMinX = x
+      if (x > pMaxX) pMaxX = x
+      if (y < pMinY) pMinY = y
+      if (y > pMaxY) pMaxY = y
+    }
+    assert.ok(Math.abs(shape.bounds.minX - pMinX) <= 0.2, `${id}.bounds.minX`)
+    assert.ok(Math.abs(shape.bounds.maxX - pMaxX) <= 0.2, `${id}.bounds.maxX`)
+    assert.ok(Math.abs(shape.bounds.minY - pMinY) <= 0.2, `${id}.bounds.minY`)
+    assert.ok(Math.abs(shape.bounds.maxY - pMaxY) <= 0.2, `${id}.bounds.maxY`)
   }
 })
 
 test('every variant, accessory, outfit, and eye renders at full size without throwing', () => {
+  const shapeMap = new Map(Object.entries(AVATAR_SHAPES))
   for (const variant of AVATAR_VARIANTS) {
     for (const accessory of AVATAR_ACCESSORIES) {
       const html = render({ bot: { color: 'blue' }, dna: { ...base, variant, accessory }, size: 48 })
-      assert.match(html, /<svg[^>]*viewBox="10 2 100 100"/)
+      const expectedVb = computeAvatarViewBox(shapeMap.get(variant), accessory, 'none')
+      const vbMatch = html.match(/<svg[^>]*viewBox="([^"]+)"/)
+      assert.ok(vbMatch, `${variant}/${accessory} missing viewBox`)
+      assert.equal(vbMatch[1], expectedVb, `${variant}/${accessory} tight viewBox`)
+      const [vx, vy, vw, vh] = vbMatch[1].split(' ').map(Number)
+      assert.ok([vx, vy, vw, vh].every(Number.isFinite) && vw > 0 && vw === vh, `${variant}/${accessory} square viewBox`)
+      if (accessory === 'none') assert.ok(vw < 92, `${variant} bare viewBox width ${vw} must stay tighter than 92`)
       assert.match(html, /class="av-body"/)
       assert.equal(html.includes('NaN') || html.includes('undefined'), false, `${variant}/${accessory}`)
     }
   }
   for (const outfit of AVATAR_OUTFITS) {
-    assert.equal(render({ bot: {}, dna: { ...base, outfit }, size: 48 }).includes('NaN'), false, outfit)
+    const html = render({ bot: {}, dna: { ...base, outfit }, size: 48 })
+    assert.equal(html.includes('NaN'), false, outfit)
+    assert.ok(html.includes(`viewBox="${computeAvatarViewBox(AVATAR_SHAPES.classic, 'none', outfit)}"`), `${outfit} viewBox`)
   }
   for (const eye of AVATAR_EYES) {
     assert.match(render({ bot: {}, dna: { ...base, eye }, size: 48 }), /class="av-eye( av-eye-on-ink)?"/, eye)
@@ -139,4 +162,43 @@ test('every av- class drawn by the renderer is styled, and the picker strings ex
       assert.equal(table[key].includes('·'), false, `${name}.${key} contains a middle dot`)
     }
   }
+})
+
+test('avatar containers are transparent with subtle outlines and zero border-radius box', () => {
+  const css = readFileSync(join(here, 'styles.css'), 'utf8')
+  const avatarRule = css.match(/\.omx-avatar\s*\{[^}]+\}/)?.[0] ?? ''
+  const legacyRule = css.match(/\.omx-bot-avatar\s*\{[^}]+\}/)?.[0] ?? ''
+  const previewRule = css.match(/\.omx-avatar-preview\s*\{[^}]+\}/)?.[0] ?? ''
+  const outlinedRule = css.match(/\.omx-avatar\s+\.av-outlined\s*\{[^}]+\}/)?.[0] ?? ''
+
+  assert.match(avatarRule, /background:\s*transparent/)
+  assert.doesNotMatch(avatarRule, /color-mix|border-radius|overflow:\s*hidden/)
+  assert.match(legacyRule, /background:\s*transparent/)
+  assert.doesNotMatch(legacyRule, /color-mix|border-radius/)
+  assert.doesNotMatch(previewRule, /border-radius/)
+  assert.match(outlinedRule, /--dsw-alias-label-primary/)
+  assert.doesNotMatch(outlinedRule, /--omx-avatar-ink/)
+})
+
+test('Line and halo omit av-ink-line fringes on transparent surfaces while glasses retain it', () => {
+  for (const accessory of ['antenna', 'sprout', 'headphones', 'halo']) {
+    const html = render({ bot: { color: 'green' }, dna: { ...base, accessory }, size: 48 })
+    assert.equal(html.includes('av-ink-line'), false, `${accessory} must not render av-ink-line fringe`)
+    if (accessory === 'headphones') assert.match(html, /class="av-tint av-outlined"/)
+  }
+  const glassesHtml = render({ bot: { color: 'green' }, dna: { ...base, accessory: 'glasses' }, size: 48 })
+  assert.equal(glassesHtml.includes('av-ink-line'), true, 'glasses over body keeps av-ink-line')
+})
+
+test('BotAvatar defaults to 18px, sets explicit wrapper sizing, and caps compact LOD at 20px', () => {
+  assert.equal(AVATAR_COMPACT_MAX, 20)
+  const defHtml = render({ bot: { id: 'default-size' } })
+  assert.match(defHtml, /style="--omnimux-bots-avatar-size:18px"/)
+  assert.match(defHtml, /width="18" height="18"/)
+  const compact20 = render({ bot: { id: 'c20' }, dna: { ...base, accessory: 'headphones', outfit: 'scarf' }, size: 20 })
+  assert.match(compact20, /data-compact="true"/)
+  assert.equal(compact20.includes('clip-path'), false)
+  const full24 = render({ bot: { id: 'f24' }, dna: { ...base, accessory: 'headphones', outfit: 'scarf' }, size: 24 })
+  assert.equal(full24.includes('data-compact'), false)
+  assert.match(full24, /clip-path/)
 })

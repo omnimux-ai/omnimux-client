@@ -32,12 +32,12 @@ function OldTile({ color }) {
 function BeforeAfter() {
   return <div className="demo-grid-2">
     <div className="demo-card">
-      <h3>修改前：统一图标，只靠颜色区分</h3>
+      <h3>修改前：带底色方框与统一图标</h3>
       {ROSTER.map(bot => <div className="demo-row" key={bot.id}><OldTile color={bot.color} /><span>{bot.name}</span></div>)}
     </div>
     <div className="demo-card">
-      <h3>修改后：每个 Bot 一个剪影</h3>
-      {ROSTER.map(bot => <div className="demo-row" key={bot.id}><BotAvatar bot={bot} size={20} /><span>{bot.name}</span></div>)}
+      <h3>修改后：无背景纯透明剪影图标（18px）</h3>
+      {ROSTER.map(bot => <div className="demo-row" key={bot.id}><BotAvatar bot={bot} size={18} /><span>{bot.name}</span></div>)}
     </div>
   </div>
 }
@@ -46,10 +46,10 @@ function SizeLadder() {
   const bot = { id: 'bot-ladder', color: 'violet' }
   const dna = { variant: 'cat', accessory: 'crown', outfit: 'scarf', eye: 'happy' }
   return <div className="demo-ladder">
-    {[14, 20, 24, 28, 34, 48, 72].map(size => <figure key={size}>
+    {[14, 16, 18, 24, 28, 40, 52].map(size => <figure key={size}>
       <BotAvatar bot={bot} dna={dna} size={size} /><figcaption>{size}px</figcaption>
     </figure>)}
-    <p className="demo-note">24px 及以下自动简化：隐藏换装和细碎配饰，只保留改变轮廓的光环、天线、王冠和嫩芽。</p>
+    <p className="demo-note">20px 及以下自动简化：隐藏换装和细碎配饰，只保留改变轮廓的光环、天线、王冠和嫩芽；按内容动态收紧画布。</p>
   </div>
 }
 
@@ -106,9 +106,9 @@ function EditPanel() {
   const [dna, setDna] = useState(avatarFromSeed('bot-writer'))
   const bot = { id: 'bot-writer', name: '文案编导', color: 'violet' }
   return <div className="demo-card">
-    <div className="demo-inspector-head"><BotAvatar bot={bot} dna={dna} size={28} label={t('avatar')} /><h3>文案编导</h3></div>
+    <div className="demo-inspector-head"><BotAvatar bot={bot} dna={dna} size={24} label={t('avatar')} /><h3>文案编导</h3></div>
     <div className="omx-avatar-picker-head">
-      <BotAvatar bot={bot} dna={dna} size={48} className="omx-avatar-preview" />
+      <BotAvatar bot={bot} dna={dna} size={40} className="omx-avatar-preview" />
       <Button size="sm" variant="outline" onClick={() => setDna(randomAvatarDna())}>{t('avatarRandom')}</Button>
     </div>
     <p className="demo-note">检查面板设置页的随机按钮立即保存，完整编辑走编辑弹窗。</p>
@@ -118,11 +118,11 @@ function EditPanel() {
 function GroupStrip() {
   return <div className="demo-card">
     <div className="demo-chips">
-      {ROSTER.slice(0, 4).map(bot => <span className="demo-chip" key={bot.id}><BotAvatar bot={bot} size={18} />{bot.name}</span>)}
+      {ROSTER.slice(0, 4).map(bot => <span className="demo-chip" key={bot.id}><BotAvatar bot={bot} size={16} />{bot.name}</span>)}
     </div>
-    <div className="demo-msg"><BotAvatar bot={ROSTER[1]} size={18} /><strong>选题研究员</strong><span>三个角度已整理，@文案编导 请选一个。</span></div>
+    <div className="demo-msg"><BotAvatar bot={ROSTER[1]} size={16} /><strong>选题研究员</strong><span>三个角度已整理，@文案编导 请选一个。</span></div>
     <div className="demo-mention">
-      {ROSTER.slice(0, 3).map(bot => <div className="demo-mention-row" key={bot.id}><BotAvatar bot={bot} size={18} /><span>@{bot.name}</span><em>{bot.role}</em></div>)}
+      {ROSTER.slice(0, 3).map(bot => <div className="demo-mention-row" key={bot.id}><BotAvatar bot={bot} size={16} /><span>@{bot.name}</span><em>{bot.role}</em></div>)}
     </div>
   </div>
 }

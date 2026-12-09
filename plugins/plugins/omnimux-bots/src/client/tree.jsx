@@ -106,7 +106,7 @@ function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSe
         : (activity?.lastMessagePreview || bot.role || ''))
   const timeLabel = formatCompactRelativeTime(activity?.lastActivityAt, t)
 
-  const avatar = <BotAvatar bot={bot} size={22} />
+  const avatar = <BotAvatar bot={bot} size={18} />
   const mainBadge = isMain
     ? <Badge variant="brand" size="sm" className="omx-bot-main-badge">{t('mainBotBadge')}</Badge>
     : null
