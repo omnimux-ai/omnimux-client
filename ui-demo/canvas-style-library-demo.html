@@ -1,0 +1,1047 @@
+<!doctype html>
+<html lang="zh" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Canvas Style Library — Stage 1 High-Fidelity Demo</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --dsw-alias-bg-base: #111214;
+      --dsw-alias-bg-layer-1: #181a1d;
+      --dsw-alias-bg-layer-2: #22252a;
+      --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.64);
+      --dsw-alias-bg-mask-photo: rgba(15, 17, 20, 0.78);
+      --dsw-alias-border-l1: rgba(255, 255, 255, 0.08);
+      --dsw-alias-border-l2: rgba(255, 255, 255, 0.14);
+      --dsw-alias-border-l3: rgba(255, 255, 255, 0.24);
+      --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+      --dsw-alias-interactive-bg-active: rgba(255, 255, 255, 0.14);
+      --dsw-alias-label-primary: #f4f5f7;
+      --dsw-alias-label-secondary: #a1a7b3;
+      --dsw-alias-label-tertiary: #6f7682;
+      --dsw-alias-label-on-color: #ffffff;
+      --dsw-alias-label-primary-foreground: #111214;
+      --dsw-alias-brand-primary: #6c8cff;
+      --dsw-alias-state-warn-primary: #f5b942;
+      --dsw-alias-canvas-dot: rgba(255, 255, 255, 0.12);
+    }
+
+    html[data-theme='light'] {
+      color-scheme: light;
+      --dsw-alias-bg-base: #f4f5f7;
+      --dsw-alias-bg-layer-1: #ffffff;
+      --dsw-alias-bg-layer-2: #f0f2f5;
+      --dsw-alias-bg-mask-1: rgba(17, 18, 20, 0.42);
+      --dsw-alias-bg-mask-photo: rgba(17, 18, 20, 0.76);
+      --dsw-alias-border-l1: rgba(17, 18, 20, 0.08);
+      --dsw-alias-border-l2: rgba(17, 18, 20, 0.14);
+      --dsw-alias-border-l3: rgba(17, 18, 20, 0.24);
+      --dsw-alias-interactive-bg-hover: rgba(17, 18, 20, 0.06);
+      --dsw-alias-interactive-bg-active: rgba(17, 18, 20, 0.11);
+      --dsw-alias-label-primary: #16181d;
+      --dsw-alias-label-secondary: #58606d;
+      --dsw-alias-label-tertiary: #848c99;
+      --dsw-alias-label-on-color: #ffffff;
+      --dsw-alias-label-primary-foreground: #ffffff;
+      --dsw-alias-brand-primary: #3b66f5;
+      --dsw-alias-state-warn-primary: #d99116;
+      --dsw-alias-canvas-dot: rgba(17, 18, 20, 0.14);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+      background:
+        radial-gradient(circle, var(--dsw-alias-canvas-dot) 1px, transparent 1px) 0 0 / 22px 22px,
+        var(--dsw-alias-bg-base);
+      color: var(--dsw-alias-label-primary);
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      padding: 20px 28px 40px;
+    }
+
+    .demo-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding: 12px 16px;
+      border-radius: 14px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-1);
+    }
+
+    .demo-bar__title {
+      font-size: 14px;
+      font-weight: 600;
+      margin: 0;
+    }
+
+    .demo-bar__controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .demo-pill {
+      height: 30px;
+      padding: 0 12px;
+      border-radius: 8px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-primary);
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .demo-pill[aria-pressed='true'] {
+      background: var(--dsw-alias-label-primary);
+      color: var(--dsw-alias-label-primary-foreground);
+      border-color: var(--dsw-alias-label-primary);
+    }
+
+    .demo-stage {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 24px;
+      align-items: start;
+    }
+
+    body.narrow-preview .demo-stage {
+      grid-template-columns: minmax(0, 1fr);
+      max-width: 600px;
+    }
+
+    .demo-panel-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .demo-caption {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--dsw-alias-label-secondary);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .wf-panel-card {
+      border-radius: 16px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-1);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      box-shadow: 0 18px 40px -12px var(--dsw-alias-bg-mask-1);
+    }
+
+    .wf-prompt-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-height: 28px;
+    }
+
+    .wf-prompt-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .wf-header-chip {
+      height: 28px;
+      padding: 0 10px 0 8px;
+      border-radius: 8px;
+      border: none;
+      background: var(--dsw-alias-interactive-bg-hover);
+      color: var(--dsw-alias-label-secondary);
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+    }
+
+    .wf-header-chip:hover,
+    .wf-header-chip--active {
+      background: var(--dsw-alias-interactive-bg-active);
+      color: var(--dsw-alias-label-primary);
+    }
+
+    .wf-header-chip--active {
+      font-weight: 500;
+    }
+
+    .wf-slot-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      position: relative;
+    }
+
+    .wf-slot-well {
+      box-sizing: border-box;
+      width: 47px;
+      height: 47px;
+      border-radius: 10px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      cursor: pointer;
+      overflow: visible;
+    }
+
+    .wf-slot-well--dashed {
+      border: 1.5px dashed var(--dsw-alias-border-l3);
+      background: transparent;
+      color: var(--dsw-alias-label-secondary);
+      font-size: 20px;
+    }
+
+    .wf-slot-well img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      border-radius: 9px;
+      display: block;
+    }
+
+    .wf-slot-well__position {
+      position: absolute;
+      inset: auto 1px 1px;
+      padding: 1px 2px;
+      border-radius: 0 0 8px 8px;
+      background: var(--dsw-alias-bg-mask-photo);
+      color: var(--dsw-alias-label-on-color);
+      font-size: 9px;
+      line-height: 12px;
+      text-align: center;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .wf-slot-well__clear {
+      position: absolute;
+      top: -5px;
+      right: -5px;
+      width: 16px;
+      height: 16px;
+      border-radius: 999px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-1);
+      color: var(--dsw-alias-label-primary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      cursor: pointer;
+    }
+
+    .wf-slot-hover-card {
+      margin-top: 4px;
+      padding: 10px;
+      width: 248px;
+      border-radius: 12px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-1);
+      box-shadow: 0 12px 30px -6px var(--dsw-alias-bg-mask-1);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .wf-slot-hover-card__title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--dsw-alias-label-primary);
+    }
+
+    .wf-slot-hover-card__prompt {
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--dsw-alias-label-secondary);
+      background: var(--dsw-alias-bg-layer-2);
+      border-radius: 8px;
+      padding: 8px;
+    }
+
+    .wf-slot-hover-card__actions {
+      display: flex;
+      gap: 6px;
+    }
+
+    .wf-slot-pill-btn {
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 999px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-primary);
+      font-size: 11px;
+      cursor: pointer;
+    }
+
+    .wf-prompt-editor {
+      width: 100%;
+      min-height: 54px;
+      border: none;
+      background: transparent;
+      color: var(--dsw-alias-label-primary);
+      font-size: 13px;
+      line-height: 1.5;
+      font-family: inherit;
+      resize: none;
+      outline: none;
+    }
+
+    .wf-bottom-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 4px;
+    }
+
+    .wf-model-pill {
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-primary);
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .wf-generate-btn {
+      height: 28px;
+      padding: 0 14px;
+      border-radius: 8px;
+      border: none;
+      background: var(--dsw-alias-label-primary);
+      color: var(--dsw-alias-label-primary-foreground);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .demo-submit-preview {
+      border-radius: 12px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      padding: 12px;
+      font-size: 12px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      color: var(--dsw-alias-label-secondary);
+    }
+
+    /* Style Library Modal (1:1 LibTV structure over CustomModal) */
+    .wf-modal-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      background: var(--dsw-alias-bg-mask-1);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .wf-modal-overlay.open {
+      display: flex;
+    }
+
+    .wf-style-modal {
+      width: min(92vw, 1200px);
+      height: min(85vh, 780px);
+      border-radius: 20px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-1);
+      color: var(--dsw-alias-label-primary);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+      box-shadow: 0 24px 60px -8px var(--dsw-alias-bg-mask-1);
+    }
+
+    .wf-modal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 18px 24px 10px;
+      flex-shrink: 0;
+    }
+
+    .wf-style-tabs {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+    }
+
+    .wf-style-tab {
+      background: transparent;
+      border: none;
+      padding: 4px 0;
+      font-size: 14px;
+      font-weight: 400;
+      color: var(--dsw-alias-label-secondary);
+      cursor: pointer;
+    }
+
+    .wf-style-tab[aria-selected='true'] {
+      color: var(--dsw-alias-label-primary);
+      font-weight: 600;
+    }
+
+    .wf-modal-close {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      border: none;
+      background: transparent;
+      color: var(--dsw-alias-label-secondary);
+      font-size: 16px;
+      cursor: pointer;
+    }
+
+    .wf-style-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 4px 24px 14px;
+      flex-shrink: 0;
+      flex-wrap: wrap;
+    }
+
+    .wf-style-cats {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .wf-style-cat {
+      height: 30px;
+      padding: 0 14px;
+      border-radius: 999px;
+      border: none;
+      background: transparent;
+      color: var(--dsw-alias-label-secondary);
+      font-size: 13px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .wf-style-cat:hover {
+      background: var(--dsw-alias-interactive-bg-hover);
+      color: var(--dsw-alias-label-primary);
+    }
+
+    .wf-style-cat[aria-pressed='true'] {
+      background: var(--dsw-alias-interactive-bg-active);
+      color: var(--dsw-alias-label-primary);
+      font-weight: 500;
+    }
+
+    .wf-style-tools {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-left: auto;
+    }
+
+    .wf-style-search-input {
+      height: 30px;
+      width: 200px;
+      padding: 0 10px;
+      border-radius: 999px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-primary);
+      font-size: 12px;
+      outline: none;
+    }
+
+    .wf-style-pack-btn {
+      height: 30px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-primary);
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .wf-style-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 4px 24px 24px;
+    }
+
+    .wf-style-grid {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 16px 14px;
+    }
+
+    @media (max-width: 1024px) {
+      .wf-style-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    }
+
+    @media (max-width: 720px) {
+      .wf-style-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+
+    @media (max-width: 520px) {
+      .wf-style-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    .wf-style-card {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      cursor: pointer;
+      min-width: 0;
+    }
+
+    .wf-style-card__poster {
+      position: relative;
+      aspect-ratio: 3 / 4;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid var(--dsw-alias-border-l1);
+      background: var(--dsw-alias-bg-layer-2);
+      transition: border-color 140ms ease, transform 140ms ease;
+    }
+
+    .wf-style-card:hover .wf-style-card__poster {
+      border-color: var(--dsw-alias-border-l3);
+      transform: translateY(-2px);
+    }
+
+    .wf-style-card--active .wf-style-card__poster {
+      border: 2px solid var(--dsw-alias-brand-primary);
+    }
+
+    .wf-style-card__poster-img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .wf-style-card__fallback {
+      width: 100%;
+      height: 100%;
+      padding: 42px 12px 36px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 8px;
+      background: var(--dsw-alias-bg-layer-2);
+    }
+
+    .wf-style-card__fallback-excerpt {
+      font-size: 11px;
+      line-height: 1.5;
+      color: var(--dsw-alias-label-secondary);
+      display: -webkit-box;
+      -webkit-line-clamp: 5;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .wf-style-card__badge {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      height: 20px;
+      padding: 0 7px;
+      border-radius: 999px;
+      background: var(--dsw-alias-bg-mask-photo);
+      color: var(--dsw-alias-label-on-color);
+      font-size: 10px;
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .wf-style-card__star,
+    .wf-style-card__expand {
+      position: absolute;
+      right: 8px;
+      width: 28px;
+      height: 28px;
+      border-radius: 999px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-mask-photo);
+      color: var(--dsw-alias-label-on-color);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 120ms ease;
+    }
+
+    .wf-style-card__star { top: 8px; }
+    .wf-style-card__star[aria-pressed='true'] {
+      opacity: 1;
+      color: var(--dsw-alias-state-warn-primary);
+    }
+    .wf-style-card__expand { bottom: 8px; }
+
+    .wf-style-card:hover .wf-style-card__star,
+    .wf-style-card:hover .wf-style-card__expand {
+      opacity: 1;
+    }
+
+    .wf-style-card__name-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .wf-style-card__title {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--dsw-alias-label-primary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .wf-style-card__applied {
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--dsw-alias-interactive-bg-active);
+      color: var(--dsw-alias-brand-primary);
+      flex-shrink: 0;
+    }
+
+    .wf-style-card__meta {
+      font-size: 11px;
+      color: var(--dsw-alias-label-tertiary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .wf-style-detail {
+      position: absolute;
+      inset: 0;
+      z-index: 5;
+      background: var(--dsw-alias-bg-layer-1);
+      padding: 24px;
+      display: none;
+      gap: 24px;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .wf-style-detail.open {
+      display: grid;
+      grid-template-columns: 280px minmax(0, 1fr);
+    }
+
+    .wf-style-detail__poster {
+      aspect-ratio: 3 / 4;
+      border-radius: 14px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      padding: 16px;
+      text-align: center;
+    }
+
+    .wf-style-detail__info {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .wf-style-detail__prompt-box {
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      font-size: 13px;
+      line-height: 1.55;
+      color: var(--dsw-alias-label-primary);
+    }
+
+    .wf-style-detail__actions {
+      display: flex;
+      gap: 10px;
+    }
+  </style>
+</head>
+<body>
+  <div class="demo-bar">
+    <h1 class="demo-bar__title">OmniMux Canvas Style Library — Stage 1 Demo</h1>
+    <div class="demo-bar__controls">
+      <button type="button" class="demo-pill" id="btn-theme-dark" aria-pressed="true">暗色主题</button>
+      <button type="button" class="demo-pill" id="btn-theme-light" aria-pressed="false">亮色主题</button>
+      <button type="button" class="demo-pill" id="btn-narrow" aria-pressed="false">640px 窄屏预览</button>
+      <button type="button" class="demo-pill" id="btn-open-modal">打开风格库弹窗</button>
+    </div>
+  </div>
+
+  <div class="demo-stage">
+    <div class="demo-panel-wrap">
+      <div class="demo-caption">改动前：仅有画布参考与预设提示词，无风格库卡槽</div>
+      <div class="wf-panel-card">
+        <div class="wf-prompt-toolbar">
+          <div class="wf-prompt-actions">
+            <button type="button" class="wf-header-chip">画布参考</button>
+            <button type="button" class="wf-header-chip">预设提示词</button>
+          </div>
+          <button type="button" class="wf-header-chip" aria-label="展开">⤢</button>
+        </div>
+        <textarea class="wf-prompt-editor" readonly>雨夜霓虹街头的黑猫</textarea>
+        <div class="wf-bottom-bar">
+          <span class="wf-model-pill">Seedream 5.0</span>
+          <button type="button" class="wf-generate-btn">生成</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="demo-panel-wrap">
+      <div class="demo-caption">改动后：风格入口 + 47px 风格卡槽 + 提交拼接提示词上下文</div>
+      <div class="wf-panel-card" id="after-panel">
+        <div class="wf-prompt-toolbar">
+          <div class="wf-prompt-actions">
+            <button type="button" class="wf-header-chip">画布参考</button>
+            <button type="button" class="wf-header-chip wf-header-chip--active" id="btn-style-trigger" data-testid="wf-style-library-btn">风格</button>
+            <button type="button" class="wf-header-chip">预设提示词</button>
+          </div>
+          <button type="button" class="wf-header-chip" aria-label="展开">⤢</button>
+        </div>
+
+        <div class="wf-slot-row" id="after-slot-row">
+          <div class="wf-slot-well" id="active-style-slot" tabindex="0">
+            <img id="active-slot-img" alt="日系平涂插画风格" />
+            <span class="wf-slot-well__position">风格</span>
+            <button type="button" class="wf-slot-well__clear" id="btn-clear-slot" title="移除风格">×</button>
+          </div>
+          <div class="wf-slot-well wf-slot-well--dashed" title="添加参考图">+</div>
+        </div>
+
+        <div class="wf-slot-hover-card" id="slot-hover-preview">
+          <div class="wf-slot-hover-card__title" id="hover-style-title">日系平涂插画风格</div>
+          <div class="wf-slot-hover-card__prompt" id="hover-style-prompt">日系赛璐珞，日系平涂插画风格， 2D</div>
+          <div class="wf-slot-hover-card__actions">
+            <button type="button" class="wf-slot-pill-btn" id="btn-replace-style">替换风格</button>
+            <button type="button" class="wf-slot-pill-btn" id="btn-remove-hover">移除</button>
+          </div>
+        </div>
+
+        <textarea class="wf-prompt-editor" id="after-prompt-input">雨夜霓虹街头的黑猫</textarea>
+
+        <div class="wf-bottom-bar">
+          <span class="wf-model-pill">Seedream 5.0</span>
+          <button type="button" class="wf-generate-btn" id="btn-simulate-submit">模拟提交并查看拼接提示词</button>
+        </div>
+
+        <div class="demo-submit-preview" id="submit-preview">提交请求 prompt：
+雨夜霓虹街头的黑猫
+
+日系赛璐珞，日系平涂插画风格， 2D</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="wf-modal-overlay" id="style-modal-overlay">
+    <div class="wf-style-modal" role="dialog" aria-modal="true" aria-label="官方风格库">
+      <div class="wf-modal-header">
+        <div class="wf-style-tabs" role="tablist">
+          <button type="button" class="wf-style-tab" role="tab" aria-selected="false" data-tab="my">我的风格库</button>
+          <button type="button" class="wf-style-tab" role="tab" aria-selected="true" data-tab="official">官方风格库</button>
+          <button type="button" class="wf-style-tab" role="tab" aria-selected="false" data-tab="recent">最近使用</button>
+        </div>
+        <button type="button" class="wf-modal-close" id="btn-close-modal" aria-label="关闭">×</button>
+      </div>
+
+      <div class="wf-style-toolbar">
+        <div class="wf-style-cats" id="style-cats">
+          <button type="button" class="wf-style-cat" aria-pressed="true" data-cat="all">推荐</button>
+          <button type="button" class="wf-style-cat" aria-pressed="false" data-cat="live-action">真人影视</button>
+          <button type="button" class="wf-style-cat" aria-pressed="false" data-cat="anime-2d">2D 动漫</button>
+          <button type="button" class="wf-style-cat" aria-pressed="false" data-cat="render-3d">3D 动画</button>
+          <button type="button" class="wf-style-cat" aria-pressed="false" data-cat="photography">胶片摄影</button>
+          <button type="button" class="wf-style-cat" aria-pressed="false" data-cat="traditional-art">国风传统</button>
+          <button type="button" class="wf-style-cat" aria-pressed="false" data-cat="video-tone">调性氛围</button>
+        </div>
+        <div class="wf-style-tools">
+          <input type="search" class="wf-style-search-input" id="style-search" placeholder="搜索风格名称或提示词" />
+          <button type="button" class="wf-style-pack-btn" id="pack-cycle-btn">全部</button>
+        </div>
+      </div>
+
+      <div class="wf-style-body">
+        <div class="wf-style-grid" id="style-grid"></div>
+      </div>
+
+      <div class="wf-style-detail" id="style-detail">
+        <div class="wf-style-detail__poster" id="detail-poster"></div>
+        <div class="wf-style-detail__info">
+          <h2 style="margin:0;font-size:18px;" id="detail-title"></h2>
+          <div style="font-size:12px;color:var(--dsw-alias-label-secondary);" id="detail-meta"></div>
+          <div class="wf-style-detail__prompt-box" id="detail-prompt"></div>
+          <div class="wf-style-detail__actions">
+            <button type="button" class="wf-generate-btn" id="detail-apply">应用风格</button>
+            <button type="button" class="demo-pill" id="detail-close">返回列表</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function posterDataUrl(bg, accent, label) {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="320" viewBox="0 0 240 320"><rect width="240" height="320" fill="${bg}"/><circle cx="170" cy="84" r="68" fill="${accent}" opacity="0.55"/><rect x="20" y="210" width="200" height="90" rx="14" fill="rgba(0,0,0,0.28)"/><text x="32" y="255" fill="#ffffff" font-family="sans-serif" font-size="16" font-weight="600">${label}</text></svg>`;
+      return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    }
+
+    const SAMPLES = [
+      { id: 'style-1', name: '日系平涂插画风格', cat: 'anime-2d', catLabel: '2D 动漫', pack: '小说推文', saved: true, prompt: '日系赛璐珞，日系平涂插画风格， 2D', cover: posterDataUrl('#24304a', '#e97d60', '日系平涂') },
+      { id: 'style-2', name: '赛博朋克数字插画风格', cat: 'anime-2d', catLabel: '2D 动漫', pack: '小说推文', saved: false, prompt: '赛博朋克数字插画风格， 2D', cover: posterDataUrl('#192238', '#33c9e8', '赛博朋克') },
+      { id: 'style-3', name: '柯达 2383 电影感', cat: 'photography', catLabel: '胶片摄影', pack: 'Pippit 视觉', saved: false, prompt: 'Kodak Vision3 2383 film look, warm highlights, teal shadows, subtle 35mm film grain', cover: posterDataUrl('#3a271f', '#e5a04d', '柯达 2383') },
+      { id: 'style-4', name: '极简线条画', cat: 'anime-2d', catLabel: '2D 动漫', pack: '生图预设', saved: false, prompt: 'minimalist line drawing, single continuous contour, restrained detail, elegant negative space', cover: '' },
+      { id: 'style-5', name: '宋代青绿山水', cat: 'traditional-art', catLabel: '国风传统', pack: '生图预设', saved: true, prompt: 'Song dynasty blue-green landscape ink painting, mineral pigment malachite and azurite, misty peaks', cover: posterDataUrl('#1f3830', '#54b58f', '青绿山水') },
+      { id: 'style-6', name: '皮克斯黏土质感', cat: 'render-3d', catLabel: '3D 动画', pack: '小说推文', saved: false, prompt: 'Pixar stylized 3D clay render, subsurface scattering, soft studio rim light', cover: posterDataUrl('#3b2442', '#f082b4', '3D 渲染') },
+      { id: 'style-7', name: '港风复古影视剧照', cat: 'live-action', catLabel: '真人影视', pack: '小说推文', saved: false, prompt: '1990s Hong Kong cinema still, tungsten neon reflection, shallow depth of field, 35mm anamorphic', cover: posterDataUrl('#2e1c26', '#d64c5f', '港风剧照') },
+      { id: 'style-8', name: '静谧北欧冷调氛围', cat: 'video-tone', catLabel: '调性氛围', pack: 'Pippit 视觉', saved: false, prompt: 'Nordic overcast daylight tone, desaturated slate palette, calm architectural stillness', cover: posterDataUrl('#232d33', '#7ea4b8', '北欧冷调') }
+    ];
+
+    let activeStyle = SAMPLES[0];
+    let currentTab = 'official';
+    let currentCat = 'all';
+    let currentPack = '全部';
+    let searchQuery = '';
+    const packs = ['全部', '小说推文', '生图预设', 'Pippit 视觉'];
+    let recentIds = ['style-1'];
+    let detailItem = null;
+
+    const slotImg = document.getElementById('active-slot-img');
+    slotImg.src = activeStyle.cover;
+
+    function syncPreview() {
+      const slotEl = document.getElementById('active-style-slot');
+      const hoverTitle = document.getElementById('hover-style-title');
+      const hoverPrompt = document.getElementById('hover-style-prompt');
+      const submitEl = document.getElementById('submit-preview');
+      const userPrompt = document.getElementById('after-prompt-input').value.trim();
+
+      if (activeStyle) {
+        slotEl.style.display = 'flex';
+        slotImg.style.display = activeStyle.cover ? 'block' : 'none';
+        if (activeStyle.cover) slotImg.src = activeStyle.cover;
+        hoverTitle.textContent = activeStyle.name;
+        hoverPrompt.textContent = activeStyle.prompt;
+        document.getElementById('slot-hover-preview').style.display = 'flex';
+      } else {
+        slotEl.style.display = 'none';
+        document.getElementById('slot-hover-preview').style.display = 'none';
+      }
+
+      const compiled = [userPrompt, activeStyle ? activeStyle.prompt : ''].filter(Boolean).join('\n\n');
+      submitEl.textContent = '提交请求 prompt：\n' + compiled;
+    }
+
+    function renderGrid() {
+      const grid = document.getElementById('style-grid');
+      const catsEl = document.getElementById('style-cats');
+      catsEl.style.display = currentTab === 'official' ? 'flex' : 'none';
+
+      let list = SAMPLES;
+      if (currentTab === 'my') list = SAMPLES.filter(s => s.saved);
+      if (currentTab === 'recent') list = recentIds.map(id => SAMPLES.find(s => s.id === id)).filter(Boolean);
+      if (currentTab === 'official' && currentCat !== 'all') list = list.filter(s => s.cat === currentCat);
+      if (currentPack !== '全部') list = list.filter(s => s.pack === currentPack);
+      if (searchQuery.trim()) {
+        const q = searchQuery.trim().toLowerCase();
+        list = list.filter(s => s.name.toLowerCase().includes(q) || s.prompt.toLowerCase().includes(q));
+      }
+
+      grid.innerHTML = '';
+      for (const item of list) {
+        const card = document.createElement('div');
+        card.className = 'wf-style-card' + (activeStyle && activeStyle.id === item.id ? ' wf-style-card--active' : '');
+        card.setAttribute('data-style-id', item.id);
+
+        const poster = document.createElement('div');
+        poster.className = 'wf-style-card__poster';
+        if (item.cover) {
+          const img = document.createElement('img');
+          img.className = 'wf-style-card__poster-img';
+          img.src = item.cover;
+          img.alt = item.name;
+          poster.appendChild(img);
+        } else {
+          const fb = document.createElement('div');
+          fb.className = 'wf-style-card__fallback';
+          fb.innerHTML = `<span class="wf-style-card__fallback-excerpt">${item.prompt}</span>`;
+          poster.appendChild(fb);
+        }
+
+        const badge = document.createElement('span');
+        badge.className = 'wf-style-card__badge';
+        badge.textContent = item.catLabel;
+        poster.appendChild(badge);
+
+        const star = document.createElement('button');
+        star.type = 'button';
+        star.className = 'wf-style-card__star';
+        star.setAttribute('aria-pressed', item.saved ? 'true' : 'false');
+        star.textContent = item.saved ? '★' : '☆';
+        star.onclick = (e) => { e.stopPropagation(); item.saved = !item.saved; renderGrid(); };
+        poster.appendChild(star);
+
+        const expand = document.createElement('button');
+        expand.type = 'button';
+        expand.className = 'wf-style-card__expand';
+        expand.textContent = '⤢';
+        expand.onclick = (e) => { e.stopPropagation(); openDetail(item); };
+        poster.appendChild(expand);
+
+        const nameRow = document.createElement('div');
+        nameRow.className = 'wf-style-card__name-row';
+        const title = document.createElement('div');
+        title.className = 'wf-style-card__title';
+        title.textContent = item.name;
+        nameRow.appendChild(title);
+        if (activeStyle && activeStyle.id === item.id) {
+          const applied = document.createElement('span');
+          applied.className = 'wf-style-card__applied';
+          applied.textContent = '已应用';
+          nameRow.appendChild(applied);
+        }
+
+        const meta = document.createElement('div');
+        meta.className = 'wf-style-card__meta';
+        meta.textContent = item.pack || item.catLabel;
+
+        card.appendChild(poster);
+        card.appendChild(nameRow);
+        card.appendChild(meta);
+        card.onclick = () => selectStyle(item);
+        grid.appendChild(card);
+      }
+    }
+
+    function openDetail(item) {
+      detailItem = item;
+      const poster = document.getElementById('detail-poster');
+      poster.innerHTML = item.cover ? `<img src="${item.cover}" style="width:100%;height:100%;object-fit:cover;">` : `<span>${item.name}</span>`;
+      document.getElementById('detail-title').textContent = item.name;
+      document.getElementById('detail-meta').textContent = `${item.catLabel}   ${item.pack}`;
+      document.getElementById('detail-prompt').textContent = item.prompt;
+      document.getElementById('style-detail').classList.add('open');
+    }
+
+    function closeDetail() {
+      detailItem = null;
+      document.getElementById('style-detail').classList.remove('open');
+    }
+
+    function selectStyle(item) {
+      activeStyle = item;
+      recentIds = [item.id, ...recentIds.filter(id => id !== item.id)];
+      closeDetail();
+      document.getElementById('style-modal-overlay').classList.remove('open');
+      syncPreview();
+      renderGrid();
+    }
+
+    function openModal() {
+      document.getElementById('style-modal-overlay').classList.add('open');
+      renderGrid();
+    }
+
+    document.getElementById('btn-theme-dark').onclick = () => {
+      document.documentElement.setAttribute('data-theme', 'dark');
+      document.getElementById('btn-theme-dark').setAttribute('aria-pressed', 'true');
+      document.getElementById('btn-theme-light').setAttribute('aria-pressed', 'false');
+    };
+    document.getElementById('btn-theme-light').onclick = () => {
+      document.documentElement.setAttribute('data-theme', 'light');
+      document.getElementById('btn-theme-dark').setAttribute('aria-pressed', 'false');
+      document.getElementById('btn-theme-light').setAttribute('aria-pressed', 'true');
+    };
+    document.getElementById('btn-narrow').onclick = () => {
+      const next = document.body.classList.toggle('narrow-preview');
+      document.getElementById('btn-narrow').setAttribute('aria-pressed', next ? 'true' : 'false');
+    };
+    document.getElementById('btn-open-modal').onclick = openModal;
+    document.getElementById('btn-style-trigger').onclick = openModal;
+    document.getElementById('btn-replace-style').onclick = openModal;
+    document.getElementById('btn-close-modal').onclick = () => document.getElementById('style-modal-overlay').classList.remove('open');
+    document.getElementById('btn-clear-slot').onclick = (e) => { e.stopPropagation(); activeStyle = null; syncPreview(); renderGrid(); };
+    document.getElementById('btn-remove-hover').onclick = () => { activeStyle = null; syncPreview(); renderGrid(); };
+    document.getElementById('after-prompt-input').oninput = syncPreview;
+    document.getElementById('btn-simulate-submit').onclick = syncPreview;
+    document.getElementById('detail-close').onclick = closeDetail;
+    document.getElementById('detail-apply').onclick = () => { if (detailItem) selectStyle(detailItem); };
+
+    for (const tabBtn of document.querySelectorAll('.wf-style-tab')) {
+      tabBtn.onclick = () => {
+        currentTab = tabBtn.dataset.tab;
+        for (const t of document.querySelectorAll('.wf-style-tab')) t.setAttribute('aria-selected', t === tabBtn ? 'true' : 'false');
+        renderGrid();
+      };
+    }
+    for (const catBtn of document.querySelectorAll('.wf-style-cat')) {
+      catBtn.onclick = () => {
+        currentCat = catBtn.dataset.cat;
+        for (const c of document.querySelectorAll('.wf-style-cat')) c.setAttribute('aria-pressed', c === catBtn ? 'true' : 'false');
+        renderGrid();
+      };
+    }
+    document.getElementById('style-search').oninput = (e) => { searchQuery = e.target.value; renderGrid(); };
+    document.getElementById('pack-cycle-btn').onclick = () => {
+      currentPack = packs[(packs.indexOf(currentPack) + 1) % packs.length];
+      document.getElementById('pack-cycle-btn').textContent = currentPack;
+      renderGrid();
+    };
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      if (document.getElementById('style-detail').classList.contains('open')) { closeDetail(); return; }
+      document.getElementById('style-modal-overlay').classList.remove('open');
+    });
+
+    syncPreview();
+    renderGrid();
+  </script>
+</body>
+</html>

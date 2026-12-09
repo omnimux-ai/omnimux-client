@@ -231,6 +231,7 @@ export function buildUiUpstreamFingerprint(input: {
   materialType?: string;
   prompt?: string;
   content?: string;
+  styleRefs?: unknown;
   nodeFields?: Record<string, unknown>;
   upstreams?: UpstreamMediaSnapshot[];
 }): UpstreamFingerprint {
