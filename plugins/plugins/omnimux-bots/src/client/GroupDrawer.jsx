@@ -448,7 +448,7 @@ export function GroupDrawer({
                   disabled={readOnly || busyKey !== undefined}
                   onChange={() => toggleMember(bot.id)}
                 />
-                <BotAvatar bot={bot} size={18} />
+                <BotAvatar bot={bot} size={16} />
                 <span className="omx-bot-row-name">{bot.name}</span>
               </label>
             })}

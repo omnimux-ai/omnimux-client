@@ -9,20 +9,17 @@ import {
   randomAvatarDna,
   resolveAvatarDna,
 } from '../avatar.js'
-import { AVATAR_SHAPES, AVATAR_VIEWBOX } from './avatar-shapes.js'
+import { AVATAR_SHAPES, computeAvatarViewBox } from './avatar-shapes.js'
 
 // Sizes at or below this render the compact level of detail: silhouette, round
 // eyes, and only the accessories that change the outline.
-export const AVATAR_COMPACT_MAX = 24
+export const AVATAR_COMPACT_MAX = 20
 
 const fix = n => Number(n.toFixed(1))
 
-// A tinted stroke with a thin ink underlay so it stays readable over the body.
 function Line({ d, width = 3.2, cap = 'round', transform }) {
-  return <g transform={transform}>
-    <path className="av-ink-line" d={d} strokeWidth={width + 2.4} strokeLinecap={cap} />
-    <path className="av-tint-line" d={d} strokeWidth={width} strokeLinecap={cap} />
-  </g>
+  const path = <path className="av-tint-line" d={d} strokeWidth={width} strokeLinecap={cap} />
+  return transform ? <g transform={transform}>{path}</g> : path
 }
 
 function Eyes({ eye, anchors, compact, visor }) {
@@ -64,14 +61,13 @@ function Accessory({ id, anchors }) {
     const peak = Math.min(crownY - 12, 10)
     return <g>
       <Line d={`M ${earLeftX} ${earY - 4} C ${earLeftX} ${peak}, ${earRightX} ${peak}, ${earRightX} ${earY - 4}`} width={3.6} />
-      <rect className="av-tint" x={fix(earLeftX - 4.2)} y={earY - 7.5} width="4.5" height="15" rx="2.2" />
-      <rect className="av-tint" x={fix(earRightX - 0.3)} y={earY - 7.5} width="4.5" height="15" rx="2.2" />
+      <rect className="av-tint av-outlined" x={fix(earLeftX - 4.2)} y={earY - 7.5} width="4.5" height="15" rx="2.2" />
+      <rect className="av-tint av-outlined" x={fix(earRightX - 0.3)} y={earY - 7.5} width="4.5" height="15" rx="2.2" />
     </g>
   }
   if (id === 'halo') {
     const hy = Math.max(8.5, crownY - 9)
     return <g transform={`rotate(-5 ${crownX} ${hy})`}>
-      <ellipse className="av-ink-line" cx={crownX} cy={hy} rx="15" ry="4.2" strokeWidth="5.6" />
       <ellipse className="av-tint-line" cx={crownX} cy={hy} rx="15" ry="4.2" strokeWidth="3.2" />
     </g>
   }
@@ -143,21 +139,23 @@ function Cape({ anchors }) {
   return <path className="av-tint av-soft" d={`M 30 ${y - 2} L 15 97 Q 60 106 105 97 L 90 ${y - 2} Z`} />
 }
 
-export function BotAvatar({ bot, dna: dnaProp, size = 20, className = '', label }) {
+export function BotAvatar({ bot, dna: dnaProp, size = 18, className = '', label }) {
   const clipId = `omx-av-${useId().replace(/[^a-zA-Z0-9]/g, '')}`
   const dna = dnaProp ?? resolveAvatarDna(bot)
   const shape = AVATAR_SHAPES[dna.variant] ?? AVATAR_SHAPES.classic
   const compact = size <= AVATAR_COMPACT_MAX
   const accessory = compact && !COMPACT_ACCESSORIES.includes(dna.accessory) ? 'none' : dna.accessory
   const outfit = compact ? 'none' : dna.outfit
+  const viewBox = computeAvatarViewBox(shape, accessory, outfit)
   return <span
     className={`omx-avatar ${className}`.trim()}
+    style={{ '--omnimux-bots-avatar-size': `${size}px` }}
     data-color={bot?.color || 'green'}
     data-shape={dna.variant}
     data-compact={compact || undefined}
     {...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': 'true' })}
   >
-    <svg viewBox={AVATAR_VIEWBOX} width={size} height={size} focusable="false">
+    <svg viewBox={viewBox} preserveAspectRatio="xMidYMid meet" width={size} height={size} focusable="false">
       <defs><clipPath id={clipId}><path d={shape.path} /></clipPath></defs>
       {outfit === 'cape' && <Cape anchors={shape.anchors} />}
       <path className="av-body" d={shape.path} />
@@ -183,7 +181,7 @@ export function AvatarPicker({ value, color, onChange, disabled = false, t, tab 
   const previewBot = useMemo(() => ({ color }), [color])
   return <div className="omx-avatar-picker">
     <div className="omx-avatar-picker-head">
-      <BotAvatar bot={previewBot} dna={value} size={72} className="omx-avatar-preview" label={t('avatar')} />
+      <BotAvatar bot={previewBot} dna={value} size={52} className="omx-avatar-preview" label={t('avatar')} />
       <Button size="sm" variant="outline" disabled={disabled} onClick={() => onChange(randomAvatarDna())}>
         {t('avatarRandom')}
       </Button>
@@ -214,7 +212,7 @@ export function AvatarPicker({ value, color, onChange, disabled = false, t, tab 
           disabled={disabled}
           onClick={() => onChange(next)}
         >
-          <BotAvatar bot={previewBot} dna={next} size={34} />
+          <BotAvatar bot={previewBot} dna={next} size={28} />
         </Button>
       })}
     </div>

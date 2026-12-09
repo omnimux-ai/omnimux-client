@@ -553,7 +553,7 @@ export function GroupChatView({
             const hasApproval = roomApprovals.some(a => a.botId === member.id)
             const isAdmin = room.admin === member.id
             return <div key={member.id} className="omx-room-member-chip" data-busy={isBusy || undefined}>
-              <BotAvatar bot={member} size={18} />
+              <BotAvatar bot={member} size={16} />
               <span className="omx-room-member-name">{member.name}</span>
               {isAdmin && <Badge size="sm" variant="brand">{t('groupAdminBadge')}</Badge>}
               {hasApproval && <Badge size="sm" variant="warning">{t('waitingApproval')}</Badge>}
@@ -698,7 +698,7 @@ export function GroupChatView({
               data-seq={row.seq}
             >
               <div className="omx-room-msg-head">
-                {memberObj && <BotAvatar bot={memberObj} size={18} />}
+                {memberObj && <BotAvatar bot={memberObj} size={16} />}
                 <strong className="omx-room-msg-author">{senderLabel}</strong>
                 {timeStr && <time className="omx-room-msg-time">{timeStr}</time>}
                 {row.lateReply && <Badge size="sm" variant="info">{t('lateReplyBadge')}</Badge>}

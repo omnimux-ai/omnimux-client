@@ -265,7 +265,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
     <div className="omx-bot-inspector-header">
       <div className="omx-bot-inspector-title-wrap">
         <div className="omx-bot-inspector-title-row">
-          <BotAvatar bot={bot} size={28} />
+          <BotAvatar bot={bot} size={24} />
           <h2>{task?.title ?? bot.name}</h2>
           {isMain && <Badge variant="brand" size="sm">{t('mainBotBadge')}</Badge>}
           {isPrivate && <Badge variant="warning" size="sm" icon={<IconShieldOutlineRegular size={11} />}>{t('privacyBadge')}</Badge>}
@@ -753,7 +753,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
         <div className="omx-bot-field">
           <span className="omx-bot-field-label">{t('avatar')}</span>
           <div className="omx-avatar-picker-head">
-            <BotAvatar bot={bot} size={48} className="omx-avatar-preview" label={t('avatar')} />
+            <BotAvatar bot={bot} size={40} className="omx-avatar-preview" label={t('avatar')} />
             <Button
               size="sm"
               variant="outline"

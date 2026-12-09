@@ -117,7 +117,7 @@ export function BotToolView(props) {
     return <div className="omx-toolview-card" data-toolview={toolName}>
       <div className="omx-toolview-head">
         <div className="omx-toolview-title-group">
-          <BotAvatar bot={botObj ?? fallbackBot} size={22} />
+          <BotAvatar bot={botObj ?? fallbackBot} size={18} />
           <span className="omx-toolview-title">{displayName}</span>
           <Badge size="sm" variant={statusMeta.variant}>{statusMeta.label}</Badge>
         </div>
@@ -140,7 +140,7 @@ export function BotToolView(props) {
     return <div className="omx-toolview-card" data-toolview={toolName}>
       <div className="omx-toolview-head">
         <div className="omx-toolview-title-group">
-          {targetBot && <BotAvatar bot={targetBot} size={20} />}
+          {targetBot && <BotAvatar bot={targetBot} size={16} />}
           <span className="omx-toolview-title">{t('toolCardDelegate')}</span>
           {targetName && <Badge size="sm" variant="neutral">{targetName}</Badge>}
           <Badge size="sm" variant={statusMeta.variant}>{statusMeta.label}</Badge>

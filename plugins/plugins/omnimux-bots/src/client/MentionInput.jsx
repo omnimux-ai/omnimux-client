@@ -278,7 +278,7 @@ export function MentionInput({
             onClick={() => insertMentionCandidate(candidate)}
           >
             <span className="omx-mention-option-main">
-              {candidate.bot && <BotAvatar bot={candidate.bot} size={18} />}
+              {candidate.bot && <BotAvatar bot={candidate.bot} size={16} />}
               <span className="omx-mention-option-name">{`@${candidate.name}`}</span>
               {candidate.role && <Badge size="sm" variant="neutral">{candidate.role}</Badge>}
             </span>
