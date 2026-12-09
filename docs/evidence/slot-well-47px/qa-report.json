@@ -1,0 +1,40 @@
+{
+  "status": "PASS_SCOPED",
+  "issue": 804,
+  "viewports": [
+    "1280x860-dark",
+    "1280x860-light",
+    "640x820-dark-narrow"
+  ],
+  "slotSizePx": 47,
+  "checks": {
+    "darkMulti": {
+      "slotCount": 11,
+      "all47x47": true,
+      "slotWrapped": true,
+      "horizontalOverflow": false,
+      "audioClipped": false
+    },
+    "lightMulti": {
+      "slotCount": 11,
+      "all47x47": true,
+      "slotWrapped": true,
+      "horizontalOverflow": false,
+      "audioClipped": false
+    },
+    "narrowMulti": {
+      "slotCount": 11,
+      "all47x47": true,
+      "slotWrapped": true,
+      "horizontalOverflow": false,
+      "audioClipped": false
+    },
+    "darkMixed": {
+      "slotCount": 4,
+      "all47x47": true,
+      "slotWrapped": false,
+      "horizontalOverflow": false,
+      "audioClipped": false
+    }
+  }
+}

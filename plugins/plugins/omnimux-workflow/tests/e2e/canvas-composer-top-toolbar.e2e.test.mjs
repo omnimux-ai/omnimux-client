@@ -241,6 +241,10 @@ async function driveBrowser(config) {
           const presetBtn = panel.querySelector('[data-testid="wf-prompt-preset-btn"]');
           const expandBtn = panel.querySelector('.wf-config-panel__expand-btn');
           const wells = panel.querySelectorAll('.wf-slot-well');
+          const wellSizes = [...wells].map((el) => {
+            const wr = el.getBoundingClientRect();
+            return { w: Math.round(wr.width), h: Math.round(wr.height) };
+          });
           const tbR = tb.getBoundingClientRect();
           const rowR = row ? row.getBoundingClientRect() : null;
           const refR = refBtn.getBoundingClientRect();
@@ -250,6 +254,8 @@ async function driveBrowser(config) {
             hasToolbar: Boolean(tb),
             hasSlotRow: Boolean(row),
             slotCount: wells.length,
+            allWells47: wells.length > 0 && wellSizes.every((s) => s.w === 47 && s.h === 47),
+            wellSizes,
             refText: refBtn.textContent.trim(),
             presetText: presetBtn.textContent.trim(),
             chipHeight: Math.round(refR.height),
@@ -277,6 +283,7 @@ async function driveBrowser(config) {
       assert.equal(darkMulti.presetText, '预设提示词', 'darkMulti preset text');
       assert.equal(darkMulti.chipHeight, 28, 'darkMulti chip height');
       assert.equal(darkMulti.slotCount, 11, 'darkMulti 10 slots + append');
+      assert.equal(darkMulti.allWells47, true, 'darkMulti all slot wells measure 47x47');
       assert.equal(darkMulti.toolbarAboveSlotRow, true, 'darkMulti toolbar above slot row');
       assert.equal(darkMulti.chipsLeftToRight, true, 'darkMulti chips left-to-right');
       assert.equal(darkMulti.expandRightOfPreset, true, 'darkMulti expand button at right');
@@ -296,6 +303,7 @@ async function driveBrowser(config) {
       assert.equal(lightMulti.refText, '画布参考');
       assert.equal(lightMulti.presetText, '预设提示词');
       assert.equal(lightMulti.toolbarAboveSlotRow, true);
+      assert.equal(lightMulti.allWells47, true, 'lightMulti all slot wells measure 47x47');
       assert.equal(lightMulti.slotWrapped, true);
       await page.screenshot({ path: `${cfg.run}/02-light-multi-slots.png` });
 
@@ -321,6 +329,7 @@ async function driveBrowser(config) {
       const narrowMulti = await inspectNode('.react-flow__node[data-id="target-multi"]', true);
       assert.equal(narrowMulti.horizontalOverflow, false, '640px narrow viewport has no horizontal overflow');
       assert.equal(narrowMulti.toolbarAboveSlotRow, true, 'narrow viewport keeps toolbar above slots');
+      assert.equal(narrowMulti.allWells47, true, 'narrowMulti all slot wells measure 47x47');
       await page.screenshot({ path: `${cfg.run}/04-dark-narrow-slots.png` });
 
       await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 860, deviceScaleFactor: 2, mobile: false });
