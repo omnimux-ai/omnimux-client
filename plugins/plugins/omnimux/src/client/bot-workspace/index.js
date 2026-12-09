@@ -1,5 +1,6 @@
 import { createElement, Fragment, useCallback, useMemo } from 'react'
 import { workspaceBrowserSources } from './projection.js'
+import { SidebarBotsProjectsSplit } from './sidebar-split.js'
 
 const WORKSPACE_SLOT = 'sidebar.workspaces'
 const NATIVE_MODULE = '@deepseek-ai/dsh-client-ui-workspace'
@@ -23,6 +24,12 @@ const ALIAS_BY_NAME = new Map(BROWSER_SLOTS.map(slot => [slot.native, slot.alias
 const EMPTY_OWNERSHIP = Object.freeze({ ownedSessionIds: Object.freeze([]) })
 const PROJECTS_TITLE = Object.freeze({
   zh: '项目', en: 'Projects', ja: 'プロジェクト', es: 'Proyectos', fr: 'Projets', de: 'Projekte', ru: 'Проекты', pt: 'Projetos',
+})
+const SPLIT_RESIZE_LABEL = Object.freeze({
+  zh: '调整 Bots 与项目分栏高度', en: 'Resize Bots and Projects split',
+})
+const SPLIT_RESIZE_TOOLTIP = Object.freeze({
+  zh: '拖动调整高度，双击恢复默认', en: 'Drag to resize, double-click to reset',
 })
 
 function supportsRelease(release) {
@@ -62,7 +69,7 @@ async function searchProjects(query, signal) {
   return result
 }
 
-function createWorkspaceRegion(NativeWorkspaceBrowser, readProjectsTitle) {
+function createWorkspaceRegion(NativeWorkspaceBrowser, readProjectsTitle, readSplitLabel, readSplitTooltip) {
   return function BotWorkspaceRegion({
     renderSlot, t, wide, expandSidebar, useBotTreeAvailable, useProjectOwnership, searchSessions, ...nativeProps
   }) {
@@ -82,22 +89,31 @@ function createWorkspaceRegion(NativeWorkspaceBrowser, readProjectsTitle) {
       [botTreeAvailable, t],
     )
 
-    return createElement(Fragment, null,
-      renderSlot(BOT_TREE_SLOT, { wide, expandSidebar }),
-      createElement(NativeWorkspaceBrowser, {
-        ...nativeProps,
-        wide,
-        expandSidebar,
-        searchSessions: search,
-        renderSlot: renderBrowserSlot,
-        t: translate,
-      }),
-    )
+    const botsSlot = renderSlot(BOT_TREE_SLOT, { wide, expandSidebar })
+    const projectsSlot = createElement(NativeWorkspaceBrowser, {
+      ...nativeProps,
+      wide,
+      expandSidebar,
+      searchSessions: search,
+      renderSlot: renderBrowserSlot,
+      t: translate,
+    })
+
+    if (wide && botTreeAvailable) {
+      return createElement(SidebarBotsProjectsSplit, {
+        botsSlot,
+        projectsSlot,
+        resizeLabel: readSplitLabel(),
+        resizeTooltip: readSplitTooltip(),
+      })
+    }
+
+    return createElement(Fragment, null, botsSlot, projectsSlot)
   }
 }
 
-function registerRegion(slots, native, sources, readProjectsTitle) {
-  const component = createWorkspaceRegion(native.component, readProjectsTitle)
+function registerRegion(slots, native, sources, readProjectsTitle, readSplitLabel, readSplitTooltip) {
+  const component = createWorkspaceRegion(native.component, readProjectsTitle, readSplitLabel, readSplitTooltip)
   const children = { [BOT_TREE_SLOT]: { kind: 'single', scope: 'root' } }
   for (const { native: name, alias } of BROWSER_SLOTS) children[alias] = native.children[name]
   const dispose = slots.register({
@@ -136,7 +152,7 @@ function syncAlias(slots, name, entries, aliases) {
   }
 }
 
-function followNativeRegion(slots, sources, readProjectsTitle) {
+function followNativeRegion(slots, sources, readProjectsTitle, readSplitLabel, readSplitTooltip) {
   let region
   let failedNative
   const clearRegion = () => {
@@ -172,7 +188,7 @@ function followNativeRegion(slots, sources, readProjectsTitle) {
     try {
       if (region?.native !== native) {
         clearRegion()
-        region = registerRegion(slots, native, sources, readProjectsTitle)
+        region = registerRegion(slots, native, sources, readProjectsTitle, readSplitLabel, readSplitTooltip)
       }
       BROWSER_SLOTS.forEach(({ alias }, index) => {
         let mirrored = region.aliases.get(alias)
@@ -226,5 +242,14 @@ export function registerBotWorkspace(ctx) {
     },
   }
   const sources = { ...workspaceBrowserSources(visibleOwnership, ctx.workspaces.list, ctx.sessions.list), botTreeAvailable }
-  return slots.inject(WORKSPACE_SLOT, () => followNativeRegion(slots, sources, () => locale.resolveText(PROJECTS_TITLE)))
+  return slots.inject(
+    WORKSPACE_SLOT,
+    () => followNativeRegion(
+      slots,
+      sources,
+      () => locale.resolveText(PROJECTS_TITLE),
+      () => locale.resolveText(SPLIT_RESIZE_LABEL),
+      () => locale.resolveText(SPLIT_RESIZE_TOOLTIP),
+    ),
+  )
 }

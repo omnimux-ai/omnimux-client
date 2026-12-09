@@ -3079,7 +3079,10 @@ test('M5 BotFormModal enforces dedicated workDir, extraDirs/main disable, and ne
     },
   })
   await h.mount()
-  const createBtn = h.container.querySelector('button[aria-label="新建 Bot"]')
+  const createMenuBtn = h.container.querySelector('button[aria-label="新建"]')
+  await h.act(async () => { createMenuBtn.click() })
+  await h.flush()
+  const createBtn = h.dom.window.document.querySelector('.omx-bot-create-menu [role="menuitem"][aria-label="新建 Bot"]')
   await h.act(async () => { createBtn.click() })
   await h.flush()
 
@@ -3186,7 +3189,9 @@ test('M5 BotInspector enforces privacy blockers, rotates sessionId via openSessi
   assert.ok(privTreeRow)
   assert.match(privTreeRow.textContent, /隐私/)
 
-  const createGroupBtn = h.container.querySelector('button[aria-label="新建群聊"]')
+  await h.act(async () => { h.container.querySelector('button[aria-label="新建"]').click() })
+  await h.flush()
+  const createGroupBtn = h.dom.window.document.querySelector('.omx-bot-create-menu [role="menuitem"][aria-label="新建群聊"]')
   await h.act(async () => { createGroupBtn.click() })
   await h.flush()
   const groupDialog = h.dom.window.document.querySelector('[role="dialog"]')
@@ -3221,7 +3226,7 @@ test('M5 BotInspector enforces privacy blockers, rotates sessionId via openSessi
     ['多目录', /隐私 Bot 不能配置附加目录/],
     ['无目录', /隐私 Bot 必须指定独立于团队根目录的自定义目录/],
   ]) {
-    const row = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes(label))
+    const row = [...h.container.querySelectorAll('.omx-bot-session[data-row-kind="bot"]')].find(el => el.textContent.includes(label))
     await h.act(async () => { row.click() })
     await h.flush()
     await h.act(async () => { settingsTab().click() })
@@ -3561,10 +3566,10 @@ test('M5 BotInspector and BotTree keep Overview createTask/editBot and mutating 
   const tasksCreateBtn = [...tasksPanel.querySelectorAll('button')].find(b => b.textContent.trim() === '新建任务')
   assert.equal(tasksCreateBtn?.disabled, true)
 
-  // BotTree mutating controls (createBot, createSection, createGroup, BotRow createTask) are disabled in readOnly
-  assert.equal(h.container.querySelector('button[aria-label="新建 Bot"]')?.disabled, true)
+  // BotTree mutating controls (unified create menu, createSection, BotRow createTask) are disabled in readOnly
+  assert.equal(h.container.querySelector('button[aria-label="新建"]')?.disabled, true)
   assert.equal(h.container.querySelector('button[aria-label="新建分组"]')?.disabled, true)
-  assert.equal(h.container.querySelector('button[aria-label="新建群聊"]')?.disabled, true)
+  assert.equal(h.dom.window.document.querySelector('.omx-bot-create-menu'), null)
   const treeCreateTaskBtns = [...h.container.querySelectorAll('.omx-bot-line button[aria-label="新建任务"]')]
   assert.ok(treeCreateTaskBtns.length >= 1)
   for (const btn of treeCreateTaskBtns) assert.equal(btn.disabled, true)
@@ -4110,11 +4115,13 @@ test('Wave 2: sidebar prioritizes waitingApproval over running/failed, surfaces 
   assert.match(botRow.textContent, /1 项待确认/)
   assert.match(botRow.textContent, /分钟|刚刚/)
 
-  // Room grouped under sectionId heading in groups tree
-  const groupsSection = h.container.querySelector('.omx-groups-tree')
-  assert.ok(groupsSection)
-  assert.match(groupsSection.textContent, /内容线/)
-  assert.match(groupsSection.textContent, /发布协作群/)
+  // Room grouped alongside Bots under matching sectionId block in unified list
+  assert.equal(h.container.querySelector('.omx-groups-tree'), null)
+  const contentSection = [...h.container.querySelectorAll('.omx-bot-section-block')]
+    .find(el => el.textContent.includes('内容线'))
+  assert.ok(contentSection)
+  assert.match(contentSection.textContent, /发布协作群/)
+  assert.ok(contentSection.querySelector('[data-row-kind="group"]'))
 
   // Select bot -> test inline Soul editor preserving unsaved draft across background snapshot broadcast
   await h.act(async () => { botRow.click() })
@@ -4290,7 +4297,9 @@ test('Modal UI standard (#728): TeamSettingsDialog omits footer Close and locks 
   assert.equal(h.dom.window.document.querySelector('[role="dialog"]'), null)
 
   // 2. BotFormModal: .omx-bot-form-dialog + outline Cancel + primary Submit
-  await h.act(async () => { h.container.querySelector('button[aria-label="新建 Bot"]').click() })
+  await h.act(async () => { h.container.querySelector('button[aria-label="新建"]').click() })
+  await h.flush()
+  await h.act(async () => { h.dom.window.document.querySelector('.omx-bot-create-menu [role="menuitem"][aria-label="新建 Bot"]').click() })
   await h.flush()
   const botDlg = h.dom.window.document.querySelector('[role="dialog"].omx-bot-form-dialog')
   assert.ok(botDlg)
@@ -4300,7 +4309,9 @@ test('Modal UI standard (#728): TeamSettingsDialog omits footer Close and locks 
   await h.flush()
 
   // 3. GroupFormModal: .omx-bot-form-dialog + outline Cancel + primary Submit
-  await h.act(async () => { h.container.querySelector('button[aria-label="新建群聊"]').click() })
+  await h.act(async () => { h.container.querySelector('button[aria-label="新建"]').click() })
+  await h.flush()
+  await h.act(async () => { h.dom.window.document.querySelector('.omx-bot-create-menu [role="menuitem"][aria-label="新建群聊"]').click() })
   await h.flush()
   const grpDlg = h.dom.window.document.querySelector('[role="dialog"].omx-bot-form-dialog')
   assert.ok(grpDlg)
@@ -4419,29 +4430,71 @@ test('Sidebar nests Groups inside Bots, cascades Bots collapse, and hides Groups
 
   const stack = h.container.querySelector('.omx-bots-tree-stack')
   const botsTree = h.container.querySelector('.omx-bots-tree')
-  const groupsTree = h.container.querySelector('.omx-groups-tree')
+  const botsScroll = botsTree.querySelector('.omx-bots-scroll')
   assert.equal([...stack.children].filter(el => el.tagName === 'SECTION').length, 1)
-  assert.equal(botsTree.contains(groupsTree), true)
+  assert.equal(h.container.querySelector('.omx-groups-tree'), null)
+  assert.equal(h.container.querySelector('.omx-groups-subtoggle'), null)
+  assert.equal(stack.getAttribute('data-omnimux-bots-collapsed'), 'false')
+
+  // Unified row order: Main Bot -> Group chats -> Other Bots
+  const orderedRows = [...botsScroll.querySelectorAll('button.omx-bot-session[data-row-kind]')]
+  assert.deepEqual(
+    orderedRows.map(el => `${el.getAttribute('data-row-kind')}:${el.getAttribute('title')}`),
+    ['bot:A Bot', 'group:联调群', 'bot:B Bot'],
+  )
+  assert.ok(orderedRows[1].querySelector('.omx-group-avatar-cluster'))
+
+  // Unified + menu focuses first item on open, navigates via ArrowDown/ArrowUp, and closes on Escape or outside click
+  const menuBtn = botsTree.querySelector('button[aria-label="新建"]')
+  assert.ok(menuBtn)
+  await h.act(async () => { menuBtn.click() })
+  await h.flush()
+  const menuEl = h.dom.window.document.querySelector('.omx-bot-create-menu[role="menu"]')
+  assert.ok(menuEl)
+  const menuItems = [...menuEl.querySelectorAll('[role="menuitem"]')]
+  assert.equal(h.dom.window.document.activeElement, menuItems[0])
+  await h.act(async () => {
+    menuEl.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+  })
+  assert.equal(h.dom.window.document.activeElement, menuItems[1])
+  await h.act(async () => {
+    menuEl.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
+  })
+  assert.equal(h.dom.window.document.activeElement, menuItems[0])
+  await h.act(async () => {
+    h.dom.window.document.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  })
+  await h.flush()
+  assert.equal(h.dom.window.document.querySelector('.omx-bot-create-menu'), null)
+  assert.equal(h.dom.window.document.activeElement, menuBtn)
+
+  await h.act(async () => { menuBtn.click() })
+  await h.flush()
+  assert.ok(h.dom.window.document.querySelector('.omx-bot-create-menu'))
+  await h.act(async () => {
+    h.dom.window.document.body.dispatchEvent(new h.dom.window.MouseEvent('mousedown', { bubbles: true }))
+  })
+  await h.flush()
+  assert.equal(h.dom.window.document.querySelector('.omx-bot-create-menu'), null)
+
+  // Non-overflowing wheel event still bubbles cleanly past .omx-bots-scroll
+  let bubbledToTree = 0
+  botsTree.addEventListener('wheel', () => { bubbledToTree += 1 })
+  await h.act(async () => {
+    botsScroll.dispatchEvent(new h.dom.window.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 40 }))
+  })
+  assert.equal(bubbledToTree, 1)
 
   const botsToggle = botsTree.querySelector(':scope > .omx-bot-line > .omx-bot-group')
-  const groupsToggle = groupsTree.querySelector('.omx-groups-subtoggle')
   assert.ok(botsToggle?.title)
-  assert.ok(groupsToggle?.title)
 
-  // Collapse nested groups only -> Bots rows stay visible, room row hidden
-  await h.act(async () => { groupsToggle.click() })
-  await h.flush()
-  assert.equal(groupsToggle.getAttribute('aria-expanded'), 'false')
-  assert.equal(Boolean(groupsTree.querySelector('[hidden]')), true)
-  assert.equal(botsTree.querySelector('.omx-bot-session[title="A Bot"]').closest('[hidden]'), null)
-
-  // Re-expand groups, then collapse Bots -> whole Bots body including nested groups becomes hidden
-  await h.act(async () => { groupsToggle.click() })
-  await h.flush()
+  // Collapsing Bots sets attribute and hides unified Bot + Group rows together
   await h.act(async () => { botsToggle.click() })
   await h.flush()
   assert.equal(botsToggle.getAttribute('aria-expanded'), 'false')
-  assert.notEqual(groupsTree.closest('[hidden]'), null)
+  assert.equal(stack.getAttribute('data-omnimux-bots-collapsed'), 'true')
+  assert.equal(botsScroll.hidden, true)
+  assert.notEqual(botsTree.querySelector('[data-row-kind="group"]').closest('[hidden]'), null)
 
   await h.dispose()
 })

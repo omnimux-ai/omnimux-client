@@ -237,7 +237,11 @@ test('passes native scroll and action bindings through in both sidebar widths', 
     useBotTreeAvailable: selector => selector(true),
     useProjectOwnership: selector => selector(new Set()),
   }
-  assert.equal(renderToStaticMarkup(createElement(entry.component, props)), '<aside>Bots</aside><main>项目section.sessions</main>')
+  const wideMarkup = renderToStaticMarkup(createElement(entry.component, props))
+  assert.match(wideMarkup, /^<div class="omx-sidebar-split" data-omnimux-split-custom="0">/)
+  assert.match(wideMarkup, /class="omx-sidebar-bots-pane"><aside>Bots<\/aside><\/div>/)
+  assert.match(wideMarkup, /role="separator"[^>]*aria-orientation="horizontal"/)
+  assert.match(wideMarkup, /class="omx-sidebar-projects-pane"><main>项目section\.sessions<\/main><\/div>/)
   assert.equal(nativeProps.useSectionScroller, scroller)
   assert.equal(nativeProps.startSession, startSession)
   assert.equal(nativeProps.open, open)
@@ -248,6 +252,7 @@ test('passes native scroll and action bindings through in both sidebar widths', 
   assert.equal(renderToStaticMarkup(createElement(entry.component, { ...props, wide: false })), '<button aria-label="Bots"></button><main>项目section.sessions</main>')
   assert.deepEqual(calls.at(-1), { name: BOT_TREE_SLOT, owner: { wide: false, expandSidebar }, options: undefined })
   assert.equal(nativeProps.wide, false)
+  assert.equal(renderToStaticMarkup(createElement(entry.component, { ...props, useBotTreeAvailable: selector => selector(false) })), '<aside>Bots</aside><main>section.workspacessection.sessions</main>')
   dispose()
 })
 

@@ -2,6 +2,7 @@ export const NS = 'omnimux-bots'
 
 export const zh = {
   bots: 'Bots',
+  createMenu: '新建',
   createBot: '新建 Bot',
   editBot: '编辑 Bot',
   createTask: '新建任务',
@@ -256,6 +257,7 @@ export const zh = {
   failedAction: '操作失败，请重试。',
   groups: '群聊',
   createGroup: '新建群聊',
+  groupSubtitleSep: '、',
   editGroup: '编辑群聊',
   deleteGroup: '删除群聊',
   deleteGroupTitle: '删除群聊「{name}」？',
@@ -470,6 +472,7 @@ export const zh = {
 
 export const en = {
   bots: 'Bots',
+  createMenu: 'Create',
   createBot: 'New bot',
   editBot: 'Edit bot',
   createTask: 'New task',
@@ -724,6 +727,7 @@ export const en = {
   failedAction: 'The action failed. Try again.',
   groups: 'Groups',
   createGroup: 'New group',
+  groupSubtitleSep: ', ',
   editGroup: 'Edit group',
   deleteGroup: 'Delete group',
   deleteGroupTitle: 'Delete group "{name}"?',
