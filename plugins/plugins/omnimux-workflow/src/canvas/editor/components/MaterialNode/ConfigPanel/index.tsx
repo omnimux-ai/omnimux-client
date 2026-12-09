@@ -26,6 +26,7 @@ import {
   AlertTriangle,
   AudioLines,
   Crosshair,
+  Wand2,
 } from 'lucide-react';
 import { ModelCascadeMenu } from './ModelCascadeMenu';
 import {
@@ -67,6 +68,8 @@ import { VideoTriggerBar } from './videoParams/VideoTriggerBar';
 import { buildVideoParameterSelection, type VideoParameterSelections, type VideoParameterSelectionResult } from './videoParams/videoParameterSelection.ts';
 import { VideoParamPopover } from './videoParams/VideoParamPopover';
 import SlotHoverPreview from './SlotWells/SlotHoverPreview.tsx';
+import StyleSlotHoverPreview from './SlotWells/StyleSlotHoverPreview.tsx';
+import { normalizeNodeStyleRefs, type NodeStyleRef } from '../../../../../shared/graph/styleContext.ts';
 import { planPickerSelectionMutation, pickerReasonKey } from '../../../utils/resourcePickerPolicy.ts';
 import { filterWrite } from './videoParams/paramSchemaFilter.ts';
 import { ImageTriggerBar } from './imageParams/ImageTriggerBar';
@@ -144,6 +147,8 @@ export interface ConfigPanelProps {
   runtimeSettings?: RuntimeByokChannelSettings | null;
   /** 唤起 ResourcePicker；带 SlotPickRequest 时进入卡槽装填会话，或传入 mode/targetSlotIndex。 */
   onOpenResourcePicker?: (requestOrMode?: SlotPickRequest | 'add' | 'replace', targetSlotIndex?: number) => void;
+  /** 唤起节点风格库选择弹窗。 */
+  onOpenStyleLibrary?: () => void;
 }
 
 import { getModelVisuals } from './modelVisuals';
@@ -161,6 +166,7 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
   isSubmitting,
   runtimeSettings,
   onOpenResourcePicker,
+  onOpenStyleLibrary,
 }) => {
   const t = useT();
   const { materialType, selectedTool, prompt } = nodeData;
@@ -245,18 +251,49 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
       if (suppressTextPreviewFocus.current === anchor) suppressTextPreviewFocus.current = null;
     }, 300);
   }, []);
+  const [stylePreview, setStylePreview] = useState<{ anchor: HTMLElement; style: NodeStyleRef } | null>(null);
+  const suppressStylePreviewFocus = useRef<HTMLElement | null>(null);
+  const closeStylePreview = useCallback(() => setStylePreview(null), []);
+  const returnStylePreviewFocus = useCallback((anchor: HTMLElement) => {
+    suppressStylePreviewFocus.current = anchor;
+    anchor.focus();
+    setTimeout(() => {
+      if (suppressStylePreviewFocus.current === anchor) suppressStylePreviewFocus.current = null;
+    }, 300);
+  }, []);
+  const [brokenStyleCovers, setBrokenStyleCovers] = useState<Set<string>>(() => new Set());
   const upstreams = useUpstreamMedia(nodeId);
   const upstreamSnapshots = useMemo(() => toUpstreamSnapshots(upstreams), [upstreams]);
   const activeCatalog = catalog ?? getCachedCatalog();
 
   const isAsrTool = selectedTool === 'audio-transcription';
+  const supportsStyleLibrary = materialType !== 'audio' && !isAsrTool;
+  const attachedStyleRefs = useMemo(
+    () => (supportsStyleLibrary ? normalizeNodeStyleRefs(nodeData.styleRefs) : []),
+    [supportsStyleLibrary, nodeData.styleRefs],
+  );
+
+  const handleRemoveStyle = useCallback((styleId: string) => {
+    useCanvasStore.getState().pushHistory();
+    onUpdateNodeData({
+      styleRefs: attachedStyleRefs.filter((item) => item.id !== styleId),
+    });
+    setStylePreview((prev) => (prev?.style.id === styleId ? null : prev));
+  }, [attachedStyleRefs, onUpdateNodeData]);
 
   const localPrompt = resolveGenerationPrompt(nodeData);
 
   // The fingerprint composes source content once, using the same resolver as execution.
   const fingerprint = useMemo(
-    () => buildUiUpstreamFingerprint({ materialType, prompt: nodeData.prompt, content: nodeData.content, nodeFields: params, upstreams: upstreamSnapshots }),
-    [params, materialType, nodeData.prompt, nodeData.content, upstreamSnapshots],
+    () => buildUiUpstreamFingerprint({
+      materialType,
+      prompt: nodeData.prompt,
+      content: nodeData.content,
+      styleRefs: attachedStyleRefs,
+      nodeFields: params,
+      upstreams: upstreamSnapshots,
+    }),
+    [params, materialType, nodeData.prompt, nodeData.content, attachedStyleRefs, upstreamSnapshots],
   );
 
   // ASR (speech_to_text) uses outputType 'text' even on a text node with audio upstream.
@@ -1406,9 +1443,20 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
       {textPreview && <SlotHoverPreview anchor={textPreview.anchor}
         upstream={upstreams.find((source) => source.nodeId === textPreview.sourceId)}
         onReturnFocus={returnTextPreviewFocus} onClose={closeTextPreview} />}
+      {stylePreview && (
+        <StyleSlotHoverPreview
+          anchor={stylePreview.anchor}
+          styleRef={stylePreview.style}
+          disabled={execBusy}
+          onReplace={() => onOpenStyleLibrary?.()}
+          onRemove={() => handleRemoveStyle(stylePreview.style.id)}
+          onReturnFocus={returnStylePreviewFocus}
+          onClose={closeStylePreview}
+        />
+      )}
       {/* 2. Prompt 输入区容器 */}
       <div className="wf-config-panel__prompt-container">
-        <div className={`wf-config-panel__prompt-header${!hasSlots && !textOnlySources.length && !documentSources.length ? ' wf-config-panel__prompt-header--empty-slots' : ''}`}>
+        <div className={`wf-config-panel__prompt-header${!hasSlots && !textOnlySources.length && !documentSources.length && !attachedStyleRefs.length ? ' wf-config-panel__prompt-header--empty-slots' : ''}`}>
           <div className="wf-config-panel__prompt-toolbar" data-testid="wf-prompt-toolbar">
             <div className="wf-config-panel__prompt-header-actions">
               {allowedRefTypes.length > 0 ? (
@@ -1423,6 +1471,20 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
                 >
                   <Crosshair size={13} aria-hidden="true" />
                   <span>{t('refPick.triggerLabel')}</span>
+                </button>
+              ) : null}
+              {supportsStyleLibrary ? (
+                <button
+                  type="button"
+                  className={`wf-config-panel__header-chip nodrag${attachedStyleRefs.length > 0 ? ' wf-config-panel__header-chip--active' : ''}`}
+                  data-testid="wf-style-library-btn"
+                  disabled={execBusy}
+                  aria-pressed={attachedStyleRefs.length > 0}
+                  title={t('styleLib.triggerTooltip')}
+                  onClick={() => onOpenStyleLibrary?.()}
+                >
+                  <Wand2 size={13} aria-hidden="true" />
+                  <span>{t('styleLib.triggerLabel')}</span>
                 </button>
               ) : null}
               <PromptPresetPopover
@@ -1444,8 +1506,69 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
             </button>
           </div>
 
-          {(hasSlots || textOnlySources.length > 0 || documentSources.length > 0) ? (
+          {(hasSlots || textOnlySources.length > 0 || documentSources.length > 0 || attachedStyleRefs.length > 0) ? (
             <div className="wf-config-panel__slot-row" data-testid="wf-prompt-slot-row">
+              {attachedStyleRefs.length > 0 ? (
+                <div className="wf-slot-wells wf-slot-wells--strip wf-style-slot-strip" data-testid="wf-style-slots">
+                  {attachedStyleRefs.map((style) => {
+                    const showCover = Boolean(style.coverUrl) && !brokenStyleCovers.has(style.id);
+                    return (
+                      <div
+                        key={style.id}
+                        className="wf-slot-well wf-slot-well--filled wf-style-slot nodrag"
+                        data-testid="wf-style-slot"
+                        data-style-id={style.id}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`${t('styleLib.slotBadge')} ${style.name}`}
+                        onMouseEnter={(event) => setStylePreview({ anchor: event.currentTarget, style })}
+                        onFocus={(event) => {
+                          if (suppressStylePreviewFocus.current === event.currentTarget) return;
+                          if (event.target === event.currentTarget) {
+                            setStylePreview({ anchor: event.currentTarget, style });
+                          }
+                        }}
+                        onClick={(event) => setStylePreview({ anchor: event.currentTarget, style })}
+                        onKeyDown={(event) => {
+                          if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+                            event.preventDefault();
+                            setStylePreview({ anchor: event.currentTarget, style });
+                          }
+                        }}
+                      >
+                        {showCover ? (
+                          <img
+                            className="wf-style-slot__img"
+                            src={style.coverUrl}
+                            alt={style.name}
+                            onError={() => {
+                              setBrokenStyleCovers((prev) => new Set([...prev, style.id]));
+                            }}
+                          />
+                        ) : (
+                          <span className="wf-slot-well__tile wf-style-slot__fallback">
+                            <Wand2 size={15} aria-hidden="true" />
+                          </span>
+                        )}
+                        <span className="wf-slot-well__position">{t('styleLib.slotBadge')}</span>
+                        <button
+                          type="button"
+                          className="wf-slot-well__clear nodrag"
+                          data-testid="wf-style-slot-clear"
+                          title={t('styleLib.slotRemove')}
+                          aria-label={t('styleLib.slotRemove')}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            handleRemoveStyle(style.id);
+                          }}
+                        >
+                          <X size={10} aria-hidden="true" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
               {documentSources.length > 0 && (
                 <div className="wf-slot-wells wf-slot-wells--strip" data-testid="wf-document-inputs">
                   {documentSources.map(({ source, parsed }) => {

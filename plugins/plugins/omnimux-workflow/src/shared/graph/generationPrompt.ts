@@ -1,4 +1,5 @@
 import type { TextComposition } from '../api.ts';
+import { composeLocalPromptWithStyles } from './styleContext.ts';
 
 /** Select available nonempty current text once, preserving connection order. */
 export function selectGenerationTextSources<T extends { sourceNodeId: string; type: string; textContent?: string; url?: string; availability?: string }>(sources: readonly T[]): T[] {
@@ -18,17 +19,20 @@ export function retainAssignedPromptReferences(prompt: string, assigned: readonl
   return prompt.replace(/@ref\[([^:]+):[^:]+:[^\]]+\]/g, (token, sourceNodeId: string) => ids.has(sourceNodeId) ? token : '');
 }
 
-/** Compose ordered source content and local instructions without copying into the editor. */
+/** Compose ordered source content, local instructions, and attached style prompt context. */
 export function resolveGenerationPrompt(
-  data: { prompt?: unknown; content?: unknown; materialType?: unknown },
+  data: { prompt?: unknown; content?: unknown; materialType?: unknown; styleRefs?: unknown },
   upstreamTexts: unknown[] = [],
   composition?: TextComposition,
 ): string {
   const local = [data.prompt, data.content].find((value) => typeof value === 'string' && value.trim());
   // Text references annotate connected content; they are not additional instructions.
-  const instruction = typeof local === 'string'
+  const baseInstruction = typeof local === 'string'
     ? local.replace(/@ref\[([^:]+):-1:([^\]]+)\]/g, '').trim()
     : '';
+  const instruction = data.materialType === 'audio'
+    ? baseInstruction
+    : composeLocalPromptWithStyles(baseInstruction, data.styleRefs);
   const texts = upstreamTexts.filter((value): value is string => typeof value === 'string' && Boolean(value.trim()))
     .map((value) => value.trim());
   if (composition?.kind === 'single_body') return [...texts, instruction].filter(Boolean).join('\n\n');

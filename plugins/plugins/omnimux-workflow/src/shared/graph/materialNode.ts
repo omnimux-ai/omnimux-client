@@ -133,6 +133,8 @@ export interface MaterialNodeData {
   /** 能力型工具自己的输入值（如视频提取的 url）。 */
   capabilityInputs?: Record<string, unknown>;
   prompt?: string;
+  /** Attached visual/style prompt context refs selected from StyleLibraryModal. */
+  styleRefs?: import('./styleContext.ts').NodeStyleRef[];
   params: Record<string, unknown>;
   failStrategy?: NodeFailStrategy;
   inputBindingVersion?: 1;

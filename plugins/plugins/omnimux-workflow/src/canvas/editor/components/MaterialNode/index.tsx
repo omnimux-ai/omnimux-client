@@ -27,6 +27,8 @@ import FloatingTopPill, { type FloatingPillAction } from '../FloatingTopPill';
 import ConfigPanelShell from './ConfigPanel/ConfigPanelShell';
 import ConfigPanel from './ConfigPanel';
 import ResourcePickerModal from '../ResourcePickerModal';
+import StyleLibraryModal from '../StyleLibraryModal';
+import { normalizeNodeStyleRefs, type NodeStyleRef } from '../../../../shared/graph/styleContext';
 import { useResourcePicker } from '../../hooks/useResourcePicker';
 import { useUpstreamMedia } from '../../hooks/useUpstreamMedia';
 import { useAddToConversation } from '../../../hooks/useAddToConversation';
@@ -169,6 +171,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [isExtractingAudio, setIsExtractingAudio] = useState(false);
   const [isConvertingDepth, setIsConvertingDepth] = useState(false);
   const [submitPending, setSubmitPending] = useState(false);
+  const [styleModalOpen, setStyleModalOpen] = useState(false);
   const submitPendingRef = useRef(false);
 
   const { setNodes } = useReactFlow();
@@ -1517,6 +1520,18 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     handleGenerate();
   }, [handleDeconstructVideo, handleGenerate, handleRetryAudioExtract, handleRetryDepthVideo, handleSpeechToText, handleStoryboardVideo, materialType, nodeData]);
 
+  const attachedStyleRefs = useMemo(() => normalizeNodeStyleRefs(nodeData.styleRefs), [nodeData.styleRefs]);
+
+  const handleOpenStyleLibrary = useCallback(() => {
+    setStyleModalOpen(true);
+  }, []);
+
+  const handleSelectStyle = useCallback((styleRef: NodeStyleRef) => {
+    useCanvasStore.getState().pushHistory();
+    updateNodeData({ styleRefs: [styleRef] });
+    setStyleModalOpen(false);
+  }, [updateNodeData]);
+
   const handleOpenResourcePicker = useCallback(
     (requestOrMode?: SlotPickRequest | 'add' | 'replace', targetSlotIndex?: number) => {
       if (kind === 'import') {
@@ -1757,6 +1772,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             execBusy={execBusy}
             isSubmitting={submitPending}
             onOpenResourcePicker={handleOpenResourcePicker}
+            onOpenStyleLibrary={handleOpenStyleLibrary}
           />
         </ConfigPanelShell>
       )}
@@ -1772,6 +1788,13 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         slotState={nodeData.slotState as NodeSlotEngineState | undefined}
         onCancel={resourcePicker.closePicker}
         onCommit={resourcePicker.commit}
+      />
+
+      <StyleLibraryModal
+        open={styleModalOpen}
+        activeStyleIds={attachedStyleRefs.map((item) => item.id)}
+        onSelect={handleSelectStyle}
+        onClose={() => setStyleModalOpen(false)}
       />
     </div>
   );

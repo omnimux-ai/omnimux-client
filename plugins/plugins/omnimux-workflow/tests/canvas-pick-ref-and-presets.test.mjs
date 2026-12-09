@@ -43,7 +43,7 @@ test('AC-1 & AC-6: ConfigPanel places compact triggers in prompt-header-actions 
   assert.match(panelSrc, /<PromptPresetPopover/);
   assert.match(
     panelSrc,
-    /className=\{`wf-config-panel__prompt-header\$\{!hasSlots && !textOnlySources\.length && !documentSources\.length \? ' wf-config-panel__prompt-header--empty-slots' : ''\}`\}/,
+    /className=\{`wf-config-panel__prompt-header\$\{!hasSlots && !textOnlySources\.length && !documentSources\.length && !attachedStyleRefs\.length \? ' wf-config-panel__prompt-header--empty-slots' : ''\}`\}/,
   );
 
   // Guard against host CSS substring trap button[class*="add"] and frosted-glass backdrop-filter

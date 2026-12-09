@@ -101,7 +101,7 @@ export function assembleEffectiveInputsFromSlots(args: {
   layout: SlotLayout;
   bindings: SlotBindings;
   conflicts: SlotConflict[];
-  nodeData: { materialType?: string; prompt?: unknown; content?: unknown; inputBindingVersion?: number };
+  nodeData: { materialType?: string; prompt?: unknown; content?: unknown; styleRefs?: unknown; inputBindingVersion?: number };
   feedAssets: FeedAsset[];
   incomingText: string[];
   /** User-explicit standby edges never contribute prompt text or unused supply. */
