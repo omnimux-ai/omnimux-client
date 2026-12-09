@@ -1,0 +1,768 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Canvas Material Slot Well 47px Redesign Demo (#804)</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --dsw-radius-sm: 6px;
+      --dsw-radius-md: 12px;
+      --dsw-radius-lg: 16px;
+      --dsw-alias-bg-base: #121318;
+      --dsw-alias-bg-layer-1: #1b1c22;
+      --dsw-alias-bg-layer-2: #24262e;
+      --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.5);
+      --dsw-alias-bg-mask-3: rgba(0, 0, 0, 0.72);
+      --dsw-alias-bg-mask-photo: rgba(0, 0, 0, 0.88);
+      --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+      --dsw-alias-interactive-bg-active: rgba(255, 255, 255, 0.14);
+      --dsw-alias-border-l1: rgba(255, 255, 255, 0.06);
+      --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+      --dsw-alias-border-l2-darkmode-thin: rgba(255, 255, 255, 0.08);
+      --dsw-alias-border-l3: rgba(255, 255, 255, 0.2);
+      --dsw-alias-label-primary: #f5f7fb;
+      --dsw-alias-label-secondary: #a1a7b3;
+      --dsw-alias-label-tertiary: #757c8a;
+      --dsw-alias-label-on-color: #ffffff;
+      --dsw-alias-control-primary: #f5f7fb;
+      --dsw-alias-state-warn-primary: #e5a93c;
+    }
+
+    html[data-theme="light"] {
+      color-scheme: light;
+      --dsw-alias-bg-base: #f4f5f8;
+      --dsw-alias-bg-layer-1: #ffffff;
+      --dsw-alias-bg-layer-2: #f4f6fa;
+      --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.16);
+      --dsw-alias-bg-mask-3: rgba(0, 0, 0, 0.68);
+      --dsw-alias-bg-mask-photo: rgba(0, 0, 0, 0.86);
+      --dsw-alias-interactive-bg-hover: rgba(38, 49, 72, 0.06);
+      --dsw-alias-interactive-bg-active: rgba(38, 49, 72, 0.11);
+      --dsw-alias-border-l1: rgba(0, 0, 0, 0.05);
+      --dsw-alias-border-l2: rgba(0, 0, 0, 0.1);
+      --dsw-alias-border-l2-darkmode-thin: rgba(0, 0, 0, 0.1);
+      --dsw-alias-border-l3: rgba(0, 0, 0, 0.18);
+      --dsw-alias-label-primary: #141821;
+      --dsw-alias-label-secondary: #586070;
+      --dsw-alias-label-tertiary: #7c8494;
+      --dsw-alias-label-on-color: #ffffff;
+      --dsw-alias-control-primary: #141821;
+      --dsw-alias-state-warn-primary: #c27803;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 20px;
+      background: var(--dsw-alias-bg-base);
+      color: var(--dsw-alias-label-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .demo-toolbar {
+      max-width: 1280px;
+      margin: 0 auto 20px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: var(--dsw-alias-bg-layer-1);
+      border: 1px solid var(--dsw-alias-border-l2);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .demo-title {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .demo-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .demo-btn {
+      height: 30px;
+      padding: 0 12px;
+      border-radius: 8px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-primary);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .demo-btn:hover { background: var(--dsw-alias-interactive-bg-hover); }
+    .demo-btn[aria-pressed="true"] {
+      background: var(--dsw-alias-interactive-bg-active);
+      border-color: var(--dsw-alias-border-l3);
+    }
+
+    .demo-grid {
+      max-width: 1280px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 580px), 1fr));
+      gap: 24px;
+      align-items: start;
+    }
+
+    .stage-block {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .stage-heading {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--dsw-alias-label-secondary);
+    }
+
+    .wf-panel-shell__card {
+      width: 600px;
+      max-width: 100%;
+      border-radius: 16px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-1);
+      box-shadow: 0 10px 32px var(--dsw-alias-bg-mask-1);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    body[data-viewport="narrow"] .wf-panel-shell__card {
+      width: 366px;
+    }
+
+    .wf-config-panel__prompt-header {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .wf-config-panel__prompt-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      gap: 8px;
+      min-height: 28px;
+    }
+
+    .wf-config-panel__prompt-header-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      flex-wrap: wrap;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .wf-config-panel__header-chip {
+      height: 28px;
+      padding: 0 10px 0 8px;
+      border-radius: 8px;
+      border: none;
+      background: var(--dsw-alias-interactive-bg-hover);
+      color: var(--dsw-alias-label-secondary);
+      font-size: 12px;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+
+    .wf-config-panel__expand-btn {
+      background: transparent;
+      border: none;
+      color: var(--dsw-alias-label-secondary);
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      margin-left: auto;
+    }
+
+    .wf-config-panel__slot-row {
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      flex-wrap: wrap;
+      gap: 8px;
+      min-height: 44px;
+    }
+
+    .wf-slot-wells {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      max-width: 100%;
+    }
+
+    /* ==================== Shared Slot Base & Size Variants ==================== */
+    .wf-slot-well {
+      box-sizing: border-box;
+      width: 56px;
+      height: 56px;
+      border-radius: 10px;
+      border: 1px solid var(--dsw-alias-border-l2-darkmode-thin);
+      background: var(--dsw-alias-bg-layer-2);
+      position: relative;
+      overflow: visible;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      padding: 0;
+      cursor: pointer;
+      color: var(--dsw-alias-label-primary);
+    }
+
+    .wf-slot-well--filled {
+      width: 56px;
+      height: 56px;
+      border-radius: 10px;
+    }
+
+    button.wf-slot-well.wf-slot-well--append,
+    .wf-slot-well--empty {
+      border: 1.5px dashed var(--dsw-alias-border-l3);
+      background: transparent;
+      color: var(--dsw-alias-label-primary);
+    }
+
+    .wf-slot-well--required {
+      border-color: var(--dsw-alias-state-warn-primary);
+    }
+
+    .wf-slot-well__ordinal {
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      z-index: 2;
+      min-width: 17px;
+      height: 17px;
+      padding: 0 4px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--dsw-alias-bg-mask-photo);
+      color: var(--dsw-alias-label-on-color);
+      font-size: 10px;
+      font-weight: 600;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+      pointer-events: none;
+    }
+
+    .wf-slot-well__clear {
+      position: absolute;
+      top: 2px;
+      right: 2px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      border: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      color: var(--dsw-alias-label-on-color);
+      background: var(--dsw-alias-bg-mask-3);
+      opacity: 0;
+      transition: opacity 120ms ease;
+    }
+
+    .wf-slot-well:hover .wf-slot-well__clear,
+    body[data-force-clear="true"] .wf-slot-well__clear {
+      opacity: 1;
+    }
+
+    .wf-slot-well__media {
+      width: 100%;
+      height: 100%;
+      border-radius: 9px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--dsw-alias-label-secondary);
+      background: linear-gradient(140deg, var(--dsw-alias-bg-layer-2), var(--dsw-alias-interactive-bg-active));
+    }
+
+    .wf-slot-well__video-box {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 9px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--dsw-alias-bg-layer-2);
+    }
+
+    .wf-slot-well__play-badge {
+      position: absolute;
+      width: 20px;
+      height: 20px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--dsw-alias-bg-mask-3);
+      color: var(--dsw-alias-label-on-color);
+    }
+
+    .wf-slot-well__duration {
+      position: absolute;
+      bottom: 3px;
+      left: 3px;
+      z-index: 2;
+      padding: 1px 4px;
+      border-radius: 4px;
+      background: var(--dsw-alias-bg-mask-photo);
+      color: var(--dsw-alias-label-on-color);
+      font-size: 9px;
+      font-weight: 500;
+      line-height: 11px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .wf-slot-well__tile {
+      width: 100%;
+      height: 100%;
+      min-width: 0;
+      min-height: 0;
+      padding: 4px 4px 3px;
+      border-radius: 9px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-secondary);
+    }
+
+    .wf-slot-well--has-ordinal .wf-slot-well__tile {
+      padding: 18px 4px 4px;
+      gap: 2px;
+    }
+
+    .wf-slot-well__tile > svg {
+      flex-shrink: 0;
+      color: var(--dsw-alias-label-secondary);
+    }
+
+    .wf-slot-well__tile-name {
+      display: block;
+      width: 100%;
+      min-width: 0;
+      font-size: 10px;
+      line-height: 12px;
+      font-weight: 500;
+      text-align: center;
+      color: var(--dsw-alias-label-primary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .wf-slot-well__position {
+      position: absolute;
+      inset: auto 1px 1px;
+      padding: 1px 2px;
+      border-radius: 0 0 8px 8px;
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-primary);
+      font-size: 9px;
+      line-height: 12px;
+      text-align: center;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .wf-slot-well--empty:has(.wf-slot-well__position) > svg {
+      transform: translateY(-5px);
+    }
+
+    .wf-slot-wells__swap {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      padding: 0;
+    }
+
+    /* ==================== After: 47px × 47px Overrides ==================== */
+    .stage-after .wf-slot-well,
+    .stage-after .wf-slot-well--filled,
+    .stage-after button.wf-slot-well.wf-slot-well--append {
+      width: 47px;
+      height: 47px;
+      min-width: 47px;
+    }
+
+    .stage-after .wf-slot-well__ordinal {
+      top: 2px;
+      left: 2px;
+      min-width: 15px;
+      height: 15px;
+      padding: 0 3px;
+      font-size: 9px;
+    }
+
+    .stage-after .wf-slot-well__tile {
+      padding: 4px 3px 3px;
+      gap: 2px;
+    }
+
+    .stage-after .wf-slot-well--has-ordinal .wf-slot-well__tile {
+      padding: 15px 3px 3px;
+      gap: 1px;
+    }
+
+    .stage-after .wf-slot-well--has-ordinal .wf-slot-well__tile > svg {
+      width: 13px;
+      height: 13px;
+    }
+
+    .stage-after .wf-slot-well__play-badge {
+      width: 18px;
+      height: 18px;
+    }
+
+    .stage-after .wf-slot-well__duration {
+      bottom: 2px;
+      left: 2px;
+      padding: 0 3px;
+      font-size: 8.5px;
+      line-height: 11px;
+    }
+
+    .wf-prompt-placeholder {
+      min-height: 44px;
+      font-size: 14px;
+      line-height: 1.6;
+      color: var(--dsw-alias-label-tertiary);
+    }
+
+    .wf-meta-bar {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--dsw-alias-label-tertiary);
+    }
+
+    .wf-footer-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 2px;
+    }
+
+    .wf-footer-pill {
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 999px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-primary);
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .wf-send-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 999px;
+      border: none;
+      background: var(--dsw-alias-interactive-bg-hover);
+      color: var(--dsw-alias-label-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+  </style>
+</head>
+<body data-viewport="default" data-force-clear="false">
+  <header class="demo-toolbar">
+    <h1 class="demo-title">ConfigPanel 素材卡槽尺寸调整对比（56px → 47px）</h1>
+    <div class="demo-controls">
+      <button type="button" class="demo-btn" id="btn-theme" aria-pressed="false" data-testid="toggle-theme">切换亮色主题</button>
+      <button type="button" class="demo-btn" id="btn-narrow" aria-pressed="false" data-testid="toggle-narrow">切换窄屏视图</button>
+      <button type="button" class="demo-btn" id="btn-clear" aria-pressed="false" data-testid="toggle-clear">显示卸载按钮</button>
+    </div>
+  </header>
+
+  <main class="demo-grid">
+    <!-- BEFORE: 56px -->
+    <section class="stage-block stage-before" data-testid="stage-before">
+      <div class="stage-heading">
+        <span>修改前（56px × 56px）</span>
+        <span>单槽 / 混排 / 首尾帧 / 多槽换行</span>
+      </div>
+
+      <!-- Case 1: Single dashed empty/append slot (matches screenshot) -->
+      <article class="wf-panel-shell__card">
+        <div class="wf-config-panel__prompt-header">
+          <div class="wf-config-panel__prompt-toolbar">
+            <div class="wf-config-panel__prompt-header-actions">
+              <button type="button" class="wf-config-panel__header-chip">画布参考</button>
+              <button type="button" class="wf-config-panel__header-chip">预设提示词</button>
+            </div>
+            <span class="wf-config-panel__expand-btn" aria-hidden="true">↗</span>
+          </div>
+          <div class="wf-config-panel__slot-row">
+            <div class="wf-slot-wells">
+              <button type="button" class="wf-slot-well wf-slot-well--append" data-size="56" aria-label="添加素材">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="wf-prompt-placeholder">输入提示词...</div>
+        <div class="wf-meta-bar"><span>T</span><span>0/7000</span></div>
+        <div class="wf-footer-bar">
+          <span class="wf-footer-pill">gemini-4-argon</span>
+          <span class="wf-send-btn" aria-hidden="true">↑</span>
+        </div>
+      </article>
+
+      <!-- Case 2: Mixed filled media + ordinal + video + audio + text + required + append -->
+      <article class="wf-panel-shell__card">
+        <div class="wf-config-panel__prompt-header">
+          <div class="wf-config-panel__prompt-toolbar">
+            <div class="wf-config-panel__prompt-header-actions">
+              <button type="button" class="wf-config-panel__header-chip">画布参考</button>
+              <button type="button" class="wf-config-panel__header-chip">预设提示词</button>
+            </div>
+            <span class="wf-config-panel__expand-btn" aria-hidden="true">↗</span>
+          </div>
+          <div class="wf-config-panel__slot-row">
+            <div class="wf-slot-wells">
+              <div class="wf-slot-well wf-slot-well--filled wf-slot-well--has-ordinal" data-size="56">
+                <div class="wf-slot-well__media">IMG</div>
+                <span class="wf-slot-well__ordinal">1</span>
+                <button type="button" class="wf-slot-well__clear" aria-label="移除">×</button>
+              </div>
+              <div class="wf-slot-well wf-slot-well--filled wf-slot-well--has-ordinal" data-size="56">
+                <div class="wf-slot-well__video-box">
+                  <span class="wf-slot-well__play-badge">▶</span>
+                  <span class="wf-slot-well__duration">9.3s</span>
+                </div>
+                <span class="wf-slot-well__ordinal">2</span>
+                <button type="button" class="wf-slot-well__clear" aria-label="移除">×</button>
+              </div>
+              <div class="wf-slot-well wf-slot-well--filled wf-slot-well--has-ordinal" data-size="56">
+                <span class="wf-slot-well__tile">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+                  <span class="wf-slot-well__tile-name">产品口播配音最终版.wav</span>
+                </span>
+                <span class="wf-slot-well__ordinal">12</span>
+                <button type="button" class="wf-slot-well__clear" aria-label="移除">×</button>
+              </div>
+              <div class="wf-slot-well wf-slot-well--filled" data-size="56">
+                <span class="wf-slot-well__tile">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+                  <span class="wf-slot-well__tile-name">分镜文案脚本_v3</span>
+                </span>
+                <button type="button" class="wf-slot-well__clear" aria-label="移除">×</button>
+              </div>
+              <button type="button" class="wf-slot-well wf-slot-well--append wf-slot-well--empty wf-slot-well--required" data-size="56">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+                <span class="wf-slot-well__position">参考图</span>
+              </button>
+              <button type="button" class="wf-slot-well wf-slot-well--append" data-size="56" aria-label="添加素材">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <!-- AFTER: 47px -->
+    <section class="stage-block stage-after" data-testid="stage-after">
+      <div class="stage-heading">
+        <span>修改后（47px × 47px）</span>
+        <span>单槽 / 混排 / 首尾帧 / 多槽换行</span>
+      </div>
+
+      <!-- Case 1: Single dashed empty/append slot (matches screenshot at 47px) -->
+      <article class="wf-panel-shell__card">
+        <div class="wf-config-panel__prompt-header">
+          <div class="wf-config-panel__prompt-toolbar">
+            <div class="wf-config-panel__prompt-header-actions">
+              <button type="button" class="wf-config-panel__header-chip">画布参考</button>
+              <button type="button" class="wf-config-panel__header-chip">预设提示词</button>
+            </div>
+            <span class="wf-config-panel__expand-btn" aria-hidden="true">↗</span>
+          </div>
+          <div class="wf-config-panel__slot-row">
+            <div class="wf-slot-wells">
+              <button type="button" class="wf-slot-well wf-slot-well--append" data-testid="after-single-append" aria-label="添加素材">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="wf-prompt-placeholder">输入提示词...</div>
+        <div class="wf-meta-bar"><span>T</span><span>0/7000</span></div>
+        <div class="wf-footer-bar">
+          <span class="wf-footer-pill">gemini-4-argon</span>
+          <span class="wf-send-btn" aria-hidden="true">↑</span>
+        </div>
+      </article>
+
+      <!-- Case 2: Mixed filled media + ordinal + video + audio + text + pair + 11-slot wrap -->
+      <article class="wf-panel-shell__card">
+        <div class="wf-config-panel__prompt-header">
+          <div class="wf-config-panel__prompt-toolbar">
+            <div class="wf-config-panel__prompt-header-actions">
+              <button type="button" class="wf-config-panel__header-chip">画布参考</button>
+              <button type="button" class="wf-config-panel__header-chip">预设提示词</button>
+            </div>
+            <span class="wf-config-panel__expand-btn" aria-hidden="true">↗</span>
+          </div>
+          <div class="wf-config-panel__slot-row">
+            <div class="wf-slot-wells" data-testid="after-mixed-wells">
+              <div class="wf-slot-well wf-slot-well--filled wf-slot-well--has-ordinal">
+                <div class="wf-slot-well__media">IMG</div>
+                <span class="wf-slot-well__ordinal">1</span>
+                <button type="button" class="wf-slot-well__clear" aria-label="移除">×</button>
+              </div>
+              <div class="wf-slot-well wf-slot-well--filled wf-slot-well--has-ordinal" data-testid="after-video-well">
+                <div class="wf-slot-well__video-box">
+                  <span class="wf-slot-well__play-badge">▶</span>
+                  <span class="wf-slot-well__duration">9.3s</span>
+                </div>
+                <span class="wf-slot-well__ordinal">2</span>
+                <button type="button" class="wf-slot-well__clear" aria-label="移除">×</button>
+              </div>
+              <div class="wf-slot-well wf-slot-well--filled wf-slot-well--has-ordinal" data-testid="after-audio-well">
+                <span class="wf-slot-well__tile">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+                  <span class="wf-slot-well__tile-name">产品口播配音最终版.wav</span>
+                </span>
+                <span class="wf-slot-well__ordinal">12</span>
+                <button type="button" class="wf-slot-well__clear" aria-label="移除">×</button>
+              </div>
+              <div class="wf-slot-well wf-slot-well--filled" data-testid="after-text-well">
+                <span class="wf-slot-well__tile">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+                  <span class="wf-slot-well__tile-name">分镜文案脚本_v3</span>
+                </span>
+                <button type="button" class="wf-slot-well__clear" aria-label="移除">×</button>
+              </div>
+              <button type="button" class="wf-slot-well wf-slot-well--append wf-slot-well--empty wf-slot-well--required">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+                <span class="wf-slot-well__position">参考图</span>
+              </button>
+              <button type="button" class="wf-slot-well wf-slot-well--append" aria-label="添加素材">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+              </button>
+            </div>
+          </div>
+          <!-- Pair preset + 11-slot wrap check -->
+          <div class="wf-config-panel__slot-row" style="margin-top: 6px;">
+            <div class="wf-slot-wells">
+              <div class="wf-slot-well wf-slot-well--empty" role="button" tabindex="0">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+                <span class="wf-slot-well__position">首帧</span>
+              </div>
+              <button type="button" class="wf-slot-wells__swap" aria-label="交换首尾帧">⇄</button>
+              <div class="wf-slot-well wf-slot-well--empty" role="button" tabindex="0">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+                <span class="wf-slot-well__position">尾帧</span>
+              </div>
+            </div>
+          </div>
+          <div class="wf-config-panel__slot-row" style="margin-top: 6px;">
+            <div class="wf-slot-wells" data-testid="after-wrap-strip">
+              <div class="wf-slot-well wf-slot-well--filled wf-slot-well--has-ordinal"><div class="wf-slot-well__media">1</div><span class="wf-slot-well__ordinal">1</span></div>
+              <div class="wf-slot-well wf-slot-well--filled wf-slot-well--has-ordinal"><div class="wf-slot-well__media">2</div><span class="wf-slot-well__ordinal">2</span></div>
+              <div class="wf-slot-well wf-slot-well--filled wf-slot-well--has-ordinal"><div class="wf-slot-well__media">3</div><span class="wf-slot-well__ordinal">3</span></div>
+              <div class="wf-slot-well wf-slot-well--filled wf-slot-well--has-ordinal"><div class="wf-slot-well__media">4</div><span class="wf-slot-well__ordinal">4</span></div>
+              <div class="wf-slot-well wf-slot-well--filled wf-slot-well--has-ordinal"><div class="wf-slot-well__media">5</div><span class="wf-slot-well__ordinal">5</span></div>
+              <div class="wf-slot-well wf-slot-well--filled wf-slot-well--has-ordinal"><div class="wf-slot-well__media">6</div><span class="wf-slot-well__ordinal">6</span></div>
+              <div class="wf-slot-well wf-slot-well--filled wf-slot-well--has-ordinal"><div class="wf-slot-well__media">7</div><span class="wf-slot-well__ordinal">7</span></div>
+              <div class="wf-slot-well wf-slot-well--filled wf-slot-well--has-ordinal"><div class="wf-slot-well__media">8</div><span class="wf-slot-well__ordinal">8</span></div>
+              <div class="wf-slot-well wf-slot-well--filled wf-slot-well--has-ordinal"><div class="wf-slot-well__media">9</div><span class="wf-slot-well__ordinal">9</span></div>
+              <div class="wf-slot-well wf-slot-well--filled wf-slot-well--has-ordinal"><div class="wf-slot-well__media">10</div><span class="wf-slot-well__ordinal">10</span></div>
+              <button type="button" class="wf-slot-well wf-slot-well--append" aria-label="添加素材">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <script>
+    const root = document.documentElement;
+    const themeBtn = document.getElementById('btn-theme');
+    const narrowBtn = document.getElementById('btn-narrow');
+    const clearBtn = document.getElementById('btn-clear');
+
+    themeBtn.addEventListener('click', () => {
+      const next = root.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+      root.setAttribute('data-theme', next);
+      themeBtn.setAttribute('aria-pressed', String(next === 'light'));
+    });
+
+    narrowBtn.addEventListener('click', () => {
+      const next = document.body.getAttribute('data-viewport') === 'narrow' ? 'default' : 'narrow';
+      document.body.setAttribute('data-viewport', next);
+      narrowBtn.setAttribute('aria-pressed', String(next === 'narrow'));
+    });
+
+    clearBtn.addEventListener('click', () => {
+      const next = document.body.getAttribute('data-force-clear') === 'true' ? 'false' : 'true';
+      document.body.setAttribute('data-force-clear', next);
+      clearBtn.setAttribute('aria-pressed', next);
+    });
+  </script>
+</body>
+</html>

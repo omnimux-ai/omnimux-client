@@ -1789,8 +1789,8 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-gsc__loading-overlay {
 
 .wf-slot-well {
   box-sizing: border-box;
-  width: 56px;
-  height: 56px;
+  width: 47px;
+  height: 47px;
   border-radius: 10px;
   border: 1px solid var(--dsw-alias-border-l2-darkmode-thin, var(--dsw-alias-border-l2));
   background: var(--dsw-alias-bg-layer-2);
@@ -1807,19 +1807,19 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-gsc__loading-overlay {
 
 .wf-slot-well__ordinal {
   position: absolute;
-  top: 3px;
-  left: 3px;
+  top: 2px;
+  left: 2px;
   z-index: 2;
-  min-width: 17px;
-  height: 17px;
-  padding: 0 4px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   background: var(--dsw-alias-bg-mask-photo);
   color: var(--dsw-alias-label-on-color);
-  font-size: 10px;
+  font-size: 9px;
   font-weight: 600;
   line-height: 1;
   font-variant-numeric: tabular-nums;
@@ -1848,8 +1848,8 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-gsc__loading-overlay {
 .wf-slot-well--empty:has(.wf-slot-well__position) > svg { transform: translateY(-5px); }
 
 .wf-slot-well--filled {
-  width: 56px;
-  height: 56px;
+  width: 47px;
+  height: 47px;
   border-radius: 10px;
 }
 
@@ -1864,22 +1864,27 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-gsc__loading-overlay {
   height: 100%;
   min-width: 0;
   min-height: 0;
-  padding: 4px 4px 3px;
+  padding: 4px 3px 3px;
   border-radius: 9px;
   overflow: hidden;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 2px;
   background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-secondary);
   transition: background 150ms ease;
 }
 
 .wf-slot-well--has-ordinal .wf-slot-well__tile {
-  padding: 18px 4px 4px;
-  gap: 2px;
+  padding: 15px 3px 3px;
+  gap: 1px;
+}
+
+.wf-slot-well--has-ordinal .wf-slot-well__tile > svg {
+  width: 13px;
+  height: 13px;
 }
 
 .wf-slot-well--filled:hover .wf-slot-well__tile {
@@ -1961,8 +1966,8 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-gsc__loading-overlay {
 
 .wf-slot-well__play-badge {
   position: absolute;
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
@@ -1979,14 +1984,14 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-gsc__loading-overlay {
 
 .wf-slot-well__duration {
   position: absolute;
-  bottom: 3px;
-  left: 3px;
+  bottom: 2px;
+  left: 2px;
   z-index: 2;
-  padding: 1px 4px;
+  padding: 0 3px;
   border-radius: 4px;
   background: var(--dsw-alias-bg-mask-photo);
   color: var(--dsw-alias-label-on-color);
-  font-size: 9px;
+  font-size: 8.5px;
   font-weight: 500;
   line-height: 11px;
   font-variant-numeric: tabular-nums;
@@ -2163,9 +2168,9 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-gsc__loading-overlay {
    靠提高特异性无法取胜（!important 压过普通声明），只能改名规避。
    本仓先例：.wf-add-node-menu* → .wf-node-menu*。 */
 button.wf-slot-well.wf-slot-well--append {
-  width: 56px;
-  height: 56px;
-  min-width: 56px;
+  width: 47px;
+  height: 47px;
+  min-width: 47px;
   border-radius: 10px;
   border: 1.5px dashed var(--wb-border-strong, var(--dsw-alias-border-l3, rgba(255, 255, 255, 0.2)));
   background: transparent;

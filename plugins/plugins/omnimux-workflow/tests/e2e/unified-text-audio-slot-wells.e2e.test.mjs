@@ -2,7 +2,7 @@
  * Issue #339 — 真实生产包 + 真实 DSH 主题 + 真实 Chromium（ego-browser）端到端验收：
  *
  * 1. 首帧（named）+ 长名称文本：图片与文本同处顶部 wf-slot-wells，无底部 wf-prompt-references；
- * 2. 全能参考（strip）+ 图片 + 长名称文本 + 长名称音频：全部排在 + 添加位之前，56×56 单行省略截断，无溢出；
+ * 2. 全能参考（strip）+ 图片 + 长名称文本 + 长名称音频：全部排在 + 添加位之前，47×47 单行省略截断，无溢出；
  * 3. 首尾帧（pair）+ 文本：保留首尾帧互换按钮，文本并排顶部；
  * 4. 数字人（named）+ 驱动音频：已填音频展示图标 + 节点名，不与底标重叠；
  * 5. 亮/暗双主题与窄屏下悬停预览（标题 + 正文/音频播放 + 不透明表面 ≥4.5:1 对比度 + 替换/停用）完整可用。
@@ -56,7 +56,11 @@ async function mountServer(run, canvasBundle, themeCss) {
   const appRoot = join(run, 'workflow');
   const dispose = mountWorkflowHost({
     webServer: { register(route) { routes.push(route); return () => {}; } },
-    get: (name) => (name === 'modelCatalog' ? { list: () => catalog } : undefined),
+    get: (name) => (name === 'modelCatalog'
+      ? { list: () => catalog }
+      : name === 'connection'
+        ? { requestRejection: () => undefined }
+        : undefined),
   }, {
     paths: { root: appRoot, workspacesDir: join(appRoot, 'workspaces'), executionsDir: join(appRoot, 'executions'), mediaDir: join(appRoot, 'media') },
     libraryRoot: join(run, 'library'),
@@ -105,170 +109,177 @@ async function mountServer(run, canvasBundle, themeCss) {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   origin = `http://127.0.0.1:${server.address().port}`;
 
-  async function request(path, method = 'GET', body) {
-    const response = await fetch(`${origin}/omnimux-workflow${path}`, {
-      method,
-      ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+  try {
+    async function request(path, method = 'GET', body) {
+      const response = await fetch(`${origin}/omnimux-workflow${path}`, {
+        method,
+        ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+      });
+      const data = await response.json();
+      assert.ok(response.ok, `${method} ${path}: ${response.status} ${JSON.stringify(data)}`);
+      return data;
+    }
+
+    const imgUrl = `${origin}/assets/dog.png`;
+    const wavUrl = `${origin}/assets/voice.wav`;
+    const imgNode = (id, label, y) => ({
+      id, type: 'material', position: { x: 24, y },
+      data: {
+        label, materialType: 'image', nodeKind: 'import', selectedTool: 'image-import', status: 'ready',
+        mediaUrl: imgUrl, mimeType: 'image/png', sizeBytes: referencePng.length,
+        mediaAssets: [{ type: 'image', url: imgUrl, mimeType: 'image/png', sizeBytes: referencePng.length }],
+        params: {},
+      },
     });
-    const data = await response.json();
-    assert.ok(response.ok, `${method} ${path}: ${response.status} ${JSON.stringify(data)}`);
-    return data;
+    const txtNode = (id, label, content, y) => ({
+      id, type: 'material', position: { x: 24, y },
+      data: { label, content, materialType: 'text', nodeKind: 'import', selectedTool: 'text-editor', status: 'ready', params: {} },
+    });
+    const audNode = (id, label, y) => ({
+      id, type: 'material', position: { x: 24, y },
+      data: {
+        label, materialType: 'audio', nodeKind: 'import', selectedTool: 'audio-import', status: 'ready',
+        mediaUrl: wavUrl, mimeType: 'audio/wav', sizeBytes: sampleWav.length, durationSec: 2,
+        mediaAssets: [{ type: 'audio', url: wavUrl, mimeType: 'audio/wav', sizeBytes: sampleWav.length, durationSec: 2 }],
+        params: {},
+      },
+    });
+    const mkEdge = (id, source, target) => ({ id, source, target, sourceHandle: 'out', targetHandle: 'in', type: 'animated' });
+
+    // Scenario 1: wan-3.0 video_multi_ref (strip) with image + long text + long audio + unused extra image & replacement text
+    const stripWs = (await request('/api/workspaces', 'POST', { name: '全能参考统一卡槽' })).workspace.id;
+    workspaceIds.set('strip', stripWs);
+    await request(`/api/workspaces/${stripWs}`, 'PUT', {
+      expectedVersion: 0,
+      nodes: [
+        imgNode('s-img', '首帧小狗.png', 20),
+        imgNode('s-img-extra', '补充参考图.png', 610),
+        txtNode('s-txt', '核心文案槽位 (Copywriting)', '雨后的橱窗映着街灯，主角抬头看向镜头。', 170),
+        txtNode('s-alt', '备用分镜文案_最终确认版', '镜头缓慢拉远，画面淡出。', 320),
+        audNode('s-aud', '11月23日_产品口播配音_最终版.wav', 470),
+        {
+          id: 'target-strip', type: 'material', position: { x: 420, y: 140 },
+          data: {
+            label: 'Wan 3.0 全能参考', materialType: 'video', nodeKind: 'generate', selectedTool: 'video-generation',
+            status: 'empty', prompt: '', inputBindingVersion: 1, autoOperationId: null,
+            params: { model: 'wan-3.0', operation: 'video_multi_ref', routing: { allowedGroups: ['wan-3.0-720p'] } },
+            slotBindings: {
+              reference_images: [{ edgeId: 'e-s-img', sourceNodeId: 's-img', role: 'reference', pinned: true, ordinal: 0 }],
+              reference_audios: [{ edgeId: 'e-s-aud', sourceNodeId: 's-aud', role: 'reference', pinned: true, ordinal: 1 }],
+              prompt: [{ edgeId: 'e-s-txt', sourceNodeId: 's-txt', role: 'prompt', pinned: true, ordinal: 2 }],
+            },
+          },
+        },
+      ],
+      edges: [
+        mkEdge('e-s-img', 's-img', 'target-strip'),
+        mkEdge('e-s-txt', 's-txt', 'target-strip'),
+        mkEdge('e-s-aud', 's-aud', 'target-strip'),
+      ],
+    });
+
+    // Scenario 2: wan-3.0 first_frame (named), first_last_frame (pair), minimax-h3-video digital_human (named audio), text_to_video (unbound none)
+    const layoutsWs = (await request('/api/workspaces', 'POST', { name: '多布局卡槽验收' })).workspace.id;
+    workspaceIds.set('layouts', layoutsWs);
+    await request(`/api/workspaces/${layoutsWs}`, 'PUT', {
+      expectedVersion: 0,
+      nodes: [
+        imgNode('l-img1', '首帧图.png', 20),
+        imgNode('l-img2', '尾帧图.png', 160),
+        txtNode('l-txt', '核心文案槽位 (Copywriting)', '开场镜头由近及远。', 300),
+        audNode('l-aud', '11月23日口播.wav', 440),
+        {
+          id: 'target-first', type: 'material', position: { x: 380, y: 140 },
+          data: {
+            label: 'Wan 3.0 首帧', materialType: 'video', nodeKind: 'generate', selectedTool: 'video-generation',
+            status: 'empty', prompt: '', inputBindingVersion: 1, autoOperationId: null,
+            params: { model: 'wan-3.0', operation: 'first_frame', routing: { allowedGroups: ['wan-3.0-720p'] } },
+            slotBindings: {
+              first_frame: [{ edgeId: 'e-f-img', sourceNodeId: 'l-img1', role: 'first_frame', pinned: true }],
+              prompt: [{ edgeId: 'e-f-txt', sourceNodeId: 'l-txt', role: 'prompt', pinned: true }],
+            },
+          },
+        },
+        {
+          id: 'target-pair', type: 'material', position: { x: 780, y: 140 },
+          data: {
+            label: 'Wan 3.0 首尾帧', materialType: 'video', nodeKind: 'generate', selectedTool: 'video-generation',
+            status: 'empty', prompt: '', inputBindingVersion: 1, autoOperationId: null,
+            params: { model: 'wan-3.0', operation: 'first_last_frame', routing: { allowedGroups: ['wan-3.0-720p'] } },
+            slotBindings: {
+              first_frame: [{ edgeId: 'e-p-1', sourceNodeId: 'l-img1', role: 'first_frame', pinned: true }],
+              last_frame: [{ edgeId: 'e-p-2', sourceNodeId: 'l-img2', role: 'last_frame', pinned: true }],
+              prompt: [{ edgeId: 'e-p-txt', sourceNodeId: 'l-txt', role: 'prompt', pinned: true }],
+            },
+          },
+        },
+        {
+          id: 'target-dh', type: 'material', position: { x: 380, y: 460 },
+          data: {
+            label: 'H3 数字人', materialType: 'video', nodeKind: 'generate', selectedTool: 'video-generation',
+            status: 'empty', prompt: '', inputBindingVersion: 1, autoOperationId: null,
+            params: { model: 'minimax-h3-video', operation: 'digital_human', routing: { allowedGroups: ['default'] } },
+            slotBindings: {
+              reference_image: [{ edgeId: 'e-dh-img', sourceNodeId: 'l-img1', role: 'reference', pinned: true }],
+              reference_audio: [{ edgeId: 'e-dh-aud', sourceNodeId: 'l-aud', role: 'reference', pinned: true }],
+            },
+          },
+        },
+        {
+          id: 'target-empty', type: 'material', position: { x: 780, y: 460 },
+          data: {
+            label: 'Wan 3.0 文生视频', materialType: 'video', nodeKind: 'generate', selectedTool: 'video-generation',
+            status: 'empty', prompt: '', inputBindingVersion: 1, autoOperationId: null,
+            params: { model: 'wan-3.0', operation: 'text_to_video', routing: { allowedGroups: ['wan-3.0-720p'] } },
+            slotBindings: {},
+          },
+        },
+      ],
+      edges: [
+        mkEdge('e-f-img', 'l-img1', 'target-first'),
+        mkEdge('e-f-txt', 'l-txt', 'target-first'),
+        mkEdge('e-p-1', 'l-img1', 'target-pair'),
+        mkEdge('e-p-2', 'l-img2', 'target-pair'),
+        mkEdge('e-p-txt', 'l-txt', 'target-pair'),
+        mkEdge('e-dh-img', 'l-img1', 'target-dh'),
+        mkEdge('e-dh-aud', 'l-aud', 'target-dh'),
+      ],
+    });
+
+    // Scenario 3: Issue #373 optional multi-type slot collapse (seedance-2-5 mixed required+optional & gemini-3.8-flash chat)
+    const collapseWs = (await request('/api/workspaces', 'POST', { name: '非必填多格式卡槽收拢' })).workspace.id;
+    workspaceIds.set('collapse', collapseWs);
+    await request(`/api/workspaces/${collapseWs}`, 'PUT', {
+      expectedVersion: 0,
+      nodes: [
+        imgNode('c-img1', '首帧图.png', 100),
+        {
+          id: 'target-seedance-ref', type: 'material', position: { x: 360, y: 100 },
+          data: {
+            label: 'Seedance 2.5 全能参考', materialType: 'video', nodeKind: 'generate', selectedTool: 'video-generation',
+            status: 'empty', prompt: '', inputBindingVersion: 1, autoOperationId: null,
+            params: { model: 'seedance-2-5', operation: 'video_multi_ref' },
+            slotBindings: {},
+          },
+        },
+        {
+          id: 'target-chat', type: 'material', position: { x: 780, y: 100 },
+          data: {
+            label: 'Gemini 多模态对话', materialType: 'text', nodeKind: 'generate', selectedTool: 'text-to-text',
+            status: 'empty', prompt: '', inputBindingVersion: 1, autoOperationId: null,
+            params: { model: 'gemini-3.8-flash', operation: 'chat' },
+            slotBindings: {},
+          },
+        },
+      ],
+      edges: [],
+    });
+  } catch (err) {
+    dispose();
+    server.closeAllConnections();
+    server.close();
+    throw err;
   }
-
-  const imgUrl = `${origin}/assets/dog.png`;
-  const wavUrl = `${origin}/assets/voice.wav`;
-  const imgNode = (id, label, y) => ({
-    id, type: 'material', position: { x: 24, y },
-    data: {
-      label, materialType: 'image', nodeKind: 'import', selectedTool: 'image-import', status: 'ready',
-      mediaUrl: imgUrl, mimeType: 'image/png', sizeBytes: referencePng.length,
-      mediaAssets: [{ type: 'image', url: imgUrl, mimeType: 'image/png', sizeBytes: referencePng.length }],
-      params: {},
-    },
-  });
-  const txtNode = (id, label, content, y) => ({
-    id, type: 'material', position: { x: 24, y },
-    data: { label, content, materialType: 'text', nodeKind: 'import', selectedTool: 'text-editor', status: 'ready', params: {} },
-  });
-  const audNode = (id, label, y) => ({
-    id, type: 'material', position: { x: 24, y },
-    data: {
-      label, materialType: 'audio', nodeKind: 'import', selectedTool: 'audio-import', status: 'ready',
-      mediaUrl: wavUrl, mimeType: 'audio/wav', sizeBytes: sampleWav.length, durationSec: 2,
-      mediaAssets: [{ type: 'audio', url: wavUrl, mimeType: 'audio/wav', sizeBytes: sampleWav.length, durationSec: 2 }],
-      params: {},
-    },
-  });
-  const mkEdge = (id, source, target) => ({ id, source, target, sourceHandle: 'out', targetHandle: 'in', type: 'animated' });
-
-  // Scenario 1: wan-3.0 video_multi_ref (strip) with image + long text + long audio + unused extra image & replacement text
-  const stripWs = (await request('/api/workspaces', 'POST', { name: '全能参考统一卡槽' })).workspace.id;
-  workspaceIds.set('strip', stripWs);
-  await request(`/api/workspaces/${stripWs}`, 'PUT', {
-    expectedVersion: 0,
-    nodes: [
-      imgNode('s-img', '首帧小狗.png', 20),
-      imgNode('s-img-extra', '补充参考图.png', 610),
-      txtNode('s-txt', '核心文案槽位 (Copywriting)', '雨后的橱窗映着街灯，主角抬头看向镜头。', 170),
-      txtNode('s-alt', '备用分镜文案_最终确认版', '镜头缓慢拉远，画面淡出。', 320),
-      audNode('s-aud', '11月23日_产品口播配音_最终版.wav', 470),
-      {
-        id: 'target-strip', type: 'material', position: { x: 420, y: 140 },
-        data: {
-          label: 'Wan 3.0 全能参考', materialType: 'video', nodeKind: 'generate', selectedTool: 'video-generation',
-          status: 'empty', prompt: '', inputBindingVersion: 1, autoOperationId: null,
-          params: { model: 'wan-3.0', operation: 'video_multi_ref', routing: { allowedGroups: ['wan-3.0-720p'] } },
-          slotBindings: {
-            reference_images: [{ edgeId: 'e-s-img', sourceNodeId: 's-img', role: 'reference', pinned: true, ordinal: 0 }],
-            reference_audios: [{ edgeId: 'e-s-aud', sourceNodeId: 's-aud', role: 'reference', pinned: true, ordinal: 1 }],
-            prompt: [{ edgeId: 'e-s-txt', sourceNodeId: 's-txt', role: 'prompt', pinned: true, ordinal: 2 }],
-          },
-        },
-      },
-    ],
-    edges: [
-      mkEdge('e-s-img', 's-img', 'target-strip'),
-      mkEdge('e-s-txt', 's-txt', 'target-strip'),
-      mkEdge('e-s-aud', 's-aud', 'target-strip'),
-    ],
-  });
-
-  // Scenario 2: wan-3.0 first_frame (named), first_last_frame (pair), minimax-h3-video digital_human (named audio), text_to_video (unbound none)
-  const layoutsWs = (await request('/api/workspaces', 'POST', { name: '多布局卡槽验收' })).workspace.id;
-  workspaceIds.set('layouts', layoutsWs);
-  await request(`/api/workspaces/${layoutsWs}`, 'PUT', {
-    expectedVersion: 0,
-    nodes: [
-      imgNode('l-img1', '首帧图.png', 20),
-      imgNode('l-img2', '尾帧图.png', 160),
-      txtNode('l-txt', '核心文案槽位 (Copywriting)', '开场镜头由近及远。', 300),
-      audNode('l-aud', '11月23日口播.wav', 440),
-      {
-        id: 'target-first', type: 'material', position: { x: 380, y: 20 },
-        data: {
-          label: 'Wan 3.0 首帧', materialType: 'video', nodeKind: 'generate', selectedTool: 'video-generation',
-          status: 'empty', prompt: '', inputBindingVersion: 1, autoOperationId: null,
-          params: { model: 'wan-3.0', operation: 'first_frame', routing: { allowedGroups: ['wan-3.0-720p'] } },
-          slotBindings: {
-            first_frame: [{ edgeId: 'e-f-img', sourceNodeId: 'l-img1', role: 'first_frame', pinned: true }],
-            prompt: [{ edgeId: 'e-f-txt', sourceNodeId: 'l-txt', role: 'prompt', pinned: true }],
-          },
-        },
-      },
-      {
-        id: 'target-pair', type: 'material', position: { x: 760, y: 20 },
-        data: {
-          label: 'Wan 3.0 首尾帧', materialType: 'video', nodeKind: 'generate', selectedTool: 'video-generation',
-          status: 'empty', prompt: '', inputBindingVersion: 1, autoOperationId: null,
-          params: { model: 'wan-3.0', operation: 'first_last_frame', routing: { allowedGroups: ['wan-3.0-720p'] } },
-          slotBindings: {
-            first_frame: [{ edgeId: 'e-p-1', sourceNodeId: 'l-img1', role: 'first_frame', pinned: true }],
-            last_frame: [{ edgeId: 'e-p-2', sourceNodeId: 'l-img2', role: 'last_frame', pinned: true }],
-            prompt: [{ edgeId: 'e-p-txt', sourceNodeId: 'l-txt', role: 'prompt', pinned: true }],
-          },
-        },
-      },
-      {
-        id: 'target-dh', type: 'material', position: { x: 380, y: 320 },
-        data: {
-          label: 'H3 数字人', materialType: 'video', nodeKind: 'generate', selectedTool: 'video-generation',
-          status: 'empty', prompt: '', inputBindingVersion: 1, autoOperationId: null,
-          params: { model: 'minimax-h3-video', operation: 'digital_human', routing: { allowedGroups: ['default'] } },
-          slotBindings: {
-            reference_image: [{ edgeId: 'e-dh-img', sourceNodeId: 'l-img1', role: 'reference', pinned: true }],
-            reference_audio: [{ edgeId: 'e-dh-aud', sourceNodeId: 'l-aud', role: 'reference', pinned: true }],
-          },
-        },
-      },
-      {
-        id: 'target-empty', type: 'material', position: { x: 760, y: 320 },
-        data: {
-          label: 'Wan 3.0 文生视频', materialType: 'video', nodeKind: 'generate', selectedTool: 'video-generation',
-          status: 'empty', prompt: '', inputBindingVersion: 1, autoOperationId: null,
-          params: { model: 'wan-3.0', operation: 'text_to_video', routing: { allowedGroups: ['wan-3.0-720p'] } },
-          slotBindings: {},
-        },
-      },
-    ],
-    edges: [
-      mkEdge('e-f-img', 'l-img1', 'target-first'),
-      mkEdge('e-f-txt', 'l-txt', 'target-first'),
-      mkEdge('e-p-1', 'l-img1', 'target-pair'),
-      mkEdge('e-p-2', 'l-img2', 'target-pair'),
-      mkEdge('e-p-txt', 'l-txt', 'target-pair'),
-      mkEdge('e-dh-img', 'l-img1', 'target-dh'),
-      mkEdge('e-dh-aud', 'l-aud', 'target-dh'),
-    ],
-  });
-
-  // Scenario 3: Issue #373 optional multi-type slot collapse (seedance-2-5 mixed required+optional & gemini-3.8-flash chat)
-  const collapseWs = (await request('/api/workspaces', 'POST', { name: '非必填多格式卡槽收拢' })).workspace.id;
-  workspaceIds.set('collapse', collapseWs);
-  await request(`/api/workspaces/${collapseWs}`, 'PUT', {
-    expectedVersion: 0,
-    nodes: [
-      imgNode('c-img1', '首帧图.png', 100),
-      {
-        id: 'target-seedance-ref', type: 'material', position: { x: 360, y: 100 },
-        data: {
-          label: 'Seedance 2.5 全能参考', materialType: 'video', nodeKind: 'generate', selectedTool: 'video-generation',
-          status: 'empty', prompt: '', inputBindingVersion: 1, autoOperationId: null,
-          params: { model: 'seedance-2-5', operation: 'video_multi_ref' },
-          slotBindings: {},
-        },
-      },
-      {
-        id: 'target-chat', type: 'material', position: { x: 780, y: 100 },
-        data: {
-          label: 'Gemini 多模态对话', materialType: 'text', nodeKind: 'generate', selectedTool: 'text-to-text',
-          status: 'empty', prompt: '', inputBindingVersion: 1, autoOperationId: null,
-          params: { model: 'gemini-3.8-flash', operation: 'chat' },
-          slotBindings: {},
-        },
-      },
-    ],
-    edges: [],
-  });
 
   return {
     origin,
@@ -388,8 +399,8 @@ async function driveBrowser(config) {
       assert.ok(metrics.firstAdd > 0);
       assert.deepEqual(metrics.addButtons, [{ slot: null, ariaLabel: '添加素材', hasPositionLabel: false }]);
       for (const tile of [metrics.textTile, metrics.audioTile]) {
-        assert.equal(tile.width, 56);
-        assert.equal(tile.height, 56);
+        assert.equal(tile.width, 47);
+        assert.equal(tile.height, 47);
         assert.ok(tile.tileAlpha > 0, `${theme} tile background must be visible (alpha=${tile.tileAlpha})`);
         assert.ok(tile.index >= 0 && tile.index < metrics.firstAdd);
         assert.ok(tile.nameHeight > 0 && tile.nameHeight <= 14);
@@ -461,6 +472,8 @@ async function driveBrowser(config) {
     });
     await page.screenshot({ path: join(config.shotDir, 'real-first-frame-dark.png') });
 
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('.react-flow__node.selected .wf-config-panel'));
     await page.click('loc=css:.react-flow__node[data-id="target-pair"] .wf-node-header', { label: 'Open first_last_frame pair node' });
     await page.waitForSelector('loc=css:.react-flow__node[data-id="target-pair"] .wf-slot-wells__swap');
     report.layouts.pair = await page.evaluate(() => {
@@ -473,6 +486,8 @@ async function driveBrowser(config) {
     });
     assert.deepEqual(report.layouts.pair, { preset: 'pair', hasSwap: true, textTileName: '核心文案槽位 (Copywriting)' });
 
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('.react-flow__node.selected .wf-config-panel'));
     await page.click('loc=css:.react-flow__node[data-id="target-dh"] .wf-node-header', { label: 'Open digital_human node' });
     await page.waitForSelector('loc=css:.react-flow__node[data-id="target-dh"] [data-slot="reference_audio"] .wf-slot-well__tile-name');
     report.layouts.digitalHuman = await page.evaluate(() => {
@@ -485,6 +500,8 @@ async function driveBrowser(config) {
     });
     assert.deepEqual(report.layouts.digitalHuman, { audioName: '11月23日口播.wav', hasPositionOverlay: false });
 
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('.react-flow__node.selected .wf-config-panel'));
     await page.click('loc=css:.react-flow__node[data-id="target-empty"] .wf-node-header', { label: 'Open unbound text_to_video node' });
     await page.waitForSelector('loc=css:.react-flow__node[data-id="target-empty"].selected .wf-config-panel');
     report.layouts.unbound = await page.evaluate(() => {

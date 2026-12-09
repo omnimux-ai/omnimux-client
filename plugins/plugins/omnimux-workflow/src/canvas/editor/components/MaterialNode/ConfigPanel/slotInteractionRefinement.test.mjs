@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { build } from 'esbuild';
 import { createRequire } from 'node:module';
@@ -155,4 +156,16 @@ test('56px filled media slots render 1-based left-to-right ordinal badges, clean
     onClearOccupant() {},
   });
   assert.doesNotMatch(invalidOnly, /wf-slot-well__ordinal/);
+});
+
+test('47px slot wells keep filled, append, ordinal tile, and video overlay proportions in components.css', () => {
+  const themeCss = readFileSync(resolve(here, '../../../../theme/components.css'), 'utf8');
+  assert.match(themeCss, /\.wf-slot-well\s*\{[^}]*?width:\s*47px;\s*height:\s*47px;/);
+  assert.match(themeCss, /\.wf-slot-well--filled\s*\{[^}]*?width:\s*47px;\s*height:\s*47px;/);
+  assert.match(themeCss, /button\.wf-slot-well\.wf-slot-well--append\s*\{[^}]*?width:\s*47px;\s*height:\s*47px;\s*min-width:\s*47px;/);
+  assert.match(themeCss, /\.wf-slot-well__ordinal\s*\{[^}]*?min-width:\s*15px;\s*height:\s*15px;/);
+  assert.match(themeCss, /\.wf-slot-well--has-ordinal\s+\.wf-slot-well__tile\s*\{[^}]*?padding:\s*15px\s+3px\s+3px;/);
+  assert.match(themeCss, /\.wf-slot-well--has-ordinal\s+\.wf-slot-well__tile\s*>\s*svg\s*\{[^}]*?width:\s*13px;\s*height:\s*13px;/);
+  assert.match(themeCss, /\.wf-slot-well__play-badge\s*\{[^}]*?width:\s*18px;\s*height:\s*18px;/);
+  assert.match(themeCss, /\.wf-slot-well__duration\s*\{[^}]*?font-size:\s*8\.5px;/);
 });

@@ -45,9 +45,9 @@ test('TC-737-02: PromptTokenEditor 字数与元数据统计栏对齐图 2', () =
 });
 
 test('TC-737-03: SlotWells 空态 44px 大方圆角虚线框且绝无截断文字', () => {
-  // CSS 尺寸升级为 56px，圆角 10px
-  assert.match(themeCss, /\.wf-slot-well\s*\{[^}]*?width:\s*56px/);
-  assert.match(themeCss, /\.wf-slot-well\s*\{[^}]*?height:\s*56px/);
+  // CSS 尺寸调整为 47px，圆角 10px
+  assert.match(themeCss, /\.wf-slot-well\s*\{[^}]*?width:\s*47px/);
+  assert.match(themeCss, /\.wf-slot-well\s*\{[^}]*?height:\s*47px/);
   assert.match(themeCss, /\.wf-slot-well\s*\{[^}]*?border-radius:\s*10px/);
   // 空态强制隐藏文字标签
   assert.match(themeCss, /\.wf-slot-well--empty\s+\.wf-slot-well__label\s*\{[\s\S]*?display:\s*none\s*!important/);
