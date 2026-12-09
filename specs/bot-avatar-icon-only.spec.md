@@ -14,7 +14,7 @@
 |---|---|---|
 | 去除背景容器 | `.omx-avatar` 与 `.omx-bot-avatar` 使用 `background: transparent`，移除 `border-radius` 与 `overflow: hidden`；移除 `.omx-avatar-preview` 的 `border-radius` | 保留 `.omx-avatar`、`omx-avatar-preview` 类名及 `data-*` 属性，兼顾无背景纯图标与既有选择器契约；保留深色主题黑色系提亮与 `18%` 主前景极细轮廓，确保 19 色在亮暗底均可辨 |
 | 透明表面描边收敛 | `Line`（天线/嫩芽/耳机横梁）与 `halo` 移除 `av-ink-line` 底层粗描边，仅保留主题色主线；`headphones` 耳罩增加 `av-outlined`；`.av-outlined` 改为 `18% label-primary / 0.8px`；`glasses` 位于主体内部保留 `av-ink-line` | 消除天线、嫩芽、光环悬空于透明背景时的白边/黑边杂边，同时保留主体内部细节对比度与全量 `av-*` 样式类名覆盖 |
-| 内容感知紧密画布 | 在 `avatar-shapes.js` 为 8 种形态登记精确 `bounds`，导出 `AVATAR_VIEWBOX_PAD = 2` 与 `computeAvatarViewBox(shape, accessory, outfit)`；`BotAvatar` 使用经过紧凑 LOD 过滤后的实际 `accessory` 与 `outfit` 计算中心对齐正方形 `viewBox` 并设置 `style={{ width: size, height: size }}` | 不改 `avatar.js` 存储编码（`g1:...`）及种子派生规则，不产生数据迁移或破坏工具契约；正方形居中取框使侧栏所有 Bot 图标列绝对对齐且主体填充率提升至约 93%–95% |
+| 内容感知紧密画布 | 在 `avatar-shapes.js` 为 8 种形态登记精确 `bounds`，导出 `AVATAR_VIEWBOX_PAD = 2` 与 `computeAvatarViewBox(shape, accessory, outfit)`；`BotAvatar` 使用经过紧凑 LOD 过滤后的实际 `accessory` 与 `outfit` 计算中心对齐正方形 `viewBox` 并通过 `--omnimux-bots-avatar-size` 锁定外层容器尺寸 | 不改 `avatar.js` 存储编码（`g1:...`）及种子派生规则，不产生数据迁移或破坏工具契约；正方形居中取框使侧栏所有 Bot 图标列绝对对齐且主体填充率提升至约 93%–95% |
 | 紧凑尺寸阶梯与 LOD | `AVATAR_COMPACT_MAX` 由 `24` 调整为 `20`；新尺寸阶梯为 `14 / 16 / 18 / 24 / 28 / 40 / 52`：侧栏 Bot 行 `18px`（`.omx-bot-session` `gap: 6px`），群聊成员条/消息头/抽屉列表/提及补全 `16px`，群聊事件行 `14px`，工具卡 `createBot 18px / delegate 16px`，检查面板头 `24px`、设置预览 `40px`，选择器预览 `52px`、格子图标 `28px`（格子 `40px`） | 侧栏与紧凑列表（`<= 20px`）继续隐藏换装与细碎配饰保持锐利；检查面板头 `24px` 配合紧密画布可清晰呈现完整细节并比原 `28px` 更省纵向空间 |
 
 ## 假设
