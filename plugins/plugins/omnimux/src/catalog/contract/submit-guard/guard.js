@@ -376,11 +376,14 @@ function validateAndMapSubmission({ request, opts, normalized, modelAdmit, opAdm
     })
   }
 
+  const isDeferredAudioMetadata = (failure) => opAdmit.operationId === 'speech_to_text'
+    && failure.code === GUARD_CODES.METADATA_UNKNOWN
+    && (failure.field === 'sizeBytes' || failure.field === 'durationSec')
   const slotResult = assignAndValidateSlots(opAdmit.operation, assets, {
     prompt,
     duration: parameterResult.values.duration,
   })
-  const slotFailures = slotResult.rejections.filter(failure => !isDeferredPrompt(failure))
+  const slotFailures = slotResult.rejections.filter(failure => !isDeferredPrompt(failure) && !isDeferredAudioMetadata(failure))
   if (!slotResult.ok && (slotFailures.length || !slotResult.rejections.length)) {
     const top = slotFailures[0] ?? {
       code: GUARD_CODES.OPERATION_INCOMPATIBLE,
@@ -422,6 +425,7 @@ function validateAndMapSubmission({ request, opts, normalized, modelAdmit, opAdm
     }
   }
 
+  const suppliedFields = collectSuppliedFields(request)
   const mapped = mapValidatedPlanToVendor({
     operation: opAdmit.operation,
     profile: opAdmit.profile,
@@ -434,8 +438,8 @@ function validateAndMapSubmission({ request, opts, normalized, modelAdmit, opAdm
     bySlot: slotResult.bySlot,
     extras: parameterResult.values,
     managed,
-    userSpecifiedQuality: (request?.quality !== undefined && request?.quality !== null && request?.quality !== '')
-      || (normalized.extras?.quality !== undefined && Object.prototype.hasOwnProperty.call(request, 'quality')),
+    suppliedFields,
+    userSpecifiedQuality: suppliedFields.has('quality'),
   })
   if (!mapped.ok) {
     return reject({
@@ -498,6 +502,10 @@ const REQUIRED_PARAMETER_LABELS = Object.freeze({
   duration: '时长',
   aspectRatio: '比例',
   resolution: '清晰度',
+  size: '尺寸',
+  version: '版本',
+  complexity: '复杂度',
+  background: '背景',
   sound: '声音',
   seed: '随机种子',
   watermark: '水印',
@@ -512,6 +520,49 @@ const REQUIRED_PARAMETER_LABELS = Object.freeze({
   instrumental: '纯音乐',
 })
 
+const SUPPLIED_FIELD_CANDIDATES = Object.freeze({
+  aspectRatio: ['aspectRatio', 'aspect_ratio', 'ratio'],
+  size: ['size'],
+  resolution: ['resolution'],
+  quality: ['quality'],
+  version: ['version'],
+  complexity: ['complexity'],
+  background: ['background'],
+  outputFormat: ['outputFormat', 'output_format'],
+  seed: ['seed'],
+  watermark: ['watermark', 'aigc_watermark'],
+  n: ['n'],
+})
+
+/**
+ * Record which declared logical parameters were explicitly supplied by the caller
+ * (including scalar metadata fallbacks), distinguishing explicit inputs from contract defaults.
+ *
+ * @param {Record<string, unknown> | undefined} request
+ * @returns {Set<string>}
+ */
+function collectSuppliedFields(request) {
+  const supplied = new Set()
+  if (!request || typeof request !== 'object') return supplied
+  const metadata = request.metadata && typeof request.metadata === 'object' && !Array.isArray(request.metadata)
+    ? /** @type {Record<string, unknown>} */ (request.metadata)
+    : undefined
+  const isSet = (value) => value !== undefined && value !== null && value !== ''
+  for (const [logicalKey, candidates] of Object.entries(SUPPLIED_FIELD_CANDIDATES)) {
+    if (candidates.some((key) => isSet(request[key]))
+      || (metadata && isSet(metadata[logicalKey]) && typeof metadata[logicalKey] !== 'object')) {
+      supplied.add(logicalKey)
+    }
+  }
+  if (!supplied.has('aspectRatio') && typeof request.size === 'string') {
+    const trimmedSize = request.size.trim()
+    if (trimmedSize && !/^\d+(?:\.\d+)?k$/i.test(trimmedSize)) {
+      supplied.add('aspectRatio')
+    }
+  }
+  return supplied
+}
+
 /**
  * Validate only values the caller actually supplied. Operation declarations
  * override model declarations; absent declarations intentionally impose no
@@ -523,15 +574,14 @@ const REQUIRED_PARAMETER_LABELS = Object.freeze({
 function validateDeclaredParameters(request, operationParameters, modelParameters, managed = false) {
   const result = evaluateDeclaredParameters(request, operationParameters, modelParameters, { mode: managed ? 'canonical' : 'legacyGuard' })
   if (result.ok) {
-    if (managed) {
-      for (const [field, definition] of Object.entries(operationParameters ?? {})) {
-        const value = result.values[field]
-        // UI configuration accepts resolution aliases case-insensitively. The
-        // request to the gateway must carry the literal it published.
-        if (definition.caseInsensitive === true && typeof value === 'string' && Array.isArray(definition.options)) {
-          result.values[field] = definition.options.find((option) => typeof option.value === 'string'
-            && option.value.toLowerCase() === value.toLowerCase())?.value ?? value
-        }
+    const mergedDefinitions = { ...(managed ? undefined : modelParameters), ...operationParameters }
+    for (const [field, definition] of Object.entries(mergedDefinitions)) {
+      const value = result.values[field]
+      // UI and callers may supply case-insensitive resolution/size aliases; the
+      // request to the gateway must carry the canonical literal declared by the contract.
+      if (definition?.caseInsensitive === true && typeof value === 'string' && Array.isArray(definition.options)) {
+        result.values[field] = definition.options.find((option) => typeof option.value === 'string'
+          && option.value.toLowerCase() === value.toLowerCase())?.value ?? value
       }
     }
     return result

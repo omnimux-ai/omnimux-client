@@ -23,7 +23,7 @@ The task window and the workflow's 30-minute whole-run timeout (Issue #1386) are
 
 Official-only page fetch: `omnimux_page_fetch({ url })` POSTs `/v1/reader` with locked model `jina-reader-v1` and header `X-Omnimux-Group: data-reader` (`OMNIMUX_API_KEY`). Success is `text/plain` markdown parsed to `{ mode, model, url, title, pageContent }`; upstream errors classify via `classifyQuotaFailure` / `classifyChannelFailure` (`401` or non-quota `403` → `needs-omnimux`, `402` or quota-evidence errors → `quota-exceeded`, channel-unavailable evidence such as distributor `503` → retryable `CHANNEL_UNAVAILABLE`, remaining failures → `omnimux-invalid-request` / `omnimux-request-failed`). Do not reuse the JSON `withSk` client. Verticals must not open this HTTP themselves.
 
-Official-only social data (`omnimux_social_data`, platform tools, and the `socialData` seam): cloud requests POST `/v1/chat/completions` via `withSk` and always send `X-Omnimux-Group: social-data-tikhub` (`SOCIAL_DATA_GROUP`) per request without mutating shared client defaults (only `x/tweet` tries public embed first unless `allowPublicTweet: false`).
+Official-only social data (`omnimux_social_data`, platform tools, and the `socialData` seam): cloud requests POST `/v1/chat/completions` via `withSk` using default/auto gateway routing without sending a hardcoded `X-Omnimux-Group` header (an optional explicit `options.group` is scoped per request without mutating shared client defaults; only `x/tweet` tries public embed first unless `allowPublicTweet: false`).
 
 ## Identity (settings)
 

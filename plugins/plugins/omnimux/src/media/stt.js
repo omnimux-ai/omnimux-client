@@ -1,6 +1,7 @@
 import { OmnimuxError } from './errors.js'
 import { classifyQuotaFailure } from '../errors/quota-classifier.js'
 import { assertGuardOutput, assertGuardSubmit } from '../catalog/contract/submit-guard/index.js'
+import { getRuntimeContractIndex } from '../catalog/runtime-index.js'
 import { gatewayMembershipExemptReason } from '../catalog/serving/id-universe.js'
 import { parseMediaConfig, resolveMediaAuth, resolveMediaRoute } from './route.js'
 import { pickTranscriptionText, TRANSCRIPTION_PATH } from './vendors/omnimux.js'
@@ -15,7 +16,7 @@ export const STT_CAPABILITY = 'stt'
 // model on the official Volcengine direct channel, X-Api-Resource-Id `volc.seedasr.auc`); it is
 // NOT an alias of doubao-asr-bigmodel, so both ids stay listed independently and neither
 // normalizes onto the other.
-const URL_FIRST_MODELS = new Set(['doubao-asr-bigmodel', 'seedasr-auc'])
+export const URL_FIRST_MODELS = new Set(['doubao-asr-bigmodel', 'seedasr-auc', 'bigasr-auc'])
 /** File-transport fallback for admitted STT requests (#780); also the fourth declared default. */
 export const FILE_UPLOAD_MODEL = 'whisper-1'
 const URL_REQUIRED_ERROR = /audio url is required|URL-first mode/i
@@ -47,6 +48,7 @@ export function speechToTextMembershipOptions(modelId) {
  *   provider?: string,
  *   language?: string,
  *   response_format?: 'json' | 'text' | 'verbose_json' | 'srt' | 'vtt',
+ *   snapshot?: object,
  *   signal?: AbortSignal,
  *   env?: Record<string, string | undefined>,
  *   media?: unknown,
@@ -69,7 +71,8 @@ export async function executeOmnimuxSpeechToText(input) {
     throw new OmnimuxError('omnimux-invalid-request', 'audio is required (absolute path, http(s) URL, or data URI)')
   }
   const media = parseMediaConfig(input.media)
-  const route = resolveMediaRoute(STT_CAPABILITY, input, media, input.env)
+  const runtimeContractIndex = getRuntimeContractIndex({ snapshot: input.snapshot })
+  const route = resolveMediaRoute(STT_CAPABILITY, input, media, input.env, runtimeContractIndex.snapshot)
   const guardPlan = assertGuardSubmit(
     {
       model: route.modelId,
@@ -81,6 +84,8 @@ export async function executeOmnimuxSpeechToText(input) {
       capability: 'stt',
     },
     {
+      index: runtimeContractIndex.index,
+      snapshot: runtimeContractIndex.snapshot,
       seam: 'speechToText',
       capability: 'stt',
       outputType: 'text',

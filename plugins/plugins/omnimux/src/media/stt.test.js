@@ -387,3 +387,69 @@ test('#584 property: a multipart STT request asks for word and segment timing ex
     }
   }
 })
+
+test('bigasr-auc Gateway Contract v2 resolves source role, full audio MIME table, URL-first submission, and enforces known limits', async () => {
+  const bigAsrSnapshot = {
+    source: 'pricing',
+    generatedAt: '2026-12-09T00:00:00.000Z',
+    usableGroups: { default: 'default' },
+    models: [
+      {
+        id: 'bigasr-auc',
+        displayName: 'bigasr-auc',
+        enableGroups: ['default'],
+        defaultGroup: 'default',
+        groupOrder: ['default'],
+        supportedEndpointTypes: ['openai'],
+        billing: { mode: 'per_task', modelPrice: 0.01, modelRatio: 0, quotaType: 1 },
+        contractPresent: true,
+        contract: {
+          model_id: 'bigasr-auc',
+          schemaVersion: '2.0',
+          contractVersion: 'fixture-bigasr',
+          execution_status: 'live',
+          family: 'audio',
+          operation_ids: ['speech_to_text'],
+          operations: [
+            {
+              id: 'speech_to_text',
+              executable: true,
+              inputs: [
+                {
+                  slot: 'audio',
+                  type: 'audio',
+                  required: true,
+                  allowedMimes: ['opus', 'wav', 'mp3', 'spx', 'ogg', 'amr', 'aac', 'm4a'],
+                  maxSizeMb: 512,
+                  maxDurationSec: 18000,
+                },
+              ],
+              parameters: [],
+              output: { type: 'text', formats: ['text'] },
+            },
+          ],
+        },
+      },
+    ],
+  }
+
+  const audioUrl = 'https://cdn.example.com/voice/meeting-record.opus'
+  const captured = {}
+  let fetchCalls = 0
+  const result = await executeOmnimuxSpeechToText({
+    model: 'bigasr-auc',
+    audio: audioUrl,
+    env: { OMNIMUX_API_KEY: 'sk-stt-fixture' },
+    snapshot: bigAsrSnapshot,
+    fetcher: async (url, init) => {
+      fetchCalls++
+      return sttFetcher(captured, { text: '会议纪要完成' })(url, init)
+    },
+  })
+  assert.equal(fetchCalls, 1)
+  assert.equal(captured.init.body.get('model'), 'bigasr-auc')
+  assert.equal(captured.init.body.get('url'), audioUrl)
+  assert.equal(captured.init.body.get('audio_url'), audioUrl)
+  assert.equal(captured.init.body.has('file'), false)
+  assert.deepEqual(result, { mode: 'live', model: 'bigasr-auc', text: '会议纪要完成' })
+})

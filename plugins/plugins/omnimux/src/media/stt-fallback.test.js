@@ -236,3 +236,37 @@ test('STT cancellation during the Whisper retry preserves the aborted error', as
   }), { code: 'omnimux-aborted' })
   assert.equal(posts, 2)
 })
+
+test('wire primitive treats bigasr-auc as URL-first for both data URI fallback and public URLs', async () => {
+  let fallbackCalls = 0
+  const fallbackResult = await transcribeSpeechToTextRequest({
+    ...request,
+    audio: dataAudio,
+    route: { modelId: 'bigasr-auc', baseUrl: 'https://api.omnimux.ai/v1' },
+    fetcher: async (_url, init) => {
+      fallbackCalls++
+      await assertUpload(init.body)
+      return new Response(srt)
+    },
+  })
+  assert.equal(fallbackCalls, 1)
+  assert.equal(fallbackResult.model, 'whisper-1')
+
+  const captured = {}
+  const publicResult = await transcribeSpeechToTextRequest({
+    ...request,
+    audio: audioUrl,
+    route: { modelId: 'bigasr-auc', baseUrl: 'https://api.omnimux.ai/v1' },
+    fetcher: async (url, init) => {
+      captured.url = String(url)
+      captured.form = init.body
+      return new Response(srt)
+    },
+  })
+  assert.equal(captured.url, endpoint)
+  assert.equal(captured.form.get('model'), 'bigasr-auc')
+  assert.equal(captured.form.get('url'), audioUrl)
+  assert.equal(captured.form.get('audio_url'), audioUrl)
+  assert.equal(captured.form.has('file'), false)
+  assert.deepEqual(publicResult, { mode: 'live', model: 'bigasr-auc', text: srt })
+})

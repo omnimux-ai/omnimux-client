@@ -8,8 +8,15 @@ export const DEFAULT_PROFILE_PAYLOADS = Object.freeze({
     unknownFieldPolicy: 'reject',
   }),
   imageGenerate: Object.freeze({
-    logicalFields: Object.freeze(['prompt', 'image', 'images', 'references', 'duration', 'aspectRatio', 'resolution', 'quality', 'n', 'watermark']),
-    vendorFields: Object.freeze(['prompt', 'image', 'images', 'image_urls', 'references', 'duration', 'metadata', 'size', 'aspect_ratio', 'resolution', 'quality', 'n', 'watermark']),
+    logicalFields: Object.freeze([
+      'prompt', 'image', 'images', 'references', 'duration', 'aspectRatio', 'resolution', 'size',
+      'quality', 'n', 'watermark', 'version', 'complexity', 'background', 'outputFormat', 'seed',
+    ]),
+    vendorFields: Object.freeze([
+      'prompt', 'image', 'images', 'image_urls', 'references', 'duration', 'metadata', 'size',
+      'aspect_ratio', 'resolution', 'quality', 'n', 'watermark', 'version', 'complexity',
+      'background', 'output_format', 'seed',
+    ]),
     unknownFieldPolicy: 'reject',
   }),
   videoGenerate: Object.freeze({
