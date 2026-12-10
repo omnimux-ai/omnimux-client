@@ -1,9 +1,10 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Badge, Button, createPortalSafe } from 'dsh-ui-kit'
-import { IconPaperPlaneOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Badge, Button, ComposerCard, createPortalSafe } from 'dsh-ui-kit'
 import { BotAvatar } from './avatar-art.jsx'
 
 const ADDRESS_BEFORE_RE = /[a-z0-9_./]/i
+const COMPOSER_TEXT_MIN_HEIGHT_PX = 36
+const COMPOSER_TEXT_MAX_HEIGHT_PX = 336
 
 function findActiveMention(value, cursorPos, members = [], allLabel = '所有人') {
   if (typeof value !== 'string' || typeof cursorPos !== 'number' || cursorPos <= 0) return null
@@ -31,25 +32,49 @@ function computeMentionPopoverPos(anchorEl) {
   const rawLeft = rect.left > 0 ? rect.left : 16
   const left = Math.max(8, Math.min(rawLeft, vw - width - 8))
   const estHeight = 220
-  const aboveTop = rect.top - estHeight - 6
-  const top = aboveTop >= 8 ? aboveTop : Math.max(8, Math.min((rect.bottom > 0 ? rect.bottom : 100) + 6, vh - estHeight - 8))
+  const aboveTop = rect.top - estHeight - 8
+  const top = aboveTop >= 8 ? aboveTop : Math.max(8, Math.min((rect.bottom > 0 ? rect.bottom : 100) + 8, vh - estHeight - 8))
   return { top, left, width }
+}
+
+function syncTextareaHeight(el) {
+  if (!el) return
+  el.style.height = 'auto'
+  const scrollHeight = el.scrollHeight
+  if (scrollHeight > 0) {
+    const nextHeight = `${Math.max(COMPOSER_TEXT_MIN_HEIGHT_PX, Math.min(scrollHeight, COMPOSER_TEXT_MAX_HEIGHT_PX))}px`
+    const nextOverflow = scrollHeight > COMPOSER_TEXT_MAX_HEIGHT_PX ? 'auto' : 'hidden'
+    if (el.style.height !== nextHeight) {
+      el.style.height = nextHeight
+    }
+    if (el.style.overflowY !== nextOverflow) {
+      el.style.overflowY = nextOverflow
+    }
+  } else {
+    el.style.height = ''
+    el.style.overflowY = ''
+  }
 }
 
 export function MentionInput({
   value,
   onChange,
   onSend,
+  onStop,
   members = [],
-  recipientName = '',
+  recipientName: _recipientName = '',
   disabled = false,
   sending = false,
+  stopping = false,
+  stopDisabled = false,
+  running = false,
   readOnly = false,
   placeholder,
   t,
 }) {
   const inputId = useId()
   const listboxId = useId()
+  const cardRef = useRef(null)
   const textareaRef = useRef(null)
   const popoverRef = useRef(null)
   const [cursorPos, setCursorPos] = useState(0)
@@ -94,13 +119,53 @@ export function MentionInput({
     ? Math.min(Math.max(0, highlightIndex), filteredCandidates.length - 1)
     : 0
 
+  useLayoutEffect(() => {
+    syncTextareaHeight(textareaRef.current)
+  }, [value])
+
+  useEffect(() => {
+    const cardEl = cardRef.current
+    const textareaEl = textareaRef.current
+    if (!cardEl || !textareaEl || typeof ResizeObserver !== 'function') return undefined
+    let lastWidth = -1
+    let rafId = null
+    const ro = new ResizeObserver(entries => {
+      const entry = entries[0]
+      const width = Math.round(entry?.contentRect?.width ?? cardEl.getBoundingClientRect?.().width ?? 0)
+      if (width <= 0 || width === lastWidth) return
+      lastWidth = width
+      if (typeof requestAnimationFrame === 'function') {
+        if (rafId !== null) cancelAnimationFrame(rafId)
+        rafId = requestAnimationFrame(() => {
+          rafId = null
+          syncTextareaHeight(textareaRef.current)
+        })
+      } else {
+        syncTextareaHeight(textareaRef.current)
+      }
+    })
+    ro.observe(cardEl)
+    return () => {
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId)
+      }
+      ro.disconnect()
+    }
+  }, [])
+
   useEffect(() => {
     if (!pickerOpen) return
-    const updatePos = () => setPopoverPos(computeMentionPopoverPos(textareaRef.current))
+    const updatePos = () => setPopoverPos(computeMentionPopoverPos(cardRef.current ?? textareaRef.current))
     updatePos()
     const onPointerDown = event => {
       const target = event.target
-      if (popoverRef.current?.contains(target) || textareaRef.current?.contains(target)) return
+      if (
+        popoverRef.current?.contains(target)
+        || cardRef.current?.contains(target)
+        || textareaRef.current?.contains(target)
+      ) {
+        return
+      }
       if (activeMention) setDismissedAt(activeMention.start)
     }
     window.addEventListener('resize', updatePos)
@@ -138,7 +203,7 @@ export function MentionInput({
   }
 
   function handleTriggerMentionButton() {
-    if (disabled || readOnly) return
+    if (disabled || readOnly || sending) return
     const el = textareaRef.current
     const base = typeof value === 'string' ? value : ''
     const pos = typeof el?.selectionStart === 'number' ? el.selectionStart : base.length
@@ -150,7 +215,7 @@ export function MentionInput({
     setDismissedAt(null)
     setHighlightIndex(0)
     setCursorPos(nextPos)
-    setPopoverPos(computeMentionPopoverPos(el))
+    setPopoverPos(computeMentionPopoverPos(cardRef.current ?? el))
     queueMicrotask(() => {
       if (!textareaRef.current) return
       textareaRef.current.focus()
@@ -159,7 +224,7 @@ export function MentionInput({
   }
 
   function handleSendClick() {
-    if (disabled || readOnly || sending) return
+    if (disabled || readOnly || sending || stopping) return
     if (!String(value ?? '').trim()) return
     onSend?.()
   }
@@ -193,6 +258,15 @@ export function MentionInput({
     }
   }
 
+  const hasDraft = Boolean(String(value ?? '').trim())
+  const busyStopping = Boolean(stopping)
+  const primaryStops = Boolean(running && !hasDraft && !sending && !busyStopping && !readOnly && !disabled && onStop)
+  const primaryMode = (sending || busyStopping) ? 'sending' : (primaryStops ? 'stop' : 'send')
+  const primaryLabel = (primaryStops || busyStopping) ? t('stopAll') : t('sendMessage')
+  const primaryDisabled = primaryMode === 'sending'
+    ? true
+    : (primaryStops ? Boolean(disabled || readOnly || stopDisabled) : Boolean(disabled || readOnly || !hasDraft))
+
   const popoverStyle = {
     '--omnimux-bots-popover-top': `${popoverPos.top}px`,
     '--omnimux-bots-popover-left': `${popoverPos.left}px`,
@@ -200,57 +274,59 @@ export function MentionInput({
   }
 
   return <div className="omx-room-composer">
-    <label className="omx-sr-only" htmlFor={inputId}>{placeholder || t('groupInputPlaceholder')}</label>
-    <textarea
-      ref={textareaRef}
-      id={inputId}
-      className="omx-room-textarea"
-      rows={2}
-      value={value}
-      disabled={disabled || readOnly}
-      placeholder={placeholder || t('groupInputPlaceholder')}
-      aria-autocomplete="list"
-      aria-expanded={pickerOpen}
-      aria-controls={pickerOpen ? listboxId : undefined}
-      onChange={event => {
-        const nextVal = event.target.value
-        const nextCursor = typeof event.target.selectionStart === 'number' ? event.target.selectionStart : nextVal.length
-        setDismissedAt(null)
-        setHighlightIndex(0)
-        setCursorPos(nextCursor)
-        onChange(nextVal)
+    <ComposerCard
+      cardRef={cardRef}
+      toolbarClassName="omx-room-compose-actions"
+      onFocusRequest={() => {
+        if (!disabled && !readOnly) textareaRef.current?.focus()
       }}
-      onClick={event => syncCursorFromEl(event.target)}
-      onKeyUp={event => {
-        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Escape') {
-          syncCursorFromEl(event.target)
-        }
-      }}
-      onKeyDown={handleKeyDown}
-    />
-    <div className="omx-room-compose-bar">
-      <span className="omx-room-recipient">{recipientName}</span>
-      <div className="omx-room-compose-actions">
+      leadingTools={
         <Button
-          size="xs"
+          size="sm"
           variant="ghost"
+          className="omx-room-mention-trigger"
           disabled={disabled || readOnly || sending}
           onClick={handleTriggerMentionButton}
         >
           {t('mentionButton')}
         </Button>
-        <Button
-          size="sm"
-          variant="primary"
-          leadingIcon={<IconPaperPlaneOutlineRegular size={13} />}
-          disabled={disabled || readOnly || sending || !String(value ?? '').trim()}
-          loading={sending}
-          onClick={handleSendClick}
-        >
-          {t('sendMessage')}
-        </Button>
-      </div>
-    </div>
+      }
+      primaryAction={{
+        mode: primaryMode,
+        label: primaryLabel,
+        disabled: primaryDisabled,
+        onClick: primaryStops ? () => onStop?.() : handleSendClick,
+      }}
+    >
+      <label className="omx-sr-only" htmlFor={inputId}>{placeholder || t('groupInputPlaceholder')}</label>
+      <textarea
+        ref={textareaRef}
+        id={inputId}
+        className="omx-room-textarea"
+        rows={1}
+        value={value}
+        disabled={disabled || readOnly}
+        placeholder={placeholder || t('groupInputPlaceholder')}
+        aria-autocomplete="list"
+        aria-expanded={pickerOpen}
+        aria-controls={pickerOpen ? listboxId : undefined}
+        onChange={event => {
+          const nextVal = event.target.value
+          const nextCursor = typeof event.target.selectionStart === 'number' ? event.target.selectionStart : nextVal.length
+          setDismissedAt(null)
+          setHighlightIndex(0)
+          setCursorPos(nextCursor)
+          onChange(nextVal)
+        }}
+        onClick={event => syncCursorFromEl(event.target)}
+        onKeyUp={event => {
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Escape') {
+            syncCursorFromEl(event.target)
+          }
+        }}
+        onKeyDown={handleKeyDown}
+      />
+    </ComposerCard>
 
     {pickerOpen && createPortalSafe(
       <div

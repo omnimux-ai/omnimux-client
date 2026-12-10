@@ -7,7 +7,9 @@ import fc from 'fast-check'
 import { fileURLToPath } from 'node:url'
 import * as esbuild from 'esbuild'
 import { JSDOM } from 'jsdom'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { BOTS_ROOM_EVENT } from '../protocol.js'
+import { runStyleDomProbe } from '../../../../scripts/test-fixtures/style-dom-probe.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(here, '../../../..')
@@ -1438,4 +1440,378 @@ test('Wave 1: GroupChatView renders [PASS] and [Stopped] as quiet inline event r
   assert.equal(stage.textContent.includes('[PASS]'), false)
   assert.equal(stage.textContent.includes('[Stopped]'), false)
   assert.equal(stage.querySelectorAll('li.omx-room-msg').length, 1)
+})
+
+test('MentionInput adopts ComposerCard shell, card focus, Send/Sending/Stop state transitions, and drops redundant recipient label', async t => {
+  let resolveSend
+  let nextSnapshotPatch = null
+  const h = mountM3Harness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        { id: 'bot-main', name: '主编', role: 'Lead', color: 'blue', sessionId: 's-main', workDir: '/p' },
+        { id: 'bot-visual', name: '视觉导演', role: 'Visual', color: 'green', sessionId: 's-visual', workDir: '/p' },
+      ],
+      rooms: [
+        { id: 'room-1', name: '社媒运营团队', members: ['bot-main', 'bot-visual'], mode: 'admin' },
+      ],
+      roomRows: [
+        { id: 'room-1', name: '社媒运营团队', memberCount: 2, members: ['bot-main', 'bot-visual'], seq: 0, activeSpeakers: [] },
+      ],
+      approvals: [],
+      pausedWorks: [],
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-main', 's-visual'],
+      blockedSessionIds: [],
+      readOnly: false,
+    },
+    routeHandler: ({ method, path, snapshot }) => {
+      if (method === 'GET' && path === '/omnimux/bots' && nextSnapshotPatch) {
+        const merged = { ...snapshot, ...nextSnapshotPatch }
+        nextSnapshotPatch = null
+        return { snapshot: merged, json: { ok: true, snapshot: merged } }
+      }
+      if (method === 'POST' && path === '/omnimux/bots/groups/room-1/post') {
+        return new Promise(resolve => { resolveSend = resolve })
+      }
+      return undefined
+    },
+  })
+
+  await h.client.refresh()
+  h.client.setActiveRoomId('room-1')
+
+  function StageApp() {
+    const snap = h.React.useSyncExternalStore(h.client.subscribe, h.client.getSnapshot)
+    return h.React.createElement(h.ui.GroupChatView, {
+      t: h.translate,
+      useBots: sel => sel(snap),
+      hooks: { bots: h.client, panelInfo: h.panelBridge },
+      botsClient: h.client,
+      readCatalogs: h.client.readCatalogs,
+      closeRoom: h.closeRoom,
+    })
+  }
+  await h.act(async () => { h.root.render(h.React.createElement(StageApp)) })
+  await h.flush()
+
+  const stage = h.container.querySelector('.omx-room-stage')
+  const card = stage.querySelector('[data-dsh-ui-kit-composer-card]')
+  assert.ok(card, 'Expected shared ComposerCard marker')
+  assert.equal(stage.querySelector('[data-composer-card]'), null, 'Must not collide with host [data-composer-card]')
+  assert.equal(stage.querySelector('.omx-room-recipient'), null, 'Redundant bottom recipient label must be removed')
+
+  const textarea = stage.querySelector('textarea.omx-room-textarea')
+  const actionButtons = [...stage.querySelectorAll('.omx-room-compose-actions button')]
+  const mentionBtn = actionButtons[0]
+  const primaryBtn = stage.querySelector('.omx-room-compose-actions [data-composer-action]')
+  assert.ok(mentionBtn && mentionBtn.textContent.trim() === '@ 成员')
+  assert.ok(primaryBtn && primaryBtn === actionButtons.at(-1))
+
+  // Clicking empty card chrome delegates focus to textarea
+  let focusCalls = 0
+  textarea.focus = () => { focusCalls += 1 }
+  await h.act(async () => {
+    card.dispatchEvent(new h.dom.window.MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+  })
+  assert.equal(focusCalls, 1)
+
+  // 1. Idle + empty -> send disabled
+  assert.equal(primaryBtn.getAttribute('data-composer-action'), 'send')
+  assert.equal(primaryBtn.disabled, true)
+
+  // 2. Typing -> send enabled
+  await h.act(async () => { h.setValue(textarea, '先整理今日选题') })
+  assert.equal(primaryBtn.getAttribute('data-composer-action'), 'send')
+  assert.equal(primaryBtn.disabled, false)
+
+  // 3. Sending -> spinner sending mode, disabled + busy
+  await h.act(async () => { primaryBtn.click() })
+  assert.equal(primaryBtn.getAttribute('data-composer-action'), 'sending')
+  assert.equal(primaryBtn.getAttribute('data-sending'), 'true')
+  assert.equal(primaryBtn.disabled, true)
+
+  await h.act(async () => {
+    resolveSend({ json: { ok: true, result: { row: { seq: 1, ts: 1700000001000, from: 'user', fromName: 'User', text: '先整理今日选题', route: { kind: 'visible' } } } } })
+  })
+  await h.flush()
+
+  // 4. Running + empty draft -> Stop mode calling /stop
+  nextSnapshotPatch = {
+    revision: 2,
+    roomRows: [{
+      id: 'room-1',
+      name: '社媒运营团队',
+      memberCount: 2,
+      members: ['bot-main', 'bot-visual'],
+      seq: 1,
+      activeSpeakers: [{ botId: 'bot-visual', startedAt: 1700000002000 }],
+    }],
+  }
+  await h.act(async () => { await h.client.refresh() })
+  await h.flush()
+  assert.equal(primaryBtn.getAttribute('data-composer-action'), 'stop')
+  assert.equal(primaryBtn.getAttribute('aria-label'), '全部停止')
+  assert.equal(primaryBtn.disabled, false)
+
+  // 5. Typing while bots are active switches back to Send mode without clearing speaker state
+  await h.act(async () => { h.setValue(textarea, '补充一条约束') })
+  assert.equal(primaryBtn.getAttribute('data-composer-action'), 'send')
+  assert.equal(primaryBtn.getAttribute('aria-label'), '发送')
+
+  // Clearing back to empty while bots still speak switches back to Stop and triggers stopGroup on click
+  await h.act(async () => { h.setValue(textarea, '') })
+  assert.equal(primaryBtn.getAttribute('data-composer-action'), 'stop')
+  await h.act(async () => { primaryBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/groups/room-1/stop' && r.body?.botId === undefined))
+
+  // 6. readOnly disables all composer controls even while speakers active
+  nextSnapshotPatch = { revision: 3, readOnly: true }
+  await h.act(async () => { await h.client.refresh() })
+  await h.flush()
+  assert.equal(textarea.disabled, true)
+  assert.equal(mentionBtn.disabled, true)
+  assert.equal(primaryBtn.disabled, true)
+})
+
+test('real Chromium: ComposerCard layout, token surface, auto-grow reset, light/dark parity, and 390px narrow fit', async t => {
+  const React = require('react')
+  const kitLib = readFileSync(join(here, '../../../../packages/dsh-ui-kit/lib/index.js'), 'utf8')
+  const extractKitCss = name => {
+    const match = kitLib.match(new RegExp(`injectCss\\("${name.replace(/\./g, '\\.')}",\\s*("(?:[^"\\\\]|\\\\.)*")\\)`))
+    assert.ok(match, `Missing compiled CSS for ${name} in dsh-ui-kit/lib/index.js`)
+    return JSON.parse(match[1])
+  }
+  const stylesCss = readFileSync(join(here, 'styles.css'), 'utf8')
+  const composerCss = extractKitCss('ComposerCard.module.css')
+  const buttonCss = extractKitCss('Button.module.css')
+
+  const h = mountM3Harness(t)
+  const stageMarkup = renderToStaticMarkup(
+    React.createElement(
+      h.ui.MentionInput,
+      {
+        value: '',
+        onChange: () => {},
+        onSend: () => {},
+        onStop: () => {},
+        members: [
+          { id: 'bot-a', name: '策划编辑', role: '策划', color: 'blue' },
+          { id: 'bot-b', name: '视觉导演', role: '视觉', color: 'green' },
+        ],
+        disabled: false,
+        sending: false,
+        running: false,
+        readOnly: false,
+        placeholder: '输入消息，键入 @ 提及群成员…',
+        t: h.translate,
+      },
+    ),
+  )
+
+  const probeCss = `
+    :where(.probe-reset, .probe-reset *) {
+      box-sizing: content-box;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --dsw-radius-panel: 28px;
+      --dsw-radius-sm: 8px;
+      --dsw-radius-xs: 6px;
+      --dsw-elevation-stroke: 0 0 0 0.5px var(--dsw-elevation-stroke-color);
+      --dsw-elevation-soft: var(--dsw-elevation-stroke), 0 4px 16px 0 rgba(0, 0, 0, 0.08);
+      --dsw-elevation-prominent: var(--dsw-elevation-stroke), 0 8px 24px 0 rgba(0, 0, 0, 0.24);
+      background: var(--dsw-alias-bg-base);
+      color: var(--dsw-alias-label-primary);
+    }
+    body[data-theme="dark"] {
+      --dsw-alias-bg-base: rgb(21, 21, 23);
+      --dsw-alias-bg-layer-1: rgb(35, 35, 37);
+      --dsw-alias-bg-layer-2: rgb(44, 44, 46);
+      --dsw-specific-input-major: rgb(44, 44, 46);
+      --dsw-alias-border-l1: rgba(255, 255, 255, 0.06);
+      --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+      --dsw-alias-label-primary: rgb(249, 250, 251);
+      --dsw-alias-label-secondary: rgb(198, 202, 209);
+      --dsw-alias-label-tertiary: rgb(148, 154, 164);
+      --dsw-alias-label-caption: rgb(129, 133, 140);
+      --dsw-alias-label-on-color: rgb(255, 255, 255);
+      --dsw-alias-brand-primary: rgb(249, 250, 251);
+      --dsw-alias-button-info-fill: rgb(122, 170, 255);
+      --dsw-alias-button-info-hover: rgb(65, 118, 230);
+      --dsw-alias-state-business-primary: rgb(122, 170, 255);
+      --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+      --dsw-alias-bg-multi-select: rgb(52, 54, 60);
+    }
+    body[data-theme="light"] {
+      --dsw-alias-bg-base: rgb(255, 255, 255);
+      --dsw-alias-bg-layer-1: rgb(249, 250, 251);
+      --dsw-alias-bg-layer-2: rgb(255, 255, 255);
+      --dsw-specific-input-major: rgb(255, 255, 255);
+      --dsw-alias-border-l1: rgba(0, 0, 0, 0.06);
+      --dsw-alias-border-l2: rgba(0, 0, 0, 0.11);
+      --dsw-alias-label-primary: rgb(15, 17, 21);
+      --dsw-alias-label-secondary: rgb(74, 82, 94);
+      --dsw-alias-label-tertiary: rgb(118, 125, 136);
+      --dsw-alias-label-caption: rgb(154, 160, 168);
+      --dsw-alias-label-on-color: rgb(255, 255, 255);
+      --dsw-alias-brand-primary: rgb(15, 17, 21);
+      --dsw-alias-button-info-fill: rgb(65, 118, 230);
+      --dsw-alias-button-info-hover: rgb(122, 170, 255);
+      --dsw-alias-state-business-primary: rgb(65, 118, 230);
+      --dsw-alias-interactive-bg-hover: rgba(38, 49, 72, 0.06);
+      --dsw-alias-bg-multi-select: rgb(235, 241, 252);
+    }
+    .probe-stage[data-width="1440"] { width: 1440px; }
+    .probe-stage[data-width="390"] { width: 390px; }
+    ${composerCss}
+    ${buttonCss}
+    ${stylesCss}
+  `
+
+  const res = runStyleDomProbe({
+    name: 'group-composer-unified',
+    styles: probeCss,
+    viewportHeight: 900,
+    html: `
+      <div class="probe-reset probe-stage" id="probe-stage" data-theme="dark" data-width="1440">
+        <div class="omx-room-stage" style="height: 760px;">
+          <div class="omx-room-main">
+            <div class="omx-room-scroll">
+              <ol class="omx-room-messages" id="probe-msgs">
+                <li class="omx-room-msg"><div class="omx-room-msg-body">消息对齐基线</div></li>
+              </ol>
+            </div>
+            ${stageMarkup}
+          </div>
+        </div>
+      </div>
+      <div id="probe-popover" class="omx-mention-popover" role="listbox" style="display: grid;">
+        <div class="omx-mention-option" data-active="true">@策划编辑</div>
+      </div>
+    `,
+    measure: () => {
+      const stage = document.getElementById('probe-stage')
+      const composer = stage.querySelector('.omx-room-composer')
+      const card = stage.querySelector('[data-dsh-ui-kit-composer-card]')
+      const ta = stage.querySelector('textarea.omx-room-textarea')
+      const msgs = document.getElementById('probe-msgs')
+      const primary = stage.querySelector('[data-composer-action]')
+      const mentionBtn = stage.querySelector('.omx-room-mention-trigger')
+      const popover = document.getElementById('probe-popover')
+
+      function syncHeight() {
+        ta.style.height = 'auto'
+        const sh = ta.scrollHeight
+        ta.style.height = Math.max(36, Math.min(sh, 336)) + 'px'
+        ta.style.overflowY = sh > 336 ? 'auto' : 'hidden'
+      }
+
+      const roomMain = stage.querySelector('.omx-room-main')
+      const measureCase = (theme, widthAttr) => {
+        document.body.dataset.theme = theme
+        stage.dataset.theme = theme
+        stage.dataset.width = widthAttr
+        document.body.style.width = widthAttr + 'px'
+        syncHeight()
+        const cRect = card.getBoundingClientRect()
+        const mRect = msgs.getBoundingClientRect()
+        const tRect = ta.getBoundingClientRect()
+        const bRect = primary.getBoundingClientRect()
+        const lRect = mentionBtn.getBoundingClientRect()
+
+        // Position popover right above the card (matching computeMentionPopoverPos)
+        const vw = Number(widthAttr)
+        const popW = Math.min(320, Math.max(220, vw - 16))
+        const popLeft = Math.max(8, Math.min(cRect.left, vw - popW - 8))
+        popover.style.width = popW + 'px'
+        popover.style.left = popLeft + 'px'
+        const popH = popover.getBoundingClientRect().height || 44
+        popover.style.top = Math.max(8, cRect.top - popH - 8) + 'px'
+        const pRect = popover.getBoundingClientRect()
+
+        const csComposer = getComputedStyle(composer)
+        const csCard = getComputedStyle(card)
+        const csTa = getComputedStyle(ta)
+        const csPrimary = getComputedStyle(primary)
+        const csPop = getComputedStyle(popover)
+
+        return {
+          composerBorderTop: csComposer.borderTopWidth,
+          cardRadius: csCard.borderRadius,
+          cardBg: csCard.backgroundColor,
+          cardWidth: Math.round(cRect.width),
+          msgsWidth: Math.round(mRect.width),
+          cardRight: Math.round(cRect.right),
+          msgsRight: Math.round(mRect.right),
+          primaryWidth: Math.round(bRect.width),
+          primaryHeight: Math.round(bRect.height),
+          primaryRadius: parseFloat(csPrimary.borderRadius),
+          primaryRight: Math.round(bRect.right),
+          mentionLeft: Math.round(lRect.left),
+          taBorderTop: csTa.borderTopWidth,
+          taBg: csTa.backgroundColor,
+          taResize: csTa.resize,
+          taSingleHeight: Math.round(tRect.height),
+          popBg: csPop.backgroundColor,
+          popLeft: Math.round(pRect.left),
+          popRight: Math.round(pRect.right),
+          popBottom: Math.round(pRect.bottom),
+          cardTop: Math.round(cRect.top),
+          overflowX: (
+            stage.scrollWidth > vw
+            || roomMain.scrollWidth > vw
+            || composer.scrollWidth > vw
+            || Math.round(cRect.right) > vw
+            || Math.round(mRect.right) > vw
+          ),
+        }
+      }
+
+      const darkWide = measureCase('dark', '1440')
+      const lightWide = measureCase('light', '1440')
+      const darkNarrow = measureCase('dark', '390')
+
+      // Multiline auto-grow + reset check in dark 1440
+      document.body.dataset.theme = 'dark'
+      stage.dataset.theme = 'dark'
+      stage.dataset.width = '1440'
+      document.body.style.width = '1440px'
+      ta.value = '第1行\n第2行\n第3行\n第4行\n第5行'
+      syncHeight()
+      const multilineHeight = Math.round(ta.getBoundingClientRect().height)
+      ta.value = ''
+      syncHeight()
+      const resetHeight = Math.round(ta.getBoundingClientRect().height)
+
+      return { darkWide, lightWide, darkNarrow, multilineHeight, resetHeight }
+    },
+  })
+
+  for (const label of ['darkWide', 'lightWide', 'darkNarrow']) {
+    const m = res[label]
+    assert.equal(m.composerBorderTop, '0px', `${label}: composer top divider must be removed`)
+    assert.equal(m.cardRadius, '28px', `${label}: floating card must keep 28px radius`)
+    assert.notEqual(m.cardBg, 'rgba(0, 0, 0, 0)', `${label}: card surface must be non-transparent`)
+    assert.ok(Math.abs(m.cardWidth - m.msgsWidth) <= 1, `${label}: message column width (${m.msgsWidth}) must match card width (${m.cardWidth})`)
+    assert.equal(m.primaryWidth, 32, `${label}: primary button width must be 32px`)
+    assert.equal(m.primaryHeight, 32, `${label}: primary button height must be 32px`)
+    assert.ok(m.primaryRadius >= 16, `${label}: primary button must stay circular`)
+    assert.equal(m.taBorderTop, '0px', `${label}: textarea must be borderless`)
+    assert.equal(m.taBg, 'rgba(0, 0, 0, 0)', `${label}: textarea background must be transparent`)
+    assert.equal(m.taResize, 'none', `${label}: textarea resize handle must be disabled`)
+    assert.ok(m.taSingleHeight >= 36 && m.taSingleHeight < 60, `${label}: single-line floor out of range (${m.taSingleHeight}px)`)
+    assert.notEqual(m.popBg, 'rgba(0, 0, 0, 0)', `${label}: popover background must stay opaque`)
+    assert.ok(m.popBottom <= m.cardTop, `${label}: popover (${m.popBottom}) must sit cleanly above card (${m.cardTop})`)
+  }
+
+  assert.ok(res.darkWide.cardWidth <= 912, 'desktop composer card max-width must stay <= 912px')
+  assert.notEqual(res.darkWide.cardBg, res.lightWide.cardBg, 'dark and light composer surfaces must react to theme tokens')
+  assert.equal(res.darkNarrow.overflowX, false, '390px narrow viewport must not overflow horizontally')
+  assert.ok(res.darkNarrow.popLeft >= 0 && res.darkNarrow.popRight <= 390, '390px popover must remain inside viewport')
+  assert.ok(res.darkNarrow.mentionLeft >= 0 && res.darkNarrow.primaryRight <= 390, '390px card buttons must stay inside viewport')
+  assert.ok(res.multilineHeight > res.darkWide.taSingleHeight + 40, 'multiline draft must auto-grow textarea height')
+  assert.equal(res.resetHeight, res.darkWide.taSingleHeight, 'clearing draft must reset textarea back to single-line height')
 })

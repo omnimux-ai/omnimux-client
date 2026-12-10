@@ -1,6 +1,6 @@
 import { i as cssClass, n as injectCss, r as cx, t as IconSwap } from "./IconSwap-DwWlHmhh.js";
-import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 // src/social-card/archetype.ts
 const KNOWN_PLATFORMS = /* @__PURE__ */ new Set([
 	"x",

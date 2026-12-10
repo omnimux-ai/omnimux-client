@@ -1,5 +1,5 @@
 import { TooltipSide } from "@deepseek-ai/dsh-client-ui-primitives";
-import { ButtonHTMLAttributes, ComponentType, HTMLAttributes, InputHTMLAttributes, MouseEvent, ReactNode, ReactPortal, TableHTMLAttributes, TdHTMLAttributes, ThHTMLAttributes } from "react";
+import { ButtonHTMLAttributes, ComponentType, HTMLAttributes, InputHTMLAttributes, MouseEvent, ReactNode, ReactPortal, Ref, TableHTMLAttributes, TdHTMLAttributes, ThHTMLAttributes } from "react";
 interface CompatIconProps {
   size?: number | undefined;
   className?: string | undefined;
@@ -23,6 +23,8 @@ declare const IconRefreshOutline14: IconComponent;
 declare const IconRefreshOutline16: IconComponent;
 declare const IconRightUpOutline14: IconComponent;
 declare const IconSearchOutline16: IconComponent;
+declare const IconSendOutline16: IconComponent;
+declare const IconStopFill16: IconComponent;
 declare const IconTrashOutline16: IconComponent;
 /**
  * Unified OmniMux motion language (--omnimux-motion-* CSS custom properties).
@@ -43,6 +45,30 @@ declare const MOTION_VARS: {
 };
 declare const MOTION_TOKENS_CSS: string;
 declare function ensureMotionTokens(): void;
+type ComposerPrimaryActionMode = "send" | "stop" | "sending";
+interface ComposerPrimaryAction {
+  mode: ComposerPrimaryActionMode;
+  label: string;
+  disabled?: boolean | undefined;
+  onClick?: (() => void) | undefined;
+}
+interface ComposerCardProps {
+  cardRef?: Ref<HTMLDivElement> | undefined;
+  cardClassName?: string | undefined;
+  toolbarClassName?: string | undefined;
+  accessory?: ReactNode | undefined;
+  leadingTools?: ReactNode | undefined;
+  trailingTools?: ReactNode | undefined;
+  primaryAction: ComposerPrimaryAction;
+  onFocusRequest?: (() => void) | undefined;
+  children: ReactNode;
+}
+/**
+ * Floating elevated composer card aligned with the host conversation InputBar.
+ * Uses `data-dsh-ui-kit-composer-card` so host single-session density hooks
+ * targeting `[data-composer-card]` do not collide with custom plugin slots.
+ */
+declare function ComposerCard({ cardRef, cardClassName, toolbarClassName, accessory, leadingTools, trailingTools, primaryAction, onFocusRequest, children }: ComposerCardProps): import("react").JSX.Element;
 type ButtonVariant = "primary" | "secondary" | "ghost" | "outline" | "danger";
 type ButtonSize = "default" | "sm" | "xs";
 interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "type"> {
@@ -763,5 +789,5 @@ interface PresenceState {
  * keeping `mounted` solely for preserving DOM nodes during exit animation.
  */
 declare function usePresence(open: boolean, exitMs?: number): PresenceState;
-export { ActionRow, type ActionRowProps, AnimatedNumber, type AnimatedNumberProps, Badge, type BadgeProps, type BadgeShape, type BadgeSize, type BadgeVariant, Button, type ButtonProps, type ButtonSize, type ButtonVariant, CardGrid, type CardGridProps, type CellContext, type ColumnDef, type CompatIconProps, ConfirmModal, type ConfirmModalProps, CopyButton, type CopyButtonProps, type CopyState, DataTable, type DataTableProps, type DialogSize, Divider, type DividerProps, Drawer, type DrawerPlacement, DrawerPortal, type DrawerPortalProps, type DrawerProps, type DropdownOption, DropdownSelect, type DropdownSelectProps, EmptyState, type EmptyStateProps, FilterBar, type FilterBarProps, GenWaveCard, type GenWaveCardProps, type HeaderContext, IconButton, type IconButtonProps, IconCheckOutline16, IconChevronDownOutline14, IconChevronLeftOutline14, IconChevronUpOutline14, IconCloseFill14, IconCloseOutline16, IconCopyOutline16, IconDownloadOutline16, IconEditOutline16, IconEllipsisOutline16, IconLoadingOutline16, IconPaperclipOutline16, IconPlayOutline16, IconPlusOutline16, IconRefreshOutline14, IconRefreshOutline16, IconRightUpOutline14, IconSearchOutline16, IconSwap, type IconSwapProps, IconTrashOutline16, InputField, type InputFieldProps, MOTION_TOKENS_CSS, MOTION_VARS, type MediaAspectRatio, MediaCard, type MediaCardProps, type MediaCardVariant, ModalDialog, type ModalDialogProps, PageHeader, type PageHeaderProps, type PageHeaderTabItem, type PluginAccess, type PortalContainer, type PresencePhase, type PresenceState, SearchField, type SearchFieldHandle, type SearchFieldProps, SelectableTile, type SelectableTileProps, type SidebarCoordinatorApi, type SidebarEntryOptions, type SortDirection, type StageBox, StageContainer, type StageContainerProps, StageHeader, type StageHeaderProps, type StageHostSingleton, type StageStore, StatBar, type StatBarProps, type StatItem, Table, TableBody, type TableBodyProps, TableCell, type TableCellProps, TableHead, type TableHeadProps, TableHeader, type TableHeaderProps, type TableProps, TableRow, type TableRowProps, Tabs, type TabsProps, type TabsVariant, type TileSelectionMode, Toolbar, type ToolbarProps, type WorkbenchSidebarEntryOptions, type WorkbenchStageStoreOptions, copyToClipboard, createPortalSafe, createSidebarEntry, createStageStore, createWorkbenchSidebarEntry, createWorkbenchStageStore, ensureMotionTokens, focusFirstDescendant, getPrefersReducedMotion, resolvePortalContainer, trapFocus, usePrefersReducedMotion, usePresence };
+export { ActionRow, type ActionRowProps, AnimatedNumber, type AnimatedNumberProps, Badge, type BadgeProps, type BadgeShape, type BadgeSize, type BadgeVariant, Button, type ButtonProps, type ButtonSize, type ButtonVariant, CardGrid, type CardGridProps, type CellContext, type ColumnDef, type CompatIconProps, ComposerCard, type ComposerCardProps, type ComposerPrimaryAction, type ComposerPrimaryActionMode, ConfirmModal, type ConfirmModalProps, CopyButton, type CopyButtonProps, type CopyState, DataTable, type DataTableProps, type DialogSize, Divider, type DividerProps, Drawer, type DrawerPlacement, DrawerPortal, type DrawerPortalProps, type DrawerProps, type DropdownOption, DropdownSelect, type DropdownSelectProps, EmptyState, type EmptyStateProps, FilterBar, type FilterBarProps, GenWaveCard, type GenWaveCardProps, type HeaderContext, IconButton, type IconButtonProps, IconCheckOutline16, IconChevronDownOutline14, IconChevronLeftOutline14, IconChevronUpOutline14, IconCloseFill14, IconCloseOutline16, IconCopyOutline16, IconDownloadOutline16, IconEditOutline16, IconEllipsisOutline16, IconLoadingOutline16, IconPaperclipOutline16, IconPlayOutline16, IconPlusOutline16, IconRefreshOutline14, IconRefreshOutline16, IconRightUpOutline14, IconSearchOutline16, IconSendOutline16, IconStopFill16, IconSwap, type IconSwapProps, IconTrashOutline16, InputField, type InputFieldProps, MOTION_TOKENS_CSS, MOTION_VARS, type MediaAspectRatio, MediaCard, type MediaCardProps, type MediaCardVariant, ModalDialog, type ModalDialogProps, PageHeader, type PageHeaderProps, type PageHeaderTabItem, type PluginAccess, type PortalContainer, type PresencePhase, type PresenceState, SearchField, type SearchFieldHandle, type SearchFieldProps, SelectableTile, type SelectableTileProps, type SidebarCoordinatorApi, type SidebarEntryOptions, type SortDirection, type StageBox, StageContainer, type StageContainerProps, StageHeader, type StageHeaderProps, type StageHostSingleton, type StageStore, StatBar, type StatBarProps, type StatItem, Table, TableBody, type TableBodyProps, TableCell, type TableCellProps, TableHead, type TableHeadProps, TableHeader, type TableHeaderProps, type TableProps, TableRow, type TableRowProps, Tabs, type TabsProps, type TabsVariant, type TileSelectionMode, Toolbar, type ToolbarProps, type WorkbenchSidebarEntryOptions, type WorkbenchStageStoreOptions, copyToClipboard, createPortalSafe, createSidebarEntry, createStageStore, createWorkbenchSidebarEntry, createWorkbenchStageStore, ensureMotionTokens, focusFirstDescendant, getPrefersReducedMotion, resolvePortalContainer, trapFocus, usePrefersReducedMotion, usePresence };
 //# sourceMappingURL=index.d.ts.map

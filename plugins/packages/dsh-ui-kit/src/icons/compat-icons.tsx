@@ -66,4 +66,6 @@ export const IconRefreshOutline14 = resolve("IconRefreshOutline14", "IconRefresh
 export const IconRefreshOutline16 = resolve("IconRefreshOutline16", "IconRefreshOutlineRegular");
 export const IconRightUpOutline14 = resolve("IconRightUpOutline14", "IconRightUpOutlineRegular");
 export const IconSearchOutline16 = resolve("IconSearchOutline16", "IconSearchOutlineRegular");
+export const IconSendOutline16 = resolve("IconSendOutline16", "IconSendOutlineRegular");
+export const IconStopFill16 = resolve("IconStopFill16", "IconStopFillRegular");
 export const IconTrashOutline16 = resolve("IconTrashOutline16", "IconTrashOutlineRegular");

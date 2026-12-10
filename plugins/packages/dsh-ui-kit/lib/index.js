@@ -1,8 +1,8 @@
 import { i as cssClass, n as injectCss, r as cx, t as IconSwap } from "./IconSwap-DwWlHmhh.js";
 import * as primitives from "@deepseek-ai/dsh-client-ui-primitives";
 import { Modal, Tooltip } from "@deepseek-ai/dsh-client-ui-primitives";
-import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 // src/icons/compat-icons.tsx
 /** Renders nothing when neither generation provides the glyph. */
@@ -37,6 +37,8 @@ const IconRefreshOutline14 = resolve("IconRefreshOutline14", "IconRefreshOutline
 const IconRefreshOutline16 = resolve("IconRefreshOutline16", "IconRefreshOutlineRegular");
 const IconRightUpOutline14 = resolve("IconRightUpOutline14", "IconRightUpOutlineRegular");
 const IconSearchOutline16 = resolve("IconSearchOutline16", "IconSearchOutlineRegular");
+const IconSendOutline16 = resolve("IconSendOutline16", "IconSendOutlineRegular");
+const IconStopFill16 = resolve("IconStopFill16", "IconStopFillRegular");
 const IconTrashOutline16 = resolve("IconTrashOutline16", "IconTrashOutlineRegular");
 // src/motion/tokens.ts
 /**
@@ -84,6 +86,102 @@ function ensureMotionTokens() {
 	injectCss("omnimux-motion-tokens", MOTION_TOKENS_CSS);
 }
 ensureMotionTokens();
+// \0dsh-ui-kit-css:src/composer/ComposerCard.module.css.mjs
+injectCss("ComposerCard.module.css", ".dshUk-ComposerCard-card {\n  box-sizing: border-box;\n  position: relative;\n  display: flex;\n  flex-direction: column;\n  gap: 12px;\n  width: 100%;\n  max-width: var(--dsh-composer-card-max-width, min(100%, 912px));\n  min-width: 0;\n  padding-top: 8px;\n  border: 0;\n  --dsw-elevation-stroke-color: var(--dsw-alias-border-l2);\n  border-radius: var(--dsw-radius-panel, 28px);\n  background: var(--dsw-specific-input-major, var(--dsw-alias-bg-layer-2));\n  box-shadow: var(--dsw-elevation-soft, 0 0 0 0.5px var(--dsw-alias-border-l2));\n  font-size: var(--dsh-content-font-size, 14px);\n  line-height: calc(24px + var(--dsh-content-font-delta, 0px));\n  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);\n  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);\n}\n\n.dshUk-ComposerCard-accessory {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  padding: 2px 12px 0;\n  min-width: 0;\n}\n\n.dshUk-ComposerCard-scroll {\n  max-height: var(--dsh-composer-text-max-height, 336px);\n  overflow-y: auto;\n  margin-right: 4px;\n  min-width: 0;\n}\n\n/* Keep scrollbar thumb clear of the 28px rounded top corner */\n.dshUk-ComposerCard-scroll::-webkit-scrollbar-track {\n  margin-top: 8px;\n}\n\n.dshUk-ComposerCard-row {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n  padding: 4px 8px 8px;\n  min-width: 0;\n  container-type: inline-size;\n}\n\n.dshUk-ComposerCard-tools {\n  display: flex;\n  align-items: center;\n  gap: 12px;\n  min-width: 0;\n}\n\n.dshUk-ComposerCard-trailing {\n  display: flex;\n  align-items: center;\n  flex: none;\n  margin-left: auto;\n  gap: 12px;\n  min-width: 0;\n}\n\n@container (max-width: 560px) {\n  .dshUk-ComposerCard-tools,\n  .dshUk-ComposerCard-trailing {\n    gap: 8px;\n  }\n}\n\n.dshUk-ComposerCard-primary {\n  display: grid;\n  place-items: center;\n  flex: none;\n  width: 32px;\n  height: 32px;\n  padding: 0;\n  border: none;\n  border-radius: 999px;\n  background: var(--dsw-alias-button-info-fill);\n  color: var(--dsw-alias-label-on-color);\n  cursor: pointer;\n  transition:\n    background-color var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),\n    opacity var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));\n}\n\n.dshUk-ComposerCard-primary:focus {\n  outline: none;\n}\n\n.dshUk-ComposerCard-primary:focus-visible {\n  outline: 2px solid var(--dsw-alias-brand-primary);\n  outline-offset: 2px;\n}\n\n@media (hover: hover) {\n  .dshUk-ComposerCard-primary:hover:not(:disabled) {\n    background: var(--dsw-alias-button-info-hover);\n  }\n}\n\n.dshUk-ComposerCard-primary:disabled {\n  opacity: 0.4;\n  cursor: default;\n}\n\n.dshUk-ComposerCard-primary[data-sending=\"true\"]:disabled {\n  opacity: 1;\n  cursor: progress;\n}\n\n.dshUk-ComposerCard-icon {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 16px;\n  height: 16px;\n}\n\n.dshUk-ComposerCard-spinner {\n  animation: dshUkComposerSpin 800ms var(--omnimux-motion-ease-linear, linear) infinite;\n}\n\n.dshUk-ComposerCard-srOnly {\n  position: absolute;\n  width: 1px;\n  height: 1px;\n  padding: 0;\n  margin: -1px;\n  overflow: hidden;\n  clip: rect(0, 0, 0, 0);\n  white-space: nowrap;\n  border: 0;\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .dshUk-ComposerCard-primary {\n    transition: none;\n  }\n\n  .dshUk-ComposerCard-spinner {\n    animation-duration: 2400ms;\n  }\n}\n\n@keyframes dshUkComposerSpin {\n  to {\n    transform: rotate(360deg);\n  }\n}\n");
+var ComposerCard_module_css_default = {
+	"card": "dshUk-ComposerCard-card",
+	"accessory": "dshUk-ComposerCard-accessory",
+	"scroll": "dshUk-ComposerCard-scroll",
+	"row": "dshUk-ComposerCard-row",
+	"tools": "dshUk-ComposerCard-tools",
+	"trailing": "dshUk-ComposerCard-trailing",
+	"primary": "dshUk-ComposerCard-primary",
+	"icon": "dshUk-ComposerCard-icon",
+	"spinner": "dshUk-ComposerCard-spinner",
+	"srOnly": "dshUk-ComposerCard-srOnly"
+};
+// src/composer/ComposerCard.tsx
+const INTERACTIVE_TARGET_SELECTOR = "button, a, input, textarea, select, [role=\"button\"], [contenteditable=\"true\"]";
+function findTargetElement(target) {
+	if (!target || typeof target !== "object") return null;
+	const candidate = target;
+	if (typeof candidate.closest === "function") return candidate;
+	return candidate.parentElement ?? null;
+}
+const CLASSES = {
+	card: cssClass(ComposerCard_module_css_default.card, "card"),
+	accessory: cssClass(ComposerCard_module_css_default.accessory, "accessory"),
+	scroll: cssClass(ComposerCard_module_css_default.scroll, "scroll"),
+	row: cssClass(ComposerCard_module_css_default.row, "row"),
+	tools: cssClass(ComposerCard_module_css_default.tools, "tools"),
+	trailing: cssClass(ComposerCard_module_css_default.trailing, "trailing"),
+	primary: cssClass(ComposerCard_module_css_default.primary, "primary"),
+	icon: cssClass(ComposerCard_module_css_default.icon, "icon"),
+	spinner: cssClass(ComposerCard_module_css_default.spinner, "spinner"),
+	srOnly: cssClass(ComposerCard_module_css_default.srOnly, "srOnly")
+};
+/**
+* Floating elevated composer card aligned with the host conversation InputBar.
+* Uses `data-dsh-ui-kit-composer-card` so host single-session density hooks
+* targeting `[data-composer-card]` do not collide with custom plugin slots.
+*/
+function ComposerCard({ cardRef, cardClassName, toolbarClassName, accessory, leadingTools, trailingTools, primaryAction, onFocusRequest, children }) {
+	const isSending = primaryAction.mode === "sending";
+	const isStop = primaryAction.mode === "stop";
+	const isDisabled = Boolean(primaryAction.disabled) || isSending;
+	function handleCardMouseDown(event) {
+		if (!onFocusRequest) return;
+		if (findTargetElement(event.target)?.closest(INTERACTIVE_TARGET_SELECTOR)) return;
+		event.preventDefault();
+		onFocusRequest();
+	}
+	return /* @__PURE__ */ jsxs("div", {
+		ref: cardRef,
+		className: cx(CLASSES.card, cardClassName),
+		"data-dsh-ui-kit-composer-card": "",
+		onMouseDown: handleCardMouseDown,
+		children: [
+			accessory != null ? /* @__PURE__ */ jsx("div", {
+				className: CLASSES.accessory,
+				children: accessory
+			}) : null,
+			/* @__PURE__ */ jsx("div", {
+				className: CLASSES.scroll,
+				children
+			}),
+			/* @__PURE__ */ jsxs("div", {
+				className: cx(CLASSES.row, toolbarClassName),
+				children: [/* @__PURE__ */ jsx("div", {
+					className: CLASSES.tools,
+					children: leadingTools
+				}), /* @__PURE__ */ jsxs("div", {
+					className: CLASSES.trailing,
+					children: [trailingTools, /* @__PURE__ */ jsxs("button", {
+						type: "button",
+						className: CLASSES.primary,
+						"aria-label": primaryAction.label,
+						title: primaryAction.label,
+						"data-composer-action": primaryAction.mode,
+						"data-sending": isSending ? "true" : void 0,
+						"aria-busy": isSending || void 0,
+						disabled: isDisabled,
+						onClick: () => {
+							if (!isDisabled) primaryAction.onClick?.();
+						},
+						children: [/* @__PURE__ */ jsx("span", {
+							className: cx(CLASSES.icon, isSending && CLASSES.spinner),
+							"aria-hidden": "true",
+							children: isSending ? /* @__PURE__ */ jsx(IconLoadingOutline16, { size: 16 }) : isStop ? /* @__PURE__ */ jsx(IconStopFill16, { size: 14 }) : /* @__PURE__ */ jsx(IconSendOutline16, { size: 16 })
+						}), /* @__PURE__ */ jsx("span", {
+							className: CLASSES.srOnly,
+							children: primaryAction.label
+						})]
+					})]
+				})]
+			})
+		]
+	});
+}
 // \0dsh-ui-kit-css:src/button/Button.module.css.mjs
 injectCss("Button.module.css", ".dshUk-Button-button {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  flex-shrink: 0;\n  gap: 6px;\n  box-sizing: border-box;\n  margin: 0;\n  border: 1px solid transparent;\n  border-radius: 8px;\n  cursor: pointer;\n  font: inherit;\n  font-size: 13px;\n  font-weight: 500;\n  line-height: 18px;\n  letter-spacing: 0;\n  white-space: nowrap;\n  color: var(--dsw-alias-label-primary);\n  background: transparent;\n  padding: 0 12px;\n  height: 32px;\n  vertical-align: middle;\n  user-select: none;\n  transition:\n    background-color var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),\n    border-color var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),\n    color var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),\n    transform var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),\n    box-shadow var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),\n    opacity var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));\n}\n\n.dshUk-Button-button:focus {\n  outline: none;\n}\n\n.dshUk-Button-button:focus-visible {\n  outline: 2px solid var(--dsw-alias-brand-primary);\n  outline-offset: 2px;\n}\n\n.dshUk-Button-button:disabled,\n.dshUk-Button-button[aria-disabled=\"true\"] {\n  cursor: not-allowed;\n  opacity: 0.4;\n}\n\n.dshUk-Button-button[aria-busy=\"true\"] {\n  cursor: wait;\n  opacity: 0.72;\n}\n\n.dshUk-Button-button:active:not(:disabled):not([aria-disabled=\"true\"]) {\n  transform: scale(var(--omnimux-motion-press-scale, 0.96));\n}\n\n.dshUk-Button-staticScale:active:not(:disabled):not([aria-disabled=\"true\"]) {\n  transform: none;\n}\n\n.dshUk-Button-sm {\n  height: 28px;\n  padding: 0 10px;\n  border-radius: 6px;\n  font-size: 12px;\n  line-height: 16px;\n}\n\n.dshUk-Button-xs {\n  height: 24px;\n  padding: 0 8px;\n  border-radius: 6px;\n  font-size: 12px;\n  line-height: 16px;\n  gap: 4px;\n}\n\n.dshUk-Button-iconOnly {\n  padding: 0;\n  width: 32px;\n}\n\n.dshUk-Button-iconOnly.dshUk-Button-sm {\n  width: 28px;\n}\n\n.dshUk-Button-iconOnly.dshUk-Button-xs {\n  width: 24px;\n}\n\n.dshUk-Button-primary {\n  background: var(--dsw-alias-button-primary-fill);\n  color: var(--dsw-alias-label-primary-foreground);\n}\n\n.dshUk-Button-primary:hover:not(:disabled):not([aria-disabled=\"true\"]) {\n  background: var(--dsw-alias-button-primary-hover);\n}\n\n.dshUk-Button-secondary {\n  background: var(--dsw-alias-bg-layer-1);\n  border-color: var(--dsw-alias-border-l2);\n  color: var(--dsw-alias-label-primary);\n}\n\n.dshUk-Button-secondary:hover:not(:disabled):not([aria-disabled=\"true\"]) {\n  background: var(--dsw-alias-interactive-bg-hover);\n  border-color: var(--dsw-alias-border-l3);\n}\n\n.dshUk-Button-ghost {\n  background: transparent;\n  color: var(--dsw-alias-label-primary);\n}\n\n.dshUk-Button-ghost:hover:not(:disabled):not([aria-disabled=\"true\"]) {\n  background: var(--dsw-alias-interactive-bg-hover);\n}\n\n.dshUk-Button-ghost:active:not(:disabled):not([aria-disabled=\"true\"]) {\n  background: var(--dsw-alias-interactive-bg-active);\n}\n\n.dshUk-Button-outline {\n  background: transparent;\n  border-color: var(--dsw-alias-border-l2);\n  color: var(--dsw-alias-label-primary);\n}\n\n.dshUk-Button-outline:hover:not(:disabled):not([aria-disabled=\"true\"]) {\n  background: var(--dsw-alias-interactive-bg-hover);\n  border-color: var(--dsw-alias-border-l3);\n}\n\n.dshUk-Button-danger {\n  background: var(--dsw-alias-state-error-primary);\n  color: var(--dsw-alias-label-primary-foreground);\n}\n\n.dshUk-Button-danger:hover:not(:disabled):not([aria-disabled=\"true\"]) {\n  background: var(--dsw-alias-state-error-secondary);\n}\n\n.dshUk-Button-ghost[aria-pressed=\"true\"],\n.dshUk-Button-secondary[aria-pressed=\"true\"] {\n  background: var(--dsw-alias-button-ghost-active-fill);\n  box-shadow: inset 0 0 0 1px var(--dsw-alias-button-ghost-active-border);\n}\n\n/* Outline already owns a real 1px border. Keep pressed fill/border as\n * declarations — do not share the ghost/secondary inset box-shadow or the\n * pressed state would double-stroke. */\n.dshUk-Button-outline[aria-pressed=\"true\"] {\n  background: var(--dsw-alias-button-ghost-active-fill);\n  border-color: var(--dsw-alias-button-ghost-active-border);\n  color: var(--dsw-alias-label-primary);\n}\n\n/* Hover specificity defense: `.dshUk-Button-outline:hover` (and ghost/secondary hover)\n * would otherwise wash the pressed fill/border back to the idle hover tokens. */\n.dshUk-Button-ghost[aria-pressed=\"true\"]:hover:not(:disabled):not([aria-disabled=\"true\"]),\n.dshUk-Button-secondary[aria-pressed=\"true\"]:hover:not(:disabled):not([aria-disabled=\"true\"]),\n.dshUk-Button-outline[aria-pressed=\"true\"]:hover:not(:disabled):not([aria-disabled=\"true\"]) {\n  background: var(--dsw-alias-button-ghost-active-hover);\n}\n\n.dshUk-Button-outline[aria-pressed=\"true\"]:hover:not(:disabled):not([aria-disabled=\"true\"]) {\n  border-color: var(--dsw-alias-button-ghost-active-border);\n}\n\n.dshUk-Button-slot {\n  display: inline-flex;\n  width: 16px;\n  height: 16px;\n  align-items: center;\n  justify-content: center;\n  flex: none;\n}\n\n.dshUk-Button-xs .dshUk-Button-slot {\n  width: 14px;\n  height: 14px;\n}\n\n.dshUk-Button-spinner {\n  animation: dshUkSpin 0.7s linear infinite;\n}\n\n.dshUk-Button-label {\n  min-width: 0;\n}\n\n/* Composite buttons passing 2+ element children expect outer flex/grid\n * rules (`flex-direction`, `gap`, `justify-content`) to apply directly\n * to those children. Keep (0,1,0) specificity so existing `> span` rules\n * at (0,1,1)+ still win, and leave single-label buttons on the normal\n * min-width: 0 box for truncation and loading opacity. */\n.dshUk-Button-labelContents {\n  display: contents;\n}\n\n.dshUk-Button-loadingLabel {\n  opacity: 0.84;\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .dshUk-Button-button {\n    transition: none;\n  }\n\n  .dshUk-Button-button:active:not(:disabled):not([aria-disabled=\"true\"]) {\n    transform: none;\n  }\n\n  .dshUk-Button-spinner {\n    animation: dshUkPulseReduced 1.6s ease-in-out infinite;\n  }\n}\n\n@keyframes dshUkSpin {\n  from {\n    transform: rotate(0deg);\n  }\n  to {\n    transform: rotate(360deg);\n  }\n}\n\n@keyframes dshUkPulseReduced {\n  0%,\n  100% {\n    opacity: 1;\n  }\n  50% {\n    opacity: 0.42;\n  }\n}\n");
 var Button_module_css_default = {
@@ -3275,6 +3373,6 @@ function AnimatedNumber({ value, animate = false, durationMs = 180, format = def
 		children: format(display)
 	});
 }
-export { ActionRow, AnimatedNumber, Badge, Button, CardGrid, ConfirmModal, CopyButton, DataTable, Divider, Drawer, DrawerPortal, DropdownSelect, EmptyState, FilterBar, GenWaveCard, IconButton, IconCheckOutline16, IconChevronDownOutline14, IconChevronLeftOutline14, IconChevronUpOutline14, IconCloseFill14, IconCloseOutline16, IconCopyOutline16, IconDownloadOutline16, IconEditOutline16, IconEllipsisOutline16, IconLoadingOutline16, IconPaperclipOutline16, IconPlayOutline16, IconPlusOutline16, IconRefreshOutline14, IconRefreshOutline16, IconRightUpOutline14, IconSearchOutline16, IconSwap, IconTrashOutline16, InputField, MOTION_TOKENS_CSS, MOTION_VARS, MediaCard, ModalDialog, PageHeader, SearchField, SelectableTile, StageContainer, StageHeader, StatBar, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Tabs, Toolbar, copyToClipboard, createPortalSafe, createSidebarEntry, createStageStore, createWorkbenchSidebarEntry, createWorkbenchStageStore, ensureMotionTokens, focusFirstDescendant, getPrefersReducedMotion, resolvePortalContainer, trapFocus, usePrefersReducedMotion, usePresence };
+export { ActionRow, AnimatedNumber, Badge, Button, CardGrid, ComposerCard, ConfirmModal, CopyButton, DataTable, Divider, Drawer, DrawerPortal, DropdownSelect, EmptyState, FilterBar, GenWaveCard, IconButton, IconCheckOutline16, IconChevronDownOutline14, IconChevronLeftOutline14, IconChevronUpOutline14, IconCloseFill14, IconCloseOutline16, IconCopyOutline16, IconDownloadOutline16, IconEditOutline16, IconEllipsisOutline16, IconLoadingOutline16, IconPaperclipOutline16, IconPlayOutline16, IconPlusOutline16, IconRefreshOutline14, IconRefreshOutline16, IconRightUpOutline14, IconSearchOutline16, IconSendOutline16, IconStopFill16, IconSwap, IconTrashOutline16, InputField, MOTION_TOKENS_CSS, MOTION_VARS, MediaCard, ModalDialog, PageHeader, SearchField, SelectableTile, StageContainer, StageHeader, StatBar, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Tabs, Toolbar, copyToClipboard, createPortalSafe, createSidebarEntry, createStageStore, createWorkbenchSidebarEntry, createWorkbenchStageStore, ensureMotionTokens, focusFirstDescendant, getPrefersReducedMotion, resolvePortalContainer, trapFocus, usePrefersReducedMotion, usePresence };
 
 //# sourceMappingURL=index.js.map
