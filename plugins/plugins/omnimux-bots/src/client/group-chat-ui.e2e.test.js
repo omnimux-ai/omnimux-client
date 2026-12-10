@@ -1577,7 +1577,6 @@ test('MentionInput adopts ComposerCard shell, card focus, Send/Sending/Stop stat
 })
 
 test('real Chromium: ComposerCard layout, token surface, auto-grow reset, light/dark parity, and 390px narrow fit', async t => {
-  const React = require('react')
   const kitLib = readFileSync(join(here, '../../../../packages/dsh-ui-kit/lib/index.js'), 'utf8')
   const extractKitCss = name => {
     const match = kitLib.match(new RegExp(`injectCss\\("${name.replace(/\./g, '\\.')}",\\s*("(?:[^"\\\\]|\\\\.)*")\\)`))
@@ -1590,7 +1589,7 @@ test('real Chromium: ComposerCard layout, token surface, auto-grow reset, light/
 
   const h = mountM3Harness(t)
   const stageMarkup = renderToStaticMarkup(
-    React.createElement(
+    h.React.createElement(
       h.ui.MentionInput,
       {
         value: '',
@@ -1790,8 +1789,11 @@ test('real Chromium: ComposerCard layout, token surface, auto-grow reset, light/
     },
   })
 
-  for (const label of ['darkWide', 'lightWide', 'darkNarrow']) {
-    const m = res[label]
+  for (const [label, m] of [
+    ['darkWide', res.darkWide],
+    ['lightWide', res.lightWide],
+    ['darkNarrow', res.darkNarrow],
+  ]) {
     assert.equal(m.composerBorderTop, '0px', `${label}: composer top divider must be removed`)
     assert.equal(m.cardRadius, '28px', `${label}: floating card must keep 28px radius`)
     assert.notEqual(m.cardBg, 'rgba(0, 0, 0, 0)', `${label}: card surface must be non-transparent`)

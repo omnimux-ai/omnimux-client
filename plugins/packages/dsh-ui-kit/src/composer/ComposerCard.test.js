@@ -1,62 +1,18 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import * as esbuild from 'esbuild'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { loadBuiltComposerCard } from './composer-card-fixture.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '../..')
 const cssSource = readFileSync(join(here, 'ComposerCard.module.css'), 'utf8')
 const libJsPath = join(root, 'lib/index.js')
-const requireFromKit = createRequire(import.meta.url)
-
-async function loadBuiltComposerCard() {
-  const primitivesStubPlugin = {
-    name: 'stub-dsh-client-ui-primitives',
-    setup(build) {
-      build.onResolve({ filter: /^@deepseek-ai\/dsh-client-ui-primitives$/ }, () => ({
-        path: 'stub-primitives',
-        namespace: 'stub-primitives',
-      }))
-      build.onLoad({ filter: /.*/, namespace: 'stub-primitives' }, () => ({
-        contents: `
-          import { createElement } from 'react';
-          const Icon = (name) => ({ size = 16, className = '' }) =>
-            createElement('svg', { 'data-icon': name, width: size, height: size, className });
-          export const IconSendOutlineRegular = Icon('send');
-          export const IconStopFillRegular = Icon('stop');
-          export const IconLoadingOutlineRegular = Icon('loading');
-          export const Modal = ({ children }) => children ?? null;
-          export const Tooltip = ({ children }) => children ?? null;
-          export const Menu = { Root: ({ children }) => children ?? null };
-          export default {};
-        `,
-        loader: 'js',
-      }))
-    },
-  }
-
-  const result = await esbuild.build({
-    entryPoints: [libJsPath],
-    bundle: true,
-    platform: 'node',
-    format: 'cjs',
-    write: false,
-    external: ['react', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime'],
-    plugins: [primitivesStubPlugin],
-  })
-
-  const moduleObj = { exports: {} }
-  const loader = new Function('exports', 'require', 'module', result.outputFiles[0].text)
-  loader(moduleObj.exports, requireFromKit, moduleObj)
-  return moduleObj.exports.ComposerCard
-}
 
 describe('ComposerCard contract and behavior', () => {
   it('uses only allowlisted --dsw-* tokens with no raw colors or !important', () => {

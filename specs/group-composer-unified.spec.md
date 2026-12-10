@@ -25,6 +25,15 @@ Replace the legacy full-width boxed form composer in `GroupChatView` (`MentionIn
 - No synthetic file attachment (`+`) or skill triggers.
 - No changes to group backend payload schema (`groups.js`).
 
+## 假设
+- 宿主主题样式已向 `document.body` 注入 `--dsw-radius-panel`、`--dsw-specific-input-major`、`--dsw-elevation-soft`、`--dsw-alias-button-info-fill` 等允许清单中的 Token，且通过 `--dsh-*` 局部回退兼容离线/独立探测。
+- 现有桌面 E2E 与单元测试继续通过 `.omx-room-compose-actions` 内的 `@ 成员` 与末位主按钮（含 `.srOnly` 文本 `发送` / `Send` / `全部停止` / `Stop all`）完成交互定位。
+
+## 证伪方式
+- 若 `ComposerCard` 使用了未收录 `--dsw-*` Token 或与宿主 `[data-composer-card]` 冲突：`verify:dsw-tokens` 或 `ComposerCard.test.js` 将直接失败。
+- 若多行自增高、卡片聚焦、停止态切换或 390px 窄屏/暗亮双主题发生回归：`group-chat-ui.e2e.test.js`（JSDOM 状态机与 `runStyleDomProbe` 真实 Chromium 探针）将直接失败。
+- 若新增测试触发静态作者规范限制：`verify-test-standard-declarations.mjs` 与 `test-authoring-inspection.mjs` 将明确报错。
+
 ## Verification & Evidence
 - Interactive Before/After HTML demo: `ui-demo/group-composer-unified-demo.html`, verified via real Chromium (`ego-browser` isolated TaskSpace, finished cleanly) in Dark/Light `1440x900` and Narrow `390x844` across Idle, Multiline, `@` Popover, Sending, Active Stop, and Read-Only states.
 - Automated checks:
