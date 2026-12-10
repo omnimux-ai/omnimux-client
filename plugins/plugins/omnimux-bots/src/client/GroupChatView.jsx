@@ -717,10 +717,13 @@ export function GroupChatView({
         value={draft}
         onChange={setDraft}
         onSend={handleSend}
+        onStop={() => void runGuarded('stop:all', () => botsClient.stopGroup(room.id, {}))}
         members={memberBots}
-        recipientName={room.name}
         disabled={readOnly}
         sending={sending}
+        stopping={busyKey === 'stop:all'}
+        stopDisabled={busyKey !== undefined}
+        running={activeSpeakers.length > 0}
         readOnly={readOnly}
         placeholder={t('groupInputPlaceholder')}
         t={t}

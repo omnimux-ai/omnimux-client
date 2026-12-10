@@ -412,3 +412,24 @@ node --test src/kit-export.test.js
 ## 专家像素头像
 
 `dsh-ui-kit/pixel-avatar` 的 `generatePixelAvatarDataUrl(seed, { size })` 在浏览器和 Node 中按同一种子生成确定性 SVG data URL。输入框和专家市场使用同一实现，市场构建将它打包进 Host 的头像模块，使已安装的旧版 UI kit 仍可使用。
+
+### 15. 浮动输入卡（`ComposerCard`）
+
+对齐宿主对话输入框视觉与交互语义的可复用浮动输入卡容器：默认渲染 `--dsw-radius-panel`（`28px`）圆角卡片与无边框可滚动输入视口，右侧内置 `32px` 圆形主行动点按钮（支持 `"send"` / `"stop"` / `"sending"` 三态），点击卡片空白处自动聚焦输入区。根元素使用 `data-dsh-ui-kit-composer-card` 以避免与单会话压缩器样式勾连。
+
+```tsx
+import { ComposerCard } from 'dsh-ui-kit'
+
+<ComposerCard
+  leadingTools={mentionTrigger}
+  primaryAction={{
+    mode: running && !draft.trim() ? 'stop' : 'send',
+    label: running && !draft.trim() ? '全部停止' : '发送',
+    disabled: !running && !draft.trim(),
+    onClick: handlePrimary,
+  }}
+  onFocusRequest={() => textareaRef.current?.focus()}
+>
+  <textarea ref={textareaRef} value={draft} onChange={...} />
+</ComposerCard>
+```

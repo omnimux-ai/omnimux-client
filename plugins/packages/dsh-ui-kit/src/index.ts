@@ -17,9 +17,18 @@ export {
   IconRefreshOutline16,
   IconRightUpOutline14,
   IconSearchOutline16,
+  IconSendOutline16,
+  IconStopFill16,
   IconTrashOutline16,
 } from "./icons/compat-icons.tsx";
 export type { CompatIconProps } from "./icons/compat-icons.tsx";
+
+export { ComposerCard } from "./composer/ComposerCard.tsx";
+export type {
+  ComposerCardProps,
+  ComposerPrimaryAction,
+  ComposerPrimaryActionMode,
+} from "./composer/ComposerCard.tsx";
 
 export { Button, IconButton } from "./button/Button.tsx";
 export type { ButtonProps, ButtonSize, ButtonVariant, IconButtonProps } from "./button/Button.tsx";

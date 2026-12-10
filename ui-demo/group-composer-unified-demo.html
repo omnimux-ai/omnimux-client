@@ -1,0 +1,1150 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-mode="after" data-viewport="desktop">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Group Chat Composer Unification Demo (Option A)</title>
+<style>
+  :root {
+    --dsw-static-deepseek-400: rgb(122, 170, 255);
+    --dsw-static-deepseek-500: rgb(65, 118, 230);
+    --dsw-alias-bg-base: rgb(21, 21, 23);
+    --dsw-alias-bg-layer-1: rgb(35, 35, 37);
+    --dsw-alias-bg-layer-2: rgb(44, 44, 46);
+    --dsw-specific-input-major: rgb(44, 44, 46);
+    --dsw-specific-bubble: rgb(44, 44, 46);
+    --dsw-alias-border-l1: rgba(255, 255, 255, 0.06);
+    --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+    --dsw-alias-border-l3: rgba(255, 255, 255, 0.16);
+    --dsw-alias-label-primary: rgb(249, 250, 251);
+    --dsw-alias-label-secondary: rgb(198, 202, 209);
+    --dsw-alias-label-tertiary: rgb(148, 154, 164);
+    --dsw-alias-label-caption: rgb(129, 133, 140);
+    --dsw-alias-label-on-color: rgb(255, 255, 255);
+    --dsw-alias-brand-primary: rgb(249, 250, 251);
+    --dsw-alias-button-primary-fill: rgb(249, 250, 251);
+    --dsw-alias-label-primary-foreground: rgb(15, 17, 21);
+    --dsw-alias-button-info-fill: var(--dsw-static-deepseek-400);
+    --dsw-alias-button-info-hover: var(--dsw-static-deepseek-500);
+    --dsw-alias-state-business-primary: var(--dsw-static-deepseek-400);
+    --dsw-alias-state-business-tertiary: rgba(65, 118, 230, 0.22);
+    --dsw-alias-state-error-primary: rgb(242, 90, 90);
+    --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+    --dsw-alias-bg-multi-select: rgb(52, 54, 60);
+    --dsw-alias-scrollbar-bg-l2: rgb(92, 95, 102);
+    --dsw-alias-scrollbar-hover-l2: rgb(120, 124, 132);
+    --dsw-radius-xs: 6px;
+    --dsw-radius-sm: 8px;
+    --dsw-radius-panel: 28px;
+    --dsw-elevation-stroke-color: var(--dsw-alias-border-l2);
+    --dsw-elevation-stroke: 0 0 0 0.5px var(--dsw-elevation-stroke-color);
+    --dsw-elevation-soft: var(--dsw-elevation-stroke), 0 4px 16px 0 rgba(0, 0, 0, 0.12), 0 0 24px 0 rgba(0, 0, 0, 0.08);
+    --dsw-elevation-prominent: var(--dsw-elevation-stroke), 0 8px 24px 0 rgba(0, 0, 0, 0.36);
+    --dsh-composer-card-max-width: min(100%, 912px);
+    --dsh-composer-side-clearance: 16px;
+    --dsh-composer-text-max-height: 336px;
+    --dsh-content-font-size: 14px;
+    --dsh-content-font-delta: 0px;
+    --omnimux-motion-dur-press: 90ms;
+    --omnimux-motion-dur-fast: 140ms;
+    --omnimux-motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  html[data-theme="light"] {
+    --dsw-alias-bg-base: rgb(255, 255, 255);
+    --dsw-alias-bg-layer-1: rgb(249, 250, 251);
+    --dsw-alias-bg-layer-2: rgb(255, 255, 255);
+    --dsw-specific-input-major: rgb(255, 255, 255);
+    --dsw-specific-bubble: rgb(241, 245, 254);
+    --dsw-alias-border-l1: rgba(0, 0, 0, 0.06);
+    --dsw-alias-border-l2: rgba(0, 0, 0, 0.11);
+    --dsw-alias-border-l3: rgba(0, 0, 0, 0.16);
+    --dsw-alias-label-primary: rgb(15, 17, 21);
+    --dsw-alias-label-secondary: rgb(74, 82, 94);
+    --dsw-alias-label-tertiary: rgb(118, 125, 136);
+    --dsw-alias-label-caption: rgb(154, 160, 168);
+    --dsw-alias-label-on-color: rgb(255, 255, 255);
+    --dsw-alias-brand-primary: rgb(15, 17, 21);
+    --dsw-alias-button-primary-fill: rgb(15, 17, 21);
+    --dsw-alias-label-primary-foreground: rgb(255, 255, 255);
+    --dsw-alias-button-info-fill: var(--dsw-static-deepseek-500);
+    --dsw-alias-button-info-hover: var(--dsw-static-deepseek-400);
+    --dsw-alias-state-business-primary: var(--dsw-static-deepseek-500);
+    --dsw-alias-state-business-tertiary: rgb(232, 240, 254);
+    --dsw-alias-state-error-primary: rgb(220, 38, 38);
+    --dsw-alias-interactive-bg-hover: rgba(38, 49, 72, 0.06);
+    --dsw-alias-bg-multi-select: rgb(235, 241, 252);
+    --dsw-alias-scrollbar-bg-l2: rgb(206, 210, 216);
+    --dsw-alias-scrollbar-hover-l2: rgb(176, 181, 189);
+    --dsw-elevation-soft: var(--dsw-elevation-stroke), 0 4px 16px 0 rgba(0, 0, 0, 0.04), 0 0 24px 0 rgba(0, 0, 0, 0.03);
+    --dsw-elevation-prominent: var(--dsw-elevation-stroke), 0 8px 24px 0 rgba(15, 23, 42, 0.14);
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    min-height: 100vh;
+    background: var(--dsw-alias-bg-base);
+    color: var(--dsw-alias-label-primary);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", sans-serif;
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .demo-root {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 14px 16px 20px;
+    gap: 12px;
+  }
+
+  .demo-toolbar {
+    width: 100%;
+    max-width: 1120px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    border-radius: 12px;
+    background: var(--dsw-alias-bg-layer-1);
+    border: 1px solid var(--dsw-alias-border-l2);
+  }
+
+  .demo-title-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .demo-title {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--dsw-alias-label-primary);
+  }
+
+  .demo-sub {
+    margin: 0;
+    font-size: 12px;
+    color: var(--dsw-alias-label-secondary);
+  }
+
+  .demo-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .demo-seg {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    padding: 3px;
+    border-radius: 9px;
+    background: var(--dsw-alias-bg-base);
+    border: 1px solid var(--dsw-alias-border-l1);
+  }
+
+  .demo-btn {
+    border: 0;
+    border-radius: 7px;
+    padding: 5px 10px;
+    background: transparent;
+    color: var(--dsw-alias-label-secondary);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color var(--omnimux-motion-dur-press) var(--omnimux-motion-ease-out), color var(--omnimux-motion-dur-press) var(--omnimux-motion-ease-out);
+  }
+
+  .demo-btn:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+
+  .demo-btn[aria-pressed="true"] {
+    background: var(--dsw-alias-button-primary-fill);
+    color: var(--dsw-alias-label-primary-foreground);
+  }
+
+  .app-viewport {
+    width: 100%;
+    max-width: 1120px;
+    height: 700px;
+    border-radius: 14px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-base);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    transition: max-width 180ms ease;
+  }
+
+  html[data-viewport="narrow"] .demo-root {
+    padding: 8px;
+  }
+
+  html[data-viewport="narrow"] .app-viewport {
+    max-width: 374px;
+    height: 680px;
+  }
+
+  .omx-room-stage {
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--dsw-alias-bg-base);
+  }
+
+  .omx-room-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 12px 16px 10px;
+    border-bottom: 1px solid var(--dsw-alias-border-l1);
+    flex: none;
+  }
+
+  .omx-room-header-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .omx-room-title-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .omx-room-title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--dsw-alias-label-primary);
+  }
+
+  .omx-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 500;
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-secondary);
+    border: 1px solid var(--dsw-alias-border-l1);
+    white-space: nowrap;
+  }
+
+  .omx-badge[data-tone="brand"] {
+    background: var(--dsw-alias-state-business-tertiary);
+    color: var(--dsw-alias-state-business-primary);
+    border-color: transparent;
+  }
+
+  .omx-header-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .omx-stop-header-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 6px;
+    border: 0;
+    background: var(--dsw-alias-state-error-primary);
+    color: var(--dsw-alias-label-on-color);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .omx-stop-header-btn[hidden] {
+    display: none;
+  }
+
+  .omx-icon-btn {
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--dsw-alias-label-secondary);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+  }
+
+  .omx-room-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .omx-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    font-size: 12px;
+    background: var(--dsw-alias-bg-layer-1);
+    border: 1px solid var(--dsw-alias-border-l1);
+    color: var(--dsw-alias-label-primary);
+  }
+
+  .omx-chip[data-busy="true"] {
+    border-color: var(--dsw-alias-state-business-primary);
+    background: var(--dsw-alias-state-business-tertiary);
+  }
+
+  .omx-bot-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: rgb(52, 199, 89);
+    flex: none;
+  }
+
+  .omx-bot-dot[data-main="true"] {
+    background: rgb(245, 165, 36);
+  }
+
+  .omx-room-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 16px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 12px;
+  }
+
+  .omx-room-messages {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  html[data-mode="after"] .omx-room-messages {
+    max-width: var(--dsh-composer-card-max-width);
+    justify-self: center;
+  }
+
+  .omx-room-msg {
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--dsw-alias-bg-layer-1);
+    border: 1px solid var(--dsw-alias-border-l1);
+    display: grid;
+    gap: 6px;
+  }
+
+  .omx-room-msg[data-role="user"] {
+    background: var(--dsw-specific-bubble);
+    border-color: var(--dsw-alias-border-l2);
+  }
+
+  .omx-room-msg-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+  }
+
+  .omx-room-msg-author {
+    font-weight: 600;
+    color: var(--dsw-alias-label-primary);
+  }
+
+  .omx-room-msg-time {
+    font-size: 11px;
+    color: var(--dsw-alias-label-tertiary);
+  }
+
+  .omx-room-msg-body {
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--dsw-alias-label-primary);
+  }
+
+  .omx-mention-pill {
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: var(--dsw-alias-state-business-tertiary);
+    color: var(--dsw-alias-state-business-primary);
+    font-weight: 600;
+  }
+
+  /* BEFORE composer */
+  .composer-before {
+    display: none;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 10px 16px 14px;
+    border-top: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-base);
+    flex: none;
+  }
+
+  html[data-mode="before"] .composer-before {
+    display: grid;
+  }
+
+  html[data-mode="before"] .composer-after {
+    display: none;
+  }
+
+  .before-textarea {
+    width: 100%;
+    min-height: 60px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-specific-input-major);
+    color: var(--dsw-alias-label-primary);
+    font: inherit;
+    font-size: 13px;
+    resize: vertical;
+  }
+
+  .before-textarea::placeholder {
+    color: var(--dsw-alias-label-caption);
+  }
+
+  .before-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .before-recipient {
+    font-size: 12px;
+    color: var(--dsw-alias-label-secondary);
+  }
+
+  .before-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .before-mention-btn {
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 6px;
+    border: 0;
+    background: transparent;
+    color: var(--dsw-alias-label-primary);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .before-send-btn {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: 0;
+    background: var(--dsw-alias-button-primary-fill);
+    color: var(--dsw-alias-label-primary-foreground);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    opacity: 0.4;
+  }
+
+  /* AFTER unified ComposerCard */
+  .composer-after {
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    padding: 0 var(--dsh-composer-side-clearance) 12px;
+    background: var(--dsw-alias-bg-base);
+    flex: none;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .dsh-composer-card {
+    box-sizing: border-box;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 100%;
+    max-width: var(--dsh-composer-card-max-width);
+    min-width: 0;
+    padding-top: 8px;
+    border: 0;
+    --dsw-elevation-stroke-color: var(--dsw-alias-border-l2);
+    border-radius: var(--dsw-radius-panel);
+    background: var(--dsw-specific-input-major);
+    box-shadow: var(--dsw-elevation-soft);
+    font-size: var(--dsh-content-font-size);
+    line-height: calc(24px + var(--dsh-content-font-delta));
+  }
+
+  .dsh-composer-scroll {
+    max-height: var(--dsh-composer-text-max-height);
+    overflow-y: auto;
+    margin-right: 4px;
+    min-width: 0;
+  }
+
+  .omx-room-textarea {
+    box-sizing: border-box;
+    display: block;
+    width: 100%;
+    min-width: 0;
+    min-height: 36px;
+    max-height: var(--dsh-composer-text-max-height);
+    padding: 4px 8px 0 14px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--dsw-alias-label-primary);
+    caret-color: var(--dsw-alias-state-business-primary);
+    font: inherit;
+    font-size: inherit;
+    line-height: inherit;
+    resize: none;
+    outline: none;
+  }
+
+  .omx-room-textarea::placeholder {
+    color: var(--dsw-alias-label-caption);
+  }
+
+  .omx-room-textarea:disabled {
+    color: var(--dsw-alias-label-tertiary);
+    cursor: not-allowed;
+  }
+
+  .dsh-composer-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 4px 8px 8px;
+    min-width: 0;
+    container-type: inline-size;
+  }
+
+  .dsh-composer-tools {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .dsh-composer-trailing {
+    display: flex;
+    align-items: center;
+    flex: none;
+    margin-left: auto;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  @container (max-width: 560px) {
+    .dsh-composer-tools,
+    .dsh-composer-trailing {
+      gap: 8px;
+    }
+  }
+
+  .omx-room-mention-trigger {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 0;
+    background: transparent;
+    color: var(--dsw-alias-label-secondary);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color var(--omnimux-motion-dur-press) var(--omnimux-motion-ease-out), color var(--omnimux-motion-dur-press) var(--omnimux-motion-ease-out);
+  }
+
+  .omx-room-mention-trigger:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+
+  .omx-room-mention-trigger:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+
+  .dsh-composer-primary {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: none;
+    border-radius: 999px;
+    background: var(--dsw-alias-button-info-fill);
+    color: var(--dsw-alias-label-on-color);
+    cursor: pointer;
+    transition: background-color var(--omnimux-motion-dur-press) var(--omnimux-motion-ease-out), opacity var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out);
+  }
+
+  .dsh-composer-primary:hover:not(:disabled) {
+    background: var(--dsw-alias-button-info-hover);
+  }
+
+  .dsh-composer-primary:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+
+  .dsh-composer-primary[data-sending="true"]:disabled {
+    opacity: 1;
+    cursor: progress;
+  }
+
+  .dsh-composer-spinner {
+    animation: demo-spin 800ms linear infinite;
+  }
+
+  @keyframes demo-spin {
+    to { transform: rotate(360deg); }
+  }
+
+  .omx-mention-popover {
+    position: fixed;
+    z-index: 980;
+    width: 280px;
+    max-width: calc(100vw - 16px);
+    max-height: 220px;
+    overflow-y: auto;
+    padding: 6px;
+    display: grid;
+    gap: 2px;
+    background: var(--dsw-alias-bg-layer-2);
+    color: var(--dsw-alias-label-primary);
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: 10px;
+    box-shadow: var(--dsw-elevation-prominent);
+  }
+
+  .omx-mention-popover[hidden] {
+    display: none;
+  }
+
+  .omx-mention-option {
+    width: 100%;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--dsw-alias-label-primary);
+    font: inherit;
+    font-size: 13px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .omx-mention-option-main {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .omx-mention-option[data-active="true"] {
+    background: var(--dsw-alias-bg-multi-select);
+  }
+
+  @media (max-width: 480px) {
+    .composer-after {
+      padding: 0 8px 8px;
+    }
+  }
+
+  html[data-viewport="narrow"] .composer-after {
+    padding: 0 8px 8px;
+  }
+
+  .omx-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+</style>
+</head>
+<body>
+<div class="demo-root">
+  <div class="demo-toolbar">
+    <div class="demo-title-wrap">
+      <h1 class="demo-title">群聊输入栏统一外观与交互演示 (方案 A)</h1>
+      <p class="demo-sub">对比旧版框式表单与全新 dsh-ui-kit ComposerCard 浮动输入卡</p>
+    </div>
+    <div class="demo-controls">
+      <div class="demo-seg" role="group" aria-label="对比版本">
+        <button class="demo-btn" data-set-mode="before" aria-pressed="false">改版前</button>
+        <button class="demo-btn" data-set-mode="after" aria-pressed="true">改版后</button>
+      </div>
+      <div class="demo-seg" role="group" aria-label="主题">
+        <button class="demo-btn" data-set-theme="dark" aria-pressed="true">深色</button>
+        <button class="demo-btn" data-set-theme="light" aria-pressed="false">浅色</button>
+      </div>
+      <div class="demo-seg" role="group" aria-label="视口">
+        <button class="demo-btn" data-set-viewport="desktop" aria-pressed="true">桌面</button>
+        <button class="demo-btn" data-set-viewport="narrow" aria-pressed="false">窄屏 390</button>
+      </div>
+      <div class="demo-seg" role="group" aria-label="交互态">
+        <button class="demo-btn" data-set-preset="idle" aria-pressed="true">默认空</button>
+        <button class="demo-btn" data-set-preset="multiline" aria-pressed="false">多行增高</button>
+        <button class="demo-btn" data-set-preset="mention" aria-pressed="false">@ 菜单</button>
+        <button class="demo-btn" data-set-preset="sending" aria-pressed="false">发送中</button>
+        <button class="demo-btn" data-set-preset="stop" aria-pressed="false">发言停止态</button>
+        <button class="demo-btn" data-set-preset="readonly" aria-pressed="false">只读</button>
+      </div>
+    </div>
+  </div>
+
+  <main class="app-viewport">
+    <div class="omx-room-stage" data-panel-id="omnimux-bots:room">
+      <header class="omx-room-header">
+        <div class="omx-room-header-top">
+          <div class="omx-room-title-group">
+            <h2 class="omx-room-title">社媒运营团队</h2>
+            <span class="omx-badge">5 人</span>
+            <span class="omx-badge">管理员先答</span>
+            <span class="omx-badge" data-tone="brand">目标 首支成片定稿 1/4</span>
+          </div>
+          <div class="omx-header-actions">
+            <button id="header-stop-btn" class="omx-stop-header-btn" hidden>
+              <svg width="10" height="10" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><rect x="2" y="2" width="8" height="8" rx="1.5" /></svg>
+              <span>全部停止</span>
+            </button>
+            <button class="omx-icon-btn" aria-label="展开群聊详情" title="展开群聊详情">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2.5 5h11M2.5 11h11"/><circle cx="6" cy="5" r="1.5" fill="var(--dsw-alias-bg-base)"/><circle cx="10.5" cy="11" r="1.5" fill="var(--dsw-alias-bg-base)"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="omx-room-strip">
+          <span class="omx-chip"><span class="omx-bot-dot" data-main="true"></span>主 bot<span class="omx-badge" data-tone="brand">管</span></span>
+          <span class="omx-chip" id="speaker-chip"><span class="omx-bot-dot"></span>社媒研究员<span id="speaker-working" class="omx-badge" data-tone="brand" hidden>发言中</span></span>
+          <span class="omx-chip"><span class="omx-bot-dot"></span>社媒文案</span>
+          <span class="omx-chip"><span class="omx-bot-dot"></span>视觉制作</span>
+          <span class="omx-chip"><span class="omx-bot-dot"></span>发布审核</span>
+        </div>
+      </header>
+
+      <div class="omx-room-scroll">
+        <ol class="omx-room-messages" id="messages-list">
+          <li class="omx-room-msg" data-role="user">
+            <div class="omx-room-msg-head">
+              <strong class="omx-room-msg-author">我</strong>
+              <span class="omx-room-msg-time">18:45</span>
+            </div>
+            <div class="omx-room-msg-body"><span class="omx-mention-pill">@社媒研究员</span> 先拆解本周同品类高互动图文的结构模板，交付一版可执行选题清单。</div>
+          </li>
+          <li class="omx-room-msg" data-role="bot">
+            <div class="omx-room-msg-head">
+              <span class="omx-bot-dot"></span>
+              <strong class="omx-room-msg-author">社媒研究员</strong>
+              <span class="omx-room-msg-time">18:46</span>
+            </div>
+            <div class="omx-room-msg-body">已按开篇钩子、信息密度与评论引导三段拆解完样本，待命接收下一步文案与视觉衔接指令。</div>
+          </li>
+        </ol>
+      </div>
+
+      <!-- BEFORE: legacy full-width form composer -->
+      <div class="composer-before" aria-label="改版前输入栏">
+        <textarea class="before-textarea" rows="2" placeholder="输入消息，键入 @ 提及群成员…" id="before-textarea"></textarea>
+        <div class="before-bar">
+          <span class="before-recipient">社媒运营团队</span>
+          <div class="before-actions">
+            <button type="button" class="before-mention-btn">@ 成员</button>
+            <button type="button" class="before-send-btn" disabled>发送</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- AFTER: unified floating ComposerCard -->
+      <div class="composer-after">
+        <div class="dsh-composer-card" id="composer-card" data-dsh-ui-kit-composer-card="">
+          <div class="dsh-composer-scroll">
+            <label class="omx-sr-only" for="after-textarea">输入消息，键入 @ 提及群成员…</label>
+            <textarea
+              id="after-textarea"
+              class="omx-room-textarea"
+              rows="1"
+              placeholder="输入消息，键入 @ 提及群成员…"
+            ></textarea>
+          </div>
+          <div class="dsh-composer-row omx-room-compose-actions">
+            <div class="dsh-composer-tools">
+              <button type="button" id="mention-btn" class="omx-room-mention-trigger">@ 成员</button>
+            </div>
+            <div class="dsh-composer-trailing">
+              <button type="button" id="primary-btn" class="dsh-composer-primary" aria-label="发送" title="发送" data-composer-action="send" disabled>
+                <span id="primary-icon"></span>
+                <span class="omx-sr-only" id="primary-sr">发送</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div id="mention-popover" class="omx-mention-popover" role="listbox" aria-label="选择群成员" hidden></div>
+
+<script>
+(() => {
+  const MEMBERS = [
+    { id: '__all__', name: '所有人', role: '全员', isMain: false },
+    { id: 'bot-main', name: '主 bot', role: '主编', isMain: true },
+    { id: 'bot-research', name: '社媒研究员', role: '研究复盘', isMain: false },
+    { id: 'bot-copy', name: '社媒文案', role: '内容创作', isMain: false },
+    { id: 'bot-visual', name: '视觉制作', role: '视觉制作', isMain: false },
+    { id: 'bot-audit', name: '发布审核', role: '发布审核', isMain: false }
+  ];
+
+  const ICON_SEND = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V3.25"/><path d="M3.75 7.5L8 3.25L12.25 7.5"/></svg>';
+  const ICON_STOP = '<svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1.6"/></svg>';
+  const ICON_SPIN = '<svg class="dsh-composer-spinner" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M8 2a6 6 0 1 1-4.24 1.76"/></svg>';
+
+  const root = document.documentElement;
+  const card = document.getElementById('composer-card');
+  const textarea = document.getElementById('after-textarea');
+  const beforeTextarea = document.getElementById('before-textarea');
+  const mentionBtn = document.getElementById('mention-btn');
+  const primaryBtn = document.getElementById('primary-btn');
+  const primaryIcon = document.getElementById('primary-icon');
+  const primarySr = document.getElementById('primary-sr');
+  const popover = document.getElementById('mention-popover');
+  const headerStopBtn = document.getElementById('header-stop-btn');
+  const speakerChip = document.getElementById('speaker-chip');
+  const speakerWorking = document.getElementById('speaker-working');
+  const msgList = document.getElementById('messages-list');
+
+  const state = {
+    sending: false,
+    running: false,
+    readOnly: false,
+    mentionOpen: false,
+    activeIndex: 0
+  };
+
+  function syncTextareaHeight() {
+    textarea.style.height = 'auto';
+    const next = Math.max(36, Math.min(textarea.scrollHeight || 36, 336));
+    textarea.style.height = next + 'px';
+  }
+
+  function renderMentionPopover() {
+    if (!state.mentionOpen || root.dataset.mode === 'before' || state.readOnly) {
+      popover.hidden = true;
+      return;
+    }
+    popover.innerHTML = '';
+    MEMBERS.forEach((m, idx) => {
+      const opt = document.createElement('button');
+      opt.type = 'button';
+      opt.className = 'omx-mention-option';
+      opt.setAttribute('role', 'option');
+      opt.setAttribute('aria-selected', String(idx === state.activeIndex));
+      opt.dataset.active = String(idx === state.activeIndex);
+      const left = document.createElement('span');
+      left.className = 'omx-mention-option-main';
+      if (m.id !== '__all__') {
+        const dot = document.createElement('span');
+        dot.className = 'omx-bot-dot';
+        if (m.isMain) dot.dataset.main = 'true';
+        left.appendChild(dot);
+      }
+      const nameEl = document.createElement('span');
+      nameEl.textContent = '@' + m.name;
+      left.appendChild(nameEl);
+      const roleEl = document.createElement('span');
+      roleEl.className = 'omx-badge';
+      roleEl.textContent = m.role;
+      opt.append(left, roleEl);
+      opt.addEventListener('mousedown', (ev) => {
+        ev.preventDefault();
+        insertMember(m);
+      });
+      popover.appendChild(opt);
+    });
+    const rect = card.getBoundingClientRect();
+    const width = Math.min(300, Math.max(220, window.innerWidth - 16));
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+    popover.hidden = false;
+    popover.style.width = width + 'px';
+    popover.style.left = left + 'px';
+    const popRect = popover.getBoundingClientRect();
+    const top = Math.max(8, rect.top - popRect.height - 8);
+    popover.style.top = top + 'px';
+  }
+
+  function insertMember(member) {
+    const val = textarea.value;
+    const insert = '@' + member.name + ' ';
+    textarea.value = val.endsWith('@') ? val.slice(0, -1) + insert : val + (val && !val.endsWith(' ') ? ' ' : '') + insert;
+    state.mentionOpen = false;
+    renderAll();
+    textarea.focus();
+  }
+
+  function renderPrimary() {
+    const hasDraft = Boolean(textarea.value.trim());
+    const primaryStops = state.running && !hasDraft && !state.sending && !state.readOnly;
+    const mode = state.sending ? 'sending' : (primaryStops ? 'stop' : 'send');
+    const label = primaryStops ? '全部停止' : '发送';
+    primaryBtn.dataset.composerAction = mode;
+    if (mode === 'sending') primaryBtn.dataset.sending = 'true';
+    else delete primaryBtn.dataset.sending;
+    primaryBtn.disabled = mode === 'sending' || (primaryStops ? false : (state.readOnly || !hasDraft));
+    primaryBtn.setAttribute('aria-label', label);
+    primaryBtn.setAttribute('title', label);
+    primarySr.textContent = label;
+    primaryIcon.innerHTML = mode === 'sending' ? ICON_SPIN : (mode === 'stop' ? ICON_STOP : ICON_SEND);
+    headerStopBtn.hidden = !state.running;
+    speakerWorking.hidden = !state.running;
+    speakerChip.dataset.busy = state.running ? 'true' : 'false';
+    textarea.disabled = state.readOnly;
+    mentionBtn.disabled = state.readOnly || state.sending;
+  }
+
+  function renderAll() {
+    syncTextareaHeight();
+    renderPrimary();
+    renderMentionPopover();
+  }
+
+  card.addEventListener('mousedown', (event) => {
+    const target = event.target;
+    if (target.closest('button, a, input, textarea, select')) return;
+    if (state.readOnly) return;
+    event.preventDefault();
+    textarea.focus();
+  });
+
+  textarea.addEventListener('input', () => {
+    const pos = textarea.selectionStart ?? textarea.value.length;
+    const before = textarea.value.slice(0, pos);
+    if (/(?:^|\s)@[^\s]*$/.test(before)) {
+      state.mentionOpen = true;
+    } else if (state.mentionOpen && !before.includes('@')) {
+      state.mentionOpen = false;
+    }
+    renderAll();
+  });
+
+  textarea.addEventListener('keydown', (event) => {
+    if (state.mentionOpen) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        state.activeIndex = (state.activeIndex + 1) % MEMBERS.length;
+        renderMentionPopover();
+        return;
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        state.activeIndex = (state.activeIndex - 1 + MEMBERS.length) % MEMBERS.length;
+        renderMentionPopover();
+        return;
+      }
+      if (event.key === 'Enter' || event.key === 'Tab') {
+        event.preventDefault();
+        insertMember(MEMBERS[state.activeIndex]);
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        state.mentionOpen = false;
+        renderMentionPopover();
+        return;
+      }
+    }
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      if (!primaryBtn.disabled && primaryBtn.dataset.composerAction === 'send') primaryBtn.click();
+    }
+  });
+
+  mentionBtn.addEventListener('click', () => {
+    if (state.readOnly || state.sending) return;
+    if (!textarea.value.endsWith('@')) {
+      textarea.value = (textarea.value && !textarea.value.endsWith(' ') ? textarea.value + ' @' : textarea.value + '@');
+    }
+    state.mentionOpen = true;
+    state.activeIndex = 1;
+    renderAll();
+    textarea.focus();
+  });
+
+  primaryBtn.addEventListener('click', () => {
+    if (primaryBtn.dataset.composerAction === 'stop') {
+      state.running = false;
+      renderAll();
+      return;
+    }
+    const text = textarea.value.trim();
+    if (!text) return;
+    const li = document.createElement('li');
+    li.className = 'omx-room-msg';
+    li.dataset.role = 'user';
+    li.innerHTML = '<div class="omx-room-msg-head"><strong class="omx-room-msg-author">我</strong><span class="omx-room-msg-time">刚刚</span></div><div class="omx-room-msg-body"></div>';
+    li.querySelector('.omx-room-msg-body').textContent = text;
+    msgList.appendChild(li);
+    textarea.value = '';
+    beforeTextarea.value = '';
+    state.mentionOpen = false;
+    state.sending = true;
+    renderAll();
+    setTimeout(() => {
+      state.sending = false;
+      state.running = true;
+      renderAll();
+    }, 650);
+  });
+
+  headerStopBtn.addEventListener('click', () => {
+    state.running = false;
+    renderAll();
+  });
+
+  function setPressedGroup(selector, activeBtn) {
+    document.querySelectorAll(selector).forEach((btn) => btn.setAttribute('aria-pressed', String(btn === activeBtn)));
+  }
+
+  document.querySelectorAll('[data-set-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      root.dataset.mode = btn.dataset.setMode;
+      setPressedGroup('[data-set-mode]', btn);
+      renderAll();
+    });
+  });
+
+  document.querySelectorAll('[data-set-theme]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      root.dataset.theme = btn.dataset.setTheme;
+      setPressedGroup('[data-set-theme]', btn);
+      renderAll();
+    });
+  });
+
+  document.querySelectorAll('[data-set-viewport]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      root.dataset.viewport = btn.dataset.setViewport;
+      setPressedGroup('[data-set-viewport]', btn);
+      setTimeout(renderMentionPopover, 200);
+    });
+  });
+
+  function applyPreset(name) {
+    state.sending = false;
+    state.running = false;
+    state.readOnly = false;
+    state.mentionOpen = false;
+    state.activeIndex = 1;
+    if (name === 'idle') {
+      textarea.value = '';
+      beforeTextarea.value = '';
+    } else if (name === 'multiline') {
+      const copy = '@社媒文案 请基于刚才拆解的三段结构，补全以下三项输出：\n1. 开头前 3 秒情绪钩子两个版本\n2. 中段产品对比案例与真实数据支撑\n3. 文末引导收藏评论的轻互动句式';
+      textarea.value = copy;
+      beforeTextarea.value = copy;
+    } else if (name === 'mention') {
+      textarea.value = '@';
+      beforeTextarea.value = '@';
+      state.mentionOpen = true;
+      state.activeIndex = 2;
+    } else if (name === 'sending') {
+      textarea.value = '@视觉制作 按暖色系输出首图比例 3:4 与 16:9 两版草稿';
+      state.sending = true;
+    } else if (name === 'stop') {
+      textarea.value = '';
+      state.running = true;
+    } else if (name === 'readonly') {
+      textarea.value = '';
+      state.readOnly = true;
+    }
+    renderAll();
+  }
+
+  document.querySelectorAll('[data-set-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setPressedGroup('[data-set-preset]', btn);
+      applyPreset(btn.dataset.setPreset);
+    });
+  });
+
+  window.addEventListener('resize', renderMentionPopover);
+  document.addEventListener('pointerdown', (ev) => {
+    if (!state.mentionOpen) return;
+    if (popover.contains(ev.target) || card.contains(ev.target)) return;
+    if (ev.target.closest('[data-set-preset]')) return;
+    state.mentionOpen = false;
+    renderMentionPopover();
+  });
+
+  renderAll();
+})();
+</script>
+</body>
+</html>
