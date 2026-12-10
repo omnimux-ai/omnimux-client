@@ -190,19 +190,19 @@ function StageHarness() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <div id="stage-dark-desktop" className="agent-footer-e2e-stage" data-theme="dark" style={{ width: '1280px' }}>
         <div style={{ width: '640px' }}>
-          <AgentPanel t={t} scope={emptyScope} value={{}} busy={false} setBusy={noop} error="" setError={noop} notice="" setNotice={noop} active={true} showEmptyState={true} showInstallSummary={false} onVerified={noop} />
+          <AgentPanel t={t} scope={emptyScope} value={{}} busy={false} setBusy={noop} error="" setError={noop} notice="" setNotice={noop} active={true} showEmptyState={true} onVerified={noop} />
         </div>
       </div>
       <div id="stage-light-desktop" className="agent-footer-e2e-stage" data-theme="light" style={{ width: '1280px' }}>
         <div style={{ width: '640px' }}>
-          <AgentPanel t={t} scope={emptyScope} value={{}} busy={false} setBusy={noop} error="" setError={noop} notice="" setNotice={noop} active={true} showEmptyState={true} showInstallSummary={false} onVerified={noop} />
+          <AgentPanel t={t} scope={emptyScope} value={{}} busy={false} setBusy={noop} error="" setError={noop} notice="" setNotice={noop} active={true} showEmptyState={true} onVerified={noop} />
         </div>
       </div>
       <div id="stage-dark-narrow" className="agent-footer-e2e-stage" data-theme="dark" style={{ width: '375px' }}>
-        <AgentPanel t={t} scope={emptyScope} value={{}} busy={false} setBusy={noop} error="" setError={noop} notice="" setNotice={noop} active={true} showEmptyState={true} showInstallSummary={false} onVerified={noop} />
+        <AgentPanel t={t} scope={emptyScope} value={{}} busy={false} setBusy={noop} error="" setError={noop} notice="" setNotice={noop} active={true} showEmptyState={true} onVerified={noop} />
       </div>
       <div id="stage-light-narrow" className="agent-footer-e2e-stage" data-theme="light" style={{ width: '375px' }}>
-        <AgentPanel t={t} scope={emptyScope} value={{}} busy={false} setBusy={noop} error="" setError={noop} notice="" setNotice={noop} active={true} showEmptyState={true} showInstallSummary={false} onVerified={noop} />
+        <AgentPanel t={t} scope={emptyScope} value={{}} busy={false} setBusy={noop} error="" setError={noop} notice="" setNotice={noop} active={true} showEmptyState={true} onVerified={noop} />
       </div>
     </div>
   )

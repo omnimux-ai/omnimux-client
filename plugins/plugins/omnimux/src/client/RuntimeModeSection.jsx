@@ -11,7 +11,6 @@ import {
   agentModelSource,
   agentScanUrl,
   agentUpdatesUrl,
-  countInstalledAgents,
   hasAgentChatSetup,
   isAgentSelectable,
   resolveAgentFooterPlan,
@@ -235,7 +234,7 @@ export function RuntimeModeSection({ t, scope }) {
  */
 function AgentPanel({
   t, scope, value, busy, setBusy, error, setError, notice, setNotice, onVerified, active,
-  showEmptyState = false, showInstallSummary = true,
+  showEmptyState = false,
 }) {
   const isOnboarding = typeof onVerified === 'function'
   const [agents, setAgents] = useState([])
@@ -796,7 +795,6 @@ function AgentPanel({
     setTestedId('')
   }
 
-  const installedCount = countInstalledAgents(agents)
   const selected = agents.find((item) => item && item.id === selectedAgent) || null
   const selectedAuth = selected && selected.auth && typeof selected.auth === 'object' ? selected.auth : null
   const selectedSub = selected && selected.subscription && typeof selected.subscription === 'object' ? selected.subscription : null
@@ -887,17 +885,9 @@ function AgentPanel({
           <Button variant="secondary" loading={scanning} disabled={busy || scanning} onClick={scanNow}>
             {scanning ? t('runtime.scanning') : t('runtime.scan')}
           </Button>
-          {(busy || (showInstallSummary && (viewState === 'loading' || agents.length > 0))) && (
-            <span className={`omx-agent-status ${busy || scanning ? 'busy' : ''}`} data-installed={String(installedCount)} data-known={String(agents.length)}>
-              {busy
-                ? t('runtime.testingConnection')
-                : viewState === 'loading'
-                  ? t('runtime.scanning')
-                  : agents.length > 0
-                    ? t('runtime.cliCountInstalled', { installed: String(installedCount), known: String(agents.length) })
-                    : null}
-            </span>
-          )}
+          {busy ? (
+            <span className="omx-agent-status busy">{t('runtime.testingConnection')}</span>
+          ) : null}
         </div>
       </div>
 

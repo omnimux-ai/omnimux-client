@@ -37,7 +37,7 @@ const ZH = {
   'runtime.cliPanelTitle': '本地 Agent',
   'runtime.cliTerminalLogin': '在终端登录',
   'runtime.cliHeader': '已安装的本地 Agent',
-  'runtime.cliCountInstalled': '{installed}/{known} 已安装',
+  'runtime.cliModelsUnavailable': '未取得模型，请重新扫描',
   'runtime.continue': '继续',
   'runtime.save': '保存',
   'runtime.testingConnection': '测试连接中…',
@@ -1566,6 +1566,77 @@ test('NativeRuntimeSetup stays mounted while PUT /byok/config or PUT /runtime/mo
     await flush()
     assert.equal(document.querySelector('[data-omnimux-native-runtime]'), null)
     assert.ok(baseFetch.length >= 0)
+  } finally {
+    await act(async () => { root.unmount() })
+  }
+})
+
+test('Settings AgentPanel hides the install-count status pill and updates Codex models after rescan', async () => {
+  let scanPhase = 0
+  const calls = installFetch({
+    onAgentsRequest: async () => {
+      scanPhase += 1
+      const cliModels = scanPhase === 1 ? [] : ['gpt-6.2-sol', 'gpt-6.2-astra']
+      const cliModelsSource = scanPhase === 1 ? 'unavailable' : 'live'
+      return Response.json({
+        agents: [
+          {
+            id: 'codex',
+            name: 'Codex CLI',
+            installed: true,
+            version: 'codex-cli 0.167.0',
+            auth: { state: 'signed-in', method: 'command', loginSupported: true },
+            cliModels,
+            cliModelsSource,
+            models: ['gpt-6.1-sol'],
+            modelsSource: 'live',
+            subscription: {
+              supported: true,
+              providerId: 'openai-codex',
+              connected: true,
+              isChatDefault: false,
+              credentialStored: true,
+              oauthMethods: ['browser'],
+              cliImport: { supported: true, importable: true, source: 'file', reason: 'file' },
+              liveModels: ['gpt-6.1-sol'],
+              activeOAuth: null,
+            },
+          },
+        ],
+      })
+    },
+  })
+
+  const scope = createScope({ runtimeAgentId: 'codex', runtimeAgentModel: '' })
+  const { document, root } = await mountElement(React.createElement(AgentPanel, {
+    t,
+    scope,
+    value: scope.getSnapshot().value,
+    busy: false,
+    setBusy: () => {},
+    error: '',
+    setError: () => {},
+    notice: '',
+    setNotice: () => {},
+    active: true,
+  }))
+  try {
+    assert.equal(document.querySelector('.omx-agent-status'), null)
+    assert.equal(/已安装\s*\d+\s*\/\s*已知\s*\d+/.test(document.body.textContent), false)
+    assert.equal(document.body.textContent.includes('已知'), false)
+
+    const codexCard = [...document.querySelectorAll('.omx-agent-card')].find((node) => node.textContent.includes('Codex CLI'))
+    await click(codexCard)
+    assert.ok(document.body.textContent.includes('未取得模型，请重新扫描'))
+    assert.equal(document.querySelector('#omx-agent-model-codex')?.disabled, true)
+
+    await click(byText(document, '扫描'))
+    assert.ok(calls.some((call) => call.path === '/omnimux/agents?refresh=1'))
+    assert.equal(document.querySelector('.omx-agent-status'), null)
+    assert.equal(document.body.textContent.includes('未取得模型，请重新扫描'), false)
+    const select = document.querySelector('#omx-agent-model-codex')
+    assert.equal(select?.disabled, false)
+    assert.deepEqual([...select.querySelectorAll('option')].map((option) => option.value), ['', 'gpt-6.2-sol', 'gpt-6.2-astra'])
   } finally {
     await act(async () => { root.unmount() })
   }

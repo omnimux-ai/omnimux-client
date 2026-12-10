@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
@@ -210,6 +210,122 @@ describe('CLI model discovery and cache', () => {
         newModels, newModels, newModels,
       ])
       assert.equal(probes, 2, 'ordinary discovery joins the latest refresh')
+    }
+  })
+
+  it('falls back to the authenticated Codex account catalog when CLI returns bundled-identical or fails', async (t) => {
+    const codexHome = await mkdtemp(join(tmpdir(), 'omnimux-codex-home-'))
+    t.after(() => rm(codexHome, { recursive: true, force: true }))
+    const encodePart = (obj) => Buffer.from(JSON.stringify(obj), 'utf8').toString('base64url')
+    const jwt = [
+      encodePart({ alg: 'none', typ: 'JWT' }),
+      encodePart({ exp: Math.floor(Date.now() / 1000) + 3600, 'https://api.openai.com/auth': { chatgpt_account_id: 'acct-fixture-123' } }),
+      'sig',
+    ].join('.')
+    await writeFile(join(codexHome, 'auth.json'), JSON.stringify({
+      tokens: { access_token: jwt, refresh_token: 'refresh-fixture-123', account_id: 'acct-fixture-123' },
+    }), 'utf8')
+
+    const codexCmd = { bin: '/fixture/codex', env: { PATH: '/fixture', CODEX_HOME: codexHome } }
+    const bundled = [{ slug: 'bundled-only', visibility: 'list' }]
+    const requests = []
+    const livePayload = {
+      models: [
+        { slug: 'gpt-6.2-sol', display_name: 'GPT-6.2 Sol', visibility: 'list' },
+        { slug: 'gpt-6.2-sol', display_name: 'Duplicate', visibility: 'list' },
+        { slug: 'gpt-6.2-hidden', visibility: 'hide' },
+        { slug: '--unsafe', visibility: 'list' },
+        { slug: 'gpt-6.2-astra', display_name: 'GPT-6.2 Astra', visibility: 'list' },
+      ],
+    }
+    const fetchImpl = async (url, init) => {
+      requests.push({ url, init })
+      return new Response(JSON.stringify(livePayload), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+
+    // 1. CLI outputs identical bundled catalog -> fallback resolves live models using cliVersion
+    const fromBundled = await probeAgentModelsDetailed('codex', {
+      command: codexCmd,
+      cliVersion: 'codex-cli 0.167.0',
+      run: async () => ({ stdout: JSON.stringify({ models: bundled }) }),
+      fetchImpl,
+    })
+    assert.deepEqual(fromBundled, [
+      { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' },
+      { id: 'gpt-6.2-astra', name: 'GPT-6.2 Astra' },
+    ])
+    assert.equal(requests.length, 1)
+    assert.equal(requests[0].url, 'https://chatgpt.com/backend-api/codex/models?client_version=0.167.0')
+    assert.equal(requests[0].init.redirect, 'error')
+    assert.equal(requests[0].init.headers.Authorization, `Bearer ${jwt}`)
+    assert.equal(requests[0].init.headers['ChatGPT-Account-Id'], 'acct-fixture-123')
+    assert.equal(requests[0].init.headers['User-Agent'], 'codex_cli_rs/0.167.0')
+
+    // 2. CLI throws and cliVersion is omitted -> resolves version via --version then queries endpoint
+    const fromError = await probeAgentModelsDetailed('codex', {
+      command: codexCmd,
+      run: async (_bin, args) => {
+        if (args[0] === '--version') return { stdout: 'codex-cli 0.175.0\n', stderr: '' }
+        throw new Error('codex debug failed')
+      },
+      fetchImpl,
+    })
+    assert.deepEqual(fromError, [
+      { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' },
+      { id: 'gpt-6.2-astra', name: 'GPT-6.2 Astra' },
+    ])
+    assert.equal(requests.length, 2)
+    assert.equal(requests[1].url, 'https://chatgpt.com/backend-api/codex/models?client_version=0.175.0')
+  })
+
+  it('fails closed on HTTP errors, redirects, oversize payloads, API-key mode, and missing grants without hitting network', async (t) => {
+    const baseDir = await mkdtemp(join(tmpdir(), 'omnimux-codex-neg-'))
+    t.after(() => rm(baseDir, { recursive: true, force: true }))
+    const missingHome = join(baseDir, 'missing-home')
+    const apiKeyHome = join(baseDir, 'apikey-home')
+    const oauthHome = join(baseDir, 'oauth-home')
+    await mkdir(apiKeyHome, { recursive: true })
+    await mkdir(oauthHome, { recursive: true })
+    await writeFile(join(apiKeyHome, 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'sk-fixture' }), 'utf8')
+    await writeFile(join(oauthHome, 'auth.json'), JSON.stringify({
+      tokens: { access_token: 'a.e30.s', refresh_token: 'r', account_id: 'acct-1' },
+    }), 'utf8')
+
+    let fetchCalls = 0
+    const countingFetch = async () => {
+      fetchCalls += 1
+      return new Response('{}', { status: 200 })
+    }
+    const bundledRun = async () => ({ stdout: JSON.stringify({ models: [{ slug: 'x', visibility: 'list' }] }) })
+
+    for (const home of [missingHome, apiKeyHome]) {
+      const result = await probeAgentModelsDetailed('codex', {
+        command: { bin: '/fixture/codex', env: { PATH: '/fixture', CODEX_HOME: home } },
+        cliVersion: '0.167.0',
+        run: bundledRun,
+        fetchImpl: countingFetch,
+      })
+      assert.deepEqual(result, [])
+    }
+    assert.equal(fetchCalls, 0, 'missing or api-key auth must never invoke fetch')
+
+    const oauthCmd = { bin: '/fixture/codex', env: { PATH: '/fixture', CODEX_HOME: oauthHome } }
+    for (const badFetch of [
+      async () => new Response('unauthorized', { status: 401 }),
+      async () => new Response('malformed', { status: 200 }),
+      async () => new Response('ok', { status: 200, headers: { 'content-length': String(16 * 1024 * 1024) } }),
+      async () => { throw new TypeError('redirect blocked') },
+    ]) {
+      const result = await probeAgentModelsDetailed('codex', {
+        command: oauthCmd,
+        cliVersion: '0.167.0',
+        run: bundledRun,
+        fetchImpl: badFetch,
+      })
+      assert.deepEqual(result, [])
     }
   })
 })

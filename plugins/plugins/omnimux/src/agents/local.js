@@ -6,6 +6,7 @@ import os from 'node:os'
 import { probeClaudeCliModels, probeKimiCliModels } from './cli-subscription-models.js'
 import { getAcpAgent, getKnownAgent, KNOWN_AGENTS } from './cli-registry.js'
 import { probeAcpCliSession, runAcpCliText } from './acp-cli.js'
+import { readLocalCliOAuthGrant } from './cli-credential-import.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -131,6 +132,9 @@ export function isSafeAgentModel(model) {
 const MODEL_CACHE_TTL_MS = 5 * 60 * 1000
 const ACP_ACCOUNT_CACHE_TTL_MS = 5000
 const CODEX_MODELS_MAX_BUFFER = 8 * 1024 * 1024
+const CODEX_MODELS_ENDPOINT = 'https://chatgpt.com/backend-api/codex/models'
+const CODEX_MODELS_HTTP_TIMEOUT_MS = 15_000
+const CODEX_SEMVER_RE = /\b(\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.-]+)?)\b/
 const VERSION_CACHE_LIMIT = 64
 const versionCacheByRunner = new WeakMap()
 
@@ -164,8 +168,101 @@ function codexVisibleModels(payload) {
   return [...models.values()]
 }
 
+function extractSemver(text) {
+  return typeof text === 'string' ? (CODEX_SEMVER_RE.exec(text)?.[1] ?? '') : ''
+}
+
+async function readBoundedText(response, maxBytes) {
+  const lengthHeader = Number(response?.headers?.get?.('content-length'))
+  if (Number.isFinite(lengthHeader) && lengthHeader > maxBytes) {
+    await response.body?.cancel?.().catch((err) => {
+      if (process.env.OMNIMUX_DEBUG) console.debug('[omnimux] codex response cancel failed:', err?.name || 'error')
+    })
+    throw new Error('response-too-large')
+  }
+  const reader = response?.body?.getReader?.()
+  if (reader) {
+    const chunks = []
+    let total = 0
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      const bytes = value instanceof Uint8Array ? value : new Uint8Array(value)
+      total += bytes.byteLength
+      if (total > maxBytes) {
+        await reader.cancel().catch((err) => {
+          if (process.env.OMNIMUX_DEBUG) console.debug('[omnimux] codex reader cancel failed:', err?.name || 'error')
+        })
+        throw new Error('response-too-large')
+      }
+      chunks.push(bytes)
+    }
+    const merged = Buffer.concat(chunks, total)
+    return new TextDecoder('utf-8', { fatal: true }).decode(merged)
+  }
+  const text = await response.text()
+  if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+    throw new Error('response-too-large')
+  }
+  return text
+}
+
+async function fetchCodexAccountModels(command, options = {}) {
+  const parsed = readLocalCliOAuthGrant('codex', {
+    env: command.env,
+    fsImpl: options.fsImpl,
+    cliSignedIn: true,
+  })
+  if (!parsed?.ok) return []
+  const access = typeof parsed.grant?.payload?.access === 'string' ? parsed.grant.payload.access : ''
+  const accountId = typeof parsed.grant?.payload?.accountId === 'string' ? parsed.grant.payload.accountId : ''
+  if (!access || !accountId) return []
+
+  let clientVersion = extractSemver(options.cliVersion || command.version)
+  if (!clientVersion) {
+    const versionProbe = await probeAgentVersion(command, options.run ?? execFileAsync)
+    clientVersion = extractSemver(versionProbe.version)
+  }
+  if (!clientVersion) return []
+
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch
+  if (typeof fetchImpl !== 'function') return []
+
+  const timeoutMs = Number.isFinite(options.httpTimeoutMs) && options.httpTimeoutMs > 0
+    ? options.httpTimeoutMs
+    : CODEX_MODELS_HTTP_TIMEOUT_MS
+  const timeoutSignal = AbortSignal.timeout(timeoutMs)
+  const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal
+  const url = `${CODEX_MODELS_ENDPOINT}?client_version=${encodeURIComponent(clientVersion)}`
+
+  try {
+    const response = await fetchImpl(url, {
+      method: 'GET',
+      redirect: 'error',
+      headers: {
+        Authorization: `Bearer ${access}`,
+        'ChatGPT-Account-Id': accountId,
+        'User-Agent': `codex_cli_rs/${clientVersion}`,
+        Accept: 'application/json',
+      },
+      signal,
+    })
+    if (!response?.ok) return []
+    const text = await readBoundedText(response, CODEX_MODELS_MAX_BUFFER)
+    const payload = JSON.parse(text)
+    return codexVisibleModels(payload)
+  } catch (error) {
+    if (process.env.OMNIMUX_DEBUG) {
+      console.debug('[omnimux] codex account models fallback failed:', error?.code || error?.name || 'error')
+    }
+    return []
+  }
+}
+
 /** Codex may return the bundled catalogue with exit 0 when online resolution fails. */
-async function probeCodexCliModels({ bin, env }, { run = execFileAsync } = {}) {
+async function probeCodexCliModels(command, options = {}) {
+  const { bin, env } = command
+  const run = options.run ?? execFileAsync
   const query = async (args) => {
     const { stdout } = await run(bin, args, {
       timeout: 10000,
@@ -178,15 +275,20 @@ async function probeCodexCliModels({ bin, env }, { run = execFileAsync } = {}) {
   try {
     const reported = await query(['debug', 'models'])
     const models = codexVisibleModels(reported)
-    if (models.length === 0) return []
-    const bundled = await query(['debug', 'models', '--bundled'])
-    // The raw command strips catalogue provenance. Let Codex validate its own
-    // account-scoped cache and treat indistinguishable bundled output as unavailable.
-    return Array.isArray(bundled?.models) && !isDeepStrictEqual(reported.models, bundled.models) ? models : []
-  } catch {
-    // An older CLI or a failed query does not establish a model catalogue.
-    return []
+    if (models.length > 0) {
+      const bundled = await query(['debug', 'models', '--bundled'])
+      // The raw command strips catalogue provenance. Let Codex validate its own
+      // account-scoped cache and treat indistinguishable bundled output as unavailable.
+      if (Array.isArray(bundled?.models) && !isDeepStrictEqual(reported.models, bundled.models)) {
+        return models
+      }
+    }
+  } catch (error) {
+    if (process.env.OMNIMUX_DEBUG) {
+      console.debug('[omnimux] codex debug models probe failed:', error?.code || error?.name || 'error')
+    }
   }
+  return fetchCodexAccountModels(command, options)
 }
 
 const CLI_PROBES = {
@@ -362,7 +464,13 @@ export async function scanLocalAgents(run = execFileAsync, options = {}) {
   const resolver = options.resolveModels ?? defaultModelResolver
   return Promise.all(KNOWN_AGENTS.map(async (agent) => {
     const { probe, command } = await inspectLocalAgent(agent, run, options)
-    const probeOptions = { command, refresh: options.refresh === true, verifyAccount: true, spawnProcess: options.spawnProcess }
+    const probeOptions = {
+      command,
+      cliVersion: probe.version,
+      refresh: options.refresh === true,
+      verifyAccount: true,
+      spawnProcess: options.spawnProcess,
+    }
     const details = !command || options.includeModels === false ? EMPTY_AGENT_DETAILS
       : typeof resolver.resolveDetails === 'function' ? await resolver.resolveDetails(agent.id, probeOptions)
         : { models: await resolver.resolve(agent.id, probeOptions) }
