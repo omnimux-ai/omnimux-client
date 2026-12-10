@@ -28,6 +28,9 @@ const deps = {
 /** @type {string | undefined} 最近一次在屏的非空会话 id（内存级缓存，供非会话页切回上下文）。 */
 let lastMountedSessionId = undefined
 
+/** @type {string | undefined} 当前激活的嵌入式会话 id（例如群聊中继会话）。 */
+let activeEmbeddedSessionId = undefined
+
 /** @type {object | null} 当前装配层 attach 的 better-sidebar Tab store。 */
 let attachedStore = null
 
@@ -145,6 +148,7 @@ export function resetWorkbenchHostAdapter() {
   deps.uiWorkspace = null
   deps.getSessionNavigation = null
   lastMountedSessionId = undefined
+  activeEmbeddedSessionId = undefined
   attachedStore = null
   classifiedSeedSessions.clear()
   inflightWorkspaceSessionCreates.clear()
@@ -237,6 +241,21 @@ export function tabIsOpen(state, tabId) {
  * `current` 只是「选中」。
  * @returns {string | undefined}
  */
+export function setActiveEmbeddedSessionId(sessionId, expectedCurrent) {
+  if (sessionId == null || (typeof sessionId === 'string' && sessionId.trim() === '')) {
+    if (expectedCurrent === undefined || activeEmbeddedSessionId === expectedCurrent) {
+      activeEmbeddedSessionId = undefined
+    }
+    return activeEmbeddedSessionId
+  }
+  activeEmbeddedSessionId = String(sessionId).trim()
+  return activeEmbeddedSessionId
+}
+
+export function getActiveEmbeddedSessionId() {
+  return activeEmbeddedSessionId
+}
+
 export function mountedSessionId(sidebarRight = deps.sidebarRight) {
   try {
     const id = sidebarRight?.mounted?.getSnapshot?.()
@@ -250,8 +269,8 @@ export function mountedSessionId(sidebarRight = deps.sidebarRight) {
 /**
  * 解析当前会话 id。
  *
- * 顺序：`sidebarRight.mounted`（在屏）→ `sessions.list` 的 `current`（选中）。
- * 两者都是官方契约字段；读不到就返回 `undefined`，绝不拿列表首项冒充当前会话。
+ * 顺序：`sidebarRight.mounted`（在屏）→ `activeEmbeddedSessionId`（嵌入式会话）→ `sessions.list` 的 `current`（选中）。
+ * 均属受控契约字段；读不到就返回 `undefined`，绝不拿列表首项冒充当前会话。
  *
  * Issue #3800 背景：侧栏支持包 0.19.1 只读 `current`，而 rc.3 运行时在该字段
  * 留空时它的会话槽位永远为空，`openTab` 于是直接返回、一级入口点击全废。
@@ -262,6 +281,7 @@ export function mountedSessionId(sidebarRight = deps.sidebarRight) {
 export function currentSessionId(sessions = deps.sessions) {
   const mounted = mountedSessionId()
   if (mounted) return mounted
+  if (activeEmbeddedSessionId) return activeEmbeddedSessionId
   try {
     const snap = sessions?.list?.getSnapshot?.()
     const selected = snap?.current

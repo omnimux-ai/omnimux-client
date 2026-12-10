@@ -17,7 +17,7 @@ import { BOTS_SOURCE_KIND, deliverPrompt, headOf, textOf } from './delivery.js'
 import { checkDirectoryOverlap, cleanExtraDirs, cleanWorkDir } from './folders.js'
 import { searchGroupBook } from './group-search.js'
 import { canonicalDir } from './scheduler.js'
-import { provisionSession } from './sessions.js'
+import { provisionSession, observe } from './sessions.js'
 import { BotError } from './state.js'
 
 export const MIN_GROUP_MEMBERS = 2
@@ -26,6 +26,7 @@ export const MAX_NOTICE_CHARS = 2000
 export const MAX_ROOM_NAME_CHARS = 80
 export const ROOM_LOG_CACHE_MAX = 200
 export const ROOM_WORK_GRACE_MS = 15_000
+const MAX_ROOM_FILES = 24
 const DEFAULT_READ_LIMIT = 40
 const MAX_READ_LIMIT = 200
 const PERMISSION_SET = new Set(['default', 'full', 'plan', 'review'])
@@ -75,6 +76,40 @@ function parseBotText(text) {
   return { text: trimmed, passed: false }
 }
 
+function isUnsupportedMediaError(errOrMsg) {
+  const code = typeof errOrMsg === 'string' ? errOrMsg : (errOrMsg?.code ?? errOrMsg?.details?.reason ?? '')
+  const msg = typeof errOrMsg === 'string' ? errOrMsg : (errOrMsg?.message ?? '')
+  return code === 'session/attachment-invalid'
+    || code === 'MODEL_DOES_NOT_SUPPORT_IMAGES'
+    || code === 'UNSUPPORTED_CONTENT'
+    || /MODEL_DOES_NOT_SUPPORT_IMAGES|UNSUPPORTED_CONTENT|does not support image/i.test(String(msg))
+}
+
+function normalizeRoomFiles(rawFiles) {
+  if (!Array.isArray(rawFiles) || rawFiles.length === 0) return []
+  const out = []
+  for (const item of rawFiles.slice(0, MAX_ROOM_FILES)) {
+    if (!item || typeof item !== 'object') continue
+    const kind = item.kind === 'image' || item.type === 'image' ? 'image' : 'file'
+    const rawName = trimString(item.name ?? item.attachment?.name ?? item.label ?? '')
+    const name = rawName ? rawName.slice(0, 180) : (kind === 'image' ? 'image' : 'attachment')
+    const mimeType = trimString(item.mimeType ?? item.mediaType ?? item.attachment?.mediaType ?? item.attachment?.mimeType ?? '').slice(0, 120)
+    const sizeRaw = item.size ?? item.attachment?.size
+    const size = Number.isFinite(sizeRaw) && sizeRaw >= 0 ? Math.trunc(sizeRaw) : undefined
+    const attachmentId = trimString(item.attachmentId ?? item.attachment?.id ?? item.attachment?.attachmentId ?? '').slice(0, 180)
+    const source = trimString(item.source ?? '').slice(0, 40)
+    out.push({
+      kind,
+      name,
+      ...(mimeType ? { mimeType } : {}),
+      ...(size !== undefined ? { size } : {}),
+      ...(attachmentId ? { attachmentId } : {}),
+      ...(source ? { source } : {}),
+    })
+  }
+  return out
+}
+
 export function pickRoom(ref, stateObj) {
   const rooms = Object.values(stateObj?.rooms ?? {})
   if (rooms.length === 0) return undefined
@@ -115,6 +150,7 @@ export function createGroupsService(ctx, {
 } = {}) {
   const activeSpeakers = new Map() // `${roomId}:${botId}` -> state
   const roomQueues = new Map() // roomId -> Promise
+  const roomSessionInflight = new Map() // roomId -> Promise
   const sessionWaiters = new Map() // sessionId -> { roomId, botId, workId, callId, chunks, settle }
   const wakingParents = new Set()
   let localLock = Promise.resolve()
@@ -319,6 +355,54 @@ export function createGroupsService(ctx, {
     return out
   }
 
+  function effectiveRoomRoots(room) {
+    const seen = new Set()
+    const out = []
+    for (const dir of [room?.workDir, ...(room?.extraDirs ?? [])]) {
+      const clean = canonicalDir(dir)
+      if (!clean || seen.has(clean)) continue
+      seen.add(clean)
+      out.push(dir)
+    }
+    return out
+  }
+
+  function resolveRoomTargetLocation(room, stateObj = getState()) {
+    if (room?.workDir) return { cwd: room.workDir }
+    const memberBots = (room?.members ?? []).map(id => stateObj?.bots?.[id]).filter(Boolean)
+    const adminBot = room?.admin ? stateObj?.bots?.[room.admin] : undefined
+    const mainBots = (stateObj?.mainBotIds ?? []).map(id => stateObj?.bots?.[id]).filter(Boolean)
+    const ordered = [...(adminBot ? [adminBot] : []), ...memberBots, ...mainBots]
+    for (const b of ordered) {
+      if (!b || b.private === true) continue
+      if (b.workDir) return { cwd: b.workDir }
+      if (b.workspaceId) return { workspaceId: b.workspaceId }
+    }
+    const teamDir = getTeamDir?.()
+    if (teamDir) return { cwd: teamDir }
+    return {}
+  }
+
+  function roomBySessionId(sessionId) {
+    const clean = trimString(sessionId)
+    if (!clean) return undefined
+    for (const room of Object.values(getState()?.rooms ?? {})) {
+      if (room?.sessionId === clean) return room
+    }
+    return undefined
+  }
+
+  function roomSessionForMemberSession(memberSessionId) {
+    const clean = trimString(memberSessionId)
+    if (!clean) return undefined
+    for (const room of Object.values(getState()?.rooms ?? {})) {
+      if (!room?.sessionId) continue
+      const sessionsMap = room.sessions ?? {}
+      if (Object.values(sessionsMap).includes(clean)) return room.sessionId
+    }
+    return undefined
+  }
+
   function appendRoomRow(room, entry) {
     room.seq = (Number.isInteger(room.seq) ? room.seq : 0) + 1
     const row = {
@@ -421,7 +505,7 @@ export function createGroupsService(ctx, {
     }
 
     const latestRoom = findRoom(getState(), room.id) ?? room
-    const workDir = latestRoom.workDir || bot.workDir || getTeamDir?.() || undefined
+    const workDir = latestRoom.workDir || bot.workDir || (bot.workspaceId ? undefined : getTeamDir?.()) || undefined
     await provisionSession(ctx, {
       sessionId,
       ...(workDir ? { cwd: workDir } : { workspaceId: bot.workspaceId }),
@@ -437,7 +521,95 @@ export function createGroupsService(ctx, {
     return sessionId
   }
 
-  function buildMemberPrompt(room, bot, { triggerText, senderLabel, routeKind, callId, callerName } = {}) {
+  async function ensureRoomSession(roomRef, { signal } = {}) {
+    assertWritable(scheduler?.isReadOnly)
+    const initialRoom = pickRoom(roomRef, getState())
+    if (!initialRoom) throw new BotError('not-found', `Group "${String(roomRef ?? '')}" does not exist.`)
+    const roomId = initialRoom.id
+    if (roomSessionInflight.has(roomId)) {
+      return roomSessionInflight.get(roomId)
+    }
+
+    const work = (async () => {
+      const stateObj = getState()
+      const room = findRoom(stateObj, roomId)
+      if (!room) throw new BotError('not-found', `Group "${String(roomRef ?? '')}" does not exist.`)
+      const targetLoc = resolveRoomTargetLocation(room, stateObj)
+      if (!targetLoc.cwd && !targetLoc.workspaceId) {
+        throw new BotError('workspace-not-found', 'A workspace or working directory is required.')
+      }
+      const expectedCwd = targetLoc.cwd ?? ctx.workspaceRegistry?.get?.(targetLoc.workspaceId)?.path
+
+      let needsRotate = false
+      if (room.sessionId) {
+        const observed = await observe(ctx, room.sessionId, signal).catch(() => undefined)
+        try {
+          if (observed && expectedCwd && observed.header?.cwd
+            && canonicalDir(observed.header.cwd) !== canonicalDir(expectedCwd)) {
+            needsRotate = true
+          }
+        } finally {
+          observed?.[Symbol.dispose]?.()
+        }
+      }
+
+      let sessionId = room.sessionId
+      let rotatedFrom
+      let createdNow = false
+      if (!sessionId || needsRotate) {
+        const minted = `bot-room-relay-${randomUUID()}`
+        const res = await mutateRoom(room.id, (target) => {
+          if (!needsRotate && target.sessionId) {
+            return { sessionId: target.sessionId, rotatedFrom: undefined, createdNow: false }
+          }
+          let oldId
+          if (needsRotate && target.sessionId) {
+            oldId = target.sessionId
+            if (!Array.isArray(target.parts)) target.parts = []
+            target.parts.push({ sessionId: oldId, endedAt: Date.now() })
+          }
+          target.sessionId = minted
+          return { sessionId: minted, rotatedFrom: oldId, createdNow: true }
+        }, { sessionId: minted })
+        sessionId = res?.sessionId ?? minted
+        rotatedFrom = res?.rotatedFrom
+        createdNow = Boolean(res?.createdNow)
+      }
+
+      if (rotatedFrom) {
+        await extraFolders?.clearWritableRoots?.(rotatedFrom)?.catch?.(() => {})
+      }
+
+      const latestRoom = findRoom(getState(), room.id) ?? room
+      await provisionSession(ctx, {
+        sessionId,
+        ...(targetLoc.cwd ? { cwd: targetLoc.cwd } : { workspaceId: targetLoc.workspaceId }),
+        title: latestRoom.name,
+      }, signal)
+
+      await runtimeConfig?.ensureVisionOrDefaultModel?.(sessionId)?.catch?.(() => {})
+
+      const sessionObj = ctx.sessions?.get?.(sessionId) ?? ctx.agents?.get?.(sessionId)?.session ?? sessionId
+      await extraFolders?.syncWritableRoots?.(sessionObj, effectiveRoomRoots(latestRoom))
+
+      if (createdNow || rotatedFrom) {
+        onStateChanged()
+        emitRoomEvent({ type: 'room-updated', roomId: latestRoom.id, room: structuredClone(latestRoom) })
+      }
+      return { roomId: latestRoom.id, sessionId }
+    })()
+
+    roomSessionInflight.set(roomId, work)
+    try {
+      return await work
+    } finally {
+      if (roomSessionInflight.get(roomId) === work) {
+        roomSessionInflight.delete(roomId)
+      }
+    }
+  }
+
+  function buildMemberPrompt(room, bot, { triggerText, senderLabel, routeKind, callId, callerName, files, extraContextTexts } = {}) {
     const stateObj = getState()
     const lastSeen = Number.isInteger(room.seen?.[bot.id]) ? room.seen[bot.id] : 0
     const allRows = ledger?.records?.(groupBook(room.id))
@@ -464,14 +636,30 @@ export function createGroupsService(ctx, {
 
     if (rows.length > 0) {
       const transcript = rows
-        .map(r => `[#${r.seq} ${r.fromName ?? r.from ?? 'system'}${r.route?.kind ? ` (${r.route.kind})` : ''}]: ${r.text ?? ''}`)
+        .map((r) => {
+          const attSuffix = Array.isArray(r.files) && r.files.length > 0
+            ? ` [attachments: ${r.files.map(f => f?.name || f?.kind || 'file').join(', ')}]`
+            : ''
+          return `[#${r.seq} ${r.fromName ?? r.from ?? 'system'}${r.route?.kind ? ` (${r.route.kind})` : ''}]: ${r.text ?? ''}${attSuffix}`
+        })
         .join('\n')
       blocks.push(`<group_updates>\n${transcript}\n</group_updates>`)
     }
 
+    const cleanExtraContexts = Array.isArray(extraContextTexts)
+      ? extraContextTexts.map(s => trimString(s)).filter(Boolean)
+      : []
+    if (cleanExtraContexts.length > 0) {
+      blocks.push(`<group_attachments_context>\n${cleanExtraContexts.join('\n\n')}\n</group_attachments_context>`)
+    }
+
+    const attachmentNames = normalizeRoomFiles(files).map(f => f.name).filter(Boolean)
+    const effectiveTriggerText = trimString(triggerText)
+      || (attachmentNames.length > 0 ? `[Attached: ${attachmentNames.join(', ')}]` : '')
+
     if (routeKind === 'call') {
       blocks.push(
-        `Delegation call ${callId ?? ''} from ${callerName ?? senderLabel ?? 'teammate'} in group "${room.name}":\n${triggerText ?? ''}\n`
+        `Delegation call ${callId ?? ''} from ${callerName ?? senderLabel ?? 'teammate'} in group "${room.name}":\n${effectiveTriggerText}\n`
         + 'Reply directly with your findings or result to settle this delegation.',
       )
     } else if (routeKind === 'result') {
@@ -480,7 +668,7 @@ export function createGroupsService(ctx, {
       blocks.push(triggerText ?? 'Continue advancing the group goal.')
     } else {
       blocks.push(
-        `${senderLabel ?? 'User'} in group "${room.name}" invited you to respond:\n${triggerText ?? ''}\n`
+        `${senderLabel ?? 'User'} in group "${room.name}" invited you to respond:\n${effectiveTriggerText}\n`
         + 'If you have nothing to add, reply strictly with [PASS].',
       )
     }
@@ -539,6 +727,9 @@ export function createGroupsService(ctx, {
     callerName,
     workId: providedWorkId,
     waitGraceMs = graceMs,
+    files,
+    contentParts,
+    extraContextTexts,
   }) {
     if (disposed) return { status: 'stopped', text: '' }
     const stateObj = getState()
@@ -578,6 +769,8 @@ export function createGroupsService(ctx, {
       routeKind,
       callId,
       callerName,
+      files,
+      extraContextTexts,
     })
 
     await mutateRoom(roomId, (target) => {
@@ -596,6 +789,7 @@ export function createGroupsService(ctx, {
       abortController,
       settled: false,
       yielded: false,
+      mediaFallbackTried: false,
     }
     activeSpeakers.set(activeKey, turnState)
     emitRoomEvent({ type: 'room-speaker', roomId, botId, status: 'working', callId, workId })
@@ -614,13 +808,28 @@ export function createGroupsService(ctx, {
       }
     }
 
+    const mediaParts = Array.isArray(contentParts) ? contentParts.filter(p => p && typeof p === 'object') : []
+    const attachmentNames = normalizeRoomFiles(files).map(f => f.name).filter(Boolean)
+    const fallbackNote = attachmentNames.length > 0
+      ? `\n\n[User attached file(s)/image(s): ${attachmentNames.join(', ')}]`
+      : '\n\n[User attached image/file omitted for text-only model compatibility.]'
+    const fallbackText = `${promptText}${fallbackNote}`
+
     let settleTurnPromise
     const settledPromise = new Promise((resolve) => {
       settleTurnPromise = resolve
     })
 
+    let dispatchMemberPrompt
+
     const finalizeTurn = async ({ status = 'done', text = '', error } = {}) => {
       if (turnState.settled) return
+      if (status === 'failed' && mediaParts.length > 0 && !turnState.mediaFallbackTried && isUnsupportedMediaError(error)) {
+        turnState.mediaFallbackTried = true
+        sessionWaiters.delete(sessionId)
+        dispatchMemberPrompt({ useMedia: false, reqKey: `${deliveryKey}-fallback` })
+        return
+      }
       turnState.settled = true
       activeSpeakers.delete(activeKey)
       sessionWaiters.delete(sessionId)
@@ -792,50 +1001,65 @@ export function createGroupsService(ctx, {
       }
     }
 
-    sessionWaiters.set(sessionId, {
-      roomId,
-      botId,
-      workId,
-      callId,
-      chunks: [],
-      settle: finalizeTurn,
-    })
+    const registerWaiter = () => {
+      sessionWaiters.set(sessionId, {
+        roomId,
+        botId,
+        workId,
+        callId,
+        chunks: [],
+        settle: finalizeTurn,
+      })
+    }
 
-    Promise.resolve()
-      .then(() => deliverPrompt(ctx, {
-        sessionId,
-        requestId: deliveryKey,
-        text: promptText,
-        mode: 'wait',
-        source: {
-          kind: BOTS_SOURCE_KIND,
-          botId,
-          roomId,
-          ...(callId ? { callId } : {}),
-          ...(workId ? { coordWorkId: workId } : {}),
-        },
-        signal: abortController.signal,
-      }))
-      .then(async (res) => {
-        if (turnState.settled) return
-        if (res && res.deferred === true) return
-        if (res && (typeof res.text === 'string' || res.status || res.ok !== undefined)) {
-          const textOut = typeof res.text === 'string'
-            ? res.text
-            : (headOf(res) ?? sessionWaiters.get(sessionId)?.chunks?.join('') ?? '')
-          const outcomeStatus = res.ok === false || res.error ? 'failed' : 'done'
-          await finalizeTurn({ status: outcomeStatus, text: textOut, error: res.error })
-        }
-      })
-      .catch(async (err) => {
-        if (turnState.settled) return
-        const isAbort = err?.name === 'AbortError' || abortController.signal.aborted
-        await finalizeTurn({
-          status: isAbort ? 'stopped' : 'failed',
-          text: sessionWaiters.get(sessionId)?.chunks?.join('') ?? '',
-          error: err?.message ?? String(err),
+    dispatchMemberPrompt = ({ useMedia, reqKey }) => {
+      registerWaiter()
+      Promise.resolve()
+        .then(() => deliverPrompt(ctx, {
+          sessionId,
+          requestId: reqKey,
+          text: useMedia ? promptText : fallbackText,
+          ...(useMedia && mediaParts.length > 0
+            ? { content: [{ type: 'text', text: promptText }, ...mediaParts] }
+            : {}),
+          mode: 'wait',
+          source: {
+            kind: BOTS_SOURCE_KIND,
+            botId,
+            roomId,
+            ...(callId ? { callId } : {}),
+            ...(workId ? { coordWorkId: workId } : {}),
+          },
+          signal: abortController.signal,
+        }))
+        .then(async (res) => {
+          if (turnState.settled) return
+          if (res && res.deferred === true) return
+          if (res && (typeof res.text === 'string' || res.status || res.ok !== undefined)) {
+            const textOut = typeof res.text === 'string'
+              ? res.text
+              : (headOf(res) ?? sessionWaiters.get(sessionId)?.chunks?.join('') ?? '')
+            const outcomeStatus = res.ok === false || res.error ? 'failed' : 'done'
+            await finalizeTurn({ status: outcomeStatus, text: textOut, error: res.error })
+          }
         })
-      })
+        .catch(async (err) => {
+          if (turnState.settled) return
+          if (useMedia && mediaParts.length > 0 && !turnState.mediaFallbackTried && isUnsupportedMediaError(err)) {
+            turnState.mediaFallbackTried = true
+            dispatchMemberPrompt({ useMedia: false, reqKey: `${deliveryKey}-fallback` })
+            return
+          }
+          const isAbort = err?.name === 'AbortError' || abortController.signal.aborted
+          await finalizeTurn({
+            status: isAbort ? 'stopped' : 'failed',
+            text: sessionWaiters.get(sessionId)?.chunks?.join('') ?? '',
+            error: err?.message ?? String(err),
+          })
+        })
+    }
+
+    dispatchMemberPrompt({ useMedia: true, reqKey: deliveryKey })
 
     if (waitGraceMs <= 0) {
       return settledPromise
@@ -944,7 +1168,7 @@ export function createGroupsService(ctx, {
     return next
   }
 
-  async function wakeInvitedSpeakers({ room, inviteRoute, triggerText, senderLabel, ordered = false }) {
+  async function wakeInvitedSpeakers({ room, inviteRoute, triggerText, senderLabel, ordered = false, files, contentParts, extraContextTexts }) {
     const stateObj = getState()
     const memberBots = (room.members ?? []).map(id => stateObj.bots?.[id]).filter(Boolean)
     const recipients = addressedMembers(inviteRoute, memberBots, null)
@@ -956,6 +1180,9 @@ export function createGroupsService(ctx, {
       triggerText,
       senderLabel,
       routeKind: 'invite',
+      files,
+      contentParts,
+      extraContextTexts,
     })
 
     if (ordered || inviteRoute.ordered) {
@@ -1057,6 +1284,15 @@ export function createGroupsService(ctx, {
     })
     onStateChanged()
     emitRoomEvent({ type: 'room-created', roomId, room: structuredClone(room) })
+    try {
+      const ensured = await ensureRoomSession(roomId)
+      if (ensured?.sessionId) {
+        const freshRoom = findRoom(getState(), roomId)
+        if (freshRoom) return structuredClone(freshRoom)
+      }
+    } catch (err) {
+      warn(`groups: initial relay provisioning deferred for "${roomId}": ${err?.message ?? String(err)}`)
+    }
     return structuredClone(room)
   }
 
@@ -1196,9 +1432,29 @@ export function createGroupsService(ctx, {
       }
     }
 
+    let finalRoom = updatedRoom
+    if (updatedRoom?.sessionId) {
+      if (updatedRoom.workDir !== existing.workDir) {
+        try {
+          await ensureRoomSession(existing.id)
+          finalRoom = findRoom(getState(), existing.id) ?? updatedRoom
+        } catch (err) {
+          warn(`groups: relay rotation deferred for "${existing.id}": ${err?.message ?? String(err)}`)
+        }
+      } else {
+        if (updatedRoom.name !== existing.name) {
+          await ctx.sessionController?.rename?.({ sessionId: updatedRoom.sessionId, title: updatedRoom.name })?.catch?.(() => {})
+        }
+        const roomSessionObj = ctx.sessions?.get?.(updatedRoom.sessionId)
+          ?? ctx.agents?.get?.(updatedRoom.sessionId)?.session
+          ?? updatedRoom.sessionId
+        await extraFolders?.syncWritableRoots?.(roomSessionObj, effectiveRoomRoots(updatedRoom))
+      }
+    }
+
     onStateChanged()
-    emitRoomEvent({ type: 'room-updated', roomId: existing.id, room: structuredClone(updatedRoom) })
-    return structuredClone(updatedRoom)
+    emitRoomEvent({ type: 'room-updated', roomId: existing.id, room: structuredClone(finalRoom) })
+    return structuredClone(finalRoom)
   }
 
   async function deleteGroup(roomRef) {
@@ -1209,6 +1465,9 @@ export function createGroupsService(ctx, {
 
     await stopRoomWork(existing.id, { reason: 'Group deleted', quiet: true })
     await roomReports()?.forgetRoomReports?.(existing)
+    if (existing.sessionId) {
+      await extraFolders?.clearWritableRoots?.(existing.sessionId)
+    }
     for (const sid of Object.values(existing.sessions ?? {})) {
       if (sid) await extraFolders?.clearWritableRoots?.(sid)
     }
@@ -1227,6 +1486,8 @@ export function createGroupsService(ctx, {
     roomId,
     text,
     files,
+    contentParts,
+    extraContextTexts,
     authorName = 'User',
     fromBotId = null,
     intent = 'chat',
@@ -1241,7 +1502,14 @@ export function createGroupsService(ctx, {
     const room = pickRoom(roomId, stateObj)
     if (!room) throw new BotError('not-found', `Group "${String(roomId ?? '')}" does not exist.`)
     const cleanText = trimString(text)
-    if (!cleanText) throw new BotError('invalid', 'Message text is required.')
+    const cleanFiles = normalizeRoomFiles(files)
+    const cleanParts = Array.isArray(contentParts) ? contentParts.filter(p => p && typeof p === 'object') : []
+    const cleanExtras = Array.isArray(extraContextTexts)
+      ? extraContextTexts.map(s => trimString(s)).filter(Boolean)
+      : []
+    if (!cleanText && cleanFiles.length === 0 && cleanParts.length === 0 && cleanExtras.length === 0) {
+      throw new BotError('invalid', 'Message text or attachments are required.')
+    }
 
     const memberBots = (room.members ?? []).map(id => stateObj.bots?.[id]).filter(Boolean)
     const explicitTo = Array.isArray(to) ? to.map(ref => resolveMemberBot(stateObj, ref)).filter(b => b && room.members.includes(b.id)) : []
@@ -1291,7 +1559,7 @@ export function createGroupsService(ctx, {
         text: cleanText,
         openingPost: true,
         ...(via !== undefined ? { via } : {}),
-        ...(Array.isArray(files) && files.length > 0 ? { files } : {}),
+        ...(cleanFiles.length > 0 ? { files: cleanFiles } : {}),
         route,
         intent,
         ...(reportHandle?.id ? { reportId: reportHandle.id, reportWorkId: reportHandle.workId } : {}),
@@ -1312,6 +1580,9 @@ export function createGroupsService(ctx, {
         triggerText: cleanText,
         senderLabel: authorName,
         ordered: Boolean(route?.ordered),
+        files: cleanFiles,
+        contentParts: cleanParts,
+        extraContextTexts: cleanExtras,
       }).finally(() => {
         roomReports()?.leaveLate?.(room.id)
         void roomReports()?.settleRoomReports?.(room.id)
@@ -2007,6 +2278,9 @@ export function createGroupsService(ctx, {
     postUserMessage,
     readRoomHistory,
     ensureMemberSession,
+    ensureRoomSession,
+    roomBySessionId,
+    roomSessionForMemberSession,
     callInGroup,
     stopRoomMember,
     stopRoomWork,

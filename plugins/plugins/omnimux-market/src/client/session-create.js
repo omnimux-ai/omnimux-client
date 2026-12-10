@@ -864,7 +864,8 @@
       });
       window.addEventListener("omnimux:skill:changed", (event) => {
         if (event?.detail?.skill) return;
-        const sessionId = currentPlazaSessionId();
+        const explicitId = typeof event?.detail?.sessionId === "string" ? event.detail.sessionId : "";
+        const sessionId = explicitId || currentPlazaSessionId();
         if (sessionId) api("tryDetach", { sessionId }).catch(() => {});
       });
     }

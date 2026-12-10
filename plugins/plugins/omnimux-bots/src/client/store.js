@@ -439,6 +439,20 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
       }
       return res
     },
+    async ensureGroupSession(roomId) {
+      const existingRoom = (snapshot.rooms ?? empty).find(r => r.id === roomId)
+      const { result } = await request(
+        lifetime.signal,
+        {},
+        `${route}/groups/${encodeURIComponent(roomId)}/session`,
+        undefined,
+        'POST',
+      )
+      if (result?.sessionId && existingRoom?.sessionId !== result.sessionId) {
+        void refresh()
+      }
+      return result
+    },
     postGroupMessage(roomId, { text, to, intent = 'chat' } = {}) {
       return mutateSubroute(`groups/${encodeURIComponent(roomId)}/post`, {
         text,
@@ -730,15 +744,22 @@ export function resolveApprovalReason(approval, locale) {
   return raw
 }
 
-export function bindComposerBlocks(client, blocks, locale, reason) {
+export function roomForComposerSession(snapshot, sessionId) {
+  if (typeof sessionId !== 'string' || !sessionId) return undefined
+  const rooms = Array.isArray(snapshot?.rooms) ? snapshot.rooms : empty
+  return rooms.find(r => r?.sessionId === sessionId)
+}
+
+export function bindComposerBlocks(client, blocks, locale, reason, readOnlyReason) {
   const active = new Map()
-  function bind(sessionId) {
+  function bind(sessionId, initialResolver) {
     const store = blocks.storeFor(sessionId)
+    let getReason = initialResolver
     let owned
     const sync = () => {
       const current = store.getSnapshot()
       if (current !== undefined && current !== owned) return
-      const text = reason()
+      const text = getReason()
       if (current?.reason === text) return
       owned = { reason: text }
       blocks.set(sessionId, owned)
@@ -747,6 +768,11 @@ export function bindComposerBlocks(client, blocks, locale, reason) {
     sync()
     return {
       sync,
+      setReasonResolver(next) {
+        if (next === getReason) return
+        getReason = next
+        sync()
+      },
       release() {
         stop()
         if (store.getSnapshot() === owned) blocks.set(sessionId, undefined)
@@ -754,13 +780,29 @@ export function bindComposerBlocks(client, blocks, locale, reason) {
     }
   }
   function update() {
-    const ids = new Set(client.getSnapshot().blockedSessionIds)
+    const snap = client.getSnapshot()
+    const desired = new Map()
+    for (const id of (snap.blockedSessionIds ?? empty)) {
+      if (id) desired.set(id, reason)
+    }
+    if (snap.readOnly === true) {
+      const roReason = typeof readOnlyReason === 'function' ? readOnlyReason : reason
+      for (const room of (snap.rooms ?? empty)) {
+        if (room?.sessionId && !desired.has(room.sessionId)) {
+          desired.set(room.sessionId, roReason)
+        }
+      }
+    }
     for (const [id, block] of active) {
-      if (ids.has(id)) continue
+      if (desired.has(id)) continue
       block.release()
       active.delete(id)
     }
-    for (const id of ids) if (!active.has(id)) active.set(id, bind(id))
+    for (const [id, resolver] of desired) {
+      const existing = active.get(id)
+      if (existing) existing.setReasonResolver(resolver)
+      else active.set(id, bind(id, resolver))
+    }
   }
   const stopChanges = client.subscribe(update)
   const stopLocale = locale.subscribe(() => { for (const block of active.values()) block.sync() })

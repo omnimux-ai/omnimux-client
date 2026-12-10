@@ -1,7 +1,7 @@
-import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Badge, Button, EmptyState, IconButton } from 'dsh-ui-kit'
 import {
-  IconChevronDownOutlineRegular, IconChevronRightOutlineRegular,
+  IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconPaperclipOutlineRegular,
   IconSlidersTwoOutlineRegular, IconStopFillRegular, IconUsersOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { mentionSpans, speakerOf } from '../vendor/mentions.js'
@@ -18,6 +18,28 @@ import {
 import { pauseReasonLabelKey } from './TaskHeaderBar.jsx'
 
 const EMPTY_SUB = () => () => {}
+
+export const RoomTranscriptContext = createContext({ scrollContent: null })
+
+export function RoomTranscriptViews() {
+  const { scrollContent } = useContext(RoomTranscriptContext)
+  return <div className="omx-room-scroll-inner">{scrollContent}</div>
+}
+
+const ROOM_CONVERSATION_FACTORY_OPTIONS = Object.freeze({
+  slots: { views: RoomTranscriptViews },
+})
+
+export function RoomConversationHost({ renderFactorySlot, openWorkspace }) {
+  const hostProps = useMemo(() => ({
+    variant: 'main',
+    phase: 'active',
+    hero: false,
+    ...(openWorkspace ? { onWorkspaceSelected: openWorkspace } : {}),
+  }), [openWorkspace])
+  if (typeof renderFactorySlot !== 'function') return null
+  return renderFactorySlot('conversation.content', hostProps, ROOM_CONVERSATION_FACTORY_OPTIONS)
+}
 
 function useResolvedSnapshot(useBots, botsClient) {
   const subscribed = useSyncExternalStore(
@@ -271,8 +293,19 @@ export function GroupChatView({
   botsClient: botsClientProp,
   readCatalogs,
   closeRoom,
+  SessionProvider,
+  renderSlot,
+  sessions: sessionsProp,
+  sessionsBridge,
+  getSessions,
 }) {
   const botsClient = botsClientProp ?? hooks?.bots
+  const subscribedSessions = useSyncExternalStore(
+    sessionsBridge?.subscribe ?? EMPTY_SUB,
+    sessionsBridge?.getSnapshot ?? (() => null),
+  )
+  const sessions = sessionsProp ?? subscribedSessions ?? getSessions?.()
+  const useNativeHost = Boolean(SessionProvider && typeof renderSlot === 'function' && sessions && typeof sessions.retain === 'function')
   const snapshot = useResolvedSnapshot(useBots, botsClient)
   const bots = snapshot?.bots ?? []
   const rooms = snapshot?.rooms ?? []
@@ -298,10 +331,14 @@ export function GroupChatView({
   ))
   const [drawerTab, setDrawerTab] = useState('settings')
   const [noticeExpanded, setNoticeExpanded] = useState(false)
+  const [ensuredSession, setEnsuredSession] = useState(null)
+  const [roomSessionRef, setRoomSessionRef] = useState(null)
 
   const scrollRef = useRef(null)
+  const conversationHostRef = useRef(null)
   const mountedRef = useRef(true)
   const roomIdRef = useRef(room?.id)
+  const ensuredInflightRef = useRef(null)
   const inFlightRef = useRef(null)
   const sendingRef = useRef(false)
   const sendTokenRef = useRef(0)
@@ -368,12 +405,77 @@ export function GroupChatView({
     })
   }, [room?.id, botsClient])
 
+  const relaySessionId = room?.sessionId || (room?.id && ensuredSession?.roomId === room.id ? ensuredSession.sessionId : undefined)
+
   useEffect(() => {
-    const el = scrollRef.current
+    const targetRoomId = room?.id
+    if (!useNativeHost || !targetRoomId || room?.sessionId || readOnly || typeof botsClient?.ensureGroupSession !== 'function') {
+      return undefined
+    }
+    if (ensuredSession?.roomId === targetRoomId && ensuredSession?.sessionId) {
+      return undefined
+    }
+    if (ensuredInflightRef.current === targetRoomId) return undefined
+    let cancelled = false
+    ensuredInflightRef.current = targetRoomId
+    botsClient.ensureGroupSession(targetRoomId)
+      .then(res => {
+        if (!cancelled && mountedRef.current && res?.sessionId) {
+          setEnsuredSession({ roomId: targetRoomId, sessionId: res.sessionId })
+        }
+      })
+      .catch(cause => {
+        if (!cancelled && mountedRef.current && roomIdRef.current === targetRoomId) {
+          setActionError(cause?.code ?? 'unavailable')
+        }
+      })
+      .finally(() => {
+        if (ensuredInflightRef.current === targetRoomId) ensuredInflightRef.current = null
+      })
+    return () => { cancelled = true }
+  }, [useNativeHost, room?.id, room?.sessionId, ensuredSession?.roomId, ensuredSession?.sessionId, readOnly, botsClient])
+
+  useEffect(() => {
+    if (!useNativeHost || !relaySessionId) {
+      setRoomSessionRef(null)
+      return undefined
+    }
+    const ac = new AbortController()
+    let ref = null
+    try {
+      ref = sessions.retain(relaySessionId, {
+        source: 'omnimuxBotsRoom',
+        facets: { conversation: true },
+        signal: ac.signal,
+      })
+      setRoomSessionRef(ref)
+    } catch {
+      setRoomSessionRef(null)
+    }
+    return () => {
+      ac.abort()
+      try { ref?.release?.() } catch {}
+      setRoomSessionRef(prev => (prev === ref ? null : prev))
+    }
+  }, [useNativeHost, sessions, relaySessionId])
+
+  useEffect(() => {
+    const sid = useNativeHost && relaySessionId ? relaySessionId : undefined
+    if (!sid) return undefined
+    const wb = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined
+    try { wb?.setActiveEmbeddedSessionId?.(sid) } catch {}
+    return () => {
+      const cleanupWb = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined
+      try { cleanupWb?.setActiveEmbeddedSessionId?.(undefined, sid) } catch {}
+    }
+  }, [useNativeHost, relaySessionId])
+
+  useEffect(() => {
+    const el = conversationHostRef.current?.querySelector?.('[data-conversation-scroll]') ?? scrollRef.current
     if (!el) return
     const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120
     if (nearBottom) el.scrollTop = el.scrollHeight
-  }, [rows.length])
+  }, [rows.length, roomSessionRef])
 
   const botById = useMemo(() => new Map(bots.map(b => [b.id, b])), [bots])
   const memberBots = useMemo(
@@ -643,91 +745,136 @@ export function GroupChatView({
         ))}
       </div>}
 
-      <div ref={scrollRef} className="omx-room-scroll">
-        {hasMore && <div className="omx-room-load-more">
-          <Button size="xs" variant="ghost" loading={loadingEarlier} onClick={handleLoadEarlier}>
-            {t('loadEarlierMessages')}
-          </Button>
-        </div>}
+      {(() => {
+        const scrollContent = <>
+          {hasMore && <div className="omx-room-load-more">
+            <Button size="xs" variant="ghost" loading={loadingEarlier} onClick={handleLoadEarlier}>
+              {t('loadEarlierMessages')}
+            </Button>
+          </div>}
 
-        {loadingRows && rows.length === 0 && (
-          <p className="omx-bot-caption" role="status">{t('groupLoadingMessages')}</p>
-        )}
+          {loadingRows && rows.length === 0 && (
+            <p className="omx-bot-caption" role="status">{t('groupLoadingMessages')}</p>
+          )}
 
-        {!loadingRows && rows.length === 0 && (
-          <EmptyState compact title={t('groupEmptyMessages')} />
-        )}
+          {!loadingRows && rows.length === 0 && (
+            <EmptyState compact title={t('groupEmptyMessages')} />
+          )}
 
-        {rows.length > 0 && <ol className="omx-room-messages">
-          {rows.map((row, idx) => {
-            const isUser = row.from === 'user'
-            const isSystem = row.from === 'system' || row.kind === 'notice'
-            const memberObj = !isUser && !isSystem ? botById.get(row.from) : undefined
-            const senderLabel = isUser
-              ? t('userSender')
-              : (isSystem
-                  ? (row.fromName || t('systemSender'))
-                  : speakerOf({ who: row.fromName ?? memberObj?.name ?? row.from, botId: row.from }))
-            const mentions = mentionSpans(row.text ?? '', memberBots)
-            const isZeroEcho = !isUser && !isSystem && row.route?.kind === 'visible' && mentions.length > 0
-            const isPassed = Boolean(row.passed || row.kind === 'passed' || row.text === '[PASS]')
-            const isStopped = row.kind === 'stopped' || row.text === '[Stopped]'
-            const isFailed = row.kind === 'failed' || Boolean(row.error)
-            const timeStr = formatTime(row.ts)
+          {rows.length > 0 && <ol className="omx-room-messages">
+            {rows.map((row, idx) => {
+              const isUser = row.from === 'user'
+              const isSystem = row.from === 'system' || row.kind === 'notice'
+              const memberObj = !isUser && !isSystem ? botById.get(row.from) : undefined
+              const senderLabel = isUser
+                ? t('userSender')
+                : (isSystem
+                    ? (row.fromName || t('systemSender'))
+                    : speakerOf({ who: row.fromName ?? memberObj?.name ?? row.from, botId: row.from }))
+              const mentions = mentionSpans(row.text ?? '', memberBots)
+              const isZeroEcho = !isUser && !isSystem && row.route?.kind === 'visible' && mentions.length > 0
+              const isPassed = Boolean(row.passed || row.kind === 'passed' || row.text === '[PASS]')
+              const isStopped = row.kind === 'stopped' || row.text === '[Stopped]'
+              const isFailed = row.kind === 'failed' || Boolean(row.error)
+              const timeStr = formatTime(row.ts)
 
-            if ((isPassed || isStopped) && !isFailed) {
+              if ((isPassed || isStopped) && !isFailed) {
+                return <li
+                  key={row.seq ?? `row-${idx}`}
+                  className="omx-room-event"
+                  data-room-event={isPassed ? 'pass' : 'stopped'}
+                  data-role={isUser ? 'user' : (isSystem ? 'system' : 'bot')}
+                  data-seq={row.seq}
+                >
+                  {memberObj && <BotAvatar bot={memberObj} size={14} />}
+                  <span className="omx-room-event-text">
+                    {t(isPassed ? 'roomEventPassed' : 'roomEventStopped', { name: senderLabel })}
+                  </span>
+                  {timeStr && <time className="omx-room-msg-time">{timeStr}</time>}
+                </li>
+              }
+
               return <li
                 key={row.seq ?? `row-${idx}`}
-                className="omx-room-event"
-                data-room-event={isPassed ? 'pass' : 'stopped'}
+                className="omx-room-msg"
                 data-role={isUser ? 'user' : (isSystem ? 'system' : 'bot')}
                 data-seq={row.seq}
               >
-                {memberObj && <BotAvatar bot={memberObj} size={14} />}
-                <span className="omx-room-event-text">
-                  {t(isPassed ? 'roomEventPassed' : 'roomEventStopped', { name: senderLabel })}
-                </span>
-                {timeStr && <time className="omx-room-msg-time">{timeStr}</time>}
+                <div className="omx-room-msg-head">
+                  {memberObj && <BotAvatar bot={memberObj} size={16} />}
+                  <strong className="omx-room-msg-author">{senderLabel}</strong>
+                  {timeStr && <time className="omx-room-msg-time">{timeStr}</time>}
+                  {row.lateReply && <Badge size="sm" variant="info">{t('lateReplyBadge')}</Badge>}
+                  {isFailed && <Badge size="sm" variant="error">{t('failed')}</Badge>}
+                  {isSystem && row.reason === 'goal' && <Badge size="sm" variant="brand">{t('goalLabel')}</Badge>}
+                </div>
+                <div className="omx-room-msg-body">
+                  {renderSafeMarkdown(row.text ?? '', memberBots, isZeroEcho ? { zeroEchoHint: t('zeroEchoHint') } : undefined)}
+                  {Array.isArray(row.files) && row.files.length > 0 && (
+                    <ul className="omx-room-msg-files" aria-label={t('roomFilesLabel')}>
+                      {row.files.map((file, fileIdx) => (
+                        <li
+                          key={file?.attachmentId || `${file?.name || 'file'}-${fileIdx}`}
+                          className="omx-room-msg-file-chip"
+                          data-kind={file?.kind || 'file'}
+                        >
+                          <IconPaperclipOutlineRegular size={12} aria-hidden="true" />
+                          <span className="omx-room-msg-file-name">{file?.name || t('roomFilesLabel')}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               </li>
-            }
+            })}
+          </ol>}
+        </>
 
-            return <li
-              key={row.seq ?? `row-${idx}`}
-              className="omx-room-msg"
-              data-role={isUser ? 'user' : (isSystem ? 'system' : 'bot')}
-              data-seq={row.seq}
-            >
-              <div className="omx-room-msg-head">
-                {memberObj && <BotAvatar bot={memberObj} size={16} />}
-                <strong className="omx-room-msg-author">{senderLabel}</strong>
-                {timeStr && <time className="omx-room-msg-time">{timeStr}</time>}
-                {row.lateReply && <Badge size="sm" variant="info">{t('lateReplyBadge')}</Badge>}
-                {isFailed && <Badge size="sm" variant="error">{t('failed')}</Badge>}
-                {isSystem && row.reason === 'goal' && <Badge size="sm" variant="brand">{t('goalLabel')}</Badge>}
-              </div>
-              <div className="omx-room-msg-body">
-                {renderSafeMarkdown(row.text ?? '', memberBots, isZeroEcho ? { zeroEchoHint: t('zeroEchoHint') } : undefined)}
-              </div>
-            </li>
-          })}
-        </ol>}
-      </div>
+        if (useNativeHost && roomSessionRef) {
+          return (
+            <div ref={conversationHostRef} className="omx-room-conversation">
+              <RoomTranscriptContext.Provider value={{ scrollContent }}>
+                <SessionProvider session={roomSessionRef}>
+                  {renderSlot('omnimux-bots.room.conversation', {})}
+                </SessionProvider>
+              </RoomTranscriptContext.Provider>
+            </div>
+          )
+        }
 
-      <MentionInput
-        value={draft}
-        onChange={setDraft}
-        onSend={handleSend}
-        onStop={() => void runGuarded('stop:all', () => botsClient.stopGroup(room.id, {}))}
-        members={memberBots}
-        disabled={readOnly}
-        sending={sending}
-        stopping={busyKey === 'stop:all'}
-        stopDisabled={busyKey !== undefined}
-        running={activeSpeakers.length > 0}
-        readOnly={readOnly}
-        placeholder={t('groupInputPlaceholder')}
-        t={t}
-      />
+        if (useNativeHost) {
+          return <>
+            <div ref={scrollRef} className="omx-room-scroll">
+              {scrollContent}
+            </div>
+            <div className="omx-room-composer-connecting" role="status">
+              <span className="omx-bot-caption">{readOnly ? t('readOnlyWindowHint') : t('roomComposerUnavailable')}</span>
+            </div>
+          </>
+        }
+
+        return <>
+          <div ref={scrollRef} className="omx-room-scroll">
+            {scrollContent}
+          </div>
+
+          <MentionInput
+            value={draft}
+            onChange={setDraft}
+            onSend={handleSend}
+            onStop={() => void runGuarded('stop:all', () => botsClient.stopGroup(room.id, {}))}
+            members={memberBots}
+            disabled={readOnly}
+            sending={sending}
+            stopping={busyKey === 'stop:all'}
+            stopDisabled={busyKey !== undefined}
+            running={activeSpeakers.length > 0}
+            readOnly={readOnly}
+            placeholder={t('groupInputPlaceholder')}
+            t={t}
+          />
+        </>
+      })()}
     </div>
 
     <GroupDrawer

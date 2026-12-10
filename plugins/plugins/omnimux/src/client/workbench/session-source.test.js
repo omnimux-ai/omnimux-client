@@ -13,8 +13,10 @@ import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 import {
   currentSessionId,
+  getActiveEmbeddedSessionId,
   mountedSessionId,
   resetWorkbenchHostAdapter,
+  setActiveEmbeddedSessionId,
   bindWorkbenchDeps,
 } from './host-adapter.js'
 
@@ -99,4 +101,30 @@ test('currentSessionId 在 sessions 缺失或抛错时安全返回 undefined', (
     sessions: { list: { getSnapshot: () => { throw new Error('boom') } } },
   })
   assert.equal(currentSessionId(), undefined)
+})
+
+test('activeEmbeddedSessionId 优先级为 mounted > activeEmbedded > current，且支持带期望值的安全清理', () => {
+  setActiveEmbeddedSessionId('room-relay-1')
+  assert.equal(getActiveEmbeddedSessionId(), 'room-relay-1')
+
+  bindWorkbenchDeps({
+    sidebarRight: null,
+    sessions: sessionsOf({ current: 'selected-sess', phase: 'ready' }),
+  })
+  assert.equal(currentSessionId(), 'room-relay-1')
+
+  bindWorkbenchDeps({
+    sidebarRight: { mounted: snapshotOf('mounted-sess') },
+    sessions: sessionsOf({ current: 'selected-sess' }),
+  })
+  assert.equal(currentSessionId(), 'mounted-sess')
+
+  // Guarded clear does not erase a newer embedded session
+  setActiveEmbeddedSessionId(undefined, 'stale-room')
+  assert.equal(getActiveEmbeddedSessionId(), 'room-relay-1')
+
+  setActiveEmbeddedSessionId(undefined, 'room-relay-1')
+  assert.equal(getActiveEmbeddedSessionId(), undefined)
+  bindWorkbenchDeps({ sidebarRight: null, sessions: sessionsOf({ current: 'selected-sess' }) })
+  assert.equal(currentSessionId(), 'selected-sess')
 })

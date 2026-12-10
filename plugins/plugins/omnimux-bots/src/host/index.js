@@ -8,7 +8,7 @@ import { createBotTasksService } from './bot-tasks.js'
 import { createChatIndexService } from './chat-index.js'
 import { createContextRuntime } from './context-runtime.js'
 import { createCrossBoundaryGuard } from './cross-boundary-guard.js'
-import { BOTS_SOURCE_KIND, deliverPrompt } from './delivery.js'
+import { BOTS_SOURCE_KIND, deliverPrompt, textOf } from './delivery.js'
 import { installExtraFolders } from './extra-folders.js'
 import { checkDirectoryOverlap, cleanWorkDir, dshHomeOf, realBeyond, within } from './folders.js'
 import { createGroupGoalsService } from './group-goals.js'
@@ -344,6 +344,87 @@ async function mountRuntime(ctx, domain, options = {}) {
   }, { global: true })
   const offStep = ctx.on('agent/pre-step', ({ agent }, next) => {
     return inputBlocked(agent.id) ? Promise.resolve({ kind: 'reject' }) : next()
+  }, { prepend: true })
+  const FORWARD_CONTEXT_KINDS = new Set(['omnimux-workbench', 'skill-invocation', 'session-reference'])
+  const isForwardableContextMessage = (msg) => {
+    const kind = msg?.source?.kind
+    if (typeof kind !== 'string' || !kind) return false
+    return FORWARD_CONTEXT_KINDS.has(kind) || kind.startsWith('skill-')
+  }
+  const offRoomRelay = ctx.on('agent/pre-step', async ({ agent, step = 1, signal }, next) => {
+    const relayRoom = agent?.id ? groups?.roomBySessionId?.(agent.id) : undefined
+    const decision = await next()
+    if (!relayRoom || decision?.kind === 'reject' || signal?.aborted) {
+      return decision
+    }
+    if (step !== 1 || !Array.isArray(decision?.messages)) {
+      return { ...decision, kind: 'enter', messages: [] }
+    }
+    const userMessages = []
+    const textChunks = []
+    const mediaParts = []
+    const filesMeta = []
+    const extraContextTexts = []
+    const seenContext = new Set()
+
+    for (const msg of decision.messages) {
+      if (!msg || typeof msg !== 'object') continue
+      const sourceKind = msg.source?.kind
+      if (sourceKind === 'user' || sourceKind === 'retry' || sourceKind === undefined) {
+        userMessages.push(msg)
+        const partsList = Array.isArray(msg.content) ? msg.content : []
+        for (const part of partsList) {
+          if (!part || typeof part !== 'object') continue
+          if (part.type === 'text' && typeof part.text === 'string' && part.text.trim()) {
+            textChunks.push(part.text)
+          } else if (part.type === 'image' || part.type === 'file') {
+            mediaParts.push(part)
+            const att = part.attachment && typeof part.attachment === 'object' ? part.attachment : {}
+            filesMeta.push({
+              kind: part.type,
+              name: part.name ?? att.name ?? (part.type === 'image' ? 'image' : 'file'),
+              mimeType: part.mimeType ?? att.mediaType ?? att.mimeType,
+              size: att.size,
+              attachmentId: att.id ?? att.attachmentId,
+              source: part.type === 'image' ? 'image' : 'file',
+            })
+          }
+        }
+      } else if (isForwardableContextMessage(msg)) {
+        const ctxText = textOf(msg.content).trim()
+        if (ctxText && !seenContext.has(ctxText)) {
+          seenContext.add(ctxText)
+          extraContextTexts.push(ctxText)
+        }
+      }
+    }
+
+    const joinedText = textChunks.join('\n').trim()
+    if (joinedText || mediaParts.length > 0 || extraContextTexts.length > 0) {
+      try {
+        await groups.postUserMessage({
+          roomId: relayRoom.id,
+          text: joinedText,
+          files: filesMeta,
+          contentParts: mediaParts,
+          extraContextTexts,
+          fromBotId: null,
+          authorName: 'User',
+          intent: 'chat',
+        })
+      } catch (err) {
+        ctx.logger?.warn?.('omnimux-bots: failed to relay group prompt', err)
+        return { kind: 'reject' }
+      }
+      if (typeof agent?.session?.append === 'function') {
+        for (const msg of userMessages) {
+          try {
+            agent.session.append('user/message', msg, { surfaceOp: 'append' })
+          } catch {}
+        }
+      }
+    }
+    return { ...decision, kind: 'enter', messages: [] }
   }, { prepend: true })
 
   // Mount privacy BEFORE approvals and extraFolders so its { prepend: true }
@@ -1649,6 +1730,10 @@ async function mountRuntime(ctx, domain, options = {}) {
     if (groupMatch && method === 'DELETE') {
       return groups.deleteGroup(decodePathParam(groupMatch[1]))
     }
+    const groupSessionMatch = /^groups\/([^/]+)\/session$/.exec(cleanSubpath)
+    if (groupSessionMatch && method === 'POST') {
+      return groups.ensureRoomSession(decodePathParam(groupSessionMatch[1]), { signal })
+    }
     const groupPostMatch = /^groups\/([^/]+)\/post$/.exec(cleanSubpath)
     if (groupPostMatch && method === 'POST') {
       const {
@@ -1789,6 +1874,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     snapshot,
     run: (input, signal) => run(input, signal),
     handleHttpRequest,
+    roomSessionForMemberSession: sid => groups?.roomSessionForMemberSession?.(sid),
     privacy,
     scheduler,
     handoffs,
@@ -1834,6 +1920,7 @@ async function mountRuntime(ctx, domain, options = {}) {
         approvals.close()
         privacy.close()
         await ledger.close()
+        offRoomRelay()
         offStep()
         offInput()
         await domain.close()
