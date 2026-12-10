@@ -523,4 +523,23 @@ describe('Workbench Context Injector', () => {
     assert.doesNotMatch(turn3Text, /frozen: true/)
     assert.doesNotMatch(turn3Text, /mentionedClipEntities/)
   })
+
+  it('skips injection when decision.__roomRelayed is true', async () => {
+    let handler
+    mountWorkbenchContextInjector(
+      { on(_ev, cb) { handler = cb } },
+      {
+        mailbox: {
+          getActiveView: () => ({
+            uiContext: { ok: true, attachedContextText: 'SHOULD_NOT_REINJECT' },
+          }),
+        },
+      },
+    )
+    const decision = await handler(
+      { agent: { session: { id: 'bot-room-relay-1' } }, step: 1, signal: new AbortController().signal },
+      async () => ({ kind: 'enter', __roomRelayed: true, messages: [] }),
+    )
+    assert.deepEqual(decision.messages, [])
+  })
 })

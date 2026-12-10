@@ -1571,6 +1571,7 @@ test('relay session POST /groups/:id/session + zero-LLM agent/pre-step forwards 
     { id: 'c-sk', source: { kind: 'skill-creator' }, content: [{ type: 'text', text: 'Skill creator guidance' }] },
     { id: 'c-ref', source: { kind: 'session-reference' }, content: [{ type: 'text', text: 'Referenced transcript note' }] },
     { id: 'c-rt', source: { kind: 'runtime-context' }, content: [{ type: 'text', text: 'INTERNAL_RUNTIME_NOISE' }] },
+    { id: 'c-undef', content: [{ type: 'text', text: 'UNSPECIFIED_SOURCE_SHOULD_NOT_APPEND' }] },
   ]
   const chain = [...state.handlers.get('agent/pre-step')]
   const decision = await chain.reduceRight(
@@ -1580,6 +1581,7 @@ test('relay session POST /groups/:id/session + zero-LLM agent/pre-step forwards 
 
   assert.equal(decision.kind, 'enter')
   assert.equal(decision.extraMeta, 'preserved')
+  assert.equal(decision.__roomRelayed, true)
   assert.deepEqual(decision.messages, [])
   assert.equal(appendedEvents.length, 1)
   assert.equal(appendedEvents[0].type, 'user/message')
@@ -1590,6 +1592,7 @@ test('relay session POST /groups/:id/session + zero-LLM agent/pre-step forwards 
   const userRow = history.rows.find(r => r.from === 'user')
   assert.ok(userRow)
   assert.equal(userRow.text, '@Dev inspect mockup')
+  assert.doesNotMatch(userRow.text, /UNSPECIFIED_SOURCE_SHOULD_NOT_APPEND/)
   assert.equal(userRow.files?.length, 1)
   assert.equal(userRow.files[0].name, 'spec.png')
 

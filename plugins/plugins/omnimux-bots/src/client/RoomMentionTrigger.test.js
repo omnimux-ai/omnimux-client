@@ -289,3 +289,95 @@ test('GroupMentionButton and GroupStopButton only render in matching room sessio
   })
   assert.equal(blockedMap.get('bot-room-relay-1'), undefined)
 })
+
+test('GroupMentionButton captures detectText offsets, detects DOM @/whitespace around inline chips, and focuses editor', async (t) => {
+  const { dom, React, createManagedRoot, mod } = setupDom(t)
+  const doc = dom.window.document
+  const client = createMockClient({
+    readOnly: false,
+    bots: [{ id: 'b1', name: 'Alpha', role: 'Dev', color: 'green' }],
+    rooms: [{ id: 'room-1', name: 'Editorial', sessionId: 'bot-room-relay-1', members: ['b1'] }],
+  })
+  const toggleCalls = []
+  const container = doc.getElementById('root')
+  const root = createManagedRoot(container)
+  const captureResult = { start: 8, end: 8, draftRev: 9 }
+
+  function ComposerHarness() {
+    return React.createElement(
+      'div',
+      { 'data-composer-card': 'true' },
+      React.createElement(
+        'div',
+        { contentEditable: 'true', suppressContentEditableWarning: true },
+        React.createElement('p', null,
+          React.createElement('span', { contentEditable: 'false', 'data-lexical-decorator': 'true' }, '@file.txt'),
+          ' hello@',
+        ),
+      ),
+      React.createElement(mod.GroupMentionButton, {
+        t: tr,
+        sessionId: 'bot-room-relay-1',
+        botsClient: client,
+        // Deliberately longer clipboardText draft (with expanded chip text) to prove detectText coordinates are used
+        useInput: sel => sel({ draft: '@very-long-clipboard-reference hello@ tail', draftRev: 5 }),
+        inputActions: { captureInsertion: () => captureResult },
+        toggleRoomMemberMenu: (sid, hit) => toggleCalls.push({ sid, hit }),
+      }),
+    )
+  }
+
+  await React.act(async () => {
+    root.render(React.createElement(ComposerHarness))
+  })
+  const editable = container.querySelector('[contenteditable="true"]')
+  const mentionBtn = container.querySelector('[data-omx-room-mention]')
+  let focusedCount = 0
+  const origFocus = editable.focus.bind(editable)
+  editable.focus = (opts) => {
+    focusedCount += 1
+    return origFocus(opts)
+  }
+
+  // Case 1: Caret right after `@` with unfocused editor -> focuses editable, preserves detectText span replacing `@`
+  const textNode = editable.querySelector('p').lastChild
+  const sel = dom.window.getSelection()
+  const range1 = doc.createRange()
+  range1.setStart(textNode, textNode.textContent.length)
+  range1.collapse(true)
+  sel.removeAllRanges()
+  sel.addRange(range1)
+
+  await React.act(async () => {
+    mentionBtn.click()
+  })
+  assert.equal(focusedCount, 1)
+  assert.deepEqual(toggleCalls[0], {
+    sid: 'bot-room-relay-1',
+    hit: { start: 7, end: 8, draftRev: 9, position: 'inline' },
+  })
+  const src = mod.createRoomMemberTriggerSource({ client, t: tr })
+  const members = await src.candidates({ sessionId: 'bot-room-relay-1' }, { query: '' })
+  assert.deepEqual(
+    src.onPick({ candidate: members[1], session: { sessionId: 'bot-room-relay-1' }, span: toggleCalls[0].hit }),
+    { text: '@Alpha ' },
+  )
+
+  // Case 2: Caret in mid-word (no `@`, non-whitespace before caret) -> keeps span and prepends leading space
+  const range2 = doc.createRange()
+  range2.setStart(textNode, textNode.textContent.length - 1)
+  range2.collapse(true)
+  sel.removeAllRanges()
+  sel.addRange(range2)
+  await React.act(async () => {
+    mentionBtn.click()
+  })
+  assert.deepEqual(toggleCalls[1], {
+    sid: 'bot-room-relay-1',
+    hit: { start: 8, end: 8, draftRev: 9, position: 'inline' },
+  })
+  assert.deepEqual(
+    src.onPick({ candidate: members[1], session: { sessionId: 'bot-room-relay-1' }, span: toggleCalls[1].hit }),
+    { text: ' @Alpha ' },
+  )
+})

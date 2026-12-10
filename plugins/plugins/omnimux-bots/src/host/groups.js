@@ -82,7 +82,16 @@ function isUnsupportedMediaError(errOrMsg) {
   return code === 'session/attachment-invalid'
     || code === 'MODEL_DOES_NOT_SUPPORT_IMAGES'
     || code === 'UNSUPPORTED_CONTENT'
-    || /MODEL_DOES_NOT_SUPPORT_IMAGES|UNSUPPORTED_CONTENT|does not support image/i.test(String(msg))
+    || /MODEL_DOES_NOT_SUPPORT_IMAGES|UNSUPPORTED_CONTENT|does not support image|requires a vision model/i.test(String(msg))
+}
+
+function errorTextOf(err, fallback = 'Turn failed') {
+  if (typeof err === 'string') return err || fallback
+  if (err && typeof err === 'object') {
+    if (typeof err.message === 'string' && err.message) return err.message
+    if (typeof err.code === 'string' && err.code) return err.code
+  }
+  return err ? String(err) : fallback
 }
 
 function normalizeRoomFiles(rawFiles) {
@@ -488,20 +497,39 @@ export function createGroupsService(ctx, {
     }
   }
 
-  async function ensureMemberSession(room, bot) {
+  async function ensureMemberSession(room, bot, { forceRotateFrom } = {}) {
     if (!room || !bot) throw new BotError('invalid', 'Room and Bot are required.')
     let sessionId = room.sessions?.[bot.id]
-    if (!sessionId) {
+    let rotatedFrom
+    if (!sessionId || (forceRotateFrom && sessionId === forceRotateFrom)) {
       const minted = `bot-room-${randomUUID()}`
-      sessionId = await mutateRoom(room.id, (target) => {
+      const res = await mutateRoom(room.id, (target) => {
         if (!target.sessions || typeof target.sessions !== 'object') target.sessions = {}
         if (!target.segments || typeof target.segments !== 'object') target.segments = {}
-        if (!target.sessions[bot.id]) {
+        const current = target.sessions[bot.id]
+        if (forceRotateFrom) {
+          if (current && current !== forceRotateFrom) {
+            return { __skipSave: true, value: { sessionId: current, rotatedFrom: undefined } }
+          }
+          if (current) {
+            if (!Array.isArray(target.segments[bot.id])) target.segments[bot.id] = []
+            target.segments[bot.id].push({ sessionId: current, endedAt: Date.now() })
+          }
           target.sessions[bot.id] = minted
-          return minted
+          return { sessionId: minted, rotatedFrom: current }
         }
-        return { __skipSave: true, value: target.sessions[bot.id] }
+        if (!current) {
+          target.sessions[bot.id] = minted
+          return { sessionId: minted, rotatedFrom: undefined }
+        }
+        return { __skipSave: true, value: { sessionId: current, rotatedFrom: undefined } }
       }, { sessionId: minted })
+      sessionId = res?.sessionId ?? minted
+      rotatedFrom = res?.rotatedFrom
+    }
+
+    if (rotatedFrom) {
+      await extraFolders?.clearWritableRoots?.(rotatedFrom)?.catch?.(() => {})
     }
 
     const latestRoom = findRoom(getState(), room.id) ?? room
@@ -704,7 +732,7 @@ export function createGroupsService(ctx, {
           await waiter.settle({
             status,
             text: waiter.chunks.join('') || (typeof event.text === 'string' ? event.text : ''),
-            error: event.error ?? event.data?.reason?.error?.message,
+            error: event.error ?? event.data?.reason?.error ?? undefined,
           })
         }
       } catch (error) {
@@ -740,7 +768,7 @@ export function createGroupsService(ctx, {
     }
 
     const activeKey = `${roomId}:${botId}`
-    const sessionId = await ensureMemberSession(room, bot)
+    let activeMemberSessionId = await ensureMemberSession(room, bot)
 
     let workId = providedWorkId
     if (!workId && writableCoordDb()) {
@@ -752,7 +780,7 @@ export function createGroupsService(ctx, {
         logicalAddress: roomMemberAddress(roomId, botId),
         parentWorkId,
         status: 'idle',
-        sessionId,
+        sessionId: activeMemberSessionId,
         workspaceDir: room.workDir || undefined,
         title: `${room.name}: ${bot.name}`,
         meta: { callId, askedBy, routeKind },
@@ -781,7 +809,7 @@ export function createGroupsService(ctx, {
     const turnState = {
       roomId,
       botId,
-      sessionId,
+      sessionId: activeMemberSessionId,
       workId,
       callId,
       askedBy,
@@ -800,7 +828,7 @@ export function createGroupsService(ctx, {
         coordDb().recordDirectDeliveryAttempt({
           workId,
           idempotencyKey: deliveryKey,
-          sessionId,
+          sessionId: activeMemberSessionId,
           setRunning: true,
         })
       } catch (err) {
@@ -809,11 +837,22 @@ export function createGroupsService(ctx, {
     }
 
     const mediaParts = Array.isArray(contentParts) ? contentParts.filter(p => p && typeof p === 'object') : []
+    const nonImageParts = mediaParts.filter(p => p.type !== 'image')
+    const hasImageMedia = mediaParts.some(p => p.type === 'image')
     const attachmentNames = normalizeRoomFiles(files).map(f => f.name).filter(Boolean)
     const fallbackNote = attachmentNames.length > 0
       ? `\n\n[User attached file(s)/image(s): ${attachmentNames.join(', ')}]`
       : '\n\n[User attached image/file omitted for text-only model compatibility.]'
     const fallbackText = `${promptText}${fallbackNote}`
+
+    let initialMediaMode = mediaParts.length > 0 ? 'all' : 'none'
+    if (hasImageMedia) {
+      const supportsImages = await runtimeConfig?.sessionSupportsImages?.(activeMemberSessionId, bot.model).catch?.(() => undefined)
+      if (supportsImages === false) {
+        initialMediaMode = nonImageParts.length > 0 ? 'non-image' : 'none'
+        turnState.mediaFallbackTried = nonImageParts.length === 0
+      }
+    }
 
     let settleTurnPromise
     const settledPromise = new Promise((resolve) => {
@@ -822,17 +861,39 @@ export function createGroupsService(ctx, {
 
     let dispatchMemberPrompt
 
+    const retryTextOnlyFallback = async () => {
+      turnState.mediaFallbackTried = true
+      const poisonedSid = activeMemberSessionId
+      sessionWaiters.delete(poisonedSid)
+      const freshRoom = findRoom(getState(), roomId) ?? latestRoomSnap
+      const nextSid = await ensureMemberSession(freshRoom, bot, { forceRotateFrom: poisonedSid })
+      if (disposed || turnState.settled || abortController.signal.aborted) return
+      activeMemberSessionId = nextSid
+      turnState.sessionId = nextSid
+      if (workId && writableCoordDb()) {
+        try {
+          coordDb().recordDirectDeliveryAttempt({
+            workId,
+            idempotencyKey: `${deliveryKey}-fallback`,
+            sessionId: nextSid,
+            setRunning: true,
+          })
+        } catch (err) {
+          warn(`recordDirectDeliveryAttempt fallback failed for ${workId}: ${err?.message ?? String(err)}`)
+        }
+      }
+      dispatchMemberPrompt({ mediaMode: 'none', targetSessionId: nextSid, reqKey: `${deliveryKey}-fallback` })
+    }
+
     const finalizeTurn = async ({ status = 'done', text = '', error } = {}) => {
       if (turnState.settled) return
       if (status === 'failed' && mediaParts.length > 0 && !turnState.mediaFallbackTried && isUnsupportedMediaError(error)) {
-        turnState.mediaFallbackTried = true
-        sessionWaiters.delete(sessionId)
-        dispatchMemberPrompt({ useMedia: false, reqKey: `${deliveryKey}-fallback` })
+        await retryTextOnlyFallback()
         return
       }
       turnState.settled = true
       activeSpeakers.delete(activeKey)
-      sessionWaiters.delete(sessionId)
+      sessionWaiters.delete(activeMemberSessionId)
 
       const parsed = parseBotText(text)
       const currentRoom = findRoom(getState(), roomId)
@@ -878,7 +939,7 @@ export function createGroupsService(ctx, {
           ...(callId ? { callId } : {}),
         }))
       } else if (status === 'failed' && currentRoom) {
-        const errText = String(error || 'Turn failed')
+        const errText = errorTextOf(error, 'Turn failed')
         loggedRow = await mutateRoom(roomId, (target) => appendRoomRow(target, {
           from: bot.id,
           fromName: bot.name,
@@ -908,7 +969,7 @@ export function createGroupsService(ctx, {
         const db = coordDb()
         try {
           if (status === 'stopped') {
-            const res = db.stopWork(workId, { reason: error || 'Stopped', by: 'user' })
+            const res = db.stopWork(workId, { reason: errorTextOf(error, 'Stopped'), by: 'user' })
             for (const pId of res?.wokenParents ?? []) {
               const pw = db.getWork(pId)
               if (pw?.kind === 'room_work' && pw.originKind === 'group') wokenGroupParents.push(pId)
@@ -940,7 +1001,7 @@ export function createGroupsService(ctx, {
             const settled = db.settleWork({
               workId,
               outcome: 'failed',
-              summary: error || status,
+              summary: errorTextOf(error, status),
               force: true,
             })
             for (const pId of settled?.wokenParents ?? []) {
@@ -977,7 +1038,8 @@ export function createGroupsService(ctx, {
         })
       }
       await roomReports()?.settleRoomReports?.(roomId)
-      settleTurnPromise({ status, text: parsed.text, passed: parsed.passed, row: loggedRow, workId, callId, error })
+      const finalError = error === undefined || error === null ? error : errorTextOf(error)
+      settleTurnPromise({ status, text: parsed.text, passed: parsed.passed, row: loggedRow, workId, callId, error: finalError })
 
       if (needsSelfSynthesis && workId) {
         void scheduleGroupParentWake(workId)
@@ -1001,8 +1063,8 @@ export function createGroupsService(ctx, {
       }
     }
 
-    const registerWaiter = () => {
-      sessionWaiters.set(sessionId, {
+    const registerWaiter = (targetSessionId) => {
+      sessionWaiters.set(targetSessionId, {
         roomId,
         botId,
         workId,
@@ -1012,15 +1074,17 @@ export function createGroupsService(ctx, {
       })
     }
 
-    dispatchMemberPrompt = ({ useMedia, reqKey }) => {
-      registerWaiter()
+    dispatchMemberPrompt = ({ mediaMode, targetSessionId = activeMemberSessionId, reqKey }) => {
+      const effectiveParts = mediaMode === 'all' ? mediaParts : (mediaMode === 'non-image' ? nonImageParts : [])
+      const messageText = mediaMode === 'all' ? promptText : fallbackText
+      registerWaiter(targetSessionId)
       Promise.resolve()
         .then(() => deliverPrompt(ctx, {
-          sessionId,
+          sessionId: targetSessionId,
           requestId: reqKey,
-          text: useMedia ? promptText : fallbackText,
-          ...(useMedia && mediaParts.length > 0
-            ? { content: [{ type: 'text', text: promptText }, ...mediaParts] }
+          text: messageText,
+          ...(effectiveParts.length > 0
+            ? { content: [{ type: 'text', text: messageText }, ...effectiveParts] }
             : {}),
           mode: 'wait',
           source: {
@@ -1038,28 +1102,27 @@ export function createGroupsService(ctx, {
           if (res && (typeof res.text === 'string' || res.status || res.ok !== undefined)) {
             const textOut = typeof res.text === 'string'
               ? res.text
-              : (headOf(res) ?? sessionWaiters.get(sessionId)?.chunks?.join('') ?? '')
+              : (headOf(res) ?? sessionWaiters.get(targetSessionId)?.chunks?.join('') ?? '')
             const outcomeStatus = res.ok === false || res.error ? 'failed' : 'done'
             await finalizeTurn({ status: outcomeStatus, text: textOut, error: res.error })
           }
         })
         .catch(async (err) => {
           if (turnState.settled) return
-          if (useMedia && mediaParts.length > 0 && !turnState.mediaFallbackTried && isUnsupportedMediaError(err)) {
-            turnState.mediaFallbackTried = true
-            dispatchMemberPrompt({ useMedia: false, reqKey: `${deliveryKey}-fallback` })
+          if (mediaMode !== 'none' && mediaParts.length > 0 && !turnState.mediaFallbackTried && isUnsupportedMediaError(err)) {
+            await retryTextOnlyFallback()
             return
           }
           const isAbort = err?.name === 'AbortError' || abortController.signal.aborted
           await finalizeTurn({
             status: isAbort ? 'stopped' : 'failed',
-            text: sessionWaiters.get(sessionId)?.chunks?.join('') ?? '',
-            error: err?.message ?? String(err),
+            text: sessionWaiters.get(targetSessionId)?.chunks?.join('') ?? '',
+            error: isAbort ? errorTextOf(err, 'Stopped') : err,
           })
         })
     }
 
-    dispatchMemberPrompt({ useMedia: true, reqKey: deliveryKey })
+    dispatchMemberPrompt({ mediaMode: initialMediaMode, targetSessionId: activeMemberSessionId, reqKey: deliveryKey })
 
     if (waitGraceMs <= 0) {
       return settledPromise
@@ -1085,7 +1148,7 @@ export function createGroupsService(ctx, {
             yielded: true,
             workId,
             callId,
-            sessionId,
+            sessionId: activeMemberSessionId,
           })
         }
       }, waitGraceMs)

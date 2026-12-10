@@ -141,10 +141,71 @@ export function createRoomMemberTriggerSource({ client, t }) {
   }
 }
 
+function findPrecedingLeafChar(startContainer, startOffset, lineScope) {
+  if (startContainer.nodeType === 3 && startOffset > 0) {
+    return startContainer.textContent.charAt(startOffset - 1)
+  }
+  let cur = startContainer
+  if (startContainer.nodeType === 1 && startOffset > 0) {
+    const prevChild = startContainer.childNodes?.[startOffset - 1]
+    if (prevChild) {
+      if (prevChild.nodeType === 3) return prevChild.textContent.slice(-1)
+      if (prevChild.nodeName === 'BR') return ''
+      if (prevChild.getAttribute?.('contenteditable') === 'false' || prevChild.dataset?.lexicalDecorator === 'true') {
+        return '\uFFFC'
+      }
+      return prevChild.textContent?.slice(-1) ?? ''
+    }
+  }
+  while (cur && cur !== lineScope) {
+    let sib = cur.previousSibling
+    while (sib) {
+      if (sib.nodeType === 3) {
+        if (sib.textContent.length > 0) return sib.textContent.slice(-1)
+      } else if (sib.nodeType === 1) {
+        if (sib.nodeName === 'BR') return ''
+        if (sib.getAttribute?.('contenteditable') === 'false' || sib.dataset?.lexicalDecorator === 'true') {
+          return '\uFFFC'
+        }
+        const text = sib.textContent ?? ''
+        if (text.length > 0) return text.slice(-1)
+      }
+      sib = sib.previousSibling
+    }
+    cur = cur.parentNode
+  }
+  return ''
+}
+
+function inspectEditableBeforeCaret(editable) {
+  const doc = editable?.ownerDocument
+  const sel = doc?.defaultView?.getSelection?.() ?? (typeof window !== 'undefined' ? window.getSelection?.() : null)
+  if (!doc || !sel || sel.rangeCount === 0) return null
+  const range = sel.getRangeAt(0)
+  if (!range?.startContainer || !editable.contains(range.startContainer)) return null
+
+  const { startContainer, startOffset } = range
+  const block = startContainer.nodeType === 1
+    ? startContainer.closest?.('p, div, li')
+    : startContainer.parentElement?.closest?.('p, div, li')
+  const lineScope = block && editable.contains(block) ? block : editable
+  const charBefore = findPrecedingLeafChar(startContainer, startOffset, lineScope)
+
+  let lineText = ''
+  if (typeof doc.createRange === 'function') {
+    const lineRange = doc.createRange()
+    lineRange.selectNodeContents(lineScope)
+    lineRange.setEnd(startContainer, startOffset)
+    lineText = lineRange.toString()
+  }
+  return { charBefore, lineText }
+}
+
 export function GroupMentionButton({
   t,
   sessionId,
   useInput,
+  inputActions,
   hooks,
   botsClient: botsClientProp,
   useBots,
@@ -159,20 +220,45 @@ export function GroupMentionButton({
   const readOnly = snapshot?.readOnly === true
   const draft = typeof input?.draft === 'string' ? input.draft : ''
   const draftRev = typeof input?.draftRev === 'number' ? input.draftRev : 0
-  const rawCaret = typeof input?.caret === 'number'
-    ? input.caret
-    : (typeof input?.selection?.end === 'number' ? input.selection.end : draft.length)
-  const caret = Math.max(0, Math.min(draft.length, rawCaret))
 
-  const handleClick = () => {
+  const handleClick = (event) => {
     if (readOnly || typeof toggleRoomMemberMenu !== 'function') return
-    const charBefore = caret > 0 ? draft[caret - 1] : ''
-    const replaceExistingAt = charBefore === '@'
-    const spanStart = replaceExistingAt ? caret - 1 : caret
-    const needsSpace = !replaceExistingAt && caret > 0 && !/\s/.test(charBefore)
-    const position = draft.slice(0, spanStart).trim() === '' ? 'leading' : 'inline'
+    const card = event?.currentTarget?.closest?.('[data-composer-card]')
+    const editable = card?.querySelector?.('[contenteditable="true"]') ?? null
+
+    const captured = typeof inputActions?.captureInsertion === 'function'
+      ? inputActions.captureInsertion()
+      : null
+    const preFocusDomCaret = inspectEditableBeforeCaret(editable)
+    if (editable && typeof document !== 'undefined' && document.activeElement !== editable && typeof editable.focus === 'function') {
+      editable.focus({ preventScroll: true })
+    }
+    const domCaret = preFocusDomCaret ?? inspectEditableBeforeCaret(editable)
+    const rawStart = typeof captured?.start === 'number' ? captured.start : draft.length
+    const rawEnd = typeof captured?.end === 'number' ? captured.end : rawStart
+    const rev = typeof captured?.draftRev === 'number' ? captured.draftRev : draftRev
+    const start = Math.max(0, rawStart)
+    const end = Math.max(start, rawEnd)
+    const isCollapsed = start === end
+
+    let charBefore = ''
+    let linePrefix = ''
+    if (domCaret) {
+      charBefore = domCaret.charBefore
+      linePrefix = domCaret.lineText
+    } else if (!captured || start <= draft.length) {
+      const idx = Math.min(start, draft.length)
+      charBefore = idx > 0 ? draft[idx - 1] : ''
+      linePrefix = draft.slice(0, idx)
+    }
+
+    const replaceExistingAt = isCollapsed && start > 0 && charBefore === '@'
+    const spanStart = replaceExistingAt ? start - 1 : start
+    const needsSpace = start > 0 && !replaceExistingAt && charBefore !== '' && !/\s/.test(charBefore)
+    const effectiveLine = replaceExistingAt ? linePrefix.slice(0, -1) : linePrefix
+    const position = spanStart === 0 || effectiveLine.trim() === '' ? 'leading' : 'inline'
     markRoomMentionLeadingSpace(sessionId, needsSpace)
-    toggleRoomMemberMenu(sessionId, { start: spanStart, end: caret, draftRev, position })
+    toggleRoomMemberMenu(sessionId, { start: spanStart, end, draftRev: rev, position })
   }
 
   return (

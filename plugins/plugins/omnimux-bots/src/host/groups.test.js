@@ -1740,40 +1740,102 @@ test('ensureRoomSession falls back to local/default model cleanly when only loca
   assert.equal(relaySel.selection.provider, 'local-codex')
 })
 
-test('postUserMessage supports attachment-only posts, forwards contentParts + extraContextTexts, and degrades per-member on unsupported media error', async t => {
+test('postUserMessage supports attachment-only posts, rotates poisoned member session on reactive error, and pre-skips images for text-only models', async t => {
   const h = makeHarness(t)
+  let catalogModels = [
+    { ref: 'openai/gpt-4o', provider: 'openai', id: 'gpt-4o', inputModalities: ['text', 'image'] },
+    { ref: 'deepseek/deepseek-chat', provider: 'deepseek', id: 'deepseek-chat', inputModalities: ['text'] },
+    { ref: 'custom/unlisted-chat', provider: 'custom', id: 'unlisted-chat' },
+  ]
+  const origGet = h.ctx.get.bind(h.ctx)
+  h.ctx.get = (name) => {
+    if (name === 'omnimuxBotLlmBridge') {
+      return {
+        listSelectableModels: async () => catalogModels,
+      }
+    }
+    return origGet(name)
+  }
+  const origCreate = h.ctx.sessionController.create.bind(h.ctx.sessionController)
+  const selectedBySession = new Map()
+  h.ctx.sessionController.selectModel = async ({ sessionId, provider, model }) => {
+    selectedBySession.set(sessionId, { provider, model })
+    const ag = h.agents.get(sessionId)
+    if (ag) ag.model = { current: () => ({ provider, model }), select: (s) => selectedBySession.set(sessionId, s) }
+    return { selected: { provider, model } }
+  }
+  h.ctx.sessionController.create = async (input) => {
+    const created = await origCreate(input)
+    const ag = h.agents.get(created.sessionId)
+    if (ag) {
+      ag.model = {
+        current: () => selectedBySession.get(created.sessionId),
+        select: (s) => selectedBySession.set(created.sessionId, s),
+      }
+    }
+    return created
+  }
+
   const runtime = await createBotRuntime(h.ctx)
   t.after(() => runtime.close())
 
   let seq = 0
   const runAction = p => runtime.run({ requestId: `mmp-${++seq}`, ...p })
   await runAction({ action: 'createBot', name: 'Lead', main: true, workspaceId: 'ws-1', role: 'Lead', instructions: 'Lead' })
-  const visionBot = await runAction({ action: 'createBot', name: 'VisionBot', workspaceId: 'ws-1', role: 'Design', instructions: 'Design' })
-  const textBot = await runAction({ action: 'createBot', name: 'TextBot', workspaceId: 'ws-1', role: 'Copy', instructions: 'Copy' })
+  const visionBot = await runAction({ action: 'createBot', name: 'VisionBot', workspaceId: 'ws-1', model: 'openai/gpt-4o', role: 'Design', instructions: 'Design' })
+  const knownTextBot = await runAction({ action: 'createBot', name: 'KnownTextBot', workspaceId: 'ws-1', model: 'deepseek/deepseek-chat', role: 'Writer', instructions: 'Writer' })
+  const unlistedTextBot = await runAction({ action: 'createBot', name: 'UnlistedBot', workspaceId: 'ws-1', model: 'custom/unlisted-chat', role: 'Reviewer', instructions: 'Reviewer' })
 
   const room = await runtime.groups.createGroup({
     name: 'MultimodalRoom',
-    members: [visionBot.botId, textBot.botId],
+    members: [visionBot.botId, knownTextBot.botId, unlistedTextBot.botId],
     reply_mode: 'everyone',
   })
-  const textBotSid = await runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === textBot.botId))
-  const visionBotSid = await runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === visionBot.botId))
+  const visionSid = await runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === visionBot.botId))
+  const knownTextSid = await runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === knownTextBot.botId))
+  const unlistedSid1 = await runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === unlistedTextBot.botId))
 
   const seenDeliveries = []
-  let textBotMediaRejectCount = 0
-  for (const sid of [textBotSid, visionBotSid]) {
+  let asyncErrorFired = false
+  const origCreate2 = h.ctx.sessionController.create.bind(h.ctx.sessionController)
+  const attachSpy = (sid) => {
     const ag = h.agents.get(sid)
+    if (!ag || ag.__spied) return
+    ag.__spied = true
     const origFollowup = ag.followup
     ag.followup = (msg, opts) => {
       seenDeliveries.push({ sessionId: sid, content: structuredClone(msg.content) })
-      if (sid === textBotSid && msg.content?.some(p => p.type === 'image') && textBotMediaRejectCount === 0) {
-        textBotMediaRejectCount += 1
-        throw Object.assign(new Error('Model does not support images'), { code: 'MODEL_DOES_NOT_SUPPORT_IMAGES' })
-      }
       return origFollowup(msg, opts)
     }
   }
-  h.setResponder(async ({ sessionId }) => (sessionId === textBotSid ? 'Text fallback succeeded' : 'Vision succeeded'))
+  for (const sid of [visionSid, knownTextSid, unlistedSid1]) attachSpy(sid)
+  h.ctx.sessionController.create = async (input) => {
+    const created = await origCreate2(input)
+    attachSpy(created.sessionId)
+    return created
+  }
+
+  h.setResponder(async ({ sessionId, emit }) => {
+    if (sessionId === visionSid) return 'Vision succeeded'
+    if (sessionId === knownTextSid) return 'Known text pre-check succeeded'
+    if (sessionId === unlistedSid1 && !asyncErrorFired) {
+      asyncErrorFired = true
+      emit('session/event', { header: { id: sessionId } }, {
+        type: 'turn/end',
+        data: {
+          reason: {
+            kind: 'error',
+            error: {
+              code: 'UNSUPPORTED_CONTENT',
+              message: 'DeepSeek Messages image input requires a vision model and attachment service',
+            },
+          },
+        },
+      })
+      return { deferred: true }
+    }
+    return 'Rotated unlisted text fallback succeeded'
+  })
 
   const imagePart = { type: 'image', attachment: { id: 'att-1', name: 'banner.png', mediaType: 'image/png', size: 1024 } }
   const posted = await runtime.groups.postUserMessage({
@@ -1790,24 +1852,41 @@ test('postUserMessage supports attachment-only posts, forwards contentParts + ex
   assert.equal(posted.row.files[0].name, 'banner.png')
 
   const start = Date.now()
-  while (Date.now() - start < 800) {
+  while (Date.now() - start < 1000) {
     const history = await runtime.groups.readRoomHistory(room.id, { limit: 20 })
     const botReplies = history.rows.filter(r => r.from !== 'user' && r.from !== 'system')
-    if (botReplies.length >= 2) break
+    if (botReplies.length >= 3) break
     await new Promise(r => setTimeout(r, 15))
   }
 
-  const visionDeliveries = seenDeliveries.filter(d => d.sessionId !== textBotSid)
+  // 1. Vision bot received the image part and workbench/skill extraContextTexts
+  const visionDeliveries = seenDeliveries.filter(d => d.sessionId === visionSid)
   assert.ok(visionDeliveries.some(d => d.content.some(p => p.type === 'image')))
   assert.ok(visionDeliveries.some(d => /<group_attachments_context>[\s\S]*Skill checklist body/.test(d.content[0]?.text ?? '')))
 
-  const textDeliveries = seenDeliveries.filter(d => d.sessionId === textBotSid)
-  assert.equal(textDeliveries.length, 2)
-  assert.equal(textDeliveries[0].content.some(p => p.type === 'image'), true)
-  assert.equal(textDeliveries[1].content.some(p => p.type === 'image'), false)
-  assert.match(textDeliveries[1].content[0]?.text ?? '', /banner\.png/)
+  // 2. Known text-only model skipped image parts up front without ever poisoning or rotating its session
+  const knownTextDeliveries = seenDeliveries.filter(d => d.sessionId === knownTextSid)
+  assert.equal(knownTextDeliveries.length, 1)
+  assert.equal(knownTextDeliveries[0].content.some(p => p.type === 'image'), false)
+  assert.match(knownTextDeliveries[0].content[0]?.text ?? '', /banner\.png/)
+
+  // 3. Unlisted model rejected async via turn/end UNSUPPORTED_CONTENT -> rotated poisoned session into room.segments and retried clean text-only
+  const updatedRoom = runtime.snapshot().rooms.find(r => r.id === room.id)
+  const rotatedSid = updatedRoom.sessions[unlistedTextBot.botId]
+  assert.ok(rotatedSid && rotatedSid !== unlistedSid1, 'Poisoned member session must rotate on UNSUPPORTED_CONTENT')
+  assert.ok(updatedRoom.segments?.[unlistedTextBot.botId]?.some(seg => seg.sessionId === unlistedSid1))
+  assert.equal(updatedRoom.segments?.[knownTextBot.botId]?.length ?? 0, 0)
+
+  const preRotateDeliveries = seenDeliveries.filter(d => d.sessionId === unlistedSid1)
+  const postRotateDeliveries = seenDeliveries.filter(d => d.sessionId === rotatedSid)
+  assert.equal(preRotateDeliveries.length, 1)
+  assert.equal(preRotateDeliveries[0].content.some(p => p.type === 'image'), true)
+  assert.equal(postRotateDeliveries.length, 1)
+  assert.equal(postRotateDeliveries[0].content.some(p => p.type === 'image'), false)
+  assert.match(postRotateDeliveries[0].content[0]?.text ?? '', /banner\.png/)
 
   const finalHistory = await runtime.groups.readRoomHistory(room.id, { limit: 20 })
-  assert.ok(finalHistory.rows.some(r => r.from === textBot.botId && r.text === 'Text fallback succeeded'))
   assert.ok(finalHistory.rows.some(r => r.from === visionBot.botId && r.text === 'Vision succeeded'))
+  assert.ok(finalHistory.rows.some(r => r.from === knownTextBot.botId && r.text === 'Known text pre-check succeeded'))
+  assert.ok(finalHistory.rows.some(r => r.from === unlistedTextBot.botId && r.text === 'Rotated unlisted text fallback succeeded'))
 })

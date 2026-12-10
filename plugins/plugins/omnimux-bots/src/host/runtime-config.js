@@ -284,6 +284,41 @@ export function createRuntimeConfig(ctx, { getState, isLocalAgentRoute, warn = (
     })
   }
 
+  async function sessionSupportsImages(sessionId, fallbackModelRef) {
+    let agent = sessionId ? ctx.agents?.get?.(sessionId) : undefined
+    if (!agent && sessionId && typeof ctx.sessionController?.resolveAgent === 'function') {
+      const res = await ctx.sessionController.resolveAgent(sessionId).catch(() => undefined)
+      agent = res?.agent ?? res
+    }
+    const current = typeof agent?.model?.current === 'function' ? agent.model.current() : undefined
+    const recorded = sessionId ? getState?.()?.sessionModelSelections?.[sessionId]?.resolved : undefined
+    const fallbackSel = fallbackModelRef ? splitModelRef(fallbackModelRef) : undefined
+    const activeSel = (current?.provider && current?.model)
+      ? current
+      : ((recorded?.provider && recorded?.model)
+          ? recorded
+          : ((fallbackSel?.provider && fallbackSel?.model) ? fallbackSel : defaultsService()?.currentSelection?.()))
+
+    const models = await listSelectableModels({ fresh: false, includeUnavailable: true }).catch(() => [])
+    if (!Array.isArray(models) || models.length === 0) return undefined
+
+    let match
+    if (activeSel?.provider && activeSel?.model) {
+      match = models.find((entry) => {
+        const sel = selectionFromModelEntry(entry)
+        return Boolean(sel && sel.provider === activeSel.provider && sel.model === activeSel.model)
+      })
+    } else if (fallbackModelRef) {
+      const rawRef = String(fallbackModelRef).trim()
+      match = models.find((entry) => {
+        const sel = selectionFromModelEntry(entry)
+        return entry?.id === rawRef || sel?.model === rawRef
+      })
+    }
+    if (!match || !Array.isArray(match.inputModalities)) return undefined
+    return match.inputModalities.includes('image')
+  }
+
   async function validateAgentPreset(presetId) {
     const presets = presetsService()
     const prompt = ctx.get?.('systemPrompt') ?? ctx.systemPrompt
@@ -531,6 +566,7 @@ export function createRuntimeConfig(ctx, { getState, isLocalAgentRoute, warn = (
     selectSessionModel,
     applyBotModel,
     ensureVisionOrDefaultModel,
+    sessionSupportsImages,
     validateAgentPreset,
     checkAgentPreset,
     listAgentPresets,

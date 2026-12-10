@@ -358,7 +358,7 @@ async function mountRuntime(ctx, domain, options = {}) {
       return decision
     }
     if (step !== 1 || !Array.isArray(decision?.messages)) {
-      return { ...decision, kind: 'enter', messages: [] }
+      return { ...decision, __roomRelayed: true, kind: 'enter', messages: [] }
     }
     const userMessages = []
     const textChunks = []
@@ -370,7 +370,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     for (const msg of decision.messages) {
       if (!msg || typeof msg !== 'object') continue
       const sourceKind = msg.source?.kind
-      if (sourceKind === 'user' || sourceKind === 'retry' || sourceKind === undefined) {
+      if (sourceKind === 'user' || sourceKind === 'retry') {
         userMessages.push(msg)
         const partsList = Array.isArray(msg.content) ? msg.content : []
         for (const part of partsList) {
@@ -420,11 +420,13 @@ async function mountRuntime(ctx, domain, options = {}) {
         for (const msg of userMessages) {
           try {
             agent.session.append('user/message', msg, { surfaceOp: 'append' })
-          } catch {}
+          } catch (err) {
+            ctx.logger?.warn?.('omnimux-bots: failed to append relayed user/message', err)
+          }
         }
       }
     }
-    return { ...decision, kind: 'enter', messages: [] }
+    return { ...decision, __roomRelayed: true, kind: 'enter', messages: [] }
   }, { prepend: true })
 
   // Mount privacy BEFORE approvals and extraFolders so its { prepend: true }

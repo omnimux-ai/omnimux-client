@@ -42,7 +42,7 @@ export function mountWorkbenchContextInjector(ctx, deps) {
 
   return ctx.on('agent/pre-step', async ({ agent, turn, step, signal }, next) => {
     const decision = await next()
-    if (!decision || decision.kind === 'reject' || signal?.aborted) return decision
+    if (!decision || decision.kind === 'reject' || decision.__roomRelayed || signal?.aborted) return decision
 
     // Only inject at the first step of each turn
     if (step !== 1) return decision
