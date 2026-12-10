@@ -1618,7 +1618,7 @@ test('ensureRoomSession provisions relay session with vision model priority, C16
 
   const modelSelections = []
   let currentModelForRelay = { provider: 'deepseek', model: 'deepseek-chat' }
-  const origGet = h.ctx.get.bind(h.ctx)
+  const origGet = h.ctx.get
   h.ctx.get = (name) => {
     if (name === 'omnimuxBotLlmBridge') {
       return {
@@ -1631,7 +1631,7 @@ test('ensureRoomSession provisions relay session with vision model priority, C16
     }
     return origGet(name)
   }
-  const origCreate = h.ctx.sessionController.create.bind(h.ctx.sessionController)
+  const origCreate = h.ctx.sessionController.create
   h.ctx.sessionController.create = async (input) => {
     const created = await origCreate(input)
     const agent = h.agents.get(created.sessionId)
@@ -1698,7 +1698,7 @@ test('ensureRoomSession falls back to local/default model cleanly when only loca
   const h = makeHarness(t)
   const localOnlySelections = []
   let currentRelayModel
-  const origGet = h.ctx.get.bind(h.ctx)
+  const origGet = h.ctx.get
   h.ctx.get = (name) => {
     if (name === 'omnimuxBotLlmBridge') {
       return {
@@ -1709,7 +1709,7 @@ test('ensureRoomSession falls back to local/default model cleanly when only loca
     }
     return origGet(name)
   }
-  const origCreate = h.ctx.sessionController.create.bind(h.ctx.sessionController)
+  const origCreate = h.ctx.sessionController.create
   h.ctx.sessionController.create = async (input) => {
     const created = await origCreate(input)
     const agent = h.agents.get(created.sessionId)
@@ -1747,7 +1747,7 @@ test('postUserMessage supports attachment-only posts, rotates poisoned member se
     { ref: 'deepseek/deepseek-chat', provider: 'deepseek', id: 'deepseek-chat', inputModalities: ['text'] },
     { ref: 'custom/unlisted-chat', provider: 'custom', id: 'unlisted-chat' },
   ]
-  const origGet = h.ctx.get.bind(h.ctx)
+  const origGet = h.ctx.get
   h.ctx.get = (name) => {
     if (name === 'omnimuxBotLlmBridge') {
       return {
@@ -1756,7 +1756,7 @@ test('postUserMessage supports attachment-only posts, rotates poisoned member se
     }
     return origGet(name)
   }
-  const origCreate = h.ctx.sessionController.create.bind(h.ctx.sessionController)
+  const origCreate = h.ctx.sessionController.create
   const selectedBySession = new Map()
   h.ctx.sessionController.selectModel = async ({ sessionId, provider, model }) => {
     selectedBySession.set(sessionId, { provider, model })
@@ -1797,7 +1797,7 @@ test('postUserMessage supports attachment-only posts, rotates poisoned member se
 
   const seenDeliveries = []
   let asyncErrorFired = false
-  const origCreate2 = h.ctx.sessionController.create.bind(h.ctx.sessionController)
+  const origCreate2 = h.ctx.sessionController.create
   const attachSpy = (sid) => {
     const ag = h.agents.get(sid)
     if (!ag || ag.__spied) return
@@ -1872,10 +1872,12 @@ test('postUserMessage supports attachment-only posts, rotates poisoned member se
 
   // 3. Unlisted model rejected async via turn/end UNSUPPORTED_CONTENT -> rotated poisoned session into room.segments and retried clean text-only
   const updatedRoom = runtime.snapshot().rooms.find(r => r.id === room.id)
-  const rotatedSid = updatedRoom.sessions[unlistedTextBot.botId]
+  const sessionsMap = new Map(Object.entries(updatedRoom.sessions ?? {}))
+  const segmentsMap = new Map(Object.entries(updatedRoom.segments ?? {}))
+  const rotatedSid = sessionsMap.get(unlistedTextBot.botId)
   assert.ok(rotatedSid && rotatedSid !== unlistedSid1, 'Poisoned member session must rotate on UNSUPPORTED_CONTENT')
-  assert.ok(updatedRoom.segments?.[unlistedTextBot.botId]?.some(seg => seg.sessionId === unlistedSid1))
-  assert.equal(updatedRoom.segments?.[knownTextBot.botId]?.length ?? 0, 0)
+  assert.ok(segmentsMap.get(unlistedTextBot.botId)?.some(seg => seg.sessionId === unlistedSid1))
+  assert.equal(segmentsMap.get(knownTextBot.botId)?.length ?? 0, 0)
 
   const preRotateDeliveries = seenDeliveries.filter(d => d.sessionId === unlistedSid1)
   const postRotateDeliveries = seenDeliveries.filter(d => d.sessionId === rotatedSid)

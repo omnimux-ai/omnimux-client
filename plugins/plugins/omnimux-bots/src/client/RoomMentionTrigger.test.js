@@ -333,11 +333,16 @@ test('GroupMentionButton captures detectText offsets, detects DOM @/whitespace a
   const editable = container.querySelector('[contenteditable="true"]')
   const mentionBtn = container.querySelector('[data-omx-room-mention]')
   let focusedCount = 0
-  const origFocus = editable.focus.bind(editable)
-  editable.focus = (opts) => {
+  const spyFocus = function (opts) {
     focusedCount += 1
-    return origFocus(opts)
+    delete editable.focus
+    try {
+      return this.focus(opts)
+    } finally {
+      editable.focus = spyFocus
+    }
   }
+  editable.focus = spyFocus
 
   // Case 1: Caret right after `@` with unfocused editor -> focuses editable, preserves detectText span replacing `@`
   const textNode = editable.querySelector('p').lastChild
