@@ -162,10 +162,10 @@ function StageHarness() {
   return (
     <div>
       <div id="stage-dark-desktop" className="agent-e2e-stage" data-theme="dark" style={{ width: '640px' }}>
-        <AgentPanel t={t} scope={emptyScope} value={{}} busy={false} setBusy={noop} error="" setError={noop} notice="" setNotice={noop} active={true} showEmptyState={true} showInstallSummary={false} />
+        <AgentPanel t={t} scope={emptyScope} value={{}} busy={false} setBusy={noop} error="" setError={noop} notice="" setNotice={noop} active={true} showEmptyState={true} />
       </div>
       <div id="stage-light-narrow" className="agent-e2e-stage" data-theme="light" style={{ width: '390px' }}>
-        <AgentPanel t={t} scope={emptyScope} value={{}} busy={false} setBusy={noop} error="" setError={noop} notice="" setNotice={noop} active={true} showEmptyState={true} showInstallSummary={false} />
+        <AgentPanel t={t} scope={emptyScope} value={{}} busy={false} setBusy={noop} error="" setError={noop} notice="" setNotice={noop} active={true} showEmptyState={true} />
       </div>
       <div id="stage-error-recovery" className="agent-e2e-stage" data-theme="dark" style={{ width: '640px' }} />
     </div>
@@ -175,7 +175,7 @@ function StageHarness() {
 window.__mountErrorStage = () => {
   nextErrorMode = true
   createRoot(document.getElementById('stage-error-recovery')).render(
-    <AgentPanel t={t} scope={emptyScope} value={{}} busy={false} setBusy={noop} error="" setError={noop} notice="" setNotice={noop} active={true} showEmptyState={true} showInstallSummary={false} />,
+    <AgentPanel t={t} scope={emptyScope} value={{}} busy={false} setBusy={noop} error="" setError={noop} notice="" setNotice={noop} active={true} showEmptyState={true} />,
   )
 }
 

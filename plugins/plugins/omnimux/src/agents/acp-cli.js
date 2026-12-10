@@ -145,16 +145,39 @@ async function waitClosed(close, ms) {
   }
 }
 
-async function stopChild(child, close, name) {
-  child.stdin.end()
-  if (await waitClosed(close, 150)) return
-  child.kill('SIGTERM')
-  if (await waitClosed(close, 250)) return
-  child.kill('SIGKILL')
-  if (!await waitClosed(close, 500)) {
+function signalChildTree(child, signal) {
+  if (process.platform !== 'win32' && Number.isInteger(child.pid) && child.pid > 0) {
+    try {
+      process.kill(-child.pid, signal)
+      return
+    } catch (error) {
+      if (error?.code === 'ESRCH' && (child.exitCode !== null || child.signalCode !== null)) return
+      if (process.env.OMNIMUX_DEBUG) {
+        console.debug('[omnimux] acp process-group signal fallback:', error?.code || 'error')
+      }
+    }
+  }
+  child.kill(signal)
+}
+
+async function stopChild(child, exited, name) {
+  try {
+    child.stdin.end()
+    if (await waitClosed(exited, 150)) {
+      if (process.platform !== 'win32' && Number.isInteger(child.pid) && child.pid > 0) {
+        signalChildTree(child, 'SIGTERM')
+      }
+      return
+    }
+    signalChildTree(child, 'SIGTERM')
+    if (await waitClosed(exited, 250)) return
+    signalChildTree(child, 'SIGKILL')
+    if (!await waitClosed(exited, 500)) {
+      throw protocolError(name, 'did not stop after its ACP session ended')
+    }
+  } finally {
     child.stdin.destroy()
     child.stdout.destroy()
-    throw protocolError(name, 'did not stop after its ACP session ended')
   }
 }
 
@@ -229,8 +252,17 @@ async function* withAcpSession({ bin, env, signal, spawnProcess = spawn }, spec,
     cwd = await mkdtemp(join(tmpdir(), 'omnimux-acp-'))
     const sessionCwd = await realpath(cwd)
     throwIfAborted(signal, name)
-    child = spawnProcess(bin, args, { cwd: sessionCwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
-    close = new Promise((resolve) => { child.once('close', () => resolve(true)) })
+    child = spawnProcess(bin, args, {
+      cwd: sessionCwd,
+      env,
+      detached: process.platform !== 'win32',
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'ignore'],
+    })
+    close = new Promise((resolve) => {
+      child.once('exit', () => resolve(true))
+      child.once('close', () => resolve(true))
+    })
     child.on('error', () => interrupt(protocolError(name, 'could not start its ACP session')))
     child.stdin.on('error', () => interrupt(protocolError(name, 'closed its ACP input')))
     client = createClient(child, name)
