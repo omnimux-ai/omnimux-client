@@ -30,7 +30,7 @@ async function compileM3ClientUiBundle() {
         export { apply as applyPlugin } from './index.js'
         export { createBotClient } from './store.js'
         export { BotTree } from './tree.jsx'
-        export { GroupChatView } from './GroupChatView.jsx'
+        export { GroupChatView, RoomConversationHost } from './GroupChatView.jsx'
         export { GroupDrawer } from './GroupDrawer.jsx'
         export { MentionInput } from './MentionInput.jsx'
         export { GroupFormModal, DeleteGroupConfirmModal } from './commands.jsx'
@@ -1821,4 +1821,142 @@ test('real Chromium: ComposerCard layout, token surface, auto-grow reset, light/
   assert.ok(res.darkNarrow.mentionLeft >= 0 && res.darkNarrow.primaryRight <= 390, '390px card buttons must stay inside viewport')
   assert.ok(res.multilineHeight > res.darkWide.taSingleHeight + 40, 'multiline draft must auto-grow textarea height')
   assert.equal(res.resetHeight, res.darkWide.taSingleHeight, 'clearing draft must reset textarea back to single-line height')
+})
+
+test('GroupChatView mounts native conversation host via SessionProvider, preserves composer stability across incoming rows, renders file chips, and cleans up workbench bridge', async t => {
+  const wbCalls = []
+  let activeEmbeddedId
+  const prevWb = globalThis.window?.__omnimuxWorkbench
+  const retainedRefs = []
+  let ensuredCount = 0
+
+  const h = mountM3Harness(t, {
+    routeHandler: ({ path, method, snapshot }) => {
+      if (path === '/omnimux/bots/groups/room-1/session' && method === 'POST') {
+        ensuredCount += 1
+        const r = snapshot.rooms.find(x => x.id === 'room-1')
+        if (r) r.sessionId = 'bot-room-relay-native-1'
+        return { json: { ok: true, result: { roomId: 'room-1', sessionId: 'bot-room-relay-native-1' } } }
+      }
+      return undefined
+    },
+  })
+
+  h.dom.window.__omnimuxWorkbench = {
+    setActiveEmbeddedSessionId(id, expected) {
+      wbCalls.push([id, expected])
+      if (id == null) {
+        if (expected === undefined || activeEmbeddedId === expected) activeEmbeddedId = undefined
+      } else {
+        activeEmbeddedId = id
+      }
+    },
+  }
+  t.after(() => {
+    if (prevWb !== undefined && h.dom.window) h.dom.window.__omnimuxWorkbench = prevWb
+  })
+
+  await h.client.refresh()
+  const { React, ui } = h
+
+  function SessionProvider({ session, children }) {
+    return React.createElement('div', { 'data-session-provider': session?.sessionId ?? 'none' }, children)
+  }
+
+  let composerMountCount = 0
+  let composerUnmountCount = 0
+  function MockNativeInputBar({ label }) {
+    React.useEffect(() => {
+      composerMountCount += 1
+      return () => { composerUnmountCount += 1 }
+    }, [])
+    return React.createElement('textarea', {
+      'data-native-composer-input': 'true',
+      'aria-label': label,
+      defaultValue: 'typing draft before incoming row',
+    })
+  }
+
+  function renderSlot(slotName) {
+    if (slotName !== 'omnimux-bots.room.conversation') return null
+    return React.createElement(ui.RoomConversationHost, {
+      openWorkspace: () => {},
+      renderFactorySlot(factoryName, _props, options) {
+        assert.equal(factoryName, 'conversation.content')
+        const ViewsComp = options?.slots?.views
+        return React.createElement(
+          'div',
+          { 'data-native-conversation-content': 'true', 'data-conversation-scroll': '' },
+          ViewsComp ? React.createElement(ViewsComp, {}) : null,
+          React.createElement(MockNativeInputBar, { label: 'native-room-composer' }),
+        )
+      },
+    })
+  }
+
+  const sessions = {
+    retain(id, opts) {
+      assert.equal(opts.source, 'omnimuxBotsRoom')
+      assert.deepEqual(opts.facets, { conversation: true })
+      const record = { sessionId: id, released: false, release() { record.released = true } }
+      retainedRefs.push(record)
+      return record
+    },
+  }
+
+  h.client.setActiveRoomId('room-1')
+  await h.act(async () => {
+    h.root.render(React.createElement(ui.GroupChatView, {
+      t: h.translate,
+      botsClient: h.client,
+      readCatalogs: h.client.readCatalogs,
+      closeRoom: h.closeRoom,
+      SessionProvider,
+      renderSlot,
+      sessions,
+    }))
+  })
+  await h.flush()
+
+  assert.equal(ensuredCount, 1)
+  assert.equal(retainedRefs.length, 1)
+  assert.equal(retainedRefs[0].sessionId, 'bot-room-relay-native-1')
+  assert.equal(activeEmbeddedId, 'bot-room-relay-native-1')
+  assert.equal(composerMountCount, 1)
+  assert.equal(composerUnmountCount, 0)
+  const composerEl = h.container.querySelector('[data-native-composer-input]')
+  assert.ok(composerEl)
+  composerEl.value = 'in-progress user text'
+
+  // Incoming room-row with files must update transcript & render file chips WITHOUT remounting InputBar
+  await h.act(async () => {
+    h.events.emit(BOTS_ROOM_EVENT, {
+      type: 'room-row',
+      roomId: 'room-1',
+      row: {
+        seq: 4,
+        ts: Date.now(),
+        from: 'user',
+        fromName: 'User',
+        text: 'Check uploaded spec',
+        files: [{ kind: 'image', name: 'hero-banner.png', mimeType: 'image/png', attachmentId: 'att-hero' }],
+        route: { kind: 'invite', to: ['bot-visual'] },
+      },
+    })
+  })
+  await h.flush()
+
+  assert.equal(composerMountCount, 1, 'Composer must not remount when new room rows arrive')
+  assert.equal(composerUnmountCount, 0)
+  assert.equal(h.container.querySelector('[data-native-composer-input]').value, 'in-progress user text')
+  assert.match(h.container.textContent, /hero-banner\.png/)
+  assert.ok(h.container.querySelector('.omx-room-msg-file-chip[data-kind="image"]'))
+
+  // Unmount releases retained session reference and cleans up activeEmbeddedSessionId
+  await h.act(async () => {
+    h.root.render(null)
+  })
+  assert.equal(retainedRefs[0].released, true)
+  assert.equal(activeEmbeddedId, undefined)
+  assert.ok(wbCalls.some(([id, exp]) => id === undefined && exp === 'bot-room-relay-native-1'))
 })

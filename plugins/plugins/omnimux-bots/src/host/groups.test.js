@@ -1608,3 +1608,287 @@ test('group permission mutations strictly require user actor even when permissio
   })
   assert.equal(updatedByHttp.permission, 'full')
 })
+
+test('ensureRoomSession provisions relay session with vision model priority, C16 preservation, and workDir rotation into room.parts', async t => {
+  const h = makeHarness(t)
+  const dirA = join(h.rootDir, 'room-dir-a')
+  const dirB = join(h.rootDir, 'room-dir-b')
+  mkdirSync(dirA, { recursive: true })
+  mkdirSync(dirB, { recursive: true })
+
+  const modelSelections = []
+  let currentModelForRelay = { provider: 'deepseek', model: 'deepseek-chat' }
+  const origGet = h.ctx.get
+  h.ctx.get = (name) => {
+    if (name === 'omnimuxBotLlmBridge') {
+      return {
+        listSelectableModels: async () => [
+          { ref: 'local-claude/sonnet', provider: 'local-claude', id: 'sonnet', inputModalities: ['text', 'image'] },
+          { ref: 'deepseek/deepseek-chat', provider: 'deepseek', id: 'deepseek-chat', inputModalities: ['text'] },
+          { ref: 'openai/gpt-4o', provider: 'openai', id: 'gpt-4o', inputModalities: ['text', 'image'] },
+        ],
+      }
+    }
+    return origGet(name)
+  }
+  const origCreate = h.ctx.sessionController.create
+  h.ctx.sessionController.create = async (input) => {
+    const created = await origCreate(input)
+    const agent = h.agents.get(created.sessionId)
+    if (agent) {
+      agent.model = {
+        current: () => currentModelForRelay,
+        select: (sel) => { currentModelForRelay = sel },
+      }
+    }
+    return created
+  }
+  h.ctx.sessionController.selectModel = async ({ sessionId, provider, model, reasoningEffort }) => {
+    const selection = {
+      provider,
+      model,
+      ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+    }
+    modelSelections.push({ sessionId, selection })
+    currentModelForRelay = selection
+    return { selected: selection }
+  }
+
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  let seq = 0
+  const runAction = p => runtime.run({ requestId: `ers-${++seq}`, ...p })
+  await runAction({ action: 'createBot', name: 'Lead', main: true, workspaceId: 'ws-1', role: 'Lead', instructions: 'Lead' })
+  const alpha = await runAction({ action: 'createBot', name: 'Alpha', workspaceId: 'ws-1', role: 'Dev', instructions: 'Dev' })
+  const beta = await runAction({ action: 'createBot', name: 'Beta', workspaceId: 'ws-1', role: 'QA', instructions: 'QA' })
+
+  const created = await runtime.groups.createGroup({
+    name: 'RelayRoom',
+    members: [alpha.botId, beta.botId],
+    work_dir: dirA,
+  })
+  assert.match(created.sessionId, /^bot-room-relay-/)
+  const firstSid = created.sessionId
+  assert.ok(
+    modelSelections.some(s => s.sessionId === firstSid && s.selection.provider === 'openai' && s.selection.model === 'gpt-4o'),
+    'Relay session should auto-upgrade from text-only model to non-local vision model',
+  )
+
+  // Concurrent calls dedupe cleanly and preserve user C16 model when already multimodal
+  currentModelForRelay = { provider: 'anthropic', model: 'claude-sonnet' }
+  const countBefore = modelSelections.length
+  const [r1, r2] = await Promise.all([
+    runtime.groups.ensureRoomSession(created.id),
+    runtime.groups.ensureRoomSession(created.id),
+  ])
+  assert.equal(r1.sessionId, firstSid)
+  assert.equal(r2.sessionId, firstSid)
+  assert.equal(modelSelections.length, countBefore, 'Already-multimodal user selection must not be overwritten')
+
+  // Rotating workDir moves old relay sessionId into room.parts and provisions a new relay session
+  const updated = await runtime.groups.updateGroup(created.id, { work_dir: dirB })
+  assert.ok(updated.sessionId && updated.sessionId !== firstSid)
+  assert.match(updated.sessionId, /^bot-room-relay-/)
+  const storedRoom = runtime.snapshot().rooms.find(r => r.id === created.id)
+  assert.ok(storedRoom.parts.some(p => p.sessionId === firstSid))
+})
+
+test('ensureRoomSession falls back to local/default model cleanly when only local models exist', async t => {
+  const h = makeHarness(t)
+  const localOnlySelections = []
+  let currentRelayModel
+  const origGet = h.ctx.get
+  h.ctx.get = (name) => {
+    if (name === 'omnimuxBotLlmBridge') {
+      return {
+        listSelectableModels: async () => [
+          { ref: 'local-codex/gpt-5', provider: 'local-codex', id: 'gpt-5', inputModalities: ['text', 'image'] },
+        ],
+      }
+    }
+    return origGet(name)
+  }
+  const origCreate = h.ctx.sessionController.create
+  h.ctx.sessionController.create = async (input) => {
+    const created = await origCreate(input)
+    const agent = h.agents.get(created.sessionId)
+    if (agent) {
+      agent.model = {
+        current: () => currentRelayModel,
+        select: (sel) => {
+          currentRelayModel = sel
+          localOnlySelections.push({ sessionId: created.sessionId, selection: sel })
+        },
+      }
+    }
+    return created
+  }
+
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+  let seq = 0
+  const runAction = p => runtime.run({ requestId: `erl-${++seq}`, ...p })
+  await runAction({ action: 'createBot', name: 'Lead', main: true, workspaceId: 'ws-1', role: 'Lead', instructions: 'Lead' })
+  const alpha = await runAction({ action: 'createBot', name: 'Alpha', workspaceId: 'ws-1', role: 'Dev', instructions: 'Dev' })
+  const beta = await runAction({ action: 'createBot', name: 'Beta', workspaceId: 'ws-1', role: 'QA', instructions: 'QA' })
+
+  const created = await runtime.groups.createGroup({ name: 'LocalOnlyRelay', members: [alpha.botId, beta.botId] })
+  assert.match(created.sessionId, /^bot-room-relay-/)
+  const relaySel = localOnlySelections.find(s => s.sessionId === created.sessionId)
+  assert.ok(relaySel)
+  assert.equal(relaySel.selection.provider, 'local-codex')
+})
+
+test('postUserMessage supports attachment-only posts, rotates poisoned member session on reactive error, and pre-skips images for text-only models', async t => {
+  const h = makeHarness(t)
+  let catalogModels = [
+    { ref: 'openai/gpt-4o', provider: 'openai', id: 'gpt-4o', inputModalities: ['text', 'image'] },
+    { ref: 'deepseek/deepseek-chat', provider: 'deepseek', id: 'deepseek-chat', inputModalities: ['text'] },
+    { ref: 'custom/unlisted-chat', provider: 'custom', id: 'unlisted-chat' },
+  ]
+  const origGet = h.ctx.get
+  h.ctx.get = (name) => {
+    if (name === 'omnimuxBotLlmBridge') {
+      return {
+        listSelectableModels: async () => catalogModels,
+      }
+    }
+    return origGet(name)
+  }
+  const origCreate = h.ctx.sessionController.create
+  const selectedBySession = new Map()
+  h.ctx.sessionController.selectModel = async ({ sessionId, provider, model }) => {
+    selectedBySession.set(sessionId, { provider, model })
+    const ag = h.agents.get(sessionId)
+    if (ag) ag.model = { current: () => ({ provider, model }), select: (s) => selectedBySession.set(sessionId, s) }
+    return { selected: { provider, model } }
+  }
+  h.ctx.sessionController.create = async (input) => {
+    const created = await origCreate(input)
+    const ag = h.agents.get(created.sessionId)
+    if (ag) {
+      ag.model = {
+        current: () => selectedBySession.get(created.sessionId),
+        select: (s) => selectedBySession.set(created.sessionId, s),
+      }
+    }
+    return created
+  }
+
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  let seq = 0
+  const runAction = p => runtime.run({ requestId: `mmp-${++seq}`, ...p })
+  await runAction({ action: 'createBot', name: 'Lead', main: true, workspaceId: 'ws-1', role: 'Lead', instructions: 'Lead' })
+  const visionBot = await runAction({ action: 'createBot', name: 'VisionBot', workspaceId: 'ws-1', model: 'openai/gpt-4o', role: 'Design', instructions: 'Design' })
+  const knownTextBot = await runAction({ action: 'createBot', name: 'KnownTextBot', workspaceId: 'ws-1', model: 'deepseek/deepseek-chat', role: 'Writer', instructions: 'Writer' })
+  const unlistedTextBot = await runAction({ action: 'createBot', name: 'UnlistedBot', workspaceId: 'ws-1', model: 'custom/unlisted-chat', role: 'Reviewer', instructions: 'Reviewer' })
+
+  const room = await runtime.groups.createGroup({
+    name: 'MultimodalRoom',
+    members: [visionBot.botId, knownTextBot.botId, unlistedTextBot.botId],
+    reply_mode: 'everyone',
+  })
+  const visionSid = await runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === visionBot.botId))
+  const knownTextSid = await runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === knownTextBot.botId))
+  const unlistedSid1 = await runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === unlistedTextBot.botId))
+
+  const seenDeliveries = []
+  let asyncErrorFired = false
+  const origCreate2 = h.ctx.sessionController.create
+  const attachSpy = (sid) => {
+    const ag = h.agents.get(sid)
+    if (!ag || ag.__spied) return
+    ag.__spied = true
+    const origFollowup = ag.followup
+    ag.followup = (msg, opts) => {
+      seenDeliveries.push({ sessionId: sid, content: structuredClone(msg.content) })
+      return origFollowup(msg, opts)
+    }
+  }
+  for (const sid of [visionSid, knownTextSid, unlistedSid1]) attachSpy(sid)
+  h.ctx.sessionController.create = async (input) => {
+    const created = await origCreate2(input)
+    attachSpy(created.sessionId)
+    return created
+  }
+
+  h.setResponder(async ({ sessionId, emit }) => {
+    if (sessionId === visionSid) return 'Vision succeeded'
+    if (sessionId === knownTextSid) return 'Known text pre-check succeeded'
+    if (sessionId === unlistedSid1 && !asyncErrorFired) {
+      asyncErrorFired = true
+      emit('session/event', { header: { id: sessionId } }, {
+        type: 'turn/end',
+        data: {
+          reason: {
+            kind: 'error',
+            error: {
+              code: 'UNSUPPORTED_CONTENT',
+              message: 'DeepSeek Messages image input requires a vision model and attachment service',
+            },
+          },
+        },
+      })
+      return { deferred: true }
+    }
+    return 'Rotated unlisted text fallback succeeded'
+  })
+
+  const imagePart = { type: 'image', attachment: { id: 'att-1', name: 'banner.png', mediaType: 'image/png', size: 1024 } }
+  const posted = await runtime.groups.postUserMessage({
+    roomId: room.id,
+    text: '',
+    files: [{ kind: 'image', name: 'banner.png', mimeType: 'image/png', size: 1024, attachmentId: 'att-1' }],
+    contentParts: [imagePart],
+    extraContextTexts: ['Skill checklist body from native composer'],
+    intent: 'chat',
+  })
+
+  assert.equal(posted.row.text, '')
+  assert.equal(posted.row.files.length, 1)
+  assert.equal(posted.row.files[0].name, 'banner.png')
+
+  const start = Date.now()
+  while (Date.now() - start < 1000) {
+    const history = await runtime.groups.readRoomHistory(room.id, { limit: 20 })
+    const botReplies = history.rows.filter(r => r.from !== 'user' && r.from !== 'system')
+    if (botReplies.length >= 3) break
+    await new Promise(r => setTimeout(r, 15))
+  }
+
+  // 1. Vision bot received the image part and workbench/skill extraContextTexts
+  const visionDeliveries = seenDeliveries.filter(d => d.sessionId === visionSid)
+  assert.ok(visionDeliveries.some(d => d.content.some(p => p.type === 'image')))
+  assert.ok(visionDeliveries.some(d => /<group_attachments_context>[\s\S]*Skill checklist body/.test(d.content[0]?.text ?? '')))
+
+  // 2. Known text-only model skipped image parts up front without ever poisoning or rotating its session
+  const knownTextDeliveries = seenDeliveries.filter(d => d.sessionId === knownTextSid)
+  assert.equal(knownTextDeliveries.length, 1)
+  assert.equal(knownTextDeliveries[0].content.some(p => p.type === 'image'), false)
+  assert.match(knownTextDeliveries[0].content[0]?.text ?? '', /banner\.png/)
+
+  // 3. Unlisted model rejected async via turn/end UNSUPPORTED_CONTENT -> rotated poisoned session into room.segments and retried clean text-only
+  const updatedRoom = runtime.snapshot().rooms.find(r => r.id === room.id)
+  const sessionsMap = new Map(Object.entries(updatedRoom.sessions ?? {}))
+  const segmentsMap = new Map(Object.entries(updatedRoom.segments ?? {}))
+  const rotatedSid = sessionsMap.get(unlistedTextBot.botId)
+  assert.ok(rotatedSid && rotatedSid !== unlistedSid1, 'Poisoned member session must rotate on UNSUPPORTED_CONTENT')
+  assert.ok(segmentsMap.get(unlistedTextBot.botId)?.some(seg => seg.sessionId === unlistedSid1))
+  assert.equal(segmentsMap.get(knownTextBot.botId)?.length ?? 0, 0)
+
+  const preRotateDeliveries = seenDeliveries.filter(d => d.sessionId === unlistedSid1)
+  const postRotateDeliveries = seenDeliveries.filter(d => d.sessionId === rotatedSid)
+  assert.equal(preRotateDeliveries.length, 1)
+  assert.equal(preRotateDeliveries[0].content.some(p => p.type === 'image'), true)
+  assert.equal(postRotateDeliveries.length, 1)
+  assert.equal(postRotateDeliveries[0].content.some(p => p.type === 'image'), false)
+  assert.match(postRotateDeliveries[0].content[0]?.text ?? '', /banner\.png/)
+
+  const finalHistory = await runtime.groups.readRoomHistory(room.id, { limit: 20 })
+  assert.ok(finalHistory.rows.some(r => r.from === visionBot.botId && r.text === 'Vision succeeded'))
+  assert.ok(finalHistory.rows.some(r => r.from === knownTextBot.botId && r.text === 'Known text pre-check succeeded'))
+  assert.ok(finalHistory.rows.some(r => r.from === unlistedTextBot.botId && r.text === 'Rotated unlisted text fallback succeeded'))
+})

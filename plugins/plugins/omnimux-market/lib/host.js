@@ -258,7 +258,15 @@ export function apply(ctx, config) {
         prompt.section({
             name: 'plaza:trial-skill',
             order: 9,
-            text: (assemble) => renderAttachedTrialSection(dshHome(), sessionIdFromExec(assemble)),
+            text: (assemble) => {
+                const sid = sessionIdFromExec(assemble);
+                const direct = renderAttachedTrialSection(dshHome(), sid);
+                if (direct)
+                    return direct;
+                const botsSvc = ctx.get?.('omnimuxBots');
+                const roomSid = sid ? botsSvc?.roomSessionForMemberSession?.(sid) : undefined;
+                return roomSid ? renderAttachedTrialSection(dshHome(), roomSid) : '';
+            },
         });
         prompt.section({
             name: 'tool:skillhub',

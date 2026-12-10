@@ -685,12 +685,12 @@
           window.__omnimuxActiveSkill = null;
           try {
             window.dispatchEvent(new CustomEvent("omnimux:skill:changed", {
-              detail: { skill: null, category: "", origin: "" },
+              detail: { skill: null, category: "", origin: "", ...(sessionId ? { sessionId } : {}) },
             }));
           } catch {}
         }
         // 会话试用的卸下由技能市场统一监听 omnimux:skill:changed，这里不再重复调用。
-      }, [activeSkill, input, inputActions]);
+      }, [activeSkill, input, inputActions, sessionId]);
 
       const applyItem = useCallback((item) => {
         if (creationRef.current) creationRef.current.cancelled = true;
@@ -719,9 +719,11 @@
         // 技能说明挂到当前会话，发送时随上下文带上，不写进输入框。
         try {
           const sessions = marketRuntime.plazaSessions ?? (typeof window !== "undefined" ? window.__omnimuxSessions : null);
-          const sid = sessions && sessions.list && typeof sessions.list.getSnapshot === "function"
-            ? (sessions.list.getSnapshot() || {}).current
-            : "";
+          const sid = (typeof sessionId === "string" && sessionId)
+            ? sessionId
+            : (sessions && sessions.list && typeof sessions.list.getSnapshot === "function"
+              ? (sessions.list.getSnapshot() || {}).current
+              : "");
           const slug = item.slug || item.skill || "";
           const rawId = String(item.catalogId || item.id || "");
           const catalogId = rawId.startsWith("sk-") ? rawId : "";
@@ -736,7 +738,7 @@
         } catch {}
         setOpen(false);
         return true;
-      }, [activeSkill, input, inputActions]);
+      }, [activeSkill, input, inputActions, sessionId]);
 
       const onExplore = useCallback(() => {
         writePlazaSkillsIntent();

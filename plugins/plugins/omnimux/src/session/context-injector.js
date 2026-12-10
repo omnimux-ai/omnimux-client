@@ -45,7 +45,7 @@ export function mountSessionModelInjector(ctx, deps) {
 
   return ctx.on('agent/pre-step', async ({ agent, step, signal }, next) => {
     const decision = await next()
-    if (!decision || decision.kind === 'reject' || signal?.aborted) return decision
+    if (!decision || decision.kind === 'reject' || decision.__roomRelayed || signal?.aborted) return decision
 
     // Only the first step of a turn: re-stating it every step would be noise,
     // and the choice cannot change inside a turn the user cannot touch.

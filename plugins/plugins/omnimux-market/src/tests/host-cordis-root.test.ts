@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
+import { writeSessionTrial } from '../session-attach.js'
 import * as marketHost from '../host.js'
 import { handleApi } from '../local-api.js'
 
@@ -77,6 +78,57 @@ test('real Cordis 4.2 Context mounts omnimux-market host without "cannot get pro
   const payload = JSON.parse(body) as { ok?: boolean; items?: Array<{ id: string; avatar?: string }> }
   assert.equal(payload.ok, true)
   assert.match(payload.items?.find((item) => item.id === 'official-demo')?.avatar ?? '', /^data:image\/svg\+xml;charset=utf-8,/)
+
+  await fiber.dispose()
+})
+
+test('plaza:trial-skill falls back to omnimuxBots.roomSessionForMemberSession for group member turns', async (t) => {
+  const tempHome = mkdtempSync(join(tmpdir(), 'omnimux-market-trial-fallback-'))
+  const prevDshHome = process.env.DSH_HOME
+  process.env.DSH_HOME = tempHome
+  t.after(() => {
+    if (prevDshHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevDshHome
+    rmSync(tempHome, { recursive: true, force: true })
+  })
+
+  const root = new Context()
+  const hostRootBaseUrl = pathToFileURL(`${join(tempHome, 'host-root')}/`).href
+  const pluginBaseUrl = pathToFileURL(`${join(tempHome, 'plugin-root')}/`).href
+  root.baseUrl = hostRootBaseUrl
+
+  const sections: Array<{ name: string; order: number; text: string | ((assemble?: unknown) => string) }> = []
+  const provide = root.provide.bind(root) as (name: string, value: unknown) => void
+  provide('tools', { register: () => () => {} })
+  provide('skills', { registerProvider: () => () => {} })
+  provide('systemPrompt', {
+    section(sec: { name: string; order: number; text: string | ((assemble?: unknown) => string) }) {
+      sections.push(sec)
+      return () => {}
+    },
+  })
+  provide('omnimuxBots', {
+    roomSessionForMemberSession: (sid: string) => (sid === 'member-alpha-sid' ? 'room-relay-sid' : undefined),
+  })
+
+  const pluginCtx = root.extend({ baseUrl: pluginBaseUrl })
+  const fiber = pluginCtx.plugin(marketHost as unknown as Parameters<Context['plugin']>[0], {})
+  await fiber
+
+  writeSessionTrial(tempHome, 'room-relay-sid', {
+    slug: 'room-trial-skill',
+    title: 'Room Trial Skill',
+    catalogId: 'sk-room-trial',
+    body: 'Follow group editorial checklist strictly.',
+  })
+
+  const trialSection = sections.find((s) => s.name === 'plaza:trial-skill')
+  assert.ok(trialSection && typeof trialSection.text === 'function')
+  const renderedForMember = trialSection.text({ agent: { session: { id: 'member-alpha-sid' } } })
+  const renderedForUnrelated = trialSection.text({ agent: { session: { id: 'unrelated-sid' } } })
+
+  assert.match(renderedForMember, /Follow group editorial checklist strictly\./)
+  assert.equal(renderedForUnrelated, '')
 
   await fiber.dispose()
 })

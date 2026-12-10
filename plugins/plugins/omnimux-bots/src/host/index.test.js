@@ -1519,3 +1519,98 @@ test('snapshot exposes lightweight in-memory botActivity previews and counts wit
   const restoredActivity = new Map(Object.entries(runtime.snapshot().botActivity ?? {})).get(created.botId)
   assert.equal(restoredActivity?.runningTaskCount, 0)
 })
+
+test('relay session POST /groups/:id/session + zero-LLM agent/pre-step forwards attachments & allowlisted contexts', async t => {
+  const model = fixture()
+  const { state, workspace } = model
+  const { runtime } = await makeRuntime(t, model)
+  let seq = 0
+  const runAction = p => runtime.run({ requestId: `relay-idx-${++seq}`, ...p })
+  await runAction({ action: 'createBot', name: 'Lead', workspaceId: 'workspace-fixture' })
+  const dev = await runAction({ action: 'createBot', name: 'Dev', workspaceId: 'workspace-fixture' })
+  const qa = await runAction({ action: 'createBot', name: 'QA', workspaceId: 'workspace-fixture' })
+  state.allowDirectProvision = true
+
+  const room = await runtime.groups.createGroup({
+    name: 'NativeRelayGroup',
+    members: [dev.botId, qa.botId],
+    reply_mode: 'everyone',
+  })
+  assert.match(room.sessionId, /^bot-room-relay-/)
+
+  // Ensure POST /groups/:id/session returns the room relay session
+  const sessionRes = await runtime.handleHttpRequest({
+    method: 'POST',
+    subpath: `groups/${room.id}/session`,
+    body: {},
+  })
+  assert.equal(sessionRes.roomId, room.id)
+  assert.equal(sessionRes.sessionId, room.sessionId)
+
+  // Verify roomSessionForMemberSession lookup for member sessions
+  const devSid = await runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === dev.botId))
+  assert.equal(runtime.roomSessionForMemberSession(devSid), room.sessionId)
+
+  // Invoke agent/pre-step on the relay session with user message + attachment + allowlisted & blocked contexts
+  const relaySession = state.live.get(room.sessionId)
+  const appendedEvents = []
+  relaySession.append = (type, data, opts) => {
+    appendedEvents.push({ type, data, opts })
+  }
+  const relayAgent = state.controllers.get(room.sessionId)
+  const upstreamMessages = [
+    {
+      id: 'u-1',
+      source: { kind: 'user', rpcId: 'rpc-relay-1' },
+      content: [
+        { type: 'text', text: '@Dev inspect mockup' },
+        { type: 'image', attachment: { id: 'att-img-1', name: 'spec.png', mediaType: 'image/png', size: 2048 } },
+      ],
+    },
+    { id: 'c-wb', source: { kind: 'omnimux-workbench' }, content: [{ type: 'text', text: 'Workbench clip context' }] },
+    { id: 'c-sk', source: { kind: 'skill-creator' }, content: [{ type: 'text', text: 'Skill creator guidance' }] },
+    { id: 'c-ref', source: { kind: 'session-reference' }, content: [{ type: 'text', text: 'Referenced transcript note' }] },
+    { id: 'c-rt', source: { kind: 'runtime-context' }, content: [{ type: 'text', text: 'INTERNAL_RUNTIME_NOISE' }] },
+    { id: 'c-undef', content: [{ type: 'text', text: 'UNSPECIFIED_SOURCE_SHOULD_NOT_APPEND' }] },
+  ]
+  const chain = [...state.handlers.get('agent/pre-step')]
+  const decision = await chain.reduceRight(
+    (next, handler) => () => handler({ agent: relayAgent, step: 1, signal: new AbortController().signal }, next),
+    () => Promise.resolve({ kind: 'enter', extraMeta: 'preserved', messages: upstreamMessages }),
+  )()
+
+  assert.equal(decision.kind, 'enter')
+  assert.equal(decision.extraMeta, 'preserved')
+  assert.equal(decision.__roomRelayed, true)
+  assert.deepEqual(decision.messages, [])
+  assert.equal(appendedEvents.length, 1)
+  assert.equal(appendedEvents[0].type, 'user/message')
+  assert.equal(appendedEvents[0].data.source.rpcId, 'rpc-relay-1')
+  assert.deepEqual(appendedEvents[0].opts, { surfaceOp: 'append' })
+
+  const history = await runtime.groups.readRoomHistory(room.id, { limit: 10 })
+  const userRow = history.rows.find(r => r.from === 'user')
+  assert.ok(userRow)
+  assert.equal(userRow.text, '@Dev inspect mockup')
+  assert.doesNotMatch(userRow.text, /UNSPECIFIED_SOURCE_SHOULD_NOT_APPEND/)
+  assert.equal(userRow.files?.length, 1)
+  assert.equal(userRow.files[0].name, 'spec.png')
+
+  // Verify addressed member prompt received allowlisted contexts + image part and filtered out runtime-context
+  const waitStart = Date.now()
+  let promptCalls = []
+  while (Date.now() - waitStart < 500) {
+    promptCalls = state.calls.filter(([kind, payload]) => kind === 'prompt' && payload.sessionId === devSid)
+    if (promptCalls.length >= 1) break
+    await new Promise(r => setTimeout(r, 10))
+  }
+  assert.equal(promptCalls.length, 1)
+  const forwarded = promptCalls[0][1].content
+  assert.ok(forwarded.some(p => p.type === 'image' && p.attachment?.id === 'att-img-1'))
+  const forwardedText = forwarded[0].text
+  assert.match(forwardedText, /Workbench clip context/)
+  assert.match(forwardedText, /Skill creator guidance/)
+  assert.match(forwardedText, /Referenced transcript note/)
+  assert.doesNotMatch(forwardedText, /INTERNAL_RUNTIME_NOISE/)
+  assert.ok(workspace)
+})

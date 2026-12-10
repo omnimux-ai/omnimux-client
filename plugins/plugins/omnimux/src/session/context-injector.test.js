@@ -103,4 +103,15 @@ describe('session model context injector', () => {
 
     assert.equal(listeners.size, 0)
   })
+
+  it('skips injection when decision.__roomRelayed is true', async () => {
+    const { listeners, preference } = fixture()
+    pin(preference)
+    const handler = listeners.get('agent/pre-step')
+    const decision = await handler(
+      { agent: { session: { id: 's1' } }, step: 1, signal: new AbortController().signal },
+      async () => ({ kind: 'enter', __roomRelayed: true, messages: [] }),
+    )
+    assert.deepEqual(decision.messages, [])
+  })
 })

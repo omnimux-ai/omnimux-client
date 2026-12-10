@@ -205,6 +205,120 @@ export function createRuntimeConfig(ctx, { getState, isLocalAgentRoute, warn = (
     }
   }
 
+  const isLocalProvider = (provider) => Boolean(
+    provider && (isLocalAgentRoute?.(provider) === true || String(provider).startsWith('local-')),
+  )
+
+  function selectionFromModelEntry(entry) {
+    if (!entry) return undefined
+    const parsed = splitModelRef(entry.ref)
+    const provider = entry.provider ?? parsed?.provider
+    const model = entry.id ?? parsed?.model
+    if (!provider || !model) return undefined
+    return {
+      provider,
+      model,
+      ...(entry.reasoning?.defaultEffort ? { reasoningEffort: entry.reasoning.defaultEffort } : {}),
+    }
+  }
+
+  async function ensureVisionOrDefaultModel(sessionId) {
+    if (!sessionId) return undefined
+    let agent = ctx.agents?.get?.(sessionId)
+    if (!agent && typeof ctx.sessionController?.resolveAgent === 'function') {
+      const res = await ctx.sessionController.resolveAgent(sessionId).catch(() => undefined)
+      agent = res?.agent
+    }
+    const current = typeof agent?.model?.current === 'function' ? agent.model.current() : undefined
+    const hasSelectApi = typeof ctx.sessionController?.selectModel === 'function' || typeof agent?.model?.select === 'function'
+    if (!hasSelectApi) return undefined
+
+    const models = await listSelectableModels({ fresh: false, includeUnavailable: false }).catch(() => [])
+    const nonLocalModels = models.filter((entry) => {
+      const sel = selectionFromModelEntry(entry)
+      return Boolean(sel && !isLocalProvider(sel.provider))
+    })
+    const visionModel = nonLocalModels.find(entry => Array.isArray(entry.inputModalities) && entry.inputModalities.includes('image'))
+    const firstNonLocal = nonLocalModels[0]
+
+    const currentIsLocal = isLocalProvider(current?.provider)
+    const currentMeta = current?.provider && current?.model
+      ? models.find((entry) => {
+        const sel = selectionFromModelEntry(entry)
+        return sel && sel.provider === current.provider && sel.model === current.model
+      })
+      : undefined
+    const currentTextOnly = Boolean(
+      currentMeta
+      && Array.isArray(currentMeta.inputModalities)
+      && !currentMeta.inputModalities.includes('image'),
+    )
+
+    let candidate
+    if (!current?.provider || !current?.model) {
+      candidate = selectionFromModelEntry(visionModel ?? firstNonLocal ?? models[0])
+      if (!candidate) {
+        const def = defaultsService()?.currentSelection?.()
+        if (def?.provider && def?.model) {
+          candidate = {
+            provider: def.provider,
+            model: def.model,
+            ...(def.reasoningEffort !== undefined ? { reasoningEffort: def.reasoningEffort } : {}),
+          }
+        }
+      }
+    } else if ((currentIsLocal || currentTextOnly) && visionModel) {
+      candidate = selectionFromModelEntry(visionModel)
+    } else if (currentIsLocal && firstNonLocal) {
+      candidate = selectionFromModelEntry(firstNonLocal)
+    }
+
+    if (!candidate || sameSelection(current, candidate)) return current
+    if (typeof ctx.sessionController?.selectModel !== 'function' && typeof agent?.model?.select === 'function') {
+      agent.model.select(candidate)
+      return candidate
+    }
+    return selectSessionModel(sessionId, candidate).catch((err) => {
+      warn(`omnimux-bots: could not ensure relay model for session "${sessionId}"`, err)
+      return undefined
+    })
+  }
+
+  async function sessionSupportsImages(sessionId, fallbackModelRef) {
+    let agent = sessionId ? ctx.agents?.get?.(sessionId) : undefined
+    if (!agent && sessionId && typeof ctx.sessionController?.resolveAgent === 'function') {
+      const res = await ctx.sessionController.resolveAgent(sessionId).catch(() => undefined)
+      agent = res?.agent ?? res
+    }
+    const current = typeof agent?.model?.current === 'function' ? agent.model.current() : undefined
+    const recorded = sessionId ? getState?.()?.sessionModelSelections?.[sessionId]?.resolved : undefined
+    const fallbackSel = fallbackModelRef ? splitModelRef(fallbackModelRef) : undefined
+    const activeSel = (current?.provider && current?.model)
+      ? current
+      : ((recorded?.provider && recorded?.model)
+          ? recorded
+          : ((fallbackSel?.provider && fallbackSel?.model) ? fallbackSel : defaultsService()?.currentSelection?.()))
+
+    const models = await listSelectableModels({ fresh: false, includeUnavailable: true }).catch(() => [])
+    if (!Array.isArray(models) || models.length === 0) return undefined
+
+    let match
+    if (activeSel?.provider && activeSel?.model) {
+      match = models.find((entry) => {
+        const sel = selectionFromModelEntry(entry)
+        return Boolean(sel && sel.provider === activeSel.provider && sel.model === activeSel.model)
+      })
+    } else if (fallbackModelRef) {
+      const rawRef = String(fallbackModelRef).trim()
+      match = models.find((entry) => {
+        const sel = selectionFromModelEntry(entry)
+        return entry?.id === rawRef || sel?.model === rawRef
+      })
+    }
+    if (!match || !Array.isArray(match.inputModalities)) return undefined
+    return match.inputModalities.includes('image')
+  }
+
   async function validateAgentPreset(presetId) {
     const presets = presetsService()
     const prompt = ctx.get?.('systemPrompt') ?? ctx.systemPrompt
@@ -451,6 +565,8 @@ export function createRuntimeConfig(ctx, { getState, isLocalAgentRoute, warn = (
     resolveEffort,
     selectSessionModel,
     applyBotModel,
+    ensureVisionOrDefaultModel,
+    sessionSupportsImages,
     validateAgentPreset,
     checkAgentPreset,
     listAgentPresets,

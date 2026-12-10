@@ -19,6 +19,7 @@
     "src",
     "!src/avatar.test.js",
     "!src/client/BotToolViews.test.js",
+    "!src/client/RoomMentionTrigger.test.js",
     "!src/client/avatar-art.test.js",
     "!src/client/bot-team-ui.e2e.test.js",
     "!src/client/conversation-presentation.test.js",

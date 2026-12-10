@@ -21,6 +21,7 @@ export async function apply(ctx) {
     subscribe: runtime.subscribe,
     run: runtime.run,
     handleHttpRequest: runtime.handleHttpRequest,
+    roomSessionForMemberSession: runtime.roomSessionForMemberSession,
   })
   ctx.effect(() => withdraw, 'omnimux-bots: domain service')
 }

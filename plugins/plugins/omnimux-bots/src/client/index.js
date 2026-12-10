@@ -1,8 +1,9 @@
 import { createBotClient, bindComposerBlocks, ownSession } from './store.js'
 import { BotDetailsAction, BotTree } from './tree.jsx'
 import { BotInspector } from './inspector.jsx'
-import { GroupChatView } from './GroupChatView.jsx'
+import { GroupChatView, RoomConversationHost } from './GroupChatView.jsx'
 import { LocalAgentsPanel } from './LocalAgentsPanel.jsx'
+import { GroupMentionButton, GroupStopButton, ROOM_MEMBER_TRIGGER_NAME, createRoomMemberTriggerSource } from './RoomMentionTrigger.jsx'
 import { BotComposerModelPill, TaskActionDock, TaskHeaderBar } from './TaskHeaderBar.jsx'
 import { NS, zh, en } from './locales.js'
 import { registerBotToolViews } from './BotToolViews.jsx'
@@ -62,6 +63,63 @@ export function apply(ctx) {
   })
 
   const openSession = sessionId => ctx.uiWorkspace.openSession(sessionId)
+  const openWorkspace = (workspaceId, adopt) => ctx.uiWorkspace?.openWorkspace?.(workspaceId, adopt)
+  let sessionsSnapshot = null
+  const sessionsListeners = new Set()
+  const sessionsBridge = {
+    getSnapshot: () => sessionsSnapshot,
+    subscribe(listener) {
+      sessionsListeners.add(listener)
+      return () => sessionsListeners.delete(listener)
+    },
+  }
+  function updateSessionsSnapshot(next) {
+    const resolved = next ?? null
+    if (sessionsSnapshot === resolved) return
+    sessionsSnapshot = resolved
+    for (const listener of sessionsListeners) listener()
+  }
+  const inputTriggersRef = { current: null }
+  ctx.inject(['sessions'], scope => {
+    updateSessionsSnapshot(scope.sessions)
+    scope.effect(() => () => {
+      if (sessionsSnapshot === (scope.sessions ?? null)) updateSessionsSnapshot(null)
+    }, 'omnimux-bots: sessions ref')
+  })
+  ctx.inject(['inputTriggers'], scope => {
+    inputTriggersRef.current = scope.inputTriggers ?? null
+    const source = createRoomMemberTriggerSource({ client, t })
+    scope.effect(() => {
+      const unregister = scope.inputTriggers?.registerSource?.(source)
+      return () => {
+        if (typeof unregister === 'function') unregister()
+        if (inputTriggersRef.current === (scope.inputTriggers ?? null)) {
+          inputTriggersRef.current = null
+        }
+      }
+    }, 'omnimux-bots: room mention trigger source')
+  })
+  const toggleRoomMemberMenu = (sessionId, hit = {}) => {
+    const sessions = sessionsBridge.getSnapshot() ?? ctx.get?.('sessions')
+    const triggers = inputTriggersRef.current ?? ctx.get?.('inputTriggers')
+    if (!sessions || !triggers || !sessionId) return false
+    const actx = sessions.scope?.(sessionId)
+    if (!actx) return false
+    const ctrl = triggers.sessionOf?.(actx)
+    if (!ctrl || typeof ctrl.toggleSource !== 'function') return false
+    ctrl.toggleSource(ROOM_MEMBER_TRIGGER_NAME, {
+      trigger: '@',
+      query: '',
+      quoted: false,
+      position: hit.position ?? 'inline',
+      span: {
+        start: hit.start ?? 0,
+        end: hit.end ?? 0,
+        draftRev: hit.draftRev ?? 0,
+      },
+    })
+    return true
+  }
   const openRoom = roomId => {
     if (roomId) client.setActiveRoomId(roomId)
     layoutRef?.selectPanel?.(ROOM_PANEL_ID)
@@ -77,6 +135,9 @@ export function apply(ctx) {
     refresh: client.refresh,
     readCatalogs: client.readCatalogs,
     createGroup: client.createGroup,
+    sessionsBridge,
+    getSessions: () => sessionsBridge.getSnapshot() ?? ctx.get?.('sessions'),
+    openWorkspace,
     openSession,
     openRoom,
     closeRoom,
@@ -88,8 +149,44 @@ export function apply(ctx) {
     name: 'plugins.detail.section', id: 'omnimux-bots:local-agents', locale: NS, inject: injectData,
   }, LocalAgentsPanel)), 'omnimux-bots: local agents plugin detail')
   ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({
-    name: 'main', key: ROOM_PANEL_ID, id: ROOM_PANEL_ID, locale: NS, inject: injectData,
+    name: 'main',
+    key: ROOM_PANEL_ID,
+    id: ROOM_PANEL_ID,
+    locale: NS,
+    children: {
+      'omnimux-bots.room.conversation': { kind: 'single', scope: 'session' },
+    },
+    inject: injectData,
   }, GroupChatView)), 'omnimux-bots: group chat main view')
+  ctx.effect(() => ctx.slots.inject('omnimux-bots.room.conversation', () => ctx.slots.register({
+    name: 'omnimux-bots.room.conversation',
+    id: 'omnimux-bots-room-conversation',
+    locale: NS,
+    inject: () => ({ openWorkspace }),
+  }, RoomConversationHost)), 'omnimux-bots: room native conversation host')
+  ctx.effect(() => ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+    name: 'conversation.input.left',
+    id: 'omnimux-bots-room-mention',
+    order: 15,
+    locale: NS,
+    inject: sessionId => ({
+      hooks: { bots: client },
+      botsClient: client,
+      sessionId,
+      toggleRoomMemberMenu,
+    }),
+  }, GroupMentionButton)), 'omnimux-bots: room mention button')
+  ctx.effect(() => ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
+    name: 'conversation.input.right',
+    id: 'omnimux-bots-room-stop',
+    order: 5,
+    locale: NS,
+    inject: sessionId => ({
+      hooks: { bots: client },
+      botsClient: client,
+      sessionId,
+    }),
+  }, GroupStopButton)), 'omnimux-bots: room stop button')
   ctx.effect(() => ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
     name: 'conversation.session.header.utilities',
     id: TASK_HEADER_SLOT_ID,
@@ -123,7 +220,13 @@ export function apply(ctx) {
     }
   }, 'omnimux-bots: in-chat bot tool views')
   ctx.inject(['conversation'], scope => {
-    scope.effect(() => bindComposerBlocks(client, scope.conversation.blocks, scope.locale, () => t('blocked')), 'omnimux-bots: composer blocks')
+    scope.effect(() => bindComposerBlocks(
+      client,
+      scope.conversation.blocks,
+      scope.locale,
+      () => t('blocked'),
+      () => t('readOnlyWindowHint'),
+    ), 'omnimux-bots: composer blocks')
   })
   ctx.inject(['uiConversation', 'sessions', 'sidebarRight'], scope => {
     scope.effect(() => bindBotConversationPresentation(client, scope), 'omnimux-bots: native conversation presentation')

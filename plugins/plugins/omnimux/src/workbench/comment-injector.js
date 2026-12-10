@@ -4,7 +4,7 @@ import { COMMENT_FILE_PREFIX, MAX_COMMENT_BYTES, parseCommentSnapshot, formatCom
 export function mountCommentInjector(ctx) {
   return ctx.on('agent/pre-step', async ({ agent, messages, signal }, next) => {
     const decision = await next();
-    if (!decision || decision.kind === 'reject' || signal?.aborted) return decision;
+    if (!decision || decision.kind === 'reject' || decision.__roomRelayed || signal?.aborted) return decision;
     const claimed = new Set((messages || []).filter(message => typeof message.id === 'string' && message.role === 'user' && message.source?.kind === 'user').map(message => message.id));
     const output = [];
     for (const message of decision.messages || []) {

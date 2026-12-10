@@ -99,4 +99,11 @@ describe('Comment Injector', () => {
     assert.deepEqual(observedText, [])
     assert.match(result.messages[0].content.at(-1).text, /COMMENT_9/)
   })
+
+  it('skips comment injection when decision.__roomRelayed is true', async () => {
+    const f = fixture()
+    const result = await f.handler(f.payload, async () => ({ kind: 'enter', __roomRelayed: true, messages: [] }))
+    assert.equal(f.reads(), 0)
+    assert.deepEqual(result.messages, [])
+  })
 })

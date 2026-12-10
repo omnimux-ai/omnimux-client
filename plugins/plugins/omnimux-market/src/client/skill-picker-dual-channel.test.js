@@ -19,7 +19,7 @@ function sameDeps(a, b) {
   return a.every((value, index) => Object.is(value, b[index]))
 }
 
-function harness({ draft = '', activeSkill = null, occurrences = [], withComposerActions = true } = {}) {
+function harness({ draft = '', activeSkill = null, occurrences = [], withComposerActions = true, sessionId = 's1', currentSession = 's1' } = {}) {
   const writes = []
   const events = []
   const apiCalls = []
@@ -139,14 +139,23 @@ function harness({ draft = '', activeSkill = null, occurrences = [], withCompose
     './portal.js': { createPortal: (node) => node },
     './session-create.js': {
       activateSharedToolSkill: (value) => apiCalls.push({ name: 'activate', value }),
-      createSkillSession: async () => ({ ok: true, prefilled: true, sessionId: 's1' }),
-      currentPlazaSessionId: () => 's1',
+      createSkillSession: async () => ({ ok: true, prefilled: true, sessionId }),
+      currentPlazaSessionId: () => currentSession,
       skillCreationInputs: new Map(),
     },
-    './runtime-state.js': { marketRuntime: { plazaSessions: null } },
+    './runtime-state.js': {
+      marketRuntime: {
+        plazaSessions: {
+          list: {
+            getSnapshot: () => ({ current: currentSession }),
+            subscribe: () => () => {},
+          },
+        },
+      },
+    },
   }
   const { SkillPickerButton, SkillPickerPanel } = loadClientModule('./skill-picker.js', { globals, modules })
-  const buttonProps = { sessionId: 's1', inputActions, useInput }
+  const buttonProps = { sessionId, inputActions, useInput }
   let button = render('button', SkillPickerButton, buttonProps)
   const renderButton = () => {
     button = render('button', SkillPickerButton, buttonProps)
@@ -240,4 +249,15 @@ test('场景4 胶囊 ✕ 无 bridge 时回退官方 insertText，不用 setDraft
   assert.equal(run.insertCalls.length, 1)
   assert.equal(run.insertCalls[0].text, '')
   assert.deepEqual(run.insertCalls[0].span, { start: 0, end: 11, draftRev: 1 })
+})
+
+test('场景5 嵌入式会话：tryAttach 与关闭事件优先使用 props.sessionId 而非 list.current', async () => {
+  const run = harness({ draft: '', sessionId: 'room-relay-1', currentSession: 'main-current' })
+  await run.pick({ slug: 'relay-skill', name: '中继技能', installed: true })
+  const attachCall = run.apiCalls.find((c) => c.name === 'tryAttach')
+  assert.equal(attachCall.payload.sessionId, 'room-relay-1')
+  assert.notEqual(attachCall.payload.sessionId, 'main-current')
+  run.close.props.onClick({ stopPropagation() {} })
+  const clearEvent = run.events.find((e) => e.detail && e.detail.skill === null)
+  assert.equal(clearEvent.detail.sessionId, 'room-relay-1')
 })
