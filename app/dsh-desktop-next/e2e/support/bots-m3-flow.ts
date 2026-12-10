@@ -163,20 +163,27 @@ async function clickGroupRow(page: Page, namePattern: RegExp): Promise<void> {
 
 async function sendGroupMessage(page: Page, text: string): Promise<void> {
   const stage = page.locator('.omx-room-stage[data-panel-id="omnimux-bots:room"]')
-  const textarea = stage.locator('textarea.omx-room-textarea').first()
-  await textarea.waitFor({ state: 'visible', timeout: 15_000 })
-  await textarea.fill(text)
-  const sendBtn = stage.locator('.omx-room-compose-actions button', { hasText: /^(?:发送|Send)$/u }).first()
-  await sendBtn.waitFor({ state: 'visible', timeout: 10_000 })
-  await page.waitForFunction(
-    () => {
-      const btn = Array.from(document.querySelectorAll('.omx-room-stage .omx-room-compose-actions button')).at(-1)
-      return btn instanceof HTMLButtonElement && !btn.disabled
-    },
-    undefined,
-    { timeout: 10_000 },
-  )
-  await sendBtn.click()
+  const editor = stage.locator('[data-composer-card] [contenteditable="true"]').first()
+  await editor.waitFor({ state: 'visible', timeout: 15_000 })
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    await editor.click()
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+a' : 'Control+a')
+    await page.keyboard.press('Backspace')
+    if (text.length > 0) {
+      await editor.type(text, { delay: 4 })
+    }
+    const actual = (await editor.innerText()).trim()
+    if (actual === text) break
+    await page.waitForTimeout(100)
+  }
+  const sendBtn = stage
+    .locator('[data-composer-card] button[aria-label*="发送"], [data-composer-card] button[aria-label*="Send"]')
+    .first()
+  if ((await sendBtn.count()) > 0 && (await sendBtn.isEnabled())) {
+    await sendBtn.click()
+  } else {
+    await page.keyboard.press('Enter')
+  }
 }
 
 async function waitForRoomMessageText(page: Page, expected: string, timeoutMs = 25_000): Promise<Locator> {
@@ -822,34 +829,48 @@ export async function runBotsM3ParityFlow(
   )
   await session.page.locator('.omx-room-stage li.omx-room-event[data-room-event="pass"]').first().waitFor({ state: 'visible', timeout: 15_000 })
 
-  // ── Clause 2: @ Mention popover (portaled to document.body, opaque bg) + resolveUserInvite + Zero-Echo Bot @Name ──
-  const mentionBtn = session.page.locator('.omx-room-stage .omx-room-compose-actions button', { hasText: /^(?:@ 成员|@ Mention)$/u }).first()
+  // ── Clause 2: @ Mention popover (opaque anchored trigger menu) + resolveUserInvite + Zero-Echo Bot @Name ──
+  const roomStage = session.page.locator('.omx-room-stage[data-panel-id="omnimux-bots:room"]')
+  const mentionBtn = roomStage.locator('[data-composer-card] [data-omx-room-mention="true"]').first()
   await mentionBtn.click()
-  const mentionPopover = session.page.locator('body > .omx-mention-popover[role="listbox"]').first()
+  const mentionPopover = roomStage.locator('[data-trigger-menu]').filter({ has: session.page.locator('[role="listbox"]') }).first()
   await mentionPopover.waitFor({ state: 'visible', timeout: 10_000 })
   const mentionGeom = await mentionPopover.evaluate(el => {
     const rect = el.getBoundingClientRect()
     const style = getComputedStyle(el)
     return {
-      parentTag: el.parentElement?.tagName ?? '',
       width: rect.width,
       height: rect.height,
       bg: style.backgroundColor,
     }
   })
-  assert.equal(mentionGeom.parentTag, 'BODY', '.omx-mention-popover must portal directly to document.body')
   assert.ok(mentionGeom.width > 100 && mentionGeom.height > 40)
   assert.notEqual(mentionGeom.bg, 'rgba(0, 0, 0, 0)')
   assert.notEqual(mentionGeom.bg, 'transparent')
 
-  await mentionPopover.locator('[role="option"]', { hasText: '@策划编辑' }).first().click()
+  await mentionPopover.locator('[role="option"]', { hasText: '策划编辑' }).first().click()
   await mentionPopover.waitFor({ state: 'hidden', timeout: 5_000 })
 
-  const roomTextarea = session.page.locator('.omx-room-stage textarea.omx-room-textarea').first()
-  const prefilledVal = await roomTextarea.inputValue()
-  assert.ok(prefilledVal.includes('@策划编辑'), `Expected @策划编辑 in textarea, got: ${prefilledVal}`)
-  await roomTextarea.fill(`${prefilledVal}M3_ZERO_ECHO_TRIGGER`)
-  await session.page.locator('.omx-room-stage .omx-room-compose-actions button', { hasText: /^(?:发送|Send)$/u }).first().click()
+  const roomEditor = roomStage.locator('[data-composer-card] [contenteditable="true"]').first()
+  await session.page.waitForFunction(
+    () => {
+      const ed = document.querySelector('.omx-room-stage[data-panel-id="omnimux-bots:room"] [data-composer-card] [contenteditable="true"]')
+      return Boolean(ed && (ed.textContent ?? '').includes('@策划编辑'))
+    },
+    undefined,
+    { timeout: 5_000 },
+  )
+  await roomEditor.focus()
+  await session.page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End')
+  await session.page.keyboard.type('M3_ZERO_ECHO_TRIGGER', { delay: 4 })
+  const zeroEchoSendBtn = roomStage
+    .locator('[data-composer-card] button[aria-label*="发送"], [data-composer-card] button[aria-label*="Send"]')
+    .first()
+  if ((await zeroEchoSendBtn.count()) > 0 && (await zeroEchoSendBtn.isEnabled())) {
+    await zeroEchoSendBtn.click()
+  } else {
+    await session.page.keyboard.press('Enter')
+  }
 
   const zeroEchoRow = await waitForRoomMessageText(session.page, 'M3_ZERO_ECHO_BODY', 25_000)
   const zeroEchoMention = zeroEchoRow.locator('mark.omx-room-mention[data-zero-echo="true"]', { hasText: '@视觉导演' }).first()
@@ -1128,21 +1149,23 @@ export async function runBotsM3ParityFlow(
   assert.equal(snapPostSigkill.roomSpeakers?.[roomId]?.length ?? 0, 0, 'Interrupted room_work must be reconciled on startup')
 
   // ── Clause 7: Dual themes (light/dark), open overlays, 390px narrow drawer & mention popover, ICON_SYMBOLS sprite ──
-  const iconScope = '.omx-bots-tree, .omx-room-stage, .omx-room-drawer, .omx-room-drawer-sheet, .omx-mention-popover'
+  const iconScope = '.omx-bots-tree, .omx-room-stage, .omx-room-drawer, .omx-room-drawer-sheet, [data-trigger-menu]'
 
   for (const theme of ['light', 'dark'] as const) {
     const isDark = theme === 'dark'
     await inspectOverlayAndLayout(session.page, isDark, { width: 1440, height: 900 })
     await ensureGroupDrawerOpen(session.page)
-    await session.page.locator('.omx-room-stage .omx-room-compose-actions button', { hasText: /^(?:@ 成员|@ Mention)$/u }).first().click()
-    const themePopover = session.page.locator('body > .omx-mention-popover[role="listbox"]').first()
+    await session.page.locator('.omx-room-stage[data-panel-id="omnimux-bots:room"] [data-composer-card] [data-omx-room-mention="true"]').first().click()
+    const themePopover = session.page
+      .locator('.omx-room-stage[data-panel-id="omnimux-bots:room"] [data-trigger-menu]')
+      .filter({ has: session.page.locator('[role="listbox"]') })
+      .first()
     await themePopover.waitFor({ state: 'visible', timeout: 10_000 })
 
     const popGeom = await themePopover.evaluate(el => {
       const rect = el.getBoundingClientRect()
       const style = getComputedStyle(el)
       return {
-        parentTag: el.parentElement?.tagName ?? '',
         left: rect.left,
         right: rect.right,
         bottom: rect.bottom,
@@ -1151,7 +1174,6 @@ export async function runBotsM3ParityFlow(
         bg: style.backgroundColor,
       }
     })
-    assert.equal(popGeom.parentTag, 'BODY')
     assert.ok(popGeom.left >= 0 && popGeom.right <= popGeom.innerWidth && popGeom.bottom <= popGeom.innerHeight)
     assert.notEqual(popGeom.bg, 'rgba(0, 0, 0, 0)')
     assert.notEqual(popGeom.bg, 'transparent')
@@ -1160,14 +1182,14 @@ export async function runBotsM3ParityFlow(
     await recordStep(
       'AC-7',
       `room-overlay-${theme}-1440`,
-      `Inspect GroupChatView + GroupDrawer + portaled MentionPopover at 1440x900 (${theme} theme)`,
-      `Stage, drawer, ICON_SYMBOLS sprites, and opaque portaled mention popover (${popGeom.bg}) verified`,
+      `Inspect GroupChatView + GroupDrawer + anchored [data-trigger-menu] at 1440x900 (${theme} theme)`,
+      `Stage, drawer, ICON_SYMBOLS sprites, and opaque mention trigger menu (${popGeom.bg}) verified`,
     )
     await session.page.keyboard.press('Escape')
     await themePopover.waitFor({ state: 'hidden', timeout: 5_000 })
   }
 
-  // Narrow 390px check (dark theme): portaled mention popover + .omx-room-drawer-sheet
+  // Narrow 390px check (dark theme): anchored mention menu + .omx-room-drawer-sheet
   await closeGroupDrawerIfOpen(session.page)
   await inspectOverlayAndLayout(session.page, true, { width: 390, height: 844 })
   if (await session.page.locator('.omx-bots-tree').isVisible().catch(() => false)) {
@@ -1178,8 +1200,11 @@ export async function runBotsM3ParityFlow(
   }
   await session.page.waitForTimeout(200)
 
-  await session.page.locator('.omx-room-stage .omx-room-compose-actions button', { hasText: /^(?:@ 成员|@ Mention)$/u }).first().click()
-  const narrowMention = session.page.locator('body > .omx-mention-popover[role="listbox"]').first()
+  await session.page.locator('.omx-room-stage[data-panel-id="omnimux-bots:room"] [data-composer-card] [data-omx-room-mention="true"]').first().click()
+  const narrowMention = session.page
+    .locator('.omx-room-stage[data-panel-id="omnimux-bots:room"] [data-trigger-menu]')
+    .filter({ has: session.page.locator('[role="listbox"]') })
+    .first()
   await narrowMention.waitFor({ state: 'visible', timeout: 10_000 })
   const narrowMentionGeom = await narrowMention.evaluate(el => {
     const rect = el.getBoundingClientRect()
@@ -1189,8 +1214,8 @@ export async function runBotsM3ParityFlow(
       return { left: r.left, right: r.right, width: r.width, height: r.height }
     }
     const msgs = Array.from(document.querySelectorAll('.omx-room-msg'))
-    const sendBtn = Array.from(document.querySelectorAll('.omx-room-compose-actions button'))
-      .find(b => /^(?:发送|Send)$/u.test((b.textContent ?? '').trim())) ?? null
+    const stageRoot = document.querySelector('.omx-room-stage[data-panel-id="omnimux-bots:room"]')
+    const sendBtn = stageRoot?.querySelector('[data-composer-card] button[aria-label*="发送"], [data-composer-card] button[aria-label*="Send"]') ?? null
     return {
       left: rect.left,
       right: rect.right,
@@ -1204,8 +1229,8 @@ export async function runBotsM3ParityFlow(
       strip: box(document.querySelector('.omx-room-strip')),
       firstMsg: box(msgs[0] ?? null),
       lastMsg: box(msgs.at(-1) ?? null),
-      composer: box(document.querySelector('.omx-room-composer')),
-      textarea: box(document.querySelector('.omx-room-textarea')),
+      composer: box(stageRoot?.querySelector('[data-composer-card]') ?? null),
+      textarea: box(stageRoot?.querySelector('[data-composer-card] [contenteditable="true"]') ?? null),
       sendBtn: box(sendBtn),
     }
   })
