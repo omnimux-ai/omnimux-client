@@ -837,14 +837,22 @@ export async function runBotsM3ParityFlow(
   await mentionPopover.waitFor({ state: 'visible', timeout: 10_000 })
   const mentionGeom = await mentionPopover.evaluate(el => {
     const rect = el.getBoundingClientRect()
-    const style = getComputedStyle(el)
+    const surfaceCandidates = [
+      el,
+      el.querySelector('[role="listbox"]'),
+      el.querySelector('[class*="material"]'),
+      el.nextElementSibling?.matches?.('[data-menu-backing]') ? el.nextElementSibling : null,
+    ].filter((node): node is Element => Boolean(node))
+    const surfaceBackgrounds = surfaceCandidates.map(node => getComputedStyle(node).backgroundColor)
+    const opaqueBg = surfaceBackgrounds.find(bg => bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') ?? surfaceBackgrounds[0] ?? ''
     return {
       width: rect.width,
       height: rect.height,
-      bg: style.backgroundColor,
+      bg: opaqueBg,
     }
   })
   assert.ok(mentionGeom.width > 100 && mentionGeom.height > 40)
+  assert.notEqual(mentionGeom.bg, '')
   assert.notEqual(mentionGeom.bg, 'rgba(0, 0, 0, 0)')
   assert.notEqual(mentionGeom.bg, 'transparent')
 
@@ -889,8 +897,8 @@ export async function runBotsM3ParityFlow(
   await recordStep(
     'AC-7',
     'mention-popover-and-zero-echo',
-    'Pick @策划编辑 from portaled MentionInput popover and verify Bot reply @视觉导演 zero-echo tooltip',
-    'Mention popover portaled to BODY with opaque bg; Bot @视觉导演 highlighted with data-zero-echo tooltip and 0 LLM wakes',
+    'Pick @策划编辑 from anchored native [data-trigger-menu] and verify Bot reply @视觉导演 zero-echo tooltip',
+    'Native [data-trigger-menu] surface opaque; Bot @视觉导演 highlighted with data-zero-echo tooltip and 0 LLM wakes',
   )
 
   // ── Clause 3 & 6 (part 1): group_post(request, report_back: true) + >15s delegate barrier + hidden member approval ──
@@ -1164,17 +1172,25 @@ export async function runBotsM3ParityFlow(
 
     const popGeom = await themePopover.evaluate(el => {
       const rect = el.getBoundingClientRect()
-      const style = getComputedStyle(el)
+      const surfaceCandidates = [
+        el,
+        el.querySelector('[role="listbox"]'),
+        el.querySelector('[class*="material"]'),
+        el.nextElementSibling?.matches?.('[data-menu-backing]') ? el.nextElementSibling : null,
+      ].filter((node): node is Element => Boolean(node))
+      const surfaceBackgrounds = surfaceCandidates.map(node => getComputedStyle(node).backgroundColor)
+      const opaqueBg = surfaceBackgrounds.find(bg => bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') ?? surfaceBackgrounds[0] ?? ''
       return {
         left: rect.left,
         right: rect.right,
         bottom: rect.bottom,
         innerWidth: window.innerWidth,
         innerHeight: window.innerHeight,
-        bg: style.backgroundColor,
+        bg: opaqueBg,
       }
     })
     assert.ok(popGeom.left >= 0 && popGeom.right <= popGeom.innerWidth && popGeom.bottom <= popGeom.innerHeight)
+    assert.notEqual(popGeom.bg, '')
     assert.notEqual(popGeom.bg, 'rgba(0, 0, 0, 0)')
     assert.notEqual(popGeom.bg, 'transparent')
     await assertIconSpriteHealthy(session.page, iconScope)
@@ -1263,7 +1279,7 @@ export async function runBotsM3ParityFlow(
   await recordStep(
     'AC-7',
     'room-mention-narrow-390',
-    'Inspect GroupChatView + portaled .omx-mention-popover at 390x844 narrow viewport (dark theme)',
+    'Inspect GroupChatView + anchored [data-trigger-menu] at 390x844 narrow viewport (dark theme)',
     `Stage/header/composer/messages/sendBtn all within 0..${narrowMentionGeom.innerWidth}px; popover ${narrowMentionGeom.left}..${narrowMentionGeom.right}px`,
   )
   await session.page.keyboard.press('Escape')
