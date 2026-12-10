@@ -168,7 +168,6 @@ export function NativeRuntimeSetup({
               setNotice={setNotice}
               active={true}
               showEmptyState={true}
-              showInstallSummary={false}
               onVerified={() => { void finish('agent') }}
             />
           </section>
