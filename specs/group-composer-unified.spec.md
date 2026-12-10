@@ -34,6 +34,16 @@ Replace the legacy full-width boxed form composer in `GroupChatView` (`MentionIn
 - 若多行自增高、卡片聚焦、停止态切换或 390px 窄屏/暗亮双主题发生回归：`group-chat-ui.e2e.test.js`（JSDOM 状态机与 `runStyleDomProbe` 真实 Chromium 探针）将直接失败。
 - 若新增测试触发静态作者规范限制：`verify-test-standard-declarations.mjs` 与 `test-authoring-inspection.mjs` 将明确报错。
 
+## 回归验证
+
+### 停用态与发送中按钮文本唯一性（不与顶栏全部停止按钮冲突）
+
+- 输入范围：`ComposerCard` 在 `"send"`、`"stop"`、`"sending"` 三态渲染，以及 `GroupChatView` 在活跃发言且输入草稿为空时的 `.omx-room-stage` 按钮集合。
+- 性质：`"send"` 态保留 `.srOnly` 兼容文本并通过 `aria-label` 与 `title` 暴露无障碍名称；`"stop"` 与 `"sending"` 态仅通过 `aria-label` 与 `title` 暴露标签、不输出 `.srOnly` 文本，保证 `.omx-room-stage` 内顶栏「全部停止」文本匹配唯一。
+- 属性用例：`plugins/plugins/omnimux-bots/src/client/group-chat-ui.e2e.test.js`
+- 撤回后失败：运行 `node --test plugins/plugins/omnimux-bots/src/client/group-chat-ui.e2e.test.js`（撤回 `ComposerCard.tsx` 条件输出仅保留无条件 `.srOnly`），报 `AssertionError: header Stop all button text must remain unique inside .omx-room-stage when ComposerCard shows stop mode: 2 !== 1`（`pass 12, fail 1`）。
+- 恢复后通过：恢复条件输出后运行同一命令，13 项全部通过（`pass 13, fail 0`，退出码 0）。
+
 ## Verification & Evidence
 - Interactive Before/After HTML demo: `ui-demo/group-composer-unified-demo.html`, verified via real Chromium (`ego-browser` isolated TaskSpace, finished cleanly) in Dark/Light `1440x900` and Narrow `390x844` across Idle, Multiline, `@` Popover, Sending, Active Stop, and Read-Only states.
 - Automated checks:
