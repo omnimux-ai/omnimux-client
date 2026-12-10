@@ -16,6 +16,9 @@ import { activeSpeakersForRoom, approvalsForRoom, pausedWorksForRoom } from './s
 const EMPTY_SUB = () => () => {}
 const EMPTY_PANEL = { activePanelId: null }
 
+export const SIDEBAR_AVATAR_SIZE = 32
+export const SIDEBAR_GROUP_MEMBER_AVATAR_SIZE = 20
+
 function useResolvedPanelId(usePanelInfo, panelBridge) {
   const bridged = useSyncExternalStore(
     panelBridge?.subscribe ?? EMPTY_SUB,
@@ -56,7 +59,7 @@ export function formatCompactRelativeTime(ts, t) {
 export function SessionRow({
   sessionId, selected, openSession, label, icon: Icon, leading, badge, state, subtitle, urgent = false, timeLabel, rowKind, botId, roomId, t,
 }) {
-  const hasTwoLine = Boolean(subtitle || timeLabel)
+  const useRowBody = Boolean(subtitle || timeLabel || rowKind === 'bot' || rowKind === 'group')
   const isSelected = selected !== undefined && sessionId === selected
   return <button /* exempt-ui01: sidebar tree row matches native workspace row geometry with dsw tokens */ type="button" className="omx-bot-session" title={label}
     data-row-kind={rowKind || undefined}
@@ -64,7 +67,7 @@ export function SessionRow({
     data-room-id={roomId || undefined}
     aria-current={isSelected ? 'page' : undefined} onClick={() => openSession(sessionId)}>
     {leading ?? (Icon ? <Icon size={14} aria-hidden="true" /> : null)}
-    {hasTwoLine ? (
+    {useRowBody ? (
       <span className="omx-bot-row-body">
         <span className="omx-bot-row-top">
           <span className="omx-bot-row-name">{label}</span>
@@ -87,15 +90,15 @@ function GroupAvatarCluster({ memberBots }) {
   if (memberBots.length >= 2) {
     return (
       <span className="omx-group-avatar-cluster" aria-hidden="true">
-        <BotAvatar bot={memberBots[1]} size={12} className="omx-group-avatar-back" />
-        <BotAvatar bot={memberBots[0]} size={12} className="omx-group-avatar-front" />
+        <BotAvatar bot={memberBots[1]} size={SIDEBAR_GROUP_MEMBER_AVATAR_SIZE} className="omx-group-avatar-back" />
+        <BotAvatar bot={memberBots[0]} size={SIDEBAR_GROUP_MEMBER_AVATAR_SIZE} className="omx-group-avatar-front" />
       </span>
     )
   }
   if (memberBots.length === 1) {
-    return <BotAvatar bot={memberBots[0]} size={18} />
+    return <BotAvatar bot={memberBots[0]} size={SIDEBAR_AVATAR_SIZE} />
   }
-  return <IconUsersOutlineRegular size={16} aria-hidden="true" />
+  return <span className="omx-group-avatar-fallback" aria-hidden="true"><IconUsersOutlineRegular size={20} /></span>
 }
 
 function GroupRow({ room, roomRow, botsById, snapshot, isCurrentRoom, openRoom, t }) {
@@ -181,7 +184,7 @@ function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSe
         : (activity?.lastMessagePreview || bot.role || ''))
   const timeLabel = formatCompactRelativeTime(activity?.lastActivityAt, t)
 
-  const avatar = <BotAvatar bot={bot} size={18} />
+  const avatar = <BotAvatar bot={bot} size={SIDEBAR_AVATAR_SIZE} />
   const mainBadge = isMain
     ? <Badge variant="brand" size="sm" className="omx-bot-main-badge">{t('mainBotBadge')}</Badge>
     : null
