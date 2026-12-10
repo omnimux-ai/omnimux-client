@@ -9,6 +9,7 @@ import * as esbuild from 'esbuild'
 import { JSDOM } from 'jsdom'
 import { avatarFromSeed, parseAvatarShape } from '../avatar.js'
 import { createBotRuntime } from '../host/index.js'
+import { runStyleDomProbe } from '../../../../scripts/test-fixtures/style-dom-probe.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(here, '../../../..')
@@ -4669,4 +4670,338 @@ test('BotComposerModelPill registers in conversation.input.right, displays local
   })
   for (const cleanup of cleanups) cleanup()
   await h.dispose()
+})
+
+test('BotTree renders 32px single Bot avatars, 20px dual-avatar group clusters, 32px single-member groups, and uniform row-body wrappers', async t => {
+  const now = Date.now()
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        {
+          id: 'bot-main',
+          name: '主 bot',
+          sessionId: 's-main',
+          workDir: '/projects/main',
+          color: 'yellow',
+          segments: [],
+          tasks: [{ id: 't-1', title: '整理本周选题', status: 'running', sessionId: 's-task-1' }],
+        },
+        {
+          id: 'bot-test',
+          name: '测试',
+          sessionId: 's-test',
+          workDir: '/projects/test',
+          color: 'green',
+          segments: [],
+          tasks: [],
+        },
+        {
+          id: 'bot-research',
+          name: '社媒研究员',
+          role: '研究复盘',
+          sessionId: 's-research',
+          workDir: '/projects/research',
+          color: 'green',
+          segments: [],
+          tasks: [],
+        },
+      ],
+      mainBotIds: ['bot-main'],
+      sections: [],
+      rooms: [
+        { id: 'room-multi', name: '社媒运营团队', members: ['bot-main', 'bot-research'], createdAt: now - 3 * 3600_000, seq: 1 },
+        { id: 'room-single', name: '单人群', members: ['bot-research'], createdAt: now - 3 * 3600_000, seq: 1 },
+        { id: 'room-empty', name: '空群', members: [], createdAt: now - 3 * 3600_000, seq: 1 },
+      ],
+      roomRows: [
+        { roomId: 'room-multi', lastRow: { ts: now - 2 * 3600_000, by: 'bot-research', text: '选题初稿完成' } },
+      ],
+      botActivity: {
+        'bot-research': { lastActivityAt: now - 2 * 3600_000, lastMessagePreview: '研究复盘', runningTaskCount: 0, pendingApprovalCount: 0 },
+      },
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-main', 's-test', 's-research', 's-task-1'],
+      blockedSessionIds: [],
+    },
+  })
+  await h.mount()
+
+  const botsScroll = h.container.querySelector('.omx-bots-scroll')
+  assert.ok(botsScroll)
+
+  for (const botId of ['bot-main', 'bot-test', 'bot-research']) {
+    const botBtn = botsScroll.querySelector(`button.omx-bot-session[data-row-kind="bot"][data-bot-id="${botId}"]`)
+    assert.ok(botBtn, `Missing bot row ${botId}`)
+    const avatar = botBtn.querySelector('.omx-avatar')
+    assert.ok(avatar, `Missing avatar for ${botId}`)
+    assert.equal(avatar.style.getPropertyValue('--omnimux-bots-avatar-size').trim(), '32px', `${botId} wrapper must use 32px`)
+    const svg = avatar.querySelector('svg')
+    assert.equal(svg?.getAttribute('width'), '32', `${botId} SVG width must be 32`)
+    assert.equal(svg?.getAttribute('height'), '32', `${botId} SVG height must be 32`)
+    assert.equal(avatar.getAttribute('data-compact'), null, `${botId} 32px avatar must unlock full detail LOD`)
+  }
+
+  // Idle single-line Bot row (no subtitle/timeLabel) still wraps label in .omx-bot-row-body > .omx-bot-row-top
+  const oneLineTestBtn = botsScroll.querySelector('button.omx-bot-session[data-row-kind="bot"][data-bot-id="bot-test"]')
+  assert.ok(oneLineTestBtn.querySelector('.omx-bot-row-body > .omx-bot-row-top > .omx-bot-row-name'))
+  assert.equal(oneLineTestBtn.querySelector('.omx-bot-row-sub'), null)
+
+  // Multi-member group uses cluster with two 20px compact avatars
+  const multiGroupBtn = botsScroll.querySelector('button.omx-bot-session[data-row-kind="group"][data-room-id="room-multi"]')
+  const cluster = multiGroupBtn.querySelector('.omx-group-avatar-cluster')
+  assert.ok(cluster)
+  const clusterAvatars = [...cluster.querySelectorAll('.omx-avatar')]
+  assert.equal(clusterAvatars.length, 2)
+  for (const mini of clusterAvatars) {
+    assert.equal(mini.style.getPropertyValue('--omnimux-bots-avatar-size').trim(), '20px')
+    assert.equal(mini.getAttribute('data-compact'), 'true')
+  }
+
+  // Single-member group uses 32px single avatar; empty group uses .omx-group-avatar-fallback
+  const singleGroupBtn = botsScroll.querySelector('button.omx-bot-session[data-row-kind="group"][data-room-id="room-single"]')
+  assert.equal(singleGroupBtn.querySelector('.omx-group-avatar-cluster'), null)
+  const singleGroupAv = singleGroupBtn.querySelector('.omx-avatar')
+  assert.equal(singleGroupAv?.style.getPropertyValue('--omnimux-bots-avatar-size').trim(), '32px')
+  assert.equal(singleGroupAv?.getAttribute('data-compact'), null)
+
+  const emptyGroupBtn = botsScroll.querySelector('button.omx-bot-session[data-row-kind="group"][data-room-id="room-empty"]')
+  const fallback = emptyGroupBtn.querySelector('.omx-group-avatar-fallback')
+  assert.ok(fallback?.querySelector('svg'))
+
+  // Expanding Main Bot reveals compact task sub-row without data-row-kind
+  const mainContainer = botsScroll.querySelector('div[data-row-kind="bot"][data-bot-id="bot-main"]')
+  const expandBtn = mainContainer.querySelector('.omx-bot-line button[aria-expanded]')
+  assert.ok(expandBtn)
+  await h.act(async () => { expandBtn.click() })
+  await h.flush()
+  const taskSubRow = mainContainer.querySelector('.omx-bot-children .omx-bot-session')
+  assert.ok(taskSubRow)
+  assert.equal(taskSubRow.getAttribute('data-row-kind'), null)
+
+  await h.dispose()
+})
+
+test('real Chromium: sidebar 32px avatars and group clusters align with two-line height across light/dark themes and 240px/220px widths', async t => {
+  const kitLib = readFileSync(join(here, '../../../../packages/dsh-ui-kit/lib/index.js'), 'utf8')
+  const extractKitCss = name => {
+    const match = kitLib.match(new RegExp(`injectCss\\("${name.replace(/\./g, '\\.')}",\\s*("(?:[^"\\\\]|\\\\.)*")\\)`))
+    assert.ok(match, `Missing compiled CSS for ${name} in dsh-ui-kit/lib/index.js`)
+    return JSON.parse(match[1])
+  }
+  const stylesCss = readFileSync(join(here, 'styles.css'), 'utf8')
+  const badgeCss = extractKitCss('Badge.module.css')
+  const buttonCss = extractKitCss('Button.module.css')
+
+  const now = Date.now()
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        {
+          id: 'bot-main',
+          name: '主 bot',
+          sessionId: 's-main',
+          workDir: '/projects/main',
+          color: 'yellow',
+          segments: [],
+          tasks: [{ id: 't-1', title: '整理本周选题', status: 'running', sessionId: 's-task-1' }],
+        },
+        {
+          id: 'bot-test',
+          name: '测试',
+          sessionId: 's-test',
+          workDir: '/projects/test',
+          color: 'green',
+          segments: [],
+          tasks: [],
+        },
+        {
+          id: 'bot-research',
+          name: '社媒研究员',
+          role: '研究复盘',
+          sessionId: 's-research',
+          workDir: '/projects/research',
+          color: 'green',
+          segments: [],
+          tasks: [],
+        },
+      ],
+      mainBotIds: ['bot-main'],
+      sections: [],
+      rooms: [
+        { id: 'room-multi', name: '社媒运营团队', members: ['bot-main', 'bot-research'], createdAt: now - 3 * 3600_000, seq: 1 },
+      ],
+      roomRows: [
+        { roomId: 'room-multi', lastRow: { ts: now - 2 * 3600_000, by: 'bot-research', text: '选题初稿完成' } },
+      ],
+      botActivity: {
+        'bot-research': { lastActivityAt: now - 2 * 3600_000, lastMessagePreview: '研究复盘', runningTaskCount: 0, pendingApprovalCount: 0 },
+      },
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-main', 's-test', 's-research', 's-task-1'],
+      blockedSessionIds: [],
+    },
+  })
+  await h.mount()
+  const expandBtn = h.container.querySelector('.omx-bots-scroll div[data-row-kind="bot"][data-bot-id="bot-main"] .omx-bot-line button[aria-expanded]')
+  assert.ok(expandBtn, 'Main bot expand toggle must render')
+  await h.act(async () => { expandBtn.click() })
+  await h.flush()
+  const treeStackMarkup = h.container.querySelector('.omx-bots-tree-stack')?.outerHTML ?? ''
+  assert.ok(treeStackMarkup.includes('omx-bots-tree'))
+  await h.dispose()
+
+  const probeCss = `
+    :where(.probe-reset, .probe-reset *) {
+      box-sizing: content-box;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --dsw-radius-xs: 6px;
+      --dsw-radius-sm: 8px;
+      --dsw-static-amber-400: rgb(245, 184, 65);
+      --dsw-static-green-500: rgb(32, 196, 118);
+      --dsw-static-neutral-00: rgb(255, 255, 255);
+      --dsw-static-neutral-850: rgb(28, 30, 34);
+      background: var(--dsw-alias-bg-base);
+      color: var(--dsw-alias-label-primary);
+    }
+    body[data-theme="dark"] {
+      --dsw-alias-bg-base: rgb(22, 22, 24);
+      --dsw-specific-sidebar-fill: rgb(24, 24, 27);
+      --dsw-alias-bg-layer-1: rgb(35, 35, 39);
+      --dsw-alias-bg-module-platform: rgba(255, 255, 255, 0.06);
+      --dsw-alias-bg-multi-select: rgb(48, 51, 59);
+      --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+      --dsw-alias-label-primary: rgb(242, 244, 247);
+      --dsw-alias-label-secondary: rgb(172, 178, 188);
+      --dsw-alias-label-tertiary: rgb(126, 132, 142);
+      --dsw-alias-label-on-color: rgb(255, 255, 255);
+      --dsw-alias-brand-primary: rgb(122, 170, 255);
+      --dsw-alias-interactive-bg-active: rgba(122, 170, 255, 0.14);
+      --dsw-alias-state-business-primary: rgb(92, 148, 250);
+      --dsw-alias-state-idle-primary: rgb(105, 110, 119);
+    }
+    body[data-theme="light"] {
+      --dsw-alias-bg-base: rgb(247, 248, 250);
+      --dsw-specific-sidebar-fill: rgb(243, 244, 247);
+      --dsw-alias-bg-layer-1: rgb(255, 255, 255);
+      --dsw-alias-bg-module-platform: rgba(15, 23, 42, 0.05);
+      --dsw-alias-bg-multi-select: rgb(228, 235, 248);
+      --dsw-alias-border-l2: rgba(0, 0, 0, 0.11);
+      --dsw-alias-label-primary: rgb(20, 23, 28);
+      --dsw-alias-label-secondary: rgb(88, 96, 109);
+      --dsw-alias-label-tertiary: rgb(132, 140, 152);
+      --dsw-alias-label-on-color: rgb(255, 255, 255);
+      --dsw-alias-brand-primary: rgb(52, 102, 214);
+      --dsw-alias-interactive-bg-active: rgba(65, 118, 230, 0.12);
+      --dsw-alias-state-business-primary: rgb(65, 118, 230);
+      --dsw-alias-state-idle-primary: rgb(172, 178, 188);
+    }
+    .probe-sidebar {
+      width: 240px;
+      height: 520px;
+      display: flex;
+      flex-direction: column;
+      background: var(--dsw-specific-sidebar-fill);
+    }
+    .probe-sidebar[data-width="220"] {
+      width: 220px;
+    }
+    ${badgeCss}
+    ${buttonCss}
+    ${stylesCss}
+  `
+
+  const res = runStyleDomProbe({
+    name: 'bots-sidebar-avatar-align',
+    styles: probeCss,
+    viewportHeight: 680,
+    html: `<div class="probe-reset probe-sidebar" id="probe-sidebar" data-width="240">${treeStackMarkup}</div>`,
+    measure: () => {
+      const sidebar = document.getElementById('probe-sidebar')
+      const tree = sidebar.querySelector('.omx-bots-tree')
+      const oneLineBtn = sidebar.querySelector('button.omx-bot-session[data-row-kind="bot"][data-bot-id="bot-test"]')
+      const twoLineBtn = sidebar.querySelector('button.omx-bot-session[data-row-kind="bot"][data-bot-id="bot-research"]')
+      const groupBtn = sidebar.querySelector('button.omx-bot-session[data-row-kind="group"][data-room-id="room-multi"]')
+      const taskBtn = sidebar.querySelector('.omx-bot-children .omx-bot-session')
+
+      const measureScenario = (theme, width, selectGroup) => {
+        document.body.dataset.theme = theme
+        sidebar.dataset.width = width
+        if (selectGroup) groupBtn.setAttribute('aria-current', 'page')
+        else groupBtn.removeAttribute('aria-current')
+
+        const sRect = sidebar.getBoundingClientRect()
+        const oneRect = oneLineBtn.getBoundingClientRect()
+        const twoRect = twoLineBtn.getBoundingClientRect()
+        const grpRect = groupBtn.getBoundingClientRect()
+        const taskRect = taskBtn.getBoundingClientRect()
+
+        const oneAv = oneLineBtn.querySelector('.omx-avatar').getBoundingClientRect()
+        const twoAv = twoLineBtn.querySelector('.omx-avatar').getBoundingClientRect()
+        const grpCluster = groupBtn.querySelector('.omx-group-avatar-cluster').getBoundingClientRect()
+        const grpFront = groupBtn.querySelector('.omx-group-avatar-front')
+        const grpFrontRect = grpFront.getBoundingClientRect()
+        const grpBackRect = groupBtn.querySelector('.omx-group-avatar-back').getBoundingClientRect()
+
+        const oneBody = oneLineBtn.querySelector('.omx-bot-row-body').getBoundingClientRect()
+        const twoBody = twoLineBtn.querySelector('.omx-bot-row-body').getBoundingClientRect()
+        const grpBody = groupBtn.querySelector('.omx-bot-row-body').getBoundingClientRect()
+
+        return {
+          theme,
+          width,
+          overflowX: tree.scrollWidth > tree.clientWidth
+            || oneRect.right > sRect.right + 0.5
+            || twoRect.right > sRect.right + 0.5
+            || grpRect.right > sRect.right + 0.5,
+          oneLineHeight: oneRect.height,
+          twoLineHeight: twoRect.height,
+          groupHeight: grpRect.height,
+          taskHeight: taskRect.height,
+          twoLineBodyHeight: twoBody.height,
+          groupBodyHeight: grpBody.height,
+          oneAvSize: [oneAv.width, oneAv.height],
+          twoAvSize: [twoAv.width, twoAv.height],
+          grpClusterSize: [grpCluster.width, grpCluster.height],
+          grpMiniSizes: [grpBackRect.width, grpBackRect.height, grpFrontRect.width, grpFrontRect.height],
+          twoCenterDelta: Math.abs((twoAv.top + twoAv.height / 2) - (twoBody.top + twoBody.height / 2)),
+          grpCenterDelta: Math.abs((grpCluster.top + grpCluster.height / 2) - (grpBody.top + grpBody.height / 2)),
+          bodyLeftSpread: Math.max(oneBody.left, twoBody.left, grpBody.left) - Math.min(oneBody.left, twoBody.left, grpBody.left),
+          frontFilter: getComputedStyle(grpFront).filter,
+        }
+      }
+
+      return {
+        dark240: measureScenario('dark', '240', false),
+        light240Active: measureScenario('light', '240', true),
+        dark220: measureScenario('dark', '220', false),
+      }
+    },
+  })
+
+  for (const [label, m] of [
+    ['dark240', res.dark240],
+    ['light240Active', res.light240Active],
+    ['dark220', res.dark220],
+  ]) {
+    assert.equal(m.overflowX, false, `${label}: sidebar must not overflow horizontally`)
+    assert.ok(m.twoLineBodyHeight >= 35 && m.twoLineBodyHeight <= 37, `${label}: 2-line body height ${m.twoLineBodyHeight} out of 35..37`)
+    assert.ok(m.groupBodyHeight >= 35 && m.groupBodyHeight <= 37, `${label}: group body height ${m.groupBodyHeight} out of 35..37`)
+    assert.ok(Math.abs(m.oneAvSize[0] - 32) <= 0.5 && Math.abs(m.oneAvSize[1] - 32) <= 0.5, `${label}: 1-line avatar must be 32x32`)
+    assert.ok(Math.abs(m.twoAvSize[0] - 32) <= 0.5 && Math.abs(m.twoAvSize[1] - 32) <= 0.5, `${label}: 2-line avatar must be 32x32`)
+    assert.ok(Math.abs(m.grpClusterSize[0] - 32) <= 0.5 && Math.abs(m.grpClusterSize[1] - 32) <= 0.5, `${label}: group cluster must be 32x32`)
+    assert.deepEqual(m.grpMiniSizes.map(n => Math.round(n)), [20, 20, 20, 20], `${label}: group mini-avatars must be 20x20`)
+    assert.ok(m.twoCenterDelta <= 1.0, `${label}: 2-line avatar center delta ${m.twoCenterDelta} > 1px`)
+    assert.ok(m.grpCenterDelta <= 1.0, `${label}: group cluster center delta ${m.grpCenterDelta} > 1px`)
+    assert.ok(m.twoLineHeight >= 43 && m.twoLineHeight <= 45, `${label}: 2-line row height (${m.twoLineHeight}) must stay 44px`)
+    assert.ok(Math.abs(m.oneLineHeight - m.twoLineHeight) <= 1.0, `${label}: 1-line height (${m.oneLineHeight}) must match 2-line height (${m.twoLineHeight})`)
+    assert.ok(m.bodyLeftSpread <= 0.5, `${label}: .omx-bot-row-body left mismatch ${m.bodyLeftSpread}px`)
+    assert.ok(m.taskHeight <= 32, `${label}: task sub-row height ${m.taskHeight} must stay compact`)
+  }
+  assert.notEqual(res.dark240.frontFilter, res.light240Active.frontFilter, 'selected group row cutout filter must adapt across themes/states')
 })

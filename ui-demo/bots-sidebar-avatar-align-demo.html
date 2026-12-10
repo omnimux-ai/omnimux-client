@@ -1,0 +1,893 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Bots 侧边栏头像尺寸与两行对齐演示</title>
+<style>
+  :root {
+    --dsw-static-neutral-00: rgb(255, 255, 255);
+    --dsw-static-neutral-850: rgb(28, 30, 34);
+    --dsw-static-deepseek-400: rgb(122, 170, 255);
+    --dsw-static-deepseek-500: rgb(65, 118, 230);
+    --dsw-static-amber-400: rgb(245, 184, 65);
+    --dsw-static-amber-500: rgb(235, 152, 42);
+    --dsw-static-green-500: rgb(32, 196, 118);
+    --dsw-alias-bg-base: rgb(22, 22, 24);
+    --dsw-specific-sidebar-fill: rgb(24, 24, 27);
+    --dsw-alias-bg-layer-1: rgb(35, 35, 39);
+    --dsw-alias-bg-layer-2: rgb(44, 44, 48);
+    --dsw-alias-bg-module-platform: rgba(255, 255, 255, 0.06);
+    --dsw-alias-bg-multi-select: rgb(48, 51, 59);
+    --dsw-alias-border-l1: rgba(255, 255, 255, 0.07);
+    --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+    --dsw-alias-border-l3: rgba(255, 255, 255, 0.22);
+    --dsw-alias-label-primary: rgb(242, 244, 247);
+    --dsw-alias-label-secondary: rgb(172, 178, 188);
+    --dsw-alias-label-tertiary: rgb(126, 132, 142);
+    --dsw-alias-label-on-color: rgb(255, 255, 255);
+    --dsw-alias-brand-primary: rgb(122, 170, 255);
+    --dsw-alias-interactive-bg-active: rgba(122, 170, 255, 0.14);
+    --dsw-alias-state-business-primary: rgb(92, 148, 250);
+    --dsw-alias-state-idle-primary: rgb(105, 110, 119);
+    --dsw-alias-state-warn-primary: rgb(240, 174, 58);
+    --dsw-radius-xs: 6px;
+    --dsw-radius-sm: 8px;
+  }
+
+  html[data-theme="light"] {
+    --dsw-alias-bg-base: rgb(247, 248, 250);
+    --dsw-specific-sidebar-fill: rgb(243, 244, 247);
+    --dsw-alias-bg-layer-1: rgb(255, 255, 255);
+    --dsw-alias-bg-layer-2: rgb(255, 255, 255);
+    --dsw-alias-bg-module-platform: rgba(15, 23, 42, 0.05);
+    --dsw-alias-bg-multi-select: rgb(228, 235, 248);
+    --dsw-alias-border-l1: rgba(0, 0, 0, 0.06);
+    --dsw-alias-border-l2: rgba(0, 0, 0, 0.11);
+    --dsw-alias-border-l3: rgba(0, 0, 0, 0.22);
+    --dsw-alias-label-primary: rgb(20, 23, 28);
+    --dsw-alias-label-secondary: rgb(88, 96, 109);
+    --dsw-alias-label-tertiary: rgb(132, 140, 152);
+    --dsw-alias-brand-primary: rgb(52, 102, 214);
+    --dsw-alias-interactive-bg-active: rgba(65, 118, 230, 0.12);
+    --dsw-alias-state-business-primary: rgb(65, 118, 230);
+    --dsw-alias-state-idle-primary: rgb(172, 178, 188);
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    min-height: 100vh;
+    background: var(--dsw-alias-bg-base);
+    color: var(--dsw-alias-label-primary);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 13px;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .demo-shell {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 20px 24px 28px;
+    display: grid;
+    gap: 18px;
+  }
+
+  .demo-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: var(--dsw-alias-bg-layer-1);
+    border: 1px solid var(--dsw-alias-border-l2);
+  }
+
+  .demo-title {
+    display: grid;
+    gap: 2px;
+  }
+
+  .demo-title h1 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  .demo-title p {
+    margin: 0;
+    font-size: 12px;
+    color: var(--dsw-alias-label-secondary);
+  }
+
+  .demo-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .ctl-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--dsw-alias-bg-base);
+    border: 1px solid var(--dsw-alias-border-l2);
+  }
+
+  .ctl-btn {
+    appearance: none;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--dsw-alias-label-secondary);
+    font: inherit;
+    font-size: 12px;
+    padding: 5px 10px;
+    cursor: pointer;
+  }
+
+  .ctl-btn[aria-pressed="true"] {
+    background: var(--dsw-alias-bg-multi-select);
+    color: var(--dsw-alias-label-primary);
+    font-weight: 500;
+  }
+
+  .demo-stage {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+    align-items: start;
+  }
+
+  @media (max-width: 760px) {
+    .demo-stage {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  .stage-col {
+    display: grid;
+    gap: 10px;
+    justify-items: start;
+  }
+
+  .col-head {
+    width: 100%;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .col-head h2 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .col-head .meta {
+    font-size: 12px;
+    color: var(--dsw-alias-label-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sidebar-frame {
+    width: var(--demo-sidebar-width, 260px);
+    background: var(--dsw-specific-sidebar-fill);
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: 12px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .omx-bots-tree {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    padding: 8px 10px 6px;
+    color: var(--dsw-alias-label-primary);
+  }
+
+  [data-panel="after"] .omx-bots-tree {
+    --omx-sidebar-row-top-lh: 18px;
+    --omx-sidebar-row-gap: 2px;
+    --omx-sidebar-row-sub-lh: 16px;
+    --omx-sidebar-avatar-size: 32px;
+  }
+
+  .omx-bots-scroll {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .omx-bot-line {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    position: relative;
+  }
+
+  .omx-bot-chevron-spacer {
+    width: 24px;
+    height: 24px;
+    flex: none;
+    display: inline-block;
+  }
+
+  .omx-icon-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--dsw-alias-label-tertiary);
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    cursor: pointer;
+  }
+
+  .omx-icon-btn:hover {
+    background: var(--dsw-alias-bg-module-platform);
+    color: var(--dsw-alias-label-primary);
+  }
+
+  .omx-bot-hover-action {
+    opacity: 0;
+  }
+
+  .omx-bot-line:hover .omx-bot-hover-action {
+    opacity: 1;
+  }
+
+  .omx-bot-group,
+  .omx-bot-session {
+    appearance: none;
+    display: flex;
+    align-items: center;
+    text-align: start;
+    gap: 6px;
+    min-width: 0;
+    flex: 1;
+    min-height: 29px;
+    padding: 4px 6px;
+    border: 0;
+    border-radius: var(--dsw-radius-xs);
+    color: inherit;
+    background: transparent;
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+  }
+
+  .omx-bot-session {
+    --omx-row-cutout: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-base));
+  }
+
+  [data-panel="after"] .omx-bot-session[data-row-kind="bot"],
+  [data-panel="after"] .omx-bot-session[data-row-kind="group"] {
+    gap: 8px;
+    min-height: 44px;
+    padding: 4px 6px;
+  }
+
+  .omx-bot-group {
+    color: var(--dsw-alias-label-secondary);
+    font-weight: 600;
+  }
+
+  .omx-bot-session:hover {
+    background: var(--dsw-alias-bg-module-platform);
+    --omx-row-cutout: var(--dsw-alias-bg-module-platform);
+  }
+
+  .omx-bot-session[aria-current="page"] {
+    background: var(--dsw-alias-bg-multi-select);
+    --omx-row-cutout: var(--dsw-alias-bg-multi-select);
+    font-weight: 600;
+  }
+
+  .omx-bot-row-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .omx-bot-row-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+    min-width: 0;
+    flex: 1 1 auto;
+    position: relative;
+  }
+
+  [data-panel="after"] .omx-bot-row-body {
+    gap: var(--omx-sidebar-row-gap, 2px);
+  }
+
+  .omx-bot-row-top {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  [data-panel="after"] .omx-bot-row-top {
+    min-height: var(--omx-sidebar-row-top-lh, 18px);
+    line-height: var(--omx-sidebar-row-top-lh, 18px);
+  }
+
+  .omx-bot-row-top .omx-bot-row-name {
+    flex: 0 1 auto;
+  }
+
+  .omx-bot-row-time {
+    margin-inline-start: auto;
+    flex: 0 0 auto;
+    font-size: 11px;
+    line-height: 14px;
+    color: var(--dsw-alias-label-tertiary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .omx-bot-row-sub {
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--dsw-alias-label-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  [data-panel="after"] .omx-bot-row-sub {
+    line-height: var(--omx-sidebar-row-sub-lh, 16px);
+  }
+
+  .omx-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    height: 16px;
+    padding: 0 6px;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1;
+    border-radius: 9999px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-1);
+    color: var(--dsw-alias-label-secondary);
+    flex: none;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .omx-badge[data-variant="brand"] {
+    background: var(--dsw-alias-interactive-bg-active);
+    border-color: var(--dsw-alias-brand-primary);
+    color: var(--dsw-alias-brand-primary);
+  }
+
+  .omx-bot-status-dot {
+    display: block;
+    flex: none;
+    margin-inline-start: auto;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--dsw-alias-state-idle-primary);
+  }
+
+  .omx-bot-status-dot[data-state="running"] {
+    background: var(--dsw-alias-state-business-primary);
+  }
+
+  .omx-bot-children {
+    margin-inline-start: 12px;
+    padding-inline-start: 6px;
+    border-inline-start: 1px solid var(--dsw-alias-border-l2);
+    margin-bottom: 2px;
+  }
+
+  .omx-avatar {
+    --omx-avatar-ink: var(--dsw-alias-label-on-color);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--omnimux-bots-avatar-size, 18px);
+    height: var(--omnimux-bots-avatar-size, 18px);
+    flex: none;
+    line-height: 0;
+    color: var(--omnimux-bots-tint, var(--dsw-static-green-500));
+    background: transparent;
+    position: relative;
+  }
+
+  .omx-avatar[data-color="yellow"],
+  .omx-avatar[data-color="orange"] {
+    --omx-avatar-ink: var(--dsw-static-neutral-850);
+  }
+
+  .omx-avatar svg {
+    display: block;
+    overflow: visible;
+  }
+
+  .omx-avatar .av-body {
+    fill: var(--omnimux-bots-tint, var(--dsw-static-green-500));
+    stroke: color-mix(in srgb, var(--dsw-alias-label-primary) 18%, transparent);
+    stroke-width: 0.8;
+  }
+
+  .omx-avatar .av-tint {
+    fill: var(--omnimux-bots-tint, var(--dsw-static-green-500));
+  }
+
+  .omx-avatar .av-outlined {
+    stroke: color-mix(in srgb, var(--dsw-alias-label-primary) 18%, transparent);
+    stroke-width: 0.8;
+    paint-order: stroke;
+  }
+
+  .omx-avatar .av-tint-line {
+    fill: none;
+    stroke: var(--omnimux-bots-tint, var(--dsw-static-green-500));
+  }
+
+  .omx-avatar .av-ink {
+    fill: var(--omx-avatar-ink);
+  }
+
+  .omx-avatar .av-ink-line {
+    fill: none;
+    stroke: var(--omx-avatar-ink);
+  }
+
+  .omx-avatar .av-soft {
+    opacity: 0.5;
+  }
+
+  .omx-avatar .av-eye {
+    fill: var(--omx-avatar-ink);
+  }
+
+  [data-color="yellow"] { --omnimux-bots-tint: var(--dsw-static-amber-400); }
+  [data-color="orange"] { --omnimux-bots-tint: var(--dsw-static-amber-500); }
+  [data-color="green"] { --omnimux-bots-tint: var(--dsw-static-green-500); }
+
+  .omx-group-avatar-cluster {
+    position: relative;
+    width: 18px;
+    height: 18px;
+    flex: none;
+    display: inline-block;
+  }
+
+  [data-panel="after"] .omx-group-avatar-cluster {
+    width: var(--omx-sidebar-avatar-size, 32px);
+    height: var(--omx-sidebar-avatar-size, 32px);
+  }
+
+  .omx-group-avatar-back {
+    position: absolute;
+    top: 0;
+    right: 0;
+    opacity: 0.92;
+  }
+
+  .omx-group-avatar-front {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    filter: drop-shadow(0 0 1px var(--omx-row-cutout, var(--dsw-specific-sidebar-fill)));
+  }
+
+  [data-panel="after"] .omx-group-avatar-front {
+    filter:
+      drop-shadow(0 0 1px var(--omx-row-cutout, var(--dsw-specific-sidebar-fill)))
+      drop-shadow(0 0 1.5px var(--omx-row-cutout, var(--dsw-specific-sidebar-fill)));
+  }
+
+  .projects-footer {
+    border-top: 1px solid var(--dsw-alias-border-l2);
+    padding: 8px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--dsw-alias-label-secondary);
+  }
+
+  /* Alignment guide overlay */
+  html[data-guides="on"] .omx-bot-session[data-row-kind]::after {
+    content: "";
+    position: absolute;
+    left: 38px;
+    right: 12px;
+    height: 36px;
+    top: 50%;
+    transform: translateY(-50%);
+    border-top: 1px dashed rgba(122, 170, 255, 0.55);
+    border-bottom: 1px dashed rgba(122, 170, 255, 0.55);
+    pointer-events: none;
+  }
+
+  html[data-guides="on"] [data-panel="after"] .omx-bot-session[data-row-kind] > .omx-avatar,
+  html[data-guides="on"] [data-panel="after"] .omx-bot-session[data-row-kind] > .omx-group-avatar-cluster {
+    outline: 1px solid rgba(245, 184, 65, 0.65);
+    outline-offset: -1px;
+  }
+
+  html[data-guides="on"] [data-panel="before"] .omx-bot-session[data-row-kind] > .omx-avatar,
+  html[data-guides="on"] [data-panel="before"] .omx-bot-session[data-row-kind] > .omx-group-avatar-cluster {
+    outline: 1px solid rgba(242, 90, 90, 0.65);
+    outline-offset: -1px;
+  }
+
+  .metrics-box {
+    font-size: 12px;
+    color: var(--dsw-alias-label-secondary);
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-1);
+    width: var(--demo-sidebar-width, 260px);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.5;
+  }
+</style>
+</head>
+<body>
+<div class="demo-shell">
+  <header class="demo-toolbar">
+    <div class="demo-title">
+      <h1>Bots 侧边栏头像尺寸与两行对齐验证</h1>
+      <p>双行字盒固定 36px（18px + 2px + 16px，汉字光学跨度约 31.5px），匹配 32px 头像与 32px 双人簇</p>
+    </div>
+    <div class="demo-controls">
+      <div class="ctl-group" role="group" aria-label="主题">
+        <button class="ctl-btn" data-set-theme="dark" aria-pressed="true">深色</button>
+        <button class="ctl-btn" data-set-theme="light" aria-pressed="false">浅色</button>
+      </div>
+      <div class="ctl-group" role="group" aria-label="侧栏宽度">
+        <button class="ctl-btn" data-set-width="260px" aria-pressed="true">260px</button>
+        <button class="ctl-btn" data-set-width="240px" aria-pressed="false">240px</button>
+        <button class="ctl-btn" data-set-width="220px" aria-pressed="false">220px</button>
+      </div>
+      <div class="ctl-group" role="group" aria-label="选中态与状态">
+        <button class="ctl-btn" id="btn-select-group" aria-pressed="false">选中群聊</button>
+        <button class="ctl-btn" id="btn-main-running" aria-pressed="false">主 bot 运行中 + 子任务</button>
+        <button class="ctl-btn" id="btn-guides" aria-pressed="true">对齐参考线</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="demo-stage">
+    <section class="stage-col" data-panel="before">
+      <div class="col-head">
+        <h2>改进前</h2>
+        <span class="meta">单 Bot 18px / 群聊 18px 含 12px 双头像</span>
+      </div>
+      <div class="sidebar-frame">
+        <div class="omx-bots-tree" id="tree-before"></div>
+        <div class="projects-footer"><span>项目</span></div>
+      </div>
+      <div class="metrics-box" id="metrics-before">测量中...</div>
+    </section>
+
+    <section class="stage-col" data-panel="after">
+      <div class="col-head">
+        <h2>改进后</h2>
+        <span class="meta">统一 32px 头像列 / 群聊 32px 含 20px 双头像 / 44px 行节奏</span>
+      </div>
+      <div class="sidebar-frame">
+        <div class="omx-bots-tree" id="tree-after"></div>
+        <div class="projects-footer"><span>项目</span></div>
+      </div>
+      <div class="metrics-box" id="metrics-after">测量中...</div>
+    </section>
+  </main>
+</div>
+
+<script>
+const AVATAR_SHAPES = {
+  classic: {
+    bounds: { minX: 22.8, maxX: 97.2, minY: 16.0, maxY: 99.5 },
+    anchors: { eyeY: 57, eyeSpread: 12.8, crownX: 60, crownY: 22, earLeftX: 29.5, earRightX: 90.5, earY: 56, neckY: 75 },
+    path: 'M 58.0 16.5 C 67.0 19.5, 69 27, 68 30.5 C 83 34, 92 46, 91.5 60 C 91 73, 94.5 81, 96 87.5 C 97.2 93, 93 98.5, 87 98.5 C 81 98.5, 78.5 93, 73 93 C 67.5 93, 66 99.5, 60 99.5 C 54 99.5, 52.5 93, 47 93 C 41.5 93, 39 98.5, 33 98.5 C 27 98.5, 22.8 93, 24 87.5 C 25.5 81, 29 73, 28.5 60 C 28 46, 36.5 34.5, 51 30.5 C 56 29, 59 23.5, 55.5 18.5 C 54.5 17, 56.2 16, 58.0 16.5 Z',
+  },
+  cat: {
+    bounds: { minX: 23.0, maxX: 97.0, minY: 18.5, maxY: 99.0 },
+    anchors: { eyeY: 59, eyeSpread: 13.2, crownX: 60, crownY: 31, earLeftX: 29, earRightX: 91, earY: 58, neckY: 76 },
+    path: 'M 59.5 25.5 C 63 26.5, 64 29.5, 64 31.5 C 68 32, 71 32.8, 74 34 C 77.5 24, 83.5 18.5, 86.5 20.5 C 89.5 22.5, 90.5 32, 88.5 41.5 C 91.5 47.5, 92.5 54, 92 61 C 91.5 73, 94.5 81, 96 87.5 C 97 93, 93 98.5, 87 98.5 C 81 98.5, 78.5 93, 73 93 C 67.5 93, 66 99.0, 60 99.0 C 54 99.0, 52.5 93, 47 93 C 41.5 93, 39 98.5, 33 98.5 C 27 98.5, 23 93, 24 87.5 C 25.5 81, 28.5 73, 28 61 C 27.5 54, 28.5 47.5, 31.5 41.5 C 29.5 32, 30.5 22.5, 33.5 20.5 C 36.5 18.5, 42.5 24, 46 34 C 49.5 32.8, 52.5 32, 56 31.5 C 57.5 29.5, 57.5 27, 57.5 26 C 58.0 25.2, 58.8 25.2, 59.5 25.5 Z',
+  },
+  flame: {
+    bounds: { minX: 25.0, maxX: 95.0, minY: 14.0, maxY: 99.5 },
+    anchors: { eyeY: 60, eyeSpread: 12.6, crownX: 60, crownY: 16, earLeftX: 29, earRightX: 91, earY: 59, neckY: 77 },
+    path: 'M 60.0 14 C 68.0 22, 74 30, 79 38 C 88 45, 93 56, 92 68 C 91.5 76, 95 83, 95 89.5 C 95 95, 89 98.5, 83.5 96.5 C 78.5 94.5, 76 91, 72 92.5 C 67.5 94, 65 99.5, 60 99.5 C 55 99.5, 52.5 94, 48 92.5 C 44 91, 41.5 94.5, 36.5 96.5 C 31 98.5, 25 95, 25 89.5 C 25 83, 28.5 76, 28 68 C 27 54, 34 42, 45 34 C 51 28, 54.0 20, 60.0 14 Z',
+  },
+  cloud: {
+    bounds: { minX: 21.5, maxX: 98.5, minY: 19.8, maxY: 99.5 },
+    anchors: { eyeY: 59, eyeSpread: 13.5, crownX: 60, crownY: 24, earLeftX: 25.5, earRightX: 94.5, earY: 59, neckY: 76 },
+    path: 'M 58.0 20 C 66.0 20.5, 70 26, 71 31 C 81 29.5, 90 36, 89 45.5 C 96.5 49, 98.5 59, 94.5 67.5 C 97 75.5, 95 85.5, 89.5 91 C 85 95.5, 78 96.5, 73 93.5 C 68.5 98, 63 99.5, 60 99.5 C 57 99.5, 51.5 98, 47 93.5 C 42 96.5, 35 95.5, 30.5 91 C 25 85.5, 23 75.5, 25.5 67.5 C 21.5 59, 23.5 49, 31 45.5 C 30 36, 39 29.5, 49 31 C 51 25, 54.5 19.8, 58.0 20 Z',
+  },
+};
+
+function fix(n) { return Number(n.toFixed(1)); }
+
+function computeAvatarViewBox(shape, accessory = 'none') {
+  let { minX, maxX, minY, maxY } = shape.bounds;
+  const { crownX, crownY, earLeftX, earRightX, earY } = shape.anchors;
+  if (accessory === 'antenna') {
+    const tipY = Math.max(9, crownY - 12);
+    minX = Math.min(minX, crownX - 2);
+    maxX = Math.max(maxX, crownX + 8);
+    minY = Math.min(minY, tipY - 5);
+  } else if (accessory === 'crown') {
+    minX = Math.min(minX, crownX - 14);
+    maxX = Math.max(maxX, crownX + 14);
+    minY = Math.min(minY, crownY - 15);
+  } else if (accessory === 'sprout') {
+    const sy = crownY + 2;
+    minX = Math.min(minX, crownX - 14.5);
+    maxX = Math.max(maxX, crownX + 16.5);
+    minY = Math.min(minY, sy - 20.5);
+  } else if (accessory === 'headphones') {
+    const peak = Math.min(crownY - 12, 10);
+    const curveTopY = 0.25 * (earY - 4) + 0.75 * peak - 2.5;
+    minX = Math.min(minX, earLeftX - 5);
+    maxX = Math.max(maxX, earRightX + 5);
+    minY = Math.min(minY, curveTopY);
+  }
+  const pad = 2;
+  minX -= pad; maxX += pad; minY -= pad; maxY += pad;
+  const side = Math.max(maxX - minX, maxY - minY);
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  return `${fix(cx - side / 2)} ${fix(cy - side / 2)} ${fix(side)} ${fix(side)}`;
+}
+
+let clipSeq = 0;
+
+function renderAvatarHtml(bot, size, extraClass = '') {
+  const shape = AVATAR_SHAPES[bot.variant];
+  const compact = size <= 20;
+  const acc = compact && !['halo', 'antenna', 'crown', 'sprout'].includes(bot.accessory) ? 'none' : bot.accessory;
+  const vb = computeAvatarViewBox(shape, acc);
+  const a = shape.anchors;
+  const spread = compact ? a.eyeSpread * 1.04 : a.eyeSpread;
+  const ew = compact ? 8.8 : 7.4;
+  const eh = compact ? 18.2 : 16.2;
+  const lx = 60 - spread;
+  const rx = 60 + spread;
+  const ey = a.eyeY;
+  const clipId = `clip-${++clipSeq}`;
+  let outfitSvg = '';
+  if (!compact && bot.outfit === 'scarf') {
+    outfitSvg = `<g clip-path="url(#${clipId})"><rect class="av-ink" x="20" y="${a.neckY - 4}" width="80" height="9" rx="4"/><rect class="av-ink" x="66" y="${a.neckY + 2}" width="8" height="17" rx="3"/></g>`;
+  }
+  let accSvg = '';
+  if (acc === 'antenna') {
+    const baseY = a.crownY + 2;
+    const tipY = Math.max(9, a.crownY - 12);
+    accSvg = `<g><path class="av-tint-line" d="M ${a.crownX} ${baseY} Q ${a.crownX + 5} ${fix((baseY + tipY) / 2)} ${a.crownX + 3} ${tipY}" stroke-width="3" stroke-linecap="round"/><circle class="av-tint av-outlined" cx="${a.crownX + 3}" cy="${tipY}" r="4.4"/></g>`;
+  } else if (acc === 'sprout') {
+    const sy = a.crownY + 2;
+    accSvg = `<g><path class="av-tint-line" d="M ${a.crownX} ${sy} Q ${a.crownX - 1} ${sy - 9} ${a.crownX + 1.5} ${sy - 13.5}" stroke-width="2.8" stroke-linecap="round"/><path class="av-tint av-outlined" d="M ${a.crownX + 1} ${sy - 12} C ${a.crownX - 10} ${sy - 18}, ${a.crownX - 14} ${sy - 10}, ${a.crownX + 0.5} ${sy - 9.5} Z"/><path class="av-tint av-outlined" d="M ${a.crownX + 1.5} ${sy - 13} C ${a.crownX + 12} ${sy - 20}, ${a.crownX + 16} ${sy - 11}, ${a.crownX + 1.5} ${sy - 10.5} Z"/></g>`;
+  } else if (acc === 'headphones') {
+    const peak = Math.min(a.crownY - 12, 10);
+    accSvg = `<g><path class="av-tint-line" d="M ${a.earLeftX} ${a.earY - 4} C ${a.earLeftX} ${peak}, ${a.earRightX} ${peak}, ${a.earRightX} ${a.earY - 4}" stroke-width="3.6" stroke-linecap="round"/><rect class="av-tint av-outlined" x="${fix(a.earLeftX - 4.2)}" y="${a.earY - 7.5}" width="4.5" height="15" rx="2.2"/><rect class="av-tint av-outlined" x="${fix(a.earRightX - 0.3)}" y="${a.earY - 7.5}" width="4.5" height="15" rx="2.2"/></g>`;
+  } else if (acc === 'crown') {
+    accSvg = `<g transform="translate(${a.crownX} ${a.crownY - 2}) rotate(-4)"><path class="av-tint av-outlined" d="M -11 2 L -13 -9 L -5.5 -3 L 0 -12 L 5.5 -3 L 13 -9 L 11 2 Z" stroke-linejoin="round"/><rect class="av-tint av-outlined" x="-11" y="1" width="22" height="3.8" rx="1.6"/></g>`;
+  }
+
+  return `<span class="omx-avatar ${extraClass}" style="--omnimux-bots-avatar-size:${size}px" data-color="${bot.color}">
+    <svg viewBox="${vb}" preserveAspectRatio="xMidYMid meet" width="${size}" height="${size}">
+      <defs><clipPath id="${clipId}"><path d="${shape.path}"/></clipPath></defs>
+      <path class="av-body" d="${shape.path}"/>
+      ${outfitSvg}
+      <g class="av-eye">
+        <rect x="${fix(lx - ew / 2)}" y="${fix(ey - eh / 2)}" width="${ew}" height="${eh}" rx="${fix(ew / 2)}"/>
+        <rect x="${fix(rx - ew / 2)}" y="${fix(ey - eh / 2)}" width="${ew}" height="${eh}" rx="${fix(ew / 2)}"/>
+      </g>
+      ${accSvg}
+    </svg>
+  </span>`;
+}
+
+const BOTS = {
+  main: { id: 'main', name: '主 bot', color: 'yellow', variant: 'classic', accessory: 'antenna', outfit: 'none' },
+  research: { id: 'research', name: '社媒研究员', color: 'green', variant: 'classic', accessory: 'sprout', outfit: 'scarf' },
+  copy: { id: 'copy', name: '社媒文案', color: 'green', variant: 'cat', accessory: 'headphones', outfit: 'none' },
+  test: { id: 'test', name: '测试', color: 'green', variant: 'cat', accessory: 'none', outfit: 'none' },
+  visual: { id: 'visual', name: '视觉制作', color: 'green', variant: 'cloud', accessory: 'crown', outfit: 'none' },
+  audit: { id: 'audit', name: '发布审核', color: 'green', variant: 'flame', accessory: 'none', outfit: 'none' },
+};
+
+let state = {
+  selectGroup: false,
+  mainRunning: false,
+  guides: true,
+};
+
+function chevronRight(down = false) {
+  return `<svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="${down ? 'M3 4.5L6 7.5L9 4.5' : 'M4.5 3L7.5 6L4.5 9'}" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+
+function checklistIcon() {
+  return `<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M3 4.5h10M3 8h10M3 11.5h6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`;
+}
+
+function buildRowList(mode) {
+  const botSize = mode === 'after' ? 32 : 18;
+  const groupMemberSize = mode === 'after' ? 20 : 12;
+
+  const mainRow = {
+    kind: 'bot',
+    bot: BOTS.main,
+    label: '主 bot',
+    badge: '<span class="omx-badge" data-variant="brand">主 Bot</span>',
+    timeLabel: state.mainRunning ? '刚刚' : '',
+    subtitle: state.mainRunning ? '正在调度社媒选题...' : '',
+    status: state.mainRunning ? 'running' : 'idle',
+    expanded: state.mainRunning,
+  };
+
+  const groupRow = {
+    kind: 'group',
+    label: '社媒运营团队',
+    badge: '<span class="omx-badge">5</span>',
+    timeLabel: '22小时',
+    subtitle: '主 bot、社媒研究员、社媒文案、视觉制作、发布审核',
+    selected: state.selectGroup,
+  };
+
+  const otherRows = [
+    { kind: 'bot', bot: BOTS.test, label: '测试', timeLabel: '5天', subtitle: '', status: 'idle' },
+    { kind: 'bot', bot: BOTS.research, label: '社媒研究员', timeLabel: '22小时', subtitle: '研究复盘', status: 'idle' },
+    { kind: 'bot', bot: BOTS.copy, label: '社媒文案', timeLabel: '22小时', subtitle: '内容创作', status: 'idle' },
+    { kind: 'bot', bot: BOTS.visual, label: '视觉制作', timeLabel: '22小时', subtitle: '视觉制作', status: 'idle' },
+    { kind: 'bot', bot: BOTS.audit, label: '发布审核', timeLabel: '22小时', subtitle: '发布审核', status: 'idle' },
+  ];
+
+  const rows = [mainRow, groupRow, ...otherRows];
+
+  const renderSessionInner = (r) => {
+    const leading = r.kind === 'group'
+      ? `<span class="omx-group-avatar-cluster" aria-hidden="true">${renderAvatarHtml(BOTS.research, groupMemberSize, 'omx-group-avatar-back')}${renderAvatarHtml(BOTS.main, groupMemberSize, 'omx-group-avatar-front')}</span>`
+      : renderAvatarHtml(r.bot, botSize);
+
+    const wrapWithBody = mode === 'after'
+      ? (r.subtitle || r.timeLabel || r.kind === 'bot' || r.kind === 'group')
+      : Boolean(r.subtitle || r.timeLabel);
+
+    const body = wrapWithBody
+      ? `<span class="omx-bot-row-body"><span class="omx-bot-row-top"><span class="omx-bot-row-name">${r.label}</span>${r.badge || ''}${r.timeLabel ? `<span class="omx-bot-row-time">${r.timeLabel}</span>` : ''}</span>${r.subtitle ? `<span class="omx-bot-row-sub">${r.subtitle}</span>` : ''}</span>`
+      : `<span class="omx-bot-row-name">${r.label}</span>${r.badge || ''}`;
+
+    const dot = r.status ? `<span class="omx-bot-status-dot" data-state="${r.status}"></span>` : '';
+    return `<button type="button" class="omx-bot-session" data-row-kind="${r.kind}" ${r.selected ? 'aria-current="page"' : ''}>${leading}${body}${dot}</button>`;
+  };
+
+  return `
+    <div class="omx-bot-line">
+      <button type="button" class="omx-bot-group">${chevronRight(true)}<span class="omx-bot-row-name">Bots</span><span class="omx-badge">7</span></button>
+    </div>
+    <div class="omx-bots-scroll">
+      ${rows.map(r => {
+        if (r.kind === 'group') {
+          return `<div class="omx-bot-line omx-group-line"><span class="omx-bot-chevron-spacer"></span>${renderSessionInner(r)}</div>`;
+        }
+        const subTask = r.expanded
+          ? `<div class="omx-bot-children"><button type="button" class="omx-bot-session">${checklistIcon()}<span class="omx-bot-row-name">拆解本周选题方向</span><span class="omx-bot-status-dot" data-state="running"></span></button></div>`
+          : '';
+        return `<div class="omx-bot-line"><button type="button" class="omx-icon-btn">${chevronRight(Boolean(r.expanded))}</button>${renderSessionInner(r)}</div>${subTask}`;
+      }).join('')}
+    </div>
+  `;
+}
+
+function measureTree(treeId, outId) {
+  const tree = document.getElementById(treeId);
+  const twoLineBot = tree.querySelector('[data-row-kind="bot"]:has(.omx-bot-row-sub)');
+  const oneLineBot = tree.querySelector('[data-row-kind="bot"]:not(:has(.omx-bot-row-sub))');
+  const groupRow = tree.querySelector('[data-row-kind="group"]');
+  const lines = [];
+
+  if (twoLineBot) {
+    const av = twoLineBot.querySelector('.omx-avatar');
+    const body = twoLineBot.querySelector('.omx-bot-row-body');
+    const ar = av.getBoundingClientRect();
+    const br = body.getBoundingClientRect();
+    const rr = twoLineBot.getBoundingClientRect();
+    const centerDelta = Math.abs((ar.top + ar.height / 2) - (br.top + br.height / 2));
+    lines.push(`双行 Bot 行高 ${rr.height.toFixed(1)}px / 字盒 ${br.height.toFixed(1)}px / 头像 ${ar.width.toFixed(0)}x${ar.height.toFixed(0)}px / 中心差 ${centerDelta.toFixed(1)}px`);
+  }
+  if (groupRow) {
+    const cl = groupRow.querySelector('.omx-group-avatar-cluster');
+    const body = groupRow.querySelector('.omx-bot-row-body');
+    const cr = cl.getBoundingClientRect();
+    const br = body.getBoundingClientRect();
+    lines.push(`群聊行 簇尺寸 ${cr.width.toFixed(0)}x${cr.height.toFixed(0)}px / 字盒 ${br.height.toFixed(1)}px`);
+  }
+  if (oneLineBot) {
+    const av = oneLineBot.querySelector('.omx-avatar');
+    const rr = oneLineBot.getBoundingClientRect();
+    const ar = av.getBoundingClientRect();
+    lines.push(`单行 Bot 行高 ${rr.height.toFixed(1)}px / 头像 ${ar.width.toFixed(0)}x${ar.height.toFixed(0)}px`);
+  }
+  const overflow = tree.scrollWidth > tree.clientWidth;
+  lines.push(`水平溢出 ${overflow ? '是' : '无'} (${tree.scrollWidth}/${tree.clientWidth})`);
+  document.getElementById(outId).textContent = lines.join(' | ');
+}
+
+function renderAll() {
+  document.documentElement.setAttribute('data-guides', state.guides ? 'on' : 'off');
+  document.getElementById('tree-before').innerHTML = buildRowList('before');
+  document.getElementById('tree-after').innerHTML = buildRowList('after');
+  requestAnimationFrame(() => {
+    measureTree('tree-before', 'metrics-before');
+    measureTree('tree-after', 'metrics-after');
+  });
+}
+
+document.querySelectorAll('[data-set-theme]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const theme = btn.getAttribute('data-set-theme');
+    document.documentElement.setAttribute('data-theme', theme);
+    document.querySelectorAll('[data-set-theme]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+  });
+});
+
+document.querySelectorAll('[data-set-width]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const width = btn.getAttribute('data-set-width');
+    document.documentElement.style.setProperty('--demo-sidebar-width', width);
+    document.querySelectorAll('[data-set-width]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+    requestAnimationFrame(() => {
+      measureTree('tree-before', 'metrics-before');
+      measureTree('tree-after', 'metrics-after');
+    });
+  });
+});
+
+document.getElementById('btn-select-group').addEventListener('click', (e) => {
+  state.selectGroup = !state.selectGroup;
+  e.currentTarget.setAttribute('aria-pressed', String(state.selectGroup));
+  renderAll();
+});
+
+document.getElementById('btn-main-running').addEventListener('click', (e) => {
+  state.mainRunning = !state.mainRunning;
+  e.currentTarget.setAttribute('aria-pressed', String(state.mainRunning));
+  renderAll();
+});
+
+document.getElementById('btn-guides').addEventListener('click', (e) => {
+  state.guides = !state.guides;
+  e.currentTarget.setAttribute('aria-pressed', String(state.guides));
+  renderAll();
+});
+
+renderAll();
+</script>
+</body>
+</html>
