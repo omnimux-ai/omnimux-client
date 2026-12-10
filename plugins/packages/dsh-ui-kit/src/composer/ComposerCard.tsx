@@ -112,7 +112,9 @@ export function ComposerCard({
                   ? <IconStopFill16 size={14} />
                   : <IconSendOutline16 size={16} />}
             </span>
-            <span className={CLASSES.srOnly}>{primaryAction.label}</span>
+            {primaryAction.mode === "send"
+              ? <span className={CLASSES.srOnly}>{primaryAction.label}</span>
+              : null}
           </button>
         </div>
       </div>

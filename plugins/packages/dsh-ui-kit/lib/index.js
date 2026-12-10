@@ -172,10 +172,10 @@ function ComposerCard({ cardRef, cardClassName, toolbarClassName, accessory, lea
 							className: cx(CLASSES.icon, isSending && CLASSES.spinner),
 							"aria-hidden": "true",
 							children: isSending ? /* @__PURE__ */ jsx(IconLoadingOutline16, { size: 16 }) : isStop ? /* @__PURE__ */ jsx(IconStopFill16, { size: 14 }) : /* @__PURE__ */ jsx(IconSendOutline16, { size: 16 })
-						}), /* @__PURE__ */ jsx("span", {
+						}), primaryAction.mode === "send" ? /* @__PURE__ */ jsx("span", {
 							className: CLASSES.srOnly,
 							children: primaryAction.label
-						})]
+						}) : null]
 					})]
 				})]
 			})

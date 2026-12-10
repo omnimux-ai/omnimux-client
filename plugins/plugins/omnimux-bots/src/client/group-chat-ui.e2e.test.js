@@ -1554,6 +1554,11 @@ test('MentionInput adopts ComposerCard shell, card focus, Send/Sending/Stop stat
   assert.equal(primaryBtn.getAttribute('data-composer-action'), 'stop')
   assert.equal(primaryBtn.getAttribute('aria-label'), '全部停止')
   assert.equal(primaryBtn.disabled, false)
+  assert.equal(
+    [...stage.querySelectorAll('button')].filter(b => b.textContent.trim() === '全部停止').length,
+    1,
+    'header Stop all button text must remain unique inside .omx-room-stage when ComposerCard shows stop mode',
+  )
 
   // 5. Typing while bots are active switches back to Send mode without clearing speaker state
   await h.act(async () => { h.setValue(textarea, '补充一条约束') })

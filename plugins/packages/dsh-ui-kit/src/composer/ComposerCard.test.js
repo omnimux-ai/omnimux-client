@@ -51,6 +51,7 @@ describe('ComposerCard contract and behavior', () => {
     assert.doesNotMatch(sendHtml, /\bdata-composer-card\b/)
     assert.match(sendHtml, /data-composer-action="send"/)
     assert.match(sendHtml, /aria-label="发送"/)
+    assert.match(sendHtml, /dshUk-ComposerCard-srOnly/)
     assert.match(sendHtml, /data-icon="send"/)
 
     const stopHtml = renderToStaticMarkup(
@@ -65,6 +66,8 @@ describe('ComposerCard contract and behavior', () => {
     assert.match(stopHtml, /data-composer-action="stop"/)
     assert.match(stopHtml, /data-icon="stop"/)
     assert.match(stopHtml, /aria-label="全部停止"/)
+    assert.match(stopHtml, /title="全部停止"/)
+    assert.doesNotMatch(stopHtml, /dshUk-ComposerCard-srOnly/)
 
     const sendingHtml = renderToStaticMarkup(
       React.createElement(
@@ -80,6 +83,7 @@ describe('ComposerCard contract and behavior', () => {
     assert.match(sendingHtml, /aria-busy="true"/)
     assert.match(sendingHtml, /\bdisabled=""/)
     assert.match(sendingHtml, /data-icon="loading"/)
+    assert.doesNotMatch(sendingHtml, /dshUk-ComposerCard-srOnly/)
   })
 
   it('invokes onFocusRequest only for empty card surface clicks and respects disabled primary button', async (t) => {
