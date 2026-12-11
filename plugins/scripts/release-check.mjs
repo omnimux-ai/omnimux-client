@@ -35,8 +35,12 @@ const WORKFLOW_PATH = '.github/workflows/publish.yml'
 const LOCAL_SPECIFIER = /^(?:file|link|portal|workspace):|^\.{1,2}\//
 /** 只有会写进发布元数据的依赖段才检查；devDependencies 不随安装生效。 */
 const PUBLISHED_DEPENDENCY_SECTIONS = ['dependencies', 'optionalDependencies', 'peerDependencies']
-/** 本仓对外发布的包统一以 omnimux 开头。 */
+/** 本仓对外发布的包统一以 omnimux 开头，另含显式纳管的共享 UI 包。 */
 const PUBLISHABLE_NAME_PREFIX = 'omnimux'
+const SHARED_PACKAGE_DIRS = Object.freeze({
+  'dsh-ui-kit': 'plugins/packages/dsh-ui-kit',
+})
+const PUBLISHABLE_DIR_PATTERN = /^plugins\/(?:plugins|packages)\/[a-z0-9][a-z0-9-]*$/u
 
 /** 把 repository.url / origin remote 归一化成可比较的 https 地址。 */
 export function normalizeRepositoryUrl(raw) {
@@ -100,9 +104,11 @@ export function parseArguments(argv) {
   if (list) return { mode: 'list', packageDir: null, allowPublished, json }
   if (all) return { mode: 'all', packageDir: null, allowPublished, json: false }
   const target = packageArg ?? DEFAULT_PACKAGE
-  const packageDir = normalizeDirectory(target.includes('/') ? target : `plugins/plugins/${target}`)
-  if (!packageDir.startsWith('plugins/plugins/')) {
-    throw new Error(`包路径必须是 plugins/plugins/<name>：${target}`)
+  const packageDir = normalizeDirectory(
+    SHARED_PACKAGE_DIRS[target] ?? (target.includes('/') ? target : `plugins/plugins/${target}`),
+  )
+  if (!PUBLISHABLE_DIR_PATTERN.test(packageDir)) {
+    throw new Error(`包路径必须是 plugins/plugins/<name> 或 plugins/packages/<name>：${target}`)
   }
   return { mode: 'single', packageDir, allowPublished, json: false }
 }
@@ -180,7 +186,7 @@ export function listPublishablePackages(repoRoot) {
     throw new Error(tierReport.error)
   }
   const nonPublishable = tierReport.blocked
-  return entries
+  const pluginPackages = entries
     .filter(entry => entry.isDirectory())
     .map(entry => entry.name)
     .filter(name => {
@@ -198,8 +204,35 @@ export function listPublishablePackages(repoRoot) {
         throw error
       }
     })
-    .sort()
     .map(name => `plugins/plugins/${name}`)
+
+  const sharedPackages = []
+  const packagesRoot = join(repoRoot, 'plugins', 'packages')
+  let sharedEntries = []
+  try {
+    sharedEntries = readdirSync(packagesRoot, { withFileTypes: true })
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error
+  }
+  for (const entry of sharedEntries) {
+    if (!entry.isDirectory()) continue
+    try {
+      const manifest = JSON.parse(readFileSync(join(packagesRoot, entry.name, 'package.json'), 'utf8'))
+      if (
+        manifest.private !== true
+        && !nonPublishable.has(manifest.name)
+        && typeof manifest.name === 'string'
+        && Object.hasOwn(SHARED_PACKAGE_DIRS, manifest.name)
+      ) {
+        sharedPackages.push(`plugins/packages/${entry.name}`)
+      }
+    } catch (error) {
+      if (error?.code === 'ENOENT') continue
+      throw error
+    }
+  }
+
+  return [...pluginPackages, ...sharedPackages].sort()
 }
 
 /**

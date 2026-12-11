@@ -164,7 +164,7 @@ importers:
         specifier: ^0.2.0
         version: 0.2.0(react@18.3.1)
       dsh-ui-kit:
-        specifier: ^0.1.0
+        specifier: ^0.1.1
         version: link:../../packages/dsh-ui-kit
       exif-reader:
         specifier: 2.0.3
@@ -252,7 +252,7 @@ importers:
         specifier: 0.2.3-alpha.2
         version: 0.2.3-alpha.2(@deepseek-ai/cordis@4.2.0-alpha.1)
       dsh-ui-kit:
-        specifier: ^0.1.0
+        specifier: ^0.1.1
         version: link:../../packages/dsh-ui-kit
       react:
         specifier: ^18.2.0
@@ -292,7 +292,7 @@ importers:
         specifier: ^1.2.3
         version: 1.2.5
       dsh-ui-kit:
-        specifier: ^0.1.0
+        specifier: ^0.1.1
         version: link:../../packages/dsh-ui-kit
       omnimux-products:
         specifier: ^0.1.2
@@ -581,7 +581,7 @@ importers:
         specifier: ^2.1.1
         version: 2.1.1
       dsh-ui-kit:
-        specifier: ^0.1.0
+        specifier: ^0.1.1
         version: link:../../packages/dsh-ui-kit
       framer-motion:
         specifier: ^12.0.0
@@ -691,7 +691,7 @@ importers:
         specifier: 0.2.3-alpha.2
         version: 0.2.3-alpha.2(@deepseek-ai/cordis@4.2.0-alpha.1)
       dsh-ui-kit:
-        specifier: ^0.1.0
+        specifier: ^0.1.1
         version: link:../../packages/dsh-ui-kit
       lucide-react:
         specifier: ^1.33.0
@@ -719,7 +719,7 @@ importers:
         specifier: 1.0.0
         version: 1.0.0
       dsh-ui-kit:
-        specifier: ^0.1.0
+        specifier: ^0.1.1
         version: link:../../packages/dsh-ui-kit
       yaml:
         specifier: 2.9.0
@@ -765,7 +765,7 @@ importers:
         specifier: 0.2.3-alpha.2
         version: 0.2.3-alpha.2(@deepseek-ai/cordis@4.2.0-alpha.1)
       dsh-ui-kit:
-        specifier: ^0.1.0
+        specifier: ^0.1.1
         version: link:../../packages/dsh-ui-kit
       react:
         specifier: ^18.2.0
@@ -942,7 +942,7 @@ importers:
         specifier: 12.11.3
         version: 12.11.3(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(immer@11.2.9)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
       dsh-ui-kit:
-        specifier: ^0.1.0
+        specifier: ^0.1.1
         version: link:../../packages/dsh-ui-kit
       lucide-react:
         specifier: 1.33.0

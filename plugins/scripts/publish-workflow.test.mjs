@@ -124,3 +124,16 @@ test('assets explicitly waits for products@0.1.2 before real publish', () => {
   assert.match(wait.run, /::error::/)
   assert.match(wait.run, /refusing to publish omnimux-assets/)
 })
+
+test('omnimux explicitly waits for dsh-ui-kit@^0.1.1 before real publish', () => {
+  const publish = WORKFLOW.jobs.publish
+  const wait = publish.steps.find(step => step.name === 'Wait for dsh-ui-kit dependency')
+  assert.ok(wait)
+  assert.equal(wait.if, "${{ matrix.action == 'publish' && matrix.package == 'omnimux' }}")
+  assert.match(wait.env.DEPENDENCY, /^dsh-ui-kit@\^0\.1\.1$/)
+  assert.match(wait.run, /npm view "\$DEPENDENCY" version/)
+  assert.match(wait.run, /MAX_ATTEMPTS=60/)
+  assert.match(wait.run, /RETRY_DELAY_SECONDS=15/)
+  assert.match(wait.run, /::error::/)
+  assert.match(wait.run, /refusing to publish omnimux/)
+})
