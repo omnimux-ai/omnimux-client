@@ -882,3 +882,36 @@ test('陈旧的 panelOpen 拦不住引导：官方右栏收起后必须按 DOM �
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous.act
   }
 })
+
+test('SessionGuide hides all blank starters and explore templates in bot-room-relay-* group rooms', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://localhost/' })
+  const previous = { window: globalThis.window, document: globalThis.document, act: globalThis.IS_REACT_ACT_ENVIRONMENT }
+  globalThis.window = dom.window
+  globalThis.document = dom.window.document
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  const root = createRoot(document.getElementById('root'))
+  const store = createGuideStore()
+
+  try {
+    await act(async () => root.render(React.createElement(SessionGuide, {
+      sessionId: 'bot-room-relay-room-9',
+      useSession: (selector) => selector({ id: 'bot-room-relay-room-9', blank: true, running: false }),
+      useConversation: (selector) => selector({ activeTargets: new Set() }),
+      useInput: (selector) => selector({ draft: '', phase: 'plain' }),
+      inputActions: { setDraft() {} },
+      getCurrentSessionId: () => 'bot-room-relay-room-9',
+      store,
+      t: (key) => key,
+    })))
+    assert.equal(document.getElementById('root').innerHTML, '')
+    assert.equal(document.querySelector('[data-omnimux-starter-guide]'), null)
+    assert.equal(document.querySelector('[data-omnimux-explore-section]'), null)
+  } finally {
+    await act(async () => root.unmount())
+    store.dispose()
+    dom.window.close()
+    globalThis.window = previous.window
+    globalThis.document = previous.document
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous.act
+  }
+})

@@ -16,7 +16,7 @@ import { QuickShortcutArrow, QuickShortcutIcon } from './icons.jsx';
 import { ModelPicker } from './ModelPicker.jsx';
 import { publishActiveSkill, subscribeSkillChanged } from '../composer-add/skill-event.ts';
 import { getGlobalAttachmentStore } from '../attachments/store.ts';
-import { isBlankConversation } from '../session-guide/state.js';
+import { isBlankConversation, isBotRoomRelaySession } from '../session-guide/state.js';
 import {
   isTikTokAgentPreset,
   subscribeActivePreset,
@@ -76,8 +76,9 @@ export function ComposerQuickShortcutControls(props) {
   const state = useSyncExternalStore(subscribe, snapshot, snapshot);
   useEffect(() => acquireQuickShortcutStyles(), []);
   const isTikTok = useIsTikTokAgentPreset(currentSession, props);
+  if (isBotRoomRelaySession(currentSession, sessionId)) return null;
   if (!isTikTok) return null;
-  if (useSession && !isBlankConversation(session, hasTargets)) return null;
+  if (useSession && !isBlankConversation(session, hasTargets, sessionId)) return null;
   if (state.activeId !== 'clone' && state.activeId !== 'selling') return null;
   return <QuickShortcutModelControls key={sessionId} sessionId={sessionId} />;
 }
@@ -242,7 +243,8 @@ export function ComposerQuickShortcuts(props) {
   // 只在新对话（空会话）且为 TikTok Agent 角色时出现；
   // 必须全部 4 条快捷方式命中已内置技能时才完整渲染，残缺不展示。
   const isTikTok = useIsTikTokAgentPreset(sessionProp || session, props);
-  if (useSession && !isBlankConversation(session, hasTargets)) return null;
+  if (isBotRoomRelaySession(sessionProp || session, sessionId)) return null;
+  if (useSession && !isBlankConversation(session, hasTargets, sessionId)) return null;
   if (!isTikTok) return null;
   if (shortcuts.length !== 4) return null;
 

@@ -1960,3 +1960,171 @@ test('GroupChatView mounts native conversation host via SessionProvider, preserv
   assert.equal(activeEmbeddedId, undefined)
   assert.ok(wbCalls.some(([id, exp]) => id === undefined && exp === 'bot-room-relay-native-1'))
 })
+
+test('Option A: RoomConversationHost embeds active view, user bubbles align right, Bot prose unboxes with copy & zero-echo parity', async t => {
+  const customRows = [
+    { seq: 1, ts: 1700000001000, from: 'user', fromName: 'User', text: '请整理本周投放清单' },
+    {
+      seq: 2,
+      ts: 1700000002000,
+      from: 'bot-main',
+      fromName: '主编',
+      text: '| 渠道 | 重点 |\n| --- | --- |\n| 小红书 | 种草测评 |',
+      route: { kind: 'visible' },
+    },
+    {
+      seq: 3,
+      ts: 1700000003000,
+      from: 'bot-visual',
+      fromName: '视觉编辑',
+      text: '收到，请 @主编 核对节奏',
+      route: { kind: 'visible' },
+    },
+  ]
+  const h = mountM3Harness(t, {
+    routeHandler: ({ path, method, snapshot }) => {
+      if (path === '/omnimux/bots/groups/room-1/session' && method === 'POST') {
+        const r = snapshot.rooms.find(x => x.id === 'room-1')
+        if (r) r.sessionId = 'bot-room-relay-native-a'
+        return { json: { ok: true, result: { roomId: 'room-1', sessionId: 'bot-room-relay-native-a' } } }
+      }
+      if (path.startsWith('/omnimux/bots/groups/room-1/rows') && method === 'GET') {
+        return { json: { ok: true, result: { rows: customRows, hasMore: false } } }
+      }
+      return undefined
+    },
+  })
+  const { React, ui } = h
+  const copiedValues = []
+  h.dom.window.navigator.clipboard = {
+    writeText: async value => {
+      copiedValues.push(value)
+    },
+  }
+
+  const factoryPropsObserved = []
+  function SessionProvider({ children }) {
+    return React.createElement('div', { 'data-mock-provider': 'true' }, children)
+  }
+  const sessions = {
+    retain(id) {
+      return { sessionId: id, release() {} }
+    },
+  }
+  function renderSlot(slotName) {
+    if (slotName !== 'omnimux-bots.room.conversation') return null
+    return React.createElement(ui.RoomConversationHost, {
+      renderFactorySlot(factoryName, props, options) {
+        factoryPropsObserved.push({ factoryName, props })
+        const ViewsComp = options?.slots?.views
+        return React.createElement(
+          'div',
+          { 'data-embedded-root': props?.variant, 'data-conversation-scroll': '' },
+          ViewsComp ? React.createElement(ViewsComp, {}) : null,
+        )
+      },
+    })
+  }
+
+  await h.client.refresh()
+  h.client.setActiveRoomId('room-1')
+  await h.act(async () => {
+    h.root.render(React.createElement(ui.GroupChatView, {
+      t: h.translate,
+      botsClient: h.client,
+      readCatalogs: h.client.readCatalogs,
+      closeRoom: h.closeRoom,
+      SessionProvider,
+      renderSlot,
+      sessions,
+    }))
+  })
+  await h.flush()
+
+  // 1. Embedded host contract
+  assert.equal(factoryPropsObserved.length > 0, true)
+  const lastProps = factoryPropsObserved.at(-1)
+  assert.equal(lastProps.factoryName, 'conversation.content')
+  assert.equal(lastProps.props.variant, 'embedded')
+  assert.equal(lastProps.props.phase, 'active')
+  assert.equal(lastProps.props.hero, false)
+
+  // 2. Right-aligned compact user bubble without boxed "我" header
+  const userRow = h.container.querySelector('.omx-room-msg[data-role="user"]')
+  assert.ok(userRow)
+  assert.equal(userRow.querySelector('.omx-room-msg-head'), null)
+  const userBubble = userRow.querySelector('.omx-room-user-bubble')
+  assert.ok(userBubble)
+  assert.match(userBubble.textContent, /请整理本周投放清单/)
+  assert.ok(userRow.querySelector('.omx-room-msg-actions[data-align="end"]'))
+
+  // 3. Unboxed Bot rows: admin badge, native Markdown table for plain reply, zero-echo mention preserved
+  const botRows = [...h.container.querySelectorAll('.omx-room-msg[data-role="bot"]')]
+  assert.equal(botRows.length, 2)
+  assert.match(botRows[0].querySelector('.omx-room-msg-head').textContent, /主编/)
+  assert.match(botRows[0].querySelector('.omx-room-msg-head').textContent, /管/)
+  assert.ok(botRows[0].querySelector('table'), 'Plain bot Markdown table must render via native MarkdownText')
+  const zeroEcho = botRows[1].querySelector('mark.omx-room-mention[data-zero-echo="true"]')
+  assert.ok(zeroEcho, 'Bot reply containing @member mention must preserve zero-echo mark and tooltip')
+  assert.match(zeroEcho.getAttribute('title') ?? '', /视觉提及/)
+
+  // 4. Copy button copies raw Markdown text and toggles copied state without middle dots
+  const copyBtn = botRows[0].querySelector('.omx-room-copy-btn')
+  assert.ok(copyBtn)
+  assert.equal(copyBtn.getAttribute('aria-label'), '复制')
+  await h.act(async () => { copyBtn.click() })
+  await h.flush()
+  assert.deepEqual(copiedValues, ['| 渠道 | 重点 |\n| --- | --- |\n| 小红书 | 种草测评 |'])
+  assert.equal(copyBtn.getAttribute('data-copied'), 'true')
+  assert.equal(copyBtn.getAttribute('aria-label'), '已复制')
+  assert.equal(h.container.textContent.includes('\u00b7'), false)
+})
+
+test('Option A: empty room stamps data-empty="true" on .omx-room-scroll-inner for vertical centering with docked composer', async t => {
+  const h = mountM3Harness(t, {
+    routeHandler: ({ path, method, snapshot }) => {
+      if (path === '/omnimux/bots/groups/room-1/session' && method === 'POST') {
+        const r = snapshot.rooms.find(x => x.id === 'room-1')
+        if (r) r.sessionId = 'bot-room-relay-native-empty'
+        return { json: { ok: true, result: { roomId: 'room-1', sessionId: 'bot-room-relay-native-empty' } } }
+      }
+      if (path.startsWith('/omnimux/bots/groups/room-1/rows') && method === 'GET') {
+        return { json: { ok: true, result: { rows: [], hasMore: false } } }
+      }
+      return undefined
+    },
+  })
+  const { React, ui } = h
+  function SessionProvider({ children }) {
+    return React.createElement('div', null, children)
+  }
+  const sessions = { retain: id => ({ sessionId: id, release() {} }) }
+  function renderSlot(slotName) {
+    if (slotName !== 'omnimux-bots.room.conversation') return null
+    return React.createElement(ui.RoomConversationHost, {
+      renderFactorySlot(_name, _props, options) {
+        const ViewsComp = options?.slots?.views
+        return React.createElement('div', { 'data-conversation-scroll': '' }, ViewsComp ? React.createElement(ViewsComp, {}) : null)
+      },
+    })
+  }
+  await h.client.refresh()
+  h.client.setActiveRoomId('room-1')
+  await h.act(async () => {
+    h.root.render(React.createElement(ui.GroupChatView, {
+      t: h.translate,
+      botsClient: h.client,
+      readCatalogs: h.client.readCatalogs,
+      closeRoom: h.closeRoom,
+      SessionProvider,
+      renderSlot,
+      sessions,
+    }))
+  })
+  await h.flush()
+
+  const inner = h.container.querySelector('.omx-room-scroll-inner')
+  assert.ok(inner)
+  assert.equal(inner.getAttribute('data-empty'), 'true')
+  assert.ok(inner.querySelector('.omx-room-empty-state'))
+})

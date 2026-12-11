@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, it } from 'node:test'
 import { resolveComposerSessionId } from './session.js'
+import { isBlankConversation, isBotRoomRelaySession } from '../session-guide/state.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 
@@ -64,5 +65,18 @@ describe('两侧会话标识同源', () => {
         `${source.name} 不得把 'default' 直接当会话标识（必须经派生链）`,
       )
     }
+  })
+})
+
+describe('群聊中继会话屏蔽空白引导', () => {
+  it('bot-room-relay-* 会话在任何空白标记下都返回非空白且识别为群聊中继', () => {
+    assert.equal(isBotRoomRelaySession({ id: 'bot-room-relay-room-1' }), true)
+    assert.equal(isBotRoomRelaySession({ sessionId: 'bot-room-relay-room-2' }), true)
+    assert.equal(isBotRoomRelaySession(null, 'bot-room-relay-room-3'), true)
+    assert.equal(isBotRoomRelaySession({ id: 'sess-normal' }, 'sess-normal'), false)
+
+    assert.equal(isBlankConversation({ id: 'bot-room-relay-room-1', blank: true, running: false }, false), false)
+    assert.equal(isBlankConversation({ id: 'sess-normal', blank: true, running: false }, false, 'bot-room-relay-room-4'), false)
+    assert.equal(isBlankConversation({ id: 'sess-normal', blank: true, running: false }, false, 'sess-normal'), true)
   })
 })

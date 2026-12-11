@@ -125,7 +125,7 @@ export function SessionGuide(props) {
     getSplitCompactSnapshot,
     () => false
   )
-  if (!isBlankConversation(session, hasTargets)) return null
+  if (!isBlankConversation(session, hasTargets, props.sessionId)) return null
   const effectivePanelOpen = panelOpen && !rightbarCollapsed
   const isCompact = effectivePanelOpen || splitCompact
   return <BlankSessionGuide {...props} isCompact={isCompact} key={props.sessionId} />
