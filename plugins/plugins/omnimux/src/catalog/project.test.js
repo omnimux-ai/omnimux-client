@@ -186,12 +186,12 @@ test('real specs: buckets derive only from output.type of listed ops', () => {
     'gemini-3.8-flash',
     'whisper-1',
   ]);
-  // #3516: text_to_speech 键移除；语音识别默认改为 whisper-1，音乐生成默认 suno。
+  // 统一默认解析链：生成类默认模型由实时目录 + default-model.js 解析，静态契约只保留豁免项 speech_to_text。
   assert.equal('text_to_speech' in dto.defaultsByOperation, false);
   assert.equal(dto.defaultsByOperation.speech_to_text, 'whisper-1');
-  assert.equal(dto.defaultsByOperation.text_to_music, 'suno');
-  assert.equal(dto.defaultsByOperation.text_to_video, 'seedance-2-5');
-  assert.equal(dto.defaultsByOperation.chat, 'gemini-3.8-flash');
+  assert.equal(dto.defaultsByOperation.text_to_music, undefined);
+  assert.equal(dto.defaultsByOperation.text_to_video, undefined);
+  assert.equal(dto.defaultsByOperation.chat, undefined);
 });
 
 test('mergeInputCapability: union roles, min floor, max ceiling, mimes union', () => {

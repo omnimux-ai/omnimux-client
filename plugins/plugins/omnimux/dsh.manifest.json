@@ -9,6 +9,7 @@
   "tags": ["hub", "core", "auth", "routing", "media", "reader", "chrome"],
   "capabilities": {
     "tools": [
+      { "name": "omnimux_models_list", "summary": "查询当前实时目录中可用的模型、默认配置与渠道线路", "category": "catalog", "isWriteOperation": false, "requiresAuth": false },
       { "name": "omnimux_page_fetch", "summary": "抓取网页并提取为干净 Markdown", "category": "reader", "isWriteOperation": false, "requiresAuth": false },
       { "name": "omnimux_text_complete", "summary": "调用 Hub 统一大模型文本生成接口", "category": "text", "isWriteOperation": false, "requiresAuth": true },
       { "name": "omnimux_jev_decision", "summary": "调用 TypeSafe Jev 决策模型执行结构化决策与评分", "category": "decision", "isWriteOperation": false, "requiresAuth": true }

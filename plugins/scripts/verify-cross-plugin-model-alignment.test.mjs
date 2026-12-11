@@ -21,20 +21,16 @@ test('baseline repository contracts pass cross-plugin model alignment verificati
   assert.equal(report.ok, true, JSON.stringify(report.issues));
   assert.equal(report.exitCode, 0);
   assert.equal(report.issues.length, 0);
-  // 2026-10-25 网关快照（#3734）：成员资格来自网关，画布白名单随之收敛为 5 款
-  // （文本 1 + 图片 1 + 视频 2 + 音频 1）。数字仍作为金丝雀钉住，防止白名单被悄悄改回去。
-  assert.equal(report.alignment.whitelistModelsChecked, 5);
+  assert.equal(report.alignment.whitelistModelsChecked, 0);
   assert.equal(report.alignment.defaultModelsChecked, 5);
   // #3763: the four speech-to-text default declarations are all read and compared.
   assert.equal(report.alignment.sttDefaultsChecked, 4);
   assert.ok(report.alignment.aspectRatiosChecked >= 8);
   // #1789 / #3516：能力 seam 现在只有 whisper-1 以 listed speech_to_text 进入画布。
   assert.equal(report.alignment.capabilityModelsChecked, 1);
-  // #4069: shipped templates are scanned for hardcoded model ids as well.
-  // [client-port] omnimux-client ships 12 packages; the downstream template
-  // package omnimux-apps is not imported, so only the workflow template source
-  // is scanned (2 ids) instead of the legacy 4 across both packages.
-  assert.equal(report.alignment.templateModelsChecked, 2);
+  // presetWorkflows.js retains only gemini-3.8-flash on text-to-text; hardcoded video seedance-2.0 was removed.
+  assert.equal(report.alignment.templateModelsChecked, 1);
+  assert.ok(report.alignment.dynamicDefaultsChecked >= 8);
 });
 
 test('fails when a capability-seam model is not canonical in hub dispositions', () => {
@@ -136,11 +132,39 @@ test('fails when a canvas model is not canonical (alias or unknown)', () => {
   );
 });
 
+test('fails when static generative defaults or whitelists are reintroduced', () => {
+  const mediaWithHardcode = structuredClone(DEFAULT_MEDIA);
+  mediaWithHardcode.providers.omnimux.models.image = 'gpt-image-2.5';
+  const r1 = verifyCrossPluginModelAlignment({ mediaConfig: mediaWithHardcode, changedFiles: [] });
+  assert.equal(r1.ok, false);
+  assert.ok(r1.issues.some((i) => i.code === 'cross_plugin_hardcoded_generative_default'));
+
+  const policyWithDefault = structuredClone(CANVAS_GENERATION_POLICY);
+  policyWithDefault.video.defaultModelId = 'seedance-2-5';
+  const r2 = verifyCrossPluginModelAlignment({ policy: policyWithDefault, changedFiles: [] });
+  assert.equal(r2.ok, false);
+  assert.ok(r2.issues.some((i) => i.code === 'cross_plugin_hardcoded_generative_default'));
+
+  const policyWithWhitelist = structuredClone(CANVAS_GENERATION_POLICY);
+  policyWithWhitelist.image.allowedModelIds = ['gpt-image-2.5'];
+  const r3 = verifyCrossPluginModelAlignment({ policy: policyWithWhitelist, changedFiles: [] });
+  assert.equal(r3.ok, false);
+  assert.ok(r3.issues.some((i) => i.code === 'cross_plugin_hardcoded_generative_whitelist'));
+
+  const defaultsWithHardcode = structuredClone(loadCatalogDefaults());
+  defaultsWithHardcode.byOperation.text_to_image = 'gpt-image-2.5';
+  const r4 = verifyCrossPluginModelAlignment({ catalogDefaults: defaultsWithHardcode, changedFiles: [] });
+  assert.equal(r4.ok, false);
+  assert.ok(r4.issues.some((i) => i.code === 'cross_plugin_hardcoded_generative_default'));
+});
+
 test('fails when catalog-defaults and canvas generationPolicy default models diverge', () => {
   const catalogDefaults = structuredClone(loadCatalogDefaults());
   catalogDefaults.byOperation.text_to_image = 'grok-imagine-image-2-0';
+  const policy = structuredClone(CANVAS_GENERATION_POLICY);
+  policy.image.defaultModelId = 'gpt-image-2.5';
 
-  const report = verifyCrossPluginModelAlignment({ catalogDefaults });
+  const report = verifyCrossPluginModelAlignment({ catalogDefaults, policy });
   assert.equal(report.ok, false);
   assert.ok(
     report.issues.some((i) => i.code === 'cross_plugin_default_mismatch'),
@@ -149,10 +173,12 @@ test('fails when catalog-defaults and canvas generationPolicy default models div
 });
 
 test('fails when media route and catalog-defaults diverge', () => {
+  const catalogDefaults = structuredClone(loadCatalogDefaults());
+  catalogDefaults.byOperation.text_to_image = 'gpt-image-2.5';
   const mediaConfig = structuredClone(DEFAULT_MEDIA);
   mediaConfig.providers.omnimux.models.image = 'grok-imagine-image-2-0';
 
-  const report = verifyCrossPluginModelAlignment({ mediaConfig });
+  const report = verifyCrossPluginModelAlignment({ catalogDefaults, mediaConfig });
   assert.equal(report.ok, false);
   assert.ok(
     report.issues.some((i) => i.code === 'cross_plugin_media_route_mismatch'),

@@ -305,7 +305,9 @@ test('E2E: 场景 7 - 官方预设工程与历史遗留拓扑在副本创建时�
   }
   const videoGen = presetSnapshot.nodes.find((n) => n.id === 'node-video-generation-core')
   assert.ok(videoGen)
-  assert.equal(videoGen.data.params?.model, 'seedance-2.0', '预设视频生成节点必须包含 params.model')
+  assert.equal(videoGen.data.selectedTool, 'omnimux_video_submit', '预设视频生成节点必须声明 omnimux_video_submit')
+  assert.equal(videoGen.data.model, undefined, '预设视频生成节点不得硬编码 data.model')
+  assert.equal(videoGen.data.params?.model, undefined, '预设视频生成节点不得硬编码 params.model')
 
   // 2. 模拟克隆副本：传入缺失 Handle / targetHandle 为 image 的脏数据拓扑
   const dirtyManifest = {

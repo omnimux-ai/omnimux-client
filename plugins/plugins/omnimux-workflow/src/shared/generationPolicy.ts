@@ -17,23 +17,23 @@ export interface GenerationPolicy {
  */
 export const CANVAS_GENERATION_POLICY: Readonly<Record<MaterialType, GenerationPolicy>> = {
   text: {
-    allowedModelIds: ['gemini-3.8-flash'],
-    defaultModelId: 'gemini-3.8-flash',
+    allowedModelIds: [],
+    defaultModelId: '',
     modeSelection: 'model',
   },
   image: {
-    allowedModelIds: ['gpt-image-2.5'],
-    defaultModelId: 'gpt-image-2.5',
+    allowedModelIds: [],
+    defaultModelId: '',
     modeSelection: 'model',
   },
   video: {
-    allowedModelIds: ['seedance-2-5', 'seedance-2-0'],
-    defaultModelId: 'seedance-2-5',
+    allowedModelIds: [],
+    defaultModelId: '',
     modeSelection: 'model',
   },
   audio: {
-    allowedModelIds: ['suno'],
-    defaultModelId: 'suno',
+    allowedModelIds: [],
+    defaultModelId: '',
     modeSelection: 'model',
   },
   document: {
@@ -120,9 +120,11 @@ export function projectCanvasCatalog(catalog: CapabilityCatalog): CapabilityCata
   for (const kind of kinds) {
     const rows = lists[kind].filter((row) => !models || modelIds.has(row.id));
     const selectableRows = rows.filter((row) => row.selectable !== false);
+    const readyRows = selectableRows.filter((row) => row.executionStatus == null || row.executionStatus === 'ready');
+    const fallbackPool = readyRows.length > 0 ? readyRows : selectableRows;
     defaults[kind] = [catalog.defaults?.[kind], policy[kind].defaultModelId]
       .find((id) => id && selectableRows.some((row) => row.id === id))
-      ?? selectableRows[0]?.id ?? '';
+      ?? fallbackPool[0]?.id ?? '';
   }
   const defaultsByOperation = Object.fromEntries(Object.entries(catalog.defaultsByOperation ?? {})
     .filter(([operation, id]) => models?.some((model) => model.id === id

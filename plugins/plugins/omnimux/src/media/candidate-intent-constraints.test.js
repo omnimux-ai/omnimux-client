@@ -307,20 +307,27 @@ test('3312: an accepted task followed by channel failure never submits a second 
   assert.equal(record.collectionErrorCode, 'CHANNEL_UNAVAILABLE')
 }))
 
-test('3312: the direct HTTP planner preserves current official Config defaults when saved defaults are invalid', async () => isolated(async (home) => {
+test('3312: the direct HTTP planner refuses delisted saved defaults loudly and honors Auto mode over stale config', async () => isolated(async (home) => {
   let route, captured
+  let currentSettings = { defaultImageModel: 'invalid-default' }
   registerDirectMediaRoutes({ register(definition) { route = definition; return () => {} } }, {
     storageDir: join(home, 'config-default-ledger'),
-    runtimeSettings: { defaultImageModel: 'invalid-default' },
+    getRuntimeSettings: () => currentSettings,
     media: { defaultProvider: 'omnimux', providers: { omnimux: { protocol: 'openai-media', baseUrl: 'https://api.omnimux.ai/v1',
       apiKeyEnv: 'OMNIMUX_API_KEY', models: { image: 'gpt-image-2.5-flare' } } } },
     executeImage: async (request) => { captured = request; return { mode: 'submitted', taskId: 'synthetic-config-default' } },
     executeVideo: async () => { throw new Error('Unexpected video executor') },
   })
-  const result = await post(route, { kind: 'image', prompt: 'synthetic default', dest: join(home, 'default.png'), wait: false })
+  const rejected = await post(route, { kind: 'image', prompt: 'synthetic default', dest: join(home, 'default.png'), wait: false })
+  assert.equal(rejected.status, 400)
+  assert.equal(rejected.body.code, 'omnimux-model-unavailable')
+  assert.equal(rejected.body.details?.savedModel, 'invalid-default')
+  assert.equal(rejected.body.details?.suggestedModel, 'gpt-image-2.5')
+  assert.equal(captured, undefined)
+
+  currentSettings = { defaultImageModel: 'auto' }
+  const result = await post(route, { kind: 'image', prompt: 'synthetic auto', dest: join(home, 'auto.png'), wait: false })
   assert.equal(result.status, 200)
-  // #3516：已下架的 gpt-image-2.5-flare 作为默认保存值同样被视为无效，
-  // 回落到现役 listed 默认 gpt-image-2.5（不再采纳任何不可达模型）。
   assert.equal(captured.model, 'gpt-image-2.5')
 }))
 
@@ -370,4 +377,38 @@ test('3312: direct image HTTP rejects a conflicting explicit provider rather tha
   const body = imageBody(home, 'direct-provider-conflict')
   body.provider = 'custom'
   await assertDirectRejected(home, body, 'unknown-group')
+}))
+
+test('3312: direct HTTP forwards operation to resolveExecutionPlan and preserves unlisted env fail-closed model', async () => isolated(async (home) => {
+  let route, capturedVideo, capturedImage
+  registerDirectMediaRoutes({ register(definition) { route = definition; return () => {} } }, {
+    storageDir: join(home, 'op-forward-ledger'),
+    runtimeSettings: { defaultVideoModel: 'auto', defaultImageModel: 'auto' },
+    executeImage: async (request) => { capturedImage = request; return { mode: 'submitted', taskId: 'img-1' } },
+    executeVideo: async (request) => { capturedVideo = request; return { mode: 'submitted', taskId: 'vid-1' } },
+  })
+  const videoResult = await post(route, {
+    kind: 'video',
+    prompt: 'digital human clip',
+    operation: 'digital_human',
+    dest: join(home, 'digital-human.mp4'),
+    wait: false,
+  })
+  assert.equal(videoResult.status, 200)
+  assert.equal(capturedVideo.model, 'minimax-h3-video')
+
+  const previousEnvModel = process.env.OMNIMUX_IMAGE_MODEL
+  process.env.OMNIMUX_IMAGE_MODEL = 'pixverse-v6'
+  try {
+    await post(route, {
+      kind: 'image',
+      prompt: 'restricted env probe',
+      dest: join(home, 'restricted.png'),
+      wait: false,
+    })
+    assert.equal(capturedImage.model, 'pixverse-v6')
+  } finally {
+    if (previousEnvModel === undefined) delete process.env.OMNIMUX_IMAGE_MODEL
+    else process.env.OMNIMUX_IMAGE_MODEL = previousEnvModel
+  }
 }))

@@ -304,8 +304,10 @@ test('catalog-defaults.json: byOperation values are canonical with existing ops 
   const registry = loadOperationRegistry();
   const issues = validateCatalogDefaults(cfg, { index, dispositions: doc, registry, strict: true });
   assert.deepEqual(issues, [], JSON.stringify(issues, null, 2));
-  assert.equal(cfg.byOperation.text_to_video, 'seedance-2-5');
-  assert.equal(cfg.byOperation.text_to_image, 'gpt-image-2.5');
+  assert.equal(cfg.byOperation.speech_to_text, 'whisper-1');
+  for (const op of ['chat', 'vision_chat', 'text_to_image', 'text_to_video', 'text_to_music']) {
+    assert.equal(op in cfg.byOperation, false, `generative operation ${op} should not be statically hardcoded`);
+  }
 });
 
 test('negative: catalog defaults pointing at a non-canonical id fails (D7)', () => {
