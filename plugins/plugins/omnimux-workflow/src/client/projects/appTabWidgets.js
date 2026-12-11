@@ -558,25 +558,16 @@ export function displayValueOf(val) {
 }
 
 /**
- * 从应用清单或节点快照中推导默认生成模型 ID（Issue #2642, Issue #2647）
+ * 从应用清单或节点快照中推导默认生成模型 ID（Issue #2642, Issue #2647, Issue #830）
  * 支持多层级健壮推导：
  * 1. 优先读取 manifest?.defaultModel 或 manifest?.metadata?.defaultModel
- * 2. 遍历 manifest?.workflowBinding?.snapshot?.nodes 提取主生成节点配置模型
- * 3. 条件兼容：内置 / creatify 应用族（app-creatify-*, app-builtin-*）历史默认 seedance-2.0
- * 4. 分类为图片 (category === 'image') -> gpt-image-2.5
- * 5. **无法从快照读出任何模型时返回 `null`**，绝不猜测
- *
- * 第 5 条是本函数曾经的无条件兜底 `return 'seedance-2.0'` 的反面：无条件返回视频模型
- * 会让纯文本 / 提取类应用显示视频模型列表（Seedance 2.0）。调用方必须自行处理 `null`
- * （`AppTab` 会因此不渲染「生成模型」选择器）。
+ * 2. 遍历 manifest?.workflowBinding?.snapshot?.nodes 提取主生成节点显式配置模型
+ * 3. 若节点未写死模型，从实时目录读取对应类别的当前默认模型（catalog?.defaults）
+ * 4. 无法从快照或目录读出任何模型时返回 `null`，绝不硬编码猜测
  *
  * @param {object} [manifest]
+ * @param {object | null} [catalog]
  * @returns {string|null} 规范化模型 ID；无法判定时为 null
- */
-/**
- * 判定节点是否为插槽节点或导入节点（排他过滤）
- * @param {object} node
- * @returns {boolean}
  */
 export function isSlotOrImportNode(node) {
   if (!node || typeof node !== 'object') return false
@@ -589,7 +580,7 @@ export function isSlotOrImportNode(node) {
   )
 }
 
-export function resolveDefaultNodeModelId(manifest) {
+export function resolveDefaultNodeModelId(manifest, catalog = null) {
   if (!manifest || typeof manifest !== 'object') {
     // 没有清单可读：不猜测任何模型。
     return null
@@ -645,12 +636,19 @@ export function resolveDefaultNodeModelId(manifest) {
     }
   }
 
-  // 3. 图片分类优先判定，避免图片应用因 ID/Workspace 含有 creatify 等关键字被误判成视频模型
+  const catalogImageDefault = typeof catalog?.defaults?.image === 'string' && catalog.defaults.image.trim()
+    ? catalog.defaults.image.trim()
+    : null
+  const catalogVideoDefault = typeof catalog?.defaults?.video === 'string' && catalog.defaults.video.trim()
+    ? catalog.defaults.video.trim()
+    : null
+
+  // 3. 图片分类优先从目录默认读取，避免被 creatify 等关键字误判为视频模型
   if (cat === 'image') {
-    return 'gpt-image-2.5'
+    return catalogImageDefault
   }
 
-  // 4. 根据 manifest?.appId 或 workspaceId 识别已知预设：
+  // 4. 根据 manifest?.appId 或 workspaceId 识别内置/预置视频应用，跟随目录视频默认
   const appIdStr = String(manifest.appId || manifest.id || '').toLowerCase()
   const wsIdStr = String(
     manifest.workflowBinding?.workspaceId ||
@@ -667,12 +665,10 @@ export function resolveDefaultNodeModelId(manifest) {
     wsIdStr.includes('app-builtin-')
 
   if (isCreatifyOrBuiltin) {
-    return 'seedance-2.0'
+    return catalogVideoDefault
   }
 
-  // 5. 无法从快照读出任何模型：返回 null，让调用方决定「不显示模型选择器」。
-  //    历史行为是在此无条件 `return 'seedance-2.0'`，使任何分类（含文本 / 提取类）
-  //    都落到同一个视频模型，即本 issue 报告的现象。
+  // 5. 无法从快照或目录读出任何模型：返回 null，绝不静态猜测。
   return null
 }
 
@@ -739,8 +735,12 @@ function isGenerationModelNode(node) {
   const capabilityId = typeof d.outputCapabilityId === 'string' ? d.outputCapabilityId.trim() : ''
   if (capabilityId && materialTools[capabilityId]?.executorKey) return false
 
-  const toolId = typeof d.selectedTool === 'string' ? d.selectedTool : ''
-  if (toolId && materialTools[toolId]?.modelCategory) return true
+  const toolId = typeof d.selectedTool === 'string' && d.selectedTool.trim()
+    ? d.selectedTool.trim()
+    : (typeof d.tool === 'string' ? d.tool.trim() : '')
+  if (toolId && (materialTools[toolId]?.modelCategory || toolId === 'omnimux_video_submit' || toolId === 'omnimux_image_submit' || toolId === 'omnimux_audio_submit')) {
+    return true
+  }
 
   // 遗留预设节点（legacy tool id 不在注册表中）凭持久化模型识别。
   const persistedModel = d.model || d.params?.model

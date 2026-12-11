@@ -6,12 +6,12 @@ import {
 } from '../catalog/serving/channel-groups.js'
 import { resolveCurrentSnapshot } from '../catalog/cloud/current.js'
 import { getRuntimeContractIndex } from '../catalog/runtime-index.js'
-import { DEFAULT_MEDIA } from './route.js'
 import { findMediaModel } from './catalog.js'
+import { selectDeterministicFallbackModel, supportsListedOperation } from '../catalog/default-model.js'
 import { resolveScenarioChoice, assertScenarioRequestIntent } from '../settings/runtime-mode.js'
 import { OmnimuxError } from './errors.js'
 import { attachGenerationErrorDetail, buildHubGenerationErrorDetail } from './generation-error-detail.js'
-import { buildModelCatalog } from '../catalog/list.js'
+import { buildModelCatalog, ENV_DEFAULT_KEYS } from '../catalog/list.js'
 
 function throwUnknownGroup(message, req, snapshot, fallbackGroup) {
   const err = new OmnimuxError('unknown-group', message)
@@ -76,13 +76,80 @@ export function resolveExecutionPlan({ kind, req, current, media, env }) {
   if (!choice.configured) throw new OmnimuxError('omnimux-unconfigured', choice.reason || '此媒体用途尚未配置')
   const isOfficialRequest = choice.channel === 'official'
   const isByok = choice.channel === 'byok'
-  const defaultField = `default${kind[0].toUpperCase()}${kind.slice(1)}Model`
-  const configuredDefault = isOfficialRequest && !requestModelId && current?.[defaultField]
-    ? buildModelCatalog({ media, env: {}, settingsDefaults: current }).defaults[kind] : ''
-  const modelId = requestModelId || (isOfficialRequest ? configuredDefault || DEFAULT_MEDIA.providers.omnimux.models[kind] : choice.model)
+  let modelId = requestModelId
+  let defaultMetaSource = 'none'
+  let opSwitched = false
+  const rawConfigModel = typeof media?.providers?.omnimux?.models?.[kind] === 'string'
+    ? media.providers.omnimux.models[kind].trim()
+    : ''
+  const effectiveEnv = env ?? process.env
+  const envKey = ENV_DEFAULT_KEYS[kind]
+  const hasExplicitEnv = Boolean(envKey && typeof effectiveEnv?.[envKey] === 'string' && effectiveEnv[envKey].trim())
+  if (!modelId) {
+    if (isOfficialRequest) {
+      const catalog = buildModelCatalog({
+        media,
+        env: effectiveEnv,
+        settingsDefaults: current,
+        snapshot,
+      })
+      const meta = catalog.defaultsMeta?.[kind]
+      defaultMetaSource = meta?.source || 'none'
+      if (meta?.savedUnavailable) {
+        const readyIds = (catalog[kind] ?? [])
+          .filter((row) => row && row.selectable !== false && row.executionStatus === 'ready')
+          .map((row) => row.id)
+        const suggested = meta.fallbackModelId || readyIds[0] || ''
+        const err = new OmnimuxError(
+          'omnimux-model-unavailable',
+          `已设置的默认模型「${meta.savedModelId}」当前不可用或已下架，请前往插件模型配置重选或恢复自动${suggested ? `（当前推荐：${suggested}）` : ''}`,
+          {
+            details: {
+              kind,
+              savedModel: meta.savedModelId,
+              ...(suggested ? { suggestedModel: suggested } : {}),
+              suggestedModels: readyIds.slice(0, 5),
+            },
+          },
+        )
+        throw err
+      }
+      let resolvedId = catalog.defaults?.[kind] || ''
+      const requestedOp = typeof req.operation === 'string' && req.operation.trim() ? req.operation.trim() : ''
+      if (resolvedId && requestedOp && meta?.source !== 'user') {
+        const bucket = catalog[kind] ?? []
+        const currentRow = bucket.find((row) => row && row.id === resolvedId)
+        if (!supportsListedOperation(currentRow, requestedOp)) {
+          const opCandidate = selectDeterministicFallbackModel({
+            kind,
+            operation: requestedOp,
+            selectableRows: bucket,
+            snapshot,
+          })
+          if (opCandidate && opCandidate !== resolvedId) {
+            resolvedId = opCandidate
+            opSwitched = true
+          }
+        }
+      }
+      modelId = resolvedId
+    } else {
+      modelId = choice.model
+    }
+  }
   if (!modelId) throw new OmnimuxError('omnimux-unconfigured', '当前用途没有可用模型，请先同步模型目录并选择默认模型')
+  const configIgnored = Boolean(rawConfigModel && defaultMetaSource !== 'config' && !hasExplicitEnv)
+  const shouldSetFinalReqModel = Boolean(
+    req.model
+    || isByok
+    || defaultMetaSource === 'user'
+    || defaultMetaSource === 'env'
+    || defaultMetaSource === 'config'
+    || opSwitched
+    || configIgnored,
+  )
   const finalReq = { ...req, provider: isOfficialRequest ? 'omnimux' : choice.provider,
-    ...(req.model || isByok || configuredDefault ? { model: req.model || modelId } : {}),
+    ...(shouldSetFinalReqModel ? { model: req.model || modelId } : {}),
     ...(isOfficialRequest ? { env: serverEnv } : {}) }
   return { modelId, channelIntent, isOfficialRequest, isOfficialBypass: isOfficialRequest,
     isTaskCollect: false, isByok, requireListed: !isByok, finalReq }

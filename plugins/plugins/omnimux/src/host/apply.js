@@ -39,6 +39,7 @@ import { executeOmnimuxSpeechToText } from '../media/stt.js'
 import { mountTextComplete } from '../text/mount.js'
 import { mountHeadlessSkill } from '../headless/mount.js'
 import { buildModelCatalog } from '../catalog/list.js'
+import { mountCatalogModelsTool } from '../catalog/models-tool.js'
 import { createAccountCatalog } from '../catalog/cloud/account-view.js'
 import { setCurrentSnapshotResolver } from '../catalog/cloud/current.js'
 import { resolvePricingUrl } from '../catalog/cloud/config.js'
@@ -724,6 +725,7 @@ export function apply(ctx, config = {}) {
     // Federated cross-plugin media handle registry; domain plugins own bytes & ACLs.
     ctx.provide('mediaResolver', createMediaResolver())
   }
+  mountCatalogModelsTool(ctx, { listCatalog, gate: hub.gate, jsonOut })
   mountTweetWriter(ctx, {
     hub,
     siteBaseUrl,

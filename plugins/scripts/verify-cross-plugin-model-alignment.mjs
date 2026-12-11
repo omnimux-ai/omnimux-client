@@ -42,7 +42,12 @@ import { ASPECT_RATIO_GEOMETRIES } from '../plugins/omnimux-workflow/src/canvas/
 import { readCanvasCatalog } from '../plugins/omnimux-workflow/src/workflow/seam/canvasCatalog.ts';
 import { resolveModelChannelGroups } from '../plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/ConfigPanel/channelGroups.ts';
 import { buildModelCatalog } from '../plugins/omnimux/src/catalog/list.js';
-import { resolveReadOnlySnapshot } from '../plugins/omnimux/src/catalog/cloud/current.js';
+import {
+  resetCurrentSnapshotResolver,
+  resolveReadOnlySnapshot,
+  setCurrentSnapshotResolver,
+} from '../plugins/omnimux/src/catalog/cloud/current.js';
+import { resolveExecutionPlan } from '../plugins/omnimux/src/media/execution-plan.js';
 
 /** The canvas channel module: it may format and classify, never re-declare a line or a price. */
 export const CANVAS_CHANNEL_MODULE = 'plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/ConfigPanel/channelGroups.ts';
@@ -221,7 +226,7 @@ export function verifyCrossPluginModelAlignment(options = {}) {
     manifest = options.manifest ?? JSON.parse(readFileSync(options.manifestPath ?? MANIFEST_URL, 'utf8'));
   } catch (err) {
     issue('load_failed', err.message);
-    return finish(issues, null, { whitelistModelsChecked: 0, defaultModelsChecked: 0, sttDefaultsChecked: 0, aspectRatiosChecked: 0, templateModelsChecked: 0 });
+    return finish(issues, null, { whitelistModelsChecked: 0, defaultModelsChecked: 0, sttDefaultsChecked: 0, aspectRatiosChecked: 0, channelGroupsChecked: 0, capabilityModelsChecked: 0, templateModelsChecked: 0, dynamicDefaultsChecked: 0 });
   }
 
   const governed = new Map((dispositions?.dispositions ?? []).map((row) => [row.id, row.disposition]));
@@ -230,6 +235,45 @@ export function verifyCrossPluginModelAlignment(options = {}) {
   let whitelistModelsChecked = 0;
   let defaultModelsChecked = 0;
   let aspectRatiosChecked = 0;
+
+  // 0. Static Hardcode-Free Invariant (generative defaults must remain dynamic)
+  for (const kind of ['text', 'image', 'video', 'audio']) {
+    const primaryOp = PRIMARY_KIND_OPERATIONS[kind];
+    const hubDefault = catalogDefaults?.byOperation?.[primaryOp];
+    if (typeof hubDefault === 'string' && hubDefault.trim()) {
+      issue(
+        'hardcoded_generative_default',
+        `catalog-defaults.byOperation.${primaryOp} still hardcodes "${hubDefault}". Generative defaults must stay unset in static contracts.`,
+        hubDefault,
+      );
+    }
+    const canvasDefault = policy?.[kind]?.defaultModelId;
+    if (typeof canvasDefault === 'string' && canvasDefault.trim()) {
+      issue(
+        'hardcoded_generative_default',
+        `Canvas ${kind} generationPolicy.defaultModelId still hardcodes "${canvasDefault}". Must remain "".`,
+        canvasDefault,
+      );
+    }
+    const allowed = policy?.[kind]?.allowedModelIds;
+    if (Array.isArray(allowed) && allowed.length > 0) {
+      issue(
+        'hardcoded_generative_whitelist',
+        `Canvas ${kind} generationPolicy.allowedModelIds is non-empty (${allowed.join(', ')}). Must remain [].`,
+        allowed[0],
+      );
+    }
+    if (kind !== 'text') {
+      const mediaDefault = mediaConfig?.providers?.omnimux?.models?.[kind];
+      if (typeof mediaDefault === 'string' && mediaDefault.trim()) {
+        issue(
+          'hardcoded_generative_default',
+          `media route DEFAULT_MEDIA.providers.omnimux.models.${kind} still hardcodes "${mediaDefault}". Must remain "".`,
+          mediaDefault,
+        );
+      }
+    }
+  }
 
   // 1. Whitelist Listedness & Canonical Check
   for (const [kind, entry] of Object.entries(policy ?? {})) {
@@ -446,6 +490,105 @@ export function verifyCrossPluginModelAlignment(options = {}) {
     issue('channel_groups_check_failed', err.message);
   }
 
+  // 4b. Dynamic Default Resolution Agreement (bundled & synthetic rotated snapshots)
+  let dynamicDefaultsChecked = 0;
+  if (!options.hubCatalog) {
+    try {
+      const baseSnapshot = options.snapshot ?? resolveReadOnlySnapshot().snapshot;
+      if (baseSnapshot && Array.isArray(baseSnapshot.models)) {
+        const verifySnapshotAgreement = (snap, label) => {
+          const hubCatalog = buildModelCatalog({ env: {}, snapshot: snap });
+          const canvasCatalog = readCanvasCatalog((name) => (name === 'modelCatalog' ? { list: () => hubCatalog } : undefined));
+          setCurrentSnapshotResolver(() => ({
+            snapshot: snap,
+            source: 'bundled',
+            digest: `align-${label}`,
+            presentationDigest: `align-${label}`,
+          }));
+          try {
+            for (const kind of ['text', 'image', 'video', 'audio']) {
+              dynamicDefaultsChecked++;
+              const hubDefault = hubCatalog.defaults?.[kind] || '';
+              const canvasDefault = canvasCatalog.defaults?.[kind] || '';
+              if (!hubDefault) {
+                issue('dynamic_default_empty', `[${label}] buildModelCatalog resolved empty default for ${kind}.`);
+                continue;
+              }
+              if (hubDefault !== canvasDefault) {
+                issue(
+                  'dynamic_default_mismatch',
+                  `[${label}] hub default "${hubDefault}" disagrees with canvas projection "${canvasDefault}" for ${kind}.`,
+                  hubDefault,
+                );
+              }
+              if (kind !== 'text') {
+                const plan = resolveExecutionPlan({
+                  kind,
+                  req: { prompt: 'probe' },
+                  current: { scenarioBindings: { [kind]: { channel: 'official' } } },
+                  env: {},
+                });
+                if (plan.modelId !== hubDefault) {
+                  issue(
+                    'dynamic_execution_plan_mismatch',
+                    `[${label}] resolveExecutionPlan returned "${plan.modelId}" while hub catalog resolved "${hubDefault}" for ${kind}.`,
+                    plan.modelId,
+                  );
+                }
+              }
+            }
+          } finally {
+            resetCurrentSnapshotResolver();
+          }
+          return { hubCatalog, canvasCatalog };
+        };
+
+        verifySnapshotAgreement(baseSnapshot, 'bundled');
+
+        // Synthetic rotated gateway snapshot: retire gpt-image-2.5 & seedance-2-5 and introduce unseen canonical models.
+        const rotated = structuredClone(baseSnapshot);
+        const cloneRotatedModel = (oldId, newId) => {
+          const tpl = rotated.models.find((m) => m.id === oldId);
+          if (!tpl) return null;
+          const next = structuredClone(tpl);
+          next.id = newId;
+          next.displayName = newId;
+          if (next.contract) {
+            next.contract.model_id = newId;
+            if (Array.isArray(next.contract.operations)) {
+              next.contract.operations = next.contract.operations.map((op) => ({ ...op, listed: true }));
+            }
+          }
+          return next;
+        };
+        const imgRotated = cloneRotatedModel('gpt-image-2.5', 'synthetic-image-9.0');
+        const vidRotated = cloneRotatedModel('seedance-2-5', 'synthetic-video-9.0');
+        if (imgRotated && vidRotated) {
+          rotated.models = [
+            ...rotated.models.filter((m) => m.id !== 'gpt-image-2.5' && m.id !== 'seedance-2-5'),
+            imgRotated,
+            vidRotated,
+          ];
+          rotated.defaults = {
+            ...rotated.defaults,
+            text_to_image: 'synthetic-image-9.0',
+            text_to_video: 'synthetic-video-9.0',
+          };
+          const { hubCatalog, canvasCatalog } = verifySnapshotAgreement(rotated, 'rotated');
+          if (hubCatalog.defaults.image !== 'synthetic-image-9.0' || canvasCatalog.defaults.image !== 'synthetic-image-9.0') {
+            issue('rotated_default_failed', `Rotated snapshot failed to pick synthetic-image-9.0 (hub=${hubCatalog.defaults.image}, canvas=${canvasCatalog.defaults.image}).`);
+          }
+          if (hubCatalog.defaults.video !== 'synthetic-video-9.0' || canvasCatalog.defaults.video !== 'synthetic-video-9.0') {
+            issue('rotated_default_failed', `Rotated snapshot failed to pick synthetic-video-9.0 (hub=${hubCatalog.defaults.video}, canvas=${canvasCatalog.defaults.video}).`);
+          }
+        }
+      }
+    } catch (err) {
+      resetCurrentSnapshotResolver();
+      issue('dynamic_alignment_failed', err.message);
+    }
+  }
+
   // 5. Capability-seam admission (models the canvas serves outside the generative whitelists)
   // A capability tool such as audio transcription reaches its models through a contract seam, not
   // through CANVAS_GENERATION_POLICY. That path stays safe only while every model it can admit is
@@ -499,7 +642,7 @@ export function verifyCrossPluginModelAlignment(options = {}) {
   const changedFiles = options.changedFiles ?? detectGitModelChanges();
   const notice = changedFiles.length > 0 ? formatCrossPluginImpactNotice(changedFiles) : null;
 
-  return finish(issues, notice, { whitelistModelsChecked, defaultModelsChecked, sttDefaultsChecked, aspectRatiosChecked, channelGroupsChecked, capabilityModelsChecked, templateModelsChecked });
+  return finish(issues, notice, { whitelistModelsChecked, defaultModelsChecked, sttDefaultsChecked, aspectRatiosChecked, channelGroupsChecked, capabilityModelsChecked, templateModelsChecked, dynamicDefaultsChecked });
 }
 
 function finish(issues, notice, alignment) {

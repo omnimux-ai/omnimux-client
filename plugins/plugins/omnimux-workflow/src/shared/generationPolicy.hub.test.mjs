@@ -12,10 +12,10 @@ import { reconcileCanvasForCatalog } from './graph/catalogReconcile.ts';
 // 2026-10-25 网关快照（#3734）：成员资格来自网关，text/image/audio 各只剩一个在售模型，
 // 只有 video 仍有一个可配置的合法替代项（Seedance 2.0 与 2.5）。
 const DEFAULT_CASES = [
-  { kind: 'text', setting: 'defaultTextModel', selected: 'gemini-3.8-flash', fallback: 'gemini-3.8-flash', operation: 'chat' },
-  { kind: 'image', setting: 'defaultImageModel', selected: 'gpt-image-2.5', fallback: 'gpt-image-2.5', operation: 'text_to_image' },
-  { kind: 'video', setting: 'defaultVideoModel', selected: 'seedance-2-0', fallback: 'seedance-2-5', operation: 'text_to_video' },
-  { kind: 'audio', setting: 'defaultAudioModel', selected: 'suno', fallback: 'suno', operation: 'text_to_music' },
+  { kind: 'text', setting: 'defaultTextModel', selected: 'gemini-3.8-flash', fallback: 'gemini-3.8-flash', preferred: 'gemini-3.8-flash', operation: 'chat' },
+  { kind: 'image', setting: 'defaultImageModel', selected: 'gpt-image-2.5', fallback: 'gpt-image-2.5', preferred: 'gpt-image-2.5', operation: 'text_to_image' },
+  { kind: 'video', setting: 'defaultVideoModel', selected: 'seedance-2-0', fallback: 'minimax-h3-video', preferred: 'seedance-2-5', operation: 'text_to_video' },
+  { kind: 'audio', setting: 'defaultAudioModel', selected: 'suno', fallback: 'indextts-2', preferred: 'suno', operation: 'text_to_music' },
 ];
 // A case exercises "configured default vs policy default" only when both models exist.
 const ALTERNATIVE_CASES = DEFAULT_CASES.filter((row) => row.selected !== row.fallback);
@@ -197,10 +197,8 @@ test('invalid defaults fall back to a real admitted policy model for all four ou
   assert.deepEqual(hub, before);
 });
 
-test('missing policy models fall back only to real remaining rows for all four outputs (#3312)', () => {
-  // Only video has a second admissible row whose configured default differs from
-  // the policy seed fallback (selected=seedance-2-0, fallback=seedance-2-5), so
-  // "another real remaining row" is exercised only by video here.
+test('missing defaults fall back only to real remaining rows for all four outputs (#3312)', () => {
+  // Video has multiple admissible rows, exercising fallback to the remaining row when the first bucket candidate is removed.
   for (const row of ALTERNATIVE_CASES) {
     const hub = configuredHub();
     hub.defaults = { text: 'missing-model', image: 'missing-model', video: 'missing-model', audio: 'missing-model' };
@@ -262,14 +260,14 @@ test('empty output buckets stay empty and new nodes fail closed for all four out
 test('operation recommendations cannot impersonate a model preference or override an explicit operation (#3312)', () => {
   for (const row of DEFAULT_CASES) {
     const hub = configuredHub();
-    replaceValue(hub.defaultOperations, row.kind, { modelId: row.fallback, operationId: row.operation, rule: 'configured' });
+    replaceValue(hub.defaultOperations, row.kind, { modelId: row.preferred, operationId: row.operation, rule: 'configured' });
     const catalog = bridge(hub);
     // Isolate recomputation from the default-projection and planner regressions.
     replaceValue(catalog.defaults, row.kind, row.selected);
     catalog.generationPolicy = structuredClone(catalog.generationPolicy);
     valueFor(catalog.generationPolicy, row.kind).defaultModelId = row.selected;
     const before = structuredClone(catalog);
-    assert.equal(valueFor(catalog.defaultOperations, row.kind).modelId, row.fallback);
+    assert.equal(valueFor(catalog.defaultOperations, row.kind).modelId, row.preferred);
     const created = createNode(catalog, row.kind);
     assert.equal(created.data.params.model, row.selected, row.kind);
     assert.ok(catalog.models.find(model => model.id === row.selected).operations.some(operation =>
@@ -325,11 +323,11 @@ test('compatible recent manual preferences win only for new nodes and are never 
   const preferences = { text: 'gemini-3.8-flash', image: 'gpt-image-2.5', video: 'seedance-2-5', audio: 'suno' };
   const before = structuredClone(preferences);
   for (const row of DEFAULT_CASES) {
-    assert.equal(adaptation(catalog, row.kind, { preferredModelId: row.fallback }).modelId, row.fallback, row.kind);
-    assert.equal(createNode(catalog, row.kind, preferences).data.params.model, row.fallback, row.kind);
+    assert.equal(adaptation(catalog, row.kind, { preferredModelId: row.preferred }).modelId, row.preferred, row.kind);
+    assert.equal(createNode(catalog, row.kind, preferences).data.params.model, row.preferred, row.kind);
     assert.equal(adaptation(catalog, row.kind, { preferredModelId: 'missing-model' }).modelId, row.selected, row.kind);
     assert.equal(adaptation(catalog, row.kind, { currentModelId: row.selected,
-      currentOperationId: row.operation, preferredModelId: row.fallback }).modelId, row.selected, row.kind);
+      currentOperationId: row.operation, preferredModelId: row.preferred }).modelId, row.selected, row.kind);
   }
   assert.deepEqual(preferences, before);
 });
@@ -351,7 +349,7 @@ test('catalog hydration preserves saved models, operations, results and original
   const catalog = bridge(configuredHub());
   const preferences = { text: 'gemini-3.8-flash', image: 'gpt-image-2.5', video: 'seedance-2-5', audio: 'suno' };
   for (const row of DEFAULT_CASES) {
-    for (const modelId of [row.fallback, 'unavailable-saved-model']) {
+    for (const modelId of [row.preferred, 'unavailable-saved-model']) {
       const saved = generateNode('saved', row.kind, { model: modelId, operation: row.operation, customParameter: { keep: true } });
       saved.data.autoOperationId = null;
       saved.data.inputBindingVersion = 1;

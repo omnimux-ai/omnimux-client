@@ -152,36 +152,47 @@ test('3312: omitted official text refuses delisted saved Sonnet while explicit m
   assert.equal(seen[3].model, 'gemini-3.8-flash')
 }))
 
-test('3312: omitted official image refuses delisted saved Flare and routes the listed default without overriding an explicit image model', async () => isolated(async (home) => {
+test('3312: omitted official image refuses delisted saved Flare loudly, keeps explicit model, and follows Auto', async () => isolated(async (home) => {
   const calls = [], current = officialSettings(), dest = join(home, 'http.png')
-  const result = await executeOmnimuxMedia('image', { prompt: 'synthetic image', dest, runtimeSettings: current,
-    aspectRatio: '1:1', resolution: '1K', env: {}, credentials: officialCredentials(),
+  await assert.rejects(() => executeOmnimuxMedia('image', {
+    prompt: 'synthetic image', dest, runtimeSettings: current, aspectRatio: '1:1', resolution: '1K', env: {},
+    credentials: officialCredentials(),
+    fetcher: async () => { calls.push('unexpected'); return completedImage() },
+  }), (error) => error.code === 'omnimux-model-unavailable' && error.details?.savedModel === 'gpt-image-2.5-flare' && error.details?.suggestedModel === 'gpt-image-2.5')
+  assert.equal(calls.length, 0)
+  await runtimeImage(home, current, 'gpt-image-2.5', 'gpt-image-2.5', 'explicit.png')
+  const autoCurrent = Object.assign(officialSettings(), { defaultImageModel: 'auto' })
+  const result = await executeOmnimuxMedia('image', {
+    prompt: 'synthetic image', dest, runtimeSettings: autoCurrent, aspectRatio: '1:1', resolution: '1K', env: {},
+    credentials: officialCredentials(),
     fetcher: async (url, init) => {
       calls.push({ url: String(url), method: init.method, group: new Headers(init.headers).get('X-Omnimux-Group'), body: JSON.parse(init.body) })
       return completedImage()
-    } })
+    },
+  })
   assert.equal(result.mode, 'live')
-  // #3516：flare 渠道停用 → 默认图片型号回落 gpt-image-2.5，分组头为现役 default。
   assert.deepEqual(calls, [{ url: 'https://api.omnimux.ai/v1/images/generations', method: 'POST',
     group: 'default', body: { model: 'gpt-image-2.5', prompt: 'synthetic image', size: '1:1', resolution: '1K', n: 1 } }])
   assert.equal(readFileSync(dest, 'utf8'), 'png')
-  await runtimeImage(home, current, undefined, 'gpt-image-2.5', 'runtime.png')
-  await runtimeImage(home, current, 'gpt-image-2.5', 'gpt-image-2.5', 'explicit.png')
+  await runtimeImage(home, autoCurrent, undefined, 'gpt-image-2.5', 'runtime.png')
 }))
 
-test('3312: omitted official video refuses delisted saved MiniMax while explicit Seedance remains unchanged', async () => isolated(async (home) => {
+test('3312: omitted official video refuses delisted saved MiniMax loudly, keeps explicit Seedance, and follows Auto', async () => isolated(async (home) => {
   const current = officialSettings()
-  // #3516：minimax-h3 仅登记不上架 → 默认视频型号回落 seedance-2-5；显式选择保持。
-  await runtimeVideo(home, current, undefined, 'seedance-2-5', 'saved.mp4')
+  await assert.rejects(() => runtimeVideo(home, current, undefined, 'seedance-2-5', 'saved.mp4'),
+    (error) => error.code === 'omnimux-model-unavailable' && error.details?.savedModel === 'minimax-h3' && error.details?.suggestedModel === 'seedance-2-5')
   await runtimeVideo(home, current, 'seedance-2-5', 'seedance-2-5', 'explicit.mp4')
+  const autoCurrent = Object.assign(officialSettings(), { defaultVideoModel: '' })
+  await runtimeVideo(home, autoCurrent, undefined, 'seedance-2-5', 'auto.mp4')
 }))
 
-test('3312: omitted official audio refuses delisted saved TTS and uses the listed music default; explicit delisted Seed Audio stays blocked', async () => isolated(async (home) => {
+test('3312: omitted official audio refuses delisted saved TTS loudly, follows Auto, and keeps explicit delisted Seed Audio blocked', async () => isolated(async (home) => {
   const current = officialSettings()
-  // #3516：gemini-3.8-flash-tts 渠道停用 → 默认音频型号回落 suno（text_to_music）。
-  await musicTask(home, current, undefined, 'saved.mp3')
+  await assert.rejects(() => musicTask(home, current, undefined, 'saved.mp3'),
+    (error) => error.code === 'omnimux-model-unavailable' && error.details?.savedModel === 'gemini-3.8-flash-tts' && error.details?.suggestedModel === 'suno')
   await musicTask(home, current, 'suno', 'explicit.mp3', 'suno')
-  // 显式点名仅登记不上架的 Seed Audio 仍必须在 HTTP 之前 fail-closed。
+  const autoCurrent = Object.assign(officialSettings(), { defaultAudioModel: 'auto' })
+  await musicTask(home, autoCurrent, undefined, 'auto.mp3')
   let httpCalls = 0
   await assert.rejects(() => executeOmnimuxMedia('audio', {
     prompt: 'synthetic speech', dest: join(home, 'explicit-seed.wav'), runtimeSettings: current, env: {},
@@ -191,41 +202,53 @@ test('3312: omitted official audio refuses delisted saved TTS and uses the liste
   assert.equal(httpCalls, 0)
 }))
 
-test('3312: invalid saved defaults fall back to legal fixed catalog models and all four public executors remain usable', async () => isolated(async (home) => {
+test('3312: invalid saved defaults expose recommendations in catalog, pause media until reset, and run cleanly in Auto', async () => isolated(async (home) => {
   const current = Object.assign(officialSettings(), { defaultTextModel: 'invalid-default', defaultImageModel: 'invalid-default',
     defaultVideoModel: 'invalid-default', defaultAudioModel: 'invalid-default' })
   const catalog = buildModelCatalog({ env: {}, settingsDefaults: current })
   assert.deepEqual(catalog.defaults, { text: 'gemini-3.8-flash', analysis: 'gemini-3.8-flash', image: 'gpt-image-2.5', video: 'seedance-2-5', audio: 'suno' })
+  assert.equal(catalog.defaultsMeta.image.savedUnavailable, true)
+  assert.equal(catalog.defaultsMeta.video.savedUnavailable, true)
+  assert.equal(catalog.defaultsMeta.audio.savedUnavailable, true)
   const seen = []
   const text = await executeOmnimuxText({ prompt: 'synthetic text', settings: getter(current, []), env: {}, llm: stream(seen) })
   assert.equal(text.model, 'gemini-3.8-flash')
   assert.equal(seen[0].model, 'gemini-3.8-flash')
-  await runtimeImage(home, current, undefined, 'gpt-image-2.5', 'fallback.png')
-  await runtimeVideo(home, current, undefined, 'seedance-2-5', 'fallback.mp4')
-  await musicTask(home, current, undefined, 'fallback.mp3')
+  await assert.rejects(() => runtimeImage(home, current, undefined, 'gpt-image-2.5', 'fallback.png'), { code: 'omnimux-model-unavailable' })
+  await assert.rejects(() => runtimeVideo(home, current, undefined, 'seedance-2-5', 'fallback.mp4'), { code: 'omnimux-model-unavailable' })
+  await assert.rejects(() => musicTask(home, current, undefined, 'fallback.mp3'), { code: 'omnimux-model-unavailable' })
+  const autoCurrent = Object.assign(officialSettings(), { defaultTextModel: '', defaultImageModel: '', defaultVideoModel: '', defaultAudioModel: '' })
+  await runtimeImage(home, autoCurrent, undefined, 'gpt-image-2.5', 'auto.png')
+  await runtimeVideo(home, autoCurrent, undefined, 'seedance-2-5', 'auto.mp4')
+  await musicTask(home, autoCurrent, undefined, 'auto.mp3')
 }))
 
-test('3312: omitted image model keeps legal environment and current Config priority over saved or invalid defaults', async () => isolated(async (home) => {
+test('3312: omitted image model lets usable env win, ignores stale config in Auto, and rejects unlisted env fail-closed', async () => isolated(async (home) => {
   const media = { defaultProvider: 'omnimux', providers: { omnimux: { protocol: 'openai-media',
     baseUrl: 'https://api.omnimux.ai/v1', apiKeyEnv: 'OMNIMUX_API_KEY', models: { image: 'gpt-image-2.5-flare' } } } }
   const current = officialSettings()
   current.defaultImageModel = 'invalid-default'
   const seen = []
-  // #3516：Config 里保存的 flare 同样已下架 → 拒绝并回落 gpt-image-2.5。
   const input = { prompt: 'synthetic image', dest: join(home, 'config-priority.png'), runtimeSettings: current,
     media, env: {}, credentials: officialCredentials(), operation: 'text_to_image', runtime: runtime(seen, 'image', imageData) }
+  await assert.rejects(() => executeOmnimuxMedia('image', input), { code: 'omnimux-model-unavailable' })
+  // Usable environment override wins over invalid saved default & stale config.
+  input.env = { OMNIMUX_IMAGE_MODEL: 'muse-image' }
+  input.dest = join(home, 'env-legal.png')
   await executeOmnimuxMedia('image', input)
-  assert.equal(seen[0].input.model, 'gpt-image-2.5')
-  // 已下架的环境值不采纳（仍回落 gpt-image-2.5），合法环境值则优先。
-  input.env = { OMNIMUX_IMAGE_MODEL: 'gpt-image-2.5-sunburst' }
-  input.dest = join(home, 'env-delisted.png')
+  assert.equal(seen[0].input.model, 'muse-image')
+  // In Auto mode, stale config ('gpt-image-2.5-flare') is ignored in favor of gateway default 'gpt-image-2.5'.
+  current.defaultImageModel = 'auto'
+  input.env = {}
+  input.dest = join(home, 'auto-stale-config.png')
   await executeOmnimuxMedia('image', input)
   assert.equal(seen[1].input.model, 'gpt-image-2.5')
-  // P1b：seedream-5-0-pro 已下架，环境里指定它同样不采纳。
-  input.env = { OMNIMUX_IMAGE_MODEL: 'seedream-5-0-pro' }
-  input.dest = join(home, 'env-priority.png')
-  await executeOmnimuxMedia('image', input)
-  assert.equal(seen[2].input.model, 'gpt-image-2.5')
+  // Unlisted/delisted environment values fail closed rather than silently falling back.
+  for (const unlistedId of ['gpt-image-2.5-sunburst', 'seedream-5-0-pro']) {
+    input.env = { OMNIMUX_IMAGE_MODEL: unlistedId }
+    input.dest = join(home, `env-${unlistedId}.png`)
+    await assert.rejects(() => executeOmnimuxMedia('image', input), (err) => err.code === 'omnimux-invalid-request')
+  }
 }))
 
 test('3312: saved official defaults cannot steal BYOK or agent selections and trusted custom media config keeps its positive route', async () => isolated(async (home) => {

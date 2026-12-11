@@ -140,7 +140,13 @@ export function resolveModelRowState({ catalog, catalogStatus, kind, analysisOnl
   }
 
   const filtered = selectableModelsForKind(catalog, kind, analysisOnly)
-  const options = [{ value: 'auto', label: t('models.operationAutoBare') }]
+  const metaKey = analysisOnly ? 'analysis' : kind
+  const activeAutoId = catalog?.defaults?.[metaKey] || catalog?.defaultsMeta?.[metaKey]?.modelId || ''
+  const activeAutoLabel = activeAutoId ? displayModelLabel(catalog, activeAutoId) : ''
+  const autoOptionLabel = activeAutoLabel
+    ? t('models.operationAutoResolved', { model: activeAutoLabel })
+    : t('models.operationAutoBare')
+  const options = [{ value: 'auto', label: autoOptionLabel }]
   for (const item of filtered) {
     options.push({ value: item.id, label: item.label || item.id })
   }
@@ -151,7 +157,6 @@ export function resolveModelRowState({ catalog, catalogStatus, kind, analysisOnl
   if (unavailable) {
     const label = displayModelLabel(catalog, stored)
     options.push({ value: stored, label: `${label} (${t('models.unavailable')})`, disabled: true })
-    const metaKey = analysisOnly ? 'analysis' : kind
     fallbackModelId = catalog?.defaultsMeta?.[metaKey]?.modelId || catalog?.defaults?.[metaKey] || ''
     const fallbackLabel = fallbackModelId ? displayModelLabel(catalog, fallbackModelId) : ''
     note = fallbackLabel

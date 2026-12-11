@@ -1,6 +1,7 @@
 import { OmnimuxError } from './errors.js'
 import { attachGenerationErrorDetail, buildHubGenerationErrorDetail } from './generation-error-detail.js'
 import { resolveCurrentSnapshot } from '../catalog/cloud/current.js'
+import { resolveSnapshotDefaultModel } from '../catalog/default-model.js'
 import { getRuntimeContractIndex } from '../catalog/runtime-index.js'
 import { findSnapshotModel } from '../catalog/cloud/view.js'
 import { effectiveVideoRequestedGroup } from '../catalog/serving/channel-groups.js'
@@ -39,9 +40,9 @@ export const DEFAULT_MEDIA = Object.freeze({
       baseUrl: 'https://api.omnimux.ai/v1',
       apiKeyEnv: 'OMNIMUX_API_KEY',
       models: Object.freeze({
-        video: 'seedance-2-5',
-        image: 'gpt-image-2.5',
-        audio: 'suno',
+        video: '',
+        image: '',
+        audio: '',
         stt: 'whisper-1',
       }),
     }),
@@ -148,11 +149,22 @@ export function resolveMediaRoute(capability, request, media, env = process.env,
             ? env.OMNIMUX_STT_MODEL
             : undefined)
     : undefined
-  const catalogModelId = (typeof request.model === 'string' && request.model.trim()
+  const rawCatalogModelId = (typeof request.model === 'string' && request.model.trim()
     ? request.model.trim()
     : (envModel || row.models[capability] || ''))
+  const catalogModelId = rawCatalogModelId || (
+    providerId === 'omnimux' && capability !== 'stt'
+      ? resolveSnapshotDefaultModel(capability, {
+        snapshot,
+        operation: typeof request.operation === 'string' ? request.operation : undefined,
+      })
+      : ''
+  )
   const { modelId, group: inlineGroup } = parseModelAndGroup(catalogModelId)
   if (!modelId) {
+    if (providerId === 'omnimux' && capability !== 'stt') {
+      throw new OmnimuxError('omnimux-unconfigured', '当前用途没有可用模型，请先同步模型目录并选择默认模型')
+    }
     throw new OmnimuxError('unknown-model', `no model configured for ${providerId}/${capability}`)
   }
   const fieldGroup = typeof request.group === 'string' && request.group.trim() ? request.group.trim() : undefined

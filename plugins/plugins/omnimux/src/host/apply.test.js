@@ -58,6 +58,7 @@ describe('hub apply composition', () => {
       'omnimux_marketing_presets_search',
       'omnimux_creative_templates_search',
       'omnimux_creative_template_get',
+      'omnimux_models_list',
     ])
   })
 
@@ -85,7 +86,7 @@ describe('hub apply composition', () => {
     assert.equal(catalog.defaults.text, 'gemini-3.8-flash')
   })
 
-  it('registers all 55 tools and every provided seam by default', () => {
+  it('registers all 56 tools and every provided seam by default', () => {
     const names = []
     const provided = []
     apply({
@@ -94,7 +95,8 @@ describe('hub apply composition', () => {
       get() { return undefined },
     })
 
-    assert.equal(names.length, 55)
+    assert.equal(names.length, 56)
+    assert.ok(names.includes('omnimux_models_list'))
     assert.ok(names.includes('omnimux_video_submit'))
     assert.ok(names.includes('omnimux_image_submit'))
     assert.ok(names.includes('omnimux_audio_submit'))

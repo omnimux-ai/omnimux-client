@@ -139,6 +139,22 @@ describe('model-settings-state properties', () => {
         })
         assert.equal(clearedState.unavailable, false)
         assert.equal(clearedState.note, '')
+        assert.equal(
+          clearedState.options.find((opt) => opt.value === 'auto')?.label,
+          `models.operationAutoResolved:{"model":${JSON.stringify(fallbackLabel)}}`,
+        )
+
+        const bareState = resolveModelRowState({
+          catalog: { ...catalog, defaults: {}, defaultsMeta: {} },
+          catalogStatus: 'ready',
+          kind,
+          stored: '',
+          t,
+        })
+        assert.equal(
+          bareState.options.find((opt) => opt.value === 'auto')?.label,
+          'models.operationAutoBare',
+        )
       },
     ))
   })
