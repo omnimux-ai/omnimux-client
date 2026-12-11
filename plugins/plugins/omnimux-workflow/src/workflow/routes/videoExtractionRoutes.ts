@@ -27,12 +27,15 @@ export function createVideoExtractionRoutes(deps: VideoExtractionServiceDeps): {
         code: 0,
         data: result,
         message: '',
+        ...(result.mediaKind ? { mediaKind: result.mediaKind } : {}),
         videoPath: result.videoPath,
         mediaUrl: result.mediaUrl,
         previewUrl: result.previewUrl,
         title: result.title,
         duration: result.duration,
         coverUrl: result.coverUrl,
+        ...(result.images ? { images: result.images } : {}),
+        ...(result.audio ? { audio: result.audio } : {}),
       };
       logger.info('request completed', { status: 200, durationMs: Date.now() - started });
       return { status: 200, body };

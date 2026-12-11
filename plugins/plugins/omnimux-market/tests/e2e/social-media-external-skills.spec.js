@@ -118,7 +118,7 @@ test('全 6 场景二级筛选胶囊、官方置顶排序、真实许可徽章�
 
   const expectedChipsByScene = [
     { scene: 'scene-video', expected: ['短剧创作', '视频动效'], officialCount: 5 },
-    { scene: 'scene-replicate', expected: ['内容复用'], officialCount: 7 },
+    { scene: 'scene-replicate', expected: ['内容复用'], officialCount: 8 },
     { scene: 'scene-visual', expected: ['小红书', '图文视觉', 'LinkedIn', 'X'], officialCount: 5 },
     { scene: 'scene-research', expected: ['社媒洞察', 'Shopify', 'OZON'], officialCount: 8 },
     { scene: 'scene-growth', expected: ['社媒增长', '文案润色', 'LinkedIn', 'X', '小红书'], officialCount: 8 },

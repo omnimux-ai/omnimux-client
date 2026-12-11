@@ -413,7 +413,7 @@ describe('agent preset skill bindings', () => {
     assert.ok(titles.has('导出剪辑草稿'))
     // 创作图片（6）
     assert.ok(titles.has('制作商品轮播图'))
-    assert.ok(titles.has('复刻爆款图文'))
+    assert.ok(titles.has('电商轮播复刻'))
     assert.ok(titles.has('生成电商套图'))
     assert.ok(titles.has('商详9图质检'))
     assert.ok(titles.has('生成动态海报'))
