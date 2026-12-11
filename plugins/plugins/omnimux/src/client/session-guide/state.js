@@ -9,8 +9,21 @@ export function selectStarter(state, draft, { id, prompt }) {
   return { status: 'applied', draft: prompt, state: { selectedId: id, prompt } }
 }
 
+export const BOT_ROOM_RELAY_SESSION_PREFIX = 'bot-room-relay-'
+
+/** Group chat relay sessions reuse native Composer without homepage guides. */
+export function isBotRoomRelaySession(session, sessionId) {
+  for (const candidate of [sessionId, session?.id, session?.sessionId]) {
+    if (typeof candidate === 'string' && candidate.startsWith(BOT_ROOM_RELAY_SESSION_PREFIX)) {
+      return true
+    }
+  }
+  return false
+}
+
 /** Official Session/Conversation state, never the editor's emptiness. */
-export function isBlankConversation(session, hasActiveTargets) {
+export function isBlankConversation(session, hasActiveTargets, sessionId) {
+  if (isBotRoomRelaySession(session, sessionId)) return false
   return Boolean(session && (session.blank || session.awaitingFirstTurn) && !session.running && !hasActiveTargets)
 }
 
