@@ -1,6 +1,7 @@
 {
   "name": "omnimux-bots",
   "version": "0.1.0",
+  "private": true,
   "description": "Open Bot conversations and tasks alongside project workspaces.",
   "repository": {
     "type": "git",

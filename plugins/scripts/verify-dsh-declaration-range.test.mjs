@@ -110,7 +110,7 @@ test('底座清单缺该引用名时失败；设置清单后生效', () => {
   })
 })
 
-function pinnedHostFixture(t, { beta = ['omnimux-bots'], preview = [] } = {}) {
+function pinnedHostFixture(t, { beta = ['omnimux-bots'], alpha = [], preview = [] } = {}) {
   const repo = mkdtempSync(join(tmpdir(), 'dsh-decl-pinned-bots-'))
   t.after(() => rmSync(repo, { recursive: true, force: true }))
   const pluginsRoot = join(repo, 'plugins')
@@ -123,7 +123,7 @@ function pinnedHostFixture(t, { beta = ['omnimux-bots'], preview = [] } = {}) {
     dependencies: { '@deepseek-ai/cordis': '4.2.0-alpha.1', '@deepseek-ai/schemastery': '3.20.0-alpha.1' },
   }))
   writeFileSync(join(config, 'plugin-tiers.json'), JSON.stringify({
-    tiers: { infrastructure: [], preview, beta, alpha: [], retired: [] },
+    tiers: { infrastructure: [], preview, beta, alpha, retired: [] },
   }))
 
   function writePlugin(name, peerDependencies, { engines, listedByDefault = false } = {}) {
@@ -151,6 +151,13 @@ test('Bots 内测只声明当前桌面宿主的精确 peer 时通过', (t) => {
   assert.deepEqual(result.failures, [])
   assert.equal(result.peersChecked, 3)
   assert.equal(result.pinnedBotsPeers, 3)
+
+  const alphaOnly = pinnedHostFixture(t, { beta: [], alpha: ['omnimux-bots'] })
+  alphaOnly.writePlugin('omnimux-bots', BOTS_PEERS)
+  const alphaResult = collectFailures(alphaOnly.pluginsRoot)
+  assert.deepEqual(alphaResult.failures, [])
+  assert.equal(alphaResult.peersChecked, 3)
+  assert.equal(alphaResult.pinnedBotsPeers, 3)
 })
 
 test('其他 Beta、Preview 和 Bots 的其他 peer 仍须兼容旧宿主', (t) => {

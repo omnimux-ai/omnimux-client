@@ -3,7 +3,7 @@
  * scripts/publish-matrix.mjs
  *
  * 把一个 workflow_dispatch 的包选择展开成发布矩阵：
- *  - `packages=all` 取本仓 12 个活跃插件包；也接受逗号分隔的包名或目录；
+ *  - `packages=all` 取本仓当前活跃的可发布插件包；也接受逗号分隔的包名或目录；
  *  - 用 `npm view <name>@<version> version` 判断该版本是否已发布；
  *  - dry-run 下未发布包走 `publish-dry-run`，已发布包走 `pack-dry-run`；
  *  - 真实发布下 `all` 跳过已发布版本并给出 warning，显式点名已发布版本直接失败；
