@@ -10,7 +10,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSaveRemoteAudio } from '../../hooks/useSaveRemoteAudio.ts';
-import { AudioLines, Check, Clapperboard, Copy, FileEdit, FileJson, FileSpreadsheet, Film, Layers, MessageSquarePlus, Music, RefreshCw, Scan, Upload } from 'lucide-react';
+import { AudioLines, Check, Clapperboard, Copy, FileEdit, FileJson, FileSpreadsheet, Layers, MessageSquarePlus, Music, RefreshCw, Scan, Upload } from 'lucide-react';
 import { type NodeProps, useReactFlow } from '@xyflow/react';
 import type { MaterialNodeData, MaterialType, MaterialTool } from '../../../types/materialNode';
 import { resolveNodeKind } from '../../../types/materialNode';
@@ -169,10 +169,12 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [textEditing, setTextEditing] = useState(false);
   const [mediaAspectHeight, setMediaAspectHeight] = useState<number | null>(null);
   const [isExtractingAudio, setIsExtractingAudio] = useState(false);
+  const [isExtractingMedia, setIsExtractingMedia] = useState(false);
   const [isConvertingDepth, setIsConvertingDepth] = useState(false);
   const [submitPending, setSubmitPending] = useState(false);
   const [styleModalOpen, setStyleModalOpen] = useState(false);
   const submitPendingRef = useRef(false);
+  const extractingMediaRef = useRef(false);
 
   const { setNodes } = useReactFlow();
 
@@ -552,8 +554,9 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
 
   const { addToConversation } = useAddToConversation();
 
-  // 文本节点提取视频：从社媒链接提取无水印视频并下载保存为下游视频节点
+  // 文本节点提取素材：支持社媒视频及图文轮播（图片与独立背景音频）提取至下游节点
   const handleExtractVideo = useCallback(async () => {
+    if (extractingMediaRef.current) return;
     const workspaceId = typeof nodeData.__workspaceId === 'string' ? nodeData.__workspaceId : '';
     if (!workspaceId) {
       toast.error(t('extractVideo.noWorkspace'));
@@ -564,19 +567,23 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       toast.error(t('extractVideo.noUrl'));
       return;
     }
-    updateNodeData({ executionStatus: 'running', executionError: undefined, videoExtractActive: true });
+    if (nodeData.videoExtractActive || nodeData.executionStatus === 'error') {
+      updateNodeData({ executionStatus: undefined, executionError: undefined, videoExtractActive: undefined });
+    }
+    extractingMediaRef.current = true;
+    setIsExtractingMedia(true);
     try {
       const result = await extractVideoFromUrl(workspaceId, {
         nodeId: id,
         url: detected.url,
       });
-      if (!result.ok || !result.body?.data?.mediaUrl) {
+      const extracted = result.body?.data;
+      const hasCarouselImages = Array.isArray(extracted?.images) && extracted.images.length > 0;
+      if (!result.ok || !extracted || (!extracted.mediaUrl && !hasCarouselImages)) {
         const message = result.body?.message || result.body?.error || t('extractVideo.toast.failed');
-        updateNodeData({ executionStatus: 'error', executionError: message, videoExtractActive: undefined });
         toast.error(message);
         return;
       }
-      const extracted = result.body.data;
       const store = useCanvasStore.getState();
       const textNode = store.nodes.find((n) => n.id === id);
       const plan = planVideoExtractionDownstream({
@@ -585,18 +592,23 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         textNodeWidth: nodeWidth,
         parentGroupId: textNode?.parentId,
         videoResult: {
+          mediaKind: extracted.mediaKind,
           videoPath: extracted.videoPath,
           mediaUrl: extracted.mediaUrl,
           previewUrl: extracted.previewUrl,
           title: extracted.title,
           duration: extracted.duration,
           coverUrl: extracted.coverUrl,
+          images: extracted.images,
+          audio: extracted.audio,
         },
         label: extracted.title || t('extractVideo.nodeLabel'),
+        imageLabelPrefix: t('extractVideo.imageLabel'),
+        audioLabel: t('extractVideo.audioLabel'),
+        groupLabel: t('extractVideo.groupLabel'),
         currentNodes: store.nodes,
         currentEdges: store.edges,
       });
-      updateNodeData({ executionStatus: 'completed', executionError: undefined, videoExtractActive: undefined });
       if (!plan) {
         toast.error(t('extractVideo.toast.failed'));
         return;
@@ -605,17 +617,24 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       if (textNode?.parentId) {
         const groupNode = store.nodes.find((node) => node.id === textNode.parentId && node.type === 'group');
         if (groupNode) {
+          const removedSet = new Set(plan.removeNodeIds ?? []);
+          const existingChildIds = ((groupNode.data?.nodeIds as string[] | undefined) ?? [])
+            .filter((cid) => !removedSet.has(cid));
+          const addedGroupChildren = plan.addNodes.filter(
+            (node) => node.parentId === textNode.parentId && node.type !== 'group',
+          );
           const nextChildIds = Array.from(new Set([
-            ...((groupNode.data?.nodeIds as string[] | undefined) ?? []),
-            plan.targetNodeId,
+            ...existingChildIds,
+            ...addedGroupChildren.map((node) => node.id),
           ]));
           const childNodes = store.nodes.filter((node) => (
-            node.parentId === textNode.parentId && node.type !== 'group'
+            node.parentId === textNode.parentId
+            && node.type !== 'group'
+            && !removedSet.has(node.id)
           ));
-          const newChild = plan.addNodes[0];
           const bounds = calculateGroupBounds([
             ...childNodes,
-            ...(newChild ? [{ id: newChild.id, position: newChild.position, data: newChild.data }] : []),
+            ...addedGroupChildren,
           ] as any, 32, { includeHeaderOffset: false });
           const nextWidth = Math.max(Number(groupNode.width) || 0, bounds.width);
           const nextHeight = Math.max(Number(groupNode.height) || 0, bounds.height);
@@ -636,19 +655,22 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         }
       }
       applyCanvasInputMutation({
-        addNodes: plan.addNodes,
+        ...(plan.removeNodeIds?.length ? { removeNodeIds: plan.removeNodeIds } : {}),
+        ...(plan.removeEdgeIds?.length ? { removeEdgeIds: plan.removeEdgeIds } : {}),
+        addNodes: plan.addNodes as any,
         addEdges: plan.addEdges,
         nodePatches,
       });
       setNodes((nodes) => nodes.map((n) => ({ ...n, selected: n.id === plan.targetNodeId })));
       useCanvasStore.getState().setSelectedElement('node', plan.targetNodeId);
-      toast.success(t('extractVideo.toast.success'));
     } catch (error) {
       const message = error instanceof Error && error.message ? error.message : t('extractVideo.toast.failed');
-      updateNodeData({ executionStatus: 'error', executionError: message, videoExtractActive: undefined });
       toast.error(message);
+    } finally {
+      extractingMediaRef.current = false;
+      setIsExtractingMedia(false);
     }
-  }, [applyCanvasInputMutation, effectiveTextContent, id, nodeData.__workspaceId, nodeWidth, setNodes, t, updateNodeData]);
+  }, [applyCanvasInputMutation, effectiveTextContent, id, nodeData.__workspaceId, nodeData.executionStatus, nodeData.videoExtractActive, nodeWidth, setNodes, t, updateNodeData]);
 
   // 语音识别（Issue 744 T04 / Issue 1176）：音频节点转写并派生下游 SRT 字幕节点。
   const handleSpeechToText = useCallback(() => {
@@ -1045,9 +1067,10 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       return [
         {
           key: 'extract-video',
-          label: t('pill.extractVideo'),
-          icon: Film,
+          label: isExtractingMedia ? t('pill.extractingMedia') : t('pill.extractVideo'),
+          icon: Layers,
           section: 'primary',
+          disabled: isExtractingMedia,
           title: t('pill.extractVideo'),
           onClick: (event) => {
             event.stopPropagation();
@@ -1232,6 +1255,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     isGenerating,
     isOffline,
     isExtractingAudio,
+    isExtractingMedia,
     isConvertingDepth,
     kind,
     materialType,

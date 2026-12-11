@@ -4,6 +4,9 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import zh from '../../../i18n/dict.zh.ts';
+import en from '../../../i18n/dict.en.ts';
+
 const here = dirname(fileURLToPath(import.meta.url));
 const nodeSrc = readFileSync(join(here, 'index.tsx'), 'utf8');
 
@@ -36,10 +39,28 @@ test('MaterialNode 文本节点社媒链接检测与工具栏可见性契约', (
 test('MaterialNode 提取视频胶囊契约：主区 primary + Film 图标 + i18n 文案', () => {
   const extractAction = sliceActionBlock(nodeSrc, 'extract-video');
   assert.match(extractAction, /section:\s*'primary'/);
-  assert.match(extractAction, /icon:\s*Film/);
-  assert.match(extractAction, /label:\s*t\('pill\.extractVideo'\)/);
+  assert.match(extractAction, /icon:\s*Layers/);
+  assert.match(extractAction, /t\('pill\.extractVideo'\)/);
+  assert.match(extractAction, /t\('pill\.extractingMedia'\)/);
+  assert.match(extractAction, /disabled:\s*isExtractingMedia/);
   assert.match(extractAction, /title:\s*t\('pill\.extractVideo'\)/);
   assert.match(extractAction, /handleExtractVideo/);
+  assert.equal(zh['pill.extractVideo'], '提取素材');
+  assert.equal(en['pill.extractVideo'], 'Extract Media');
+  assert.equal(zh['pill.extractingMedia'], '提取中…');
+  assert.equal(en['pill.extractingMedia'], 'Extracting…');
+});
+
+test('MaterialNode 提取素材不污染源文本节点错误遮罩并支持替换/分组清理', () => {
+  const start = nodeSrc.indexOf('const handleExtractVideo = useCallback');
+  const end = nodeSrc.indexOf('const handleSpeechToText = useCallback', start);
+  assert.ok(start >= 0 && end > start, 'handleExtractVideo block present');
+  const fnSrc = nodeSrc.slice(start, end);
+  assert.doesNotMatch(fnSrc, /executionStatus:\s*['"](?:running|error)['"]/);
+  assert.match(fnSrc, /removeNodeIds/);
+  assert.match(fnSrc, /removeEdgeIds/);
+  assert.match(fnSrc, /images:\s*extracted\.images/);
+  assert.match(fnSrc, /audio:\s*extracted\.audio/);
 });
 
 test('MaterialNode 提取视频触发逻辑：执行中枢请求 + planVideoExtractionDownstream + 自动选中', () => {

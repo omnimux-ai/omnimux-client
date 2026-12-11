@@ -143,3 +143,144 @@ test('planVideoExtractionDownstream: 缺少 textNodeId 或 videoResult 时返回
     null,
   );
 });
+
+function carouselPayload(count = 6, withAudio = true) {
+  return {
+    mediaKind: 'carousel',
+    videoPath: '',
+    mediaUrl: '/omnimux-workflow/media/images/img_0.jpg',
+    previewUrl: '/omnimux-workflow/media/images/img_0.jpg',
+    title: 'TikTok Carousel',
+    images: Array.from({ length: count }, (_, index) => ({
+      imagePath: `/tmp/media/images/img_${index}.jpg`,
+      mediaUrl: `/omnimux-workflow/media/images/img_${index}.jpg`,
+      previewUrl: `/omnimux-workflow/media/images/img_${index}.jpg`,
+      mimeType: 'image/jpeg',
+      index,
+    })),
+    ...(withAudio
+      ? {
+          audio: {
+            audioPath: '/tmp/media/audio/audio_1.m4a',
+            mediaUrl: '/omnimux-workflow/media/audio/audio_1.m4a',
+            previewUrl: '/omnimux-workflow/media/audio/audio_1.m4a',
+            title: 'Original BGM',
+            duration: 18,
+            format: 'm4a',
+            mimeType: 'audio/mp4',
+          },
+        }
+      : {}),
+  };
+}
+
+test('planVideoExtractionDownstream: 轮播图文+音频创建 GroupNode + 6 个独立图片节点 + 1 个独立音频节点并连线', () => {
+  let seq = 0;
+  const plan = planVideoExtractionDownstream({
+    textNodeId: 'node_text_1',
+    textPosition,
+    textNodeWidth: textWidth,
+    videoResult: carouselPayload(6, true),
+    imageLabelPrefix: '图',
+    audioLabel: '背景音频',
+    groupLabel: '提取素材',
+    currentNodes: [
+      { id: 'node_text_1', type: 'material', position: textPosition, data: { materialType: 'text' } },
+    ],
+    currentEdges: [],
+    createNodeId: () => `child_${++seq}`,
+    createGroupId: () => 'group_extract_1',
+  });
+
+  assert.ok(plan);
+  assert.equal(plan.mode, 'create');
+  assert.equal(plan.targetNodeId, 'group_extract_1');
+  assert.equal(plan.addNodes.length, 8); // 1 group + 6 images + 1 audio
+  assert.equal(plan.addNodes[0].type, 'group');
+  assert.equal(plan.addNodes[0].id, 'group_extract_1');
+  assert.deepEqual(plan.addNodes[0].data.nodeIds, ['child_1', 'child_2', 'child_3', 'child_4', 'child_5', 'child_6', 'child_7']);
+
+  const imageNodes = plan.addNodes.slice(1, 7);
+  const audioNode = plan.addNodes[7];
+  assert.equal(imageNodes.length, 6);
+  for (const [i, imgNode] of imageNodes.entries()) {
+    assert.equal(imgNode.parentId, 'group_extract_1');
+    assert.equal(imgNode.extent, 'parent');
+    assert.equal(imgNode.data.materialType, 'image');
+    assert.equal(imgNode.data.nodeKind, 'import');
+    assert.equal(imgNode.data.label, `图 ${i + 1}`);
+    assert.equal(imgNode.data.mediaUrl, `/omnimux-workflow/media/images/img_${i}.jpg`);
+  }
+  // Row 0 (images 0..2) vs Row 1 (images 3..5) vs Row 2 (audio)
+  assert.equal(imageNodes[0].position.y, imageNodes[1].position.y);
+  assert.ok(imageNodes[3].position.y > imageNodes[0].position.y);
+  assert.equal(audioNode.parentId, 'group_extract_1');
+  assert.equal(audioNode.data.materialType, 'audio');
+  assert.equal(audioNode.data.label, 'Original BGM');
+  assert.equal(audioNode.data.format, 'm4a');
+  assert.ok(audioNode.position.y > imageNodes[3].position.y);
+  assert.equal(plan.addEdges.length, 7);
+});
+
+test('planVideoExtractionDownstream: 源文本已在组内时不嵌套 GroupNode，平铺放入同一父组', () => {
+  let seq = 0;
+  const plan = planVideoExtractionDownstream({
+    textNodeId: 'node_text_1',
+    textPosition: { x: 32, y: 32 },
+    textNodeWidth: textWidth,
+    parentGroupId: 'existing_group',
+    videoResult: carouselPayload(2, true),
+    currentNodes: [
+      { id: 'existing_group', type: 'group', position: { x: 0, y: 0 }, data: { nodeIds: ['node_text_1'] } },
+      { id: 'node_text_1', type: 'material', parentId: 'existing_group', position: { x: 32, y: 32 }, data: { materialType: 'text' } },
+    ],
+    currentEdges: [],
+    createNodeId: () => `flat_${++seq}`,
+  });
+
+  assert.ok(plan);
+  assert.equal(plan.addNodes.some((n) => n.type === 'group'), false);
+  assert.equal(plan.addNodes.length, 3);
+  assert.equal(plan.targetNodeId, 'flat_1');
+  for (const child of plan.addNodes) {
+    assert.equal(child.parentId, 'existing_group');
+    assert.equal(child.extent, 'parent');
+  }
+});
+
+test('planVideoExtractionDownstream: 单张图片且无音频时不包 GroupNode，再次提取原子替换旧产物', () => {
+  let seq = 0;
+  const firstPlan = planVideoExtractionDownstream({
+    textNodeId: 'node_text_1',
+    textPosition,
+    textNodeWidth: textWidth,
+    videoResult: carouselPayload(1, false),
+    currentNodes: [
+      { id: 'node_text_1', type: 'material', position: textPosition, data: { materialType: 'text' } },
+    ],
+    currentEdges: [],
+    createNodeId: () => `single_${++seq}`,
+  });
+  assert.ok(firstPlan);
+  assert.equal(firstPlan.addNodes.length, 1);
+  assert.equal(firstPlan.addNodes[0].type, 'material');
+  assert.equal(firstPlan.addNodes[0].parentId, undefined);
+
+  const secondPlan = planVideoExtractionDownstream({
+    textNodeId: 'node_text_1',
+    textPosition,
+    textNodeWidth: textWidth,
+    videoResult: carouselPayload(2, false),
+    currentNodes: [
+      { id: 'node_text_1', type: 'material', position: textPosition, data: { materialType: 'text' } },
+      ...firstPlan.addNodes,
+    ],
+    currentEdges: firstPlan.addEdges,
+    createNodeId: () => `next_${++seq}`,
+    createGroupId: () => 'group_next',
+  });
+  assert.ok(secondPlan);
+  assert.deepEqual(secondPlan.removeNodeIds, ['single_1']);
+  assert.deepEqual(secondPlan.removeEdgeIds, ['edge_node_text_1_single_1']);
+  assert.equal(secondPlan.addNodes.length, 3);
+});

@@ -66,6 +66,9 @@ export function createVideoExtractionExecutor(deps: VideoExtractionExecutorDeps)
         fetcher: deps.fetcher,
       });
       const result = await extractVideo(workspaceId, { url: detected.url, nodeId: node.id });
+      if (result.mediaKind === 'carousel' || !result.videoPath) {
+        throw new Error('该链接为图文素材，当前视频提取节点仅支持视频链接');
+      }
 
       if (ctx.persistGenerated) {
         const persisted = await ctx.persistGenerated({

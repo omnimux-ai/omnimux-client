@@ -11,6 +11,9 @@ import {
   assertSafeRemoteVideoUrl,
   fetchWithSafeRedirects,
   isBlockedIpAddress,
+  isReviewedSocialMediaCdnHost,
+  isSyntheticProxyIpv4,
+  isTikWmApiHost,
 } from './urlGuard.ts';
 
 function makeStore() {
@@ -345,4 +348,154 @@ test('videoExtraction security: pins validated DNS IP into socket lookup and str
     }),
     (err) => err?.code === 'download-failed' && err?.status === 502,
   );
+});
+
+test('videoExtraction security: allows 198.18.0.0/15 synthetic proxy fake-IP only for reviewed social CDNs and tikwm fallback', async () => {
+  for (const ip of ['198.18.0.0', '198.18.52.121', '198.19.255.255']) {
+    assert.equal(isSyntheticProxyIpv4(ip), true, `Expected ${ip} to match 198.18.0.0/15`);
+  }
+  for (const bad of ['198.18.01.1', '198.18.52.121.', '[198.18.52.121]', ' 198.18.52.121', '::ffff:198.18.52.121', '198.20.0.1']) {
+    assert.equal(isSyntheticProxyIpv4(bad), false, `Expected ${bad} to be rejected`);
+  }
+
+  for (const host of [
+    'p19-common-sign.tiktokcdn-us.com',
+    'v16-ies-music.tiktokcdn-us.com',
+    'pbs.twimg.com',
+    'scontent.cdninstagram.com',
+    'sns-img-bd.xhscdn.com',
+  ]) {
+    assert.equal(isReviewedSocialMediaCdnHost(host), true, `Expected ${host} to be reviewed CDN`);
+  }
+  for (const host of ['evil.example.com', '198.18.52.121', 'tiktokcdn.com.evil.com', 'localhost', '.tiktokcdn.com']) {
+    assert.equal(isReviewedSocialMediaCdnHost(host), false, `Expected ${host} to be rejected`);
+  }
+  assert.equal(isTikWmApiHost('www.tikwm.com'), true);
+  assert.equal(isTikWmApiHost('tikwm.com'), true);
+  assert.equal(isTikWmApiHost('evil-tikwm.com'), false);
+
+  const dialed = [];
+  const mockRequestImpl = (reqOpts, onResponse) => {
+    const req = new EventEmitter();
+    req.destroy = () => req;
+    req.end = () => {
+      dialed.push(reqOpts);
+      const res = new PassThrough();
+      res.statusCode = 200;
+      res.statusMessage = 'OK';
+      res.headers = { 'content-type': 'image/jpeg' };
+      onResponse(res);
+      res.end(Buffer.from([0xff, 0xd8, 0xff, 0xe0]));
+    };
+    return req;
+  };
+
+  // Reviewed CDN resolving to 198.18.x.x succeeds and pins socket + SNI.
+  const okRes = await fetchWithSafeRedirects('https://p19-common-sign.tiktokcdn-us.com/slide.jpg', {
+    requestImpl: mockRequestImpl,
+    allowSyntheticProxyForHostname: isReviewedSocialMediaCdnHost,
+    lookup: async () => [{ address: '198.18.52.121', family: 4 }],
+  });
+  assert.equal(okRes.response.status, 200);
+  assert.equal(dialed.length, 1);
+  assert.equal(dialed[0].servername, 'p19-common-sign.tiktokcdn-us.com');
+  const pinned = await new Promise((resolve, reject) => {
+    dialed[0].lookup('p19-common-sign.tiktokcdn-us.com', {}, (err, addr, fam) => (err ? reject(err) : resolve({ addr, fam })));
+  });
+  assert.deepEqual(pinned, { addr: '198.18.52.121', fam: 4 });
+
+  // Literal 198.18.x.x URL stays blocked even with opt-in callback.
+  await assert.rejects(
+    () => fetchWithSafeRedirects('https://198.18.52.121/slide.jpg', {
+      requestImpl: mockRequestImpl,
+      allowSyntheticProxyForHostname: () => true,
+      lookup: async () => [{ address: '198.18.52.121', family: 4 }],
+    }),
+    (err) => err?.code === 'unsafe-url' && err?.status === 400,
+  );
+
+  // Unreviewed hostname resolving to 198.18.x.x stays blocked.
+  await assert.rejects(
+    () => fetchWithSafeRedirects('https://tracker.example.com/slide.jpg', {
+      requestImpl: mockRequestImpl,
+      allowSyntheticProxyForHostname: isReviewedSocialMediaCdnHost,
+      lookup: async () => [{ address: '198.18.52.121', family: 4 }],
+    }),
+    (err) => err?.code === 'unsafe-url' && err?.status === 400,
+  );
+
+  // IPv4-mapped IPv6 and mixed public/loopback answers stay blocked even on reviewed CDNs.
+  for (const badAnswers of [
+    [{ address: '::ffff:198.18.52.121', family: 6 }],
+    [{ address: '198.18.52.121', family: 4 }, { address: '127.0.0.1', family: 4 }],
+    [{ address: '198.18.52.121', family: 6 }],
+  ]) {
+    await assert.rejects(
+      () => assertSafeRemoteVideoUrl('https://p19-common-sign.tiktokcdn-us.com/slide.jpg', {
+        allowSyntheticProxyForHostname: isReviewedSocialMediaCdnHost,
+        lookup: async () => badAnswers,
+      }),
+      (err) => err?.code === 'unsafe-url' && err?.status === 400,
+    );
+  }
+
+  // Redirect from reviewed CDN on 198.18.x.x to unreviewed host on 198.18.x.x is blocked.
+  const redirectReq = (reqOpts, onResponse) => {
+    const req = new EventEmitter();
+    req.destroy = () => req;
+    req.end = () => {
+      const res = new PassThrough();
+      res.statusCode = 302;
+      res.statusMessage = 'Found';
+      res.headers = { location: 'https://tracker.example.com/evil.jpg' };
+      onResponse(res);
+      res.end();
+    };
+    return req;
+  };
+  await assert.rejects(
+    () => fetchWithSafeRedirects('https://p19-common-sign.tiktokcdn-us.com/start.jpg', {
+      requestImpl: redirectReq,
+      allowSyntheticProxyForHostname: isReviewedSocialMediaCdnHost,
+      lookup: async () => [{ address: '198.18.52.121', family: 4 }],
+    }),
+    (err) => err?.code === 'unsafe-url' && err?.status === 400,
+  );
+});
+
+test('videoExtraction security: carousel rejects spoofed HTML/SVG/HEIC image payloads and bad audio payloads via magic bytes', async () => {
+  const mediaDir = mkdtempSync(join(tmpdir(), 'video-sec-carousel-'));
+  try {
+    const heicBytes = Buffer.from([
+      0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70,
+      0x68, 0x65, 0x69, 0x63, 0x00, 0x00, 0x00, 0x00,
+    ]);
+    const svgBytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>', 'utf8');
+    for (const [label, body, ct] of [
+      ['html-as-jpg', Buffer.from('<html>blocked</html>'), 'image/jpeg'],
+      ['svg-as-png', svgBytes, 'image/png'],
+      ['heic-as-jpg', heicBytes, 'image/jpeg'],
+    ]) {
+      const extract = createVideoExtractionService({
+        store: makeStore(),
+        mediaDir,
+        getTool: () => ({
+          execute: async () => ({
+            data: { images: ['https://p19-common-sign.tiktokcdn-us.com/slide.jpg'] },
+          }),
+        }),
+        lookup: async () => [{ address: '198.18.52.121', family: 4 }],
+        fetcher: async () => new Response(body, { status: 200, headers: { 'Content-Type': ct } }),
+      });
+      await assert.rejects(
+        () => extract('ws_1', { url: 'https://www.tiktok.com/@u/photo/7710889899095821598', nodeId: 'n1' }),
+        (err) => err?.code === 'unsafe-content-type' && err?.status === 415,
+        `Expected ${label} to fail magic-byte sniff`,
+      );
+    }
+    const imagesDir = join(mediaDir, 'images');
+    assert.deepEqual(readdirSync(imagesDir), []);
+  } finally {
+    rmSync(mediaDir, { recursive: true, force: true });
+  }
 });
