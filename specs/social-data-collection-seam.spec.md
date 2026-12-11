@@ -67,3 +67,37 @@
 
 - `plugins/plugins/omnimux-social/src/client/social-stage.e2e.test.js` :: `runs complete account lifecycle through HTTP routes backed by plugin apply dispatcher`
   原断言校验 `SOCIAL_TOOL_NAMES.length === 9`；因新增与 `/omnimux/social/data/*` 及 `omnimuxSocial` Seam 同源的只读采集工具 `social_data_collect`，更新为 `10` 并显式断言包含 `social_data_collect`、`omnimuxSocial` 的 3 个采集方法及 `/omnimux/social/data/*` HTTP 路由契约。
+
+## 回归验证
+
+### 主页采集跨代理或慢加载页面导航后未等待文档就绪
+
+- 输入范围：经 `Page.navigate` 访问外部目标主页（`createTikTokCollector().collect`）时，初始轮询处于 `about:blank` 或 `document.readyState === 'loading'`、经 1 至多次轮询才进入 `complete` 或 `interactive`+`hasBody` 的页面生命周期，同时保持无 `readyState` 的离线夹具快速放行。
+- 性质：对未出现反爬闸口的常规目标主页，采集器必须等待文档完成加载并在有界结算后读取 SSR/DOM 与网络捕获，不能在 `about:blank` 或空壳阶段提前返回 `no_analytics_payload`。
+- 属性用例：`plugins/plugins/omnimux-social/src/analytics/collectors/collectors.test.js`
+- 撤回后失败：运行 `node --test --test-name-pattern="(waits for|halts immediately on WAF)" plugins/plugins/omnimux-social/src/analytics/collectors/collectors.test.js`，断言 `delayedRes.ok` 为 `true` 时实际返回 `false !== true`（退出码为 1）。
+- 恢复后通过：同一命令与 `node --test plugins/plugins/omnimux-social/src/analytics/collectors/collectors.test.js` 全部通过（退出码为 0）。
+
+### 主页采集命中反爬 / WAF 挑战页未立即停机与归类
+
+- 输入范围：主页 DOM 出现 `._wafchallengeid`、`.waforiginalreid`、`#challenge-form`、`#cf-challenge-running`、`.cf-turnstile` 等显式反爬标记或包含 `Please wait...` / `_wafchallengeid` / `SlardarWAF` / Cloudflare 验证文本的场景。
+- 性质：命中人机验证或 WAF 挑战标记时必须零额外等待、零滚动并立即停机，诚实返回 `status: 'needs_human_auth'` 与 `reasonCode: 'needs_human_auth'`，绝不尝试等待绕过或误报为普通空内容失败。
+- 属性用例：`plugins/plugins/omnimux-social/src/analytics/collectors/collectors.test.js`
+- 撤回后失败：撤回 WAF 检测修复后执行 `node --test --test-name-pattern="halts immediately on WAF" plugins/plugins/omnimux-social/src/analytics/collectors/collectors.test.js`，`wafRes.status` 断言返回 `'failed' !== 'needs_human_auth'`（退出码为 1）。
+- 恢复后通过：恢复修复后同命令与全量采集器单测全部通过（退出码为 0）。
+
+### 单帖采集文档就绪等待与 WAF 立即停机
+
+- 输入范围：通过 `target-collector.js` 的 `collectPost` 采集存在初始加载延迟（`about:blank` / `loading` → `complete`）的公开 YouTube 视频，以及命中 TikTok `._wafchallengeid` / `Please wait...` 反爬挑战的单帖页面。
+- 性质：单帖采集兄弟路径与主页采集共享 `waitForPageNavigationReady` 与反爬检测逻辑：正常延迟页面等待加载后提取真实标题与媒体，命中 WAF/反爬标记立即返回 `needs_human_auth`。
+- 属性用例：`plugins/plugins/omnimux-social/src/analytics/target-collector.test.js`
+- 撤回后失败：运行 `node --test --test-name-pattern="(waits for|halts immediately on WAF)" plugins/plugins/omnimux-social/src/analytics/target-collector.test.js`，延迟就绪断言返回 `false !== true`，WAF 断言返回 `'failed' !== 'needs_human_auth'`（退出码为 1）。
+- 恢复后通过：恢复修复后同命令与 `target-collector.test.js` 全部通过（退出码为 0）。
+
+### 后台轮询结束后「已提交 N 个账号的采集」提示条残留
+
+- 输入范围：用户触发单个或批量监控账号手动刷新并显示 `rivalAccounts.refresh.queued` 后，后台轮询（`polled: true`）从活跃采集态（`running`/`queued`）转入无活跃任务的 `idle` 或终端 `error` 状态。
+- 性质：仅在 `polled === true` 且受监控范围无活跃采集任务时自动清除残留的 `rivalAccounts.refresh.queued` 提示条，同时保留点击当刻（`polled === false`）的入队反馈可见。
+- 属性用例：`plugins/plugins/omnimux-inspiration/src/client/use-rival-feed-poll.test.js`
+- 撤回后失败：在 `plugins/plugins/omnimux-inspiration` 下执行 `node --max-old-space-size=1024 --test-timeout=120000 --import ./scripts/deny-network.mjs --test src/client/use-rival-feed-poll.test.js`，断言 `queued banner must clear after polling ends in idle` 失败（实际仍保留 `rivalAccounts.refresh.queued` 对象）。
+- 恢复后通过：恢复修复后同一命令 16/16 全部通过（`DENY-NETWORK RECEIPT: 0 outbound attempts`，退出码为 0）。

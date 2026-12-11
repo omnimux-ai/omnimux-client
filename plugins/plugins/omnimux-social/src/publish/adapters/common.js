@@ -1,7 +1,8 @@
 import { join } from 'node:path'
 
 const AUTH_OR_CAPTCHA_URL_RE = /(\/login|\/signup|\/signin|\/auth|\/i\/flow\/login|\/accounts\/login|\/servicelogin|\/passport|\/account\/access|captcha|verify|two[-_]?factor|2fa|arkose|challenge|checkpoint)/i
-const AUTH_OR_CAPTCHA_TEXT_RE = /(captcha|verify you are human|security verification|two[- ]?factor|2fa|verification code|log in to tiktok|sign in to continue|arkose|扫码登录|安全验证|滑块验证|人机验证)/i
+const AUTH_OR_CAPTCHA_TEXT_RE = /(captcha|verify you are human|security verification|two[- ]?factor|2fa|verification code|log in to tiktok|sign in to continue|arkose|just a moment|attention required!\s*\|\s*cloudflare|checking your browser|enable javascript and cookies to continue|_wafchallengeid|slardarwaf|扫码登录|安全验证|滑块验证|人机验证)/i
+export const ANTI_BOT_CHALLENGE_SELECTOR = '._wafchallengeid, .waforiginalreid, #challenge-form, #cf-challenge-running, .cf-turnstile, iframe[src*="challenges.cloudflare.com"], iframe[src*="arkoselabs"]'
 
 export function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -22,12 +23,19 @@ export async function waitUntil(predicate, { timeoutMs = 15_000, intervalMs = 40
 }
 
 /**
- * Detect login / CAPTCHA / 2FA / anti-bot gates from URL, title, or text snapshot.
+ * Detect login / CAPTCHA / 2FA / anti-bot gates from URL, title, text, or DOM challenge markers.
  */
 export function detectHumanAuthChallenge(pageSnapshot = {}) {
   const url = String(pageSnapshot.url || '')
   const title = String(pageSnapshot.title || '')
   const text = String(pageSnapshot.text || pageSnapshot.content || pageSnapshot.bodyText || '')
+  if (pageSnapshot.wafMarker || pageSnapshot.wafDetected) {
+    return {
+      detected: true,
+      reasonCode: 'needs_human_auth',
+      message: 'Detected anti-bot or verification gate; automation halted cleanly without attempting any bypass.',
+    }
+  }
   if (AUTH_OR_CAPTCHA_URL_RE.test(url)) {
     return {
       detected: true,
@@ -67,6 +75,7 @@ export async function readCdpPageSnapshot(cdp) {
       url: String(location.href || ''),
       title: String(document.title || ''),
       text: document.body ? String(document.body.innerText || '').slice(0, 4000) : '',
+      wafMarker: document.querySelector(${JSON.stringify(ANTI_BOT_CHALLENGE_SELECTOR)}) ? 'anti_bot_waf_challenge' : '',
     }))()`)
     return snap || { url: '', title: '', text: '' }
   } catch {

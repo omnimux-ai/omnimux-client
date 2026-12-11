@@ -506,4 +506,104 @@ describe('Target profile URL routing and rich profile/media normalization across
     assert.equal(yt.profileInfo.nickname, 'Target YouTube Channel')
     assert.equal(yt.profileInfo.canonicalId, 'UCTARGET1234567890123456')
   })
+
+  it('waits for navigated document readiness and halts immediately on WAF challenge without scrolling', async () => {
+    const delayedDriver = {
+      stopProfile: async () => {},
+      openCdpPage: async () => ({}),
+      launchProfile: async () => ({ ok: true }),
+    }
+
+    let delayedEvalIdx = 0
+    const delayedRes = await createTikTokCollector().collect({
+      driver: delayedDriver,
+      account: { id: 'target_collector', platform: 'tiktok', handle: '' },
+      profile: { id: 'prof_delayed' },
+      target: { handle: '@delayed_tt' },
+      maxScrolls: 0,
+      navTimeoutMs: 1_000,
+      navPollMs: 10,
+      cdpSession: {
+        createNetworkCapture: () => ({
+          start: async () => {},
+          stop: async () => [],
+        }),
+        call: async () => ({}),
+        evalMain: async (script) => {
+          delayedEvalIdx += 1
+          if (script.includes('readyState')) {
+            if (delayedEvalIdx < 3) {
+              return { href: 'about:blank', readyState: 'loading', hasBody: false, wafMarker: false }
+            }
+            return {
+              href: 'https://www.tiktok.com/@delayed_tt',
+              readyState: 'complete',
+              hasBody: true,
+              wafMarker: false,
+            }
+          }
+          if (script.includes('document.body.innerText')) {
+            return { url: 'https://www.tiktok.com/@delayed_tt', title: 'Delayed TT', text: 'Videos' }
+          }
+          if (delayedEvalIdx < 3) return { rehydration: null, domPosts: [] }
+          return {
+            rehydration: {
+              __DEFAULT_SCOPE__: {
+                'webapp.user-detail': {
+                  userInfo: {
+                    user: { uniqueId: 'delayed_tt', nickname: 'Delayed Creator' },
+                    stats: { followerCount: 4200, videoCount: 2 },
+                  },
+                },
+              },
+            },
+            domPosts: [],
+          }
+        },
+      },
+    })
+    assert.equal(delayedRes.ok, true)
+    assert.equal(delayedRes.status, 'ok')
+    assert.equal(delayedRes.profileInfo.nickname, 'Delayed Creator')
+    assert.ok(delayedEvalIdx >= 3, 'should poll evalMain until document navigation completes')
+  })
+
+  it('halts immediately on WAF or anti-bot challenge without scrolling', async () => {
+    const driver = {
+      stopProfile: async () => {},
+      openCdpPage: async () => ({}),
+      launchProfile: async () => ({ ok: true }),
+    }
+    let wafScrolls = 0
+    const wafRes = await createTikTokCollector().collect({
+      driver,
+      account: { id: 'target_collector', platform: 'tiktok', handle: '' },
+      profile: { id: 'prof_waf' },
+      target: { handle: '@waf_tt' },
+      maxScrolls: 2,
+      navTimeoutMs: 1_000,
+      navPollMs: 10,
+      cdpSession: {
+        createNetworkCapture: () => ({
+          start: async () => {},
+          stop: async () => [],
+        }),
+        call: async () => ({}),
+        scrollWindow: async () => { wafScrolls += 1 },
+        evalMain: async () => ({
+          href: 'https://www.tiktok.com/@waf_tt',
+          readyState: 'complete',
+          hasBody: true,
+          wafMarker: true,
+          url: 'https://www.tiktok.com/@waf_tt',
+          title: '',
+          text: 'Please wait...',
+        }),
+      },
+    })
+    assert.equal(wafRes.ok, false)
+    assert.equal(wafRes.status, 'needs_human_auth')
+    assert.equal(wafRes.reasonCode, 'needs_human_auth')
+    assert.equal(wafScrolls, 0, 'WAF gate must halt immediately without scrolling')
+  })
 })

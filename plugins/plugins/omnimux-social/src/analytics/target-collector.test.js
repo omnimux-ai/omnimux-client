@@ -464,4 +464,96 @@ describe('createTargetDataCollector lifecycle, security, and output normalizatio
     assert.equal(videoRes.data.cover_url, 'https://p3-sign.douyinpic.com/cover.jpg')
     assert.deepEqual(videoRes.data.images, [], 'video collectPost must not pollute data.images with cover or DOM images')
   })
+
+  it('waits for document readiness and halts immediately on WAF challenge in collectPost', async () => {
+    let evalIdx = 0
+    const delayedPostCollector = createTargetDataCollector({
+      accountsStore: { list: async () => [] },
+      driver: {
+        getRuntimeStatus: async () => ({ sidecar: { running: true }, agent: { installed: true }, core: { installed: true } }),
+        listProfiles: async () => [{ id: 'prof_yt_delay', tags: ['omnimux-data-collector'], running: false }],
+        listProxies: async () => [],
+        launchProfile: async () => ({ ok: true, id: 'prof_yt_delay', reused: false }),
+        openCdpPage: async () => ({
+          createNetworkCapture: () => ({
+            start: async () => {},
+            stop: async () => [],
+          }),
+          call: async () => ({}),
+          evalMain: async (script) => {
+            evalIdx += 1
+            if (script.includes('readyState')) {
+              if (evalIdx < 3) {
+                return { href: 'about:blank', readyState: 'loading', hasBody: false, wafMarker: false }
+              }
+              return {
+                href: 'https://www.youtube.com/watch?v=jNQXAC9IVRw',
+                readyState: 'complete',
+                hasBody: true,
+                wafMarker: false,
+              }
+            }
+            if (evalIdx < 3) return { url: 'about:blank', title: '', text: '' }
+            return {
+              url: 'https://www.youtube.com/watch?v=jNQXAC9IVRw',
+              title: 'Me at the zoo - YouTube',
+              text: 'Me at the zoo',
+              ogImage: 'https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg',
+              ytPlayer: { videoDetails: { title: 'Me at the zoo', videoId: 'jNQXAC9IVRw' } },
+            }
+          },
+          dispose: async () => {},
+        }),
+        stopProfile: async () => {},
+      },
+      collectors: createAnalyticsCollectorRegistry(),
+    })
+
+    const delayedRes = await delayedPostCollector.collectPost({
+      platform: 'youtube',
+      url: 'https://www.youtube.com/watch?v=jNQXAC9IVRw',
+    })
+    assert.equal(delayedRes.ok, true)
+    assert.equal(delayedRes.data.title, 'Me at the zoo')
+    assert.ok(evalIdx >= 3)
+  })
+
+  it('halts immediately on WAF or anti-bot challenge in collectPost', async () => {
+    const wafPostCollector = createTargetDataCollector({
+      accountsStore: { list: async () => [] },
+      driver: {
+        getRuntimeStatus: async () => ({ sidecar: { running: true }, agent: { installed: true }, core: { installed: true } }),
+        listProfiles: async () => [{ id: 'prof_tt_waf', tags: ['omnimux-data-collector'], running: false }],
+        listProxies: async () => [],
+        launchProfile: async () => ({ ok: true, id: 'prof_tt_waf', reused: false }),
+        openCdpPage: async () => ({
+          createNetworkCapture: () => ({
+            start: async () => {},
+            stop: async () => [],
+          }),
+          call: async () => ({}),
+          evalMain: async () => ({
+            href: 'https://www.tiktok.com/@gethullo/video/741234567890123999',
+            readyState: 'complete',
+            hasBody: true,
+            wafMarker: true,
+            url: 'https://www.tiktok.com/@gethullo/video/741234567890123999',
+            title: '',
+            text: 'Please wait...',
+          }),
+          dispose: async () => {},
+        }),
+        stopProfile: async () => {},
+      },
+      collectors: createAnalyticsCollectorRegistry(),
+    })
+
+    const wafRes = await wafPostCollector.collectPost({
+      platform: 'tiktok',
+      url: 'https://www.tiktok.com/@gethullo/video/741234567890123999',
+    })
+    assert.equal(wafRes.ok, false)
+    assert.equal(wafRes.status, 'needs_human_auth')
+    assert.equal(wafRes.reasonCode, 'needs_human_auth')
+  })
 })
