@@ -40,7 +40,7 @@ describe('E2E: Creatify 技能卡片 1:1 视觉复刻、一行三列与流光渐
     assert.equal(cats.length, 7, '应包含 1 个全部 + 6 个垂直场景分类');
     assert.equal(cats[0].id, '');
     assert.equal(cats[0].label, '全部');
-    assert.equal(cats[0].count, 37);
+    assert.equal(cats[0].count, 38);
     assert.equal(cats[1].id, 'scene-video');
     assert.equal(cats[3].id, 'scene-visual');
     assert.equal(cats[4].id, 'scene-research');

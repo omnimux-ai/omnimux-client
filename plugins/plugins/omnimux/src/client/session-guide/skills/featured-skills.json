@@ -123,9 +123,9 @@
     },
     {
       "id": "sk-omx-replicate-carousel",
-      "title": "复刻爆款图文",
-      "titleZh": "复刻爆款图文",
-      "titleEn": "Carousel Replication",
+      "title": "电商轮播复刻",
+      "titleZh": "电商轮播复刻",
+      "titleEn": "E-Commerce Carousel Replication",
       "summary": "拆解参考图文结构，为商品生成原创轮播图",
       "summaryZh": "拆解参考图文结构，为商品生成原创轮播图",
       "summaryEn": "Deconstruct a reference carousel and rebuild an original one for a new product.",
@@ -1073,6 +1073,35 @@
         "repo": "",
         "path": "catalog/skills/ugc-ad-replicate"
       }
+    },
+    {
+      "id": "sk-omx-viral-slideshow-replicate",
+      "title": "爆款图文裂变",
+      "titleZh": "爆款图文裂变",
+      "titleEn": "Viral Slideshow Replication",
+      "summary": "深度拆解爆款图文模板，跨品裂变并批产反广告化多页笔记",
+      "summaryZh": "深度拆解爆款图文模板，跨品裂变并批产反广告化多页笔记",
+      "summaryEn": "Deconstruct viral slideshows into reusable templates and batch-generate anti-ad cross-product variants.",
+      "category": "image-static",
+      "scenario": "scene-replicate",
+      "tags": [
+        "图片和静态广告",
+        "AIGC 创作",
+        "内容矩阵"
+      ],
+      "cover": "catalog/covers/skills/skill-card-5.webp",
+      "avatar": "",
+      "badge": "",
+      "skill": "viral-slideshow-replicate",
+      "isHot": false,
+      "isNew": false,
+      "coverIndex": 5,
+      "coverFile": "skill-card-5.webp",
+      "downloads": 160,
+      "sourceRef": {
+        "repo": "",
+        "path": "catalog/skills/viral-slideshow-replicate"
+      }
     }
   ],
   "categories": [
@@ -1084,7 +1113,7 @@
     {
       "id": "scene-replicate",
       "title": "爆款复刻",
-      "count": 7
+      "count": 8
     },
     {
       "id": "scene-visual",

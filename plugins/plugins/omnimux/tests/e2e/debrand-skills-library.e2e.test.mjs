@@ -16,7 +16,7 @@ describe('E2E: 112套营销技能库全面去品牌化与专有工具描述彻�
     const catalog = JSON.parse(fs.readFileSync(catalogPath, 'utf8'))
 
     // 1. 验证快照 skills 数量与 tags
-    assert.equal(snapshot.skills.length, 37, '必须有 37 套完整自研上架技能')
+    assert.equal(snapshot.skills.length, 38, '必须有 38 套完整自研上架技能')
     for (const s of snapshot.skills) {
       assert.ok(!s.tags.some(t => t.toLowerCase() === 'creatify'), `技能 ${s.id} 标签不得包含原厂词汇`)
       assert.ok(!s.cover.includes('creatify'), `技能 ${s.id} 封面路径不得泄漏原厂目录`)
@@ -24,7 +24,7 @@ describe('E2E: 112套营销技能库全面去品牌化与专有工具描述彻�
 
     // 2. 验证 catalog items 中的技能（Phase 4：禁用不实 Official 归属，要求结构化 provenance）
     const activeSkills = catalog.items.filter(i => i.kind === 'skill' && i.recommended)
-    assert.equal(activeSkills.length, 37, 'catalog 激活技能数必须为 37')
+    assert.equal(activeSkills.length, 38, 'catalog 激活技能数必须为 38')
     for (const item of activeSkills) {
       const expectedOwner = item.skill === 'clip-craft' ? 'omnimux-clip' : 'omnimux-market'
       const expectedLicense = item.skill === 'clip-craft' ? 'SEE LICENSE IN LICENSE' : 'MIT'

@@ -197,7 +197,8 @@ test('listPublishablePackages returns an empty list when the plugin tree is abse
 
 test('every publishable package in this repository carries publishable metadata and semver-only runtime deps', () => {
   const packageDirs = listPublishablePackages(REPO_ROOT)
-  assert.ok(packageDirs.length >= 11, `expected at least 11 publishable packages, got ${packageDirs.length}`)
+  assert.ok(packageDirs.length >= 10, `expected at least 10 publishable packages, got ${packageDirs.length}`)
+  assert.equal(packageDirs.includes('plugins/plugins/omnimux-bots'), false, 'alpha plugin must be excluded from npm list')
   assert.equal(packageDirs.includes('plugins/plugins/omnimux-social'), false, 'alpha plugin must be excluded from npm list')
   assert.equal(packageDirs.includes('plugins/plugins/omnimux-tiktok-selection'), false, 'alpha plugin must be excluded from npm list')
   for (const packageDir of packageDirs) {

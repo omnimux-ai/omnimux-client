@@ -208,9 +208,19 @@ test('the Host entry rejects a same-version DSH build with a different Session a
   const { ctx, state } = fixture()
   t.after(() => rmSync(state.dshHome, { recursive: true, force: true }))
   ctx.clientModules = { graph: () => ({ release: { version: '0.2.3-alpha.2', commit: 'ffe65ce' } }) }
-  await assert.rejects(apply(ctx), /requires DSH 0\.2\.3-alpha\.2 \(4b399c3\)/u)
+  await assert.rejects(apply(ctx, { releaseChannel: 'development' }), /requires DSH 0\.2\.3-alpha\.2 \(4b399c3\)/u)
   assert.equal(state.opens, 0)
   assert.equal(state.handlers.has('internal/dispatch'), false)
+})
+
+test('the Host entry skips runtime and route registration in production release channel', async t => {
+  const { ctx, state } = fixture()
+  t.after(() => rmSync(state.dshHome, { recursive: true, force: true }))
+  ctx.clientModules = { graph: () => ({ release: { version: '0.2.3-alpha.2', commit: 'ffe65ce' } }) }
+  const result = await apply(ctx, { releaseChannel: 'production' })
+  assert.deepEqual(result, { disabled: true, channel: 'production' })
+  assert.equal(state.opens, 0)
+  assert.equal(state.handlers.size, 0)
 })
 
 test('Bot creation reserves a separate native ID and validates the registered workspace', async t => {

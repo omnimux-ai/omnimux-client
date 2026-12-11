@@ -55,3 +55,41 @@ test('video-extraction executor rejects a missing URL', async () => {
     /未检测到有效的社媒视频链接/,
   );
 });
+
+test('video-extraction executor rejects carousel-only media in single-video execution mode', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'omnimux-video-extract-carousel-'));
+  try {
+    const executor = createVideoExtractionExecutor({
+      store: { get: () => ({}) },
+      extractVideo: async () => ({
+        mediaKind: 'carousel',
+        videoPath: '',
+        mediaUrl: '/omnimux-workflow/media/images/img_1.jpg',
+        previewUrl: '/omnimux-workflow/media/images/img_1.jpg',
+        images: [
+          {
+            imagePath: join(dir, 'img_1.jpg'),
+            mediaUrl: '/omnimux-workflow/media/images/img_1.jpg',
+            previewUrl: '/omnimux-workflow/media/images/img_1.jpg',
+            index: 0,
+          },
+        ],
+      }),
+    });
+    await assert.rejects(
+      () => executor.execute(
+        { id: 'node-b', type: 'material', data: { outputCapabilityId: 'video-extraction' } },
+        {
+          workspaceId: 'ws-1',
+          mediaDir: dir,
+          upstreamOutputs: new Map([
+            ['node-a', { text: 'https://www.tiktok.com/@wanedsanity/photo/7710889899095821598' }],
+          ]),
+        },
+      ),
+      /仅支持视频链接/,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

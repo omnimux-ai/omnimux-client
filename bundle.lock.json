@@ -10,7 +10,7 @@
       "version": "0.1.9",
       "path": "plugins/plugins/omnimux",
       "spec": "link:../../plugins/plugins/omnimux",
-      "contentHash": "sha256:0b659e7a6ebdd4e06e2b9fd60a76d412893e29af7feff1ad3a0794687198e087"
+      "contentHash": "sha256:3f19c401dcaf0cc66da47871c63177302bb7c12fe467c9f45ba729975f1fe894"
     },
     {
       "name": "omnimux-analytics",
@@ -25,13 +25,6 @@
       "path": "plugins/plugins/omnimux-assets",
       "spec": "link:../../plugins/plugins/omnimux-assets",
       "contentHash": "sha256:2629c8fa06ead7a613f01f114a2b8f50262d9e5324feaa5df56216fee4d05703"
-    },
-    {
-      "name": "omnimux-bots",
-      "version": "0.1.0",
-      "path": "plugins/plugins/omnimux-bots",
-      "spec": "link:../../plugins/plugins/omnimux-bots",
-      "contentHash": "sha256:5487b034564a4707f9a230ad0dc74fbc4eb3f4046398c651294d033293fa4d9c"
     },
     {
       "name": "omnimux-browser",
@@ -52,14 +45,14 @@
       "version": "0.1.3",
       "path": "plugins/plugins/omnimux-inspiration",
       "spec": "link:../../plugins/plugins/omnimux-inspiration",
-      "contentHash": "sha256:a416fe476dc9a5a9f188786f09a9db88b3bbd6f3502849a0b9927301497f13cb"
+      "contentHash": "sha256:46f9471ab1b2f8d77975b1772abc95833dcc5097982233a560ea889f9f1fe877"
     },
     {
       "name": "omnimux-market",
       "version": "0.2.13-omni.3",
       "path": "plugins/plugins/omnimux-market",
       "spec": "link:../../plugins/plugins/omnimux-market",
-      "contentHash": "sha256:346f1f22d77dabe0a97e0696839086d91e266d5184519c427823bbc257ed0b76"
+      "contentHash": "sha256:1161ebd708ed010a0dd00bf429945be69153041f9c17102345b25a134eae99d8"
     },
     {
       "name": "omnimux-products",
@@ -87,7 +80,7 @@
       "version": "1.0.0-rc.4",
       "path": "plugins/plugins/omnimux-workflow",
       "spec": "link:../../plugins/plugins/omnimux-workflow",
-      "contentHash": "sha256:81f7098bc31a4c84823ffcdf8dcc86eb02d0c9a42879884fc43754709f32027f"
+      "contentHash": "sha256:be137bdfa886abc99dbbce7c545c824f38a6faf6cd575aa0050bef21c1bd3ab4"
     }
   ]
 }

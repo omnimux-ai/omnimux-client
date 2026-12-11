@@ -1,0 +1,20 @@
+display-name-zh: 爆款图文裂变
+version: 1.0.0
+tag-en: "Viral Content / Slideshow Replication"
+tag-cn: "爆款图文 / 裂变复刻"
+complete-tags-en:
+  - "Content Matrix"
+  - "Image Generation"
+complete-tags-cn:
+  - "爆款裂变"
+  - "图像生成"
+summary-en: "Deconstruct viral slideshows into reusable templates and batch-generate anti-ad cross-product variants"
+summary-cn: "深度拆解爆款图文模板，跨品裂变并批产反广告化多页笔记"
+desc-en: "Deconstruct a viral multi-slide post through 5-layer visual and forensic OCR analysis, reverse it into a slot-parameterized reusable template with per-page product exposure policies (first_last, all, none, or custom), enforce cross-niche conflict-term isolation, pre-validate every positive/negative image prompt with a deterministic script, and generate batch variants plus platform-native captions (TikTok, Xiaohongshu, Instagram)."
+desc-cn: "面向内容矩阵运营与社媒爆款跟拍，将高互动图文笔记拆解为 5 层视觉与文本逆向结构，抽象为带动态槽位的通用模板；按页锁定产品露出策略（仅首尾、全露、不露或自定义），在生成前通过脚本强校验防泄露与跨品类冲突词隔离，驱动生图管线批量产出反广告化图文变体及多平台原生发帖文案。"
+cover: ""
+author-en: "OmniMux Team"
+author-cn: "OmniMux 团队"
+origin: first-party
+license: MIT
+owner: omnimux-market
