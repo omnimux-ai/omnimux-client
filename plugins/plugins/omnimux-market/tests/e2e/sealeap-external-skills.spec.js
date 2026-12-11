@@ -91,7 +91,7 @@ test('SeaLeap 目录入库完整性：195 项准确映射至市场洞察 (44) �
 test('广场「全部」视图严格守恒 36 项，零外部技能泄露；单场景官方置顶在先', () => {
   const all = SkillShelf.plazaDiscoverySections([], { category: '' });
   const totalInAll = new Map([...all.featured, ...all.regular].map((i) => [i.slug || i.id, i]));
-  assert.equal(totalInAll.size, 37);
+  assert.equal(totalInAll.size, 38);
   assert.equal([...totalInAll.values()].some((i) => plazaUtils.isExternalCatalogSkill(i)), false);
 
   const research = SkillShelf.plazaDiscoverySections([], { category: 'scene-research' });

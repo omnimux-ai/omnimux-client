@@ -82,7 +82,7 @@ test('Issue #2609：两款技能同时上架技能货架（catalog/index.json）
 
   const targets = [
     { id: 'sk-omx-shoppable-carousel', skill: 'shoppable-carousel', titleZh: '制作商品轮播图' },
-    { id: 'sk-omx-replicate-carousel', skill: 'replicate-carousel', titleZh: '复刻爆款图文' },
+    { id: 'sk-omx-replicate-carousel', skill: 'replicate-carousel', titleZh: '电商轮播复刻' },
   ]
   for (const { id, skill, titleZh } of targets) {
     const item = catalog.items.find((it) => it.id === id)
