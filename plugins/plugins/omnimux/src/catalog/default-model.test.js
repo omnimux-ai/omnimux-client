@@ -8,8 +8,10 @@ import { readBundledSnapshot } from './cloud/bundled.js'
 import {
   selectDeterministicFallbackModel,
   resolveCatalogDefaultModel,
+  resolveSnapshotDefaultModel,
 } from './default-model.js'
 import { buildModelCatalog } from './list.js'
+import { executeOmnimuxMedia } from '../media/execute.js'
 import { resolveExecutionPlan } from '../media/execution-plan.js'
 import { DEFAULT_MEDIA, resolveMediaRoute } from '../media/route.js'
 
@@ -58,7 +60,7 @@ describe('single default-model resolution chain', () => {
         gatewayDefault: 'gamma-model',
         configDefault: 'delta-model',
       }),
-      { modelId: 'alpha-model', source: 'env' },
+      { modelId: 'alpha-model', source: 'env', autoModelId: 'gamma-model' },
     )
     assert.deepEqual(
       resolveCatalogDefaultModel({
@@ -68,7 +70,7 @@ describe('single default-model resolution chain', () => {
         gatewayDefault: 'gamma-model',
         configDefault: 'delta-model',
       }),
-      { modelId: 'beta-model', source: 'user' },
+      { modelId: 'beta-model', source: 'user', autoModelId: 'gamma-model' },
     )
     assert.deepEqual(
       resolveCatalogDefaultModel({
@@ -78,7 +80,7 @@ describe('single default-model resolution chain', () => {
         gatewayDefault: 'gamma-model',
         configDefault: 'delta-model',
       }),
-      { modelId: 'gamma-model', source: 'gateway-recommended' },
+      { modelId: 'gamma-model', source: 'gateway-recommended', autoModelId: 'gamma-model' },
     )
     assert.deepEqual(
       resolveCatalogDefaultModel({
@@ -87,14 +89,14 @@ describe('single default-model resolution chain', () => {
         savedModel: '',
         configDefault: 'delta-model',
       }),
-      { modelId: 'delta-model', source: 'config' },
+      { modelId: 'delta-model', source: 'config', autoModelId: 'delta-model' },
     )
     assert.deepEqual(
       resolveCatalogDefaultModel({
         kind: 'image',
         selectableRows: rows,
       }),
-      { modelId: 'alpha-model', source: 'capability-fallback' },
+      { modelId: 'alpha-model', source: 'capability-fallback', autoModelId: 'alpha-model' },
     )
   })
 
@@ -224,5 +226,53 @@ describe('single default-model resolution chain', () => {
       env: {},
     })
     assert.equal(userPinnedMusicPlan.modelId, 'suno')
+
+    const envPinnedMusicPlan = resolveExecutionPlan({
+      kind: 'audio',
+      req: { prompt: 'clone voice', operation: 'voice_clone' },
+      current: { scenarioBindings: { audio: { channel: 'official' } }, defaultAudioModel: 'auto' },
+      env: { OMNIMUX_AUDIO_MODEL: 'suno' },
+    })
+    assert.equal(envPinnedMusicPlan.modelId, 'suno')
+    assert.equal(envPinnedMusicPlan.finalReq.model, 'suno')
+  })
+
+  it('keeps unlisted OMNIMUX_*_MODEL overrides fail-closed even with valid or delisted user settings and handles snapshot.defaults = null', async () => {
+    const snapshot = structuredClone(readBundledSnapshot().snapshot)
+    setCurrentSnapshotResolver(() => ({
+      snapshot,
+      source: 'bundled',
+      digest: 'bundled-digest',
+      presentationDigest: 'bundled-pres',
+    }))
+
+    for (const defaultVideoModel of ['seedance-2-5', 'minimax-h3', 'auto']) {
+      const plan = resolveExecutionPlan({
+        kind: 'video',
+        req: { prompt: 'test restricted env override' },
+        current: { scenarioBindings: { video: { channel: 'official' } }, defaultVideoModel },
+        env: { OMNIMUX_VIDEO_MODEL: 'pixverse-v6' },
+      })
+      assert.equal(plan.modelId, 'pixverse-v6')
+      assert.equal(plan.finalReq.model, 'pixverse-v6')
+
+      let fetches = 0
+      await assert.rejects(
+        () => executeOmnimuxMedia('video', {
+          prompt: 'test restricted env override',
+          dest: '/tmp/restricted-env-out.mp4',
+          runtimeSettings: { scenarioBindings: { video: { channel: 'official' } }, defaultVideoModel },
+          env: { OMNIMUX_API_KEY: 'sk-fake', OMNIMUX_VIDEO_MODEL: 'pixverse-v6' },
+          wait: false,
+          fetcher: async () => { fetches += 1; return new Response('nope') },
+        }),
+        (err) => err.code === 'omnimux-invalid-request',
+      )
+      assert.equal(fetches, 0)
+    }
+
+    const nullDefaultsSnapshot = { ...snapshot, defaults: null }
+    assert.doesNotThrow(() => buildModelCatalog({ env: {}, snapshot: nullDefaultsSnapshot }))
+    assert.doesNotThrow(() => resolveSnapshotDefaultModel('image', { snapshot: nullDefaultsSnapshot }))
   })
 })

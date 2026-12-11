@@ -37,7 +37,8 @@ export function mountCatalogModelsTool(ctx, { listCatalog, gate, jsonOut }) {
       },
     }),
     output: jsonOut,
-    async execute(args = {}) {
+    async execute(rawArgs = {}) {
+      const args = rawArgs && typeof rawArgs === 'object' ? rawArgs : {}
       assertCapabilityEnabled(gate, MODELS_LIST_TOOL_NAME, 'tool')
       const catalog = typeof listCatalog === 'function' ? listCatalog() : {}
       const requestedKind = typeof args.kind === 'string' && ALL_KINDS.includes(args.kind) ? args.kind : ''

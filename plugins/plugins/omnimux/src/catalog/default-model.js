@@ -171,6 +171,7 @@ export function selectDeterministicFallbackModel({ kind, operation, selectableRo
  * @returns {{
  *   modelId: string,
  *   source: string,
+ *   autoModelId?: string,
  *   needsConfirmation?: boolean,
  *   savedUnavailable?: boolean,
  *   savedModelId?: string,
@@ -191,12 +192,6 @@ export function resolveCatalogDefaultModel(input) {
     return Boolean(row) && (!requestedOp || supportsListedOperation(row, requestedOp))
   }
 
-  const envId = trimId(input.envModel)
-  if (isUsable(envId)) {
-    return { modelId: envId, source: 'env' }
-  }
-
-  const savedId = normalizeSavedId(input.savedModel)
   const resolveNonUserDefault = () => {
     const gwId = trimId(input.gatewayDefault)
     if (isUsable(gwId)) {
@@ -222,22 +217,31 @@ export function resolveCatalogDefaultModel(input) {
     return { modelId: '', source: 'none' }
   }
 
+  const autoDefault = resolveNonUserDefault()
+  const autoMeta = autoDefault.modelId ? { autoModelId: autoDefault.modelId } : {}
+
+  const envId = trimId(input.envModel)
+  if (isUsable(envId)) {
+    return { modelId: envId, source: 'env', ...autoMeta }
+  }
+
+  const savedId = normalizeSavedId(input.savedModel)
   if (savedId) {
     if (isUsable(savedId)) {
-      return { modelId: savedId, source: 'user' }
+      return { modelId: savedId, source: 'user', ...autoMeta }
     }
-    const fallback = resolveNonUserDefault()
     return {
-      modelId: fallback.modelId,
-      source: fallback.source,
+      modelId: autoDefault.modelId,
+      source: autoDefault.source,
+      ...autoMeta,
       needsConfirmation: true,
       savedUnavailable: true,
       savedModelId: savedId,
-      ...(fallback.modelId ? { fallbackModelId: fallback.modelId } : {}),
+      ...(autoDefault.modelId ? { fallbackModelId: autoDefault.modelId } : {}),
     }
   }
 
-  return resolveNonUserDefault()
+  return { ...autoDefault, ...autoMeta }
 }
 
 /**
@@ -262,7 +266,7 @@ export function resolveSnapshotDefaultModel(kind, opts = {}) {
       selectableRows.push(row)
     }
   }
-  const gatewayDefaults = snapshot && typeof snapshot.defaults === 'object' ? snapshot.defaults : {}
+  const gatewayDefaults = snapshot && snapshot.defaults && typeof snapshot.defaults === 'object' ? snapshot.defaults : {}
   const primaryOp = CATALOG_PRIMARY_OPS[kind]
   const rawGatewayDefault = trimId(gatewayDefaults[kind] ?? (primaryOp ? gatewayDefaults[primaryOp] : ''))
   const gatewayDefault = rawGatewayDefault ? (resolveModelId(runtime.index, rawGatewayDefault) ?? rawGatewayDefault) : ''

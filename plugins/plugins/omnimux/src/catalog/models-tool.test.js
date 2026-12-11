@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { afterEach, describe, it } from 'node:test'
 import { MODELS_LIST_TOOL_NAME, mountCatalogModelsTool } from './models-tool.js'
 import { buildModelCatalog } from './list.js'
+import { readBundledSnapshot } from './cloud/bundled.js'
+import { resetCurrentSnapshotResolver } from './cloud/current.js'
 import { apply } from '../host/apply.js'
+
+afterEach(() => {
+  resetCurrentSnapshotResolver()
+})
 
 function collectUndefinedPaths(value, prefix = 'root') {
   if (value === undefined) return [prefix]
@@ -20,7 +26,7 @@ function registerTool({ listCatalog, gate } = {}) {
   mountCatalogModelsTool(
     { tools: { register: (tool) => registered.push(tool) } },
     {
-      listCatalog: listCatalog ?? (() => buildModelCatalog({ env: {} })),
+      listCatalog: listCatalog ?? (() => buildModelCatalog({ env: {}, snapshot: readBundledSnapshot().snapshot })),
       gate,
       jsonOut: { type: 'object' },
     },
@@ -35,7 +41,7 @@ describe('omnimux_models_list read-only catalog tool', () => {
       tools: { register: (tool) => { enabledTools[tool.name] = tool } },
       provide() {},
       get() { return undefined },
-    })
+    }, { official: { mount: false }, catalog: { remote: false } })
     assert.ok(enabledTools[MODELS_LIST_TOOL_NAME])
 
     const disabledTools = {}
@@ -43,7 +49,7 @@ describe('omnimux_models_list read-only catalog tool', () => {
       tools: { register: (tool) => { disabledTools[tool.name] = tool } },
       provide() {},
       get() { return undefined },
-    }, { gate: { tools: { [MODELS_LIST_TOOL_NAME]: false } } })
+    }, { official: { mount: false }, catalog: { remote: false }, gate: { tools: { [MODELS_LIST_TOOL_NAME]: false } } })
     assert.equal(disabledTools[MODELS_LIST_TOOL_NAME], undefined)
   })
 
@@ -60,6 +66,7 @@ describe('omnimux_models_list read-only catalog tool', () => {
   it('returns live defaults, ready models, operations, and channel groups with zero undefined values', async () => {
     const liveCatalog = buildModelCatalog({
       env: {},
+      snapshot: readBundledSnapshot().snapshot,
       settingsDefaults: { defaultImageModel: 'gpt-image-2.5', defaultVideoModel: 'retired-video' },
     })
     const tool = registerTool({ listCatalog: () => liveCatalog })
@@ -81,5 +88,9 @@ describe('omnimux_models_list read-only catalog tool', () => {
     const multiRefOnly = await tool.execute({ kind: 'image', operation: 'multi_reference' })
     assert.deepEqual(collectUndefinedPaths(multiRefOnly), [])
     assert.ok(multiRefOnly.models.every((m) => m.operations.includes('multi_reference')))
+
+    const fromNull = await tool.execute(null)
+    assert.deepEqual(collectUndefinedPaths(fromNull), [])
+    assert.ok(fromNull.models.length > 0)
   })
 })

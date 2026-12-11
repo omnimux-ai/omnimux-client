@@ -84,7 +84,9 @@ export function resolveExecutionPlan({ kind, req, current, media, env }) {
     : ''
   const effectiveEnv = env ?? process.env
   const envKey = ENV_DEFAULT_KEYS[kind]
-  const hasExplicitEnv = Boolean(envKey && typeof effectiveEnv?.[envKey] === 'string' && effectiveEnv[envKey].trim())
+  const rawEnvModel = envKey && typeof effectiveEnv?.[envKey] === 'string' ? effectiveEnv[envKey].trim() : ''
+  const explicitEnvModel = rawEnvModel && rawEnvModel !== 'auto' ? rawEnvModel : ''
+  const hasExplicitEnv = Boolean(explicitEnvModel)
   if (!modelId) {
     if (isOfficialRequest) {
       const catalog = buildModelCatalog({
@@ -95,7 +97,10 @@ export function resolveExecutionPlan({ kind, req, current, media, env }) {
       })
       const meta = catalog.defaultsMeta?.[kind]
       defaultMetaSource = meta?.source || 'none'
-      if (meta?.savedUnavailable) {
+      if (explicitEnvModel && defaultMetaSource !== 'env') {
+        defaultMetaSource = 'env-unlisted'
+        modelId = explicitEnvModel
+      } else if (meta?.savedUnavailable) {
         const readyIds = (catalog[kind] ?? [])
           .filter((row) => row && row.selectable !== false && row.executionStatus === 'ready')
           .map((row) => row.id)
@@ -113,26 +118,27 @@ export function resolveExecutionPlan({ kind, req, current, media, env }) {
           },
         )
         throw err
-      }
-      let resolvedId = catalog.defaults?.[kind] || ''
-      const requestedOp = typeof req.operation === 'string' && req.operation.trim() ? req.operation.trim() : ''
-      if (resolvedId && requestedOp && meta?.source !== 'user') {
-        const bucket = catalog[kind] ?? []
-        const currentRow = bucket.find((row) => row && row.id === resolvedId)
-        if (!supportsListedOperation(currentRow, requestedOp)) {
-          const opCandidate = selectDeterministicFallbackModel({
-            kind,
-            operation: requestedOp,
-            selectableRows: bucket,
-            snapshot,
-          })
-          if (opCandidate && opCandidate !== resolvedId) {
-            resolvedId = opCandidate
-            opSwitched = true
+      } else {
+        let resolvedId = catalog.defaults?.[kind] || ''
+        const requestedOp = typeof req.operation === 'string' && req.operation.trim() ? req.operation.trim() : ''
+        if (resolvedId && requestedOp && meta?.source !== 'user' && meta?.source !== 'env') {
+          const bucket = catalog[kind] ?? []
+          const currentRow = bucket.find((row) => row && row.id === resolvedId)
+          if (!supportsListedOperation(currentRow, requestedOp)) {
+            const opCandidate = selectDeterministicFallbackModel({
+              kind,
+              operation: requestedOp,
+              selectableRows: bucket,
+              snapshot,
+            })
+            if (opCandidate && opCandidate !== resolvedId) {
+              resolvedId = opCandidate
+              opSwitched = true
+            }
           }
         }
+        modelId = resolvedId
       }
-      modelId = resolvedId
     } else {
       modelId = choice.model
     }
@@ -144,6 +150,7 @@ export function resolveExecutionPlan({ kind, req, current, media, env }) {
     || isByok
     || defaultMetaSource === 'user'
     || defaultMetaSource === 'env'
+    || defaultMetaSource === 'env-unlisted'
     || defaultMetaSource === 'config'
     || opSwitched
     || configIgnored,

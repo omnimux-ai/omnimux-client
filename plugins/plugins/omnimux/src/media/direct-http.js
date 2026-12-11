@@ -179,6 +179,7 @@ export function registerDirectMediaRoutes(webServer, deps) {
           req: {
             prompt,
             model: body.model,
+            operation,
             group: requestedGroup,
             channel: requestedGroup,
             allowedGroups: body.allowedGroups,

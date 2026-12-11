@@ -205,7 +205,7 @@ export function buildModelCatalog(opts = {}) {
   for (const model of customModels) appendCatalogRowByKinds(lists, model, kindEnabled)
   for (const kind of CATALOG_KINDS) lists[kind] = sortCatalogRows(lists[kind])
 
-  const gatewayDefaults = resolved.snapshot && typeof resolved.snapshot.defaults === 'object'
+  const gatewayDefaults = resolved.snapshot && resolved.snapshot.defaults && typeof resolved.snapshot.defaults === 'object'
     ? resolved.snapshot.defaults
     : {}
   const configDefaults = {
@@ -222,7 +222,7 @@ export function buildModelCatalog(opts = {}) {
     video: '',
     audio: '',
   }
-  /** @type {Record<string, { modelId: string, source: string, needsConfirmation?: boolean, savedUnavailable?: boolean, savedModelId?: string, fallbackModelId?: string }>} */
+  /** @type {Record<string, { modelId: string, source: string, autoModelId?: string, needsConfirmation?: boolean, savedUnavailable?: boolean, savedModelId?: string, fallbackModelId?: string }>} */
   const defaultsMeta = {}
   for (const kind of CATALOG_KINDS) {
     const selectableRows = lists[kind].filter((row) => row.selectable !== false && row.executionStatus === 'ready')
@@ -253,6 +253,7 @@ export function buildModelCatalog(opts = {}) {
     defaultsMeta[kind] = {
       modelId: resolvedDefault.modelId,
       source: resolvedDefault.source,
+      ...(resolvedDefault.autoModelId ? { autoModelId: resolvedDefault.autoModelId } : {}),
       ...(resolvedDefault.needsConfirmation ? { needsConfirmation: true } : {}),
       ...(resolvedDefault.savedUnavailable ? {
         savedUnavailable: true,
@@ -289,6 +290,9 @@ export function buildModelCatalog(opts = {}) {
     ? analysisRows.find((row) => row.id === gatewayAnalysisId)
     : undefined
   const analysisFallback = (row) => row?.id || ''
+  const autoAnalysisRow = analysisRows.find((row) => row.id === (defaultsMeta.text?.autoModelId || defaults.text)) ?? analysisRows[0]
+  const autoAnalysisId = analysisFallback(gatewayAnalysis) || analysisFallback(autoAnalysisRow)
+  const autoAnalysisMeta = autoAnalysisId ? { autoModelId: autoAnalysisId } : {}
   const firstAnalysis = analysisRows.find((row) => row.id === defaults.text) ?? analysisRows[0]
   if (savedAnalysis && savedAnalysis !== DEFAULT_OPERATION_AUTO) {
     const resolvedAnalysis = resolveModelId(runtime.index, savedAnalysis) ?? savedAnalysis
@@ -298,6 +302,7 @@ export function buildModelCatalog(opts = {}) {
     defaultsMeta.analysis = {
       modelId: defaults.analysis,
       source: compatible ? 'user' : gatewayAnalysis ? 'gateway-recommended' : (fallbackAnalysis ? 'capability-fallback' : 'none'),
+      ...autoAnalysisMeta,
       ...(!compatible ? {
         needsConfirmation: true,
         savedUnavailable: true,
@@ -307,10 +312,10 @@ export function buildModelCatalog(opts = {}) {
     }
   } else if (gatewayAnalysis) {
     defaults.analysis = gatewayAnalysis.id
-    defaultsMeta.analysis = { modelId: gatewayAnalysis.id, source: 'gateway-recommended' }
+    defaultsMeta.analysis = { modelId: gatewayAnalysis.id, source: 'gateway-recommended', ...autoAnalysisMeta }
   } else {
     defaults.analysis = analysisFallback(firstAnalysis)
-    defaultsMeta.analysis = { modelId: defaults.analysis, source: defaults.analysis ? 'capability-fallback' : 'none' }
+    defaultsMeta.analysis = { modelId: defaults.analysis, source: defaults.analysis ? 'capability-fallback' : 'none', ...autoAnalysisMeta }
   }
 
   // Keep primary-operation defaults synchronized with the dynamically resolved defaults.

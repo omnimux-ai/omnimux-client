@@ -141,7 +141,11 @@ export function resolveModelRowState({ catalog, catalogStatus, kind, analysisOnl
 
   const filtered = selectableModelsForKind(catalog, kind, analysisOnly)
   const metaKey = analysisOnly ? 'analysis' : kind
-  const activeAutoId = catalog?.defaults?.[metaKey] || catalog?.defaultsMeta?.[metaKey]?.modelId || ''
+  const meta = catalog?.defaultsMeta?.[metaKey]
+  const activeAutoId = meta?.autoModelId
+    || meta?.fallbackModelId
+    || (meta?.source && meta.source !== 'user' ? meta.modelId : '')
+    || (!meta?.source ? (catalog?.defaults?.[metaKey] || '') : '')
   const activeAutoLabel = activeAutoId ? displayModelLabel(catalog, activeAutoId) : ''
   const autoOptionLabel = activeAutoLabel
     ? t('models.operationAutoResolved', { model: activeAutoLabel })

@@ -378,3 +378,37 @@ test('3312: direct image HTTP rejects a conflicting explicit provider rather tha
   body.provider = 'custom'
   await assertDirectRejected(home, body, 'unknown-group')
 }))
+
+test('3312: direct HTTP forwards operation to resolveExecutionPlan and preserves unlisted env fail-closed model', async () => isolated(async (home) => {
+  let route, capturedVideo, capturedImage
+  registerDirectMediaRoutes({ register(definition) { route = definition; return () => {} } }, {
+    storageDir: join(home, 'op-forward-ledger'),
+    runtimeSettings: { defaultVideoModel: 'auto', defaultImageModel: 'auto' },
+    executeImage: async (request) => { capturedImage = request; return { mode: 'submitted', taskId: 'img-1' } },
+    executeVideo: async (request) => { capturedVideo = request; return { mode: 'submitted', taskId: 'vid-1' } },
+  })
+  const videoResult = await post(route, {
+    kind: 'video',
+    prompt: 'digital human clip',
+    operation: 'digital_human',
+    dest: join(home, 'digital-human.mp4'),
+    wait: false,
+  })
+  assert.equal(videoResult.status, 200)
+  assert.equal(capturedVideo.model, 'minimax-h3-video')
+
+  const previousEnvModel = process.env.OMNIMUX_IMAGE_MODEL
+  process.env.OMNIMUX_IMAGE_MODEL = 'pixverse-v6'
+  try {
+    await post(route, {
+      kind: 'image',
+      prompt: 'restricted env probe',
+      dest: join(home, 'restricted.png'),
+      wait: false,
+    })
+    assert.equal(capturedImage.model, 'pixverse-v6')
+  } finally {
+    if (previousEnvModel === undefined) delete process.env.OMNIMUX_IMAGE_MODEL
+    else process.env.OMNIMUX_IMAGE_MODEL = previousEnvModel
+  }
+}))
