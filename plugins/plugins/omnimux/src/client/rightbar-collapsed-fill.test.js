@@ -12,7 +12,7 @@ import {
 } from './rightbar-collapsed-fill.js'
 
 /** 极简假 DOM：只实现本模块真正用到的表面。 */
-function makeEnv({ collapsed = true, leftCollapsed = false, innerWidth = 1920, railRight = 280, hasPanel = true } = {}) {
+function makeEnv({ collapsed = true, leftCollapsed = false, innerWidth = 1920, railRight = 280, hasPanel = true, panelMode = 'fullscreen' } = {}) {
   const writes = []
   const style = {
     _map: new Map(),
@@ -22,7 +22,7 @@ function makeEnv({ collapsed = true, leftCollapsed = false, innerWidth = 1920, r
     removeProperty(name) { this._map.delete(name) },
   }
   const attrs = new Map()
-  attrs.set('data-sidebar-right-panel', 'push')
+  attrs.set('data-sidebar-right-panel', panelMode)
   attrs.set('data-sidebar-right-open', 'true')
   const panel = {
     style,
@@ -249,5 +249,39 @@ describe('syncCollapsedPanelFill', () => {
     assert.equal(syncCollapsedPanelFill(doc), true)
     assert.equal(panel.style.getPropertyValue('width'), '1868px')
     assert.equal(panel.style.getPropertyPriority('width'), 'important')
+  })
+
+  it('属性测试：push 面板在任意视口与导航轨组合下绝不写内联宽度，且 fullscreen 切回 push 时立即释放已写几何', (t) => {
+    for (const innerWidth of [960, 1280, 1440, 1920]) {
+      for (const navRailActive of [false, true]) {
+        for (const leftCollapsed of [false, true]) {
+          for (const navView of ['home', 'business']) {
+            const { doc, panel } = makeNativeEnv(t)
+            doc.defaultView.innerWidth = innerWidth
+            if (navRailActive) doc.documentElement.setAttribute('data-omnimux-nav-rail-active', '1')
+            doc.documentElement.setAttribute('data-omnimux-nav-view', navView)
+            if (leftCollapsed) doc.documentElement.setAttribute(LEFT_COLLAPSED_ATTR, '')
+
+            // 1. 先以 fullscreen 持有铺满几何
+            assert.equal(syncCollapsedPanelFill(doc), true)
+            assert.equal(panel.hasAttribute(FILL_MARK_ATTR), true)
+            assert.ok(panel.style.getPropertyValue('width').endsWith('px'))
+
+            // 2. 退回 push 网格流面板时必须立即释放内联宽度与过渡覆盖
+            panel.setAttribute('data-sidebar-right-panel', 'push')
+            assert.equal(syncCollapsedPanelFill(doc), false, 'push 面板不得触发视口级内联铺满')
+            assert.equal(panel.style.getPropertyValue('width'), '', 'push 面板必须清空遗留内联 width')
+            assert.equal(panel.style.getPropertyValue('transition'), '', 'push 面板必须清空遗留内联 transition')
+            assert.equal(panel.hasAttribute(FILL_MARK_ATTR), false, 'push 面板不得保留持锁标记')
+
+            // 3. 初始即为 push 面板时也绝不写入
+            const freshPush = makeEnv({ collapsed: true, leftCollapsed, innerWidth, panelMode: 'push' })
+            assert.equal(syncCollapsedPanelFill(freshPush.doc), false)
+            assert.equal(freshPush.writes.length, 0)
+            assert.equal(freshPush.panel.getAttribute(FILL_MARK_ATTR), null)
+          }
+        }
+      }
+    }
   })
 })

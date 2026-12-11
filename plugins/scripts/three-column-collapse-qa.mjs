@@ -664,12 +664,8 @@ export const LAYOUT_MATRIX = [
     key: 'conversation+left-collapsed',
     label: '⑤ 中间栏收起 + 左栏收起（右栏开）',
     spec: { conversationCollapsed: true, leftCollapsed: true, frameSidebarCollapsed: true, conversationWidth: 485, sidebarWidth: 0, frameGrid: '90px minmax(0px, 1fr) 1155px' },
-    // 契约期望（INV-9 与 INV-1 交叉态）：中间列收缩为 0，右栏吃掉全部 1920px。
-    // 实测当前实现被 `#2074` 的保宽规则（特异性 [0,5,1]）夺取，中间列仍留 485px；
-    // 本条目锁住「当前实测值」，任何改动（变好或变坏）都会变红并要求重新确认契约。
-    expect: { firstTrack: 0, conversationTrack: 485, rightbarTrack: 1435 },
+    expect: { firstTrack: 0, conversationTrack: 0, rightbarTrack: 1920 },
     contractExpect: { firstTrack: 0, conversationTrack: 0, rightbarTrack: 1920 },
-    knownDeviation: true,
     why: 'INV-9 与 INV-1 的交叉态：左栏与会话栏都已收起，右栏必须吃掉全部宽度，中间不得留下空白占位',
   },
   {

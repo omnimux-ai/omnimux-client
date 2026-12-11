@@ -224,10 +224,10 @@ html[data-omnimux-sidebar-toggle-topbar] [class*="frame"][data-sidebar-collapsed
 html[data-omnimux-sidebar-toggle-topbar] .dshDesktopFrame[data-sidebar-collapsed]{
   grid-template-columns: 0px minmax(0px, 1fr) 0px !important;
 }
-html[data-omnimux-sidebar-toggle-topbar][data-omnimux-left-collapsed] [class*="frame"]:not([data-rightbar-collapsed="true"]):not([data-details-collapsed="true"]),
-html[data-omnimux-sidebar-toggle-topbar][data-omnimux-left-collapsed] .dshDesktopFrame:not([data-rightbar-collapsed="true"]):not([data-details-collapsed="true"]),
-html[data-omnimux-sidebar-toggle-topbar] [class*="frame"][data-sidebar-collapsed]:not([data-rightbar-collapsed="true"]):not([data-details-collapsed="true"]),
-html[data-omnimux-sidebar-toggle-topbar] .dshDesktopFrame[data-sidebar-collapsed]:not([data-rightbar-collapsed="true"]):not([data-details-collapsed="true"]){
+html[data-omnimux-sidebar-toggle-topbar][data-omnimux-left-collapsed]:not([data-omnimux-conversation-collapsed]):not([data-omnimux-nav-view="business"]) [class*="frame"]:not([data-rightbar-collapsed="true"]):not([data-details-collapsed="true"]),
+html[data-omnimux-sidebar-toggle-topbar][data-omnimux-left-collapsed]:not([data-omnimux-conversation-collapsed]):not([data-omnimux-nav-view="business"]) .dshDesktopFrame:not([data-rightbar-collapsed="true"]):not([data-details-collapsed="true"]),
+html[data-omnimux-sidebar-toggle-topbar]:not([data-omnimux-conversation-collapsed]):not([data-omnimux-nav-view="business"]) [class*="frame"][data-sidebar-collapsed]:not([data-rightbar-collapsed="true"]):not([data-details-collapsed="true"]),
+html[data-omnimux-sidebar-toggle-topbar]:not([data-omnimux-conversation-collapsed]):not([data-omnimux-nav-view="business"]) .dshDesktopFrame[data-sidebar-collapsed]:not([data-rightbar-collapsed="true"]):not([data-details-collapsed="true"]){
   grid-template-columns: 0px var(--omnimux-conversation-width, 380px) minmax(0px, 1fr) !important;
 }
 /* 三分栏同时展开态（左栏 280px，中间会话栏定宽 380px，右侧创作舞台弹性铺满，Issue 2316）：
