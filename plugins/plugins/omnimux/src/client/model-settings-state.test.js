@@ -139,6 +139,22 @@ describe('model-settings-state properties', () => {
         })
         assert.equal(clearedState.unavailable, false)
         assert.equal(clearedState.note, '')
+        assert.equal(
+          clearedState.options.find((opt) => opt.value === 'auto')?.label,
+          `models.operationAutoResolved:{"model":${JSON.stringify(fallbackLabel)}}`,
+        )
+
+        const bareState = resolveModelRowState({
+          catalog: { ...catalog, defaults: {}, defaultsMeta: {} },
+          catalogStatus: 'ready',
+          kind,
+          stored: '',
+          t,
+        })
+        assert.equal(
+          bareState.options.find((opt) => opt.value === 'auto')?.label,
+          'models.operationAutoBare',
+        )
       },
     ))
   })
@@ -233,5 +249,33 @@ describe('model-settings-state properties', () => {
     assert.equal(toolRetired.note, 'models.unavailableHint')
     assert.equal(toolRetired.options.at(-1).disabled, true)
     assert.equal(toolRetired.options.at(-1).label, 'cpa:retired (models.unavailable)')
+  })
+
+  it('displays the true Auto target (autoModelId) rather than the user pinned model inside the auto dropdown option', () => {
+    const t = (key, vars) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
+    const catalog = {
+      image: [
+        { id: 'gpt-image-2.5', label: 'GPT Image 2.5', selectable: true, executionStatus: 'ready' },
+        { id: 'muse-image', label: 'Muse Image', selectable: true, executionStatus: 'ready' },
+      ],
+      models: [
+        { id: 'gpt-image-2.5', label: 'GPT Image 2.5', operations: [{ id: 'text_to_image', listed: true, output: { type: 'image' } }] },
+        { id: 'muse-image', label: 'Muse Image', operations: [{ id: 'text_to_image', listed: true, output: { type: 'image' } }] },
+      ],
+      defaults: { image: 'muse-image' },
+      defaultsMeta: { image: { modelId: 'muse-image', source: 'user', autoModelId: 'gpt-image-2.5' } },
+    }
+    const row = resolveModelRowState({
+      catalog,
+      catalogStatus: 'ready',
+      kind: 'image',
+      stored: 'muse-image',
+      t,
+    })
+    assert.equal(row.unavailable, false)
+    assert.equal(
+      row.options.find((opt) => opt.value === 'auto')?.label,
+      'models.operationAutoResolved:{"model":"GPT Image 2.5"}',
+    )
   })
 })

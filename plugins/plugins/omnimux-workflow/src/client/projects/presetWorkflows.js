@@ -77,9 +77,7 @@ export const PRESET_WORKFLOW_MAP = {
           "selectedTool": "omnimux_video_submit",
           "tool": "omnimux_video_submit",
           "label": "商品生视频 视频生成内核",
-          "model": "seedance-2.0",
           "params": {
-            "model": "seedance-2.0",
             "aspectRatio": "9:16",
             "duration": 5,
             "operation": "first_frame",
@@ -254,9 +252,7 @@ export const PRESET_WORKFLOW_MAP = {
           "selectedTool": "omnimux_video_submit",
           "tool": "omnimux_video_submit",
           "label": "爆款复刻 视频生成内核",
-          "model": "seedance-2.0",
           "params": {
-            "model": "seedance-2.0",
             "operation": "video_multi_ref",
             "aspectRatio": "9:16",
             "duration": 5,
@@ -351,9 +347,7 @@ export const PRESET_WORKFLOW_MAP = {
           "selectedTool": "omnimux_video_submit",
           "tool": "omnimux_video_submit",
           "label": "3D 视效粒子与动态破屏大片 视频生成内核",
-          "model": "seedance-2.0",
           "params": {
-            "model": "seedance-2.0",
             "aspectRatio": "9:16",
             "duration": 5,
             "operation": "first_frame"
@@ -448,9 +442,7 @@ export const PRESET_WORKFLOW_MAP = {
           "selectedTool": "omnimux_video_submit",
           "tool": "omnimux_video_submit",
           "label": "手机与网页交互实机演示 视频生成内核",
-          "model": "seedance-2.0",
           "params": {
-            "model": "seedance-2.0",
             "aspectRatio": "9:16",
             "duration": 5,
             "operation": "first_frame"
@@ -545,9 +537,7 @@ export const PRESET_WORKFLOW_MAP = {
           "selectedTool": "omnimux_video_submit",
           "tool": "omnimux_video_submit",
           "label": "模特动态走秀穿搭与场景变装 视频生成内核",
-          "model": "seedance-2.0",
           "params": {
-            "model": "seedance-2.0",
             "aspectRatio": "9:16",
             "duration": 5,
             "operation": "first_frame"
@@ -642,9 +632,7 @@ export const PRESET_WORKFLOW_MAP = {
           "selectedTool": "omnimux_video_submit",
           "tool": "omnimux_video_submit",
           "label": "巨型商品撞屏与荒诞追逐 视频生成内核",
-          "model": "seedance-2.0",
           "params": {
-            "model": "seedance-2.0",
             "aspectRatio": "9:16",
             "duration": 5,
             "operation": "first_frame"
@@ -739,9 +727,7 @@ export const PRESET_WORKFLOW_MAP = {
           "selectedTool": "omnimux_video_submit",
           "tool": "omnimux_video_submit",
           "label": "高空跌落耐用防摔与折扣实测 视频生成内核",
-          "model": "seedance-2.0",
           "params": {
-            "model": "seedance-2.0",
             "aspectRatio": "9:16",
             "duration": 5,
             "operation": "first_frame"
@@ -836,9 +822,7 @@ export const PRESET_WORKFLOW_MAP = {
           "selectedTool": "omnimux_video_submit",
           "tool": "omnimux_video_submit",
           "label": "15秒焦点商业大促带货广告 视频生成内核",
-          "model": "seedance-2.0",
           "params": {
-            "model": "seedance-2.0",
             "aspectRatio": "9:16",
             "duration": 5,
             "operation": "first_frame"
@@ -933,9 +917,7 @@ export const PRESET_WORKFLOW_MAP = {
           "selectedTool": "omnimux_video_submit",
           "tool": "omnimux_video_submit",
           "label": "海外达人自拍第一视角口播评测 视频生成内核",
-          "model": "seedance-2.0",
           "params": {
-            "model": "seedance-2.0",
             "aspectRatio": "9:16",
             "duration": 5,
             "operation": "first_frame"

@@ -1022,7 +1022,7 @@ test('capabilities v1.1：models/operations/research/execution/aliases/parameter
 });
 
 test('强制 mock：读取本地 modelCatalog，但不会调用任何真实 generation seam', async () => {
-  const videoModelIds = CANVAS_GENERATION_POLICY.video.allowedModelIds;
+  const videoModelIds = ['seedance-2-5', 'seedance-2-0'];
   const operations = Array.from({ length: 31 }, (_, index) => ({
     id: `video_op_${index + 1}`,
     label: `Video operation ${index + 1}`,

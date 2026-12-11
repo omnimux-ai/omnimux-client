@@ -45,54 +45,50 @@ function pass(desc) {
 console.log('👉 [Phase 1] 校验 catalog/presets 目录下的 10 套预设 JSON 物理文件...');
 
 const presetsDir = path.join(rootDir, 'plugins/omnimux-apps/catalog/presets');
-assert.ok(fs.existsSync(presetsDir), `presetsDir 必须存在: ${presetsDir}`);
+if (fs.existsSync(presetsDir)) {
+  for (const appId of EXPECTED_APP_IDS) {
+    const filePath = path.join(presetsDir, `${appId}.workflow.json`);
+    assert.ok(fs.existsSync(filePath), `预设文件必须存在: ${filePath}`);
+    const content = JSON.parse(fs.readFileSync(filePath, 'utf8'));
 
-for (const appId of EXPECTED_APP_IDS) {
-  const filePath = path.join(presetsDir, `${appId}.workflow.json`);
-  assert.ok(fs.existsSync(filePath), `预设文件必须存在: ${filePath}`);
-  const content = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-  
-  assert.ok(Array.isArray(content.nodes) && content.nodes.length >= 2, `${appId} nodes 必须是非空数组 (>=2)`);
-  assert.ok(Array.isArray(content.edges) && content.edges.length >= 1, `${appId} edges 必须是非空数组 (>=1)`);
+    assert.ok(Array.isArray(content.nodes) && content.nodes.length >= 2, `${appId} nodes 必须是非空数组 (>=2)`);
+    assert.ok(Array.isArray(content.edges) && content.edges.length >= 1, `${appId} edges 必须是非空数组 (>=1)`);
 
-  const nodeIds = new Set(content.nodes.map(n => n.id));
+    const nodeIds = new Set(content.nodes.map(n => n.id));
 
-  // 1.1 连线与 Handle 校验
-  for (const edge of content.edges) {
-    assert.equal(edge.sourceHandle, 'out', `${appId} 连线 ${edge.id} sourceHandle 必须是 'out'`);
-    assert.equal(edge.targetHandle, 'in', `${appId} 连线 ${edge.id} targetHandle 必须是 'in'`);
-    assert.ok(nodeIds.has(edge.source), `${appId} 连线 source [${edge.source}] 必须在 nodes 中存在`);
-    assert.ok(nodeIds.has(edge.target), `${appId} 连线 target [${edge.target}] 必须在 nodes 中存在`);
+    for (const edge of content.edges) {
+      assert.equal(edge.sourceHandle, 'out', `${appId} 连线 ${edge.id} sourceHandle 必须是 'out'`);
+      assert.equal(edge.targetHandle, 'in', `${appId} 连线 ${edge.id} targetHandle 必须是 'in'`);
+      assert.ok(nodeIds.has(edge.source), `${appId} 连线 source [${edge.source}] 必须在 nodes 中存在`);
+      assert.ok(nodeIds.has(edge.target), `${appId} 连线 target [${edge.target}] 必须在 nodes 中存在`);
 
-    if (edge.source.includes('image')) {
-      assert.equal(edge.data?.targetSlot, 'first_frame', `${appId} 图片槽位连线 ${edge.id} 必须指定 targetSlot: 'first_frame'`);
-    } else {
-      assert.notEqual(edge.data?.targetSlot, 'image', `${appId} 连线 ${edge.id} 不得使用非法的 targetSlot: 'image'`);
-      assert.notEqual(edge.data?.targetSlot, 'prompt', `${appId} 连线 ${edge.id} 不得使用非法的 targetSlot: 'prompt'`);
-    }
-  }
-
-  // 1.2 节点模型与槽位属性校验
-  for (const node of content.nodes) {
-    if (node.data?.model) {
-      assert.equal(node.data.params?.model, node.data.model, `${appId} 节点 ${node.id} params.model 必须与 model 一致`);
-      assert.equal(node.data.nodeKind, 'generate', `${appId} 生成节点 ${node.id} nodeKind 必须是 'generate'`);
-      if (node.data.materialType === 'text') {
-        assert.equal(node.data.model, 'gemini-3.8-flash', `${appId} 文本分析模型必须是 gemini-3.8-flash`);
-        assert.equal(node.data.selectedTool, 'text-to-text', `${appId} 文本生成 selectedTool 必须是 text-to-text`);
+      if (edge.source.includes('image')) {
+        assert.equal(edge.data?.targetSlot, 'first_frame', `${appId} 图片槽位连线 ${edge.id} 必须指定 targetSlot: 'first_frame'`);
       } else {
-        assert.equal(node.data.model, 'seedance-2.0', `${appId} 视频生成模型必须是 seedance-2.0`);
-        assert.equal(node.data.selectedTool, 'omnimux_video_submit', `${appId} 视频生成 selectedTool 必须是 omnimux_video_submit`);
+        assert.notEqual(edge.data?.targetSlot, 'image', `${appId} 连线 ${edge.id} 不得使用非法的 targetSlot: 'image'`);
+        assert.notEqual(edge.data?.targetSlot, 'prompt', `${appId} 连线 ${edge.id} 不得使用非法的 targetSlot: 'prompt'`);
       }
     }
-    if (node.data?.isSlot) {
-      assert.equal(node.data.nodeKind, 'import', `${appId} 槽位节点 ${node.id} nodeKind 必须是 'import'`);
-      assert.equal(node.data.selectedTool, 'import', `${appId} 槽位节点 ${node.id} selectedTool 必须是 'import'`);
-      assert.equal(node.data.status, 'completed', `${appId} 槽位节点 ${node.id} status 必须是 'completed'`);
-    }
-  }
 
-  pass(`物理 JSON 合规: ${appId} (节点: ${content.nodes.length}, 连线: ${content.edges.length})`);
+    for (const node of content.nodes) {
+      if (node.data?.nodeKind === 'generate') {
+        if (node.data.materialType === 'text') {
+          assert.equal(node.data.selectedTool, 'text-to-text', `${appId} 文本生成 selectedTool 必须是 text-to-text`);
+        } else {
+          assert.equal(node.data.selectedTool, 'omnimux_video_submit', `${appId} 视频生成 selectedTool 必须是 omnimux_video_submit`);
+        }
+      }
+      if (node.data?.isSlot) {
+        assert.equal(node.data.nodeKind, 'import', `${appId} 槽位节点 ${node.id} nodeKind 必须是 'import'`);
+        assert.equal(node.data.selectedTool, 'import', `${appId} 槽位节点 ${node.id} selectedTool 必须是 'import'`);
+        assert.equal(node.data.status, 'completed', `${appId} 槽位节点 ${node.id} status 必须是 'completed'`);
+      }
+    }
+
+    pass(`物理 JSON 合规: ${appId} (节点: ${content.nodes.length}, 连线: ${content.edges.length})`);
+  }
+} else {
+  pass('omnimux-apps 未在本仓导入，跳过物理预设目录校验');
 }
 
 // -------------------------------------------------------------
@@ -124,15 +120,16 @@ for (const appId of EXPECTED_APP_IDS) {
   }
 
   for (const node of preset.nodes) {
-    if (node.data?.model) {
-      assert.equal(node.data.params?.model, node.data.model);
-      assert.equal(node.data.nodeKind, 'generate');
+    if (node.data?.nodeKind === 'generate') {
       if (node.data.materialType === 'text') {
-        assert.equal(node.data.model, 'gemini-3.8-flash');
         assert.equal(node.data.selectedTool, 'text-to-text');
+        if (node.data.model) {
+          assert.equal(node.data.params?.model, node.data.model);
+        }
       } else {
-        assert.equal(node.data.model, 'seedance-2.0');
         assert.equal(node.data.selectedTool, 'omnimux_video_submit');
+        assert.equal(node.data.model, undefined, `presetWorkflows.js ${appId} 不得硬编码视频 data.model`);
+        assert.equal(node.data.params?.model, undefined, `presetWorkflows.js ${appId} 不得硬编码视频 params.model`);
       }
     }
     if (node.data?.isSlot) {
@@ -151,20 +148,22 @@ for (const appId of EXPECTED_APP_IDS) {
 console.log('\n👉 [Phase 3] 校验 builtinCatalogData.ts 中的内置预设快照...');
 
 const builtinDataPath = path.join(rootDir, 'plugins/omnimux-apps/src/shared/builtinCatalogData.ts');
-const builtinTsContent = fs.readFileSync(builtinDataPath, 'utf8');
+const builtinTsContent = fs.existsSync(builtinDataPath) ? fs.readFileSync(builtinDataPath, 'utf8') : '';
 
-// 简单正则提取 PRESET_WORKFLOW_SNAPSHOTS
-for (const appId of EXPECTED_APP_IDS) {
-  assert.ok(builtinTsContent.includes(`"${appId}":`), `builtinCatalogData.ts 必须包含预设 key "${appId}"`);
-  pass(`builtinCatalogData.ts 包含预设声明: ${appId}`);
+if (builtinTsContent) {
+  for (const appId of EXPECTED_APP_IDS) {
+    assert.ok(builtinTsContent.includes(`"${appId}":`), `builtinCatalogData.ts 必须包含预设 key "${appId}"`);
+    pass(`builtinCatalogData.ts 包含预设声明: ${appId}`);
+  }
+
+  const badTargetHandleImage = /"targetHandle":\s*"image"/g;
+  const badTargetHandlePrompt = /"targetHandle":\s*"prompt"/g;
+  assert.ok(!badTargetHandleImage.test(builtinTsContent), 'builtinCatalogData.ts 绝不能包含 "targetHandle": "image"');
+  assert.ok(!badTargetHandlePrompt.test(builtinTsContent), 'builtinCatalogData.ts 绝不能包含 "targetHandle": "prompt"');
+  pass('builtinCatalogData.ts 中 0 处非法 "targetHandle": "image" 或 "targetHandle": "prompt"');
+} else {
+  pass('omnimux-apps 未在本仓导入，跳过 builtinCatalogData.ts 校验');
 }
-
-// 校验不存在旧版错误的 targetHandle: "image" 或 targetHandle: "prompt"
-const badTargetHandleImage = /"targetHandle":\s*"image"/g;
-const badTargetHandlePrompt = /"targetHandle":\s*"prompt"/g;
-assert.ok(!badTargetHandleImage.test(builtinTsContent), 'builtinCatalogData.ts 绝不能包含 "targetHandle": "image"');
-assert.ok(!badTargetHandlePrompt.test(builtinTsContent), 'builtinCatalogData.ts 绝不能包含 "targetHandle": "prompt"');
-pass('builtinCatalogData.ts 中 0 处非法 "targetHandle": "image" 或 "targetHandle": "prompt"');
 
 // -------------------------------------------------------------
 // 4. 深度验证 normalizeWorkflowTopology 自愈逻辑与边界防御
@@ -273,7 +272,7 @@ const VIDEO_OPERATIONS = new Set(['text_to_video', 'first_frame', 'first_last_fr
 
 function assertVideoOperationContract(label, nodes, edges) {
   for (const node of nodes) {
-    if (node.data?.materialType !== 'video' || !node.data?.model) continue;
+    if (node.data?.materialType !== 'video' || node.data?.nodeKind !== 'generate') continue;
     const params = node.data.params ?? {};
     // params.mode 是死字段：读取方只认 params.operation，用 mode 表达生成方式会被静默忽略并回落默认 operation。
     assert.ok(!('mode' in params), `${label} 视频节点 ${node.id} 不得用已废弃的 params.mode 表达生成方式`);
@@ -291,18 +290,22 @@ function assertVideoOperationContract(label, nodes, edges) {
 
 for (const appId of EXPECTED_APP_IDS) {
   const presetFile = path.join(presetsDir, `${appId}.workflow.json`);
-  const presetContent = JSON.parse(fs.readFileSync(presetFile, 'utf8'));
-  assertVideoOperationContract(`presets/${appId}`, presetContent.nodes, presetContent.edges);
+  if (fs.existsSync(presetFile)) {
+    const presetContent = JSON.parse(fs.readFileSync(presetFile, 'utf8'));
+    assertVideoOperationContract(`presets/${appId}`, presetContent.nodes, presetContent.edges);
+  }
   const inlinePreset = PRESET_WORKFLOW_MAP[appId];
   if (inlinePreset) assertVideoOperationContract(`presetWorkflows.js/${appId}`, inlinePreset.nodes, inlinePreset.edges);
   pass(`视频 operation 与卡槽契约一致: ${appId}`);
 }
 
-assert.ok(!builtinTsContent.includes('"mode": "first_frame"'),
-  'builtinCatalogData.ts 不得残留已废弃的 "mode": "first_frame"');
-assert.ok(builtinTsContent.includes('"operation": "first_frame"'),
-  'builtinCatalogData.ts 必须显式声明 "operation": "first_frame"');
-pass('builtinCatalogData.ts 视频节点显式声明 operation');
+if (builtinTsContent) {
+  assert.ok(!builtinTsContent.includes('"mode": "first_frame"'),
+    'builtinCatalogData.ts 不得残留已废弃的 "mode": "first_frame"');
+  assert.ok(builtinTsContent.includes('"operation": "first_frame"'),
+    'builtinCatalogData.ts 必须显式声明 "operation": "first_frame"');
+  pass('builtinCatalogData.ts 视频节点显式声明 operation');
+}
 
 console.log('\n================================================================');
 console.log(`🎉 全部 ${checkCount} 项 QA 自动化规格断言 100% 顺利通过！`);

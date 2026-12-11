@@ -12,9 +12,9 @@ export const TEXT_KEY_PROVIDER_IDS = Object.freeze(['anthropic', 'azure', 'googl
 export const BYOK_PROVIDERS = Object.freeze([...MEDIA_PROVIDERS, ...TEXT_KEY_PROVIDER_IDS])
 
 export const DEFAULT_MEDIA_MODELS = Object.freeze({
-  image: 'fal-ai/flux/dev',
-  video: 'fal-ai/kling-video/v1/standard',
-  audio: 'fal-ai/f5-tts',
+  image: '',
+  video: '',
+  audio: '',
 })
 
 /** @typedef {'text'|'analysis'|'image'|'video'|'audio'} ConsumptionScenario */
