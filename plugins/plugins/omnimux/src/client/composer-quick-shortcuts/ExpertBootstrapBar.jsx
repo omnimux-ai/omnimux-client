@@ -6,7 +6,7 @@ import { resolveComposerSessionId } from './session.js'
 import { acquireQuickShortcutStyles } from './styles.js'
 import { QuickShortcutArrow } from './icons.jsx'
 import { getGlobalAttachmentStore } from '../attachments/store.ts'
-import { isBlankConversation } from '../session-guide/state.js'
+import { isBlankConversation, isBotRoomRelaySession } from '../session-guide/state.js'
 import { isTikTokAgentPreset, subscribeActivePreset } from './isTikTokAgentPreset.js'
 import { resolveActivePresetId, resolveExpertBootstrapStarters } from './expertBootstrapCatalog.js'
 
@@ -143,7 +143,8 @@ export function ExpertBootstrapBar(props) {
     setActiveId(entry.id)
   }, [activeId, writePrompt, notifyWriteFailed, dismissNotice])
 
-  if (useSession && !isBlankConversation(session, hasTargets)) return null
+  if (isBotRoomRelaySession(currentSession, sessionId)) return null
+  if (useSession && !isBlankConversation(session, hasTargets, sessionId)) return null
   if (isTikTok) return null
   if (starters.length === 0) return null
 
