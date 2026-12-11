@@ -75,6 +75,8 @@ test('audio policy admits every listed model; the configured default wins over t
 });
 
 test('new nodes use compatible manual preference, then type default, then curated order', () => {
+  assert.equal(CANVAS_GENERATION_POLICY.text.defaultModelId, '');
+  assert.deepEqual(CANVAS_GENERATION_POLICY.text.allowedModelIds, []);
   const view = projectCanvasCatalog(catalog());
   const select = (overrides={})=>planAutoAdaptation({catalog:view, fingerprint:fp(), outputType:'text', ...overrides});
   // 'unapproved' 现在是已上架可见模型且是 catalog.defaults.text → 默认落到它。
@@ -84,11 +86,13 @@ test('new nodes use compatible manual preference, then type default, then curate
   // 合法的可见偏好被接受，不再被白名单裁成 GEMINI。
   assert.equal(select({preferredModelId: 'unapproved'}).modelId, 'unapproved');
   const withoutUnapproved = projectCanvasCatalog({...catalog(), text:catalog().text.filter((m)=>m.id!=='unapproved'), defaults:{text:'unapproved'}});
-  // 配置的默认 id 不在可见集时回落到策略种子（它仍在剩余可见集里）。
-  assert.equal(select({catalog:withoutUnapproved}).modelId, GEMINI);
+  // 配置的默认 id 不在可见集且无硬编码种子时，按目录中首个兼容可选模型顺序回落。
+  assert.equal(select({catalog:withoutUnapproved}).modelId, CLAUDE);
 });
 
 test('compatible current model survives preferences; unsupported input prefers default before same family', () => {
+  assert.equal(CANVAS_GENERATION_POLICY.text.defaultModelId, '');
+  assert.deepEqual(CANVAS_GENERATION_POLICY.text.allowedModelIds, []);
   const view = projectCanvasCatalog(catalog());
   const selected = planAutoAdaptation({catalog:view, fingerprint:fp('image'), outputType:'text', currentModelId:GEMINI, currentOperationId:'chat', preferredModelId:GEMINI});
   assert.equal(selected.modelId, GEMINI);

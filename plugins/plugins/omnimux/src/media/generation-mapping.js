@@ -46,12 +46,13 @@ function transportTarget(baseUrl) {
     return Object.freeze({ origin: url.origin, basePath: url.pathname.replace(/\/+$/, '') })
   } catch { return null }
 }
+const optionalName = value => value === '' || name(value)
 function projectMedia(media) {
   const defaultProvider = field(media, 'defaultProvider'), providers = field(media, 'providers')
   if (!name(defaultProvider)) return null
   const provider = field(providers, defaultProvider)
   const protocol = field(provider, 'protocol'), baseUrl = field(provider, 'baseUrl'), models = field(provider, 'models')
-  if (!PROTOCOLS.includes(protocol) || !transportTarget(baseUrl) || !record(models) || !Object.values(models).every(name)) return null
+  if (!PROTOCOLS.includes(protocol) || !transportTarget(baseUrl) || !record(models) || !Object.values(models).every(optionalName)) return null
   const cleanModels = Object.freeze(Object.fromEntries(Object.entries(models)))
   const cleanProvider = Object.freeze({ protocol, baseUrl, models: cleanModels })
   return Object.freeze({ defaultProvider, providers: Object.freeze({ [defaultProvider]: cleanProvider }) })

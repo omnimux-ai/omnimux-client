@@ -724,56 +724,66 @@ describe('AppTab Form Widgets Engine (Issue #2607)', () => {
       assert.equal(resolveDefaultNodeModelId(manifest), 'kling-v1-6')
     })
 
-    it('falls back to seedance-2.0 when snapshot.nodes is missing but appId or workspaceId contains creatify', () => {
+    it('resolves catalog video default for creatify/builtin apps without hardcoding when catalog is supplied', () => {
+      const mockCatalog = { defaults: { image: 'dynamic-image-1', video: 'dynamic-video-1' } }
       assert.equal(
         resolveDefaultNodeModelId({
           appId: 'app-creatify-chasing-product',
           workflowBinding: { workspaceId: 'ws-app-creatify-app-demo' },
-        }),
-        'seedance-2.0',
+        }, mockCatalog),
+        'dynamic-video-1',
       )
       assert.equal(
         resolveDefaultNodeModelId({
           appId: 'app-builtin-video-showcase',
           workflowBinding: { workspaceId: 'ws-app-builtin-1' },
+        }, mockCatalog),
+        'dynamic-video-1',
+      )
+      assert.equal(
+        resolveDefaultNodeModelId({
+          appId: 'app-creatify-chasing-product',
+          workflowBinding: { workspaceId: 'ws-app-creatify-app-demo' },
         }),
-        'seedance-2.0',
+        null,
       )
     })
 
-    it('falls back to seedance-2.0 when appId is generic/custom but workspaceId matches creatify or builtin (isolated test for workspaceId)', () => {
+    it('resolves catalog video default when appId is generic/custom but workspaceId matches creatify or builtin (isolated test for workspaceId)', () => {
+      const mockCatalog = { defaults: { image: 'dynamic-image-1', video: 'dynamic-video-1' } }
       assert.equal(
         resolveDefaultNodeModelId({
           appId: 'app-custom-product-video',
           workflowBinding: { workspaceId: 'ws-creatify-template-99' },
-        }),
-        'seedance-2.0',
+        }, mockCatalog),
+        'dynamic-video-1',
       )
       assert.equal(
         resolveDefaultNodeModelId({
           appId: 'app-user-defined-workflow',
           workflowBinding: { workspaceId: 'ws-app-builtin-video-v1' },
-        }),
-        'seedance-2.0',
+        }, mockCatalog),
+        'dynamic-video-1',
       )
     })
 
-    it('prioritizes image category over creatify or builtin keywords (issue #2647 review item 2)', () => {
+    it('prioritizes image category over creatify or builtin keywords and resolves dynamically from catalog (issue #2647 review item 2)', () => {
+      const mockCatalog = { defaults: { image: 'dynamic-image-1', video: 'dynamic-video-1' } }
       assert.equal(
         resolveDefaultNodeModelId({
           appId: 'app-creatify-image-portrait',
           category: 'image',
           workflowBinding: { workspaceId: 'ws-app-creatify-pic' },
-        }),
-        'gpt-image-2.5',
+        }, mockCatalog),
+        'dynamic-image-1',
       )
       assert.equal(
         resolveDefaultNodeModelId({
           appId: 'app-builtin-icon-designer',
           metadata: { category: 'image' },
           workflowBinding: { workspaceId: 'ws-app-builtin-image' },
-        }),
-        'gpt-image-2.5',
+        }, mockCatalog),
+        'dynamic-image-1',
       )
     })
 
@@ -825,21 +835,29 @@ describe('AppTab Form Widgets Engine (Issue #2607)', () => {
       assert.equal(resolveDefaultNodeModelId(mixedImageManifest), 'flux-1-dev')
     })
 
-    it('resolves gpt-image-2.5 for image category when nodes are empty', () => {
+    it('resolves catalog image default for image category when nodes are empty', () => {
+      const mockCatalog = { defaults: { image: 'dynamic-image-1', video: 'dynamic-video-1' } }
       assert.equal(
         resolveDefaultNodeModelId({
           appId: 'app-photo-enhancer',
           metadata: { category: 'image' },
-        }),
-        'gpt-image-2.5',
+        }, mockCatalog),
+        'dynamic-image-1',
       )
       assert.equal(
         resolveDefaultNodeModelId({
           appId: 'app-product-shoot',
           category: 'image',
           workflowBinding: { snapshot: { nodes: [] } },
+        }, mockCatalog),
+        'dynamic-image-1',
+      )
+      assert.equal(
+        resolveDefaultNodeModelId({
+          appId: 'app-photo-enhancer',
+          metadata: { category: 'image' },
         }),
-        'gpt-image-2.5',
+        null,
       )
     })
 
@@ -908,7 +926,7 @@ describe('AppTab Form Widgets Engine (Issue #2607)', () => {
       )
     })
 
-    it('returns true for a legacy preset generation node identified by its persisted model', () => {
+    it('returns true for a legacy preset generation node identified by its persisted model or official generation tool', () => {
       assert.equal(
         hasGenerationModelNode(
           withNodes([
@@ -920,6 +938,38 @@ describe('AppTab Form Widgets Engine (Issue #2607)', () => {
                 selectedTool: 'omnimux_video_submit',
                 materialType: 'video',
                 model: 'seedance-2.0',
+              },
+            },
+          ]),
+        ),
+        true,
+      )
+      assert.equal(
+        hasGenerationModelNode(
+          withNodes([
+            {
+              id: 'g2',
+              type: 'material',
+              data: {
+                nodeKind: 'generate',
+                selectedTool: 'omnimux_video_submit',
+                materialType: 'video',
+              },
+            },
+          ]),
+        ),
+        true,
+      )
+      assert.equal(
+        hasGenerationModelNode(
+          withNodes([
+            {
+              id: 'g3',
+              type: 'material',
+              data: {
+                nodeKind: 'generate',
+                selectedTool: 'omnimux_image_submit',
+                materialType: 'image',
               },
             },
           ]),

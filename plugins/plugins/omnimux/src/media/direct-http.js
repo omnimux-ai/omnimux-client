@@ -179,6 +179,7 @@ export function registerDirectMediaRoutes(webServer, deps) {
           req: {
             prompt,
             model: body.model,
+            operation,
             group: requestedGroup,
             channel: requestedGroup,
             allowedGroups: body.allowedGroups,
@@ -197,6 +198,7 @@ export function registerDirectMediaRoutes(webServer, deps) {
         const recoveredHandle = (ledgerRecord?.upstreamTaskId || ledgerRecord?.artifact?.sourceUrl) && canRecoverMediaTask(ledgerRecord)
         const executePayload = {
           ...plan.finalReq,
+          ...(!plan.isTaskCollect && !plan.finalReq.model && plan.modelId ? { model: plan.modelId } : {}),
           prompt,
           dest,
           operation,
@@ -295,8 +297,9 @@ export function registerDirectMediaRoutes(webServer, deps) {
           failure.recoverable = canRecoverMediaTask(latest)
         }
         if (typeof err?.code === 'string' && err.code.trim()) failure.code = err.code
+        if (err?.code === 'omnimux-model-unavailable' && err.details) failure.details = err.details
         if (typeof err?.status === 'number' && Number.isFinite(err.status)) failure.status = err.status
-        const status = ['unknown-group', 'omnimux-invalid-request'].includes(err?.code) ? 400 : 500
+        const status = ['unknown-group', 'omnimux-invalid-request', 'omnimux-model-unavailable'].includes(err?.code) ? 400 : 500
         sendJson(res, status, failure)
       }
     },

@@ -203,7 +203,7 @@ export function mountMedia(ctx, opts) {
     parameters: objectParams({
       prompt: { type: 'string', description: 'Prompt text. Required only when the selected model operation declares it.' },
       dest: { type: 'string', required: true, description: destHint },
-      model: { type: 'string', description: 'Model ID (e.g. seed-audio-1.0, suno, gpt-4o-mini-tts, nanobanana-2, seedream-5-0-pro, mj-v8-1, gpt-image-2.5)' },
+      model: { type: 'string', description: 'Optional model ID. Omit to use the configured default or live gateway recommendation. Call omnimux_models_list to inspect available models and channel groups.' },
       operation: {
         type: 'string',
         description:

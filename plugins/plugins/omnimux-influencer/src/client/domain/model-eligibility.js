@@ -249,9 +249,9 @@ export function pickDefaultForRole(role, eligibleList, catalog = {}) {
   const defaults = catalog.defaults || {}
   const byOp = catalog.defaultsByOperation || {}
   const candidatesByRole = {
-    sheetImage: [byOp.text_to_image, defaults.image],
-    motionVideo: [byOp.text_to_video, defaults.video],
-    recreateImage: [byOp.image_to_image, byOp.multi_reference, byOp.text_to_image, defaults.image],
+    sheetImage: [defaults.image, byOp.text_to_image],
+    motionVideo: [defaults.video, byOp.text_to_video],
+    recreateImage: [defaults.image, byOp.image_to_image, byOp.multi_reference, byOp.text_to_image],
     motionPlanner: [defaults.analysis, byOp.vision_chat, defaults.text, byOp.chat],
     recreatePlanner: [defaults.analysis, byOp.vision_chat, defaults.text, byOp.chat],
   }[role] || []

@@ -599,8 +599,8 @@ export function AppTab(props) {
   }, [modelCatalog, currentCategory, manifest?.workflowBinding?.snapshot])
 
   const defaultNodeModelId = useMemo(() => {
-    return resolveDefaultNodeModelId(manifest)
-  }, [manifest])
+    return resolveDefaultNodeModelId(manifest, modelCatalog)
+  }, [manifest, modelCatalog])
 
   const defaultModelObj = useMemo(() => {
     if (!defaultNodeModelId) return null

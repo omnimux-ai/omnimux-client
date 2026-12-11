@@ -14,6 +14,7 @@ import {
 } from './project.js'
 import { executionProfileFromContract, isExecutionProfileComplete, mergeExecutionProfiles } from './execution-profile.js'
 import { getGatewayTextRows, getRuntimeContractIndex } from './runtime-index.js'
+import { CATALOG_PRIMARY_OPS, resolveCatalogDefaultModel } from './default-model.js'
 import {
   loadDispositions,
   loadCatalogDefaults,
@@ -28,12 +29,7 @@ import { usableSnapshotModels } from './cloud/view.js'
 export const CATALOG_KINDS = Object.freeze(['text', 'image', 'video', 'audio'])
 
 /** Primary operation per catalog kind, used to read catalog-defaults.byOperation. */
-const KIND_PRIMARY_OP = Object.freeze({
-  text: 'chat',
-  image: 'text_to_image',
-  video: 'text_to_video',
-  audio: 'text_to_music',
-})
+const KIND_PRIMARY_OP = CATALOG_PRIMARY_OPS
 
 export const ENV_DEFAULT_KEYS = Object.freeze({
   text: 'OMNIMUX_TEXT_DEFAULT_MODEL',
@@ -209,7 +205,7 @@ export function buildModelCatalog(opts = {}) {
   for (const model of customModels) appendCatalogRowByKinds(lists, model, kindEnabled)
   for (const kind of CATALOG_KINDS) lists[kind] = sortCatalogRows(lists[kind])
 
-  const gatewayDefaults = resolved.snapshot && typeof resolved.snapshot.defaults === 'object'
+  const gatewayDefaults = resolved.snapshot && resolved.snapshot.defaults && typeof resolved.snapshot.defaults === 'object'
     ? resolved.snapshot.defaults
     : {}
   const configDefaults = {
@@ -226,40 +222,44 @@ export function buildModelCatalog(opts = {}) {
     video: '',
     audio: '',
   }
-  /** @type {Record<string, { modelId: string, source: string, needsConfirmation?: boolean }>} */
+  /** @type {Record<string, { modelId: string, source: string, autoModelId?: string, needsConfirmation?: boolean, savedUnavailable?: boolean, savedModelId?: string, fallbackModelId?: string }>} */
   const defaultsMeta = {}
   for (const kind of CATALOG_KINDS) {
     const selectableRows = lists[kind].filter((row) => row.selectable !== false && row.executionStatus === 'ready')
-    const selectableIds = new Set(selectableRows.map((row) => row.id))
     const settingsKey = SETTINGS_DEFAULT_KEYS[kind]
-    const saved = resolveModelId(runtime.index, trimId(settingsDefaults[settingsKey]))
+    const rawSaved = trimId(settingsDefaults[settingsKey])
+    const saved = rawSaved && rawSaved !== DEFAULT_OPERATION_AUTO
+      ? (resolveModelId(runtime.index, rawSaved) ?? rawSaved)
+      : ''
     const byOpDefault = dto.defaultsByOperation[KIND_PRIMARY_OP[kind]]
-    const offlineDefault = typeof byOpDefault === 'string' && selectableIds.has(byOpDefault) ? byOpDefault : ''
-    const readyDocumented = selectableRows.find((row) => row.gateway?.status === 'documented')
-    const ready = selectableRows[0]
-    const fallback = offlineDefault || readyDocumented?.id || ready?.id || ''
-    const gatewayDefaultId = resolveModelId(runtime.index, trimId(gatewayDefaults[kind] ?? gatewayDefaults[KIND_PRIMARY_OP[kind]]))
-    const gatewayDefault = gatewayDefaultId && selectableIds.has(gatewayDefaultId) ? gatewayDefaultId : ''
-    const resolvedDefault = resolveDefault({
+    const offlineDefault = typeof byOpDefault === 'string' && selectableRows.some((row) => row.id === byOpDefault) ? byOpDefault : ''
+    const rawGatewayDefault = trimId(gatewayDefaults[kind] ?? gatewayDefaults[KIND_PRIMARY_OP[kind]])
+    const gatewayDefault = rawGatewayDefault ? (resolveModelId(runtime.index, rawGatewayDefault) ?? rawGatewayDefault) : ''
+    const rawEnvModel = trimId(env[ENV_DEFAULT_KEYS[kind]])
+    const envModel = rawEnvModel ? (resolveModelId(runtime.index, rawEnvModel) ?? rawEnvModel) : ''
+    const rawConfigDefault = trimId(configDefaults[kind])
+    const configDefault = rawConfigDefault ? (resolveModelId(runtime.index, rawConfigDefault) ?? rawConfigDefault) : ''
+    const resolvedDefault = resolveCatalogDefaultModel({
       kind,
-      ids: selectableIds,
-      env: { [ENV_DEFAULT_KEYS[kind]]: resolveModelId(runtime.index, trimId(env[ENV_DEFAULT_KEYS[kind]])) },
-      settingsDefaults: { [settingsKey]: saved },
+      selectableRows,
+      snapshot,
+      envModel,
+      savedModel: saved,
       gatewayDefault,
-      configDefault: resolveModelId(runtime.index, configDefaults[kind]) ?? '',
-      fallback,
+      configDefault,
+      offlineDefault,
     })
-    defaults[kind] = resolvedDefault
-    const explicit = saved && selectableIds.has(saved)
-    const source = gatewayDefault && !explicit && resolvedDefault === gatewayDefault ? 'gateway-recommended'
-      : offlineDefault && !explicit && resolvedDefault === offlineDefault ? 'offline-floor'
-        : !explicit && resolvedDefault === fallback ? (readyDocumented || ready ? 'first-ready' : 'none')
-          : explicit ? 'user'
-            : resolvedDefault ? 'config' : 'none'
+    defaults[kind] = resolvedDefault.modelId
     defaultsMeta[kind] = {
-      modelId: resolvedDefault,
-      source,
-      ...(saved && !explicit ? { needsConfirmation: true } : {}),
+      modelId: resolvedDefault.modelId,
+      source: resolvedDefault.source,
+      ...(resolvedDefault.autoModelId ? { autoModelId: resolvedDefault.autoModelId } : {}),
+      ...(resolvedDefault.needsConfirmation ? { needsConfirmation: true } : {}),
+      ...(resolvedDefault.savedUnavailable ? {
+        savedUnavailable: true,
+        savedModelId: resolvedDefault.savedModelId,
+        ...(resolvedDefault.fallbackModelId ? { fallbackModelId: resolvedDefault.fallbackModelId } : {}),
+      } : {}),
     }
   }
 
@@ -290,22 +290,50 @@ export function buildModelCatalog(opts = {}) {
     ? analysisRows.find((row) => row.id === gatewayAnalysisId)
     : undefined
   const analysisFallback = (row) => row?.id || ''
+  const autoAnalysisRow = analysisRows.find((row) => row.id === (defaultsMeta.text?.autoModelId || defaults.text)) ?? analysisRows[0]
+  const autoAnalysisId = analysisFallback(gatewayAnalysis) || analysisFallback(autoAnalysisRow)
+  const autoAnalysisMeta = autoAnalysisId ? { autoModelId: autoAnalysisId } : {}
   const firstAnalysis = analysisRows.find((row) => row.id === defaults.text) ?? analysisRows[0]
-  if (savedAnalysis) {
-    const resolvedAnalysis = resolveModelId(runtime.index, savedAnalysis)
+  if (savedAnalysis && savedAnalysis !== DEFAULT_OPERATION_AUTO) {
+    const resolvedAnalysis = resolveModelId(runtime.index, savedAnalysis) ?? savedAnalysis
     const compatible = resolvedAnalysis && analysisRows.find((row) => row.id === resolvedAnalysis)
-    defaults.analysis = compatible ? resolvedAnalysis : analysisFallback(gatewayAnalysis) || analysisFallback(firstAnalysis)
+    const fallbackAnalysis = analysisFallback(gatewayAnalysis) || analysisFallback(firstAnalysis)
+    defaults.analysis = compatible ? resolvedAnalysis : fallbackAnalysis
     defaultsMeta.analysis = {
       modelId: defaults.analysis,
-      source: compatible ? 'user' : gatewayAnalysis ? 'gateway-recommended' : 'first-ready',
-      ...(!compatible ? { needsConfirmation: true } : {}),
+      source: compatible ? 'user' : gatewayAnalysis ? 'gateway-recommended' : (fallbackAnalysis ? 'capability-fallback' : 'none'),
+      ...autoAnalysisMeta,
+      ...(!compatible ? {
+        needsConfirmation: true,
+        savedUnavailable: true,
+        savedModelId: resolvedAnalysis,
+        ...(fallbackAnalysis ? { fallbackModelId: fallbackAnalysis } : {}),
+      } : {}),
     }
   } else if (gatewayAnalysis) {
     defaults.analysis = gatewayAnalysis.id
-    defaultsMeta.analysis = { modelId: gatewayAnalysis.id, source: 'gateway-recommended' }
+    defaultsMeta.analysis = { modelId: gatewayAnalysis.id, source: 'gateway-recommended', ...autoAnalysisMeta }
   } else {
     defaults.analysis = analysisFallback(firstAnalysis)
-    defaultsMeta.analysis = { modelId: defaults.analysis, source: defaults.analysis ? 'first-ready' : 'none' }
+    defaultsMeta.analysis = { modelId: defaults.analysis, source: defaults.analysis ? 'capability-fallback' : 'none', ...autoAnalysisMeta }
+  }
+
+  // Keep primary-operation defaults synchronized with the dynamically resolved defaults.
+  const defaultsByOperation = { ...(dto.defaultsByOperation ?? {}) }
+  for (const kind of CATALOG_KINDS) {
+    const primaryOp = KIND_PRIMARY_OP[kind]
+    const resolvedModelId = defaults[kind]
+    if (!primaryOp || !resolvedModelId) continue
+    const row = lists[kind].find((item) => item.id === resolvedModelId)
+    if ((row?.operations ?? []).some((op) => op.listed === true && op.id === primaryOp)) {
+      defaultsByOperation[primaryOp] = resolvedModelId
+    }
+  }
+  if (defaults.analysis) {
+    const analysisRow = lists.text.find((item) => item.id === defaults.analysis)
+    if ((analysisRow?.operations ?? []).some((op) => op.listed === true && op.id === 'vision_chat')) {
+      defaultsByOperation.vision_chat = defaults.analysis
+    }
   }
 
   // Cache keys cover the projected names as well as the input snapshot.
@@ -317,7 +345,7 @@ export function buildModelCatalog(opts = {}) {
     schemaVersion: CANONICAL_SCHEMA_VERSION,
     contractFingerprint: index.contentFingerprint,
     listedOperations: runtime.index.listedOperations ?? [],
-    defaultsByOperation: dto.defaultsByOperation,
+    defaultsByOperation,
     defaultsMeta,
     defaultOperations,
     channelGroups: dto.models.map((model) => ({ modelId: model.id, groups: model.channelGroups })),
@@ -354,7 +382,7 @@ export function buildModelCatalog(opts = {}) {
     models: dto.models,
     defaults,
     defaultsMeta,
-    defaultsByOperation: dto.defaultsByOperation,
+    defaultsByOperation,
     defaultOperations,
     text: lists.text,
     image: lists.image,
