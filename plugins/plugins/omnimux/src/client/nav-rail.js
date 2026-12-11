@@ -438,8 +438,8 @@ html[${NAV_RAIL_ACTIVE_ATTR}="1"][${LEFT_COLLAPSED_HTML_ATTR}] .dshDesktopFrame:
   padding: 0 !important;
   display: none !important;
 }
-html[${NAV_RAIL_ACTIVE_ATTR}="1"][${NAV_RAIL_VIEW_ATTR}="business"] [class*="frame"]:not([data-sidebar-drawer]),
-html[${NAV_RAIL_ACTIVE_ATTR}="1"][${NAV_RAIL_VIEW_ATTR}="business"] .dshDesktopFrame:not([data-sidebar-drawer]) {
+html[${NAV_RAIL_ACTIVE_ATTR}="1"][${NAV_RAIL_VIEW_ATTR}="business"]:not([data-omnimux-conversation-collapsed]) [class*="frame"]:not([data-sidebar-drawer]),
+html[${NAV_RAIL_ACTIVE_ATTR}="1"][${NAV_RAIL_VIEW_ATTR}="business"]:not([data-omnimux-conversation-collapsed]) .dshDesktopFrame:not([data-sidebar-drawer]) {
   grid-template-columns: 0px minmax(0px, 1fr) 0px !important;
 }
 

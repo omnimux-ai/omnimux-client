@@ -107,7 +107,8 @@ export function syncCollapsedPanelFill(doc) {
   const collapsed = Boolean(root?.hasAttribute?.(COLLAPSED_ATTR))
 
   if (!panel) return false
-  if (!collapsed || panel.getAttribute?.('data-sidebar-right-open') == null) {
+  const panelMode = panel.getAttribute?.('data-sidebar-right-panel')
+  if (!collapsed || panel.getAttribute?.('data-sidebar-right-open') == null || panelMode === 'push') {
     releaseCollapsedPanelFill(doc)
     return false
   }

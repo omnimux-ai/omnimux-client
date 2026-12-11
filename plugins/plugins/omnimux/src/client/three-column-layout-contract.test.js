@@ -24,6 +24,7 @@ const CONVERSATION_COLLAPSED = 'data-omnimux-conversation-collapsed'
 /** 生产源码路径（相对本文件）。 */
 const STYLE_SOURCE = 'conversation-box.js'
 const COLLAPSE_SOURCE = 'conversation-collapse.js'
+const NAV_RAIL_SOURCE = 'nav-rail.js'
 
 /** 读取同目录生产源码文本。刻意不用 import：CI 以精简依赖集运行本文件，只允许 jsdom 一个外部依赖。 */
 function sourceText(relative) {
@@ -48,6 +49,7 @@ export function extractTemplate(source, anchor) {
 
 const boxSource = sourceText(STYLE_SOURCE)
 const collapseSource = sourceText(COLLAPSE_SOURCE)
+const navRailSource = sourceText(NAV_RAIL_SOURCE)
 
 /** 三分栏网格规则的真源（唯一）。 */
 export const PRODUCT_STAGE_CHROME = extractTemplate(boxSource, 'export const PRODUCT_STAGE_CHROME = `')
@@ -59,6 +61,14 @@ export const CONVERSATION_COLLAPSE_CSS = extractTemplate(
   collapseSource,
   'CONVERSATION_COLLAPSE_CSS = `',
 ).replace(/\$\{CONVERSATION_COLLAPSED_ATTR\}/g, CONVERSATION_COLLAPSED)
+/** 固定左侧导航轨样式表，还原属性常量插值后联合参与跨样式表层叠判定。 */
+export const NAV_RAIL_CSS = extractTemplate(
+  navRailSource,
+  'export const NAV_RAIL_CSS = `',
+)
+  .replace(/\$\{NAV_RAIL_ACTIVE_ATTR\}/g, 'data-omnimux-nav-rail-active')
+  .replace(/\$\{NAV_RAIL_VIEW_ATTR\}/g, 'data-omnimux-nav-view')
+  .replace(/\$\{LEFT_COLLAPSED_HTML_ATTR\}/g, LEFT_COLLAPSED)
 
 /* ------------------------------------------------------------------ 解析与判定 */
 
@@ -146,7 +156,14 @@ export function resolveGridWinner(rules, state = {}) {
 }
 
 /** 生产真源里的全部列宽规则（源码顺序即层叠顺序）。 */
-const PRODUCTION_RULES = [...parseGridRules(PRODUCT_STAGE_CHROME), ...parseGridRules(CONVERSATION_COLLAPSE_CSS)]
+const PRODUCTION_RULES = [
+  ...parseGridRules(PRODUCT_STAGE_CHROME),
+  ...parseGridRules(CONVERSATION_COLLAPSE_CSS),
+]
+const CROSS_STYLESHEET_RULES = [
+  ...PRODUCTION_RULES,
+  ...parseGridRules(NAV_RAIL_CSS),
+]
 
 /**
  * 契约真值表：状态组合 → 期望的胜出列宽。
@@ -192,13 +209,8 @@ const MATRIX = [
     id: 'INV-9×INV-1',
     label: '⑥ 中间栏收起 + 左栏收起（右栏开）',
     state: { htmlAttrs: `${TOGGLE_ATTR} ${CONVERSATION_COLLAPSED} ${LEFT_COLLAPSED}` },
-    // 契约期望（INV-9 × INV-1 交叉态）：中间列收缩为 0，右栏吃掉全部宽度。
-    // 实测当前由 `#2074` 的保宽规则夺取，中间列仍留一行会话栏宽度（真实浏览器实测 485px，
-    // 见 docs/evidence/three-column-collapse-qa-report.json 的 matrix 段）。
     contractGrid: 'var(--omnimux-sidebar-width, 0px) 0px minmax(0px, 1fr)',
-    observedGrid: '0px var(--omnimux-conversation-width, 380px) minmax(0px, 1fr)',
-    knownDeviation: 'K-1',
-    note: '已知偏差 K-1：保宽规则特异性更高，既有的中间栏收缩规则被覆盖',
+    note: '左栏与中间栏同时收起时，第二轨必须收缩为 0 且第三轨占满剩余宽度（已修复 K-1）',
   },
   {
     id: 'INV-6',
@@ -248,20 +260,47 @@ describe('三分栏布局契约：状态组合的胜出规则（Issue #2140）',
     })
   }
 
-  it('已登记偏差 K-1 仍然存在（行为一旦变化必须重新确认契约，而不是悄悄漂移）', () => {
-    const suspected = MATRIX.find((entry) => entry.knownDeviation === 'K-1')
-    const winner = resolveGridWinner(PRODUCTION_RULES, suspected.state)
-    const observed = winner ? normalizeGrid(winner.grid) : null
-    assert.notEqual(
-      observed,
-      normalizeGrid(suspected.contractGrid),
-      'K-1 已被修复：请同步更新契约文档、本矩阵与真实内核 QA 的期望值，并删除本条登记',
-    )
-    assert.equal(
-      observed,
-      normalizeGrid(suspected.observedGrid),
-      'K-1 的现状发生变化（既非契约期望也非登记现状），必须先确认新行为是否符合三分栏契约',
-    )
+  it('跨样式表属性测试（conversation-box + nav-rail）：任意折叠与 business 组合下绝不出现 380px 中栏空洞或第三列归零', () => {
+    for (const leftCollapsed of [false, true]) {
+      for (const frameSidebarCollapsed of [false, true]) {
+        for (const conversationCollapsed of [false, true]) {
+          for (const navView of ['home', 'business']) {
+            const htmlParts = [TOGGLE_ATTR, 'data-omnimux-nav-rail-active="1"', `data-omnimux-nav-view="${navView}"`]
+            if (leftCollapsed) htmlParts.push(LEFT_COLLAPSED)
+            if (conversationCollapsed) htmlParts.push(CONVERSATION_COLLAPSED)
+            const frameAttrs = frameSidebarCollapsed ? 'data-sidebar-collapsed' : ''
+            const state = { htmlAttrs: htmlParts.join(' '), frameAttrs }
+
+            for (const [shell, resolveFn] of [
+              ['legacy', resolveGridWinner],
+              ['next', resolveNextFrameGridWinner],
+            ]) {
+              const winner = resolveFn(CROSS_STYLESHEET_RULES, state)
+              const grid = winner ? normalizeGrid(winner.grid) : null
+              if (conversationCollapsed) {
+                assert.ok(grid, `${shell} shell (${JSON.stringify(state)}) must match a collapsed grid rule`)
+                assert.equal(
+                  grid.includes('0px minmax(0px, 1fr)'),
+                  true,
+                  `${shell} shell (${JSON.stringify(state)}) must keep Col2=0px and Col3=minmax(0px, 1fr), got "${grid}" (${winner?.selectorText})`,
+                )
+                assert.equal(
+                  grid.includes('--omnimux-conversation-width'),
+                  false,
+                  `${shell} shell (${JSON.stringify(state)}) must NEVER keep 380px conversation void`,
+                )
+              } else if (navView === 'business') {
+                assert.equal(
+                  grid,
+                  '0px minmax(0px, 1fr) 0px',
+                  `${shell} shell (${JSON.stringify(state)}) business view without conversationCollapsed must give 0px 1fr 0px`,
+                )
+              }
+            }
+          }
+        }
+      }
+    }
   })
 })
 

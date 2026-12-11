@@ -2,7 +2,7 @@
  * Assistant Message Media Enhancer
  * Observes assistant messages and turn processes in the conversation stream.
  *
- * Core Business Logic (Autonomous & Guaranteed):
+ * Core Business Logic:
  * 1. Scans the ENTIRE turn (including collapsed [data-turn-process-hidden] tool steps)
  *    to extract generated media items (image_generate / display_file).
  * 2. Multi-dimensional Normalization & Fingerprint Deduplication:
@@ -11,10 +11,10 @@
  *      and persistent file URL in display_file).
  *    - Correlates filenames, aspect ratios, and turn context to converge
  *      on the canonical high-resolution source.
- * 3. Forces the extracted media preview card to be displayed at the TAIL of the
- *    assistant's final answer bubble, completely visible outside the collapsed fold.
- * 4. Automatically opens the right sidebar workbench via business logic,
- *    without relying on manual user clicks or agent instructions.
+ * 3. Mounts the extracted media preview card at the TAIL of the assistant's
+ *    final answer bubble and records items into MediaViewerStore without
+ *    auto-opening the right sidebar or hijacking active selection.
+ * 4. Opens the right sidebar in split view only when the user clicks a preview card.
  */
 
 import { useEffect } from 'react';
@@ -414,7 +414,7 @@ export function createMediaTailElement(
     container.setAttribute('data-omx-media-ids', itemIds.join(','));
   }
 
-  const triggerOpenWorkbench = async (tabId: string = MEDIA_VIEWER_TAB_ID, shouldCollapseConversation: boolean = false): Promise<boolean> => {
+  const triggerOpenWorkbench = async (tabId: string = MEDIA_VIEWER_TAB_ID): Promise<boolean> => {
     try {
       const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
       const wb = (win as any)?.__omnimuxWorkbench;
@@ -422,17 +422,7 @@ export function createMediaTailElement(
       const openFn = wb.openWorkbench || wb.open;
       if (typeof openFn !== 'function') return false;
 
-      const res = await openFn.call(wb, { tabId });
-      if (res !== false && shouldCollapseConversation) {
-        // Expand right sidebar to full width and collapse conversation column
-        wb.setConversationCollapsed?.(true);
-        wb.setFocus?.('gui');
-        try {
-          doc.documentElement?.setAttribute('data-omnimux-conversation-collapsed', 'true');
-        } catch {
-          // ignore
-        }
-      }
+      const res = await openFn.call(wb, { tabId, focus: 'split' });
       return res !== false;
     } catch (err) {
       console.warn('[MediaEnhancer] openWorkbench failed:', err);
@@ -454,10 +444,8 @@ export function createMediaTailElement(
       ...(item.filename ? { filename: item.filename } : {}),
     });
     store.setActiveId(media.id);
-    // Enter full canvas mode (2-column layout with middle conversation collapsed)
-    store.setLayoutMode('2col');
 
-    void triggerOpenWorkbench(MEDIA_VIEWER_TAB_ID, true);
+    void triggerOpenWorkbench(MEDIA_VIEWER_TAB_ID);
   };
 
   const buildCardElement = (item: DetectedMedia): HTMLElement => {
@@ -485,6 +473,15 @@ export function createMediaTailElement(
     card.addEventListener('click', (e) => {
       e.stopPropagation();
       openInSidebar(item);
+    });
+
+    card.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.target !== card) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        e.stopPropagation();
+        openInSidebar(item);
+      }
     });
 
     card.appendChild(canvasBtn);
@@ -522,6 +519,14 @@ export function createMediaTailElement(
     mainStage.addEventListener('click', (e) => {
       e.stopPropagation();
       openInSidebar(items[activeIndex]);
+    });
+    mainStage.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.target !== mainStage) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        e.stopPropagation();
+        openInSidebar(items[activeIndex]);
+      }
     });
     mainStage.appendChild(canvasBtn);
 
@@ -711,8 +716,8 @@ export function createMediaTailElement(
  * 1. Find all nodes belonging to this turn (including collapsed/hidden tool rows).
  * 2. Extract and deduplicate/normalize generated media.
  * 3. Locate the final assistant answer bubble in this turn.
- * 4. Mount the media tail card onto the bottom of the assistant bubble.
- * 5. Automatically trigger openWorkbench in right sidebar for the canonical asset.
+ * 4. Register media into Global Media Viewer Store (without stealing activeId)
+ *    and mount the media tail card onto the bottom of the assistant bubble.
  */
 export function enhanceTurnMedia(turnId: string, turnNodes: readonly HTMLElement[], doc: Document = document): boolean {
   if (!turnNodes || turnNodes.length === 0) return false;
@@ -761,10 +766,8 @@ export function enhanceTurnMedia(turnId: string, turnNodes: readonly HTMLElement
     return false;
   }
 
-  // 3. Register canonical media into Global Media Viewer Store
+  // 3. Register canonical media into Global Media Viewer Store (without overriding activeId)
   const store = getGlobalMediaViewerStore();
-  let firstAddedId = '';
-  let shouldAutoOpen = false;
   const activeSessionId = currentSessionId();
   const normalizedTurn = typeof turnId === 'string' && /^\d+$/.test(turnId.trim()) ? Number(turnId.trim()) : turnId;
 
@@ -785,41 +788,12 @@ export function enhanceTurnMedia(turnId: string, turnNodes: readonly HTMLElement
       ...(m.filename ? { filename: m.filename } : {}),
     });
     m.id = added.id;
-    if (!firstAddedId) firstAddedId = added.id;
-    const trackingKey = m.canonicalKey || m.url;
-    if (!hasAutoOpened(trackingKey)) {
-      shouldAutoOpen = true;
-      markAutoOpened(trackingKey);
-      markAutoOpened(m.url);
-    }
-  }
-
-  if (firstAddedId) {
-    store.setActiveId(firstAddedId);
   }
 
   // 4. Mount the media tail to the bottom of the target bubble (outside the collapsed process)
   const tail = createMediaTailElement(allMedia, doc, { turn: normalizedTurn });
   targetBubble.appendChild(tail);
   targetBubble.setAttribute(ENHANCED_ATTR, 'true');
-
-  // 5. Autonomous business logic: automatically trigger right sidebar open!
-  // 排他性门禁：当检测到当前 turn 属于视频分镜拆解或视频分析场景时，
-  // 必须把右侧工作台留给高优先级的「视频分析工作台」（.vbreakdown），
-  // 严格阻止底层媒体嗅探器强制抢占焦点，避免把分析工作台顶掉。
-  const isBreakdownScene = isBreakdownOrAnalysisTurn(turnNodes);
-  if (shouldAutoOpen && !isBreakdownScene) {
-    try {
-      const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
-      const wb = (win as any)?.__omnimuxWorkbench;
-      const openFn = wb?.openWorkbench || wb?.open;
-      if (typeof openFn === 'function') {
-        openFn.call(wb, { tabId: MEDIA_VIEWER_TAB_ID });
-      }
-    } catch (err) {
-      console.warn('[MediaEnhancer] Auto-open workbench failed:', err);
-    }
-  }
 
   return true;
 }
