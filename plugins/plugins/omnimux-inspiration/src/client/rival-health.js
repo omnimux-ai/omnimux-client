@@ -37,9 +37,12 @@ export function accountNeedsReimport(account) {
  * @param {string} platform
  * @returns {boolean}
  */
-export function browserOnlyPlatform(platform) {
+export function browserOnlyPlatform(platform, supportedPlatforms) {
   const slug = String(platform || '')
   if (slug === '') return false
+  if (Array.isArray(supportedPlatforms)) {
+    return PLUGIN_REFRESH_PLATFORMS.includes(slug) && !supportedPlatforms.includes(slug)
+  }
   return PLUGIN_REFRESH_PLATFORMS.includes(slug) && !CLOUD_RIVAL_PLATFORMS.includes(slug)
 }
 
@@ -55,11 +58,12 @@ export function browserOnlyPlatform(platform) {
  * The platform list comes from `constants.js`, the same list the Host refuses a
  * token against, so the row can never offer a button the Host answers with 400.
  * @param {Record<string, any> | null | undefined} account
+ * @param {string[] | null | undefined} [supportedPlatforms]
  * @returns {boolean}
  */
-export function browserRefreshAvailable(account) {
+export function browserRefreshAvailable(account, supportedPlatforms) {
   if (!account || account.error_code !== 'platform-unsupported') return false
-  return browserOnlyPlatform(account.platform)
+  return browserOnlyPlatform(account.platform, supportedPlatforms)
 }
 
 /** Translate known failure codes only; upstream text can contain credentials. */
@@ -83,6 +87,9 @@ export function rivalErrorKey(code) {
     case 'platform-unsupported': return 'rivalAccounts.error.platformUnsupported'
     case 'tool-missing':
     case 'tool-unavailable': return 'rivalAccounts.error.toolMissing'
+    case RIVAL_ERROR_CODES.SOCIAL_RUNTIME_UNAVAILABLE: return 'rivalAccounts.error.socialRuntimeUnavailable'
+    case RIVAL_ERROR_CODES.SOCIAL_NEEDS_AUTH: return 'rivalAccounts.error.socialNeedsAuth'
+    case RIVAL_ERROR_CODES.SOCIAL_RISK_BLOCKED: return 'rivalAccounts.error.socialRiskBlocked'
     case 'account-not-found': return 'rivalAccounts.error.accountMissing'
     default: return 'rivalAccounts.error.failed'
   }
@@ -170,6 +177,8 @@ export function poolTally(accounts, nowMs = Date.now()) {
  * @returns {{ left: number, total: number } | null}
  */
 export function poolQuota(status, configSummary) {
+  const source = status?.collection_source || configSummary?.collection_source
+  if (source === 'omnimux-social') return null
   const used = Number(status?.budget_used?.global_calls)
   const total = Number(status?.budget_limits?.cloud_calls_global_per_day)
     || Number(configSummary?.limits?.cloud_calls_global_per_day)

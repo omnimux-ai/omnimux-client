@@ -48,7 +48,7 @@ superseded_by: null
 |---|---|---|
 | **体检插件总数** | 13 个 | 当时纳入体检的插件 |
 | **已注册 Agent 工具总数** | 101 个 | 历史源码快照。各插件的工具状态以对应条目和实际注册为准。 |
-| **双面齐备标杆插件 (A+)** | 4 个 | `omnimux-workflow` (12 tools), `omnimux-social` (8 tools), `omnimux-market` (15 tools), `omnimux-avatar` (9 tools) |
+| **双面齐备标杆插件 (A+)** | 4 个 | `omnimux-workflow` (12 tools), `omnimux-social` (10 tools), `omnimux-market` (15 tools), `omnimux-avatar` (9 tools) |
 | **需补齐写操作工具插件 (B)** | 3 个 | `omnimux-assets`, `omnimux-products`, `omnimux-inspiration` |
 | **纯后端/纯中枢/纯视图插件** | 5 个 | `omnimux` (中枢 29 tools), `omnimux-video` (4 tools), `omnimux-video-preview` (2 tools), `omnimux-analytics` (0 tools), `omnimux-clip` (9 个注册工具，见下文剪辑限制) |
 
@@ -462,7 +462,7 @@ superseded_by: null
 
 - **功能域**：10 平台社媒账号矩阵（TikTok / X / YouTube / Instagram / Facebook / 抖音 / 小红书 / 快手 / 微信视频号 / B 站）、交互式浏览器登录自动导入与自动关窗、静态防关联一致性预检（`ConsistencyGuard`）、动态跨号风控与出口 IP 熔断（`RiskController`）、内容寻址暂存与四阶段/后台一键 CDP 安全发布（`PublishOrchestrator`）、10 平台浏览器账号内无外部 API 本地数据采集与趋势分析（`AnalyticsService`）、去壳 Sidecar 与 stdio MCP 隔离指纹浏览器运行态、代理/规则/扩展与 Team Server E2EE 协同。
 - **存储**：`$DSH_HOME/omnimux/social/`（Stage 1/2 独立隔离于 legacy 插件存储）。
-- **状态**：已实装 9 个受控运营工具（与 `/omnimux/social/*` 共享 `SocialDispatcher`）+ `omnimuxSocial` Cordis Seam + 动态托管 19 个 `mcp__omnimux-social-browser__fury_*` MCP 工具。
+- **状态**：已实装 10 个受控运营工具（与 `/omnimux/social/*` 共享 `SocialDispatcher`）+ `omnimuxSocial` Cordis Seam + 动态托管 19 个 `mcp__omnimux-social-browser__fury_*` MCP 工具。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
@@ -475,6 +475,7 @@ superseded_by: null
 | 创建 10 平台发布草稿（含 `visibility` / `headless` / `autoClose` / 可选 `async` 后台队列）、按 SHA-256 暂存媒体、执行四阶段或后台一键 `publish_now`、重试与存疑态人工核验 | 内容发布工作区 / `{GET,POST,DELETE} /omnimux/social/publish/*`（UI 提交默认异步返回 `202 Accepted`） | `social_publish_manage` | L1 | `Implemented` | 条件 (`confirm_publish`/`publish_now`/`resolve_uncertain`/`delete` 需 `confirm: true`) |
 | 查询跨号风控配额与 900s 出口熔断器、设置非受限非冷却阶段、触发 0/3→3/3 只读恢复探针或释放写锁 | 风控守卫工作区 / `GET /omnimux/social/risk/overview`、`POST /omnimux/social/risk/{stage,probe,clear-lock}` | `social_risk_manage` | L1 | `Implemented` | 条件 (`action=clear_lock` 需 `confirm: true`) |
 | 查询 10 平台本地采集分析看板/作品明细/每日粉丝快照，或触发无头隔离浏览器账号内采集同步（无外部 API，遵循熔断器） | 数据分析工作区 / `{GET,POST} /omnimux/social/analytics/*` | `social_analytics` | L1 | `Implemented` | 否 |
+| 探查目标采集支持平台并从隔离浏览器只读采集外部博主主页与近期作品或单帖详情（不污染本地账号分析存储） | 跨插件 `omnimuxSocial` Seam / `{GET,POST} /omnimux/social/data/*` | `social_data_collect` | L1 | `Implemented` | 否 |
 | 切换账号 `agent_usable` Owner 授权开关、自定义二进制路径与审计级风控强制覆盖 `manualOverride` | 界面 `agent_usable` 开关 / `POST /omnimux/social/runtime/paths` / `POST /omnimux/social/risk/override` | — | UI-Only | `UI-Only` | 强制 (`manualOverride` 需 Owner UI + `confirm: true` + 审计原因) |
 
 ## 4. 长效治理 SOP：新功能注册与全链路开发规范

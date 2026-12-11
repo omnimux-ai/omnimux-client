@@ -37,7 +37,7 @@ const platformLabel = (platform, t) => (platform === 'x' ? 'X' : t(`platform.${p
 export function RivalAccountColumn(props) {
   const {
     t, accounts, selection, allIds, onSelect, onReset, onRemove, onRefresh, onRetry, onPluginRefresh,
-    quotaLeft, refreshBusy = false, active = true,
+    quotaLeft, supportedPlatforms, refreshBusy = false, active = true,
   } = props
   const list = Array.isArray(accounts) ? accounts : []
   const ids = Array.isArray(allIds) ? allIds : list.map((account) => String(account?.id ?? ''))
@@ -106,6 +106,7 @@ export function RivalAccountColumn(props) {
    */
   const menuBrowserOnly = browserOnlyPlatform(
     list.find((entry) => String(entry?.id) === String(menu?.id))?.platform,
+    supportedPlatforms,
   )
 
   const openMore = (event, id) => {
@@ -196,6 +197,7 @@ export function RivalAccountColumn(props) {
                   onRetry={onRetry}
                   onPluginRefresh={onPluginRefresh}
                   quotaLeft={quotaLeft}
+                  supportedPlatforms={supportedPlatforms}
                   refreshBusy={refreshBusy}
                   onOpenProfile={(url) => openExternalUrl(url)}
                 />

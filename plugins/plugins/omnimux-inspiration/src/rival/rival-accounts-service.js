@@ -100,6 +100,24 @@ export function createRivalAccountsService(deps) {
   const now = typeof deps.now === 'function' ? deps.now : () => Date.now()
   const importUrl = typeof deps.importUrl === 'function' ? deps.importUrl : null
 
+  function canCollectPlatform(platform) {
+    return typeof remote?.supportsPlatform === 'function'
+      ? remote.supportsPlatform(platform)
+      : CLOUD_RIVAL_PLATFORMS.includes(platform)
+  }
+
+  function isLocalSocial() {
+    return typeof remote?.isLocalSocialActive === 'function' && remote.isLocalSocialActive()
+  }
+
+  function collectionSource() {
+    return typeof remote?.collectionSource === 'function' ? remote.collectionSource() : 'cloud'
+  }
+
+  function supportedPlatforms() {
+    return typeof remote?.supportedPlatforms === 'function' ? remote.supportedPlatforms() : [...CLOUD_RIVAL_PLATFORMS]
+  }
+
   /**
    * One refresh cycle: `user` (call 1), then `posts` (call 2), then local
    * marking and aggregation. No other cloud access exists on this path.
@@ -115,20 +133,25 @@ export function createRivalAccountsService(deps) {
    * @param {{ account: Record<string, any> }} input
    */
   async function runCycle({ account }) {
-    // 抖音/小红书可导入但云端没有采集能力：在 `user`/`posts` 任何远端调用之前
-    // 直接终态失败，`callsUsed: 0` 让调用方看到这条路径没有花采集额度。
-    if (!CLOUD_RIVAL_PLATFORMS.includes(account.platform)) {
+    // 抖音/小红书可导入但云端没有采集能力：仅在当前激活的采集通道也不支持该平台时
+    // 才直接终态失败，`callsUsed: 0` 让调用方看到这条路径没有花采集额度。
+    if (!canCollectPlatform(account.platform)) {
       throw new RivalRemoteError(
         RIVAL_ERROR_CODES.PLATFORM_UNSUPPORTED,
         '该平台暂不支持自动刷新（云端采集未接入）',
         { callsUsed: 0 },
       )
     }
-    const cycle = remote.createCycle({})
+    const cycle = remote.createCycle({ account })
     const value = rivalIdentityValue(account)
     let user
     try {
-      user = await cycle.fetchUser({ platform: account.platform, value })
+      user = await cycle.fetchUser({
+        platform: account.platform,
+        value,
+        handle: account.handle,
+        profileUrl: account.profile_url,
+      })
     } catch (err) {
       throw withCalls(err, cycle.calls())
     }
@@ -140,7 +163,12 @@ export function createRivalAccountsService(deps) {
     }
     let posts
     try {
-      posts = await cycle.fetchPosts({ platform: account.platform, value })
+      posts = await cycle.fetchPosts({
+        platform: account.platform,
+        value,
+        handle: account.handle,
+        profileUrl: account.profile_url,
+      })
     } catch (err) {
       throw withCalls(err, cycle.calls())
     }
@@ -248,7 +276,7 @@ export function createRivalAccountsService(deps) {
     if (existing) {
       const hasPosts = store.readPosts(existing.id).length > 0
       if (args.force === true && !hasPosts) {
-        if (!CLOUD_RIVAL_PLATFORMS.includes(existing.platform)) {
+        if (!canCollectPlatform(existing.platform)) {
           return { account: markUnsupported(existing), existing: true, is_duplicate: true, job: null }
         }
         const queued = scheduler.enqueue({ account_id: existing.id, mode: 'first' })
@@ -273,7 +301,7 @@ export function createRivalAccountsService(deps) {
     // the day's allowance is a cap on attempts, not on real traffic. The row is
     // parked in the same terminal state the failed cycle would have produced,
     // so the account list reads the same while the budget stays untouched.
-    if (!CLOUD_RIVAL_PLATFORMS.includes(identity.platform)) {
+    if (!canCollectPlatform(identity.platform)) {
       return { account: markUnsupported(account), existing: false, is_duplicate: false, job: null }
     }
     const queued = scheduler.enqueue({ account_id: account.id, mode: 'first' })
@@ -483,7 +511,7 @@ export function createRivalAccountsService(deps) {
     return {
       account_id: accountId,
       job: 'running',
-      cloud_calls_planned: LIMIT_CALLS_PER_ACCOUNT_CYCLE,
+      cloud_calls_planned: isLocalSocial() ? 0 : LIMIT_CALLS_PER_ACCOUNT_CYCLE,
       status: result.status,
     }
   }
@@ -519,6 +547,8 @@ export function createRivalAccountsService(deps) {
         posts_per_refresh: config.posts_per_refresh,
         limits: config.limits,
         poll_interval_ms: CLIENT_POLL_INTERVAL_MS,
+        collection_source: collectionSource(),
+        supported_platforms: supportedPlatforms(),
       },
     }
   }

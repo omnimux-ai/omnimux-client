@@ -75,7 +75,7 @@ function isProfileNotFoundError(err) {
  * and `ctx.tools` (`social_*` tools).
  */
 export function createSocialDispatcher(deps) {
-  const { driver, accountsStore, loginFlow, teamClient, configStore, riskController, publishOrchestrator, analyticsService, logger } = deps
+  const { driver, accountsStore, loginFlow, teamClient, configStore, riskController, publishOrchestrator, analyticsService, targetCollector, logger } = deps
 
   async function isDriverSidecarRunning() {
     if (typeof driver.isSidecarRunning === 'function') {
@@ -1205,6 +1205,41 @@ export function createSocialDispatcher(deps) {
     }
   }
 
+  function getDataCollectionCapabilities() {
+    if (!targetCollector) {
+      throw new SocialError('runtime-unavailable', 'TargetDataCollector is not configured')
+    }
+    return targetCollector.getCapabilities()
+  }
+
+  async function collectProfile(params = {}, _opts = {}) {
+    if (!targetCollector) {
+      throw new SocialError('runtime-unavailable', 'TargetDataCollector is not configured')
+    }
+    return targetCollector.collectProfile(params)
+  }
+
+  async function collectPost(params = {}, _opts = {}) {
+    if (!targetCollector) {
+      throw new SocialError('runtime-unavailable', 'TargetDataCollector is not configured')
+    }
+    return targetCollector.collectPost(params)
+  }
+
+  async function manageDataCollection(params = {}, opts = {}) {
+    const action = String(params.action || 'capabilities').trim()
+    switch (action) {
+      case 'capabilities':
+        return getDataCollectionCapabilities()
+      case 'collect_profile':
+        return collectProfile(params, opts)
+      case 'collect_post':
+        return collectPost(params, opts)
+      default:
+        throw new SocialError('invalid-input', `Unknown data collection action "${action}"`)
+    }
+  }
+
   return {
     getOverview,
     listAccounts,
@@ -1225,6 +1260,10 @@ export function createSocialDispatcher(deps) {
     listAnalyticsWorks,
     listAnalyticsSnapshots,
     manageAnalytics,
+    getDataCollectionCapabilities,
+    collectProfile,
+    collectPost,
+    manageDataCollection,
     configStore,
   }
 }

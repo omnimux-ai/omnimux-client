@@ -1023,6 +1023,7 @@ export function InspirationSection({ t, active }) {
             onRetry={rivalFeed.retryAccount}
             onPluginRefresh={requestBrowserUpdate}
             quotaLeft={rivalQuota?.left}
+            supportedPlatforms={rivalFeed.configSummary?.supported_platforms}
             refreshBusy={rivalFeed.refreshBusy}
             active={active !== false}
           />

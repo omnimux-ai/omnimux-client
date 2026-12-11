@@ -85,6 +85,8 @@ OMNIMUX_INSPIRATION_SOCIAL_FALLBACK=off
 
 ## 账号监控
 
+当同宿主存在就绪的 `omnimux-social` 插件（`omnimuxSocial` Cordis Seam，非 `production` 发布渠道）时，账号监控与单帖导入优先通过社媒运营插件的隔离浏览器只读采集接口获取 TikTok、X、YouTube、Instagram、抖音与小红书公开资料及作品，不消耗云端日额度；若 `omnimux-social` 未加载或不可用，则自动平滑回退到执行中枢 `omnimux_social_data` 与公开元数据解析。
+
 Host 启动时会恢复失去执行者的账号监控记录。仅手动刷新账号可从错误态重试，自动刷新账号按已有计划或退避后再采集。启动恢复本身不发起采集或扣除额度。[账号调度器](src/rival/rival-refresh.js)
 
 ## 验证边界

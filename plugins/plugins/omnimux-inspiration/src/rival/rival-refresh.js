@@ -58,6 +58,16 @@ export function createRivalRefreshScheduler(deps) {
   const onError = typeof deps.onError === 'function' ? deps.onError : () => {}
   const runCycle = typeof deps.runCycle === 'function' ? deps.runCycle : null
 
+  function canCollectPlatform(platform) {
+    return typeof remote?.supportsPlatform === 'function'
+      ? remote.supportsPlatform(platform)
+      : CLOUD_RIVAL_PLATFORMS.includes(platform)
+  }
+
+  function isLocalSocial() {
+    return typeof remote?.isLocalSocialActive === 'function' && remote.isLocalSocialActive()
+  }
+
   /** @type {string[]} */
   const queue = []
   /** @type {Set<string>} */
@@ -214,7 +224,7 @@ export function createRivalRefreshScheduler(deps) {
     // before its first call: the reservation is charged even though nothing was
     // fetched, so a handful of clicks could spend the shared daily allowance and
     // park the accounts that *can* be collected.
-    if (!CLOUD_RIVAL_PLATFORMS.includes(account.platform)) {
+    if (!canCollectPlatform(account.platform)) {
       return {
         queued: false,
         status: 'unsupported',
@@ -222,22 +232,27 @@ export function createRivalRefreshScheduler(deps) {
         account_id: accountId,
       }
     }
+    const localSocial = isLocalSocial()
     const budgetRequest = { accountId, scope: allowBudgetOverrun ? 'manual' : 'cycle', allowBudgetOverrun }
-    const budgetProbe = store.canReserve(budgetRequest)
-    if (!budgetProbe.allowed) {
-      const reason = budgetProbe.reason || BUDGET_REASONS.GLOBAL_DAILY_CAP
-      parkForBudget(accountId, reason)
-      return { queued: false, status: 'budget', reason_key: RIVAL_LOCALE_KEYS.SKIP_BUDGET, account_id: accountId }
+    if (!localSocial) {
+      const budgetProbe = store.canReserve(budgetRequest)
+      if (!budgetProbe.allowed) {
+        const reason = budgetProbe.reason || BUDGET_REASONS.GLOBAL_DAILY_CAP
+        parkForBudget(accountId, reason)
+        return { queued: false, status: 'budget', reason_key: RIVAL_LOCALE_KEYS.SKIP_BUDGET, account_id: accountId }
+      }
     }
     const cooldown = checkManualCooldown(accountId, mode, request.scope)
     if (!cooldown.allowed) {
       return { queued: false, status: 'cooldown', reason_key: cooldown.reason_key, account_id: accountId }
     }
-    const decision = store.reserve(budgetRequest)
-    if (!decision.allowed) {
-      const reason = decision.reason || BUDGET_REASONS.GLOBAL_DAILY_CAP
-      parkForBudget(accountId, reason)
-      return { queued: false, status: 'budget', reason_key: RIVAL_LOCALE_KEYS.SKIP_BUDGET, account_id: accountId }
+    if (!localSocial) {
+      const decision = store.reserve(budgetRequest)
+      if (!decision.allowed) {
+        const reason = decision.reason || BUDGET_REASONS.GLOBAL_DAILY_CAP
+        parkForBudget(accountId, reason)
+        return { queued: false, status: 'budget', reason_key: RIVAL_LOCALE_KEYS.SKIP_BUDGET, account_id: accountId }
+      }
     }
     queued.add(accountId)
     queue.push(accountId)
@@ -397,7 +412,8 @@ export function createRivalRefreshScheduler(deps) {
     // 平台在云端没有采集能力是能力缺失，不是瞬时故障：与身份未验证同等终态，
     // 不进 backoff，否则每分钟的 tick 会对一个永远失败的能力做重试风暴。
     const platformUnsupported = code === RIVAL_ERROR_CODES.PLATFORM_UNSUPPORTED
-    const terminal = identityUnverified || platformUnsupported
+    const authRequired = code === RIVAL_ERROR_CODES.SOCIAL_NEEDS_AUTH
+    const terminal = identityUnverified || platformUnsupported || authRequired
     const exhausted = failures > BACKOFF_MINUTES.length
     if (terminal || exhausted) {
       store.updateAccount(accountId, {
@@ -436,6 +452,18 @@ export function createRivalRefreshScheduler(deps) {
     // reading the parked state and never queue the account again. Idempotent, and
     // no-op once the day's releases have happened.
     if (typeof store.releaseDailyCapPauses === 'function') store.releaseDailyCapPauses()
+    if (isLocalSocial()) {
+      for (const row of store.listAccounts()) {
+        if (row.refresh_state === 'paused') {
+          store.updateAccount(row.id, {
+            refresh_state: 'idle',
+            error_code: null,
+            error_message: null,
+            next_auto_refresh_at: Number(row.refresh_interval_hours) > 0 ? new Date(at).toISOString() : null,
+          })
+        }
+      }
+    }
     const accounts = store.listAccounts()
     /** @type {string[]} */
     const due = []
@@ -446,12 +474,10 @@ export function createRivalRefreshScheduler(deps) {
       // pass above, so a row still reading `paused` is a row that is still
       // parked.
       if (account.refresh_state === 'error' || account.refresh_state === 'paused') continue
-      // A platform the cloud cannot collect never enters the automatic queue: the
+      // A platform without an active collector never enters the automatic queue: the
       // cycle would throw `platform-unsupported` before its first call and park
-      // the row back in `error`, spending two reservations to learn nothing. The
-      // account's own interval is left as the user set it — the refusal lives
-      // here, at the one place that decides what to queue.
-      if (!CLOUD_RIVAL_PLATFORMS.includes(account.platform)) continue
+      // the row back in `error`. The account's own interval is left as the user set it.
+      if (!canCollectPlatform(account.platform)) continue
       if (queued.has(account.id) || inFlight.has(account.id)) continue
       if (!store.isRefreshDue(account, at)) continue
       due.push(account.id)
@@ -466,7 +492,7 @@ export function createRivalRefreshScheduler(deps) {
     for (const account of store.listAccounts()) {
       if (account.refresh_state !== 'queued' && account.refresh_state !== 'running') continue
       if (queued.has(account.id) || inFlight.has(account.id)) continue
-      const hasCollector = CLOUD_RIVAL_PLATFORMS.includes(account.platform)
+      const hasCollector = canCollectPlatform(account.platform)
       const auto = hasCollector && account.refresh_interval_hours > 0
       const previousDue = Date.parse(account.next_auto_refresh_at ?? '')
       // The old cycle may have already made a cloud call. Keep its reservation
@@ -538,6 +564,8 @@ export function createRivalRefreshScheduler(deps) {
       budget_limits: { ...limits },
       next_auto_at: nextTimes.length > 0 ? new Date(Math.min(...nextTimes)).toISOString() : null,
       per_account_paused: [...pausedAccounts.entries()].map(([id, reason]) => ({ id, reason })),
+      collection_source: typeof remote?.collectionSource === 'function' ? remote.collectionSource() : 'cloud',
+      supported_platforms: typeof remote?.supportedPlatforms === 'function' ? remote.supportedPlatforms() : [...CLOUD_RIVAL_PLATFORMS],
     }
   }
 

@@ -27,12 +27,13 @@ const SKELETON_COUNT = 10
  *   onRetryFetch?: () => void,
  *   onBrowseTrend?: () => void,
  *   onBrowserUpdate?: (id: string) => Promise<boolean> | boolean,
+ *   supportedPlatforms?: string[] | null,
  * }} props
  */
 export function RivalFeedGrid(props) {
   const {
     t, cards, loading, emptyKind, fetchPhase, onResetFilters, onImport,
-    onRetryFetch, onBrowseTrend, refreshBusy = false, onBrowserUpdate,
+    onRetryFetch, onBrowseTrend, refreshBusy = false, onBrowserUpdate, supportedPlatforms,
   } = props
 
   if (loading && (cards.length === 0) && emptyKind !== 'no-accounts') {
@@ -114,7 +115,7 @@ export function RivalFeedGrid(props) {
       const description = `${accountName}：${[failures, reason].filter(Boolean).join('。')}`
       // 「重试」对能力缺口是空动作：云端没有该平台的采集器，再排一次必然同样
       // 失败。这时空态只给真正能采到内容的那条通道（Issue #3839）。
-      const browserOnly = browserRefreshAvailable(phase.account)
+      const browserOnly = browserRefreshAvailable(phase.account, supportedPlatforms)
       return (
         <EmptyState
           icon={EMPTY_ICON_WORKS}

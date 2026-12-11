@@ -55,10 +55,11 @@ const ICON_WARNING = (
  *   onRetry?: (id: string) => void,
  *   onPluginRefresh?: (id: string) => void,
  *   quotaLeft?: number,
+ *   supportedPlatforms?: string[] | null,
  *   refreshBusy?: boolean,
  * }} props
  */
-export function AccountFilterRow({ row, t, selected = false, onSelect, onMore, onOpenProfile, onRetry, onPluginRefresh, quotaLeft, refreshBusy, menuOpen = false }) {
+export function AccountFilterRow({ row, t, selected = false, onSelect, onMore, onOpenProfile, onRetry, onPluginRefresh, quotaLeft, supportedPlatforms, refreshBusy, menuOpen = false }) {
   const profileUrlSafe = isSafeExternalUrl(row.profileUrl)
   const health = accountHealth(row)
   const cooling = health === 'cooling' ? coolingMinutesLeft(row) : null
@@ -168,7 +169,7 @@ export function AccountFilterRow({ row, t, selected = false, onSelect, onMore, o
           </span>
         ) : null}
         {health === 'stopped' ? (
-          browserRefreshAvailable(row) ? (
+          browserRefreshAvailable(row, supportedPlatforms) ? (
             // 小红书等「云端没有采集能力」的平台：终态原因不是故障，是能力缺口，
             // 再点一次云端刷新必然同样失败。行内只给真正能采到笔记的那条通道。
             <Button

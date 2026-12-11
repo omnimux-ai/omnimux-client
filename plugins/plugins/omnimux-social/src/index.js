@@ -4,6 +4,7 @@ import { createAccountsStore } from './accounts/store.js'
 import { createAnalyticsCollectorRegistry } from './analytics/collectors/registry.js'
 import { createAnalyticsService } from './analytics/service.js'
 import { createAnalyticsStore } from './analytics/store.js'
+import { createTargetDataCollector } from './analytics/target-collector.js'
 import { PLUGIN_ID, PUBLISH_VISIBILITIES, SOCIAL_TOOL_NAMES, SUPPORTED_PLATFORMS } from './constants.js'
 import { createSocialDispatcher } from './dispatcher.js'
 import { createConfigStore } from './engine/config-store.js'
@@ -27,7 +28,7 @@ export const name = PLUGIN_ID
 export const inject = ['tools']
 export { SOCIAL_TOOL_NAMES }
 
-const SOCIAL_SYSTEM_PROMPT = `Workspace includes OmniMux Social Ops (omnimux-social) for managing multi-platform social accounts, static anti-association checks, dynamic risk controls, browser-safe publishing, 10-platform local in-browser analytics collection (social_analytics), and isolated fingerprint browser runtimes (mcp__omnimux-social-browser__fury_*). Use social_* tools for accounts, consistency checks, staged publishing workflows, local browser analytics/sync, risk queries/recovery probes, browser runtime/proxy/extension control, and encrypted team sync; never request or modify agent_usable or manualOverride (UI owner only), never blindly retry uncertain publish tasks, and never expose secrets.`
+const SOCIAL_SYSTEM_PROMPT = `Workspace includes OmniMux Social Ops (omnimux-social) for managing multi-platform social accounts, static anti-association checks, dynamic risk controls, browser-safe publishing, 10-platform local in-browser analytics collection (social_analytics), read-only external target profile/post collection (social_data_collect), and isolated fingerprint browser runtimes (mcp__omnimux-social-browser__fury_*). Use social_* tools for accounts, consistency checks, staged publishing workflows, local browser analytics/sync, read-only target profile/post collection, risk queries/recovery probes, browser runtime/proxy/extension control, and encrypted team sync; never request or modify agent_usable or manualOverride (UI owner only), never blindly retry uncertain publish tasks, and never expose secrets.`
 
 function objectParams(fields) {
   const properties = {}
@@ -169,6 +170,13 @@ export function apply(ctx, config = {}) {
     collectors: analyticsCollectors,
     logger: ctx.logger,
   })
+  const targetCollector = config.targetCollector ?? createTargetDataCollector({
+    accountsStore,
+    driver,
+    riskController,
+    collectors: analyticsCollectors,
+    logger: ctx.logger,
+  })
   const mediaStore = config.mediaStore ?? createMediaStore({ paths })
   const publishRecordsStore = config.publishRecordsStore ?? createPublishRecordsStore({ paths })
   const publishOrchestrator = createPublishOrchestrator({
@@ -189,6 +197,7 @@ export function apply(ctx, config = {}) {
     riskController,
     publishOrchestrator,
     analyticsService,
+    targetCollector,
     logger: ctx.logger,
   })
 
@@ -201,6 +210,9 @@ export function apply(ctx, config = {}) {
       managePublish: (args = {}) => dispatcher.managePublish(args, { caller: 'agent' }),
       getAnalyticsDashboard: (query = {}) => dispatcher.getAnalyticsDashboard(query),
       syncAnalytics: (args = {}) => dispatcher.syncAnalytics(args, { caller: 'agent' }),
+      getDataCollectionCapabilities: () => dispatcher.getDataCollectionCapabilities(),
+      collectProfile: (args = {}) => dispatcher.collectProfile(args, { caller: 'agent' }),
+      collectPost: (args = {}) => dispatcher.collectPost(args, { caller: 'agent' }),
     }))
   }
 
@@ -652,6 +664,65 @@ export function apply(ctx, config = {}) {
     execute: (args) => safeTool((a) => dispatcher.manageAnalytics(a, { caller: 'agent' }), args),
   })
 
+  ctx.tools.register({
+    name: 'social_data_collect',
+    description: 'Collect public external social profile metadata/recent works or single-post details through isolated in-browser CDP (read-only; never mutates local analytics store).',
+    parameters: objectParams({
+      action: {
+        type: 'string',
+        required: true,
+        enum: ['capabilities', 'collect_profile', 'collect_post'],
+        description: 'Target data collection action',
+      },
+      platform: {
+        type: 'string',
+        description: 'Target social platform (tiktok, x, youtube, instagram, douyin, xhs)',
+      },
+      handle: {
+        type: 'string',
+        description: 'Target creator handle for collect_profile',
+      },
+      externalId: {
+        type: 'string',
+        description: 'Target creator external ID for collect_profile',
+      },
+      profileUrl: {
+        type: 'string',
+        description: 'Target creator profile URL for collect_profile',
+      },
+      url: {
+        type: 'string',
+        description: 'Target post/video URL for collect_post',
+      },
+      accountId: {
+        type: 'string',
+        description: 'Optional managed account ID to use as the browser carrier',
+      },
+      limit: {
+        type: 'number',
+        description: 'Maximum recent posts returned by collect_profile (1-100)',
+      },
+      maxScrolls: {
+        type: 'number',
+        description: 'Scroll pagination budget for in-browser collection (0-8)',
+      },
+      headless: {
+        type: 'boolean',
+        description: 'Run isolated browser in background mode (default true)',
+      },
+      autoClose: {
+        type: 'boolean',
+        description: 'Close cold-started browser container after collection completes (default true)',
+      },
+      allowAnonymousProfile: {
+        type: 'boolean',
+        description: 'Allow using dedicated omnimux-data-collector browser profile when no logged-in account is available (default true)',
+      },
+    }),
+    output: jsonOut,
+    execute: (args) => safeTool((a) => dispatcher.manageDataCollection(a, { caller: 'agent' }), args),
+  })
+
   return {
     paths,
     configStore,
@@ -666,6 +737,7 @@ export function apply(ctx, config = {}) {
     riskController,
     analyticsStore,
     analyticsService,
+    targetCollector,
     mediaStore,
     publishRecordsStore,
     publishOrchestrator,

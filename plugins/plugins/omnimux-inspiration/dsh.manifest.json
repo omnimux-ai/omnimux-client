@@ -69,7 +69,8 @@
       "reader",
       "headlessSkill",
       "hubEvents",
-      "inspirationCatalog"
+      "inspirationCatalog",
+      "omnimuxSocial"
     ],
     "slots": [
       {

@@ -88,6 +88,13 @@
         "category": "analytics",
         "isWriteOperation": false,
         "requiresAuth": false
+      },
+      {
+        "name": "social_data_collect",
+        "summary": "通过隔离浏览器从外部社媒主页或单帖链接只读采集博主资料与作品详情（不污染本地账号分析存储）",
+        "category": "analytics",
+        "isWriteOperation": false,
+        "requiresAuth": false
       }
     ],
     "mcpServers": [
@@ -102,7 +109,7 @@
     "seamsProvided": [
       {
         "name": "omnimuxSocial",
-        "interfaceDoc": "ctx.get('omnimuxSocial').listAccounts() / .checkConsistency() / .getRiskOverview() / .listPublishRecords() / .managePublish() / .getAnalyticsDashboard() / .syncAnalytics()"
+        "interfaceDoc": "ctx.get('omnimuxSocial').listAccounts() / .checkConsistency() / .getRiskOverview() / .listPublishRecords() / .managePublish() / .getAnalyticsDashboard() / .syncAnalytics() / .getDataCollectionCapabilities() / .collectProfile() / .collectPost()"
       }
     ],
     "seamsConsumed": [],
