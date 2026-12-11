@@ -241,4 +241,48 @@ describe('Surface follow · 宿主挂载', () => {
     )
     assert.equal(passed, 1)
   })
+
+  it('右栏已展开时生图工具自动跟随切至图像生成，右栏收起时不弹出；文件预览工具不触发跟随', async () => {
+    for (const toolName of ['omnimux_image_submit', 'image_generate', 'image_edit']) {
+      const openDecision = decideSurfaceFollow({
+        follow: { enabled: true, followedTabIds: new Set() },
+        toolName,
+        turn: 1,
+        sessionId: 's1',
+        activeTabId: 'omnimux-workflow:canvas',
+        panelOpen: true,
+      })
+      assert.deepEqual(openDecision, { action: 'switch', tabId: 'omnimux:media-viewer' }, `${toolName} 在右栏展开时必须自动跟随`)
+
+      const collapsedDecision = decideSurfaceFollow({
+        follow: { enabled: true, followedTabIds: new Set() },
+        toolName,
+        turn: 1,
+        sessionId: 's1',
+        activeTabId: 'omnimux-workflow:canvas',
+        panelOpen: false,
+      })
+      assert.deepEqual(collapsedDecision, { action: 'skip', code: 'panel-collapsed' }, `${toolName} 在右栏收起时不得弹出`)
+
+      const h = harness({ surface: { panelOpen: true, tabId: 'omnimux-workflow:canvas' } })
+      await h.run(toolName, 3)
+      assert.equal(h.rpcCalls.length, 1)
+      assert.equal(h.rpcCalls[0].tabId, 'omnimux:media-viewer')
+      assert.equal(h.rpcCalls[0].auto, true)
+    }
+
+    for (const previewTool of ['display_file', 'read_image']) {
+      for (const panelOpen of [true, false]) {
+        const decision = decideSurfaceFollow({
+          follow: { enabled: true, followedTabIds: new Set() },
+          toolName: previewTool,
+          turn: 1,
+          sessionId: 's1',
+          activeTabId: 'omnimux-workflow:canvas',
+          panelOpen,
+        })
+        assert.deepEqual(decision, { action: 'skip', code: 'not-a-surface-tool' }, `${previewTool} 不属于自动跟随工作面`)
+      }
+    }
+  })
 })

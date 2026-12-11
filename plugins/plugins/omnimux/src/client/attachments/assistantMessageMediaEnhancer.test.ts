@@ -197,22 +197,44 @@ test('assistantMessageMediaEnhancer: enhanceTurnMedia deduplicates image_generat
   const doc = dom.window.document;
   const turnNodes = Array.from(doc.querySelectorAll<HTMLElement>('[data-chat-turn="88"]'));
 
-  let openedTabId = '';
+  const openCalls: any[] = [];
+  const collapseCalls: boolean[] = [];
+  const focusCalls: string[] = [];
   (dom.window as any).__omnimuxWorkbench = {
     openWorkbench: async (opts: any) => {
-      openedTabId = opts?.tabId;
+      openCalls.push(opts);
       return true;
     },
     open: async (opts: any) => {
-      openedTabId = opts?.tabId;
+      openCalls.push(opts);
       return true;
     },
+    setConversationCollapsed: (val: boolean) => {
+      collapseCalls.push(val);
+    },
+    setFocus: (mode: string) => {
+      focusCalls.push(mode);
+    },
   };
+
+  const store = getGlobalMediaViewerStore();
+  store.setLayoutMode('3col');
+  const existing = store.addMedia({
+    url: 'http://example.com/existing-selection.png',
+    type: 'image',
+    title: 'Existing Selection',
+    sessionId: 'default',
+  });
+  store.setActiveId(existing.id);
 
   const enhanced = enhanceTurnMedia('88', turnNodes, doc);
   assert.equal(enhanced, true);
 
-  // 1. Verify answer bubble contains EXACTLY ONE preview card (NOT TWO!)
+  // 1. Verify DOM media detection never auto-opens workbench and never steals activeId
+  assert.equal(openCalls.length, 0, 'enhanceTurnMedia must NOT auto-open media viewer');
+  assert.equal(store.getSnapshot().activeId, existing.id, 'Background scan must preserve existing activeId');
+
+  // 2. Verify answer bubble contains EXACTLY ONE preview card (NOT TWO!)
   const answerBubble = doc.querySelector('.bubble')!;
   const tail = answerBubble.querySelector('.omx-chat-media-tail');
   assert.ok(tail, 'Media tail must be mounted inside answer bubble');
@@ -220,26 +242,25 @@ test('assistantMessageMediaEnhancer: enhanceTurnMedia deduplicates image_generat
   const cards = tail.querySelectorAll('.omx-chat-media-tail__card');
   assert.equal(cards.length, 1, 'Must contain exactly 1 card, NOT two duplicate results!');
 
-  // 2. Verify the card uses the persistent URL, not the data URL
+  // 3. Verify the card uses the persistent URL, not the data URL
   const mountedImg = cards[0].querySelector('img')!;
   assert.equal(mountedImg.getAttribute('src'), persistentUrl);
 
-  // 3. Verify old action bar removed, and new canvas pill button present
+  // 4. Verify old action bar removed, and new canvas pill button present
   assert.equal(cards[0].querySelector('.omx-chat-media-tail__actions'), null, 'Old bottom actions bar must be removed');
   const canvasBtn = cards[0].querySelector('.omx-chat-media-tail__canvas-btn');
   assert.ok(canvasBtn, 'Pill canvas button must exist on card');
   assert.match(canvasBtn.textContent || '', /画布/, 'Canvas button must display "画布"');
 
-  // 4. Verify clicking the canvas button switches to 2col canvas mode and collapses conversation
-  const store = getGlobalMediaViewerStore();
+  // 5. Verify clicking the canvas button opens in split mode without collapsing conversation or forcing 2col
   (canvasBtn as HTMLElement).click();
   await new Promise((r) => setTimeout(r, 10));
-  assert.equal(store.getSnapshot().layoutMode, '2col', 'Must enter 2col canvas layout mode');
-  assert.equal(doc.documentElement.getAttribute('data-omnimux-conversation-collapsed'), 'true', 'Must collapse middle conversation column');
-
-  // 5. Verify right sidebar auto-open triggered
-  assert.equal(openedTabId, 'omnimux:media-viewer');
-  assert.equal(hasAutoOpened(`file:${filename.toLowerCase()}`), true);
+  assert.deepEqual(openCalls, [{ tabId: 'omnimux:media-viewer', focus: 'split' }]);
+  assert.equal(store.getSnapshot().activeId, cards[0].getAttribute('data-omx-media-id'));
+  assert.equal(store.getSnapshot().layoutMode, '3col', 'Must NOT force 2col layoutMode');
+  assert.equal(doc.documentElement.hasAttribute('data-omnimux-conversation-collapsed'), false, 'Must NOT collapse middle conversation column');
+  assert.deepEqual(collapseCalls, [], 'Must NOT call setConversationCollapsed');
+  assert.deepEqual(focusCalls, [], 'Must NOT call setFocus(gui)');
 
   // 6. Idempotent: second call returns false
   const secondCall = enhanceTurnMedia('88', turnNodes, doc);
@@ -532,5 +553,134 @@ test('assistantMessageMediaEnhancer: stamps turn/source/canonicalKey in store an
   assert.equal(stored.source, 'chat');
   assert.equal(stored.filename, 'shot-12.png');
   assert.equal(stored.canonicalKey, 'file:shot-12.png');
+});
+
+test('assistantMessageMediaEnhancer: property invariant across media counts, types, sources, and triggers (never auto-opens; clicks open split without collapse)', async () => {
+  const store = getGlobalMediaViewerStore();
+  const sources = ['display_file', 'read_image', 'image_generate', 'markdown'] as const;
+  const triggers = ['card-click', 'canvas-pill', 'keyboard-enter'] as const;
+  let seq = 0;
+
+  for (const mediaCount of [1, 2, 4]) {
+    for (const mediaType of ['image', 'video'] as const) {
+      for (const sourceKind of sources) {
+        if (mediaType === 'video' && sourceKind === 'read_image') continue;
+        for (const preserveExisting of [true, false]) {
+          seq += 1;
+          resetAutoOpenedForTests();
+          store.setLayoutMode('3col');
+          let expectedPreservedId: string | null = null;
+          if (preserveExisting) {
+            const pre = store.addMedia({
+              url: `https://cdn.example.com/pre-existing-${seq}.png`,
+              type: 'image',
+              title: `pre-${seq}`,
+              sessionId: 'default',
+            });
+            store.setActiveId(pre.id);
+            expectedPreservedId = pre.id;
+          }
+
+          const mediaMarkup = Array.from({ length: mediaCount }, (_, idx) => {
+            const ext = mediaType === 'video' ? 'mp4' : 'png';
+            const src = `https://cdn.example.com/prop-${seq}-${idx}.${ext}`;
+            const tag = mediaType === 'video'
+              ? `<video src="${src}" title="item-${seq}-${idx}"></video>`
+              : `<img src="${src}" alt="item-${seq}-${idx}" />`;
+            if (sourceKind === 'markdown') return tag;
+            if (sourceKind === 'display_file' || sourceKind === 'read_image') {
+              return `<div class="dshview-card" data-tool="${sourceKind}">${tag}</div>`;
+            }
+            return `<div class="toolview_card" data-tool="image_generate">${tag}</div>`;
+          }).join('');
+
+          const dom = new JSDOM(`
+            <!DOCTYPE html>
+            <html>
+              <body>
+                <div class="flowItem" data-chat-turn="${seq}" data-chat-flow-kind="tool" data-turn-process-hidden hidden>
+                  ${mediaMarkup}
+                </div>
+                <div class="flowItem" data-chat-turn="${seq}" data-chat-flow-kind="assistant-step">
+                  <div class="bubble"><p>Turn ${seq} completed</p></div>
+                </div>
+              </body>
+            </html>
+          `);
+          const doc = dom.window.document;
+          const openCalls: any[] = [];
+          const collapseCalls: boolean[] = [];
+          const focusCalls: string[] = [];
+          (dom.window as any).__omnimuxWorkbench = {
+            openWorkbench: async (opts: any) => {
+              openCalls.push(opts);
+              return true;
+            },
+            open: async (opts: any) => {
+              openCalls.push(opts);
+              return true;
+            },
+            setConversationCollapsed: (val: boolean) => {
+              collapseCalls.push(val);
+            },
+            setFocus: (mode: string) => {
+              focusCalls.push(mode);
+            },
+          };
+
+          const turnNodes = Array.from(doc.querySelectorAll<HTMLElement>(`[data-chat-turn="${seq}"]`));
+          const enhanced = enhanceTurnMedia(String(seq), turnNodes, doc);
+          assert.equal(enhanced, true, `Turn ${seq} must mount media tail`);
+          assert.equal(openCalls.length, 0, `Turn ${seq} (${sourceKind}/${mediaType}) must never auto-open workbench`);
+          if (expectedPreservedId) {
+            assert.equal(store.getSnapshot().activeId, expectedPreservedId, `Turn ${seq} must not hijack activeId`);
+          }
+
+          const tail = doc.querySelector('.omx-chat-media-tail')!;
+          assert.ok(tail, 'Media tail must exist');
+
+          const triggerMode = triggers[seq % triggers.length];
+          if (mediaCount === 1) {
+            const card = tail.querySelector('.omx-chat-media-tail__card') as HTMLElement;
+            const pill = tail.querySelector('.omx-chat-media-tail__canvas-btn') as HTMLElement;
+            if (triggerMode === 'canvas-pill') {
+              pill.click();
+            } else if (triggerMode === 'keyboard-enter') {
+              card.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            } else {
+              card.click();
+            }
+          } else {
+            const mainStage = tail.querySelector('.omx-chat-media-tail__main') as HTMLElement;
+            const pill = mainStage.querySelector('.omx-chat-media-tail__canvas-btn') as HTMLElement;
+            const thumbs = tail.querySelectorAll<HTMLElement>('.omx-chat-media-tail__thumb');
+            // Select second item before clicking when multi-item
+            thumbs[1].click();
+            if (triggerMode === 'canvas-pill') {
+              pill.click();
+            } else if (triggerMode === 'keyboard-enter') {
+              mainStage.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            } else {
+              mainStage.click();
+            }
+          }
+
+          await new Promise((r) => setTimeout(r, 0));
+          assert.deepEqual(
+            openCalls,
+            [{ tabId: 'omnimux:media-viewer', focus: 'split' }],
+            `Turn ${seq} (${triggerMode}) must open media-viewer in split focus`,
+          );
+          assert.equal(doc.documentElement.hasAttribute('data-omnimux-conversation-collapsed'), false);
+          assert.deepEqual(collapseCalls, []);
+          assert.deepEqual(focusCalls, []);
+          assert.notEqual(store.getSnapshot().layoutMode, '2col');
+          const expectedFilename = `prop-${seq}-${mediaCount > 1 ? 1 : 0}.${mediaType === 'video' ? 'mp4' : 'png'}`;
+          const activeItem = store.getSnapshot().mediaList.find((m: any) => m.id === store.getSnapshot().activeId);
+          assert.equal(activeItem?.filename, expectedFilename, 'Clicked item must become active in store');
+        }
+      }
+    }
+  }
 });
 

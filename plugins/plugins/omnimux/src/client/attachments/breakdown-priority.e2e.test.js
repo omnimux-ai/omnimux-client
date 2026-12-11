@@ -56,9 +56,9 @@ test('E2E: Video breakdown priority and exclusivity gate', async (t) => {
     );
   });
 
-  await t.test('AC-2: Normal media generation outside breakdown still triggers auto-open', () => {
+  await t.test('AC-2: Normal media generation outside breakdown stays silent until user clicks preview card (opens in split focus)', async () => {
     resetAutoOpenedForTests();
-    let autoOpenedTabId = null;
+    const openCalls = [];
 
     const dom = new JSDOM(`
       <!DOCTYPE html>
@@ -78,8 +78,8 @@ test('E2E: Video breakdown priority and exclusivity gate', async (t) => {
     const doc = dom.window.document;
     const win = dom.window;
     win.__omnimuxWorkbench = {
-      openWorkbench: ({ tabId }) => {
-        autoOpenedTabId = tabId;
+      openWorkbench: (opts) => {
+        openCalls.push(opts);
         return true;
       },
     };
@@ -90,10 +90,17 @@ test('E2E: Video breakdown priority and exclusivity gate', async (t) => {
     const enhanced = enhanceTurnMedia('normal-gen-turn', turnNodes, doc);
     assert.equal(enhanced, true);
     assert.equal(
-      autoOpenedTabId,
-      'omnimux:media-viewer',
-      'Normal generation must still trigger media viewer auto-open'
+      openCalls.length,
+      0,
+      'Normal DOM media detection must NOT auto-open right sidebar'
     );
+
+    const card = doc.querySelector('.omx-chat-media-tail__card');
+    assert.ok(card, 'Preview card must be mounted for manual click');
+    card.click();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(openCalls, [{ tabId: 'omnimux:media-viewer', focus: 'split' }]);
+    assert.equal(doc.documentElement.hasAttribute('data-omnimux-conversation-collapsed'), false);
   });
 
   await t.test('AC-3: MediaViewerTab video element does not autoPlay', () => {
