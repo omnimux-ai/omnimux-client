@@ -386,4 +386,34 @@ describe('useRivalFeed scoped refresh and safe feedback (#3374)', () => {
       assert.equal(m.feed.error, 'rivalAccounts.error.failed')
     } finally { await m.unmount() }
   })
+
+  it('clears the queued refresh notice once background polling completes in idle or error state', async () => {
+    for (const terminalState of ['idle', 'error']) {
+      let phase = 'error'
+      let posts = 0
+      const m = await mount({
+        fetchRivalAccounts: async () => okAccounts([{
+          ...accounts[0],
+          refresh_state: phase,
+          post_count: posts,
+          error_code: phase === 'error' ? 'social-needs-auth' : null,
+        }], 10),
+        fetchRivalFeed: async () => okFeed(),
+        refreshRivalAccount: async () => {
+          phase = 'running'
+          return { ok: true, body: { data: { queued: true } } }
+        },
+      })
+      try {
+        await act(async () => { await m.feed.retryAccount('a') })
+        assert.equal(m.feed.refreshNotice?.key, 'rivalAccounts.refresh.queued')
+        await act(async () => {
+          phase = terminalState
+          posts = terminalState === 'idle' ? 3 : 0
+          await sleep(40)
+        })
+        assert.equal(m.feed.refreshNotice, null, `queued banner must clear after polling ends in ${terminalState}`)
+      } finally { await m.unmount() }
+    }
+  })
 })

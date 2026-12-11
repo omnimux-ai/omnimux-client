@@ -2,10 +2,10 @@ import { isIP } from 'node:net'
 import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
 import { SUPPORTED_PLATFORMS } from '../constants.js'
 import { SocialError } from '../errors.js'
-import { detectHumanAuthChallenge, sleep } from '../publish/adapters/common.js'
+import { ANTI_BOT_CHALLENGE_SELECTOR, detectHumanAuthChallenge, sleep } from '../publish/adapters/common.js'
 import { redactLogLine, sanitizeSafeHttpUrl } from '../redact.js'
 import { resolveExitKey } from '../risk/controller.js'
-import { cleanHandleSegment, parseHumanCount } from './collectors/common.js'
+import { cleanHandleSegment, parseHumanCount, waitForPageNavigationReady } from './collectors/common.js'
 import { parseDouyinPayloads } from './collectors/douyin.js'
 import { parseInstagramPayloads } from './collectors/instagram.js'
 import { parseTikTokPayloads } from './collectors/tiktok.js'
@@ -931,7 +931,19 @@ export function createTargetDataCollector({
           return null
         })
       }
-      await sleep(1600)
+      const navState = await waitForPageNavigationReady(cdp, {
+        timeoutMs: 8_000,
+        settleMs: 1_200,
+      })
+      if (navState.wafDetected) {
+        resultStatus = 'needs_human_auth'
+        return {
+          ok: false,
+          status: 'needs_human_auth',
+          reasonCode: 'needs_human_auth',
+          message: '该平台需要登录后采集，请在「社媒运营」中登录对应平台账号或完成验证后重试。',
+        }
+      }
 
       const dom = await cdp.evalMain(`(() => {
         const meta = (prop) => {
@@ -979,6 +991,7 @@ export function createTargetDataCollector({
           url: String(location.href || ''),
           title: String(document.title || ''),
           text: document.body ? String(document.body.innerText || '').slice(0, 4000) : '',
+          wafMarker: document.querySelector(${JSON.stringify(ANTI_BOT_CHALLENGE_SELECTOR)}) ? 'anti_bot_waf_challenge' : '',
           ogTitle: meta('og:title') || meta('twitter:title'),
           ogDesc: meta('og:description') || meta('twitter:description') || meta('description'),
           ogImage: meta('og:image') || meta('twitter:image'),

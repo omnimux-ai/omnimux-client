@@ -252,14 +252,12 @@ export function useRivalFeed(options = {}) {
     const scoped = selectedRivalAccounts(nextAccounts, selectionRef.current, platform)
     const active = activeFetchAccounts(scoped)
     const issue = fetchIssue(scoped)
-    if (issue && active.length === 0) {
-      clearPollTimer()
-      updateFetchPhase(issue)
-      return
-    }
     if (active.length === 0) {
       clearPollTimer()
-      updateFetchPhase(null)
+      updateFetchPhase(issue || null)
+      if (polled === true) {
+        setRefreshNotice((previous) => (previous?.key === 'rivalAccounts.refresh.queued' ? null : previous))
+      }
       return
     }
     const budget = fetchPollBudget(

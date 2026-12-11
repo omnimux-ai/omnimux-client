@@ -1,6 +1,10 @@
 import { PLATFORM_LOGIN_URLS, PLATFORM_MANAGE_URLS } from '../../constants.js'
 import { SocialError } from '../../errors.js'
-import { detectHumanAuthChallenge, sleep } from '../../publish/adapters/common.js'
+import {
+  ANTI_BOT_CHALLENGE_SELECTOR,
+  detectHumanAuthChallenge,
+  sleep,
+} from '../../publish/adapters/common.js'
 import { sanitizeSafeHttpUrl } from '../../redact.js'
 
 export { sanitizeSafeHttpUrl }
@@ -211,6 +215,50 @@ export function mergeProfileInfo(...candidates) {
   return out
 }
 
+/**
+ * Wait until navigated document finishes loading (or hits an explicit anti-bot gate,
+ * in which case automation halts immediately without waiting out the challenge).
+ */
+export async function waitForPageNavigationReady(
+  cdp,
+  { timeoutMs = 8_000, settleMs = 1_200, pollMs = 250 } = {},
+) {
+  if (!cdp || typeof cdp.evalMain !== 'function') {
+    if (settleMs > 0) await sleep(settleMs)
+    return { ready: false, wafDetected: false }
+  }
+  const probeScript = `(() => ({
+    href: String(location.href || ''),
+    readyState: String(document.readyState || ''),
+    hasBody: Boolean(document.body && document.body.children && document.body.children.length > 0),
+    wafMarker: Boolean(document.querySelector(${JSON.stringify(ANTI_BOT_CHALLENGE_SELECTOR)})),
+  }))()`
+  const deadline = Date.now() + Math.max(0, Number(timeoutMs) || 0)
+  const interval = Math.max(20, Number(pollMs) || 250)
+  let ready = false
+
+  while (true) {
+    const probe = await cdp.evalMain(probeScript).catch(() => null)
+    if (probe?.wafMarker) {
+      return { ready: true, wafDetected: true }
+    }
+    if (!probe || typeof probe.readyState !== 'string' || !probe.readyState) {
+      ready = true
+      break
+    }
+    const navigated = Boolean(probe.href && probe.href !== 'about:blank')
+    if (navigated && (probe.readyState === 'complete' || (probe.readyState === 'interactive' && probe.hasBody))) {
+      ready = true
+      break
+    }
+    if (Date.now() >= deadline) break
+    await sleep(interval)
+  }
+
+  if (settleMs > 0) await sleep(settleMs)
+  return { ready, wafDetected: false }
+}
+
 async function readPageTextSnapshot(cdp, driver, profileId, targetUrl, logger) {
   if (cdp) {
     try {
@@ -218,6 +266,7 @@ async function readPageTextSnapshot(cdp, driver, profileId, targetUrl, logger) {
         url: String(location.href || ''),
         title: String(document.title || ''),
         text: document.body ? String(document.body.innerText || '').slice(0, 4000) : '',
+        wafMarker: document.querySelector(${JSON.stringify(ANTI_BOT_CHALLENGE_SELECTOR)}) ? 'anti_bot_waf_challenge' : '',
       }))()`)
       if (snap?.url) return snap
     } catch (err) {
@@ -257,6 +306,8 @@ export function createPlatformAnalyticsCollector({
   extractDomAndSsr,
   scrollSteps = 3,
   waitAfterNavMs = 1800,
+  navTimeoutMs = 8_000,
+  navPollMs = 250,
 }) {
   return {
     platform,
@@ -271,6 +322,8 @@ export function createPlatformAnalyticsCollector({
       maxScrolls = scrollSteps,
       cdpSession = undefined,
       isProfileRunning = undefined,
+      navTimeoutMs: collectNavTimeoutMs = navTimeoutMs,
+      navPollMs: collectNavPollMs = navPollMs,
       logger = undefined,
     } = {}) {
       const profileId = profile?.id || account?.profileId
@@ -459,7 +512,24 @@ export function createPlatformAnalyticsCollector({
             return null
           })
         }
-        await sleep(waitAfterNavMs)
+        const navState = await waitForPageNavigationReady(cdp, {
+          timeoutMs: collectNavTimeoutMs,
+          settleMs: waitAfterNavMs > 0 ? Math.min(waitAfterNavMs, 1_500) : 0,
+          pollMs: collectNavPollMs,
+        })
+        if (navState.wafDetected) {
+          resultStatus = 'needs_human_auth'
+          return {
+            ok: false,
+            status: 'needs_human_auth',
+            reasonCode: 'needs_human_auth',
+            source: 'local_browser',
+            profileStats: null,
+            profileInfo: null,
+            items: [],
+            message: 'Detected anti-bot or verification gate; automation halted cleanly without attempting any bypass.',
+          }
+        }
 
         const snap = await readPageTextSnapshot(cdp, driver, profileId, targetUrl, logger)
         const challenge = detectHumanAuthChallenge(snap)
