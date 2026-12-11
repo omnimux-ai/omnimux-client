@@ -255,6 +255,7 @@ export function RivalAccountsPanel(props) {
           onRetryFetch={feed.retryFetch}
           onBrowseTrend={onBrowseTrend}
           onBrowserUpdate={onBrowserUpdate}
+          supportedPlatforms={feed.configSummary?.supported_platforms}
         />
       )}
 

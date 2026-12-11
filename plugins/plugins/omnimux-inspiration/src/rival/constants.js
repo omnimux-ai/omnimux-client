@@ -128,6 +128,9 @@ export const RIVAL_ERROR_CODES = Object.freeze({
   QUOTA_EXCEEDED: 'quota-exceeded', // 402, forwarded from the hub
   NEEDS_OMNIMUX: 'needs-omnimux', // 401, forwarded from the hub
   NO_MEDIA: 'no-media', // 409, "add to session" found nothing to attach
+  SOCIAL_RUNTIME_UNAVAILABLE: 'social-runtime-unavailable', // omnimux-social browser runtime not started / missing
+  SOCIAL_NEEDS_AUTH: 'social-needs-auth', // omnimux-social platform requires human login or verification
+  SOCIAL_RISK_BLOCKED: 'social-risk-blocked', // omnimux-social RiskController circuit open or account restricted
 })
 
 /** Budget ledgers a pause can be attributed to. */

@@ -129,13 +129,25 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
       dshHome: join(dir, 'dsh'),
     })
     assert.ok(providedServices.has('omnimuxSocial'), 'omnimuxSocial Cordis seam must be provided')
-    assert.equal(typeof providedServices.get('omnimuxSocial').listAccounts, 'function')
-    assert.equal(typeof providedServices.get('omnimuxSocial').managePublish, 'function')
+    const socialSeam = providedServices.get('omnimuxSocial')
+    assert.equal(typeof socialSeam.listAccounts, 'function')
+    assert.equal(typeof socialSeam.managePublish, 'function')
+    assert.equal(typeof socialSeam.getDataCollectionCapabilities, 'function')
+    assert.equal(typeof socialSeam.collectProfile, 'function')
+    assert.equal(typeof socialSeam.collectPost, 'function')
     assert.deepEqual([...registeredTools.keys()].sort(), [...SOCIAL_TOOL_NAMES].sort())
-    assert.equal(SOCIAL_TOOL_NAMES.length, 9)
+    assert.equal(SOCIAL_TOOL_NAMES.length, 10)
     assert.ok(SOCIAL_TOOL_NAMES.includes('social_publish_manage'))
     assert.ok(SOCIAL_TOOL_NAMES.includes('social_analytics'))
+    assert.ok(SOCIAL_TOOL_NAMES.includes('social_data_collect'))
     assert.ok(SOCIAL_TOOL_NAMES.includes('social_risk_manage'))
+
+    const capsFromSeam = socialSeam.getDataCollectionCapabilities()
+    assert.equal(capsFromSeam.ok, true)
+    assert.equal(capsFromSeam.channel, 'omnimux_social')
+    const capsFromTool = await registeredTools.get('social_data_collect').execute({ action: 'capabilities' })
+    assert.equal(capsFromTool.ok, true)
+    assert.deepEqual(capsFromTool.platforms, capsFromSeam.platforms)
 
     // Schema parity check under additionalProperties: false
     const acctSchema = registeredTools.get('social_accounts_manage').parameters.properties
@@ -158,6 +170,25 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
     }
 
     const http = createHttpHandler(handle.dispatcher, mockCtx.logger)
+    const dataCaps = await http.dispatch({ method: 'GET', url: '/omnimux/social/data/capabilities' })
+    assert.equal(dataCaps.status, 200)
+    assert.equal(dataCaps.body.channel, 'omnimux_social')
+    const badCollect = await http.dispatch({
+      method: 'POST',
+      url: '/omnimux/social/data/collect-profile',
+      host: '127.0.0.1:45120',
+      origin: 'http://127.0.0.1:45120',
+      body: { platform: 'tiktok', profileUrl: 'http://127.0.0.1/private' },
+    })
+    assert.equal(badCollect.status, 400)
+    const badPostCollect = await http.dispatch({
+      method: 'POST',
+      url: '/omnimux/social/data/collect-post',
+      host: '127.0.0.1:45120',
+      origin: 'http://127.0.0.1:45120',
+      body: { platform: 'x', url: 'https://instagram.com/p/wrong' },
+    })
+    assert.equal(badPostCollect.status, 400)
     const ov = await http.dispatch({ method: 'GET', url: '/omnimux/social/overview' })
     assert.equal(ov.status, 200)
     assert.equal(ov.body.driver, 'pibrowse')

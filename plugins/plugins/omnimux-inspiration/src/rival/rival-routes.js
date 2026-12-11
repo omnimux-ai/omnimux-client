@@ -276,7 +276,13 @@ export function createRivalDispatcher(deps) {
 
       case 'plugin-refresh-complete':
         if (method !== 'POST') return fail(405, 'method-not-allowed', 'method not allowed')
-        return pluginRefresh((store) => handlePluginRefreshComplete({ store, body }))
+        return pluginRefresh((store) => handlePluginRefreshComplete({
+          store,
+          body,
+          ...(typeof service.remote?.supportsPlatform === 'function'
+            ? { supportsPlatform: (platform) => service.remote.supportsPlatform(platform) }
+            : {}),
+        }))
 
       case 'account':
         if (method === 'GET') return ok(service.detail(String(route.id)))

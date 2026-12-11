@@ -131,34 +131,94 @@ async function runFallback(fallback, params) {
   }
 }
 
-function socialFailureMessage({ platform, cloudUnsupported, cloudError, toolReady }) {
+function toSocialCollectPlatform(platform) {
+  const slug = typeof platform === 'string' ? platform.trim().toLowerCase() : ''
+  if (slug === 'xiaohongshu') return 'xhs'
+  if (slug === 'twitter') return 'x'
+  return slug
+}
+
+function socialFailureMessage({ platform, cloudUnsupported, cloudError, toolReady, socialOpsMessage }) {
   if (!platform || platform === 'unknown') {
     return `未能识别该链接所属平台，请确认链接来自 ${SUPPORTED_PLATFORM_HINT}、Facebook 或 Threads`
   }
   if (cloudUnsupported) {
+    if (socialOpsMessage) return socialOpsMessage
     const name = platformDisplayName(platform) || platform
     // No import path accepts a bare media URL as `video_url`, so suggesting one
     // would send the user into a guaranteed-failing cloud call.
     return `${name} 暂不支持云端解析，请改用受支持平台（${SUPPORTED_PLATFORM_HINT}）的链接导入`
   }
   if (cloudError) return `OmniMux 云端社媒解析失败: ${formatErrorMessage(cloudError)}`
-  if (!toolReady) return 'OmniMux 社媒解析工具 (omnimux_social_data) 未就绪，请检查 omnimux 插件是否加载'
-  return '未从该链接解析到内容，请确认链接是公开可访问的帖子/视频'
+  if (!toolReady) {
+    if (socialOpsMessage) return socialOpsMessage
+    return 'OmniMux 社媒解析工具 (omnimux_social_data) 未就绪，请检查 omnimux 插件是否加载'
+  }
+  return socialOpsMessage || '未从该链接解析到内容，请确认链接是公开可访问的帖子/视频'
 }
 
 /**
  * Build the social fetcher consumed by the import pipeline.
  *
- * Order: Hub `socialData` seam (only for platforms the catalog serves) →
+ * Order: `omnimuxSocial.collectPost` seam (zero cloud quota) →
+ * Hub `socialData` seam (only for platforms the catalog serves) →
  * public no-key fallback resolver → actionable error that names the real reason
  * instead of a generic "check the link or network".
- * @param {{ resolveSocialData?: () => { fetch?: Function } | undefined, fallback?: Function }} [deps]
+ * @param {{ resolveSocialData?: () => { fetch?: Function } | undefined, resolveSocialOps?: () => { collectPost?: Function, getDataCollectionCapabilities?: Function } | undefined, fallback?: Function }} [deps]
  */
-export function createSocialFetcher({ resolveSocialData, fallback = fallbackResolveSocial } = {}) {
+export function createSocialFetcher({ resolveSocialData, resolveSocialOps, fallback = fallbackResolveSocial } = {}) {
   return async function socialFetcher({ platform, capability, url, signal }) {
     if (signal?.aborted) throw createAbortError()
     const cloudUnsupported = !SUPPORTED_CLOUD_PLATFORMS.has(platform)
     const resolvedCapability = capability || capabilityOf(platform)
+    const socialOps = typeof resolveSocialOps === 'function' ? resolveSocialOps() : undefined
+    let socialOpsMessage = ''
+
+    if (socialOps && typeof socialOps.collectPost === 'function' && platform && platform !== 'unknown') {
+      const socialSlug = toSocialCollectPlatform(platform)
+      let platformSupported = true
+      if (typeof socialOps.getDataCollectionCapabilities === 'function') {
+        let caps = null
+        try {
+          caps = socialOps.getDataCollectionCapabilities()
+        } catch (err) {
+          caps = { error: err instanceof Error ? err.message : String(err) }
+        }
+        if (caps && typeof caps.then !== 'function' && Array.isArray(caps.platforms)) {
+          platformSupported = caps.platforms.includes(platform) || caps.platforms.includes(socialSlug)
+        }
+      }
+      if (platformSupported) {
+        try {
+          const opsRes = await socialOps.collectPost({
+            platform: socialSlug,
+            url,
+            headless: true,
+            autoClose: true,
+          })
+          if (signal?.aborted) throw createAbortError()
+          if (opsRes?.ok && hasSocialPayload(opsRes.data)) {
+            return {
+              platform,
+              capability: resolvedCapability,
+              source: 'omnimux_social',
+              data: opsRes.data,
+            }
+          }
+          if (typeof opsRes?.message === 'string' && opsRes.message.trim()) {
+            socialOpsMessage = opsRes.message.trim()
+          }
+        } catch (err) {
+          if (signal?.aborted) {
+            throw (err?.name === 'AbortError' || err?.code === 'ABORT_ERR') ? err : createAbortError('This operation was aborted', err)
+          }
+          socialOpsMessage = formatErrorMessage(err)
+        }
+      }
+    }
+
+    if (signal?.aborted) throw createAbortError()
+
     const socialData = cloudUnsupported || typeof resolveSocialData !== 'function' ? undefined : resolveSocialData()
     const seamReady = Boolean(socialData && typeof socialData.fetch === 'function')
     let cloudError = null
@@ -182,7 +242,7 @@ export function createSocialFetcher({ resolveSocialData, fallback = fallbackReso
     const fallbackRes = await runFallback(fallback, { platform, capability: resolvedCapability, url, signal })
     if (fallbackRes && hasSocialPayload(fallbackRes.data)) return fallbackRes
 
-    throw new Error(socialFailureMessage({ platform, cloudUnsupported, cloudError, toolReady: seamReady }))
+    throw new Error(socialFailureMessage({ platform, cloudUnsupported, cloudError, toolReady: seamReady, socialOpsMessage }))
   }
 }
 
@@ -232,7 +292,11 @@ export function apply(ctx) {
   }
 
   const resolveSocialData = () => (typeof ctx.get === 'function' ? ctx.get('socialData') : undefined)
-  const socialFetcher = createSocialFetcher({ resolveSocialData, fallback: fallbackResolveSocial })
+  const resolveSocialOps = () => {
+    const svc = typeof ctx.get === 'function' ? ctx.get('omnimuxSocial') : undefined
+    return svc && typeof svc.collectProfile === 'function' ? svc : undefined
+  }
+  const socialFetcher = createSocialFetcher({ resolveSocialData, resolveSocialOps, fallback: fallbackResolveSocial })
 
   // Video analyze has no Hub seam; dispatch the registered `video_analyze`
   // tool through the host pipeline (policy, approval and audit included).
@@ -253,7 +317,7 @@ export function apply(ctx) {
   // re-implemented in the server handler.
   const rivalPaths = resolveRivalPaths({ paths })
   const rivalStore = createRivalAccountsStore({ paths: rivalPaths })
-  const rivalRemote = createRivalRemote({ resolveSocialData })
+  const rivalRemote = createRivalRemote({ resolveSocialData, resolveSocialOps, logger: ctx.logger })
   let rivalService = null
   const rivalScheduler = createRivalRefreshScheduler({
     store: rivalStore,

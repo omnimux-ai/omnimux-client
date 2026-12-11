@@ -1,6 +1,9 @@
 import { PLATFORM_LOGIN_URLS, PLATFORM_MANAGE_URLS } from '../../constants.js'
 import { SocialError } from '../../errors.js'
 import { detectHumanAuthChallenge, sleep } from '../../publish/adapters/common.js'
+import { sanitizeSafeHttpUrl } from '../../redact.js'
+
+export { sanitizeSafeHttpUrl }
 
 /**
  * Parse localized social counter strings (`1.2万`, `3.4k`, `5.6M`, `1,234`, `10亿`) into integers,
@@ -75,8 +78,19 @@ export function walkJsonNodes(root, predicate, out = [], seen = new WeakSet(), d
   return out
 }
 
+function hasControlChar(text) {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i)
+    if (code < 32 || code === 127) return true
+  }
+  return false
+}
+
 export function cleanHandleSegment(handle) {
-  return String(handle || '').trim().replace(/^@+/, '')
+  const trimmed = String(handle || '').trim().replace(/^@+/, '')
+  if (!trimmed) return ''
+  if (/[/\\?#\s]/.test(trimmed) || trimmed.includes('..') || hasControlChar(trimmed)) return ''
+  return trimmed
 }
 
 export function firstFiniteMetric(...candidates) {
@@ -87,15 +101,55 @@ export function firstFiniteMetric(...candidates) {
   return null
 }
 
+function cleanOptionalPositiveNumber(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return null
+  return value
+}
+
+function cleanOptionalText(value) {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  return trimmed || null
+}
+
+function cleanOptionalImages(value) {
+  if (!Array.isArray(value) || value.length === 0) return null
+  const out = []
+  const seen = new Set()
+  for (const entry of value) {
+    const safe = sanitizeSafeHttpUrl(entry)
+    if (safe && !seen.has(safe)) {
+      seen.add(safe)
+      out.push(safe)
+    }
+  }
+  return out.length > 0 ? out : null
+}
+
 export function dedupeWorks(items = []) {
   const byId = new Map()
   for (const item of items) {
     if (!item?.itemId) continue
     const prev = byId.get(item.itemId)
     if (!prev) {
-      byId.set(item.itemId, item)
+      const normalizedImages = cleanOptionalImages(item.images)
+      byId.set(item.itemId, {
+        ...item,
+        ...(typeof item.text === 'string' && item.text.trim() ? { text: item.text.trim() } : {}),
+        ...(sanitizeSafeHttpUrl(item.videoUrl) ? { videoUrl: sanitizeSafeHttpUrl(item.videoUrl) } : {}),
+        ...(normalizedImages ? { images: normalizedImages } : {}),
+        ...(cleanOptionalPositiveNumber(item.duration) != null ? { duration: cleanOptionalPositiveNumber(item.duration) } : {}),
+        ...(cleanOptionalPositiveNumber(item.ratio) != null ? { ratio: cleanOptionalPositiveNumber(item.ratio) } : {}),
+        ...(cleanOptionalText(item.shortCode) ? { shortCode: cleanOptionalText(item.shortCode) } : {}),
+      })
       continue
     }
+    const nextText = (typeof item.text === 'string' && item.text.trim()) || (typeof prev.text === 'string' && prev.text.trim()) || ''
+    const nextVideoUrl = sanitizeSafeHttpUrl(item.videoUrl) || sanitizeSafeHttpUrl(prev.videoUrl) || null
+    const nextImages = cleanOptionalImages(item.images) || cleanOptionalImages(prev.images)
+    const nextDuration = cleanOptionalPositiveNumber(item.duration) ?? cleanOptionalPositiveNumber(prev.duration)
+    const nextRatio = cleanOptionalPositiveNumber(item.ratio) ?? cleanOptionalPositiveNumber(prev.ratio)
+    const nextShortCode = cleanOptionalText(item.shortCode) || cleanOptionalText(prev.shortCode)
     byId.set(item.itemId, {
       ...prev,
       ...item,
@@ -108,6 +162,12 @@ export function dedupeWorks(items = []) {
       commentCount: item.commentCount ?? prev.commentCount ?? null,
       shareCount: item.shareCount ?? prev.shareCount ?? null,
       collectCount: item.collectCount ?? prev.collectCount ?? null,
+      ...(nextText ? { text: nextText } : {}),
+      ...(nextVideoUrl ? { videoUrl: nextVideoUrl } : {}),
+      ...(nextImages ? { images: nextImages } : {}),
+      ...(nextDuration != null ? { duration: nextDuration } : {}),
+      ...(nextRatio != null ? { ratio: nextRatio } : {}),
+      ...(nextShortCode ? { shortCode: nextShortCode } : {}),
     })
   }
   return [...byId.values()]
@@ -130,7 +190,28 @@ export function mergeProfileStats(...candidates) {
   return out
 }
 
-async function readPageTextSnapshot(cdp, driver, profileId, targetUrl) {
+export function mergeProfileInfo(...candidates) {
+  const out = {
+    nickname: null,
+    handle: null,
+    avatarUrl: null,
+    bio: null,
+    canonicalId: null,
+    profileUrl: null,
+  }
+  for (const c of candidates) {
+    if (!c || typeof c !== 'object') continue
+    if (out.nickname == null) out.nickname = cleanOptionalText(c.nickname)
+    if (out.handle == null) out.handle = cleanOptionalText(c.handle)
+    if (out.avatarUrl == null) out.avatarUrl = sanitizeSafeHttpUrl(c.avatarUrl)
+    if (out.bio == null) out.bio = cleanOptionalText(c.bio)
+    if (out.canonicalId == null) out.canonicalId = cleanOptionalText(c.canonicalId)
+    if (out.profileUrl == null) out.profileUrl = sanitizeSafeHttpUrl(c.profileUrl)
+  }
+  return out
+}
+
+async function readPageTextSnapshot(cdp, driver, profileId, targetUrl, logger) {
   if (cdp) {
     try {
       const snap = await cdp.evalMain(`(() => ({
@@ -139,24 +220,34 @@ async function readPageTextSnapshot(cdp, driver, profileId, targetUrl) {
         text: document.body ? String(document.body.innerText || '').slice(0, 4000) : '',
       }))()`)
       if (snap?.url) return snap
-    } catch {
-      // Fall back to driver IPC snapshot below
+    } catch (err) {
+      logger?.debug?.('omnimux-social: evalMain page snapshot fallback to driver.readPage', {
+        profileId,
+        error: err instanceof Error ? err.message : String(err),
+      })
     }
   }
   if (typeof driver?.readPage === 'function') {
-    return driver.readPage({ profileId, url: targetUrl }).catch(() => ({ url: '', title: '', text: '' }))
+    return driver.readPage({ profileId, url: targetUrl }).catch((err) => {
+      logger?.warn?.('omnimux-social: driver.readPage snapshot warning', {
+        profileId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      return { url: '', title: '', text: '' }
+    })
   }
   return { url: '', title: '', text: '' }
 }
 
 /**
  * Shared CDP isolated-world browser collector template for all 10 platforms:
- * 1. Launches isolated profile (`reuseIfRunning: true, cdp: true`) and opens loopback CDP session.
+ * 1. Launches isolated profile (`reuseIfRunning: true, cdp: true`) and opens loopback CDP session;
+ *    when reusing an already-running window, attaches to an isolated temp tab so user tabs remain untouched.
  * 2. Arms `Network.enable` capture BEFORE navigating so initial SSR + XHR/GraphQL responses are recorded.
  * 3. Checks `detectHumanAuthChallenge` and never bypasses CAPTCHA/2FA/login gates.
  * 4. Scrolls window to collect paginated payloads, evaluates SSR + DOM fallback in isolated world,
  *    and invokes platform-specific clean-room parsers.
- * 5. Always closes network capture, CDP socket, and background browser in `finally`.
+ * 5. Always closes network capture, temp tab (if opened), CDP socket, and cold-started background browser in `finally`.
  */
 export function createPlatformAnalyticsCollector({
   platform,
@@ -174,10 +265,13 @@ export function createPlatformAnalyticsCollector({
       driver,
       account,
       profile,
+      target = null,
       headless = true,
       autoClose = true,
       maxScrolls = scrollSteps,
       cdpSession = undefined,
+      isProfileRunning = undefined,
+      logger = undefined,
     } = {}) {
       const profileId = profile?.id || account?.profileId
       if (!profileId) {
@@ -185,46 +279,168 @@ export function createPlatformAnalyticsCollector({
       }
 
       const targetUrl = typeof resolveTargetUrl === 'function'
-        ? resolveTargetUrl(account, profile)
+        ? resolveTargetUrl(account, profile, target)
         : (PLATFORM_MANAGE_URLS[platform] || PLATFORM_LOGIN_URLS[platform])
+      if (!targetUrl || !sanitizeSafeHttpUrl(targetUrl)) {
+        throw new SocialError('invalid-input', `Unable to resolve safe target URL for ${platform}`)
+      }
 
       let cdp = cdpSession
       let ownsCdp = false
       let capture = null
       let resultStatus = 'failed'
+      let reused = Boolean(isProfileRunning ?? (profile?.running === true || profile?.status === 'running'))
+      let tempTargetId = null
+      let launchError = null
 
       try {
         if (!cdp) {
-          if (typeof driver?.openUrl === 'function') {
-            await driver.openUrl({
-              profileId,
-              url: targetUrl,
-              background: headless !== false,
-              cdp: true,
-              reuseIfRunning: true,
-            }).catch(() => null)
+          let urlHint = ''
+          try { urlHint = new URL(targetUrl).hostname } catch (err) {
+            logger?.debug?.('omnimux-social: collector urlHint parse warning', { targetUrl, error: err?.message })
           }
-          if (typeof driver?.openCdpPage === 'function') {
-            let hint = ''
-            try { hint = new URL(targetUrl).hostname } catch {}
-            cdp = await driver.openCdpPage({
-              profileId,
-              background: headless !== false,
-              urlHint: hint || platform,
-            }).catch(() => null)
-            ownsCdp = Boolean(cdp)
+          if (typeof driver?.launchProfile === 'function') {
+            let launched = null
+            try {
+              launched = await driver.launchProfile({
+                id: profileId,
+                cdp: true,
+                background: headless !== false,
+                reuseIfRunning: true,
+              })
+            } catch (err) {
+              launchError = err
+              logger?.warn?.('omnimux-social: collector launchProfile failed', {
+                profileId,
+                platform,
+                error: err instanceof Error ? err.message : String(err),
+              })
+            }
+            if (launched?.reused) reused = true
+            if (!launchError && typeof driver?.openCdpPage === 'function') {
+              if (reused) {
+                const controlCdp = await driver.openCdpPage({
+                  profileId,
+                  background: headless !== false,
+                  urlHint: urlHint || platform,
+                }).catch((err) => {
+                  logger?.warn?.('omnimux-social: collector openCdpPage control attach warning', {
+                    profileId,
+                    error: err instanceof Error ? err.message : String(err),
+                  })
+                  return null
+                })
+                if (controlCdp && typeof controlCdp.callBrowser === 'function') {
+                  const created = await controlCdp.callBrowser('Target.createTarget', { url: 'about:blank' }).catch((err) => {
+                    logger?.warn?.('omnimux-social: collector Target.createTarget warning', {
+                      profileId,
+                      error: err instanceof Error ? err.message : String(err),
+                    })
+                    return null
+                  })
+                  if (created?.targetId) {
+                    tempTargetId = created.targetId
+                    const attached = await driver.openCdpPage({
+                      profileId,
+                      background: headless !== false,
+                      targetId: tempTargetId,
+                    }).catch((err) => {
+                      logger?.warn?.('omnimux-social: collector temp tab attach warning', {
+                        profileId,
+                        targetId: tempTargetId,
+                        error: err instanceof Error ? err.message : String(err),
+                      })
+                      return null
+                    })
+                    if (!attached) {
+                      await controlCdp.callBrowser('Target.closeTarget', { targetId: tempTargetId }).catch((err) => {
+                        logger?.warn?.('omnimux-social: collector temp tab cleanup closeTarget warning', {
+                          profileId,
+                          targetId: tempTargetId,
+                          error: err instanceof Error ? err.message : String(err),
+                        })
+                      })
+                      tempTargetId = null
+                    }
+                    await controlCdp.dispose?.().catch((err) => {
+                      logger?.warn?.('omnimux-social: collector controlCdp dispose warning', {
+                        profileId,
+                        error: err instanceof Error ? err.message : String(err),
+                      })
+                    })
+                    cdp = attached
+                  } else {
+                    cdp = controlCdp
+                  }
+                } else {
+                  cdp = controlCdp
+                }
+              } else {
+                cdp = await driver.openCdpPage({
+                  profileId,
+                  background: headless !== false,
+                  urlHint: urlHint || platform,
+                }).catch((err) => {
+                  logger?.warn?.('omnimux-social: collector openCdpPage warning', {
+                    profileId,
+                    error: err instanceof Error ? err.message : String(err),
+                  })
+                  return null
+                })
+              }
+              ownsCdp = Boolean(cdp)
+            }
+          } else {
+            if (typeof driver?.openUrl === 'function') {
+              const opened = await driver.openUrl({
+                profileId,
+                url: targetUrl,
+                background: headless !== false,
+                cdp: true,
+                reuseIfRunning: true,
+              }).catch((err) => {
+                launchError = err
+                logger?.warn?.('omnimux-social: collector openUrl warning', {
+                  profileId,
+                  error: err instanceof Error ? err.message : String(err),
+                })
+                return null
+              })
+              if (opened?.reused) reused = true
+            }
+            if (typeof driver?.openCdpPage === 'function') {
+              cdp = await driver.openCdpPage({
+                profileId,
+                background: headless !== false,
+                urlHint: urlHint || platform,
+              }).catch((err) => {
+                logger?.warn?.('omnimux-social: collector openCdpPage fallback warning', {
+                  profileId,
+                  error: err instanceof Error ? err.message : String(err),
+                })
+                return null
+              })
+              ownsCdp = Boolean(cdp)
+            }
           }
         }
 
         if (!cdp) {
+          const reasonCode = launchError instanceof SocialError && launchError.code
+            ? launchError.code
+            : 'cdp_unavailable'
+          const message = launchError instanceof Error && launchError.message
+            ? launchError.message
+            : `Isolated CDP session unavailable for ${platform}; ensure runtime core is installed and running.`
           return {
             ok: false,
             status: 'failed',
-            reasonCode: 'cdp_unavailable',
+            reasonCode,
             source: 'local_browser',
             profileStats: null,
+            profileInfo: null,
             items: [],
-            message: `Isolated CDP session unavailable for ${platform}; ensure runtime core is installed and running.`,
+            message,
           }
         }
 
@@ -234,11 +450,18 @@ export function createPlatformAnalyticsCollector({
         }
 
         if (typeof cdp.call === 'function') {
-          await cdp.call('Page.navigate', { url: targetUrl }).catch(() => null)
+          await cdp.call('Page.navigate', { url: targetUrl }).catch((err) => {
+            logger?.warn?.('omnimux-social: collector Page.navigate warning', {
+              profileId,
+              targetUrl,
+              error: err instanceof Error ? err.message : String(err),
+            })
+            return null
+          })
         }
         await sleep(waitAfterNavMs)
 
-        const snap = await readPageTextSnapshot(cdp, driver, profileId, targetUrl)
+        const snap = await readPageTextSnapshot(cdp, driver, profileId, targetUrl, logger)
         const challenge = detectHumanAuthChallenge(snap)
         if (challenge.detected) {
           resultStatus = 'needs_human_auth'
@@ -248,6 +471,7 @@ export function createPlatformAnalyticsCollector({
             reasonCode: 'needs_human_auth',
             source: 'local_browser',
             profileStats: null,
+            profileInfo: null,
             items: [],
             message: challenge.message,
           }
@@ -262,10 +486,10 @@ export function createPlatformAnalyticsCollector({
 
         const responses = capture ? await capture.stop() : []
         const netParsed = typeof parseNetworkResponses === 'function'
-          ? (parseNetworkResponses(responses, { account, snap, targetUrl }) || {})
+          ? (parseNetworkResponses(responses, { account, target, snap, targetUrl }) || {})
           : {}
         const domSsrParsed = typeof extractDomAndSsr === 'function'
-          ? (await extractDomAndSsr({ cdp, account, snap, targetUrl, netParsed }) || {})
+          ? (await extractDomAndSsr({ cdp, account, target, snap, targetUrl, netParsed }) || {})
           : {}
 
         const mergedItems = dedupeWorks([
@@ -273,10 +497,18 @@ export function createPlatformAnalyticsCollector({
           ...(Array.isArray(netParsed.items) ? netParsed.items : []),
         ])
         const mergedStats = mergeProfileStats(netParsed.profileStats, domSsrParsed.profileStats)
+        const mergedProfileInfo = mergeProfileInfo(netParsed.profileInfo, domSsrParsed.profileInfo)
+        const hasProfileInfo = Boolean(
+          mergedProfileInfo.nickname ||
+          mergedProfileInfo.bio ||
+          mergedProfileInfo.avatarUrl ||
+          mergedProfileInfo.canonicalId
+        )
         const hasSignal = mergedItems.length > 0
           || mergedStats.followerCount != null
           || mergedStats.worksCount != null
           || mergedStats.totalLikes != null
+          || hasProfileInfo
 
         if (!hasSignal) {
           resultStatus = 'failed'
@@ -286,6 +518,7 @@ export function createPlatformAnalyticsCollector({
             reasonCode: 'no_analytics_payload',
             source: 'local_browser',
             profileStats: mergedStats,
+            profileInfo: mergedProfileInfo,
             items: [],
             message: `No works or profile stats captured from ${platform} in isolated browser context.`,
           }
@@ -298,20 +531,45 @@ export function createPlatformAnalyticsCollector({
           source: netParsed.items?.length ? 'cdp_network' : (domSsrParsed.source || 'cdp_dom_ssr'),
           reasonCode: null,
           profileStats: mergedStats,
+          profileInfo: mergedProfileInfo,
           items: mergedItems,
           message: `Collected ${mergedItems.length} works from ${platform}.`,
         }
       } finally {
-        await capture?.stop?.().catch(() => {})
-        if (ownsCdp) {
-          await cdp?.dispose?.().catch(() => {})
+        if (capture) {
+          await capture.stop().catch((err) => {
+            logger?.warn?.('omnimux-social: collector capture.stop cleanup warning', {
+              error: err instanceof Error ? err.message : String(err),
+            })
+          })
+        }
+        if (ownsCdp && cdp) {
+          if (tempTargetId && typeof cdp.callBrowser === 'function') {
+            await cdp.callBrowser('Target.closeTarget', { targetId: tempTargetId }).catch((err) => {
+              logger?.warn?.('omnimux-social: collector Target.closeTarget warning', {
+                targetId: tempTargetId,
+                error: err instanceof Error ? err.message : String(err),
+              })
+            })
+          }
+          await cdp.dispose?.().catch((err) => {
+            logger?.warn?.('omnimux-social: collector cdp.dispose warning', {
+              error: err instanceof Error ? err.message : String(err),
+            })
+          })
         }
         if (
+          !reused &&
           autoClose !== false &&
           (headless !== false || resultStatus !== 'needs_human_auth') &&
           typeof driver?.stopProfile === 'function'
         ) {
-          await driver.stopProfile({ id: profileId }).catch(() => {})
+          await driver.stopProfile({ id: profileId }).catch((err) => {
+            logger?.warn?.('omnimux-social: collector stopProfile cleanup warning', {
+              profileId,
+              error: err instanceof Error ? err.message : String(err),
+            })
+          })
         }
       }
     },

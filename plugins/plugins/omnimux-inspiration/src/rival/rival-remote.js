@@ -20,12 +20,14 @@
  * `OmnimuxError` and sometimes only inside the message, so both are inspected.
  */
 
-import { mapRivalPosts, mapRivalUser, isEmptyPayload, isNoContentSentinel, isPlainObject, isEmptyValue, asNumber } from './rival-parsers.js'
+import { mapRivalPosts, mapRivalUser, isEmptyPayload, isNoContentSentinel, isPlainObject, isEmptyValue, asNumber, asText, normalizeRivalPost, pickCoverUrl } from './rival-parsers.js'
 import {
   CLOUD_CAPABILITY_POSTS,
   CLOUD_CAPABILITY_USER,
+  CLOUD_RIVAL_PLATFORMS,
   LIMIT_CALLS_PER_ACCOUNT_CYCLE,
   RIVAL_ERROR_CODES,
+  RIVAL_PLATFORMS,
 } from './constants.js'
 
 /** Tool name of the hub's social-data seam. */
@@ -174,13 +176,109 @@ export function createCostGuard(opts = {}) {
   }
 }
 
+function toSocialPlatformSlug(platform) {
+  const slug = typeof platform === 'string' ? platform.trim().toLowerCase() : ''
+  if (slug === 'xiaohongshu') return 'xhs'
+  if (slug === 'twitter') return 'x'
+  return slug
+}
+
+function mapSocialFailure(res, err) {
+  const candidates = [
+    res?.status,
+    res?.reasonCode,
+    res?.code,
+    err?.reasonCode,
+    err?.code,
+  ]
+  for (const raw of candidates) {
+    const code = typeof raw === 'string' ? raw.trim() : ''
+    if (!code) continue
+    if (code === 'needs_human_auth' || code === 'needs-human-auth') return RIVAL_ERROR_CODES.SOCIAL_NEEDS_AUTH
+    if (
+      code === 'runtime_unavailable'
+      || code === 'social_runtime_unavailable'
+      || code === 'cdp_unavailable'
+      || code === 'runtime-unavailable'
+      || code === 'core-not-installed'
+      || code === 'agent-not-installed'
+      || code.startsWith('sidecar-')
+    ) {
+      return RIVAL_ERROR_CODES.SOCIAL_RUNTIME_UNAVAILABLE
+    }
+    if (code === 'skipped_risk' || code === 'circuit-open' || code === 'risk-blocked') {
+      return RIVAL_ERROR_CODES.SOCIAL_RISK_BLOCKED
+    }
+    if (code === 'platform-unsupported') return RIVAL_ERROR_CODES.PLATFORM_UNSUPPORTED
+    if (code === 'no_analytics_payload') return RIVAL_ERROR_CODES.NO_CONTENT
+  }
+  return RIVAL_ERROR_CODES.CLOUD_ERROR
+}
+
+function normalizeSocialPostRow(row, platform) {
+  if (!isPlainObject(row)) return null
+  const flatRow = {
+    ...row,
+    ...(isPlainObject(row.stats) ? row.stats : {}),
+  }
+  const normalized = normalizeRivalPost(flatRow, { platform })
+  if (!normalized) return null
+  delete normalized.field_probe
+  if (Array.isArray(row.images)) {
+    const images = row.images.map((u) => pickCoverUrl({ cover_url: u })).filter(Boolean)
+    if (images.length > 0) normalized.images = images
+  }
+  return normalized
+}
+
 /**
- * @param {{ resolveSocialData?: () => { fetch?: (args: Record<string, any>, exec?: { signal?: AbortSignal }) => Promise<any> } | undefined, now?: () => number, limitCallsPerCycle?: number }} [opts]
+ * @param {{ resolveSocialData?: () => { fetch?: (args: Record<string, any>, exec?: { signal?: AbortSignal }) => Promise<any> } | undefined, resolveSocialOps?: () => { collectProfile?: Function, getDataCollectionCapabilities?: Function } | undefined, now?: () => number, limitCallsPerCycle?: number, logger?: { warn?: Function } }} [opts]
  */
 export function createRivalRemote(opts = {}) {
   const resolveSocialData = typeof opts.resolveSocialData === 'function' ? opts.resolveSocialData : () => undefined
+  const resolveSocialOps = typeof opts.resolveSocialOps === 'function' ? opts.resolveSocialOps : () => undefined
   const now = typeof opts.now === 'function' ? opts.now : () => Date.now()
   const limit = typeof opts.limitCallsPerCycle === 'number' ? opts.limitCallsPerCycle : LIMIT_CALLS_PER_ACCOUNT_CYCLE
+
+  function resolveActiveSocialOps() {
+    const svc = resolveSocialOps()
+    return svc && typeof svc.collectProfile === 'function' ? svc : undefined
+  }
+
+  function isLocalSocialActive() {
+    return Boolean(resolveActiveSocialOps())
+  }
+
+  function supportsPlatform(platform) {
+    const slug = typeof platform === 'string' ? platform.trim().toLowerCase() : ''
+    if (!slug) return false
+    const socialOps = resolveActiveSocialOps()
+    if (!socialOps) return CLOUD_RIVAL_PLATFORMS.includes(slug)
+    if (typeof socialOps.getDataCollectionCapabilities === 'function') {
+      let caps = null
+      try {
+        caps = socialOps.getDataCollectionCapabilities()
+      } catch (err) {
+        opts.logger?.warn?.('omnimux-inspiration: rival-remote capabilities warning', {
+          error: err instanceof Error ? err.message : String(err),
+        })
+        caps = null
+      }
+      if (caps && typeof caps.then !== 'function' && Array.isArray(caps.platforms)) {
+        const socialSlug = toSocialPlatformSlug(slug)
+        return caps.platforms.includes(slug) || caps.platforms.includes(socialSlug)
+      }
+    }
+    return RIVAL_PLATFORMS.includes(slug)
+  }
+
+  function supportedPlatforms() {
+    return RIVAL_PLATFORMS.filter((platform) => supportsPlatform(platform))
+  }
+
+  function collectionSource() {
+    return isLocalSocialActive() ? 'omnimux-social' : 'cloud'
+  }
 
   /**
    * Resolve the hub seam, or throw the actionable "tool not ready" error.
@@ -196,12 +294,99 @@ export function createRivalRemote(opts = {}) {
   return {
     /** @type {string} */
     toolName: SOCIAL_DATA_TOOL,
+    isLocalSocialActive,
+    supportsPlatform,
+    supportedPlatforms,
+    collectionSource,
 
     /**
      * Create the per-cycle budget of cloud calls. The caller owns its lifetime:
      * one guard per account per refresh, never shared across accounts.
      */
     createCycle(cycleOpts = {}) {
+      const socialOps = resolveActiveSocialOps()
+      if (socialOps) {
+        const cycleAccount = isPlainObject(cycleOpts.account) ? cycleOpts.account : null
+        let sharedPromise = null
+        const loadOnce = ({ platform, value, handle, profileUrl }) => {
+          if (!sharedPromise) {
+            sharedPromise = (async () => {
+              let res
+              try {
+                res = await socialOps.collectProfile({
+                  platform: toSocialPlatformSlug(platform),
+                  handle: asText(handle) || asText(cycleAccount?.handle) || undefined,
+                  externalId: asText(value) || asText(cycleAccount?.external_id) || undefined,
+                  profileUrl: asText(profileUrl) || asText(cycleAccount?.profile_url) || undefined,
+                  limit: 20,
+                  maxScrolls: 2,
+                  headless: true,
+                  autoClose: true,
+                })
+              } catch (err) {
+                throw new RivalRemoteError(
+                  mapSocialFailure(null, err),
+                  err instanceof Error && err.message ? err.message : '社媒运营浏览器采集失败',
+                  { callsUsed: 0, cause: err },
+                )
+              }
+              if (!res || res.ok !== true) {
+                throw new RivalRemoteError(
+                  mapSocialFailure(res, null),
+                  asText(res?.message) || '社媒运营浏览器采集失败',
+                  { callsUsed: 0 },
+                )
+              }
+              return res
+            })()
+          }
+          return sharedPromise
+        }
+        return {
+          calls: () => 0,
+          async fetchUser({ platform, value, handle, profileUrl }) {
+            const res = await loadOnce({ platform, value, handle, profileUrl })
+            const rawProfile = isPlainObject(res.profile) ? res.profile : {}
+            const profile = {
+              nickname: asText(rawProfile.nickname),
+              avatar_url: pickCoverUrl({ cover_url: rawProfile.avatar_url }),
+              bio: asText(rawProfile.bio),
+              followers: asNumber(rawProfile.followers),
+              posts_count: asNumber(rawProfile.posts_count),
+              external_id_canonical: asText(rawProfile.external_id_canonical) || null,
+            }
+            const hasProfileData = [profile.nickname, profile.avatar_url, profile.bio, profile.external_id_canonical]
+              .some(Boolean)
+              || profile.followers !== null
+              || profile.posts_count !== null
+            const hasPosts = Array.isArray(res.posts) && res.posts.length > 0
+            if (!hasProfileData && !hasPosts) {
+              return {
+                status: 'empty',
+                profile: null,
+                field_probe: {},
+                raw: { platform, source: res.source || 'omnimux_social' },
+              }
+            }
+            return {
+              status: 'ok',
+              profile,
+              field_probe: { source: res.source || 'omnimux_social' },
+            }
+          },
+          async fetchPosts({ platform, value, handle, profileUrl }) {
+            const res = await loadOnce({ platform, value, handle, profileUrl })
+            const rawPosts = Array.isArray(res.posts) ? res.posts : []
+            const rows = rawPosts.map((row) => normalizeSocialPostRow(row, platform)).filter(Boolean)
+            return {
+              status: 'ok',
+              rows,
+              field_probe: { source: res.source || 'omnimux_social' },
+            }
+          },
+        }
+      }
+
       const guard = createCostGuard({
         limit,
         onViolation: cycleOpts.onViolation,

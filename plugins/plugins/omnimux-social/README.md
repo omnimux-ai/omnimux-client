@@ -19,6 +19,14 @@ OmniMux 统一社媒运营插件，覆盖 10 大主流平台（TikTok、X、YouT
 - **静默后台窗口与异常自动前置**：默认 `headless: true`（对应 PiBrowse `background: true` 焦点模拟窗口而非泄漏指纹的 `--headless=new`）；遇到 `needs_human_auth`（如 Captcha / 二次验证）时自动调用 `bringToFront` / `focusProfile` 将对应浏览器窗口前置并保留开启状态。
 - **TikTok Studio 弹窗与防文件名覆盖校验**：针对 `Turn on automatic content checks?`、`New editing features added` 等弹窗按弹窗容器语义安全关闭，在注入后与点击 `Post` 前二次校验并修复被平台自动填入的 SHA-256 散列文件名，校验失败阻断提交并报错 `caption_fill_failed`。
 
+## 跨插件只读目标数据采集接口（`omnimuxSocial` / `/data/*` / `social_data_collect`）
+
+面向 6 大公开目标平台（TikTok、X、YouTube、Instagram、抖音、小红书）的外部博主主页与单帖 URL 提供零云端配额消耗的隔离浏览器只读采集能力（绝不写入受管账号 `analytics-works.json` / `analytics-snapshots.json`），严格校检平台白名单、路径段注入与 SSRF，不静默下载内核，并在复用运行中容器时仅开关临时标签页：
+
+- **Cordis Seam (`ctx.get('omnimuxSocial')`)**：`getDataCollectionCapabilities()`、`collectProfile({ platform, handle, externalId, profileUrl, accountId, limit, maxScrolls, headless, autoClose, allowAnonymousProfile })`、`collectPost({ platform, url, accountId, headless, autoClose, allowAnonymousProfile })`
+- **HTTP 路由**：`GET /omnimux/social/data/capabilities`、`POST /omnimux/social/data/collect-profile`、`POST /omnimux/social/data/collect-post`
+- **Agent 工具**：`social_data_collect`（`action: 'capabilities' | 'collect_profile' | 'collect_post'`）
+
 ## 本地开发与验证
 
 ```bash

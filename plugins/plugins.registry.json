@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-03T10:51:32.745Z",
+  "updatedAt": "2026-12-11T13:53:57.333Z",
   "topology": {
     "tiers": [
       {
@@ -24,7 +24,7 @@
     ],
     "summary": {
       "totalPlugins": 15,
-      "totalTools": 169,
+      "totalTools": 172,
       "totalSeams": 15
     }
   },
@@ -48,6 +48,13 @@
       ],
       "capabilities": {
         "tools": [
+          {
+            "name": "omnimux_models_list",
+            "summary": "查询当前实时目录中可用的模型、默认配置与渠道线路",
+            "category": "catalog",
+            "isWriteOperation": false,
+            "requiresAuth": false
+          },
           {
             "name": "omnimux_page_fetch",
             "summary": "抓取网页并提取为干净 Markdown",
@@ -469,6 +476,13 @@
             "category": "bot",
             "isWriteOperation": false,
             "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_approve_cli_action",
+            "summary": "将本地 CLI 智能体的待审批命令或写入请求桥接至用户审批卡片并返回允许或拒绝决议",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
           }
         ],
         "seamsProvided": [
@@ -490,6 +504,14 @@
           {
             "target": "sidebar.right.pane.tab",
             "componentPath": "src/client/inspector.jsx"
+          },
+          {
+            "target": "plugins.detail.section",
+            "componentPath": "src/client/LocalAgentsPanel.jsx"
+          },
+          {
+            "target": "tool.call.toolview",
+            "componentPath": "src/client/BotToolViews.jsx"
           }
         ],
         "storageDomains": [
@@ -1154,7 +1176,8 @@
           "reader",
           "headlessSkill",
           "hubEvents",
-          "inspirationCatalog"
+          "inspirationCatalog",
+          "omnimuxSocial"
         ],
         "slots": [
           {
@@ -1667,6 +1690,13 @@
             "category": "analytics",
             "isWriteOperation": false,
             "requiresAuth": false
+          },
+          {
+            "name": "social_data_collect",
+            "summary": "通过隔离浏览器从外部社媒主页或单帖链接只读采集博主资料与作品详情（不污染本地账号分析存储）",
+            "category": "analytics",
+            "isWriteOperation": false,
+            "requiresAuth": false
           }
         ],
         "mcpServers": [
@@ -1681,7 +1711,7 @@
         "seamsProvided": [
           {
             "name": "omnimuxSocial",
-            "interfaceDoc": "ctx.get('omnimuxSocial').listAccounts() / .checkConsistency() / .getRiskOverview() / .listPublishRecords() / .managePublish() / .getAnalyticsDashboard() / .syncAnalytics()"
+            "interfaceDoc": "ctx.get('omnimuxSocial').listAccounts() / .checkConsistency() / .getRiskOverview() / .listPublishRecords() / .managePublish() / .getAnalyticsDashboard() / .syncAnalytics() / .getDataCollectionCapabilities() / .collectProfile() / .collectPost()"
           }
         ],
         "seamsConsumed": [],

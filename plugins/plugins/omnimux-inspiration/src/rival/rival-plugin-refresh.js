@@ -445,10 +445,11 @@ export function handlePluginRefreshClaim(ctx) {
  *
  * No remote, scheduler or budget call is reachable from here — that is the
  * point of the whole flow, and the test asserts it with a remote spy.
- * @param {{ store: any, body?: Record<string, any> }} ctx
+ * @param {{ store: any, body?: Record<string, any>, now?: () => number, supportsPlatform?: (platform: string) => boolean }} ctx
  */
 export function handlePluginRefreshComplete(ctx) {
   const store = ctx?.store
+  const supportsPlatform = ctx?.supportsPlatform
   const body = isPlainObject(ctx?.body) ? ctx.body : {}
   const token = typeof body.token === 'string' ? body.token.trim() : ''
   const at = nowMs(ctx)
@@ -487,7 +488,9 @@ export function handlePluginRefreshComplete(ctx) {
   // - `next_auto_refresh_at` is the *derived* schedule, and a platform without a
   //   cloud collector has none — the scheduler skips it (`rival-refresh.js`), so
   //   promising a timestamp here would be a time that never arrives.
-  const schedulable = CLOUD_RIVAL_PLATFORMS.includes(account.platform)
+  const schedulable = typeof supportsPlatform === 'function'
+    ? supportsPlatform(account.platform)
+    : CLOUD_RIVAL_PLATFORMS.includes(account.platform)
   const hasSchedule = schedulable && Number.isFinite(intervalHours) && intervalHours > 0
   const accountPatch = {
     ...profilePatch(capture),

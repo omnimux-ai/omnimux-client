@@ -79,7 +79,7 @@ const MEDIA_CONTAINER_RE = /\.(mp4|m4v|webm|mov)$/i
 /** Manifest and page containers that are never a downloadable video file. */
 const NON_MEDIA_CONTAINER_RE = /\.(m3u8|mpd|html?)$/i
 /** Video CDNs whose stream URL carries no media file extension. */
-const VIDEO_CDN_HOST_RE = /(^|\.)(googlevideo\.com|tiktokcdn(-[a-z0-9]+)?\.com|byteoversea\.com|ibytedtos\.com|musical\.ly|snssdk\.com|cdninstagram\.com|fbcdn\.net|twimg\.com)$/i
+const VIDEO_CDN_HOST_RE = /(^|\.)(googlevideo\.com|tiktokcdn(-[a-z0-9]+)?\.com|tiktokv\.com|muscdn\.com|byteoversea\.com|ibytedtos\.com|musical\.ly|snssdk\.com|douyinvod\.com|douyincdn\.com|xhscdn\.com|cdninstagram\.com|fbcdn\.net|twimg\.com)$/i
 
 /** Cloud `capability` pair per platform (`omnimux_social_data` contract). */
 export const CAPABILITY = { x: 'tweet', instagram: 'post', youtube: 'video', tiktok: 'video' }
@@ -702,7 +702,13 @@ function mediaItemsFromLayer(layer, { suppressVideo = false } = {}) {
     if (singleVideo) {
       items.push({ type: 'video', url: singleVideo })
       available.push(mediaReference(layer.video, 'video', singleVideo))
-      const poster = firstPublicHttpUrl([asObject(layer.video).poster])
+      const poster = firstPublicHttpUrl([
+        asObject(layer.video).poster,
+        layer.cover_url,
+        layer.cover,
+        layer.thumbnail_url,
+        layer.thumbnail,
+      ])
       if (poster) posters.push(poster)
     }
   }
