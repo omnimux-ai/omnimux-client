@@ -495,6 +495,49 @@ test('videoExtraction security: carousel rejects spoofed HTML/SVG/HEIC image pay
     }
     const imagesDir = join(mediaDir, 'images');
     assert.deepEqual(readdirSync(imagesDir), []);
+
+    // Spoofed audio payloads (even with valid image slides) must be rejected via magic bytes
+    // and never leave partial/spoofed audio files on disk.
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+    const validJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+    for (const [label, audioBody, audioCt] of [
+      ['html-as-m4a', Buffer.from('<!doctype html><html>blocked</html>'), 'audio/mp4'],
+      ['svg-as-mp3', svgBytes, 'audio/mpeg'],
+      ['png-as-aac', pngBytes, 'audio/aac'],
+    ]) {
+      const audioMediaDir = mkdtempSync(join(tmpdir(), 'video-sec-audio-'));
+      try {
+        const extract = createVideoExtractionService({
+          store: makeStore(),
+          mediaDir: audioMediaDir,
+          getTool: () => ({
+            execute: async () => ({
+              data: {
+                images: ['https://p19-common-sign.tiktokcdn-us.com/slide.jpg'],
+                music: 'https://v16-ies-music.tiktokcdn-us.com/bgm.mp4',
+              },
+            }),
+          }),
+          lookup: async () => [{ address: '198.18.52.121', family: 4 }],
+          fetcher: async (url) => {
+            if (String(url).includes('bgm.mp4')) {
+              return new Response(audioBody, { status: 200, headers: { 'Content-Type': audioCt } });
+            }
+            return new Response(validJpeg, { status: 200, headers: { 'Content-Type': 'image/jpeg' } });
+          },
+        });
+        const result = await extract('ws_1', {
+          url: 'https://www.tiktok.com/@u/photo/7710889899095821598',
+          nodeId: 'n1',
+        });
+        assert.equal(result.mediaKind, 'carousel', `Expected ${label} carousel to preserve images`);
+        assert.equal(result.images?.length, 1, `Expected ${label} carousel image extraction to succeed`);
+        assert.equal(result.audio, undefined, `Expected spoofed audio ${label} to be rejected`);
+        assert.deepEqual(readdirSync(join(audioMediaDir, 'audio')), []);
+      } finally {
+        rmSync(audioMediaDir, { recursive: true, force: true });
+      }
+    }
   } finally {
     rmSync(mediaDir, { recursive: true, force: true });
   }

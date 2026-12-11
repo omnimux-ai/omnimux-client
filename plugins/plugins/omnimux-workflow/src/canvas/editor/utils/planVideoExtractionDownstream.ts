@@ -193,6 +193,73 @@ function hasDrawableEdge(
   );
 }
 
+/**
+ * 源文本已在已有 GroupNode 内时，按组内全部保留子节点（含本次新增子节点）重新计算父组包围盒。
+ * 因为父组自身位置保持不变，组内本地原点为 (0, 0)，所需宽高必须覆盖 `bounds.x + bounds.width`
+ * 与 `bounds.y + bounds.height`（等价于 `maxX + padding` / `maxY + padding`），不能丢弃偏移量。
+ */
+export function buildParentGroupExpansionPatch(
+  currentNodes: VideoExtractionGraphNode[],
+  parentGroupId: string | undefined,
+  addedNodes: VideoExtractionCreatedNode[],
+  removeNodeIds: string[],
+): VideoExtractionNodePatch | null {
+  if (!parentGroupId) return null;
+  const groupNode = currentNodes.find((node) => node.id === parentGroupId && node.type === 'group');
+  if (!groupNode) return null;
+
+  const removedSet = new Set(removeNodeIds);
+  const existingChildIds = (
+    Array.isArray(groupNode.data?.nodeIds) ? (groupNode.data.nodeIds as string[]) : []
+  ).filter((cid) => !removedSet.has(cid));
+  const addedGroupChildren = addedNodes.filter(
+    (node) => node.parentId === parentGroupId && node.type !== 'group',
+  );
+  const nextChildIds = Array.from(new Set([
+    ...existingChildIds,
+    ...addedGroupChildren.map((node) => node.id),
+  ]));
+  const childNodes = currentNodes.filter((node) => (
+    node.parentId === parentGroupId
+    && node.type !== 'group'
+    && !removedSet.has(node.id)
+  ));
+  const bounds = calculateGroupBounds(
+    [...childNodes, ...addedGroupChildren].map((node) => ({
+      ...node,
+      position: node.position ?? { x: 0, y: 0 },
+    })),
+    32,
+    { includeHeaderOffset: false },
+  );
+  const requiredWidth = Math.ceil(bounds.x + bounds.width);
+  const requiredHeight = Math.ceil(bounds.y + bounds.height);
+  const currentWidth = Number(groupNode.width) || 0;
+  const currentHeight = Number(groupNode.height) || 0;
+  const nextWidth = Math.max(currentWidth, requiredWidth, bounds.width);
+  const nextHeight = Math.max(currentHeight, requiredHeight, bounds.height);
+  const isCollapsed = Boolean(groupNode.data?.isCollapsed);
+
+  return {
+    nodeId: groupNode.id,
+    data: {
+      nodeIds: nextChildIds,
+      minWidth: nextWidth,
+      minHeight: nextHeight,
+      expandedBounds: { width: nextWidth, height: nextHeight },
+    },
+    ...(isCollapsed
+      ? {}
+      : {
+          node: {
+            width: nextWidth,
+            height: nextHeight,
+            style: { ...(groupNode.style || {}), width: nextWidth, height: nextHeight },
+          },
+        }),
+  };
+}
+
 function truncateGroupTitle(rawTitle: string, fallback: string): string {
   const clean = rawTitle.trim().replace(/\s+/g, ' ');
   if (!clean) return fallback;
@@ -372,12 +439,19 @@ export function planVideoExtractionDownstream(
       targetNodeId = addNodes[0]!.id;
     }
 
+    const parentGroupPatch = buildParentGroupExpansionPatch(
+      input.currentNodes,
+      input.parentGroupId,
+      addNodes,
+      prior.removeNodeIds,
+    );
+
     return {
       mode: 'create',
       targetNodeId,
       addNodes,
       addEdges,
-      nodePatches: [],
+      nodePatches: parentGroupPatch ? [parentGroupPatch] : [],
       ...(prior.removeNodeIds.length > 0 ? { removeNodeIds: prior.removeNodeIds } : {}),
       ...(prior.removeEdgeIds.length > 0 ? { removeEdgeIds: prior.removeEdgeIds } : {}),
     };
@@ -415,6 +489,29 @@ export function planVideoExtractionDownstream(
   const nodeLabel = videoResult.title || input.label || '提取素材';
 
   if (existing) {
+    const existingPatch: VideoExtractionNodePatch = {
+      nodeId: existing.id,
+      data: {
+        materialType: 'video',
+        selectedTool: 'video-extraction',
+        outputCapabilityId: 'video-extraction',
+        nodeKind: 'generate',
+        origin: VIDEO_EXTRACTION_ORIGIN,
+        sourceTextNodeId: input.textNodeId,
+        label: nodeLabel,
+        status: 'ready',
+        mediaUrl: videoResult.mediaUrl,
+        previewUrl: videoResult.previewUrl,
+        duration: videoResult.duration,
+        coverUrl: videoResult.coverUrl,
+      },
+    };
+    const parentGroupPatch = buildParentGroupExpansionPatch(
+      input.currentNodes,
+      input.parentGroupId,
+      [],
+      priorRemoval.removeNodeIds,
+    );
     return {
       mode: 'update',
       targetNodeId: existing.id,
@@ -422,25 +519,9 @@ export function planVideoExtractionDownstream(
       addEdges: hasDrawableEdge(input.currentEdges, input.textNodeId, existing.id)
         ? []
         : [edgeBetween(input.textNodeId, existing.id)],
-      nodePatches: [
-        {
-          nodeId: existing.id,
-          data: {
-            materialType: 'video',
-            selectedTool: 'video-extraction',
-            outputCapabilityId: 'video-extraction',
-            nodeKind: 'generate',
-            origin: VIDEO_EXTRACTION_ORIGIN,
-            sourceTextNodeId: input.textNodeId,
-            label: nodeLabel,
-            status: 'ready',
-            mediaUrl: videoResult.mediaUrl,
-            previewUrl: videoResult.previewUrl,
-            duration: videoResult.duration,
-            coverUrl: videoResult.coverUrl,
-          },
-        },
-      ],
+      nodePatches: parentGroupPatch && parentGroupPatch.nodeId !== existing.id
+        ? [existingPatch, parentGroupPatch]
+        : [existingPatch],
     };
   }
 
@@ -474,12 +555,19 @@ export function planVideoExtractionDownstream(
     },
   };
 
+  const parentGroupPatch = buildParentGroupExpansionPatch(
+    input.currentNodes,
+    input.parentGroupId,
+    [newNode],
+    priorRemoval.removeNodeIds,
+  );
+
   return {
     mode: 'create',
     targetNodeId: newNodeId,
     addNodes: [newNode],
     addEdges: [edgeBetween(input.textNodeId, newNodeId)],
-    nodePatches: [],
+    nodePatches: parentGroupPatch ? [parentGroupPatch] : [],
     ...(priorRemoval.removeNodeIds.length > 0 ? { removeNodeIds: priorRemoval.removeNodeIds } : {}),
     ...(priorRemoval.removeEdgeIds.length > 0 ? { removeEdgeIds: priorRemoval.removeEdgeIds } : {}),
   };

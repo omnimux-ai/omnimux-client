@@ -37,7 +37,7 @@ import {
   getNodeSizeCategory,
   calculateNodeHeight,
 } from '../../utils/nodeSizeConfig';
-import { calculateGroupBounds, isConfigPanelVisible, mapNodeToGenerationStatus } from '../../utils/nodeVisualMath';
+import { isConfigPanelVisible, mapNodeToGenerationStatus } from '../../utils/nodeVisualMath';
 import {
   buildConversationPayloadFromMaterialNodeData,
   canExtractVideoFromTextNode,
@@ -613,53 +613,12 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         toast.error(t('extractVideo.toast.failed'));
         return;
       }
-      const nodePatches: any[] = [...plan.nodePatches];
-      if (textNode?.parentId) {
-        const groupNode = store.nodes.find((node) => node.id === textNode.parentId && node.type === 'group');
-        if (groupNode) {
-          const removedSet = new Set(plan.removeNodeIds ?? []);
-          const existingChildIds = ((groupNode.data?.nodeIds as string[] | undefined) ?? [])
-            .filter((cid) => !removedSet.has(cid));
-          const addedGroupChildren = plan.addNodes.filter(
-            (node) => node.parentId === textNode.parentId && node.type !== 'group',
-          );
-          const nextChildIds = Array.from(new Set([
-            ...existingChildIds,
-            ...addedGroupChildren.map((node) => node.id),
-          ]));
-          const childNodes = store.nodes.filter((node) => (
-            node.parentId === textNode.parentId
-            && node.type !== 'group'
-            && !removedSet.has(node.id)
-          ));
-          const bounds = calculateGroupBounds([
-            ...childNodes,
-            ...addedGroupChildren,
-          ] as any, 32, { includeHeaderOffset: false });
-          const nextWidth = Math.max(Number(groupNode.width) || 0, bounds.width);
-          const nextHeight = Math.max(Number(groupNode.height) || 0, bounds.height);
-          nodePatches.push({
-            nodeId: groupNode.id,
-            data: {
-              nodeIds: nextChildIds,
-              minWidth: nextWidth,
-              minHeight: nextHeight,
-              expandedBounds: { width: nextWidth, height: nextHeight },
-            },
-            node: {
-              width: nextWidth,
-              height: nextHeight,
-              style: { ...(groupNode.style || {}), width: nextWidth, height: nextHeight },
-            },
-          });
-        }
-      }
       applyCanvasInputMutation({
         ...(plan.removeNodeIds?.length ? { removeNodeIds: plan.removeNodeIds } : {}),
         ...(plan.removeEdgeIds?.length ? { removeEdgeIds: plan.removeEdgeIds } : {}),
         addNodes: plan.addNodes as any,
         addEdges: plan.addEdges,
-        nodePatches,
+        nodePatches: plan.nodePatches as any,
       });
       setNodes((nodes) => nodes.map((n) => ({ ...n, selected: n.id === plan.targetNodeId })));
       useCanvasStore.getState().setSelectedElement('node', plan.targetNodeId);

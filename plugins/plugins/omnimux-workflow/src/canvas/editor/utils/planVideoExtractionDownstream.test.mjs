@@ -222,30 +222,64 @@ test('planVideoExtractionDownstream: 轮播图文+音频创建 GroupNode + 6 个
   assert.equal(plan.addEdges.length, 7);
 });
 
-test('planVideoExtractionDownstream: 源文本已在组内时不嵌套 GroupNode，平铺放入同一父组', () => {
+test('planVideoExtractionDownstream: 源文本已在组内时不嵌套 GroupNode，平铺放入同一父组并计入非原点偏移扩展父组边界', () => {
   let seq = 0;
+  const nonOriginPos = { x: 200, y: 200 };
   const plan = planVideoExtractionDownstream({
     textNodeId: 'node_text_1',
-    textPosition: { x: 32, y: 32 },
+    textPosition: nonOriginPos,
     textNodeWidth: textWidth,
     parentGroupId: 'existing_group',
-    videoResult: carouselPayload(2, true),
+    videoResult: carouselPayload(6, true),
     currentNodes: [
-      { id: 'existing_group', type: 'group', position: { x: 0, y: 0 }, data: { nodeIds: ['node_text_1'] } },
-      { id: 'node_text_1', type: 'material', parentId: 'existing_group', position: { x: 32, y: 32 }, data: { materialType: 'text' } },
+      {
+        id: 'existing_group',
+        type: 'group',
+        position: { x: 40, y: 40 },
+        width: 600,
+        height: 500,
+        data: { nodeIds: ['sibling_keep', 'stale_child', 'node_text_1'] },
+      },
+      { id: 'sibling_keep', type: 'material', parentId: 'existing_group', position: { x: 48, y: 48 }, data: { materialType: 'image' } },
+      {
+        id: 'stale_child',
+        type: 'material',
+        parentId: 'existing_group',
+        position: { x: 670, y: 200 },
+        data: { materialType: 'image', origin: VIDEO_EXTRACTION_ORIGIN, sourceTextNodeId: 'node_text_1' },
+      },
+      { id: 'node_text_1', type: 'material', parentId: 'existing_group', position: nonOriginPos, data: { materialType: 'text' } },
     ],
-    currentEdges: [],
+    currentEdges: [
+      { id: 'edge_stale', source: 'node_text_1', target: 'stale_child' },
+    ],
     createNodeId: () => `flat_${++seq}`,
   });
 
   assert.ok(plan);
   assert.equal(plan.addNodes.some((n) => n.type === 'group'), false);
-  assert.equal(plan.addNodes.length, 3);
+  assert.equal(plan.addNodes.length, 7);
   assert.equal(plan.targetNodeId, 'flat_1');
+  assert.deepEqual(plan.removeNodeIds, ['stale_child']);
+  assert.deepEqual(plan.removeEdgeIds, ['edge_stale']);
   for (const child of plan.addNodes) {
     assert.equal(child.parentId, 'existing_group');
     assert.equal(child.extent, 'parent');
   }
+
+  assert.equal(plan.nodePatches.length, 1);
+  const groupPatch = plan.nodePatches[0];
+  assert.equal(groupPatch.nodeId, 'existing_group');
+  assert.equal(groupPatch.data.nodeIds.includes('sibling_keep'), true);
+  assert.equal(groupPatch.data.nodeIds.includes('stale_child'), false);
+  assert.equal(groupPatch.data.nodeIds.includes('flat_7'), true);
+
+  // Child nodes occupy up to maxX = 1800 and maxY = 1178 in group-local coordinates (0, 0).
+  // Expanded group width/height must cover maxX + 32 (= 1832) and maxY + 32 (= 1210), not (max - min) + 64.
+  assert.ok(groupPatch.node.width >= 1832, `expected group width >= 1832, got ${groupPatch.node.width}`);
+  assert.ok(groupPatch.node.height >= 1210, `expected group height >= 1210, got ${groupPatch.node.height}`);
+  assert.equal(groupPatch.data.expandedBounds.width, groupPatch.node.width);
+  assert.equal(groupPatch.data.expandedBounds.height, groupPatch.node.height);
 });
 
 test('planVideoExtractionDownstream: 单张图片且无音频时不包 GroupNode，再次提取原子替换旧产物', () => {

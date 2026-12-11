@@ -563,6 +563,16 @@ function extractImageUrlsFromLayers(
     collected.push(url);
   };
 
+  const hasAnyLayerVideo = layers.some((layer) => Boolean(
+    layer.video_url
+    || layer.play_url
+    || layer.play
+    || layer.download_url
+    || layer.video
+    || asArray(layer.videos).length > 0
+    || asArray(layer.video_versions).length > 0,
+  ));
+
   for (const layer of layers) {
     const imagePostImages = asArray(asObject(layer.image_post_info).images);
     if (imagePostImages.length > 0) hasImagePostInfo = true;
@@ -630,17 +640,8 @@ function extractImageUrlsFromLayers(
       }
     }
 
-    // Single-image Instagram post fallback when no video exists on the layer
-    const hasLayerVideo = Boolean(
-      layer.video_url
-      || layer.play_url
-      || layer.play
-      || layer.download_url
-      || layer.video
-      || asArray(layer.videos).length > 0
-      || asArray(layer.video_versions).length > 0,
-    );
-    if (!hasLayerVideo) {
+    // Single-image Instagram post fallback when no video exists across any layer
+    if (!hasAnyLayerVideo) {
       const candidates = asArray(asObject(layer.image_versions2).candidates);
       const single = pickRenderableImageUrl([layer.display_url, asObject(candidates[0]).url, layer.image_url]);
       pushImage(single);

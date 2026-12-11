@@ -187,3 +187,33 @@ test('carouselExtraction: 轮播音频下载失败或无音频时仍完整返回
   assert.equal(response.body.images.length, 1);
   assert.equal(response.body.audio, undefined);
 });
+
+test('carouselExtraction: 外层包装含 display_url 且内层存在真实视频时保持单视频提取不被抑制', async (t) => {
+  const mp4Bytes = Buffer.from([
+    0x00, 0x00, 0x00, 0x1c, 0x66, 0x74, 0x79, 0x70,
+    0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00,
+  ]);
+  const h = createCarouselHarness(t, {
+    toolExecute: async () => ({
+      platform: 'tiktok',
+      capability: 'video',
+      data: {
+        display_url: 'https://p19-common-sign.tiktokcdn-us.com/outer-thumb.jpg',
+        data: {
+          title: 'Outer Thumb Wrapped Video',
+          duration: 12,
+          video_url: 'https://v16-webapp-prime.tiktok.com/video/tos/clip.mp4',
+        },
+      },
+    }),
+    fetcher: async () => new Response(mp4Bytes, { status: 200, headers: { 'Content-Type': 'video/mp4' } }),
+  });
+
+  const response = await h.send({
+    url: 'https://www.tiktok.com/@creator/video/7710889899095821599',
+  });
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.mediaKind, 'video');
+  assert.match(response.body.mediaUrl, /^\/omnimux-workflow\/media\/videos\/video_.*\.mp4$/);
+});
