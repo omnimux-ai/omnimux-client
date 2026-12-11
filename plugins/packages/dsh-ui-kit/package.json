@@ -1,6 +1,11 @@
 {
   "name": "dsh-ui-kit",
-  "version": "0.1.0",
+  "version": "0.1.1",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/omnimux-ai/omnimux-client.git",
+    "directory": "plugins/packages/dsh-ui-kit"
+  },
   "description": "Shared DeepSeek Harness UI kit: Button, SearchField, InputField, Toolbar, Dialog. Consumes official primitives and --dsw-alias-* tokens.",
   "license": "MIT",
   "type": "module",

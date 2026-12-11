@@ -152,3 +152,19 @@ test('dependency order is independent of the selected packageDirs order', () => 
   })
   assert.deepEqual(result.include.map(item => item.package), ['omnimux-products', 'omnimux-assets'])
 })
+
+test('dsh-ui-kit is ordered before dependent plugins such as omnimux', () => {
+  const kitDir = 'plugins/packages/dsh-ui-kit'
+  const manifests = new Map([
+    ['plugins/packages/dsh-ui-kit', { name: 'dsh-ui-kit', version: '0.1.1' }],
+    ['plugins/plugins/omnimux', { name: 'omnimux', version: '0.1.9', dependencies: { 'dsh-ui-kit': '^0.1.1' } }],
+  ])
+  const result = buildPlan({
+    packages: 'omnimux,dsh-ui-kit',
+    dryRun: false,
+    packageDirs: [DIRS.omnimux, kitDir],
+    readManifest: dir => manifests.get(dir),
+    npmView: view,
+  })
+  assert.deepEqual(result.include.map(item => item.package), ['dsh-ui-kit', 'omnimux'])
+})

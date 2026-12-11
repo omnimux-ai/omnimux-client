@@ -1,6 +1,6 @@
 {
   "name": "omnimux-market",
-  "version": "0.2.13-omni.2",
+  "version": "0.2.13-omni.3",
   "description": "Browse and install skills, expert presets, plugins, and connectors.",
   "homepage": "https://github.com/omnimux-ai/omnimux-client#readme",
   "repository": {
@@ -73,7 +73,7 @@
   "dependencies": {
     "@unicode/unicode-15.1.0": "2.0.2",
     "buffer-crc32": "1.0.0",
-    "dsh-ui-kit": "^0.1.0",
+    "dsh-ui-kit": "^0.1.1",
     "yaml": "2.9.0",
     "yauzl": "3.4.0"
   },

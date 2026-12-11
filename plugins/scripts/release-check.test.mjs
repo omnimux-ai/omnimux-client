@@ -457,3 +457,36 @@ test('runReleaseCheck rejects private packages and alpha/retired tiers explicitl
     rmSync(brokenDiskRoot, { recursive: true, force: true })
   }
 })
+
+test('parseArguments and listPublishablePackages support shared dsh-ui-kit package', () => {
+  assert.deepEqual(parseArguments(['dsh-ui-kit']), {
+    mode: 'single',
+    packageDir: 'plugins/packages/dsh-ui-kit',
+    allowPublished: false,
+    json: false,
+  })
+  assert.deepEqual(parseArguments(['plugins/packages/dsh-ui-kit']), {
+    mode: 'single',
+    packageDir: 'plugins/packages/dsh-ui-kit',
+    allowPublished: false,
+    json: false,
+  })
+
+  const root = mkdtempSync(join(tmpdir(), 'release-check-kit-'))
+  try {
+    mkdirSync(join(root, 'app', 'config'), { recursive: true })
+    writeFileSync(join(root, 'app', 'config', 'plugin-tiers.json'), JSON.stringify(VALID_TIERS))
+    mkdirSync(join(root, 'plugins', 'plugins', 'omnimux'), { recursive: true })
+    writeFileSync(join(root, 'plugins', 'plugins', 'omnimux', 'package.json'), JSON.stringify({ name: 'omnimux', version: '0.1.9' }))
+    mkdirSync(join(root, 'plugins', 'packages', 'dsh-ui-kit'), { recursive: true })
+    writeFileSync(join(root, 'plugins', 'packages', 'dsh-ui-kit', 'package.json'), JSON.stringify({ name: 'dsh-ui-kit', version: '0.1.1' }))
+    mkdirSync(join(root, 'plugins', 'packages', 'other-pkg'), { recursive: true })
+    writeFileSync(join(root, 'plugins', 'packages', 'other-pkg', 'package.json'), JSON.stringify({ name: 'other-pkg', version: '0.1.0' }))
+    assert.deepEqual(listPublishablePackages(root), [
+      'plugins/packages/dsh-ui-kit',
+      'plugins/plugins/omnimux',
+    ])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

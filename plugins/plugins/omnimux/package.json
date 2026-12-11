@@ -1,6 +1,6 @@
 {
   "name": "omnimux",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "type": "module",
   "main": "src/index.js",
   "exports": {
@@ -45,7 +45,7 @@
     "@smithy/signature-v4": "5.7.4",
     "aigc-provider-runtime-kit": "^0.2.0",
     "blobatar": "^0.2.0",
-    "dsh-ui-kit": "^0.1.0",
+    "dsh-ui-kit": "^0.1.1",
     "exif-reader": "2.0.3",
     "image-size": "2.0.4",
     "ipaddr.js": "2.5.0",
