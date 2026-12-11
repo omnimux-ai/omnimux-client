@@ -289,7 +289,7 @@
       "id": "sk-omx-replicate-carousel",
       "tab": "skills",
       "kind": "skill",
-      "title": "复刻爆款图文",
+      "title": "电商轮播复刻",
       "subtitle": "图片和静态广告",
       "summary": "拆解参考图文结构，为商品生成原创轮播图",
       "category": "image-static",
@@ -307,10 +307,10 @@
       "downloads": 720,
       "cover": {
         "asset": "catalog/covers/skills/skill-card-5.webp",
-        "alt": "复刻爆款图文"
+        "alt": "电商轮播复刻"
       },
-      "titleZh": "复刻爆款图文",
-      "titleEn": "Carousel Replication",
+      "titleZh": "电商轮播复刻",
+      "titleEn": "E-Commerce Carousel Replication",
       "summaryZh": "拆解参考图文结构，为商品生成原创轮播图",
       "summaryEn": "Deconstruct a reference carousel and rebuild an original one for a new product.",
       "isHot": true,
@@ -319,10 +319,10 @@
       "coverFile": "skill-card-5.webp",
       "badge": "HOT",
       "installFlow": "session-guide",
-      "sessionPrefill": "/replicate-carousel\n请运行 复刻爆款图文 (Carousel Replication) 技能，为我的商品复刻电商图文轮播方案。",
+      "sessionPrefill": "/replicate-carousel\n请运行 电商轮播复刻 (E-Commerce Carousel Replication) 技能，为我的商品复刻电商图文轮播方案。",
       "homeCover": {
         "asset": "catalog/covers/skills/skill-card-5.webp",
-        "alt": "复刻爆款图文"
+        "alt": "电商轮播复刻"
       },
       "author": "OmniMux",
       "origin": "first-party",
@@ -1809,6 +1809,52 @@
       "homeCover": {
         "asset": "catalog/covers/skills/skill-card-4.webp",
         "alt": "UGC 广告逐镜复刻"
+      },
+      "author": "OmniMux",
+      "origin": "first-party",
+      "license": "MIT",
+      "owner": "omnimux-market",
+      "installType": "marketplace",
+      "scenario": "scene-replicate"
+    },
+    {
+      "id": "sk-omx-viral-slideshow-replicate",
+      "tab": "skills",
+      "kind": "skill",
+      "title": "爆款图文裂变",
+      "subtitle": "图片和静态广告",
+      "summary": "深度拆解爆款图文模板，跨品裂变并批产反广告化多页笔记",
+      "category": "image-static",
+      "tags": [
+        "图片和静态广告",
+        "AIGC 创作",
+        "内容矩阵"
+      ],
+      "skill": "viral-slideshow-replicate",
+      "source": {
+        "type": "bundled",
+        "path": "catalog/skills/viral-slideshow-replicate"
+      },
+      "recommended": true,
+      "downloads": 160,
+      "cover": {
+        "asset": "catalog/covers/skills/skill-card-5.webp",
+        "alt": "爆款图文裂变"
+      },
+      "titleZh": "爆款图文裂变",
+      "titleEn": "Viral Slideshow Replication",
+      "summaryZh": "深度拆解爆款图文模板，跨品裂变并批产反广告化多页笔记",
+      "summaryEn": "Deconstruct viral slideshows into reusable templates and batch-generate anti-ad cross-product variants.",
+      "isHot": false,
+      "isNew": false,
+      "coverIndex": 5,
+      "coverFile": "skill-card-5.webp",
+      "badge": "",
+      "installFlow": "session-guide",
+      "sessionPrefill": "/viral-slideshow-replicate\n请运行 爆款图文裂变 (Viral Slideshow Replication) 技能，拆解参考爆款图文、逆向参数化模板并通过生图前校验脚本批量裂变多平台图文方案。",
+      "homeCover": {
+        "asset": "catalog/covers/skills/skill-card-5.webp",
+        "alt": "爆款图文裂变"
       },
       "author": "OmniMux",
       "origin": "first-party",

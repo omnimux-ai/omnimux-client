@@ -334,7 +334,7 @@
       });
       // 013fcb898 后 renderFeaturedSection 恒返回 null，唯一卡片区是 renderRegularSection：
       // 浏览「全部」与各单场景（非「精选」与非「套件」）时都将 featuredItems 合并回展示集，
-      // 保证 37 款公式严格守恒（全部 37 === 热门 5 + 新品 5 + 探索更多 27），featuredKeys 契约不变。
+      // 保证 38 款公式严格守恒（全部 38 === 热门 5 + 新品 5 + 探索更多 28），featuredKeys 契约不变。
       const mergeFeaturedToRegular = state.category !== 'featured' && state.category !== '套件' && !hasQuery;
       const displayedRegular = mergeFeaturedToRegular
         ? [...new Map([...featuredItems, ...regularItems].map((it) => [(it.slug || it.skill || it.catalogId || it.id), it])).values()]

@@ -154,7 +154,7 @@ const RESTORED_CATEGORIES = [
     id: '创作图片',
     skills: [
       { slug: 'shoppable-carousel', name: '制作商品轮播图', titleEn: 'Shoppable Carousel', description: '按商品图规划逐页轮播文案与生图提示词' },
-      { slug: 'replicate-carousel', name: '复刻爆款图文', titleEn: 'Carousel Replication', description: '拆解参考图文结构，为商品生成原创轮播图' },
+      { slug: 'replicate-carousel', name: '电商轮播复刻', titleEn: 'E-Commerce Carousel Replication', description: '拆解参考图文结构，为商品生成原创轮播图' },
       { slug: 'ecommerce-image', name: '生成电商套图', titleEn: 'E-commerce Product Images', description: '保留商品外观，一键生成主图、卖点与场景图' },
       { slug: 'omnimux-ecom-visual-qa', name: '商详9图质检', titleEn: '9-Image Visual QA', description: '规划 9 张商详套图，检查白底、占比与合规' },
       { slug: 'dynamic-poster', name: '生成动态海报', titleEn: 'Dynamic Poster', description: '基于产品实拍图，制作带微动态效果的海报' },
