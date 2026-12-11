@@ -1,8 +1,10 @@
 import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Badge, Button, EmptyState, IconButton } from 'dsh-ui-kit'
 import {
-  IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconPaperclipOutlineRegular,
-  IconSlidersTwoOutlineRegular, IconStopFillRegular, IconUsersOutlineRegular,
+  IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular,
+  IconCopyOutlineRegular, IconPaperclipOutlineRegular, IconSlidersTwoOutlineRegular,
+  IconStopFillRegular, IconUsersOutlineRegular,
+  MarkdownText, UserMessageBubble,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { mentionSpans, speakerOf } from '../vendor/mentions.js'
 import { BotAvatar } from './avatar-art.jsx'
@@ -19,11 +21,15 @@ import { pauseReasonLabelKey } from './TaskHeaderBar.jsx'
 
 const EMPTY_SUB = () => () => {}
 
-export const RoomTranscriptContext = createContext({ scrollContent: null })
+function isReactComponent(value) {
+  return typeof value === 'function' || (typeof value === 'object' && value !== null && '$$typeof' in value)
+}
+
+export const RoomTranscriptContext = createContext({ scrollContent: null, isEmpty: false })
 
 export function RoomTranscriptViews() {
-  const { scrollContent } = useContext(RoomTranscriptContext)
-  return <div className="omx-room-scroll-inner">{scrollContent}</div>
+  const { scrollContent, isEmpty } = useContext(RoomTranscriptContext)
+  return <div className="omx-room-scroll-inner" data-empty={isEmpty ? 'true' : undefined}>{scrollContent}</div>
 }
 
 const ROOM_CONVERSATION_FACTORY_OPTIONS = Object.freeze({
@@ -32,13 +38,67 @@ const ROOM_CONVERSATION_FACTORY_OPTIONS = Object.freeze({
 
 export function RoomConversationHost({ renderFactorySlot, openWorkspace }) {
   const hostProps = useMemo(() => ({
-    variant: 'main',
+    variant: 'embedded',
     phase: 'active',
     hero: false,
     ...(openWorkspace ? { onWorkspaceSelected: openWorkspace } : {}),
   }), [openWorkspace])
   if (typeof renderFactorySlot !== 'function') return null
   return renderFactorySlot('conversation.content', hostProps, ROOM_CONVERSATION_FACTORY_OPTIONS)
+}
+
+function RoomCopyButton({ text, t }) {
+  const [copied, setCopied] = useState(false)
+  const timerRef = useRef(null)
+  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current) }, [])
+  const label = copied ? t('copied') : t('copy')
+
+  async function handleCopy() {
+    const value = String(text ?? '')
+    if (!value) return
+    try {
+      if (typeof navigator !== 'undefined' && navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(value)
+      }
+      setCopied(true)
+      if (timerRef.current) clearTimeout(timerRef.current)
+      timerRef.current = setTimeout(() => { setCopied(false) }, 1500)
+    } catch {
+      // Clipboard writes may be unavailable in restricted sandboxes.
+    }
+  }
+
+  return (
+    <IconButton
+      size="xs"
+      variant="ghost"
+      className="omx-room-copy-btn"
+      data-copied={copied ? 'true' : undefined}
+      aria-label={label}
+      title={label}
+      onClick={() => void handleCopy()}
+    >
+      {copied ? <IconCheckOutlineRegular size={14} aria-hidden="true" /> : <IconCopyOutlineRegular size={14} aria-hidden="true" />}
+    </IconButton>
+  )
+}
+
+function renderRoomFiles(files, filesLabel) {
+  if (!Array.isArray(files) || files.length === 0) return null
+  return (
+    <ul className="omx-room-msg-files" aria-label={filesLabel}>
+      {files.map((file, fileIdx) => (
+        <li
+          key={file?.attachmentId || `${file?.name || 'file'}-${fileIdx}`}
+          className="omx-room-msg-file-chip"
+          data-kind={file?.kind || 'file'}
+        >
+          <IconPaperclipOutlineRegular size={12} aria-hidden="true" />
+          <span className="omx-room-msg-file-name">{file?.name || filesLabel}</span>
+        </li>
+      ))}
+    </ul>
+  )
 }
 
 function useResolvedSnapshot(useBots, botsClient) {
@@ -482,6 +542,13 @@ export function GroupChatView({
     () => (room?.members ?? []).map(id => botById.get(id)).filter(Boolean),
     [room?.members, botById],
   )
+  const copyLabel = t('copy')
+  const copiedLabel = t('copied')
+  const footnotesLabel = t('footnotes')
+  const markdownLabels = useMemo(
+    () => ({ code: { copyLabel, copiedLabel }, footnotes: footnotesLabel }),
+    [copyLabel, copiedLabel, footnotesLabel],
+  )
 
   if (!room) {
     return <div className="omx-room-stage" data-panel-id="omnimux-bots:room">
@@ -746,6 +813,24 @@ export function GroupChatView({
       </div>}
 
       {(() => {
+        const isRoomEmpty = !loadingRows && rows.length === 0 && !hasMore
+        let lastUserIdx = -1
+        let lastBotIdx = -1
+        for (let i = rows.length - 1; i >= 0; i -= 1) {
+          const item = rows[i]
+          if (!item) continue
+          const itemFailed = item.kind === 'failed' || Boolean(item.error)
+          const itemEvent = !itemFailed && (
+            Boolean(item.passed || item.kind === 'passed' || item.text === '[PASS]')
+            || item.kind === 'stopped'
+            || item.text === '[Stopped]'
+          )
+          if (itemEvent) continue
+          if (lastUserIdx === -1 && item.from === 'user') lastUserIdx = i
+          else if (lastBotIdx === -1 && item.from !== 'user' && item.from !== 'system' && item.kind !== 'notice') lastBotIdx = i
+          if (lastUserIdx !== -1 && lastBotIdx !== -1) break
+        }
+
         const scrollContent = <>
           {hasMore && <div className="omx-room-load-more">
             <Button size="xs" variant="ghost" loading={loadingEarlier} onClick={handleLoadEarlier}>
@@ -757,8 +842,10 @@ export function GroupChatView({
             <p className="omx-bot-caption" role="status">{t('groupLoadingMessages')}</p>
           )}
 
-          {!loadingRows && rows.length === 0 && (
-            <EmptyState compact title={t('groupEmptyMessages')} />
+          {isRoomEmpty && (
+            <div className="omx-room-empty-state">
+              <EmptyState compact title={t('groupEmptyMessages')} />
+            </div>
           )}
 
           {rows.length > 0 && <ol className="omx-room-messages">
@@ -794,37 +881,80 @@ export function GroupChatView({
                 </li>
               }
 
+              if (isUser) {
+                const userContent = renderTextWithMentions(row.text ?? '', memberBots, `u-${row.seq ?? idx}`)
+                const userBubble = isReactComponent(UserMessageBubble)
+                  ? <UserMessageBubble className="omx-room-user-bubble">{userContent}</UserMessageBubble>
+                  : <div className="omx-room-user-bubble">{userContent}</div>
+                return <li
+                  key={row.seq ?? `row-${idx}`}
+                  className="omx-room-msg"
+                  data-role="user"
+                  data-seq={row.seq}
+                  data-latest={idx === lastUserIdx ? 'true' : undefined}
+                >
+                  <div className="omx-room-user-stack">
+                    {row.text ? userBubble : null}
+                    {renderRoomFiles(row.files, t('roomFilesLabel'))}
+                    {(timeStr || row.text || isFailed) && (
+                      <div className="omx-room-msg-actions" data-align="end">
+                        {isFailed && <Badge size="sm" variant="error">{t('failed')}</Badge>}
+                        {timeStr && <time className="omx-room-msg-time">{timeStr}</time>}
+                        {row.text ? <RoomCopyButton text={row.text} t={t} /> : null}
+                      </div>
+                    )}
+                  </div>
+                </li>
+              }
+
+              if (isSystem) {
+                return <li
+                  key={row.seq ?? `row-${idx}`}
+                  className="omx-room-msg"
+                  data-role="system"
+                  data-seq={row.seq}
+                >
+                  <div className="omx-room-msg-head">
+                    <strong className="omx-room-msg-author">{senderLabel}</strong>
+                    {timeStr && <time className="omx-room-msg-time">{timeStr}</time>}
+                    {isFailed && <Badge size="sm" variant="error">{t('failed')}</Badge>}
+                    {row.reason === 'goal' && <Badge size="sm" variant="brand">{t('goalLabel')}</Badge>}
+                  </div>
+                  <div className="omx-room-msg-body">
+                    {renderSafeMarkdown(row.text ?? '', memberBots)}
+                    {renderRoomFiles(row.files, t('roomFilesLabel'))}
+                  </div>
+                </li>
+              }
+
+              const isAdminSender = room.admin === row.from
+              const useNativeMarkdown = mentions.length === 0 && isReactComponent(MarkdownText)
               return <li
                 key={row.seq ?? `row-${idx}`}
                 className="omx-room-msg"
-                data-role={isUser ? 'user' : (isSystem ? 'system' : 'bot')}
+                data-role="bot"
                 data-seq={row.seq}
+                data-latest={idx === lastBotIdx ? 'true' : undefined}
               >
                 <div className="omx-room-msg-head">
-                  {memberObj && <BotAvatar bot={memberObj} size={16} />}
+                  {memberObj && <BotAvatar bot={memberObj} size={20} />}
                   <strong className="omx-room-msg-author">{senderLabel}</strong>
-                  {timeStr && <time className="omx-room-msg-time">{timeStr}</time>}
+                  {isAdminSender && <Badge size="sm" variant="brand">{t('groupAdminBadge')}</Badge>}
                   {row.lateReply && <Badge size="sm" variant="info">{t('lateReplyBadge')}</Badge>}
                   {isFailed && <Badge size="sm" variant="error">{t('failed')}</Badge>}
-                  {isSystem && row.reason === 'goal' && <Badge size="sm" variant="brand">{t('goalLabel')}</Badge>}
+                  {timeStr && <time className="omx-room-msg-time">{timeStr}</time>}
                 </div>
                 <div className="omx-room-msg-body">
-                  {renderSafeMarkdown(row.text ?? '', memberBots, isZeroEcho ? { zeroEchoHint: t('zeroEchoHint') } : undefined)}
-                  {Array.isArray(row.files) && row.files.length > 0 && (
-                    <ul className="omx-room-msg-files" aria-label={t('roomFilesLabel')}>
-                      {row.files.map((file, fileIdx) => (
-                        <li
-                          key={file?.attachmentId || `${file?.name || 'file'}-${fileIdx}`}
-                          className="omx-room-msg-file-chip"
-                          data-kind={file?.kind || 'file'}
-                        >
-                          <IconPaperclipOutlineRegular size={12} aria-hidden="true" />
-                          <span className="omx-room-msg-file-name">{file?.name || t('roomFilesLabel')}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
+                  {useNativeMarkdown
+                    ? <MarkdownText text={String(row.text ?? '')} labels={markdownLabels} />
+                    : renderSafeMarkdown(row.text ?? '', memberBots, isZeroEcho ? { zeroEchoHint: t('zeroEchoHint') } : undefined)}
+                  {renderRoomFiles(row.files, t('roomFilesLabel'))}
                 </div>
+                {row.text ? (
+                  <div className="omx-room-msg-actions" data-align="start">
+                    <RoomCopyButton text={row.text} t={t} />
+                  </div>
+                ) : null}
               </li>
             })}
           </ol>}
@@ -833,7 +963,7 @@ export function GroupChatView({
         if (useNativeHost && roomSessionRef) {
           return (
             <div ref={conversationHostRef} className="omx-room-conversation">
-              <RoomTranscriptContext.Provider value={{ scrollContent }}>
+              <RoomTranscriptContext.Provider value={{ scrollContent, isEmpty: isRoomEmpty }}>
                 <SessionProvider session={roomSessionRef}>
                   {renderSlot('omnimux-bots.room.conversation', {})}
                 </SessionProvider>

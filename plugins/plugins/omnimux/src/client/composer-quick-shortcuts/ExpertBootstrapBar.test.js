@@ -11,9 +11,9 @@ const React = localRequire('react')
 const reactDomClient = localRequire('react-dom/client')
 const { JSDOM } = localRequire('jsdom')
 
-function loadExpertBootstrapBar() {
+function loadExpertBootstrapBar(entry = 'ExpertBootstrapBar.jsx') {
   const built = buildSync({
-    entryPoints: [resolve(here, 'ExpertBootstrapBar.jsx')],
+    entryPoints: [resolve(here, entry)],
     bundle: true,
     write: false,
     format: 'cjs',
@@ -229,5 +229,45 @@ describe('ExpertBootstrapBar blank-session guidance & strict role mutual exclusi
     })
     btns = Array.from(container.querySelectorAll('button[data-omx-expert-starter]'))
     assert.equal(btns[0].textContent, '拆解四栏跨国本地化方案')
+  })
+
+  it('renders null for ExpertBootstrapBar, ComposerQuickShortcuts, and ComposerQuickShortcutControls inside bot-room-relay-* rooms', async (t) => {
+    const { ExpertBootstrapBar } = loadExpertBootstrapBar()
+    const { ComposerQuickShortcuts, ComposerQuickShortcutControls } = loadExpertBootstrapBar('ComposerQuickShortcuts.jsx')
+    const { container, root } = setupDom(t)
+    const relayBlankSession = { id: 'bot-room-relay-room-1', blank: true, running: false }
+
+    globalThis.window.__omnimuxSkillLibrary = {
+      resolvePresetSkill: (slug) => ({ slug, name: slug, summary: slug }),
+    }
+    try {
+      await React.act(async () => {
+        root.render(React.createElement(React.Fragment, null,
+          React.createElement(ExpertBootstrapBar, {
+            agentPreset: 'ecom-brand-curator',
+            sessionId: 'bot-room-relay-room-1',
+            useSession: (sel) => sel(relayBlankSession),
+            useConversation: (sel) => sel({ activeTargets: new Set() }),
+            t: (key) => key,
+          }),
+          React.createElement(ComposerQuickShortcuts, {
+            agentPreset: 'omni-agent',
+            sessionId: 'bot-room-relay-room-1',
+            useSession: (sel) => sel(relayBlankSession),
+            useConversation: (sel) => sel({ activeTargets: new Set() }),
+            t: (key) => key,
+          }),
+          React.createElement(ComposerQuickShortcutControls, {
+            agentPreset: 'omni-agent',
+            sessionId: 'bot-room-relay-room-1',
+            useSession: (sel) => sel(relayBlankSession),
+            useConversation: (sel) => sel({ activeTargets: new Set() }),
+          }),
+        ))
+      })
+      assert.equal(container.innerHTML, '')
+    } finally {
+      delete globalThis.window.__omnimuxSkillLibrary
+    }
   })
 })
