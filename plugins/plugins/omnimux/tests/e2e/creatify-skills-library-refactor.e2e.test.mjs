@@ -63,11 +63,11 @@ describe('E2E: Creatify 112套营销技能库置顶分区与1:1卡片视觉交�
     assert.ok(newCards[0].querySelector('.omnimux-creatify-badge-new'), '新品卡片必须带有新微标')
     assert.ok(newSection.querySelector('.omnimux-creatify-see-all-btn'), '新品上市右侧必须具备查看全部按钮')
 
-    // 验证探索更多 27 张卡片（5 + 5 + 27 = 37 守恒）
+    // 验证探索更多 28 张卡片（5 + 5 + 28 = 38 守恒）
     const exploreSection = sections[2]
     assert.match(exploreSection.querySelector('.omnimux-creatify-section-title').textContent, /探索更多/)
     const exploreCards = exploreSection.querySelectorAll('.omnimux-creatify-card')
-    assert.equal(exploreCards.length, 27, '探索更多区域必须容纳剩余 27 套精品技能')
+    assert.equal(exploreCards.length, 28, '探索更多区域必须容纳剩余 28 套精品技能')
 
     // 3. 验证卡片方案 A 工作台视觉要素（微孔点阵、左对齐标题、常驻简介、场景名称、使用按钮）
     const sampleCard = hotCards[0]
