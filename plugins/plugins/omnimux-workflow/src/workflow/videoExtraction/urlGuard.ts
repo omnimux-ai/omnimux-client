@@ -52,6 +52,55 @@ const ALLOWED_VIDEO_MIME_EXACT = new Set([
   'binary/octet-stream',
   'application/mp4',
 ]);
+const ALLOWED_IMAGE_MIME_EXACT = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+  'application/octet-stream',
+  'binary/octet-stream',
+]);
+const ALLOWED_AUDIO_MIME_PREFIXES = ['audio/'];
+const ALLOWED_AUDIO_MIME_EXACT = new Set([
+  'application/octet-stream',
+  'binary/octet-stream',
+]);
+
+export const DEFAULT_MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+export const DEFAULT_MAX_AUDIO_BYTES = 50 * 1024 * 1024;
+export const DEFAULT_MAX_CAROUSEL_IMAGES = 35;
+
+/**
+ * Reviewed static media CDN host suffixes eligible for RFC 2544 fake-IP
+ * (`198.18.0.0/15`) exemption during media downloads when a transparent TUN
+ * proxy is active on the user's machine. Multi-tenant hosting suffixes are
+ * deliberately excluded.
+ */
+export const REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES = Object.freeze([
+  'tiktokcdn.com',
+  'tiktokcdn-us.com',
+  'tiktokcdn-eu.com',
+  'ttcdn-us.com',
+  'tiktokv.com',
+  'tiktokv.us',
+  'ibyteimg.com',
+  'byteimg.com',
+  'ibytedtos.com',
+  'muscdn.com',
+  'cdninstagram.com',
+  'fbcdn.net',
+  'twimg.com',
+  'googlevideo.com',
+  'ytimg.com',
+  'ggpht.com',
+  'douyinpic.com',
+  'douyinvod.com',
+  'douyincdn.com',
+  'xhscdn.com',
+  'omnimux.ai',
+]);
 
 const BLOCKED_HOSTNAMES = new Set([
   'localhost',
@@ -229,6 +278,38 @@ export function isTikTokHostname(rawHost: string): boolean {
   );
 }
 
+/**
+ * RFC 2544 benchmark range (`198.18.0.0/15`) used by transparent TUN/fake-IP proxies.
+ * Matches only strict canonical dotted-quad IPv4 strings (no leading whitespace,
+ * trailing dots, leading zeros, or IPv4-mapped IPv6 forms).
+ */
+export function isSyntheticProxyIpv4(address: unknown): boolean {
+  if (typeof address !== 'string' || isIP(address) !== 4) return false;
+  const parts = address.split('.');
+  if (parts.length !== 4 || !parts.every((part) => /^(?:0|[1-9]\d{0,2})$/.test(part))) return false;
+  const octets = parts.map(Number);
+  if (octets.some((value) => value < 0 || value > 255)) return false;
+  const [a, b] = octets;
+  return a === 198 && (b === 18 || b === 19);
+}
+
+export function isReviewedSocialMediaCdnHost(hostname: unknown): boolean {
+  if (typeof hostname !== 'string') return false;
+  const raw = hostname.trim().toLowerCase();
+  if (!raw || raw.startsWith('.') || raw.includes('..') || /\.{2,}$/.test(raw)) return false;
+  const host = raw.replace(/\.$/, '');
+  if (!host || isIP(host) !== 0 || isBlockedHostname(host)) return false;
+  return REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
+}
+
+export function isTikWmApiHost(hostname: unknown): boolean {
+  if (typeof hostname !== 'string') return false;
+  const raw = hostname.trim().toLowerCase();
+  if (!raw || raw.startsWith('.') || raw.includes('..') || /\.{2,}$/.test(raw)) return false;
+  const host = raw.replace(/\.$/, '');
+  return host === 'tikwm.com' || host === 'www.tikwm.com';
+}
+
 async function defaultLookupWithTimeout(
   hostname: string,
 ): Promise<Array<{ address: string; family?: number }>> {
@@ -247,16 +328,20 @@ async function defaultLookupWithTimeout(
 
 export async function resolveSafeRemoteVideoUrl(
   rawUrl: string,
-  options: { lookup?: VideoUrlLookup; skipDns?: boolean } = {},
+  options: {
+    lookup?: VideoUrlLookup;
+    skipDns?: boolean;
+    allowSyntheticProxyForHostname?: (hostname: string) => boolean;
+  } = {},
 ): Promise<SafeResolvedVideoUrl> {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
   } catch {
-    throw new VideoExtractionError('unsafe-url', '无效的远程视频链接', 400);
+    throw new VideoExtractionError('unsafe-url', '无效的远程链接', 400);
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new VideoExtractionError('unsafe-url', '仅允许 HTTP(S) 协议的远程视频链接', 400);
+    throw new VideoExtractionError('unsafe-url', '仅允许 HTTP(S) 协议的远程链接', 400);
   }
   if (parsed.username || parsed.password) {
     throw new VideoExtractionError('unsafe-url', '不允许携带内嵌凭据的远程链接', 400);
@@ -275,6 +360,14 @@ export async function resolveSafeRemoteVideoUrl(
     };
   }
 
+  const allowSyntheticProxy = Boolean(
+    typeof options.allowSyntheticProxyForHostname === 'function'
+    && host
+    && isIP(host) === 0
+    && !isBlockedHostname(host)
+    && options.allowSyntheticProxyForHostname(host) === true,
+  );
+
   const addresses: PinnedAddress[] = [];
   if (!options.skipDns) {
     const lookupFn = options.lookup ?? defaultLookupWithTimeout;
@@ -292,15 +385,18 @@ export async function resolveSafeRemoteVideoUrl(
         throw new VideoExtractionError('unsafe-url', '目标域名返回无效 IP 地址族，已拒绝请求', 400);
       }
       const normalized = entry.address.trim().replace(/^\[|\]$/g, '');
-      if (isBlockedIpAddress(normalized)) {
-        throw new VideoExtractionError('unsafe-url', '目标域名解析到私网或环回地址，已拒绝请求', 400);
-      }
       const detected = isIP(normalized);
       if (detected !== 4 && detected !== 6) {
         throw new VideoExtractionError('unsafe-url', '目标域名返回无效 IP 地址族，已拒绝请求', 400);
       }
       if (entry.family !== undefined && entry.family !== detected) {
         throw new VideoExtractionError('unsafe-url', '目标域名返回不匹配的 IP 地址族，已拒绝请求', 400);
+      }
+      const allowedSynthetic = allowSyntheticProxy
+        && detected === 4
+        && isSyntheticProxyIpv4(entry.address);
+      if (isBlockedIpAddress(normalized) && !allowedSynthetic) {
+        throw new VideoExtractionError('unsafe-url', '目标域名解析到私网或环回地址，已拒绝请求', 400);
       }
       addresses.push({ address: normalized, family: detected });
     }
@@ -311,7 +407,11 @@ export async function resolveSafeRemoteVideoUrl(
 
 export async function assertSafeRemoteVideoUrl(
   rawUrl: string,
-  options: { lookup?: VideoUrlLookup; skipDns?: boolean } = {},
+  options: {
+    lookup?: VideoUrlLookup;
+    skipDns?: boolean;
+    allowSyntheticProxyForHostname?: (hostname: string) => boolean;
+  } = {},
 ): Promise<URL> {
   const { url } = await resolveSafeRemoteVideoUrl(rawUrl, options);
   return url;
@@ -323,6 +423,21 @@ export function isAllowedVideoContentType(contentTypeHeader: string | null | und
   if (!mime) return true;
   if (ALLOWED_VIDEO_MIME_EXACT.has(mime)) return true;
   return ALLOWED_VIDEO_MIME_PREFIXES.some((prefix) => mime.startsWith(prefix));
+}
+
+export function isAllowedImageContentType(contentTypeHeader: string | null | undefined): boolean {
+  if (!contentTypeHeader) return true;
+  const mime = contentTypeHeader.split(';')[0]?.trim().toLowerCase() ?? '';
+  if (!mime) return true;
+  return ALLOWED_IMAGE_MIME_EXACT.has(mime);
+}
+
+export function isAllowedAudioContentType(contentTypeHeader: string | null | undefined): boolean {
+  if (!contentTypeHeader) return true;
+  const mime = contentTypeHeader.split(';')[0]?.trim().toLowerCase() ?? '';
+  if (!mime) return true;
+  if (ALLOWED_AUDIO_MIME_EXACT.has(mime)) return true;
+  return ALLOWED_AUDIO_MIME_PREFIXES.some((prefix) => mime.startsWith(prefix));
 }
 
 export function isSafeHttpUrlLexical(rawUrl: unknown): rawUrl is string {
@@ -548,6 +663,7 @@ export async function fetchWithSafeRedirects(
     lookup?: VideoUrlLookup;
     requestImpl?: PinnedVideoRequestFn;
     skipDns?: boolean;
+    allowSyntheticProxyForHostname?: (hostname: string) => boolean;
     headers?: Record<string, string>;
     maxRedirects?: number;
     timeoutMs?: number;
@@ -559,6 +675,7 @@ export async function fetchWithSafeRedirects(
   let resolved = await resolveSafeRemoteVideoUrl(rawUrl, {
     lookup: options.lookup,
     skipDns: shouldPinSocket ? false : options.skipDns,
+    allowSyntheticProxyForHostname: options.allowSyntheticProxyForHostname,
   });
   let currentHeaders = options.headers ? { ...options.headers } : undefined;
 
@@ -598,6 +715,7 @@ export async function fetchWithSafeRedirects(
         resolved = await resolveSafeRemoteVideoUrl(nextHref, {
           lookup: options.lookup,
           skipDns: shouldPinSocket ? false : options.skipDns,
+          allowSyntheticProxyForHostname: options.allowSyntheticProxyForHostname,
         });
         if (resolved.url.origin !== prevOrigin) {
           currentHeaders = stripCrossOriginHeaders(currentHeaders);

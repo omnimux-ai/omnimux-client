@@ -5,7 +5,26 @@ export interface ExtractVideoRequest {
   url: string;
 }
 
+export interface ExtractedImageItem {
+  imagePath: string;
+  mediaUrl: string;
+  previewUrl: string;
+  mimeType?: string;
+  index: number;
+}
+
+export interface ExtractedAudioItem {
+  audioPath: string;
+  mediaUrl: string;
+  previewUrl: string;
+  title?: string;
+  duration?: number;
+  format?: string;
+  mimeType?: string;
+}
+
 export interface ExtractVideoResult {
+  mediaKind?: 'video' | 'carousel';
   videoPath: string;
   mediaUrl: string;
   previewUrl: string;
@@ -13,6 +32,8 @@ export interface ExtractVideoResult {
   duration?: number;
   coverUrl?: string;
   platform?: string;
+  images?: ExtractedImageItem[];
+  audio?: ExtractedAudioItem;
 }
 
 export interface ExtractVideoResponse {
@@ -20,12 +41,15 @@ export interface ExtractVideoResponse {
   code: number;
   data: ExtractVideoResult;
   message: string;
+  mediaKind?: 'video' | 'carousel';
   videoPath: string;
   mediaUrl: string;
   previewUrl: string;
   title?: string;
   duration?: number;
   coverUrl?: string;
+  images?: ExtractedImageItem[];
+  audio?: ExtractedAudioItem;
 }
 
 function invalid(message: string): never {
