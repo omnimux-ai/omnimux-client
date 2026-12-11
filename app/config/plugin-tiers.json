@@ -18,10 +18,10 @@
       "omnimux-workflow"
     ],
     "beta": [
-      "omnimux-analytics",
-      "omnimux-bots"
+      "omnimux-analytics"
     ],
     "alpha": [
+      "omnimux-bots",
       "omnimux-influencer",
       "omnimux-social",
       "omnimux-tiktok-selection"

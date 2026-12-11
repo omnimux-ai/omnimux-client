@@ -89,7 +89,7 @@ describe('04 Bots M0+M1 full parity (Golden E2E)', () => {
     }
   })
 
-  it('verifies AC-1..AC-5 (beta gate, draft/ownership isolation, Main Bot team building, C16, extraDirs, SIGKILL recovery, dual themes & 390px)', async () => {
+  it('verifies AC-1..AC-5 (alpha gate, draft/ownership isolation, Main Bot team building, C16, extraDirs, SIGKILL recovery, dual themes & 390px)', async () => {
     const gateway = await ScriptedGateway.start()
     gateways.push(gateway)
 

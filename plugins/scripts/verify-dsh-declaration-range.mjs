@@ -209,7 +209,8 @@ export function collectFailures(root, options = {}) {
     const pkg = JSON.parse(readFileSync(file, 'utf8'))
     const rel = file.replace(`${root}/`, '')
     const engines = pkg.engines
-    const pinnedBetaBots = file === botsManifestPath
+    const tiers = existsSync(tiersPath) ? readPluginTiers(tiersPath) : null
+    const pinnedInternalBots = file === botsManifestPath
       && pkg.name === 'omnimux-bots'
       && pkg.dsh?.bundle?.listedByDefault === false
       && targets.source === 'pinned'
@@ -218,8 +219,8 @@ export function collectFailures(root, options = {}) {
         engines !== null && typeof engines === 'object' && !Array.isArray(engines)
         && (engines.dsh === undefined || engines.dsh === targets.host)
       ))
-      && existsSync(tiersPath)
-      && readPluginTiers(tiersPath).beta.includes(pkg.name)
+      && tiers !== null
+      && (tiers.beta.includes(pkg.name) || tiers.alpha.includes(pkg.name))
 
     for (const [name, range] of Object.entries(pkg.peerDependencies ?? {})) {
       let target = null
@@ -231,7 +232,7 @@ export function collectFailures(root, options = {}) {
       if (!semver.satisfies(target, range)) {
         failures.push(`${rel} peerDependencies ${name} ${range} 不满足新宿主 ${target}`)
       }
-      if (pinnedBetaBots && BOTS_PINNED_PEERS.has(name) && range === targets.host) {
+      if (pinnedInternalBots && BOTS_PINNED_PEERS.has(name) && range === targets.host) {
         pinnedBotsPeers += 1
       } else if (name.startsWith('@deepseek-ai/dsh-') && !OLD_GENERATION_PROBES.some(v => semver.satisfies(v, range))) {
         failures.push(`${rel} peerDependencies ${name} ${range} 收窄了旧世代：不容纳任何代表版本 ${OLD_GENERATION_PROBES.join(' / ')}`)

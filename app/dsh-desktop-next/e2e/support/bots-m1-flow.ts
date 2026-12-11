@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { Locator, Page } from 'playwright'
 import { findProfilePackageJsons, type GoldenSandbox } from './electron-harness.ts'
 import type { RuntimeOracle, RuntimeOracleOptions } from './runtime-oracle.ts'
@@ -127,6 +128,21 @@ export function enableBundleInProfileManifest(sandbox: GoldenSandbox, bundleName
   profile.bundles = bundles
   dsh.profile = profile
   raw.dsh = dsh
+
+  const localPluginDir = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..', 'plugins', 'plugins', bundleName)
+  if (existsSync(join(localPluginDir, 'package.json'))) {
+    const profileModulesDir = join(dirname(path), 'node_modules')
+    mkdirSync(profileModulesDir, { recursive: true })
+    const pluginLinkPath = join(profileModulesDir, bundleName)
+    rmSync(pluginLinkPath, { recursive: true, force: true })
+    symlinkSync(localPluginDir, pluginLinkPath, 'junction')
+    const dependencies = (raw.dependencies && typeof raw.dependencies === 'object' && !Array.isArray(raw.dependencies)
+      ? raw.dependencies
+      : {}) as Record<string, unknown>
+    dependencies[bundleName] = `file:${localPluginDir}`
+    raw.dependencies = dependencies
+  }
+
   writeFileSync(path, `${JSON.stringify(raw, null, 2)}\n`, 'utf8')
 }
 
@@ -493,14 +509,14 @@ export async function runBotsM1ParityFlow(
     chunks: ['NON_MAIN_READY'],
   })
 
-  // Phase 1 (AC-4): Fresh profile onboarding + beta gate verification
+  // Phase 1 (AC-4): Fresh profile onboarding + alpha gate verification
   await session.dismissPreviewNoticeIfPresent()
   await completeByokOpenAiOnboarding(session.page, gateway)
   await session.dismissPreviewNoticeIfPresent()
 
   const freshManifest = locateActiveProfileManifest(session.sandbox)
   assert.ok(freshManifest.bundles.includes('omnimux'), 'Fresh profile should include Hub omnimux bundle')
-  assert.equal(freshManifest.bundles.includes('omnimux-bots'), false, 'Fresh profile must withhold beta omnimux-bots by default')
+  assert.equal(freshManifest.bundles.includes('omnimux-bots'), false, 'Fresh profile must withhold alpha omnimux-bots by default')
   assert.equal(await session.page.locator('.omx-bots-tree').count(), 0, 'Fresh profile must not mount .omx-bots-tree')
 
   await navigateToPluginsPage(session.page)
@@ -719,6 +735,14 @@ export async function runBotsM1ParityFlow(
 
   // Verify C16: a new normal project session still uses global default gpt-6.1-sol.
   const startedNewProjectSession = await session.page.evaluate(() => {
+    const projectsNew = document.querySelector('[data-sidebar-workspace-header] [data-omnimux-projects-new-session="1"]')
+    if (projectsNew instanceof HTMLElement) {
+      const rect = projectsNew.getBoundingClientRect()
+      if (rect.width > 0 && rect.height > 0) {
+        projectsNew.click()
+        return true
+      }
+    }
     const sidebarRoot =
       document.querySelector('[data-slot="sidebar.workspaces"]')
       ?? document.querySelector('[data-pane="sidebar"]')
@@ -729,7 +753,7 @@ export async function runBotsM1ParityFlow(
         if (btn.closest('.omx-bots-tree')) return false
         const label = `${btn.getAttribute('aria-label') ?? ''} ${btn.getAttribute('title') ?? ''}`
         const rect = btn.getBoundingClientRect()
-        return rect.width > 0 && rect.height > 0 && /新建对话|new (?:chat|session|conversation)/iu.test(label)
+        return rect.width > 0 && rect.height > 0 && /新(?:建)?(?:对话|会话)|new (?:chat|session|conversation)/iu.test(label)
       })
       if (wsBtn instanceof HTMLElement) {
         wsBtn.click()

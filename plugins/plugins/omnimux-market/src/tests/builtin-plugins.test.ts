@@ -161,12 +161,13 @@ test('listInstalledProductPlugins fail-closed strips Alpha plugins when producti
       private: true,
       dependencies: {
         omnimux: '0.1.8',
+        'omnimux-bots': '0.1.0',
         'omnimux-social': '0.1.0',
         'omnimux-tiktok-selection': '0.1.0',
       },
       dsh: {
         profile: {
-          bundles: ['omnimux', 'omnimux-social', 'omnimux-tiktok-selection'],
+          bundles: ['omnimux', 'omnimux-bots', 'omnimux-social', 'omnimux-tiktok-selection'],
         },
       },
     }),
@@ -245,7 +246,7 @@ test('listInstalledProductPlugins reads Dev profiles/omnimux with development ma
   assert.equal(res.releaseChannel, 'development')
   assert.equal(res.profileName, 'omnimux')
   assert.equal(res.items.length, 14)
-  assert.equal(res.items.find((it) => it.id === 'omnimux-bots')?.tier, 'beta')
+  assert.equal(res.items.find((it) => it.id === 'omnimux-bots')?.tier, 'alpha')
   assert.equal(res.items.find((it) => it.id === 'omnimux-social')?.tier, 'alpha')
   assert.equal(res.items.find((it) => it.id === 'omnimux-social')?.version, '0.1.0')
   assert.equal(res.items.find((it) => it.id === 'omnimux-tiktok-selection')?.tier, 'alpha')

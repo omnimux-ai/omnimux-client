@@ -169,7 +169,7 @@ export const OMNIMUX_PLUGINS_CATALOG = Object.freeze([
         id: 'omnimux-bots',
         categoryId: 'agents-automation',
         iconKey: 'bots',
-        tier: 'beta',
+        tier: 'alpha',
         titleZh: 'Bots',
         titleEn: 'Bots',
         descZh: '在项目工作区旁打开 Bot 主对话与任务会话。',
