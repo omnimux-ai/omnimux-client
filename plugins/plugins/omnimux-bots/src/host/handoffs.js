@@ -4,7 +4,7 @@ import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { registerBotTool } from './tool-admission.js'
-import { CoordinationError } from '../vendor/coordination-db.js'
+import { CoordinationError, requiresDeliveryProof } from '../vendor/coordination-db.js'
 import { truncateUtf8Bytes, utf8Bytes } from '../vendor/handoff-budget.js'
 import { foregroundAddress, ownChatSessions, returnAddress, roomMemberAddress, taskAddress } from '../vendor/threads.js'
 import { headOf } from './delivery.js'
@@ -679,7 +679,7 @@ export function createHandoffsService(ctx, {
     const db = coordDb()
     const work = findDbWork(idOrRef)
     if (work === undefined) throw new BotError('not-found', `Work "${idOrRef}" not found.`)
-    if (work.pauseReason === 'native_claim_returned') {
+    if (requiresDeliveryProof(work.pauseReason)) {
       return scheduler.resumeReturnedWork(work).finally(() => onStateChanged?.())
     }
     const res = db.resumeWork(work.workId, { resumeChain, resetProgress, reason })
@@ -929,6 +929,46 @@ export function createHandoffsService(ctx, {
     return { sessionId: id, owner, bot: owner.bot }
   }
 
+  async function dispatchReceipt({ target, workId, workRef, backgroundTitle, toUser = false }) {
+    const ref = `${workRef ? `#${workRef} ` : ''}(${workId})`
+    let delivery
+    try {
+      delivery = await scheduler.kickScheduler({ workId, reportDelivery: true })
+    } catch (error) {
+      warn('omnimux-bots: scheduling delegated work failed', error)
+    }
+    let work
+    try {
+      if (hasCoordDb()) work = coordDb().getWork(workId)
+    } catch (error) {
+      warn('omnimux-bots: reading delegate delivery receipt failed', error)
+    }
+    onStateChanged?.()
+
+    const needsVerification = `Work ${ref} delivery needs verification. Check this work before sending anything again.`
+    if (work?.status === 'done') return `Work ${ref} already completed on ${target.name}.`
+    if (work?.status === 'failed' || work?.status === 'stopped') {
+      const reason = typeof work.error?.message === 'string' ? headOf(work.error.message, 200) : ''
+      return `Work ${ref} ${work.status}.${reason ? ` ${reason}` : ''}`
+    }
+    if (work?.status === 'stopping') return `Work ${ref} is being stopped.`
+    if (delivery?.durabilityUnconfirmed) {
+      return `Work ${ref} was accepted by ${target.name}, but durability is unconfirmed. Do not send it again.`
+    }
+    if (work?.status === 'needs_verification') return needsVerification
+    if (work?.status === 'paused') return `Work ${ref} is paused. Check its status before continuing.`
+    if (delivery?.accepted) {
+      if (toUser) return `Sent ${ref} to ${target.name} to answer the user directly in its own chat.`
+      const background = backgroundTitle ? ` in background task "${backgroundTitle}"` : ''
+      return `Delegated work ${ref} to ${target.name}${background}. Its reply will return automatically when finished.`
+    }
+    if (work?.status === 'queued') return `Queued work ${ref} for ${target.name}.`
+    if (work?.meta?.pendingSessionBind === true) {
+      return `Work ${ref} is waiting for its background session.`
+    }
+    return needsVerification
+  }
+
   async function dispatchDelegation({
     sender,
     target,
@@ -1011,10 +1051,7 @@ export function createHandoffsService(ctx, {
         reuseWork: true,
         deliver: false,
       })
-      await scheduler.kickScheduler({ botId: target.id, workId: res.workId, throwOnError: true })
-      const tag = res.workRef ? ` #${res.workRef}` : ''
-      onStateChanged?.()
-      return `Delegated work${tag} (${res.workId}) to ${target.name} in background task "${spawned.title}". Its reply will return here when finished.`
+      return dispatchReceipt({ target, workId: res.workId, workRef: res.workRef, backgroundTitle: spawned?.title })
     }
 
     if (toUser) {
@@ -1057,9 +1094,7 @@ export function createHandoffsService(ctx, {
         },
         wake: true,
       })
-      await scheduler.kickScheduler({ botId: target.id, workId, throwOnError: true })
-      onStateChanged?.()
-      return `Sent #${ref} (${workId}) to ${target.name} to answer the user directly in its own chat.`
+      return dispatchReceipt({ target, workId, workRef: ref, toUser: true })
     }
 
     const res = createCall({
@@ -1084,10 +1119,7 @@ export function createHandoffsService(ctx, {
       },
       meta: { ...(fromPart ? { fromPart } : {}) },
     })
-    await scheduler.kickScheduler({ botId: target.id, workId: res.workId, throwOnError: true })
-    const tag = res.workRef ? ` #${res.workRef}` : ''
-    onStateChanged?.()
-    return `Delegated work${tag} (${res.workId}) to ${target.name}. Its reply will return automatically when finished.`
+    return dispatchReceipt({ target, workId: res.workId, workRef: res.workRef })
   }
 
   // --- 5 M2 Handoff Tools ---
