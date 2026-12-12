@@ -1259,6 +1259,7 @@ export const RIVAL_CSS = `
   text-decoration: underline;
 }
 .omnimux-rival-timeline-media {
+  box-sizing: border-box;
   position: relative;
   display: flex;
   justify-content: center;

@@ -425,9 +425,9 @@ test('X 原生时间线行无蓝色背景框且行内播放容器不溢出 (#855
     --dsw-specific-media-ink: #111113;
   }
   html[data-theme="light"] { ${TOKENS} }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-family: sans-serif; }
-  #content { width: 420px; padding: 12px; }
+  :where(#content, #content *) { box-sizing: content-box; }
+  body { background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-family: sans-serif; margin: 0; padding: 0; }
+  #content { box-sizing: border-box; width: 420px; padding: 12px; }
 </style>
 <style>${css}</style></head><body>
 <div id="content" class="omnimux-rival-content">
@@ -475,14 +475,14 @@ test('X 原生时间线行无蓝色背景框且行内播放容器不溢出 (#855
     const match = /<title>RESULT:(.*?)<\/title>/s.exec(stdout)
     assert.ok(match, `页面未回传测量结果: ${stdout.slice(0, 400)}`)
     const res = JSON.parse(match[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>'))
-    for (const theme of ['dark', 'light']) {
-      assert.equal(res[theme].rowBg, 'rgba(0, 0, 0, 0)', `${theme} 主题下 X 行背景必须透明无蓝底`)
-      assert.equal(res[theme].mainBg, 'rgba(0, 0, 0, 0)', `${theme} 主题下内容列必须透明无容器底色`)
-      assert.equal(res[theme].mainBorderTop, '0px', `${theme} 主题下内容列无额外框线`)
-      assert.equal(res[theme].iframeCount, 0, `${theme} 主题下不得挂载 X 官方 iframe`)
-      assert.ok(res[theme].videoWidth <= res[theme].mainWidth && res[theme].mediaWidth <= res[theme].mainWidth,
-        `${theme} 窄屏下行内播放器不得溢出 (${JSON.stringify(res[theme])})`)
-      assert.ok(res[theme].videoWidth > 200, `${theme} 窄屏下行内播放器宽度不得塌缩`)
+    for (const [theme, entry] of [['dark', res.dark], ['light', res.light]]) {
+      assert.equal(entry.rowBg, 'rgba(0, 0, 0, 0)', `${theme} 主题下 X 行背景必须透明无蓝底`)
+      assert.equal(entry.mainBg, 'rgba(0, 0, 0, 0)', `${theme} 主题下内容列必须透明无容器底色`)
+      assert.equal(entry.mainBorderTop, '0px', `${theme} 主题下内容列无额外框线`)
+      assert.equal(entry.iframeCount, 0, `${theme} 主题下不得挂载 X 官方 iframe`)
+      assert.ok(entry.videoWidth <= entry.mainWidth && entry.mediaWidth <= entry.mainWidth,
+        `${theme} 窄屏下行内播放器不得溢出 (${JSON.stringify(entry)})`)
+      assert.ok(entry.videoWidth > 200, `${theme} 窄屏下行内播放器宽度不得塌缩`)
     }
   } finally {
     rmSync(dir, { recursive: true, force: true })

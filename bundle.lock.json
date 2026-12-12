@@ -45,7 +45,7 @@
       "version": "0.1.3",
       "path": "plugins/plugins/omnimux-inspiration",
       "spec": "link:../../plugins/plugins/omnimux-inspiration",
-      "contentHash": "sha256:314ddb1f72b68aa4921d426fdb553c64c4243ccf20e80d1dd9ca537d31ad5b6f"
+      "contentHash": "sha256:1422585da592fc098218cd1921d210753375d019b9ad799fd754b53f1e1942dd"
     },
     {
       "name": "omnimux-market",
