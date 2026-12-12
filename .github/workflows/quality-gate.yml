@@ -142,7 +142,7 @@ jobs:
           node --test scripts/verify-license-consistency.test.mjs
           node scripts/verify-no-cycles.mjs
           node --test scripts/verify-no-cycles.test.mjs
-          node --test packages/host-kit/test/ssrf.test.mjs packages/host-kit/test/atomic-write.test.mjs
+          node --test packages/host-kit/test/ssrf.test.mjs packages/host-kit/test/atomic-write.test.mjs packages/host-kit/test/skills.test.mjs
           node scripts/verify-host-kit-bundles.mjs
           node --test scripts/verify-host-kit-bundles.test.mjs
 

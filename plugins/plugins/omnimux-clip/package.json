@@ -17,6 +17,7 @@
   "files": [
     "src",
     "lib/client.js",
+    "lib/host-kit.js",
     "lib/openreel-templates.js",
     "lib/openreel-headless-edit.js",
     "scripts/build-client.mjs",

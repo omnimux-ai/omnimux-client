@@ -5,8 +5,9 @@
  * and use async `node:fs/promises` I/O so the Host main thread never blocks.
  */
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdir, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
+import { atomicWriteFile } from '../lib/host-kit.js'
 import { AssetsError } from './mappings.js'
 import { isInsideDir } from './ingest.js'
 import {
@@ -81,17 +82,7 @@ function defaultSnapshotName(timestamp) {
  * @param {string} text
  */
 async function atomicWriteAsync(filePath, text) {
-  await mkdir(dirname(filePath), { recursive: true, mode: 0o700 })
-  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${randomBytes(4).toString('hex')}`
-  try {
-    await writeFile(tmp, text, { encoding: 'utf8', mode: 0o600 })
-    await rename(tmp, filePath)
-  } catch (error) {
-    await unlink(tmp).catch((cleanupErr) => {
-      console.warn('[omnimux-assets] failed to remove temp snapshot file:', cleanupErr?.message || cleanupErr)
-    })
-    throw error
-  }
+  await atomicWriteFile(filePath, text, { mode: 0o600, dirMode: 0o700, fsync: false })
 }
 
 /**

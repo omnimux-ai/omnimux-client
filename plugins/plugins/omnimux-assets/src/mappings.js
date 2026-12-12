@@ -8,9 +8,10 @@
  * own disk area.
  */
 import { randomUUID } from 'node:crypto'
-import { accessSync, constants, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { accessSync, chmodSync, constants, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { statStatus } from './scanner.js'
+import { atomicWriteFileSync } from '../lib/host-kit.js'
 
 /**
  * Typed error carrying a wire error code (see http-routes.js STATUS_BY_CODE).
@@ -27,7 +28,7 @@ export class AssetsError extends Error {
   }
 }
 
-const DEFAULT_FS = { accessSync, constants, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync }
+const DEFAULT_FS = { accessSync, chmodSync, constants, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync }
 
 /**
  * Derive a short record id, e.g. `map_a1b2c3d4`.
@@ -44,17 +45,19 @@ export function newRecordId(prefix) {
  * @param {string} text
  */
 function atomicWrite(fs, file, text) {
-  fs.mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
-  const tmp = `${file}.tmp`
-  fs.writeFileSync(tmp, text, { mode: 0o600 })
-  fs.renameSync(tmp, file)
+  atomicWriteFileSync(file, text, {
+    ...(fs !== DEFAULT_FS ? { fs } : {}),
+    mode: 0o600,
+    dirMode: 0o700,
+    fsync: false,
+  })
 }
 
 /**
  * @param {{ paths?: { mappingsFile: string, scansDir: string }, fs?: Partial<typeof DEFAULT_FS> }} [opts]
  */
 export function createMappingStore(opts = {}) {
-  const fs = { ...DEFAULT_FS, ...(opts.fs ?? {}) }
+  const fs = opts.fs ? { ...DEFAULT_FS, ...opts.fs } : DEFAULT_FS
   const paths = opts.paths ?? {}
 
   /**

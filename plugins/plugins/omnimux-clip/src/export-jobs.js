@@ -1,7 +1,8 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
-import { constants, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { constants, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { atomicWriteFileSync } from '../lib/host-kit.js'
 import { isCanvasClipBinding } from './client/clip-events.js'
 import { ClipDomainError, isClipRevision, isClipToken } from './errors.js'
 import { postProcessExportMp4, validateExportRangeRequest, validateExportReframeOptions } from './media/exportPostProcess.js'
@@ -24,13 +25,7 @@ function readJson(path) {
 }
 
 function writeJson(path, value) {
-  const temporary = `${path}.${randomUUID()}.tmp`
-  try {
-    writeFileSync(temporary, JSON.stringify(value), { flag: 'wx', mode: 0o600, flush: true })
-    renameSync(temporary, path)
-  } finally {
-    rmSync(temporary, { force: true })
-  }
+  atomicWriteFileSync(path, JSON.stringify(value), { mode: 0o600, fsync: true })
 }
 
 function normalizeJobId(id) {

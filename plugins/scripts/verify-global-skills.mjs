@@ -17,8 +17,13 @@
  */
 
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
-import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { createRequire } from 'node:module'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+const require = createRequire(new URL('../package.json', import.meta.url))
+const { parse: parseAcorn } = require('acorn')
+const { transformSync } = require('esbuild')
 
 const PLUGINS_WORKSPACE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -79,13 +84,315 @@ export function parseSkillFrontmatter(raw) {
   return { hasFrontmatter: true, keys, metadata, body: match[2].trim() }
 }
 
+const TS_EXT_RE = /\.(?:ts|tsx|mts|cts)$/u
+
+/**
+ * Parse a JS/TS module into an ESTree/Acorn AST (stripping comments and strings
+ * natively, returning `null` fail-closed on syntax errors).
+ *
+ * @param {string} filePath
+ * @param {string} source
+ */
+function parseModuleAst(filePath, source) {
+  try {
+    let code = source
+    if (TS_EXT_RE.test(filePath)) {
+      const loader = filePath.endsWith('x') ? 'tsx' : 'ts'
+      code = transformSync(source, { loader, format: 'esm', target: 'esnext' }).code
+    }
+    try {
+      return parseAcorn(code, { ecmaVersion: 'latest', sourceType: 'module', allowHashBang: true })
+    } catch {
+      if (filePath.endsWith('.cjs')) {
+        return parseAcorn(code, { ecmaVersion: 'latest', sourceType: 'script', allowHashBang: true })
+      }
+      return null
+    }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Traverse every AST node in `node`.
+ * @param {any} node
+ * @param {(n: any) => void} visit
+ */
+function walkAst(node, visit) {
+  if (!node || typeof node !== 'object') return
+  if (Array.isArray(node)) {
+    for (const item of node) walkAst(item, visit)
+    return
+  }
+  if (typeof node.type === 'string') {
+    visit(node)
+  }
+  for (const key of Object.keys(node)) {
+    if (key === 'loc' || key === 'start' || key === 'end' || key === 'raw') continue
+    const value = node[key]
+    if (value && typeof value === 'object') walkAst(value, visit)
+  }
+}
+
+/**
+ * Verify a relative import specifier resolves specifically to `<pluginDir>/lib/host-kit.js`
+ * (allowing compiled TypeScript `src/ -> lib/` relative imports when not shadowed in `src/`).
+ *
+ * @param {string} pluginDir
+ * @param {string} sourceFile
+ * @param {unknown} specifier
+ */
+function resolvesToPluginHostKit(pluginDir, sourceFile, specifier) {
+  if (typeof specifier !== 'string') return false
+  if (!specifier.startsWith('./') && !specifier.startsWith('../')) return false
+
+  const expectedHostKit = resolve(pluginDir, 'lib', 'host-kit.js')
+  const directTarget = resolve(dirname(sourceFile), specifier)
+  if (directTarget === expectedHostKit) return true
+
+  if (TS_EXT_RE.test(sourceFile)) {
+    const relFromSrc = relative(join(pluginDir, 'src'), sourceFile)
+    if (relFromSrc && !relFromSrc.startsWith('..') && !isAbsolute(relFromSrc)) {
+      const emittedFile = join(pluginDir, 'lib', relFromSrc)
+      if (resolve(dirname(emittedFile), specifier) === expectedHostKit) {
+        const shadowJs = directTarget
+        const shadowTs = shadowJs.replace(/\.[cm]?js$/u, '.ts')
+        const shadowMts = shadowJs.replace(/\.[cm]?js$/u, '.mts')
+        if (!existsSync(shadowJs) && !existsSync(shadowTs) && !existsSync(shadowMts)) {
+          return true
+        }
+      }
+    }
+  }
+  return false
+}
+
+/**
+ * Resolve static property key name for an `ObjectExpression` `Property` node,
+ * returning `null` for dynamic computed keys so callers fail closed.
+ *
+ * @param {any} prop
+ * @returns {string | null}
+ */
+function getObjectPropertyKeyName(prop) {
+  if (!prop || prop.type !== 'Property') return null
+  if (!prop.computed) {
+    if (prop.key?.type === 'Identifier') return prop.key.name
+    if (prop.key?.type === 'Literal') return String(prop.key.value)
+    return null
+  }
+  if (prop.key?.type === 'Literal') return String(prop.key.value)
+  return null
+}
+
+/**
+ * Inspect a plugin's checked-in `<pluginDir>/lib/host-kit.js` AST so
+ * `verifyGlobalSkills` only honors `@omnimux/host-kit` delegation when the
+ * runtime bundle itself enforces `BUNDLED_SKILL_RANK = 600`,
+ * `disable-model-invocation`, and `ctx.skills.registerProvider`.
+ *
+ * @param {string} pluginDir
+ */
+function inspectHostKitSkillBundle(pluginDir) {
+  const empty = {
+    exists: false,
+    hasRank600: false,
+    hasPolicy: false,
+    hasRegisterProvider: false,
+    hasSkillsService: false,
+    hasRegisterBundledSkills: false,
+    hasParseInvocationPolicy: false,
+  }
+  const bundlePath = join(pluginDir, 'lib', 'host-kit.js')
+  if (!existsSync(bundlePath)) return empty
+
+  const ast = parseModuleAst(bundlePath, readFileSync(bundlePath, 'utf8'))
+  if (!ast) return empty
+
+  const state = {
+    exists: true,
+    hasRank600: false,
+    hasPolicy: false,
+    hasRegisterProvider: false,
+    hasSkillsService: false,
+    hasRegisterBundledSkills: false,
+    hasParseInvocationPolicy: false,
+  }
+
+  walkAst(ast, (node) => {
+    if (
+      node.type === 'VariableDeclarator'
+      && node.id?.type === 'Identifier'
+      && node.id.name === 'BUNDLED_SKILL_RANK'
+      && node.init?.type === 'Literal'
+      && node.init.value === 600
+    ) {
+      state.hasRank600 = true
+    } else if (node.type === 'Literal' && typeof node.value === 'string') {
+      if (node.value.includes('disable-model-invocation')) state.hasPolicy = true
+      if (node.value === 'skills') state.hasSkillsService = true
+    } else if (
+      node.type === 'TemplateElement'
+      && typeof node.value?.cooked === 'string'
+      && node.value.cooked.includes('disable-model-invocation')
+    ) {
+      state.hasPolicy = true
+    } else if (node.type === 'MemberExpression' && !node.computed && node.property?.type === 'Identifier') {
+      if (node.property.name === 'skills') state.hasSkillsService = true
+    } else if (
+      node.type === 'CallExpression'
+      && node.callee?.type === 'MemberExpression'
+      && !node.callee.computed
+      && node.callee.property?.type === 'Identifier'
+      && node.callee.property.name === 'registerProvider'
+    ) {
+      state.hasRegisterProvider = true
+    } else if (node.type === 'FunctionDeclaration' && node.id?.type === 'Identifier') {
+      if (node.id.name === 'registerBundledSkills') state.hasRegisterBundledSkills = true
+      if (node.id.name === 'parseInvocationPolicy') state.hasParseInvocationPolicy = true
+    }
+  })
+
+  return state
+}
+
+/**
+ * Inspect a single plugin `src/` module AST for bundled skill registration
+ * via direct `registerProvider` (Path A) or verified `host-kit` delegation (Path B).
+ *
+ * @param {string} pluginDir
+ * @param {string} file
+ * @param {ReturnType<typeof inspectHostKitSkillBundle>} hostKit
+ */
+function inspectSourceFileSkillProvider(pluginDir, file, hostKit) {
+  const ast = parseModuleAst(file, readFileSync(file, 'utf8'))
+  if (!ast) return false
+
+  /** @type {Map<string, Set<string>>} */
+  const hostKitImports = new Map()
+  /** @type {Set<string>} */
+  const rank600Consts = new Set()
+  /** @type {{ target: string, source: string }[]} */
+  const constAliases = []
+  /** @type {any[]} */
+  const calls = []
+  /** @type {any[]} */
+  const properties = []
+  let hasPolicyLiteral = false
+  let hasSkillsService = false
+
+  walkAst(ast, (node) => {
+    if (node.type === 'ImportDeclaration' && resolvesToPluginHostKit(pluginDir, file, node.source?.value)) {
+      for (const spec of node.specifiers ?? []) {
+        if (spec.type !== 'ImportSpecifier') continue
+        const exportedName = spec.imported?.name
+        const localName = spec.local?.name
+        if (!exportedName || !localName) continue
+        if (!hostKitImports.has(exportedName)) hostKitImports.set(exportedName, new Set())
+        hostKitImports.get(exportedName).add(localName)
+      }
+    } else if (node.type === 'VariableDeclaration' && node.kind === 'const') {
+      for (const decl of node.declarations ?? []) {
+        if (decl.type !== 'VariableDeclarator' || decl.id?.type !== 'Identifier' || !decl.init) continue
+        if (decl.init.type === 'Literal' && decl.init.value === 600) {
+          rank600Consts.add(decl.id.name)
+        } else if (decl.init.type === 'Identifier') {
+          constAliases.push({ target: decl.id.name, source: decl.init.name })
+        }
+      }
+    } else if (node.type === 'Literal' && typeof node.value === 'string') {
+      if (node.value.includes('disable-model-invocation')) hasPolicyLiteral = true
+      if (node.value === 'skills') hasSkillsService = true
+    } else if (
+      node.type === 'TemplateElement'
+      && typeof node.value?.cooked === 'string'
+      && node.value.cooked.includes('disable-model-invocation')
+    ) {
+      hasPolicyLiteral = true
+    } else if (node.type === 'MemberExpression' && !node.computed && node.property?.type === 'Identifier') {
+      if (node.property.name === 'skills') hasSkillsService = true
+    } else if (node.type === 'CallExpression') {
+      calls.push(node)
+    } else if (node.type === 'Property') {
+      properties.push(node)
+    }
+  })
+
+  if (hostKit.hasRank600) {
+    for (const localName of hostKitImports.get('BUNDLED_SKILL_RANK') ?? []) {
+      rank600Consts.add(localName)
+    }
+  }
+  let changed = true
+  while (changed) {
+    changed = false
+    for (const alias of constAliases) {
+      if (rank600Consts.has(alias.source) && !rank600Consts.has(alias.target)) {
+        rank600Consts.add(alias.target)
+        changed = true
+      }
+    }
+  }
+
+  const isSafeRank600Expr = (expr) => Boolean(
+    expr
+    && (
+      (expr.type === 'Literal' && expr.value === 600)
+      || (expr.type === 'Identifier' && rank600Consts.has(expr.name))
+    ),
+  )
+
+  const parsePolicyLocals = hostKit.hasPolicy && hostKit.hasParseInvocationPolicy
+    ? (hostKitImports.get('parseInvocationPolicy') ?? new Set())
+    : new Set()
+
+  const hasRegisterProvider = calls.some((call) => (
+    (call.callee?.type === 'MemberExpression' && !call.callee.computed && call.callee.property?.type === 'Identifier' && call.callee.property.name === 'registerProvider')
+    || (call.callee?.type === 'Identifier' && call.callee.name === 'registerProvider')
+  ))
+  const hasRank600 = properties.some((prop) => getObjectPropertyKeyName(prop) === 'rank' && isSafeRank600Expr(prop.value))
+  const hasPolicy = hasPolicyLiteral || calls.some(
+    (call) => call.callee?.type === 'Identifier' && parsePolicyLocals.has(call.callee.name),
+  )
+
+  if (hasRegisterProvider && hasRank600 && hasPolicy && hasSkillsService) {
+    return true
+  }
+
+  const bundleCanDelegate = hostKit.hasRank600
+    && hostKit.hasPolicy
+    && hostKit.hasRegisterProvider
+    && hostKit.hasSkillsService
+    && hostKit.hasRegisterBundledSkills
+  const registerLocals = hostKitImports.get('registerBundledSkills')
+  if (!bundleCanDelegate || !registerLocals || registerLocals.size === 0) {
+    return false
+  }
+
+  const registerCalls = calls.filter(
+    (call) => call.callee?.type === 'Identifier' && registerLocals.has(call.callee.name),
+  )
+  if (registerCalls.length === 0) return false
+
+  return registerCalls.every((call) => {
+    const optsArg = call.arguments?.[1]
+    if (!optsArg || optsArg.type !== 'ObjectExpression') return false
+    for (const prop of optsArg.properties) {
+      if (prop.type !== 'Property') return false
+      const keyName = getObjectPropertyKeyName(prop)
+      if (prop.computed && keyName === null) return false
+      if (keyName === 'rank' && !isSafeRank600Expr(prop.value)) return false
+    }
+    return true
+  })
+}
+
 /**
  * 扫描插件 `src/` 非测试源码，检查是否存在合规的随包技能 Provider 注册模块。
- * 要求同一源码文件同时满足：
- * - 调用 `registerProvider(`；
- * - 声明 `BUNDLED_SKILL_RANK = 600` 或 `rank: 600` / `rank: BUNDLED_SKILL_RANK`；
- * - 读取 `disable-model-invocation` 调用策略；
- * - 绑定 DSH `skills` 服务（`inject(['skills'` / `.skills`）。
+ * 支持两种等价形态：
+ * - Path A：源码直接调用 `registerProvider(`，绑定 rank 600 与 `disable-model-invocation`（含 `parseInvocationPolicy` 委托）；
+ * - Path B：源码委托已打包且验证过内置 rank 600 / `disable-model-invocation` / `ctx.skills.registerProvider` 的
+ *   `<plugin>/lib/host-kit.js` 中的 `registerBundledSkills`，且所有调用入参均未覆盖为非 600 rank。
  *
  * @param {string} pluginDir
  * @returns {{ ok: boolean; matchedFile?: string; reason?: string }}
@@ -112,15 +419,10 @@ export function inspectPluginSkillProvider(pluginDir) {
   }
   walk(srcDir)
 
+  const hostKit = inspectHostKitSkillBundle(pluginDir)
+
   for (const file of files.sort()) {
-    const text = readFileSync(file, 'utf8')
-    const hasRegisterProvider = /\bregisterProvider\s*\(/u.test(text)
-    const rank600Consts = [...text.matchAll(/\b([A-Z0-9_]*SKILL_RANK)\s*=\s*600\b/gu)].map((m) => m[1])
-    const hasRank600 = /\brank\s*:\s*600\b/u.test(text)
-      || rank600Consts.some((name) => new RegExp(`\\brank\\s*:\\s*${name}\\b`, 'u').test(text))
-    const hasPolicy = /disable-model-invocation/u.test(text)
-    const hasSkillsService = /['"]skills['"]|\.\s*skills\b/u.test(text)
-    if (hasRegisterProvider && hasRank600 && hasPolicy && hasSkillsService) {
+    if (inspectSourceFileSkillProvider(pluginDir, file, hostKit)) {
       return { ok: true, matchedFile: relative(pluginDir, file).split(sep).join('/') }
     }
   }

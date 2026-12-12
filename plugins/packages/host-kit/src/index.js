@@ -25,3 +25,13 @@ export {
   atomicWriteJson,
   atomicWriteJsonSync,
 } from './atomic-write.js'
+
+export {
+  BUNDLED_SKILL_RANK,
+  loadBundledSkills,
+  parseFrontmatterBoolean,
+  parseInvocationPolicy,
+  parseSkillFrontmatter,
+  registerBundledSkills,
+  resolvePhysicalDir,
+} from './skills.js'
