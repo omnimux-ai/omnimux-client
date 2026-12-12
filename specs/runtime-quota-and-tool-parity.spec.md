@@ -18,9 +18,9 @@
 |---|---|---|
 | 余额从零恢复后再次提交或点击重试 | 用户动作即时复核旧的零余额；同时发起的复核共用一次状态请求。正余额及后台轮询继续使用 30 秒缓存。 | [中枢预检测试](../plugins/plugins/omnimux/src/client/quota-precheck.test.js)、[账号操作测试](../plugins/plugins/omnimux-accounts/src/client/api.test.js) |
 | 退出或切换账号，前一账号的余额查询仍在进行 | 额度缓存和查询绑定当前登录状态。旧应答停止原动作，新账号按自己的余额判断。因登录状态切换而中止的写操作须重新发起。 | [跨账号及过期应答测试](../plugins/plugins/omnimux/src/client/quota-precheck.test.js)、[灵感账号写操作测试](../plugins/plugins/omnimux-inspiration/src/client/api.test.js) |
-| 分析看板加载、筛选、重试或同步 | 整页只预检一次，筛选用账号列表和各数据分块直接读取。某个分块报告额度不足时保留其他已返回数据；普通权限或业务错误沿原路径返回。 | [看板请求测试](../plugins/plugins/omnimux-analytics/src/client/api.test.js)、[数据状态测试](../plugins/plugins/omnimux-analytics/src/client/store.test.js) |
+| 社媒运营中的数据分析加载、筛选、重试或同步 | 本地作品和每日快照经社媒服务读取。筛选时忽略过期响应，读取失败可以重试，采集失败保留已有数据。 | [社媒数据测试](../plugins/plugins/omnimux-social/src/analytics/analytics-store-aggregator.test.js)、[看板交互](../plugins/plugins/omnimux-social/src/client/ui-simplify.test.js) |
 | 分析分块中的数据源报告额度不足 | 总览和洞察保留成功的数据，并在 `partialErrors` 中列出受限来源。分块内所有数据源均失败且涉及额度时返回 402，单一数据源的粉丝与帖子分块也遵循该规则。登录失效返回 401。 | [中枢聚合读取测试](../plugins/plugins/omnimux/src/official/http-routes.test.js) |
-| 分析看板预检弹出登录窗，或点击看板的登录按钮 | 复用中枢登录窗。取消后留在原页面，登录成功只读取一次看板数据。 | [登录交互回归](../plugins/plugins/omnimux-analytics/src/client/analytics-login-action.test.js) |
+| 社媒账号需要重新验证 | 数据分析保留可用结果，从提示进入账号矩阵。上游分析接口的登录状态由中枢单独判断。 | [账号入口测试](../plugins/plugins/omnimux-social/src/client/ui-simplify.test.js) |
 | 点击画布节点的生成按钮 | 发起提交的同时检查额度；同一节点连续点击只创建一次任务。 | [画布提交测试](../plugins/plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/submitNode.test.mjs) |
 | 从 Agent 工具提交音乐 | 工具和页面将显式的风格和纯音乐开关交给同一执行器。当前 Suno 操作将关闭的纯音乐开关传为 `false`。独立风格字段未列入该操作的契约，风格要求可写在主提示词中。 | [工具与执行器测试](../plugins/plugins/omnimux/src/media/mount.test.js) |
 
@@ -47,11 +47,11 @@
 | [浏览器 omnimux-browser](../plugins/plugins/omnimux-browser/src/pairing.ts) | 浏览器扩展配对 | 配对服务核对请求与用户授予的连接许可。保留，模型的调用资格不能代替用户授权。 |
 | [市场 omnimux-market](../plugins/plugins/omnimux-market/src/install-validation.ts) | 从市场安装包 | 市场安装器接触实际文件后校验内容和目录结构。保留，列表中的可选状态只用于选择。 |
 | [视频 omnimux-video](../plugins/plugins/omnimux-video/src/understand/pack-video.js) | 视频分析和逆向拆解 | 两种操作共用本地视频检查，核对文件可读性与大小。保留在首次读取文件处。 |
-| [分析看板](../plugins/plugins/omnimux-analytics/src/client/api.js)与[事件上报](../plugins/plugins/omnimux-analytics/src/stage-events.js) | 读取看板、手动同步、上报页面打开与关闭 | 看板共用中枢的额度与登录结果。事件上报由 Host 核对事件与字段白名单。 |
+| [社媒看板](../plugins/plugins/omnimux-social/src/client/analytics/AnalyticsTab.jsx)与[事件上报](../plugins/plugins/omnimux-analytics/src/stage-events.js) | 读取本地看板、手动同步、上报页面打开与关闭 | 看板使用社媒服务。上游分析工具使用中枢服务。事件上报由 Host 核对事件与字段白名单。 |
 
 
 ## 旧标准变更
 
 - `plugins/plugins/omnimux-analytics/src/client/workbench-seat.test.js` :: `refresh effect depends on primitive query fields, not query object identity`
 
-原用例要求页面监听平台、账号、时段三个筛选字段。筛选由 Store 延迟读取后，页面仅在首次显示或重新打开时刷新。保留对查询对象依赖导致重复刷新的检查，并在[渲染交互测试](../plugins/plugins/omnimux-analytics/src/client/analytics-session-filter.test.js)核对一次筛选和重新打开各自的请求次数。
+当时的独立看板由 Store 延迟读取，页面仅在首次显示或重新打开时刷新。[当时的渲染交互测试](https://github.com/omnimux-ai/omnimux-client/blob/ba7b686c1ec18eda0fa7fef085a6612564e738d3/plugins/plugins/omnimux-analytics/src/client/analytics-session-filter.test.js)核对刷新次数。该看板现已退役，当前入口和测试对应关系见[迁移记录](lean-retired-analytics.spec.md)。
