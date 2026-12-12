@@ -2097,6 +2097,32 @@ test('cold group recovers a completed turn exactly once, even if the reply was d
   }
 })
 
+test('cold group restores recorded turn endings without treating a crash or unfinished tool as a result', async t => {
+  const cases = [
+    [{ kind: 'max-tokens' }, 'done'],
+    [{ kind: 'blocked' }, 'failed'],
+    [{ kind: 'error', error: { message: 'provider failure' } }, 'failed'],
+    [{ kind: 'aborted', reason: { kind: 'user' } }, 'stopped'],
+    [{ kind: 'aborted', reason: { kind: 'disposed' } }, 'needs_verification'],
+    [{ kind: 'interrupted' }, 'needs_verification'],
+    [{ kind: 'max-tokens' }, 'needs_verification', true],
+  ]
+  for (const [reason, expected, unfinished] of cases) {
+    const { h, workId, prompt, agent, book, reopen } = await coldGroup(t)
+    const [start, user, answer] = completedEvidence(prompt, 'partial response')
+    agent.session.events.push(start, user, answer)
+    if (unfinished) agent.session.events.push({ type: 'tool/call', data: { callId: 'unconfirmed', name: 'edit_file' } })
+    agent.session.events.push({ type: 'turn/end', data: { turn: 7, reason } })
+    const next = await reopen()
+    assert.equal(next.scheduler.coordDb.getWork(workId).status, expected)
+    const rows = next.ledger.records(book)
+    assert.equal(rows.length, expected === 'needs_verification' ? 1 : 2)
+    if (expected === 'done') assert.equal(rows.at(-1).text, 'partial response')
+    if (expected === 'failed' || expected === 'stopped') assert.equal(rows.at(-1).kind, expected)
+    assert.equal(h.promptsDelivered.length, 1)
+  }
+})
+
 test('cold group preserves a required child wait and synthesizes its answer without acknowledging notes', async t => {
   const { db, h, workId, lead, peer, reopen } = await coldGroup(t)
   const child = db.createWork({ botId: lead.botId, parentWorkId: workId }).work

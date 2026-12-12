@@ -23,8 +23,16 @@ export async function roomTurnEvidence(ctx, sessionId, idempotencyKey) {
       liveStatus: agent?.status, liveInbox: agent?.inbox,
     })
     if (result.interruptedTools?.length) return
-    if (result.status === 'completed' && result.consumed && result.turnEndKind === 'completed') {
+    if (result.status === 'completed' && result.consumed && ['completed', 'max-tokens'].includes(result.turnEndKind)) {
       return { status: 'done', text: result.assistantText ?? '' }
+    }
+    // Match live settlement for explicit endings. A synthetic interruption,
+    // disposal or unrecognized extension cannot establish a user decision.
+    if (result.status === 'failed' && result.consumed) {
+      return { status: 'failed', text: '', error: result.turnEndKind === 'blocked' ? 'Turn blocked' : 'Turn failed' }
+    }
+    if (result.turnEndKind === 'aborted' && result.consumed && ['user', 'parent', 'hook'].includes(result.cancelCause)) {
+      return { status: 'stopped', text: '' }
     }
     if (result.status === 'running' && result.consumed) return { status: 'running' }
     if (result.status === 'queued') {

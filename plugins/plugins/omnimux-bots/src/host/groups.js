@@ -1279,7 +1279,7 @@ export function createGroupsService(ctx, {
         if (turnState.settled || disposed) return
         const proof = await roomTurnEvidence(ctx, activeMemberSessionId, deliveryKey).catch(() => undefined)
         if (turnState.settled || disposed) return
-        if (proof?.status === 'done') await finalizeTurn(proof)
+        if (TERMINAL_STATUSES.has(proof?.status)) await finalizeTurn(proof)
         else if (!proof) holdTurn()
         else if (proof.status === 'queued' && !turnState.rearmed) {
           turnState.rearmed = true
