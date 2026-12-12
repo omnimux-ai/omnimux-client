@@ -698,7 +698,7 @@ export function openCoordinationDb({
     }
   }
 
-  const holdsNativeInput = `status = 'needs_verification' AND (
+  const holdsWorkspace = `status = 'needs_verification' AND (
     pause_reason = 'delivery_probe_timeout' OR
     (pause_reason = 'delegate_delivery_unknown' AND json_extract(pause_detail_json, '$.queuedAfterSendError') = 1)
   )`
@@ -789,10 +789,10 @@ export function openCoordinationDb({
     listReadyBot: db.prepare('SELECT * FROM ready WHERE bot_id = ? ORDER BY priority_rank ASC, enqueued_at ASC, work_id ASC LIMIT ?'),
     listReadyAllUnbounded: db.prepare('SELECT * FROM ready ORDER BY priority_rank ASC, enqueued_at ASC, work_id ASC'),
     listReadyBotUnbounded: db.prepare('SELECT * FROM ready WHERE bot_id = ? ORDER BY priority_rank ASC, enqueued_at ASC, work_id ASC'),
-    heldSession: db.prepare(`SELECT 1 FROM works WHERE ${holdsNativeInput} AND session_id = ? LIMIT 1`),
+    sessionHolds: db.prepare("SELECT pause_reason FROM works WHERE status = 'needs_verification' AND session_id = ?"),
     hasWorkspaceWriteConflict: db.prepare(`
       SELECT work_id FROM works
-      WHERE (status = 'running' OR (${holdsNativeInput}))
+      WHERE (status = 'running' OR (${holdsWorkspace}))
         AND kind <> 'foreground'
         AND workspace_mode = 'write'
         AND workspace_dir = ?
@@ -1756,7 +1756,10 @@ export function openCoordinationDb({
           }
           continue
         }
-        if (pendingBind(work) || (work.session_id && stmt.heldSession.get(work.session_id))) continue
+        // A new send can wake the head of the native queue instead of its own item.
+        // Keep the session fenced even when a probe or a manual wake also failed.
+        if (pendingBind(work)) continue
+        if (work.session_id && stmt.sessionHolds.all(work.session_id).some(row => requiresDeliveryProof(row.pause_reason))) continue
         if (recoveringSessions?.has(work.session_id)) continue
         if (excludedSessions && work.kind !== 'foreground' && work.session_id && excludedSessions.has(work.session_id)) continue
         // Foreground chat is never blocked by background writable tasks on the same folder.

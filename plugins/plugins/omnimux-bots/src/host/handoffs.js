@@ -704,7 +704,13 @@ export function createHandoffsService(ctx, {
   async function resumePendingBind(work) {
     const { workId } = work
     const task = await getBotTasks().recoverPendingSessionBind(work)
-    if (!task) throw new BotError('unknown-delivery', 'The original background session could not be verified.')
+    if (!task) {
+      const current = coordDb().getWork(workId)
+      if (TERMINAL_STATUSES.has(current?.status)) {
+        return { resumed: false, resumedWorkIds: [], queuedWorkIds: [], work: current }
+      }
+      throw new BotError('unknown-delivery', 'The original background session could not be verified.')
+    }
     await scheduler.kickScheduler({ workId })
     const current = coordDb().getWork(workId)
     return { resumed: true, resumedWorkIds: [workId], queuedWorkIds: current.status === 'queued' ? [workId] : [], work: current }

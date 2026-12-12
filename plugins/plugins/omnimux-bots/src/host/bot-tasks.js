@@ -1052,7 +1052,17 @@ export function createBotTasksService(ctx, {
         force: true,
         error: { code: 'coordination/session_bind_failed', message: 'The background task session was not created.' },
       })
-      if (settled.settled) scheduler?.notifyWorkSettled?.({ outcome: 'failed', ...settled })
+      if (settled.settled) {
+        scheduler?.notifyWorkSettled?.({ outcome: 'failed', ...settled })
+        // During startup the bounded activation pass owns newly ready parents.
+        if (!signal) {
+          for (const workId of settled.wokenParents) {
+            await scheduler.kickScheduler({ workId }).catch(error => {
+              warn('omnimux-bots: could not dispatch the failed delegation result', { code: error?.code })
+            })
+          }
+        }
+      }
     } catch (error) {
       holdHandoffBind(work, error, signal)
     }

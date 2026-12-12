@@ -605,8 +605,8 @@ test('a pending handoff cannot wake until its original task and session bind exa
     assert.equal(db.parkWaiting(workId).status, 'idle')
     assert.equal(db.listWaits({ workId }).length, 0)
     const owner = { botId: 'callee', taskId: 'task1', sessionId: 'dedicated' }
-    for (const field of Object.keys(owner)) {
-      assert.equal(db.bindPendingSession(workId, { ...owner, [field]: 'wrong' }), undefined)
+    for (const invalid of [{ botId: 'wrong' }, { taskId: 'wrong' }, { sessionId: 'wrong' }]) {
+      assert.equal(db.bindPendingSession(workId, { ...owner, ...invalid }), undefined)
     }
     const result = db.bindPendingSession(workId, owner)
     assert.equal(result.sessionId, owner.sessionId)

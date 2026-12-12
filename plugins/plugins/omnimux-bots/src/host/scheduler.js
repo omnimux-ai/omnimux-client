@@ -1576,34 +1576,51 @@ export function createScheduler(ctx, {
       return Promise.all(scheduled.values())
     }
     try {
-      const reads = Array.from(bySession, ([key, items]) => probe(key, async () => {
+      const reads = Array.from(bySession, async ([key, items]) => {
         for (const item of items) {
-          if (isStopped()) return
           const { work, sessionId } = item
-          if (!isCurrentDelivery(work) || activeWorkClaims.has(work.workId)) continue
-          if (requiresDeliveryProof(work.pauseReason)) {
-            if (work.pauseReason === 'delivery_probe_timeout') scheduleRecheck(work)
-            continue
-          }
-          if (work.meta?.pendingSessionBind) {
-            if (!recoverBinding) continue
-            await withDeadline(signal => recoverBinding(work, { signal }), () => {
-              if (isCurrentDelivery(work) && coordDb.getWork(work.workId).meta?.pendingSessionBind) {
-                coordDb.pauseWork(work.workId, { status: 'needs_verification', reason: 'session_bind_unknown' })
+          const parked = await probe(key, async () => {
+            if (!isCurrentDelivery(work) || activeWorkClaims.has(work.workId)) return
+            if (requiresDeliveryProof(work.pauseReason)) {
+              if (work.pauseReason === 'delivery_probe_timeout') scheduleRecheck(work)
+              return
+            }
+            if (work.meta?.pendingSessionBind) {
+              if (!recoverBinding) return
+              await withDeadline(signal => recoverBinding(work, { signal }), () => {
+                if (isCurrentDelivery(work) && coordDb.getWork(work.workId).meta?.pendingSessionBind) {
+                  coordDb.pauseWork(work.workId, { status: 'needs_verification', reason: 'session_bind_unknown' })
+                }
+              })
+              return
+            }
+            return withDeadline(
+              signal => reconcileInterrupted(item, signal),
+              () => holdTimedOut(work, sessionId),
+            )
+          })
+          if (parked) {
+            // Keep this session fenced while its original input waits for a driver slot.
+            // The read slot is free and the wake has its own deadline once admitted.
+            await activate(key, () => {
+              if (!isCurrentDelivery(parked.work) || activeWorkClaims.has(work.workId)) return
+              if (inputBlocked?.(sessionId)) {
+                coordDb.pauseWork(work.workId, {
+                  status: 'needs_verification', reason: 'native_claim_returned', detail: { sessionId },
+                })
+                return
               }
+              return withDeadline(
+                signal => adoptActiveDelivery(parked.work, sessionId, parked.deliveryStatus, signal),
+                () => holdTimedOut(parked.work, sessionId),
+              )
             })
-            continue
           }
-          let owner = work
-          await withDeadline(
-            signal => reconcileInterrupted(item, signal, adopted => { owner = adopted }),
-            () => holdTimedOut(owner, sessionId),
-          )
         }
         recoveringSessions.delete(items[0].sessionId)
         // Do not occupy a probe slot while waiting on an unrelated driver.
         void startupDispatch?.().catch(error => warn('omnimux-bots: early activation failed', error))
-      }))
+      })
       await Promise.all([...reads, startupDispatch()])
       await Promise.all(scheduled.values())
       if (isStopped()) return { skipped: true }
@@ -1713,7 +1730,7 @@ export function createScheduler(ctx, {
     if (result) await kickScheduler()
   }
 
-  async function reconcileInterrupted({ work, sessionId, followUpKey }, signal, onAdopt) {
+  async function reconcileInterrupted({ work, sessionId, followUpKey }, signal) {
     const canReconcile = () => !signal.aborted && isCurrentDelivery(work) && !activeWorkClaims.has(work.workId)
     if (!sessionId) {
       if (work.kind !== 'foreground') {
@@ -1761,7 +1778,7 @@ export function createScheduler(ctx, {
       workId: work.workId, deliveryStatus, autoSettle: true, resumePending: true, verificationHold,
     })
     if (reconciled.action === 'adopt_live') {
-      onAdopt(reconciled.work)
+      if (deliveryStatus.status === 'queued') return { work: reconciled.work, deliveryStatus }
       await adoptActiveDelivery(reconciled.work, sessionId, deliveryStatus, signal)
     } else if (reconciled.settled) {
       emitWorkSettled({ outcome: reconciled.work.status, ...reconciled })

@@ -299,6 +299,10 @@ test('handoffs enforce request_id idempotency, conflict, echo follow_up_to guard
     request_id: 'req-echo-ok',
   }, mainExec)
   assert.match(validFollowUp, /Queued work #W/)
+  const followUp = h.scheduler.coordDb.listWorks({ botId: 'bot-dev', kind: 'task' }).find(w => w.workId !== devWork.workId)
+  assert.equal(followUp.status, 'queued')
+  assert.ok(validFollowUp.includes(followUp.workId))
+  assert.equal(h.prompts.filter(input => input.sessionId === 'sess-dev').length, 1)
 })
 
 test('delegate reports actual delivery to the target and replays the original receipt', async t => {
@@ -514,6 +518,14 @@ test('delegate reports actual delivery to the target and replays the original re
 })
 
 test('delegate holds an input inserted before a wake error and resumes only that native item', async t => {
+  await verifyParkedInput(t, false)
+})
+
+test('delegate holds the original input when both native wake and subsequent observation fail', async t => {
+  await verifyParkedInput(t, true)
+})
+
+async function verifyParkedInput(t, unreadable) {
   const root = mkdtempSync(join(tmpdir(), 'omx-delegate-wake-error-'))
   const h = createHandoffsFixture(root)
   t.after(() => {
@@ -537,6 +549,7 @@ test('delegate holds an input inserted before a wake error and resumes only that
       type: 'agent/inbox/spliced',
       data: { target: 'next-turn', start: 0, inserted: [input] },
     })
+    if (unreadable) agent.session.snapshotEvents = () => { throw new Error('Cannot read native events') }
     throw new Error('Wake interrupted after queue insertion')
   }
 
@@ -558,8 +571,16 @@ test('delegate holds an input inserted before a wake error and resumes only that
   assert.deepEqual(nextTurn, [original])
   assert.equal(attempted, 1)
 
+  delete agent.session.snapshotEvents
   const wakes = []
   agent.inbox.remove = id => nextTurn[0]?.id === id && !!nextTurn.shift()
+  if (!unreadable) {
+    await assert.rejects(h.handoffs.resumePausedWork(work.workId), { code: 'unknown-delivery' })
+    assert.equal(db.getWork(work.workId).pauseReason, 'native_claim_returned')
+    await h.scheduler.kickScheduler()
+    assert.deepEqual(nextTurn, [original])
+    assert.equal(attempted, 2)
+  }
   agent.followup = input => {
     wakes.push(input)
     agent.status = 'running'
@@ -588,7 +609,7 @@ test('delegate holds an input inserted before a wake error and resumes only that
   assert.equal(db.getWork(work.workId).status, 'done')
   assert.equal(db.getWork(work.workId).resultSummary, 'Checked once')
   assert.equal(db.listInbox(work.workId, { unreadOnly: true }).length, 0)
-})
+}
 
 test('handoffs enforce wait-graph cycles, concurrent barrier waking once, ask_back/answer_work, and spill prune', async t => {
   const root = mkdtempSync(join(tmpdir(), 'omx-ho-flow-'))

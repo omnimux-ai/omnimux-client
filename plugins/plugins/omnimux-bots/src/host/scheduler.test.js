@@ -1174,6 +1174,80 @@ test('idle events and delayed retry probes share the same startup concurrency bo
   for (let i = 1; i <= 6; i++) assert.equal(h.db.getWork('probe-' + i).status, 'done')
 })
 
+test('parked deliveries share startup activation slots without holding cold read slots', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const h = coldHarness(t)
+  const readyGate = Promise.withResolvers()
+  const parkedGate = Promise.withResolvers()
+  const parkedInputs = new Map()
+  const woke = []
+  const activated = []
+  const resolveAgent = h.ctx.sessionController.resolveAgent
+  h.ctx.sessionController.resolveAgent = async sessionId => {
+    activated.push(sessionId)
+    const original = parkedInputs.get(sessionId)
+    if (original === undefined) {
+      await readyGate.promise
+      return resolveAgent(sessionId)
+    }
+    await parkedGate.promise
+    const session = h.persisted.get(sessionId)
+    const inbox = {
+      nextTurn: [original],
+      nextStep: [],
+      remove(id) {
+        if (id !== original.id || this.nextTurn.length !== 1) return false
+        this.nextTurn.shift()
+        return true
+      },
+    }
+    const agent = {
+      id: sessionId, session, status: 'idle', inbox,
+      followup(input) {
+        agent.status = 'running'
+        woke.push(input)
+      },
+    }
+    h.agents.set(sessionId, agent)
+    return { agent }
+  }
+  for (const workId of ['parked-one', 'parked-two', 'parked-three']) {
+    h.interrupted(workId)
+    const original = { id: workId + '-original', source: { kind: BOTS_SOURCE_KIND, idempotencyKey: 'key-' + workId } }
+    const session = h.persisted.get(workId)
+    session.header = { id: workId }
+    session.events = [{ type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: [original] } }]
+    parkedInputs.set(workId, original)
+  }
+  h.interrupted('completed')
+  h.ready('ready-one')
+  h.ready('ready-two')
+  h.ready('same-session', 'parked-one')
+
+  const startup = h.scheduler.adoptLiveWork()
+  await drain()
+  assert.equal(activated.length, 2)
+  assert.equal(h.db.getWork('completed').status, 'done')
+  assert.equal(h.db.getWork('same-session').status, 'queued')
+
+  t.mock.timers.tick(30)
+  await drain()
+  assert.equal(activated.length, 4)
+  assert.equal(h.db.getWork('ready-one').status, 'needs_verification')
+  assert.equal(h.db.getWork('ready-two').status, 'needs_verification')
+  for (const workId of parkedInputs.keys()) assert.equal(h.db.getWork(workId).status, 'running')
+  t.mock.timers.tick(10)
+  parkedGate.resolve()
+  await startup
+
+  assert.deepEqual(woke, [...parkedInputs.values()])
+  assert.equal(activated.length, 5)
+  assert.equal(h.db.getWork('same-session').status, 'queued')
+  readyGate.resolve()
+  await drain()
+  assert.equal(h.prompts.length, 0)
+})
+
 test('timed out native queue resolution cannot wake input late or rearm an ambiguous delivery', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const suspended = Promise.withResolvers()
@@ -1221,7 +1295,9 @@ test('closing the scheduler fences late cold reads and releases observers withou
   h.ctx.sessionQuery.observeSession = async () => {
     reads++
     await suspended.promise
-    return { events: [], [Symbol.dispose]() { disposed++ } }
+    const observed = new DisposableStack()
+    observed.defer(() => { disposed++ })
+    return Object.assign(observed, { events: [] })
   }
   const startup = h.scheduler.adoptLiveWork()
   await drain()
