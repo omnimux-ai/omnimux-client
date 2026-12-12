@@ -482,6 +482,7 @@ export async function queryDeliveryStatus(ctx, sessionId, query, { dshHome, home
     let obs
     try {
       obs = await sessionQuery.observeSession(sessionId, { projectionMode: 'none', signal })
+      signal?.throwIfAborted?.()
       const events = Array.isArray(obs?.events)
         ? obs.events
         : (Array.isArray(obs?.records) ? obs.records.map(r => r.event) : [])
@@ -511,6 +512,7 @@ export async function queryDeliveryStatus(ctx, sessionId, query, { dshHome, home
           limit: 200,
           maxMessages: 200,
         }, signal)
+        signal?.throwIfAborted?.()
         const events = (page.records ?? []).map(r => r.event ?? r).filter(Boolean)
         if (events.length > 0) pages.push(events)
         if (!page.hasMore || events.length === 0) break
@@ -541,6 +543,7 @@ export async function readSessionEvidence(ctx, sessionId, signal) {
     let obs
     try {
       obs = await sessionQuery.observeSession(sessionId, { projectionMode: 'none', signal })
+      signal?.throwIfAborted?.()
       const events = Array.isArray(obs?.events)
         ? obs.events
         : (Array.isArray(obs?.records) ? obs.records.map(r => r.event) : [])
@@ -567,6 +570,7 @@ export async function deliverPrompt(ctx, {
   mode = 'queue',
   source,
   signal,
+  canSend,
   flush = true,
 } = {}) {
   signal?.throwIfAborted?.()
@@ -579,10 +583,14 @@ export async function deliverPrompt(ctx, {
     : await ctx.sessionController?.resolveAgent?.(sessionId)
   const agent = resolved?.agent
 
+  // Resolving a cold driver may outlive the claim or the startup deadline.
+  signal?.throwIfAborted?.()
+  if (canSend && !canSend()) throw new Error('Delivery claim is no longer active')
   const canDirectInbox = agent && (mode === 'steer'
     ? typeof agent.steer === 'function'
     : typeof agent.followup === 'function')
 
+  let receipt
   if (canDirectInbox) {
     const msg = createBotUserMessage({
       content: parts,
@@ -593,34 +601,27 @@ export async function deliverPrompt(ctx, {
         rpcId: requestId,
       },
     })
-    let enqueued = false
-    try {
-      if (mode === 'steer') agent.steer(msg, { idempotencyKey: requestId })
-      else agent.followup(msg, { idempotencyKey: requestId })
-      enqueued = true
-      if (flush) await ctx.sessions?.flush?.(agent.session)
-      return { accepted: true, messageId: msg.id, mode, via: 'agent' }
-    } catch (error) {
-      if (enqueued && error && typeof error === 'object') error.delivered = true
-      throw error
-    }
+    if (mode === 'steer') agent.steer(msg, { idempotencyKey: requestId })
+    else agent.followup(msg, { idempotencyKey: requestId })
+    receipt = { accepted: true, messageId: msg.id, mode, via: 'agent' }
+  } else {
+    await ctx.sessionController.prompt({ sessionId, requestId, mode, content: parts }, signal)
+    receipt = { accepted: true, mode, via: 'controller' }
   }
 
-  let enqueued = false
+  if (!flush) return receipt
   try {
-    await ctx.sessionController.prompt({
-      sessionId,
-      requestId,
-      mode,
-      content: parts,
-    }, signal)
-    enqueued = true
-    const session = ctx.sessions?.get?.(sessionId)
-    if (flush && session) await ctx.sessions?.flush?.(session)
-    return { accepted: true, mode, via: 'controller' }
-  } catch (error) {
-    if (enqueued && error && typeof error === 'object') error.delivered = true
-    throw error
+    const session = canDirectInbox ? agent.session : ctx.sessions?.get?.(sessionId)
+    // The pinned SessionStore returns false when no durability listener ran.
+    const confirmed = session && await ctx.sessions?.flush?.(session) === true
+    return confirmed ? receipt : { ...receipt, durabilityUnconfirmed: true }
+  } catch (cause) {
+    // The inbox may already be executing this input. Preserve its acceptance
+    // even when a flush listener rejects with a non-Error or frozen value.
+    throw Object.assign(new Error('Could not confirm persistence of the accepted Bot delivery.', { cause }), {
+      delivered: true,
+      code: cause?.code,
+    })
   }
 }
 

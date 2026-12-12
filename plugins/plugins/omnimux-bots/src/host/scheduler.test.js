@@ -7,7 +7,7 @@ import test from 'node:test'
 import { BOTS_SOURCE_KIND, createBotUserMessage, queryDeliveryStatus } from './delivery.js'
 import { acquireHostLock, canonicalDir, createScheduler } from './scheduler.js'
 
-function createSchedulerHarness(root, { bots = {}, beforeObserve } = {}) {
+function createSchedulerHarness(root, { bots = {}, beforeObserve, ...options } = {}) {
   const dshHome = join(root, 'dsh')
   mkdirSync(dshHome, { recursive: true })
   const handlers = new Map()
@@ -89,10 +89,12 @@ function createSchedulerHarness(root, { bots = {}, beforeObserve } = {}) {
       return undefined
     },
     inputBlocked: sid => blocked.has(sid),
+    ...options,
   })
 
   return {
     dshHome,
+    ctx,
     scheduler,
     agents,
     sessions,
@@ -996,4 +998,239 @@ test('scheduler can retry after the initial orphan wait scan throws a temporary 
   await h.scheduler.kickScheduler({ workId: work.workId })
   assert.equal(h.prompts.length, 1)
   assert.match(h.prompts[0].content[0].text, /First request/)
+})
+
+const drain = () => new Promise(resolve => setImmediate(resolve))
+function coldHarness(t, beforeObserve) {
+  const root = mkdtempSync(join(tmpdir(), 'omx-cold-'))
+  const h = createSchedulerHarness(root, { beforeObserve, recoveryTimeoutMs: 30, recoveryRetryMs: 3 })
+  t.after(() => {
+    h.cleanup()
+    rmSync(root, { recursive: true, force: true })
+  })
+  const db = h.scheduler.coordDb
+  function interrupted(workId, sessionId = workId, workspaceDir) {
+    db.createWork({ workId, botId: workId, kind: 'task', status: 'running', sessionId, workspaceDir })
+    const idempotencyKey = 'key-' + workId
+    h.scheduler.recordDirectDeliveryAttempt({ workId, idempotencyKey, sessionId })
+    h.persisted.set(sessionId, { id: sessionId, events: [
+      { seq: 1, type: 'turn/start', data: { turn: 1 } },
+      { seq: 2, type: 'user/message', data: { source: { kind: BOTS_SOURCE_KIND, idempotencyKey } } },
+      { seq: 3, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+    ] })
+  }
+  function ready(workId, sessionId = workId, workspaceDir) {
+    db.createWork({ workId, botId: workId, sessionId, workspaceDir })
+    db.receiveMessage({ workId, kind: 'request', bodyPreview: workId })
+  }
+  return { ...h, db, interrupted, ready }
+}
+
+test('cold startup isolates an unresponsive session, keeps locks and rechecks the original delivery once', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const stalled = Promise.withResolvers()
+  let reads = 0
+  const h = coldHarness(t, async id => {
+    if (id === 'slow' && ++reads === 1) await stalled.promise
+  })
+  const settled = []
+  h.scheduler.addWorkSettledListener(event => settled.push(event.workId))
+  h.interrupted('slow', 'slow', h.dshHome)
+  h.interrupted('fast')
+  h.ready('free')
+  h.ready('locked', 'locked', h.dshHome)
+  h.ready('same', 'slow')
+  const adoption = h.scheduler.adoptLiveWork()
+  await drain()
+  assert.equal(h.db.getWork('fast').status, 'done')
+  assert.deepEqual(h.prompts.map(p => p.sessionId), ['free'])
+  t.mock.timers.tick(30)
+  await adoption
+  const waiting = h.db.getWork('slow')
+  assert.equal(waiting.status, 'needs_verification')
+  assert.equal(waiting.activeDeliveryKey, 'key-slow')
+  assert.equal(h.db.resumeWork('slow', { resumeChain: false }).resumed, false)
+  assert.deepEqual(h.prompts.map(p => p.sessionId), ['free'])
+  t.mock.timers.tick(3)
+  await drain()
+  assert.equal(reads, 2)
+  assert.equal(h.db.getWork('slow').status, 'done')
+  assert.deepEqual(h.prompts.map(p => p.sessionId).sort(), ['free', 'locked', 'slow'])
+  stalled.resolve()
+  await drain()
+  assert.deepEqual(settled.sort(), ['fast', 'slow'])
+  assert.equal(h.prompts.length, 3)
+})
+
+test('a second unreadable probe holds the identity across restart and ignores late receipts and chain resume', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const stalled = Promise.withResolvers()
+  let reads = 0
+  const h = coldHarness(t, async () => { ++reads; await stalled.promise })
+  h.interrupted('slow')
+  h.db.createWork({ workId: 'sibling', botId: 'other', rootWorkId: 'slow', status: 'paused' })
+  const adoption = h.scheduler.adoptLiveWork()
+  await drain()
+  t.mock.timers.tick(30)
+  await adoption
+  t.mock.timers.tick(3)
+  await drain()
+  t.mock.timers.tick(30)
+  await drain()
+  h.db.pauseWork('sibling', { pauseChain: true })
+  assert.deepEqual(h.db.resumeWork('sibling').resumedWorkIds, ['sibling'])
+  stalled.resolve()
+  await drain()
+  await h.scheduler.adoptLiveWork()
+  t.mock.timers.tick(100)
+  await drain()
+  assert.equal(reads, 2)
+  assert.equal(h.db.getWork('slow').activeDeliveryKey, 'key-slow')
+  assert.equal(h.db.getWork('slow').status, 'needs_verification')
+  assert.ok(!h.prompts.some(p => p.sessionId === 'slow'))
+  await h.scheduler.resumeReturnedWork(h.db.getWork('slow'))
+  assert.equal(h.db.getWork('slow').status, 'done')
+  assert.ok(!h.prompts.some(p => p.sessionId === 'slow'))
+})
+
+test('cold startup caps concurrent reads and early activations and ignores delayed activation after stop', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const gate = Promise.withResolvers()
+  const reads = []
+  const activations = []
+  const h = coldHarness(t, async id => { reads.push(id); await gate.promise })
+  const resolveAgent = h.ctx.sessionController.resolveAgent
+  h.ctx.sessionController.resolveAgent = async id => {
+    activations.push(id)
+    await gate.promise
+    return resolveAgent(id)
+  }
+  for (let i = 1; i <= 5; i++) {
+    h.interrupted('interrupted-' + i)
+    h.ready('ready-' + i)
+  }
+  const startup = h.scheduler.adoptLiveWork()
+  await drain()
+  assert.equal(reads.length, 3)
+  assert.equal(activations.length, 2)
+  h.db.stopWork(activations[0])
+  t.mock.timers.tick(30)
+  await drain()
+  gate.resolve()
+  await startup
+  assert.equal(h.db.getWork(activations[0]).status, 'stopped')
+  assert.equal(h.db.getWork(activations[1]).status, 'needs_verification')
+  assert.deepEqual(h.prompts.map(p => p.sessionId).sort(), activations.slice(2).sort())
+  assert.equal(h.prompts.length, 3)
+})
+
+test('an independent ready writer starts as soon as its own lock clears during startup', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const slow = Promise.withResolvers()
+  const h = coldHarness(t, id => id === 'slow' && slow.promise)
+  h.interrupted('slow')
+  h.interrupted('fast-writer', 'fast-writer', h.dshHome)
+  h.ready('next-writer', 'next-writer', h.dshHome)
+  const startup = h.scheduler.adoptLiveWork()
+  await drain()
+  assert.equal(h.db.getWork('fast-writer').status, 'done')
+  assert.deepEqual(h.prompts.map(p => p.sessionId), ['next-writer'])
+  slow.resolve()
+  await startup
+  assert.equal(h.prompts.length, 1)
+})
+
+test('idle events and delayed retry probes share the same startup concurrency bounds', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const gate = Promise.withResolvers()
+  const probes = []
+  const h = coldHarness(t, async id => { probes.push(id); await gate.promise })
+  const waking = []
+  const original = h.ctx.sessionController.resolveAgent
+  h.ctx.sessionController.resolveAgent = async id => {
+    waking.push(id)
+    await gate.promise
+    return original(id)
+  }
+  for (let i = 1; i <= 6; i++) {
+    h.interrupted('probe-' + i)
+    h.ready('ready-' + i)
+  }
+  const startup = h.scheduler.adoptLiveWork()
+  await drain()
+  for (const listener of h.handlers.get('agent/status')) listener({ agent: { id: 'other' }, status: 'idle' })
+  await drain()
+  assert.equal(waking.length, 2)
+  t.mock.timers.tick(30)
+  await drain()
+  assert.equal(probes.length, 6)
+  t.mock.timers.tick(3)
+  await drain()
+  assert.equal(probes.length, 6)
+  gate.resolve()
+  await startup
+  await drain()
+  assert.equal(h.prompts.length, 4)
+  for (let i = 1; i <= 6; i++) assert.equal(h.db.getWork('probe-' + i).status, 'done')
+})
+
+test('timed out native queue resolution cannot wake input late or rearm an ambiguous delivery', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const suspended = Promise.withResolvers()
+  const h = coldHarness(t)
+  h.interrupted('parked')
+  const original = { id: 'retained', source: { kind: BOTS_SOURCE_KIND, idempotencyKey: 'key-parked' } }
+  const session = h.persisted.get('parked')
+  session.header = { id: 'parked' }
+  session.events = [{ type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: [original] } }]
+  const wakes = []
+  h.ctx.sessionController.resolveAgent = async id => {
+    await suspended.promise
+    const agent = {
+      id, session, status: 'idle', followup: message => wakes.push(message),
+      inbox: { nextStep: [], nextTurn: [original], remove() { this.nextTurn.shift(); return true } },
+    }
+    h.agents.set(id, agent)
+    return { agent }
+  }
+  const startup = h.scheduler.adoptLiveWork()
+  await drain()
+  t.mock.timers.tick(30)
+  await startup
+  suspended.resolve()
+  await drain()
+  t.mock.timers.tick(3)
+  await drain()
+  const held = h.db.getWork('parked')
+  assert.equal(held.status, 'needs_verification')
+  assert.equal(held.activeDeliveryKey, 'key-parked')
+  assert.equal(h.scheduler.isWorkActive('parked'), false)
+  assert.equal(wakes.length, 0)
+  await h.scheduler.resumeReturnedWork(held)
+  assert.deepEqual(wakes, [original])
+  assert.equal(h.prompts.length, 0)
+})
+
+test('closing the scheduler fences late cold reads and releases observers without scheduling another probe', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const suspended = Promise.withResolvers()
+  const h = coldHarness(t)
+  let disposed = 0
+  let reads = 0
+  h.interrupted('late')
+  h.ctx.sessionQuery.observeSession = async () => {
+    reads++
+    await suspended.promise
+    return { events: [], [Symbol.dispose]() { disposed++ } }
+  }
+  const startup = h.scheduler.adoptLiveWork()
+  await drain()
+  h.cleanup()
+  assert.equal((await startup).skipped, true)
+  suspended.resolve()
+  await drain()
+  t.mock.timers.tick(100)
+  assert.equal(disposed, 1)
+  assert.equal(reads, 1)
+  assert.equal(h.prompts.length, 0)
 })

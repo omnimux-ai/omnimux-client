@@ -12,7 +12,7 @@ import {
 } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
-import { openCoordinationDb } from '../vendor/coordination-db.js'
+import { openCoordinationDb, requiresDeliveryProof } from '../vendor/coordination-db.js'
 import { foregroundAddress } from '../vendor/threads.js'
 import { BotError } from './state.js'
 import {
@@ -31,6 +31,28 @@ import {
 
 const TERMINAL_WORK_STATUSES = new Set(['done', 'failed', 'stopped'])
 const TEXT_KEPT = 2000
+
+// Keep work within a session ordered while letting independent sessions progress.
+function sessionQueue(limit) {
+  const active = new Set()
+  const pending = []
+  function drain() {
+    while (active.size < limit) {
+      const index = pending.findIndex(item => !active.has(item.key))
+      if (index < 0) return
+      const [{ key, run, resolve, reject }] = pending.splice(index, 1)
+      active.add(key)
+      Promise.resolve().then(run).then(resolve, reject).finally(() => {
+        active.delete(key)
+        drain()
+      })
+    }
+  }
+  return (key, run) => new Promise((resolve, reject) => {
+    pending.push({ key, run, resolve, reject })
+    drain()
+  })
+}
 
 function pidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false
@@ -188,6 +210,8 @@ export function createScheduler(ctx, {
   approvalsView,
   lockOptions,
   busyTimeoutMs = 5000,
+  recoveryTimeoutMs = 30_000,
+  recoveryRetryMs = 3_000,
   warn = () => {},
 } = {}) {
   const botsDir = join(dshHome, 'omnimux', 'bots')
@@ -236,7 +260,13 @@ export function createScheduler(ctx, {
   const strippedEmptyTurns = new Map()
   const pendingFallbackNoteAcks = new Map()
   const pendingDeliveryMeta = new Map()
-  const dispatchErrorListeners = new Map()
+  const dispatchListeners = new Map()
+  const recoveryControllers = new Set()
+  const recoveryRetries = new Map()
+  const recoveringSessions = new Set()
+  const probe = sessionQueue(3)
+  const activate = sessionQueue(2)
+  let startupDispatch
 
   let disposed = false
   let pumping = null
@@ -333,9 +363,14 @@ export function createScheduler(ctx, {
     return false
   }
 
-  async function dispatchClaimedWork(claim, { onError } = {}) {
+  function reportDispatch(workId, result) {
+    for (const listener of dispatchListeners.get(workId) ?? []) listener(result)
+  }
+
+  async function dispatchClaimedWork(claim, { signal, onAttempt } = {}) {
     if (isStopped()) return 'stopped'
     const { work, claimToken, claimedRevision, claimedInboxSeq, unreadMessages } = claim
+    if (work.meta?.pendingSessionBind) return 'deferred'
     if (work.kind === 'room_work' && work.originKind === 'group') {
       coordDb.requeueInterruptedWork(work.workId, { reason: 'group_owned' })
       onGroupWorkReady?.(work)
@@ -355,6 +390,9 @@ export function createScheduler(ctx, {
       ? unreadMessages.find(m => typeof m.payload?.sessionId === 'string' && m.payload.sessionId !== '')?.payload?.sessionId
       : undefined
     let sessionId = explicitSessionId ?? resolveLogicalSession?.(work.logicalAddress) ?? work.sessionId
+    if (work.apiMeta?.origin === 'bot-handoff' && sessionId === chatOf?.(work.botId)) {
+      sessionId = undefined
+    }
     if (sessionId && isTaskFinishing?.(sessionId)) {
       coordDb.requeueInterruptedWork(work.workId, { reason: 'task_finishing' })
       return 'deferred'
@@ -417,13 +455,14 @@ export function createScheduler(ctx, {
 
     const deliveredSeqs = unreadMessages.map(m => m?.seq).filter(Number.isInteger)
     const throughSeq = deliveredSeqs.reduce((max, seq) => (seq > max ? seq : max), 0)
-    const { deliveryKey } = coordDb.beginDeliveryAttempt({
+    const { deliveryKey, work: attempt } = coordDb.beginDeliveryAttempt({
       workId: work.workId,
       claimToken,
       throughSeq,
       sessionId,
     })
 
+    onAttempt?.(attempt)
     const claimRecord = {
       workId: work.workId,
       claimToken,
@@ -468,21 +507,27 @@ export function createScheduler(ctx, {
     pendingDeliveryMeta.set(deliveryKey, sourceMeta)
 
     try {
-      await deliverPrompt(ctx, {
+      const delivered = await deliverPrompt(ctx, {
         sessionId,
         requestId: deliveryKey,
+        signal,
+        canSend: () => !isStopped() && activeClaims.get(sessionId) === claimRecord &&
+          coordDb.getWork(work.workId)?.activeDeliveryKey === deliveryKey,
         text: body || '(continue work)',
         mode: msgPayload.steer === true ? 'steer' : 'queue',
         source: sourceMeta,
       })
+      if (signal?.aborted || isStopped()) return 'stopped'
       claimRecord.delivering = false
+      reportDispatch(work.workId, { accepted: true, durabilityUnconfirmed: delivered.durabilityUnconfirmed })
       if (!readOnly) enforceSecureDbPermissions(dbPath)
       return 'dispatched'
     } catch (error) {
+      if (signal?.aborted || isStopped()) return 'stopped'
       claimRecord.delivering = false
       if (error?.delivered === true) {
         warn('omnimux-bots: post-enqueue flush failed for work', error)
-        onError?.(work.workId, error)
+        reportDispatch(work.workId, { accepted: true, durabilityUnconfirmed: true, error })
         return 'dispatched'
       }
       pendingDeliveryMeta.delete(deliveryKey)
@@ -490,7 +535,8 @@ export function createScheduler(ctx, {
       if (activeWorkClaims.get(work.workId) === sessionId) activeWorkClaims.delete(work.workId)
       if (isStopped() || error?.code === 'coordination/closed') return 'stopped'
       warn('omnimux-bots: dispatching work failed', error)
-      onError?.(work.workId, error)
+      reportDispatch(work.workId, { accepted: false, error })
+      if (!isCurrentDelivery(attempt)) return 'stopped'
 
       if (work.kind !== 'foreground' && (error?.code === 'not-found' || error?.code === 'session/not-found')) {
         const res = coordDb.settleWork({
@@ -505,12 +551,15 @@ export function createScheduler(ctx, {
 
       let status
       try {
-        status = await queryDeliveryStatus(ctx, sessionId, { idempotencyKey: deliveryKey }, { dshHome })
+        status = await queryDeliveryStatus(ctx, sessionId, { idempotencyKey: deliveryKey }, { dshHome, signal })
+        if (status.status === 'not_found' && (await readSessionEvidence(ctx, sessionId, signal)).status !== 'ok') {
+          throw new BotError('unknown-delivery', 'Original session is unavailable.')
+        }
       } catch (statusError) {
-        if (isStopped()) return 'stopped'
+        if (signal?.aborted || !isCurrentDelivery(attempt)) return 'stopped'
         enqueueWokenWorks(coordDb.pauseWork(work.workId, {
           status: 'needs_verification',
-          reason: 'delivery_status_unreadable',
+          reason: work.originKind === 'bot' ? 'delegate_delivery_unknown' : 'delivery_status_unreadable',
           detail: {
             sessionId,
             deliveryKey,
@@ -521,30 +570,36 @@ export function createScheduler(ctx, {
         return 'paused'
       }
 
-      if (isStopped()) return 'stopped'
+      if (signal?.aborted || !isCurrentDelivery(attempt)) return 'stopped'
+      if (status.consumed || status.status === 'running' || status.status === 'queued') {
+        reportDispatch(work.workId, { accepted: true })
+      }
       if (status.status === 'running' || (status.status === 'queued' && !status.claimReturned)) {
         activeClaims.set(sessionId, claimRecord)
         activeWorkClaims.set(work.workId, sessionId)
       } else {
-        enqueueWokenWorks(coordDb.reconcileDeliveryStatus({ workId: work.workId, deliveryStatus: status }))
+        const reconciled = coordDb.reconcileDeliveryStatus({ workId: work.workId, deliveryStatus: status, autoSettle: true, resumePending: true })
+        enqueueWokenWorks(reconciled)
+        if (reconciled.settled) emitWorkSettled({ outcome: reconciled.work.status, ...reconciled })
       }
       return 'reconciled'
     }
   }
 
-  function kickScheduler({ botId, workId, throwOnError = false } = {}) {
+  function kickScheduler({ botId, workId, throwOnError = false, reportDelivery = false } = {}) {
     if (isStopped()) return Promise.resolve()
 
+    if (startupDispatch && !workId) return startupDispatch()
     if (typeof workId === 'string' && workId !== '') pendingWorkIds.add(workId)
     else if (typeof botId === 'string' && botId !== '') pendingBotIds.add(botId)
     else pendingPumpAll = true
 
-    let capturedError
+    const receipt = { accepted: false }
     let listenerEntry
-    if (throwOnError && typeof workId === 'string' && workId !== '') {
-      listenerEntry = (err) => { capturedError = err }
-      let set = dispatchErrorListeners.get(workId)
-      if (set === undefined) dispatchErrorListeners.set(workId, set = new Set())
+    if ((throwOnError || reportDelivery) && typeof workId === 'string' && workId !== '') {
+      listenerEntry = result => Object.assign(receipt, result)
+      let set = dispatchListeners.get(workId)
+      if (set === undefined) dispatchListeners.set(workId, set = new Set())
       set.add(listenerEntry)
     }
 
@@ -573,17 +628,16 @@ export function createScheduler(ctx, {
               for (const workId of runWorkIds) addCandidates({ workId })
               for (const botId of runBotIds) addCandidates({ botId })
             }
-            for (const work of candidates.values()) await recoverRunningWithNewInput(work)
+            for (const work of candidates.values()) {
+              // A new explicit answer can supersede a cold read. A broad pump cannot.
+              if (!recoveringSessions.has(work.sessionId) || runWorkIds.includes(work.workId)) {
+                await recoverRunningWithNewInput(work)
+              }
+            }
 
             const deferredWorkIds = new Set()
             const maxBatch = 64
             let dispatched = 0
-
-            const notifyError = (failedWorkId, err) => {
-              const listeners = dispatchErrorListeners.get(failedWorkId)
-              if (listeners === undefined) return
-              for (const fn of listeners) fn(err)
-            }
 
             const claimAndDispatch = async (filter) => {
               if (isStopped()) return false
@@ -617,9 +671,12 @@ export function createScheduler(ctx, {
                   respectWorkspaceLock: true,
                   excludeWorkIds: deferredWorkIds,
                   excludeSessionIds: collectBusySessions(),
+                  recoveringSessions: runWorkIds.includes(filter.workId) && candidates.has(filter.workId) ? undefined : recoveringSessions,
                 })
                 if (!claim) return false
-                const outcome = await dispatchClaimedWork(claim, { onError: notifyError })
+                const outcome = startupDispatch
+                  ? await activate(claim.work.workId, () => dispatchWithDeadline(claim))
+                  : await dispatchClaimedWork(claim)
                 if (outcome === 'stopped') return false
                 if (outcome === 'deferred' || outcome === 'reconciled') deferredWorkIds.add(claim.work.workId)
                 dispatched += 1
@@ -659,11 +716,12 @@ export function createScheduler(ctx, {
 
     if (!listenerEntry) return pumping
     return pumping.finally(() => {
-      const set = dispatchErrorListeners.get(workId)
+      const set = dispatchListeners.get(workId)
       set?.delete(listenerEntry)
-      if (set?.size === 0) dispatchErrorListeners.delete(workId)
+      if (set?.size === 0) dispatchListeners.delete(workId)
     }).then(() => {
-      if (capturedError !== undefined) throw capturedError
+      if (throwOnError && receipt.error !== undefined) throw receipt.error
+      if (reportDelivery) return receipt
     })
   }
 
@@ -1243,8 +1301,12 @@ export function createScheduler(ctx, {
     return claimRecord
   }
 
-  async function adoptActiveDelivery(work, sessionId, deliveryStatus) {
+  async function adoptActiveDelivery(work, sessionId, deliveryStatus, signal) {
     if (!work || !sessionId || isStopped()) return { adopted: false, woken: false }
+    if (activeClaims.has(sessionId)) {
+      coordDb.pauseWork(work.workId, { status: 'needs_verification', reason: 'delegate_delivery_unknown', detail: { sessionId } })
+      return { adopted: false, woken: false }
+    }
     const claimRecord = bindActiveDelivery(work, sessionId)
     if (deliveryStatus?.status !== 'queued') {
       return { adopted: true, woken: false }
@@ -1255,7 +1317,7 @@ export function createScheduler(ctx, {
         ? { agent: ctx.agents.get(sessionId) }
         : await ctx.sessionController?.resolveAgent?.(sessionId)
       const agent = resolved?.agent
-      if (!isCurrentDelivery(work) || activeClaims.get(sessionId) !== claimRecord) {
+      if (signal?.aborted || !isCurrentDelivery(work) || activeClaims.get(sessionId) !== claimRecord) {
         return { adopted: false, woken: false }
       }
       if (!agent || agent.status === 'running') {
@@ -1275,12 +1337,13 @@ export function createScheduler(ctx, {
       }
       if (activeClaims.get(sessionId) === claimRecord) activeClaims.delete(sessionId)
       if (activeWorkClaims.get(work.workId) === sessionId) activeWorkClaims.delete(work.workId)
-      const rechecked = await queryDeliveryStatus(ctx, sessionId, { idempotencyKey: key }, { dshHome })
-      if (!isCurrentDelivery(work) || activeClaims.has(sessionId)) return { adopted: false, woken: false }
+      const rechecked = await queryDeliveryStatus(ctx, sessionId, { idempotencyKey: key }, { dshHome, signal })
+      if (signal?.aborted || !isCurrentDelivery(work) || activeClaims.has(sessionId)) return { adopted: false, woken: false }
       const reconciled = coordDb.reconcileDeliveryStatus({
         workId: work.workId,
         deliveryStatus: rechecked,
         autoSettle: true,
+        verificationHold: rechecked.status === 'not_found' ? { reason: 'delegate_delivery_unknown', detail: { sessionId } } : undefined,
       })
       if (reconciled.action === 'adopt_live') {
         activeClaims.set(sessionId, claimRecord)
@@ -1290,8 +1353,11 @@ export function createScheduler(ctx, {
       }
       return { adopted: reconciled.action === 'adopt_live', woken: false, reconciled }
     } catch (error) {
-      if (activeClaims.get(sessionId) === claimRecord) activeClaims.delete(sessionId)
-      if (activeWorkClaims.get(work.workId) === sessionId) activeWorkClaims.delete(work.workId)
+      if (signal?.aborted) return { adopted: false, woken: false }
+      if (activeClaims.get(sessionId) === claimRecord) {
+        activeClaims.delete(sessionId)
+        activeWorkClaims.delete(work.workId)
+      }
       if (isCurrentDelivery(work) && !activeClaims.has(sessionId)) {
         coordDb.pauseWork(work.workId, {
           status: 'needs_verification',
@@ -1304,19 +1370,20 @@ export function createScheduler(ctx, {
   }
 
   async function resumeReturnedWork(work) {
-    const { sessionId, activeDeliveryKey: key, workId } = work
+    const { activeDeliveryKey: key, activeTurn, workId } = work
+    const sessionId = work.pauseDetail?.sessionId ?? work.sessionId
     const unavailable = () => new BotError('unknown-delivery', 'The original queued delivery cannot be resumed safely.')
-    if (!sessionId || !key || isStopped() || inputBlocked?.(sessionId)) throw unavailable()
+    if (!sessionId || (!key && !Number.isInteger(activeTurn)) || isStopped() || inputBlocked?.(sessionId)) throw unavailable()
     const agent = ctx.agents?.get?.(sessionId) ?? (await ctx.sessionController?.resolveAgent?.(sessionId))?.agent
-    const proof = await queryDeliveryStatus(ctx, sessionId, { idempotencyKey: key }, { dshHome })
+    const proof = await queryDeliveryStatus(ctx, sessionId, key ? { idempotencyKey: key } : { turn: activeTurn }, { dshHome })
     if (!isCurrentDelivery(work) || !agent || agent !== ctx.agents?.get?.(sessionId) || agent.status !== 'idle' ||
         inputBlocked?.(sessionId) || hasLiveActivity(sessionId, workId, proof.status === 'queued' ? proof.messageId : undefined) ||
         hasCanonicalWorkspaceConflict(work)) throw unavailable()
     const completed = proof.consumed && ['completed', 'max-tokens', 'error', 'blocked'].includes(proof.turnEndKind) && !proof.interruptedTools?.length
-    if (proof.status !== 'queued' && !completed) throw unavailable()
+    if ((!key || proof.status !== 'queued') && !completed) throw unavailable()
     if (completed) {
       const result = coordDb.transaction(() => {
-        if (!coordDb.resumeWork(workId, { resumeChain: false, reclaimDeliveryKey: key }).resumed) throw unavailable()
+        if (!coordDb.resumeWork(workId, { resumeChain: false, reclaimDeliveryKey: key, reclaimTurn: activeTurn }).resumed) throw unavailable()
         return coordDb.reconcileDeliveryStatus({ workId, deliveryStatus: proof, autoSettle: true, resumePending: true })
       })
       if (result.settled) emitWorkSettled({ outcome: result.work.status, ...result })
@@ -1374,7 +1441,7 @@ export function createScheduler(ctx, {
     } catch (error) {
       if (isCurrent()) enqueueWokenWorks(coordDb.pauseWork(work.workId, {
         status: 'needs_verification',
-        reason: 'delivery_status_unreadable',
+        reason: work.originKind === 'bot' ? 'delegate_delivery_unknown' : 'delivery_status_unreadable',
         detail: { sessionId, query, code: error?.code ?? null },
       }))
       return
@@ -1384,7 +1451,7 @@ export function createScheduler(ctx, {
     const interrupted = status.status === 'aborted' && ['interrupted', 'disposed'].includes(status.cancelCause)
     const hasProof = status.status !== 'not_found' && (status.status === 'aborted' ? interrupted : status.consumed === true)
     const verificationHold = inputBlocked?.(sessionId) || !hasProof
-      ? { reason: 'delivery_status_unverified', detail: { sessionId, query, status: status.status } }
+      ? { reason: work.originKind === 'bot' ? 'delegate_delivery_unknown' : 'delivery_status_unverified', detail: { sessionId, query, status: status.status } }
       : undefined
     const reconciled = coordDb.reconcileDeliveryStatus({
       workId: work.workId, deliveryStatus: status, autoSettle: true, resumePending: true, verificationHold,
@@ -1394,7 +1461,7 @@ export function createScheduler(ctx, {
   }
 
   // D2 Cold Crash Recovery on startup.
-  async function adoptLiveWork({ reconcileTasks } = {}) {
+  async function adoptLiveWork({ reconcileTasks, recoverBinding } = {}) {
     if (isStopped()) return { skipped: true }
 
     // 1. Cancel orphan `approval` waits from before host restart.
@@ -1464,100 +1531,225 @@ export function createScheduler(ctx, {
       if (agent?.status === 'running' && agent.id) liveTaskSessions.add(agent.id)
     }
 
-    const interrupted = coordDb.listInterruptedWorks()
-    for (const work of interrupted) {
-      if (isStopped()) return { skipped: true }
+    const bindings = coordDb.listWorks({ kind: 'task', activeOnly: true, limit: -1 })
+      .filter(work => work.meta?.pendingSessionBind)
+    const bySession = new Map()
+    for (const work of [...bindings, ...coordDb.listInterruptedWorks()]) {
       if (work.kind === 'room_work' && work.originKind === 'group') continue
-      const canReconcile = () => isCurrentDelivery(work) && !activeWorkClaims.has(work.workId)
-      if (!canReconcile()) continue
       const followUpKey = work.activeDeliveryKey?.startsWith(TASK_FOLLOW_UP_DELIVERY_PREFIX)
         ? work.activeDeliveryKey.slice(TASK_FOLLOW_UP_DELIVERY_PREFIX.length) : undefined
-      const originalFollowUpSession = followUpKey === undefined ? undefined : getState?.()?.operations?.[followUpKey]?.sessionId
-      const sessionId = originalFollowUpSession ?? work.sessionId ?? resolveLogicalSession?.(work.logicalAddress)
-      if (!sessionId) {
-        if (work.kind !== 'foreground') {
-          const settled = coordDb.settleWork({
-            workId: work.workId,
-            outcome: 'failed',
-            force: true,
-            error: { code: 'coordination/session_missing', message: `Session for ${work.logicalAddress} is gone after restart` },
-          })
-          if (settled.settled) emitWorkSettled({ outcome: 'failed', ...settled })
-        }
-        continue
-      }
-
-      const query = work.activeDeliveryKey
-        ? { idempotencyKey: work.activeDeliveryKey }
-        : (Number.isInteger(work.activeTurn) ? { turn: work.activeTurn } : undefined)
-
-      if (!query) {
-        if (hasLiveActivity(sessionId, work.workId)) continue
-        if (work.kind === 'task' && coordDb.listInbox(work.workId, { unreadOnly: true, includeNotes: false, limit: 1 }).length === 0) {
-          continue
-        }
-        coordDb.requeueInterruptedWork(work.workId, { reason: 'restart_no_delivery_key' })
-        continue
-      }
-
-      let deliveryStatus
-      try {
-        deliveryStatus = await queryDeliveryStatus(ctx, sessionId, query, { dshHome })
-      } catch (error) {
-        if (isStopped()) return { skipped: true }
-        if (!canReconcile()) continue
-        coordDb.pauseWork(work.workId, {
-          status: 'needs_verification',
-          reason: 'delivery_status_unreadable',
-          detail: {
-            sessionId,
-            query,
-            code: error?.code ?? null,
-            message: String(error?.message ?? error),
-          },
-        })
-        continue
-      }
-
-      if (isStopped()) return { skipped: true }
-      if (!canReconcile()) continue
-      const originalIsBlocked = inputBlocked?.(sessionId) === true
-      // Resume the direct follow-up only when the original session can continue it.
-      const followUpUnknown = followUpKey !== undefined
-        && (deliveryStatus.status === 'not_found' || deliveryStatus.status === 'aborted'
-          || (originalIsBlocked && ['running', 'queued'].includes(deliveryStatus.status)))
-      const receiptMissing = deliveryStatus.status === 'not_found'
-        && (originalIsBlocked || (await readSessionEvidence(ctx, sessionId)).status !== 'ok')
-      if (isStopped()) return { skipped: true }
-      if (!canReconcile()) continue
-      const verificationHold = followUpUnknown || receiptMissing || (originalIsBlocked && ['queued', 'running', 'aborted'].includes(deliveryStatus.status))
-        ? { reason: followUpUnknown ? 'follow_up_delivery_unknown' : 'delivery_status_unverified', detail: { sessionId, query } }
-        : undefined
-      const reconciled = coordDb.reconcileDeliveryStatus({
-        workId: work.workId,
-        deliveryStatus,
-        autoSettle: true,
-        resumePending: true,
-        verificationHold,
-      })
-      if (reconciled.action === 'adopt_live') {
-        liveTaskSessions.add(sessionId)
-        await adoptActiveDelivery(reconciled.work ?? work, sessionId, deliveryStatus)
-      } else if (reconciled.action === 'settled' || reconciled.action === 'failed' || reconciled.action === 'stopped') {
-        if (reconciled.settled) {
-          emitWorkSettled({
-            outcome: reconciled.action === 'settled' ? 'done' : reconciled.action,
-            ...reconciled,
-          })
-        }
-      }
+      const originalSession = followUpKey === undefined ? undefined : getState?.()?.operations?.[followUpKey]?.sessionId
+      const sessionId = work.meta?.pendingSessionId ?? originalSession ?? work.sessionId ?? resolveLogicalSession?.(work.logicalAddress)
+      const group = sessionId ?? work.workId
+      if (!bySession.has(group)) bySession.set(group, [])
+      bySession.get(group).push({ work, sessionId, followUpKey })
+      if (sessionId) recoveringSessions.add(sessionId)
     }
 
-    if (isStopped()) return { skipped: true }
-    await reconcileTasks?.(liveTaskSessions)
-    if (isStopped()) return { skipped: true }
-    await kickScheduler()
-    return { skipped: false }
+    // Idle events and newly released write locks use the same two activation slots.
+    const scheduled = new Map()
+    const notifiedGroups = new Set()
+    startupDispatch = () => {
+      if (isStopped()) return Promise.resolve()
+      for (const { workId } of coordDb.peekReady({ limit: -1 })) {
+        if (scheduled.has(workId) || notifiedGroups.has(workId)) continue
+        const running = activate(workId, () => dispatchStartupReady(workId, notifiedGroups))
+          .finally(() => scheduled.delete(workId))
+        scheduled.set(workId, running)
+      }
+      return Promise.all(scheduled.values())
+    }
+    try {
+      const reads = Array.from(bySession, ([key, items]) => probe(key, async () => {
+        for (const item of items) {
+          if (isStopped()) return
+          const { work, sessionId } = item
+          if (!isCurrentDelivery(work) || activeWorkClaims.has(work.workId)) continue
+          if (requiresDeliveryProof(work.pauseReason)) {
+            if (work.pauseReason === 'delivery_probe_timeout') scheduleRecheck(work)
+            continue
+          }
+          if (work.meta?.pendingSessionBind) {
+            if (!recoverBinding) continue
+            await withDeadline(signal => recoverBinding(work, { signal }), () => {
+              if (isCurrentDelivery(work) && coordDb.getWork(work.workId).meta?.pendingSessionBind) {
+                coordDb.pauseWork(work.workId, { status: 'needs_verification', reason: 'session_bind_unknown' })
+              }
+            })
+            continue
+          }
+          let owner = work
+          await withDeadline(
+            signal => reconcileInterrupted(item, signal, adopted => { owner = adopted }),
+            () => holdTimedOut(owner, sessionId),
+          )
+        }
+        recoveringSessions.delete(items[0].sessionId)
+        // Do not occupy a probe slot while waiting on an unrelated driver.
+        void startupDispatch?.().catch(error => warn('omnimux-bots: early activation failed', error))
+      }))
+      await Promise.all([...reads, startupDispatch()])
+      await Promise.all(scheduled.values())
+      if (isStopped()) return { skipped: true }
+      // Include newly admitted tasks before the retirement pass inspects idle drivers.
+      for (const sessionId of activeClaims.keys()) liveTaskSessions.add(sessionId)
+      await reconcileTasks?.(liveTaskSessions)
+      if (isStopped()) return { skipped: true }
+      await startupDispatch()
+      return { skipped: false }
+    } finally {
+      startupDispatch = undefined
+      recoveringSessions.clear()
+    }
+  }
+
+  // A host implementation can ignore cancellation. Bound the caller's wait as
+  // well, then fence each late write against both the signal and the delivery.
+  async function withDeadline(run, onTimeout) {
+    const controller = new AbortController()
+    const { signal } = controller
+    recoveryControllers.add(controller)
+    const expired = new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
+    const timer = setTimeout(() => controller.abort(), recoveryTimeoutMs)
+    try {
+      const result = await Promise.race([run(signal), expired])
+      if (!signal.aborted) return result
+      if (!isStopped()) onTimeout?.()
+    } finally {
+      clearTimeout(timer)
+      recoveryControllers.delete(controller)
+    }
+  }
+
+  async function dispatchStartupReady(workId, notifiedGroups) {
+    if (isStopped()) return
+    const work = coordDb.getWork(workId)
+    if (work?.kind === 'room_work' && work.originKind === 'group') {
+      notifiedGroups.add(workId)
+      if (work.status === 'queued') onGroupWorkReady?.(work)
+      return
+    }
+    const claim = coordDb.claimReady({
+      workId, respectWorkspaceLock: true, recoveringSessions, excludeSessionIds: collectBusySessions(),
+    })
+    if (claim) return dispatchWithDeadline(claim)
+  }
+
+  function dispatchWithDeadline(claim) {
+    if (!isCurrentDelivery(claim.work)) return 'stopped'
+    let attempt
+    return withDeadline(
+      signal => dispatchClaimedWork(claim, { signal, onAttempt: work => { attempt = work } }),
+      () => { if (attempt) holdTimedOut(attempt, attempt.sessionId) },
+    )
+  }
+
+  function holdTimedOut(work, sessionId) {
+    if (!isCurrentDelivery(work) || work.status !== 'running') return
+    const claim = activeClaims.get(sessionId)
+    if (claim?.workId === work.workId && claim.deliveryKey === work.activeDeliveryKey) {
+      activeClaims.delete(sessionId)
+      activeWorkClaims.delete(work.workId)
+      pendingDeliveryMeta.delete(claim.deliveryKey)
+    }
+    const identity = work.activeDeliveryKey ?? work.activeTurn
+    const held = coordDb.pauseWork(work.workId, {
+      status: 'needs_verification', reason: 'delivery_probe_timeout',
+      detail: { sessionId, recheckPending: identity != null && work.apiMeta?.lastRecheckedDelivery !== identity },
+    })
+    enqueueWokenWorks(held)
+    scheduleRecheck(held.work)
+  }
+
+  function scheduleRecheck(work) {
+    if (!work.pauseDetail?.recheckPending || recoveryRetries.has(work.workId)) return
+    const timer = setTimeout(() => {
+      void probe(work.pauseDetail.sessionId, () => {
+        if (isCurrentDelivery(work)) return withDeadline(signal => recheckOriginal(work, signal))
+      }).catch(error => warn('omnimux-bots: original delivery remains unverified', error))
+        .finally(() => recoveryRetries.delete(work.workId))
+    }, recoveryRetryMs)
+    timer.unref?.()
+    recoveryRetries.set(work.workId, timer)
+  }
+
+  async function recheckOriginal(work, signal) {
+    const { workId, activeDeliveryKey: key, activeTurn, pauseDetail } = work
+    const { sessionId } = pauseDetail
+    // Consume the single retry before I/O. Reopening the Host cannot rearm it.
+    coordDb.transaction(() => {
+      coordDb.updateApiMeta(workId, { lastRecheckedDelivery: key ?? activeTurn })
+      coordDb.pauseWork(workId, {
+        status: 'needs_verification', reason: 'delivery_probe_timeout', detail: { sessionId, recheckPending: false },
+      })
+    })
+    const proof = await queryDeliveryStatus(ctx, sessionId, key ? { idempotencyKey: key } : { turn: activeTurn }, { dshHome, signal })
+    if (signal.aborted || !isCurrentDelivery(work) || inputBlocked?.(sessionId) || activeClaims.has(sessionId)) return
+    // A background recheck can adopt or settle, never submit or wake input.
+    const done = proof.consumed && ['completed', 'failed'].includes(proof.status) && !proof.interruptedTools?.length
+    if (!done && proof.status !== 'running') return
+    const result = coordDb.transaction(() => {
+      if (!coordDb.resumeWork(workId, { resumeChain: false, reclaimDeliveryKey: key, reclaimTurn: activeTurn }).resumed) return
+      return coordDb.reconcileDeliveryStatus({ workId, deliveryStatus: proof, autoSettle: true, resumePending: true })
+    })
+    if (result?.action === 'adopt_live') bindActiveDelivery(result.work, sessionId)
+    if (result?.settled) emitWorkSettled({ outcome: result.work.status, ...result })
+    if (result) await kickScheduler()
+  }
+
+  async function reconcileInterrupted({ work, sessionId, followUpKey }, signal, onAdopt) {
+    const canReconcile = () => !signal.aborted && isCurrentDelivery(work) && !activeWorkClaims.has(work.workId)
+    if (!sessionId) {
+      if (work.kind !== 'foreground') {
+        const settled = coordDb.settleWork({
+          workId: work.workId, outcome: 'failed', force: true,
+          error: { code: 'coordination/session_missing', message: `Session for ${work.logicalAddress} is gone after restart` },
+        })
+        if (settled.settled) emitWorkSettled({ outcome: 'failed', ...settled })
+      }
+      return
+    }
+    const query = work.activeDeliveryKey
+      ? { idempotencyKey: work.activeDeliveryKey }
+      : (Number.isInteger(work.activeTurn) ? { turn: work.activeTurn } : undefined)
+    if (!query) {
+      if (hasLiveActivity(sessionId, work.workId)) return
+      if (work.kind === 'task' && coordDb.listInbox(work.workId, { unreadOnly: true, includeNotes: false, limit: 1 }).length === 0) return
+      coordDb.requeueInterruptedWork(work.workId, { reason: 'restart_no_delivery_key' })
+      return
+    }
+    let deliveryStatus
+    try {
+      deliveryStatus = await queryDeliveryStatus(ctx, sessionId, query, { dshHome, signal })
+    } catch (error) {
+      if (canReconcile()) coordDb.pauseWork(work.workId, {
+        status: 'needs_verification', reason: work.originKind === 'bot' ? 'delegate_delivery_unknown' : 'delivery_status_unreadable',
+        detail: { sessionId, query, code: error?.code ?? null, message: String(error?.message ?? error) },
+      })
+      return
+    }
+    if (!canReconcile()) return
+    const blocked = inputBlocked?.(sessionId) === true
+    const followUpUnknown = followUpKey !== undefined
+      && (deliveryStatus.status === 'not_found' || deliveryStatus.status === 'aborted'
+        || (blocked && ['running', 'queued'].includes(deliveryStatus.status)))
+    const receiptMissing = deliveryStatus.status === 'not_found'
+      && (blocked || work.originKind === 'bot' || (await readSessionEvidence(ctx, sessionId, signal)).status !== 'ok')
+    if (!canReconcile()) return
+    const reason = followUpUnknown ? 'follow_up_delivery_unknown'
+      : work.originKind === 'bot' ? 'delegate_delivery_unknown' : 'delivery_status_unverified'
+    const verificationHold = followUpUnknown || receiptMissing || (blocked && ['queued', 'running', 'aborted'].includes(deliveryStatus.status))
+      ? { reason, detail: { sessionId, query } }
+      : undefined
+    const reconciled = coordDb.reconcileDeliveryStatus({
+      workId: work.workId, deliveryStatus, autoSettle: true, resumePending: true, verificationHold,
+    })
+    if (reconciled.action === 'adopt_live') {
+      onAdopt(reconciled.work)
+      await adoptActiveDelivery(reconciled.work, sessionId, deliveryStatus, signal)
+    } else if (reconciled.settled) {
+      emitWorkSettled({ outcome: reconciled.work.status, ...reconciled })
+    }
   }
 
   async function abortWorkExecution(workOrId, { reason = 'Stopped', by, cascadeChildren = false } = {}) {
@@ -1568,7 +1760,8 @@ export function createScheduler(ctx, {
     if (workId && !isStopped()) {
       const existing = coordDb.getWork(workId)
       if (existing) {
-        sessionId ??= resolveLogicalSession?.(existing.logicalAddress) ?? existing.sessionId
+        if (existing.meta?.pendingSessionBind) sessionId = undefined
+        else sessionId ??= resolveLogicalSession?.(existing.logicalAddress) ?? existing.sessionId
         settledResult = coordDb.stopWork(workId, { reason, by, cascadeChildren })
         if (settledResult.settled) {
           emitWorkSettled({ outcome: 'stopped', ...settledResult })
@@ -1624,6 +1817,9 @@ export function createScheduler(ctx, {
   function close() {
     if (disposed) return
     disposed = true
+    for (const controller of recoveryControllers) controller.abort()
+    for (const timer of recoveryRetries.values()) clearTimeout(timer)
+    recoveryRetries.clear()
     offPreStep()
     offSessionEvent()
     offAgentStatus()
@@ -1637,7 +1833,7 @@ export function createScheduler(ctx, {
     pendingBotIds.clear()
     pendingWorkIds.clear()
     pendingPumpAll = false
-    dispatchErrorListeners.clear()
+    dispatchListeners.clear()
     workSettledListeners.clear()
     try { coordDb?.close?.() } catch {}
     if (!readOnly) enforceSecureDbPermissions(dbPath)

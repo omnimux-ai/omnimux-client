@@ -587,3 +587,31 @@ test('bulk resume holds unresolved room deliveries until the individual work is 
   assert.equal(db.peekReady().some(entry => entry.workId === room.workId), false)
   assert.deepEqual(db.resumeWork(room.workId, { resumeChain: false }).resumedWorkIds, [room.workId])
 })
+
+test('a pending handoff cannot wake until its original task and session bind exactly once', t => {
+  const { db } = makeDb(t)
+  for (const kind of ['request', 'revise', 'answer']) {
+    const { workId } = db.createWork({
+      botId: 'callee', originKind: 'bot',
+      meta: { pendingSessionBind: true, pendingTaskId: 'task1', pendingSessionId: 'dedicated', callerBotId: 'caller' },
+    }).work
+    db.receiveMessage({ workId, kind: 'request', bodyPreview: 'Initial', wake: false })
+    db.receiveMessage({ workId, kind, bodyPreview: 'Later' })
+    assert.equal(db.claimReady({ workId }), undefined)
+    assert.equal(db.requeueInterruptedWork(workId).requeued, false)
+    assert.equal(db.peekReady().length, 0)
+    const owner = { botId: 'callee', taskId: 'task1', sessionId: 'dedicated' }
+    for (const field of Object.keys(owner)) {
+      assert.equal(db.bindPendingSession(workId, { ...owner, [field]: 'wrong' }), undefined)
+    }
+    const result = db.bindPendingSession(workId, owner)
+    assert.equal(result.sessionId, owner.sessionId)
+    assert.equal(result.apiMeta.taskId, owner.taskId)
+    assert.equal(result.meta.callerBotId, 'caller')
+    assert.equal(result.meta.pendingSessionBind, undefined)
+    assert.equal(db.bindPendingSession(workId, owner), undefined)
+    assert.deepEqual(db.claimReady({ workId }).unreadMessages.map(m => m.bodyPreview), ['Initial', 'Later'])
+    assert.equal(db.claimReady({ workId }), undefined)
+    db.stopWork(workId)
+  }
+})
