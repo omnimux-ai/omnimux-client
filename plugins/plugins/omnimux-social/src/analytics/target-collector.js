@@ -1,5 +1,5 @@
-import { isIP } from 'node:net'
 import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
+import { isPrivateHostname } from '../../lib/host-kit.js'
 import { SUPPORTED_PLATFORMS } from '../constants.js'
 import { SocialError } from '../errors.js'
 import { ANTI_BOT_CHALLENGE_SELECTOR, detectHumanAuthChallenge, sleep } from '../publish/adapters/common.js'
@@ -57,31 +57,6 @@ const PLATFORM_PAYLOAD_PARSERS = Object.freeze({
   douyin: parseDouyinPayloads,
   xhs: parseXhsPayloads,
 })
-
-function isPrivateOrLoopbackHost(hostname) {
-  const host = String(hostname || '').replace(/^\[|\]$/g, '').toLowerCase()
-  if (!host) return true
-  if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return true
-  const ipVer = isIP(host)
-  if (ipVer === 4) {
-    const octets = host.split('.').map(Number)
-    if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n))) return true
-    const [a, b] = octets
-    if (a === 0 || a === 10 || a === 127) return true
-    if (a === 169 && b === 254) return true
-    if (a === 172 && b >= 16 && b <= 31) return true
-    if (a === 192 && b === 168) return true
-    if (a === 100 && b >= 64 && b <= 127) return true
-    return false
-  }
-  if (ipVer === 6) {
-    if (host === '::' || host === '::1' || host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('::ffff:')) {
-      return true
-    }
-    return false
-  }
-  return false
-}
 
 function hostMatchesDomain(host, domain) {
   return host === domain || host.endsWith(`.${domain}`)
@@ -197,7 +172,7 @@ export function assertPlatformTargetUrl(platform, rawUrl) {
     throw new SocialError('invalid-input', 'Target URL must not embed credentials')
   }
   const host = parsed.hostname.toLowerCase()
-  if (isPrivateOrLoopbackHost(host)) {
+  if (isPrivateHostname(host, { allowPublicIpv6Literal: true })) {
     throw new SocialError('invalid-input', 'Refusing private or loopback target URL')
   }
   const allowed = PLATFORM_HOST_ALLOWLIST[canonical] || []

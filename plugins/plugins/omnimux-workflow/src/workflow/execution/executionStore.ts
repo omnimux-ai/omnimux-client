@@ -11,14 +11,12 @@
 
 import {
   existsSync,
-  mkdirSync,
   readFileSync,
   readdirSync,
-  renameSync,
   rmSync,
-  writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { atomicWriteJsonSync } from '../../../lib/host-kit.js';
 import type { GenerationErrorDetail } from '../../shared/api.ts';
 import { DEFAULT_MAX_PARALLEL } from '../../shared/canvasTypes.ts';
 import {
@@ -73,10 +71,7 @@ const RECORD_FILE = 'execution.json';
 const DAG_STATE_FILE = 'dag-state.json';
 
 function atomicWriteJson(filePath: string, value: unknown): void {
-  mkdirSync(join(filePath, '..'), { recursive: true });
-  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`;
-  writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
-  renameSync(tmp, filePath);
+  atomicWriteJsonSync(filePath, value, { fsync: false });
 }
 
 function readJsonFile<T>(filePath: string): T | null {

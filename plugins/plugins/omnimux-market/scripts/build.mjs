@@ -11,7 +11,8 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
-import { build } from 'esbuild'
+import * as esbuild from 'esbuild'
+import { writePluginHostKitBundle } from '../../../packages/host-kit/scripts/bundle.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const require = createRequire(import.meta.url)
@@ -38,10 +39,11 @@ rmSync(join(root, 'lib'), { recursive: true, force: true })
 
 const tsc = require.resolve('typescript/bin/tsc')
 runNode(tsc, ['-p', 'tsconfig.json'])
+await writePluginHostKitBundle(root, { fallbackEsbuild: esbuild })
 mkdirSync(join(root, 'lib', 'tests', 'fixtures'), { recursive: true })
 mkdirSync(join(root, 'lib', 'expert'), { recursive: true })
 // The installed Market Host can run with older UI kit exports.
-await build({
+await esbuild.build({
   entryPoints: [join(root, 'src', 'expert', 'pixel-avatar.ts')],
   outfile: join(root, 'lib', 'expert', 'pixel-avatar.js'),
   bundle: true,

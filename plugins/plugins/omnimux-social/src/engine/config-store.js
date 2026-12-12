@@ -1,6 +1,5 @@
-import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { atomicWriteJson } from '../../lib/host-kit.js'
 import { SocialError } from '../errors.js'
 
 const DEFAULT_CONFIG = Object.freeze({
@@ -68,18 +67,7 @@ export function createConfigStore({ configFile, logger }) {
   let cache = null
 
   async function writeAtomic(doc) {
-    const dir = dirname(configFile)
-    await mkdir(dir, { recursive: true, mode: 0o700 })
-    const tmp = `${configFile}.${process.pid}.${Date.now()}.${randomUUID().slice(0, 8)}.tmp`
-    await writeFile(tmp, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600 })
-    try {
-      await rename(tmp, configFile)
-    } catch (err) {
-      await rm(tmp, { force: true }).catch((rmErr) => {
-        logger?.warn?.('omnimux-social: cleanup of temp config failed', { error: rmErr?.message })
-      })
-      throw err
-    }
+    await atomicWriteJson(configFile, doc, { mode: 0o600, dirMode: 0o700, fsync: false })
   }
 
   async function load() {
