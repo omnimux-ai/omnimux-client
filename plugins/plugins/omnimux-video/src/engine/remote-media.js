@@ -7,151 +7,44 @@ import { isIP } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
+import {
+  REDIRECT_STATUSES,
+  createPinnedLookup,
+  resolvePublicHost,
+} from '../../lib/host-kit.js'
 import { VideoError } from '../errors.js'
 
 export const MAX_REMOTE_MEDIA_BYTES = 512 * 1024 * 1024
 export const DEFAULT_REMOTE_FETCH_TIMEOUT_MS = 60_000
 const MAX_REDIRECTS = 5
-const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
-const BLOCKED_HOSTNAMES = new Set([
-  'localhost', 'localhost.localdomain', 'ip6-localhost', 'ip6-loopback',
-  'instance-data', 'metadata', 'metadata.google.internal', 'metadata.goog', '0.0.0.0',
-])
-const BLOCKED_SUFFIXES = ['.localhost', '.local', '.localdomain', '.internal', '.home.arpa']
-
-function isBlockedIpv4(ip) {
-  const parts = ip.split('.')
-  if (parts.length !== 4 || !parts.every((p) => /^\d{1,3}$/.test(p))) return true
-  const nums = parts.map(Number)
-  if (nums.some((n) => n < 0 || n > 255)) return true
-  const [a, b, c] = nums
-  if (a === 0 || a === 10 || a === 127) return true
-  if (a === 100 && b >= 64 && b <= 127) return true
-  if (a === 169 && b === 254) return true
-  if (a === 172 && b >= 16 && b <= 31) return true
-  if (a === 192 && b === 168) return true
-  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true
-  if (a === 192 && b === 88 && c === 99) return true
-  if (a === 198 && (b === 18 || b === 19)) return true
-  if (a === 198 && b === 51 && c === 100) return true
-  if (a === 203 && b === 0 && c === 113) return true
-  return a >= 224
-}
-
-function expandIpv6Words(raw) {
-  const withoutZone = raw.includes('%') ? raw.slice(0, raw.indexOf('%')) : raw
-  let text = withoutZone.trim().toLowerCase()
-  if (!text || !text.includes(':')) return null
-  const lastColon = text.lastIndexOf(':')
-  const tail = lastColon >= 0 ? text.slice(lastColon + 1) : ''
-  if (tail.includes('.')) {
-    const octets = tail.split('.').map((p) => (/^\d{1,3}$/.test(p) ? Number(p) : Number.NaN))
-    if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null
-    text = `${text.slice(0, lastColon + 1)}${((octets[0] << 8) | octets[1]).toString(16)}:${((octets[2] << 8) | octets[3]).toString(16)}`
-  }
-  const halves = text.split('::')
-  if (halves.length > 2) return null
-  const parseSide = (s) => {
-    if (!s) return []
-    const out = []
-    for (const tok of s.split(':')) {
-      if (!/^[0-9a-f]{1,4}$/.test(tok)) return null
-      out.push(Number.parseInt(tok, 16))
-    }
-    return out
-  }
-  if (halves.length === 1) {
-    const w = parseSide(halves[0])
-    return w && w.length === 8 ? w : null
-  }
-  const left = parseSide(halves[0])
-  const right = parseSide(halves[1])
-  if (!left || !right) return null
-  const missing = 8 - (left.length + right.length)
-  return missing >= 1 ? [...left, ...new Array(missing).fill(0), ...right] : null
-}
-
-function isBlockedIp(rawIp) {
-  const clean = String(rawIp || '').trim().toLowerCase().replace(/^\[|\]$/g, '').split('%')[0]
-  const ver = isIP(clean)
-  if (ver === 4) return isBlockedIpv4(clean)
-  if (ver === 6) {
-    const words = expandIpv6Words(clean)
-    if (!words) return true
-    const [w0, w1, w2, w3, w4, w5, w6, w7] = words
-    if (w0 === 0 && w1 === 0 && w2 === 0 && w3 === 0 && w4 === 0 && w5 === 0xffff) {
-      return isBlockedIpv4(`${(w6 >> 8) & 0xff}.${w6 & 0xff}.${(w7 >> 8) & 0xff}.${w7 & 0xff}`)
-    }
-    if ((w0 & 0xe000) !== 0x2000) return true
-    if (w0 === 0x2001 && w1 < 0x0200) return true
-    if (w0 === 0x2001 && w1 === 0x0db8) return true
-    if (w0 === 0x2002) return true
-    if (w0 === 0x3fff && w1 < 0x1000) return true
-    return false
-  }
-  return true
-}
-
-function isAlternativeNumericIpv4(host) {
-  if (/^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) return true
-  const parts = host.split('.')
-  if (parts.length >= 2 && parts.length <= 4 && parts.every((p) => /^(0x[0-9a-f]+|0[0-7]*|[1-9]\d*)$/i.test(p))) {
-    const canonical = parts.length === 4 && parts.every((p) => /^\d{1,3}$/.test(p) && !/^0\d/.test(p))
-    return !canonical
-  }
-  return false
-}
 
 export async function assertSafeRemoteMediaUrl(rawUrl, lookup = dnsLookup) {
-  let parsed
   try {
-    parsed = new URL(rawUrl)
-  } catch {
+    return await resolvePublicHost(rawUrl, { lookup })
+  } catch (err) {
+    if (err?.code === 'disallowed-protocol') {
+      throw new VideoError('video-invalid-input', `remote media URL must use http(s): ${rawUrl}`)
+    }
+    if (err?.code === 'credentials-not-allowed') {
+      throw new VideoError('video-invalid-input', 'remote media URL must not contain embedded credentials')
+    }
+    if (err?.code === 'private-host') {
+      if (isIP(err.host || '')) {
+        throw new VideoError('video-invalid-input', `remote media target IP is not public: ${err.host}`)
+      }
+      throw new VideoError('video-invalid-input', `remote media host is not allowed: ${err.host || ''}`)
+    }
+    if (err?.code === 'dns-lookup-failed') {
+      throw new VideoError('video-invalid-input', `remote media host DNS lookup failed: ${err.host}`)
+    }
+    if (err?.code === 'dns-empty') {
+      throw new VideoError('video-invalid-input', `remote media host resolved to no addresses: ${err.host}`)
+    }
+    if (err?.code === 'non-public-ip') {
+      throw new VideoError('video-invalid-input', `remote media host resolved to non-public IP: ${err.host}`)
+    }
     throw new VideoError('video-invalid-input', `invalid remote media URL: ${rawUrl}`)
   }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new VideoError('video-invalid-input', `remote media URL must use http(s): ${rawUrl}`)
-  }
-  if (parsed.username || parsed.password) {
-    throw new VideoError('video-invalid-input', 'remote media URL must not contain embedded credentials')
-  }
-  const rawHost = parsed.hostname.trim().toLowerCase().replace(/^\[|\]$/g, '')
-  if (!rawHost || rawHost.includes('..')) {
-    throw new VideoError('video-invalid-input', `remote media host is not allowed: ${rawHost}`)
-  }
-  const host = rawHost.replace(/\.+$/, '').split('%')[0]
-  if (!host || BLOCKED_HOSTNAMES.has(host) || BLOCKED_SUFFIXES.some((s) => host.endsWith(s)) || isAlternativeNumericIpv4(host)) {
-    throw new VideoError('video-invalid-input', `remote media host is not allowed: ${host}`)
-  }
-  const literalVer = isIP(host)
-  if (literalVer === 4 || literalVer === 6) {
-    if (isBlockedIp(host)) {
-      throw new VideoError('video-invalid-input', `remote media target IP is not public: ${host}`)
-    }
-    return { url: parsed, host, addresses: [{ address: host, family: literalVer }] }
-  }
-  let answers
-  try {
-    answers = await lookup(host, { all: true, verbatim: true })
-  } catch {
-    throw new VideoError('video-invalid-input', `remote media host DNS lookup failed: ${host}`)
-  }
-  if (!Array.isArray(answers) || answers.length === 0) {
-    throw new VideoError('video-invalid-input', `remote media host resolved to no addresses: ${host}`)
-  }
-  const addresses = []
-  for (const entry of answers) {
-    const addr = typeof entry === 'string' ? entry : entry?.address
-    if (!addr || isBlockedIp(addr)) {
-      throw new VideoError('video-invalid-input', `remote media host resolved to non-public IP: ${host}`)
-    }
-    const family = isIP(addr)
-    if (family !== 4 && family !== 6) {
-      throw new VideoError('video-invalid-input', `remote media host resolved to invalid IP: ${host}`)
-    }
-    addresses.push({ address: addr, family })
-  }
-  return { url: parsed, host, addresses }
 }
 
 function pinnedVideoFetch(target, signal, requestImpl, timeoutMs = DEFAULT_REMOTE_FETCH_TIMEOUT_MS) {
@@ -201,12 +94,7 @@ function pinnedVideoFetch(target, signal, requestImpl, timeoutMs = DEFAULT_REMOT
       if (typeof timer.unref === 'function') timer.unref()
     }
 
-    const pinnedLookup = (_hostname, opts, cb) => {
-      const callback = typeof opts === 'function' ? opts : cb
-      const all = typeof opts === 'object' && opts !== null && opts.all === true
-      if (all) callback(null, target.addresses.map((e) => ({ address: e.address, family: e.family })))
-      else callback(null, target.addresses[0].address, target.addresses[0].family)
-    }
+    const pinnedLookup = createPinnedLookup(target.addresses)
 
     let req
     try {

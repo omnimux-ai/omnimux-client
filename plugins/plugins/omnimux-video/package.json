@@ -15,6 +15,7 @@
   },
   "files": [
     "src",
+    "lib/host-kit.js",
     "skills",
     "scripts",
     "locale",
@@ -24,6 +25,7 @@
     "NOTICE"
   ],
   "scripts": {
+    "build": "node ../../packages/host-kit/scripts/bundle.mjs .",
     "test": "node --test 'src/**/*.test.js'",
     "prepublishOnly": "node ../../scripts/verify-publish-source.mjs ."
   },

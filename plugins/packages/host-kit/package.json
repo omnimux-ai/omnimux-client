@@ -1,0 +1,31 @@
+{
+  "name": "@omnimux/host-kit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "types": "./types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "import": "./src/index.js"
+    },
+    "./ssrf": {
+      "types": "./types/index.d.ts",
+      "import": "./src/ssrf.js"
+    },
+    "./atomic-write": {
+      "types": "./types/index.d.ts",
+      "import": "./src/atomic-write.js"
+    }
+  },
+  "files": [
+    "src",
+    "types",
+    "scripts"
+  ],
+  "scripts": {
+    "test": "node --test test/ssrf.test.mjs test/atomic-write.test.mjs"
+  },
+  "license": "MIT"
+}

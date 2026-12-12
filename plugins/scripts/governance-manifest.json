@@ -150,6 +150,8 @@
     "verify-fix-regression-test.mjs",
     "verify-global-skills.mjs",
     "verify-global-skills.test.mjs",
+    "verify-host-kit-bundles.mjs",
+    "verify-host-kit-bundles.test.mjs",
     "verify-license-consistency.mjs",
     "verify-license-consistency.test.mjs",
     "verify-modality-matrix.mjs",

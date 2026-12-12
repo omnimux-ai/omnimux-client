@@ -1,17 +1,7 @@
-import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
+import { atomicWriteJsonSync } from '../lib/host-kit.js'
 import { ensureInfluencerDirs } from './paths.js'
-
-function atomicWriteJson(filePath, data) {
-  const tmp = `${filePath}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`
-  writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 })
-  try {
-    chmodSync(tmp, 0o600)
-  } catch (err) {
-    console.warn('omnimux-influencer: chmod tasks temp file failed', err?.message)
-  }
-  renameSync(tmp, filePath)
-}
 
 export function createTaskStore(options = {}) {
   const dirs = ensureInfluencerDirs(options)
@@ -38,7 +28,7 @@ export function createTaskStore(options = {}) {
 
   function flush() {
     const sorted = [...tasks.values()].sort((a, b) => (b.id || 0) - (a.id || 0))
-    atomicWriteJson(dirs.tasksFile, { version: 1, nextSeqId, tasks: sorted })
+    atomicWriteJsonSync(dirs.tasksFile, { version: 1, nextSeqId, tasks: sorted }, { mode: 0o600 })
   }
 
   load()
