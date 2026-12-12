@@ -189,6 +189,14 @@ Reject missing bundles, wrong release hashes, duplicate host modules, inactive r
 - 撤回后失败：五处使用未定义的背景变量，退回固定深色。旧版和初版候选的浅色安装弹窗标题对比度均为 1.09∶1。
 - 恢复后通过：五处使用与原生弹窗相同的背景变量，亮暗主题的渲染检查通过。隔离桌面在常规和最小窗口中读到的背景分别跟随浅色和深色主题，输入框及关闭按钮中心均可点击。
 
+### 首页标题缩放反复触发布局通知
+
+- 输入范围：旧版直接标题与 DSH 0.3 带标题组的布局，行宽 244 至 600 像素、显示或隐藏预览标记，以及一帧内多次变宽或变窄。
+- 性质：可用宽度取整行，扣除图标、间距和可见徽标。文字自身的宽度不作为可用空间。尺寸变化合并到下一帧处理，卸载后不再写入。
+- 属性用例：`plugins/plugins/omnimux/src/brand/hero-headline-fit.test.js`
+- 撤回后失败：两个新用例失败。隔离桌面从项目和资产返回首页时，标题组的宽度随字号从 22 降到 18 再降到 16 而变化，浏览器报告 ResizeObserver 通知未交付，原始导航回归连续两次失败。
+- 恢复后通过：相同输入的 16 项标题测试通过。仅将标题回调移到下一帧的对照实验也不再触发布局错误，保留桌面导航用例的原始诊断断言。
+
 ## 旧标准变更
 
 - `plugins/plugins/omnimux-workflow/tests/canvas-island-boundary.test.mjs` :: `host, shared and React 18 source have no imports into the React 19 canvas island`
