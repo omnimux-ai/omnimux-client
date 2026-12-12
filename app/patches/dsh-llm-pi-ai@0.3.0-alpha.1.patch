@@ -1,0 +1,145 @@
+diff --git a/lib/index.js b/lib/index.js
+index 8844701..2aaf5d0 100644
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -2611,6 +2611,88 @@ function capacity(...candidates) {
+ function label(...candidates) {
+ 	for (const candidate of candidates) if (typeof candidate === "string" && candidate.length > 0) return candidate;
+ }
++const DISCOVERY_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
++const DISCOVERY_THINKING_SET = new Set(DISCOVERY_THINKING_LEVELS);
++const DISCOVERY_GEMINI_LEVELS = new Set(["minimal", "low", "medium", "high", "xhigh"]);
++function parseDiscoveryInputModalities(entry) {
++	const candidates = [
++		entry?.modalities?.input,
++		entry?.input_modalities,
++		entry?.architecture?.input_modalities,
++		entry?.inputModalities,
++		entry?.input
++	];
++	const source = candidates.find((candidate) => Array.isArray(candidate) && candidate.length > 0);
++	if (!source) return;
++	const seen = new Set();
++	for (const raw of source) {
++		if (typeof raw !== "string") continue;
++		const item = raw.trim().toLowerCase();
++		if (item === "text" || item === "image") seen.add(item);
++	}
++	const out = [];
++	if (seen.has("text")) out.push("text");
++	if (seen.has("image")) out.push("image");
++	return out.length > 0 ? out : void 0;
++}
++function parseDiscoveryReasoningEfforts(entry, api) {
++	if (!entry || typeof entry !== "object") return;
++	if (entry.reasoning === false || entry.reasoning_efforts === false || entry.reasoningEfforts === false) return;
++	const candidates = [
++		entry.supported_reasoning_levels,
++		entry.supported_reasoning_efforts,
++		entry.reasoning_efforts,
++		entry.reasoningEfforts
++	];
++	const rawSource = candidates.find((candidate) => Array.isArray(candidate) ? candidate.length > 0 : Boolean(candidate && typeof candidate === "object" && !Array.isArray(candidate) && Object.keys(candidate).length > 0));
++	if (!rawSource) return;
++	const geminiOnly = api === "google-generative-ai";
++	const collected = new Map();
++	if (Array.isArray(rawSource)) {
++		for (const item of rawSource) {
++			const rawName = typeof item === "string" ? item : item && typeof item === "object" && !Array.isArray(item) ? item.effort ?? item.value ?? item.id : "";
++			if (typeof rawName !== "string") continue;
++			const level = rawName.trim().toLowerCase();
++			if (!level) continue;
++			if (geminiOnly) {
++				if (DISCOVERY_GEMINI_LEVELS.has(level)) collected.set(level, level);
++				continue;
++			}
++			if (level === "none") {
++				collected.set("off", "none");
++				continue;
++			}
++			if (level === "off") {
++				const wire = item && typeof item === "object" && typeof item.wire === "string" ? item.wire.trim() : "";
++				if (!collected.has("off") || wire) collected.set("off", wire || null);
++				continue;
++			}
++			if (DISCOVERY_THINKING_SET.has(level)) collected.set(level, level);
++		}
++	} else {
++		for (const level of DISCOVERY_THINKING_LEVELS) {
++			if (!Object.prototype.hasOwnProperty.call(rawSource, level)) continue;
++			const rawWire = rawSource[level];
++			if (geminiOnly) {
++				if (DISCOVERY_GEMINI_LEVELS.has(level) && typeof rawWire === "string" && rawWire.trim() === level) collected.set(level, level);
++				continue;
++			}
++			if (level === "off" && rawWire === null) {
++				collected.set("off", null);
++				continue;
++			}
++			if (typeof rawWire === "string" && rawWire.trim().length > 0) collected.set(level, rawWire.trim());
++		}
++	}
++	const out = {};
++	let hasThinkingLevel = false;
++	for (const level of DISCOVERY_THINKING_LEVELS) {
++		if (!collected.has(level)) continue;
++		out[level] = collected.get(level) ?? null;
++		if (level !== "off") hasThinkingLevel = true;
++	}
++	return hasThinkingLevel ? out : void 0;
++}
+ /**
+ * Join the endpoint base with the protocol's listing path. The base is
+ * treated as a prefix rather than a URL to resolve against, so a deployment
+@@ -2681,7 +2763,7 @@ async function readBounded(response, url) {
+ * a working endpoint's catalog. Missing names fall back to the adopted id so
+ * the Web form receives a complete human-readable row.
+ */
+-function readListing(body) {
++function readListing(body, api) {
+ 	const listing = body;
+ 	const data = listing?.data;
+ 	let listed;
+@@ -2702,11 +2784,15 @@ function readListing(body) {
+ 		const name = label(entry?.name, entry?.display_name, entry?.displayName) ?? id;
+ 		const contextWindow = capacity(entry?.contextWindow, entry?.context_window, entry?.context_length, entry?.max_input_tokens, entry?.limit?.context);
+ 		const maxTokens = capacity(entry?.maxOutputTokens, entry?.max_output_tokens, entry?.maxTokens, entry?.max_tokens, entry?.limit?.output, entry?.top_provider?.max_completion_tokens);
++		const inputModalities = parseDiscoveryInputModalities(entry);
++		const reasoningEfforts = parseDiscoveryReasoningEfforts(entry, api);
+ 		models.push({
+ 			id,
+ 			name,
+ 			...contextWindow === void 0 ? {} : { contextWindow },
+-			...maxTokens === void 0 ? {} : { maxTokens }
++			...maxTokens === void 0 ? {} : { maxTokens },
++			...inputModalities === void 0 ? {} : { inputModalities },
++			...reasoningEfforts === void 0 ? {} : { reasoningEfforts }
+ 		});
+ 	}
+ 	return models;
+@@ -2730,11 +2816,15 @@ function readGeminiListing(body) {
+ 		if (id === void 0 || id.length === 0) continue;
+ 		const contextWindow = capacity(entry?.inputTokenLimit);
+ 		const maxTokens = capacity(entry?.outputTokenLimit);
++		const inputModalities = parseDiscoveryInputModalities(entry);
++		const reasoningEfforts = parseDiscoveryReasoningEfforts(entry, "google-generative-ai");
+ 		models.push({
+ 			id,
+ 			name: label(entry?.displayName) ?? id,
+ 			...contextWindow === void 0 ? {} : { contextWindow },
+-			...maxTokens === void 0 ? {} : { maxTokens }
++			...maxTokens === void 0 ? {} : { maxTokens },
++			...inputModalities === void 0 ? {} : { inputModalities },
++			...reasoningEfforts === void 0 ? {} : { reasoningEfforts }
+ 		});
+ 	}
+ 	return models;
+@@ -2814,7 +2904,7 @@ async function discoverModels(request, storedProfile) {
+ 	} catch (error) {
+ 		throw new LlmError(`${url} did not answer with JSON`, "DISCOVERY_FAILED", { cause: error });
+ 	}
+-	return api === "google-generative-ai" ? readGeminiListing(body) : readListing(body);
++	return api === "google-generative-ai" ? readGeminiListing(body) : readListing(body, api);
+ }
+ //#endregion
+ //#region lib/types/login.js
