@@ -518,6 +518,32 @@ test('sweepRetiredWorkbenchTabs: 同一会话晚到的旧 Tab 仍会被补扫', 
   assert.equal(closed.length, 1)
 })
 
+test('sweepRetiredWorkbenchTabs: 自动关闭已退役的 accounts/publish/pibrowse 残留 Tab，不误伤活跃 Tab', () => {
+  const closed = []
+  const snapshot = {
+    sessionId: 's-retired-legacy-social-tabs',
+    state: makeState([
+      { id: 'tab:acc', type: 'omnimux-accounts:library', title: '账号' },
+      { id: 'tab:pub', type: 'omnimux-publish:library', title: '发布' },
+      { id: 'tab:pib', type: 'omnimux-pibrowse:workbench', title: '环境' },
+      { id: 'tab:soc', type: 'omnimux-social:workbench', title: '社媒运营' },
+      { id: 'tab:ast', type: 'omnimux-assets:library', title: '资产库' },
+    ]),
+  }
+  const service = {
+    getSnapshot() { return snapshot },
+    closeTab(id, scope) { closed.push({ id, scope }) },
+  }
+  assert.equal(sweepRetiredWorkbenchTabs(service), 3)
+  assert.deepEqual(closed, [
+    { id: 'tab:acc', scope: { sessionId: 's-retired-legacy-social-tabs' } },
+    { id: 'tab:pub', scope: { sessionId: 's-retired-legacy-social-tabs' } },
+    { id: 'tab:pib', scope: { sessionId: 's-retired-legacy-social-tabs' } },
+  ])
+  assert.equal(sweepRetiredWorkbenchTabs(service), 0)
+  assert.equal(closed.length, 3)
+})
+
 test('default seed cleanup is a safe no-op when storage or service capabilities are unavailable', () => {
   const win = setupWindow()
   const api = installWorkbenchGlobal(win)

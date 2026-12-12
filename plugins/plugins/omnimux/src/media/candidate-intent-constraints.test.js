@@ -81,6 +81,8 @@ function directFixture(home) {
   const calls = []
   registerDirectMediaRoutes({ register(definition) { route = definition; return () => {} } }, {
     storageDir: join(home, 'direct-ledger'),
+    outputDir: home,
+    getConnection: () => ({ requestRejection: () => undefined }),
     executeImage: async (request) => {
       calls.push(request)
       return { mode: 'submitted', taskId: 'synthetic-direct-task-3312', url: null }
@@ -312,6 +314,8 @@ test('3312: the direct HTTP planner refuses delisted saved defaults loudly and h
   let currentSettings = { defaultImageModel: 'invalid-default' }
   registerDirectMediaRoutes({ register(definition) { route = definition; return () => {} } }, {
     storageDir: join(home, 'config-default-ledger'),
+    outputDir: home,
+    getConnection: () => ({ requestRejection: () => undefined }),
     getRuntimeSettings: () => currentSettings,
     media: { defaultProvider: 'omnimux', providers: { omnimux: { protocol: 'openai-media', baseUrl: 'https://api.omnimux.ai/v1',
       apiKeyEnv: 'OMNIMUX_API_KEY', models: { image: 'gpt-image-2.5-flare' } } } },
@@ -383,6 +387,8 @@ test('3312: direct HTTP forwards operation to resolveExecutionPlan and preserves
   let route, capturedVideo, capturedImage
   registerDirectMediaRoutes({ register(definition) { route = definition; return () => {} } }, {
     storageDir: join(home, 'op-forward-ledger'),
+    outputDir: home,
+    getConnection: () => ({ requestRejection: () => undefined }),
     runtimeSettings: { defaultVideoModel: 'auto', defaultImageModel: 'auto' },
     executeImage: async (request) => { capturedImage = request; return { mode: 'submitted', taskId: 'img-1' } },
     executeVideo: async (request) => { capturedVideo = request; return { mode: 'submitted', taskId: 'vid-1' } },

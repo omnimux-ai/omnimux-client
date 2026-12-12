@@ -43,6 +43,8 @@ async function runRealTest() {
 
   const mediaConfig = parseMediaConfig(undefined)
   registerDirectMediaRoutes(mockWebServer, {
+    outputDir: os.tmpdir(),
+    getConnection: () => ({ requestRejection: () => undefined }),
     executeImage: (req) => executeOmnimuxImage({
       ...req,
       media: mediaConfig,

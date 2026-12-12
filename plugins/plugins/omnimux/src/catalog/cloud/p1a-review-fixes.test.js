@@ -18,6 +18,7 @@ async function dispatch(path) {
   registerCatalogRoutes({ register(registered) { routes.push(registered); return () => {} } }, {
     list: () => ({ source: 'catalog', text: [{ id: 'a' }] }),
     diagnostics: () => ({ schemaVersion: 1, snapshot: { source: 'bundled' }, drift: { groupUnregistered: 3 } }),
+    getConnection: () => ({ requestRejection: () => undefined }),
   })
   const pathname = path.split('?')[0]
   const route = routes.find((registered) => registered.path === (pathname === '/omnimux/model-catalog' ? '/omnimux/model-catalog' : pathname))
