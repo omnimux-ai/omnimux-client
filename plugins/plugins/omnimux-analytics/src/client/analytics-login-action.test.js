@@ -1,3 +1,4 @@
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import assert from 'node:assert/strict'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -9,6 +10,7 @@ async function exerciseLogin(t, explicit) {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost', runScripts: 'outside-only' })
   t.after(() => dom.window.close())
   const bundle = await build({
+    plugins: [dshPrimitivesForTest()],
     stdin: {
       contents: `import React from 'react'
         import { createRoot } from 'react-dom/client'

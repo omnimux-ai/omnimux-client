@@ -10,6 +10,7 @@ const { Context } = toolsRequire('@deepseek-ai/cordis')
 const { SystemPrompt } = toolsRequire('@deepseek-ai/dsh-system-prompt')
 const { createScope } = toolsRequire('@deepseek-ai/dsh-scope')
 const { SessionProjectionRegistry } = promptRequire('@deepseek-ai/dsh-session-projection')
+const { default: PersistedSessionDataService } = require('@deepseek-ai/dsh-session-data-persisted')
 
 test('C16: concurrent selectSessionModel calls serialize and restore agentDefaultModel', async () => {
   let globalDefault = { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'low' }
@@ -55,13 +56,16 @@ test('C16: concurrent selectSessionModel calls serialize and restore agentDefaul
 
 test('validateAgentPreset verifies omnimux-bot-identity via acquireScope and systemPrompt.assemble and releases lease', async t => {
   const root = new Context()
+  const dataFiber = root.plugin(PersistedSessionDataService)
   const projFiber = root.plugin(SessionProjectionRegistry)
   const promptFiber = root.plugin(SystemPrompt)
+  await dataFiber
   await projFiber
   await promptFiber
   t.after(async () => {
     await promptFiber.dispose()
     await projFiber.dispose()
+    await dataFiber.dispose()
   })
 
   root.systemPrompt.section({

@@ -45,14 +45,15 @@ function setupDom() {
     dom,
     host,
     root,
-    cleanup: () => {
+    async cleanup() {
       try {
-        root.unmount()
-      } catch {}
-      dom.window.close()
-      globalThis.window = previous.window
-      globalThis.document = previous.document
-      globalThis.IS_REACT_ACT_ENVIRONMENT = previous.act
+        await act(async () => root.unmount())
+      } finally {
+        dom.window.close()
+        globalThis.window = previous.window
+        globalThis.document = previous.document
+        globalThis.IS_REACT_ACT_ENVIRONMENT = previous.act
+      }
     },
   }
 }
@@ -78,7 +79,7 @@ test('TrendingCover: 未悬停时不渲染 video 标签，仅渲染封面或矢�
     assert.ok(img, '必须渲染封面图')
     assert.equal(img.getAttribute('src'), 'https://example.com/cover.jpg')
   } finally {
-    cleanup()
+    await cleanup()
   }
 })
 
@@ -106,7 +107,7 @@ test('TrendingCover: 悬停且存在 videoUrl 时挂载静音循环自动播放 
     assert.ok(video.hasAttribute('autoplay'), '必须包含 autoplay 自动播放属性')
     assert.equal(video.getAttribute('data-testid'), 'trending-card-video')
   } finally {
-    cleanup()
+    await cleanup()
   }
 })
 
@@ -136,7 +137,7 @@ test('TrendingCover: 视频加载失败触发 onError 时自动降级，卸载 v
     assert.equal(host.querySelector('video'), null, '报错后 video 必须平滑卸载')
     assert.ok(host.querySelector('img'), '封面依然完整展示，不破图')
   } finally {
-    cleanup()
+    await cleanup()
   }
 })
 
@@ -192,7 +193,7 @@ test('TrendingVideoCard: 指针悬停 150ms 防抖激活并在移出时立即复
     assert.equal(card.getAttribute('data-trending-hover'), 'false', '光标移出后立即取消悬停态')
     assert.equal(host.querySelector('video'), null, '光标移出后 video 必须停止并卸载')
   } finally {
-    cleanup()
+    await cleanup()
   }
 })
 
@@ -235,7 +236,7 @@ test('TrendingVideoCard: 悬停态下复刻按钮与卡片交互保持 100% 灵�
 
     assert.equal(recreateItem?.id, 'test_action', '复刻点击回调必须精准触发')
   } finally {
-    cleanup()
+    await cleanup()
   }
 })
 
@@ -268,7 +269,7 @@ test('TrendingCarousel: 渲染横向轮播轨道与左右切换按钮', async ()
     assert.ok(nextBtn, '必须包含右切换按钮')
     assert.equal(host.querySelectorAll('.omnimux-trending-carousel-slide').length, 3, '每张卡片对应独立滑动列')
   } finally {
-    cleanup()
+    await cleanup()
   }
 })
 
@@ -307,7 +308,7 @@ test('TrendingFilterBar: 渲染网格与轮播图格式切换控件', async () =
 
     assert.equal(currentMode, 'carousel', '点击切换必须回传 carousel 模式')
   } finally {
-    cleanup()
+    await cleanup()
   }
 })
 
@@ -348,7 +349,7 @@ test('TrendingCover: 多图卡片在卡内叠放图集并渲染左右翻图按�
 
     assert.equal(host.querySelectorAll('.omnimux-trending-carousel-dot').length, 3, '分页圆点与图数一致')
   } finally {
-    cleanup()
+    await cleanup()
   }
 })
 
@@ -403,7 +404,7 @@ test('TrendingCover: 点击右翻切到下一张并循环回到首张，且不�
     assert.equal(activeIndex(), 0, '两张图必须循环切换')
     assert.equal(cardClicks, 0, '循环切换同样不得触发卡片点击')
   } finally {
-    cleanup()
+    await cleanup()
   }
 })
 
@@ -429,6 +430,6 @@ test('TrendingCover: 单图卡片不出现任何翻图控件，也不误解锁�
     assert.equal(host.querySelector('.omnimux-trending-card-carousel-count'), null, '单图卡不得出现页码标记')
     assert.ok(host.querySelector('video'), '单图卡悬停仍然走视频预览')
   } finally {
-    cleanup()
+    await cleanup()
   }
 })

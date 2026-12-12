@@ -860,21 +860,29 @@ test('M3 group_delete schema/busy guard, resolveRoomWorkDirs privacy/dshHome gua
   const { createScope } = toolsRequire('@deepseek-ai/dsh-scope')
   const promptRequire = createRequire(toolsRequire.resolve('@deepseek-ai/dsh-system-prompt/package.json'))
   const { SessionProjectionRegistry } = promptRequire('@deepseek-ai/dsh-session-projection')
+  const { default: PersistedSessionDataService } = require('@deepseek-ai/dsh-session-data-persisted')
+  const NativeToolRegistry = require('@deepseek-ai/dsh-tool-registry-native')
 
   const root = new Context()
+  const dataFiber = root.plugin(PersistedSessionDataService)
   const projFiber = root.plugin(SessionProjectionRegistry)
   const promptFiber = root.plugin(SystemPrompt)
   const toolsFiber = root.plugin(ToolsService)
+  await dataFiber
   await projFiber
   await promptFiber
   await toolsFiber
+  const nativeToolsFiber = root.plugin(NativeToolRegistry)
+  await nativeToolsFiber
   const loopFiber = root.plugin({ name: 'test-loop-del', inject: ['systemPrompt', 'tools'], apply() {} })
   await loopFiber
   t.after(async () => {
     await loopFiber.dispose()
+    await nativeToolsFiber.dispose()
     await toolsFiber.dispose()
     await promptFiber.dispose()
     await projFiber.dispose()
+    await dataFiber.dispose()
   })
 
   const h = makeHarness(t)
@@ -898,11 +906,7 @@ test('M3 group_delete schema/busy guard, resolveRoomWorkDirs privacy/dshHome gua
     }
     return origGet(name)
   }
-  const origRegister = h.ctx.tools.register.bind(h.ctx.tools)
-  h.ctx.tools.register = (def, meta) => {
-    origRegister(def, meta)
-    return root.tools.register(def, meta)
-  }
+  h.ctx.tools = root.tools
   const origCreate = h.ctx.sessionController.create.bind(h.ctx.sessionController)
   h.ctx.sessionController.create = async (req) => {
     const out = await origCreate(req)
@@ -927,9 +931,9 @@ test('M3 group_delete schema/busy guard, resolveRoomWorkDirs privacy/dshHome gua
 
   const mainAgent = h.agents.get(main.sessionId)
   const mainCtx = { agent: mainAgent, callId: 'c-1' }
-  const createTool = h.tools.get('omnimux_bot_group_create').def
-  const updateTool = h.tools.get('omnimux_bot_group_update').def
-  const deleteTool = h.tools.get('omnimux_bot_group_delete').def
+  const createTool = root.tools.get('omnimux_bot_group_create', mainAgent)
+  assert.equal(root.tools.get('omnimux_bot_group_update', mainAgent), undefined)
+  assert.equal(root.tools.get('omnimux_bot_group_delete', mainAgent), undefined)
 
   // 1. Optional name auto-generates unique name with named: false; HTTP sets permission: 'review'
   const autoCreated = JSON.parse(await createTool.execute({
@@ -947,6 +951,9 @@ test('M3 group_delete schema/busy guard, resolveRoomWorkDirs privacy/dshHome gua
   assert.equal(autoRoom.named, false)
   assert.equal(autoRoom.permission, 'review')
 
+  // Room management becomes available to the same Agent after the first room is created.
+  const updateTool = root.tools.get('omnimux_bot_group_update', mainAgent)
+  const deleteTool = root.tools.get('omnimux_bot_group_delete', mainAgent)
   // 2. add_members / remove_members + admin: 'none' (Bot tool omits permission; HTTP clears/sets permission)
   const updated = JSON.parse(await updateTool.execute({
     group: autoCreated.id,
@@ -980,15 +987,16 @@ test('M3 group_delete schema/busy guard, resolveRoomWorkDirs privacy/dshHome gua
   )
 
   // 4. group_delete schema rejects missing/string confirm via ToolsService, returns confirmation-required for confirm:false, refuses busy room, and HTTP DELETE works
-  const toolSet = await root.tools.resolve({
-    agent: mainAgent,
-    modelSelection: { provider: 'fixture', model: 'fixture' },
-    signal: new AbortController().signal,
-  })
-  t.after(() => toolSet.dispose())
-  const regDel = root.tools.get('omnimux_bot_group_delete', mainAgent, toolSet)
-  await assert.rejects(() => regDel.execute({ group: autoCreated.id }, mainCtx), /confirm/i)
-  await assert.rejects(() => regDel.execute({ group: autoCreated.id, confirm: 'true' }, mainCtx), /confirm/i)
+  for (const input of [{ group: autoCreated.id }, { group: autoCreated.id, confirm: 'true' }]) {
+    const batch = await root.tools.execute({
+      agent: mainAgent,
+      signal: new AbortController().signal,
+      calls: [{ type: 'tool-call', id: 'invalid-delete', name: 'omnimux_bot_group_delete', arguments: JSON.stringify(input) }],
+    })
+    const { result } = batch.results[0]
+    assert.equal(result.isError, true)
+    assert.match(result.error.message, /confirm/i)
+  }
   const falseDel = JSON.parse(await deleteTool.execute({ group: autoCreated.id, confirm: false }, mainCtx))
   assert.equal(falseDel.ok, false)
   assert.equal(falseDel.error, 'confirmation-required')
@@ -1221,7 +1229,7 @@ test('M3 callInGroup <15s avoids scheduler re-wake and >15s multi-call barrier w
     )
   }
 
-  // Part 2: >15s multi-call barrier waits for BOTH Beta (60ms) and Gamma (100ms), then wakes Alpha once and settles room-report
+  // Part 2: both delegated calls exceed the grace period. Settle each explicitly to check the barrier.
   {
     const h = makeHarness(t)
     const runtime = await createBotRuntime(h.ctx, { groupGraceMs: 25 })
@@ -1249,6 +1257,7 @@ test('M3 callInGroup <15s avoids scheduler re-wake and >15s multi-call barrier w
     let betaYieldRes
     let gammaYieldRes
     let alphaParentWorkId
+    const startedChildren = new Set()
     h.setResponder(async ({ sessionId, text }) => {
       if (sessionId === alphaSid) {
         alphaTurnCount += 1
@@ -1267,26 +1276,8 @@ test('M3 callInGroup <15s avoids scheduler re-wake and >15s multi-call barrier w
         assert.match(text, /Gamma/)
         return 'Synthesized Beta and Gamma findings'
       }
-      if (sessionId === betaSid) {
-        setTimeout(() => {
-          const s = h.ctx.sessions.get(betaSid)
-          h.emit('session/event', s, {
-            type: 'assistant/message',
-            data: { message: { content: [{ type: 'text', text: 'Beta late result' }] } },
-          })
-          h.emit('session/event', s, { type: 'turn/end', data: { reason: { kind: 'done' } } })
-        }, 60)
-        return { deferred: true }
-      }
-      if (sessionId === gammaSid) {
-        setTimeout(() => {
-          const s = h.ctx.sessions.get(gammaSid)
-          h.emit('session/event', s, {
-            type: 'assistant/message',
-            data: { message: { content: [{ type: 'text', text: 'Gamma late result' }] } },
-          })
-          h.emit('session/event', s, { type: 'turn/end', data: { reason: { kind: 'done' } } })
-        }, 100)
+      if (sessionId === betaSid || sessionId === gammaSid) {
+        startedChildren.add(sessionId)
         return { deferred: true }
       }
       return '[PASS]'
@@ -1309,12 +1300,22 @@ test('M3 callInGroup <15s avoids scheduler re-wake and >15s multi-call barrier w
     // Report must still be waiting while barrier is open
     assert.equal(runtime.scheduler.coordDb.getWork(postRes.reportBack.workId).status, 'waiting')
 
-    // Wait for Beta (60ms) to finish, while Gamma (100ms) is still running -> barrier holds!
+    const finishChild = (sessionId, text) => {
+      assert.ok(startedChildren.has(sessionId))
+      const session = h.ctx.sessions.get(sessionId)
+      h.emit('session/event', session, {
+        type: 'assistant/message',
+        data: { message: { content: [{ type: 'text', text }] } },
+      })
+      h.emit('session/event', session, { type: 'turn/end', data: { reason: { kind: 'done' } } })
+    }
+    finishChild(betaSid, 'Beta late result')
     await waitFor(() => !runtime.groups.isSpeakingInRoom(beta.botId, room.id))
+    assert.equal(runtime.groups.isSpeakingInRoom(gamma.botId, room.id), true)
     assert.equal(alphaTurnCount, 1)
     assert.equal(runtime.scheduler.coordDb.getWork(alphaParentWorkId).status, 'waiting')
 
-    // Wait for Gamma (100ms), Alpha synthesis Turn 2, and report settlement
+    finishChild(gammaSid, 'Gamma late result')
     await waitFor(() => runtime.roomReports.listActiveReports(room.id).length === 0)
     assert.equal(alphaTurnCount, 2)
     assert.equal(runtime.scheduler.coordDb.getWork(alphaParentWorkId).status, 'done')

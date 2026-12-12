@@ -1,7 +1,7 @@
 /**
  * Build the canvas island bundle: src/canvas/index.tsx -> lib/canvas.js.
  *
- * React 19.2.8 + react-dom are BUNDLED IN (not external) — this is the
+ * React 19.3.1 + react-dom are BUNDLED IN (not external) — this is the
  * React-island strategy (plan §2.2 α): the island owns its own React
  * runtime and never exchanges elements/refs/context with the host React 18
  * tree. Format: IIFE with global `__omnimuxWorkflowCanvas`, lazy-loaded by

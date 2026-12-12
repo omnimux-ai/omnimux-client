@@ -6,6 +6,7 @@ import test from 'node:test'
 import fc from 'fast-check'
 import { fileURLToPath } from 'node:url'
 import * as esbuild from 'esbuild'
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import { JSDOM } from 'jsdom'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { BOTS_ROOM_EVENT } from '../protocol.js'
@@ -45,7 +46,7 @@ async function compileM3ClientUiBundle() {
     platform: 'browser',
     jsx: 'automatic',
     loader: { '.css': 'text', '.woff': 'empty', '.woff2': 'empty', '.ttf': 'empty' },
-    plugins: [katexCssStub],
+    plugins: [dshPrimitivesForTest(), katexCssStub],
     external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client'],
     nodePaths: [join(repoRoot, 'node_modules'), join(here, '../../node_modules')],
     logLevel: 'silent',

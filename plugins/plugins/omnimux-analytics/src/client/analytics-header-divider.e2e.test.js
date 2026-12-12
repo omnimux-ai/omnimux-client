@@ -1,3 +1,4 @@
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -138,7 +139,7 @@ async function runStageProbe() {
       platform: 'browser',
       target: ['chrome120'],
       jsx: 'automatic',
-      plugins: [cssStubPlugin],
+      plugins: [dshPrimitivesForTest(), cssStubPlugin],
       loader: { '.jsx': 'jsx', '.js': 'jsx', '.woff': 'empty', '.woff2': 'empty', '.ttf': 'empty', '.eot': 'empty' },
       define: { 'process.env.NODE_ENV': '"production"' },
       absWorkingDir: repoRoot,

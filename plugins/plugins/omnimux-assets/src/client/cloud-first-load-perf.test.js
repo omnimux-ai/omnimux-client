@@ -9,6 +9,7 @@
  * 5. 有封面视频卡非悬停态不挂载 <video>，悬停后挂载；
  * 6. manifest 加载中展示 2 行骨架屏（无空白闪屏）；`ensureCloudPreconnect` 幂等注入。
  */
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { join, dirname } from 'node:path'
@@ -102,6 +103,7 @@ async function bundleModule(relPath) {
     logLevel: 'silent',
     external: ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime'],
     plugins: [
+      dshPrimitivesForTest(),
       {
         name: 'stub-assets',
         setup(build) {

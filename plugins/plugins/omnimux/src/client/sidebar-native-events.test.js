@@ -9,7 +9,7 @@ import { syncNativeRightbarControls, triggerClick } from './sidebar-toggle-topba
 // Integration evidence only: real React delegation and DOM propagation, not
 // assembled-application Web acceptance or a replacement for the native store.
 for (const mode of ['push', 'fullscreen']) {
-  test(`native controls preserve React ownership and one action per click (${mode})`, () => {
+  test(`native controls preserve React ownership and one action per click (${mode})`, async () => {
     const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', { url: 'http://localhost' })
     const previous = { window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement, MouseEvent: globalThis.MouseEvent }
     Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, MouseEvent: dom.window.MouseEvent })
@@ -55,6 +55,7 @@ for (const mode of ['push', 'fullscreen']) {
       assert.deepEqual(obsoleteCommands, [])
     } finally {
       flushSync(() => root.unmount())
+      await new Promise(resolve => setImmediate(resolve))
       Object.assign(globalThis, previous)
       dom.window.close()
     }

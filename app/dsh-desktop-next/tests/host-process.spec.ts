@@ -80,6 +80,42 @@ afterEach(async () => {
 })
 
 describe('desktop host process', () => {
+  it('redacts embedded Host launch links on both log outputs while preserving IPC readiness', async () => {
+    const fixture = 'mock-launch-value'
+    const source = HTTP_HOST.replace('const server = createServer', `
+      process.stdout.write('provider loaded\\n');
+      process.stdout.write('dsh web: http://127.0.0.1:1234/?token=${fixture}\\n');
+      process.stdout.write('dsh web: http://127.0.0.1:5678/?to');
+      await new Promise(resolve => setTimeout(resolve, 40));
+      process.stdout.write('ken=${fixture}\\n');
+      const server = createServer
+    `)
+    const runtime = projectWithHost(source)
+    const stdout: string[] = []
+    const hostLogs: string[] = []
+    const write = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => {
+      stdout.push(String(chunk))
+      return true
+    })
+    const host = new DesktopHostProcess(process.execPath, runtime, runtime, undefined, process.env, undefined,
+      undefined, undefined, undefined, undefined, undefined, (chunk, stream) => {
+        if (stream === 'stdout') hostLogs.push(chunk)
+      })
+    hosts.push(host)
+    try {
+      const { url } = await host.start()
+      expect(new URL(url).searchParams.has('token')).toBe(true)
+      await host.stop(true)
+      for (const captured of [stdout, hostLogs]) {
+        const output = captured.join('')
+        expect(output.includes(fixture)).toBe(false)
+        expect(output.includes('provider loaded\n')).toBe(true)
+        expect(output.includes('1234/?token=****')).toBe(true)
+        expect(output.includes('5678/?token=****')).toBe(true)
+      }
+    } finally { write.mockRestore() }
+  })
+
   it('returns Desktop permission snapshots over private child IPC', async () => {
     const snapshot = { permission: 'screen' as const, status: 'denied' as const, canRequest: false, canOpenSettings: true }
     const source = HTTP_HOST.replace('const server = createServer', 'let permissionResponse;\nconst server = createServer')

@@ -78,14 +78,15 @@ function setupDom() {
     host,
     root,
     previewCalls,
-    cleanup() {
+    async cleanup() {
       try {
-        root.unmount()
-      } catch {}
-      dom.window.close()
-      globalThis.window = previous.window
-      globalThis.document = previous.document
-      globalThis.IS_REACT_ACT_ENVIRONMENT = previous.act
+        await act(async () => root.unmount())
+      } finally {
+        dom.window.close()
+        globalThis.window = previous.window
+        globalThis.document = previous.document
+        globalThis.IS_REACT_ACT_ENVIRONMENT = previous.act
+      }
     },
   }
 }
@@ -178,7 +179,7 @@ test('TrendingVideoCard & TrendingDetailModal: 悬停呈现操作栏、平台Bad
     assert.equal(recreatedItem, null, '详情不能再次选择原卡片冒充完成新草稿交接')
     assert.equal(document.querySelector('.omnimux-trending-modal-overlay'), null, '触发后弹窗自动关闭')
   } finally {
-    cleanup()
+    await cleanup()
   }
 })
 
@@ -221,6 +222,6 @@ test('TrendingCarousel: 轮播模式同样支持详情弹窗与复刻流转', as
     })
     assert.equal(document.querySelector('.omnimux-trending-modal-overlay'), null, 'ESC 键成功关闭弹窗')
   } finally {
-    cleanup()
+    await cleanup()
   }
 })

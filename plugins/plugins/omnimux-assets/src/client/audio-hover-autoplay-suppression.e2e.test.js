@@ -16,6 +16,7 @@
  * 本测试不验证真实媒体可播——那是 PM 演示验收的事。
  */
 
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { join, dirname } from 'node:path'
@@ -96,6 +97,7 @@ async function loadParts() {
       logLevel: 'silent',
       external: ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime'],
       plugins: [
+        dshPrimitivesForTest(),
         {
           name: 'stub-assets',
           setup(b) {

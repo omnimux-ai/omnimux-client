@@ -19,6 +19,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { dshPrimitivesForTest, installPrimitiveDom } from '../../../scripts/test-fixtures/dsh-primitives.mjs'
 import { build } from 'esbuild'
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
@@ -39,7 +40,6 @@ exports.listProjects = async () => ({ ok: true, body: { projects: (globalThis.__
 exports.getProject = async () => ({ ok: false })
 exports.renameProject = async () => ({ ok: true })
 exports.deleteProject = async () => ({ ok: true })
-exports.bindProjectSession = async () => ({ ok: true })
 exports.createProjectPage = async () => ({ ok: true })
 exports.updateProjectPage = async () => ({ ok: true })
 exports.deleteProjectPage = async () => ({ ok: true })
@@ -94,7 +94,7 @@ async function loadPage() {
     jsx: 'automatic',
     external: ['react', 'react-dom', 'react-dom/client'],
     logLevel: 'silent',
-    plugins: [{
+    plugins: [dshPrimitivesForTest(), {
       name: 'page-seams',
       setup(builder) {
         builder.onLoad({ filter: /\.css$/ }, () => ({ contents: CSS_STUB, loader: 'js' }))
@@ -139,6 +139,7 @@ function createDomEnv(sidebar, fetchImpl = null) {
   assert.equal(typeof (fetchImpl ?? (() => {})), 'function', '内置清单 fetch 桩必须是函数或 null')
   const { JSDOM } = require('jsdom')
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { pretendToBeVisual: true, url: 'http://localhost/' })
+  const restoreDom = installPrimitiveDom(dom.window)
   const defineGlobal = (name, value) => Object.defineProperty(globalThis, name, { value, writable: true, configurable: true })
   defineGlobal('window', dom.window)
   defineGlobal('document', dom.window.document)
@@ -184,6 +185,7 @@ function createDomEnv(sidebar, fetchImpl = null) {
     fetchCalls: recordedFetches,
     container: dom.window.document.getElementById('root'),
     teardown() {
+      restoreDom()
       dom.window.close()
       for (const name of ['window', 'document', 'localStorage', 'CustomEvent', 'Event', 'MouseEvent', 'KeyboardEvent', 'PointerEvent', 'fetch']) delete globalThis[name]
       delete globalThis.__testProjects

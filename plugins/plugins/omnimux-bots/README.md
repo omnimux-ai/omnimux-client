@@ -6,13 +6,13 @@
 
 [Alpha 内测插件](../../../app/config/plugin-tiers.json)不打入正式桌面安装包与市场索引，声明 `"private": true` 与 `"listedByDefault": false`，服务端在 `production` 渠道自动跳过装载。全新 Profile 与正式包默认不包含 Bots。本地研发可从合入后的主线在 `app/` 运行 `corepack yarn omnimux:sync omnimux omnimux-bots`，再运行 `corepack yarn omnimux:restart dev` 在 Dev 环境启用。启用后可在插件管理中关闭，已配置好的本地研发 Profile 会在手动触发按需同步时更新。
 
-Bot Host 和侧栏组合要求当前捆绑的 DSH `0.2.3-alpha.2` 源提交 `4b399c3`。运行时的发布信息或工作区插槽结构不匹配时，侧栏使用原生工作区树。
+Bot Host 和侧栏组合要求当前捆绑的 DSH `0.3.0-alpha.1` 源提交 `741a7ae`。运行时的发布信息或工作区插槽结构不匹配时，侧栏使用原生工作区树。
 
 ## 会话与任务
 
 [Host 领域服务](src/host/index.js)通过 StorageDomain 持久化 Bot、任务、分段和请求回执。新建 Bot 时选择已登记的目录。Host 按该目录创建独立 Session 并保存实际 Session ID，项目的新建会话仍按工作区成员查找可复用草稿。Hub 根据归属索引投影项目列表，并由有权限的桌面或浏览器窗口通过 [HTTP](../omnimux/src/host/bot-http.js) 读取变更。
 
-任务的原生执行、模型选择、提问和审批由 DSH 提供。Bot 主会话的 Agent 可调用 `omnimux_bot_start_task` 委派任务。工具和新建任务界面调用同一个状态服务。Bot 身份、提示词和任务说明进入原生交互链路，任务输出留在对应会话中。
+任务的原生执行、模型选择、提问和审批由 DSH 提供。Bot 主会话的 Agent 可调用 `omnimux_bot_start_task` 委派任务。DSH 工具注册表按 Agent 当前的 Bot、任务或群组归属提供对应工具。项目会话和无 Agent 上下文的调用看不到这些工具。工具和新建任务界面调用同一个状态服务。Bot 身份、提示词和任务说明进入原生交互链路，任务输出留在对应会话中。
 
 DS Bot v0.4.3 的 [线程源码](src/vendor/threads.js) 负责 `foreground:<botId>` 和 `task:<taskId>` 的解析与分段切换，按其 [Apache-2.0 许可](src/vendor/LICENSE) 和 [NOTICE](src/vendor/NOTICE) 分发。Host 的逻辑地址投递通过 `expectedSessionId` 固定原始收件方。对于回执中断的请求，使用同一请求 ID 检查原始 Session 的持久化记录。未确认时返回 `unknown-delivery`，避免再次唤醒或重定向到其他 Session。
 

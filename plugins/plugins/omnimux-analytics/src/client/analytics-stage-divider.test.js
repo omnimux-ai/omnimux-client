@@ -4,6 +4,8 @@ import { dirname } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import * as esbuild from 'esbuild'
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
+import { JSDOM } from 'jsdom'
 import { zh } from './locales.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -30,7 +32,7 @@ const cssStubPlugin = {
  */
 async function renderStageMarkup() {
   const built = await esbuild.build({
-    plugins: [cssStubPlugin],
+    plugins: [dshPrimitivesForTest(), cssStubPlugin],
     stdin: {
       contents: `
         import React from 'react'
@@ -66,22 +68,20 @@ async function renderStageMarkup() {
   })
   const moduleObj = { exports: {} }
   const fn = new Function('require', 'module', 'exports', built.outputFiles[0].text)
-  fn(require, moduleObj, moduleObj.exports)
-  const hadDocument = Object.hasOwn(globalThis, 'document')
-  const prevDocument = globalThis.document
-  if (!hadDocument) {
-    globalThis.document = {
-      documentElement: { clientWidth: 1280, clientHeight: 800 },
-      body: { appendChild() {}, removeChild() {} },
-      addEventListener() {},
-      removeEventListener() {},
-    }
-  }
+  // The host client checks browser capabilities at module evaluation time.
+  const dom = new JSDOM('<!doctype html><body></body>')
+  const previous = { window: globalThis.window, document: globalThis.document }
   try {
+    globalThis.window = dom.window
+    globalThis.document = dom.window.document
+    fn(require, moduleObj, moduleObj.exports)
     return moduleObj.exports.render((key) => zh[key] ?? key)
   } finally {
-    if (!hadDocument) delete globalThis.document
-    else globalThis.document = prevDocument
+    dom.window.close()
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete globalThis[key]
+      else globalThis[key] = value
+    }
   }
 }
 

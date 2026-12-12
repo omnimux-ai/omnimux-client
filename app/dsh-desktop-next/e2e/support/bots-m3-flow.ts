@@ -909,9 +909,12 @@ export async function runBotsM3ParityFlow(
   await clickGroupRow(session.page, new RegExp(groupName, 'u'))
   await gateway.waitForChatHold('m3DelegateHold', 25_000)
 
-  // Verify working chip & Stop all button while 视觉导演 is held
+  // Verify working chip & the native composer Stop all button while 视觉导演 is held.
   await session.page.locator('.omx-room-strip .omx-room-member-chip[data-busy="true"]', { hasText: '视觉导演' }).waitFor({ state: 'visible', timeout: 10_000 })
-  await session.page.locator('.omx-room-stage button', { hasText: /^(?:全部停止|Stop all)$/u }).waitFor({ state: 'visible', timeout: 10_000 })
+  const composerStopAll = session.page.locator('[data-omx-room-stop="true"]').and(
+    session.page.getByRole('button', { name: /^(?:全部停止|Stop all)$/u }),
+  )
+  await composerStopAll.waitFor({ state: 'visible', timeout: 10_000 })
 
   // Wait past ROOM_WORK_GRACE_MS (15,000 ms) so callInGroup yields { status: 'working', yielded: true }
   await session.page.waitForTimeout(15_800)
@@ -1072,9 +1075,8 @@ export async function runBotsM3ParityFlow(
   await sendGroupMessage(session.page, '@策划编辑 M3_STOP_ALL_HOLD')
   await gateway.waitForChatHold('m3StopAllHold', 25_000)
 
-  const stopAllBtn = session.page.locator('.omx-room-stage button', { hasText: /^(?:全部停止|Stop all)$/u }).first()
-  await stopAllBtn.waitFor({ state: 'visible', timeout: 10_000 })
-  await stopAllBtn.click()
+  await composerStopAll.waitFor({ state: 'visible', timeout: 10_000 })
+  await composerStopAll.click()
   await waitForRoomMessageText(session.page, 'Group work stopped', 20_000)
   await waitForM3Snapshot(
     session.page,
@@ -1092,12 +1094,10 @@ export async function runBotsM3ParityFlow(
     assert.equal(snapForIsolation.ownedSessionIds.includes(sid), true, `Group member session ${sid} missing from ownedSessionIds`)
   }
 
-  const leakedInProjects = await session.page.evaluate(
-    ({ forbiddenNames, ownedIds }) => {
-      const sidebar =
-        document.querySelector('[data-slot="sidebar.workspaces"]')
-        ?? document.querySelector('[data-pane="sidebar"]')
-        ?? document.body
+  const projectsSidebar = session.page.locator('[data-slot="sidebar.workspaces"]')
+  await projectsSidebar.locator('[data-row-key^="workspace:"]').first().waitFor({ state: 'visible', timeout: 10_000 })
+  const leakedInProjects = await projectsSidebar.evaluate(
+    (sidebar, { forbiddenNames, ownedIds }) => {
       const nonBotRows = Array.from(sidebar.querySelectorAll('[data-row-key], [role="treeitem"]')).filter(
         el => !el.closest('.omx-bots-tree'),
       )

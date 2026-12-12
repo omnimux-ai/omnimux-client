@@ -1,4 +1,4 @@
-/** Reproduce the rc.2 Desktop UI seams from the untouched, vendored official packages.
+/** Reproduce the Desktop UI seams from the untouched, vendored official packages.
  * Run with Node from any directory. Every edit must match once; changed upstream bytes fail closed.
  * Existing official views and their controllers remain the owners of onboarding and plugin management.
  */
@@ -17,9 +17,8 @@ const require = createRequire(join(root, 'dsh-desktop-next/package.json'))
 const MagicString = require('magic-string')
 const remapping = require('@jridgewell/remapping')
 const ts = require('typescript')
-const version = '0.2.3-alpha.2'
-/** The languages official catalog entries carry, as upstream's catalog generator requires them. */
-const CATALOG_LANGUAGES = ['de', 'en', 'es', 'fr', 'ja', 'pt', 'ru', 'zh']
+const upstream = JSON.parse(readFileSync(join(root, 'upstream.json'), 'utf8'))
+const version = upstream.channels[upstream.activeChannel].sourceVersion
 
 let onlyPackage
 const cliArgs = process.argv.slice(2)
@@ -46,33 +45,6 @@ for (let i = 0; i < cliArgs.length; i++) {
 const knownPackages = []
 let matchedPackages = 0
 
-/**
- * Read a connector's catalog entry from its vendored tarball, as upstream's catalog generator reads an on-demand
- * bundle: its localized title and description, and its icon as a data URI. No provider code is evaluated.
- */
-function connectorCatalogEntry(name) {
-  const temp = mkdtempSync(join(tmpdir(), 'dsh-client-seam-catalog-'))
-  try {
-    execFileSync('tar', ['-xzf', join(root, `vendor/dsh-runtime/${version}/deepseek-ai-${name.slice('@deepseek-ai/'.length)}-${version}.tgz`), '-C', temp])
-    const dir = join(temp, 'package')
-    const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
-    assert.equal(manifest.name, name)
-    assert.ok(manifest.dsh?.bundle?.patch !== undefined && manifest.dsh.bundle.platforms === undefined, `${name}: expected a bundle for every platform`)
-    assert.ok(typeof manifest.icon === 'string' && manifest.icon.endsWith('.svg'), `${name}: expected an SVG icon`)
-    const title = {}
-    const description = {}
-    for (const language of CATALOG_LANGUAGES) {
-      const { meta } = JSON.parse(readFileSync(join(dir, 'locale', `${language}.json`), 'utf8'))
-      assert.ok(typeof meta?.title === 'string' && meta.title.trim() !== '' && typeof meta.description === 'string'
-        && meta.description.trim() !== '', `${name}: expected ${language} title and description`)
-      title[language] = meta.title
-      description[language] = meta.description
-    }
-    const icon = `data:image/svg+xml;base64,${readFileSync(join(dir, manifest.icon)).toString('base64')}`
-    return { packageName: name, meta: { title, description, icon } }
-  } finally { rmSync(temp, { recursive: true, force: true }) }
-}
-
 function onboarding() {
   function DesktopOnboardingNavigation({ busy, t, onBack, onSkip }) {
     return react_jsx_runtime.jsxs('footer', {
@@ -89,22 +61,26 @@ function onboarding() {
       })],
     })
   }
-  function DesktopOnboardingContinuationPage({ children, setVisible }) {
+  function DesktopOnboardingContinuationPage({ children, setVisible, useDocumentPortal }) {
+    const Portal = useDocumentPortal()
     react.useLayoutEffect(() => {
       setVisible(true)
       globalThis.dshOnboarding?.setActive(true)
       return () => { setVisible(false); globalThis.dshOnboarding?.setActive(false) }
     }, [setVisible])
-    return react_jsx_runtime.jsx(OnboardingSurface, { children: react_jsx_runtime.jsx('div', {
-      className: 'dshDesktopOnboardingContent', 'data-desktop-onboarding': 'desktop-extension',
-      style: { width: '100%', height: '100%' }, children,
+    // OnboardingSurface makes the application root inert. Put the active page in the separate document portal.
+    return react_jsx_runtime.jsx(Portal, { children: react_jsx_runtime.jsx(OnboardingSurface, {
+      children: react_jsx_runtime.jsx('div', {
+        className: 'dshDesktopOnboardingContent', 'data-desktop-onboarding': 'desktop-extension',
+        style: { width: '100%', height: '100%' }, children,
+      }),
     }) })
   }
   function DesktopOnboardingEntry(props) {
     const account = props.useAccount(value => value)
     const renderNext = () => react_jsx_runtime.jsx(OfficialDesktopOnboardingEntry, props)
     const renderSurface = children => react_jsx_runtime.jsx(DesktopOnboardingContinuationPage, {
-      children, setVisible: props.setVisible,
+      children, setVisible: props.setVisible, useDocumentPortal: props.useDocumentPortal,
     })
     const renderLoading = () => renderSurface(react_jsx_runtime.jsx('div', {
       role: 'status', children: props.t('onboardingLoading'),
@@ -115,6 +91,79 @@ function onboarding() {
       renderNavigation: options => react_jsx_runtime.jsx(DesktopOnboardingNavigation, { ...options, t: props.t }),
       renderLoading, renderNext,
     }, { fallback: globalThis.dshDesktopSetup ? renderLoading() : renderNext() })
+  }
+}
+
+// The OmniMux account owns product sign-in and is shown in the native account's sidebar launcher.
+function omnimuxAccountControls() {
+  const OMNIMUX_ACCOUNT_EMPTY = Object.freeze({ loggedIn: false, name: null, avatarUri: null })
+  const OMNIMUX_AVATAR_STYLE = Object.freeze({ display: 'block', width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' })
+  function omnimuxAuthGlobal() {
+    return typeof window === 'undefined' ? undefined : window.__omnimuxAuth
+  }
+  async function readOmnimuxStatus(verify) {
+    const api = omnimuxAuthGlobal()
+    if (typeof api?.getStatus === 'function') {
+      try {
+        const result = await api.getStatus(verify ? { verify: true } : undefined)
+        if (result && typeof result === 'object') return result
+      } catch (_error) { /* The local Host is also the authority for account metadata. */ }
+    }
+    try {
+      const url = verify ? '/omnimux/auth/status?verify=1' : '/omnimux/auth/status'
+      const response = await fetch(url, { headers: { Accept: 'application/json' } })
+      return response.ok ? await response.json() : null
+    } catch (_error) { return null }
+  }
+  async function readOmnimuxAvatar() {
+    try {
+      const response = await fetch('/omnimux/avatar', { headers: { Accept: 'application/json' } })
+      if (!response.ok) return null
+      const body = await response.json()
+      return typeof body?.avatar?.uri === 'string' ? body.avatar.uri : null
+    } catch (_error) { return null }
+  }
+  function beginOmnimuxSignIn() {
+    const api = omnimuxAuthGlobal()
+    if (typeof api?.ensureLogin !== 'function') return false
+    void api.ensureLogin({ kind: 'explicit', reason: 'account-menu' }).catch(() => undefined)
+    return true
+  }
+  async function signOutOmnimux() {
+    try {
+      const response = await fetch('/omnimux/auth/logout', { method: 'POST', headers: { Accept: 'application/json' } })
+      return response.ok
+    } catch (_error) { return false }
+  }
+  function useOmnimuxAccount() {
+    const [state, setState] = react.useState(OMNIMUX_ACCOUNT_EMPTY)
+    const refreshRef = react.useRef(null)
+    react.useEffect(() => {
+      let disposed = false
+      const refresh = async verify => {
+        const status = await readOmnimuxStatus(verify === true)
+        if (disposed) return
+        const loggedIn = status?.logged_in === true
+        const displayName = typeof status?.display_name === 'string' ? status.display_name.trim() : ''
+        const username = typeof status?.username === 'string' ? status.username.trim() : ''
+        const name = loggedIn ? displayName || username || null : null
+        const avatarUri = loggedIn ? await readOmnimuxAvatar() : null
+        if (!disposed) setState({ loggedIn, name, avatarUri })
+      }
+      refreshRef.current = refresh
+      void refresh(false)
+      const api = omnimuxAuthGlobal()
+      const unsubscribe = typeof api?.subscribe === 'function' ? api.subscribe(() => { void refresh(false) }) : undefined
+      const onFocus = () => { void refresh(true) }
+      window.addEventListener('focus', onFocus)
+      return () => {
+        disposed = true
+        refreshRef.current = null
+        window.removeEventListener('focus', onFocus)
+        if (typeof unsubscribe === 'function') unsubscribe()
+      }
+    }, [])
+    return { ...state, refresh: verify => { void refreshRef.current?.(verify) } }
   }
 }
 
@@ -248,6 +297,47 @@ function patchPackage(name, edit, entry = () => 'lib/client.js') {
 
 patchPackage('dsh-client-ui-settings-account', ({ once, replaceFunction, append }) => {
   const body = onboarding.toString().slice(onboarding.toString().indexOf('{') + 1, -1)
+  const accountBody = omnimuxAccountControls.toString().slice(omnimuxAccountControls.toString().indexOf('{') + 1, -1)
+  once('function AccountMenu(', `${accountBody}\nfunction AccountMenu(`)
+  once('const account=useAccount(state=>state);const colorScheme=', `const account=useAccount(state=>state);
+    const omnimux=useOmnimuxAccount();
+    react.useEffect(() => {
+      if (account.loginVisible && !account.onboarding && beginOmnimuxSignIn()) showLogin(false);
+    }, [account.loginVisible, account.onboarding, showLogin]);
+    const colorScheme=`)
+  once('"data-signed-out":!signedIn,', '"data-signed-out":!(signedIn||omnimux.loggedIn),')
+  once('onClick:()=>{setOpen(value=>!value)},children:[signedIn?', `onClick:()=>{setOpen(value=>!value)},children:[
+    omnimux.loggedIn ? react_jsx_runtime.jsx('span', {
+      className: AccountMenu_module_css_default.avatar,
+      'data-avatar-status': omnimux.avatarUri === null ? 'loading' : 'ready',
+      children: omnimux.avatarUri === null
+        ? react_jsx_runtime.jsx(_deepseek_ai_dsh_client_ui_primitives_client.IconEllipsisOutlineMedium, { size: 14 })
+        : react_jsx_runtime.jsx('img', { src: omnimux.avatarUri, alt: '', referrerPolicy: 'no-referrer', style: OMNIMUX_AVATAR_STYLE }),
+    }) : signedIn?`)
+  once('className:AccountMenu_module_css_default.label,children:signedIn?label:t(`more`)',
+    'className:AccountMenu_module_css_default.label,children:omnimux.loggedIn?(omnimux.name??t(`signedIn`)):signedIn?label:t(`more`)')
+  once('...signedIn?[{id:`signout`,label:t(`signOut`)',
+    '...omnimux.loggedIn?[{id:`omnimux-signout`,label:t(`signOut`),icon:react_jsx_runtime.jsx(LogoutIcon,{})}]:signedIn?[{id:`signout`,label:t(`signOut`)')
+  once(':[{id:`signin`,label:t(`signIn`)', ':[{id:`omnimux-signin`,label:t(`signIn`)')
+  once('}else if(id===`signin`)beginSignIn();else requestSignOut()},[beginSignIn,contactUs,openSettings,requestSignOut])',
+    `} else if (id === 'omnimux-signin') {
+      setOpen(false);
+      if (!beginOmnimuxSignIn()) beginSignIn();
+    } else if (id === 'omnimux-signout') {
+      setOpen(false);
+      void signOutOmnimux().then(done => { if (done) omnimux.refresh(true); else requestSignOut(); });
+    } else requestSignOut();
+  }, [beginSignIn, contactUs, omnimux.refresh, openSettings, requestSignOut])`)
+  once('account.loginVisible&&!account.onboarding&&', 'account.loginVisible&&!account.onboarding&&typeof omnimuxAuthGlobal()?.ensureLogin!==`function`&&')
+  once('if(!account.view||account.view.status===`credential-stored`)return null;', `const omnimuxGate = omnimuxAuthGlobal();
+    const omnimuxOwned = typeof omnimuxGate?.ensureLogin === 'function';
+    react.useEffect(() => {
+      if (!omnimuxOwned) return;
+      showLogin(false);
+      void omnimuxGate.ensureLogin({ kind: 'explicit', reason: 'model-sign-in' }).catch(() => undefined);
+      complete();
+    }, [omnimuxOwned]);
+    if (omnimuxOwned || !account.view || account.view.status === 'credential-stored') return null;`)
   once('function DesktopOnboardingEntry(', `${body}\nfunction OfficialDesktopOnboardingEntry(`)
   once('className:OnboardingSurface_module_css_default.onboardingOverlay,',
     'className:OnboardingSurface_module_css_default.onboardingOverlay,"data-desktop-onboarding-surface":"",')
@@ -257,7 +347,7 @@ patchPackage('dsh-client-ui-settings-account', ({ once, replaceFunction, append 
   replaceFunction('readOnboardingApiKeyPresence', readOnboardingApiKeyPresence.toString())
   once('operations.hooks.account,readOnboardingApiKeyPresence,', 'operations.hooks.account,()=>readOnboardingApiKeyPresence(ctx),')
   append('lib/types/client/index.d.ts', `import type { ReactNode as DesktopNode } from 'react';
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
     'onboarding.desktop.before': { kind: 'single'; scope: 'root'; owner: {
       accountStatus: 'loading' | 'error' | 'signed-out' | 'credential-stored';
@@ -267,6 +357,12 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
       renderLoading(): DesktopNode;
       renderNext(): DesktopNode;
     } };
+    'onboarding.desktop.runtime': { kind: 'single'; scope: 'root'; owner: {
+      accountStatus: 'loading' | 'error' | 'signed-out' | 'credential-stored';
+      openLogin(): void;
+      renderSurface(children: DesktopNode): DesktopNode;
+      renderNavigation(options: { busy: boolean; onBack?: (() => void) | undefined; onSkip(): void }): DesktopNode;
+    } };
   }
 }`)
 })
@@ -274,11 +370,11 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 patchPackage('dsh-client-ui-plugin-manager', ({ once, append }) => {
   once('function SubjectCard(', `${localizeInstalledDialog.toString()}\nfunction SubjectCard(`)
   once('title:confirmed?.title??subject.name??subject.spec', 'title:subject.displayTitle??confirmed?.title??subject.name??subject.spec')
-  once('install:state.install,t,onClose:props.closeInstall', 'install:localizeInstalledDialog(state.install,state.packages,resolveText),t,onClose:props.closeInstall')
+  once('install:state.install,t,Portal,onClose:props.closeInstall', 'install:localizeInstalledDialog(state.install,state.packages,resolveText),t,Portal,onClose:props.closeInstall')
   once('const SLOTS=[', 'const SLOTS=[`plugins.group`,`plugins.bundle.hidden`,`plugins.bundle.listed`,`plugins.item.hidden`,')
   once('let ledger={items:[],', 'let ledger={items:[],groups:[],hiddenBundles:new Set,listedBundles:new Set,hiddenItems:new Set,')
   // A Desktop group names its member bundles, in page order, through the face its registration injects.
-  once('bundles:keysOf(`plugins.bundle.config`)', 'groups:ctx.slots.entries(`plugins.group`).map(entry=>({id:entry.options.id??``,label:(0,_deepseek_ai_dsh_client_ui_slots.resolveSlotLabel)(entry.options.label)??``,bundles:[...entry.inject?.().bundles??[]]})),hiddenBundles:keysOf(`plugins.bundle.hidden`),listedBundles:keysOf(`plugins.bundle.listed`),hiddenItems:keysOf(`plugins.item.hidden`),bundles:keysOf(`plugins.bundle.config`)')
+  once('bundles:keysOf(`plugins.bundle.config`)', 'groups:ctx.slots.entries(`plugins.group`).map(entry=>({id:entry.options.id??``,label:(0,_deepseek_ai_dsh_client_ui_slots_client.resolveSlotLabel)(entry.options.label)??``,bundles:[...entry.inject?.().bundles??[]]})),hiddenBundles:keysOf(`plugins.bundle.hidden`),listedBundles:keysOf(`plugins.bundle.listed`),hiddenItems:keysOf(`plugins.item.hidden`),bundles:keysOf(`plugins.bundle.config`)')
   once('const listed=state.packages.filter(pkg=>!HIDDEN_BUNDLES', 'const available=state.packages.filter(pkg=>!HIDDEN_BUNDLES')
   once('&&(pkg.installed||pkg.official||pkg.error!==void 0)', '&&(pkg.installed||pkg.official||(pkg.availability===`installation`&&ledger.listedBundles.has(pkg.name))||pkg.error!==void 0)')
   once('const mine=listed.filter', 'const desktopGroupBundles=new Set(ledger.groups.flatMap(group=>group.bundles));const listed=available.filter(pkg=>!ledger.hiddenBundles.has(pkg.name));const mine=listed.filter')
@@ -287,7 +383,7 @@ patchPackage('dsh-client-ui-plugin-manager', ({ once, append }) => {
   once('?listed.find(pkg=>pkg.name===view.name)', '?available.find(pkg=>pkg.name===view.name)')
   once('const more=ordered;', 'const more=ordered;const desktopGroups=ledger.groups.map(group=>({...group,packages:group.bundles.flatMap(name=>listed.filter(pkg=>pkg.name===name))})).filter(group=>group.packages.length>0);const openGroup=view.group===void 0?void 0:desktopGroups.find(group=>group.id===view.group);')
   // The main list shows a group like the official experimental group: its title, More, and the members the profile enabled.
-  once('return(0,react_jsx_runtime.jsxs)(`section`,{className:PluginManagerPage_module_css_default.page,', 'const renderDesktopGroup=group=>{const cards=group.packages.filter(pkg=>pkg.enabled).map(packageCard);return(0,react_jsx_runtime.jsxs)(`section`,{className:PluginManagerPage_module_css_default.group,"data-plugin-scope":`global`,"data-plugin-group":`desktop-${group.id}`,children:[(0,react_jsx_runtime.jsxs)(`div`,{className:PluginManagerPage_module_css_default.groupHead,children:[(0,react_jsx_runtime.jsx)(`h3`,{className:PluginManagerPage_module_css_default.groupTitle,children:group.label}),(0,react_jsx_runtime.jsxs)(_deepseek_ai_dsh_client_ui_primitives.Button,{size:`sm`,className:PluginManagerPage_module_css_default.groupMore,onClick:()=>{setView({kind:`more`,group:group.id})},children:[t(`moreAction`),(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronRightOutlineRegular,{size:14,"aria-hidden":`true`})]})]}),cards.length>0?(0,react_jsx_runtime.jsx)(`ul`,{className:PluginManagerPage_module_css_default.cards,children:cards}):null]},`desktop-group:${group.id}`)};return(0,react_jsx_runtime.jsxs)(`section`,{className:PluginManagerPage_module_css_default.page,')
+  once('return(0,react_jsx_runtime.jsxs)(`section`,{className:PluginManagerPage_module_css_default.page,', 'const renderDesktopGroup=group=>{const cards=group.packages.filter(pkg=>pkg.enabled).map(packageCard);return(0,react_jsx_runtime.jsxs)(`section`,{className:PluginManagerPage_module_css_default.group,"data-plugin-scope":`global`,"data-plugin-group":`desktop-${group.id}`,children:[(0,react_jsx_runtime.jsxs)(`div`,{className:PluginManagerPage_module_css_default.groupHead,children:[(0,react_jsx_runtime.jsx)(`h3`,{className:PluginManagerPage_module_css_default.groupTitle,children:group.label}),(0,react_jsx_runtime.jsxs)(_deepseek_ai_dsh_client_ui_primitives_client.Button,{size:`sm`,className:PluginManagerPage_module_css_default.groupMore,onClick:()=>{setView({kind:`more`,group:group.id})},children:[t(`moreAction`),(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.IconChevronRightOutlineRegular,{size:14,"aria-hidden":`true`})]})]}),cards.length>0?(0,react_jsx_runtime.jsx)(`ul`,{className:PluginManagerPage_module_css_default.cards,children:cards}):null]},`desktop-group:${group.id}`)};return(0,react_jsx_runtime.jsxs)(`section`,{className:PluginManagerPage_module_css_default.page,')
   once('renderGroup(`basic`,t(`basicTitle`),basicCards)', 'desktopGroups.map(renderDesktopGroup),renderGroup(`basic`,t(`basicTitle`),basicCards)')
   // A group's More page is the official one with the group's title, its notice and its members.
   once('children:t(`moreTitle`)', 'children:openGroup!==void 0?openGroup.label:t(`moreTitle`)')
@@ -305,8 +401,8 @@ patchPackage('dsh-client-ui-plugin-manager', ({ once, append }) => {
   if (OFFICIAL_OAR_SUBAGENTS !== undefined) once('const EXPERIMENTAL_BUNDLES=new Set([', `const EXPERIMENTAL_BUNDLES=new Set([\`${OFFICIAL_OAR_SUBAGENTS.bundle}\`,`)
   once('const basicCards=ledger.items.map(', 'const basicCards=ledger.items.filter(item=>!ledger.hiddenItems.has(item.id)).map(')
   once(
-    'pkg.installed||pkg.removable?(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button,{variant:`outline`,size:`sm`,className:PluginManagerPage_module_css_default.danger,',
-    '(pkg.installed&&pkg.availability!==`installation`)||pkg.removable?(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button,{variant:`outline`,size:`sm`,className:PluginManagerPage_module_css_default.danger,',
+    'pkg.installed||pkg.removable?(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button,{variant:`outline`,size:`sm`,className:PluginManagerPage_module_css_default.danger,',
+    '(pkg.installed&&pkg.availability!==`installation`)||pkg.removable?(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button,{variant:`outline`,size:`sm`,className:PluginManagerPage_module_css_default.danger,',
   )
   once('children:{"plugins.add.actions":', 'children:{"plugins.overview":{kind:"list",scope:"root"},"plugins.group":{kind:"list",scope:"root"},"plugins.bundle.hidden":{kind:"keyed",scope:"root"},"plugins.bundle.listed":{kind:"keyed",scope:"root"},"plugins.item.hidden":{kind:"keyed",scope:"root"},"plugins.add.actions":')
   once('installedCards&&!loaded?', `onInstalled&&showsMainList&&loaded?renderSlot('plugins.overview', {
@@ -327,7 +423,7 @@ patchPackage('dsh-client-ui-plugin-manager', ({ once, append }) => {
   once('const[headerRef]=(0,react.useState)(props.createHeaderRef);', 'const[headerRef]=(0,react.useState)(props.createHeaderRef);const[desktopScroll]=(0,react.useState)(desktopScrollMemory);')
   once('const installedPanel=', 'const desktopScrollView=showsMoreList?[`more:${view.group??``}`,1]:showsMainList?[`list:${tab}`,0]:openRow!==void 0?[`row:${view.name}:${view.rowId}`,3]:openPkg!==void 0?[`package:${view.name}`,2]:[`item:${view.id}`,2];(0,react.useLayoutEffect)(()=>{desktopScroll.view(...desktopScrollView)},desktopScrollView);const installedPanel=')
   once('"data-plugin-body":true,', '"data-plugin-body":true,ref:desktopScroll.ref,')
-  append('lib/types/client/slot-contract.d.ts', `declare module '@deepseek-ai/dsh-client-ui-slots' {
+  append('lib/types/client/slot-contract.d.ts', `declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
     'plugins.overview': { kind: 'list'; scope: 'root'; owner: {
       onOpenBundle(name: string): void;
@@ -348,12 +444,19 @@ patchPackage('dsh-client-ui-sidebar', ({ once }) => {
   once('createSnapshotStore)({unpinned:NO_PANELS})', 'createSnapshotStore)({unpinned:NO_PANELS},desktopPanelPinsPersistence())')
 })
 
-// The official connector plugins the release publishes without listing them install on demand like the official
-// subagents, and leave a Profile updated to another release as those do.
+// Desktop's existing Beta section installs connectors through Plugin Manager.
+// Reuse the official connector metadata, ordered as Desktop already presents it.
 if (OFFICIAL_CONNECTORS !== undefined) {
   patchPackage('dsh-official-bundles', ({ once }) => {
-    const entries = OFFICIAL_CONNECTORS.map(name => JSON.stringify(connectorCatalogEntry(name), null, '\t')).join(', ')
-    once('}];\n//#endregion\nexport {', `}];\n// DSH Desktop offers the official connector plugins this release publishes without listing them.\nOFFICIAL_ON_DEMAND_CATALOG.push(${entries});\nON_DEMAND_BUNDLES.push(${OFFICIAL_CONNECTORS.map(name => JSON.stringify(name)).join(', ')});\n//#endregion\nexport {`)
+    once('export { CONNECTOR_BUNDLES,', `for (const name of ${JSON.stringify(OFFICIAL_CONNECTORS)}) {
+  const entry = OFFICIAL_CONNECTOR_CATALOG.find(candidate => candidate.packageName === name);
+  if (!CONNECTOR_BUNDLES.includes(name) || entry === undefined || ON_DEMAND_BUNDLES.includes(name)) {
+    throw new Error(\`Unexpected catalog entry for Desktop connector \${name}\`);
+  }
+  OFFICIAL_ON_DEMAND_CATALOG.push(entry);
+  ON_DEMAND_BUNDLES.push(name);
+}
+export { CONNECTOR_BUNDLES,`)
   }, () => 'lib/index.js')
 }
 
@@ -392,10 +495,20 @@ patchPackage('dsh-sandbox-windows-acl', ({ once, cwd }) => {
   once('const api = await win32();', 'await ensureConsoleHost();\n\tconst api = await win32();')
 }, () => 'lib/runner.js')
 
-// These master fixes remain necessary in rc.2; upstream has not absorbed them. Each edit only inserts lines.
+// Re-expose only the AppImage executable directory after bwrap masks /tmp, preserving the upstream mount order.
 patchPackage('dsh-sandbox-local', ({ once }) => {
-  once('import { join } from "node:path";', 'import { join } from "node:path";\nimport { dirname } from "node:path";')
-  once('args.push("--tmpfs", "/tmp");', 'args.push("--tmpfs", "/tmp");\n\t\t// Preserve the read-only AppImage runner mount beneath the masked /tmp.\n\t\tconst executableDir = dirname(process.execPath);\n\t\tif (executableDir.startsWith("/tmp/")) args.push("--ro-bind", executableDir, executableDir);')
+  once('import { join } from "node:path";', 'import { dirname, join } from "node:path";')
+  once('var LocalSandboxProvider = class extends SandboxProvider {', `function withAppImageRunnerMount(args) {
+  const maskIndex = args.indexOf("--tmpfs");
+  const executableDir = dirname(process.execPath);
+  if (maskIndex >= 0 && args[maskIndex + 1] === "/tmp" && executableDir.startsWith("/tmp/")) {
+    args.splice(maskIndex + 2, 0, "--ro-bind", executableDir, executableDir);
+  }
+  return args;
+}
+var LocalSandboxProvider = class extends SandboxProvider {`)
+  once('...bwrapProfileArgs(policy),', '...withAppImageRunnerMount(bwrapProfileArgs(policy)),')
+  once('return bwrapRunnerArgv(policy);', 'return withAppImageRunnerMount(bwrapRunnerArgv(policy));')
   // A removed private temp is recreated rather than handed out again; the upstream line becomes the else branch.
   once('const existing = this.tempCapabilities.get(key);\n\t\tif (existing !== void 0) return existing;',
     'const existing = this.tempCapabilities.get(key);\n\t\tif (existing !== void 0 && !existsSync(existing.dir)) {\n\t\t\tthis.tempCapabilities.delete(key);\n\t\t\tthis.ctx.logger.warn(`sandbox-local: windows-acl private temp ${existing.dir} was removed; creating a new one`);\n\t\t\ttry { existing.grant.dispose(); } catch (error) { this.ctx.logger.warn(error); }\n\t\t} else\n\t\tif (existing !== void 0) return existing;')

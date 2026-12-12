@@ -1,3 +1,4 @@
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import assert from 'node:assert/strict'
 import { dirname } from 'node:path'
 import test from 'node:test'
@@ -9,6 +10,7 @@ import fixture from './mock/dashboard-fixture.json' with { type: 'json' }
 import { FILTER_DEBOUNCE_MS } from './defaults.js'
 
 const bundle = build({
+  plugins: [dshPrimitivesForTest()],
   stdin: {
     contents: `import React from 'react'
       import { createRoot } from 'react-dom/client'

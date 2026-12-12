@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
@@ -14,7 +15,6 @@ const application = String.raw`
 import React, { useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
-import { Simulate } from 'react-dom/test-utils'
 import { ProviderConfigPanel } from './ProviderConfigPanel.jsx'
 import { ScenarioSelection } from './ScenarioSelection.jsx'
 import { ModelsSettingsCard } from './ModelsSettingsCard.jsx'
@@ -181,7 +181,10 @@ function field(label) {
 function edit(label, value) {
   const input = field(label)
   if (input.disabled) throw new Error('disabled field: ' + label)
-  flushSync(() => Simulate.change(input, { target: { value } }))
+  flushSync(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
 }
 function click(label) {
   const button = Array.from(document.querySelectorAll('button')).find((item) => item.textContent === label)
@@ -405,6 +408,7 @@ setTimeout(() => {
 
 async function probe(caseName) {
   const bundle = await build({
+    plugins: [dshPrimitivesForTest()],
     absWorkingDir: here,
     stdin: { contents: `const caseName = ${JSON.stringify(caseName)};\n${application}`, resolveDir: here, loader: 'jsx' },
     alias: { 'dsh-ui-kit': resolve(repo, 'packages/dsh-ui-kit/src/index.ts') },

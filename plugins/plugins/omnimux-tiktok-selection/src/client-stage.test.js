@@ -5,6 +5,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { JSDOM } from 'jsdom'
+import { dshPrimitivesForTest } from '../../../scripts/test-fixtures/dsh-primitives.mjs'
 import { en, NS, zh } from './client/locales.js'
 import { STYLES, STYLES_ID } from './client/styles.js'
 
@@ -26,6 +27,7 @@ const builtTestBundle = await build({
   globalName: '__ttselTestApi',
   platform: 'browser',
   plugins: [
+    dshPrimitivesForTest(),
     {
       name: 'empty-css-modules',
       setup(pluginBuild) {

@@ -175,7 +175,7 @@ hub 错误（`OmnimuxError`，带 `code`）映射为节点执行错误，格式 
 │      └ WorkflowStage（React 18 chrome）          │
 │           └ CanvasBridge ── DOM 容器 + plain props│
 ├ ────────────────── React 边界（硬规则）──────────┤
-┌ canvas island（自带 React 19.2.8，懒加载）──────┐
+┌ canvas island（自带 React 19.3.1，懒加载）──────┐
 │ React Flow 画布 + MaterialNode(memo) + canvasStore│
 │ 执行控制条 + useExecutionController(SSE) + 徽标  │
 │ 连接校验链（Gxgen 移植） + --wb-* 主题变量层      │

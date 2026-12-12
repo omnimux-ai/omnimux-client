@@ -1,7 +1,7 @@
 /** Non-intrusive sidebar update pill, post-update notice, and mandatory update blocking overlay. */
 import { useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import { Button, useModalLayer } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, useModalLayer } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { DesktopCommand, DesktopState } from '../desktop-contract.ts'
 import { OMNIMUX_DOWNLOAD_URL } from '../product-identity.ts'
 import { manualUpdate, releaseNotesUrl, updateAction, updateLabel, type NextUpdateState } from '../update-state.ts'

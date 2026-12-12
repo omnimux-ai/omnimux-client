@@ -396,7 +396,7 @@ superseded_by: null
 | 检索自有、群聊与团队长期记忆或读取指定主题与索引 | 记忆面板 / `GET /omnimux/bots/memory` | `omnimux_bot_recall` | L2 | `Implemented` | 否 |
 | 将本地 CLI 智能体的待审批操作桥接至用户审批弹窗并回传允许或拒绝决议 | 审批卡片 / 本地 CLI MCP 审批桥 | `omnimux_bot_approve_cli_action` | L1 | `Implemented` | 是 (按动作一次性审批) |
 
-工具入参除 `omnimux_bot_start_task`（`title`、`brief`）外，涵盖 M1 团队配置、M3 多 Bot 群聊、M4 长期记忆与 M6 本地 CLI 审批桥四阶段全量工具（共 28 项，均声明 `output: { schema, render }`）。主对话、群聊与本地 CLI 工具由宿主页签作用域与 `when` 门控联合限制，成员隐私开关与引擎切换仅允许用户经 HTTP 修改，群聊删除必须提供 `confirm: true`。[Bot 插件说明](../../plugins/omnimux-bots/README.md)
+工具入参除 `omnimux_bot_start_task`（`title`、`brief`）外，涵盖 M1 团队配置、M3 多 Bot 群聊、M4 长期记忆与 M6 本地 CLI 审批桥四阶段全量工具（共 28 项，均声明 `output: { schema, render }`）。DSH 0.3 通过 `ctx.tools.include` 提供按会话动态筛选的工具源，`get` 与 `getAll` 按当前角色和会话范围判断主对话、群聊与本地 CLI 工具的可见性。缺少作用域时不提供 Bot 工具，执行时再次校验权限，成员隐私开关与引擎切换仅允许用户经 HTTP 修改，群聊删除必须提供 `confirm: true`。[Bot 插件说明](../../plugins/omnimux-bots/README.md)
 
 ---
 

@@ -29,7 +29,7 @@ function launch(storage: Storage | undefined): Pins {
   if (storage !== undefined) vi.stubGlobal('localStorage', storage)
   const modules: Record<string, unknown> = {
     '@deepseek-ai/dsh-client-store': { createSnapshotStore },
-    '@deepseek-ai/dsh-client-ui-slots': { resolveSlotLabel: (label: unknown) => label },
+    '@deepseek-ai/dsh-client-ui-slots/client': { resolveSlotLabel: (label: unknown) => label },
   }
   let plugin: { apply: (ctx: unknown) => void }
   const source = readFileSync(createRequire(import.meta.url).resolve('@deepseek-ai/dsh-client-ui-sidebar/client'), 'utf8')

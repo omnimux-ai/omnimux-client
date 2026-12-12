@@ -58,7 +58,6 @@ export interface GoldenElectronSession {
 
 const DESKTOP_NEXT_DIR = resolve(import.meta.dirname, '../..')
 const REPO_ROOT = resolve(DESKTOP_NEXT_DIR, '../..')
-const LAST_HOME_RECORD = join(DESKTOP_NEXT_DIR, '.desktop-next', 'home', 'desktop-next-last-home.json')
 const LOCATION_OVERRIDE_RECORD = join(DESKTOP_NEXT_DIR, '.desktop-next', 'home', 'desktop-next-location.json')
 
 function resolveElectronExecutable(): string {
@@ -402,7 +401,11 @@ export async function launchGoldenElectron(
   const historicalUpgrade = options.profileMode === 'historical-upgrade'
   if (historicalUpgrade) assertHistoricalProfile(sandbox, 'before')
 
-  rmSync(LAST_HOME_RECORD, { force: true })
+  // The location record belongs to this sandbox, including across a restart.
+  // Never remove another Desktop instance's last-home marker in the checkout.
+  if (env.DSH_DESKTOP_NEXT_LOCATION_ROOT !== join(sandbox.rootDir, 'location-root')) {
+    throw new Error('Golden Electron must use its isolated data directory location')
+  }
 
   const launchArgs = [
     mainEntry,
@@ -651,7 +654,6 @@ export async function launchGoldenElectron(
       }
     }
 
-    rmSync(LAST_HOME_RECORD, { force: true })
 
     const leftover = await waitForProcessesToExit(trackedPids, sandbox.rootDir, 5_000)
     if (leftover.length > 0) {
@@ -707,7 +709,6 @@ export async function launchGoldenElectron(
       // Expected after SIGKILL.
     }
 
-    rmSync(LAST_HOME_RECORD, { force: true })
     const leftover = await waitForProcessesToExit(trackedPids, sandbox.rootDir, 8_000)
     if (leftover.length > 0) {
       throw new Error(`Orphan Electron/Host process(es) survived SIGKILL: ${leftover.join(', ')}`)

@@ -20,9 +20,8 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 /**
  * Single source of truth for the optional sidebar support package (Issue #3766).
  *
- * The sidebar ships from the shipping shell fork's preset build, so this repository only records
- * the identity it must agree with: version, upstream revision, and the shipped build it was
- * verified against. Nothing here may fall back to a dev-machine path.
+ * Both the desktop build and the private task installer use this identity for the
+ * pinned, patched sidebar.
  */
 export function readSidebarSupportIdentity() {
   try {
@@ -283,6 +282,26 @@ export function taskPackagePayload(root) {
   return files;
 }
 
+/** Resolve the patched package from the candidate desktop installation. */
+export function resolveTaskSidebarPackage(root, identity = readSidebarSupportIdentity()) {
+  const appRoot = join(fs.realpathSync(root), 'app');
+  const desktopRoot = join(appRoot, 'dsh-desktop-next');
+  const moduleRoots = [join(desktopRoot, 'node_modules'), join(appRoot, 'node_modules')];
+  const manifestPath = moduleRoots.map(directory => join(directory, identity.name, 'package.json'))
+    .find(path => fs.existsSync(path));
+  if (manifestPath === undefined) fail('INSTALL_SUPPORT_REQUIRED');
+  const actual = dirname(fs.realpathSync(manifestPath));
+  if (!moduleRoots.some(directory => inside(directory, actual))) fail('INSTALL_DEPENDENCY_UNSAFE');
+  assertSidebarSupportIdentity(json(join(actual, 'package.json')), identity);
+  if (!fs.existsSync(join(actual, 'omnimux-build.json'))) fail('INSTALL_SUPPORT_REQUIRED');
+  const build = json(join(actual, 'omnimux-build.json'));
+  if (build.package !== identity.name || build.version !== identity.version || build.commit !== identity.commit
+    || build.lockfileSha256 !== identity.upstreamLockSha256 || build.packageManager !== identity.packageManager) {
+    fail('INSTALL_SUPPORT_REQUIRED');
+  }
+  return { source: actual, moduleRoots };
+}
+
 /** Build a production-only local graph from verified archives and repository-installed libraries.
  * No peer is acquired: official host peers are supplied by the packaged runtime resolver.
  */
@@ -290,8 +309,10 @@ export function preparePrivateTaskPackages({ preparation, root, repository, priv
   const records = new Map(), byName = new Map(preparation.packages.map(item => [item.name, item]));
   const graphRoot = join(privateRoot, 'task-packages');
   fs.mkdirSync(graphRoot, { recursive: true, mode: 0o700 });
+  const sidebar = ['omnimux-assets', 'omnimux-workflow'].some(name => byName.has(name))
+    ? resolveTaskSidebarPackage(root) : null;
   const admitted = source => inside(join(root, 'node_modules'), source) || inside(join(repository, 'node_modules'), source)
-    || inside(preparation.preparationPath, source);
+    || inside(preparation.preparationPath, source) || (sidebar?.moduleRoots.some(directory => inside(directory, source)) ?? false);
   function dependency(source, name) {
     if (byName.has(name)) return { source: byName.get(name).extractedRoot, resolveRoot: join(preparation.stageRoot, byName.get(name).sourcePath), archive: byName.get(name) };
     let directory = source;
@@ -366,28 +387,22 @@ export function preparePrivateTaskPackages({ preparation, root, repository, priv
     return record;
   }
   const targets = preparation.packages.map(item => visit({ source: item.extractedRoot, resolveRoot: join(preparation.stageRoot, item.sourcePath), archive: item }));
-  const support = [];
-  // The packaged host does not ship the optional sidebar seam; first-party workbench plugins
-  // (assets, workflow) register their tabs through ctx.inject(['betterSidebar']), so the
-  // reviewed support package must be installed whenever any of them is part of the task graph.
-  // The accepted identity comes from scripts/sidebar-support-identity.json, never a literal here.
-  if (['omnimux-assets', 'omnimux-workflow'].some(name => byName.has(name))) {
-    const source = join(root, 'plugins/omnimux-studio/node_modules/dsh-better-sidebar');
-    if (!fs.existsSync(join(source, 'package.json'))) fail('INSTALL_SUPPORT_REQUIRED');
-    const actual = fs.realpathSync(source), manifest = json(join(actual, 'package.json'));
-    assertSidebarSupportIdentity(manifest);
-    support.push(visit({ source: actual, resolveRoot: actual }));
-  }
+  // The isolated web profile mounts the sidebar seam when a workbench plugin needs it.
+  const support = sidebar === null ? [] : [visit({ source: sidebar.source, resolveRoot: sidebar.source })];
   const peerSupport = [];
   // The packaged host supplies React but has no Node react-dom package. This one
   // admitted pure-library support is copied locally; it is never a plugin bundle.
-  const needsReactDOM = [...records.values()].some(parent => typeof parent.peers['react-dom'] === 'string'
+  const needsReactDOM = [...records.values()].filter(parent => typeof parent.peers['react-dom'] === 'string'
     && ![...records.values()].some(item => item.name === 'react-dom' && matchesTaskPeerVersion(item.version, parent.peers['react-dom'])));
-  if (needsReactDOM) {
-    const source = join(root, 'node_modules/react-dom');
+  if (needsReactDOM.length > 0) {
+    const workspace = fs.existsSync(join(root, 'plugins', 'package.json')) ? join(root, 'plugins') : root;
+    if (!fs.existsSync(join(workspace, 'package.json'))) fail('INSTALL_PEER_SUPPORT_REQUIRED');
+    const expected = json(join(workspace, 'package.json')).devDependencies?.['react-dom'];
+    const source = join(workspace, 'node_modules', 'react-dom');
     if (!fs.existsSync(join(source, 'package.json'))) fail('INSTALL_PEER_SUPPORT_REQUIRED');
     const actual = fs.realpathSync(source), manifest = json(join(actual, 'package.json'));
-    if (manifest.name !== 'react-dom' || manifest.version !== '18.3.1') fail('INSTALL_PEER_SUPPORT_REQUIRED');
+    if (!semver.valid(expected) || manifest.name !== 'react-dom' || manifest.version !== expected
+      || needsReactDOM.some(parent => !matchesTaskPeerVersion(expected, parent.peers['react-dom']))) fail('INSTALL_PEER_SUPPORT_REQUIRED');
     peerSupport.push(visit({ source: actual, resolveRoot: actual }));
   }
   return { targets, support, peerSupport, records: [...records.values()] };

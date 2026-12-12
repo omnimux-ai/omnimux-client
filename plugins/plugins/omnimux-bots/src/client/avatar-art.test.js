@@ -2,9 +2,11 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import * as esbuild from 'esbuild'
+import { JSDOM } from 'jsdom'
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import {
   AVATAR_ACCESSORIES,
   AVATAR_EYES,
@@ -28,12 +30,17 @@ async function loadModule() {
     platform: 'node',
     jsx: 'automatic',
     loader: { '.css': 'empty', '.woff': 'empty', '.woff2': 'empty', '.ttf': 'empty' },
+    plugins: [dshPrimitivesForTest()],
     external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/server'],
     nodePaths: [join(here, '../../../..', 'node_modules'), join(here, '../../node_modules')],
     logLevel: 'silent',
   })
   const mod = { exports: {} }
-  new Function('require', 'module', 'exports', result.outputFiles[0].text)(require, mod, mod.exports)
+  const { window } = new JSDOM('<!doctype html>')
+  after(() => window.close())
+  new Function('require', 'module', 'exports', 'window', 'document', result.outputFiles[0].text)(
+    require, mod, mod.exports, window, window.document,
+  )
   return mod.exports
 }
 

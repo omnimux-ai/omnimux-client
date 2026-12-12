@@ -372,12 +372,12 @@ export interface PreparePayloadOptions {
 }
 
 /**
- * Strip unused-feature packages omitted from the packaged `node_modules` out of the packaged root
+ * Strip unused-feature packages omitted from the packaged `node_modules` out of an installation
  * manifest (`dependencies`, `optionalDependencies`, and `dsh.optionalBundles`). Leaving an excluded
  * official optional bundle such as `@deepseek-ai/dsh-experimental-voice-input-bundle` in
  * `app.asar/package.json` makes `@deepseek-ai/dsh-plugin-manager` treat it as installation-shipped,
  * fail to read its missing manifest, and surface a broken "Not installed / Problem" card in Plugins.
- * @param manifest - Parsed source application manifest.
+ * @param manifest - Parsed application or embedded CLI manifest.
  * @returns A pruned manifest when any entry matched the unused-feature table, else undefined.
  */
 function stripUnusedFeatureManifestDeclarations(manifest: Record<string, unknown>): Record<string, unknown> | undefined {
@@ -455,7 +455,15 @@ export async function preparePayload(options: PreparePayloadOptions): Promise<De
   writeFileSync(join(dirname(output), SKIPPED_FEATURES_FILE), `${JSON.stringify({ target, skipped }, undefined, 2)}\n`)
   const modules = join(output, 'node_modules')
   packagingStepSync('payload:copy-dependencies', () => {
-    for (const pkg of closure) copyPackage(pkg, modules, target)
+    for (const pkg of closure) {
+      copyPackage(pkg, modules, target)
+      if (pkg.name !== '@deepseek-ai/dsh') continue
+      // The embedded CLI can also serve as the installation anchor for bundle discovery.
+      const path = join(modules, ...pkg.destination.split('/'), 'package.json')
+      const source = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+      const pruned = stripUnusedFeatureManifestDeclarations(source)
+      if (pruned !== undefined) writeFileSync(path, `${JSON.stringify(pruned, undefined, 2)}\n`)
+    }
   })
   const hub = closure.find(pkg => pkg.destination === 'omnimux')
   if (hub !== undefined) {

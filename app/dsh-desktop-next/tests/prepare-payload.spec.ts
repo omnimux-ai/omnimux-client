@@ -12,6 +12,7 @@ import beforeBuild from '../scripts/before-build.ts'
 import { nextPackagingTarget, PAYLOAD_DIR, payloadDir, verifyNextPayload } from '../scripts/packaged-payload.ts'
 import { collectProductionClosure, collectProductionClosureReport, preparePayload, publishedEntries, publishedTree, SKIPPED_FEATURES_FILE } from '../scripts/prepare-payload.ts'
 import { DESKTOP_RUNTIME_FILE, physicalPayload, readDesktopRuntime, verifyPayload } from '../src/runtime-tree.ts'
+import { WITHHELD_OFFICIAL_BUNDLES } from '../src/upstream-family-labels.ts'
 import { completeApplication, FIXTURE_RELEASE, writeApplication, writePackage } from './runtime-fixture.ts'
 
 const roots: string[] = []
@@ -358,6 +359,36 @@ it('prunes only incompatible optional packages and their exclusive dependencies 
   manifest.dependencies['required-native-user'] = '*'
   writeFileSync(join(desktop, 'package.json'), JSON.stringify(manifest))
   expect(() => collectProductionClosure(desktop, release)).toThrow(/windows-arm64 required by required-native-user cannot be packaged/u)
+})
+
+it('excludes withheld optional bundles that the embedded CLI requires in development', async () => {
+  const { root, desktop } = workspace()
+  const modules = join(desktop, 'node_modules')
+  const cli = '@deepseek-ai/dsh'
+  const runtimeDependency = '@deepseek-ai/dsh-base'
+  const dependencies = Object.fromEntries([runtimeDependency, ...WITHHELD_OFFICIAL_BUNDLES].map(name => [name, '*']))
+  const source = join(modules, cli, 'package.json')
+  const original = JSON.stringify({
+    ...JSON.parse(readFileSync(source, 'utf8')),
+    dependencies,
+    dsh: { optionalBundles: WITHHELD_OFFICIAL_BUNDLES },
+  })
+  writeFileSync(source, original)
+  for (const name of WITHHELD_OFFICIAL_BUNDLES) writePackage(modules, name)
+
+  const { packages, skipped } = collectProductionClosureReport(desktop, target)
+  for (const name of WITHHELD_OFFICIAL_BUNDLES) {
+    expect(packages.some(pkg => pkg.name === name), name).toBe(false)
+    expect(skipped).toContainEqual({ name, requiredBy: [cli], reason: 'Optional feature is outside this Desktop release' })
+  }
+
+  const output = join(root, 'payload')
+  await preparePayload({ desktopRoot: desktop, output, target, electronVersion: '44.0.0' })
+  const packaged = JSON.parse(readFileSync(join(output, 'node_modules', cli, 'package.json'), 'utf8'))
+  expect(packaged.dependencies).toEqual({ [runtimeDependency]: '*' })
+  expect(packaged.dsh.optionalBundles).toEqual([])
+  expect(readFileSync(source, 'utf8')).toEqual(original)
+  expect(() => verifyNextPayload(physicalPayload(output))).not.toThrow()
 })
 
 it('skips a required unused-feature package, records why, and still seals a resolvable payload', async () => {

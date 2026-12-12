@@ -1,4 +1,5 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { registerBotTool } from './tool-admission.js'
 import { BOTS_ROOM_EVENT } from '../protocol.js'
 import {
   archiveGoal,
@@ -608,7 +609,7 @@ export function createGroupGoalsService(ctx, {
 
   const definitions = entries.map(e => e.def)
   const disposers = typeof ctx.tools?.register === 'function'
-    ? entries.map(e => ctx.tools.register(e.def, { when: e.when }))
+    ? entries.map(e => registerBotTool(ctx.tools, e.def, e.when))
     : []
 
   return {

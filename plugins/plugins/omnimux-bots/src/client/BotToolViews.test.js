@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import * as esbuild from 'esbuild'
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import { JSDOM } from 'jsdom'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -35,7 +36,7 @@ async function loadBotToolViews() {
     platform: 'browser',
     jsx: 'automatic',
     loader: { '.css': 'empty', '.woff': 'empty', '.woff2': 'empty', '.ttf': 'empty' },
-    plugins: [katexCssStub],
+    plugins: [dshPrimitivesForTest(), katexCssStub],
     external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/server', 'react-dom/client'],
     nodePaths: [join(here, '../../../../..', 'node_modules'), join(here, '../../../..', 'node_modules'), join(here, '../../node_modules')],
     logLevel: 'silent',

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { basename } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { registerBotTool } from './tool-admission.js'
 import { MAX_EXTRA_DIRS } from '../protocol.js'
 import { parseReplies } from '../vendor/group-replies.js'
 import { mentionSpans } from '../vendor/mentions.js'
@@ -2326,7 +2327,7 @@ export function createGroupsService(ctx, {
   const disposers = []
   if (typeof ctx.tools?.register === 'function') {
     for (const entry of toolEntries) {
-      const off = ctx.tools.register(entry.def, { when: entry.when })
+      const off = registerBotTool(ctx.tools, entry.def, entry.when)
       if (typeof off === 'function') disposers.push(off)
     }
   }

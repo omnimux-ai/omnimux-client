@@ -1,6 +1,6 @@
 /** Plugin cards and the source attribution rows the market views share. */
 
-import { IconCordisPluginOutlineRegular, IconRightUpOutlineRegular, Pill } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconCordisPluginOutlineRegular, IconRightUpOutlineRegular, Pill } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { MarketSourceView } from '../../api-types.js'
 import { marketMediaAssetUrl } from '../../media/ref.js'
 import {

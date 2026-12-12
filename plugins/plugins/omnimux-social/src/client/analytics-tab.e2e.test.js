@@ -215,6 +215,10 @@ describe('Analytics HTTP routes, social_analytics tool & 5-tab <SocialStage /> i
       dom.window.requestAnimationFrame = (fn) => setTimeout(() => fn(Date.now()), 0)
       dom.window.cancelAnimationFrame = (id) => clearTimeout(id)
       dom.window.IS_REACT_ACT_ENVIRONMENT = true
+      dom.window.MessageChannel = class {
+        port1 = { onmessage: null }
+        port2 = { postMessage: () => setImmediate(() => this.port1.onmessage?.()) }
+      }
       dom.window.fetch = async (url) => {
         const target = String(url)
         let payload = { ok: true }
@@ -240,20 +244,18 @@ describe('Analytics HTTP routes, social_analytics tool & 5-tab <SocialStage /> i
       const mount = dom.window.document.getElementById('mount')
       const root = ReactDOMClient.createRoot(mount)
 
-      React.act(() => {
+      await React.act(async () => {
         root.render(React.createElement(SocialStage, { t: (k) => dictZh[k] || k, visible: true }))
       })
-      await new Promise((r) => setTimeout(r, 40))
 
       const tabs = [...mount.querySelectorAll('[role="tab"]')]
       assert.equal(tabs.length, 5)
       const analyticsTabBtn = tabs.find((btn) => btn.textContent.includes(dictZh.tabAnalytics))
       assert.ok(analyticsTabBtn, 'Analytics tab must be present in SocialStage')
 
-      React.act(() => {
+      await React.act(async () => {
         analyticsTabBtn.click()
       })
-      await new Promise((r) => setTimeout(r, 40))
 
       const text = mount.textContent || ''
       assert.equal(text.includes('Local Capture Demo'), true, 'Top post row must render from unwrapped dashboard')

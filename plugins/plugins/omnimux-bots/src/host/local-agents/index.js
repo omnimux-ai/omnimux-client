@@ -8,7 +8,8 @@ import { existsSync, realpathSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool, projectToolSchema } from '@deepseek-ai/dsh-tools'
+import { registerBotTool } from '../tool-admission.js'
 import { splitRef } from '../context-runtime.js'
 import { BotError } from '../state.js'
 import { createLocalAgentAdapter } from './adapter.js'
@@ -221,11 +222,11 @@ export function installLocalAgents(rt, opts = {}) {
   function toolsForSession(sessionId, admittedTools) {
     if (Array.isArray(admittedTools)) return admittedTools
     const agent = ctx?.agents?.get?.(sessionId)
-    if (agent && typeof ctx?.tools?.schemas === 'function') {
+    if (agent && typeof ctx?.tools?.getAll === 'function') {
       try {
-        return ctx.tools.schemas(agent)
+        return ctx.tools.getAll(agent).map(definition => projectToolSchema(definition, false))
       } catch (err) {
-        debug('ctx.tools.schemas failed', err)
+        debug('Could not read tool schemas for the Bot session', err)
         return []
       }
     }
@@ -773,9 +774,8 @@ export function installLocalAgents(rt, opts = {}) {
   })
 
   const unregisterTool = typeof ctx?.tools?.register === 'function'
-    ? ctx.tools.register(approveActionTool, {
-        when: ({ agent }) => isLocalAgentSession(agent?.id ?? agent?.session?.id),
-      })
+    ? registerBotTool(ctx.tools, approveActionTool, ({ agent }) =>
+        isLocalAgentSession(agent?.id ?? agent?.session?.id))
     : () => {}
 
   async function localAgentAsk(target, systemOrOpts, promptArg, tagArg) {

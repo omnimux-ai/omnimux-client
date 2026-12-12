@@ -4,6 +4,12 @@ This log records upstream synchronization decisions between OmniMux (`app/`) and
 
 ---
 
+## 2026-12-12 — [#845](https://github.com/omnimux-ai/omnimux-client/issues/845) DSH 0.3.0-alpha.1
+
+- Pin the official tag at `741a7ae1a55f760398cf93ae3fd9dbd97cb07e90` and use all 446 artifacts from its official DSH build. Before packing, normalize the Inspector’s generated CSS region comments to upstream-relative module names, leaving executable code unchanged. Preserve per-file historical references for Desktop sources that differ from the new checkout.
+- Adapt the existing shell to React 19.3.1, SessionData, SessionStore and the native tool registry. Keep the OmniMux release tiers, identity and updater. Review local deltas against the packed bytes, including skill discovery and layout.
+- Build Better Sidebar 0.34.0-alpha.4 with the local patch, pin dshmarket 1.88.0 and stage the AA bridge from `c331148fa022776c21f89ee3368240889a2a8d87`. Preserve local channel policy and profile recovery. See the [acceptance matrix](../../../specs/dsh-030-alpha1.spec.md).
+
 ## 2026-11-29 — Issue #478 Kernel Upgrade to DSH 0.2.3-alpha.2 + dsh-desktop master (52519017a0)
 
 - **Decision (`auto-merge` / `template-resolve` / `user-confirm`)**: Adopted Route A — pinned `app/deepseek-harness` submodule to `dsh-v0.2.3-alpha.2` (`4b399c39a6d1479cd84ca591b4d7c88e24d38a96`) and merged upstream `anywhere-labs/dsh-desktop` `master` (`52519017a0a202aa16c9f618d8d6839b3c2c5653`), upgrading Electron to `44.11.5`, Node engine to `^24.22.3` (`24.22.3` in workflows), `dshmarket` to `1.80.0` (with upstream patch), and `@agents-anywhere/dsh-bridge-next` to `2.2.0-desktop.c3c9f17b0bdd4.r1dfd55f5`.

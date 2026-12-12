@@ -80,7 +80,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y xvfb xdg-user-dirs
+          sudo apt-get install -y xvfb xdg-user-dirs ffmpeg
           sudo env "PATH=$PATH" ./app/dsh-desktop-next/node_modules/.bin/playwright install-deps chromium
 
       - name: Build desktop application
