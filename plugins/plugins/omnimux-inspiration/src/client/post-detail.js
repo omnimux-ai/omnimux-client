@@ -1,4 +1,4 @@
-import { analysisInputFingerprint, analysisMediaItems, sourceFingerprint } from '../analysis-input.js'
+import { analysisInputFingerprint, analysisMediaItems, hasRenderableLegacyAnalysis, sourceFingerprint } from '../analysis-input.js'
 import { confirmCreationDraftBasis, reconcileCreationDraft, resolveCreationAnalysis } from '../creation-draft.js'
 import { getCanonicalItemKey, isSameSocialContent, normalizeUrl } from '../url-normalizer.js'
 import { hostMediaSrc, pickVideoSrc } from './api.js'
@@ -12,7 +12,7 @@ export function getPostBody(item) {
 export function getPostMedia(item) {
   // Filesystem paths are not browser media addresses. A legacy player must have
   // a persisted URL; only an actual image record may use its saved cover.
-  const hasUrls = item?.media_items?.length || item?.media_urls?.length
+  const hasUrls = item?.media_items?.length || item?.media_urls?.length || item?.media_keys?.length
   const imageRecord = ['image', 'photo', 'gallery'].includes(item?.type)
     || ['photo', 'gallery'].includes(item?.content_shape) || item?.media_kind === 'image'
   if (!hasUrls && !imageRecord) return []
@@ -45,6 +45,17 @@ export function decideAnalysisPollOutcome(response) {
   return { action: hasRunningAnalysis(item) ? 'pending' : 'settled', item }
 }
 
+function resolveLegacyAnalysis(item) {
+  if (hasRenderableLegacyAnalysis(item?.deconstruction)) return item.deconstruction
+  if (hasRenderableLegacyAnalysis(item?.analysis)) return item.analysis
+  return null
+}
+
+/** Whether an inspiration carries renderable built-in cloud or legacy analysis. */
+export function hasLegacyAnalysis(item) {
+  return Boolean(resolveLegacyAnalysis(item))
+}
+
 /** Return only results whose complete saved inputs still match this post. */
 export function getTargetAnalysis(item, target = { scope: 'post' }) {
   const key = analysisTargetKey(target)
@@ -54,10 +65,21 @@ export function getTargetAnalysis(item, target = { scope: 'post' }) {
     if (entry.input_fingerprint !== fingerprint) return { ...entry, status: 'stale', error: '原帖或素材已更新，请重新分析', result: null }
     return entry
   }
+  const legacy = resolveLegacyAnalysis(item)
+  if (!legacy) return null
   const firstVideo = analysisMediaItems(item).findIndex((media) => media?.type === 'video')
-  const legacy = item?.deconstruction || item?.analysis
-  if (target.scope === 'media' && target.media_index === firstVideo && legacy) {
-    return { scope: 'media', media_index: firstVideo, status: 'legacy', source: 'legacy_unknown', model: '', result: typeof legacy === 'object' ? legacy : { markdown: legacy }, error: null }
+  const result = typeof legacy === 'object' ? legacy : { markdown: legacy }
+  const fromCloudCatalog = (typeof legacy === 'object' && legacy?.source === 'cloud_catalog')
+    || (item?.is_local === false && !hasRenderableLegacyAnalysis(item?.deconstruction))
+  const source = fromCloudCatalog ? 'cloud_catalog' : 'legacy_unknown'
+  if (firstVideo >= 0) {
+    if (target.scope === 'media' && target.media_index === firstVideo) {
+      return { scope: 'media', media_index: firstVideo, status: 'legacy', source, model: '', result, error: null }
+    }
+    return null
+  }
+  if (target.scope === 'post') {
+    return { scope: 'post', status: 'legacy', source, model: '', result, error: null }
   }
   return null
 }

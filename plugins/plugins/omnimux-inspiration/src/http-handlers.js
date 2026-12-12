@@ -15,7 +15,7 @@ import {
   runHeadlessVideoDeconstruct,
 } from './scoped-analysis.js'
 export { handleCancelAnalysis } from './scoped-analysis.js'
-import { analysisMediaItems } from './analysis-input.js'
+import { analysisMediaItems, hasRenderableLegacyAnalysis } from './analysis-input.js'
 import { EXPORT_KIND, exportMediaFile, resolveDownloadsDir } from './media-export.js'
 import {
   IMPORT_STAGES,
@@ -2243,8 +2243,17 @@ async function localizeFromCloudCatalog(args) {
     const analysis = await maybeAnalyze(scopedArgs, media, meta)
     if (args.signal?.aborted) throw createAbortError()
 
+    const persistedAnalysis = (!analysis.deconstruction && hasRenderableLegacyAnalysis(item.analysis))
+      ? {
+          ...analysis,
+          deconstruction: typeof item.analysis === 'object'
+            ? { ...item.analysis, source: 'cloud_catalog' }
+            : item.analysis,
+        }
+      : analysis
+
     await reportStage(scopedArgs, IMPORT_STAGES.PERSISTING)
-    const record = await persistImportedRecord(scopedArgs, buildImportRecord(scopedArgs, meta, media, analysis))
+    const record = await persistImportedRecord(scopedArgs, buildImportRecord(scopedArgs, meta, media, persistedAnalysis))
     if (hasMedia) return { status: 200, body: { data: record } }
     return {
       status: 200,

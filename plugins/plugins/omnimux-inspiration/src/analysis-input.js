@@ -25,6 +25,65 @@ function legacyImageUrl(value) {
   return `/omnimux/inspiration/media/${value.replace(/^\/+/, '')}`
 }
 
+const IMAGE_MEDIA_EXT_RE = /\.(?:jpe?g|png|gif|webp|avif|bmp|svg|heic|heif)(?:[?#].*)?$/i
+
+/** Normalize cloud catalog video media_keys while rejecting image assets and unsafe paths. */
+export function normalizeLegacyVideoKeyUrl(value) {
+  if (typeof value !== 'string') return ''
+  const trimmed = value.trim()
+  if (
+    !trimmed
+    || /[\u0000-\u001f\u007f\\]/.test(trimmed)
+    || trimmed.includes('..')
+    || /(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i.test(trimmed)
+  ) {
+    return ''
+  }
+  if (IMAGE_MEDIA_EXT_RE.test(trimmed)) return ''
+  if (/^[a-z][a-z\d+.-]*:/i.test(trimmed)) return /^https?:\/\//i.test(trimmed) ? trimmed : ''
+  if (trimmed.startsWith('/omnimux/inspiration/local/media/') || trimmed.startsWith('/omnimux/inspiration/media/')) {
+    return trimmed
+  }
+  if (trimmed.startsWith('/api/inspiration/v1/media/')) {
+    return `/omnimux/inspiration/media/${trimmed.slice('/api/inspiration/v1/media/'.length)}`
+  }
+  if (trimmed.startsWith('/')) return ''
+  return `/omnimux/inspiration/media/${trimmed}`
+}
+
+/** Whether a legacy `deconstruction` or cloud `analysis` payload carries renderable breakdown content. */
+export function hasRenderableLegacyAnalysis(value) {
+  if (typeof value === 'string') return value.trim().length > 0
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const textFields = [
+    value.summary,
+    value.hook_highlight,
+    value.hook,
+    value['3s_hook'],
+    value.target_goal,
+    value.goal,
+    value.narrative_strategy,
+    value.narrative,
+    value.visual_breakdown,
+    value.breakdown,
+    value.content_breakdown,
+    value.replication_action,
+    value.replication_guide,
+    value.markdown,
+    value.raw_markdown,
+  ]
+  if (textFields.some((entry) => typeof entry === 'string' && entry.trim().length > 0)) return true
+  if (Array.isArray(value.sections) && value.sections.some((row) => (
+    row && typeof row === 'object'
+    && [row.title, row.analysis, row.quote].some((s) => typeof s === 'string' && s.trim().length > 0)
+  ))) return true
+  if (Array.isArray(value.shots) && value.shots.length > 0) return true
+  if (Array.isArray(value.segments) && value.segments.some((row) => (
+    row && typeof row === 'object' && typeof row.text === 'string' && row.text.trim().length > 0
+  ))) return true
+  return false
+}
+
 /** Typed posts keep original indexes; legacy rows follow their photo or video shape. */
 export function analysisMediaItems(item) {
   if (Array.isArray(item?.media_items) && item.media_items.length) return item.media_items
@@ -46,6 +105,10 @@ export function analysisMediaItems(item) {
   const videos = urls.filter((url) => typeof url === 'string' && (/^https?:\/\//i.test(url)
     || url.startsWith('/omnimux/inspiration/local/media/') || url.startsWith('/omnimux/inspiration/media/')))
   if (videos.length) return videos.map((url) => ({ type: 'video', url }))
+  const videoKeys = Array.isArray(item?.media_keys)
+    ? item.media_keys.map(normalizeLegacyVideoKeyUrl).filter(Boolean)
+    : []
+  if (videoKeys.length) return [...new Set(videoKeys)].map((url) => ({ type: 'video', url }))
   if (item?.local_paths?.video) {
     const name = String(item.local_paths.video).split(/[\\/]/).pop()
     return [{ type: 'video', url: `/omnimux/inspiration/local/media/videos/${name}` }]

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Badge, Button, CopyButton, Drawer, IconButton, InputField, Tabs, createPortalSafe } from 'dsh-ui-kit'
 import { ArrowRight, Check, ChevronLeft, ChevronRight, ExternalLink, FileText, Film, Minus, Plus, RotateCcw, Sparkles, X, ZoomIn } from 'lucide-react'
-import { getPostBody, getPostMedia, analysisTargetKey, getTargetAnalysis, getBodyTranslation, analysisDirections, hasRunningAnalysis, decideAnalysisPollOutcome, detectPostVariant, headlessStageLocaleKey, matchHeadlessSkillEvent, samePostIdentity, stablePostKey, isTargetMediaCompatible, assessPromotionDraft } from './post-detail.js'
+import { getPostBody, getPostMedia, analysisTargetKey, getTargetAnalysis, hasLegacyAnalysis, getBodyTranslation, analysisDirections, hasRunningAnalysis, decideAnalysisPollOutcome, detectPostVariant, headlessStageLocaleKey, matchHeadlessSkillEvent, samePostIdentity, stablePostKey, isTargetMediaCompatible, assessPromotionDraft } from './post-detail.js'
 import { getInspirationPreviewData, parseDocAnalysis, renderPlainBreakdownText, scriptCopyText, deconstructionCopyText } from './inspiration-preview-data.js'
 import { triggerAnalyzeInspiration, cancelAnalyzeInspiration, getAnalysisService, confirmOfficialAnalysisService, translateInspiration, saveCreationDraft, prepareCreationReferences, ensureLocalInspiration, getLocalInspiration, pickCoverSrc, resolveTikTokEmbedUrl } from './api.js'
 import { createImportPoller } from './import-poller.js'
@@ -89,8 +89,9 @@ export function InspirationPostDetail({ item, t, onItemUpdated, onReplicate, rep
   const [translationError, setTranslationError] = useState('')
   const [target, setTarget] = useState(() => {
     const video = media.find(asset => asset.type === 'video')
-    return /** @type {AnalysisTarget} */ (video && (item.deconstruction || item.analysis) && !item.analysis_results?.post ? { scope: 'media', media_index: video.index } : { scope: 'post' })
+    return /** @type {AnalysisTarget} */ (video && hasLegacyAnalysis(item) && !item.analysis_results?.post ? { scope: 'media', media_index: video.index } : { scope: 'post' })
   })
+  const hadVideoRef = useRef(media.some(asset => asset.type === 'video'))
   const [directions, setDirections] = useState(() => analysisDirections())
   const [runningKey, setRunningKey] = useState('')
   const [cancellingKey, setCancellingKey] = useState('')
@@ -156,7 +157,8 @@ export function InspirationPostDetail({ item, t, onItemUpdated, onReplicate, rep
   const analyzing = runningKey === key || item.analysis_results?.[key]?.status === 'running'
   const selectedResult = record?.result || null
   const configuring = !selectedResult || configureKey === key
-  const historicalResult = record?.status === 'legacy' || record?.source === 'legacy_unknown'
+  const cloudCatalogResult = record?.source === 'cloud_catalog'
+  const historicalResult = !cloudCatalogResult && (record?.status === 'legacy' || record?.source === 'legacy_unknown')
   const bodyTranslation = getBodyTranslation(item)?.text || ''
   const displayedBody = translated && bodyTranslation ? bodyTranslation : body
   const selected = draft.references || []
@@ -300,7 +302,16 @@ export function InspirationPostDetail({ item, t, onItemUpdated, onReplicate, rep
   useEffect(() => {
     setFailedMedia({}); setFailedImages({}); setDimensions({})
     setImage(current => current && media.some(asset => asset.id === current.id && asset.url === current.url) ? current : null)
-    setTarget(current => current.scope === 'media' && !media.some(asset => asset.index === current.media_index) ? { scope: 'post' } : current)
+    const firstVideo = media.find(asset => asset.type === 'video')
+    const hadVideo = hadVideoRef.current
+    hadVideoRef.current = Boolean(firstVideo)
+    setTarget(current => {
+      if (current.scope === 'media' && !media.some(asset => asset.index === current.media_index)) return { scope: 'post' }
+      if (!hadVideo && firstVideo && current.scope === 'post' && hasLegacyAnalysis(currentItemRef.current) && !currentItemRef.current?.analysis_results?.post) {
+        return { scope: 'media', media_index: firstVideo.index }
+      }
+      return current
+    })
   }, [mediaIdentity])
   useEffect(() => {
     mountedRef.current = true
@@ -681,6 +692,8 @@ export function InspirationPostDetail({ item, t, onItemUpdated, onReplicate, rep
     </div>{translationError && <p role="alert" className="omnimux-inspiration-error-text">{translationError}</p>}
   </article> : null
 
+  const embedUrl = !media.length ? resolveTikTokEmbedUrl(item.analysis?.embed_player_url || item.analysis?.tiktok_video_id || item.source_url) : null
+
   const mediaNode = <>
     {isImageCarousel ? <PostMediaCarousel
       assets={media}
@@ -705,9 +718,9 @@ export function InspirationPostDetail({ item, t, onItemUpdated, onReplicate, rep
       {failedMedia[asset.id] && <p className="omnimux-inspiration-player-notice" role="alert">{t('modal.video.unplayable')}</p>}
       <div className="omnimux-post-asset-footer"><div><strong>{asset.label}</strong><p className="omnimux-post-asset-specs">{dimensions[asset.index]?.width > 0 ? <span>{`${dimensions[asset.index].width} × ${dimensions[asset.index].height}`}</span> : null}{asset.type === 'video' && dimensions[asset.index]?.duration > 0 ? <span>{`${Math.round(dimensions[asset.index].duration)} ${copy('seconds')}`}</span> : null}</p></div><div className="omnimux-post-actions"><Button variant="ghost" size="sm" leadingIcon={<Sparkles size={14} />} onClick={() => chooseTarget({ scope: 'media', media_index: asset.index })}>{copy(asset.type === 'video' ? 'analyzeVideo' : 'analyzeImage')}</Button><ReferenceButton disabled={saving} selected={hasReference({ kind: 'media', media_index: asset.index })} onClick={() => toggleReference({ kind: 'media', media_index: asset.index })} t={t} /></div></div>
     </article>)}
-    {!media.length && resolveTikTokEmbedUrl(item.source_url) && <iframe className="omnimux-post-embed" src={resolveTikTokEmbedUrl(item.source_url)} title={preview.title} allowFullScreen />}
-    {!media.length && !body && pickCoverSrc(item) && <img className="omnimux-post-orphan-cover" src={pickCoverSrc(item)} alt={copy('videoCover')} />}
-    {!body && !media.length && <p className="omnimux-inspiration-modal-empty">{copy('noOriginal')}</p>}
+    {!media.length && embedUrl && <iframe className="omnimux-post-embed" src={embedUrl} title={preview.title} allowFullScreen />}
+    {!media.length && !embedUrl && (!body || variant === 'video') && pickCoverSrc(item) && <img className="omnimux-post-orphan-cover" src={pickCoverSrc(item)} alt={copy('videoCover')} />}
+    {!body && !media.length && !embedUrl && <p className="omnimux-inspiration-modal-empty">{copy('noOriginal')}</p>}
   </>
 
   const ColumnsContainer = isSidebar ? 'div' : 'main'
@@ -760,7 +773,7 @@ export function InspirationPostDetail({ item, t, onItemUpdated, onReplicate, rep
           {analyzing && <div role="status" className="omnimux-post-live-stage" data-stage={liveStage?.stage || 'running'}><span className="omnimux-post-live-dot" aria-hidden="true" /><span>{stageText}</span></div>}
           {record?.status === 'partial' && <p className="omnimux-post-warning" role="status">{copy('partial')}</p>}
           {selectedResult && <div className="omnimux-post-result" data-analysis-scope={key}>
-            <div className="omnimux-post-section-heading omnimux-inspiration-deconstruct-heading"><span className="omnimux-post-meta"><span>{historicalResult ? copy('historical') : copy('modelResult')}</span>{!historicalResult && record?.model ? <span className="omnimux-post-model-tag">{record.model}</span> : null}</span><CopyButton text={deconstructionCopyText(getInspirationPreviewData({ analysis: selectedResult })) || selectedResult.summary || ''} label={t('modal.deconstruction.copy')} size="sm" variant="ghost" /></div>
+            <div className="omnimux-post-section-heading omnimux-inspiration-deconstruct-heading"><span className="omnimux-post-meta"><span>{cloudCatalogResult ? copy('cloudCatalogResult') : historicalResult ? copy('historical') : copy('modelResult')}</span>{!cloudCatalogResult && !historicalResult && record?.model ? <span className="omnimux-post-model-tag">{record.model}</span> : null}</span><CopyButton text={deconstructionCopyText(getInspirationPreviewData({ analysis: selectedResult })) || selectedResult.summary || ''} label={t('modal.deconstruction.copy')} size="sm" variant="ghost" /></div>
             <AnalysisResult result={selectedResult} t={t} onSeek={seconds => seek(seconds)} />
             {record?.status === 'done' && record?.source === 'live' && <ReferenceButton disabled={saving} t={t} selected={hasReference({ kind: 'analysis', ...target })} onClick={() => toggleReference({ kind: 'analysis', ...target, input_fingerprint: record.input_fingerprint, result_snapshot: record.result })} />}
           </div>}
