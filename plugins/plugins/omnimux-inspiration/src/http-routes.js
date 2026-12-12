@@ -874,6 +874,7 @@ export function createLocalInspirationDispatcher(deps) {
     // the developer's own machine.
     downloadsDir: deps.downloadsDir,
     runFfmpeg: deps.runFfmpeg,
+    ffmpegResolver: deps.ffmpegResolver,
     // Also undefined in production, where `maybeAnalyze` calls the real analyzer.
     // The analyzer degrades to a local breakdown instead of reporting failure, so
     // its failure branch is unreachable from a test through any other seam — an

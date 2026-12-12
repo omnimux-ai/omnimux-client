@@ -687,6 +687,7 @@ export function createClipTools({
   autoIndexer,
   mediaFfmpeg,
   getAttachments,
+  getFfmpegResolver,
 }) {
   const recipeStore = createDefaultRecipeStore({ getAssetLibrary })
   const notesStore = mediaNotes ?? createMediaNotesStore({ paths: store.paths })
@@ -704,6 +705,7 @@ export function createClipTools({
     getMediaResolver,
     getAssetLibrary,
     getWorkflowClip,
+    getFfmpegResolver,
   }))
   const snapshotsWithAttachments = new WeakMap()
   function withAttachments(value) {
@@ -767,6 +769,7 @@ export function createClipTools({
     getMediaResolver,
     getAssetLibrary,
     getMotionService,
+    getFfmpegResolver,
     mediaTransfers,
     ...(autoIndexer ? { onMediaImported: (job) => autoIndexer.enqueue(job) } : {}),
   })
@@ -1462,7 +1465,11 @@ export function createClipTools({
           toSec: args.toSec,
         })
         if (reframe || loudness) {
-          const usable = mediaFfmpeg?.bin ?? await resolveFfmpegBinAsync({ signal: exec?.signal, runChild: mediaFfmpeg?.runChild })
+          const usable = mediaFfmpeg?.bin ?? await resolveFfmpegBinAsync({
+            signal: exec?.signal,
+            runChild: mediaFfmpeg?.runChild,
+            ffmpegResolver: mediaFfmpeg?.ffmpegResolver ?? getFfmpegResolver?.(),
+          })
           if (!usable || usable.missing) {
             throw new ClipDomainError('export-ffmpeg-missing', 'FFmpeg and FFprobe are required for export reframing and loudness normalization.')
           }

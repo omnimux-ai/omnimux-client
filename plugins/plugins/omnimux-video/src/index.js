@@ -1,7 +1,7 @@
 import { parseVideoConfig, Config } from './config.js'
 import { VideoError } from './errors.js'
 import { sanitizeLosslessJson } from './lossless-json.js'
-import { resolveBinAsync, killAll } from './engine/ffmpeg.js'
+import { resolveBinAsync, inspectEnvFfmpegPath, readEnvFfmpegPath, normalizeConfiguredPath, killAll } from './engine/ffmpeg.js'
 import { createSemaphore } from './engine/queue.js'
 import { executeVideoProcess } from './engine/job.js'
 import { SLUGS } from './engine/video.js'
@@ -75,14 +75,18 @@ const REVERSE_DESCRIPTION =
  * Probe FFmpeg on first execution and share the asynchronous probe among callers.
  * Retry on a later request if the binaries were missing.
  * @param {ReturnType<typeof parseVideoConfig>} videoConfig
+ * @param {{ getFfmpegResolver?: () => any, explicitFfmpegPath?: string }} [options]
  */
-export function createVideoProcessApi(videoConfig) {
+export function createVideoProcessApi(videoConfig, options = {}) {
   let bin
+  let lastConfiguredPath
   let probeInFlight = null
   let disposed = false
   const unloadController = new AbortController()
   const procs = new Set()
   const acquire = createSemaphore(videoConfig.video.maxConcurrent)
+  const getFfmpegResolver = options.getFfmpegResolver
+  const explicitFfmpegPath = typeof options.explicitFfmpegPath === 'string' ? options.explicitFfmpegPath.trim() : ''
 
   const raceWithSignals = (promise, reqSignal) => {
     const signals = [unloadController.signal, reqSignal].filter(Boolean)
@@ -164,29 +168,55 @@ export function createVideoProcessApi(videoConfig) {
       if (disposed || req?.signal?.aborted) {
         throw new VideoError('video-canceled', disposed ? 'omnimux-video plugin unloaded' : 'video process canceled')
       }
-      if (!bin || bin.missing) {
-        if (!probeInFlight) {
-          const currentProbe = resolveBinAsync({
-            ...videoConfig.video,
-            procs,
-            signal: unloadController.signal,
-          })
-            .then((next) => {
-              if (!disposed && !unloadController.signal.aborted) {
-                bin = next
-              }
-              return next
-            })
-            .finally(() => {
-              if (probeInFlight === currentProbe) {
-                probeInFlight = null
-              }
-            })
-          probeInFlight = currentProbe
-        }
-        await raceWithSignals(probeInFlight, req?.signal)
+      const resolver = typeof getFfmpegResolver === 'function' ? getFfmpegResolver() : undefined
+      let resolvedBin
+      if (resolver && typeof resolver.resolveAsync === 'function') {
+        resolvedBin = await resolver.resolveAsync({
+          ...(explicitFfmpegPath ? { ffmpegPath: explicitFfmpegPath } : {}),
+          procs,
+          signal: unloadController.signal,
+        })
         if (disposed || req?.signal?.aborted) {
           throw new VideoError('video-canceled', disposed ? 'omnimux-video plugin unloaded' : 'video process canceled')
+        }
+        bin = resolvedBin
+      } else {
+        const rawExplicit = explicitFfmpegPath
+        const cleanExplicit = normalizeConfiguredPath(rawExplicit)
+        const inspectedEnv = inspectEnvFfmpegPath()
+        const invalidHigher = (rawExplicit && !cleanExplicit) || (!rawExplicit && inspectedEnv.present && !inspectedEnv.valid)
+        const currentConfiguredPath = invalidHigher
+          ? `__invalid__:${rawExplicit || inspectedEnv.envKey}`
+          : (cleanExplicit || readEnvFfmpegPath() || videoConfig.video.ffmpegPath || '')
+        if (!bin || bin.missing || lastConfiguredPath !== currentConfiguredPath) {
+          if (!probeInFlight || lastConfiguredPath !== currentConfiguredPath) {
+            const targetPath = currentConfiguredPath
+            const currentProbe = (invalidHigher
+              ? Promise.resolve({ ffmpeg: '', ffprobe: '', version: null, missing: true })
+              : resolveBinAsync({
+                ...videoConfig.video,
+                ffmpegPath: targetPath,
+                procs,
+                signal: unloadController.signal,
+              }))
+              .then((next) => {
+                if (!disposed && !unloadController.signal.aborted) {
+                  bin = next
+                  lastConfiguredPath = targetPath
+                }
+                return next
+              })
+              .finally(() => {
+                if (probeInFlight === currentProbe) {
+                  probeInFlight = null
+                }
+              })
+            probeInFlight = currentProbe
+          }
+          await raceWithSignals(probeInFlight, req?.signal)
+          if (disposed || req?.signal?.aborted) {
+            throw new VideoError('video-canceled', disposed ? 'omnimux-video plugin unloaded' : 'video process canceled')
+          }
         }
       }
       const linked = linkExecutionSignal(req?.signal)
@@ -229,7 +259,14 @@ export function createVideoProcessApi(videoConfig) {
  */
 export function apply(ctx, config = {}) {
   const videoConfig = parseVideoConfig(config)
-  const { processApi, dispose } = createVideoProcessApi(videoConfig)
+  const rawVideo = config && typeof config === 'object' && !Array.isArray(config) && config.video && typeof config.video === 'object'
+    ? config.video
+    : null
+  const explicitFfmpegPath = typeof rawVideo?.ffmpegPath === 'string' ? rawVideo.ffmpegPath.trim() : ''
+  const { processApi, dispose } = createVideoProcessApi(videoConfig, {
+    getFfmpegResolver: () => (typeof ctx.get === 'function' ? ctx.get('ffmpegResolver') : undefined),
+    explicitFfmpegPath,
+  })
   ctx.provide('videoProcess', processApi)
 
   // Unload: kill every tracked ffmpeg/ffprobe child and abort active probes.

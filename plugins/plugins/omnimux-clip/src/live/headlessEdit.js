@@ -16,6 +16,7 @@ import {
   validateDraftOption,
 } from '../timeline/shadowDraft.js'
 import { resolveWorkflowBinding } from './command-broker.js'
+import { resolveFfmpegBinAsync } from '../motion/ffmpegPipe.js'
 
 const execFileAsync = promisify(execFile)
 const REQUEST_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_:-]{0,127}$/
@@ -194,12 +195,14 @@ async function readHeadBytes(filePath, maxBytes = 1024 * 1024) {
   }
 }
 
-async function probeWithFfprobe(filePath, signal) {
+async function probeWithFfprobe(filePath, signal, ffmpegResolver) {
   try {
+    const resolved = await resolveFfmpegBinAsync({ signal, ffmpegResolver })
+    if (resolved.missing || !resolved.ffprobe) return null
     const { stdout } = await execFileAsync(
-      'ffprobe',
+      resolved.ffprobe,
       ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', filePath],
-      { timeout: 5000, signal, maxBuffer: 1024 * 1024 },
+      { timeout: 5000, signal, maxBuffer: 1024 * 1024, windowsHide: true },
     )
     const parsed = JSON.parse(stdout)
     const streams = Array.isArray(parsed?.streams) ? parsed.streams : []
@@ -227,7 +230,7 @@ async function probeWithFfprobe(filePath, signal) {
   }
 }
 
-async function probeLocalMediaMetadata({ filePath, mimeType, mediaType, signal }) {
+async function probeLocalMediaMetadata({ filePath, mimeType, mediaType, signal, ffmpegResolver }) {
   const base = {
     duration: 0,
     width: 0,
@@ -248,7 +251,7 @@ async function probeLocalMediaMetadata({ filePath, mimeType, mediaType, signal }
       ?? parseGifDimensions(head)
       ?? parseWebpDimensions(head)
     if (dims) return { ...base, ...dims }
-    const probed = await probeWithFfprobe(filePath, signal)
+    const probed = await probeWithFfprobe(filePath, signal, ffmpegResolver)
     return probed ? { ...base, width: probed.width, height: probed.height, codec: probed.codec } : base
   }
 
@@ -259,11 +262,11 @@ async function probeLocalMediaMetadata({ filePath, mimeType, mediaType, signal }
   if (mimeType === 'video/mp4' || mimeType === 'video/quicktime' || mimeType === 'audio/mp4') {
     const iso = parseIsoBmffDuration(head)
     if (iso && iso.duration > 0) {
-      const probed = await probeWithFfprobe(filePath, signal)
+      const probed = await probeWithFfprobe(filePath, signal, ffmpegResolver)
       return probed && probed.duration > 0 ? { ...base, ...probed } : { ...base, ...iso }
     }
   }
-  const probed = await probeWithFfprobe(filePath, signal)
+  const probed = await probeWithFfprobe(filePath, signal, ffmpegResolver)
   return probed ? { ...base, ...probed } : base
 }
 
@@ -419,6 +422,7 @@ export function createHeadlessEditRunner({
   getMediaResolver,
   getAssetLibrary,
   getMotionService,
+  getFfmpegResolver,
   mediaTransfers,
   onMediaImported,
   maxProbeBytes = MAX_RESOLVER_MATERIALIZE_BYTES,
@@ -491,7 +495,7 @@ export function createHeadlessEditRunner({
       }
       const vaultPath = vaultBlobPath(store.paths, persisted.sha256)
       const mediaType = inferMediaType(op.mediaType, persisted.mimeType)
-      const metadata = await probeLocalMediaMetadata({ filePath: vaultPath, mimeType: persisted.mimeType, mediaType, signal })
+      const metadata = await probeLocalMediaMetadata({ filePath: vaultPath, mimeType: persisted.mimeType, mediaType, signal, ffmpegResolver: getFfmpegResolver?.() })
       const derivedDuration = metadata.duration > 0 ? metadata.duration : explicitOperationDuration(op)
       return {
         sourceId: `vault:${persisted.sha256}`,
@@ -567,7 +571,7 @@ export function createHeadlessEditRunner({
     let metadata
     try {
       const mediaType = inferMediaType(op.mediaType, resolved.mimeType)
-      metadata = await probeLocalMediaMetadata({ filePath: probePath, mimeType: resolved.mimeType, mediaType, signal })
+      metadata = await probeLocalMediaMetadata({ filePath: probePath, mimeType: resolved.mimeType, mediaType, signal, ffmpegResolver: getFfmpegResolver?.() })
       const derivedDuration = metadata.duration > 0 ? metadata.duration : explicitOperationDuration(op)
       return {
         sourceId: resolved.sourceId,

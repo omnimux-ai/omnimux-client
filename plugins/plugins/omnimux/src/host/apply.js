@@ -68,6 +68,7 @@ import { mountDecisions } from '../decisions/mount.js'
 import { mountTweetWriter } from '../tweet-writer/mount.js'
 import { createNativeFilePicker } from './native-picker.js'
 import { createMediaResolver } from './media-resolver.js'
+import { createFfmpegResolver } from '../ffmpeg/resolver.js'
 import { mountRetiredPresetRedirect } from './retired-presets.js'
 import { reclaimLegacyManagedPluginSkills } from './legacy-skill-reclaim.js'
 
@@ -399,6 +400,15 @@ export function apply(ctx, config = {}) {
     readReferenceStorageConfig,
     credentials: ctx.get?.('credentials'),
   }
+  const nativeFilePicker = createNativeFilePicker()
+  const ffmpegResolver = createFfmpegResolver({
+    getSettings: () => readOmnimuxSettings() ?? null,
+    getHomeDir: () => homeDir,
+  })
+  httpDeps.getFfmpegResolver = () => ffmpegResolver
+  httpDeps.getNativeFilePicker = () => nativeFilePicker
+  httpDeps.readFfmpegConfig = () => readOmnimuxSettings()
+  ctx.provide?.('ffmpegResolver', ffmpegResolver)
   ctx.provide?.('composerAttachments', createProducedAttachmentService({
     getSessionQuery: () => httpDeps.sessionQuery ?? ctx.get?.('sessionQuery'),
     receiptRoot: join(homeDir, 'omnimux', 'composer-attachments', 'handoffs'),
@@ -565,6 +575,7 @@ export function apply(ctx, config = {}) {
   }
   if (registeredScope && typeof registeredScope.watch === 'function') {
     registeredScope.watch(() => {
+      ffmpegResolver.invalidate()
       ctx.emit?.('omnimux/model-catalog-updated')
       void syncComposerList(0)
     })
@@ -634,6 +645,7 @@ export function apply(ctx, config = {}) {
     })
     ctx.on('settings/document-updated', (ns) => {
       if (ns === 'omnimux' || ns === PI_AI_NAMESPACE) {
+        if (ns === 'omnimux') ffmpegResolver.invalidate()
         void refreshLiveLlmSnapshot()
         void syncComposerList(0)
       }
@@ -721,7 +733,7 @@ export function apply(ctx, config = {}) {
     ctx.provide('mediaInspect', createMediaInspector())
     // Shared macOS file/folder chooser: assets, products and workflow consume
     // this seam instead of shipping three copies of the JXA script.
-    ctx.provide('nativeFilePicker', createNativeFilePicker())
+    ctx.provide('nativeFilePicker', nativeFilePicker)
     // Federated cross-plugin media handle registry; domain plugins own bytes & ACLs.
     ctx.provide('mediaResolver', createMediaResolver())
   }
