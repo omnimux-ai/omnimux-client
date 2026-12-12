@@ -382,6 +382,7 @@ function schemaNodeSource(indent) {
     `${indent}  fn.step = () => fn;`,
     `${indent}  fn.role = () => fn;`,
     `${indent}  fn.hidden = () => fn;`,
+    `${indent}  fn.volatile = () => fn;`,
     `${indent}  return fn;`,
     `${indent}}`,
   ].join('\n');
