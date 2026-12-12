@@ -20,7 +20,7 @@ import { canonicalDir } from './scheduler.js'
 import { provisionSession, observe } from './sessions.js'
 import { BotError } from './state.js'
 import { ROOM_LOG_CACHE_MAX } from './ledger.js'
-import { recoverInvitation, roomTurnEvidence, wakeParkedRoomTurn } from './room-recovery.js'
+import { isExplicitRoomStop, recoverInvitation, roomTurnEvidence, wakeParkedRoomTurn } from './room-recovery.js'
 import { digest, invitationId, postReceipt, registerInvitations, roomPostKey } from './room-posts.js'
 
 export const MIN_GROUP_MEMBERS = 2
@@ -768,21 +768,23 @@ export function createGroupsService(ctx, {
         if (kind === 'user/message') {
           const src = event.data?.source
           if (src?.idempotencyKey === waiter.key || src?.rpcId === waiter.key) waiter.bound = true
-          else waiter.bound ??= false
           return
         }
-        // A pre-step rejection can close a claimed turn before user/message.
-        // Only accept negative endings for the exact claim in that case.
-        if (waiter.bound === false &&
-            !(kind === 'turn/end' && waiter.claimedTurn !== undefined && waiter.claimedTurn === event.data?.turn &&
-              ['blocked', 'error', 'aborted'].includes(event.data?.reason?.kind))) return
+        if (waiter.bound === false) {
+          // Only an explicit rejection or stop can settle a claim without user/message.
+          if (kind !== 'turn/end' || waiter.claimedTurn === undefined || waiter.claimedTurn !== event.data?.turn) return
+          if (!['blocked', 'error', 'aborted'].includes(event.data?.reason?.kind)) return waiter.hold()
+        }
         if (kind === 'assistant/message' || kind === 'text') {
           const rawContent = event.data?.message?.content ?? event.data?.message ?? event.text ?? event.content
           const chunk = typeof rawContent === 'string' ? rawContent : textOf(rawContent)
           if (chunk) waiter.chunks.push(chunk)
         } else if (kind === 'turn/end' || kind === 'turn/error' || kind === 'turn/cancelled') {
-          sessionWaiters.delete(sid)
           const reasonKind = event.data?.reason?.kind
+          if (reasonKind === 'interrupted' || (reasonKind === 'aborted' && !isExplicitRoomStop(event.data?.reason?.reason?.kind))) {
+            return waiter.hold()
+          }
+          sessionWaiters.delete(sid)
           const status = kind === 'turn/cancelled' || reasonKind === 'aborted'
             ? 'stopped'
             : (kind === 'turn/error' || reasonKind === 'error' || reasonKind === 'blocked' ? 'failed' : 'done')
@@ -804,6 +806,20 @@ export function createGroupsService(ctx, {
     if (waiter && !waiter.recheck && (message?.source?.idempotencyKey === waiter.key || message?.source?.rpcId === waiter.key)) {
       waiter.claimedTurn = turn
     }
+  })
+  // A rejected or failed preceding turn can leave the driver idle with our
+  // message still queued. Let the driver finish any latched wake first.
+  const offIdle = ctx.on?.('agent/status', ({ agent, status } = {}) => {
+    if (status !== 'idle') return
+    const waiter = sessionWaiters.get(agent?.id)
+    if (!waiter) return
+    queueMicrotask(() => {
+      if (disposed || sessionWaiters.get(agent.id) !== waiter || ctx.agents?.get?.(agent.id) !== agent || agent.status !== 'idle') return
+      const matches = m => m?.source?.idempotencyKey === waiter.key || m?.source?.rpcId === waiter.key
+      if (agent.inbox?.nextTurn?.some(matches) || agent.inbox?.nextStep?.some(matches)) {
+        void waiter.wake().catch(error => warn('Group queue wake failed', error))
+      }
+    })
   })
 
   // A caller may get a progress response before the turn ends. Keep the
@@ -1224,6 +1240,14 @@ export function createGroupsService(ctx, {
       }
     }
 
+    const wake = async () => {
+      if (disposed || turnState.settled || turnState.rearmed) return
+      if (ctx.agents?.get?.(activeMemberSessionId)?.status === 'running') return
+      turnState.rearmed = true
+      const woken = await wakeParkedRoomTurn(ctx, activeMemberSessionId, deliveryKey).catch(() => false)
+      if (!woken && !turnState.settled && !disposed) holdTurn()
+    }
+
     const registerWaiter = (targetSessionId) => {
       sessionWaiters.set(targetSessionId, {
         roomId,
@@ -1231,7 +1255,10 @@ export function createGroupsService(ctx, {
         workId,
         callId,
         key: deliveryKey,
+        bound: false,
         chunks: [],
+        wake,
+        hold: holdTurn,
         settle: finalizeTurn,
       })
     }
@@ -1292,10 +1319,7 @@ export function createGroupsService(ctx, {
         if (turnState.settled || disposed) return
         if (TERMINAL_STATUSES.has(proof?.status)) await finalizeTurn(proof)
         else if (!proof) holdTurn()
-        else if (proof.status === 'queued' && !turnState.rearmed) {
-          turnState.rearmed = true
-          if (!await wakeParkedRoomTurn(ctx, activeMemberSessionId, deliveryKey).catch(() => false) && !turnState.settled) holdTurn()
-        }
+        else if (proof.status === 'queued') await wake()
       }
       registerWaiter(activeMemberSessionId)
       sessionWaiters.get(activeMemberSessionId).recheck = recheck
@@ -2659,6 +2683,7 @@ export function createGroupsService(ctx, {
       disposed = true
       offTurnEvents()
       offClaim?.()
+      offIdle?.()
       for (const active of activeSpeakers.values()) {
         active.abortController?.abort?.()
       }

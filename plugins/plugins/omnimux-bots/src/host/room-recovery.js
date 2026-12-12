@@ -3,6 +3,10 @@ import { digest, invitationId } from './room-posts.js'
 import { readRelayContext } from './room-relay.js'
 import { assertSession, observe } from './sessions.js'
 
+export function isExplicitRoomStop(cause) {
+  return ['user', 'parent', 'hook'].includes(cause)
+}
+
 // A cold observation can include synthetic end events. Only the persisted
 // prefix of the original session can prove consumption or completion.
 export async function roomTurnEvidence(ctx, sessionId, idempotencyKey) {
@@ -34,7 +38,7 @@ export async function roomTurnEvidence(ctx, sessionId, idempotencyKey) {
     if (result.status === 'failed' && identified) {
       return { status: 'failed', text: '', error: result.turnEndKind === 'blocked' ? 'Turn blocked' : result.error ?? 'Turn failed' }
     }
-    if (result.turnEndKind === 'aborted' && identified && ['user', 'parent', 'hook'].includes(result.cancelCause)) {
+    if (result.turnEndKind === 'aborted' && identified && isExplicitRoomStop(result.cancelCause)) {
       return { status: 'stopped', text: '' }
     }
     if (result.status === 'running' && result.consumed) return { status: 'running' }
@@ -76,7 +80,6 @@ export async function recoverInvitation(ctx, room, work, row) {
 // Re-arm only that exact queued item, with its original identity and key.
 export async function wakeParkedRoomTurn(ctx, sessionId, key) {
   const agent = ctx.agents?.get?.(sessionId)
-  if (agent?.status === 'running') return true
   if (agent?.status !== 'idle' || agent.session?.header?.id !== sessionId) return false
   const { inbox } = agent
   // A wake appends the message, then consumes all steering plus the first

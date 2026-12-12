@@ -48,6 +48,8 @@ function makeHarness(t, opts = {}) {
         promptsDelivered.push({ sessionId, ...msg })
         const text = (msg?.content ?? []).map(c => c.text ?? '').join('\n')
         queueMicrotask(async () => {
+          emit('session/event', session, { type: 'turn/start', data: { turn: promptsDelivered.length } })
+          emit('session/event', session, { type: 'user/message', data: msg })
           const out = await scriptedResponder({ sessionId, text, emit })
           if (out && typeof out === 'object' && out.deferred) return
           const replyText = typeof out === 'string' ? out : ''
@@ -181,6 +183,7 @@ function makeHarness(t, opts = {}) {
         const replyText = typeof out === 'string' ? out : ''
         const sessionObj = liveSessions.get(payload.sessionId) ?? { id: payload.sessionId, header: { id: payload.sessionId } }
         queueMicrotask(() => {
+          emit('session/event', sessionObj, { type: 'user/message', data: { source: { rpcId: payload.requestId } } })
           if (replyText) {
             emit('session/event', sessionObj, {
               type: 'assistant/message',
@@ -587,7 +590,12 @@ test('M3 >15s yield emits progress room-event and settles late reply cleanly via
       create: async ({ sessionId, cwd }) => { sessions.set(sessionId, { header: { id: sessionId, cwd }, events: [] }); return { sessionId } },
       resolveAgent: async id => ({ agent: { id, sessionId: id, status: 'idle', session: sessions.get(id) } }),
       rename: async () => {},
-      prompt: async () => ({ accepted: true, deferred: true }),
+      prompt: async ({ sessionId, requestId }) => {
+        for (const fn of listeners.get('session/event') ?? []) {
+          await fn({ id: sessionId }, { type: 'user/message', data: { source: { rpcId: requestId } } })
+        }
+        return { accepted: true, deferred: true }
+      },
     },
     on(event, fn) {
       const s = listeners.get(event) ?? new Set()
@@ -2151,6 +2159,31 @@ test('group claims that end before user/message settle only the matching rejecte
   }
 })
 
+test('group agent disposal is not a user stop before or after the claimed message is written', async t => {
+  for (const consumed of [false, true]) {
+    const { agent, h, workId, prompt, db, reopen, book, runtime } = await coldGroup(t)
+    const original = db.getWork(workId).activeDeliveryKey
+    const event = (type, data) => {
+      agent.session.events.push({ type, data })
+      h.emit('session/event', agent.session, { type, data })
+    }
+    event('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [prompt] })
+    event('turn/start', { turn: 7 })
+    event('agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [] })
+    h.emit('agent/inbox/claimed', { agent, message: prompt, turn: 7 })
+    if (consumed) event('user/message', { source: prompt.source })
+    event('turn/end', { turn: 7, reason: { kind: 'aborted', reason: { kind: 'disposed' } } })
+    await waitForGroup(() => db.getWork(workId).status !== 'running')
+    assert.equal(db.getWork(workId).status, 'needs_verification')
+    assert.equal(runtime.ledger.records(book).length, 1)
+    const next = await reopen()
+    const work = next.scheduler.coordDb.getWork(workId)
+    assert.equal(work.status, 'needs_verification')
+    assert.equal(work.activeDeliveryKey, original)
+    assert.equal(h.promptsDelivered.length, 1)
+  }
+})
+
 test('cold group matches nested tool completion by parent and subcall identity', async t => {
   for (const parent of ['outer', 'other']) {
     const { agent, prompt, h, workId, reopen } = await coldGroup(t)
@@ -2476,6 +2509,81 @@ test('group redelivery keeps a late reply after a flush error out of the next in
   assert.equal(db.getWork(firstId).status, 'done')
   assert.deepEqual(runtime.ledger.records(book).slice(2).map(row => row.text), ['second answer', 'late first'])
   assert.equal(h.promptsDelivered.length, 2)
+})
+
+test('group redelivery ignores the tail of an already started turn while a second message is queued', async t => {
+  const { h, room, post, runtime, db, book, peer } = await deliveryRoom(t)
+  const sid = await runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === peer.botId))
+  const agent = h.agents.get(sid)
+  const publish = events => {
+    for (const ev of events) {
+      agent.session.events.push(ev)
+      h.emit('session/event', agent.session, ev)
+    }
+  }
+  agent.followup = msg => {
+    h.promptsDelivered.push(msg)
+    if (h.promptsDelivered.length === 1) {
+      agent.status = 'running'
+      publish(completedEvidence(msg).slice(0, 2))
+    } else agent.inbox.nextTurn.push(msg)
+  }
+  const flush = h.ctx.sessions.flush
+  h.ctx.sessions.flush = async session => {
+    if (session === agent.session && h.promptsDelivered.length === 1) throw new Error('Flush failed after claim')
+    return flush(session)
+  }
+  await post({ requestId: 'A', text: 'first' })
+  await waitForGroup(() => h.promptsDelivered.length === 1)
+  const first = h.promptsDelivered[0].source.coordWorkId
+  await waitForGroup(() => db.getWork(first).status === 'needs_verification')
+  await post({ requestId: 'B', text: 'second' })
+  await waitForGroup(() => h.promptsDelivered.length === 2)
+  const second = h.promptsDelivered[1].source.coordWorkId
+  publish(completedEvidence(h.promptsDelivered[0], 'late A').slice(2))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(runtime.ledger.records(book).length, 2)
+  assert.equal(db.getWork(second).status, 'running')
+  publish(completedEvidence(agent.inbox.nextTurn.shift(), 'answer B'))
+  await waitForGroup(() => db.getWork(second).status === 'done')
+  await runtime.handleHttpRequest({ method: 'POST', subpath: 'works/' + first + '/resume', body: {} })
+  assert.equal(db.getWork(first).status, 'done')
+  assert.deepEqual(runtime.ledger.records(book).slice(2).map(r => r.text), ['answer B', 'late A'])
+  assert.equal(h.promptsDelivered.length, 2)
+})
+
+test('group queued behind a rejected turn wakes only the original item on idle', async t => {
+  for (const cold of [true, false]) {
+    const { runtime, agent, h, workId, prompt, reopen, book } = await coldGroup(t)
+    agent.status = 'running'
+    agent.inbox.nextTurn.push(prompt)
+    const wakes = []
+    agent.inbox.remove = id => agent.inbox.nextTurn[0]?.id === id && !!agent.inbox.nextTurn.shift()
+    agent.followup = message => {
+      wakes.push(message)
+      agent.status = 'running'
+    }
+    const current = cold ? await reopen() : runtime
+    const event = ev => {
+      agent.session.events.push(ev)
+      h.emit('session/event', agent.session, ev)
+    }
+    event({ type: 'turn/start', data: { turn: 6 } })
+    event({ type: 'turn/end', data: { turn: 6, reason: { kind: 'blocked' } } })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(wakes, [])
+    assert.equal(current.scheduler.coordDb.getWork(workId).status, 'running')
+    agent.status = 'idle'
+    h.emit('agent/status', { agent, status: 'idle' })
+    h.emit('agent/status', { agent, status: 'idle' })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(wakes.map(m => m.id), [prompt.id])
+    assert.equal(wakes[0], prompt)
+    for (const ev of completedEvidence(prompt)) event(ev)
+    await waitForGroup(() => current.scheduler.coordDb.getWork(workId).status === 'done')
+    assert.deepEqual(current.ledger.records(book).map(r => r.text), ['pending message', 'recovered result'])
+    assert.equal(h.promptsDelivered.length, 1)
+  }
 })
 
 test('cold group keeps ordered recipients, restores verified native media and never routes by derived text', async t => {
