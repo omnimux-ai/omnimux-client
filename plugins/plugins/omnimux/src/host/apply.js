@@ -513,6 +513,7 @@ export function apply(ctx, config = {}) {
     getAgentDefaultModel: () => (typeof ctx.get === 'function' ? ctx.get('agentDefaultModel') : undefined),
     log: logHubSync,
   })
+  let adapterRefresh = null
   let composerRetryTimer = null
   const syncComposerList = async (retryStep = 0) => {
     if (composerRetryTimer) {
@@ -571,6 +572,7 @@ export function apply(ctx, config = {}) {
   }
   if (typeof ctx.effect === 'function') {
     ctx.effect(() => () => {
+      if (adapterRefresh) clearImmediate(adapterRefresh)
       if (composerRetryTimer) {
         clearTimeout(composerRetryTimer)
         composerRetryTimer = null
@@ -604,9 +606,15 @@ export function apply(ctx, config = {}) {
   }
   if (typeof ctx.on === 'function') {
     ctx.on('llm/adapters-updated', () => {
-      void syncComposerList(0)
-      void refreshLiveLlmSnapshot()
-      void runCloudChatSync({ mode: 'pending' })
+      // Cordis emits once per provider, including while tearing down the app.
+      // Read the settled registry once, or cancel the work if the hub also unloads.
+      if (adapterRefresh) return
+      adapterRefresh = setImmediate(() => {
+        adapterRefresh = null
+        void syncComposerList(0)
+        void refreshLiveLlmSnapshot()
+        void runCloudChatSync({ mode: 'pending' })
+      })
     })
     ctx.on('llm/models-updated', () => {
       void refreshLiveLlmSnapshot()
