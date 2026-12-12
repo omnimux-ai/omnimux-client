@@ -423,7 +423,10 @@ export function createHandoffsService(ctx, {
       const childAddress = roomId ? roomMemberAddress(roomId, calleeBotId) : taskAddress(id)
       const childPrivacy = privacyScoped || parent.privacyScoped === true
       const callScope = childPrivacy && !explicitPublish ? 'private' : effectiveScope
-      const effectiveSessionId = sessionId ?? (roomId ? roomOf?.(roomId)?.sessions?.[calleeBotId] : calleeBot?.sessionId)
+      const pendingSessionBind = meta?.pendingSessionBind === true
+      const effectiveSessionId = pendingSessionBind
+        ? undefined
+        : (sessionId ?? (roomId ? roomOf?.(roomId)?.sessions?.[calleeBotId] : calleeBot?.sessionId))
       const callerDisplayName = callerBot?.name ?? 'teammate'
       const canonDir = canonicalDir(workspaceDir ?? calleeBot?.workDir ?? teamDirOf?.())
 
@@ -470,6 +473,7 @@ export function createHandoffsService(ctx, {
           ? undefined
           : {
               ...initialMessage,
+              ...(pendingSessionBind ? { wake: false } : {}),
               senderAddress: initialMessage.senderAddress ?? effectiveReturn,
               senderBotId: initialMessage.senderBotId ?? callerBotId,
               payload: {
@@ -679,6 +683,9 @@ export function createHandoffsService(ctx, {
     const db = coordDb()
     const work = findDbWork(idOrRef)
     if (work === undefined) throw new BotError('not-found', `Work "${idOrRef}" not found.`)
+    if (work.meta?.pendingSessionBind && work.pauseReason === 'session_bind_unknown') {
+      return resumePendingBind(work).finally(() => onStateChanged?.())
+    }
     if (requiresDeliveryProof(work.pauseReason)) {
       return scheduler.resumeReturnedWork(work).finally(() => onStateChanged?.())
     }
@@ -688,6 +695,15 @@ export function createHandoffsService(ctx, {
       onStateChanged?.()
     }
     return res
+  }
+
+  async function resumePendingBind(work) {
+    const { workId } = work
+    const task = await getBotTasks().recoverPendingSessionBind(work)
+    if (!task) throw new BotError('unknown-delivery', 'The original background session could not be verified.')
+    await scheduler.kickScheduler({ workId })
+    const current = coordDb().getWork(workId)
+    return { resumed: true, resumedWorkIds: [workId], queuedWorkIds: current.status === 'queued' ? [workId] : [], work: current }
   }
 
   async function cancelWorkByUser(idOrRef, { reason = 'Cancelled by user' } = {}) {
@@ -1037,19 +1053,14 @@ export function createHandoffsService(ctx, {
             ...(follows ? { follows } : {}),
           },
         },
-        meta: { ...(fromPart ? { fromPart } : {}) },
+        meta: { ...targetTasks.reserveHandoffTask(), ...(fromPart ? { fromPart } : {}) },
       })
       const spawned = await targetTasks.spawnBotHandoffTask(target, fromSessionId, {
         fromBot: sender,
         fromPart,
         parentWork: parentWorkId,
-        follows,
         text: long.text,
-        files: long.files,
-        length: long.length,
         exchangeId: res.workId,
-        reuseWork: true,
-        deliver: false,
       })
       return dispatchReceipt({ target, workId: res.workId, workRef: res.workRef, backgroundTitle: spawned?.title })
     }

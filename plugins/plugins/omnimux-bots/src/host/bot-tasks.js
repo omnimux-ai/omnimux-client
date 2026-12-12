@@ -8,7 +8,7 @@ import { ACTIVE_TASK_STATUSES, foregroundAddress, pushThreadPart, taskAddress } 
 import { BOTS_SOURCE_KIND, HANDOFF_ACK, TASK_FOLLOW_UP_DELIVERY_PREFIX, deliverPrompt, headOf, isWakingMessage, readSessionEvidence, textOf } from './delivery.js'
 import { checkDirectoryOverlap, cleanWorkDir, within } from './folders.js'
 import { canonicalDir } from './scheduler.js'
-import { deliver, provisionSession } from './sessions.js'
+import { assertSession, deliver, flushNativeSession, observe, provisionSession } from './sessions.js'
 import { BotError, findBot, hash } from './state.js'
 
 const TITLE_MAX = 80
@@ -348,7 +348,7 @@ export function createBotTasksService(ctx, {
     return { fork: withinBudget, events }
   }
 
-  async function openTaskSession(bot, fromSessionId, baseTask, { workDir, fork } = {}) {
+  async function openTaskSession(bot, fromSessionId, baseTask, { workDir, fork, binding } = {}) {
     const effectiveCwd = workDir ?? bot.workDir ?? (bot.workspaceId ? ctx.workspaceRegistry?.get?.(bot.workspaceId)?.path : undefined) ?? getTeamDir?.()
     let sessionId
     let forked = false
@@ -369,7 +369,7 @@ export function createBotTasksService(ctx, {
     }
 
     if (!sessionId) {
-      sessionId = mintId('session-bot')
+      sessionId = binding?.meta.pendingSessionId ?? mintId('session-bot')
       const useExplicitCwd = workDir !== undefined || bot.workDir !== undefined
       await provisionSession(ctx, {
         sessionId,
@@ -393,6 +393,9 @@ export function createBotTasksService(ctx, {
     const nextBot = await runWithStateLock(async () => {
       const state = getState()
       const latestBot = findBot(state, bot.id)
+      if (binding && !currentSessionBind(binding)) {
+        throw new BotError('stale', 'The background delegation is no longer awaiting its session.')
+      }
       const updatedBot = {
         ...latestBot,
         tasks: [...(latestBot.tasks ?? []), nextTask],
@@ -404,20 +407,45 @@ export function createBotTasksService(ctx, {
       return updatedBot
     })
 
-    // Re-apply Bot model (C16-safe), permissions, and writable roots on forked or fresh task session.
+    if (!binding) await applyTaskConfig(nextBot, sessionId, { forked })
+    return { sessionId, forked, task: nextTask, bot: nextBot }
+  }
+
+  async function applyTaskConfig(bot, sessionId, { forked = false, guard } = {}) {
+    async function apply(operation, label) {
+      guard?.()
+      try {
+        await operation()
+      } catch (error) {
+        if (guard) throw error
+        warn(label, error)
+      }
+    }
     if (bot.model || bot.appliedModel) {
-      await runtimeConfig?.applyBotModel?.(nextBot, { sessions: [sessionId] }).catch(err => warn('omnimux-bots: applyBotModel on task failed', err))
+      await apply(async () => {
+        const result = await runtimeConfig?.applyBotModel?.(bot, { sessions: [sessionId] })
+        if (guard && bot.model && result?.appliedModel !== bot.model) {
+          throw new BotError('unavailable', 'The selected model could not be applied to the background session.')
+        }
+      }, 'omnimux-bots: applyBotModel on task failed')
     }
     if (bot.permission || forked || bot.private === true) {
-      await runtimeConfig?.applyPermission?.(nextBot, sessionId).catch(err => warn('omnimux-bots: applyPermission on task failed', err))
+      await apply(async () => {
+        const result = await runtimeConfig?.applyPermission?.(bot, sessionId)
+        if (guard && (bot.private === true || (bot.permission && bot.permission !== 'auto')) && !result) {
+          throw new BotError('unavailable', 'The permissions could not be applied to the background session.')
+        }
+      }, 'omnimux-bots: applyPermission on task failed')
     }
+    guard?.()
     const extraDirs = extraFolders?.extraDirsOfSession?.(sessionId) ?? bot.extraDirs ?? []
     if (extraDirs.length > 0 && bot.private !== true) {
       const session = ctx.sessions?.get?.(sessionId) ?? ctx.agents?.get?.(sessionId)?.session
-      extraFolders?.syncWritableRoots?.(session, extraDirs)
+      const roots = extraFolders?.syncWritableRoots?.(session, extraDirs)
+      if (guard && !isLocalCliBot(bot) && roots?.length !== extraDirs.length) {
+        throw new BotError('unavailable', 'The writable roots could not be applied to the background session.')
+      }
     }
-
-    return { sessionId, forked, task: nextTask, bot: nextBot }
   }
 
   async function deliverTaskResultToParent(bot, task, status, { text = '', error } = {}) {
@@ -772,6 +800,7 @@ export function createBotTasksService(ctx, {
         }
         const work = hasCoordDb() ? coordDb().getWork(taskWorkIdOf(task)) : undefined
         if (work && TERMINAL_TASK_STATUSES.has(work.status)) throw new BotError('stale', 'This Bot work has already ended.')
+        if (work?.meta?.pendingSessionBind) throw new BotError('busy', 'This Bot task is still waiting for its background session.')
         if (work?.status === 'paused' || work?.status === 'needs_verification' || work?.status === 'stopping') {
           throw new BotError('busy', 'This Bot work must resume before receiving another follow-up.')
         }
@@ -900,6 +929,132 @@ export function createBotTasksService(ctx, {
     return false
   }
 
+  function isPendingSessionBind(sessionId) {
+    const task = ownerOf?.(sessionId)?.task
+    return task?.origin === 'bot-handoff' && hasCoordDb()
+      && coordDb().getWork(taskWorkIdOf(task))?.meta?.pendingSessionBind === true
+  }
+
+  function reserveHandoffTask() {
+    return {
+      pendingSessionBind: true,
+      pendingTaskId: mintId('task'),
+      pendingSessionId: mintId('session-bot'),
+    }
+  }
+
+  function currentSessionBind(work, signal) {
+    if (disposed || isUnavailable() || signal?.aborted || !writableCoordDb()) return undefined
+    const current = coordDb().getWork(work.workId)
+    if (!current?.meta?.pendingSessionBind || current.botId !== work.botId
+      || current.meta.pendingTaskId !== work.meta.pendingTaskId
+      || current.meta.pendingSessionId !== work.meta.pendingSessionId
+      || (current.status !== 'idle' && (current.status !== 'needs_verification' || current.pauseReason !== 'session_bind_unknown'))) {
+      return undefined
+    }
+    return current
+  }
+
+  function handoffTaskCandidates(work) {
+    return Object.values(getState().bots).flatMap(bot => (bot.tasks ?? [])
+      .filter(task => task.id === work.meta.pendingTaskId || task.sessionId === work.meta.pendingSessionId
+        || task.workId === work.workId || task.exchangeId === work.workId)
+      .map(task => ({ bot, task })))
+  }
+
+  function requireHandoffTask(work, signal) {
+    if (!currentSessionBind(work, signal)) {
+      throw new BotError('stale', 'The background delegation is no longer awaiting its session.')
+    }
+    const candidates = handoffTaskCandidates(work)
+    const { bot, task } = candidates[0] ?? {}
+    const owner = ownerOf?.(work.meta.pendingSessionId)
+    if (candidates.length !== 1 || bot?.id !== work.botId || bot.sessionId === work.meta.pendingSessionId || bot.private === true
+      || task.id !== work.meta.pendingTaskId || task.sessionId !== work.meta.pendingSessionId
+      || task.origin !== 'bot-handoff' || task.workId !== work.workId || task.exchangeId !== work.workId
+      || !ACTIVE_TASK_STATUSES.has(task.status) || owner?.bot?.id !== bot.id || owner?.task?.id !== task.id || owner.blocked) {
+      throw new BotError('conflict', 'The background delegation does not have a unique active task session.')
+    }
+    return { bot, task }
+  }
+
+  async function completeHandoffBind(work, { signal } = {}) {
+    const { task } = requireHandoffTask(work, signal)
+    const { sessionId } = task
+    // Resolve only this reserved session. The recovery path never provisions a replacement.
+    const resolved = ctx.agents?.get?.(sessionId) ?? (await ctx.sessionController?.resolveAgent?.(sessionId))?.agent
+    const session = ctx.sessions?.get?.(sessionId)
+    assertSession(session?.header, sessionId)
+    if (resolved?.id !== sessionId || resolved.session !== session) {
+      throw new BotError('unavailable', 'The native background agent identity could not be verified.')
+    }
+    const { bot } = requireHandoffTask(work, signal)
+    const expectedCwd = bot.workDir
+      ?? (bot.workspaceId ? ctx.workspaceRegistry?.get?.(bot.workspaceId)?.path : getTeamDir?.())
+    if (!expectedCwd || session.header.cwd !== expectedCwd) {
+      throw new BotError('conflict', 'The background session directory no longer matches the Bot workspace.')
+    }
+    const runtimeInputs = entry => JSON.stringify([
+      entry.model, entry.effort, entry.permission, entry.private, entry.extraDirs, entry.agentPreset, entry.workDir,
+    ])
+    const inputs = runtimeInputs(bot)
+    const guard = () => {
+      const current = requireHandoffTask(work, signal)
+      if (ctx.sessions?.get?.(sessionId) !== session || runtimeInputs(current.bot) !== inputs) {
+        throw new BotError('stale', 'The native background session or its setup changed.')
+      }
+    }
+    await applyTaskConfig({ ...bot }, sessionId, { guard })
+    guard()
+    await flushNativeSession(ctx, session)
+    guard()
+    if (!coordDb().bindPendingSession(work.workId, { botId: bot.id, taskId: task.id, sessionId })) {
+      throw new BotError('conflict', 'The delegation no longer matches its reserved session.')
+    }
+    return task
+  }
+
+  function holdHandoffBind(work, error, signal) {
+    if (!currentSessionBind(work, signal)) return
+    warn('omnimux-bots: background task session binding is unverified', { code: error?.code })
+    coordDb().pauseWork(work.workId, {
+      status: 'needs_verification',
+      reason: 'session_bind_unknown',
+      detail: { message: 'The original background session needs verification.' },
+    })
+  }
+
+  async function recoverPendingSessionBind(work, { signal } = {}) {
+    if (!currentSessionBind(work, signal)) return
+    const { pendingSessionId, pendingTaskId } = work.meta
+    try {
+      if (!pendingSessionId || !pendingTaskId) {
+        throw new BotError('conflict', 'The background delegation is missing its reservation.')
+      }
+      if (handoffTaskCandidates(work).length > 0) {
+        return await completeHandoffBind(work, { signal })
+      }
+      if (ownerOf?.(pendingSessionId)) {
+        throw new BotError('conflict', 'The reserved background session has another owner.')
+      }
+      const observed = await observe(ctx, pendingSessionId, signal)
+      if (observed) {
+        observed[Symbol.dispose]()
+        throw new BotError('conflict', 'The reserved background session has no persisted task owner.')
+      }
+      if (!currentSessionBind(work, signal)) return
+      const settled = coordDb().settleWork({
+        workId: work.workId,
+        outcome: 'failed',
+        force: true,
+        error: { code: 'coordination/session_bind_failed', message: 'The background task session was not created.' },
+      })
+      if (settled.settled) scheduler?.notifyWorkSettled?.({ outcome: 'failed', ...settled })
+    } catch (error) {
+      holdHandoffBind(work, error, signal)
+    }
+  }
+
   async function spawnBotHandoffTask(target, fromSessionId, {
     fromBot,
     fromPart,
@@ -907,12 +1062,12 @@ export function createBotTasksService(ctx, {
     text,
     exchangeId,
   } = {}) {
-    const id = mintId('task')
+    const work = hasCoordDb() ? coordDb().getWork(exchangeId) : undefined
+    if (!work?.meta?.pendingSessionBind || !currentSessionBind(work) || work.botId !== target.id) return undefined
     const now = Date.now()
-    const title = oneLine(`From ${fromBot?.name ?? 'teammate'}: ${text}`, TITLE_MAX)
     const baseTask = {
-      id,
-      title,
+      id: work.meta.pendingTaskId,
+      title: oneLine(`From ${fromBot?.name ?? 'teammate'}: ${text}`, TITLE_MAX),
       brief: headOf(text, BRIEF_KEPT),
       from: fromSessionId,
       origin: 'bot-handoff',
@@ -924,18 +1079,23 @@ export function createBotTasksService(ctx, {
       startedAt: now,
       updatedAt: now,
     }
-    // Non-forked fresh session so target's foreground chat stays clean and isolated.
-    const { sessionId, task } = await openTaskSession(target, fromSessionId, baseTask, { fork: false })
-    if (writableCoordDb() && exchangeId && coordDb().getWork(exchangeId) !== undefined) {
-      try {
-        coordDb().transaction(() => {
-          coordDb().rebindSession(exchangeId, sessionId)
-          coordDb().updateApiMeta?.(exchangeId, { taskId: task.id, origin: 'bot-handoff' })
-        })
-      } catch {}
+    try {
+      if (ownerOf?.(work.meta.pendingSessionId) || handoffTaskCandidates(work).length > 0) {
+        throw new BotError('conflict', 'The reserved background session already has an owner.')
+      }
+      // A new session keeps the delegate's foreground history isolated.
+      await openTaskSession(target, fromSessionId, baseTask, { fork: false, binding: work })
+    } catch (error) {
+      warn('omnimux-bots: preparing background task session failed', { code: error?.code })
+      return await recoverPendingSessionBind(work)
     }
-    onStateChanged?.()
-    return { ...task, sessionId }
+    try {
+      return await completeHandoffBind(work)
+    } catch (error) {
+      holdHandoffBind(work, error)
+    } finally {
+      onStateChanged?.()
+    }
   }
 
   function markStrippedEmptySession(sessionId, turn) {
@@ -1649,6 +1809,7 @@ export function createBotTasksService(ctx, {
             }
             continue
           }
+          if (dbWork.meta?.pendingSessionBind && !TERMINAL_TASK_STATUSES.has(dbWork.status)) continue
           if (dbWork.status === 'queued' && coordDb().listInbox(coordWorkId, { unreadOnly: true, includeNotes: false, limit: 1 }).length > 0) {
             continue
           }
@@ -1919,7 +2080,10 @@ export function createBotTasksService(ctx, {
     stopAllTasksOfBot,
     forgetBotTasks,
     shouldSpawnPeerTask,
+    isPendingSessionBind,
+    reserveHandoffTask,
     spawnBotHandoffTask,
+    recoverPendingSessionBind,
     mustIsolateHiddenWork,
     moveForegroundToBackground,
     reconcileTasksAfterRestart,
