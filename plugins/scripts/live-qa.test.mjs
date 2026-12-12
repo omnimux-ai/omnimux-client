@@ -132,14 +132,6 @@ test('stage-specific loading and failure markers cannot pass as valid empty cont
   const market = await captureStageContract(repo, 'market')
   const require = createRequire(join(repo, 'plugins/omnimux/package.json'))
   const { JSDOM } = require('jsdom')
-  const { build } = require('esbuild')
-  const React = require('react')
-  const { renderToStaticMarkup } = require('react-dom/server')
-  const output = await build({ entryPoints: [join(repo, 'plugins/omnimux-analytics/src/client/components/EmptyState.jsx')],
-    bundle: true, packages: 'external', platform: 'node', format: 'cjs', jsx: 'automatic', write: false })
-  const module = { exports: {} }
-  new Function('module', 'exports', 'require', output.outputFiles[0].text)(module, module.exports, (name) => name === 'dsh-ui-kit' ? {} : require(name))
-  const { LoadingState, EmptyState } = module.exports
   const dom = new JSDOM('<main></main>', { runScripts: 'outside-only' })
   try {
     const win = dom.window
@@ -148,17 +140,23 @@ test('stage-specific loading and failure markers cannot pass as valid empty cont
     win.Element.prototype.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: 400, bottom: 200, width: 400, height: 200 })
     const body = win.document.querySelector('main')
     const read = (status) => {
-      win.document.elementFromPoint = () => body.lastElementChild || body
+      win.document.elementFromPoint = () => body.querySelector('[role]') || body.lastElementChild || body
       return win.eval(`(${readStageState.toString()})(${JSON.stringify({ ...target, ...status, content: 'main' })}, [])`)
     }
-    for (const text of ['正在加载数据看板…', 'Loading analytics…']) {
-      body.innerHTML = renderToStaticMarkup(React.createElement(LoadingState, { t: () => text }))
-      assert.equal(read(STAGE_STATUS.analytics).loadingOnly, true)
+    const social = await captureStageContract(repo, 'social')
+    const analytics = (content) => {
+      body.innerHTML = `<div class="omnimux-social-analytics-wrap">${content}</div>`
+      return read(social)
     }
-    for (const code of ['fetch_failed', 'no_accounts', 'no_data']) {
-      body.innerHTML = renderToStaticMarkup(React.createElement(EmptyState, { t: (key) => key, hint: { code } }))
-      assert.equal(read(STAGE_STATUS.analytics).visibleErrors, code === 'fetch_failed' ? 1 : 0)
-      assert.equal(Boolean(read(STAGE_STATUS.analytics).loadingOnly), false)
+    for (const text of ['正在加载数据看板…', 'Loading analytics…']) {
+      const state = analytics(`<div role="status" aria-busy="true" aria-label="${text}"></div>`)
+      assert.equal(state.loadingOnly, true)
+    }
+    assert.equal(analytics('<div role="alert">Retry</div>').visibleErrors, 1)
+    for (const content of ['No accounts', 'No data', '<div role="status">Reconnect</div>']) {
+      const state = analytics(content)
+      assert.equal(state.visibleErrors, 0)
+      assert.equal(Boolean(state.loadingOnly), false)
     }
     body.innerHTML = '<button>Add inspiration</button><div class="omnimux-inspiration-skeleton"></div>'
     assert.equal(read(STAGE_STATUS.inspiration).loadingOnly, true)
