@@ -278,6 +278,25 @@ describe('desktop host process', () => {
     await expect(host.stop()).resolves.toBeUndefined()
   })
 
+  it('lets a recovering Host finish teardown past three seconds before escalating ordinary quit', async () => {
+    const runtime = projectWithHost(`
+      import { writeFileSync } from 'node:fs'
+      import { join } from 'node:path'
+      process.send({ type: 'ready', url: 'http://127.0.0.1:3080/' })
+      process.on('message', message => {
+        if (message.type !== 'shutdown') return
+        setTimeout(() => {
+          writeFileSync(join(process.argv[3], 'recovered'), '')
+          process.send({ type: 'shutdown-complete' }, () => process.disconnect())
+        }, 3178)
+      })
+    `)
+    const host = hostProcess(runtime)
+    await host.start()
+    await host.stop()
+    expect(existsSync(join(runtime, 'recovered'))).toBe(true)
+  })
+
   it('escalates non-update stop within the 5-second Electron quit budget when active handles keep the child alive', async () => {
     const diagnostic = vi.fn()
     const runtime = projectWithHost(`

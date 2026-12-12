@@ -4,6 +4,8 @@
 
 DSH Desktop is a thin Electron host. It starts the official DSH Host in Electron's main process; the Host exposes the ordinary Web UI over an HTTP/WebSocket Web carrier. The carrier listens on loopback by default and can be exposed to the LAN only after the user explicitly acknowledges the risk. Desktop does not create a second renderer IPC plugin system and does not expose raw Electron APIs to the page.
 
+On ordinary quit, the shell reserves 4.5 seconds of its five-second limit for the Host. It allows 3.9 seconds for configuration reloads and plugin cleanup, then waits up to 300 milliseconds each after SIGTERM and SIGKILL if needed. Update handoff keeps its separate ten-second grace period and requires both a cleanup acknowledgement and a successful exit.
+
 ```mermaid
 flowchart LR
   User[User] --> Native[Electron main / tray / window]

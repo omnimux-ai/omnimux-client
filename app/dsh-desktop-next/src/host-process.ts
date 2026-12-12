@@ -626,8 +626,10 @@ export class DesktopHostProcess {
     this.onPlatformSession?.(null)
     if (child.connected) child.send({ type: 'shutdown' }, (error) => { if (error !== null) this.fail(error) })
     const exited = this.exitPromise ?? Promise.resolve()
-    const graceful = await exitsWithin(exited, requireGraceful ? 10_000 : 3_000)
-    const signalTimeoutMs = requireGraceful ? 5_000 : 750
+    // SIGTERM starts DSH disposal outside the pending HMR transaction. Reserve
+    // most of the ordinary 4.5s Host budget for serialized shutdown after recovery.
+    const signalTimeoutMs = requireGraceful ? 5_000 : 300
+    const graceful = await exitsWithin(exited, requireGraceful ? 10_000 : 4_500 - 2 * signalTimeoutMs)
     if (!graceful) { this.diagnostic({ source: 'host.process', event: 'shutdown.escalate', level: 'warn', pid: child.pid, fields: { signal: 'SIGTERM' } }); child.kill('SIGTERM') }
     if (!await exitsWithin(exited, signalTimeoutMs)) {
       this.diagnostic({ source: 'host.process', event: 'shutdown.escalate', level: 'warn', pid: child.pid, fields: { signal: 'SIGKILL' } })
