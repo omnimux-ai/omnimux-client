@@ -785,6 +785,36 @@ test('startup holds a delivery whose original session has disappeared even if th
   assert.equal(held.sessionId, 'removed-session')
 })
 
+test('live delegation does not settle returned input as failed or stopped before execution', async t => {
+  for (const reason of [{ kind: 'error' }, { kind: 'aborted', reason: { kind: 'user' } }]) {
+    const root = mkdtempSync(join(tmpdir(), 'omx-live-return-'))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    const h = createSchedulerHarness(root)
+    t.after(() => h.cleanup())
+    const db = h.scheduler.coordDb
+    const session = { id: 'worker-session', header: { id: 'worker-session', cwd: root }, events: [] }
+    const inbox = { nextTurn: [], nextStep: [] }
+    const agent = { id: session.id, session, status: 'idle', inbox, followup(msg) { inbox.nextTurn.push(msg) } }
+    h.sessions.set(session.id, session)
+    h.agents.set(session.id, agent)
+    const work = db.createWork({ botId: 'worker', kind: 'task', sessionId: session.id }).work
+    const request = db.receiveMessage({ workId: work.workId, kind: 'request', bodyPreview: 'Pending request', wake: true }).message
+    await h.scheduler.kickScheduler({ workId: work.workId })
+    const original = inbox.nextTurn.shift()
+    assert.equal(original.source.coordWorkId, work.workId)
+    h.emitSessionEvent(session, { type: 'turn/start', data: { turn: 1 } })
+    inbox.nextTurn.unshift(original)
+    h.emitSessionEvent(session, { type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: [original] } })
+    h.emitSessionEvent(session, { type: 'turn/end', data: { turn: 1, reason } })
+    const paused = db.getWork(work.workId)
+    assert.equal(paused.status, 'needs_verification')
+    assert.equal(paused.activeDeliveryKey, original.source.idempotencyKey)
+    assert.equal(h.scheduler.activeClaims.has(session.id), false)
+    assert.equal(db.listInbox(work.workId, { unreadOnly: true })[0].seq, request.seq)
+    assert.deepEqual(inbox.nextTurn, [original])
+  }
+})
+
 test('returned native claims do not rearm or acknowledge a kept input on startup or a new answer', async t => {
   for (const startup of [true, false]) {
     const root = mkdtempSync(join(tmpdir(), 'omx-kept-input-'))

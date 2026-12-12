@@ -623,3 +623,22 @@ export async function deliverPrompt(ctx, {
     throw error
   }
 }
+
+// resolveAgent attaches an idle driver without waking its restored inbox.
+// Re-arm only that exact queued item, with its original identity and key.
+export async function wakeSingleQueuedInput(ctx, sessionId, key, expectedId) {
+  const agent = ctx.agents?.get?.(sessionId)
+  if (agent?.status !== 'idle' || agent.session?.header?.id !== sessionId) return false
+  const { inbox } = agent
+  // A wake appends the message, then consumes all steering plus the first
+  // queued turn. Removing and re-adding one of several items changes order.
+  if (!Array.isArray(inbox?.nextStep) || !Array.isArray(inbox.nextTurn) ||
+      inbox.nextStep.length + inbox.nextTurn.length !== 1) return false
+  const matches = m => m?.source?.idempotencyKey === key || m?.source?.rpcId === key
+  const step = inbox?.nextStep?.find(matches)
+  const item = step ?? inbox?.nextTurn?.find(matches)
+  const send = step ? agent.steer : agent.followup
+  if (!item?.id || (expectedId && item.id !== expectedId) || typeof send !== 'function' || !inbox.remove?.(item.id)) return false
+  send.call(agent, item)
+  return await ctx.sessions?.flush?.(agent.session) !== false
+}

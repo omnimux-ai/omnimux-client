@@ -679,6 +679,9 @@ export function createHandoffsService(ctx, {
     const db = coordDb()
     const work = findDbWork(idOrRef)
     if (work === undefined) throw new BotError('not-found', `Work "${idOrRef}" not found.`)
+    if (work.pauseReason === 'native_claim_returned') {
+      return scheduler.resumeReturnedWork(work).finally(() => onStateChanged?.())
+    }
     const res = db.resumeWork(work.workId, { resumeChain, resetProgress, reason })
     if (res.resumed) {
       void scheduler?.kickScheduler?.().catch(() => {})

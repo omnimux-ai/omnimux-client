@@ -2020,7 +2020,7 @@ export function openCoordinationDb({
 
       // A pre-step failure or keepInbox cancellation put this input back
       // into the native queue. A recovery pass must not start it again.
-      if (deliveryStatus.claimReturned) verificationHold ??= { reason: 'delivery_status_unverified' }
+      if (deliveryStatus.claimReturned) verificationHold = { ...verificationHold, reason: 'native_claim_returned' }
       if (verificationHold || (interruptedTools.length > 0 && ['aborted', 'completed', 'failed'].includes(status))) {
         if (consumed) recordConsumedBeforePause()
         const paused = pauseWork(workId, {
@@ -2678,13 +2678,24 @@ export function openCoordinationDb({
     })
   }
 
-  function resumeWork(workId, { resumeChain = true, resetProgress = true, reason = 'resume' } = {}) {
+  function resumeWork(workId, { resumeChain = true, resetProgress = true, reason = 'resume', reclaimDeliveryKey } = {}) {
     nonEmptyString(workId, 'workId')
     return transaction(() => {
       const work = stmt.getWork.get(workId)
       if (!work) throw new CoordinationError('coordination/not_found', `Work ${workId} not found`)
+      // The original input is still in DSH. Only the scheduler may reconnect
+      // to that delivery. Never let a chain resume create another ready item.
+      if (work.pause_reason === 'native_claim_returned') {
+        const resumed = work.status === 'needs_verification' && Boolean(reclaimDeliveryKey) &&
+          work.active_delivery_key === reclaimDeliveryKey
+        if (resumed) {
+          db.prepare(`UPDATE works SET status = 'running', pause_reason = NULL, pause_detail_json = NULL,
+            active_turn = NULL, updated_at = ? WHERE work_id = ?`).run(now(), workId)
+        }
+        return { resumed, resumedWorkIds: resumed ? [workId] : [], queuedWorkIds: [], work: mapWork(stmt.getWork.get(workId)) }
+      }
       const targets = resumeChain
-        ? stmt.listChainPausedWorks.all(work.root_work_id).filter(target => target.pause_reason !== 'room_delivery_unknown')
+        ? stmt.listChainPausedWorks.all(work.root_work_id).filter(target => !['room_delivery_unknown', 'native_claim_returned'].includes(target.pause_reason))
         : (work.status === 'paused' || work.status === 'needs_verification' ? [work] : [])
       if (targets.length === 0) {
         return { resumed: false, resumedWorkIds: [], queuedWorkIds: [], work: mapWork(work) }
@@ -2716,7 +2727,7 @@ export function openCoordinationDb({
       if (resetProgress) {
         db.prepare(`
           UPDATE works SET stagnation_count = 0, stagnation_key = NULL, progress_signature = NULL, updated_at = ?
-          WHERE (root_work_id = ? OR work_id = ?) AND pause_reason IS NOT 'room_delivery_unknown'
+          WHERE (root_work_id = ? OR work_id = ?) AND pause_reason IS NOT 'room_delivery_unknown' AND pause_reason IS NOT 'native_claim_returned'
         `)
           .run(ts, work.root_work_id, work.root_work_id)
       }

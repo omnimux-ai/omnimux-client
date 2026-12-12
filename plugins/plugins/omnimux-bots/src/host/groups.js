@@ -14,14 +14,14 @@ import {
   waitsOnMember,
 } from '../vendor/room-message.js'
 import { roomMemberAddress } from '../vendor/threads.js'
-import { BOTS_SOURCE_KIND, deliverPrompt, headOf, textOf } from './delivery.js'
+import { BOTS_SOURCE_KIND, deliverPrompt, headOf, textOf, wakeSingleQueuedInput } from './delivery.js'
 import { checkDirectoryOverlap, cleanExtraDirs, cleanWorkDir } from './folders.js'
 import { searchGroupBook } from './group-search.js'
 import { canonicalDir } from './scheduler.js'
 import { provisionSession, observe } from './sessions.js'
 import { BotError } from './state.js'
 import { ROOM_LOG_CACHE_MAX } from './ledger.js'
-import { isExplicitRoomStop, recoverInvitation, roomTurnEvidence, wakeParkedRoomTurn } from './room-recovery.js'
+import { isExplicitRoomStop, recoverInvitation, roomTurnEvidence } from './room-recovery.js'
 import { digest, invitationId, postReceipt, registerInvitations, roomPostKey } from './room-posts.js'
 
 export const MIN_GROUP_MEMBERS = 2
@@ -1250,7 +1250,7 @@ export function createGroupsService(ctx, {
       if (disposed || turnState.settled || turnState.rearmed) return
       if (ctx.agents?.get?.(activeMemberSessionId)?.status === 'running') return
       turnState.rearmed = true
-      const woken = await wakeParkedRoomTurn(ctx, activeMemberSessionId, deliveryKey).catch(() => false)
+      const woken = await wakeSingleQueuedInput(ctx, activeMemberSessionId, deliveryKey).catch(() => false)
       if (!woken && !turnState.settled && !disposed) holdTurn()
     }
 

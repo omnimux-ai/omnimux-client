@@ -14,6 +14,7 @@ import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { openCoordinationDb } from '../vendor/coordination-db.js'
 import { foregroundAddress } from '../vendor/threads.js'
+import { BotError } from './state.js'
 import {
   BOTS_SOURCE_KIND,
   TASK_FOLLOW_UP_DELIVERY_PREFIX,
@@ -25,6 +26,7 @@ import {
   queryDeliveryStatus,
   readSessionEvidence,
   textOf,
+  wakeSingleQueuedInput,
 } from './delivery.js'
 
 const TERMINAL_WORK_STATUSES = new Set(['done', 'failed', 'stopped'])
@@ -991,6 +993,17 @@ export function createScheduler(ctx, {
 
       if (!work || TERMINAL_WORK_STATUSES.has(work.status)) return
 
+      // DSH 0.3 can put the claimed input back before publishing turn/end.
+      // A failure of that attempt does not terminate the still-queued job.
+      if (activeMsgPendingInInbox && !ranForActive && work.kind !== 'foreground' && work.status !== 'stopping' &&
+          ['error', 'blocked', 'aborted'].includes(reason?.kind)) {
+        enqueueWokenWorks(coordDb.pauseWork(work.workId, {
+          status: 'needs_verification', reason: 'native_claim_returned',
+          detail: { sessionId, deliveryKey: active.deliveryKey },
+        }))
+        return
+      }
+
       const ackDeliveredForActive = () => {
         if (!Array.isArray(active.deliveredSeqs)) return active.throughSeq
         const hasUnreadInterleavedNote = coordDb.listInbox(active.workId, { unreadOnly: true, includeNotes: true })
@@ -1215,8 +1228,7 @@ export function createScheduler(ctx, {
       && current.deliveryAttempt === work.deliveryAttempt && current.lastDeliveredSeq === work.lastDeliveredSeq
   }
 
-  async function adoptActiveDelivery(work, sessionId, deliveryStatus) {
-    if (!work || !sessionId || isStopped()) return { adopted: false, woken: false }
+  function bindActiveDelivery(work, sessionId) {
     const claimRecord = {
       workId: work.workId,
       claimToken: work.claimToken,
@@ -1228,7 +1240,12 @@ export function createScheduler(ctx, {
     }
     activeClaims.set(sessionId, claimRecord)
     activeWorkClaims.set(work.workId, sessionId)
+    return claimRecord
+  }
 
+  async function adoptActiveDelivery(work, sessionId, deliveryStatus) {
+    if (!work || !sessionId || isStopped()) return { adopted: false, woken: false }
+    const claimRecord = bindActiveDelivery(work, sessionId)
     if (deliveryStatus?.status !== 'queued') {
       return { adopted: true, woken: false }
     }
@@ -1250,16 +1267,10 @@ export function createScheduler(ctx, {
         ? undefined
         : (agent.inbox?.nextTurn ?? []).find(m => m?.source?.idempotencyKey === key || m?.source?.rpcId === key)
       const parked = nextStepHit ?? nextTurnHit
-      const target = nextStepHit ? 'next-step' : 'next-turn'
       if (parked !== undefined) {
-        const msg = createBotUserMessage({
-          content: parked.content,
-          source: parked.source,
-        })
-        agent.inbox?.remove?.(parked.id)
-        if (target === 'next-step' && typeof agent.steer === 'function') agent.steer(msg)
-        else agent.followup?.(msg)
-        await ctx.sessions?.flush?.(agent.session)
+        if (!await wakeSingleQueuedInput(ctx, sessionId, key, deliveryStatus.messageId)) {
+          throw new BotError('unknown-delivery', 'The native queue cannot be resumed without changing its order.')
+        }
         return { adopted: true, woken: true }
       }
       if (activeClaims.get(sessionId) === claimRecord) activeClaims.delete(sessionId)
@@ -1284,7 +1295,7 @@ export function createScheduler(ctx, {
       if (isCurrentDelivery(work) && !activeClaims.has(sessionId)) {
         coordDb.pauseWork(work.workId, {
           status: 'needs_verification',
-          reason: 'queued_delivery_adopt_failed',
+          reason: deliveryStatus.messageId ? 'native_claim_returned' : 'queued_delivery_adopt_failed',
           detail: { sessionId, deliveryKey: work.activeDeliveryKey, message: String(error?.message ?? error) },
         })
       }
@@ -1292,10 +1303,44 @@ export function createScheduler(ctx, {
     }
   }
 
-  function hasLiveActivity(sessionId, workId) {
+  async function resumeReturnedWork(work) {
+    const { sessionId, activeDeliveryKey: key, workId } = work
+    const unavailable = () => new BotError('unknown-delivery', 'The original queued delivery cannot be resumed safely.')
+    if (!sessionId || !key || isStopped() || inputBlocked?.(sessionId)) throw unavailable()
+    const agent = ctx.agents?.get?.(sessionId) ?? (await ctx.sessionController?.resolveAgent?.(sessionId))?.agent
+    const proof = await queryDeliveryStatus(ctx, sessionId, { idempotencyKey: key }, { dshHome })
+    if (!isCurrentDelivery(work) || !agent || agent !== ctx.agents?.get?.(sessionId) || agent.status !== 'idle' ||
+        inputBlocked?.(sessionId) || hasLiveActivity(sessionId, workId, proof.status === 'queued' ? proof.messageId : undefined) ||
+        hasCanonicalWorkspaceConflict(work)) throw unavailable()
+    const completed = proof.consumed && ['completed', 'max-tokens', 'error', 'blocked'].includes(proof.turnEndKind) && !proof.interruptedTools?.length
+    if (proof.status !== 'queued' && !completed) throw unavailable()
+    if (completed) {
+      const result = coordDb.transaction(() => {
+        if (!coordDb.resumeWork(workId, { resumeChain: false, reclaimDeliveryKey: key }).resumed) throw unavailable()
+        return coordDb.reconcileDeliveryStatus({ workId, deliveryStatus: proof, autoSettle: true, resumePending: true })
+      })
+      if (result.settled) emitWorkSettled({ outcome: result.work.status, ...result })
+      void kickScheduler()
+      return { resumed: true, resumedWorkIds: [workId], queuedWorkIds: result.action === 'requeue' ? [workId] : [], work: result.work }
+    }
+    const resumed = coordDb.resumeWork(workId, { resumeChain: false, reclaimDeliveryKey: key })
+    if (!resumed.resumed) throw unavailable()
+    bindActiveDelivery(resumed.work, sessionId)
+    const woken = await wakeSingleQueuedInput(ctx, sessionId, key, proof.messageId).catch(() => false)
+    if (!woken && isCurrentDelivery(resumed.work)) {
+      if (activeClaims.get(sessionId)?.workId === workId) activeClaims.delete(sessionId)
+      if (activeWorkClaims.get(workId) === sessionId) activeWorkClaims.delete(workId)
+      coordDb.pauseWork(workId, { status: 'needs_verification', reason: 'native_claim_returned', detail: work.pauseDetail })
+      throw unavailable()
+    }
+    return { ...resumed, work: coordDb.getWork(workId) }
+  }
+
+  function hasLiveActivity(sessionId, workId, expectedQueuedId) {
     if (activeWorkClaims.has(workId) || activeClaims.has(sessionId) || liveTurns.has(sessionId)) return true
     const agent = ctx.agents?.get?.(sessionId)
-    if (agent?.status === 'running' || agent?.inbox?.nextStep?.length || agent?.inbox?.nextTurn?.length
+    const pending = item => !expectedQueuedId || item?.id !== expectedQueuedId
+    if (agent?.status === 'running' || agent?.inbox?.nextStep?.some(pending) || agent?.inbox?.nextTurn?.some(pending)
       || waitsForApproval?.(sessionId) === true || runningJobsCount(sessionId) > 0) return true
     const subagents = ctx.get?.('subagents')
     if (!agent || !subagents?.capacityOf) return false
@@ -1620,6 +1665,7 @@ export function createScheduler(ctx, {
     recordDirectDeliveryAttempt,
     handleSessionEvent,
     adoptLiveWork,
+    resumeReturnedWork,
     abortWorkExecution,
     addWorkSettledListener,
     notifyWorkSettled: emitWorkSettled,
