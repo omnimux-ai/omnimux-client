@@ -102,7 +102,7 @@ npm run build      # 显式重建：dist/index.js、lib/client.js、lib/canvas.j
 
 生成的默认通道是 **OmniMuxSeamClient**（`src/workflow/seam/omnimuxGateway.ts`）：画布插件通过 cordis 依赖注入 `ctx.get('videoGenerate' | 'imageGenerate' | 'textComplete')` 消费执行中枢（hub）能力——**不 import hub 包、不自带 HTTP client、不落任何 provider key**（见[中枢边界](../omnimux/AGENTS.md#hard-bounds)）。
 
-视频本地处理通过 `videoProcess.execute`。分镜表抽帧不可用时保留文字，画面留空。提取路由按 URL 路径识别 MP4、WebM、MOV 和 M4V 直链，直接下载时保留查询参数，不标记社媒平台。社媒帖子解析通过 `socialData.fetch`，明确的权限或额度拒绝会停止下载。Hub 的通用请求错误可能包含业务拒绝，无论 HTTP 状态如何均停止转发。TikTok 遇到明确可重试的渠道故障或未携带状态与错误码的传输异常时仍可使用备用解析。后台分析通过 `headlessSkill.run`。工作流向其他插件提供 `omnimux-workflow` 无界面执行接缝和 `workflowClip` 画布剪辑接缝。完整接缝列表见 [dsh.manifest.json](dsh.manifest.json)。
+视频本地处理通过 `videoProcess.execute`。分镜表抽帧不可用时保留文字，画面留空。提取路由按 URL 路径识别 MP4、WebM、MOV 和 M4V 直链，直接下载时保留查询参数，不标记社媒平台。社媒帖子解析通过 `socialData.fetch`，明确的权限或额度拒绝会停止下载。Hub 的通用请求错误可能包含业务拒绝，无论 HTTP 状态如何均停止转发。TikTok 短链在本地无法解析作品 ID、渠道故障明确可重试或传输异常未携带状态与错误码时，仍可使用备用解析。后台分析通过 `headlessSkill.run`。工作流向其他插件提供 `omnimux-workflow` 无界面执行接缝和 `workflowClip` 画布剪辑接缝。完整接缝列表见 [dsh.manifest.json](dsh.manifest.json)。
 
 ### 装配与降级
 

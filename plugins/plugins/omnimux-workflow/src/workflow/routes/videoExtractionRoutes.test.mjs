@@ -279,3 +279,41 @@ test('videoExtraction: a media suffix in the post query does not skip the social
   assert.deepEqual(h.socialCalls, [{ platform: 'tiktok', capability: 'video', url }]);
   assert.deepEqual(downloads, []);
 });
+
+test('videoExtraction: TikTok short links survive local id parsing failure, never a service denial', async (t) => {
+  for (const url of [
+    'https://vt.tiktok.com/ZS2abc123/',
+    'https://vm.tiktok.com/ZS2abc123/',
+    'https://www.tiktok.com/t/ZS2abc123/',
+  ]) {
+    const requests = [];
+    const h = harness(t, {
+      fetchSocial: async () => { throw Object.assign(new Error('missing id'), { code: 'omnimux-invalid-request' }); },
+      fetcher: async (source) => {
+        requests.push(String(source));
+        if (requests.length === 1) return Response.json({ data: { play: 'https://cdn.example.com/short.mp4' } });
+        return createMockFetcher()(source);
+      },
+    });
+    const res = await h.request({ url });
+    assert.equal(res.status, 200);
+    assert.deepEqual(h.socialCalls, [{ platform: 'tiktok', capability: 'video', url }]);
+    assert.equal(requests.length, 2);
+    assert.equal(new URL(requests[0]).searchParams.get('url'), url);
+    assert.equal(requests[1], 'https://cdn.example.com/short.mp4');
+  }
+  for (const error of [
+    { code: 'capability-disabled' },
+    { code: 'omnimux-invalid-request', status: 403 },
+    { code: 'omnimux-request-failed', status: 400 },
+  ]) {
+    const requests = [];
+    const h = harness(t, {
+      fetchSocial: async () => { throw Object.assign(new Error('denied'), error); },
+      fetcher: async (source) => { requests.push(source); return new Response(null, { status: 404 }); },
+    });
+    const res = await h.request({ url: 'https://vt.tiktok.com/ZS2abc123/' });
+    assert.equal(res.body.ok, false);
+    assert.deepEqual(requests, []);
+  }
+});

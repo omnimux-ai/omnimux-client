@@ -871,10 +871,13 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
         if (code === 'capability-disabled' || code === 'needs-omnimux'
           || code === 'omnimux-unconfigured' || code === 'quota-exceeded') throw error;
         // 业务拒绝会被 Hub 归为通用请求失败，HTTP 状态不能证明可以转发。
-        // 仅保留明确可重试的渠道故障，以及未收到结构化响应的传输异常。
+        // 短链不含作品 ID，Hub 校验能力后会在本地转换阶段报错，尚未发起请求。
+        const shortLink = code === 'omnimux-invalid-request' && status === undefined
+          && (['vt.tiktok.com', 'vm.tiktok.com'].includes(parsedTarget.hostname)
+            || parsedTarget.pathname.startsWith('/t/'));
         const channelUnavailable = code === 'CHANNEL_UNAVAILABLE' && retryable === true;
         const transportFailure = error instanceof Error && code === undefined && status === undefined;
-        if (!isTikTokHostname(parsedTarget.hostname) || !(channelUnavailable || transportFailure)) {
+        if (!isTikTokHostname(parsedTarget.hostname) || !(shortLink || channelUnavailable || transportFailure)) {
           if (!channelUnavailable && (status === 401 || status === 402 || status === 403)) {
             throw new VideoExtractionError('extract-failed', '社媒服务拒绝了请求，请检查账号权限或额度', status);
           }
