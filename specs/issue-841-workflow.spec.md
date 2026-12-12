@@ -5,7 +5,7 @@
 ## 依据和验收
 
 - 基线 ba7b686c。按 [#415](https://github.com/omnimux-ai/omnimux-client/pull/415) 的工具边界，最后一个允许传递工具定义查找闭包的文件是工作流 Host。两处注入分别连接 HTTP 与执行管理器。核对 Hub 的 `src/official/mount.js`、`social-data.js` 和视频插件 `src/index.js`，社媒服务使用 `socialData.fetch(args)` 返回含 data 的结果，本地处理使用 `videoProcess.execute(task)`。两条入口都应延迟查找服务，禁用能力时拒绝执行，保留 [#834](https://github.com/omnimux-ai/omnimux-client/pull/834) 已验证的临时不可用降级和轮播解析。
-- 用实际入口的静态依赖和构建验证 Host、React 18 客户端、共享层不再依赖画布实现。共享层保持无 React 依赖，客户端和画布分别使用自己的 React 运行时。线路约束仍在各入口注册，分组检查追踪同一实现。核验项目入口和画布加载。
+- 检查 Host、React 18 客户端、共享层指向 `src/canvas/` 的相对导入。新迁移的纯模块无需 React，客户端和画布分别使用自己的 React 运行时。线路约束仍在各入口注册，分组检查追踪同一实现。核验项目入口和画布加载。
 - 从工具注册、接缝查询、项目与执行目录以及活跃客户端注册核对清单。基线注册 13 项，清单 11 项，文档声称 12 项。撤销遗留豁免，检查表格读写、导演台、版本、注册表、存储和入口一致性，保留语言订阅绑定回归。
 
 ## 回归验证
@@ -89,6 +89,7 @@
 - 属性用例：`plugins/plugins/omnimux-workflow/tests/canvas-island-boundary.test.mjs`
 - 撤回后失败：在 ba7b686c 运行同组用例，解析出 19 个指向画布目录的引用，预期空集合。
 - 恢复后通过：同组用例的反向引用集合为空。运行时拼接路径不在静态证明范围内。
+- 构建复核：按 Host 的 esbuild 参数分别构建本次涉及的 17 个共享模块，检查 metafile 的输出来源，均未捆绑 React、ReactDOM 或 `@xyflow/react`。完整 Host 仍通过既有的[连线校验](../plugins/plugins/omnimux-workflow/src/shared/graph/canvasConnectionStructure.ts)引入 `@xyflow/react` 的 `getOutgoers` 及其运行时依赖。该路径在基线已有，本次未调整连线算法。
 
 ### 工具清单
 
