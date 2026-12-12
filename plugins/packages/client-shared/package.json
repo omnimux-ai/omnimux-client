@@ -85,6 +85,62 @@
       "types": "./types/split-modal-dialog.d.ts",
       "import": "./src/split-modal-dialog.jsx",
       "default": "./src/split-modal-dialog.jsx"
+    },
+    "./composer-geometry": {
+      "types": "./types/composer-geometry.d.ts",
+      "import": "./src/composer-geometry.js",
+      "default": "./src/composer-geometry.js"
+    },
+    "./split-compact-layout": {
+      "types": "./types/split-compact-layout.d.ts",
+      "import": "./src/split-compact-layout.js",
+      "default": "./src/split-compact-layout.js"
+    },
+    "./session-guide-state": {
+      "types": "./types/session-guide-state.d.ts",
+      "import": "./src/session-guide-state.js",
+      "default": "./src/session-guide-state.js"
+    },
+    "./trending-format": {
+      "types": "./types/trending/trending-format.d.ts",
+      "import": "./src/trending/trending-format.js",
+      "default": "./src/trending/trending-format.js"
+    },
+    "./replicate-linkage": {
+      "types": "./types/trending/replicate-linkage.d.ts",
+      "import": "./src/trending/replicate-linkage.js",
+      "default": "./src/trending/replicate-linkage.js"
+    },
+    "./trending-source": {
+      "types": "./types/trending/trending-source.d.ts",
+      "import": "./src/trending/trending-source.js",
+      "default": "./src/trending/trending-source.js"
+    },
+    "./trending-video-card": {
+      "types": "./types/trending/trending-video-card.d.ts",
+      "import": "./src/trending/TrendingVideoCard.jsx",
+      "default": "./src/trending/TrendingVideoCard.jsx"
+    },
+    "./featured-skills": {
+      "types": "./types/skills/featured-skills.d.ts",
+      "import": "./src/skills/featured-skills.js",
+      "default": "./src/skills/featured-skills.js"
+    },
+    "./featured-skills.json": "./src/skills/featured-skills.json",
+    "./featured-skills-data": {
+      "types": "./types/skills/featured-skills-data.d.ts",
+      "import": "./src/skills/featured-skills-data.js",
+      "default": "./src/skills/featured-skills-data.js"
+    },
+    "./aurora-gradients": {
+      "types": "./types/skills/aurora-gradients.d.ts",
+      "import": "./src/skills/auroraGradients.js",
+      "default": "./src/skills/auroraGradients.js"
+    },
+    "./skill-card": {
+      "types": "./types/skills/skill-card.d.ts",
+      "import": "./src/skills/SkillCard.jsx",
+      "default": "./src/skills/SkillCard.jsx"
     }
   },
   "files": [

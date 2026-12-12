@@ -13,7 +13,7 @@ const CREATIVE_TEMPLATES = JSON.parse(
   readFileSync(new URL('../../../omnimux/src/templates/creative-templates.json', import.meta.url), 'utf8'),
 )
 const FEATURED_SKILLS = JSON.parse(
-  readFileSync(new URL('../../../omnimux/src/client/session-guide/skills/featured-skills.json', import.meta.url), 'utf8'),
+  readFileSync(new URL('../../../../packages/client-shared/src/skills/featured-skills.json', import.meta.url), 'utf8'),
 )
 
 const require = createRequire(import.meta.url)
@@ -65,7 +65,7 @@ async function loadClientBundles() {
   )
   guideBundle = await bundleEntry(
     `export { SessionGuide } from './SessionGuide.jsx'
-     export { createGuideStore } from '../../../omnimux/src/client/session-guide/state.js'`,
+     export { createGuideStore } from '@omnimux/client-shared/session-guide-state'`,
     guideDir,
   )
 }

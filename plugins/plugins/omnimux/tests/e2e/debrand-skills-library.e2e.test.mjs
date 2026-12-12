@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '../../../../')
-const snapshotPath = path.join(ROOT, 'plugins/omnimux/src/client/session-guide/skills/featured-skills.json')
+const snapshotPath = path.join(ROOT, 'packages/client-shared/src/skills/featured-skills.json')
 const catalogPath = path.join(ROOT, 'plugins/omnimux-market/catalog/index.json')
 const skillsDir = path.join(ROOT, 'plugins/omnimux-market/catalog/skills')
 

@@ -13,7 +13,7 @@ import { useTemplateLocale } from './use-template-locale.js';
 import { TemplatesShelfRow } from './TemplatesShelfRow.jsx';
 import { TemplatesGridView } from './TemplatesGridView.jsx';
 import { TemplateDetailDrawer } from './TemplateDetailDrawer.jsx';
-import FEATURED_SKILLS_JSON from '../../../../omnimux/src/client/session-guide/skills/featured-skills.json' with { type: 'json' };
+import FEATURED_SKILLS_JSON from '@omnimux/client-shared/featured-skills';
 const openWorkbench=(opts)=>window.__omnimuxWorkbench?.open?.(opts)
 import { loadLibraryCards } from '../../../../omnimux/src/client/composer-add/library-stage-model.js';
 import { promptForCard } from '@omnimux/client-shared/library-prompt';

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { STARTERS, STARTER_GROUPS, POPULAR_STARTERS } from '../../../omnimux/src/client/session-guide/catalog.js'
-import { isBlankConversation, selectStarter } from '../../../omnimux/src/client/session-guide/state.js'
+import { STARTERS, STARTER_GROUPS, POPULAR_STARTERS } from './catalog.js'
+import { isBlankConversation, selectStarter } from '@omnimux/client-shared/session-guide-state'
 import { StarterIcon } from './StarterIcon.jsx'
 import { PopularCardCover } from './PopularCardCover.jsx'
 import { MarketingInsightModal } from './MarketingInsightModal.jsx'
@@ -12,7 +12,7 @@ import { TrendingReplicateSection } from './trending/TrendingReplicateSection.js
 import { ExploreTemplatesSection, attachCardToConversation, removeCardFromConversation } from './templates/ExploreTemplatesSection.jsx'
 import { LIBRARY_STAGE_PROMPT_EVENT, mergeLibraryPrompt, removeLibraryPrompt } from '@omnimux/client-shared/library-prompt'
 import { useComposerDocking, ICON_CHEVRON_DOWN } from './useComposerDocking.js'
-import { getRightSidebarCollapsedSnapshot, getSplitCompactSnapshot, subscribeSplitCompactLayout } from '../../../omnimux/src/client/split-compact-layout.js'
+import { getRightSidebarCollapsedSnapshot, getSplitCompactSnapshot, subscribeSplitCompactLayout } from '@omnimux/client-shared/split-compact-layout'
 import { publishActiveSkill, requestSkillAttach } from '@omnimux/client-shared/skill-event'
 import { focusEditorElement } from '@omnimux/client-shared/focus-editor'
 

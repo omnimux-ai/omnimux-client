@@ -9,7 +9,7 @@ const ROOT = path.resolve(__dirname, '../../../../')
 const cardPath = path.join(ROOT, 'plugins/omnimux/src/client/components/library-flow/UniversalLibraryCard.jsx')
 const layoutPath = path.join(ROOT, 'packages/dsh-ui-kit/src/masonry-layout.js')
 const stylesPath = path.join(ROOT, 'plugins/omnimux/src/client/session-guide/styles.js')
-const skillsJsonPath = path.join(ROOT, 'plugins/omnimux/src/client/session-guide/skills/featured-skills.json')
+const skillsJsonPath = path.join(ROOT, 'packages/client-shared/src/skills/featured-skills.json')
 
 describe('E2E: 素材工作台 Skills lane 复用 Creatify 渐变技能卡（Issue #3918）', () => {
   it('UniversalLibraryCard 必须将 lane=skills 卡片分发到 SkillCard 并携带 category/index', () => {

@@ -7,7 +7,7 @@
  * 这里只做两件事：把云端行**如实**映射成卡片行（缺字段就是缺，不补默认值），
  * 以及从真实数据推导「哪些筛选维度真的有数据」。没有数据的维度不得出现在工具栏里。
  */
-import { TRENDING_VIEW_BUCKETS } from './trending-data.js'
+import { TRENDING_VIEW_BUCKETS } from './trending-format.js'
 
 /** 灵感库本地库列表接口：本板块不再拉取，仅保留常量供历史调用方解析。 */
 export const TRENDING_LOCAL_PATH = '/omnimux/inspiration/local'

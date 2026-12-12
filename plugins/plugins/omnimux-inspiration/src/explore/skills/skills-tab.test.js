@@ -5,9 +5,12 @@ import { createRequire } from 'node:module'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import snapshot from '../../../../omnimux/src/client/session-guide/skills/featured-skills.json' with { type: 'json' }
-import { filterSkillsByCategory, buildSkillPrompt, resolveSkillTitle, resolveSkillSummary, isLocaleEn } from '../../../../omnimux/src/client/session-guide/skills/featured-skills-data.js'
-import { guideZh, guideEn } from '../../../../omnimux/src/client/session-guide/catalog.js'
+import snapshot from '@omnimux/client-shared/featured-skills'
+import { filterSkillsByCategory, buildSkillPrompt, resolveSkillTitle, resolveSkillSummary, isLocaleEn } from '@omnimux/client-shared/featured-skills-data'
+import { guideZh, guideEn } from '../catalog.js'
+
+const guideZhMap = new Map(Object.entries(guideZh))
+const guideEnMap = new Map(Object.entries(guideEn))
 import { readCatalog, buildSnapshot } from '../../../../../scripts/generate-featured-skills.mjs'
 
 const require = createRequire(import.meta.url)
@@ -43,7 +46,7 @@ test('featured-skills-data: buildSkillPrompt 生成清晰的技能预填指令',
   assert.ok(prompt.includes('请按照该技能的规范和步骤，帮我完成以下任务：'))
 
   // 英文环境测试
-  const tEn = (key) => guideEn[key] || key
+  const tEn = (key) => guideEnMap.get(key) || key
   const promptEn = buildSkillPrompt({
     title: 'Shopee Keyword Analysis',
     titleEn: 'Shopee Keyword Analysis',
@@ -59,8 +62,8 @@ test('featured-skills-data: buildSkillPrompt 生成清晰的技能预填指令',
 })
 
 test('featured-skills-data: resolveSkillTitle & resolveSkillSummary 双语自适应与回退', () => {
-  const tZh = (key) => guideZh[key] || key
-  const tEn = (key) => guideEn[key] || key
+  const tZh = (key) => guideZhMap.get(key) || key
+  const tEn = (key) => guideEnMap.get(key) || key
 
   const shopeeSkill = {
     id: 'sk-shopee-keyword-analysis',
@@ -305,7 +308,7 @@ test('TrendingReplicateSection: 技能卡片名称跟随 DSH 语言环境精准�
 
   try {
     // 1. 中文语言环境（t 使用 guideZh）
-    const tZh = (key) => guideZh[key] || key
+    const tZh = (key) => guideZhMap.get(key) || key
     await act(async () => {
       root.render(React.createElement(TrendingReplicateSection, {
         t: tZh,
@@ -345,7 +348,7 @@ test('TrendingReplicateSection: 技能卡片名称跟随 DSH 语言环境精准�
     assert.ok(!titlesZh.includes('亚马逊关键词流量分析'), '旧版 亚马逊关键词流量分析已下架')
 
     // 2. 英文语言环境（t 使用 guideEn）
-    const tEn = (key) => guideEn[key] || key
+    const tEn = (key) => guideEnMap.get(key) || key
     await act(async () => {
       root.render(React.createElement(TrendingReplicateSection, {
         t: tEn,

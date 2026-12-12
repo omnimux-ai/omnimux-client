@@ -4,11 +4,11 @@
  * 严格对齐 specs/asset-hub-shared-tabs.spec.md 与 specs/asset-hub-shared-tabs-architecture.md
  */
 import { mapInspirationRow } from '../components/inspiration-picker/picker-model.js'
-import { mapSourceItem } from '../session-guide/trending/trending-source.js'
+import { mapSourceItem } from '@omnimux/client-shared/trending-source'
 import { SHARED_PRIMARY_TABS, resolveCloudCategory } from '@omnimux/client-shared/asset-hub-tabs/catalog'
 import { resolveProductPreview } from '../components/product-picker/product-attachment-sync.js'
 import { loadCreativeTemplates } from '../session-guide/templates/creative-templates-client.js'
-import FEATURED_SKILLS_JSON from '../session-guide/skills/featured-skills.json' with { type: 'json' }
+import FEATURED_SKILLS_JSON from '@omnimux/client-shared/featured-skills'
 import {
   COMPOSER_DRAFT_CHANGED_EVENT,
   LIBRARY_STAGE_PROMPT_EVENT,

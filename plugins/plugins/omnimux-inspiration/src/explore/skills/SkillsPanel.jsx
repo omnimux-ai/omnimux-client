@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react'
-import snapshot from './featured-skills.json'
-import { SkillCard } from './SkillCard.jsx'
-import { filterSkillsByCategory } from './featured-skills-data.js'
+import snapshot from '@omnimux/client-shared/featured-skills'
+import { SkillCard } from '@omnimux/client-shared/skill-card'
+import { filterSkillsByCategory } from '@omnimux/client-shared/featured-skills-data'
 
 // 分类矢量图标
 function CategoryTabIcon({ id }) {

@@ -10,7 +10,7 @@ import {
   isRecreateSkill,
   readReplicateEntityId,
   shouldReleaseReplicateAttachments,
-} from '../../../../omnimux/src/client/session-guide/trending/replicate-linkage.js'
+} from '@omnimux/client-shared/replicate-linkage'
 
 /** 灵感库真实卡片行（字段名与 `mapSourceItem` 输出一致）。 */
 const CARD = {

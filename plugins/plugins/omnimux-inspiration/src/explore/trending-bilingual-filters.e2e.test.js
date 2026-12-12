@@ -5,7 +5,10 @@ import { createRequire } from 'node:module'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { guideZh, guideEn } from '../../../omnimux/src/client/session-guide/catalog.js'
+import { guideZh, guideEn } from './catalog.js'
+
+const guideZhMap = new Map(Object.entries(guideZh))
+const guideEnMap = new Map(Object.entries(guideEn))
 
 const require = createRequire(import.meta.url)
 
@@ -71,7 +74,7 @@ describe('e2e: 爆款对标地区与类目筛选栏代码级中英文双语适�
     const host = document.getElementById('root')
     const root = createRoot(host)
 
-    const zhT = (key) => guideZh[key] || key
+    const zhT = (key) => guideZhMap.get(key) || key
     let currentFilters = { region: '', industry: '' }
 
     await act(async () => {
@@ -148,7 +151,7 @@ describe('e2e: 爆款对标地区与类目筛选栏代码级中英文双语适�
     const host = document.getElementById('root')
     const root = createRoot(host)
 
-    const enT = (key) => guideEn[key] || key
+    const enT = (key) => guideEnMap.get(key) || key
     let currentFilters = { region: '', industry: '' }
 
     await act(async () => {

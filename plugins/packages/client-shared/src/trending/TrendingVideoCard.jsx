@@ -1,7 +1,7 @@
 import React from 'react'
 import { TrendingCover } from './TrendingCover.jsx'
 import { TrendingDetailModal } from './TrendingDetailModal.jsx'
-import { formatCompactNumber, formatEngagementPercent } from './trending-data.js'
+import { formatCompactNumber, formatEngagementPercent } from './trending-format.js'
 
 const ICON_PLAY = (
   <svg viewBox="0 0 24 24" width="22" height="22" fill="#000000" aria-hidden="true">

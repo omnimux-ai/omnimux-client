@@ -9,41 +9,22 @@
       "../../../omnimux/src/client/components/library-flow/UnifiedLibraryGrid.jsx",
       "../../../omnimux/src/client/workbench/asset-hub-data.js"
     ],
-    "plugins/omnimux-inspiration/src/explore/BulkCreateAdsModal.jsx": [
-      "../../../omnimux/src/client/session-guide/catalog.js"
-    ],
-    "plugins/omnimux-inspiration/src/explore/MarketingInsightModal.jsx": [
-      "../../../omnimux/src/client/session-guide/catalog.js"
-    ],
-    "plugins/omnimux-inspiration/src/explore/RecreateViralAdsModal.jsx": [
-      "../../../omnimux/src/client/session-guide/catalog.js"
-    ],
     "plugins/omnimux-inspiration/src/explore/SessionGuide.jsx": [
-      "../../../omnimux/src/client/presets/CreativePresetsModal.jsx",
-      "../../../omnimux/src/client/session-guide/catalog.js",
-      "../../../omnimux/src/client/session-guide/state.js",
-      "../../../omnimux/src/client/split-compact-layout.js"
-    ],
-    "plugins/omnimux-inspiration/src/explore/UrlToVideoModal.jsx": [
-      "../../../omnimux/src/client/session-guide/catalog.js"
+      "../../../omnimux/src/client/presets/CreativePresetsModal.jsx"
     ],
     "plugins/omnimux-inspiration/src/explore/mount.js": [
-      "../../../omnimux/src/client/session-guide/catalog.js",
-      "../../../omnimux/src/client/session-guide/state.js",
       "../../../omnimux/src/client/session-guide/styles.js",
       "../../../omnimux/src/client/session-guide/templates/creative-templates-client.js"
     ],
     "plugins/omnimux-inspiration/src/explore/templates/ExploreTemplatesSection.jsx": [
       "../../../../omnimux/src/client/components/library-flow/UnifiedLibraryGrid.jsx",
       "../../../../omnimux/src/client/composer-add/library-stage-model.js",
-      "../../../../omnimux/src/client/session-guide/skills/featured-skills.json",
       "../../../../omnimux/src/client/session-guide/templates/creative-templates-client.js",
       "../../../../omnimux/src/client/session-guide/templates/template-locale.js",
       "../../../../omnimux/src/client/session-guide/templates/templates-data.js",
       "../../../../omnimux/src/client/workbench/asset-hub-data.js"
     ],
     "plugins/omnimux-inspiration/src/explore/templates/TemplateCardItem.jsx": [
-      "../../../../omnimux/src/client/session-guide/skills/SkillCard.jsx",
       "../../../../omnimux/src/client/session-guide/styles.js",
       "../../../../omnimux/src/client/session-guide/templates/template-locale.js"
     ],
@@ -55,29 +36,6 @@
     ],
     "plugins/omnimux-inspiration/src/explore/templates/use-template-locale.js": [
       "../../../../omnimux/src/client/session-guide/templates/template-locale.js"
-    ],
-    "plugins/omnimux-inspiration/src/explore/trending/TrendingCarousel.jsx": [
-      "../../../../omnimux/src/client/session-guide/trending/TrendingVideoCard.jsx"
-    ],
-    "plugins/omnimux-inspiration/src/explore/trending/TrendingFilterBar.jsx": [
-      "../../../../omnimux/src/client/session-guide/trending/trending-data.js"
-    ],
-    "plugins/omnimux-inspiration/src/explore/trending/TrendingReplicateSection.jsx": [
-      "../../../../omnimux/src/client/session-guide/skills/SkillsPanel.jsx",
-      "../../../../omnimux/src/client/session-guide/skills/featured-skills-data.js",
-      "../../../../omnimux/src/client/session-guide/trending/TrendingVideoCard.jsx",
-      "../../../../omnimux/src/client/session-guide/trending/replicate-linkage.js",
-      "../../../../omnimux/src/client/session-guide/trending/trending-data.js",
-      "../../../../omnimux/src/client/session-guide/trending/trending-source.js"
-    ],
-    "plugins/omnimux-inspiration/src/explore/trending/use-trending-feed.js": [
-      "../../../../omnimux/src/client/session-guide/trending/trending-source.js"
-    ],
-    "plugins/omnimux-inspiration/src/explore/useComposerDocking.js": [
-      "../../../omnimux/src/client/composer-compact.js"
-    ],
-    "plugins/omnimux/src/client/session-guide/trending/recommendation-engine.js": [
-      "../../../../../omnimux-inspiration/src/recommendation-engine.js"
     ]
   }
 }

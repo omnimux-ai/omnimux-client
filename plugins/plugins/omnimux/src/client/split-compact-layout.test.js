@@ -18,7 +18,7 @@ import {
   readSplitCompactSignals,
   resetSplitCompactLayoutForTests,
   subscribeSplitCompactLayout,
-} from './split-compact-layout.js'
+} from '@omnimux/client-shared/split-compact-layout'
 
 test('native presentation releases only closed or same-session fullscreen exits', async () => {
   dom = new JSDOM('<html><body><div class="dshDesktopFrame" data-rightbar-collapsed="true"><div data-sidebar-right-panel="push" data-sidebar-right-open></div></div></body></html>')

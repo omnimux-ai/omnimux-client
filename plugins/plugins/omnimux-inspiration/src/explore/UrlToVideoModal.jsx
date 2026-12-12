@@ -4,7 +4,7 @@ import {
   URL_TO_VIDEO_STYLES,
   URL_TO_VIDEO_RATIOS,
   URL_TO_VIDEO_EXAMPLES,
-} from '../../../omnimux/src/client/session-guide/catalog.js'
+} from './catalog.js'
 import { ExampleMediaCover } from './PopularCardCover.jsx'
 
 function CarouselMedia({ example }) {

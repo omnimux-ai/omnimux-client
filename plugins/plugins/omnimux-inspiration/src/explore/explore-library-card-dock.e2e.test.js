@@ -12,8 +12,10 @@ import { createRequire } from 'node:module'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { createGuideStore } from '../../../omnimux/src/client/session-guide/state.js'
-import { guideZh } from '../../../omnimux/src/client/session-guide/catalog.js'
+import { createGuideStore } from '@omnimux/client-shared/session-guide-state'
+import { guideZh } from './catalog.js'
+
+const guideZhMap = new Map(Object.entries(guideZh))
 
 async function loadBundledModule(relPath) {
   const output = await build({
@@ -112,7 +114,7 @@ test('E2E：探索模板卡片点一下就装进输入框——素材库三路�
     getCurrentSessionId: () => sessionId,
     store,
     workbench,
-    t: (key) => guideZh[key] || key,
+    t: (key) => guideZhMap.get(key) || key,
   }
   const globalStore = attachmentStore.getGlobalAttachmentStore()
   dom.window.__omnimuxAttachments = globalStore
