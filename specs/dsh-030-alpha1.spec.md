@@ -194,7 +194,8 @@ Reject missing bundles, wrong release hashes, duplicate host modules, inactive r
 
 - 输入范围：OmniMux 账号已登录，点击侧栏退出。覆盖 HTTP 失败、连接异常、已确认退出、退出前或退出中请求的登录状态迟到，以及旧头像最后返回。用独立菜单动作检查原生退出。
 - 性质：退出只作用于选中的账号。失败提供本地化提示且不调用原生退出。通过 Hub 的同一个退出方法在发出请求前清除缓存，旧状态和旧头像都不能覆盖新身份。
-- 属性用例：`app/dsh-desktop-next/tests/official-rail.spec.ts`、`plugins/plugins/omnimux/src/client/auth-gate.test.js`
+- 属性用例：`app/dsh-desktop-next/tests/official-rail.spec.ts`
+- 固定用例：`plugins/plugins/omnimux/src/client/auth-gate.test.js`
 - 撤回后失败：两个失败分支都调用了原生退出，旧头像重新写入已登录状态，Hub 未暴露退出方法。仅清除本地缓存时，失败用例只读了一次状态，成功重试未清除之前的错误提示。隔离桌面中模拟 503 时菜单静默关闭。放行下一次退出后，旧头像使已退出的菜单再次显示退出入口。
 - 恢复后通过：桌面菜单十项、Hub 认证与登录门控五十项通过，故障分支不切换原生账号，重新读取 Host 状态，重试成功后清除前次提示，旧响应不恢复登录。真实双账号及外部身份提供方未测。
 
