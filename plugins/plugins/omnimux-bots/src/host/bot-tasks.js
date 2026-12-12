@@ -407,7 +407,16 @@ export function createBotTasksService(ctx, {
       return updatedBot
     })
 
-    if (!binding) await applyTaskConfig(nextBot, sessionId, { forked })
+    if (binding) {
+      // A stop notification may have run before this task became visible to the listener.
+      const current = hasCoordDb() ? coordDb().getWork(binding.workId) : undefined
+      if (TERMINAL_TASK_STATUSES.has(current?.status)) {
+        await reconcileSettledWork({ work: current })
+        throw new BotError('stale', 'The background delegation ended while saving its task.')
+      }
+    } else {
+      await applyTaskConfig(nextBot, sessionId, { forked })
+    }
     return { sessionId, forked, task: nextTask, bot: nextBot }
   }
 

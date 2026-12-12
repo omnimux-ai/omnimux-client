@@ -2475,6 +2475,9 @@ async function verifyBindingBarrier(t, blockedAt) {
 test('stopping an unbound background delegation during creation prevents late delivery', { timeout: 3000 }, t =>
   verifyCancellationBeforeBinding(t, 'creation'))
 
+test('stopping an unbound background delegation during the ownership commit closes the task too', { timeout: 3000 }, t =>
+  verifyCancellationBeforeBinding(t, 'commit'))
+
 test('stopping an unbound background delegation during configuration prevents late delivery', { timeout: 3000 }, t =>
   verifyCancellationBeforeBinding(t, 'configuration'))
 
@@ -2485,7 +2488,10 @@ async function verifyCancellationBeforeBinding(t, stopAt) {
     entered.resolve()
     await unblock.promise
   }
-  const h = createBindingFixture(t, { beforeModel: stopAt === 'configuration' ? suspend : undefined })
+  const h = createBindingFixture(t, {
+    beforeCommit: stopAt === 'commit' ? suspend : undefined,
+    beforeModel: stopAt === 'configuration' ? suspend : undefined,
+  })
   if (stopAt === 'creation') {
     const create = h.ctx.sessionController.create
     h.ctx.sessionController.create = async args => {

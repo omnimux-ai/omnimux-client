@@ -531,15 +531,26 @@ export function createScheduler(ctx, {
         reportDispatch(work.workId, { accepted: true, durabilityUnconfirmed: true, error })
         return 'dispatched'
       }
-      pendingDeliveryMeta.delete(deliveryKey)
-      if (activeClaims.get(sessionId) === claimRecord) activeClaims.delete(sessionId)
-      if (activeWorkClaims.get(work.workId) === sessionId) activeWorkClaims.delete(work.workId)
-      if (isStopped() || error?.code === 'coordination/closed') return 'stopped'
+      // Keep ownership across the evidence read. A foreground result can otherwise
+      // wake the original native input before its verification hold is durable.
+      const releaseAttempt = () => {
+        pendingDeliveryMeta.delete(deliveryKey)
+        if (activeClaims.get(sessionId) !== claimRecord) return
+        activeClaims.delete(sessionId)
+        if (activeWorkClaims.get(work.workId) === sessionId) activeWorkClaims.delete(work.workId)
+      }
+      if (isStopped() || error?.code === 'coordination/closed') {
+        releaseAttempt()
+        return 'stopped'
+      }
       warn('omnimux-bots: dispatching work failed', error)
       reportDispatch(work.workId, { accepted: false, error })
-      if (!isCurrentAttempt()) return 'stopped'
-
+      if (!isCurrentAttempt()) {
+        releaseAttempt()
+        return 'stopped'
+      }
       if (work.kind !== 'foreground' && (error?.code === 'not-found' || error?.code === 'session/not-found')) {
+        releaseAttempt()
         const res = coordDb.settleWork({
           workId: work.workId,
           outcome: 'failed',
@@ -569,6 +580,8 @@ export function createScheduler(ctx, {
           },
         }))
         return 'paused'
+      } finally {
+        releaseAttempt()
       }
 
       if (signal?.aborted || !isCurrentAttempt()) return 'stopped'

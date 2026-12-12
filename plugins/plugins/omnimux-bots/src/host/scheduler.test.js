@@ -1310,3 +1310,44 @@ test('closing the scheduler fences late cold reads and releases observers withou
   assert.equal(reads, 1)
   assert.equal(h.prompts.length, 0)
 })
+
+test('foreground results wait while a failed startup send checks its native queue', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const blocked = Promise.withResolvers()
+  const h = coldHarness(t, () => blocked.promise)
+  const sessionId = 'same-session'
+  const session = { id: sessionId, header: { id: sessionId } }
+  const events = []
+  const nextTurn = []
+  const wakes = []
+  h.persisted.set(sessionId, { ...session, events })
+  h.agents.set(sessionId, {
+    id: sessionId, status: 'idle', session, inbox: { nextStep: [], nextTurn },
+    followup(message) {
+      nextTurn.push(message)
+      events.push({ type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: [message] } })
+      if (events.length === 1) throw new Error('Native queue notification failed')
+      wakes.push(nextTurn.shift())
+    },
+  })
+  const parent = h.db.ensureForegroundWork({ botId: 'member', sessionId }).work
+  const work = h.db.createWork({ botId: 'member', kind: 'task', originKind: 'bot', sessionId }).work
+  h.db.receiveMessage({ workId: work.workId, kind: 'request', bodyPreview: 'Original input' })
+  const startup = h.scheduler.adoptLiveWork()
+  await drain()
+  assert.equal(events.length, 1)
+  h.db.receiveMessage({ workId: parent.workId, kind: 'result', bodyPreview: 'Other result', wake: true })
+  const idle = h.scheduler.kickScheduler()
+  try {
+    await drain()
+    assert.equal(wakes.length, 0)
+    assert.equal(h.db.getWork(parent.workId).status, 'queued')
+  } finally {
+    blocked.resolve()
+    await Promise.all([startup, idle])
+  }
+  assert.equal(h.db.getWork(work.workId).status, 'needs_verification')
+  assert.equal(h.db.getWork(parent.workId).status, 'queued')
+  assert.equal(events.length, 1)
+  assert.equal(nextTurn.length, 1)
+})
