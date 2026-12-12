@@ -215,13 +215,25 @@ export function mergeProfileInfo(...candidates) {
   return out
 }
 
+function urlsSharePathname(leftUrl, rightUrl) {
+  try {
+    const l = new URL(leftUrl)
+    const r = new URL(rightUrl)
+    const normPath = (p) => (p.replace(/\/+$/, '') || '/')
+    return l.origin === r.origin && normPath(l.pathname) === normPath(r.pathname)
+  } catch {
+    return String(leftUrl || '').trim() === String(rightUrl || '').trim()
+  }
+}
+
 /**
- * Wait until navigated document finishes loading (or hits an explicit anti-bot gate,
+ * Poll the isolated document until navigation leaves `about:blank` (and any prior page)
+ * and reaches interactive/complete state (or detects a WAF/challenge marker,
  * in which case automation halts immediately without waiting out the challenge).
  */
 export async function waitForPageNavigationReady(
   cdp,
-  { timeoutMs = 8_000, settleMs = 1_200, pollMs = 250 } = {},
+  { timeoutMs = 8_000, settleMs = 1_200, pollMs = 250, previousHref = '', targetUrl = '' } = {},
 ) {
   if (!cdp || typeof cdp.evalMain !== 'function') {
     if (settleMs > 0) await sleep(settleMs)
@@ -238,18 +250,44 @@ export async function waitForPageNavigationReady(
   let ready = false
 
   while (true) {
-    const probe = await cdp.evalMain(probeScript).catch(() => null)
-    if (probe?.wafMarker) {
-      return { ready: true, wafDetected: true }
+    let probe
+    let evalFailed = false
+    try {
+      probe = await cdp.evalMain(probeScript)
+    } catch {
+      evalFailed = true
     }
-    if (!probe || typeof probe.readyState !== 'string' || !probe.readyState) {
-      ready = true
-      break
-    }
-    const navigated = Boolean(probe.href && probe.href !== 'about:blank')
-    if (navigated && (probe.readyState === 'complete' || (probe.readyState === 'interactive' && probe.hasBody))) {
-      ready = true
-      break
+
+    if (!evalFailed) {
+      if (probe?.wafMarker) {
+        return { ready: true, wafDetected: true }
+      }
+      if (probe && typeof probe.readyState !== 'string') {
+        ready = true
+        break
+      }
+      if (probe && !probe.readyState) {
+        ready = true
+        break
+      }
+      if (probe) {
+        const navigated = Boolean(probe.href && probe.href !== 'about:blank')
+        const staleSamePage = Boolean(
+          previousHref &&
+          previousHref !== 'about:blank' &&
+          probe.href === previousHref &&
+          targetUrl &&
+          !urlsSharePathname(previousHref, targetUrl),
+        )
+        if (
+          navigated &&
+          !staleSamePage &&
+          (probe.readyState === 'complete' || (probe.readyState === 'interactive' && probe.hasBody))
+        ) {
+          ready = true
+          break
+        }
+      }
     }
     if (Date.now() >= deadline) break
     await sleep(interval)
@@ -318,9 +356,11 @@ export function createPlatformAnalyticsCollector({
       profile,
       target = null,
       headless = true,
-      autoClose = true,
+      autoClose = 'pool',
       maxScrolls = scrollSteps,
       cdpSession = undefined,
+      sessionPool = null,
+      proxySignature = '',
       isProfileRunning = undefined,
       navTimeoutMs: collectNavTimeoutMs = navTimeoutMs,
       navPollMs: collectNavPollMs = navPollMs,
@@ -338,9 +378,173 @@ export function createPlatformAnalyticsCollector({
         throw new SocialError('invalid-input', `Unable to resolve safe target URL for ${platform}`)
       }
 
+      let urlHint = ''
+      try { urlHint = new URL(targetUrl).hostname } catch (err) {
+        logger?.debug?.('omnimux-social: collector urlHint parse warning', { targetUrl, error: err?.message })
+      }
+
+      const executeWithCdp = async (cdp, { cdpError = null, launchError = null, previousHref = '' } = {}) => {
+        if (!cdp) {
+          const reasonCode = cdpError?.reasonCode
+            || (launchError instanceof SocialError && launchError.code ? launchError.code : 'cdp_unavailable')
+          const message = cdpError?.message
+            || (launchError instanceof Error && launchError.message
+              ? launchError.message
+              : `Isolated CDP session unavailable for ${platform}; ensure runtime core is installed and running.`)
+          return {
+            ok: false,
+            status: 'failed',
+            reasonCode,
+            source: 'local_browser',
+            profileStats: null,
+            profileInfo: null,
+            items: [],
+            message,
+          }
+        }
+
+        let capture = null
+        try {
+          if (typeof cdp.createNetworkCapture === 'function') {
+            capture = cdp.createNetworkCapture({ urlPatterns, maxEntries: 90 })
+            await capture.start()
+          }
+
+          if (typeof cdp.call === 'function') {
+            await cdp.call('Page.navigate', { url: targetUrl }).catch((err) => {
+              logger?.warn?.('omnimux-social: collector Page.navigate warning', {
+                profileId,
+                targetUrl,
+                error: err instanceof Error ? err.message : String(err),
+              })
+              return null
+            })
+          }
+          const navState = await waitForPageNavigationReady(cdp, {
+            timeoutMs: collectNavTimeoutMs,
+            settleMs: waitAfterNavMs > 0 ? Math.min(waitAfterNavMs, 1_500) : 0,
+            pollMs: collectNavPollMs,
+            previousHref,
+            targetUrl,
+          })
+          if (navState.wafDetected) {
+            return {
+              ok: false,
+              status: 'needs_human_auth',
+              reasonCode: 'needs_human_auth',
+              source: 'local_browser',
+              profileStats: null,
+              profileInfo: null,
+              items: [],
+              message: 'Detected anti-bot or verification gate; automation halted cleanly without attempting any bypass.',
+            }
+          }
+
+          const snap = await readPageTextSnapshot(cdp, driver, profileId, targetUrl, logger)
+          const challenge = detectHumanAuthChallenge(snap)
+          if (challenge.detected) {
+            return {
+              ok: false,
+              status: 'needs_human_auth',
+              reasonCode: 'needs_human_auth',
+              source: 'local_browser',
+              profileStats: null,
+              profileInfo: null,
+              items: [],
+              message: challenge.message,
+            }
+          }
+
+          const steps = Math.max(0, Math.min(8, Number(maxScrolls ?? scrollSteps)))
+          if (steps > 0 && typeof cdp.scrollWindow === 'function') {
+            await cdp.scrollWindow({ steps, deltaY: 720, delayMs: 650 })
+          } else if (steps > 0) {
+            await sleep(500)
+          }
+
+          const responses = capture ? await capture.stop() : []
+          capture = null
+          const netParsed = typeof parseNetworkResponses === 'function'
+            ? (parseNetworkResponses(responses, { account, target, snap, targetUrl }) || {})
+            : {}
+          const domSsrParsed = typeof extractDomAndSsr === 'function'
+            ? (await extractDomAndSsr({ cdp, account, target, snap, targetUrl, netParsed }) || {})
+            : {}
+
+          const mergedItems = dedupeWorks([
+            ...(Array.isArray(domSsrParsed.items) ? domSsrParsed.items : []),
+            ...(Array.isArray(netParsed.items) ? netParsed.items : []),
+          ])
+          const mergedStats = mergeProfileStats(netParsed.profileStats, domSsrParsed.profileStats)
+          const mergedProfileInfo = mergeProfileInfo(netParsed.profileInfo, domSsrParsed.profileInfo)
+          const hasProfileInfo = Boolean(
+            mergedProfileInfo.nickname ||
+            mergedProfileInfo.bio ||
+            mergedProfileInfo.avatarUrl ||
+            mergedProfileInfo.canonicalId
+          )
+          const hasSignal = mergedItems.length > 0
+            || mergedStats.followerCount != null
+            || mergedStats.worksCount != null
+            || mergedStats.totalLikes != null
+            || hasProfileInfo
+
+          if (!hasSignal) {
+            return {
+              ok: false,
+              status: 'failed',
+              reasonCode: 'no_analytics_payload',
+              source: 'local_browser',
+              profileStats: mergedStats,
+              profileInfo: mergedProfileInfo,
+              items: [],
+              message: `No works or profile stats captured from ${platform} in isolated browser context.`,
+            }
+          }
+
+          return {
+            ok: true,
+            status: 'ok',
+            source: netParsed.items?.length ? 'cdp_network' : (domSsrParsed.source || 'cdp_dom_ssr'),
+            reasonCode: null,
+            profileStats: mergedStats,
+            profileInfo: mergedProfileInfo,
+            items: mergedItems,
+            message: `Collected ${mergedItems.length} works from ${platform}.`,
+          }
+        } finally {
+          if (capture) {
+            await capture.stop().catch((err) => {
+              logger?.warn?.('omnimux-social: collector capture.stop cleanup warning', {
+                error: err instanceof Error ? err.message : String(err),
+              })
+            })
+          }
+        }
+      }
+
+      if (sessionPool && typeof sessionPool.withSession === 'function' && !cdpSession) {
+        return sessionPool.withSession({
+          profileId,
+          profile,
+          headless: headless !== false,
+          autoClose,
+          urlHint: urlHint || platform,
+          proxySignature,
+          purpose: 'analytics',
+          isProfileRunning,
+        }, async (lease) => {
+          const outcome = await executeWithCdp(lease.cdp, {
+            cdpError: lease.cdpError,
+            previousHref: lease.previousHref,
+          })
+          lease.markStatus?.(outcome.reasonCode === 'cdp_unavailable' ? 'cdp_error' : outcome.status)
+          return outcome
+        })
+      }
+
       let cdp = cdpSession
       let ownsCdp = false
-      let capture = null
       let resultStatus = 'failed'
       let reused = Boolean(isProfileRunning ?? (profile?.running === true || profile?.status === 'running'))
       let tempTargetId = null
@@ -348,10 +552,6 @@ export function createPlatformAnalyticsCollector({
 
       try {
         if (!cdp) {
-          let urlHint = ''
-          try { urlHint = new URL(targetUrl).hostname } catch (err) {
-            logger?.debug?.('omnimux-social: collector urlHint parse warning', { targetUrl, error: err?.message })
-          }
           if (typeof driver?.launchProfile === 'function') {
             let launched = null
             try {
@@ -478,141 +678,10 @@ export function createPlatformAnalyticsCollector({
           }
         }
 
-        if (!cdp) {
-          const reasonCode = launchError instanceof SocialError && launchError.code
-            ? launchError.code
-            : 'cdp_unavailable'
-          const message = launchError instanceof Error && launchError.message
-            ? launchError.message
-            : `Isolated CDP session unavailable for ${platform}; ensure runtime core is installed and running.`
-          return {
-            ok: false,
-            status: 'failed',
-            reasonCode,
-            source: 'local_browser',
-            profileStats: null,
-            profileInfo: null,
-            items: [],
-            message,
-          }
-        }
-
-        if (typeof cdp.createNetworkCapture === 'function') {
-          capture = cdp.createNetworkCapture({ urlPatterns, maxEntries: 90 })
-          await capture.start()
-        }
-
-        if (typeof cdp.call === 'function') {
-          await cdp.call('Page.navigate', { url: targetUrl }).catch((err) => {
-            logger?.warn?.('omnimux-social: collector Page.navigate warning', {
-              profileId,
-              targetUrl,
-              error: err instanceof Error ? err.message : String(err),
-            })
-            return null
-          })
-        }
-        const navState = await waitForPageNavigationReady(cdp, {
-          timeoutMs: collectNavTimeoutMs,
-          settleMs: waitAfterNavMs > 0 ? Math.min(waitAfterNavMs, 1_500) : 0,
-          pollMs: collectNavPollMs,
-        })
-        if (navState.wafDetected) {
-          resultStatus = 'needs_human_auth'
-          return {
-            ok: false,
-            status: 'needs_human_auth',
-            reasonCode: 'needs_human_auth',
-            source: 'local_browser',
-            profileStats: null,
-            profileInfo: null,
-            items: [],
-            message: 'Detected anti-bot or verification gate; automation halted cleanly without attempting any bypass.',
-          }
-        }
-
-        const snap = await readPageTextSnapshot(cdp, driver, profileId, targetUrl, logger)
-        const challenge = detectHumanAuthChallenge(snap)
-        if (challenge.detected) {
-          resultStatus = 'needs_human_auth'
-          return {
-            ok: false,
-            status: 'needs_human_auth',
-            reasonCode: 'needs_human_auth',
-            source: 'local_browser',
-            profileStats: null,
-            profileInfo: null,
-            items: [],
-            message: challenge.message,
-          }
-        }
-
-        const steps = Math.max(0, Math.min(8, Number(maxScrolls ?? scrollSteps)))
-        if (steps > 0 && typeof cdp.scrollWindow === 'function') {
-          await cdp.scrollWindow({ steps, deltaY: 720, delayMs: 650 })
-        } else if (steps > 0) {
-          await sleep(500)
-        }
-
-        const responses = capture ? await capture.stop() : []
-        const netParsed = typeof parseNetworkResponses === 'function'
-          ? (parseNetworkResponses(responses, { account, target, snap, targetUrl }) || {})
-          : {}
-        const domSsrParsed = typeof extractDomAndSsr === 'function'
-          ? (await extractDomAndSsr({ cdp, account, target, snap, targetUrl, netParsed }) || {})
-          : {}
-
-        const mergedItems = dedupeWorks([
-          ...(Array.isArray(domSsrParsed.items) ? domSsrParsed.items : []),
-          ...(Array.isArray(netParsed.items) ? netParsed.items : []),
-        ])
-        const mergedStats = mergeProfileStats(netParsed.profileStats, domSsrParsed.profileStats)
-        const mergedProfileInfo = mergeProfileInfo(netParsed.profileInfo, domSsrParsed.profileInfo)
-        const hasProfileInfo = Boolean(
-          mergedProfileInfo.nickname ||
-          mergedProfileInfo.bio ||
-          mergedProfileInfo.avatarUrl ||
-          mergedProfileInfo.canonicalId
-        )
-        const hasSignal = mergedItems.length > 0
-          || mergedStats.followerCount != null
-          || mergedStats.worksCount != null
-          || mergedStats.totalLikes != null
-          || hasProfileInfo
-
-        if (!hasSignal) {
-          resultStatus = 'failed'
-          return {
-            ok: false,
-            status: 'failed',
-            reasonCode: 'no_analytics_payload',
-            source: 'local_browser',
-            profileStats: mergedStats,
-            profileInfo: mergedProfileInfo,
-            items: [],
-            message: `No works or profile stats captured from ${platform} in isolated browser context.`,
-          }
-        }
-
-        resultStatus = 'ok'
-        return {
-          ok: true,
-          status: 'ok',
-          source: netParsed.items?.length ? 'cdp_network' : (domSsrParsed.source || 'cdp_dom_ssr'),
-          reasonCode: null,
-          profileStats: mergedStats,
-          profileInfo: mergedProfileInfo,
-          items: mergedItems,
-          message: `Collected ${mergedItems.length} works from ${platform}.`,
-        }
+        const outcome = await executeWithCdp(cdp, { launchError })
+        resultStatus = outcome.status
+        return outcome
       } finally {
-        if (capture) {
-          await capture.stop().catch((err) => {
-            logger?.warn?.('omnimux-social: collector capture.stop cleanup warning', {
-              error: err instanceof Error ? err.message : String(err),
-            })
-          })
-        }
         if (ownsCdp && cdp) {
           if (tempTargetId && typeof cdp.callBrowser === 'function') {
             await cdp.callBrowser('Target.closeTarget', { targetId: tempTargetId }).catch((err) => {

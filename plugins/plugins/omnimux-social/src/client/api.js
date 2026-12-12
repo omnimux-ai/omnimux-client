@@ -42,6 +42,9 @@ export const api = {
   getOverview: () => request('/overview'),
   runtime: (body) => request('/runtime', { method: 'POST', body }),
   configurePaths: (body) => request('/runtime/paths', { method: 'POST', body }),
+  getResidentSessions: () => request('/runtime/sessions'),
+  releaseResidentSessions: (body = {}) => request('/runtime/sessions/release', { method: 'POST', body }),
+  getTransportMatrix: () => request('/data/transport-matrix'),
 
   listAccounts: (query) => request(`/accounts${buildQuery(query)}`),
   createAccount: (body) => request('/accounts', { method: 'POST', body }),

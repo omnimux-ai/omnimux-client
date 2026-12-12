@@ -1,6 +1,7 @@
 import { evaluateAccountConsistency, evaluateMatrixConsistency } from './engine/consistency.js'
 import { probeAccountLogin } from './accounts/login-probe.js'
 import { resolveAccountProfileUrl, validateNavigationUrl } from './accounts/profile-url.js'
+import { buildTransportMatrix } from './analytics/transport-matrix.js'
 import { SocialError } from './errors.js'
 import { redactAny } from './redact.js'
 import { resolveExitKey } from './risk/controller.js'
@@ -75,7 +76,7 @@ function isProfileNotFoundError(err) {
  * and `ctx.tools` (`social_*` tools).
  */
 export function createSocialDispatcher(deps) {
-  const { driver, accountsStore, loginFlow, teamClient, configStore, riskController, publishOrchestrator, analyticsService, targetCollector, logger } = deps
+  const { driver, accountsStore, loginFlow, teamClient, configStore, riskController, publishOrchestrator, analyticsService, targetCollector, sessionPool, directRegistry, logger } = deps
 
   async function isDriverSidecarRunning() {
     if (typeof driver.isSidecarRunning === 'function') {
@@ -147,6 +148,7 @@ export function createSocialDispatcher(deps) {
       }
     }
     if (typeof driver.stopProfile === 'function') {
+      sessionPool?.dropProfile?.(profileId)
       await driver.stopProfile({ id: profileId }).catch((err) => {
         logger?.warn?.('omnimux-social: stopProfile before account delete cleanup warning', {
           profileId,
@@ -192,6 +194,7 @@ export function createSocialDispatcher(deps) {
 
   async function launchInteractiveWindow({ profileId, url, cdp = true }) {
     const useCdp = cdp !== false
+    await sessionPool?.detachUserInteractive?.(profileId)
     const res = url && typeof driver.openUrl === 'function'
       ? await driver.openUrl({
           profileId,
@@ -265,6 +268,27 @@ export function createSocialDispatcher(deps) {
     })
   }
 
+  function getResidentSessions() {
+    return sessionPool && typeof sessionPool.getSnapshot === 'function'
+      ? sessionPool.getSnapshot()
+      : { count: 0, sessions: [] }
+  }
+
+  async function getTransportMatrix() {
+    const [config, accounts, driverCtx] = await Promise.all([
+      configStore && typeof configStore.load === 'function' ? configStore.load().catch(() => ({})) : Promise.resolve({}),
+      accountsStore.list().catch(() => []),
+      safeLoadDriverContext(),
+    ])
+    return buildTransportMatrix({
+      config,
+      accounts,
+      profiles: driverCtx.profiles,
+      proxies: driverCtx.proxies,
+      directRegistry,
+    })
+  }
+
   async function getOverview() {
     const [runtime, accounts, team, driverCtx, records] = await Promise.all([
       driver.getRuntimeStatus(),
@@ -291,6 +315,7 @@ export function createSocialDispatcher(deps) {
     return {
       ...runtime,
       team,
+      residentSessions: getResidentSessions(),
       accountStats: summary,
       ...(riskOverview ? { riskSummary: riskOverview.summary } : {}),
       ...(publishSummary ? { publishSummary } : {}),
@@ -426,6 +451,7 @@ export function createSocialDispatcher(deps) {
         if (!acc.profileId) {
           throw new SocialError('invalid-input', '该账号尚未初始化独立浏览器环境')
         }
+        sessionPool?.dropProfile?.(acc.profileId)
         const stopRes = await driver.stopProfile({ id: acc.profileId })
         return { ok: true, accountId: acc.id, profileId: acc.profileId, stopped: stopRes.stopped }
       }
@@ -719,9 +745,24 @@ export function createSocialDispatcher(deps) {
       case 'start':
         return driver.startSidecar()
       case 'stop':
+        if (params.stopProfiles) {
+          await sessionPool?.releaseAll?.('sidecar-stop')
+        } else {
+          await sessionPool?.clearAll?.()
+        }
         return driver.stopSidecar({ stopProfiles: Boolean(params.stopProfiles) })
       case 'restart':
+        await sessionPool?.clearAll?.()
         return driver.restartSidecar()
+      case 'release_sessions': {
+        if (!sessionPool) {
+          return { ok: true, released: false, releasedCount: 0, residentSessions: { count: 0, sessions: [] } }
+        }
+        const res = params.profileId
+          ? await sessionPool.releaseProfile(params.profileId, 'manual-release')
+          : await sessionPool.releaseAll('manual-release')
+        return { ok: true, ...res, residentSessions: getResidentSessions() }
+      }
       case 'install_agent':
         return driver.installRuntime({ reuseStandalone: false })
       case 'reuse_standalone':
@@ -745,7 +786,15 @@ export function createSocialDispatcher(deps) {
           agentPath: params.agentPath,
           corePath: params.corePath,
           autoStartSidecar: params.autoStartSidecar,
+          residentSessions: params.residentSessions,
+          sessionIdleSeconds: params.sessionIdleSeconds,
+          maxLiveProfiles: params.maxLiveProfiles,
+          backgroundWindowStrategy: params.backgroundWindowStrategy,
+          collectionTransportModes: params.collectionTransportModes,
         })
+        if (params.residentSessions === false) {
+          await sessionPool?.releaseAll?.('resident-disabled')
+        }
         return { ok: true, config: redactAny(cfg) }
       }
       case 'probe_mcp':
@@ -792,21 +841,21 @@ export function createSocialDispatcher(deps) {
             }
           }
         }
-        if (targetUrl) {
-          const res = await launchInteractiveWindow({ profileId, url: targetUrl, cdp })
-          return {
-            ok: true,
-            id: profileId,
-            profileId,
-            url: targetUrl,
-            reused: Boolean(res?.reused),
-            launch: res?.launch,
-          }
+        const res = await launchInteractiveWindow({ profileId, url: targetUrl || undefined, cdp })
+        return {
+          ok: true,
+          id: profileId,
+          profileId,
+          ...(targetUrl ? { url: targetUrl } : {}),
+          reused: Boolean(res?.reused),
+          launch: res?.launch,
         }
-        return driver.launchProfile({ id: profileId, cdp })
       }
-      case 'stop_profile':
-        return driver.stopProfile({ id: params.profileId || params.id })
+      case 'stop_profile': {
+        const targetProfileId = params.profileId || params.id
+        sessionPool?.dropProfile?.(targetProfileId)
+        return driver.stopProfile({ id: targetProfileId })
+      }
       case 'clone':
       case 'clone_profile':
         return driver.cloneProfile({ profileId: params.profileId, name: params.name, count: params.count })
@@ -820,6 +869,7 @@ export function createSocialDispatcher(deps) {
         return driver.resetFingerprint({ profileId: params.profileId })
       case 'trash':
       case 'trash_profile':
+        sessionPool?.dropProfile?.(params.profileId)
         return driver.trashProfile({ profileId: params.profileId })
       case 'trash_list':
         return { ok: true, ...(await driver.listTrash()) }
@@ -1235,6 +1285,8 @@ export function createSocialDispatcher(deps) {
         return collectProfile(params, opts)
       case 'collect_post':
         return collectPost(params, opts)
+      case 'transport_matrix':
+        return getTransportMatrix()
       default:
         throw new SocialError('invalid-input', `Unknown data collection action "${action}"`)
     }
@@ -1261,6 +1313,8 @@ export function createSocialDispatcher(deps) {
     listAnalyticsSnapshots,
     manageAnalytics,
     getDataCollectionCapabilities,
+    getResidentSessions,
+    getTransportMatrix,
     collectProfile,
     collectPost,
     manageDataCollection,

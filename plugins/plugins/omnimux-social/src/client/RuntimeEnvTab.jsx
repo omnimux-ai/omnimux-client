@@ -97,6 +97,20 @@ export function RuntimeEnvTab({
   const mcp = overview?.mcp || {}
   const team = overview?.team || {}
   const autoStartEnabled = Boolean(overview?.config?.autoStartSidecar)
+  const residentEnabled = overview?.config?.residentSessions !== false
+  const residentCount = Math.max(0, Number(overview?.residentSessions?.count ?? 0) || 0)
+  const maxLiveProfiles = Math.max(1, Number(overview?.config?.maxLiveProfiles ?? 4) || 4)
+  const configuredIdleSec = Number(overview?.config?.sessionIdleSeconds ?? 1800)
+  const residentIdleValue = String(Number.isFinite(configuredIdleSec) && configuredIdleSec > 0 ? Math.trunc(configuredIdleSec) : 1800)
+  const baseIdleOptions = [
+    { value: '300', label: t('residentIdle5m') },
+    { value: '900', label: t('residentIdle15m') },
+    { value: '1800', label: t('residentIdle30m') },
+    { value: '3600', label: t('residentIdle60m') },
+  ]
+  const residentIdleOptions = baseIdleOptions.some((o) => o.value === residentIdleValue)
+    ? baseIdleOptions
+    : [...baseIdleOptions, { value: residentIdleValue, label: `${Math.round(Number(residentIdleValue) / 60)} min` }]
   const agentInst = overview?.installer?.agent
   const coreInst = overview?.installer?.core
   const agentSourceLabel = agent.installed ? formatBinarySource(agent.source, t) : null
@@ -311,6 +325,65 @@ export function RuntimeEnvTab({
               }
             >
               <span className="omnimux-social-switch-thumb" />
+            </Button>
+          </div>
+        </div>
+
+        <div className="omnimux-social-resident-bar">
+          <div className="omnimux-social-row">
+            <div className="omnimux-social-inline-switch-wrap">
+              <span>{t('residentSessionsLabel')}</span>
+              <Button
+                variant="ghost"
+                size="xs"
+                staticScale
+                className="omnimux-social-switch"
+                role="switch"
+                aria-checked={residentEnabled}
+                aria-label={t('residentSessionsLabel')}
+                disabled={busyKey === 'resident_sessions'}
+                onClick={() =>
+                  runAction('resident_sessions', () =>
+                    api.configurePaths({ residentSessions: !residentEnabled, confirm: true }),
+                  )
+                }
+              >
+                <span className="omnimux-social-switch-thumb" />
+              </Button>
+            </div>
+            <div className="omnimux-social-inline-switch-wrap">
+              <span>{t('sessionIdleLabel')}</span>
+              <DropdownSelect
+                id={`${baseId}-session-idle`}
+                className="omnimux-social-idle-select"
+                value={residentIdleValue}
+                options={residentIdleOptions}
+                disabled={!residentEnabled || busyKey === 'session_idle'}
+                aria-label={t('sessionIdleLabel')}
+                onChange={(val) =>
+                  runAction('session_idle', () =>
+                    api.configurePaths({ sessionIdleSeconds: Number(val), confirm: true }),
+                  )
+                }
+              />
+            </div>
+          </div>
+          <div className="omnimux-social-row">
+            <span className="omnimux-social-muted-tag" data-resident-count={String(residentCount)}>
+              {t('residentCountTag')
+                .replace('{count}', String(residentCount))
+                .replace('{max}', String(maxLiveProfiles))}
+            </span>
+            <Button
+              variant="ghost"
+              size="xs"
+              disabled={residentCount === 0}
+              loading={busyKey === 'release_sessions'}
+              onClick={() =>
+                runAction('release_sessions', () => api.releaseResidentSessions({}))
+              }
+            >
+              {t('releaseSessions')}
             </Button>
           </div>
         </div>

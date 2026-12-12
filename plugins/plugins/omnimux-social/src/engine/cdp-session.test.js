@@ -228,4 +228,50 @@ describe('Loopback CDP isolated-world session engine', () => {
     assert.ok(calls.some((c) => c.method === 'Emulation.setFocusEmulationEnabled' && c.params.enabled === false))
     assert.ok(calls.some((c) => c.method === 'Target.detachFromTarget'))
   })
+
+  it('enforces background minimized window guard during navigation and restores window cleanly on bringToFront', async () => {
+    const boundCalls = []
+    let currentState = 'normal'
+    const AsyncWs = makeFakeWebSocket({
+      openSync: false,
+      responder: (req) => {
+        if (req.method === 'Target.getTargets') {
+          return { targetInfos: [{ targetId: 't_win', type: 'page', url: 'https://x.com/ViralOps_' }] }
+        }
+        if (req.method === 'Target.attachToTarget') return { sessionId: 's_win' }
+        if (req.method === 'Browser.getWindowForTarget') {
+          return { windowId: 88, bounds: { left: 20, top: 40, width: 1200, height: 800, windowState: currentState } }
+        }
+        if (req.method === 'Browser.setWindowBounds') {
+          boundCalls.push(req.params.bounds)
+          if (req.params.bounds?.windowState) currentState = req.params.bounds.windowState
+          return {}
+        }
+        return {}
+      },
+    })
+
+    const session = await createCdpPageSession({
+      wsEndpoint: 'ws://127.0.0.1:9557/devtools/browser/win',
+      background: true,
+      WebSocketImpl: AsyncWs,
+    })
+
+    const guard = await session.startBackgroundWindowGuard({ mode: 'minimized', intervalMs: 40 })
+    assert.equal(currentState, 'minimized')
+    // Simulate Chromium navigation un-minimizing the native window -> guard pulls it right back
+    currentState = 'normal'
+    await new Promise((r) => setTimeout(r, 90))
+    assert.equal(currentState, 'minimized')
+
+    // bringToFront stops guard and restores normal window state
+    const activated = await session.bringToFront()
+    assert.equal(activated, true)
+    assert.equal(currentState, 'normal')
+    assert.ok(boundCalls.some((b) => b.windowState === 'minimized'))
+    assert.ok(boundCalls.some((b) => b.windowState === 'normal'))
+
+    await guard.stop()
+    await session.dispose()
+  })
 })

@@ -2,6 +2,7 @@ import { isProductionReleaseChannel } from 'dsh-ui-kit/release-channel'
 import { createLoginFlowManager } from './accounts/login-flow.js'
 import { createAccountsStore } from './accounts/store.js'
 import { createAnalyticsCollectorRegistry } from './analytics/collectors/registry.js'
+import { createDirectTransportRegistry } from './analytics/direct-http.js'
 import { createAnalyticsService } from './analytics/service.js'
 import { createAnalyticsStore } from './analytics/store.js'
 import { createTargetDataCollector } from './analytics/target-collector.js'
@@ -13,6 +14,7 @@ import { createIpcClient } from './engine/ipc-client.js'
 import { createMcpBridge } from './engine/mcp-bridge.js'
 import { createPiBrowseDriver } from './engine/pibrowse-driver.js'
 import { resolveAgentBinary } from './engine/platform.js'
+import { createResidentSessionPool } from './engine/resident-session-pool.js'
 import { createSidecarSupervisor } from './engine/sidecar.js'
 import { createTeamClient } from './engine/team-client.js'
 import { SocialError } from './errors.js'
@@ -162,12 +164,25 @@ export function apply(ctx, config = {}) {
   const riskController = config.riskController ?? createRiskController({ paths, logger: ctx.logger })
   const analyticsStore = config.analyticsStore ?? createAnalyticsStore({ paths, logger: ctx.logger })
   const analyticsCollectors = config.analyticsCollectors ?? createAnalyticsCollectorRegistry()
+  const directRegistry = config.directRegistry ?? createDirectTransportRegistry({
+    fetchImpl: config.fetchImpl,
+    logger: ctx.logger,
+  })
+  const sessionPool = config.sessionPool ?? createResidentSessionPool({
+    driver,
+    configStore,
+    logger: ctx.logger,
+    resolvedAutoWindowStrategy: 'minimized',
+  })
   const analyticsService = config.analyticsService ?? createAnalyticsService({
     accountsStore,
     driver,
     riskController,
     analyticsStore,
     collectors: analyticsCollectors,
+    sessionPool,
+    directRegistry,
+    configStore,
     logger: ctx.logger,
   })
   const targetCollector = config.targetCollector ?? createTargetDataCollector({
@@ -175,6 +190,9 @@ export function apply(ctx, config = {}) {
     driver,
     riskController,
     collectors: analyticsCollectors,
+    sessionPool,
+    directRegistry,
+    configStore,
     logger: ctx.logger,
   })
   const mediaStore = config.mediaStore ?? createMediaStore({ paths })
@@ -198,6 +216,8 @@ export function apply(ctx, config = {}) {
     publishOrchestrator,
     analyticsService,
     targetCollector,
+    sessionPool,
+    directRegistry,
     logger: ctx.logger,
   })
 
@@ -261,6 +281,12 @@ export function apply(ctx, config = {}) {
           .then(() => Promise.resolve(loginFlow.dispose()))
           .catch((err) => {
             ctx.logger?.warn?.('omnimux-social: loginFlow dispose failed', {
+              error: redactLogLine(err instanceof Error ? err.message : String(err)),
+            })
+          })
+          .then(() => Promise.resolve(sessionPool.dispose()))
+          .catch((err) => {
+            ctx.logger?.warn?.('omnimux-social: sessionPool dispose failed', {
               error: redactLogLine(err instanceof Error ? err.message : String(err)),
             })
           })
@@ -471,6 +497,7 @@ export function apply(ctx, config = {}) {
           'detect_suite', 'list_proxies', 'upsert_proxy', 'import_proxies', 'check_proxy', 'diagnose_proxy', 'rotate_proxy',
           'delete_proxy', 'list_blocklists', 'get_blocklist', 'save_blocklist', 'bind_blocklist', 'delete_blocklist',
           'list_extensions', 'install_extension', 'remove_extension', 'mirror_status', 'mirror_start', 'mirror_stop',
+          'release_sessions',
         ],
         description: 'Runtime, profile, proxy, blocklist, or extension action',
       },
@@ -671,7 +698,7 @@ export function apply(ctx, config = {}) {
       action: {
         type: 'string',
         required: true,
-        enum: ['capabilities', 'collect_profile', 'collect_post'],
+        enum: ['capabilities', 'collect_profile', 'collect_post', 'transport_matrix'],
         description: 'Target data collection action',
       },
       platform: {
@@ -712,7 +739,7 @@ export function apply(ctx, config = {}) {
       },
       autoClose: {
         type: 'boolean',
-        description: 'Close cold-started browser container after collection completes (default true)',
+        description: 'Close cold-started browser container immediately (set true to bypass resident session pool; default keeps warm 30 min)',
       },
       allowAnonymousProfile: {
         type: 'boolean',
@@ -732,6 +759,8 @@ export function apply(ctx, config = {}) {
     mcpBridge,
     teamClient,
     driver,
+    sessionPool,
+    directRegistry,
     accountsStore,
     loginFlow,
     riskController,

@@ -19,13 +19,15 @@ OmniMux 统一社媒运营插件，覆盖 10 大主流平台（TikTok、X、YouT
 - **静默后台窗口与异常自动前置**：默认 `headless: true`（对应 PiBrowse `background: true` 焦点模拟窗口而非泄漏指纹的 `--headless=new`）；遇到 `needs_human_auth`（如 Captcha / 二次验证）时自动调用 `bringToFront` / `focusProfile` 将对应浏览器窗口前置并保留开启状态。
 - **TikTok Studio 弹窗与防文件名覆盖校验**：针对 `Turn on automatic content checks?`、`New editing features added` 等弹窗按弹窗容器语义安全关闭，在注入后与点击 `Post` 前二次校验并修复被平台自动填入的 SHA-256 散列文件名，校验失败阻断提交并报错 `caption_fill_failed`。
 
-## 跨插件只读目标数据采集接口（`omnimuxSocial` / `/data/*` / `social_data_collect`）
+## 跨插件只读目标数据采集与常驻会话池（`omnimuxSocial` / `/data/*` / `social_data_collect`）
 
-面向 6 大公开目标平台（TikTok、X、YouTube、Instagram、抖音、小红书）的外部博主主页与单帖 URL 提供零云端配额消耗的隔离浏览器只读采集能力（绝不写入受管账号 `analytics-works.json` / `analytics-snapshots.json`），严格校检平台白名单、路径段注入与 SSRF，不静默下载内核，并在复用运行中容器时仅开关临时标签页：
+面向 6 大公开目标平台（TikTok、X、YouTube、Instagram、抖音、小红书）的外部博主主页与单帖 URL 提供零云端配额消耗的只读采集引擎（绝不写入受管账号 `analytics-works.json` / `analytics-snapshots.json`）：
 
+- **双层路由与能力矩阵（`transport-matrix.js` + `direct-http.js`）**：按平台与操作分流。YouTube 目标主页/单帖采用 `hybrid` 模式，优先走零浏览器纯 Node `direct_http` 直连（HTTPS 白名单、6 MiB 上限与登录/WAF 识别），遇兼容性解析失败才优雅降级到浏览器，认证或风控熔断直接中止；其余浏览器依赖平台走后台静默常驻浏览器。
+- **30 分钟后台常驻会话池（`resident-session-pool.js`）**：共享给「社媒运营 → 数据分析（`立即采集`）」与「灵感社区 → 账号监控 / 单帖导入」，默认 `sessionIdleSeconds: 1800`、`maxLiveProfiles: 4`，按 `profileId` 串行加锁、使用独立 `about:blank` 任务标签页（用完清空 DOM 并保持窗口最小化不抢焦点），自动感知用户交互开窗并移交控制权、支持代理签名变更自动重建与运行环境一键释放（`GET /omnimux/social/runtime/sessions`、`POST /omnimux/social/runtime/sessions/release`）。
 - **Cordis Seam (`ctx.get('omnimuxSocial')`)**：`getDataCollectionCapabilities()`、`collectProfile({ platform, handle, externalId, profileUrl, accountId, limit, maxScrolls, headless, autoClose, allowAnonymousProfile })`、`collectPost({ platform, url, accountId, headless, autoClose, allowAnonymousProfile })`
-- **HTTP 路由**：`GET /omnimux/social/data/capabilities`、`POST /omnimux/social/data/collect-profile`、`POST /omnimux/social/data/collect-post`
-- **Agent 工具**：`social_data_collect`（`action: 'capabilities' | 'collect_profile' | 'collect_post'`）
+- **HTTP 路由**：`GET /omnimux/social/data/capabilities`、`GET /omnimux/social/data/transport-matrix`、`POST /omnimux/social/data/collect-profile`、`POST /omnimux/social/data/collect-post`、`GET /omnimux/social/runtime/sessions`、`POST /omnimux/social/runtime/sessions/release`
+- **Agent 工具**：`social_data_collect`（`action: 'capabilities' | 'collect_profile' | 'collect_post' | 'transport_matrix'`）、`social_runtime_manage`（含 `release_sessions`）
 
 ## 本地开发与验证
 
