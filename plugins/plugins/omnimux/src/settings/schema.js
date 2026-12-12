@@ -10,6 +10,7 @@ import { DEFAULT_SCENARIO_BINDINGS, resolveScenarioBindings } from './runtime-mo
  */
 
 import { parseReferenceStorageConfig } from '../reference-storage/config.js'
+import { normalizeConfiguredPath } from '../ffmpeg/resolver.js'
 
 /** Sentinel meaning "follow the catalog recommendation" for a generation mode. */
 export const DEFAULT_OPERATION_AUTO = 'auto'
@@ -87,6 +88,7 @@ export const SETTINGS_DEFAULTS = Object.freeze({
   runtimeMediaVideoModel: '',
   runtimeMediaAudioModel: '',
   allowOfficialMediaFallback: false,
+  ffmpegPath: '',
   byokProviders: Object.freeze([]),
   referenceStorage: Object.freeze(parseReferenceStorageConfig(undefined)),
   scenarioBindings: DEFAULT_SCENARIO_BINDINGS,
@@ -125,6 +127,7 @@ const FIELD_META = Object.freeze({
   runtimeMediaVideoModel: '视频生成模型',
   runtimeMediaAudioModel: '音频生成模型',
   allowOfficialMediaFallback: '允许官方通道兜底媒体生成',
+  ffmpegPath: '自定义 FFmpeg 可执行文件或目录路径，留空时自动查找',
   byokProviders: '自备 API Key 多渠道提供商配置列表',
   scenarioBindings: '文字、素材理解和媒体生成的独立服务选择',
 })
@@ -174,6 +177,7 @@ const RUNTIME_DICT = Object.freeze({
   runtimeMediaVideoModel: stringNode('runtimeMediaVideoModel'),
   runtimeMediaAudioModel: stringNode('runtimeMediaAudioModel'),
   allowOfficialMediaFallback: boolNode('allowOfficialMediaFallback'),
+  ffmpegPath: stringNode('ffmpegPath'),
   scenarioBindings: {
     type: 'object',
     default: DEFAULT_SCENARIO_BINDINGS,
@@ -299,6 +303,9 @@ function parseSettingsSection(value) {
         : [...fallback]
     } else if (typeof fallback === 'boolean') {
       out[key] = typeof raw === 'boolean' ? raw : fallback
+    } else if (key === 'ffmpegPath') {
+      const normalized = normalizeConfiguredPath(raw)
+      out[key] = normalized.ok ? normalized.value : fallback
     } else {
       out[key] = typeof raw === 'string' && raw.trim() ? raw.trim() : fallback
     }

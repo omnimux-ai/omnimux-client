@@ -360,6 +360,7 @@ export function apply(ctx) {
     rivalDispatcher,
     videoProcess: () => (typeof ctx.get === 'function' ? ctx.get('videoProcess') : undefined),
     composerAttachments: () => (typeof ctx.get === 'function' ? ctx.get('composerAttachments') : undefined),
+    ffmpegResolver: () => (typeof ctx.get === 'function' ? ctx.get('ffmpegResolver') : undefined),
     fetcher: typeof ctx.get === 'function' ? ctx.get('fetcher') : undefined,
     resolver: typeof ctx.get === 'function' ? ctx.get('resolver') : undefined,
     // Hub capability `inspirationShare` owns the cloud publish (upload assets →

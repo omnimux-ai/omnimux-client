@@ -31,6 +31,7 @@ import { createGenerationPreferencesStore } from './workspace/GenerationPreferen
 import { createProjectAssetsStore } from './workspace/ProjectAssetsStore';
 import { createProjectStore } from '../projects/ProjectStore';
 import { createWorkspaceProjectBinder } from '../projects/workspaceProjectBinding';
+import { setWorkflowFfmpegResolverGetter, type FfmpegResolverLike } from './ffmpegBin.ts';
 import { ensureLibraryRoot } from '../projects/library';
 import { TemplateStore } from './templates/TemplateStore.ts';
 import type { GenerationGateway } from './seam/gateway';
@@ -86,6 +87,7 @@ export interface MountWorkflowHostOptions {
 }
 
 export function mountWorkflowHost(ctx: HostContext, opts: MountWorkflowHostOptions = {}): () => void {
+  setWorkflowFfmpegResolverGetter(() => (typeof ctx.get === 'function' ? ctx.get('ffmpegResolver') : undefined) as FfmpegResolverLike | undefined);
   const paths = opts.paths ?? resolveWorkflowPaths();
   const templatesDir = paths.templatesDir || join(paths.root, 'templates');
   mkdirSync(paths.workspacesDir, { recursive: true });
@@ -356,6 +358,7 @@ export function mountWorkflowHost(ctx: HostContext, opts: MountWorkflowHostOptio
   }
 
   return () => {
+    setWorkflowFfmpegResolverGetter(null);
     for (const dispose of disposers) dispose();
     disposers.length = 0;
     // Flush + detach in-memory executions (persisted state stays recoverable).

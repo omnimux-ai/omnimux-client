@@ -12,6 +12,7 @@ import { registerTextCompleteRoutes } from '../text/http.js'
 import { registerByokRoutes } from '../byok/http.js'
 import { registerAgentRoutes } from '../agents/http.js'
 import { registerReferenceStorageRoutes } from '../reference-storage/http.js'
+import { registerFfmpegRoutes } from '../ffmpeg/http.js'
 import { createTemplatesDispatcher, registerTemplatesRoutes } from '../templates/http.js'
 
 /**
@@ -140,6 +141,13 @@ export function mountHubHttp(httpCtx, deps) {
       getConnection: deps.getConnection,
       readConfig: deps.readReferenceStorageConfig,
     })
+    const stopFfmpeg = registerFfmpegRoutes(webServer, {
+      getSettings: () => deps.settings ?? httpCtx.get?.('settings'),
+      readConfig: deps.readFfmpegConfig,
+      getFfmpegResolver: deps.getFfmpegResolver,
+      getNativeFilePicker: deps.getNativeFilePicker,
+      getConnection: deps.getConnection,
+    })
     const getAgentLlm = () => deps.getLlm?.() ?? httpCtx.get?.('llm')
     const stopAgents = registerAgentRoutes(webServer, {
       getSettings: () => deps.settings ?? httpCtx.get?.('settings'),
@@ -175,6 +183,7 @@ export function mountHubHttp(httpCtx, deps) {
       stopByok()
       stopAgents()
       stopReferenceStorage()
+      stopFfmpeg()
       stopTemplates()
     }
   }

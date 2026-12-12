@@ -26,8 +26,12 @@ export function parseVideoConfig(value) {
     : {}
 
   let ffmpegPath = typeof video.ffmpegPath === 'string' ? video.ffmpegPath : ''
-  // 双读过渡：新主名 OMNIMUX_VIDEO_*，旧 DSH_VIDEO_* 兼容保留一版。
-  const envPath = process.env.OMNIMUX_VIDEO_FFMPEG_PATH || process.env.DSH_VIDEO_FFMPEG_PATH
+  // 统一环境变量链：新主名 OMNIMUX_FFMPEG_PATH / OMNIMUX_VIDEO_FFMPEG_PATH，兼容 DSH_VIDEO_FFMPEG_PATH 与 FFMPEG_PATH。
+  const envPath =
+    process.env.OMNIMUX_FFMPEG_PATH ||
+    process.env.OMNIMUX_VIDEO_FFMPEG_PATH ||
+    process.env.DSH_VIDEO_FFMPEG_PATH ||
+    process.env.FFMPEG_PATH
   if (typeof envPath === 'string' && envPath.trim() !== '') ffmpegPath = envPath
 
   let pythonPath = typeof video.pythonPath === 'string' ? video.pythonPath : ''

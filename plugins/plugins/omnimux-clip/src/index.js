@@ -11,6 +11,7 @@ import { createProjectStore } from './store/projectStore.js'
 import { createDefaultRecipeStore } from './recipes/store.js'
 import { createRecipeBatchService } from './recipes/batch.js'
 import { createMotionClipService } from './motion/service.js'
+import { setDefaultFfmpegResolverGetter } from './motion/ffmpegPipe.js'
 import { createClipEditorSeam } from './seam/clipEditor.js'
 import { CLIP_PROMPT, createClipTools, registerClipTools } from './tools.js'
 import { registerClipSkills } from './clip-skills.js'
@@ -46,12 +47,14 @@ export function apply(ctx) {
   const getMediaResolver = () => ctx.get?.('mediaResolver')
   const getAssetLibrary = () => ctx.get?.('assetLibrary')
   const getProductsLibrary = () => ctx.get?.('productsLibrary')
+  const getFfmpegResolver = () => ctx.get?.('ffmpegResolver')
+  setDefaultFfmpegResolverGetter(getFfmpegResolver)
   const mediaTransfers = createMediaTransferRegistry()
   const broker = createClipCommandBroker({ getHubEvents, getWorkflowClip })
   const exportJobs = createExportJobs({ paths, getWorkflowClip })
   const recipeStore = createDefaultRecipeStore({ getAssetLibrary })
   const recipeBatch = createRecipeBatchService({ paths, store, recipeStore, getProductsLibrary })
-  const motionService = createMotionClipService({ paths, getMediaResolver, getAssetLibrary, getWorkflowClip })
+  const motionService = createMotionClipService({ paths, getMediaResolver, getAssetLibrary, getWorkflowClip, getFfmpegResolver })
   const mediaNotes = createMediaNotesStore({ paths })
   const mediaIndex = createMediaIndexStore({ paths })
   const autoIndexer = createProjectAutoIndexer({
@@ -101,9 +104,10 @@ export function apply(ctx) {
     mediaNotes,
     mediaIndex,
     autoIndexer,
+    getFfmpegResolver,
     getAttachments: () => ctx.get?.('attachments'),
   })
-  ctx.effect?.(() => () => { broker.dispose(); mediaTransfers.clear(); recipeBatch.dispose(); motionService.dispose(); autoIndexer.dispose() }, 'omnimux-clip: live commands')
+  ctx.effect?.(() => () => { setDefaultFfmpegResolverGetter(null); broker.dispose(); mediaTransfers.clear(); recipeBatch.dispose(); motionService.dispose(); autoIndexer.dispose() }, 'omnimux-clip: live commands')
 
   if (typeof ctx.provide === 'function') {
     ctx.provide('clipEditor', createClipEditorSeam({ store }))

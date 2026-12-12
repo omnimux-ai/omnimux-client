@@ -466,6 +466,9 @@ describe('auth http dispatcher', () => {
       'exact:/omnimux/runtime/mode',
       'exact:/omnimux/byok/test',
       'exact:/omnimux/reference-storage/config',
+      'exact:/omnimux/ffmpeg/config',
+      'exact:/omnimux/ffmpeg/detect',
+      'exact:/omnimux/ffmpeg/pick',
       'exact:/omnimux/agents',
       // #3178: sign-in state, account sign-in and version/upgrade routes
       'exact:/omnimux/agents/updates',

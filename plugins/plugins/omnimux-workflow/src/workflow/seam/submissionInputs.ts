@@ -5,15 +5,18 @@ import { detectMimeFromFile, localFilePathFromUrl, mimeFromFilename } from '../.
 import { buildUpstreamFingerprint } from '../../shared/validation/compatKernel.ts';
 import type { ReferenceAssetPayload, SubmitRequest } from './gateway.ts';
 import { SeamGatewayError } from './SeamGatewayError.ts';
+import { resolveWorkflowFfmpegSync } from '../ffmpegBin.ts';
 
 function probeLocalMediaDuration(filePath: string): number | undefined {
   try {
-    const out = execFileSync('ffprobe', [
+    const ffprobeBin = resolveWorkflowFfmpegSync('ffprobe');
+    if (!ffprobeBin) return undefined;
+    const out = execFileSync(ffprobeBin, [
       '-v', 'error',
       '-show_entries', 'format=duration',
       '-of', 'default=noprint_wrappers=1:nokey=1',
       filePath,
-    ], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] });
+    ], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
     const val = Number.parseFloat(out.trim());
     return Number.isFinite(val) && val >= 0 ? Math.round(val * 100) / 100 : undefined;
   } catch {

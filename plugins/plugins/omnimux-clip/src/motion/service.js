@@ -271,6 +271,7 @@ export function createMotionClipService({
   getMediaResolver,
   getAssetLibrary,
   getWorkflowClip,
+  getFfmpegResolver,
   renderer = renderHeadlessMotionClip,
   chromeProbe = locateChromiumBrowserAsync,
   ffmpegProbe = resolveFfmpegBinAsync,
@@ -357,7 +358,7 @@ export function createMotionClipService({
     if (input.validateOnly === true) {
       const [chromeBin, ff] = await Promise.all([
         chromeProbe(),
-        ffmpegProbe({ signal, procs: activeProcs }),
+        ffmpegProbe({ signal, procs: activeProcs, ...(getFfmpegResolver ? { ffmpegResolver: getFfmpegResolver() } : {}) }),
       ])
       return {
         valid: true,
@@ -410,6 +411,7 @@ export function createMotionClipService({
         tmpRoot: paths.tmpDir,
         signal: combinedSignal,
         procs: activeProcs,
+        ...(getFfmpegResolver ? { ffmpegResolver: getFfmpegResolver() } : {}),
       })
 
       const motionClipId = existing ? existing.motionClipId : `mc_${randomUUID().replace(/-/g, '').slice(0, 12)}`

@@ -330,3 +330,20 @@ test('route: 请求体非法 400 invalid-request', async (t) => {
   assert.equal(res.status, 400);
   assert.equal(res.body.error, 'invalid-request');
 });
+
+test('ffmpeg-missing error uses platform-aware hint without middle dots', () => {
+  const mapped = mapVideoDepthExecutionError(Object.assign(new Error('missing'), { code: 'ffmpeg-missing' }));
+  assert.equal(mapped.code, 'ffmpeg-missing');
+  assert.equal(mapped.status, 503);
+  assert.equal(mapped.message.includes('·'), false);
+
+  const routeRes = videoDepthFailure({ code: 'ffmpeg-missing' });
+  assert.equal(routeRes.status, 503);
+  assert.equal(routeRes.body.error, 'ffmpeg-missing');
+  assert.equal(routeRes.body.message.includes('·'), false);
+  if (process.platform === 'win32') {
+    assert.match(routeRes.body.message, /winget install Gyan\.FFmpeg/);
+  } else if (process.platform === 'darwin') {
+    assert.match(routeRes.body.message, /brew install ffmpeg/);
+  }
+});

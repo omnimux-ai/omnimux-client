@@ -356,6 +356,7 @@ export async function renderHeadlessMotionClip({
   procs = new Set(),
   chromePath,
   ffmpegBin,
+  ffmpegResolver,
   spawnImpl = spawn,
   frameTimeoutMs = STEP_TIMEOUT_MS,
   totalTimeoutMs = 120_000,
@@ -369,12 +370,12 @@ export async function renderHeadlessMotionClip({
     )
   }
 
-  const ff = ffmpegBin ?? await resolveFfmpegBinAsync({ env, signal, procs })
+  const ff = ffmpegBin ?? await resolveFfmpegBinAsync({ ...(env !== process.env ? { env } : {}), ffmpegResolver, signal, procs })
   if (ff.missing) {
     throw new ClipDomainError(
       'motion-ffmpeg-missing',
       'FFmpeg and ffprobe are required to encode motion clips but were not found on this machine.',
-      { runtimeHint: 'Install ffmpeg (including ffprobe) in PATH or configure OMNIMUX_FFMPEG_PATH.' },
+      { runtimeHint: ff.installHint || '在 OmniMux 设置的「FFmpeg 路径」配置或安装 FFmpeg / 设置 OMNIMUX_FFMPEG_PATH' },
     )
   }
 

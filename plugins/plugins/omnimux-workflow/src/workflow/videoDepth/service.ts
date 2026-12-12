@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { WorkspaceStore } from '../workspace/WorkspaceStore.ts';
 import { localFileMediaUrl } from '../../shared/localMedia.ts';
 import { VideoDepthError } from './errors.ts';
+import { formatFfmpegInstallHint } from '../ffmpegHint.ts';
 import type { VideoDepthRequest, VideoDepthResult } from './schema.ts';
 
 export interface VideoDepthServiceDeps {
@@ -27,7 +28,7 @@ const UPSTREAM_CODE_MAP: Record<string, [string, number]> = {
 const FAILURE_MESSAGES: Record<string, string> = {
   'deps-missing':
     '本机缺少深度图 Python 依赖（numpy / opencv-python / onnxruntime）。安装后重试，或把 OMNIMUX_VIDEO_PYTHON_PATH 指向已装依赖的解释器',
-  'ffmpeg-missing': '本机缺少 ffmpeg/ffprobe，安装后重试（macOS: brew install ffmpeg）',
+  'ffmpeg-missing': formatFfmpegInstallHint(),
   timeout: '深度视频生成超时，请缩短视频后重试',
   canceled: '深度视频生成已取消',
   'invalid-request': '深度视频请求参数无效',
