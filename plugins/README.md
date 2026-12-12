@@ -62,7 +62,7 @@ OmniMux 自行编写的插件代码采用 **[AGPL-3.0](LICENSE)**，另附 [NOTI
 
 1. 在任务工作树运行受影响插件的静态检查和测试，完成代码审查。在隔离测试环境从真实入口走完本次变更的用户流程，记录待合入版本、验收项与实际结果。纯开发文档按文档验证项检查。
 2. 本地验收通过后，Agent 跟进 GitHub 必需检查并通过 PR 合入 `main`。必验项失败时，自行修复并复测。
-3. 合入后快进本地 `main`，保留已有的未提交改动。涉及已安装插件时，从对齐最新 `origin/main` 的干净检出进入 `app/`，执行 `corepack yarn omnimux:sync <插件名>`。物化预检自行准备临时 `DSH_HOME`。需要重新加载宿主时执行 `corepack yarn omnimux:restart dev`。
+3. 合入后快进本地 `main`，保留已有的未提交改动。涉及已安装插件时，从对齐最新 `origin/main` 的干净检出进入 `app/`，执行 `corepack yarn omnimux:sync <插件名>`。若更新涉及 DSH 基座或内置侧栏，先按下文[升级共享 Dev](#重建并升级共享-macos-dev)，旧版应用无法通过新版插件的身份预检。物化预检自行准备临时 `DSH_HOME`。需要重新加载宿主时执行 `corepack yarn omnimux:restart dev`。
 4. 桌面 Bot 核对运行中的 Dev 与物化产物的指纹，重走受影响流程并记录结果。负责合并的 Agent 在原任务中跟到复核通过，保留证据后清理任务工作树。
 
 保存验收证据后，在主检出运行 `bash plugins/scripts/worktree.sh remove <任务名> --pr <编号>` 清理已压缩合并的任务。`ship <任务名> --pr <编号>` 使用同一套合入核对，同步和物化成功后再清理。PR 查询使用 Git 配置的目标远端仓库，实际合入提交须位于远端目标分支的第一父提交链上。
@@ -81,9 +81,10 @@ OmniMux 自行编写的插件代码采用 **[AGPL-3.0](LICENSE)**，另附 [NOTI
 
 在 `app/` 下执行以下步骤，`<batch>` 使用已挂载的 SMB 或 NFS 上尚不存在的批次目录绝对路径，其父目录须已存在。
 
-1. 运行 `corepack yarn omnimux:profile upgrade-dev --app <frozen-dev.app> --recovery-dir <batch> --dry-run`，核对构建提交、依赖来源和恢复位置。
+1. 运行 `corepack yarn omnimux:profile upgrade-dev --app <frozen-dev.app> --recovery-dir <batch> --dry-run`，核对构建提交、DSH 版本、恢复位置和可用空间。此步不重建插件依赖图。
 2. 正常退出 Dev，等 Host 和其他 App 子进程退出。去掉 `--dry-run` 执行切换，脚本在改动应用和依赖之前会直接向 NAS 归档并校验原状态。
-3. 打开共享 Dev，核对版本、原有会话、项目和已启用插件，并实测受影响的入口。验收后运行 `corepack yarn omnimux:profile accept-dev --recovery-dir <batch>`。首启失败或切换中断时，退出 Dev 后运行 `corepack yarn omnimux:profile recover-dev --recovery-dir <batch>`，验证旧版启动。
+3. 保持 Dev 关闭。升级按新包重建基础和预览插件，保留已选用的 Beta，移除 Alpha 注册。需要验收全部 16 个插件时，先运行 `corepack yarn omnimux:sync --dev` 同步共享组件和默认清单（含角色、社媒、选品），再运行 `corepack yarn omnimux:sync --dev omnimux-bots`。侧栏、浏览器和查看器由桌面包提供。仅在需要相应内测插件的 Dev 上补齐注册，正式分发范围不变。
+4. 打开共享 Dev，核对版本、原有会话、项目和已启用插件，并实测受影响的入口。验收后运行 `corepack yarn omnimux:profile accept-dev --recovery-dir <batch>`。首启失败或切换中断时，退出 Dev 后运行 `corepack yarn omnimux:profile recover-dev --recovery-dir <batch>`，验证旧版启动。
 
 #### 隔离浏览器冒烟
 
