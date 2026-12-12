@@ -197,7 +197,7 @@ test('the desktop uses the exact vendored sidebar from the support identity', ()
   assert.equal(identity.name, 'dsh-better-sidebar');
   assert.equal(exemptionKey(identity.name, identity.version), `${identity.name}@${identity.version}`);
   const desktop = JSON.parse(fs.readFileSync(join(repositoryRoot, 'app/dsh-desktop-next/package.json'), 'utf8'));
-  assert.equal(desktop.dependencies[identity.name], `file:../vendor/better-sidebar/${identity.name}-${identity.version}.tgz`);
+  assert.equal(desktop.dependencies['dsh-better-sidebar'], `file:../vendor/better-sidebar/${identity.name}-${identity.version}.tgz`);
 });
 
 test('a same-version upstream sidebar is refused when the candidate lacks the patched build', t => {
@@ -240,7 +240,9 @@ test('sidebar support gate reads the identity file when no identity argument is 
 /** The support package the installer actually admits: the identity is checked against this manifest. */
 function installedSupportManifest() {
   const { source } = resolveTaskSidebarPackage(repositoryRoot);
-  return JSON.parse(fs.readFileSync(join(source, 'package.json'), 'utf8'));
+  const path = join(source, 'package.json');
+  if (!fs.lstatSync(path, { throwIfNoEntry: false })?.isFile()) assert.fail(`expected a physical sidebar manifest at ${path}`);
+  return JSON.parse(fs.readFileSync(path, 'utf8'));
 }
 
 /**

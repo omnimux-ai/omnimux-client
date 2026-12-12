@@ -94,3 +94,57 @@ Reject missing bundles, wrong release hashes, duplicate host modules, inactive r
 - 属性用例：`app/dsh-desktop-next/tests/analytics-cordis.spec.ts`
 - 撤回后失败：旧逻辑在注册 effect 时已经调用 dispose，真实 Cordis 用例始终未收到 plugin-load。桌面关闭工作台也没有向本地采集器发送 stage-close。
 - 恢复后通过：让 effect 返回清理函数后，Cordis 用例和插件 73 项测试通过。隔离桌面在关闭工作台时收到 stage-close，退出后可重启。
+
+## 旧标准变更
+
+原先经 ToolSet 直接执行删除操作。新版由原生注册表校验参数。改用 tools.execute 验证缺省确认和字符串确认都返回错误，建群前管理工具不可见，建群后才可用。
+
+- `plugins/plugins/omnimux-bots/src/host/groups.test.js` :: `M3 group_delete schema/busy guard, resolveRoomWorkDirs privacy/dshHome guard, optional name, add/remove_members, and HTTP contracts`
+
+旧构建号不再对应当前的会话追加实现。用同版异提交验证仍然拒绝加载，并在真实 SessionStore 中确认关闭后拒绝写入，序号不前进。
+
+- `plugins/plugins/omnimux-bots/src/host/index.test.js` :: `the Host entry rejects a same-version DSH build with a different Session append implementation`
+
+旧用例名中的主机版本和 ToolExecutionPipeline 已过时。改为 0.3 的原生工具注册与实际 ApprovalService，仍检查外部工作目录、禁止永不询问和审批恢复，保留原有隐私断言。
+
+- `plugins/plugins/omnimux-bots/src/host/privacy.test.js` :: `DSH 0.2.3-alpha.2 non-never approval policy guard rejects never presets and forces ask on real ApprovalService`
+- `plugins/plugins/omnimux-bots/src/host/privacy.test.js` :: `SM2 remediation: real DSH ToolExecutionPipeline + ApprovalService allow bash({ workdir }) & terminal_send external cwd and enforce privacyScoped non-never policy with restore`
+
+旧的 resolve 和 schema 入口已移除。使用 ToolStep 检查五个工具的前台归属，无 Agent 时不可见，非前台执行返回 UNKNOWN_TOOL，并覆盖声明之后撤回权限。
+
+- `plugins/plugins/omnimux-bots/src/host/scope.test.js` :: `Harness step admission exposes the 5 task tools only to the foreground owner`
+
+原先读取模拟注册项的可见条件。现在对真实 getAll(agent) 逐角色比对工具集合，保留执行时二次校验、审批和输出断言。
+
+- `plugins/plugins/omnimux-bots/src/host/tools.test.js` :: `5 M1 tools enforce when gating, execute double-checks, approval requests, and output.render`
+- `plugins/plugins/omnimux-bots/src/host/tools.test.js` :: `all 28 omnimux_bot_* tools enforce exact when-gating across Project, Member, Group Member, Group Admin, Main Bot, and Local CLI`
+
+旧工具运行时提供 schemas()。新版通过原生注册表 getAll() 和 projectToolSchema 投影，仍逐项比对所有预期的 Clip 工具名。
+
+- `plugins/plugins/omnimux-clip/src/tools.test.js` :: `Clip activates with the pinned DSH tool runtime and exposes supported schemas`
+
+旧 React DOM 固定版本为 18.3.1，侧栏由已移除的 Studio 目录读取。新夹具按工作区解析 19.3.1 和它的 React peer，保持私有安装且不注册为插件。侧栏用桌面实际安装清单及补丁来源校验，测试共享的清单读取函数检查物理文件并拒绝未打补丁的同版包。所有原有豁免、载荷完整性和拒绝情形仍检查。
+
+- `plugins/scripts/task-runtime-install.test.mjs` :: `a declaration for another host generation or an expired review refuses instead of granting`
+- `plugins/scripts/task-runtime-install.test.mjs` :: `a declared exemption is written exactly as the host reads it, keyed by package and host`
+- `plugins/scripts/task-runtime-install.test.mjs` :: `a peer exemption never touches the admitted package payload or archive checks`
+- `plugins/scripts/task-runtime-install.test.mjs` :: `an existing compatibility file is never overwritten by the installer`
+- `plugins/scripts/task-runtime-install.test.mjs` :: `an undeclared support package is reported loudly and gets no exemption file`
+- `plugins/scripts/task-runtime-install.test.mjs` :: `fixed react-dom support stays private, preserves its own React peer and never becomes a bundle`
+- `plugins/scripts/task-runtime-install.test.mjs` :: `peer exemptions never relax the support identity, and cannot be minted for another package`
+- `plugins/scripts/task-runtime-install.test.mjs` :: `sidebar support identity is the single source the studio peer must agree with`
+- `plugins/scripts/task-runtime-install.test.mjs` :: `the shipped support package needs no peer exemption on the running host`
+
+旧精确 peer 与旧清单结构已换代。以 0.3.0-alpha.1 和 packages 清单验证版本，收窄旧兼容范围、缺包、清单缺失或错误提交均应失败。
+
+- `plugins/scripts/verify-dsh-declaration-range.test.mjs` :: `Bots 的精确 peer 必须等于当前桌面宿主版本`
+- `plugins/scripts/verify-dsh-declaration-range.test.mjs` :: `底座清单缺该引用名时失败；设置清单后生效`
+
+侧栏由正式版本号改为包含先行版本的精确版本号。仍拒绝版本范围，额外校验完整上游提交和锁文件哈希。
+
+- `plugins/scripts/verify-profile-dependency-snapshots.test.mjs` :: `真身份文件可读，且版本是精确 semver（单一真源不得缺声明）`
+
+公开文档的有效基线从 0.2.3-alpha.2 升为 0.3.0-alpha.1。逐个替换为陈旧版本时仍须报告文件名、错误版本与正确版本。
+
+- `scripts/verify-docs-dsh-version.test.mjs` :: `fails when any active public document drifts to a stale DSH version`
+- `scripts/verify-docs-dsh-version.test.mjs` :: `passes against the current repository active public documentation`

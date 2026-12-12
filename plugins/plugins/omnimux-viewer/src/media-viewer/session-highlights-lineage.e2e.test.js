@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import fc from 'fast-check';
 import { findChromePath } from '../../../../scripts/worktree-web-qa.mjs';
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '../../../../..');
@@ -320,6 +321,7 @@ window.__e2eReady = true;
   await esbuild.build({
     stdin: { contents: entrySource, resolveDir: pluginsRoot, loader: 'jsx' },
     bundle: true,
+    plugins: [dshPrimitivesForTest()],
     format: 'iife',
     outfile: bundleOut,
     alias: {

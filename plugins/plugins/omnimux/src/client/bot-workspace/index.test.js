@@ -1,26 +1,13 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { compileFunction } from 'node:vm'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { BOT_TREE_SLOT, registerBotWorkspace } from './index.js'
+import { loadSlotLedgerFixture } from '../../../tests/fixtures/slot-ledger.mjs'
 
 // The production slot ledger is in the checked-in desktop runtime. Running
 // it keeps cardinality, declaration ownership, and notification behavior real.
-const archive = fileURLToPath(new URL('../../../../../../app/vendor/dsh-runtime/0.3.0-alpha.1/deepseek-ai-dsh-client-ui-slots-0.3.0-alpha.1.tgz', import.meta.url))
-const ledgerCode = execFileSync('tar', ['-xOf', archive, 'package/lib/client.js'], { encoding: 'utf8' })
-let slotsClient
-compileFunction(ledgerCode, ['window'])({
-  __ModuleLoader__: {
-    load({ id, factory }) {
-      assert.equal(id, '@deepseek-ai/dsh-client-ui-slots')
-      slotsClient = factory(specifier => { throw new Error(`Unexpected slot-ledger dependency: ${specifier}`) })
-    },
-  },
-})
-const { SlotCore } = slotsClient
+const { SlotCore } = await loadSlotLedgerFixture()
 
 const SLOT = 'sidebar.workspaces'
 const FLOW = 'sidebar.workspaces.directoryFlow'

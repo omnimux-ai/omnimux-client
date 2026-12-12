@@ -3,9 +3,18 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { Context } from '@deepseek-ai/cordis'
+import { createScope } from '@deepseek-ai/dsh-scope'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
+import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import { ToolsService } from '@deepseek-ai/dsh-tools'
 import { BOTS_SOURCE_KIND } from './delivery.js'
 import { CLEAN_DUTY_DRAFT } from './group-goals.js'
+import { createGroupsService } from './groups.js'
 import { createBotRuntime } from './index.js'
+import { INITIAL_STATE } from './state.js'
 
 function makeHarness(t, opts = {}) {
   const rootDir = mkdtempSync(join(tmpdir(), 'omx-groups-test-'))
@@ -545,8 +554,6 @@ test('M3 group_post report_back, tasks, todos (<=100), goals (11 verbs), read_ow
 })
 
 test('M3 >15s yield emits progress room-event and settles late reply cleanly via room-call-settled', async t => {
-  const { createGroupsService } = await import('./groups.js')
-  const { INITIAL_STATE } = await import('./state.js')
   const events = []
   const listeners = new Map()
   let state = {
@@ -588,7 +595,7 @@ test('M3 >15s yield emits progress room-event and settles late reply cleanly via
   const groups = createGroupsService(ctx, {
     getState: () => state,
     commitState: async (next) => { state = structuredClone(next) },
-    botOf: id => state.bots[id],
+    botOf: id => Object.values(state.bots).find(bot => bot.id === id),
     ownerOf: () => undefined,
     isMain: id => id === 'b-a',
     emitRoomEvent: payload => events.push(payload),
@@ -851,18 +858,6 @@ test('M3 room-reports settle live (replies, [PASS], failed, single-stop), on app
 })
 
 test('M3 group_delete schema/busy guard, resolveRoomWorkDirs privacy/dshHome guard, optional name, add/remove_members, and HTTP contracts', async t => {
-  const { createRequire } = await import('node:module')
-  const require = createRequire(import.meta.url)
-  const toolsRequire = createRequire(require.resolve('@deepseek-ai/dsh-tools/package.json'))
-  const { ToolsService } = await import('@deepseek-ai/dsh-tools')
-  const { Context } = toolsRequire('@deepseek-ai/cordis')
-  const { SystemPrompt } = toolsRequire('@deepseek-ai/dsh-system-prompt')
-  const { createScope } = toolsRequire('@deepseek-ai/dsh-scope')
-  const promptRequire = createRequire(toolsRequire.resolve('@deepseek-ai/dsh-system-prompt/package.json'))
-  const { SessionProjectionRegistry } = promptRequire('@deepseek-ai/dsh-session-projection')
-  const { default: PersistedSessionDataService } = require('@deepseek-ai/dsh-session-data-persisted')
-  const NativeToolRegistry = require('@deepseek-ai/dsh-tool-registry-native')
-
   const root = new Context()
   const dataFiber = root.plugin(PersistedSessionDataService)
   const projFiber = root.plugin(SessionProjectionRegistry)

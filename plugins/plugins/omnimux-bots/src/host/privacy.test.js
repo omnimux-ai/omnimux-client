@@ -1,25 +1,21 @@
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { Context } from '@deepseek-ai/cordis'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
+import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import { ToolsService, defineTool } from '@deepseek-ai/dsh-tools'
+import { ApprovalService, setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
+import { createCrossBoundaryGuard } from './cross-boundary-guard.js'
 import { realBeyond } from './folders.js'
 import { createBotRuntime } from './index.js'
 import { createPrivacyService, extractCdActionFromSegment, parseShellSegments } from './privacy.js'
 import { createRuntimeConfig } from './runtime-config.js'
 import { BotError, INITIAL_STATE, botDomain, indexSessions } from './state.js'
-
-const require = createRequire(import.meta.url)
-const toolsRequire = createRequire(require.resolve('@deepseek-ai/dsh-tools/package.json'))
-const promptRequire = createRequire(toolsRequire.resolve('@deepseek-ai/dsh-system-prompt/package.json'))
-const { Context } = toolsRequire('@deepseek-ai/cordis')
-const { SystemPrompt } = promptRequire('@deepseek-ai/dsh-system-prompt')
-const { SessionProjectionRegistry } = promptRequire('@deepseek-ai/dsh-session-projection')
-const { ApprovalService, setApprovalPolicy } = toolsRequire('@deepseek-ai/dsh-user-approval')
-const { ToolsService, defineTool } = toolsRequire('@deepseek-ai/dsh-tools')
-const { default: PersistedSessionDataService } = require('@deepseek-ai/dsh-session-data-persisted')
-const NativeToolRegistry = require('@deepseek-ai/dsh-tool-registry-native')
 
 function makeTempDir(prefix) {
   return mkdtempSync(join(tmpdir(), prefix))
@@ -1851,7 +1847,6 @@ test('SM2 remediation: rewriteArrayResult fails closed when filter throws or ret
     ...runtime.privacy,
     ownerOfPath: async () => { throw new Error('privacy filter boom') },
   }
-  const { createCrossBoundaryGuard } = await import('./cross-boundary-guard.js')
   const brokenGuard = createCrossBoundaryGuard(h.ctx, {
     privacy: brokenPrivacy,
     getState: () => runtime.snapshot(),

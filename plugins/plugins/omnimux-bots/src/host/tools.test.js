@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { Context } from '@deepseek-ai/cordis'
+import { createScope } from '@deepseek-ai/dsh-scope'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
+import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { ToolsService } from '@deepseek-ai/dsh-tools'
 import { BUDGET_LIMITS, findDuplicatePairs, toolDefinitionChars } from '../../../../scripts/agent-tools-suite/budget.mjs'
 import { createBotTasksService } from './bot-tasks.js'
@@ -22,16 +27,6 @@ import { createRuntimeConfig } from './runtime-config.js'
 import { createScheduler } from './scheduler.js'
 import { INITIAL_STATE } from './state.js'
 import { mountBotTeamTools } from './tools.js'
-
-const require = createRequire(import.meta.url)
-const toolsRequire = createRequire(require.resolve('@deepseek-ai/dsh-tools/package.json'))
-const promptRequire = createRequire(toolsRequire.resolve('@deepseek-ai/dsh-system-prompt/package.json'))
-const { Context } = toolsRequire('@deepseek-ai/cordis')
-const { SystemPrompt } = toolsRequire('@deepseek-ai/dsh-system-prompt')
-const { createScope } = toolsRequire('@deepseek-ai/dsh-scope')
-const { SessionProjectionRegistry } = promptRequire('@deepseek-ai/dsh-session-projection')
-const { default: PersistedSessionDataService } = require('@deepseek-ai/dsh-session-data-persisted')
-const NativeToolRegistry = require('@deepseek-ai/dsh-tool-registry-native')
 
 test('5 M1 tools enforce when gating, execute double-checks, approval requests, and output.render', async t => {
   const rootDir = mkdtempSync(join(tmpdir(), 'omx-tools-'))

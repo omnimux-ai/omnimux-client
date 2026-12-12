@@ -355,7 +355,7 @@ it.each(['desktop', 'work', 'default'])('offers the Browser in %s without enabli
   }
 })
 
-it('keeps official Computer Use available without advertising App Cast previews', () => {
+it('respects Computer Use platform support without advertising App Cast previews', () => {
   const manager = profiles()
   const dir = manager.ensure('desktop')
   const manifestPath = join(dir, 'package.json')
@@ -364,10 +364,22 @@ it('keeps official Computer Use available without advertising App Cast previews'
   writeFileSync(manifestPath, JSON.stringify(manifest))
 
   const profile = loadNextProfile(dir, manager.home)
-  const officialLayer = profile.layers.find(layer => layer.packageName === '@deepseek-ai/dsh-cua-bundle')!
-  const upstream = composeEntries([officialLayer.patches])
+  const officialLayer = profile.layers.find(layer => layer.packageName === '@deepseek-ai/dsh-cua-bundle')
   const initial = composeEntries(profile.layers.map(layer => layer.patches))
   const reloaded = composeEntries([readNextProfilePatches(dir, manager.home, [])])
+  if (process.platform !== 'darwin' && process.platform !== 'win32') {
+    expect(officialLayer).toBeUndefined()
+    expect(profile.skippedBundles).toContainEqual(expect.objectContaining({
+      packageName: '@deepseek-ai/dsh-cua-bundle',
+      reason: expect.stringContaining('UnsupportedBundlePlatformError'),
+    }))
+    for (const rows of [initial, reloaded]) {
+      expect(rows.some(row => ['app-cast', 'ui-cua', 'cua-provider-registry'].includes(row.id))).toBe(false)
+    }
+    return
+  }
+  expect(officialLayer, JSON.stringify(profile.skippedBundles)).toBeDefined()
+  const upstream = composeEntries([officialLayer!.patches])
   for (const rows of [initial, reloaded]) {
     expect(rows.find(row => row.id === 'app-cast')).toMatchObject({ name: '@deepseek-ai/dsh-app-cast', disabled: true })
     expect(rows.find(row => row.id === 'cua-provider-registry')).toMatchObject({ name: '@deepseek-ai/dsh-computer-use' })

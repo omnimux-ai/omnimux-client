@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import test, { after } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import * as esbuild from 'esbuild'
-import { JSDOM } from 'jsdom'
-import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
+import { loadBotAvatarFixture } from '../../tests/fixtures/avatar-art.mjs'
 import {
   AVATAR_ACCESSORIES,
   AVATAR_EYES,
@@ -18,35 +15,8 @@ import { AVATAR_SHAPES, computeAvatarViewBox } from './avatar-shapes.js'
 import { en, zh } from './locales.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const require = createRequire(import.meta.url)
-
-async function loadModule() {
-  const result = await esbuild.build({
-    absWorkingDir: here,
-    entryPoints: [join(here, 'avatar-art.jsx')],
-    bundle: true,
-    write: false,
-    format: 'cjs',
-    platform: 'node',
-    jsx: 'automatic',
-    loader: { '.css': 'empty', '.woff': 'empty', '.woff2': 'empty', '.ttf': 'empty' },
-    plugins: [dshPrimitivesForTest()],
-    external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/server'],
-    nodePaths: [join(here, '../../../..', 'node_modules'), join(here, '../../node_modules')],
-    logLevel: 'silent',
-  })
-  const mod = { exports: {} }
-  const { window } = new JSDOM('<!doctype html>')
-  after(() => window.close())
-  new Function('require', 'module', 'exports', 'window', 'document', result.outputFiles[0].text)(
-    require, mod, mod.exports, window, window.document,
-  )
-  return mod.exports
-}
-
-const { BotAvatar, AVATAR_COMPACT_MAX } = await loadModule()
-const React = require('react')
-const { renderToStaticMarkup } = require('react-dom/server')
+const { BotAvatar, AVATAR_COMPACT_MAX, React, renderToStaticMarkup, dispose } = await loadBotAvatarFixture()
+after(() => dispose())
 
 const render = (props) => renderToStaticMarkup(React.createElement(BotAvatar, props))
 const base = { variant: 'classic', accessory: 'none', outfit: 'none', eye: 'pill' }

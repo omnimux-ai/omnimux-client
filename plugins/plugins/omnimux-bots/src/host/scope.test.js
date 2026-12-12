@@ -1,22 +1,15 @@
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
 import test from 'node:test'
+import { Context } from '@deepseek-ai/cordis'
+import { createScope } from '@deepseek-ai/dsh-scope'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
+import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { ToolsService } from '@deepseek-ai/dsh-tools'
 import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import { mountBotAgentScopes } from './agent-scopes.js'
-
 import { createBotTasksService } from './bot-tasks.js'
-
-// Use the actual peers of this ToolsService instance, including its scope registry.
-const require = createRequire(import.meta.url)
-const toolsRequire = createRequire(require.resolve('@deepseek-ai/dsh-tools/package.json'))
-const promptRequire = createRequire(toolsRequire.resolve('@deepseek-ai/dsh-system-prompt/package.json'))
-const { Context } = toolsRequire('@deepseek-ai/cordis')
-const { SystemPrompt } = toolsRequire('@deepseek-ai/dsh-system-prompt')
-const { createScope } = toolsRequire('@deepseek-ai/dsh-scope')
-const { SessionProjectionRegistry } = promptRequire('@deepseek-ai/dsh-session-projection')
-const { default: PersistedSessionDataService } = require('@deepseek-ai/dsh-session-data-persisted')
-const NativeToolRegistry = require('@deepseek-ai/dsh-tool-registry-native')
 
 test('Harness step admission exposes the 5 task tools only to the foreground owner', async t => {
   const root = new Context()

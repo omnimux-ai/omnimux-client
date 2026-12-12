@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { Context } from '@deepseek-ai/cordis'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import fc from 'fast-check'
 import { createBotRuntime } from './index.js'
 import { hash, parseInput } from './state.js'
@@ -440,12 +442,6 @@ test('a cold close fences native admission, respects a newly attached agent, and
 })
 
 test('the pinned SessionStore rejects a closed Bot input before appending it', async t => {
-  const require = createRequire(import.meta.url)
-  const dataModule = '@deepseek-ai/dsh-session-data-persisted'
-  const dataRequire = createRequire(require.resolve(dataModule + '/package.json'))
-  const { Context } = dataRequire('@deepseek-ai/cordis')
-  const { default: SessionStore } = dataRequire('@deepseek-ai/dsh-session-store')
-  const { default: PersistedSessionDataService } = require(dataModule)
   const native = new Context()
   t.after(() => native.fiber.dispose())
   await native.plugin(PersistedSessionDataService)

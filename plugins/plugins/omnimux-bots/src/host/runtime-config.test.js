@@ -1,16 +1,11 @@
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
 import test from 'node:test'
+import { Context } from '@deepseek-ai/cordis'
+import { createScope } from '@deepseek-ai/dsh-scope'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
+import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
 import { createRuntimeConfig } from './runtime-config.js'
-
-const require = createRequire(import.meta.url)
-const toolsRequire = createRequire(require.resolve('@deepseek-ai/dsh-tools/package.json'))
-const promptRequire = createRequire(toolsRequire.resolve('@deepseek-ai/dsh-system-prompt/package.json'))
-const { Context } = toolsRequire('@deepseek-ai/cordis')
-const { SystemPrompt } = toolsRequire('@deepseek-ai/dsh-system-prompt')
-const { createScope } = toolsRequire('@deepseek-ai/dsh-scope')
-const { SessionProjectionRegistry } = promptRequire('@deepseek-ai/dsh-session-projection')
-const { default: PersistedSessionDataService } = require('@deepseek-ai/dsh-session-data-persisted')
 
 test('C16: concurrent selectSessionModel calls serialize and restore agentDefaultModel', async () => {
   let globalDefault = { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'low' }
