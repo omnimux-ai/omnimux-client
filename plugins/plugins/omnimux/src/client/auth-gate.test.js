@@ -653,7 +653,7 @@ describe('auth-gate store', () => {
 
     const win = {}
     installAuthGlobal(win, { getStatus, peekCache: peekStatusCache })
-    const api = win[AUTH_GLOBAL_KEY]
+    const api = win.__omnimuxAuth
     rememberLoggedInStatus(signedIn)
     assert.equal(api.isLoggedIn(), true)
 

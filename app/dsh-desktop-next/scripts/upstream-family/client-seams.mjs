@@ -353,8 +353,9 @@ patchPackage('dsh-client-ui-settings-account', ({ once, replaceFunction, append 
       setBusy(true);
       void signOutOmnimux().then(done => {
         setBusy(false);
-        if (done) omnimux.refresh(false);
-        else setLogoutNotice(value => value + 1);
+        setLogoutNotice(done ? 0 : value => value + 1);
+        // Refill the invalidated cache from the Host even after a refused logout.
+        omnimux.refresh(false);
       });
     } else if (id === 'signout') requestSignOut();
   }, [beginSignIn, busy, contactUs, omnimux.refresh, openSettings, requestSignOut])`)
