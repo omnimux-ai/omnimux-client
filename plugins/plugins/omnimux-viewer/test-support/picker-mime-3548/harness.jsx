@@ -1,7 +1,7 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { MediaViewerTab } from '../../src/media-viewer/MediaViewerTab.jsx';
-import { getGlobalMediaViewerStore } from '../../../omnimux/src/client/media-viewer/media-viewer-store.js';
+import { getGlobalMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
 
 const params = new URLSearchParams(window.location.search);
 const width = Math.max(320, Number.parseInt(params.get('w') || '900', 10) || 900);

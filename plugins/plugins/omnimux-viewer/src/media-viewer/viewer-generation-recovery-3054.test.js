@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { createMediaViewerStore } from '../../../omnimux/src/client/media-viewer/media-viewer-store.js';
+import { createMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
 import { runGenerationTask, resumePendingGenerations, resultUrl, canRetryGeneration } from './generation-runner.js';
 import { serializeReferenceAssets, isAllowedReferenceUrl, makeBucketKey, activeOperation,
   deriveAdaptiveOperation, operationsOf, slotPlan } from './media-slot.js';
@@ -23,29 +23,62 @@ function task(store, patch = {}) {
     request: { kind: 'image', operation: 'image_edit', prompt: 'retain me', model: 'original-model', channel: 'original-channel', aspectRatio: '16:9' }, ...patch });
 }
 
-for (const failure of [
-  { error: '下载暂时失败', code: 'omnimux-download-error', recoverable: true, taskRef: 'accepted-task' },
-  { error: '未知收取错误', recoverable: false, taskRef: 'accepted-task' },
-  new Error('fetch failed'),
-]) {
-  test(`accepted task recovers without resubmit: ${failure.code || failure.message || 'unknown false'}`, async () => {
-    const store = createMediaViewerStore();
-    task(store);
-    const fetch = fakeFetch([{ mode: 'submitted', taskRef: 'accepted-task' }, failure, { mode: 'live', url: '/var/cache/result.png', dest: '/var/cache/result.png' }]);
-    await runGenerationTask('task-3054', { store, ...fetch });
-    const failed = store.getSnapshot().mediaList[0];
-    assert.equal(failed.status, 'failed');
-    assert.equal(failed.taskRef, 'accepted-task');
-    assert.equal(canRetryGeneration(failed), true);
-    await runGenerationTask('task-3054', { store, ...fetch });
-    assert.equal(fetch.calls.filter((call) => !call.wait).length, 1);
-    assert.deepEqual(fetch.calls.slice(1).map((call) => [call.taskRef, call.requestKey, call.model, call.channel]), [
-      ['accepted-task', 'original-key', 'original-model', 'original-channel'],
-      ['accepted-task', 'original-key', 'original-model', 'original-channel'],
-    ]);
-    assert.equal(store.getSnapshot().mediaList[0].url, '/omnimux-workflow/api/local-file?path=%2Fvar%2Fcache%2Fresult.png');
-  });
-}
+test('accepted task recovers without resubmit: omnimux-download-error', async () => {
+  const failure = { error: '下载暂时失败', code: 'omnimux-download-error', recoverable: true, taskRef: 'accepted-task' };
+  const store = createMediaViewerStore();
+  task(store);
+  const fetch = fakeFetch([{ mode: 'submitted', taskRef: 'accepted-task' }, failure, { mode: 'live', url: '/var/cache/result.png', dest: '/var/cache/result.png' }]);
+  await runGenerationTask('task-3054', { store, ...fetch });
+  const failed = store.getSnapshot().mediaList[0];
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.taskRef, 'accepted-task');
+  assert.equal(canRetryGeneration(failed), true);
+  await runGenerationTask('task-3054', { store, ...fetch });
+  assert.equal(fetch.calls.filter((call) => !call.wait).length, 1);
+  assert.deepEqual(fetch.calls.slice(1).map((call) => [call.taskRef, call.requestKey, call.model, call.channel]), [
+    ['accepted-task', 'original-key', 'original-model', 'original-channel'],
+    ['accepted-task', 'original-key', 'original-model', 'original-channel'],
+  ]);
+  assert.equal(store.getSnapshot().mediaList[0].url, '/omnimux-workflow/api/local-file?path=%2Fvar%2Fcache%2Fresult.png');
+});
+
+test('accepted task recovers without resubmit: unknown false', async () => {
+  const failure = { error: '未知收取错误', recoverable: false, taskRef: 'accepted-task' };
+  const store = createMediaViewerStore();
+  task(store);
+  const fetch = fakeFetch([{ mode: 'submitted', taskRef: 'accepted-task' }, failure, { mode: 'live', url: '/var/cache/result.png', dest: '/var/cache/result.png' }]);
+  await runGenerationTask('task-3054', { store, ...fetch });
+  const failed = store.getSnapshot().mediaList[0];
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.taskRef, 'accepted-task');
+  assert.equal(canRetryGeneration(failed), true);
+  await runGenerationTask('task-3054', { store, ...fetch });
+  assert.equal(fetch.calls.filter((call) => !call.wait).length, 1);
+  assert.deepEqual(fetch.calls.slice(1).map((call) => [call.taskRef, call.requestKey, call.model, call.channel]), [
+    ['accepted-task', 'original-key', 'original-model', 'original-channel'],
+    ['accepted-task', 'original-key', 'original-model', 'original-channel'],
+  ]);
+  assert.equal(store.getSnapshot().mediaList[0].url, '/omnimux-workflow/api/local-file?path=%2Fvar%2Fcache%2Fresult.png');
+});
+
+test('accepted task recovers without resubmit: fetch failed', async () => {
+  const failure = new Error('fetch failed');
+  const store = createMediaViewerStore();
+  task(store);
+  const fetch = fakeFetch([{ mode: 'submitted', taskRef: 'accepted-task' }, failure, { mode: 'live', url: '/var/cache/result.png', dest: '/var/cache/result.png' }]);
+  await runGenerationTask('task-3054', { store, ...fetch });
+  const failed = store.getSnapshot().mediaList[0];
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.taskRef, 'accepted-task');
+  assert.equal(canRetryGeneration(failed), true);
+  await runGenerationTask('task-3054', { store, ...fetch });
+  assert.equal(fetch.calls.filter((call) => !call.wait).length, 1);
+  assert.deepEqual(fetch.calls.slice(1).map((call) => [call.taskRef, call.requestKey, call.model, call.channel]), [
+    ['accepted-task', 'original-key', 'original-model', 'original-channel'],
+    ['accepted-task', 'original-key', 'original-model', 'original-channel'],
+  ]);
+  assert.equal(store.getSnapshot().mediaList[0].url, '/omnimux-workflow/api/local-file?path=%2Fvar%2Fcache%2Fresult.png');
+});
 
 test('only confirmed upstream terminal allows a new key; lost response keeps that new key', async () => {
   const store = createMediaViewerStore();
@@ -110,7 +143,7 @@ test('local file references normalize once while public HTTP/blob/data URLs rema
 // Execute existing source function bodies, not a duplicate implementation; the real DOM journey is Lead-owned.
 test('FileReader failure creates existing failed-item outlet, preserves draft acknowledgment and submits nothing', async (t) => {
   const source = await readFile(new URL('./MediaViewerTab.jsx', import.meta.url), 'utf8');
-  const materialSource = source.slice(source.indexOf('const MAX_MATERIALIZE_FILE_SIZE'), source.indexOf('const noSubscription')).replace('export async function', 'async function');
+  const materialSource = source.slice(source.indexOf('const MAX_MATERIALIZE_FILE_SIZE'), source.indexOf('function FailureCard(')).replace('export async function', 'async function');
   const materialize = new Function('isAllowedReferenceUrl', `${materialSource}; return materializeAssetFile;`)(isAllowedReferenceUrl);
   const previous = globalThis.FileReader;
   globalThis.FileReader = class { readAsDataURL() { this.onerror(new Error('fake FileReader failure')); } };
@@ -177,7 +210,25 @@ async function composerSubmissionHarness({ materialize } = {}) {
     editDraft: value => { draft = value; suffix = value; refs.currentDraftRef.current = value; refs.userPromptSuffixRef.current = value; } };
 }
 
-for (const newDraft of [false, true]) test(`real composer asynchronous double click produces one task and ${newDraft ? 'preserves newer draft' : 'clears only accepted draft'}`, async () => {
+test('real composer asynchronous double click produces one task and clears only accepted draft', async () => {
+  const newDraft = false;
+  const h = await composerSubmissionHarness();
+  const send = h.render(); send(); send(); await h.entered;
+  assert.equal(h.calls.materialize, 1); assert.equal(h.calls.pending.length, 1);
+  assert.equal(h.refs.submittingRef.current, true); assert.equal(h.store.getSnapshot().mediaList.length, 0);
+  if (newDraft) { h.editDraft('new unsent draft'); h.render()(); assert.equal(h.calls.pending.length, 1); }
+  h.release(); await Promise.all(h.calls.pending);
+  const items = h.store.getSnapshot().mediaList;
+  assert.equal(items.length, 1); assert.deepEqual(h.calls.runner, [items[0].id]);
+  assert.equal(items[0].request.prompt, 'original draft');
+  assert.equal(h.draft, newDraft ? 'new unsent draft' : '');
+  assert.equal(h.suffix, newDraft ? 'new unsent draft' : '');
+  assert.equal(h.refs.userPromptSuffixRef.current, newDraft ? 'new unsent draft' : '');
+  assert.equal(h.refs.submittingRef.current, false);
+});
+
+test('real composer asynchronous double click produces one task and preserves newer draft', async () => {
+  const newDraft = true;
   const h = await composerSubmissionHarness();
   const send = h.render(); send(); send(); await h.entered;
   assert.equal(h.calls.materialize, 1); assert.equal(h.calls.pending.length, 1);

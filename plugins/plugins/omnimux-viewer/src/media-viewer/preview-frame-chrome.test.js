@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { MEDIA_VIEWER_CSS } from '../../../omnimux/src/client/media-viewer/styles.js';
+import { MEDIA_VIEWER_CSS } from './styles.js';
 
 function extractCssRule(source, selector) {
   const idx = source.indexOf(selector);

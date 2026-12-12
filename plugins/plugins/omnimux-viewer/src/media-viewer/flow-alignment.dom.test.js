@@ -26,8 +26,8 @@ before(async () => {
     stdin: {
       contents: `export { MediaViewerTab } from './MediaViewerTab.jsx';
 export { useMediaGenerationConfig, MediaConfigControls } from './MediaConfigControls.jsx';
-export { getGlobalMediaViewerStore } from '../../../omnimux/src/client/media-viewer/media-viewer-store.js';
-export { peekComposerPrefill, resetComposerPrefill } from '../../../omnimux/src/client/media-viewer/composer-prefill.js';`,
+export { getGlobalMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
+export { peekComposerPrefill, resetComposerPrefill } from '@omnimux/client-shared/composer-prefill';`,
       resolveDir: here,
     },
     bundle: true,

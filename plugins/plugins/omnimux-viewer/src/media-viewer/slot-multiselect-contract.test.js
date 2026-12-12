@@ -37,7 +37,7 @@ before(async () => {
         export { MediaViewerComposer } from './MediaViewerComposer.jsx';
         export { materializeAssetFile } from './MediaViewerTab.jsx';
         export { ensureReferenceTab, resetReferenceAssetCache } from './reference-asset-cache.js';
-        export { createMediaViewerStore } from '../../../omnimux/src/client/media-viewer/media-viewer-store.js';
+        export { createMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
       `,
       resolveDir: here,
     },

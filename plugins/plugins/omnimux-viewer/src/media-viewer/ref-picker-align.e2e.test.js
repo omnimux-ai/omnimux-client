@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { MEDIA_VIEWER_CSS } from '../../../omnimux/src/client/media-viewer/styles.js';
+import { MEDIA_VIEWER_CSS } from './styles.js';
 
 function ruleBody(selector) {
   const start = MEDIA_VIEWER_CSS.indexOf(`${selector} {`);

@@ -19,7 +19,7 @@
 import {
   columnsForWidth as columnsForWidthCore,
   distributeColumns as distributeColumnsCore,
-} from '../../../omnimux/src/client/components/library-flow/masonry-layout.js'
+} from 'dsh-ui-kit/masonry-layout'
 import { rivalVelocityHasSignal } from './rival-format.js'
 
 /** spec §9.3：最小列宽、间距、列数区间。 */

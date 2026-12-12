@@ -54,6 +54,7 @@
     "yaml": "^2.9.0"
   },
   "devDependencies": {
+    "@omnimux/client-shared": "file:../../packages/client-shared",
     "@deepseek-ai/dsh-llm": "0.3.0-alpha.1",
     "@deepseek-ai/dsh-session-format-v3-to-v4": "0.3.0-alpha.1",
     "@deepseek-ai/schemastery": "3.20.0-alpha.4",

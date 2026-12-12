@@ -15,7 +15,7 @@ export const CONVERSATION_COLLAPSE_STORAGE_PREFIX = 'omnimux-conversation-collap
 /** 会话钥匙：用户是否亲手把该会话变成过三栏（打开聊天）。新会话为空。 */
 export const SESSION_THREE_COLUMN_STORAGE_PREFIX = 'omnimux-session-three-column:v1:'
 
-/** 画布身份片段：媒体查看器正在展示单张大图且该舞台在前台（见 media-viewer/image-canvas-stage.js）。 */
+/** 画布身份片段：媒体查看器正在展示单张大图且该舞台在前台（见 omnimux-viewer/src/media-viewer/image-canvas-stage.js）。 */
 const IMAGE_CANVAS_VISIBLE = '[data-omnimux-image-canvas][data-visible="true"]'
 
 /**

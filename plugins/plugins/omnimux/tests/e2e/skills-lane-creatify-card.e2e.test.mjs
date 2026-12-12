@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '../../../../')
 const cardPath = path.join(ROOT, 'plugins/omnimux/src/client/components/library-flow/UniversalLibraryCard.jsx')
-const layoutPath = path.join(ROOT, 'plugins/omnimux/src/client/components/library-flow/masonry-layout.js')
+const layoutPath = path.join(ROOT, 'packages/dsh-ui-kit/src/masonry-layout.js')
 const stylesPath = path.join(ROOT, 'plugins/omnimux/src/client/session-guide/styles.js')
 const skillsJsonPath = path.join(ROOT, 'plugins/omnimux/src/client/session-guide/skills/featured-skills.json')
 

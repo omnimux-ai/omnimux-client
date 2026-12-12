@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react'
-import { distributeColumns } from './masonry-layout.js'
+import { distributeColumns } from 'dsh-ui-kit/masonry-layout'
 import { useFlowColumns } from './useFlowColumns.js'
 import { UniversalLibraryCard } from './UniversalLibraryCard.jsx'
 

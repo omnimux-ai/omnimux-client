@@ -143,6 +143,7 @@ jobs:
           node scripts/verify-no-cycles.mjs
           node --test scripts/verify-no-cycles.test.mjs
           node --test packages/host-kit/test/ssrf.test.mjs packages/host-kit/test/atomic-write.test.mjs packages/host-kit/test/skills.test.mjs packages/host-kit/test/dsh-home.test.mjs packages/host-kit/test/http.test.mjs
+          node --test packages/client-shared/test/media-viewer-store.test.mjs packages/client-shared/test/composer-prefill.test.mjs packages/dsh-ui-kit/src/masonry-layout.test.js
           node scripts/verify-host-kit-bundles.mjs
           node --test scripts/verify-host-kit-bundles.test.mjs
 

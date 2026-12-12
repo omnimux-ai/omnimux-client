@@ -88,7 +88,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { ICON_SYMBOLS } from '@deepseek-ai/dsh-client-ui-primitives';
 import { MediaViewerTab } from './plugins/omnimux-viewer/src/media-viewer/MediaViewerTab.jsx';
-import { getGlobalMediaViewerStore } from './plugins/omnimux/src/client/media-viewer/media-viewer-store.js';
+import { getGlobalMediaViewerStore } from './packages/client-shared/src/media-viewer-store.js';
 import { scanAndEnhanceTurns } from './plugins/omnimux/src/client/attachments/assistantMessageMediaEnhancer.ts';
 
 if (!document.getElementById('e2e-dsw-icon-sprite')) {

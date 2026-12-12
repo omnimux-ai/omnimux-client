@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createMediaViewerStore } from '../../../omnimux/src/client/media-viewer/media-viewer-store.js';
+import { createMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -63,7 +63,7 @@ test('E2E: 图像生成专用输入面板直连执行中枢契约验证', async 
 
   // 2b. 共享控件的容器必须仍是单行弹性布局：三个子节点都是 .omx-popover-anchor
   // （块级盒），容器不声明弹性布局就会把工具条拆成竖排。
-  const mvStyles = await readFile(resolve(here, '../../../omnimux/src/client/media-viewer/styles.js'), 'utf8');
+  const mvStyles = await readFile(resolve(here, 'styles.js'), 'utf8');
   const containerRule = mvStyles.match(/\.omx-media-config-controls\s*\{[^}]*\}/);
   assert.ok(containerRule, '必须存在 .omx-media-config-controls 样式规则');
   for (const declaration of ['display: flex', 'align-items: center', 'gap: 8px', 'flex-wrap: nowrap', 'min-width: 0']) {

@@ -350,7 +350,7 @@ function parseLogin(line) {
 
 // Hub client sources import a sibling plugin's module across the plugin boundary, so the stage
 // must carry that source too; only explicitly selected plugins become installed bundles.
-const PREPARATION_PACKAGES = ['plugins/omnimux', 'plugins/omnimux-inspiration', 'packages/dsh-ui-kit', 'packages/generation-capabilities', 'packages/host-kit'];
+const PREPARATION_PACKAGES = ['plugins/omnimux', 'plugins/omnimux-inspiration', 'packages/dsh-ui-kit', 'packages/client-shared', 'packages/generation-capabilities', 'packages/host-kit'];
 const PREPARATION_CONFIG = ['package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml'];
 const ARCHIVE_SCRIPT = fileURLToPath(new URL('./profile-lock-archive.py', import.meta.url));
 const SHA_RE = /^[0-9a-f]{40}$/;
@@ -587,6 +587,19 @@ async function runTaskPreparation({ options, io, deps }) {
         else {
           io.mkdirSync(destination, { recursive: true });
           for (const name of io.readdirSync(source)) {
+            if (name === '@omnimux') {
+              const scopedSource = join(source, '@omnimux');
+              const scopedDestination = join(destination, '@omnimux');
+              io.mkdirSync(scopedDestination, { recursive: true });
+              for (const pkg of io.readdirSync(scopedSource)) {
+                io.symlinkSync(
+                  pkg === 'client-shared' ? join(stageRoot, 'packages/client-shared') : join(scopedSource, pkg),
+                  join(scopedDestination, pkg),
+                  'dir',
+                );
+              }
+              continue;
+            }
             io.symlinkSync(name === 'dsh-ui-kit' ? join(stageRoot, 'packages/dsh-ui-kit') : join(source, name), join(destination, name), 'dir');
           }
         }

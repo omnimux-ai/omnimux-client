@@ -29,7 +29,7 @@ function extractRule(source, selector) {
 }
 
 test('E2E: 图像生成输入框移除分割线并按面板宽度自适应契约验证', async () => {
-  const stylesSource = await readFile(resolve(here, '../../../omnimux/src/client/media-viewer/styles.js'), 'utf8');
+  const stylesSource = await readFile(resolve(here, 'styles.js'), 'utf8');
 
   // 1. 输入框根容器：留白收窄、底部间距收窄、宽画布上限保持
   const rootRule = extractRule(stylesSource, '.omx-mv-composer-root {');

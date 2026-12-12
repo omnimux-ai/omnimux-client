@@ -7,7 +7,7 @@ import {
   readFencePrompt,
   scanPromptFences,
 } from './promptFenceGenerate.ts'
-import { peekComposerPrefill, resetComposerPrefill } from '../media-viewer/composer-prefill.js'
+import { peekComposerPrefill, resetComposerPrefill } from '@omnimux/client-shared/composer-prefill'
 
 function fence(doc: Document, lang: string, body: string) {
   const block = doc.createElement('div')

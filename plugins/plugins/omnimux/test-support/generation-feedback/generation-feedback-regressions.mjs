@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createGenerationFeedback } from '../../src/client/media-viewer/generation-feedback.js';
-import { createMediaViewerStore } from '../../src/client/media-viewer/media-viewer-store.js';
+import { createMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
 
 function observable(value) {
   const listeners = new Set();

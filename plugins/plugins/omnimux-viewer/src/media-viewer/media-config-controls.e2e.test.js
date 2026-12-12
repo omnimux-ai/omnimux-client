@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
-import { MEDIA_VIEWER_CSS } from '../../../omnimux/src/client/media-viewer/styles.js';
+import { MEDIA_VIEWER_CSS } from './styles.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

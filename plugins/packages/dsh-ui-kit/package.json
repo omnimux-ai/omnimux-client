@@ -63,6 +63,10 @@
       "types": "./src/social-seat.d.ts",
       "default": "./src/social-seat.js"
     },
+    "./masonry-layout": {
+      "types": "./src/masonry-layout.d.ts",
+      "default": "./src/masonry-layout.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

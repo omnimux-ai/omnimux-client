@@ -64,9 +64,9 @@ const report = {
   screenshots: ['wide-single.png', 'wide-single-zoomed.png'],
   sources: {
     tab: await sha256(`${repo}/plugins/omnimux-viewer/src/media-viewer/MediaViewerTab.jsx`),
-    styles: await sha256(`${repo}/plugins/omnimux/src/client/media-viewer/styles.js`),
-    store: await sha256(`${repo}/plugins/omnimux/src/client/media-viewer/media-viewer-store.js`),
-    stage: await sha256(`${repo}/plugins/omnimux/src/client/media-viewer/image-canvas-stage.js`),
+    styles: await sha256(`${repo}/plugins/omnimux-viewer/src/media-viewer/styles.js`),
+    store: await sha256(`${repo}/packages/client-shared/src/media-viewer-store.js`),
+    stage: await sha256(`${repo}/plugins/omnimux-viewer/src/media-viewer/image-canvas-stage.js`),
   },
   sourceCommit: JSON.parse(await fs.readFile('/tmp/flow-alignment-3533/target.json', 'utf8')).commit,
   sourceDirty: JSON.parse(await fs.readFile('/tmp/flow-alignment-3533/target.json', 'utf8')).dirty,

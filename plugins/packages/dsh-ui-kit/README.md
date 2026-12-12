@@ -408,6 +408,7 @@ node --test src/kit-export.test.js
 
 - **`dsh-ui-kit/social-platforms`**：零 DOM 依赖子路径，导出规范平台列表 `CANONICAL_PLATFORMS`（`['tiktok', 'instagram', 'youtube', 'x', 'facebook']`）、全量运营平台列表 `EXTENDED_SOCIAL_PLATFORMS`（追加 `douyin`、`xhs`、`kuaishou`、`wechat-channels`、`bilibili`）、别名归一化函数 `normalizePlatformId(raw)`（如 `twitter` 转 `x`、`xiaohongshu`/`rednote` 转 `xhs`、`shipinhao`/`channels` 转 `wechat-channels`、`bili` 转 `bilibili`）、分析网关反向映射 `toAnalyticsPlatformId(canonical)`（`x` 转 `twitter`）以及平台元数据查询 `getPlatformMeta(id)`（统一展示名、官方品牌色常量与 `var(--dsw-alias-label-secondary)` 未知平台回退）。
 - **`dsh-ui-kit/social-seat`**：零 DOM 依赖子路径，统一导出席位错误码常量 `SOCIAL_SEAT_CODES`、状态判断（`isSocialSeatCode`、`isSocialSeatConflictCode`、`isSeatFrozen`、`seatUnusableReason`）、载荷读取（`pickAccountSeat`、`pickSeatsSummary`、`parseSocialSeatTag`、`extractSocialSeatError`）以及续期展示与计算（`formatSeatDate`、`computeSeatRenewPreview`、`seatGraceDaysRemaining`）。
+- **`dsh-ui-kit/masonry-layout`**：零 DOM 依赖子路径，导出跨插件通用的瀑布流分列算法（`DEFAULT_ASPECT_RATIO`、`CARD_CHROME_RATIO`、`cardRatioOf`、`cardHeightOf`、`distributeColumns`、`columnsForWidth`）。
 
 ## 专家像素头像
 

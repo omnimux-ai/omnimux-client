@@ -18,8 +18,8 @@
  */
 
 import { useEffect } from 'react';
-import { getGlobalMediaViewerStore, MEDIA_VIEWER_TAB_ID } from '../media-viewer/media-viewer-store.js';
-import { injectMediaViewerStyles } from '../media-viewer/styles.js';
+import { getGlobalMediaViewerStore, MEDIA_VIEWER_TAB_ID } from '@omnimux/client-shared/media-viewer-store';
+import { injectChatMediaTailStyles } from './chat-media-tail-styles.js';
 import { currentSessionId } from '../workbench/host-adapter.js';
 
 const ENHANCED_ATTR = 'data-omx-media-enhanced';
@@ -818,7 +818,7 @@ export function scanAndEnhanceTurns(root: ParentNode = (typeof document !== 'und
   if (!root) return 0;
   const targetDoc = (root.nodeType === 9 ? (root as Document) : (root.ownerDocument || (typeof document !== 'undefined' ? document : undefined)));
   if (targetDoc) {
-    injectMediaViewerStyles(targetDoc);
+    injectChatMediaTailStyles(targetDoc);
   }
 
   // Group flowItems by turn
@@ -869,7 +869,7 @@ export function scanAndEnhanceTurns(root: ParentNode = (typeof document !== 'und
  */
 export function installAssistantMessageMediaEnhancer(targetDoc: Document = (typeof document !== 'undefined' ? document : (null as any))): () => void {
   if (!targetDoc) return () => {};
-  injectMediaViewerStyles(targetDoc);
+  injectChatMediaTailStyles(targetDoc);
 
   let timer: any = null;
   const scheduleScan = () => {

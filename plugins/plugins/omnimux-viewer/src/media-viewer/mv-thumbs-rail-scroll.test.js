@@ -44,7 +44,7 @@ describe('左侧缩略图栏贴边与滚轮放行契约', () => {
 
   it('AC-4: stage wheel 监听放行栏内滚轮', () => {
     const tabSource = readFileSync(
-      new URL('../../../../omnimux-viewer/src/media-viewer/MediaViewerTab.jsx', import.meta.url),
+      new URL('./MediaViewerTab.jsx', import.meta.url),
       'utf8'
     );
     assert.match(

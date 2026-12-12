@@ -1,0 +1,27 @@
+{
+  "name": "@omnimux/client-shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "license": "MIT",
+  "exports": {
+    "./media-viewer-store": {
+      "types": "./types/media-viewer-store.d.ts",
+      "import": "./src/media-viewer-store.js",
+      "default": "./src/media-viewer-store.js"
+    },
+    "./composer-prefill": {
+      "types": "./types/composer-prefill.d.ts",
+      "import": "./src/composer-prefill.js",
+      "default": "./src/composer-prefill.js"
+    }
+  },
+  "files": [
+    "src",
+    "types"
+  ],
+  "scripts": {
+    "test": "node --test test/media-viewer-store.test.mjs test/composer-prefill.test.mjs"
+  }
+}
