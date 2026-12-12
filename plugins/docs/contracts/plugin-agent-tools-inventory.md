@@ -465,7 +465,7 @@ superseded_by: null
 - **功能域**：10 平台社媒账号矩阵（TikTok / X / YouTube / Instagram / Facebook / 抖音 / 小红书 / 快手 / 微信视频号 / B 站）、交互式浏览器登录自动导入与自动关窗、静态防关联一致性预检（`ConsistencyGuard`）、动态跨号风控与出口 IP 熔断（`RiskController`）、内容寻址暂存与四阶段/后台一键 CDP 安全发布（`PublishOrchestrator`）、10 平台浏览器账号内无外部 API 本地数据采集与趋势分析（`AnalyticsService`）、去壳 Sidecar 与 stdio MCP 隔离指纹浏览器运行态、代理/规则/扩展与 Team Server E2EE 协同。
 - **存储**：`$DSH_HOME/omnimux/social/`（Stage 1/2 独立隔离于 legacy 插件存储）。
 - **状态**：已实装 10 个受控运营工具（与 `/omnimux/social/*` 共享 `SocialDispatcher`）+ `omnimuxSocial` Cordis Seam + 动态托管 19 个 `mcp__omnimux-social-browser__fury_*` MCP 工具。
-- **挂载计数**：运行环境通过 DSH 0.3 的 `ctx.tools.getAll()` 读取当前工具，仅统计 `mcp__omnimux-social-browser__` 命名空间。预期数量与实时数量分开。工具注册表暂不可读时桥接返回 `unavailable`，下一次查询重新读取。
+- **挂载计数**：运行环境通过 DSH 0.3 的 `ctx.tools.getAll()` 读取当前工具，仅统计 `mcp__omnimux-social-browser__` 命名空间。预期数量与实时数量分开。注册表缺失或暂不可读时桥接返回 `unavailable`，下次查询重新读取。服务运行中，摘要和详情在此状态显示“运行异常”。只有读到真实空列表才显示零挂载，服务未启动时保留停用提示。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|

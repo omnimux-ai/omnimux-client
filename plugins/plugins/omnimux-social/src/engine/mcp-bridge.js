@@ -29,7 +29,7 @@ export function createMcpBridge(opts) {
 
   function listMountedMcpTools() {
     const toolsSvc = opts.getToolsService?.()
-    if (!toolsSvc) return []
+    if (!toolsSvc) throw new Error('Tool registry is unavailable')
     const prefix = `mcp__${MCP_SERVER_NAME}__`
     // DSH 0.3 resolves the current root through getAll(). Older Hosts expose
     // one of the three legacy readers. Keep the service receiver for both.

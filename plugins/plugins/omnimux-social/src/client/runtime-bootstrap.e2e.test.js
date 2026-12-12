@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { buildSync } from 'esbuild'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
-import { zh } from './locales.js'
+import { en, zh } from './locales.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const require = createRequire(import.meta.url)
@@ -241,6 +241,61 @@ describe('SocialStage runtime auto-start, one-click bootstrap progress & Runtime
       await act(async () => { autoSwitch.click() })
       await flushUi()
       assert.ok(pathCalls.some((p) => p.autoStartSidecar === true && p.confirm === true))
+    } finally {
+      globalThis.fetch = prevFetch
+      act(() => { root.unmount() })
+      host.remove()
+    }
+  })
+
+  it('shows unavailable MCP as an error and restores the real empty count after refresh', async () => {
+    const prevFetch = globalThis.fetch
+    let mcpState = 'unavailable'
+    globalThis.fetch = async (rawUrl) => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify(String(rawUrl).endsWith('/overview') && !String(rawUrl).endsWith('/risk/overview')
+        ? {
+            driver: 'pibrowse',
+            agent: { installed: true, source: 'managed' },
+            core: { installed: true, source: 'managed' },
+            sidecar: { running: true, state: 'running' },
+            mcp: { state: mcpState, registered: true, liveToolsCount: 0, expectedToolsCount: 19 },
+          }
+        : { ok: true }),
+    })
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    const render = async (locale) => {
+      await act(async () => { root.render(h(SocialStage, { t: (key) => locale[key] ?? key, visible: true })) })
+      await flushUi()
+    }
+    const readMcp = (summary, locale) => {
+      const label = [...summary.parentElement.querySelectorAll('.omnimux-social-kv-k')]
+        .find((el) => el.textContent === locale.envMcpCard)
+      return [summary.querySelector('.omnimux-social-muted-tag').textContent, label?.nextElementSibling?.textContent]
+    }
+
+    try {
+      await render(zh)
+      const runtimeTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabEnv))
+      await act(async () => { runtimeTab.click() })
+      await flushUi()
+      const summary = [...host.querySelectorAll('details > summary')].find((el) => el.textContent.includes(zh.envAdvancedTitle))
+      assert.ok(summary)
+      await act(async () => { summary.click() })
+      assert.ok(summary.parentElement.open)
+      assert.deepEqual(readMcp(summary, zh), [`MCP ${zh.statusError}`, zh.statusError])
+
+      await render(en)
+      assert.deepEqual(readMcp(summary, en), [`MCP ${en.statusError}`, en.statusError])
+
+      mcpState = 'registered'
+      await act(async () => { host.querySelector(`button[aria-label="${en.refresh}"]`).click() })
+      await flushUi()
+      assert.deepEqual(readMcp(summary, en), ['MCP 0 / 19', '0 / 19'])
     } finally {
       globalThis.fetch = prevFetch
       act(() => { root.unmount() })

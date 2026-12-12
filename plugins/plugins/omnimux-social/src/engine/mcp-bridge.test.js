@@ -31,6 +31,18 @@ describe('DSH social MCP registry', () => {
     }
   })
 
+  it('distinguishes a missing tool service from a readable empty registry', () => {
+    let tools = null
+    const bridge = createMcpBridge({ getToolsService: () => tools })
+    bridge.handleManagerStatusEvent('omnimux-social-browser', 'connected')
+    assert.equal(bridge.getStatus().state, 'unavailable')
+    tools = { getAll: () => [] }
+    const status = bridge.getStatus()
+    assert.equal(status.state, 'connected')
+    assert.equal(status.liveToolsCount, 0)
+    assert.equal(status.error, null)
+  })
+
   it('exposes a temporarily unavailable root without breaking registration or caching an empty result', () => {
     const tools = { getAll() { throw new Error('Tool registry is loading') } }
     const bridge = createMcpBridge({ getToolsService: () => tools })
