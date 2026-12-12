@@ -506,6 +506,7 @@ export function GroupChatView({
     const ac = new AbortController()
     let ref = null
     let unsubscribe
+    let stopWatchingSession
     const acquire = () => {
       try {
         ref = sessions.retain(relaySessionId, {
@@ -513,8 +514,21 @@ export function GroupChatView({
           facets: { conversation: true },
           signal: ac.signal,
         })
-        setRoomSessionRef(ref)
-        setConnectionFailed(false)
+        // A remote history failure can resolve ready with openState=error.
+        // The room replaces ChatView, so it must also surface later stream errors.
+        void ref.ready.then(({ session }) => {
+          if (ac.signal.aborted) return
+          const update = () => {
+            if (ac.signal.aborted) return
+            const { openState } = session.getSnapshot()
+            setRoomSessionRef(openState === 'open' ? ref : null)
+            setConnectionFailed(openState === 'error')
+          }
+          stopWatchingSession = session.subscribe(update)
+          update()
+        }, () => {
+          if (!ac.signal.aborted) setConnectionFailed(true)
+        })
       } catch {
         setConnectionFailed(true)
       }
@@ -546,6 +560,7 @@ export function GroupChatView({
     }
     return () => {
       unsubscribe?.()
+      stopWatchingSession?.()
       ac.abort()
       try { ref?.release?.() } catch {}
       setRoomSessionRef(prev => (prev === ref ? null : prev))

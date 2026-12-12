@@ -1824,6 +1824,84 @@ test('real Chromium: ComposerCard layout, token surface, auto-grow reset, light/
   assert.equal(res.resetHeight, res.darkWide.taSingleHeight, 'clearing draft must reset textarea back to single-line height')
 })
 
+function openRelay(sessionId) {
+  const session = { getSnapshot: () => ({ openState: 'open' }), subscribe: () => () => {} }
+  return { sessionId, ready: Promise.resolve({ session }), release() {} }
+}
+
+test('GroupChatView checks the relay state after ready and ignores a stale opening after a room switch', async t => {
+  const rooms = ['one', 'two'].map(id => ({ id, sessionId: 'relay-' + id, name: id, members: [], mode: 'everyone' }))
+  const h = mountM3Harness(t, {
+    initialSnapshot: { revision: 1, rooms, bots: [], ownedSessionIds: [], blockedSessionIds: [] },
+  })
+  const { React, ui } = h
+  const attempts = []
+  const sessions = {
+    retain(sessionId) {
+      const listeners = new Set()
+      const opening = Promise.withResolvers()
+      let openState = 'loading'
+      const session = {
+        getSnapshot: () => ({ openState }),
+        subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn) },
+      }
+      const attempt = {
+        sessionId, listeners, released: false,
+        publish(state) {
+          openState = state
+          for (const listener of [...listeners]) listener()
+        },
+        settle(state) {
+          this.publish(state)
+          opening.resolve({ session })
+        },
+        reject: () => opening.reject(new Error('opening cancelled')),
+      }
+      attempts.push(attempt)
+      return { sessionId, ready: opening.promise, release() { attempt.released = true } }
+    },
+  }
+  const retry = () => h.container.querySelector('.omx-room-composer-connecting button')
+  const editor = () => h.container.querySelector('[data-relay-editor]')
+  await h.client.refresh()
+  h.client.setActiveRoomId('one')
+  await h.act(async () => {
+    h.root.render(React.createElement(ui.GroupChatView, {
+      t: h.translate, botsClient: h.client, readCatalogs: h.client.readCatalogs, closeRoom: h.closeRoom,
+      SessionProvider: ({ children }) => children, sessions,
+      renderSlot: () => React.createElement('textarea', { 'data-relay-editor': 'true' }),
+    }))
+  })
+  await h.act(async () => { attempts[0].settle('error') })
+  assert.ok(retry(), 'a resolved opening with openState=error still needs a retry')
+  assert.equal(editor(), null)
+  await h.act(async () => { retry().click() })
+  assert.ok(attempts[0].released)
+  assert.equal(attempts[0].listeners.size, 0)
+  await h.act(async () => { attempts[1].reject() })
+  assert.ok(retry(), 'a rejected readiness must also be recoverable')
+  await h.act(async () => { retry().click() })
+  await h.act(async () => { attempts[2].settle('open') })
+  assert.ok(editor())
+  await h.act(async () => { attempts[2].publish('error') })
+  assert.ok(retry(), 'a later failure of the event stream must be visible')
+  await h.act(async () => { attempts[2].publish('open') })
+  assert.ok(editor(), 'a recovered stream should reconnect without an extra retain')
+  assert.equal(attempts.length, 3)
+  await h.act(async () => { attempts[2].publish('error') })
+  await h.act(async () => { retry().click() })
+  await h.act(async () => { h.client.setActiveRoomId('two') })
+  await h.act(async () => { attempts[4].settle('open') })
+  const currentEditor = editor()
+  assert.ok(currentEditor)
+  await h.act(async () => { attempts[3].settle('error') })
+  assert.equal(editor(), currentEditor)
+  assert.equal(retry(), null)
+  assert.equal(attempts[4].sessionId, 'relay-two')
+  await h.act(async () => { h.root.render(null) })
+  assert.ok(attempts.every(attempt => attempt.released && attempt.listeners.size === 0))
+})
+
 test('GroupChatView mounts native conversation host via SessionProvider, preserves composer stability across incoming rows, renders file chips, and cleans up workbench bridge', async t => {
   const wbCalls = []
   let activeEmbeddedId
@@ -1899,7 +1977,7 @@ test('GroupChatView mounts native conversation host via SessionProvider, preserv
     retain(id, opts) {
       assert.equal(opts.source, 'omnimuxBotsRoom')
       assert.deepEqual(opts.facets, { conversation: true })
-      const record = { sessionId: id, released: false, release() { record.released = true } }
+      const record = { ...openRelay(id), released: false, release() { record.released = true } }
       retainedRefs.push(record)
       return record
     },
@@ -2015,7 +2093,7 @@ test('GroupChatView connects the native composer when the recovered relay enters
         snapshot = { ...snapshot, byId: { ...snapshot.byId, ...retainedRow } }
         for (const subscriber of [...subscribers]) subscriber()
       }
-      return { sessionId: id, release: () => releases.push(id) }
+      return { ...openRelay(id), release: () => releases.push(id) }
     },
   }
   function SessionProvider({ session, children }) {
@@ -2141,7 +2219,7 @@ test('Option A: RoomConversationHost embeds active view, user bubbles align righ
   }
   const sessions = {
     retain(id) {
-      return { sessionId: id, release() {} }
+      return openRelay(id)
     },
   }
   function renderSlot(slotName) {
@@ -2231,7 +2309,7 @@ test('Option A: empty room stamps data-empty="true" on .omx-room-scroll-inner fo
   function SessionProvider({ children }) {
     return React.createElement('div', null, children)
   }
-  const sessions = { retain: id => ({ sessionId: id, release() {} }) }
+  const sessions = { retain: openRelay }
   function renderSlot(slotName) {
     if (slotName !== 'omnimux-bots.room.conversation') return null
     return React.createElement(ui.RoomConversationHost, {
