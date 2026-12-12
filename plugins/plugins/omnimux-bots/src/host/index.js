@@ -341,7 +341,8 @@ async function mountRuntime(ctx, domain, options = {}) {
 
   function inputBlocked(sessionId) {
     const owner = owned.get(sessionId)
-    return closingParts.has(sessionId) || botTasks?.isStopPending(sessionId) === true || Boolean(owner && (owner.blocked || quarantined))
+    return closingParts.has(sessionId) || botTasks?.isStopPending(sessionId) === true
+      || botTasks?.isPendingSessionBind(sessionId) === true || Boolean(owner && (owner.blocked || quarantined))
   }
 
   // Register input block guards BEFORE scheduler / tasks / approvals so blocked or
@@ -1827,6 +1828,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     }
   }
   await scheduler.adoptLiveWork({
+    recoverBinding: (work, options) => botTasks.recoverPendingSessionBind(work, options),
     reconcileTasks: keep => botTasks.reconcileTasksAfterRestart(keep),
   })
   await groups.adoptRoomWorks()

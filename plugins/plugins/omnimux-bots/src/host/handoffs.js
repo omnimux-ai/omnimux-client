@@ -4,7 +4,7 @@ import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { registerBotTool } from './tool-admission.js'
-import { CoordinationError } from '../vendor/coordination-db.js'
+import { CoordinationError, requiresDeliveryProof } from '../vendor/coordination-db.js'
 import { truncateUtf8Bytes, utf8Bytes } from '../vendor/handoff-budget.js'
 import { foregroundAddress, ownChatSessions, returnAddress, roomMemberAddress, taskAddress } from '../vendor/threads.js'
 import { headOf } from './delivery.js'
@@ -218,6 +218,10 @@ export function createHandoffsService(ctx, {
     return run
   }
 
+  function workspaceOf(bot) {
+    return bot?.workDir ?? (bot?.workspaceId ? ctx.workspaceRegistry?.get?.(bot.workspaceId)?.path : teamDirOf?.())
+  }
+
   function ensureForegroundWorkForBot(botId) {
     if (!hasCoordDb() || typeof botId !== 'string' || botId === '') return undefined
     const db = coordDb()
@@ -230,7 +234,7 @@ export function createHandoffsService(ctx, {
       workId: `fg:${botId}`,
       logicalAddress: foregroundAddress(botId),
       sessionId: bot?.sessionId ?? botId,
-      workspaceDir: canonicalDir(bot?.workDir ?? teamDirOf?.()),
+      workspaceDir: canonicalDir(workspaceOf(bot)),
       privacyScoped: bot?.private === true,
     }).work
   }
@@ -423,9 +427,12 @@ export function createHandoffsService(ctx, {
       const childAddress = roomId ? roomMemberAddress(roomId, calleeBotId) : taskAddress(id)
       const childPrivacy = privacyScoped || parent.privacyScoped === true
       const callScope = childPrivacy && !explicitPublish ? 'private' : effectiveScope
-      const effectiveSessionId = sessionId ?? (roomId ? roomOf?.(roomId)?.sessions?.[calleeBotId] : calleeBot?.sessionId)
+      const pendingSessionBind = meta?.pendingSessionBind === true
+      const effectiveSessionId = pendingSessionBind
+        ? undefined
+        : (sessionId ?? (roomId ? roomOf?.(roomId)?.sessions?.[calleeBotId] : calleeBot?.sessionId))
       const callerDisplayName = callerBot?.name ?? 'teammate'
-      const canonDir = canonicalDir(workspaceDir ?? calleeBot?.workDir ?? teamDirOf?.())
+      const canonDir = canonicalDir(workspaceDir ?? workspaceOf(calleeBot))
 
       const { work: childWork } = db.createWork({
         workId: id,
@@ -443,7 +450,7 @@ export function createHandoffsService(ctx, {
         privacyScoped: childPrivacy,
         ...(effectiveSessionId ? { sessionId: effectiveSessionId } : {}),
         workspaceDir: canonDir,
-        workspaceMode: workspaceMode ?? (canonDir ? 'write' : 'isolated'),
+        workspaceMode: workspaceMode ?? (pendingSessionBind || canonDir ? 'write' : 'isolated'),
         meta: {
           ...(meta ?? {}),
           callerBotId,
@@ -470,6 +477,7 @@ export function createHandoffsService(ctx, {
           ? undefined
           : {
               ...initialMessage,
+              ...(pendingSessionBind ? { wake: false } : {}),
               senderAddress: initialMessage.senderAddress ?? effectiveReturn,
               senderBotId: initialMessage.senderBotId ?? callerBotId,
               payload: {
@@ -679,7 +687,10 @@ export function createHandoffsService(ctx, {
     const db = coordDb()
     const work = findDbWork(idOrRef)
     if (work === undefined) throw new BotError('not-found', `Work "${idOrRef}" not found.`)
-    if (work.pauseReason === 'native_claim_returned') {
+    if (work.meta?.pendingSessionBind && work.pauseReason === 'session_bind_unknown') {
+      return resumePendingBind(work).finally(() => onStateChanged?.())
+    }
+    if (requiresDeliveryProof(work.pauseReason)) {
       return scheduler.resumeReturnedWork(work).finally(() => onStateChanged?.())
     }
     const res = db.resumeWork(work.workId, { resumeChain, resetProgress, reason })
@@ -688,6 +699,21 @@ export function createHandoffsService(ctx, {
       onStateChanged?.()
     }
     return res
+  }
+
+  async function resumePendingBind(work) {
+    const { workId } = work
+    const task = await getBotTasks().recoverPendingSessionBind(work)
+    if (!task) {
+      const current = coordDb().getWork(workId)
+      if (TERMINAL_STATUSES.has(current?.status)) {
+        return { resumed: false, resumedWorkIds: [], queuedWorkIds: [], work: current }
+      }
+      throw new BotError('unknown-delivery', 'The original background session could not be verified.')
+    }
+    await scheduler.kickScheduler({ workId })
+    const current = coordDb().getWork(workId)
+    return { resumed: true, resumedWorkIds: [workId], queuedWorkIds: current.status === 'queued' ? [workId] : [], work: current }
   }
 
   async function cancelWorkByUser(idOrRef, { reason = 'Cancelled by user' } = {}) {
@@ -929,6 +955,46 @@ export function createHandoffsService(ctx, {
     return { sessionId: id, owner, bot: owner.bot }
   }
 
+  async function dispatchReceipt({ target, workId, workRef, backgroundTitle, toUser = false }) {
+    const ref = `${workRef ? `#${workRef} ` : ''}(${workId})`
+    let delivery
+    try {
+      delivery = await scheduler.kickScheduler({ workId, reportDelivery: true })
+    } catch (error) {
+      warn('omnimux-bots: scheduling delegated work failed', error)
+    }
+    let work
+    try {
+      if (hasCoordDb()) work = coordDb().getWork(workId)
+    } catch (error) {
+      warn('omnimux-bots: reading delegate delivery receipt failed', error)
+    }
+    onStateChanged?.()
+
+    const needsVerification = `Work ${ref} delivery needs verification. Check this work before sending anything again.`
+    if (work?.status === 'done') return `Work ${ref} already completed on ${target.name}.`
+    if (work?.status === 'failed' || work?.status === 'stopped') {
+      const reason = typeof work.error?.message === 'string' ? headOf(work.error.message, 200) : ''
+      return `Work ${ref} ${work.status}.${reason ? ` ${reason}` : ''}`
+    }
+    if (work?.status === 'stopping') return `Work ${ref} is being stopped.`
+    if (delivery?.durabilityUnconfirmed) {
+      return `Work ${ref} was accepted by ${target.name}, but durability is unconfirmed. Do not send it again.`
+    }
+    if (work?.status === 'needs_verification') return needsVerification
+    if (work?.status === 'paused') return `Work ${ref} is paused. Check its status before continuing.`
+    if (delivery?.accepted) {
+      if (toUser) return `Sent ${ref} to ${target.name} to answer the user directly in its own chat.`
+      const background = backgroundTitle ? ` in background task "${backgroundTitle}"` : ''
+      return `Delegated work ${ref} to ${target.name}${background}. Its reply will return automatically when finished.`
+    }
+    if (work?.status === 'queued') return `Queued work ${ref} for ${target.name}.`
+    if (work?.meta?.pendingSessionBind === true) {
+      return `Work ${ref} is waiting for its background session.`
+    }
+    return needsVerification
+  }
+
   async function dispatchDelegation({
     sender,
     target,
@@ -997,24 +1063,16 @@ export function createHandoffsService(ctx, {
             ...(follows ? { follows } : {}),
           },
         },
-        meta: { ...(fromPart ? { fromPart } : {}) },
+        meta: { ...targetTasks.reserveHandoffTask(target), ...(fromPart ? { fromPart } : {}) },
       })
       const spawned = await targetTasks.spawnBotHandoffTask(target, fromSessionId, {
         fromBot: sender,
         fromPart,
         parentWork: parentWorkId,
-        follows,
         text: long.text,
-        files: long.files,
-        length: long.length,
         exchangeId: res.workId,
-        reuseWork: true,
-        deliver: false,
       })
-      await scheduler.kickScheduler({ botId: target.id, workId: res.workId, throwOnError: true })
-      const tag = res.workRef ? ` #${res.workRef}` : ''
-      onStateChanged?.()
-      return `Delegated work${tag} (${res.workId}) to ${target.name} in background task "${spawned.title}". Its reply will return here when finished.`
+      return dispatchReceipt({ target, workId: res.workId, workRef: res.workRef, backgroundTitle: spawned?.title })
     }
 
     if (toUser) {
@@ -1037,7 +1095,7 @@ export function createHandoffsService(ctx, {
         visibility: scopedPrivacy ? 'private' : 'direct',
         privacyScoped: scopedPrivacy,
         sessionId: fgSession,
-        workspaceDir: canonicalDir(target.workDir ?? teamDirOf?.()),
+        workspaceDir: canonicalDir(workspaceOf(target)),
         meta: { callerBotId: sender.id, deliverTo: 'user' },
       })
       db.receiveMessage({
@@ -1057,9 +1115,7 @@ export function createHandoffsService(ctx, {
         },
         wake: true,
       })
-      await scheduler.kickScheduler({ botId: target.id, workId, throwOnError: true })
-      onStateChanged?.()
-      return `Sent #${ref} (${workId}) to ${target.name} to answer the user directly in its own chat.`
+      return dispatchReceipt({ target, workId, workRef: ref, toUser: true })
     }
 
     const res = createCall({
@@ -1084,10 +1140,7 @@ export function createHandoffsService(ctx, {
       },
       meta: { ...(fromPart ? { fromPart } : {}) },
     })
-    await scheduler.kickScheduler({ botId: target.id, workId: res.workId, throwOnError: true })
-    const tag = res.workRef ? ` #${res.workRef}` : ''
-    onStateChanged?.()
-    return `Delegated work${tag} (${res.workId}) to ${target.name}. Its reply will return automatically when finished.`
+    return dispatchReceipt({ target, workId: res.workId, workRef: res.workRef })
   }
 
   // --- 5 M2 Handoff Tools ---
@@ -1230,6 +1283,12 @@ export function createHandoffsService(ctx, {
       }
       if (resolved.work.to !== sender.id) {
         throw new BotError('forbidden', `Work #${resolved.work.ref ?? resolved.id} is not assigned to you.`)
+      }
+      if (resolved.dbWork.meta?.pendingSessionBind) {
+        throw new BotError('busy', 'The background session is still being prepared.')
+      }
+      if (resolved.dbWork.apiMeta?.origin === 'bot-handoff' && resolved.dbWork.sessionId !== sessionId) {
+        throw new BotError('forbidden', 'Only the assigned background session can ask about this work.')
       }
       const callerBot = botOf?.(resolved.work.from)
       if (!callerBot) throw new BotError('not-found', 'The calling Bot is no longer on the team.')
