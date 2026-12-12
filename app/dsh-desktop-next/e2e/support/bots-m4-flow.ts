@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Locator, Page } from 'playwright'
 import {
+  assertBotInspectorTabs,
   callBotsPost,
   ensureBotInspectorOpen,
   ensureLeftSidebarVisible,
@@ -1070,6 +1071,16 @@ export async function runBotsM4ParityFlow(
   await clickBotRow(session.page, /^M4分段Bot/u)
   await waitForResponseText(session.page, HANDOFF_ACK, 25_000)
 
+  const segmentInspector = await ensureBotInspectorOpen(session.page, 'M4分段Bot')
+  await assertBotInspectorTabs(segmentInspector, true)
+  const segmentsTab = segmentInspector.getByRole('tab', { name: /^(?:分段|Parts)\s*2$/u })
+  await segmentsTab.click()
+  const segmentsPanel = segmentInspector.getByRole('tabpanel', { name: /^(?:分段|Parts)$/u })
+  await segmentsPanel.getByRole('button', { name: /^(?:第 1 段|Part 1)$/u }).waitFor({ state: 'visible', timeout: 10_000 })
+  const activePart = segmentsPanel.getByRole('button', { name: /^(?:第 2 段|Part 2)$/u })
+  await activePart.waitFor({ state: 'visible', timeout: 10_000 })
+  assert.equal(await activePart.getAttribute('aria-current'), 'page', 'Part 2 must be marked as the current conversation')
+
   const postSwitchReqs = gateway.getChatRequests().slice(preSwitchGatewayCount)
   assert.ok(
     postSwitchReqs.some(r => getSystemText(r).includes('You are the context steward')),
@@ -1104,8 +1115,8 @@ export async function runBotsM4ParityFlow(
   await recordStep(
     'AC-8',
     'part-switch-zero-llm-handoff',
-    'Exceed lines.check via Turn 2 usage -> trigger steward checkpoint & part switch -> verify zero-LLM HANDOFF_ACK',
-    `Part 1 archived (${switchedBot.segments!.length} segment), Part 2 shows "${HANDOFF_ACK}" with 0 gateway LLM calls for [Handoff]`,
+    'Trigger the checkpoint and part switch, verify zero-LLM HANDOFF_ACK, then open the Parts tab',
+    `Part 1 archived (${switchedBot.segments!.length} segment), Part 2 shows "${HANDOFF_ACK}" with 0 gateway LLM calls for [Handoff], and the Parts tab lists both parts with Part 2 current`,
   )
 
   // Part 2 FTS5 omnimux_bot_read_own_chat (query, part: 1, call_id)
