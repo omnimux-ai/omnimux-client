@@ -22,6 +22,7 @@ import {
   admitDisposition,
   admitModel,
   admitOperation,
+  findReadySameFamilyModels,
   inferUniqueOperation,
 } from './admission.js'
 import { mapValidatedPlanToVendor, resolveProfilePayloadContract } from './map.js'
@@ -156,6 +157,35 @@ function gatewayMembershipRejection(modelId, opts = {}) {
   }
 }
 
+function withSameFamilySuggestions(rejection, suggestionCtx) {
+  const suggestedModels = findReadySameFamilyModels(suggestionCtx.index, suggestionCtx.model, {
+    operationId: suggestionCtx.operationId,
+    outputType: suggestionCtx.outputType,
+    profiles: suggestionCtx.profiles,
+    dispositions: suggestionCtx.dispositions,
+    snapshot: suggestionCtx.snapshot,
+    gatewayMembership: suggestionCtx.gatewayMembership,
+    seam: suggestionCtx.seam,
+    gateAllows: suggestionCtx.gateAllows,
+  })
+  if (suggestedModels.length === 0) return rejection
+  return {
+    ...rejection,
+    message: `${rejection.message}; available same-family model(s): ${suggestedModels.join(', ')} (call omnimux_models_list to inspect)`,
+    details: {
+      ...(rejection.details ?? {}),
+      suggestedModels,
+    },
+  }
+}
+
+const OP_SUGGESTION_CODES = new Set([
+  GUARD_CODES.IMPLEMENTATION_UNAVAILABLE,
+  GUARD_CODES.NOT_LISTED,
+  GUARD_CODES.RESEARCH_NOT_VERIFIED,
+  GUARD_CODES.OPERATION_NOT_ON_MODEL,
+])
+
 /**
  * Core admit + validate + map.
  *
@@ -208,12 +238,26 @@ export function guardSubmit(request, opts = {}) {
     return reject(modelAdmit)
   }
 
-  const disp = admitDisposition(modelAdmit.modelId, dispositions)
-  if (!disp.ok) {
-    return reject(disp)
+  const requestedOperationId = normalized.operation ? mapLegacyOperation(normalized.operation) : undefined
+  const snapshot = opts.snapshot ?? resolveCurrentSnapshot().snapshot
+  const suggestionCtx = {
+    index,
+    model: modelAdmit.model,
+    operationId: requestedOperationId,
+    outputType: opts.outputType,
+    profiles,
+    dispositions,
+    snapshot,
+    gatewayMembership: opts.gatewayMembership,
+    seam: opts.seam || normalized.seam || normalized.capability,
+    gateAllows: opts.gateAllows,
   }
 
-  const snapshot = opts.snapshot ?? resolveCurrentSnapshot().snapshot
+  const disp = admitDisposition(modelAdmit.modelId, dispositions)
+  if (!disp.ok) {
+    return withSameFamilySuggestions(reject(disp), suggestionCtx)
+  }
+
   const snapshotModel = findSnapshotModel(snapshot, modelAdmit.modelId)
   const effective = snapshotModel?.effectiveVideo
   if (request.effectiveVideoVersion !== undefined && request.effectiveVideoVersion !== effective?.version) {
@@ -251,7 +295,7 @@ export function guardSubmit(request, opts = {}) {
       })
       const result = admitted.ok
         ? validateAndMapSubmission({ request, opts, normalized, modelAdmit, opAdmit: admitted, disp,
-          operationInferred: false, diagnostics, managed: true })
+          operationInferred: false, diagnostics, managed: true, suggestionCtx })
         : reject({ ...admitted, modelId: modelAdmit.modelId })
       if (result.ok) return result
       failed ??= result
@@ -274,7 +318,10 @@ export function guardSubmit(request, opts = {}) {
       outputType: opts.outputType,
     })
     if (!inferred.ok) {
-      return reject({ ...inferred, modelId: modelAdmit.modelId })
+      const rejection = reject({ ...inferred, modelId: modelAdmit.modelId })
+      return (!inferred.candidates || inferred.candidates.length === 0)
+        ? withSameFamilySuggestions(rejection, suggestionCtx)
+        : rejection
     }
     operationId = inferred.operationId
     operationInferred = true
@@ -295,14 +342,17 @@ export function guardSubmit(request, opts = {}) {
     seam: opts.seam || normalized.seam || normalized.capability,
   })
   if (!opAdmit.ok) {
-    return reject({ ...opAdmit, modelId: modelAdmit.modelId })
+    const rejection = reject({ ...opAdmit, modelId: modelAdmit.modelId })
+    return OP_SUGGESTION_CODES.has(opAdmit.code)
+      ? withSameFamilySuggestions(rejection, { ...suggestionCtx, operationId })
+      : rejection
   }
   return validateAndMapSubmission({ request, opts, normalized, modelAdmit, opAdmit, disp,
-    operationInferred, diagnostics, managed: false })
+    operationInferred, diagnostics, managed: false, suggestionCtx: { ...suggestionCtx, operationId } })
 }
 
 function validateAndMapSubmission({ request, opts, normalized, modelAdmit, opAdmit, disp,
-  operationInferred, diagnostics, managed }) {
+  operationInferred, diagnostics, managed, suggestionCtx }) {
   const h3LipSync = isH3AutoDlLipSync(modelAdmit.modelId, opAdmit.operationId)
     && (!opAdmit.operation?.gatewayProtocol || opAdmit.operation.gatewayProtocol === 'openai_video')
   const prompt = h3LipSync ? '' : normalized.prompt
@@ -323,14 +373,14 @@ function validateAndMapSubmission({ request, opts, normalized, modelAdmit, opAdm
   if (!managed && opts.requireListed !== false && opts.gatewayMembership !== false) {
     const delisted = gatewayMembershipRejection(modelAdmit.modelId, opts)
     if (delisted) {
-      return reject({
+      return withSameFamilySuggestions(reject({
         code: delisted.code,
         message: delisted.message,
         modelId: modelAdmit.modelId,
         operationId: opAdmit.operationId,
         extra: delisted.extra,
         diagnostics,
-      })
+      }), suggestionCtx)
     }
   }
 
@@ -389,13 +439,24 @@ function validateAndMapSubmission({ request, opts, normalized, modelAdmit, opAdm
       code: GUARD_CODES.OPERATION_INCOMPATIBLE,
       message: 'slot validation failed',
     }
+    const topSlot = (opAdmit.operation.inputs ?? []).find((s) => s && s.slot === top.slot)
+    const needsVideoTrimHint = top.code === GUARD_CODES.DURATION_EXCEEDED
+      && topSlot?.type === 'video'
+      && top.diagnostic !== 'duration_bounds_conflict'
+      && !/below .*minimum/i.test(String(top.message || ''))
+    const topMessage = needsVideoTrimHint
+      ? `${top.message}; trim the reference video first with video_process(capability="video_trim") before submitting`
+      : top.message
     return reject({
       code: top.code,
-      message: top.message,
+      message: topMessage,
       modelId: modelAdmit.modelId,
       operationId: opAdmit.operationId,
       slot: top.slot,
-      extra: { rejections: slotFailures },
+      extra: {
+        rejections: slotFailures,
+        ...(needsVideoTrimHint ? { suggestedAction: 'video_trim' } : {}),
+      },
       diagnostics,
     })
   }

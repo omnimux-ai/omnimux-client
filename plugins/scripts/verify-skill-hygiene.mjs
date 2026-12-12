@@ -58,6 +58,7 @@ const NON_TOOL_IDENTIFIERS = new Set([
   'video_split',
   'video_thumbnail_extract',
   'video_inline_analysis_prepare',
+  'video_multi_ref',
   'video_scene_detect',
   'video_export',
 ])
@@ -78,7 +79,7 @@ export function collectRegisteredRuntimeTools(pluginsDir) {
       /\btool\s*\(\s*['"`]([a-z][a-z0-9_-]+)['"`]/g,
       /\b(?:tools(?:\.|\?\.)register(?:\?\.)?|defineTool)\s*\(\s*\{[\s\S]{0,240}?\bname:\s*['"`]([a-z][a-z0-9_-]+)['"`]/g,
       /\bname:\s*['"`](workflow_[a-z0-9_]+|canvas_[a-z0-9_]+|clip_[a-z0-9_]+|plaza_[a-z0-9_]+|plugin_[a-z0-9_]+|connector_[a-z0-9_]+|skillhub_[a-z0-9_]+)['"`]/g,
-      /\bSTT_TOOL_NAME\s*=\s*['"`]([a-z][a-z0-9_]+)['"`]/g,
+      /\b(?:STT_TOOL_NAME|MODELS_LIST_TOOL_NAME)\s*=\s*['"`]([a-z][a-z0-9_]+)['"`]/g,
     ]) {
       for (const m of code.matchAll(re)) names.add(m[1])
     }

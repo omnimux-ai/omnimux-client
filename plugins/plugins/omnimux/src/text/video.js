@@ -1,7 +1,60 @@
 import { readBoundedBody } from '../media/read-bounded-body.js'
+import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { basename, isAbsolute } from 'node:path'
+import { promisify } from 'node:util'
+import { createFfmpegResolver } from '../ffmpeg/resolver.js'
 import { OmnimuxError } from '../media/errors.js'
+
+const execFileAsync = promisify(execFile)
+const FFPROBE_TIMEOUT_MS = 5000
+const FFPROBE_MAX_BUFFER = 64 * 1024
+
+let defaultFfmpegResolver = null
+
+function getDefaultFfmpegResolver() {
+  defaultFfmpegResolver ??= createFfmpegResolver()
+  return defaultFfmpegResolver
+}
+
+/**
+ * Fallback duration probe via unified Hub `ffprobe` resolution for local video files
+ * whose container lacks ISO-BMFF `mvhd` metadata (e.g. WebM or fragmented/stripped MP4).
+ * Fails softly with `undefined` when `ffprobe` is missing, aborted, or errors, and never mutates the file.
+ * @param {string} filePath
+ * @param {{ ffmpegResolver?: { resolveAsync?: Function } | null, execFileFn?: Function, signal?: AbortSignal }} [opts]
+ * @returns {Promise<number | undefined>}
+ */
+export async function probeLocalVideoDurationWithFfprobe(filePath, opts = {}) {
+  if (!filePath || opts.signal?.aborted || opts.ffmpegResolver === null) return undefined
+  const resolver = opts.ffmpegResolver ?? getDefaultFfmpegResolver()
+  if (typeof resolver?.resolveAsync !== 'function') return undefined
+  let resolved
+  try {
+    resolved = await resolver.resolveAsync({ requireFfprobe: true, signal: opts.signal })
+  } catch {
+    return undefined
+  }
+  if (!resolved || resolved.missing || !resolved.ffprobe) return undefined
+  const runExecFile = typeof opts.execFileFn === 'function' ? opts.execFileFn : execFileAsync
+  try {
+    const res = await runExecFile(
+      resolved.ffprobe,
+      ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', filePath],
+      {
+        timeout: FFPROBE_TIMEOUT_MS,
+        maxBuffer: FFPROBE_MAX_BUFFER,
+        windowsHide: true,
+        ...(opts.signal ? { signal: opts.signal } : {}),
+      },
+    )
+    const rawOut = typeof res === 'string' ? res : res?.stdout
+    const parsed = Number.parseFloat(String(rawOut ?? '').trim())
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
+  } catch {
+    return undefined
+  }
+}
 
 const MIME_MEDIA = Object.freeze({
   'video/mp4': 'video/mp4',
@@ -37,7 +90,7 @@ export async function loadTextVideo(source, opts = {}) {
 /**
  * Read and identify a video without repacking it for chat transport.
  * @param {string} source
- * @param {{ maxVideoBytes?: number, fetcher?: typeof fetch, signal?: AbortSignal }} [opts]
+ * @param {{ maxVideoBytes?: number, fetcher?: typeof fetch, signal?: AbortSignal, ffmpegResolver?: { resolveAsync?: Function } | null, execFileFn?: Function }} [opts]
  */
 export async function probeTextVideo(source, opts = {}) {
   const raw = String(source || '').trim()
@@ -61,6 +114,7 @@ export async function probeTextVideo(source, opts = {}) {
     } catch {}
   }
 
+  const isLocalFile = !resolvedSource.startsWith('data:') && !/^https?:\/\//i.test(resolvedSource)
   const loaded = resolvedSource.startsWith('data:')
     ? decodeVideoDataUri(resolvedSource)
     : /^https?:\/\//i.test(resolvedSource)
@@ -80,7 +134,10 @@ export async function probeTextVideo(source, opts = {}) {
   if (loaded.data.byteLength > cap) {
     throw new OmnimuxError('omnimux-invalid-request', `video exceeds ${cap} bytes`)
   }
-  const durationSec = durationFromIsoBmff(loaded.data)
+  let durationSec = durationFromIsoBmff(loaded.data)
+  if (durationSec === undefined && isLocalFile) {
+    durationSec = await probeLocalVideoDurationWithFfprobe(resolvedSource, opts)
+  }
   return {
     data: loaded.data,
     mediaType,
