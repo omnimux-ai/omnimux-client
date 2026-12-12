@@ -158,8 +158,7 @@ check_stage_keepalive() {
 for rel in \
   omnimux-social/src/client/SocialStage.jsx \
   omnimux-assets/src/client/AssetsStage.jsx \
-  omnimux-market/src/client/plaza-shell.js \
-  omnimux/src/client/AppsStage.jsx
+  omnimux-market/src/client/plaza-shell.js
 do
   check_stage_keepalive "$rel" fail
 done

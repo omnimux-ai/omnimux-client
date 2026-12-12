@@ -109,12 +109,6 @@ export function apply(ctx) {
     return () => { removeSidebarGuideScrollChrome() }
   }, 'omnimux: sidebar guide scroll')
 
-  // Apps shelf temporarily taken down (core-first): the 应用 row, app tabs,
-  // and AppsStage overlay stay in the source tree (apps-store.js / app-tabs.js
-  // / AppsStage.jsx / AppsEntry.jsx / catalog.json) and are re-enabled by
-  // restoring the three mounts below. Pinned vertical plugins (账号 / 资产库 /
-  // 专家·技能·连接器 / 工作流) open directly via the product stage and do not
-  // depend on the catalog or the omnimux-app-open event.
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section',
     id: 'omnimux-profile',
@@ -388,13 +382,4 @@ export function apply(ctx) {
       }, 'omnimux: composer add commands')
     })
   }
-  // ctx.effect(() => mountSidebarEntry(apps, t, ctx.locale, SIDEBAR_GLOBAL().register), 'omnimux: sidebar apps entry')
-  // ctx.effect(() => mountAppTabs(t, ctx.locale, SIDEBAR_GLOBAL().register), 'omnimux: sidebar app tabs')
-  // ctx.slots.inject('shell.overlay', () => ctx.slots.register({
-  //   name: 'shell.overlay',
-  //   id: 'omnimux-apps-stage',
-  //   order: 20,
-  //   locale: NS,
-  //   inject: appsFace,
-  // }, AppsStage))
 }
