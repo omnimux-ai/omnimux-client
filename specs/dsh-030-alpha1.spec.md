@@ -54,3 +54,35 @@ Reject missing bundles, wrong release hashes, duplicate host modules, inactive r
 - 性质：登录浮层在可交互的文档区域，切换后重新读取宿主的最新插件状态。
 - 原回归：`app/dsh-desktop-next/tests/ui-layout-contract.spec.ts`
 - 覆盖边界：实际点击原先被 inert 父节点阻止，改用官方 Portal 后两组引导场景通过。远程插件清单查询补充必填空参数后，市场与电脑操作两组测试 19 项通过。外部登录仅走本地模拟服务。
+
+### 右侧栏把视图退出时的会话取消记为错误
+
+- 输入范围：正在打开的右侧栏会话视图卸载，正在打开的会话实际失败，以及会话引用在视图仍在线时被释放。夹具执行桌面依赖中安装的 DSH 0.3.0-alpha.1 SidebarSessionView。
+- 性质：视图释放自身引用时只结束该次打开，不写错误。真正的打开失败仍应记录，包括失败与卸载发生在同一次事件循环时。
+- 属性用例：`app/dsh-desktop-next/tests/upstream-family/sidebar-session-view.spec.ts`
+- 撤回后失败：未打补丁的安装包在最后一个挂载卸载时多记录一次 `Sidebar Session opening failed`，对应断言失败。另两项通过。真实隔离桌面的 Bots 任务派发流程也捕获了该日志。
+- 恢复后通过：安装补丁后用同一夹具复跑，三项均通过。待打开的引用仍在最后一个挂载卸载时释放一次，另两种错误仍记录。
+
+### 共享依赖在第二个嵌套位置缺少子依赖
+
+- 输入范围：两个插件经不同路径解析到同一份物理安装，根级已有不同版本，子依赖也发生版本冲突，且存在回边。
+- 性质：每个实际装入的位置都必须能解析自己的依赖。同一条链上的循环引用复用可见的祖先，兄弟目录不能相互借用依赖。
+- 属性用例：`app/dsh-desktop-next/tests/prepare-payload.spec.ts`
+- 撤回后失败：原遍历仅按物理路径去重，第二处缺少 child。实际 arm64 构建在检查 zustand 时找不到 use-sync-external-store。
+- 恢复后通过：两个载荷测试文件共 33 项通过。重新收集 1,048 个包，检查 62,301 个归档文件并从归档启动 Host 成功。
+
+### macOS 电脑操作组件的构建输入
+
+- 输入范围：没有预编译组件的 macOS 安装，Yarn 在嵌套目录安装官方 App Cast 包，构建器按上游源码相邻目录查找它。
+- 性质：从同一安装解析官方构建输入，保留签名检查，已有签名产物不重编译。
+- 属性用例：`app/dsh-desktop-next/tests/upstream-family/cua-native.spec.ts`
+- 撤回后失败：嵌套安装夹具复现 ENOENT，实际 macOS 构建因找不到 App Cast 构建器退出。
+- 恢复后通过：使用临时构建目录组织两个官方输入后，电脑操作和载荷套件 26 项通过，macOS arm64 成功生成归档。
+
+### 单个视频的消息预览
+
+- 输入范围：工具返回单个 MP4、单张图片和多项媒体，含折叠工具消息。
+- 性质：视频以暂停的首帧显示，卡片仍用原地址打开，图片保持原渲染路径。
+- 属性用例：`plugins/plugins/omnimux/src/client/attachments/assistantMessageMediaEnhancer.test.ts`
+- 撤回后失败：单视频卡片错误使用图片元素，缺少视频元素的断言失败。在桌面中观察到破图。
+- 恢复后通过：两套媒体测试共 20 项通过。真实桌面的播放器能播放，附加卡片能解码 64 像素宽的首帧，同一视频没有错误的图片节点。

@@ -2825,6 +2825,15 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@deepseek-ai/dsh-client-ui-sidebar-right@patch:@deepseek-ai/dsh-client-ui-sidebar-right@file%3Avendor/dsh-runtime/0.3.0-alpha.1/deepseek-ai-dsh-client-ui-sidebar-right-0.3.0-alpha.1.tgz#./patches/dsh-client-ui-sidebar-right@0.3.0-alpha.1.patch::locator=deepseek-harness-desktop%40workspace%3A.":
+  version: 0.3.0-alpha.1
+  resolution: "@deepseek-ai/dsh-client-ui-sidebar-right@patch:@deepseek-ai/dsh-client-ui-sidebar-right@file%3Avendor/dsh-runtime/0.3.0-alpha.1/deepseek-ai-dsh-client-ui-sidebar-right-0.3.0-alpha.1.tgz%23vendor/dsh-runtime/0.3.0-alpha.1/deepseek-ai-dsh-client-ui-sidebar-right-0.3.0-alpha.1.tgz%3A%3Ahash=8f7067&locator=deepseek-harness-desktop%2540workspace%253A.#./patches/dsh-client-ui-sidebar-right@0.3.0-alpha.1.patch::version=0.3.0-alpha.1&hash=5e31d5&locator=deepseek-harness-desktop%40workspace%3A."
+  peerDependencies:
+    "@deepseek-ai/cordis": ~4.2.0-alpha.4
+  checksum: 10c0/d135495e5f9fd6ffb7978fa72af72c8fd12d1f65aa3fc870c73257d73158c0ded6a7371017f7bfe7745f44ed9728ae41ccaa32db930ddb943a386917c92778ec
+  languageName: node
+  linkType: hard
+
 "@deepseek-ai/dsh-client-ui-sidebar-terminal@file:vendor/dsh-runtime/0.3.0-alpha.1/deepseek-ai-dsh-client-ui-sidebar-terminal-0.3.0-alpha.1.tgz::locator=deepseek-harness-desktop%40workspace%3A.":
   version: 0.3.0-alpha.1
   resolution: "@deepseek-ai/dsh-client-ui-sidebar-terminal@file:vendor/dsh-runtime/0.3.0-alpha.1/deepseek-ai-dsh-client-ui-sidebar-terminal-0.3.0-alpha.1.tgz#vendor/dsh-runtime/0.3.0-alpha.1/deepseek-ai-dsh-client-ui-sidebar-terminal-0.3.0-alpha.1.tgz::hash=35adb0&locator=deepseek-harness-desktop%40workspace%3A."

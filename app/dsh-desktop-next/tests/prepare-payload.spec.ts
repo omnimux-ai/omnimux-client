@@ -79,6 +79,23 @@ function workspace(): { root: string; desktop: string; market: string } {
   return { root, desktop, market }
 }
 
+it('follows transitive dependencies at every nested placement of a shared workspace source', () => {
+  const { desktop, market } = workspace()
+  const modules = join(market, 'node_modules')
+  // Both the workspace and its hoisted dependency resolve the same physical conflict@2.
+  // Its own child also conflicts with a package visible to the desktop.
+  writePackage(modules, 'only-here', { version: '3.1.0', dependencies: { conflict: '2.0.0' } })
+  writePackage(join(desktop, 'node_modules'), 'child', { version: '1.0.0' })
+  const shared = writePackage(modules, 'conflict', { version: '2.0.0', dependencies: { child: '2.0.0' } })
+  writePackage(join(shared, 'node_modules'), 'child', { version: '2.0.0', dependencies: { conflict: '2.0.0' } })
+  const entries = collectProductionClosure(desktop).filter(pkg => pkg.name === 'child')
+  expect(entries.map(pkg => pkg.destination)).toEqual([
+    'dsh-community-market/node_modules/conflict/node_modules/child',
+    'only-here/node_modules/conflict/node_modules/child',
+  ])
+  expect(entries.every(pkg => pkg.version === '2.0.0')).toBe(true)
+})
+
 it('places the production closure like an installer and copies one version once', () => {
   const { desktop, market } = workspace()
   const closure = collectProductionClosure(desktop)

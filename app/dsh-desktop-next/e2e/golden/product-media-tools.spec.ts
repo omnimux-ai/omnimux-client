@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
-import type { Locator, Page } from 'playwright'
+import type { Locator, Page, Response } from 'playwright'
 import { expect, it } from 'vitest'
 import {
   BOTS_E2E_DIAGNOSTIC_PATTERNS,
@@ -17,6 +17,26 @@ import { assertPinnedHost, createProductProject, hostJson } from '../support/pro
 import { ScriptedGateway, type RecordedChatRequest, type ScriptedToolCall } from '../support/scripted-gateway.ts'
 
 const WAIT_MS = 25_000
+const CLIP_PROJECT_ROUTE = /^dsh-app:\/\/app\/omnimux-clip\/api\/projects\/([a-f0-9-]{36})$/u
+
+function trackClipProjectResponses(page: Page) {
+  const responses: Array<{ id: string; method: string; status: number }> = []
+  const observe = (response: Response) => {
+    const match = CLIP_PROJECT_ROUTE.exec(response.url())
+    if (match?.[1]) responses.push({ id: match[1], method: response.request().method(), status: response.status() })
+  }
+  page.on('response', observe)
+  return (id: string) => {
+    const saved = responses.findIndex(row => row.id === id && row.method === 'PUT' && row.status === 200)
+    expect(saved, 'the edited project was saved by the Host').toBeGreaterThanOrEqual(0)
+    const missing = responses.flatMap((row, index) => row.status === 404 ? [{ ...row, index }] : [])
+    expect(missing.length, 'at most one request can miss a newly created project').toBeLessThanOrEqual(1)
+    for (const probe of missing) {
+      expect(probe, 'only the same new project can be missing before its first save').toMatchObject({ id, method: 'GET' })
+      expect(probe.index, 'a saved project must never answer 404').toBeLessThan(saved)
+    }
+  }
+}
 
 async function useTool(
   page: Page,
@@ -121,6 +141,20 @@ async function assertVideoAndViewer(page: Page, gateway: ScriptedGateway, video:
   await player.scrollIntoViewIfNeeded({ timeout: WAIT_MS })
   await expect.poll(() => player.evaluate((node: HTMLVideoElement) => node.videoWidth), { timeout: WAIT_MS }).toBe(64)
   expect(await player.evaluate((node: HTMLVideoElement) => node.duration)).toBeGreaterThan(0)
+  await expect.poll(() => player.evaluate((node: HTMLVideoElement) => node.readyState), { timeout: WAIT_MS }).toBeGreaterThanOrEqual(2)
+  await player.evaluate((node: HTMLVideoElement) => node.play())
+  await expect.poll(() => player.evaluate((node: HTMLVideoElement) => node.currentTime), { timeout: WAIT_MS }).toBeGreaterThan(0)
+  await player.evaluate((node: HTMLVideoElement) => node.pause())
+
+  const tail = page.locator('.omx-chat-media-tail').getByRole('button', { name: basename(video), exact: true })
+  const preview = tail.locator('video.omx-chat-media-tail__video')
+  await preview.waitFor({ state: 'visible', timeout: WAIT_MS })
+  await preview.scrollIntoViewIfNeeded({ timeout: WAIT_MS })
+  await expect.poll(() => preview.evaluate((node: HTMLVideoElement) => ({
+    firstFrame: node.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA,
+    width: node.videoWidth,
+  })), { timeout: WAIT_MS }).toEqual({ firstFrame: true, width: 64 })
+  expect(await page.locator(`.omx-chat-media-tail img[alt="${basename(video)}"]`).count(), 'the MP4 has no broken image preview').toBe(0)
 }
 
 async function saveClipTimeline(page: Page, video: string): Promise<string> {
@@ -130,23 +164,21 @@ async function saveClipTimeline(page: Page, video: string): Promise<string> {
   await stage.locator('#omnimux-clip-project-name').fill('Golden Media Edit', { timeout: WAIT_MS })
   await stage.locator('form button[type="submit"]').click({ timeout: WAIT_MS })
   await stage.locator('input[type="file"][multiple][accept^="video/*"]').setInputFiles(video, { timeout: WAIT_MS })
-  const card = stage.locator('.clip-media-card').filter({ hasText: basename(video) })
+  const card = stage.locator('.workspace-media-tile').filter({ hasText: basename(video) })
   await card.hover({ timeout: WAIT_MS })
   await card.locator('.clip-media-card-quick-add').click({ timeout: WAIT_MS })
   await stage.locator('[data-timeline-clip][data-clip-kind="video"]').waitFor({ state: 'visible', timeout: WAIT_MS })
   const id = await stage.getAttribute('data-clip-project-id')
   if (!id) throw new Error('The visible Clip editor has no project ID')
-  await stage.locator('.omnimux-clip-stage-save-btn').click({ timeout: WAIT_MS })
-  const savedLabel = /^(?:已保存|Saved)$/iu
-  await stage.getByRole('status').filter({ hasText: savedLabel }).waitFor({ state: 'visible', timeout: WAIT_MS })
-  const saved = await hostJson<{ project: { id: string; timeline: { duration: number }; mediaLibrary: { items: unknown[] } } }>(
+  const readSaved = () => hostJson<{ project: { id: string; timeline: { duration: number }; mediaLibrary: { items: unknown[] } } }>(
     page, `/omnimux-clip/api/projects/${encodeURIComponent(id)}`,
   )
+  await expect.poll(async () => (await readSaved()).project.timeline.duration, { timeout: WAIT_MS }).toBeGreaterThan(0)
+  const saved = await readSaved()
   expect(saved.project).toMatchObject({
     id,
     mediaLibrary: { items: [expect.objectContaining({ name: basename(video) })] },
   })
-  expect(saved.project.timeline.duration).toBeGreaterThan(0)
   return id
 }
 
@@ -190,8 +222,20 @@ it('extracts and displays real local media, then edits and exports an MP4 in the
     gateway = await ScriptedGateway.start()
     session = await launchGoldenElectron(sandbox, {
       gatewayBaseUrl: gateway.baseUrl,
-      oracleOptions: BOTS_E2E_ORACLE_OPTIONS,
+      oracleOptions: {
+        ...BOTS_E2E_ORACLE_OPTIONS,
+        // These responses are checked against the actual project ID and save order below.
+        allowConsolePatterns: [
+          ...(BOTS_E2E_ORACLE_OPTIONS.allowConsolePatterns ?? []),
+          /status of 404 \(Not Found\) \(dsh-app:\/\/app\/omnimux-clip\/api\/projects\/[a-f0-9-]{36}\)$/u,
+        ],
+        allowHttpClientErrorPatterns: [
+          ...(BOTS_E2E_ORACLE_OPTIONS.allowHttpClientErrorPatterns ?? []),
+          /^404 dsh-app:\/\/app\/omnimux-clip\/api\/projects\/[a-f0-9-]{36}$/u,
+        ],
+      },
     })
+    const assertClipCreation = trackClipProjectResponses(session.page)
     await assertPinnedHost(session.page)
     await session.dismissPreviewNoticeIfPresent()
     await completeByokOpenAiOnboarding(session.page, gateway)
@@ -207,6 +251,7 @@ it('extracts and displays real local media, then edits and exports an MP4 in the
     await assertClipExport(session, gateway, clipId)
     expect(gateway.getUnexpectedRequests().map(({ method, pathname }) => ({ method, pathname }))).toEqual([])
     await session.close({ allowedDiagnosticPatterns: BOTS_E2E_DIAGNOSTIC_PATTERNS })
+    assertClipCreation(clipId)
   } catch (error) {
     if (!session) throw error
     const artifacts = await session.captureFailureArtifacts('product-media-tools')

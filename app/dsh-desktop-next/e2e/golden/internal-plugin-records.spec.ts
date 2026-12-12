@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { dirname, join } from 'node:path'
 import type { Page } from 'playwright'
@@ -133,6 +133,13 @@ it('activates all opt-in product bundles and preserves local plugin data in the 
     await assertProductBundleStates(current.page, false)
     await current.close({ allowedDiagnosticPatterns: BOTS_E2E_DIAGNOSTIC_PATTERNS })
 
+    // The local records fixture does not need a system PiBrowse installation.
+    const socialDir = join(sandbox.desktopNextHome, 'omnimux', 'social')
+    mkdirSync(socialDir, { recursive: true, mode: 0o700 })
+    writeFileSync(join(socialDir, 'config.json'), JSON.stringify({
+      agentPath: join(sandbox.tmpDir, process.platform === 'win32' ? 'fury-agent.exe' : 'fury-agent'),
+      autoRegisterMcp: false,
+    }), { mode: 0o600 })
     for (const name of [...tiers.beta, ...tiers.alpha]) enableBundleInProfileManifest(sandbox, name)
     const { path } = locateActiveProfileManifest(sandbox)
     const patch = join(dirname(path), 'cordis.patch.yml')
@@ -147,6 +154,12 @@ it('activates all opt-in product bundles and preserves local plugin data in the 
     await current.page.locator('[data-omnimux-rail-item="home"]').waitFor({ state: 'visible', timeout: 30_000 })
     await assertProductBundleStates(current.page, true)
     const records = await writeInternalRecords(current.page)
+    await current.close({ allowedDiagnosticPatterns: BOTS_E2E_DIAGNOSTIC_PATTERNS })
+
+    current = await launch()
+    await current.page.locator('[data-omnimux-rail-item="home"]').waitFor({ state: 'visible', timeout: 30_000 })
+    await assertProductBundleStates(current.page, true)
+    await assertInternalRecords(current.page, records)
     const data = { stage: 'golden-stage', dwellMs: 400 }
     const accepted = await hostJson(current.page, '/omnimux-analytics/event', { name: 'stage-close', ...data })
     expect(accepted).toEqual({ accepted: true, queued: true })
@@ -154,18 +167,14 @@ it('activates all opt-in product bundles and preserves local plugin data in the 
       type: 'event',
       payload: expect.objectContaining({ website: ANALYTICS_SITE_ID, name: 'stage-close', data }),
     }))
-    await current.close({ allowedDiagnosticPatterns: BOTS_E2E_DIAGNOSTIC_PATTERNS })
-
-    current = await launch()
-    await current.page.locator('[data-omnimux-rail-item="home"]').waitFor({ state: 'visible', timeout: 30_000 })
-    await assertProductBundleStates(current.page, true)
-    await assertInternalRecords(current.page, records)
     expect(gateway.getUnexpectedRequests().map(({ method, pathname }) => ({ method, pathname }))).toEqual([])
     await current.close({ allowedDiagnosticPatterns: BOTS_E2E_DIAGNOSTIC_PATTERNS })
   } catch (error) {
     if (!current) throw error
     const artifacts = await current.captureFailureArtifacts('internal-plugin-records')
-    throw new Error(`${String(error)}\nFailure artifacts saved to: ${artifacts}`, { cause: error })
+    const cleanupError = await current.close({ skipOracleAssert: true, skipDiagnosticsAssert: true })
+      .then(() => '', (reason: unknown) => `\nDesktop cleanup: ${String(reason)}`)
+    throw new Error(`${String(error)}\nFailure artifacts saved to: ${artifacts}${cleanupError}`, { cause: error })
   } finally {
     try { await current?.close({ skipOracleAssert: true, skipDiagnosticsAssert: true }) }
     finally {

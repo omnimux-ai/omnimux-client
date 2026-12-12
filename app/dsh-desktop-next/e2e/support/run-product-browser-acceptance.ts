@@ -89,6 +89,16 @@ async function askForTabs(panel: ExtensionPage): Promise<void> {
   await panel.evaluate(`(${allowButton}).click()`)
 }
 
+async function useConfiguredModel(panel: ExtensionPage): Promise<void> {
+  const trigger = 'button.amp-trigger:not(:disabled)'
+  await panel.waitFor(`Boolean(document.querySelector(${JSON.stringify(trigger)}))`, { timeoutMs: WAIT_MS })
+  await panel.evaluate(`document.querySelector(${JSON.stringify(trigger)}).click()`)
+  await panel.waitFor(`Boolean(document.querySelector('.amp-panel [role="switch"]'))`)
+  await panel.evaluate(`document.querySelector('.amp-panel [role="switch"][aria-checked="true"]')?.click()`)
+  await panel.waitFor(`Boolean(document.querySelector('.amp-panel [role="switch"][aria-checked="false"]'))`)
+  await panel.evaluate(`document.querySelector(${JSON.stringify(trigger)}).click()`)
+}
+
 async function main(): Promise<void> {
   const sandbox = createGoldenSandbox('product-browser-extension', { initialPreferences: { browserAccess: true } })
   const server = createServer((_request, response) => {
@@ -158,6 +168,7 @@ async function main(): Promise<void> {
       finishReason: 'tool_calls',
       toolCalls: [{ id: callId, name: 'browser_list_tabs', arguments: {} }],
     })
+    await useConfiguredModel(panel)
     await askForTabs(panel)
     const followUp = await gateway.waitForChatRequest(request => request.messages.some(
       message => message.role === 'tool' && message.tool_call_id === callId,
