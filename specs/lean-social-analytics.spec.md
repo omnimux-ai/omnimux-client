@@ -23,3 +23,12 @@
 - 撤回后失败：保留同步开始时捕获的刷新函数，执行 `node --test plugins/plugins/omnimux-social/src/client/{analytics-tab.e2e,ui-simplify}.test.js`，第三次读取展示 `all result 3`，期望为 `youtube result 3`。
 - 恢复后通过：切换为当前筛选对应的刷新函数，以同一输入和命令复跑，13 项通过，三次查询依次为全部、YouTube、YouTube。
 - 兄弟路径：筛选和重试仍使用本次渲染的查询条件。保留请求序号和卸载保护，旧请求成功与失败均不覆盖新结果。
+
+### 平台筛选把单日粉丝基线当成空结果
+
+- 输入范围：一个 YouTube 账号在查询窗口内没有作品，仅有一天快照，粉丝分别为 31、0 或缺失。通过真实聚合器构造看板，选择该平台，再搜索不存在的作品。
+- 性质：一个可用快照足以展示平台行并导出。0 是有效值，缺失值和未命中作品的搜索仍展示筛选空态。两天才形成趋势的规则保持不变。
+- 属性用例：`plugins/plugins/omnimux-social/src/client/ui-simplify.test.js`
+- 撤回后失败：原条件仅检查趋势。`node --test --test-name-pattern='one day of snapshots|currently selected platform' plugins/plugins/omnimux-social/src/client/ui-simplify.test.js` 中两个有值样本均显示空态。隔离 Host 用两个账号和三条快照复现，单日平台 31 名粉丝不可见，双日平台可见。
+- 恢复后通过：仅在没有作品搜索词且平台有有效粉丝值时保留首日快照，复跑上述命令 4 项通过。
+- 兄弟路径：平台与账号共用空态判断。保留无账号、未采集、搜索无匹配以及真正缺少指标的空态，不改历史快照及聚合器。

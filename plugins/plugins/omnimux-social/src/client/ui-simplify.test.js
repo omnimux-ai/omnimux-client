@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { buildSync } from 'esbuild'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
+import { buildAnalyticsDashboard } from '../analytics/aggregator.js'
 import { en, zh } from './locales.js'
 import { STYLES } from './styles.js'
 
@@ -940,11 +941,45 @@ describe('social analytics dashboard lifecycle', () => {
     assert.ok(host.textContent.includes(zh.anaEmptyNoDataTitle))
   })
 
+  async function checkFilteredSnapshot(t, followerCount) {
+    const accounts = [{ id: 'one', platform: 'youtube', status: 'active' }]
+    const snapshots = [{ accountId: 'one', platform: 'youtube', date: '2026-12-01', followerCount }]
+    t.mock.method(globalThis, 'fetch', async (url) => {
+      const query = Object.fromEntries(new URL(url, window.location.href).searchParams)
+      const dashboard = buildAnalyticsDashboard({ accounts, snapshots, query, now: () => Date.UTC(2026, 11, 2) })
+      return Response.json({ dashboard })
+    })
+    const host = mountDashboard(t, { accounts })
+    await flushUi()
+    const button = (label) => [...host.querySelectorAll('button')].find((btn) => btn.textContent.trim() === label)
+    await act(async () => host.querySelector(`[aria-label="${zh.anaColPlatform}"]`).click())
+    await act(async () => button('YouTube').click())
+    assert.equal(host.textContent.includes(zh.filteredEmptyTitle), followerCount === null)
+    assert.equal(Boolean(button(zh.anaExportCsv)), followerCount !== null)
+    if (followerCount !== null) {
+      assert.equal(host.querySelector('tbody tr').cells[2].textContent, String(followerCount))
+      t.mock.timers.enable({ apis: ['setTimeout'] })
+      await act(async () => setInputVal(host.querySelector('input'), 'missing work'))
+      await act(async () => t.mock.timers.tick(300))
+      assert.ok(host.textContent.includes(zh.filteredEmptyTitle))
+      assert.equal(button(zh.anaExportCsv), undefined)
+    }
+  }
+
+  it('filters one day of snapshots with 31 followers and no works', (t) => checkFilteredSnapshot(t, 31))
+  it('filters one day of snapshots with 0 followers and no works', (t) => checkFilteredSnapshot(t, 0))
+  it('filters one day of snapshots with null followers and no works', (t) => checkFilteredSnapshot(t, null))
+
   it('refreshes the currently selected platform when an earlier sync completes', async (t) => {
     const sync = Promise.withResolvers()
     const reads = []
-    t.mock.method(globalThis, 'fetch', async (url) => {
-      if (url.endsWith('/analytics/sync')) return sync.promise
+    const syncTargets = []
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+      if (url.endsWith('/analytics/sync')) {
+        const body = JSON.parse(init.body)
+        syncTargets.push([init.method, body.platform, body.accountId])
+        return sync.promise
+      }
       const platform = new URL(url, window.location.href).searchParams.get('platform') || 'all'
       reads.push(platform)
       const topPosts = [{ id: '1', title: platform + ' result ' + reads.length, views: 8 }]
@@ -960,6 +995,7 @@ describe('social analytics dashboard lifecycle', () => {
     assert.equal(title(), 'youtube result 2')
     await act(async () => sync.resolve(Response.json({ syncedCount: 1, failedCount: 0 })))
     assert.equal(title(), 'youtube result 3')
+    assert.deepEqual(syncTargets, [['POST', 'all', undefined]])
     assert.deepEqual(reads, ['all', 'youtube', 'youtube'])
   })
 

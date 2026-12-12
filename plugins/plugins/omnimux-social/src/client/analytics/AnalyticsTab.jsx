@@ -171,7 +171,10 @@ export function AnalyticsTab({
   const lastSyncedLabel = formatRelativeSync(dashboard?.syncStatus?.lastSyncedAt, t)
   const hasAccounts = (accounts || []).some((acc) => acc.status !== 'archived')
   const isEmptyView = emptyState?.code === 'no_accounts' || emptyState?.code === 'no_data'
-  const hasNarrowingFilter = platform !== 'all' || accountId !== 'all' || debouncedSearch.trim() !== ''
+  const hasSearch = debouncedSearch.trim() !== ''
+  const hasNarrowingFilter = platform !== 'all' || accountId !== 'all' || hasSearch
+  const hasFirstSnapshot = !hasSearch && dashboard?.followerEvolution?.daysCount === 1
+    && dashboard.platformBreakdown?.some((row) => row.followersCount != null)
   const isFilteredEmpty = Boolean(
     dashboard
     && !isEmptyView
@@ -179,7 +182,8 @@ export function AnalyticsTab({
     && (dashboard.kpi?.postsCount?.value ?? 0) === 0
     && (dashboard.topPosts?.length ?? 0) === 0
     && (dashboard.engagementOverTime?.buckets?.length ?? 0) === 0
-    && !(dashboard.followerEvolution?.hasTrend),
+    && !dashboard.followerEvolution?.hasTrend
+    && !hasFirstSnapshot,
   )
 
   return (
