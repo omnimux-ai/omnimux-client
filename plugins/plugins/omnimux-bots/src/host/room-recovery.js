@@ -26,7 +26,9 @@ export async function roomTurnEvidence(ctx, sessionId, idempotencyKey) {
     const result = inspectDeliveryStatusFromEvents(events.slice(inherited, end), { idempotencyKey }, {
       liveStatus: agent?.status, liveInbox: agent?.inbox,
     })
-    if (result.interruptedTools?.length) return
+    // A returned pre-step input can still execute. Do not override an
+    // intentional keepInbox stop or start a retry loop on a failing hook.
+    if (result.interruptedTools?.length || result.claimReturned) return
     if (result.status === 'completed' && result.consumed && ['completed', 'max-tokens'].includes(result.turnEndKind)) {
       return { status: 'done', text: result.assistantText ?? '' }
     }
@@ -41,15 +43,17 @@ export async function roomTurnEvidence(ctx, sessionId, idempotencyKey) {
     if (result.turnEndKind === 'aborted' && identified && isExplicitRoomStop(result.cancelCause)) {
       return { status: 'stopped', text: '' }
     }
-    if (result.status === 'running' && result.consumed) return { status: 'running' }
-    if (result.status === 'queued') {
-      if (!agent) {
-        const resolved = await ctx.sessionController?.resolveAgent?.(sessionId)
-        if (!resolved?.agent || ctx.agents?.get?.(sessionId) !== resolved.agent) return
-        return roomTurnEvidence(ctx, sessionId, idempotencyKey)
-      }
-      return { status: 'queued' }
+    if (result.status === 'running' && identified) return { status: 'running' }
+    const interruptedClaim = !result.consumed && identified &&
+      (result.cancelCause === 'interrupted' || result.turnEndKind === 'interrupted')
+    if (!agent && (interruptedClaim || result.status === 'queued')) {
+      // Attachment lets the native driver restore unstarted claims. Only
+      // a subsequent observation of the original item can authorize a wake.
+      const resolved = await ctx.sessionController?.resolveAgent?.(sessionId)
+      if (!resolved?.agent || ctx.agents?.get?.(sessionId) !== resolved.agent) return
+      return roomTurnEvidence(ctx, sessionId, idempotencyKey)
     }
+    if (result.status === 'queued') return { status: 'queued' }
   } finally {
     observed?.[Symbol.dispose]?.()
   }

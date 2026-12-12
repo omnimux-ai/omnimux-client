@@ -785,6 +785,35 @@ test('startup holds a delivery whose original session has disappeared even if th
   assert.equal(held.sessionId, 'removed-session')
 })
 
+test('returned native claims do not rearm or acknowledge a kept input on startup or a new answer', async t => {
+  for (const startup of [true, false]) {
+    const root = mkdtempSync(join(tmpdir(), 'omx-kept-input-'))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    const h = createSchedulerHarness(root)
+    t.after(() => h.cleanup())
+    const db = h.scheduler.coordDb
+    const work = db.createWork({ botId: 'worker', kind: 'task', sessionId: 'kept-session' }).work
+    const key = 'kept-delivery'
+    const input = db.receiveMessage({ workId: work.workId, kind: 'request', bodyPreview: 'Kept input' }).message
+    const claim = db.claimReady({ workId: work.workId })
+    db.beginDeliveryAttempt({ workId: work.workId, claimToken: claim.claimToken, throughSeq: claim.claimedInboxSeq, idempotencyKey: key })
+    db.receiveMessage({ workId: work.workId, kind: 'answer', bodyPreview: 'New answer', wake: false })
+    const item = { id: 'original', source: { kind: BOTS_SOURCE_KIND, idempotencyKey: key } }
+    const insert = { type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: [item] } }
+    h.persisted.set(work.sessionId, { id: work.sessionId, events: [
+      insert, { type: 'turn/start', data: { turn: 1 } },
+      { type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: [], removedCount: 1 } },
+      insert, { type: 'turn/end', data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } } },
+    ] })
+    if (startup) await h.scheduler.adoptLiveWork()
+    else await h.scheduler.kickScheduler({ workId: work.workId })
+    assert.equal(db.getWork(work.workId).status, 'needs_verification')
+    assert.equal(db.getWork(work.workId).activeDeliveryKey, key)
+    assert.equal(h.prompts.length, 0)
+    assert.equal(db.listInbox(work.workId, { unreadOnly: true })[0].seq, input.seq)
+  }
+})
+
 test('interrupted tool recovery acknowledges the old input before manual continuation', async t => {
   for (const mode of ['startup', 'scheduler']) {
     for (const keyed of [false, true]) {

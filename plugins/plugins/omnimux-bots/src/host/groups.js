@@ -764,6 +764,7 @@ export function createGroupsService(ctx, {
         if (kind === 'turn/start') {
           waiter.bound = false
           delete waiter.claimedTurn
+          delete waiter.claimedId
           return
         }
         if (kind === 'user/message') {
@@ -772,6 +773,9 @@ export function createGroupsService(ctx, {
           return
         }
         if (waiter.bound === false) {
+          if (kind === 'agent/inbox/spliced' && waiter.claimedId &&
+              event.data?.inserted?.some(m => m.id === waiter.claimedId &&
+                (m.source?.idempotencyKey === waiter.key || m.source?.rpcId === waiter.key))) return waiter.hold()
           // Only an explicit rejection or stop can settle a claim without user/message.
           if (kind !== 'turn/end' || waiter.claimedTurn === undefined || waiter.claimedTurn !== event.data?.turn) return
           if (!['blocked', 'error', 'aborted'].includes(event.data?.reason?.kind)) return waiter.hold()
@@ -806,6 +810,7 @@ export function createGroupsService(ctx, {
     const waiter = sessionWaiters.get(agent?.id)
     if (waiter && !waiter.recheck && (message?.source?.idempotencyKey === waiter.key || message?.source?.rpcId === waiter.key)) {
       waiter.claimedTurn = turn
+      waiter.claimedId = message.id
     }
   })
   // A rejected or failed preceding turn can leave the driver idle with our

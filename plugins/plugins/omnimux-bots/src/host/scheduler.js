@@ -520,7 +520,7 @@ export function createScheduler(ctx, {
       }
 
       if (isStopped()) return 'stopped'
-      if (status.status === 'running' || status.status === 'queued') {
+      if (status.status === 'running' || (status.status === 'queued' && !status.claimReturned)) {
         activeClaims.set(sessionId, claimRecord)
         activeWorkClaims.set(work.workId, sessionId)
       } else {
@@ -1335,7 +1335,7 @@ export function createScheduler(ctx, {
       return
     }
     if (!isCurrent()) return
-    if (status.status === 'queued' || status.status === 'running') return
+    if ((status.status === 'queued' && !status.claimReturned) || status.status === 'running') return
     const interrupted = status.status === 'aborted' && ['interrupted', 'disposed'].includes(status.cancelCause)
     const hasProof = status.status !== 'not_found' && (status.status === 'aborted' ? interrupted : status.consumed === true)
     const verificationHold = inputBlocked?.(sessionId) || !hasProof

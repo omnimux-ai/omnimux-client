@@ -2018,6 +2018,9 @@ export function openCoordinationDb({
         return { action: 'keep_paused', work: mapWork(stmt.getWork.get(workId)) }
       }
 
+      // A pre-step failure or keepInbox cancellation put this input back
+      // into the native queue. A recovery pass must not start it again.
+      if (deliveryStatus.claimReturned) verificationHold ??= { reason: 'delivery_status_unverified' }
       if (verificationHold || (interruptedTools.length > 0 && ['aborted', 'completed', 'failed'].includes(status))) {
         if (consumed) recordConsumedBeforePause()
         const paused = pauseWork(workId, {

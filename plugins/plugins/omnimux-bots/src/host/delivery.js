@@ -248,8 +248,14 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
         }
         for (const msg of inserted) {
           if (matchesIdempotency(msg?.source, wantedKey)) {
+            // DSH can return an unopened claim before an error/cancellation,
+            // or restore it after persisting an interruption on attachment.
+            const sameClaim = !consumed && msg.id && matchedMessageId === msg.id
+            const returned = sameClaim && currentTurn !== undefined && targetTurn === currentTurn
+            if (returned) targetTurn = undefined
+            if (sameClaim && boundTurnSummary?.turnEndKind === 'interrupted') boundTurnSummary = undefined
             matchedMessageId = msg.id
-            if (!consumed) state = 'queued'
+            if (!consumed) state = returned ? 'returned' : 'queued'
           }
         }
       }
@@ -352,6 +358,7 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
   if (liveMsg !== undefined) {
     return {
       status: 'queued',
+      ...(state === 'returned' ? { claimReturned: true } : {}),
       consumed: false,
       messageId: liveMsg.id,
       ...(wantedKey !== undefined ? { idempotencyKey: wantedKey } : {}),
@@ -360,9 +367,10 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
     }
   }
 
-  if (state === 'queued' || state === 'aborted') {
+  if (state === 'queued' || state === 'returned' || state === 'aborted') {
     return {
-      status: state,
+      status: state === 'returned' ? 'queued' : state,
+      ...(state === 'returned' ? { claimReturned: true } : {}),
       consumed: false,
       ...(matchedMessageId !== undefined ? { messageId: matchedMessageId } : {}),
       ...(wantedKey !== undefined ? { idempotencyKey: wantedKey } : {}),

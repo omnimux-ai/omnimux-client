@@ -2180,6 +2180,73 @@ test('group agent disposal is not a user stop before or after the claimed messag
   }
 })
 
+test('group returned claims stay verifiable through pre-step errors or cancellation until the same item completes', async t => {
+  for (const live of [false, true]) {
+    for (const reason of [{ kind: 'error' }, { kind: 'aborted', reason: { kind: 'user' } }]) {
+      const { agent, h, workId, prompt, runtime, book, reopen } = await coldGroup(t)
+      const event = (type, data) => {
+        agent.session.events.push({ type, data })
+        if (live) h.emit('session/event', agent.session, { type, data })
+      }
+      const queued = { target: 'next-turn', start: 0, inserted: [prompt] }
+      const claimed = { ...queued, inserted: [], removedCount: 1 }
+      event('agent/inbox/spliced', queued)
+      event('turn/start', { turn: 6 })
+      event('agent/inbox/spliced', claimed)
+      if (live) h.emit('agent/inbox/claimed', { agent, message: prompt, turn: 6 })
+      agent.inbox.nextTurn.push(prompt)
+      event('agent/inbox/spliced', queued)
+      event('turn/end', { turn: 6, reason })
+      if (live) h.emit('agent/status', { agent, status: 'idle' })
+      const current = live ? runtime : await reopen()
+      const work = () => current.scheduler.coordDb.getWork(workId)
+      await waitForGroup(() => work().status !== 'running')
+      assert.equal(work().status, 'needs_verification')
+      assert.equal(current.ledger.records(book).length, 1)
+      assert.equal(agent.inbox.nextTurn.shift(), prompt)
+      const [start, user, reply, end] = completedEvidence(prompt)
+      agent.session.events.push(start, { type: 'agent/inbox/spliced', data: claimed }, user, reply, end)
+      await current.handleHttpRequest({ method: 'POST', subpath: 'works/' + workId + '/resume', body: {} })
+      assert.equal(work().status, 'done')
+      assert.deepEqual(current.ledger.records(book).map(row => row.text), ['pending message', 'recovered result'])
+      assert.equal(h.promptsDelivered.length, 1)
+    }
+  }
+})
+
+test('cold group attaches an unopened claim and wakes only the item restored by the host', async t => {
+  const { agent, h, workId, prompt, reopen } = await coldGroup(t)
+  const sid = agent.id
+  const insert = { type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: [prompt] } }
+  agent.session.events.push(insert, { type: 'turn/start', data: { turn: 6 } },
+    { type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: [], removedCount: 1 } })
+  h.agents.delete(sid)
+  const observe = h.ctx.sessionQuery.observeSession
+  h.ctx.sessionQuery.observeSession = async id => id === sid
+    ? { header: agent.session.header, events: agent.session.events, source: 'cold', persistedEventCount: 3 }
+    : observe(id)
+  const resolve = h.ctx.sessionController.resolveAgent
+  h.ctx.sessionController.resolveAgent = async id => {
+    if (id !== sid) return resolve(id)
+    h.agents.set(sid, agent)
+    agent.session.events.push({ type: 'turn/end', data: { turn: 6, reason: { kind: 'interrupted' } } }, insert)
+    agent.inbox.nextTurn.push(prompt)
+    return { agent }
+  }
+  const wakes = []
+  agent.inbox.remove = id => agent.inbox.nextTurn[0]?.id === id && !!agent.inbox.nextTurn.shift()
+  agent.followup = msg => { wakes.push(msg); agent.status = 'running' }
+  const current = await reopen()
+  assert.equal(wakes.length, 1)
+  assert.equal(wakes[0], prompt)
+  for (const ev of completedEvidence(prompt)) {
+    agent.session.events.push(ev)
+    h.emit('session/event', agent.session, ev)
+  }
+  await waitForGroup(() => current.scheduler.coordDb.getWork(workId).status === 'done')
+  assert.equal(h.promptsDelivered.length, 1)
+})
+
 test('cold group matches nested tool completion by parent and subcall identity', async t => {
   for (const parent of ['outer', 'other']) {
     const { agent, prompt, h, workId, reopen } = await coldGroup(t)
