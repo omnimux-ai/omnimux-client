@@ -50,6 +50,8 @@ async function fixture(t, { liveBroker = false, debounce = 60_000 } = {}) {
   let canvasElement = {}
   let holdHostDraft = false
   let holdPut
+  let holdLease
+  let exportJob
   let editedProject
   let nativeChange
   let pendingCommand
@@ -91,6 +93,7 @@ async function fixture(t, { liveBroker = false, debounce = 60_000 } = {}) {
       send(type, payload) {
         if (!info.isAlive()) return false
         notifications.push({ type, payload })
+        if (type === 'omnimux:clip:command') trace.push(`notify:${payload.requestId}`)
         emit(type, payload)
         return true
       },
@@ -103,7 +106,13 @@ async function fixture(t, { liveBroker = false, debounce = 60_000 } = {}) {
     authorizeWindow(req) { return windows.get(req.headers['x-test-window-id'])?.info },
   })
   const realBroker = liveBroker ? createClipCommandBroker({ getWorkflowClip, getHubEvents, pollMs: 5 }) : null
-  const tools = realBroker && createClipTools({ store, broker: realBroker, getWorkflowClip })
+  const tools = realBroker && createClipTools({ store, broker: realBroker, getWorkflowClip, exportJobs: {
+    begin({ requestId }) {
+      exportJob = { requestId, exportJobId: 1, status: 'awaiting-upload' }
+      return { exportJobId: exportJob.exportJobId, uploadToken: 'test-upload' }
+    },
+    get: () => exportJob,
+  } })
   const broker = realBroker ?? {
     lease(_window, body) {
       trace.push(`lease:${body.projectId}:${body.revision}:${body.revisionEpoch}`)
@@ -127,6 +136,14 @@ async function fixture(t, { liveBroker = false, debounce = 60_000 } = {}) {
   await once(server, 'listening')
   const hostFetch = async (path, init) => {
     const response = await fetch(`http://127.0.0.1:${server.address().port}${path}`, init)
+    if (holdLease && path.endsWith('/live/lease') && init.method === 'POST') {
+      const { arrived, unblock } = holdLease
+      holdLease = undefined
+      arrived.resolve(response.status)
+      if (await unblock.promise === false) {
+        return Response.json({ error: 'EDITOR_NOT_VISIBLE' }, { status: 409 })
+      }
+    }
     if (init.method === 'PUT') {
       const { project, revision } = JSON.parse(init.body)
       const code = response.ok ? undefined : (await response.clone().json()).error
@@ -146,6 +163,12 @@ async function fixture(t, { liveBroker = false, debounce = 60_000 } = {}) {
   const workbench = {
     getCurrentSessionId: () => sessionId,
     getActiveSurface: () => ({ sessionId, tabId, instanceId: tabId, panelOpen: Boolean(tabId) }),
+    async open({ tabId: nextTab }) {
+      tabId = nextTab
+      session.reconcile()
+      await session.getWaiting()
+      channel.changed({ immediate: true })
+    },
     registerContextContributor(key, callback) {
       contextContributors.set(key, callback)
       return () => contextContributors.delete(key)
@@ -169,6 +192,7 @@ async function fixture(t, { liveBroker = false, debounce = 60_000 } = {}) {
     },
     windowFetch(path, init, id = windowId) {
       if (!windowId || id !== windowId) throw new LiveClipError('EDITOR_OFFLINE', 'Test window disconnected')
+      if (path.endsWith('/live/claim')) trace.push(`claim:${JSON.parse(init.body).requestId}`)
       if (path.endsWith('/live/receipt')) {
         receiptAttempts.push(id)
         receiptRejection?.()
@@ -223,6 +247,11 @@ async function fixture(t, { liveBroker = false, debounce = 60_000 } = {}) {
     }
     executions++
     if (!liveBroker) return {}
+    if (command.operation === 'clip_export') {
+      Object.assign(exportJob, { status: 'canvas-committed', fileSaved: true, canvasCommitted: true,
+        output: { durationMs: 1500, width: 1280, height: 720 } })
+      return { exportJobId: command.exportJobId }
+    }
     const { validateOnly } = command.args
     if (!validateOnly) change(command.args.operations[0].content)
     return { projectId: editedProject.id, undoStep: !validateOnly, persisted: false, synchronized: false,
@@ -254,7 +283,9 @@ async function fixture(t, { liveBroker = false, debounce = 60_000 } = {}) {
   return {
     session, channel, store, stored, trace, writes, receipts, receiptAttempts, receiptPosts, notifications, change,
     workbench, native,
-    execute(name, args) { return tools.find(tool => tool.name === name).execute(args, { session: { id: canvasSession } }) },
+    execute(name, args, signal) {
+      return tools.find(tool => tool.name === name).execute(args, { session: { id: canvasSession }, signal })
+    },
     fork() { store.save(binding.projectId, { ...initial.project, name: 'Host draft' }, { binding, expectedRevision: 1, revision: 2 }) },
     blockDraftLink(hold) { holdHostDraft = hold },
     holdSaveReply() {
@@ -262,6 +293,13 @@ async function fixture(t, { liveBroker = false, debounce = 60_000 } = {}) {
       const unblock = deferred()
       holdPut = { arrived, unblock }
       return { arrived: arrived.promise, release() { holdPut = undefined; unblock.resolve() } }
+    },
+    holdLeaseReply() {
+      const arrived = deferred()
+      const unblock = deferred()
+      holdLease = { arrived, unblock }
+      t.after(() => unblock.resolve())
+      return { arrived: arrived.promise, release: unblock.resolve }
     },
     switchTo(tab, nextSession = sessionId) { tabId = tab; sessionId = nextSession; session.reconcile() },
     detachCanvas() { canvasElement = null; activeBinding = undefined; session.reconcile() },
@@ -305,6 +343,78 @@ async function fixture(t, { liveBroker = false, debounce = 60_000 } = {}) {
     executions: () => executions,
   }
 }
+
+async function autoOpenBeforeLeaseReply(t) {
+  const h = await fixture(t, { liveBroker: true })
+  h.switchTo(undefined)
+  await h.session.getWaiting()
+  h.publishViewport()
+  const reply = h.holdLeaseReply()
+  const requestId = 'early-export'
+  const controller = new AbortController()
+  t.after(() => controller.abort())
+  const exporting = h.execute('clip_export', {
+    projectId: binding.projectId, requestId, autoOpen: true, confirm: true,
+  }, controller.signal)
+  void exporting.catch(() => {})
+  assert.equal(await reply.arrived, 200)
+  await waitForTrace(h.trace, `notify:${requestId}`)
+  const owner = h.session.getOwner()
+  assert.ok(owner)
+  assert.equal(owner.lease, null)
+  return { h, owner, reply, requestId, exporting, claim: `claim:${requestId}` }
+}
+
+test('auto-open export claims once when the command notification precedes the lease response', async t => {
+  const { h, reply, requestId, exporting, claim } = await autoOpenBeforeLeaseReply(t)
+  h.notifyCommand(requestId)
+  assert.equal(h.trace.includes(claim), false)
+  reply.release()
+  assert.equal((await exporting).fileSaved, true)
+  assert.equal(h.trace.filter(line => line === claim).length, 1)
+  assert.equal(h.executions(), 1)
+})
+
+async function checkInvalidatedRegistration(t, invalidate) {
+  const context = await autoOpenBeforeLeaseReply(t)
+  const { h, owner, reply, claim } = context
+  reply.release(await invalidate(context))
+  await h.channel.renew()
+  assert.equal(owner.lease, null)
+  assert.equal(h.trace.includes(claim), false)
+  assert.equal(h.executions(), 0)
+}
+
+test('auto-open export is not claimed when another tab takes ownership during registration', t =>
+  checkInvalidatedRegistration(t, async ({ h }) => {
+    h.switchTo(STUDIO_TAB)
+    await h.session.getWaiting()
+  }))
+
+test('auto-open export is not claimed when the original tab resumes with a new token', t =>
+  checkInvalidatedRegistration(t, async ({ h, owner }) => {
+    const token = owner.token
+    h.switchTo(STUDIO_TAB)
+    h.switchTo(CANVAS_TAB)
+    await h.session.getWaiting()
+    assert.equal(h.session.getOwner(), owner)
+    assert.notEqual(owner.token, token)
+  }))
+
+test('auto-open export is not claimed after a reconnect during registration', t =>
+  checkInvalidatedRegistration(t, ({ h }) => {
+    h.disconnect()
+    h.connect('source-window')
+  }))
+
+test('auto-open export is not claimed after a release during registration', t =>
+  checkInvalidatedRegistration(t, ({ h, owner }) => h.channel.release(owner)))
+
+test('auto-open export is not claimed after disposal during registration', t =>
+  checkInvalidatedRegistration(t, ({ h }) => h.channel.dispose()))
+
+test('auto-open export is not claimed if lease registration fails', t =>
+  checkInvalidatedRegistration(t, () => false))
 
 for (const fork of [false, true]) {
   test(`a new connection recovers the pending canvas draft ${fork ? 'into conflict choices' : 'once'}`, async t => {
