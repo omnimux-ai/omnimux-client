@@ -15,7 +15,7 @@ OmniMux 产品插件用量埋点。**一个 host 端 hook 插件**，观察 DSH 
   `window.__omnimuxStage`（事件名 `dsh-product-stage`），页面打开/关闭时上报 `stage-open` / `stage-close`
   （含页面标识与停留时长 `dwellMs`）。队列由宿主持有，渲染层不接触站点编号。
 
-路由用**本插件自有路径**（`/omnimux-analytics/event`），不占用枢纽已在用的 `/omnimux/analytics`（社媒数据看板前缀）。
+页面事件由本插件的 `/omnimux-analytics/event` 接收。枢纽的 `/omnimux/analytics/*` 用于上游分析，社媒运营通过 `/omnimux/social/analytics/dashboard` 读取本地看板。
 
 **隐私红线**：只发工具名、结果、耗时、错误名/错误码，以及经白名单校验的页面标识与停留时长；**永不发送 arguments、提示词、输出内容或错误 message**（错误 message 可能回显调用输入）。渲染层上报走**封闭白名单**：只接受 `stage-open` / `stage-close` 两个事件名与 `stage` / `dwellMs` 两个字段，其余一律 400 拒收。
 

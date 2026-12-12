@@ -17,7 +17,7 @@
       "version": "0.2.3",
       "path": "plugins/plugins/omnimux-analytics",
       "spec": "link:../../plugins/plugins/omnimux-analytics",
-      "contentHash": "sha256:c4c357488cc5752f9dfb05241ccee1ac455b1474ea8eb08e2d523f074667a817"
+      "contentHash": "sha256:fba164a154c562fb9d1ff69f8a34772a0bcd0162d907a60746c4f51de0fda1e6"
     },
     {
       "name": "omnimux-assets",

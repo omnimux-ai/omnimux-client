@@ -50,7 +50,7 @@ superseded_by: null
 | **已注册 Agent 工具总数** | 101 个 | 历史源码快照。各插件的工具状态以对应条目和实际注册为准。 |
 | **双面齐备标杆插件 (A+)** | 4 个 | `omnimux-workflow` (12 tools), `omnimux-social` (10 tools), `omnimux-market` (15 tools), `omnimux-avatar` (9 tools) |
 | **需补齐写操作工具插件 (B)** | 3 个 | `omnimux-assets`, `omnimux-products`, `omnimux-inspiration` |
-| **纯后端/纯中枢/纯视图插件** | 5 个 | `omnimux` (中枢 29 tools), `omnimux-video` (4 tools), `omnimux-video-preview` (2 tools), `omnimux-analytics` (0 tools), `omnimux-clip` (9 个注册工具，见下文剪辑限制) |
+| **纯后端/纯中枢/纯视图插件** | 5 个 | `omnimux` (中枢 29 tools), `omnimux-video` (4 tools), `omnimux-video-preview` (2 tools), `omnimux-analytics` (2 tools), `omnimux-clip` (9 个注册工具，见下文剪辑限制) |
 
 ---
 
@@ -87,14 +87,14 @@ superseded_by: null
 | 提交图片生成任务（透传契约声明的 `size`、`quality`、`n`、`version`、`complexity`、`background`、`outputFormat`、`seed` 等参数） | 工作流生图节点 | `omnimux_image_submit` | L1 | `Implemented` | 否 |
 | 提交音频生成任务，向执行中枢传递 `style` 与 `instrumental`（含显式 `false`）。Suno 灵感模式接收主提示词和纯音乐开关，音频时长由模型决定 | 工作流生音频节点 | `omnimux_audio_submit` | L1 | `Implemented` | 否 |
 | 查询音频模型可用音色库 | 属性面板音色选择器 | `omnimux_audio_voices` | L1 | `Implemented` | 否 |
-| 查询社媒多维日频核心指标 | 分析看板概览 | `omnimux_analytics_daily_metrics` | L2 | `Implemented` | 否 |
-| 分析账号最佳发帖时间热力图 | 最佳发帖时间卡片 | `omnimux_analytics_best_time` | L2 | `Implemented` | 否 |
-| 分析发帖频次与效果关系 | 频次分析组件 | `omnimux_analytics_frequency` | L2 | `Implemented` | 否 |
-| 分析内容生命周期与互动衰减 | 衰减曲线图表 | `omnimux_analytics_content_decay` | L2 | `Implemented` | 否 |
-| 统计粉丝画像与增长漏斗 | 粉丝画像卡片 | `omnimux_analytics_follower_stats` | L2 | `Implemented` | 否 |
-| 查询历史帖子表现明细表 | 帖子表现明细列表 | `omnimux_analytics_posts` | L2 | `Implemented` | 否 |
-| 手动触发外部平台数据同步 | 手动同步按钮 | `omnimux_analytics_sync_external` | L2 | `Implemented` | 否 |
-| 查询分析中心收件箱与系统通知 | 通知抽屉 | `omnimux_analytics_inbox` | L2 | `Implemented` | 否 |
+| 查询社媒多维日频核心指标 | `GET /omnimux/analytics/daily-metrics` | `omnimux_analytics_daily_metrics` | L2 | `Implemented` | 否 |
+| 分析账号最佳发帖时间热力图 | `GET /omnimux/analytics/best-time-to-post` | `omnimux_analytics_best_time` | L2 | `Implemented` | 否 |
+| 分析发帖频次与效果关系 | `GET /omnimux/analytics/posting-frequency` | `omnimux_analytics_frequency` | L2 | `Implemented` | 否 |
+| 分析内容生命周期与互动衰减 | `GET /omnimux/analytics/content-decay` | `omnimux_analytics_content_decay` | L2 | `Implemented` | 否 |
+| 统计粉丝画像与增长漏斗 | `GET /omnimux/analytics/follower-stats` | `omnimux_analytics_follower_stats` | L2 | `Implemented` | 否 |
+| 查询历史帖子表现明细表 | `GET /omnimux/analytics/posts` | `omnimux_analytics_posts` | L2 | `Implemented` | 否 |
+| 手动触发外部平台数据同步 | `POST /omnimux/analytics/sync-external-posts` | `omnimux_analytics_sync_external` | L2 | `Implemented` | 否 |
+| 查询分析中心收件箱与系统通知 | `GET /omnimux/analytics/inbox/:capability` | `omnimux_analytics_inbox` | L2 | `Implemented` | 否 |
 | 抓取网页并解析 Markdown | 灵感/知识库采集 | `omnimux_page_fetch` | L2 | `Implemented` | 否 |
 | 统一多模型文本与结构化生成 | 文本节点与大模型中继 | `omnimux_text_complete` | L2 | `Implemented` | 否 |
 | TypeSafe Jev 结构化决策与量化评估 | 智能体决策路由器与评估门禁 | `omnimux_jev_decision` | L2 | `Implemented` | 否 |
@@ -260,15 +260,16 @@ superseded_by: null
 
 ---
 
-### 3.10 `omnimux-analytics`（数据分析中心）
-- **功能域**：账号多维数据看板、粉丝增长趋势、内容衰减曲线、周报月报生成。
-- **状态**：数据管道监听完备，底层通过中枢 `omnimux_analytics_*` 8 大工具提供支持。
+### 3.10 `omnimux-analytics`（遥测与上游分析）
+
+客户端注册语言包和页面追踪器。Host 通过 `POST /omnimux-analytics/event` 接收页面事件，以下两个工具通过中枢 `omnimuxAnalytics` 服务读取上游数据。社媒运营的本地看板与 `social_analytics` 使用社媒服务，见 3.20 节。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
-| 拉取指定账号或全局的分析载荷（原样透出，不归一化为 KPI） | 分析看板与 Agent 取数 | `analytics_query_metrics` | L2 | `Implemented` | 否 |
-| 汇总分析窗口内的数据源可用性并返回上游分析载荷（不生成结论报告） | 分析中心取数与 Agent 取数 | `analytics_get_summary` | L2 | `Implemented` | 否 |
-| 图表 Hover Tooltip 渲染 | ECharts 鼠标悬停交互 | — | UI-Only | `UI-Only` | 豁免 (DOM 临时渲染) |
+| 读取日指标与帖子。帖子按平台分页，时间窗和账号仅用于日指标 | 中枢服务 `dailyMetrics` 和 `posts` | `analytics_query_metrics` | L2 | `Implemented` | 否 |
+| 返回数据源可用性和上游载荷。传入 `includeTopPosts: false` 时只查日指标 | 同上，可省略 `posts` | `analytics_get_summary` | L2 | `Implemented` | 否 |
+
+中枢服务缺失时返回 `needs-hub`（503）。部分来源出错时保留成功数据和 `errors`，并设置 `partial: true`。请求的来源全部失败时抛出 502 错误。
 
 ---
 
