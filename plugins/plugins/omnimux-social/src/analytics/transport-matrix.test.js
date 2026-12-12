@@ -453,5 +453,38 @@ describe('transport-matrix and direct-http tier', () => {
     assert.equal(res.data.cover_url, 'https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg')
     assert.equal(res.data.author.name, 'jawed')
     assert.equal(res.data.posted_at, '2005-04-24T00:00:00.000Z')
+
+    const mismatchedHtml = `<html><head><title>Real Target Title</title><meta property="og:image" content="https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg" /></head><body><script>var ytInitialPlayerResponse = ${JSON.stringify({
+      playabilityStatus: { status: 'OK' },
+      videoDetails: {
+        videoId: 'staleOtherId',
+        title: 'Stale Previous Video',
+        shortDescription: 'Stale description',
+        author: 'Stale Author',
+        lengthSeconds: '999',
+        viewCount: '777',
+      },
+      microformat: {
+        playerMicroformatRenderer: {
+          publishDate: '1999-01-01',
+        },
+      },
+    })};</script></body></html>`
+    const ytMismatch = createDirectTransportRegistry({
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        url: 'https://www.youtube.com/watch?v=jNQXAC9IVRw',
+        headers: new Headers({ 'content-type': 'text/html' }),
+        text: async () => mismatchedHtml,
+      }),
+    }).get('youtube')
+    const mismatchRes = await ytMismatch.collectPost({ url: 'https://www.youtube.com/watch?v=jNQXAC9IVRw' })
+    assert.equal(mismatchRes.ok, true)
+    assert.equal(mismatchRes.data.title, 'Real Target Title')
+    assert.equal(mismatchRes.data.duration, null)
+    assert.equal(mismatchRes.data.stats.views, null)
+    assert.equal(mismatchRes.data.author.name, '')
+    assert.equal(mismatchRes.data.posted_at, null)
   })
 })

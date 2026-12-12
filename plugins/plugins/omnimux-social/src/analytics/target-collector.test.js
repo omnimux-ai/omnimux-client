@@ -754,7 +754,7 @@ describe('createTargetDataCollector lifecycle, security, and output normalizatio
                   lengthSeconds: '19',
                   viewCount: '350000000',
                   thumbnail: {
-                    thumbnails: [{ url: 'https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg' }],
+                    thumbnails: [{ url: 'https://i.ytimg.com/vi/jNQXAC9IVRw/maxresdefault.jpg' }],
                   },
                 },
               },
@@ -809,6 +809,64 @@ describe('createTargetDataCollector lifecycle, security, and output normalizatio
     assert.equal(res.data.duration, 19)
     assert.equal(res.data.stats.views, 350_000_000)
     assert.equal(res.data.type, 'video')
-    assert.equal(res.data.cover_url, 'https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg')
+    assert.equal(res.data.cover_url, 'https://i.ytimg.com/vi/jNQXAC9IVRw/maxresdefault.jpg')
+
+    const mismatchCollector = createTargetDataCollector({
+      accountsStore: { list: async () => [] },
+      driver: {
+        getRuntimeStatus: async () => ({ sidecar: { running: true }, agent: { installed: true }, core: { installed: true } }),
+        listProfiles: async () => [{ id: 'prof_yt_mismatch', tags: ['omnimux-data-collector'], running: false }],
+        listProxies: async () => [],
+        launchProfile: async () => ({ ok: true, id: 'prof_yt_mismatch', reused: false }),
+        openCdpPage: async () => ({
+          createNetworkCapture: () => ({ start: async () => {}, stop: async () => [] }),
+          call: async () => ({}),
+          evalMain: async (script) => {
+            if (script.includes('readyState')) {
+              return { href: 'https://www.youtube.com/watch?v=jNQXAC9IVRw', readyState: 'complete', hasBody: true, wafMarker: false }
+            }
+            return {
+              url: 'https://www.youtube.com/watch?v=jNQXAC9IVRw',
+              title: 'Real DOM Watch Title',
+              ogTitle: 'Real OG Watch Title',
+              ogDesc: 'Real OG Description',
+              ogImage: 'https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg',
+              authorName: 'Real DOM Author',
+              ytPlayer: {
+                videoDetails: {
+                  videoId: 'stalePreviousId',
+                  title: 'Stale SPA Video Title',
+                  shortDescription: 'Stale SPA Description',
+                  author: 'Stale SPA Author',
+                  lengthSeconds: '999',
+                  viewCount: '777',
+                  thumbnail: {
+                    thumbnails: [{ url: 'https://i.ytimg.com/vi/stalePreviousId/hqdefault.jpg' }],
+                  },
+                },
+              },
+            }
+          },
+          dispose: async () => {},
+        }),
+        stopProfile: async () => {},
+      },
+      collectors: createAnalyticsCollectorRegistry(),
+      directRegistry: createDirectTransportRegistry({
+        fetchImpl: async () => ({ ok: false, status: 500, url: 'https://www.youtube.com/watch?v=jNQXAC9IVRw', headers: new Headers() }),
+      }),
+    })
+
+    const mismatchRes = await mismatchCollector.collectPost({
+      platform: 'youtube',
+      url: 'https://www.youtube.com/watch?v=jNQXAC9IVRw',
+    })
+    assert.equal(mismatchRes.ok, true)
+    assert.equal(mismatchRes.data.title, 'Real OG Watch Title')
+    assert.equal(mismatchRes.data.text, 'Real OG Description')
+    assert.equal(mismatchRes.data.duration, null)
+    assert.equal(mismatchRes.data.stats.views, null)
+    assert.equal(mismatchRes.data.author.name, 'Real DOM Author')
+    assert.equal(mismatchRes.data.cover_url, 'https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg')
   })
 })

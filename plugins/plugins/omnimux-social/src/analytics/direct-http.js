@@ -850,7 +850,7 @@ export function createYouTubeDirectAdapter({
         ?? matchedItem?.viewCount
         ?? null
 
-      if (!title && !text && !coverUrl && !details?.videoId) {
+      if (!title && !text && !coverUrl && !(detailsMatch && details?.videoId)) {
         return {
           ok: false,
           status: 'failed',
@@ -860,7 +860,7 @@ export function createYouTubeDirectAdapter({
       }
 
       const authorName = (detailsMatch ? details?.author : null) || parsed.profileInfo?.nickname || readMetaContent(page.html, 'author') || ''
-      const microformat = player?.microformat?.playerMicroformatRenderer || null
+      const microformat = detailsMatch ? (player?.microformat?.playerMicroformatRenderer || null) : null
       const postedAtRaw = microformat?.publishDate || microformat?.uploadDate || null
       const postedAtMs = postedAtRaw ? Date.parse(postedAtRaw) : NaN
 

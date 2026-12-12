@@ -1056,13 +1056,14 @@ export function createTargetDataCollector({
             : parser(responses))
           : { items: [], profileStats: null, profileInfo: null }
 
+        const ytPlayerDetails = dom?.ytPlayer?.videoDetails || null
         const wantedId = extractPostIdFromUrl(canonicalPlatform, safeUrl)
+          || (canonicalPlatform === 'youtube' ? String(ytPlayerDetails?.videoId || '').trim() : '')
         const matchedItem = wantedId
           ? ((parsed.items || []).find((it) => String(it.itemId) === wantedId)
             || (canonicalPlatform === 'youtube' ? null : ((parsed.items || [])[0] || null)))
           : ((parsed.items || [])[0] || null)
 
-        const ytPlayerDetails = dom?.ytPlayer?.videoDetails || null
         const ytDetailsMatch = Boolean(
           canonicalPlatform === 'youtube'
           && ytPlayerDetails
@@ -1074,14 +1075,12 @@ export function createTargetDataCollector({
           : null
         const title = (ytDetailsMatch ? ytPlayerDetails?.title : null)
           || matchedItem?.title
-          || ytPlayerDetails?.title
           || dom?.ogTitle
           || dom?.title
           || ''
         const text = (ytDetailsMatch ? ytPlayerDetails?.shortDescription : null)
           || matchedItem?.text
           || dom?.tweetText
-          || ytPlayerDetails?.shortDescription
           || dom?.ogDesc
           || title
           || ''
@@ -1112,7 +1111,7 @@ export function createTargetDataCollector({
         }
         const duration = (ytDetailsMatch && ytPlayerDetails?.lengthSeconds ? parseHumanCount(ytPlayerDetails.lengthSeconds) : null)
           ?? matchedItem?.duration
-          ?? (ytPlayerDetails?.lengthSeconds ? parseHumanCount(ytPlayerDetails.lengthSeconds) : null)
+          ?? null
         const postedAt = matchedItem?.publishedAtMs ? new Date(matchedItem.publishedAtMs).toISOString() : null
         const type = isVideoPost
           ? 'video'
@@ -1142,14 +1141,14 @@ export function createTargetDataCollector({
             posted_at: postedAt,
             type,
             author: {
-              name: (ytDetailsMatch ? ytPlayerDetails?.author : null) || info.nickname || ytPlayerDetails?.author || dom?.authorName || '',
+              name: (ytDetailsMatch ? ytPlayerDetails?.author : null) || info.nickname || dom?.authorName || '',
               handle: info.handle || cleanHandleSegment(info.nickname || '') || '',
               avatar: sanitizeSafeHttpUrl(info.avatarUrl) || '',
             },
             stats: {
               views: (ytDetailsMatch && ytPlayerDetails?.viewCount ? parseHumanCount(ytPlayerDetails.viewCount) : null)
                 ?? matchedItem?.viewCount
-                ?? (ytPlayerDetails?.viewCount ? parseHumanCount(ytPlayerDetails.viewCount) : null),
+                ?? null,
               likes: matchedItem?.likeCount ?? null,
               comments: matchedItem?.commentCount ?? null,
               shares: matchedItem?.shareCount ?? null,
