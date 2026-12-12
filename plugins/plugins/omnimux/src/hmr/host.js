@@ -35,17 +35,30 @@ function resolveClientModulesEpoch(clientModules) {
   return epoch
 }
 
+function assertSingleDriver(ctx) {
+  if (ctx.clientModules.graph().entries.some(row => row.id === '@deepseek-ai/dsh-client-hmr')) {
+    throw new Error('WebSocket HMR requires the official client-hmr row to be disabled')
+  }
+}
+
+async function loadOfficialWatcher(ctx, config) {
+  let disposed = false
+  ctx.effect(() => () => { disposed = true }, 'omnimux: pending HMR watcher')
+  const { apply } = await ctx.loader.import('@deepseek-ai/dsh-client-hmr')
+  if (disposed) return
+  assertSingleDriver(ctx)
+  return apply(ctx, config)
+}
+
 /**
  * Keep the official watcher and publish its notifications on the hub socket.
  * The profile must disable the official client-hmr row to avoid dual HMR activation.
  * @param {import('@deepseek-ai/cordis').Context} ctx
  * @param {ReturnType<import('../events/hub-event-bus.js').createHubEventBus>} hubEvents
- * @param {Function} applyWatcher Official dsh-client-hmr public apply export.
+ * @param {Function} [applyWatcher] Loads and applies the official watcher.
  */
-export function mountWebSocketHmr(ctx, hubEvents, applyWatcher) {
-  if (ctx.clientModules.graph().entries.some(row => row.id === '@deepseek-ai/dsh-client-hmr')) {
-    throw new Error('WebSocket HMR requires the official client-hmr row to be disabled')
-  }
+export function mountWebSocketHmr(ctx, hubEvents, applyWatcher = loadOfficialWatcher) {
+  assertSingleDriver(ctx)
   const epoch = resolveClientModulesEpoch(ctx.clientModules)
   const authorizeRequest = (req, peer) => {
     const admittedPeer = peer !== undefined && peer !== null && typeof peer === 'object'
@@ -78,6 +91,7 @@ export function mountWebSocketHmr(ctx, hubEvents, applyWatcher) {
   ctx.effect(() => ctx.clientModules.onRebuilt((id, rev) => {
     hubEvents.emit({ type: REBUILT_EVENT, payload: { id, rev } })
   }), 'omnimux: HMR notifications')
-  // Defaults are explicit because direct apply does not run Cordis Config parsing.
-  applyWatcher(ctx, { pollIntervalMs: 500 })
+  // The socket can open while the watcher imports. Publish the snapshot and listener first.
+  // Direct apply bypasses Cordis Config parsing, so pass the default explicitly.
+  return applyWatcher(ctx, { pollIntervalMs: 500 })
 }

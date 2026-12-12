@@ -420,10 +420,8 @@ export function apply(ctx, config = {}) {
   const sessionModelPreference = createSessionModelPreference()
   const mountHttp = (httpCtx) => mountHubHttp(httpCtx, httpDeps)
   if (typeof ctx.inject === 'function') {
-    ctx.inject(['clientModules', 'webServer', 'loader', 'connection'], async hmrCtx => {
-      const { apply: applyWatcher } = await hmrCtx.loader.import('@deepseek-ai/dsh-client-hmr')
-      mountWebSocketHmr(hmrCtx, hubEvents, applyWatcher)
-    })
+    ctx.inject(['clientModules', 'webServer', 'loader', 'connection'], hmrCtx =>
+      mountWebSocketHmr(hmrCtx, hubEvents))
     ctx.inject(['webServer'], (httpCtx) => {
       mountHttp(httpCtx)
       const server = httpCtx.webServer ?? httpCtx.get?.('webServer')
