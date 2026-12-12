@@ -1484,6 +1484,8 @@ describe('nav-rail 固定左侧导航轨', () => {
       assert.equal(frame.hasAttribute('data-sidebar-collapsed'), true)
       assert.deepEqual(sidebarRequests, [false])
 
+      // The delayed native commit arrived before the watchdog callback was delivered.
+      t.mock.timers.setTime(Date.now() + 440)
       commitRightExit()
       notifyWorkbenchChange()
       assert.equal(root.getAttribute(NAV_RAIL_VIEW_ATTR), 'home')

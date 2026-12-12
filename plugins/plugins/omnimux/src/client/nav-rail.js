@@ -891,14 +891,14 @@ function clearHomeExitTransition(doc) {
 function beginHomeExitTransition(doc) {
   clearHomeExitTransition(doc)
   // Synchronous native handlers can re-enter rail sync before Home finishes.
-  const transition = { until: null, timer: undefined }
+  const transition = { timer: undefined }
   homeExitTransitions.set(doc, transition)
   return transition
 }
 
 function armHomeExitTransition(doc, transition) {
   if (homeExitTransitions.get(doc) !== transition) return
-  transition.until = Date.now() + HOME_EXIT_TRANSITION_MS
+  // Let native commits already queued ahead of the watchdog resolve the transition.
   transition.timer = setTimeout(() => {
     if (homeExitTransitions.get(doc) !== transition) return
     homeExitTransitions.delete(doc)
@@ -912,14 +912,6 @@ function armHomeExitTransition(doc, transition) {
     }
   }, HOME_EXIT_TRANSITION_MS + 20)
   transition.timer?.unref?.()
-}
-
-function isHomeExitTransitionActive(doc) {
-  const transition = homeExitTransitions.get(doc)
-  if (!transition) return false
-  if (transition.until === null || transition.until > Date.now()) return true
-  clearHomeExitTransition(doc)
-  return false
 }
 
 /**
@@ -1443,7 +1435,7 @@ export function installNavRail(doc = resolveDoc()) {
     }
 
     // 仅对 business 全屏视图做临时强制隐藏并隔离保存首页偏好；首页切会话或进/切分屏不再自动折叠次级栏
-    const wasHomeExit = isHomeExitTransitionActive(doc)
+    const wasHomeExit = homeExitTransitions.has(doc)
     const oldView = prevView
     prevView = state.view
     if (state.view !== 'business') {
