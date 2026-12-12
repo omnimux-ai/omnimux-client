@@ -73,6 +73,18 @@ describe('AnalyticsStore & pure dashboard aggregator (zero fake history)', () =>
     assert.equal(snapsDay1.length, 1, 'multiple syncs on same day upsert single daily snapshot')
     assert.equal(snapsDay1[0].followerCount, 1260)
 
+    const reopened = createAnalyticsStore({ paths, now: () => clock })
+    const stored = await reopened.readAll()
+    assert.deepEqual(stored.works, works)
+    assert.deepEqual(stored.snapshots, snapsDay1)
+    const search = (searchQuery) => buildAnalyticsDashboard({
+      ...stored, accounts: [acc], query: { searchQuery }, now: () => clock,
+    }).topPosts.map((post) => post.itemId)
+    assert.deepEqual(search('  mISSing  '), ['742'])
+    assert.deepEqual(search(' @CREATOR1 ').sort(), ['741', '742'])
+    assert.deepEqual(search('   ').sort(), ['741', '742'])
+    assert.deepEqual(search('unmatched'), [])
+
     await store.deleteAccountData('acc_tt1')
     assert.equal((await store.listWorks({})).length, 0)
     assert.equal((await store.listSnapshots({})).length, 0)

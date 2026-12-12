@@ -88,6 +88,22 @@ const STAGE_BUNDLE = (await build({
 })).outputFiles[0].text
 
 describe('Analytics UI helpers: formatters, null-sink sorting, and CSV injection defense', () => {
+  it('keeps tied rows stable, missing metrics last and platform labels in text order', () => {
+    const rows = [
+      { id: 'first', likes: 5, label: 'YouTube' },
+      { id: 'unknown', likes: null },
+      { id: 'zero', likes: 0, label: 'TikTok' },
+      { id: 'absent' },
+      { id: 'second', likes: 5, label: 'Instagram' },
+    ]
+    const ids = (key, dir) => sortRows(rows, { key, dir }).map((row) => row.id)
+    assert.deepEqual(ids('likes', 'asc'), ['zero', 'first', 'second', 'unknown', 'absent'])
+    assert.deepEqual(ids('likes', 'desc'), ['first', 'second', 'zero', 'unknown', 'absent'])
+    assert.deepEqual(ids('label', 'asc'), ['second', 'zero', 'first', 'unknown', 'absent'])
+    assert.deepEqual(ids('label', 'desc'), ['first', 'zero', 'second', 'unknown', 'absent'])
+    assert.deepEqual(rows.map((row) => row.id), ['first', 'unknown', 'zero', 'absent', 'second'])
+  })
+
   it('formats metrics honestly and neutralizes CSV formula injection', () => {
     assert.equal(formatCompactNumber(null), '—')
     assert.equal(formatCompactNumber(0), '0')

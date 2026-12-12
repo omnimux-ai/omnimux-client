@@ -97,6 +97,7 @@ function setInputVal(el, val) {
 
 function createMockFetch({
   groups = [],
+  analyticsEmptyState = null,
   accounts = [
     {
       id: 'acc_ok',
@@ -205,7 +206,7 @@ function createMockFetch({
           dashboard: {
             meta: { timeRange: '30d', platform: 'all', accountId: 'all' },
             syncStatus: { lastSyncedAt: new Date().toISOString() },
-            emptyState: null,
+            emptyState: analyticsEmptyState,
             kpi: {
               engagementRate: { value: 0.085 },
               totalViews: { value: 12400 },
@@ -263,6 +264,7 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
     let createdProfile = null
     globalThis.fetch = createMockFetch({
       groups: ['default'],
+      analyticsEmptyState: { code: 'partial_reauth', reauthHandles: ['@draft_xhs'] },
       onProxyUpsert: (body) => { createdProxy = body },
       onProfileUpsert: (body) => { createdProfile = body },
     })
@@ -351,6 +353,14 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       await act(async () => { analyticsTab.click() })
       await flushUi()
       assert.ok(host.querySelector(`[aria-label="${zh.anaColAccount}"]`), '2 active accounts across all platforms show account filter')
+      const banner = host.querySelector('.omnimux-social-analytics-wrap [role="status"]')
+      assert.ok(banner.textContent.includes(zh.anaBannerReauth.replace('{handles}', '@draft_xhs')))
+      assert.equal(banner.querySelector('button').textContent.trim(), zh.anaGoAccounts)
+      await act(async () => banner.querySelector('button').click())
+      assert.ok(host.querySelector('[role="tab"][aria-selected="true"]').textContent.includes(zh.tabAccounts))
+      assert.equal(host.querySelector('.omnimux-social-analytics-wrap'), null)
+      await act(async () => analyticsTab.click())
+      await flushUi()
       const platBtn = host.querySelector(`[aria-label="${zh.anaColPlatform}"]`)
       await act(async () => { platBtn.click() })
       await flushUi()
