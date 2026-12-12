@@ -155,6 +155,21 @@ test('videoExtraction: 未提取到有效视频直链时返回 422 失败提示'
   assert.equal(response.body.error, 'no-video-found');
 });
 
+test('videoExtraction: invalid post links keep the 422 link guidance without forwarding', async (t) => {
+  const requests = [];
+  const h = harness(t, {
+    fetchSocial: async () => { throw Object.assign(new Error('invalid post'), { code: 'omnimux-invalid-request' }); },
+    fetcher: async (url) => { requests.push(url); return new Response(null, { status: 404 }); },
+  });
+  for (const url of ['https://www.douyin.com/video/12345', 'https://x.com/creator', 'https://www.tiktok.com/@creator']) {
+    const response = await h.request({ url });
+    assert.equal(response.status, 422);
+    assert.equal(response.body.error, 'no-video-found');
+    assert.match(response.body.message, /请检查该社媒链接/);
+    assert.deepEqual(requests, []);
+  }
+});
+
 test('videoExtraction: socialData.fetch resolves all supported platforms before download', async (t) => {
   for (const [platform, capability, url] of [
     ['tiktok', 'video', 'https://www.tiktok.com/@creator/video/71234567890'],

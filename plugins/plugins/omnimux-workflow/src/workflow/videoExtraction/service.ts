@@ -781,6 +781,14 @@ function extractVideoMetaFromLayers(layers: Array<Record<string, unknown>>): {
   return { videoUrl, title, coverUrl, duration };
 }
 
+function noMediaFound() {
+  return new VideoExtractionError(
+    'no-video-found',
+    '未能从此链接提取到有效素材，请检查该社媒链接是否有效且公开可见',
+    422,
+  );
+}
+
 /**
  * 创建社媒素材提取服务，支持视频与轮播图文/独立音频分离提取。
  */
@@ -875,9 +883,11 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
           || code === 'omnimux-unconfigured' || code === 'quota-exceeded') throw error;
         // 业务拒绝会被 Hub 归为通用请求失败，HTTP 状态不能证明可以转发。
         // 短链不含作品 ID，Hub 校验能力后会在本地转换阶段报错，尚未发起请求。
-        const shortLink = code === 'omnimux-invalid-request' && status === undefined
+        const invalidLink = code === 'omnimux-invalid-request' && status === undefined;
+        const shortLink = invalidLink && isTikTokHostname(parsedTarget.hostname)
           && (['vt.tiktok.com', 'vm.tiktok.com'].includes(parsedTarget.hostname)
             || parsedTarget.pathname.startsWith('/t/'));
+        if (invalidLink && !shortLink) throw noMediaFound();
         const channelUnavailable = code === 'CHANNEL_UNAVAILABLE' && retryable === true;
         const transportFailure = error instanceof Error && code === undefined && status === undefined;
         if (!isTikTokHostname(parsedTarget.hostname) || !(shortLink || channelUnavailable || transportFailure)) {
@@ -1007,13 +1017,7 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
     }
 
     // 5. 无法提取出任何有效视频或图文素材时阻断
-    if (!extractedVideoUrl) {
-      throw new VideoExtractionError(
-        'no-video-found',
-        '未能从此链接提取到有效素材，请检查该社媒链接是否有效且公开可见',
-        422,
-      );
-    }
+    if (!extractedVideoUrl) throw noMediaFound();
 
     // 6. 下载视频至工作区媒体目录（全链路 SSRF、重定向与体积校验）
     const videosDir = join(deps.mediaDir, 'videos');
