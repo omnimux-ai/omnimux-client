@@ -296,4 +296,57 @@ describe('createResidentSessionPool', () => {
     assert.equal(sawCdpError.reasonCode, 'cdp_unavailable')
     assert.deepEqual(drv.stops, ['p_cdp_fail'])
   })
+
+  it('prevents idle/LRU eviction race during slow acquisition and handles headless=false + needs_human_auth ownership cleanly', async () => {
+    let clock = 1_000_000
+    const drv = createFakeDriver()
+    let slowLoadDelay = 0
+    const pool = createResidentSessionPool({
+      driver: drv,
+      configStore: {
+        load: async () => {
+          if (slowLoadDelay > 0) await new Promise((r) => setTimeout(r, slowLoadDelay))
+          return { residentSessions: true, sessionIdleSeconds: 1800, maxLiveProfiles: 4 }
+        },
+      },
+      now: () => clock,
+      sweepIntervalMs: 0,
+    })
+    activePools.push(pool)
+
+    // 1) Warm profile p_race, advance clock past 30 min idle, then re-acquire while sweep races during slow config load
+    await pool.withSession({ profileId: 'p_race' }, async () => {})
+    clock += 1_900_000
+    slowLoadDelay = 30
+    const sweepPromise = pool.collectIdleSessions(clock)
+    const acquirePromise = pool.withSession({ profileId: 'p_race' }, async (lease) => {
+      assert.equal(lease.reused, true)
+      return 'acquired'
+    })
+    const [acqResult, swept] = await Promise.all([acquirePromise, sweepPromise])
+    assert.equal(acqResult, 'acquired')
+    assert.equal(swept, 0, 'concurrent idle sweep must not evict a profile locked for active acquisition')
+    assert.equal(drv.stops.includes('p_race'), false)
+    slowLoadDelay = 0
+
+    // 2) Re-acquiring warm profile with headless=false + autoClose=false drops pool ownership permanently
+    await pool.withSession({ profileId: 'p_race', headless: false, autoClose: false }, async (lease) => {
+      assert.equal(lease.pooled, false)
+    })
+    assert.equal(pool.getSnapshot().count, 0)
+    clock += 2_000_000
+    assert.equal(await pool.collectIdleSessions(clock), 0)
+    assert.equal(drv.stops.includes('p_race'), false)
+
+    // 3) Visible headless=false + needs_human_auth keeps browser open for human; cold headless=false + ok stops browser
+    await pool.withSession({ profileId: 'p_auth', headless: false, autoClose: 'pool' }, async (lease) => {
+      lease.markStatus('needs_human_auth')
+    })
+    assert.equal(drv.stops.includes('p_auth'), false, 'needs_human_auth must leave visible window open for human login')
+
+    await pool.withSession({ profileId: 'p_vis_ok', headless: false, autoClose: 'pool' }, async (lease) => {
+      lease.markStatus('ok')
+    })
+    assert.equal(drv.stops.includes('p_vis_ok'), true, 'completed cold headless=false run must close when autoClose !== false')
+  })
 })

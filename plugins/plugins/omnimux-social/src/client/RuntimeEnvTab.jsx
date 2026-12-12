@@ -110,7 +110,13 @@ export function RuntimeEnvTab({
   ]
   const residentIdleOptions = baseIdleOptions.some((o) => o.value === residentIdleValue)
     ? baseIdleOptions
-    : [...baseIdleOptions, { value: residentIdleValue, label: `${Math.round(Number(residentIdleValue) / 60)} min` }]
+    : [
+        ...baseIdleOptions,
+        {
+          value: residentIdleValue,
+          label: t('residentIdleCustomMin').replace('{m}', String(Math.max(1, Math.round(Number(residentIdleValue) / 60)))),
+        },
+      ]
   const agentInst = overview?.installer?.agent
   const coreInst = overview?.installer?.core
   const agentSourceLabel = agent.installed ? formatBinarySource(agent.source, t) : null

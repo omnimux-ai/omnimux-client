@@ -81,9 +81,8 @@ export function createResidentSessionPool({
 
   async function stopEntryProfile(profileId, reason = 'release') {
     const entry = entries.get(profileId)
-    const owned = Boolean(entry?.ownedByPool)
+    if (!entry || !entry.ownedByPool || entry.inUse) return false
     entries.delete(profileId)
-    if (!owned) return false
     if (typeof driver?.stopProfile === 'function') {
       await driver.stopProfile({ id: profileId }).catch((err) => {
         logger?.warn?.('omnimux-social: resident pool stopProfile warning', {
@@ -101,15 +100,14 @@ export function createResidentSessionPool({
       .filter((e) => e.ownedByPool && !e.inUse && e.profileId !== excludeProfileId)
       .sort((a, b) => a.lastUsedAt - b.lastUsedAt)
     const liveOwned = [...entries.values()].filter((e) => e.ownedByPool).length
-    let overflow = Math.max(0, liveOwned - (maxLiveProfiles - (entries.get(excludeProfileId)?.ownedByPool ? 0 : 1)))
-    if (overflow <= 0) return 0
+    const needed = Math.max(0, liveOwned - (maxLiveProfiles - (entries.get(excludeProfileId)?.ownedByPool ? 0 : 1)))
+    if (needed <= 0) return 0
     let evicted = 0
     for (const candidate of candidates) {
-      if (overflow <= 0) break
-      if (await stopEntryProfile(candidate.profileId, 'lru-evict')) {
-        overflow -= 1
-        evicted += 1
-      }
+      if (evicted >= needed) break
+      if (profileLocks.has(candidate.profileId)) continue
+      const stopped = await withProfileLock(candidate.profileId, () => stopEntryProfile(candidate.profileId, 'lru-evict'))
+      if (stopped) evicted += 1
     }
     return evicted
   }
@@ -117,16 +115,23 @@ export function createResidentSessionPool({
   async function collectIdleSessions(nowMs = now()) {
     const settings = await readPoolSettings()
     if (!settings.sessionIdleMs) return 0
-    const idleTargets = [...entries.values()].filter((entry) => (
-      entry.ownedByPool &&
-      !entry.inUse &&
-      nowMs - entry.lastUsedAt >= settings.sessionIdleMs
-    ))
+    const candidateIds = [...entries.values()]
+      .filter((entry) => (
+        entry.ownedByPool &&
+        !entry.inUse &&
+        nowMs - entry.lastUsedAt >= settings.sessionIdleMs
+      ))
+      .map((entry) => entry.profileId)
     let closed = 0
-    for (const entry of idleTargets) {
-      if (await stopEntryProfile(entry.profileId, 'idle-timeout')) {
-        closed += 1
-      }
+    for (const pid of candidateIds) {
+      if (profileLocks.has(pid)) continue
+      const stopped = await withProfileLock(pid, async () => {
+        const latest = entries.get(pid)
+        if (!latest || !latest.ownedByPool || latest.inUse) return false
+        if (now() - latest.lastUsedAt < settings.sessionIdleMs) return false
+        return stopEntryProfile(pid, 'idle-timeout')
+      })
+      if (stopped) closed += 1
     }
     return closed
   }
@@ -295,20 +300,47 @@ export function createResidentSessionPool({
       if (disposed) {
         throw new SocialError('runtime-unavailable', 'Resident session pool is disposed')
       }
-      const settings = await readPoolSettings()
-      const usePool = Boolean(settings.residentSessions && autoClose !== true && headless !== false && !cdpSession)
-      if (usePool) ensureSweepTimer()
-
-      const staleEntry = entries.get(profileId) || null
-      if (staleEntry && staleEntry.ownedByPool && proxySignature && staleEntry.proxySignature !== proxySignature) {
-        await stopEntryProfile(profileId, 'proxy-signature-changed')
+      // Lock active warm entry immediately before any async waits so idle sweeps/LRU cannot evict it
+      const existingPreLock = entries.get(profileId) || null
+      if (existingPreLock) {
+        existingPreLock.inUse = true
+        existingPreLock.lastUsedAt = now()
       }
+      let settings
+      let usePool = false
+      let staleEntry = existingPreLock
+      try {
+        settings = await readPoolSettings()
+        usePool = Boolean(settings.residentSessions && autoClose !== true && headless !== false && !cdpSession)
+        if (usePool) ensureSweepTimer()
 
-      if (usePool) {
-        await evictLruIfNeeded(settings.maxLiveProfiles, profileId)
+        if (!usePool && headless === false && existingPreLock?.ownedByPool) {
+          // Visible foreground run takes ownership cleanly so pool sweeps never minimize/stop user window
+          const activeGuard = activeGuards.get(profileId)
+          if (activeGuard) {
+            activeGuards.delete(profileId)
+            await activeGuard.stop({ enforceFinal: false }).catch(() => {})
+          }
+          entries.delete(profileId)
+          staleEntry = null
+        }
+
+        if (staleEntry && staleEntry.ownedByPool && proxySignature && staleEntry.proxySignature !== proxySignature) {
+          staleEntry.inUse = false
+          await stopEntryProfile(profileId, 'proxy-signature-changed')
+        }
+
+        if (usePool) {
+          await evictLruIfNeeded(settings.maxLiveProfiles, profileId)
+        }
+      } catch (prepErr) {
+        const cur = entries.get(profileId)
+        if (cur) cur.inUse = false
+        throw prepErr
       }
 
       const activeEntry = entries.get(profileId) || null
+      const hadPoolEntry = Boolean(existingPreLock?.ownedByPool)
       let cdp = cdpSession || null
       let ownsCdp = false
       let reusedExternal = Boolean(
@@ -323,7 +355,7 @@ export function createResidentSessionPool({
       let orphanStopped = false
       const leaseState = { outcomeStatus: 'ok' }
 
-      if (ownedByPool) {
+      if (ownedByPool || (!usePool && headless === false && hadPoolEntry)) {
         reusedExternal = false
       }
 
@@ -347,7 +379,7 @@ export function createResidentSessionPool({
             }
 
             if (launched?.reused) {
-              if (!ownedByPool) {
+              if (!ownedByPool && !(headless === false && hadPoolEntry)) {
                 reusedExternal = true
               }
             } else if (!launchError) {
@@ -416,6 +448,9 @@ export function createResidentSessionPool({
           }
         }
 
+        if (headless === false && typeof cdp.bringToFront === 'function') {
+          await cdp.bringToFront().catch(() => {})
+        }
         if (shouldGuardWindow) {
           windowGuard = await cdp.startBackgroundWindowGuard({
             mode: settings.windowStrategy,
@@ -481,7 +516,7 @@ export function createResidentSessionPool({
           entries.delete(profileId)
         } else if (!shouldKeepResident && !orphanStopped && !cdpSession && !reusedExternal && autoClose !== false) {
           entries.delete(profileId)
-          if (headless !== false || activeEntry?.ownedByPool) {
+          if (headless !== false || leaseState.outcomeStatus !== 'needs_human_auth') {
             if (typeof driver?.stopProfile === 'function') {
               await driver.stopProfile({ id: profileId }).catch(() => {})
             }
@@ -514,6 +549,18 @@ export function createResidentSessionPool({
     if (sweepTimer) {
       clearInterval(sweepTimer)
       sweepTimer = null
+    }
+    const guards = [...activeGuards.values()]
+    activeGuards.clear()
+    for (const guard of guards) {
+      await guard.stop({ enforceFinal: false }).catch(() => {})
+    }
+    const pendingLocks = [...profileLocks.values()]
+    if (pendingLocks.length > 0) {
+      await Promise.race([
+        Promise.allSettled(pendingLocks),
+        new Promise((resolve) => setTimeout(resolve, 1500)),
+      ])
     }
     const targets = [...entries.values()].filter((e) => e.ownedByPool).map((e) => e.profileId)
     entries.clear()

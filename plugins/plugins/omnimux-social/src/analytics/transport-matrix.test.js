@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { Readable } from 'node:stream'
 import { describe, it } from 'node:test'
 import { createDirectTransportRegistry, extractBalancedJsonObject } from './direct-http.js'
 import { parseYouTubePayloads } from './collectors/youtube.js'
@@ -295,5 +296,85 @@ describe('transport-matrix and direct-http tier', () => {
     assert.equal(authRedirect.ok, false)
     assert.equal(authRedirect.status, 'needs_human_auth')
     assert.equal(authRedirect.reasonCode, 'needs_human_auth')
+  })
+
+  it('enforces manual redirect validation per hop, rejects non-443 ports, pins DNS IPs, and blocks private DNS answers', async () => {
+    const contactedUrls = []
+    const fetchWithPrivateRedirect = async (url, init) => {
+      assert.equal(init.redirect, 'manual')
+      contactedUrls.push(String(url))
+      return {
+        ok: false,
+        status: 302,
+        headers: new Headers({ location: 'https://169.254.169.254/latest/meta-data/' }),
+        body: { cancel: async () => {} },
+      }
+    }
+
+    const ytRedirect = createDirectTransportRegistry({ fetchImpl: fetchWithPrivateRedirect }).get('youtube')
+    const redirectOutcome = await ytRedirect.collectPost({ url: 'https://www.youtube.com/watch?v=jNQXAC9IVRw' })
+    assert.equal(redirectOutcome.ok, false)
+    assert.equal(redirectOutcome.reasonCode, 'invalid-input')
+    assert.deepEqual(contactedUrls, ['https://www.youtube.com/watch?v=jNQXAC9IVRw'], 'must refuse 302 redirect target BEFORE fetching it')
+
+    // Non-443 port rejected without fetching
+    const portOutcome = await ytRedirect.collectPost({ url: 'https://www.youtube.com:8443/watch?v=jNQXAC9IVRw' })
+    assert.equal(portOutcome.ok, false)
+    assert.equal(portOutcome.reasonCode, 'invalid-input')
+    assert.equal(contactedUrls.length, 1)
+
+    // Fail-closed DNS validation: private/loopback/IPv6 answers never touch socket requestImpl
+    let socketCalls = 0
+    const ytPoisonDns = createDirectTransportRegistry({
+      fetchImpl: undefined,
+      resolver: async () => [{ address: '127.0.0.1', family: 4 }],
+      requestImpl: () => {
+        socketCalls += 1
+        throw new Error('socket must not open for private DNS answer')
+      },
+    }).get('youtube')
+    const dnsOutcome = await ytPoisonDns.collectPost({ url: 'https://www.youtube.com/watch?v=jNQXAC9IVRw' })
+    assert.equal(dnsOutcome.ok, false)
+    assert.equal(dnsOutcome.reasonCode, 'invalid-input')
+    assert.equal(socketCalls, 0)
+
+    // Pinned IP transport succeeds cleanly using verified DNS address
+    const pinnedRequests = []
+    const ytPinned = createDirectTransportRegistry({
+      fetchImpl: undefined,
+      resolver: async () => [{ address: '142.250.190.78', family: 4 }],
+      requestImpl: (url, opts, onRes) => {
+        const fakeListeners = {}
+        const req = {
+          on(ev, cb) { fakeListeners[ev] = cb },
+          end() {
+            opts.lookup('www.youtube.com', {}, (err, addr, fam) => {
+              assert.ifError(err)
+              pinnedRequests.push({ url: String(url), addr, fam, servername: opts.servername })
+            })
+            const html = `<html><body><script>var ytInitialPlayerResponse = ${JSON.stringify({
+              playabilityStatus: { status: 'OK' },
+              videoDetails: { videoId: 'jNQXAC9IVRw', title: 'Pinned Zoo' },
+            })};</script></body></html>`
+            const fakeIncoming = Object.assign(Readable.from([Buffer.from(html)]), {
+              statusCode: 200,
+              headers: { 'content-type': 'text/html' },
+            })
+            onRes(fakeIncoming)
+          },
+          destroy() {},
+        }
+        return req
+      },
+    }).get('youtube')
+    const pinnedRes = await ytPinned.collectPost({ url: 'https://www.youtube.com/watch?v=jNQXAC9IVRw' })
+    assert.equal(pinnedRes.ok, true)
+    assert.equal(pinnedRes.data.title, 'Pinned Zoo')
+    assert.deepEqual(pinnedRequests, [{
+      url: 'https://www.youtube.com/watch?v=jNQXAC9IVRw',
+      addr: '142.250.190.78',
+      fam: 4,
+      servername: 'www.youtube.com',
+    }])
   })
 })
