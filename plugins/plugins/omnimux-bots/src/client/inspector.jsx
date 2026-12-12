@@ -182,6 +182,16 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
     })),
   ], [sections, t])
 
+  const activeThread = match ? (match.task ?? match.bot) : null
+  const hasSegmentsTab = Boolean(activeThread && (activeThread.segments?.length ?? 0) > 0)
+  const effectiveTab = activeTab === 'segments' && !hasSegmentsTab ? 'overview' : activeTab
+
+  useEffect(() => {
+    if (activeTab === 'segments' && !hasSegmentsTab) {
+      setActiveTab('overview')
+    }
+  }, [activeTab, hasSegmentsTab])
+
   if (!match) return <div className="omx-bot-inspector">{t('unavailable')}</div>
 
   const { bot, task, current } = match
@@ -216,7 +226,6 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   const activeLang = typeof document !== 'undefined' ? document.documentElement?.lang : ''
   const isForegroundRunning = Boolean(current && !task && status?.running)
   const partIds = [...(thread.segments ?? []).map(part => part.sessionId), thread.sessionId]
-  const sectionObj = sections.find(sec => sec.id === bot.sectionId)
 
   async function runTaskAction(key, fn) {
     if (taskInFlightRef.current !== null || taskBusyKey !== undefined) return
@@ -255,7 +264,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
     { id: 'overview', label: t('tabOverview') },
     { id: 'tasks', label: t('tabTasks'), badge: (visibleTasks.length + uniqueWorkIds.size + botApprovals.length) || undefined },
     { id: 'memory', label: t('tabMemory') },
-    { id: 'segments', label: t('tabSegments'), badge: partIds.length > 1 ? partIds.length : undefined },
+    ...(hasSegmentsTab ? [{ id: 'segments', label: t('tabSegments'), badge: partIds.length }] : []),
     { id: 'settings', label: t('tabSettings') },
   ]
 
@@ -269,12 +278,12 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
           <h2>{task?.title ?? bot.name}</h2>
           {isMain && <Badge variant="brand" size="sm">{t('mainBotBadge')}</Badge>}
           {isPrivate && <Badge variant="warning" size="sm" icon={<IconShieldOutlineRegular size={11} />}>{t('privacyBadge')}</Badge>}
-          {bot.role && <Badge variant="neutral" size="sm">{bot.role}</Badge>}
           {taskState && <Badge
             variant={taskState === 'done' ? 'success' : (taskState === 'waitingApproval' ? 'warning' : 'default')}
             size="sm"
           >{t(taskState)}</Badge>}
         </div>
+        {bot.role && <span className="omx-bot-inspector-role">{bot.role}</span>}
       </div>
       <div className="omx-bot-section-actions">
         <IconButton
@@ -300,18 +309,20 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
       </div>
     </div>
 
-    <Tabs
-      className="omx-bot-tabs"
-      size="sm"
-      variant="underline"
-      items={tabItems}
-      activeId={activeTab}
-      onChange={setActiveTab}
-    />
+    <div className="omx-bot-tabs-wrap">
+      <Tabs
+        className="omx-bot-tabs"
+        size="sm"
+        variant="underline"
+        items={tabItems}
+        activeId={effectiveTab}
+        onChange={setActiveTab}
+      />
+    </div>
 
     <CommandError t={t} code={error} dismiss={dismissError} />
 
-    {activeTab === 'overview' && <div className="omx-bot-tab-panel" role="tabpanel" aria-label={t('tabOverview')}>
+    {effectiveTab === 'overview' && <div className="omx-bot-tab-panel" role="tabpanel" aria-label={t('tabOverview')}>
       {task && <div className="omx-bot-card">
         {current && !TERMINAL_TASK_STATUSES.has(task.status) && <div className="omx-bot-inspector-actions">
           <Button size="sm" disabled={!canChangeTask || busy || readOnly} onClick={() => changeTask('nextPart')}>{t('nextPart')}</Button>
@@ -394,43 +405,24 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
         <Divider />
         <dl className="omx-bot-kv-list">
           <div className="omx-bot-kv-row">
-            <dt>{t('model')}</dt>
-            <dd>{bot.model || t('modelDefault')}</dd>
-          </div>
-          <div className="omx-bot-kv-row">
-            <dt>{t('effort')}</dt>
-            <dd>{bot.effort || t('effortDefault')}</dd>
-          </div>
-          <div className="omx-bot-kv-row">
-            <dt>{t('agentPreset')}</dt>
-            <dd>{bot.agentPreset || t('agentPresetDefault')}</dd>
-          </div>
-          <div className="omx-bot-kv-row">
-            <dt>{t('permission')}</dt>
-            <dd>{bot.permission || t('permissionDefault')}</dd>
-          </div>
-          <div className="omx-bot-kv-row">
             <dt>{t('workspace')}</dt>
             <dd>{bot.workDir || bot.workspaceId || t('none')}</dd>
           </div>
-          <div className="omx-bot-kv-row">
-            <dt>{t('extraDirs')}</dt>
-            <dd>{isPrivate ? t('privacyExtraDirsNone') : (bot.extraDirs?.length ? bot.extraDirs.join(', ') : t('none'))}</dd>
-          </div>
-          <div className="omx-bot-kv-row">
-            <dt>{t('section')}</dt>
-            <dd>{sectionObj?.name || t('sectionNone')}</dd>
-          </div>
+          {(isPrivate || hasExtraDirs) && (
+            <div className="omx-bot-kv-row">
+              <dt>{t('extraDirs')}</dt>
+              <dd>{isPrivate ? t('privacyExtraDirsNone') : bot.extraDirs.join(', ')}</dd>
+            </div>
+          )}
         </dl>
       </div>
 
       <div className="omx-bot-inspector-actions">
         <Button size="sm" variant="primary" disabled={busy || readOnly} onClick={() => setNewTask(true)}>{t('createTask')}</Button>
-        <Button size="sm" variant="outline" disabled={busy || readOnly} onClick={() => setEditing(true)}>{t('editBot')}</Button>
       </div>
     </div>}
 
-    {activeTab === 'tasks' && <div className="omx-bot-tab-panel" role="tabpanel" aria-label={t('tabTasks')}>
+    {effectiveTab === 'tasks' && <div className="omx-bot-tab-panel" role="tabpanel" aria-label={t('tabTasks')}>
       <div className="omx-bot-inspector-actions">
         <Button size="sm" variant="primary" disabled={busy || readOnly} onClick={() => setNewTask(true)}>{t('createTask')}</Button>
         {isForegroundRunning && botsClient?.fgHandoff && <Button
@@ -629,7 +621,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
       )}
     </div>}
 
-    {activeTab === 'memory' && <div className="omx-bot-tab-panel" role="tabpanel" aria-label={t('tabMemory')}>
+    {effectiveTab === 'memory' && <div className="omx-bot-tab-panel" role="tabpanel" aria-label={t('tabMemory')}>
       <MemoryPanel
         owner={{ botId: bot.id, name: bot.name }}
         botsClient={botsClient}
@@ -639,7 +631,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
       />
     </div>}
 
-    {activeTab === 'segments' && <div className="omx-bot-tab-panel" role="tabpanel" aria-label={t('tabSegments')}>
+    {hasSegmentsTab && effectiveTab === 'segments' && <div className="omx-bot-tab-panel" role="tabpanel" aria-label={t('tabSegments')}>
       <div className="omx-bot-card">
         {partIds.map((id, index) => (
           <SessionRow
@@ -653,13 +645,9 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
           />
         ))}
       </div>
-      <div className="omx-bot-placeholder-note">
-        <span className="omx-bot-placeholder-title">{t('history')}</span>
-        <p className="omx-bot-placeholder-desc">{t('m4SegmentsPlaceholder')}</p>
-      </div>
     </div>}
 
-    {activeTab === 'settings' && <div className="omx-bot-tab-panel" role="tabpanel" aria-label={t('tabSettings')}>
+    {effectiveTab === 'settings' && <div className="omx-bot-tab-panel" role="tabpanel" aria-label={t('tabSettings')}>
       {readOnly && <p className="omx-bot-caption">{t('readOnlyWindowHint')}</p>}
       <div className="omx-bot-card">
         <div className="omx-bot-field">
