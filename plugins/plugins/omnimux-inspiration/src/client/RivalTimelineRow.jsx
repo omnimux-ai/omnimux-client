@@ -51,6 +51,7 @@ export function RivalTimelineRow(props) {
   const [mediaFailed, setMediaFailed] = useState(false)
   const [videoFailed, setVideoFailed] = useState(false)
   const [videoLoaded, setVideoLoaded] = useState(false)
+  const [videoPlaying, setVideoPlaying] = useState(false)
   const [embedVisible, setEmbedVisible] = useState(false)
   const [embedState, setEmbedState] = useState('idle')
   const [bodyExpanded, setBodyExpanded] = useState(false)
@@ -69,9 +70,11 @@ export function RivalTimelineRow(props) {
   const isVideo = String(card?.type || '') === 'video' || String(card?.media_kind || '') === 'video'
   const videoSrc = String(card?.video_src || '')
   const coverIsHeic = /\.heic(?:$|[?#])/i.test(cover)
-  const useVideoPreview = isVideo && Boolean(videoSrc) && !videoFailed && (coverIsHeic || !cover || mediaFailed)
-  const showImage = Boolean(cover) && !coverIsHeic && !mediaFailed && !useVideoPreview
-  const showPlaceholder = !useVideoPreview && !showImage && (Boolean(cover) || isVideo)
+  const canPlayInline = isVideo && Boolean(videoSrc) && !videoFailed && !embedTarget
+  const showInlinePlayer = videoPlaying && canPlayInline
+  const useVideoPreview = !showInlinePlayer && isVideo && Boolean(videoSrc) && !videoFailed && (coverIsHeic || !cover || mediaFailed)
+  const showImage = !showInlinePlayer && Boolean(cover) && !coverIsHeic && !mediaFailed && !useVideoPreview
+  const showPlaceholder = !showInlinePlayer && !useVideoPreview && !showImage && (Boolean(cover) || isVideo)
   const duration = formatDuration(card?.duration)
   const stats = card?.stats || {}
   const views = typeof stats.views === 'number' && Number.isFinite(stats.views) && stats.views >= 0 ? stats.views : null
@@ -113,6 +116,7 @@ export function RivalTimelineRow(props) {
     setVideoFailed(false)
     setVideoLoaded(false)
     setMediaFailed(false)
+    setVideoPlaying(false)
   }, [cover, videoSrc])
 
   useEffect(() => {
@@ -155,17 +159,17 @@ export function RivalTimelineRow(props) {
       />
     )
     : null
-  const hasMediaBlock = useVideoPreview || showImage || showPlaceholder || (embedTarget?.kind === 'player' && mountEmbed)
+  const hasMediaBlock = showInlinePlayer || useVideoPreview || showImage || showPlaceholder || (embedTarget?.kind === 'player' && mountEmbed)
 
   const stop = (event) => {
     event.preventDefault()
     event.stopPropagation()
   }
   const openDetail = (event) => {
-    // A click that lands on the official embed belongs to the platform player,
-    // not to「作品详情」: the iframe swallows real clicks, and this guard also
-    // covers clicks synthesized on the iframe element itself (#3542).
-    if (event?.target?.closest?.('.omnimux-rival-timeline-embed')) return
+    // A click that lands on the official embed or active inline player belongs
+    // to playback, not to「作品详情」: the iframe swallows real clicks, and this
+    // guard covers clicks synthesized on the iframe or active <video> (#3542, #855).
+    if (event?.target?.closest?.('.omnimux-rival-timeline-embed, .omnimux-rival-timeline-video.is-playing')) return
     if (typeof onDetail === 'function') onDetail(card)
   }
 
@@ -232,7 +236,23 @@ export function RivalTimelineRow(props) {
         ) : null}
 
         {hasMediaBlock ? (
-          <div className={`omnimux-rival-timeline-media${isVideo ? ' is-video' : ''}${showPlaceholder ? ' is-placeholder' : ''}`}>
+          <div className={`omnimux-rival-timeline-media${isVideo ? ' is-video' : ''}${showPlaceholder ? ' is-placeholder' : ''}${showInlinePlayer ? ' is-playing' : ''}`}>
+            {showInlinePlayer ? (
+              <video
+                className="omnimux-rival-timeline-video is-playing"
+                src={videoSrc}
+                poster={cover && !coverIsHeic && !mediaFailed ? cover : undefined}
+                controls
+                autoPlay
+                playsInline
+                preload="auto"
+                onClick={(event) => event.stopPropagation()}
+                onError={() => {
+                  setVideoFailed(true)
+                  setVideoPlaying(false)
+                }}
+              />
+            ) : null}
             {useVideoPreview ? (
               <video
                 className="omnimux-rival-timeline-video"
@@ -267,7 +287,7 @@ export function RivalTimelineRow(props) {
                 <span>{t(isVideo ? 'rivalFeed.card.videoFallback' : 'rivalFeed.card.mediaFallback')}</span>
               </span>
             ) : null}
-            {isVideo ? (
+            {isVideo && !showInlinePlayer ? (
               <IconButton
                 variant="ghost"
                 size="xs"
@@ -277,13 +297,17 @@ export function RivalTimelineRow(props) {
                 onClick={(event) => {
                   event.preventDefault()
                   event.stopPropagation()
+                  if (canPlayInline) {
+                    setVideoPlaying(true)
+                    return
+                  }
                   openDetail()
                 }}
               >
                 {ICON_PLAY}
               </IconButton>
             ) : null}
-            {isVideo && duration ? <span className="omnimux-rival-timeline-duration">{duration}</span> : null}
+            {isVideo && duration && !showInlinePlayer ? <span className="omnimux-rival-timeline-duration">{duration}</span> : null}
             {embedTarget?.kind === 'player' ? embedNode : null}
           </div>
         ) : null}

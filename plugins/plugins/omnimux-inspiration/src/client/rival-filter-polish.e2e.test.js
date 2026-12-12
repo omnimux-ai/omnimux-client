@@ -406,3 +406,86 @@ test('时间线靠左对齐且 hover 不再改变条目背景 (#3565)', () => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+/**
+ * #855：X 帖子原生无框行在暗/亮双主题与窄屏下透明融入宿主背景、无蓝色容器框且行内视频播放器不溢出。
+ */
+test('X 原生时间线行无蓝色背景框且行内播放容器不溢出 (#855)', () => {
+  if (!HAS_CHROME) return
+  const dir = mkdtempSync(join(tmpdir(), 'e2e-x-native-row-'))
+  try {
+    const css = RIVAL_CSS.replace(/<\/style/gi, '<\\/style')
+    const page = join(dir, 'index.html')
+    writeFileSync(page, `<!DOCTYPE html><html><head><meta charset="utf-8"><title>pending</title>
+<style>
+  :root {
+    --dsw-alias-bg-base: #151517; --dsw-alias-bg-elevated: #232326;
+    --dsw-alias-bg-layer-1: #1e1e21; --dsw-alias-bg-layer-2: #2c2c2e;
+    --dsw-alias-label-primary: #f5f5f7; --dsw-alias-label-secondary: #b4b6bc;
+    --dsw-alias-label-tertiary: #8e929b; --dsw-alias-border-l1: rgba(255,255,255,0.09);
+    --dsw-specific-media-ink: #111113;
+  }
+  html[data-theme="light"] { ${TOKENS} }
+  :where(#content, #content *) { box-sizing: content-box; }
+  body { background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-family: sans-serif; margin: 0; padding: 0; }
+  #content { box-sizing: border-box; width: 420px; padding: 12px; }
+</style>
+<style>${css}</style></head><body>
+<div id="content" class="omnimux-rival-content">
+  <div class="omnimux-rival-timeline" id="timeline">
+    <article class="omnimux-rival-timeline-item is-x" id="x-row">
+      <div class="omnimux-rival-timeline-avatar"><span>V</span></div>
+      <div class="omnimux-rival-timeline-main" id="x-main">
+        <header class="omnimux-rival-timeline-head"><span class="omnimux-rival-timeline-author">ViralOps</span></header>
+        <p class="omnimux-rival-timeline-body">Native X row body</p>
+        <div class="omnimux-rival-timeline-media is-video is-playing" id="x-media">
+          <video class="omnimux-rival-timeline-video is-playing" id="x-video" controls></video>
+        </div>
+      </div>
+    </article>
+  </div>
+</div>
+<script>
+  (function () {
+    function read(theme) {
+      document.documentElement.setAttribute('data-theme', theme)
+      var row = document.getElementById('x-row')
+      var main = document.getElementById('x-main')
+      var media = document.getElementById('x-media')
+      var video = document.getElementById('x-video')
+      var rs = getComputedStyle(row)
+      var ms = getComputedStyle(main)
+      return {
+        rowBg: rs.backgroundColor,
+        mainBg: ms.backgroundColor,
+        mainBorderTop: ms.borderTopWidth,
+        mediaWidth: Math.round(media.getBoundingClientRect().width),
+        videoWidth: Math.round(video.getBoundingClientRect().width),
+        mainWidth: Math.round(main.getBoundingClientRect().width),
+        iframeCount: row.querySelectorAll('iframe').length,
+      }
+    }
+    document.title = 'RESULT:' + JSON.stringify({ dark: read('dark'), light: read('light') })
+  })()
+</script></body></html>`)
+    const out = spawnSync(CHROME_PATH, [
+      '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+      '--window-size=480,800', '--virtual-time-budget=3000', '--dump-dom', `file://${page}`,
+    ], { encoding: 'utf8', timeout: 120_000 })
+    const stdout = out.stdout || ''
+    const match = /<title>RESULT:(.*?)<\/title>/s.exec(stdout)
+    assert.ok(match, `页面未回传测量结果: ${stdout.slice(0, 400)}`)
+    const res = JSON.parse(match[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>'))
+    for (const [theme, entry] of [['dark', res.dark], ['light', res.light]]) {
+      assert.equal(entry.rowBg, 'rgba(0, 0, 0, 0)', `${theme} 主题下 X 行背景必须透明无蓝底`)
+      assert.equal(entry.mainBg, 'rgba(0, 0, 0, 0)', `${theme} 主题下内容列必须透明无容器底色`)
+      assert.equal(entry.mainBorderTop, '0px', `${theme} 主题下内容列无额外框线`)
+      assert.equal(entry.iframeCount, 0, `${theme} 主题下不得挂载 X 官方 iframe`)
+      assert.ok(entry.videoWidth <= entry.mainWidth && entry.mediaWidth <= entry.mainWidth,
+        `${theme} 窄屏下行内播放器不得溢出 (${JSON.stringify(entry)})`)
+      assert.ok(entry.videoWidth > 200, `${theme} 窄屏下行内播放器宽度不得塌缩`)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
