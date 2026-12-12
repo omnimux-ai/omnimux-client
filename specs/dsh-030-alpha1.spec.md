@@ -161,9 +161,9 @@ Reject missing bundles, wrong release hashes, duplicate host modules, inactive r
 
 - 输入范围：桌面宽度 800 与 1280，原生侧栏为普通列、折叠抽屉或展开抽屉，设置插槽可能位于导航对话框或嵌套的业务对话框。
 - 性质：从固定栏打开原生菜单时以当前可见的按钮为焦点返回目标。导航抽屉内的设置入口可转发，其他对话框里的同名按钮不能接收转发。
-- 属性用例：`plugins/plugins/omnimux/src/client/nav-rail.test.js`、`app/dsh-desktop-next/tests/official-rail.spec.ts`
+- 属性用例：`plugins/plugins/omnimux/src/client/nav-rail.test.js`
 - 撤回后失败：三种设置插槽都被导航抽屉的 dialog 角色排除，两个原生菜单缺少固定栏焦点目标。升级前和初版候选在 800×580 折叠抽屉下均无法直接打开这两个菜单。
-- 恢复后通过：三种设置插槽保留正确的触发目标，原生菜单能重新查找已替换的固定栏按钮，未挂载固定栏时退回原生触发器。
+- 恢复后通过：三种设置插槽保留正确的触发目标，原生菜单能重新查找已替换的固定栏按钮，未挂载固定栏时退回原生触发器。另由 `app/dsh-desktop-next/tests/official-rail.spec.ts` 验证两个安装产物对焦点目标的查找。隔离桌面在两种主题下直接打开更多菜单，按 Esc 后焦点回到固定栏，按回车重新打开。
 
 ### 账号菜单未读取产品登录状态
 
@@ -187,7 +187,7 @@ Reject missing bundles, wrong release hashes, duplicate host modules, inactive r
 - 性质：背景来自宿主已定义的浮层语义色，随主题更新。
 - 属性用例：`plugins/plugins/omnimux-market/src/client/market-surface-theme.e2e.test.js`
 - 撤回后失败：五处使用未定义的背景变量，退回固定深色。旧版和初版候选的浅色安装弹窗标题对比度均为 1.09∶1。
-- 恢复后通过：五处使用与原生弹窗相同的背景变量，亮暗主题的渲染检查通过。
+- 恢复后通过：五处使用与原生弹窗相同的背景变量，亮暗主题的渲染检查通过。隔离桌面在常规和最小窗口中读到的背景分别跟随浅色和深色主题，输入框及关闭按钮中心均可点击。
 
 ## 旧标准变更
 
