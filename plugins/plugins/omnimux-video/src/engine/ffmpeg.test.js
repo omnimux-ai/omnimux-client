@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createVideoProcessApi } from '../index.js'
@@ -275,6 +275,44 @@ test('createVideoProcessApi hot-reloads via Hub ffmpegResolver seam and live env
     assert.match(formatInstallHint('win32'), /winget install Gyan\.FFmpeg/)
     assert.match(formatInstallHint('darwin'), /brew install ffmpeg/)
   } finally {
+    dispose()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('createVideoProcessApi standalone mode fails closed when live env transitions from valid to malformed', async () => {
+  if (process.platform === 'win32') return
+  const dir = await mkdtemp(join(tmpdir(), 'omnimux-video-env-failclosed-'))
+  const fakeFfmpeg = join(dir, 'ffmpeg')
+  const fakeFfprobe = join(dir, 'ffprobe')
+  await writeFile(fakeFfmpeg, '#!/bin/sh\necho "ffmpeg version n7.1.1"\n')
+  await writeFile(fakeFfprobe, '#!/bin/sh\necho "ffprobe version n7.1.1"\n')
+  await chmod(fakeFfmpeg, 0o755)
+  await chmod(fakeFfprobe, 0o755)
+
+  const prevEnv = process.env.OMNIMUX_FFMPEG_PATH
+  const prevForce = process.env.FFMPEG_PATH
+  process.env.OMNIMUX_FFMPEG_PATH = dir
+  const config = parseVideoConfig({})
+  const { processApi, dispose } = createVideoProcessApi(config)
+  try {
+    // First call resolves the valid dir-based binaries -> reaches capability dispatch (not ffmpeg-missing)
+    await assert.rejects(
+      () => processApi.execute({ capability: 'unknown_cap', input: {}, dest: join(dir, 'out.json') }),
+      (err) => err instanceof VideoError && err.code !== 'ffmpeg-missing',
+    )
+
+    // Subsequent malformed env override MUST clear stale bin and fail closed with ffmpeg-missing
+    process.env.OMNIMUX_FFMPEG_PATH = '""'
+    await assert.rejects(
+      () => processApi.execute({ capability: 'unknown_cap', input: {}, dest: join(dir, 'out.json') }),
+      (err) => err instanceof VideoError && err.code === 'ffmpeg-missing',
+    )
+  } finally {
+    if (prevEnv === undefined) delete process.env.OMNIMUX_FFMPEG_PATH
+    else process.env.OMNIMUX_FFMPEG_PATH = prevEnv
+    if (prevForce === undefined) delete process.env.FFMPEG_PATH
+    else process.env.FFMPEG_PATH = prevForce
     dispose()
     await rm(dir, { recursive: true, force: true })
   }

@@ -191,14 +191,14 @@ export function createVideoProcessApi(videoConfig, options = {}) {
         if (!bin || bin.missing || lastConfiguredPath !== currentConfiguredPath) {
           if (!probeInFlight || lastConfiguredPath !== currentConfiguredPath) {
             const targetPath = currentConfiguredPath
-            const currentProbe = invalidHigher
+            const currentProbe = (invalidHigher
               ? Promise.resolve({ ffmpeg: '', ffprobe: '', version: null, missing: true })
               : resolveBinAsync({
                 ...videoConfig.video,
                 ffmpegPath: targetPath,
                 procs,
                 signal: unloadController.signal,
-              })
+              }))
               .then((next) => {
                 if (!disposed && !unloadController.signal.aborted) {
                   bin = next

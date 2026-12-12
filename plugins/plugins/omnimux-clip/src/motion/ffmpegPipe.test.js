@@ -178,12 +178,13 @@ describe('ffmpegPipe', () => {
         const ok = cmd === scoopFfmpeg || cmd === scoopFfprobe
         return {
           child: { kill() {} },
-          done: Promise.resolve({ code: ok ? 0 : 1, stdout: ok ? 'ffmpeg version 8.1.2' : '', stderr: '' }),
+          done: Promise.resolve({ code: ok ? 0 : 1, stdout: ok ? 'ffmpeg version n8.1.2' : '', stderr: '' }),
         }
       },
     })
     assert.equal(winFallback.missing, false)
     assert.equal(winFallback.ffmpeg, scoopFfmpeg)
+    assert.equal(winFallback.version, '8.1.2')
     assert.match(winFallback.installHint, /winget install Gyan\.FFmpeg/)
   })
 })

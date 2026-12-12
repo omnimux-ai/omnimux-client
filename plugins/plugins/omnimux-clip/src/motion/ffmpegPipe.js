@@ -198,7 +198,8 @@ function truncateTail(text, max = MAX_STDERR_TAIL) {
 }
 
 function parseVersion(stdout) {
-  const match = /version\s+(\d+\.\d+(?:\.\d+)?)/.exec(String(stdout ?? ''))
+  const match = /(?:ffmpeg|ffprobe)\s+version\s+n?(\d+\.\d+(?:\.\d+)?)/i.exec(String(stdout ?? ''))
+    || /version\s+n?(\d+\.\d+(?:\.\d+)?)/i.exec(String(stdout ?? ''))
   return match ? match[1] : null
 }
 
