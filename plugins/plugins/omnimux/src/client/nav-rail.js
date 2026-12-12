@@ -878,26 +878,30 @@ export function setSecondarySidebarCollapsed(doc, collapsed, options = {}) {
 }
 
 const HOME_EXIT_TRANSITION_MS = 400
-const homeExitTransitionUntil = new WeakMap()
-const homeExitTimers = new WeakMap()
+const homeExitTransitions = new WeakMap()
 const homeExitSyncHandlers = new WeakMap()
 
-function clearHomeExitTimer(doc) {
-  if (!doc || typeof doc !== 'object') return
-  const timer = homeExitTimers.get(doc)
-  if (timer !== undefined) {
-    clearTimeout(timer)
-    homeExitTimers.delete(doc)
-  }
+function clearHomeExitTransition(doc) {
+  const transition = homeExitTransitions.get(doc)
+  if (!transition) return
+  homeExitTransitions.delete(doc)
+  if (transition.timer !== undefined) clearTimeout(transition.timer)
 }
 
-function markHomeExitTransition(doc) {
-  if (!doc || typeof doc !== 'object') return
-  clearHomeExitTimer(doc)
-  homeExitTransitionUntil.set(doc, Date.now() + HOME_EXIT_TRANSITION_MS)
-  const timer = setTimeout(() => {
-    if (homeExitTimers.get(doc) === timer) homeExitTimers.delete(doc)
-    homeExitTransitionUntil.delete(doc)
+function beginHomeExitTransition(doc) {
+  clearHomeExitTransition(doc)
+  // Synchronous native handlers can re-enter rail sync before Home finishes.
+  const transition = { until: null, timer: undefined }
+  homeExitTransitions.set(doc, transition)
+  return transition
+}
+
+function armHomeExitTransition(doc, transition) {
+  if (homeExitTransitions.get(doc) !== transition) return
+  transition.until = Date.now() + HOME_EXIT_TRANSITION_MS
+  transition.timer = setTimeout(() => {
+    if (homeExitTransitions.get(doc) !== transition) return
+    homeExitTransitions.delete(doc)
     const onExpire = homeExitSyncHandlers.get(doc)
     if (typeof onExpire === 'function') {
       try {
@@ -907,25 +911,14 @@ function markHomeExitTransition(doc) {
       }
     }
   }, HOME_EXIT_TRANSITION_MS + 20)
-  timer?.unref?.()
-  homeExitTimers.set(doc, timer)
-}
-
-function clearHomeExitTransition(doc) {
-  if (doc && typeof doc === 'object') {
-    clearHomeExitTimer(doc)
-    homeExitTransitionUntil.delete(doc)
-  }
+  transition.timer?.unref?.()
 }
 
 function isHomeExitTransitionActive(doc) {
-  if (!doc || typeof doc !== 'object') return false
-  const until = homeExitTransitionUntil.get(doc) || 0
-  if (until > Date.now()) return true
-  if (until) {
-    clearHomeExitTimer(doc)
-    homeExitTransitionUntil.delete(doc)
-  }
+  const transition = homeExitTransitions.get(doc)
+  if (!transition) return false
+  if (transition.until === null || transition.until > Date.now()) return true
+  clearHomeExitTransition(doc)
   return false
 }
 
@@ -962,23 +955,27 @@ export function activateHomeView(doc = resolveDoc()) {
 
   const currentState = computeCurrentNavRailState(doc)
   const leavingFullscreen = currentState.view === 'business' || isHostRightSidebarFullscreen(doc)
+  const transition = leavingFullscreen ? beginHomeExitTransition(doc) : null
   let exitedFullscreen = false
-  if (leavingFullscreen) {
-    markHomeExitTransition(doc)
-    try {
-      const convResult = ensureConversationVisible(doc, win?.__omnimuxWorkbench, {
-        sessionId: currentSessionId(),
-        forceCloseRightSidebar: true,
-      })
-      exitedFullscreen = Boolean(convResult?.hostFullscreenExited || convResult?.rightSidebarCollapsed)
-    } catch (error) {
-      console.debug('[omnimux-nav-rail] ensureConversationVisible on Home click failed', error)
+  try {
+    if (transition) {
+      try {
+        const convResult = ensureConversationVisible(doc, win?.__omnimuxWorkbench, {
+          sessionId: currentSessionId(),
+          forceCloseRightSidebar: true,
+        })
+        exitedFullscreen = Boolean(convResult?.hostFullscreenExited || convResult?.rightSidebarCollapsed)
+      } catch (error) {
+        console.debug('[omnimux-nav-rail] ensureConversationVisible on Home click failed', error)
+      }
     }
-  }
 
-  const expandedSidebar = setSecondarySidebarCollapsed(doc, false, { source: 'home' })
-  requestRailActivationSync()
-  return { closedGlobalPanel, releasedStage, exitedFullscreen, expandedSidebar }
+    const expandedSidebar = setSecondarySidebarCollapsed(doc, false, { source: 'home' })
+    requestRailActivationSync()
+    return { closedGlobalPanel, releasedStage, exitedFullscreen, expandedSidebar }
+  } finally {
+    if (transition) armHomeExitTransition(doc, transition)
+  }
 }
 
 function findDirectSettingsTrigger(doc) {

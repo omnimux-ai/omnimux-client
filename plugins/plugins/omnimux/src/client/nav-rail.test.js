@@ -172,6 +172,69 @@ function setupDom({
   return { win, doc, frame, toggleBtn }
 }
 
+function setupDeferredHomeHandoff(t) {
+  const { doc, win, frame, toggleBtn } = setupDom({ collapsed: true })
+  const nativeToggle = toggleBtn.cloneNode(true)
+  const sidebarRequests = []
+  const pendingSidebarCommits = []
+  toggleBtn.replaceWith(nativeToggle)
+  nativeToggle.addEventListener('click', () => {
+    const collapsed = !frame.hasAttribute('data-sidebar-collapsed')
+    sidebarRequests.push(collapsed)
+    pendingSidebarCommits.push(collapsed)
+    // Advance the clock during the native toggle without running pending callbacks.
+    if (sidebarRequests.length === 1) t.mock.timers.setTime(Date.now() + 440)
+  })
+
+  const rightPanel = doc.getElementById('official-right-panel')
+  const conversation = doc.querySelector('[data-slot="conversation"]')
+  const session = doc.getElementById('session-1')
+  rightPanel.dataset.sidebarRightPanel = 'fullscreen'
+  rightPanel.dataset.sidebarRightOpen = 'true'
+  conversation.getBoundingClientRect = () => new win.DOMRect(0, 0, 0, 800)
+  session.setAttribute('aria-selected', 'false')
+
+  const exitButton = doc.createElement('button')
+  exitButton.type = 'button'
+  exitButton.dataset.sidebarRightMode = 'push'
+  let exitRequests = 0
+  exitButton.addEventListener('click', () => { exitRequests++ })
+  rightPanel.appendChild(exitButton)
+  const active = { id: 'omnimux-market:plaza', kind: 'omnimux-market:plaza' }
+  const sidebarRight = { isExpanded: () => true, active: () => active }
+  bindWorkbenchDeps({ sidebarRight })
+  win.__omnimuxWorkbench = { getSnapshot: () => ({ sessionId: 'session-1' }) }
+  const disposeActivation = installSidebarActivation({ document: doc, deps: { sidebarRight }, notify: () => {} })
+  const disposeTopbar = installSidebarToggleTopbar(doc)
+  const disposeRail = installNavRail(doc)
+
+  return {
+    root: doc.documentElement,
+    frame,
+    home: doc.querySelector('[data-omnimux-rail-item="home"]'),
+    sidebarRequests,
+    get exitRequests() { return exitRequests },
+    commitSidebarToggle() {
+      const collapsed = pendingSidebarCommits.shift()
+      assert.equal(typeof collapsed, 'boolean', 'a native sidebar toggle must be pending')
+      frame.toggleAttribute('data-sidebar-collapsed', collapsed)
+      nativeToggle.setAttribute('aria-label', collapsed ? '展开侧边栏' : '收起侧边栏')
+      notifyWorkbenchChange()
+    },
+    commitRightExit() {
+      rightPanel.dataset.sidebarRightPanel = 'push'
+      conversation.getBoundingClientRect = () => new win.DOMRect(316, 0, 520, 800)
+      session.setAttribute('aria-selected', 'true')
+      notifyWorkbenchChange()
+    },
+    dispose() {
+      disposeRail()
+      disposeTopbar()
+      disposeActivation()
+    },
+  }
+}
+
 describe('nav-rail 固定左侧导航轨', () => {
   it('按 D2/D3 顺序渲染上区 6 项与下区 3 项，无中点与 Emoji 且暴露完整无障碍标签', () => {
     const { doc } = setupDom()
@@ -1407,6 +1470,62 @@ describe('nav-rail 固定左侧导航轨', () => {
         resetNavFixture()
       }
     }), { seed: 1511, numRuns: 8, examples: [[12, 12, 1], [4, 12, 2], [12, 4, 1]] })
+  })
+
+  it('keeps one optimistic sidebar toggle when the clock jumps during fullscreen exit', async (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000 })
+    const fixture = setupDeferredHomeHandoff(t)
+    const { root, frame, home, sidebarRequests, commitRightExit, commitSidebarToggle } = fixture
+    try {
+      assert.equal(root.getAttribute(NAV_RAIL_VIEW_ATTR), 'business')
+
+      home.click()
+      assert.equal(fixture.exitRequests, 1)
+      assert.equal(frame.hasAttribute('data-sidebar-collapsed'), true)
+      assert.deepEqual(sidebarRequests, [false])
+
+      commitRightExit()
+      notifyWorkbenchChange()
+      assert.equal(root.getAttribute(NAV_RAIL_VIEW_ATTR), 'home')
+      assert.deepEqual(sidebarRequests, [false])
+
+      commitSidebarToggle()
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(frame.hasAttribute('data-sidebar-collapsed'), false)
+      assert.equal(root.hasAttribute('data-omnimux-left-collapsed'), false)
+      assert.deepEqual(sidebarRequests, [false])
+    } finally {
+      fixture.dispose()
+    }
+  })
+
+  it('recovers an unacknowledged fullscreen exit after the optimistic window elapses', async (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000 })
+    const fixture = setupDeferredHomeHandoff(t)
+    const { root, frame, home, sidebarRequests, commitSidebarToggle } = fixture
+    try {
+      assert.equal(root.getAttribute(NAV_RAIL_VIEW_ATTR), 'business')
+
+      home.click()
+      assert.equal(fixture.exitRequests, 1)
+      commitSidebarToggle()
+      assert.deepEqual(sidebarRequests, [false])
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(frame.hasAttribute('data-sidebar-collapsed'), false)
+      assert.equal(root.hasAttribute('data-omnimux-left-collapsed'), false)
+      t.mock.timers.tick(399)
+      assert.deepEqual(sidebarRequests, [false])
+
+      t.mock.timers.tick(41)
+      assert.deepEqual(sidebarRequests, [false, true])
+      commitSidebarToggle()
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(root.getAttribute(NAV_RAIL_VIEW_ATTR), 'business')
+      assert.equal(frame.hasAttribute('data-sidebar-collapsed'), true)
+      assert.equal(root.hasAttribute('data-omnimux-left-collapsed'), true)
+    } finally {
+      fixture.dispose()
+    }
   })
 
   it('menu and pinned entries open the selected business tab with GUI focus', () => {
