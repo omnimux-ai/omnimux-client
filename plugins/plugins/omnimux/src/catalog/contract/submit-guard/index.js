@@ -13,6 +13,7 @@ export {
   admitModel,
   admitDisposition,
   admitOperation,
+  findReadySameFamilyModels,
   inferUniqueOperation,
 } from './admission.js'
 export {

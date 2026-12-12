@@ -5,6 +5,7 @@
 
 import { mapLegacyOperation } from '../legacy-operation-map.js'
 import { isH3AutoDlLipSync, resolveH3LipSyncSlotAliases } from '../../../media/vendors/autodl-h3.js'
+import { findSnapshotModel, hasUsableGatewayGroups } from '../../cloud/view.js'
 import {
   adapterProfileCompatible,
   getAdapterProfile,
@@ -336,4 +337,82 @@ export function inferUniqueOperation(model, assets, ctx = {}) {
     modelId: model.id,
     candidates: accepting.map((o) => o.id),
   })
+}
+
+const MAX_SUGGESTED_FAMILY_MODELS = 5
+
+/**
+ * Find up to 5 alternative listed/ready model IDs in the exact same product family
+ * matching the requested output modality (and ranking exact-operation matches first).
+ * Never fabricates models and never crosses modalities or families.
+ *
+ * @param {{ all?: () => object[] }} index
+ * @param {{ id?: string, family?: string, operations?: object[], effectiveVideoOperations?: Record<string, object[]> }} model
+ * @param {{
+ *   operationId?: string,
+ *   outputType?: string,
+ *   profiles?: object,
+ *   dispositions?: object,
+ *   snapshot?: object | null,
+ *   gatewayMembership?: boolean,
+ *   seam?: string,
+ *   gateAllows?: Function,
+ * }} [opts]
+ * @returns {string[]}
+ */
+export function findReadySameFamilyModels(index, model, opts = {}) {
+  if (!index || typeof index.all !== 'function' || !model || typeof model.family !== 'string' || !model.family.trim()) {
+    return []
+  }
+  const family = model.family.trim().toLowerCase()
+  const dispositions = opts.dispositions ?? loadDispositions()
+  const profiles = opts.profiles ?? index.profiles
+  if (!profiles) return []
+
+  const modelOps = Array.isArray(model.operations) && model.operations.length > 0
+    ? model.operations
+    : Object.values(model.effectiveVideoOperations ?? {}).flat()
+  const requestedOpId = typeof opts.operationId === 'string' && opts.operationId.trim()
+    ? mapLegacyOperation(opts.operationId.trim())
+    : ''
+  const requestedOp = requestedOpId
+    ? modelOps.find((o) => o && (o.id === requestedOpId || (Array.isArray(o.aliases) && o.aliases.includes(requestedOpId))))
+    : undefined
+  const targetOutputType = opts.outputType || requestedOp?.output?.type || modelOps.find((o) => o?.output?.type)?.output?.type
+
+  /** @type {Array<{ id: string, exactOp: boolean }>} */
+  const matches = []
+  const seen = new Set()
+
+  for (const candidate of index.all()) {
+    if (!candidate || !candidate.id || candidate.id === model.id || seen.has(candidate.id)) continue
+    const candidateFamily = typeof candidate.family === 'string' ? candidate.family.trim().toLowerCase() : ''
+    if (candidateFamily !== family) continue
+    if (!admitDisposition(candidate.id, dispositions).ok) continue
+    if (opts.gatewayMembership !== false && opts.snapshot) {
+      const snap = findSnapshotModel(opts.snapshot, candidate.id)
+      if (!snap || !hasUsableGatewayGroups(snap)) continue
+    }
+    const listedOps = [
+      ...(Array.isArray(candidate.operations) ? candidate.operations : []),
+      ...Object.values(candidate.effectiveVideoOperations ?? {}).flat(),
+    ].filter((o) => o && o.listed)
+    const readyOps = listedOps.filter((o) => {
+      if (targetOutputType && o.output?.type !== targetOutputType) return false
+      return admitOperation({ ...candidate, operations: [o] }, o.id, profiles, {
+        requireListed: true,
+        gateAllows: opts.gateAllows,
+        seam: opts.seam,
+      }).ok
+    })
+    if (readyOps.length === 0) continue
+    seen.add(candidate.id)
+    matches.push({
+      id: candidate.id,
+      exactOp: Boolean(requestedOpId && readyOps.some((o) => o.id === requestedOpId)),
+    })
+  }
+
+  matches.sort((a, b) => Number(b.exactOp) - Number(a.exactOp) || a.id.localeCompare(b.id))
+  return matches.slice(0, MAX_SUGGESTED_FAMILY_MODELS).map((entry) => entry.id)
 }
