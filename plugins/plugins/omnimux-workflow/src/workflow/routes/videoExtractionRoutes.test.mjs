@@ -242,3 +242,36 @@ test('videoExtraction: ambiguous Hub failure may represent a denied business sta
   assert.equal(res.status, 502);
   assert.equal(res.body.error, 'extract-failed');
 });
+
+test('videoExtraction: a media path keeps its original query even with a social referrer', async (t) => {
+  for (const ext of ['mp4', 'MOV', 'webm', 'm4v']) {
+    const url = `https://cdn.example.com/asset.${ext}?source=https://www.tiktok.com/@creator/video/71234567890&clip=2`;
+    const downloads = [];
+    const h = harness(t, {
+      fetchSocial: async () => { throw Object.assign(new Error('denied'), { code: 'capability-disabled' }); },
+      fetcher: async (source) => {
+        downloads.push(String(source));
+        return createMockFetcher()(source);
+      },
+    });
+    const res = await h.request({ url });
+    assert.equal(res.status, 200);
+    assert.deepEqual(h.socialCalls, []);
+    assert.deepEqual(downloads, [url]);
+    assert.equal(res.body.data.platform, undefined);
+    assert.equal(readFileSync(res.body.videoPath, 'utf8'), 'fake mp4 video content');
+  }
+});
+
+test('videoExtraction: a media suffix in the post query does not skip the social permission check', async (t) => {
+  const url = 'https://www.tiktok.com/@creator/video/71234567890?preview=clip.mp4';
+  const downloads = [];
+  const h = harness(t, {
+    fetchSocial: async () => { throw Object.assign(new Error('denied'), { code: 'capability-disabled' }); },
+    fetcher: async (source) => { downloads.push(source); return new Response(null, { status: 404 }); },
+  });
+  const res = await h.request({ url });
+  assert.equal(res.status, 403);
+  assert.deepEqual(h.socialCalls, [{ platform: 'tiktok', capability: 'video', url }]);
+  assert.deepEqual(downloads, []);
+});

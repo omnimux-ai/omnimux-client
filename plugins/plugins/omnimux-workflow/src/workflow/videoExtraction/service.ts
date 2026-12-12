@@ -801,11 +801,13 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
 
     const targetUrl = input.url.trim();
     const parsedTarget = await assertSafeRemoteVideoUrl(targetUrl, { skipDns: true });
-    const detected = extractSocialVideoUrl(targetUrl);
+    // 先按路径判定媒体直链。来源和签名等查询参数仅用于下载，不参与帖子识别。
+    const directVideo = /\.(mp4|webm|mov|m4v)$/i.test(parsedTarget.pathname);
+    const detected = directVideo ? null : extractSocialVideoUrl(targetUrl);
     const platform = detected?.platform || 'tiktok';
     const isTikTokPhotoUrl = isTikTokHostname(parsedTarget.hostname) && /\/photo\/\d+/i.test(parsedTarget.pathname);
 
-    let extractedVideoUrl = '';
+    let extractedVideoUrl = directVideo ? targetUrl : '';
     let extractedImageUrls: string[] = [];
     let extractedAudioUrl = '';
     let audioTitle: string | undefined;
@@ -815,8 +817,7 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
     let duration: number | undefined;
 
     // 2. 社媒服务与工具共享 Hub 的能力门禁，媒体直链不需要解析。
-    const directVideo = /\.(mp4|webm|mov|m4v)$/i.test(parsedTarget.pathname);
-    const socialData = (directVideo && !detected ? undefined : deps.getSeam?.('socialData')) as {
+    const socialData = (directVideo ? undefined : deps.getSeam?.('socialData')) as {
       fetch?: (args: { platform: string; capability: string; url: string }) => Promise<{ data?: unknown }>;
     } | undefined;
 
@@ -932,12 +933,7 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
       }
     }
 
-    // 4. 若传入链接本身即为直链视频（如 .mp4 / .webm）
-    if (!extractedVideoUrl && extractedImageUrls.length === 0 && directVideo) {
-      extractedVideoUrl = targetUrl;
-    }
-
-    // 5. 若为图文轮播，分别下载图片与独立背景音频
+    // 4. 若为图文轮播，分别下载图片与独立背景音频
     if (extractedImageUrls.length > 0) {
       const imagesDir = join(deps.mediaDir, 'images');
       const settledImages = await mapWithConcurrency(
@@ -1004,7 +1000,7 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
       };
     }
 
-    // 6. 无法提取出任何有效视频或图文素材时阻断
+    // 5. 无法提取出任何有效视频或图文素材时阻断
     if (!extractedVideoUrl) {
       throw new VideoExtractionError(
         'no-video-found',
@@ -1013,7 +1009,7 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
       );
     }
 
-    // 7. 下载视频至工作区媒体目录（全链路 SSRF、重定向与体积校验）
+    // 6. 下载视频至工作区媒体目录（全链路 SSRF、重定向与体积校验）
     const videosDir = join(deps.mediaDir, 'videos');
     const savedFilename = await downloadVideoToDisk(extractedVideoUrl, videosDir, {
       fetcher,
@@ -1034,7 +1030,7 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
       title: title || (detected?.platformName ? `${detected.platformName} 视频` : '提取素材'),
       duration,
       coverUrl: safeCoverUrl,
-      platform,
+      platform: directVideo ? undefined : platform,
     };
   };
 }
