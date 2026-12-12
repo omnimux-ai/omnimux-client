@@ -4,6 +4,8 @@
 
 DSH Desktop 是一个薄的 Electron 宿主。它在 Electron main 进程中启动官方 DSH Host，Host 再通过 HTTP/WebSocket Web carrier 提供普通 Web UI；carrier 默认只监听回环地址，也可在用户明确确认风险后向局域网开放。Desktop 没有另造一条 renderer IPC 插件系统，也不把 Electron API 暴露给页面。
 
+项目草稿仍由 DSH 按会话写入 localStorage。产品主页面的 preload 每 1.5 秒最多合并发送一次可信输入通知，空闲时不轮询。主进程核对主窗口、顶层页面和当前文档标识后，请求 Electron 提前写入该会话分区的待存数据。通知不含输入内容。写盘是异步的，刚输入就强制终止进程时，最后一次修改仍可能丢失。
+
 ```mermaid
 flowchart LR
   User[用户] --> Native[Electron main / tray / window]

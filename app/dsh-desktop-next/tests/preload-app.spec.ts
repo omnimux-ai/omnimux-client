@@ -46,3 +46,31 @@ it('opens the shared picker channel only during user activation', async () => {
   await expect(filePicker.open(request)).resolves.toEqual(canceled)
   expect(electron.ipcRenderer.invoke).toHaveBeenCalledExactlyOnceWith(DESKTOP_FILE_PICKER_CHANNEL, request)
 })
+
+it('coalesces trusted edits into bounded storage flushes without sending user input', async () => {
+  vi.useFakeTimers()
+  try {
+    vi.stubGlobal('location', new URL('dsh-app://app/'))
+    await import('../src/preload-app.ts')
+    const listener = vi.mocked(window.addEventListener).mock.calls.find(([name]) => name === 'input')?.[1]
+    expect(typeof listener).toBe('function')
+    const edit = (isTrusted: boolean) => (listener as EventListener)({ isTrusted } as Event)
+    const [, boot] = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktopBoot')!
+    electron.ipcRenderer.invoke.mockResolvedValueOnce({ documentId: 'test-document' })
+    edit(true)
+    await (boot as { ready(): Promise<unknown> }).ready()
+    edit(false)
+    vi.advanceTimersByTime(3000)
+    const requests = () => electron.ipcRenderer.send.mock.calls.filter(([channel]) => channel === 'dsh-next:flush-storage')
+    expect(requests()).toHaveLength(0)
+    for (let i = 0; i < 30; i++) {
+      edit(true)
+      vi.advanceTimersByTime(100)
+    }
+    expect(requests()).toEqual(Array(2).fill(['dsh-next:flush-storage', 'test-document']))
+    vi.advanceTimersByTime(30_000)
+    expect(requests()).toHaveLength(2)
+  } finally {
+    vi.useRealTimers()
+  }
+})

@@ -137,6 +137,16 @@ Reject missing bundles, wrong release hashes, duplicate host modules, inactive r
 - 撤回后失败：原始关停顺序下三个固定断言失败，另一个断连用例捕获了迟到回调提前完成的竞态。合并适配器刷新后 Linux 恢复配置的进程仍缺少关停确认。在隔离 Host 把真实配置事务保持到关停请求后 5.9 秒，旧逻辑在约 5 秒时退出，未收到确认。
 - 恢复后通过：Host 入口和父进程套件共 56 项通过。相同事务时序的两次对照运行分别在约 7.2 秒、6.9 秒收到明确确认，保留恢复后立即关停的原测试步骤。
 
+### 高负载下强制退出后只恢复部分草稿
+
+- 输入范围：同一项目会话的连续键入、项目和 Bot 之间切换、按文档隔离的可信与合成输入、冷启动后首次打开原会话。真实 Electron 用本地模拟网关。
+- 性质：连续编辑每 1.5 秒至多请求一次写盘，空闲时停止，通知不携带输入内容。按会话 ID 分别核对输入、热切换、强制退出前、冷启动后尚未选中项目和选中项目后的全文。保留 SIGKILL 和原有恢复断言。
+- 属性用例：`app/dsh-desktop-next/tests/preload-app.spec.ts`
+- 固定用例：`app/dsh-desktop-next/e2e/support/bots-m1-flow.ts`
+- 撤回后失败：Linux Golden 曾只恢复 27 个字符中的 25 个。本机在输入和切换时将渲染器降速 4 倍后恢复正常，旧运行时在强制退出前能读回 27 个字符，重启后同一键为空，新断言在打开项目前失败。单测未能找到处理输入的监听器。
+- 恢复后通过：可信输入合并单测通过。相同降速、未在测试侧请求写盘的真实桌面流程在冷启动后读回 27 个字符，点开同一项目后全文一致。
+- 覆盖边界：[Electron 写盘请求](https://github.com/electron/electron/blob/v44.11.5/shell/browser/api/electron_api_session.cc#L699-L701)是异步操作。保留 [Chromium 的存储调度](https://github.com/chromium/chromium/blob/152.0.7977.169/components/services/storage/dom_storage/storage_area_impl.cc#L637-L664)，只由应用主页面在实际编辑时请求提前写盘。刚输入就杀进程或存储故障时，最后一批编辑仍可能丢失。
+
 ## 旧标准变更
 
 原先经 ToolSet 直接执行删除操作。新版由原生注册表校验参数。改用 tools.execute 验证缺省确认和字符串确认都返回错误，建群前管理工具不可见，建群后才可用。
