@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 import { installPromptFenceGenerate } from './promptFenceGenerate.ts'
-import { peekComposerPrefill, resetComposerPrefill } from '../media-viewer/composer-prefill.js'
+import { peekComposerPrefill, resetComposerPrefill } from '@omnimux/client-shared/composer-prefill'
 
 function page(lang = 'zh') {
   return new JSDOM(`<!DOCTYPE html><html lang="${lang}"><body>

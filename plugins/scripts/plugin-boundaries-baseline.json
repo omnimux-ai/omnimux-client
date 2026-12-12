@@ -28,15 +28,6 @@
       "../../../omnimux/src/client/shared/asset-hub-tabs/SharedTabIcons.jsx",
       "../../../omnimux/src/client/workbench/asset-hub-store.js"
     ],
-    "plugins/omnimux-assets/src/client/index.js": [
-      "../../../omnimux/src/client/workbench/geometry.js"
-    ],
-    "plugins/omnimux-assets/src/client/masonry.js": [
-      "../../../omnimux/src/client/components/library-flow/masonry-layout.js"
-    ],
-    "plugins/omnimux-inspiration/src/client/rival-masonry.js": [
-      "../../../omnimux/src/client/components/library-flow/masonry-layout.js"
-    ],
     "plugins/omnimux-inspiration/src/explore/BulkCreateAdsModal.jsx": [
       "../../../omnimux/src/client/components/SplitModalDialog.jsx",
       "../../../omnimux/src/client/session-guide/catalog.js"
@@ -116,20 +107,6 @@
     ],
     "plugins/omnimux-inspiration/src/explore/useComposerDocking.js": [
       "../../../omnimux/src/client/composer-compact.js"
-    ],
-    "plugins/omnimux-viewer/src/media-viewer/MediaViewerComposer.jsx": [
-      "../../../omnimux/src/client/media-viewer/composer-prefill.js",
-      "../../../omnimux/src/client/media-viewer/media-viewer-store.js"
-    ],
-    "plugins/omnimux-viewer/src/media-viewer/MediaViewerTab.jsx": [
-      "../../../omnimux/src/client/media-viewer/image-canvas-stage.js",
-      "../../../omnimux/src/client/media-viewer/media-viewer-store.js",
-      "../../../omnimux/src/client/media-viewer/styles.js",
-      "../../../omnimux/src/client/workbench/context.js",
-      "../../../omnimux/src/client/workbench/host-adapter.js"
-    ],
-    "plugins/omnimux-viewer/src/media-viewer/prefill-claim.js": [
-      "../../../omnimux/src/client/media-viewer/composer-prefill.js"
     ],
     "plugins/omnimux/src/client/session-guide/trending/recommendation-engine.js": [
       "../../../../../omnimux-inspiration/src/recommendation-engine.js"

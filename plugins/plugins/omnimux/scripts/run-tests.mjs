@@ -25,7 +25,6 @@ const EXCLUDED_GLOBS = [
   'src/catalog/contract/cli.test.js', // reads plugins/omnimux-apps builtin catalog
   'src/catalog/voices/normalize.test.js', // reads docs/assets/volcengine-voices.json
   'src/catalog/voices/preview.test.js', // reads docs/evidence/shared-official-voice-preview
-  'src/client/media-viewer/mv-thumbs-rail-scroll.test.js', // depends on omnimux-viewer
   'src/client/attachments/breakdown-priority.e2e.test.js', // depends on omnimux-viewer
   'src/media/media-generate-pipeline.e2e.test.js', // depends on omnimux-viewer
 ]

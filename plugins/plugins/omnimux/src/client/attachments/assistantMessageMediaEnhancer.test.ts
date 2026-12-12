@@ -18,7 +18,7 @@ import {
   DEFAULT_THUMB_MAX_RATIO,
   DEFAULT_THUMB_FALLBACK_RATIO,
 } from './assistantMessageMediaEnhancer.ts';
-import { getGlobalMediaViewerStore } from '../media-viewer/media-viewer-store.js';
+import { getGlobalMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
 
 test('assistantMessageMediaEnhancer: extractFilename extracts valid media filenames', () => {
   // Query param path

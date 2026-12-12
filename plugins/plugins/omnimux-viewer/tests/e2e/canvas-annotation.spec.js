@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { createMediaViewerStore } from '../../src/client/media-viewer/media-viewer-store.js';
-import { MEDIA_VIEWER_CSS } from '../../src/client/media-viewer/styles.js';
+import { createMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
+import { MEDIA_VIEWER_CSS } from '../../src/media-viewer/styles.js';
 
 test('e2e: canvas image annotations, consecutive numbering, and dual-channel model context protocol', () => {
   const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>');

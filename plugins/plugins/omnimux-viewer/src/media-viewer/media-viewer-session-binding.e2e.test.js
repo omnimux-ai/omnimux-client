@@ -7,7 +7,7 @@ import { JSDOM } from 'jsdom';
 import * as esbuild from 'esbuild';
 import React from 'react';
 import { renderToString } from 'react-dom/server';
-import { getGlobalMediaViewerStore } from '../../../omnimux/src/client/media-viewer/media-viewer-store.js';
+import { getGlobalMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
 import { bindWorkbenchDeps, resetWorkbenchHostAdapter } from '../../../omnimux/src/client/workbench/host-adapter.js';
 
 const dom = new JSDOM('<!DOCTYPE html><html><head></head><body></body></html>');

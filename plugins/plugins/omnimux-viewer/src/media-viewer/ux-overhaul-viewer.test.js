@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { normalizeVideoDuration, videoParameterOptions } from './MediaViewerComposerData.js';
-import { createMediaViewerStore } from '../../../omnimux/src/client/media-viewer/media-viewer-store.js';
+import { createMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (rel) => readFileSync(join(HERE, rel), 'utf8');

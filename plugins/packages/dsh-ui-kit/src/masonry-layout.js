@@ -1,5 +1,5 @@
 /**
- * 素材流与灵感库通用瀑布流分列计算纯函数 (Masonry Layout)
+ * 通用瀑布流分列计算纯函数 (Masonry Layout)
  *
  * 核心特性：
  * 1. 纯函数：零 DOM 依赖、零 window 依赖，Node 单测与浏览器均可无损运行；

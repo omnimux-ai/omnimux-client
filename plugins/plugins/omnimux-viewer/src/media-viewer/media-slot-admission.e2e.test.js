@@ -29,7 +29,7 @@ function extractRule(source, selector) {
 
 test('E2E: 素材入槽契约拦截的三入口与锁定样式契约', async () => {
   // 1. 锁定样式真实存在（组合规则锁定卡槽的视觉降级）
-  const stylesSource = await readFile(resolve(here, '../../../omnimux/src/client/media-viewer/styles.js'), 'utf8');
+  const stylesSource = await readFile(resolve(here, 'styles.js'), 'utf8');
   const lockedRule = extractRule(stylesSource, '.omx-slot-btn.is-locked {');
   assert.ok(lockedRule.includes('opacity') && lockedRule.includes('not-allowed'), '锁定卡槽必须降级显示并禁用指针语义');
 

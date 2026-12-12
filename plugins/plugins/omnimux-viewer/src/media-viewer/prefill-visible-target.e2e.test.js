@@ -15,7 +15,7 @@ import {
   peekComposerPrefill,
   resetComposerPrefill,
   subscribeComposerPrefill,
-} from '../../../omnimux/src/client/media-viewer/composer-prefill.js';
+} from '@omnimux/client-shared/composer-prefill';
 
 const here = dirname(fileURLToPath(import.meta.url));
 

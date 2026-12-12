@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { columnsForWidth } from './masonry-layout.js'
+import { columnsForWidth } from 'dsh-ui-kit/masonry-layout'
 
 /**
  * 响应式监听网格容器宽度并动态计算列数

@@ -32,9 +32,9 @@ test('证据哈希绑定单图模式源码，且源码中不再有 grid/subViewM
   const report = JSON.parse(readFileSync(join(evidenceDir, 'report.json'), 'utf8'));
   const files = {
     tab: join(here, 'MediaViewerTab.jsx'),
-    styles: join(here, '../../../omnimux/src/client/media-viewer/styles.js'),
-    store: join(here, '../../../omnimux/src/client/media-viewer/media-viewer-store.js'),
-    stage: join(here, '../../../omnimux/src/client/media-viewer/image-canvas-stage.js'),
+    styles: join(here, 'styles.js'),
+    store: join(here, '../../../packages/client-shared/src/media-viewer-store.js'),
+    stage: join(here, 'image-canvas-stage.js'),
   };
   for (const key of Object.keys(files)) {
     assert.equal(report.sources[key], createHash('sha256').update(readFileSync(files[key])).digest('hex'), `证据与 ${key} 源码不一致`);

@@ -4,8 +4,8 @@ import { JSDOM } from 'jsdom'
 import { installPromptFenceGenerate } from './promptFenceGenerate.ts'
 
 // Issue #2999：按钮所在插件与图像生成页所在插件各自打包 composer-prefill.js。
-// 这里用带 query 的导入得到一份独立模块实例，模拟查看器插件里的那份副本。
-const viewerCopy = await import('../media-viewer/composer-prefill.js?bundle=viewer-e2e')
+// 这里用带 query 的静态导入得到一份独立模块实例，模拟查看器插件里的那份副本。
+import * as viewerCopy from '../../../../../packages/client-shared/src/composer-prefill.js?bundle=viewer-e2e'
 
 function page() {
   return new JSDOM(`<!DOCTYPE html><html lang="zh"><body>

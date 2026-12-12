@@ -13,7 +13,7 @@ import { bucketOf, extOf, previewMimeOf, scanDir, scanFile, statStatus } from '.
 import { AssetsError, newRecordId } from './mappings.js'
 import { formatAssetUri, isAssetUri, parseAssetUri, toAssetUri } from './protocol.js'
 import { copyIntoVault, copyIntoVaultSync, isInsideDir, resolveVaultRelPath } from './ingest.js'
-import { clampUtf16Safe } from './client/format.js'
+import { clampUtf16Safe } from './utf16.js'
 import { atomicWriteFile, atomicWriteFileSync } from '../lib/host-kit.js'
 import {
   TEXT_FILE_MAX_BYTES,

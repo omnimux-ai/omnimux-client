@@ -7,8 +7,8 @@ import * as esbuild from 'esbuild';
 import React from 'react';
 import { renderToString } from 'react-dom/server';
 
-import { createMediaViewerStore } from '../../../omnimux/src/client/media-viewer/media-viewer-store.js';
-import { MEDIA_VIEWER_CSS } from '../../../omnimux/src/client/media-viewer/styles.js';
+import { createMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
+import { MEDIA_VIEWER_CSS } from './styles.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const tempOut = join(here, `.temp-visual-sync-${Date.now()}.mjs`);

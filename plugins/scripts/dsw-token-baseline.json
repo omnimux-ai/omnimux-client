@@ -53,16 +53,6 @@
         "bare": 0,
         "fallback": 2
       },
-      "src/client/media-viewer/styles.js": {
-        "count": 15,
-        "tokens": [
-          "--dsw-alias-bg-elevated",
-          "--dsw-alias-border-hover",
-          "--dsw-alias-danger"
-        ],
-        "bare": 5,
-        "fallback": 10
-      },
       "src/client/presets/styles.js": {
         "count": 3,
         "tokens": [
@@ -257,6 +247,16 @@
         ],
         "bare": 0,
         "fallback": 1
+      },
+      "src/media-viewer/styles.js": {
+        "count": 15,
+        "tokens": [
+          "--dsw-alias-bg-elevated",
+          "--dsw-alias-border-hover",
+          "--dsw-alias-danger"
+        ],
+        "bare": 5,
+        "fallback": 10
       }
     },
     "plugins/plugins/omnimux-workflow": {

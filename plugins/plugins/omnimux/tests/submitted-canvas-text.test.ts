@@ -4,7 +4,7 @@ import { JSDOM } from 'jsdom';
 import { File } from 'node:buffer';
 import assert from 'node:assert/strict';
 import { useCommentAttachment, getSubmittedCanvasText, subscribeSubmittedCanvasText } from '../src/client/attachments/useCommentAttachment.ts';
-import { getGlobalMediaViewerStore } from '../src/client/media-viewer/media-viewer-store.js';
+import { getGlobalMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
 
 const dom = new JSDOM('<div id="root"></div>');
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, File, IS_REACT_ACT_ENVIRONMENT: true });

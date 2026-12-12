@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { MediaConfigControls, useMediaGenerationConfig } from './MediaConfigControls.jsx';
 import { MediaSlotGroup, readDuration } from './MediaSlotGroup.jsx';
 import { ReferencePickerPopover } from './ReferencePickerPopover.jsx';
-import { peekComposerPrefill, subscribeComposerPrefill } from '../../../omnimux/src/client/media-viewer/composer-prefill.js';
+import { peekComposerPrefill, subscribeComposerPrefill } from '@omnimux/client-shared/composer-prefill';
 import { claimPrefillWhenVisible, isElementShown } from './prefill-claim.js';
 import { clampPromptTextareaHeight } from './prompt-textarea-height.js';
 import { estimateMediaPoints } from './media-cost.js';
@@ -26,7 +26,7 @@ import {
   sizeOf,
   visibleSlots,
 } from './media-slot.js';
-import { getGlobalMediaViewerStore } from '../../../omnimux/src/client/media-viewer/media-viewer-store.js';
+import { getGlobalMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
 
 export { makeBucketKey, cleanAnnotationPrefix, isAllowedReferenceUrl };
 

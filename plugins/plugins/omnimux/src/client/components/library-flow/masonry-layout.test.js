@@ -6,7 +6,7 @@ import {
   cardHeightOf,
   distributeColumns,
   columnsForWidth,
-} from './masonry-layout.js'
+} from 'dsh-ui-kit/masonry-layout'
 
 describe('library-flow / masonry-layout 算法与分列模型单测', () => {
   it('cardRatioOf: 精准推导不同 lane 与不同分辨率数据', () => {

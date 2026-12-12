@@ -7,7 +7,7 @@
  * waiting until it shows, the request is replaced or taken, or it unmounts.
  */
 
-import { peekComposerPrefill, takeComposerPrefill } from '../../../omnimux/src/client/media-viewer/composer-prefill.js';
+import { peekComposerPrefill, takeComposerPrefill } from '@omnimux/client-shared/composer-prefill';
 
 // A freshly opened tab normally shows within a few frames: check every frame
 // for about 1.5 s at 60 fps, then fall back to a slow check so a panel that

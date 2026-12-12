@@ -1,6 +1,6 @@
 // 媒体查看器 Tab 挂载：hub 拆分 Issue 2938。
-// Tab 组件与共享数据层仍在 hub（omnimux/src/client/media-viewer/ + workbench/），
-// 归属页注册改由本插件发起；betterSidebar/sessions/uiConversation/remote 全走 host seam。
+// 媒体查看器 Tab 挂载：hub 拆分 Issue 2938；跨束共享状态走 @omnimux/client-shared，
+// Tab 与画布实现归属本插件，工作台/会话协同走 window.__omnimuxWorkbench 与 host seam。
 import { createElement } from 'react'
 import { MediaViewerTab, MEDIA_VIEWER_TAB_ID } from './MediaViewerTab.jsx'
 

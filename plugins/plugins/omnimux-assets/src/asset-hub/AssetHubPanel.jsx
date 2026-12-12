@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useSyncExternalStore, useCallback, useMemo, useRef } from 'react'
 import { requestFilePicker } from 'dsh-ui-kit/native-file-picker'
-import { clampUtf16Safe } from '../client/format.js'
+import { clampUtf16Safe } from '../utf16.js'
 import { AssetHubHeader } from './AssetHubHeader.jsx'
 import { AssetHubToolbar } from './AssetHubToolbar.jsx'
 import { AssetHubGrid } from './AssetHubGrid.jsx'

@@ -111,6 +111,8 @@ importers:
         specifier: 2.9.0
         version: 2.9.0
 
+  plugins/packages/client-shared: {}
+
   plugins/packages/dsh-ui-kit:
     devDependencies:
       '@deepseek-ai/dsh-client-ui-primitives':
@@ -193,6 +195,9 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: 3.20.0-alpha.4
         version: 3.20.0-alpha.4
+      '@omnimux/client-shared':
+        specifier: file:../../packages/client-shared
+        version: link:../../packages/client-shared
       '@shikijs/langs':
         specifier: 4.4.3
         version: 4.4.3
@@ -949,6 +954,9 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: 3.20.0-alpha.4
         version: 3.20.0-alpha.4
+      '@omnimux/client-shared':
+        specifier: file:../../packages/client-shared
+        version: link:../../packages/client-shared
       '@types/node':
         specifier: ^24.0.0
         version: 24.19.2

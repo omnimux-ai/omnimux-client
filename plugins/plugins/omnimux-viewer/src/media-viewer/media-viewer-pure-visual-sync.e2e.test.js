@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { createMediaViewerStore } from '../../../omnimux/src/client/media-viewer/media-viewer-store.js';
+import { createMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -54,7 +54,7 @@ test('E2E: 图像生成大橱窗与队列双向纯视觉同步及无边框自适
   );
 
   // 4. 验证 styles.js 样式层绝对无边框与自适应比例契约
-  const stylesSource = await readFile(resolve(here, '../../../omnimux/src/client/media-viewer/styles.js'), 'utf8');
+  const stylesSource = await readFile(resolve(here, 'styles.js'), 'utf8');
   assert.ok(
     stylesSource.includes('.omx-media-slot') && stylesSource.includes('border: none !important'),
     '原位卡槽必须声明 border: none !important 彻底消除边框线'

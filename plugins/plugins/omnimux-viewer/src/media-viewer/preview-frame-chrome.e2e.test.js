@@ -82,7 +82,7 @@ async function buildRealViewerHtml(tmpDir) {
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { MediaViewerTab } from './plugins/omnimux-viewer/src/media-viewer/MediaViewerTab.jsx';
-import { getGlobalMediaViewerStore } from './plugins/omnimux/src/client/media-viewer/media-viewer-store.js';
+import { getGlobalMediaViewerStore } from './packages/client-shared/src/media-viewer-store.js';
 
 function makeRaster(w, h, bgA, bgB) {
   const c = document.createElement('canvas');
