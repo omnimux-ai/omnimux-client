@@ -52,3 +52,19 @@
 - 属性用例：`plugins/plugins/omnimux-social/src/engine/resident-session-pool.test.js`
 - 撤回后失败：撤回 `resident-session-pool.js` 锁内状态置位与所有权防护（使用修复前版本 `119b8f19`）运行 `node --test plugins/plugins/omnimux-social/src/engine/resident-session-pool.test.js`，用例 `prevents idle/LRU eviction race during slow acquisition and handles headless=false + needs_human_auth ownership cleanly` 在第 323 行断言失败（`lease.reused` 返回 `false`，预期 `true`）。
 - 恢复后通过：恢复完整修复并保持相同测试与输入，运行 `node --test plugins/plugins/omnimux-social/src/engine/resident-session-pool.test.js` 全部 6 项通过（exit 0）。
+
+### YouTube `/watch?v=` 直采详情页抑制关联推荐覆盖原视频元数据
+
+- 输入范围：包含 `ytInitialPlayerResponse.videoDetails`（主视频 `jNQXAC9IVRw`，标题 `Me at the zoo`、时长 `19s`、播放量 `350000000`）且同时携带 `ytInitialData` 侧边栏推荐 `lockupViewModel`（`contentId: 'unrelated999'`，标题 `15 Times Chat WARNED Streamers`、时长 `17:26`）的 YouTube `/watch?v=` 页面 HTML。
+- 性质：当已知目标视频 `wantedId` 时，仅按 `itemId === wantedId` 匹配条目（禁止回退到 `(parsed.items || [])[0]`），且优先以精确匹配的 `player.videoDetails` 作为主视频标题、简介、封面、时长与播放量权威来源。
+- 属性用例：`plugins/plugins/omnimux-social/src/analytics/transport-matrix.test.js`
+- 撤回后失败：在合入修复前版本（`ac49bc9c`）上运行 `node --test plugins/plugins/omnimux-social/src/analytics/transport-matrix.test.js`，用例 `keeps authoritative player.videoDetails over unrelated sidebar recommendations on YouTube /watch pages` 在第 449 行断言失败，返回关联推荐标题 `'15 Times Chat WARNED Streamers'`（预期 `'Me at the zoo'`）。
+- 恢复后通过：应用修复并保持完全相同的输入与测试运行上述命令，全部 9 项通过（exit 0）。
+
+### YouTube `/watch?v=` CDP 兄弟路径抑制关联推荐覆盖原视频元数据
+
+- 输入范围：包含 `dom.ytPlayer.videoDetails`（主视频 `jNQXAC9IVRw`，标题 `Me at the zoo`、时长 `19s`、播放量 `350000000`）与 `dom.ytData` 侧边栏推荐 `lockupViewModel`（`contentId: 'unrelated999'`，标题 `15 Times Chat WARNED Streamers`、时长 `17:26`）的 CDP 采集返回结果。
+- 性质：CDP 兄弟路径 `executePostWithCdp` 在 YouTube 平台同样禁止在已知 `wantedId` 时回退到 `(parsed.items || [])[0]`，并优先采用精确匹配的 `ytPlayer.videoDetails` 作为标题、简介、封面、时长与播放量权威来源。
+- 属性用例：`plugins/plugins/omnimux-social/src/analytics/target-collector.test.js`
+- 撤回后失败：在合入修复前版本（`ac49bc9c`）上运行 `node --test plugins/plugins/omnimux-social/src/analytics/target-collector.test.js`，用例 `keeps YouTube player.videoDetails authoritative over unrelated sidebar recommendations in CDP fallback path` 在第 807 行断言失败，返回 `'15 Times Chat WARNED Streamers'`（预期 `'Me at the zoo'`）。
+- 恢复后通过：应用修复并保持完全相同的输入与测试运行上述命令，全部 14 项通过（exit 0）。

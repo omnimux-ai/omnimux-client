@@ -1056,24 +1056,36 @@ export function createTargetDataCollector({
             : parser(responses))
           : { items: [], profileStats: null, profileInfo: null }
 
-        const wantedId = extractPostIdFromUrl(canonicalPlatform, safeUrl)
-        const matchedItem = (wantedId
-          ? (parsed.items || []).find((it) => String(it.itemId) === wantedId)
-          : null) || (parsed.items || [])[0] || null
-
         const ytPlayerDetails = dom?.ytPlayer?.videoDetails || null
-        const title = matchedItem?.title
-          || ytPlayerDetails?.title
+        const wantedId = extractPostIdFromUrl(canonicalPlatform, safeUrl)
+          || (canonicalPlatform === 'youtube' ? String(ytPlayerDetails?.videoId || '').trim() : '')
+        const matchedItem = wantedId
+          ? ((parsed.items || []).find((it) => String(it.itemId) === wantedId)
+            || (canonicalPlatform === 'youtube' ? null : ((parsed.items || [])[0] || null)))
+          : ((parsed.items || [])[0] || null)
+
+        const ytDetailsMatch = Boolean(
+          canonicalPlatform === 'youtube'
+          && ytPlayerDetails
+          && (!wantedId || !ytPlayerDetails.videoId || String(ytPlayerDetails.videoId) === wantedId),
+        )
+        const ytThumbs = ytPlayerDetails?.thumbnail?.thumbnails
+        const ytDetailThumb = ytDetailsMatch && Array.isArray(ytThumbs) && ytThumbs.length > 0
+          ? sanitizeSafeHttpUrl(ytThumbs[ytThumbs.length - 1]?.url)
+          : null
+        const title = (ytDetailsMatch ? ytPlayerDetails?.title : null)
+          || matchedItem?.title
           || dom?.ogTitle
           || dom?.title
           || ''
-        const text = matchedItem?.text
+        const text = (ytDetailsMatch ? ytPlayerDetails?.shortDescription : null)
+          || matchedItem?.text
           || dom?.tweetText
-          || ytPlayerDetails?.shortDescription
           || dom?.ogDesc
           || title
           || ''
-        const coverUrl = sanitizeSafeHttpUrl(matchedItem?.coverUrl)
+        const coverUrl = ytDetailThumb
+          || sanitizeSafeHttpUrl(matchedItem?.coverUrl)
           || sanitizeSafeHttpUrl(dom?.ogImage)
           || sanitizeSafeHttpUrl(dom?.videoPoster)
           || ''
@@ -1081,7 +1093,7 @@ export function createTargetDataCollector({
           || sanitizeSafeHttpUrl(dom?.ogVideo)
           || sanitizeSafeHttpUrl(dom?.videoSrc)
           || null
-        const isVideoPost = Boolean(videoUrl) || matchedItem?.mediaType === 'video'
+        const isVideoPost = Boolean(videoUrl) || matchedItem?.mediaType === 'video' || ytDetailsMatch
         const images = []
         if (!isVideoPost) {
           const seenImages = new Set()
@@ -1097,8 +1109,9 @@ export function createTargetDataCollector({
             }
           }
         }
-        const duration = matchedItem?.duration
-          ?? (ytPlayerDetails?.lengthSeconds ? parseHumanCount(ytPlayerDetails.lengthSeconds) : null)
+        const duration = (ytDetailsMatch && ytPlayerDetails?.lengthSeconds ? parseHumanCount(ytPlayerDetails.lengthSeconds) : null)
+          ?? matchedItem?.duration
+          ?? null
         const postedAt = matchedItem?.publishedAtMs ? new Date(matchedItem.publishedAtMs).toISOString() : null
         const type = isVideoPost
           ? 'video'
@@ -1128,12 +1141,14 @@ export function createTargetDataCollector({
             posted_at: postedAt,
             type,
             author: {
-              name: info.nickname || ytPlayerDetails?.author || dom?.authorName || '',
+              name: (ytDetailsMatch ? ytPlayerDetails?.author : null) || info.nickname || dom?.authorName || '',
               handle: info.handle || cleanHandleSegment(info.nickname || '') || '',
               avatar: sanitizeSafeHttpUrl(info.avatarUrl) || '',
             },
             stats: {
-              views: matchedItem?.viewCount ?? (ytPlayerDetails?.viewCount ? parseHumanCount(ytPlayerDetails.viewCount) : null),
+              views: (ytDetailsMatch && ytPlayerDetails?.viewCount ? parseHumanCount(ytPlayerDetails.viewCount) : null)
+                ?? matchedItem?.viewCount
+                ?? null,
               likes: matchedItem?.likeCount ?? null,
               comments: matchedItem?.commentCount ?? null,
               shares: matchedItem?.shareCount ?? null,
