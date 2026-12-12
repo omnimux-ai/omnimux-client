@@ -95,6 +95,8 @@ Update checks enforce `minSupportedVersion`, deterministic rollout bucketing (ha
 
 Transient transport errors during the first read of a Range-enabled download also use chunk retries. Update confirmation checks armed schedules across the Host and checks active work again after staging. The app prompts before proceeding if it finds a kind of work the user has yet to acknowledge. Installing an update and quitting normally each require their own decision. The HTTP admission lock drains accepted requests. Host timers can still run, and the confirmation explains the risk of interrupting their work.
 
+When the desktop requests shutdown, the Host queues DSH disposal behind pending configuration reloads and runs it inside the same exclusive transaction. If the parent disconnects while waiting, bounded disposal starts immediately. Updates still require both a clean exit and an explicit shutdown acknowledgement.
+
 Normal startup seeds the `omnimux` Profile. Dev uses `~/.omnimux-dev` and port `45120`; production uses `~/.omnimux` and port `44120`. Safe Mode selects disposable home and desktop-state directories and skips product seeding. Leaving Safe Mode restores normal Profile selection; the next normal launch removes the temporary environment.
 
 ## Maintainer reading
