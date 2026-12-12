@@ -2645,9 +2645,15 @@ export function openCoordinationDb({
       if (TERMINAL_WORK_STATUSES.has(work.status)) {
         return { paused: false, reason: 'work_terminal', pausedWorkIds: [], work: mapWork(work) }
       }
-      const targets = pauseChain
+      // A read failure or a sibling's chain pause cannot relax an existing
+      // delivery hold. The pause reason selects the only safe resume path.
+      const targets = (pauseChain
         ? stmt.listChainActiveWorks.all(work.root_work_id).filter(t => t.kind !== 'foreground' || t.work_id === workId)
-        : [work]
+        : [work]).filter(t => t.pause_reason === reason ||
+          !['native_claim_returned', 'room_delivery_unknown'].includes(t.pause_reason))
+      if (targets.length === 0) {
+        return { paused: false, reason: 'already_paused', pausedWorkIds: [], work: mapWork(work) }
+      }
       const ts = now()
       const pausedWorkIds = []
       const updateStmt = db.prepare(`

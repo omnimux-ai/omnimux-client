@@ -165,6 +165,15 @@ test('resume a returned delegation once, preserving its native identity across c
   agent.followup = message => { wakes.push(message); agent.status = 'running' }
   await h.scheduler.adoptLiveWork()
   assert.equal(db.getWork(work.workId).status, 'needs_verification')
+  agent.session.snapshotEvents = () => { throw new Error('Temporary session read failure') }
+  await h.scheduler.adoptLiveWork()
+  delete agent.session.snapshotEvents
+  assert.equal(db.getWork(work.workId).pauseReason, 'native_claim_returned')
+  const sibling = db.createWork({ botId: 'bot-qa', kind: 'task', parentWorkId: work.workId }).work
+  db.pauseWork(sibling.workId, { pauseChain: true, reason: 'idle_loop' })
+  assert.equal(db.getWork(work.workId).pauseReason, 'native_claim_returned')
+  assert.deepEqual(db.resumeWork(sibling.workId).resumedWorkIds, [sibling.workId])
+  assert.equal(db.getWork(work.workId).activeDeliveryKey, key)
   assert.equal(db.resumeWork(work.workId).resumed, false)
   assert.equal(db.resumeWork(work.workId, { resumeChain: false }).resumed, false)
   const other = { id: 'other' }
@@ -189,7 +198,7 @@ test('resume a returned delegation once, preserving its native identity across c
 })
 
 test('queued delegation preserves other inputs and can reconcile a later saved receipt without another wake', async t => {
-  for (const restart of [false, true]) {
+  for (const restart of [false, true, 'temporary-read-error']) {
     const root = mkdtempSync(join(tmpdir(), 'omx-mixed-delegation-'))
     t.after(() => rmSync(root, { recursive: true, force: true }))
     const h = createHandoffsFixture(root)
@@ -219,8 +228,13 @@ test('queued delegation preserves other inputs and can reconcile a later saved r
       { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'Saved result' }] } } },
       { type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } })
     if (restart) {
+      if (restart === 'temporary-read-error') {
+        agent.session.snapshotEvents = () => { throw new Error('Temporary session read failure') }
+      }
       await h.scheduler.adoptLiveWork()
+      delete agent.session.snapshotEvents
       assert.equal(db.getWork(work.workId).activeDeliveryKey, key)
+      assert.equal(db.getWork(work.workId).pauseReason, 'native_claim_returned')
     }
     const result = await h.handoffs.resumePausedWork(work.workId)
     assert.equal(result.work.status, 'done')
