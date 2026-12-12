@@ -18,6 +18,7 @@
     "src",
     "skills",
     "lib/client.js",
+    "lib/host-kit.js",
     "scripts/build-client.mjs",
     "locale",
     "cordis.patch.yml",

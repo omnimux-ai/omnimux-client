@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import * as esbuild from 'esbuild'
+import { writePluginHostKitBundle } from '../../../packages/host-kit/scripts/bundle.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const { values } = parseArgs({
@@ -50,6 +51,8 @@ const coreFile = join(destination, 'lib', 'generation-core.js')
 mkdirSync(dirname(coreFile), { recursive: true })
 writeFileSync(coreFile, coreCode)
 console.log(`wrote ${coreFile} (${Buffer.byteLength(coreCode, 'utf8')} bytes)`)
+
+await writePluginHostKitBundle(destination, { fallbackEsbuild: esbuild })
 
 const result = await esbuild.build({
   absWorkingDir: root,

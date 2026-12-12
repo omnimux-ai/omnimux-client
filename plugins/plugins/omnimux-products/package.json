@@ -16,6 +16,7 @@
   },
   "files": [
     "src",
+    "lib/host-kit.js",
     "skills",
     "locale",
     "cordis.patch.yml",
@@ -24,6 +25,7 @@
     "NOTICE"
   ],
   "scripts": {
+    "build": "node ../../packages/host-kit/scripts/bundle.mjs .",
     "test": "node --test src/*.test.js src/client-form-subscreen.test.js src/client/*.test.js tests/e2e/*.spec.js",
     "prepublishOnly": "node ../../scripts/verify-publish-source.mjs ."
   },

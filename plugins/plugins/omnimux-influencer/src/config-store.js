@@ -1,5 +1,6 @@
-import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
+import { atomicWriteJsonSync } from '../lib/host-kit.js'
 import { ensureInfluencerDirs } from './paths.js'
 import { INFLUENCER_ROLES } from './domain/model-eligibility.js'
 
@@ -26,17 +27,6 @@ function emptyRoles() {
     roles[role] = { model: '', group: '' }
   }
   return roles
-}
-
-function atomicWriteJson(filePath, data) {
-  const tmp = `${filePath}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`
-  writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 })
-  try {
-    chmodSync(tmp, 0o600)
-  } catch (err) {
-    console.warn('omnimux-influencer: chmod temp file failed', err?.message)
-  }
-  renameSync(tmp, filePath)
 }
 
 export function createConfigStore(options = {}) {
@@ -93,7 +83,7 @@ export function createConfigStore(options = {}) {
         }
       }
     }
-    atomicWriteJson(dirs.configFile, next)
+    atomicWriteJsonSync(dirs.configFile, next, { mode: 0o600 })
     return next
   }
 
@@ -109,7 +99,7 @@ export function createConfigStore(options = {}) {
         next.roles[role] = { model: '', group: '' }
       }
     }
-    atomicWriteJson(dirs.configFile, next)
+    atomicWriteJsonSync(dirs.configFile, next, { mode: 0o600 })
     return next
   }
 
@@ -139,7 +129,7 @@ export function createConfigStore(options = {}) {
       localOnly: true,
     }
     const nextItems = [entry, ...items.filter((it) => it.id !== entry.id)]
-    atomicWriteJson(dirs.presetsFile, { version: 1, items: nextItems, updatedAt: now })
+    atomicWriteJsonSync(dirs.presetsFile, { version: 1, items: nextItems, updatedAt: now }, { mode: 0o600 })
     return entry
   }
 
@@ -148,7 +138,7 @@ export function createConfigStore(options = {}) {
     const target = String(id || '').trim()
     const nextItems = items.filter((it) => it.id !== target)
     if (nextItems.length === items.length) return false
-    atomicWriteJson(dirs.presetsFile, { version: 1, items: nextItems, updatedAt: new Date().toISOString() })
+    atomicWriteJsonSync(dirs.presetsFile, { version: 1, items: nextItems, updatedAt: new Date().toISOString() }, { mode: 0o600 })
     return true
   }
 

@@ -3,15 +3,21 @@ import { readFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { basename } from 'node:path'
-import { BlockList, isIP } from 'node:net'
+import { isIP } from 'node:net'
 import { Readable } from 'node:stream'
+import {
+  REDIRECT_STATUSES as AUDIO_REDIRECT_STATUSES,
+  createPinnedLookup,
+  isPrivateHostname,
+  normalizeHostname,
+  resolvePublicHost,
+} from '../../lib/host-kit.js'
 import { readBoundedBody } from './read-bounded-body.js'
 import { OmnimuxError } from './errors.js'
 
 // Remote audio shares the 200 MiB media-probe transport ceiling.
 export const MAX_REMOTE_AUDIO_BYTES = 200 * 1024 * 1024
 const MAX_AUDIO_REDIRECTS = 5
-const AUDIO_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 
 const AUDIO_EXT_BY_MIME = Object.freeze({
   'audio/mpeg': '.mp3',
@@ -25,51 +31,6 @@ const AUDIO_EXT_BY_MIME = Object.freeze({
   'audio/flac': '.flac',
   'audio/mp4': '.mp4',
 })
-
-const LOCAL_AUDIO_ADDRESSES = new BlockList()
-for (const [address, prefix] of [
-  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8],
-  ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24],
-  ['192.88.99.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24],
-  ['203.0.113.0', 24], ['224.0.0.0', 3],
-]) LOCAL_AUDIO_ADDRESSES.addSubnet(address, prefix, 'ipv4')
-for (const [address, prefix] of [
-  ['::', 128], ['::1', 128], ['::', 96], ['::ffff:0:0:0', 96],
-  ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['100::', 64],
-  ['2001::', 23], ['2001:db8::', 32], ['2002::', 16], ['3fff::', 20],
-  ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8],
-]) LOCAL_AUDIO_ADDRESSES.addSubnet(address, prefix, 'ipv6')
-
-const BLOCKED_AUDIO_HOSTNAMES = new Set([
-  'localhost', 'localhost.localdomain', 'ip6-localhost', 'ip6-loopback',
-  'instance-data', 'metadata', 'metadata.google.internal', 'metadata.goog', '0.0.0.0',
-])
-const BLOCKED_AUDIO_SUFFIXES = ['.localhost', '.local', '.localdomain', '.internal', '.home.arpa']
-
-function isBlockedAudioIp(rawIp) {
-  const host = String(rawIp || '').trim().toLowerCase().replace(/^\[|\]$/g, '').split('%')[0]
-  const ipVersion = isIP(host)
-  if (ipVersion === 4) return LOCAL_AUDIO_ADDRESSES.check(host, 'ipv4')
-  if (ipVersion === 6) {
-    const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(host)
-    if (mapped) return LOCAL_AUDIO_ADDRESSES.check(mapped[1], 'ipv4')
-    if (LOCAL_AUDIO_ADDRESSES.check(host, 'ipv6')) return true
-    // Fail-closed: outside IPv4-mapped public addresses, only global unicast 2000::/3 is permitted.
-    const first = Number.parseInt(host.split(':')[0] || '0', 16)
-    return !Number.isFinite(first) || (first & 0xe000) !== 0x2000
-  }
-  return true
-}
-
-function isAlternativeNumericIpv4(host) {
-  if (/^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) return true
-  const parts = host.split('.')
-  if (parts.length >= 2 && parts.length <= 4 && parts.every((p) => /^(0x[0-9a-f]+|0[0-7]*|[1-9]\d*)$/i.test(p))) {
-    const canonical = parts.length === 4 && parts.every((p) => /^\d{1,3}$/.test(p) && !/^0\d/.test(p))
-    return !canonical
-  }
-  return false
-}
 
 function isOfficialHttpsAudioUrl(parsed) {
   if (parsed.protocol !== 'https:') return false
@@ -88,63 +49,36 @@ export function isPublicAudioUrl(audio) {
   try {
     const url = new URL(audio.trim())
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
-    const rawHost = url.hostname.toLowerCase()
-    if (rawHost.includes('..')) return false
-    const host = rawHost.replace(/\.+$/, '').replace(/^\[|\]$/g, '').split('%')[0]
-    if (!host || url.username || url.password) return false
-    if (BLOCKED_AUDIO_HOSTNAMES.has(host) || BLOCKED_AUDIO_SUFFIXES.some((s) => host.endsWith(s))) return false
-    if (isAlternativeNumericIpv4(host)) return false
-    const ipVersion = isIP(host)
-    if (ipVersion) return !isBlockedAudioIp(host)
-    return host.includes('.')
+    if (url.username || url.password) return false
+    if (isPrivateHostname(url.hostname)) return false
+    const host = normalizeHostname(url.hostname)
+    return isIP(host) !== 0 || host.includes('.')
   } catch {
     return false
   }
 }
 
 async function resolveSafeAudioTarget(rawUrl, lookup = dnsLookup) {
-  if (!isPublicAudioUrl(rawUrl)) {
+  try {
+    return await resolvePublicHost(rawUrl, { lookup, requireDotInHostname: true })
+  } catch (err) {
+    if (err?.code === 'dns-lookup-failed') {
+      throw new OmnimuxError('omnimux-download-failed', `audio host DNS resolution failed: ${err.host || rawUrl}`)
+    }
+    if (err?.code === 'dns-empty') {
+      throw new OmnimuxError('omnimux-download-failed', `audio host resolved to no addresses: ${err.host || rawUrl}`)
+    }
+    if (err?.code === 'non-public-ip') {
+      throw new OmnimuxError('omnimux-invalid-request', `audio host resolved to non-public IP: ${err.host || rawUrl}`)
+    }
     throw new OmnimuxError('omnimux-invalid-request', `audio URL target is not a public http(s) host: ${rawUrl}`)
   }
-  const parsed = new URL(rawUrl)
-  const host = parsed.hostname.toLowerCase().replace(/\.+$/, '').replace(/^\[|\]$/g, '').split('%')[0]
-  const ipVersion = isIP(host)
-  if (ipVersion === 4 || ipVersion === 6) {
-    return { url: parsed, host, addresses: [{ address: host, family: ipVersion }] }
-  }
-  let answers
-  try {
-    answers = await lookup(host, { all: true, verbatim: true })
-  } catch {
-    throw new OmnimuxError('omnimux-download-failed', `audio host DNS resolution failed: ${host}`)
-  }
-  if (!Array.isArray(answers) || answers.length === 0) {
-    throw new OmnimuxError('omnimux-download-failed', `audio host resolved to no addresses: ${host}`)
-  }
-  const addresses = []
-  for (const entry of answers) {
-    const addr = typeof entry === 'string' ? entry : entry?.address
-    if (!addr || isBlockedAudioIp(addr)) {
-      throw new OmnimuxError('omnimux-invalid-request', `audio host resolved to non-public IP: ${host}`)
-    }
-    const family = isIP(addr)
-    if (family !== 4 && family !== 6) {
-      throw new OmnimuxError('omnimux-invalid-request', `audio host resolved to invalid IP: ${host}`)
-    }
-    addresses.push({ address: addr, family })
-  }
-  return { url: parsed, host, addresses }
 }
 
 function pinnedAudioFetch(target, headers, signal, requestImpl) {
   const request = requestImpl ?? (target.url.protocol === 'https:' ? httpsRequest : httpRequest)
   return new Promise((resolve, reject) => {
-    const pinnedLookup = (_hostname, opts, cb) => {
-      const callback = typeof opts === 'function' ? opts : cb
-      const all = typeof opts === 'object' && opts !== null && opts.all === true
-      if (all) callback(null, target.addresses.map((e) => ({ address: e.address, family: e.family })))
-      else callback(null, target.addresses[0].address, target.addresses[0].family)
-    }
+    const pinnedLookup = createPinnedLookup(target.addresses)
     const req = request(target.url, {
       method: 'GET',
       headers: { ...headers, 'accept-encoding': 'identity' },

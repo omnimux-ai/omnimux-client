@@ -18,6 +18,7 @@
   "files": [
     "src",
     "lib/client.js",
+    "lib/host-kit.js",
     "assets",
     "data",
     "locale",

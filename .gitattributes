@@ -8,3 +8,5 @@ plugins/packages/dsh-ui-kit/lib/** linguist-generated
 plugins/plugins/omnimux-market/lib/** linguist-generated
 plugins/plugins/omnimux-market/src/client/plaza/cardCoversData.js linguist-generated
 plugins/plugins/omnimux-inspiration/src/explore/starter-covers.js linguist-generated
+plugins/packages/host-kit/** text eol=lf
+plugins/plugins/*/lib/host-kit.js text eol=lf linguist-generated

@@ -350,7 +350,7 @@ function parseLogin(line) {
 
 // Hub client sources import a sibling plugin's module across the plugin boundary, so the stage
 // must carry that source too; only explicitly selected plugins become installed bundles.
-const PREPARATION_PACKAGES = ['plugins/omnimux', 'plugins/omnimux-inspiration', 'packages/dsh-ui-kit', 'packages/generation-capabilities'];
+const PREPARATION_PACKAGES = ['plugins/omnimux', 'plugins/omnimux-inspiration', 'packages/dsh-ui-kit', 'packages/generation-capabilities', 'packages/host-kit'];
 const PREPARATION_CONFIG = ['package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml'];
 const ARCHIVE_SCRIPT = fileURLToPath(new URL('./profile-lock-archive.py', import.meta.url));
 const SHA_RE = /^[0-9a-f]{40}$/;
@@ -358,9 +358,9 @@ const PACKER_INCLUDED = { LICENSE: 'LICENSE' };
 // The packer silently omits whitelist entries that do not exist, so a build that produced nothing
 // would leave the plan and the archive in agreement; these outputs are asserted to exist instead.
 const PREPARATION_OUTPUTS = {
-  'plugins/omnimux': ['lib/client.js', 'lib/generation-core.js', 'lib/video-inspect.js', 'lib/mediabunny-LICENSE.txt'],
+  'plugins/omnimux': ['lib/client.js', 'lib/generation-core.js', 'lib/host-kit.js', 'lib/video-inspect.js', 'lib/mediabunny-LICENSE.txt'],
   'packages/dsh-ui-kit': ['lib/index.js', 'lib/index.d.ts', 'lib/index.js.map', 'lib/index.d.ts.map'],
-  'plugins/omnimux-inspiration': ['lib/client.js'],
+  'plugins/omnimux-inspiration': ['lib/client.js', 'lib/host-kit.js'],
   'plugins/omnimux-assets': ['lib/client.js'],
   'plugins/omnimux-browser': ['lib/index.js', 'lib/protocol.js', 'lib/client.js'],
   'plugins/omnimux-workflow': ['dist/index.js', 'lib/client.js', 'lib/canvas.js', 'lib/director.js'],

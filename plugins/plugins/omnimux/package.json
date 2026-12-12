@@ -17,6 +17,7 @@
     "presets",
     "lib/client.js",
     "lib/generation-core.js",
+    "lib/host-kit.js",
     "lib/video-inspect.js",
     "lib/mediabunny-LICENSE.txt",
     "THIRD-PARTY-NOTICES.md",

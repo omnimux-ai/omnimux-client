@@ -27,133 +27,20 @@
 
 import { lookup as dnsLookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
+import {
+  REDIRECT_STATUSES,
+  isBlockedIp,
+  isPrivateHostname as isPrivateHostCore,
+  isSyntheticProxyIpv4,
+} from '../lib/host-kit.js'
 
 /** Only these protocols may be downloaded from. `file:`, `data:` and `ftp:` never are. */
 const DOWNLOADABLE_PROTOCOLS = new Set(['http:', 'https:'])
 
-/** Hostnames that only ever resolve inside the machine or a private network. */
-const PRIVATE_HOSTNAMES = new Set(['localhost', 'localhost.localdomain'])
-
-/** Suffixes reserved for local / private-network resolution (RFC 6761, RFC 8375, mDNS). */
-const PRIVATE_HOST_SUFFIXES = ['.local', '.localhost', '.internal', '.home.arpa']
-
-/** HTTP statuses that carry a `Location` and must be validated before following. */
-const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
-
-/** Hostnames that name the instance metadata service without any DNS indirection. */
-const METADATA_HOSTNAMES = new Set(['instance-data', 'metadata', 'metadata.google.internal', 'metadata.goog'])
-
 /** Resolver shape `assertPublicResolvedHost` needs (a `dns.lookup` subset). */
 const defaultResolver = dnsLookup
 
-/**
- * Private and special-use IPv4 ranges that must never be fetched.
- * @param {string} host dotted-quad hostname
- * @returns {boolean}
- */
-function isPrivateIpv4(host) {
-  const parts = host.split('.')
-  if (parts.length !== 4) return false
-  if (!parts.every((part) => /^\d{1,3}$/.test(part))) return false
-  const octets = parts.map(Number)
-  if (octets.some((value) => value > 255)) return false
-  const [a, b, c] = octets
-  if (a === 0 || a === 127) return true // "this network" + loopback
-  if (a === 10) return true // private
-  if (a === 172 && b >= 16 && b <= 31) return true // private
-  if (a === 192 && b === 168) return true // private
-  if (a === 169 && b === 254) return true // link-local (cloud metadata)
-  if (a === 100 && b >= 64 && b <= 127) return true // carrier-grade NAT
-  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true // IETF protocol / TEST-NET-1
-  if (a === 192 && b === 88 && c === 99) return true // 6to4 relay anycast
-  if (a === 198 && (b === 18 || b === 19)) return true // benchmarking
-  if (a === 198 && b === 51 && c === 100) return true // TEST-NET-2
-  if (a === 203 && b === 0 && c === 113) return true // TEST-NET-3
-  return a >= 224 // multicast, reserved and broadcast
-}
-
-/**
- * Detect non-canonical numeric IPv4 encodings (decimal integer, hex, octal, short forms).
- * @param {string} host
- * @returns {boolean}
- */
-function isAlternativeNumericIpv4(host) {
-  if (/^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) return true
-  const parts = host.split('.')
-  if (parts.length >= 2 && parts.length <= 4 && parts.every((p) => /^(0x[0-9a-f]+|0[0-7]*|[1-9]\d*)$/i.test(p))) {
-    const canonical = parts.length === 4 && parts.every((p) => /^\d{1,3}$/.test(p) && !/^0\d/.test(p))
-    return !canonical
-  }
-  return false
-}
-
-/**
- * Expand an IPv6 literal (including trailing IPv4 dotted quad) into eight 16-bit words.
- * @param {string} raw
- * @returns {number[] | null}
- */
-function expandIpv6Words(raw) {
-  const withoutZone = raw.includes('%') ? raw.slice(0, raw.indexOf('%')) : raw
-  let text = withoutZone.trim().toLowerCase()
-  if (!text || !text.includes(':')) return null
-  const lastColon = text.lastIndexOf(':')
-  const tail = lastColon >= 0 ? text.slice(lastColon + 1) : ''
-  if (tail.includes('.')) {
-    const octets = tail.split('.').map((part) => (/^\d{1,3}$/.test(part) ? Number(part) : Number.NaN))
-    if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null
-    const hi = ((octets[0] << 8) | octets[1]).toString(16)
-    const lo = ((octets[2] << 8) | octets[3]).toString(16)
-    text = `${text.slice(0, lastColon + 1)}${hi}:${lo}`
-  }
-  const halves = text.split('::')
-  if (halves.length > 2) return null
-  const parseSide = (side) => {
-    if (!side) return []
-    const tokens = side.split(':')
-    const out = []
-    for (const token of tokens) {
-      if (!/^[0-9a-f]{1,4}$/.test(token)) return null
-      out.push(Number.parseInt(token, 16))
-    }
-    return out
-  }
-  if (halves.length === 1) {
-    const words = parseSide(halves[0])
-    return words && words.length === 8 ? words : null
-  }
-  const left = parseSide(halves[0])
-  const right = parseSide(halves[1])
-  if (!left || !right) return null
-  const missing = 8 - (left.length + right.length)
-  if (missing < 1) return null
-  return [...left, ...new Array(missing).fill(0), ...right]
-}
-
-/**
- * Fail-closed classification of IPv6 addresses: permits only global unicast `2000::/3`
- * (excluding IETF protocol assignments `2001::/23`, documentation `2001:db8::/32` & `3fff::/20`,
- * and deprecated 6to4 `2002::/16`) plus public IPv4-mapped `::ffff:0:0/96`.
- * Blocks `::/128`, `::1/128`, `::/96`, `::ffff:0:0:0/96`, `64:ff9b::/96`, `64:ff9b:1::/48`,
- * `100::/64`, `fc00::/7`, `fe80::/10`, `fec0::/10`, `ff00::/8`, and unallocated ranges.
- * @param {string} value
- * @returns {boolean}
- */
-function isPrivateIpv6(value) {
-  const words = expandIpv6Words(value)
-  if (!words) return true
-  const [w0, w1, w2, w3, w4, w5, w6, w7] = words
-  const zeroPrefix = w0 === 0 && w1 === 0 && w2 === 0 && w3 === 0 && w4 === 0
-  if (zeroPrefix && w5 === 0xffff) {
-    const embedded = `${(w6 >> 8) & 0xff}.${w6 & 0xff}.${(w7 >> 8) & 0xff}.${w7 & 0xff}`
-    return isPrivateIpv4(embedded)
-  }
-  if ((w0 & 0xe000) !== 0x2000) return true
-  if (w0 === 0x2001 && w1 < 0x0200) return true
-  if (w0 === 0x2001 && w1 === 0x0db8) return true
-  if (w0 === 0x2002) return true
-  if (w0 === 0x3fff && w1 < 0x1000) return true
-  return false
-}
+export { isSyntheticProxyIpv4 }
 
 /**
  * Classify one address as non-public: loopback, private, link-local, unspecified,
@@ -162,9 +49,7 @@ function isPrivateIpv6(value) {
  * @returns {boolean} true when the address must not be connected to
  */
 export function isPrivateAddress(address) {
-  const text = typeof address === 'string' ? address.trim().toLowerCase().replace(/^\[|\]$/g, '') : ''
-  if (!text) return true
-  return text.includes(':') ? isPrivateIpv6(text) : isPrivateIpv4(text)
+  return isBlockedIp(address)
 }
 
 /**
@@ -176,16 +61,7 @@ export function isPrivateAddress(address) {
  * @returns {boolean}
  */
 export function isPrivateHostname(hostname) {
-  const raw = typeof hostname === 'string' ? hostname.trim().toLowerCase() : ''
-  if (!raw || raw.includes('..')) return true
-  const host = raw.replace(/\.+$/, '')
-  if (!host) return true
-  if (host.startsWith('[') || host.includes(':')) return true
-  if (PRIVATE_HOSTNAMES.has(host)) return true
-  if (METADATA_HOSTNAMES.has(host)) return true
-  if (PRIVATE_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix))) return true
-  if (isAlternativeNumericIpv4(host)) return true
-  return isPrivateIpv4(host)
+  return isPrivateHostCore(hostname, { allowPublicIpv6Literal: false })
 }
 
 /**
@@ -270,22 +146,7 @@ export const REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES = Object.freeze([
   'omnimux.ai',
 ])
 
-/**
- * RFC 2544 benchmark range (`198.18.0.0/15`) used by transparent TUN/fake-IP proxies.
- * Matches only strict canonical dotted-quad IPv4 strings (no leading whitespace,
- * trailing dots, leading zeros, or IPv4-mapped IPv6 forms).
- * @param {unknown} address
- * @returns {boolean}
- */
-export function isSyntheticProxyIpv4(address) {
-  if (typeof address !== 'string' || isIP(address) !== 4) return false
-  const parts = address.split('.')
-  if (parts.length !== 4 || !parts.every((part) => /^(?:0|[1-9]\d{0,2})$/.test(part))) return false
-  const octets = parts.map(Number)
-  if (octets.some((value) => value < 0 || value > 255)) return false
-  const [a, b] = octets
-  return a === 198 && (b === 18 || b === 19)
-}
+// `isSyntheticProxyIpv4` re-exported above from `@omnimux/host-kit`.
 
 /**
  * Whether `hostname` belongs to the compiled-in allowlist of reviewed social

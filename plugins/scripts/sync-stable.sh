@@ -538,7 +538,7 @@ EOF
       if [ "$name" = "omnimux" ] && [ "$RELEASE_CHANNEL" = "production" ] && [ -f "$src/lib/client.js" ]; then
         staged_release="$(mktemp -d)"
         node "$src/scripts/build-client.mjs" --package-dir "$staged_release" --release-channel "$RELEASE_CHANNEL"
-        rsync_filters+=(--exclude '/lib/client.js' --exclude '/lib/generation-core.js' --exclude '/src/release-channel.json')
+        rsync_filters+=(--exclude '/lib/client.js' --exclude '/lib/generation-core.js' --exclude '/lib/host-kit.js' --exclude '/src/release-channel.json')
       fi
       mkdir -p "$dst"
       rsync -aL --delete "${rsync_filters[@]}" "$src/" "$dst/"

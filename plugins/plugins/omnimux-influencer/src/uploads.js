@@ -2,10 +2,10 @@ import { lookup } from 'node:dns/promises'
 import { createReadStream, existsSync, readdirSync, statSync, unlinkSync, writeFileSync, copyFileSync } from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
-import net from 'node:net'
 import { basename, extname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { open as openFile } from 'node:fs/promises'
+import { createPinnedLookup, isBlockedIp, resolvePublicHost } from '../lib/host-kit.js'
 import { InfluencerError } from './errors.js'
 import { resolveContainedPath } from './paths.js'
 import {
@@ -36,90 +36,8 @@ const MIME_BY_EXT = Object.freeze({
   '.webm': 'video/webm',
 })
 
-function isPrivateIpv4(ip) {
-  const parts = ip.split('.').map((n) => Number.parseInt(n, 10))
-  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true
-  const [a, b, c] = parts
-  if (a === 0 || a === 10 || a === 127) return true
-  if (a === 100 && b >= 64 && b <= 127) return true
-  if (a === 169 && b === 254) return true
-  if (a === 172 && b >= 16 && b <= 31) return true
-  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true
-  if (a === 192 && b === 168) return true
-  if (a === 198 && (b === 18 || b === 19)) return true
-  if (a === 198 && b === 51 && c === 100) return true
-  if (a === 203 && b === 0 && c === 113) return true
-  if (a >= 224) return true // multicast / reserved
-  return false
-}
-
-function parseIpv6Hextets(raw) {
-  let s = String(raw || '').trim().toLowerCase()
-  if (!s) return null
-  const zoneIdx = s.indexOf('%')
-  if (zoneIdx >= 0) s = s.slice(0, zoneIdx)
-  if (s.startsWith('[') && s.endsWith(']')) s = s.slice(1, -1)
-  if (!net.isIPv6(s)) return null
-
-  const lastColon = s.lastIndexOf(':')
-  let ipv4Tail = null
-  if (lastColon >= 0 && s.slice(lastColon + 1).includes('.')) {
-    const v4 = s.slice(lastColon + 1)
-    const octets = v4.split('.').map((n) => Number.parseInt(n, 10))
-    if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null
-    ipv4Tail = [(octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]]
-    s = s.slice(0, lastColon + 1)
-    if (s.endsWith(':') && !s.endsWith('::')) s = s.slice(0, -1)
-  }
-
-  const doubleParts = s.split('::')
-  if (doubleParts.length > 2) return null
-  const head = doubleParts[0] ? doubleParts[0].split(':').filter(Boolean) : []
-  const tail = doubleParts.length === 2 && doubleParts[1] ? doubleParts[1].split(':').filter(Boolean) : []
-  const headHextets = head.map((h) => Number.parseInt(h, 16))
-  const tailHextets = tail.map((h) => Number.parseInt(h, 16))
-  if (ipv4Tail) tailHextets.push(...ipv4Tail)
-  const totalProvided = headHextets.length + tailHextets.length
-  if (doubleParts.length === 1 && totalProvided !== 8) return null
-  if (doubleParts.length === 2 && totalProvided >= 8) return null
-  const zeros = new Array(8 - totalProvided).fill(0)
-  return [...headHextets, ...zeros, ...tailHextets]
-}
-
-function isPrivateIpv4Hextets(hi, lo) {
-  return isPrivateIpv4(`${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`)
-}
-
 export function isDisallowedIp(rawIp) {
-  let ip = String(rawIp || '').trim().toLowerCase()
-  const zoneIdx = ip.indexOf('%')
-  if (zoneIdx >= 0) ip = ip.slice(0, zoneIdx)
-  if (ip.startsWith('[') && ip.endsWith(']')) ip = ip.slice(1, -1)
-  if (!ip) return true
-  if (net.isIPv4(ip)) return isPrivateIpv4(ip)
-  const h = parseIpv6Hextets(ip)
-  if (!h) return true
-  const [h0, h1, h2, h3, h4, h5, h6, h7] = h
-  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0) {
-    // ::/96 unspecified, ::1 loopback, ::a.b.c.d IPv4-compatible, ::ffff:0:0/96 IPv4-mapped
-    if (h5 === 0) return true
-    if (h5 === 0xffff) return isPrivateIpv4Hextets(h6, h7)
-  }
-  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0xffff && h5 === 0) {
-    return isPrivateIpv4Hextets(h6, h7) // ::ffff:0:0:0/96 translated
-  }
-  if (h0 === 0x0064 && h1 === 0xff9b) return true // 64:ff9b::/96 & 64:ff9b:1::/48 NAT64
-  if (h0 === 0x0100 && h1 === 0 && h2 === 0 && h3 === 0) return true // 100::/64 discard
-  if (h0 === 0x2001 && h1 === 0x0000) return true // 2001::/32 Teredo
-  if (h0 === 0x2001 && h1 === 0x0002 && h2 === 0) return true // 2001:2::/48 benchmarking
-  if (h0 === 0x2001 && (h1 & 0xfff0) === 0x0010) return true // 2001:10::/28 ORCHID
-  if (h0 === 0x2001 && h1 === 0x0db8) return true // 2001:db8::/32 docs
-  if (h0 === 0x2002) return true // 2002::/16 6to4
-  if ((h0 & 0xfe00) === 0xfc00) return true // fc00::/7 ULA
-  if ((h0 & 0xffc0) === 0xfe80) return true // fe80::/10 link-local
-  if ((h0 & 0xffc0) === 0xfec0) return true // fec0::/10 site-local
-  if ((h0 & 0xff00) === 0xff00) return true // ff00::/8 multicast
-  return false
+  return isBlockedIp(rawIp)
 }
 
 export function sniffMediaFormat(buf) {
@@ -213,48 +131,12 @@ function pruneCacheDir(cacheDir, { maxEntries = CACHE_MAX_ENTRIES, maxTotalBytes
 }
 
 export async function resolvePublicTarget(rawUrl, resolver = lookup) {
-  let url
   try {
-    url = new URL(String(rawUrl || '').trim())
+    const { url, addresses } = await resolvePublicHost(rawUrl, { lookup: resolver, enforceStandardPort: true })
+    return { url, address: addresses[0].address, family: addresses[0].family }
   } catch (err) {
-    throw new InfluencerError('ssrf-blocked', `Invalid URL: ${err?.message}`, 400)
+    throw new InfluencerError('ssrf-blocked', err?.message || 'Blocked SSRF target', 400)
   }
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-    throw new InfluencerError('ssrf-blocked', `Unsupported protocol: ${url.protocol}`, 400)
-  }
-  if (url.username || url.password) {
-    throw new InfluencerError('ssrf-blocked', 'Embedded credentials in remote URL are rejected', 400)
-  }
-  if (url.port && url.port !== '80' && url.port !== '443') {
-    throw new InfluencerError('ssrf-blocked', `Disallowed remote port: ${url.port}`, 400)
-  }
-  let host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase()
-  const zoneIdx = host.indexOf('%')
-  if (zoneIdx >= 0) host = host.slice(0, zoneIdx)
-  if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.localhost')) {
-    throw new InfluencerError('ssrf-blocked', 'Local and internal hostnames are blocked', 400)
-  }
-  if (net.isIP(host)) {
-    if (isDisallowedIp(host)) {
-      throw new InfluencerError('ssrf-blocked', `Disallowed private IP address: ${host}`, 400)
-    }
-    return { url, address: host, family: net.isIPv6(host) ? 6 : 4 }
-  }
-  let records
-  try {
-    records = await resolver(host, { all: true })
-  } catch (err) {
-    throw new InfluencerError('ssrf-blocked', `DNS lookup failed for ${host}: ${err?.message}`, 400)
-  }
-  if (!Array.isArray(records) || records.length === 0) {
-    throw new InfluencerError('ssrf-blocked', `DNS returned no records for ${host}`, 400)
-  }
-  for (const rec of records) {
-    if (isDisallowedIp(rec.address)) {
-      throw new InfluencerError('ssrf-blocked', `Resolved host IP is disallowed: ${rec.address}`, 400)
-    }
-  }
-  return { url, address: records[0].address, family: records[0].family || 4 }
 }
 
 function pinnedDownload(targetUrl, resolved, maxBytes, timeoutMs = 45_000) {
@@ -269,13 +151,7 @@ function pinnedDownload(targetUrl, resolved, maxBytes, timeoutMs = 45_000) {
         timeout: timeoutMs,
         ...(targetUrl.protocol === 'https:' ? { servername: sniHost } : {}),
         headers: { 'User-Agent': 'OmniMux-Influencer/1.0' },
-        lookup: (_hostname, opts, cb) => {
-          if (opts && opts.all) {
-            cb(null, [{ address: resolved.address, family: resolved.family }])
-          } else {
-            cb(null, resolved.address, resolved.family)
-          }
-        },
+        lookup: createPinnedLookup([{ address: resolved.address, family: resolved.family }]),
       },
       (res) => {
         const status = res.statusCode || 0
