@@ -941,9 +941,13 @@ describe('social analytics dashboard lifecycle', () => {
     assert.ok(host.textContent.includes(zh.anaEmptyNoDataTitle))
   })
 
-  async function checkFilteredSnapshot(t, followerCount) {
+  async function checkFilteredSnapshot(t, followerCount, otherAccount) {
     const accounts = [{ id: 'one', platform: 'youtube', status: 'active' }]
     const snapshots = [{ accountId: 'one', platform: 'youtube', date: '2026-12-01', followerCount }]
+    if (otherAccount) {
+      accounts.push({ id: 'two', platform: 'youtube', status: otherAccount.status, followerCount: 31 })
+      snapshots.push({ accountId: 'two', platform: 'youtube', date: otherAccount.date, followerCount: 31 })
+    }
     t.mock.method(globalThis, 'fetch', async (url) => {
       const query = Object.fromEntries(new URL(url, window.location.href).searchParams)
       const dashboard = buildAnalyticsDashboard({ accounts, snapshots, query, now: () => Date.UTC(2026, 11, 2) })
@@ -969,6 +973,10 @@ describe('social analytics dashboard lifecycle', () => {
   it('filters one day of snapshots with 31 followers and no works', (t) => checkFilteredSnapshot(t, 31))
   it('filters one day of snapshots with 0 followers and no works', (t) => checkFilteredSnapshot(t, 0))
   it('filters one day of snapshots with null followers and no works', (t) => checkFilteredSnapshot(t, null))
+  it('filters one day of snapshots without substituting cached counts', (t) =>
+    checkFilteredSnapshot(t, null, { status: 'active', date: '2026-09-01' }))
+  it('filters one day of snapshots without exposing an empty row for archived data', (t) =>
+    checkFilteredSnapshot(t, null, { status: 'archived', date: '2026-12-01' }))
 
   it('refreshes the currently selected platform when an earlier sync completes', async (t) => {
     const sync = Promise.withResolvers()

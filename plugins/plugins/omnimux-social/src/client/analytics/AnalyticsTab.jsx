@@ -173,7 +173,9 @@ export function AnalyticsTab({
   const isEmptyView = emptyState?.code === 'no_accounts' || emptyState?.code === 'no_data'
   const hasSearch = debouncedSearch.trim() !== ''
   const hasNarrowingFilter = platform !== 'all' || accountId !== 'all' || hasSearch
+  // A platform total can come from cache, and a series can outlive an archived account.
   const hasFirstSnapshot = !hasSearch && dashboard?.followerEvolution?.daysCount === 1
+    && dashboard.followerEvolution.series?.length > 0
     && dashboard.platformBreakdown?.some((row) => row.followersCount != null)
   const isFilteredEmpty = Boolean(
     dashboard
