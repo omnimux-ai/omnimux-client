@@ -121,7 +121,7 @@ export function apply(ctx, config) {
       ctx.on('agent/session-start', onSession)
     }
 
-    ctx.effect?.(() => queue.dispose(), 'omnimux-analytics: dispose event queue')
+    ctx.effect?.(() => queue.dispose, 'omnimux-analytics: dispose event queue')
   }
 
   // 2. Renderer-reported first-level page events on a Host route.

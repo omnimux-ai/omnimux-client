@@ -17,7 +17,7 @@ const ASSET_NAME = 'Golden Solid Color'
 const PRODUCT_NAME = 'Golden Desktop Product'
 const COLLECTION_NAME = 'Golden Collection'
 const DEFERRED_RESIZE_NOTIFICATION = /^ResizeObserver loop completed with undelivered notifications\.$/u
-const DEFERRED_RESIZE_DIAGNOSTIC = /^(?:console|uncaught-error) \| (?:Error: )?ResizeObserver loop completed with undelivered notifications\.(?: \| .*|$)/u
+const DEFERRED_RESIZE_DIAGNOSTIC = /^(?:console|uncaught-error(?:\.repeated)?) \| (?:Error: )?ResizeObserver loop completed with undelivered notifications\.(?: \| .*|$)/u
 
 function rail(page: Page, id: string): Locator {
   return page.locator(`[data-omnimux-rail-item="${id}"]`)
