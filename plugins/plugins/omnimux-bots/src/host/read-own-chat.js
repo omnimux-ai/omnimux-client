@@ -211,7 +211,7 @@ export function createReadOwnChatService(ctx, {
             : around !== '' ? `around ${around}`
               : partNumber !== undefined ? `part ${partNumber}` : ''
         try {
-          groups?.appendRoomRow?.(callerRoom, {
+          await groups?.logRoomRow?.(callerRoom.id, {
             from: bot.id,
             fromName: bot.name,
             who: bot.name,

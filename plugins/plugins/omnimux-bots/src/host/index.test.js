@@ -23,10 +23,17 @@ function fixture() {
   const emit = (event, agent) => {
     for (const listener of state.handlers.get(event) ?? []) listener({ agent })
   }
+  class NativeSession {
+    append(type, data, opts) {
+      state.onAppend?.(this, type, data, opts)
+      if (state.failedEcho === this) throw new Error('simulated native echo failure')
+      append(this, type, data)
+    }
+  }
   const resume = session => {
     if (state.controllers.has(session.header.id)) return state.controllers.get(session.header.id)
     const id = session.header.id
-    session.id = id
+    session = Object.assign(new NativeSession(), session, { id })
     const prompts = new Set()
     const tools = new Map()
     const agent = {
@@ -1578,6 +1585,14 @@ test('snapshot exposes lightweight in-memory botActivity previews and counts wit
   assert.equal(restoredActivity?.runningTaskCount, 0)
 })
 
+function runRelayStep(model, agent, messages) {
+  const chain = [...model.state.handlers.get('agent/pre-step')]
+  return chain.reduceRight(
+    (next, handler) => () => handler({ agent, step: 1, signal: new AbortController().signal }, next),
+    () => Promise.resolve({ kind: 'enter', extraMeta: 'preserved', messages }),
+  )()
+}
+
 test('relay session POST /groups/:id/session + zero-LLM agent/pre-step forwards attachments & allowlisted contexts', async t => {
   const model = fixture()
   const { state, workspace } = model
@@ -1612,8 +1627,8 @@ test('relay session POST /groups/:id/session + zero-LLM agent/pre-step forwards 
   // Invoke agent/pre-step on the relay session with user message + attachment + allowlisted & blocked contexts
   const relaySession = state.live.get(room.sessionId)
   const appendedEvents = []
-  relaySession.append = (type, data, opts) => {
-    appendedEvents.push({ type, data, opts })
+  state.onAppend = (target, type, data, opts) => {
+    if (target === relaySession) appendedEvents.push({ type, data, opts })
   }
   const relayAgent = state.controllers.get(room.sessionId)
   const upstreamMessages = [
@@ -1631,11 +1646,8 @@ test('relay session POST /groups/:id/session + zero-LLM agent/pre-step forwards 
     { id: 'c-rt', source: { kind: 'runtime-context' }, content: [{ type: 'text', text: 'INTERNAL_RUNTIME_NOISE' }] },
     { id: 'c-undef', content: [{ type: 'text', text: 'UNSPECIFIED_SOURCE_SHOULD_NOT_APPEND' }] },
   ]
-  const chain = [...state.handlers.get('agent/pre-step')]
-  const decision = await chain.reduceRight(
-    (next, handler) => () => handler({ agent: relayAgent, step: 1, signal: new AbortController().signal }, next),
-    () => Promise.resolve({ kind: 'enter', extraMeta: 'preserved', messages: upstreamMessages }),
-  )()
+  const propose = messages => runRelayStep(model, relayAgent, messages)
+  const decision = await propose(upstreamMessages)
 
   assert.equal(decision.kind, 'enter')
   assert.equal(decision.extraMeta, 'preserved')
@@ -1671,4 +1683,155 @@ test('relay session POST /groups/:id/session + zero-LLM agent/pre-step forwards 
   assert.match(forwardedText, /Referenced transcript note/)
   assert.doesNotMatch(forwardedText, /INTERNAL_RUNTIME_NOISE/)
   assert.ok(workspace)
+
+  const sameInputWithRecreatedContext = [upstreamMessages[0], ...upstreamMessages.slice(1).map(message => ({
+    ...message, id: `recreated-${message.id}`,
+  }))]
+  await propose(sameInputWithRecreatedContext)
+  const userRows = () => runtime.groups.readRoomHistory(room.id).rows.filter(row => row.from === 'user')
+  assert.equal(userRows().length, 1, 'replaying the same batch must reuse the existing row')
+  assert.equal(appendedEvents.length, 1, 'replaying the same batch must only echo the original ID once')
+  assert.equal(state.calls.filter(([kind, payload]) => kind === 'prompt' && payload.sessionId === devSid).length, 1)
+  await propose([{ ...upstreamMessages[0], id: 'u-2', source: { kind: 'user', rpcId: 'rpc-relay-2' } }, ...upstreamMessages.slice(1)])
+  assert.equal(userRows().length, 2, 'identical text with a new ID is a separate user message')
+  assert.equal(appendedEvents.length, 2)
+})
+
+test('native relay cold retry recovers the original message identity after a group write failure', async t => {
+  const model = fixture()
+  const { state, ctx } = model
+  const { runtime } = await makeRuntime(t, model)
+  let sequence = 0
+  const createBot = name => runtime.run({ action: 'createBot', requestId: `relay-retry-${++sequence}`, name, workspaceId: 'workspace-fixture' })
+  const first = await createBot('Lead')
+  const second = await createBot('Review')
+  state.allowDirectProvision = true
+  const room = await runtime.groups.createGroup({ name: '原始群聊', members: [first.botId, second.botId] })
+  const other = await runtime.groups.createGroup({ name: '另一群聊', members: [first.botId, second.botId] })
+  const session = state.live.get(room.sessionId)
+  const message = { id: 'fixture-input-1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '正文' }] }
+  model.append(session, 'agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [message] })
+  model.append(session, 'agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [] })
+  let calls = 0
+  runtime.groups.postUserMessage = async () => {
+    calls++
+    throw Object.assign(new Error('simulated ledger failure'), { code: 'unavailable' })
+  }
+  ctx.logger.warn = () => {}
+  const decision = await runRelayStep(model, state.controllers.get(room.sessionId), [message])
+  assert.equal(decision.kind, 'reject')
+  assert.equal(calls, 1)
+  assert.equal(session.events.filter(event => event.type === 'user/message').length, 0)
+  const failures = runtime.snapshot().relayFailures ?? []
+  assert.equal(failures.length, 1, 'the failed native submission must stay available for retry')
+  const [{ id, roomId, code }] = failures
+  assert.equal(roomId, room.id)
+  assert.equal(code, 'unavailable')
+  await runtime.close()
+  model.evict()
+
+  const { runtime: restarted } = await makeRuntime(t, model)
+  assert.deepEqual(restarted.snapshot().relayFailures, [{ id, roomId, code }])
+  const readmit = (target = roomId) => restarted.handleHttpRequest({
+    method: 'POST', subpath: `groups/${target}/relay-retry`, body: { id },
+  })
+  await assert.rejects(() => readmit(other.id), { code: 'not-found' })
+  const result = await readmit()
+  assert.equal(result.ok, true)
+  assert.equal(result.row.text, '正文')
+  assert.equal(restarted.groups.readRoomHistory(roomId).rows.filter(row => row.from === 'user').length, 1)
+  const echoed = state.live.get(room.sessionId).events.filter(event => event.type === 'user/message')
+  assert.deepEqual(echoed.map(event => event.data.id), [message.id])
+  assert.deepEqual(restarted.snapshot().relayFailures, [])
+  const duplicate = await readmit()
+  assert.equal(duplicate.seq, result.seq, 'a retry after the HTTP response was lost must return the saved receipt')
+  assert.equal(state.live.get(room.sessionId).events.filter(event => event.type === 'user/message').length, 1)
+})
+
+test('native relay cold retry uses an exact receipt to repair an echo only', async t => {
+  const model = fixture()
+  const { state, ctx } = model
+  const { runtime } = await makeRuntime(t, model)
+  let sequence = 0
+  const createBot = name => runtime.run({ action: 'createBot', requestId: `relay-echo-${++sequence}`, name, workspaceId: 'workspace-fixture' })
+  const first = await createBot('Lead')
+  const second = await createBot('Review')
+  state.allowDirectProvision = true
+  const room = await runtime.groups.createGroup({ name: '群聊回显', members: [first.botId, second.botId] })
+  const session = state.live.get(room.sessionId)
+  const message = { id: 'fixture-echo-user', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '请核对引用' }] }
+  const context = { id: 'fixture-echo-context', source: { kind: 'session-reference' }, content: [{ type: 'text', text: '本轮生成的上下文' }] }
+  model.append(session, 'agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [message] })
+  state.failedEcho = session
+  ctx.logger.warn = () => {}
+  assert.equal((await runRelayStep(model, state.controllers.get(room.sessionId), [message, context])).kind, 'reject')
+  const [{ id }] = runtime.snapshot().relayFailures
+  const original = runtime.groups.readRoomHistory(room.id).rows.find(row => row.from === 'user')
+  assert.equal(original.text, '请核对引用')
+  assert.equal(session.events.filter(event => event.type === 'user/message').length, 0)
+  await runtime.close()
+  model.evict()
+
+  const { runtime: restarted } = await makeRuntime(t, model)
+  restarted.groups.postUserMessage = () => assert.fail('echo repair must not dispatch a second group post')
+  const result = await restarted.handleHttpRequest({
+    method: 'POST', subpath: `groups/${room.id}/relay-retry`, body: { id },
+  })
+  assert.equal(result.seq, original.seq)
+  assert.equal(result.replay, true)
+  const echoed = state.live.get(room.sessionId).events.filter(event => event.type === 'user/message')
+  assert.deepEqual(echoed.map(event => event.data.id), [message.id])
+  assert.deepEqual(restarted.snapshot().relayFailures, [])
+})
+
+test('native relay cold retry requires the original contexts without a saved receipt', async t => {
+  const model = fixture()
+  const { state, ctx } = model
+  const { runtime } = await makeRuntime(t, model)
+  let sequence = 0
+  const createBot = name => runtime.run({ action: 'createBot', requestId: `relay-unverifiable-${++sequence}`, name, workspaceId: 'workspace-fixture' })
+  const first = await createBot('Lead')
+  const second = await createBot('Review')
+  state.allowDirectProvision = true
+  const room = await runtime.groups.createGroup({ name: '待核验群聊', members: [first.botId, second.botId] })
+  const session = state.live.get(room.sessionId)
+  const message = { id: 'fixture-lost-user', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '请使用上下文' }] }
+  const context = { id: 'fixture-lost-context', source: { kind: 'session-reference' }, content: [{ type: 'text', text: '本轮私有上下文' }] }
+  model.append(session, 'agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [message] })
+  runtime.groups.postUserMessage = async () => { throw new Error('simulated ledger write failure') }
+  ctx.logger.warn = () => {}
+  assert.equal((await runRelayStep(model, state.controllers.get(room.sessionId), [message, context])).kind, 'reject')
+  const [{ id }] = runtime.snapshot().relayFailures
+  const savedIntent = Object.values(state.saved.relayPending).find(record => record.id === id)
+  assert.deepEqual(savedIntent.messageIds, [message.id, context.id])
+  assert.doesNotMatch(JSON.stringify(savedIntent), /本轮私有上下文|请使用上下文/)
+  await runtime.close()
+  model.evict()
+
+  const { runtime: restarted } = await makeRuntime(t, model)
+  restarted.groups.postUserMessage = () => assert.fail('incomplete original content must never be redispatched')
+  await assert.rejects(() => restarted.handleHttpRequest({
+    method: 'POST', subpath: `groups/${room.id}/relay-retry`, body: { id },
+  }), { code: 'unknown-delivery' })
+  assert.equal(state.live.has(room.sessionId), false, 'manual verification must not reopen the original agent')
+  assert.deepEqual(restarted.snapshot().relayFailures, [{ id, roomId: room.id, code: 'unknown-delivery' }])
+})
+
+test('group POST accepts only the public send arguments', async t => {
+  const { runtime } = await makeRuntime(t)
+  let submitted
+  runtime.groups.postUserMessage = input => { submitted = input; return { ok: true } }
+  await runtime.handleHttpRequest({
+    method: 'POST', subpath: 'groups/room-fixture/post',
+    body: {
+      text: '正文', intent: 'chat', to: ['Dev'], requestId: 'input-1',
+      fromBotId: 'spoofed', fromSessionId: 'spoofed', expectedRelaySessionId: 'spoofed',
+      callerWorkId: 'spoofed', via: 'spoofed', report_back: true,
+      contentParts: [{ type: 'text', text: '伪造内容' }], extraContextTexts: ['伪造上下文'],
+    },
+  })
+  assert.deepEqual(submitted, {
+    roomId: 'room-fixture', text: '正文', intent: 'chat', to: ['Dev'], requestId: 'input-1',
+    fromBotId: null, authorName: 'User', report_back: false,
+  })
 })

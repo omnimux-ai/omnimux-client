@@ -8,7 +8,6 @@ import { fileURLToPath } from 'node:url'
 import * as esbuild from 'esbuild'
 import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import { JSDOM } from 'jsdom'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { BOTS_ROOM_EVENT } from '../protocol.js'
 import { runStyleDomProbe } from '../../../../scripts/test-fixtures/style-dom-probe.mjs'
 
@@ -988,6 +987,160 @@ test('GroupChatView resets sending and loadingEarlier cleanly across room switch
   assert.match(stage.textContent, /R2-OLDER/)
 })
 
+test('group send recovery keeps new typing through unmount and reuses only the failed operation ID', async t => {
+  let settleFirst
+  const original = '发出的旧草稿'
+  const latest = '后来输入的新草稿'
+  const groupPath = '/omnimux/bots/groups/room-1/post'
+  const h = mountM3Harness(t, {
+    routeHandler: async ({ path, method, body }) => {
+      if (method !== 'POST' || path !== groupPath) return undefined
+      if (!settleFirst) return new Promise(resolve => { settleFirst = resolve })
+      return { json: { ok: true, result: { row: { seq: 5, from: 'user', text: body.text, route: { kind: 'visible' } } } } }
+    },
+  })
+  const mount = () => h.root.render(h.React.createElement(h.ui.GroupChatView, { t: h.translate, botsClient: h.client }))
+  await h.act(async () => {
+    await h.client.refresh()
+    h.client.setActiveRoomId('room-1')
+    mount()
+  })
+  await h.flush()
+  const field = () => h.container.querySelector('textarea.omx-room-textarea')
+  const button = label => [...h.container.querySelectorAll('button')].find(item => item.textContent.trim() === label)
+  const send = () => button('发送').click()
+  await h.act(async () => {
+    h.setValue(field(), original)
+  })
+  await h.act(async () => { send() })
+  assert.equal(field().value, '')
+  await h.act(async () => { h.setValue(field(), latest) })
+
+  await h.act(async () => {
+    settleFirst({ status: 503, json: { ok: false, code: 'unknown-delivery' } })
+  })
+  await h.flush()
+  assert.equal(field().value, latest, 'lost acknowledgement must preserve newly typed draft')
+  await h.act(async () => { h.root.render(null) })
+  await h.act(async () => { mount() })
+  await h.flush()
+  assert.equal(field().value, latest, 'same-tab remount must preserve unsent draft')
+  assert.ok(button('重试发送'), 'same-tab remount must retain failed message action')
+  await h.act(async () => { button('重试发送').click() })
+  await h.flush()
+  assert.equal(field().value, latest, 'retry must leave newer text untouched')
+  assert.equal(button('重试发送'), undefined)
+  assert.equal([...h.container.querySelectorAll('.omx-room-msg')].filter(row => row.textContent.includes(original)).length, 1)
+
+  await h.act(async () => { h.setValue(field(), original) })
+  await h.act(async () => { send() })
+  await h.flush()
+  const posts = h.requests.filter(request => request.path === groupPath)
+  assert.equal(posts.length, 3)
+  assert.deepEqual(posts.map(post => post.body.text), [original, original, original])
+  assert.match(posts[0].body.requestId, /^[a-f0-9-]{36}$/)
+  assert.equal(posts[1].body.requestId, posts[0].body.requestId)
+  assert.notEqual(posts[2].body.requestId, posts[0].body.requestId)
+})
+
+test('group relay failure and uncertain member work offer distinct scoped recovery actions', async t => {
+  const relayPath = '/omnimux/bots/groups/room-1/relay-retry'
+  const h = mountM3Harness(t, {
+    initialSnapshot: {
+      bots: [], ownedSessionIds: [], blockedSessionIds: [],
+      rooms: [{ id: 'room-1', name: '宣发讨论群', members: [], mode: 'everyone' }],
+      relayFailures: [
+        { id: 'relay-other', roomId: 'room-2', code: 'unavailable' },
+        { id: 'relay-one', roomId: 'room-1', code: 'unavailable' },
+        { id: 'relay-two', roomId: 'room-1', code: 'unknown-delivery' },
+      ],
+      pausedWorks: [{ id: 'w-one', ref: 'W1', roomId: 'room-1', reason: 'room_delivery_unknown' }],
+    },
+    routeHandler: async ({ path, method, body, snapshot }) => {
+      if (method === 'POST' && path === relayPath) {
+        return {
+          snapshot: { ...snapshot, relayFailures: snapshot.relayFailures.filter(failure => failure.id !== body.id) },
+          json: { ok: true, result: { ok: true } },
+        }
+      }
+      return undefined
+    },
+  })
+  await h.act(async () => {
+    await h.client.refresh()
+    h.client.setActiveRoomId('room-1')
+    h.root.render(h.React.createElement(h.ui.GroupChatView, { t: h.translate, botsClient: h.client }))
+  })
+  await h.flush()
+  const buttons = label => [...h.container.querySelectorAll('button')].filter(button => button.textContent.trim() === label)
+  assert.equal(buttons('重试发送').length, 2)
+  assert.equal(buttons('核对投递').length, 1)
+  await h.act(async () => { buttons('重试发送')[0].click() })
+  await h.flush()
+  assert.equal(buttons('重试发送').length, 1)
+  await h.act(async () => { buttons('重试发送')[0].click() })
+  await h.flush()
+  assert.deepEqual(h.requests.filter(request => request.path === relayPath).map(request => request.body),
+    [{ id: 'relay-one' }, { id: 'relay-two' }])
+  assert.equal(buttons('重试发送').length, 0)
+  assert.equal(buttons('核对投递').length, 1)
+  await h.act(async () => { buttons('核对投递')[0].click() })
+  await h.flush()
+  assert.equal(h.requests.find(request => request.path === '/omnimux/bots/works/w-one/resume').body.resumeChain, false)
+})
+
+test('room delivery verification card shows short references and keeps actions inside a 390px window', async t => {
+  const workId = `room-invite:${'a'.repeat(64)}:bot-${'b'.repeat(32)}`
+  const h = mountM3Harness(t, {
+    viewportWidth: 390,
+    initialSnapshot: {
+      bots: [], ownedSessionIds: [], blockedSessionIds: [],
+      rooms: [{ id: 'room-1', name: '宣发讨论群', members: [], mode: 'everyone' }],
+      pausedWorks: [
+        { id: workId, roomId: 'room-1', reason: 'room_delivery_unknown', toName: '视觉编辑' },
+        { id: 'w-public', ref: 'W37', roomId: 'room-1', reason: 'idle_loop' },
+      ],
+    },
+  })
+
+  await h.act(async () => {
+    await h.client.refresh()
+    h.client.setActiveRoomId('room-1')
+    h.root.render(h.React.createElement(h.ui.GroupChatView, { t: h.translate, botsClient: h.client }))
+  })
+  await h.flush()
+  const [card, shortCard] = h.container.querySelectorAll('.omx-pause-card')
+  const fit = runStyleDomProbe({
+    name: 'group-work-recovery-width',
+    styles: readFileSync(join(here, 'styles.css'), 'utf8'),
+    html: `<div style="width:390px">${card.outerHTML}</div>`,
+    measure: () => {
+      const card = document.querySelector('.omx-pause-card')
+      const bounds = card.getBoundingClientRect()
+      return {
+        width: bounds.width,
+        internalOverflow: card.scrollWidth > card.clientWidth,
+        actionsInside: [...card.querySelectorAll('button')].every(button => {
+          const rect = button.getBoundingClientRect()
+          return rect.width > 0 && rect.left >= bounds.left && rect.right <= bounds.right
+        }),
+      }
+    },
+  })
+  assert.deepEqual(fit, { width: 390, internalOverflow: false, actionsInside: true })
+  assert.doesNotMatch(card.textContent, /room-invite:/)
+  assert.match(shortCard.textContent, /#W37/)
+  assert.match(card.textContent, /视觉编辑/)
+  assert.match(card.textContent, /群消息投递待核验/)
+  const [check, cancel] = card.querySelectorAll('button')
+  assert.equal(check.textContent.trim(), '核对投递')
+  assert.equal(cancel.textContent.trim(), '取消工单')
+  await h.act(async () => { check.click() })
+  await h.flush()
+  const review = h.requests.find(request => request.path === `/omnimux/bots/works/${encodeURIComponent(workId)}/resume`)
+  assert.equal(review?.body.resumeChain, false)
+})
+
 test('GroupChatView preserves live room-row events emitted while initial readRoomRows is in flight', async t => {
   let resolveInitialRows
   const h = mountM3Harness(t, {
@@ -1593,28 +1746,22 @@ test('real Chromium: ComposerCard layout, token surface, auto-grow reset, light/
   const composerCss = extractKitCss('ComposerCard.module.css')
   const buttonCss = extractKitCss('Button.module.css')
 
-  const h = mountM3Harness(t)
-  const stageMarkup = renderToStaticMarkup(
-    h.React.createElement(
-      h.ui.MentionInput,
-      {
-        value: '',
-        onChange: () => {},
-        onSend: () => {},
-        onStop: () => {},
-        members: [
-          { id: 'bot-a', name: '策划编辑', role: '策划', color: 'blue' },
-          { id: 'bot-b', name: '视觉导演', role: '视觉', color: 'green' },
-        ],
-        disabled: false,
-        sending: false,
-        running: false,
-        readOnly: false,
-        placeholder: '输入消息，键入 @ 提及群成员…',
-        t: h.translate,
-      },
-    ),
-  )
+  const h = mountM3Harness(t, {
+    routeHandler: ({ path, method }) => method === 'POST' && path.endsWith('/post')
+      ? { status: 503, json: { ok: false, code: 'unknown-delivery' } }
+      : undefined,
+  })
+  await h.act(async () => {
+    await h.client.refresh()
+    h.client.setActiveRoomId('room-1')
+    h.root.render(h.React.createElement(h.ui.GroupChatView, { t: h.translate, botsClient: h.client }))
+  })
+  await h.act(async () => {
+    h.client.setRoomDraft('room-1', '发送到群聊的原消息')
+    await h.client.sendRoomDraft('room-1')
+  })
+  const stageMarkup = h.container.querySelector('.omx-room-composer-shell').outerHTML
+  assert.match(stageMarkup, /发送到群聊的原消息/)
 
   const probeCss = `
     :where(.probe-reset, .probe-reset *) {
@@ -1706,6 +1853,8 @@ test('real Chromium: ComposerCard layout, token surface, auto-grow reset, light/
       const primary = stage.querySelector('[data-composer-action]')
       const mentionBtn = stage.querySelector('.omx-room-mention-trigger')
       const popover = document.getElementById('probe-popover')
+      const recovery = stage.querySelector('.omx-room-send-recovery')
+      const retry = [...recovery.querySelectorAll('button')].at(-1)
 
       function syncHeight() {
         ta.style.height = 'auto'
@@ -1726,6 +1875,19 @@ test('real Chromium: ComposerCard layout, token surface, auto-grow reset, light/
         const tRect = ta.getBoundingClientRect()
         const bRect = primary.getBoundingClientRect()
         const lRect = mentionBtn.getBoundingClientRect()
+        const rRect = recovery.getBoundingClientRect()
+        const retryRect = retry.getBoundingClientRect()
+        // Check hit testing before showing the @ picker in the same spot.
+        popover.style.display = 'none'
+        const retryClickable = retry.contains(document.elementFromPoint(
+          retryRect.left + retryRect.width / 2,
+          retryRect.top + retryRect.height / 2,
+        ))
+        recovery.style.display = 'none'
+        const composerStaysPut = cRect.top === card.getBoundingClientRect().top
+          && mRect.bottom === msgs.getBoundingClientRect().bottom
+        recovery.style.display = ''
+        popover.style.display = 'grid'
 
         // Position popover right above the card (matching computeMentionPopoverPos)
         const vw = Number(widthAttr)
@@ -1764,6 +1926,11 @@ test('real Chromium: ComposerCard layout, token surface, auto-grow reset, light/
           popLeft: Math.round(pRect.left),
           popRight: Math.round(pRect.right),
           popBottom: Math.round(pRect.bottom),
+          recoveryLeft: Math.round(rRect.left),
+          recoveryRight: Math.round(rRect.right),
+          recoveryBottom: Math.round(rRect.bottom),
+          composerStaysPut,
+          retryClickable,
           cardTop: Math.round(cRect.top),
           overflowX: (
             stage.scrollWidth > vw
@@ -1813,6 +1980,9 @@ test('real Chromium: ComposerCard layout, token surface, auto-grow reset, light/
     assert.ok(m.taSingleHeight >= 36 && m.taSingleHeight < 60, `${label}: single-line floor out of range (${m.taSingleHeight}px)`)
     assert.notEqual(m.popBg, 'rgba(0, 0, 0, 0)', `${label}: popover background must stay opaque`)
     assert.ok(m.popBottom <= m.cardTop, `${label}: popover (${m.popBottom}) must sit cleanly above card (${m.cardTop})`)
+    assert.ok(m.recoveryLeft >= 0 && m.recoveryRight <= m.cardRight && m.recoveryBottom < m.cardTop, `${label}: recovery spans ${m.recoveryLeft}–${m.recoveryRight} with bottom ${m.recoveryBottom}; composer right ${m.cardRight}, top ${m.cardTop}`)
+    assert.equal(m.composerStaysPut, true, `${label}: transient recovery does not move the composer`)
+    assert.equal(m.retryClickable, true, `${label}: retry button receives pointer hits`)
   }
 
   assert.ok(res.darkWide.cardWidth <= 912, 'desktop composer card max-width must stay <= 912px')
@@ -2038,6 +2208,89 @@ test('GroupChatView mounts native conversation host via SessionProvider, preserv
   assert.equal(retainedRefs[0].released, true)
   assert.equal(activeEmbeddedId, undefined)
   assert.ok(wbCalls.some(([id, exp]) => id === undefined && exp === 'bot-room-relay-native-1'))
+})
+
+test('group native provider detaches the old reference before a group or controller switch releases it', async t => {
+  const rooms = [
+    { id: 'room-a', name: '当前群', sessionId: 'relay-a', members: [] },
+    { id: 'room-b', name: '新群', sessionId: 'relay-b', members: [] },
+  ]
+  const h = mountM3Harness(t, {
+    initialSnapshot: { rooms, bots: [], ownedSessionIds: [], blockedSessionIds: [] },
+  })
+  const { React, ui } = h
+  const refs = []
+  const attachedReferences = new Set()
+  const releasedWhileAttached = []
+  const staleRenders = []
+  const expected = { controller: 'first' }
+
+  function makeController(owner) {
+    return {
+      retain(id) {
+        const reference = {
+          ...openRelay(id),
+          id,
+          owner,
+          released: false,
+          readSessionId() {
+            if (this.released) throw new Error('Session reference is released')
+            return id
+          },
+          release() {
+            if (attachedReferences.has(reference)) releasedWhileAttached.push(id)
+            reference.released = true
+          },
+        }
+        refs.push(reference)
+        return reference
+      },
+    }
+  }
+
+  function SessionProvider({ session, children }) {
+    const id = session.readSessionId()
+    React.useLayoutEffect(() => {
+      attachedReferences.add(session)
+      return () => { attachedReferences.delete(session) }
+    }, [session])
+    const activeRoom = h.client.getActiveRoomId()
+    if (id !== rooms.find(room => room.id === activeRoom)?.sessionId || session.owner !== expected.controller) {
+      staleRenders.push({ activeRoom, id, owner: session.owner })
+    }
+    return React.createElement('div', { 'data-native-session': id }, children)
+  }
+
+  const renderSlot = () => React.createElement('span', {}, '原生输入')
+  const first = makeController('first')
+  const second = makeController('second')
+  const render = sessions => h.root.render(React.createElement(ui.GroupChatView, {
+    t: h.translate, botsClient: h.client, sessions, SessionProvider, renderSlot,
+  }))
+
+  await h.act(async () => {
+    await h.client.refresh()
+    h.client.setActiveRoomId('room-a')
+    render(first)
+  })
+  assert.equal(h.container.querySelector('[data-native-session]').dataset.nativeSession, 'relay-a')
+
+  await h.act(async () => { h.client.setActiveRoomId('room-b') })
+  assert.equal(h.container.querySelector('[data-native-session]').dataset.nativeSession, 'relay-b')
+  assert.equal(refs[0].released, true)
+  assert.equal(refs[1].released, false)
+
+  expected.controller = 'second'
+  await h.act(async () => { render(second) })
+  assert.equal(h.container.querySelector('[data-native-session]').dataset.nativeSession, 'relay-b')
+  assert.equal(refs[1].released, true)
+  assert.equal(refs[2].released, false)
+
+  await h.act(async () => { render(undefined) })
+  assert.equal(h.container.querySelector('[data-native-session]'), null)
+  assert.equal(refs[2].released, true)
+  assert.deepEqual(releasedWhileAttached, [], 'release must run after the old native provider has detached')
+  assert.deepEqual(staleRenders, [], 'changing targets must not publish a provider with the prior reference')
 })
 
 test('GroupChatView connects the native composer when the recovered relay enters the session catalog', async t => {

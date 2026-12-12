@@ -350,6 +350,66 @@ test('askBack / resolveWait and multi-child fan-out waking parent once', (t) => 
   assert.equal(db.peekReady({ botId: 'botA' }).length, 1)
 })
 
+test('resolving a blocking answer queues a detached running work but preserves in-flight deliveries', (t) => {
+  const { db } = makeDb(t)
+  const parent = db.ensureForegroundWork({ botId: 'parentBot' }).work
+  for (const hasDelivery of [false, true]) {
+    const worker = db.createWork({ botId: 'workerBot', kind: 'task', status: 'running' }).work
+    const { wait } = db.askBack({ askerWorkId: worker.workId, targetWorkId: parent.workId, bodyPreview: 'Which version?' })
+    if (hasDelivery) {
+      db.recordDirectDeliveryAttempt({ workId: worker.workId, idempotencyKey: 'running-delivery', sessionId: 'worker-session' })
+    }
+    const args = { waitId: wait.waitId, inboxMessage: { kind: 'answer', bodyPreview: 'Version 2' } }
+    const resolved = db.resolveWait(args)
+    assert.equal(resolved.resolved, true)
+    assert.equal(resolved.work.status, 'running')
+    assert.equal(db.recoverDetachedRunning?.(resolved.work) ?? false, !hasDelivery)
+    assert.equal(db.getWork(worker.workId).status, hasDelivery ? 'running' : 'queued')
+    assert.equal(db.resolveWait(args).alreadyClosed, true)
+    assert.equal(db.listInbox(worker.workId, { unreadOnly: true }).length, 1)
+    const claim = db.claimReady({ workId: worker.workId })
+    assert.deepEqual(claim?.unreadMessages.map(row => row.bodyPreview), hasDelivery ? undefined : ['Version 2'])
+  }
+})
+
+test('ordinary parents receive completed results around paused siblings while group barriers stay intact', (t) => {
+  const { db } = makeDb(t)
+  for (const parentKind of ['foreground', 'task', 'room_work']) {
+    for (const pauseFirst of [false, true]) {
+      const parent = parentKind === 'foreground'
+        ? db.ensureForegroundWork({ botId: `parent-${pauseFirst}` }).work
+        : db.createWork({ botId: 'parent', kind: parentKind, status: 'idle',
+          ...(parentKind === 'room_work' ? { roomId: 'room', originKind: 'group' } : {}) }).work
+      db.receiveMessage({ workId: parent.workId, kind: 'request', bodyPreview: 'Combine results' })
+      const initial = db.claimReady({ workId: parent.workId })
+      const first = db.createWork({ botId: 'one', kind: 'task' }).work
+      const second = db.createWork({ botId: 'two', kind: 'task' }).work
+      for (const child of [first, second]) {
+        db.createCall({ parentWorkId: parent.workId, childWorkId: child.workId, callerBotId: parent.botId, calleeBotId: child.botId })
+      }
+      db.yieldWork({ workId: parent.workId, claimToken: initial.claimToken, ackThroughSeq: initial.claimedInboxSeq })
+      const pause = () => db.pauseWork(second.workId, { status: 'needs_verification', reason: 'interrupted_tools' })
+      if (pauseFirst) pause()
+      db.settleWork({ workId: first.workId, outcome: 'done', force: true, summary: 'First result' })
+      if (!pauseFirst) pause()
+      assert.equal(db.listWaits({ workId: parent.workId, status: 'open' }).length, 1)
+      if (parentKind === 'room_work') {
+        assert.equal(db.claimReady({ workId: parent.workId }), undefined)
+        continue
+      }
+      const firstResult = db.claimReady({ workId: parent.workId })
+      assert.deepEqual(firstResult?.unreadMessages.map(row => row.bodyPreview), ['First result'])
+      const yielded = db.yieldWork({ workId: parent.workId, claimToken: firstResult.claimToken, ackThroughSeq: firstResult.claimedInboxSeq })
+      assert.equal(yielded.work.status, 'waiting')
+      assert.equal(db.claimReady({ workId: parent.workId }), undefined)
+      assert.equal(db.getWork(second.workId).status, 'needs_verification')
+      db.settleWork({ workId: second.workId, outcome: 'done', force: true, summary: 'Second result' })
+      const secondResult = db.claimReady({ workId: parent.workId })
+      assert.deepEqual(secondResult?.unreadMessages.map(row => row.bodyPreview), ['Second result'])
+    }
+  }
+})
+
 test('computeProgressSignature, chain stagnation pause, progressing steps, and resumeWork', (t) => {
   const { db } = makeDb(t)
   const root = db.createWork({ botId: 'botA', kind: 'task', title: 'root' }).work
@@ -511,4 +571,19 @@ test('cold crash reconciliation, workspace lock, readonly enforcement, and user_
     .all()
   assert.deepEqual(legacyTables, [])
   checkV2.close()
+})
+
+test('bulk resume holds unresolved room deliveries until the individual work is confirmed', t => {
+  const { db } = makeDb(t)
+  const root = db.ensureForegroundWork({ botId: 'owner' }).work
+  const room = db.createWork({ botId: 'member', kind: 'room_work', roomId: 'room', rootWorkId: root.workId, originKind: 'group' }).work
+  const ordinary = db.createWork({ botId: 'worker', kind: 'task', rootWorkId: root.workId }).work
+  db.pauseWork(room.workId, { status: 'needs_verification', reason: 'room_delivery_unknown' })
+  db.pauseWork(ordinary.workId, { status: 'paused', reason: 'no_progress' })
+  const bulk = db.resumeWork(root.workId)
+  assert.deepEqual(bulk.resumedWorkIds, [ordinary.workId])
+  assert.equal(db.getWork(room.workId).status, 'needs_verification')
+  assert.equal(db.getWork(room.workId).pauseReason, 'room_delivery_unknown')
+  assert.equal(db.peekReady().some(entry => entry.workId === room.workId), false)
+  assert.deepEqual(db.resumeWork(room.workId, { resumeChain: false }).resumedWorkIds, [room.workId])
 })

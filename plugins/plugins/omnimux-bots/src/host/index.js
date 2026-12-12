@@ -22,6 +22,7 @@ import { historyEntry, install as installParts } from './parts.js'
 import { createPrivacyService } from './privacy.js'
 import { mountBotPrompts } from './prompt.js'
 import { createReadOwnChatService } from './read-own-chat.js'
+import { createRoomRelayService } from './room-relay.js'
 import { createRoomReportsService } from './room-reports.js'
 import { createRosterService } from './roster.js'
 import { createRuntimeConfig } from './runtime-config.js'
@@ -247,6 +248,7 @@ async function mountRuntime(ctx, domain, options = {}) {
       sections: structuredClone(state.sections ?? []),
       rooms: structuredClone(Object.values(state.rooms ?? {})),
       roomRows: groups?.roomRowsView?.() ?? [],
+      relayFailures: roomRelay.view(),
       privateArchives: structuredClone(state.privateArchives ?? []),
       prefs: structuredClone(state.prefs ?? {}),
       ownedSessionIds: [...owned.keys()],
@@ -283,6 +285,16 @@ async function mountRuntime(ctx, domain, options = {}) {
   }
 
   async function persistNextState(nextCandidate, { attachSessionId } = {}) {
+    if (nextCandidate.relayPending) {
+      const entries = Object.entries(nextCandidate.relayPending)
+      const current = entries.filter(([, record]) => nextCandidate.rooms?.[record.roomId]?.sessionId === record.sessionId)
+      if (current.length === 0) {
+        nextCandidate = { ...nextCandidate }
+        delete nextCandidate.relayPending
+      } else if (current.length !== entries.length) {
+        nextCandidate = { ...nextCandidate, relayPending: Object.fromEntries(current) }
+      }
+    }
     const nextOwned = indexSessions(nextCandidate)
     try {
       await domain.global.set(nextCandidate)
@@ -345,85 +357,34 @@ async function mountRuntime(ctx, domain, options = {}) {
   const offStep = ctx.on('agent/pre-step', ({ agent }, next) => {
     return inputBlocked(agent.id) ? Promise.resolve({ kind: 'reject' }) : next()
   }, { prepend: true })
-  const FORWARD_CONTEXT_KINDS = new Set(['omnimux-workbench', 'skill-invocation', 'session-reference'])
-  const isForwardableContextMessage = (msg) => {
-    const kind = msg?.source?.kind
-    if (typeof kind !== 'string' || !kind) return false
-    return FORWARD_CONTEXT_KINDS.has(kind) || kind.startsWith('skill-')
-  }
+  const roomRelay = createRoomRelayService(ctx, {
+    getGroups: () => groups,
+    getRoom: id => state.rooms?.[id],
+    getPending: () => state.relayPending ?? {},
+    setPending: (record, keep) => serialize(async () => {
+      if (closing || scheduler?.isReadOnly()) throw new BotError('readonly', 'The group relay is unavailable for writing.')
+      if (state.rooms?.[record.roomId]?.sessionId !== record.sessionId || inputBlocked(record.sessionId)) {
+        throw new BotError('stale', 'The group conversation has moved.')
+      }
+      const relayPending = { ...state.relayPending }
+      if (keep) relayPending[record.id] = record
+      else delete relayPending[record.id]
+      await commitDirect({ ...state, relayPending })
+    }),
+    inputBlocked,
+    writable: () => !closing && scheduler?.isReadOnly() === false,
+    onChanged: notifySubscribers,
+  })
   const offRoomRelay = ctx.on('agent/pre-step', async ({ agent, step = 1, signal }, next) => {
-    const relayRoom = agent?.id ? groups?.roomBySessionId?.(agent.id) : undefined
+    const room = agent?.id ? groups?.roomBySessionId?.(agent.id) : undefined
     const decision = await next()
-    if (!relayRoom || decision?.kind === 'reject' || signal?.aborted) {
-      return decision
-    }
-    if (step !== 1 || !Array.isArray(decision?.messages)) {
-      return { ...decision, __roomRelayed: true, kind: 'enter', messages: [] }
-    }
-    const userMessages = []
-    const textChunks = []
-    const mediaParts = []
-    const filesMeta = []
-    const extraContextTexts = []
-    const seenContext = new Set()
-
-    for (const msg of decision.messages) {
-      if (!msg || typeof msg !== 'object') continue
-      const sourceKind = msg.source?.kind
-      if (sourceKind === 'user' || sourceKind === 'retry') {
-        userMessages.push(msg)
-        const partsList = Array.isArray(msg.content) ? msg.content : []
-        for (const part of partsList) {
-          if (!part || typeof part !== 'object') continue
-          if (part.type === 'text' && typeof part.text === 'string' && part.text.trim()) {
-            textChunks.push(part.text)
-          } else if (part.type === 'image' || part.type === 'file') {
-            mediaParts.push(part)
-            const att = part.attachment && typeof part.attachment === 'object' ? part.attachment : {}
-            filesMeta.push({
-              kind: part.type,
-              name: part.name ?? att.name ?? (part.type === 'image' ? 'image' : 'file'),
-              mimeType: part.mimeType ?? att.mediaType ?? att.mimeType,
-              size: att.size,
-              attachmentId: att.id ?? att.attachmentId,
-              source: part.type === 'image' ? 'image' : 'file',
-            })
-          }
-        }
-      } else if (isForwardableContextMessage(msg)) {
-        const ctxText = textOf(msg.content).trim()
-        if (ctxText && !seenContext.has(ctxText)) {
-          seenContext.add(ctxText)
-          extraContextTexts.push(ctxText)
-        }
-      }
-    }
-
-    const joinedText = textChunks.join('\n').trim()
-    if (joinedText || mediaParts.length > 0 || extraContextTexts.length > 0) {
+    if (!room || decision?.kind === 'reject' || signal?.aborted) return decision
+    if (step === 1 && Array.isArray(decision?.messages)) {
       try {
-        await groups.postUserMessage({
-          roomId: relayRoom.id,
-          text: joinedText,
-          files: filesMeta,
-          contentParts: mediaParts,
-          extraContextTexts,
-          fromBotId: null,
-          authorName: 'User',
-          intent: 'chat',
-        })
-      } catch (err) {
-        ctx.logger?.warn?.('omnimux-bots: failed to relay group prompt', err)
+        await roomRelay.relay(room, agent, decision.messages, signal)
+      } catch (error) {
+        ctx.logger?.warn?.('omnimux-bots: native group relay needs attention', { code: error?.code })
         return { kind: 'reject' }
-      }
-      if (typeof agent?.session?.append === 'function') {
-        for (const msg of userMessages) {
-          try {
-            agent.session.append('user/message', msg, { surfaceOp: 'append' })
-          } catch (err) {
-            ctx.logger?.warn?.('omnimux-bots: failed to append relayed user/message', err)
-          }
-        }
       }
     }
     return { ...decision, __roomRelayed: true, kind: 'enter', messages: [] }
@@ -794,6 +755,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     emitRoomEvent: payload => emitBotEvent({ type: 'room-event', payload }),
     onStateChanged: () => notifySubscribers(),
     onGroupDeleted: async (room) => {
+      roomRelay.forget(room.id)
       await memory?.archiveGroupMemory?.(room)
       parts?.forgetGroupParts?.(room)
     },
@@ -1706,7 +1668,10 @@ async function mountRuntime(ctx, domain, options = {}) {
     }
     const workResumeMatch = /^works\/([^/]+)\/resume$/.exec(cleanSubpath)
     if (workResumeMatch && method === 'POST') {
-      return handoffs.resumePausedWork(decodePathParam(workResumeMatch[1]), body)
+      const ref = decodePathParam(workResumeMatch[1])
+      const work = handoffs.findDbWork(ref)
+      if (work?.pauseReason === 'room_delivery_unknown') return groups.recheckRoomWork(work)
+      return handoffs.resumePausedWork(ref, body)
     }
     const workCancelMatch = /^works\/([^/]+)\/cancel$/.exec(cleanSubpath)
     if (workCancelMatch && method === 'POST') {
@@ -1738,21 +1703,18 @@ async function mountRuntime(ctx, domain, options = {}) {
     }
     const groupPostMatch = /^groups\/([^/]+)\/post$/.exec(cleanSubpath)
     if (groupPostMatch && method === 'POST') {
-      const {
-        fromBotId: _ignoredBotId,
-        authorName: _ignoredAuthor,
-        report_back: _ignoredReportBack,
-        callerWorkId: _ignoredWorkId,
-        fromSessionId: _ignoredSessionId,
-        ...safeBody
-      } = body ?? {}
+      const { text, to, intent } = body ?? {}
       return groups.postUserMessage({
-        ...safeBody,
+        text, to, intent, requestId,
         roomId: decodePathParam(groupPostMatch[1]),
         fromBotId: null,
         authorName: 'User',
         report_back: false,
       })
+    }
+    const groupRelayRetryMatch = /^groups\/([^/]+)\/relay-retry$/.exec(cleanSubpath)
+    if (groupRelayRetryMatch && method === 'POST') {
+      return roomRelay.retry(decodePathParam(groupRelayRetryMatch[1]), body?.id, signal)
     }
     const groupStopMatch = /^groups\/([^/]+)\/stop$/.exec(cleanSubpath)
     if (groupStopMatch && method === 'POST') {
@@ -1910,6 +1872,8 @@ async function mountRuntime(ctx, domain, options = {}) {
         localAgents?.dispose?.()
         await chatIndex.close()
         readOwnChat.close()
+        offRoomRelay()
+        await roomRelay.close()
         groups.close()
         groupGoals.close()
         groupTasks.close()
@@ -1922,7 +1886,6 @@ async function mountRuntime(ctx, domain, options = {}) {
         approvals.close()
         privacy.close()
         await ledger.close()
-        offRoomRelay()
         offStep()
         offInput()
         await domain.close()

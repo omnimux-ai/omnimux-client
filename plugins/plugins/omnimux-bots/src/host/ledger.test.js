@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -161,4 +162,194 @@ test('searchGroupBook aligns with groups.js row fields, excludes [PASS], honors 
   assert.equal(page.hasMoreBefore, false)
   assert.equal(page.hasMoreAfter, true)
   await ledger.close()
+})
+
+// Exercise the old publishing behavior when checking these regressions on the base revision.
+const appendDurable = async (ledger, book, row) => {
+  if (ledger.appendDurable) return ledger.appendDurable(book, row)
+  const appended = ledger.append(book, row)
+  await ledger.flush(book)
+  return appended
+}
+const reconcileRoom = (ledger, book, room) => ledger.reconcileRoom?.(book, room) ?? room
+
+test('durable room append rejects a real write failure without publishing or losing the prior post', async t => {
+  const dshHome = mkdtempSync(join(tmpdir(), 'omx-ledger-durable-'))
+  const book = 'group-durable'
+  const ledger = createLedgerService({ dshHome })
+  t.after(async () => {
+    await ledger.close()
+    rmSync(dshHome, { recursive: true, force: true })
+  })
+
+  mkdirSync(ledger.pathOf(book), { recursive: true })
+  const first = { seq: 1, text: 'alpha', postKey: 'post-one' }
+  await assert.rejects(appendDurable(ledger, book, first))
+  assert.deepEqual(ledger.records(book), [])
+
+  rmSync(ledger.pathOf(book), { recursive: true })
+  // When the write fails, the stable post key must remain usable.
+  assert.deepEqual(await appendDurable(ledger, book, first), first)
+  assert.deepEqual(ledger.findByPostKey?.(book, first.postKey), first)
+  assert.equal(readFileSync(ledger.pathOf(book), 'utf8'), `${JSON.stringify(first)}\n`)
+  await assert.rejects(appendDurable(ledger, book, { ...first, text: 'different' }))
+  assert.deepEqual(await appendDurable(ledger, book, first), first)
+
+  await ledger.close()
+  const reopened = createLedgerService({ dshHome })
+  t.after(() => reopened.close())
+  assert.deepEqual(reopened.records(book), [first])
+  assert.deepEqual(reopened.findByPostKey?.(book, first.postKey), first)
+})
+
+test('room reconciliation keeps the sequence ahead of large persisted histories', async t => {
+  const dshHome = mkdtempSync(join(tmpdir(), 'omx-ledger-reconcile-'))
+  const book = 'group-historical'
+  const ledger = createLedgerService({ dshHome })
+  t.after(async () => {
+    await ledger.close()
+    rmSync(dshHome, { recursive: true, force: true })
+  })
+  const row = seq => ({ seq, text: seq === 150_000 ? '[PASS]' : `line ${seq}`, postKey: `key-${seq}` })
+  mkdirSync(ledger.dir, { recursive: true })
+  writeFileSync(ledger.pathOf(book), Array.from({ length: 150_000 }, (_, i) => JSON.stringify(row(i + 1))).join('\n') + '\n')
+
+  for (const storedSeq of [0, 3, 149_999, 150_001]) {
+    const room = { seq: storedSeq, log: storedSeq === 0 ? [] : [row(storedSeq)] }
+    const before = structuredClone(room)
+    const reconciled = await reconcileRoom(ledger, book, room)
+    assert.deepEqual(room, before)
+    assert.equal(reconciled.seq, Math.max(storedSeq, 150_000))
+    assert.equal(reconciled.log.length, 200)
+    assert.deepEqual(reconciled.log.at(-1), row(reconciled.seq))
+  }
+  const last = row(150_002)
+  await appendDurable(ledger, book, last)
+  await ledger.close()
+  const reopened = createLedgerService({ dshHome })
+  t.after(() => reopened.close())
+  assert.deepEqual(reopened.record(book, 1), row(1))
+  assert.deepEqual(reopened.record(book, 150_001), row(150_001))
+  assert.deepEqual(reopened.findByPostKey?.(book, last.postKey), last)
+  assert.equal(reopened.records(book).length, 150_002)
+})
+
+test('room reconciliation durably fills cache-only gaps and rejects conflicting sequences', async t => {
+  const dshHome = mkdtempSync(join(tmpdir(), 'omx-ledger-backfill-'))
+  const book = 'group-gap'
+  const ledger = createLedgerService({ dshHome })
+  t.after(async () => {
+    await ledger.close()
+    rmSync(dshHome, { recursive: true, force: true })
+  })
+  const rows = [1, 2, 3, 4].map(seq => ({ seq, text: `line ${seq}` }))
+  await Promise.all([appendDurable(ledger, book, rows[0]), appendDurable(ledger, book, rows[2])])
+  assert.deepEqual(await reconcileRoom(ledger, book, { seq: 4, log: [rows[1], rows[3]] }), { seq: 4, log: rows })
+  await assert.rejects(
+    Promise.resolve().then(() => reconcileRoom(ledger, book, { seq: 4, log: [{ seq: 3, text: 'collision' }] })),
+    { code: 'conflict' },
+  )
+  await ledger.close()
+  const reopened = createLedgerService({ dshHome })
+  t.after(() => reopened.close())
+  assert.deepEqual(reopened.records(book), rows)
+})
+
+test('durable room append rejects an unmanaged target and a read-only ledger', async t => {
+  const dshHome = mkdtempSync(join(tmpdir(), 'omx-ledger-managed-'))
+  const book = 'group-managed'
+  let readOnly = false
+  const ledger = createLedgerService({ dshHome, isReadOnly: () => readOnly })
+  t.after(async () => {
+    await ledger.close()
+    rmSync(dshHome, { recursive: true, force: true })
+  })
+  mkdirSync(ledger.dir, { recursive: true })
+  const outsideFile = join(dshHome, 'outside')
+  writeFileSync(outsideFile, 'leave this intact')
+  symlinkSync(outsideFile, ledger.pathOf(book), 'file')
+
+  const row = { seq: 1, text: 'would modify the target' }
+  await assert.rejects(appendDurable(ledger, book, row))
+  assert.deepEqual(ledger.records(book), [])
+  assert.equal(readFileSync(outsideFile, 'utf8'), 'leave this intact')
+  rmSync(ledger.pathOf(book))
+  readOnly = true
+  await assert.rejects(appendDurable(ledger, book, row), { code: 'readonly' })
+})
+
+test('durable room append rolls back a short write or failed fsync before retrying the post', async t => {
+  const dshHome = mkdtempSync(join(tmpdir(), 'omx-ledger-rollback-'))
+  const book = 'group-rollback'
+  let fault
+  const ioError = message => Object.assign(new Error(message), { code: 'EIO' })
+  const ledger = createLedgerService({
+    dshHome,
+    async openAppendFile(path, flags, mode) {
+      const file = await open(path, flags, mode)
+      let failSync = fault === 'sync'
+      return {
+        stat: () => file.stat(),
+        readFile: () => file.readFile(),
+        close: () => file.close(),
+        async writeFile(line, encoding) {
+          if (fault === 'write' || fault === 'rollback') {
+            await file.writeFile(line.slice(0, 8), encoding)
+            throw ioError('Fixture short write')
+          }
+          await file.writeFile(line, encoding)
+        },
+        async truncate(size) {
+          if (fault === 'rollback') throw ioError('Fixture truncate failure')
+          await file.truncate(size)
+        },
+        async sync() {
+          if (failSync) {
+            failSync = false
+            throw ioError('Fixture sync failure')
+          }
+          await file.sync()
+        },
+      }
+    },
+  })
+  const path = ledger.pathOf(book)
+  t.after(async () => {
+    await ledger.close()
+    rmSync(dshHome, { recursive: true, force: true })
+  })
+
+  const first = { seq: 1, text: 'saved before failure', postKey: 'initial-post' }
+  await appendDurable(ledger, book, first)
+  for (const [index, stage] of ['write', 'sync'].entries()) {
+    const row = { seq: index + 2, text: 'retry safely', postKey: `key-${stage}` }
+    const original = readFileSync(path, 'utf8')
+    fault = stage
+    await assert.rejects(appendDurable(ledger, book, row), { code: 'EIO' })
+    assert.equal(readFileSync(path, 'utf8'), original)
+    assert.equal(ledger.record(book, row.seq), undefined)
+    assert.equal(ledger.findByPostKey?.(book, row.postKey), undefined)
+    fault = undefined
+    assert.deepEqual(await appendDurable(ledger, book, row), row)
+  }
+  assert.deepEqual(ledger.records(book).map(row => row.seq), [1, 2, 3])
+
+  const uncertain = { seq: 4, text: 'unconfirmed', postKey: 'uncertain-post' }
+  fault = 'rollback'
+  await assert.rejects(appendDurable(ledger, book, uncertain), { code: 'unknown-delivery' })
+  assert.throws(() => ledger.findByPostKey(book, uncertain.postKey), { code: 'unknown-delivery' })
+  await assert.rejects(appendDurable(ledger, book, uncertain), { code: 'unknown-delivery' })
+
+  fault = undefined
+  await ledger.close()
+  const reopened = createLedgerService({ dshHome })
+  try {
+    assert.deepEqual(await reconcileRoom(reopened, book, { seq: 3, log: [] }), {
+      seq: 3, log: reopened.records(book),
+    })
+    assert.equal(reopened.findByPostKey(book, uncertain.postKey), undefined)
+    assert.deepEqual(await appendDurable(reopened, book, uncertain), uncertain)
+  } finally {
+    await reopened.close()
+  }
 })

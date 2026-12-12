@@ -203,10 +203,10 @@ export function createGroupGoalsService(ctx, {
     }
   }
 
-  function announce(room, reply) {
+  async function announce(room, reply) {
     if (!reply) return
     const text = formatGoalNotice(reply)
-    logRoom?.(room, {
+    await logRoom?.(room, {
       from: 'system',
       fromName: 'OmniMux Bots',
       who: 'OmniMux Bots',
@@ -243,7 +243,7 @@ export function createGroupGoalsService(ctx, {
     let resultRef
     let nextPrompt = ''
 
-    const { room } = await mutateRoom(roomId, (nextRoom, state) => {
+    const { room } = await mutateRoom(roomId, async (nextRoom, state) => {
       const admin = (nextRoom.members ?? []).map(id => state.bots?.[id]).filter(Boolean).find(b => isAdminOf?.(nextRoom, b.id))
       if (action === 'show') {
         if (isUser) {
@@ -332,7 +332,7 @@ export function createGroupGoalsService(ctx, {
         throw new BotError('invalid', res.error)
       }
       resultRef = res
-      if (res?.reply) announce(nextRoom, res.reply)
+      if (res?.reply) await announce(nextRoom, res.reply)
       return { res }
     })
 
@@ -442,7 +442,7 @@ export function createGroupGoalsService(ctx, {
   async function markGoalIdleOnStartup(roomId) {
     const room = roomOf?.(roomId)
     if (room?.goal?.status !== 'active' || room.goal.idle === true) return false
-    const res = await mutateRoom(roomId, (nextRoom) => {
+    const res = await mutateRoom(roomId, async (nextRoom) => {
       if (nextRoom.goal?.status !== 'active' || nextRoom.goal.idle === true) {
         return { noSave: true, changed: false }
       }
@@ -477,11 +477,11 @@ export function createGroupGoalsService(ctx, {
   async function goalAdminCleared(roomId, reason = 'no admin is assigned') {
     const room = roomOf?.(roomId)
     if (room?.goal?.status !== 'active') return false
-    const res = await mutateRoom(roomId, (nextRoom) => {
+    const res = await mutateRoom(roomId, async (nextRoom) => {
       if (nextRoom.goal?.status !== 'active') return { noSave: true }
       const paused = pauseGoal(nextRoom, 'system', Date.now(), reason)
       if (paused.error) return { noSave: true }
-      announce(nextRoom, paused.reply)
+      await announce(nextRoom, paused.reply)
       return { paused }
     })
     if (res.paused) {

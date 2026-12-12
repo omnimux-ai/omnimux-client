@@ -2345,6 +2345,39 @@ test('BotInspector tabTasks badge deduplicates botWorks and botPaused IDs and co
   assert.match(tasksTab.textContent, /3/)
 })
 
+test('BotInspector keeps unnumbered group work inside a 320px sidebar', async t => {
+  const workId = `room-invite:${'a'.repeat(64)}:bot-${'b'.repeat(32)}`
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      bots: [{ id: 'bot-lead', name: '主编', sessionId: 's-lead', workDir: '/p', tasks: [], segments: [] }],
+      mainBotIds: ['bot-lead'],
+      ownedSessionIds: ['s-lead'],
+      blockedSessionIds: [],
+      works: [{ workId, kind: 'room_work', toBotId: 'bot-lead', status: 'needs_verification' }],
+      pausedWorks: [{ id: workId, roomId: 'r-1', to: 'bot-lead', reason: 'room_delivery_unknown' }],
+    },
+  })
+  await h.mount()
+  await h.act(async () => { h.openSession('s-lead') })
+  const tasksTab = [...h.container.querySelectorAll('.omx-bot-inspector [role="tab"]')][1]
+  await h.act(async () => { tasksTab.click() })
+  await h.flush()
+
+  const inspector = h.container.querySelector('.omx-bot-inspector')
+  const geometries = runStyleDomProbe({
+    name: 'bot-inspector-work-recovery-width',
+    styles: readFileSync(join(here, 'styles.css'), 'utf8'),
+    html: `<div style="width:320px;height:800px">${inspector.outerHTML}</div>`,
+    measure: () => [...document.querySelectorAll('.omx-pause-card, .omx-work-card')].map(card => ({
+      overflow: card.scrollWidth > card.clientWidth,
+      actions: card.querySelectorAll('button').length,
+    })),
+  })
+  assert.deepEqual(geometries, [{ overflow: false, actions: 2 }, { overflow: false, actions: 1 }])
+  assert.doesNotMatch(inspector.textContent, /room-invite:/)
+  assert.match(inspector.querySelector('.omx-pause-card').textContent, /群消息投递待核验/)
+})
+
 test('M4 MemoryPanel in BotInspector supports summary/entries/history/config, pin/layer/edit/move/forget, tidy-undo, ask, race guard, and readOnly', async t => {
   const h = mountHarness(t, {
     initialSnapshot: {

@@ -601,6 +601,7 @@ export function createHandoffsService(ctx, {
         },
       },
     })
+    if (!res.resolved) return { error: 'wait_already_resolved', work: mapWorkCompat(res.work) }
     return {
       status: 'answered',
       id: work.workId,
@@ -678,6 +679,9 @@ export function createHandoffsService(ctx, {
     const db = coordDb()
     const work = findDbWork(idOrRef)
     if (work === undefined) throw new BotError('not-found', `Work "${idOrRef}" not found.`)
+    if (work.pauseReason === 'native_claim_returned') {
+      return scheduler.resumeReturnedWork(work).finally(() => onStateChanged?.())
+    }
     const res = db.resumeWork(work.workId, { resumeChain, resetProgress, reason })
     if (res.resumed) {
       void scheduler?.kickScheduler?.().catch(() => {})
@@ -834,6 +838,7 @@ export function createHandoffsService(ctx, {
     const add = (list, id) => { if (id !== undefined && !list.includes(id)) list.push(id) }
     for (const wait of db.listWaits({ status: 'open', limit: 500 })) {
       if (wait.kind !== 'call' && wait.kind !== 'ask') continue
+      if (wait.kind === 'call' && db.getCall(wait.targetId)?.status !== 'open') continue
       const ownerWork = db.getWork(wait.workId)
       if (ownerWork === undefined || ownerWork.kind === 'foreground' || TERMINAL_STATUSES.has(ownerWork.status)) continue
       if (ownerWork.status === 'running') continue
@@ -1266,7 +1271,7 @@ export function createHandoffsService(ctx, {
 
   const answerWorkTool = defineTool({
     name: 'omnimux_bot_answer_work',
-    description: 'Answer a teammate Bot\'s ask_back question on work you delegated (#W...), unblocking and resuming that work.',
+    description: 'Save an answer to a teammate Bot\'s ask_back question on work you delegated (#W...) and check its current dispatch status.',
     parameters: {
       answer: { type: 'string', required: true, description: 'Decision or information needed to unblock the waiting Bot.' },
       work_id: { type: 'string', description: 'Optional work ref (e.g. W1) or id; defaults to the single waiting question.' },
@@ -1331,10 +1336,24 @@ export function createHandoffsService(ctx, {
       if (outcome?.error !== undefined) {
         throw new BotError('conflict', `Could not answer work #${resolved.work.ref ?? resolved.id}: ${outcome.error}.`)
       }
-      await scheduler?.kickScheduler?.({ botId: worker.id, workId: resolved.id })
+      let dispatchError
+      try {
+        await scheduler?.kickScheduler?.({ botId: worker.id, workId: resolved.id, throwOnError: true })
+      } catch (error) {
+        dispatchError = error
+        warn('omnimux-bots: answer saved but dispatch failed', error)
+      }
       onStateChanged?.()
       const ref = resolved.work.ref ? `#${resolved.work.ref}` : resolved.id
-      return `Answered ${worker.name} on work ${ref}; it will resume and return the result when finished.`
+      const current = coordDb()?.getWork(resolved.id)
+      const saved = `Answered ${worker.name} on work ${ref}. The answer was saved.`
+      if (current?.status === 'failed') return `${saved} The work failed during dispatch.`
+      if (current?.status === 'stopped' || current?.status === 'done') return `${saved} The work is ${current.status}.`
+      if (current?.status === 'paused' || current?.status === 'needs_verification') return `${saved} The work needs review before it can continue.`
+      if (dispatchError) return `${saved} Dispatch could not be confirmed. Check the work status before retrying.`
+      if (current?.status === 'queued') return `${saved} The work is queued.`
+      if (current?.status === 'running' && scheduler?.isWorkActive?.(current.workId)) return `${saved} The work is active and the answer is available in its inbox.`
+      return `${saved} Waiting for the work to resume.`
     },
   })
 

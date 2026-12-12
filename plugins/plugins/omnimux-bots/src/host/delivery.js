@@ -154,6 +154,10 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
   let boundTurnSummary
 
   const collectInterruptedTools = () => [...explicitInterruptedTools, ...openTools.values()]
+  const directKey = id => id == null ? undefined : JSON.stringify([id])
+  const dispatchKey = data => data?.parentCallId && data.subCallId
+    ? JSON.stringify([data.parentCallId, data.subCallId])
+    : undefined
 
   const finalizeBoundTurn = (reason, endSeq) => {
     const kind = reason?.kind
@@ -244,8 +248,14 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
         }
         for (const msg of inserted) {
           if (matchesIdempotency(msg?.source, wantedKey)) {
+            // DSH can return an unopened claim before an error/cancellation,
+            // or restore it after persisting an interruption on attachment.
+            const sameClaim = !consumed && msg.id && matchedMessageId === msg.id
+            const returned = sameClaim && currentTurn !== undefined && targetTurn === currentTurn
+            if (returned) targetTurn = undefined
+            if (sameClaim && boundTurnSummary?.turnEndKind === 'interrupted') boundTurnSummary = undefined
             matchedMessageId = msg.id
-            if (!consumed) state = 'queued'
+            if (!consumed) state = returned ? 'returned' : 'queued'
           }
         }
       }
@@ -281,10 +291,12 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
     if (currentTurn !== undefined && (targetTurn === currentTurn || wantedTurn === currentTurn)) {
       if (event.type === 'tool/call' || event.type === 'tool/ptc-dispatch-start') {
         currentToolCalls += 1
-        const callId = event.data?.callId ?? `call_${currentToolCalls}`
-        openTools.set(callId, String(event.data?.name ?? 'tool'))
-      } else if (event.type === 'tool/result') {
-        const callId = event.data?.message?.source?.callId ?? event.data?.callId
+        const callId = event.type === 'tool/ptc-dispatch-start' ? dispatchKey(event.data) : directKey(event.data?.callId)
+        openTools.set(callId ?? Symbol(), String(event.data?.name ?? 'tool'))
+      } else if (event.type === 'tool/result' || event.type === 'tool/ptc-dispatch') {
+        const callId = event.type === 'tool/ptc-dispatch'
+          ? dispatchKey(event.data)
+          : directKey(event.data?.message?.source?.callId ?? event.data?.callId)
         const toolName = (callId !== undefined ? openTools.get(callId) : undefined)
           ?? event.data?.message?.source?.toolName
           ?? event.data?.name
@@ -303,6 +315,9 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
     if (event.type === 'turn/end') {
       if (targetTurn !== undefined && currentTurn === targetTurn) {
         finalizeBoundTurn(event.data?.reason, event.seq)
+        // Turn numbers can repeat across driver lifetimes. A later turn
+        // must present the same delivery key to replace this receipt.
+        if (wantedKey !== undefined) targetTurn = undefined
       }
       currentTurn = undefined
     }
@@ -343,6 +358,7 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
   if (liveMsg !== undefined) {
     return {
       status: 'queued',
+      ...(state === 'returned' ? { claimReturned: true } : {}),
       consumed: false,
       messageId: liveMsg.id,
       ...(wantedKey !== undefined ? { idempotencyKey: wantedKey } : {}),
@@ -351,9 +367,10 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
     }
   }
 
-  if (state === 'queued' || state === 'aborted') {
+  if (state === 'queued' || state === 'returned' || state === 'aborted') {
     return {
-      status: state,
+      status: state === 'returned' ? 'queued' : state,
+      ...(state === 'returned' ? { claimReturned: true } : {}),
       consumed: false,
       ...(matchedMessageId !== undefined ? { messageId: matchedMessageId } : {}),
       ...(wantedKey !== undefined ? { idempotencyKey: wantedKey } : {}),
@@ -605,4 +622,23 @@ export async function deliverPrompt(ctx, {
     if (enqueued && error && typeof error === 'object') error.delivered = true
     throw error
   }
+}
+
+// resolveAgent attaches an idle driver without waking its restored inbox.
+// Re-arm only that exact queued item, with its original identity and key.
+export async function wakeSingleQueuedInput(ctx, sessionId, key, expectedId) {
+  const agent = ctx.agents?.get?.(sessionId)
+  if (agent?.status !== 'idle' || agent.session?.header?.id !== sessionId) return false
+  const { inbox } = agent
+  // A wake appends the message, then consumes all steering plus the first
+  // queued turn. Removing and re-adding one of several items changes order.
+  if (!Array.isArray(inbox?.nextStep) || !Array.isArray(inbox.nextTurn) ||
+      inbox.nextStep.length + inbox.nextTurn.length !== 1) return false
+  const matches = m => m?.source?.idempotencyKey === key || m?.source?.rpcId === key
+  const step = inbox?.nextStep?.find(matches)
+  const item = step ?? inbox?.nextTurn?.find(matches)
+  const send = step ? agent.steer : agent.followup
+  if (!item?.id || (expectedId && item.id !== expectedId) || typeof send !== 'function' || !inbox.remove?.(item.id)) return false
+  send.call(agent, item)
+  return await ctx.sessions?.flush?.(agent.session) !== false
 }

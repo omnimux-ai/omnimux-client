@@ -7,7 +7,7 @@ import { BOTS_SOURCE_KIND } from './delivery.js'
 import { createHandoffsService } from './handoffs.js'
 import { createScheduler } from './scheduler.js'
 
-function createHandoffsFixture(root) {
+function createHandoffsFixture(root, { promptError } = {}) {
   const dshHome = join(root, 'dsh')
   const teamDir = join(root, 'team')
   mkdirSync(dshHome, { recursive: true })
@@ -71,6 +71,7 @@ function createHandoffsFixture(root) {
     sessionController: {
       async resolveAgent(id) { return { agent: agents.get(id) } },
       async prompt(input) {
+        if (promptError?.(input)) throw Object.assign(new Error('Could not send'), { code: 'session/not-found' })
         prompts.push(input)
         const s = sessions.get(input.sessionId)
         s?.events.push({ seq: s.events.length, type: 'agent/inbox/inserted', data: { target: 'next-turn', inserted: [{ id: input.requestId, content: input.content, source: input.source }] } })
@@ -139,6 +140,109 @@ function createHandoffsFixture(root) {
     },
   }
 }
+
+test('resume a returned delegation once, preserving its native identity across chain and concurrent retries', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-returned-delegation-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const h = createHandoffsFixture(root)
+  t.after(() => h.cleanup())
+  const agent = h.agents.get('sess-dev')
+  const db = h.scheduler.coordDb
+  const work = db.createWork({ botId: 'bot-dev', kind: 'task', sessionId: agent.id }).work
+  db.receiveMessage({ workId: work.workId, kind: 'request', bodyPreview: 'Check input', wake: true })
+  const claim = db.claimReady({ workId: work.workId })
+  const key = 'original-key'
+  db.beginDeliveryAttempt({ workId: work.workId, claimToken: claim.claimToken, throughSeq: claim.claimedInboxSeq, idempotencyKey: key })
+  const source = { kind: BOTS_SOURCE_KIND, coordWorkId: work.workId, idempotencyKey: key, coordThroughSeq: claim.claimedInboxSeq }
+  const original = { id: 'original', source, content: [{ type: 'text', text: 'Check input' }] }
+  const queued = { type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: [original] } }
+  agent.session.events.push(queued, { type: 'turn/start', data: { turn: 1 } },
+    { type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: [], removedCount: 1 } },
+    queued, { type: 'turn/end', data: { turn: 1, reason: { kind: 'error' } } })
+  agent.inbox.nextTurn.push(original)
+  const wakes = []
+  agent.inbox.remove = id => agent.inbox.nextTurn[0]?.id === id && !!agent.inbox.nextTurn.shift()
+  agent.followup = message => { wakes.push(message); agent.status = 'running' }
+  await h.scheduler.adoptLiveWork()
+  assert.equal(db.getWork(work.workId).status, 'needs_verification')
+  agent.session.snapshotEvents = () => { throw new Error('Temporary session read failure') }
+  await h.scheduler.adoptLiveWork()
+  delete agent.session.snapshotEvents
+  assert.equal(db.getWork(work.workId).pauseReason, 'native_claim_returned')
+  const sibling = db.createWork({ botId: 'bot-qa', kind: 'task', parentWorkId: work.workId }).work
+  db.pauseWork(sibling.workId, { pauseChain: true, reason: 'idle_loop' })
+  assert.equal(db.getWork(work.workId).pauseReason, 'native_claim_returned')
+  assert.deepEqual(db.resumeWork(sibling.workId).resumedWorkIds, [sibling.workId])
+  assert.equal(db.getWork(work.workId).activeDeliveryKey, key)
+  assert.equal(db.resumeWork(work.workId).resumed, false)
+  assert.equal(db.resumeWork(work.workId, { resumeChain: false }).resumed, false)
+  const other = { id: 'other' }
+  agent.inbox.nextTurn.push(other)
+  await assert.rejects(h.handoffs.resumePausedWork(work.workId), { code: 'unknown-delivery' })
+  assert.deepEqual(agent.inbox.nextTurn, [original, other])
+  assert.equal(db.getWork(work.workId).status, 'needs_verification')
+  agent.inbox.nextTurn.pop()
+  const results = await Promise.allSettled([h.handoffs.resumePausedWork(work.workId), h.handoffs.resumePausedWork(work.workId)])
+  assert.equal(results.filter(r => r.value?.resumed).length, 1)
+  assert.equal(wakes.length, 1)
+  assert.equal(wakes[0], original)
+  assert.equal(db.getWork(work.workId).activeDeliveryKey, key)
+  h.emitSessionEvent(agent.session, { type: 'turn/start', data: { turn: 2 } })
+  h.emitSessionEvent(agent.session, { type: 'user/message', data: { source } })
+  h.emitSessionEvent(agent.session, { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'Confirmed' }] } } })
+  h.emitSessionEvent(agent.session, { type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } })
+  assert.equal(db.getWork(work.workId).status, 'done')
+  assert.equal(db.getWork(work.workId).resultSummary, 'Confirmed')
+  assert.equal(db.listInbox(work.workId, { unreadOnly: true }).length, 0)
+  assert.equal(h.prompts.length, 0)
+})
+
+test('queued delegation preserves other inputs and can reconcile a later saved receipt without another wake', async t => {
+  for (const restart of [false, true, 'temporary-read-error']) {
+    const root = mkdtempSync(join(tmpdir(), 'omx-mixed-delegation-'))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    const h = createHandoffsFixture(root)
+    t.after(() => h.cleanup())
+    const agent = h.agents.get('sess-dev')
+    const db = h.scheduler.coordDb
+    const work = db.createWork({ botId: 'bot-dev', kind: 'task', sessionId: agent.id }).work
+    db.receiveMessage({ workId: work.workId, kind: 'request', bodyPreview: 'Check input', wake: true })
+    const claim = db.claimReady({ workId: work.workId })
+    const key = 'pending-key'
+    db.beginDeliveryAttempt({ workId: work.workId, claimToken: claim.claimToken, throughSeq: claim.claimedInboxSeq, idempotencyKey: key })
+    const source = { kind: BOTS_SOURCE_KIND, coordWorkId: work.workId, idempotencyKey: key }
+    const original = { id: 'pending', source, content: [{ type: 'text', text: 'Check input' }] }
+    const other = { id: 'other' }
+    agent.inbox.nextTurn.push(original, other)
+    const actions = []
+    agent.inbox.remove = id => { actions.push(id); return false }
+    agent.followup = message => actions.push(message.id)
+    await h.scheduler.adoptLiveWork()
+    assert.deepEqual(actions, [])
+    assert.deepEqual(agent.inbox.nextTurn, [original, other])
+    assert.equal(db.getWork(work.workId).status, 'needs_verification')
+    agent.inbox.nextTurn.length = 0
+    agent.session.events.push(
+      { type: 'turn/start', data: { turn: 2 } },
+      { type: 'user/message', data: { source } },
+      { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'Saved result' }] } } },
+      { type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } })
+    if (restart) {
+      if (restart === 'temporary-read-error') {
+        agent.session.snapshotEvents = () => { throw new Error('Temporary session read failure') }
+      }
+      await h.scheduler.adoptLiveWork()
+      delete agent.session.snapshotEvents
+      assert.equal(db.getWork(work.workId).activeDeliveryKey, key)
+      assert.equal(db.getWork(work.workId).pauseReason, 'native_claim_returned')
+    }
+    const result = await h.handoffs.resumePausedWork(work.workId)
+    assert.equal(result.work.status, 'done')
+    assert.equal(result.work.resultSummary, 'Saved result')
+    assert.deepEqual(actions, [])
+    assert.equal(h.prompts.length, 0)
+  }
+})
 
 test('handoffs enforce request_id idempotency, conflict, echo follow_up_to guard, and private refusal', async t => {
   const root = mkdtempSync(join(tmpdir(), 'omx-ho-req-'))
@@ -407,4 +511,25 @@ test('D1 silent note prepended before waking reply still enforces follow_up_to e
   const qaWork = db.listWorks({ botId: 'bot-qa' }).find(w => w.title === 'Check manual task artifact')
   const qaCall = db.listCalls({ childWorkId: qaWork.workId, limit: 1 })[0]
   assert.equal(qaCall.returnAddress, 'task:manual-t-1')
+})
+
+
+test('answer_work records the answer once and reports when scheduling cannot resume', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-ho-answer-failed-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const h = createHandoffsFixture(root, { promptError: input => input.sessionId === 'sess-dev' })
+  t.after(() => h.cleanup())
+  const db = h.scheduler.coordDb
+  const parent = db.ensureForegroundWork({ botId: 'bot-main', sessionId: 'sess-main' }).work
+  const worker = db.createWork({ botId: 'bot-dev', sessionId: 'sess-dev', kind: 'task', status: 'waiting' }).work
+  db.createCall({ parentWorkId: parent.workId, childWorkId: worker.workId, callerBotId: 'bot-main', calleeBotId: 'bot-dev' })
+  db.askBack({ askerWorkId: worker.workId, targetWorkId: parent.workId, bodyPreview: 'What version?' })
+
+  const answer = h.tools.get('omnimux_bot_answer_work').def
+  const receipt = await answer.execute({ work_id: worker.workId, answer: 'Version 2' }, { agent: h.agents.get('sess-main') })
+  assert.match(receipt, /answer (?:was )?saved/i)
+  assert.match(receipt, /failed/i)
+  assert.doesNotMatch(receipt, /will resume/i)
+  assert.equal(db.getWork(worker.workId).status, 'failed')
+  assert.equal(db.listInbox(worker.workId).filter(row => row.kind === 'answer').length, 1)
 })
