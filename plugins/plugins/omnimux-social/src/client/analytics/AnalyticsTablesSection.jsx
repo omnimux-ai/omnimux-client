@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import {
   Button,
   Table,
@@ -49,12 +49,13 @@ function metricCells(row) {
 
 export function AnalyticsTablesSection({
   dashboard,
+  platformSort,
+  setPlatformSort,
   postSort,
   setPostSort,
   exportFilename,
   t,
 }) {
-  const [platformSort, setPlatformSort] = useState({ key: 'views', dir: 'desc' })
   const platformRows = useMemo(
     () => sortRows(dashboard.platformBreakdown || [], platformSort),
     [dashboard.platformBreakdown, platformSort],

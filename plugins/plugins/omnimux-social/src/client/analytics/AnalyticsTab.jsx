@@ -30,6 +30,7 @@ export function AnalyticsTab({
   const [searchInput, setSearchInput] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [metric, setMetric] = useState('er')
+  const [platformSort, setPlatformSort] = useState({ key: 'views', dir: 'desc' })
   const [postSort, setPostSort] = useState({ key: 'views', dir: 'desc' })
   const [dashboard, setDashboard] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -85,6 +86,7 @@ export function AnalyticsTab({
   const currentLoad = useRef(loadDashboard)
   useEffect(() => {
     currentLoad.current = loadDashboard
+    setDashboard(null)
     void loadDashboard()
   }, [loadDashboard])
 
@@ -171,18 +173,7 @@ export function AnalyticsTab({
   const lastSyncedLabel = formatRelativeSync(dashboard?.syncStatus?.lastSyncedAt, t)
   const hasAccounts = (accounts || []).some((acc) => acc.status !== 'archived')
   const isEmptyView = emptyState?.code === 'no_accounts' || emptyState?.code === 'no_data'
-  const hasSearch = debouncedSearch.trim() !== ''
-  const hasNarrowingFilter = platform !== 'all' || accountId !== 'all' || hasSearch
-  // Series include archived accounts, while totals can come from an active account's cache.
-  const snapshotAccounts = (accounts || []).filter((account) =>
-    accountId === 'all' ? account.platform === platform : account.id === accountId,
-  )
-  const { meta, followerEvolution } = dashboard || {}
-  const hasFirstSnapshot = !hasSearch && meta?.timeRange === timeRange
-    && meta.platform === platform && meta.accountId === accountId
-    && followerEvolution?.daysCount === 1 && followerEvolution.series?.length > 0
-    && snapshotAccounts.length > 0 && snapshotAccounts.every((account) => account.status !== 'archived')
-    && dashboard.platformBreakdown?.some((row) => row.followersCount != null)
+  const hasNarrowingFilter = platform !== 'all' || accountId !== 'all' || debouncedSearch.trim() !== ''
   const isFilteredEmpty = Boolean(
     dashboard
     && !isEmptyView
@@ -190,8 +181,7 @@ export function AnalyticsTab({
     && (dashboard.kpi?.postsCount?.value ?? 0) === 0
     && (dashboard.topPosts?.length ?? 0) === 0
     && (dashboard.engagementOverTime?.buckets?.length ?? 0) === 0
-    && !followerEvolution?.hasTrend
-    && !hasFirstSnapshot,
+    && !(dashboard.followerEvolution?.hasTrend),
   )
 
   return (
@@ -363,6 +353,8 @@ export function AnalyticsTab({
           />
           <AnalyticsTablesSection
             dashboard={dashboard}
+            platformSort={platformSort}
+            setPlatformSort={setPlatformSort}
             postSort={postSort}
             setPostSort={setPostSort}
             exportFilename={`omnimux-social-analytics-${timeRange}.csv`}

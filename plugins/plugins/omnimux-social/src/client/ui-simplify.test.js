@@ -941,25 +941,30 @@ describe('social analytics dashboard lifecycle', () => {
     assert.ok(host.textContent.includes(zh.anaEmptyNoDataTitle))
   })
 
-  it('withholds a previous one-day dashboard while a platform change is pending or failed', async (t) => {
+  async function verifyPendingFilter(t, field, value, expectedParam) {
     const accounts = [{ id: 'yt', platform: 'youtube' }, { id: 'tt', platform: 'tiktok' }]
     const snapshots = [{ accountId: 'yt', platform: 'youtube', date: '2026-12-01', followerCount: 31 }]
     const dashboard = buildAnalyticsDashboard({ accounts, snapshots, now: () => Date.UTC(2026, 11, 2) })
     const next = Promise.withResolvers()
     t.mock.method(globalThis, 'fetch', async (url) =>
-      url.includes('platform=tiktok') ? next.promise : Response.json({ dashboard }))
+      url.includes(expectedParam) ? next.promise : Response.json({ dashboard }))
     const host = mountDashboard(t, { accounts })
     await flushUi()
     const exportButton = () => [...host.querySelectorAll('button')].find((btn) => btn.textContent.trim() === zh.anaExportCsv)
     assert.ok(exportButton())
-    await act(async () => host.querySelector(`[aria-label="${zh.anaColPlatform}"]`).click())
-    const tiktok = [...host.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent.trim() === 'TikTok')
-    await act(async () => tiktok.click())
+    await act(async () => host.querySelector(`[aria-label="${field}"]`).click())
+    const option = [...host.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent.trim() === value)
+    await act(async () => option.click())
     assert.equal(Boolean(exportButton()), false)
     await act(async () => next.resolve(Response.json({ message: 'unavailable' }, { status: 503 })))
     assert.ok(host.querySelector('[role="alert"]'))
     assert.equal(Boolean(exportButton()), false)
-  })
+  }
+
+  it('withholds a previous one-day dashboard while a platform change is pending or failed', (t) =>
+    verifyPendingFilter(t, zh.anaColPlatform, 'TikTok', 'platform=tiktok'))
+  it('withholds a previous one-day dashboard while a date change is pending or failed', (t) =>
+    verifyPendingFilter(t, zh.anaRange30d, zh.anaRange7d, 'timeRange=7d'))
 
   async function checkFilteredSnapshot(t, followerCount, otherAccount) {
     const accounts = [{ id: 'one', platform: 'youtube', status: 'active' }]
@@ -974,15 +979,21 @@ describe('social analytics dashboard lifecycle', () => {
       const dashboard = buildAnalyticsDashboard({ accounts, snapshots, query, now: () => Date.UTC(2026, 11, 2) })
       return Response.json({ dashboard })
     })
-    const host = mountDashboard(t, { accounts })
+    // The account list may predate an archive performed through the Agent tool.
+    const visible = otherAccount?.stale ? accounts.map((acc) => ({ ...acc, status: 'active' })) : accounts
+    const host = mountDashboard(t, { accounts: visible })
     await flushUi()
     const button = (label) => [...host.querySelectorAll('button')].find((btn) => btn.textContent.trim() === label)
+    if (followerCount !== null) {
+      assert.ok(button(zh.anaExportCsv))
+      assert.equal(host.querySelector('tbody tr').cells[2].textContent, String(followerCount))
+    }
     await act(async () => host.querySelector(`[aria-label="${zh.anaColPlatform}"]`).click())
     await act(async () => button('YouTube').click())
-    assert.equal(host.textContent.includes(zh.filteredEmptyTitle), followerCount === null)
-    assert.equal(Boolean(button(zh.anaExportCsv)), followerCount !== null)
-    if (followerCount !== null) {
-      assert.equal(host.querySelector('tbody tr').cells[2].textContent, String(followerCount))
+    if (followerCount === null) {
+      assert.ok(host.textContent.includes(zh.filteredEmptyTitle))
+      assert.equal(Boolean(button(zh.anaExportCsv)), false)
+    } else {
       t.mock.timers.enable({ apis: ['setTimeout'] })
       await act(async () => setInputVal(host.querySelector('input'), 'missing work'))
       await act(async () => t.mock.timers.tick(300))
@@ -1001,6 +1012,9 @@ describe('social analytics dashboard lifecycle', () => {
 
   it('filters one day of snapshots when archived samples and active cached counts coexist', (t) =>
     checkFilteredSnapshot(t, null, { status: 'archived', date: '2026-12-01', cached: 31 }))
+
+  it('filters one day of snapshots after another client archives the account that supplied the sample', (t) =>
+    checkFilteredSnapshot(t, null, { status: 'archived', date: '2026-12-01', cached: 31, stale: true }))
 
   it('refreshes the currently selected platform when an earlier sync completes', async (t) => {
     const sync = Promise.withResolvers()
