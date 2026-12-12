@@ -139,7 +139,7 @@ export function createAccountsStore({ accountsFile, now = () => new Date().toISO
           : typeof input.agentUsable === 'boolean'
             ? input.agentUsable
             : true)
-        : false,
+        : true,
       notes: typeof input.notes === 'string' ? input.notes : '',
       lastProbedAt: input.lastProbedAt || null,
       lastUsedAt: input.lastUsedAt || null,
