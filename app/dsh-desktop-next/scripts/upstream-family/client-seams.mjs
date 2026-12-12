@@ -131,8 +131,9 @@ function omnimuxAccountControls() {
   }
   async function signOutOmnimux() {
     try {
-      const response = await fetch('/omnimux/auth/logout', { method: 'POST', headers: { Accept: 'application/json' } })
-      return response.ok
+      // The Hub invalidates its session cache before issuing the request.
+      const result = await omnimuxAuthGlobal()?.logout?.()
+      return result?.ok === true && result.body?.logged_in === false
     } catch (_error) { return false }
   }
   function useOmnimuxAccount() {
@@ -140,20 +141,28 @@ function omnimuxAccountControls() {
     const refreshRef = react.useRef(null)
     react.useEffect(() => {
       let disposed = false
+      let revision = 0
       const refresh = async verify => {
+        const request = ++revision
         const status = await readOmnimuxStatus(verify === true)
-        if (disposed) return
+        if (disposed || request !== revision || typeof status?.logged_in !== 'boolean') return
         const loggedIn = status?.logged_in === true
         const displayName = typeof status?.display_name === 'string' ? status.display_name.trim() : ''
         const username = typeof status?.username === 'string' ? status.username.trim() : ''
         const name = loggedIn ? displayName || username || null : null
         const avatarUri = loggedIn ? await readOmnimuxAvatar() : null
-        if (!disposed) setState({ loggedIn, name, avatarUri })
+        if (!disposed && request === revision) setState({ loggedIn, name, avatarUri })
       }
       refreshRef.current = refresh
       void refresh(false)
       const api = omnimuxAuthGlobal()
       const unsubscribe = typeof api?.subscribe === 'function' ? api.subscribe(() => { void refresh(false) }) : undefined
+      const unsubscribeIdentity = api?.subscribeIdentity?.(() => {
+        if (api.getIdentitySnapshot()?.loggedIn === false) {
+          ++revision
+          setState(OMNIMUX_ACCOUNT_EMPTY)
+        } else void refresh(false)
+      })
       const onFocus = () => { void refresh(true) }
       window.addEventListener('focus', onFocus)
       return () => {
@@ -161,6 +170,7 @@ function omnimuxAccountControls() {
         refreshRef.current = null
         window.removeEventListener('focus', onFocus)
         if (typeof unsubscribe === 'function') unsubscribe()
+        unsubscribeIdentity?.()
       }
     }, [])
     return { ...state, refresh: verify => { void refreshRef.current?.(verify) } }
@@ -313,6 +323,8 @@ patchPackage('dsh-client-ui-settings-account', ({ once, replaceFunction, append 
   once('function AccountMenu(', `${trigger}\n${accountBody}\nfunction AccountMenu(`)
   once('const account=useAccount(state=>state);const colorScheme=', `const account=useAccount(state=>state);
     const omnimux=useOmnimuxAccount();
+    const [logoutNotice, setLogoutNotice] = react.useState(0);
+    const dismissLogoutNotice = react.useCallback(() => setLogoutNotice(0), []);
     react.useEffect(() => {
       if (account.loginVisible && !account.onboarding && beginOmnimuxSignIn()) showLogin(false);
     }, [account.loginVisible, account.onboarding, showLogin]);
@@ -329,7 +341,7 @@ patchPackage('dsh-client-ui-settings-account', ({ once, replaceFunction, append 
   once('className:AccountMenu_module_css_default.label,children:signedIn?label:t(`more`)',
     'className:AccountMenu_module_css_default.label,children:omnimux.loggedIn?(omnimux.name??t(`signedIn`)):signedIn?label:t(`more`)')
   once('...signedIn?[{id:`signout`,label:t(`signOut`)',
-    '...omnimux.loggedIn?[{id:`omnimux-signout`,label:t(`signOut`),icon:react_jsx_runtime.jsx(LogoutIcon,{})}]:signedIn?[{id:`signout`,label:t(`signOut`)')
+    '...omnimux.loggedIn?[{id:`omnimux-signout`,disabled:busy,label:t(`signOut`),icon:react_jsx_runtime.jsx(LogoutIcon,{})}]:signedIn?[{id:`signout`,label:t(`signOut`)')
   once(':[{id:`signin`,label:t(`signIn`)', ':[{id:`omnimux-signin`,label:t(`signIn`)')
   once('}else if(id===`signin`)beginSignIn();else requestSignOut()},[beginSignIn,contactUs,openSettings,requestSignOut])',
     `} else if (id === 'omnimux-signin') {
@@ -337,9 +349,17 @@ patchPackage('dsh-client-ui-settings-account', ({ once, replaceFunction, append 
       if (!beginOmnimuxSignIn()) beginSignIn();
     } else if (id === 'omnimux-signout') {
       setOpen(false);
-      void signOutOmnimux().then(done => { if (done) omnimux.refresh(true); else requestSignOut(); });
-    } else requestSignOut();
-  }, [beginSignIn, contactUs, omnimux.refresh, openSettings, requestSignOut])`)
+      if (busy) return;
+      setBusy(true);
+      void signOutOmnimux().then(done => {
+        setBusy(false);
+        if (done) omnimux.refresh(false);
+        else setLogoutNotice(value => value + 1);
+      });
+    } else if (id === 'signout') requestSignOut();
+  }, [beginSignIn, busy, contactUs, omnimux.refresh, openSettings, requestSignOut])`)
+  once('signInNotice>0&&', `logoutNotice > 0 && react_jsx_runtime.jsx(_deepseek_ai_dsh_client_ui_primitives_client.Toast,
+    { text: t('failed'), onDone: dismissLogoutNotice }, 'logout-' + logoutNotice),signInNotice>0&&`)
   once('account.loginVisible&&!account.onboarding&&', 'account.loginVisible&&!account.onboarding&&typeof omnimuxAuthGlobal()?.ensureLogin!==`function`&&')
   once('if(!account.view||account.view.status===`credential-stored`)return null;', `const omnimuxGate = omnimuxAuthGlobal();
     const omnimuxOwned = typeof omnimuxGate?.ensureLogin === 'function';
