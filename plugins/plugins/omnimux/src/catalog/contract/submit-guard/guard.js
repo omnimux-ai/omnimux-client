@@ -9,7 +9,7 @@
  */
 
 import { evaluateDeclaredParameters } from '../../../../lib/generation-core.js'
-import { getContractIndex } from '../index.js'
+import { getContractIndex } from '../load.js'
 import { loadAdapterProfiles } from '../schema.js'
 import { loadDispositions } from '../dispositions.js'
 import { mapLegacyOperation } from '../legacy-operation-map.js'

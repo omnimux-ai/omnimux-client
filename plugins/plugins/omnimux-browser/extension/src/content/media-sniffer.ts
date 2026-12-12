@@ -9,11 +9,11 @@
  * picker either.
  */
 
+import { isPostOrWorkMedia } from './media-hover/classifier.ts'
 import {
   isAttachablePayload,
   isElementInViewport,
   isEligibleMediaSize,
-  isPostOrWorkMedia,
   mediaSourceOf,
   normalizeMedia,
 } from './media-hover/payload.ts'

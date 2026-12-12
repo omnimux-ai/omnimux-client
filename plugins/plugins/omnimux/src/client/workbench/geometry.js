@@ -14,7 +14,7 @@ import {
 } from '../conversation-ratio.js'
 import { WORKBENCH_FOCUS } from '../../workbench/contract.js'
 import { activeTabId, hostDocument, hostWindow, liveSnapshot } from './host-adapter.js'
-import { focusRecordForTab } from './focus-state.js'
+import { focusRecordForTab } from './focus-store.js'
 import { currentRightbarPanel } from './current-panel.js'
 // 比例解析的唯一真源在顶栏模块（存储 → 老用户迁移 → 默认 + 缓存）。本模块只消费它的结果，
 // 不得自己实现一套（H-4）。依赖方向：workbench/geometry → client/sidebar-toggle-topbar，

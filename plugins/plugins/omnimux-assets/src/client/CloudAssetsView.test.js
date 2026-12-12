@@ -8,7 +8,9 @@ import { en, zh } from './locales.js'
 import { ASSETS_CSS } from './styles.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const viewJsx = readFileSync(join(here, 'CloudAssetsView.jsx'), 'utf8')
+const cardJsx = readFileSync(join(here, 'CloudAssetCard.jsx'), 'utf8')
+const viewOnlyJsx = readFileSync(join(here, 'CloudAssetsView.jsx'), 'utf8')
+const viewJsx = `${cardJsx}\n${viewOnlyJsx}`
 const rowJsx = readFileSync(join(here, 'CloudCategoryRow.jsx'), 'utf8')
 const feedJs = readFileSync(join(here, 'use-cloud-assets-feed.js'), 'utf8')
 const saveJs = readFileSync(join(here, 'use-cloud-save.js'), 'utf8')
@@ -587,7 +589,8 @@ describe('Cloud card opens the preview', () => {
     assert.match(viewJsx, /saved \? t\('card\.savedToLocal'\) : t\('card\.saveToLocal'\)/)
     assert.match(viewJsx, /<StarIcon size=\{16\} filled=\{saved\} \/>/)
     assert.match(viewJsx, /aria-pressed=\{saved \? 'true' : 'false'\}/)
-    assert.match(viewJsx, /import \{ Button, EmptyState, IconButton \} from 'dsh-ui-kit'/)
+    assert.match(viewOnlyJsx, /import \{ Button, EmptyState \} from 'dsh-ui-kit'/)
+    assert.match(cardJsx, /import \{ IconButton \} from 'dsh-ui-kit'/)
     assert.match(viewJsx, /StarIcon,[\s\S]*from '\.\/icons\.jsx'/)
   })
 

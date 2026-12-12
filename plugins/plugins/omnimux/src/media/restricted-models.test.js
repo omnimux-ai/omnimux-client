@@ -11,10 +11,12 @@ import { describe, it } from 'node:test'
 import { getContractIndex } from '../catalog/contract/index.js'
 import { GUARD_CODES, guardSubmit } from '../catalog/contract/submit-guard/index.js'
 import {
-  PRODUCT_ID_ALIASES,
-  gatewayCandidates,
   getModelChannelGroups,
   resolveChannelPlan,
+} from '../catalog/serving/channel-groups.js'
+import {
+  PRODUCT_ID_ALIASES,
+  gatewayCandidates,
   toProductId,
 } from '../catalog/serving/id-universe.js'
 import { OmnimuxError } from './errors.js'

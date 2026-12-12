@@ -4,7 +4,8 @@ import { lstatSync, readdirSync, renameSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { atomicJson, atomicText, privateDirectory, readPrivateFile } from './private-files.ts'
-import { NextProfiles, profileName, WEB_BUNDLES, NEXT_PACKAGE } from './profiles.ts'
+import type { NextProfiles } from './profiles.ts'
+import { profileName, WEB_BUNDLES, NEXT_PACKAGE } from './profile-identity.ts'
 import { DEFAULT_PROFILE } from './desktop-contract.ts'
 
 const FILES = ['package.json', 'cordis.patch.yml', 'desktop-next.features.json'] as const

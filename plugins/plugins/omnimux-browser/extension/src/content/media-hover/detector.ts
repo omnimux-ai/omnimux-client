@@ -23,7 +23,6 @@ import {
   findMediaElement,
   isElementInViewport,
   isEligibleMediaSize,
-  isPostOrWorkMedia,
   measureElement,
   mediaIdOf,
   mediaKindOf,
@@ -31,7 +30,7 @@ import {
   resolveMediaSource,
 } from './payload.ts'
 import { isControlSizedElement } from './video-anchor.ts'
-import { normalizeHost } from './classifier.ts'
+import { isPostOrWorkMedia, normalizeHost } from './classifier.ts'
 import type { AnchorRect, HoverCandidate, HoveredMedia } from './types.ts'
 
 /** Listener invoked when a pointer settles on an eligible media element. */
