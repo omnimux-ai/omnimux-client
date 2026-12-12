@@ -189,39 +189,45 @@ test('resume a returned delegation once, preserving its native identity across c
 })
 
 test('queued delegation preserves other inputs and can reconcile a later saved receipt without another wake', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'omx-mixed-delegation-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  const h = createHandoffsFixture(root)
-  t.after(() => h.cleanup())
-  const agent = h.agents.get('sess-dev')
-  const db = h.scheduler.coordDb
-  const work = db.createWork({ botId: 'bot-dev', kind: 'task', sessionId: agent.id }).work
-  db.receiveMessage({ workId: work.workId, kind: 'request', bodyPreview: 'Check input', wake: true })
-  const claim = db.claimReady({ workId: work.workId })
-  const key = 'pending-key'
-  db.beginDeliveryAttempt({ workId: work.workId, claimToken: claim.claimToken, throughSeq: claim.claimedInboxSeq, idempotencyKey: key })
-  const source = { kind: BOTS_SOURCE_KIND, coordWorkId: work.workId, idempotencyKey: key }
-  const original = { id: 'pending', source, content: [{ type: 'text', text: 'Check input' }] }
-  const other = { id: 'other' }
-  agent.inbox.nextTurn.push(original, other)
-  const actions = []
-  agent.inbox.remove = id => { actions.push(id); return false }
-  agent.followup = message => actions.push(message.id)
-  await h.scheduler.adoptLiveWork()
-  assert.deepEqual(actions, [])
-  assert.deepEqual(agent.inbox.nextTurn, [original, other])
-  assert.equal(db.getWork(work.workId).status, 'needs_verification')
-  agent.inbox.nextTurn.length = 0
-  agent.session.events.push(
-    { type: 'turn/start', data: { turn: 2 } },
-    { type: 'user/message', data: { source } },
-    { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'Saved result' }] } } },
-    { type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } })
-  const result = await h.handoffs.resumePausedWork(work.workId)
-  assert.equal(result.work.status, 'done')
-  assert.equal(result.work.resultSummary, 'Saved result')
-  assert.deepEqual(actions, [])
-  assert.equal(h.prompts.length, 0)
+  for (const restart of [false, true]) {
+    const root = mkdtempSync(join(tmpdir(), 'omx-mixed-delegation-'))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    const h = createHandoffsFixture(root)
+    t.after(() => h.cleanup())
+    const agent = h.agents.get('sess-dev')
+    const db = h.scheduler.coordDb
+    const work = db.createWork({ botId: 'bot-dev', kind: 'task', sessionId: agent.id }).work
+    db.receiveMessage({ workId: work.workId, kind: 'request', bodyPreview: 'Check input', wake: true })
+    const claim = db.claimReady({ workId: work.workId })
+    const key = 'pending-key'
+    db.beginDeliveryAttempt({ workId: work.workId, claimToken: claim.claimToken, throughSeq: claim.claimedInboxSeq, idempotencyKey: key })
+    const source = { kind: BOTS_SOURCE_KIND, coordWorkId: work.workId, idempotencyKey: key }
+    const original = { id: 'pending', source, content: [{ type: 'text', text: 'Check input' }] }
+    const other = { id: 'other' }
+    agent.inbox.nextTurn.push(original, other)
+    const actions = []
+    agent.inbox.remove = id => { actions.push(id); return false }
+    agent.followup = message => actions.push(message.id)
+    await h.scheduler.adoptLiveWork()
+    assert.deepEqual(actions, [])
+    assert.deepEqual(agent.inbox.nextTurn, [original, other])
+    assert.equal(db.getWork(work.workId).status, 'needs_verification')
+    agent.inbox.nextTurn.length = 0
+    agent.session.events.push(
+      { type: 'turn/start', data: { turn: 2 } },
+      { type: 'user/message', data: { source } },
+      { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'Saved result' }] } } },
+      { type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } })
+    if (restart) {
+      await h.scheduler.adoptLiveWork()
+      assert.equal(db.getWork(work.workId).activeDeliveryKey, key)
+    }
+    const result = await h.handoffs.resumePausedWork(work.workId)
+    assert.equal(result.work.status, 'done')
+    assert.equal(result.work.resultSummary, 'Saved result')
+    assert.deepEqual(actions, [])
+    assert.equal(h.prompts.length, 0)
+  }
 })
 
 test('handoffs enforce request_id idempotency, conflict, echo follow_up_to guard, and private refusal', async t => {

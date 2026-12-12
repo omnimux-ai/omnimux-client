@@ -2014,7 +2014,11 @@ export function openCoordinationDb({
       }
 
       if (work.status === 'paused' || work.status === 'needs_verification') {
-        if (consumed && status !== 'running' && status !== 'queued') recordConsumedBeforePause()
+        // An explicit resume of a returned claim still needs the original key
+        // to recover the saved answer, even after another startup scan.
+        if (work.pause_reason !== 'native_claim_returned' && consumed && status !== 'running' && status !== 'queued') {
+          recordConsumedBeforePause()
+        }
         return { action: 'keep_paused', work: mapWork(stmt.getWork.get(workId)) }
       }
 
