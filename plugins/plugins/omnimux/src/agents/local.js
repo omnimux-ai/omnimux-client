@@ -167,13 +167,15 @@ function codexVisibleModels(payload) {
     const name = typeof row.display_name === 'string' ? row.display_name.trim() : ''
     const contextWindow = positiveInt(row.context_window)
     const input = normalizePiAiInputModalities(row.input_modalities)
-    const reasoningEfforts = normalizePiAiReasoningEfforts(row.supported_reasoning_levels)
+    const reasoningEfforts = Array.isArray(row.supported_reasoning_levels)
+      ? (normalizePiAiReasoningEfforts(row.supported_reasoning_levels) ?? false)
+      : undefined
     models.set(cleanId, {
       id: cleanId,
       ...(name ? { name } : {}),
       ...(contextWindow ? { contextWindow } : {}),
       ...(input ? { input } : {}),
-      ...(reasoningEfforts ? { reasoningEfforts } : {}),
+      ...(reasoningEfforts !== undefined ? { reasoningEfforts } : {}),
     })
   }
   return [...models.values()]

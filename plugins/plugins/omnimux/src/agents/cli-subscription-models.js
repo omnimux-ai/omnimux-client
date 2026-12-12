@@ -23,13 +23,15 @@ function addModel(models, id, displayName, extras = {}) {
   const name = typeof displayName === 'string' ? displayName.trim() : ''
   const contextWindow = positiveInt(extras.contextWindow)
   const input = Array.isArray(extras.input) && extras.input.length > 0 ? extras.input : undefined
-  const reasoningEfforts = normalizePiAiReasoningEfforts(extras.reasoningEfforts)
+  const reasoningEfforts = extras.reasoningEfforts === false
+    ? false
+    : normalizePiAiReasoningEfforts(extras.reasoningEfforts)
   models.set(id, {
     id,
     ...(name && name.length <= 128 && !/[\x00-\x1f\x7f]/.test(name) ? { name } : {}),
     ...(contextWindow ? { contextWindow } : {}),
     ...(input ? { input } : {}),
-    ...(reasoningEfforts ? { reasoningEfforts } : {}),
+    ...(reasoningEfforts !== undefined ? { reasoningEfforts } : {}),
   })
 }
 
@@ -49,10 +51,12 @@ function claudeModels(response) {
     // needs the exact API model ID reported by the CLI.
     if (typeof id === 'string' && id.startsWith('claude-')) {
       const reasoningEfforts = row?.supportsEffort === false
-        ? undefined
-        : normalizePiAiReasoningEfforts(row?.supportedEffortLevels)
+        ? false
+        : (Array.isArray(row?.supportedEffortLevels)
+            ? (normalizePiAiReasoningEfforts(row.supportedEffortLevels) ?? false)
+            : undefined)
       addModel(models, id, row.value === 'default' ? undefined : row.displayName, {
-        ...(reasoningEfforts ? { reasoningEfforts } : {}),
+        ...(reasoningEfforts !== undefined ? { reasoningEfforts } : {}),
       })
     }
   }
@@ -155,7 +159,9 @@ export async function probeKimiCliModels({ bin, env }, run = execFileAsync) {
   const models = new Map()
   for (const row of Object.values(payload.models ?? {})) {
     if (row?.provider !== KIMI_MANAGED_PROVIDER) continue
-    const reasoningEfforts = normalizePiAiReasoningEfforts(row.supportEfforts)
+    const reasoningEfforts = Array.isArray(row.supportEfforts)
+      ? (normalizePiAiReasoningEfforts(row.supportEfforts) ?? false)
+      : undefined
     const contextWindow = positiveInt(row.maxContextSize)
     const input = Array.isArray(row.capabilities) && row.capabilities.includes('image_in')
       ? ['text', 'image']
@@ -163,7 +169,7 @@ export async function probeKimiCliModels({ bin, env }, run = execFileAsync) {
     addModel(models, row.model, row.displayName, {
       ...(contextWindow ? { contextWindow } : {}),
       ...(input ? { input } : {}),
-      ...(reasoningEfforts ? { reasoningEfforts } : {}),
+      ...(reasoningEfforts !== undefined ? { reasoningEfforts } : {}),
     })
   }
   return [...models.values()]

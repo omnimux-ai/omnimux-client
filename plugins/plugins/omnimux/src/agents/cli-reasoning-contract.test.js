@@ -50,6 +50,20 @@ function createFusionHarness({ initialSettings = {}, initialPiAi = {}, initialCr
   const credRecords = new Map(initialCreds)
   const defaultSelections = []
   const snapshotPiAi = () => Object.fromEntries(Array.from(piAiMap.entries(), ([k, v]) => [k, structuredClone(v)]))
+  const materializePiAi = () => Object.fromEntries(
+    Array.from(piAiMap.entries(), ([k, v]) => [k, {
+      ...structuredClone(v),
+      ...(Array.isArray(v?.models)
+        ? {
+            models: v.models.map((m) => ({
+              ...structuredClone(m),
+              input: m.input ?? [],
+              compat: m.compat ?? { chatTemplateKwargs: {}, chatTemplateArgs: {} },
+            })),
+          }
+        : {}),
+    }]),
+  )
 
   const settings = {
     get omnimuxValue() { return structuredClone(omnimuxValue) },
@@ -63,7 +77,7 @@ function createFusionHarness({ initialSettings = {}, initialPiAi = {}, initialCr
         revision: piAiRev,
         base: { providers: { omnimux: { apiKeyEnv: 'OMNIMUX_API_KEY' } } },
         user: { providers: snapshotPiAi() },
-        value: { providers: { omnimux: { apiKeyEnv: 'OMNIMUX_API_KEY' }, ...snapshotPiAi() } },
+        value: { providers: { omnimux: { apiKeyEnv: 'OMNIMUX_API_KEY' }, ...materializePiAi() } },
       },
     ],
     update: async (ns, patch, expectedRev) => {
@@ -195,7 +209,7 @@ function configOptionsFor(currentMode, currentModel, currentThought) {
       { id: 'thought_level', category: 'thought_level', type: 'select', currentValue: currentThought, options: thoughtOptions },
     ]
   }
-  if (scenario === 'grok-meta') {
+  if (scenario.startsWith('grok-meta')) {
     const modeOpt = {
       id: 'session-mode',
       category: 'mode',
@@ -214,7 +228,7 @@ function configOptionsFor(currentMode, currentModel, currentThought) {
         { value: 'grok-plain', name: 'Grok Plain' },
       ],
     }
-    if (currentModel === 'grok-plain') return [modeOpt, modelOpt]
+    if (currentModel === 'grok-plain' && scenario !== 'grok-meta-sticky') return [modeOpt, modelOpt]
     const effortOptions = currentModel === 'grok-4.5'
       ? [{ value: 'high', name: 'High' }, { value: 'medium', name: 'Medium' }, { value: 'low', name: 'Low' }]
       : [{ value: 'xhigh', name: 'Extra High' }, { value: 'high', name: 'High' }, { value: 'medium', name: 'Medium' }, { value: 'low', name: 'Low' }]
@@ -265,7 +279,7 @@ function initialModels() {
       ],
     }
   }
-  if (scenario === 'grok-meta') {
+  if (scenario.startsWith('grok-meta')) {
     return {
       currentModelId: 'grok-4.7',
       availableModels: [
@@ -299,8 +313,8 @@ function initialModels() {
 let currentMode = scenario.startsWith('antigravity') ? 'ask' : 'plan'
 let currentModel = scenario.startsWith('antigravity')
   ? 'gemini-4-neon'
-  : (scenario === 'grok-meta' ? 'grok-4.7' : 'generic-alpha')
-let currentThought = scenario === 'grok-meta' ? 'high' : (scenario === 'generic-thought' ? 'low' : 'medium')
+  : (scenario.startsWith('grok-meta') ? 'grok-4.7' : 'generic-alpha')
+let currentThought = scenario.startsWith('grok-meta') ? 'high' : (scenario === 'generic-thought' ? 'low' : 'medium')
 
 function send(message) {
   process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\\n')
@@ -473,6 +487,7 @@ describe('CLI & ACP reasoning effort contract gates', () => {
       {
         id: 'gpt-no-thinking',
         name: 'No Thinking',
+        reasoningEfforts: false,
       },
     ])
   })
@@ -576,6 +591,7 @@ describe('CLI & ACP reasoning effort contract gates', () => {
       {
         id: 'claude-haiku-fixed',
         name: 'Haiku Fixed',
+        reasoningEfforts: false,
       },
     ])
   })
@@ -829,5 +845,17 @@ describe('CLI & ACP reasoning effort contract gates', () => {
       (err) => err?.code === 'INVALID_RESPONSE',
     )
     assert.equal(reverted.state.requests.some((req) => req.method === 'session/prompt'), false)
+
+    const grokSticky = acpFixture(t, 'grok-meta-sticky', { safeModes: ['plan'] })
+    await assert.rejects(
+      collect(grokSticky.adapter.stream({
+        provider: 'grok-cli',
+        model: 'grok-plain',
+        reasoningEffort: 'high',
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'Run' }] }],
+      })),
+      (err) => err?.code === 'UNSUPPORTED_REASONING_EFFORT',
+    )
+    assert.equal(grokSticky.state.requests.some((req) => req.method === 'session/prompt'), false)
   })
 })

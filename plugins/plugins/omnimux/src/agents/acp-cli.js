@@ -77,8 +77,8 @@ function selectableModels(session, spec) {
     }))
 
   const rows = legacy.length > 0 && (!option || spec.legacyModelConfigId)
-    ? legacy.map((row) => ({ id: row?.modelId, name: row?.name }))
-    : choices(option).map((row) => ({ id: row?.value, name: row?.name }))
+    ? legacy.map((row) => ({ id: row?.modelId, name: row?.name, meta: row?._meta }))
+    : choices(option).map((row) => ({ id: row?.value, name: row?.name, meta: row?._meta }))
 
   const suffixEffortsByModel = new Map()
   if (thoughtChoices.length > 0 && legacyById.size > 0) {
@@ -91,11 +91,11 @@ function selectableModels(session, spec) {
   const hasAnySuffixSplit = suffixEffortsByModel.size > 0
 
   const models = new Map()
-  for (const { id, name } of rows) {
+  for (const { id, name, meta: rowMeta } of rows) {
     if (!validId(id) || models.has(id)) continue
     const displayName = validId(name) && name.length <= 256 ? name : id
     const legacyRow = legacyById.get(id)
-    const meta = legacyRow?._meta
+    const meta = legacyRow?._meta ?? rowMeta
     let reasoning
     if (meta && typeof meta === 'object' && (meta.supportsReasoningEffort === false || Array.isArray(meta.reasoningEfforts))) {
       reasoning = legacyMetaReasoning(meta)
@@ -439,14 +439,18 @@ async function selectModel(client, session, spec, model) {
   return { ...session, models: { ...session.models, currentModelId: model } }
 }
 
-async function selectReasoningEffort(client, session, spec, reasoningEffort) {
+async function selectReasoningEffort(client, session, spec, reasoningEffort, model = '') {
   if (reasoningEffort === undefined) return session
   if (!validId(reasoningEffort)) {
     throw new LlmError(spec.name + ' does not support reasoning effort', 'UNSUPPORTED_REASONING_EFFORT')
   }
   const thoughtOpt = selectThoughtOption(session)
-  const supported = choices(thoughtOpt).some((choice) => choice?.value === reasoningEffort)
-  if (!thoughtOpt || !supported) {
+  const supportedByOption = choices(thoughtOpt).some((choice) => choice?.value === reasoningEffort)
+  const selectedModelEntry = model ? selectableModels(session, spec).find((entry) => entry.id === model) : undefined
+  const supportedByModel = !model || !selectedModelEntry
+    ? true
+    : Boolean(selectedModelEntry.reasoning?.efforts.some((effort) => effort.id === reasoningEffort))
+  if (!thoughtOpt || !supportedByOption || !supportedByModel) {
     throw new LlmError(
       spec.name + ' does not support reasoning effort "' + reasoningEffort + '"',
       'UNSUPPORTED_REASONING_EFFORT',
@@ -467,7 +471,7 @@ async function* promptAcp(client, session, spec, model, text, reasoningEffort) {
   let activeSession = session
   if (model !== '') activeSession = await selectModel(client, activeSession, spec, model)
   if (reasoningEffort !== undefined) {
-    activeSession = await selectReasoningEffort(client, activeSession, spec, reasoningEffort)
+    activeSession = await selectReasoningEffort(client, activeSession, spec, reasoningEffort, model)
   }
   const prompt = client.request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] })
   let answer = ''

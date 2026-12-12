@@ -8,13 +8,15 @@ import { EventEmitter } from 'node:events'
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
-import { PassThrough } from 'node:stream'
+import { PassThrough, Readable } from 'node:stream'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { AcpCliAdapter, probeAcpCliSession } from '../../plugins/plugins/omnimux/src/agents/acp-cli.js'
 import { SUBSCRIPTION_PROVIDERS } from '../../plugins/plugins/omnimux/src/agents/cli-credential-import.js'
 import { probeClaudeCliModels, probeKimiCliModels } from '../../plugins/plugins/omnimux/src/agents/cli-subscription-models.js'
+import { registerAgentRoutes } from '../../plugins/plugins/omnimux/src/agents/http.js'
 import { probeAgentModelsDetailed } from '../../plugins/plugins/omnimux/src/agents/local.js'
+import { parseSettingsSection } from '../../plugins/plugins/omnimux/src/settings/schema.js'
 
 const appRoot = resolve(import.meta.dirname, '..')
 const nextDir = resolve(appRoot, 'dsh-desktop-next')
@@ -257,8 +259,8 @@ test('dsh-llm-pi-ai + dsh-api-settings-controller preserve reasoning.efforts for
               },
               {
                 value: 'haiku',
-                resolvedModel: 'claude-haiku-no-effort',
-                displayName: 'Claude Haiku No Effort',
+                resolvedModel: 'claude-haiku-4-5',
+                displayName: 'Claude Haiku 4.5 No Effort',
                 supportsEffort: false,
                 supportedEffortLevels: ['low', 'high'],
               },
@@ -316,7 +318,7 @@ test('dsh-llm-pi-ai + dsh-api-settings-controller preserve reasoning.efforts for
 
   const claudeOpus = findModel('anthropic', 'claude-opus-6-future')
   assert.deepEqual(claudeOpus?.reasoning?.efforts.map((effort) => effort.id), ['low', 'medium', 'high', 'max'])
-  assert.equal(findModel('anthropic', 'claude-haiku-no-effort')?.reasoning, undefined)
+  assert.equal(findModel('anthropic', 'claude-haiku-4-5')?.reasoning, undefined)
 
   const k4Future = findModel('kimi-coding', 'k4-future')
   assert.deepEqual(k4Future?.reasoning?.efforts.map((effort) => effort.id), ['low', 'high', 'max'])
@@ -438,4 +440,125 @@ test('dsh-api-settings-controller ModelController catalog preserves ACP per-mode
     }),
     (error) => error?.code === 'UNSUPPORTED_REASONING_EFFORT',
   )
+})
+
+test('GET /omnimux/agents?refresh=1 is idempotent even when real dsh-llm-pi-ai Config materializes defaults on descriptor.value', { skip }, async () => {
+  const piAi = await import(pathToFileURL(piAiEntry).href)
+  const grant = { kind: 'grant', payload: { accountId: 'acct-compat-refresh' } }
+  const detailedModels = [
+    {
+      id: 'gpt-6.3-astra',
+      name: 'GPT-6.3 Astra',
+      reasoningEfforts: { low: 'low', medium: 'medium', high: 'high' },
+    },
+  ]
+
+  let omnimuxRev = 1
+  let piAiRev = 1
+  let piAiWriteCount = 0
+  const omnimuxState = parseSettingsSection({ cliCatalogSources: { codex: 'cli' } })
+  const userProviders = {
+    'openai-codex': {
+      displayName: 'Codex',
+      transport: 'sse',
+      models: [{ id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra' }],
+    },
+  }
+  const materializedProviders = () => {
+    const validated = piAi.Config({ providers: structuredClone(userProviders) })
+    const resolved = typeof validated?.providers?.get === 'function' ? validated.providers.get() : validated.providers
+    return JSON.parse(JSON.stringify(resolved))
+  }
+
+  assert.equal(Array.isArray(materializedProviders()['openai-codex'].models[0].input), true)
+
+  const settings = {
+    describe: () => [
+      { ns: 'omnimux', revision: omnimuxRev, value: structuredClone(omnimuxState) },
+      {
+        ns: 'llm-pi-ai',
+        revision: piAiRev,
+        base: { providers: {} },
+        user: { providers: structuredClone(userProviders) },
+        value: { providers: materializedProviders() },
+      },
+    ],
+    get: async (ns) => (ns === 'omnimux' ? structuredClone(omnimuxState) : { providers: materializedProviders() }),
+    mutate: async (ns, ops, expectedRev) => {
+      assert.equal(ns, 'llm-pi-ai')
+      assert.equal(expectedRev, piAiRev)
+      for (const op of ops) {
+        if (op.op === 'set') userProviders[op.path[1]] = structuredClone(op.value)
+        else if (op.op === 'unset') delete userProviders[op.path[1]]
+      }
+      piAiRev += 1
+      piAiWriteCount += 1
+    },
+  }
+  const credRecords = new Map([['llm-pi-ai/openai-codex', grant]])
+  const credentials = {
+    describeRecord: async (key) => ({ configured: credRecords.has(key) }),
+    readRecord: async (key) => credRecords.get(key),
+    modifyRecord: async (key, mutator) => {
+      const next = await mutator(credRecords.get(key))
+      if (next !== undefined) credRecords.set(key, next)
+    },
+    deleteRecord: async (key) => { credRecords.delete(key) },
+  }
+  const llm = {
+    listProviders: () => [{ id: 'openai-codex', name: 'Codex' }],
+    listModels: async () => structuredClone(userProviders['openai-codex']?.models ?? []),
+  }
+  const handlers = new Map()
+  registerAgentRoutes(
+    { register(route) { handlers.set(route.path, route.handler); return () => {} } },
+    {
+      settings,
+      credentials,
+      llm,
+      agentDefaultModel: { currentSelection: () => undefined, saveSelection: async () => {} },
+      authorization: { describe: () => ({ methods: [{ id: 'oauth' }] }), begin: async () => ({ status: 'authorized' }), cancel: () => {} },
+      authProbe: async () => ({ state: 'signed-in', method: 'command' }),
+      getConnection: () => ({ requestRejection: () => undefined }),
+      async getComposerCatalog() {
+        return { default: undefined, groups: [{ id: 'openai-codex', models: await llm.listModels('openai-codex') }] }
+      },
+      probe: async () => ({ installed: true, version: '0.118.0' }),
+      probeModels: async () => detailedModels,
+      scan: async () => [{
+        id: 'codex',
+        name: 'Codex CLI',
+        installed: true,
+        version: '0.118.0',
+        bin: 'codex',
+        binPath: '/usr/local/bin/codex',
+        models: detailedModels.map((m) => m.id),
+        modelEntries: detailedModels,
+        modelsSource: 'live',
+      }],
+      readCliGrant: () => ({ ok: true, grant }),
+    },
+  )
+
+  const fakeRes = () => ({ status: 0, text: '', writeHead(status) { this.status = status }, end(text) { this.text = text } })
+  const makeGet = () => {
+    const req = Readable.from([])
+    req.method = 'GET'
+    req.headers = {}
+    req.url = '/omnimux/agents?refresh=1'
+    return req
+  }
+
+  const first = fakeRes()
+  await handlers.get('/omnimux/agents')(makeGet(), first)
+  assert.equal(first.status, 200, first.text)
+  assert.deepEqual(userProviders['openai-codex'].models, detailedModels)
+  assert.equal(piAiWriteCount, 1)
+
+  // Materialized descriptor.value still injects defaults (`input: []`, `compat`), yet refresh must not rewrite.
+  assert.equal(Array.isArray(materializedProviders()['openai-codex'].models[0].input), true)
+  const second = fakeRes()
+  await handlers.get('/omnimux/agents')(makeGet(), second)
+  assert.equal(second.status, 200, second.text)
+  assert.equal(piAiWriteCount, 1)
 })
