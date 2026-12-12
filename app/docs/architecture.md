@@ -65,11 +65,15 @@ Launcher 私有的 `desktopRuntime`、`desktopPnpmBootstrap`、`desktopPermissio
 
 发布包使用 Electron Builder 和 `app.asar`，但需要物理 unpack 的依赖（例如 pnpm、node-pty、Windows ACL/native 文件）会放在 `app.asar.unpacked`。Packaged runtime gate 会检查 ASAR 入口和物理运行时入口，profile fallback 不能把符号链接指向无法被 Node 解析的虚拟 ASAR 路径。
 
+Windows 的电脑操作助手使用固定的 DSH 子模块源码，由 .NET 10 SDK 按目标 CPU 编译并锁定 NuGet 依赖。助手的目标运行时为 Windows 的 .NET Framework 4.8。完整发布目录放在 `app.asar.unpacked`，打包校验核对目标 CPU、启动所需程序集和归档内容，并在 Windows 上实际启动助手检查其参数校验。
+
 根 workspace 使用 Yarn；固定的 `deepseek-harness/` 子模块保持上游自己的 pnpm workspace。活跃桌面壳 `dsh-desktop-next` 绑定 DSH `0.3.0-alpha.1`（由 `dsh-version.json` 与 `upstream.json` 的 `next` 通道锁定）；原旧壳 `dsh-plugin-desktop`（曾冻结在 DSH `0.2.1-rc.3` 的 `stable` 通道）已正式退役并物理移除。
 
 物理运行时包含 `lib`、`node_modules`、包元数据和产品 preset；CLI 与 Worker 共用这套路径。Unsigned directory build 禁止签名和发布；最终产物校验检查 Electron Fuse，并执行包内 CLI 和诊断 Worker。
 
 DSH 0.3 上游的远程 Office 预览、朗读、自动恢复会话、连接器设置和执行端界面这五个可选包暂不随桌面端分发。打包时从运行时闭包以及桌面端和内置 CLI 的安装清单中移除这五项，插件设置中不会出现无法启用的条目。[运行时文件策略](../dsh-desktop-next/scripts/runtime-file-policy.ts)
+
+上游推荐卡片仍可安装官方连接器。如果安装失败后卡片提示前往「连接器」标签，可在原卡片重试，或从「插件 → Beta 插件 → 更多」进入对应连接器的安装页。
 
 ### 内置 Office 技能分发边界
 

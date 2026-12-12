@@ -65,11 +65,15 @@ The launcher-private `desktopRuntime`, `desktopPnpmBootstrap`, `desktopPermissio
 
 Release artifacts use Electron Builder and `app.asar`, while dependencies that must be physical (for example pnpm, node-pty, and Windows ACL/native files) live under `app.asar.unpacked`. The packaged-runtime gate checks both archive entries and physical runtime entries; profile fallback links must not target virtual ASAR paths that Node cannot resolve.
 
+The pinned DSH source builds the Windows Computer Use helper with the .NET 10 SDK for the target CPU and restores the locked NuGet dependencies. The helper runs on Windows .NET Framework 4.8. Packaging puts the complete publish directory in `app.asar.unpacked`, checks the target CPU, startup assemblies and archive contents, and launches the helper on Windows to verify its argument validation.
+
 The outer workspace uses Yarn. The pinned `deepseek-harness/` submodule keeps its own pnpm workspace. The active desktop shell `dsh-desktop-next` pins DSH `0.3.0-alpha.1` (tracked in `dsh-version.json` and the `next` channel of `upstream.json`); the legacy `dsh-plugin-desktop` shell (previously frozen on DSH `0.2.1-rc.3` under `stable`) has been retired and physically removed.
 
 The physical runtime includes `lib`, `node_modules`, package metadata, and the product preset. CLI and Worker processes use this same tree. Unsigned directory builds disable signing and publishing; final artifact checks verify Electron fuses and execute the packaged CLI and diagnostic Worker.
 
 This desktop release excludes five optional DSH 0.3 packages for remote Office previews, read-aloud, automatic session resume, connector settings, and execution host UI. Packaging removes them from the runtime closure and from the desktop and embedded CLI installation manifests so plugin settings only offer available packages. [Runtime file policy](../dsh-desktop-next/scripts/runtime-file-policy.ts)
+
+Upstream recommendation cards can still install official connectors. If an installation failure points to the absent Connectors tab, retry from the card or open the connector under Plugins → Beta Plugins → More.
 
 ### Built-in Office skill boundary
 

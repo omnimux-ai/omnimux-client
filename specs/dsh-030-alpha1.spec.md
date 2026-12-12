@@ -95,6 +95,14 @@ Reject missing bundles, wrong release hashes, duplicate host modules, inactive r
 - 撤回后失败：旧逻辑在注册 effect 时已经调用 dispose，真实 Cordis 用例始终未收到 plugin-load。桌面关闭工作台也没有向本地采集器发送 stage-close。
 - 恢复后通过：让 effect 返回清理函数后，Cordis 用例和插件 73 项测试通过。隔离桌面在关闭工作台时收到 stage-close，退出后可重启。
 
+### Windows 电脑操作组件的依赖检查
+
+- 输入范围：Windows x64 与 arm64 的发布目录、缓存和打包目录，包括缺少程序集、错误 CPU 和启动失败的情形。上游已将该组件切换到 .NET Framework 4.8。
+- 性质：发布、复用和归档均要求程序与 CuaProtocol、System.CommandLine 程序集。缺件不能复用缓存。保留逐项 PE 架构检查和程序启动检查。
+- 属性用例：`app/dsh-desktop-next/tests/upstream-family/cua-windows-native.spec.ts`
+- 撤回后失败：Windows 构建错误要求 .NET Framework 不生成的 runtimeconfig 和 deps 文件。按实际发布目录重放，原逻辑的 16 项测试有 9 项失败。
+- 恢复后通过：电脑操作组件与相邻套件 28 项本地测试通过。实际 Windows 环境的打包和程序启动由同提交构建检查验证。
+
 ## 旧标准变更
 
 原先经 ToolSet 直接执行删除操作。新版由原生注册表校验参数。改用 tools.execute 验证缺省确认和字符串确认都返回错误，建群前管理工具不可见，建群后才可用。
