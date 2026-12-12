@@ -25,7 +25,7 @@ OmniMux 客户端插件分别独立打包为单文件 `lib/client.js`（由宿�
 | 易混淆组合 | 真实分工与推荐口径 |
 |---|---|
 | `__omnimuxWorkbench` vs `__omnimuxStage` | `__omnimuxWorkbench` 是当前唯一工作台右栏 Tab 权威入口（`open`、`closeTab`、`isActive`、`createSidebarStore` 等）；`__omnimuxStage` 仅为历史全屏 overlay 兼容层，禁止新一级页面调用 `__omnimuxStage.claim`，`workbench` 打开 Tab 时会主动释放遗留 Stage。 |
-| `__omnimuxSidebar` vs `__omnimuxBetterSidebar` | `__omnimuxSidebar` 是 Hub 左侧栏入口协调器（按 `rank` 统一挂载按钮，供 `dsh-ui-kit` 调用）；`__omnimuxBetterSidebar` 是 `omnimux-workflow` 缓存的宿主右侧栏 `betterSidebar` 服务引用，供 `open-app` 与发布向导回落打开 Tab。 |
+| `__omnimuxSidebar` vs `__omnimuxBetterSidebar` | `__omnimuxSidebar` 是 Hub 左侧栏入口协调器（按 `rank` 统一挂载按钮，供 `dsh-ui-kit` 调用）；`__omnimuxBetterSidebar` 是 `omnimux-workflow` 缓存的宿主右侧栏 `betterSidebar` 服务引用（当前已无 `omnimux` 前端消费者，仅作 `omnimux-workflow` 兼容桥接）。 |
 | `__omnimuxComposerMode` vs `__omnimuxComposerModeStore` | 二者均由 `omnimux/src/client/composer-mode/composer-mode-store.js` 发布：`__omnimuxComposerMode` 暴露当前模式值快照，`__omnimuxComposerModeStore` 暴露带订阅能力的完整 Store。新消费者优先读 Store，勿新增平行模式变量。 |
 | `__omnimuxSessions` / `__omnimuxWorkspaces` / `__omnimuxRemote` | 仅作老壳或独立验证环境的只读兜底通道；垂直插件应优先通过 Cordis `ctx.inject` 注入官方 `sessions` / `workspaces` / `remote` 服务。 |
 
@@ -77,8 +77,8 @@ OmniMux 客户端插件分别独立打包为单文件 `lib/client.js`（由宿�
 | `__omnimuxInspirationPreview` | `plugins/plugins/omnimux-inspiration/src/client/preview-service.jsx` | `omnimux` (`TrendingDetailModal.jsx`)、`omnimux-inspiration` | 灵感详情预览弹窗跨插件调用入口 | `active` |
 | `__omnimuxAssetHubNavStore` | `plugins/plugins/omnimux/src/client/workbench/asset-hub-store.js` | `omnimux` 与 `omnimux-assets`（通过 `asset-hub-store.js`） | 资产中心导航状态跨包单例，避免 `omnimux` 与 `omnimux-assets` 双份打包后状态分裂 | `deprecation-candidate` |
 | `__omnimuxProductsIntent` | 历史外部/旧跳转方写入（当前仓内无活跃写入方） | `omnimux-assets` (`AssetsStage.jsx` 读取后一次性删除) | 商品库并入资产库后的历史一次性页签跳转意图兼容读取点 | `legacy-compat` |
-| `__omnimuxOpenAppTab` | `plugins/plugins/omnimux-workflow/src/client/projects/projectCanvas.js` | `omnimux` (`open-app.js`)、`omnimux-workflow` (`PublishWizardModalV2.tsx`) | 打开已发布应用页签的快捷桥接函数 | `active` |
-| `__omnimuxBetterSidebar` | `plugins/plugins/omnimux-workflow/src/client/projects/projectCanvas.js` | `omnimux` (`open-app.js`) | 缓存的宿主 `betterSidebar` 服务引用 | `legacy-compat` |
+| `__omnimuxOpenAppTab` | `plugins/plugins/omnimux-workflow/src/client/projects/projectCanvas.js` | `omnimux-workflow` (`PublishWizardModalV2.tsx`) | 打开已发布应用页签的快捷桥接函数 | `active` |
+| `__omnimuxBetterSidebar` | `plugins/plugins/omnimux-workflow/src/client/projects/projectCanvas.js` | 暂无 Hub 消费者（保留给 `omnimux-workflow` 历史兼容） | 缓存的宿主 `betterSidebar` 服务引用 | `legacy-compat` |
 
 ## 四、历史宿主兼容兜底与内部幂等守卫标记（5 项）
 
