@@ -4,12 +4,13 @@
  * Only ever writes inside this plugin's own `artifacts/` area.
  */
 import { createHash } from 'node:crypto'
-import { copyFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { bucketOf, extOf } from './scanner.js'
 import { newRecordId, AssetsError } from './mappings.js'
+import { atomicWriteFileSync } from '../lib/host-kit.js'
 
-const DEFAULT_FS = { copyFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync }
+const DEFAULT_FS = { chmodSync, copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync }
 
 const MIME_BY_EXT = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
@@ -37,10 +38,12 @@ const SECRET_SCAN_MAX_BYTES = 2 * 1024 * 1024
  * @param {string} text
  */
 function atomicWrite(fs, file, text) {
-  fs.mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
-  const tmp = `${file}.tmp`
-  fs.writeFileSync(tmp, text, { mode: 0o600 })
-  fs.renameSync(tmp, file)
+  atomicWriteFileSync(file, text, {
+    ...(fs !== DEFAULT_FS ? { fs } : {}),
+    mode: 0o600,
+    dirMode: 0o700,
+    fsync: false,
+  })
 }
 
 /**
@@ -54,7 +57,7 @@ function strOrEmpty(value) {
  * @param {{ paths?: { artifactsFile: string, artifactsDir: string }, fs?: Partial<typeof DEFAULT_FS>, createHash?: typeof createHash }} [opts]
  */
 export function createArtifactStore(opts = {}) {
-  const fs = { ...DEFAULT_FS, ...(opts.fs ?? {}) }
+  const fs = opts.fs ? { ...DEFAULT_FS, ...opts.fs } : DEFAULT_FS
   const hashOf = opts.createHash ?? createHash
   const paths = opts.paths ?? {}
 

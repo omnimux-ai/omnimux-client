@@ -20,10 +20,18 @@ import {
 const here = dirname(fileURLToPath(import.meta.url))
 const defaultPluginsWorkspaceRoot = resolve(here, '..')
 
+function buildDuplicateHelperRegex(namesPattern) {
+  return new RegExp(
+    `(?:\\bfunction\\s+${namesPattern}\\s*(?:<[^>]*>)?\\s*\\(|\\b(?:const|let|var)\\s+${namesPattern}\\s*(?::[^=]+)?=\\s*(?:async\\s*)?(?:<[^>]*>\\s*)?(?:function\\b|\\([^)]*\\)\\s*(?::[^=>{}\\n]+)?=>|[A-Za-z_$][\\w$]*\\s*=>))`,
+  )
+}
+
 const BUILD_WIRING_SCRIPTS = ['scripts/build-client.mjs', 'scripts/build.mjs', 'scripts/build-host.mjs']
-const SSRF_HELPER_NAMES = '(?:expandIpv6Words|isBlockedIpv4|isBlockedIpv6|isPrivateIpv4|isPrivateIpv6|isSyntheticProxyIpv4|isAlternativeNumericIpv4|isAlternativeNumericIpv4Host|isPrivateOrLoopbackHost)'
-const DUPLICATE_SSRF_HELPER_RE = new RegExp(
-  `(?:\\bfunction\\s+${SSRF_HELPER_NAMES}\\s*(?:<[^>]*>)?\\s*\\(|\\b(?:const|let|var)\\s+${SSRF_HELPER_NAMES}\\s*(?::[^=]+)?=\\s*(?:async\\s*)?(?:<[^>]*>\\s*)?(?:function\\b|\\([^)]*\\)\\s*(?::[^=>{}\\n]+)?=>|[A-Za-z_$][\\w$]*\\s*=>))`,
+const DUPLICATE_SSRF_HELPER_RE = buildDuplicateHelperRegex(
+  '(?:expandIpv6Words|isBlockedIpv4|isBlockedIpv6|isPrivateIpv4|isPrivateIpv6|isSyntheticProxyIpv4|isAlternativeNumericIpv4|isAlternativeNumericIpv4Host|isPrivateOrLoopbackHost)',
+)
+const DUPLICATE_SKILL_HELPER_RE = buildDuplicateHelperRegex(
+  '(?:resolvePhysicalDir|parseFrontmatterBoolean|parseInvocationPolicy|loadBundledSkills|registerBundledSkills)',
 )
 
 function scriptInvokesHostKit(pluginDir, relScript) {
@@ -85,7 +93,7 @@ function collectPluginSourceFiles(dir, out = []) {
   return out
 }
 
-function verifyNoDuplicateSsrfHelpers(pluginsRoot, problems) {
+function verifyNoDuplicateHostKitHelpers(pluginsRoot, problems) {
   if (!existsSync(pluginsRoot)) return
   for (const entry of readdirSync(pluginsRoot, { withFileTypes: true })) {
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue
@@ -93,9 +101,12 @@ function verifyNoDuplicateSsrfHelpers(pluginsRoot, problems) {
     const srcDir = join(pluginDir, 'src')
     for (const filePath of collectPluginSourceFiles(srcDir)) {
       const content = readFileSync(filePath, 'utf8')
+      const relPath = relative(pluginDir, filePath).split(sep).join('/')
       if (DUPLICATE_SSRF_HELPER_RE.test(content)) {
-        const relPath = relative(pluginDir, filePath).split(sep).join('/')
         problems.push(`[${entry.name}] duplicate SSRF helper in ${relPath}: import from lib/host-kit.js (@omnimux/host-kit) instead`)
+      }
+      if (DUPLICATE_SKILL_HELPER_RE.test(content)) {
+        problems.push(`[${entry.name}] duplicate host-kit skill helper in ${relPath}: import from lib/host-kit.js (@omnimux/host-kit) instead`)
       }
     }
   }
@@ -114,7 +125,7 @@ export async function verifyHostKitBundles(opts = {}) {
   const expectedBanner = `// Generated from @omnimux/host-kit; source-sha256: ${sha256}`
   const problems = []
 
-  verifyNoDuplicateSsrfHelpers(pluginsRoot, problems)
+  verifyNoDuplicateHostKitHelpers(pluginsRoot, problems)
 
   for (const pluginDir of consumers) {
     const name = relative(pluginsRoot, pluginDir)

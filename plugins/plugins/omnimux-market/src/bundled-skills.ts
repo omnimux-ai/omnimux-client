@@ -2,16 +2,17 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { packageRoot } from './expert/paths.js'
+import {
+  BUNDLED_SKILL_RANK,
+  parseInvocationPolicy,
+  resolvePhysicalDir,
+  type SkillInvocationPolicy,
+} from './host-kit.js'
 
-/** Standard precedence rank matching DSH `@deepseek-ai/dsh-skill` `BUNDLED_SKILL_RANK`. */
-export const BUNDLED_SKILL_RANK = 600
 /** Provider identity for bundled plugin skills (distinct from `omnimux-catalog` at rank 900). */
 export const MARKET_BUNDLED_PROVIDER_NAME = 'omnimux-market'
 
-export interface SkillInvocationPolicy {
-  modelInvocable: boolean
-  userInvocable: boolean
-}
+export { BUNDLED_SKILL_RANK, parseInvocationPolicy, resolvePhysicalDir, type SkillInvocationPolicy }
 
 export interface BundledMarketSkill {
   name: string
@@ -61,35 +62,6 @@ interface SkillRegistryLike {
   register?: (entry: BundledMarketSkill) => () => void
 }
 
-/**
- * Resolve a directory to its physical `app.asar.unpacked` sibling when running
- * inside an Electron ASAR archive so external scripts and `dsh-fs-local` can
- * read skill files and helper scripts directly on disk.
- */
-export function resolvePhysicalDir(dir: string): string {
-  const unpacked = dir.replace(/(^|[\\/])([^\\/]*\.asar)(?=[\\/]|$)/iu, '$1$2.unpacked')
-  return unpacked !== dir && existsSync(unpacked) ? unpacked : dir
-}
-
-function parseFrontmatterBoolean(raw: unknown): boolean | undefined {
-  if (typeof raw === 'boolean') return raw
-  if (raw === 1 || raw === '1') return true
-  if (raw === 0 || raw === '0') return false
-  if (typeof raw === 'string') {
-    switch (raw.trim().toLowerCase()) {
-      case 'true':
-      case 'yes':
-      case 'on':
-        return true
-      case 'false':
-      case 'no':
-      case 'off':
-        return false
-    }
-  }
-  return undefined
-}
-
 export function parseSkillFrontmatter(raw: string): { metadata: Record<string, unknown>; body: string } {
   const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/)
   if (!match) return { metadata: {}, body: raw.trim() }
@@ -111,15 +83,6 @@ export function parseSkillFrontmatter(raw: string): { metadata: Record<string, u
     if (key) metadata[key] = value
   }
   return { metadata, body }
-}
-
-export function parseInvocationPolicy(metadata: Record<string, unknown>): SkillInvocationPolicy {
-  const disableModelInvocation = parseFrontmatterBoolean(metadata['disable-model-invocation'])
-  const userInvocable = parseFrontmatterBoolean(metadata['user-invocable'])
-  return {
-    modelInvocable: disableModelInvocation !== true,
-    userInvocable: userInvocable !== false,
-  }
 }
 
 function declaredSkillDirs(pkgRoot: string): string[] {

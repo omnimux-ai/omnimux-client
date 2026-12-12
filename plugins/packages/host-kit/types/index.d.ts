@@ -84,3 +84,74 @@ export function atomicWriteFileSync(filePath: string, content: string | Buffer |
 export function atomicWriteJsonSync(filePath: string, value: unknown, opts?: AtomicWriteJsonOptions): void
 export function atomicWriteFile(filePath: string, content: string | Buffer | Uint8Array, opts?: Omit<AtomicWriteOptions, 'fs'>): Promise<void>
 export function atomicWriteJson(filePath: string, value: unknown, opts?: Omit<AtomicWriteJsonOptions, 'fs'>): Promise<void>
+
+export declare const BUNDLED_SKILL_RANK: number
+
+export interface SkillInvocationPolicy {
+  modelInvocable: boolean
+  userInvocable: boolean
+}
+
+export interface BundledSkillEntry {
+  name: string
+  description: string
+  whenToUse?: string
+  invocation: SkillInvocationPolicy
+  content: string
+  path: string
+  source: 'bundled'
+  resourceBase: { kind: 'directory'; path: string }
+}
+
+export interface SkillFrontmatterResult {
+  metadata: Record<string, string>
+  body: string
+}
+
+export interface SkillRegistryLike {
+  registerProvider?: (
+    factory: () => {
+      name: string
+      list: () => Promise<Array<{
+        name: string
+        description: string
+        whenToUse?: string
+        path: string
+        invocation: SkillInvocationPolicy
+        source: 'bundled'
+        provider: string
+        rank: number
+        resourceBase: { kind: 'directory'; path: string }
+        locator: string
+      }>>
+      get: (candidate?: { name?: string }) => Promise<{
+        name: string
+        description: string
+        whenToUse?: string
+        path: string
+        invocation: SkillInvocationPolicy
+        source: 'bundled'
+        provider: string
+        resourceBase: { kind: 'directory'; path: string }
+        content: string
+      } | undefined>
+    },
+  ) => unknown
+  register?: (entry: BundledSkillEntry) => unknown
+}
+
+export interface SkillContextLike {
+  skills?: SkillRegistryLike
+  get?: (name: string) => unknown
+  inject?: (deps: string[], callback: (subCtx: { skills?: SkillRegistryLike; get?: (name: string) => unknown; effect?: (cb: () => unknown, label?: string) => unknown }) => void) => void
+}
+
+export function resolvePhysicalDir(dir: string): string
+export function parseFrontmatterBoolean(raw: unknown): boolean | undefined
+export function parseSkillFrontmatter(raw: string): SkillFrontmatterResult
+export function parseInvocationPolicy(metadata: Record<string, unknown> | undefined | null): SkillInvocationPolicy
+export function loadBundledSkills(opts: { skillsRoot: string; names: ReadonlyArray<string> }): BundledSkillEntry[]
+export function registerBundledSkills(
+  ctx: SkillContextLike | undefined | null,
+  opts: { provider: string; rank?: number; skills: ReadonlyArray<BundledSkillEntry>; bindEffectDisposer?: boolean },
+): void

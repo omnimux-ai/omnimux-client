@@ -14,10 +14,11 @@
  * nothing — the product never depends on paths that exist only on the machine
  * that built the catalog.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { atomicWriteFileSync } from '../lib/host-kit.js'
 import { AssetsError } from './mappings.js'
 import { NAME_MAX, clampUtf16Safe, sanitizePromotedAssetName } from './library.js'
 
@@ -80,10 +81,7 @@ function readJsonFile(file) {
 
 /** @param {string} file @param {Buffer} data */
 function writeFileAtomic(file, data) {
-  mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
-  const tmp = `${file}.tmp`
-  writeFileSync(tmp, data, { mode: 0o600 })
-  renameSync(tmp, file)
+  atomicWriteFileSync(file, data, { mode: 0o600, dirMode: 0o700, fsync: false })
 }
 
 /** @param {string} value */

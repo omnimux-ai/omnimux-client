@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as esbuild from 'esbuild'
+import { writePluginHostKitBundle } from '../../../packages/host-kit/scripts/bundle.mjs'
 import postcss from 'postcss'
 import tailwindcss from 'tailwindcss'
 import autoprefixer from 'autoprefixer'
@@ -365,3 +366,5 @@ writeFileSync(headlessEditOutFile, headlessEditCode)
 console.log(`wrote ${headlessEditOutFile} (${Buffer.byteLength(headlessEditCode)} bytes)`)
 
 console.log(`wrote ${outFile} (${Buffer.byteLength(wrapped)} bytes)`)
+
+await writePluginHostKitBundle(root, { fallbackEsbuild: esbuild })

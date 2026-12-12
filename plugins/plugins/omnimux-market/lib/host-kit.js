@@ -1,4 +1,4 @@
-// Generated from @omnimux/host-kit; source-sha256: 6a6ea0b1dd16cc7491ff18951f6128cd75226aa3a272f4f320ffaf3f5451fee0
+// Generated from @omnimux/host-kit; source-sha256: c1eab691dee08b2cf3a7a4310438dd5b88596ba8fb6c558f6e5becdefe2bc898
 
 // src/ssrf.js
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -429,10 +429,127 @@ async function atomicWriteJson(filePath, value, opts = {}) {
   const text = `${JSON.stringify(value, null, spaces)}${suffix}`;
   await atomicWriteFile(filePath, text, opts);
 }
+
+// src/skills.js
+import { existsSync, readFileSync } from "node:fs";
+import { join as join2 } from "node:path";
+var BUNDLED_SKILL_RANK = 600;
+function resolvePhysicalDir(dir) {
+  const unpacked = dir.replace(/(^|[\\/])([^\\/]*\.asar)(?=[\\/]|$)/iu, "$1$2.unpacked");
+  return unpacked !== dir && existsSync(unpacked) ? unpacked : dir;
+}
+function parseFrontmatterBoolean(raw) {
+  if (typeof raw === "boolean") return raw;
+  if (raw === void 0 || raw === null) return void 0;
+  const value = String(raw).trim().toLowerCase();
+  if (value === "true" || value === "yes" || value === "on" || value === "1") return true;
+  if (value === "false" || value === "no" || value === "off" || value === "0") return false;
+  return void 0;
+}
+function parseSkillFrontmatter(raw) {
+  const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+  if (!match) return { metadata: {}, body: raw.trim() };
+  const metadata = {};
+  for (const line of (match[1] ?? "").split(/\r?\n/)) {
+    const idx = line.indexOf(":");
+    if (idx <= 0) continue;
+    const key = line.slice(0, idx).trim();
+    const value = line.slice(idx + 1).trim().replace(/^["']|["']$/g, "");
+    if (key) metadata[key] = value;
+  }
+  return { metadata, body: (match[2] ?? "").trim() };
+}
+function parseInvocationPolicy(metadata) {
+  const disableModelInvocation = parseFrontmatterBoolean(metadata?.["disable-model-invocation"]);
+  const userInvocable = parseFrontmatterBoolean(metadata?.["user-invocable"]);
+  return {
+    modelInvocable: disableModelInvocation !== true,
+    userInvocable: userInvocable !== false
+  };
+}
+function loadBundledSkills({ skillsRoot, names }) {
+  const loaded = [];
+  for (const skillName of names) {
+    const dir = resolvePhysicalDir(join2(skillsRoot, skillName));
+    const file = join2(dir, "SKILL.md");
+    if (!existsSync(file)) continue;
+    const raw = readFileSync(file, "utf8");
+    const { metadata, body } = parseSkillFrontmatter(raw);
+    if (!body) continue;
+    loaded.push({
+      name: metadata.name || skillName,
+      description: metadata.description || skillName,
+      ...metadata.whenToUse ? { whenToUse: metadata.whenToUse } : {},
+      invocation: parseInvocationPolicy(metadata),
+      content: body,
+      path: file,
+      source: "bundled",
+      resourceBase: { kind: "directory", path: dir }
+    });
+  }
+  return loaded;
+}
+function registerBundledSkills(ctx, { provider, rank = BUNDLED_SKILL_RANK, skills, bindEffectDisposer = false }) {
+  if (!Array.isArray(skills) || !skills.length || !ctx) return;
+  const mountInto = (registry) => {
+    if (!registry) return void 0;
+    if (typeof registry.registerProvider === "function") {
+      const byName = new Map(skills.map((entry) => [entry.name, entry]));
+      const candidates = skills.map((entry) => ({
+        name: entry.name,
+        description: entry.description,
+        ...entry.whenToUse ? { whenToUse: entry.whenToUse } : {},
+        path: entry.path,
+        invocation: entry.invocation,
+        source: "bundled",
+        provider,
+        rank,
+        resourceBase: entry.resourceBase,
+        locator: entry.name
+      }));
+      return registry.registerProvider(() => ({
+        name: provider,
+        list: async () => candidates,
+        get: async (candidate) => {
+          const entry = candidate?.name ? byName.get(candidate.name) : void 0;
+          if (!entry) return void 0;
+          return {
+            name: entry.name,
+            description: entry.description,
+            ...entry.whenToUse ? { whenToUse: entry.whenToUse } : {},
+            path: entry.path,
+            invocation: entry.invocation,
+            source: "bundled",
+            provider,
+            resourceBase: entry.resourceBase,
+            content: entry.content
+          };
+        }
+      }));
+    }
+    if (typeof registry.register === "function") {
+      for (const entry of skills) registry.register(entry);
+    }
+    return void 0;
+  };
+  if (typeof ctx.inject === "function") {
+    ctx.inject(["skills"], (subCtx) => {
+      const registry = subCtx?.skills ?? subCtx?.get?.("skills");
+      const dispose = mountInto(registry);
+      if (bindEffectDisposer && typeof dispose === "function" && typeof subCtx?.effect === "function") {
+        subCtx.effect(() => dispose, `${provider}: skills provider`);
+      }
+    });
+    return;
+  }
+  const direct = typeof ctx.get === "function" ? ctx.get("skills") : ctx.skills;
+  mountInto(direct);
+}
 export {
   ALLOWED_PUBLIC_PORTS,
   BLOCKED_HOSTNAMES,
   BLOCKED_HOST_SUFFIXES,
+  BUNDLED_SKILL_RANK,
   REDIRECT_STATUSES,
   atomicWriteFile,
   atomicWriteFileSync,
@@ -449,7 +566,13 @@ export {
   isBlockedIpv6,
   isPrivateHostname,
   isSyntheticProxyIpv4,
+  loadBundledSkills,
   normalizeHostname,
+  parseFrontmatterBoolean,
+  parseInvocationPolicy,
   parseNumericIpv4,
+  parseSkillFrontmatter,
+  registerBundledSkills,
+  resolvePhysicalDir,
   resolvePublicHost
 };

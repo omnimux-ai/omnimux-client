@@ -13,14 +13,12 @@ import {
   readFileSync,
   readSync,
   readdirSync,
-  renameSync,
   statSync,
   truncateSync,
-  unlinkSync,
-  writeFileSync,
 } from 'node:fs'
-import { appendFile, mkdir, rename, truncate, unlink, writeFile } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { appendFile, mkdir, rename, truncate, unlink } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { atomicWriteFile, atomicWriteFileSync } from '../../lib/host-kit.js'
 import {
   DENIED,
   EMPTY_MAIN,
@@ -68,8 +66,6 @@ const READD_SCAN_STEP_BYTES = 64 * 1024
 const READD_SCAN_MAX_BYTES = 4 * 1024 * 1024
 const READD_EXCERPT_CAP = 160
 const NEWS_EXCERPT_CAP = 160
-const BUSY_RENAME_ERRORS = new Set(['EPERM', 'EACCES', 'EBUSY'])
-const SYNC_SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4))
 
 export const TEAM_SCOPE = { kind: 'team' }
 export const SYSTEM_USER_ACTOR = { id: 'user', name: 'user' }
@@ -93,38 +89,11 @@ export function unquoteScopeArg(raw) {
 }
 
 export function writeFileAtomicSync(targetPath, content) {
-  mkdirSync(dirname(targetPath), { recursive: true })
-  const tmpPath = join(dirname(targetPath), `.${basename(targetPath).slice(0, 32)}.${process.pid}.${randomUUID()}.tmp`)
-  try {
-    writeFileSync(tmpPath, content, 'utf8')
-    for (let attempt = 1; ; attempt += 1) {
-      try {
-        renameSync(tmpPath, targetPath)
-        return
-      } catch (err) {
-        if (process.platform !== 'win32' || attempt >= 5 || !BUSY_RENAME_ERRORS.has(err?.code)) throw err
-        Atomics.wait(SYNC_SLEEP_BUF, 0, 0, 20 * attempt)
-      }
-    }
-  } catch (err) {
-    try { unlinkSync(tmpPath) } catch {}
-    throw err
-  }
+  atomicWriteFileSync(targetPath, content, { fsync: false, retries: 5, retryDelayMs: 20 })
 }
 
 export async function writeFileAtomic(targetPath, content) {
-  await mkdir(dirname(targetPath), { recursive: true })
-  const tmpPath = join(dirname(targetPath), `.${basename(targetPath).slice(0, 32)}.${process.pid}.${randomUUID()}.tmp`)
-  await writeFile(tmpPath, content, 'utf8')
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      await rename(tmpPath, targetPath)
-      return
-    } catch (err) {
-      if (attempt >= 5 || !BUSY_RENAME_ERRORS.has(err?.code)) throw err
-      await new Promise(resolve => setTimeout(resolve, 20 * attempt))
-    }
-  }
+  await atomicWriteFile(targetPath, content, { fsync: false, retries: 5, retryDelayMs: 20 })
 }
 
 export function createMemoryStore(rt, { root, today, onBeforeArchiveBot, onBeforeArchiveGroup }) {

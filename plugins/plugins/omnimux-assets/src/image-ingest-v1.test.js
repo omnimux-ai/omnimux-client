@@ -259,7 +259,7 @@ describe('ingestDownloadedImage · 真实入库（#3052）', () => {
       fs: {
         ...fs,
         writeFileSync(file, data, options) {
-          if (String(file).endsWith('library.json.tmp')) throw new Error('simulated ledger write failure')
+          if (/(?:^|[\\/])\.?library\.json(?:\.[^\\/]+)?\.tmp$/.test(String(file))) throw new Error('simulated ledger write failure')
           return realWrite(file, data, options)
         },
       },
@@ -290,7 +290,7 @@ describe('ingestDownloadedImage · 真实入库（#3052）', () => {
       fs: {
         ...fs,
         writeFileSync(file, data, options) {
-          if (String(file).endsWith('library.json.tmp')) {
+          if (/(?:^|[\\/])\.?library\.json(?:\.[^\\/]+)?\.tmp$/.test(String(file))) {
             throw new Error('simulated persist failure')
           }
           return realWrite(file, data, options)

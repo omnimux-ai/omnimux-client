@@ -17,6 +17,7 @@
   "files": [
     "src",
     "lib/client.js",
+    "lib/host-kit.js",
     "cloud-catalog",
     "scripts/build-client.mjs",
     "scripts/build-cloud-assets-catalog.mjs",
