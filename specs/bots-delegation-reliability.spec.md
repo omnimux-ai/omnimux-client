@@ -38,7 +38,8 @@
 
 - 输入范围：后台任务建会话与配置中，目标 Bot 的主对话持工单号反问。再覆盖绑定完成后的跨会话反问，以及协调库直接登记等待和停放。
 - 性质：只有绑定后的任务会话能代表该后台工单反问。拒绝时不得新增等待或改变工单状态。
-- 属性用例：`plugins/plugins/omnimux-bots/src/host/bot-tasks.test.js`、`plugins/plugins/omnimux-bots/src/vendor/coordination-db.test.js`
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/bot-tasks.test.js`
+- 协调库对照：`plugins/plugins/omnimux-bots/src/vendor/coordination-db.test.js`
 - 撤回后失败：在 `083c1a7a` 的工具和协调库入口，预期的拒绝均未发生，工单可在会话未绑定时被置为等待。
 - 恢复后通过：两个窗口均被拒绝，等待数保持 0 且仍能正常绑定。绑定后从主对话反问被拒绝。
 
@@ -46,7 +47,8 @@
 
 - 输入范围：默认团队目录、仅含工作区标识、工作区已移除、写锁目录与预留记录不同，以及原生会话创建期间切换预设。
 - 性质：普通 Bot 没有指定目录和工作区时才能使用团队目录。绑定时用原生目录更新写锁。预设与创建时不一致则保留原任务等待核验。
-- 属性用例：`plugins/plugins/omnimux-bots/src/host/bot-tasks.test.js`、`plugins/plugins/omnimux-bots/src/vendor/coordination-db.test.js`
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/bot-tasks.test.js`
+- 协调库对照：`plugins/plugins/omnimux-bots/src/vendor/coordination-db.test.js`
 - 撤回后失败：`083c1a7a` 对默认目录报创建失败，对指定工作区记录了团队目录，重放协调库测试时同目录第二个写任务被领取。切换预设仍回报已送达。
 - 恢复后通过：目录和锁与实际会话一致，前一写任务停止后才可领取，已移除的工作区不会落入团队目录。预设变化后投递数为 0。
 
