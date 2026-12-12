@@ -76,8 +76,12 @@ function loadSocialStage() {
 }
 
 const SocialStage = loadSocialStage()
-const tZh = (key) => (typeof zh[key] === 'string' ? zh[key] : key)
-const tEn = (key) => (typeof en[key] === 'string' ? en[key] : key)
+function translator(locale) {
+  const strings = new Map(Object.entries(locale).filter(([, value]) => typeof value === 'string'))
+  return (key) => strings.get(key) ?? key
+}
+const tZh = translator(zh)
+const tEn = translator(en)
 
 async function flushUi() {
   for (let i = 0; i < 6; i += 1) {
