@@ -85,7 +85,7 @@ npm run build      # 显式重建：dist/index.js、lib/client.js、lib/canvas.j
 ## 本地存储
 
 - `$DSH_HOME/omnimux/workflow/` 保存未绑定画布（`free/<canvasId>/canvas.json`）、执行记录、全局媒体与模板。
-- 绑定画布以项目目录内的 `.omnimux/canvases/<canvasId>.json` 为准。项目和资产索引位于 `.omnimux/`，文件保存在项目的 `assets/` 和 `artifacts/`。默认项目库为系统视频目录下的 `OmniMux/Projects/`，也支持登记外部项目目录。默认库的 `.external-projects.json` 记录外部目录。
+- 绑定画布以项目目录内的 `.omnimux/canvases/<canvasId>.json` 为准。项目和资产索引位于 `.omnimux/`，项目文件保存在 `assets/` 和 `artifacts/` 等目录。分镜表可以引用 Host 全局媒体目录中的抽帧图片，单独复制项目目录可能缺少这些图片。默认项目库为系统视频目录下的 `OmniMux/Projects/`，也支持登记外部项目目录。默认库的 `.external-projects.json` 记录外部目录。
 
 ## 执行引擎（M3）
 
@@ -102,7 +102,7 @@ npm run build      # 显式重建：dist/index.js、lib/client.js、lib/canvas.j
 
 生成的默认通道是 **OmniMuxSeamClient**（`src/workflow/seam/omnimuxGateway.ts`）：画布插件通过 cordis 依赖注入 `ctx.get('videoGenerate' | 'imageGenerate' | 'textComplete')` 消费执行中枢（hub）能力——**不 import hub 包、不自带 HTTP client、不落任何 provider key**（见[中枢边界](../omnimux/AGENTS.md#hard-bounds)）。
 
-视频本地处理通过 `videoProcess.execute`。分镜表抽帧不可用时保留文字，画面留空。提取路由按 URL 路径识别 MP4、WebM、MOV 和 M4V 直链，直接下载时保留查询参数，不标记社媒平台。社媒帖子解析通过 `socialData.fetch`。服务未挂载或缺少该方法时返回 `503 needs-provider`，不转发原链接。明确的权限或额度拒绝会停止下载。Hub 的通用请求错误可能包含业务拒绝，无论 HTTP 状态如何均停止转发。TikTok 短链在本地无法解析作品 ID、渠道故障明确可重试或传输异常未携带状态与错误码时，仍可使用备用解析。后台分析通过 `headlessSkill.run`。工作流向其他插件提供 `omnimux-workflow` 无界面执行接缝和 `workflowClip` 画布剪辑接缝。完整接缝列表见 [dsh.manifest.json](dsh.manifest.json)。
+视频本地处理通过 `videoProcess.execute`。分镜表抽帧不可用时保留文字，画面留空。提取路由按 URL 路径识别 MP4、WebM、MOV 和 M4V 直链，直接下载时保留查询参数，不标记社媒平台。社媒帖子解析通过 `socialData.fetch`。服务未挂载或缺少该方法时返回 `503 needs-provider`，不转发原链接。服务明确拒绝时停止下载，包括返回数据内的业务拒绝。Hub 的通用请求错误可能包含业务拒绝，无论 HTTP 状态如何均停止转发。TikTok 短链在本地无法解析作品 ID、渠道故障明确可重试或传输异常未携带状态与错误码时，仍可使用备用解析。后台分析通过 `headlessSkill.run`。工作流向其他插件提供 `omnimux-workflow` 无界面执行接缝和 `workflowClip` 画布剪辑接缝。完整接缝列表见 [dsh.manifest.json](dsh.manifest.json)。
 
 ### 装配与降级
 

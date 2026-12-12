@@ -170,7 +170,7 @@ superseded_by: null
 
 ### 3.6 `omnimux-workflow`（工作流无限画布）
 - **功能域**：React Flow DAG 画布编排、物料节点 CRUD、连线规则校验、异步执行与 TableNode 数据表。
-- **存储**：`$DSH_HOME/omnimux/workflow/` 保存未绑定画布、执行记录和全局状态。绑定画布的权威快照与素材位于默认项目库或已登记的外部项目目录。
+- **存储**：`$DSH_HOME/omnimux/workflow/` 保存未绑定画布、执行记录和全局状态。绑定画布的权威快照位于默认项目库或已登记的外部项目目录。项目内的分镜表可以引用 Host 全局媒体目录中的抽帧图片。
 - **工具注册**：Host 注册 13 个工具，参数与行为以[注册源码](../../plugins/omnimux-workflow/src/workflow/agent/agentTools.ts)为准。
 - **视频模式**：画布与 Agent 共用[画布生成契约](canvas-generation.md)。界面按目录中的 `modeKind` 显示名称，`workflow_run` 和节点参数使用原 operation ID。已接入分组能力的节点按有效组合查组、方式、参数和槽位。生产范围以实际验收为准。
 - **生成输入**：节点提交与 `workflow_run` 共用[当前方式和线路的素材分配](canvas-generation.md#选择和素材)，按当次分配的素材、角色和顺序执行。Agent 通过 `workflow_node_update` 修改提示词，通过 `workflow_connect` 和 `workflow_disconnect` 调整供给边。

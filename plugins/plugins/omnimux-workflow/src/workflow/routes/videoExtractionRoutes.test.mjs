@@ -237,6 +237,50 @@ test('videoExtraction: named denials block public fallback and downloads', async
   }
 });
 
+test('videoExtraction: a rejected social payload blocks both fallback and stale media', async (t) => {
+  const requests = [];
+  let data;
+  const h = harness(t, {
+    fetchSocial: async () => ({ data }),
+    fetcher: async (source) => {
+      requests.push(String(source));
+      return createMockFetcher()(source);
+    },
+  });
+  const url = 'https://www.tiktok.com/@creator/video/71234567890';
+  const video_url = 'https://cdn.example.com/clip.mp4';
+  for (const denial of [
+    { status: 'denied' }, { status: 'Forbidden' }, { code: 'unauthorized' },
+    { status_code: 402 }, { code: '403' }, { code: 'capability-disabled' },
+    { success: false }, { ok: false }, { error: { message: 'private detail' } },
+  ]) {
+    for (data of [denial, { ...denial, video_url }, { data: denial, video_url }, { result: { data: { ...denial, video_url } } }]) {
+      const response = await h.request({ url });
+      assert.deepEqual(requests, []);
+      assert.equal(response.body.ok, false);
+      assert.equal(response.body.error, 'extract-failed');
+      assert.doesNotMatch(response.body.message, /private detail/);
+    }
+  }
+  data = { code: 0, status: { is_delete: false }, error: {}, data: { status_code: 200, video_url } };
+  assert.equal((await h.request({ url })).status, 200);
+  assert.deepEqual(requests, [video_url]);
+
+  for (const payload of [{ code: -1, data: { play: video_url } }, { data: { status: 'denied', play: video_url } }]) {
+    const attempts = [];
+    const retry = harness(t, {
+      fetchSocial: async () => { throw Object.assign(new Error('unavailable'), { code: 'CHANNEL_UNAVAILABLE', retryable: true }); },
+      fetcher: async (source) => {
+        attempts.push(String(source));
+        return Response.json(payload);
+      },
+    });
+    assert.equal((await retry.request({ url })).body.ok, false);
+    assert.equal(attempts.length, 1);
+    assert.equal(new URL(attempts[0]).searchParams.get('url'), url);
+  }
+});
+
 test('videoExtraction: HTTP denials with generic Hub error codes never start a second request', async (t) => {
   for (const status of [403, 401, 402]) {
     const requests = [];

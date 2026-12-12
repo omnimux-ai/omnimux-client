@@ -547,6 +547,19 @@ function unwrapSocialLayers(data: unknown): Array<Record<string, unknown>> {
   return layers;
 }
 
+// Hub 已校验外层响应。data 和消息正文仍可能包含业务错误，不能把残留素材当成成功结果。
+function hasSocialFailure(layer: Record<string, unknown>): boolean {
+  const { error, ok, success } = layer;
+  if (ok === false || success === false) return true;
+  if (error && (typeof error !== 'object' || Object.keys(error).length > 0)) return true;
+  return [layer.code, layer.status, layer.status_code].some((value) => {
+    if (typeof value !== 'number' && typeof value !== 'string') return false;
+    const numeric = Number(value);
+    return numeric < 0 || numeric >= 400
+      || /^(?:error|failed|failure|denied|forbidden|unauthorized|capability-disabled|needs-omnimux|quota-exceeded|omnimux-unconfigured)$/i.test(String(value).trim());
+  });
+}
+
 function extractImageUrlsFromLayers(
   layers: Array<Record<string, unknown>>,
   maxImages: number,
@@ -833,6 +846,7 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
       throw new VideoExtractionError('needs-provider', '社媒服务未加载，请检查 OmniMux 插件是否启用', 503);
     }
     if (typeof socialData?.fetch === 'function') {
+      let data: unknown;
       try {
         const capability = platform === 'x' ? 'tweet' : platform === 'instagram' ? 'post' : 'video';
         const res = await socialData.fetch({
@@ -840,42 +854,7 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
           capability,
           url: targetUrl,
         });
-
-        const data = res?.data;
-        if (data && typeof data === 'object') {
-          const layers = unwrapSocialLayers(data);
-          const imageRes = extractImageUrlsFromLayers(layers, maxCarouselImages);
-          const videoMeta = extractVideoMetaFromLayers(layers);
-          const suppressVideoForCarousel =
-            imageRes.hasImagePostInfo
-            || (imageRes.urls.length > 0 && (
-              isTikTokHostname(parsedTarget.hostname)
-              || isTikTokPhotoUrl
-              || !videoMeta.videoUrl
-              || isAudioLikeUrl(videoMeta.videoUrl)
-              || videoMeta.duration === 0
-            ));
-
-          title = videoMeta.title;
-          coverUrl = videoMeta.coverUrl;
-          duration = videoMeta.duration;
-
-          if (suppressVideoForCarousel) {
-            extractedImageUrls = imageRes.urls;
-            const audioMeta = extractAudioMetaFromLayers(layers, true);
-            extractedAudioUrl = audioMeta.audioUrl;
-            audioTitle = audioMeta.audioTitle;
-            audioDuration = audioMeta.audioDuration;
-          } else if (videoMeta.videoUrl) {
-            extractedVideoUrl = videoMeta.videoUrl;
-          } else if (imageRes.urls.length > 0) {
-            extractedImageUrls = imageRes.urls;
-            const audioMeta = extractAudioMetaFromLayers(layers, true);
-            extractedAudioUrl = audioMeta.audioUrl;
-            audioTitle = audioMeta.audioTitle;
-            audioDuration = audioMeta.audioDuration;
-          }
-        }
+        data = res?.data;
       } catch (error) {
         // 仅临时解析失败允许走已有的 TikTok 备用路径，不能绕过明确拒绝。
         const { code, status, retryable } = asObject(error);
@@ -895,6 +874,44 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
             throw new VideoExtractionError('extract-failed', '社媒服务拒绝了请求，请检查账号权限或额度', status);
           }
           throw new VideoExtractionError('extract-failed', '社媒视频提取失败，请稍后重试', 502);
+        }
+      }
+
+      if (data && typeof data === 'object') {
+        const layers = unwrapSocialLayers(data);
+        if (layers.some(hasSocialFailure)) {
+          throw new VideoExtractionError('extract-failed', '社媒视频提取失败，请稍后重试', 502);
+        }
+        const imageRes = extractImageUrlsFromLayers(layers, maxCarouselImages);
+        const videoMeta = extractVideoMetaFromLayers(layers);
+        const suppressVideoForCarousel =
+          imageRes.hasImagePostInfo
+          || (imageRes.urls.length > 0 && (
+            isTikTokHostname(parsedTarget.hostname)
+            || isTikTokPhotoUrl
+            || !videoMeta.videoUrl
+            || isAudioLikeUrl(videoMeta.videoUrl)
+            || videoMeta.duration === 0
+          ));
+
+        title = videoMeta.title;
+        coverUrl = videoMeta.coverUrl;
+        duration = videoMeta.duration;
+
+        if (suppressVideoForCarousel) {
+          extractedImageUrls = imageRes.urls;
+          const audioMeta = extractAudioMetaFromLayers(layers, true);
+          extractedAudioUrl = audioMeta.audioUrl;
+          audioTitle = audioMeta.audioTitle;
+          audioDuration = audioMeta.audioDuration;
+        } else if (videoMeta.videoUrl) {
+          extractedVideoUrl = videoMeta.videoUrl;
+        } else if (imageRes.urls.length > 0) {
+          extractedImageUrls = imageRes.urls;
+          const audioMeta = extractAudioMetaFromLayers(layers, true);
+          extractedAudioUrl = audioMeta.audioUrl;
+          audioTitle = audioMeta.audioTitle;
+          audioDuration = audioMeta.audioDuration;
         }
       }
     }
@@ -918,9 +935,9 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
         );
         if (fallbackResp.ok) {
           const rawText = await readBoundedText(fallbackResp, MAX_FALLBACK_JSON_BYTES);
-          const json = JSON.parse(rawText) as any;
-          if (json && json.data) {
-            const d = asObject(json.data);
+          const json = asObject(JSON.parse(rawText));
+          const d = asObject(json.data);
+          if (json.data && !hasSocialFailure(json) && !hasSocialFailure(d)) {
             const tikwmLayers = [d];
             const imageRes = extractImageUrlsFromLayers(tikwmLayers, maxCarouselImages);
             const fallbackTitle = asNonEmptyText(d.title) || undefined;
