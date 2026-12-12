@@ -155,6 +155,14 @@ Reject missing bundles, wrong release hashes, duplicate host modules, inactive r
 - 恢复后通过：可信输入合并单测通过。相同降速、未在测试侧请求写盘的真实桌面流程在冷启动后读回 27 个字符，点开同一项目后全文一致。
 - 覆盖边界：[Electron 写盘请求](https://github.com/electron/electron/blob/v44.11.5/shell/browser/api/electron_api_session.cc#L699-L701)是异步操作。保留 [Chromium 的存储调度](https://github.com/chromium/chromium/blob/152.0.7977.169/components/services/storage/dom_storage/storage_area_impl.cc#L637-L664)，只由应用主页面在实际编辑时请求提前写盘。刚输入就杀进程或存储故障时，最后一批编辑仍可能丢失。
 
+### 群聊恢复后输入框一直等待会话目录
+
+- 输入范围：同一个 DSH 会话服务，群聊先于目录到达、首次刷新后目录仍在等待、目录先发布无关会话、目标会话加入并同步更新引用计数、首次连接失败后手动重试、会话未列出但已驻留，随后切换群聊并卸载。
+- 性质：优先保留已可用的会话。未取得引用时随目标会话到达恢复原生输入，每个群仅持有一个有效引用。已知连接失败可重试，切换和卸载释放引用与订阅。
+- 属性用例：`plugins/plugins/omnimux-bots/src/client/group-chat-ui.e2e.test.js`
+- 撤回后失败：群聊记录已到但目录稍后补齐时，原生会话没有挂载，输入控件为空。仅监听目录时，首次刷新结束后仍等待且没有重试入口。另在一次高负载强制重启后观察到群消息已恢复而输入框仍显示连接中，该次未捕获具体异常。
+- 恢复后通过：使用相同的目录顺序和会话 ID，输入框自动恢复，后续目录通知不替换控件，失败后可手动重试。切群和卸载后均未遗留引用，群聊界面回归通过。
+
 ### 社媒运行环境误报 MCP 挂载数为零
 
 - 输入范围：DSH 0.3 原生注册表的注册、移除、同前缀的其他服务、旧版枚举方法、注册表暂不可用和恢复。

@@ -1962,6 +1962,138 @@ test('GroupChatView mounts native conversation host via SessionProvider, preserv
   assert.ok(wbCalls.some(([id, exp]) => id === undefined && exp === 'bot-room-relay-native-1'))
 })
 
+test('GroupChatView connects the native composer when the recovered relay enters the session catalog', async t => {
+  const firstRelay = 'room-relay-first'
+  const secondRelay = 'room-relay-second'
+  const residentRelay = 'room-relay-resident'
+  const rooms = [
+    { id: 'room-1', sessionId: firstRelay, name: '群聊一', members: [], mode: 'everyone' },
+    { id: 'room-2', sessionId: secondRelay, name: '群聊二', members: [], mode: 'everyone' },
+    { id: 'room-3', sessionId: residentRelay, name: '群聊三', members: [], mode: 'everyone' },
+  ]
+  const h = mountM3Harness(t, {
+    initialSnapshot: { revision: 1, rooms, bots: [], ownedSessionIds: [], blockedSessionIds: [] },
+  })
+  const { React, ui } = h
+  const subscribers = new Set()
+  const retained = []
+  const releases = []
+  let failSecondRetain = true
+  let refreshes = 0
+  let snapshot = { ids: [], byId: {}, phase: 'pending', projectionsBySession: {} }
+
+  function publishCatalog(ids, phase = 'ready') {
+    snapshot = {
+      ...snapshot,
+      phase,
+      ids,
+      byId: Object.fromEntries(ids.map(id => [id, { id, retainedBy: {} }])),
+    }
+    for (const subscriber of [...subscribers]) subscriber()
+  }
+
+  const sessions = {
+    async refresh() { refreshes++ },
+    list: {
+      getSnapshot: () => snapshot,
+      subscribe(subscriber) {
+        subscribers.add(subscriber)
+        return () => subscribers.delete(subscriber)
+      },
+    },
+    retain(id, options) {
+      const catalogued = snapshot.ids.includes(id)
+      if (!catalogued && id !== residentRelay) throw new Error(`sessions.retain: unknown session ${id}`)
+      if (id === secondRelay && failSecondRetain) {
+        failSecondRetain = false
+        throw new Error('temporary relay acquisition failure')
+      }
+      retained.push({ id, signal: options.signal })
+      // A successful retain synchronously publishes the new local retention count on the same list.
+      if (catalogued) {
+        const retainedRow = Object.fromEntries([[id, { id, retainedBy: { omnimuxBotsRoom: 1 } }]])
+        snapshot = { ...snapshot, byId: { ...snapshot.byId, ...retainedRow } }
+        for (const subscriber of [...subscribers]) subscriber()
+      }
+      return { sessionId: id, release: () => releases.push(id) }
+    },
+  }
+  function SessionProvider({ session, children }) {
+    return React.createElement('div', { 'data-session-provider': session.sessionId }, children)
+  }
+  function renderSlot(name) {
+    assert.equal(name, 'omnimux-bots.room.conversation')
+    return React.createElement('textarea', { 'data-native-composer-input': 'true' })
+  }
+  const composer = () => h.container.querySelector('[data-native-composer-input]')
+  const currentSession = () => composer()?.closest('[data-session-provider]')?.getAttribute('data-session-provider')
+  const connecting = () => h.container.querySelector('.omx-room-composer-connecting')
+  const retry = () => connecting()?.querySelector('button')
+
+  await h.client.refresh()
+  h.client.setActiveRoomId('room-1')
+  await h.act(async () => {
+    h.root.render(React.createElement(ui.GroupChatView, {
+      t: h.translate, botsClient: h.client, readCatalogs: h.client.readCatalogs, closeRoom: h.closeRoom,
+      SessionProvider, renderSlot, sessions,
+    }))
+  })
+  await h.flush()
+  assert.ok(connecting())
+  assert.equal(composer(), null)
+  assert.deepEqual(retained, [])
+
+  assert.ok(retry(), 'a completed refresh with a still-pending catalog must allow retry')
+  assert.equal(refreshes, 1)
+  await h.act(async () => { retry().click() })
+  assert.equal(refreshes, 2, 'retry also refreshes a missing catalog row')
+  await h.act(async () => { publishCatalog(['unrelated-session']) })
+  assert.ok(connecting())
+  assert.deepEqual(retained, [])
+  const missingRelayRetry = retry()
+
+  await h.act(async () => { publishCatalog(['unrelated-session', firstRelay]) })
+  assert.ok(composer(), 'a later catalog update should mount the native composer for the existing room')
+  assert.ok(missingRelayRetry, 'a ready catalog without the relay should offer retry')
+  assert.equal(missingRelayRetry.disabled, false)
+  assert.equal(currentSession(), firstRelay)
+  assert.equal(connecting(), null)
+  assert.deepEqual(retained.map(record => record.id), [firstRelay])
+
+  const originalComposer = composer()
+  await h.act(async () => { publishCatalog([firstRelay, 'another-session']) })
+  assert.equal(composer(), originalComposer)
+  assert.deepEqual(retained.map(record => record.id), [firstRelay])
+
+  await h.act(async () => { h.client.setActiveRoomId('room-2') })
+  assert.ok(connecting())
+  assert.equal(composer(), null)
+  assert.deepEqual(releases, [firstRelay])
+  assert.ok(retained.at(0).signal.aborted)
+
+  await h.act(async () => { publishCatalog([firstRelay, secondRelay]) })
+  assert.ok(!failSecondRetain, 'attempts to connect when the second relay becomes available')
+  assert.ok(connecting())
+  assert.equal(composer(), null)
+  assert.ok(retry(), 'a failed retain for a known relay should offer retry')
+  assert.equal(retry().disabled, false)
+  await h.act(async () => { retry().click() })
+  assert.equal(currentSession(), secondRelay)
+  assert.deepEqual(retained.map(record => record.id), [firstRelay, secondRelay])
+
+  await h.act(async () => { h.client.setActiveRoomId('room-3') })
+  assert.equal(currentSession(), residentRelay, 'the session service can retain a resident relay absent from the catalog')
+  assert.deepEqual(retained.map(record => record.id), [firstRelay, secondRelay, residentRelay])
+  assert.deepEqual(releases, [firstRelay, secondRelay])
+  assert.ok(retained.at(1).signal.aborted)
+
+  await h.act(async () => { h.root.render(null) })
+  assert.deepEqual(releases, [firstRelay, secondRelay, residentRelay])
+  assert.ok(retained.at(2).signal.aborted)
+  assert.equal(subscribers.size, 0)
+  assert.equal(refreshes, 3, 'listed and resident sessions need no extra list request')
+})
+
 test('Option A: RoomConversationHost embeds active view, user bubbles align right, Bot prose unboxes with copy & zero-echo parity', async t => {
   const customRows = [
     { seq: 1, ts: 1700000001000, from: 'user', fromName: 'User', text: '请整理本周投放清单' },
