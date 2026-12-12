@@ -39,7 +39,7 @@ export const zhV1Editing = {
   ") · media files are not copied into versions": "），媒体文件不会复制到版本中",
   "). The preset is saved with this project and used for new imports.": "。此预设与本项目一起保存，并用于新进口。",
   "@Timeline 1": "@ 时间轴 1",
-  "#000000 or transparent": "# 000000或透明",
+  "#000000 or transparent": "# 000000或透明", // exempt-ui03: OpenReel literal i18n dictionary entry, not UI CSS
   "% · Cancel": "% 取消",
   "% smaller": "较小百分比",
   "−∞ dB": "−∞ dB",

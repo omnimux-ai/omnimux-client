@@ -9,6 +9,11 @@ import {
   DialogTitle,
   Input,
   Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
 } from '@openreel/ui'
 import { useEditorPortalRoot } from '@openreel/ui/lib/portal-root'
 import { useVisibleEditorPane } from '../hooks/useVisibleEditorPane'
@@ -354,16 +359,22 @@ export function ClipExportRecipeDialog({
               {mode === 'update' && existingRecipes.length > 0 && (
                 <div className="clip-export-recipe-field">
                   <Label htmlFor="export-recipe-target" className="clip-export-recipe-label">{t('Target recipe')}</Label>
-                  <select
-                    id="export-recipe-target"
-                    value={selectedAssetId}
-                    onChange={(e) => setSelectedAssetId(e.target.value)}
-                    className="clip-export-recipe-select"
-                  >
-                    {existingRecipes.map((item) => (
-                      <option key={item.assetId} value={item.assetId}>{item.name}</option>
-                    ))}
-                  </select>
+                  <Select value={selectedAssetId} onValueChange={setSelectedAssetId}>
+                    <SelectTrigger
+                      id="export-recipe-target"
+                      aria-label={t('Target recipe')}
+                      className="clip-export-recipe-select"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="clip-export-recipe-select-content">
+                      {existingRecipes.map((item) => (
+                        <SelectItem key={item.assetId} value={item.assetId}>
+                          {item.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
               )}
 

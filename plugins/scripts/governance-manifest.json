@@ -101,6 +101,7 @@
     "qa-label.mjs",
     "qa-label.test.mjs",
     "registry-tool.mjs",
+    "registry-tool.test.mjs",
     "reload-dev-app.mjs",
     "report-blocker.mjs",
     "review-packet.mjs",

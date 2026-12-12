@@ -737,7 +737,7 @@ export async function setGrade(draft: NativeDraft, operation: Fields) {
 
 export async function addSolid(draft: NativeDraft, operation: Fields) {
   const { project } = draft
-  const color = normalizeColor(operation.color ?? '#000000', 'color')
+  const color = normalizeColor(operation.color ?? '#000000', 'color') // exempt-ui03: video canvas solid RGB color, not UI CSS
   const opacity = operation.opacity === undefined ? 1 : number(operation.opacity, 'opacity', 0, 1)
   const startTime = seconds(operation, 'startSec', 'startTimeMs') ?? 0
   const endTime = seconds(operation, 'endSec', 'endTimeMs')
@@ -769,7 +769,7 @@ export async function addSolid(draft: NativeDraft, operation: Fields) {
     style: {
       ...DEFAULT_SHAPE_STYLE,
       fill: { type: 'solid', color, opacity: 1 },
-      stroke: { color: '#000000', width: 0, opacity: 0 },
+      stroke: { color: '#000000', width: 0, opacity: 0 }, // exempt-ui03: video canvas solid RGB color, not UI CSS
     },
     transform: {
       position: { x: 0.5, y: 0.5 },

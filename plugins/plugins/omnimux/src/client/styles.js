@@ -282,6 +282,7 @@ body[data-ds-dark-theme] {
 }
 [data-composer-card] .omx-clip-context-pin {
   appearance: none;
+  height: auto;
   min-height: 24px;
   padding: 2px 8px;
   border-radius: 6px;
@@ -298,7 +299,8 @@ body[data-ds-dark-theme] {
   background: var(--dsw-alias-interactive-bg-hover);
   border-color: var(--dsw-alias-border-l3);
 }
-[data-composer-card] .omx-clip-context-pin[aria-pressed="true"] {
+[data-composer-card] .omx-clip-context-pin[aria-pressed="true"],
+[data-composer-card] .omx-clip-context-pin[aria-pressed="true"]:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--dsw-alias-state-warn-tertiary);
   border-color: var(--dsw-alias-state-warn-label);
   color: var(--dsw-alias-state-warn-label);
@@ -317,6 +319,7 @@ body[data-ds-dark-theme] {
   appearance: none;
   display: inline-flex;
   align-items: center;
+  height: auto;
   min-height: 22px;
   padding: 1px 7px;
   border-radius: 6px;
@@ -329,6 +332,7 @@ body[data-ds-dark-theme] {
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   max-width: 100%;
+  white-space: normal;
   overflow-wrap: anywhere;
   text-align: left;
 }

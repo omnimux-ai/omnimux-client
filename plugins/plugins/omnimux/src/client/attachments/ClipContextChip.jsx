@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import { IconSparkleMedium } from '@deepseek-ai/dsh-client-ui-primitives'
-import { IconButton, IconCloseOutline16 } from 'dsh-ui-kit'
+import { Button, IconButton, IconCloseOutline16 } from 'dsh-ui-kit'
 import { clipMentionRef } from './clipMentionSource.ts'
 
 function timecode(seconds) {
@@ -33,15 +33,18 @@ export function ClipContextChip({ bridge, sessionId, t, onInsertMention }) {
 
   const renderPill = (ref, label, text, key) => (
     canInsert ? (
-      <button
+      <Button
         key={key}
         type="button"
+        variant="ghost"
+        size="xs"
+        staticScale
         className="omx-clip-context-pill"
         title={insertTitle}
         onClick={() => onInsertMention(ref, label)}
       >
         {text}
-      </button>
+      </Button>
     ) : (
       <span key={key} className="omx-clip-context-pill-text">{text}</span>
     )
@@ -58,14 +61,17 @@ export function ClipContextChip({ bridge, sessionId, t, onInsertMention }) {
             {pinned && <span className="omx-clip-context-badge">{pinnedLabel}</span>}
           </div>
           {canPin && (
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="xs"
+              staticScale
               className="omx-clip-context-pin"
               aria-pressed={pinned}
               onClick={() => bridge.togglePin(anchor)}
             >
               {pinLabel}
-            </button>
+            </Button>
           )}
         </div>
         <div className="omx-clip-context-meta">

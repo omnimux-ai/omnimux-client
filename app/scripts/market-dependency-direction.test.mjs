@@ -18,4 +18,13 @@ test('rejects Market imports of Desktop implementation', () => {
   assert.throws(() => verifyMarketDependencyDirection([
     ['dsh-community-market/src/index.ts', "export { runtime } from '../../dsh-plugin-desktop/src/runtime.js'\n"],
   ]), /must not import Desktop implementation/u)
+  assert.throws(() => verifyMarketDependencyDirection([
+    ['dsh-community-market/src/index.ts', "import type { DesktopRuntime } from 'dsh-desktop-next/runtime'\n"],
+  ]), /must not import Desktop implementation/u)
+  assert.throws(() => verifyMarketDependencyDirection([
+    ['dsh-community-market/src/index.ts', "const desktop = await import('dsh-desktop-next')\n"],
+  ]), /must not import Desktop implementation/u)
+  assert.throws(() => verifyMarketDependencyDirection([
+    ['dsh-community-market/src/index.ts', "export { runtime } from '../../dsh-desktop-next/src/runtime.js'\n"],
+  ]), /must not import Desktop implementation/u)
 })

@@ -11,20 +11,12 @@
         "bare": 1,
         "fallback": 0
       },
-      "src/client/attachments/modalStyles.ts": {
-        "count": 2,
-        "tokens": [
-          "--dsw-alias-bg-elevated"
-        ],
-        "bare": 2,
-        "fallback": 0
-      },
       "src/client/attachments/styles.css": {
-        "count": 3,
+        "count": 1,
         "tokens": [
           "--dsw-alias-bg-elevated"
         ],
-        "bare": 3,
+        "bare": 1,
         "fallback": 0
       },
       "src/client/attachments/userMessageAttachmentsEnhancer.ts": {
@@ -81,19 +73,18 @@
         "fallback": 3
       },
       "src/client/session-guide/styles.js": {
-        "count": 16,
+        "count": 14,
         "tokens": [
           "--dsw-alias-bg-elevated",
           "--dsw-alias-border",
-          "--dsw-alias-border-hover",
           "--dsw-alias-button-primary-text",
           "--dsw-alias-interactive-bg-subtle"
         ],
-        "bare": 9,
+        "bare": 7,
         "fallback": 7
       },
       "src/client/styles.js": {
-        "count": 44,
+        "count": 39,
         "tokens": [
           "--dsw-alias-bg-control-hover",
           "--dsw-alias-bg-elevated",
@@ -111,7 +102,7 @@
           "--dsw-text-secondary"
         ],
         "bare": 6,
-        "fallback": 38
+        "fallback": 33
       },
       "src/client/workbench/sidebar-controller.js": {
         "count": 1,
@@ -132,7 +123,7 @@
         "fallback": 1
       },
       "src/client/styles.js": {
-        "count": 17,
+        "count": 16,
         "tokens": [
           "--dsw-alias-bg-elevated",
           "--dsw-alias-border",
@@ -140,19 +131,11 @@
           "--dsw-alias-shadow-strong",
           "--dsw-bg"
         ],
-        "bare": 10,
+        "bare": 9,
         "fallback": 7
       }
     },
     "plugins/plugins/omnimux-clip": {
-      "src/client/ClipStage.jsx": {
-        "count": 1,
-        "tokens": [
-          "--dsw-alias-label-danger"
-        ],
-        "bare": 1,
-        "fallback": 0
-      },
       "src/client/live/canvas-relink-dialog.css": {
         "count": 6,
         "tokens": [
@@ -201,11 +184,11 @@
           "--dsw-alias-state-error-text",
           "--dsw-specific-shadow-pop"
         ],
-        "bare": 9,
-        "fallback": 3
+        "bare": 8,
+        "fallback": 4
       },
       "src/client/styles.js": {
-        "count": 20,
+        "count": 19,
         "tokens": [
           "--dsw-alias-bg-elevated",
           "--dsw-alias-bg-secondary",
@@ -216,7 +199,7 @@
           "--dsw-bg"
         ],
         "bare": 2,
-        "fallback": 18
+        "fallback": 17
       }
     },
     "plugins/plugins/omnimux-market": {
@@ -229,68 +212,41 @@
         "fallback": 1
       },
       "src/client/css.js": {
-        "count": 70,
+        "count": 50,
         "tokens": [
           "--dsw-alias-accent-primary",
-          "--dsw-alias-bg-elevated",
           "--dsw-alias-bg-subtle",
           "--dsw-alias-bg-surface",
           "--dsw-alias-border-default",
           "--dsw-alias-border-focus",
           "--dsw-alias-border-hover",
           "--dsw-alias-border-subtle",
-          "--dsw-alias-brand-bg",
-          "--dsw-alias-brand-border",
           "--dsw-alias-label-danger",
-          "--dsw-alias-mask-55",
-          "--dsw-alias-mask-92",
           "--dsw-alias-shadow-color",
           "--dsw-alias-shadow-overlay",
           "--dsw-alias-state-warn",
-          "--dsw-alias-text-muted",
           "--dsw-alias-text-secondary",
           "--dsw-bg",
           "--dsw-color-danger",
           "--dsw-color-success",
           "--dsw-color-warning",
           "--dsw-font-code",
-          "--dsw-shadow-overlay",
-          "--dsw-static-white-38"
+          "--dsw-shadow-overlay"
         ],
         "bare": 0,
-        "fallback": 70
+        "fallback": 50
       }
     },
     "plugins/plugins/omnimux-products": {
       "src/client/styles.js": {
-        "count": 12,
+        "count": 8,
         "tokens": [
           "--dsw-alias-bg-elevated",
           "--dsw-alias-shadow-elevated",
           "--dsw-bg"
         ],
-        "bare": 7,
+        "bare": 3,
         "fallback": 5
-      }
-    },
-    "plugins/plugins/omnimux-tiktok-selection": {
-      "src/client/styles.js": {
-        "count": 40,
-        "tokens": [
-          "--dsw-alias-bg-hover",
-          "--dsw-alias-bg-layer",
-          "--dsw-alias-bg-muted",
-          "--dsw-alias-bg-secondary",
-          "--dsw-alias-bg-subtle",
-          "--dsw-alias-border-default",
-          "--dsw-alias-border-subtle",
-          "--dsw-alias-state-danger",
-          "--dsw-bg",
-          "--dsw-shadow-popover",
-          "--dsw-specific-shadow-popover"
-        ],
-        "bare": 24,
-        "fallback": 16
       }
     },
     "plugins/plugins/omnimux-viewer": {
@@ -337,15 +293,6 @@
         "bare": 2,
         "fallback": 0
       },
-      "src/canvas/editor/components/publish/PublishWizardModal.tsx": {
-        "count": 3,
-        "tokens": [
-          "--dsw-alias-label-success",
-          "--dsw-alias-label-warning"
-        ],
-        "bare": 0,
-        "fallback": 3
-      },
       "src/canvas/theme/comfyPage.css": {
         "count": 8,
         "tokens": [
@@ -358,7 +305,7 @@
         "fallback": 8
       },
       "src/canvas/theme/components.css": {
-        "count": 119,
+        "count": 115,
         "tokens": [
           "--dsw-alias-badge-bg",
           "--dsw-alias-bg-hover",
@@ -373,7 +320,6 @@
           "--dsw-alias-control-bg-hover",
           "--dsw-alias-control-primary",
           "--dsw-alias-danger",
-          "--dsw-alias-fill-tertiary",
           "--dsw-alias-label-brand",
           "--dsw-alias-label-danger",
           "--dsw-alias-label-success",
@@ -385,8 +331,8 @@
           "--dsw-alias-warning",
           "--dsw-specific-danger"
         ],
-        "bare": 20,
-        "fallback": 99
+        "bare": 18,
+        "fallback": 97
       },
       "src/canvas/theme/workbench-theme.css": {
         "count": 15,
