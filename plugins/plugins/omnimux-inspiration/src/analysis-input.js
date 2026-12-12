@@ -27,6 +27,23 @@ function legacyImageUrl(value) {
 
 const IMAGE_MEDIA_EXT_RE = /\.(?:jpe?g|png|gif|webp|avif|bmp|svg|heic|heif)(?:[?#].*)?$/i
 
+/** Reject empty segments, traversal segments, backslashes, or malformed percent-encoding. */
+function isSafeRelativeMediaPath(rel) {
+  if (!rel || rel.startsWith('/') || /[\u0000-\u001f\u007f\\]/.test(rel)) return false
+  const cleanPath = rel.split(/[?#]/)[0]
+  if (!cleanPath || cleanPath.endsWith('/')) return false
+  const segments = cleanPath.split('/')
+  if (segments.some((segment) => !segment || segment === '.' || segment === '..')) return false
+  try {
+    const decoded = decodeURIComponent(cleanPath)
+    if (/[\u0000-\u001f\u007f\\]/.test(decoded)) return false
+    if (decoded.split('/').some((segment) => !segment || segment === '.' || segment === '..')) return false
+  } catch {
+    return false
+  }
+  return true
+}
+
 /** Normalize cloud catalog video media_keys while rejecting image assets and unsafe paths. */
 export function normalizeLegacyVideoKeyUrl(value) {
   if (typeof value !== 'string') return ''
@@ -40,15 +57,33 @@ export function normalizeLegacyVideoKeyUrl(value) {
     return ''
   }
   if (IMAGE_MEDIA_EXT_RE.test(trimmed)) return ''
-  if (/^[a-z][a-z\d+.-]*:/i.test(trimmed)) return /^https?:\/\//i.test(trimmed) ? trimmed : ''
-  if (trimmed.startsWith('/omnimux/inspiration/local/media/') || trimmed.startsWith('/omnimux/inspiration/media/')) {
+  if (/^[a-z][a-z\d+.-]*:/i.test(trimmed)) {
+    if (!/^https?:\/\//i.test(trimmed) || !URL.canParse(trimmed)) return ''
+    try {
+      const parsed = new URL(trimmed)
+      const decodedPath = decodeURIComponent(parsed.pathname || '')
+      if (/[\u0000-\u001f\u007f\\]/.test(decodedPath)) return ''
+      if (decodedPath.split('/').some((segment) => segment === '.' || segment === '..')) return ''
+    } catch {
+      return ''
+    }
     return trimmed
   }
-  if (trimmed.startsWith('/api/inspiration/v1/media/')) {
-    return `/omnimux/inspiration/media/${trimmed.slice('/api/inspiration/v1/media/'.length)}`
+  const localPrefix = '/omnimux/inspiration/local/media/'
+  const cloudPrefix = '/omnimux/inspiration/media/'
+  const apiPrefix = '/api/inspiration/v1/media/'
+  if (trimmed.startsWith(localPrefix)) {
+    return isSafeRelativeMediaPath(trimmed.slice(localPrefix.length)) ? trimmed : ''
+  }
+  if (trimmed.startsWith(cloudPrefix)) {
+    return isSafeRelativeMediaPath(trimmed.slice(cloudPrefix.length)) ? trimmed : ''
+  }
+  if (trimmed.startsWith(apiPrefix)) {
+    const rel = trimmed.slice(apiPrefix.length)
+    return isSafeRelativeMediaPath(rel) ? `${cloudPrefix}${rel}` : ''
   }
   if (trimmed.startsWith('/')) return ''
-  return `/omnimux/inspiration/media/${trimmed}`
+  return isSafeRelativeMediaPath(trimmed) ? `${cloudPrefix}${trimmed}` : ''
 }
 
 /** Whether a legacy `deconstruction` or cloud `analysis` payload carries renderable breakdown content. */

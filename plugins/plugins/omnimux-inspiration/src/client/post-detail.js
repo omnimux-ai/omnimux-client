@@ -1,7 +1,7 @@
 import { analysisInputFingerprint, analysisMediaItems, hasRenderableLegacyAnalysis, sourceFingerprint } from '../analysis-input.js'
 import { confirmCreationDraftBasis, reconcileCreationDraft, resolveCreationAnalysis } from '../creation-draft.js'
 import { getCanonicalItemKey, isSameSocialContent, normalizeUrl } from '../url-normalizer.js'
-import { hostMediaSrc, pickVideoSrc } from './api.js'
+import { hostMediaSrc, pickVideoSrc, resolveTikTokEmbedUrl } from './api.js'
 
 /** Original post text is independent of generated narration and analysis. */
 export function getPostBody(item) {
@@ -108,7 +108,16 @@ export function detectPostVariant(item, media = getPostMedia(item), body = getPo
   if (assets.length > 1 && assets.every((asset) => asset?.type === 'image')) return 'carousel'
   if (assets.length >= 1) return 'image'
   const rawType = String(item?.type || item?.content_shape || item?.media_kind || '').toLowerCase()
-  if (rawType === 'video' && typeof item?.source_url === 'string' && /tiktok\.com/i.test(item.source_url)) {
+  const hasTikTokVideoRef = Boolean(
+    (typeof item?.source_url === 'string' && /tiktok\.com/i.test(item.source_url))
+    || [
+      item?.analysis?.embed_player_url,
+      item?.analysis?.tiktok_video_id,
+      item?.deconstruction?.embed_player_url,
+      item?.deconstruction?.tiktok_video_id,
+    ].some((candidate) => Boolean(resolveTikTokEmbedUrl(candidate))),
+  )
+  if (rawType === 'video' && hasTikTokVideoRef) {
     return 'video'
   }
   if (String(body || '').trim()) return 'text'

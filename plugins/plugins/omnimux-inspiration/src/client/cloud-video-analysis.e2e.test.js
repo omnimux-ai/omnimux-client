@@ -374,4 +374,73 @@ describe('cloud video media_keys and built-in analysis UI E2E (#872)', () => {
       globalThis.IS_REACT_ACT_ENVIRONMENT = prev.act
     }
   })
+
+  it('falls back past unparseable embed_player_url to tiktok_video_id and localized deconstruction embeds', async () => {
+    const InspirationDetailSidebar = await loadSidebar()
+    const dom = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>', { url: 'http://localhost:3000' })
+    const prev = { window: globalThis.window, document: globalThis.document, fetch: globalThis.fetch, act: globalThis.IS_REACT_ACT_ENVIRONMENT }
+    globalThis.window = dom.window
+    globalThis.document = dom.window.document
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true
+    globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ channel: 'official', configured: true, imageToolConfigured: true, revision: 1 }) })
+
+    const container = dom.window.document.getElementById('host')
+    const root = createRoot(container)
+    try {
+      await act(async () => {
+        root.render(React.createElement(InspirationDetailSidebar, {
+          row: {
+            id: '218',
+            is_local: false,
+            type: 'video',
+            title: 'Fallback embed video',
+            media_keys: [],
+            analysis: {
+              ...CLOUD_FIVE_DIM_ANALYSIS,
+              embed_player_url: 'not-a-valid-embed-url',
+              tiktok_video_id: '7577016362824961302',
+            },
+          },
+          t,
+          onClose: () => {},
+        }))
+        await new Promise((r) => setTimeout(r, 20))
+      })
+      assert.equal(
+        container.querySelector('iframe.omnimux-post-embed')?.getAttribute('src'),
+        'https://www.tiktok.com/player/v1/7577016362824961302',
+      )
+
+      await act(async () => {
+        root.render(React.createElement(InspirationDetailSidebar, {
+          row: {
+            id: 'local_218',
+            is_local: true,
+            type: 'video',
+            title: 'Localized embed video',
+            media_keys: [],
+            deconstruction: {
+              ...CLOUD_FIVE_DIM_ANALYSIS,
+              source: 'cloud_catalog',
+              embed_player_url: 'https://www.tiktok.com/player/v1/7577016362824961400',
+            },
+          },
+          t,
+          onClose: () => {},
+        }))
+        await new Promise((r) => setTimeout(r, 20))
+      })
+      assert.equal(
+        container.querySelector('iframe.omnimux-post-embed')?.getAttribute('src'),
+        'https://www.tiktok.com/player/v1/7577016362824961400',
+      )
+    } finally {
+      await act(async () => { root.unmount() })
+      dom.window.close()
+      globalThis.window = prev.window
+      globalThis.document = prev.document
+      globalThis.fetch = prev.fetch
+      globalThis.IS_REACT_ACT_ENVIRONMENT = prev.act
+    }
+  })
 })

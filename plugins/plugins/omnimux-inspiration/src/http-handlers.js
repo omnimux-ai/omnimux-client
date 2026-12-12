@@ -2248,7 +2248,7 @@ async function localizeFromCloudCatalog(args) {
           ...analysis,
           deconstruction: typeof item.analysis === 'object'
             ? { ...item.analysis, source: 'cloud_catalog' }
-            : item.analysis,
+            : { markdown: item.analysis, source: 'cloud_catalog' },
         }
       : analysis
 

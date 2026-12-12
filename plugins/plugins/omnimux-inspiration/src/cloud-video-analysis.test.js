@@ -8,7 +8,7 @@ import {
   analysisMediaItems,
 } from './analysis-input.js'
 import { pickVideoSrc } from './client/api.js'
-import { getPostMedia, getTargetAnalysis } from './client/post-detail.js'
+import { detectPostVariant, getPostMedia, getTargetAnalysis } from './client/post-detail.js'
 import { hasCompletedAnalysis } from './client/save-recipe.js'
 import { createLocalStore } from './local-store.js'
 import { createLocalInspirationDispatcher } from './http-routes.js'
@@ -313,5 +313,68 @@ describe('localizeFromCloudCatalog built-in breakdown inheritance', () => {
     })
     assert.equal(res.status, 200)
     assert.equal(res.body?.data?.deconstruction, null)
+  })
+
+  it('hardens media_keys path normalization and preserves cloud_catalog source for string analyses', async () => {
+    for (const unsafe of [
+      '/api/inspiration/v1/media/',
+      '/omnimux/inspiration/media/',
+      '/omnimux/inspiration/media//etc/passwd',
+      '/omnimux/inspiration/media/%2e%2e%2fsecret.mp4',
+      'https://cdn.example.com/%2e%2e%2fsecret.mp4',
+    ]) {
+      const badRow = { type: 'video', media_keys: [unsafe] }
+      assert.deepEqual(analysisMediaItems(badRow), [])
+      assert.equal(pickVideoSrc(badRow), '')
+    }
+
+    assert.equal(
+      detectPostVariant({ type: 'video', media_keys: [], analysis: { tiktok_video_id: '7577016362824961302' } }),
+      'video',
+    )
+
+    const paths = makeTempPaths()
+    const store = createLocalStore({ paths })
+    const fakeMp4 = Buffer.from('00000018667479706d703432', 'hex')
+    const catalog = createInspirationCatalogApi({
+      client: {
+        withPat: async () => ({
+          success: true,
+          data: {
+            item: {
+              id: '3101',
+              type: 'video',
+              title: 'Markdown cloud video',
+              content: 'Caption',
+              source_platform: 'tiktok',
+              source_url: 'https://www.tiktok.com/@creator/video/7577016362824963333',
+              media_keys: ['/api/inspiration/v1/media/r2/publications/genviral/videos/sample/video.mp4'],
+              analysis: '# 钩子亮点\n前 3 秒制造悬念',
+            },
+          },
+        }),
+        withPatRaw: async () => new Response(fakeMp4, { status: 200, headers: { 'Content-Type': 'video/mp4' } }),
+      },
+    })
+    const dispatcher = createLocalInspirationDispatcher({
+      localStore: store,
+      inspirationCatalog: () => catalog,
+    })
+    const res = await dispatcher.dispatch({
+      method: 'POST',
+      url: '/omnimux/inspiration/local/import-url',
+      body: {
+        url: 'https://www.tiktok.com/@creator/video/7577016362824963333',
+        cloud_id: '3101',
+        auto_analyze: false,
+        return_existing: true,
+      },
+    })
+    assert.equal(res.status, 200)
+    const saved = res.body?.data
+    assert.equal(saved?.deconstruction?.source, 'cloud_catalog')
+    assert.equal(saved?.deconstruction?.markdown, '# 钩子亮点\n前 3 秒制造悬念')
+    const targetRecord = getTargetAnalysis(saved, { scope: 'media', media_index: 0 })
+    assert.equal(targetRecord?.source, 'cloud_catalog')
   })
 })

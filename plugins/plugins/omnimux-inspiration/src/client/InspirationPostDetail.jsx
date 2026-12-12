@@ -692,7 +692,15 @@ export function InspirationPostDetail({ item, t, onItemUpdated, onReplicate, rep
     </div>{translationError && <p role="alert" className="omnimux-inspiration-error-text">{translationError}</p>}
   </article> : null
 
-  const embedUrl = !media.length ? resolveTikTokEmbedUrl(item.analysis?.embed_player_url || item.analysis?.tiktok_video_id || item.source_url) : null
+  const embedUrl = !media.length
+    ? [
+        item.analysis?.embed_player_url,
+        item.analysis?.tiktok_video_id,
+        item.deconstruction?.embed_player_url,
+        item.deconstruction?.tiktok_video_id,
+        item.source_url,
+      ].map(resolveTikTokEmbedUrl).find(Boolean) || null
+    : null
 
   const mediaNode = <>
     {isImageCarousel ? <PostMediaCarousel
