@@ -1,32 +1,40 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { rivalEmbedTarget } from './rival-embed.js'
+import fc from 'fast-check'
+import { rivalEmbedTarget, rivalEmbedUrl } from './rival-embed.js'
 
 /** @param {string} platform @param {string} url */
 const row = (platform, url) => ({ source_platform: platform, source_url: url })
 
-describe('rivalEmbedTarget — 官方嵌入目标解析（#3542）', () => {
-  it('parses an X status URL into a whole-card embed', () => {
-    const target = rivalEmbedTarget(row('x', 'https://x.com/higgsfield_ai/status/2112335003086643577?s=20'))
-    assert.deepEqual(target, {
-      platform: 'x',
-      kind: 'card',
-      id: '2112335003086643577',
-      url: 'https://platform.twitter.com/embed/Tweet.html?id=2112335003086643577',
-    })
+describe('rivalEmbedTarget — 官方嵌入目标解析（#3542, #855）', () => {
+  it('returns null for X/Twitter posts so the timeline renders native borderless cards', () => {
+    assert.equal(rivalEmbedTarget(row('x', 'https://x.com/higgsfield_ai/status/2112335003086643577?s=20')), null)
+    assert.equal(rivalEmbedTarget(row('twitter', 'https://mobile.twitter.com/a/status/42')), null)
+    assert.equal(rivalEmbedTarget({ source_platform: 'x', id: 'ra_x:2112' }), null)
+    assert.equal(
+      rivalEmbedUrl(row('x', 'https://x.com/higgsfield_ai/status/2112335003086643577?s=20')),
+      'https://platform.twitter.com/embed/Tweet.html?id=2112335003086643577',
+      'detail modal URL resolution stays intact for fallback playback',
+    )
   })
 
-  it('treats the twitter alias as X and keeps the card kind', () => {
-    const target = rivalEmbedTarget(row('twitter', 'https://mobile.twitter.com/a/status/42'))
-    assert.equal(target?.platform, 'x')
-    assert.equal(target?.kind, 'card')
-    assert.equal(target?.id, '42')
-  })
+  it('property: every X/Twitter post variant returns null from rivalEmbedTarget', () => {
+    const platformArb = fc.constantFrom('x', 'twitter', 'X', 'Twitter')
+    const hostArb = fc.constantFrom('x.com', 'www.x.com', 'mobile.x.com', 'twitter.com', 'www.twitter.com', 'mobile.twitter.com')
+    const statusPathArb = fc.constantFrom('status', 'statuses')
+    const handleArb = fc.stringMatching(/^[A-Za-z0-9_]{1,15}$/)
+    const idArb = fc.stringMatching(/^[1-9][0-9]{4,18}$/)
+    const queryArb = fc.constantFrom('', '?s=20', '?t=abc&s=19')
 
-  it('falls back to the row post id when the URL carries no status id', () => {
-    const target = rivalEmbedTarget({ source_platform: 'x', id: 'ra_x:2112' })
-    assert.equal(target?.id, '2112')
-    assert.equal(target?.kind, 'card')
+    fc.assert(
+      fc.property(platformArb, hostArb, statusPathArb, handleArb, idArb, queryArb, (platform, host, seg, handle, id, query) => {
+        const directUrl = `https://${host}/${handle}/${seg}/${id}${query}`
+        assert.equal(rivalEmbedTarget({ source_platform: platform, source_url: directUrl }), null)
+        assert.equal(rivalEmbedTarget({ account: { platform }, url: directUrl, id: `ra_x:${id}` }), null)
+        assert.equal(rivalEmbedTarget({ source_platform: platform, id: `ra_x:${id}` }), null)
+      }),
+      { seed: 20261212, numRuns: 100 },
+    )
   })
 
   it('parses TikTok and YouTube into player embeds', () => {

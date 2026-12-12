@@ -1283,6 +1283,13 @@ export const RIVAL_CSS = `
 .omnimux-rival-timeline-video {
   background: var(--dsw-specific-media-ink);
 }
+.omnimux-rival-timeline-media.is-playing {
+  width: 100%;
+}
+.omnimux-rival-timeline-video.is-playing {
+  width: 100%;
+  max-height: 510px;
+}
 .omnimux-rival-timeline-media.is-placeholder {
   align-items: center;
   width: 320px;

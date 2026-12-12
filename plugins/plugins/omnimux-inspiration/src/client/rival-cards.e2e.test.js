@@ -183,7 +183,9 @@ function hostRow(post, index) {
     interacted_at: post.done ? '2026-10-05T09:12:00.000Z' : null,
     in_library: post.done === true,
     cover_src: post.id === 'p1' ? 'https://cdn.example/tiktok-cover.heic' : post.cover,
-    video_src: post.id === 'p1' ? 'https://cdn.example/tiktok-video.mp4' : '',
+    video_src: post.id === 'p1'
+      ? 'https://cdn.example/tiktok-video.mp4'
+      : (post.id === 'p6' ? 'https://video.twimg.com/ext_tw_video/demo-p6.mp4' : ''),
     source_platform: post.platform,
     account: { id: account.id, nickname: account.nickname, handle: account.handle, platform: account.platform },
   }
@@ -808,108 +810,161 @@ describe('账号监控 — 时间线内嵌官方卡片 (#3542)', () => {
     return calls
   }
 
-  it('mounts the official card only after the row nears the viewport', async () => {
-    resetTwitterWidgetsLoader()
+  it('renders X posts natively without an embed frame and keeps Instagram/TikTok embeds working (#855, #3542)', async () => {
     const mounted = await mountStageOnAccounts()
     open.push(mounted)
-    const xPost = POSTS.find((post) => post.platform === 'x' && post.type === 'video')
-    const xRow = rowOf(mounted.container, xPost)
+    const xVideoPost = POSTS.find((post) => post.id === 'p6')
+    const xTextPost = POSTS.find((post) => post.id === 'p11')
+    const igPost = POSTS.find((post) => post.platform === 'instagram' && !post.done)
+    const xRow = rowOf(mounted.container, xVideoPost)
+    const xTextRow = rowOf(mounted.container, xTextPost)
+    const igRow = rowOf(mounted.container, igPost)
     const tiktokRow = rowOf(mounted.container, POSTS[0])
-    assert.equal(xRow.getAttribute('data-embed-kind'), 'card', 'an X post must be marked as a whole-card embed')
+
+    assert.equal(xRow.getAttribute('data-embed-platform'), '', 'an X row must not declare an embed platform')
+    assert.equal(xRow.getAttribute('data-embed-kind'), '', 'an X row must not declare an embed kind')
+    assert.equal(xTextRow.getAttribute('data-embed-kind'), '', 'an X text row must not declare an embed kind')
+    assert.equal(igRow.getAttribute('data-embed-kind'), 'card', 'an Instagram post must be marked as a whole-card embed')
     assert.equal(tiktokRow.getAttribute('data-embed-kind'), 'player', 'a TikTok post must be marked as a player embed')
-    assert.equal(xRow.getAttribute('data-embed-mounted'), 'false', 'no embed may mount before the row is near the viewport')
+    assert.equal(igRow.getAttribute('data-embed-mounted'), 'false', 'no embed may mount before the row is near the viewport')
     assert.equal(mounted.container.querySelector('[data-rival-timeline="true"] iframe'), null, 'the timeline must not create third-party frames up front')
 
     const calls = installFakeWidgets('ok')
     await mounted.revealRows()
-    await settle(mounted.container, () => xRow.classList.contains('is-embed-card'))
-    const videoCall = calls.find((call) => call.id === '7698442056158465004')
-    assert.ok(videoCall, 'the video X row must create its own tweet widget')
-    assert.equal(videoCall.options.theme, 'dark', 'the X card must follow the app dark theme')
-    assert.equal(videoCall.options.dnt, true, 'the X card must opt out of tracking')
-    assert.equal(videoCall.options.conversation, 'none', 'the feed card must not embed the reply conversation')
-    assert.ok(xRow.querySelector('iframe'), 'the ready X row must carry the official widget frame')
+    assert.equal(calls.length, 0, 'X posts must never invoke twttr.widgets.createTweet in the timeline')
+    assert.equal(xRow.getAttribute('data-embed-mounted'), 'false', 'X row stays on native rendering after reveal')
+    assert.equal(xRow.classList.contains('is-embed-card'), false, 'X row must not enter is-embed-card state')
+    assert.equal(xRow.querySelector('iframe'), null, 'X row must not contain an embed iframe')
+    assert.ok(xRow.querySelector('.omnimux-rival-timeline-head'), 'X row keeps native author header')
+    assert.ok(xRow.querySelector('.omnimux-rival-timeline-body'), 'X row keeps native post body')
+    assert.deepEqual(actionsOf(xRow), ['original', 'replicate', 'deconstruct', 'markDone'], 'X row keeps all four monitor actions')
+
+    igRow.querySelector('iframe').dispatchEvent(new globalThis.window.Event('load'))
+    await settle(mounted.container, () => igRow.classList.contains('is-embed-card'))
+    assert.match(igRow.querySelector('iframe').getAttribute('src'), /^https:\/\/www\.instagram\.com\/p\/ig2\/embed\/$/, 'Instagram card embed mounts on reveal')
+
     tiktokRow.querySelector('iframe').dispatchEvent(new globalThis.window.Event('load'))
     await settle(mounted.container, () => tiktokRow.classList.contains('is-embed-player'))
     assert.ok(tiktokRow.classList.contains('is-embed-player'), 'the TikTok row must swap only its media block to the player')
     assert.ok(tiktokRow.querySelector('.omnimux-rival-timeline-head'), 'a player row keeps our author header')
     assert.match(tiktokRow.querySelector('iframe').getAttribute('src'), /^https:\/\/www\.tiktok\.com\/player\/v1\//, 'the TikTok row must use the official player')
-    assert.deepEqual(actionsOf(xRow), ['original', 'replicate', 'deconstruct', 'markDone'], 'the four monitor actions must survive the embed')
+    assert.deepEqual(actionsOf(igRow), ['original', 'replicate', 'deconstruct', 'markDone'], 'the four monitor actions must survive the embed')
     delete globalThis.window.twttr
     resetTwitterWidgetsLoader()
   })
 
-  it('keeps the hand-written card when the X widget cannot render the post', async () => {
-    resetTwitterWidgetsLoader()
+  it('plays an X video post inline when video_src exists and falls back to modal when absent (#855)', async () => {
     const mounted = await mountStageOnAccounts()
     open.push(mounted)
-    const xPost = POSTS.find((post) => post.platform === 'x' && post.type === 'video')
-    const xRow = rowOf(mounted.container, xPost)
-    installFakeWidgets('fail')
+    const xWithVideo = rowOf(mounted.container, POSTS.find((post) => post.id === 'p6'))
+    const xWithoutVideo = rowOf(mounted.container, POSTS.find((post) => post.id === 'p4'))
+    const view = mounted.container.ownerDocument.defaultView
+
+    const inlinePlay = xWithVideo.querySelector('.omnimux-rival-timeline-play')
+    assert.ok(inlinePlay, 'X video post with cover renders play button')
+    await act(async () => {
+      inlinePlay.dispatchEvent(new view.MouseEvent('click', { bubbles: true }))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    const activeVideo = xWithVideo.querySelector('video.omnimux-rival-timeline-video.is-playing')
+    assert.ok(activeVideo, 'clicking play mounts an inline <video> player')
+    assert.equal(activeVideo.getAttribute('src'), 'https://video.twimg.com/ext_tw_video/demo-p6.mp4')
+    assert.equal(activeVideo.controls, true, 'inline player exposes native playback controls')
+    assert.equal(xWithVideo.querySelector('.omnimux-rival-timeline-play'), null, 'play overlay hides while playing')
+    assert.equal(xWithVideo.querySelector('.omnimux-rival-timeline-duration'), null, 'duration badge hides while playing')
+    assert.equal(mounted.container.querySelector('[role="dialog"]'), null, 'inline playback must not open detail dialog')
+
+    await act(async () => {
+      activeVideo.dispatchEvent(new view.MouseEvent('click', { bubbles: true }))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    assert.equal(mounted.container.querySelector('[role="dialog"]'), null, 'clicking active inline video must not open detail dialog')
+
+    // Error on inline playback releases playing state back to cover + modal fallback
+    await act(async () => {
+      activeVideo.dispatchEvent(new view.Event('error'))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    assert.equal(xWithVideo.querySelector('video.omnimux-rival-timeline-video.is-playing'), null, 'failed video exits playing state')
+    assert.ok(xWithVideo.querySelector('.omnimux-rival-timeline-media img'), 'failed video restores cover image')
+    assert.ok(xWithVideo.querySelector('.omnimux-rival-timeline-play'), 'failed video restores play button for modal fallback')
+
+    // Legacy X video without direct video_src still opens detail modal fallback
+    const modalPlay = xWithoutVideo.querySelector('.omnimux-rival-timeline-play')
+    assert.ok(modalPlay)
+    await act(async () => {
+      modalPlay.dispatchEvent(new view.MouseEvent('click', { bubbles: true }))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    await settle(mounted.container, () => Boolean(mounted.container.querySelector('[role="dialog"]')))
+    assert.ok(mounted.container.querySelector('[role="dialog"]'), 'X video without video_src falls back to detail modal')
+  })
+
+  it('keeps the hand-written card when an Instagram embed cannot load', async () => {
+    const mounted = await mountStageOnAccounts()
+    open.push(mounted)
+    const igPost = POSTS.find((post) => post.platform === 'instagram' && !post.done)
+    const igRow = rowOf(mounted.container, igPost)
     await mounted.revealRows()
+    const frame = igRow.querySelector('iframe')
+    assert.ok(frame)
+    frame.dispatchEvent(new globalThis.window.Event('error'))
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)) })
-    assert.equal(xRow.getAttribute('data-embed-mounted'), 'false', 'a failed X embed must release the row')
-    assert.equal(xRow.classList.contains('is-embed-card'), false, 'a failed embed must not claim the whole-card state')
-    assert.equal(xRow.querySelector('iframe'), null, 'a failed embed must not leave a frame behind')
-    assert.equal(xRow.querySelector('.omnimux-rival-timeline-embed'), null, 'a failed embed must remove its host')
-    assert.ok(xRow.querySelector('.omnimux-rival-timeline-head'), 'the fallback keeps the author header')
-    assert.deepEqual(actionsOf(xRow), ['original', 'replicate', 'deconstruct', 'markDone'], 'the fallback keeps every action')
-    delete globalThis.window.twttr
-    resetTwitterWidgetsLoader()
+    assert.equal(igRow.getAttribute('data-embed-mounted'), 'false', 'a failed embed must release the row')
+    assert.equal(igRow.classList.contains('is-embed-card'), false, 'a failed embed must not claim the whole-card state')
+    assert.equal(igRow.querySelector('iframe'), null, 'a failed embed must not leave a frame behind')
+    assert.equal(igRow.querySelector('.omnimux-rival-timeline-embed'), null, 'a failed embed must remove its host')
+    assert.ok(igRow.querySelector('.omnimux-rival-timeline-head'), 'the fallback keeps the author header')
+    assert.deepEqual(actionsOf(igRow), ['original', 'replicate', 'deconstruct', 'markDone'], 'the fallback keeps every action')
   })
 
-  it('rebuilds the embed without stacking a second card when theme or language changes', async () => {
-    resetTwitterWidgetsLoader()
+  it('rebuilds the Instagram card embed without stacking a second card when theme changes', async () => {
     const mounted = await mountStageOnAccounts()
     open.push(mounted)
-    const xPost = POSTS.find((post) => post.platform === 'x' && post.type === 'video')
-    const xRow = rowOf(mounted.container, xPost)
-    const calls = installFakeWidgets('ok')
+    const igPost = POSTS.find((post) => post.platform === 'instagram' && !post.done)
+    const igRow = rowOf(mounted.container, igPost)
     await mounted.revealRows()
-    await settle(mounted.container, () => xRow.classList.contains('is-embed-card'))
-    const host = xRow.querySelector('.omnimux-rival-timeline-embed')
+    const firstFrame = igRow.querySelector('iframe')
+    assert.ok(firstFrame)
+    firstFrame.dispatchEvent(new globalThis.window.Event('load'))
+    await settle(mounted.container, () => igRow.classList.contains('is-embed-card'))
+    const host = igRow.querySelector('.omnimux-rival-timeline-embed')
     assert.equal(host.querySelectorAll('iframe').length, 1, 'the row starts with exactly one official card')
-    assert.equal(calls.some((call) => call.options.theme === 'light'), false)
 
-    // A live theme switch re-renders the row through any parent state update;
-    // the effect must clear its host before creating the new card.
     mounted.container.ownerDocument.documentElement.setAttribute('data-theme', 'light')
-    const mark = xRow.querySelector('[data-act="markDone"]')
+    const mark = igRow.querySelector('[data-act="markDone"]')
     await act(async () => {
       mark.dispatchEvent(new mounted.container.ownerDocument.defaultView.MouseEvent('click', { bubbles: true }))
       await new Promise((resolve) => setTimeout(resolve, 60))
     })
-    await settle(mounted.container, () => calls.some((call) => call.options.theme === 'light'))
+    const secondFrame = igRow.querySelector('iframe')
+    assert.ok(secondFrame && secondFrame !== firstFrame, 'theme switch replaces the card iframe')
+    secondFrame.dispatchEvent(new globalThis.window.Event('load'))
+    await settle(mounted.container, () => igRow.classList.contains('is-embed-card'))
     assert.equal(host.querySelectorAll('iframe').length, 1, 'a theme/language change must not stack a second official card')
-    assert.equal(xRow.classList.contains('is-embed-card'), true, 'the rebuilt embed keeps the whole-card layout')
-    assert.deepEqual(actionsOf(xRow), ['original', 'replicate', 'deconstruct', 'unmarkDone'], 'remaining actions stay and markDone turns into reversible unmarkDone after rebuild')
+    assert.deepEqual(actionsOf(igRow), ['original', 'replicate', 'deconstruct', 'unmarkDone'], 'remaining actions stay and markDone turns into reversible unmarkDone after rebuild')
     mounted.container.ownerDocument.documentElement.removeAttribute('data-theme')
-    delete globalThis.window.twttr
-    resetTwitterWidgetsLoader()
   })
 
   it('keeps 作品详情 closed when the click lands on an embedded card', async () => {
-    resetTwitterWidgetsLoader()
     const mounted = await mountStageOnAccounts()
     open.push(mounted)
-    const xPost = POSTS.find((post) => post.platform === 'x' && post.type === 'video')
-    const xRow = rowOf(mounted.container, xPost)
-    installFakeWidgets('ok')
+    const igPost = POSTS.find((post) => post.platform === 'instagram' && !post.done)
+    const igRow = rowOf(mounted.container, igPost)
     await mounted.revealRows()
-    await settle(mounted.container, () => xRow.classList.contains('is-embed-card'))
+    igRow.querySelector('iframe').dispatchEvent(new globalThis.window.Event('load'))
+    await settle(mounted.container, () => igRow.classList.contains('is-embed-card'))
     const view = mounted.container.ownerDocument.defaultView
     await act(async () => {
-      xRow.querySelector('iframe').dispatchEvent(new view.MouseEvent('click', { bubbles: true }))
+      igRow.querySelector('iframe').dispatchEvent(new view.MouseEvent('click', { bubbles: true }))
       await new Promise((resolve) => setTimeout(resolve, 20))
     })
     assert.equal(mounted.container.querySelector('[role="dialog"]'), null, 'a click on the official embed belongs to the platform, not to 作品详情')
     await act(async () => {
-      xRow.querySelector('.omnimux-rival-timeline-head').dispatchEvent(new view.MouseEvent('click', { bubbles: true }))
+      igRow.querySelector('.omnimux-rival-timeline-head').dispatchEvent(new view.MouseEvent('click', { bubbles: true }))
       await new Promise((resolve) => setTimeout(resolve, 20))
     })
     await settle(mounted.container, () => Boolean(mounted.container.querySelector('[role="dialog"]')))
     assert.ok(mounted.container.querySelector('[role="dialog"]'), 'clicking the row chrome still opens 作品详情')
-    delete globalThis.window.twttr
-    resetTwitterWidgetsLoader()
   })
 })

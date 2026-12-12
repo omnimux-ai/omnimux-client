@@ -66,26 +66,27 @@ export function rivalEmbedIsCard(card) {
 }
 
 /**
- * Parsed official embed target for one feed row (#3542).
+ * Parsed official embed target for one feed row (#3542, #855).
  *
- * The timeline mounts the platform's own embed instead of re-drawing the post:
- * `card` embeds replace the whole row body (X/Instagram), `player` embeds
- * replace only the media block (TikTok/YouTube). Returns `null` for platforms
- * without a public embed (抖音/小红书) and for rows whose URL cannot be parsed —
- * the caller then keeps the hand-written card.
+ * The timeline mounts the platform's own embed where the source widget fits
+ * cleanly into the host surface: `card` embeds replace the row body for
+ * Instagram, and `player` embeds replace only the media block for
+ * TikTok/YouTube. X/Twitter returns `null` so the timeline renders OmniMux's
+ * borderless, theme-matched native `RivalTimelineRow` instead of X's hardcoded
+ * `#15202B` dark-blue iframe frame; platforms without a public embed
+ * (抖音/小红书) and unparseable URLs also return `null`.
  *
  * @param {Record<string, any>} card
  * @returns {{ platform: string, kind: 'card'|'player', id: string, url: string }|null}
  */
 export function rivalEmbedTarget(card) {
-  const url = rivalEmbedUrl(card)
-  if (!url) return null
   const platform = String(card?.source_platform || card?.account?.platform || '').toLowerCase()
   const canonical = platform === 'twitter' ? 'x' : platform
+  if (canonical === 'x') return null
+  const url = rivalEmbedUrl(card)
+  if (!url) return null
   let id = ''
-  if (canonical === 'x') {
-    id = url.match(/[?&]id=([^&#]+)/)?.[1] || ''
-  } else if (canonical === 'tiktok') {
+  if (canonical === 'tiktok') {
     id = url.match(/\/player\/v1\/([^/?#]+)/)?.[1] || ''
   } else if (canonical === 'youtube') {
     id = url.split('/embed/')[1]?.split(/[?&#]/)[0] || ''
