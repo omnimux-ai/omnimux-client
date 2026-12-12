@@ -177,8 +177,10 @@ export function AnalyticsTab({
   const snapshotAccounts = (accounts || []).filter((account) =>
     accountId === 'all' ? account.platform === platform : account.id === accountId,
   )
-  const hasFirstSnapshot = !hasSearch && dashboard?.followerEvolution?.daysCount === 1
-    && dashboard.followerEvolution.series?.length > 0
+  const { meta, followerEvolution } = dashboard || {}
+  const hasFirstSnapshot = !hasSearch && meta?.timeRange === timeRange
+    && meta.platform === platform && meta.accountId === accountId
+    && followerEvolution?.daysCount === 1 && followerEvolution.series?.length > 0
     && snapshotAccounts.length > 0 && snapshotAccounts.every((account) => account.status !== 'archived')
     && dashboard.platformBreakdown?.some((row) => row.followersCount != null)
   const isFilteredEmpty = Boolean(
@@ -188,7 +190,7 @@ export function AnalyticsTab({
     && (dashboard.kpi?.postsCount?.value ?? 0) === 0
     && (dashboard.topPosts?.length ?? 0) === 0
     && (dashboard.engagementOverTime?.buckets?.length ?? 0) === 0
-    && !dashboard.followerEvolution?.hasTrend
+    && !followerEvolution?.hasTrend
     && !hasFirstSnapshot,
   )
 

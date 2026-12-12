@@ -941,6 +941,26 @@ describe('social analytics dashboard lifecycle', () => {
     assert.ok(host.textContent.includes(zh.anaEmptyNoDataTitle))
   })
 
+  it('withholds a previous one-day dashboard while a platform change is pending or failed', async (t) => {
+    const accounts = [{ id: 'yt', platform: 'youtube' }, { id: 'tt', platform: 'tiktok' }]
+    const snapshots = [{ accountId: 'yt', platform: 'youtube', date: '2026-12-01', followerCount: 31 }]
+    const dashboard = buildAnalyticsDashboard({ accounts, snapshots, now: () => Date.UTC(2026, 11, 2) })
+    const next = Promise.withResolvers()
+    t.mock.method(globalThis, 'fetch', async (url) =>
+      url.includes('platform=tiktok') ? next.promise : Response.json({ dashboard }))
+    const host = mountDashboard(t, { accounts })
+    await flushUi()
+    const exportButton = () => [...host.querySelectorAll('button')].find((btn) => btn.textContent.trim() === zh.anaExportCsv)
+    assert.ok(exportButton())
+    await act(async () => host.querySelector(`[aria-label="${zh.anaColPlatform}"]`).click())
+    const tiktok = [...host.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent.trim() === 'TikTok')
+    await act(async () => tiktok.click())
+    assert.equal(Boolean(exportButton()), false)
+    await act(async () => next.resolve(Response.json({ message: 'unavailable' }, { status: 503 })))
+    assert.ok(host.querySelector('[role="alert"]'))
+    assert.equal(Boolean(exportButton()), false)
+  })
+
   async function checkFilteredSnapshot(t, followerCount, otherAccount) {
     const accounts = [{ id: 'one', platform: 'youtube', status: 'active' }]
     const snapshots = [{ accountId: 'one', platform: 'youtube', date: '2026-12-01', followerCount }]
