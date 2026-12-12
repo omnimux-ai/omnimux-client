@@ -91,6 +91,6 @@ Reject missing bundles, wrong release hashes, duplicate host modules, inactive r
 
 - 输入范围：使用真实 Cordis 上下文加载分析插件，以本地采集器接收合成事件，分别覆盖激活、工作台关闭和插件卸载。
 - 性质：已启用的队列在插件存活期间能接收事件，只有释放作用域时才停止。
-- 属性用例：`app/dsh-desktop-next/tests/analytics-cordis.spec.ts`、`plugins/plugins/omnimux-analytics/src/index.test.js`
+- 属性用例：`app/dsh-desktop-next/tests/analytics-cordis.spec.ts`
 - 撤回后失败：旧逻辑在注册 effect 时已经调用 dispose，真实 Cordis 用例始终未收到 plugin-load。桌面关闭工作台也没有向本地采集器发送 stage-close。
 - 恢复后通过：让 effect 返回清理函数后，Cordis 用例和插件 73 项测试通过。隔离桌面在关闭工作台时收到 stage-close，退出后可重启。
