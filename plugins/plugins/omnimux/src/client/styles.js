@@ -299,7 +299,8 @@ body[data-ds-dark-theme] {
   background: var(--dsw-alias-interactive-bg-hover);
   border-color: var(--dsw-alias-border-l3);
 }
-[data-composer-card] .omx-clip-context-pin[aria-pressed="true"] {
+[data-composer-card] .omx-clip-context-pin[aria-pressed="true"],
+[data-composer-card] .omx-clip-context-pin[aria-pressed="true"]:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--dsw-alias-state-warn-tertiary);
   border-color: var(--dsw-alias-state-warn-label);
   color: var(--dsw-alias-state-warn-label);

@@ -136,7 +136,7 @@
   padding: 7px 10px;
 }
 
-.clip-export-recipe-select {
+.openreel-studio-root .clip-export-recipe-select[data-state] {
   width: 100%;
   height: 34px;
   border-radius: 8px;
@@ -147,16 +147,26 @@
   padding: 0 10px;
 }
 
-.clip-export-recipe-select:focus-visible {
-  outline: 2px solid var(--dsw-alias-brand-primary);
-  outline-offset: -1px;
+.openreel-studio-root .clip-export-recipe-select[data-state]:focus {
+  outline: 2px solid transparent;
+  box-shadow: none;
 }
 
-.clip-export-recipe-select-content {
-  background: var(--dsw-alias-bg-base, Canvas);
-  background-color: rgb(from var(--dsw-specific-menu, var(--dsw-alias-bg-base, Canvas)) r g b / 1);
+.openreel-studio-root .clip-export-recipe-select[data-state]:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: -1px;
+  box-shadow: none;
+}
+
+.openreel-studio-root .clip-export-recipe-select-content[data-state] {
+  background: var(--dsw-alias-bg-base, Canvas) !important;
+  background-color: rgb(from var(--dsw-specific-menu, var(--dsw-alias-bg-base, Canvas)) r g b / 1) !important;
   color: var(--dsw-alias-label-primary);
-  border: 1px solid var(--dsw-alias-border-l2);
+  border: 1px solid var(--dsw-alias-border-l2) !important;
+  font-size: 12px;
+}
+
+.openreel-studio-root .clip-export-recipe-select-content [role="option"] {
   font-size: 12px;
 }
 
