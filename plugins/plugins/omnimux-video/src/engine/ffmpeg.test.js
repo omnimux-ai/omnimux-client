@@ -1,16 +1,22 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createVideoProcessApi } from '../index.js'
+import { parseVideoConfig } from '../config.js'
 import { VideoError } from '../errors.js'
 import {
+  FFMPEG_ENV_KEYS,
   parseVersion,
   versionTuple,
   supportsXfade,
   truncateTail,
   resolveBinaryPaths,
   resolveBin,
+  resolveBinAsync,
+  readEnvFfmpegPath,
+  formatInstallHint,
   spawnFfmpeg,
   spawnFfprobe,
   killAll,
@@ -170,4 +176,106 @@ test('killAll kills every tracked child', () => {
   procs.add({ kill: (sig) => killed.push(sig) })
   killAll(procs)
   assert.deepEqual(killed, ['SIGKILL', 'SIGKILL'])
+})
+
+test('readEnvFfmpegPath honors unified 4-key precedence and strips outer quotes', () => {
+  assert.deepEqual(FFMPEG_ENV_KEYS, [
+    'OMNIMUX_FFMPEG_PATH',
+    'OMNIMUX_VIDEO_FFMPEG_PATH',
+    'DSH_VIDEO_FFMPEG_PATH',
+    'FFMPEG_PATH',
+  ])
+  assert.equal(
+    readEnvFfmpegPath({
+      OMNIMUX_FFMPEG_PATH: '  "C:\\Tools\\ffmpeg\\bin\\ffmpeg.exe" ',
+      FFMPEG_PATH: 'D:\\other\\ffmpeg.exe',
+    }),
+    'C:\\Tools\\ffmpeg\\bin\\ffmpeg.exe',
+  )
+  assert.equal(readEnvFfmpegPath({ FFMPEG_PATH: '/usr/local/bin/ffmpeg' }), '/usr/local/bin/ffmpeg')
+})
+
+test('resolveBinAsync probes Windows .exe, dir\\bin, WinGet, Scoop, and Choco fallbacks non-blockingly', async () => {
+  const probed = []
+  const winGetBin = 'C:\\Users\\tester\\AppData\\Local\\Microsoft\\WinGet\\Packages\\Gyan.FFmpeg_123\\ffmpeg-8.1\\bin\\ffmpeg.exe'
+  const winGetProbe = 'C:\\Users\\tester\\AppData\\Local\\Microsoft\\WinGet\\Packages\\Gyan.FFmpeg_123\\ffmpeg-8.1\\bin\\ffprobe.exe'
+  const res = await resolveBinAsync({
+    platform: 'win32',
+    homeDir: 'C:\\Users\\tester',
+    env: {
+      USERPROFILE: 'C:\\Users\\tester',
+      LOCALAPPDATA: 'C:\\Users\\tester\\AppData\\Local',
+      SCOOP: 'D:\\scoop',
+      ChocolateyInstall: 'D:\\choco',
+    },
+    readdirFn: async (dir) => {
+      if (dir.endsWith('Packages')) return [{ name: 'Gyan.FFmpeg_123', isDirectory: () => true }]
+      if (dir.endsWith('Gyan.FFmpeg_123')) return [{ name: 'ffmpeg-8.1', isDirectory: () => true }]
+      return []
+    },
+    runChild(cmd) {
+      probed.push(cmd)
+      const ok = cmd === winGetBin || cmd === winGetProbe
+      return {
+        child: { kill() {} },
+        done: Promise.resolve({ code: ok ? 0 : 1, stdout: ok ? 'ffmpeg version 8.1.2' : '', stderr: '' }),
+      }
+    },
+  })
+  assert.equal(res.missing, false)
+  assert.equal(res.ffmpeg, winGetBin)
+  assert.equal(res.ffprobe, winGetProbe)
+  assert.ok(probed.includes('ffmpeg.exe'))
+  assert.ok(probed.includes('C:\\Users\\tester\\AppData\\Local\\Microsoft\\WinGet\\Links\\ffmpeg.exe'))
+
+  // Fail closed when an explicit directory/file fails even though WinGet/PATH exist
+  const failClosedProbes = []
+  const broken = await resolveBinAsync({
+    ffmpegPath: 'C:\\broken\\ffmpeg.exe',
+    platform: 'win32',
+    runChild(cmd) {
+      failClosedProbes.push(cmd)
+      return { child: { kill() {} }, done: Promise.resolve({ code: 1, stdout: '', stderr: 'nope' }) }
+    },
+  })
+  assert.equal(broken.missing, true)
+  assert.deepEqual(failClosedProbes, ['C:\\broken\\ffmpeg.exe'])
+})
+
+test('createVideoProcessApi hot-reloads via Hub ffmpegResolver seam and live env updates without restart', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'omnimux-video-hot-'))
+  const sampleFile = join(dir, 'sample.txt')
+  await writeFile(sampleFile, 'hello')
+  const config = parseVideoConfig({})
+  const resolverCalls = []
+  let activeFfmpeg = ''
+  const fakeResolver = {
+    async resolveAsync(opts) {
+      resolverCalls.push(opts)
+      if (!activeFfmpeg) {
+        return { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', version: null, missing: true, installHint: 'install hint' }
+      }
+      return { ffmpeg: activeFfmpeg, ffprobe: 'ffprobe', version: '8.1.2', missing: false, installHint: 'install hint' }
+    },
+  }
+  const { processApi, dispose } = createVideoProcessApi(config, {
+    getFfmpegResolver: () => fakeResolver,
+  })
+  try {
+    await assert.rejects(
+      () => processApi.execute({ capability: 'media_metadata', input: { mediaUrl: sampleFile }, dest: join(dir, 'out.json') }),
+      (err) => err instanceof VideoError && err.code === 'ffmpeg-missing',
+    )
+    activeFfmpeg = '/custom/bin/ffmpeg'
+    await assert.rejects(
+      () => processApi.execute({ capability: 'unknown_cap', input: {}, dest: join(dir, 'out.json') }),
+      (err) => err instanceof VideoError && err.code !== 'ffmpeg-missing',
+    )
+    assert.equal(resolverCalls.length, 2)
+    assert.match(formatInstallHint('win32'), /winget install Gyan\.FFmpeg/)
+    assert.match(formatInstallHint('darwin'), /brew install ffmpeg/)
+  } finally {
+    dispose()
+    await rm(dir, { recursive: true, force: true })
+  }
 })

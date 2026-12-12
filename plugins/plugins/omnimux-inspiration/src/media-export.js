@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs'
+import { readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, extname, join } from 'node:path'
+import path from 'node:path'
 import { detectExt, downloadMedia } from './downloader.js'
 import { isReviewedSocialMediaCdnHost } from './url-policy.js'
+
+const { basename, extname, join } = path
 
 /**
  * Export one social post out of the page into a file the user can pick up.
@@ -27,8 +30,239 @@ export const EXPORT_KIND = Object.freeze({ video: 'video', audio: 'audio' })
 /** Environment override for the destination folder. */
 export const DOWNLOADS_DIR_ENV = 'OMNIMUX_DOWNLOADS_DIR'
 
-/** Environment override for the ffmpeg executable. */
+/** Environment override for the ffmpeg executable (primary). */
 export const FFMPEG_PATH_ENV = 'OMNIMUX_FFMPEG_PATH'
+
+/** Unified FFmpeg env precedence shared across OmniMux plugins. */
+export const FFMPEG_ENV_KEYS = Object.freeze([
+  'OMNIMUX_FFMPEG_PATH',
+  'OMNIMUX_VIDEO_FFMPEG_PATH',
+  'DSH_VIDEO_FFMPEG_PATH',
+  'FFMPEG_PATH',
+])
+
+const MANAGED_FFMPEG_REL = Object.freeze(['omnimux', 'tools', 'ffmpeg', 'bin'])
+const MAX_WINGET_SCAN_ENTRIES = 64
+
+function pathApiFor(platform = process.platform, sample = '') {
+  if (platform === 'win32' || /^[A-Za-z]:[\\/]/.test(sample) || sample.includes('\\')) {
+    return path.win32
+  }
+  return path.posix
+}
+
+function normalizeConfiguredPath(raw) {
+  if (typeof raw !== 'string') return ''
+  if (/[\0\r\n]/.test(raw) || raw.length > 4096) return ''
+  let value = raw.trim()
+  if (value.length >= 2) {
+    const first = value[0]
+    const last = value[value.length - 1]
+    if ((first === '"' && last === '"') || (first === '\'' && last === '\'')) {
+      value = value.slice(1, -1).trim()
+    }
+  }
+  return value
+}
+
+function readEnvOverride(env = process.env) {
+  for (const key of FFMPEG_ENV_KEYS) {
+    const val = normalizeConfiguredPath(env?.[key])
+    if (val) return val
+  }
+  return ''
+}
+
+function expandConfiguredFfmpeg(configured, isDir, platform) {
+  const api = pathApiFor(platform, configured)
+  const isWin = platform === 'win32' || /\.exe$/i.test(configured) || api === path.win32
+  const ext = isWin ? '.exe' : ''
+  if (isDir) {
+    return [api.join(configured, `ffmpeg${ext}`), api.join(configured, 'bin', `ffmpeg${ext}`)]
+  }
+  const base = api.basename(configured)
+  const dir = api.dirname(configured)
+  if (/^ffprobe(?:\.exe)?$/i.test(base)) {
+    const pExt = /\.exe$/i.test(base) ? '.exe' : ext
+    return [dir && dir !== '.' ? api.join(dir, `ffmpeg${pExt}`) : `ffmpeg${pExt}`]
+  }
+  return platform === 'win32' && !/\.exe$/i.test(base) ? [configured, `${configured}.exe`] : [configured]
+}
+
+function staticFallbackDirs(platform, env, homeDir) {
+  const api = pathApiFor(platform, homeDir)
+  const isWin = platform === 'win32'
+  const dshHome = normalizeConfiguredPath(env?.DSH_HOME) || api.join(homeDir, '.dsh')
+  const seen = new Set()
+  const dirs = []
+  const add = (dir) => {
+    const trimmed = String(dir ?? '').trim()
+    if (!trimmed) return
+    const key = isWin ? trimmed.toLowerCase() : trimmed
+    if (seen.has(key)) return
+    seen.add(key)
+    dirs.push(trimmed)
+  }
+  add(api.join(dshHome, ...MANAGED_FFMPEG_REL))
+  if (isWin) {
+    const userProfile = normalizeConfiguredPath(env?.USERPROFILE) || homeDir
+    const localAppData = normalizeConfiguredPath(env?.LOCALAPPDATA) || (userProfile ? api.join(userProfile, 'AppData', 'Local') : '')
+    const programFiles = normalizeConfiguredPath(env?.ProgramFiles || env?.PROGRAMFILES) || 'C:\\Program Files'
+    const programFilesX86 = normalizeConfiguredPath(env?.['ProgramFiles(x86)']) || 'C:\\Program Files (x86)'
+    const programData = normalizeConfiguredPath(env?.ProgramData) || 'C:\\ProgramData'
+    if (localAppData) {
+      add(api.join(localAppData, 'Microsoft', 'WinGet', 'Links'))
+      add(api.join(localAppData, 'Programs', 'ffmpeg', 'bin'))
+    }
+    const scoop = normalizeConfiguredPath(env?.SCOOP)
+    if (scoop) add(api.join(scoop, 'shims'))
+    if (userProfile) add(api.join(userProfile, 'scoop', 'shims'))
+    const choco = normalizeConfiguredPath(env?.ChocolateyInstall)
+    if (choco) add(api.join(choco, 'bin'))
+    if (programData) add(api.join(programData, 'chocolatey', 'bin'))
+    add('C:\\ffmpeg\\bin')
+    add(api.join(programFiles, 'ffmpeg', 'bin'))
+    add(api.join(programFilesX86, 'ffmpeg', 'bin'))
+  } else {
+    const localBin = api.join(normalizeConfiguredPath(env?.HOME) || homeDir, '.local', 'bin')
+    for (const dir of [localBin, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin']) add(dir)
+  }
+  return dirs
+}
+
+async function scanWinGetBinsAsync(env, homeDir, readdirFn = readdir) {
+  const api = path.win32
+  const userProfile = normalizeConfiguredPath(env?.USERPROFILE) || homeDir
+  const localAppData = normalizeConfiguredPath(env?.LOCALAPPDATA) || (userProfile ? api.join(userProfile, 'AppData', 'Local') : '')
+  if (!localAppData) return []
+  const packagesDir = api.join(localAppData, 'Microsoft', 'WinGet', 'Packages')
+  const out = []
+  try {
+    const entries = await readdirFn(packagesDir, { withFileTypes: true })
+    let count = 0
+    for (const entry of entries) {
+      if (count >= MAX_WINGET_SCAN_ENTRIES) break
+      if (!entry?.isDirectory?.() || !/ffmpeg/i.test(entry.name)) continue
+      count += 1
+      const pkgRoot = api.join(packagesDir, entry.name)
+      out.push(api.join(pkgRoot, 'bin'), pkgRoot)
+      try {
+        let subCount = 0
+        for (const sub of await readdirFn(pkgRoot, { withFileTypes: true })) {
+          if (subCount >= 8) break
+          if (!sub?.isDirectory?.()) continue
+          subCount += 1
+          out.push(api.join(pkgRoot, sub.name, 'bin'))
+        }
+      } catch (err) {
+        if (err?.code && err.code !== 'ENOENT' && err.code !== 'EACCES') {
+          console.warn('[omnimux-inspiration] WinGet subdir scan warning:', err?.code ?? err)
+        }
+      }
+    }
+  } catch (err) {
+    if (err?.code && err.code !== 'ENOENT' && err.code !== 'EACCES') {
+      console.warn('[omnimux-inspiration] WinGet scan warning:', err?.code ?? err)
+    }
+  }
+  return out
+}
+
+/**
+ * Resolve the FFmpeg executable asynchronously, preferring Hub `ffmpegResolver` seam
+ * and falling back across unified env vars and Windows/macOS/Linux standard directories.
+ * @param {{
+ *   ffmpegResolver?: { resolveAsync?: Function, getCached?: Function } | null,
+ *   env?: Record<string, string | undefined>,
+ *   platform?: string,
+ *   homeDir?: string,
+ *   statFn?: typeof stat,
+ *   readdirFn?: typeof readdir,
+ *   existsFn?: typeof existsSync,
+ * }} [opts]
+ * @returns {Promise<string>}
+ */
+export async function resolveFfmpegBinaryAsync(opts = {}) {
+  const platform = opts.platform ?? process.platform
+  const env = opts.env ?? process.env
+  const homeDir = opts.homeDir ?? (normalizeConfiguredPath(env?.HOME || env?.USERPROFILE) || homedir())
+  if (opts.ffmpegResolver && typeof opts.ffmpegResolver.resolveAsync === 'function') {
+    const resolved = await opts.ffmpegResolver.resolveAsync({ requireFfprobe: false, platform })
+    if (resolved && !resolved.missing && resolved.ffmpeg) return resolved.ffmpeg
+    if (resolved?.configuredPath) return resolved.ffmpeg || resolved.configuredPath
+  }
+  const api = pathApiFor(platform, homeDir)
+  const ext = platform === 'win32' ? '.exe' : ''
+  const existsFn = opts.existsFn ?? existsSync
+  const envOverride = readEnvOverride(env)
+  if (envOverride) {
+    const statFn = opts.statFn ?? stat
+    let isDir = false
+    try {
+      isDir = (await statFn(envOverride)).isDirectory()
+    } catch (err) {
+      if (err?.code && err.code !== 'ENOENT' && err.code !== 'ENOTDIR') {
+        console.warn('[omnimux-inspiration] stat env FFmpeg path warning:', err?.code ?? err)
+      }
+      isDir = false
+    }
+    const candidates = expandConfiguredFfmpeg(envOverride, isDir, platform)
+    return candidates.find((candidate) => existsFn(candidate)) ?? candidates[0]
+  }
+  const dirs = staticFallbackDirs(platform, env, homeDir)
+  const [managedDir, ...platformDirs] = dirs
+  if (managedDir) {
+    const managedBin = api.join(managedDir, `ffmpeg${ext}`)
+    if (existsFn(managedBin)) return managedBin
+  }
+  if (platform === 'win32') {
+    const wingetDirs = await scanWinGetBinsAsync(env, homeDir, opts.readdirFn ?? readdir)
+    for (const d of wingetDirs) {
+      const candidate = api.join(d, `ffmpeg${ext}`)
+      if (existsFn(candidate)) return candidate
+    }
+  }
+  for (const d of platformDirs) {
+    const candidate = api.join(d, `ffmpeg${ext}`)
+    if (existsFn(candidate)) return candidate
+  }
+  return `ffmpeg${ext}`
+}
+
+/**
+ * Resolve the FFmpeg executable synchronously for lightweight cover extraction (`handleList`).
+ * Reads cached Hub resolver first before checking env vars and static OS directories.
+ * @param {{
+ *   ffmpegResolver?: { getCached?: Function } | null,
+ *   env?: Record<string, string | undefined>,
+ *   platform?: string,
+ *   homeDir?: string,
+ *   existsFn?: typeof existsSync,
+ * }} [opts]
+ * @returns {string}
+ */
+export function resolveFfmpegBinarySync(opts = {}) {
+  const cached = opts.ffmpegResolver?.getCached?.()
+  if (cached && !cached.missing && cached.ffmpeg) return cached.ffmpeg
+  const platform = opts.platform ?? process.platform
+  const env = opts.env ?? process.env
+  const homeDir = opts.homeDir ?? (normalizeConfiguredPath(env?.HOME || env?.USERPROFILE) || homedir())
+  const api = pathApiFor(platform, homeDir)
+  const ext = platform === 'win32' ? '.exe' : ''
+  const existsFn = opts.existsFn ?? existsSync
+  const envOverride = readEnvOverride(env)
+  if (envOverride) {
+    const dirLike = existsFn(envOverride)
+      && (existsFn(api.join(envOverride, `ffmpeg${ext}`)) || existsFn(api.join(envOverride, 'bin', `ffmpeg${ext}`)))
+    const candidates = expandConfiguredFfmpeg(envOverride, dirLike, platform)
+    return candidates.find((candidate) => existsFn(candidate)) ?? candidates[0]
+  }
+  for (const d of staticFallbackDirs(platform, env, homeDir)) {
+    const candidate = api.join(d, `ffmpeg${ext}`)
+    if (existsFn(candidate)) return candidate
+  }
+  return `ffmpeg${ext}`
+}
 
 /** Whole-filename ceiling, well inside every mainstream filesystem limit. */
 const FILENAME_MAX = 120
@@ -133,10 +367,10 @@ export function audioExtractArgs(inputPath, outputPath, opts = {}) {
  * @param {string[]} args
  * @returns {Promise<void>}
  */
-function runFfmpeg(inputPath, outputPath, args) {
-  const binary = String(process.env?.[FFMPEG_PATH_ENV] ?? '').trim() || 'ffmpeg'
+async function runFfmpeg(inputPath, outputPath, args, opts = {}) {
+  const binary = await resolveFfmpegBinaryAsync({ ffmpegResolver: opts.ffmpegResolver })
   return new Promise((resolve, reject) => {
-    const child = spawn(binary, args, { stdio: ['ignore', 'ignore', 'pipe'] })
+    const child = spawn(binary, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
     let stderr = ''
     const timer = setTimeout(() => {
       child.kill('SIGKILL')
@@ -178,9 +412,11 @@ function freePath(target) {
 function removeQuietly(path) {
   try {
     rmSync(path, { force: true })
-  } catch {
-    // The export already succeeded or already failed; a leftover scratch file is
-    // not worth replacing the caller's answer with a cleanup error.
+  } catch (err) {
+    // The export already succeeded or already failed; log unexpected cleanup errors.
+    if (err?.code && err.code !== 'ENOENT') {
+      console.warn('[omnimux-inspiration] export scratch cleanup warning:', err?.code ?? err)
+    }
   }
 }
 
@@ -233,7 +469,7 @@ export async function exportMediaFile(args) {
     return { kind, path: target, filename: basename(target), bytes: statSync(target).size }
   }
 
-  const ffmpeg = args.runFfmpeg ?? runFfmpeg
+  const ffmpeg = args.runFfmpeg ?? ((src, dest, ffArgs) => runFfmpeg(src, dest, ffArgs, { ffmpegResolver: args.ffmpegResolver }))
   try {
     try {
       await ffmpeg(sourcePath, target, audioExtractArgs(sourcePath, target))
@@ -277,7 +513,7 @@ export async function extractVideoPoster(videoPath, destDir, opts = {}) {
   const prefix = opts.prefix || 'cover_'
   const filename = `${prefix}${randomUUID().slice(0, 8)}.jpg`
   const targetPath = join(destDir, filename)
-  const ffmpeg = opts.runFfmpeg ?? runFfmpeg
+  const ffmpeg = opts.runFfmpeg ?? ((src, dest, ffArgs) => runFfmpeg(src, dest, ffArgs, { ffmpegResolver: opts.ffmpegResolver }))
   const args = videoPosterArgs(videoPath, targetPath, opts)
   await ffmpeg(videoPath, targetPath, args)
   return targetPath

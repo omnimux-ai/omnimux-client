@@ -46,7 +46,7 @@ import {
   defaultModelForMediaType,
 } from './prompt-generator.js'
 import { detectPlatformFromUrl, getCanonicalItemKey, normalizeUrl } from './url-normalizer.js'
-import { extractVideoPoster } from './media-export.js'
+import { extractVideoPoster, resolveFfmpegBinarySync } from './media-export.js'
 import { isDownloadableHttpUrl, isPublicHttpUrl, isReviewedSocialMediaCdnHost } from './url-policy.js'
 import { localMediaPaths } from './local-store.js'
 import {
@@ -1010,7 +1010,7 @@ function safeCoverFilename(itemId) {
   return `cover_${suffix}.jpg`
 }
 
-export function maybeEnsureVideoCover(item, store, paths) {
+export function maybeEnsureVideoCover(item, store, paths, ffmpegResolverOrBin) {
   if (!item || typeof item !== 'object' || item.type !== 'video') return item
   const mediaDir = paths?.mediaDir || store?.paths?.mediaDir
   const coversDir = paths?.coversDir || store?.paths?.coversDir
@@ -1038,9 +1038,14 @@ export function maybeEnsureVideoCover(item, store, paths) {
     if (existingStat) {
       if (existingStat.isSymbolicLink() || !existingStat.isFile()) return item
     } else {
-      spawnSync('ffmpeg', ['-y', '-ss', '00:00:00.500', '-i', videoCheck.realPath, '-vframes', '1', '-q:v', '2', targetCoverPath], {
+      const resolver = typeof ffmpegResolverOrBin === 'function' ? ffmpegResolverOrBin() : ffmpegResolverOrBin
+      const ffmpegBin = typeof resolver === 'string'
+        ? resolver
+        : resolveFfmpegBinarySync({ ffmpegResolver: resolver })
+      spawnSync(ffmpegBin, ['-y', '-ss', '00:00:00.500', '-i', videoCheck.realPath, '-vframes', '1', '-q:v', '2', targetCoverPath], {
         stdio: 'ignore',
         timeout: 2500,
+        windowsHide: true,
       })
     }
     const coverCheck = resolveContainedMediaFile(targetCoverPath, coversDirReal)
@@ -1050,15 +1055,28 @@ export function maybeEnsureVideoCover(item, store, paths) {
         cover_url: coverUrl,
         local_paths: { ...(item.local_paths || {}), cover: coverCheck.realPath },
       }
-      try { store?.update?.(item.id, patch) } catch {}
+      try {
+        store?.update?.(item.id, patch)
+      } catch (err) {
+        console.warn?.('[omnimux-inspiration] store cover update warning:', err?.message || err)
+      }
       return { ...item, ...patch }
     }
-  } catch {}
+  } catch (err) {
+    console.warn?.('[omnimux-inspiration] ensureVideoCover warning:', err?.message || err)
+  }
   return item
 }
 
-export function handleList({ url, store }) {
+export function handleList({ url, store, ffmpegResolver }) {
   sweepStaleImports(store)
+  const resolver = typeof ffmpegResolver === 'function' ? ffmpegResolver() : ffmpegResolver
+  const ffmpegBin = resolveFfmpegBinarySync({ ffmpegResolver: resolver })
+  if (resolver && typeof resolver.resolveAsync === 'function' && !resolver.getCached?.()) {
+    void resolver.resolveAsync({ requireFfprobe: false }).catch((err) => {
+      console.warn?.('[omnimux-inspiration] async FFmpeg cache warmup warning:', err?.message || err)
+    })
+  }
   const q = url.searchParams.get('q') || undefined
   const platform = url.searchParams.get('platform') || undefined
   const type = url.searchParams.get('type') || undefined
@@ -1099,7 +1117,7 @@ export function handleList({ url, store }) {
   })
   const platforms = typeof store.platforms === 'function' ? store.platforms() : []
   const isLean = url.searchParams.get('projection') === 'lean'
-  const resolvedItems = result.items.map((row) => maybeEnsureVideoCover(row, store, store?.paths))
+  const resolvedItems = result.items.map((row) => maybeEnsureVideoCover(row, store, store?.paths, ffmpegBin))
   const items = isLean
     ? resolvedItems.map((row) => {
         if (!row || typeof row !== 'object' || !row.deconstruction) return row
@@ -1758,6 +1776,7 @@ export async function handleFetchMedia(ctx) {
       fetcher: ctx.fetcher,
       resolver: ctx.resolver,
       runFfmpeg: ctx.runFfmpeg,
+      ffmpegResolver: typeof ctx.ffmpegResolver === 'function' ? ctx.ffmpegResolver() : ctx.ffmpegResolver,
     })
     return { status: 200, body: { data: exported } }
   } catch (error) {
@@ -2588,6 +2607,7 @@ async function extractVideoPosterBestEffort(args, localVideoPath, localPaths) {
     const poster = await extractVideoPoster(localVideoPath, coversDir, {
       prefix: 'cover_',
       runFfmpeg: args.runFfmpeg,
+      ffmpegResolver: typeof args.ffmpegResolver === 'function' ? args.ffmpegResolver() : args.ffmpegResolver,
     })
     if (args.signal?.aborted) {
       if (localVideoPath) removeQuietly(localVideoPath)
@@ -2606,6 +2626,7 @@ async function extractVideoPosterBestEffort(args, localVideoPath, localPaths) {
         : createAbortError('This operation was aborted', err)
     }
     // Best-effort thumbnail extraction; fallback continues if ffmpeg fails
+    console.warn?.('[omnimux-inspiration] best-effort poster extraction failed:', err?.message || err)
   }
   return { path: '', renderable: null }
 }

@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { VideoError } from '../errors.js'
-import { spawnFfmpeg, spawnFfprobe } from './ffmpeg.js'
+import { formatInstallHint, spawnFfmpeg, spawnFfprobe } from './ffmpeg.js'
 import {
   MAX_REMOTE_MEDIA_BYTES,
   DEFAULT_REMOTE_FETCH_TIMEOUT_MS,
@@ -51,10 +51,11 @@ export async function prepDest(dest, kind) {
  */
 export async function executeVideoProcess({ capability, input, dest, signal, bin, acquire, procs, videoConfig }) {
   if (!bin || bin.missing) {
+    const hint = formatInstallHint()
     throw new VideoError(
       'ffmpeg-missing',
-      'ffmpeg/ffprobe not found. Install with `brew install ffmpeg`, or point Config.video.ffmpegPath / OMNIMUX_VIDEO_FFMPEG_PATH (legacy: DSH_VIDEO_FFMPEG_PATH) at an ffmpeg install.',
-      { hint: 'brew install ffmpeg' },
+      `ffmpeg/ffprobe not found. ${hint}. Env: OMNIMUX_FFMPEG_PATH / OMNIMUX_VIDEO_FFMPEG_PATH / DSH_VIDEO_FFMPEG_PATH / FFMPEG_PATH.`,
+      { hint },
     )
   }
   const cap = CAPABILITIES[capability]

@@ -5,6 +5,7 @@ import { NS } from './locales.js'
 import { ProfileSection } from './ProfileSection.jsx'
 import { DshPluginsSection } from './DshPluginsSection.jsx'
 import { ReferenceStorageSection } from './ReferenceStorageSection.jsx'
+import { FfmpegSettingsSection } from './FfmpegSettingsSection.jsx'
 import { ModelsSettingsCard } from './ModelsSettingsCard.jsx'
 import { isSharedModelSettingsDetailSubject } from './model-settings-section.js'
 import { LoginGate } from './LoginGate.jsx'
@@ -133,6 +134,17 @@ export function apply(ctx) {
   const omnimuxSubject = (subject) => subject?.kind === 'bundle' && subject.pkg?.name === 'omnimux'
     || subject?.kind === 'row' && subject.pkg?.name === 'omnimux' && subject.row?.rowId === 'omnimux'
     || subject?.kind === 'item' && subject.id === 'omnimux'
+  const ffmpegSubject = (subject) => omnimuxSubject(subject)
+    || subject?.kind === 'bundle' && (subject.pkg?.name === 'omnimux-video' || subject.pkg?.name === 'omnimux-clip')
+    || subject?.kind === 'row' && (subject.pkg?.name === 'omnimux-video' || subject.pkg?.name === 'omnimux-clip')
+    || subject?.kind === 'item' && (subject.id === 'omnimux-video' || subject.id === 'omnimux-clip')
+  ctx.slots.inject('plugins.detail.section', () => ctx.slots.register({
+    name: 'plugins.detail.section',
+    id: 'omnimux-ffmpeg-settings',
+    order: 95,
+    locale: NS,
+    inject: () => ({ t }),
+  }, ({ t: translate, subject }) => ffmpegSubject(subject) ? createElement(FfmpegSettingsSection, { t: translate }) : null))
   ctx.slots.inject('plugins.detail.section', () => ctx.slots.register({
     name: 'plugins.detail.section',
     id: 'omnimux-reference-storage',
@@ -154,6 +166,10 @@ export function apply(ctx) {
   // their plugins.item card and their plugins.detail.section contribution are
   // registered there, never on the scope-less outer inject.
   if (typeof ctx.inject === 'function') ctx.inject(['configForms'], (formCtx) => {
+    formCtx.effect(() => formCtx.configForms.whileServed(['omnimux'], () => formCtx.slots.inject('plugins.item', () => formCtx.slots.register({
+      name: 'plugins.item', id: 'omnimux-ffmpeg-settings', order: 95,
+      label: () => t('ffmpeg.title'), locale: NS, inject: () => ({ t }),
+    }, ({ t: translate, view }) => view === 'summary' ? translate('ffmpeg.summary') : createElement(FfmpegSettingsSection, { t: translate })))), 'omnimux: ffmpeg configuration')
     formCtx.effect(() => formCtx.configForms.whileServed(['omnimux'], () => formCtx.slots.inject('plugins.item', () => formCtx.slots.register({
       name: 'plugins.item', id: 'omnimux-reference-storage', order: 100,
       label: () => t('referenceStorage.title'), locale: NS, inject: () => ({ t }),

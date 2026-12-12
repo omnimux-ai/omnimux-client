@@ -153,6 +153,13 @@ export async function prepareHeadlessTransport(payload, deps = {}) {
         if (err?.name === 'AbortError' || err?.code === 'ABORT_ERR') {
           throw new OmnimuxError('headless-skill-cancelled', 'Task cancelled during media preparation')
         }
+        if (err?.code === 'ffmpeg-missing') {
+          throw new OmnimuxError(
+            'headless-skill-transport-unavailable',
+            '本机未找到 FFmpeg，无法压缩大视频以完成分析；请在「设置 → 插件 → OmniMux → FFmpeg 路径」指定本机 FFmpeg，或安装后重试。',
+            { cause: err, details: { reason: 'ffmpeg-missing', ...(err?.hint ? { hint: err.hint } : {}) } },
+          )
+        }
         const isBudgetRejection = err?.code === 'video-invalid-input' || err?.name === 'VideoError'
         throw new OmnimuxError(
           'headless-skill-transport-exceeded',

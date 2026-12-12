@@ -37,6 +37,26 @@ export const HUB_CSS = `
 .omnimux-reference-storage-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 16px 0; }
 .omnimux-reference-storage-error { color: var(--dsw-alias-state-error-primary, var(--dsw-alias-label-primary)); }
 @media (max-width: 640px) { .omnimux-reference-storage-fields { grid-template-columns: minmax(0, 1fr); } }
+.omnimux-ffmpeg-row-value { flex: 1 1 200px; min-width: 0; text-align: right; font-size: 13px; line-height: 1.45; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
+.omnimux-ffmpeg-status--ready { color: var(--dsw-alias-state-success-primary); font-weight: 500; }
+.omnimux-ffmpeg-status--missing { color: var(--dsw-alias-state-warn-label); font-weight: 500; }
+.omnimux-ffmpeg-status--error { color: var(--dsw-alias-state-error-primary); font-weight: 500; }
+.omnimux-ffmpeg-status--detecting { color: var(--dsw-alias-label-secondary); font-weight: 500; }
+.omnimux-ffmpeg-mono { font-variant-numeric: tabular-nums; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--dsw-alias-label-secondary); }
+.omnimux-ffmpeg-field { display: flex; flex-direction: column; gap: 6px; }
+.omnimux-ffmpeg-input-row { display: flex; align-items: center; gap: 8px; }
+.omnimux-ffmpeg-input-main { flex: 1 1 auto; min-width: 0; }
+.omnimux-ffmpeg-install { padding: 10px 12px; border-radius: 8px; background: var(--dsw-alias-bg-layer-3); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.45; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
+.omnimux-ffmpeg-feedback { min-height: 20px; margin: 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-tertiary); }
+.omnimux-ffmpeg-feedback--error { color: var(--dsw-alias-state-error-primary); }
+.omnimux-ffmpeg-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.omnimux-ffmpeg-actions__secondary { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 640px) {
+  .omnimux-ffmpeg-row-value { text-align: left; }
+  .omnimux-ffmpeg-input-row { flex-direction: column; align-items: stretch; }
+  .omnimux-ffmpeg-actions { flex-direction: column; align-items: stretch; }
+  .omnimux-ffmpeg-actions__secondary { flex-direction: column; }
+}
 
 /* ── OmniMux 原生蓝色元素中性化重构 (精准覆盖原生蓝色，保留 DSH 原生黑白底色与层次) ── */
 :root,

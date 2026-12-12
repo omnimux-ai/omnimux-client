@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { describe, it } from 'node:test'
 import {
+  FFMPEG_ENV_KEYS,
   FFMPEG_PROTOCOL_WHITELIST,
   buildEncodeArgs,
   openFfmpegPngEncoder,
@@ -128,5 +129,61 @@ describe('ffmpegPipe', () => {
         }),
       }),
     }), (err) => err.code === 'motion-render-failed' && err.message.includes('yuv420p'))
+  })
+
+  it('supports unified 4 env keys, Windows fallback, fail-closed invalid env, and Hub ffmpegResolver seam', async () => {
+    assert.deepEqual(FFMPEG_ENV_KEYS, [
+      'OMNIMUX_FFMPEG_PATH',
+      'OMNIMUX_VIDEO_FFMPEG_PATH',
+      'DSH_VIDEO_FFMPEG_PATH',
+      'FFMPEG_PATH',
+    ])
+
+    const fromSeam = await resolveFfmpegBinAsync({
+      platform: 'win32',
+      ffmpegResolver: {
+        resolveAsync: async () => ({
+          ffmpeg: 'C:\\Custom\\ffmpeg\\bin\\ffmpeg.exe',
+          ffprobe: 'C:\\Custom\\ffmpeg\\bin\\ffprobe.exe',
+          version: '8.1.2',
+          missing: false,
+          installHint: 'winget',
+        }),
+      },
+    })
+    assert.equal(fromSeam.missing, false)
+    assert.equal(fromSeam.ffmpeg, 'C:\\Custom\\ffmpeg\\bin\\ffmpeg.exe')
+    assert.equal(fromSeam.ffprobe, 'C:\\Custom\\ffmpeg\\bin\\ffprobe.exe')
+
+    // Invalid explicit env path fails closed without scanning WinGet/fallback
+    const badProbes = []
+    const badEnv = await resolveFfmpegBinAsync({
+      platform: 'win32',
+      env: { DSH_VIDEO_FFMPEG_PATH: 'C:\\broken\\ffmpeg.exe' },
+      runChild(cmd) {
+        badProbes.push(cmd)
+        return { child: { kill() {} }, done: Promise.resolve({ code: 1, stdout: '', stderr: '' }) }
+      },
+    })
+    assert.equal(badEnv.missing, true)
+    assert.deepEqual(badProbes, ['C:\\broken\\ffmpeg.exe'])
+
+    const scoopFfmpeg = 'D:\\scoop\\shims\\ffmpeg.exe'
+    const scoopFfprobe = 'D:\\scoop\\shims\\ffprobe.exe'
+    const winFallback = await resolveFfmpegBinAsync({
+      platform: 'win32',
+      env: { USERPROFILE: 'C:\\Users\\tester', LOCALAPPDATA: 'C:\\Users\\tester\\AppData\\Local', SCOOP: 'D:\\scoop' },
+      readdirFn: async () => [],
+      runChild(cmd) {
+        const ok = cmd === scoopFfmpeg || cmd === scoopFfprobe
+        return {
+          child: { kill() {} },
+          done: Promise.resolve({ code: ok ? 0 : 1, stdout: ok ? 'ffmpeg version 8.1.2' : '', stderr: '' }),
+        }
+      },
+    })
+    assert.equal(winFallback.missing, false)
+    assert.equal(winFallback.ffmpeg, scoopFfmpeg)
+    assert.match(winFallback.installHint, /winget install Gyan\.FFmpeg/)
   })
 })

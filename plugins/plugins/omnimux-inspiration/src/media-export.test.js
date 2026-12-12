@@ -7,11 +7,14 @@ import { ReadableStream } from 'node:stream/web'
 import {
   DOWNLOADS_DIR_ENV,
   EXPORT_KIND,
+  FFMPEG_ENV_KEYS,
   audioExtractArgs,
   exportFilename,
   exportMediaFile,
   extractVideoPoster,
   resolveDownloadsDir,
+  resolveFfmpegBinaryAsync,
+  resolveFfmpegBinarySync,
   videoPosterArgs,
 } from './media-export.js'
 
@@ -314,5 +317,61 @@ describe('extractVideoPoster — video thumbnail generation', () => {
       extractVideoPoster('/nonexistent/video.mp4', tmpdir()),
       /视频文件不存在/,
     )
+  })
+})
+
+describe('resolveFfmpegBinary — unified env, seam, and Windows fallback', () => {
+  it('supports unified env keys, Hub ffmpegResolver seam, and Windows fallback dirs', async () => {
+    assert.deepEqual(FFMPEG_ENV_KEYS, [
+      'OMNIMUX_FFMPEG_PATH',
+      'OMNIMUX_VIDEO_FFMPEG_PATH',
+      'DSH_VIDEO_FFMPEG_PATH',
+      'FFMPEG_PATH',
+    ])
+
+    const fromSeam = await resolveFfmpegBinaryAsync({
+      platform: 'win32',
+      ffmpegResolver: {
+        resolveAsync: async () => ({
+          ffmpeg: 'D:\\Seam\\ffmpeg\\bin\\ffmpeg.exe',
+          ffprobe: 'D:\\Seam\\ffmpeg\\bin\\ffprobe.exe',
+          missing: false,
+        }),
+      },
+    })
+    assert.equal(fromSeam, 'D:\\Seam\\ffmpeg\\bin\\ffmpeg.exe')
+
+    const fromQuotedDirEnv = await resolveFfmpegBinaryAsync({
+      platform: 'win32',
+      env: { FFMPEG_PATH: '"C:\\Portable\\ffmpeg"' },
+      statFn: async () => ({ isDirectory: () => true }),
+      existsFn: (p) => p === 'C:\\Portable\\ffmpeg\\bin\\ffmpeg.exe',
+    })
+    assert.equal(fromQuotedDirEnv, 'C:\\Portable\\ffmpeg\\bin\\ffmpeg.exe')
+
+    const fromWinGet = await resolveFfmpegBinaryAsync({
+      platform: 'win32',
+      homeDir: 'C:\\Users\\tester',
+      env: { USERPROFILE: 'C:\\Users\\tester', LOCALAPPDATA: 'C:\\Users\\tester\\AppData\\Local' },
+      readdirFn: async () => [],
+      existsFn: (p) => p === 'C:\\Users\\tester\\AppData\\Local\\Microsoft\\WinGet\\Links\\ffmpeg.exe',
+    })
+    assert.equal(fromWinGet, 'C:\\Users\\tester\\AppData\\Local\\Microsoft\\WinGet\\Links\\ffmpeg.exe')
+
+    const syncFromCache = resolveFfmpegBinarySync({
+      platform: 'win32',
+      ffmpegResolver: {
+        getCached: () => ({ ffmpeg: 'C:\\Cached\\ffmpeg.exe', missing: false }),
+      },
+    })
+    assert.equal(syncFromCache, 'C:\\Cached\\ffmpeg.exe')
+
+    const syncFromScoop = resolveFfmpegBinarySync({
+      platform: 'win32',
+      homeDir: 'C:\\Users\\tester',
+      env: { SCOOP: 'D:\\scoop' },
+      existsFn: (p) => p === 'D:\\scoop\\shims\\ffmpeg.exe',
+    })
+    assert.equal(syncFromScoop, 'D:\\scoop\\shims\\ffmpeg.exe')
   })
 })

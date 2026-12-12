@@ -1,7 +1,11 @@
 import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { isAbsolute, join, basename } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
+import { resolveWorkflowFfmpegCandidatesAsync, type FfmpegResolverLike } from '../ffmpegBin.ts';
+
+const execFileAsync = promisify(execFile);
 import type { WorkspaceStore } from '../workspace/WorkspaceStore.ts';
 import { localFileMediaUrl } from '../../shared/localMedia.ts';
 import type { ParsedStoryboardVideoRequest, StoryboardVideoResult } from './schema.ts';
@@ -111,6 +115,7 @@ export async function extractVideoFrame(
   timeSec: number,
   destPath: string,
   videoProcess?: { execute?: (args: Record<string, unknown>) => Promise<any> },
+  ffmpegResolver?: FfmpegResolverLike,
 ): Promise<boolean> {
   // 1. 优先调用 videoProcess 服务
   if (videoProcess && typeof videoProcess.execute === 'function') {
@@ -127,24 +132,31 @@ export async function extractVideoFrame(
       if (existsSync(destPath) && statSync(destPath).size > 500) {
         return true;
       }
-    } catch {}
+    } catch (err) {
+      console.warn('[video-storyboard] videoProcess frame extract fallback:', err instanceof Error ? err.message : String(err));
+    }
   }
 
-  // 2. 宿主直接探测执行 ffmpeg (检查标准 brew/usr 目录)
-  const candidateBins = ['ffmpeg', '/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg'];
+  // 2. 宿主非阻塞探测统一 FFmpeg 解析链路（支持 Settings / 环境变量 / Windows 兜底 / Unix 目录）
+  const candidateBins = await resolveWorkflowFfmpegCandidatesAsync('ffmpeg', { ffmpegResolver });
   for (const bin of candidateBins) {
     try {
-      const res = spawnSync(bin, [
+      await execFileAsync(bin, [
         '-ss', String(Math.max(0, timeSec)),
         '-i', videoPath,
         '-frames:v', '1',
         '-q:v', '2',
         '-y', destPath,
-      ], { timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] });
-      if (res.status === 0 && existsSync(destPath) && statSync(destPath).size > 500) {
+      ], { timeout: 15000, windowsHide: true });
+      if (existsSync(destPath) && statSync(destPath).size > 500) {
         return true;
       }
-    } catch {}
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code;
+      if (code && code !== 'ENOENT') {
+        console.warn('[video-storyboard] ffmpeg frame probe failed:', bin, code);
+      }
+    }
   }
 
   return false;
@@ -408,7 +420,8 @@ export function createVideoStoryboardService(deps: VideoStoryboardServiceDeps) {
       } else {
         // 2. 按照分镜时间区间计算最佳中心截取秒数并抽取真实视频关键帧
         const captureSec = parseTimeRangeSeconds(effectiveTimeRange, i * 3 + 1);
-        const extracted = await extractVideoFrame(absVideoPath, captureSec, fpath, videoProcess);
+        const ffmpegResolver = deps.getSeam?.('ffmpegResolver') as FfmpegResolverLike | undefined;
+        const extracted = await extractVideoFrame(absVideoPath, captureSec, fpath, videoProcess, ffmpegResolver);
         if (extracted && existsSync(fpath) && statSync(fpath).size > 500) {
           shotItem.imageAttachment = {
             assetId: `ast_${randomUUID().slice(0, 8)}`,

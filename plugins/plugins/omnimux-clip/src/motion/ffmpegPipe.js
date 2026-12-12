@@ -4,10 +4,70 @@
  */
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { stat } from 'node:fs/promises'
+import { readdir, stat } from 'node:fs/promises'
 import { cpus, homedir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import path from 'node:path'
 import { ClipDomainError } from '../errors.js'
+
+const { basename } = path
+
+export const FFMPEG_ENV_KEYS = Object.freeze([
+  'OMNIMUX_FFMPEG_PATH',
+  'OMNIMUX_VIDEO_FFMPEG_PATH',
+  'DSH_VIDEO_FFMPEG_PATH',
+  'FFMPEG_PATH',
+])
+const MANAGED_FFMPEG_REL = Object.freeze(['omnimux', 'tools', 'ffmpeg', 'bin'])
+const MAX_WINGET_SCAN_ENTRIES = 64
+
+let defaultFfmpegResolverGetter = null
+
+/**
+ * Register a lazy getter for the Hub `ffmpegResolver` seam (cleared on plugin unload).
+ * @param {(() => any) | null} getter
+ */
+export function setDefaultFfmpegResolverGetter(getter) {
+  defaultFfmpegResolverGetter = typeof getter === 'function' ? getter : null
+}
+
+function pathApiFor(platform = process.platform, sample = '') {
+  if (platform === 'win32' || /^[A-Za-z]:[\\/]/.test(sample) || sample.includes('\\')) {
+    return path.win32
+  }
+  return path.posix
+}
+
+function normalizeConfiguredPath(raw) {
+  if (typeof raw !== 'string') return ''
+  if (/[\0\r\n]/.test(raw) || raw.length > 4096) return ''
+  let value = raw.trim()
+  if (value.length >= 2) {
+    const first = value[0]
+    const last = value[value.length - 1]
+    if ((first === '"' && last === '"') || (first === '\'' && last === '\'')) {
+      value = value.slice(1, -1).trim()
+    }
+  }
+  return value
+}
+
+function readEnvFfmpegPath(env = process.env) {
+  for (const key of FFMPEG_ENV_KEYS) {
+    const val = normalizeConfiguredPath(env?.[key])
+    if (val) return val
+  }
+  return ''
+}
+
+function formatInstallHint(platform = process.platform) {
+  if (platform === 'win32') {
+    return '安装 FFmpeg（如 winget install Gyan.FFmpeg），或在 OmniMux 设置的「FFmpeg 路径」指定本机 ffmpeg.exe'
+  }
+  if (platform === 'darwin') {
+    return '安装 FFmpeg（如 brew install ffmpeg），或在 OmniMux 设置的「FFmpeg 路径」指定本机 ffmpeg'
+  }
+  return '安装 FFmpeg（如 apt install ffmpeg），或在 OmniMux 设置的「FFmpeg 路径」指定本机 ffmpeg'
+}
 
 export const FFMPEG_PROTOCOL_WHITELIST = 'file,pipe'
 const DEFAULT_STOP_GRACE_MS = 1000
@@ -228,32 +288,125 @@ export async function runControlled({
   }
 }
 
-async function resolveCandidateBinaries({ env = process.env, ffmpegPath, platform = process.platform } = {}) {
-  const configured = String(ffmpegPath ?? env?.OMNIMUX_FFMPEG_PATH ?? '').trim()
-  const ext = platform === 'win32' ? '.exe' : ''
-  const pairs = []
+async function expandConfiguredPairs(configured, { platform = process.platform, statFn = stat } = {}) {
+  const api = pathApiFor(platform, configured)
+  const isWin = platform === 'win32' || /\.exe$/i.test(configured) || api === path.win32
+  const ext = isWin ? '.exe' : ''
+  let isDir = false
+  try {
+    isDir = (await statFn(configured)).isDirectory()
+  } catch (err) {
+    if (err?.code && err.code !== 'ENOENT' && err.code !== 'ENOTDIR') {
+      console.warn('[omnimux-clip] stat(ffmpegPath) warning:', err?.code ?? err)
+    }
+    isDir = false
+  }
+  if (isDir) {
+    const binDir = api.join(configured, 'bin')
+    return [
+      [api.join(configured, `ffmpeg${ext}`), api.join(configured, `ffprobe${ext}`)],
+      [api.join(binDir, `ffmpeg${ext}`), api.join(binDir, `ffprobe${ext}`)],
+    ]
+  }
+  const dir = api.dirname(configured)
+  const base = api.basename(configured)
+  const sibling = (name) => (dir && dir !== '.' ? api.join(dir, name) : name)
+  if (/^ffprobe(?:\.exe)?$/i.test(base)) {
+    const pExt = /\.exe$/i.test(base) ? '.exe' : ext
+    return [[sibling(`ffmpeg${pExt}`), configured]]
+  }
+  const probeName = `ffprobe${/\.exe$/i.test(base) ? '.exe' : ext}`
+  const pairs = [[configured, sibling(probeName)]]
+  if (platform === 'win32' && !/\.exe$/i.test(base)) {
+    pairs.push([`${configured}.exe`, sibling('ffprobe.exe')])
+  }
+  return pairs
+}
+
+async function resolveCandidateBinaries({
+  env = process.env,
+  ffmpegPath,
+  platform = process.platform,
+  statFn = stat,
+  readdirFn = readdir,
+} = {}) {
+  const configured = normalizeConfiguredPath(ffmpegPath) || readEnvFfmpegPath(env)
+  const isWin = platform === 'win32'
+  const ext = isWin ? '.exe' : ''
   if (configured) {
-    let isDir = false
-    try {
-      isDir = (await stat(configured)).isDirectory()
-    } catch (err) {
-      if (err?.code !== 'ENOENT') console.warn('[omnimux-clip] stat(OMNIMUX_FFMPEG_PATH) warning:', err?.code ?? err)
-      isDir = false
-    }
-    if (isDir) {
-      pairs.push([join(configured, `ffmpeg${ext}`), join(configured, `ffprobe${ext}`)])
-    } else {
-      const dir = dirname(configured)
-      pairs.push([configured, dir && dir !== '.' ? join(dir, `ffprobe${ext}`) : `ffprobe${ext}`])
-    }
-    return pairs
+    return expandConfiguredPairs(configured, { platform, statFn })
   }
 
+  const homeDir = normalizeConfiguredPath(env?.HOME || env?.USERPROFILE) || homedir()
+  const api = pathApiFor(platform, homeDir)
+  const dshHome = normalizeConfiguredPath(env?.DSH_HOME) || api.join(homeDir, '.dsh')
+  const seen = new Set()
+  const pairs = []
+  const addDir = (dir) => {
+    const trimmed = String(dir ?? '').trim()
+    if (!trimmed) return
+    const key = isWin ? trimmed.toLowerCase() : trimmed
+    if (seen.has(key)) return
+    seen.add(key)
+    pairs.push([api.join(trimmed, `ffmpeg${ext}`), api.join(trimmed, `ffprobe${ext}`)])
+  }
+
+  addDir(api.join(dshHome, ...MANAGED_FFMPEG_REL))
   pairs.push([`ffmpeg${ext}`, `ffprobe${ext}`])
-  if (platform !== 'win32') {
-    const localBin = join(env?.HOME || homedir(), '.local', 'bin')
+
+  if (isWin) {
+    const userProfile = normalizeConfiguredPath(env?.USERPROFILE) || homeDir
+    const localAppData = normalizeConfiguredPath(env?.LOCALAPPDATA) || (userProfile ? api.join(userProfile, 'AppData', 'Local') : '')
+    const programFiles = normalizeConfiguredPath(env?.ProgramFiles || env?.PROGRAMFILES) || 'C:\\Program Files'
+    const programFilesX86 = normalizeConfiguredPath(env?.['ProgramFiles(x86)']) || 'C:\\Program Files (x86)'
+    const programData = normalizeConfiguredPath(env?.ProgramData) || 'C:\\ProgramData'
+    if (localAppData) {
+      addDir(api.join(localAppData, 'Microsoft', 'WinGet', 'Links'))
+      const packagesDir = api.join(localAppData, 'Microsoft', 'WinGet', 'Packages')
+      try {
+        const entries = await readdirFn(packagesDir, { withFileTypes: true })
+        let inspected = 0
+        for (const entry of entries) {
+          if (inspected >= MAX_WINGET_SCAN_ENTRIES) break
+          if (!entry?.isDirectory?.() || !/ffmpeg/i.test(entry.name)) continue
+          inspected += 1
+          const pkgRoot = api.join(packagesDir, entry.name)
+          addDir(api.join(pkgRoot, 'bin'))
+          addDir(pkgRoot)
+          try {
+            let subCount = 0
+            for (const sub of await readdirFn(pkgRoot, { withFileTypes: true })) {
+              if (subCount >= 8) break
+              if (!sub?.isDirectory?.()) continue
+              subCount += 1
+              addDir(api.join(pkgRoot, sub.name, 'bin'))
+            }
+          } catch (err) {
+            if (err?.code && err.code !== 'ENOENT' && err.code !== 'EACCES') {
+              console.warn('[omnimux-clip] WinGet subdir scan warning:', err?.code ?? err)
+            }
+          }
+        }
+      } catch (err) {
+        if (err?.code && err.code !== 'ENOENT' && err.code !== 'EACCES') {
+          console.warn('[omnimux-clip] WinGet Packages scan warning:', err?.code ?? err)
+        }
+      }
+      addDir(api.join(localAppData, 'Programs', 'ffmpeg', 'bin'))
+    }
+    const scoop = normalizeConfiguredPath(env?.SCOOP)
+    if (scoop) addDir(api.join(scoop, 'shims'))
+    if (userProfile) addDir(api.join(userProfile, 'scoop', 'shims'))
+    const choco = normalizeConfiguredPath(env?.ChocolateyInstall)
+    if (choco) addDir(api.join(choco, 'bin'))
+    if (programData) addDir(api.join(programData, 'chocolatey', 'bin'))
+    addDir('C:\\ffmpeg\\bin')
+    addDir(api.join(programFiles, 'ffmpeg', 'bin'))
+    addDir(api.join(programFilesX86, 'ffmpeg', 'bin'))
+  } else {
+    const localBin = api.join(normalizeConfiguredPath(env?.HOME) || homeDir, '.local', 'bin')
     for (const dir of [localBin, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin']) {
-      pairs.push([join(dir, 'ffmpeg'), join(dir, 'ffprobe')])
+      addDir(dir)
     }
   }
   return pairs
@@ -262,19 +415,53 @@ async function resolveCandidateBinaries({ env = process.env, ffmpegPath, platfor
 /**
  * Probe `ffmpeg` + `ffprobe` non-blockingly. Never runs `spawnSync`.
  */
-export async function resolveFfmpegBinAsync({ env = process.env, ffmpegPath, platform = process.platform, runChild, procs, signal } = {}) {
-  const candidates = await resolveCandidateBinaries({ env, ffmpegPath, platform })
+export async function resolveFfmpegBinAsync({
+  env,
+  ffmpegPath,
+  platform = process.platform,
+  ffmpegResolver,
+  runChild,
+  procs,
+  signal,
+  statFn,
+  readdirFn,
+} = {}) {
+  const resolver = ffmpegResolver ?? ((!runChild && env === undefined && ffmpegPath === undefined) ? defaultFfmpegResolverGetter?.() : undefined)
+  if (resolver && typeof resolver.resolveAsync === 'function') {
+    const res = await resolver.resolveAsync({
+      ffmpegPath,
+      platform,
+      ...(env !== undefined ? { env } : {}),
+      ...(runChild ? { runChild } : {}),
+      procs,
+      signal,
+    })
+    return {
+      ffmpeg: res.ffmpeg,
+      ffprobe: res.ffprobe,
+      version: res.version,
+      missing: Boolean(res.missing),
+      installHint: res.installHint ?? formatInstallHint(platform),
+    }
+  }
+  const candidates = await resolveCandidateBinaries({ env: env ?? process.env, ffmpegPath, platform, statFn, readdirFn })
   for (const [ffmpeg, ffprobe] of candidates) {
     if (signal?.aborted) break
     try {
       const v = await runControlled({ cmd: ffmpeg, args: ['-version'], timeoutMs: 8000, signal, procs, runChild })
       await runControlled({ cmd: ffprobe, args: ['-version'], timeoutMs: 8000, signal, procs, runChild })
-      return { ffmpeg, ffprobe, version: parseVersion(v.stdout), missing: false }
+      return { ffmpeg, ffprobe, version: parseVersion(v.stdout), missing: false, installHint: formatInstallHint(platform) }
     } catch (err) {
       if (err?.code === 'motion-canceled') throw err
     }
   }
-  return { ffmpeg: candidates[0]?.[0] ?? 'ffmpeg', ffprobe: candidates[0]?.[1] ?? 'ffprobe', version: null, missing: true }
+  return {
+    ffmpeg: candidates[0]?.[0] ?? `ffmpeg${platform === 'win32' ? '.exe' : ''}`,
+    ffprobe: candidates[0]?.[1] ?? `ffprobe${platform === 'win32' ? '.exe' : ''}`,
+    version: null,
+    missing: true,
+    installHint: formatInstallHint(platform),
+  }
 }
 
 /**
