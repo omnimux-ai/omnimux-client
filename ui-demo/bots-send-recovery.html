@@ -39,7 +39,12 @@
     .failure [data-preview] { white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
     .failure [role=alert] { margin-bottom:6px; min-width:0; overflow:hidden }
     .failure button { white-space:nowrap }
-    .failure[hidden], #old-error[hidden] { display:none }
+    .failure[hidden], #old-error[hidden], .review[hidden], .review .ref[hidden] { display:none }
+    .review { width:min(calc(100% - 32px),912px); min-width:0; margin:10px auto 0; padding:8px 10px; border:1px solid var(--border); border-radius:8px; background:var(--layer) }
+    .review-head { display:flex; align-items:center; flex-wrap:wrap; gap:6px; font-weight:500 }
+    .review .ref { white-space:nowrap }
+    .review p { margin:4px 0 6px; color:var(--secondary); font-size:12px }
+    .review .controls { justify-content:flex-start; flex-wrap:wrap }
     #old-error { width:min(calc(100% - 32px),912px); margin:6px auto 0; color:var(--error); font-size:12px }
     @media(max-width:650px) { .app { grid-template-columns:1fr; grid-template-rows:auto minmax(0,1fr); height:calc(100dvh - 92px) } nav { flex-direction:row; align-items:center; border-right:0; border-bottom:1px solid var(--border); padding:4px 8px } nav span { display:none } }
   </style>
@@ -49,6 +54,7 @@
     <button id="before" aria-pressed="false">修改前</button><button id="after" aria-pressed="true">修改后</button>
     <button id="theme">切换主题</button>
     <label><input type="checkbox" id="lose" checked>丢失下次回执</label>
+    <label><input type="checkbox" id="review-toggle">显示待核验</label>
   </div>
   <div class="app">
     <nav aria-label="群聊">
@@ -58,6 +64,11 @@
     </nav>
     <main>
       <header><h1 id="room-name">宣发讨论群</h1><small>2 位成员</small><small>管理员回复</small></header>
+      <div id="review" class="review" role="group" aria-label="群消息待核验" hidden>
+        <div class="review-head"><small class="ref" hidden>#room-invite:00aabbccddeeff00112233445566778899aabbccddeeff001122334455667788:bot-0123456789abcdef</small><span>视觉编辑</span></div>
+        <p>部分群消息投递待核验。</p>
+        <div class="controls"><button id="verify">核对投递</button><button id="cancel-work">取消工单</button></div>
+      </div>
       <p id="old-error" role="alert" hidden>无法确认消息是否送达。</p>
       <ol id="messages" aria-label="消息"></ol>
       <div class="composer">
@@ -108,6 +119,8 @@
       failure.hidden = !after || room.failed.length === 0
       failure.querySelector('[data-preview]').textContent = room.failed[0]?.text ?? ''
       find('old-error').hidden = after || room.failed.length === 0
+      find('review').hidden = active !== 'launch' || !find('review-toggle').checked
+      find('review').querySelector('.ref').hidden = after
       messages.replaceChildren()
       appendMessage(seed[active], false)
       for (const operation of room.ledger) appendMessage(operation.text, true)
@@ -161,6 +174,10 @@
     send.onclick = submit
     retry.onclick = () => begin(rooms[active].failed[0])
     find('dismiss').onclick = () => { rooms[active].failed.shift(); render() }
+    find('review-toggle').onchange = render
+    function resolveReview() { find('review-toggle').checked = false; render() }
+    find('verify').onclick = resolveReview
+    find('cancel-work').onclick = resolveReview
     render()
   </script>
 </body>

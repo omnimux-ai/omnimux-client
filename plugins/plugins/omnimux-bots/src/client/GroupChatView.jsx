@@ -18,7 +18,7 @@ import {
   pausedWorksForRoom,
   resolveApprovalReason,
 } from './store.js'
-import { pauseReasonLabelKey } from './TaskHeaderBar.jsx'
+import { PausedWorkHeading, pauseReasonLabelKey } from './TaskHeaderBar.jsx'
 
 const EMPTY_SUB = () => () => {}
 
@@ -802,13 +802,12 @@ export function GroupChatView({
         ))}
 
         {roomPaused.map(work => (
-          <div key={work.id} className="omx-pause-card">
-            <div className="omx-task-meta">
-              <Badge size="sm" variant="warning">{`#${work.ref ?? work.id}`}</Badge>
-              <span className="omx-task-name">
-                {[work.fromName ?? botById.get(work.from)?.name ?? work.from, work.toName ?? botById.get(work.to)?.name ?? work.to].filter(Boolean).join(' -> ')}
-              </span>
-            </div>
+          <div key={work.id} className="omx-pause-card" role="group" aria-label={t(pauseReasonLabelKey(work.reason))}>
+            <PausedWorkHeading
+              workRef={work.ref}
+              from={work.fromName ?? botById.get(work.from)?.name}
+              to={work.toName ?? botById.get(work.to)?.name}
+            />
             <p className="omx-task-desc">{t(pauseReasonLabelKey(work.reason))}</p>
             {(work.question || work.goal) && <p className="omx-task-sub">{work.question || work.goal}</p>}
             <div className="omx-task-actions">

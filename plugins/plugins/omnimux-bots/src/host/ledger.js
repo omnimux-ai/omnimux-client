@@ -140,6 +140,7 @@ export function createLedgerService({
   maxBooks = LEDGER_MAX_BOOKS,
   maxBytes = LEDGER_MAX_BYTES,
   warn = () => {},
+  openAppendFile = openFile,
 } = {}) {
   const dir = ledgerDir ?? join(dshHome, 'omnimux', 'bots', 'ledger')
   const managedRoot = resolve(ledgerDir ? dirname(dir) : dshHome)
@@ -503,7 +504,7 @@ export function createLedgerService({
       if (beforeOpen !== undefined && (!beforeOpen.isFile() || beforeOpen.nlink !== 1)) {
         throw ledgerError('unavailable', 'The ledger path is not a managed regular file.')
       }
-      const file = await openFile(path, constants.O_RDWR | constants.O_CREAT | constants.O_APPEND | noFollowFlags, 0o600)
+      const file = await openAppendFile(path, constants.O_RDWR | constants.O_CREAT | constants.O_APPEND | noFollowFlags, 0o600)
       try {
         const stat = await file.stat()
         const current = await lstat(path)

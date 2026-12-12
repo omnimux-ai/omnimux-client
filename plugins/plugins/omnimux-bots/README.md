@@ -22,6 +22,17 @@ DS Bot v0.4.3 的 [线程源码](src/vendor/threads.js) 负责 `foreground:<botI
 
 从任务栏继续发送时，同一标签页重试同一份追问沿用请求 ID。HTTP 调用方也可传入 `requestId`，以原任务、正文及投递方式重试。回执中断时，Host 从原 Session 核对已保存的消息。无法确认时返回 `unknown-delivery`。结束与停止同时发生时，已提交的终态用于任务快照和协调工作结果。
 
+## 群聊发送与恢复
+
+- 原生群聊以原 Session 和原生消息标识识别一次发送，支持正文和原生附件。发送失败时可在原群选择「重试发送」。Host 按 `POST /omnimux/bots/groups/:id/relay-retry` 中的 `id` 核对原始输入并沿用原标识。已有群账本回执时，只补缺失的原生会话记录。原会话已轮换、或输入和回执均无法核实时，重试不会改投到其他会话。
+- HTTP 发送通过 `POST /omnimux/bots/groups/:id/post` 接收 `text`、`to`、`intent` 和可选 `requestId`。Agent 工具 `omnimux_bot_group_post` 使用可选 `request_id`。相同身份下用同一 ID 重试，已入账时返回原消息序号和 `replay: true`。同一 ID 改动内容会返回 `conflict`，主动再发相同文字时使用新的 ID。
+- Host 先持久化群消息，再发布群聊更新并发起成员投递。群账本和群状态序号不一致时会对账，避免覆盖历史行。发送回执确认群消息已保存，成员执行结果由各自投递和工单状态反映。
+- 冷启动保留有效的依赖等待。对于尝试过的群投递，Host 依据原 Session 及原投递标识核对。可证实完成的投递补回结果，已入队或运行中的投递续接原会话。只有新格式记录中尚未尝试的群投递意图会自动重试。旧记录缺少投递依据时保留历史，含潜在工具副作用或结果不明时转为待核验。群聊中的「核对投递」只检查原会话证据，仍无法确认时继续保留待核验状态。
+
+## 委派答复与结果
+
+`omnimux_bot_answer_work` 先保存反问答复，再按实际状态说明工单是否正在执行、排队、待核验、失败或仍在等待。调度器根据原会话与投递记录继续处理新答复，并清除已经失效的等待关系。普通委派的父任务可以先接收已完成的子任务结果，同时保留暂停子任务的等待关系。群工单继续等待全部有效依赖，独立后台任务继续在各自的 DSH 会话中执行。
+
 ## 本地 CLI 智能体与 MCP 审批桥
 
 `omnimux-bots` 支持以本地 CLI（Claude Code、Codex CLI、22 个内置 ACP CLI 及自定义 `local-acp-<id>`）和隔离 Profile 运行 Bot。插件启动零子进程探测，运行期以 `cleanEnv()` 剥离宿主密钥与 `OMNIMUX_*`/`DSH_*` 环境变量，经回环 Streamable HTTP/stdio MCP（服务名 `omnimux_bots`）复用 `omnimux_bot_*` 工具并通过第 28 号工具 `omnimux_bot_approve_cli_action` 桥接权限审批；用户可经团队设置面板或插件详情页管理本地 CLI 与隔离 Profile。

@@ -6,6 +6,8 @@ import test from 'node:test'
 import { BOTS_SOURCE_KIND } from './delivery.js'
 import { CLEAN_DUTY_DRAFT } from './group-goals.js'
 import { createBotRuntime } from './index.js'
+import { digest } from './room-posts.js'
+import { readRelayContext } from './room-relay.js'
 
 function makeHarness(t, opts = {}) {
   const rootDir = mkdtempSync(join(tmpdir(), 'omx-groups-test-'))
@@ -1994,7 +1996,7 @@ function completedEvidence(prompt, text = 'recovered result') {
 test('cold group recovers a completed turn exactly once, even if the reply was durable before settlement', async t => {
   for (const logged of [false, true]) {
     const { agent, h, prompt, db, runtime, book, reopen, workId } = await coldGroup(t)
-    agent.session.events.push(...completedEvidence(prompt))
+    for (const event of completedEvidence(prompt)) agent.session.events.push(event)
     if (logged) {
       const settle = db.settleWork
       db.settleWork = () => { throw new Error('crash before settlement') }
@@ -2030,7 +2032,7 @@ test('cold group preserves a required child wait and synthesizes its answer with
 
 test('cold group keeps unverified delivery paused until a matching turn can be read', async t => {
   const { agent, h, workId, prompt, reopen, book } = await coldGroup(t)
-  agent.session.events.push(...completedEvidence({ source: { idempotencyKey: 'other' } }, 'unrelated'))
+  for (const event of completedEvidence({ source: { idempotencyKey: 'other' } }, 'unrelated')) agent.session.events.push(event)
   const next = await reopen()
   const verify = () => next.handleHttpRequest({ method: 'POST', subpath: 'works/' + workId + '/resume', body: { resumeChain: false } })
   const work = () => next.scheduler.coordDb.getWork(workId)
@@ -2038,7 +2040,7 @@ test('cold group keeps unverified delivery paused until a matching turn can be r
   assert.equal(work().pauseReason, 'room_delivery_unknown')
   await assert.rejects(verify(), { code: 'unknown-delivery' })
   assert.equal(work().status, 'needs_verification')
-  agent.session.events.push(...completedEvidence(prompt))
+  for (const event of completedEvidence(prompt)) agent.session.events.push(event)
   await verify()
   assert.equal(work().status, 'done')
   assert.equal(next.ledger.records(book).at(-1).text, 'recovered result')
@@ -2177,7 +2179,6 @@ test('group redelivery keeps a late reply after a flush error out of the next in
 
 test('cold group keeps ordered recipients, restores verified native media and never routes by derived text', async t => {
   const { runtime, h, book, room, lead, peer } = await deliveryRoom(t)
-  const { digest } = await import('./room-posts.js')
   const relay = await runtime.groups.ensureRoomSession(room.id)
   const sid = relay.sessionId
   const media = { type: 'image', name: 'demo.png', attachment: { id: 'image-1' } }
@@ -2189,7 +2190,6 @@ test('cold group keeps ordered recipients, restores verified native media and ne
   h.ctx.sessionQuery.observeSession = async id => ({ ...await observe(id), source: 'live' })
   const obs = await h.ctx.sessionQuery.observeSession(sid)
   assert.ok(obs.events.some(e => e.data?.id === 'native-1'))
-  const { readRelayContext } = await import('./room-relay.js')
   assert.deepEqual(await readRelayContext(h.ctx, sid, ['native-1']), { contentParts: [media], extraContextTexts: [] })
   const to = [peer.botId, lead.botId].sort().reverse()
   await runtime.ledger.appendDurable(book, {
@@ -2218,7 +2218,7 @@ test('cold group drains a parent woken by a child completed later in startup ord
   db.createCall({ parentWorkId: parent.workId, childWorkId: child.workId, callerBotId: lead.botId, calleeBotId: peer.botId })
   db.recordDirectDeliveryAttempt({ workId: child.workId, sessionId: child.sessionId, idempotencyKey: 'child-turn' })
   db.parkWaiting(parent.workId)
-  h.agents.get(child.sessionId).session.events.push(...completedEvidence({ source: { idempotencyKey: 'child-turn' } }, 'child answer'))
+  for (const event of completedEvidence({ source: { idempotencyKey: 'child-turn' } }, 'child answer')) h.agents.get(child.sessionId).session.events.push(event)
   await runtime.close()
   const next = await createBotRuntime(h.ctx)
   t.after(() => next.close())

@@ -21,7 +21,7 @@ import {
   pausedWorksForBot, resolveApprovalReason, worksForBot,
 } from './store.js'
 import {
-  originLabelKey, pauseReasonLabelKey, taskStatusBadgeVariant,
+  originLabelKey, PausedWorkHeading, pauseReasonLabelKey, taskStatusBadgeVariant,
   taskStatusLabelKey, workStatusLabelKey,
 } from './TaskHeaderBar.jsx'
 import { PART_ICON, SessionRow, taskStatus } from './tree.jsx'
@@ -498,13 +498,12 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
       {botPaused.length > 0 && <div className="omx-bot-card">
         <span className="omx-task-section-title">{t('pausedWorks')}</span>
         {botPaused.map(work => (
-          <div key={work.id} className="omx-pause-card">
-            <div className="omx-task-meta">
-              <Badge size="sm" variant="warning">{`#${work.ref ?? work.id}`}</Badge>
-              <span className="omx-task-name">
-                {[work.fromName ?? botNameById.get(work.from) ?? work.from, work.toName ?? botNameById.get(work.to) ?? work.to].filter(Boolean).join(' -> ')}
-              </span>
-            </div>
+          <div key={work.id} className="omx-pause-card" role="group" aria-label={t(pauseReasonLabelKey(work.reason))}>
+            <PausedWorkHeading
+              workRef={work.ref}
+              from={work.fromName ?? botNameById.get(work.from)}
+              to={work.toName ?? botNameById.get(work.to)}
+            />
             <p className="omx-task-desc">{t(pauseReasonLabelKey(work.reason))}</p>
             {(work.question || work.goal) && <p className="omx-task-sub">{work.question || work.goal}</p>}
             <div className="omx-task-actions">
@@ -541,7 +540,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
         {botWorks.map(work => (
           <div key={work.workId} className="omx-work-card">
             <div className="omx-task-meta">
-              <Badge size="sm" variant="neutral">{`#${work.ref ?? work.workId}`}</Badge>
+              {work.ref && <Badge size="sm" variant="neutral">{`#${work.ref}`}</Badge>}
               <span className="omx-task-name">
                 {[botNameById.get(work.fromBotId) ?? work.fromBotId, botNameById.get(work.toBotId) ?? work.toBotId].filter(Boolean).join(' -> ')}
               </span>

@@ -7,7 +7,7 @@ import { BOTS_SOURCE_KIND } from './delivery.js'
 import { createHandoffsService } from './handoffs.js'
 import { createScheduler } from './scheduler.js'
 
-function createHandoffsFixture(root) {
+function createHandoffsFixture(root, { promptError } = {}) {
   const dshHome = join(root, 'dsh')
   const teamDir = join(root, 'team')
   mkdirSync(dshHome, { recursive: true })
@@ -71,6 +71,7 @@ function createHandoffsFixture(root) {
     sessionController: {
       async resolveAgent(id) { return { agent: agents.get(id) } },
       async prompt(input) {
+        if (promptError?.(input)) throw Object.assign(new Error('Could not send'), { code: 'session/not-found' })
         prompts.push(input)
         const s = sessions.get(input.sessionId)
         s?.events.push({ seq: s.events.length, type: 'agent/inbox/inserted', data: { target: 'next-turn', inserted: [{ id: input.requestId, content: input.content, source: input.source }] } })
@@ -407,4 +408,25 @@ test('D1 silent note prepended before waking reply still enforces follow_up_to e
   const qaWork = db.listWorks({ botId: 'bot-qa' }).find(w => w.title === 'Check manual task artifact')
   const qaCall = db.listCalls({ childWorkId: qaWork.workId, limit: 1 })[0]
   assert.equal(qaCall.returnAddress, 'task:manual-t-1')
+})
+
+
+test('answer_work records the answer once and reports when scheduling cannot resume', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-ho-answer-failed-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const h = createHandoffsFixture(root, { promptError: input => input.sessionId === 'sess-dev' })
+  t.after(() => h.cleanup())
+  const db = h.scheduler.coordDb
+  const parent = db.ensureForegroundWork({ botId: 'bot-main', sessionId: 'sess-main' }).work
+  const worker = db.createWork({ botId: 'bot-dev', sessionId: 'sess-dev', kind: 'task', status: 'waiting' }).work
+  db.createCall({ parentWorkId: parent.workId, childWorkId: worker.workId, callerBotId: 'bot-main', calleeBotId: 'bot-dev' })
+  db.askBack({ askerWorkId: worker.workId, targetWorkId: parent.workId, bodyPreview: 'What version?' })
+
+  const answer = h.tools.get('omnimux_bot_answer_work').def
+  const receipt = await answer.execute({ work_id: worker.workId, answer: 'Version 2' }, { agent: h.agents.get('sess-main') })
+  assert.match(receipt, /answer (?:was )?saved/i)
+  assert.match(receipt, /failed/i)
+  assert.doesNotMatch(receipt, /will resume/i)
+  assert.equal(db.getWork(worker.workId).status, 'failed')
+  assert.equal(db.listInbox(worker.workId).filter(row => row.kind === 'answer').length, 1)
 })

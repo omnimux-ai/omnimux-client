@@ -2,11 +2,12 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { BOTS_SOURCE_KIND, createBotUserMessage, queryDeliveryStatus } from './delivery.js'
 import { acquireHostLock, canonicalDir, createScheduler } from './scheduler.js'
 
-function createSchedulerHarness(root, { bots = {} } = {}) {
+function createSchedulerHarness(root, { bots = {}, beforeObserve } = {}) {
   const dshHome = join(root, 'dsh')
   mkdirSync(dshHome, { recursive: true })
   const handlers = new Map()
@@ -46,8 +47,10 @@ function createSchedulerHarness(root, { bots = {} } = {}) {
       async observeSession(id) {
         const s = sessions.get(id) ?? persisted.get(id)
         if (!s) throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
+        const copy = structuredClone(s)
+        await beforeObserve?.(id)
         return {
-          ...structuredClone(s),
+          ...copy,
           source: sessions.has(id) ? 'live' : 'prepared',
           inheritedEventCount: 0,
           [Symbol.dispose]() {},
@@ -642,4 +645,296 @@ test('agent/status idle transition dispatches queued ready work deferred during 
   assert.equal(h.prompts.length, 1)
   assert.equal(h.prompts[0].sessionId, 'sess-a')
   assert.match(h.prompts[0].content[0].text, /Need decision/u)
+})
+
+
+test('a new turn ignores the previous turn’s fallback yield marker', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-sched-yield-recovery-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const h = createSchedulerHarness(root)
+  t.after(() => h.cleanup())
+  const session = { id: 'task-session' }
+  const agent = { id: session.id, session }
+  const messages = [{ id: 'answer', source: { kind: 'user' }, content: [{ type: 'text', text: 'Version 2' }] }]
+
+  h.emitSessionEvent(session, { type: 'turn/start', data: { turn: 1 } })
+  h.scheduler.yieldToolTurn({ agent, concludeTurn() {} }, 'waiting_ask_back')
+  assert.deepEqual(await h.runPreStep(agent, 2, messages), { kind: 'enter', messages: [] })
+  h.emitSessionEvent(session, { type: 'turn/start', data: { turn: 2 } })
+  assert.deepEqual(await h.runPreStep(agent, 2, messages), { kind: 'enter', messages })
+})
+
+test('scheduler releases orphan waits only when the target is gone or conclusively terminal', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-sched-orphan-wait-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const h = createSchedulerHarness(root)
+  t.after(() => h.cleanup())
+  const db = h.scheduler.coordDb
+  const parent = db.createWork({ botId: 'parent', kind: 'task', sessionId: 'parent-session' }).work
+  const child = db.createWork({ botId: 'child', kind: 'task' }).work
+  const activeQuestion = db.createWork({ botId: 'reviewer', kind: 'task' }).work
+  const callId = 'completed-review'
+  db.createCall({ callId, parentWorkId: parent.workId, childWorkId: child.workId, callerBotId: 'parent', calleeBotId: 'child' })
+  const ask = db.addWait({ workId: parent.workId, kind: 'ask', targetId: 'pending-review', targetWorkId: activeQuestion.workId })
+  db.receiveMessage({ workId: parent.workId, kind: 'request', bodyPreview: 'Begin review' })
+  const claim = db.claimReady({ workId: parent.workId })
+  db.yieldWork({ workId: parent.workId, claimToken: claim.claimToken, ackThroughSeq: claim.claimedInboxSeq })
+
+  // Persist a terminal call with the original result recorded but with a stale wait.
+  // Leave its child work active, which the existing waiting view otherwise counts as live.
+  const raw = new DatabaseSync(db.path)
+  try {
+    raw.prepare("UPDATE calls SET status = 'done', delivery_status = 'delivered', result_summary = 'Review passed' WHERE call_id = ?").run(callId)
+  } finally {
+    raw.close()
+  }
+  db.receiveMessage({ workId: parent.workId, callId, kind: 'result', dedupKey: `call:${callId}:result`, bodyPreview: 'Review passed', wake: false })
+
+  await h.scheduler.adoptLiveWork()
+  assert.deepEqual(db.listWaits({ workId: parent.workId, status: 'open' }).map(w => w.waitId), [ask.wait.waitId])
+  assert.equal(h.prompts.length, 0)
+  db.resolveWait({
+    waitId: ask.wait.waitId,
+    inboxMessage: { kind: 'answer', bodyPreview: 'Continue' },
+  })
+  await h.scheduler.kickScheduler()
+  assert.equal(h.prompts.length, 1)
+  assert.match(h.prompts[0].content[0].text, /Review passed/)
+  assert.match(h.prompts[0].content[0].text, /Continue/)
+  await h.scheduler.kickScheduler()
+  assert.equal(h.prompts.length, 1)
+})
+
+test('runtime reconciliation checks the original delivery before resuming unread answers', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-sched-detached-delivery-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const bots = { botA: { id: 'botA', sessionId: 'new-session' } }
+  const h = createSchedulerHarness(root, { bots })
+  t.after(() => h.cleanup())
+  const db = h.scheduler.coordDb
+  const worker = db.createWork({ botId: 'botA', kind: 'task', logicalAddress: 'foreground:botA', sessionId: 'old-session' }).work
+  db.receiveMessage({ workId: worker.workId, kind: 'note', bodyPreview: 'Unrelated silent note' })
+  db.receiveMessage({ workId: worker.workId, kind: 'request', bodyPreview: 'Original request' })
+  const claim = db.claimReady({ workId: worker.workId })
+  const { deliveryKey } = db.beginDeliveryAttempt({ workId: worker.workId, claimToken: claim.claimToken, throughSeq: claim.claimedInboxSeq })
+  db.receiveMessage({ workId: worker.workId, kind: 'answer', bodyPreview: 'New answer', wake: false })
+  const message = { id: 'original-message', content: [{ type: 'text', text: 'Original request' }], source: { idempotencyKey: deliveryKey } }
+  const events = [{ seq: 1, type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, removedCount: 0, inserted: [message] } }]
+  h.persisted.set('old-session', { id: 'old-session', header: { id: 'old-session' }, events })
+
+  // Hold while the old session still owns the accepted message.
+  await h.scheduler.kickScheduler({ workId: worker.workId })
+  assert.equal(h.prompts.length, 0)
+  assert.equal(db.getWork(worker.workId).activeDeliveryKey, deliveryKey)
+
+  events.push(
+    { seq: 2, type: 'turn/start', data: { turn: 1 } },
+    { seq: 3, type: 'user/message', data: message },
+    { seq: 4, type: 'turn/end', data: { turn: 1, reason: { kind: 'yielded' } } },
+  )
+  await h.scheduler.kickScheduler({ workId: worker.workId })
+  assert.equal(h.prompts.length, 1)
+  assert.match(h.prompts[0].content[0].text, /New answer/)
+  assert.doesNotMatch(h.prompts[0].content[0].text, /Original request/)
+  assert.deepEqual(db.listInbox(worker.workId, { unreadOnly: true }).map(m => m.bodyPreview), ['Unrelated silent note', 'New answer'])
+})
+
+test('runtime resumes a detached answer only after live inbox activity has drained', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-sched-detached-answer-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const h = createSchedulerHarness(root)
+  t.after(() => h.cleanup())
+  const db = h.scheduler.coordDb
+  const caller = db.createWork({ botId: 'caller', kind: 'task' }).work
+  const worker = db.createWork({ botId: 'worker', kind: 'task', status: 'running', sessionId: 'worker-session' }).work
+  const { wait } = db.askBack({ askerWorkId: worker.workId, targetWorkId: caller.workId, bodyPreview: 'Which version?' })
+  db.resolveWait({ waitId: wait.waitId, inboxMessage: { kind: 'answer', bodyPreview: 'Use Version 2' } })
+  const session = { id: worker.sessionId, events: [] }
+  const inbox = { nextTurn: [{ id: 'existing-message' }], nextStep: [] }
+  h.agents.set(worker.sessionId, { id: worker.sessionId, session, status: 'idle', inbox })
+
+  await h.scheduler.kickScheduler({ workId: worker.workId })
+  assert.equal(db.getWork(worker.workId).status, 'running')
+  assert.equal(h.prompts.length, 0)
+  inbox.nextTurn.length = 0
+  await h.scheduler.kickScheduler({ workId: worker.workId })
+  assert.equal(h.prompts.length, 1)
+  assert.match(h.prompts[0].content[0].text, /Use Version 2/)
+  await h.scheduler.kickScheduler({ workId: worker.workId })
+  assert.equal(h.prompts.length, 1)
+})
+
+test('startup holds a delivery whose original session has disappeared even if the logical address is open', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-sched-missing-delivery-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const bots = { botA: { id: 'botA', sessionId: 'current-session' } }
+  const h = createSchedulerHarness(root, { bots })
+  t.after(() => h.cleanup())
+  const db = h.scheduler.coordDb
+  const worker = db.createWork({ botId: 'botA', kind: 'task', logicalAddress: 'foreground:botA', sessionId: 'removed-session' }).work
+  db.receiveMessage({ workId: worker.workId, kind: 'request', bodyPreview: 'Previously submitted work' })
+  const claim = db.claimReady({ workId: worker.workId })
+  const { deliveryKey } = db.beginDeliveryAttempt({ workId: worker.workId, claimToken: claim.claimToken, throughSeq: claim.claimedInboxSeq })
+  h.persisted.set('current-session', { id: 'current-session', events: [] })
+
+  await h.scheduler.adoptLiveWork()
+  assert.equal(h.prompts.length, 0)
+  const held = db.getWork(worker.workId)
+  assert.equal(held.status, 'needs_verification')
+  assert.equal(held.activeDeliveryKey, deliveryKey)
+  assert.equal(held.sessionId, 'removed-session')
+})
+
+test('interrupted tool recovery acknowledges the old input before manual continuation', async t => {
+  for (const mode of ['startup', 'scheduler']) {
+    for (const keyed of [false, true]) {
+      await t.test(`${mode} with ${keyed ? 'exact keys' : 'a batch watermark'}`, async t => {
+        const root = mkdtempSync(join(tmpdir(), 'omx-tool-recovery-'))
+        t.after(() => rmSync(root, { recursive: true, force: true }))
+        const h = createSchedulerHarness(root)
+        t.after(() => h.cleanup())
+
+        const db = h.scheduler.coordDb
+        const work = db.createWork({ botId: 'worker', kind: 'task', sessionId: 'tool-session' }).work
+        const key = 'interrupted-delivery'
+        const note = db.receiveMessage({ workId: work.workId, kind: 'note', bodyPreview: 'Unread note',
+          ...(keyed ? { dshIdempotencyKey: key } : {}) }).message
+        const old = db.receiveMessage({ workId: work.workId, kind: 'request', bodyPreview: 'Already accepted',
+          ...(keyed ? { dshIdempotencyKey: key } : {}) }).message
+        const claim = db.claimReady({ workId: work.workId })
+        db.beginDeliveryAttempt({ workId: work.workId, claimToken: claim.claimToken, throughSeq: claim.claimedInboxSeq, idempotencyKey: key })
+        const answer = db.receiveMessage({ workId: work.workId, kind: 'answer', bodyPreview: 'New answer', wake: false }).message
+
+        h.persisted.set(work.sessionId, {
+          id: work.sessionId,
+          events: [
+            { seq: 1, type: 'turn/start', data: { turn: 1 } },
+            { seq: 2, type: 'user/message', data: { source: { kind: BOTS_SOURCE_KIND, idempotencyKey: key } } },
+            { seq: 3, type: 'tool/call', data: { callId: 'tool-1', name: 'write_file' } },
+          ],
+        })
+
+        if (mode === 'startup') await h.scheduler.adoptLiveWork()
+        else await h.scheduler.kickScheduler({ workId: work.workId })
+
+        const paused = db.getWork(work.workId)
+        assert.equal(paused.status, 'needs_verification')
+        assert.deepEqual(paused.pauseDetail.interruptedTools, ['write_file'])
+        assert.equal(h.prompts.length, 0)
+        assert.deepEqual(db.listInbox(work.workId, { unreadOnly: true }).map(row => row.seq), [note.seq, answer.seq])
+        assert.notEqual(db.listInbox(work.workId).find(row => row.seq === old.seq).readAt, null)
+
+        assert.equal(db.resumeWork(work.workId, { resumeChain: false }).resumed, true)
+        await h.scheduler.kickScheduler({ workId: work.workId })
+        assert.equal(h.prompts.length, 1)
+        assert.match(h.prompts[0].content[0].text, /New answer/)
+        assert.doesNotMatch(h.prompts[0].content[0].text, /Already accepted|Unread note/)
+        assert.equal(db.listInbox(work.workId, { unreadOnly: true })[0].seq, note.seq)
+      })
+    }
+  }
+})
+
+test('a targeted reconciliation dispatches the waiting parent when the final sibling is held', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-sched-held-sibling-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const h = createSchedulerHarness(root)
+  t.after(() => h.cleanup())
+  const db = h.scheduler.coordDb
+  const parent = db.createWork({ botId: 'parent', kind: 'task', sessionId: 'parent-session' }).work
+  const first = db.createWork({ botId: 'done-worker', kind: 'task' }).work
+  const second = db.createWork({ botId: 'held-worker', kind: 'task', sessionId: 'missing-session' }).work
+  db.receiveMessage({ workId: parent.workId, kind: 'request', bodyPreview: 'Combine outputs' })
+  const initial = db.claimReady({ workId: parent.workId })
+  for (const child of [first, second]) {
+    db.createCall({ parentWorkId: parent.workId, childWorkId: child.workId, callerBotId: parent.botId, calleeBotId: child.botId })
+  }
+  db.yieldWork({ workId: parent.workId, claimToken: initial.claimToken, ackThroughSeq: initial.claimedInboxSeq })
+  db.settleWork({ workId: first.workId, outcome: 'done', force: true, summary: 'First output' })
+  assert.equal(db.getWork(parent.workId).status, 'waiting')
+
+  db.receiveMessage({ workId: second.workId, kind: 'request', bodyPreview: 'Other request' })
+  const claim = db.claimReady({ workId: second.workId })
+  db.beginDeliveryAttempt({ workId: second.workId, claimToken: claim.claimToken, throughSeq: claim.claimedInboxSeq })
+  db.receiveMessage({ workId: second.workId, kind: 'answer', bodyPreview: 'New answer', wake: false })
+  await h.scheduler.kickScheduler({ workId: second.workId })
+
+  assert.equal(db.getWork(second.workId).status, 'needs_verification')
+  assert.equal(h.prompts.length, 1)
+  assert.equal(h.prompts[0].sessionId, 'parent-session')
+  assert.match(h.prompts[0].content[0].text, /First output/)
+  assert.equal(db.listWaits({ workId: parent.workId, status: 'open' }).length, 1)
+  await h.scheduler.kickScheduler({ workId: second.workId })
+  assert.equal(h.prompts.length, 1)
+})
+
+test('startup ignores a stale receipt after the live scheduler dispatches a newer answer', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-sched-stale-receipt-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  let reads = 0
+  const h = createSchedulerHarness(root, {
+    async beforeObserve() {
+      if (++reads === 1) {
+        entered.resolve()
+        await release.promise
+      }
+    },
+  })
+  t.after(() => { release.resolve(); h.cleanup() })
+  const db = h.scheduler.coordDb
+  const work = db.createWork({ botId: 'worker', kind: 'task', sessionId: 'worker-session' }).work
+  db.receiveMessage({ workId: work.workId, kind: 'request', bodyPreview: 'Old input' })
+  const claim = db.claimReady({ workId: work.workId })
+  const { deliveryKey } = db.beginDeliveryAttempt({ workId: work.workId, claimToken: claim.claimToken, throughSeq: claim.claimedInboxSeq })
+  const answer = db.receiveMessage({ workId: work.workId, kind: 'answer', bodyPreview: 'New answer', wake: false }).message
+  h.persisted.set(work.sessionId, {
+    id: work.sessionId,
+    events: [
+      { seq: 1, type: 'turn/start', data: { turn: 1 } },
+      { seq: 2, type: 'user/message', data: { source: { kind: BOTS_SOURCE_KIND, idempotencyKey: deliveryKey } } },
+      { seq: 3, type: 'turn/end', data: { turn: 1, reason: { kind: 'yielded' } } },
+    ],
+  })
+
+  const startup = h.scheduler.adoptLiveWork()
+  await entered.promise
+  try {
+    await h.scheduler.kickScheduler({ workId: work.workId })
+    assert.equal(h.prompts.length, 1)
+    const sent = db.getWork(work.workId)
+    assert.notEqual(sent.activeDeliveryKey, deliveryKey)
+    release.resolve()
+    await startup
+    assert.equal(db.getWork(work.workId).activeDeliveryKey, sent.activeDeliveryKey)
+    assert.deepEqual(db.listInbox(work.workId, { unreadOnly: true }).map(row => row.seq), [answer.seq])
+    assert.equal(h.prompts.length, 1)
+  } finally {
+    release.resolve()
+    await startup
+  }
+})
+
+test('scheduler can retry after the initial orphan wait scan throws a temporary SQLite error', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-sched-scan-error-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const h = createSchedulerHarness(root)
+  t.after(() => h.cleanup())
+  const db = h.scheduler.coordDb
+  const work = db.createWork({ botId: 'worker', kind: 'task', sessionId: 'worker-session' }).work
+  db.receiveMessage({ workId: work.workId, kind: 'request', bodyPreview: 'First request' })
+
+  const scan = db.reconcileOrphanWaits
+  db.reconcileOrphanWaits = () => { throw Object.assign(new Error('Test busy database'), { code: 'SQLITE_BUSY' }) }
+  try {
+    await assert.rejects(h.scheduler.kickScheduler({ workId: work.workId }), { code: 'SQLITE_BUSY' })
+    assert.equal(h.prompts.length, 0)
+  } finally {
+    db.reconcileOrphanWaits = scan
+  }
+
+  await h.scheduler.kickScheduler({ workId: work.workId })
+  assert.equal(h.prompts.length, 1)
+  assert.match(h.prompts[0].content[0].text, /First request/)
 })

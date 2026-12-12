@@ -221,28 +221,43 @@ async function assertIconSpriteHealthy(page: Page, scopeSelector: string): Promi
     const sprite = document.querySelector('svg[data-dsh-icon-sprite]')
     if (!sprite) return { ok: false, reason: 'missing svg[data-dsh-icon-sprite]', checked: 0 }
     const symbolIds = new Set(Array.from(sprite.querySelectorAll('symbol[id]')).map(el => el.id))
-    const containers = Array.from(document.querySelectorAll(selector))
+    const svgs = new Set(Array.from(document.querySelectorAll(selector)).flatMap(root => Array.from(root.querySelectorAll('svg'))))
     const broken: string[] = []
     let checked = 0
-    for (const root of containers) {
-      const svgs = Array.from(root.querySelectorAll('svg'))
-      for (const svg of svgs) {
-        const useEl = svg.querySelector('use')
-        if (!useEl) continue
-        checked += 1
-        const href = useEl.getAttribute('href') || useEl.getAttribute('xlink:href') || ''
-        const id = href.startsWith('#') ? href.slice(1) : href
-        if (!id || !symbolIds.has(id)) {
-          broken.push(`missing-symbol:${href}`)
-          continue
-        }
-        const rect = svg.getBoundingClientRect()
-        if (rect.width <= 0 || rect.height <= 0) {
-          broken.push(`zero-box:${href}:${String(rect.width)}x${String(rect.height)}`)
-        }
+    let visible = 0
+    let cssHidden = 0
+    for (const svg of svgs) {
+      const useEl = svg.querySelector('use')
+      if (!useEl) continue
+      checked += 1
+      const href = useEl.getAttribute('href') || useEl.getAttribute('xlink:href') || ''
+      const id = href.startsWith('#') ? href.slice(1) : href
+      if (!id || !symbolIds.has(id)) {
+        broken.push('missing-symbol:' + href)
+        continue
+      }
+      // Native composer controls can stay mounted through compact layout.
+      // Their symbol references still matter, even when CSS hides the node.
+      let hidden = false
+      for (let node: Element | null = svg; node; node = node.parentElement) {
+        if (getComputedStyle(node).display !== 'none') continue
+        hidden = true
+        break
+      }
+      if (hidden) {
+        cssHidden += 1
+        continue
+      }
+      const rect = svg.getBoundingClientRect()
+      if (rect.width <= 0 || rect.height <= 0) {
+        const button = svg.closest('button')
+        const label = button?.getAttribute('aria-label') || button?.textContent?.trim().slice(0, 80)
+        broken.push(['zero-box', href, label, String(rect.width) + 'x' + String(rect.height)].join(':'))
+      } else if (getComputedStyle(svg).visibility === 'visible') {
+        visible += 1
       }
     }
-    return { ok: broken.length === 0 && checked > 0, broken, checked }
+    return { ok: broken.length === 0 && visible > 0, broken, checked, visible, cssHidden }
   }, scopeSelector)
   assert.equal(report.ok, true, `ICON_SYMBOLS sprite health check failed for "${scopeSelector}": ${JSON.stringify(report)}`)
   return report.checked
@@ -281,6 +296,9 @@ export async function runBotsM3ParityFlow(
   const outsideRoomAllowFile = join(outsideDir, 'room-allow.md')
   const groupName = '内容制作群'
   const tempGroupName = '临时测试群'
+  const interruptedPost = 'M3_SIGKILL_ACTIVE_HOLD'
+  const isInterruptedPostRequest = (req: RecordedChatRequest) =>
+    isGroupMemberReq(req) && groupTriggerText(req).includes(interruptedPost)
 
   // Register deterministic ScriptedGateway rules upfront.
   // Specific rules first; group [PASS] fallback LAST.
@@ -614,7 +632,7 @@ export async function runBotsM3ParityFlow(
   })
   gateway.addChatRule({
     id: 'm3-sigkill-active-hold',
-    match: req => isGroupMemberReq(req, '策划编辑') && groupTriggerText(req).includes('M3_SIGKILL_ACTIVE_HOLD'),
+    match: req => isGroupMemberReq(req, '策划编辑') && groupTriggerText(req).includes(interruptedPost),
     chunks: ['M3_SIGKILL_PART1 ', 'M3_SIGKILL_UNREACHED'],
     holdKey: 'm3SigkillHold',
     finishReason: 'stop',
@@ -911,7 +929,8 @@ export async function runBotsM3ParityFlow(
 
   // Verify working chip & Stop all button while 视觉导演 is held
   await session.page.locator('.omx-room-strip .omx-room-member-chip[data-busy="true"]', { hasText: '视觉导演' }).waitFor({ state: 'visible', timeout: 10_000 })
-  await session.page.locator('.omx-room-stage button', { hasText: /^(?:全部停止|Stop all)$/u }).waitFor({ state: 'visible', timeout: 10_000 })
+  const stopAllBtn = session.page.locator('.omx-room-stage [data-omx-room-stop="true"]')
+  await stopAllBtn.waitFor({ state: 'visible', timeout: 10_000 })
 
   // Wait past ROOM_WORK_GRACE_MS (15,000 ms) so callInGroup yields { status: 'working', yielded: true }
   await session.page.waitForTimeout(15_800)
@@ -1072,7 +1091,6 @@ export async function runBotsM3ParityFlow(
   await sendGroupMessage(session.page, '@策划编辑 M3_STOP_ALL_HOLD')
   await gateway.waitForChatHold('m3StopAllHold', 25_000)
 
-  const stopAllBtn = session.page.locator('.omx-room-stage button', { hasText: /^(?:全部停止|Stop all)$/u }).first()
   await stopAllBtn.waitFor({ state: 'visible', timeout: 10_000 })
   await stopAllBtn.click()
   await waitForRoomMessageText(session.page, 'Group work stopped', 20_000)
@@ -1124,8 +1142,9 @@ export async function runBotsM3ParityFlow(
   assert.deepEqual(groupFtsLeak.items, [], 'searchProjects must exclude group member sessions')
 
   // AC-3 SIGKILL recovery of torn group ledger JSONL + active room_work
-  await sendGroupMessage(session.page, '@策划编辑 M3_SIGKILL_ACTIVE_HOLD')
+  await sendGroupMessage(session.page, `@策划编辑 ${interruptedPost}`)
   await gateway.waitForChatHold('m3SigkillHold', 25_000)
+  assert.equal(gateway.getChatRequests().filter(isInterruptedPostRequest).length, 1)
 
   const ledgerCandidates = [
     join(session.sandbox.desktopNextHome, 'omnimux', 'bots', 'ledger', `group-${roomId}.jsonl`),
@@ -1147,14 +1166,25 @@ export async function runBotsM3ParityFlow(
   await clickGroupRow(session.page, new RegExp(groupName, 'u'))
   await waitForRoomMessageText(session.page, 'M3_ZERO_ECHO_BODY', 25_000)
   await waitForRoomMessageText(session.page, 'M3_ROOM_SYNTHESIS_COMPLETE', 25_000)
+  await waitForRoomMessageText(session.page, interruptedPost, 25_000)
 
   const healedLedgerText = readFileSync(ledgerFile, 'utf8')
   assert.equal(healedLedgerText.includes('"seq":9999'), false, 'Torn trailing ledger bytes must be truncated on recovery')
-  for (const line of healedLedgerText.split('\n').filter(Boolean)) {
-    JSON.parse(line)
-  }
+  const healedRows = healedLedgerText.split('\n').filter(Boolean).map(line => JSON.parse(line))
+  assert.equal(
+    healedRows.filter(row => row.from === 'user' && typeof row.text === 'string' && row.text.includes(interruptedPost)).length,
+    1,
+    'The interrupted group post must still appear exactly once in the ledger after restart',
+  )
   const snapPostSigkill = await fetchBotsM3Snapshot(session.page)
   assert.equal(snapPostSigkill.roomSpeakers?.[roomId]?.length ?? 0, 0, 'Interrupted room_work must be reconciled on startup')
+  assert.ok(snapPostSigkill.pausedWorks?.some(work =>
+    work.reason === 'room_delivery_unknown' && work.to === planner.id && 'roomId' in work && work.roomId === roomId
+  ), 'The interrupted delivery must remain available for verification in the originating group')
+  await session.page.locator('.omx-room-stage .omx-pause-card')
+    .getByRole('button', { name: /^(?:核对投递|Check delivery)$/u })
+    .waitFor({ state: 'visible', timeout: 10_000 })
+  assert.equal(gateway.getChatRequests().filter(isInterruptedPostRequest).length, 0, 'Startup must not replay a partially executed group post')
 
   // ── Clause 7: Dual themes (light/dark), open overlays, 390px narrow drawer & mention popover, ICON_SYMBOLS sprite ──
   const iconScope = '.omx-bots-tree, .omx-room-stage, .omx-room-drawer, .omx-room-drawer-sheet, [data-trigger-menu]'
@@ -1321,6 +1351,17 @@ export async function runBotsM3ParityFlow(
   // Restore 1440x900 light mode cleanly
   await inspectOverlayAndLayout(session.page, false, { width: 1440, height: 900 })
   await session.page.emulateMedia({ colorScheme: 'light' })
+
+  // Gateway logs were cleared at SIGKILL. Include all requests made while reopening
+  // the room, recovering state and exercising its controls.
+  const replayedRequests = gateway.getChatRequests().filter(isInterruptedPostRequest)
+  assert.equal(replayedRequests.length, 0, 'Restart must not replay a partially executed group post')
+  await recordStep(
+    'AC-3',
+    'room-crash-does-not-repeat-post',
+    'Kill Electron during a room response, append a torn ledger line and reopen the room',
+    'The ledger retained one copy of the user post. Its delivery verification card appeared and no member received another model request.',
+  )
 
   return {
     finalSession: session,

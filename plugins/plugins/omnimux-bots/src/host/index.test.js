@@ -20,14 +20,17 @@ function fixture() {
   const emit = (event, agent) => {
     for (const listener of state.handlers.get(event) ?? []) listener({ agent })
   }
+  class NativeSession {
+    append(type, data, opts) {
+      state.onAppend?.(this, type, data, opts)
+      if (state.failedEcho === this) throw new Error('simulated native echo failure')
+      append(this, type, data)
+    }
+  }
   const resume = session => {
     if (state.controllers.has(session.header.id)) return state.controllers.get(session.header.id)
     const id = session.header.id
-    session.id = id
-    Object.defineProperty(session, 'append', {
-      value: (type, data) => append(session, type, data),
-      writable: true,
-    })
+    session = Object.assign(new NativeSession(), session, { id })
     const prompts = new Set()
     const tools = new Map()
     const agent = {
@@ -1576,9 +1579,8 @@ test('relay session POST /groups/:id/session + zero-LLM agent/pre-step forwards 
   // Invoke agent/pre-step on the relay session with user message + attachment + allowlisted & blocked contexts
   const relaySession = state.live.get(room.sessionId)
   const appendedEvents = []
-  relaySession.append = (type, data, opts) => {
-    appendedEvents.push({ type, data, opts })
-    model.append(relaySession, type, data)
+  state.onAppend = (target, type, data, opts) => {
+    if (target === relaySession) appendedEvents.push({ type, data, opts })
   }
   const relayAgent = state.controllers.get(room.sessionId)
   const upstreamMessages = [
@@ -1712,7 +1714,7 @@ test('native relay cold retry uses an exact receipt to repair an echo only', asy
   const message = { id: 'fixture-echo-user', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '请核对引用' }] }
   const context = { id: 'fixture-echo-context', source: { kind: 'session-reference' }, content: [{ type: 'text', text: '本轮生成的上下文' }] }
   model.append(session, 'agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [message] })
-  session.append = () => { throw new Error('simulated native echo failure') }
+  state.failedEcho = session
   ctx.logger.warn = () => {}
   assert.equal((await runRelayStep(model, state.controllers.get(room.sessionId), [message, context])).kind, 'reject')
   const [{ id }] = runtime.snapshot().relayFailures
@@ -1752,7 +1754,7 @@ test('native relay cold retry requires the original contexts without a saved rec
   ctx.logger.warn = () => {}
   assert.equal((await runRelayStep(model, state.controllers.get(room.sessionId), [message, context])).kind, 'reject')
   const [{ id }] = runtime.snapshot().relayFailures
-  const savedIntent = state.saved.relayPending[id]
+  const savedIntent = Object.values(state.saved.relayPending).find(record => record.id === id)
   assert.deepEqual(savedIntent.messageIds, [message.id, context.id])
   assert.doesNotMatch(JSON.stringify(savedIntent), /本轮私有上下文|请使用上下文/)
   await runtime.close()

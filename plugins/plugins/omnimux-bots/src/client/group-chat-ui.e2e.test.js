@@ -1088,6 +1088,58 @@ test('group relay failure and uncertain member work offer distinct scoped recove
   assert.equal(h.requests.find(request => request.path === '/omnimux/bots/works/w-one/resume').body.resumeChain, false)
 })
 
+test('room delivery verification card shows short references and keeps actions inside a 390px window', async t => {
+  const workId = `room-invite:${'a'.repeat(64)}:bot-${'b'.repeat(32)}`
+  const h = mountM3Harness(t, {
+    viewportWidth: 390,
+    initialSnapshot: {
+      bots: [], ownedSessionIds: [], blockedSessionIds: [],
+      rooms: [{ id: 'room-1', name: '宣发讨论群', members: [], mode: 'everyone' }],
+      pausedWorks: [
+        { id: workId, roomId: 'room-1', reason: 'room_delivery_unknown', toName: '视觉编辑' },
+        { id: 'w-public', ref: 'W37', roomId: 'room-1', reason: 'idle_loop' },
+      ],
+    },
+  })
+
+  await h.act(async () => {
+    await h.client.refresh()
+    h.client.setActiveRoomId('room-1')
+    h.root.render(h.React.createElement(h.ui.GroupChatView, { t: h.translate, botsClient: h.client }))
+  })
+  await h.flush()
+  const [card, shortCard] = h.container.querySelectorAll('.omx-pause-card')
+  const fit = runStyleDomProbe({
+    name: 'group-work-recovery-width',
+    styles: readFileSync(join(here, 'styles.css'), 'utf8'),
+    html: `<div style="width:390px">${card.outerHTML}</div>`,
+    measure: () => {
+      const card = document.querySelector('.omx-pause-card')
+      const bounds = card.getBoundingClientRect()
+      return {
+        width: bounds.width,
+        internalOverflow: card.scrollWidth > card.clientWidth,
+        actionsInside: [...card.querySelectorAll('button')].every(button => {
+          const rect = button.getBoundingClientRect()
+          return rect.width > 0 && rect.left >= bounds.left && rect.right <= bounds.right
+        }),
+      }
+    },
+  })
+  assert.deepEqual(fit, { width: 390, internalOverflow: false, actionsInside: true })
+  assert.doesNotMatch(card.textContent, /room-invite:/)
+  assert.match(shortCard.textContent, /#W37/)
+  assert.match(card.textContent, /视觉编辑/)
+  assert.match(card.textContent, /群消息投递待核验/)
+  const [check, cancel] = card.querySelectorAll('button')
+  assert.equal(check.textContent.trim(), '核对投递')
+  assert.equal(cancel.textContent.trim(), '取消工单')
+  await h.act(async () => { check.click() })
+  await h.flush()
+  const review = h.requests.find(request => request.path === `/omnimux/bots/works/${encodeURIComponent(workId)}/resume`)
+  assert.equal(review?.body.resumeChain, false)
+})
+
 test('GroupChatView preserves live room-row events emitted while initial readRoomRows is in flight', async t => {
   let resolveInitialRows
   const h = mountM3Harness(t, {
@@ -1682,7 +1734,7 @@ test('MentionInput adopts ComposerCard shell, card focus, Send/Sending/Stop stat
   assert.equal(primaryBtn.disabled, true)
 })
 
-test('real Chromium: send recovery and ComposerCard layout, token surface, auto-grow reset, light/dark parity, and 390px narrow fit', async t => {
+test('real Chromium: ComposerCard layout, token surface, auto-grow reset, light/dark parity, and 390px narrow fit', async t => {
   const kitLib = readFileSync(join(here, '../../../../packages/dsh-ui-kit/lib/index.js'), 'utf8')
   const extractKitCss = name => {
     const match = kitLib.match(new RegExp(`injectCss\\("${name.replace(/\./g, '\\.')}",\\s*("(?:[^"\\\\]|\\\\.)*")\\)`))
@@ -2101,9 +2153,9 @@ test('group native provider detaches the old reference before a group or control
           id,
           owner,
           released: false,
-          get binding() {
+          readSessionId() {
             if (this.released) throw new Error('Session reference is released')
-            return { id }
+            return id
           },
           release() {
             if (attachedReferences.has(reference)) releasedWhileAttached.push(id)
@@ -2117,7 +2169,7 @@ test('group native provider detaches the old reference before a group or control
   }
 
   function SessionProvider({ session, children }) {
-    const id = session.binding.id
+    const id = session.readSessionId()
     React.useLayoutEffect(() => {
       attachedReferences.add(session)
       return () => { attachedReferences.delete(session) }

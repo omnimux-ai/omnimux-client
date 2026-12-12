@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import fsPromises from 'node:fs/promises'
-import { syncBuiltinESMExports } from 'node:module'
+import { open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -282,39 +281,40 @@ test('durable room append rejects an unmanaged target and a read-only ledger', a
 test('durable room append rolls back a short write or failed fsync before retrying the post', async t => {
   const dshHome = mkdtempSync(join(tmpdir(), 'omx-ledger-rollback-'))
   const book = 'group-rollback'
-  const ledger = createLedgerService({ dshHome })
-  const path = ledger.pathOf(book)
-  const originalOpen = fsPromises.open
   let fault
-  const mockOpen = t.mock.method(fsPromises, 'open', async (filePath, ...args) => {
-    const file = await originalOpen(filePath, ...args)
-    if (!String(filePath).endsWith('group-rollback.jsonl')) return file
-    if (fault === 'write' || fault === 'rollback') {
-      const originalWrite = file.writeFile.bind(file)
-      file.writeFile = async line => {
-        await originalWrite(line.slice(0, 8), 'utf8')
-        throw Object.assign(new Error('Fixture short write'), { code: 'EIO' })
+  const ioError = message => Object.assign(new Error(message), { code: 'EIO' })
+  const ledger = createLedgerService({
+    dshHome,
+    async openAppendFile(path, flags, mode) {
+      const file = await open(path, flags, mode)
+      let failSync = fault === 'sync'
+      return {
+        stat: () => file.stat(),
+        readFile: () => file.readFile(),
+        close: () => file.close(),
+        async writeFile(line, encoding) {
+          if (fault === 'write' || fault === 'rollback') {
+            await file.writeFile(line.slice(0, 8), encoding)
+            throw ioError('Fixture short write')
+          }
+          await file.writeFile(line, encoding)
+        },
+        async truncate(size) {
+          if (fault === 'rollback') throw ioError('Fixture truncate failure')
+          await file.truncate(size)
+        },
+        async sync() {
+          if (failSync) {
+            failSync = false
+            throw ioError('Fixture sync failure')
+          }
+          await file.sync()
+        },
       }
-      if (fault === 'rollback') {
-        file.truncate = async () => { throw Object.assign(new Error('Fixture truncate failure'), { code: 'EIO' }) }
-      }
-    } else if (fault === 'sync') {
-      const originalSync = file.sync.bind(file)
-      let failed = false
-      file.sync = async () => {
-        if (!failed) {
-          failed = true
-          throw Object.assign(new Error('Fixture sync failure'), { code: 'EIO' })
-        }
-        return originalSync()
-      }
-    }
-    return file
+    },
   })
-  syncBuiltinESMExports()
+  const path = ledger.pathOf(book)
   t.after(async () => {
-    mockOpen.mock.restore()
-    syncBuiltinESMExports()
     await ledger.close()
     rmSync(dshHome, { recursive: true, force: true })
   })

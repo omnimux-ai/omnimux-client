@@ -376,7 +376,7 @@ superseded_by: null
 | 仅主对话可用：分页读取后台任务最新回复或持久化任务报告 | 后台任务详情 → 读取报告 / `GET /omnimux/bots/tasks/:taskId/report` | `omnimux_bot_task_read` | L2 | `Implemented` | 否 |
 | 向目标非隐私 Bot 委派 1v1 协作任务并注册等待屏障（含 `request_id` 幂等与环路拒绝） | 调度视图 → 1v1 委派 / `coordination.sqlite` | `omnimux_bot_delegate` | L1 | `Implemented` | 否 |
 | 在被委派工作回合中向发起方追问澄清并让出当前回合等待答复 | 调度视图 → 等待追问 / `coordination.sqlite` | `omnimux_bot_ask_back` | L1 | `Implemented` | 否 |
-| 回答正在等待追问的协作任务并重新唤醒目标工作入队 | 调度视图 → 回复追问 / `coordination.sqlite` | `omnimux_bot_answer_work` | L1 | `Implemented` | 否 |
+| 保存协作任务的反问答复，按目标工单实际状态返回执行中、排队、待核验、失败或仍在等待等反馈 | 调度视图 → 回复追问 / `coordination.sqlite` | `omnimux_bot_answer_work` | L1 | `Implemented` | 否 |
 | 取消正在执行或等待中的协作委派链并在必要时通知等待方 | 调度视图 → 取消协作 / `POST /omnimux/bots/works/:workId/cancel` | `omnimux_bot_cancel_work` | L1 | `Implemented` | 否 |
 | 向团队成员投递零唤醒静默便签（仅在目标下次真实唤醒首步附带） | 调度视图 → 静默便签 / `coordination.sqlite` | `omnimux_bot_note` | L1 | `Implemented` | 否 |
 | 列出团队全部 Bot（隐私 Bot 对他人脱敏占位）、实时状态、分组与可见群聊 | Bots 列表 / `GET /omnimux/bots/state` | `omnimux_bot_list` | L2 | `Implemented` | 否 |
@@ -387,7 +387,7 @@ superseded_by: null
 | 仅主 Bot 可用：新建 2 至 12 名非隐私成员群聊，配置管理员、回复模式、公告与工作目录 | 新建群聊 / `POST /omnimux/bots/groups` | `omnimux_bot_group_create` | L1 | `Implemented` | 否 (外部目录走审批) |
 | 主 Bot 或群管理员可用：修改群聊名称、成员、管理员、回复策略与公告（目录与分组仅主 Bot 可改） | 群聊设置 / `PATCH /omnimux/bots/groups/:id` | `omnimux_bot_group_update` | L1 | `Implemented` | 否 (外部目录走审批) |
 | 仅主 Bot 可用：永久删除群聊并清理账本记录与进行中的成员回合 | 删除群聊确认框 / `DELETE /omnimux/bots/groups/:id` | `omnimux_bot_group_delete` | L1 | `Implemented` | 是 (`confirm: true`) |
-| 向群聊投递请求、邀请或只读通知，支持在请求模式附带 `report_back` 等待群聊全量结算回执 | 群聊发言输入框 / `POST /omnimux/bots/groups/:id/post` | `omnimux_bot_group_post` | L1 | `Implemented` | 否 |
+| 向群聊投递请求、邀请或只读通知，可传 `request_id` 复查同一次发送。请求模式可附 `report_back` 取得群结算回执 | 群聊输入框 / `POST /omnimux/bots/groups/:id/post`（可选 `requestId`） | `omnimux_bot_group_post` | L1 | `Implemented` | 否 |
 | 按消息序号、向上翻页游标或关键词查询群聊账本历史消息 | 群聊记录与检索 / `GET /omnimux/bots/groups/:id/rows` | `omnimux_bot_group_read` | L2 | `Implemented` | 否 |
 | 跨回合分页或按关键词检索当前 Bot 私有 1v1 对话或可见群聊历史 | Bot 历史检索 | `omnimux_bot_read_own_chat` | L2 | `Implemented` | 否 |
 | 仅群成员会话内可用：维护群聊任务看板（`open`、`update`、`complete`、`cancel`、`show`） | 群任务看板 / `POST /omnimux/bots/groups/:id/tasks` | `omnimux_bot_group_task` | L1 | `Implemented` | 否 |
@@ -399,6 +399,9 @@ superseded_by: null
 | 将本地 CLI 智能体的待审批操作桥接至用户审批弹窗并回传允许或拒绝决议 | 审批卡片 / 本地 CLI MCP 审批桥 | `omnimux_bot_approve_cli_action` | L1 | `Implemented` | 是 (按动作一次性审批) |
 
 工具入参除 `omnimux_bot_start_task`（`title`、`brief`）外，涵盖 M1 团队配置、M3 多 Bot 群聊、M4 长期记忆与 M6 本地 CLI 审批桥四阶段全量工具（共 28 项，均声明 `output: { schema, render }`）。主对话、群聊与本地 CLI 工具由宿主页签作用域与 `when` 门控联合限制，成员隐私开关与引擎切换仅允许用户经 HTTP 修改，群聊删除必须提供 `confirm: true`。[Bot 插件说明](../../plugins/omnimux-bots/README.md)
+
+- 群聊发送的工具、HTTP 与原生入口共用持久化和成员投递服务。HTTP 发送与工具使用各自的请求标识，同一调用方在同一群内用同一标识重复提交一致的内容时查回原序号。原生失败恢复使用 `POST /omnimux/bots/groups/:id/relay-retry` 和原生发送记录的 `id`。该路由仅恢复当前群内的原始发送或补回显，不能替其他来源创建新消息。
+- 群聊投递待核验（`room_delivery_unknown`）使用 `POST /omnimux/bots/works/:workId/resume` 的单项核验路径。Host 只从原 Session 核对已尝试的投递，未证实的投递保持待核验。自动补发限于新格式中可确认尚未尝试的群投递意图。
 
 ---
 
