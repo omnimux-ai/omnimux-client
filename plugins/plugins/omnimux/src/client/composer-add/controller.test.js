@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { createAttachmentStore } from '../attachments/store.ts'
+import { createAttachmentStore } from '@omnimux/client-shared/attachments-store'
 import { zh } from '../locales.js'
 import { createComposerAddController } from './controller.js'
 

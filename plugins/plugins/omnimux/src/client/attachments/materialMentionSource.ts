@@ -6,7 +6,7 @@
  * 发送时展开成模型能读到的素材说明。不替换官方的 reference 源。
  */
 
-import { getGlobalAttachmentStore } from './store.ts';
+import { getGlobalAttachmentStore } from '@omnimux/client-shared/attachments-store';
 import type { ConversationAttachment } from './types.ts';
 
 const SOURCE_NAME = 'material';

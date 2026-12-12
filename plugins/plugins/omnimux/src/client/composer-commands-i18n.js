@@ -1,5 +1,5 @@
 import { createElement } from 'react'
-import { publishActiveSkill, readActiveSkill } from './composer-add/skill-event.ts'
+import { publishActiveSkill, readActiveSkill } from '@omnimux/client-shared/skill-event'
 import { draftHasSkillToken, removeSkillTokenFromDraft } from './composer-add/skill-token.ts'
 
 /**

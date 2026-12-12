@@ -6,7 +6,7 @@ import {
   registerMaterialMentionSource,
   serializeMaterialMention,
 } from './materialMentionSource.ts'
-import { createAttachmentStore } from './store.ts'
+import { createAttachmentStore } from '@omnimux/client-shared/attachments-store'
 
 function withStore(run) {
   const store = createAttachmentStore()

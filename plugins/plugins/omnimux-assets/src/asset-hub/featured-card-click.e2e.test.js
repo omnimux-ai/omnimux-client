@@ -50,8 +50,8 @@ async function loadClientBundles() {
   assetHubBundle = await bundleEntry(
     `export { AssetHubPanel } from './AssetHubPanel.jsx'
      export { resetCreativeTemplates } from '../../../omnimux/src/client/session-guide/templates/creative-templates-client.js'
-     export { getGlobalAssetHubNavStore } from '../../../omnimux/src/client/workbench/asset-hub-store.js'
-     export { getGlobalAttachmentStore, MAX_ATTACHMENTS_PER_SESSION } from '../../../omnimux/src/client/attachments/store.ts'
+     export { getGlobalAssetHubNavStore } from '@omnimux/client-shared/asset-hub-store'
+     export { getGlobalAttachmentStore, MAX_ATTACHMENTS_PER_SESSION } from '@omnimux/client-shared/attachments-store'
      export { buildAttachedContextBlock } from '../../../omnimux/src/client/attachments/prompt-assembly.ts'`,
     assetHubDir,
   )

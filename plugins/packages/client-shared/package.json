@@ -15,13 +15,92 @@
       "types": "./types/composer-prefill.d.ts",
       "import": "./src/composer-prefill.js",
       "default": "./src/composer-prefill.js"
+    },
+    "./asset-hub-tabs/catalog": {
+      "types": "./types/asset-hub-tabs/catalog.d.ts",
+      "import": "./src/asset-hub-tabs/catalog.js",
+      "default": "./src/asset-hub-tabs/catalog.js"
+    },
+    "./asset-hub-tabs/icons": {
+      "types": "./types/asset-hub-tabs/icons.d.ts",
+      "import": "./src/asset-hub-tabs/icons.jsx",
+      "default": "./src/asset-hub-tabs/icons.jsx"
+    },
+    "./asset-hub-tabs/primary": {
+      "types": "./types/asset-hub-tabs/primary.d.ts",
+      "import": "./src/asset-hub-tabs/primary.jsx",
+      "default": "./src/asset-hub-tabs/primary.jsx"
+    },
+    "./asset-hub-tabs/sub": {
+      "types": "./types/asset-hub-tabs/sub.d.ts",
+      "import": "./src/asset-hub-tabs/sub.jsx",
+      "default": "./src/asset-hub-tabs/sub.jsx"
+    },
+    "./asset-hub-store": {
+      "types": "./types/asset-hub-store.d.ts",
+      "import": "./src/asset-hub-store.js",
+      "default": "./src/asset-hub-store.js"
+    },
+    "./skill-event": {
+      "types": "./types/skill-event.d.ts",
+      "import": "./src/skill-event.js",
+      "default": "./src/skill-event.js"
+    },
+    "./library-prompt": {
+      "types": "./types/library-prompt.d.ts",
+      "import": "./src/library-prompt.js",
+      "default": "./src/library-prompt.js"
+    },
+    "./focus-editor": {
+      "types": "./types/focus-editor.d.ts",
+      "import": "./src/focus-editor.js",
+      "default": "./src/focus-editor.js"
+    },
+    "./attachments-store": {
+      "types": "./types/attachments-store.d.ts",
+      "import": "./src/attachments-store.js",
+      "default": "./src/attachments-store.js"
+    },
+    "./picker-cards/product-thumbnails": {
+      "types": "./types/picker-cards/product-thumbnails.d.ts",
+      "import": "./src/picker-cards/product-thumbnails.js",
+      "default": "./src/picker-cards/product-thumbnails.js"
+    },
+    "./picker-cards/product-card": {
+      "types": "./types/picker-cards/product-card.d.ts",
+      "import": "./src/picker-cards/ProductPickerCard.jsx",
+      "default": "./src/picker-cards/ProductPickerCard.jsx"
+    },
+    "./picker-cards/asset-card": {
+      "types": "./types/picker-cards/asset-card.d.ts",
+      "import": "./src/picker-cards/AssetPickerCard.jsx",
+      "default": "./src/picker-cards/AssetPickerCard.jsx"
+    },
+    "./picker-cards/inspiration-card": {
+      "types": "./types/picker-cards/inspiration-card.d.ts",
+      "import": "./src/picker-cards/InspirationPickerCard.jsx",
+      "default": "./src/picker-cards/InspirationPickerCard.jsx"
+    },
+    "./split-modal-dialog": {
+      "types": "./types/split-modal-dialog.d.ts",
+      "import": "./src/split-modal-dialog.jsx",
+      "default": "./src/split-modal-dialog.jsx"
     }
   },
   "files": [
     "src",
     "types"
   ],
+  "devDependencies": {
+    "@types/react": "~19.3.2",
+    "@types/react-dom": "~19.3.0",
+    "dsh-ui-kit": "^0.1.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "^5.9.3"
+  },
   "scripts": {
-    "test": "node --test test/media-viewer-store.test.mjs test/composer-prefill.test.mjs"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test test/*.test.mjs"
   }
 }

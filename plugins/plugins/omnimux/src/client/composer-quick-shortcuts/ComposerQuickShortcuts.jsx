@@ -14,8 +14,8 @@ import { resolveComposerSessionId } from './session.js';
 import { acquireQuickShortcutStyles } from './styles.js';
 import { QuickShortcutArrow, QuickShortcutIcon } from './icons.jsx';
 import { ModelPicker } from './ModelPicker.jsx';
-import { publishActiveSkill, subscribeSkillChanged } from '../composer-add/skill-event.ts';
-import { getGlobalAttachmentStore } from '../attachments/store.ts';
+import { publishActiveSkill, subscribeSkillChanged } from '@omnimux/client-shared/skill-event';
+import { getGlobalAttachmentStore } from '@omnimux/client-shared/attachments-store';
 import { isBlankConversation, isBotRoomRelaySession } from '../session-guide/state.js';
 import {
   isTikTokAgentPreset,

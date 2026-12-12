@@ -7,7 +7,7 @@ import {
   readActiveSkill,
   resolveSkillFromEvent,
   subscribeSkillChanged,
-} from './skill-event.ts'
+} from '../src/skill-event.js'
 
 /** 最小宿主替身：只需要 CustomEvent 与事件表。 */
 function fakeWindow() {
@@ -113,6 +113,7 @@ test('dispatchSkillChanged：广播失败不影响已写入的激活态', () => 
   assert.doesNotThrow(() => publishActiveSkill(SKILL, win))
   assert.equal(readActiveSkill(win), SKILL)
 })
+
 test('publishActiveSkill：origin 透传到 detail 与持久值', () => {
   const win = fakeWindow()
   const slashSkill = { ...SKILL, origin: 'slash' }

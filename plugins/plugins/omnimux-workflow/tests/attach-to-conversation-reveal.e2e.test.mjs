@@ -3,7 +3,7 @@
  *
  * 链路两端都是生产源码，中间不做替身：
  *   - 画布 island  `plugins/omnimux-workflow/src/canvas/hooks/useAddToConversation.ts`（`deliverToConversation`）
- *   - 中枢 store   `plugins/omnimux/src/client/attachments/store.ts`（`createAttachmentStore` + `installGlobalEvents`）
+ *   - 中枢 store   `plugins/packages/client-shared/src/attachments-store.js`（`createAttachmentStore` + `installGlobalEvents`）
  *   - 中枢桥接     `plugins/omnimux/src/client/composer-add/AttachmentSubmitBridge.jsx`（真实 `revealAttachments()`）
  *   - 中枢导轨     `plugins/omnimux/src/client/attachments/AttachmentTray.tsx`（真实 React 组件 + 真实 reveal 监听）
  *   - 提示         `plugins/omnimux-workflow/src/canvas/ui/toast.tsx`（真实 toast，渲染真实 DOM 文本）
@@ -28,6 +28,7 @@ import { build } from 'esbuild';
 const here = dirname(fileURLToPath(import.meta.url));
 const workflowRoot = join(here, '..');
 const hubRoot = join(workflowRoot, '..', 'omnimux');
+const clientSharedRoot = join(workflowRoot, '..', '..', 'packages', 'client-shared');
 
 /** 全部宿主依赖经同一 require 解析，保证 React 单实例（两个 React 副本会让 hooks 直接报错）。 */
 const requireFromWorkflow = createRequire(join(workflowRoot, 'package.json'));
@@ -199,7 +200,7 @@ async function createScene({ collapsed = true, withTray = true, withBridge = tru
   const addEvents = [];
   window.addEventListener('omnimux:add-to-conversation', (event) => addEvents.push(event));
 
-  const storeModule = await loadSourceModule(hubRoot, 'src/client/attachments/store.ts');
+  const storeModule = await loadSourceModule(clientSharedRoot, 'src/attachments-store.js');
   const store = storeModule.createAttachmentStore();
   window.__omnimuxAttachments = store;
   // 与生产一致：单例创建时安装全局事件监听（回退通道由它接住）

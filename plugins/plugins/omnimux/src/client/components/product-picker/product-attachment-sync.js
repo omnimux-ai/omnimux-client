@@ -1,4 +1,4 @@
-import { getGlobalAttachmentStore } from '../../attachments/store.ts';
+import { getGlobalAttachmentStore } from '@omnimux/client-shared/attachments-store';
 
 /**
  * 商品缩略图地址统一解析函数（单一事实源 SSOT）

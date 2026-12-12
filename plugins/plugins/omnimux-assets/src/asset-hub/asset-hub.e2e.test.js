@@ -16,14 +16,14 @@ import {
   createAssetHubNavStore,
   PRIMARY_TABS,
   SECONDARY_FILTER_WHITELIST,
-} from '../../../omnimux/src/client/workbench/asset-hub-store.js'
+} from '@omnimux/client-shared/asset-hub-store'
 import {
   normalizeAssetItem,
   normalizeInspirationItem,
   filterAssetHubItems,
   adaptCardToAttachmentPayload,
 } from '../../../omnimux/src/client/workbench/asset-hub-data.js'
-import { createAttachmentStore } from '../../../omnimux/src/client/attachments/store.ts'
+import { createAttachmentStore } from '@omnimux/client-shared/attachments-store'
 import { createComposerAddController } from '../../../omnimux/src/client/composer-add/controller.js'
 import { zh } from '../client/locales.js'
 

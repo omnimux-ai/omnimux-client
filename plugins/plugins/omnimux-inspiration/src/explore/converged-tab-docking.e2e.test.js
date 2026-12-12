@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { act } from 'react'
 import { JSDOM } from 'jsdom'
 import { useComposerDocking, DOCK_OPEN_ATTR } from './useComposerDocking.js'
-import { focusEditorElement } from '../../../omnimux/src/client/attachments/focusEditorElement.ts'
+import { focusEditorElement } from '@omnimux/client-shared/focus-editor'
 
 function setupDom() {
   const dom = new JSDOM(`<!doctype html>

@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { createAttachmentStore } from '../../src/client/attachments/store.ts';
+import { createAttachmentStore } from '@omnimux/client-shared/attachments-store';
 import { createShadowContextStore } from '../../src/client/reference/shadow-context.ts';
 import { deliverReference } from '../../src/client/reference/dispatcher.ts';
 import { buildAttachedContextBlock } from '../../src/client/attachments/prompt-assembly.ts';

@@ -94,7 +94,7 @@ describe('picker-model generalized max', () => {
     assert.ok(!/width=\{\d+\}/.test(source), 'no dead width prop (ModalDialog has none)')
     assert.ok(source.includes('repeat(6, minmax(0, 1fr))'), '采用 6 列高密度微卡网格（对齐选择产品弹窗）')
     assert.ok(source.includes('ASSET_CARD_CSS'), '卡片样式来自 AssetPickerCard，弹窗只组合引用')
-    const cardCss = readFileSync(new URL('./AssetPickerCard.jsx', import.meta.url), 'utf8')
+    const cardCss = readFileSync(new URL('../../../../../../packages/client-shared/src/picker-cards/AssetPickerCard.jsx', import.meta.url), 'utf8')
     assert.ok(cardCss.includes('aspect-ratio: 1 / 1'), '卡片缩略图为 1:1')
     assert.ok(source.includes('PickerHeaderTabs'), '复用共享单层顶栏 Tab 组件')
     assert.ok(source.includes('PickerToolbar'), '复用共享次级工具栏组件')
@@ -110,7 +110,7 @@ describe('picker-model generalized max', () => {
 
   it('AssetPickerCard follows high-density micro-card design system', async () => {
     const { readFileSync } = await import('node:fs')
-    const cardSource = readFileSync(new URL('./AssetPickerCard.jsx', import.meta.url), 'utf8')
+    const cardSource = readFileSync(new URL('../../../../../../packages/client-shared/src/picker-cards/AssetPickerCard.jsx', import.meta.url), 'utf8')
     assert.ok(cardSource.includes('omx-asset-pick-card'), 'has card class name')
     assert.ok(cardSource.includes('omx-asset-pick-card__check'), 'has checkmark container')
     assert.ok(cardSource.includes('omx-asset-pick-card__badge'), 'has category type badge')

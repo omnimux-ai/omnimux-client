@@ -137,7 +137,7 @@ async function renderSection({ rows = SOURCE_ROWS, sessionId = 'sess-replicate' 
   // 组件实例在宿主里会跨会话被复用：会话换的是 prop，不是 React 树。
   let boundSessionId = sessionId
   const sectionModule = await loadComponent('./TrendingReplicateSection.jsx')
-  const store = await loadComponent('../../../../omnimux/src/client/attachments/store.ts')
+  const store = await loadComponent('../../../../../packages/client-shared/src/attachments-store.js')
 
   const env = withDom(SECTION_FIXTURE)
   const host = document.querySelector('#root')

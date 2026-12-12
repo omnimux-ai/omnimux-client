@@ -14,14 +14,14 @@ const output = await build({
   format: 'cjs',
   platform: 'node',
   absWorkingDir: new URL('../../../omnimux/src/client/presets', import.meta.url).pathname,
-  external: ['react', 'react-dom', '../components/SplitModalDialog.jsx']
+  external: ['react', 'react-dom', '@omnimux/client-shared/split-modal-dialog']
 })
 
 const module = { exports: {} }
 // 模拟 SplitModalDialog 避免依赖完整客户端外壳
 const req = createRequire(import.meta.url)
 const customReq = (id) => {
-  if (id.includes('SplitModalDialog.jsx')) {
+  if (id.includes('split-modal-dialog')) {
     return {
       SplitModalDialog: ({ isOpen, onClose, leftContent, children, footer, leftTitle }) => {
         if (!isOpen) return null

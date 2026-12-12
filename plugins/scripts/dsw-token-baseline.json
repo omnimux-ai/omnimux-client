@@ -35,15 +35,6 @@
         "bare": 1,
         "fallback": 0
       },
-      "src/client/components/product-picker/ProductPickerCard.jsx": {
-        "count": 3,
-        "tokens": [
-          "--dsw-alias-backdrop-overlay",
-          "--dsw-alias-border-solid"
-        ],
-        "bare": 0,
-        "fallback": 3
-      },
       "src/client/composer-quick-shortcuts/styles.js": {
         "count": 2,
         "tokens": [

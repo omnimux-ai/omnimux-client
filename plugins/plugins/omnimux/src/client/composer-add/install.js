@@ -35,7 +35,7 @@ function createToast(doc) {
  * @param {Document} doc
  * @param {{
  *   t: (key: string, vars?: object) => string,
- *   store: import('../attachments/store.ts').AttachmentStore,
+ *   store: import('@omnimux/client-shared/attachments-store').AttachmentStore,
  *   sessions: { list: { getSnapshot: () => { current?: string }, subscribe: (listener: () => void) => () => void } },
  * }} options
  */

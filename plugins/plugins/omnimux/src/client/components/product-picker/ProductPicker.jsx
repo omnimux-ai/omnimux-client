@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Button, ModalDialog } from 'dsh-ui-kit';
-import { ProductPickerCard, PRODUCT_CARD_CSS } from './ProductPickerCard.jsx';
+import { ProductPickerCard, PRODUCT_CARD_CSS } from '@omnimux/client-shared/picker-cards/product-card';
 import { ProductPickerAddCard } from './ProductPickerAddCard.jsx';
 import { ProductCreateLinkModal } from './ProductCreateLinkModal.jsx';
 import { collectCategories, filterProducts, createSafeT } from './picker-model.js';

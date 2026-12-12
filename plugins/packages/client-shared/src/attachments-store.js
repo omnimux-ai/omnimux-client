@@ -1,41 +1,43 @@
-import type {
-  AttachmentPayload,
-  ConversationAttachment,
-} from './types.ts';
-import { normalizeAttachmentPreviewUrl } from './media-detector.ts';
-
 export const MAX_ATTACHMENTS_PER_SESSION = 20;
 
-export interface AddAttachmentResult {
-  ok: boolean;
-  reason?: 'duplicate' | 'quota-exceeded' | 'invalid-payload';
-  attachment?: ConversationAttachment;
-}
-
-export interface AttachmentStore {
-  getSnapshot(sessionId: string): readonly ConversationAttachment[];
-  subscribe(sessionId: string, listener: () => void): () => void;
-  addAttachment(sessionId: string, payload: AttachmentPayload): AddAttachmentResult;
-  removeAttachment(sessionId: string, attachmentId: string): void;
-  clear(sessionId: string): void;
-  getActiveSessionId(): string;
-  setActiveSessionId(sessionId: string): void;
-  /**
-   * 将 `'default'` 待挂载附件认领迁移到目标会话。
-   * 跨插件 Stage 未携带 sessionId 时，附件会先落入 default；
-   * 会话 Tray 挂载后调用本方法完成迁移。
-   * @returns 成功迁移的数量
-   */
-  claimPendingAttachments(targetSessionId: string): number;
-  installGlobalEvents(): () => void;
-  /** 任意会话的素材增删。@ 菜单用它刷新候选，不绑定某一个会话。 */
-  subscribeRoster(listener: () => void): () => void;
+/**
+ * 清洗并归一化附件预览 URL：
+ * - 剔除空值、控制字符、`[object Object]` 与不安全协议（`javascript:` / `vbscript:` / 非 `data:image/`）
+ * - 将工作流历史遗留的无前缀 `/api/local-file?` 规范化为 `/omnimux-workflow/api/local-file?`
+ * @param {unknown} raw
+ * @returns {string}
+ */
+export function normalizeAttachmentPreviewUrl(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.includes('[object Object]') || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    return '';
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('javascript:') || lower.startsWith('vbscript:')) {
+    return '';
+  }
+  if (lower.startsWith('data:') && !lower.startsWith('data:image/')) {
+    return '';
+  }
+  if (trimmed === '/api/local-file' || trimmed.startsWith('/api/local-file?')) {
+    return `/omnimux-workflow${trimmed}`;
+  }
+  const hostLocalMatch = /^(https?:\/\/[^/]+)\/api\/local-file(\?.*)?$/i.exec(trimmed);
+  if (hostLocalMatch) {
+    return `${hostLocalMatch[1]}/omnimux-workflow/api/local-file${hostLocalMatch[2] || ''}`;
+  }
+  return trimmed;
 }
 
 /**
  * 提取文件全大写格式扩展名（如 MD, HTABLE, PNG 等）
+ * @param {string} title
+ * @param {string} relativePath
+ * @param {string} [explicitExt]
+ * @returns {string}
  */
-export function inferExtension(title: string, relativePath: string, explicitExt?: string): string {
+export function inferExtension(title, relativePath, explicitExt) {
   if (explicitExt) {
     return explicitExt.replace(/^\./, '').toUpperCase();
   }
@@ -49,8 +51,10 @@ export function inferExtension(title: string, relativePath: string, explicitExt?
 
 /**
  * 计算附件唯一指纹
+ * @param {any} payload
+ * @returns {string}
  */
-export function generateFingerprint(payload: AttachmentPayload): string {
+export function generateFingerprint(payload) {
   const parts = [
     payload.sourcePlugin || 'unknown',
     payload.kind || 'file',
@@ -63,15 +67,15 @@ export function generateFingerprint(payload: AttachmentPayload): string {
 /**
  * 创建附件响应式 Store 实例
  */
-export function createAttachmentStore(): AttachmentStore {
-  const sessionMap = new Map<string, ConversationAttachment[]>();
-  const listenersMap = new Map<string, Set<() => void>>();
-  const rosterListeners = new Set<() => void>();
+export function createAttachmentStore() {
+  const sessionMap = new Map();
+  const listenersMap = new Map();
+  const rosterListeners = new Set();
   let activeSessionId = 'default';
   /** 同一 store 实例只允许注册一套全局事件监听（单例创建与插件 effect 各调用一次）。 */
   let globalEventsInstalled = false;
 
-  function notify(sessionId: string) {
+  function notify(sessionId) {
     const listeners = listenersMap.get(sessionId);
     if (listeners) {
       for (const listener of listeners) {
@@ -91,13 +95,13 @@ export function createAttachmentStore(): AttachmentStore {
     }
   }
 
-  const EMPTY_LIST: readonly ConversationAttachment[] = Object.freeze([]);
+  const EMPTY_LIST = Object.freeze([]);
 
   /**
    * 将 `'default'` 分组中的待挂载附件依次迁移到目标会话。
    * 遵循指纹去重与单会话容量上限；无论是否全部迁入，都会清空 default 分组。
    */
-  function claimPendingAttachments(targetSessionId: string): number {
+  function claimPendingAttachments(targetSessionId) {
     if (!targetSessionId || targetSessionId === 'default') {
       return 0;
     }
@@ -140,7 +144,7 @@ export function createAttachmentStore(): AttachmentStore {
     return migrated;
   }
 
-  function addAttachment(sessionId: string, payload: AttachmentPayload): AddAttachmentResult {
+  function addAttachment(sessionId, payload) {
     if (!payload || !payload.title) {
       return { ok: false, reason: 'invalid-payload' };
     }
@@ -168,7 +172,7 @@ export function createAttachmentStore(): AttachmentStore {
       sanitizedPreviewUrl = normalizeAttachmentPreviewUrl(payload.previewUrl);
     } else if (payload.previewUrl && typeof payload.previewUrl === 'object') {
       try {
-        const raw = payload.previewUrl as any;
+        const raw = payload.previewUrl;
         const cover = raw.cover;
         const coverId = (cover && typeof cover === 'object' ? cover.id : null) || raw.cover_media_id || raw.id;
         const productId = raw.id || payload.entityId;
@@ -184,7 +188,7 @@ export function createAttachmentStore(): AttachmentStore {
 
     const now = Date.now();
     const id = `att_${now}_${Math.random().toString(36).slice(2, 8)}`;
-    const newAttachment: ConversationAttachment = {
+    const newAttachment = {
       id,
       fingerprint,
       sessionId: targetId,
@@ -208,7 +212,7 @@ export function createAttachmentStore(): AttachmentStore {
     return { ok: true, attachment: newAttachment };
   }
 
-  function removeAttachment(sessionId: string, attachmentId: string) {
+  function removeAttachment(sessionId, attachmentId) {
     const targetId = sessionId || activeSessionId;
     const currentList = sessionMap.get(targetId);
     if (!currentList || currentList.length === 0) return;
@@ -220,7 +224,7 @@ export function createAttachmentStore(): AttachmentStore {
     notify(targetId);
   }
 
-  function clear(sessionId: string) {
+  function clear(sessionId) {
     const targetId = sessionId || activeSessionId;
     const currentList = sessionMap.get(targetId);
     if (!currentList || currentList.length === 0) return;
@@ -234,7 +238,7 @@ export function createAttachmentStore(): AttachmentStore {
       return activeSessionId;
     },
 
-    setActiveSessionId(sessionId: string) {
+    setActiveSessionId(sessionId) {
       if (sessionId && sessionId !== 'default') {
         activeSessionId = sessionId;
         claimPendingAttachments(sessionId);
@@ -245,12 +249,12 @@ export function createAttachmentStore(): AttachmentStore {
       }
     },
 
-    getSnapshot(sessionId: string): readonly ConversationAttachment[] {
+    getSnapshot(sessionId) {
       const targetId = sessionId || activeSessionId;
       return sessionMap.get(targetId) || EMPTY_LIST;
     },
 
-    subscribe(sessionId: string, listener: () => void): () => void {
+    subscribe(sessionId, listener) {
       const targetId = sessionId || activeSessionId;
       let set = listenersMap.get(targetId);
       if (!set) {
@@ -274,40 +278,37 @@ export function createAttachmentStore(): AttachmentStore {
 
     clear,
 
-    subscribeRoster(listener: () => void): () => void {
+    subscribeRoster(listener) {
       rosterListeners.add(listener);
       return () => {
         rosterListeners.delete(listener);
       };
     },
 
-    installGlobalEvents(): () => void {
+    installGlobalEvents() {
       if (typeof window === 'undefined') return () => {};
       // 幂等：`getGlobalAttachmentStore()` 与插件 effect 各安装一次，重复注册会让同一事件被处理两次。
       // 返回空清理函数而非真实卸载器，避免后安装方撤销先安装方的监听。
       if (globalEventsInstalled) return () => {};
       globalEventsInstalled = true;
 
-      const handleAdd = (e: Event) => {
-        const customEvent = e as CustomEvent<AttachmentPayload & { sessionId?: string }>;
-        const detail = customEvent.detail;
+      const handleAdd = (e) => {
+        const detail = e?.detail;
         if (!detail) return;
         // 跨插件 Stage 未携带 sessionId 时落入 '' → addAttachment 解析为 default（或当前活跃会话）
         const targetSession = detail.sessionId || '';
         addAttachment(targetSession, detail);
       };
 
-      const handleRemove = (e: Event) => {
-        const customEvent = e as CustomEvent<{ id: string; sessionId?: string }>;
-        const detail = customEvent.detail;
+      const handleRemove = (e) => {
+        const detail = e?.detail;
         if (!detail?.id) return;
         const targetSession = detail.sessionId || activeSessionId;
         removeAttachment(targetSession, detail.id);
       };
 
-      const handleClear = (e: Event) => {
-        const customEvent = e as CustomEvent<{ sessionId?: string }>;
-        const targetSession = customEvent.detail?.sessionId || activeSessionId;
+      const handleClear = (e) => {
+        const targetSession = e?.detail?.sessionId || activeSessionId;
         clear(targetSession);
       };
 
@@ -328,14 +329,14 @@ export function createAttachmentStore(): AttachmentStore {
 /**
  * 获取或初始化全局唯一的 AttachmentStore 单例
  */
-export function getGlobalAttachmentStore(): AttachmentStore {
+export function getGlobalAttachmentStore() {
   if (typeof window !== 'undefined') {
-    if (!(window as any).__omnimuxAttachments) {
+    if (!window.__omnimuxAttachments) {
       const store = createAttachmentStore();
-      (window as any).__omnimuxAttachments = store;
+      window.__omnimuxAttachments = store;
       store.installGlobalEvents();
     }
-    return (window as any).__omnimuxAttachments;
+    return window.__omnimuxAttachments;
   }
   return createAttachmentStore();
 }

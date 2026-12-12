@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { SplitModalDialog } from '../../../omnimux/src/client/components/SplitModalDialog.jsx'
+import { SplitModalDialog } from '@omnimux/client-shared/split-modal-dialog'
 import { BULK_CREATE_RATIOS, BULK_CREATE_ADS_EXAMPLES } from '../../../omnimux/src/client/session-guide/catalog.js'
 
 function formatFileSize(bytes) {

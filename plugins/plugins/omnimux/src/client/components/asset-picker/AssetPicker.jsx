@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, ModalDialog } from 'dsh-ui-kit';
-import { AssetPickerCard, ASSET_CARD_CSS } from './AssetPickerCard.jsx';
+import { AssetPickerCard, ASSET_CARD_CSS } from '@omnimux/client-shared/picker-cards/asset-card';
 import { AssetPickerAddCard } from './AssetPickerAddCard.jsx';
 import { AssetAddModal, ASSET_TYPE_KEYS } from './AssetAddModal.jsx';
 import { pickAssetPaths } from './asset-file-picker.js';

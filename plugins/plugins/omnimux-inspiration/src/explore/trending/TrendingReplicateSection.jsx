@@ -20,7 +20,7 @@ import {
   cancelFrame,
   readPageScrollTop,
 } from '../useComposerDocking.js'
-import { getGlobalAttachmentStore } from '../../../../omnimux/src/client/attachments/store.ts'
+import { getGlobalAttachmentStore } from '@omnimux/client-shared/attachments-store'
 import {
   RECREATE_PROMPT,
   RECREATE_SKILL,
@@ -30,7 +30,7 @@ import {
   isRecreateSkill,
   readReplicateEntityId,
 } from '../../../../omnimux/src/client/session-guide/trending/replicate-linkage.js'
-import { publishActiveSkill, readActiveSkill, requestSkillAttach, subscribeSkillChanged } from '../../../../omnimux/src/client/composer-add/skill-event.ts'
+import { publishActiveSkill, readActiveSkill, requestSkillAttach, subscribeSkillChanged } from '@omnimux/client-shared/skill-event'
 
 /** 宿主上标记「原生输入框已停靠到会话视口底部」。 */
 export const DOCK_OPEN_ATTR = 'data-omnimux-dock-open'

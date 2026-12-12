@@ -147,11 +147,15 @@ export async function captureStageContract(root, stage) {
   // 的 require，而 Node 不认识 `.jsx`。这里按包自身 exports 声明解析回源码路径，随
   // 入口一起打包——判的是同一份生产源码，不是替身。
   const localUiPackages = {}
-  for (const name of ['omnimux-products']) {
-    const manifest = JSON.parse(readFileSync(join(root, 'plugins', name, 'package.json'), 'utf8'))
-    for (const [subpath, target] of Object.entries(manifest.exports ?? {})) {
+  for (const relPkg of ['plugins/omnimux-products', 'packages/client-shared']) {
+    const manifest = JSON.parse(readFileSync(join(root, relPkg, 'package.json'), 'utf8'))
+    const pkgName = manifest.name
+    for (const [subpath, rawTarget] of Object.entries(manifest.exports ?? {})) {
+      const target = typeof rawTarget === 'string'
+        ? rawTarget
+        : (rawTarget && typeof rawTarget === 'object' ? (rawTarget.import || rawTarget.default) : '')
       if (subpath === '.' || typeof target !== 'string' || !target.startsWith('./src/')) continue
-      localUiPackages[`${name}/${subpath.slice(2)}`] = join(root, 'plugins', name, target.slice(2))
+      localUiPackages[`${pkgName}/${subpath.slice(2)}`] = join(root, relPkg, target.slice(2))
     }
   }
   const compile = async (entry) => (await build({

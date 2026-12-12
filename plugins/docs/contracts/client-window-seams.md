@@ -35,7 +35,7 @@ OmniMux 客户端插件分别独立打包为单文件 `lib/client.js`（由宿�
 
 | 全局标识 | 生产者（单一真源） | 主要消费者 | 接口形态与职责 | 状态 |
 |---|---|---|---|---|
-| `__omnimuxWorkbench` | `plugins/plugins/omnimux/src/client/workbench.js` (`WORKBENCH_GLOBAL_KEY`) | `dsh-ui-kit` (`createWorkbenchStageStore`) 及全部业务插件客户端 | 右栏工作台总控 API：`open`、`closeTab`、`closePanel`、`isOpen`、`isActive`、`subscribe`、`bind`、`createSidebarStore`、`getCurrentSessionId`、`getFocus`、`setFocus`、`ensureConversationVisible`、`registerContextContributor` 等 | `active` |
+| `__omnimuxWorkbench` | `plugins/plugins/omnimux/src/client/workbench.js` (`WORKBENCH_GLOBAL_KEY`) | `dsh-ui-kit` (`createWorkbenchStageStore`) 及全部业务插件客户端 | 右栏工作台总控 API：`open`、`closeTab`、`closePanel`、`isOpen`、`isActive`、`subscribe`、`bind`、`createSidebarStore`、`getCurrentSessionId`、`getFocus`、`setFocus`、`ensureConversationVisible`、`isRightSidebarFullscreen`、`enterRightSidebarFullscreen`、`exitRightSidebarFullscreen`、`registerContextContributor` 等 | `active` |
 | `__omnimuxSidebar` | `plugins/plugins/omnimux/src/client/sidebar-coordinator.js` (`SIDEBAR_GLOBAL_KEY`) | `dsh-ui-kit` (`createSidebarEntry.ts`)、`omnimux` (`nav-rail.js`、`auth-gate.js`)、`omnimux-workflow` (`sidebar-new-project.js`)、`omnimux-social` (`sidebar-entry.js`)、`omnimux-tiktok-selection` (`sidebar-entry.js`)、`omnimux-influencer` (`sidebar-entry.js`) | 左侧栏一级入口与「更多」菜单协调器：`register({ id, rank, styles, styleId, create }) => dispose`、`registerExploreItem(...)`、`activatePinnedEntry(...)` | `active` |
 | `__omnimuxStage` | `plugins/plugins/omnimux/src/client/stage.js` (`STAGE_GLOBAL_KEY`) | `dsh-ui-kit` (`createStageStore.ts`)、`omnimux` (`workbench/sidebar-controller.js` 释放逻辑)、`omnimux-analytics` (`stage-tracker.js`)、`omnimux-clip` | 历史全屏 Stage 协调接口（`claim` / `release` / `readBox`）；一级业务页已迁至 `__omnimuxWorkbench`，仅保留释放与分析追踪兼容 | `legacy-compat` |
 | `__omnimuxAuth` | `plugins/plugins/omnimux/src/client/auth-gate.js` (`AUTH_GLOBAL_KEY`) | `dsh-ui-kit` (`createSidebarEntry.ts`)、`app/dsh-desktop-next` (`onboarding.tsx`)、`omnimux`、`omnimux-inspiration`、`omnimux-social` | 统一登录门控：`isLoggedIn`、`peekCache`、`getSnapshot`、`getIdentitySnapshot`、`subscribeIdentity`、`getStatus`、`ensureLogin`、`subscribe`、`logout`。退出复用 Hub 的会话缓存失效逻辑，返回 `{ok,status,body}`，普通 HTTP 失败由调用方处理，不转交其他账号。 | `active` |
@@ -48,7 +48,7 @@ OmniMux 客户端插件分别独立打包为单文件 `lib/client.js`（由宿�
 
 | 全局标识 | 生产者（单一真源） | 主要消费者 | 接口形态与职责 | 状态 |
 |---|---|---|---|---|
-| `__omnimuxAttachments` | `plugins/plugins/omnimux/src/client/attachments/store.ts` | `omnimux`、`omnimux-assets`、`omnimux-inspiration`、`omnimux-workflow`、`omnimux-viewer` | 跨插件会话附件 Store（按会话增删查与提交绑定，防多包打包产生双实例） | `active` |
+| `__omnimuxAttachments` | `plugins/packages/client-shared/src/attachments-store.js` | `omnimux`、`omnimux-assets`、`omnimux-inspiration`、`omnimux-workflow`、`omnimux-viewer` | 跨插件会话附件 Store（按会话增删查与提交绑定，防多包打包产生双实例） | `active` |
 | `__omnimuxComposerActions` | `plugins/plugins/omnimux/src/client/composer-add/AttachmentSubmitBridge.jsx` | `omnimux`、`omnimux-inspiration`、`omnimux-market`、`omnimux-workflow` | 聊天输入栏操作桥（插入文本、聚焦编辑器、提交桥接） | `active` |
 | `__omnimuxComposerFiles` | `plugins/plugins/omnimux/src/client/attachments/native-files-bridge.js` (`COMPOSER_FILES_GLOBAL`) | `omnimux` (`native-files-bridge.js`)、`omnimux-inspiration` (`collection-to-chat.js`) | 按 `sessionId` 索引的原生文件选择器与附件桥表 | `active` |
 | `__omnimuxComposerMode` | `plugins/plugins/omnimux/src/client/composer-mode/composer-mode-store.js` | `omnimux-market` (`skill-picker.js`) | 输入栏当前模式只读快照 | `active` |
@@ -57,7 +57,7 @@ OmniMux 客户端插件分别独立打包为单文件 `lib/client.js`（由宿�
 | `__omnimuxReference` | `plugins/plugins/omnimux/src/client/reference/index.ts` | `omnimux-assets` (`add-to-chat.js`)、`omnimux-products` (`reference.js`)、`omnimux-workflow` (`useAddToConversation.ts`) | 统一实体引用分发接口（资产、商品、画布节点统一送入对话） | `active` |
 | `__omnimuxShadowContext` | `plugins/plugins/omnimux/src/client/reference/shadow-context.ts` | `omnimux` (`reference/shadow-context.ts`) | 引用上下文影子表单例（防止重复实例化） | `internal-guard` |
 | `__omnimuxActivePreset` | `plugins/plugins/omnimux/src/client/agent-preset-enhancer.js` | `omnimux` (`isTikTokAgentPreset.js`、`expertBootstrapCatalog.js`)、`omnimux-market` (`skill-picker-logic.js`) | 当前会话激活的 Agent 预设标识，供快捷技能栏、专家首启引导条与预设绑定过滤读取 | `active` |
-| `__omnimuxActiveSkill` | `plugins/plugins/omnimux/src/client/composer-add/skill-event.ts`、`omnimux-market` (`session-create.js`, `skill-picker.js`) | `omnimux`、`omnimux-market` | 当前输入栏选中的 Skill 状态与同步缓存 | `active` |
+| `__omnimuxActiveSkill` | `plugins/packages/client-shared/src/skill-event.js`、`omnimux-market` (`session-create.js`, `skill-picker.js`) | `omnimux`、`omnimux-market` | 当前输入栏选中的 Skill 状态与同步缓存 | `active` |
 | `__omnimuxSkillLibrary` | `plugins/plugins/omnimux-market/src/client/apply.js` | `omnimux` (`ComposerQuickShortcuts.jsx`、`catalog.js`、`index.js`) | 出厂预设技能只读解析通道：`{ resolvePresetSkill(slug) }`（无会话态，严格只读） | `active` |
 | `__omnimuxExpertStarters` | `plugins/plugins/omnimux-market/src/client/apply.js`（由 `skill-plaza.js` 经 `.update()` 原地刷新） | `omnimux` (`expertBootstrapCatalog.js`、`ExpertBootstrapBar.jsx`) | 专家市场 SOP 专家空白会话起手式只读通道：`{ resolveStarters(presetId), listExpertIds(), update(items) }`，卸载时由 `apply.js` 按对象身份清理 | `active` |
 | `__omnimuxInstalledSkills` | 宿主/运行态按需注入（未注入时安全降级） | `omnimux` (`composer-commands-i18n.js`) | 已安装技能列表只读快照，供斜杠命令补全过滤 | `legacy-compat` |
@@ -75,7 +75,7 @@ OmniMux 客户端插件分别独立打包为单文件 `lib/client.js`（由宿�
 | `__omnimuxClipReady` | `plugins/plugins/omnimux-clip/src/client/CanvasBridge.js` | `omnimux-workflow` (`src/canvas/App.tsx`) | 剪辑插件就绪布尔信号（`true`）；画布→剪辑交接本身通过 `OMNIMUX_CLIP_OPEN` `CustomEvent` 触发 | `active` |
 | `__omnimuxClipStageStore` | `plugins/plugins/omnimux-clip/src/client/stage-store.js` | `omnimux-clip` (`stage-store.js`) | 剪辑器 StageStore 单例挂载点（防模块重复加载导致双份状态） | `internal-guard` |
 | `__omnimuxInspirationPreview` | `plugins/plugins/omnimux-inspiration/src/client/preview-service.jsx` | `omnimux` (`TrendingDetailModal.jsx`)、`omnimux-inspiration` | 灵感详情预览弹窗跨插件调用入口 | `active` |
-| `__omnimuxAssetHubNavStore` | `plugins/plugins/omnimux/src/client/workbench/asset-hub-store.js` | `omnimux` 与 `omnimux-assets`（通过 `asset-hub-store.js`） | 资产中心导航状态跨包单例，避免 `omnimux` 与 `omnimux-assets` 双份打包后状态分裂 | `deprecation-candidate` |
+| `__omnimuxAssetHubNavStore` | `plugins/packages/client-shared/src/asset-hub-store.js` | `omnimux` 与 `omnimux-assets` | 资产中心导航状态跨包单例，避免双份打包后状态分裂 | `deprecation-candidate` |
 | `__omnimuxProductsIntent` | 历史外部/旧跳转方写入（当前仓内无活跃写入方） | `omnimux-assets` (`AssetsStage.jsx` 读取后一次性删除) | 商品库并入资产库后的历史一次性页签跳转意图兼容读取点 | `legacy-compat` |
 | `__omnimuxOpenAppTab` | `plugins/plugins/omnimux-workflow/src/client/projects/projectCanvas.js` | `omnimux-workflow` (`PublishWizardModalV2.tsx`) | 打开已发布应用页签的快捷桥接函数 | `active` |
 | `__omnimuxBetterSidebar` | `plugins/plugins/omnimux-workflow/src/client/projects/projectCanvas.js` | 暂无 Hub 消费者（保留给 `omnimux-workflow` 历史兼容） | 缓存的宿主 `betterSidebar` 服务引用 | `legacy-compat` |

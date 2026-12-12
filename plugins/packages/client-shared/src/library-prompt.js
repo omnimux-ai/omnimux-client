@@ -1,12 +1,29 @@
 /**
  * 零依赖素材提示词拼接、撤销与草稿变更同步原语。
  *
- * 独立成模块的原因：`AttachmentSubmitBridge.jsx` 需要消费这些原语和事件名，
+ * 独立成模块的原因：`AttachmentSubmitBridge.jsx`、`AssetHubPanel.jsx` 等需要消费这些原语，
  * 不得引入 `library-stage-model.js`（后者会带入 `featured-skills.json` 等大型数据）。
  */
 
 export const LIBRARY_STAGE_PROMPT_EVENT = 'omnimux:library-stage:prompt'
 export const COMPOSER_DRAFT_CHANGED_EVENT = 'omnimux:composer:draft-changed'
+
+/**
+ * 依据卡片生成对应的 Prompt 草稿
+ * @param {any} card
+ * @returns {string}
+ */
+export function promptForCard(card) {
+  const name = String(card?.title || card?.name || '').trim()
+  if (!name) return ''
+  if (card.lane === 'featured') return `请基于模板「${name}」，结合我的产品卖点生成对应视频脚本。`
+  if (card.lane === 'assets') return `请结合资产「${name}」继续创作：`
+  if (card.lane === 'products') return `请围绕产品「${name}」撰写内容：`
+  if (card.lane === 'inspiration') return `请参考本地灵感「${name}」继续创作：`
+  if (card.lane === 'trending') return `请对标这条爆款「${name}」复刻一条视频：`
+  if (card.lane === 'skills') return `为我运行技能「${name}」，指导下一步创作流程。`
+  return ''
+}
 
 /**
  * 空输入框写入；已有文字接在后面；同一句不重复。

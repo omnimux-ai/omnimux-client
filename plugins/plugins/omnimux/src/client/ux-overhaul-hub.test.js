@@ -10,13 +10,14 @@ import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { createAttachmentStore } from './attachments/store.ts'
+import { createAttachmentStore } from '@omnimux/client-shared/attachments-store'
 import { createLinkReference, normalizeUserLinkInput, validLinkUrl } from './attachments/linkReference.ts'
 import { createComposerAddController } from './composer-add/controller.js'
 import { en, zh } from './locales.js'
+import { createWelcomeHeaderElement, resolveGreetingUserName, syncWelcomeGreeting } from './welcome-greeting.js'
 
 const zhLookup = new Map(Object.entries(zh))
-import { createWelcomeHeaderElement, resolveGreetingUserName, syncWelcomeGreeting } from './welcome-greeting.js'
+const translateZh = (k) => zhLookup.get(k) || k
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repo = resolve(here, '../../../..')
@@ -118,7 +119,7 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
     let model1 = null
     const controller = createComposerAddController({
       store,
-      t: (k) => zh[k] || k,
+      t: translateZh,
       getCurrentSessionId: () => 's1',
       subscribeCurrentSession: () => () => {},
       renderLibrary: (next) => { model1 = next },
@@ -136,7 +137,7 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
     let model2 = null
     const mixedController = createComposerAddController({
       store: createAttachmentStore(),
-      t: (k) => zh[k] || k,
+      t: translateZh,
       getCurrentSessionId: () => 's2',
       subscribeCurrentSession: () => () => {},
       renderLibrary: (next) => { model2 = next },
@@ -161,7 +162,7 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
   it('H-11: ScenarioSelection omits single-option scenarios and separates provider/model with slash', async () => {
     const { ScenarioSelection } = await loadJsxModule('ScenarioSelection.jsx')
     const singleHtml = renderToStaticMarkup(React.createElement(ScenarioSelection, {
-      t: (k) => zh[k] || k,
+      t: translateZh,
       scope: { getSnapshot: () => ({ value: {} }) },
       value: { byokProviders: [] },
       busy: false,
@@ -188,7 +189,7 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
     assert.equal(nonMediaOnlyHtml, '')
 
     const multiHtml = renderToStaticMarkup(React.createElement(ScenarioSelection, {
-      t: (k) => zh[k] || k,
+      t: translateZh,
       scope: { getSnapshot: () => ({ value: {} }) },
       value: {
         byokProviders: [
@@ -229,7 +230,7 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
       const container = dom.window.document.getElementById('root')
       root = createRoot(container)
       await act(async () => {
-        root.render(React.createElement(ReferenceStorageSection, { t: (k) => zh[k] || k }))
+        root.render(React.createElement(ReferenceStorageSection, { t: translateZh }))
       })
       await act(async () => {
         await new Promise((r) => setTimeout(r, 10))
@@ -293,7 +294,7 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
       const container = dom.window.document.getElementById('root')
       root = createRoot(container)
       await act(async () => {
-        root.render(React.createElement(ClipContextChip, { bridge, sessionId: 's1', t: (k) => zh[k] || k }))
+        root.render(React.createElement(ClipContextChip, { bridge, sessionId: 's1', t: translateZh }))
       })
       const text = container.textContent || ''
       assert.match(text, /Demo Cut/)

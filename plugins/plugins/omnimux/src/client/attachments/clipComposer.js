@@ -1,6 +1,6 @@
 import { clipContextFromEnvelope } from '../../workbench/contract.js'
 import { resolveClipMentionEntity } from './clipMentionSource.ts'
-import { COMPOSER_EDITOR_SELECTOR, focusEditorElement } from './focusEditorElement.ts'
+import { COMPOSER_EDITOR_SELECTOR, focusEditorElement } from '@omnimux/client-shared/focus-editor'
 
 const COMPOSER_SEAT = '[data-composer-seat]'
 const COMPOSER_CARD = '[data-composer-card]'

@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { getGlobalAttachmentStore } from '../../src/client/attachments/store.ts';
+import { getGlobalAttachmentStore } from '@omnimux/client-shared/attachments-store';
 import { submittedAttachmentStore } from '../../src/client/attachments/submittedAttachmentStore.ts';
 import { scanAndEnhanceUserAttachments } from '../../src/client/attachments/userMessageAttachmentsEnhancer.ts';
 import { buildAttachedContextBlock } from '../../src/client/attachments/prompt-assembly.ts';

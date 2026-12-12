@@ -1,5 +1,5 @@
 import React from 'react'
-import { ASSET_HUB_I18N_SPEC } from '../../../omnimux/src/client/workbench/asset-hub-store.js'
+import { ASSET_HUB_I18N_SPEC } from '@omnimux/client-shared/asset-hub-store'
 import { UnifiedLibraryGrid } from '../../../omnimux/src/client/components/library-flow/UnifiedLibraryGrid.jsx'
 
 function RefreshIcon() {
