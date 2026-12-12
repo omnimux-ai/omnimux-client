@@ -11,8 +11,8 @@
 import { type Edge } from '@xyflow/react';
 import { v4 as uuidv4 } from 'uuid';
 import type { CanvasNode } from './canvasInputMutationGateway';
-import { newCanvasClipProjectId } from '../../bridge/clipEvents.ts';
-import { CLIP_EXPORT_COPY_ORIGIN, CLIP_EXPORT_ORIGIN } from '../../nodes/definitions/videoCompositionDownstream.ts';
+import { newCanvasClipProjectId } from '../../../shared/clip/clipEvents.ts';
+import { CLIP_EXPORT_COPY_ORIGIN, CLIP_EXPORT_ORIGIN } from '../../../shared/clip/videoCompositionDownstream.ts';
 
 export interface ClipboardData {
   nodes: CanvasNode[];

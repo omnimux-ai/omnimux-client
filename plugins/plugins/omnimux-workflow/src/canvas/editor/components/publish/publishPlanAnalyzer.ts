@@ -10,7 +10,7 @@ import {
   computeWorkflowHash,
 } from './topologyAnalyzer.ts';
 import { resolveNodeOutputType } from '../../../../shared/graph/materialNode.ts';
-import { extractSocialVideoUrl } from '../../utils/socialMediaVideoUrl.ts';
+import { extractSocialVideoUrl } from '../../../../shared/socialMediaVideoUrl.ts';
 import type {
   FormWidgetType,
   PublishInput,
@@ -18,7 +18,7 @@ import type {
   PublishOutputType,
   PublishPlan,
   PublishWorkflow,
-} from './publishTypes.ts';
+} from '../../../../shared/publish/publishTypes.ts';
 
 export type PublishAnalysisErrorCode =
   | 'multiple_workflows'

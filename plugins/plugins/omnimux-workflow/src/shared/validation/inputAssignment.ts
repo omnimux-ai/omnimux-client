@@ -2,7 +2,7 @@ import type { CapabilityCatalog, ModelParameterSchema } from '../api.ts';
 import { deriveSlotLayout, slotLayoutForOperation } from '../graph/feedSlot/deriveSlotLayout.ts';
 import type { SlotSelection } from '../graph/feedSlot/assembleEffectiveInputs.ts';
 import type { SlotBindings, SlotConflict, SlotLayout } from '../graph/feedSlot/types.ts';
-import { normalizeVideoParamsForSchema, type NormalizedVideoParams } from '../../canvas/editor/components/MaterialNode/ConfigPanel/videoParams/videoParamNormalization.ts';
+import { normalizeVideoParamsForSchema, type NormalizedVideoParams } from './videoParamNormalization.ts';
 import { assignOperationSlots, countAssignedMedia, type InputCandidate, type SlotAssignment, type UnusedCandidate } from './assignOperationSlots.ts';
 import {
   collectAssignedMediaSlotRefs,

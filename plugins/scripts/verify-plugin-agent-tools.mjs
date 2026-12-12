@@ -333,10 +333,6 @@ export const MANIFEST_TOOLS_RATCHET = Object.freeze({
     missing: new Set(['assets_create', 'assets_update', 'assets_delete']),
     extra: new Set(),
   },
-  'omnimux-workflow': {
-    missing: new Set(['canvas_write_table_node', 'canvas_get_table_node']),
-    extra: new Set(),
-  },
 })
 
 /**

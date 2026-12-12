@@ -20,7 +20,7 @@ import {
   hasNodeMaterial,
   type NodeConversationPayload,
 } from './nodeToolbarLogic.ts';
-import { createDefaultVideoCompositionData } from '../../nodes/definitions/videoCompositionStatus.ts';
+import { createDefaultVideoCompositionData } from '../../../shared/clip/videoCompositionStatus.ts';
 import { resolveMediaPreviewUrl, type MediaAssetLike } from './mediaUrl.ts';
 import { withAbsolutePositions } from './planMultiSelectDragConnect.ts';
 

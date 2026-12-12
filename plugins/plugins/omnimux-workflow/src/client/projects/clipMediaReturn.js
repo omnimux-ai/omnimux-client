@@ -1,4 +1,4 @@
-import { isCanvasClipBinding, isClipProjectId, sameClipBinding } from '../../canvas/bridge/clipEvents.ts'
+import { isCanvasClipBinding, isClipProjectId, sameClipBinding } from '../../shared/clip/clipEvents.ts'
 import { WORKFLOW_API_ROUTES } from '../../shared/api.ts'
 import { workflowRequest } from '../api.js'
 import { CANVAS_SENTINEL_PATH, CANVAS_TAB_ID, collectTabs } from './projectCanvas.js'

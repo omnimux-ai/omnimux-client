@@ -6,17 +6,25 @@
  * src/shared/api.ts — the single source of truth shared with the host.
  */
 
-import { requestFilePicker } from 'dsh-ui-kit/native-file-picker';
+import { request, type ApiResult } from '../../shared/httpRequest.ts';
+export { request, type ApiErrorEnvelope, type ApiResult } from '../../shared/httpRequest.ts';
+export {
+  getWorkspaceAssets,
+  saveWorkspaceAssets,
+  mkdirWorkspaceAsset,
+  ingestWorkspaceAssets,
+  indexWorkspaceAssets,
+  instantiateWorkspaceAssets,
+  promoteWorkspaceAsset,
+} from '../../shared/projectAssetsApi.ts';
+export { pickLocalFiles, pickLocalDirectory } from '../../shared/projectFilePicker.ts';
 import { WORKFLOW_API_ROUTES } from '../../shared/api.ts';
 import {
-  extensionsForSlotFiles,
   type LocalMediaProbeItem,
-  type SlotFileFilter,
   type WorkspaceMediaRelinkItem,
   type WorkspaceMediaRelinkTarget,
 } from '../../shared/localMedia.ts';
 import type {
-  ApiUpstream,
   BuildManifest,
   CapabilityCatalog,
   CreateExecutionResponse,
@@ -31,12 +39,6 @@ import type {
   SaveCanvasWorkspacePayload,
   WorkspaceSummary,
 } from '../../shared/canvasTypes.ts';
-import type {
-  IndexProjectAssetsPayload,
-  MkdirProjectAssetsPayload,
-  ProjectAssetsDocument,
-  SaveProjectAssetsPayload,
-} from '../../shared/projectAssets.ts';
 
 /** Upload already bounded bytes; the Host never receives the source URL. */
 export async function importAudioBytes(workspaceId: string, bytes: Blob, signal: AbortSignal): Promise<import('../../shared/projectAssets.ts').AudioBytesResponse> {
@@ -94,41 +96,6 @@ export async function importMediaBytes(
     });
   }
   return result;
-}
-
-/** Error-envelope fields the host may attach to any route response. */
-export interface ApiErrorEnvelope {
-  error?: string;
-  message?: string;
-  /** Upstream attribution, present only on failures that carry a real cause. */
-  upstream?: ApiUpstream;
-}
-
-export interface ApiResult<T> {
-  ok: boolean;
-  status: number;
-  /** Success payload intersected with the error envelope fields. */
-  body: T & ApiErrorEnvelope;
-}
-
-export async function request<T>(
-  path: string,
-  opts: { method?: string; body?: unknown; signal?: AbortSignal; cache?: RequestCache } = {},
-): Promise<ApiResult<T>> {
-  const response = await fetch(path, {
-    method: opts.method ?? 'GET',
-    headers: opts.body === undefined ? undefined : { 'Content-Type': 'application/json' },
-    body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
-    signal: opts.signal,
-    cache: opts.cache,
-  });
-  let json = {} as T & ApiErrorEnvelope;
-  try {
-    json = (await response.json()) as T & ApiErrorEnvelope;
-  } catch {
-    json = { error: `HTTP ${String(response.status)}` } as T & ApiErrorEnvelope;
-  }
-  return { ok: response.ok, status: response.status, body: json };
 }
 
 export function fetchGenerationPreferences(): Promise<ApiResult<import('../../shared/generationPreferences').GenerationPreferencesResponse>> {
@@ -249,106 +216,6 @@ export function getExecution(
 }
 
 export type ExecutionAction = 'pause' | 'resume' | 'cancel';
-
-export function getWorkspaceAssets(
-  id: string,
-  signal?: AbortSignal,
-): Promise<ApiResult<{ assets: ProjectAssetsDocument }>> {
-  return request<{ assets: ProjectAssetsDocument }>(
-    WORKFLOW_API_ROUTES.workspaceAssets(encodeURIComponent(id)),
-    { signal },
-  );
-}
-
-export function saveWorkspaceAssets(
-  id: string,
-  payload: SaveProjectAssetsPayload,
-): Promise<ApiResult<{ assets: ProjectAssetsDocument; current?: number }>> {
-  return request<{ assets: ProjectAssetsDocument; current?: number }>(
-    WORKFLOW_API_ROUTES.workspaceAssets(encodeURIComponent(id)),
-    { method: 'PUT', body: payload },
-  );
-}
-
-export function mkdirWorkspaceAsset(
-  id: string,
-  payload: MkdirProjectAssetsPayload,
-): Promise<ApiResult<{ assets: ProjectAssetsDocument; current?: number }>> {
-  return request<{ assets: ProjectAssetsDocument; current?: number }>(
-    WORKFLOW_API_ROUTES.workspaceAssetsMkdir(encodeURIComponent(id)),
-    { method: 'POST', body: payload },
-  );
-}
-
-export function ingestWorkspaceAssets(
-  id: string,
-  payload: IndexProjectAssetsPayload,
-): Promise<ApiResult<{ assets: ProjectAssetsDocument; current?: number }>> {
-  return request<{ assets: ProjectAssetsDocument; current?: number }>(
-    WORKFLOW_API_ROUTES.workspaceAssetsIngest(encodeURIComponent(id)),
-    { method: 'POST', body: payload },
-  );
-}
-
-export function indexWorkspaceAssets(
-  id: string,
-  payload: IndexProjectAssetsPayload,
-): Promise<ApiResult<{ assets: ProjectAssetsDocument; current?: number }>> {
-  return ingestWorkspaceAssets(id, payload);
-}
-
-export function instantiateWorkspaceAssets(
-  id: string,
-  payload: { globalSubjectId: string; fileIds?: string[]; parentId?: string | null; expectedRev?: number },
-): Promise<ApiResult<{ assets: ProjectAssetsDocument; current?: number }>> {
-  return request<{ assets: ProjectAssetsDocument; current?: number }>(
-    WORKFLOW_API_ROUTES.workspaceAssetsInstantiate(encodeURIComponent(id)),
-    { method: 'POST', body: payload },
-  );
-}
-
-export function promoteWorkspaceAsset(
-  id: string,
-  payload: { relative_path: string; name: string; type?: string },
-): Promise<ApiResult<{ asset: unknown }>> {
-  return request<{ asset: unknown }>(
-    WORKFLOW_API_ROUTES.workspaceAssetsPromote(encodeURIComponent(id)),
-    { method: 'POST', body: payload },
-  );
-}
-
-type LocalPickResult = { path: string | null; paths: string[] };
-
-export function pickLocalFiles(options?: {
-  extensions?: string[];
-  multiple?: boolean;
-  slotFilter?: SlotFileFilter;
-}): Promise<ApiResult<LocalPickResult>> {
-  const { slotFilter, ...nativeOptions } = options ?? {};
-  if (slotFilter) {
-    nativeOptions.extensions = extensionsForSlotFiles(slotFilter, options?.extensions);
-    if (!nativeOptions.extensions.length) {
-      return Promise.resolve({ ok: true, status: 200, body: { path: null, paths: [] } });
-    }
-  }
-  return requestFilePicker(
-    { kind: 'file', multiple: true, ...nativeOptions },
-    () => request<LocalPickResult>(WORKFLOW_API_ROUTES.pick, {
-      method: 'POST',
-      body: { kind: 'file', ...options },
-    }),
-  );
-}
-
-export function pickLocalDirectory(): Promise<ApiResult<LocalPickResult>> {
-  return requestFilePicker(
-    { kind: 'directory', multiple: false },
-    () => request<LocalPickResult>(WORKFLOW_API_ROUTES.pick, {
-      method: 'POST',
-      body: { kind: 'directory' },
-    }),
-  );
-}
 
 export function probeLocalFiles(
   paths: string[],

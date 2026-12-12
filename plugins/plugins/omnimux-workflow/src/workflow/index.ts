@@ -3,8 +3,7 @@
  * (M4: OmniMux seam client when the execution hub is reachable, mock
  * otherwise), the M3 execution engine (ExecutionManager + recovery), the
  * /omnimux-workflow HTTP routes (with the legacy /dsh-workflow alias) onto
- * the webServer seat, and the M5 agent seats (three ctx.tools tools + the
- * workflow:ops systemPrompt section).
+ * the webServer seat, and the Agent tools and workflow:ops system prompt.
  *
  * M3: executions became first-class — creating / pausing / resuming /
  * cancelling runs and streaming the 11-event SSE protocol. Live executions
@@ -14,9 +13,8 @@
  * M4: gateway selection happens here — see seam/gatewaySelection.ts and the
  * README「真实网关」chapter (env override OMNIMUX_WORKFLOW_GATEWAY).
  *
- * M5: agent tools (workflow_list / workflow_run / workflow_snapshot) work
- * directly against this store + executionManager — no HTTP round-trip, no
- * new seam consumers; see agent/agentTools.ts.
+ * Agent tools use the same stores and execution manager as the HTTP routes.
+ * See agent/agentTools.ts for registration.
  */
 
 import { existsSync, mkdirSync } from 'node:fs';
@@ -54,7 +52,7 @@ import { createDirectorOperations } from './director/directorOperations.ts';
 import { registerWorkflowSkills, type WorkflowSkillContextLike } from './workflowSkills.ts';
 import type { AgentSeatContext } from './agent/agentTools';
 // Installs the same pure catalog line resolver as the canvas bundle.
-import '../canvas/editor/components/MaterialNode/ConfigPanel/channelGroups.ts';
+import '../shared/validation/installLineConstraintResolver.ts';
 
 type WebServer = {
   register: (route: {
@@ -155,7 +153,6 @@ export function mountWorkflowHost(ctx: HostContext, opts: MountWorkflowHostOptio
     gateway,
     workspaceStore: store,
     getSeam: (name) => ctx.get?.(name),
-    getTool: (name) => (ctx as any).tools?.get?.(name) ?? (typeof ctx.get === 'function' ? (ctx.get('tools') as any)?.get?.(name) : undefined),
     mediaDir: paths.mediaDir,
     persistGenerated: (input) => persistGeneratedArtifact({
       ...input,
@@ -176,7 +173,6 @@ export function mountWorkflowHost(ctx: HostContext, opts: MountWorkflowHostOptio
 
   const dispatcher = createWorkflowDispatcher({
     getSeam: (name) => ctx.get?.(name),
-    getTool: (name) => (ctx as any).tools?.get?.(name) ?? (typeof ctx.get === 'function' ? (ctx.get('tools') as any)?.get?.(name) : undefined),
     store,
     directorOperations,
     directorSessionFactory,
@@ -293,7 +289,7 @@ export function mountWorkflowHost(ctx: HostContext, opts: MountWorkflowHostOptio
   // so Hub `headlessSkill` and foreground Agent chat share the exact same source of truth.
   registerWorkflowSkills(ctx as WorkflowSkillContextLike);
 
-  // ---- M5 agent seats: three tools + workflow:ops systemPrompt section ----
+  // ---- Agent tools and workflow:ops system prompt ----
   // Host-side only (store + executionManager in-process, no HTTP calls).
   // Mounts when either seat is present; wrapped in ctx.effect for disposal.
   if (ctx.tools || ctx.systemPrompt) {

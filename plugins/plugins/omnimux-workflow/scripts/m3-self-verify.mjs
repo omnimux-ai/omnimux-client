@@ -1,8 +1,8 @@
 /**
  * M3 self-verification script (完成标准 #2).
  *
- * End-to-end against the built dist/index.js with the PRODUCTION mock
- * gateway (1-3s simulated latency), over a temp $DSH_HOME:
+ * End-to-end against dist/index.js with a mock upstream that stays alive
+ * across Host remounts (1-3s simulated latency), using a temporary directory:
  *   1. create a 3-node linear DAG workspace
  *   2. create a full execution -> SSE yields the complete 11-event sequence
  *   3. pause -> paused; resume -> completed
@@ -62,6 +62,13 @@ function fakeReq({ method = 'GET', url = '/', body = undefined }) {
   };
 }
 
+// Only the workflow Host restarts. The fake upstream still owns its tasks.
+const upstream = host.createMockGateway();
+const gateway = {
+  ...upstream,
+  reconcileTask: (ref, dest, signal) => upstream.awaitTask(ref.taskId, dest, signal),
+};
+
 function mount(dir) {
   const captured = { handler: null };
   const webServer = {
@@ -71,7 +78,7 @@ function mount(dir) {
     },
   };
   const dispose = host.mountWorkflowHost(
-    { webServer },
+    { webServer, get: (name) => name === 'connection' ? { requestRejection: () => undefined } : undefined },
     {
       paths: {
         root: dir,
@@ -79,7 +86,7 @@ function mount(dir) {
         executionsDir: join(dir, 'executions'),
         mediaDir: join(dir, 'media'),
       },
-      // No gateway override: the production default mock (1-3s latency).
+      gateway,
     },
   );
   return { dispose, handler: captured.handler };

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createAsyncInstanceGate } from './asyncInstanceGate.ts';
+import { createAsyncInstanceGate } from '../../../shared/asyncInstanceGate.ts';
 
 test('tickets cannot cross instances or survive cancellation', () => {
   const a = createAsyncInstanceGate(), b = createAsyncInstanceGate();

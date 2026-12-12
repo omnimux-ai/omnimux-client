@@ -25,7 +25,7 @@ import {
   isComfyCardVisible,
   shouldMountComfyFrame,
   wantsComfyFrame,
-} from '../src/canvas/editor/utils/comfyPageCard.ts';
+} from '../src/shared/comfyui/comfyPageCard.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = (rel) => readFileSync(join(here, '../src', rel), 'utf8');

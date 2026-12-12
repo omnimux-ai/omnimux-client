@@ -28,9 +28,9 @@ import {
   getWorkspaceAssets,
   mkdirWorkspaceAsset,
   ingestWorkspaceAssets,
-  pickLocalFiles,
-} from '../../canvas/bridge/apiClient.ts'
-import { useAsyncInstanceGuard } from '../../canvas/editor/hooks/useAsyncInstanceGuard.ts'
+} from '../../shared/projectAssetsApi.ts'
+import { pickLocalFiles } from '../../shared/projectFilePicker.ts'
+import { useAsyncInstanceGuard } from './useAsyncInstanceGuard.js'
 import { injectWorkflowStyles } from '../styles.js'
 import { NewLocalProjectDialog } from './NewLocalProjectDialog.jsx'
 import { dismissProductStage, runNewProject } from './newProject.js'

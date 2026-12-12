@@ -145,7 +145,7 @@ describe('UX overhaul regression: omnimux-workflow', () => {
     const pickerPolicy = read('src/canvas/editor/utils/resourcePickerPolicy.ts');
     const cascade = read('src/canvas/editor/components/MaterialNode/ConfigPanel/ModelCascadeMenu.tsx');
     const reconciler = read('src/canvas/editor/components/MaterialNode/ConfigPanel/channelContractReconciler.ts');
-    const groups = read('src/canvas/editor/components/MaterialNode/ConfigPanel/channelGroups.ts');
+    const groups = read('src/shared/validation/channelGroups.ts');
     const depthSvc = read('src/workflow/videoDepth/service.ts');
 
     assert.doesNotMatch(matNode, /<select\b|<CustomSelect\b|wf-material-node__capability/);

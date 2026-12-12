@@ -52,13 +52,6 @@ function harness(t, opts = {}) {
   const dispatcher = createWorkflowDispatcher({
     store,
     mediaDir: join(root, 'media'),
-    getTool: (name) => {
-      if (name === 'video_process') {
-        if (opts.noVideoProcess) return undefined;
-        return videoProcessTool;
-      }
-      return undefined;
-    },
     getSeam: (name) => {
       if (name === 'videoProcess') {
         if (opts.noVideoProcess) return undefined;
@@ -211,7 +204,6 @@ function projectHarness(t) {
     store,
     mediaDir: join(root, 'media'),
     assetsStore,
-    getTool: (name) => (name === 'video_process' ? videoProcessTool : undefined),
     getSeam: (name) => (name === 'videoProcess' ? videoProcessTool : undefined),
   });
 

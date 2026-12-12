@@ -6,7 +6,7 @@
 import { resolveNodeLifecycle } from './nodeMaterialLifecycle.ts';
 import { localFilePathFromUrl, projectFileMediaUrl } from '../../../shared/localMedia.ts';
 import { readCurrentText } from '../../../shared/graph/nodeInputSource.ts';
-import { isSupportedSocialVideoUrl } from './socialMediaVideoUrl.ts';
+import { isSupportedSocialVideoUrl } from '../../../shared/socialMediaVideoUrl.ts';
 
 export const DEFAULT_PILL_MAX_WIDTH = 380;
 /**

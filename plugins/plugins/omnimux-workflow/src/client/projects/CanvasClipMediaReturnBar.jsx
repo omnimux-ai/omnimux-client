@@ -1,6 +1,6 @@
 import { useId, useState, useSyncExternalStore } from 'react'
 import { Button } from 'dsh-ui-kit'
-import { sameClipMediaOutput, selectedStudioReturnRows } from '../../canvas/bridge/clipMediaOutputs.ts'
+import { sameClipMediaOutput, selectedStudioReturnRows } from '../../shared/clip/clipMediaOutputs.ts'
 
 const emptyOutputs = Object.freeze([])
 const getEmptyOutputs = () => emptyOutputs

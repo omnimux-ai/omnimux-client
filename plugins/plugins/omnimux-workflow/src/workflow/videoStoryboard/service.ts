@@ -1,6 +1,5 @@
 import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { isAbsolute, join, basename } from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceStore } from '../workspace/WorkspaceStore.ts';
 import { localFileMediaUrl } from '../../shared/localMedia.ts';
@@ -41,7 +40,6 @@ import {
 
 export interface VideoStoryboardServiceDeps {
   store: WorkspaceStore;
-  getTool?: (name: string) => unknown;
   getSeam?: (name: string) => unknown;
   mediaDir?: string;
   resolveProjectFile?: (workspaceId: string, rel: string) => string;
@@ -112,42 +110,22 @@ export async function extractVideoFrame(
   destPath: string,
   videoProcess?: { execute?: (args: Record<string, unknown>) => Promise<any> },
 ): Promise<boolean> {
-  // 1. 优先调用 videoProcess 服务
-  if (videoProcess && typeof videoProcess.execute === 'function') {
-    try {
-      await videoProcess.execute({
-        capability: 'video_thumbnail_extract',
-        input: {
-          videoUrl: videoPath,
-          timeSeconds: Math.max(0, timeSec),
-          maxEdge: 640,
-        },
-        dest: destPath,
-      });
-      if (existsSync(destPath) && statSync(destPath).size > 500) {
-        return true;
-      }
-    } catch {}
+  if (typeof videoProcess?.execute !== 'function') return false;
+  try {
+    await videoProcess.execute({
+      capability: 'video_thumbnail_extract',
+      input: {
+        videoUrl: videoPath,
+        timeSeconds: Math.max(0, timeSec),
+        maxEdge: 640,
+      },
+      dest: destPath,
+    });
+    return existsSync(destPath) && statSync(destPath).size > 500;
+  } catch {
+    // 分镜文字可独立使用，抽帧失败时保持画面单元格为空。
+    return false;
   }
-
-  // 2. 宿主直接探测执行 ffmpeg (检查标准 brew/usr 目录)
-  const candidateBins = ['ffmpeg', '/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg'];
-  for (const bin of candidateBins) {
-    try {
-      const res = spawnSync(bin, [
-        '-ss', String(Math.max(0, timeSec)),
-        '-i', videoPath,
-        '-frames:v', '1',
-        '-q:v', '2',
-        '-y', destPath,
-      ], { timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] });
-      if (res.status === 0 && existsSync(destPath) && statSync(destPath).size > 500) {
-        return true;
-      }
-    } catch {}
-  }
-
-  return false;
 }
 
 const logger = createWorkflowLogger('video-storyboard');
@@ -238,8 +216,8 @@ export function createVideoStoryboardService(deps: VideoStoryboardServiceDeps) {
       } catch {}
     }
 
-    // 4. 调用 video_process (capability: 'video_scene_detect') 进行分镜切分与图片抽取
-    const videoProcess = (deps.getSeam?.('videoProcess') ?? deps.getTool?.('video_process')) as
+    // 4. 调用 videoProcess (capability: 'video_scene_detect') 进行分镜切分与图片抽取
+    const videoProcess = deps.getSeam?.('videoProcess') as
       | { execute?: (args: Record<string, unknown>) => Promise<any> }
       | undefined;
 

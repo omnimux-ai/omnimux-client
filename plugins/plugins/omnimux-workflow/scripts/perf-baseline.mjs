@@ -64,22 +64,10 @@ function buildGraph() {
 }
 
 // ============================================================================
-// Zero-latency gateway (measurement harness — NOT the mock gateway).
+// Use the Host's test catalog and valid artifacts without generation latency.
 // ============================================================================
 
-let taskSeq = 0;
-const fastGateway = {
-  async submit() {
-    taskSeq += 1;
-    return { taskId: `perf_${taskSeq}`, mode: 'submitted' };
-  },
-  async awaitTask(_taskId, dest) {
-    return { url: dest };
-  },
-  async capabilities() {
-    return { source: 'static-stub', text: [], image: [], video: [], audio: [] };
-  },
-};
+const fastGateway = host.createMockGateway({ minLatencyMs: 0, maxLatencyMs: 0 });
 
 // ============================================================================
 // Timing helpers
@@ -149,7 +137,7 @@ function mount(dir) {
     },
   };
   const dispose = host.mountWorkflowHost(
-    { webServer },
+    { webServer, get: (name) => name === 'connection' ? { requestRejection: () => undefined } : undefined },
     {
       paths: {
         root: dir,
@@ -348,6 +336,7 @@ try {
 // Report
 // ============================================================================
 
+if (exitCode) process.exit(exitCode);
 console.log('\n========== omnimux-workflow 性能基线（M5） ==========');
 console.log(`图规模：${NODE_COUNT} 节点 / ${edges.length} 边（${LAYERS} 层 × ${PER_LAYER}，零延迟网关）`);
 console.log(`1. 拓扑分层 getTopologicalGroups        ${fmt(numbers.topoLayeringMs)}`);

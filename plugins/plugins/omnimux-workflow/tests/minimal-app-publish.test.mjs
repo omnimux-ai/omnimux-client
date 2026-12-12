@@ -49,8 +49,8 @@ test('minimal app publish: text link group run produces a video output', async (
       gateway: { capabilities: async () => ({ text: [], image: [], video: [], audio: [], fingerprint: 'test' }) },
       mediaDir: join(dir, 'media'),
       workspaceStore: store,
-      getTool: (name) => name === 'omnimux_social_data'
-        ? { execute: async () => ({ data: { video_url: 'https://cdn.example.com/video.mp4', title: '提取视频' } }) }
+      getSeam: (name) => name === 'socialData'
+        ? { fetch: async () => ({ data: { video_url: 'https://cdn.example.com/video.mp4', title: '提取视频' } }) }
         : undefined,
       fetcher: async () => new Response(Buffer.from('fake-mp4'), { status: 200 }),
     });
