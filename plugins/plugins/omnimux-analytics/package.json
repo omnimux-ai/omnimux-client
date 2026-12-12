@@ -17,6 +17,7 @@
   "files": [
     "src",
     "lib/client.js",
+    "lib/host-kit.js",
     "scripts/build-client.mjs",
     "scripts/contract-probe.mjs",
     "locale",

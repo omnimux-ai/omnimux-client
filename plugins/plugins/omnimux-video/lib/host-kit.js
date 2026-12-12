@@ -1,4 +1,4 @@
-// Generated from @omnimux/host-kit; source-sha256: c1eab691dee08b2cf3a7a4310438dd5b88596ba8fb6c558f6e5becdefe2bc898
+// Generated from @omnimux/host-kit; source-sha256: 16719ef5d767e142069cb33b9801200f40f2c5ca7758fd51354b3acf095f56bf
 
 // src/ssrf.js
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -545,11 +545,173 @@ function registerBundledSkills(ctx, { provider, rank = BUNDLED_SKILL_RANK, skill
   const direct = typeof ctx.get === "function" ? ctx.get("skills") : ctx.skills;
   mountInto(direct);
 }
+
+// src/dsh-home.js
+import { homedir } from "node:os";
+import { join as join3 } from "node:path";
+function resolveDshHome(homeDir, env = process.env) {
+  if (typeof homeDir === "string" && homeDir.trim() !== "") {
+    return homeDir.trim();
+  }
+  if (typeof env?.DSH_HOME === "string" && env.DSH_HOME.trim() !== "") {
+    return env.DSH_HOME.trim();
+  }
+  return join3(homedir(), ".dsh");
+}
+
+// src/http.js
+function hostRequestRejection(req, getConnection, peer, opts = {}) {
+  if (peer !== void 0 && peer !== null && typeof peer === "object") return void 0;
+  try {
+    const connection = getConnection?.();
+    if (typeof connection?.requestRejection !== "function") return 503;
+    const raw = connection.requestRejection(req);
+    if (raw === void 0) return void 0;
+    const status = typeof raw === "number" ? raw : raw?.status;
+    return typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599 ? status : 403;
+  } catch (err) {
+    opts.onError?.(err);
+    return 503;
+  }
+}
+function requestRejection(req, getConnection, peer, opts = {}) {
+  try {
+    const headers = req?.headers || {};
+    if (headers["sec-fetch-site"] === "cross-site" || headers["sec-fetch-site"] === "same-site") return 403;
+    const source = headers.origin ?? headers.referer;
+    if (source !== void 0) {
+      if (typeof source !== "string" || !source || source === "null") return 403;
+      if (typeof headers.host !== "string" || !headers.host.trim()) return 403;
+      const actual = new URL(source);
+      const expected = new URL(`${req?.socket?.encrypted ? "https" : "http"}://${headers.host.trim()}`);
+      if (!["http:", "https:"].includes(actual.protocol) || actual.username || actual.password || actual.origin !== expected.origin) {
+        return 403;
+      }
+      if (headers.origin !== void 0 && (actual.pathname !== "/" || actual.search || actual.hash)) return 403;
+    } else if (headers["sec-fetch-site"] !== void 0) {
+      const method = String(req?.method || "GET").toUpperCase();
+      if (!["GET", "HEAD"].includes(method)) return 403;
+    }
+  } catch {
+    return 403;
+  }
+  return hostRequestRejection(req, getConnection, peer, opts);
+}
+function parseByteRange(rangeHeader, totalSize, opts = {}) {
+  if (typeof rangeHeader !== "string" || rangeHeader === "") return null;
+  const strict = opts.strict === true;
+  const trimmed = rangeHeader.trim();
+  if (!/^bytes=/i.test(trimmed)) return strict ? { invalid: true } : null;
+  const spec = trimmed.slice(6).trim();
+  if (spec === "") return { invalid: true };
+  if (spec.includes(",")) return strict ? { invalid: true } : null;
+  const match = /^(\d*)-(\d*)$/.exec(spec);
+  if (!match || match[1] === "" && match[2] === "") return { invalid: true };
+  if (!Number.isFinite(totalSize) || totalSize <= 0) return { invalid: true };
+  if (match[1] === "") {
+    const suffix = Number(match[2]);
+    if (!Number.isSafeInteger(suffix) || suffix <= 0) return { invalid: true };
+    return { start: Math.max(0, totalSize - suffix), end: totalSize - 1 };
+  }
+  const start = Number(match[1]);
+  const rawEnd = match[2] === "" ? totalSize - 1 : Number(match[2]);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(rawEnd) || start < 0 || start >= totalSize || rawEnd < start) {
+    return { invalid: true };
+  }
+  return { start, end: Math.min(rawEnd, totalSize - 1) };
+}
+function sendJson(res, status, body, opts = {}) {
+  const omitBodyOn204 = opts.omitBodyOn204 === true;
+  const text = omitBodyOn204 && status === 204 ? "" : JSON.stringify(body);
+  if (!(omitBodyOn204 && status === 204) && typeof opts.secretGuard === "function" && opts.secretGuard(text)) {
+    opts.onSecretBlocked?.({ status, text });
+    res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify(opts.secretErrorBody ?? { error: "refused to emit a secret" }));
+    return false;
+  }
+  const resHeaders = {
+    "Content-Type": "application/json; charset=utf-8",
+    ...opts.contentLength ? { "Content-Length": Buffer.byteLength(text) } : {},
+    ...opts.headers
+  };
+  res.writeHead(status, resHeaders);
+  res.end(text);
+  return true;
+}
+var HttpBodyError = class extends Error {
+  /**
+   * @param {'payload-too-large' | 'invalid-json'} code
+   * @param {string} message
+   * @param {number} [limit]
+   */
+  constructor(code, message, limit) {
+    super(message);
+    this.name = "HttpBodyError";
+    this.code = code;
+    if (limit !== void 0) this.limit = limit;
+  }
+};
+async function readRawBody(req, opts = {}) {
+  const maxBytes = typeof opts.maxBytes === "number" && opts.maxBytes >= 0 ? opts.maxBytes : 1024 * 1024;
+  const keepOpen = opts.keepOpen === true;
+  const drainOnOverflow = opts.drainOnOverflow === true;
+  const destroyOnOverflow = opts.destroyOnOverflow === true;
+  if (opts.checkContentLength) {
+    const rawHeader = req?.headers?.["content-length"];
+    const firstHeader = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
+    if (firstHeader !== void 0) {
+      const declared = Number(firstHeader);
+      if (Number.isFinite(declared) && declared > maxBytes) {
+        if (keepOpen) req?.resume?.();
+        throw new HttpBodyError("payload-too-large", `request body exceeds ${maxBytes} bytes`, maxBytes);
+      }
+    }
+  }
+  const input = keepOpen && typeof req?.iterator === "function" ? req.iterator({ destroyOnReturn: false }) : req;
+  const chunks = [];
+  let total = 0;
+  let overflow = false;
+  for await (const chunk of input) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > maxBytes) {
+      if (drainOnOverflow) {
+        overflow = true;
+        chunks.length = 0;
+        continue;
+      }
+      if (destroyOnOverflow) req?.destroy?.();
+      else if (keepOpen) req?.resume?.();
+      throw new HttpBodyError("payload-too-large", `request body exceeds ${maxBytes} bytes`, maxBytes);
+    }
+    chunks.push(buf);
+  }
+  if (overflow) {
+    throw new HttpBodyError("payload-too-large", `request body exceeds ${maxBytes} bytes`, maxBytes);
+  }
+  return Buffer.concat(chunks, total);
+}
+async function readJsonBody(req, opts = {}) {
+  const raw = await readRawBody(req, opts);
+  if (raw.length === 0) {
+    return opts.emptyValue !== void 0 ? opts.emptyValue : {};
+  }
+  try {
+    return JSON.parse(raw.toString("utf8"));
+  } catch (err) {
+    if (opts.onInvalidJson === "throw") {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new HttpBodyError("invalid-json", `Malformed JSON request body: ${msg}`);
+    }
+    return null;
+  }
+}
 export {
   ALLOWED_PUBLIC_PORTS,
   BLOCKED_HOSTNAMES,
   BLOCKED_HOST_SUFFIXES,
   BUNDLED_SKILL_RANK,
+  HttpBodyError,
   REDIRECT_STATUSES,
   atomicWriteFile,
   atomicWriteFileSync,
@@ -557,6 +719,7 @@ export {
   atomicWriteJsonSync,
   createPinnedLookup,
   expandIpv6Words,
+  hostRequestRejection,
   isAllowedConnectPort,
   isAllowedPublicPort,
   isAlternativeNumericIpv4,
@@ -568,11 +731,17 @@ export {
   isSyntheticProxyIpv4,
   loadBundledSkills,
   normalizeHostname,
+  parseByteRange,
   parseFrontmatterBoolean,
   parseInvocationPolicy,
   parseNumericIpv4,
   parseSkillFrontmatter,
+  readJsonBody,
+  readRawBody,
   registerBundledSkills,
+  requestRejection,
+  resolveDshHome,
   resolvePhysicalDir,
-  resolvePublicHost
+  resolvePublicHost,
+  sendJson
 };

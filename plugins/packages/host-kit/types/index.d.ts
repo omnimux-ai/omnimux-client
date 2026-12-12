@@ -155,3 +155,66 @@ export function registerBundledSkills(
   ctx: SkillContextLike | undefined | null,
   opts: { provider: string; rank?: number; skills: ReadonlyArray<BundledSkillEntry>; bindEffectDisposer?: boolean },
 ): void
+
+export function resolveDshHome(homeDir?: string | null, env?: { DSH_HOME?: string }): string
+
+export interface ByteRange {
+  start: number
+  end: number
+}
+
+export interface ByteRangeInvalid {
+  invalid: true
+}
+
+export interface SendJsonOptions {
+  headers?: Record<string, string>
+  secretGuard?: (serialized: string) => boolean
+  secretErrorBody?: unknown
+  onSecretBlocked?: (info: { status: number; text: string }) => void
+  omitBodyOn204?: boolean
+  contentLength?: boolean
+}
+
+export interface ReadBodyOptions {
+  maxBytes?: number
+  checkContentLength?: boolean
+  keepOpen?: boolean
+  drainOnOverflow?: boolean
+  destroyOnOverflow?: boolean
+}
+
+export interface ReadJsonBodyOptions extends ReadBodyOptions {
+  emptyValue?: unknown
+  onInvalidJson?: 'null' | 'throw'
+}
+
+export declare class HttpBodyError extends Error {
+  readonly code: 'payload-too-large' | 'invalid-json'
+  readonly limit?: number
+  constructor(code: 'payload-too-large' | 'invalid-json', message: string, limit?: number)
+}
+
+export function hostRequestRejection(
+  req: unknown,
+  getConnection: (() => { requestRejection?: (req: any) => number | { status?: number } | undefined } | undefined) | undefined,
+  peer?: unknown,
+  opts?: { onError?: (err: unknown) => void },
+): number | undefined
+
+export function requestRejection(
+  req: unknown,
+  getConnection: (() => { requestRejection?: (req: any) => number | { status?: number } | undefined } | undefined) | undefined,
+  peer?: unknown,
+  opts?: { onError?: (err: unknown) => void },
+): number | undefined
+
+export function parseByteRange(
+  rangeHeader: string | undefined,
+  totalSize: number,
+  opts?: { strict?: boolean },
+): ByteRange | ByteRangeInvalid | null
+
+export function sendJson(res: unknown, status: number, body: unknown, opts?: SendJsonOptions): boolean
+export function readRawBody(req: unknown, opts?: ReadBodyOptions): Promise<Buffer>
+export function readJsonBody(req: unknown, opts?: ReadJsonBodyOptions): Promise<unknown>

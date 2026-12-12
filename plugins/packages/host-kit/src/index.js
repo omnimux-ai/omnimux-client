@@ -35,3 +35,17 @@ export {
   registerBundledSkills,
   resolvePhysicalDir,
 } from './skills.js'
+
+export {
+  resolveDshHome,
+} from './dsh-home.js'
+
+export {
+  HttpBodyError,
+  hostRequestRejection,
+  parseByteRange,
+  readJsonBody,
+  readRawBody,
+  requestRejection,
+  sendJson,
+} from './http.js'

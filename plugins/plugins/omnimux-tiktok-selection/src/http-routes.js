@@ -1,5 +1,11 @@
 import { createReadStream } from 'node:fs'
 import { SelectionError, httpStatusForError } from './errors.js'
+import {
+  hostRequestRejection,
+  HttpBodyError,
+  readJsonBody as hostKitReadJsonBody,
+  sendJson as hostKitSendJson,
+} from '../lib/host-kit.js'
 
 export const ROUTE_PREFIX = '/omnimux/tiktok-selection'
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
@@ -65,14 +71,9 @@ export function assertLocalWrite(req) {
 }
 
 export function sendJson(res, status, body) {
-  const text = JSON.stringify(body)
-  if (SECRET_PATTERNS.some((pattern) => pattern.test(text))) {
-    res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' })
-    res.end(JSON.stringify({ error: 'refused to emit a secret' }))
-    return
-  }
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
-  res.end(text)
+  hostKitSendJson(res, status, body, {
+    secretGuard: (text) => SECRET_PATTERNS.some((pattern) => pattern.test(text)),
+  })
 }
 
 const MEDIA_SECURITY_HEADERS = {
@@ -136,23 +137,18 @@ export function sendMediaStream(res, status, stream) {
 }
 
 export async function readJsonBody(req, maxBytes = MAX_JSON_BODY_BYTES) {
-  const tooLarge = () => new SelectionError('payload-too-large', `request body exceeds ${maxBytes} bytes`)
-  if (Number(headerOf(req, 'content-length')) > maxBytes) throw tooLarge()
-
-  const chunks = []
-  let bytes = 0
-  // Keep the socket open long enough to send a 413 when the limit is reached.
-  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-    bytes += buffer.length
-    if (bytes > maxBytes) throw tooLarge()
-    chunks.push(buffer)
-  }
-  if (bytes === 0) return {}
   try {
-    return JSON.parse(Buffer.concat(chunks, bytes).toString('utf8'))
+    return await hostKitReadJsonBody(req, {
+      maxBytes,
+      checkContentLength: true,
+      keepOpen: true,
+      onInvalidJson: 'throw',
+    })
   } catch (err) {
-    throw new SelectionError('invalid-json', `Malformed JSON request body: ${err.message}`)
+    if (err instanceof HttpBodyError) {
+      throw new SelectionError(err.code, err.code === 'payload-too-large' ? `request body exceeds ${maxBytes} bytes` : err.message)
+    }
+    throw err
   }
 }
 
@@ -291,18 +287,6 @@ export function createHttpHandler(dispatcher, logger) {
 function headerOf(req, name) {
   const val = req.headers?.[name]
   return Array.isArray(val) ? val[0] : val
-}
-
-function hostRequestRejection(req, getConnection, peer) {
-  if (peer !== undefined && peer !== null && typeof peer === 'object') return undefined
-  try {
-    const connection = getConnection?.()
-    if (typeof connection?.requestRejection !== 'function') return 503
-    const rejection = connection.requestRejection(req)
-    return rejection === undefined ? undefined : (Number.isInteger(rejection) && rejection >= 400 && rejection <= 599 ? rejection : 403)
-  } catch {
-    return 503
-  }
 }
 
 export function registerSelectionRoutes(webServer, dispatcher, logger, deps = {}) {

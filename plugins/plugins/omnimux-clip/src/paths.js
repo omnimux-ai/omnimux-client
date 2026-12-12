@@ -1,16 +1,9 @@
 import { mkdirSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
+import { resolveDshHome } from '../lib/host-kit.js'
 import { ClipDomainError } from './errors.js'
 
-/**
- * Resolve the official DSH home, matching the hub / assets convention.
- * @param {string | undefined} [homeDir]
- * @param {{ DSH_HOME?: string }} [env]
- */
-export function resolveDshHome(homeDir, env = process.env) {
-  return homeDir || env.DSH_HOME || join(homedir(), '.dsh')
-}
+export { resolveDshHome }
 
 /**
  * All clip state lives under `<dsh home>/omnimux/clip/`.

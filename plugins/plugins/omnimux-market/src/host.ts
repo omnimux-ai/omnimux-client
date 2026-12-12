@@ -33,6 +33,7 @@ import { QueryService, createWorkshopSources } from './workshop-sources.js'
 import type { WorkshopSources, WorkshopDetailRequest } from './workshop-sources.js'
 import { RequestGuard, canonicalWorkshopOrigin, WORKSHOP_READ_METHODS } from './workshop-request-guard.js'
 import type { WorkshopConnection, WorkshopReadAuthorization, WorkshopReadMethod } from './workshop-request-guard.js'
+import { hostRequestRejection as hostKitRequestRejection } from './host-kit.js'
 import { WorkshopReadError } from './workshop-store.js'
 import type { CapabilityResult, WorkshopReadScope, WorkshopState, WorkshopInventoryResult, WorkshopQueryRequest } from './types.js'
 import { cloneJson, renderInstall, renderList, renderSearch } from './host-render.js'
@@ -347,24 +348,15 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.inject(['webServer'], (c) => {
     const server = (c as unknown as { webServer: { register: (route: { kind: string; path: string; auth?: 'anonymous' | 'required' | 'deny'; handler: (req: IncomingMessage, res: ServerResponse, peer?: unknown) => void | Promise<void> }) => void } }).webServer
-    const hostRequestRejection = (req: IncomingMessage, peer?: unknown): number | undefined => {
-      if (peer !== undefined && peer !== null && typeof peer === 'object') return undefined
-      try {
-        const service = (c as unknown as { get(name: string): unknown }).get('connection') as {
-          requestRejection?: (r: IncomingMessage) => number | { status: number } | undefined
-        } | undefined
-        if (typeof service?.requestRejection !== 'function') return 503
-        const raw = service.requestRejection(req)
-        if (raw === undefined) return undefined
-        const status = typeof raw === 'number' ? raw : raw?.status
-        return typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599 ? status : 403
-      } catch {
-        return 503
-      }
-    }
     const guardRoute = (handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>) =>
       async (req: IncomingMessage, res: ServerResponse, peer?: unknown) => {
-        const rejection = hostRequestRejection(req, peer)
+        const rejection = hostKitRequestRejection(
+          req,
+          () => (c as unknown as { get(name: string): unknown }).get('connection') as {
+            requestRejection?: (r: IncomingMessage) => number | { status?: number } | undefined
+          } | undefined,
+          peer,
+        )
         if (rejection !== undefined) {
           res.statusCode = rejection
           res.setHeader('content-type', 'application/json; charset=utf-8')
