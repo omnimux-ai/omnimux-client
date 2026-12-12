@@ -102,7 +102,7 @@ npm run build      # 显式重建：dist/index.js、lib/client.js、lib/canvas.j
 
 生成的默认通道是 **OmniMuxSeamClient**（`src/workflow/seam/omnimuxGateway.ts`）：画布插件通过 cordis 依赖注入 `ctx.get('videoGenerate' | 'imageGenerate' | 'textComplete')` 消费执行中枢（hub）能力——**不 import hub 包、不自带 HTTP client、不落任何 provider key**（见[中枢边界](../omnimux/AGENTS.md#hard-bounds)）。
 
-视频本地处理通过 `videoProcess.execute`。分镜表抽帧不可用时保留文字，画面留空。提取路由按 URL 路径识别 MP4、WebM、MOV 和 M4V 直链，直接下载时保留查询参数，不标记社媒平台。社媒帖子解析通过 `socialData.fetch`，明确的权限或额度拒绝会停止下载。Hub 的通用请求错误可能包含业务拒绝，无论 HTTP 状态如何均停止转发。TikTok 短链在本地无法解析作品 ID、渠道故障明确可重试或传输异常未携带状态与错误码时，仍可使用备用解析。后台分析通过 `headlessSkill.run`。工作流向其他插件提供 `omnimux-workflow` 无界面执行接缝和 `workflowClip` 画布剪辑接缝。完整接缝列表见 [dsh.manifest.json](dsh.manifest.json)。
+视频本地处理通过 `videoProcess.execute`。分镜表抽帧不可用时保留文字，画面留空。提取路由按 URL 路径识别 MP4、WebM、MOV 和 M4V 直链，直接下载时保留查询参数，不标记社媒平台。社媒帖子解析通过 `socialData.fetch`。服务未挂载或缺少该方法时返回 `503 needs-provider`，不转发原链接。明确的权限或额度拒绝会停止下载。Hub 的通用请求错误可能包含业务拒绝，无论 HTTP 状态如何均停止转发。TikTok 短链在本地无法解析作品 ID、渠道故障明确可重试或传输异常未携带状态与错误码时，仍可使用备用解析。后台分析通过 `headlessSkill.run`。工作流向其他插件提供 `omnimux-workflow` 无界面执行接缝和 `workflowClip` 画布剪辑接缝。完整接缝列表见 [dsh.manifest.json](dsh.manifest.json)。
 
 ### 装配与降级
 
@@ -154,19 +154,7 @@ hub 错误（`OmnimuxError`，带 `code`）映射为节点执行错误，格式 
 
 ## 性能基线（M5）
 
-`npm run perf:baseline`（`scripts/perf-baseline.mjs`）：200 节点 / 380 边分层 DAG + **零延迟网关**（隔离调度/持久化/事件管道的纯开销，不含生成延迟），本机实测（Apple Silicon，Node 22）：
-
-| 指标 | 数值 |
-|---|---|
-| 拓扑分层 `getTopologicalGroups`（50 次均值） | ~0.15ms |
-| subset 上游闭包 `resolveExecutionSubgraph`（50 次均值） | ~0.14ms |
-| 引擎直跑 `scheduler.execute()`（200 节点，602 事件） | ~3ms（~20 万事件/s） |
-| 200 节点快照保存 PUT（JSON 序列化 + 原子写） | ~6ms |
-| 创建执行 POST executions | ~6ms |
-| host 全链路（创建 → SSE execution_complete，1002 事件） | ~10ms（~10 万事件/s，~2.1 万节点/s） |
-| 状态快照轮询 GET executions/:id | ~0.4ms/次 |
-
-结论：200 节点规模下 host 侧调度与事件管道开销在毫秒级，瓶颈只会出现在真实生成的网络等待（这正是 seam 并发上限守卫的场景）。
+运行 `npm run perf:baseline` 测量 200 节点、380 条边的分层 DAG。脚本使用 Host 的模拟模型目录，生成延迟设为 0，保留模拟产物落盘。输出包括拓扑分层、子图计算、调度、快照保存、执行创建、SSE 完成事件和状态轮询。比较耗时请使用相同环境和相同版本的测试脚本。
 
 **island（浏览器）侧验证方法**（现场手动，不强制自动化）：
 1. 造图：打开画布 → 控制台执行批量建节点脚本（或复制粘贴 10×20 网格），达成 200+ 节点
@@ -210,9 +198,9 @@ Host 与 React 18 客户端共用 `src/shared/` 的纯模块。画布和导演�
 | `npm run typecheck` | 检查画布、Host 和导演台的 TypeScript 项目 |
 | `npm run dev` | esbuild watch，改码 1-2s 重建，刷新 dsh web 生效 |
 | `npm test` | 运行 Host、客户端、画布、执行引擎、路由和 Agent 工具测试 |
-| `npm run verify:m5` | M5 自验：工具注册 + 三工具往返 + 性能基线（mock 网关，零真实请求） |
-| `npm run perf:baseline` | 200 节点 DAG 性能基线（零延迟网关，输出上表数字） |
-| `node scripts/m3-self-verify.mjs` | M3 执行链路端到端自验（SSE/暂停恢复取消/断点恢复） |
+| `npm run verify:m5` | 将实际注册的工具逐项与清单核对，离线验证列表、快照、执行和性能基线 |
+| `npm run perf:baseline` | 使用模拟网关测试 200 节点 DAG，输出本次运行数据 |
+| `node scripts/m3-self-verify.mjs` | 验证 SSE、暂停、恢复和取消。重挂载 Host 时，独立的模拟上游保留任务供恢复 |
 | `node scripts/m4-self-verify.mjs` | M4 真实网关自验（fake seam 全链路/回退/并发上限） |
 
 ## 运维注意

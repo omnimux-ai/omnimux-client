@@ -64,7 +64,7 @@ function harness(t, opts = {}) {
     libraryRoot: join(root, 'library'),
     executionManager: {},
     gateway: { capabilities: async () => ({}) },
-    getSeam: (name) => (name === 'socialData' ? socialData : undefined),
+    getSeam: opts.getSeam ?? ((name) => (name === 'socialData' ? socialData : undefined)),
     fetcher: opts.fetcher ?? createMockFetcher(),
   });
 
@@ -173,6 +173,33 @@ test('videoExtraction: socialData.fetch resolves all supported platforms before 
     assert.equal(response.status, 200);
     assert.deepEqual(downloads, ['https://cdn.example.com/video_123.mp4']);
     assert.equal(readFileSync(response.body.videoPath, 'utf8'), 'fake mp4 video content');
+  }
+});
+
+test('videoExtraction: absent social service blocks post forwarding but not direct media', async (t) => {
+  for (const service of [undefined, {}]) {
+    const requests = [];
+    const h = harness(t, {
+      getSeam: () => service,
+      fetcher: async (source) => {
+        requests.push(String(source));
+        return createMockFetcher()(source);
+      },
+    });
+    for (const url of [
+      'https://vt.tiktok.com/ZS2abc123/',
+      'https://www.tiktok.com/@creator/photo/71234567890',
+      'https://www.instagram.com/p/abcd/',
+      'https://x.com/creator/status/1234567890',
+    ]) {
+      const response = await h.request({ url });
+      assert.deepEqual(requests, []);
+      assert.equal(response.status, 503);
+      assert.equal(response.body.error, 'needs-provider');
+    }
+    const direct = 'https://cdn.example.com/video.mp4';
+    assert.equal((await h.request({ url: direct })).status, 200);
+    assert.deepEqual(requests, [direct]);
   }
 });
 

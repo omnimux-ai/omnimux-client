@@ -821,6 +821,9 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
       fetch?: (args: { platform: string; capability: string; url: string }) => Promise<{ data?: unknown }>;
     } | undefined;
 
+    if (!directVideo && (detected || isTikTokHostname(parsedTarget.hostname)) && typeof socialData?.fetch !== 'function') {
+      throw new VideoExtractionError('needs-provider', '社媒服务未加载，请检查 OmniMux 插件是否启用', 503);
+    }
     if (typeof socialData?.fetch === 'function') {
       try {
         const capability = platform === 'x' ? 'tweet' : platform === 'instagram' ? 'post' : 'video';
