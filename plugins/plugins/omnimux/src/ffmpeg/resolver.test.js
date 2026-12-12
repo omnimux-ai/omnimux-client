@@ -47,23 +47,23 @@ describe('omnimux/ffmpeg resolver', () => {
     }
     assert.deepEqual(
       resolveConfiguredSource({ ffmpegPath: '/explicit/ffmpeg', settings: { ffmpegPath: '/settings/ffmpeg' }, env: envAll }),
-      { configuredPath: '/explicit/ffmpeg', source: 'explicit' },
+      { configuredPath: '/explicit/ffmpeg', source: 'explicit', invalid: false, error: '' },
     )
     assert.deepEqual(
       resolveConfiguredSource({ settings: { ffmpegPath: '  /settings/ffmpeg  ' }, env: envAll }),
-      { configuredPath: '/settings/ffmpeg', source: 'settings' },
+      { configuredPath: '/settings/ffmpeg', source: 'settings', invalid: false, error: '' },
     )
     assert.deepEqual(
       resolveConfiguredSource({ settings: { ffmpegPath: '' }, env: envAll }),
-      { configuredPath: 'C:\\Tools\\ffmpeg-1\\bin\\ffmpeg.exe', source: 'env', envKey: 'OMNIMUX_FFMPEG_PATH' },
+      { configuredPath: 'C:\\Tools\\ffmpeg-1\\bin\\ffmpeg.exe', source: 'env', envKey: 'OMNIMUX_FFMPEG_PATH', invalid: false, error: '' },
     )
     assert.deepEqual(
       resolveConfiguredSource({ env: { FFMPEG_PATH: '/usr/local/bin/ffmpeg' }, ignoreSettings: true, settings: { ffmpegPath: '/settings/ffmpeg' } }),
-      { configuredPath: '/usr/local/bin/ffmpeg', source: 'env', envKey: 'FFMPEG_PATH' },
+      { configuredPath: '/usr/local/bin/ffmpeg', source: 'env', envKey: 'FFMPEG_PATH', invalid: false, error: '' },
     )
     assert.deepEqual(
       resolveConfiguredSource({ settings: { ffmpegPath: '' }, env: {} }),
-      { configuredPath: '', source: 'auto' },
+      { configuredPath: '', source: 'auto', invalid: false, error: '' },
     )
   })
 
@@ -97,6 +97,13 @@ describe('omnimux/ffmpeg resolver', () => {
     assert.deepEqual(
       await expandConfiguredPairs('C:\\ffmpeg\\bin\\ffprobe.exe', { platform: 'win32', statFn }),
       [['C:\\ffmpeg\\bin\\ffmpeg.exe', 'C:\\ffmpeg\\bin\\ffprobe.exe']],
+    )
+    assert.deepEqual(
+      await expandConfiguredPairs('C:\\ffmpeg\\bin\\ffprobe', { platform: 'win32', statFn }),
+      [
+        ['C:\\ffmpeg\\bin\\ffmpeg.exe', 'C:\\ffmpeg\\bin\\ffprobe'],
+        ['C:\\ffmpeg\\bin\\ffmpeg.exe', 'C:\\ffmpeg\\bin\\ffprobe.exe'],
+      ],
     )
     assert.deepEqual(
       await expandConfiguredPairs('/opt/ffmpeg', { platform: 'darwin', statFn }),
@@ -213,6 +220,28 @@ describe('omnimux/ffmpeg resolver', () => {
     // Changing settings invalidates getCached() even before invalidate()
     settings = { ffmpegPath: '' }
     assert.equal(resolver.getCached(), null)
+  })
+
+  it('fails closed on malformed higher-precedence inputs without falling through to env or PATH', async () => {
+    const probed = []
+    const resolver = createFfmpegResolver({
+      platform: 'win32',
+      env: { FFMPEG_PATH: 'ffmpeg.exe' },
+      getSettings: () => ({ ffmpegPath: '""' }),
+      runChild(cmd) {
+        probed.push(cmd)
+        return { child: { kill() {} }, done: Promise.resolve({ code: 0, stdout: 'ffmpeg version 8.1.2', stderr: '' }) }
+      },
+    })
+    const badSettings = await resolver.resolveAsync()
+    assert.equal(badSettings.missing, true)
+    assert.equal(badSettings.source, 'settings')
+    assert.deepEqual(probed, [])
+
+    const badEnv = await resolver.resolveAsync({ ignoreSettings: true, env: { OMNIMUX_FFMPEG_PATH: 'bad\npath' } })
+    assert.equal(badEnv.missing, true)
+    assert.equal(badEnv.source, 'env')
+    assert.deepEqual(probed, [])
   })
 
   it('formats platform-specific install hints without middle dots', () => {

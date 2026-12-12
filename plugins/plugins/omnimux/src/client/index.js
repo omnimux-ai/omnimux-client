@@ -135,9 +135,9 @@ export function apply(ctx) {
     || subject?.kind === 'row' && subject.pkg?.name === 'omnimux' && subject.row?.rowId === 'omnimux'
     || subject?.kind === 'item' && subject.id === 'omnimux'
   const ffmpegSubject = (subject) => omnimuxSubject(subject)
-    || subject?.kind === 'bundle' && (subject.pkg?.name === 'omnimux-video' || subject.pkg?.name === 'omnimux-clip')
-    || subject?.kind === 'row' && (subject.pkg?.name === 'omnimux-video' || subject.pkg?.name === 'omnimux-clip')
-    || subject?.kind === 'item' && (subject.id === 'omnimux-video' || subject.id === 'omnimux-clip')
+    || subject?.kind === 'bundle' && ['omnimux-video', 'omnimux-clip', 'omnimux-inspiration', 'omnimux-workflow'].includes(subject.pkg?.name)
+    || subject?.kind === 'row' && ['omnimux-video', 'omnimux-clip', 'omnimux-inspiration', 'omnimux-workflow'].includes(subject.pkg?.name)
+    || subject?.kind === 'item' && ['omnimux-video', 'omnimux-clip', 'omnimux-inspiration', 'omnimux-workflow'].includes(subject.id)
   ctx.slots.inject('plugins.detail.section', () => ctx.slots.register({
     name: 'plugins.detail.section',
     id: 'omnimux-ffmpeg-settings',

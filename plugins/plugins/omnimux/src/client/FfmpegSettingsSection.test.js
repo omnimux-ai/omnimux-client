@@ -231,4 +231,60 @@ describe('FfmpegSettingsSection component', () => {
       dom.window.close()
     }
   })
+
+  it('hides install command box on initial read failure and preserves draft when reset fails', async () => {
+    const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://127.0.0.1/' })
+    const prevWin = globalThis.window
+    const prevDoc = globalThis.document
+    const prevAct = globalThis.IS_REACT_ACT_ENVIRONMENT
+    globalThis.window = dom.window
+    globalThis.document = dom.window.document
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true
+
+    let failRead = true
+    const FfmpegSettingsSection = await loadFfmpegSection({
+      readFfmpegSettings: async () => {
+        if (failRead) throw new Error('service unavailable')
+        return {
+          ffmpegPath: 'C:\\Saved\\ffmpeg.exe',
+          revision: 5,
+          platform: 'win32',
+          detected: { missing: false, ffmpeg: 'C:\\Saved\\ffmpeg.exe', ffprobe: 'C:\\Saved\\ffprobe.exe', version: '8.1.2', source: 'settings', configuredPath: 'C:\\Saved\\ffmpeg.exe', error: '' },
+        }
+      },
+      detectFfmpegPath: async () => ({ platform: 'win32', detected: { missing: true, error: '' } }),
+      saveFfmpegSettings: async () => { throw new Error('设置已被更新，请刷新后重试') },
+      pickFfmpegFile: async () => ({ ok: true, status: 200, body: { path: '' } }),
+    })
+
+    const { createRoot } = await import('react-dom/client')
+    const container = dom.window.document.getElementById('root')
+    let root = createRoot(container)
+    const t = (k) => zh[k] || k
+
+    try {
+      await act(async () => { root.render(React.createElement(FfmpegSettingsSection, { t })) })
+      await flushUi()
+      assert.equal(container.querySelector(`[aria-label="${zh['ffmpeg.installCommand']}"]`), null)
+
+      failRead = false
+      await act(async () => { root.unmount() })
+      root = createRoot(container)
+      await act(async () => { root.render(React.createElement(FfmpegSettingsSection, { t })) })
+      await flushUi()
+      assert.equal(container.querySelector('input').value, 'C:\\Saved\\ffmpeg.exe')
+
+      const resetBtn = [...container.querySelectorAll('button')].find((b) => b.textContent === zh['ffmpeg.resetAuto'])
+      await act(async () => { resetBtn.click() })
+      await flushUi()
+      assert.equal(container.querySelector('input').value, 'C:\\Saved\\ffmpeg.exe')
+      assert.match(container.querySelector('[role="alert"]')?.textContent || '', /设置已被更新/)
+    } finally {
+      await act(async () => { root.unmount() })
+      globalThis.window = prevWin
+      globalThis.document = prevDoc
+      globalThis.IS_REACT_ACT_ENVIRONMENT = prevAct
+      dom.window.close()
+    }
+  })
 })

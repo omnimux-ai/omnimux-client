@@ -223,4 +223,84 @@ describe('omnimux/ffmpeg HTTP routes', () => {
     assert.equal(res200.body.path, 'C:\\Portable\\ffmpeg\\bin\\ffmpeg.exe')
     withPicker.dispose()
   })
+
+  it('supports DSH SettingsForms (describe value + update without get()) and returns 503 when connection is missing', async () => {
+    const routes = new Map()
+    let storedPath = 'C:\\Forms\\ffmpeg\\bin\\ffmpeg.exe'
+    let rev = 10
+    const formsSettings = {
+      describe: () => [{ ns: 'omnimux', value: { ffmpegPath: storedPath }, revision: rev }],
+      update: async (_ns, patch, expectedRevision) => {
+        if (expectedRevision !== rev) throw Object.assign(new Error('conflict'), { code: 'SETTINGS_CONFLICT' })
+        storedPath = patch.ffmpegPath
+        rev += 1
+      },
+    }
+    const dispose = registerFfmpegRoutes({
+      register(entry) {
+        routes.set(entry.path, entry)
+        return () => routes.delete(entry.path)
+      },
+    }, {
+      getSettings: () => formsSettings,
+      getFfmpegResolver: () => ({
+        invalidate() {},
+        resolveAsync: async (opts) => ({
+          ffmpeg: opts?.settings?.ffmpegPath || 'C:\\Auto\\ffmpeg.exe',
+          ffprobe: 'ffprobe.exe',
+          version: '8.1.2',
+          missing: false,
+          source: opts?.settings?.ffmpegPath ? 'settings' : 'fallback',
+          configuredPath: opts?.settings?.ffmpegPath || '',
+          installHint: '',
+          error: '',
+        }),
+      }),
+      getConnection: () => undefined,
+      platform: 'win32',
+    })
+
+    const send = async ({ method = 'GET', headers = {}, body, peer = OWNER } = {}) => {
+      const payload = body === undefined ? [] : [Buffer.from(JSON.stringify(body))]
+      const req = Object.assign(Readable.from(payload), {
+        method,
+        url: '/omnimux/ffmpeg/config',
+        headers: { host: HOST, ...headers },
+        socket: { encrypted: false },
+      })
+      const resHeaders = {}
+      const res = Object.assign(new EventEmitter(), {
+        setHeader(k, v) { resHeaders[k.toLowerCase()] = v },
+        writeHead(status, fields) {
+          this.status = status
+          for (const [k, v] of Object.entries(fields || {})) resHeaders[k.toLowerCase()] = v
+          this.headers = resHeaders
+        },
+        end(raw) {
+          this.writableEnded = true
+          this.body = raw ? JSON.parse(raw) : null
+        },
+      })
+      await routes.get('/omnimux/ffmpeg/config').handler(req, res, peer)
+      return res
+    }
+
+    const noConn = await send({ peer: null })
+    assert.equal(noConn.status, 503)
+
+    const got = await send({ method: 'GET' })
+    assert.equal(got.status, 200)
+    assert.equal(got.body.ffmpegPath, 'C:\\Forms\\ffmpeg\\bin\\ffmpeg.exe')
+    assert.equal(got.body.revision, 10)
+
+    const updated = await send({
+      method: 'PUT',
+      headers: { origin: ORIGIN, 'content-type': 'application/json' },
+      body: { ffmpegPath: 'D:\\Next\\ffmpeg.exe', expectedRevision: 10 },
+    })
+    assert.equal(updated.status, 200)
+    assert.equal(updated.body.ffmpegPath, 'D:\\Next\\ffmpeg.exe')
+    assert.equal(updated.body.revision, 11)
+    dispose()
+  })
 })

@@ -373,5 +373,23 @@ describe('resolveFfmpegBinary — unified env, seam, and Windows fallback', () =
       existsFn: (p) => p === 'D:\\scoop\\shims\\ffmpeg.exe',
     })
     assert.equal(syncFromScoop, 'D:\\scoop\\shims\\ffmpeg.exe')
+
+    const syncFailClosed = resolveFfmpegBinarySync({
+      platform: 'win32',
+      env: { FFMPEG_PATH: 'D:\\Fallback\\ffmpeg.exe' },
+      ffmpegResolver: {
+        getCached: () => null,
+        getConfiguredPath: () => ({ configuredPath: 'C:\\broken\\ffmpeg.exe', source: 'settings', invalid: false }),
+      },
+      existsFn: (p) => p === 'D:\\Fallback\\ffmpeg.exe',
+    })
+    assert.equal(syncFailClosed, '')
+
+    const asyncBadEnv = await resolveFfmpegBinaryAsync({
+      platform: 'win32',
+      env: { OMNIMUX_FFMPEG_PATH: 'bad\npath' },
+      existsFn: () => true,
+    })
+    assert.equal(asyncBadEnv, '')
   })
 })

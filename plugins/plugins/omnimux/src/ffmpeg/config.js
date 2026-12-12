@@ -21,12 +21,20 @@ function descriptorOf(settings) {
   return descriptor
 }
 
-async function readSavedPath(settings) {
-  if (typeof settings?.get !== 'function') {
+async function readSavedPath(settings, descriptor, readConfig) {
+  let stored
+  if (typeof readConfig === 'function') {
+    stored = await readConfig()
+  } else if (descriptor && typeof descriptor.value === 'object' && descriptor.value !== null) {
+    stored = descriptor.value
+  } else if (typeof settings?.get === 'function') {
+    stored = await settings.get('omnimux')
+  } else if (descriptor) {
+    stored = {}
+  } else {
     throw ffmpegConfigError('设置服务暂不可用', 'ffmpeg-settings-unavailable')
   }
-  const value = await settings.get('omnimux')
-  const normalized = normalizeConfiguredPath(value?.ffmpegPath ?? '')
+  const normalized = normalizeConfiguredPath(stored?.ffmpegPath ?? '')
   return normalized.ok ? normalized.value : ''
 }
 
@@ -60,9 +68,9 @@ function sanitizeDetected(result) {
  * Read persisted `ffmpegPath`, current settings revision, and live FFmpeg detection status.
  * @param {{ settings?: any, ffmpegResolver?: any, platform?: string }} deps
  */
-export async function readFfmpegSettings({ settings, ffmpegResolver, platform = process.platform }) {
+export async function readFfmpegSettings({ settings, readConfig, ffmpegResolver, platform = process.platform }) {
   const descriptor = descriptorOf(settings)
-  const ffmpegPath = await readSavedPath(settings)
+  const ffmpegPath = await readSavedPath(settings, descriptor, readConfig)
   if (descriptorOf(settings).revision !== descriptor.revision) {
     throw ffmpegConfigError('设置已被更新，请刷新后重试', 'SETTINGS_CONFLICT')
   }

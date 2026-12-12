@@ -407,6 +407,7 @@ export function apply(ctx, config = {}) {
   })
   httpDeps.getFfmpegResolver = () => ffmpegResolver
   httpDeps.getNativeFilePicker = () => nativeFilePicker
+  httpDeps.readFfmpegConfig = () => readOmnimuxSettings()
   ctx.provide?.('ffmpegResolver', ffmpegResolver)
   ctx.provide?.('composerAttachments', createProducedAttachmentService({
     getSessionQuery: () => httpDeps.sessionQuery ?? ctx.get?.('sessionQuery'),

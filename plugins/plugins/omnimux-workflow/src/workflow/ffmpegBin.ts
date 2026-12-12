@@ -18,6 +18,7 @@ const MAX_WINGET_SCAN_ENTRIES = 64;
 
 export interface FfmpegResolverLike {
   getCached?: () => { ffmpeg?: string; ffprobe?: string; missing?: boolean } | null | undefined;
+  getConfiguredPath?: () => { configuredPath?: string; source?: string; invalid?: boolean } | null | undefined;
   resolveAsync?: (opts?: Record<string, unknown>) => Promise<{
     ffmpeg?: string;
     ffprobe?: string;
@@ -54,12 +55,20 @@ export function normalizeConfiguredPath(raw: unknown): string {
   return value;
 }
 
-function readEnvOverride(env: Record<string, string | undefined>): string {
+function inspectConfiguredValue(raw: unknown): { present: boolean; ok: boolean; value: string } {
+  if (raw === undefined || raw === null) return { present: false, ok: true, value: '' };
+  if (typeof raw !== 'string') return { present: true, ok: false, value: '' };
+  if (raw.trim() === '') return { present: false, ok: true, value: '' };
+  const cleaned = normalizeConfiguredPath(raw);
+  return cleaned ? { present: true, ok: true, value: cleaned } : { present: true, ok: false, value: '' };
+}
+
+function inspectEnvOverride(env: Record<string, string | undefined>): { present: boolean; ok: boolean; value: string } {
   for (const key of FFMPEG_ENV_KEYS) {
-    const val = normalizeConfiguredPath(env?.[key]);
-    if (val) return val;
+    const inspected = inspectConfiguredValue(env?.[key]);
+    if (inspected.present) return inspected;
   }
-  return '';
+  return { present: false, ok: true, value: '' };
 }
 
 function expandConfiguredBinaryCandidates(
@@ -209,8 +218,10 @@ export async function resolveWorkflowFfmpegCandidatesAsync(
   const ext = platform === 'win32' ? '.exe' : '';
   const binaryName = `${kind}${ext}`;
 
-  const envOverride = readEnvOverride(env);
-  if (envOverride) {
+  const envInspected = inspectEnvOverride(env);
+  if (envInspected.present) {
+    if (!envInspected.ok) return [];
+    const envOverride = envInspected.value;
     const statFn = opts.statFn ?? stat;
     let isDir = false;
     try {
@@ -266,12 +277,24 @@ export function resolveWorkflowFfmpegSync(
   const binaryName = `${kind}${ext}`;
   const exists = opts.existsFn ?? existsSync;
 
-  const envOverride = readEnvOverride(env);
-  if (envOverride) {
+  const sourceInfo = resolver?.getConfiguredPath?.();
+  if (sourceInfo && sourceInfo.source !== 'auto') {
+    if (sourceInfo.invalid || !sourceInfo.configuredPath) return '';
+    const configured = sourceInfo.configuredPath;
+    const dirLike = exists(configured) && !/\.(?:exe|cmd|bat)$/i.test(configured)
+      && (exists(api.join(configured, binaryName)) || exists(api.join(configured, 'bin', binaryName)));
+    const expanded = expandConfiguredBinaryCandidates(kind, configured, dirLike, platform);
+    return expanded.find((c) => exists(c)) ?? '';
+  }
+
+  const envInspected = inspectEnvOverride(env);
+  if (envInspected.present) {
+    if (!envInspected.ok) return '';
+    const envOverride = envInspected.value;
     const dirLike = exists(envOverride) && !/\.(?:exe|cmd|bat)$/i.test(envOverride)
       && (exists(api.join(envOverride, binaryName)) || exists(api.join(envOverride, 'bin', binaryName)));
     const expanded = expandConfiguredBinaryCandidates(kind, envOverride, dirLike, platform);
-    return expanded.find((c) => exists(c)) ?? expanded[0]!;
+    return expanded.find((c) => exists(c)) ?? '';
   }
 
   const dirs = staticFallbackDirs(platform, env, homeDir);

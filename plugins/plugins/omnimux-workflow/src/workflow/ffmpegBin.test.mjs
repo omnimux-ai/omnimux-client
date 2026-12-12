@@ -72,6 +72,25 @@ describe('omnimux-workflow ffmpegBin', () => {
       },
     })
     assert.equal(syncHit, 'C:\\Custom\\ffprobe.exe')
+
+    // Cold-cache / broken settings path via getConfiguredPath must fail closed without falling back to PATH
+    const failClosed = resolveWorkflowFfmpegSync('ffprobe', {
+      platform: 'win32',
+      env: { FFMPEG_PATH: 'C:\\Fallback\\ffmpeg.exe' },
+      ffmpegResolver: {
+        getCached: () => null,
+        getConfiguredPath: () => ({ configuredPath: 'C:\\broken\\ffmpeg.exe', source: 'settings', invalid: false }),
+      },
+      existsFn: (p) => p === 'C:\\Fallback\\ffprobe.exe',
+    })
+    assert.equal(failClosed, '')
+
+    // Malformed non-empty env override fails closed
+    const badEnvAsync = await resolveWorkflowFfmpegCandidatesAsync('ffmpeg', {
+      platform: 'win32',
+      env: { OMNIMUX_FFMPEG_PATH: '""' },
+    })
+    assert.deepEqual(badEnvAsync, [])
   })
 
   it('formats platform-aware install hints without middle dots', () => {

@@ -51,12 +51,25 @@ function normalizeConfiguredPath(raw) {
   return value
 }
 
-function readEnvFfmpegPath(env = process.env) {
+function inspectConfiguredValue(raw) {
+  if (raw === undefined || raw === null) return { present: false, ok: true, value: '' }
+  if (typeof raw !== 'string') return { present: true, ok: false, value: '' }
+  if (raw.trim() === '') return { present: false, ok: true, value: '' }
+  const cleaned = normalizeConfiguredPath(raw)
+  return cleaned ? { present: true, ok: true, value: cleaned } : { present: true, ok: false, value: '' }
+}
+
+function inspectEnvFfmpegPath(env = process.env) {
   for (const key of FFMPEG_ENV_KEYS) {
-    const val = normalizeConfiguredPath(env?.[key])
-    if (val) return val
+    const inspected = inspectConfiguredValue(env?.[key])
+    if (inspected.present) return inspected
   }
-  return ''
+  return { present: false, ok: true, value: '' }
+}
+
+function readEnvFfmpegPath(env = process.env) {
+  const inspected = inspectEnvFfmpegPath(env)
+  return inspected.ok ? inspected.value : ''
 }
 
 function formatInstallHint(platform = process.platform) {
@@ -313,7 +326,11 @@ async function expandConfiguredPairs(configured, { platform = process.platform, 
   const sibling = (name) => (dir && dir !== '.' ? api.join(dir, name) : name)
   if (/^ffprobe(?:\.exe)?$/i.test(base)) {
     const pExt = /\.exe$/i.test(base) ? '.exe' : ext
-    return [[sibling(`ffmpeg${pExt}`), configured]]
+    const pairs = [[sibling(`ffmpeg${pExt}`), configured]]
+    if (platform === 'win32' && !/\.exe$/i.test(base)) {
+      pairs.push([sibling('ffmpeg.exe'), `${configured}.exe`])
+    }
+    return pairs
   }
   const probeName = `ffprobe${/\.exe$/i.test(base) ? '.exe' : ext}`
   const pairs = [[configured, sibling(probeName)]]
@@ -330,12 +347,17 @@ async function resolveCandidateBinaries({
   statFn = stat,
   readdirFn = readdir,
 } = {}) {
-  const configured = normalizeConfiguredPath(ffmpegPath) || readEnvFfmpegPath(env)
+  const explicit = inspectConfiguredValue(ffmpegPath)
+  if (explicit.present) {
+    return explicit.ok ? expandConfiguredPairs(explicit.value, { platform, statFn }) : []
+  }
+  const envInspected = inspectEnvFfmpegPath(env)
+  if (envInspected.present) {
+    return envInspected.ok ? expandConfiguredPairs(envInspected.value, { platform, statFn }) : []
+  }
+  const configured = ''
   const isWin = platform === 'win32'
   const ext = isWin ? '.exe' : ''
-  if (configured) {
-    return expandConfiguredPairs(configured, { platform, statFn })
-  }
 
   const homeDir = normalizeConfiguredPath(env?.HOME || env?.USERPROFILE) || homedir()
   const api = pathApiFor(platform, homeDir)

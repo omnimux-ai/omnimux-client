@@ -50,6 +50,12 @@ const bin = () => ({ ffmpeg: fakeFfmpeg, ffprobe: fakeFfprobe, version: '8.1.2',
 const acquire = createSemaphore(2)
 const videoConfig = { video: { ffmpegPath: '', maxConcurrent: 2 } }
 
+const expectedInstallHintRe = process.platform === 'win32'
+  ? /winget install Gyan\.FFmpeg/
+  : process.platform === 'darwin'
+    ? /brew install ffmpeg/
+    : /apt install ffmpeg/
+
 test('executeVideoProcess: bin.missing throws ffmpeg-missing without spawning', async () => {
   const procs = new Set()
   await assert.rejects(
@@ -62,7 +68,7 @@ test('executeVideoProcess: bin.missing throws ffmpeg-missing without spawning', 
       procs,
       videoConfig,
     }),
-    (e) => e instanceof VideoError && e.code === 'ffmpeg-missing' && /brew install ffmpeg/.test(e.message),
+    (e) => e instanceof VideoError && e.code === 'ffmpeg-missing' && expectedInstallHintRe.test(e.message),
   )
 })
 

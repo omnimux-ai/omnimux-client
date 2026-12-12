@@ -42,17 +42,28 @@ export function normalizeConfiguredPath(raw) {
   return value
 }
 
+export function inspectEnvFfmpegPath(env = process.env) {
+  for (const key of FFMPEG_ENV_KEYS) {
+    const raw = env?.[key]
+    if (typeof raw !== 'string' || !raw.trim()) continue
+    if (/[\0\r\n]/.test(raw) || raw.length > 4096) {
+      return { present: true, valid: false, value: '', envKey: key }
+    }
+    const cleaned = normalizeConfiguredPath(raw)
+    if (!cleaned) return { present: true, valid: false, value: '', envKey: key }
+    return { present: true, valid: true, value: cleaned, envKey: key }
+  }
+  return { present: false, valid: true, value: '', envKey: '' }
+}
+
 /**
  * Read the first configured FFmpeg override from the unified env var chain.
  * @param {Record<string, string | undefined>} [env]
  * @returns {string}
  */
 export function readEnvFfmpegPath(env = process.env) {
-  for (const key of FFMPEG_ENV_KEYS) {
-    const val = normalizeConfiguredPath(env?.[key])
-    if (val) return val
-  }
-  return ''
+  const inspected = inspectEnvFfmpegPath(env)
+  return inspected.valid ? inspected.value : ''
 }
 
 /**
@@ -100,7 +111,8 @@ export function truncateTail(text, max = 800) {
  * @returns {string | null}
  */
 export function parseVersion(stdout) {
-  const m = /version\s+(\d+\.\d+(?:\.\d+)?)/.exec(String(stdout))
+  const m = /(?:ffmpeg|ffprobe)\s+version\s+n?(\d+\.\d+(?:\.\d+)?)/i.exec(String(stdout))
+    || /version\s+n?(\d+\.\d+(?:\.\d+)?)/i.exec(String(stdout))
   return m ? m[1] : null
 }
 
@@ -141,7 +153,11 @@ function buildFilePairsFromConfigured(p, isDir, platform) {
   const sibling = (name) => (d && d !== '.' ? api.join(d, name) : name)
   if (/^ffprobe(?:\.exe)?$/i.test(base)) {
     const probeExt = /\.exe$/i.test(base) ? '.exe' : ext
-    return [[sibling(`ffmpeg${probeExt}`), p]]
+    const pairs = [[sibling(`ffmpeg${probeExt}`), p]]
+    if (platform === 'win32' && !/\.exe$/i.test(base)) {
+      pairs.push([sibling('ffmpeg.exe'), `${p}.exe`])
+    }
+    return pairs
   }
   const probeName = `ffprobe${/\.exe$/i.test(base) ? '.exe' : ext}`
   const pairs = [[p, sibling(probeName)]]
@@ -313,9 +329,11 @@ export function resolveBinaryPaths(ffmpegPath, { platform = process.platform } =
  * @returns {{ ffmpeg: string, ffprobe: string, version: string | null, missing: boolean }}
  */
 export function resolveBin({ ffmpegPath, platform = process.platform, env = process.env, homeDir = homedir() } = {}) {
+  const rawExplicit = typeof ffmpegPath === 'string' && ffmpegPath.trim() !== ''
   const cleaned = normalizeConfiguredPath(ffmpegPath)
   const { ffmpeg, ffprobe } = resolveBinaryPaths(cleaned, { platform })
   const result = { ffmpeg, ffprobe, version: null, missing: true }
+  if (rawExplicit && !cleaned) return result
 
   const tryProbe = (f, pr) => {
     try {
@@ -403,10 +421,11 @@ export async function resolveBinAsync({
   procs,
   signal,
 } = {}) {
+  const rawExplicit = typeof ffmpegPath === 'string' && ffmpegPath.trim() !== ''
   const cleaned = normalizeConfiguredPath(ffmpegPath)
   const { ffmpeg, ffprobe } = await resolveBinaryPathsAsync(cleaned, { platform, statFn })
   const result = { ffmpeg, ffprobe, version: null, missing: true }
-  if (signal?.aborted) return result
+  if ((rawExplicit && !cleaned) || signal?.aborted) return result
 
   const tryProbe = async (f, pr) => {
     if (signal?.aborted) return null

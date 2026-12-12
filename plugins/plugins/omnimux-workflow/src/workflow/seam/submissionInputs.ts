@@ -10,6 +10,7 @@ import { resolveWorkflowFfmpegSync } from '../ffmpegBin.ts';
 function probeLocalMediaDuration(filePath: string): number | undefined {
   try {
     const ffprobeBin = resolveWorkflowFfmpegSync('ffprobe');
+    if (!ffprobeBin) return undefined;
     const out = execFileSync(ffprobeBin, [
       '-v', 'error',
       '-show_entries', 'format=duration',

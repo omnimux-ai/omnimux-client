@@ -145,7 +145,6 @@ export function FfmpegSettingsSection({ t }) {
 
   async function resetToAuto() {
     if (opInFlight.current || revision === null) return
-    setDraftPath('')
     opInFlight.current = true
     setBusy(true)
     setError('')
@@ -241,7 +240,7 @@ export function FfmpegSettingsSection({ t }) {
           </div>
         </div>
 
-        {!loading && detected.missing && !trimmedDraft ? (
+        {!loading && revision !== null && Boolean(platform) && detected.missing && !trimmedDraft ? (
           <div className="omnimux-ffmpeg-install" aria-label={t('ffmpeg.installCommand')}>
             {installCommandForPlatform(platform)}
           </div>

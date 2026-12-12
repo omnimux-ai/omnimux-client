@@ -143,6 +143,7 @@ export function mountHubHttp(httpCtx, deps) {
     })
     const stopFfmpeg = registerFfmpegRoutes(webServer, {
       getSettings: () => deps.settings ?? httpCtx.get?.('settings'),
+      readConfig: deps.readFfmpegConfig,
       getFfmpegResolver: deps.getFfmpegResolver,
       getNativeFilePicker: deps.getNativeFilePicker,
       getConnection: deps.getConnection,

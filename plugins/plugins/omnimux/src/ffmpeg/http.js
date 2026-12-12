@@ -51,6 +51,7 @@ export function registerFfmpegRoutes(server, deps) {
       try {
         const services = {
           settings: deps.getSettings?.(),
+          readConfig: deps.readConfig,
           ffmpegResolver: deps.getFfmpegResolver?.(),
           platform: deps.platform ?? process.platform,
         }

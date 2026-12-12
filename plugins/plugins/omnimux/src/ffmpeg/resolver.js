@@ -67,6 +67,16 @@ export function cleanConfiguredPath(raw) {
   return res.ok ? res.value : ''
 }
 
+function inspectConfiguredValue(raw) {
+  if (raw === undefined || raw === null) return { present: false, ok: true, value: '', error: '' }
+  if (typeof raw !== 'string') return { present: true, ok: false, value: '', error: 'FFmpeg 路径必须是字符串' }
+  if (raw.trim() === '') return { present: false, ok: true, value: '', error: '' }
+  const res = normalizeConfiguredPath(raw)
+  if (!res.ok) return { present: true, ok: false, value: '', error: res.error }
+  if (!res.value) return { present: true, ok: false, value: '', error: 'FFmpeg 路径格式无效' }
+  return { present: true, ok: true, value: res.value, error: '' }
+}
+
 /**
  * Extract semver string such as `8.1.2` from `ffmpeg -version` stdout.
  * @param {string} stdout
@@ -116,23 +126,29 @@ export function resolveManagedFfmpegDir({ env = process.env, homeDir = homedir()
  * @returns {{ configuredPath: string, source: 'explicit' | 'settings' | 'env' | 'auto', envKey?: string }}
  */
 export function resolveConfiguredSource({ ffmpegPath, settings, env = process.env, ignoreSettings = false } = {}) {
-  const explicit = cleanConfiguredPath(ffmpegPath)
-  if (explicit) {
-    return { configuredPath: explicit, source: 'explicit' }
+  const explicit = inspectConfiguredValue(ffmpegPath)
+  if (explicit.present) {
+    return explicit.ok
+      ? { configuredPath: explicit.value, source: 'explicit', invalid: false, error: '' }
+      : { configuredPath: '', source: 'explicit', invalid: true, error: explicit.error }
   }
   if (!ignoreSettings) {
-    const fromSettings = cleanConfiguredPath(settings?.ffmpegPath)
-    if (fromSettings) {
-      return { configuredPath: fromSettings, source: 'settings' }
+    const fromSettings = inspectConfiguredValue(settings?.ffmpegPath)
+    if (fromSettings.present) {
+      return fromSettings.ok
+        ? { configuredPath: fromSettings.value, source: 'settings', invalid: false, error: '' }
+        : { configuredPath: '', source: 'settings', invalid: true, error: fromSettings.error }
     }
   }
   for (const key of FFMPEG_ENV_KEYS) {
-    const val = cleanConfiguredPath(env?.[key])
-    if (val) {
-      return { configuredPath: val, source: 'env', envKey: key }
+    const val = inspectConfiguredValue(env?.[key])
+    if (val.present) {
+      return val.ok
+        ? { configuredPath: val.value, source: 'env', envKey: key, invalid: false, error: '' }
+        : { configuredPath: '', source: 'env', envKey: key, invalid: true, error: val.error }
     }
   }
-  return { configuredPath: '', source: 'auto' }
+  return { configuredPath: '', source: 'auto', invalid: false, error: '' }
 }
 
 /**
@@ -173,7 +189,11 @@ export async function expandConfiguredPairs(configured, { platform = process.pla
   const makeSibling = (name) => (dir && dir !== '.' ? api.join(dir, name) : name)
   if (/^ffprobe(?:\.exe)?$/i.test(base)) {
     const suffix = /\.exe$/i.test(base) ? '.exe' : ext
-    return [[makeSibling(`ffmpeg${suffix}`), cleaned]]
+    const pairs = [[makeSibling(`ffmpeg${suffix}`), cleaned]]
+    if (platform === 'win32' && !/\.exe$/i.test(base)) {
+      pairs.push([makeSibling('ffmpeg.exe'), `${cleaned}.exe`])
+    }
+    return pairs
   }
 
   const probeName = `ffprobe${/\.exe$/i.test(base) ? '.exe' : ext}`
@@ -447,7 +467,21 @@ export function createFfmpegResolver(options = {}) {
     const installHint = formatInstallHint(platform)
 
     const sourceInfo = getConfiguredPath(opts)
-    const configuredKey = `${platform}::${requireFfprobe ? 'both' : 'ffmpeg'}::${sourceInfo.source}::${sourceInfo.configuredPath}`
+    const configuredKey = `${platform}::${requireFfprobe ? 'both' : 'ffmpeg'}::${sourceInfo.source}::${sourceInfo.invalid ? 'invalid' : sourceInfo.configuredPath}`
+
+    if (sourceInfo.invalid) {
+      return {
+        ffmpeg: '',
+        ffprobe: '',
+        version: null,
+        missing: true,
+        source: sourceInfo.source,
+        configuredPath: '',
+        ...(sourceInfo.envKey ? { envKey: sourceInfo.envKey } : {}),
+        installHint,
+        error: sourceInfo.error || 'FFmpeg 路径格式无效',
+      }
+    }
 
     if (!forceRefresh && cache.has(configuredKey)) {
       const hit = cache.get(configuredKey)

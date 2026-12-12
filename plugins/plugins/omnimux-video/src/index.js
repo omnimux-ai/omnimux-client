@@ -1,7 +1,7 @@
 import { parseVideoConfig, Config } from './config.js'
 import { VideoError } from './errors.js'
 import { sanitizeLosslessJson } from './lossless-json.js'
-import { resolveBinAsync, readEnvFfmpegPath, killAll } from './engine/ffmpeg.js'
+import { resolveBinAsync, inspectEnvFfmpegPath, readEnvFfmpegPath, normalizeConfiguredPath, killAll } from './engine/ffmpeg.js'
 import { createSemaphore } from './engine/queue.js'
 import { executeVideoProcess } from './engine/job.js'
 import { SLUGS } from './engine/video.js'
@@ -172,7 +172,7 @@ export function createVideoProcessApi(videoConfig, options = {}) {
       let resolvedBin
       if (resolver && typeof resolver.resolveAsync === 'function') {
         resolvedBin = await resolver.resolveAsync({
-          ffmpegPath: explicitFfmpegPath || undefined,
+          ...(explicitFfmpegPath ? { ffmpegPath: explicitFfmpegPath } : {}),
           procs,
           signal: unloadController.signal,
         })
@@ -181,16 +181,24 @@ export function createVideoProcessApi(videoConfig, options = {}) {
         }
         bin = resolvedBin
       } else {
-        const currentConfiguredPath = explicitFfmpegPath || readEnvFfmpegPath() || videoConfig.video.ffmpegPath || ''
+        const rawExplicit = explicitFfmpegPath
+        const cleanExplicit = normalizeConfiguredPath(rawExplicit)
+        const inspectedEnv = inspectEnvFfmpegPath()
+        const invalidHigher = (rawExplicit && !cleanExplicit) || (!rawExplicit && inspectedEnv.present && !inspectedEnv.valid)
+        const currentConfiguredPath = invalidHigher
+          ? `__invalid__:${rawExplicit || inspectedEnv.envKey}`
+          : (cleanExplicit || readEnvFfmpegPath() || videoConfig.video.ffmpegPath || '')
         if (!bin || bin.missing || lastConfiguredPath !== currentConfiguredPath) {
           if (!probeInFlight || lastConfiguredPath !== currentConfiguredPath) {
             const targetPath = currentConfiguredPath
-            const currentProbe = resolveBinAsync({
-              ...videoConfig.video,
-              ffmpegPath: targetPath,
-              procs,
-              signal: unloadController.signal,
-            })
+            const currentProbe = invalidHigher
+              ? Promise.resolve({ ffmpeg: '', ffprobe: '', version: null, missing: true })
+              : resolveBinAsync({
+                ...videoConfig.video,
+                ffmpegPath: targetPath,
+                procs,
+                signal: unloadController.signal,
+              })
               .then((next) => {
                 if (!disposed && !unloadController.signal.aborted) {
                   bin = next

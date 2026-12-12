@@ -1,4 +1,5 @@
-import { spawnSync } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
+import { promisify } from 'node:util'
 import { existsSync, lstatSync, realpathSync, statSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -46,7 +47,7 @@ import {
   defaultModelForMediaType,
 } from './prompt-generator.js'
 import { detectPlatformFromUrl, getCanonicalItemKey, normalizeUrl } from './url-normalizer.js'
-import { extractVideoPoster, resolveFfmpegBinarySync } from './media-export.js'
+import { extractVideoPoster, resolveFfmpegBinaryAsync, resolveFfmpegBinarySync } from './media-export.js'
 import { isDownloadableHttpUrl, isPublicHttpUrl, isReviewedSocialMediaCdnHost } from './url-policy.js'
 import { localMediaPaths } from './local-store.js'
 import {
@@ -54,6 +55,8 @@ import {
   parseDurationSeconds,
   parsePublishedAt,
 } from './structure-script.js'
+
+const execFileAsync = promisify(execFile)
 
 /** Module-level singleton — never construct per request. */
 export const importLocks = new Set()
@@ -1010,73 +1013,102 @@ function safeCoverFilename(itemId) {
   return `cover_${suffix}.jpg`
 }
 
-export function maybeEnsureVideoCover(item, store, paths, ffmpegResolverOrBin) {
-  if (!item || typeof item !== 'object' || item.type !== 'video') return item
+function prepareVideoCoverContext(item, store, paths) {
+  if (!item || typeof item !== 'object' || item.type !== 'video') return null
   const mediaDir = paths?.mediaDir || store?.paths?.mediaDir
   const coversDir = paths?.coversDir || store?.paths?.coversDir
-  if (!mediaDir || !coversDir) return item
+  if (!mediaDir || !coversDir) return null
   const existingCover = item.cover_url
   const localCover = item.local_paths?.cover
-  if (existingCover && (!localCover || resolveContainedMediaFile(localCover, mediaDir).ok)) return item
+  if (existingCover && (!localCover || resolveContainedMediaFile(localCover, mediaDir).ok)) return null
   const videoCheck = resolveContainedMediaFile(item.local_paths?.video, mediaDir)
-  if (!videoCheck.ok) return item
+  if (!videoCheck.ok) return null
   const coverName = safeCoverFilename(item.id)
-  if (!coverName) return item
-
+  if (!coverName) return null
+  const mediaDirReal = existsSync(mediaDir) ? realpathSync(mediaDir) : resolve(mediaDir)
+  const coversDirReal = existsSync(coversDir) ? realpathSync(coversDir) : resolve(coversDir)
+  if (coversDirReal !== mediaDirReal && !isStrictlyWithinDir(mediaDirReal, coversDirReal)) return null
+  const targetCoverPath = resolve(coversDirReal, coverName)
+  if (!isStrictlyWithinDir(coversDirReal, targetCoverPath)) return null
+  let existingStat = null
   try {
-    const mediaDirReal = existsSync(mediaDir) ? realpathSync(mediaDir) : resolve(mediaDir)
-    const coversDirReal = existsSync(coversDir) ? realpathSync(coversDir) : resolve(coversDir)
-    if (coversDirReal !== mediaDirReal && !isStrictlyWithinDir(mediaDirReal, coversDirReal)) return item
-    const targetCoverPath = resolve(coversDirReal, coverName)
-    if (!isStrictlyWithinDir(coversDirReal, targetCoverPath)) return item
-    let existingStat = null
-    try {
-      existingStat = lstatSync(targetCoverPath)
-    } catch (err) {
-      if (err?.code !== 'ENOENT') return item
-    }
-    if (existingStat) {
-      if (existingStat.isSymbolicLink() || !existingStat.isFile()) return item
-    } else {
+    existingStat = lstatSync(targetCoverPath)
+  } catch (err) {
+    if (err?.code !== 'ENOENT') return null
+  }
+  if (existingStat && (existingStat.isSymbolicLink() || !existingStat.isFile())) return null
+  return {
+    needsExtract: !existingStat,
+    videoPath: videoCheck.realPath,
+    targetCoverPath,
+    coversDirReal,
+    coverName,
+  }
+}
+
+function finalizeVideoCover(item, store, ctx) {
+  const coverCheck = resolveContainedMediaFile(ctx.targetCoverPath, ctx.coversDirReal)
+  if (!coverCheck.ok) return item
+  const patch = {
+    cover_url: `/omnimux/inspiration/local/media/covers/${ctx.coverName}`,
+    local_paths: { ...(item.local_paths || {}), cover: coverCheck.realPath },
+  }
+  try {
+    store?.update?.(item.id, patch)
+  } catch (err) {
+    console.warn?.('[omnimux-inspiration] store cover update warning:', err?.message || err)
+  }
+  return { ...item, ...patch }
+}
+
+export function maybeEnsureVideoCover(item, store, paths, ffmpegResolverOrBin) {
+  try {
+    const ctx = prepareVideoCoverContext(item, store, paths)
+    if (!ctx) return item
+    if (ctx.needsExtract) {
       const resolver = typeof ffmpegResolverOrBin === 'function' ? ffmpegResolverOrBin() : ffmpegResolverOrBin
       const ffmpegBin = typeof resolver === 'string'
         ? resolver
         : resolveFfmpegBinarySync({ ffmpegResolver: resolver })
-      spawnSync(ffmpegBin, ['-y', '-ss', '00:00:00.500', '-i', videoCheck.realPath, '-vframes', '1', '-q:v', '2', targetCoverPath], {
+      if (!ffmpegBin) return item
+      spawnSync(ffmpegBin, ['-y', '-ss', '00:00:00.500', '-i', ctx.videoPath, '-vframes', '1', '-q:v', '2', ctx.targetCoverPath], {
         stdio: 'ignore',
         timeout: 2500,
         windowsHide: true,
       })
     }
-    const coverCheck = resolveContainedMediaFile(targetCoverPath, coversDirReal)
-    if (coverCheck.ok) {
-      const coverUrl = `/omnimux/inspiration/local/media/covers/${coverName}`
-      const patch = {
-        cover_url: coverUrl,
-        local_paths: { ...(item.local_paths || {}), cover: coverCheck.realPath },
-      }
-      try {
-        store?.update?.(item.id, patch)
-      } catch (err) {
-        console.warn?.('[omnimux-inspiration] store cover update warning:', err?.message || err)
-      }
-      return { ...item, ...patch }
-    }
+    return finalizeVideoCover(item, store, ctx)
   } catch (err) {
     console.warn?.('[omnimux-inspiration] ensureVideoCover warning:', err?.message || err)
   }
   return item
 }
 
-export function handleList({ url, store, ffmpegResolver }) {
+async function maybeEnsureVideoCoverAsync(item, store, paths, ffmpegBin) {
+  try {
+    const ctx = prepareVideoCoverContext(item, store, paths)
+    if (!ctx) return item
+    if (ctx.needsExtract && ffmpegBin) {
+      try {
+        await execFileAsync(ffmpegBin, ['-y', '-ss', '00:00:00.500', '-i', ctx.videoPath, '-vframes', '1', '-q:v', '2', ctx.targetCoverPath], {
+          timeout: 2500,
+          windowsHide: true,
+        })
+      } catch (err) {
+        console.warn?.('[omnimux-inspiration] async video cover extraction warning:', err?.message || err)
+      }
+    }
+    return finalizeVideoCover(item, store, ctx)
+  } catch (err) {
+    console.warn?.('[omnimux-inspiration] ensureVideoCoverAsync warning:', err?.message || err)
+  }
+  return item
+}
+
+export async function handleList({ url, store, ffmpegResolver }) {
   sweepStaleImports(store)
   const resolver = typeof ffmpegResolver === 'function' ? ffmpegResolver() : ffmpegResolver
-  const ffmpegBin = resolveFfmpegBinarySync({ ffmpegResolver: resolver })
-  if (resolver && typeof resolver.resolveAsync === 'function' && !resolver.getCached?.()) {
-    void resolver.resolveAsync({ requireFfprobe: false }).catch((err) => {
-      console.warn?.('[omnimux-inspiration] async FFmpeg cache warmup warning:', err?.message || err)
-    })
-  }
+  const ffmpegBin = await resolveFfmpegBinaryAsync({ ffmpegResolver: resolver })
   const q = url.searchParams.get('q') || undefined
   const platform = url.searchParams.get('platform') || undefined
   const type = url.searchParams.get('type') || undefined
@@ -1117,7 +1149,9 @@ export function handleList({ url, store, ffmpegResolver }) {
   })
   const platforms = typeof store.platforms === 'function' ? store.platforms() : []
   const isLean = url.searchParams.get('projection') === 'lean'
-  const resolvedItems = result.items.map((row) => maybeEnsureVideoCover(row, store, store?.paths, ffmpegBin))
+  const resolvedItems = await Promise.all(
+    result.items.map((row) => maybeEnsureVideoCoverAsync(row, store, store?.paths, ffmpegBin)),
+  )
   const items = isLean
     ? resolvedItems.map((row) => {
         if (!row || typeof row !== 'object' || !row.deconstruction) return row

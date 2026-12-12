@@ -55,3 +55,35 @@
 - 撤回后失败：运行 `node --test plugins/plugins/omnimux-video/src/engine/ffmpeg.test.js`（在 `omnimux-video/src/index.js` 中撤回 Hub `ffmpegResolver` seam 读取），`createVideoProcessApi` 跳过注入的 `ffmpegResolver` 直接读取宿主环境（期待抛出 `'ffmpeg-missing'` 时实际落入宿主机 `ffprobe` 报错），热更新与 seam 调用计数断言失败。
 - 恢复后通过：同一命令和输入下 `20/20` 用例全部通过，退出码为 0。
 - 兄弟路径排查：同步核查并修复 `plugins/plugins/omnimux/src/client/FfmpegSettingsSection.test.js`、`plugins/plugins/omnimux/src/ffmpeg/http.test.js`、`plugins/plugins/omnimux-clip/src/motion/ffmpegPipe.test.js`、`plugins/plugins/omnimux-inspiration/src/media-export.test.js` 与 `plugins/plugins/omnimux-workflow/src/workflow/ffmpegBin.test.mjs`。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux/src/auth/http-routes.test.js` :: `apply mounts auth routes when webServer arrives through inject`
+  - 原断言：`paths` 精确清单截止到 `'exact:/omnimux/reference-storage/config'` 后直接接 `'exact:/omnimux/agents'`。
+  - 变更原因：本次在 `/omnimux/reference-storage/config` 与 `/omnimux/agents` 之间新增同源鉴权配置路由 `/omnimux/ffmpeg/config`、`/omnimux/ffmpeg/detect`、`/omnimux/ffmpeg/pick`。
+  - 新期望与证据：在紧邻 `reference-storage/config` 之后补全三条新建 FFmpeg 路由，经 `node --test plugins/plugins/omnimux/src/auth/http-routes.test.js` 验证全通过。
+
+- `plugins/plugins/omnimux/src/host/apply.test.js` :: `registers media, text, identity, attachments, and catalog seams in a stable order`
+  - 原断言：`provided` seam 清单仅包含 `'workbenchMailbox'` 后直接接 `'composerAttachments'`。
+  - 变更原因：Hub `apply` 新增 `ctx.provide('ffmpegResolver', ...)` 供多媒体插件共享同一解析与热失效 seam。
+  - 新期望与证据：`provided` 在 `'workbenchMailbox'` 之后包含 `'ffmpegResolver'`，经隔离 `DSH_HOME` 运行 `apply.test.js` 验证全通过。
+
+- `plugins/plugins/omnimux/src/host/apply.test.js` :: `registers all 56 tools and every provided seam by default`
+  - 原断言：`provided` 默认全景清单未包含 `'ffmpegResolver'`。
+  - 变更原因：同上，Hub 默认发布 `ffmpegResolver` seam。
+  - 新期望与证据：`provided` 在 `'workbenchMailbox'` 与 `'composerAttachments'` 之间包含 `'ffmpegResolver'`，工具数量仍为 56。
+
+- `plugins/plugins/omnimux/src/host/apply.test.js` :: `disables all gated capabilities when gate.enabled is false`
+  - 原断言：`provided` 关闭门控能力后的本地基础 seam 清单未包含 `'ffmpegResolver'`。
+  - 变更原因：`ffmpegResolver` 属于本地媒体基础设施 seam（不触发受控网关），在 `workbenchMailbox` 之后同步注册。
+  - 新期望与证据：`provided` 包含 `'ffmpegResolver'`，经隔离 `DSH_HOME` 运行 `apply.test.js` 验证通过。
+
+- `plugins/plugins/omnimux/src/host/apply.test.js` :: `fine-grained disables media, text models, and official tools via gate`
+  - 原断言：细粒度关闭部分能力后的 `provided` 清单未包含 `'ffmpegResolver'`。
+  - 变更原因：同上，Hub 持续提供共享 `ffmpegResolver` seam。
+  - 新期望与证据：`provided` 包含 `'ffmpegResolver'`，其余受控工具与 seam 断言保持不变。
+
+- `plugins/plugins/omnimux-video/src/engine/job.test.js` :: `executeVideoProcess: bin.missing throws ffmpeg-missing without spawning`
+  - 原断言：硬编码校验报错包含 `/brew install ffmpeg/`。
+  - 变更原因：本次修复将缺 FFmpeg 安装提示改为跨平台动态生成（Windows 为 `winget install Gyan.FFmpeg`，macOS 为 `brew install ffmpeg`，Linux 为 `apt install ffmpeg`），导致在 Linux CI 运行器下原 macOS 专属正则失败。
+  - 新期望与证据：按当前 `process.platform` 匹配对应的安装命令提示，经 `omnimux-video` 测试套验证通过。

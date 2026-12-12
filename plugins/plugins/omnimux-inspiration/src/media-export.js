@@ -65,12 +65,20 @@ function normalizeConfiguredPath(raw) {
   return value
 }
 
-function readEnvOverride(env = process.env) {
+function inspectConfiguredValue(raw) {
+  if (raw === undefined || raw === null) return { present: false, ok: true, value: '' }
+  if (typeof raw !== 'string') return { present: true, ok: false, value: '' }
+  if (raw.trim() === '') return { present: false, ok: true, value: '' }
+  const cleaned = normalizeConfiguredPath(raw)
+  return cleaned ? { present: true, ok: true, value: cleaned } : { present: true, ok: false, value: '' }
+}
+
+function inspectEnvOverride(env = process.env) {
   for (const key of FFMPEG_ENV_KEYS) {
-    const val = normalizeConfiguredPath(env?.[key])
-    if (val) return val
+    const inspected = inspectConfiguredValue(env?.[key])
+    if (inspected.present) return inspected
   }
-  return ''
+  return { present: false, ok: true, value: '' }
 }
 
 function expandConfiguredFfmpeg(configured, isDir, platform) {
@@ -189,13 +197,16 @@ export async function resolveFfmpegBinaryAsync(opts = {}) {
   if (opts.ffmpegResolver && typeof opts.ffmpegResolver.resolveAsync === 'function') {
     const resolved = await opts.ffmpegResolver.resolveAsync({ requireFfprobe: false, platform })
     if (resolved && !resolved.missing && resolved.ffmpeg) return resolved.ffmpeg
+    if (resolved?.missing && resolved.source && resolved.source !== 'none' && resolved.source !== 'auto') return ''
     if (resolved?.configuredPath) return resolved.ffmpeg || resolved.configuredPath
   }
   const api = pathApiFor(platform, homeDir)
   const ext = platform === 'win32' ? '.exe' : ''
   const existsFn = opts.existsFn ?? existsSync
-  const envOverride = readEnvOverride(env)
-  if (envOverride) {
+  const envInspected = inspectEnvOverride(env)
+  if (envInspected.present) {
+    if (!envInspected.ok) return ''
+    const envOverride = envInspected.value
     const statFn = opts.statFn ?? stat
     let isDir = false
     try {
@@ -207,7 +218,7 @@ export async function resolveFfmpegBinaryAsync(opts = {}) {
       isDir = false
     }
     const candidates = expandConfiguredFfmpeg(envOverride, isDir, platform)
-    return candidates.find((candidate) => existsFn(candidate)) ?? candidates[0]
+    return candidates.find((candidate) => existsFn(candidate)) ?? ''
   }
   const dirs = staticFallbackDirs(platform, env, homeDir)
   const [managedDir, ...platformDirs] = dirs
@@ -250,12 +261,23 @@ export function resolveFfmpegBinarySync(opts = {}) {
   const api = pathApiFor(platform, homeDir)
   const ext = platform === 'win32' ? '.exe' : ''
   const existsFn = opts.existsFn ?? existsSync
-  const envOverride = readEnvOverride(env)
-  if (envOverride) {
+  const sourceInfo = opts.ffmpegResolver?.getConfiguredPath?.()
+  if (sourceInfo && sourceInfo.source !== 'auto') {
+    if (sourceInfo.invalid || !sourceInfo.configuredPath) return ''
+    const configured = sourceInfo.configuredPath
+    const dirLike = existsFn(configured)
+      && (existsFn(api.join(configured, `ffmpeg${ext}`)) || existsFn(api.join(configured, 'bin', `ffmpeg${ext}`)))
+    const candidates = expandConfiguredFfmpeg(configured, dirLike, platform)
+    return candidates.find((candidate) => existsFn(candidate)) ?? ''
+  }
+  const envInspected = inspectEnvOverride(env)
+  if (envInspected.present) {
+    if (!envInspected.ok) return ''
+    const envOverride = envInspected.value
     const dirLike = existsFn(envOverride)
       && (existsFn(api.join(envOverride, `ffmpeg${ext}`)) || existsFn(api.join(envOverride, 'bin', `ffmpeg${ext}`)))
     const candidates = expandConfiguredFfmpeg(envOverride, dirLike, platform)
-    return candidates.find((candidate) => existsFn(candidate)) ?? candidates[0]
+    return candidates.find((candidate) => existsFn(candidate)) ?? ''
   }
   for (const d of staticFallbackDirs(platform, env, homeDir)) {
     const candidate = api.join(d, `ffmpeg${ext}`)
@@ -369,6 +391,9 @@ export function audioExtractArgs(inputPath, outputPath, opts = {}) {
  */
 async function runFfmpeg(inputPath, outputPath, args, opts = {}) {
   const binary = await resolveFfmpegBinaryAsync({ ffmpegResolver: opts.ffmpegResolver })
+  if (!binary) {
+    throw new Error('无法启动 ffmpeg：配置路径无效或本机缺少可用的 FFmpeg')
+  }
   return new Promise((resolve, reject) => {
     const child = spawn(binary, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
     let stderr = ''
