@@ -1691,9 +1691,11 @@ export function createScheduler(ctx, {
   }
 
   function holdTimedOut(work, sessionId) {
-    if (!isCurrentDelivery(work) || work.status !== 'running') return
     const claim = activeClaims.get(sessionId)
-    if (claim?.workId === work.workId && claim.deliveryKey === work.activeDeliveryKey) {
+    const ownsAttempt = claim?.workId === work.workId && claim.deliveryKey === work.activeDeliveryKey
+    // Starting the first native turn does not complete the outstanding flush.
+    if (work.status !== 'running' || !isCurrentDelivery(work, { allowTurnStart: ownsAttempt })) return
+    if (ownsAttempt) {
       activeClaims.delete(sessionId)
       activeWorkClaims.delete(work.workId)
       pendingDeliveryMeta.delete(claim.deliveryKey)

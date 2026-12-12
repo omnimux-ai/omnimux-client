@@ -100,6 +100,14 @@
 - 撤回后失败：`0fe48bf5` 在读取完成前出现 1 次额外唤醒，期望为 0。
 - 恢复后通过：读取期间唤醒数为 0，回读后委派待核验，前台结果排队，原队列仍为 1 条。
 
+### 原生首回合已开始但写盘确认超时
+
+- 输入范围：启动派发入队后开始首回合并领取消息，写盘确认停顿。超时后原生回合消费输入，写盘结果迟到，随后进行只读复查并结束该回合。
+- 性质：同一活动领取内新增的首回合号不应阻止超时保护。复查只接续原投递，写盘迟到不改变结论，其他投递的状态不得被覆盖。
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/scheduler.test.js`
+- 撤回后失败：固定用例加载 `a9ffadc0` 的调度器，超时后工单仍是 running，期望为 needs_verification。
+- 恢复后通过：超时释放活动领取，保留原键和回合号，迟到写盘未改变待核验。一次复查后恢复跟踪，原回合结束时工单完成，累计发送 1 次。
+
 ## 旧标准变更
 
 - `plugins/plugins/omnimux-bots/src/host/handoffs.test.js` :: `handoffs enforce request_id idempotency, conflict, echo follow_up_to guard, and private refusal`

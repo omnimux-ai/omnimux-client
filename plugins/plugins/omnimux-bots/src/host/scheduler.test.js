@@ -1351,3 +1351,51 @@ test('foreground results wait while a failed startup send checks its native queu
   assert.equal(events.length, 1)
   assert.equal(nextTurn.length, 1)
 })
+
+test('startup bounds a stuck flush even after the same native attempt starts its first turn', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const h = coldHarness(t)
+  const flush = Promise.withResolvers()
+  const sessionId = 'turn-before-flush'
+  const session = { id: sessionId, header: { id: sessionId }, events: [] }
+  const emit = event => {
+    session.events.push(event)
+    h.emitSessionEvent(session, event)
+  }
+  const sends = []
+  const agent = {
+    id: sessionId, session, status: 'idle', inbox: { nextStep: [], nextTurn: [] },
+    followup(input) {
+      sends.push(input)
+      agent.status = 'running'
+      emit({ type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: [input] } })
+      emit({ type: 'turn/start', data: { turn: 1 } })
+      emit({ type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: [], removedCount: 1 } })
+    },
+  }
+  h.agents.set(sessionId, agent)
+  h.ctx.sessions.flush = () => flush.promise
+  h.ready('worker', sessionId)
+  const startup = h.scheduler.adoptLiveWork()
+  await drain()
+  assert.equal(h.db.getWork('worker').activeTurn, 1)
+  t.mock.timers.tick(30)
+  await startup
+  const held = h.db.getWork('worker')
+  assert.equal(held.status, 'needs_verification')
+  assert.equal(held.pauseReason, 'delivery_probe_timeout')
+  assert.equal(held.activeDeliveryKey, sends[0].source.idempotencyKey)
+  assert.equal(held.activeTurn, 1)
+  assert.equal(h.scheduler.isWorkActive('worker'), false)
+  emit({ type: 'user/message', data: { source: sends[0].source } })
+  flush.resolve(true)
+  await drain()
+  assert.equal(h.db.getWork('worker').status, 'needs_verification')
+  t.mock.timers.tick(3)
+  await drain()
+  assert.equal(h.scheduler.activeClaims.get(sessionId)?.workId, 'worker')
+  assert.equal(h.db.getWork('worker').apiMeta.lastRecheckedDelivery, held.activeDeliveryKey)
+  emit({ type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+  assert.equal(h.db.getWork('worker').status, 'done')
+  assert.equal(sends.length, 1)
+})
