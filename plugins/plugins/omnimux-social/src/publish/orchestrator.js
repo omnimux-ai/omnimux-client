@@ -1,4 +1,5 @@
 import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
+import { assertAccountAgentUsable } from '../accounts/permission.js'
 import { SocialError } from '../errors.js'
 import { evaluateAccountConsistency } from '../engine/consistency.js'
 import { resolveExitKey } from '../risk/controller.js'
@@ -117,15 +118,6 @@ export function createPublishOrchestrator(deps) {
       proxiesById: new Map(proxies.map((p) => [p.id, p])),
       profiles,
       proxies,
-    }
-  }
-
-  function assertAccountAgentUsable(account, caller) {
-    if (caller === 'agent' && account.agent_usable !== true) {
-      throw new SocialError(
-        'account-not-usable',
-        `Account "${account.handle}" (${account.id}) has agent_usable=false; owner must enable AI permission in the UI first`,
-      )
     }
   }
 
@@ -886,7 +878,7 @@ export function createPublishOrchestrator(deps) {
     return runPreflight({ recordId, taskId, caller })
   }
 
-  async function resolveUncertain({ recordId, taskId, resolution, reason, confirm } = {}) {
+  async function resolveUncertain({ recordId, taskId, resolution, reason, confirm, caller = 'agent' } = {}) {
     if (confirm !== true) {
       throw new SocialError('confirmation-required', 'Resolving an uncertain task requires explicit confirm: true')
     }
@@ -899,6 +891,10 @@ export function createPublishOrchestrator(deps) {
     if (!task) throw new SocialError('not-found', `Publish task "${taskId}" not found`)
     if (task.status !== 'uncertain') {
       throw new SocialError('conflict', `Task "${taskId}" is "${task.status}", not uncertain`)
+    }
+    if (caller === 'agent') {
+      const account = await accountsStore.getById(task.accountId).catch(() => null)
+      if (account) assertAccountAgentUsable(account, caller)
     }
 
     const nextStatus = resolution === 'confirmed_published' ? 'published' : 'failed'
@@ -934,7 +930,7 @@ export function createPublishOrchestrator(deps) {
     return rec
   }
 
-  async function deleteRecord({ recordId, confirm } = {}) {
+  async function deleteRecord({ recordId, confirm, caller = 'agent' } = {}) {
     if (confirm !== true) {
       throw new SocialError('confirmation-required', 'Deleting a publish record requires explicit confirm: true')
     }
@@ -942,6 +938,13 @@ export function createPublishOrchestrator(deps) {
     if (!existing) throw new SocialError('not-found', `Publish record "${recordId}" not found`)
     if ((existing.tasks || []).some((t) => ACTIVE_PUBLISH_STATUSES.has(t.status))) {
       throw new SocialError('conflict', 'Cannot delete publish record while tasks are queued or active')
+    }
+    if (caller === 'agent') {
+      const accountsById = new Map((await accountsStore.list()).map((a) => [a.id, a]))
+      for (const task of existing.tasks || []) {
+        const account = accountsById.get(task.accountId)
+        if (account) assertAccountAgentUsable(account, caller)
+      }
     }
     const removed = await recordsStore.remove(recordId)
     return { ok: true, deleted: recordId, record: removed }

@@ -1,0 +1,233 @@
+import { MCP_TOOL_PREFIX } from '../constants.js'
+import { SocialError } from '../errors.js'
+
+export const MCP_PROFILE_TARGETING_TOOLS = Object.freeze(new Set([
+  'fury_update_profile',
+  'fury_move_to_trash',
+  'fury_start_profile',
+  'fury_stop_profile',
+  'fury_open_url',
+  'fury_read_page',
+  'fury_click',
+  'fury_type',
+  'fury_screenshot',
+  'fury_warm_up',
+  'fury_farm_plan',
+]))
+
+const SINGLE_PROFILE_REF_KEYS = ['profile', 'profileId', 'profile_id', 'id']
+const PLURAL_PROFILE_REF_KEYS = ['profiles', 'profileIds', 'profile_ids']
+
+/**
+ * Whether an account has explicit owner AI authorization enabled.
+ * @param {object | null | undefined} account
+ * @returns {boolean}
+ */
+export function isAccountAgentUsable(account) {
+  return Boolean(account && account.agent_usable === true)
+}
+
+/**
+ * Assert that an Agent caller is permitted to operate on the target account.
+ * UI callers (`caller !== 'agent'`) always bypass this check.
+ * @param {object | null | undefined} account
+ * @param {string} caller
+ */
+export function assertAccountAgentUsable(account, caller) {
+  if (caller === 'agent' && !isAccountAgentUsable(account)) {
+    throw new SocialError(
+      'account-not-usable',
+      `Account "${account?.handle || account?.id || 'unknown'}" (${account?.id || 'unknown'}) has agent_usable=false; owner must enable AI permission in the UI first`,
+    )
+  }
+}
+
+/**
+ * Find a blocking disabled account bound to `profileId`, failing closed when any
+ * non-archived account on that profile (or any archived account if no active ones
+ * remain) has `agent_usable !== true`.
+ * @param {Array<object>} accounts
+ * @param {unknown} profileId
+ * @returns {object | null}
+ */
+export function findBlockingAccountForProfile(accounts, profileId) {
+  const pid = typeof profileId === 'string' ? profileId.trim() : ''
+  if (!pid || !Array.isArray(accounts)) return null
+  const bound = accounts.filter((a) => a && a.profileId === pid)
+  if (bound.length === 0) return null
+  const activeBound = bound.filter((a) => a.status !== 'archived')
+  const relevant = activeBound.length > 0 ? activeBound : bound
+  return relevant.find((a) => a.agent_usable !== true) || null
+}
+
+/**
+ * Assert that none of the given profile IDs are bound to an account with
+ * `agent_usable !== true` when invoked by an Agent caller.
+ * @param {Array<object>} accounts
+ * @param {Array<unknown>} profileIds
+ * @param {string} caller
+ */
+export function assertProfilesAgentUsable(accounts, profileIds, caller) {
+  if (caller !== 'agent' || !Array.isArray(profileIds)) return
+  for (const raw of profileIds) {
+    const pid = typeof raw === 'string' ? raw.trim() : ''
+    if (!pid) continue
+    const blocking = findBlockingAccountForProfile(accounts, pid)
+    if (blocking) {
+      assertAccountAgentUsable(blocking, caller)
+    }
+  }
+}
+
+function pushProfileRef(seen, out, raw) {
+  if (typeof raw !== 'string') return
+  const trimmed = raw.trim()
+  if (!trimmed) return
+  if (raw !== trimmed && !seen.has(raw)) {
+    seen.add(raw)
+    out.push(raw)
+  }
+  if (!seen.has(trimmed)) {
+    seen.add(trimmed)
+    out.push(trimmed)
+  }
+}
+
+/**
+ * Extract candidate profile IDs / names referenced by raw MCP `fury_*` arguments.
+ * @param {unknown} args
+ * @returns {string[]}
+ */
+export function extractMcpProfileRefs(args) {
+  if (!args || typeof args !== 'object') return []
+  const seen = new Set()
+  const refs = []
+  for (const key of SINGLE_PROFILE_REF_KEYS) {
+    if (typeof args[key] === 'string') {
+      pushProfileRef(seen, refs, args[key])
+    }
+  }
+  for (const key of PLURAL_PROFILE_REF_KEYS) {
+    const val = args[key]
+    if (Array.isArray(val)) {
+      for (const item of val) {
+        if (typeof item === 'string') pushProfileRef(seen, refs, item)
+      }
+    } else if (typeof val === 'string') {
+      pushProfileRef(seen, refs, val)
+      if (val.includes(',')) {
+        for (const part of val.split(',')) {
+          pushProfileRef(seen, refs, part)
+        }
+      }
+    }
+  }
+  return refs
+}
+
+function makeDenyDecision(reason) {
+  return {
+    kind: 'deny',
+    reason,
+    info: { name: 'SocialError', code: 'account-not-usable' },
+  }
+}
+
+function formatMcpDenyReason(account, ref) {
+  return `MCP browser operation blocked: profile "${ref}" is bound to account "${account.handle || account.id}" (${account.id}) with agent_usable=false; owner must enable AI permission in the UI first`
+}
+
+/**
+ * Pre-execution guard for `tools/pre-execute` preventing raw
+ * `mcp__omnimux-social-browser__fury_*` calls from touching any browser profile
+ * (referenced by ID or exact profile name) bound to a disabled account.
+ *
+ * @param {{ accountsStore: { list: () => Promise<Array<object>> }, driver?: { listProfiles?: () => Promise<unknown> }, logger?: object }} opts
+ */
+export function createMcpBrowserPermissionGuard({ accountsStore, driver, logger } = {}) {
+  async function evaluatePreExecute(exec) {
+    const toolName = typeof exec?.name === 'string' ? exec.name : ''
+    if (!toolName.startsWith(MCP_TOOL_PREFIX)) return null
+
+    const upstreamToolName = 'fury_' + toolName.slice(MCP_TOOL_PREFIX.length)
+    const refs = extractMcpProfileRefs(exec?.arguments)
+    if (!MCP_PROFILE_TARGETING_TOOLS.has(upstreamToolName) && refs.length === 0) return null
+    if (refs.length === 0) return null
+    if (exec?.signal?.aborted) return { kind: 'cancel' }
+
+    let accounts
+    try {
+      accounts = await accountsStore.list()
+    } catch (err) {
+      if (exec?.signal?.aborted) return { kind: 'cancel' }
+      logger?.warn?.('omnimux-social: MCP permission guard failed reading accounts ledger (fail-closed)', {
+        tool: toolName,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      return makeDenyDecision('Unable to verify account AI authorization before executing MCP browser tool (fail-closed)')
+    }
+    if (exec?.signal?.aborted) return { kind: 'cancel' }
+
+    const blockedById = new Map()
+    for (const acc of Array.isArray(accounts) ? accounts : []) {
+      const pid = typeof acc?.profileId === 'string' ? acc.profileId.trim() : ''
+      if (!pid || blockedById.has(pid)) continue
+      const blocker = findBlockingAccountForProfile(accounts, pid)
+      if (blocker) blockedById.set(pid, blocker)
+    }
+
+    if (blockedById.size === 0) return null
+
+    for (const ref of refs) {
+      const direct = blockedById.get(ref)
+      if (direct) return makeDenyDecision(formatMcpDenyReason(direct, ref))
+    }
+
+    if (typeof driver?.listProfiles === 'function') {
+      let listed
+      try {
+        listed = await driver.listProfiles()
+      } catch (err) {
+        if (exec?.signal?.aborted) return { kind: 'cancel' }
+        logger?.warn?.('omnimux-social: MCP permission guard failed listing browser profiles (fail-closed)', {
+          tool: toolName,
+          error: err instanceof Error ? err.message : String(err),
+        })
+        return makeDenyDecision('Unable to resolve browser profile ownership before executing MCP browser tool (fail-closed)')
+      }
+      if (exec?.signal?.aborted) return { kind: 'cancel' }
+
+      const profiles = Array.isArray(listed)
+        ? listed
+        : Array.isArray(listed?.profiles)
+          ? listed.profiles
+          : []
+      const nameToIds = new Map()
+      for (const p of profiles) {
+        const pid = typeof p?.id === 'string' ? p.id.trim() : ''
+        if (!pid || typeof p?.name !== 'string' || !p.name.trim()) continue
+        for (const nameKey of [p.name, p.name.trim()]) {
+          let ids = nameToIds.get(nameKey)
+          if (!ids) {
+            ids = new Set()
+            nameToIds.set(nameKey, ids)
+          }
+          ids.add(pid)
+        }
+      }
+
+      for (const ref of refs) {
+        const mappedIds = nameToIds.get(ref)
+        if (!mappedIds) continue
+        for (const pid of mappedIds) {
+          const blocker = blockedById.get(pid)
+          if (blocker) return makeDenyDecision(formatMcpDenyReason(blocker, ref))
+        }
+      }
+    }
+
+    return null
+  }
+
+  return Object.freeze({ evaluatePreExecute })
+}

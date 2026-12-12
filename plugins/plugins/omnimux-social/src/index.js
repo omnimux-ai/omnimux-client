@@ -1,5 +1,6 @@
 import { isProductionReleaseChannel } from 'dsh-ui-kit/release-channel'
 import { createLoginFlowManager } from './accounts/login-flow.js'
+import { createMcpBrowserPermissionGuard } from './accounts/permission.js'
 import { createAccountsStore } from './accounts/store.js'
 import { createAnalyticsCollectorRegistry } from './analytics/collectors/registry.js'
 import { createDirectTransportRegistry } from './analytics/direct-http.js'
@@ -30,7 +31,7 @@ export const name = PLUGIN_ID
 export const inject = ['tools']
 export { SOCIAL_TOOL_NAMES }
 
-const SOCIAL_SYSTEM_PROMPT = `Workspace includes OmniMux Social Ops (omnimux-social) for managing multi-platform social accounts, static anti-association checks, dynamic risk controls, browser-safe publishing, 10-platform local in-browser analytics collection (social_analytics), read-only external target profile/post collection (social_data_collect), and isolated fingerprint browser runtimes (mcp__omnimux-social-browser__fury_*). Use social_* tools for accounts, consistency checks, staged publishing workflows, local browser analytics/sync, read-only target profile/post collection, risk queries/recovery probes, browser runtime/proxy/extension control, and encrypted team sync; never request or modify agent_usable or manualOverride (UI owner only), never blindly retry uncertain publish tasks, and never expose secrets.`
+const SOCIAL_SYSTEM_PROMPT = `Workspace includes OmniMux Social Ops (omnimux-social) for managing multi-platform social accounts, static anti-association checks, dynamic risk controls, browser-safe publishing, 10-platform local in-browser analytics collection (social_analytics), read-only external target profile/post collection (social_data_collect), and isolated fingerprint browser runtimes (mcp__omnimux-social-browser__fury_*). Newly created accounts default to AI-enabled (agent_usable: true); when the owner disables agent_usable in the UI, all social_* and mcp__omnimux-social-browser__fury_* operations on that account or its bound browser profile are denied until re-enabled in the UI. Use social_* tools for accounts, consistency checks, staged publishing workflows, local browser analytics/sync, read-only target profile/post collection, risk queries/recovery probes, browser runtime/proxy/extension control, and encrypted team sync; never request or modify agent_usable or manualOverride (UI owner only), never blindly retry uncertain publish tasks, and never expose secrets.`
 
 function objectParams(fields) {
   const properties = {}
@@ -238,6 +239,23 @@ export function apply(ctx, config = {}) {
 
   let disposed = false
 
+  const mcpPermissionGuard = createMcpBrowserPermissionGuard({
+    accountsStore,
+    driver,
+    logger: ctx.logger,
+  })
+  const offMcpPreExecute = typeof ctx.on === 'function'
+    ? ctx.on(
+        'tools/pre-execute',
+        async (exec, next) => {
+          const decision = await mcpPermissionGuard.evaluatePreExecute(exec)
+          if (decision) return decision
+          return next()
+        },
+        { prepend: true },
+      )
+    : () => {}
+
   // Fix #1: honor config.autoStartSidecar asynchronously with dispose guard and sync MCP
   const autoStartPromise = Promise.resolve().then(async () => {
     const cfg = await configStore.load()
@@ -272,6 +290,7 @@ export function apply(ctx, config = {}) {
     ctx.effect(
       () => () => {
         disposed = true
+        try { offMcpPreExecute?.() } catch {}
         void Promise.resolve(publishOrchestrator.dispose({ waitMs: 1000 }))
           .catch((err) => {
             ctx.logger?.warn?.('omnimux-social: publishOrchestrator dispose failed', {
@@ -575,7 +594,7 @@ export function apply(ctx, config = {}) {
       confirm: { type: 'boolean', description: 'Required true when action=disconnect' },
     }),
     output: jsonOut,
-    execute: (args) => safeTool((a) => dispatcher.manageTeamSync(a), args),
+    execute: (args) => safeTool((a) => dispatcher.manageTeamSync(a, { caller: 'agent' }), args),
   })
 
   ctx.tools.register({

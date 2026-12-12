@@ -1,4 +1,5 @@
 import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
+import { assertAccountAgentUsable } from '../accounts/permission.js'
 import { SUPPORTED_PLATFORMS } from '../constants.js'
 import { SocialError } from '../errors.js'
 import { resolveExitKey } from '../risk/controller.js'
@@ -271,6 +272,13 @@ export function createAnalyticsService({
       if (caller === 'agent' && !acc.agent_usable) return false
       return true
     })
+
+    if (caller === 'agent' && wantedIds.size > 0) {
+      const blocked = allAccounts.find(
+        (acc) => acc && acc.status !== 'archived' && wantedIds.has(acc.id) && acc.agent_usable !== true,
+      )
+      if (blocked) assertAccountAgentUsable(blocked, caller)
+    }
 
     if (wantedIds.size > 0 && candidates.length === 0) {
       throw new SocialError('not-found', 'Requested analytics sync account(s) not found or not permitted')

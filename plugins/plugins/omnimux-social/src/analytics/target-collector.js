@@ -455,7 +455,7 @@ export function createTargetDataCollector({
     return anonymousProfilePromise
   }
 
-  async function resolveCarrier({ platform, accountId, allowAnonymousProfile = true }) {
+  async function resolveCarrier({ platform, accountId, allowAnonymousProfile = true, caller = 'ui' }) {
     const ctxData = await loadDriverContext()
 
     const checkAccountRisk = async (accounts) => {
@@ -477,6 +477,16 @@ export function createTargetDataCollector({
 
     if (accountId) {
       const acc = await accountsStore.getById(accountId)
+      if (caller === 'agent' && acc.agent_usable !== true) {
+        return {
+          ok: false,
+          status: 'failed',
+          reasonCode: 'account-not-usable',
+          channel: 'omnimux_social',
+          platform,
+          message: `账号 ${acc.handle || acc.id} 已关闭「允许 AI 调用」，请先在「社媒运营」中开启后重试。`,
+        }
+      }
       if (acc.status === 'archived') {
         return {
           ok: false,
@@ -541,7 +551,10 @@ export function createTargetDataCollector({
     }
 
     const platformAccounts = await accountsStore.list({ platform })
-    const candidates = platformAccounts.filter((acc) => (
+    const agentPermittedAccounts = caller === 'agent'
+      ? platformAccounts.filter((acc) => acc && acc.agent_usable === true)
+      : platformAccounts
+    const candidates = agentPermittedAccounts.filter((acc) => (
       acc && acc.status !== 'archived' && acc.profileId && acc.loginState !== 'suspended'
     ))
     const riskMap = await checkAccountRisk(candidates)
@@ -584,6 +597,28 @@ export function createTargetDataCollector({
     }
 
     if (allowAnonymousProfile === false) {
+      if (
+        caller === 'agent' &&
+        platformAccounts.some(
+          (acc) =>
+            acc &&
+            acc.agent_usable !== true &&
+            acc.status !== 'archived' &&
+            acc.profileId &&
+            acc.loginState !== 'suspended' &&
+            acc.loginState !== 'needs_login' &&
+            acc.loginState !== 'expired',
+        )
+      ) {
+        return {
+          ok: false,
+          status: 'failed',
+          reasonCode: 'account-not-usable',
+          channel: 'omnimux_social',
+          platform,
+          message: '该平台可用账号均已关闭「允许 AI 调用」，请先在「社媒运营」中开启对应账号权限后重试。',
+        }
+      }
       return {
         ok: false,
         status: 'needs_human_auth',
@@ -729,6 +764,7 @@ export function createTargetDataCollector({
     headless = true,
     autoClose = 'pool',
     allowAnonymousProfile = true,
+    caller = 'ui',
     cdpSession = undefined,
   } = {}) {
     const canonicalPlatform = normalizeTargetPlatform(platform)
@@ -825,6 +861,7 @@ export function createTargetDataCollector({
       platform: canonicalPlatform,
       accountId,
       allowAnonymousProfile,
+      caller,
     })
     if (!carrierRes.ok) return carrierRes
 
@@ -1325,6 +1362,7 @@ export function createTargetDataCollector({
     headless = true,
     autoClose = 'pool',
     allowAnonymousProfile = true,
+    caller = 'ui',
     cdpSession = undefined,
   } = {}) {
     const rawPlatform = platform || inferPlatformFromUrl(url)
@@ -1400,6 +1438,7 @@ export function createTargetDataCollector({
       platform: canonicalPlatform,
       accountId,
       allowAnonymousProfile,
+      caller,
     })
     if (!carrierRes.ok) return carrierRes
 
