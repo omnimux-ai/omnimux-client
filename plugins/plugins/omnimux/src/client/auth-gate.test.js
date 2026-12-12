@@ -18,7 +18,7 @@ import {
   subscribe,
 } from './auth-gate.js'
 import { describeLoginGate } from './login-gate-view.js'
-import { logout, peekStatusCache, rememberLoggedInStatus, resetStatusCache } from './api-auth.js'
+import { getStatus, logout, peekStatusCache, rememberLoggedInStatus, resetStatusCache } from './api-auth.js'
 import { runLogin } from './use-omnimux-auth.js'
 import { getForcedWorkbenchFocus, withForcedWorkbenchFocus } from './workbench/forced-focus.js'
 
@@ -628,6 +628,53 @@ describe('auth-gate store', () => {
       globalThis.fetch = originalFetch
       resetStatusCache()
     }
+  })
+
+  it('desktop logout uses the Hub cache and discards a late signed-in response', async t => {
+    resetAuthGate()
+    t.after(resetAuthGate)
+
+    const signedIn = { logged_in: true, username: 'fixture' }
+    const beforeLogout = Promise.withResolvers()
+    const duringLogout = Promise.withResolvers()
+    const logoutResponse = Promise.withResolvers()
+    const pendingReads = [beforeLogout.promise, duringLogout.promise]
+    const fetch = t.mock.method(globalThis, 'fetch', (path, { method }) => {
+      if (path === '/omnimux/auth/logout') {
+        assert.equal(method, 'POST')
+        assert.equal(peekStatusCache(), null, 'drop the cache before sending logout')
+        return logoutResponse.promise
+      }
+      assert.equal(path, '/omnimux/auth/status')
+      assert.equal(method, 'GET')
+      assert.ok(pendingReads.length, 'unexpected status request')
+      return pendingReads.shift()
+    })
+
+    const win = {}
+    installAuthGlobal(win, { getStatus, peekCache: peekStatusCache })
+    const api = win.__omnimuxAuth
+    rememberLoggedInStatus(signedIn)
+    assert.equal(api.isLoggedIn(), true)
+
+    const staleBefore = api.getStatus(false)
+    const pendingLogout = api.logout()
+    assert.equal(api.peekCache(), null)
+    assert.equal(api.isLoggedIn(), false)
+    const staleDuring = api.getStatus(false)
+
+    const signedOut = { logged_in: false }
+    logoutResponse.resolve(Response.json(signedOut))
+    assert.deepEqual(await pendingLogout, { ok: true, status: 200, body: signedOut })
+    assert.equal(api.getIdentitySnapshot()?.loggedIn, false)
+
+    duringLogout.resolve(Response.json(signedIn))
+    beforeLogout.resolve(Response.json(signedIn))
+    assert.equal((await staleDuring).body.logged_in, true)
+    assert.equal((await staleBefore).body.logged_in, true)
+    assert.equal(api.peekCache(), null, 'late reads must not restore the cached login')
+    assert.equal(api.getIdentitySnapshot()?.loggedIn, false)
+    assert.equal(fetch.mock.callCount(), 3)
   })
 
   it('status ok:false is treated as needs-login even if body claims logged_in', async () => {

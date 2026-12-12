@@ -116,6 +116,9 @@ describe('skill-filesystem single-entry permission isolation (#198)', () => {
       })
 
       try {
+        const root = await ctx.fs.resolve(skillsDir)
+        await expect(ctx.fs.listDir(root)).rejects.toMatchObject({ code: 'FS_PERMISSION_DENIED' })
+
         const snapshot = await ctx.skills.snapshot()
         expect(snapshot.complete).toBe(true)
         expect(snapshot.skills.map(skill => skill.name)).toEqual([
@@ -256,14 +259,14 @@ describe('skill-filesystem single-entry permission isolation (#198)', () => {
     }
   })
 
-  it('still treats unexpected non-permission I/O errors as incomplete observations', async () => {
+  it.each(['FS_IO_ERROR', 'FS_SANDBOX_DENIED'] as const)('keeps %s as an incomplete observation', async code => {
     const { home, skillsDir } = await createTempRoot('next-skill-io-error-')
     const brokenFile = await writeValidSkill(skillsDir, 'io-error-skill')
 
     class FaultyIoFs extends LocalFileSystem {
       override async readText(target: Parameters<LocalFileSystem['readText']>[0], signal?: AbortSignal) {
         if (target.displayPath === brokenFile) {
-          throw new FsError(`cannot read "${target.displayPath}": disk I/O error`, 'FS_IO_ERROR')
+          throw new FsError(`cannot read "${target.displayPath}": ${code}`, code)
         }
         return await super.readText(target, signal)
       }

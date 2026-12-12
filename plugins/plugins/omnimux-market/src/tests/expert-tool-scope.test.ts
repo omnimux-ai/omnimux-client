@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
 import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
-import { ToolsService, defineTool } from '@deepseek-ai/dsh-tools'
+import { createScope } from '@deepseek-ai/dsh-scope'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import { ToolsService, defineTool, type ToolExecution } from '@deepseek-ai/dsh-tools'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import {
   ALL_EXPERT_TOOL_DOMAINS,
   computeDeniedTools,
@@ -11,24 +15,6 @@ import {
 import * as expertToolScopePlugin from '../expert-tool-scope-plugin.js'
 import { DEFAULT_MARKET_EXPERTS } from '../expert-market.js'
 import { buildMarketExpertPresetDefinition } from '../expert-runtime.js'
-
-const localRequire = createRequire(import.meta.url)
-const toolsPkgPath = localRequire.resolve('@deepseek-ai/dsh-tools/package.json')
-const toolsRequire = createRequire(toolsPkgPath)
-const { createScope } = toolsRequire('@deepseek-ai/dsh-scope') as {
-  createScope: (ctx: Context, key: object, options?: { parent?: object }) => {
-    ctx: Context
-    dispose: () => Promise<void>
-  }
-}
-const promptPkgPath = toolsRequire.resolve('@deepseek-ai/dsh-system-prompt/package.json')
-const promptRequire = createRequire(promptPkgPath)
-const { SessionProjectionRegistry } = promptRequire('@deepseek-ai/dsh-session-projection') as {
-  SessionProjectionRegistry: any
-}
-const { SystemPrompt } = toolsRequire('@deepseek-ai/dsh-system-prompt') as {
-  SystemPrompt: any
-}
 
 function makeTool(name: string) {
   return defineTool({
@@ -47,18 +33,23 @@ function makeTool(name: string) {
 
 async function createRealToolsHarness() {
   const root = new Context()
+  const sessionDataFiber = root.plugin(PersistedSessionDataService)
+  await sessionDataFiber
   const projectionFiber = root.plugin(SessionProjectionRegistry)
   const promptFiber = root.plugin(SystemPrompt)
   const toolsFiber = root.plugin(ToolsService)
   await projectionFiber
   await promptFiber
   await toolsFiber
+  const removeRoot = root.tools.setRoot(new NativeToolRegistry())
   return {
     root,
     async dispose() {
+      removeRoot()
       await toolsFiber.dispose()
       await promptFiber.dispose()
       await projectionFiber.dispose()
+      await sessionDataFiber.dispose()
     },
   }
 }
@@ -178,7 +169,7 @@ test('real Cordis + dsh-tools: expert-tool-scope hides out-of-domain Host tools 
     },
   })
 
-  const visibleNames = new Set(root.tools.schemas(agentKey).map((s) => s.name))
+  const visibleNames = new Set(root.tools.getAll(agentKey).map((s) => s.name))
 
   // Allowed OmniMux domains remain visible
   assert.equal(visibleNames.has('products_list'), true)
@@ -270,6 +261,38 @@ test('real Cordis + dsh-tools: empty deny set is a clean no-op, late-registered 
   await presetScope.dispose()
 })
 
+test('expert guards cover managed program bindings absent from the root entry list', async (t) => {
+  const harness = await createRealToolsHarness()
+  const { root } = harness
+  t.after(async () => { await harness.dispose() })
+  const presetKey = { scope: 'preset:program-expert' }
+  const presetScope = createScope(root, presetKey)
+  const fiber = presetScope.ctx.plugin(expertToolScopePlugin, { allowedDomains: ['products'] })
+  await fiber
+  t.after(() => presetScope.dispose())
+  const agentKey = { scope: 'agent:program-expert' }
+  const agentScope = createScope(root, agentKey, { parent: presetKey })
+  t.after(() => agentScope.dispose())
+
+  const callId = 'program-call' as ToolExecution['callId']
+  const invocation = (name: string): ToolExecution => ({
+    name,
+    callId,
+    rootCallId: callId,
+    token: Symbol(name) as ToolExecution['token'],
+    arguments: {},
+    agent: agentKey as unknown as ToolExecution['agent'],
+    signal: new AbortController().signal,
+  })
+
+  assert.deepEqual(root.tools.getAll(agentKey), [])
+  assert.match(root.tools.checkGuards(invocation('social_test_binding'))?.reason ?? '', /outside this expert/)
+  assert.equal(root.tools.checkGuards(invocation('products_list')), undefined)
+  assert.equal(root.tools.checkGuards(invocation('custom_tool')), undefined)
+  await fiber.dispose()
+  assert.equal(root.tools.checkGuards(invocation('social_test_binding')), undefined)
+})
+
 test('social_ops expert domain exposes controlled social_* tools while denying raw mcp__omnimux-social-browser__fury_* and browser_* actions', async (t) => {
   const harness = await createRealToolsHarness()
   const { root } = harness
@@ -300,7 +323,7 @@ test('social_ops expert domain exposes controlled social_* tools while denying r
   const agentKey = { scope: 'agent:social-ops-session' }
   const agentScope = createScope(root, agentKey, { parent: presetKey })
 
-  const visibleNames = new Set(root.tools.definitions(agentKey).map((d) => d.name))
+  const visibleNames = new Set(root.tools.getAll(agentKey).map((d) => d.name))
   for (const allowed of [
     'social_accounts_list',
     'social_accounts_manage',

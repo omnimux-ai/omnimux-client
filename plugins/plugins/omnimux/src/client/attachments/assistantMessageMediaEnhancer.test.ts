@@ -153,6 +153,47 @@ test('assistantMessageMediaEnhancer: createMediaTailElement for single media ite
   assert.equal(img.getAttribute('src'), 'http://example.com/1.jpg');
 });
 
+test('assistantMessageMediaEnhancer: a single display_file MP4 uses a paused video preview and opens the original in Viewer', (t) => {
+  const source = '/plugins/omnimux-viewer/serve?path=%2Fworkspace%2Fsolo-preview.mp4';
+  const dom = new JSDOM(`
+    <div data-chat-flow-kind="tool" data-turn-process-hidden hidden><video src="${source}"></video></div>
+    <div data-chat-flow-kind="assistant-step"><div class="bubble">已生成视频。</div></div>
+  `);
+  const doc = dom.window.document;
+  const store = getGlobalMediaViewerStore();
+  const previousId = store.getSnapshot().activeId;
+  const opened: unknown[] = [];
+  Object.assign(dom.window, { __omnimuxWorkbench: { openWorkbench: (params: unknown) => opened.push(params) } });
+  t.after(() => {
+    store.setActiveId(previousId);
+    dom.window.close();
+  });
+
+  assert.equal(enhanceTurnMedia('solo-video', Array.from(doc.querySelectorAll<HTMLElement>('[data-chat-flow-kind]')), doc), true);
+  const card = doc.querySelector<HTMLElement>('.bubble .omx-chat-media-tail__card');
+  assert.ok(card);
+  const video = card.querySelector('video');
+  assert.ok(video, 'the assistant card must preview MP4 with a video element');
+  assert.equal(card.querySelector('img'), null);
+  assert.equal(video.getAttribute('src'), `${source}#t=0.001`);
+  assert.equal(video.preload, 'metadata');
+  assert.equal(video.muted, true);
+  assert.equal(video.playsInline, true);
+  assert.equal(video.autoplay, false);
+  assert.equal(video.controls, false);
+  assert.deepEqual(opened, []);
+
+  card.click();
+  card.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  assert.deepEqual(opened, [
+    { tabId: 'omnimux:media-viewer', focus: 'split' },
+    { tabId: 'omnimux:media-viewer', focus: 'split' },
+  ]);
+  const { activeId, mediaList } = store.getSnapshot();
+  assert.equal(activeId, card.getAttribute('data-omx-media-id'));
+  assert.equal(mediaList.find((item) => item.id === activeId)?.url, source);
+});
+
 test('assistantMessageMediaEnhancer: enhanceTurnMedia deduplicates image_generate + display_file in same turn to 1 tail card', async () => {
   resetAutoOpenedForTests();
   const filename = 'image-2026-09-14T03-25-33-991Z-mtogp3-0.jpg';

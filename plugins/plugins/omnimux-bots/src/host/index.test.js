@@ -3,6 +3,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { Context } from '@deepseek-ai/cordis'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import fc from 'fast-check'
 import { createBotRuntime } from './index.js'
 import { hash, parseInput } from './state.js'
@@ -207,8 +210,8 @@ async function makeRuntime(t, model = fixture()) {
 test('the Host entry rejects a same-version DSH build with a different Session append implementation', async t => {
   const { ctx, state } = fixture()
   t.after(() => rmSync(state.dshHome, { recursive: true, force: true }))
-  ctx.clientModules = { graph: () => ({ release: { version: '0.2.3-alpha.2', commit: 'ffe65ce' } }) }
-  await assert.rejects(apply(ctx, { releaseChannel: 'development' }), /requires DSH 0\.2\.3-alpha\.2 \(4b399c3\)/u)
+  ctx.clientModules = { graph: () => ({ release: { version: '0.3.0-alpha.1', commit: 'ffe65ce' } }) }
+  await assert.rejects(apply(ctx, { releaseChannel: 'development' }), /requires DSH 0\.3\.0-alpha\.1 \(741a7ae\)/u)
   assert.equal(state.opens, 0)
   assert.equal(state.handlers.has('internal/dispatch'), false)
 })
@@ -216,7 +219,7 @@ test('the Host entry rejects a same-version DSH build with a different Session a
 test('the Host entry skips runtime and route registration in production release channel', async t => {
   const { ctx, state } = fixture()
   t.after(() => rmSync(state.dshHome, { recursive: true, force: true }))
-  ctx.clientModules = { graph: () => ({ release: { version: '0.2.3-alpha.2', commit: 'ffe65ce' } }) }
+  ctx.clientModules = { graph: () => ({ release: { version: '0.3.0-alpha.1', commit: 'ffe65ce' } }) }
   const result = await apply(ctx, { releaseChannel: 'production' })
   assert.deepEqual(result, { disabled: true, channel: 'production' })
   assert.equal(state.opens, 0)
@@ -436,6 +439,51 @@ test('a cold close fences native admission, respects a newly attached agent, and
     content: [{ type: 'text', text: 'New input after recovery' }],
   }), { accepted: true })
   assert.deepEqual(await restarted.run(finish), { sessionId: task.sessionId })
+})
+
+test('the pinned SessionStore rejects a closed Bot input before appending it', async t => {
+  const native = new Context()
+  t.after(() => native.fiber.dispose())
+  await native.plugin(PersistedSessionDataService)
+  await native.plugin(SessionStore)
+
+  const model = fixture()
+  const fixtureOn = model.ctx.on
+  model.ctx.on = (name, listener, options) => name === 'internal/dispatch'
+    ? native.on(name, listener, options)
+    : fixtureOn(name, listener, options)
+  const { runtime, ctx } = await makeRuntime(t, model)
+  const bot = await runtime.run(newBot)
+  const task = await runtime.run(newTask(bot.botId))
+  await runtime.run(taskAction('finishTask', task))
+
+  const data = await native.sessionData.create(task.sessionId, {
+    cwd: ctx.sessions.get(task.sessionId).header.cwd,
+  })
+  const session = native.sessions.prepare(data, { mode: 'create' })
+  await data.flush()
+  const leave = native.sessions.enter(session)
+  t.after(async () => { leave(); await data.close() })
+  native.sessions.announce(session)
+
+  const fixtureGetSession = ctx.sessions.get
+  ctx.sessions.get = id => native.sessions.get(id) ?? fixtureGetSession(id)
+
+  const before = session.seq
+  const input = {
+    target: 'next-turn',
+    start: 0,
+    removedCount: 0,
+    inserted: [{ id: 'native-closed-prompt', source: { kind: 'user' }, content: [{ type: 'text', text: 'Keep the draft' }] }],
+  }
+  assert.throws(() => session.append('agent/inbox/spliced', input), error =>
+    error instanceof AggregateError && error.errors.some(cause => cause.code === 'stale'))
+  assert.equal(session.seq, before)
+
+  await runtime.close()
+  const event = session.append('agent/inbox/spliced', input)
+  assert.equal(event.seq, before)
+  assert.equal(session.seq, before + 1)
 })
 
 test('ending or continuing flushes the old native inbox before committing the task change', async t => {

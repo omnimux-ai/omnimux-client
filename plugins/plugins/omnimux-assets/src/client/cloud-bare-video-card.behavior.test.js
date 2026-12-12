@@ -9,6 +9,7 @@
  * 真实 CloudAssetCard + esbuild bundle + JSDOM；媒体元素的网络/解码行为用
  * 受控桩替代，避免把 jsdom 不支持的能力当成产品行为。
  */
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { join, dirname } from 'node:path'
@@ -60,6 +61,7 @@ async function loadView() {
     logLevel: 'silent',
     external: ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime'],
     plugins: [
+      dshPrimitivesForTest(),
       {
         name: 'stub-assets',
         setup(build) {

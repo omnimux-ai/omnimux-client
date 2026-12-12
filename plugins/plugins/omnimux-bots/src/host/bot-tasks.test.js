@@ -318,7 +318,7 @@ test('start_task falls back cleanly when context > 60% or different workdir, and
   assert.equal(h.getState().bots['bot-1'].sessionId, moved.sessionId)
 })
 
-test('concurrent task completions on the same Bot serialize cleanly and failed auto fg-handoff does not drop inbox messages', async t => {
+test('concurrent task completions on the same Bot serialize cleanly and failed auto fg-handoff does not drop inbox messages', { timeout: 3000 }, async t => {
   const root = mkdtempSync(join(tmpdir(), 'omx-tasks-race-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
 
@@ -331,8 +331,11 @@ test('concurrent task completions on the same Bot serialize cleanly and failed a
   const sessions = new Map()
   const agents = new Map()
   let seq = 0
-  let commitDelayMs = 0
+  let pauseNextCommit = false
   let failCommit = false
+  const commitEntered = Promise.withResolvers()
+  const resumeCommit = Promise.withResolvers()
+  const handoffFailed = Promise.withResolvers()
 
   const bot = {
     id: 'bot-1',
@@ -408,7 +411,11 @@ test('concurrent task completions on the same Bot serialize cleanly and failed a
     dshHome,
     getState: () => state,
     async commitState(next) {
-      if (commitDelayMs > 0) await new Promise(resolve => setTimeout(resolve, commitDelayMs))
+      if (pauseNextCommit) {
+        pauseNextCommit = false
+        commitEntered.resolve()
+        await resumeCommit.promise
+      }
       if (failCommit) throw new Error('Simulated commit failure')
       state = next
       owned = indexSessions(state)
@@ -420,10 +427,13 @@ test('concurrent task completions on the same Bot serialize cleanly and failed a
     approvals: { cancelApprovalsForSession: () => 0 },
     getTeamDir: () => teamDir,
     mintId: kind => `${kind}-${++seq}`,
+    warn(message, error) {
+      if (message === 'omnimux-bots: auto fg-handoff failed') handoffFailed.resolve(error)
+    },
   })
   t.after(() => botTasks.close())
 
-  // 1. Start 2 tasks on the same Bot and complete them concurrently with async commitState delay
+  // 1. Start 2 tasks on the same Bot and complete them concurrently while the first commit is pending.
   const startTool = tools.get('omnimux_bot_start_task').def
   const fgExec = { agent: fgAgent, callId: 'c-1' }
   await startTool.execute({ title: 'Task A', brief: 'Work A' }, fgExec)
@@ -432,17 +442,21 @@ test('concurrent task completions on the same Bot serialize cleanly and failed a
   assert.equal(taskA.status, 'running')
   assert.equal(taskB.status, 'running')
 
-  commitDelayMs = 15
+  pauseNextCommit = true
+  const turnEnded = { type: 'turn/end', data: { reason: { kind: 'completed' } } }
   for (const fn of handlers.get('session/event') ?? []) {
-    fn(sessions.get(taskA.sessionId), { type: 'turn/end', data: { reason: { kind: 'completed' } } })
-    fn(sessions.get(taskB.sessionId), { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    fn(sessions.get(taskA.sessionId), turnEnded)
   }
-  await new Promise(resolve => setTimeout(resolve, 80))
+  await commitEntered.promise
+  for (const fn of handlers.get('session/event') ?? []) {
+    fn(sessions.get(taskB.sessionId), turnEnded)
+  }
+  resumeCommit.resolve()
+  await botTasks.flushSettled()
   assert.equal(state.bots['bot-1'].tasks.find(x => x.id === taskA.id).status, 'done')
   assert.equal(state.bots['bot-1'].tasks.find(x => x.id === taskB.id).status, 'done')
 
   // 2. Auto fg-handoff failure must NOT remove user message from agent.inbox
-  commitDelayMs = 0
   failCommit = true
   scheduler.coordDb.createWork({
     workId: 'w-peer-fail',
@@ -457,7 +471,7 @@ test('concurrent task completions on the same Bot serialize cleanly and failed a
   const usrMsg = { id: 'msg-keep-1', role: 'user', content: [{ type: 'text', text: 'Do not drop me' }], source: { kind: 'user', rpcId: 'rpc-keep-1' } }
   fgInbox.nextTurn.push(usrMsg)
   for (const fn of handlers.get('agent/inbox/inserted') ?? []) fn({ agent: fgAgent, message: usrMsg })
-  await new Promise(resolve => setTimeout(resolve, 30))
+  assert.match((await handoffFailed.promise).message, /Simulated commit failure/)
   assert.equal(fgInbox.nextTurn.length, 1)
   assert.equal(fgInbox.nextTurn[0].id, 'msg-keep-1')
   assert.equal(state.bots['bot-1'].sessionId, 'sess-fg')

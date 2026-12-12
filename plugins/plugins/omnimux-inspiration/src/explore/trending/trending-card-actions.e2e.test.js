@@ -75,14 +75,15 @@ function setupDom() {
     dom,
     host,
     root,
-    cleanup() {
+    async cleanup() {
       try {
-        root.unmount()
-      } catch {}
-      dom.window.close()
-      globalThis.window = previous.window
-      globalThis.document = previous.document
-      globalThis.IS_REACT_ACT_ENVIRONMENT = previous.act
+        await act(async () => root.unmount())
+      } finally {
+        dom.window.close()
+        globalThis.window = previous.window
+        globalThis.document = previous.document
+        globalThis.IS_REACT_ACT_ENVIRONMENT = previous.act
+      }
     },
   }
 }
@@ -151,6 +152,6 @@ test('E2E: 爆款趋势卡片全流程交互测试（平台Badge、详情弹窗�
     })
     assert.equal(document.querySelector('.omnimux-trending-modal-overlay'), null, 'ESC 能正常关闭弹窗')
   } finally {
-    cleanup()
+    await cleanup()
   }
 })

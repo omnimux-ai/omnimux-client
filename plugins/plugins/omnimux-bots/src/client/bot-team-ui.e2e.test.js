@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import * as esbuild from 'esbuild'
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import { JSDOM } from 'jsdom'
 import { avatarFromSeed, parseAvatarShape } from '../avatar.js'
 import { createBotRuntime } from '../host/index.js'
@@ -48,7 +49,7 @@ async function compileClientUiBundle() {
     platform: 'browser',
     jsx: 'automatic',
     loader: { '.css': 'text', '.woff': 'empty', '.woff2': 'empty', '.ttf': 'empty' },
-    plugins: [katexCssStub],
+    plugins: [dshPrimitivesForTest(), katexCssStub],
     external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client'],
     nodePaths: [join(repoRoot, 'node_modules'), join(here, '../../node_modules')],
     logLevel: 'silent',

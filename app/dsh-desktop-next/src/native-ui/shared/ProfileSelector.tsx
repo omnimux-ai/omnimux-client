@@ -1,3 +1,4 @@
+import type { JSX } from 'react'
 import { Plus } from 'lucide-react'
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '../components/ui/card.tsx'
 import { buttonVariants } from '../components/ui/button.tsx'

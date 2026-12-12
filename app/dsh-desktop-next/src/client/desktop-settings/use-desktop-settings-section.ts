@@ -2,7 +2,7 @@
 
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import type { DesktopSettingsForm } from '../settings-bridge.ts'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {
   DesktopMarketProvider,
   DesktopSettingsView,
@@ -66,7 +66,7 @@ export function useDesktopSettingsSection({
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   const notificationsRegionId = useId()
   const [updateCheck, setUpdateCheck] = useState<'idle' | 'checking' | 'failed'>('idle')
-  const lanPoll = useRef<AbortController>()
+  const lanPoll = useRef<AbortController | undefined>(undefined)
 
   const publishView = useCallback((next: DesktopSettingsView) => {
     setView(current => JSON.stringify(current) === JSON.stringify(next) ? current : next)

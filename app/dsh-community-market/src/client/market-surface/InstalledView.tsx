@@ -8,7 +8,7 @@ import {
   Pill,
   StateDot,
   Switch,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { MarketInstallationView } from '../../api-types.js'
 import { type MarketSettingsTabProps, publishedDay, type UpdateChecks, type UpdateCheckState } from './model.js'
 

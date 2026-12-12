@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import * as esbuild from 'esbuild'
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 
 /**
  * 端到端门禁：账号监控常驻账号列的末行可读性与提示条底色（#3171 / #3172 / #3432）。
@@ -236,7 +237,7 @@ async function runProbe() {
       platform: 'browser',
       target: ['chrome120'],
       jsx: 'automatic',
-      plugins: [{
+      plugins: [dshPrimitivesForTest(), {
         name: 'ui-kit-shim',
         setup(build) {
           build.onResolve({ filter: /^dsh-ui-kit$/ }, () => ({ path: shimEntry }))

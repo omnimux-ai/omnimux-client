@@ -1,4 +1,4 @@
-import type { InputHTMLAttributes } from 'react'
+import type { JSX, InputHTMLAttributes } from 'react'
 import { cn } from '../../lib/utils.ts'
 
 function Input({ className, type = 'text', ...props }: InputHTMLAttributes<HTMLInputElement>): JSX.Element {

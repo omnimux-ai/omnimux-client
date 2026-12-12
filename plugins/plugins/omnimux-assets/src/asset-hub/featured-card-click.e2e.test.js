@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import test from 'node:test'
 import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
@@ -19,13 +20,14 @@ const require = createRequire(import.meta.url)
 
 async function bundleEntry(contents, resolveDir) {
   const out = await build({
+    plugins: [dshPrimitivesForTest()],
     stdin: { contents, resolveDir, loader: 'jsx' },
     bundle: true,
     write: false,
     format: 'cjs',
     platform: 'node',
     loader: { '.css': 'empty', '.woff': 'empty', '.woff2': 'empty', '.ttf': 'empty' },
-    external: ['react', 'react-dom', 'react-dom/client'],
+    external: ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime'],
   })
   const mod = { exports: {} }
   new Function('require', 'module', 'exports', out.outputFiles[0].text)(require, mod, mod.exports)
@@ -37,28 +39,36 @@ const bridgeDir = new URL('../../../omnimux/src/client/composer-add/', import.me
 const trayDir = new URL('../../../omnimux/src/client/attachments/', import.meta.url).pathname
 const guideDir = new URL('../../../omnimux-inspiration/src/explore/', import.meta.url).pathname
 
-// 模拟真实运行时的独立插件 bundle（omnimux-assets / omnimux / omnimux-inspiration）
-const assetHubBundle = await bundleEntry(
-  `export { AssetHubPanel } from './AssetHubPanel.jsx'
-   export { resetCreativeTemplates } from '../../../omnimux/src/client/session-guide/templates/creative-templates-client.js'
-   export { getGlobalAssetHubNavStore } from '../../../omnimux/src/client/workbench/asset-hub-store.js'
-   export { getGlobalAttachmentStore, MAX_ATTACHMENTS_PER_SESSION } from '../../../omnimux/src/client/attachments/store.ts'
-   export { buildAttachedContextBlock } from '../../../omnimux/src/client/attachments/prompt-assembly.ts'`,
-  assetHubDir,
-)
-const bridgeBundle = await bundleEntry(
-  `export { AttachmentSubmitBridge } from './AttachmentSubmitBridge.jsx'`,
-  bridgeDir,
-)
-const trayBundle = await bundleEntry(
-  `export { AttachmentTray } from './AttachmentTray.tsx'`,
-  trayDir,
-)
-const guideBundle = await bundleEntry(
-  `export { SessionGuide } from './SessionGuide.jsx'
-   export { createGuideStore } from '../../../omnimux/src/client/session-guide/state.js'`,
-  guideDir,
-)
+let assetHubBundle
+let bridgeBundle
+let trayBundle
+let guideBundle
+
+async function loadClientBundles() {
+  if (guideBundle) return
+  // 模拟真实运行时的独立插件 bundle（omnimux-assets / omnimux / omnimux-inspiration）
+  assetHubBundle = await bundleEntry(
+    `export { AssetHubPanel } from './AssetHubPanel.jsx'
+     export { resetCreativeTemplates } from '../../../omnimux/src/client/session-guide/templates/creative-templates-client.js'
+     export { getGlobalAssetHubNavStore } from '../../../omnimux/src/client/workbench/asset-hub-store.js'
+     export { getGlobalAttachmentStore, MAX_ATTACHMENTS_PER_SESSION } from '../../../omnimux/src/client/attachments/store.ts'
+     export { buildAttachedContextBlock } from '../../../omnimux/src/client/attachments/prompt-assembly.ts'`,
+    assetHubDir,
+  )
+  bridgeBundle = await bundleEntry(
+    `export { AttachmentSubmitBridge } from './AttachmentSubmitBridge.jsx'`,
+    bridgeDir,
+  )
+  trayBundle = await bundleEntry(
+    `export { AttachmentTray } from './AttachmentTray.tsx'`,
+    trayDir,
+  )
+  guideBundle = await bundleEntry(
+    `export { SessionGuide } from './SessionGuide.jsx'
+     export { createGuideStore } from '../../../omnimux/src/client/session-guide/state.js'`,
+    guideDir,
+  )
+}
 
 const TEMPLATE_SAMPLES = CREATIVE_TEMPLATES.slice(0, 4)
 const DATA_VERSION_HASH = 'a'.repeat(64)
@@ -134,6 +144,8 @@ async function mountWorkspace({
     MutationObserver: win.MutationObserver,
     IS_REACT_ACT_ENVIRONMENT: true,
   })
+
+  await loadClientBundles()
 
   // 伪造网络返回真实模板快照与资产列表
   const fetchMock = async (url) => {

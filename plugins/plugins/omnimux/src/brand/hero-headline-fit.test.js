@@ -193,3 +193,67 @@ test('a second startHeadlineFit on the same document retargets instead of stacki
   assert.equal(restores.length, 1)
   assert.equal(document.querySelectorAll(`#${HERO_HEADLINE_FIT_STYLE_ID}`).length, 1)
 })
+
+test('fits the host title group against the entire row, reserving only the visible badge and mark', () => {
+  const title = '一二三四五六七八九十'
+  const document = load(`
+    <div class="shell_headline">
+      <span class="shell_fishHitbox"></span>
+      <span class="shell_titleGroup" style="column-gap:7px">
+        <span>${title}</span><span class="shell_previewBadge">Preview</span>
+      </span>
+    </div>`)
+  const row = document.querySelector('.shell_headline')
+  const group = document.querySelector('.shell_titleGroup')
+  const badge = group.lastElementChild
+  badge.getBoundingClientRect = () => ({ width: 33 })
+  stubClientWidth(group, 160)
+  stubClientWidth(row, 600)
+  const fitter = startHeadlineFit(document, { ...DEFAULT_CONFIG, heroHeadline: title }, [])
+  const size = () => document.documentElement.style.getPropertyValue(HERO_HEADLINE_SIZE_VAR)
+  assert.equal(size(), '26px')
+  for (const width of [284, 324, 384, 244, 600]) {
+    for (const hidden of [false, true]) {
+      badge.toggleAttribute('data-omnimux-hide', hidden)
+      stubClientWidth(row, width)
+      fitter.retarget()
+      const textWidth = width - 34 - 10 - (hidden ? 0 : 33 + 7)
+      assert.equal(size(), Math.max(16, Math.min(26, Math.floor(textWidth / 10))) + 'px')
+    }
+  }
+})
+
+test('defers observer writes, coalesces resize bursts and cancels the last pending fit on dispose', () => {
+  const title = '一二三四五六七八九十'
+  const document = load(`<div class="headline"><span class="headlineText">${title}</span></div>`)
+  const row = document.querySelector('.headline')
+  const view = document.defaultView
+  let resize
+  view.ResizeObserver = class {
+    constructor(callback) { resize = callback }
+    observe(element) { assert.equal(element, row) }
+    disconnect() {}
+  }
+  let sequence = 0
+  const queued = new Map()
+  view.requestAnimationFrame = callback => { queued.set(++sequence, callback); return sequence }
+  view.cancelAnimationFrame = id => { queued.delete(id) }
+  stubClientWidth(row, 600)
+  const fitter = startHeadlineFit(document, { ...DEFAULT_CONFIG, heroHeadline: title }, [])
+  const size = () => document.documentElement.style.getPropertyValue(HERO_HEADLINE_SIZE_VAR)
+  for (const width of [220, 244, 600, 254]) {
+    stubClientWidth(row, width)
+    resize()
+    assert.equal(size(), '26px')
+  }
+  assert.equal(queued.size, 1)
+  const run = queued.get(sequence)
+  queued.clear()
+  run()
+  assert.equal(size(), '21px')
+  resize()
+  assert.equal(queued.size, 1)
+  fitter.dispose()
+  assert.equal(queued.size, 0)
+  assert.equal(size(), '')
+})

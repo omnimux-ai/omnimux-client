@@ -4,6 +4,7 @@
  * 标题行 ... 真实门户 Menu（单开互斥、ArrowDown 键盘导航、查看详情 / 添加到会话 / 打开文件位置 / 移除、无文件省略 reveal）、
  * 媒体 error 降级占位、错误态在下次 reveal 清零，以及视频/上传进度(含 99.6 钳位)/无封面占位态。
  */
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { join, dirname } from 'node:path'
@@ -67,6 +68,7 @@ async function loadAssetGrid() {
     logLevel: 'silent',
     external: ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime'],
     plugins: [
+      dshPrimitivesForTest(),
       {
         name: 'stub-css-and-media',
         setup(build) {

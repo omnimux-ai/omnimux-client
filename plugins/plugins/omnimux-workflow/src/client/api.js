@@ -134,14 +134,6 @@ export function renameProject(id, title) {
   })
 }
 
-/** 回写会话绑定。 */
-export function bindProjectSession(id, sessionId) {
-  return workflowRequest(`/omnimux-workflow/api/projects/${id}`, {
-    method: 'PATCH',
-    body: { sessionId },
-  })
-}
-
 /**
  * 两级删除：
  * - 默认「移出项目库」：摘 project.json + 索引，保留画布/资产/用户文件；

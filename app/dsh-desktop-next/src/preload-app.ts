@@ -17,6 +17,17 @@ import { createNativeFilePickerBridge } from './native-file-picker-contract.ts'
 if (location.protocol === 'dsh-app:' && location.hostname === 'app') {
   let documentId: string | undefined
   let profile = ''
+  // localStorage reads can reflect a draft long before Chromium commits the batch.
+  // Bound the interval even during continuous edits. Never copy input data into IPC.
+  let flushPending = false
+  window.addEventListener('input', event => {
+    if (!event.isTrusted || !documentId || flushPending) return
+    flushPending = true
+    setTimeout(() => {
+      flushPending = false
+      ipcRenderer.send(IPC.flushStorage, documentId)
+    }, 1500)
+  }, true)
   markDocumentPlatform()
   syncWindowFullscreen()
   syncNativeTheme()

@@ -1,10 +1,10 @@
 /**
- * CanvasBridge — host React 18 shell that mounts the React 19 canvas island.
+ * CanvasBridge — host component that mounts the separately bundled canvas.
  *
  * ★ HARD RULE (docs/ARCHITECTURE.md): the two React trees NEVER exchange
  * React elements, refs, context, or component types. This bridge passes
  * ONLY a DOM container + plain-data props + plain callbacks to the island's
- * mountCanvas(el, props) API. The island bundles its own React 19.2.8 and
+ * mountCanvas(el, props) API. The island bundles its own React 19.3.1 and
  * creates its own root — dual-React coexistence in one document is safe
  * because hooks/fiber/dispatcher state is module-private per React copy.
  *

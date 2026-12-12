@@ -276,7 +276,8 @@ export const MEDIA_VIEWER_CSS = `
   transform: translateY(0) scale(1.02);
 }
 
-.omx-chat-media-tail__img {
+.omx-chat-media-tail__img,
+.omx-chat-media-tail__card > .omx-chat-media-tail__video {
   width: 100%;
   height: 180px;
   object-fit: cover;

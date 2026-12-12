@@ -1,4 +1,5 @@
 /** The recovery assistant's quick-recovery card for a Host port that another program holds. */
+import type { JSX } from 'react'
 import { Network } from 'lucide-react'
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from './components/ui/card.tsx'
 import { RecoveryActionLink } from './shared/RecoveryWindowPrimitives.tsx'

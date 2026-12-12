@@ -4,7 +4,7 @@
  * src/client/upstream-family.ts.
  */
 import type { Context } from '@deepseek-ai/cordis'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 
 /** A display glyph sized by the settings shell, which owns the button, the label and the icon wrapper. */

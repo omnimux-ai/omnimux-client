@@ -878,26 +878,30 @@ export function setSecondarySidebarCollapsed(doc, collapsed, options = {}) {
 }
 
 const HOME_EXIT_TRANSITION_MS = 400
-const homeExitTransitionUntil = new WeakMap()
-const homeExitTimers = new WeakMap()
+const homeExitTransitions = new WeakMap()
 const homeExitSyncHandlers = new WeakMap()
 
-function clearHomeExitTimer(doc) {
-  if (!doc || typeof doc !== 'object') return
-  const timer = homeExitTimers.get(doc)
-  if (timer !== undefined) {
-    clearTimeout(timer)
-    homeExitTimers.delete(doc)
-  }
+function clearHomeExitTransition(doc) {
+  const transition = homeExitTransitions.get(doc)
+  if (!transition) return
+  homeExitTransitions.delete(doc)
+  if (transition.timer !== undefined) clearTimeout(transition.timer)
 }
 
-function markHomeExitTransition(doc) {
-  if (!doc || typeof doc !== 'object') return
-  clearHomeExitTimer(doc)
-  homeExitTransitionUntil.set(doc, Date.now() + HOME_EXIT_TRANSITION_MS)
-  const timer = setTimeout(() => {
-    if (homeExitTimers.get(doc) === timer) homeExitTimers.delete(doc)
-    homeExitTransitionUntil.delete(doc)
+function beginHomeExitTransition(doc) {
+  clearHomeExitTransition(doc)
+  // Synchronous native handlers can re-enter rail sync before Home finishes.
+  const transition = { timer: undefined }
+  homeExitTransitions.set(doc, transition)
+  return transition
+}
+
+function armHomeExitTransition(doc, transition) {
+  if (homeExitTransitions.get(doc) !== transition) return
+  // Let native commits already queued ahead of the watchdog resolve the transition.
+  transition.timer = setTimeout(() => {
+    if (homeExitTransitions.get(doc) !== transition) return
+    homeExitTransitions.delete(doc)
     const onExpire = homeExitSyncHandlers.get(doc)
     if (typeof onExpire === 'function') {
       try {
@@ -907,26 +911,7 @@ function markHomeExitTransition(doc) {
       }
     }
   }, HOME_EXIT_TRANSITION_MS + 20)
-  timer?.unref?.()
-  homeExitTimers.set(doc, timer)
-}
-
-function clearHomeExitTransition(doc) {
-  if (doc && typeof doc === 'object') {
-    clearHomeExitTimer(doc)
-    homeExitTransitionUntil.delete(doc)
-  }
-}
-
-function isHomeExitTransitionActive(doc) {
-  if (!doc || typeof doc !== 'object') return false
-  const until = homeExitTransitionUntil.get(doc) || 0
-  if (until > Date.now()) return true
-  if (until) {
-    clearHomeExitTimer(doc)
-    homeExitTransitionUntil.delete(doc)
-  }
-  return false
+  transition.timer?.unref?.()
 }
 
 /**
@@ -962,38 +947,46 @@ export function activateHomeView(doc = resolveDoc()) {
 
   const currentState = computeCurrentNavRailState(doc)
   const leavingFullscreen = currentState.view === 'business' || isHostRightSidebarFullscreen(doc)
+  const transition = leavingFullscreen ? beginHomeExitTransition(doc) : null
   let exitedFullscreen = false
-  if (leavingFullscreen) {
-    markHomeExitTransition(doc)
-    try {
-      const convResult = ensureConversationVisible(doc, win?.__omnimuxWorkbench, {
-        sessionId: currentSessionId(),
-        forceCloseRightSidebar: true,
-      })
-      exitedFullscreen = Boolean(convResult?.hostFullscreenExited || convResult?.rightSidebarCollapsed)
-    } catch (error) {
-      console.debug('[omnimux-nav-rail] ensureConversationVisible on Home click failed', error)
+  try {
+    if (transition) {
+      try {
+        const convResult = ensureConversationVisible(doc, win?.__omnimuxWorkbench, {
+          sessionId: currentSessionId(),
+          forceCloseRightSidebar: true,
+        })
+        exitedFullscreen = Boolean(convResult?.hostFullscreenExited || convResult?.rightSidebarCollapsed)
+      } catch (error) {
+        console.debug('[omnimux-nav-rail] ensureConversationVisible on Home click failed', error)
+      }
     }
-  }
 
-  const expandedSidebar = setSecondarySidebarCollapsed(doc, false, { source: 'home' })
-  requestRailActivationSync()
-  return { closedGlobalPanel, releasedStage, exitedFullscreen, expandedSidebar }
+    const expandedSidebar = setSecondarySidebarCollapsed(doc, false, { source: 'home' })
+    requestRailActivationSync()
+    return { closedGlobalPanel, releasedStage, exitedFullscreen, expandedSidebar }
+  } finally {
+    if (transition) armHomeExitTransition(doc, transition)
+  }
+}
+
+function isSettingsTrigger(button) {
+  // Narrow layouts render the same sidebar settings slots inside a navigation dialog.
+  return button && !button.closest('[role="dialog"]:not([data-shortcut-modal="sidebar"])')
 }
 
 function findDirectSettingsTrigger(doc) {
-  const insideTrigger = doc.querySelector('[data-slot="settings.trigger"]')
-  const btn = insideTrigger?.closest?.('button')
-  if (btn && !btn.closest?.('[role="dialog"]')) return btn
-  const slotBtn = Array.from(doc.querySelectorAll?.('[data-slot="sidebar.settings"] button') || [])
-    .find((el) => !el.closest?.('[role="dialog"]') && !el.closest?.('[data-slot="settings.launcher"]'))
-  return slotBtn || null
+  for (const slot of doc.querySelectorAll('[data-slot="settings.trigger"]')) {
+    const button = slot.closest('button')
+    if (isSettingsTrigger(button)) return button
+  }
+  return Array.from(doc.querySelectorAll('[data-slot="sidebar.settings"] button'))
+    .find((button) => isSettingsTrigger(button) && !button.closest('[data-slot="settings.launcher"]')) ?? null
 }
 
 function findSettingsLauncherTrigger(doc) {
-  const launcherBtn = doc.querySelector('[data-slot="settings.launcher"] button')
-  if (launcherBtn && !launcherBtn.closest?.('[role="dialog"]')) return launcherBtn
-  return null
+  return Array.from(doc.querySelectorAll('[data-slot="settings.launcher"] button'))
+    .find(isSettingsTrigger) ?? null
 }
 
 function findSettingsTrigger(doc) {
@@ -1446,7 +1439,7 @@ export function installNavRail(doc = resolveDoc()) {
     }
 
     // 仅对 business 全屏视图做临时强制隐藏并隔离保存首页偏好；首页切会话或进/切分屏不再自动折叠次级栏
-    const wasHomeExit = isHomeExitTransitionActive(doc)
+    const wasHomeExit = homeExitTransitions.has(doc)
     const oldView = prevView
     prevView = state.view
     if (state.view !== 'business') {

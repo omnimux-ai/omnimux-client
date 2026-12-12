@@ -221,25 +221,42 @@ async function assertIconSpriteHealthy(page: Page, scopeSelector: string): Promi
     const sprite = document.querySelector('svg[data-dsh-icon-sprite]')
     if (!sprite) return { ok: false, reason: 'missing svg[data-dsh-icon-sprite]', checked: 0 }
     const symbolIds = new Set(Array.from(sprite.querySelectorAll('symbol[id]')).map(el => el.id))
-    const containers = Array.from(document.querySelectorAll(selector))
+    const icons = document.querySelectorAll(`:is(${selector}) svg`)
     const broken: string[] = []
     let checked = 0
-    for (const root of containers) {
-      const svgs = Array.from(root.querySelectorAll('svg'))
-      for (const svg of svgs) {
-        const useEl = svg.querySelector('use')
-        if (!useEl) continue
-        checked += 1
-        const href = useEl.getAttribute('href') || useEl.getAttribute('xlink:href') || ''
-        const id = href.startsWith('#') ? href.slice(1) : href
-        if (!id || !symbolIds.has(id)) {
-          broken.push(`missing-symbol:${href}`)
-          continue
+    for (const svg of icons) {
+      const useEl = svg.querySelector('use')
+      if (!useEl) continue
+      const href = useEl.getAttribute('href') || useEl.getAttribute('xlink:href') || ''
+      const id = href.startsWith('#') ? href.slice(1) : href
+      if (!id || !symbolIds.has(id)) {
+        broken.push(`missing-symbol:${href}`)
+        continue
+      }
+      // A collapsed control can retain its SVG. When the control still has a
+      // layout, the compact composer's intentionally hidden model chevron is
+      // the only glyph allowed to disappear on its own.
+      if (!svg.checkVisibility({ visibilityProperty: true })) {
+        let hiddenByContainer = false
+        for (let ancestor = svg.parentElement; ancestor; ancestor = ancestor.parentElement) {
+          const style = getComputedStyle(ancestor)
+          if (style.display === 'none' || style.visibility === 'hidden' || style.contentVisibility === 'hidden') {
+            hiddenByContainer = true
+            break
+          }
         }
-        const rect = svg.getBoundingClientRect()
-        if (rect.width <= 0 || rect.height <= 0) {
-          broken.push(`zero-box:${href}:${String(rect.width)}x${String(rect.height)}`)
-        }
+        const compactModelChevron = id === 'dsw-icon-chevron-down-outline-regular'
+          && svg.matches('[data-composer-card] [class*="trailing"] button[aria-haspopup="menu"]:has([class*="triggerLabel"]) svg[class*="chevron"]')
+          && getComputedStyle(svg).display === 'none'
+        if (hiddenByContainer || compactModelChevron) continue
+        broken.push(`hidden-icon:${href}`)
+        continue
+      }
+      checked += 1
+      const rect = svg.getBoundingClientRect()
+      if (rect.width <= 0 || rect.height <= 0) {
+        const control = svg.closest('button')?.getAttribute('aria-label') ?? svg.getAttribute('class') ?? ''
+        broken.push(`zero-box:${href}:${String(rect.width)}x${String(rect.height)}:${control}`)
       }
     }
     return { ok: broken.length === 0 && checked > 0, broken, checked }
@@ -909,9 +926,12 @@ export async function runBotsM3ParityFlow(
   await clickGroupRow(session.page, new RegExp(groupName, 'u'))
   await gateway.waitForChatHold('m3DelegateHold', 25_000)
 
-  // Verify working chip & Stop all button while 视觉导演 is held
+  // Verify working chip & the native composer Stop all button while 视觉导演 is held.
   await session.page.locator('.omx-room-strip .omx-room-member-chip[data-busy="true"]', { hasText: '视觉导演' }).waitFor({ state: 'visible', timeout: 10_000 })
-  await session.page.locator('.omx-room-stage button', { hasText: /^(?:全部停止|Stop all)$/u }).waitFor({ state: 'visible', timeout: 10_000 })
+  const composerStopAll = session.page.locator('[data-omx-room-stop="true"]').and(
+    session.page.getByRole('button', { name: /^(?:全部停止|Stop all)$/u }),
+  )
+  await composerStopAll.waitFor({ state: 'visible', timeout: 10_000 })
 
   // Wait past ROOM_WORK_GRACE_MS (15,000 ms) so callInGroup yields { status: 'working', yielded: true }
   await session.page.waitForTimeout(15_800)
@@ -1072,9 +1092,8 @@ export async function runBotsM3ParityFlow(
   await sendGroupMessage(session.page, '@策划编辑 M3_STOP_ALL_HOLD')
   await gateway.waitForChatHold('m3StopAllHold', 25_000)
 
-  const stopAllBtn = session.page.locator('.omx-room-stage button', { hasText: /^(?:全部停止|Stop all)$/u }).first()
-  await stopAllBtn.waitFor({ state: 'visible', timeout: 10_000 })
-  await stopAllBtn.click()
+  await composerStopAll.waitFor({ state: 'visible', timeout: 10_000 })
+  await composerStopAll.click()
   await waitForRoomMessageText(session.page, 'Group work stopped', 20_000)
   await waitForM3Snapshot(
     session.page,
@@ -1092,12 +1111,10 @@ export async function runBotsM3ParityFlow(
     assert.equal(snapForIsolation.ownedSessionIds.includes(sid), true, `Group member session ${sid} missing from ownedSessionIds`)
   }
 
-  const leakedInProjects = await session.page.evaluate(
-    ({ forbiddenNames, ownedIds }) => {
-      const sidebar =
-        document.querySelector('[data-slot="sidebar.workspaces"]')
-        ?? document.querySelector('[data-pane="sidebar"]')
-        ?? document.body
+  const projectsSidebar = session.page.locator('[data-slot="sidebar.workspaces"]')
+  await projectsSidebar.locator('[data-row-key^="workspace:"]').first().waitFor({ state: 'visible', timeout: 10_000 })
+  const leakedInProjects = await projectsSidebar.evaluate(
+    (sidebar, { forbiddenNames, ownedIds }) => {
       const nonBotRows = Array.from(sidebar.querySelectorAll('[data-row-key], [role="treeitem"]')).filter(
         el => !el.closest('.omx-bots-tree'),
       )

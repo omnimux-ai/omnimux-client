@@ -239,7 +239,9 @@ test('真身份文件可读，且版本是精确 semver（单一真源不得缺�
   const identity = readSupportIdentity()
   assert.ok(identity, 'scripts/sidebar-support-identity.json 必须可读')
   assert.equal(identity.name, SUPPORT_NAME)
-  assert.match(identity.version, /^\d+\.\d+\.\d+$/)
+  assert.match(identity.version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/)
+  assert.match(identity.commit, /^[0-9a-f]{40}$/)
+  assert.match(identity.upstreamLockSha256, /^[0-9a-f]{64}$/)
   assert.equal(readSupportIdentity(join(tmpdir(), 'absent-identity.json')), null)
 })
 

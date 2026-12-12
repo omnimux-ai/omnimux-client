@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir, tmpdir } from 'node:os'
-import { join, resolve, sep } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright'
 import { LEGACY_OMNIMUX_PROFILE, NextProfiles, OMNIMUX_PRODUCT_BUNDLES } from '../../src/profiles.ts'
 import { RETIRED_LEGACY_BUNDLES, SUPPORTED_LEGACY_BUNDLES } from './legacy-profile-fixture.ts'
@@ -58,7 +58,6 @@ export interface GoldenElectronSession {
 
 const DESKTOP_NEXT_DIR = resolve(import.meta.dirname, '../..')
 const REPO_ROOT = resolve(DESKTOP_NEXT_DIR, '../..')
-const LAST_HOME_RECORD = join(DESKTOP_NEXT_DIR, '.desktop-next', 'home', 'desktop-next-last-home.json')
 const LOCATION_OVERRIDE_RECORD = join(DESKTOP_NEXT_DIR, '.desktop-next', 'home', 'desktop-next-location.json')
 
 function resolveElectronExecutable(): string {
@@ -197,6 +196,19 @@ export async function waitForProcessesToExit(
     }
   }
   return remaining
+}
+
+export function isDetachedSandboxCrashpad(
+  row: { ppid: number; command: string },
+  electronExecutable: string,
+  crashDatabase: string,
+): boolean {
+  if (row.ppid !== 1) return false
+  const executable = resolve(dirname(electronExecutable), '../Frameworks/Electron Framework.framework/Helpers/chrome_crashpad_handler')
+  if (!row.command.startsWith(`${executable} `)) return false
+  const databases = row.command.slice(executable.length + 1).split(/ +(?=--)/u)
+    .filter(option => option.startsWith('--database='))
+  return databases.length === 1 && databases[0] === `--database=${crashDatabase}`
 }
 
 async function removeWithRetry(targetDir: string): Promise<void> {
@@ -402,7 +414,11 @@ export async function launchGoldenElectron(
   const historicalUpgrade = options.profileMode === 'historical-upgrade'
   if (historicalUpgrade) assertHistoricalProfile(sandbox, 'before')
 
-  rmSync(LAST_HOME_RECORD, { force: true })
+  // The location record belongs to this sandbox, including across a restart.
+  // Never remove another Desktop instance's last-home marker in the checkout.
+  if (env.DSH_DESKTOP_NEXT_LOCATION_ROOT !== join(sandbox.rootDir, 'location-root')) {
+    throw new Error('Golden Electron must use its isolated data directory location')
+  }
 
   const launchArgs = [
     mainEntry,
@@ -589,6 +605,22 @@ export async function launchGoldenElectron(
     return outDir
   }
 
+  async function waitForGoldenElectronExit(trackedPids: readonly number[], timeoutMs: number): Promise<string[]> {
+    const remaining = await waitForProcessesToExit(trackedPids, sandbox.rootDir, timeoutMs)
+    if (remaining.length === 0 || process.platform !== 'darwin'
+      || (childProc.exitCode === null && childProc.signalCode === null)) return remaining
+
+    // Crashpad can be reparented to launchd before Electron's remaining process
+    // tree is sampled. It has finished serving this closed sandbox instance.
+    const crashDatabase = join(sandbox.desktopNextHome, 'electron-user-data', 'Crashpad')
+    const handlers = listPosixProcesses().filter(row => isDetachedSandboxCrashpad(row, executablePath, crashDatabase))
+    for (const { pid } of handlers) {
+      try { process.kill(pid, 'SIGTERM') }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error }
+    }
+    return handlers.length > 0 ? waitForProcessesToExit(trackedPids, sandbox.rootDir, timeoutMs) : remaining
+  }
+
   const close: GoldenElectronSession['close'] = async (closeOptions = {}) => {
     if (closed) return
     closed = true
@@ -651,9 +683,8 @@ export async function launchGoldenElectron(
       }
     }
 
-    rmSync(LAST_HOME_RECORD, { force: true })
 
-    const leftover = await waitForProcessesToExit(trackedPids, sandbox.rootDir, 5_000)
+    const leftover = await waitForGoldenElectronExit(trackedPids, 5_000)
     if (leftover.length > 0) {
       for (const pid of trackedPids) {
         if (isPidAlive(pid)) {
@@ -707,8 +738,7 @@ export async function launchGoldenElectron(
       // Expected after SIGKILL.
     }
 
-    rmSync(LAST_HOME_RECORD, { force: true })
-    const leftover = await waitForProcessesToExit(trackedPids, sandbox.rootDir, 8_000)
+    const leftover = await waitForGoldenElectronExit(trackedPids, 8_000)
     if (leftover.length > 0) {
       throw new Error(`Orphan Electron/Host process(es) survived SIGKILL: ${leftover.join(', ')}`)
     }

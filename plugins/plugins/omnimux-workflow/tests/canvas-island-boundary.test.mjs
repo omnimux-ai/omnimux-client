@@ -26,7 +26,7 @@ function importsFrom(node) {
   }
 }
 
-/** Shared, host and React 18 code can only reach the React 19 island through its public bridge. */
+/** Shared, host and client code can only reach the canvas through its public bridge. */
 export function canvasImportsFromOuterLayers(root) {
   const violations = [];
   for (const name of readdirSync(root, { recursive: true }).sort()) {
@@ -46,6 +46,6 @@ export function canvasImportsFromOuterLayers(root) {
   return violations;
 }
 
-test('host, shared and React 18 source have no imports into the React 19 canvas island', () => {
+test('host, shared and client source have no imports into the canvas island', () => {
   assert.deepEqual(canvasImportsFromOuterLayers(src), []);
 });

@@ -1162,16 +1162,6 @@ export async function runBotsM5ParityFlow(
   await session.dismissPreviewNoticeIfPresent()
   await session.page.locator('#omnimux-nav-rail[data-omnimux-nav-rail="1"]').waitFor({ state: 'visible', timeout: 30_000 })
   await session.page.locator('.omx-bots-tree').waitFor({ state: 'visible', timeout: 20_000 })
-  await session.page.waitForFunction(
-    () => {
-      const activeRight = document.querySelector('[data-sidebar-right-session]:not([data-sidebar-right-panel]):not([hidden])')
-      return Boolean(activeRight?.getAttribute('data-sidebar-right-session')) && !document.querySelector('[data-phase="settling"]')
-    },
-    undefined,
-    { timeout: 25_000 },
-  )
-  await session.page.locator('[data-composer-card] [contenteditable="true"]').first().waitFor({ state: 'visible', timeout: 25_000 })
-  await session.page.waitForTimeout(600)
 
   const postKillArchives = await fetchPrivateArchives(session.page)
   assert.equal(postKillArchives.length, 1, 'privateArchives must survive SIGKILL relaunch')
@@ -1194,6 +1184,8 @@ export async function runBotsM5ParityFlow(
   })
 
   await clickBotRow(session.page, /^策划编辑/u)
+  await session.page.locator(`[data-conversation-session="${planner.sessionId}"][data-content-phase="active"]`)
+    .waitFor({ state: 'visible', timeout: 15_000 })
   await sendComposerPrompt(session.page, 'M5_POST_DELETE_BLOCKED_PROBE')
   const postDelReq2 = await gateway.waitForChatRequest(
     req => getTurnPromptText(req).includes('M5_POST_DELETE_BLOCKED_PROBE') && countToolsAfterLastUser(req) > 0,

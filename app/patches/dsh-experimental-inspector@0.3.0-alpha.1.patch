@@ -1,0 +1,13 @@
+diff --git a/lib/devtools/chunks/legacy-BByEQFLs.js b/lib/devtools/chunks/legacy-BByEQFLs.js
+index 3666424..6211239 100644
+--- a/lib/devtools/chunks/legacy-BByEQFLs.js
++++ b/lib/devtools/chunks/legacy-BByEQFLs.js
+@@ -867,7 +867,7 @@ var Wn = function(e, t, n, r, i) {
+ 	setWhitelistedShortcuts(e) {}
+ 	setEyeDropperActive(e) {}
+ 	showCertificateViewer(e) {}
+-	reattach(e) {}
++	reattach(e) { e(); }
+ 	readyForTest() {}
+ 	connectionReady() {}
+ 	setOpenNewWindowForPopups(e) {}

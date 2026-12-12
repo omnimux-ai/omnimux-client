@@ -1,7 +1,7 @@
 /** Controls of the Desktop settings page that other Desktop pages reuse: choice cards, selects and toggle rows. */
 
 import { type ReactNode, useId, useState } from 'react'
-import { IconChevronDownOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconChevronDownOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 export function Choice({
   title,

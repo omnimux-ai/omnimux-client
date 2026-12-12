@@ -112,7 +112,7 @@ export interface ProductionClosureReport {
  * Packages inside the application's own `node_modules` keep their installed nesting. A
  * workspace package, and dependencies installed beside one, are placed the way an installer
  * hoists them: at the payload root unless the root already holds another version of the same
- * name, in which case they nest under their dependent. One version is copied once. The peers of
+ * name, in which case they nest under their dependent. Each placement needs its own closure. The peers of
  * a workspace package resolve to the root copies, as they will in the payload, rather than to the
  * development copies its own tree installs for its tests.
  *
@@ -134,12 +134,9 @@ export function collectProductionClosureReport(desktopRoot: string, target = nex
   const skipped = new Map<string, { reason: string; requiredBy: Set<string> }>()
   // The copy Node finds from a package at the payload root: one placed there, else the application's.
   const rootPackageDir = (name: string): string | undefined => placed.get(name)?.source ?? resolvePackageDir(name, root)
-  const visited = new Set<string>()
   const queue: { real: string; destination: string | undefined }[] = [{ real: root, destination: undefined }]
   while (queue.length > 0) {
     const { real, destination: dependentDestination } = queue.shift()!
-    if (visited.has(real)) continue
-    visited.add(real)
     const manifest = readManifest(real)
     const dependent = manifest.name ?? real
     const optionalPeers = manifest.peerDependenciesMeta ?? {}
@@ -177,7 +174,18 @@ export function collectProductionClosureReport(desktopRoot: string, target = nex
         const hoisted = placed.get(name) ?? installedPackage(installedModules, name)
         if (hoisted !== undefined && hoisted.source !== source && hoisted.version !== version) {
           if (dependentDestination === undefined) throw new Error(`Next payload: ${name} ${version} conflicts with the installed ${hoisted.version}`)
-          destination = `${dependentDestination}/node_modules/${name}`
+          // A pnpm source can be placed beneath more than one parent. Reuse a
+          // visible ancestor on a cycle, but never a copy under a sibling.
+          let parent = dependentDestination
+          while (true) {
+            const key = `${parent}/node_modules/${name}`
+            const visible = placed.get(key)
+            if (visible?.source === source) { destination = key; break }
+            const boundary = parent.lastIndexOf('/node_modules/')
+            if (visible || boundary < 0) break
+            parent = parent.slice(0, boundary)
+          }
+          destination ??= `${dependentDestination}/node_modules/${name}`
         } else {
           destination = name
           if (hoisted !== undefined) source = hoisted.source
@@ -187,10 +195,10 @@ export function collectProductionClosureReport(desktopRoot: string, target = nex
       if (existing === undefined) {
         placed.set(destination, { name, version: readManifest(source).version ?? '', source, destination,
           workspace: !source.split(sep).includes('node_modules') })
+        queue.push({ real: source, destination })
       } else if (existing.source !== source) {
         throw new Error(`Next payload: node_modules/${destination} is claimed by both ${existing.source} and ${source}`)
       }
-      queue.push({ real: source, destination })
     }
   }
   const byString = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0
@@ -372,12 +380,12 @@ export interface PreparePayloadOptions {
 }
 
 /**
- * Strip unused-feature packages omitted from the packaged `node_modules` out of the packaged root
+ * Strip unused-feature packages omitted from the packaged `node_modules` out of an installation
  * manifest (`dependencies`, `optionalDependencies`, and `dsh.optionalBundles`). Leaving an excluded
  * official optional bundle such as `@deepseek-ai/dsh-experimental-voice-input-bundle` in
  * `app.asar/package.json` makes `@deepseek-ai/dsh-plugin-manager` treat it as installation-shipped,
  * fail to read its missing manifest, and surface a broken "Not installed / Problem" card in Plugins.
- * @param manifest - Parsed source application manifest.
+ * @param manifest - Parsed application or embedded CLI manifest.
  * @returns A pruned manifest when any entry matched the unused-feature table, else undefined.
  */
 function stripUnusedFeatureManifestDeclarations(manifest: Record<string, unknown>): Record<string, unknown> | undefined {
@@ -455,7 +463,15 @@ export async function preparePayload(options: PreparePayloadOptions): Promise<De
   writeFileSync(join(dirname(output), SKIPPED_FEATURES_FILE), `${JSON.stringify({ target, skipped }, undefined, 2)}\n`)
   const modules = join(output, 'node_modules')
   packagingStepSync('payload:copy-dependencies', () => {
-    for (const pkg of closure) copyPackage(pkg, modules, target)
+    for (const pkg of closure) {
+      copyPackage(pkg, modules, target)
+      if (pkg.name !== '@deepseek-ai/dsh') continue
+      // The embedded CLI can also serve as the installation anchor for bundle discovery.
+      const path = join(modules, ...pkg.destination.split('/'), 'package.json')
+      const source = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+      const pruned = stripUnusedFeatureManifestDeclarations(source)
+      if (pruned !== undefined) writeFileSync(path, `${JSON.stringify(pruned, undefined, 2)}\n`)
+    }
   })
   const hub = closure.find(pkg => pkg.destination === 'omnimux')
   if (hub !== undefined) {
