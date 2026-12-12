@@ -1,15 +1,7 @@
-import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { resolveDshHome } from '../../lib/host-kit.js';
 
-/**
- * Resolve the official DSH home, matching the hub auth/store.js convention.
- */
-export function resolveDshHome(
-  homeDir: string | undefined,
-  env: NodeJS.ProcessEnv = process.env,
-): string {
-  return homeDir || env.DSH_HOME || join(homedir(), '.dsh');
-}
+export { resolveDshHome };
 
 export interface WorkflowPaths {
   /** Plugin-owned root: $DSH_HOME/omnimux/workflow (only writable area). */

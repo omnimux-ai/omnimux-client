@@ -29,6 +29,7 @@ import { RIVAL_MEDIA_DIR_NAME } from './rival/constants.js'
 import { registerInspirationSkills } from './inspiration-skills.js'
 import { createTextCompleteAdapter, createVideoAnalyzeAdapter } from './hub-tools.js'
 import { resolveInspirationLocalVideo } from './resolve-local-video.js'
+import { requestRejection } from '../lib/host-kit.js'
 
 export const name = 'omnimux-inspiration'
 export const inject = ['tools']
@@ -381,49 +382,6 @@ export function apply(ctx) {
 
   const localAccessOptions = { dshHome: resolveDshHome() }
 
-  /**
-   * Enforce Host session authentication + exact same-origin admission on Host-only
-   * mutations mounted under an otherwise extension-accessible prefix.
-   * Mirrors `omnimux`'s `requestRejection(req, getConnection, peer)` contract.
-   * @param {any} req
-   * @param {() => any} getConnection
-   * @param {unknown} peer
-   * @returns {number | undefined}
-   */
-  const hostRequestRejection = (req, getConnection, peer) => {
-    try {
-      const headers = req?.headers || {}
-      if (headers['sec-fetch-site'] === 'cross-site' || headers['sec-fetch-site'] === 'same-site') return 403
-      const source = headers.origin ?? headers.referer
-      if (source !== undefined) {
-        if (typeof source !== 'string' || !source || source === 'null') return 403
-        if (typeof headers.host !== 'string' || !headers.host.trim()) return 403
-        const actual = new URL(source)
-        const expected = new URL(`${req.socket?.encrypted ? 'https' : 'http'}://${headers.host.trim()}`)
-        if (!['http:', 'https:'].includes(actual.protocol) || actual.username || actual.password || actual.origin !== expected.origin) {
-          return 403
-        }
-        if (headers.origin !== undefined && (actual.pathname !== '/' || actual.search || actual.hash)) return 403
-      } else if (headers['sec-fetch-site'] !== undefined) {
-        const method = String(req?.method || 'GET').toUpperCase()
-        if (!['GET', 'HEAD'].includes(method)) return 403
-      }
-    } catch (err) {
-      console.debug?.('[omnimux-inspiration] hostRequestRejection header check:', err?.message || err)
-      return 403
-    }
-    if (peer !== undefined && peer !== null && typeof peer === 'object') return undefined
-    try {
-      const connection = getConnection?.()
-      if (typeof connection?.requestRejection !== 'function') return 503
-      const rejection = connection.requestRejection(req)
-      return rejection === undefined ? undefined : (Number.isInteger(rejection) && rejection >= 400 && rejection <= 599 ? rejection : 403)
-    } catch (err) {
-      console.debug?.('[omnimux-inspiration] hostRequestRejection connection check:', err?.message || err)
-      return 503
-    }
-  }
-
   const HOST_PREFIX = '/omnimux/inspiration/host'
 
   /**
@@ -438,7 +396,9 @@ export function apply(ctx) {
   const callHostEndpoint = async (req, res, peer, getConnection) => {
     const cancellation = trackRequestCancellation(req, res)
     try {
-      const rejection = hostRequestRejection(req, getConnection, peer)
+      const rejection = requestRejection(req, getConnection, peer, {
+        onError: (err) => console.debug?.('[omnimux-inspiration] hostRequestRejection connection check:', err?.message || err),
+      })
       if (rejection !== undefined) {
         sendJson(res, rejection, { error: rejection === 503 ? 'auth-unavailable' : 'unauthorized' })
         return
@@ -532,7 +492,9 @@ export function apply(ctx) {
         return
       }
       if (!isExtAdmitted) {
-        const rejection = hostRequestRejection(req, getConnection, peer)
+        const rejection = requestRejection(req, getConnection, peer, {
+          onError: (err) => console.debug?.('[omnimux-inspiration] hostRequestRejection connection check:', err?.message || err),
+        })
         if (rejection !== undefined) {
           sendJson(res, rejection, { error: rejection === 503 ? 'auth-unavailable' : 'unauthorized' })
           return

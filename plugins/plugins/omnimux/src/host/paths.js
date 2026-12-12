@@ -1,8 +1,7 @@
-import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { resolveDshHome } from '../../lib/host-kit.js'
 
 export function hubHomeDir() {
-  return process.env.DSH_HOME || join(homedir(), '.dsh')
+  return resolveDshHome()
 }
 
 export function hubProfileName() {

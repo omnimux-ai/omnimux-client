@@ -1,14 +1,7 @@
-import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { resolveDshHome } from '../lib/host-kit.js'
 
-/**
- * Resolve the official DSH home, matching the hub / assets convention.
- * @param {string | undefined} homeDir
- * @param {{ DSH_HOME?: string }} [env]
- */
-export function resolveDshHome(homeDir, env = process.env) {
-  return homeDir || env.DSH_HOME || join(homedir(), '.dsh')
-}
+export { resolveDshHome }
 
 /**
  * All products state lives under `<dsh home>/omnimux/products/`.

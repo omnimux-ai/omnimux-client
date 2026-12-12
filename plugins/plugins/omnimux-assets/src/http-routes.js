@@ -12,6 +12,13 @@ import { statStatus, scanDir, scanFile } from './scanner.js'
 import { AssetsError } from './mappings.js'
 import { createArtifactPromoter } from './artifact-promotion.js'
 import { createTextVersionStore } from './text-versions.js'
+import {
+  hostRequestRejection,
+  HttpBodyError,
+  parseByteRange,
+  readJsonBody as hostKitReadJsonBody,
+  sendJson as hostKitSendJson,
+} from '../lib/host-kit.js'
 
 const safeEncodeHeaderValue = (value) => {
   const raw = String(value ?? '')
@@ -123,36 +130,7 @@ export function resolveCatalogPagePath(catalogDir, segments) {
   return resolve(catalogDir, ...scope, fileName)
 }
 
-/**
- * Parse a single HTTP `Range: bytes=...` header against `totalSize`.
- * Multi-range headers and unknown units return `null` (graceful 200 fallback).
- * Malformed or unsatisfiable byte ranges return `{ invalid: true }` (416).
- * @param {string | undefined} rangeHeader
- * @param {number} totalSize
- * @returns {{ start: number, end: number } | { invalid: true } | null}
- */
-export function parseByteRange(rangeHeader, totalSize) {
-  if (typeof rangeHeader !== 'string') return null
-  const trimmed = rangeHeader.trim()
-  if (!/^bytes=/i.test(trimmed)) return null
-  const spec = trimmed.slice(6).trim()
-  if (spec === '' || spec.includes(',')) return spec === '' ? { invalid: true } : null
-  const match = /^(\d*)-(\d*)$/.exec(spec)
-  if (!match || (match[1] === '' && match[2] === '')) return { invalid: true }
-  if (!Number.isFinite(totalSize) || totalSize <= 0) return { invalid: true }
-  if (match[1] === '') {
-    const suffix = Number(match[2])
-    if (!Number.isSafeInteger(suffix) || suffix <= 0) return { invalid: true }
-    const start = Math.max(0, totalSize - suffix)
-    return { start, end: totalSize - 1 }
-  }
-  const start = Number(match[1])
-  const rawEnd = match[2] === '' ? totalSize - 1 : Number(match[2])
-  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(rawEnd) || start < 0 || start >= totalSize || rawEnd < start) {
-    return { invalid: true }
-  }
-  return { start, end: Math.min(rawEnd, totalSize - 1) }
-}
+export { parseByteRange }
 
 /**
  * @param {import('node:http').ServerResponse} res
@@ -241,14 +219,10 @@ export function sendPreview(res, status, stream, req = undefined) {
  * @param {Record<string, string>} [headers]
  */
 export function sendJson(res, status, body, headers = {}) {
-  const text = JSON.stringify(body)
-  if (serializedJsonContainsSecret(text)) {
-    res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' })
-    res.end(JSON.stringify({ error: 'refused to emit a secret' }))
-    return
-  }
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...headers })
-  res.end(text)
+  hostKitSendJson(res, status, body, {
+    headers,
+    secretGuard: serializedJsonContainsSecret,
+  })
 }
 
 /**
@@ -308,21 +282,13 @@ function containsSecretText(value) {
  * @param {import('node:http').IncomingMessage} req
  */
 export async function readJsonBody(req, maxBytes = MAX_JSON_BODY_BYTES) {
-  const chunks = []
-  let total = 0
-  for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-    total += buf.length
-    if (total > maxBytes) {
+  try {
+    return await hostKitReadJsonBody(req, { maxBytes })
+  } catch (err) {
+    if (err instanceof HttpBodyError && err.code === 'payload-too-large') {
       throw new AssetsError('payload-too-large', `request body exceeds ${maxBytes} bytes`)
     }
-    chunks.push(buf)
-  }
-  if (chunks.length === 0) return {}
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
-  } catch {
-    return null
+    throw err
   }
 }
 
@@ -1175,18 +1141,6 @@ export function createAssetsDispatcher(deps) {
  * @param {{ dispatch: (req: object) => Promise<{ status: number, body: unknown }> }} dispatcher
  * @returns {() => void} disposer
  */
-function hostRequestRejection(req, getConnection, peer) {
-  if (peer !== undefined && peer !== null && typeof peer === 'object') return undefined
-  try {
-    const connection = getConnection?.()
-    if (typeof connection?.requestRejection !== 'function') return 503
-    const rejection = connection.requestRejection(req)
-    return rejection === undefined ? undefined : (Number.isInteger(rejection) && rejection >= 400 && rejection <= 599 ? rejection : 403)
-  } catch {
-    return 503
-  }
-}
-
 export function registerAssetsRoutes(webServer, dispatcher, deps = {}) {
   const dispose = webServer.register({
     kind: 'prefix',

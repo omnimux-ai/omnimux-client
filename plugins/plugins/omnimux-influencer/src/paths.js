@@ -1,17 +1,13 @@
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { resolveDshHome } from '../lib/host-kit.js'
 import { InfluencerError } from './errors.js'
 
 export function resolveInfluencerRoot(options = {}) {
   if (typeof options.rootDir === 'string' && options.rootDir.trim()) {
     return resolve(options.rootDir.trim())
   }
-  const home = (
-    (typeof options.home === 'string' && options.home.trim()) ||
-    process.env.DSH_HOME ||
-    join(homedir(), '.dsh')
-  )
+  const home = resolveDshHome(options.home)
   return join(resolve(home), 'omnimux', 'influencer')
 }
 

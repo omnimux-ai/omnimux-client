@@ -21,6 +21,14 @@
     "./skills": {
       "types": "./types/index.d.ts",
       "import": "./src/skills.js"
+    },
+    "./dsh-home": {
+      "types": "./types/index.d.ts",
+      "import": "./src/dsh-home.js"
+    },
+    "./http": {
+      "types": "./types/index.d.ts",
+      "import": "./src/http.js"
     }
   },
   "files": [
@@ -29,7 +37,7 @@
     "scripts"
   ],
   "scripts": {
-    "test": "node --test test/ssrf.test.mjs test/atomic-write.test.mjs test/skills.test.mjs"
+    "test": "node --test test/ssrf.test.mjs test/atomic-write.test.mjs test/skills.test.mjs test/dsh-home.test.mjs test/http.test.mjs"
   },
   "license": "MIT"
 }

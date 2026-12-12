@@ -33,6 +33,7 @@ const DUPLICATE_SSRF_HELPER_RE = buildDuplicateHelperRegex(
 const DUPLICATE_SKILL_HELPER_RE = buildDuplicateHelperRegex(
   '(?:resolvePhysicalDir|parseFrontmatterBoolean|parseInvocationPolicy|loadBundledSkills|registerBundledSkills)',
 )
+const DUPLICATE_HTTP_AUTH_HELPER_RE = buildDuplicateHelperRegex('(?:hostRequestRejection|requestRejection)')
 
 function scriptInvokesHostKit(pluginDir, relScript) {
   const scriptPath = join(pluginDir, relScript)
@@ -93,12 +94,13 @@ function collectPluginSourceFiles(dir, out = []) {
   return out
 }
 
-function verifyNoDuplicateHostKitHelpers(pluginsRoot, problems) {
+function verifyNoDuplicateHostKitHelpers(pluginsRoot, consumerNames, problems) {
   if (!existsSync(pluginsRoot)) return
   for (const entry of readdirSync(pluginsRoot, { withFileTypes: true })) {
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue
     const pluginDir = join(pluginsRoot, entry.name)
     const srcDir = join(pluginDir, 'src')
+    const isConsumer = consumerNames.has(entry.name)
     for (const filePath of collectPluginSourceFiles(srcDir)) {
       const content = readFileSync(filePath, 'utf8')
       const relPath = relative(pluginDir, filePath).split(sep).join('/')
@@ -107,6 +109,9 @@ function verifyNoDuplicateHostKitHelpers(pluginsRoot, problems) {
       }
       if (DUPLICATE_SKILL_HELPER_RE.test(content)) {
         problems.push(`[${entry.name}] duplicate host-kit skill helper in ${relPath}: import from lib/host-kit.js (@omnimux/host-kit) instead`)
+      }
+      if (isConsumer && DUPLICATE_HTTP_AUTH_HELPER_RE.test(content)) {
+        problems.push(`[${entry.name}] duplicate HTTP auth helper in ${relPath}: import from lib/host-kit.js (@omnimux/host-kit) instead`)
       }
     }
   }
@@ -122,10 +127,11 @@ export async function verifyHostKitBundles(opts = {}) {
   const pluginsRoot = join(workspaceRoot, 'plugins')
   const { sha256, code } = await buildHostKitBundle({ hostKitRoot, esbuild: opts.esbuild })
   const consumers = discoverHostKitConsumers(pluginsRoot)
+  const consumerNames = new Set(consumers.map((dir) => relative(pluginsRoot, dir)))
   const expectedBanner = `// Generated from @omnimux/host-kit; source-sha256: ${sha256}`
   const problems = []
 
-  verifyNoDuplicateHostKitHelpers(pluginsRoot, problems)
+  verifyNoDuplicateHostKitHelpers(pluginsRoot, consumerNames, problems)
 
   for (const pluginDir of consumers) {
     const name = relative(pluginsRoot, pluginDir)

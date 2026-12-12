@@ -19,6 +19,7 @@ import { ExpertPresetRuntime } from './expert-runtime.js';
 import { InventoryService } from './workshop-inventory.js';
 import { QueryService, createWorkshopSources } from './workshop-sources.js';
 import { RequestGuard, canonicalWorkshopOrigin, WORKSHOP_READ_METHODS } from './workshop-request-guard.js';
+import { hostRequestRejection as hostKitRequestRejection } from './host-kit.js';
 import { WorkshopReadError } from './workshop-store.js';
 import { cloneJson, renderInstall, renderList, renderSearch } from './host-render.js';
 import { listMarketplaceConnectors } from './marketplace-connectors.js';
@@ -286,25 +287,8 @@ export function apply(ctx, config) {
     });
     ctx.inject(['webServer'], (c) => {
         const server = c.webServer;
-        const hostRequestRejection = (req, peer) => {
-            if (peer !== undefined && peer !== null && typeof peer === 'object')
-                return undefined;
-            try {
-                const service = c.get('connection');
-                if (typeof service?.requestRejection !== 'function')
-                    return 503;
-                const raw = service.requestRejection(req);
-                if (raw === undefined)
-                    return undefined;
-                const status = typeof raw === 'number' ? raw : raw?.status;
-                return typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599 ? status : 403;
-            }
-            catch {
-                return 503;
-            }
-        };
         const guardRoute = (handler) => async (req, res, peer) => {
-            const rejection = hostRequestRejection(req, peer);
+            const rejection = hostKitRequestRejection(req, () => c.get('connection'), peer);
             if (rejection !== undefined) {
                 res.statusCode = rejection;
                 res.setHeader('content-type', 'application/json; charset=utf-8');

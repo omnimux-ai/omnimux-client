@@ -9,6 +9,12 @@ import { createDraftMediaRegistry } from './draft-media.js'
 import { LinkImportError, importProductFromUrl } from './link-importer.js'
 import { PRODUCT_KINDS, listViewOf, ProductsError } from './library.js'
 import { mediaDirOf } from './paths.js'
+import {
+  hostRequestRejection,
+  HttpBodyError,
+  readJsonBody as hostKitReadJsonBody,
+  sendJson as hostKitSendJson,
+} from '../lib/host-kit.js'
 
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
 const PREFIX = '/omnimux/products'
@@ -80,14 +86,9 @@ export const SECRET_PATTERN =
   /\baccess_token\b|\bBearer\s+[A-Za-z0-9._-]{16,}|(?:^|[^A-Za-z0-9_-])sk-(?:(?:ant-api\d+|or-v\d+|proj|live|test|svcacct|admin)-[A-Za-z0-9_-]{16,}|[A-Za-z0-9_]{16,})/
 
 export function sendJson(res, status, body) {
-  const text = JSON.stringify(body)
-  if (SECRET_PATTERN.test(text)) {
-    res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' })
-    res.end(JSON.stringify({ error: 'refused to emit a secret' }))
-    return
-  }
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
-  res.end(text)
+  hostKitSendJson(res, status, body, {
+    secretGuard: (text) => SECRET_PATTERN.test(text),
+  })
 }
 
 /**
@@ -95,23 +96,17 @@ export function sendJson(res, status, body) {
  * @param {import('node:http').IncomingMessage} req
  */
 export async function readJsonBody(req) {
-  const tooLarge = () => new ProductsError('payload-too-large', `request body exceeds ${MAX_JSON_BODY_BYTES} bytes`)
-  if (Number(header(req, 'content-length')) > MAX_JSON_BODY_BYTES) throw tooLarge()
-
-  const chunks = []
-  let bytes = 0
-  // Keep the socket open long enough to send a 413 when the limit is reached.
-  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-    bytes += buffer.length
-    if (bytes > MAX_JSON_BODY_BYTES) throw tooLarge()
-    chunks.push(buffer)
-  }
-  if (bytes === 0) return {}
   try {
-    return JSON.parse(Buffer.concat(chunks, bytes).toString('utf8'))
-  } catch {
-    return null
+    return await hostKitReadJsonBody(req, {
+      maxBytes: MAX_JSON_BODY_BYTES,
+      checkContentLength: true,
+      keepOpen: true,
+    })
+  } catch (err) {
+    if (err instanceof HttpBodyError && err.code === 'payload-too-large') {
+      throw new ProductsError('payload-too-large', `request body exceeds ${MAX_JSON_BODY_BYTES} bytes`)
+    }
+    throw err
   }
 }
 
@@ -554,18 +549,6 @@ export function createProductsDispatcher(deps) {
  * @param {{ dispatch: (req: object) => Promise<{ status: number, body?: unknown, stream?: unknown }> }} dispatcher
  * @returns {() => void} disposer
  */
-function hostRequestRejection(req, getConnection, peer) {
-  if (peer !== undefined && peer !== null && typeof peer === 'object') return undefined
-  try {
-    const connection = getConnection?.()
-    if (typeof connection?.requestRejection !== 'function') return 503
-    const rejection = connection.requestRejection(req)
-    return rejection === undefined ? undefined : (Number.isInteger(rejection) && rejection >= 400 && rejection <= 599 ? rejection : 403)
-  } catch {
-    return 503
-  }
-}
-
 export function registerProductsRoutes(webServer, dispatcher, deps = {}) {
   const dispose = webServer.register({
     kind: 'prefix',

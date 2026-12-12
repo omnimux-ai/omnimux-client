@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as esbuild from 'esbuild'
+import { writePluginHostKitBundle } from '../../../packages/host-kit/scripts/bundle.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const outFile = join(root, 'lib', 'client.js')
@@ -50,3 +51,5 @@ ${code}
 mkdirSync(dirname(outFile), { recursive: true })
 writeFileSync(outFile, wrapped)
 console.log(`wrote ${outFile} (${wrapped.length} bytes)`)
+
+await writePluginHostKitBundle(root, { fallbackEsbuild: esbuild })

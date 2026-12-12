@@ -313,8 +313,10 @@ function inspectSourceFileSkillProvider(pluginDir, file, hostKit) {
       if (node.property.name === 'skills') hasSkillsService = true
     } else if (node.type === 'CallExpression') {
       calls.push(node)
-    } else if (node.type === 'Property') {
-      properties.push(node)
+    } else if (node.type === 'ObjectExpression') {
+      for (const prop of node.properties ?? []) {
+        if (prop.type === 'Property') properties.push(prop)
+      }
     }
   })
 
@@ -364,6 +366,7 @@ function inspectSourceFileSkillProvider(pluginDir, file, hostKit) {
     && hostKit.hasRegisterProvider
     && hostKit.hasSkillsService
     && hostKit.hasRegisterBundledSkills
+    && hostKit.hasParseInvocationPolicy
   const registerLocals = hostKitImports.get('registerBundledSkills')
   if (!bundleCanDelegate || !registerLocals || registerLocals.size === 0) {
     return false
@@ -380,6 +383,7 @@ function inspectSourceFileSkillProvider(pluginDir, file, hostKit) {
     for (const prop of optsArg.properties) {
       if (prop.type !== 'Property') return false
       const keyName = getObjectPropertyKeyName(prop)
+      if (keyName === '__proto__') return false
       if (prop.computed && keyName === null) return false
       if (keyName === 'rank' && !isSafeRank600Expr(prop.value)) return false
     }

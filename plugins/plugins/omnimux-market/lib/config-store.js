@@ -2,6 +2,7 @@ import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { assertSafeIconUrlSyntax } from './icon-guard.js';
+import { resolveDshHome } from './host-kit.js';
 const SORTS = ['score', 'downloads', 'stars', 'installs', 'updated_at'];
 const CHANNELS = ['custom', 'workbuddy', 'skillhub'];
 const DEFAULT_CHANNELS = ['custom', 'workbuddy', 'skillhub'];
@@ -173,7 +174,7 @@ export function validateConfigPatchInput(raw, home = dshHome()) {
     return null;
 }
 export function dshHome() {
-    return process.env.DSH_HOME || join(homedir(), '.dsh');
+    return resolveDshHome();
 }
 export function defaultSkillsDir() {
     return join(dshHome(), 'skills');

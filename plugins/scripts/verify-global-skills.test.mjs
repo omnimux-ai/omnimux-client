@@ -264,6 +264,12 @@ test('rejects host-kit delegation across missing bundles, spoofed comments, shad
       extraSrcFile: ['host-kit.js', 'export const registerBundledSkills = () => {}\n'],
       source: "import { registerBundledSkills } from './host-kit.js'\nexport function r(ctx) { registerBundledSkills(ctx, { provider: 'x', skills: [] }) }\n",
     },
+    {
+      pluginId: 'omnimux-proto-rank',
+      withBundle: true,
+      srcName: 'skills.js',
+      source: "import { registerBundledSkills } from '../lib/host-kit.js'\nexport function r(ctx) { registerBundledSkills(ctx, { provider: 'x', __proto__: { rank: 900 }, skills: [] }) }\n",
+    },
   ]
 
   for (const item of cases) {

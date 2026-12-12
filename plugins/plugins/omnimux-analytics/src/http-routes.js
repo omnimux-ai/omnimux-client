@@ -8,6 +8,7 @@
  * untouched — this plugin must not shadow it.
  */
 
+import { hostRequestRejection, HttpBodyError, readRawBody, sendJson } from '../lib/host-kit.js'
 import { MAX_STAGE_ID_LENGTH, MAX_DWELL_MS, parseStageEvent } from './stage-events.js'
 
 /** Exact route path owned by this plugin. */
@@ -20,42 +21,6 @@ export const ANALYTICS_INGEST_PATH = '/omnimux-analytics/event'
  * constraint: a whitelisted page event is ~130 bytes, far below the cap.
  */
 export const MAX_INGEST_BODY_BYTES = 4 * 1024
-
-/**
- * @param {import('node:http').ServerResponse} res
- * @param {number} status
- * @param {Record<string, unknown>} body
- */
-function sendJson(res, status, body) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
-  res.end(JSON.stringify(body))
-}
-
-/**
- * @param {import('node:http').IncomingMessage} req
- * @returns {Promise<string | undefined>} raw body, or undefined when too large
- */
-function readBody(req) {
-  return new Promise((resolve, reject) => {
-    const chunks = []
-    let size = 0
-    let tooLarge = false
-    req.on('data', (chunk) => {
-      if (tooLarge) return
-      size += chunk.length
-      if (size > MAX_INGEST_BODY_BYTES) {
-        // Stop buffering but keep draining: destroying the socket here would
-        // reach the caller as a transport error instead of the 413 answer.
-        tooLarge = true
-        chunks.length = 0
-        return
-      }
-      chunks.push(chunk)
-    })
-    req.on('end', () => { resolve(tooLarge ? undefined : Buffer.concat(chunks).toString('utf8')) })
-    req.on('error', reject)
-  })
-}
 
 /**
  * @param {{
@@ -76,10 +41,15 @@ export function createAnalyticsIngestDispatcher(deps) {
     }
 
     try {
-      const raw = await readBody(req)
-      if (raw === undefined) {
-        sendJson(res, 413, { error: 'body-too-large', maxBytes: MAX_INGEST_BODY_BYTES })
-        return
+      let raw
+      try {
+        raw = (await readRawBody(req, { maxBytes: MAX_INGEST_BODY_BYTES, drainOnOverflow: true })).toString('utf8')
+      } catch (error) {
+        if (error instanceof HttpBodyError && error.code === 'payload-too-large') {
+          sendJson(res, 413, { error: 'body-too-large', maxBytes: MAX_INGEST_BODY_BYTES })
+          return
+        }
+        throw error
       }
 
       let parsed
@@ -108,18 +78,6 @@ export function createAnalyticsIngestDispatcher(deps) {
       log.warn?.(`[omnimux-analytics] ingest failed: ${error instanceof Error ? error.message : String(error)}`)
       sendJson(res, 500, { error: 'internal' })
     }
-  }
-}
-
-function hostRequestRejection(req, getConnection, peer) {
-  if (peer !== undefined && peer !== null && typeof peer === 'object') return undefined
-  try {
-    const connection = getConnection?.()
-    if (typeof connection?.requestRejection !== 'function') return 503
-    const rejection = connection.requestRejection(req)
-    return rejection === undefined ? undefined : (Number.isInteger(rejection) && rejection >= 400 && rejection <= 599 ? rejection : 403)
-  } catch {
-    return 503
   }
 }
 
