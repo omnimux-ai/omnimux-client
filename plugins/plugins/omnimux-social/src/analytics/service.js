@@ -3,6 +3,7 @@ import { SUPPORTED_PLATFORMS } from '../constants.js'
 import { SocialError } from '../errors.js'
 import { resolveExitKey } from '../risk/controller.js'
 import { buildAnalyticsDashboard } from './aggregator.js'
+import { computeProxySignature } from './transport-matrix.js'
 
 const PLATFORM_SET = new Set(SUPPORTED_PLATFORMS)
 
@@ -16,10 +17,15 @@ export function createAnalyticsService({
   riskController,
   analyticsStore,
   collectors,
+  sessionPool = null,
+  directRegistry = null,
+  configStore = null,
   now = () => Date.now(),
   logger,
 } = {}) {
   const inflightAccounts = new Set()
+  void directRegistry
+  void configStore
 
   async function loadDriverContext() {
     const [rawProfiles, rawProxies] = await Promise.all([
@@ -151,12 +157,15 @@ export function createAnalyticsService({
       }
 
       const collector = collectors.get(acc.platform)
+      const proxySignature = computeProxySignature({ account: acc, profile, proxy })
       const outcome = await collector.collect({
         driver,
         account: acc,
         profile,
         headless: headless !== false,
-        autoClose: autoClose !== false,
+        autoClose: autoClose === undefined ? 'pool' : autoClose,
+        sessionPool,
+        proxySignature,
         maxScrolls,
         caller,
       })
@@ -234,7 +243,7 @@ export function createAnalyticsService({
     platform = 'all',
     maxScrolls = 3,
     headless = true,
-    autoClose = true,
+    autoClose = 'pool',
     caller = 'ui',
   } = {}) {
     let targetPlatform = 'all'
@@ -293,7 +302,7 @@ export function createAnalyticsService({
   function schedulePostPublishRefresh({ accountId } = {}) {
     if (!accountId) return Promise.resolve(null)
     return Promise.resolve()
-      .then(() => syncAccounts({ accountId, headless: true, autoClose: true, maxScrolls: 1, caller: 'ui' }))
+      .then(() => syncAccounts({ accountId, headless: true, autoClose: 'pool', maxScrolls: 1, caller: 'ui' }))
       .catch((err) => {
         logger?.warn?.('omnimux-social: best-effort post-publish analytics refresh warning', {
           accountId,

@@ -7,12 +7,59 @@ const DEFAULT_CONFIG = Object.freeze({
   autoStartSidecar: false,
   autoRegisterMcp: true,
   rememberOrgKey: false,
+  residentSessions: true,
+  sessionIdleSeconds: 1800,
+  maxLiveProfiles: 4,
+  backgroundWindowStrategy: 'auto',
+  collectionTransportModes: {},
   agentPath: null,
   corePath: null,
   geoipPath: null,
   teamServerUrl: null,
   orkGenerations: {},
 })
+
+const VALID_WINDOW_STRATEGIES = new Set(['auto', 'minimized', 'offscreen'])
+
+function normalizeConfigDoc(raw = {}) {
+  const src = raw && typeof raw === 'object' ? raw : {}
+  const rawIdle = Number(src.sessionIdleSeconds)
+  const sessionIdleSeconds = Number.isFinite(rawIdle)
+    ? (rawIdle <= 0 ? 0 : Math.max(60, Math.min(7200, Math.trunc(rawIdle))))
+    : DEFAULT_CONFIG.sessionIdleSeconds
+  const rawMax = Number(src.maxLiveProfiles)
+  const maxLiveProfiles = Number.isFinite(rawMax)
+    ? Math.max(1, Math.min(6, Math.trunc(rawMax)))
+    : DEFAULT_CONFIG.maxLiveProfiles
+  const rawStrategy = typeof src.backgroundWindowStrategy === 'string'
+    ? src.backgroundWindowStrategy.trim().toLowerCase()
+    : DEFAULT_CONFIG.backgroundWindowStrategy
+  const backgroundWindowStrategy = VALID_WINDOW_STRATEGIES.has(rawStrategy)
+    ? rawStrategy
+    : DEFAULT_CONFIG.backgroundWindowStrategy
+  const rawModes = src.collectionTransportModes
+  const collectionTransportModes = {}
+  if (rawModes && typeof rawModes === 'object' && !Array.isArray(rawModes)) {
+    for (const [k, v] of Object.entries(rawModes)) {
+      if (typeof v === 'string' && v.trim()) {
+        collectionTransportModes[String(k).trim()] = v.trim().toLowerCase()
+      }
+    }
+  }
+  return {
+    ...DEFAULT_CONFIG,
+    ...src,
+    residentSessions: src.residentSessions !== false,
+    sessionIdleSeconds,
+    maxLiveProfiles,
+    backgroundWindowStrategy,
+    collectionTransportModes,
+    orkGenerations:
+      src.orkGenerations && typeof src.orkGenerations === 'object'
+        ? { ...src.orkGenerations }
+        : {},
+  }
+}
 
 /**
  * Atomic JSON configuration store under `$DSH_HOME/omnimux/social/config.json`.
@@ -36,42 +83,39 @@ export function createConfigStore({ configFile, logger }) {
   }
 
   async function load() {
-    if (cache) return { ...cache, orkGenerations: { ...(cache.orkGenerations || {}) } }
+    if (cache) return normalizeConfigDoc(cache)
     try {
       const raw = await readFile(configFile, 'utf8')
       const parsed = JSON.parse(raw)
-      cache = {
-        ...DEFAULT_CONFIG,
-        ...(parsed && typeof parsed === 'object' ? parsed : {}),
-        orkGenerations:
-          parsed?.orkGenerations && typeof parsed.orkGenerations === 'object'
-            ? { ...parsed.orkGenerations }
-            : {},
-      }
+      cache = normalizeConfigDoc(parsed)
     } catch (err) {
       if (err?.code !== 'ENOENT') {
         logger?.warn?.('omnimux-social: failed reading config.json, resetting defaults', {
           error: err instanceof Error ? err.message : String(err),
         })
       }
-      cache = { ...DEFAULT_CONFIG, orkGenerations: {} }
+      cache = normalizeConfigDoc(DEFAULT_CONFIG)
     }
-    return { ...cache, orkGenerations: { ...(cache.orkGenerations || {}) } }
+    return normalizeConfigDoc(cache)
   }
 
   async function update(patch) {
     const current = await load()
-    const next = {
+    const next = normalizeConfigDoc({
       ...current,
       ...(patch && typeof patch === 'object' ? patch : {}),
+      collectionTransportModes:
+        patch?.collectionTransportModes && typeof patch.collectionTransportModes === 'object'
+          ? { ...current.collectionTransportModes, ...patch.collectionTransportModes }
+          : { ...(current.collectionTransportModes || {}) },
       orkGenerations:
         patch?.orkGenerations && typeof patch.orkGenerations === 'object'
           ? { ...current.orkGenerations, ...patch.orkGenerations }
           : { ...(current.orkGenerations || {}) },
-    }
+    })
     cache = next
     await writeAtomic(next)
-    return { ...next, orkGenerations: { ...next.orkGenerations } }
+    return normalizeConfigDoc(next)
   }
 
   async function assertAndRecordOrkGeneration(serverUrl, generation) {

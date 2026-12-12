@@ -463,6 +463,13 @@ export function createPiBrowseDriver(deps) {
           agentPath: config.agentPath || null,
           corePath: config.corePath || null,
           geoipPath: config.geoipPath || null,
+          residentSessions: config.residentSessions !== false,
+          sessionIdleSeconds: config.sessionIdleSeconds ?? 1800,
+          maxLiveProfiles: config.maxLiveProfiles ?? 4,
+          backgroundWindowStrategy: config.backgroundWindowStrategy || 'auto',
+          collectionTransportModes: config.collectionTransportModes && typeof config.collectionTransportModes === 'object'
+            ? { ...config.collectionTransportModes }
+            : {},
         },
         agent,
         core: effectiveCore,
@@ -741,7 +748,16 @@ export function createPiBrowseDriver(deps) {
       return installer.clearCache()
     },
 
-    async configurePaths({ agentPath, corePath, autoStartSidecar } = {}) {
+    async configurePaths({
+      agentPath,
+      corePath,
+      autoStartSidecar,
+      residentSessions,
+      sessionIdleSeconds,
+      maxLiveProfiles,
+      backgroundWindowStrategy,
+      collectionTransportModes,
+    } = {}) {
       const patch = {}
       if (agentPath !== undefined) {
         if (!agentPath) {
@@ -768,6 +784,21 @@ export function createPiBrowseDriver(deps) {
       }
       if (typeof autoStartSidecar === 'boolean') {
         patch.autoStartSidecar = autoStartSidecar
+      }
+      if (residentSessions !== undefined) {
+        patch.residentSessions = Boolean(residentSessions)
+      }
+      if (sessionIdleSeconds !== undefined) {
+        patch.sessionIdleSeconds = sessionIdleSeconds
+      }
+      if (maxLiveProfiles !== undefined) {
+        patch.maxLiveProfiles = maxLiveProfiles
+      }
+      if (backgroundWindowStrategy !== undefined) {
+        patch.backgroundWindowStrategy = backgroundWindowStrategy
+      }
+      if (collectionTransportModes !== undefined && collectionTransportModes && typeof collectionTransportModes === 'object') {
+        patch.collectionTransportModes = collectionTransportModes
       }
       const next = await configStore.update(patch)
       if (

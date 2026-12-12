@@ -244,4 +244,39 @@ describe('AnalyticsService orchestration, RiskController breaker guard & object 
     const noopRes = await svc.schedulePostPublishRefresh({ accountId: 'missing_acc' })
     assert.equal(noopRes, null)
   })
+
+  it('AnalyticsService passes sessionPool, proxySignature, and default autoClose=pool to collectors', async () => {
+    const passedOpts = []
+    const fakePool = { async withSession(_opts, fn) { return fn({}) } }
+    const svc = createAnalyticsService({
+      accountsStore: {
+        list: async () => [{ id: 'acc_yt', platform: 'tiktok', handle: '@p', profileId: 'prof_p', proxyId: 'px_p', status: 'active', loginState: 'logged_in', agent_usable: true }],
+        update: async () => ({}),
+      },
+      driver: {
+        listProfiles: async () => ({ profiles: [{ id: 'prof_p', proxy_id: 'px_p' }] }),
+        listProxies: async () => ({ proxies: [{ id: 'px_p', host: '1.2.3.4', port: 8080, last_ip: '9.9.9.9' }] }),
+      },
+      riskController: { getOverview: async () => ({ accounts: [] }) },
+      analyticsStore: {
+        readAll: async () => ({ works: [], snapshots: [], accountStates: {}, lastSync: null }),
+        recordAccountSync: async () => ({ upserted: 0, added: 0, accountState: { profileStats: null } }),
+      },
+      collectors: {
+        get: () => ({
+          async collect(opts) {
+            passedOpts.push(opts)
+            return { ok: true, status: 'ok', source: 'cdp_network', items: [] }
+          },
+        }),
+      },
+      sessionPool: fakePool,
+    })
+
+    await svc.syncAccounts({ accountId: 'acc_yt' })
+    assert.equal(passedOpts.length, 1)
+    assert.equal(passedOpts[0].sessionPool, fakePool)
+    assert.equal(passedOpts[0].autoClose, 'pool')
+    assert.equal(passedOpts[0].proxySignature, 'px:px_p|1.2.3.4:8080|ip:9.9.9.9')
+  })
 })

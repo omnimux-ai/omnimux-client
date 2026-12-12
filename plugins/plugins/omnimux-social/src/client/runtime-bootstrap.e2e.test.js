@@ -247,4 +247,76 @@ describe('SocialStage runtime auto-start, one-click bootstrap progress & Runtime
       host.remove()
     }
   })
+
+  it('renders resident session controls in RuntimeEnvTab and triggers configurePaths & session release', async () => {
+    const prevFetch = globalThis.fetch
+    const pathCalls = []
+    const releaseCalls = []
+    let residentCount = 2
+
+    globalThis.fetch = async (input, init = {}) => {
+      const url = String(typeof input === 'string' ? input : input?.url || '')
+      if (url.includes('/runtime/paths')) {
+        pathCalls.push(JSON.parse(String(init.body || '{}')))
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) }
+      }
+      if (url.includes('/runtime/sessions/release')) {
+        releaseCalls.push(JSON.parse(String(init.body || '{}')))
+        residentCount = 0
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, releasedCount: 2, residentSessions: { count: 0, sessions: [] } }) }
+      }
+      if (url.includes('/overview')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            driver: 'pibrowse',
+            platform: { os: 'darwin', prebuiltSupported: true },
+            agent: { installed: true, source: 'managed' },
+            core: { installed: true, source: 'managed' },
+            sidecar: { running: true, state: 'running', userStopped: false },
+            config: { autoStartSidecar: true, residentSessions: true, sessionIdleSeconds: 1800, maxLiveProfiles: 4 },
+            residentSessions: { count: residentCount, sessions: [] },
+            team: { signedIn: false },
+            accountStats: { accountsTotal: 0, loggedInAccounts: 0, agentUsableAccounts: 0, highRiskAccounts: 0, warnAccounts: 0 },
+          }),
+        }
+      }
+      if (url.includes('/accounts')) return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, accounts: [], groups: [] }) }
+      if (url.includes('/publish/records')) return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, records: [] }) }
+      if (url.includes('/risk/overview')) return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, accounts: [], activeBreakers: [], activeLocks: [], auditLog: [], summary: {} }) }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) }
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
+      await flushUi()
+
+      const runtimeTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabEnv))
+      await act(async () => { runtimeTab.click() })
+      await flushUi()
+
+      assert.ok(host.textContent.includes('常驻 2 / 4'))
+      const releaseBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.includes(zh.releaseSessions))
+      assert.ok(releaseBtn && !releaseBtn.disabled)
+
+      await act(async () => { releaseBtn.click() })
+      await flushUi()
+      assert.equal(releaseCalls.length, 1)
+      assert.ok(host.textContent.includes('常驻 0 / 4'))
+
+      const residentSwitch = host.querySelector(`[aria-label="${zh.residentSessionsLabel}"]`)
+      assert.ok(residentSwitch)
+      await act(async () => { residentSwitch.click() })
+      await flushUi()
+      assert.ok(pathCalls.some((p) => p.residentSessions === false && p.confirm === true))
+    } finally {
+      globalThis.fetch = prevFetch
+      act(() => { root.unmount() })
+      host.remove()
+    }
+  })
 })

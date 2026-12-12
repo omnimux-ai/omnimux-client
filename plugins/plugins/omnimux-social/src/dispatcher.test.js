@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 import { createAccountsStore } from './accounts/store.js'
+import { createDirectTransportRegistry } from './analytics/direct-http.js'
 import { createSocialDispatcher } from './dispatcher.js'
 import { createConfigStore } from './engine/config-store.js'
+import { createResidentSessionPool } from './engine/resident-session-pool.js'
 import { createTeamClient } from './engine/team-client.js'
 import { SocialError } from './errors.js'
 import { createHttpHandler } from './http-routes.js'
@@ -268,5 +270,84 @@ describe('SocialDispatcher contract, HTTP parity, security & redaction guards', 
     assert.equal(pubConfirmed.body.record.status, 'published')
     assert.equal(publishCalls[0].visibility, 'private')
     assert.equal(publishCalls[0].headless, true)
+  })
+
+  it('exposes /runtime/sessions, /runtime/sessions/release, /data/transport-matrix, and detaches pool on interactive launch', async () => {
+    const dir = await makeDir()
+    const accountsStore = createAccountsStore({ accountsFile: join(dir, 'accounts.json') })
+    const configStore = createConfigStore({ configFile: join(dir, 'config.json') })
+    const stops = []
+    const focusCalls = []
+    const running = new Set()
+    const driver = {
+      getRuntimeStatus: async () => ({ driver: 'pibrowse', sidecar: { running: true }, config: { residentSessions: true, sessionIdleSeconds: 1800, maxLiveProfiles: 4 } }),
+      listProfiles: async () => ({ profiles: [{ id: 'p_res', name: 'Resident', proxy_id: 'px1' }], trash: [], groups: [] }),
+      listProxies: async () => ({ proxies: [{ id: 'px1', host: '1.1.1.1', port: 8080, last_ip: '198.51.100.1' }] }),
+      configurePaths: async (patch) => configStore.update(patch),
+      launchProfile: async ({ id }) => {
+        const reused = running.has(id)
+        running.add(id)
+        return { ok: true, id, reused }
+      },
+      focusProfile: async ({ id }) => { focusCalls.push(id); return { ok: true } },
+      openCdpPage: async () => ({
+        targetId: 't_1',
+        call: async () => ({}),
+        callBrowser: async (m) => (m === 'Target.getTargets' ? { targetInfos: [{ targetId: 't_1', type: 'page', url: 'about:blank' }] } : {}),
+        evalMain: async () => 'about:blank',
+        getWindowInfo: async () => ({ windowId: 1, windowState: 'normal', bounds: {} }),
+        startBackgroundWindowGuard: async () => ({ stop: async () => {}, getEnforceCount: () => 0 }),
+        dispose: async () => {},
+      }),
+      stopProfile: async ({ id }) => { running.delete(id); stops.push(id); return { ok: true } },
+    }
+    const sessionPool = createResidentSessionPool({ driver, configStore, sweepIntervalMs: 0 })
+    const directRegistry = createDirectTransportRegistry()
+    const dispatcher = createSocialDispatcher({
+      driver,
+      accountsStore,
+      teamClient: { getStatus: async () => ({ signedIn: false }) },
+      configStore,
+      sessionPool,
+      directRegistry,
+    })
+
+    // Stopping the manually-launched window and re-acquiring via pool allows clean release
+    await dispatcher.manageRuntime({ action: 'stop_profile', profileId: 'p_res' }, { caller: 'ui' })
+    stops.length = 0
+    await sessionPool.withSession({ profileId: 'p_res' }, async () => {})
+    const http = createHttpHandler(dispatcher)
+
+    const matrixRes = await http.dispatch({ method: 'GET', url: '/omnimux/social/data/transport-matrix' })
+    assert.equal(matrixRes.status, 200)
+    assert.equal(matrixRes.body.ok, true)
+    assert.ok(matrixRes.body.rows.some((r) => r.platform === 'youtube' && r.effectiveMode === 'hybrid'))
+
+    const sessRes = await http.dispatch({ method: 'GET', url: '/omnimux/social/runtime/sessions' })
+    assert.equal(sessRes.status, 200)
+    assert.equal(sessRes.body.count, 1)
+    assert.equal(sessRes.body.sessions[0].profileId, 'p_res')
+
+    // Interactive user launch must detach resident ownership instead of re-minimizing
+    await dispatcher.manageRuntime({ action: 'launch_profile', profileId: 'p_res' }, { caller: 'ui' })
+    assert.deepEqual(focusCalls, ['p_res'])
+    assert.equal(dispatcher.getResidentSessions().count, 0)
+
+    // Stopping the manually-launched window and re-acquiring via pool allows clean release
+    await dispatcher.manageRuntime({ action: 'stop_profile', profileId: 'p_res' }, { caller: 'ui' })
+    stops.length = 0
+    await sessionPool.withSession({ profileId: 'p_res' }, async () => {})
+    const relRes = await http.dispatch({
+      method: 'POST',
+      url: '/omnimux/social/runtime/sessions/release',
+      host: '127.0.0.1:45120',
+      origin: 'http://127.0.0.1:45120',
+      body: {},
+    })
+    assert.equal(relRes.status, 200)
+    assert.equal(relRes.body.releasedCount, 1)
+    assert.equal(relRes.body.residentSessions.count, 0)
+    assert.deepEqual(stops, ['p_res'])
+    await sessionPool.dispose()
   })
 })

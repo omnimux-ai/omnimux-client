@@ -144,7 +144,7 @@ export function AnalyticsTab({
         platform,
         ...(accountId !== 'all' ? { accountId } : {}),
         headless: true,
-        autoClose: true,
+        autoClose: 'pool',
       })
       await Promise.all([
         mountedRef.current && currentLoad.current({ silent: true }),
