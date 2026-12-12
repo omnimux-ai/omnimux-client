@@ -151,7 +151,7 @@ Reject missing bundles, wrong release hashes, duplicate host modules, inactive r
 
 - 输入范围：DSH 0.3 原生注册表的注册、移除、同前缀的其他服务、旧版枚举方法、注册表暂不可用和恢复。
 - 性质：以当前根注册表的 `getAll()` 为准，按完整服务前缀列出名称并据此计数。保留旧版查询路径，查询失败不改变已有注册或阻止下次刷新。不会因观察状态而调用任何工具。
-- 属性用例：`plugins/plugins/omnimux-social/src/engine/runtime-bootstrap.test.js`
+- 属性用例：`plugins/plugins/omnimux-social/src/engine/mcp-bridge.test.js`
 - 固定用例：`app/dsh-desktop-next/tests/social-mcp-tools.spec.ts`
 - 撤回后失败：固定种子 845 的混合命名空间输入首次失败。真实 Cordis 和 DSH ToolsService 已注册合成社媒工具，原桥接只查询旧接口，返回 0 项而预期 1 项。
 - 恢复后通过：同样的 50 组输入通过，暂不可用及恢复测试通过。真实注册表从仅有其他服务到注册、再移除社媒工具，状态计数依次为 0、1、0。
