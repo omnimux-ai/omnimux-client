@@ -1,0 +1,25 @@
+# 社媒分析表格精简（#843 第二批）
+
+沿用[冻结清单与行数](lean-retired-analytics.spec.md#frozen-counts)。第一批保留了 3,157 行生产代码。本批只改现用表格、唯一生产调用方 AnalyticsTab 和 CSV 实现。合计目标至多 3,136 行。保留请求序号、卸载保护、语言注册、旧数据格式、工具和 Host 接口。
+
+作品排序由 AnalyticsTab 持有，平台排序在表格内独立维护。两表共享指标及表头，字段顺序、对齐、数值与日期显示不变。分别核对键盘、点击、aria-sort 和缺失值顺序。导出沿用 [#788 的数值与安全约束](fix-social-ui-audit-p0.spec.md)，独立导出函数仍可接收自定义列、排序参数或已排序的作品。
+
+## 回归验证
+
+### 只有平台数据时导出顺序与表格不符
+
+- 输入范围：SocialStage 收到含作品或仅含平台统计的看板。平台播放量包括真实零值和五位数，作品含缺失指标和以等号开头的标题。
+- 性质：下载行序应与当前导出的表格一致。有作品时优先导出作品，无作品时使用平台表。零值保留为 0，数值不缩写，缺失指标不伪造为零。
+- 属性用例：`plugins/plugins/omnimux-social/src/client/analytics-tab.e2e.test.js`
+- 撤回后失败：在第一批版本上运行 `node --test plugins/plugins/omnimux-social/src/client/analytics-tab.e2e.test.js`。按播放量升序时表格依次为 YouTube、TikTok，CSV 仍先写 TikTok，再写 YouTube。
+- 恢复后通过：在导出入口传入两张表的排序结果，重跑同一命令，Node 22、24、25 均通过 4 项测试，行序与实际平台表一致。
+- 兄弟路径：作品表已通过实际下载检查标题、零值、缺失值及顺序。独立调用的 `buildAnalyticsCsv`、`buildTopPostsCsv` 保留原参数，`ui-audit-p0.test.js` 覆盖排序、平台回退与自定义列。
+
+### 同步完成后恢复了过期的筛选结果
+
+- 输入范围：全部平台下开始同步，采集尚未返回就切到 YouTube。先完成筛选请求，再完成同步和随后的刷新。
+- 性质：同步目标保持发起时的选择，结束时刷新当前筛选。表格内容和导出的来源应与当前筛选一致。
+- 属性用例：`plugins/plugins/omnimux-social/src/client/ui-simplify.test.js`
+- 撤回后失败：保留同步开始时捕获的刷新函数，执行 `node --test plugins/plugins/omnimux-social/src/client/{analytics-tab.e2e,ui-simplify}.test.js`，第三次读取展示 `all result 3`，期望为 `youtube result 3`。
+- 恢复后通过：切换为当前筛选对应的刷新函数，以同一输入和命令复跑，13 项通过，三次查询依次为全部、YouTube、YouTube。
+- 兄弟路径：筛选和重试仍使用本次渲染的查询条件。保留请求序号和卸载保护，旧请求成功与失败均不覆盖新结果。

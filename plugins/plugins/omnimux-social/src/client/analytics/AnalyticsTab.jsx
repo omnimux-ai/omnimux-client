@@ -11,7 +11,6 @@ import { SOCIAL_PLATFORMS } from '../platforms.js'
 import { AnalyticsChartsSection } from './AnalyticsChartsSection.jsx'
 import { AnalyticsKpiGrid } from './AnalyticsKpiGrid.jsx'
 import { AnalyticsTablesSection } from './AnalyticsTablesSection.jsx'
-import { buildAnalyticsCsv, downloadCsv } from './csv.js'
 import { formatRelativeSync } from './format.js'
 
 const DEFAULT_DAYS_ZH = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
@@ -82,7 +81,10 @@ export function AnalyticsTab({
     }
   }, [timeRange, platform, accountId, debouncedSearch, t])
 
+  // A sync can finish after the user has switched filters.
+  const currentLoad = useRef(loadDashboard)
   useEffect(() => {
+    currentLoad.current = loadDashboard
     void loadDashboard()
   }, [loadDashboard])
 
@@ -145,7 +147,7 @@ export function AnalyticsTab({
         autoClose: true,
       })
       await Promise.all([
-        loadDashboard({ silent: true }),
+        mountedRef.current && currentLoad.current({ silent: true }),
         reloadAll?.({ silent: true }),
       ])
       if (res?.failedCount > 0) {
@@ -161,16 +163,6 @@ export function AnalyticsTab({
     } finally {
       setSyncing(false)
     }
-  }
-
-  const handleExportCsv = (sortedPosts) => {
-    if (!dashboard) return
-    const csv = buildAnalyticsCsv(dashboard, {
-      sortedPosts: Array.isArray(sortedPosts) ? sortedPosts : undefined,
-      sortKey: postSort.key,
-      sortDir: postSort.dir,
-    })
-    downloadCsv(csv, `omnimux-social-analytics-${timeRange}.csv`)
   }
 
   const dayLabels = t('anaRange7d') === 'Last 7d' ? DEFAULT_DAYS_EN : DEFAULT_DAYS_ZH
@@ -359,13 +351,9 @@ export function AnalyticsTab({
           />
           <AnalyticsTablesSection
             dashboard={dashboard}
-            sortKey={postSort.key}
-            sortDir={postSort.dir}
-            onSortChange={(nextKey, nextDir) => {
-              if (nextKey && typeof nextKey === 'object') setPostSort(nextKey)
-              else if (nextKey) setPostSort({ key: nextKey, dir: nextDir || 'desc' })
-            }}
-            onExportCsv={handleExportCsv}
+            postSort={postSort}
+            setPostSort={setPostSort}
+            exportFilename={`omnimux-social-analytics-${timeRange}.csv`}
             t={t}
           />
         </>

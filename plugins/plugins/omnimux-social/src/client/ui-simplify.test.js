@@ -940,6 +940,29 @@ describe('social analytics dashboard lifecycle', () => {
     assert.ok(host.textContent.includes(zh.anaEmptyNoDataTitle))
   })
 
+  it('refreshes the currently selected platform when an earlier sync completes', async (t) => {
+    const sync = Promise.withResolvers()
+    const reads = []
+    t.mock.method(globalThis, 'fetch', async (url) => {
+      if (url.endsWith('/analytics/sync')) return sync.promise
+      const platform = new URL(url, window.location.href).searchParams.get('platform') || 'all'
+      reads.push(platform)
+      const topPosts = [{ id: '1', title: platform + ' result ' + reads.length, views: 8 }]
+      return Response.json({ dashboard: { topPosts } })
+    })
+    const host = mountDashboard(t, { accounts: [{ id: 'one', platform: 'youtube', status: 'active' }] })
+    await flushUi()
+    const button = (text) => [...host.querySelectorAll('button')].find((btn) => btn.textContent.trim() === text)
+    await act(async () => button(zh.anaSyncNow).click())
+    await act(async () => host.querySelector(`[aria-label="${zh.anaColPlatform}"]`).click())
+    await act(async () => button('YouTube').click())
+    const title = () => host.querySelector('.omnimux-social-analytics-title-cell').textContent
+    assert.equal(title(), 'youtube result 2')
+    await act(async () => sync.resolve(Response.json({ syncedCount: 1, failedCount: 0 })))
+    assert.equal(title(), 'youtube result 3')
+    assert.deepEqual(reads, ['all', 'youtube', 'youtube'])
+  })
+
   it('offers account setup for no accounts and lets sync recover from failure without exporting empty data', async (t) => {
     let code = 'no_accounts'
     let syncs = 0
