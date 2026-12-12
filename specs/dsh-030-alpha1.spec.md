@@ -169,7 +169,8 @@ Reject missing bundles, wrong release hashes, duplicate host modules, inactive r
 
 - 输入范围：侧车运行时注册表暂时缺失或抛错，随后恢复并返回空列表或有效工具。检查中英文摘要和展开详情，再刷新同一面板。
 - 性质：不可统计时返回不可用状态，界面不编造工具数量或暴露原始错误。恢复后只有当前服务的实际空列表显示零挂载。
-- 属性用例：`plugins/plugins/omnimux-social/src/engine/mcp-bridge.test.js`、`plugins/plugins/omnimux-social/src/client/runtime-bootstrap.e2e.test.js`
+- 属性用例：`plugins/plugins/omnimux-social/src/client/runtime-bootstrap.e2e.test.js`
+- 固定用例：`plugins/plugins/omnimux-social/src/engine/mcp-bridge.test.js`
 - 撤回后失败：缺少工具服务时仍返回 connected。界面收到 unavailable 时摘要和详情均误报 0 / 19。
 - 恢复后通过：桥接与组件回归共 8 项通过，摘要和详情使用既有错误状态，刷新后正确显示真实空列表。
 
