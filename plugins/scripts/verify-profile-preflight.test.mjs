@@ -391,3 +391,26 @@ test('preflight: 替身声明插件实际使用的宿主机面导出，解析期
   assert.equal(run.status, 0, `应当通过，实际 stderr: ${run.stderr}`)
   assert.match(run.stdout, /✔ \[omnimux-host-face-user\] apply\(ctx\) 演练成功/)
 })
+
+test('preflight: Hub 的默认配置字段可在宿主 Schemastery 替身上声明 volatile', (t) => {
+  const app = makeApp({ packages: {
+    '@deepseek-ai/schemastery': { source: 'export default function Schema() {}', version: '3.20.0-alpha.4' },
+  } })
+  const profile = makeProfile([{ name: 'omnimux', source: `
+    import z from '@deepseek-ai/schemastery'
+    export const Config = z.object({
+      referenceStorage: z.object({ enabled: z.boolean().default(false) }).default({}).volatile(),
+      cliCatalogSources: z.dict(z.union([z.const('cli'), z.const('oauth')])).default({}).volatile(),
+      text: z.string().default('').volatile(),
+    })
+    export function apply() {}
+  ` }])
+  t.after(() => {
+    for (const path of [profile, app]) rmSync(path, { recursive: true, force: true })
+  })
+
+  const run = runPreflight(profile, app)
+  assert.equal(run.status, 0, run.stderr)
+  assert.match(run.stdout, /✔ \[omnimux\] apply\(ctx\) 演练成功/)
+  assert.match(run.stdout, /1 次宿主包解析使用最小替身/)
+})
