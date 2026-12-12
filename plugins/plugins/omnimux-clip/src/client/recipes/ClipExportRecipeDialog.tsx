@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Button, DropdownSelect, IconButton } from 'dsh-ui-kit'
+import { Button, IconButton } from 'dsh-ui-kit'
 import { X } from 'lucide-react'
 import {
   Dialog,
@@ -9,6 +9,11 @@ import {
   DialogTitle,
   Input,
   Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
 } from '@openreel/ui'
 import { useEditorPortalRoot } from '@openreel/ui/lib/portal-root'
 import { useVisibleEditorPane } from '../hooks/useVisibleEditorPane'
@@ -354,14 +359,22 @@ export function ClipExportRecipeDialog({
               {mode === 'update' && existingRecipes.length > 0 && (
                 <div className="clip-export-recipe-field">
                   <Label htmlFor="export-recipe-target" className="clip-export-recipe-label">{t('Target recipe')}</Label>
-                  <DropdownSelect
-                    id="export-recipe-target"
-                    value={selectedAssetId}
-                    options={existingRecipes.map((item) => ({ value: item.assetId, label: item.name }))}
-                    onChange={(next) => setSelectedAssetId(next)}
-                    aria-label={t('Target recipe')}
-                    className="clip-export-recipe-select"
-                  />
+                  <Select value={selectedAssetId} onValueChange={setSelectedAssetId}>
+                    <SelectTrigger
+                      id="export-recipe-target"
+                      aria-label={t('Target recipe')}
+                      className="clip-export-recipe-select"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="clip-export-recipe-select-content">
+                      {existingRecipes.map((item) => (
+                        <SelectItem key={item.assetId} value={item.assetId}>
+                          {item.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
               )}
 

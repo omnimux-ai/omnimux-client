@@ -282,6 +282,7 @@ body[data-ds-dark-theme] {
 }
 [data-composer-card] .omx-clip-context-pin {
   appearance: none;
+  height: auto;
   min-height: 24px;
   padding: 2px 8px;
   border-radius: 6px;
@@ -317,6 +318,7 @@ body[data-ds-dark-theme] {
   appearance: none;
   display: inline-flex;
   align-items: center;
+  height: auto;
   min-height: 22px;
   padding: 1px 7px;
   border-radius: 6px;
@@ -329,6 +331,7 @@ body[data-ds-dark-theme] {
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   max-width: 100%;
+  white-space: normal;
   overflow-wrap: anywhere;
   text-align: left;
 }

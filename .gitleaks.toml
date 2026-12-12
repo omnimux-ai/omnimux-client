@@ -81,6 +81,15 @@ targetRules = ["generic-api-key"]
 paths = ['''app/dsh-desktop-next/tests/browser-sessions\.spec\.ts$''']
 regexes = ['''dsh-auth-(json|null)=v1\.(bm90LWpzb24|bnVsbA)\.signature''']
 
+# desktop: the vendored ui-conversation patch carries minified Lexical source
+# where `o=i.anchor.key,r=i.focus.key;` is a property path, not a credential.
+[[allowlists]]
+description = "vendored ui-conversation patch property path"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''app/patches/dsh-client-ui-conversation@0\.3\.0-alpha\.1\.patch$''']
+regexes = ['''r=i\.focus\.key''']
+
 # desktop: M2 E2E test harness keyed SSE hold identifiers (`holdKey: 'm2-...'`),
 # used solely for deterministic gateway stream synchronization, not credentials.
 [[allowlists]]

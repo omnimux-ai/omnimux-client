@@ -138,6 +138,26 @@
 
 .clip-export-recipe-select {
   width: 100%;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base));
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  padding: 0 10px;
+}
+
+.clip-export-recipe-select:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: -1px;
+}
+
+.clip-export-recipe-select-content {
+  background: var(--dsw-alias-bg-base, Canvas);
+  background-color: rgb(from var(--dsw-specific-menu, var(--dsw-alias-bg-base, Canvas)) r g b / 1);
+  color: var(--dsw-alias-label-primary);
+  border: 1px solid var(--dsw-alias-border-l2);
+  font-size: 12px;
 }
 
 .clip-export-recipe-textarea {

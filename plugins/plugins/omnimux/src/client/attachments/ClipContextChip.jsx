@@ -38,6 +38,7 @@ export function ClipContextChip({ bridge, sessionId, t, onInsertMention }) {
         type="button"
         variant="ghost"
         size="xs"
+        staticScale
         className="omx-clip-context-pill"
         title={insertTitle}
         onClick={() => onInsertMention(ref, label)}
@@ -62,8 +63,9 @@ export function ClipContextChip({ bridge, sessionId, t, onInsertMention }) {
           {canPin && (
             <Button
               type="button"
-              variant="ghost"
+              variant="outline"
               size="xs"
+              staticScale
               className="omx-clip-context-pin"
               aria-pressed={pinned}
               onClick={() => bridge.togglePin(anchor)}
