@@ -985,7 +985,7 @@ describe('social analytics dashboard lifecycle', () => {
     t.mock.method(globalThis, 'fetch', async (url, init) => {
       if (url.endsWith('/analytics/sync')) {
         const body = JSON.parse(init.body)
-        syncTargets.push([init.method, body.platform, body.accountId])
+        syncTargets.push([init.method, body.platform, body.accountId, body.autoClose])
         return sync.promise
       }
       const platform = new URL(url, window.location.href).searchParams.get('platform') || 'all'
@@ -1003,7 +1003,7 @@ describe('social analytics dashboard lifecycle', () => {
     assert.equal(title(), 'youtube result 2')
     await act(async () => sync.resolve(Response.json({ syncedCount: 1, failedCount: 0 })))
     assert.equal(title(), 'youtube result 3')
-    assert.deepEqual(syncTargets, [['POST', 'all', undefined]])
+    assert.deepEqual(syncTargets, [['POST', 'all', undefined, 'pool']])
     assert.deepEqual(reads, ['all', 'youtube', 'youtube'])
   })
 
