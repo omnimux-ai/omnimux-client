@@ -2,7 +2,7 @@
  * omnimux-workflow canvas island entry — the IIFE global API.
  *
  * build-canvas.mjs bundles this file (React 19 included) into
- * lib/canvas.js with globalName `__omnimuxWorkflowCanvas`. The host React 18
+ * lib/canvas.js with globalName `__omnimuxWorkflowCanvas`. The host
  * CanvasBridge calls mountCanvas(el, props) / unmountCanvas(el).
  *
  * HARD RULE: props crossing this boundary are plain data + callbacks

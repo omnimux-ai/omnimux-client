@@ -12,7 +12,7 @@ DeepSeek Harness（DSH）的工作流无限画布插件支持节点连线、多�
 
 | 里程碑 | 能力 |
 |---|---|
-| M1 脚手架 | Host、React 18 客户端、React 19 画布和导演台四个构建产物。侧栏「项目」打开项目库页签，画布使用独立的 React 19 根节点。 |
+| M1 脚手架 | Host、客户端、画布和导演台四个构建产物。侧栏「项目」打开项目库页签，画布使用独立的 React 19 根节点。 |
 | M2 编辑器 | React Flow 画布 + MaterialNode（prompt/模型/参数配置面板）；连接校验链（类型矩阵/环检测/mutation gateway）；撤销重做/剪贴板/右键菜单；1s 防抖自动保存 + 乐观锁（409 冲突保护） |
 | M3 执行引擎 | Kahn 拓扑分层调度 + maxParallel 节流并行；暂停/恢复/取消/单步/断点；11 事件 SSE 协议（带回放缓冲）；执行记录持久化 + 重启断点恢复；节点执行徽标 + 下游边流动动画 |
 | M4 真实生成 | OmniMuxSeamClient 经 cordis seam 消费执行中枢（不 import hub、零三方依赖、不落 key）；三模式装配（omnimux/mock/auto）+ 晚绑定单向升级；按模态隔离的 seam 并发池（提交 6 / 生图 6 / 视频 4 / 音频 4 / 文本 6）与 429 有界退避；能力目录真数据；组/子集执行（上游闭包） |
@@ -165,7 +165,7 @@ hub 错误（`OmnimuxError`，带 `code`）映射为节点执行错误，格式 
 ## 架构速览
 
 ```
-┌ dsh web（宿主 React 18）────────────────────────┐
+┌ dsh web（宿主 React 19.3.1）────────────────────┐
 │ 「项目」入口 → betterSidebar 项目库页签          │
 │ 项目会话 → CanvasTab / AppTab                   │
 │ CanvasTab → CanvasBridge → DOM 容器 + 普通数据   │
@@ -188,7 +188,7 @@ hub 错误（`OmnimuxError`，带 `code`）映射为节点执行错误，格式 
 └ 磁盘 $DSH_HOME/omnimux/workflow/ + 项目目录 ─────┘
 ```
 
-Host 与 React 18 客户端共用 `src/shared/` 的纯模块。画布和导演台各自按需加载。
+Host 与客户端共用 `src/shared/` 的纯模块。客户端通过 ModuleLoader 使用桌面宿主提供的 React 19.3.1。画布和导演台按需加载，各自打包 React 并创建独立的渲染根。跨根只传递 DOM 容器、普通数据和回调。
 
 ## 命令
 
@@ -219,4 +219,4 @@ Host 与 React 18 客户端共用 `src/shared/` 的纯模块。画布和导演�
 - hub 不可达时的 auto 回退是 mock 网关（模拟生成）——`source: "static-stub"` 目录会明示；要硬保证不跑 mock，用 `OMNIMUX_WORKFLOW_GATEWAY=omnimux`
 - canvas.json 损坏（zod 校验不过）按「工作区不存在」（404）处理——文件仍在磁盘上，可手工修复后恢复
 - 宿主进程内 unmount 时在途执行的后台 loop 可能短暂续跑（监听已摘除，不会污染恢复记录）；进程重启场景无此问题
-- React DevTools 双 root（宿主 18 + island 19）为预期现象
+- 打开画布后，React DevTools 中应能分别看到宿主和画布的渲染根。

@@ -159,6 +159,10 @@ Reject missing bundles, wrong release hashes, duplicate host modules, inactive r
 
 ## 旧标准变更
 
+- `plugins/plugins/omnimux-workflow/tests/canvas-island-boundary.test.mjs` :: `host, shared and React 18 source have no imports into the React 19 canvas island`
+
+仅将用例名改为按宿主、共享模块和客户端标明边界。桌面端与画布使用相同版本的独立 React 运行时，原用例名中的版本已过期。仍要求所有受检源文件直接导入画布的数量为零，遍历范围和断言不变。
+
 原先经 ToolSet 直接执行删除操作。新版由原生注册表校验参数。改用 tools.execute 验证缺省确认和字符串确认都返回错误，建群前管理工具不可见，建群后才可用。
 
 - `plugins/plugins/omnimux-bots/src/host/groups.test.js` :: `M3 group_delete schema/busy guard, resolveRoomWorkDirs privacy/dshHome guard, optional name, add/remove_members, and HTTP contracts`
