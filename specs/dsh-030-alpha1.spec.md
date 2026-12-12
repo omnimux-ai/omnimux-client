@@ -103,6 +103,14 @@ Reject missing bundles, wrong release hashes, duplicate host modules, inactive r
 - 撤回后失败：Windows 构建错误要求 .NET Framework 不生成的 runtimeconfig 和 deps 文件。按实际发布目录重放，原逻辑的 16 项测试有 9 项失败。
 - 恢复后通过：电脑操作组件与相邻套件 28 项本地测试通过。实际 Windows 环境的打包和程序启动由同提交构建检查验证。
 
+### 灵感卡片更新后丢失收藏按钮
+
+- 输入范围：本地条目、合集成员的收藏与取消收藏，以及保存创作草稿后返回的条目。
+- 性质：修改结果和重新读取时的本地身份与合集关系一致，关系由合集表决定，派生属性不写入原始条目。
+- 属性用例：`plugins/plugins/omnimux-inspiration/src/http-entry.test.js`
+- 撤回后失败：两个 HTTP 用例分别缺失 is_local 与 collection_id。桌面在同一合集内点击星标后，接口成功但该卡的收藏按钮消失，重启后已收藏。
+- 恢复后通过：固定的两条用例与含它们的 1,065 项离线服务端回归通过，核对了修改、详情、列表和底层存储。
+
 ## 旧标准变更
 
 原先经 ToolSet 直接执行删除操作。新版由原生注册表校验参数。改用 tools.execute 验证缺省确认和字符串确认都返回错误，建群前管理工具不可见，建群后才可用。

@@ -10,7 +10,7 @@
       "version": "0.1.9",
       "path": "plugins/plugins/omnimux",
       "spec": "link:../../plugins/plugins/omnimux",
-      "contentHash": "sha256:afe56b6705d0ef3d6b5510b13e211314ab513b33a6df645868b48e858a0ecfad"
+      "contentHash": "sha256:ace96fb30efda71b8ec528bf401dd0f25e39d38e269d2277e343d6f3606f51ea"
     },
     {
       "name": "omnimux-analytics",
@@ -45,7 +45,7 @@
       "version": "0.1.3",
       "path": "plugins/plugins/omnimux-inspiration",
       "spec": "link:../../plugins/plugins/omnimux-inspiration",
-      "contentHash": "sha256:1d5ca0aac69758b1820fdaa9c2e841338983ba8a6088ffe12dfaec8d442487be"
+      "contentHash": "sha256:e414c8116c97c7e6a00a9f08c826c213a7d3f9dc6e23db2199d1e71a5f882bc9"
     },
     {
       "name": "omnimux-market",
@@ -73,7 +73,7 @@
       "version": "0.1.0",
       "path": "plugins/plugins/omnimux-viewer",
       "spec": "link:../../plugins/plugins/omnimux-viewer",
-      "contentHash": "sha256:2789c54b9555e40aaa5b0ec65d70368fca78db4db3ffdb18561db1a2401ae9fb"
+      "contentHash": "sha256:1cdc3d4ca661c4a90e3f8af5f0b37d858bf2892c2144fea7abf8fcb332b80325"
     },
     {
       "name": "omnimux-workflow",
