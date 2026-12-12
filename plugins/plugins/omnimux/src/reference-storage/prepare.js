@@ -105,5 +105,6 @@ export async function prepareReferencePayload(payload, options) {
   }
   if (typeof result.audio_url === 'string') result.audio_url = await prepare(result.audio_url, 'audio')
   if (typeof result.prompt_simple === 'string') result.prompt_simple = await prepare(result.prompt_simple, 'audio')
+  if (typeof result.reference_audio === 'string') result.reference_audio = await prepare(result.reference_audio, 'audio')
   return result
 }
