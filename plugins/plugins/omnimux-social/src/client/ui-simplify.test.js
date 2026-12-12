@@ -945,8 +945,9 @@ describe('social analytics dashboard lifecycle', () => {
     const accounts = [{ id: 'one', platform: 'youtube', status: 'active' }]
     const snapshots = [{ accountId: 'one', platform: 'youtube', date: '2026-12-01', followerCount }]
     if (otherAccount) {
-      accounts.push({ id: 'two', platform: 'youtube', status: otherAccount.status, followerCount: 31 })
-      snapshots.push({ accountId: 'two', platform: 'youtube', date: otherAccount.date, followerCount: 31 })
+      accounts[0].followerCount = otherAccount.cached
+      accounts.push({ id: 'two', platform: 'youtube', status: otherAccount.status, followerCount: 42 })
+      snapshots.push({ accountId: 'two', platform: 'youtube', date: otherAccount.date, followerCount: 42 })
     }
     t.mock.method(globalThis, 'fetch', async (url) => {
       const query = Object.fromEntries(new URL(url, window.location.href).searchParams)
@@ -977,6 +978,9 @@ describe('social analytics dashboard lifecycle', () => {
     checkFilteredSnapshot(t, null, { status: 'active', date: '2026-09-01' }))
   it('filters one day of snapshots without exposing an empty row for archived data', (t) =>
     checkFilteredSnapshot(t, null, { status: 'archived', date: '2026-12-01' }))
+
+  it('filters one day of snapshots when archived samples and active cached counts coexist', (t) =>
+    checkFilteredSnapshot(t, null, { status: 'archived', date: '2026-12-01', cached: 31 }))
 
   it('refreshes the currently selected platform when an earlier sync completes', async (t) => {
     const sync = Promise.withResolvers()

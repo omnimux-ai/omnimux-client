@@ -173,9 +173,13 @@ export function AnalyticsTab({
   const isEmptyView = emptyState?.code === 'no_accounts' || emptyState?.code === 'no_data'
   const hasSearch = debouncedSearch.trim() !== ''
   const hasNarrowingFilter = platform !== 'all' || accountId !== 'all' || hasSearch
-  // A platform total can come from cache, and a series can outlive an archived account.
+  // Series include archived accounts, while totals can come from an active account's cache.
+  const snapshotAccounts = (accounts || []).filter((account) =>
+    accountId === 'all' ? account.platform === platform : account.id === accountId,
+  )
   const hasFirstSnapshot = !hasSearch && dashboard?.followerEvolution?.daysCount === 1
     && dashboard.followerEvolution.series?.length > 0
+    && snapshotAccounts.length > 0 && snapshotAccounts.every((account) => account.status !== 'archived')
     && dashboard.platformBreakdown?.some((row) => row.followersCount != null)
   const isFilteredEmpty = Boolean(
     dashboard
