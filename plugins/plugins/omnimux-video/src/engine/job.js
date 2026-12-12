@@ -10,7 +10,7 @@ import {
   materializeInput,
   resolveInputPath,
 } from './remote-media.js'
-import { CAPABILITIES, SLUGS } from './video.js'
+import { CAPABILITIES, SLUGS } from './capabilities/registry.js'
 
 export {
   MAX_REMOTE_MEDIA_BYTES,

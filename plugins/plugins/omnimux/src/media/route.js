@@ -4,15 +4,17 @@ import { resolveCurrentSnapshot } from '../catalog/cloud/current.js'
 import { resolveSnapshotDefaultModel } from '../catalog/default-model.js'
 import { getRuntimeContractIndex } from '../catalog/runtime-index.js'
 import { findSnapshotModel } from '../catalog/cloud/view.js'
-import { effectiveVideoRequestedGroup } from '../catalog/serving/channel-groups.js'
 import {
-  gatewayCandidates,
+  effectiveVideoRequestedGroup,
   getModelChannelGroups,
-  PRODUCT_ID_ALIASES,
   parseModelAndGroup,
   resolveChannelCandidates,
   resolveChannelPlan,
   ROUTING_STRATEGIES,
+} from '../catalog/serving/channel-groups.js'
+import {
+  gatewayCandidates,
+  PRODUCT_ID_ALIASES,
   toProductId,
 } from '../catalog/serving/id-universe.js'
 

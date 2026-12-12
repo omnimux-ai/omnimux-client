@@ -1,13 +1,5 @@
 import manifest from '../contract/auto-serving-manifest.json' with { type: 'json' }
 import dispositions from '../contract/dispositions.json' with { type: 'json' }
-export {
-  getModelChannelGroups,
-  MODEL_CHANNEL_GROUPS,
-  parseModelAndGroup,
-  resolveChannelCandidates,
-  resolveChannelPlan,
-  ROUTING_STRATEGIES,
-} from './channel-groups.js'
 
 /** Documented aliases only; gateway IDs are case-sensitive. */
 export const PRODUCT_ID_ALIASES = Object.freeze({

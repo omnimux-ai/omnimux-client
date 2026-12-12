@@ -104,6 +104,7 @@ jobs:
           node --check scripts/lib/silent-catch-delta.mjs
           node --check scripts/verify-fix-regression-test.mjs
           node --check scripts/analyze-lessons-signals.mjs
+          node --check scripts/verify-no-cycles.mjs
           node scripts/verify-plugin-agent-tools.mjs
 
       # 三分栏收起布局契约门禁：列宽胜负取决于 CSS 层叠（重要性→特异性→顺序），
@@ -137,6 +138,8 @@ jobs:
           node --test scripts/release-check.test.mjs
           node scripts/verify-license-consistency.mjs
           node --test scripts/verify-license-consistency.test.mjs
+          node scripts/verify-no-cycles.mjs
+          node --test scripts/verify-no-cycles.test.mjs
 
       - name: Documentation drift and review gates
         run: |

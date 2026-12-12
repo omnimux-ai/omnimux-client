@@ -5,7 +5,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createGenerationMapping } from './generation-mapping.js'
 import { parseMediaConfig, resolveMediaRoute } from './route.js'
-import { getModelChannelGroups, MODEL_CHANNEL_GROUPS } from '../catalog/serving/id-universe.js'
+import { getModelChannelGroups, MODEL_CHANNEL_GROUPS } from '../catalog/serving/channel-groups.js'
 import { createGenerationProducts } from '../catalog/generation-products.js'
 
 const candidate = (id = 'gpt-image-2.5', groupId = 'standard', type = 'image') => {

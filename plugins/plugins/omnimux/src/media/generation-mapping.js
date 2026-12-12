@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { canonicalStringify } from '../catalog/contract/load.js'
-import { getModelChannelGroups } from '../catalog/serving/id-universe.js'
+import { getModelChannelGroups } from '../catalog/serving/channel-groups.js'
 import { PROTOCOLS, resolveMediaRoute } from './route.js'
 
 const SOURCE_PATHS = [

@@ -22,6 +22,8 @@
 // See docs/desktop-patches.md for ownership and removal conditions.
 
 import { openCollapsedNewMenuAt } from './sidebar-coordinator.js'
+import { safeDom, triggerClick } from './dom-click.js'
+export { triggerClick } from './dom-click.js'
 import {
   CONVERSATION_MIN_CHAT_PX,
   CONVERSATION_RATIO_DEFAULT,
@@ -38,33 +40,6 @@ import {
   readChatRatio,
   schedulePersistChatRatio,
 } from './workbench/workspace-layout-store.js'
-
-/**
- * DOM best-effort boundary for this module.
- *
- * Every call site here is chrome probing/injection/removal/listener teardown: a
- * hostile or mid-teardown host can make any single DOM read/write throw, and the
- * caller already owns the degraded result (next probe stage, safe default, or
- * "continue the remaining cleanup"). Letting one throw escape would abort the
- * rest of the cleanup/geometry pass and leave the injected chrome half-applied.
- *
- * Scope is deliberately local: DOM probing, injection, removal and
- * listener/observer teardown only. Auth, credential, network and product write
- * paths must keep their real errors visible — never route those through here.
- *
- * @template T
- * @param {() => T} fn best-effort DOM operation
- * @param {T} [fallback] value the caller already used after the old `catch`
- * @returns {T}
- */
-function safeDom(fn, fallback) {
-  try {
-    return fn()
-  } catch {
-    // 只吞 DOM best-effort 的失败：返回调用方原有的降级值，让后续探测/清理继续。
-    return fallback
-  }
-}
 
 export const SIDEBAR_TOGGLE_TOPBAR_ATTR = 'data-omnimux-sidebar-toggle-topbar'
 export const SIDEBAR_TOGGLE_TOPBAR_HTML_ATTR = 'data-omnimux-sidebar-toggle-topbar'
@@ -102,37 +77,6 @@ export function readNavRailWidthPx(doc) {
   }
   const parsed = Number.parseFloat(root.style?.getPropertyValue?.('--omnimux-nav-rail-width') || '')
   return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : NAV_RAIL_WIDTH_FALLBACK_PX
-}
-
-/**
- * Trigger click robustly penetrating React 17/18 synthetic event props.
- * @param {HTMLElement | null | undefined} el
- */
-export function triggerClick(el) {
-  if (!el) return
-  // 三段式降级：React synthetic props → dispatchEvent → click。任何一段抛错只代表
-  // 「该段在这个宿主上不可用」，必须继续尝试下一段（safeDom 只保证异常不外溢）。
-  const viaReactProps = safeDom(() => {
-    const propKey = Object.keys(el).find(k => k.startsWith('__reactProps$') || k.startsWith('__reactEventHandlers$'))
-    if (!propKey || typeof el[propKey]?.onClick !== 'function') return false
-    el[propKey].onClick({
-      preventDefault: () => {},
-      stopPropagation: () => {},
-      nativeEvent: new MouseEvent('click', { bubbles: true, cancelable: true, view: window }),
-      target: el,
-      currentTarget: el,
-    })
-    return true
-  }, false)
-  if (viaReactProps) return
-  if (safeDom(() => {
-    el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }))
-    return true
-  }, false)) return
-  safeDom(() => {
-    el.click()
-    return true
-  })
 }
 
 const TOGGLE_ARIA_LABELS = Object.freeze([

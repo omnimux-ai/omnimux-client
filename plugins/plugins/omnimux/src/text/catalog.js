@@ -5,7 +5,7 @@ import {
   parseModelAndGroup,
   resolveChannelPlan,
   ROUTING_STRATEGIES,
-} from '../catalog/serving/id-universe.js'
+} from '../catalog/serving/channel-groups.js'
 import { normalizeTextReferences } from './references.js'
 
 /**

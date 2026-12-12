@@ -3,15 +3,14 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { assertProjectWriteSafe, resolveProjectPaths, resolveProjectRelPath } from '../../projects/paths.ts';
 import { verifyDirectorModel } from './modelManifest.ts';
+import { DirectorHostError } from './directorErrors.ts';
 import { DIRECTOR_DOCUMENT_LIMIT, directorDocumentSchema, directorSceneSchema, type DirectorDocument } from '../../shared/directorSchema.ts';
+
+export { DirectorHostError } from './directorErrors.ts';
 
 interface DirectorWorkspaceStore {
   get: (workspaceId: string) => { nodes: Array<{ id: string; type?: string }> };
   resolveProjectRoot: (workspaceId: string) => { path: string } | null;
-}
-export class DirectorHostError extends Error {
-  readonly code: string;
-  constructor(code: string) { super(code); this.name = 'DirectorHostError'; this.code = code; }
 }
 const validId = (id: string) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/.test(id);
 function assertContained(path: string, root: string): void {
