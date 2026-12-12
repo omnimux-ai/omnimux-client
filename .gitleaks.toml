@@ -6,54 +6,6 @@
 [extend]
 useDefault = true
 
-# Content-addressed thumbnail file names ("<16 hex>.webp"), not keys.
-[[allowlists]]
-description = "influencer motion catalog thumbnail hashes"
-targetRules = ["generic-api-key"]
-paths = ['''web/src/features/influencer/data/motion-explore\.json$''']
-
-# CLI skill examples run curl through `omnimux tokens exec`, which substitutes
-# the `__OMNIMUX_*__` placeholder at run time; no token is written in the doc.
-[[allowlists]]
-description = "CLI skill curl examples with the omnimux tokens exec placeholder"
-targetRules = ["curl-auth-header"]
-paths = ['''cli/skill/[^/]+/OMNIMUX\.md$''']
-regexes = ['''__OMNIMUX_[A-Z_]+__''']
-
-# Test fixtures seed obviously fake keys ("abcd1234...", "test_xi_api_...").
-[[allowlists]]
-description = "test fixtures with fake keys"
-targetRules = ["generic-api-key"]
-paths = [
-  '''controller/token_test\.go$''',
-  '''relay/channel/elevenlabs/adaptor_test\.go$''',
-  '''relay/helper/reasoning_suffix_test\.go$''',
-  '''web/scripts/lib/__tests__/inspiration-skillry\.test\.mjs$''',
-]
-
-# Identifiers that look like keys to the entropy rule: model ids, catalog
-# section keys, the auth-scheme version header and a jimeng request-key name.
-[[allowlists]]
-description = "model ids, section keys and protocol constants"
-targetRules = ["generic-api-key"]
-paths = [
-  '''web/src/features/inspiration-community/components/prompt-preview-modal\.tsx$''',
-  '''web/scripts/lib/inspiration-sources\.mjs$''',
-  '''middleware/auth\.go$''',
-  '''plugins/tasks/jimeng/plugin\.js$''',
-]
-
-# Code that parses or masks key formats rather than holding a key.
-[[allowlists]]
-description = "PEM header literal in the Vertex service-account parser"
-targetRules = ["private-key"]
-paths = ['''relay/channel/vertex/service_account\.go$''']
-
-[[allowlists]]
-description = "example in the key-masking comment"
-targetRules = ["gcp-api-key", "generic-api-key"]
-paths = ['''relaykit/relayconvert/kitutil/mask\.go$''']
-
 # desktop: public Star History chart URLs in the upstream README.
 [[allowlists]]
 description = "Star History chart query string in desktop READMEs"
@@ -78,17 +30,6 @@ paths = [
 description = "Chrome DevTools public CrUX key inside the vendored DeepSeek inspector"
 targetRules = ["gcp-api-key", "generic-api-key"]
 paths = ['''/vendor/dsh-runtime/.*deepseek-ai-dsh-experimental-inspector-.*\.tgz!/package/lib/devtools/chunks/common-[A-Za-z0-9_-]+\.js$''']
-
-# Public API docs use literal placeholder credentials in curl examples
-# (`sk-your-key`, `sk-your-token`); no real token is written there.
-[[allowlists]]
-description = "placeholder credentials in the public API documentation"
-targetRules = ["curl-auth-header"]
-paths = [
-  '''docs/api/file-storage-api-zh\.md$''',
-  '''docs/api/inspiration-publish-api-zh\.md$''',
-]
-regexes = ['''sk-your(-key|-token)''']
 
 # The public upstream harness is a submodule; its own archived notes are not this
 # repository's content to police, and they carry example values only.
@@ -139,14 +80,6 @@ description = "desktop surplus-session cookie fixtures"
 targetRules = ["generic-api-key"]
 paths = ['''app/dsh-desktop-next/tests/browser-sessions\.spec\.ts$''']
 regexes = ['''dsh-auth-(json|null)=v1\.(bm90LWpzb24|bnVsbA)\.signature''']
-
-# desktop: the vendored ui-conversation patch carries minified source where
-# `i.focus.key` is a property path, not a credential.
-[[allowlists]]
-description = "vendored ui-conversation patch property path"
-targetRules = ["generic-api-key"]
-paths = ['''app/patches/dsh-client-ui-conversation@0\.2\.3-alpha\.2\.patch$''']
-regexes = ['''r=i\.focus\.key''']
 
 # desktop: M2 E2E test harness keyed SSE hold identifiers (`holdKey: 'm2-...'`),
 # used solely for deterministic gateway stream synchronization, not credentials.

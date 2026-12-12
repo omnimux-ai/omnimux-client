@@ -6,7 +6,6 @@ import { useClipT } from '../i18n/index.js'
 export function ClipExportRecipeButton({
   disabled,
   compact = false,
-  style,
   onOpen,
 }: {
   disabled?: boolean
@@ -23,7 +22,6 @@ export function ClipExportRecipeButton({
       type="button"
       variant="secondary"
       className={compact ? 'omnimux-clip-export-recipe omnimux-clip-export-recipe-compact' : 'omnimux-clip-export-recipe'}
-      style={{ WebkitAppRegion: 'no-drag', ...style }}
       aria-label={label}
       title={title}
       disabled={disabled}

@@ -8,8 +8,6 @@
  * 用法（yarn 包装见 package.json omnimux:*）：
  *   node scripts/omnimux.mjs sync [插件...]
  *   node scripts/omnimux.mjs sync --skip-build omnimux-assets
- *   node scripts/omnimux.mjs dev start <name> <plugin>
- *   node scripts/omnimux.mjs dev stop|ls|rm|watch|unwatch ...
  *   node scripts/omnimux.mjs doctor
  *   node scripts/omnimux.mjs restart
  *   node scripts/omnimux.mjs profile rebuild --target dev --app /absolute/frozen/OmniMux.app
@@ -126,8 +124,6 @@ function printHelp() {
   sync [插件...] [--prod] [--skip-build]
                                   build + 物化进 profile（默认进 ~/.omnimux-dev 开发版，--prod 进生产）
   restart [prod|dev]              手动重启 /Applications/OmniMux.app 或 OmniMux Dev
-  dev <start|stop|ls|rm|watch|unwatch> ...
-                                  L2 预发布环境（含统一 watch）
   doctor                          三层环境合规自检
   profile rebuild --target dev --app <frozen-candidate.app>
                                   从冻结候选 App 全量重建 Dev Profile 依赖图
@@ -174,9 +170,12 @@ switch (cmd) {
     requireProduct()
     process.stdout.write(`product: ${productRoot}\nplugins: ${pluginsRoot}\nfork:    ${forkRoot}\n`)
     break
-  case 'dev-reset':
-    runBash('scripts/omnimux-dev-reset.sh', rest)
+  case 'dev-reset': {
+    const script = join(forkRoot, 'scripts/omnimux-dev-reset.sh')
+    const result = spawnSync('bash', [script, ...rest], { cwd: forkRoot, env: process.env, stdio: 'inherit' })
+    process.exit(result.status === null ? 1 : result.status)
     break
+  }
   default:
     die(`未知命令: ${cmd}\n\n跑 yarn omnimux:help 看用法`)
 }

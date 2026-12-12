@@ -13,6 +13,7 @@
     "bundle:lock:check": "node scripts/bundle-lock.mjs --check",
     "dsh-version": "node scripts/dsh-version.mjs",
     "dsh-version:check": "node scripts/dsh-version.mjs --check",
+    "audit:desktop-patches": "node scripts/desktop-patch-audit.mjs",
     "plugins:build": "pnpm --dir plugins run build:all",
     "plugins:verify": "node scripts/verify-plugin-builds.mjs",
     "plugins:prepare": "node scripts/prepare-local-plugins.mjs"

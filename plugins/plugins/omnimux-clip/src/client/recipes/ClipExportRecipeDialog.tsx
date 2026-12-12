@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Button, IconButton } from 'dsh-ui-kit'
+import { Button, DropdownSelect, IconButton } from 'dsh-ui-kit'
 import { X } from 'lucide-react'
 import {
   Dialog,
@@ -354,16 +354,14 @@ export function ClipExportRecipeDialog({
               {mode === 'update' && existingRecipes.length > 0 && (
                 <div className="clip-export-recipe-field">
                   <Label htmlFor="export-recipe-target" className="clip-export-recipe-label">{t('Target recipe')}</Label>
-                  <select
+                  <DropdownSelect
                     id="export-recipe-target"
                     value={selectedAssetId}
-                    onChange={(e) => setSelectedAssetId(e.target.value)}
+                    options={existingRecipes.map((item) => ({ value: item.assetId, label: item.name }))}
+                    onChange={(next) => setSelectedAssetId(next)}
+                    aria-label={t('Target recipe')}
                     className="clip-export-recipe-select"
-                  >
-                    {existingRecipes.map((item) => (
-                      <option key={item.assetId} value={item.assetId}>{item.name}</option>
-                    ))}
-                  </select>
+                  />
                 </div>
               )}
 

@@ -39,6 +39,12 @@ test('omnimux.mjs path defaults to the in-repo plugins workspace', () => {
   assert.match(result.stdout, new RegExp(`^plugins: ${escapeRegExp(repoRoot)}/plugins/plugins$`, 'mu'))
 })
 
+test('omnimux.mjs dev-reset resolves app/scripts/omnimux-dev-reset.sh without touching plugins/', () => {
+  const result = run('omnimux.mjs', ['dev-reset', '--help'])
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /yarn omnimux:dev-reset/u)
+})
+
 test('build-plugin-index.mjs prefers the in-repo plugins workspace', () => {
   const dir = mkdtempSync(join(tmpdir(), 'omnimux-index-'))
   const out = join(dir, 'dsh-index.json')
