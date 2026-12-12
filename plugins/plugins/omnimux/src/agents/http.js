@@ -497,7 +497,7 @@ export function registerAgentRoutes(webServer, deps = {}) {
             const removed = await deactivateSubscriptionRoute({ settings, configEditor, credentials, agentId: agent.id, deleteCredential: false })
             return removed.ok && removed.routeRemoved
           }
-          if (JSON.stringify(profile?.models) === JSON.stringify(models)) return false
+          if (isDeepStrictEqual(profile?.models, models)) return false
           const updated = await activateSubscriptionRoute({ settings, configEditor, credentials, llm, agentId: agent.id, cliModels: models })
           return updated.ok
         })

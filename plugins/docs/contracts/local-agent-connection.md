@@ -46,10 +46,10 @@ Cursor Agent、Antigravity CLI 和 Grok Build 的登录由厂商 CLI 完成。ma
 
 探测检查厂商程序的身份。只有别名指向已识别的 Grok 可执行文件时才接受 `agent`，并沿用 `GROK_HOME`。手动登录命令也使用已验证的绝对路径和启动配置。厂商 CLI 保管授权，`subscription.usesLocalCli` 表示该品牌具备本机聊天适配器，`routeConfigured` 表示已启用线路。普通设置扫描重新核验新品牌的授权，未获授权时隐藏模型。基于 ACP 会话核验授权的目录结果在后台最多复用五秒。
 
-接入同类 CLI 时，在品牌能力表声明可执行文件、授权和 ACP 参数，复用 Host 的文本适配器。模型目录由当前 CLI 会话报告，同一次枚举复用已读取的模型记录。接入时由主聊天共用的 DSH 模型服务查询并解析目标线路。用户明确选择的模型仍可用时，同线路其他模型的变更不阻塞接入。接入结果就绪后，工具目录在后台刷新。
+接入同类 CLI 时，在品牌能力表声明可执行文件、授权和 ACP 参数，复用 Host 的文本适配器。订阅类与本机 CLI 模型目录同步时保留标准化后的 `reasoningEfforts`（过滤超出 DSH 枚举的等级如 Codex `ultra`，并将 `none` 映射为 `off`）、`contextWindow` 与 `input` 模态，并在状态刷新接口对模型数组执行深比对，确保已有旧档案升级出推理等级。ACP 模型目录由当前 CLI 会话报告，优先按 `_meta.reasoningEfforts`（升序规范化）、`<id>-<effort>` 变体归并（不误挂未暴露推理选项的编排模型）与通用 `thought_level` / `reasoning_effort` 选项组装每模型独立 `reasoning`，同一次枚举复用完整模型记录。ACP 发送提示词前在会话应用安全模式后依次切换 `model` 并设置推理等级（任一步均核验 `safeModes` 未被回退），不支持请求值时于发送前返回 `UNSUPPORTED_REASONING_EFFORT`。接入时由主聊天共用的 DSH 模型服务查询并解析目标线路。用户明确选择的模型仍可用时，同线路其他模型的变更不阻塞接入。接入结果就绪后，工具目录在后台刷新。
 
 默认模型的版本核验与写入共用 DSH 配置编辑器的写锁。接入等待期间的主聊天选模事件或默认配置变更会使旧提交返回 409。对当前会话重复选择同一个模型沿用 DSH 的幂等行为。连接时确认已是默认的模型也进入写锁，保留原配置。浏览器授权记录发起时的设置版本。实际发送前开启新会话核对模型。
 
 首次引导中已下架的显式模型保留为不可选状态，提交后提示重选。普通文字工具设置在所选模型移出目录后显示 CLI 默认选项，用户可保存。断开线路只移除主聊天的模型。旧档案的 Qwen 连接继续有效。 [品牌能力](../../plugins/omnimux/src/agents/cli-registry.js) [ACP 适配器](../../plugins/omnimux/src/agents/acp-cli.js)
 
-从仓库根运行 `corepack pnpm --filter omnimux test` 验证启动、授权和连接状态。 [启动回归验收](../../../specs/fix-cli-launch-composer-readiness.spec.md#验收) [品牌接入验收](../../../specs/local-cli-brand-parity.spec.md#验收)
+从仓库根运行 `corepack pnpm --filter omnimux test` 验证启动、授权和连接状态。 [启动回归验收](../../../specs/fix-cli-launch-composer-readiness.spec.md#验收) [品牌接入验收](../../../specs/local-cli-brand-parity.spec.md#验收) [推理等级回归验收](../../../specs/fix-cli-reasoning-efforts.spec.md#验收标准)
