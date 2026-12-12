@@ -11,7 +11,7 @@ import { getFeaturedAppsList } from './creative-templates-client.js';
 import {
   SHARED_PRIMARY_TABS,
   SHARED_SUB_CATEGORIES,
-} from '../../shared/asset-hub-tabs/shared-tabs-catalog.js';
+} from '@omnimux/client-shared/asset-hub-tabs/catalog';
 
 /**
  * featured-only 路径的轻量列表（只含 7 大精选应用，不含全量模板）。

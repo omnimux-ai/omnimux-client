@@ -23,7 +23,7 @@ async function loadExploreModule() {
 
 async function loadAttachmentStore() {
   const output = await build({
-    entryPoints: [new URL('../../../../omnimux/src/client/attachments/store.ts', import.meta.url).pathname],
+    entryPoints: [new URL('../../../../../packages/client-shared/src/attachments-store.js', import.meta.url).pathname],
     bundle: true,
     write: false,
     format: 'cjs',

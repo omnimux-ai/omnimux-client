@@ -1,5 +1,5 @@
 import React from 'react'
-import { getSubCategoriesForTab } from './shared-tabs-catalog.js'
+import { getSubCategoriesForTab } from './catalog.js'
 
 /**
  * 共享二级分类选项卡组件（SharedSubTabs）

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
-import { focusEditorElement } from './focusEditorElement.ts';
+import { focusEditorElement } from '@omnimux/client-shared/focus-editor';
 
 function fixture(t: { after: (fn: () => void) => void }) {
   const dom = new JSDOM('<div data-composer-card id="a"><div contenteditable="true" tabindex="0" id="editor-a"></div></div><div data-composer-card id="b"><span id="anchor" hidden></span><div contenteditable="true" tabindex="0" id="editor-b"></div></div><div data-composer-card id="empty"></div>');

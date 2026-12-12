@@ -2,6 +2,9 @@
  * 产品选择器逻辑模型
  * 遵循系统产品形态标准：分类严格限定为实体商品 (physical) 与数字产品 (digital)。
  */
+import { resolveThumbnails } from '@omnimux/client-shared/picker-cards/product-thumbnails';
+
+export { resolveThumbnails };
 
 export const PRODUCT_CATEGORIES = Object.freeze([
   { id: 'all', key: 'productPicker.cat.all', defaultLabel: '全部', icon: 'grid' },
@@ -170,44 +173,4 @@ export function createSafeT(customT) {
  * @param {any} product
  * @returns {string[]}
  */
-export function resolveThumbnails(product) {
-  if (!product) return [];
-  const list = [];
-  const add = (url) => {
-    if (url && typeof url === 'string' && !list.includes(url)) {
-      list.push(url);
-    }
-  };
-
-  const resolveItem = (item) => {
-    if (!item) return;
-    if (typeof item === 'string') {
-      add(item);
-      return;
-    }
-    if (typeof item === 'object') {
-      if (item.kind && item.kind !== 'image') return;
-      if (item.id && product.id) {
-        add(`/omnimux/products/${encodeURIComponent(product.id)}?preview=${encodeURIComponent(item.id)}`);
-      } else if (item.url) {
-        add(item.url);
-      } else if (item.src) {
-        add(item.src);
-      } else if (item.preview) {
-        add(item.preview);
-      }
-    }
-  };
-
-  if (Array.isArray(product.media)) {
-    product.media.forEach(resolveItem);
-  }
-  if (Array.isArray(product.thumbnails)) {
-    product.thumbnails.forEach(resolveItem);
-  }
-  if (Array.isArray(product.images)) {
-    product.images.forEach(resolveItem);
-  }
-
-  return list;
-}
+// resolveThumbnails 由 @omnimux/client-shared/picker-cards/product-thumbnails 统一导出

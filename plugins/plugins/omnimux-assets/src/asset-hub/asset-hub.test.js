@@ -13,7 +13,7 @@ import {
   SECONDARY_FILTER_WHITELIST,
   ASSET_HUB_I18N_SPEC,
   createAssetHubNavStore,
-} from '../../../omnimux/src/client/workbench/asset-hub-store.js'
+} from '@omnimux/client-shared/asset-hub-store'
 import {
   normalizeAssetItem,
   normalizeInspirationItem,
@@ -27,12 +27,15 @@ import {
   FILTER_PILL_ENUM_MAP,
   loadAssetHubData,
 } from '../../../omnimux/src/client/workbench/asset-hub-data.js'
-import { SHARED_SUB_CATEGORIES } from '../../../omnimux/src/client/shared/asset-hub-tabs/shared-tabs-catalog.js'
-import { createAttachmentStore } from '../../../omnimux/src/client/attachments/store.ts'
+import { SHARED_SUB_CATEGORIES } from '@omnimux/client-shared/asset-hub-tabs/catalog'
+import { createAttachmentStore } from '@omnimux/client-shared/attachments-store'
 import { createComposerAddController } from '../../../omnimux/src/client/composer-add/controller.js'
 import { installComposerAddCapture } from '../../../omnimux/src/client/composer-add/install.js'
-import { promptForCard } from '../../../omnimux/src/client/composer-add/library-stage-model.js'
+import { promptForCard } from '@omnimux/client-shared/library-prompt'
 import { zh } from '../client/locales.js'
+
+const zhLookup = new Map(Object.entries(zh))
+const translateZh = (key) => zhLookup.get(key) || key
 
 describe('Asset Hub (三栏状态右侧素材工作台) 前端架构与规格测试', () => {
   it('T01: 三栏几何契约升级与中栏 380px 保宽锁定', () => {
@@ -95,7 +98,7 @@ describe('Asset Hub (三栏状态右侧素材工作台) 前端架构与规格测
 
     // 二级标签白名单首项必须严格为「全部」
     for (const tab of PRIMARY_TABS) {
-      const pills = SECONDARY_FILTER_WHITELIST[tab]
+      const pills = new Map(Object.entries(SECONDARY_FILTER_WHITELIST)).get(tab)
       assert.ok(pills.length > 0)
       assert.equal(pills[0], '全部')
     }
@@ -240,7 +243,7 @@ describe('Asset Hub (三栏状态右侧素材工作台) 前端架构与规格测
 
     const controller = createComposerAddController({
       store,
-      t: (key) => zh[key] || key,
+      t: translateZh,
       getCurrentSessionId: () => 'sess_active',
       subscribeCurrentSession: () => () => {},
       renderLibrary: () => {},
@@ -647,7 +650,7 @@ describe('Asset Hub (三栏状态右侧素材工作台) 前端架构与规格测
     }
     const controller = createComposerAddController({
       store: createAttachmentStore(),
-      t: (key) => zh[key] || key,
+      t: translateZh,
       getCurrentSessionId: () => 'sess_t09',
       subscribeCurrentSession: () => () => {},
       renderLibrary: () => {},
@@ -675,7 +678,7 @@ describe('Asset Hub (三栏状态右侧素材工作台) 前端架构与规格测
     let stageProps = null
     const controller = createComposerAddController({
       store,
-      t: (key) => zh[key] || key,
+      t: translateZh,
       getCurrentSessionId: () => 'sess_t10',
       subscribeCurrentSession: () => () => {},
       renderLibrary: (p) => { stageProps = p },

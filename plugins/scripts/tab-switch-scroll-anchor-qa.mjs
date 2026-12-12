@@ -112,7 +112,7 @@ async function bundle({ mutate }) {
         import { SessionGuide } from '${resolve(ROOT, 'plugins/omnimux-inspiration/src/explore/SessionGuide.jsx')}'
         import { createGuideStore } from '${resolve(ROOT, 'plugins/omnimux/src/client/session-guide/state.js')}'
         import { guideZh } from '${resolve(ROOT, 'plugins/omnimux/src/client/session-guide/catalog.js')}'
-        import { getGlobalAttachmentStore } from '${resolve(ROOT, 'plugins/omnimux/src/client/attachments/store.ts')}'
+        import { getGlobalAttachmentStore } from '${resolve(ROOT, 'packages/client-shared/src/attachments-store.js')}'
         import { installGuideStyles } from '${resolve(ROOT, 'plugins/omnimux/src/client/session-guide/styles.js')}'
         window.__qa = { React, createRoot, SessionGuide, createGuideStore, guideZh, getGlobalAttachmentStore, installGuideStyles }
       `,

@@ -1,3 +1,4 @@
+import { normalizeAttachmentPreviewUrl } from '@omnimux/client-shared/attachments-store';
 import type { ConversationAttachment } from './types.ts';
 
 export const IMAGE_EXTENSIONS = new Set([
@@ -145,33 +146,8 @@ function collectUrlExtensions(url: string): { extensions: string[]; pathname: st
   return { extensions, pathname: pathPart.toLowerCase(), which };
 }
 
-/**
- * 清洗并归一化附件预览 URL：
- * - 剔除空值、控制字符、`[object Object]` 与不安全协议（`javascript:` / `vbscript:` / 非 `data:image/`）
- * - 将工作流历史遗留的无前缀 `/api/local-file?` 规范化为 `/omnimux-workflow/api/local-file?`
- */
-export function normalizeAttachmentPreviewUrl(raw: unknown): string {
-  if (typeof raw !== 'string') return '';
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.includes('[object Object]') || /[\u0000-\u001f\u007f]/.test(trimmed)) {
-    return '';
-  }
-  const lower = trimmed.toLowerCase();
-  if (lower.startsWith('javascript:') || lower.startsWith('vbscript:')) {
-    return '';
-  }
-  if (lower.startsWith('data:') && !lower.startsWith('data:image/')) {
-    return '';
-  }
-  if (trimmed === '/api/local-file' || trimmed.startsWith('/api/local-file?')) {
-    return `/omnimux-workflow${trimmed}`;
-  }
-  const hostLocalMatch = /^(https?:\/\/[^/]+)\/api\/local-file(\?.*)?$/i.exec(trimmed);
-  if (hostLocalMatch) {
-    return `${hostLocalMatch[1]}/omnimux-workflow/api/local-file${hostLocalMatch[2] || ''}`;
-  }
-  return trimmed;
-}
+/** 规范化与清洗附件预览 URL（单一真源位于 @omnimux/client-shared/attachments-store）。 */
+export { normalizeAttachmentPreviewUrl };
 
 /**
  * 为视频 URL 追加 `#t=0.001` 锚点，避免 Chromium 下 `<video preload="metadata">` 停在第 0 秒黑屏。

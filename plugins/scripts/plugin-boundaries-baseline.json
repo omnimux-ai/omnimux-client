@@ -3,54 +3,28 @@
   "description": "Ratchet allowlist for pre-existing cross-plugin private imports (../omnimux/(src|lib)/ and re-exported cross-plugin private paths). Only removals are permitted; any new file or specifier fails verify-plugin-boundaries.",
   "entries": {
     "plugins/omnimux-assets/src/asset-hub/AssetHubGrid.jsx": [
-      "../../../omnimux/src/client/components/library-flow/UnifiedLibraryGrid.jsx",
-      "../../../omnimux/src/client/workbench/asset-hub-store.js"
-    ],
-    "plugins/omnimux-assets/src/asset-hub/AssetHubHeader.jsx": [
-      "../../../omnimux/src/client/shared/asset-hub-tabs/SharedPrimaryTabs.jsx",
-      "../../../omnimux/src/client/shared/asset-hub-tabs/SharedTabIcons.jsx",
-      "../../../omnimux/src/client/workbench/asset-hub-store.js"
+      "../../../omnimux/src/client/components/library-flow/UnifiedLibraryGrid.jsx"
     ],
     "plugins/omnimux-assets/src/asset-hub/AssetHubPanel.jsx": [
-      "../../../omnimux/src/client/attachments/store.ts",
-      "../../../omnimux/src/client/components/asset-picker/AssetPickerCard.jsx",
-      "../../../omnimux/src/client/components/inspiration-picker/InspirationPickerCard.jsx",
       "../../../omnimux/src/client/components/library-flow/UnifiedLibraryGrid.jsx",
-      "../../../omnimux/src/client/components/product-picker/ProductPickerCard.jsx",
-      "../../../omnimux/src/client/composer-add/library-stage-model.js",
-      "../../../omnimux/src/client/workbench/asset-hub-data.js",
-      "../../../omnimux/src/client/workbench/asset-hub-store.js",
-      "../../../omnimux/src/client/workbench/host-adapter.js",
-      "../../../omnimux/src/client/workbench/host-fullscreen.js"
-    ],
-    "plugins/omnimux-assets/src/asset-hub/AssetHubToolbar.jsx": [
-      "../../../omnimux/src/client/shared/asset-hub-tabs/SharedSubTabs.jsx",
-      "../../../omnimux/src/client/shared/asset-hub-tabs/SharedTabIcons.jsx",
-      "../../../omnimux/src/client/workbench/asset-hub-store.js"
+      "../../../omnimux/src/client/workbench/asset-hub-data.js"
     ],
     "plugins/omnimux-inspiration/src/explore/BulkCreateAdsModal.jsx": [
-      "../../../omnimux/src/client/components/SplitModalDialog.jsx",
       "../../../omnimux/src/client/session-guide/catalog.js"
     ],
     "plugins/omnimux-inspiration/src/explore/MarketingInsightModal.jsx": [
-      "../../../omnimux/src/client/components/SplitModalDialog.jsx",
       "../../../omnimux/src/client/session-guide/catalog.js"
     ],
     "plugins/omnimux-inspiration/src/explore/RecreateViralAdsModal.jsx": [
-      "../../../omnimux/src/client/components/SplitModalDialog.jsx",
       "../../../omnimux/src/client/session-guide/catalog.js"
     ],
     "plugins/omnimux-inspiration/src/explore/SessionGuide.jsx": [
-      "../../../omnimux/src/client/attachments/focusEditorElement.ts",
-      "../../../omnimux/src/client/composer-add/library-stage-model.js",
-      "../../../omnimux/src/client/composer-add/skill-event.ts",
       "../../../omnimux/src/client/presets/CreativePresetsModal.jsx",
       "../../../omnimux/src/client/session-guide/catalog.js",
       "../../../omnimux/src/client/session-guide/state.js",
       "../../../omnimux/src/client/split-compact-layout.js"
     ],
     "plugins/omnimux-inspiration/src/explore/UrlToVideoModal.jsx": [
-      "../../../omnimux/src/client/components/SplitModalDialog.jsx",
       "../../../omnimux/src/client/session-guide/catalog.js"
     ],
     "plugins/omnimux-inspiration/src/explore/mount.js": [
@@ -60,16 +34,12 @@
       "../../../omnimux/src/client/session-guide/templates/creative-templates-client.js"
     ],
     "plugins/omnimux-inspiration/src/explore/templates/ExploreTemplatesSection.jsx": [
-      "../../../../omnimux/src/client/components/asset-picker/AssetPickerCard.jsx",
-      "../../../../omnimux/src/client/components/inspiration-picker/InspirationPickerCard.jsx",
       "../../../../omnimux/src/client/components/library-flow/UnifiedLibraryGrid.jsx",
-      "../../../../omnimux/src/client/components/product-picker/ProductPickerCard.jsx",
       "../../../../omnimux/src/client/composer-add/library-stage-model.js",
       "../../../../omnimux/src/client/session-guide/skills/featured-skills.json",
       "../../../../omnimux/src/client/session-guide/templates/creative-templates-client.js",
       "../../../../omnimux/src/client/session-guide/templates/template-locale.js",
       "../../../../omnimux/src/client/session-guide/templates/templates-data.js",
-      "../../../../omnimux/src/client/shared/asset-hub-tabs/SharedTabIcons.jsx",
       "../../../../omnimux/src/client/workbench/asset-hub-data.js"
     ],
     "plugins/omnimux-inspiration/src/explore/templates/TemplateCardItem.jsx": [
@@ -93,8 +63,6 @@
       "../../../../omnimux/src/client/session-guide/trending/trending-data.js"
     ],
     "plugins/omnimux-inspiration/src/explore/trending/TrendingReplicateSection.jsx": [
-      "../../../../omnimux/src/client/attachments/store.ts",
-      "../../../../omnimux/src/client/composer-add/skill-event.ts",
       "../../../../omnimux/src/client/session-guide/skills/SkillsPanel.jsx",
       "../../../../omnimux/src/client/session-guide/skills/featured-skills-data.js",
       "../../../../omnimux/src/client/session-guide/trending/TrendingVideoCard.jsx",

@@ -25,6 +25,7 @@ import {
   getActiveEmbeddedSessionId,
   getAttachedStore,
   getWorkbenchService,
+  hostDocument,
   hostWindow,
   liveSnapshot,
   resetWorkbenchHostAdapter,
@@ -45,6 +46,11 @@ import {
   resetWorkbenchGeometryMemory,
   workbenchSplitMaxPanelPx,
 } from './workbench/geometry.js'
+import {
+  isHostRightSidebarFullscreen,
+  enterHostRightSidebarFullscreen,
+  exitHostRightSidebarFullscreen,
+} from './workbench/host-fullscreen.js'
 import {
   consumeClipTurnFreeze,
   formatCompactContextBlock,
@@ -300,6 +306,9 @@ function createApi() {
     installSplitMin: installSplitConversationMin,
     getConversationCollapsed,
     setConversationCollapsed,
+    isRightSidebarFullscreen: (doc) => isHostRightSidebarFullscreen(doc === undefined ? hostDocument() : doc),
+    enterRightSidebarFullscreen: (doc, deps) => enterHostRightSidebarFullscreen(doc === undefined ? hostDocument() : doc, deps),
+    exitRightSidebarFullscreen: (doc, deps) => exitHostRightSidebarFullscreen(doc === undefined ? hostDocument() : doc, deps),
     // 「让对话可见」的唯一对外入口：宿主右侧栏全屏 + 插件折叠键两层一起处理。
     // 垂直插件（如画布「添加会话」）在全屏态下必须走这里，只清折叠键动不了宿主全屏。
     ensureConversationVisible: (opts = {}) => ensureConversationVisible(

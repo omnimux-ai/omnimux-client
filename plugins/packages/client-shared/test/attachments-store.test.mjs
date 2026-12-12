@@ -4,11 +4,13 @@ import {
   createAttachmentStore,
   inferExtension,
   generateFingerprint,
+  normalizeAttachmentPreviewUrl,
   MAX_ATTACHMENTS_PER_SESSION,
-} from './store.ts';
-import type { AttachmentPayload } from './types.ts';
+} from '../src/attachments-store.js';
+import * as hubStoreCopy from '../src/attachments-store.js?bundle=hub';
+import * as assetsStoreCopy from '../src/attachments-store.js?bundle=assets';
 
-function makePayload(overrides: Partial<AttachmentPayload> & { entityId: string; title: string }): AttachmentPayload {
+function makePayload(overrides) {
   return {
     sourcePlugin: 'omnimux-workflow',
     kind: 'document',
@@ -16,6 +18,49 @@ function makePayload(overrides: Partial<AttachmentPayload> & { entityId: string;
     ...overrides,
   };
 }
+
+function installFakeWindow() {
+  const listeners = new Map();
+  const fakeWindow = {
+    addEventListener(type, listener) {
+      const set = listeners.get(type) ?? new Set();
+      set.add(listener);
+      listeners.set(type, set);
+    },
+    removeEventListener(type, listener) {
+      listeners.get(type)?.delete(listener);
+    },
+    dispatchEvent(event) {
+      for (const listener of [...(listeners.get(event.type) ?? [])]) listener(event);
+      return true;
+    },
+  };
+  globalThis.window = fakeWindow;
+  return {
+    listenerCount(type) {
+      return listeners.get(type)?.size ?? 0;
+    },
+    dispatch(type, detail) {
+      return fakeWindow.dispatchEvent({ type, detail });
+    },
+  };
+}
+
+test('normalizeAttachmentPreviewUrl sanitizes unsafe values and normalizes local-file prefix', () => {
+  assert.equal(normalizeAttachmentPreviewUrl(null), '');
+  assert.equal(normalizeAttachmentPreviewUrl('[object Object]'), '');
+  assert.equal(normalizeAttachmentPreviewUrl('javascript:alert(1)'), '');
+  assert.equal(normalizeAttachmentPreviewUrl('data:text/html,<script>'), '');
+  assert.equal(normalizeAttachmentPreviewUrl('data:image/png;base64,abc'), 'data:image/png;base64,abc');
+  assert.equal(
+    normalizeAttachmentPreviewUrl(' /api/local-file?path=%2Ftmp%2Fa.mp4 '),
+    '/omnimux-workflow/api/local-file?path=%2Ftmp%2Fa.mp4',
+  );
+  assert.equal(
+    normalizeAttachmentPreviewUrl('http://127.0.0.1:3000/api/local-file?path=x.png'),
+    'http://127.0.0.1:3000/omnimux-workflow/api/local-file?path=x.png',
+  );
+});
 
 test('inferExtension: 正确提取全大写格式扩展名', () => {
   assert.equal(inferExtension('未命名表格.htable', '.hilo/tables/node-01.htable'), 'HTABLE');
@@ -39,7 +84,6 @@ test('AttachmentStore: 基础增删与多会话隔离', () => {
     sessionBNotifyCount++;
   });
 
-  // 1. Session A 添加表格
   const res1 = store.addAttachment(sessionA, {
     sourcePlugin: 'omnimux-workflow',
     kind: 'table',
@@ -51,14 +95,12 @@ test('AttachmentStore: 基础增删与多会话隔离', () => {
   assert.equal(sessionANotifyCount, 1);
   assert.equal(sessionBNotifyCount, 0);
 
-  // 验证 Session A 快照与 Session B 隔离
   const snapA1 = store.getSnapshot(sessionA);
   const snapB1 = store.getSnapshot(sessionB);
   assert.equal(snapA1.length, 1);
   assert.equal(snapA1[0].extension, 'HTABLE');
   assert.equal(snapB1.length, 0);
 
-  // 2. Session B 添加视频
   const res2 = store.addAttachment(sessionB, {
     sourcePlugin: 'omnimux-workflow',
     kind: 'video',
@@ -76,7 +118,6 @@ test('AttachmentStore: 基础增删与多会话隔离', () => {
   assert.equal(snapB2[0].duration, '0:31');
   assert.equal(snapB2[0].extension, 'MP4');
 
-  // 3. 重复添加相同实体到 Session A (指纹去重)
   const resDuplicate = store.addAttachment(sessionA, {
     sourcePlugin: 'omnimux-workflow',
     kind: 'table',
@@ -88,11 +129,9 @@ test('AttachmentStore: 基础增删与多会话隔离', () => {
   assert.equal(resDuplicate.reason, 'duplicate');
   assert.equal(store.getSnapshot(sessionA).length, 1);
 
-  // 4. 移除单个附件
   store.removeAttachment(sessionA, snapA1[0].id);
   assert.equal(store.getSnapshot(sessionA).length, 0);
 
-  // 5. 清空 Session B
   store.clear(sessionB);
   assert.equal(store.getSnapshot(sessionB).length, 0);
 
@@ -117,7 +156,6 @@ test('AttachmentStore: 单会话上限约束 (MAX_ATTACHMENTS_PER_SESSION = 20)'
 
   assert.equal(store.getSnapshot(sessionId).length, 20);
 
-  // 第 21 个应该被拒绝
   const resOverflow = store.addAttachment(sessionId, {
     sourcePlugin: 'omnimux-workflow',
     kind: 'document',
@@ -143,7 +181,6 @@ test('AttachmentStore: Stage 无 sessionId 落入 default，claimPendingAttachme
     targetNotifyCount++;
   });
 
-  // 模拟跨插件 Stage 未携带 sessionId：空字符串 → 落入 'default'
   const pendingRes = store.addAttachment('', {
     sourcePlugin: 'omnimux-inspiration',
     kind: 'inspiration',
@@ -161,19 +198,17 @@ test('AttachmentStore: Stage 无 sessionId 落入 default，claimPendingAttachme
 
   const pendingId = store.getSnapshot('default')[0].id;
 
-  // 目标会话 Tray 挂载后主动认领
   const migrated = store.claimPendingAttachments(targetSession);
   assert.equal(migrated, 1);
-  assert.equal(store.getSnapshot('default').length, 0, "'default' 分组应被清空");
+  assert.equal(store.getSnapshot('default').length, 0);
   const claimed = store.getSnapshot(targetSession);
   assert.equal(claimed.length, 1);
   assert.equal(claimed[0].id, pendingId);
   assert.equal(claimed[0].sessionId, targetSession);
   assert.equal(claimed[0].title, '灵感封面.png');
-  assert.equal(targetNotifyCount, 1, '目标会话应收到响应式通知');
-  assert.equal(defaultNotifyCount, 2, "'default' 清空后应收到通知");
+  assert.equal(targetNotifyCount, 1);
+  assert.equal(defaultNotifyCount, 2);
 
-  // 空分组再次认领为 no-op
   assert.equal(store.claimPendingAttachments(targetSession), 0);
   assert.equal(store.claimPendingAttachments('default'), 0);
   assert.equal(store.claimPendingAttachments(''), 0);
@@ -218,7 +253,6 @@ test('AttachmentStore: setActiveSessionId 自动触发 claimPendingAttachments',
   assert.ok(claimed.every((item) => item.sessionId === targetSession));
   assert.equal(targetNotifyCount, 1);
 
-  // 活跃会话已是真实会话时，无 sessionId 的新增应直接落入该会话
   const directRes = store.addAttachment('', makePayload({
     entityId: 'auto-2',
     title: '直达活跃会话.md',
@@ -235,7 +269,7 @@ test('AttachmentStore: claimPendingAttachments 指纹去重，不重复迁入已
   const store = createAttachmentStore();
   const targetSession = 'session-dedup';
 
-  const sharedPayload: AttachmentPayload = {
+  const sharedPayload = {
     sourcePlugin: 'omnimux-workflow',
     kind: 'table',
     entityId: 'node-tbl-dup',
@@ -246,7 +280,6 @@ test('AttachmentStore: claimPendingAttachments 指纹去重，不重复迁入已
   const existing = store.addAttachment(targetSession, sharedPayload);
   assert.equal(existing.ok, true);
 
-  // default 中放入同一指纹附件 + 一份新附件
   store.addAttachment('default', sharedPayload);
   store.addAttachment('default', makePayload({
     entityId: 'fresh-doc',
@@ -258,7 +291,7 @@ test('AttachmentStore: claimPendingAttachments 指纹去重，不重复迁入已
 
   const fingerprint = generateFingerprint(sharedPayload);
   const migrated = store.claimPendingAttachments(targetSession);
-  assert.equal(migrated, 1, '重复指纹应跳过，仅迁入新附件');
+  assert.equal(migrated, 1);
   assert.equal(store.getSnapshot('default').length, 0);
 
   const snap = store.getSnapshot(targetSession);
@@ -273,7 +306,6 @@ test('AttachmentStore: claimPendingAttachments 遵守单会话容量上限', () 
   const store = createAttachmentStore();
   const targetSession = 'session-claim-cap';
 
-  // 目标会话已有 MAX_ATTACHMENTS_PER_SESSION - 2 项，default 待认领 4 项 → 只能再迁入 2 项
   for (let i = 0; i < MAX_ATTACHMENTS_PER_SESSION - 2; i++) {
     const res = store.addAttachment(targetSession, makePayload({
       entityId: `existing-${i}`,
@@ -292,7 +324,7 @@ test('AttachmentStore: claimPendingAttachments 遵守单会话容量上限', () 
   const migrated = store.claimPendingAttachments(targetSession);
   assert.equal(migrated, 2);
   assert.equal(store.getSnapshot(targetSession).length, MAX_ATTACHMENTS_PER_SESSION);
-  assert.equal(store.getSnapshot('default').length, 0, '即使超额未迁完，default 仍应被清空');
+  assert.equal(store.getSnapshot('default').length, 0);
 
   const titles = store.getSnapshot(targetSession).map((item) => item.title);
   assert.ok(titles.includes('待认领_0.md'));
@@ -318,37 +350,118 @@ test('AttachmentStore: addAttachment 空 sessionId 在无活跃会话时落入 d
 test('AttachmentStore: addAttachment 运行时门禁拦截 [object Object] 与自动自愈商品对象', () => {
   const store = createAttachmentStore();
 
-  // 1. 拦截脏字符串 [object Object]
   const dirtyRes = store.addAttachment('s1', makePayload({
     entityId: 'dirty-1',
     title: '脏预览.png',
     previewUrl: '[object Object]',
   }));
   assert.equal(dirtyRes.ok, true);
-  assert.equal(dirtyRes.attachment?.previewUrl, '', '包含 [object Object] 的预览 URL 必须被清洗为空串');
+  assert.equal(dirtyRes.attachment?.previewUrl, '');
 
-  // 2. 拦截包含 [object Object] 的复合脏串
   const dirtyPrefixRes = store.addAttachment('s1', makePayload({
     entityId: 'dirty-2',
     title: '脏前缀.png',
     previewUrl: 'http://localhost:43120/[object Object]',
   }));
   assert.equal(dirtyPrefixRes.ok, true);
-  assert.equal(dirtyPrefixRes.attachment?.previewUrl, '', '复合包含 [object Object] 的预览 URL 必须被清洗');
+  assert.equal(dirtyPrefixRes.attachment?.previewUrl, '');
 
-  // 3. 自愈传入的商品对象作为 previewUrl
   const objRes = store.addAttachment('s1', makePayload({
     entityId: 'prd_bra',
     title: '中老年纯棉文胸',
     previewUrl: {
       id: 'prd_bra',
       cover: { id: 'med_bra_cover' },
-    } as any,
+    },
   }));
   assert.equal(objRes.ok, true);
   assert.equal(
     objRes.attachment?.previewUrl,
     '/omnimux/products/prd_bra?preview=med_bra_cover',
-    '若 previewUrl 被误传为商品对象，必须自愈为合法 preview 路由'
   );
+});
+
+const globalEventPayload = {
+  sourcePlugin: 'omnimux-workflow',
+  kind: 'video',
+  entityId: 'node-video-1',
+  title: 'video.mp4',
+  relativePath: 'assets/videos/video.mp4',
+};
+
+test('installGlobalEvents 幂等：重复安装只保留一套监听', () => {
+  const hadWindow = 'window' in globalThis;
+  const prevWindow = globalThis.window;
+  try {
+    const host = installFakeWindow();
+    const store = createAttachmentStore();
+
+    store.installGlobalEvents();
+    store.installGlobalEvents();
+
+    assert.equal(host.listenerCount('omnimux:add-to-conversation'), 1);
+    assert.equal(host.listenerCount('omnimux:remove-from-conversation'), 1);
+    assert.equal(host.listenerCount('omnimux:clear-conversation-attachments'), 1);
+  } finally {
+    if (hadWindow) globalThis.window = prevWindow;
+    else delete globalThis.window;
+  }
+});
+
+test('重复安装后同一事件只入桶一次', () => {
+  const hadWindow = 'window' in globalThis;
+  const prevWindow = globalThis.window;
+  try {
+    const host = installFakeWindow();
+    const store = createAttachmentStore();
+
+    store.installGlobalEvents();
+    store.installGlobalEvents();
+    host.dispatch('omnimux:add-to-conversation', globalEventPayload);
+
+    assert.equal(store.getSnapshot('default').length, 1);
+  } finally {
+    if (hadWindow) globalThis.window = prevWindow;
+    else delete globalThis.window;
+  }
+});
+
+test('先安装方撤销后仍可重新安装并在新桶内生效', () => {
+  const hadWindow = 'window' in globalThis;
+  const prevWindow = globalThis.window;
+  try {
+    const host = installFakeWindow();
+    const store = createAttachmentStore();
+
+    const dispose = store.installGlobalEvents();
+    dispose();
+    assert.equal(host.listenerCount('omnimux:add-to-conversation'), 0);
+
+    store.installGlobalEvents();
+    host.dispatch('omnimux:add-to-conversation', { ...globalEventPayload, sessionId: 'sess-1' });
+
+    assert.equal(host.listenerCount('omnimux:add-to-conversation'), 1);
+    assert.equal(store.getSnapshot('sess-1').length, 1);
+  } finally {
+    if (hadWindow) globalThis.window = prevWindow;
+    else delete globalThis.window;
+  }
+});
+
+test('getGlobalAttachmentStore: shares one global singleton via window.__omnimuxAttachments across bundles', () => {
+  assert.notEqual(hubStoreCopy.getGlobalAttachmentStore, assetsStoreCopy.getGlobalAttachmentStore);
+  const hadWindow = 'window' in globalThis;
+  const prevWindow = globalThis.window;
+  try {
+    installFakeWindow();
+    const a = hubStoreCopy.getGlobalAttachmentStore();
+    const b = assetsStoreCopy.getGlobalAttachmentStore();
+    assert.equal(a, b);
+    assert.equal(globalThis.window.__omnimuxAttachments, a);
+    a.addAttachment('sess-cross', makePayload({ entityId: 'shared-1', title: 'Shared.md' }));
+    assert.equal(b.getSnapshot('sess-cross').length, 1);
+  } finally {
+    if (hadWindow) globalThis.window = prevWindow;
+    else delete globalThis.window;
+  }
 });

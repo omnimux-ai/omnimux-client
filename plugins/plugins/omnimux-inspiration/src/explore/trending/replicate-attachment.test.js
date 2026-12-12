@@ -48,7 +48,7 @@ test('addReplicateAttachment：把复刻对象挂进附件栏，封面与标题�
   const env = withWindow()
   try {
     const section = await loadModule('./TrendingReplicateSection.jsx')
-    const store = (await loadModule('../../../../omnimux/src/client/attachments/store.ts')).getGlobalAttachmentStore()
+    const store = (await loadModule('../../../../../packages/client-shared/src/attachments-store.js')).getGlobalAttachmentStore()
     store.setActiveSessionId('sess-1')
 
     const attachment = section.addReplicateAttachment(CARD)
@@ -74,7 +74,7 @@ test('removeReplicateAttachment：实体对得上才撤下，别的附件不受�
   const env = withWindow()
   try {
     const section = await loadModule('./TrendingReplicateSection.jsx')
-    const store = (await loadModule('../../../../omnimux/src/client/attachments/store.ts')).getGlobalAttachmentStore()
+    const store = (await loadModule('../../../../../packages/client-shared/src/attachments-store.js')).getGlobalAttachmentStore()
     store.setActiveSessionId('sess-1')
     store.addAttachment('sess-1', {
       sourcePlugin: 'omnimux',
@@ -108,7 +108,7 @@ test('removeReplicateAttachment：无实体参数时撤下当前会话里的复�
   const env = withWindow()
   try {
     const section = await loadModule('./TrendingReplicateSection.jsx')
-    const store = (await loadModule('../../../../omnimux/src/client/attachments/store.ts')).getGlobalAttachmentStore()
+    const store = (await loadModule('../../../../../packages/client-shared/src/attachments-store.js')).getGlobalAttachmentStore()
     store.setActiveSessionId('sess-1')
     section.addReplicateAttachment(CARD)
 
@@ -127,7 +127,7 @@ test('addReplicateAttachment：附件栏满额时返回 null，不顶掉已有�
   const env = withWindow()
   try {
     const section = await loadModule('./TrendingReplicateSection.jsx')
-    const { getGlobalAttachmentStore, MAX_ATTACHMENTS_PER_SESSION } = await loadModule('../../../../omnimux/src/client/attachments/store.ts')
+    const { getGlobalAttachmentStore, MAX_ATTACHMENTS_PER_SESSION } = await loadModule('../../../../../packages/client-shared/src/attachments-store.js')
     const store = getGlobalAttachmentStore()
     store.setActiveSessionId('sess-1')
     for (let i = 0; i < MAX_ATTACHMENTS_PER_SESSION; i += 1) {

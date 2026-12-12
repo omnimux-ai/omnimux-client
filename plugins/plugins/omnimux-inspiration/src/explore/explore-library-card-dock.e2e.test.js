@@ -34,7 +34,7 @@ const { SessionGuide } = await loadBundledModule('./SessionGuide.jsx')
 /** 会话附件 Store：断言看到的是真实挂载结果，不是桩。 */
 async function loadAttachmentStore() {
   const output = await build({
-    entryPoints: [new URL('../../../omnimux/src/client/attachments/store.ts', import.meta.url).pathname],
+    entryPoints: [new URL('../../../../packages/client-shared/src/attachments-store.js', import.meta.url).pathname],
     bundle: true, write: false, format: 'cjs', platform: 'node', external: ['react'],
   })
   const attachments = { exports: {} }

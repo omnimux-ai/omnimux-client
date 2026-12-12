@@ -30,7 +30,7 @@ const { BulkCreateAdsModal } = await loadBundledModule('./BulkCreateAdsModal.jsx
 
 /** 加载会话附件 Store：复刻板块写入的就是这个全局单例，断言看到的是真实挂载结果。 */
 async function loadAttachmentStore() {
-  const output = await build({ entryPoints: [new URL('../../../omnimux/src/client/attachments/store.ts', import.meta.url).pathname], bundle: true, write: false, format: 'cjs', platform: 'node', external: ['react'] })
+  const output = await build({ entryPoints: [new URL('../../../../packages/client-shared/src/attachments-store.js', import.meta.url).pathname], bundle: true, write: false, format: 'cjs', platform: 'node', external: ['react'] })
   const attachments = { exports: {} }
   new Function('require', 'module', 'exports', output.outputFiles[0].text)(createRequire(import.meta.url), attachments, attachments.exports)
   return attachments.exports

@@ -4,7 +4,7 @@ import { AssetPickerModal } from '../composer-add/AssetPickerModal.jsx';
 import { ProductPickerModal } from '../composer-add/ProductPickerModal.jsx';
 import { ProductSlotMenu, saveRecentProductId } from './ProductSlotMenu.tsx';
 import { ProductUrlPopover } from './ProductUrlPopover.tsx';
-import { focusEditorElement } from './focusEditorElement.ts';
+import { focusEditorElement } from '@omnimux/client-shared/focus-editor';
 import type { LinkPopoverCloseReason } from './VideoLinkPopover.tsx';
 
 export interface PromptSlotChipsProps {

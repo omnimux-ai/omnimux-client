@@ -4,14 +4,13 @@
  * 彻底拔除 canvas，对齐 6 大主库，以共享契约层为单一真源。
  */
 
-import { ASSET_HUB_TAB_ID } from './geometry.js'
 import {
   SHARED_PRIMARY_TABS,
   SHARED_SUB_CATEGORIES,
   SHARED_I18N_SPEC,
-} from '../shared/asset-hub-tabs/shared-tabs-catalog.js'
+} from './asset-hub-tabs/catalog.js'
 
-export { ASSET_HUB_TAB_ID }
+export const ASSET_HUB_TAB_ID = 'omnimux:asset-hub'
 
 /**
  * 一级 Tab 严格白名单（6 大主库，彻底拔除 canvas）
@@ -158,6 +157,9 @@ export function createAssetHubNavStore() {
 
 let globalStore = null
 
+/**
+ * 获取全局唯一 NavStore 单例（挂载于 window.__omnimuxAssetHubNavStore 防多包状态撕裂）
+ */
 export function getGlobalAssetHubNavStore() {
   if (typeof window !== 'undefined') {
     if (!window.__omnimuxAssetHubNavStore) {

@@ -5,7 +5,7 @@
  */
 import { mapInspirationRow } from '../components/inspiration-picker/picker-model.js'
 import { mapSourceItem } from '../session-guide/trending/trending-source.js'
-import { SHARED_PRIMARY_TABS, resolveCloudCategory } from '../shared/asset-hub-tabs/shared-tabs-catalog.js'
+import { SHARED_PRIMARY_TABS, resolveCloudCategory } from '@omnimux/client-shared/asset-hub-tabs/catalog'
 import { resolveProductPreview } from '../components/product-picker/product-attachment-sync.js'
 import { loadCreativeTemplates } from '../session-guide/templates/creative-templates-client.js'
 import FEATURED_SKILLS_JSON from '../session-guide/skills/featured-skills.json' with { type: 'json' }
@@ -14,14 +14,15 @@ import {
   LIBRARY_STAGE_PROMPT_EVENT,
   draftContainsLibraryPrompt,
   mergeLibraryPrompt,
+  promptForCard,
   removeLibraryPrompt,
-} from './library-prompt.js'
+} from '@omnimux/client-shared/library-prompt'
 import {
   publishActiveSkill,
   readActiveSkill,
   requestSkillAttach,
   subscribeSkillChanged,
-} from './skill-event.ts'
+} from '@omnimux/client-shared/skill-event'
 
 export const LIBRARY_STAGE_EVENT = 'omnimux:library-stage'
 export const LIBRARY_STAGE_DOCK_ID = 'omnimux-library-stage'
@@ -30,6 +31,7 @@ export {
   LIBRARY_STAGE_PROMPT_EVENT,
   draftContainsLibraryPrompt,
   mergeLibraryPrompt,
+  promptForCard,
   removeLibraryPrompt,
   publishActiveSkill,
   readActiveSkill,
@@ -67,22 +69,7 @@ export function sourcesForTab(tab) {
   return ['featured']
 }
 
-/**
- * 依据卡片生成对应的 Prompt 草稿
- */
-export function promptForCard(card) {
-  const name = String(card?.title || card?.name || '').trim()
-  if (!name) return ''
-  if (card.lane === 'featured') return `请基于模板「${name}」，结合我的产品卖点生成对应视频脚本。`
-  if (card.lane === 'assets') return `请结合资产「${name}」继续创作：`
-  if (card.lane === 'products') return `请围绕产品「${name}」撰写内容：`
-  if (card.lane === 'inspiration') return `请参考本地灵感「${name}」继续创作：`
-  if (card.lane === 'trending') return `请对标这条爆款「${name}」复刻一条视频：`
-  if (card.lane === 'skills') return `为我运行技能「${name}」，指导下一步创作流程。`
-  return ''
-}
-
-/** 空输入框写入；已有文字接在后面；同一句不重复（实现收敛于 ./library-prompt.js）。 */
+/** 根据卡片生成对应 Prompt 与草稿合并原语统一收敛于 @omnimux/client-shared/library-prompt。 */
 
 async function requestJson(path, fetchImpl, signal) {
   const fetchFn = fetchImpl || globalThis.fetch

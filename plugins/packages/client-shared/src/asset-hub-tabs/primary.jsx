@@ -1,6 +1,6 @@
 import React from 'react'
-import { SHARED_PRIMARY_TABS, getPrimaryTabTitle } from './shared-tabs-catalog.js'
-import { SharedTabIcon } from './SharedTabIcons.jsx'
+import { SHARED_PRIMARY_TABS, getPrimaryTabTitle } from './catalog.js'
+import { SharedTabIcon } from './icons.jsx'
 
 /**
  * 共享一级 Tab 切换栏组件（SharedPrimaryTabs）

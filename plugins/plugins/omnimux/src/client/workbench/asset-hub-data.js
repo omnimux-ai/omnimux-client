@@ -4,7 +4,7 @@
  * 遵循 specs/asset-hub-shared-tabs.spec.md、specs/asset-hub-shared-tabs-architecture.md 与 design.md 规范。
  */
 
-import { inferExtension } from '../attachments/store.ts'
+import { inferExtension } from '@omnimux/client-shared/attachments-store'
 import { resolveProductPreview } from '../components/product-picker/product-attachment-sync.js'
 import { loadCreativeTemplates } from '../session-guide/templates/creative-templates-client.js'
 import FEATURED_SKILLS_JSON from '../session-guide/skills/featured-skills.json' with { type: 'json' }

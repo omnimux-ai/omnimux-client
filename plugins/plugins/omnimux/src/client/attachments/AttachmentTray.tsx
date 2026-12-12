@@ -11,7 +11,7 @@ import {
   resolveMediaThumbMode,
 } from './media-detector.ts';
 import { Button } from 'dsh-ui-kit';
-import { getGlobalAttachmentStore } from './store.ts';
+import { getGlobalAttachmentStore } from '@omnimux/client-shared/attachments-store';
 import type { ConversationAttachment, DraftFileUpload } from './types.ts';
 import { PromptSlotChips } from './PromptSlotChips.tsx';
 import { usePromptSlotEnhancer } from './usePromptSlotEnhancer.ts';
@@ -19,7 +19,7 @@ import { ensureStylesInjected } from './trayStyles.ts';
 import { useLinkReference, type InsertLinkRequest } from './useLinkReference.ts';
 import { detectOffset, type LinkInputState, type LinkKind } from './linkReference.ts';
 import { formatAtMentionText } from './clipMentionSource.ts';
-import { focusEditorElement } from './focusEditorElement.ts';
+import { focusEditorElement } from '@omnimux/client-shared/focus-editor';
 import { useDragDrop } from './useDragDrop.ts';
 import { useCommentAttachment, removeCommentAttachment } from './useCommentAttachment.ts';
 import { useNativeFilesBridge } from './useNativeFilesBridge.js';

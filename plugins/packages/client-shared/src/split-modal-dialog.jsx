@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ModalCloseButton } from './ModalCloseButton.jsx'
+import { ModalCloseButton } from 'dsh-ui-kit/picker-primitives'
 
 /**
  * 通用左右分栏弹窗组件 (SplitModalDialog)

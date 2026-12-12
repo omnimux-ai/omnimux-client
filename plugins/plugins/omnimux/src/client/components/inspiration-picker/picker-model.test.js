@@ -12,7 +12,7 @@ import {
 } from './picker-model.js'
 
 const pickerSource = readFileSync(new URL('./InspirationPicker.jsx', import.meta.url), 'utf8')
-const cardSource = readFileSync(new URL('./InspirationPickerCard.jsx', import.meta.url), 'utf8')
+const cardSource = readFileSync(new URL('../../../../../../packages/client-shared/src/picker-cards/InspirationPickerCard.jsx', import.meta.url), 'utf8')
 const modalUrl = new URL('../../composer-add/InspirationPickerModal.jsx', import.meta.url)
 const installSource = readFileSync(new URL('../../composer-add/install.js', import.meta.url), 'utf8')
 

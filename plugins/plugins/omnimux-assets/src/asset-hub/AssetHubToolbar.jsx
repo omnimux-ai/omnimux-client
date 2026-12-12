@@ -1,7 +1,7 @@
 import React from 'react'
-import { ASSET_HUB_I18N_SPEC } from '../../../omnimux/src/client/workbench/asset-hub-store.js'
-import { SharedSubTabs } from '../../../omnimux/src/client/shared/asset-hub-tabs/SharedSubTabs.jsx'
-import { SearchIcon, UploadIcon, PlusIcon } from '../../../omnimux/src/client/shared/asset-hub-tabs/SharedTabIcons.jsx'
+import { ASSET_HUB_I18N_SPEC } from '@omnimux/client-shared/asset-hub-store'
+import { SharedSubTabs } from '@omnimux/client-shared/asset-hub-tabs/sub'
+import { SearchIcon, UploadIcon, PlusIcon } from '@omnimux/client-shared/asset-hub-tabs/icons'
 
 /**
  * 筛选栏（AssetHubToolbar）

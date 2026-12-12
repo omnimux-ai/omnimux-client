@@ -7,7 +7,7 @@ import { createSafeT } from './picker-model.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pickerSource = readFileSync(join(here, 'ProductPicker.jsx'), 'utf8');
-const cardSource = readFileSync(join(here, 'ProductPickerCard.jsx'), 'utf8');
+const cardSource = readFileSync(join(here, '../../../../../../packages/client-shared/src/picker-cards/ProductPickerCard.jsx'), 'utf8');
 const modalSource = readFileSync(
   join(here, '../../composer-add/ProductPickerModal.jsx'),
   'utf8',
@@ -116,7 +116,7 @@ test('ProductPicker: 列表首位创建产品 + 链接弹窗回流契约', () =>
   assert.ok(source.includes('setSelectedProduct(product)'), '创建成功后选中新产品');
   assert.ok(!/onConfirm\(result\.product\)/.test(source), '创建成功不得自动确认外层');
   assert.ok(source.includes('PRODUCT_CARD_CSS'), '创建卡虚线样式随卡片样式组合进弹窗');
-  assert.ok(readFileSync(join(here, 'ProductPickerCard.jsx'), 'utf8').includes('omx-product-pick-card--add'), '创建卡虚线样式');
+  assert.ok(readFileSync(join(here, '../../../../../../packages/client-shared/src/picker-cards/ProductPickerCard.jsx'), 'utf8').includes('omx-product-pick-card--add'), '创建卡虚线样式');
   assert.ok(source.includes('omx-product-pick__empty--span'), '空态跨列用 class 而非内联 style');
   assert.doesNotMatch(source, /style=\{\{\s*gridColumn/, '禁止空态内联 gridColumn');
 

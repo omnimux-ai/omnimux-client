@@ -10,11 +10,11 @@ import { BulkCreateAdsModal } from './BulkCreateAdsModal.jsx'
 import { CreativePresetsModal } from '../../../omnimux/src/client/presets/CreativePresetsModal.jsx'
 import { TrendingReplicateSection } from './trending/TrendingReplicateSection.jsx'
 import { ExploreTemplatesSection, attachCardToConversation, removeCardFromConversation } from './templates/ExploreTemplatesSection.jsx'
-import { LIBRARY_STAGE_PROMPT_EVENT, mergeLibraryPrompt, removeLibraryPrompt } from '../../../omnimux/src/client/composer-add/library-stage-model.js'
+import { LIBRARY_STAGE_PROMPT_EVENT, mergeLibraryPrompt, removeLibraryPrompt } from '@omnimux/client-shared/library-prompt'
 import { useComposerDocking, ICON_CHEVRON_DOWN } from './useComposerDocking.js'
 import { getRightSidebarCollapsedSnapshot, getSplitCompactSnapshot, subscribeSplitCompactLayout } from '../../../omnimux/src/client/split-compact-layout.js'
-import { publishActiveSkill, requestSkillAttach } from '../../../omnimux/src/client/composer-add/skill-event.ts'
-import { focusEditorElement } from '../../../omnimux/src/client/attachments/focusEditorElement.ts'
+import { publishActiveSkill, requestSkillAttach } from '@omnimux/client-shared/skill-event'
+import { focusEditorElement } from '@omnimux/client-shared/focus-editor'
 
 /** 没有 workbench 注入时的空订阅，保持 useSyncExternalStore 的引用稳定。 */
 const NOOP_SUBSCRIBE = () => () => {}

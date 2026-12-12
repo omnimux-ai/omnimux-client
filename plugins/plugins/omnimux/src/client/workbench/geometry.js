@@ -12,6 +12,7 @@ import {
   conversationStageWidthPx,
   resolveConversationPixelBudget,
 } from '../conversation-ratio.js'
+import { ASSET_HUB_TAB_ID } from '@omnimux/client-shared/asset-hub-store'
 import { WORKBENCH_FOCUS } from '../../workbench/contract.js'
 import { activeTabId, hostDocument, hostWindow, liveSnapshot } from './host-adapter.js'
 import { focusRecordForTab } from './focus-store.js'
@@ -22,7 +23,7 @@ import { currentRightbarPanel } from './current-panel.js'
 import { readShellRailWidthPx, resolveConversationRatio } from '../sidebar-toggle-topbar.js'
 
 export const WORKBENCH_PANEL_MIN_PX = 280
-export const ASSET_HUB_TAB_ID = 'omnimux:asset-hub'
+export { ASSET_HUB_TAB_ID }
 export const ASSET_HUB_CHAT_PX = 380
 
 /**

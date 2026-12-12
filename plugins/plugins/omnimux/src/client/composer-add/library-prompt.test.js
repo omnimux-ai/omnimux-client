@@ -12,7 +12,7 @@ import {
   draftContainsLibraryPrompt,
   mergeLibraryPrompt,
   removeLibraryPrompt,
-} from './library-prompt.js'
+} from '@omnimux/client-shared/library-prompt'
 
 const bridgeOutput = await build({
   entryPoints: [new URL('./AttachmentSubmitBridge.jsx', import.meta.url).pathname],

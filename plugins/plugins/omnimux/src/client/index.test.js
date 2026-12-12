@@ -75,7 +75,7 @@ function createHarness(source) {
     ['./api.js', { getStatusCached: () => Promise.resolve({}) }],
     ['./chrome.js', { installHubChrome: () => (key) => key }],
     ['./workbench.js', { installWorkbenchGlobal: () => ({ bind() {} }) }],
-    ['./attachments/store.ts', {
+    ['@omnimux/client-shared/attachments-store', {
       getGlobalAttachmentStore: () => ({
         installGlobalEvents: () => () => {},
         getActiveSessionId: () => null,

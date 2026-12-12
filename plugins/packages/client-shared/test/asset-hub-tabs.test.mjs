@@ -8,14 +8,14 @@ import {
   getPrimaryTabTitle,
   getSubCategoriesForTab,
   resolveCloudCategory,
-} from './shared-tabs-catalog.js'
+} from '../src/asset-hub-tabs/catalog.js'
 
 describe('Shared Tabs Catalog (共享契约层单一真源) 规格与规范测试', () => {
   it('T01: 六大主库一级 Tab 白名单严格锁定（顺序与字段 100% 对齐 Spec 5.1）', () => {
     const expectedIds = ['featured', 'assets', 'inspiration', 'products', 'trending', 'skills']
     assert.deepEqual(
       SHARED_PRIMARY_TABS.map((t) => t.id),
-      expectedIds
+      expectedIds,
     )
 
     // 验证 canvas 已彻底移出一级 Tab
@@ -35,28 +35,25 @@ describe('Shared Tabs Catalog (共享契约层单一真源) 规格与规范测�
     const primaryTabIds = ['featured', 'assets', 'inspiration', 'products', 'trending', 'skills']
 
     for (const tabId of primaryTabIds) {
-      const subCats = SHARED_SUB_CATEGORIES[tabId]
+      const subCats = new Map(Object.entries(SHARED_SUB_CATEGORIES)).get(tabId)
       assert.ok(Array.isArray(subCats) && subCats.length > 0, `Tab ${tabId} 必须包含二级细分分类`)
 
-      // 首项严格固定为 'all' / '全部' / 'All'
       const first = subCats[0]
       assert.equal(first.id, 'all', `Tab ${tabId} 的二级分类首项 id 必须为 all`)
       assert.equal(first.nameZh, '全部', `Tab ${tabId} 的二级分类首项 nameZh 必须为 全部`)
       assert.equal(first.nameEn, 'All', `Tab ${tabId} 的二级分类首项 nameEn 必须为 All`)
 
-      // 铁律：严禁出现「全部资产」「全部灵感」「全部商品」「全部爆款」「全部技能」等修饰叠词
       for (const item of subCats) {
         assert.equal(
           ['全部资产', '全部灵感', '全部商品', '全部爆款', '全部技能'].includes(item.nameZh),
           false,
-          `严禁出现修饰性叠词: ${item.nameZh}`
+          `严禁出现修饰性叠词: ${item.nameZh}`,
         )
       }
     }
   })
 
   it('T03: 辅助函数与 I18N 字典完整性校验', () => {
-    // 校验 isValidPrimaryTab
     assert.equal(isValidPrimaryTab('featured'), true)
     assert.equal(isValidPrimaryTab('assets'), true)
     assert.equal(isValidPrimaryTab('trending'), true)
@@ -64,7 +61,6 @@ describe('Shared Tabs Catalog (共享契约层单一真源) 规格与规范测�
     assert.equal(isValidPrimaryTab('canvas'), false)
     assert.equal(isValidPrimaryTab('unknown'), false)
 
-    // 校验 getPrimaryTabTitle
     assert.equal(getPrimaryTabTitle('featured', false), '精选')
     assert.equal(getPrimaryTabTitle('featured', true), 'Featured')
     assert.equal(getPrimaryTabTitle('trending', false), '爆款趋势')
@@ -72,7 +68,6 @@ describe('Shared Tabs Catalog (共享契约层单一真源) 规格与规范测�
     assert.equal(getPrimaryTabTitle('skills', false), 'Skills')
     assert.equal(getPrimaryTabTitle('skills', true), 'Skills')
 
-    // 校验 getSubCategoriesForTab
     assert.equal(getSubCategoriesForTab('featured').length, 8)
     assert.equal(getSubCategoriesForTab('assets').length, 6)
     assert.equal(getSubCategoriesForTab('inspiration').length, 5)
@@ -80,7 +75,6 @@ describe('Shared Tabs Catalog (共享契约层单一真源) 规格与规范测�
     assert.equal(getSubCategoriesForTab('trending').length, 8)
     assert.equal(getSubCategoriesForTab('skills').length, 7)
 
-    // 校验 searchPlaceholder
     assert.equal(SHARED_I18N_SPEC.searchPlaceholder, '搜索素材')
     assert.equal(SHARED_I18N_SPEC.actions.fullscreen, '全屏')
     assert.equal(SHARED_I18N_SPEC.actions.collapse, '收起')
@@ -89,7 +83,6 @@ describe('Shared Tabs Catalog (共享契约层单一真源) 规格与规范测�
   })
 
   it('T04: resolveCloudCategory 将二级分类正确映射为云端真实枚举', () => {
-    // 基础映射：ID 与中文名
     assert.equal(resolveCloudCategory('beauty-personal'), 'beauty_skincare')
     assert.equal(resolveCloudCategory('美妆个护'), 'beauty_skincare')
     assert.equal(resolveCloudCategory('fashion-style'), 'fashion')
@@ -105,7 +98,6 @@ describe('Shared Tabs Catalog (共享契约层单一真源) 规格与规范测�
     assert.equal(resolveCloudCategory('pet-lifestyle'), 'pets')
     assert.equal(resolveCloudCategory('萌宠生活'), 'pets')
 
-    // 空、'all' 或 '全部' 返回 undefined
     assert.equal(resolveCloudCategory('all'), undefined)
     assert.equal(resolveCloudCategory('ALL'), undefined)
     assert.equal(resolveCloudCategory('全部'), undefined)
@@ -114,7 +106,6 @@ describe('Shared Tabs Catalog (共享契约层单一真源) 规格与规范测�
     assert.equal(resolveCloudCategory(null), undefined)
     assert.equal(resolveCloudCategory(undefined), undefined)
 
-    // 已是合法枚举或未知分类原样返回
     assert.equal(resolveCloudCategory('beauty_skincare'), 'beauty_skincare')
     assert.equal(resolveCloudCategory('fashion'), 'fashion')
     assert.equal(resolveCloudCategory('custom_category'), 'custom_category')

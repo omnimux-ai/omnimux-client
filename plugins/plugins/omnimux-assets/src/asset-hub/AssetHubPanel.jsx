@@ -4,31 +4,27 @@ import { clampUtf16Safe } from '../utf16.js'
 import { AssetHubHeader } from './AssetHubHeader.jsx'
 import { AssetHubToolbar } from './AssetHubToolbar.jsx'
 import { AssetHubGrid } from './AssetHubGrid.jsx'
-import { getGlobalAssetHubNavStore } from '../../../omnimux/src/client/workbench/asset-hub-store.js'
+import { getGlobalAssetHubNavStore } from '@omnimux/client-shared/asset-hub-store'
 import { loadAssetHubData, filterAssetHubItems, adaptCardToAttachmentPayload } from '../../../omnimux/src/client/workbench/asset-hub-data.js'
-import { getGlobalAttachmentStore } from '../../../omnimux/src/client/attachments/store.ts'
+import { getGlobalAttachmentStore } from '@omnimux/client-shared/attachments-store'
 import {
   COMPOSER_DRAFT_CHANGED_EVENT,
   LIBRARY_STAGE_PROMPT_EVENT,
   draftContainsLibraryPrompt,
   mergeLibraryPrompt,
   promptForCard,
+  removeLibraryPrompt,
+} from '@omnimux/client-shared/library-prompt'
+import {
   publishActiveSkill,
   readActiveSkill,
-  removeLibraryPrompt,
   requestSkillAttach,
   subscribeSkillChanged,
-} from '../../../omnimux/src/client/composer-add/library-stage-model.js'
-import {
-  isHostRightSidebarFullscreen,
-  enterHostRightSidebarFullscreen,
-  exitHostRightSidebarFullscreen,
-} from '../../../omnimux/src/client/workbench/host-fullscreen.js'
-import { hostDocument } from '../../../omnimux/src/client/workbench/host-adapter.js'
+} from '@omnimux/client-shared/skill-event'
 import { installAssetHubStyles } from './styles/asset-hub-styles.js'
-import { ensureAssetCardStyles } from '../../../omnimux/src/client/components/asset-picker/AssetPickerCard.jsx'
-import { ensureProductCardStyles } from '../../../omnimux/src/client/components/product-picker/ProductPickerCard.jsx'
-import { ensureInspirationCardStyles } from '../../../omnimux/src/client/components/inspiration-picker/InspirationPickerCard.jsx'
+import { ensureAssetCardStyles } from '@omnimux/client-shared/picker-cards/asset-card'
+import { ensureProductCardStyles } from '@omnimux/client-shared/picker-cards/product-card'
+import { ensureInspirationCardStyles } from '@omnimux/client-shared/picker-cards/inspiration-card'
 import { ensureLibraryFlowStyles } from '../../../omnimux/src/client/components/library-flow/UnifiedLibraryGrid.jsx'
 
 function getAssetHubCardPrompt(item) {
@@ -80,14 +76,76 @@ function focusComposerInput(doc) {
   visibleTarget?.focus?.({ preventScroll: true })
 }
 
+function resolvePanelDocument() {
+  if (typeof globalThis.document !== 'undefined') return globalThis.document
+  return typeof globalThis.window !== 'undefined' ? globalThis.window?.document ?? null : null
+}
+
+function resolveWorkbenchApi(propsWorkbench, doc) {
+  if (propsWorkbench) return propsWorkbench
+  const win = doc?.defaultView || (typeof globalThis.window !== 'undefined' ? globalThis.window : null)
+  return win?.__omnimuxWorkbench || (typeof globalThis.window !== 'undefined' ? globalThis.window.__omnimuxWorkbench : null) || null
+}
+
+function readRightSidebarFullscreen(doc, wb) {
+  if (typeof wb?.isRightSidebarFullscreen === 'function') {
+    return Boolean(wb.isRightSidebarFullscreen(doc))
+  }
+  if (!doc || typeof doc.querySelector !== 'function') return false
+  try {
+    const isVisiblePanel = (el) => {
+      if (!el) return false
+      if (typeof el.closest !== 'function') return true
+      if (el.hasAttribute?.('hidden') || el.getAttribute?.('aria-hidden') === 'true') return false
+      return !el.parentElement?.closest?.('[hidden], [aria-hidden="true"]')
+    }
+    const fullscreenPanels = typeof doc.querySelectorAll === 'function'
+      ? [...doc.querySelectorAll('[data-sidebar-right-panel="fullscreen"][data-sidebar-right-open]')]
+      : [doc.querySelector('[data-sidebar-right-panel="fullscreen"][data-sidebar-right-open]')].filter(Boolean)
+    if (fullscreenPanels.some(isVisiblePanel)) return true
+    if (!doc.querySelector('[data-rightbar-fullscreen="true"]')) return false
+    const allPanels = typeof doc.querySelectorAll === 'function'
+      ? [...doc.querySelectorAll('[data-sidebar-right-panel]')]
+      : [doc.querySelector('[data-sidebar-right-panel]')].filter(Boolean)
+    if (allPanels.length > 0 && !allPanels.some(isVisiblePanel)) return false
+    const activePanel = allPanels.find(isVisiblePanel)
+    return activePanel?.getAttribute?.('data-sidebar-right-panel') !== 'push'
+  } catch {
+    return false
+  }
+}
+
+function enterRightSidebarFullscreen(doc, wb) {
+  if (typeof wb?.enterRightSidebarFullscreen === 'function') {
+    return wb.enterRightSidebarFullscreen(doc)
+  }
+  if (typeof wb?.setFocus === 'function') {
+    wb.setFocus('gui', undefined, {}, undefined, { persistUserIntent: false })
+    return true
+  }
+  return false
+}
+
+function exitRightSidebarFullscreen(doc, wb) {
+  if (typeof wb?.exitRightSidebarFullscreen === 'function') {
+    return wb.exitRightSidebarFullscreen(doc)
+  }
+  if (typeof wb?.setFocus === 'function') {
+    wb.setFocus('split')
+    return true
+  }
+  return false
+}
+
 /**
  * 右栏素材工作台（Asset Hub Panel）
  * 彻底废除旧全屏弹窗，作为右侧边栏第三栏原生工作台运行。
  */
 export function AssetHubPanel(props) {
   const isEn = Boolean(props?.isEn)
+  const workbenchProp = props.workbench
   useEffect(() => {
-    const doc = hostDocument()
+    const doc = resolvePanelDocument()
     ensureAssetCardStyles(doc)
     ensureProductCardStyles(doc)
     ensureInspirationCardStyles(doc)
@@ -108,12 +166,15 @@ export function AssetHubPanel(props) {
   const currentFilter = secondaryFilters[activeTab] || '全部'
 
   // 2. 宿主全屏状态跟踪
-  const [isFullscreen, setIsFullscreen] = useState(() => isHostRightSidebarFullscreen(hostDocument()))
+  const [isFullscreen, setIsFullscreen] = useState(() => {
+    const doc = resolvePanelDocument()
+    return readRightSidebarFullscreen(doc, resolveWorkbenchApi(workbenchProp, doc))
+  })
 
   useEffect(() => {
-    const doc = hostDocument()
+    const doc = resolvePanelDocument()
     const updateFs = () => {
-      const fs = isHostRightSidebarFullscreen(doc)
+      const fs = readRightSidebarFullscreen(doc, resolveWorkbenchApi(workbenchProp, doc))
       setIsFullscreen(fs)
       navStore.setIsFullscreen(fs)
     }
@@ -121,9 +182,10 @@ export function AssetHubPanel(props) {
     updateFs()
 
     const onKeyDown = (e) => {
-      if (e.key === 'Escape' && isHostRightSidebarFullscreen(doc)) {
+      const wb = resolveWorkbenchApi(workbenchProp, doc)
+      if (e.key === 'Escape' && readRightSidebarFullscreen(doc, wb)) {
         e.preventDefault()
-        exitHostRightSidebarFullscreen(doc)
+        exitRightSidebarFullscreen(doc, wb)
         updateFs()
       }
     }
@@ -146,7 +208,7 @@ export function AssetHubPanel(props) {
       observer?.disconnect()
       doc?.defaultView?.removeEventListener?.('keydown', onKeyDown)
     }
-  }, [navStore])
+  }, [navStore, workbenchProp])
 
   // 3. 订阅当前会话与附件列表（优先经 __omnimuxWorkbench.getCurrentSessionId() 取真正在屏会话）
   const workbench = props.workbench || (typeof window !== 'undefined' ? window.__omnimuxWorkbench : null)
@@ -200,13 +262,13 @@ export function AssetHubPanel(props) {
 
   const [composerDraft, setComposerDraft] = useState('')
   const [activeSkill, setActiveSkill] = useState(() => {
-    const doc = hostDocument() || (typeof document !== 'undefined' ? document : null)
+    const doc = resolvePanelDocument()
     const win = doc?.defaultView || (typeof window !== 'undefined' ? window : null)
     return readActiveSkill(win)
   })
 
   useEffect(() => {
-    const doc = hostDocument() || (typeof document !== 'undefined' ? document : null)
+    const doc = resolvePanelDocument()
     const win = doc?.defaultView || (typeof window !== 'undefined' ? window : null)
     setActiveSkill(readActiveSkill(win))
     const unsubscribeSkill = subscribeSkillChanged(setActiveSkill, win)
@@ -318,7 +380,7 @@ export function AssetHubPanel(props) {
   // 6. 交互处理
   const revealConversationIfHidden = (doc, wb) => {
     const hasCollapsedAttr = Boolean(doc?.documentElement?.hasAttribute?.('data-omnimux-conversation-collapsed'))
-    const needsReveal = isHostRightSidebarFullscreen(doc) || hasCollapsedAttr
+    const needsReveal = readRightSidebarFullscreen(doc, wb) || hasCollapsedAttr
     if (!needsReveal) return
     let revealed = false
     if (typeof wb?.ensureConversationVisible === 'function') {
@@ -331,9 +393,9 @@ export function AssetHubPanel(props) {
     }
     if (!revealed) {
       try {
-        exitHostRightSidebarFullscreen(doc)
+        exitRightSidebarFullscreen(doc, wb)
       } catch (err) {
-        console.debug('[omnimux-assets] AssetHubPanel exitHostRightSidebarFullscreen failed:', err)
+        console.debug('[omnimux-assets] AssetHubPanel exitRightSidebarFullscreen failed:', err)
       }
     }
     setIsFullscreen(false)
@@ -341,29 +403,31 @@ export function AssetHubPanel(props) {
   }
 
   const handleToggleFullscreen = () => {
-    const doc = hostDocument()
-    if (isHostRightSidebarFullscreen(doc)) {
-      exitHostRightSidebarFullscreen(doc)
+    const doc = resolvePanelDocument()
+    const wb = resolveWorkbenchApi(workbenchProp, doc)
+    if (readRightSidebarFullscreen(doc, wb)) {
+      exitRightSidebarFullscreen(doc, wb)
       setIsFullscreen(false)
       navStore.setIsFullscreen(false)
     } else {
-      enterHostRightSidebarFullscreen(doc)
+      enterRightSidebarFullscreen(doc, wb)
       setIsFullscreen(true)
       navStore.setIsFullscreen(true)
     }
   }
 
   const handleCollapse = () => {
-    const wb = props.workbench || (typeof window !== 'undefined' ? window.__omnimuxWorkbench : null)
+    const doc = resolvePanelDocument()
+    const wb = resolveWorkbenchApi(workbenchProp, doc)
     return wb?.closePanel?.() ?? wb?.closeWorkbenchPanel?.()
   }
 
   const handleAttach = (item) => {
     const payload = adaptCardToAttachmentPayload(item)
     const prompt = getAssetHubCardPrompt(item)
-    const doc = hostDocument() || (typeof document !== 'undefined' ? document : null)
+    const doc = resolvePanelDocument()
     const win = doc?.defaultView || (typeof window !== 'undefined' ? window : null)
-    const wb = props.workbench || win?.__omnimuxWorkbench || (typeof window !== 'undefined' ? window.__omnimuxWorkbench : null)
+    const wb = resolveWorkbenchApi(workbenchProp, doc)
 
     const dispatchPromptEvent = (mode) => {
       if (!prompt) return { handled: false }

@@ -202,4 +202,3 @@ export function resolveCloudCategory(subCategoryId, tabId = 'trending') {
   const categoryMap = CLOUD_CATEGORY_MAP[tabId] || CLOUD_CATEGORY_MAP.trending
   return categoryMap?.[raw] || raw
 }
-
