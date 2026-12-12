@@ -3,6 +3,7 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
+import { normalizeAcpReasoning } from './reasoning-efforts.js'
 
 const START_TIMEOUT_MS = 8_000
 const PROMPT_TIMEOUT_MS = 120_000
@@ -29,22 +30,95 @@ function selectOption(result, category) {
     ?? selects.find((option) => option.id === category && option.category == null)
 }
 
+function selectThoughtOption(result) {
+  return selectOption(result, 'thought_level') ?? selectOption(result, 'reasoning_effort')
+}
+
 function choices(option) {
   const rows = Array.isArray(option?.options) ? option.options : []
   return rows.flatMap((row) => Array.isArray(row?.options) ? row.options : [row])
 }
 
+function legacyMetaReasoning(meta) {
+  if (!meta || typeof meta !== 'object' || meta.supportsReasoningEffort === false) return undefined
+  if (!Array.isArray(meta.reasoningEfforts)) return undefined
+  const entries = meta.reasoningEfforts
+    .map((item) => {
+      if (typeof item === 'string') return item
+      if (!item || typeof item !== 'object') return null
+      const id = item.value ?? item.id
+      const name = item.label ?? item.name ?? id
+      return id ? { id, name, ...(typeof item.description === 'string' ? { description: item.description } : {}) } : null
+    })
+    .filter(Boolean)
+  const fallbackDefault = meta.reasoningEfforts.find((item) => item && typeof item === 'object' && item.default === true)
+  const defaultEffort = typeof meta.reasoningEffort === 'string'
+    ? meta.reasoningEffort
+    : (fallbackDefault?.value ?? fallbackDefault?.id)
+  return normalizeAcpReasoning(entries, defaultEffort)
+}
+
 function selectableModels(session, spec) {
   const option = selectOption(session, 'model')
-  const legacy = session?.models?.availableModels
-  const rows = Array.isArray(legacy) && (!option || spec.legacyModelConfigId)
-    ? legacy.map((row) => ({ id: row?.modelId, name: row?.name }))
-    : choices(option).map((row) => ({ id: row?.value, name: row?.name }))
+  const legacy = Array.isArray(session?.models?.availableModels) ? session.models.availableModels : []
+  const legacyById = new Map()
+  for (const row of legacy) {
+    if (validId(row?.modelId) && !legacyById.has(row.modelId)) {
+      legacyById.set(row.modelId, row)
+    }
+  }
+  const thoughtOpt = selectThoughtOption(session)
+  const thoughtChoices = choices(thoughtOpt)
+    .filter((choice) => validId(choice?.value))
+    .map((choice) => ({
+      id: choice.value,
+      name: choice.name ?? choice.label ?? choice.value,
+      ...(typeof choice.description === 'string' && choice.description ? { description: choice.description } : {}),
+    }))
+
+  const rows = legacy.length > 0 && (!option || spec.legacyModelConfigId)
+    ? legacy.map((row) => ({ id: row?.modelId, name: row?.name, meta: row?._meta }))
+    : choices(option).map((row) => ({ id: row?.value, name: row?.name, meta: row?._meta }))
+
+  const suffixEffortsByModel = new Map()
+  if (thoughtChoices.length > 0 && legacyById.size > 0) {
+    for (const { id } of rows) {
+      if (!validId(id)) continue
+      const matched = thoughtChoices.filter((choice) => legacyById.has(`${id}-${choice.id}`))
+      if (matched.length > 0) suffixEffortsByModel.set(id, matched)
+    }
+  }
+  const hasAnySuffixSplit = suffixEffortsByModel.size > 0
+
   const models = new Map()
-  for (const { id, name } of rows) {
+  for (const { id, name, meta: rowMeta } of rows) {
     if (!validId(id) || models.has(id)) continue
     const displayName = validId(name) && name.length <= 256 ? name : id
-    models.set(id, { id, name: displayName })
+    const legacyRow = legacyById.get(id)
+    const meta = legacyRow?._meta ?? rowMeta
+    let reasoning
+    if (meta && typeof meta === 'object' && (meta.supportsReasoningEffort === false || Array.isArray(meta.reasoningEfforts))) {
+      reasoning = legacyMetaReasoning(meta)
+    } else if (hasAnySuffixSplit) {
+      const matched = suffixEffortsByModel.get(id)
+      if (matched && matched.length > 0) {
+        const currentLegacyId = session?.models?.currentModelId
+        const activeSuffix = typeof currentLegacyId === 'string' && currentLegacyId.startsWith(`${id}-`)
+          ? currentLegacyId.slice(id.length + 1)
+          : undefined
+        const defaultEffort = activeSuffix && matched.some((item) => item.id === activeSuffix)
+          ? activeSuffix
+          : thoughtOpt?.currentValue
+        reasoning = normalizeAcpReasoning(matched, defaultEffort)
+      }
+    } else if (thoughtChoices.length > 0) {
+      reasoning = normalizeAcpReasoning(thoughtChoices, thoughtOpt?.currentValue)
+    }
+    models.set(id, {
+      id,
+      name: displayName,
+      ...(reasoning ? { reasoning } : {}),
+    })
   }
   return [...models.values()]
 }
@@ -318,7 +392,10 @@ export async function probeAcpCliSession(launch, spec) {
 function textPrompt(options, name) {
   // An ordinary DSH turn carries optional tool schemas. An explicit tool
   // requirement or advanced generation control cannot be applied through ACP.
-  if (options.reasoningEffort !== undefined || options.temperature !== undefined
+  if (options.reasoningEffort !== undefined && !validId(options.reasoningEffort)) {
+    throw new LlmError(name + ' does not support reasoning effort', 'UNSUPPORTED_REASONING_EFFORT')
+  }
+  if (options.temperature !== undefined
     || options.maxTokens !== undefined || options.stop?.length
     || (options.toolChoice !== undefined && !['auto', 'none'].includes(options.toolChoice))) {
     throw new LlmError(name + ' supports plain text conversation controls only', 'UNSUPPORTED_OPTION')
@@ -354,16 +431,48 @@ async function selectModel(client, session, spec, model) {
       const current = configOptions.find((option) => option?.id === mode.id)?.currentValue
       if (!spec.safeModes.includes(current)) throw protocolError(spec.name, 'changed its text-only session mode')
     }
-    return
+    return { ...session, configOptions }
   }
-  if (session.models?.currentModelId === model) return
+  if (session.models?.currentModelId === model) return session
   const result = await client.call('session/set_model', { sessionId: session.sessionId, modelId: model })
   if (!acknowledged(result, 'currentModelId', model)) throw protocolError(spec.name, 'did not apply the selected model')
+  return { ...session, models: { ...session.models, currentModelId: model } }
 }
 
-async function* promptAcp(client, session, spec, model, text) {
+async function selectReasoningEffort(client, session, spec, reasoningEffort, model = '') {
+  if (reasoningEffort === undefined) return session
+  if (!validId(reasoningEffort)) {
+    throw new LlmError(spec.name + ' does not support reasoning effort', 'UNSUPPORTED_REASONING_EFFORT')
+  }
+  const thoughtOpt = selectThoughtOption(session)
+  const supportedByOption = choices(thoughtOpt).some((choice) => choice?.value === reasoningEffort)
+  const selectedModelEntry = model ? selectableModels(session, spec).find((entry) => entry.id === model) : undefined
+  const supportedByModel = !model || !selectedModelEntry
+    ? true
+    : Boolean(selectedModelEntry.reasoning?.efforts.some((effort) => effort.id === reasoningEffort))
+  if (!thoughtOpt || !supportedByOption || !supportedByModel) {
+    throw new LlmError(
+      spec.name + ' does not support reasoning effort "' + reasoningEffort + '"',
+      'UNSUPPORTED_REASONING_EFFORT',
+    )
+  }
+  if (thoughtOpt.currentValue === reasoningEffort) return session
+  const configOptions = await setConfigOption(client, session.sessionId, thoughtOpt.id, reasoningEffort, spec.name, 'reasoning effort')
+  const mode = selectOption(session, 'mode')
+  if (mode && spec.safeModes?.includes(mode.currentValue)) {
+    const current = configOptions.find((option) => option?.id === mode.id)?.currentValue
+    if (!spec.safeModes.includes(current)) throw protocolError(spec.name, 'changed its text-only session mode')
+  }
+  return { ...session, configOptions }
+}
+
+async function* promptAcp(client, session, spec, model, text, reasoningEffort) {
   const { sessionId } = session
-  if (model !== '') await selectModel(client, session, spec, model)
+  let activeSession = session
+  if (model !== '') activeSession = await selectModel(client, activeSession, spec, model)
+  if (reasoningEffort !== undefined) {
+    activeSession = await selectReasoningEffort(client, activeSession, spec, reasoningEffort, model)
+  }
   const prompt = client.request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] })
   let answer = ''
   let response
@@ -409,8 +518,14 @@ export async function runAcpCliText(launch, spec, { model = '', prompt, system }
   return answer.trim()
 }
 
-function modelInfo(provider, { id, name }) {
-  return { provider, id, name: name || id, inputModalities: ['text'] }
+function modelInfo(provider, { id, name, reasoning }) {
+  return {
+    provider,
+    id,
+    name: name || id,
+    inputModalities: ['text'],
+    ...(reasoning ? { reasoning } : {}),
+  }
 }
 
 export class AcpCliAdapter extends LlmAdapter {
@@ -432,10 +547,11 @@ export class AcpCliAdapter extends LlmAdapter {
   async listModels(provider) {
     // DSH follows each list request with one resolve per advertised model.
     // Install a new scope up front so an older read cannot restore withdrawn entries.
-    const enumeration = { provider, expiresAt: 0, names: new Map() }
+    const enumeration = { provider, expiresAt: 0, entries: new Map() }
     this.#modelEnumeration = enumeration
-    const models = (await this.readModels()).map((model) => modelInfo(provider, model))
-    enumeration.names = new Map(models.map(({ id, name }) => [id, name]))
+    const rawModels = await this.readModels()
+    const models = rawModels.map((model) => modelInfo(provider, model))
+    enumeration.entries = new Map(rawModels.map((entry) => [entry.id, entry]))
     enumeration.expiresAt = this.now() + MODEL_ENUMERATION_TTL_MS
     return models
   }
@@ -444,14 +560,14 @@ export class AcpCliAdapter extends LlmAdapter {
     const { name } = this.spec
     throwIfAborted(signal, name)
     const enumeration = this.#modelEnumeration
-    const names = enumeration?.provider === provider && enumeration?.expiresAt > this.now()
-      ? enumeration.names
+    const entries = enumeration?.provider === provider && enumeration?.expiresAt > this.now()
+      ? enumeration.entries
       : undefined
-    const listedName = names?.get(model)
-    names?.delete(model)
-    const match = listedName === undefined
+    const listedEntry = entries?.get(model)
+    entries?.delete(model)
+    const match = listedEntry === undefined
       ? (await this.readModels()).find(({ id }) => id === model)
-      : { id: model, name: listedName }
+      : listedEntry
     throwIfAborted(signal, name)
     if (!match) throw unknownModel(name)
     return modelInfo(provider, match)
@@ -464,7 +580,7 @@ export class AcpCliAdapter extends LlmAdapter {
     const text = textPrompt(options, name)
     const command = await this.resolveCommand()
     const reason = yield* withAcpSession({ ...command, signal: options.signal, spawnProcess: this.spawnProcess }, this.spec,
-      (client, session) => promptAcp(client, session, this.spec, options.model, text))
+      (client, session) => promptAcp(client, session, this.spec, options.model, text, options.reasoningEffort))
     yield { type: 'finish', reason }
   }
 }
