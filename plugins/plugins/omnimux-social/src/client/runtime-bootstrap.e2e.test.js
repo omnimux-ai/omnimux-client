@@ -77,6 +77,7 @@ function loadSocialStage() {
 
 const SocialStage = loadSocialStage()
 const tZh = (key) => (typeof zh[key] === 'string' ? zh[key] : key)
+const tEn = (key) => (typeof en[key] === 'string' ? en[key] : key)
 
 async function flushUi() {
   for (let i = 0; i < 6; i += 1) {
@@ -268,8 +269,8 @@ describe('SocialStage runtime auto-start, one-click bootstrap progress & Runtime
     const host = document.createElement('div')
     document.body.append(host)
     const root = createRoot(host)
-    const render = async (locale) => {
-      await act(async () => { root.render(h(SocialStage, { t: (key) => locale[key] ?? key, visible: true })) })
+    const render = async (t) => {
+      await act(async () => { root.render(h(SocialStage, { t, visible: true })) })
       await flushUi()
     }
     const readMcp = (summary, locale) => {
@@ -279,7 +280,7 @@ describe('SocialStage runtime auto-start, one-click bootstrap progress & Runtime
     }
 
     try {
-      await render(zh)
+      await render(tZh)
       const runtimeTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabEnv))
       await act(async () => { runtimeTab.click() })
       await flushUi()
@@ -289,7 +290,7 @@ describe('SocialStage runtime auto-start, one-click bootstrap progress & Runtime
       assert.ok(summary.parentElement.open)
       assert.deepEqual(readMcp(summary, zh), [`MCP ${zh.statusError}`, zh.statusError])
 
-      await render(en)
+      await render(tEn)
       assert.deepEqual(readMcp(summary, en), [`MCP ${en.statusError}`, en.statusError])
 
       mcpState = 'registered'
