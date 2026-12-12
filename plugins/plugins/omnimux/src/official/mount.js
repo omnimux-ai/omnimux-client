@@ -72,6 +72,11 @@ export function mountOfficial(ctx, deps) {
     allowPublicTweet: !['off', '0', 'false', 'no'].includes(String(env.OMNIMUX_INSPIRATION_SOCIAL_FALLBACK || '').trim().toLowerCase()),
   })
 
+  const guardedSocialFetch = async (toolName, args, exec) => {
+    assertCapabilityEnabled(gate, toolName, 'tool')
+    return await fetchSocial(args, exec)
+  }
+
   // Publish a local inspiration (upload assets → publish) on behalf of a
   // vertical. The vertical owns the local library and hands over file paths plus
   // metadata; the gateway key, the upload route and the publish payload stay in
@@ -87,92 +92,89 @@ export function mountOfficial(ctx, deps) {
     ctx.provide('socialData', {
       // Same capability assertion the tool wrapper runs, so a consumer of the
       // seam cannot reach the upstream while `omnimux_social_data` is disabled.
-      fetch: (args, exec) => {
-        assertCapabilityEnabled(gate, 'omnimux_social_data', 'tool')
-        return fetchSocial(args, exec)
-      },
+      fetch: (args, exec) => guardedSocialFetch('omnimux_social_data', args, exec),
     })
     ctx.provide('youtube', {
-      getVideo: (args) => {
+      getVideo: (args, exec) => {
         const payload = typeof args === 'string'
           ? (args.includes('://') || args.includes('.') ? { url: args } : { id: args })
           : { url: args?.url, id: args?.video_id || args?.id }
-        return fetchSocialData(client, { platform: 'youtube', capability: 'video', ...payload })
+        return guardedSocialFetch('omnimux_youtube_video', { platform: 'youtube', capability: 'video', ...payload }, exec)
       },
-      getChannel: (args) => {
+      getChannel: (args, exec) => {
         const payload = typeof args === 'string'
           ? (args.includes('://') ? { url: args } : { id: args })
           : { url: args?.url, id: args?.channel_id || args?.id }
-        return fetchSocialData(client, { platform: 'youtube', capability: 'user', ...payload })
+        return guardedSocialFetch('omnimux_youtube_channel', { platform: 'youtube', capability: 'user', ...payload }, exec)
       },
-      getPosts: (args) => {
+      getPosts: (args, exec) => {
         const payload = typeof args === 'string'
           ? (args.includes('://') ? { url: args } : { id: args })
           : { url: args?.url, id: args?.channel_id || args?.id, query: args?.continuation_token }
-        return fetchSocialData(client, { platform: 'youtube', capability: 'posts', ...payload })
+        return guardedSocialFetch('omnimux_youtube_posts', { platform: 'youtube', capability: 'posts', ...payload }, exec)
       },
-      search: (args) => {
+      search: (args, exec) => {
         const query = typeof args === 'string' ? args : args?.query
-        return fetchSocialData(client, { platform: 'youtube', capability: 'search', query })
+        return guardedSocialFetch('omnimux_youtube_search', { platform: 'youtube', capability: 'search', query }, exec)
       },
     })
     ctx.provide('tiktok', {
-      getVideo: (args) => {
+      getVideo: (args, exec) => {
         const payload = typeof args === 'string'
           ? (args.includes('://') ? { url: args } : { id: args })
           : { url: args?.url, id: args?.aweme_id || args?.id }
-        return fetchSocialData(client, { platform: 'tiktok', capability: 'video', ...payload })
+        return guardedSocialFetch('omnimux_tiktok_video', { platform: 'tiktok', capability: 'video', ...payload }, exec)
       },
-      getUser: (args) => {
+      getUser: (args, exec) => {
         const payload = typeof args === 'string'
           ? (args.includes('://') ? { url: args } : { id: args })
           : { url: args?.url, id: args?.unique_id || args?.uniqueId || args?.id }
-        return fetchSocialData(client, { platform: 'tiktok', capability: 'user', ...payload })
+        return guardedSocialFetch('omnimux_tiktok_user', { platform: 'tiktok', capability: 'user', ...payload }, exec)
       },
-      getPosts: (args) => {
+      getPosts: (args, exec) => {
         const payload = typeof args === 'string'
           ? (args.includes('://') ? { url: args } : { id: args })
           : { url: args?.url, id: args?.unique_id || args?.uniqueId || args?.id, query: args?.cursor }
-        return fetchSocialData(client, { platform: 'tiktok', capability: 'posts', ...payload })
+        return guardedSocialFetch('omnimux_tiktok_posts', { platform: 'tiktok', capability: 'posts', ...payload }, exec)
       },
-      search: (args) => {
+      search: (args, exec) => {
         const query = typeof args === 'string' ? args : args?.query || args?.keyword
-        return fetchSocialData(client, { platform: 'tiktok', capability: 'search', query })
+        return guardedSocialFetch('omnimux_tiktok_search', { platform: 'tiktok', capability: 'search', query }, exec)
       },
-      searchShop: (args) => {
+      searchShop: (args, exec) => {
         const query = typeof args === 'string' ? args : args?.query || args?.search_word || args?.keyword
         const region = typeof args === 'object' ? args?.region : undefined
-        return fetchSocialData(client, { platform: 'tiktok', capability: 'shop_search_v2', query, region })
+        return guardedSocialFetch('omnimux_tiktok_shop_search', { platform: 'tiktok', capability: 'shop_search_v2', query, region }, exec)
       },
-      getProduct: (args) => {
+      getProduct: (args, exec) => {
         const payload = typeof args === 'string'
           ? (args.includes('://') ? { url: args } : { id: args })
           : { url: args?.url, id: args?.product_id || args?.id, region: args?.region }
-        return fetchSocialData(client, { platform: 'tiktok', capability: 'shop_product', ...payload })
+        return guardedSocialFetch('omnimux_tiktok_shop_product', { platform: 'tiktok', capability: 'shop_product', ...payload }, exec)
       },
     })
     ctx.provide('instagram', {
-      getPost: (args) => {
+      getPost: (args, exec) => {
         const payload = typeof args === 'string'
           ? (args.includes('://') ? { url: args } : { id: args })
           : { url: args?.url, id: args?.media_id || args?.id }
-        return fetchSocialData(client, { platform: 'instagram', capability: 'post', ...payload })
+        return guardedSocialFetch('omnimux_instagram_post', { platform: 'instagram', capability: 'post', ...payload }, exec)
       },
-      getUser: (args) => {
+      getUser: (args, exec) => {
         const payload = typeof args === 'string'
           ? (args.includes('://') ? { url: args } : { id: args })
           : { url: args?.url, id: args?.username || args?.id }
-        return fetchSocialData(client, { platform: 'instagram', capability: 'user', ...payload })
+        return guardedSocialFetch('omnimux_instagram_user', { platform: 'instagram', capability: 'user', ...payload }, exec)
       },
-      getPosts: (args) => {
+      getPosts: (args, exec) => {
         const payload = typeof args === 'string'
           ? (args.includes('://') ? { url: args } : { id: args })
           : { url: args?.url, id: args?.username || args?.id }
-        return fetchSocialData(client, { platform: 'instagram', capability: 'posts', ...payload })
+        return guardedSocialFetch('omnimux_instagram_posts', { platform: 'instagram', capability: 'posts', ...payload }, exec)
       },
-      search: (args) => {
+      search: (args, exec) => {
         const query = typeof args === 'string' ? args : args?.query
-        return fetchSocialData(client, { platform: 'instagram', capability: 'search', query })
+        return guardedSocialFetch('omnimux_instagram_search', { platform: 'instagram', capability: 'search', query }, exec)
       },
     })
     ctx.provide('x', {
@@ -180,23 +182,23 @@ export function mountOfficial(ctx, deps) {
         const payload = typeof args === 'string'
           ? (args.includes('://') ? { url: args } : { id: args })
           : { url: args?.url, id: args?.tweet_id || args?.id }
-        return fetchSocial({ platform: 'x', capability: 'tweet', ...payload }, exec)
+        return guardedSocialFetch('omnimux_x_tweet', { platform: 'x', capability: 'tweet', ...payload }, exec)
       },
-      getUser: (args) => {
+      getUser: (args, exec) => {
         const payload = typeof args === 'string'
           ? (args.includes('://') ? { url: args } : { id: args })
           : { url: args?.url, id: args?.screen_name || args?.username || args?.id }
-        return fetchSocialData(client, { platform: 'x', capability: 'user', ...payload })
+        return guardedSocialFetch('omnimux_x_user', { platform: 'x', capability: 'user', ...payload }, exec)
       },
-      getPosts: (args) => {
+      getPosts: (args, exec) => {
         const payload = typeof args === 'string'
           ? (args.includes('://') ? { url: args } : { id: args })
           : { url: args?.url, id: args?.screen_name || args?.username || args?.id }
-        return fetchSocialData(client, { platform: 'x', capability: 'posts', ...payload })
+        return guardedSocialFetch('omnimux_x_posts', { platform: 'x', capability: 'posts', ...payload }, exec)
       },
-      search: (args) => {
+      search: (args, exec) => {
         const query = typeof args === 'string' ? args : args?.query || args?.keyword
-        return fetchSocialData(client, { platform: 'x', capability: 'search', query })
+        return guardedSocialFetch('omnimux_x_search', { platform: 'x', capability: 'search', query }, exec)
       },
     })
     // Domain plugins read connected accounts and analytics through these seams.
@@ -321,12 +323,12 @@ export function mountOfficial(ctx, deps) {
       url: { type: 'string', description: 'TikTok video URL' },
       aweme_id: { type: 'string', description: 'TikTok aweme/video numeric ID' },
     },
-    (args) => fetchSocialData(client, {
+    (args, exec) => fetchSocial({
       platform: 'tiktok',
       capability: 'video',
       url: args.url,
       id: args.aweme_id,
-    }),
+    }, exec),
   )
 
   tool(
@@ -336,12 +338,12 @@ export function mountOfficial(ctx, deps) {
       url: { type: 'string', description: 'TikTok creator profile URL' },
       unique_id: { type: 'string', description: 'TikTok username/unique handle (@...)' },
     },
-    (args) => fetchSocialData(client, {
+    (args, exec) => fetchSocial({
       platform: 'tiktok',
       capability: 'user',
       url: args.url,
       id: args.unique_id,
-    }),
+    }, exec),
   )
 
   tool(
@@ -352,13 +354,13 @@ export function mountOfficial(ctx, deps) {
       unique_id: { type: 'string', description: 'TikTok username/unique handle' },
       cursor: { type: 'string', description: 'Pagination cursor for next page' },
     },
-    (args) => fetchSocialData(client, {
+    (args, exec) => fetchSocial({
       platform: 'tiktok',
       capability: 'posts',
       url: args.url,
       id: args.unique_id,
       query: args.cursor,
-    }),
+    }, exec),
   )
 
   tool(
@@ -367,11 +369,11 @@ export function mountOfficial(ctx, deps) {
     {
       query: { type: 'string', required: true, description: 'Search keyword query' },
     },
-    (args) => fetchSocialData(client, {
+    (args, exec) => fetchSocial({
       platform: 'tiktok',
       capability: 'search',
       query: args.query,
-    }),
+    }, exec),
   )
 
   tool(
@@ -381,12 +383,12 @@ export function mountOfficial(ctx, deps) {
       query: { type: 'string', required: true, description: 'Product search keyword' },
       region: { type: 'string', description: 'Country/region code (e.g. US, SG, GB, ID, MY, TH, VN, PH). Defaults to SG' },
     },
-    (args) => fetchSocialData(client, {
+    (args, exec) => fetchSocial({
       platform: 'tiktok',
       capability: 'shop_search_v2',
       query: args.query,
       region: args.region,
-    }),
+    }, exec),
   )
 
   tool(
@@ -397,13 +399,13 @@ export function mountOfficial(ctx, deps) {
       product_id: { type: 'string', description: 'TikTok Shop product numeric ID' },
       region: { type: 'string', description: 'Country/region code (e.g. US, SG). Auto-detected if URL has region' },
     },
-    (args) => fetchSocialData(client, {
+    (args, exec) => fetchSocial({
       platform: 'tiktok',
       capability: 'shop_product',
       url: args.url,
       id: args.product_id,
       region: args.region,
-    }),
+    }, exec),
   )
 
   tool(
@@ -413,12 +415,12 @@ export function mountOfficial(ctx, deps) {
       url: { type: 'string', description: 'Instagram post/reel URL (https://www.instagram.com/p/... or /reel/...)' },
       media_id: { type: 'string', description: 'Instagram media ID' },
     },
-    (args) => fetchSocialData(client, {
+    (args, exec) => fetchSocial({
       platform: 'instagram',
       capability: 'post',
       url: args.url,
       id: args.media_id,
-    }),
+    }, exec),
   )
 
   tool(
@@ -428,12 +430,12 @@ export function mountOfficial(ctx, deps) {
       url: { type: 'string', description: 'Instagram profile URL' },
       username: { type: 'string', description: 'Instagram username' },
     },
-    (args) => fetchSocialData(client, {
+    (args, exec) => fetchSocial({
       platform: 'instagram',
       capability: 'user',
       url: args.url,
       id: args.username,
-    }),
+    }, exec),
   )
 
   tool(
@@ -443,12 +445,12 @@ export function mountOfficial(ctx, deps) {
       url: { type: 'string', description: 'Instagram profile URL' },
       username: { type: 'string', description: 'Instagram username' },
     },
-    (args) => fetchSocialData(client, {
+    (args, exec) => fetchSocial({
       platform: 'instagram',
       capability: 'posts',
       url: args.url,
       id: args.username,
-    }),
+    }, exec),
   )
 
   tool(
@@ -457,11 +459,11 @@ export function mountOfficial(ctx, deps) {
     {
       query: { type: 'string', required: true, description: 'Search keyword query' },
     },
-    (args) => fetchSocialData(client, {
+    (args, exec) => fetchSocial({
       platform: 'instagram',
       capability: 'search',
       query: args.query,
-    }),
+    }, exec),
   )
 
   tool(
@@ -486,12 +488,12 @@ export function mountOfficial(ctx, deps) {
       url: { type: 'string', description: 'X / Twitter profile URL' },
       screen_name: { type: 'string', description: 'X / Twitter username without @' },
     },
-    (args) => fetchSocialData(client, {
+    (args, exec) => fetchSocial({
       platform: 'x',
       capability: 'user',
       url: args.url,
       id: args.screen_name,
-    }),
+    }, exec),
   )
 
   tool(
@@ -502,13 +504,13 @@ export function mountOfficial(ctx, deps) {
       screen_name: { type: 'string', description: 'X / Twitter username' },
       cursor: { type: 'string', description: 'Pagination cursor for next page' },
     },
-    (args) => fetchSocialData(client, {
+    (args, exec) => fetchSocial({
       platform: 'x',
       capability: 'posts',
       url: args.url,
       id: args.screen_name,
       query: args.cursor,
-    }),
+    }, exec),
   )
 
   tool(
@@ -517,11 +519,11 @@ export function mountOfficial(ctx, deps) {
     {
       query: { type: 'string', required: true, description: 'Search keyword query' },
     },
-    (args) => fetchSocialData(client, {
+    (args, exec) => fetchSocial({
       platform: 'x',
       capability: 'search',
       query: args.query,
-    }),
+    }, exec),
   )
 
   tool(
@@ -531,12 +533,12 @@ export function mountOfficial(ctx, deps) {
       url: { type: 'string', description: 'YouTube video URL (watch, youtu.be, or shorts link)' },
       video_id: { type: 'string', description: 'YouTube video ID' },
     },
-    (args) => fetchSocialData(client, {
+    (args, exec) => fetchSocial({
       platform: 'youtube',
       capability: 'video',
       url: args.url,
       id: args.video_id,
-    }),
+    }, exec),
   )
 
   tool(
@@ -546,12 +548,12 @@ export function mountOfficial(ctx, deps) {
       url: { type: 'string', description: 'YouTube channel URL (e.g. https://www.youtube.com/@handle or /channel/UC...)' },
       channel_id: { type: 'string', description: 'YouTube channel ID (UC...) or handle (@...)' },
     },
-    (args) => fetchSocialData(client, {
+    (args, exec) => fetchSocial({
       platform: 'youtube',
       capability: 'user',
       url: args.url,
       id: args.channel_id,
-    }),
+    }, exec),
   )
 
   tool(
@@ -562,13 +564,13 @@ export function mountOfficial(ctx, deps) {
       channel_id: { type: 'string', description: 'YouTube channel ID or handle' },
       continuation_token: { type: 'string', description: 'Pagination token for next page of videos' },
     },
-    (args) => fetchSocialData(client, {
+    (args, exec) => fetchSocial({
       platform: 'youtube',
       capability: 'posts',
       url: args.url,
       id: args.channel_id,
       query: args.continuation_token,
-    }),
+    }, exec),
   )
 
   tool(
@@ -577,11 +579,11 @@ export function mountOfficial(ctx, deps) {
     {
       query: { type: 'string', required: true, description: 'Search keyword query' },
     },
-    (args) => fetchSocialData(client, {
+    (args, exec) => fetchSocial({
       platform: 'youtube',
       capability: 'search',
       query: args.query,
-    }),
+    }, exec),
   )
 
   tool(

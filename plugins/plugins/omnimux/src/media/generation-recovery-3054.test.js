@@ -28,7 +28,10 @@ function request(body) {
 function response() { return { status: 0, writeHead(status) { this.status = status }, end(body) { this.body = JSON.parse(body) } } }
 function route(executor) {
   let definition
-  registerDirectMediaRoutes({ register(value) { definition = value } }, { executeVideo: executor }); return definition
+  registerDirectMediaRoutes({ register(value) { definition = value } }, {
+    getConnection: () => ({ requestRejection: () => undefined }),
+    executeVideo: executor,
+  }); return definition
 }
 function customSettings() {
   return { scenarioBindings: { image: { channel: 'byok', provider: 'custom' }, video: { channel: 'pending' } },

@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
@@ -368,4 +371,75 @@ test('all 10 market experts declare valid toolDomains and emit expert-tool-scope
   // Ensure plugin metadata matches Cordis conventions (no service provided -> zero leakedServices)
   assert.equal(expertToolScopePlugin.name, 'omnimux-market-expert-tool-scope')
   assert.deepEqual(expertToolScopePlugin.inject, ['tools'])
+})
+
+test('closes all 59 previously unmanaged bots/influencer/browser/clip tools while keeping shared Hub utilities and third-party tools unmanaged', () => {
+  const newClassifications: Array<[string, string]> = [
+    ['omnimux_bot_start_task', 'bots'],
+    ['omnimux_bot_delegate', 'bots'],
+    ['omnimux_bot_approve_cli_action', 'bots'],
+    ['influencer_get_overview', 'influencer'],
+    ['influencer_generate_character', 'influencer'],
+    ['influencer_delete_task', 'influencer'],
+    ['browser_screenshot', 'browser'],
+    ['browser_clipboard', 'browser'],
+    ['browser_upload', 'browser'],
+    ['browser_devtools_elements', 'browser'],
+    ['browser_console_eval', 'browser'],
+    ['browser_devtools_request_body', 'browser'],
+    ['clip_templates', 'clip'],
+    ['clip_recipes', 'clip'],
+    ['clip_recipe_save', 'clip'],
+    ['clip_recipe_export', 'clip'],
+    ['clip_recipe_batch', 'clip'],
+    ['clip_motion_clip', 'clip'],
+    ['clip_look_media', 'clip'],
+    ['clip_note_media', 'clip'],
+    ['clip_analyze', 'clip'],
+  ]
+  for (const [toolName, expectedDomain] of newClassifications) {
+    assert.equal(resolveManagedToolDomain(toolName), expectedDomain)
+  }
+
+  assert.equal(resolveManagedToolDomain('omnimux_models_list'), null)
+  assert.equal(resolveManagedToolDomain('browser_playwright_eval'), null)
+
+  const denied = computeDeniedTools(
+    ['products_list', 'omnimux_models_list', 'omnimux_bot_approve_cli_action', 'influencer_delete_task', 'browser_console_eval', 'clip_analyze', 'browser_playwright_eval'],
+    ['products', 'viewer'],
+  )
+  assert.deepEqual(denied, [
+    'browser_console_eval',
+    'clip_analyze',
+    'influencer_delete_task',
+    'omnimux_bot_approve_cli_action',
+  ])
+
+  const INTENTIONALLY_UNMANAGED_HUB_UTILITIES = new Set([
+    'omnimux_models_list',
+    'omnimux_page_fetch',
+    'omnimux_text_complete',
+    'omnimux_jev_decision',
+    'omnimux_speech_to_text',
+  ])
+  const pluginsDir = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
+  const escaping: string[] = []
+  for (const dir of readdirSync(pluginsDir).sort()) {
+    const manifestPath = join(pluginsDir, dir, 'dsh.manifest.json')
+    let raw: string
+    try {
+      raw = readFileSync(manifestPath, 'utf8')
+    } catch {
+      continue
+    }
+    const manifest = JSON.parse(raw) as { capabilities?: { tools?: Array<string | { name?: string }> } }
+    for (const entry of manifest.capabilities?.tools ?? []) {
+      const toolName = typeof entry === 'string' ? entry : entry?.name
+      if (!toolName) continue
+      if (resolveManagedToolDomain(toolName) === null && !INTENTIONALLY_UNMANAGED_HUB_UTILITIES.has(toolName)) {
+        escaping.push(`${dir}:${toolName}`)
+      }
+    }
+  }
+  assert.deepEqual(escaping, [], `Managed plugin tools escaping resolveManagedToolDomain: ${escaping.join(', ')}`)
 })

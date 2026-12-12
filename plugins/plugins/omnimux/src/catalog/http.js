@@ -59,10 +59,13 @@ export function registerCatalogRoutes(webServer, deps) {
         sendJson(res, 404, { error: 'not found' })
         return
       }
+      const rejection = requestRejection(req, deps.getConnection, peer)
+      if (rejection !== undefined) {
+        sendJson(res, rejection, { error: 'request-denied' })
+        return
+      }
       try {
         if (deps.isAccountScoped?.()) {
-          const rejection = requestRejection(req, deps.getConnection, peer)
-          if (rejection !== undefined) return sendJson(res, rejection, { error: 'request-denied' })
           res.setHeader('Cache-Control', 'private, no-store')
         }
         const view = new URL(req.url || '/', 'http://localhost').searchParams.get('view')

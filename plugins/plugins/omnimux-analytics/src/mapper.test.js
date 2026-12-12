@@ -28,6 +28,13 @@ test('maps every product plugin tool prefix', () => {
   assert.equal(resolvePlugin('workbench_open_tab', DEFAULT_PLUGIN_MAP), 'omnimux')
   assert.equal(resolvePlugin('workflow_run', DEFAULT_PLUGIN_MAP), 'omnimux-workflow')
   assert.equal(resolvePlugin('workflow_list', DEFAULT_PLUGIN_MAP), 'omnimux-workflow')
+  assert.equal(resolvePlugin('influencer_generate_character', DEFAULT_PLUGIN_MAP), 'omnimux-influencer')
+  assert.equal(resolvePlugin('omnimux_bot_delegate', DEFAULT_PLUGIN_MAP), 'omnimux-bots')
+})
+
+test('omnimux_bot_ longest prefix wins over omnimux_ hub fallback', () => {
+  assert.equal(resolvePlugin('omnimux_bot_approve_cli_action', DEFAULT_PLUGIN_MAP), 'omnimux-bots')
+  assert.equal(resolvePlugin('omnimux_text_complete', DEFAULT_PLUGIN_MAP), 'omnimux')
 })
 
 test('plaza_ prefix maps to omnimux-market, not gallery', () => {

@@ -326,7 +326,7 @@ describe('auth http dispatcher', () => {
         writeHead(status) { seen.status = status },
         end(chunk) { seen.chunks.push(String(chunk)) },
       }
-      await catalogHandler({ method: 'GET', url: '/omnimux/model-catalog' }, res)
+      await catalogHandler({ method: 'GET', url: '/omnimux/model-catalog' }, res, { id: 'test-peer' })
       assert.equal(seen.status, 200)
       const body = JSON.parse(seen.chunks.join(''))
       assert.equal(body.source, 'omnimux')
