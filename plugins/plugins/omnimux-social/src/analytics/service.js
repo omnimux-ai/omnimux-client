@@ -1,5 +1,5 @@
 import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
-import { assertAccountAgentUsable } from '../accounts/permission.js'
+import { assertAccountAgentUsable, isAccountAgentUsable } from '../accounts/permission.js'
 import { SUPPORTED_PLATFORMS } from '../constants.js'
 import { SocialError } from '../errors.js'
 import { resolveExitKey } from '../risk/controller.js'
@@ -269,7 +269,7 @@ export function createAnalyticsService({
       if (!acc || acc.status === 'archived') return false
       if (wantedIds.size > 0 && !wantedIds.has(acc.id)) return false
       if (targetPlatform !== 'all' && acc.platform !== targetPlatform) return false
-      if (caller === 'agent' && !acc.agent_usable) return false
+      if (caller === 'agent' && !isAccountAgentUsable(acc)) return false
       return true
     })
 

@@ -6,10 +6,12 @@ import { afterEach, describe, it } from 'node:test'
 import fc from 'fast-check'
 import { apply } from '../index.js'
 import { createAnalyticsService } from '../analytics/service.js'
+import { createTargetDataCollector } from '../analytics/target-collector.js'
 import { SUPPORTED_PLATFORMS } from '../constants.js'
 import { createSocialDispatcher } from '../dispatcher.js'
 import { SocialError } from '../errors.js'
 import { createHttpHandler } from '../http-routes.js'
+import { createPublishOrchestrator } from '../publish/orchestrator.js'
 import { createLoginFlowManager } from './login-flow.js'
 import { createMcpBrowserPermissionGuard, MCP_PROFILE_TARGETING_TOOLS } from './permission.js'
 import { createAccountsStore } from './store.js'
@@ -243,14 +245,6 @@ describe('Default AI-enabled onboarding and full agent_usable enforcement across
       dispose: async () => {},
     }
 
-    const mockTeam = {
-      getStatus: async () => ({ signedIn: false }),
-      launchTeamProfile: async (p) => { driverCalls.push(['teamLaunch', p.profileId]); return { ok: true } },
-      stopTeamProfile: async (p) => { driverCalls.push(['teamStop', p.profileId]); return { ok: true } },
-      shareLocalProfile: async (p) => { driverCalls.push(['teamShare', p.localProfileId]); return { ok: true } },
-      dispose: async () => {},
-    }
-
     const mockCtx = {
       tools: { register: (t) => registeredTools.set(t.name, t), list: () => [...registeredTools.values()] },
       provide: (k, v) => providedServices.set(k, v),
@@ -290,8 +284,6 @@ describe('Default AI-enabled onboarding and full agent_usable enforcement across
     })
     assert.ok(httpRegister || handle.dispatcher)
     assert.equal(preExecuteListeners.length, 1, 'omnimux-social must mount global tools/pre-execute guard')
-    // Inject mock teamClient behavior via direct accounts & publish setup
-    void mockTeam
 
     const http = createHttpHandler(handle.dispatcher, mockCtx.logger)
     const acctTool = registeredTools.get('social_accounts_manage')
@@ -394,8 +386,13 @@ describe('Default AI-enabled onboarding and full agent_usable enforcement across
       { action: 'bind_blocklist', profileId: 'prof_locked', blocklists: ['default'] },
       { action: 'release_sessions', profileId: 'prof_locked' },
       { action: 'install_extension', profileId: 'prof_locked', source: 'ext_1' },
+      { action: 'install_extension', source: 'ext_1' },
+      { action: 'install_extension', profileIds: ['   '], source: 'ext_1' },
       { action: 'remove_extension', profileId: 'prof_locked', extensionId: 'ext_1', confirm: true },
+      { action: 'remove_extension', extensionId: 'ext_1', confirm: true },
+      { action: 'remove_extension', profileId: '  ', extensionId: 'ext_1', confirm: true },
       { action: 'mirror_start', sourceProfileId: 'prof_open', targetProfileIds: ['prof_locked'] },
+      { action: 'mirror_start', profileIds: ['prof_open', 'prof_locked'] },
     ]) {
       const res = await rtTool.execute(args)
       assert.equal(res.ok, false, `runtime.${args.action} must fail`)
@@ -673,11 +670,12 @@ describe('Default AI-enabled onboarding and full agent_usable enforcement across
         listCursors: async () => [],
       },
       collectors: {
-        hasCollector: () => true,
-        collectAccount: async ({ account }) => {
-          syncCalls.push(account.id)
-          return { posts: [], followers: null }
-        },
+        get: () => ({
+          collect: async ({ account }) => {
+            syncCalls.push(account.id)
+            return { ok: true, works: [], snapshots: [] }
+          },
+        }),
       },
     })
     await assert.rejects(
@@ -688,5 +686,271 @@ describe('Default AI-enabled onboarding and full agent_usable enforcement across
       (err) => err instanceof SocialError && err.code === 'account-not-usable',
     )
     assert.equal(syncCalls.length, 0)
+  })
+
+  it('hardens offline MCP fail-closed, trashed profile names, wildcard runtime extensions, interactive login hijack, target-collector preflight, and publish error propagation', async () => {
+    const dir = await makeDir()
+    const accountsStore = createAccountsStore({ accountsFile: join(dir, 'accounts.json') })
+    const locked = await accountsStore.create({
+      platform: 'tiktok',
+      handle: '@locked_target',
+      profileId: 'prof_locked_target',
+      agent_usable: false,
+    }, { caller: 'ui' })
+    const open = await accountsStore.create({
+      platform: 'x',
+      handle: '@open_target',
+      profileId: 'prof_open_target',
+      agent_usable: true,
+    }, { caller: 'ui' })
+
+    // 1. Offline non-throwing listProfiles ({ profiles: [], trash: [], groups: [] }) and trashed profile names fail closed; missing-ref targeting denies when blocked accounts exist
+    const offlineGuard = createMcpBrowserPermissionGuard({
+      accountsStore,
+      driver: { listProfiles: async () => ({ profiles: [], trash: [], groups: [] }) },
+    })
+    const offlineByName = await offlineGuard.evaluatePreExecute({
+      name: 'mcp__omnimux-social-browser__fury_open_url',
+      arguments: { profile: 'Any-Profile-Name', url: 'https://www.tiktok.com' },
+    })
+    assert.equal(offlineByName?.kind, 'deny')
+    assert.equal(offlineByName?.info?.code, 'account-not-usable')
+
+    const missingRefTargeting = await offlineGuard.evaluatePreExecute({
+      name: 'mcp__omnimux-social-browser__fury_start_profile',
+      arguments: {},
+    })
+    assert.equal(missingRefTargeting?.kind, 'deny')
+    assert.equal(missingRefTargeting?.info?.code, 'account-not-usable')
+
+    const trashGuard = createMcpBrowserPermissionGuard({
+      accountsStore,
+      driver: {
+        listProfiles: async () => ({
+          profiles: [{ id: 'prof_open_target', name: 'Open-Name' }],
+          trash: [{ id: 'prof_locked_target', name: 'Trashed-Locked-Name' }],
+          groups: [],
+        }),
+      },
+    })
+    const deniedTrashedName = await trashGuard.evaluatePreExecute({
+      name: 'mcp__omnimux-social-browser__fury_start_profile',
+      arguments: { profile: 'Trashed-Locked-Name' },
+    })
+    assert.equal(deniedTrashedName?.kind, 'deny')
+    assert.equal(deniedTrashedName?.info?.code, 'account-not-usable')
+
+    const allowedOpenName = await trashGuard.evaluatePreExecute({
+      name: 'mcp__omnimux-social-browser__fury_open_url',
+      arguments: { profile: 'Open-Name', url: 'https://x.com' },
+    })
+    assert.equal(allowedOpenName, null)
+
+    // 2. Runtime explicit vs wildcard install_extension / remove_extension / mirror_start caller isolation
+    const driverCalls = []
+    const dispatcher = createSocialDispatcher({
+      driver: {
+        getRuntimeStatus: async () => ({}),
+        listProfiles: async () => ({ profiles: [] }),
+        listProxies: async () => ({ proxies: [] }),
+        installExtension: async (p) => { driverCalls.push(['installExtension', p.profileId || p.profileIds || 'all']); return { ok: true } },
+        removeExtension: async (p) => { driverCalls.push(['removeExtension', p.profileId || 'all']); return { ok: true } },
+        startMirror: async (p) => { driverCalls.push(['startMirror', p.profileIds || []]); return { active: true } },
+      },
+      accountsStore,
+    })
+    await dispatcher.manageRuntime({ action: 'install_extension', profileId: 'prof_open_target', source: 'ext_open' }, { caller: 'agent' })
+    await dispatcher.manageRuntime({ action: 'install_extension', source: 'ext_ui_all' }, { caller: 'ui' })
+    await dispatcher.manageRuntime({ action: 'mirror_start', profileIds: ['prof_open_target', 'prof_locked_target'] }, { caller: 'ui' })
+    assert.deepEqual(driverCalls, [
+      ['installExtension', 'prof_open_target'],
+      ['installExtension', 'all'],
+      ['startMirror', ['prof_open_target', 'prof_locked_target']],
+    ])
+
+    // 3. start_login without accountId must not overwrite/hijack disabled account or orphan profile, and handleHint rejects upfront
+    const purgedProfiles = []
+    const upsertedProfiles = []
+    let openedLoginWindows = 0
+    let seq = 0
+    const loginFlow = createLoginFlowManager({
+      accountsStore,
+      driver: {
+        upsertProfile: async () => {
+          seq += 1
+          const pid = `prof_login_${seq}`
+          upsertedProfiles.push(pid)
+          return { profile: { id: pid } }
+        },
+        openUrl: async () => { openedLoginWindows += 1; return { ok: true } },
+        openCdpPage: async () => ({
+          evalMain: async () => ({
+            url: 'https://www.tiktok.com/tiktokstudio',
+            title: 'TikTok Studio',
+            bodyText: 'Upload',
+            extra: { tiktokUser: { uniqueId: 'locked_target', nickName: 'Locked Target', uid: 'tt_999' } },
+          }),
+          getCookies: async () => [{ name: 'sessionid', value: 'sid_locked' }],
+          dispose: async () => {},
+        }),
+        stopProfile: async () => ({ ok: true }),
+        readPage: async () => ({ url: 'https://www.tiktok.com/tiktokstudio', title: '', text: '' }),
+        trashProfile: async () => ({ ok: true }),
+        purgeTrash: async ({ profileId }) => { purgedProfiles.push(profileId); return { ok: true } },
+      },
+      pollIntervalMs: 100,
+      settleDelayMs: 5,
+      finalProbeTimeoutMs: 500,
+    })
+
+    try {
+      await assert.rejects(
+        () => loginFlow.startLogin({ platform: 'tiktok', handle: '@locked_target', timeoutSeconds: 5 }, { caller: 'agent' }),
+        (err) => err instanceof SocialError && err.code === 'account-not-usable',
+      )
+      assert.equal(openedLoginWindows, 0)
+
+      const started = await loginFlow.startLogin(
+        { platform: 'tiktok', pollIntervalMs: 100, autoClose: true, timeoutSeconds: 5 },
+        { caller: 'agent' },
+      )
+      let finalSession = started.session
+      for (let i = 0; i < 40; i += 1) {
+        const s = loginFlow.getSession(started.session.id)
+        if (s && ['completed', 'error', 'timeout', 'cancelled'].includes(s.status)) {
+          finalSession = s
+          break
+        }
+        await new Promise((r) => setTimeout(r, 15))
+      }
+      assert.equal(finalSession?.status, 'error')
+      assert.equal(finalSession?.errorCode, 'account-not-usable')
+    } finally {
+      await loginFlow.dispose()
+    }
+    const persistedLocked = await accountsStore.getById(locked.id)
+    assert.equal(persistedLocked.profileId, 'prof_locked_target')
+    assert.equal(persistedLocked.agent_usable, false)
+    assert.deepEqual(purgedProfiles, upsertedProfiles)
+
+    // 4. TargetDataCollector rejects explicit disabled accountId before directAdapter or ensureRuntimeReady
+    let directInvoked = 0
+    let ensureReadyInvoked = 0
+    const collector = createTargetDataCollector({
+      driver: {
+        ensureReady: async () => { ensureReadyInvoked += 1; return { ready: true } },
+        listProfiles: async () => ({ profiles: [] }),
+        listProxies: async () => ({ proxies: [] }),
+      },
+      accountsStore,
+      directRegistry: {
+        get: () => ({
+          collectProfile: async () => { directInvoked += 1; return { ok: true } },
+          collectPost: async () => { directInvoked += 1; return { ok: true } },
+        }),
+      },
+      collectors: { get: () => null },
+    })
+    const profBlocked = await collector.collectProfile({
+      platform: 'tiktok',
+      handle: '@someone',
+      accountId: locked.id,
+      caller: 'agent',
+    })
+    assert.equal(profBlocked.ok, false)
+    assert.equal(profBlocked.reasonCode, 'account-not-usable')
+    const postBlocked = await collector.collectPost({
+      platform: 'tiktok',
+      url: 'https://www.tiktok.com/@someone/video/123456',
+      accountId: locked.id,
+      caller: 'agent',
+    })
+    assert.equal(postBlocked.ok, false)
+    assert.equal(postBlocked.reasonCode, 'account-not-usable')
+    assert.equal(directInvoked, 0)
+    assert.equal(ensureReadyInvoked, 0)
+
+    // 5. PublishOrchestrator resolveUncertain propagates unexpected accountsStore errors fail-closed
+    const orchestrator = createPublishOrchestrator({
+      accountsStore: {
+        getById: async () => { throw new Error('accounts store corrupt') },
+        list: async () => [open, locked],
+      },
+      driver: { listProfiles: async () => ({ profiles: [] }), listProxies: async () => ({ proxies: [] }) },
+      mediaStore: {},
+      recordsStore: {
+        getById: async () => ({
+          id: 'rec_uncertain',
+          platform: 'tiktok',
+          tasks: [{ id: 'task_1', accountId: locked.id, status: 'uncertain' }],
+        }),
+      },
+      riskController: {},
+    })
+    await assert.rejects(
+      () => orchestrator.resolveUncertain({
+        recordId: 'rec_uncertain',
+        taskId: 'task_1',
+        resolution: 'confirmed_not_published',
+        confirm: true,
+        caller: 'agent',
+      }),
+      /accounts store corrupt/,
+    )
+
+    // 6. Queued async confirmPublish re-checks agent_usable right before acquiring write slot
+    let queuedTaskStatus = 'awaiting_confirm'
+    let queuedReasonCode = null
+    let submitCalled = 0
+    let getRecCount = 0
+    let releaseQueuedCheck = () => {}
+    const disableGate = new Promise((resolveGate) => { releaseQueuedCheck = resolveGate })
+    const queuedOrchestrator = createPublishOrchestrator({
+      accountsStore,
+      driver: { listProfiles: async () => ({ profiles: [{ id: 'prof_open_target' }] }), listProxies: async () => ({ proxies: [] }) },
+      mediaStore: {},
+      recordsStore: {
+        getById: async () => {
+          getRecCount += 1
+          if (getRecCount >= 2) await disableGate
+          return {
+            id: 'rec_queued',
+            platform: 'x',
+            autoClose: true,
+            headless: true,
+            tasks: [{ id: 'task_q1', accountId: open.id, status: queuedTaskStatus }],
+          }
+        },
+        updateTask: async (_rid, _tid, updater) => {
+          const patch = typeof updater === 'function' ? updater({ id: 'task_q1', status: queuedTaskStatus }) : updater
+          if (patch.status) queuedTaskStatus = patch.status
+          if ('reasonCode' in patch) queuedReasonCode = patch.reasonCode
+          return { record: { id: 'rec_queued', tasks: [{ id: 'task_q1', accountId: open.id, status: queuedTaskStatus, reasonCode: queuedReasonCode }] } }
+        },
+      },
+      riskController: {
+        acquireWriteSlot: async () => {
+          submitCalled += 1
+          throw new Error('must not acquire write slot for disabled account')
+        },
+      },
+      adapters: new Map([[
+        'x',
+        {
+          studioUrl: 'https://x.com/compose/post',
+          submitDraft: async () => {
+            submitCalled += 1
+            return { ok: true, status: 'published' }
+          },
+        },
+      ]]),
+    })
+    await queuedOrchestrator.confirmPublish({ recordId: 'rec_queued', taskId: 'task_q1', confirm: true, async: true, caller: 'agent' })
+    await accountsStore.update(open.id, { agent_usable: false }, { caller: 'ui' })
+    releaseQueuedCheck()
+    await queuedOrchestrator.dispose({ waitMs: 1000 })
+    assert.equal(submitCalled, 0)
+    assert.equal(queuedTaskStatus, 'failed')
+    assert.equal(queuedReasonCode, 'account-not-usable')
   })
 })

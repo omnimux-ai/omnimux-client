@@ -11,11 +11,11 @@ Tracking Issue: #852
 
 ### 新建账号默认允许 AI 调用与全通道权限硬拦截（含 MCP 预执行守卫）
 
-- 输入范围：全部 10 个支持平台的新建/交互登录自动导入场景（UI 与 Agent 调用方）、已关闭 `agent_usable=false` 账号的重复登录、受控 `social_*` 工具与跨插件 `omnimuxSocial` Seam 全量变更/浏览器/代理/采集操作，以及按环境 ID 或精确环境名称（含共享环境、已归档替代、异常故障 fail-closed、中止信号与允许状态切换）触发的 `mcp__omnimux-social-browser__fury_*` `tools/pre-execute` 预执行调用（属性测试 `seed: 8510`）。
-- 性质：无论经 UI 或 Agent 渠道新建或首次登录导入账号，默认写入 `agent_usable: true` 且禁止 Agent 直接修改或传入该字段；当主人用户在 UI 将账号切为 `agent_usable: false` 后，UI 自身仍可正常操作，而所有 `social_*` 变更/启停/发布/同步/采集与 `mcp__omnimux-social-browser__fury_*` 调用一律拒绝并返回 `account-not-usable`（匿名目标采集分流仅使用无绑定用户的匿名采集容器，读取失败 fail-closed）。
+- 输入范围：全部 10 个支持平台的新建/交互登录自动导入场景（UI 与 Agent 调用方）、已关闭 `agent_usable=false` 账号的重复登录与无 `accountId` / `handleHint` 登录重绑防护、受控 `social_*` 工具与跨插件 `omnimuxSocial` Seam 全量变更/浏览器/扩展通配与 `mirror_start` (`profileIds`)/代理/采集前置拦截、`resolveUncertain` 与队列化 `confirmPublish` 异常重检，以及按环境 ID 或精确/回收站环境名称（含 sidecar 离线空列表 fail-closed、缺参目标工具 fail-closed、共享环境、已归档替代、异常故障 fail-closed、中止信号与允许状态切换）触发的 `mcp__omnimux-social-browser__fury_*` `tools/pre-execute` 预执行调用（属性测试 `seed: 8510`）。
+- 性质：无论经 UI 或 Agent 渠道新建或首次登录导入账号，默认写入 `agent_usable: true` 且禁止 Agent 直接修改或传入该字段；当主人用户在 UI 将账号切为 `agent_usable: false` 后，UI 自身仍可正常操作，而所有 `social_*` 变更/启停/发布/同步/采集与 `mcp__omnimux-social-browser__fury_*` 调用（含离线或回收站解析）一律拒绝并返回 `account-not-usable`（匿名目标采集分流仅使用无绑定用户的匿名采集容器，读取失败 fail-closed）。
 - 属性用例：`plugins/plugins/omnimux-social/src/accounts/agent-permission-guard.test.js`
-- 撤回后失败：临时撤回 `store.js` 默认开启与 `permission.js` 中 `createMcpBrowserPermissionGuard` 校验后运行 `node --test plugins/plugins/omnimux-social/src/accounts/agent-permission-guard.test.js`，4 项用例全部失败，依次于第 36 行报 `AssertionError: false !== true`、第 160 行属性测试（`seed: 8510`，反例 `["tiktok","aaa","__-0","id"]`）报 `AssertionError: undefined !== 'deny'`、第 313 行报 `AssertionError: false !== true`、第 607 行报 `AssertionError: undefined !== 'deny'`，退出码 `1`。
-- 恢复后通过：恢复 `store.js` 与 `permission.js` 修复后重跑同一命令，4 项用例全部通过，退出码 `0`。
+- 撤回后失败：临时撤回 `store.js` 默认开启与 `permission.js` 中 `createMcpBrowserPermissionGuard` 校验后运行 `node --test plugins/plugins/omnimux-social/src/accounts/agent-permission-guard.test.js`，5 项用例全部失败，依次于第 38 行报 `AssertionError: false !== true`、第 162 行属性测试（`seed: 8510`，反例 `["tiktok","aaa","__-0","id"]`）报 `AssertionError: undefined !== 'deny'`、第 305 行报 `AssertionError: false !== true`、第 604 行报 `AssertionError: undefined !== 'deny'`、第 716 行报 `AssertionError: undefined !== 'deny'`，退出码 `1`。
+- 恢复后通过：恢复 `store.js` 与 `permission.js` 修复后重跑同一命令，5 项用例全部通过（合 `store.test.js` 共 8 项全部通过），退出码 `0`。
 - 覆盖边界：通过真实 `apply(ctx)` 插件装配、dispatcher、HTTP 路由、登录流程与 `tools/pre-execute` 事件管道覆盖全部代码路径与协议契约；真实 Electron Dev 运行时与外部 `fury-agent mcp` 进程联调需重启 Dev 后端到端复验。
 
 ## 旧标准变更

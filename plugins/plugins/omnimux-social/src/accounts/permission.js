@@ -53,7 +53,10 @@ export function assertAccountAgentUsable(account, caller) {
 export function findBlockingAccountForProfile(accounts, profileId) {
   const pid = typeof profileId === 'string' ? profileId.trim() : ''
   if (!pid || !Array.isArray(accounts)) return null
-  const bound = accounts.filter((a) => a && a.profileId === pid)
+  const bound = accounts.filter((a) => {
+    const accPid = typeof a?.profileId === 'string' ? a.profileId.trim() : ''
+    return accPid === pid
+  })
   if (bound.length === 0) return null
   const activeBound = bound.filter((a) => a.status !== 'archived')
   const relevant = activeBound.length > 0 ? activeBound : bound
@@ -70,7 +73,8 @@ export function findBlockingAccountForProfile(accounts, profileId) {
 export function assertProfilesAgentUsable(accounts, profileIds, caller) {
   if (caller !== 'agent' || !Array.isArray(profileIds)) return
   for (const raw of profileIds) {
-    const pid = typeof raw === 'string' ? raw.trim() : ''
+    if (raw === null || raw === undefined) continue
+    const pid = String(raw).trim()
     if (!pid) continue
     const blocking = findBlockingAccountForProfile(accounts, pid)
     if (blocking) {
@@ -150,9 +154,9 @@ export function createMcpBrowserPermissionGuard({ accountsStore, driver, logger 
     if (!toolName.startsWith(MCP_TOOL_PREFIX)) return null
 
     const upstreamToolName = 'fury_' + toolName.slice(MCP_TOOL_PREFIX.length)
+    const isProfileTargeting = MCP_PROFILE_TARGETING_TOOLS.has(upstreamToolName)
     const refs = extractMcpProfileRefs(exec?.arguments)
-    if (!MCP_PROFILE_TARGETING_TOOLS.has(upstreamToolName) && refs.length === 0) return null
-    if (refs.length === 0) return null
+    if (!isProfileTargeting && refs.length === 0) return null
     if (exec?.signal?.aborted) return { kind: 'cancel' }
 
     let accounts
@@ -177,52 +181,68 @@ export function createMcpBrowserPermissionGuard({ accountsStore, driver, logger 
     }
 
     if (blockedById.size === 0) return null
+    if (refs.length === 0) {
+      return makeDenyDecision(
+        'MCP browser operation blocked: unable to verify target profile authorization (missing profile reference; fail-closed)',
+      )
+    }
 
     for (const ref of refs) {
       const direct = blockedById.get(ref)
       if (direct) return makeDenyDecision(formatMcpDenyReason(direct, ref))
     }
 
-    if (typeof driver?.listProfiles === 'function') {
-      let listed
-      try {
-        listed = await driver.listProfiles()
-      } catch (err) {
-        if (exec?.signal?.aborted) return { kind: 'cancel' }
-        logger?.warn?.('omnimux-social: MCP permission guard failed listing browser profiles (fail-closed)', {
-          tool: toolName,
-          error: err instanceof Error ? err.message : String(err),
-        })
-        return makeDenyDecision('Unable to resolve browser profile ownership before executing MCP browser tool (fail-closed)')
-      }
+    if (typeof driver?.listProfiles !== 'function') {
+      return makeDenyDecision(
+        'Unable to resolve browser profile ownership before executing MCP browser tool (profile listing unavailable; fail-closed)',
+      )
+    }
+
+    let listed
+    try {
+      listed = await driver.listProfiles()
+    } catch (err) {
       if (exec?.signal?.aborted) return { kind: 'cancel' }
+      logger?.warn?.('omnimux-social: MCP permission guard failed listing browser profiles (fail-closed)', {
+        tool: toolName,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      return makeDenyDecision('Unable to resolve browser profile ownership before executing MCP browser tool (fail-closed)')
+    }
+    if (exec?.signal?.aborted) return { kind: 'cancel' }
 
-      const profiles = Array.isArray(listed)
-        ? listed
-        : Array.isArray(listed?.profiles)
-          ? listed.profiles
-          : []
-      const nameToIds = new Map()
-      for (const p of profiles) {
-        const pid = typeof p?.id === 'string' ? p.id.trim() : ''
-        if (!pid || typeof p?.name !== 'string' || !p.name.trim()) continue
-        for (const nameKey of [p.name, p.name.trim()]) {
-          let ids = nameToIds.get(nameKey)
-          if (!ids) {
-            ids = new Set()
-            nameToIds.set(nameKey, ids)
-          }
-          ids.add(pid)
+    const profiles = Array.isArray(listed)
+      ? listed
+      : [
+          ...(Array.isArray(listed?.profiles) ? listed.profiles : []),
+          ...(Array.isArray(listed?.trash) ? listed.trash : []),
+        ]
+    if (profiles.length === 0) {
+      return makeDenyDecision(
+        'Unable to resolve browser profile ownership before executing MCP browser tool (sidecar offline or profile list unavailable; fail-closed)',
+      )
+    }
+
+    const nameToIds = new Map()
+    for (const p of profiles) {
+      const pid = typeof p?.id === 'string' ? p.id.trim() : ''
+      if (!pid || typeof p?.name !== 'string' || !p.name.trim()) continue
+      for (const nameKey of [p.name, p.name.trim()]) {
+        let ids = nameToIds.get(nameKey)
+        if (!ids) {
+          ids = new Set()
+          nameToIds.set(nameKey, ids)
         }
+        ids.add(pid)
       }
+    }
 
-      for (const ref of refs) {
-        const mappedIds = nameToIds.get(ref)
-        if (!mappedIds) continue
-        for (const pid of mappedIds) {
-          const blocker = blockedById.get(pid)
-          if (blocker) return makeDenyDecision(formatMcpDenyReason(blocker, ref))
-        }
+    for (const ref of refs) {
+      const mappedIds = nameToIds.get(ref)
+      if (!mappedIds) continue
+      for (const pid of mappedIds) {
+        const blocker = blockedById.get(pid)
+        if (blocker) return makeDenyDecision(formatMcpDenyReason(blocker, ref))
       }
     }
 

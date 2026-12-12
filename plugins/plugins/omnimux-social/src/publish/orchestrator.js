@@ -393,7 +393,7 @@ export function createPublishOrchestrator(deps) {
     }
   }
 
-  async function executeSingleConfirmTask({ recordId, task, account, profile, exitKey, adapter, effectiveRecord, shouldAutoClose }) {
+  async function executeSingleConfirmTask({ recordId, task, account, profile, exitKey, adapter, effectiveRecord, shouldAutoClose, caller = 'agent' }) {
     let outcome = null
     let submitAttempted = false
     const currentRec = await recordsStore.getById(recordId).catch(() => null)
@@ -404,15 +404,28 @@ export function createPublishOrchestrator(deps) {
     if (freshTask.status === 'published' || freshTask.status === 'cancelled') {
       return currentRec || null
     }
+    let effectiveAccount = account
+    if (caller === 'agent') {
+      try {
+        effectiveAccount = await accountsStore.getById(task.accountId)
+      } catch (err) {
+        if (!(err instanceof SocialError && err.code === 'not-found')) throw err
+        effectiveAccount = null
+      }
+      if (!effectiveAccount) {
+        throw new SocialError('not-found', `Account "${task.accountId}" not found`)
+      }
+      assertAccountAgentUsable(effectiveAccount, caller)
+    }
     let finalStatus = freshTask.status
     try {
-      const slot = await riskController.acquireWriteSlot({ account, taskId: task.id, exitKey })
+      const slot = await riskController.acquireWriteSlot({ account: effectiveAccount, taskId: task.id, exitKey })
       try {
         submitAttempted = true
         finalStatus = 'uncertain'
         await recordsStore.updateTask(recordId, task.id, { status: 'submitting', historyDetail: 'single_click_submit' })
         try {
-          outcome = await adapter.submitDraft({ driver, account, profile, record: effectiveRecord, task })
+          outcome = await adapter.submitDraft({ driver, account: effectiveAccount, profile, record: effectiveRecord, task })
         } catch (err) {
           const clicked = Boolean(
             err && typeof err === 'object' && ('clickDispatched' in err ? err.clickDispatched : 'ambiguousAfterSubmit' in err ? err.ambiguousAfterSubmit : false),
@@ -444,7 +457,7 @@ export function createPublishOrchestrator(deps) {
       const finalized = await finalizeTaskSubmitOutcome({
         recordId,
         task,
-        account,
+        account: effectiveAccount,
         exitKey,
         adapter,
         outcome,
@@ -467,7 +480,7 @@ export function createPublishOrchestrator(deps) {
             logger?.warn?.('omnimux-social: confirmPublish autoClose warning', { profileId: profile.id, error: err?.message })
           })
         }
-        notifyPublishedAccount({ status: finalStatus, account, recordId, taskId: task.id })
+        notifyPublishedAccount({ status: finalStatus, account: effectiveAccount, recordId, taskId: task.id })
       }
     }
   }
@@ -577,6 +590,7 @@ export function createPublishOrchestrator(deps) {
                 adapter,
                 effectiveRecord,
                 shouldAutoClose,
+                caller,
               }),
           }),
         )
@@ -596,6 +610,7 @@ export function createPublishOrchestrator(deps) {
           adapter,
           effectiveRecord,
           shouldAutoClose,
+          caller,
         })
         entry.done = true
       }
@@ -893,7 +908,12 @@ export function createPublishOrchestrator(deps) {
       throw new SocialError('conflict', `Task "${taskId}" is "${task.status}", not uncertain`)
     }
     if (caller === 'agent') {
-      const account = await accountsStore.getById(task.accountId).catch(() => null)
+      let account = null
+      try {
+        account = await accountsStore.getById(task.accountId)
+      } catch (err) {
+        if (!(err instanceof SocialError && err.code === 'not-found')) throw err
+      }
       if (account) assertAccountAgentUsable(account, caller)
     }
 

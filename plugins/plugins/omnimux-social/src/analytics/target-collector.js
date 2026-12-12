@@ -455,6 +455,32 @@ export function createTargetDataCollector({
     return anonymousProfilePromise
   }
 
+  function buildAccountNotUsableResult(platform, acc) {
+    return {
+      ok: false,
+      status: 'failed',
+      reasonCode: 'account-not-usable',
+      channel: 'omnimux_social',
+      platform,
+      message: `账号 ${acc?.handle || acc?.id || 'unknown'} 已关闭「允许 AI 调用」，请先在「社媒运营」中开启后重试。`,
+    }
+  }
+
+  async function checkExplicitAgentAccountUsable(platform, accountId, caller) {
+    if (caller !== 'agent' || !accountId) return null
+    let acc = null
+    try {
+      acc = await accountsStore.getById(accountId)
+    } catch (err) {
+      if (err instanceof SocialError && err.code === 'not-found') return null
+      throw err
+    }
+    if (acc && acc.agent_usable !== true) {
+      return buildAccountNotUsableResult(platform, acc)
+    }
+    return null
+  }
+
   async function resolveCarrier({ platform, accountId, allowAnonymousProfile = true, caller = 'ui' }) {
     const ctxData = await loadDriverContext()
 
@@ -478,14 +504,7 @@ export function createTargetDataCollector({
     if (accountId) {
       const acc = await accountsStore.getById(accountId)
       if (caller === 'agent' && acc.agent_usable !== true) {
-        return {
-          ok: false,
-          status: 'failed',
-          reasonCode: 'account-not-usable',
-          channel: 'omnimux_social',
-          platform,
-          message: `账号 ${acc.handle || acc.id} 已关闭「允许 AI 调用」，请先在「社媒运营」中开启后重试。`,
-        }
+        return buildAccountNotUsableResult(platform, acc)
       }
       if (acc.status === 'archived') {
         return {
@@ -773,6 +792,9 @@ export function createTargetDataCollector({
     const safeHandle = rawHandleProvided ? assertSafeSegment(handle, 'handle', { stripLeadingAt: true }) : ''
     const safeExternalId = rawExternalIdProvided ? assertSafeSegment(externalId, 'externalId') : ''
     const hasProfileUrl = profileUrl !== undefined && profileUrl !== null && String(profileUrl).trim() !== ''
+
+    const preBlocked = await checkExplicitAgentAccountUsable(canonicalPlatform, accountId, caller)
+    if (preBlocked) return preBlocked
 
     if (!hasProfileUrl && !safeHandle && !safeExternalId) {
       throw new SocialError('invalid-input', 'At least one of profileUrl, handle, or externalId is required')
@@ -1367,6 +1389,9 @@ export function createTargetDataCollector({
   } = {}) {
     const rawPlatform = platform || inferPlatformFromUrl(url)
     const canonicalPlatform = normalizeTargetPlatform(rawPlatform)
+    const preBlocked = await checkExplicitAgentAccountUsable(canonicalPlatform, accountId, caller)
+    if (preBlocked) return preBlocked
+
     const safeUrl = assertPlatformTargetUrl(canonicalPlatform, url)
 
     if (!cdpSession) {

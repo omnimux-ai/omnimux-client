@@ -1,5 +1,9 @@
 import { evaluateAccountConsistency, evaluateMatrixConsistency } from './engine/consistency.js'
-import { assertAccountAgentUsable, assertProfilesAgentUsable } from './accounts/permission.js'
+import {
+  assertAccountAgentUsable,
+  assertProfilesAgentUsable,
+  findBlockingAccountForProfile,
+} from './accounts/permission.js'
 import { probeAccountLogin } from './accounts/login-probe.js'
 import { resolveAccountProfileUrl, validateNavigationUrl } from './accounts/profile-url.js'
 import { buildTransportMatrix } from './analytics/transport-matrix.js'
@@ -221,14 +225,35 @@ export function createSocialDispatcher(deps) {
     return res
   }
 
+  function normalizeExplicitProfileIds(rawList) {
+    const out = []
+    const seen = new Set()
+    for (const raw of Array.isArray(rawList) ? rawList : [rawList]) {
+      if (raw === null || raw === undefined) continue
+      const pid = String(raw).trim()
+      if (!pid || seen.has(pid)) continue
+      seen.add(pid)
+      out.push(pid)
+    }
+    return out
+  }
+
   async function assertProfileIdsUsableForCaller(profileIds, caller) {
     if (caller !== 'agent') return
-    const cleaned = (Array.isArray(profileIds) ? profileIds : [profileIds])
-      .map((id) => (typeof id === 'string' ? id.trim() : ''))
-      .filter(Boolean)
+    const cleaned = normalizeExplicitProfileIds(profileIds)
     if (cleaned.length === 0) return
     const allAccounts = await accountsStore.list()
     assertProfilesAgentUsable(allAccounts, cleaned, caller)
+  }
+
+  async function assertNoDisabledProfilesForWildcard(caller) {
+    if (caller !== 'agent') return
+    const allAccounts = await accountsStore.list()
+    for (const acc of Array.isArray(allAccounts) ? allAccounts : []) {
+      if (!acc?.profileId) continue
+      const blocker = findBlockingAccountForProfile(allAccounts, acc.profileId)
+      if (blocker) assertAccountAgentUsable(blocker, caller)
+    }
   }
 
   async function safeLoadDriverContext() {
@@ -1005,26 +1030,54 @@ export function createSocialDispatcher(deps) {
       // Extensions & Mirror
       case 'list_extensions':
         return { ok: true, ...(await driver.listExtensions({ profileId: params.profileId })) }
-      case 'install_extension':
-        await assertProfileIdsUsableForCaller(
-          [params.profileId, ...(Array.isArray(params.profileIds) ? params.profileIds : [])],
-          caller,
-        )
+      case 'install_extension': {
+        const explicitIds = normalizeExplicitProfileIds([
+          params.profileId,
+          ...(Array.isArray(params.profileIds) ? params.profileIds : []),
+        ])
+        if (caller === 'agent') {
+          if (explicitIds.length === 0) {
+            await assertNoDisabledProfilesForWildcard(caller)
+          } else {
+            await assertProfileIdsUsableForCaller(explicitIds, caller)
+          }
+          return driver.installExtension({
+            ...params,
+            ...(explicitIds.length > 0
+              ? { profileId: explicitIds.length === 1 ? explicitIds[0] : undefined, profileIds: explicitIds }
+              : { profileId: undefined, profileIds: undefined }),
+          })
+        }
         return driver.installExtension(params)
+      }
       case 'remove_extension': {
         const guard = requireConfirm(params.confirm, 'remove_extension')
         if (guard) return guard
-        await assertProfileIdsUsableForCaller([params.profileId], caller)
+        const explicitIds = normalizeExplicitProfileIds([params.profileId])
+        if (caller === 'agent') {
+          if (explicitIds.length === 0) {
+            await assertNoDisabledProfilesForWildcard(caller)
+          } else {
+            await assertProfileIdsUsableForCaller(explicitIds, caller)
+          }
+          return driver.removeExtension({
+            extensionId: params.extensionId,
+            ...(explicitIds[0] ? { profileId: explicitIds[0] } : {}),
+          })
+        }
         return driver.removeExtension({ extensionId: params.extensionId, profileId: params.profileId })
       }
       case 'mirror_status':
         return { ok: true, mirror: await driver.getMirrorStatus() }
-      case 'mirror_start':
-        await assertProfileIdsUsableForCaller(
-          [params.sourceProfileId, ...(Array.isArray(params.targetProfileIds) ? params.targetProfileIds : [])],
-          caller,
-        )
+      case 'mirror_start': {
+        const mirrorCandidates = [
+          ...(Array.isArray(params.profileIds) ? params.profileIds : []),
+          params.sourceProfileId,
+          ...(Array.isArray(params.targetProfileIds) ? params.targetProfileIds : []),
+        ]
+        await assertProfileIdsUsableForCaller(mirrorCandidates, caller)
         return { ok: true, mirror: await driver.startMirror(params) }
+      }
       case 'mirror_stop':
         return { ok: true, mirror: await driver.stopMirror() }
 
