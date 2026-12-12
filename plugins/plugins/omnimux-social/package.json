@@ -18,6 +18,7 @@
   "files": [
     "src",
     "lib/client.js",
+    "lib/host-kit.js",
     "locale",
     "scripts/build-client.mjs",
     "cordis.patch.yml",

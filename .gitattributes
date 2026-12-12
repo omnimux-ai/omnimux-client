@@ -10,3 +10,4 @@ plugins/plugins/omnimux-market/src/client/plaza/cardCoversData.js linguist-gener
 plugins/plugins/omnimux-inspiration/src/explore/starter-covers.js linguist-generated
 plugins/packages/host-kit/** text eol=lf
 plugins/plugins/*/lib/host-kit.js text eol=lf linguist-generated
+plugins/plugins/*/lib/host-kit.d.ts text eol=lf

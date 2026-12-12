@@ -13,12 +13,10 @@ import { ingestMediaBytes as ingestMediaStream } from '../ingest/MediaBytesInges
 import type { AudioBytesResponse, MediaBytesResponse } from '../../shared/projectAssets.ts';
 import {
   existsSync,
-  mkdirSync,
   readFileSync,
-  renameSync,
   statSync,
-  writeFileSync,
 } from 'node:fs';
+import { atomicWriteJsonSync } from '../../../lib/host-kit.js';
 import { join } from 'node:path';
 import { materialTypeFromFilename } from '../../shared/localMedia.ts';
 import {
@@ -125,10 +123,7 @@ function newItemId(): string {
 }
 
 function atomicWriteJson(filePath: string, value: unknown): void {
-  mkdirSync(join(filePath, '..'), { recursive: true });
-  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`;
-  writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
-  renameSync(tmp, filePath);
+  atomicWriteJsonSync(filePath, value, { fsync: false });
 }
 
 function asNumber(value: unknown, fallback: number): number {

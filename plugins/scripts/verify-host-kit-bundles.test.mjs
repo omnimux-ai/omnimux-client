@@ -89,3 +89,66 @@ test('computes identical host-kit digest across LF and CRLF inputs', (t) => {
     computeHostKitDigest(join(crlfRoot, 'packages', 'host-kit')),
   )
 })
+
+test('accepts compiled lib/ + build.mjs and bundled dist/index.js + build-host.mjs consumers', async (t) => {
+  const root = makeFixtureWorkspace(t, {
+    'packages/host-kit/package.json': JSON.stringify({ name: '@omnimux/host-kit', version: '0.1.0', type: 'module' }),
+    'packages/host-kit/src/index.js': 'export const ok = true\n',
+    'packages/host-kit/types/index.d.ts': 'export declare const ok: boolean\n',
+    'plugins/lib-consumer/package.json': JSON.stringify({
+      name: 'lib-consumer',
+      version: '0.1.0',
+      files: ['lib'],
+      scripts: { build: 'node scripts/build.mjs' },
+    }),
+    'plugins/lib-consumer/scripts/build.mjs': 'import { writePluginHostKitBundle } from "../../../packages/host-kit/scripts/bundle.mjs"\n',
+    'plugins/dist-consumer/package.json': JSON.stringify({
+      name: 'dist-consumer',
+      version: '0.1.0',
+      main: 'dist/index.js',
+      files: ['dist/index.js'],
+      scripts: { build: 'node scripts/build-host.mjs && node scripts/build-client.mjs' },
+    }),
+    'plugins/dist-consumer/scripts/build-host.mjs': 'import { writePluginHostKitBundle } from "../../../packages/host-kit/scripts/bundle.mjs"\nawait writePluginHostKitBundle(import.meta.dirname)\nawait esbuild.build({})\n',
+  })
+  const hostKitRoot = join(root, 'packages', 'host-kit')
+  await writePluginHostKitBundle(join(root, 'plugins', 'lib-consumer'), { hostKitRoot, quiet: true })
+  await writePluginHostKitBundle(join(root, 'plugins', 'dist-consumer'), { hostKitRoot, quiet: true })
+
+  const res = await verifyHostKitBundles({ pluginsWorkspaceRoot: root, hostKitRoot })
+  assert.equal(res.ok, true, res.problems.join('\n'))
+  assert.equal(res.consumerCount, 2)
+})
+
+test('rejects duplicate SSRF helper definitions and out-of-order dist build-host wiring', async (t) => {
+  const root = makeFixtureWorkspace(t, {
+    'packages/host-kit/package.json': JSON.stringify({ name: '@omnimux/host-kit', version: '0.1.0', type: 'module' }),
+    'packages/host-kit/src/index.js': 'export const ok = true\n',
+    'packages/host-kit/types/index.d.ts': 'export declare const ok: boolean\n',
+    'plugins/demo/package.json': JSON.stringify({
+      name: 'demo',
+      version: '0.1.0',
+      files: ['src', 'lib/host-kit.js'],
+      scripts: { build: 'node ../../packages/host-kit/scripts/bundle.mjs .' },
+    }),
+    'plugins/demo/src/guard.js': 'export function expandIpv6Words(raw) { return null }\nconst isPrivateOrLoopbackHost = (h) => false\n',
+    'plugins/demo/src/arrow.ts': 'const isBlockedIpv4 = (ip: string): boolean => true\n',
+    'plugins/bad-dist/package.json': JSON.stringify({
+      name: 'bad-dist',
+      version: '0.1.0',
+      main: 'dist/index.js',
+      files: ['!lib/host-kit.js', 'dist/'],
+      scripts: { build: 'node scripts/build-host.mjs' },
+    }),
+    'plugins/bad-dist/scripts/build-host.mjs': 'import { writePluginHostKitBundle } from "../../../packages/host-kit/scripts/bundle.mjs"\nawait esbuild.build({})\nawait writePluginHostKitBundle(import.meta.dirname)\n',
+  })
+  const hostKitRoot = join(root, 'packages', 'host-kit')
+  await writePluginHostKitBundle(join(root, 'plugins', 'demo'), { hostKitRoot, quiet: true })
+  await writePluginHostKitBundle(join(root, 'plugins', 'bad-dist'), { hostKitRoot, quiet: true })
+
+  const res = await verifyHostKitBundles({ pluginsWorkspaceRoot: root, hostKitRoot })
+  assert.equal(res.ok, false)
+  assert.ok(res.problems.some((p) => p.includes('duplicate SSRF helper in src/guard.js')))
+  assert.ok(res.problems.some((p) => p.includes('duplicate SSRF helper in src/arrow.ts')))
+  assert.ok(res.problems.some((p) => p.includes('[bad-dist] package.json "files" must include')))
+})

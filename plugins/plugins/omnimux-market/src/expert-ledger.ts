@@ -7,8 +7,9 @@
  * always audited against official `ctx.agentPresets.list()`.
  */
 
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { atomicWriteJsonSync } from './host-kit.js'
 
 export interface ExpertInstallLedger {
   version: 1
@@ -96,22 +97,11 @@ export function writeExpertLedger(
     disabled,
     updatedAt: new Date().toISOString(),
   }
-  const tmpPath = `${path}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   try {
-    mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(tmpPath, `${JSON.stringify(record, null, 2)}\n`, 'utf8')
-    renameSync(tmpPath, path)
+    atomicWriteJsonSync(path, record, { fsync: false })
     return record
   } catch (err) {
     throw new Error(`expert ledger not writable (${errorCode(err)})`)
-  } finally {
-    if (existsSync(tmpPath)) {
-      try {
-        rmSync(tmpPath, { force: true })
-      } catch (cleanupErr) {
-        console.warn(`[omnimux-market] failed to clean expert ledger temp file (${errorCode(cleanupErr)})`)
-      }
-    }
   }
 }
 
