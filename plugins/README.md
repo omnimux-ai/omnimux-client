@@ -8,7 +8,7 @@
 
 **OmniMux 是属于你的本地 AI 内容电商团队——面向内容电商与品牌增长的一站式桌面 Agent 工作台，让商品卖点与视觉资产贯穿每一次出片。** 本目录（`plugins/`）是 `omnimux-client` 仓库中的产品插件工作区。
 
-围绕「商品与资产 → 灵感拆解 → 画布编排与多模态生成 → 时间轴剪辑 → 复盘」工作流，本目录包含执行中枢（`omnimux`），以及商品库（`omnimux-products`）、创作资产库（`omnimux-assets`）、灵感库（`omnimux-inspiration`）、无限画布（`omnimux-workflow`）、视频剪辑工坊（`omnimux-clip`）、视频拆解与本地处理（`omnimux-video`）、浏览器伴侣（`omnimux-browser`）、技能与插件市场（`omnimux-market`），以及演进中的社媒运营与复盘插件（`omnimux-social`、`omnimux-analytics`）。
+围绕「商品与资产 → 灵感拆解 → 画布编排与多模态生成 → 时间轴剪辑 → 复盘」工作流，本目录包含执行中枢（`omnimux`），以及商品库（`omnimux-products`）、创作资产库（`omnimux-assets`）、灵感库（`omnimux-inspiration`）、无限画布（`omnimux-workflow`）、视频剪辑工坊（`omnimux-clip`）、视频拆解与本地处理（`omnimux-video`）、浏览器伴侣（`omnimux-browser`）、技能与插件市场（`omnimux-market`），以及社媒运营与本地看板（`omnimux-social`）、遥测与上游分析工具（`omnimux-analytics`）。
 
 各插件当前发布档位以 [`app/config/plugin-tiers.json`](../app/config/plugin-tiers.json) 和 [插件生命周期清单](plugins/omnimux/src/plugin-lifecycle.json) 为准，分层流转与版本治理规则见 [插件分层与治理规范](../docs/plugin-lifecycle.md)。不承诺保证爆款、保证销量、防封号或尚未实现的国内平台（抖音/小红书/视频号/快手/B站）自动分发。
 
@@ -151,7 +151,7 @@ OmniMux 的构建与演进站在了开源巨人的肩膀上，我们对以下直
 * **[deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)** (MIT License, by DeepSeek AI)：官方核心 Agent 运行底座与 Harness 插件规范。
 * **[anywhere-labs/deepseek-harness-desktop](https://github.com/anywhere-labs/deepseek-harness-desktop)** (MIT License, by Anywhere Labs)：OmniMux 桌面端 Electron Shell 的 Fork 底座。
 * **[@xyflow/react (React Flow)](https://github.com/xyflow/xyflow)** (MIT License, by xyflow)：`omnimux-workflow` 无限画布 DAG 节点连接与编排引擎。
-* **[Umami Analytics](https://github.com/umami-software/umami)** (MIT License)：`omnimux-analytics` 隐私友好的插件指标与社媒运营分析。
+* **[Umami Analytics](https://github.com/umami-software/umami)** (MIT License)：`omnimux-analytics` 的插件使用事件统计。
 * **[Blobatar](https://github.com/joshglendenning/blobatar)** (MIT License, by Josh Glendenning)：`omnimux` 账号与 Agent 动态色彩头像生成。
 * **模式致敬**：感谢 **[n8n](https://n8n.io)**（可视化节点编排与可持续源码许可）的产品与商业化启发。
 

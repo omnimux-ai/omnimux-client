@@ -15,15 +15,15 @@ OmniMux 产品插件用量埋点。**一个 host 端 hook 插件**，观察 DSH 
   `window.__omnimuxStage`（事件名 `dsh-product-stage`），页面打开/关闭时上报 `stage-open` / `stage-close`
   （含页面标识与停留时长 `dwellMs`）。队列由宿主持有，渲染层不接触站点编号。
 
-路由用**本插件自有路径**（`/omnimux-analytics/event`），不占用枢纽已在用的 `/omnimux/analytics`（社媒数据看板前缀）。
+页面事件由本插件的 `/omnimux-analytics/event` 接收。枢纽的 `/omnimux/analytics/*` 用于上游分析，社媒运营通过 `/omnimux/social/analytics/dashboard` 读取本地看板。
 
 **隐私红线**：只发工具名、结果、耗时、错误名/错误码，以及经白名单校验的页面标识与停留时长；**永不发送 arguments、提示词、输出内容或错误 message**（错误 message 可能回显调用输入）。渲染层上报走**封闭白名单**：只接受 `stage-open` / `stage-close` 两个事件名与 `stage` / `dwellMs` 两个字段，其余一律 400 拒收。
 
-## 社媒数据看板
+## 数据分析入口
 
-看板更新时先核对一次额度，再读取四个数据分块。某个数据源额度不足时，页面保留同一分块里已取得的图表和其余分块的数据，并标明可重试的部分。余额恢复后可直接点「重试」，即使上次检查刚显示为零也会重新查询。
+社媒数据看板已迁至 [社媒运营](../omnimux-social/README.md)。其中的「数据分析」和 `social_analytics` 读取本地作品及每日快照。
 
-会话过期时，看板读取或页面上的「登录」会打开中枢登录窗。取消后留在原页面，登录成功后会刷新当前账号的数据。退出账号时立即清除其看板和已缓存数据。变更筛选后立即重试会复用这次操作，仅请求一组数据。手动同步若收到 401，会核实一次当前账号；账号已失效时打开登录窗。再次同步由用户点击。
+本插件的客户端注册语言包并上报页面事件，保留历史工作台标识 `omnimux-analytics:library`。Host 工具 `analytics_query_metrics` 和 `analytics_get_summary` 通过枢纽的 `omnimuxAnalytics` 服务查询上游数据。
 
 ## 配置
 
@@ -103,7 +103,7 @@ pnpm --filter omnimux-analytics test
 node plugins/omnimux-analytics/scripts/contract-probe.mjs   # 手动，联网
 ```
 
-PR 通过 required CI/MQ 合入 `main` 后，按[开发环境合同](../../docs/contracts/dev-pipeline.md)从正式 fork 入口 `yarn omnimux:sync omnimux-analytics` 物化 Dev。需要重新加载 Host 时核对目标和占用情况，再按授权重启 Dev；浏览器验收在 45120 使用 ego-browser 与共享 `verify:live`。没有合入前独立运行环境，Dev/Prod 不接收未合并 worktree，生产发布仍需独立授权。
+合入 `main` 后按[本地开发与交付](../../README.md#本地开发与交付)在桌面工作区运行 `corepack yarn omnimux:sync omnimux-analytics`。核对 Dev 加载的插件版本后，验证页面事件和 Agent 工具。
 
 需要采集时，在已授权 Dev profile 配置上文的 `config.websiteId`；站点创建与账号写入按现有授权边界执行。
 

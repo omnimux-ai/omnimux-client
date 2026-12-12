@@ -38,9 +38,15 @@ describe('All Plugins Stage Spacing & Hierarchy Contract (Issue #307)', () => {
     assert.match(styles, /\.omnimux-workflow-action-row[^{]*\{[^}]*padding:\s*8px 20px 12px/)
   })
 
-  it('omnimux-analytics defines standard 44px FilterBar height', () => {
-    const styles = readFileSync(join(ROOT, 'omnimux-analytics/src/client/styles.js'), 'utf8')
-    assert.match(styles, /\.omnimux-analytics-stage-filter\s*\{[^}]*height:\s*44px/)
-    assert.match(styles, /\.omnimux-analytics-filterbar\s*\{[^}]*height:\s*44px/)
+  it('social analytics shares the stage scroll area and wraps its filter bar on narrow screens', () => {
+    const client = join(ROOT, 'omnimux-social/src/client')
+    const stage = readFileSync(join(client, 'SocialStage.jsx'), 'utf8')
+    const tab = readFileSync(join(client, 'analytics/AnalyticsTab.jsx'), 'utf8')
+    const styles = readFileSync(join(client, 'styles.js'), 'utf8')
+    assert.match(stage, /omnimux-social-stage-body omx-stage-scroll/)
+    assert.match(stage, /omnimux-social-tabs-wrap omx-stage-sticky/)
+    assert.match(tab, /<FilterBar\s+className="omnimux-social-filterbar"/)
+    assert.match(styles, /\.omnimux-social-stage \.omnimux-social-filterbar\s*\{\s*padding: 0;/)
+    assert.match(styles, /\.omnimux-social-stage \.omnimux-social-filterbar\s*\{[^}]*height: auto;[^}]*flex-wrap: wrap;/)
   })
 })

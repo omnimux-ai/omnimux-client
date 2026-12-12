@@ -122,48 +122,6 @@
         "fallback": 1
       }
     },
-    "plugins/plugins/omnimux-analytics": {
-      "src/client/components/FollowerEvolution.jsx": {
-        "count": 3,
-        "tokens": [
-          "--dsw-alias-brand-instagram",
-          "--dsw-alias-brand-twitter",
-          "--dsw-alias-brand-youtube"
-        ],
-        "bare": 0,
-        "fallback": 3
-      },
-      "src/client/components/StrategyCharts.jsx": {
-        "count": 3,
-        "tokens": [
-          "--dsw-alias-brand-instagram",
-          "--dsw-alias-brand-twitter",
-          "--dsw-alias-brand-youtube"
-        ],
-        "bare": 0,
-        "fallback": 3
-      },
-      "src/client/styles.js": {
-        "count": 22,
-        "tokens": [
-          "--dsw-alias-brand-instagram",
-          "--dsw-alias-brand-pink",
-          "--dsw-alias-brand-secondary",
-          "--dsw-alias-brand-tertiary",
-          "--dsw-alias-brand-twitter",
-          "--dsw-alias-brand-youtube",
-          "--dsw-alias-chart-heat-1",
-          "--dsw-alias-chart-heat-2",
-          "--dsw-alias-chart-heat-3",
-          "--dsw-alias-chart-heat-4",
-          "--dsw-alias-label-success",
-          "--dsw-alias-state-success-soft",
-          "--dsw-bg"
-        ],
-        "bare": 0,
-        "fallback": 22
-      }
-    },
     "plugins/plugins/omnimux-assets": {
       "src/asset-hub/styles/asset-hub-styles.js": {
         "count": 1,

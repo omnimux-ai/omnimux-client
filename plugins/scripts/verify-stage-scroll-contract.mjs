@@ -62,14 +62,6 @@ export const STAGE_PAGES = [
     ],
   },
   {
-    plugin: 'omnimux-analytics',
-    label: '数据分析',
-    styles: 'plugins/omnimux-analytics/src/client/styles.js',
-    pages: [
-      'plugins/omnimux-analytics/src/client/AnalyticsStage.jsx',
-    ],
-  },
-  {
     plugin: 'omnimux-tiktok-selection',
     label: 'TikTok 跟爆选品',
     styles: 'plugins/omnimux-tiktok-selection/src/client/styles.js',

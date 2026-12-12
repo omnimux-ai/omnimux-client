@@ -105,6 +105,20 @@ describe('omnimux-social Wave 1 UI Audit P0/P1 pure & contract regressions', () 
     assert.ok(postsOnlyCsv.indexOf('15400') < postsOnlyCsv.indexOf('500'))
   })
 
+  it('retains platform fallback, raw percentages, custom columns and standalone post sorting', () => {
+    const platformBreakdown = [
+      { label: 'TikTok', accountsCount: 2, followersCount: null, postsCount: 3, views: 0, likes: 1200, er: 0.08125 },
+    ]
+    const topPosts = [{ title: 'B', views: 2 }, { title: 'A', views: 1 }]
+    const dashboard = { platformBreakdown, topPosts }
+    const csv = buildAnalyticsCsv(dashboard, { sortedPosts: [] })
+    assert.equal(csv, '\uFEFFPlatform,Accounts,Followers,Posts,Views,Likes,Comments,Shares,Collects,ER\nTikTok,2,,3,0,1200,,,,0.08125\n')
+    assert.equal(buildAnalyticsCsv({ platformBreakdown }), csv)
+    const asc = buildAnalyticsCsv(dashboard, { sortKey: 'views', sortDir: 'asc' })
+    assert.equal(asc, buildTopPostsCsv([...topPosts].reverse()))
+    assert.equal(buildTopPostsCsv(topPosts, [['title', 'Label']]), '\uFEFFLabel\nB\nA\n')
+  })
+
   it('maintains zh/en locale parity, removes banned jargon, and enforces CSS P0 foundation contracts', () => {
     const zhKeys = Object.keys(zh)
     const enKeys = Object.keys(en)
