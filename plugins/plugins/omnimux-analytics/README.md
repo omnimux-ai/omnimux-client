@@ -103,7 +103,7 @@ pnpm --filter omnimux-analytics test
 node plugins/omnimux-analytics/scripts/contract-probe.mjs   # 手动，联网
 ```
 
-PR 通过 required CI/MQ 合入 `main` 后，按[开发环境合同](../../docs/contracts/dev-pipeline.md)从正式 fork 入口 `yarn omnimux:sync omnimux-analytics` 物化 Dev。需要重新加载 Host 时核对目标和占用情况，再按授权重启 Dev；浏览器验收在 45120 使用 ego-browser 与共享 `verify:live`。没有合入前独立运行环境，Dev/Prod 不接收未合并 worktree，生产发布仍需独立授权。
+合入 `main` 后按[本地开发与交付](../../README.md#本地开发与交付)在桌面工作区运行 `corepack yarn omnimux:sync omnimux-analytics`。核对 Dev 加载的插件版本后，验证页面事件和 Agent 工具。
 
 需要采集时，在已授权 Dev profile 配置上文的 `config.websiteId`；站点创建与账号写入按现有授权边界执行。
 

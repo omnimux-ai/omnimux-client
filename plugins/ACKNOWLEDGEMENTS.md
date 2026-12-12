@@ -107,7 +107,7 @@ Bot 插件直接复用 DS Bot 的 `threads.js`，固定于 `v0.4.3` 的提交 `5
 | :--- | :--- | :---: | :--- |
 | **Augani/openreel-video (OpenReel)** | [Augani/openreel-video](https://github.com/Augani/openreel-video) | MIT | `omnimux-clip` 专业微应用多轨时间轴、WebCodecs 与硬件加速剪辑引擎 |
 | **React Flow (@xyflow/react)** | [xyflow/xyflow](https://github.com/xyflow/xyflow) | MIT | `omnimux-workflow` 无限画布节点连接与 DAG 拓扑编排引擎 |
-| **Umami Analytics** | [umami-software/umami](https://github.com/umami-software/umami) | MIT | `omnimux-analytics` 隐私友好的插件使用指标与社媒运营数据计算 |
+| **Umami Analytics** | [umami-software/umami](https://github.com/umami-software/umami) | MIT | `omnimux-analytics` 的插件使用事件统计 |
 | **Blobatar** | [joshglendenning/blobatar](https://github.com/joshglendenning/blobatar) | MIT | `omnimux` 执行中枢账号与 Agent 动态色彩头像哈希生成 |
 | **AIGC Provider Runtime Kit** | [laozhong86/aigc-provider-runtime-kit](https://github.com/laozhong86/aigc-provider-runtime-kit) | MIT | `omnimux` 多模态流式协议通信与运行时统一适配工具库 |
 | **Dagre** | [dagrejs/dagre](https://github.com/dagrejs/dagre) | MIT | 工作流画布有向图自动分层布局算法 |

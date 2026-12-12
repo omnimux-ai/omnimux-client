@@ -94,7 +94,7 @@ superseded_by: null
 | 统计粉丝画像与增长漏斗 | `GET /omnimux/analytics/follower-stats` | `omnimux_analytics_follower_stats` | L2 | `Implemented` | 否 |
 | 查询历史帖子表现明细表 | `GET /omnimux/analytics/posts` | `omnimux_analytics_posts` | L2 | `Implemented` | 否 |
 | 手动触发外部平台数据同步 | `POST /omnimux/analytics/sync-external-posts` | `omnimux_analytics_sync_external` | L2 | `Implemented` | 否 |
-| 查询分析中心收件箱与系统通知 | `GET /omnimux/analytics/inbox/:capability` | `omnimux_analytics_inbox` | L2 | `Implemented` | 否 |
+| 查询收件箱消息量、响应时间、热力图和来源分布 | `GET /omnimux/analytics/inbox/:capability` | `omnimux_analytics_inbox` | L2 | `Implemented` | 否 |
 | 抓取网页并解析 Markdown | 灵感/知识库采集 | `omnimux_page_fetch` | L2 | `Implemented` | 否 |
 | 统一多模型文本与结构化生成 | 文本节点与大模型中继 | `omnimux_text_complete` | L2 | `Implemented` | 否 |
 | TypeSafe Jev 结构化决策与量化评估 | 智能体决策路由器与评估门禁 | `omnimux_jev_decision` | L2 | `Implemented` | 否 |
@@ -256,7 +256,7 @@ superseded_by: null
 ---
 
 ### 3.9 `omnimux-accounts`（已退役，并入 `omnimux-social`）
-> 已在 Stage 3 (`#566`) 正式退役；社媒账号矩阵管理已由 `omnimux-social`（见 `3.20`）承接，`omnimux` Core Hub 保留 `/omnimux/accounts*` 与 `omnimuxAccounts` 以支持 `omnimux-analytics`。
+> 已在 Stage 3 (`#566`) 正式退役；社媒账号矩阵管理已由 `omnimux-social`（见 `3.20`）承接，`omnimux` Core Hub 保留 `/omnimux/accounts*` 与 `omnimuxAccounts`，供原有账号接口的调用方使用。
 
 ---
 

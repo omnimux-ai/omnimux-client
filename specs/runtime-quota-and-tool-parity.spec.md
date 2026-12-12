@@ -18,7 +18,7 @@
 |---|---|---|
 | 余额从零恢复后再次提交或点击重试 | 用户动作即时复核旧的零余额；同时发起的复核共用一次状态请求。正余额及后台轮询继续使用 30 秒缓存。 | [中枢预检测试](../plugins/plugins/omnimux/src/client/quota-precheck.test.js)、[账号操作测试](../plugins/plugins/omnimux-accounts/src/client/api.test.js) |
 | 退出或切换账号，前一账号的余额查询仍在进行 | 额度缓存和查询绑定当前登录状态。旧应答停止原动作，新账号按自己的余额判断。因登录状态切换而中止的写操作须重新发起。 | [跨账号及过期应答测试](../plugins/plugins/omnimux/src/client/quota-precheck.test.js)、[灵感账号写操作测试](../plugins/plugins/omnimux-inspiration/src/client/api.test.js) |
-| 社媒运营中的数据分析加载、筛选、重试或同步 | 本地作品和每日快照经社媒服务读取。筛选时忽略过期响应，读取失败可以重试，采集失败保留已有数据。 | [社媒数据测试](../plugins/plugins/omnimux-social/src/analytics/analytics-store-aggregator.test.js)、[看板交互](../plugins/plugins/omnimux-social/src/client/ui-simplify.test.js) |
+| 社媒运营中的数据分析加载、筛选、重试或同步 | 本地作品和每日快照经社媒服务读取。连续筛选时忽略先前筛选请求的迟到响应，读取失败可以重试，采集失败保留已有数据。 | [社媒数据测试](../plugins/plugins/omnimux-social/src/analytics/analytics-store-aggregator.test.js)、[看板交互](../plugins/plugins/omnimux-social/src/client/ui-simplify.test.js) |
 | 分析分块中的数据源报告额度不足 | 总览和洞察保留成功的数据，并在 `partialErrors` 中列出受限来源。分块内所有数据源均失败且涉及额度时返回 402，单一数据源的粉丝与帖子分块也遵循该规则。登录失效返回 401。 | [中枢聚合读取测试](../plugins/plugins/omnimux/src/official/http-routes.test.js) |
 | 社媒账号需要重新验证 | 数据分析保留可用结果，从提示进入账号矩阵。上游分析接口的登录状态由中枢单独判断。 | [账号入口测试](../plugins/plugins/omnimux-social/src/client/ui-simplify.test.js) |
 | 点击画布节点的生成按钮 | 发起提交的同时检查额度；同一节点连续点击只创建一次任务。 | [画布提交测试](../plugins/plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/submitNode.test.mjs) |
