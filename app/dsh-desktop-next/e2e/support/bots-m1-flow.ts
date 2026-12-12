@@ -360,6 +360,24 @@ export async function ensureBotInspectorOpen(page: Page, expectedTitle?: string 
   return inspector
 }
 
+export async function assertBotInspectorTabs(inspector: Locator, hasMultipleParts: boolean): Promise<void> {
+  const expectedLabels = [
+    /^(?:概览|Overview)$/u,
+    /^(?:任务|Tasks)$/u,
+    /^(?:记忆|Memory)$/u,
+    ...(hasMultipleParts ? [/^(?:分段|Parts)$/u] : []),
+    /^(?:设置|Settings)$/u,
+  ]
+  const tabs = inspector.locator('.omx-bot-tabs').getByRole('tab', { includeHidden: true })
+  await tabs.last().waitFor({ state: 'visible', timeout: 10_000 })
+  assert.equal(await tabs.count(), expectedLabels.length, 'Bot Inspector tab count must match the conversation parts')
+  for (const [index, expected] of expectedLabels.entries()) {
+    const tab = tabs.nth(index)
+    await tab.waitFor({ state: 'visible', timeout: 10_000 })
+    assert.match(await tab.locator('[data-label]').innerText(), expected, 'Bot Inspector tabs must appear in order')
+  }
+}
+
 export async function selectDropdownOption(
   page: Page,
   trigger: Locator,
@@ -612,21 +630,12 @@ export async function runBotsM1ParityFlow(
   assert.equal(await readComposerText(session.page), mainBotDraft, 'Main Bot draft must remain intact across switch')
 
   const mainInspector = await ensureBotInspectorOpen(session.page, /(?:主助理|Coordinator)/u)
-  const expectedTabs = [
-    /^(?:概览|Overview)/u,
-    /^(?:任务|Tasks)/u,
-    /^(?:记忆|Memory)/u,
-    /^(?:分段|Parts)/u,
-    /^(?:设置|Settings)/u,
-  ]
-  for (const label of expectedTabs) {
-    await mainInspector.locator('[role="tab"]', { hasText: label }).waitFor({ state: 'visible', timeout: 10_000 })
-  }
+  await assertBotInspectorTabs(mainInspector, false)
   await recordStep(
     'AC-5',
     'default-main-bot-inspector',
-    'Create default Main Bot and inspect 5-tab BotInspector',
-    'Main Bot created with 主 Bot badge and 5 tabs (概览/任务/记忆/分段/设置)',
+    'Create default Main Bot and inspect its single-part Bot Inspector',
+    'Main Bot created with 主 Bot badge and exactly four tabs (概览/任务/记忆/设置)',
   )
 
   // Phase 3 (AC-5): Main Bot builds 4 specialists via omnimux_bot_create tool calls under collapsible section
