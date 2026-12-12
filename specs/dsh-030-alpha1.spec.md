@@ -89,11 +89,13 @@ Reject missing bundles, wrong release hashes, duplicate host modules, inactive r
 
 ### 分析插件启动后停止投递
 
-- 输入范围：使用真实 Cordis 上下文加载分析插件，以本地采集器接收合成事件，分别覆盖激活、工作台关闭和插件卸载。
+- 输入范围：使用真实 Cordis 上下文加载分析插件，覆盖激活和插件卸载。在隔离桌面启用回环采集器，并通过 Host 入口提交合成的页面关闭事件。
 - 性质：已启用的队列在插件存活期间能接收事件，只有释放作用域时才停止。
 - 属性用例：`app/dsh-desktop-next/tests/analytics-cordis.spec.ts`
-- 撤回后失败：旧逻辑在注册 effect 时已经调用 dispose，真实 Cordis 用例始终未收到 plugin-load。桌面关闭工作台也没有向本地采集器发送 stage-close。
-- 恢复后通过：让 effect 返回清理函数后，Cordis 用例和插件 73 项测试通过。隔离桌面在关闭工作台时收到 stage-close，退出后可重启。
+- 撤回后失败：旧逻辑在注册 effect 时已经调用 dispose，真实 Cordis 用例未收到 plugin-load。
+- 恢复后通过：让 effect 返回清理函数后，Cordis 用例和插件 73 项测试通过。隔离桌面的回环采集器收到测试经 Host 接口提交的 stage-close，退出后可重启。
+- 桌面操作：在隔离桌面启用回环采集，往返剪辑与资产标签页，从首页对话发起本地资产读取。模拟模型只选择工具，Host 执行 `assets_list` 后，采集器自动收到一条工具名匹配、`isError=false` 的 `tool-call`。
+- 覆盖边界：合成的 stage-close 断言只验证事件投递。按[分析插件的数据口径](../plugins/plugins/omnimux-analytics/README.md#看数据)，只有声明占用产品舞台的页面才产生 stage-open 和 stage-close。普通工作台标签页不在统计范围内。
 
 ### Windows 电脑操作组件的依赖检查
 
