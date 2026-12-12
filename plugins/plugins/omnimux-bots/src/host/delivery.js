@@ -154,6 +154,10 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
   let boundTurnSummary
 
   const collectInterruptedTools = () => [...explicitInterruptedTools, ...openTools.values()]
+  const directKey = id => id == null ? undefined : JSON.stringify([id])
+  const dispatchKey = data => data?.parentCallId && data.subCallId
+    ? JSON.stringify([data.parentCallId, data.subCallId])
+    : undefined
 
   const finalizeBoundTurn = (reason, endSeq) => {
     const kind = reason?.kind
@@ -281,10 +285,12 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
     if (currentTurn !== undefined && (targetTurn === currentTurn || wantedTurn === currentTurn)) {
       if (event.type === 'tool/call' || event.type === 'tool/ptc-dispatch-start') {
         currentToolCalls += 1
-        const callId = event.data?.callId ?? `call_${currentToolCalls}`
-        openTools.set(callId, String(event.data?.name ?? 'tool'))
-      } else if (event.type === 'tool/result') {
-        const callId = event.data?.message?.source?.callId ?? event.data?.callId
+        const callId = event.type === 'tool/ptc-dispatch-start' ? dispatchKey(event.data) : directKey(event.data?.callId)
+        openTools.set(callId ?? Symbol(), String(event.data?.name ?? 'tool'))
+      } else if (event.type === 'tool/result' || event.type === 'tool/ptc-dispatch') {
+        const callId = event.type === 'tool/ptc-dispatch'
+          ? dispatchKey(event.data)
+          : directKey(event.data?.message?.source?.callId ?? event.data?.callId)
         const toolName = (callId !== undefined ? openTools.get(callId) : undefined)
           ?? event.data?.message?.source?.toolName
           ?? event.data?.name

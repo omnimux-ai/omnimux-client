@@ -2118,7 +2118,51 @@ test('cold group restores recorded turn endings without treating a crash or unfi
     const rows = next.ledger.records(book)
     assert.equal(rows.length, expected === 'needs_verification' ? 1 : 2)
     if (expected === 'done') assert.equal(rows.at(-1).text, 'partial response')
+    if (reason.kind === 'error') assert.equal(rows.at(-1).text, '[Error: provider failure]')
     if (expected === 'failed' || expected === 'stopped') assert.equal(rows.at(-1).kind, expected)
+    assert.equal(h.promptsDelivered.length, 1)
+  }
+})
+
+test('group claims that end before user/message settle only the matching rejected turn', async t => {
+  for (const live of [false, true]) {
+    for (const [reason, expected] of [[{ kind: 'blocked' }, 'failed'], [{ kind: 'error' }, 'failed'], [{ kind: 'aborted', reason: { kind: 'user' } }, 'stopped']]) {
+      const { runtime, h, agent, prompt, workId, book, reopen } = await coldGroup(t)
+      const event = (type, data) => {
+        agent.session.events.push({ type, data })
+        if (live) h.emit('session/event', agent.session, { type, data })
+      }
+      const claim = (turn, message) => {
+        event('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [message] })
+        event('turn/start', { turn })
+        event('agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [] })
+        if (live) h.emit('agent/inbox/claimed', { agent, message, turn })
+        event('turn/end', { turn, reason })
+      }
+      claim(1, { id: 'other', source: { idempotencyKey: 'other' } })
+      assert.equal(runtime.scheduler.coordDb.getWork(workId).status, 'running')
+      claim(2, prompt)
+      const current = live ? runtime : await reopen()
+      if (live) await waitForGroup(() => current.ledger.records(book).length === 2)
+      assert.equal(current.ledger.records(book).at(-1).kind, expected)
+      await waitForGroup(() => current.scheduler.coordDb.getWork(workId).status === expected)
+      assert.equal(h.promptsDelivered.length, 1)
+    }
+  }
+})
+
+test('cold group matches nested tool completion by parent and subcall identity', async t => {
+  for (const parent of ['outer', 'other']) {
+    const { agent, prompt, h, workId, reopen } = await coldGroup(t)
+    const [start, user, answer, end] = completedEvidence(prompt)
+    agent.session.events.push(start, user,
+      { type: 'tool/call', data: { name: 'program', callId: 'outer' } },
+      { type: 'tool/ptc-dispatch-start', data: { parentCallId: 'outer', subCallId: 'child', name: 'read_file' } },
+      { type: 'tool/ptc-dispatch', data: { parentCallId: parent, subCallId: 'child', name: 'read_file' } },
+      { type: 'tool/result', data: { callId: '["outer","child"]' } },
+      { type: 'tool/result', data: { message: { source: { callId: 'outer' } } } }, answer, end)
+    const next = await reopen()
+    assert.equal(next.scheduler.coordDb.getWork(workId).status, parent === 'outer' ? 'done' : 'needs_verification')
     assert.equal(h.promptsDelivered.length, 1)
   }
 })

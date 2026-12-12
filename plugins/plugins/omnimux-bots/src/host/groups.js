@@ -762,6 +762,7 @@ export function createGroupsService(ctx, {
         }
         if (kind === 'turn/start') {
           waiter.bound = false
+          delete waiter.claimedTurn
           return
         }
         if (kind === 'user/message') {
@@ -770,7 +771,11 @@ export function createGroupsService(ctx, {
           else waiter.bound ??= false
           return
         }
-        if (waiter.bound === false) return
+        // A pre-step rejection can close a claimed turn before user/message.
+        // Only accept negative endings for the exact claim in that case.
+        if (waiter.bound === false &&
+            !(kind === 'turn/end' && waiter.claimedTurn !== undefined && waiter.claimedTurn === event.data?.turn &&
+              ['blocked', 'error', 'aborted'].includes(event.data?.reason?.kind))) return
         if (kind === 'assistant/message' || kind === 'text') {
           const rawContent = event.data?.message?.content ?? event.data?.message ?? event.text ?? event.content
           const chunk = typeof rawContent === 'string' ? rawContent : textOf(rawContent)
@@ -794,6 +799,12 @@ export function createGroupsService(ctx, {
   }
 
   const offTurnEvents = registerTurnListener()
+  const offClaim = ctx.on?.('agent/inbox/claimed', ({ agent, message, turn } = {}) => {
+    const waiter = sessionWaiters.get(agent?.id)
+    if (waiter && !waiter.recheck && (message?.source?.idempotencyKey === waiter.key || message?.source?.rpcId === waiter.key)) {
+      waiter.claimedTurn = turn
+    }
+  })
 
   // A caller may get a progress response before the turn ends. Keep the
   // member's slot until the actual waiter settles, including calls and goals.
@@ -2647,6 +2658,7 @@ export function createGroupsService(ctx, {
     close() {
       disposed = true
       offTurnEvents()
+      offClaim?.()
       for (const active of activeSpeakers.values()) {
         active.abortController?.abort?.()
       }

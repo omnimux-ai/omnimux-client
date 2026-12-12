@@ -28,10 +28,13 @@ export async function roomTurnEvidence(ctx, sessionId, idempotencyKey) {
     }
     // Match live settlement for explicit endings. A synthetic interruption,
     // disposal or unrecognized extension cannot establish a user decision.
-    if (result.status === 'failed' && result.consumed) {
-      return { status: 'failed', text: '', error: result.turnEndKind === 'blocked' ? 'Turn blocked' : 'Turn failed' }
+    // A matched inbox claim followed by a pre-step rejection has a turn
+    // ending and original message ID, but no user/message event.
+    const identified = result.consumed || (result.messageId && Number.isSafeInteger(result.turn))
+    if (result.status === 'failed' && identified) {
+      return { status: 'failed', text: '', error: result.turnEndKind === 'blocked' ? 'Turn blocked' : result.error ?? 'Turn failed' }
     }
-    if (result.turnEndKind === 'aborted' && result.consumed && ['user', 'parent', 'hook'].includes(result.cancelCause)) {
+    if (result.turnEndKind === 'aborted' && identified && ['user', 'parent', 'hook'].includes(result.cancelCause)) {
       return { status: 'stopped', text: '' }
     }
     if (result.status === 'running' && result.consumed) return { status: 'running' }

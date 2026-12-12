@@ -95,3 +95,19 @@
 - 属性用例：`plugins/plugins/omnimux-bots/src/host/groups.test.js`
 - 撤回后失败：`4a9202c0` 将已有原始回答和 max-tokens 结束回执的工单置为 needs_verification，未补回回答。
 - 恢复后通过：七种输入逐个通过工单状态、回复内容或类型、账本行数和单次投递检查。原生边界见固定 DSH 版本的 agent-loop 中写入 assistant/message 和判定 max-tokens 的顺序，以及 session 的 TurnEndReasonMap。
+
+### 首步被拒绝和丢失失败原因
+
+- 输入范围：收件箱认领后在写入 user/message 之前被阻止、执行失败或用户取消，先插入其他投递的回合。另有消费后携带结构化错误的执行失败。
+- 性质：在线和重启都只结算原投递已认领的回合，保留原始失败原因。没有匹配依据的回合不能代替本次回执。
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/groups.test.js`
+- 撤回后失败：`f79cb2ae` 没有登记首次认领被阻止的失败回执。已有用户消息的执行错误只显示 Turn failed，丢失原始错误。
+- 恢复后通过：在线及冷启动的六组拒绝或取消输入均按原投递结算，外来回合未结算本任务。已消费的执行错误保留原消息。
+
+### 嵌套工具已完成仍被判为中断
+
+- 输入范围：原生 PTC 调用中的子调用和外层工具都返回结果，或子调用结果属于另一父调用。普通工具返回值的标识还可能与嵌套标识的字符串表示相同。
+- 性质：按父调用和子调用的标识配对。普通工具和其他父调用不能代替未返回的子调用。证据齐全时补记回答一次，证据不全时保留待核验。
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/groups.test.js`
+- 撤回后失败：`f79cb2ae` 在子调用完成后仍返回 needs_verification。未区分普通调用标识时，同名普通结果又会误将未完成的子调用结算为 done。
+- 恢复后通过：两种父调用输入分别得到 done 和 needs_verification，均只投递一次。
