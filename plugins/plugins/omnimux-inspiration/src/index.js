@@ -194,7 +194,7 @@ export function createSocialFetcher({ resolveSocialData, resolveSocialOps, fallb
             platform: socialSlug,
             url,
             headless: true,
-            autoClose: true,
+            autoClose: 'pool',
           })
           if (signal?.aborted) throw createAbortError()
           if (opsRes?.ok && hasSocialPayload(opsRes.data)) {

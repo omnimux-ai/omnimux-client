@@ -142,7 +142,7 @@ export function AnalyticsTab({
         platform,
         ...(accountId !== 'all' ? { accountId } : {}),
         headless: true,
-        autoClose: true,
+        autoClose: 'pool',
       })
       await Promise.all([
         loadDashboard({ silent: true }),

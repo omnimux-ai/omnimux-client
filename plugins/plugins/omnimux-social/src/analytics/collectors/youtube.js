@@ -13,9 +13,78 @@ import {
 function readYtText(node) {
   if (!node) return ''
   if (typeof node === 'string') return node
+  if (typeof node.content === 'string') return node.content
   if (typeof node.simpleText === 'string') return node.simpleText
   if (Array.isArray(node.runs)) return node.runs.map((r) => r?.text || '').join('')
   return ''
+}
+
+function parseYtCount(raw) {
+  const text = String(raw ?? '').replace(/,/g, '').trim()
+  if (!text) return null
+  const wordMatch = text.match(/([+-]?\d+(?:\.\d+)?)\s*(thousand|million|billion)\b/i)
+  if (wordMatch) {
+    const base = Number(wordMatch[1])
+    if (Number.isFinite(base) && base >= 0) {
+      const unit = wordMatch[2].toLowerCase()
+      const mult = unit === 'thousand' ? 1_000 : unit === 'million' ? 1_000_000 : 1_000_000_000
+      return Math.round(base * mult)
+    }
+  }
+  return parseHumanCount(text)
+}
+
+function parsePageHeaderStats(metadataRows = []) {
+  let followerCount = null
+  let worksCount = null
+  for (const row of Array.isArray(metadataRows) ? metadataRows : []) {
+    for (const part of Array.isArray(row?.metadataParts) ? row.metadataParts : []) {
+      const label = String(part?.accessibilityLabel || readYtText(part?.text) || '').trim()
+      if (!label) continue
+      for (const seg of label.split(/[,•|·]+/)) {
+        const chunk = seg.trim()
+        if (!chunk) continue
+        if (followerCount == null && /(subscriber|订阅|粉丝)/i.test(chunk)) {
+          followerCount = parseYtCount(chunk)
+        } else if (worksCount == null && /(video|videos|个视频|视频)/i.test(chunk)) {
+          worksCount = parseYtCount(chunk)
+        }
+      }
+    }
+  }
+  return { followerCount, worksCount }
+}
+
+function extractLockupDuration(lockup) {
+  const overlays = lockup?.contentImage?.thumbnailViewModel?.overlays
+  for (const ov of Array.isArray(overlays) ? overlays : []) {
+    const badges = ov?.thumbnailBottomOverlayViewModel?.badges
+    for (const b of Array.isArray(badges) ? badges : []) {
+      const parsed = parseDurationLabel(b?.thumbnailBadgeViewModel?.text)
+      if (parsed != null) return parsed
+    }
+  }
+  return null
+}
+
+function extractLockupViewCount(lockup) {
+  const rows = lockup?.metadata?.lockupMetadataViewModel?.metadata?.contentMetadataViewModel?.metadataRows
+  for (const row of Array.isArray(rows) ? rows : []) {
+    for (const part of Array.isArray(row?.metadataParts) ? row.metadataParts : []) {
+      const label = String(part?.accessibilityLabel || '').trim()
+      const text = String(readYtText(part?.text) || '').trim()
+      if (/(view|观看|次播放)/i.test(label) || /(view|观看|次播放)/i.test(text)) {
+        const parsed = parseYtCount(label || text)
+        if (parsed != null) return parsed
+      }
+    }
+    const firstPart = Array.isArray(row?.metadataParts) ? row.metadataParts[0] : null
+    if (firstPart) {
+      const candidate = parseYtCount(firstPart?.accessibilityLabel || readYtText(firstPart?.text))
+      if (candidate != null) return candidate
+    }
+  }
+  return null
 }
 
 function parseDurationLabel(raw) {
@@ -139,7 +208,9 @@ export function parseYouTubePayloads(responses = [], ytInitialData = null, opts 
         const ph = m.pageHeaderRenderer
         const content = ph.content?.pageHeaderViewModel
         const nickname = ph.pageTitle || readYtText(content?.title?.dynamicTextViewModel?.text) || null
-        const handleText = readYtText(content?.metadata?.contentMetadataViewModel?.metadataRows?.[0]?.metadataParts?.[0]?.text)
+        const rows = content?.metadata?.contentMetadataViewModel?.metadataRows
+        const handleText = readYtText(rows?.[0]?.metadataParts?.[0]?.text)
+        const parsedStats = parsePageHeaderStats(rows)
         const candidate = {
           nickname,
           handle: cleanHandleSegment(handleText) ? `@${cleanHandleSegment(handleText)}` : null,
@@ -151,6 +222,10 @@ export function parseYouTubePayloads(responses = [], ytInitialData = null, opts 
           urls: handleText ? [`/@${cleanHandleSegment(handleText)}`] : [],
           title: nickname,
         })
+        if (parsedStats.followerCount != null || parsedStats.worksCount != null) {
+          if (isTarget) matchedStats.push(parsedStats)
+          else fallbackStats.push(parsedStats)
+        }
         if (isTarget) matchedProfiles.push(candidate)
         else fallbackProfiles.push(candidate)
       }
@@ -178,6 +253,34 @@ export function parseYouTubePayloads(responses = [], ytInitialData = null, opts 
         viewCount: firstFiniteMetric(v.viewCount, viewText),
         likeCount: firstFiniteMetric(v.likeCount),
         commentCount: firstFiniteMetric(v.commentCount),
+      })
+    }
+
+    const lockupNodes = walkJsonNodes(json, (n) => (
+      typeof n.contentId === 'string' && Boolean(n.metadata?.lockupMetadataViewModel)
+    ))
+    for (const lockup of lockupNodes) {
+      const contentType = String(lockup.contentType || '')
+      if (contentType && contentType !== 'LOCKUP_CONTENT_TYPE_VIDEO') continue
+      const id = String(lockup.contentId || '').trim()
+      if (!id || id.length < 6) continue
+      const meta = lockup.metadata.lockupMetadataViewModel
+      const title = readYtText(meta?.title)
+      const coverUrl = pickLastThumb(lockup?.contentImage?.thumbnailViewModel?.image?.sources)
+        || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`
+      const duration = extractLockupDuration(lockup)
+      const viewCount = extractLockupViewCount(lockup)
+      items.push({
+        itemId: id,
+        title,
+        text: title,
+        mediaType: 'video',
+        url: `https://www.youtube.com/watch?v=${id}`,
+        coverUrl,
+        ...(duration != null ? { duration } : {}),
+        viewCount,
+        likeCount: null,
+        commentCount: null,
       })
     }
   }
@@ -233,7 +336,7 @@ export function createYouTubeCollector() {
         const canonicalHref = document.querySelector('link[rel="canonical"]')?.getAttribute('href') || '';
         const metaId = document.querySelector('meta[itemprop="identifier"]')?.getAttribute('content') || '';
         const domPosts = [];
-        for (const card of document.querySelectorAll('ytd-rich-item-renderer, ytd-grid-video-renderer')) {
+        for (const card of document.querySelectorAll('ytd-rich-item-renderer, ytd-grid-video-renderer, yt-lockup-view-model')) {
           const link = card.querySelector('a#video-title-link, a#video-title, a[href*="/watch?v="]');
           const href = link?.getAttribute('href') || '';
           const m = href.match(/[?&]v=([A-Za-z0-9_-]{6,})/);
