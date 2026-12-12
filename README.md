@@ -410,7 +410,7 @@ Release maturity and promotion rules are tracked in [`app/config/plugin-tiers.js
 | **Inspiration Library & Browser Companion** | `Preview` | Post import, original copy & translation preservation, per-object breakdown, local collections, and Chrome hover capture |
 | **Infinite Canvas, Clip & Video Studio** | `Preview` | Visual DAG orchestration, subgraph/checkpoint execution, multi-track timeline editing, AI Edit bridge, video breakdown & local FFmpeg processing (`omnimux-video`), and local MP4 export |
 | **Plugin & Skill Market** | `Preview` | 120+ built-in skills, 100+ experts, plugins, and 12 MCP connectors |
-| **Social Analytics** | `Beta` | `omnimux-analytics` for international social performance tracking and review |
+| **Telemetry and analytics tools** | `Beta` | `omnimux-analytics` records usage events and exposes two Agent tools for upstream metrics. The local dashboard belongs to Social Ops (Alpha). |
 | **Local Dev R&D Experiments** | `Alpha` | `omnimux-influencer`, `omnimux-social`, and `omnimux-tiktok-selection` remain local Dev-only (`private: true`, excluded from release bundles, market index, and npm) |
 | **Upcoming Direction** | `Planned` | Team asset & knowledge collaboration, broader commerce connectors, and performance-linked production feedback loops |
 

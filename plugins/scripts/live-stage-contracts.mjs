@@ -17,9 +17,8 @@ export const STAGE_CONTENT = Object.freeze({
 })
 
 export const STAGE_STATUS = Object.freeze({
-  analytics: {
-    loading: '.omnimux-analytics-empty[data-code="loading"]',
-    error: '.omnimux-analytics-empty[data-code="fetch_failed"], .omnimux-analytics-banner[data-code="network_error"]',
+  social: {
+    loading: '.omnimux-social-analytics-wrap [role="status"][aria-busy="true"]',
   },
   inspiration: { loading: '.omnimux-inspiration-skeleton' },
   market: { status: '.sh-mkt-status:not(.left)' },

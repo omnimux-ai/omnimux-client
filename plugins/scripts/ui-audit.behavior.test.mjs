@@ -10,15 +10,34 @@ import { createRoot } from 'react-dom/client'
 
 const require = createRequire(import.meta.url)
 const kitPath = process.env.UI_AUDIT_KIT
-assert.ok(kitPath, 'UI_AUDIT_KIT must identify the isolated kit checkout')
+if (!kitPath) throw new Error('UI_AUDIT_KIT must identify the isolated kit checkout')
+const kitExports = JSON.parse(readFileSync(resolve(kitPath, 'package.json'), 'utf8')).exports
+const alias = Object.fromEntries(Object.entries(kitExports).map(([subpath, entry]) => [
+  subpath.replace(/^\./, 'dsh-ui-kit'),
+  resolve(kitPath, typeof entry === 'string' ? entry : entry.import ?? entry.default),
+]))
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' })
 for (const key of ['window', 'document', 'HTMLElement', 'Element', 'Node', 'navigator']) Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] })
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 const h = React.createElement
-const primitives = new Proxy({}, { get: (_, key) => key === 'Tooltip' ? ({ children }) => children : () => null })
+const primitives = {
+  __esModule: true,
+  Tooltip: ({ children }) => children,
+  Menu: ({ anchor, children }) => anchor ?? children,
+  Input: (props) => h('input', props),
+}
 function load(entry, suffix = '') {
   const source = readFileSync(entry, 'utf8') + suffix
-  const built = buildSync({ stdin: { contents: source, resolveDir: resolve(entry, '..'), loader: entry.endsWith('.jsx') ? 'jsx' : 'js' }, bundle: true, platform: 'node', format: 'cjs', jsx: 'automatic', write: false, alias: { 'dsh-ui-kit': resolve(kitPath, 'lib/index.js') }, external: ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime', '@deepseek-ai/dsh-client-ui-primitives'] })
+  const built = buildSync({
+    stdin: { contents: source, resolveDir: resolve(entry, '..'), loader: entry.endsWith('.jsx') ? 'jsx' : 'js' },
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    jsx: 'automatic',
+    write: false,
+    alias,
+    external: ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime', '@deepseek-ai/dsh-client-ui-primitives'],
+  })
   const module = { exports: {} }
   new Function('module', 'exports', 'require', built.outputFiles[0].text)(module, module.exports, (id) => id === '@deepseek-ai/dsh-client-ui-primitives' ? primitives : require(id))
   return module.exports
@@ -99,15 +118,53 @@ test('clipboard fallback always removes textarea and restores focus for true fal
   input.remove()
 })
 
-for (const name of ['PlatformTable', 'TopPostsTable']) {
-  const Component = load(resolve(`plugins/omnimux-analytics/src/client/components/${name}.jsx`))[name]
-  test(`${name} sorting updates aria-sort through the actual consumer`, () => {
-    const ui = mount(h(Component, { t: (key) => key, rows: [] }))
-    const button = ui.host.querySelector('th button'); const th = button.closest('th')
-    click(button); const first = th.getAttribute('aria-sort'); click(button)
-    assert.notEqual(th.getAttribute('aria-sort'), first); ui.close()
-  })
-}
+test('isolated UI Kit resolves both its entry and social platform metadata', () => {
+  assert.ok(kitPath, 'UI_AUDIT_KIT must identify the isolated kit checkout')
+  assert.equal(alias['dsh-ui-kit'], resolve(kitPath, 'lib/index.js'))
+  assert.equal(alias['dsh-ui-kit/social-platforms'], resolve(kitPath, 'src/social-platforms.js'))
+})
+
+test('Social Analytics sorts platform and post tables independently with keyboard and mouse', async (t) => {
+  const { AnalyticsTab } = load(resolve('plugins/omnimux-social/src/client/analytics/AnalyticsTab.jsx'))
+  const dashboard = {
+    platformBreakdown: [
+      { platform: 'tiktok', label: 'TikTok', views: 100 },
+      { platform: 'youtube', label: 'YouTube', views: 5 },
+    ],
+    topPosts: [
+      { id: '1', title: 'First', views: 100 },
+      { id: '2', title: 'Second', views: 5 },
+    ],
+  }
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ dashboard }))
+  const ui = mount(h(AnalyticsTab, { t: (key) => key }))
+  t.after(ui.close)
+  await act(async () => {})
+  const tables = ui.host.querySelectorAll('.omnimux-social-analytics-table-scroll table')
+  assert.equal(tables.length, 2)
+  const headers = [...tables].map((table) => [...table.querySelectorAll('th')].find((th) => th.textContent.includes('anaColViews')))
+  const firstRows = () => [...tables].map((table) => table.querySelector('tbody td').textContent.trim())
+  assert.deepEqual(firstRows(), ['TikTok', 'First'])
+  const [platform, post] = headers
+  for (const [th, other, value, expected] of [
+    [platform, post, 'Enter', ['YouTube', 'First']],
+    [post, platform, ' ', ['TikTok', 'Second']],
+  ]) {
+    assert.equal(th.tabIndex, 0)
+    th.focus()
+    assert.equal(document.activeElement, th)
+    assert.equal(th.getAttribute('aria-sort'), 'descending')
+    assert.equal(key(th, value).defaultPrevented, true)
+    assert.equal(th.getAttribute('aria-sort'), 'ascending')
+    assert.equal(other.getAttribute('aria-sort'), 'descending')
+    assert.deepEqual(firstRows(), expected)
+    const first = th.getAttribute('aria-sort')
+    click(th)
+    assert.notEqual(th.getAttribute('aria-sort'), first)
+    assert.equal(th.getAttribute('aria-sort'), 'descending')
+    assert.deepEqual(firstRows(), ['TikTok', 'First'])
+  }
+})
 
 const { InspirationPreviewModal } = load(resolve('plugins/omnimux-inspiration/src/client/InspirationPreviewModal.jsx'))
 test('Preview null transitions preserve hooks; empty clipboard controls absent; analysis pending failure success use actual lifecycle', async () => {

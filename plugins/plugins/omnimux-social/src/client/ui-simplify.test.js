@@ -97,6 +97,7 @@ function setInputVal(el, val) {
 
 function createMockFetch({
   groups = [],
+  analyticsEmptyState = null,
   accounts = [
     {
       id: 'acc_ok',
@@ -205,7 +206,7 @@ function createMockFetch({
           dashboard: {
             meta: { timeRange: '30d', platform: 'all', accountId: 'all' },
             syncStatus: { lastSyncedAt: new Date().toISOString() },
-            emptyState: null,
+            emptyState: analyticsEmptyState,
             kpi: {
               engagementRate: { value: 0.085 },
               totalViews: { value: 12400 },
@@ -263,6 +264,7 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
     let createdProfile = null
     globalThis.fetch = createMockFetch({
       groups: ['default'],
+      analyticsEmptyState: { code: 'partial_reauth', reauthHandles: ['@draft_xhs'] },
       onProxyUpsert: (body) => { createdProxy = body },
       onProfileUpsert: (body) => { createdProfile = body },
     })
@@ -351,6 +353,14 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       await act(async () => { analyticsTab.click() })
       await flushUi()
       assert.ok(host.querySelector(`[aria-label="${zh.anaColAccount}"]`), '2 active accounts across all platforms show account filter')
+      const banner = host.querySelector('.omnimux-social-analytics-wrap [role="status"]')
+      assert.ok(banner.textContent.includes(zh.anaBannerReauth.replace('{handles}', '@draft_xhs')))
+      assert.equal(banner.querySelector('button').textContent.trim(), zh.anaGoAccounts)
+      await act(async () => banner.querySelector('button').click())
+      assert.ok(host.querySelector('[role="tab"][aria-selected="true"]').textContent.includes(zh.tabAccounts))
+      assert.equal(host.querySelector('.omnimux-social-analytics-wrap'), null)
+      await act(async () => analyticsTab.click())
+      await flushUi()
       const platBtn = host.querySelector(`[aria-label="${zh.anaColPlatform}"]`)
       await act(async () => { platBtn.click() })
       await flushUi()
@@ -672,12 +682,14 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       const anaTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabAnalytics))
       await act(async () => { anaTab.click() })
       await flushUi()
+      assert.ok(host.querySelector('.omnimux-social-analytics-wrap [role="status"][aria-busy="true"]'))
       assert.ok(host.querySelector('.omnimux-social-skeleton-grid'), 'must render loading skeleton on first Analytics fetch')
       assert.equal(host.textContent.includes(zh.anaDay1Tag), false, 'must NOT fake baseline while loading')
 
       resolvePendingAnalytics()
       await flushUi()
-      assert.ok(host.textContent.includes(zh.anaErrorTitle))
+      assert.ok(host.querySelector('.omnimux-social-analytics-wrap [role="alert"]').textContent.includes(zh.anaErrorTitle))
+      assert.equal(host.querySelector('[aria-busy="true"]'), null)
       const retryAnaBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.anaRetry)
       assert.ok(retryAnaBtn)
       await act(async () => { retryAnaBtn.click() })
@@ -881,5 +893,86 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       act(() => { root.unmount() })
       host.remove()
     }
+  })
+})
+
+describe('social analytics dashboard lifecycle', () => {
+  const { AnalyticsTab } = loadClientModule('./analytics/AnalyticsTab.jsx')
+
+  function mountDashboard(t, props) {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    t.after(() => {
+      act(() => root.unmount())
+      host.remove()
+    })
+    act(() => root.render(h(AnalyticsTab, { t: tZh, ...props })))
+    return host
+  }
+
+  it('keeps the latest platform after stale success and failure, then resets empty filters', async (t) => {
+    const pending = []
+    t.mock.method(globalThis, 'fetch', (url) => new Promise((resolve) => pending.push({ url, resolve })))
+    const host = mountDashboard(t)
+    const filter = host.querySelector(`[aria-label="${zh.anaColPlatform}"]`)
+    const choose = async (label) => {
+      await act(async () => filter.click())
+      const option = [...host.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent.trim() === label)
+      await act(async () => option.click())
+    }
+    await choose('TikTok')
+    await choose('YouTube')
+    assert.equal(pending.length, 3)
+    assert.match(pending[1].url, /platform=tiktok/)
+    assert.match(pending[2].url, /platform=youtube/)
+    await act(async () => pending[2].resolve(Response.json({ dashboard: { topPosts: [] } })))
+    assert.ok(host.textContent.includes(zh.filteredEmptyTitle))
+    await act(async () => pending[0].resolve(Response.json({ dashboard: { emptyState: { code: 'no_accounts' } } })))
+    await act(async () => pending[1].resolve(Response.json({ message: 'stale' }, { status: 500 })))
+    assert.equal(host.querySelector('[role="alert"]'), null)
+    assert.ok(host.textContent.includes(zh.filteredEmptyTitle))
+    const clear = [...host.querySelectorAll('button')].find((btn) => btn.textContent.trim() === zh.clearFilters)
+    await act(async () => clear.click())
+    assert.equal(pending.length, 4)
+    assert.equal(pending[3].url, pending[0].url)
+    await act(async () => pending[3].resolve(Response.json({ dashboard: { emptyState: { code: 'no_data' } } })))
+    assert.ok(host.textContent.includes(zh.anaEmptyNoDataTitle))
+  })
+
+  it('offers account setup for no accounts and lets sync recover from failure without exporting empty data', async (t) => {
+    let code = 'no_accounts'
+    let syncs = 0
+    const openAccounts = t.mock.fn()
+    const notify = t.mock.fn()
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+      if (url.endsWith('/analytics/sync')) {
+        assert.equal(init.method, 'POST')
+        syncs += 1
+        if (syncs === 1) return Response.json({ message: 'sync unavailable' }, { status: 503 })
+        return Response.json({ syncedCount: 1, failedCount: 1 })
+      }
+      return Response.json({ dashboard: { emptyState: { code } } })
+    })
+    const host = mountDashboard(t, { onOpenAccounts: openAccounts, notify, accounts: [{ id: 'a', status: 'active' }] })
+    await flushUi()
+    const button = (name) => [...host.querySelectorAll('button')].find((btn) => btn.textContent.trim() === name)
+    assert.ok(host.textContent.includes(zh.anaEmptyNoAccountsTitle))
+    assert.equal(button(zh.anaExportCsv), undefined)
+    await act(async () => button(zh.anaGoAccounts).click())
+    assert.equal(openAccounts.mock.callCount(), 1)
+
+    code = 'no_data'
+    await act(async () => host.querySelector(`[aria-label="${zh.anaRange30d}"]`).click())
+    await act(async () => button(zh.anaRange7d).click())
+    assert.ok(host.textContent.includes(zh.anaEmptyNoDataTitle))
+    assert.equal(button(zh.anaExportCsv), undefined)
+    await act(async () => button(zh.anaSyncNow).click())
+    assert.match(host.querySelector('[role="alert"]').textContent, /sync unavailable/)
+    assert.deepEqual(notify.mock.calls[0].arguments, ['sync unavailable', true])
+    assert.equal(button(zh.anaSyncNow).disabled, false)
+    await act(async () => button(zh.anaSyncNow).click())
+    assert.equal(syncs, 2)
+    assert.ok(host.querySelector('[role="alert"]').textContent.includes(zh.anaSyncPartialFail.replace('{ok}', '1').replace('{fail}', '1')))
   })
 })

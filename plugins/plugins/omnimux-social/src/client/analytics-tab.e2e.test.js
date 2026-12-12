@@ -88,6 +88,22 @@ const STAGE_BUNDLE = (await build({
 })).outputFiles[0].text
 
 describe('Analytics UI helpers: formatters, null-sink sorting, and CSV injection defense', () => {
+  it('keeps tied rows stable, missing metrics last and platform labels in text order', () => {
+    const rows = [
+      { id: 'first', likes: 5, label: 'YouTube' },
+      { id: 'unknown', likes: null },
+      { id: 'zero', likes: 0, label: 'TikTok' },
+      { id: 'absent' },
+      { id: 'second', likes: 5, label: 'Instagram' },
+    ]
+    const ids = (key, dir) => sortRows(rows, { key, dir }).map((row) => row.id)
+    assert.deepEqual(ids('likes', 'asc'), ['zero', 'first', 'second', 'unknown', 'absent'])
+    assert.deepEqual(ids('likes', 'desc'), ['first', 'second', 'zero', 'unknown', 'absent'])
+    assert.deepEqual(ids('label', 'asc'), ['second', 'zero', 'first', 'unknown', 'absent'])
+    assert.deepEqual(ids('label', 'desc'), ['first', 'zero', 'second', 'unknown', 'absent'])
+    assert.deepEqual(rows.map((row) => row.id), ['first', 'unknown', 'zero', 'absent', 'second'])
+  })
+
   it('formats metrics honestly and neutralizes CSV formula injection', () => {
     assert.equal(formatCompactNumber(null), '—')
     assert.equal(formatCompactNumber(0), '0')
@@ -197,8 +213,11 @@ describe('Analytics HTTP routes, social_analytics tool & 5-tab <SocialStage /> i
       },
       platformBreakdown: [
         { platform: 'tiktok', label: 'TikTok', accountsCount: 1, followersCount: 3200, postsCount: 4, views: 12400, likes: 980, comments: 40, shares: 14, collects: 20, er: 0.085 },
+        { platform: 'youtube', label: 'YouTube', views: 0, likes: null },
       ],
       topPosts: [
+        { id: 'acc_1::w2', title: 'Missing', views: null, likes: 0 },
+        { id: 'acc_1::w3', title: '=SUM(A1)', views: 0, likes: 1 },
         { id: 'acc_1::w1', itemId: 'w1', accountId: 'acc_1', handle: '@demo', platform: 'tiktok', platformLabel: 'TikTok', title: 'Local Capture Demo', views: 8900, likes: 710, comments: 30, shares: 10, collects: 12, er: 0.0856, publishedAtMs: Date.UTC(2026, 11, 1, 14, 0) },
       ],
       strategy: {
@@ -261,6 +280,46 @@ describe('Analytics HTTP routes, social_analytics tool & 5-tab <SocialStage /> i
       assert.equal(text.includes('Local Capture Demo'), true, 'Top post row must render from unwrapped dashboard')
       assert.equal(text.includes(dictZh.anaDay1Tag), true, 'Day-1 baseline badge must render when snapshotDays < 2')
       assert.equal(text.includes('·'), false, 'UI must contain zero middot (·) separators')
+
+      const [platforms, posts] = mount.querySelectorAll('.omnimux-social-analytics-table-scroll table')
+      const platformNames = () => [...platforms.querySelectorAll('tbody tr')].map((row) => row.cells[0].textContent)
+      const platformViews = [...platforms.querySelectorAll('th')].find((th) => th.textContent.includes(dictZh.anaColViews))
+      const titles = () => [...posts.querySelectorAll('tbody tr')].map((row) => row.cells[0].textContent)
+      assert.deepEqual(titles(), ['Local Capture Demo', '=SUM(A1)', 'Missing'])
+      const views = [...posts.querySelectorAll('th')].find((th) => th.textContent.includes(dictZh.anaColViews))
+      assert.deepEqual(platformNames(), ['TikTok', 'YouTube'])
+      React.act(() => platformViews.click())
+      assert.equal(platformViews.getAttribute('aria-sort'), 'ascending')
+      assert.deepEqual(platformNames(), ['YouTube', 'TikTok'])
+      assert.equal(views.getAttribute('aria-sort'), 'descending')
+      assert.deepEqual(titles(), ['Local Capture Demo', '=SUM(A1)', 'Missing'])
+      React.act(() => {
+        views.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      })
+      assert.equal(views.getAttribute('aria-sort'), 'ascending')
+      assert.deepEqual(titles(), ['=SUM(A1)', 'Local Capture Demo', 'Missing'])
+
+      React.act(() => {
+        platformViews.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: ' ', bubbles: true }))
+      })
+      assert.equal(platformViews.getAttribute('aria-sort'), 'descending')
+      assert.deepEqual(platformNames(), ['TikTok', 'YouTube'])
+      assert.equal(views.getAttribute('aria-sort'), 'ascending')
+      assert.deepEqual(titles(), ['=SUM(A1)', 'Local Capture Demo', 'Missing'])
+
+      let file
+      let filename
+      dom.window.Blob = Blob
+      dom.window.URL.createObjectURL = (blob) => { file = blob; return 'blob:export' }
+      dom.window.URL.revokeObjectURL = () => {}
+      dom.window.HTMLAnchorElement.prototype.click = function () { filename = this.download }
+      const download = [...mount.querySelectorAll('button')].find((btn) => btn.textContent.includes(dictZh.anaExportCsv))
+      React.act(() => { download.click() })
+      assert.equal(filename, 'omnimux-social-analytics-30d.csv')
+      const [header, ...rows] = (await file.text()).trimEnd().split('\n')
+      assert.equal(header, 'Title,Platform,Account,Views,Likes,Comments,Shares,Collects,ER,Published')
+      assert.deepEqual(rows.map((row) => row.split(',')[0]), ["'=SUM(A1)", ...titles().slice(1)])
+      assert.deepEqual(rows.map((row) => row.split(',')[3]), ['0', '8900', ''])
 
       React.act(() => { root.unmount() })
     } finally {
