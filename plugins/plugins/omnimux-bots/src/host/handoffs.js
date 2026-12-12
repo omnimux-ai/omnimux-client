@@ -218,6 +218,10 @@ export function createHandoffsService(ctx, {
     return run
   }
 
+  function workspaceOf(bot) {
+    return bot?.workDir ?? (bot?.workspaceId ? ctx.workspaceRegistry?.get?.(bot.workspaceId)?.path : teamDirOf?.())
+  }
+
   function ensureForegroundWorkForBot(botId) {
     if (!hasCoordDb() || typeof botId !== 'string' || botId === '') return undefined
     const db = coordDb()
@@ -230,7 +234,7 @@ export function createHandoffsService(ctx, {
       workId: `fg:${botId}`,
       logicalAddress: foregroundAddress(botId),
       sessionId: bot?.sessionId ?? botId,
-      workspaceDir: canonicalDir(bot?.workDir ?? teamDirOf?.()),
+      workspaceDir: canonicalDir(workspaceOf(bot)),
       privacyScoped: bot?.private === true,
     }).work
   }
@@ -428,7 +432,7 @@ export function createHandoffsService(ctx, {
         ? undefined
         : (sessionId ?? (roomId ? roomOf?.(roomId)?.sessions?.[calleeBotId] : calleeBot?.sessionId))
       const callerDisplayName = callerBot?.name ?? 'teammate'
-      const canonDir = canonicalDir(workspaceDir ?? calleeBot?.workDir ?? teamDirOf?.())
+      const canonDir = canonicalDir(workspaceDir ?? workspaceOf(calleeBot))
 
       const { work: childWork } = db.createWork({
         workId: id,
@@ -446,7 +450,7 @@ export function createHandoffsService(ctx, {
         privacyScoped: childPrivacy,
         ...(effectiveSessionId ? { sessionId: effectiveSessionId } : {}),
         workspaceDir: canonDir,
-        workspaceMode: workspaceMode ?? (canonDir ? 'write' : 'isolated'),
+        workspaceMode: workspaceMode ?? (pendingSessionBind || canonDir ? 'write' : 'isolated'),
         meta: {
           ...(meta ?? {}),
           callerBotId,
@@ -1053,7 +1057,7 @@ export function createHandoffsService(ctx, {
             ...(follows ? { follows } : {}),
           },
         },
-        meta: { ...targetTasks.reserveHandoffTask(), ...(fromPart ? { fromPart } : {}) },
+        meta: { ...targetTasks.reserveHandoffTask(target), ...(fromPart ? { fromPart } : {}) },
       })
       const spawned = await targetTasks.spawnBotHandoffTask(target, fromSessionId, {
         fromBot: sender,
@@ -1085,7 +1089,7 @@ export function createHandoffsService(ctx, {
         visibility: scopedPrivacy ? 'private' : 'direct',
         privacyScoped: scopedPrivacy,
         sessionId: fgSession,
-        workspaceDir: canonicalDir(target.workDir ?? teamDirOf?.()),
+        workspaceDir: canonicalDir(workspaceOf(target)),
         meta: { callerBotId: sender.id, deliverTo: 'user' },
       })
       db.receiveMessage({
@@ -1273,6 +1277,12 @@ export function createHandoffsService(ctx, {
       }
       if (resolved.work.to !== sender.id) {
         throw new BotError('forbidden', `Work #${resolved.work.ref ?? resolved.id} is not assigned to you.`)
+      }
+      if (resolved.dbWork.meta?.pendingSessionBind) {
+        throw new BotError('busy', 'The background session is still being prepared.')
+      }
+      if (resolved.dbWork.apiMeta?.origin === 'bot-handoff' && resolved.dbWork.sessionId !== sessionId) {
+        throw new BotError('forbidden', 'Only the assigned background session can ask about this work.')
       }
       const callerBot = botOf?.(resolved.work.from)
       if (!callerBot) throw new BotError('not-found', 'The calling Bot is no longer on the team.')

@@ -463,6 +463,7 @@ export function createScheduler(ctx, {
     })
 
     onAttempt?.(attempt)
+    const isCurrentAttempt = () => isCurrentDelivery(attempt, { allowTurnStart: true })
     const claimRecord = {
       workId: work.workId,
       claimToken,
@@ -536,7 +537,7 @@ export function createScheduler(ctx, {
       if (isStopped() || error?.code === 'coordination/closed') return 'stopped'
       warn('omnimux-bots: dispatching work failed', error)
       reportDispatch(work.workId, { accepted: false, error })
-      if (!isCurrentDelivery(attempt)) return 'stopped'
+      if (!isCurrentAttempt()) return 'stopped'
 
       if (work.kind !== 'foreground' && (error?.code === 'not-found' || error?.code === 'session/not-found')) {
         const res = coordDb.settleWork({
@@ -556,7 +557,7 @@ export function createScheduler(ctx, {
           throw new BotError('unknown-delivery', 'Original session is unavailable.')
         }
       } catch (statusError) {
-        if (signal?.aborted || !isCurrentDelivery(attempt)) return 'stopped'
+        if (signal?.aborted || !isCurrentAttempt()) return 'stopped'
         enqueueWokenWorks(coordDb.pauseWork(work.workId, {
           status: 'needs_verification',
           reason: work.originKind === 'bot' ? 'delegate_delivery_unknown' : 'delivery_status_unreadable',
@@ -570,15 +571,26 @@ export function createScheduler(ctx, {
         return 'paused'
       }
 
-      if (signal?.aborted || !isCurrentDelivery(attempt)) return 'stopped'
-      if (status.consumed || status.status === 'running' || status.status === 'queued') {
+      if (signal?.aborted || !isCurrentAttempt()) return 'stopped'
+      if (status.consumed || status.status === 'running') {
         reportDispatch(work.workId, { accepted: true })
       }
-      if (status.status === 'running' || (status.status === 'queued' && !status.claimReturned)) {
+      if (status.status === 'running') {
         activeClaims.set(sessionId, claimRecord)
         activeWorkClaims.set(work.workId, sessionId)
       } else {
-        const reconciled = coordDb.reconcileDeliveryStatus({ workId: work.workId, deliveryStatus: status, autoSettle: true, resumePending: true })
+        // Native insertion can succeed before the driver throws while waking.
+        // Keep the original item available for an explicit proof-based resume.
+        const verificationHold = status.status === 'queued' && !status.claimReturned
+          ? { reason: 'delegate_delivery_unknown', detail: { sessionId, queuedAfterSendError: true } }
+          : undefined
+        const reconciled = coordDb.reconcileDeliveryStatus({
+          workId: work.workId,
+          deliveryStatus: status,
+          autoSettle: true,
+          resumePending: true,
+          verificationHold,
+        })
         enqueueWokenWorks(reconciled)
         if (reconciled.settled) emitWorkSettled({ outcome: reconciled.work.status, ...reconciled })
       }
@@ -1277,11 +1289,15 @@ export function createScheduler(ctx, {
     })
     : () => {}
 
-  function isCurrentDelivery(work) {
+  function isCurrentDelivery(work, { allowTurnStart = false } = {}) {
     if (isStopped()) return false
     const current = coordDb.getWork(work.workId)
-    return current?.status === work.status && current.sessionId === work.sessionId
-      && current.activeDeliveryKey === work.activeDeliveryKey && current.activeTurn === work.activeTurn
+    if (!current) return false
+    // Local submission can publish its first turn before returning an error.
+    const sameTurn = current.activeTurn === work.activeTurn
+      || (allowTurnStart && work.activeTurn == null && Number.isInteger(current.activeTurn))
+    return current.status === work.status && current.sessionId === work.sessionId
+      && current.activeDeliveryKey === work.activeDeliveryKey && sameTurn
       && current.claimToken === work.claimToken && current.revision === work.revision
       && current.deliveryAttempt === work.deliveryAttempt && current.lastDeliveredSeq === work.lastDeliveredSeq
   }

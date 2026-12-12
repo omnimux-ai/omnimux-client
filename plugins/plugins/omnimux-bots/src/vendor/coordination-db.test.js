@@ -600,6 +600,10 @@ test('a pending handoff cannot wake until its original task and session bind exa
     assert.equal(db.claimReady({ workId }), undefined)
     assert.equal(db.requeueInterruptedWork(workId).requeued, false)
     assert.equal(db.peekReady().length, 0)
+    const caller = db.ensureForegroundWork({ botId: 'caller' }).work
+    assert.throws(() => db.askBack({ askerWorkId: workId, targetWorkId: caller.workId }), { code: 'coordination/pending_bind' })
+    assert.equal(db.parkWaiting(workId).status, 'idle')
+    assert.equal(db.listWaits({ workId }).length, 0)
     const owner = { botId: 'callee', taskId: 'task1', sessionId: 'dedicated' }
     for (const field of Object.keys(owner)) {
       assert.equal(db.bindPendingSession(workId, { ...owner, [field]: 'wrong' }), undefined)
@@ -614,4 +618,22 @@ test('a pending handoff cannot wake until its original task and session bind exa
     assert.equal(db.claimReady({ workId }), undefined)
     db.stopWork(workId)
   }
+})
+
+test('binding uses the verified session directory to serialize writers', t => {
+  const { db } = makeDb(t)
+  const shared = tmpdir()
+  const writer = db.createWork({ botId: 'writer', workspaceDir: shared, workspaceMode: 'write' }).work
+  db.receiveMessage({ workId: writer.workId, kind: 'request', bodyPreview: 'Write' })
+  assert.ok(db.claimReady({ workId: writer.workId }))
+  const owner = { botId: 'callee', taskId: 'dedicated-task', sessionId: 'dedicated', workspaceDir: shared }
+  const { workId } = db.createWork({
+    botId: owner.botId, originKind: 'bot', workspaceDir: join(shared, 'unrelated'), workspaceMode: 'write',
+    meta: { pendingSessionBind: true, pendingTaskId: owner.taskId, pendingSessionId: owner.sessionId },
+  }).work
+  db.receiveMessage({ workId, kind: 'request', bodyPreview: 'Wait' })
+  db.bindPendingSession(workId, owner)
+  assert.equal(db.claimReady({ workId, respectWorkspaceLock: true }), undefined)
+  db.stopWork(writer.workId)
+  assert.equal(db.claimReady({ workId, respectWorkspaceLock: true }).work.workId, workId)
 })

@@ -698,6 +698,10 @@ export function openCoordinationDb({
     }
   }
 
+  const holdsNativeInput = `status = 'needs_verification' AND (
+    pause_reason = 'delivery_probe_timeout' OR
+    (pause_reason = 'delegate_delivery_unknown' AND json_extract(pause_detail_json, '$.queuedAfterSendError') = 1)
+  )`
   const stmt = {
     getWork: db.prepare('SELECT * FROM works WHERE work_id = ?'),
     getWorkByRef: db.prepare('SELECT * FROM works WHERE work_ref = ?'),
@@ -785,10 +789,10 @@ export function openCoordinationDb({
     listReadyBot: db.prepare('SELECT * FROM ready WHERE bot_id = ? ORDER BY priority_rank ASC, enqueued_at ASC, work_id ASC LIMIT ?'),
     listReadyAllUnbounded: db.prepare('SELECT * FROM ready ORDER BY priority_rank ASC, enqueued_at ASC, work_id ASC'),
     listReadyBotUnbounded: db.prepare('SELECT * FROM ready WHERE bot_id = ? ORDER BY priority_rank ASC, enqueued_at ASC, work_id ASC'),
-    heldSession: db.prepare("SELECT 1 FROM works WHERE status = 'needs_verification' AND pause_reason = 'delivery_probe_timeout' AND session_id = ? LIMIT 1"),
+    heldSession: db.prepare(`SELECT 1 FROM works WHERE ${holdsNativeInput} AND session_id = ? LIMIT 1`),
     hasWorkspaceWriteConflict: db.prepare(`
       SELECT work_id FROM works
-      WHERE (status = 'running' OR (status = 'needs_verification' AND pause_reason = 'delivery_probe_timeout'))
+      WHERE (status = 'running' OR (${holdsNativeInput}))
         AND kind <> 'foreground'
         AND workspace_mode = 'write'
         AND workspace_dir = ?
@@ -1155,7 +1159,7 @@ export function openCoordinationDb({
   }
 
   // Binding and making the original request runnable must survive a crash together.
-  function bindPendingSession(workId, { botId, taskId, sessionId }) {
+  function bindPendingSession(workId, { botId, taskId, sessionId, workspaceDir }) {
     nonEmptyString(taskId, 'taskId')
     nonEmptyString(sessionId, 'sessionId')
     return transaction(() => {
@@ -1164,13 +1168,15 @@ export function openCoordinationDb({
       if (work?.meta?.pendingSessionBind !== true || work.botId !== botId || work.kind !== 'task' ||
           work.originKind !== 'bot' || (work.status !== 'idle' && !repair) || work.sessionId || work.deliveryAttempt ||
           work.activeDeliveryKey || work.activeTurn != null) return undefined
-      const { pendingSessionBind, pendingTaskId, pendingSessionId, ...meta } = work.meta
+      const { pendingSessionBind, pendingTaskId, pendingSessionId, pendingAgentPreset, ...meta } = work.meta
       if (pendingTaskId !== taskId || pendingSessionId !== sessionId ||
           stmt.getForegroundWork.get(botId)?.session_id === sessionId) return undefined
       const ts = now()
       db.prepare(`UPDATE works SET status = 'idle', pause_reason = NULL, pause_detail_json = NULL,
-        logical_address = ?, session_id = ?, meta_json = ?, api_meta_json = ?, updated_at = ?
-        WHERE work_id = ?`).run(`task:${taskId}`, sessionId, toJson(meta), toJson({ ...work.apiMeta, taskId, origin: 'bot-handoff' }), ts, workId)
+        logical_address = ?, session_id = ?, workspace_dir = COALESCE(?, workspace_dir),
+        meta_json = ?, api_meta_json = ?, updated_at = ?
+        WHERE work_id = ?`).run(`task:${taskId}`, sessionId, canonicalizeWorkspaceDir(workspaceDir),
+          toJson(meta), toJson({ ...work.apiMeta, taskId, origin: 'bot-handoff' }), ts, workId)
       queueForWaitingInput(stmt.getWork.get(workId), 'session_bound', ts)
       return mapWork(stmt.getWork.get(workId))
     })
@@ -1373,6 +1379,7 @@ export function openCoordinationDb({
       if (TERMINAL_WORK_STATUSES.has(work.status)) {
         throw new CoordinationError('coordination/work_terminal', `Cannot add wait to terminal work ${workId}`)
       }
+      if (pendingBind(work)) throw new CoordinationError('coordination/pending_bind', 'Task session is not bound')
       const existing = stmt.getOpenWaitByTarget.get(workId, kind, targetId)
       if (existing) return { wait: mapWait(existing), created: false }
 
@@ -1960,13 +1967,13 @@ export function openCoordinationDb({
 
   // Parks a direct-dispatched running work (e.g. a group `room_work` that delegated
   // nested child work during its turn) into `waiting` without requiring a scheduler `claimToken`.
-  // Only transitions `running -> waiting` so `paused`, `needs_verification`, and terminal states stay untouched.
+  // A reserved session cannot have started a turn or asked a blocking question yet.
   function parkWaiting(workId) {
     nonEmptyString(workId, 'workId')
     return transaction(() => {
       const work = stmt.getWork.get(workId)
       if (!work) throw new CoordinationError('coordination/not_found', `Work ${workId} not found`)
-      if (work.status !== 'running' && work.status !== 'queued' && work.status !== 'idle') return mapWork(work)
+      if (pendingBind(work) || (work.status !== 'running' && work.status !== 'queued' && work.status !== 'idle')) return mapWork(work)
       const ts = now()
       stmt.deleteReady.run(workId)
       db.prepare(`

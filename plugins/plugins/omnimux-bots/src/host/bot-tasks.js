@@ -349,7 +349,6 @@ export function createBotTasksService(ctx, {
   }
 
   async function openTaskSession(bot, fromSessionId, baseTask, { workDir, fork, binding } = {}) {
-    const effectiveCwd = workDir ?? bot.workDir ?? (bot.workspaceId ? ctx.workspaceRegistry?.get?.(bot.workspaceId)?.path : undefined) ?? getTeamDir?.()
     let sessionId
     let forked = false
 
@@ -370,11 +369,12 @@ export function createBotTasksService(ctx, {
 
     if (!sessionId) {
       sessionId = binding?.meta.pendingSessionId ?? mintId('session-bot')
-      const useExplicitCwd = workDir !== undefined || bot.workDir !== undefined
+      // Match foreground provisioning. Never substitute the team folder for a missing assigned workspace.
+      const cwd = workDir ?? bot.workDir ?? (bot.workspaceId === undefined && !bot.private ? getTeamDir?.() : undefined)
       await provisionSession(ctx, {
         sessionId,
-        workspaceId: useExplicitCwd ? undefined : bot.workspaceId,
-        cwd: useExplicitCwd ? effectiveCwd : undefined,
+        workspaceId: cwd === undefined ? bot.workspaceId : undefined,
+        cwd,
         title: baseTask.title,
         agentPreset: bot.agentPreset,
       })
@@ -935,9 +935,10 @@ export function createBotTasksService(ctx, {
       && coordDb().getWork(taskWorkIdOf(task))?.meta?.pendingSessionBind === true
   }
 
-  function reserveHandoffTask() {
+  function reserveHandoffTask(target) {
     return {
       pendingSessionBind: true,
+      pendingAgentPreset: target.agentPreset ?? null,
       pendingTaskId: mintId('task'),
       pendingSessionId: mintId('session-bot'),
     }
@@ -970,6 +971,7 @@ export function createBotTasksService(ctx, {
     const { bot, task } = candidates[0] ?? {}
     const owner = ownerOf?.(work.meta.pendingSessionId)
     if (candidates.length !== 1 || bot?.id !== work.botId || bot.sessionId === work.meta.pendingSessionId || bot.private === true
+      || (bot.agentPreset ?? null) !== work.meta.pendingAgentPreset
       || task.id !== work.meta.pendingTaskId || task.sessionId !== work.meta.pendingSessionId
       || task.origin !== 'bot-handoff' || task.workId !== work.workId || task.exchangeId !== work.workId
       || !ACTIVE_TASK_STATUSES.has(task.status) || owner?.bot?.id !== bot.id || owner?.task?.id !== task.id || owner.blocked) {
@@ -989,18 +991,19 @@ export function createBotTasksService(ctx, {
       throw new BotError('unavailable', 'The native background agent identity could not be verified.')
     }
     const { bot } = requireHandoffTask(work, signal)
-    const expectedCwd = bot.workDir
-      ?? (bot.workspaceId ? ctx.workspaceRegistry?.get?.(bot.workspaceId)?.path : getTeamDir?.())
-    if (!expectedCwd || session.header.cwd !== expectedCwd) {
+    const expectedCwd = entry => entry.workDir
+      ?? (entry.workspaceId ? ctx.workspaceRegistry?.get?.(entry.workspaceId)?.path : getTeamDir?.())
+    const workspaceDir = session.header.cwd
+    if (!workspaceDir || workspaceDir !== expectedCwd(bot)) {
       throw new BotError('conflict', 'The background session directory no longer matches the Bot workspace.')
     }
     const runtimeInputs = entry => JSON.stringify([
-      entry.model, entry.effort, entry.permission, entry.private, entry.extraDirs, entry.agentPreset, entry.workDir,
+      entry.model, entry.effort, entry.permission, entry.private, entry.extraDirs, entry.agentPreset, entry.workDir, entry.workspaceId, expectedCwd(entry),
     ])
     const inputs = runtimeInputs(bot)
     const guard = () => {
       const current = requireHandoffTask(work, signal)
-      if (ctx.sessions?.get?.(sessionId) !== session || runtimeInputs(current.bot) !== inputs) {
+      if (ctx.sessions?.get?.(sessionId) !== session || session.header.cwd !== workspaceDir || runtimeInputs(current.bot) !== inputs) {
         throw new BotError('stale', 'The native background session or its setup changed.')
       }
     }
@@ -1008,7 +1011,7 @@ export function createBotTasksService(ctx, {
     guard()
     await flushNativeSession(ctx, session)
     guard()
-    if (!coordDb().bindPendingSession(work.workId, { botId: bot.id, taskId: task.id, sessionId })) {
+    if (!coordDb().bindPendingSession(work.workId, { botId: bot.id, taskId: task.id, sessionId, workspaceDir })) {
       throw new BotError('conflict', 'The delegation no longer matches its reserved session.')
     }
     return task

@@ -2426,6 +2426,11 @@ for (const blockedAt of ['creating the native session', 'applying its configurat
       }
     }
 
+    h.getState().bots['bot-priv'].private = false
+    const askFromForeground = work => h.tools.get('omnimux_bot_ask_back').def.execute(
+      { work_id: work.workRef, question: 'Who owns this task?' },
+      { agent: h.agents.get('sess-fg'), callId: 'ask-before-binding' },
+    )
     const goal = 'Inspect the delegated change'
     const run = startBackgroundDelegation(t, h, goal)
     try {
@@ -2436,6 +2441,8 @@ for (const blockedAt of ['creating the native session', 'applying its configurat
       await h.scheduler.kickScheduler({ botId: run.target.id })
       assert.equal(h.prompts.filter(p => p.content[0]?.text?.includes(goal)).length, 0)
       assert.equal(pending.sessionId, null)
+      await assert.rejects(askFromForeground(pending), { code: 'busy' })
+      assert.equal(run.db.listWaits({ workId: pending.workId, status: 'open' }).length, 0)
       assert.equal(run.db.claimReady({ botId: run.target.id }), undefined)
       if (blockedAt === 'applying its configuration') {
         const task = h.getState().bots[run.target.id].tasks[0]
@@ -2453,6 +2460,7 @@ for (const blockedAt of ['creating the native session', 'applying its configurat
     assert.equal(bound.sessionId, task.sessionId)
     assert.equal(h.botTasks.isPendingSessionBind(task.sessionId), false)
     assert.equal(bound.apiMeta.taskId, task.id)
+    await assert.rejects(askFromForeground(bound), { code: 'forbidden' })
     assert.equal(run.db.listInbox(bound.workId).filter(entry => entry.kind === 'request').length, 1)
     const accepted = h.prompts.filter(p => p.content[0]?.text?.includes(goal))
     assert.deepEqual(accepted.map(p => p.sessionId), [task.sessionId])
@@ -2588,4 +2596,46 @@ test('manual continuation verifies the reserved owner before scheduling the orig
   assert.equal(resumed.resumed, true)
   assert.deepEqual(h.prompts.map(input => input.sessionId), [pending.meta.pendingSessionId])
   assert.equal(h.getState().bots[run.target.id].tasks.length, 1)
+})
+
+test('background delegation uses the team directory only for Bots without an assigned workspace', async t => {
+  for (const mode of ['team', 'workspace', 'missing']) {
+    const h = createBindingFixture(t)
+    const target = h.getState().bots['bot-1']
+    delete target.workDir
+    if (mode === 'team') delete target.workspaceId
+    if (mode === 'missing') target.workspaceId = 'removed'
+    const workspace = { id: 'ws-team', path: h.altDir, status: async () => 'ok' }
+    h.ctx.workspaceRegistry.get = id => id === workspace.id ? workspace : undefined
+    const run = startBackgroundDelegation(t, h, 'Use only the assigned working directory')
+    const receipt = await run.submission
+    if (mode === 'missing') {
+      assert.equal(run.work().status, 'failed')
+      assert.equal(h.getState().bots[target.id].tasks.length, 0)
+      continue
+    }
+    assert.match(receipt, /in background task/)
+    assert.notEqual(run.work().sessionId, target.sessionId)
+    const cwd = mode === 'team' ? h.teamDir : h.altDir
+    assert.equal(h.sessions.get(run.work().sessionId).header.cwd, cwd)
+    assert.equal(run.work().workspaceDir, realpathSync(cwd))
+  }
+})
+
+test('background delegation holds the original task when the Bot preset changes during creation', async t => {
+  const h = createBindingFixture(t)
+  const target = h.getState().bots['bot-1']
+  target.agentPreset = 'initial'
+  const create = h.ctx.sessionController.create
+  h.ctx.sessionController.create = async args => {
+    const result = await create(args)
+    target.agentPreset = 'replacement'
+    return result
+  }
+  const run = startBackgroundDelegation(t, h, 'Use the selected preset')
+  assert.match(await run.submission, /needs verification/i)
+  assert.equal(run.work().pauseReason, 'session_bind_unknown')
+  await h.botTasks.recoverPendingSessionBind(run.work())
+  assert.equal(h.prompts.length, 0)
+  assert.equal(run.work().sessionId, null)
 })

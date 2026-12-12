@@ -366,6 +366,26 @@ test('delegate reports actual delivery to the target and replays the original re
       prompts: 0,
     },
     {
+      name: 'native execution started before the send returned an error',
+      setup(h) {
+        const agent = h.agents.get('sess-dev')
+        agent.followup = input => {
+          agent.status = 'running'
+          for (const event of [
+            { type: 'turn/start', data: { turn: 1 } },
+            { type: 'user/message', data: { source: input.source } },
+          ]) {
+            agent.session.events.push(event)
+            h.emitSessionEvent(agent.session, event)
+          }
+          throw new Error('Error after the driver consumed the input')
+        }
+      },
+      receipt: /^Delegated work #W/,
+      status: 'running',
+      prompts: 0,
+    },
+    {
       name: 'failure to flush after native acceptance',
       replayAfterRestart: true,
       fixture: { async flush(session) {
@@ -491,6 +511,83 @@ test('delegate reports actual delivery to the target and replays the original re
       }
     })
   }
+})
+
+test('delegate holds an input inserted before a wake error and resumes only that native item', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-delegate-wake-error-'))
+  const h = createHandoffsFixture(root)
+  t.after(() => {
+    h.cleanup()
+    rmSync(root, { recursive: true, force: true })
+  })
+  const db = h.scheduler.coordDb
+  const agent = h.agents.get('sess-dev')
+  const delegate = h.tools.get('omnimux_bot_delegate').def
+  const exec = { agent: h.agents.get('sess-main'), callId: 'delegate-wake-error' }
+  const args = { to: 'Dev', goal: 'Check the project', request_id: 'test-wake-error' }
+  const nextTurn = agent.inbox.nextTurn
+  let original
+  let attempted = 0
+
+  agent.followup = input => {
+    attempted++
+    original = input
+    nextTurn.push(input)
+    agent.session.events.push({
+      type: 'agent/inbox/spliced',
+      data: { target: 'next-turn', start: 0, inserted: [input] },
+    })
+    throw new Error('Wake interrupted after queue insertion')
+  }
+
+  const receipt = await delegate.execute(args, exec)
+  assert.match(receipt, /^Work #W.* delivery needs verification/)
+  const [work] = db.listWorks({ botId: 'bot-dev', kind: 'task' })
+  assert.equal(work.status, 'needs_verification')
+  assert.equal(work.activeDeliveryKey, original.source.idempotencyKey)
+  assert.deepEqual(nextTurn, [original])
+  assert.equal(h.scheduler.isWorkActive(work.workId), false)
+  assert.equal(db.resumeWork(work.workId, { resumeChain: false }).resumed, false)
+  assert.equal(db.resumeWork(work.workId, { resumeChain: true }).resumed, false)
+
+  const queued = await delegate.execute({
+    ...args, goal: 'Wait for the original input', request_id: 'test-wake-sibling', when: 'queue',
+  }, exec)
+  assert.match(queued, /^Queued work #W/)
+  assert.equal(await delegate.execute(args, exec), receipt)
+  assert.deepEqual(nextTurn, [original])
+  assert.equal(attempted, 1)
+
+  const wakes = []
+  agent.inbox.remove = id => nextTurn[0]?.id === id && !!nextTurn.shift()
+  agent.followup = input => {
+    wakes.push(input)
+    agent.status = 'running'
+  }
+  const other = { id: 'unrelated-native-input' }
+  nextTurn.push(other)
+  await assert.rejects(h.handoffs.resumePausedWork(work.workId), { code: 'unknown-delivery' })
+  assert.deepEqual(nextTurn, [original, other])
+  nextTurn.pop()
+  const resumed = await Promise.allSettled([
+    h.handoffs.resumePausedWork(work.workId), h.handoffs.resumePausedWork(work.workId),
+  ])
+  assert.equal(resumed.filter(result => result.value?.resumed).length, 1)
+  assert.equal(wakes.length, 1)
+  assert.equal(wakes[0], original)
+  assert.equal(db.getWork(work.workId).activeDeliveryKey, work.activeDeliveryKey)
+  assert.equal(h.prompts.length, 0)
+
+  h.emitSessionEvent(agent.session, { type: 'turn/start', data: { turn: 1 } })
+  h.emitSessionEvent(agent.session, { type: 'user/message', data: { source: original.source } })
+  h.emitSessionEvent(agent.session, {
+    type: 'assistant/message',
+    data: { message: { content: [{ type: 'text', text: 'Checked once' }] } },
+  })
+  h.emitSessionEvent(agent.session, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+  assert.equal(db.getWork(work.workId).status, 'done')
+  assert.equal(db.getWork(work.workId).resultSummary, 'Checked once')
+  assert.equal(db.listInbox(work.workId, { unreadOnly: true }).length, 0)
 })
 
 test('handoffs enforce wait-graph cycles, concurrent barrier waking once, ask_back/answer_work, and spill prune', async t => {
