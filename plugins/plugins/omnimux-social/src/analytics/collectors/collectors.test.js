@@ -606,4 +606,77 @@ describe('Target profile URL routing and rich profile/media normalization across
     assert.equal(wafRes.reasonCode, 'needs_human_auth')
     assert.equal(wafScrolls, 0, 'WAF gate must halt immediately without scrolling')
   })
+
+  it('keeps polling through transient evalMain errors and stale previousHref, and delegates lifecycle to sessionPool when provided', async () => {
+    const navCalls = []
+    let evalAttempt = 0
+    const mockCdp = {
+      async call(method, params) {
+        if (method === 'Page.navigate') navCalls.push(params.url)
+        return {}
+      },
+      createNetworkCapture: () => ({ start: async () => {}, stop: async () => [] }),
+      async evalMain(script) {
+        if (script.includes('readyState')) {
+          evalAttempt += 1
+          if (evalAttempt === 1) throw new Error('Execution context was destroyed')
+          if (evalAttempt === 2) {
+            return { href: 'https://www.tiktok.com/@old_creator', readyState: 'complete', hasBody: true, wafMarker: false }
+          }
+          return { href: 'https://www.tiktok.com/@new_creator', readyState: 'complete', hasBody: true, wafMarker: false }
+        }
+        if (script.includes('document.body.innerText')) {
+          return { url: 'https://www.tiktok.com/@new_creator', title: 'New Creator', text: 'Videos' }
+        }
+        return {
+          rehydration: {
+            __DEFAULT_SCOPE__: {
+              'webapp.user-detail': {
+                userInfo: {
+                  user: { uniqueId: 'new_creator', nickname: 'New Creator' },
+                  stats: { followerCount: 9900, videoCount: 4 },
+                },
+              },
+            },
+          },
+          domPosts: [],
+        }
+      },
+    }
+
+    const poolCalls = []
+    const sessionPool = {
+      async withSession(opts, fn) {
+        poolCalls.push(opts)
+        return fn({
+          cdp: mockCdp,
+          cdpError: null,
+          previousHref: 'https://www.tiktok.com/@old_creator',
+          pooled: true,
+          reused: true,
+          markStatus: (s) => { poolCalls.push({ markedStatus: s }) },
+        })
+      },
+    }
+
+    const res = await createTikTokCollector().collect({
+      driver: { stopProfile: async () => { throw new Error('should not stop via driver when pooled') } },
+      account: { id: 'target_collector', platform: 'tiktok', handle: '' },
+      profile: { id: 'prof_pooled' },
+      target: { handle: '@new_creator' },
+      sessionPool,
+      proxySignature: 'px:1',
+      autoClose: 'pool',
+      maxScrolls: 0,
+      navTimeoutMs: 1_000,
+      navPollMs: 10,
+    })
+
+    assert.equal(res.ok, true)
+    assert.equal(res.profileInfo.nickname, 'New Creator')
+    assert.ok(evalAttempt >= 3)
+    assert.equal(poolCalls[0].autoClose, 'pool')
+    assert.equal(poolCalls[0].proxySignature, 'px:1')
+    assert.equal(poolCalls[1].markedStatus, 'ok')
+  })
 })

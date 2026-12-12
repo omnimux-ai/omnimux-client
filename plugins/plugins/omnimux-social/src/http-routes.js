@@ -247,6 +247,12 @@ export function createHttpHandler(dispatcher, logger) {
       if (method === 'POST' && pathname === '/runtime/paths') {
         return withConfirmStatus(await dispatcher.configurePaths(body, { caller: 'ui' }))
       }
+      if (method === 'GET' && pathname === '/runtime/sessions') {
+        return { status: 200, body: { ok: true, ...dispatcher.getResidentSessions() } }
+      }
+      if (method === 'POST' && pathname === '/runtime/sessions/release') {
+        return { status: 200, body: await dispatcher.manageRuntime({ ...body, action: 'release_sessions' }, { caller: 'ui' }) }
+      }
 
       // Accounts Matrix & Consistency
       if (method === 'GET' && pathname === '/accounts') {
@@ -574,6 +580,9 @@ export function createHttpHandler(dispatcher, logger) {
       // Local Browser Target Data Collection
       if (method === 'GET' && pathname === '/data/capabilities') {
         return { status: 200, body: await dispatcher.getDataCollectionCapabilities() }
+      }
+      if (method === 'GET' && pathname === '/data/transport-matrix') {
+        return { status: 200, body: await dispatcher.getTransportMatrix() }
       }
       if (method === 'POST' && pathname === '/data/collect-profile') {
         return { status: 200, body: await dispatcher.collectProfile(body, { caller: 'ui' }) }
