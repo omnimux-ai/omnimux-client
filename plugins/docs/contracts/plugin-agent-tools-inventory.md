@@ -478,7 +478,7 @@ superseded_by: null
 | 查询跨号风控配额与 900s 出口熔断器、设置非受限非冷却阶段、触发 0/3→3/3 只读恢复探针或释放写锁 | 风控守卫工作区 / `GET /omnimux/social/risk/overview`、`POST /omnimux/social/risk/{stage,probe,clear-lock}` | `social_risk_manage` | L1 | `Implemented` | 条件 (`action=clear_lock` 需 `confirm: true`) |
 | 查询 10 平台本地采集分析看板/作品明细/每日粉丝快照，或触发无头隔离浏览器账号内采集同步（无外部 API，遵循熔断器） | 数据分析工作区 / `{GET,POST} /omnimux/social/analytics/*` | `social_analytics` | L1 | `Implemented` | 否 |
 | 探查目标采集支持平台、传输能力矩阵与脱敏隔离概况（`transport_matrix`），或零浏览器直连（YouTube）/30 分钟常驻池浏览器只读采集外部博主主页与单帖详情 | 跨插件 `omnimuxSocial` Seam / `{GET,POST} /omnimux/social/data/*` | `social_data_collect` | L1 | `Implemented` | 否 |
-| 切换账号 `agent_usable` Owner 授权开关、自定义二进制路径与审计级风控强制覆盖 `manualOverride` | 界面 `agent_usable` 开关 / `POST /omnimux/social/runtime/paths` / `POST /omnimux/social/risk/override` | — | UI-Only | `UI-Only` | 强制 (`manualOverride` 需 Owner UI + `confirm: true` + 审计原因) |
+| 切换账号 `agent_usable` Owner 授权开关、自定义二进制路径与审计级风控强制覆盖 `manualOverride`（新建账号默认开启 `agent_usable: true`，开关调整永久仅限 UI，关闭后拦截所有 `social_*` 与 `mcp__omnimux-social-browser__fury_*` Agent 调用） | 界面 `agent_usable` 开关 / `POST /omnimux/social/runtime/paths` / `POST /omnimux/social/risk/override` | — | UI-Only | `UI-Only` | 强制 (`manualOverride` 需 Owner UI + `confirm: true` + 审计原因) |
 
 ## 4. 长效治理 SOP：新功能注册与全链路开发规范
 

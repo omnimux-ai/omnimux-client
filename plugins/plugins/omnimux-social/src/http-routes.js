@@ -467,19 +467,19 @@ export function createHttpHandler(dispatcher, logger) {
 
       // Team Sync
       if (method === 'GET' && pathname === '/team/status') {
-        return { status: 200, body: await dispatcher.manageTeamSync({ action: 'status' }) }
+        return { status: 200, body: await dispatcher.manageTeamSync({ action: 'status' }, { caller: 'ui' }) }
       }
       if (method === 'POST' && pathname === '/team/login') {
-        return { status: 200, body: await dispatcher.manageTeamSync({ ...body, action: 'login' }) }
+        return { status: 200, body: await dispatcher.manageTeamSync({ ...body, action: 'login' }, { caller: 'ui' }) }
       }
       if (method === 'POST' && pathname === '/team/signup') {
-        return { status: 200, body: await dispatcher.manageTeamSync({ ...body, action: 'signup' }) }
+        return { status: 200, body: await dispatcher.manageTeamSync({ ...body, action: 'signup' }, { caller: 'ui' }) }
       }
       if (method === 'POST' && pathname === '/team/unlock') {
-        return { status: 200, body: await dispatcher.manageTeamSync({ password: body.password, action: 'unlock' }) }
+        return { status: 200, body: await dispatcher.manageTeamSync({ password: body.password, action: 'unlock' }, { caller: 'ui' }) }
       }
       if (method === 'POST' && pathname === '/team/sync') {
-        return withConfirmStatus(await dispatcher.manageTeamSync(body))
+        return withConfirmStatus(await dispatcher.manageTeamSync(body, { caller: 'ui' }))
       }
 
       // Publish Hub

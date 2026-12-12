@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
 import { PLATFORM_LOGIN_URLS, SUPPORTED_PLATFORMS } from '../constants.js'
 import { SocialError } from '../errors.js'
+import { assertAccountAgentUsable } from './permission.js'
 import { containsLeakedSecret, sanitizeSafeHttpUrl } from '../redact.js'
 
 const SUPPORTED_SET = new Set(SUPPORTED_PLATFORMS)
@@ -352,6 +353,7 @@ export function createLoginFlowManager({
       forceReauth: session.forceReauth,
       autoClose: session.autoClose,
       status: session.status,
+      errorCode: session.errorCode || null,
       reason: session.reason || null,
       detected,
       account: session.account || null,
@@ -447,6 +449,10 @@ export function createLoginFlowManager({
     const probedAt = now()
 
     if (accountId) {
+      if (caller === 'agent') {
+        const existing = await accountsStore.getById(accountId)
+        assertAccountAgentUsable(existing, caller)
+      }
       return accountsStore.update(
         accountId,
         {
@@ -472,6 +478,7 @@ export function createLoginFlowManager({
           a.handle.toLowerCase() === resolvedHandle.toLowerCase()),
     )
     if (matched) {
+      assertAccountAgentUsable(matched, caller)
       return accountsStore.update(
         matched.id,
         {
@@ -686,6 +693,7 @@ export function createLoginFlowManager({
       }
     } catch (err) {
       session.status = 'error'
+      session.errorCode = err instanceof SocialError ? err.code : 'internal'
       session.reason = err instanceof Error ? err.message : String(err)
       session.updatedAt = now()
       session.finishedAt = now()
@@ -712,11 +720,27 @@ export function createLoginFlowManager({
     let account = null
     if (params.accountId) {
       account = await accountsStore.getById(params.accountId)
+      assertAccountAgentUsable(account, caller)
     }
     const rawPlatform = account?.platform || params.platform || 'tiktok'
     const platform = normalizePlatformId(rawPlatform)
     if (!SUPPORTED_SET.has(platform)) {
       throw new SocialError('invalid-input', `Unsupported platform "${rawPlatform}". Allowed: ${SUPPORTED_PLATFORMS.join(', ')}`)
+    }
+    const rawHandleHint = typeof params.handle === 'string' && params.handle.trim()
+      ? params.handle
+      : typeof params.handleHint === 'string' && params.handleHint.trim()
+        ? params.handleHint
+        : ''
+    if (!account && caller === 'agent' && rawHandleHint) {
+      const normalizedHint = `@${rawHandleHint.trim().replace(/^@+/, '')}`.toLowerCase()
+      const existingForPlatform = await accountsStore.list({ platform })
+      const matchedHint = existingForPlatform.find(
+        (a) => a && a.status !== 'archived' && typeof a.handle === 'string' && a.handle.toLowerCase() === normalizedHint,
+      )
+      if (matchedHint) {
+        assertAccountAgentUsable(matchedHint, caller)
+      }
     }
     const loginUrl = PLATFORM_LOGIN_URLS[platform]
     const forceReauth = params.forceReauth === true
