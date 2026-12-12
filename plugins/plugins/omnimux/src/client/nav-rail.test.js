@@ -608,53 +608,57 @@ describe('nav-rail 固定左侧导航轨', () => {
     }
   })
 
-  for (const [slotName, triggerSlot] of [
-    ['sidebar.settings', 'settings.trigger'],
-    ['sidebar.settings', null],
-    ['settings.launcher', null],
-  ]) {
-    it(`forwards the settings rail click to the narrow sidebar drawer's ${triggerSlot ?? slotName}`, () => {
-      const { doc } = setupDom({ collapsed: true })
-      const sidebar = doc.querySelector('.SidebarRoot_root__qa')
-      const footer = sidebar.querySelector('.SidebarRoot_footArea__qa')
-      footer.querySelector('[data-slot="sidebar.settings"]').remove()
-      sidebar.setAttribute('role', 'dialog')
-      sidebar.setAttribute('data-shortcut-modal', 'sidebar')
-      const nestedDialog = doc.createElement('div')
-      nestedDialog.setAttribute('role', 'dialog')
-      nestedDialog.setAttribute('data-shortcut-modal', 'settings')
-      footer.append(nestedDialog)
+  function verifyDrawerSettings(slotName, triggerSlot) {
+    const { doc } = setupDom({ collapsed: true })
+    const sidebar = doc.querySelector('.SidebarRoot_root__qa')
+    const footer = sidebar.querySelector('.SidebarRoot_footArea__qa')
+    footer.querySelector('[data-slot="sidebar.settings"]').remove()
+    sidebar.setAttribute('role', 'dialog')
+    sidebar.setAttribute('data-shortcut-modal', 'sidebar')
+    const nestedDialog = doc.createElement('div')
+    nestedDialog.setAttribute('role', 'dialog')
+    nestedDialog.setAttribute('data-shortcut-modal', 'settings')
+    footer.append(nestedDialog)
 
-      const addTrigger = (parent, onClick) => {
-        const owner = doc.createElement('div')
-        owner.setAttribute('data-slot', slotName)
-        const button = doc.createElement('button')
-        button.type = 'button'
-        if (triggerSlot) {
-          const label = doc.createElement('span')
-          label.setAttribute('data-slot', triggerSlot)
-          button.append(label)
-        }
-        button.addEventListener('click', onClick)
-        owner.append(button)
-        parent.append(owner)
+    const addTrigger = (parent, onClick) => {
+      const owner = doc.createElement('div')
+      owner.setAttribute('data-slot', slotName)
+      const button = doc.createElement('button')
+      button.type = 'button'
+      if (triggerSlot) {
+        const label = doc.createElement('span')
+        label.setAttribute('data-slot', triggerSlot)
+        button.append(label)
       }
+      button.addEventListener('click', onClick)
+      owner.append(button)
+      parent.append(owner)
+    }
 
-      const clicks = []
-      addTrigger(nestedDialog, () => clicks.push('nested dialog'))
-      const disposeRail = installNavRail(doc)
-      try {
-        const settingsRail = doc.querySelector('[data-omnimux-rail-item="settings"]')
-        settingsRail.click()
-        assert.deepEqual(clicks, [], 'An unrelated nested dialog is not a settings launcher')
-        addTrigger(footer, () => clicks.push('sidebar drawer'))
-        settingsRail.click()
-        assert.deepEqual(clicks, ['sidebar drawer'], 'The original sidebar trigger still opens settings')
-      } finally {
-        disposeRail()
-      }
-    })
+    const clicks = []
+    addTrigger(nestedDialog, () => clicks.push('nested dialog'))
+    const disposeRail = installNavRail(doc)
+    try {
+      const settingsRail = doc.querySelector('[data-omnimux-rail-item="settings"]')
+      settingsRail.click()
+      assert.deepEqual(clicks, [], 'An unrelated nested dialog is not a settings launcher')
+      addTrigger(footer, () => clicks.push('sidebar drawer'))
+      settingsRail.click()
+      assert.deepEqual(clicks, ['sidebar drawer'], 'The original sidebar trigger still opens settings')
+    } finally {
+      disposeRail()
+    }
   }
+
+  it('forwards a narrow drawer settings.trigger while ignoring nested dialogs', () => {
+    verifyDrawerSettings('sidebar.settings', 'settings.trigger')
+  })
+  it('forwards the sidebar.settings fallback in a narrow drawer', () => {
+    verifyDrawerSettings('sidebar.settings', null)
+  })
+  it('forwards the settings.launcher in a narrow drawer', () => {
+    verifyDrawerSettings('settings.launcher', null)
+  })
 
   it('settings.launcher（AccountMenu）场景下更新自动穿透菜单进入桌面设置，设置按钮重锚弹出层且支持防抖切换', () => {
     const { win, doc } = setupDom()
