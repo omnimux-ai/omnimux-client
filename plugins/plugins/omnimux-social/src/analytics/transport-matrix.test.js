@@ -377,4 +377,81 @@ describe('transport-matrix and direct-http tier', () => {
       servername: 'www.youtube.com',
     }])
   })
+
+  it('keeps authoritative player.videoDetails over unrelated sidebar recommendations on YouTube /watch pages', async () => {
+    const htmlWithSidebarRecommendations = `<html><head><title>Me at the zoo - YouTube</title></head><body><script>var ytInitialPlayerResponse = ${JSON.stringify({
+      playabilityStatus: { status: 'OK' },
+      videoDetails: {
+        videoId: 'jNQXAC9IVRw',
+        title: 'Me at the zoo',
+        shortDescription: 'The first video on YouTube.',
+        author: 'jawed',
+        lengthSeconds: '19',
+        viewCount: '350000000',
+        thumbnail: {
+          thumbnails: [
+            { url: 'https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg' },
+          ],
+        },
+      },
+      microformat: {
+        playerMicroformatRenderer: {
+          publishDate: '2005-04-24',
+        },
+      },
+    })};</script><script>var ytInitialData = ${JSON.stringify({
+      contents: {
+        twoColumnWatchNextResults: {
+          secondaryResults: {
+            secondaryResults: {
+              results: [
+                {
+                  lockupViewModel: {
+                    contentId: 'unrelated999',
+                    contentType: 'LOCKUP_CONTENT_TYPE_VIDEO',
+                    metadata: {
+                      lockupMetadataViewModel: {
+                        title: { content: '15 Times Chat WARNED Streamers' },
+                        metadata: {
+                          contentMetadataViewModel: {
+                            metadataRows: [{ metadataParts: [{ text: { content: '8M views' } }] }],
+                          },
+                        },
+                      },
+                    },
+                    contentImage: {
+                      thumbnailViewModel: {
+                        image: { sources: [{ url: 'https://i.ytimg.com/vi/unrelated999/hqdefault.jpg' }] },
+                        overlays: [{ thumbnailBottomOverlayViewModel: { badges: [{ thumbnailBadgeViewModel: { text: '17:26' } }] } }],
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
+    })};</script></body></html>`
+
+    const yt = createDirectTransportRegistry({
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        url: 'https://www.youtube.com/watch?v=jNQXAC9IVRw',
+        headers: new Headers({ 'content-type': 'text/html' }),
+        text: async () => htmlWithSidebarRecommendations,
+      }),
+    }).get('youtube')
+
+    const res = await yt.collectPost({ url: 'https://www.youtube.com/watch?v=jNQXAC9IVRw' })
+    assert.equal(res.ok, true)
+    assert.equal(res.data.title, 'Me at the zoo')
+    assert.equal(res.data.text, 'The first video on YouTube.')
+    assert.equal(res.data.duration, 19)
+    assert.equal(res.data.stats.views, 350_000_000)
+    assert.equal(res.data.cover_url, 'https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg')
+    assert.equal(res.data.author.name, 'jawed')
+    assert.equal(res.data.posted_at, '2005-04-24T00:00:00.000Z')
+  })
 })

@@ -819,24 +819,36 @@ export function createYouTubeDirectAdapter({
       const details = player?.videoDetails || null
       const parsed = initialData ? parseYouTubePayloads([], initialData) : { items: [], profileInfo: null }
       const wantedId = extractYouTubeVideoId(url) || String(details?.videoId || '').trim()
-      const matchedItem = (wantedId
-        ? (parsed.items || []).find((item) => String(item.itemId) === wantedId)
-        : null) || (parsed.items || [])[0] || null
+      const matchedItem = wantedId
+        ? ((parsed.items || []).find((item) => String(item.itemId) === wantedId) || null)
+        : ((parsed.items || [])[0] || null)
+      const detailsMatch = Boolean(details && (!wantedId || !details.videoId || String(details.videoId) === wantedId))
 
-      const title = matchedItem?.title || details?.title || readMetaContent(page.html, 'og:title') || page.title || ''
-      const text = matchedItem?.text || details?.shortDescription || readMetaContent(page.html, 'og:description') || title || ''
+      const title = (detailsMatch ? details.title : null)
+        || matchedItem?.title
+        || readMetaContent(page.html, 'og:title')
+        || page.title
+        || ''
+      const text = (detailsMatch ? details.shortDescription : null)
+        || matchedItem?.text
+        || readMetaContent(page.html, 'og:description')
+        || title
+        || ''
       const thumbs = details?.thumbnail?.thumbnails
-      const detailThumb = Array.isArray(thumbs) && thumbs.length > 0
+      const detailThumb = detailsMatch && Array.isArray(thumbs) && thumbs.length > 0
         ? sanitizeSafeHttpUrl(thumbs[thumbs.length - 1]?.url)
         : null
-      const coverUrl = sanitizeSafeHttpUrl(matchedItem?.coverUrl)
-        || detailThumb
+      const coverUrl = detailThumb
+        || sanitizeSafeHttpUrl(matchedItem?.coverUrl)
         || sanitizeSafeHttpUrl(readMetaContent(page.html, 'og:image'))
         || (wantedId ? `https://i.ytimg.com/vi/${wantedId}/hqdefault.jpg` : '')
       const videoUrl = sanitizeSafeHttpUrl(matchedItem?.videoUrl) || null
-      const duration = matchedItem?.duration
-        ?? (details?.lengthSeconds ? parseHumanCount(details.lengthSeconds) : null)
-      const viewCount = matchedItem?.viewCount ?? (details?.viewCount ? parseHumanCount(details.viewCount) : null)
+      const duration = (detailsMatch && details?.lengthSeconds ? parseHumanCount(details.lengthSeconds) : null)
+        ?? matchedItem?.duration
+        ?? null
+      const viewCount = (detailsMatch && details?.viewCount ? parseHumanCount(details.viewCount) : null)
+        ?? matchedItem?.viewCount
+        ?? null
 
       if (!title && !text && !coverUrl && !details?.videoId) {
         return {
@@ -847,7 +859,7 @@ export function createYouTubeDirectAdapter({
         }
       }
 
-      const authorName = details?.author || parsed.profileInfo?.nickname || readMetaContent(page.html, 'author') || ''
+      const authorName = (detailsMatch ? details?.author : null) || parsed.profileInfo?.nickname || readMetaContent(page.html, 'author') || ''
       const microformat = player?.microformat?.playerMicroformatRenderer || null
       const postedAtRaw = microformat?.publishDate || microformat?.uploadDate || null
       const postedAtMs = postedAtRaw ? Date.parse(postedAtRaw) : NaN
