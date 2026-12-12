@@ -401,7 +401,7 @@ superseded_by: null
 工具入参除 `omnimux_bot_start_task`（`title`、`brief`）外，涵盖 M1 团队配置、M3 多 Bot 群聊、M4 长期记忆与 M6 本地 CLI 审批桥四阶段全量工具（共 28 项，均声明 `output: { schema, render }`）。主对话、群聊与本地 CLI 工具由宿主页签作用域与 `when` 门控联合限制，成员隐私开关与引擎切换仅允许用户经 HTTP 修改，群聊删除必须提供 `confirm: true`。[Bot 插件说明](../../plugins/omnimux-bots/README.md)
 
 - 群聊发送的工具、HTTP 与原生入口共用持久化和成员投递服务。HTTP 发送与工具使用各自的请求标识，同一调用方在同一群内用同一标识重复提交一致的内容时查回原序号。原生失败恢复使用 `POST /omnimux/bots/groups/:id/relay-retry` 和原生发送记录的 `id`。该路由仅恢复当前群内的原始发送或补回显，不能替其他来源创建新消息。
-- 群聊投递待核验（`room_delivery_unknown`）使用 `POST /omnimux/bots/works/:workId/resume` 的单项核验路径。Host 只从原 Session 核对已尝试的投递，未证实的投递保持待核验。自动补发限于新格式中可确认尚未尝试的群投递意图。
+- 群聊投递待核验（`room_delivery_unknown`）使用 `POST /omnimux/bots/works/:workId/resume` 的单项核验路径。Host 只从原 Session 核对已尝试的投递，未证实的投递保持待核验。自动补发限于新格式中可确认尚未尝试的群投递意图。空闲原生会话有多条待处理输入时保留原队列。单项核验可以继续尚未发出的结果汇总。
 
 ---
 

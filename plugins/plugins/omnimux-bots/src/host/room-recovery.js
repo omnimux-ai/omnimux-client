@@ -68,6 +68,10 @@ export async function wakeParkedRoomTurn(ctx, sessionId, key) {
   if (agent?.status === 'running') return true
   if (agent?.status !== 'idle' || agent.session?.header?.id !== sessionId) return false
   const { inbox } = agent
+  // A wake appends the message, then consumes all steering plus the first
+  // queued turn. Removing and re-adding one of several items changes order.
+  if (!Array.isArray(inbox?.nextStep) || !Array.isArray(inbox.nextTurn) ||
+      inbox.nextStep.length + inbox.nextTurn.length !== 1) return false
   const matches = m => m?.source?.idempotencyKey === key || m?.source?.rpcId === key
   const step = inbox?.nextStep?.find(matches)
   const item = step ?? inbox?.nextTurn?.find(matches)

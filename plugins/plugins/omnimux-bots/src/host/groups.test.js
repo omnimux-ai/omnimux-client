@@ -19,6 +19,7 @@ function makeHarness(t, opts = {}) {
   for (const d of [dshHome, wsDir, extraDir, privDir]) mkdirSync(d, { recursive: true })
 
   let savedState
+  let rejectCheckpoint
   const liveSessions = new Map()
   const persistedSessions = new Map()
   const agents = new Map()
@@ -123,6 +124,10 @@ function makeHarness(t, opts = {}) {
           global: {
             get: () => spec.global.schema.parse(savedState ?? spec.global.initial),
             async set(next) {
+              if (rejectCheckpoint && Object.values(next.rooms).some(room => room.id === rejectCheckpoint.roomId && room.seq === rejectCheckpoint.seq)) {
+                rejectCheckpoint = undefined
+                throw new Error('Room checkpoint not saved')
+              }
               savedState = spec.global.schema.parse(structuredClone(next))
             },
           },
@@ -209,6 +214,7 @@ function makeHarness(t, opts = {}) {
     pagedMessages,
     emit,
     setResponder(fn) { scriptedResponder = fn },
+    rejectRoomCheckpoint(roomId, seq) { rejectCheckpoint = { roomId, seq } },
     getSavedState: () => savedState,
   }
 }
@@ -2150,6 +2156,77 @@ test('cold group keeps unverified delivery paused until a matching turn can be r
   assert.equal(work().status, 'done')
   assert.equal(next.ledger.records(book).at(-1).text, 'recovered result')
   assert.equal(h.promptsDelivered.length, 1)
+})
+
+test('group verification checkpoints a durable reply before settling without a restart', async t => {
+  const { runtime, h, db, room, agent, prompt, book, workId } = await coldGroup(t)
+  h.rejectRoomCheckpoint(room.id, 2)
+  for (const ev of completedEvidence(prompt)) {
+    agent.session.events.push(ev)
+    h.emit('session/event', agent.session, ev)
+  }
+  await waitForGroup(() => db.getWork(workId).status === 'needs_verification')
+  assert.equal(runtime.ledger.records(book).length, 2)
+  const saved = () => Object.values(h.getSavedState().rooms).find(current => current.id === room.id)
+  assert.equal(saved().seq, 1)
+  await runtime.handleHttpRequest({ method: 'POST', subpath: 'works/' + workId + '/resume', body: {} })
+  assert.equal(db.getWork(workId).status, 'done')
+  assert.equal(runtime.groups.readRoomHistory(room.id).seq, 2)
+  assert.equal(saved().seq, 2)
+  assert.deepEqual(runtime.ledger.records(book).map(row => row.text), ['pending message', 'recovered result'])
+  assert.equal(h.promptsDelivered.length, 1)
+})
+
+test('group verification retries an undispatched synthesis once with the stored results', async t => {
+  const { db, h, workId, lead, peer, reopen } = await coldGroup(t)
+  const child = db.createWork({ botId: lead.botId, parentWorkId: workId }).work
+  db.createCall({ parentWorkId: workId, childWorkId: child.workId, callerBotId: peer.botId, calleeBotId: lead.botId })
+  db.parkWaiting(workId)
+  const next = await reopen()
+  const store = next.scheduler.coordDb
+  const record = store.recordDirectDeliveryAttempt
+  store.recordDirectDeliveryAttempt = () => { throw new Error('Temporary database failure') }
+  store.settleWork({ workId: child.workId, outcome: 'done', summary: 'stored result', force: true })
+  await next.groups.wakeGroupParent(workId)
+  await waitForGroup(() => store.getWork(workId).status === 'needs_verification')
+  assert.ok(!store.getWork(workId).activeDeliveryKey)
+  assert.equal(h.promptsDelivered.length, 1)
+  store.recordDirectDeliveryAttempt = record
+  h.setResponder(async () => 'final answer')
+  await next.handleHttpRequest({ method: 'POST', subpath: 'works/' + workId + '/resume', body: {} })
+  await waitForGroup(() => store.getWork(workId).status === 'done')
+  assert.equal(h.promptsDelivered.length, 2)
+  assert.match(h.promptsDelivered[1].content[0].text, /stored result/)
+  assert.equal(store.listInbox(workId, { unreadOnly: true, includeNotes: false }).length, 0)
+})
+
+test('cold group never removes or reorders items from a mixed native inbox', async t => {
+  for (const position of ['before', 'after', 'step']) {
+    const { agent, h, workId, prompt, reopen } = await coldGroup(t)
+    const other = { id: 'other', source: { idempotencyKey: 'unrelated' } }
+    agent.inbox.nextTurn.push(prompt)
+    if (position === 'step') agent.inbox.nextStep.push(other)
+    if (position === 'before') agent.inbox.nextTurn.unshift(other)
+    if (position === 'after') agent.inbox.nextTurn.push(other)
+    const original = agent.inbox.nextTurn.slice()
+    const steering = agent.inbox.nextStep.slice()
+    const removed = []
+    agent.inbox.remove = id => {
+      removed.push(id)
+      agent.inbox.nextTurn.splice(agent.inbox.nextTurn.findIndex(m => m.id === id), 1)
+      return true
+    }
+    agent.followup = message => agent.inbox.nextTurn.push(message)
+    const next = await reopen()
+    const store = next.scheduler.coordDb
+    assert.deepEqual(removed, [])
+    assert.equal(store.getWork(workId).status, 'needs_verification')
+    await assert.rejects(next.handleHttpRequest({ method: 'POST', subpath: 'works/' + workId + '/resume', body: {} }), { code: 'unknown-delivery' })
+    assert.deepEqual(agent.inbox.nextTurn, original)
+    assert.deepEqual(agent.inbox.nextStep, steering)
+    assert.deepEqual(removed, [])
+    assert.equal(h.promptsDelivered.length, 1)
+  }
 })
 
 test('cold group reattaches a queued member without consuming other turns or dispatching again', async t => {

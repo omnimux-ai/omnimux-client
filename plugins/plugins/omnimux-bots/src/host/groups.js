@@ -1005,9 +1005,10 @@ export function createGroupsService(ctx, {
     }
 
     const replyKey = () => digest(['room-reply', workId, deliveryKey])
-    const logReply = entry => mutateRoom(roomId, target => {
+    const logReply = entry => mutateRoom(roomId, async target => {
       const postKey = replyKey()
       const existing = ledger?.findByPostKey(groupBook(roomId), postKey)
+      if (existing && existing.seq > (target.seq ?? 0)) await reconcileLedger(target)
       return existing ?? appendRoomRow(target, { ...entry, postKey })
     })
 
@@ -2205,7 +2206,19 @@ export function createGroupsService(ctx, {
       throw new BotError('conflict', 'This group delivery is no longer pending verification.')
     }
     try {
-      await recoverWork(work, true)
+      const recovered = await recoverWork(work, true)
+      if (recovered === 'synthesize') {
+        const db = coordDb()
+        const current = db.getWork(work.workId)
+        if (current.status === 'needs_verification' && !current.activeDeliveryKey &&
+            current.pauseReason === 'room_delivery_unknown') {
+          db.resumeWork(work.workId, { resumeChain: false, resetProgress: false })
+          void scheduleGroupParentWake(work.workId).catch(error => {
+            suspendDelivery(work.workId)
+            warn('Could not resume group result delivery', error)
+          })
+        }
+      }
     } catch (error) {
       warn('Group delivery evidence unavailable', error)
       suspendDelivery(work.workId)
