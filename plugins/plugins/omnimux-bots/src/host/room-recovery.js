@@ -46,10 +46,12 @@ export async function recoverInvitation(ctx, room, work, row) {
   if (!row?.openingPost || !row.postKey || !row.route?.to?.includes(work.botId) ||
       row.roomId !== room.id || row.intent === 'notice' || row.seq !== work.meta?.postSeq ||
       invitationId(row.postKey, work.botId) !== work.workId ||
-      (work.meta.relay && work.meta.relay !== room.sessionId)) return
+      (work.meta.relay && work.meta.relay !== room.sessionId) ||
+      (row.relaySessionId !== undefined && row.relaySessionId !== room.sessionId) ||
+      (row.relayMessageIds?.length && !row.relaySessionId)) return
   let media
   if (row.contextDigest) {
-    if (!row.relaySessionId || row.relaySessionId !== room.sessionId) return
+    if (!row.relaySessionId) return
     media = await readRelayContext(ctx, row.relaySessionId, row.relayMessageIds)
     if (!media || digest([media.contentParts, media.extraContextTexts]) !== row.contextDigest) return
   }

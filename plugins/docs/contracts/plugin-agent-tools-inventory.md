@@ -374,7 +374,7 @@ superseded_by: null
 | 仅主对话可用：停止指定后台任务、清理待决审批与子进程并唤醒等待父任务 | 后台任务面板 → 停止任务 / `POST /omnimux/bots/tasks/:taskId/stop` | `omnimux_bot_task_stop` | L1 | `Implemented` | 否 |
 | 仅主对话可用：列出当前 Bot 的后台任务状态、目录与 workId | 后台任务列表 / `GET /omnimux/bots/tasks` | `omnimux_bot_task_list` | L2 | `Implemented` | 否 |
 | 仅主对话可用：分页读取后台任务最新回复或持久化任务报告 | 后台任务详情 → 读取报告 / `GET /omnimux/bots/tasks/:taskId/report` | `omnimux_bot_task_read` | L2 | `Implemented` | 否 |
-| 向目标非隐私 Bot 委派 1v1 协作任务并注册等待屏障（含 `request_id` 幂等与环路拒绝） | 调度视图 → 1v1 委派 / `coordination.sqlite` | `omnimux_bot_delegate` | L1 | `Implemented` | 否 |
+| 向目标非隐私 Bot 委派 1v1 协作任务并注册等待屏障（含 `request_id` 幂等与环路拒绝）。群内委派的 15 秒等待上限包含成员排队时间，超时返回 `working` | 调度视图 → 1v1 委派 / `coordination.sqlite` | `omnimux_bot_delegate` | L1 | `Implemented` | 否 |
 | 在被委派工作回合中向发起方追问澄清并让出当前回合等待答复 | 调度视图 → 等待追问 / `coordination.sqlite` | `omnimux_bot_ask_back` | L1 | `Implemented` | 否 |
 | 保存协作任务的反问答复，按目标工单实际状态返回执行中、排队、待核验、失败或仍在等待等反馈 | 调度视图 → 回复追问 / `coordination.sqlite` | `omnimux_bot_answer_work` | L1 | `Implemented` | 否 |
 | 取消正在执行或等待中的协作委派链并在必要时通知等待方 | 调度视图 → 取消协作 / `POST /omnimux/bots/works/:workId/cancel` | `omnimux_bot_cancel_work` | L1 | `Implemented` | 否 |

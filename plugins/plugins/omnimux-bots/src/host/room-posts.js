@@ -42,7 +42,10 @@ export function registerInvitations(db, room, row, reports) {
         logicalAddress: roomMemberAddress(room.id, botId),
         status: 'idle', sessionId: room.sessions?.[botId], workspaceDir: room.workDir || undefined,
         title: room.name,
-        meta: { routeKind: 'invite', postKey: row.postKey, postSeq: row.seq, relay: room.sessionId },
+        meta: {
+          routeKind: 'invite', postKey: row.postKey, postSeq: row.seq,
+          relay: row.relaySessionId ?? room.sessionId,
+        },
       })
     }
   })

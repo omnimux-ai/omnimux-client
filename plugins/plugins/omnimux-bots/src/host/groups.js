@@ -801,13 +801,39 @@ export function createGroupsService(ctx, {
     const key = input.roomId + ':' + input.botId
     const queueKey = 'turn:' + key
     const ready = roomQueues.get(queueKey) ?? Promise.resolve()
-    const started = ready.then(() => startMemberTurn(input))
+    const progress = { yielded: false, workId: input.workId }
+    const started = ready.then(() => startMemberTurn(input, progress)).catch(error => {
+      if (!disposed && input.routeKind === 'call' && input.workId && !input.recovery && writableCoordDb()) {
+        const work = coordDb().getWork(input.workId)
+        if (work && !TERMINAL_STATUSES.has(work.status)) {
+          if (!failUnsentCall(work)) suspendDelivery(input.workId)
+        }
+      }
+      if (!progress.yielded) throw error
+      warn('Queued group turn failed', error)
+    })
     const finished = started.then(() => activeSpeakers.get(key)?.completion, () => undefined)
     roomQueues.set(queueKey, finished)
     void finished.then(() => {
       if (roomQueues.get(queueKey) === finished) roomQueues.delete(queueKey)
     })
-    return started
+    // The caller's time budget includes time spent behind another turn.
+    // Yielding must not release the recipient's slot or replace its waiter.
+    const waitMs = input.waitGraceMs ?? graceMs
+    if (waitMs <= 0 || input.recovery) return started
+    const since = Date.now()
+    let timer
+    const grace = new Promise(resolve => {
+      timer = setTimeout(() => {
+        progress.yielded = true
+        const { roomId, botId, callId } = input
+        const { workId, sessionId } = progress
+        emitRoomEvent({ type: 'room-progress', roomId, botId, workId, callId, status: 'working', elapsedMs: Date.now() - since })
+        resolve({ accepted: true, status: 'working', yielded: true, workId, callId, sessionId })
+      }, waitMs)
+      timer.unref?.()
+    })
+    return Promise.race([started, grace]).finally(() => clearTimeout(timer))
   }
 
   async function startMemberTurn({
@@ -822,11 +848,10 @@ export function createGroupsService(ctx, {
     callerName,
     workId: providedWorkId,
     recovery, resultSeqs, claimedInvitation,
-    waitGraceMs = graceMs,
     files,
     contentParts,
     extraContextTexts,
-  }) {
+  }, progress) {
     if (disposed) return { status: 'stopped', text: '' }
     const stateObj = getState()
     const room = findRoom(stateObj, roomId)
@@ -836,6 +861,13 @@ export function createGroupsService(ctx, {
     }
 
     const activeKey = `${roomId}:${botId}`
+    if (routeKind === 'call' && providedWorkId && !recovery) {
+      const work = coordDb().getWork(providedWorkId)
+      if (!canDispatch(work, room) || room.sessions?.[botId] !== work.sessionId) {
+        if (work && !TERMINAL_STATUSES.has(work.status)) failUnsentCall(work)
+        return { status: 'stopped', text: '' }
+      }
+    }
     if (routeKind === 'invite' && providedWorkId && !recovery) {
       const work = coordDb().getWork(providedWorkId)
       if (work?.status !== (claimedInvitation ? 'running' : 'idle') || work.activeDeliveryKey || work.apiMeta?.attempted) {
@@ -901,6 +933,8 @@ export function createGroupsService(ctx, {
       })
     }
 
+    progress.workId = workId
+    progress.sessionId = activeMemberSessionId
     const turnState = {
       roomId,
       botId,
@@ -911,7 +945,6 @@ export function createGroupsService(ctx, {
       startedAt: Date.now(),
       abortController,
       settled: false,
-      yielded: false,
       mediaFallbackTried: false,
     }
     activeSpeakers.set(activeKey, turnState)
@@ -1011,7 +1044,7 @@ export function createGroupsService(ctx, {
           route,
           ...(callId ? { callId } : {}),
           ...(mentions.found.length ? { mentions: mentions.found.map(m => m.id) } : {}),
-          ...(turnState.yielded ? { lateReply: true } : {}),
+          ...(progress.yielded ? { lateReply: true } : {}),
         })
         if (!willParkOrSynthesize) {
           await groupGoals()?.goalTaskReported?.(roomId, botId)?.catch?.(() => {})
@@ -1103,7 +1136,7 @@ export function createGroupsService(ctx, {
         }
       }
 
-      if (callId && turnState.yielded && currentRoom && !parsed.passed && parsed.text) {
+      if (callId && progress.yielded && currentRoom && !parsed.passed && parsed.text) {
         emitRoomEvent({
           type: 'room-call-settled',
           roomId,
@@ -1248,40 +1281,18 @@ export function createGroupsService(ctx, {
     }
     dispatchMemberPrompt({ mediaMode: initialMediaMode, targetSessionId: activeMemberSessionId, reqKey: deliveryKey })
 
-    if (waitGraceMs <= 0) {
-      return settledPromise
-    }
+    return settledPromise
+  }
 
-    let timer
-    const gracePromise = new Promise(resolve => {
-      timer = setTimeout(() => {
-        if (!turnState.settled) {
-          turnState.yielded = true
-          emitRoomEvent({
-            type: 'room-progress',
-            roomId,
-            botId,
-            workId,
-            callId,
-            status: 'working',
-            elapsedMs: Date.now() - turnState.startedAt,
-          })
-          resolve({
-            accepted: true,
-            status: 'working',
-            yielded: true,
-            workId,
-            callId,
-            sessionId: activeMemberSessionId,
-          })
-        }
-      }, waitGraceMs)
-      timer.unref?.()
+  // Only calls created with the atomic attempt marker can prove no handoff
+  // occurred. End those explicitly so the parent can act on the failure.
+  function failUnsentCall(work) {
+    if (!work.meta?.callSeq || work.activeDeliveryKey || work.apiMeta?.attempted) return false
+    const result = coordDb().settleWork({
+      workId: work.workId, outcome: 'failed', summary: 'Group delegation interrupted before dispatch.', force: true,
     })
-
-    const result = await Promise.race([settledPromise, gracePromise])
-    clearTimeout(timer)
-    return result
+    for (const id of result.wokenParents) void scheduleGroupParentWake(id)
+    return true
   }
 
   async function scheduleGroupParentWake(parentWorkId) {
@@ -1748,7 +1759,8 @@ export function createGroupsService(ctx, {
         ...(via !== undefined ? { via } : {}),
         ...(cleanFiles.length ? { files: cleanFiles } : {}),
         ...(cleanExtras.length || cleanParts.length ? { contextDigest: digest([cleanParts, cleanExtras]) } : {}),
-        ...(expectedRelaySessionId && relayMessageIds?.length ? { relayMessageIds, relaySessionId: expectedRelaySessionId } : {}),
+        relaySessionId: target.sessionId,
+        ...(expectedRelaySessionId && relayMessageIds?.length ? { relayMessageIds } : {}),
         ...(reportId ? { reportId, reportOrigin, reportWorkId: 'room-report:' + reportId, scopedReport: explicit.length > 0 } : {}),
       })
       registerInvitations(coordDb(), target, row, roomReports())
@@ -1811,54 +1823,42 @@ export function createGroupsService(ctx, {
 
     const targetSessionId = await ensureMemberSession(room, targetBot)
     let childWorkId
-    let callId = `gcall-${randomUUID().slice(0, 8)}`
+    const callId = `gcall-${randomUUID()}`
+    const route = roomCall([targetBot.id], { expectsResult: true, follows, callId, parentWorkId })
+    const row = await mutateRoom(room.id, target => {
+      if (target.sessionId !== room.sessionId || target.sessions?.[targetBot.id] !== targetSessionId ||
+          !target.members.includes(callerBot.id) || !target.members.includes(targetBot.id) || target.stoppedAt) {
+        throw new BotError('stale', 'The group changed before delegation.')
+      }
+      return appendRoomRow(target, {
+        from: callerBot.id, fromName: callerBot.name, to: [targetBot.id], text: cleanText, route, callId,
+      })
+    })
+    if (!row) throw new BotError('not-found', 'Group no longer exists.')
 
+    // Persist the intent before creating any required dependency. A failed
+    // write or registration must never leave a child the caller waits on.
     if (writableCoordDb()) {
       const db = coordDb()
-      const createdWork = db.createWork({
-        botId: targetBot.id,
-        kind: 'room_work',
-        originKind: 'group',
-        roomId: room.id,
-        logicalAddress: roomMemberAddress(room.id, targetBot.id),
-        parentWorkId,
-        status: 'idle',
-        sessionId: targetSessionId,
-        workspaceDir: room.workDir || undefined,
-        title: `${room.name}: ${callerBot.name} -> ${targetBot.name}`,
-        meta: { callId, callerBotId: callerBot.id, routeKind: 'call', follows },
-      })
-      childWorkId = createdWork.work.workId
-      if (parentWorkId) {
-        const callRes = db.createCall({
-          callId,
-          parentWorkId,
-          childWorkId,
-          callerBotId: callerBot.id,
-          calleeBotId: targetBot.id,
-          visibleScope: 'room',
-          roomId: room.id,
-          initialMessage: { text: cleanText },
-          meta: follows ? { follows } : undefined,
+      childWorkId = db.transaction(() => {
+        const { work } = db.createWork({
+          botId: targetBot.id, kind: 'room_work', originKind: 'group', roomId: room.id,
+          logicalAddress: roomMemberAddress(room.id, targetBot.id),
+          parentWorkId, status: 'idle', sessionId: targetSessionId, workspaceDir: room.workDir || undefined,
+          title: `${room.name}: ${callerBot.name} -> ${targetBot.name}`,
+          meta: { callId, callerBotId: callerBot.id, routeKind: 'call', follows, callSeq: row.seq, relay: room.sessionId },
         })
-        callId = callRes.call.callId
-        const parentWork = db.getWork(parentWorkId)
-        if (parentWork?.status === 'idle') {
-          db.parkWaiting(parentWorkId)
+        if (parentWorkId) {
+          db.createCall({
+            callId, parentWorkId, childWorkId: work.workId, callerBotId: callerBot.id,
+            calleeBotId: targetBot.id, visibleScope: 'room', roomId: room.id,
+            initialMessage: { text: cleanText }, meta: follows ? { follows } : undefined,
+          })
         }
-      }
+        roomReports()?.expandScopedReports?.(room.id, callerBot.id, [targetBot])
+        return work.workId
+      })
     }
-
-    const route = roomCall([targetBot.id], { expectsResult: true, follows, callId, parentWorkId })
-    await mutateRoom(room.id, (target) => appendRoomRow(target, {
-      from: callerBot.id,
-      fromName: callerBot.name,
-      to: [targetBot.id],
-      text: cleanText,
-      route,
-      callId,
-    }))
-    roomReports()?.expandScopedReports?.(room.id, callerBot.id, [targetBot])
 
     const turnResult = await runMemberTurn({
       roomId: room.id,
@@ -1883,7 +1883,7 @@ export function createGroupsService(ctx, {
         workId: childWorkId,
         targetBotId: targetBot.id,
         targetName: targetBot.name,
-        message: `${targetBot.name} is working on call ${callId} in group "${room.name}" (yielded after ${graceMs}ms).`,
+        message: `${targetBot.name} has a pending call ${callId} in group "${room.name}" (yielded after ${graceMs}ms).`,
       }
     }
 
@@ -2131,6 +2131,7 @@ export function createGroupsService(ctx, {
     }
     const required = db.listWaits({ workId, status: 'open' }).some(w => w.required)
     if (!activeDeliveryKey) {
+      if (failUnsentCall(work)) return
       if (required) {
         db.parkWaiting(workId)
         return

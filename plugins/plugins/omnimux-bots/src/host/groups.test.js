@@ -1895,9 +1895,9 @@ test('postUserMessage supports attachment-only posts, rotates poisoned member se
   assert.ok(finalHistory.rows.some(r => r.from === unlistedTextBot.botId && r.text === 'Rotated unlisted text fallback succeeded'))
 })
 
-async function deliveryRoom(t) {
+async function deliveryRoom(t, options) {
   const h = makeHarness(t)
-  const runtime = await createBotRuntime(h.ctx)
+  const runtime = await createBotRuntime(h.ctx, options)
   t.after(() => runtime.close())
   const member = name => runtime.run({ requestId: 'new-' + name, action: 'createBot', name, workspaceId: 'ws-1', role: 'Member', instructions: 'Team' })
   const lead = await member('Lead')
@@ -1992,6 +1992,82 @@ function completedEvidence(prompt, text = 'recovered result') {
     { type: 'turn/end', data: { reason: { kind: 'completed' } } },
   ]
 }
+
+test('group delegation rejects a failed ledger or call registration without stranding the parent', async t => {
+  for (const failure of ['ledger', 'call']) {
+    const { runtime, h, agent, prompt, workId, peer, lead, room, db, reopen } = await coldGroup(t)
+    const append = runtime.ledger.appendDurable
+    const create = db.createCall
+    const failWrite = () => { throw Object.assign(new Error('Test write failed'), { code: 'EIO' }) }
+    if (failure === 'ledger') runtime.ledger.appendDurable = failWrite
+    else db.createCall = failWrite
+    const bot = id => runtime.snapshot().bots.find(b => b.id === id)
+    await assert.rejects(runtime.groups.callInGroup({
+      roomId: room.id, parentWorkId: workId, callerBot: bot(peer.botId), targetBot: bot(lead.botId), text: 'review',
+    }), { code: failure === 'ledger' ? 'unavailable' : 'EIO' })
+    runtime.ledger.appendDurable = append
+    db.createCall = create
+    assert.equal(db.listWaits({ workId, status: 'open' }).length, 0)
+    assert.equal(db.listWorks({ roomId: room.id, botId: lead.botId }).length, 0)
+    for (const ev of completedEvidence(prompt)) h.emit('session/event', agent.session, ev)
+    await waitForGroup(() => db.getWork(workId).status === 'done')
+    const next = await reopen()
+    assert.equal(next.scheduler.coordDb.listWorks({ roomId: room.id, activeOnly: true }).length, 0)
+    assert.equal(h.promptsDelivered.length, 1)
+  }
+})
+
+test('group delegation yields while the recipient is busy and delivers the queued call only once', async t => {
+  const { runtime, h, peer, lead, room, db, post } = await deliveryRoom(t, { groupGraceMs: 25 })
+  const bot = id => runtime.snapshot().bots.find(b => b.id === id)
+  h.setResponder(async () => ({ deferred: true }))
+  await post({ text: 'busy', requestId: 'first' })
+  await waitForGroup(() => h.promptsDelivered.length === 1)
+  const prompt = h.promptsDelivered[0]
+  const agent = h.agents.get(prompt.sessionId)
+  const call = runtime.groups.callInGroup({
+    roomId: room.id, callerBot: bot(lead.botId), targetBot: bot(peer.botId), text: 'second',
+  })
+  let timer
+  const result = await Promise.race([call, new Promise(resolve => { timer = setTimeout(() => resolve(null), 600) })])
+  clearTimeout(timer)
+  assert.equal(result?.status, 'working')
+  assert.equal(h.promptsDelivered.length, 1)
+  h.setResponder(async () => 'second answer')
+  for (const ev of completedEvidence(prompt)) h.emit('session/event', agent.session, ev)
+  await waitForGroup(() => db.getWork(result.workId).status === 'done')
+  assert.equal(h.promptsDelivered.length, 2)
+  assert.equal(h.promptsDelivered[1].source.coordWorkId, result.workId)
+  const rows = runtime.groups.readRoomHistory(room.id).rows.filter(r => r.lateReply && r.callId === result.callId)
+  assert.deepEqual(rows.map(r => r.text), ['second answer'])
+})
+
+test('group delegation interrupted in the member queue reports a failure to its parent without replaying the call', async t => {
+  const { runtime, h, peer, lead, room, db, post } = await deliveryRoom(t, { groupGraceMs: 25 })
+  const bot = id => runtime.snapshot().bots.find(b => b.id === id)
+  h.setResponder(async () => ({ deferred: true }))
+  await post({ text: 'busy', requestId: 'first' })
+  await waitForGroup(() => h.promptsDelivered.length === 1)
+  const sessionId = await runtime.groups.ensureMemberSession(room, bot(lead.botId))
+  const { work } = db.createWork({ kind: 'room_work', originKind: 'group', roomId: room.id, botId: lead.botId, sessionId })
+  const call = await runtime.groups.callInGroup({
+    roomId: room.id, callerBot: bot(lead.botId), targetBot: bot(peer.botId), text: 'second', parentWorkId: work.workId,
+  })
+  assert.equal(call.status, 'working')
+  db.parkWaiting(work.workId)
+  assert.equal(db.listWaits({ workId: work.workId, status: 'open' }).length, 1)
+  await runtime.close()
+  h.setResponder(async () => 'acknowledged')
+  const next = await createBotRuntime(h.ctx)
+  t.after(() => next.close())
+  const reopened = next.scheduler.coordDb
+  await waitForGroup(() => reopened.getWork(work.workId).status === 'done')
+  assert.equal(reopened.getWork(call.workId).status, 'failed')
+  assert.equal(reopened.listWaits({ workId: work.workId, status: 'open' }).length, 0)
+  assert.equal(h.promptsDelivered.length, 2)
+  assert.equal(h.promptsDelivered[1].source.coordWorkId, work.workId)
+  assert.match(h.promptsDelivered[1].content[0].text, /interrupted before dispatch/)
+})
 
 test('cold group recovers a completed turn exactly once, even if the reply was durable before settlement', async t => {
   for (const logged of [false, true]) {
@@ -2241,4 +2317,66 @@ test('group redelivery can retry a proven pre-attempt failure exactly once after
   await Promise.all([verify(), verify()])
   await waitForGroup(() => runtime.ledger.records(book).length === 2)
   assert.equal(h.promptsDelivered.length, 1)
+})
+
+async function rotatedNativePost(t) {
+  const setup = await deliveryRoom(t)
+  const { db, h, runtime, room, peer, book } = setup
+  const originalRelay = (await runtime.groups.ensureRoomSession(room.id)).sessionId
+  const postNative = (relayId, id, intent = 'chat') => runtime.groups.postUserMessage({
+    roomId: room.id, expectedRelaySessionId: relayId, requestId: id, relayMessageIds: [id],
+    text: intent === 'notice' ? 'room changed' : 'native text invitation', intent,
+  })
+  const createWork = db.createWork
+  db.createWork = input => {
+    if (input.originKind === 'group') throw new Error('Recipient registration unavailable')
+    return createWork(input)
+  }
+  try {
+    await assert.rejects(postNative(originalRelay, 'original-message'), /Recipient registration unavailable/)
+  } finally {
+    db.createWork = createWork
+  }
+  const [row] = runtime.ledger.records(book)
+  assert.equal(row.relaySessionId, originalRelay)
+  assert.equal(row.contextDigest, undefined)
+  assert.equal(h.promptsDelivered.length, 0)
+  const replacement = await runtime.groups.updateGroup(room.id, { work_dir: h.extraDir })
+  const currentRelay = replacement.sessionId
+  assert.ok(currentRelay)
+  assert.notEqual(currentRelay, originalRelay)
+  return {
+    ...setup, originalRelay, currentRelay, postNative, row, createWork,
+    oldWork: () => db.listWorks({ kind: 'room_work', roomId: room.id }).find(work => work.botId === peer.botId && work.meta?.postKey === row.postKey),
+  }
+}
+
+test('an unregistered native text post keeps its original relay across group rotation', async t => {
+  const { h, book, runtime, originalRelay, currentRelay, postNative, oldWork } = await rotatedNativePost(t)
+  await postNative(currentRelay, 'group-notice', 'notice')
+  await waitForGroup(() => ['done', 'needs_verification', 'stopped'].includes(oldWork()?.status))
+  assert.equal(h.promptsDelivered.length, 0)
+  assert.equal(oldWork().meta.relay, originalRelay)
+  assert.equal(runtime.ledger.records(book).length, 2)
+
+  await postNative(currentRelay, 'fresh-message')
+  await waitForGroup(() => runtime.ledger.records(book).length === 4)
+  assert.equal(h.promptsDelivered.length, 1)
+  assert.notEqual(h.promptsDelivered[0].source.coordWorkId, oldWork().workId)
+})
+
+test('the room ledger rejects native text recovery when the stored work points to the new relay', async t => {
+  const { h, db, currentRelay, postNative, oldWork, createWork, row } = await rotatedNativePost(t)
+  // Model a checkpoint that already contains the incorrect work binding.
+  db.createWork = input => createWork(input.meta?.postKey === row.postKey
+    ? { ...input, meta: { ...input.meta, relay: currentRelay } }
+    : input)
+  try {
+    await postNative(currentRelay, 'group-notice', 'notice')
+  } finally {
+    db.createWork = createWork
+  }
+  await waitForGroup(() => ['done', 'needs_verification', 'stopped'].includes(oldWork()?.status))
+  assert.equal(h.promptsDelivered.length, 0)
+  assert.equal(oldWork().status, 'needs_verification')
 })

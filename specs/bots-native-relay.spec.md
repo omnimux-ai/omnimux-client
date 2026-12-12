@@ -36,4 +36,12 @@ DSH 原生输入框在宿主接收原消息后返回。OmniMux 再把输入转�
 - 撤回后失败：同一夹具在 `a5b6b88e` 运行时，领域服务收到了 HTTP 提供的 `expectedRelaySessionId`、上下文和 `via`，公共字段断言失败。
 - 恢复后通过：领域服务仅收到公共字段及宿主指定的用户来源。
 
+### 旧中转会话的纯文本派发
+
+- 输入范围：原生纯文本消息已写入群账本，成员登记失败。更改群工作目录轮换中转会话后，新会话提交一条通知触发对账。另覆盖账本仍标识原会话、工单已错误登记到新会话的输入。
+- 性质：补登记沿用账本的原会话标识。恢复时依据账本核对原会话，原会话不再属于当前群时不唤醒成员。新会话主动发送相同正文可独立完成。
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/groups.test.js`
+- 撤回后失败：在 `c6fbf2d5` 的收件人登记和恢复实现中，用 `node --test --test-name-pattern='unregistered native text post|ledger rejects native text recovery' plugins/plugins/omnimux-bots/src/host/groups.test.js` 复现两项失败。旧消息在两个场景都唤醒成员一次，预期为零。
+- 恢复后通过：同一命令的两项回归均通过。旧消息保留原会话标识，错误绑定的工单保持待核验，新会话的新消息唤醒成员一次。
+
 上述用例运行插件 Host 入口、隔离协调数据库和群账本。原生输入与原会话持久化由夹具提供。真实桌面和模型验证单独记录。

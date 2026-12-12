@@ -33,6 +33,8 @@ DS Bot v0.4.3 的 [线程源码](src/vendor/threads.js) 负责 `foreground:<botI
 
 `omnimux_bot_answer_work` 先保存反问答复，再按实际状态说明工单是否正在执行、排队、待核验、失败或仍在等待。调度器根据原会话与投递记录继续处理新答复，并清除已经失效的等待关系。普通委派的父任务可以先接收已完成的子任务结果，同时保留暂停子任务的等待关系。群工单继续等待全部有效依赖，独立后台任务继续在各自的 DSH 会话中执行。
 
+群内委派先写入群账本，再一起登记子任务和必需等待。成员忙碌时，排队时间也计入 15 秒的工具等待上限。工具返回 `working` 表示委派仍待完成，接收方可能还在处理上一条消息。重启时能确定委派尚未投递的，父任务会收到中断失败结果。
+
 ## 本地 CLI 智能体与 MCP 审批桥
 
 `omnimux-bots` 支持以本地 CLI（Claude Code、Codex CLI、22 个内置 ACP CLI 及自定义 `local-acp-<id>`）和隔离 Profile 运行 Bot。插件启动零子进程探测，运行期以 `cleanEnv()` 剥离宿主密钥与 `OMNIMUX_*`/`DSH_*` 环境变量，经回环 Streamable HTTP/stdio MCP（服务名 `omnimux_bots`）复用 `omnimux_bot_*` 工具并通过第 28 号工具 `omnimux_bot_approve_cli_action` 桥接权限审批；用户可经团队设置面板或插件详情页管理本地 CLI 与隔离 Profile。
