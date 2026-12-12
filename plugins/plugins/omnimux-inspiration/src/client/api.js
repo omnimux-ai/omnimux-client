@@ -1,6 +1,7 @@
 import { quotaGuard } from 'dsh-ui-kit/quota-request'
 export { isQuotaHttpResult, notifyQuota, quotaGuard } from 'dsh-ui-kit/quota-request'
 
+import { normalizeLegacyVideoKeyUrl } from '../analysis-input.js'
 import { shareSourceOf } from './share-status.js'
 
 /**
@@ -519,10 +520,17 @@ export function pickVideoSrc(row) {
   const first = Array.isArray(rec.media_urls)
     ? rec.media_urls.find((url) => typeof url === 'string' && url)
     : ''
-  if (!first) return ''
-  if (/^https?:\/\//i.test(first)) return first
-  if (first.startsWith('/omnimux/inspiration/local/media/')) return first
-  if (first.startsWith('/omnimux/inspiration/media/')) return first
+  if (first) {
+    if (/^https?:\/\//i.test(first)) return first
+    if (first.startsWith('/omnimux/inspiration/local/media/')) return first
+    if (first.startsWith('/omnimux/inspiration/media/')) return first
+  }
+  if (Array.isArray(rec.media_keys)) {
+    for (const entry of rec.media_keys) {
+      const normalized = normalizeLegacyVideoKeyUrl(entry)
+      if (normalized) return normalized
+    }
+  }
   return ''
 }
 
