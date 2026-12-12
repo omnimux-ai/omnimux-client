@@ -25,7 +25,7 @@ buildSync({
     contents: [
       "export { dispatchExecutionEvent, settleInFlightNodes, shouldConvergeInFlightOnReload } from './useExecutionController.ts';",
       "export { useCanvasStore } from '../store/canvasStore.ts';",
-      "export { collectStudioReturnOutputs } from '../bridge/clipMediaOutputs.ts';",
+      "export { collectStudioReturnOutputs } from '../../shared/clip/clipMediaOutputs.ts';",
       "export { buildExecutionQueueView } from '../editor/components/executionQueue.ts';",
       "export { useExecutionStore, LOCAL_RUN_ID } from '../store/executionStore.ts';",
     ].join('\n'),

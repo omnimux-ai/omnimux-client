@@ -60,13 +60,19 @@ test('E2E: TikTok 图文轮播链接经路由提取 6 图 + 独立音频并落�
   const slideUrls = Array.from({ length: 6 }, (_, i) => `https://p19-common-sign.tiktokcdn-us.com/slide_${i}.jpeg`);
   const bgmUrl = 'https://v16-ies-music.tiktokcdn-us.com/bgm.mp4?mime_type=audio_mp4';
 
+  const socialCalls = [];
   const dispatcher = createWorkflowDispatcher({
     store,
     mediaDir: join(root, 'media'),
     libraryRoot: join(root, 'library'),
     executionManager: {},
     gateway: { capabilities: async () => ({}) },
-    getTool: () => undefined,
+    getSeam: (name) => name === 'socialData' ? {
+      async fetch(args) {
+        socialCalls.push(args);
+        throw Object.assign(new Error('channel unavailable'), { code: 'CHANNEL_UNAVAILABLE', retryable: true });
+      },
+    } : undefined,
     lookup: async () => [{ address: '198.18.52.121', family: 4 }],
     fetcher: async (url) => {
       const href = String(url);
@@ -126,6 +132,11 @@ test('E2E: TikTok 图文轮播链接经路由提取 6 图 + 独立音频并落�
     },
   });
 
+  assert.deepEqual(socialCalls, [{
+    platform: 'tiktok',
+    capability: 'video',
+    url: 'https://www.tiktok.com/@wanedsanity/photo/7710889899095821598?is_from_webapp=1',
+  }]);
   assert.equal(extractResp.status, 200);
   const extracted = extractResp.body.data;
   assert.equal(extracted.mediaKind, 'carousel');

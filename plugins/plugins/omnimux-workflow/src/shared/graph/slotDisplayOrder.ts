@@ -1,5 +1,4 @@
 import type { MaterialType } from '../canvasTypes.ts';
-import type { UpstreamMediaItem } from '../../canvas/editor/hooks/useUpstreamMedia.ts';
 import { isPromptInput } from '../validation/compatKernel.ts';
 import type { SlotSelection } from './feedSlot/assembleEffectiveInputs.ts';
 import type { SlotBindings, SlotLayout } from './feedSlot/index.ts';
@@ -110,7 +109,7 @@ export function resolveVisibleMediaSlotOrdinals(args: {
   layout: Pick<SlotLayout, 'preset' | 'slots'>;
   records?: readonly SlotSelection[];
   bindings?: SlotBindings;
-  upstreams?: readonly Pick<UpstreamMediaItem, 'edgeId' | 'nodeId' | 'materialType'>[];
+  upstreams?: readonly { edgeId?: string; nodeId: string; materialType: MaterialType }[];
 }): {
   entries: VisibleMediaSlotEntry[];
   ordinals: Map<string, number>;

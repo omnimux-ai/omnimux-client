@@ -2,7 +2,7 @@
  * 「项目」页「AI应用」分类的接线契约（ProjectLibraryPage.jsx）。
  *
  * 真实 DOM 测试：页面与真实组件库一起打包进 jsdom，只对网络层
- * （../api.js、../../canvas/bridge/apiClient.ts）与建会话模块打桩，
+ * （../api.js、../../shared/projectAssetsApi.ts、../../shared/projectFilePicker.ts）与建会话模块打桩，
  * 文案走真实 zh 字典。断言的是「切分类才去读清单」「删除真的走二次确认」
  * 「失败真的不改存储」，而不是源码正则的自说自话。
  */
@@ -69,7 +69,7 @@ async function loadPage() {
       setup(builder) {
         builder.onLoad({ filter: /\.css$/ }, () => ({ contents: CSS_STUB, loader: 'js' }))
         builder.onResolve({ filter: /(^|\/)api\.js$/ }, () => ({ path: 'api-seam', namespace: 'seam' }))
-        builder.onResolve({ filter: /bridge\/apiClient\.ts$/ }, () => ({ path: 'apiclient-seam', namespace: 'seam' }))
+        builder.onResolve({ filter: /shared\/project(?:AssetsApi|FilePicker)\.ts$/ }, () => ({ path: 'apiclient-seam', namespace: 'seam' }))
         builder.onResolve({ filter: /newProject\.js$/ }, () => ({ path: 'newproject-seam', namespace: 'seam' }))
         builder.onLoad({ filter: /.*/, namespace: 'seam' }, (args) => {
           if (args.path === 'api-seam') return { contents: API_STUB, loader: 'js' }

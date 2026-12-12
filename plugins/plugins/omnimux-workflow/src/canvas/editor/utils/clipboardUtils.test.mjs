@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { copyNodesToClipboard, pasteFromClipboard } from './clipboardUtils.ts';
-import { planClipExportDownstream } from '../../nodes/definitions/videoCompositionDownstream.ts';
+import { planClipExportDownstream } from '../../../shared/clip/videoCompositionDownstream.ts';
 import { recomputeCanvasSlots } from '../../../shared/graph/canvasSlotRecompute.ts';
 
 function catalog() {

@@ -35,7 +35,7 @@ const REPO_ROOT = resolve(HERE, '..')
 
 /** 画布渠道模块：只允许格式化与运行期自备渠道。 */
 export const CANVAS_CHANNEL_MODULE =
-  'plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/ConfigPanel/channelGroups.ts'
+  'plugins/omnimux-workflow/src/shared/validation/channelGroups.ts'
 
 /** 画布源码根目录：镜像可能被写到任何新文件里，所以按目录扫而不是只扫一个模块。 */
 export const CANVAS_SOURCE_ROOT = 'plugins/omnimux-workflow/src/canvas'
@@ -252,7 +252,7 @@ function main() {
   const snapshot = resolveReadOnlySnapshot().snapshot
   const catalog = buildModelCatalog({ env: {}, snapshot })
   // 扫整个画布源码目录：镜像可能被写进任何新文件，只扫一个模块等于没扫。
-  const canvasFiles = listCanvasSources()
+  const canvasFiles = [...listCanvasSources(), ...listCanvasSources('plugins/omnimux-workflow/src/shared')]
   const canvasViolations = canvasFiles.flatMap(file => checkCanvasPricingSource(readFileSync(file, 'utf8'), relative(REPO_ROOT, file)))
   const pricing = checkProjectionPricing(snapshot, catalog)
   const violations = [...pricing.violations, ...canvasViolations]

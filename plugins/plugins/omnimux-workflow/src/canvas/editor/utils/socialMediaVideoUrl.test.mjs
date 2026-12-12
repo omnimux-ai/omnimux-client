@@ -4,7 +4,7 @@ import {
   extractSocialVideoUrl,
   isSupportedSocialVideoUrl,
   SUPPORTED_SOCIAL_PLATFORMS,
-} from './socialMediaVideoUrl.ts';
+} from '../../../shared/socialMediaVideoUrl.ts';
 
 test('extractSocialVideoUrl: 支持主流海内外社交媒体平台的纯 URL 解析', () => {
   const testCases = [

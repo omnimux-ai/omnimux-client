@@ -54,7 +54,6 @@ export interface ExecutionManagerDeps {
   workspaceStore?: Pick<import('../workspace/WorkspaceStore').WorkspaceStore, 'get'>;
   /** Neutral host seams for capability executors (video extraction, speech, ...). */
   getSeam?: (name: string) => unknown;
-  getTool?: (name: string) => unknown;
   fetcher?: typeof fetch;
   /** Plugin media root (absolute). */
   mediaDir: string;

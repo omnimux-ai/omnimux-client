@@ -90,14 +90,9 @@ function harness(t, opts = {}) {
     libraryRoot: join(root, 'library'),
     executionManager: {},
     gateway: { capabilities: async () => ({}) },
-    getTool: (name) => {
-      if (opts.disableTool) return undefined;
-      if (opts.videoProcessTool && name === 'video_process') return opts.videoProcessTool;
-      return undefined;
-    },
     getSeam: (name) => {
       if (opts.disableTool) return undefined;
-      if (opts.videoProcessTool && (name === 'videoProcess' || name === 'video_process')) return opts.videoProcessTool;
+      if (opts.videoProcessTool && name === 'videoProcess') return opts.videoProcessTool;
       if (name === 'modelCatalog') return opts.modelCatalog ?? visionCatalog;
       if (name === 'headlessSkill') return headlessSkill;
       return undefined;

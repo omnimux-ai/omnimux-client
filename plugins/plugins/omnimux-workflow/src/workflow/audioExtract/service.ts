@@ -11,7 +11,6 @@ export interface AudioExtractServiceDeps {
   store: WorkspaceStore;
   mediaDir?: string;
   getSeam?: (name: string) => unknown;
-  getTool?: (name: string) => unknown;
   resolveProjectFile?: (workspaceId: string, rel: string) => string;
 }
 
@@ -48,7 +47,7 @@ export function createAudioExtractService(deps: AudioExtractServiceDeps) {
     const destAudioPath = join(audioDir, filename);
 
     // 4. 获取视频处理执行器
-    const videoProcess = (deps.getSeam?.('videoProcess') ?? deps.getTool?.('video_process')) as
+    const videoProcess = deps.getSeam?.('videoProcess') as
       | { execute?: (args: Record<string, unknown>) => Promise<any> }
       | undefined;
 

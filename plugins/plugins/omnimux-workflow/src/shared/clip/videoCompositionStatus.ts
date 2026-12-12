@@ -15,7 +15,7 @@ import {
   newCanvasClipProjectId,
   type VideoCompositionNodeData,
   type VideoCompositionStatus,
-} from '../../bridge/clipEvents.ts';
+} from './clipEvents.ts';
 
 export function createDefaultVideoCompositionData(): VideoCompositionNodeData {
   return {

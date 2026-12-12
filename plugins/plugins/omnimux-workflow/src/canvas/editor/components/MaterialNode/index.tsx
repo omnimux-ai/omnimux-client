@@ -54,7 +54,7 @@ import {
   resolveVideoAudioExtractPath,
   shouldShowNodeToolbar,
 } from '../../utils/nodeToolbarLogic';
-import { extractSocialVideoUrl } from '../../utils/socialMediaVideoUrl.ts';
+import { extractSocialVideoUrl } from '../../../../shared/socialMediaVideoUrl.ts';
 import { applyPreviewMediaDuration } from '../../utils/directorConfirmedMediaDuration.ts';
 import { planVideoExtractionDownstream } from '../../utils/planVideoExtractionDownstream.ts';
 import {

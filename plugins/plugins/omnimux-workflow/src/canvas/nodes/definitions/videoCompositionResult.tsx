@@ -13,7 +13,7 @@
 import { memo, useCallback, useState } from 'react';
 import { Download, Film, Pencil, Play } from 'lucide-react';
 import { useT } from '../../i18n';
-import { formatDuration, formatResolution } from './videoCompositionStatus';
+import { formatDuration, formatResolution } from '../../../shared/clip/videoCompositionStatus';
 
 export interface VideoCompositionResultProps {
   /** 合成视频地址（内联播放与下载启用） */

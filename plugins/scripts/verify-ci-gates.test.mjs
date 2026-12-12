@@ -268,6 +268,13 @@ test('verify-plugin-boundaries blocks non-Hub direct ctx.llm and llm.stream call
     ok(blocked.some((msg) => msg.includes('tool dispatch boundary violation')), content)
   }
 
+  const workflowLookup = checkSourceFileBoundaries({
+    rel: 'plugins/omnimux-workflow/src/workflow/index.ts',
+    plugin: 'omnimux-workflow',
+    content: 'createExecutionManager({ getTool: (name) => (ctx as any).tools?.get?.(name) })',
+  })
+  ok(workflowLookup.some((msg) => msg.includes('tool dispatch boundary violation')))
+
   const localProbeHelperAllowed = checkSourceFileBoundaries({
     rel: 'plugins/omnimux-publish/src/hubtools.js',
     plugin: 'omnimux-publish',

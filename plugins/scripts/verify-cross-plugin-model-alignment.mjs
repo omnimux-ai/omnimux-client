@@ -40,7 +40,7 @@ import { CANVAS_GENERATION_POLICY, CANVAS_CAPABILITY_TOOLS, CANVAS_INPUT_CAPABIL
 import { DEFAULT_SPEECH_TO_TEXT_MODEL } from '../plugins/omnimux-workflow/src/shared/speechToText.ts';
 import { ASPECT_RATIO_GEOMETRIES } from '../plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/ConfigPanel/cfg/aspectRatioGeometry.ts';
 import { readCanvasCatalog } from '../plugins/omnimux-workflow/src/workflow/seam/canvasCatalog.ts';
-import { resolveModelChannelGroups } from '../plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/ConfigPanel/channelGroups.ts';
+import { resolveModelChannelGroups } from '../plugins/omnimux-workflow/src/shared/validation/channelGroups.ts';
 import { buildModelCatalog } from '../plugins/omnimux/src/catalog/list.js';
 import {
   resetCurrentSnapshotResolver,
@@ -50,7 +50,7 @@ import {
 import { resolveExecutionPlan } from '../plugins/omnimux/src/media/execution-plan.js';
 
 /** The canvas channel module: it may format and classify, never re-declare a line or a price. */
-export const CANVAS_CHANNEL_MODULE = 'plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/ConfigPanel/channelGroups.ts';
+export const CANVAS_CHANNEL_MODULE = 'plugins/omnimux-workflow/src/shared/validation/channelGroups.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const MANIFEST_URL = new URL('../plugins/omnimux/src/catalog/contract/auto-serving-manifest.json', import.meta.url);

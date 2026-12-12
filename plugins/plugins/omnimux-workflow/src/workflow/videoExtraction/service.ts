@@ -5,7 +5,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { WORKFLOW_ROUTE_PREFIX } from '../../shared/api.ts';
 import { sniffMimeType } from '../../shared/localMedia.ts';
-import { extractSocialVideoUrl } from '../../canvas/editor/utils/socialMediaVideoUrl.ts';
+import { extractSocialVideoUrl } from '../../shared/socialMediaVideoUrl.ts';
 import type { WorkspaceStore } from '../workspace/WorkspaceStore.ts';
 import type { ExtractedAudioItem, ExtractedImageItem, ExtractVideoRequest, ExtractVideoResult } from './schema.ts';
 import { VideoExtractionError } from './errors.ts';
@@ -31,7 +31,6 @@ export interface VideoExtractionServiceDeps {
   store: Pick<WorkspaceStore, 'get'>;
   mediaDir: string;
   getSeam?: (name: string) => unknown;
-  getTool?: (name: string) => unknown;
   fetcher?: typeof fetch;
   /** Optional Node http(s).request implementation for pinned socket testing. */
   requestImpl?: PinnedVideoRequestFn;
@@ -548,6 +547,19 @@ function unwrapSocialLayers(data: unknown): Array<Record<string, unknown>> {
   return layers;
 }
 
+// Hub 已校验外层响应。data 和消息正文仍可能包含业务错误，不能把残留素材当成成功结果。
+function hasSocialFailure(layer: Record<string, unknown>): boolean {
+  const { error, ok, success } = layer;
+  if (ok === false || success === false) return true;
+  if (error && (typeof error !== 'object' || Object.keys(error).length > 0)) return true;
+  return [layer.code, layer.status, layer.status_code].some((value) => {
+    if (typeof value !== 'number' && typeof value !== 'string') return false;
+    const numeric = Number(value);
+    return numeric < 0 || numeric >= 400
+      || /^(?:error|failed|failure|denied|forbidden|unauthorized|capability-disabled|needs-omnimux|quota-exceeded|omnimux-unconfigured)$/i.test(String(value).trim());
+  });
+}
+
 function extractImageUrlsFromLayers(
   layers: Array<Record<string, unknown>>,
   maxImages: number,
@@ -782,6 +794,20 @@ function extractVideoMetaFromLayers(layers: Array<Record<string, unknown>>): {
   return { videoUrl, title, coverUrl, duration };
 }
 
+// Node fetch 的网络故障由 TypeError.cause 携带。普通异常（包括取消）不能授权转发。
+const RETRYABLE_TRANSPORT_CODES = new Set([
+  'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH',
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_SOCKET',
+]);
+
+function noMediaFound() {
+  return new VideoExtractionError(
+    'no-video-found',
+    '未能从此链接提取到有效素材，请检查该社媒链接是否有效且公开可见',
+    422,
+  );
+}
+
 /**
  * 创建社媒素材提取服务，支持视频与轮播图文/独立音频分离提取。
  */
@@ -802,11 +828,14 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
 
     const targetUrl = input.url.trim();
     const parsedTarget = await assertSafeRemoteVideoUrl(targetUrl, { skipDns: true });
-    const detected = extractSocialVideoUrl(targetUrl);
+    // 先按路径判定媒体直链。来源和签名等查询参数仅用于下载，不参与帖子识别。
+    const directVideo = /\.(mp4|webm|mov|m4v)$/i.test(parsedTarget.pathname);
+    const detected = directVideo ? null : extractSocialVideoUrl(targetUrl);
     const platform = detected?.platform || 'tiktok';
     const isTikTokPhotoUrl = isTikTokHostname(parsedTarget.hostname) && /\/photo\/\d+/i.test(parsedTarget.pathname);
 
-    let extractedVideoUrl = '';
+    let extractedVideoUrl = directVideo ? targetUrl : '';
+    let useTikTokFallback = false;
     let extractedImageUrls: string[] = [];
     let extractedAudioUrl = '';
     let audioTitle: string | undefined;
@@ -815,62 +844,90 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
     let coverUrl: string | undefined;
     let duration: number | undefined;
 
-    // 2. 适配执行中枢能力：优先消费官方 omnimux_social_data 工具或 socialData 接缝
-    const socialTool = (deps.getTool?.('omnimux_social_data') ?? deps.getSeam?.('socialData')) as {
-      execute?: (args: Record<string, unknown>) => Promise<any>;
+    // 2. 社媒服务与工具共享 Hub 的能力门禁，媒体直链不需要解析。
+    const socialData = (directVideo ? undefined : deps.getSeam?.('socialData')) as {
+      fetch?: (args: { platform: string; capability: string; url: string }) => Promise<{ data?: unknown }>;
     } | undefined;
 
-    if (socialTool && typeof socialTool.execute === 'function') {
+    if (!directVideo && (detected || isTikTokHostname(parsedTarget.hostname)) && typeof socialData?.fetch !== 'function') {
+      throw new VideoExtractionError('needs-provider', '社媒服务未加载，请检查 OmniMux 插件是否启用', 503);
+    }
+    if (typeof socialData?.fetch === 'function') {
+      let data: unknown;
       try {
         const capability = platform === 'x' ? 'tweet' : platform === 'instagram' ? 'post' : 'video';
-        const res = await socialTool.execute({
+        const res = await socialData.fetch({
           platform,
           capability,
           url: targetUrl,
         });
-
-        const data = res?.data;
-        if (data && typeof data === 'object') {
-          const layers = unwrapSocialLayers(data);
-          const imageRes = extractImageUrlsFromLayers(layers, maxCarouselImages);
-          const videoMeta = extractVideoMetaFromLayers(layers);
-          const suppressVideoForCarousel =
-            imageRes.hasImagePostInfo
-            || (imageRes.urls.length > 0 && (
-              isTikTokHostname(parsedTarget.hostname)
-              || isTikTokPhotoUrl
-              || !videoMeta.videoUrl
-              || isAudioLikeUrl(videoMeta.videoUrl)
-              || videoMeta.duration === 0
-            ));
-
-          title = videoMeta.title;
-          coverUrl = videoMeta.coverUrl;
-          duration = videoMeta.duration;
-
-          if (suppressVideoForCarousel) {
-            extractedImageUrls = imageRes.urls;
-            const audioMeta = extractAudioMetaFromLayers(layers, true);
-            extractedAudioUrl = audioMeta.audioUrl;
-            audioTitle = audioMeta.audioTitle;
-            audioDuration = audioMeta.audioDuration;
-          } else if (videoMeta.videoUrl) {
-            extractedVideoUrl = videoMeta.videoUrl;
-          } else if (imageRes.urls.length > 0) {
-            extractedImageUrls = imageRes.urls;
-            const audioMeta = extractAudioMetaFromLayers(layers, true);
-            extractedAudioUrl = audioMeta.audioUrl;
-            audioTitle = audioMeta.audioTitle;
-            audioDuration = audioMeta.audioDuration;
+        data = res?.data;
+      } catch (error) {
+        // 仅临时解析失败允许走已有的 TikTok 备用路径，不能绕过明确拒绝。
+        const { code, status, retryable } = asObject(error);
+        if (code === 'capability-disabled' || code === 'needs-omnimux'
+          || code === 'omnimux-unconfigured' || code === 'quota-exceeded') throw error;
+        // 业务拒绝会被 Hub 归为通用请求失败，HTTP 状态不能证明可以转发。
+        // 短链不含作品 ID，Hub 校验能力后会在本地转换阶段报错，尚未发起请求。
+        const invalidLink = code === 'omnimux-invalid-request' && status === undefined;
+        const shortLink = invalidLink && isTikTokHostname(parsedTarget.hostname)
+          && (['vt.tiktok.com', 'vm.tiktok.com'].includes(parsedTarget.hostname)
+            || parsedTarget.pathname.startsWith('/t/'));
+        if (invalidLink && !shortLink) throw noMediaFound();
+        const channelUnavailable = code === 'CHANNEL_UNAVAILABLE' && retryable === true;
+        const causeCode = error instanceof TypeError ? asObject(error.cause).code : undefined;
+        const transportFailure = code === undefined && status === undefined
+          && typeof causeCode === 'string' && RETRYABLE_TRANSPORT_CODES.has(causeCode);
+        useTikTokFallback = isTikTokHostname(parsedTarget.hostname) && (shortLink || channelUnavailable || transportFailure);
+        if (!useTikTokFallback) {
+          if (!channelUnavailable && (status === 401 || status === 402 || status === 403)) {
+            throw new VideoExtractionError('extract-failed', '社媒服务拒绝了请求，请检查账号权限或额度', status);
           }
+          throw new VideoExtractionError('extract-failed', '社媒视频提取失败，请稍后重试', 502);
         }
-      } catch {
-        // 工具调用抛错时（如限流或解析失败），继续尝试备用直连提取
+      }
+
+      if (data && typeof data === 'object') {
+        const layers = unwrapSocialLayers(data);
+        if (layers.some(hasSocialFailure)) {
+          throw new VideoExtractionError('extract-failed', '社媒视频提取失败，请稍后重试', 502);
+        }
+        const imageRes = extractImageUrlsFromLayers(layers, maxCarouselImages);
+        const videoMeta = extractVideoMetaFromLayers(layers);
+        const suppressVideoForCarousel =
+          imageRes.hasImagePostInfo
+          || (imageRes.urls.length > 0 && (
+            isTikTokHostname(parsedTarget.hostname)
+            || isTikTokPhotoUrl
+            || !videoMeta.videoUrl
+            || isAudioLikeUrl(videoMeta.videoUrl)
+            || videoMeta.duration === 0
+          ));
+
+        title = videoMeta.title;
+        coverUrl = videoMeta.coverUrl;
+        duration = videoMeta.duration;
+
+        if (suppressVideoForCarousel) {
+          extractedImageUrls = imageRes.urls;
+          const audioMeta = extractAudioMetaFromLayers(layers, true);
+          extractedAudioUrl = audioMeta.audioUrl;
+          audioTitle = audioMeta.audioTitle;
+          audioDuration = audioMeta.audioDuration;
+        } else if (videoMeta.videoUrl) {
+          extractedVideoUrl = videoMeta.videoUrl;
+        } else if (imageRes.urls.length > 0) {
+          extractedImageUrls = imageRes.urls;
+          const audioMeta = extractAudioMetaFromLayers(layers, true);
+          extractedAudioUrl = audioMeta.audioUrl;
+          audioTitle = audioMeta.audioTitle;
+          audioDuration = audioMeta.audioDuration;
+        }
       }
     }
 
-    // 3. 弹性备用降级：仅针对真实 TikTok 域名的公开解析网关兜底
-    if (!extractedVideoUrl && extractedImageUrls.length === 0 && isTikTokHostname(parsedTarget.hostname)) {
+    // 3. 仅在上面的明确失败分支启用备用解析。空响应或纯文本也可能表示拒绝。
+    if (useTikTokFallback) {
       try {
         const { response: fallbackResp } = await fetchWithSafeRedirects(
           `https://www.tikwm.com/api/?url=${encodeURIComponent(targetUrl)}`,
@@ -888,9 +945,9 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
         );
         if (fallbackResp.ok) {
           const rawText = await readBoundedText(fallbackResp, MAX_FALLBACK_JSON_BYTES);
-          const json = JSON.parse(rawText) as any;
-          if (json && json.data) {
-            const d = asObject(json.data);
+          const json = asObject(JSON.parse(rawText));
+          const d = asObject(json.data);
+          if (json.data && !hasSocialFailure(json) && !hasSocialFailure(d)) {
             const tikwmLayers = [d];
             const imageRes = extractImageUrlsFromLayers(tikwmLayers, maxCarouselImages);
             const fallbackTitle = asNonEmptyText(d.title) || undefined;
@@ -919,12 +976,7 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
       }
     }
 
-    // 4. 若传入链接本身即为直链视频（如 .mp4 / .webm）
-    if (!extractedVideoUrl && extractedImageUrls.length === 0 && /\.(mp4|webm|mov|m4v)(\?.*)?$/i.test(targetUrl)) {
-      extractedVideoUrl = targetUrl;
-    }
-
-    // 5. 若为图文轮播，分别下载图片与独立背景音频
+    // 4. 若为图文轮播，分别下载图片与独立背景音频
     if (extractedImageUrls.length > 0) {
       const imagesDir = join(deps.mediaDir, 'images');
       const settledImages = await mapWithConcurrency(
@@ -991,16 +1043,10 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
       };
     }
 
-    // 6. 无法提取出任何有效视频或图文素材时阻断
-    if (!extractedVideoUrl) {
-      throw new VideoExtractionError(
-        'no-video-found',
-        '未能从此链接提取到有效素材，请检查该社媒链接是否有效且公开可见',
-        422,
-      );
-    }
+    // 5. 无法提取出任何有效视频或图文素材时阻断
+    if (!extractedVideoUrl) throw noMediaFound();
 
-    // 7. 下载视频至工作区媒体目录（全链路 SSRF、重定向与体积校验）
+    // 6. 下载视频至工作区媒体目录（全链路 SSRF、重定向与体积校验）
     const videosDir = join(deps.mediaDir, 'videos');
     const savedFilename = await downloadVideoToDisk(extractedVideoUrl, videosDir, {
       fetcher,
@@ -1021,7 +1067,7 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
       title: title || (detected?.platformName ? `${detected.platformName} 视频` : '提取素材'),
       duration,
       coverUrl: safeCoverUrl,
-      platform,
+      platform: directVideo ? undefined : platform,
     };
   };
 }

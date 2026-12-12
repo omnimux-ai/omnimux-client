@@ -8,14 +8,13 @@
  */
 
 import type { ExtractVideoResult } from '../videoExtraction/schema.ts';
-import { extractSocialVideoUrl } from '../../canvas/editor/utils/socialMediaVideoUrl.ts';
+import { extractSocialVideoUrl } from '../../shared/socialMediaVideoUrl.ts';
 import type { NodeExecutor, NodeOutput } from '../executors/registry';
 import type { WorkspaceStore } from '../workspace/WorkspaceStore';
 
 export interface VideoExtractionExecutorDeps {
   store: Pick<WorkspaceStore, 'get'>;
   getSeam?: (name: string) => unknown;
-  getTool?: (name: string) => unknown;
   fetcher?: typeof fetch;
   /** Test/embedding injection; production lazily loads the video extraction service. */
   extractVideo?: (workspaceId: string, input: { url: string; nodeId: string }) => Promise<ExtractVideoResult>;
@@ -62,7 +61,6 @@ export function createVideoExtractionExecutor(deps: VideoExtractionExecutorDeps)
         store: deps.store,
         mediaDir: ctx.mediaDir,
         getSeam: deps.getSeam,
-        getTool: deps.getTool,
         fetcher: deps.fetcher,
       });
       const result = await extractVideo(workspaceId, { url: detected.url, nodeId: node.id });

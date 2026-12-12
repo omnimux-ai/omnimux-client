@@ -2,6 +2,7 @@
  *  the project library tab, and the
  *  project-session canvas tab on dsh-better-sidebar. */
 import { createElement } from 'react'
+import '../shared/validation/installLineConstraintResolver.ts'
 import { NS, en, zh } from './locales.js'
 import { mountSidebarEntry } from './sidebar-entry.js'
 import { ProjectLibraryPage, WORKFLOW_LIBRARY_TAB_ID } from './projects/ProjectLibraryPage.jsx'
@@ -14,12 +15,11 @@ import { createWorkspaceContextStore } from './projects/workspace-context.js'
 import { createCanvasPresence } from './projects/canvas-presence.js'
 
 export const name = 'omnimux-workflow'
-export const inject = ['slots', 'locale', 'sessions', 'workspaces', 'layout']
+export const inject = ['locale', 'sessions', 'workspaces', 'layout']
 
 /**
  * @param {{
  *   locale: { register: Function, bind: Function },
- *   slots: { inject: Function, register: Function },
  *   sessions: { create: Function, open: Function, list: { getSnapshot: Function } },
  *   workspaces?: { list: { getSnapshot: Function } },
  *   layout: { openDetails: Function, closeDetails: Function },

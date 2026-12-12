@@ -27,16 +27,20 @@ function formatRawFloat(value) {
   return String(Number(n.toFixed(6)))
 }
 
-const DEFAULT_POST_COLUMNS = [
-  ['title', 'Title', (r) => r.title || r.itemId || ''],
-  ['platformLabel', 'Platform', (r) => r.platformLabel || r.platform || ''],
-  ['handle', 'Account', (r) => r.handle || ''],
+const METRIC_COLUMNS = [
   ['views', 'Views', (r) => formatRawInt(r.views)],
   ['likes', 'Likes', (r) => formatRawInt(r.likes)],
   ['comments', 'Comments', (r) => formatRawInt(r.comments)],
   ['shares', 'Shares', (r) => formatRawInt(r.shares)],
   ['collects', 'Collects', (r) => formatRawInt(r.collects)],
   ['er', 'ER', (r) => formatRawFloat(r.er)],
+]
+
+const DEFAULT_POST_COLUMNS = [
+  ['title', 'Title', (r) => r.title || r.itemId || ''],
+  ['platformLabel', 'Platform', (r) => r.platformLabel || r.platform || ''],
+  ['handle', 'Account', (r) => r.handle || ''],
+  ...METRIC_COLUMNS,
   ['publishedAt', 'Published', (r) => {
     const val = formatDateTime(r.publishedAt || r.publishedAtMs)
     return val === '—' ? '' : val
@@ -48,12 +52,7 @@ const PLATFORM_BREAKDOWN_COLUMNS = [
   ['accountsCount', 'Accounts', (r) => formatRawInt(r.accountsCount ?? 0)],
   ['followersCount', 'Followers', (r) => formatRawInt(r.followersCount)],
   ['postsCount', 'Posts', (r) => formatRawInt(r.postsCount ?? 0)],
-  ['views', 'Views', (r) => formatRawInt(r.views)],
-  ['likes', 'Likes', (r) => formatRawInt(r.likes)],
-  ['comments', 'Comments', (r) => formatRawInt(r.comments)],
-  ['shares', 'Shares', (r) => formatRawInt(r.shares)],
-  ['collects', 'Collects', (r) => formatRawInt(r.collects)],
-  ['er', 'ER', (r) => formatRawFloat(r.er)],
+  ...METRIC_COLUMNS,
 ]
 
 function buildTableCsv(rows = [], columns = DEFAULT_POST_COLUMNS) {

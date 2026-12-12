@@ -1,28 +1,5 @@
-/**
- * fetch wrapper over the plugin's local HTTP routes. Every call resolves to
- * `{ ok, status, body }`; the UI only renders `body.error` / `body.message`.
- */
-
-/**
- * @param {string} path
- * @param {{ method?: string, body?: unknown, signal?: AbortSignal }} [opts]
- * @returns {Promise<{ ok: boolean, status: number, body: any }>}
- */
-export async function workflowRequest(path, opts = {}) {
-  const response = await fetch(path, {
-    method: opts.method ?? 'GET',
-    headers: opts.body === undefined ? undefined : { 'Content-Type': 'application/json' },
-    body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
-    ...(opts.signal ? { signal: opts.signal } : {}),
-  })
-  let json = {}
-  try {
-    json = await response.json()
-  } catch {
-    json = { error: `HTTP ${String(response.status)}` }
-  }
-  return { ok: response.ok, status: response.status, body: json }
-}
+import { request as workflowRequest } from '../shared/httpRequest.ts'
+export { workflowRequest }
 
 /**
  * Build manifest (canvas.js content hash) for cache-busting the island.
@@ -214,7 +191,7 @@ export function uploadProjectFiles(projectId, paths = [], subpath = '') {
   })
 }
 
-export { pickLocalDirectory as pickProjectDirectory } from '../canvas/bridge/apiClient.ts'
+export { pickLocalDirectory as pickProjectDirectory } from '../shared/projectFilePicker.ts'
 
 /**
  * 弹窗内列出本机一层文件夹。path 为空则落到桌面或用户主目录。

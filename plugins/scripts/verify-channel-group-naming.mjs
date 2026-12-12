@@ -37,7 +37,7 @@ const REPO_ROOT = resolve(HERE, '..')
 export const CONTRACT_PATH = 'docs/contracts/channel-group-naming.md'
 export const HUB_PATH = 'plugins/omnimux/src/catalog/serving/channel-groups.js'
 export const CANVAS_CHANNEL_MODULE =
-  'plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/ConfigPanel/channelGroups.ts'
+  'plugins/omnimux-workflow/src/shared/validation/channelGroups.ts'
 
 /** 白名单档位词（新增档位必须先进契约文件）。 */
 export const ALLOWED_LABELS = Object.freeze([

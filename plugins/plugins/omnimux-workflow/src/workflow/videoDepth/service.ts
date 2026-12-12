@@ -10,7 +10,6 @@ export interface VideoDepthServiceDeps {
   store: WorkspaceStore;
   mediaDir?: string;
   getSeam?: (name: string) => unknown;
-  getTool?: (name: string) => unknown;
   /** 源视频解析（与视频拆解/提取音频共用同一套实现，由路由层注入）。 */
   resolveVideoPath: (workspaceId: string, videoPath: string) => string;
 }
@@ -111,8 +110,8 @@ export function createVideoDepthService(deps: VideoDepthServiceDeps) {
     const filename = `depth_${Date.now()}_${randomUUID().slice(0, 8)}.mp4`;
     const destDepthPath = join(depthDir, filename);
 
-    // 4. 获取视频处理执行器（seam 优先，工具兜底）
-    const videoProcess = (deps.getSeam?.('videoProcess') ?? deps.getTool?.('video_process')) as
+    // 4. 获取视频处理服务
+    const videoProcess = deps.getSeam?.('videoProcess') as
       | { execute?: (args: Record<string, unknown>) => Promise<unknown> }
       | undefined;
 

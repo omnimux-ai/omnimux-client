@@ -4,21 +4,10 @@
  * proven omnimux-assets plugin pattern (ctx.tools.register + JSON-Schema
  * params + {error, message} error envelopes).
  *
- * Read/run tools, all host-side against the already assembled store /
- * executionManager (no extra HTTP calls, no hub imports):
- *   - workflow_list:     workspaces (+ optional recent executions overview)
- *   - workflow_run:      create an execution (full/subset); optional wait to
- *                        a terminal state with a bounded timeout
- *   - workflow_snapshot: workspace summary or the full node/edge structure
- *
- * PR2 structural write tools (same patterns, all mutations through the
- * shared graph core + GraphMutator optimistic-lock replay):
- *   - workflow_create:        new empty workspace
- *   - workflow_node_add:      add a material node (type/tool/position/prompt)
- *   - workflow_node_update:   patch a node or swap ordered image references
- *   - workflow_node_remove:   remove nodes (cascading edges)
- *   - workflow_connect:       add a validated edge
- *   - workflow_disconnect:    remove edges by id or by endpoint pair
+ * Tools use the same Host stores and execution manager as the HTTP routes.
+ * Graph mutations share the GraphMutator validation and optimistic locking.
+ * The registration list below includes workspace, execution, graph, table,
+ * and director tools.
  *
  * Expected failures are RETURNED as { error, message } objects (never thrown)
  * so the wire shape is deterministic regardless of how the host surfaces
@@ -78,9 +67,9 @@ Control: workflow_execution_control pauses / resumes / cancels a live execution 
 When the user mentions a canvas, a workflow, nodes, or asks to run/analyze/modify their graph, use these tools instead of guessing. Executions stream live progress on the canvas (SSE, pause/resume/cancel available there). Generation goes through the OmniMux hub seams when available (mock gateway offline) — never invent results: report what the tools return, including per-node errors like [omnimux:<code>].`;
 
 /**
- * Register the three workflow tools and the workflow:ops systemPrompt
- * section on the provided seats. Returns a disposer that undoes whatever
- * the seats allowed to be undone.
+ * Register the canvas tools and workflow:ops system prompt. The Host always
+ * supplies directorHost. Standalone callers may omit it to exclude the
+ * director tool. Returns a disposer for the registered seats.
  */
 export function registerWorkflowAgentSeats(
   ctx: AgentSeatContext,
