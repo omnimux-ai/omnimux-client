@@ -420,6 +420,8 @@ export function GroupChatView({
   const [noticeExpanded, setNoticeExpanded] = useState(false)
   const [ensuredSession, setEnsuredSession] = useState(null)
   const [roomSessionLease, setRoomSessionLease] = useState(null)
+  const [connectionFailed, setConnectionFailed] = useState(false)
+  const [connectionAttempt, setConnectionAttempt] = useState(0)
 
   const scrollRef = useRef(null)
   const conversationHostRef = useRef(null)
@@ -527,29 +529,76 @@ export function GroupChatView({
   }, [useNativeHost, room?.id, room?.sessionId, ensuredSession?.roomId, ensuredSession?.sessionId, readOnly, botsClient])
 
   useEffect(() => {
+    setConnectionFailed(false)
     if (!useNativeHost || !relaySessionId) {
       setRoomSessionLease(null)
       return undefined
     }
     const ac = new AbortController()
+    let ref = null
     let lease
-    try {
-      const ref = sessions.retain(relaySessionId, {
-        source: 'omnimuxBotsRoom',
-        facets: { conversation: true },
-        signal: ac.signal,
-      })
-      lease = { ref, sessionId: relaySessionId, sessions, signal: ac.signal }
-      setRoomSessionLease(lease)
-    } catch {
-      setRoomSessionLease(null)
+    let unsubscribe
+    let stopWatchingSession
+    const acquire = () => {
+      try {
+        ref = sessions.retain(relaySessionId, {
+          source: 'omnimuxBotsRoom',
+          facets: { conversation: true },
+          signal: ac.signal,
+        })
+        lease = { ref, sessionId: relaySessionId, sessions, signal: ac.signal }
+        // A remote history failure can resolve ready with openState=error.
+        // The room replaces ChatView, so it must also surface later stream errors.
+        void ref.ready.then(({ session }) => {
+          if (ac.signal.aborted) return
+          const update = () => {
+            if (ac.signal.aborted) return
+            const { openState } = session.getSnapshot()
+            setRoomSessionLease(openState === 'open' ? lease : null)
+            setConnectionFailed(openState === 'error')
+          }
+          stopWatchingSession = session.subscribe(update)
+          update()
+        }, () => {
+          if (!ac.signal.aborted) setConnectionFailed(true)
+        })
+      } catch {
+        setConnectionFailed(true)
+      }
+    }
+
+    // A retained session can already be open before it is listed. Try it first.
+    // After a cold start the room ledger can arrive before the Host catalog.
+    acquire()
+    const list = sessions.list
+    if (!ref && list && !Object.hasOwn(list.getSnapshot().byId, relaySessionId)) {
+      setConnectionFailed(false)
+      const checkCatalog = () => {
+        if (ac.signal.aborted || ref || !Object.hasOwn(list.getSnapshot().byId, relaySessionId)) return
+        // retain() publishes retention counts synchronously on this same list.
+        unsubscribe?.()
+        unsubscribe = undefined
+        acquire()
+      }
+      unsubscribe = list.subscribe(checkCatalog)
+      // A failed first list request can leave the public phase pending. Share
+      // the Host's in-flight request and keep listening even if retry is shown.
+      const settled = () => {
+        if (ac.signal.aborted || !unsubscribe || ref) return
+        checkCatalog()
+        if (!ref) setConnectionFailed(true)
+      }
+      if (typeof sessions.refresh === 'function') void sessions.refresh().then(settled, settled)
+      else settled()
     }
     return () => {
+      unsubscribe?.()
+      stopWatchingSession?.()
       ac.abort()
       try { lease?.ref?.release?.() } catch {}
       setRoomSessionLease(prev => (prev === lease ? null : prev))
     }
-  }, [useNativeHost, sessions, relaySessionId])
+  }, [useNativeHost, sessions, relaySessionId, connectionAttempt])
 
   useEffect(() => {
     const sid = useNativeHost && relaySessionId ? relaySessionId : undefined
@@ -982,7 +1031,7 @@ export function GroupChatView({
           </ol>}
         </>
 
-        if (useNativeHost && roomSessionRef) {
+        if (useNativeHost && roomSessionRef && roomSessionRef.sessionId === relaySessionId) {
           return (
             <div ref={conversationHostRef} className="omx-room-conversation">
               <RoomTranscriptContext.Provider value={{ scrollContent, isEmpty: isRoomEmpty }}>
@@ -1000,7 +1049,14 @@ export function GroupChatView({
               {scrollContent}
             </div>
             <div className="omx-room-composer-connecting" role="status">
-              <span className="omx-bot-caption">{readOnly ? t('readOnlyWindowHint') : t('roomComposerUnavailable')}</span>
+              <span className="omx-bot-caption">
+                {readOnly ? t('readOnlyWindowHint') : connectionFailed ? t('roomComposerFailed') : t('roomComposerUnavailable')}
+              </span>
+              {!readOnly && connectionFailed && (
+                <Button size="sm" variant="ghost" onClick={() => setConnectionAttempt(value => value + 1)}>
+                  {t('retry')}
+                </Button>
+              )}
             </div>
           </>
         }

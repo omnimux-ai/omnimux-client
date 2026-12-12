@@ -1,6 +1,6 @@
 /**
  * DP-007 contract regression test: verify that the patched
- * @deepseek-ai/dsh-client-ui-layout@0.2.3-alpha.2 runtime bundle exposes
+ * @deepseek-ai/dsh-client-ui-layout runtime bundle exposes
  * ctx.layout.getSnapshot() (including rightbarAuthored to distinguish the 45%
  * openRightbar seed from explicit setRightbar writes) and ctx.layout.setRightbar(px).
  */
@@ -25,7 +25,10 @@ interface LoadedClientModule {
   ) => { sidebar: number; center: number; rightbar: number }
 }
 
-function loadPatchedUiLayoutClient(viewportWidth = 1728): LoadedClientModule {
+function loadPatchedUiLayoutClient(
+  viewportWidth = 1728,
+  widths = clientStore.createSnapshotStore<unknown>(null),
+): LoadedClientModule {
   const clientEntry = requireFromHere.resolve('@deepseek-ai/dsh-client-ui-layout/client')
   const source = readFileSync(clientEntry, 'utf8')
 
@@ -88,7 +91,13 @@ function loadPatchedUiLayoutClient(viewportWidth = 1728): LoadedClientModule {
   const factory = loadedFactory as ((req: (id: string) => unknown) => LoadedClientModule) | null
   if (!factory) throw new Error('DP-007 test: failed to capture __ModuleLoader__ factory')
   return factory((id: string) => {
-    if (id === '@deepseek-ai/dsh-client-store') return clientStore
+    if (id === '@deepseek-ai/dsh-client-store') {
+      return {
+        ...clientStore,
+        createSnapshotStore: (initial: unknown, options?: { persist?: { name: string } }) =>
+          options?.persist?.name === 'dsh.layout.widths' ? widths : clientStore.createSnapshotStore(initial),
+      }
+    }
     if (id === 'react') {
       return {
         useRef: () => ({ current: null }),
@@ -106,8 +115,9 @@ function loadPatchedUiLayoutClient(viewportWidth = 1728): LoadedClientModule {
   })
 }
 
-function mountLayoutService(viewportWidth = 1728): { layout: ILayout; disposeAll: () => void } {
-  const mod = loadPatchedUiLayoutClient(viewportWidth)
+function mountLayoutService(viewportWidth = 1728, savedWidths: unknown = null) {
+  const widths = clientStore.createSnapshotStore(savedWidths)
+  const mod = loadPatchedUiLayoutClient(viewportWidth, widths)
   let providedLayout: ILayout | null = null
   const disposers: Array<() => void> = []
 
@@ -149,14 +159,15 @@ function mountLayoutService(viewportWidth = 1728): { layout: ILayout; disposeAll
   mod.apply(fakeCtx)
   if (!providedLayout) throw new Error('DP-007 test: ctx.reflect.provide("layout") was not called')
   return {
-    layout: providedLayout,
+    layout: providedLayout as ILayout,
+    widths,
     disposeAll: () => {
       for (const dispose of disposers) dispose()
     },
   }
 }
 
-describe('DP-007: dsh-client-ui-layout@0.2.3-alpha.2 LayoutController contract', () => {
+describe('DP-007: dsh-client-ui-layout LayoutController contract', () => {
   it('exposes getSnapshot() and distinguishes openRightbar 45% seed from explicit setRightbar writes', () => {
     const { layout, disposeAll } = mountLayoutService(1728)
     try {
@@ -188,6 +199,29 @@ describe('DP-007: dsh-client-ui-layout@0.2.3-alpha.2 LayoutController contract',
       expect(afterSet.rightbarInstant).toBe(false)
     } finally {
       disposeAll()
+    }
+  })
+
+  it('persists a user write equal to the first-open width and marks it authored after reload', () => {
+    const first = mountLayoutService(1728)
+    try {
+      first.layout.openRightbar(true, false)
+      const width = Math.round(1728 * 0.45)
+      expect(first.layout.getSnapshot()?.rightbar).toBe(width)
+      expect(first.widths.getSnapshot()).toBeNull()
+
+      first.layout.setRightbar(width)
+      expect(first.widths.getSnapshot()).toEqual({ sidebar: 280, rightbar: width })
+
+      const reopened = mountLayoutService(1280, first.widths.getSnapshot())
+      try {
+        reopened.layout.openRightbar(true, false)
+        expect(reopened.layout.getSnapshot()).toMatchObject({ rightbar: width, rightbarAuthored: true })
+      } finally {
+        reopened.disposeAll()
+      }
+    } finally {
+      first.disposeAll()
     }
   })
 

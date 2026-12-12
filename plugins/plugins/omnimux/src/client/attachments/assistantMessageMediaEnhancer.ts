@@ -397,6 +397,15 @@ function createCanvasBtn(doc: Document, label = "画布"): HTMLButtonElement {
   return canvasBtn;
 }
 
+function createVideoThumbnail(doc: Document, url: string): HTMLVideoElement {
+  const video = doc.createElement('video');
+  video.src = url ? `${url}#t=0.001` : '';
+  video.preload = 'metadata';
+  video.muted = true;
+  video.playsInline = true;
+  return video;
+}
+
 export function createMediaTailElement(
   items: readonly DetectedMedia[],
   doc: Document = document,
@@ -456,11 +465,19 @@ export function createMediaTailElement(
     card.setAttribute('role', 'button');
     card.setAttribute('tabindex', '0');
 
-    const img = doc.createElement('img');
-    img.src = item.url;
-    img.alt = item.title || '生成预览';
-    img.className = 'omx-chat-media-tail__img';
-    card.appendChild(img);
+    if (item.type === 'video') {
+      const video = createVideoThumbnail(doc, item.url);
+      video.className = 'omx-chat-media-tail__video';
+      video.setAttribute('aria-hidden', 'true');
+      card.setAttribute('aria-label', item.title || item.filename || '生成视频');
+      card.appendChild(video);
+    } else {
+      const img = doc.createElement('img');
+      img.src = item.url;
+      img.alt = item.title || '生成预览';
+      img.className = 'omx-chat-media-tail__img';
+      card.appendChild(img);
+    }
 
     // Pill canvas button in top-right corner (reveals on hover, matching Image 2)
     const canvasBtn = createCanvasBtn(doc);
@@ -634,11 +651,7 @@ export function createMediaTailElement(
       };
 
       if (item.type === 'video') {
-        const vid = doc.createElement('video');
-        vid.src = item.url ? `${item.url}#t=0.001` : '';
-        vid.preload = 'metadata';
-        vid.muted = true;
-        vid.setAttribute('playsinline', '');
+        const vid = createVideoThumbnail(doc, item.url);
 
         vid.addEventListener('loadedmetadata', () => {
           applyThumbRatio(vid.videoWidth, vid.videoHeight);

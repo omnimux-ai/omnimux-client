@@ -783,7 +783,7 @@ test('TrendingReplicateSection：加载态呈现现代极简骨架屏与微光�
     assert.ok(realGrid.classList.contains('omnimux-trending-grid-enter'), '真实网格必须携带淡入平滑过渡动画类')
     assert.equal(host.querySelectorAll('.omnimux-trending-card').length, 3, '真实卡片数正确渲染')
   } finally {
-    root.unmount()
+    await act(async () => root.unmount())
     stub.restore()
     env.restore()
     clearTrendingCache()

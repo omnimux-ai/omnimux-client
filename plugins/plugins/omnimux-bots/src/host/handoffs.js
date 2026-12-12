@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, wri
 import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { registerBotTool } from './tool-admission.js'
 import { CoordinationError } from '../vendor/coordination-db.js'
 import { truncateUtf8Bytes, utf8Bytes } from '../vendor/handoff-budget.js'
 import { foregroundAddress, ownChatSessions, returnAddress, roomMemberAddress, taskAddress } from '../vendor/threads.js'
@@ -1532,7 +1533,7 @@ export function createHandoffsService(ctx, {
 
   const definitions = toolEntries.map(e => e.def)
   const disposers = typeof ctx.tools?.register === 'function'
-    ? toolEntries.map(e => ctx.tools.register(e.def, { when: e.when }))
+    ? toolEntries.map(e => registerBotTool(ctx.tools, e.def, e.when))
     : []
 
   function close() {

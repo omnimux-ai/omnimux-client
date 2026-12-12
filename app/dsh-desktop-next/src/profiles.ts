@@ -56,6 +56,7 @@ export const OMNIMUX_WITHHELD_BUNDLES: readonly string[] = [
 
 export const WEB_BUNDLES = [...new Set([...PROFILE_TEMPLATES.web!.bundles, ...OMNIMUX_PRODUCT_BUNDLES])]
 const NEXT_BUNDLE_PATCH = fileURLToPath(new URL('../cordis.patch.yml', import.meta.url))
+const OFFICIAL_CUA_BUNDLE = '@deepseek-ai/dsh-cua-bundle'
 /** How long removing on-demand bundles of another DSH release may hold up a Host start; pnpm runs offline. */
 const ON_DEMAND_REMOVAL_TIMEOUT_MS = 30_000
 export const AA_PACKAGE = '@agents-anywhere/dsh-bridge-next'
@@ -659,10 +660,18 @@ export function loadNextProfile(
   if (linkTarget !== undefined && !lstatSync(link, { throwIfNoEntry: false })) symlinkSync(linkTarget, link, 'junction')
   const profile = loadProfileDirectory('dsh-desktop-next', projectDir, installAnchor)
   applyProfileLocalBundleOverrides(profile, projectDir, installAnchor, releaseChannel)
-  profile.layers.push({ packageName: 'dsh-desktop-next', packageDir: target,
-    patchPaths: [NEXT_BUNDLE_PATCH], patches: loadOverlayPatches('dsh-desktop-next', NEXT_BUNDLE_PATCH) })
+  appendNextBundleLayer(profile, target)
   syncAgentsAnywhereOverlay(profile, home, installAnchor)
   return profile
+}
+
+function appendNextBundleLayer(profile: Profile, packageDir: string): void {
+  const patches = loadOverlayPatches('dsh-desktop-next', NEXT_BUNDLE_PATCH)
+  if (profile.layers.some(layer => layer.packageName === OFFICIAL_CUA_BUNDLE)) {
+    // App Cast registers a preview preference when mounted. OmniMux has no Desktop GPU frame receiver.
+    patches.push({ id: 'app-cast', name: '@deepseek-ai/dsh-app-cast', disabled: true })
+  }
+  profile.layers.push({ packageName: 'dsh-desktop-next', packageDir, patchPaths: [NEXT_BUNDLE_PATCH], patches })
 }
 
 function syncAgentsAnywhereOverlay(profile: Profile, home: string, installAnchor: string): void {
@@ -709,8 +718,7 @@ export function readNextProfilePatches(
 ) {
   const profile = loadProfileDirectory('dsh-desktop-next', projectDir, NEXT_PACKAGE, { userLayer: false })
   applyProfileLocalBundleOverrides(profile, projectDir, NEXT_PACKAGE, releaseChannel)
-  profile.layers.push({ packageName: 'dsh-desktop-next', packageDir: dirname(NEXT_PACKAGE),
-    patchPaths: [NEXT_BUNDLE_PATCH], patches: loadOverlayPatches('dsh-desktop-next', NEXT_BUNDLE_PATCH) })
+  appendNextBundleLayer(profile, dirname(NEXT_PACKAGE))
   profile.patches = profilePatches === undefined
     ? existsSync(profile.patchPath) ? loadOverlayPatches('dsh-desktop-next', profile.patchPath) : []
     : [...profilePatches]

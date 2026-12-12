@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -308,6 +309,7 @@ describe('AgentPanel onboarding footer CTA Chrome E2E', () => {
       const entryFile = join(dir, 'entry.jsx')
       await writeFile(entryFile, harnessEntrySource(), 'utf8')
       const bundle = await esbuild.build({
+        plugins: [dshPrimitivesForTest()],
         absWorkingDir: dir,
         entryPoints: [entryFile],
         outdir: dir,

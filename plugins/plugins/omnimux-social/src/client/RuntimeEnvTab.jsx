@@ -139,6 +139,10 @@ export function RuntimeEnvTab({
         ? coreInst?.progress?.percent
         : null
   const sidecarStopped = Boolean(overview?.sidecar && !sidecar.running)
+  const mcpLabel = mcp.state === 'unavailable' || mcp.state === 'error' || mcp.error ||
+    !Number.isInteger(mcp.liveToolsCount) || !Number.isInteger(mcp.expectedToolsCount)
+    ? t('statusError')
+    : `${mcp.liveToolsCount} / ${mcp.expectedToolsCount}`
   const runtimeIssues = []
   const seenIssueDetails = new Set()
   const pushRuntimeIssue = (key, labelKey, detail) => {
@@ -566,7 +570,7 @@ export function RuntimeEnvTab({
           <span className="omnimux-social-row">
             <span>{t('envAdvancedTitle')}</span>
             <span className="omnimux-social-muted-tag">
-              {sidecarStopped ? t('statusStopped') : `MCP ${mcp.liveToolsCount ?? 0} / ${mcp.expectedToolsCount ?? 19}`}
+              {sidecarStopped ? t('statusStopped') : `MCP ${mcpLabel}`}
             </span>
           </span>
         </summary>
@@ -609,7 +613,7 @@ export function RuntimeEnvTab({
             <div className="omnimux-social-kv">
               <span className="omnimux-social-kv-k">{t('envMcpCard')}</span>
               <span className="omnimux-social-kv-v omnimux-social-mono">
-                {sidecarStopped ? t('runtimeStoppedZeroHint') : `${mcp.liveToolsCount ?? 0} / ${mcp.expectedToolsCount ?? 19}`}
+                {sidecarStopped ? t('runtimeStoppedZeroHint') : mcpLabel}
               </span>
             </div>
           </div>

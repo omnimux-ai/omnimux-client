@@ -1,6 +1,6 @@
 /** Market surface types, documentation links and pure helpers shared by its views. */
 
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CatalogSnapshot } from '../../contracts/generated/catalog-snapshot.js'
 import type {
   MarketCatalogResponse,

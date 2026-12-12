@@ -6,10 +6,12 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import * as esbuild from 'esbuild'
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import { JSDOM } from 'jsdom'
 import { avatarFromSeed, parseAvatarShape } from '../avatar.js'
 import { createBotRuntime } from '../host/index.js'
 import { runStyleDomProbe } from '../../../../scripts/test-fixtures/style-dom-probe.mjs'
+import { HUB_CSS } from '../../../omnimux/src/client/styles.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(here, '../../../..')
@@ -47,7 +49,7 @@ async function compileClientUiBundle() {
     platform: 'browser',
     jsx: 'automatic',
     loader: { '.css': 'text', '.woff': 'empty', '.woff2': 'empty', '.ttf': 'empty' },
-    plugins: [katexCssStub],
+    plugins: [dshPrimitivesForTest(), katexCssStub],
     external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client'],
     nodePaths: [join(repoRoot, 'node_modules'), join(here, '../../node_modules')],
     logLevel: 'silent',
@@ -1213,7 +1215,7 @@ test('BotInspector Settings clears unsupported effort when switching to a model 
   await h.act(async () => { row.click() })
   await h.flush()
 
-  const settingsTab = [...h.container.querySelectorAll('[role="tab"]')][4]
+  const settingsTab = [...h.container.querySelectorAll('[role="tab"]')].find(el => el.textContent.includes('设置'))
   await h.act(async () => { settingsTab.click() })
   await h.flush()
 
@@ -1291,7 +1293,7 @@ test('BotFormModal Edit mode and BotInspector Settings clear permission via Foll
   assert.equal(h.db.bots[0].permission, undefined)
 
   // 2. Re-set permission and clear it via BotInspector Settings dropdown
-  const settingsTab = [...h.container.querySelectorAll('[role="tab"]')][4]
+  const settingsTab = [...h.container.querySelectorAll('[role="tab"]')].find(el => el.textContent.includes('设置'))
   await h.act(async () => { settingsTab.click() })
   await h.flush()
 
@@ -2496,10 +2498,11 @@ test('M4 MemoryPanel in BotInspector supports summary/entries/history/config, pi
   assert.equal(tidyUndoReq.body.scope, 'own')
   assert.equal(tidyUndoReq.body.batch, 'b-1')
 
-  // History sub-view -> 2-click restore
+  // History sub-view -> 2-click restore & ask bar hidden
   const historyTab = [...h.container.querySelectorAll('.omx-mem-nav [role="tab"]')].find(el => el.textContent.includes('变更'))
   await h.act(async () => { historyTab.click() })
   await h.waitFor(() => [...h.container.querySelectorAll('.omx-mem-history-row')].some(el => el.textContent.includes('优先输出 16:9 暖色分镜方案')))
+  assert.equal(h.container.querySelector('.omx-mem-ask-bar'), null)
   const mh1Row = [...h.container.querySelectorAll('.omx-mem-history-row')].find(el => el.textContent.includes('优先输出 16:9 暖色分镜方案'))
   assert.ok(mh1Row)
   const undoBtn = [...mh1Row.querySelectorAll('button')].find(b => b.textContent.trim() === '撤销')
@@ -2510,10 +2513,11 @@ test('M4 MemoryPanel in BotInspector supports summary/entries/history/config, pi
   assert.ok(h.requests.some(r => r.path === '/omnimux/bots/memory/restore' && r.body?.id === 'mh-1'))
   assert.match(mh1Row.textContent, /已撤销/)
 
-  // Config sub-view -> autoRecall & limits save
+  // Config sub-view -> autoRecall & limits save & ask bar hidden
   const configTab = [...h.container.querySelectorAll('.omx-mem-nav [role="tab"]')].find(el => el.textContent.includes('配置'))
   await h.act(async () => { configTab.click() })
   await h.waitFor(() => Boolean(h.container.querySelector('.omx-mem-config-form input[type="number"]')))
+  assert.equal(h.container.querySelector('.omx-mem-ask-bar'), null)
   const botLimitInput = h.container.querySelector('.omx-mem-config-form input[type="number"]')
   await h.act(async () => { setVal(botLimitInput, '6000') })
   const saveConfigBtn = h.container.querySelector('.omx-mem-config-form button[type="submit"]')
@@ -2521,10 +2525,15 @@ test('M4 MemoryPanel in BotInspector supports summary/entries/history/config, pi
   await h.waitFor(() => h.requests.some(r => r.path === '/omnimux/bots/memory/config' && r.body?.limits?.bot === 6000) && !saveConfigBtn.disabled)
   assert.ok(h.requests.some(r => r.path === '/omnimux/bots/memory/config' && r.body?.limits?.bot === 6000))
 
-  // Error key localization on memory/refused
+  // Error key localization on memory/refused (return to Summary sub-view where ask bar lives)
+  const summaryTab = [...h.container.querySelectorAll('.omx-mem-nav [role="tab"]')].find(el => el.textContent.includes('摘要'))
+  await h.act(async () => { summaryTab.click() })
+  await h.waitFor(() => Boolean(h.container.querySelector('.omx-mem-ask-input input')))
+  const askInputAgain = h.container.querySelector('.omx-mem-ask-input input')
+  const askSendAgain = h.container.querySelector('.omx-mem-ask-form button[type="submit"]')
   h.setNextSubrouteError('memory/refused')
-  await h.act(async () => { setVal(askInput, 'secret=abc') })
-  await h.act(async () => { askSend.click() })
+  await h.act(async () => { setVal(askInputAgain, 'secret=abc') })
+  await h.act(async () => { askSendAgain.click() })
   await h.waitFor(() => /敏感凭据/.test(h.container.textContent))
   assert.match(h.container.textContent, /敏感凭据/)
 
@@ -3239,7 +3248,7 @@ test('M5 BotInspector enforces privacy blockers, rotates sessionId via openSessi
   await h.flush()
   assert.match(h.container.querySelector('.omx-bot-inspector-title-row').textContent, /隐私/)
   assert.match(h.container.textContent, /隐私模式禁用/)
-  const settingsTab = () => [...h.container.querySelectorAll('[role="tab"]')][4]
+  const settingsTab = () => [...h.container.querySelectorAll('[role="tab"]')].find(el => el.textContent.includes('设置'))
   await h.act(async () => { settingsTab().click() })
   await h.flush()
   const mainSwitch = h.container.querySelector('.omx-bot-switch-row [role="switch"]')
@@ -3395,7 +3404,7 @@ test('M5 privacy locales (en + zh) contain zero middle dots and render cleanly i
   const privRow = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes('Legal'))
   await h.act(async () => { privRow.click() })
   await h.flush()
-  const settingsTab = [...h.container.querySelectorAll('[role="tab"]')][4]
+  const settingsTab = [...h.container.querySelectorAll('[role="tab"]')].find(el => el.textContent.includes('Settings'))
   await h.act(async () => { settingsTab.click() })
   await h.flush()
   assert.match(h.container.textContent, /Privacy isolation/)
@@ -3576,18 +3585,19 @@ test('M5 BotInspector and BotTree keep Overview createTask/editBot and mutating 
   await h.act(async () => { mainRow.click() })
   await h.flush()
 
-  // BotInspector Overview tab createTask and editBot buttons are disabled in readOnly
+  // BotInspector Overview tab createTask and header editBot buttons are disabled in readOnly
   const overviewPanel = h.container.querySelector('[role="tabpanel"][aria-label="概览"]')
   assert.ok(overviewPanel)
   const overviewCreateTaskBtn = [...overviewPanel.querySelectorAll('button')].find(b => b.textContent.trim() === '新建任务')
-  const overviewEditBotBtn = [...overviewPanel.querySelectorAll('button')].find(b => b.textContent.trim() === '编辑 Bot')
+  assert.equal([...overviewPanel.querySelectorAll('button')].some(b => b.textContent.trim() === '编辑 Bot'), false)
+  const headerEditBotBtn = h.container.querySelector('.omx-bot-inspector-header [aria-label="编辑 Bot"]')
   assert.equal(overviewCreateTaskBtn?.disabled, true)
-  assert.equal(overviewEditBotBtn?.disabled, true)
+  assert.equal(headerEditBotBtn?.disabled, true)
 
   // Clicking disabled buttons does not open any modal
   await h.act(async () => {
     overviewCreateTaskBtn.click()
-    overviewEditBotBtn.click()
+    headerEditBotBtn.click()
   })
   await h.flush()
   assert.equal(h.dom.window.document.querySelector('[role="dialog"]'), null)
@@ -5037,4 +5047,417 @@ test('real Chromium: sidebar 32px avatars and group clusters align with two-line
     assert.ok(m.taskHeight <= 32, `${label}: task sub-row height ${m.taskHeight} must stay compact`)
   }
   assert.notEqual(res.dark240.frontFilter, res.light240Active.frontFilter, 'selected group row cutout filter must adapt across themes/states')
+})
+
+test('P0 BotInspector hides Segments tab for single-segment bots, falls back to Overview on switch, deduplicates Overview vs Settings, and scopes MemoryPanel ask bar', async t => {
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        {
+          id: 'bot-single',
+          name: '单段助理',
+          role: '资深编剧',
+          color: 'deepseek',
+          sectionId: 'sec-1',
+          sessionId: 's-single',
+          workDir: '/projects/social',
+          instructions: '专注脚本创作',
+          model: 'deepseek/deepseek-chat',
+          effort: 'medium',
+          agentPreset: 'writer',
+          permission: 'ask',
+          segments: [],
+          tasks: [],
+        },
+        {
+          id: 'bot-multi',
+          name: '多段助理',
+          role: '执行导演',
+          color: 'cobalt',
+          sessionId: 's-multi',
+          workDir: '/projects/multi',
+          extraDirs: ['/projects/ref'],
+          segments: [{ sessionId: 's-multi-old', endedAt: 1700000000000 }],
+          tasks: [],
+        },
+        {
+          id: 'bot-priv',
+          name: '隐私审校',
+          private: true,
+          sessionId: 's-priv',
+          workDir: '/private/vault',
+          permission: 'ask',
+          segments: [],
+          tasks: [],
+        },
+      ],
+      mainBotIds: ['bot-single'],
+      sections: [{ id: 'sec-1', name: '内容团队', order: 0, color: 'blue' }],
+      rooms: [],
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-single', 's-multi', 's-multi-old', 's-priv'],
+      blockedSessionIds: [],
+    },
+  })
+  await h.mount()
+
+  const rowSingle = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes('单段助理'))
+  await h.act(async () => { rowSingle.click() })
+  await h.flush()
+
+  // Single-segment bot hides Segments tab (4 tabs) and wraps tabs in .omx-bot-tabs-wrap
+  assert.ok(h.container.querySelector('.omx-bot-tabs-wrap [role="tablist"].omx-bot-tabs'))
+  const singleTabLabels = [...h.container.querySelectorAll('.omx-bot-tabs [role="tab"]')]
+    .map(tab => tab.querySelector('[data-label]')?.textContent?.trim() ?? tab.textContent.trim())
+  assert.deepEqual(singleTabLabels, ['概览', '任务', '记忆', '设置'])
+
+  // Header shows role as compact subtitle rather than pill badge inside title row
+  assert.equal(h.container.querySelector('.omx-bot-inspector-role')?.textContent?.trim(), '资深编剧')
+  assert.equal(h.container.querySelector('.omx-bot-inspector-title-row')?.textContent?.includes('资深编剧'), false)
+
+  // Overview omits Settings mirror fields and duplicate bottom Edit button, keeps instructions & workspace
+  const overviewPanel = h.container.querySelector('[role="tabpanel"][aria-label="概览"]')
+  assert.ok(overviewPanel)
+  assert.match(overviewPanel.textContent, /专注脚本创作/)
+  assert.match(overviewPanel.textContent, /工作目录/)
+  assert.match(overviewPanel.textContent, /\/projects\/social/)
+  for (const redundantLabel of ['模型', '推理强度', '智能体预设', '权限预设', '所属分组', '附加可读目录']) {
+    assert.equal(overviewPanel.textContent.includes(redundantLabel), false, `Overview must not render ${redundantLabel}`)
+  }
+  assert.ok([...overviewPanel.querySelectorAll('button')].some(b => b.textContent.trim() === '新建任务'))
+  assert.equal([...overviewPanel.querySelectorAll('button')].some(b => b.textContent.trim() === '编辑 Bot'), false)
+  assert.ok(h.container.querySelector('.omx-bot-inspector-header [aria-label="编辑 Bot"]'))
+
+  // Multi-segment bot shows 5 tabs, exposes extraDirs in Overview, renders Segments without placeholder note, and falls back to Overview on switch
+  const rowMulti = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes('多段助理'))
+  await h.act(async () => { rowMulti.click() })
+  await h.flush()
+  const multiTabLabels = [...h.container.querySelectorAll('.omx-bot-tabs [role="tab"]')]
+    .map(tab => tab.querySelector('[data-label]')?.textContent?.trim() ?? tab.textContent.trim())
+  assert.deepEqual(multiTabLabels, ['概览', '任务', '记忆', '分段', '设置'])
+  const multiOverviewText = h.container.querySelector('[role="tabpanel"][aria-label="概览"]')?.textContent ?? ''
+  assert.match(multiOverviewText, /附加可读目录/)
+  assert.match(multiOverviewText, /\/projects\/ref/)
+
+  const segTab = [...h.container.querySelectorAll('.omx-bot-tabs [role="tab"]')].find(el => el.textContent.includes('分段'))
+  await h.act(async () => { segTab.click() })
+  await h.flush()
+  const segPanel = h.container.querySelector('[role="tabpanel"][aria-label="分段"]')
+  assert.ok(segPanel)
+  assert.match(segPanel.textContent, /第 1 段/)
+  assert.match(segPanel.textContent, /第 2 段/)
+  assert.equal(h.container.querySelector('.omx-bot-placeholder-note'), null)
+
+  // Switch back to single-segment bot -> falls back immediately to Overview
+  const rowSingleAgain = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes('单段助理'))
+  await h.act(async () => { rowSingleAgain.click() })
+  await h.flush()
+  assert.ok(h.container.querySelector('[role="tabpanel"][aria-label="概览"]'))
+  assert.equal(
+    [...h.container.querySelectorAll('.omx-bot-tabs [role="tab"]')].find(el => el.getAttribute('aria-selected') === 'true')?.textContent?.trim(),
+    '概览',
+  )
+
+  // MemoryPanel renders ask bar on summary and entries, hides on history and settings
+  const memTab = [...h.container.querySelectorAll('.omx-bot-tabs [role="tab"]')].find(el => el.textContent.includes('记忆'))
+  await h.act(async () => { memTab.click() })
+  await h.waitFor(() => Boolean(h.container.querySelector('.omx-mem-nav')))
+  assert.ok(h.container.querySelector('.omx-mem-ask-bar'), 'ask bar must mount on summary sub-view')
+
+  const entriesTab = [...h.container.querySelectorAll('.omx-mem-nav [role="tab"]')].find(el => el.textContent.includes('条目'))
+  await h.act(async () => { entriesTab.click() })
+  await h.flush()
+  assert.ok(h.container.querySelector('.omx-mem-ask-bar'), 'ask bar must mount on entries sub-view')
+
+  const historyTab = [...h.container.querySelectorAll('.omx-mem-nav [role="tab"]')].find(el => el.textContent.includes('变更'))
+  await h.act(async () => { historyTab.click() })
+  await h.flush()
+  assert.equal(h.container.querySelector('.omx-mem-ask-bar'), null, 'ask bar must stay hidden on history sub-view')
+
+  const cfgTab = [...h.container.querySelectorAll('.omx-mem-nav [role="tab"]')].find(el => el.textContent.includes('配置'))
+  await h.act(async () => { cfgTab.click() })
+  await h.flush()
+  assert.equal(h.container.querySelector('.omx-mem-ask-bar'), null, 'ask bar must stay hidden on settings sub-view')
+
+  // Private bot retains extraDirs disabled boundary row in Overview
+  const rowPriv = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes('隐私审校'))
+  await h.act(async () => { rowPriv.click() })
+  await h.flush()
+  const ovTabAfter = [...h.container.querySelectorAll('.omx-bot-tabs [role="tab"]')].find(el => el.textContent.includes('概览'))
+  await h.act(async () => { ovTabAfter.click() })
+  await h.flush()
+  assert.match(h.container.querySelector('[role="tabpanel"][aria-label="概览"]').textContent, /隐私模式禁用/)
+})
+
+test('real Chromium: blue-family avatars, running dot, busy chip keep dark/light chromatic contrast under omnimux neutralization and narrow BotInspector tabs scroll without clipping', async t => {
+  const kitLib = readFileSync(join(here, '../../../../packages/dsh-ui-kit/lib/index.js'), 'utf8')
+  const extractKitCss = name => {
+    const match = kitLib.match(new RegExp(`injectCss\\("${name.replace(/\./g, '\\.')}",\\s*("(?:[^"\\\\]|\\\\.)*")\\)`))
+    assert.ok(match, `Missing compiled CSS for ${name} in dsh-ui-kit/lib/index.js`)
+    return JSON.parse(match[1])
+  }
+  const stylesCss = readFileSync(join(here, 'styles.css'), 'utf8')
+  const badgeCss = extractKitCss('Badge.module.css')
+  const buttonCss = extractKitCss('Button.module.css')
+  const tabsCss = extractKitCss('Tabs.module.css')
+
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        {
+          id: 'bot-single',
+          name: '主助理',
+          role: '社媒总编',
+          color: 'deepseek',
+          sessionId: 's-single',
+          workDir: '/projects/social-launch',
+          instructions: '统筹团队推进。',
+          segments: [],
+          tasks: [{ id: 't-1', title: '选题审校', status: 'running', sessionId: 's-t1' }],
+        },
+        {
+          id: 'bot-multi',
+          name: '多段员',
+          role: '主笔',
+          color: 'cobalt',
+          sessionId: 's-multi',
+          workDir: '/projects/multi-launch',
+          extraDirs: ['/projects/assets'],
+          instructions: '追踪分段产出。',
+          segments: [{ sessionId: 's-multi-old', endedAt: 1700000000000 }],
+          tasks: [{ id: 't-2', title: '成稿复核', status: 'running', sessionId: 's-t2' }],
+        },
+      ],
+      mainBotIds: ['bot-single'],
+      sections: [],
+      rooms: [],
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-single', 's-multi', 's-multi-old', 's-t1', 's-t2'],
+      blockedSessionIds: [],
+    },
+  })
+  await h.mount()
+  await h.act(async () => { h.openSession('s-single') })
+  await h.flush()
+  const inspector4Html = h.container.querySelector('.omx-bot-inspector')?.outerHTML ?? ''
+  await h.act(async () => { h.openSession('s-multi') })
+  await h.flush()
+  const inspector5Html = h.container.querySelector('.omx-bot-inspector')?.outerHTML ?? ''
+  const avatarHtmlList = []
+  for (const color of ['deepseek', 'blue', 'cyan', 'sky', 'cobalt', 'green', 'black']) {
+    const tempAv = h.container.querySelector(`.omx-bot-inspector .omx-avatar`)
+    assert.ok(tempAv)
+    avatarHtmlList.push(tempAv.outerHTML.replace(/data-color="[^"]+"/, `data-color="${color}"`))
+  }
+  await h.dispose()
+
+  const probeCss = `
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --dsw-radius-xs: 6px;
+      --dsw-radius-sm: 8px;
+      --dsw-static-amber-100: rgb(254, 245, 231);
+      --dsw-static-amber-400: rgb(247, 173, 49);
+      --dsw-static-amber-500: rgb(245, 158, 11);
+      --dsw-static-amber-600: rgb(221, 134, 41);
+      --dsw-static-amber-900: rgb(39, 36, 31);
+      --dsw-static-green-100: rgb(230, 250, 237);
+      --dsw-static-green-400: rgb(78, 209, 126);
+      --dsw-static-green-500: rgb(34, 197, 94);
+      --dsw-static-green-900: rgb(35, 60, 44);
+      --dsw-static-red-400: rgb(242, 90, 90);
+      --dsw-static-red-500: rgb(239, 68, 68);
+      --dsw-static-red-600: rgb(236, 19, 19);
+      --dsw-static-violet-400: rgb(167, 139, 250);
+      --dsw-static-violet-600: rgb(124, 58, 237);
+      --dsw-static-neutral-00: rgb(255, 255, 255);
+      --dsw-static-neutral-500: rgb(127, 130, 135);
+      --dsw-static-neutral-700: rgb(60, 60, 61);
+      --dsw-static-neutral-850: rgb(33, 33, 35);
+      --dsw-static-neutral-bluish-00: rgb(255, 255, 255);
+      --dsw-static-neutral-bluish-50: rgb(249, 250, 251);
+      --dsw-static-neutral-bluish-75: rgb(241, 243, 245);
+      --dsw-static-neutral-bluish-100: rgb(235, 238, 242);
+      --dsw-static-neutral-bluish-200: rgb(225, 229, 238);
+      --dsw-static-neutral-bluish-300: rgb(207, 211, 214);
+      --dsw-static-neutral-bluish-600: rgb(129, 133, 140);
+      --dsw-static-neutral-bluish-700: rgb(97, 102, 107);
+      --dsw-static-neutral-bluish-750: rgb(67, 69, 74);
+      --dsw-static-neutral-bluish-800: rgb(53, 54, 56);
+      --dsw-static-neutral-bluish-850: rgb(44, 44, 46);
+      --dsw-static-neutral-bluish-875: rgb(35, 35, 36);
+      --dsw-static-neutral-bluish-900: rgb(27, 27, 28);
+      --dsw-static-neutral-bluish-950: rgb(21, 21, 23);
+      --dsw-static-neutral-bluish-1000: rgb(15, 17, 21);
+      --dsw-alias-bg-base: var(--dsw-static-neutral-bluish-00);
+      --dsw-alias-bg-layer-1: var(--dsw-static-neutral-bluish-00);
+      --dsw-alias-bg-layer-2: var(--dsw-static-neutral-bluish-00);
+      --dsw-alias-bg-layer-3: var(--dsw-static-neutral-bluish-00);
+      --dsw-specific-sidebar-fill: var(--dsw-static-neutral-bluish-50);
+      --dsw-alias-border-l1: rgba(0, 0, 0, 0.04);
+      --dsw-alias-border-l2: rgba(0, 0, 0, 0.1);
+      --dsw-alias-border-l3: rgba(0, 0, 0, 0.12);
+      --dsw-alias-label-primary: var(--dsw-static-neutral-bluish-1000);
+      --dsw-alias-label-secondary: var(--dsw-static-neutral-bluish-700);
+      --dsw-alias-label-tertiary: var(--dsw-static-neutral-bluish-600);
+      --dsw-alias-label-on-color: var(--dsw-static-neutral-bluish-00);
+      --dsw-alias-label-primary-foreground: var(--dsw-static-neutral-bluish-00);
+      --dsw-alias-interactive-bg-hover: rgba(38, 49, 72, 0.06);
+      --dsw-alias-interactive-bg-active: rgba(38, 49, 72, 0.1);
+      --dsw-alias-button-primary-fill: var(--dsw-alias-brand-primary);
+      --dsw-alias-state-idle-primary: rgb(212, 212, 212);
+      --dsw-alias-state-success-primary: var(--dsw-static-green-500);
+      --dsw-alias-state-warn-label: var(--dsw-static-amber-600);
+      --dsw-alias-state-warn-primary: var(--dsw-static-amber-500);
+      --dsw-alias-state-error-primary: var(--dsw-static-red-600);
+    }
+    body[data-ds-dark-theme] {
+      --dsw-alias-bg-base: var(--dsw-static-neutral-bluish-950);
+      --dsw-alias-bg-layer-1: var(--dsw-static-neutral-bluish-875);
+      --dsw-alias-bg-layer-2: var(--dsw-static-neutral-bluish-850);
+      --dsw-alias-bg-layer-3: var(--dsw-static-neutral-bluish-800);
+      --dsw-specific-sidebar-fill: var(--dsw-static-neutral-bluish-900);
+      --dsw-alias-border-l1: rgba(255, 255, 255, 0.06);
+      --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+      --dsw-alias-border-l3: rgba(255, 255, 255, 0.16);
+      --dsw-alias-label-primary: var(--dsw-static-neutral-bluish-50);
+      --dsw-alias-label-secondary: var(--dsw-static-neutral-bluish-300);
+      --dsw-alias-label-tertiary: var(--dsw-static-neutral-bluish-400);
+      --dsw-alias-label-on-color: var(--dsw-static-neutral-bluish-00);
+      --dsw-alias-label-primary-foreground: var(--dsw-static-neutral-bluish-1000);
+      --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+      --dsw-alias-interactive-bg-active: rgba(255, 255, 255, 0.14);
+      --dsw-alias-state-idle-primary: rgb(84, 85, 87);
+      --dsw-alias-state-warn-label: var(--dsw-static-amber-400);
+      --dsw-alias-state-error-primary: var(--dsw-static-red-400);
+    }
+    .probe-sidebar-row { background: var(--dsw-specific-sidebar-fill); padding: 8px; display: flex; align-items: center; gap: 8px; }
+    .probe-panel { box-sizing: border-box; height: 480px; border: 1px solid var(--dsw-alias-border-l2); }
+    ${HUB_CSS}
+    ${badgeCss}
+    ${buttonCss}
+    ${tabsCss}
+    ${stylesCss}
+  `
+
+  const res = runStyleDomProbe({
+    name: 'bots-scheme-a-p0',
+    styles: probeCss,
+    viewportHeight: 900,
+    html: `
+      <div id="probe-swatches" class="probe-sidebar-row">
+        ${avatarHtmlList.join('')}
+        <span class="omx-bot-status-dot" data-state="running"></span>
+        <span class="omx-bot-section-dot"></span>
+        <span class="omx-room-member-chip" data-busy="true">成员</span>
+      </div>
+      <div class="probe-panel" id="insp-4-320" style="width: 320px;">${inspector4Html}</div>
+      <div class="probe-panel" id="insp-5-320" style="width: 320px;">${inspector5Html}</div>
+      <div class="probe-panel" id="insp-5-300" style="width: 300px;">${inspector5Html}</div>
+    `,
+    measure: () => {
+      const parseColor = value => {
+        const s = String(value || '').trim()
+        const mRgb = s.match(/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i)
+        if (mRgb) return [Number(mRgb[1]), Number(mRgb[2]), Number(mRgb[3])]
+        const mSrgb = s.match(/^color\(\s*srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)/i)
+        if (mSrgb) return [Number(mSrgb[1]) * 255, Number(mSrgb[2]) * 255, Number(mSrgb[3]) * 255]
+        return null
+      }
+      const srgbToLin = c => {
+        const x = c / 255
+        return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4)
+      }
+      const lum = ([r, g, b]) => 0.2126 * srgbToLin(r) + 0.7152 * srgbToLin(g) + 0.0722 * srgbToLin(b)
+      const contrast = (a, b) => {
+        const la = lum(a)
+        const lb = lum(b)
+        return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
+      }
+
+      const measureTheme = dark => {
+        if (dark) document.body.setAttribute('data-ds-dark-theme', 'true')
+        else document.body.removeAttribute('data-ds-dark-theme')
+        const rowBg = parseColor(getComputedStyle(document.getElementById('probe-swatches')).backgroundColor)
+        const avatars = []
+        for (const color of ['deepseek', 'blue', 'cyan', 'sky', 'cobalt', 'green', 'black']) {
+          const av = document.querySelector(`#probe-swatches .omx-avatar[data-color="${color}"]`)
+          const bodyRgb = parseColor(getComputedStyle(av.querySelector('.av-body')).fill)
+          const eyeRgb = parseColor(getComputedStyle(av.querySelector('.av-eye')).fill)
+          avatars.push({
+            color,
+            bodyRgb,
+            eyeRgb,
+            contrast: contrast(bodyRgb, eyeRgb),
+            blueDelta: bodyRgb[2] - bodyRgb[0],
+          })
+        }
+        const dotRgb = parseColor(getComputedStyle(document.querySelector('#probe-swatches .omx-bot-status-dot')).backgroundColor)
+        const secRgb = parseColor(getComputedStyle(document.querySelector('#probe-swatches .omx-bot-section-dot')).backgroundColor)
+        const chipBorderRgb = parseColor(getComputedStyle(document.querySelector('#probe-swatches .omx-room-member-chip')).borderTopColor)
+        return {
+          avatars,
+          runningDot: { rgb: dotRgb, blueDelta: dotRgb[2] - dotRgb[0], bgContrast: contrast(dotRgb, rowBg) },
+          sectionDot: { rgb: secRgb, blueDelta: secRgb[2] - secRgb[0] },
+          busyChipBorder: { rgb: chipBorderRgb, blueDelta: chipBorderRgb[2] - chipBorderRgb[0] },
+        }
+      }
+
+      const measureInspector = id => {
+        const panel = document.getElementById(id)
+        const inspector = panel.querySelector('.omx-bot-inspector')
+        const wrap = panel.querySelector('.omx-bot-tabs-wrap')
+        const tabs = [...panel.querySelectorAll('.omx-bot-tabs [role="tab"]')]
+        const lastTab = tabs.at(-1)
+        wrap.scrollLeft = wrap.scrollWidth
+        const wrapRect = wrap.getBoundingClientRect()
+        const lastRect = lastTab.getBoundingClientRect()
+        return {
+          inspectorOverflowX: inspector.scrollWidth > inspector.clientWidth,
+          wrapOverflowX: getComputedStyle(wrap).overflowX,
+          tabCount: tabs.length,
+          tabsScrollWidth: wrap.scrollWidth,
+          tabsClientWidth: wrap.clientWidth,
+          lastTabVisibleOnScroll: lastRect.right <= wrapRect.right + 1.5 && lastRect.left >= wrapRect.left - 1.5,
+        }
+      }
+
+      return {
+        light: measureTheme(false),
+        dark: measureTheme(true),
+        insp4at320: measureInspector('insp-4-320'),
+        insp5at320: measureInspector('insp-5-320'),
+        insp5at300: measureInspector('insp-5-300'),
+      }
+    },
+  })
+
+  for (const [theme, tRes] of [['light', res.light], ['dark', res.dark]]) {
+    for (const color of ['deepseek', 'blue', 'cyan', 'sky', 'cobalt']) {
+      const m = tRes.avatars.find(item => item.color === color)
+      assert.ok(m, `${theme}.${color} measurement missing`)
+      assert.ok(m.blueDelta > 20, `${theme}.${color} must stay chromatic blue, got rgb=${JSON.stringify(m.bodyRgb)}`)
+      assert.ok(m.contrast >= 3.5, `${theme}.${color} body/eye contrast ${m.contrast.toFixed(2)} < 3.5`)
+    }
+    const blackMetrics = tRes.avatars.find(item => item.color === 'black')
+    assert.ok(blackMetrics, `${theme}.black measurement missing`)
+    assert.ok(blackMetrics.contrast >= 3.5, `${theme}.black eye contrast too low`)
+    assert.ok(tRes.runningDot.blueDelta > 20, `${theme} runningDot must stay chromatic blue, got rgb=${JSON.stringify(tRes.runningDot.rgb)}`)
+    assert.ok(tRes.runningDot.bgContrast >= 3.0, `${theme} runningDot contrast ${tRes.runningDot.bgContrast.toFixed(2)} < 3.0`)
+    assert.ok(tRes.sectionDot.blueDelta > 20, `${theme} sectionDot fallback must stay chromatic blue`)
+    assert.ok(tRes.busyChipBorder.blueDelta > 20, `${theme} busyChipBorder must stay chromatic blue`)
+  }
+
+  for (const [label, m] of [['insp4at320', res.insp4at320], ['insp5at320', res.insp5at320], ['insp5at300', res.insp5at300]]) {
+    assert.equal(m.inspectorOverflowX, false, `${label}: .omx-bot-inspector must not overflow horizontally`)
+    assert.equal(m.wrapOverflowX, 'auto', `${label}: .omx-bot-tabs-wrap must enable overflow-x: auto`)
+    assert.equal(m.lastTabVisibleOnScroll, true, `${label}: last tab must remain reachable inside scroll container`)
+  }
+  assert.equal(res.insp4at320.tabCount, 4)
+  assert.ok(res.insp4at320.tabsScrollWidth <= res.insp4at320.tabsClientWidth + 2, '4 default tabs must fit without horizontal clipping at 320px')
+  assert.equal(res.insp5at300.tabCount, 5)
 })

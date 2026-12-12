@@ -1,3 +1,4 @@
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import './../../tests/fixtures/dom-bootstrap.mjs'
 import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
@@ -40,7 +41,7 @@ async function loadBundle() {
     jsx: 'automatic',
     loader: DOM_RENDER_LOADERS,
     external: ['react', 'react-dom', 'react-dom/client'],
-    plugins: [uiKitShimPlugin],
+    plugins: [dshPrimitivesForTest(), uiKitShimPlugin],
   })
   const mod = { exports: {} }
   new Function('require', 'module', 'exports', result.outputFiles[0].text)(require, mod, mod.exports)

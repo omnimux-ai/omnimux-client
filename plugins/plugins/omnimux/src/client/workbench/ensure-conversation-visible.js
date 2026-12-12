@@ -50,7 +50,7 @@ export function ensureConversationVisible(doc, api, opts = {}) {
     || (Boolean(opts.sessionId) && !loadSessionThreeColumn(opts.sessionId))
   const focusOpts = {
     persistUserIntent: false,
-    collapseNativeRightbar: shouldCollapseNativeRightbar,
+    collapseNativeRightbar: false,
   }
 
   if (sessionFullscreen) {
@@ -58,29 +58,22 @@ export function ensureConversationVisible(doc, api, opts = {}) {
     let rightSidebarCollapsed = false
     if (typeof api?.setFocus === 'function') {
       try {
-        const focusRes = api.setFocus('chat', undefined, { doc }, undefined, focusOpts)
-        rightSidebarCollapsed = shouldCollapseNativeRightbar && focusRes === true
+        api.setFocus('chat', undefined, { doc }, undefined, focusOpts)
         collapseCleared = true
       } catch (error) {
         console.debug('[omnimux-ensure-conversation-visible] api.setFocus(chat) failed', error)
-        if (shouldCollapseNativeRightbar) {
-          try {
-            rightSidebarCollapsed = Boolean(api.closePanel?.() === true)
-            collapseCleared = true
-          } catch (closeError) {
-            console.debug('[omnimux-ensure-conversation-visible] api.closePanel fallback failed', closeError)
-          }
-        }
-      }
-    } else if (shouldCollapseNativeRightbar && typeof api?.closePanel === 'function') {
-      try {
-        rightSidebarCollapsed = Boolean(api.closePanel() === true)
-        collapseCleared = true
-      } catch (error) {
-        console.debug('[omnimux-ensure-conversation-visible] api.closePanel failed', error)
       }
     }
-    if (shouldCollapseNativeRightbar && !rightSidebarCollapsed) {
+    if (!collapseCleared && shouldCollapseNativeRightbar && typeof api?.closePanel === 'function') {
+      try {
+        api.closePanel()
+        collapseCleared = true
+      } catch (error) {
+        console.debug('[omnimux-ensure-conversation-visible] api.closePanel fallback failed', error)
+      }
+    }
+    if (shouldCollapseNativeRightbar) {
+      // Stage stores and the native sidebar own independent state.
       try {
         if (collapseHostRightSidebar(doc)) {
           rightSidebarCollapsed = true

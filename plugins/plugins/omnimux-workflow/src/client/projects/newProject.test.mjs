@@ -218,9 +218,6 @@ describe('runNewProject', () => {
           }),
         }
       }
-      if (String(url).includes('/api/projects/p1') && opts.method === 'PATCH') {
-        return { ok: true, json: async () => ({ project: { id: 'p1', sessionId: 'sess-9' } }) }
-      }
       return { ok: true, json: async () => ({}) }
     }
     try {
@@ -268,6 +265,8 @@ describe('runNewProject', () => {
       assert.deepEqual(opens, [])
       assert.deepEqual(stageCalls, [false])
 
+      assert.deepEqual(fetchBodies.filter(row => row.method === 'PATCH'), [],
+        'Project PATCH only renames a project. DSH workspace sessions own the binding.')
       const libraryGet = fetchBodies.find((row) => row.url.includes('/projects/library'))
       assert.equal(libraryGet, undefined)
       const post = fetchBodies.find((row) => row.method === 'POST')
@@ -330,7 +329,6 @@ describe('runNewProject', () => {
         }
       }
       if (href.includes('/project-pages')) { pagePosts += 1; return { ok: true, json: async () => ({}) } }
-      if (href.includes('/api/projects/p-cur') && opts.method === 'PATCH') return { ok: true, json: async () => ({}) }
       return { ok: true, json: async () => ({}) }
     }
     try {
@@ -386,7 +384,6 @@ describe('runNewProject', () => {
         }
       }
       if (href.includes('/project-pages')) { pagePosts += 1; return { ok: true, json: async () => ({}) } }
-      if (href.includes('/api/projects/p-other') && opts.method === 'PATCH') return { ok: true, json: async () => ({}) }
       return { ok: true, json: async () => ({}) }
     }
     try {
@@ -442,9 +439,6 @@ describe('runNewProject', () => {
             project: { id: 'p-enter', title: body.title, path: `/lib/${body.title}` },
           }),
         }
-      }
-      if (String(url).includes('/api/projects/p-enter') && opts.method === 'PATCH') {
-        return { ok: true, json: async () => ({ project: { id: 'p-enter', sessionId: 'sess-enter' } }) }
       }
       return { ok: true, json: async () => ({}) }
     }
@@ -539,9 +533,6 @@ describe('Issue #3928：项目打开走现行会话导航接缝', () => {
     if (String(url).endsWith('/api/projects') && opts.method === 'POST') {
       const body = JSON.parse(String(opts.body))
       return { ok: true, json: async () => ({ project: { id: 'p-nav', title: body.title, path: `/lib/${body.title}` } }) }
-    }
-    if (String(url).includes('/api/projects/p-nav') && opts.method === 'PATCH') {
-      return { ok: true, json: async () => ({ project: { id: 'p-nav', sessionId: 'sess-nav' } }) }
     }
     return { ok: true, json: async () => ({}) }
   }

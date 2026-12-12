@@ -4,6 +4,8 @@
 
 DSH Desktop is a thin Electron host. It starts the official DSH Host in Electron's main process; the Host exposes the ordinary Web UI over an HTTP/WebSocket Web carrier. The carrier listens on loopback by default and can be exposed to the LAN only after the user explicitly acknowledges the risk. Desktop does not create a second renderer IPC plugin system and does not expose raw Electron APIs to the page.
 
+On ordinary quit, the shell reserves 4.5 seconds of its five-second limit for the Host. It allows 3.9 seconds for configuration reloads and plugin cleanup, then waits up to 300 milliseconds each after SIGTERM and SIGKILL if needed. Update handoff keeps its separate ten-second grace period and requires both a cleanup acknowledgement and a successful exit.
+
 ```mermaid
 flowchart LR
   User[User] --> Native[Electron main / tray / window]
@@ -65,9 +67,15 @@ The launcher-private `desktopRuntime`, `desktopPnpmBootstrap`, `desktopPermissio
 
 Release artifacts use Electron Builder and `app.asar`, while dependencies that must be physical (for example pnpm, node-pty, and Windows ACL/native files) live under `app.asar.unpacked`. The packaged-runtime gate checks both archive entries and physical runtime entries; profile fallback links must not target virtual ASAR paths that Node cannot resolve.
 
-The outer workspace uses Yarn. The pinned `deepseek-harness/` submodule keeps its own pnpm workspace. The active desktop shell `dsh-desktop-next` pins DSH `0.2.3-alpha.2` (tracked in `dsh-version.json` and the `next` channel of `upstream.json`); the legacy `dsh-plugin-desktop` shell (previously frozen on DSH `0.2.1-rc.3` under `stable`) has been retired and physically removed.
+The pinned DSH source builds the Windows Computer Use helper with the .NET 10 SDK for the target CPU and restores the locked NuGet dependencies. The helper runs on Windows .NET Framework 4.8. Packaging puts the complete publish directory in `app.asar.unpacked`, checks the target CPU, startup assemblies and archive contents, and launches the helper on Windows to verify its argument validation.
+
+The outer workspace uses Yarn. The pinned `deepseek-harness/` submodule keeps its own pnpm workspace. The active desktop shell `dsh-desktop-next` pins DSH `0.3.0-alpha.1` (tracked in `dsh-version.json` and the `next` channel of `upstream.json`); the legacy `dsh-plugin-desktop` shell (previously frozen on DSH `0.2.1-rc.3` under `stable`) has been retired and physically removed.
 
 The physical runtime includes `lib`, `node_modules`, package metadata, and the product preset. CLI and Worker processes use this same tree. Unsigned directory builds disable signing and publishing; final artifact checks verify Electron fuses and execute the packaged CLI and diagnostic Worker.
+
+This desktop release excludes five optional DSH 0.3 packages for remote Office previews, read-aloud, automatic session resume, connector settings, and execution host UI. Packaging removes them from the runtime closure and from the desktop and embedded CLI installation manifests so plugin settings only offer available packages. [Runtime file policy](../dsh-desktop-next/scripts/runtime-file-policy.ts)
+
+Upstream recommendation cards can still install official connectors. If an installation failure points to the absent Connectors tab, retry from the card or open the connector under Plugins → Beta Plugins → More.
 
 ### Built-in Office skill boundary
 
@@ -75,7 +83,7 @@ The sole active desktop shell `dsh-desktop-next` excludes upstream Office skills
 
 | Desktop shell | Pinned DSH baseline | Upstream Office skills (`@deepseek-ai/dsh-skill-office`, 7 skills: `office`, `office-docx`, `office-pptx`, `office-xlsx`, `office-export-pdf`, `office-render`, `office-recalculate`) | Rationale & source of truth |
 |---|---|---|---|
-| `app/dsh-desktop-next` (sole active shell) | `0.2.3-alpha.2` | **Not shipped** (disabled by default) | Installer size tradeoff: Office preview pulls `@deepseek-ai/libreoffice-kit-*` (~305 MB across dual CPU architectures). [`cordis.patch.yml`](../dsh-desktop-next/cordis.patch.yml) explicitly disables `office-kit` and `skill-office`, paired with [`runtime-file-policy.ts`](../dsh-desktop-next/scripts/runtime-file-policy.ts) excluding `@deepseek-ai/dsh-skill-office`, `@deepseek-ai/dsh-office-kit`, `@deepseek-ai/dsh-tool-office`, and `@deepseek-ai/libreoffice-kit-*` from the release payload (pinned by `dsh-desktop-next/tests/payload-exclusions.spec.ts`). |
+| `app/dsh-desktop-next` (sole active shell) | `0.3.0-alpha.1` | **Not shipped** (disabled by default) | Installer size tradeoff: Office preview pulls `@deepseek-ai/libreoffice-kit-*` (~305 MB across dual CPU architectures). [`cordis.patch.yml`](../dsh-desktop-next/cordis.patch.yml) explicitly disables `office-kit` and `skill-office`, paired with [`runtime-file-policy.ts`](../dsh-desktop-next/scripts/runtime-file-policy.ts) excluding `@deepseek-ai/dsh-skill-office`, `@deepseek-ai/dsh-office-kit`, `@deepseek-ai/dsh-tool-office`, and `@deepseek-ai/libreoffice-kit-*` from the release payload (pinned by `dsh-desktop-next/tests/payload-exclusions.spec.ts`). |
 
 Product plugins must never duplicate those 7 upstream Office skill slugs (enforced by `plugins/scripts/verify-skill-hygiene.mjs`). On `dsh-desktop-next`, users who need `.docx` / `.xlsx` / `.pptx` processing can rely on local scripts/tools or install community/personal skills on demand via DSH Terminal.
 
@@ -88,6 +96,8 @@ Release notes open only on the official OmniMux repository’s HTTPS releases pa
 Update checks enforce `minSupportedVersion`, deterministic rollout bucketing (hashed from installation UUID), and OS minimums, then download immutable versioned installers under `releases/v<ver>/...` with parallel Range chunks, idle-timeout retries, and mandatory SHA-256 verification. Before handoff, preflight checks macOS App Translocation, install-directory writability, free disk space, and active Host tasks (`host/update-tasks.ts` locks admission and tears down the Host gracefully). In packaged production installs, bundled OmniMux product plugins are never shadowed by an equal-or-older Profile-local copy, while Dev builds, source runs, and `OMNIMUX_ALLOW_LOCAL_PLUGIN_OVERRIDE=1` preserve local development overrides.
 
 Transient transport errors during the first read of a Range-enabled download also use chunk retries. Update confirmation checks armed schedules across the Host and checks active work again after staging. The app prompts before proceeding if it finds a kind of work the user has yet to acknowledge. Installing an update and quitting normally each require their own decision. The HTTP admission lock drains accepted requests. Host timers can still run, and the confirmation explains the risk of interrupting their work.
+
+When the desktop requests shutdown, the Host queues DSH disposal behind pending configuration reloads and runs it inside the same exclusive transaction. If the parent disconnects while waiting, bounded disposal starts immediately. Updates still require both a clean exit and an explicit shutdown acknowledgement.
 
 Normal startup seeds the `omnimux` Profile. Dev uses `~/.omnimux-dev` and port `45120`; production uses `~/.omnimux` and port `44120`. Safe Mode selects disposable home and desktop-state directories and skips product seeding. Leaving Safe Mode restores normal Profile selection; the next normal launch removes the temporary environment.
 

@@ -305,7 +305,7 @@ export function CloudTileMedia(props) {
           className="omnimux-assets-card-media"
           alt=""
           loading={isHighPriority ? 'eager' : 'lazy'}
-          fetchpriority={isHighPriority ? 'high' : undefined}
+          fetchPriority={isHighPriority ? 'high' : undefined}
           decoding="async"
           width={9}
           height={16}

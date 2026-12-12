@@ -1,16 +1,13 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { BOT_TREE_SLOT, registerBotWorkspace } from './index.js'
+import { loadSlotLedgerFixture } from '../../../tests/fixtures/slot-ledger.mjs'
 
 // The production slot ledger is in the checked-in desktop runtime. Running
 // it keeps cardinality, declaration ownership, and notification behavior real.
-const archive = fileURLToPath(new URL('../../../../../../app/vendor/dsh-runtime/0.2.3-alpha.2/deepseek-ai-dsh-client-ui-slots-0.2.3-alpha.2.tgz', import.meta.url))
-const ledgerCode = execFileSync('tar', ['-xOf', archive, 'package/lib/index.js'])
-const { SlotCore } = await import(`data:text/javascript;base64,${ledgerCode.toString('base64')}`)
+const { SlotCore } = await loadSlotLedgerFixture()
 
 const SLOT = 'sidebar.workspaces'
 const FLOW = 'sidebar.workspaces.directoryFlow'
@@ -27,7 +24,7 @@ const NATIVE_CHILDREN = {
   'sidebar.session.row.trailing': INLINE,
   'sidebar.session.row.hover': LIST,
 }
-const RELEASE = { version: '0.2.3-alpha.2', commit: '4b399c3' }
+const RELEASE = { version: '0.3.0-alpha.1', commit: '741a7ae' }
 const settled = () => new Promise(resolve => setImmediate(resolve))
 
 function observable(initial) {
@@ -216,6 +213,7 @@ test('passes native scroll and action bindings through in both sidebar widths', 
   renderShell()
   const expandSidebar = () => {}
   const scroller = () => ({ bindScrollerRef: () => {} })
+  const renderFactorySlot = () => null
   let nativeProps
   function Native(props) {
     nativeProps = props
@@ -232,7 +230,7 @@ test('passes native scroll and action bindings through in both sidebar widths', 
     return owner.wide ? createElement('aside', null, 'Bots') : createElement('button', { 'aria-label': 'Bots' })
   }
   const props = {
-    wide: true, expandSidebar, renderSlot, t: key => key,
+    wide: true, expandSidebar, renderSlot, renderFactorySlot, t: key => key,
     useSectionScroller: scroller, startSession, open,
     useBotTreeAvailable: selector => selector(true),
     useProjectOwnership: selector => selector(new Set()),
@@ -243,6 +241,7 @@ test('passes native scroll and action bindings through in both sidebar widths', 
   assert.match(wideMarkup, /role="separator"[^>]*aria-orientation="horizontal"/)
   assert.match(wideMarkup, /class="omx-sidebar-projects-pane"><main>项目section\.sessions<\/main><\/div>/)
   assert.equal(nativeProps.useSectionScroller, scroller)
+  assert.equal(nativeProps.renderFactorySlot, renderFactorySlot)
   assert.equal(nativeProps.startSession, startSession)
   assert.equal(nativeProps.open, open)
   assert.equal(nativeProps.expandSidebar, expandSidebar)

@@ -134,6 +134,8 @@ export function startHeadlineFit(document, config, restores) {
   const measure = createMeasure(document)
 
   let disposed = false
+  /** @type {number | null} */
+  let frame = null
   /** @type {ResizeObserver | null} */
   let observer = null
   /** @type {Element | null} */
@@ -169,7 +171,7 @@ export function startHeadlineFit(document, config, restores) {
     if (marked && !marked.hasAttribute(HERO_HEADLINE_ATTR)) {
       marked.setAttribute(HERO_HEADLINE_ATTR, '')
     }
-    const grid = marked?.parentElement ?? findHeadlineGrid(document)
+    const grid = findHeadlineGrid(document)
     if (observer && observed && observed !== grid) observer.unobserve(observed)
     observed = grid
     if (observer && observed) observer.observe(observed)
@@ -179,6 +181,7 @@ export function startHeadlineFit(document, config, restores) {
   const dispose = () => {
     if (disposed) return
     disposed = true
+    if (frame !== null) view?.cancelAnimationFrame(frame)
     observer?.disconnect()
     observer = null
     observed = null
@@ -191,7 +194,14 @@ export function startHeadlineFit(document, config, restores) {
   }
 
   if (view && typeof view.ResizeObserver === 'function') {
-    observer = new view.ResizeObserver(fitNow)
+    // Changing the type size during resize delivery can resize the row itself.
+    observer = new view.ResizeObserver(() => {
+      if (disposed || frame !== null) return
+      frame = view.requestAnimationFrame(() => {
+        frame = null
+        fitNow()
+      })
+    })
   }
 
   retarget()
@@ -263,7 +273,13 @@ function findHeadlineText(document, config) {
  */
 function findHeadlineGrid(document) {
   const text = document.querySelector(`[${HERO_HEADLINE_ATTR}], [class*="headlineText"]`)
-  if (text?.parentElement) return text.parentElement
+  const parent = text?.parentElement
+  // In DSH 0.3 the title group hugs its text. Only the outer row measures
+  // the space shared by the mark, the text and the optional preview badge.
+  if (parent?.matches('[class*="titleGroup"]') && parent.parentElement?.matches('[class*="headline"]')) {
+    return parent.parentElement
+  }
+  if (parent) return parent
   for (const el of document.querySelectorAll('[class*="headline"]')) {
     const cls = typeof el.className === 'string' ? el.className : ''
     if (cls.includes('headlineText')) continue
@@ -291,6 +307,17 @@ function textAvailableWidth(grid, view) {
     if (className.includes('fishHitbox') || className.includes('fish')) {
       const fishWidth = rectWidth(child)
       if (fishWidth > 0) used += fishWidth - HERO_HEADLINE_FISH_PX
+      continue
+    }
+    if (className.includes('titleGroup')) {
+      const gap = Number.parseFloat(style?.columnGap ?? '')
+      for (const sibling of child.children) {
+        if (isHeadlineTextNode(sibling) || sibling.hasAttribute(HIDE_ATTR)) continue
+        const badgeStyle = view.getComputedStyle(sibling)
+        if (badgeStyle.display === 'none' || badgeStyle.visibility === 'hidden') continue
+        const badgeWidth = rectWidth(sibling)
+        if (badgeWidth > 0) used += badgeWidth + (Number.isFinite(gap) ? gap : HERO_HEADLINE_GAP_PX)
+      }
       continue
     }
     const extra = rectWidth(child)

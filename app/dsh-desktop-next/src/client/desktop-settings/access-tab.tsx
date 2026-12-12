@@ -74,7 +74,7 @@ function formatLanErrorSummary(raw: string, zh: boolean): string {
 /** The Browser access tab: browser and LAN access, their URLs and the LAN certificate. */
 export function DesktopSettingsAccessTab({ model, webGroupRef }: {
   model: DesktopSettingsModel
-  webGroupRef?: RefObject<HTMLHeadingElement>
+  webGroupRef?: RefObject<HTMLHeadingElement | null>
 }) {
   const {
     t, api, capabilities, browserActions, tabSections, view, setConfirmLan, settingsWritable, browserAccess, mode,

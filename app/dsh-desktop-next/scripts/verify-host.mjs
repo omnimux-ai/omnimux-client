@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { ACCOUNT_NOTIFICATIONS_INTERVAL_MARKER, LEGACY_AGENT_TEAM_BUNDLE } from './upstream-family.ts'
-import { OFFICIAL_CONNECTORS } from '../src/upstream-family-labels.ts'
+import { OFFICIAL_CONNECTORS, WITHHELD_OFFICIAL_BUNDLES } from '../src/upstream-family-labels.ts'
 import { DesktopHostProcess } from '../lib/host-process.js'
 import { NextRecovery } from '../lib/recovery.js'
 import { NEXT_PACKAGE, NextProfiles } from '../lib/profiles.js'
@@ -231,6 +231,9 @@ try {
   const disabledSchedule = await rpc('setPluginEnabled', { id: scheduleRow.entryId, enabled: false })
   assert.equal(disabledSchedule.application, 'applied', JSON.stringify(disabledSchedule))
   const availableBundles = await rpc('listBundles')
+  for (const name of WITHHELD_OFFICIAL_BUNDLES) {
+    assert.equal(availableBundles.some(bundle => bundle.name === name), false, `Fresh Desktop must withhold ${name}`)
+  }
   // The official connectors Desktop adds to the on-demand catalog are offered uninstalled, at this DSH version.
   for (const name of OFFICIAL_CONNECTORS ?? []) {
     const bundle = availableBundles.find(row => row.name === name)
@@ -259,10 +262,14 @@ try {
       assert.equal(row?.fiberPhase, 'active', JSON.stringify(row))
     }
   }
-  // Official packages the installation declares among its optional bundles (Beta's OAR subagents) start switched
-  // off, and switching one on starts every row its patch inserts.
+  // Web owns chat import after the optional bundle was retired. Its limits RPC must be ready at startup.
+  const chatImport = '@deepseek-ai/dsh-deepseek-chat-import'
+  assert.equal(availableBundles.some(bundle => bundle.name === chatImport), false)
+  assert.equal(officialRows.find(row => row.moduleName === chatImport)?.fiberPhase, 'active')
+  assert.ok((await rpc('limits', {}, 'deepseekChatImport')).maxUploadBytes > 0)
+  // Turning on each official optional bundle starts every row its patch inserts.
   const installation = JSON.parse(readFileSync(NEXT_PACKAGE, 'utf8'))
-  for (const name of [...installation.dsh.optionalBundles.filter(name => name.startsWith('@deepseek-ai/')), '@deepseek-ai/dsh-deepseek-chat-import']) {
+  for (const name of installation.dsh.optionalBundles.filter(name => name.startsWith('@deepseek-ai/'))) {
     const bundle = (await rpc('listBundles')).find(row => row.name === name)
     assert.ok(bundle?.official && bundle.optional && !bundle.enabled && bundle.rows.length > 0, JSON.stringify(bundle))
     assert.equal(bundle.error, undefined, JSON.stringify(bundle))
@@ -273,7 +280,6 @@ try {
       const plugin = plugins.find(plugin => plugin.entryId !== undefined && plugin.entryId === row.entryId)
       assert.equal(plugin?.fiberPhase, 'active', `${name} row ${row.rowId}: ${JSON.stringify(plugin)}`)
     }
-    if (name === '@deepseek-ai/dsh-deepseek-chat-import') assert.ok((await rpc('limits', {}, 'deepseekChatImport')).maxUploadBytes > 0)
     // Rows with launch choices switch through the configuration editor; the shipped choice leaves no Profile override.
     const launchPresets = async (body) => {
       const response = await fetch(`${origin}/api/desktop-next/launch-presets`, body === undefined ? { headers: { cookie, origin } }

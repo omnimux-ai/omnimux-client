@@ -398,7 +398,7 @@ superseded_by: null
 | 检索自有、群聊与团队长期记忆或读取指定主题与索引 | 记忆面板 / `GET /omnimux/bots/memory` | `omnimux_bot_recall` | L2 | `Implemented` | 否 |
 | 将本地 CLI 智能体的待审批操作桥接至用户审批弹窗并回传允许或拒绝决议 | 审批卡片 / 本地 CLI MCP 审批桥 | `omnimux_bot_approve_cli_action` | L1 | `Implemented` | 是 (按动作一次性审批) |
 
-工具入参除 `omnimux_bot_start_task`（`title`、`brief`）外，涵盖 M1 团队配置、M3 多 Bot 群聊、M4 长期记忆与 M6 本地 CLI 审批桥四阶段全量工具（共 28 项，均声明 `output: { schema, render }`）。主对话、群聊与本地 CLI 工具由宿主页签作用域与 `when` 门控联合限制，成员隐私开关与引擎切换仅允许用户经 HTTP 修改，群聊删除必须提供 `confirm: true`。[Bot 插件说明](../../plugins/omnimux-bots/README.md)
+工具入参除 `omnimux_bot_start_task`（`title`、`brief`）外，涵盖 M1 团队配置、M3 多 Bot 群聊、M4 长期记忆与 M6 本地 CLI 审批桥四阶段全量工具（共 28 项，均声明 `output: { schema, render }`）。DSH 0.3 通过 `ctx.tools.include` 提供按会话动态筛选的工具源，`get` 与 `getAll` 按当前角色和会话范围判断主对话、群聊与本地 CLI 工具的可见性。缺少作用域时不提供 Bot 工具，执行时再次校验权限，成员隐私开关与引擎切换仅允许用户经 HTTP 修改，群聊删除必须提供 `confirm: true`。[Bot 插件说明](../../plugins/omnimux-bots/README.md)
 
 - 群聊发送的工具、HTTP 与原生入口共用持久化和成员投递服务。HTTP 发送与工具使用各自的请求标识，同一调用方在同一群内用同一标识重复提交一致的内容时查回原序号。原生失败恢复使用 `POST /omnimux/bots/groups/:id/relay-retry` 和原生发送记录的 `id`。该路由仅恢复当前群内的原始发送或补回显，不能替其他来源创建新消息。
 - 群聊投递待核验（`room_delivery_unknown`）使用 `POST /omnimux/bots/works/:workId/resume` 的单项核验路径。Host 只从原 Session 核对已尝试的投递，未证实的投递保持待核验。自动补发限于新格式中可确认尚未尝试的群投递意图。空闲原生会话有多条待处理输入时保留原队列。单项核验可以继续尚未发出的结果汇总。
@@ -468,6 +468,7 @@ superseded_by: null
 - **功能域**：10 平台社媒账号矩阵（TikTok / X / YouTube / Instagram / Facebook / 抖音 / 小红书 / 快手 / 微信视频号 / B 站）、交互式浏览器登录自动导入与自动关窗、静态防关联一致性预检（`ConsistencyGuard`）、动态跨号风控与出口 IP 熔断（`RiskController`）、内容寻址暂存与四阶段/后台一键 CDP 安全发布（`PublishOrchestrator`）、10 平台浏览器账号内无外部 API 本地数据采集与趋势分析（`AnalyticsService`）、去壳 Sidecar 与 stdio MCP 隔离指纹浏览器运行态、代理/规则/扩展与 Team Server E2EE 协同。
 - **存储**：`$DSH_HOME/omnimux/social/`（Stage 1/2 独立隔离于 legacy 插件存储）。
 - **状态**：已实装 10 个受控运营工具（与 `/omnimux/social/*` 共享 `SocialDispatcher`）+ `omnimuxSocial` Cordis Seam + 动态托管 19 个 `mcp__omnimux-social-browser__fury_*` MCP 工具。
+- **挂载计数**：运行环境通过 DSH 0.3 的 `ctx.tools.getAll()` 读取当前工具，仅统计 `mcp__omnimux-social-browser__` 命名空间。预期数量与实时数量分开。注册表缺失或暂不可读时桥接返回 `unavailable`，下次查询重新读取。服务运行中，摘要和详情在此状态显示“运行异常”。只有读到真实空列表才显示零挂载，服务未启动时保留停用提示。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|

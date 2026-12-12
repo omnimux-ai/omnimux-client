@@ -3,8 +3,8 @@ import { createPortal } from 'react-dom';
 import { ChevronDown, LoaderCircle, X } from 'lucide-react';
 import { directorPortal, directorServices } from './services';
 
-/** Isolated React 19 controls follow host tokens. Host primitives contain React 18
- * elements and cannot be passed across this root; no AntD runtime or global CSS. */
+/** Isolated controls follow host tokens. Host primitives belong to a separate
+ * React runtime and cannot be passed across this root. */
 type ConfirmOptions = { title: ReactNode; content?: ReactNode; okText?: string; cancelText?: string; onOk?: () => void | Promise<void>; onCancel?: () => void | Promise<void>; closable?: boolean; keyboard?: boolean; mask?: { closable?: boolean } };
 type ControlContext = { confirm: (options: ConfirmOptions) => void; notify: (kind: 'success' | 'warning' | 'error' | 'info', message: string) => void };
 const Context = createContext<ControlContext | null>(null);

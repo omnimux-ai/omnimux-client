@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { registerBotTool } from './tool-admission.js'
 import { buildFallbackContext } from '../vendor/context-pack.js'
 import { ACTIVE_TASK_STATUSES, foregroundAddress, pushThreadPart, taskAddress } from '../vendor/threads.js'
 import { BOTS_SOURCE_KIND, HANDOFF_ACK, TASK_FOLLOW_UP_DELIVERY_PREFIX, deliverPrompt, headOf, isWakingMessage, readSessionEvidence, textOf } from './delivery.js'
@@ -1882,7 +1883,7 @@ export function createBotTasksService(ctx, {
 
   const definitions = toolEntries.map(e => e.def)
   const disposers = typeof ctx.tools?.register === 'function'
-    ? toolEntries.map(e => ctx.tools.register(e.def, { when: e.when }))
+    ? toolEntries.map(e => registerBotTool(ctx.tools, e.def, e.when))
     : []
 
   function close() {

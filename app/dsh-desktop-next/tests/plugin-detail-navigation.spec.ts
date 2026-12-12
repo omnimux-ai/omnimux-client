@@ -17,7 +17,7 @@ vi.mock('react', async importOriginal => ({
     }]
   },
 }))
-vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
+vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', () => ({
   Button: 'button', PluginArtworkDefault: 'svg', PluginArtworkSubagent: 'svg', Switch: 'input', StateDot: 'span',
   Toast: 'aside', Modal: 'dialog', IconSettingsOutlineRegular: 'svg',
   IconWarningOutlineRegular: 'svg', Tag: 'span',
@@ -39,6 +39,10 @@ const switchOf = (enable: Node): Node => nodes(render(enable)).find(node => type
 /** Group ids on the list page; dsh 0.2.1-alpha.2 splits official cards into basic and extensions. */
 const groups = (tree: Node): string[] => nodes(tree).filter(node => node.props['data-plugin-group']).map(node => node.props['data-plugin-group'])
 /** Cards on the list page; the official count badge is gone since 0.2.1-alpha.2. */
+function openPackageCard(card: Node): void {
+  component(render(card), 'CardHead')!.props.onOpen()
+}
+
 const cardCount = (tree: Node): number => nodes(tree).filter(node => typeof node.type === 'function' && ['PackageCard', 'ItemCard'].includes(node.type.name)).length
 
 /** Execute the installed official page, replacing only its external services and React hook scheduler. */
@@ -63,12 +67,12 @@ function fixture() {
         if (!(index in hookState)) hookState[index] = typeof initial === 'function' ? (initial as () => unknown)() : initial
         return [hookState[index], (value: unknown) => { hookState[index] = value }]
       },
-      useEffect() {}, useId: () => 'description', useRef: () => ({ current: null }),
+      useCallback: (fn: unknown) => fn, useEffect() {}, useId: () => 'description', useRef: () => ({ current: null }),
       useLayoutEffect(effect: () => void) { layoutEffects.push(effect) },
     }
     if (id === 'react-dom') return {}
-    if (id === '@deepseek-ai/dsh-client-ui-primitives') return new Proxy({}, { get: (_, name) => (props: Node['props']) => jsx(String(name), props) })
-    if (id === '@deepseek-ai/dsh-client-ui-slots') return { resolveSlotLabel: (label: unknown) => label }
+    if (id === '@deepseek-ai/dsh-client-ui-primitives/client') return new Proxy({}, { get: (_, name) => (props: Node['props']) => jsx(String(name), props) })
+    if (id === '@deepseek-ai/dsh-client-ui-slots/client') return { resolveSlotLabel: (label: unknown) => label }
     if (id === '@deepseek-ai/dsh-client-store') return {
       createSnapshotStore: (state: unknown) => {
         let current = state
@@ -84,7 +88,8 @@ function fixture() {
   }
   runInNewContext(source, { window: { __ModuleLoader__: { load: (entry: { factory: (require: unknown) => { apply: typeof apply } }) => { apply = entry.factory(require).apply } } } })
   const noop = () => () => {}
-  apply!({ effect: (effect: () => void) => effect(), on: noop, provide: noop,
+  // The optional input-trigger service used for @-mentions is absent in this page fixture.
+  apply!({ effect: (effect: () => void) => effect(), on: noop, provide: noop, inject: noop,
     locale: { register: noop, bind: () => (key: string) => key, resolveText: (text: string) => text,
       getSnapshot: () => ({ revision: 0 }), subscribe: noop }, remote: { $on: noop },
     // The page mounts only while the Peer may list bundles; this fixture always may.
@@ -134,7 +139,7 @@ function fixture() {
     // dsh 0.2.3 reports the page's own plugin synchronization.
     useClientSync: (select: (sync: { syncing: boolean; failures: unknown[] }) => unknown) => select({ syncing: false, failures: [] }), retryClient: vi.fn(),
     useBundleDetails: (select: (details: unknown) => unknown) => select({}), useLocale: (select: (locale: { active: string }) => unknown) => select({ active: 'en' }),
-    createHeaderRef: () => () => {}, ensureVersions: vi.fn(), loadDetail: vi.fn(),
+    createHeaderRef: () => () => {}, useDocumentPortal: () => 'document-portal', ensureVersions: vi.fn(), loadDetail: vi.fn(),
     renderSlot: (name: string, owner: Record<string, unknown>, options?: unknown) => {
       if (name === 'plugins.overview') overview = owner as typeof overview
       if (name === 'plugins.tab') tab = owner as typeof tab
@@ -221,7 +226,7 @@ it('preserves ordinary official cards and their navigation when no overview entr
   expect(groups(list)).toEqual(['basic', 'extensions'])
   expect(cardCount(list)).toBe(3)
   const card = nodes(list).find(node => typeof node.type === 'function' && node.type.name === 'PackageCard' && node.props.pkg.name === 'official-team')!
-  card.props.onOpen()
+  openPackageCard(card)
   expect(component(app.page(), 'PackageDetail')?.props.pkg.name).toBe('official-team')
 })
 
@@ -261,7 +266,7 @@ it('keeps an official optional bundle in the extensions group with its artwork, 
   voiceInput.enabled = true
   const activeHead = component(render(findCard()), 'CardHead')!
   expect(switchOf(component(activeHead.props.end, 'EnableSwitch')!).props.checked).toBe(true)
-  card.props.onOpen()
+  openPackageCard(card)
   const detail = render(component(app.page(), 'PackageDetail')!)
   expect(component(detail, 'RowsSection')?.props.rows).toEqual(voiceInput.rows)
   const top = component(detail, 'DetailTop')!
@@ -291,7 +296,7 @@ it('draws a Desktop bundle group like the official experimental group, with its 
   expect([notice.props.owner, notice.props.options]).toEqual([{ group: 'beta' }, { only: 'beta' }])
   expect(packageCards(more).map(card => card.props.pkg.name)).toEqual([shipped.name, onDemand.name])
   // A member's page names the group in its breadcrumb and returns to the group's More page.
-  packageCards(more)[0]!.props.onOpen()
+  openPackageCard(packageCards(more)[0]!)
   const detail = component(app.page(), 'PackageDetail')!
   expect([detail.props.inMore, detail.props.moreLabel]).toEqual([true, 'Beta plugins'])
   const top = component(render(detail), 'DetailTop')!
@@ -336,7 +341,7 @@ it('returns from item, plugin and row pages, a More list and a contributed tab t
   expect(body.scrollTop).toBe(0)
   // The main list, a plugin's page opened from it, and back; opening a page leaves the position to the browser.
   scroll(480)
-  card(app.page(), 'official-team').props.onOpen()
+  openPackageCard(card(app.page(), 'official-team'))
   const official = app.page()
   expect(body.scrollTop).toBe(480)
   scroll(0)
@@ -349,7 +354,7 @@ it('returns from item, plugin and row pages, a More list and a contributed tab t
   const more = app.page()
   scroll(0)
   scroll(150)
-  card(more, app.remote.name).props.onOpen()
+  openPackageCard(card(more, app.remote.name))
   const remote = app.page()
   scroll(0)
   scroll(90)
@@ -443,7 +448,7 @@ it('seeds PluginControls, RemoteControlSettings, and ComputerUseSettings from th
   render(component(OverviewView!(props), 'ComputerUseSettings')!)
   for (const effect of hooks.effects.splice(0)) effect()
   await vi.waitFor(() => {
-    expect(listBundles).toHaveBeenCalledTimes(1)
+    expect(listBundles).toHaveBeenCalledExactlyOnceWith({})
     expect(listPlugins).toHaveBeenCalledTimes(1)
   })
   await Promise.all([listBundles.mock.results[0]!.value, listPlugins.mock.results[0]!.value])
@@ -676,7 +681,7 @@ it('hides core OmniMux base bundles, lists shipped business bundles without unin
     return nodes(top.props.actions).some(node => node.props?.children === 'uninstall')
   }
 
-  workflowCard.props.onOpen()
+  openPackageCard(workflowCard)
   const freshDetail = component(app.page(), 'PackageDetail')!
   expect(freshDetail.props.pkg.name).toBe('omnimux-workflow')
   expect(hasUninstallButton(freshDetail)).toBe(false)
@@ -699,7 +704,7 @@ it('hides core OmniMux base bundles, lists shipped business bundles without unin
   const communityCard = nodes(devList).find(
     node => typeof node.type === 'function' && node.type.name === 'PackageCard' && node.props.pkg.name === 'community-demo-plugin',
   )!
-  communityCard.props.onOpen()
+  openPackageCard(communityCard)
   const communityDetail = component(app.page(), 'PackageDetail')!
   expect(hasUninstallButton(communityDetail)).toBe(true)
 })

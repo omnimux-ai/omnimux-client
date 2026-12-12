@@ -124,7 +124,7 @@ describe('retired-presets runtime redirect', () => {
     const registry = createFakeRegistry(['omni-agent', 'cordis'])
     const dispose = installRetiredPresetRedirect(registry)
     try {
-      for (const retiredId of ['tiktok-agent', 'instagram-agent', 'standard', 'drama-agent', 'expert-video']) {
+      for (const retiredId of ['tiktok-agent', 'instagram-agent', 'standard', 'chat', 'drama-agent', 'expert-video']) {
         assert.deepEqual(await registry.resolve(retiredId), { id: DEFAULT_PRODUCT_PRESET_ID })
         assert.deepEqual(await registry.acquireScope(retiredId), { key: DEFAULT_PRODUCT_PRESET_ID })
         assert.deepEqual(await registry.mount('ctx-a', retiredId), { id: DEFAULT_PRODUCT_PRESET_ID })

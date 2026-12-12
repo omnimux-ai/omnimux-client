@@ -1,4 +1,5 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { registerBotTool } from './tool-admission.js'
 import { readSessionEvidence, textOf } from './delivery.js'
 import { BotError } from './state.js'
 
@@ -330,9 +331,7 @@ export function createReadOwnChatService(ctx, {
 
   const disposers = []
   if (typeof ctx.tools?.register === 'function') {
-    const off = ctx.tools.register(readOwnChatTool, {
-      when: ({ agent }) => Boolean(resolveCaller(agent)),
-    })
+    const off = registerBotTool(ctx.tools, readOwnChatTool, ({ agent }) => Boolean(resolveCaller(agent)))
     if (typeof off === 'function') disposers.push(off)
   }
 

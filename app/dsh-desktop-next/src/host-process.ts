@@ -3,6 +3,7 @@
 import type { LogInput } from './log-record.ts'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { join } from 'node:path'
+import { createInterface } from 'node:readline'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { MAX_HEADER_BYTES } from './browser-sessions.ts'
 import { desktopNodeEnvironment } from './node-environment.ts'
@@ -12,6 +13,7 @@ import { FAIL_LOUD_LINE, hostCrash, outsidePackage, stackPackages, type HostCras
 import { isDesktopStartupEntry, MAX_STARTUP_ENTRIES, type DesktopStartupEntry } from './host-startup-limit.ts'
 import { isHostMemoryUsage, type HostMemoryUsage, type MemoryHostExit } from './memory-monitor.ts'
 import { isDesktopNotification } from './notifications.ts'
+import { maskSecrets } from './mask-secrets.ts'
 import type { DesktopPermission, DesktopPermissionAction, DesktopPermissionSnapshot } from './permissions.ts'
 import type { DesktopQuitInspection } from './host/quit-inspection.ts'
 import { createFileDragAuthorization, isOperationEvidence } from './upstream-family.ts'
@@ -360,9 +362,16 @@ export class DesktopHostProcess {
     this.diagnostic({ source: 'host.process', event: 'spawn', pid: child.pid })
     child.stderr?.setEncoding('utf8')
     child.stderr?.on('data', (chunk: string) => { this.stderr = (this.stderr + chunk).slice(-MAX_HOST_DIAGNOSTIC_CHARS); this.onLog?.(chunk, 'stderr', child.pid) })
-    child.stdout?.setEncoding('utf8')
-    child.stdout?.on('data', (chunk: string) => { this.onLog?.(chunk, 'stdout', child.pid) })
-    child.stdout?.pipe(process.stdout)
+    if (child.stdout !== null) {
+      // The CLI prints authenticated launch URLs. Only the private ready message carries the original URL.
+      // Read whole lines so a credential split across input chunks is masked before either output sees it.
+      const lines = createInterface({ input: child.stdout, crlfDelay: Infinity, terminal: false })
+      lines.on('line', (line) => {
+        const output = `${maskSecrets(line)}\n`
+        this.onLog?.(output, 'stdout', child.pid)
+        process.stdout.write(output)
+      })
+    }
     child.on('message', (message: unknown) => {
       // Like memory readings, operation evidence is observational and never reaches control handling.
       try { if ((this.observer?.operation ?? isOperationEvidence)?.(message) === true) return } catch { /* A failing observer leaves the message to the events below. */ }
@@ -617,8 +626,10 @@ export class DesktopHostProcess {
     this.onPlatformSession?.(null)
     if (child.connected) child.send({ type: 'shutdown' }, (error) => { if (error !== null) this.fail(error) })
     const exited = this.exitPromise ?? Promise.resolve()
-    const graceful = await exitsWithin(exited, requireGraceful ? 10_000 : 3_000)
-    const signalTimeoutMs = requireGraceful ? 5_000 : 750
+    // SIGTERM starts DSH disposal outside the pending HMR transaction. Reserve
+    // most of the ordinary 4.5s Host budget for serialized shutdown after recovery.
+    const signalTimeoutMs = requireGraceful ? 5_000 : 300
+    const graceful = await exitsWithin(exited, requireGraceful ? 10_000 : 4_500 - 2 * signalTimeoutMs)
     if (!graceful) { this.diagnostic({ source: 'host.process', event: 'shutdown.escalate', level: 'warn', pid: child.pid, fields: { signal: 'SIGTERM' } }); child.kill('SIGTERM') }
     if (!await exitsWithin(exited, signalTimeoutMs)) {
       this.diagnostic({ source: 'host.process', event: 'shutdown.escalate', level: 'warn', pid: child.pid, fields: { signal: 'SIGKILL' } })

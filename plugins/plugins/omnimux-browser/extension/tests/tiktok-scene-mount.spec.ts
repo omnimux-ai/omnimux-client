@@ -93,10 +93,6 @@ function hover(anchor: HTMLAnchorElement): void {
 
 beforeEach(() => {
   document.body.innerHTML = ''
-  // `initTiktokScene` disposes its own previous mount before installing a new
-  // one, so each case releases the observers, the address watcher and the
-  // pointer listeners of the last; this only clears the leftover host element.
-  for (const stale of Array.from(document.querySelectorAll(`#${TIKTOK_SCENE_HOST_ID}`))) stale.remove()
   sent = []
   vi.stubGlobal('chrome', {
     runtime: {
@@ -109,6 +105,13 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  // Release the document observer and its pending timer while jsdom still
+  // owns the window, including after the final case and failed assertions.
+  const sceneGlobal = globalThis as typeof globalThis & {
+    __dshBrowserTiktokScene?: { dispose(): void }
+  }
+  sceneGlobal.__dshBrowserTiktokScene?.dispose()
+  delete sceneGlobal.__dshBrowserTiktokScene
   vi.unstubAllGlobals()
 })
 

@@ -12,6 +12,7 @@ import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { findChromePath } from '../../../../scripts/worktree-web-qa.mjs';
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '../../../../..');
@@ -154,6 +155,7 @@ window.__viewerReady = true;
   await esbuild.build({
     stdin: { contents: entrySource, resolveDir: pluginsRoot, loader: 'jsx' },
     bundle: true,
+    plugins: [dshPrimitivesForTest()],
     format: 'iife',
     outfile: bundleOut,
     alias: {

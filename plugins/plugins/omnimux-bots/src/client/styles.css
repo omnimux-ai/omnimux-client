@@ -1,3 +1,6 @@
+body {
+  --omx-state-running: color-mix(in hsl, var(--dsw-static-green-500) 40%, var(--dsw-static-violet-600));
+}
 .omx-bots-tree {
   --omx-sidebar-row-top-lh: 18px;
   --omx-sidebar-row-gap: 2px;
@@ -165,7 +168,7 @@
   height: 6px;
   border-radius: 50%;
   flex: none;
-  background: var(--omnimux-bots-tint, var(--dsw-alias-state-business-primary));
+  background: var(--omnimux-bots-tint, var(--omx-state-running));
 }
 .omx-bot-section-count {
   margin-inline-start: auto;
@@ -293,7 +296,10 @@ body[data-ds-dark-theme] .omx-bot-swatch[data-color='graphite'] {
   background: var(--dsw-alias-state-idle-primary);
 }
 .omx-bot-status-dot[data-state='idle'] { background: var(--dsw-alias-state-idle-primary); }
-.omx-bot-status-dot[data-state='running'] { background: var(--dsw-alias-state-business-primary); }
+.omx-bot-status-dot[data-state='running'] {
+  background: var(--omx-state-running);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--omx-state-running) 26%, transparent);
+}
 .omx-bot-status-dot[data-state='waitingApproval'] { background: var(--dsw-alias-state-warn-primary); }
 .omx-bot-status-dot[data-state='done'] { background: var(--dsw-alias-state-success-primary); }
 .omx-bot-status-dot[data-state='failed'] { background: var(--dsw-alias-state-error-primary); }
@@ -426,7 +432,7 @@ body[data-ds-dark-theme] .omx-bot-swatch[data-color='graphite'] {
 .omx-bot-inspector {
   box-sizing: border-box;
   height: 100%;
-  padding: 16px;
+  padding: 12px 14px 16px;
   overflow-y: auto;
   overflow-x: hidden;
   min-width: 0;
@@ -437,12 +443,12 @@ body[data-ds-dark-theme] .omx-bot-swatch[data-color='graphite'] {
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 10px;
+  margin-bottom: 6px;
 }
 .omx-bot-inspector-title-wrap {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 6px;
+  gap: 3px;
   min-width: 0;
 }
 .omx-bot-inspector-title-row {
@@ -452,11 +458,30 @@ body[data-ds-dark-theme] .omx-bot-swatch[data-color='graphite'] {
   gap: 6px;
   min-width: 0;
 }
+.omx-bot-inspector-role {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}
 .omx-bot-inspector h2 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
 .omx-bot-inspector h3 { font-size: 13px; margin: 14px 0 6px; }
 .omx-bot-inspector .omx-bot-caption { margin: 4px 0 10px; overflow-wrap: anywhere; }
 .omx-bot-inspector-actions { margin: 8px 0; }
-.omx-bot-tabs { margin-bottom: 12px; max-width: 100%; min-width: 0; }
+.omx-bot-tabs-wrap {
+  max-width: 100%;
+  min-width: 0;
+  margin: 0 -4px 10px;
+  padding-inline: 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  border-bottom: 1px solid var(--dsw-alias-border-l1);
+}
+.omx-bot-tabs-wrap::-webkit-scrollbar {
+  display: none;
+}
+.omx-bot-tabs { margin-bottom: 0; min-width: 0; }
 .omx-bot-tab-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
 .omx-bot-card {
   box-sizing: border-box;
@@ -530,13 +555,13 @@ body[data-ds-dark-theme] .omx-bot-swatch[data-color='graphite'] {
   pointer-events: none;
 }
 
-[data-color='deepseek'] { --omnimux-bots-tint: var(--dsw-static-deepseek-500); }
-[data-color='blue'] { --omnimux-bots-tint: var(--dsw-static-blue-500); }
+[data-color='deepseek'] { --omnimux-bots-tint: color-mix(in hsl, var(--dsw-static-green-500) 30%, var(--dsw-static-violet-600)); }
+[data-color='blue'] { --omnimux-bots-tint: color-mix(in hsl, var(--dsw-static-green-500) 40%, var(--dsw-static-violet-600)); }
 [data-color='violet'] { --omnimux-bots-tint: var(--dsw-static-violet-400); }
 [data-color='orange'] { --omnimux-bots-tint: var(--dsw-static-amber-500); }
 [data-color='green'] { --omnimux-bots-tint: var(--dsw-static-green-500); }
 [data-color='magenta'] { --omnimux-bots-tint: var(--dsw-static-violet-600); }
-[data-color='cyan'] { --omnimux-bots-tint: var(--dsw-static-blue-400); }
+[data-color='cyan'] { --omnimux-bots-tint: color-mix(in hsl, var(--dsw-static-green-500) 58%, var(--dsw-static-violet-600)); }
 [data-color='red'] { --omnimux-bots-tint: var(--dsw-static-red-500); }
 [data-color='yellow'] { --omnimux-bots-tint: var(--dsw-static-amber-400); }
 [data-color='brown'] { --omnimux-bots-tint: var(--dsw-static-amber-600); }
@@ -546,11 +571,17 @@ body[data-ds-dark-theme] .omx-bot-swatch[data-color='graphite'] {
 [data-color='charcoal'] { --omnimux-bots-tint: var(--dsw-static-neutral-700); }
 [data-color='graphite'] { --omnimux-bots-tint: var(--dsw-static-neutral-bluish-600); }
 [data-color='rose'] { --omnimux-bots-tint: var(--dsw-static-red-400); }
-[data-color='sky'] { --omnimux-bots-tint: var(--dsw-static-blue-450); }
+[data-color='sky'] { --omnimux-bots-tint: color-mix(in hsl, var(--dsw-static-green-400) 44%, var(--dsw-static-violet-400)); }
 [data-color='tangerine'] {
   --omnimux-bots-tint: color-mix(in srgb, var(--dsw-static-red-500) 42%, var(--dsw-static-amber-400));
 }
-[data-color='cobalt'] { --omnimux-bots-tint: var(--dsw-static-blue-600); }
+[data-color='cobalt'] { --omnimux-bots-tint: color-mix(in hsl, var(--dsw-static-green-500) 22%, var(--dsw-static-violet-600)); }
+body[data-ds-dark-theme] [data-color='cobalt'] {
+  --omnimux-bots-tint: color-mix(in hsl, var(--dsw-static-green-500) 26%, var(--dsw-static-violet-400));
+}
+body[data-ds-dark-theme] .omx-avatar[data-color='cobalt'] {
+  --omx-avatar-ink: var(--dsw-static-neutral-850);
+}
 
 .omx-task-header-actions {
   display: inline-flex;
@@ -971,8 +1002,8 @@ body[data-ds-dark-theme] .omx-bot-swatch[data-color='graphite'] {
 }
 
 .omx-room-member-chip[data-busy] {
-  border-color: var(--dsw-alias-state-business-primary);
-  background: var(--dsw-alias-state-business-tertiary);
+  border-color: var(--omx-state-running);
+  background: color-mix(in srgb, var(--omx-state-running) 14%, var(--dsw-alias-bg-layer-1));
 }
 
 .omx-room-member-name {
@@ -1655,6 +1686,11 @@ body[data-ds-dark-theme] .omx-bot-swatch[data-color='graphite'] {
 .omx-mem-nav {
   max-width: 100%;
   overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.omx-mem-nav::-webkit-scrollbar {
+  display: none;
 }
 
 .omx-mem-section {

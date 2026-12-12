@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
@@ -460,21 +461,17 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
       platform: 'node',
       jsx: 'automatic',
       nodePaths: [resolve(repo, 'packages/dsh-ui-kit/node_modules'), resolve(repo, '../node_modules')],
-      external: ['react', 'react-dom'],
-      plugins: [{
-        name: 'css-module-stub',
-        setup(b) {
-          b.onLoad({ filter: /\.css$/ }, () => ({ contents: 'export default new Proxy({}, { get: (_, k) => String(k) })', loader: 'js' }))
+      external: ['react', 'react-dom', 'react/jsx-runtime'],
+      plugins: [
+        dshPrimitivesForTest(),
+        {
+          name: 'css-module-stub',
+          setup(b) {
+            b.onLoad({ filter: /\.css$/ }, () => ({ contents: 'export default new Proxy({}, { get: (_, k) => String(k) })', loader: 'js' }))
+          },
         },
-      }],
+      ],
     })
-    const kitMod = { exports: {} }
-    new Function('require', 'module', 'exports', out.outputFiles[0].text)((id) => {
-      if (id === 'react') return React
-      if (id === 'react-dom') return require('react-dom')
-      return require(id)
-    }, kitMod, kitMod.exports)
-    const { Drawer, ConfirmModal } = kitMod.exports
 
     const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://127.0.0.1/' })
     const saved = {
@@ -490,6 +487,13 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
       IS_REACT_ACT_ENVIRONMENT: globalThis.IS_REACT_ACT_ENVIRONMENT,
     }
     Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, Element: dom.window.Element, Node: dom.window.Node, KeyboardEvent: dom.window.KeyboardEvent, IS_REACT_ACT_ENVIRONMENT: true })
+    const kitMod = { exports: {} }
+    new Function('require', 'module', 'exports', out.outputFiles[0].text)((id) => {
+      if (id === 'react') return React
+      if (id === 'react-dom') return require('react-dom')
+      return require(id)
+    }, kitMod, kitMod.exports)
+    const { Drawer, ConfirmModal } = kitMod.exports
     const root = createRoot(dom.window.document.getElementById('root'))
     let drawerCloses = 0
     let confirmCloses = 0
@@ -579,21 +583,17 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
       platform: 'node',
       jsx: 'automatic',
       nodePaths: [resolve(repo, 'packages/dsh-ui-kit/node_modules'), resolve(repo, '../node_modules')],
-      external: ['react', 'react-dom'],
-      plugins: [{
-        name: 'css-module-stub',
-        setup(b) {
-          b.onLoad({ filter: /\.css$/ }, () => ({ contents: 'export default new Proxy({}, { get: (_, k) => String(k) })', loader: 'js' }))
+      external: ['react', 'react-dom', 'react/jsx-runtime'],
+      plugins: [
+        dshPrimitivesForTest(),
+        {
+          name: 'css-module-stub',
+          setup(b) {
+            b.onLoad({ filter: /\.css$/ }, () => ({ contents: 'export default new Proxy({}, { get: (_, k) => String(k) })', loader: 'js' }))
+          },
         },
-      }],
+      ],
     })
-    const kitMod = { exports: {} }
-    new Function('require', 'module', 'exports', out.outputFiles[0].text)((id) => {
-      if (id === 'react') return React
-      if (id === 'react-dom') return require('react-dom')
-      return require(id)
-    }, kitMod, kitMod.exports)
-    const { Drawer } = kitMod.exports
 
     const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://127.0.0.1/' })
     const saved = {
@@ -609,6 +609,13 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
       IS_REACT_ACT_ENVIRONMENT: globalThis.IS_REACT_ACT_ENVIRONMENT,
     }
     Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, Element: dom.window.Element, Node: dom.window.Node, KeyboardEvent: dom.window.KeyboardEvent, IS_REACT_ACT_ENVIRONMENT: true })
+    const kitMod = { exports: {} }
+    new Function('require', 'module', 'exports', out.outputFiles[0].text)((id) => {
+      if (id === 'react') return React
+      if (id === 'react-dom') return require('react-dom')
+      return require(id)
+    }, kitMod, kitMod.exports)
+    const { Drawer } = kitMod.exports
     const root = createRoot(dom.window.document.getElementById('root'))
     let lowerCloses = 0
     let upperCloses = 0

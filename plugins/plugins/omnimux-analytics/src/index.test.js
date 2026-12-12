@@ -180,8 +180,10 @@ test('effect label is clear and disposal is idempotent', async () => {
   const effects = []
   apply(makeCtx(handlers, effects), { websiteId: 'w-1', flushIntervalMs: 5 })
   assert.equal(effects[0][1], 'omnimux-analytics: dispose event queue')
-  effects[0][0]()
-  effects[0][0]()
+  const dispose = effects[0][0]()
+  assert.equal(typeof dispose, 'function')
+  dispose()
+  dispose()
   await tick()
   assert.equal(captured.length, 0)
 })
