@@ -7,7 +7,7 @@
 import { inferExtension } from '@omnimux/client-shared/attachments-store'
 import { resolveProductPreview } from '../components/product-picker/product-attachment-sync.js'
 import { loadCreativeTemplates } from '../session-guide/templates/creative-templates-client.js'
-import FEATURED_SKILLS_JSON from '../session-guide/skills/featured-skills.json' with { type: 'json' }
+import FEATURED_SKILLS_JSON from '@omnimux/client-shared/featured-skills'
 
 /**
  * 安全加载精选技能数据代理（对齐 library-stage-model.js 使用标准 ESM 静态导入，严禁动态执行）

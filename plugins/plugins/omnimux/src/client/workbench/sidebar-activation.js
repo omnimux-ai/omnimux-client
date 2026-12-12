@@ -18,7 +18,7 @@
  */
 
 import { getConversationCollapsed, readConversationCollapsedFromDom } from '../conversation-collapse.js'
-import { readConversationColumnWidth } from '../split-compact-layout.js'
+import { readConversationColumnWidth } from '@omnimux/client-shared/split-compact-layout'
 import { notifyWorkbenchChange } from './event-bus.js'
 import { WORKBENCH_TAB_TITLE_FALLBACKS } from './focus-state.js'
 import { findOfficialSidebarColumn } from './geometry.js'

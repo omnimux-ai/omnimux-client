@@ -15,8 +15,8 @@ import { createRoot } from 'react-dom/client';
 const here = dirname(fileURLToPath(import.meta.url));
 const omnimuxRoot = join(here, '../../../..');
 const stylesSrc = readFileSync(join(omnimuxRoot, 'src/client/session-guide/styles.js'), 'utf8');
-const cardSrc = readFileSync(join(omnimuxRoot, 'src/client/session-guide/skills/SkillCard.jsx'), 'utf8');
-const catalogSrc = readFileSync(join(omnimuxRoot, 'src/client/session-guide/catalog.js'), 'utf8');
+const cardSrc = readFileSync(join(omnimuxRoot, '../../packages/client-shared/src/skills/SkillCard.jsx'), 'utf8');
+const catalogSrc = readFileSync(join(omnimuxRoot, '../omnimux-inspiration/src/explore/catalog.js'), 'utf8');
 
 const cardBlock = stylesSrc.slice(
   stylesSrc.indexOf('/* Plan A 工作台技能卡片'),
@@ -25,7 +25,7 @@ const cardBlock = stylesSrc.slice(
 
 const tplItemEntry = join(omnimuxRoot, '..', 'omnimux-inspiration/src/explore/templates/TemplateCardItem.jsx');
 const built = await build({
-  entryPoints: [join(omnimuxRoot, 'src/client/session-guide/skills/SkillCard.jsx')],
+  entryPoints: [join(omnimuxRoot, '../../packages/client-shared/src/skills/SkillCard.jsx')],
   bundle: true,
   write: false,
   format: 'cjs',

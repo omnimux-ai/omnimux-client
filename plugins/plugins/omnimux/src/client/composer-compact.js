@@ -14,9 +14,19 @@
  */
 
 import { listSessionMaterials, materialCandidates, parseMaterialMention } from './attachments/materialMentionSource.ts'
+import {
+  COMPOSER_COMPACT_ATTR,
+  INLINE_DENSITY,
+  INLINE_GEOMETRY_PROPERTIES,
+  getInlineCardOverrides,
+  restoreInlineCard,
+  inlineContentWidth,
+  releaseInlineComposerGeometry,
+  measureInlineComposerDemand,
+} from '@omnimux/client-shared/composer-geometry'
 
+export { COMPOSER_COMPACT_ATTR, releaseInlineComposerGeometry, measureInlineComposerDemand }
 export const COMPOSER_COMPACT_STYLE_ID = 'omnimux-composer-compact-chrome'
-export const COMPOSER_COMPACT_ATTR = 'data-omnimux-composer-density'
 export const COMPOSER_COMPACT_DENSITY = Object.freeze({ full: 'full', short: 'short', icon: 'icon' })
 export const COMPOSER_COMPACT_FULL_MIN_PX = 560
 export const COMPOSER_COMPACT_SHORT_MIN_PX = 460
@@ -554,61 +564,8 @@ export function syncHeroWorkspaceRowToCard(doc = hostDocument()) {
   root.style.setProperty('--omnimux-composer-card-offset', `${offset}px`)
 }
 
-const inlineCardOverrides = new Map()
+const inlineCardOverrides = getInlineCardOverrides()
 const inlineDensityCards = new Set()
-const INLINE_DENSITY = 'data-omnimux-inline-density'
-const INLINE_GEOMETRY_PROPERTIES = ['width', 'max-width', 'margin-left', 'margin-right', 'left']
-
-function restoreInlineCard(card, saved) {
-  for (const [name, value, priority] of saved) {
-    if (value) card.style.setProperty(name, value, priority)
-    else card.style.removeProperty(name)
-  }
-  card.removeAttribute(INLINE_DENSITY)
-}
-
-/** Intrinsic single-row demand excludes floating menus and hidden descendants. */
-function inlineContentWidth(node, win) {
-  const css = win.getComputedStyle(node)
-  if (css.display === 'none' || css.position === 'absolute' || css.position === 'fixed') return 0
-  const children = Array.from(node.children).filter((child) => {
-    const style = win.getComputedStyle(child)
-    return style.display !== 'none' && !['absolute', 'fixed'].includes(style.position)
-  })
-  const edge = (parseFloat(css.paddingLeft) || 0) + (parseFloat(css.paddingRight) || 0)
-    + (parseFloat(css.borderLeftWidth) || 0) + (parseFloat(css.borderRightWidth) || 0)
-  if (!children.length || node.matches('button, svg, input')) return Math.max(node.getBoundingClientRect().width, node.scrollWidth || 0)
-  const widths = children.map((child) => inlineContentWidth(child, win))
-  if (css.display.includes('flex') && css.flexDirection !== 'column') {
-    return widths.reduce((sum, value) => sum + value, 0) + Math.max(0, children.length - 1) * (parseFloat(css.columnGap) || 0) + edge
-  }
-  return Math.max(0, ...widths) + edge
-}
-
-/** Release temporary inline geometry before the dock owner measures its card. */
-export function releaseInlineComposerGeometry(card) {
-  const saved = inlineCardOverrides.get(card)
-  if (saved) {
-    restoreInlineCard(card, saved)
-    inlineCardOverrides.delete(card)
-  }
-}
-
-/** Intrinsic full-label demand; the caller retains ownership of dock geometry. */
-export function measureInlineComposerDemand(card) {
-  const win = card?.ownerDocument?.defaultView
-  const row = card?.querySelector(':scope > [class*="row"]:has(> [class*="tools"])')
-  if (!win || !row || !card.querySelector('[data-omx-quick-shortcut-controls]') || !card.getBoundingClientRect().width) return 0
-  const previous = card.getAttribute(INLINE_DENSITY)
-  card.setAttribute(INLINE_DENSITY, 'full')
-  try {
-    const css = win.getComputedStyle(card)
-    return Math.ceil(inlineContentWidth(row, win) + ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce((sum, key) => sum + (parseFloat(css[key]) || 0), 0))
-  } finally {
-    if (previous === null) card.removeAttribute(INLINE_DENSITY)
-    else card.setAttribute(INLINE_DENSITY, previous)
-  }
-}
 
 /** Card-local temporary width; saved user preference and message width are untouched. */
 export function syncInlineComposerWidths(doc = hostDocument(), changedCards = null) {

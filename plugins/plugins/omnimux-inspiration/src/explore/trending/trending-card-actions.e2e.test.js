@@ -90,7 +90,7 @@ function setupDom() {
 
 test('E2E: 爆款趋势卡片全流程交互测试（平台Badge、详情弹窗与复刻入框）', async () => {
   const { host, root, cleanup } = setupDom()
-  const { TrendingVideoCard } = await loadComponent('../../../../omnimux/src/client/session-guide/trending/TrendingVideoCard.jsx')
+  const { TrendingVideoCard } = await loadComponent('../../../../../packages/client-shared/src/trending/TrendingVideoCard.jsx')
 
   try {
     const item = {

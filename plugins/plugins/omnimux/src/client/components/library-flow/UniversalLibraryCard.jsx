@@ -2,8 +2,8 @@ import React, { useEffect } from 'react'
 import { AssetPickerCard, ensureAssetCardStyles } from '@omnimux/client-shared/picker-cards/asset-card'
 import { ProductPickerCard, ensureProductCardStyles } from '@omnimux/client-shared/picker-cards/product-card'
 import { InspirationPickerCard, ensureInspirationCardStyles } from '@omnimux/client-shared/picker-cards/inspiration-card'
-import { TrendingVideoCard } from '../../session-guide/trending/TrendingVideoCard.jsx'
-import { SkillCard, CATEGORY_NAMES } from '../../session-guide/skills/SkillCard.jsx'
+import { TrendingVideoCard } from '@omnimux/client-shared/trending-video-card'
+import { SkillCard, CATEGORY_NAMES } from '@omnimux/client-shared/skill-card'
 import { ensureGuideStyles } from '../../session-guide/styles.js'
 
 /**

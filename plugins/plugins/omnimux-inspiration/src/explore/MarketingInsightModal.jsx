@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { SplitModalDialog } from '@omnimux/client-shared/split-modal-dialog'
-import { MARKETING_INSIGHT_ITEMS } from '../../../omnimux/src/client/session-guide/catalog.js'
+import { MARKETING_INSIGHT_ITEMS } from './catalog.js'
 import { StarterIcon } from './StarterIcon.jsx'
 import { INSIGHT_SCHEMAS } from './insight-form-schemas.js'
 

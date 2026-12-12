@@ -8,13 +8,15 @@ import { createRequire } from 'node:module'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { createGuideStore } from '../../src/client/session-guide/state.js'
-import { guideZh } from '../../src/client/session-guide/catalog.js'
-import { installGuideStyles } from '../../src/client/session-guide/styles.js'
+import { createGuideStore } from '@omnimux/client-shared/session-guide-state'
+import { guideZh } from '../../src/explore/catalog.js'
+import { installGuideStyles } from '../../../omnimux/src/client/session-guide/styles.js'
+
+const guideZhMap = new Map(Object.entries(guideZh))
 
 async function loadSessionGuide() {
   const output = await build({
-    entryPoints: [new URL('../../src/client/session-guide/SessionGuide.jsx', import.meta.url).pathname],
+    entryPoints: [new URL('../../src/explore/SessionGuide.jsx', import.meta.url).pathname],
     bundle: true,
     write: false,
     format: 'cjs',
@@ -67,7 +69,7 @@ test('E2E: 首页恢复渲染热门入门方式 4 张卡片，探索模板保留
           getCurrentSessionId: () => 'A',
           store,
           workbench,
-          t: (key) => guideZh[key] || key,
+          t: (key) => guideZhMap.get(key) || key,
         }),
       )
     })

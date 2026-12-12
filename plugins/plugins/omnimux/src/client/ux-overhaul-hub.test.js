@@ -378,7 +378,7 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
     const bridgeSrc = readFileSync(join(here, 'composer-add/AttachmentSubmitBridge.jsx'), 'utf8')
     assert.match(bridgeSrc, /blockedPointerRef\.current = false\s+const before = armedCountRef\.current\s+btn\.click\(\)\s+return armedCountRef\.current > before/)
     assert.match(profileSrc, /phase !== 'saved'/)
-    const catalogSrc = readFileSync(join(here, 'session-guide/catalog.js'), 'utf8')
+    const catalogSrc = readFileSync(join(here, '../../../omnimux-inspiration/src/explore/catalog.js'), 'utf8')
     assert.ok(!catalogSrc.includes('BGGG Amazon Data · Review Scraper'))
 
     const presetsSrc = readFileSync(join(here, 'presets/CreativePresetsModal.jsx'), 'utf8')

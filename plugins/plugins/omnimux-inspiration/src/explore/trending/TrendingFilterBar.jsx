@@ -5,7 +5,7 @@ import {
   TRENDING_RANGES,
   TRENDING_SORTS,
   TRENDING_VIEW_BUCKETS,
-} from '../../../../omnimux/src/client/session-guide/trending/trending-data.js'
+} from './trending-data.js'
 import { formatRegionLabel, formatIndustryLabel } from './trending-i18n.js'
 
 const ICON_CALENDAR = (

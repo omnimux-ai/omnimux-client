@@ -54,7 +54,7 @@ import { getSubmittedCanvasText, subscribeSubmittedCanvasText } from './attachme
 import { getUiContext } from './workbench/context.js'
 import { currentSessionId } from './workbench/host-adapter.js'
 import { readActiveSkill, subscribeSkillChanged } from '@omnimux/client-shared/skill-event'
-import { findReplicateAttachment, shouldReleaseReplicateAttachments } from './session-guide/trending/replicate-linkage.js'
+import { findReplicateAttachment, shouldReleaseReplicateAttachments } from '@omnimux/client-shared/replicate-linkage'
 import { installGlobalReferenceApi } from './reference/index.ts'
 import * as primitives from '@deepseek-ai/dsh-client-ui-primitives'
 import { ensureMotionTokens } from 'dsh-ui-kit'

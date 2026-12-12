@@ -5,8 +5,10 @@ import { createRequire } from 'node:module'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { createGuideStore } from '../../../omnimux/src/client/session-guide/state.js'
-import { guideZh, guideEn } from '../../../omnimux/src/client/session-guide/catalog.js'
+import { createGuideStore } from '@omnimux/client-shared/session-guide-state'
+import { guideZh, guideEn } from './catalog.js'
+
+const guideZhMap = new Map(Object.entries(guideZh))
 
 async function loadBundledModule(relPath) {
   const output = await build({
@@ -139,11 +141,14 @@ test('popular starters render 4 cards and marketing insight modal flows draft in
   let writes = 0
   const workbenchSnapshot = { sessionId: 'A', state: { panelOpen: false } }
   const workbench = { subscribe: () => () => {}, getSnapshot: () => workbenchSnapshot }
-  const props = (localeMap = guideZh) => ({
-    sessionId: 'A', useSession: s => s({ blank: true }), useConversation: s => s({ activeTargets: new Set() }),
-    useInput: s => s({ draft, phase: 'plain' }), inputActions: { setDraft(v) { draft = v; writes++ } },
-    getCurrentSessionId: () => 'A', store, workbench, t: key => localeMap[key] || key,
-  })
+  const props = (localeMap = guideZh) => {
+    const table = new Map(Object.entries(localeMap))
+    return {
+      sessionId: 'A', useSession: s => s({ blank: true }), useConversation: s => s({ activeTargets: new Set() }),
+      useInput: s => s({ draft, phase: 'plain' }), inputActions: { setDraft(v) { draft = v; writes++ } },
+      getCurrentSessionId: () => 'A', store, workbench, t: key => table.get(key) || key,
+    }
+  }
   const render = (localeMap = guideZh) => act(async () => root.render(React.createElement(SessionGuide, props(localeMap))))
   const click = async sel => act(async () => document.querySelector(sel).click())
 
@@ -247,7 +252,7 @@ test('marketing insight modal flows draft into input when mounted directly', asy
   let draft = ''
   let writes = 0
   let isOpen = true
-  const t = key => guideZh[key] || key
+  const t = key => guideZhMap.get(key) || key
   const render = () => act(async () => root.render(React.createElement(MarketingInsightModal, {
     isOpen,
     onClose: () => { isOpen = false },
@@ -330,7 +335,7 @@ test('url to video modal renders carousel and submits video ad prompt', async ()
   let draft = ''
   let writes = 0
   let isOpen = true
-  const t = key => guideZh[key] || key
+  const t = key => guideZhMap.get(key) || key
   const render = () => act(async () => root.render(React.createElement(UrlToVideoModal, {
     isOpen,
     onClose: () => { isOpen = false },
@@ -414,7 +419,7 @@ test('recreate viral ads modal allows mode selection, handles file selection and
   let draft = ''
   let writes = 0
   let isOpen = true
-  const t = key => guideZh[key] || key
+  const t = key => guideZhMap.get(key) || key
   const render = () => act(async () => root.render(React.createElement(RecreateViralAdsModal, {
     isOpen,
     onClose: () => { isOpen = false },
@@ -519,7 +524,7 @@ test('bulk create ads modal allows brief, references, ratio, duration, stepper a
   let draft = ''
   let writes = 0
   let isOpen = true
-  const t = key => guideZh[key] || key
+  const t = key => guideZhMap.get(key) || key
   const render = () => act(async () => root.render(React.createElement(BulkCreateAdsModal, {
     isOpen,
     onClose: () => { isOpen = false },
@@ -654,7 +659,7 @@ test('复刻吸底：写入输入框不再弹「已填入」提示，回执由�
     getCurrentSessionId: () => sessionId,
     store,
     workbench,
-    t: (key) => guideZh[key] || key,
+    t: (key) => guideZhMap.get(key) || key,
   }
   const globalStore = attachmentStore.getGlobalAttachmentStore()
   globalStore.clear(sessionId)

@@ -93,7 +93,7 @@ function setupDom() {
 
 test('TrendingVideoCard & TrendingDetailModal: 悬停呈现操作栏、平台Badge与居中播放按钮', async () => {
   const { host, root, cleanup, previewCalls } = setupDom()
-  const { TrendingVideoCard } = await loadComponent('../../../../omnimux/src/client/session-guide/trending/TrendingVideoCard.jsx')
+  const { TrendingVideoCard } = await loadComponent('../../../../../packages/client-shared/src/trending/TrendingVideoCard.jsx')
 
   try {
     const item = {

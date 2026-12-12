@@ -7,7 +7,7 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 
 test('recommendation detail delegates the complete creation handoff to its owning preview service', async () => {
-  const built = await build({ entryPoints: [new URL('./TrendingDetailModal.jsx', import.meta.url).pathname], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['react'] })
+  const built = await build({ entryPoints: [new URL('../src/trending/TrendingDetailModal.jsx', import.meta.url).pathname], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['react'] })
   const module = { exports: {} }
   new Function('require', 'module', 'exports', built.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports)
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost' })

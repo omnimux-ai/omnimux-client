@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { accentIndex } from './trending-data.js'
+import { accentIndex } from './trending-format.js'
 
 /**
  * 爆款对标视频封面（矢量自载）。

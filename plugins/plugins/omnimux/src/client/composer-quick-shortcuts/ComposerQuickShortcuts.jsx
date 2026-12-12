@@ -16,7 +16,7 @@ import { QuickShortcutArrow, QuickShortcutIcon } from './icons.jsx';
 import { ModelPicker } from './ModelPicker.jsx';
 import { publishActiveSkill, subscribeSkillChanged } from '@omnimux/client-shared/skill-event';
 import { getGlobalAttachmentStore } from '@omnimux/client-shared/attachments-store';
-import { isBlankConversation, isBotRoomRelaySession } from '../session-guide/state.js';
+import { isBlankConversation, isBotRoomRelaySession } from '@omnimux/client-shared/session-guide-state';
 import {
   isTikTokAgentPreset,
   subscribeActivePreset,

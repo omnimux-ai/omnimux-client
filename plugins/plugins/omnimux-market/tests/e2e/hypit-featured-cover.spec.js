@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import catalog from '../../catalog/index.json' with { type: 'json' }
 import recommendations from '../../catalog/skill-recommendations.json' with { type: 'json' }
-import snapshot from '../../../omnimux/src/client/session-guide/skills/featured-skills.json' with { type: 'json' }
+import snapshot from '../../../../packages/client-shared/src/skills/featured-skills.json' with { type: 'json' }
 import { PINNED_TOP_SKILL_IDS, buildSnapshot, readCatalog } from '../../../../scripts/generate-featured-skills.mjs'
 
 const TOP = PINNED_TOP_SKILL_IDS[0]

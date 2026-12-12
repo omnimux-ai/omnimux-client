@@ -115,7 +115,7 @@ test('e2e: 会话引导 SkillsPanel（默认、chipsOnly、中英双语）分类
     })
     assertPureLabelChips(host, EXPECTED_EN_LABELS, '英文完整面板')
 
-    const stylesSource = readFileSync(new URL('../styles.js', import.meta.url), 'utf8')
+    const stylesSource = readFileSync(new URL('../../../../omnimux/src/client/session-guide/styles.js', import.meta.url), 'utf8')
     assert.equal(stylesSource.includes('.omnimux-skills-chip-count'), false, 'styles.js 不得残留无用 .omnimux-skills-chip-count 样式')
   } finally {
     await act(async () => { root.unmount() })

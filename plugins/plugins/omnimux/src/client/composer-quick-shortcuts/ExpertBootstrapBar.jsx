@@ -6,7 +6,7 @@ import { resolveComposerSessionId } from './session.js'
 import { acquireQuickShortcutStyles } from './styles.js'
 import { QuickShortcutArrow } from './icons.jsx'
 import { getGlobalAttachmentStore } from '@omnimux/client-shared/attachments-store'
-import { isBlankConversation, isBotRoomRelaySession } from '../session-guide/state.js'
+import { isBlankConversation, isBotRoomRelaySession } from '@omnimux/client-shared/session-guide-state'
 import { isTikTokAgentPreset, subscribeActivePreset } from './isTikTokAgentPreset.js'
 import { resolveActivePresetId, resolveExpertBootstrapStarters } from './expertBootstrapCatalog.js'
 

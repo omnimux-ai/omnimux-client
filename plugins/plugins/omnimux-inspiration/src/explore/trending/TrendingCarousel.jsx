@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { TrendingVideoCard } from '../../../../omnimux/src/client/session-guide/trending/TrendingVideoCard.jsx'
+import { TrendingVideoCard } from '@omnimux/client-shared/trending-video-card'
 
 const ICON_ARROW_LEFT = (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

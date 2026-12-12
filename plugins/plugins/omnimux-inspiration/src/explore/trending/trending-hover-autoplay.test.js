@@ -60,7 +60,7 @@ function setupDom() {
 
 test('TrendingCover: 未悬停时不渲染 video 标签，仅渲染封面或矢量底图', async () => {
   const { host, root, cleanup } = setupDom()
-  const { TrendingCover } = await loadComponent('../../../../omnimux/src/client/session-guide/trending/TrendingCover.jsx')
+  const { TrendingCover } = await loadComponent('../../../../../packages/client-shared/src/trending/TrendingCover.jsx')
 
   try {
     const item = {
@@ -85,7 +85,7 @@ test('TrendingCover: 未悬停时不渲染 video 标签，仅渲染封面或矢�
 
 test('TrendingCover: 悬停且存在 videoUrl 时挂载静音循环自动播放 video', async () => {
   const { host, root, cleanup } = setupDom()
-  const { TrendingCover } = await loadComponent('../../../../omnimux/src/client/session-guide/trending/TrendingCover.jsx')
+  const { TrendingCover } = await loadComponent('../../../../../packages/client-shared/src/trending/TrendingCover.jsx')
 
   try {
     const item = {
@@ -113,7 +113,7 @@ test('TrendingCover: 悬停且存在 videoUrl 时挂载静音循环自动播放 
 
 test('TrendingCover: 视频加载失败触发 onError 时自动降级，卸载 video 并保留封面', async () => {
   const { host, root, cleanup } = setupDom()
-  const { TrendingCover } = await loadComponent('../../../../omnimux/src/client/session-guide/trending/TrendingCover.jsx')
+  const { TrendingCover } = await loadComponent('../../../../../packages/client-shared/src/trending/TrendingCover.jsx')
 
   try {
     const item = {
@@ -143,7 +143,7 @@ test('TrendingCover: 视频加载失败触发 onError 时自动降级，卸载 v
 
 test('TrendingVideoCard: 指针悬停 150ms 防抖激活并在移出时立即复位', async () => {
   const { host, root, cleanup } = setupDom()
-  const { TrendingVideoCard } = await loadComponent('../../../../omnimux/src/client/session-guide/trending/TrendingVideoCard.jsx')
+  const { TrendingVideoCard } = await loadComponent('../../../../../packages/client-shared/src/trending/TrendingVideoCard.jsx')
 
   try {
     const item = {
@@ -199,7 +199,7 @@ test('TrendingVideoCard: 指针悬停 150ms 防抖激活并在移出时立即复
 
 test('TrendingVideoCard: 悬停态下复刻按钮与卡片交互保持 100% 灵敏', async () => {
   const { host, root, cleanup } = setupDom()
-  const { TrendingVideoCard } = await loadComponent('../../../../omnimux/src/client/session-guide/trending/TrendingVideoCard.jsx')
+  const { TrendingVideoCard } = await loadComponent('../../../../../packages/client-shared/src/trending/TrendingVideoCard.jsx')
 
   try {
     let recreateItem = null
@@ -314,7 +314,7 @@ test('TrendingFilterBar: 渲染网格与轮播图格式切换控件', async () =
 
 test('TrendingCover: 多图卡片在卡内叠放图集并渲染左右翻图按钮与页码', async () => {
   const { host, root, cleanup } = setupDom()
-  const { TrendingCover } = await loadComponent('../../../../omnimux/src/client/session-guide/trending/TrendingCover.jsx')
+  const { TrendingCover } = await loadComponent('../../../../../packages/client-shared/src/trending/TrendingCover.jsx')
 
   try {
     const images = [
@@ -355,7 +355,7 @@ test('TrendingCover: 多图卡片在卡内叠放图集并渲染左右翻图按�
 
 test('TrendingCover: 点击右翻切到下一张并循环回到首张，且不冒泡触发卡片点击', async () => {
   const { host, root, cleanup } = setupDom()
-  const { TrendingCover } = await loadComponent('../../../../omnimux/src/client/session-guide/trending/TrendingCover.jsx')
+  const { TrendingCover } = await loadComponent('../../../../../packages/client-shared/src/trending/TrendingCover.jsx')
 
   try {
     const images = ['https://example.com/a.jpg', 'https://example.com/b.jpg']
@@ -410,7 +410,7 @@ test('TrendingCover: 点击右翻切到下一张并循环回到首张，且不�
 
 test('TrendingCover: 单图卡片不出现任何翻图控件，也不误解锁视频预览', async () => {
   const { host, root, cleanup } = setupDom()
-  const { TrendingCover } = await loadComponent('../../../../omnimux/src/client/session-guide/trending/TrendingCover.jsx')
+  const { TrendingCover } = await loadComponent('../../../../../packages/client-shared/src/trending/TrendingCover.jsx')
 
   try {
     await act(async () => {

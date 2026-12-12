@@ -26,7 +26,7 @@
  * @see ./session-guide/SessionGuide.jsx 消费方：分栏时必须返回 null，残留 panelOpen 不得拦截
  * @see ./conversation-box.js 消费方：进入新会话不得破坏真实侧栏展开状态
  */
-import { COMPOSER_COMPACT_ATTR } from './composer-compact.js'
+import { COMPOSER_COMPACT_ATTR } from './composer-geometry.js'
 
 /** 判定结果镜像属性：CSS 侧的分栏兜底选择器。 */
 export const SPLIT_COMPACT_ATTR = 'data-omnimux-split-compact'

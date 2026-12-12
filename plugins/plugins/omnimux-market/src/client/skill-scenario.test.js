@@ -73,8 +73,8 @@ test('场景命名规范：4 字纯中文上位词（禁拼接）与多源字典
   const categoriesTs = readFileSync(new URL('../categories.ts', import.meta.url), 'utf8')
   const marketI18n = readFileSync(new URL('./i18n.js', import.meta.url), 'utf8')
   const featuredCard = readFileSync(new URL('./plaza/FeaturedCard.jsx', import.meta.url), 'utf8')
-  const hubCatalog = readFileSync(new URL('../../../omnimux/src/client/session-guide/catalog.js', import.meta.url), 'utf8')
-  const skillCard = readFileSync(new URL('../../../omnimux/src/client/session-guide/skills/SkillCard.jsx', import.meta.url), 'utf8')
+  const hubCatalog = readFileSync(new URL('../../../omnimux-inspiration/src/explore/catalog.js', import.meta.url), 'utf8')
+  const skillCard = readFileSync(new URL('../../../../packages/client-shared/src/skills/SkillCard.jsx', import.meta.url), 'utf8')
 
   const catalogCats = Array.isArray(catalog.categories) ? catalog.categories : []
   const skillCats = Array.isArray(catalog.skillCategories) ? catalog.skillCategories : []

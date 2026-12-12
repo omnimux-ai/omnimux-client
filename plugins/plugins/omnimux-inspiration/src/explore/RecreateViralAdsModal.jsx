@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { SplitModalDialog } from '@omnimux/client-shared/split-modal-dialog'
-import { RECREATE_VIRAL_ADS_EXAMPLES } from '../../../omnimux/src/client/session-guide/catalog.js'
+import { RECREATE_VIRAL_ADS_EXAMPLES } from './catalog.js'
 
 function formatFileSize(bytes) {
   if (!bytes || bytes === 0) return '0 B'
