@@ -27,7 +27,7 @@ DSH 会话中的 Agent 工具与 HTTP 路由共用 Host 的 Store 和执行管�
 | 工具 | 参数 | 行为 |
 |---|---|---|
 | `workflow_create` | `name?`、`max_parallel?`（1 到 16 整数，默认 4） | 创建空画布工作区并返回元数据；支持初始化 `settings.maxParallel`。 |
-| `workflow_list` | `include_executions?: boolean` | 列出工作区（id/name/version/nodeCount/updatedAt，新→旧）；`include_executions=true` 附带最近 5 条执行概览（状态 + 进度） |
+| `workflow_list` | `include_executions?: boolean` | 项目会话列出项目的创作页画布，有项目库和工作目录但未匹配项目时按会话查找，其他情况列出全部工作区。`include_executions=true` 附带最近 5 条执行概览 |
 | `workflow_run` | `workspace_id \| workspace_name`、`execution_id?`、`mode: full\|subset\|single`、`node_ids?`、`wait?`、`timeout_ms?`（默认 120000）、`max_parallel?`（1 到 16 整数，禁止与 `execution_id` 混用） | 创建执行（可用 `max_parallel` 覆盖本次运行并行度）。`subset` 执行指定节点及有效上游，`single` 使用已有输入执行指定节点。`wait=true` 等待终态或超时。传返回的 `executionId` 作为 `execution_id` 查询或等待原执行。分组节点按[执行契约](../../docs/contracts/canvas-generation.md#执行和恢复)校验和恢复。 |
 | `workflow_snapshot` | `workspace_id`、`include_nodes?: boolean`、`node_id?` | 查看画布摘要或完整结构。传入 `node_id` 可查看指定节点的当前分组、方式、参数和目录版本。 |
 | `workflow_node_update` | `workspace_id`、`node_id`、`patch` | 更新属性。网关分组切换和参数编辑按[选择规则](../../docs/contracts/canvas-generation.md#选择和素材)执行。更换起始图时，先用 `workflow_snapshot` 的 `include_nodes=true` 读取当前绑定，再单独传入 `patch.swap_reference_images`。`slot` 为有序参考图卡槽名称，`first_edge_id` 和 `second_edge_id` 分别为当前起始图与待交换图片的连线 ID |
@@ -102,7 +102,7 @@ npm run build      # 显式重建：dist/index.js、lib/client.js、lib/canvas.j
 
 生成的默认通道是 **OmniMuxSeamClient**（`src/workflow/seam/omnimuxGateway.ts`）：画布插件通过 cordis 依赖注入 `ctx.get('videoGenerate' | 'imageGenerate' | 'textComplete')` 消费执行中枢（hub）能力——**不 import hub 包、不自带 HTTP client、不落任何 provider key**（见[中枢边界](../omnimux/AGENTS.md#hard-bounds)）。
 
-视频本地处理通过 `videoProcess.execute`，社媒素材解析通过 `socialData.fetch`，后台分析通过 `headlessSkill.run`。工作流向其他插件提供 `omnimux-workflow` 无界面执行接缝和 `workflowClip` 画布剪辑接缝。完整接缝列表见 [dsh.manifest.json](dsh.manifest.json)。
+视频本地处理通过 `videoProcess.execute`。分镜表抽帧不可用时保留文字，画面留空。社媒素材解析通过 `socialData.fetch`，明确的权限或额度拒绝会停止下载。后台分析通过 `headlessSkill.run`。工作流向其他插件提供 `omnimux-workflow` 无界面执行接缝和 `workflowClip` 画布剪辑接缝。完整接缝列表见 [dsh.manifest.json](dsh.manifest.json)。
 
 ### 装配与降级
 

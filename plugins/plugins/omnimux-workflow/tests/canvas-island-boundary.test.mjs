@@ -29,21 +29,19 @@ function importsFrom(node) {
 /** Shared, host and React 18 code can only reach the React 19 island through its public bridge. */
 export function canvasImportsFromOuterLayers(root) {
   const violations = [];
-  for (const layer of ['shared', 'workflow', 'client']) {
-    const layerDir = resolve(root, layer);
-    for (const name of readdirSync(layerDir, { recursive: true }).sort()) {
-      if (!/\.[cm]?[jt]sx?$/.test(name) || /\.test\.[cm]?[jt]sx?$/.test(name)) continue;
-      const path = resolve(layerDir, name);
-      const file = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest);
-      function visit(node) {
-        const imported = importsFrom(node);
-        if (imported && ts.isStringLiteralLike(imported) && isCanvasImport(imported.text, path, root)) {
-          violations.push(relative(root, path) + ' imports ' + imported.text);
-        }
-        ts.forEachChild(node, visit);
+  for (const name of readdirSync(root, { recursive: true }).sort()) {
+    if (['canvas', 'director'].includes(name.split(sep)[0])) continue;
+    if (!/\.[cm]?[jt]sx?$/.test(name) || /\.test\.[cm]?[jt]sx?$/.test(name)) continue;
+    const path = resolve(root, name);
+    const file = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest);
+    function visit(node) {
+      const imported = importsFrom(node);
+      if (imported && ts.isStringLiteralLike(imported) && isCanvasImport(imported.text, path, root)) {
+        violations.push(relative(root, path) + ' imports ' + imported.text);
       }
-      visit(file);
+      ts.forEachChild(node, visit);
     }
+    visit(file);
   }
   return violations;
 }

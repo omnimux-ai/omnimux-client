@@ -69,7 +69,7 @@ function harness(t, opts = {}) {
   });
 
   const url = `/omnimux-workflow/api/workspaces/${workspace.id}/extract-video`;
-  const call = (body, extra = {}) =>
+  const request = (body, extra = {}) =>
     dispatcher.dispatch({
       method: 'POST',
       url,
@@ -78,12 +78,12 @@ function harness(t, opts = {}) {
       ...extra,
     });
 
-  return { call, socialCalls, store, workspace, url, root };
+  return { request, socialCalls, store, workspace, url, root };
 }
 
 test('videoExtraction: 成功调用中枢 socialData.fetch 提取视频并落盘为本地素材', async (t) => {
   const h = harness(t);
-  const response = await h.call({
+  const response = await h.request({
     nodeId: 'node_text_1',
     url: 'https://www.tiktok.com/@creator/video/71234567890',
   });
@@ -101,7 +101,7 @@ test('videoExtraction: 成功调用中枢 socialData.fetch 提取视频并落盘
 
 test('videoExtraction: 支持直链视频 URL 直接下载入库', async (t) => {
   const h = harness(t);
-  const response = await h.call({
+  const response = await h.request({
     nodeId: 'node_text_2',
     url: 'https://example.com/sample_footage.mp4',
   });
@@ -116,23 +116,23 @@ test('videoExtraction: 参数校验阻断非法请求', async (t) => {
   const h = harness(t);
 
   // 空请求体
-  let res = await h.call(null);
+  let res = await h.request(null);
   assert.equal(res.status, 400);
 
   // 缺少 url
-  res = await h.call({});
+  res = await h.request({});
   assert.equal(res.status, 400);
 
   // 非 HTTP URL
-  res = await h.call({ url: 'ftp://example.com/file' });
+  res = await h.request({ url: 'ftp://example.com/file' });
   assert.equal(res.status, 400);
 
   // 跨站写入保护
-  res = await h.call({ url: 'https://www.tiktok.com/@a/video/1' }, { origin: 'https://evil.com' });
+  res = await h.request({ url: 'https://www.tiktok.com/@a/video/1' }, { origin: 'https://evil.com' });
   assert.equal(res.status, 403);
 
   // 工作区不存在
-  res = await h.call({ url: 'https://www.tiktok.com/@a/video/1' }, { url: h.url.replace(h.workspace.id, 'ws_missing') });
+  res = await h.request({ url: 'https://www.tiktok.com/@a/video/1' }, { url: h.url.replace(h.workspace.id, 'ws_missing') });
   assert.equal(res.status, 404);
 });
 
@@ -146,7 +146,7 @@ test('videoExtraction: 未提取到有效视频直链时返回 422 失败提示'
     fetcher: async () => ({ ok: false, status: 404 }),
   });
 
-  const response = await h.call({
+  const response = await h.request({
     url: 'https://www.tiktok.com/@creator/video/999999999',
   });
 
@@ -155,12 +155,12 @@ test('videoExtraction: 未提取到有效视频直链时返回 422 失败提示'
   assert.equal(response.body.error, 'no-video-found');
 });
 
-for (const [platform, capability, url] of [
-  ['tiktok', 'video', 'https://www.tiktok.com/@creator/video/71234567890'],
-  ['instagram', 'post', 'https://www.instagram.com/p/abcd/'],
-  ['x', 'tweet', 'https://x.com/creator/status/1234567890'],
-]) {
-  test(`videoExtraction: ${platform} uses socialData.fetch and downloads only the resolved media`, async (t) => {
+test('videoExtraction: socialData.fetch resolves all supported platforms before download', async (t) => {
+  for (const [platform, capability, url] of [
+    ['tiktok', 'video', 'https://www.tiktok.com/@creator/video/71234567890'],
+    ['instagram', 'post', 'https://www.instagram.com/p/abcd/'],
+    ['x', 'tweet', 'https://x.com/creator/status/1234567890'],
+  ]) {
     const downloads = [];
     const h = harness(t, {
       fetcher: async (source) => {
@@ -168,29 +168,44 @@ for (const [platform, capability, url] of [
         return createMockFetcher()(source);
       },
     });
-    const response = await h.call({ url });
+    const response = await h.request({ url });
     assert.deepEqual(h.socialCalls, [{ platform, capability, url }]);
     assert.equal(response.status, 200);
     assert.deepEqual(downloads, ['https://cdn.example.com/video_123.mp4']);
     assert.equal(readFileSync(response.body.videoPath, 'utf8'), 'fake mp4 video content');
-  });
-}
+  }
+});
 
-for (const [code, status] of [
-  ['capability-disabled', 403],
-  ['needs-omnimux', 401],
-  ['omnimux-unconfigured', 503],
-  ['quota-exceeded', 402],
-]) {
-  test(`videoExtraction: ${code} blocks public fallback and downloads`, async (t) => {
+test('videoExtraction: named denials block public fallback and downloads', async (t) => {
+  for (const [code, status] of [
+    ['capability-disabled', 403],
+    ['needs-omnimux', 401],
+    ['omnimux-unconfigured', 503],
+    ['quota-exceeded', 402],
+  ]) {
     const requests = [];
     const h = harness(t, {
       fetchSocial: async () => { throw Object.assign(new Error('denied'), { code }); },
       fetcher: async (url) => { requests.push(url); return new Response(null, { status: 404 }); },
     });
-    const response = await h.call({ url: 'https://www.tiktok.com/@creator/video/71234567890' });
+    const response = await h.request({ url: 'https://www.tiktok.com/@creator/video/71234567890' });
     assert.equal(response.status, status);
     assert.equal(response.body.error, code);
     assert.deepEqual(requests, []);
-  });
-}
+  }
+});
+
+test('videoExtraction: HTTP denials with generic Hub error codes never start a second request', async (t) => {
+  for (const status of [403, 401, 402]) {
+    const requests = [];
+    const h = harness(t, {
+      fetchSocial: async () => { throw Object.assign(new Error('private upstream detail'), { code: 'omnimux-request-failed', status }); },
+      fetcher: async (url) => { requests.push(url); return new Response(null, { status: 404 }); },
+    });
+    const response = await h.request({ url: 'https://www.tiktok.com/@creator/video/71234567890' });
+    assert.deepEqual(requests, []);
+    assert.equal(response.status, status);
+    assert.equal(response.body.error, 'extract-failed');
+    assert.doesNotMatch(response.body.message, /private upstream detail/);
+  }
+});

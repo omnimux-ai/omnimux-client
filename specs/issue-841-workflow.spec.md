@@ -15,8 +15,16 @@
 - 输入范围：TikTok、Instagram、X 的有效帖子链接，正常、禁用、鉴权或额度拒绝以及临时不可用的社媒服务，存在或缺失的视频处理服务。
 - 性质：调用对应服务方法且正确传递平台、操作和原链接。显式拒绝不发起备用请求，缺少本地服务不查找工具定义。HTTP 和无头执行均可取回有效媒体。
 - 属性用例：`plugins/plugins/omnimux-workflow/src/workflow/routes/videoExtractionRoutes.test.mjs`
-- 撤回后失败：在 ba7b686c 的隔离构建运行下方同组用例，三个平台的服务调用均为空，禁用时返回 422 而非 403，无头输出状态为 error。
-- 恢复后通过：同组 37 项通过，三个平台的调用和落盘字节一致，四种明确拒绝均未下载，无头输出 completed。
+- 撤回后失败：在 ba7b686c 的隔离构建运行下方同组用例，平台请求未进入服务，禁用时仍尝试备用请求，无头输出状态为 error。单独保留第一次迁移并撤回状态码判断时，普通 HTTP 403 同样触发了第二次请求。
+- 恢复后通过：同组 53 项通过，三个平台的调用和落盘字节一致，四种具名拒绝及普通 HTTP 401、402、403 均无后续请求，无头输出 completed。
+
+### 分镜抽帧
+
+- 输入范围：视频处理服务未注册或调用失败，分镜分析仍可返回两个镜头。
+- 性质：分镜服务不自行启动本地进程。抽帧不可用时保留文字，画面单元格为空。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/workflow/routes/videoStoryboardRoutes.test.mjs`
+- 撤回后失败：基线构建的分镜服务直接依赖 child_process。另用进程调用计数替身验证，缺少服务时两帧共尝试 8 次本机命令。
+- 恢复后通过：分镜服务的构建输入没有进程模块依赖，两类输入都保留两个文字镜头且画面为空。进程计数替身仅用于定位，保留的回归检查构建依赖和分镜表内容。
 
 ### 反向依赖
 
@@ -44,9 +52,17 @@
 
 ## 复现命令
 
-在工作流插件目录构建 Host 后运行以下命令。基线使用同一组候选测试。合计 37 项，基线 24 通过、13 失败，候选 37 通过，均无跳过。
+在工作流插件目录构建 Host 后运行以下命令。基线使用同一组候选测试。合计 53 项，基线 43 通过、10 失败，候选 53 通过，均无跳过。
 
 ```sh
 node scripts/build-host.mjs
-node --import ./test-setup.mjs --test src/workflow/routes/videoExtractionRoutes.test.mjs tests/minimal-app-publish.test.mjs src/workflow/agent-tools.test.mjs src/client/better-sidebar-inject.test.mjs tests/canvas-island-boundary.test.mjs
+node --import ./test-setup.mjs --test src/workflow/routes/videoExtractionRoutes.test.mjs tests/minimal-app-publish.test.mjs src/workflow/agent-tools.test.mjs src/client/better-sidebar-inject.test.mjs tests/canvas-island-boundary.test.mjs src/workflow/routes/videoStoryboardRoutes.test.mjs
 ```
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux-workflow/src/client/workflow-stage-locale-bind.test.mjs` :: `WorkflowStage 源码不得把 locale.subscribe 裸传给 useSyncExternalStore`
+- `plugins/plugins/omnimux-workflow/src/workflow/routes/carouselExtractionRoutes.test.mjs` :: `carouselExtraction: TikTok 图文轮播通过 omnimux_social_data 分别提取多张图片与独立音频，屏蔽假视频字段`
+- `plugins/plugins/omnimux-workflow/src/workflow/routes/videoExtractionRoutes.test.mjs` :: `videoExtraction: 成功调用中枢 omnimux_social_data 提取视频并落盘为本地素材`
+
+旧浮层组件退役后，语言订阅检查改为读取活跃的 CanvasTab。保留丢失接收者的复现和正确绑定断言。两个媒体用例原先向工具定义发送请求，改为验证真实服务的方法名 socialData.fetch，保留平台、视频落盘、轮播顺序与音频断言。另验证明确拒绝时无后续请求。

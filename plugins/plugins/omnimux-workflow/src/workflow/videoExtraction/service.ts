@@ -866,9 +866,12 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
         }
       } catch (error) {
         // 仅临时解析失败允许走已有的 TikTok 备用路径，不能绕过明确拒绝。
-        const code = asObject(error).code;
+        const { code, status } = asObject(error);
         if (code === 'capability-disabled' || code === 'needs-omnimux'
           || code === 'omnimux-unconfigured' || code === 'quota-exceeded') throw error;
+        if (status === 401 || status === 402 || status === 403) {
+          throw new VideoExtractionError('extract-failed', '社媒服务拒绝了请求，请检查账号权限或额度', status);
+        }
         if (!isTikTokHostname(parsedTarget.hostname)) {
           throw new VideoExtractionError('extract-failed', '社媒视频提取失败，请稍后重试', 502);
         }
