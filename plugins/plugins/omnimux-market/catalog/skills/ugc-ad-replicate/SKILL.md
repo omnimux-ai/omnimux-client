@@ -52,12 +52,13 @@ description: "UGC 广告逐镜复刻专家。打通「三轮确认门控 -> 统�
 
 ### 1. 按镜头类型路由生片（可结合画布并发编排）
 
-- 镜头数多且存在依赖或批次重跑需求时，可用 `workflow_create`、`workflow_node_add`、`workflow_connect` 与 `workflow_run` 在无限画布组织并行生图/生视频拓扑；也可按独立镜头并发提交 `omnimux_video_submit`。
+- 镜头数多且存在依赖或批次重跑需求时，可用 `workflow_create`、`workflow_node_add`、`workflow_connect` 与 `workflow_run` 在无限画布组织并行生图/生视频拓扑；也可按独立镜头并发提交 `omnimux_video_submit`（不确定当前在架型号或可用线路时先调 `omnimux_models_list` 核查）。
 - **出镜口型镜头（Talking Head / A-roll）**：
   - 路由至数字人对口型通道（如 `minimax-h3-video`），同时传入本镜锁定的人物定妆参考图与第二轮切出的本镜驱动音频切片。
-- **产品演示与无声空镜（B-roll）**：
+- **产品演示与无声空镜（B-roll / 参考视频驱动）**：
   - 先对参考对应镜头调 `video_reverse_prompt` 逆向 I2V 运镜与动作提示词（按需传 `identity_mode` 与 `duration`）；
-  - 再调用 `omnimux_video_submit` 生成无声 B-roll，提示词**必须显式禁止张嘴说话、禁止口型变化及任何口播旁白**，避免后期配音出现无效口型穿帮。
+  - 若需直接将参考视频送入支持视频参考的模型（如 Seedance 系列），先确认单段与累计时长不超过模型 `totalMaxDurationSec`（超限先用 `video_process` 的 `video_trim` 裁切），再向 `omnimux_video_submit` 传 `operation: "video_multi_ref"` 与 `references: [{ type: "video", role: "reference", pathOrUrl }]`；
+  - 纯参考图/文生 B-roll 时，提示词**必须显式禁止张嘴说话、禁止口型变化及任何口播旁白**，避免后期配音出现无效口型穿帮。
 
 ### 2. 自动视觉抽检与有上限重拍（Visual QC）
 

@@ -430,7 +430,12 @@ export async function executeOmnimuxMedia(capability, input) {
     const prompt = typeof input.prompt === 'string' ? input.prompt : ''
   const deferVisualPrompt = input.deferVisualPrompt === true && (capability === 'image' || capability === 'video')
   const seam = CAPABILITY_SEAM[capability] ?? capability
-  const assets = await probeMediaAssets(input, { capability, seam })
+  const assets = await probeMediaAssets(input, {
+    capability,
+    seam,
+    ffmpegResolver: input.ffmpegResolver,
+    execFileFn: input.execFileFn,
+  })
 
   // Media providers (fal, openai, openrouter, siliconflow, custom, byok) are external endpoints.
   // Skip the submit guard for them; the endpoint decides what it accepts.
