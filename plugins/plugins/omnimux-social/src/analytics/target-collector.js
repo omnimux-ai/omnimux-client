@@ -5,6 +5,7 @@ import { SocialError } from '../errors.js'
 import { ANTI_BOT_CHALLENGE_SELECTOR, detectHumanAuthChallenge, sleep } from '../publish/adapters/common.js'
 import { redactLogLine, sanitizeSafeHttpUrl } from '../redact.js'
 import { resolveExitKey } from '../risk/controller.js'
+import { computeProxySignature, resolveTransport, shouldFallbackToBrowser } from './transport-matrix.js'
 import { cleanHandleSegment, parseHumanCount, waitForPageNavigationReady } from './collectors/common.js'
 import { parseDouyinPayloads } from './collectors/douyin.js'
 import { parseInstagramPayloads } from './collectors/instagram.js'
@@ -270,6 +271,9 @@ export function createTargetDataCollector({
   driver,
   riskController,
   collectors,
+  sessionPool = null,
+  directRegistry = null,
+  configStore = null,
   logger,
   now = () => Date.now(),
 } = {}) {
@@ -277,6 +281,9 @@ export function createTargetDataCollector({
   let anonymousProfilePromise = null
 
   function withProfileLock(profileId, fn) {
+    if (sessionPool && typeof sessionPool.withProfileLock === 'function') {
+      return sessionPool.withProfileLock(profileId, fn)
+    }
     const prev = profileLocks.get(profileId) || Promise.resolve()
     const run = prev.then(fn, fn)
     const cleanup = () => {
@@ -285,6 +292,18 @@ export function createTargetDataCollector({
     const tail = run.then(cleanup, cleanup)
     profileLocks.set(profileId, tail)
     return run
+  }
+
+  async function loadConfigSafe() {
+    if (!configStore || typeof configStore.load !== 'function') return {}
+    return configStore.load().catch(() => ({}))
+  }
+
+  function resolveEffectiveProxy(ctxData, account, profile) {
+    const effectiveProxyId = account?.proxyId || profile?.proxy_id || profile?.proxy?.id || null
+    return effectiveProxyId
+      ? (ctxData?.proxyById?.get(effectiveProxyId) || profile?.proxy || null)
+      : (profile?.proxy || null)
   }
 
   async function ensureRuntimeReady(platform) {
@@ -506,6 +525,7 @@ export function createTargetDataCollector({
           message: '该平台需要登录后采集，请在「社媒运营」中登录对应平台账号或完成验证后重试。',
         }
       }
+      const boundProfile = ctxData.profileById.get(acc.profileId) || { id: acc.profileId }
       return {
         ok: true,
         carrier: {
@@ -514,7 +534,8 @@ export function createTargetDataCollector({
           profileId: acc.profileId,
           handle: acc.handle,
           account: acc,
-          profile: ctxData.profileById.get(acc.profileId) || { id: acc.profileId },
+          profile: boundProfile,
+          proxy: resolveEffectiveProxy(ctxData, acc, boundProfile),
         },
       }
     }
@@ -547,6 +568,7 @@ export function createTargetDataCollector({
 
     if (usable.length > 0) {
       const chosen = usable[0]
+      const chosenProfile = ctxData.profileById.get(chosen.profileId) || { id: chosen.profileId }
       return {
         ok: true,
         carrier: {
@@ -555,7 +577,8 @@ export function createTargetDataCollector({
           profileId: chosen.profileId,
           handle: chosen.handle,
           account: chosen,
-          profile: ctxData.profileById.get(chosen.profileId) || { id: chosen.profileId },
+          profile: chosenProfile,
+          proxy: resolveEffectiveProxy(ctxData, chosen, chosenProfile),
         },
       }
     }
@@ -597,6 +620,7 @@ export function createTargetDataCollector({
         handle: null,
         account: null,
         profile: anonProfile,
+        proxy: resolveEffectiveProxy(ctxData, null, anonProfile),
       },
     }
   }
@@ -611,110 +635,15 @@ export function createTargetDataCollector({
     }
   }
 
-  async function collectProfile({
-    platform,
-    handle,
-    externalId,
-    profileUrl,
-    accountId,
-    limit = 20,
-    maxScrolls = 2,
-    headless = true,
-    autoClose = true,
-    allowAnonymousProfile = true,
-    cdpSession = undefined,
-  } = {}) {
-    const canonicalPlatform = normalizeTargetPlatform(platform)
-    const rawHandleProvided = handle !== undefined && handle !== null && String(handle).trim() !== ''
-    const rawExternalIdProvided = externalId !== undefined && externalId !== null && String(externalId).trim() !== ''
-    const safeHandle = rawHandleProvided ? assertSafeSegment(handle, 'handle', { stripLeadingAt: true }) : ''
-    const safeExternalId = rawExternalIdProvided ? assertSafeSegment(externalId, 'externalId') : ''
-    const hasProfileUrl = profileUrl !== undefined && profileUrl !== null && String(profileUrl).trim() !== ''
-
-    if (!hasProfileUrl && !safeHandle && !safeExternalId) {
-      throw new SocialError('invalid-input', 'At least one of profileUrl, handle, or externalId is required')
-    }
-
-    const safeProfileUrl = resolveValidatedTargetUrl(canonicalPlatform, {
-      profileUrl,
-      handle: safeHandle,
-      externalId: safeExternalId,
-    })
-
-    const ready = await ensureRuntimeReady(canonicalPlatform)
-    if (!ready.ok) return ready
-
-    const carrierRes = await resolveCarrier({
-      platform: canonicalPlatform,
-      accountId,
-      allowAnonymousProfile,
-    })
-    if (!carrierRes.ok) return carrierRes
-
-    const carrier = carrierRes.carrier
-    const publicCarrier = formatCarrier(carrier)
-    const collector = collectors.get(canonicalPlatform)
-    const target = {
-      platform: canonicalPlatform,
-      handle: safeHandle,
-      externalId: safeExternalId,
-      profileUrl: safeProfileUrl,
-    }
-    const syntheticAccount = carrier.account || {
-      id: 'target_collector',
-      platform: canonicalPlatform,
-      handle: safeHandle || safeExternalId || '',
-      profileId: carrier.profileId,
-    }
-
-    let outcome
-    try {
-      outcome = await withProfileLock(carrier.profileId, () => collector.collect({
-        driver,
-        account: syntheticAccount,
-        profile: carrier.profile,
-        target,
-        headless: headless !== false,
-        autoClose: autoClose !== false,
-        maxScrolls: clampInt(maxScrolls, 0, 8, 2),
-        cdpSession,
-        isProfileRunning: Boolean(carrier.profile?.running === true || carrier.profile?.status === 'running'),
-        logger,
-      }))
-    } catch (err) {
-      return {
-        ok: false,
-        status: 'failed',
-        reasonCode: err instanceof SocialError ? err.code : 'collection_failed',
-        channel: 'omnimux_social',
-        platform: canonicalPlatform,
-        carrier: publicCarrier,
-        message: redactLogLine(err instanceof Error ? err.message : String(err)),
-        collected_at: new Date(now()).toISOString(),
-      }
-    }
-
-    const collectedAt = new Date(now()).toISOString()
-    if (!outcome?.ok) {
-      const reasonCode = outcome?.status === 'needs_human_auth'
-        ? 'needs_human_auth'
-        : (outcome?.reasonCode || 'no_analytics_payload')
-      const message = outcome?.status === 'needs_human_auth'
-        ? '该平台需要登录后采集，请在「社媒运营」中登录对应平台账号或完成验证后重试。'
-        : redactLogLine(String(outcome?.message || '目标账号采集失败'))
-      return {
-        ok: false,
-        status: outcome?.status || 'failed',
-        reasonCode,
-        channel: 'omnimux_social',
-        platform: canonicalPlatform,
-        carrier: publicCarrier,
-        message,
-        collected_at: collectedAt,
-      }
-    }
-
-    const safeLimit = clampInt(limit, 1, 100, 20)
+  function buildProfileSuccessResponse({
+    canonicalPlatform,
+    publicCarrier,
+    safeProfileUrl,
+    safeHandle,
+    safeLimit,
+    outcome,
+    collectedAt,
+  }) {
     const info = outcome.profileInfo || {}
     const st = outcome.profileStats || {}
     const profile = {
@@ -789,18 +718,460 @@ export function createTargetDataCollector({
     }
   }
 
+  async function collectProfile({
+    platform,
+    handle,
+    externalId,
+    profileUrl,
+    accountId,
+    limit = 20,
+    maxScrolls = 2,
+    headless = true,
+    autoClose = 'pool',
+    allowAnonymousProfile = true,
+    cdpSession = undefined,
+  } = {}) {
+    const canonicalPlatform = normalizeTargetPlatform(platform)
+    const rawHandleProvided = handle !== undefined && handle !== null && String(handle).trim() !== ''
+    const rawExternalIdProvided = externalId !== undefined && externalId !== null && String(externalId).trim() !== ''
+    const safeHandle = rawHandleProvided ? assertSafeSegment(handle, 'handle', { stripLeadingAt: true }) : ''
+    const safeExternalId = rawExternalIdProvided ? assertSafeSegment(externalId, 'externalId') : ''
+    const hasProfileUrl = profileUrl !== undefined && profileUrl !== null && String(profileUrl).trim() !== ''
+
+    if (!hasProfileUrl && !safeHandle && !safeExternalId) {
+      throw new SocialError('invalid-input', 'At least one of profileUrl, handle, or externalId is required')
+    }
+
+    const safeProfileUrl = resolveValidatedTargetUrl(canonicalPlatform, {
+      profileUrl,
+      handle: safeHandle,
+      externalId: safeExternalId,
+    })
+    const safeLimit = clampInt(limit, 1, 100, 20)
+    const target = {
+      platform: canonicalPlatform,
+      handle: safeHandle,
+      externalId: safeExternalId,
+      profileUrl: safeProfileUrl,
+    }
+
+    if (!cdpSession) {
+      const config = await loadConfigSafe()
+      const transport = resolveTransport({
+        config,
+        platform: canonicalPlatform,
+        operation: 'target_profile',
+        directRegistry,
+      })
+      if (transport.effectiveMode === 'unavailable') {
+        return {
+          ok: false,
+          status: 'failed',
+          reasonCode: 'direct_http_unavailable',
+          channel: 'omnimux_social',
+          platform: canonicalPlatform,
+          carrier: { kind: 'direct_http', accountId: null, profileId: null, handle: null },
+          message: transport.reason || '当前平台采集通道不可用',
+          collected_at: new Date(now()).toISOString(),
+        }
+      }
+      const directAdapter = transport.directFirst && directRegistry?.get?.(canonicalPlatform)
+      if (directAdapter && typeof directAdapter.collectProfile === 'function') {
+        const directCarrier = { kind: 'direct_http', accountId: null, profileId: null, handle: null }
+        const directOutcome = await directAdapter.collectProfile({
+          target,
+          safeProfileUrl,
+          limit: safeLimit,
+        }).catch((err) => ({
+          ok: false,
+          status: 'failed',
+          reasonCode: err instanceof SocialError ? err.code : 'direct_http_error',
+          message: err instanceof Error ? err.message : String(err),
+        }))
+        if (directOutcome?.ok) {
+          return buildProfileSuccessResponse({
+            canonicalPlatform,
+            publicCarrier: directCarrier,
+            safeProfileUrl,
+            safeHandle,
+            safeLimit,
+            outcome: { ...directOutcome, source: directOutcome.source || 'direct_http' },
+            collectedAt: new Date(now()).toISOString(),
+          })
+        }
+        if (!shouldFallbackToBrowser(transport, directOutcome) || transport.effectiveMode === 'api') {
+          return {
+            ok: false,
+            status: directOutcome?.status || 'failed',
+            reasonCode: directOutcome?.reasonCode || 'no_analytics_payload',
+            channel: 'omnimux_social',
+            platform: canonicalPlatform,
+            carrier: directCarrier,
+            message: redactLogLine(String(directOutcome?.message || '目标账号采集失败')),
+            collected_at: new Date(now()).toISOString(),
+          }
+        }
+        logger?.debug?.('omnimux-social: direct_http collectProfile compat fallback to resident browser', {
+          platform: canonicalPlatform,
+          reasonCode: directOutcome?.reasonCode || null,
+        })
+      }
+    }
+
+    const ready = await ensureRuntimeReady(canonicalPlatform)
+    if (!ready.ok) return ready
+
+    const carrierRes = await resolveCarrier({
+      platform: canonicalPlatform,
+      accountId,
+      allowAnonymousProfile,
+    })
+    if (!carrierRes.ok) return carrierRes
+
+    const carrier = carrierRes.carrier
+    const publicCarrier = formatCarrier(carrier)
+    const collector = collectors.get(canonicalPlatform)
+    const proxySignature = computeProxySignature({
+      account: carrier.account,
+      profile: carrier.profile,
+      proxy: carrier.proxy,
+    })
+    const syntheticAccount = carrier.account || {
+      id: 'target_collector',
+      platform: canonicalPlatform,
+      handle: safeHandle || safeExternalId || '',
+      profileId: carrier.profileId,
+    }
+
+    let outcome
+    const runCollect = () => collector.collect({
+      driver,
+      account: syntheticAccount,
+      profile: carrier.profile,
+      target,
+      headless: headless !== false,
+      autoClose,
+      sessionPool: !cdpSession ? sessionPool : null,
+      proxySignature,
+      maxScrolls: clampInt(maxScrolls, 0, 8, 2),
+      cdpSession,
+      isProfileRunning: Boolean(carrier.profile?.running === true || carrier.profile?.status === 'running'),
+      logger,
+    })
+    try {
+      outcome = (sessionPool && !cdpSession)
+        ? await runCollect()
+        : await withProfileLock(carrier.profileId, runCollect)
+    } catch (err) {
+      return {
+        ok: false,
+        status: 'failed',
+        reasonCode: err instanceof SocialError ? err.code : 'collection_failed',
+        channel: 'omnimux_social',
+        platform: canonicalPlatform,
+        carrier: publicCarrier,
+        message: redactLogLine(err instanceof Error ? err.message : String(err)),
+        collected_at: new Date(now()).toISOString(),
+      }
+    }
+
+    const collectedAt = new Date(now()).toISOString()
+    if (!outcome?.ok) {
+      const reasonCode = outcome?.status === 'needs_human_auth'
+        ? 'needs_human_auth'
+        : (outcome?.reasonCode || 'no_analytics_payload')
+      const message = outcome?.status === 'needs_human_auth'
+        ? '该平台需要登录后采集，请在「社媒运营」中登录对应平台账号或完成验证后重试。'
+        : redactLogLine(String(outcome?.message || '目标账号采集失败'))
+      return {
+        ok: false,
+        status: outcome?.status || 'failed',
+        reasonCode,
+        channel: 'omnimux_social',
+        platform: canonicalPlatform,
+        carrier: publicCarrier,
+        message,
+        collected_at: collectedAt,
+      }
+    }
+
+    return buildProfileSuccessResponse({
+      canonicalPlatform,
+      publicCarrier,
+      safeProfileUrl,
+      safeHandle,
+      safeLimit,
+      outcome,
+      collectedAt,
+    })
+  }
+
   async function runPostCollection({
     canonicalPlatform,
     safeUrl,
     carrier,
     headless = true,
-    autoClose = true,
+    autoClose = 'pool',
     cdpSession = undefined,
   }) {
     const profileId = carrier.profileId
+    const proxySignature = computeProxySignature({
+      account: carrier.account,
+      profile: carrier.profile,
+      proxy: carrier.proxy,
+    })
+    let urlHint = ''
+    try { urlHint = new URL(safeUrl).hostname } catch (err) {
+      logger?.debug?.('omnimux-social: collectPost urlHint warning', { safeUrl, error: err?.message })
+    }
+
+    const executePostWithCdp = async (cdp, { cdpError = null, launchError = null, previousHref = '' } = {}) => {
+      if (!cdp) {
+        return {
+          ok: false,
+          status: 'failed',
+          reasonCode: cdpError?.reasonCode || (launchError instanceof SocialError && launchError.code ? launchError.code : 'cdp_unavailable'),
+          message: cdpError?.message || (launchError instanceof Error && launchError.message
+            ? launchError.message
+            : `Isolated CDP session unavailable for ${canonicalPlatform}.`),
+        }
+      }
+
+      let capture = null
+      try {
+        const patterns = POST_NETWORK_PATTERNS[canonicalPlatform] || [/\/api\//i, /graphql/i]
+        if (typeof cdp.createNetworkCapture === 'function') {
+          capture = cdp.createNetworkCapture({ urlPatterns: patterns, maxEntries: 60 })
+          await capture.start()
+        }
+        if (typeof cdp.call === 'function') {
+          await cdp.call('Page.navigate', { url: safeUrl }).catch((err) => {
+            logger?.warn?.('omnimux-social: collectPost Page.navigate warning', { safeUrl, error: err?.message })
+            return null
+          })
+        }
+        const navState = await waitForPageNavigationReady(cdp, {
+          timeoutMs: 8_000,
+          settleMs: 1_200,
+          previousHref,
+          targetUrl: safeUrl,
+        })
+        if (navState.wafDetected) {
+          return {
+            ok: false,
+            status: 'needs_human_auth',
+            reasonCode: 'needs_human_auth',
+            message: '该平台需要登录后采集，请在「社媒运营」中登录对应平台账号或完成验证后重试。',
+          }
+        }
+
+        const dom = await cdp.evalMain(`(() => {
+          const meta = (prop) => {
+            const el = document.querySelector('meta[property="' + prop + '"], meta[name="' + prop + '"]');
+            return el ? String(el.getAttribute('content') || '').trim() : '';
+          };
+          let rehydration = null;
+          let ytData = null;
+          let ytPlayer = null;
+          let renderData = null;
+          let initialState = null;
+          try {
+            const r = document.querySelector('script#__UNIVERSAL_DATA_FOR_REHYDRATION__');
+            if (r && r.textContent) rehydration = JSON.parse(r.textContent);
+          } catch (err) { void err; }
+          try {
+            const rd = document.querySelector('script#RENDER_DATA');
+            if (rd && rd.textContent) renderData = JSON.parse(decodeURIComponent(rd.textContent));
+          } catch (err) { void err; }
+          try {
+            if (window.__INITIAL_STATE__) initialState = JSON.parse(JSON.stringify(window.__INITIAL_STATE__));
+          } catch (err) { void err; }
+          try {
+            if (window.ytInitialData && typeof window.ytInitialData === 'object') ytData = window.ytInitialData;
+            if (window.ytInitialPlayerResponse && typeof window.ytInitialPlayerResponse === 'object') ytPlayer = window.ytInitialPlayerResponse;
+          } catch (err) { void err; }
+          try {
+            for (const sc of document.querySelectorAll('script')) {
+              const txt = sc.textContent || '';
+              if (!ytData && txt.includes('var ytInitialData =')) {
+                const idx = txt.indexOf('var ytInitialData =');
+                ytData = JSON.parse(txt.slice(idx + 'var ytInitialData ='.length).trim().replace(/;$/, ''));
+              }
+              if (!ytPlayer && txt.includes('var ytInitialPlayerResponse =')) {
+                const idx = txt.indexOf('var ytInitialPlayerResponse =');
+                ytPlayer = JSON.parse(txt.slice(idx + 'var ytInitialPlayerResponse ='.length).trim().replace(/;$/, ''));
+              }
+            }
+          } catch (err) { void err; }
+          const videoEl = document.querySelector('video');
+          const sourceEl = videoEl ? videoEl.querySelector('source[src]') : null;
+          const imgEls = [
+            ...document.querySelectorAll(
+              'article [data-testid="tweetPhoto"] img[src], .note-slider-img img[src], .swiper-slide img[src], main picture img[src]'
+            ),
+          ].map((i) => i.getAttribute('src')).filter(Boolean).slice(0, 12);
+          const tweetText = document.querySelector('[data-testid="tweetText"]')?.innerText?.trim() || '';
+          return {
+            url: String(location.href || ''),
+            title: String(document.title || ''),
+            text: document.body ? String(document.body.innerText || '').slice(0, 4000) : '',
+            wafMarker: document.querySelector(${JSON.stringify(ANTI_BOT_CHALLENGE_SELECTOR)}) ? 'anti_bot_waf_challenge' : '',
+            ogTitle: meta('og:title') || meta('twitter:title'),
+            ogDesc: meta('og:description') || meta('twitter:description') || meta('description'),
+            ogImage: meta('og:image') || meta('twitter:image'),
+            ogVideo: meta('og:video:secure_url') || meta('og:video') || meta('og:video:url'),
+            authorName: meta('author') || meta('og:site_name'),
+            videoSrc: videoEl?.getAttribute('src') || sourceEl?.getAttribute('src') || '',
+            videoPoster: videoEl?.getAttribute('poster') || '',
+            tweetText,
+            domImages: imgEls,
+            rehydration,
+            ytData,
+            ytPlayer,
+            renderData,
+            initialState,
+          };
+        })()`).catch((err) => {
+          logger?.warn?.('omnimux-social: collectPost evalMain warning', { safeUrl, error: err?.message })
+          return null
+        })
+
+        const challenge = detectHumanAuthChallenge(dom || { url: safeUrl, title: '', text: '' })
+        if (challenge.detected) {
+          return {
+            ok: false,
+            status: 'needs_human_auth',
+            reasonCode: 'needs_human_auth',
+            message: '该平台需要登录后采集，请在「社媒运营」中登录对应平台账号或完成验证后重试。',
+          }
+        }
+
+        const responses = capture ? await capture.stop() : []
+        capture = null
+        const parser = PLATFORM_PAYLOAD_PARSERS[canonicalPlatform]
+        const ssrPayload = dom?.rehydration || dom?.ytData || dom?.renderData || dom?.initialState || null
+        const parsed = typeof parser === 'function'
+          ? (canonicalPlatform === 'tiktok' || canonicalPlatform === 'youtube' || canonicalPlatform === 'douyin' || canonicalPlatform === 'xhs'
+            ? parser(responses, ssrPayload)
+            : parser(responses))
+          : { items: [], profileStats: null, profileInfo: null }
+
+        const wantedId = extractPostIdFromUrl(canonicalPlatform, safeUrl)
+        const matchedItem = (wantedId
+          ? (parsed.items || []).find((it) => String(it.itemId) === wantedId)
+          : null) || (parsed.items || [])[0] || null
+
+        const ytPlayerDetails = dom?.ytPlayer?.videoDetails || null
+        const title = matchedItem?.title
+          || ytPlayerDetails?.title
+          || dom?.ogTitle
+          || dom?.title
+          || ''
+        const text = matchedItem?.text
+          || dom?.tweetText
+          || ytPlayerDetails?.shortDescription
+          || dom?.ogDesc
+          || title
+          || ''
+        const coverUrl = sanitizeSafeHttpUrl(matchedItem?.coverUrl)
+          || sanitizeSafeHttpUrl(dom?.ogImage)
+          || sanitizeSafeHttpUrl(dom?.videoPoster)
+          || ''
+        const videoUrl = sanitizeSafeHttpUrl(matchedItem?.videoUrl)
+          || sanitizeSafeHttpUrl(dom?.ogVideo)
+          || sanitizeSafeHttpUrl(dom?.videoSrc)
+          || null
+        const isVideoPost = Boolean(videoUrl) || matchedItem?.mediaType === 'video'
+        const images = []
+        if (!isVideoPost) {
+          const seenImages = new Set()
+          const structuredImages = Array.isArray(matchedItem?.images) ? matchedItem.images : []
+          const fallbackImages = structuredImages.length === 0
+            ? [...(Array.isArray(dom?.domImages) ? dom.domImages : []), coverUrl]
+            : []
+          for (const candidate of [...structuredImages, ...fallbackImages]) {
+            const safe = sanitizeSafeHttpUrl(candidate)
+            if (safe && !seenImages.has(safe)) {
+              seenImages.add(safe)
+              images.push(safe)
+            }
+          }
+        }
+        const duration = matchedItem?.duration
+          ?? (ytPlayerDetails?.lengthSeconds ? parseHumanCount(ytPlayerDetails.lengthSeconds) : null)
+        const postedAt = matchedItem?.publishedAtMs ? new Date(matchedItem.publishedAtMs).toISOString() : null
+        const type = isVideoPost
+          ? 'video'
+          : (matchedItem?.mediaType || (images.length > 0 ? 'image' : 'text'))
+
+        if (!title && !text && !coverUrl && !videoUrl && images.length === 0) {
+          return {
+            ok: false,
+            status: 'failed',
+            reasonCode: 'no_analytics_payload',
+            message: `未能从 ${canonicalPlatform} 帖子页面解析出有效内容。`,
+          }
+        }
+
+        const info = parsed.profileInfo || {}
+        return {
+          ok: true,
+          status: 'ok',
+          source: responses.length > 0 && matchedItem ? 'cdp_network' : (ssrPayload ? 'cdp_ssr' : 'cdp_dom'),
+          data: {
+            title: String(title || '').trim(),
+            text: String(text || '').trim(),
+            cover_url: coverUrl,
+            video_url: videoUrl,
+            images,
+            duration: typeof duration === 'number' && Number.isFinite(duration) && duration > 0 ? duration : null,
+            posted_at: postedAt,
+            type,
+            author: {
+              name: info.nickname || ytPlayerDetails?.author || dom?.authorName || '',
+              handle: info.handle || cleanHandleSegment(info.nickname || '') || '',
+              avatar: sanitizeSafeHttpUrl(info.avatarUrl) || '',
+            },
+            stats: {
+              views: matchedItem?.viewCount ?? (ytPlayerDetails?.viewCount ? parseHumanCount(ytPlayerDetails.viewCount) : null),
+              likes: matchedItem?.likeCount ?? null,
+              comments: matchedItem?.commentCount ?? null,
+              shares: matchedItem?.shareCount ?? null,
+              saves: matchedItem?.collectCount ?? null,
+            },
+          },
+        }
+      } finally {
+        if (capture) {
+          await capture.stop().catch((err) => {
+            logger?.warn?.('omnimux-social: collectPost capture.stop warning', { error: err?.message })
+          })
+        }
+      }
+    }
+
+    if (sessionPool && typeof sessionPool.withSession === 'function' && !cdpSession) {
+      return sessionPool.withSession({
+        profileId,
+        profile: carrier.profile,
+        headless: headless !== false,
+        autoClose,
+        urlHint: urlHint || canonicalPlatform,
+        proxySignature,
+        purpose: 'target_post',
+        isProfileRunning: Boolean(carrier.profile?.running === true || carrier.profile?.status === 'running'),
+      }, async (lease) => {
+        const outcome = await executePostWithCdp(lease.cdp, {
+          cdpError: lease.cdpError,
+          previousHref: lease.previousHref,
+        })
+        lease.markStatus?.(outcome.reasonCode === 'cdp_unavailable' ? 'cdp_error' : outcome.status)
+        return outcome
+      })
+    }
+
     let cdp = cdpSession
     let ownsCdp = false
-    let capture = null
     let resultStatus = 'failed'
     let reused = Boolean(carrier.profile?.running === true || carrier.profile?.status === 'running')
     let tempTargetId = null
@@ -808,10 +1179,6 @@ export function createTargetDataCollector({
 
     try {
       if (!cdp) {
-        let urlHint = ''
-        try { urlHint = new URL(safeUrl).hostname } catch (err) {
-          logger?.debug?.('omnimux-social: collectPost urlHint warning', { safeUrl, error: err?.message })
-        }
         if (typeof driver?.launchProfile === 'function') {
           let launched = null
           try {
@@ -909,221 +1276,10 @@ export function createTargetDataCollector({
         }
       }
 
-      if (!cdp) {
-        return {
-          ok: false,
-          status: 'failed',
-          reasonCode: launchError instanceof SocialError && launchError.code ? launchError.code : 'cdp_unavailable',
-          message: launchError instanceof Error && launchError.message
-            ? launchError.message
-            : `Isolated CDP session unavailable for ${canonicalPlatform}.`,
-        }
-      }
-
-      const patterns = POST_NETWORK_PATTERNS[canonicalPlatform] || [/\/api\//i, /graphql/i]
-      if (typeof cdp.createNetworkCapture === 'function') {
-        capture = cdp.createNetworkCapture({ urlPatterns: patterns, maxEntries: 60 })
-        await capture.start()
-      }
-      if (typeof cdp.call === 'function') {
-        await cdp.call('Page.navigate', { url: safeUrl }).catch((err) => {
-          logger?.warn?.('omnimux-social: collectPost Page.navigate warning', { safeUrl, error: err?.message })
-          return null
-        })
-      }
-      const navState = await waitForPageNavigationReady(cdp, {
-        timeoutMs: 8_000,
-        settleMs: 1_200,
-      })
-      if (navState.wafDetected) {
-        resultStatus = 'needs_human_auth'
-        return {
-          ok: false,
-          status: 'needs_human_auth',
-          reasonCode: 'needs_human_auth',
-          message: '该平台需要登录后采集，请在「社媒运营」中登录对应平台账号或完成验证后重试。',
-        }
-      }
-
-      const dom = await cdp.evalMain(`(() => {
-        const meta = (prop) => {
-          const el = document.querySelector('meta[property="' + prop + '"], meta[name="' + prop + '"]');
-          return el ? String(el.getAttribute('content') || '').trim() : '';
-        };
-        let rehydration = null;
-        let ytData = null;
-        let ytPlayer = null;
-        let renderData = null;
-        let initialState = null;
-        try {
-          const r = document.querySelector('script#__UNIVERSAL_DATA_FOR_REHYDRATION__');
-          if (r && r.textContent) rehydration = JSON.parse(r.textContent);
-        } catch (err) { void err; }
-        try {
-          const rd = document.querySelector('script#RENDER_DATA');
-          if (rd && rd.textContent) renderData = JSON.parse(decodeURIComponent(rd.textContent));
-        } catch (err) { void err; }
-        try {
-          if (window.__INITIAL_STATE__) initialState = JSON.parse(JSON.stringify(window.__INITIAL_STATE__));
-        } catch (err) { void err; }
-        try {
-          for (const sc of document.querySelectorAll('script')) {
-            const txt = sc.textContent || '';
-            if (!ytData && txt.includes('var ytInitialData =')) {
-              const idx = txt.indexOf('var ytInitialData =');
-              ytData = JSON.parse(txt.slice(idx + 'var ytInitialData ='.length).trim().replace(/;$/, ''));
-            }
-            if (!ytPlayer && txt.includes('var ytInitialPlayerResponse =')) {
-              const idx = txt.indexOf('var ytInitialPlayerResponse =');
-              ytPlayer = JSON.parse(txt.slice(idx + 'var ytInitialPlayerResponse ='.length).trim().replace(/;$/, ''));
-            }
-          }
-        } catch (err) { void err; }
-        const videoEl = document.querySelector('video');
-        const sourceEl = videoEl ? videoEl.querySelector('source[src]') : null;
-        const imgEls = [
-          ...document.querySelectorAll(
-            'article [data-testid="tweetPhoto"] img[src], .note-slider-img img[src], .swiper-slide img[src], main picture img[src]'
-          ),
-        ].map((i) => i.getAttribute('src')).filter(Boolean).slice(0, 12);
-        const tweetText = document.querySelector('[data-testid="tweetText"]')?.innerText?.trim() || '';
-        return {
-          url: String(location.href || ''),
-          title: String(document.title || ''),
-          text: document.body ? String(document.body.innerText || '').slice(0, 4000) : '',
-          wafMarker: document.querySelector(${JSON.stringify(ANTI_BOT_CHALLENGE_SELECTOR)}) ? 'anti_bot_waf_challenge' : '',
-          ogTitle: meta('og:title') || meta('twitter:title'),
-          ogDesc: meta('og:description') || meta('twitter:description') || meta('description'),
-          ogImage: meta('og:image') || meta('twitter:image'),
-          ogVideo: meta('og:video:secure_url') || meta('og:video') || meta('og:video:url'),
-          authorName: meta('author') || meta('og:site_name'),
-          videoSrc: videoEl?.getAttribute('src') || sourceEl?.getAttribute('src') || '',
-          videoPoster: videoEl?.getAttribute('poster') || '',
-          tweetText,
-          domImages: imgEls,
-          rehydration,
-          ytData,
-          ytPlayer,
-          renderData,
-          initialState,
-        };
-      })()`).catch((err) => {
-        logger?.warn?.('omnimux-social: collectPost evalMain warning', { safeUrl, error: err?.message })
-        return null
-      })
-
-      const challenge = detectHumanAuthChallenge(dom || { url: safeUrl, title: '', text: '' })
-      if (challenge.detected) {
-        resultStatus = 'needs_human_auth'
-        return {
-          ok: false,
-          status: 'needs_human_auth',
-          reasonCode: 'needs_human_auth',
-          message: '该平台需要登录后采集，请在「社媒运营」中登录对应平台账号或完成验证后重试。',
-        }
-      }
-
-      const responses = capture ? await capture.stop() : []
-      const parser = PLATFORM_PAYLOAD_PARSERS[canonicalPlatform]
-      const ssrPayload = dom?.rehydration || dom?.ytData || dom?.renderData || dom?.initialState || null
-      const parsed = typeof parser === 'function'
-        ? (canonicalPlatform === 'tiktok' || canonicalPlatform === 'youtube' || canonicalPlatform === 'douyin' || canonicalPlatform === 'xhs'
-          ? parser(responses, ssrPayload)
-          : parser(responses))
-        : { items: [], profileStats: null, profileInfo: null }
-
-      const wantedId = extractPostIdFromUrl(canonicalPlatform, safeUrl)
-      const matchedItem = (wantedId
-        ? (parsed.items || []).find((it) => String(it.itemId) === wantedId)
-        : null) || (parsed.items || [])[0] || null
-
-      const ytPlayerDetails = dom?.ytPlayer?.videoDetails || null
-      const title = matchedItem?.title
-        || ytPlayerDetails?.title
-        || dom?.ogTitle
-        || dom?.title
-        || ''
-      const text = matchedItem?.text
-        || dom?.tweetText
-        || ytPlayerDetails?.shortDescription
-        || dom?.ogDesc
-        || title
-        || ''
-      const coverUrl = sanitizeSafeHttpUrl(matchedItem?.coverUrl)
-        || sanitizeSafeHttpUrl(dom?.ogImage)
-        || sanitizeSafeHttpUrl(dom?.videoPoster)
-        || ''
-      const videoUrl = sanitizeSafeHttpUrl(matchedItem?.videoUrl)
-        || sanitizeSafeHttpUrl(dom?.ogVideo)
-        || sanitizeSafeHttpUrl(dom?.videoSrc)
-        || null
-      const isVideoPost = Boolean(videoUrl) || matchedItem?.mediaType === 'video'
-      const images = []
-      if (!isVideoPost) {
-        const seenImages = new Set()
-        const structuredImages = Array.isArray(matchedItem?.images) ? matchedItem.images : []
-        const fallbackImages = structuredImages.length === 0
-          ? [...(Array.isArray(dom?.domImages) ? dom.domImages : []), coverUrl]
-          : []
-        for (const candidate of [...structuredImages, ...fallbackImages]) {
-          const safe = sanitizeSafeHttpUrl(candidate)
-          if (safe && !seenImages.has(safe)) {
-            seenImages.add(safe)
-            images.push(safe)
-          }
-        }
-      }
-      const duration = matchedItem?.duration
-        ?? (ytPlayerDetails?.lengthSeconds ? parseHumanCount(ytPlayerDetails.lengthSeconds) : null)
-      const postedAt = matchedItem?.publishedAtMs ? new Date(matchedItem.publishedAtMs).toISOString() : null
-      const type = isVideoPost
-        ? 'video'
-        : (matchedItem?.mediaType || (images.length > 0 ? 'image' : 'text'))
-
-      if (!title && !text && !coverUrl && !videoUrl && images.length === 0) {
-        return {
-          ok: false,
-          status: 'failed',
-          reasonCode: 'no_analytics_payload',
-          message: `未能从 ${canonicalPlatform} 帖子页面解析出有效内容。`,
-        }
-      }
-
-      const info = parsed.profileInfo || {}
-      resultStatus = 'ok'
-      return {
-        ok: true,
-        status: 'ok',
-        source: responses.length > 0 && matchedItem ? 'cdp_network' : (ssrPayload ? 'cdp_ssr' : 'cdp_dom'),
-        data: {
-          title: String(title || '').trim(),
-          text: String(text || '').trim(),
-          cover_url: coverUrl,
-          video_url: videoUrl,
-          images,
-          duration: typeof duration === 'number' && Number.isFinite(duration) && duration > 0 ? duration : null,
-          posted_at: postedAt,
-          type,
-          author: {
-            name: info.nickname || ytPlayerDetails?.author || dom?.authorName || '',
-            handle: info.handle || cleanHandleSegment(info.nickname || '') || '',
-            avatar: sanitizeSafeHttpUrl(info.avatarUrl) || '',
-          },
-          stats: {
-            views: matchedItem?.viewCount ?? (ytPlayerDetails?.viewCount ? parseHumanCount(ytPlayerDetails.viewCount) : null),
-            likes: matchedItem?.likeCount ?? null,
-            comments: matchedItem?.commentCount ?? null,
-            shares: matchedItem?.shareCount ?? null,
-            saves: matchedItem?.collectCount ?? null,
-          },
-        },
-      }
+      const outcome = await executePostWithCdp(cdp, { launchError })
+      resultStatus = outcome.status
+      return outcome
     } finally {
-      if (capture) {
-        await capture.stop().catch((err) => {
-          logger?.warn?.('omnimux-social: collectPost capture.stop warning', { error: err?.message })
-        })
-      }
       if (ownsCdp && cdp) {
         if (tempTargetId && typeof cdp.callBrowser === 'function') {
           await cdp.callBrowser('Target.closeTarget', { targetId: tempTargetId }).catch((err) => {
@@ -1152,13 +1308,75 @@ export function createTargetDataCollector({
     url,
     accountId,
     headless = true,
-    autoClose = true,
+    autoClose = 'pool',
     allowAnonymousProfile = true,
     cdpSession = undefined,
   } = {}) {
     const rawPlatform = platform || inferPlatformFromUrl(url)
     const canonicalPlatform = normalizeTargetPlatform(rawPlatform)
     const safeUrl = assertPlatformTargetUrl(canonicalPlatform, url)
+
+    if (!cdpSession) {
+      const config = await loadConfigSafe()
+      const transport = resolveTransport({
+        config,
+        platform: canonicalPlatform,
+        operation: 'target_post',
+        directRegistry,
+      })
+      if (transport.effectiveMode === 'unavailable') {
+        return {
+          ok: false,
+          status: 'failed',
+          reasonCode: 'direct_http_unavailable',
+          channel: 'omnimux_social',
+          platform: canonicalPlatform,
+          carrier: { kind: 'direct_http', accountId: null, profileId: null, handle: null },
+          message: transport.reason || '当前平台采集通道不可用',
+          collected_at: new Date(now()).toISOString(),
+        }
+      }
+      const directAdapter = transport.directFirst && directRegistry?.get?.(canonicalPlatform)
+      if (directAdapter && typeof directAdapter.collectPost === 'function') {
+        const directCarrier = { kind: 'direct_http', accountId: null, profileId: null, handle: null }
+        const directOutcome = await directAdapter.collectPost({ url: safeUrl }).catch((err) => ({
+          ok: false,
+          status: 'failed',
+          reasonCode: err instanceof SocialError ? err.code : 'direct_http_error',
+          message: err instanceof Error ? err.message : String(err),
+        }))
+        const collectedAt = new Date(now()).toISOString()
+        if (directOutcome?.ok) {
+          return {
+            ok: true,
+            status: 'ok',
+            source: directOutcome.source || 'direct_http',
+            channel: 'omnimux_social',
+            platform: canonicalPlatform,
+            carrier: directCarrier,
+            data: directOutcome.data,
+            collected_at: collectedAt,
+            message: `Collected post data from ${canonicalPlatform}.`,
+          }
+        }
+        if (!shouldFallbackToBrowser(transport, directOutcome) || transport.effectiveMode === 'api') {
+          return {
+            ok: false,
+            status: directOutcome?.status || 'failed',
+            reasonCode: directOutcome?.reasonCode || 'no_analytics_payload',
+            channel: 'omnimux_social',
+            platform: canonicalPlatform,
+            carrier: directCarrier,
+            message: redactLogLine(String(directOutcome?.message || '帖子采集失败')),
+            collected_at: collectedAt,
+          }
+        }
+        logger?.debug?.('omnimux-social: direct_http collectPost compat fallback to resident browser', {
+          platform: canonicalPlatform,
+          reasonCode: directOutcome?.reasonCode || null,
+        })
+      }
+    }
 
     const ready = await ensureRuntimeReady(canonicalPlatform)
     if (!ready.ok) return ready
@@ -1173,15 +1391,18 @@ export function createTargetDataCollector({
     const carrier = carrierRes.carrier
     const publicCarrier = formatCarrier(carrier)
     let outcome
+    const runPost = () => runPostCollection({
+      canonicalPlatform,
+      safeUrl,
+      carrier,
+      headless: headless !== false,
+      autoClose,
+      cdpSession,
+    })
     try {
-      outcome = await withProfileLock(carrier.profileId, () => runPostCollection({
-        canonicalPlatform,
-        safeUrl,
-        carrier,
-        headless: headless !== false,
-        autoClose: autoClose !== false,
-        cdpSession,
-      }))
+      outcome = (sessionPool && !cdpSession)
+        ? await runPost()
+        : await withProfileLock(carrier.profileId, runPost)
     } catch (err) {
       return {
         ok: false,

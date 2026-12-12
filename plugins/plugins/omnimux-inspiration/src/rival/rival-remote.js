@@ -321,7 +321,7 @@ export function createRivalRemote(opts = {}) {
                   limit: 20,
                   maxScrolls: 2,
                   headless: true,
-                  autoClose: true,
+                  autoClose: 'pool',
                 })
               } catch (err) {
                 throw new RivalRemoteError(

@@ -173,6 +173,18 @@ export const STYLES = `
   font-size: 12px;
   color: var(--dsw-alias-label-secondary);
 }
+.omnimux-social-resident-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+.omnimux-social-idle-select {
+  min-width: 96px;
+}
 .omnimux-social-disclosure {
   border: 1px solid var(--dsw-alias-border-l1);
   border-radius: var(--dsw-radius-lg);

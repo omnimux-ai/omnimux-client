@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { createResidentSessionPool } from '../engine/resident-session-pool.js'
 import { createAnalyticsCollectorRegistry } from './collectors/registry.js'
+import { createDirectTransportRegistry } from './direct-http.js'
 import { assertPlatformTargetUrl, createTargetDataCollector } from './target-collector.js'
 
 describe('assertPlatformTargetUrl SSRF & allowlist guards', () => {
@@ -555,5 +557,172 @@ describe('createTargetDataCollector lifecycle, security, and output normalizatio
     assert.equal(wafRes.ok, false)
     assert.equal(wafRes.status, 'needs_human_auth')
     assert.equal(wafRes.reasonCode, 'needs_human_auth')
+  })
+
+  it('collects YouTube profile and post via direct_http with zero browser launches and halts on needs_human_auth', async () => {
+    const forbiddenDriver = {
+      getRuntimeStatus: async () => { throw new Error('must not touch browser runtime on direct_http hit') },
+      launchProfile: async () => { throw new Error('must not launch browser on direct_http hit') },
+      openCdpPage: async () => { throw new Error('must not open CDP on direct_http hit') },
+    }
+    const ytChannel = {
+      header: {
+        pageHeaderRenderer: {
+          pageTitle: 'Direct YT',
+          content: {
+            pageHeaderViewModel: {
+              title: { dynamicTextViewModel: { text: { content: 'Direct YT' } } },
+              metadata: {
+                contentMetadataViewModel: {
+                  metadataRows: [{ metadataParts: [{ text: { content: '@directyt' } }] }, { metadataParts: [{ text: { content: '20K subscribers' } }, { text: { content: '5 videos' } }] }],
+                },
+              },
+            },
+          },
+        },
+      },
+      contents: [
+        { lockupViewModel: { contentId: 'dQw4w9WgX11', contentType: 'LOCKUP_CONTENT_TYPE_VIDEO', metadata: { lockupMetadataViewModel: { title: { content: 'Direct Video' } } } } },
+      ],
+    }
+    const ytPlayer = {
+      playabilityStatus: { status: 'OK' },
+      videoDetails: { videoId: 'dQw4w9WgX11', title: 'Direct Single Video', author: 'Direct YT', lengthSeconds: '45', viewCount: '9000' },
+    }
+    const directRegistry = createDirectTransportRegistry({
+      fetchImpl: async (url) => {
+        if (String(url).includes('login_gate')) {
+          return {
+            ok: true,
+            status: 200,
+            url: 'https://www.youtube.com/watch?v=login_gate',
+            headers: new Headers(),
+            text: async () => `<html><body><script>var ytInitialPlayerResponse = ${JSON.stringify({ playabilityStatus: { status: 'LOGIN_REQUIRED', reason: 'Sign in' } })};</script></body></html>`,
+          }
+        }
+        if (String(url).includes('/watch')) {
+          return {
+            ok: true,
+            status: 200,
+            url: 'https://www.youtube.com/watch?v=dQw4w9WgX11',
+            headers: new Headers(),
+            text: async () => `<html><body><script>var ytInitialPlayerResponse = ${JSON.stringify(ytPlayer)};</script></body></html>`,
+          }
+        }
+        return {
+          ok: true,
+          status: 200,
+          url: 'https://www.youtube.com/@directyt/videos',
+          headers: new Headers(),
+          text: async () => `<html><body><script>var ytInitialData = ${JSON.stringify(ytChannel)};</script></body></html>`,
+        }
+      },
+    })
+
+    const collector = createTargetDataCollector({
+      accountsStore: { list: async () => [] },
+      driver: forbiddenDriver,
+      collectors: createAnalyticsCollectorRegistry(),
+      directRegistry,
+    })
+
+    const prof = await collector.collectProfile({
+      platform: 'youtube',
+      profileUrl: 'https://www.youtube.com/@directyt',
+    })
+    assert.equal(prof.ok, true)
+    assert.equal(prof.source, 'direct_http')
+    assert.equal(prof.carrier.kind, 'direct_http')
+    assert.equal(prof.profile.nickname, 'Direct YT')
+    assert.equal(prof.posts.length, 1)
+
+    const post = await collector.collectPost({
+      platform: 'youtube',
+      url: 'https://www.youtube.com/watch?v=dQw4w9WgX11',
+    })
+    assert.equal(post.ok, true)
+    assert.equal(post.source, 'direct_http')
+    assert.equal(post.carrier.kind, 'direct_http')
+    assert.equal(post.data.title, 'Direct Single Video')
+    assert.equal(post.data.stats.views, 9000)
+
+    const authBlocked = await collector.collectPost({
+      platform: 'youtube',
+      url: 'https://www.youtube.com/watch?v=login_gate',
+    })
+    assert.equal(authBlocked.ok, false)
+    assert.equal(authBlocked.status, 'needs_human_auth')
+  })
+
+  it('falls back to resident browser pool on hybrid compat failure and reuses warm session across calls', async () => {
+    const launches = []
+    const stops = []
+    let seq = 1
+    const driver = {
+      getRuntimeStatus: async () => ({ sidecar: { running: true }, agent: { installed: true }, core: { installed: true } }),
+      listProfiles: async () => [{ id: 'prof_warm', tags: ['omnimux-data-collector'], running: false }],
+      listProxies: async () => [],
+      async launchProfile({ id, background }) {
+        launches.push({ id, background, reused: launches.length > 0 })
+        return { ok: true, id, reused: launches.length > 1 }
+      },
+      async openCdpPage({ targetId }) {
+        return {
+          targetId: targetId || `t_${seq++}`,
+          createNetworkCapture: () => ({ start: async () => {}, stop: async () => [] }),
+          call: async () => ({}),
+          callBrowser: async (method) => {
+            if (method === 'Target.getTargets') return { targetInfos: [{ targetId: 't_1', type: 'page', url: 'about:blank' }] }
+            return {}
+          },
+          evalMain: async (script) => {
+            if (script.includes('readyState')) return { href: 'https://www.youtube.com/watch?v=fallback123', readyState: 'complete', hasBody: true, wafMarker: false }
+            if (script.includes('window.name')) return true
+            if (script.trim() === 'String(location.href || "")') return 'about:blank'
+            return {
+              url: 'https://www.youtube.com/watch?v=fallback123',
+              title: 'Fallback Video - YouTube',
+              text: 'Fallback Video',
+              ogImage: 'https://i.ytimg.com/vi/fallback123/hqdefault.jpg',
+              ytPlayer: { videoDetails: { videoId: 'fallback123', title: 'Fallback Video' } },
+            }
+          },
+          getWindowInfo: async () => ({ windowId: 1, windowState: 'minimized', bounds: {} }),
+          startBackgroundWindowGuard: async () => ({ stop: async () => {}, getEnforceCount: () => 0 }),
+          dispose: async () => {},
+        }
+      },
+      async stopProfile({ id }) {
+        stops.push(id)
+        return { ok: true }
+      },
+    }
+
+    const sessionPool = createResidentSessionPool({
+      driver,
+      configStore: { load: async () => ({ residentSessions: true, sessionIdleSeconds: 1800, maxLiveProfiles: 4 }) },
+      sweepIntervalMs: 0,
+    })
+
+    const directRegistry = createDirectTransportRegistry({
+      fetchImpl: async () => ({ ok: false, status: 500, url: 'https://www.youtube.com/watch?v=fallback123', headers: new Headers() }),
+    })
+
+    const collector = createTargetDataCollector({
+      accountsStore: { list: async () => [] },
+      driver,
+      collectors: createAnalyticsCollectorRegistry(),
+      sessionPool,
+      directRegistry,
+    })
+
+    const r1 = await collector.collectPost({ platform: 'youtube', url: 'https://www.youtube.com/watch?v=fallback123' })
+    const r2 = await collector.collectPost({ platform: 'youtube', url: 'https://www.youtube.com/watch?v=fallback123' })
+    assert.equal(r1.ok, true)
+    assert.equal(r2.ok, true)
+    assert.equal(launches[0].reused, false)
+    assert.equal(launches[1].reused, true)
+    assert.deepEqual(stops, [], 'warm session stays resident for consecutive collects')
+    await sessionPool.dispose()
   })
 })

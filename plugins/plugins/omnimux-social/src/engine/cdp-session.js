@@ -491,6 +491,8 @@ export async function createCdpPageSession({
   }
 
   const activeCaptures = new Set()
+  const activeGuards = new Set()
+  let preGuardBounds = null
 
   function createNetworkCapture({
     urlPatterns = [],
@@ -629,24 +631,162 @@ export async function createCdpPageSession({
     }
   }
 
+  async function getWindowInfo() {
+    const win = await client.call('Browser.getWindowForTarget', { targetId }, undefined, 5_000).catch(() => null)
+    if (!win?.windowId) return null
+    const bounds = win.bounds && typeof win.bounds === 'object' ? win.bounds : {}
+    return {
+      windowId: win.windowId,
+      bounds,
+      windowState: typeof bounds.windowState === 'string' && bounds.windowState ? bounds.windowState : 'normal',
+    }
+  }
+
+  async function setWindowBounds(bounds) {
+    if (!bounds || typeof bounds !== 'object') return false
+    const win = await getWindowInfo()
+    if (!win?.windowId) return false
+    await client.call('Browser.setWindowBounds', {
+      windowId: win.windowId,
+      bounds,
+    }, undefined, 5_000)
+    return true
+  }
+
+  async function setWindowState(windowState) {
+    if (!windowState) return false
+    return setWindowBounds({ windowState })
+  }
+
+  async function startBackgroundWindowGuard({
+    mode = 'minimized',
+    offscreenBounds = { left: 10_000, top: 10_000, width: 1200, height: 800, windowState: 'normal' },
+    intervalMs = 100,
+  } = {}) {
+    let stopped = false
+    let timer = null
+    let inflight = null
+    let enforceCount = 0
+    let cachedWindowId = null
+    const normalizedMode = mode === 'offscreen' ? 'offscreen' : 'minimized'
+    const paceMs = Math.max(40, Math.min(2_000, Number(intervalMs) || 100))
+
+    const runStep = async () => {
+      if (stopped) return
+      const win = await getWindowInfo()
+      if (stopped || !win?.windowId) return
+      cachedWindowId = win.windowId
+      if (!preGuardBounds && win.windowState === 'normal' && win.bounds) {
+        const l = Number(win.bounds.left)
+        const t = Number(win.bounds.top)
+        if (!Number.isFinite(l) || !Number.isFinite(t) || (l >= -400 && l <= 2400 && t >= -100 && t <= 1800)) {
+          preGuardBounds = {
+            ...(Number.isFinite(l) ? { left: l } : {}),
+            ...(Number.isFinite(t) ? { top: t } : {}),
+            ...(Number.isFinite(Number(win.bounds.width)) ? { width: Number(win.bounds.width) } : {}),
+            ...(Number.isFinite(Number(win.bounds.height)) ? { height: Number(win.bounds.height) } : {}),
+            windowState: 'normal',
+          }
+        }
+      }
+      if (normalizedMode === 'offscreen') {
+        const curL = Number(win.bounds?.left)
+        const curT = Number(win.bounds?.top)
+        const needsMove = win.windowState !== 'normal'
+          || !Number.isFinite(curL)
+          || !Number.isFinite(curT)
+          || (Math.abs(curL) < 2000 && Math.abs(curT) < 1500)
+        if (needsMove) {
+          await client.call('Browser.setWindowBounds', {
+            windowId: cachedWindowId,
+            bounds: offscreenBounds,
+          }, undefined, 5_000).catch(() => {})
+          enforceCount += 1
+        }
+      } else if (win.windowState !== 'minimized') {
+        await client.call('Browser.setWindowBounds', {
+          windowId: cachedWindowId,
+          bounds: { windowState: 'minimized' },
+        }, undefined, 5_000).catch(() => {})
+        enforceCount += 1
+      }
+    }
+
+    const scheduleNext = () => {
+      if (stopped) return
+      timer = setTimeout(() => {
+        if (stopped) return
+        inflight = runStep()
+          .catch(() => {})
+          .finally(() => {
+            inflight = null
+            scheduleNext()
+          })
+      }, paceMs)
+      timer.unref?.()
+    }
+
+    const guard = {
+      async stop({ enforceFinal = false } = {}) {
+        if (stopped) return
+        stopped = true
+        if (timer) {
+          clearTimeout(timer)
+          timer = null
+        }
+        activeGuards.delete(guard)
+        if (inflight) {
+          await Promise.resolve(inflight).catch(() => {})
+        }
+        if (enforceFinal && cachedWindowId) {
+          const finalBounds = normalizedMode === 'offscreen' ? offscreenBounds : { windowState: 'minimized' }
+          await client.call('Browser.setWindowBounds', {
+            windowId: cachedWindowId,
+            bounds: finalBounds,
+          }, undefined, 5_000).catch(() => {})
+        }
+      },
+      getEnforceCount: () => enforceCount,
+    }
+
+    activeGuards.add(guard)
+    await runStep().catch(() => {})
+    if (!stopped) scheduleNext()
+    return guard
+  }
+
   async function bringToFront() {
+    for (const guard of [...activeGuards]) {
+      await guard.stop({ enforceFinal: false }).catch(() => {})
+    }
     let activated = false
     if (background) {
       await client.call('Emulation.setFocusEmulationEnabled', { enabled: false }, sessionId).catch(() => {})
     }
     await client.call('Target.activateTarget', { targetId }).then(() => { activated = true }).catch(() => {})
-    const win = await client.call('Browser.getWindowForTarget', { targetId }).catch(() => null)
-    if (win?.windowId && win?.bounds?.windowState === 'minimized') {
-      await client.call('Browser.setWindowBounds', {
-        windowId: win.windowId,
-        bounds: { windowState: 'normal' },
-      }).catch(() => {})
+    const win = await getWindowInfo()
+    if (win?.windowId) {
+      const l = Number(win.bounds?.left)
+      const t = Number(win.bounds?.top)
+      const isOffscreen = Number.isFinite(l) && Number.isFinite(t) && (Math.abs(l) >= 2400 || Math.abs(t) >= 1800)
+      if (win.windowState === 'minimized' || isOffscreen) {
+        const restoreBounds = isOffscreen
+          ? (preGuardBounds || { left: 80, top: 80, windowState: 'normal' })
+          : { windowState: 'normal' }
+        await client.call('Browser.setWindowBounds', {
+          windowId: win.windowId,
+          bounds: restoreBounds,
+        }).catch(() => {})
+      }
     }
     await client.call('Page.bringToFront', {}, sessionId).then(() => { activated = true }).catch(() => {})
     return activated
   }
 
   async function dispose() {
+    for (const guard of [...activeGuards]) {
+      await guard.stop({ enforceFinal: false }).catch(() => {})
+    }
     for (const capture of [...activeCaptures]) {
       await capture.stop().catch(() => {})
     }
@@ -663,6 +803,10 @@ export async function createCdpPageSession({
     targetId,
     sessionId,
     getRootFrameId,
+    getWindowInfo,
+    setWindowBounds,
+    setWindowState,
+    startBackgroundWindowGuard,
     evalInFrame,
     evalMain,
     evalAllFrames,
