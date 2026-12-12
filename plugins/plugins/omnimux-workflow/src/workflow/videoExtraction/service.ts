@@ -866,13 +866,17 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
         }
       } catch (error) {
         // 仅临时解析失败允许走已有的 TikTok 备用路径，不能绕过明确拒绝。
-        const { code, status } = asObject(error);
+        const { code, status, retryable } = asObject(error);
         if (code === 'capability-disabled' || code === 'needs-omnimux'
           || code === 'omnimux-unconfigured' || code === 'quota-exceeded') throw error;
-        if (status === 401 || status === 402 || status === 403) {
+        // Hub 可能保留上游渠道余额不足的 HTTP 402，优先采用其明确的可重试分类。
+        const channelUnavailable = code === 'CHANNEL_UNAVAILABLE' && retryable === true;
+        if (!channelUnavailable && (status === 401 || status === 402 || status === 403)) {
           throw new VideoExtractionError('extract-failed', '社媒服务拒绝了请求，请检查账号权限或额度', status);
         }
-        if (!isTikTokHostname(parsedTarget.hostname)) {
+        // Hub 将业务拒绝（如 forbidden）和普通解析失败都归为此错误，无法区分时不转发链接。
+        const ambiguousFailure = code === 'omnimux-request-failed' && status === 502;
+        if (ambiguousFailure || !isTikTokHostname(parsedTarget.hostname)) {
           throw new VideoExtractionError('extract-failed', '社媒视频提取失败，请稍后重试', 502);
         }
       }

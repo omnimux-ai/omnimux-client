@@ -102,7 +102,7 @@ npm run build      # 显式重建：dist/index.js、lib/client.js、lib/canvas.j
 
 生成的默认通道是 **OmniMuxSeamClient**（`src/workflow/seam/omnimuxGateway.ts`）：画布插件通过 cordis 依赖注入 `ctx.get('videoGenerate' | 'imageGenerate' | 'textComplete')` 消费执行中枢（hub）能力——**不 import hub 包、不自带 HTTP client、不落任何 provider key**（见[中枢边界](../omnimux/AGENTS.md#hard-bounds)）。
 
-视频本地处理通过 `videoProcess.execute`。分镜表抽帧不可用时保留文字，画面留空。社媒素材解析通过 `socialData.fetch`，明确的权限或额度拒绝会停止下载。后台分析通过 `headlessSkill.run`。工作流向其他插件提供 `omnimux-workflow` 无界面执行接缝和 `workflowClip` 画布剪辑接缝。完整接缝列表见 [dsh.manifest.json](dsh.manifest.json)。
+视频本地处理通过 `videoProcess.execute`。分镜表抽帧不可用时保留文字，画面留空。社媒素材解析通过 `socialData.fetch`，明确的权限或额度拒绝会停止下载。Hub 将部分业务拒绝归入通用 502，遇到该错误时不向备用服务转发链接。TikTok 遇到可重试的渠道故障仍可使用备用解析。后台分析通过 `headlessSkill.run`。工作流向其他插件提供 `omnimux-workflow` 无界面执行接缝和 `workflowClip` 画布剪辑接缝。完整接缝列表见 [dsh.manifest.json](dsh.manifest.json)。
 
 ### 装配与降级
 

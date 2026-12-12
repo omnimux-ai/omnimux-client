@@ -209,3 +209,36 @@ test('videoExtraction: HTTP denials with generic Hub error codes never start a s
     assert.doesNotMatch(response.body.message, /private upstream detail/);
   }
 });
+
+test('videoExtraction: retryable channel outage keeps TikTok resolution even when HTTP status is 402', async (t) => {
+  const requests = [];
+  const h = harness(t, {
+    fetchSocial: async () => {
+      throw Object.assign(new Error('channel unavailable'), { code: 'CHANNEL_UNAVAILABLE', status: 402, retryable: true });
+    },
+    fetcher: async (url) => {
+      requests.push(String(url));
+      if (requests.length === 1) return Response.json({ data: { play: 'https://cdn.example.com/clip.mp4' } });
+      return createMockFetcher()(url);
+    },
+  });
+  const res = await h.request({ url: 'https://www.tiktok.com/@creator/video/71234567890' });
+  assert.equal(res.status, 200);
+  assert.equal(requests.length, 2);
+  assert.match(requests[0], /^https:\/\/www\.tikwm\.com\/api\//);
+  assert.equal(requests[1], 'https://cdn.example.com/clip.mp4');
+});
+
+test('videoExtraction: ambiguous Hub failure may represent a denied business status and stops resolution', async (t) => {
+  const requests = [];
+  const h = harness(t, {
+    fetchSocial: async () => {
+      throw Object.assign(new Error('unclassified'), { code: 'omnimux-request-failed', status: 502 });
+    },
+    fetcher: async (url) => { requests.push(url); return new Response(null, { status: 404 }); },
+  });
+  const res = await h.request({ url: 'https://www.tiktok.com/@creator/video/71234567890' });
+  assert.deepEqual(requests, []);
+  assert.equal(res.status, 502);
+  assert.equal(res.body.error, 'extract-failed');
+});
