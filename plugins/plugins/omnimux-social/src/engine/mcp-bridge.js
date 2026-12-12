@@ -22,9 +22,6 @@ export function createMcpBridge(opts) {
     state: 'idle',
     toolPrefix: `mcp__${MCP_SERVER_NAME}__`,
     expectedToolsCount: UPSTREAM_MCP_TOOL_NAMES.length,
-    liveToolsCount: 0,
-    mountedToolsCount: 0,
-    registeredTools: [],
     command: null,
     error: null,
     updatedAt: null,
@@ -34,15 +31,11 @@ export function createMcpBridge(opts) {
     const toolsSvc = opts.getToolsService?.()
     if (!toolsSvc) return []
     const prefix = `mcp__${MCP_SERVER_NAME}__`
-    const raw =
-      typeof toolsSvc.definitions === 'function'
-        ? toolsSvc.definitions()
-        : typeof toolsSvc.schemas === 'function'
-          ? toolsSvc.schemas()
-          : typeof toolsSvc.list === 'function'
-            ? toolsSvc.list()
-            : []
-    if (!Array.isArray(raw)) return []
+    // DSH 0.3 resolves the current root through getAll(). Older Hosts expose
+    // one of the three legacy readers. Keep the service receiver for both.
+    const read = toolsSvc.getAll ?? toolsSvc.definitions ?? toolsSvc.schemas ?? toolsSvc.list
+    const raw = read?.call(toolsSvc)
+    if (!Array.isArray(raw)) throw new Error('Tool registry is unavailable')
     return raw
       .map((t) => (typeof t === 'string' ? t : t?.name))
       .filter((n) => typeof n === 'string' && n.startsWith(prefix))
@@ -85,25 +78,27 @@ export function createMcpBridge(opts) {
             : lastStatus.state
     const rawErr = statusObj && typeof statusObj === 'object' ? statusObj.error ?? statusObj.lastError : null
     const errText = rawErr ? redactLogLine(String(rawErr)) : null
-    const mounted = listMountedMcpTools()
-
     lastStatus = {
       ...lastStatus,
       state: nextState,
       error: errText,
-      registeredTools: mounted,
-      liveToolsCount: mounted.length,
-      mountedToolsCount: mounted.length,
       updatedAt: new Date().toISOString(),
     }
   }
 
   function getStatus() {
-    const mounted = listMountedMcpTools()
+    const status = { ...lastStatus, registered, managerAvailable: Boolean(opts.getMcpManager?.()) }
+    // A root can be unloading while the manager is still connected. Do not
+    // lose its registration or poison the next read with a transient failure.
+    let mounted = []
+    try {
+      mounted = listMountedMcpTools()
+    } catch (error) {
+      status.state = 'unavailable'
+      status.error = redactLogLine(error instanceof Error ? error.message : String(error))
+    }
     return {
-      ...lastStatus,
-      registered,
-      managerAvailable: Boolean(opts.getMcpManager?.()),
+      ...status,
       registeredTools: mounted,
       liveToolsCount: mounted.length,
       mountedToolsCount: mounted.length,
@@ -138,9 +133,6 @@ export function createMcpBridge(opts) {
       registered: false,
       state: 'stopped',
       command: null,
-      registeredTools: [],
-      liveToolsCount: 0,
-      mountedToolsCount: 0,
       updatedAt: new Date().toISOString(),
     }
     return getStatus()
@@ -257,7 +249,6 @@ export function createMcpBridge(opts) {
       registeredCorePath = resolvedCorePath
 
       const managerSnap = readManagerServerStatus(manager)
-      const mounted = listMountedMcpTools()
       lastStatus = {
         ...lastStatus,
         registered: true,
@@ -267,9 +258,6 @@ export function createMcpBridge(opts) {
             : managerSnap?.status || managerSnap?.state || 'registered',
         command: resolved.path,
         error: null,
-        registeredTools: mounted,
-        liveToolsCount: mounted.length,
-        mountedToolsCount: mounted.length,
         updatedAt: new Date().toISOString(),
       }
       return getStatus()
