@@ -34,3 +34,21 @@
 - `cdp-session.test.js`、`resident-session-pool.test.js`、`transport-matrix.test.js` 覆盖窗口守卫、交互接管防误杀、冷启 CDP 失败防泄漏、LRU 淘汰、代理变更重建、30 分钟空闲淘汰与 YouTube `direct_http` 现代节点解析。
 - `collectors.test.js`、`analytics-store-aggregator.test.js`、`target-collector.test.js` 与 `dispatcher.test.js` 覆盖导航就绪防过早完成、`autoClose: 'pool'` 透传、`direct_http` 零浏览器命中、`hybrid` 降级与 `/runtime/sessions*` / `/data/transport-matrix` HTTP/Tool 契约。
 - `runtime-bootstrap.e2e.test.js`、`ui-audit-p0.test.js`、`ui-simplify.test.js` 与 `post-788-p0.test.js` 验证运行环境新控件在深浅双主题与窄屏下零排版缺陷且交互链路完整。
+
+## 回归验证
+
+### 直连 HTTP 手动跳转与 DNS/IP 固定防 SSRF
+
+- 输入范围：合法 `https://` 公开 YouTube URL、携带非 `443` 端口 URL、返回 `302` 跳转到 `169.254.169.254` 元数据地址的响应、DNS 解析为环回地址 `127.0.0.1` 的解析结果及公网固定 IPv4 响应流。
+- 性质：`fetchPublicHtml` 对每一跳强制 `redirect: 'manual'` 并在建立 socket 前完成端口 `443` 白名单、非私有地址及 DNS IP 固定校验；任何非法跳转或私网解析均在出站前中止并返回结构化 `invalid-input` 错误。
+- 属性用例：`plugins/plugins/omnimux-social/src/analytics/transport-matrix.test.js`
+- 撤回后失败：撤回 `direct-http.js` 手动跳转与 DNS IP 固定防护（使用修复前版本 `119b8f19`）运行 `node --test plugins/plugins/omnimux-social/src/analytics/transport-matrix.test.js`，用例 `enforces manual redirect validation per hop, rejects non-443 ports, pins DNS IPs, and blocks private DNS answers` 在第 317 行断言失败（`reasonCode` 返回 `'direct_http_network_error'` 而非 `'invalid-input'`）。
+- 恢复后通过：恢复完整修复并保持相同测试与输入，运行 `node --test plugins/plugins/omnimux-social/src/analytics/transport-matrix.test.js` 全部 8 项通过（exit 0）。
+
+### 常驻会话池并发淘汰竞态与可见窗口所有权保护
+
+- 输入范围：暖池条目在异步加载配置期间并发触发空闲清理 `collectIdleSessions`、暖池条目以 `headless: false` + `autoClose: false` 重新获取、以及 `headless: false` 命中 `needs_human_auth` 或正常完成 `ok` 状态。
+- 性质：`withSession` 在获取 `withProfileLock` 后立即置位 `inUse = true`，且 `collectIdleSessions` / `evictLruIfNeeded` 在同锁内二次核验活跃状态，并发扫描不得误杀正在获取中的暖容器；`headless: false` 运行剥离后台池托管权并在 `needs_human_auth` 时保持可见窗口开启。
+- 属性用例：`plugins/plugins/omnimux-social/src/engine/resident-session-pool.test.js`
+- 撤回后失败：撤回 `resident-session-pool.js` 锁内状态置位与所有权防护（使用修复前版本 `119b8f19`）运行 `node --test plugins/plugins/omnimux-social/src/engine/resident-session-pool.test.js`，用例 `prevents idle/LRU eviction race during slow acquisition and handles headless=false + needs_human_auth ownership cleanly` 在第 323 行断言失败（`lease.reused` 返回 `false`，预期 `true`）。
+- 恢复后通过：恢复完整修复并保持相同测试与输入，运行 `node --test plugins/plugins/omnimux-social/src/engine/resident-session-pool.test.js` 全部 6 项通过（exit 0）。

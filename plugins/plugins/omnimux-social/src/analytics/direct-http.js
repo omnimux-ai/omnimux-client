@@ -604,6 +604,86 @@ async function fetchPublicHtml(fetchImpl, targetUrl, timeoutMs, { resolver = nul
 
       break
     }
+
+    if (!response) {
+      return {
+        ok: false,
+        status: 'failed',
+        reasonCode: 'direct_http_error',
+        message: 'YouTube HTTP 未返回有效响应',
+      }
+    }
+
+    const finalUrl = response.url || currentUrl
+    const finalCheck = await assertAllowedYouTubeHop(finalUrl, { resolver, requireDns: false, timeoutMs })
+    if (!finalCheck.ok) {
+      await response.body?.cancel?.().catch(() => {})
+      return {
+        ok: false,
+        status: finalCheck.status || 'failed',
+        reasonCode: finalCheck.reasonCode,
+        message: finalCheck.message,
+      }
+    }
+
+    if (response.status === 401 || response.status === 403 || response.status === 429) {
+      await response.body?.cancel?.().catch(() => {})
+      return {
+        ok: false,
+        status: 'needs_human_auth',
+        reasonCode: 'needs_human_auth',
+        message: `YouTube 返回访问限制（HTTP ${response.status}），请在浏览器环境中登录或稍后重试。`,
+      }
+    }
+    if (!response.ok) {
+      await response.body?.cancel?.().catch(() => {})
+      return {
+        ok: false,
+        status: 'failed',
+        reasonCode: 'direct_http_error',
+        message: `YouTube HTTP 请求失败（HTTP ${response.status}）`,
+      }
+    }
+
+    const contentLength = Number(response.headers?.get?.('content-length') || 0)
+    if (Number.isFinite(contentLength) && contentLength > MAX_HTML_BYTES) {
+      await response.body?.cancel?.().catch(() => {})
+      return {
+        ok: false,
+        status: 'failed',
+        reasonCode: 'payload-too-large',
+        message: 'YouTube 页面体积超出直接解析限制',
+      }
+    }
+
+    const readOutcome = await readResponseTextBounded(response, MAX_HTML_BYTES)
+    if (readOutcome.tooLarge) {
+      return {
+        ok: false,
+        status: 'failed',
+        reasonCode: 'payload-too-large',
+        message: 'YouTube 页面体积超出直接解析限制',
+      }
+    }
+    const html = readOutcome.html
+
+    const title = readTitleTag(html)
+    const challenge = detectHumanAuthChallenge({
+      url: finalUrl,
+      title,
+      text: stripMarkupForAuthDetection(html.slice(0, 16_000)).slice(0, 4_000),
+      wafMarker: hasWafMarkup(html) ? 'anti_bot_waf_challenge' : '',
+    })
+    if (challenge.detected) {
+      return {
+        ok: false,
+        status: 'needs_human_auth',
+        reasonCode: 'needs_human_auth',
+        message: '该平台需要登录后采集，请在「社媒运营」中登录对应平台账号或完成验证后重试。',
+      }
+    }
+
+    return { ok: true, url: finalUrl, title, html }
   } catch (err) {
     return {
       ok: false,
@@ -614,86 +694,6 @@ async function fetchPublicHtml(fetchImpl, targetUrl, timeoutMs, { resolver = nul
   } finally {
     clearTimeout(timer)
   }
-
-  if (!response) {
-    return {
-      ok: false,
-      status: 'failed',
-      reasonCode: 'direct_http_error',
-      message: 'YouTube HTTP 未返回有效响应',
-    }
-  }
-
-  const finalUrl = response.url || currentUrl
-  const finalCheck = await assertAllowedYouTubeHop(finalUrl, { resolver, requireDns: false, timeoutMs })
-  if (!finalCheck.ok) {
-    await response.body?.cancel?.().catch(() => {})
-    return {
-      ok: false,
-      status: finalCheck.status || 'failed',
-      reasonCode: finalCheck.reasonCode,
-      message: finalCheck.message,
-    }
-  }
-
-  if (response.status === 401 || response.status === 403 || response.status === 429) {
-    await response.body?.cancel?.().catch(() => {})
-    return {
-      ok: false,
-      status: 'needs_human_auth',
-      reasonCode: 'needs_human_auth',
-      message: `YouTube 返回访问限制（HTTP ${response.status}），请在浏览器环境中登录或稍后重试。`,
-    }
-  }
-  if (!response.ok) {
-    await response.body?.cancel?.().catch(() => {})
-    return {
-      ok: false,
-      status: 'failed',
-      reasonCode: 'direct_http_error',
-      message: `YouTube HTTP 请求失败（HTTP ${response.status}）`,
-    }
-  }
-
-  const contentLength = Number(response.headers?.get?.('content-length') || 0)
-  if (Number.isFinite(contentLength) && contentLength > MAX_HTML_BYTES) {
-    await response.body?.cancel?.().catch(() => {})
-    return {
-      ok: false,
-      status: 'failed',
-      reasonCode: 'payload-too-large',
-      message: 'YouTube 页面体积超出直接解析限制',
-    }
-  }
-
-  const readOutcome = await readResponseTextBounded(response, MAX_HTML_BYTES)
-  if (readOutcome.tooLarge) {
-    return {
-      ok: false,
-      status: 'failed',
-      reasonCode: 'payload-too-large',
-      message: 'YouTube 页面体积超出直接解析限制',
-    }
-  }
-  const html = readOutcome.html
-
-  const title = readTitleTag(html)
-  const challenge = detectHumanAuthChallenge({
-    url: finalUrl,
-    title,
-    text: stripMarkupForAuthDetection(html.slice(0, 16_000)).slice(0, 4_000),
-    wafMarker: hasWafMarkup(html) ? 'anti_bot_waf_challenge' : '',
-  })
-  if (challenge.detected) {
-    return {
-      ok: false,
-      status: 'needs_human_auth',
-      reasonCode: 'needs_human_auth',
-      message: '该平台需要登录后采集，请在「社媒运营」中登录对应平台账号或完成验证后重试。',
-    }
-  }
-
-  return { ok: true, url: finalUrl, title, html }
 }
 
 /**
