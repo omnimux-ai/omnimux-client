@@ -3,8 +3,7 @@
  *
  * End-to-end against the built dist/index.js with the MOCK gateway
  * (no real model calls — 不烧额度) and fake cordis seats:
- *   1. agent 工具注册齐全：ctx.tools 收到 workflow_list / workflow_run /
- *      workflow_snapshot；ctx.systemPrompt 收到 workflow:ops（order 60）
+ *   1. ctx.tools 实际注册与清单一致，ctx.systemPrompt 收到 workflow:ops（order 60）
  *   2. workflow_list / workflow_snapshot / workflow_run(wait=false → HTTP 轮询
  *      终态 / wait=true 结果摘要) 往返全通
  *   3. 错误路径：快照/执行的 {error, message} 兜底
@@ -13,7 +12,8 @@
  * Usage: node scripts/m5-self-verify.mjs   (exit 0 = all checks passed)
  */
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -86,6 +86,7 @@ try {
   const promptSections = [];
   const dispose = host.mountWorkflowHost(
     {
+      get: (name) => name === 'connection' ? { requestRejection: () => undefined } : undefined,
       webServer: {
         register(route) {
           captured.handler = route.handler;
@@ -137,11 +138,10 @@ try {
 
   // ---- 1. 工具注册齐全 ----
   const names = tools.map((t) => t.name).sort();
-  check('1a. 三个 agent 工具注册齐全',
-    names.length === 3
-      && names.includes('workflow_list')
-      && names.includes('workflow_run')
-      && names.includes('workflow_snapshot'),
+  const manifest = JSON.parse(readFileSync(new URL('../dsh.manifest.json', import.meta.url), 'utf8'));
+  const declared = manifest.capabilities.tools.map((t) => t.name).sort();
+  check('1a. Agent 工具注册与清单一致',
+    new Set(names).size === names.length && isDeepStrictEqual(names, declared),
     names.join(', '));
   check('1b. 每个工具带 JSON-Schema 参数 + 描述',
     tools.every((t) => t.parameters?.type === 'object' && typeof t.description === 'string' && typeof t.execute === 'function'));

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { collectStudioReturnOutputs, selectedStudioReturnRows } from '../../canvas/bridge/clipMediaOutputs.ts'
+import { collectStudioReturnOutputs, selectedStudioReturnRows } from '../../shared/clip/clipMediaOutputs.ts'
 import { CANVAS_TAB_ID } from './projectCanvas.js'
 import { createClipMediaReturn, readClipMediaReturn } from './clipMediaReturn.js'
 

@@ -37,7 +37,7 @@ import {
   resolveComfyCardSize,
   shouldMountComfyFrame,
   wantsComfyFrame,
-} from '../../editor/utils/comfyPageCard';
+} from '../../../shared/comfyui/comfyPageCard';
 import { DEFAULT_COMFY_PAGE_URL, comfyPageUrlFromData } from '../../editor/utils/comfyPageUrl';
 import type { NodeDefinition } from '../registry';
 

@@ -8,7 +8,8 @@ import { buildSync } from 'esbuild';
 
 const buildDir = mkdtempSync(join(tmpdir(), 'video-storyboard-route-build-'));
 const bundle = join(buildDir, 'runtime.mjs');
-buildSync({
+const { metafile } = buildSync({
+  metafile: true,
   stdin: {
     contents: `
       export { createWorkspaceStore } from '../workspace/WorkspaceStore.ts';
@@ -152,16 +153,11 @@ function harness(t, opts = {}) {
     libraryRoot: join(root, 'library'),
     executionManager: {},
     gateway: { capabilities: async () => ({}) },
-    getTool: (name) => {
-      if (opts.disableTools) return undefined;
-      if (name === 'video_process') return videoProcessTool;
-      return undefined;
-    },
     getSeam: (name) => {
       if (opts.disableTools) return undefined;
       if (name === 'modelCatalog') return opts.modelCatalog ?? visionCatalog;
       if (name === 'headlessSkill') return headlessSkill;
-      if (name === 'videoProcess') return videoProcessTool;
+      if (name === 'videoProcess') return opts.withoutVideoProcess ? undefined : videoProcessTool;
       return undefined;
     },
   });
@@ -735,4 +731,22 @@ test('videoStoryboard: 目录里没有支持视频的模型时报 analyze-model-
   assert.equal(res.body.error, 'analyze-model-unavailable');
   assert.match(res.body.message, /模型目录/);
   assert.equal(h.toolCalls.some((c) => c.tool === 'headlessSkill'), false);
+});
+
+test('videoStoryboard: missing or failed videoProcess never starts a local command', async (t) => {
+  const service = Object.entries(metafile.inputs).find(([name]) => name.endsWith('videoStoryboard/service.ts'));
+  assert.ok(service);
+  assert.deepEqual(service[1].imports.filter(({ path }) => /^(node:)?child_process$/.test(path)), []);
+  for (const opts of [
+    { withoutVideoProcess: true },
+    { processExecute: async () => { throw new Error('frame unavailable'); } },
+  ]) {
+    const h = harness(t, opts);
+    const res = await h.request({ nodeId: 'node_video_1', videoPath: h.dummyVideo });
+    assert.equal(res.status, 200);
+    const doc = await TableStorageService.loadTable(resolveTableAbsPath(h.store, h.workspace.id, res.body.tableId));
+    const images = doc.columns.find((column) => column.title === '分镜画面');
+    assert.equal(doc.rows.length, 2);
+    for (const row of doc.rows) assert.deepEqual(Object.entries(row.cells).find(([id]) => id === images.id)?.[1], []);
+  }
 });

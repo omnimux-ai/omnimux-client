@@ -33,9 +33,9 @@ function createCarouselHarness(t, opts = {}) {
   const store = createWorkspaceStore({ workspacesDir: join(root, 'workspaces') });
   const workspace = store.create('轮播图文提取工作区');
 
-  const socialDataTool = {
-    async execute(args) {
-      return opts.toolExecute(args);
+  const socialData = {
+    async fetch(args) {
+      return opts.fetchSocial(args);
     },
   };
 
@@ -45,7 +45,7 @@ function createCarouselHarness(t, opts = {}) {
     libraryRoot: join(root, 'library'),
     executionManager: {},
     gateway: { capabilities: async () => ({}) },
-    getTool: (name) => (name === 'omnimux_social_data' ? socialDataTool : undefined),
+    getSeam: (name) => (name === 'socialData' ? socialData : undefined),
     fetcher: opts.fetcher,
   });
 
@@ -61,9 +61,9 @@ function createCarouselHarness(t, opts = {}) {
   return { send, workspace };
 }
 
-test('carouselExtraction: TikTok 图文轮播通过 omnimux_social_data 分别提取多张图片与独立音频，屏蔽假视频字段', async (t) => {
+test('carouselExtraction: TikTok 图文轮播通过 socialData.fetch 分别提取多张图片与独立音频，屏蔽假视频字段', async (t) => {
   const h = createCarouselHarness(t, {
-    toolExecute: async () => ({
+    fetchSocial: async () => ({
       platform: 'tiktok',
       capability: 'video',
       data: {
@@ -116,8 +116,10 @@ test('carouselExtraction: TikTok /photo/ 走 tikwm 兜底提取 6 张轮播图�
   const slideUrls = Array.from({ length: 6 }, (_, i) => `https://p19-common-sign.tiktokcdn-us.com/slide_${i}.jpeg`);
   const bgmUrl = 'https://v16-ies-music.tiktokcdn-us.com/bgm.mp4?mime_type=audio_mp4';
   const h = createCarouselHarness(t, {
-    toolExecute: async () => {
-      throw new Error('upstream unavailable');
+    fetchSocial: async () => {
+      throw new TypeError('fetch failed', {
+        cause: Object.assign(new Error('connection reset'), { code: 'ECONNRESET' }),
+      });
     },
     fetcher: async (url) => {
       const href = String(url);
@@ -161,7 +163,7 @@ test('carouselExtraction: TikTok /photo/ 走 tikwm 兜底提取 6 张轮播图�
 
 test('carouselExtraction: 轮播音频下载失败或无音频时仍完整返回已落盘图片', async (t) => {
   const h = createCarouselHarness(t, {
-    toolExecute: async () => ({
+    fetchSocial: async () => ({
       platform: 'tiktok',
       capability: 'video',
       data: {
@@ -194,7 +196,7 @@ test('carouselExtraction: 外层包装含 display_url 且内层存在真实视�
     0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00,
   ]);
   const h = createCarouselHarness(t, {
-    toolExecute: async () => ({
+    fetchSocial: async () => ({
       platform: 'tiktok',
       capability: 'video',
       data: {

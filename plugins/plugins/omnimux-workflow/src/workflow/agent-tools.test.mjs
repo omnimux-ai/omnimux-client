@@ -1,6 +1,6 @@
 /**
  * M5 agent tool tests: fake ctx.tools / ctx.systemPrompt seats collect the
- * registrations from mountWorkflowHost, then the three tools are exercised
+ * registrations from mountWorkflowHost, then list, run and snapshot are exercised
  * in-process (no HTTP from the tools themselves — workspaces are seeded
  * through the HTTP handler like the other suites).
  *
@@ -199,6 +199,12 @@ test('agent seats register the thirteen tools + workflow:ops prompt section', ()
         'workflow_run',
         'workflow_snapshot',
       ],
+    );
+    const manifest = JSON.parse(readFileSync(new URL('../../dsh.manifest.json', import.meta.url), 'utf8'));
+    assert.deepEqual(
+      manifest.capabilities.tools.map(({ name }) => name).sort(),
+      h.tools.map(({ name }) => name).sort(),
+      'manifest tool names must match the actual Host registrations',
     );
     assert.equal(h.tools.length, 13);
     assert.deepEqual(

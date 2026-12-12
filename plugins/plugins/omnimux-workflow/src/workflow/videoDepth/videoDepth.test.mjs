@@ -43,7 +43,6 @@ function makeDeps(root, overrides = {}) {
     mediaDir: join(root, 'media'),
     resolveVideoPath: (_workspaceId, videoPath) => videoPath,
     getSeam: (name) => (name === 'videoProcess' && !overrides.noVideoProcess ? videoProcess : undefined),
-    getTool: () => undefined,
   };
   return { deps, calls };
 }

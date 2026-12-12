@@ -16,7 +16,7 @@ import assert from 'node:assert/strict';
 import { createWorkflowClipService } from '../../../workflow/clip/workflowClip.ts';
 import { createWorkspaceStore } from '../../../workflow/workspace/WorkspaceStore.ts';
 import { installCanvasClipEvents } from '../../bridge/canvasClipActions.ts';
-import { OMNIMUX_CLIP_SAVE } from '../../bridge/clipEvents.ts';
+import { OMNIMUX_CLIP_SAVE } from '../../../shared/clip/clipEvents.ts';
 import { sanitizeEdges, sanitizeNodes } from '../../bridge/persistSanitize.ts';
 import { planCanvasInputMutation } from '../../../shared/graph/canvasInputMutationGateway.ts';
 import {
@@ -25,7 +25,7 @@ import {
   CLIP_EXPORT_TARGET_HANDLE,
   clipExportMediaUrl,
   planClipExportDownstream,
-} from './videoCompositionDownstream.ts';
+} from '../../../shared/clip/videoCompositionDownstream.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const sourcePath = join(here, 'videoComposition.tsx');

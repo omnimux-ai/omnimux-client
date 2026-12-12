@@ -1,4 +1,4 @@
-import type { FlowNodeLike } from './publishTypes.ts';
+import type { FlowNodeLike } from '../../../../shared/publish/publishTypes.ts';
 
 export type { FlowNodeLike };
 

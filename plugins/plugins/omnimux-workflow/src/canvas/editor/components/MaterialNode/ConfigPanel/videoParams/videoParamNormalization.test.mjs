@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   normalizeVideoParamsForSchema,
-} from './videoParamNormalization.ts';
+} from '../../../../../../shared/validation/videoParamNormalization.ts';
 import { buildVideoParameterSelection, readVideoParameterSelections } from './videoParameterSelection.ts';
 import { resolveEffectiveVideoParams, validateVideoParamsForUi } from './videoParamAdapter.ts';
 import { prepareExecutionSlotGraph } from '../../../../../../shared/graph/feedSlot/prepareExecutionSlotGraph.ts';

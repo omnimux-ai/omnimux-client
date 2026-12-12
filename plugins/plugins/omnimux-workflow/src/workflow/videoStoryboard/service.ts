@@ -1,11 +1,6 @@
 import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { isAbsolute, join, basename } from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
-import { resolveWorkflowFfmpegCandidatesAsync, type FfmpegResolverLike } from '../ffmpegBin.ts';
-
-const execFileAsync = promisify(execFile);
 import type { WorkspaceStore } from '../workspace/WorkspaceStore.ts';
 import { localFileMediaUrl } from '../../shared/localMedia.ts';
 import type { ParsedStoryboardVideoRequest, StoryboardVideoResult } from './schema.ts';
@@ -45,7 +40,6 @@ import {
 
 export interface VideoStoryboardServiceDeps {
   store: WorkspaceStore;
-  getTool?: (name: string) => unknown;
   getSeam?: (name: string) => unknown;
   mediaDir?: string;
   resolveProjectFile?: (workspaceId: string, rel: string) => string;
@@ -115,51 +109,23 @@ export async function extractVideoFrame(
   timeSec: number,
   destPath: string,
   videoProcess?: { execute?: (args: Record<string, unknown>) => Promise<any> },
-  ffmpegResolver?: FfmpegResolverLike,
 ): Promise<boolean> {
-  // 1. 优先调用 videoProcess 服务
-  if (videoProcess && typeof videoProcess.execute === 'function') {
-    try {
-      await videoProcess.execute({
-        capability: 'video_thumbnail_extract',
-        input: {
-          videoUrl: videoPath,
-          timeSeconds: Math.max(0, timeSec),
-          maxEdge: 640,
-        },
-        dest: destPath,
-      });
-      if (existsSync(destPath) && statSync(destPath).size > 500) {
-        return true;
-      }
-    } catch (err) {
-      console.warn('[video-storyboard] videoProcess frame extract fallback:', err instanceof Error ? err.message : String(err));
-    }
+  if (typeof videoProcess?.execute !== 'function') return false;
+  try {
+    await videoProcess.execute({
+      capability: 'video_thumbnail_extract',
+      input: {
+        videoUrl: videoPath,
+        timeSeconds: Math.max(0, timeSec),
+        maxEdge: 640,
+      },
+      dest: destPath,
+    });
+    return existsSync(destPath) && statSync(destPath).size > 500;
+  } catch {
+    // 分镜文字可独立使用，抽帧失败时保持画面单元格为空。
+    return false;
   }
-
-  // 2. 宿主非阻塞探测统一 FFmpeg 解析链路（支持 Settings / 环境变量 / Windows 兜底 / Unix 目录）
-  const candidateBins = await resolveWorkflowFfmpegCandidatesAsync('ffmpeg', { ffmpegResolver });
-  for (const bin of candidateBins) {
-    try {
-      await execFileAsync(bin, [
-        '-ss', String(Math.max(0, timeSec)),
-        '-i', videoPath,
-        '-frames:v', '1',
-        '-q:v', '2',
-        '-y', destPath,
-      ], { timeout: 15000, windowsHide: true });
-      if (existsSync(destPath) && statSync(destPath).size > 500) {
-        return true;
-      }
-    } catch (err: unknown) {
-      const code = (err as { code?: string })?.code;
-      if (code && code !== 'ENOENT') {
-        console.warn('[video-storyboard] ffmpeg frame probe failed:', bin, code);
-      }
-    }
-  }
-
-  return false;
 }
 
 const logger = createWorkflowLogger('video-storyboard');
@@ -250,8 +216,8 @@ export function createVideoStoryboardService(deps: VideoStoryboardServiceDeps) {
       } catch {}
     }
 
-    // 4. 调用 video_process (capability: 'video_scene_detect') 进行分镜切分与图片抽取
-    const videoProcess = (deps.getSeam?.('videoProcess') ?? deps.getTool?.('video_process')) as
+    // 4. 调用 videoProcess (capability: 'video_scene_detect') 进行分镜切分与图片抽取
+    const videoProcess = deps.getSeam?.('videoProcess') as
       | { execute?: (args: Record<string, unknown>) => Promise<any> }
       | undefined;
 
@@ -420,8 +386,7 @@ export function createVideoStoryboardService(deps: VideoStoryboardServiceDeps) {
       } else {
         // 2. 按照分镜时间区间计算最佳中心截取秒数并抽取真实视频关键帧
         const captureSec = parseTimeRangeSeconds(effectiveTimeRange, i * 3 + 1);
-        const ffmpegResolver = deps.getSeam?.('ffmpegResolver') as FfmpegResolverLike | undefined;
-        const extracted = await extractVideoFrame(absVideoPath, captureSec, fpath, videoProcess, ffmpegResolver);
+        const extracted = await extractVideoFrame(absVideoPath, captureSec, fpath, videoProcess);
         if (extracted && existsSync(fpath) && statSync(fpath).size > 500) {
           shotItem.imageAttachment = {
             assetId: `ast_${randomUUID().slice(0, 8)}`,

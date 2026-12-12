@@ -1,9 +1,8 @@
 /**
- * 回归：WorkflowStage 订阅宿主 locale 时必须保留 this。
+ * 回归：CanvasTab 订阅宿主 locale 时必须保留 this。
  *
  * 2026-08-22 事故：useSyncExternalStore(locale.subscribe, …) 丢 this，
  * LocaleRuntime 读 this.listeners 炸 → shell.overlay 变成 data-slot-error。
- * 契约：docs/contracts/client-external-store.md
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -12,7 +11,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const stageSource = readFileSync(join(here, 'WorkflowStage.jsx'), 'utf8')
+const canvasTabSource = readFileSync(join(here, 'projects/CanvasTab.jsx'), 'utf8')
 
 /** Mimic LocaleRuntime: subscribe is a prototype method over private listeners. */
 class FakeLocaleRuntime {
@@ -45,21 +44,21 @@ test('包一层调用保留 this（修复形态）', () => {
   })
 })
 
-test('WorkflowStage 源码不得把 locale.subscribe 裸传给 useSyncExternalStore', () => {
-  // Forbidden shapes that produced the blank overlay.
+test('CanvasTab 源码不得把 locale.subscribe 裸传给 useSyncExternalStore', () => {
+  // Unbound calls lose the LocaleRuntime receiver.
   assert.doesNotMatch(
-    stageSource,
+    canvasTabSource,
     /useSyncExternalStore\(\s*locale\.subscribe\b/,
     'forbid useSyncExternalStore(locale.subscribe, …)',
   )
   assert.doesNotMatch(
-    stageSource,
+    canvasTabSource,
     /locale\s*\?\s*locale\.subscribe\b/,
     'forbid locale ? locale.subscribe ternary as subscribe arg',
   )
-  // Required fix shape.
+  // The subscription must call the method on the locale instance.
   assert.match(
-    stageSource,
+    canvasTabSource,
     /useSyncExternalStore\(\s*locale\s*\n?\s*\?\s*\(onStoreChange\)\s*=>\s*locale\.subscribe\(onStoreChange\)/,
     'require (onStoreChange) => locale.subscribe(onStoreChange) wrapper',
   )

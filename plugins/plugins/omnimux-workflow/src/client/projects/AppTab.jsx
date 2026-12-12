@@ -12,7 +12,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { injectWorkflowStyles } from '../styles.js'
 import { narrowModelByLineConstraints } from '../../shared/validation/lineConstraints.ts'
-import { findDefaultChannelGroup, isChannelGroupAvailable } from '../../canvas/editor/components/MaterialNode/ConfigPanel/channelGroups.ts'
+import { findDefaultChannelGroup, isChannelGroupAvailable } from '../../shared/validation/channelRouting.ts'
 import {
   appIdFromTabId,
   forgetOpenAppTab,

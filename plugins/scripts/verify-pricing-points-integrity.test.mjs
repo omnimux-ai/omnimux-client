@@ -16,7 +16,7 @@ import { estimatePointsFromGateway, gatewayBillingMode } from '../plugins/omnimu
 import { resolveReadOnlySnapshot } from '../plugins/omnimux/src/catalog/cloud/current.js';
 import { findSnapshotModel } from '../plugins/omnimux/src/catalog/cloud/view.js';
 import { buildModelCatalog } from '../plugins/omnimux/src/catalog/list.js';
-import { formatPriceLabel } from '../plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/ConfigPanel/channelGroups.ts';
+import { formatPriceLabel } from '../plugins/omnimux-workflow/src/shared/validation/channelGroups.ts';
 
 /** 目录投影的全部行（四个桶去重后按 id）。 */
 function catalogRows() {

@@ -111,7 +111,6 @@ echo "== 8. 关页保活（stage-guards；只扫白名单 Stage/plaza） =="
 # 下列白名单一律按 FAIL 判（金标：accounts / assets）。
 # products 已并入资产库产品库 Tab（omnimux-assets:library），不再有自己的 Stage 根，
 # 其保活由 assets 承载；这里只保留它仍在的写闸与 locale 检查。
-# WARN 债：WorkflowStage / AppsStage
 stage_has_keepalive() {
   local f="$1"
   grep -q 'everOpened' "$f" 2>/dev/null || return 1
@@ -160,7 +159,6 @@ for rel in \
   omnimux-social/src/client/SocialStage.jsx \
   omnimux-assets/src/client/AssetsStage.jsx \
   omnimux-market/src/client/plaza-shell.js \
-  omnimux-workflow/src/client/WorkflowStage.jsx \
   omnimux/src/client/AppsStage.jsx
 do
   check_stage_keepalive "$rel" fail

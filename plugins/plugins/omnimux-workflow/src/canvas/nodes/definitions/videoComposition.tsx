@@ -29,7 +29,7 @@ import NodeHeader from '../../editor/components/MaterialNode/NodeHeader';
 import StatusBadge from '../../editor/components/MaterialNode/StatusBadge';
 import GenerationStateContainer from '../../editor/components/GenerationStateContainer';
 import NodeLauncherState from '../../editor/components/NodeEmptyState/NodeLauncherState';
-import { VIDEO_COMPOSITION_NODE_WIDTH, planClipExportDownstream } from './videoCompositionDownstream';
+import { VIDEO_COMPOSITION_NODE_WIDTH, planClipExportDownstream } from '../../../shared/clip/videoCompositionDownstream';
 import { openCanvasClipNode } from '../../bridge/canvasClipActions';
 import { CanvasClipLauncher, updateClipNodeData } from '../../bridge/clipLauncher';
 import {
@@ -37,14 +37,14 @@ import {
   mapVideoCompositionToBadge,
   mapVideoCompositionToView,
   projectFileName,
-} from './videoCompositionStatus';
+} from '../../../shared/clip/videoCompositionStatus';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useT } from '../../i18n';
 import type { NodeDefinition } from '../registry';
-import { type VideoCompositionNodeData, type VideoCompositionStatus } from '../../bridge/clipEvents';
+import { type VideoCompositionNodeData, type VideoCompositionStatus } from '../../../shared/clip/clipEvents';
 
 export { createDefaultVideoCompositionData };
-export { VIDEO_COMPOSITION_NODE_WIDTH } from './videoCompositionDownstream';
+export { VIDEO_COMPOSITION_NODE_WIDTH } from '../../../shared/clip/videoCompositionDownstream';
 export const VIDEO_COMPOSITION_NODE_HEIGHT = 440;
 
 function asString(value: unknown): string | undefined {

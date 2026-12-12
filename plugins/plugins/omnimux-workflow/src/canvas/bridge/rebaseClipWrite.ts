@@ -1,6 +1,6 @@
 import type { SerializedCanvasEdge, SerializedCanvasNode } from '../../shared/canvasTypes';
 import { validateCanvasConnectionStructure } from '../../shared/graph/canvasConnectionStructure.ts';
-import { CLIP_EXPORT_ORIGIN, isDrawableClipExportEdge } from '../nodes/definitions/videoCompositionDownstream';
+import { CLIP_EXPORT_ORIGIN, isDrawableClipExportEdge } from '../../shared/clip/videoCompositionDownstream';
 import { sanitizeEdges, sanitizeNodes, signatureOf } from './persistSanitize';
 
 interface Graph {

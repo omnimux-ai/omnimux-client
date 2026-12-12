@@ -64,14 +64,6 @@ export const DIRECT_LLM_ACCESS_ALLOWLIST = new Set([
   'plugins/omnimux-viewer/src/display-file.ts',
 ])
 
-/**
- * Ratchet allowlist for pre-existing tool-lookup closure wrappers outside #414 scope.
- * Only removals are permitted; any new file fails verify-plugin-boundaries immediately.
- */
-export const LEGACY_TOOL_LOOKUP_CLOSURE_RATCHET = new Set([
-  'plugins/omnimux-workflow/src/workflow/index.ts',
-])
-
 const DIRECT_LLM_STREAM_RE = /\b(?:ctx\s*\??\.\s*|subCtx\s*\??\.\s*)?llm\s*\??\.\s*stream\s*\(/
 const DIRECT_LLM_ACCESS_RE = /\b(?:ctx|subCtx)\s*\??\.\s*llm\b|\b(?:ctx|subCtx)\s*\??\.\s*get(?:\?\.)?\(\s*['"]llm['"]\s*\)|\breadSeat\s*\([^,]+,\s*['"]llm['"]\s*\)/
 
@@ -419,11 +411,9 @@ export function checkSourceFileBoundaries({
     if (definitionInvokes.length > 0) {
       fileErrors.push(`tool dispatch boundary violation in ${posixRel}: non-Hub plugins must not call execute() on a tool definition read from ctx.tools.get/executable (${definitionInvokes.join(', ')}). Consume a Hub seam or dispatch through ctx.tools.execute per docs/contracts/headless-skill-execution.md.`)
     }
-    if (!LEGACY_TOOL_LOOKUP_CLOSURE_RATCHET.has(posixRel)) {
-      const lookupLeaks = findToolLookupClosureLeaks(codeOnly)
-      if (lookupLeaks.length > 0) {
-        fileErrors.push(`tool dispatch boundary violation in ${posixRel}: non-Hub plugins must not wrap ctx.tools.get/executable into an escaping closure or alias (${lookupLeaks.join(', ')}). Dispatch through ctx.tools.execute or consume a Hub seam per docs/contracts/headless-skill-execution.md.`)
-      }
+    const lookupLeaks = findToolLookupClosureLeaks(codeOnly)
+    if (lookupLeaks.length > 0) {
+      fileErrors.push(`tool dispatch boundary violation in ${posixRel}: non-Hub plugins must not wrap ctx.tools.get/executable into an escaping closure or alias (${lookupLeaks.join(', ')}). Dispatch through ctx.tools.execute or consume a Hub seam per docs/contracts/headless-skill-execution.md.`)
     }
   }
 

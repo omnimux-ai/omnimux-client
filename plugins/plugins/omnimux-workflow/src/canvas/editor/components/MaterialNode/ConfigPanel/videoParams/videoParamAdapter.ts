@@ -38,7 +38,7 @@ import {
   type PromptRefLocale,
   type PromptRefResolveEntry,
 } from '../../../../../../shared/graph/promptRefFormat.ts';
-import { mergeVideoParameterSchema, normalizeVideoParamsForSchema } from './videoParamNormalization.ts';
+import { mergeVideoParameterSchema, normalizeVideoParamsForSchema } from '../../../../../../shared/validation/videoParamNormalization.ts';
 import type { EffectiveVideoParams, VideoNodeParams } from './types.ts';
 
 const BOOLEAN_FIELDS = [

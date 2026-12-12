@@ -6,7 +6,7 @@ import {
   IconInfoOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { pickProjectDirectory, preflightProject } from '../api.js'
-import { useAsyncInstanceGuard } from '../../canvas/editor/hooks/useAsyncInstanceGuard.ts'
+import { useAsyncInstanceGuard } from './useAsyncInstanceGuard.js'
 import { MAX_PROJECT_TITLE_LENGTH } from './limits.js'
 import { extractFolderName, firstPickedDirectory } from './pickDirectory.js'
 

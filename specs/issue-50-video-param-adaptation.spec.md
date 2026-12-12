@@ -16,7 +16,7 @@
 
 ## 范围
 
-- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/ConfigPanel/videoParams/videoParamNormalization.ts`（新增）
+- `plugins/plugins/omnimux-workflow/src/shared/validation/videoParamNormalization.ts`（新增）
 - `.../videoParams/videoParamAdapter.ts`
 - `.../videoParams/videoParameterSelection.ts`
 - `.../ConfigPanel/index.tsx`

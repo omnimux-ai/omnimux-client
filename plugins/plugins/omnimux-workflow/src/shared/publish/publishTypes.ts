@@ -1,5 +1,4 @@
 /**
- * plugins/omnimux-workflow/src/canvas/editor/components/publish/publishTypes.ts
  *
  * Types for the Workflow-to-App publishing wizard and topology analysis.
  * Aligned with docs/contracts/workflow-app-boundary.md & ai-app-ui-spec.md

@@ -15,7 +15,8 @@ import {
   mapVideoCompositionToGeneration,
   mapVideoCompositionToView,
   projectFileName,
-} from './videoCompositionStatus.ts';
+} from '../../../shared/clip/videoCompositionStatus.ts';
+import { planClipExportDownstream } from '../../../shared/clip/videoCompositionDownstream.ts';
 
 // .mjs 由 node --test 直跑：不要出现 import type（Node 不对 .mjs 做类型剥离）
 const ALL_STATUSES = ['idle', 'editing', 'rendering', 'completed', 'error'];
@@ -157,7 +158,6 @@ test('状态流转：save 事件触发后状态从 rendering/editing 转换为 c
 });
 
 test('下游连线：save 事件携带 createDownstreamNode 时的目标节点与边数据契约', async () => {
-  const { planClipExportDownstream } = await import('./videoCompositionDownstream.ts');
   const plan = planClipExportDownstream({
     sourceNodeId: 'node_comp_1',
     sourcePosition: { x: 100, y: 200 },

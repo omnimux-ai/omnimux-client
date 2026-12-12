@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo } from 'react';
-import { createAsyncInstanceGate } from '../utils/asyncInstanceGate.ts';
+import { createAsyncInstanceGate } from '../../../shared/asyncInstanceGate.ts';
 
 /** Identity changes retire the old gate, including callbacks retained by a picker. */
 export function useAsyncInstanceGuard(identity: unknown) {
