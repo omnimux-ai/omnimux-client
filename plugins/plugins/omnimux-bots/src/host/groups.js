@@ -802,7 +802,18 @@ export function createGroupsService(ctx, {
     const queueKey = 'turn:' + key
     const ready = roomQueues.get(queueKey) ?? Promise.resolve()
     const progress = { yielded: false, workId: input.workId }
-    const started = ready.then(() => startMemberTurn(input, progress)).catch(error => {
+    const started = ready.then(async () => {
+      if (disposed) return { status: 'stopped', text: '' }
+      if (!input.restoreRow) return startMemberTurn(input, progress)
+      // Reserve the member slot before reading a potentially slow transcript.
+      const work = coordDb().getWork(input.workId)
+      if (work?.status !== 'idle') return
+      const room = findRoom(getState(), input.roomId)
+      const restored = room && await recoverInvitation(ctx, room, work, input.restoreRow)
+      if (disposed || coordDb().getWork(input.workId)?.status !== 'idle') return
+      if (!restored) return suspendDelivery(input.workId)
+      return startMemberTurn(restored, progress)
+    }).catch(error => {
       if (!disposed && input.routeKind === 'call' && input.workId && !input.recovery && writableCoordDb()) {
         const work = coordDb().getWork(input.workId)
         if (work && !TERMINAL_STATUSES.has(work.status)) {
@@ -1307,7 +1318,9 @@ export function createGroupsService(ctx, {
     if (parentWork.kind !== 'room_work' || parentWork.originKind !== 'group') return
     const openWaits = db.listWaits({ workId: parentWorkId, status: 'open' }).filter(w => w.required)
     if (openWaits.length > 0) {
-      if (parentWork.status === 'running' || parentWork.status === 'queued') db.parkWaiting(parentWorkId)
+      if (!parentWork.activeDeliveryKey && (parentWork.status === 'running' || parentWork.status === 'queued')) {
+        db.parkWaiting(parentWorkId)
+      }
       return
     }
     const unreadResults = db.listInbox(parentWorkId, { unreadOnly: true, includeNotes: false })
@@ -1908,6 +1921,21 @@ export function createGroupsService(ctx, {
     }
   }
 
+  // Include intents durable in the ledger but not yet checkpointed in SQLite.
+  // The post-commit recovery callbacks must see the stop before they can run.
+  async function stopPendingInvitations(roomId, botIds, reason) {
+    if (!ledger || !writableCoordDb()) return
+    await mutateRoom(roomId, async target => {
+      const behind = ledger.lastSeq(groupBook(roomId)) > (target.seq ?? 0)
+      if (behind) await reconcileLedger(target)
+      const db = coordDb()
+      for (const work of db.listWorks({ roomId, kind: 'room_work', status: 'idle', limit: -1 })) {
+        if (work.meta?.postKey && botIds.includes(work.botId)) db.stopWork(work.workId, { reason, by: 'user' })
+      }
+      if (!behind) return { __skipSave: true }
+    })
+  }
+
   async function stopRoomMember(roomRef, botRef, { reason = 'Stopped by user', quiet = false } = {}) {
     const stateObj = getState()
     const room = pickRoom(roomRef, stateObj)
@@ -1915,6 +1943,7 @@ export function createGroupsService(ctx, {
     const bot = resolveMemberBot(stateObj, botRef)
     if (!bot) throw new BotError('not-found', `Bot "${String(botRef ?? '')}" does not exist.`)
 
+    await stopPendingInvitations(room.id, [bot.id], reason)
     const key = `${room.id}:${bot.id}`
     const sessionId = room.sessions?.[bot.id]
     if (sessionId) {
@@ -1971,6 +2000,7 @@ export function createGroupsService(ctx, {
     if (!room) throw new BotError('not-found', `Group "${String(roomRef ?? '')}" does not exist.`)
 
     const now = Date.now()
+    await stopPendingInvitations(room.id, room.members, reason)
     roomReports()?.stopRoomReports?.(room.id)
     for (const botId of room.members ?? []) {
       await stopRoomMember(room.id, botId, { reason, quiet: true })
@@ -2014,6 +2044,7 @@ export function createGroupsService(ctx, {
     const room = pickRoom(roomRef, stateObj)
     if (!room) return { stopped: false }
     const others = (room.members ?? []).filter(id => id !== keepBotId)
+    await stopPendingInvitations(room.id, others, reason)
     for (const otherId of others) {
       await stopRoomMember(room.id, otherId, { reason, quiet: true })
     }
@@ -2107,11 +2138,9 @@ export function createGroupsService(ctx, {
   }
 
   function restoreInvitation(room, work, row) {
-    const run = async () => {
-      const input = await recoverInvitation(ctx, room, work, row)
-      if (!input) return suspendDelivery(work.workId)
-      await queueInvitation(input)
-    }
+    const run = () => queueInvitation({
+      roomId: room.id, botId: work.botId, workId: work.workId, restoreRow: row,
+    })
     const pending = row.route.ordered ? enqueueRoomWork(room.id, run) : run()
     void pending.catch(error => {
       suspendDelivery(work.workId)
@@ -2157,11 +2186,9 @@ export function createGroupsService(ctx, {
     }
     const proof = await roomTurnEvidence(ctx, sessionId, activeDeliveryKey)
     if (disposed || db.getWork(workId)?.status !== work.status) return
-    if (!proof || isSpeakingInRoom(botId, roomId)) {
-      if (required && !manual && !proof) db.parkWaiting(workId)
-      else suspendDelivery(workId)
-      return
-    }
+    // An open wait proves a dependency, not that the parent turn finished.
+    // Parking it would erase the only key capable of verifying that turn.
+    if (!proof || isSpeakingInRoom(botId, roomId)) return suspendDelivery(workId)
     if (manual) {
       const resumed = db.resumeWork(workId, { resumeChain: false, resetProgress: false })
       if (resumed.work.status === 'queued') db.claimReady({ workId, owner: 'groups:verify' })
