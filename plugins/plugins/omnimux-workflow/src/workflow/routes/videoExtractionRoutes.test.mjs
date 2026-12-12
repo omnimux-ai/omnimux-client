@@ -229,18 +229,22 @@ test('videoExtraction: retryable channel outage keeps TikTok resolution even whe
   assert.equal(requests[1], 'https://cdn.example.com/clip.mp4');
 });
 
-test('videoExtraction: ambiguous Hub failure may represent a denied business status and stops resolution', async (t) => {
+test('videoExtraction: generic Hub failures never forward a link, regardless of the reported status', async (t) => {
   const requests = [];
+  let status;
   const h = harness(t, {
     fetchSocial: async () => {
-      throw Object.assign(new Error('unclassified'), { code: 'omnimux-request-failed', status: 502 });
+      throw Object.assign(new Error('unclassified'), { code: 'omnimux-request-failed', status });
     },
     fetcher: async (url) => { requests.push(url); return new Response(null, { status: 404 }); },
   });
-  const res = await h.request({ url: 'https://www.tiktok.com/@creator/video/71234567890' });
-  assert.deepEqual(requests, []);
-  assert.equal(res.status, 502);
-  assert.equal(res.body.error, 'extract-failed');
+  for (status of [undefined, ...Array.from({ length: 200 }, (_, i) => i + 400)]) {
+    const res = await h.request({ url: 'https://www.tiktok.com/@creator/video/71234567890' });
+    assert.deepEqual(requests, [], String(status));
+    assert.equal(res.status, [401, 402, 403].includes(status) ? status : 502);
+    assert.equal(res.body.error, 'extract-failed');
+  }
+  assert.equal(h.socialCalls.length, 201);
 });
 
 test('videoExtraction: a media path keeps its original query even with a social referrer', async (t) => {

@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-12T02:27:16.187Z",
+  "updatedAt": "2026-12-12T03:04:46.159Z",
   "topology": {
     "tiers": [
       {
@@ -2116,7 +2116,8 @@
         ],
         "slots": [
           {
-            "target": "sidebar.extra",
+            "target": "__omnimuxSidebar.register",
+            "id": "omnimux-workflow-entry",
             "componentPath": "src/client/sidebar-entry.js"
           },
           {

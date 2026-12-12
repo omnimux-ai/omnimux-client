@@ -293,6 +293,13 @@ describe('apply(ctx) 未 inject betterSidebar', () => {
       },
       openTab(seed) { opened.push(seed) },
     }
+    const entries = []
+    window.__omnimuxSidebar = {
+      register(row) {
+        entries.push(row.id)
+        return () => {}
+      },
+    }
     const { services, effects, injectionEffects, disposeInjection } = createApplyServices({ callInject: true, sidebar })
     const ctx = createCordisCtx(services, ['locale', 'sessions', 'workspaces', 'layout', 'effect', 'inject'])
     try {
@@ -302,6 +309,10 @@ describe('apply(ctx) 未 inject betterSidebar', () => {
       assert.ok(registered.some((t) => t.id === 'omnimux-workflow:library'))
       assert.ok(registered.some((t) => t.id === 'omnimux-workflow:app'))
       const manifest = JSON.parse(readFileSync(new URL('../../dsh.manifest.json', import.meta.url), 'utf8'))
+      assert.deepEqual(entries, ['omnimux-workflow-entry'])
+      const entryIds = manifest.capabilities.slots.filter(({ target }) => target === '__omnimuxSidebar.register')
+        .map(({ id }) => id)
+      assert.deepEqual(entryIds, entries)
       const tabIds = manifest.capabilities.slots.filter(({ target }) => target === 'betterSidebar.registerTab')
         .map(({ id }) => id)
       assert.deepEqual(tabIds.sort(), registered.map(({ id }) => id).sort())
@@ -323,6 +334,7 @@ describe('apply(ctx) 未 inject betterSidebar', () => {
       disposeInjection()
       assert.equal(disposed.length, 3, 'lifetime cleanup is idempotent')
     } finally {
+      delete window.__omnimuxSidebar
       disposeInjection()
       for (const dispose of effects) dispose()
     }

@@ -870,14 +870,14 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
         const { code, status, retryable } = asObject(error);
         if (code === 'capability-disabled' || code === 'needs-omnimux'
           || code === 'omnimux-unconfigured' || code === 'quota-exceeded') throw error;
-        // Hub 可能保留上游渠道余额不足的 HTTP 402，优先采用其明确的可重试分类。
+        // 业务拒绝会被 Hub 归为通用请求失败，HTTP 状态不能证明可以转发。
+        // 仅保留明确可重试的渠道故障，以及未收到结构化响应的传输异常。
         const channelUnavailable = code === 'CHANNEL_UNAVAILABLE' && retryable === true;
-        if (!channelUnavailable && (status === 401 || status === 402 || status === 403)) {
-          throw new VideoExtractionError('extract-failed', '社媒服务拒绝了请求，请检查账号权限或额度', status);
-        }
-        // Hub 将业务拒绝（如 forbidden）和普通解析失败都归为此错误，无法区分时不转发链接。
-        const ambiguousFailure = code === 'omnimux-request-failed' && status === 502;
-        if (ambiguousFailure || !isTikTokHostname(parsedTarget.hostname)) {
+        const transportFailure = error instanceof Error && code === undefined && status === undefined;
+        if (!isTikTokHostname(parsedTarget.hostname) || !(channelUnavailable || transportFailure)) {
+          if (!channelUnavailable && (status === 401 || status === 402 || status === 403)) {
+            throw new VideoExtractionError('extract-failed', '社媒服务拒绝了请求，请检查账号权限或额度', status);
+          }
           throw new VideoExtractionError('extract-failed', '社媒视频提取失败，请稍后重试', 502);
         }
       }
