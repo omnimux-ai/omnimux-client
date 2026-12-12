@@ -1,0 +1,52 @@
+# #841 工作流依赖与清单
+
+工单 [#841](https://github.com/omnimux-ai/omnimux-client/issues/841) 限定工作流和配套静态检查。保持桌面壳、可见界面、项目数据格式与发布流程不变。
+
+## 依据和验收
+
+- 基线 ba7b686c。按 [#415](https://github.com/omnimux-ai/omnimux-client/pull/415) 的工具边界，最后一个允许传递工具定义查找闭包的文件是工作流 Host。两处注入分别连接 HTTP 与执行管理器。核对 Hub 的 `src/official/mount.js`、`social-data.js` 和视频插件 `src/index.js`，社媒服务使用 `socialData.fetch(args)` 返回含 data 的结果，本地处理使用 `videoProcess.execute(task)`。两条入口都应延迟查找服务，禁用能力时拒绝执行，保留 [#834](https://github.com/omnimux-ai/omnimux-client/pull/834) 已验证的临时不可用降级和轮播解析。
+- 用实际入口的静态依赖和构建验证 Host、React 18 客户端、共享层不再依赖画布实现。共享层保持无 React 依赖，客户端和画布分别使用自己的 React 运行时。线路约束仍在各入口注册，分组检查追踪同一实现。核验项目入口和画布加载。
+- 从工具注册、接缝查询、项目与执行目录以及活跃客户端注册核对清单。基线注册 13 项，清单 11 项，文档声称 12 项。撤销遗留豁免，检查表格读写、导演台、版本、注册表、存储和入口一致性，保留语言订阅绑定回归。
+
+## 回归验证
+
+### 社媒和本地媒体执行
+
+- 输入范围：TikTok、Instagram、X 的有效帖子链接，正常、禁用、鉴权或额度拒绝以及临时不可用的社媒服务，存在或缺失的视频处理服务。
+- 性质：调用对应服务方法且正确传递平台、操作和原链接。显式拒绝不发起备用请求，缺少本地服务不查找工具定义。HTTP 和无头执行均可取回有效媒体。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/workflow/routes/videoExtractionRoutes.test.mjs`
+- 撤回后失败：在 ba7b686c 的隔离构建运行下方同组用例，三个平台的服务调用均为空，禁用时返回 422 而非 403，无头输出状态为 error。
+- 恢复后通过：同组 37 项通过，三个平台的调用和落盘字节一致，四种明确拒绝均未下载，无头输出 completed。
+
+### 反向依赖
+
+- 输入范围：递归枚举 Host、客户端和共享层的生产源码，覆盖导入、重导出、类型引用、动态导入及 require 中的相对路径字面量。
+- 性质：源文件不得依赖画布岛内部模块，纯逻辑经共享层复用。
+- 属性用例：`plugins/plugins/omnimux-workflow/tests/canvas-island-boundary.test.mjs`
+- 撤回后失败：在 ba7b686c 运行同组用例，解析出 19 个指向画布目录的引用，预期空集合。
+- 恢复后通过：同组用例的反向引用集合为空。运行时拼接路径不在静态证明范围内。
+
+### 工具清单
+
+- 输入范围：完整 Host 实例注册的所有工具。
+- 性质：工具名集合与实际注册一致。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/workflow/agent-tools.test.mjs`
+- 撤回后失败：在 ba7b686c 构建挂载入口，清单比注册结果少两个表格工具。
+- 恢复后通过：同组用例验证 13 个工具均与清单一致。
+
+### 退役入口
+
+- 输入范围：客户端延迟注入侧栏之前与之后的全部页签。
+- 性质：页签 ID 与实际注册一致，客户端不依赖退役浮层。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/client/better-sidebar-inject.test.mjs`
+- 撤回后失败：在 ba7b686c 运行同组用例，清单中三个页签全部缺席且仍声明 slots 依赖。
+- 恢复后通过：三个页签均与清单一致，挂载无需 slots。语言订阅的接收者检查已迁至 CanvasTab。
+
+## 复现命令
+
+在工作流插件目录构建 Host 后运行以下命令。基线使用同一组候选测试。合计 37 项，基线 24 通过、13 失败，候选 37 通过，均无跳过。
+
+```sh
+node scripts/build-host.mjs
+node --import ./test-setup.mjs --test src/workflow/routes/videoExtractionRoutes.test.mjs tests/minimal-app-publish.test.mjs src/workflow/agent-tools.test.mjs src/client/better-sidebar-inject.test.mjs tests/canvas-island-boundary.test.mjs
+```

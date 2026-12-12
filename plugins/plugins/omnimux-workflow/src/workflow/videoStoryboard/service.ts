@@ -41,7 +41,6 @@ import {
 
 export interface VideoStoryboardServiceDeps {
   store: WorkspaceStore;
-  getTool?: (name: string) => unknown;
   getSeam?: (name: string) => unknown;
   mediaDir?: string;
   resolveProjectFile?: (workspaceId: string, rel: string) => string;
@@ -238,8 +237,8 @@ export function createVideoStoryboardService(deps: VideoStoryboardServiceDeps) {
       } catch {}
     }
 
-    // 4. 调用 video_process (capability: 'video_scene_detect') 进行分镜切分与图片抽取
-    const videoProcess = (deps.getSeam?.('videoProcess') ?? deps.getTool?.('video_process')) as
+    // 4. 调用 videoProcess (capability: 'video_scene_detect') 进行分镜切分与图片抽取
+    const videoProcess = deps.getSeam?.('videoProcess') as
       | { execute?: (args: Record<string, unknown>) => Promise<any> }
       | undefined;
 

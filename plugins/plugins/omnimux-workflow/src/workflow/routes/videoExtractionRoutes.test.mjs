@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -40,11 +40,11 @@ function harness(t, opts = {}) {
   const store = createWorkspaceStore({ workspacesDir: join(root, 'workspaces') });
   const workspace = store.create('社媒提取工作区');
 
-  const toolCalls = [];
-  const socialDataTool = {
-    async execute(args) {
-      toolCalls.push(args);
-      if (opts.toolExecute) return opts.toolExecute(args);
+  const socialCalls = [];
+  const socialData = {
+    async fetch(args) {
+      socialCalls.push(args);
+      if (opts.fetchSocial) return opts.fetchSocial(args);
       return {
         platform: args.platform,
         capability: args.capability,
@@ -64,7 +64,7 @@ function harness(t, opts = {}) {
     libraryRoot: join(root, 'library'),
     executionManager: {},
     gateway: { capabilities: async () => ({}) },
-    getTool: (name) => (name === 'omnimux_social_data' ? socialDataTool : undefined),
+    getSeam: (name) => (name === 'socialData' ? socialData : undefined),
     fetcher: opts.fetcher ?? createMockFetcher(),
   });
 
@@ -78,10 +78,10 @@ function harness(t, opts = {}) {
       ...extra,
     });
 
-  return { call, toolCalls, store, workspace, url, root };
+  return { call, socialCalls, store, workspace, url, root };
 }
 
-test('videoExtraction: 成功调用中枢 omnimux_social_data 提取视频并落盘为本地素材', async (t) => {
+test('videoExtraction: 成功调用中枢 socialData.fetch 提取视频并落盘为本地素材', async (t) => {
   const h = harness(t);
   const response = await h.call({
     nodeId: 'node_text_1',
@@ -94,9 +94,9 @@ test('videoExtraction: 成功调用中枢 omnimux_social_data 提取视频并落
   assert.match(response.body.mediaUrl, /^\/omnimux-workflow\/media\/videos\/video_.*\.mp4$/);
   assert.match(response.body.previewUrl, /^\/omnimux-workflow\/media\/videos\/video_.*\.mp4$/);
   assert.equal(response.body.duration, 15);
-  assert.equal(h.toolCalls.length, 1);
-  assert.equal(h.toolCalls[0].platform, 'tiktok');
-  assert.equal(h.toolCalls[0].capability, 'video');
+  assert.equal(h.socialCalls.length, 1);
+  assert.equal(h.socialCalls[0].platform, 'tiktok');
+  assert.equal(h.socialCalls[0].capability, 'video');
 });
 
 test('videoExtraction: 支持直链视频 URL 直接下载入库', async (t) => {
@@ -106,6 +106,7 @@ test('videoExtraction: 支持直链视频 URL 直接下载入库', async (t) => 
     url: 'https://example.com/sample_footage.mp4',
   });
 
+  assert.deepEqual(h.socialCalls, []);
   assert.equal(response.status, 200);
   assert.equal(response.body.ok, true);
   assert.match(response.body.mediaUrl, /^\/omnimux-workflow\/media\/videos\/video_.*\.mp4$/);
@@ -137,7 +138,7 @@ test('videoExtraction: 参数校验阻断非法请求', async (t) => {
 
 test('videoExtraction: 未提取到有效视频直链时返回 422 失败提示', async (t) => {
   const h = harness(t, {
-    toolExecute: async () => ({
+    fetchSocial: async () => ({
       platform: 'tiktok',
       capability: 'video',
       data: { title: '无视频作品' }, // 无 video_url
@@ -153,3 +154,43 @@ test('videoExtraction: 未提取到有效视频直链时返回 422 失败提示'
   assert.equal(response.body.ok, false);
   assert.equal(response.body.error, 'no-video-found');
 });
+
+for (const [platform, capability, url] of [
+  ['tiktok', 'video', 'https://www.tiktok.com/@creator/video/71234567890'],
+  ['instagram', 'post', 'https://www.instagram.com/p/abcd/'],
+  ['x', 'tweet', 'https://x.com/creator/status/1234567890'],
+]) {
+  test(`videoExtraction: ${platform} uses socialData.fetch and downloads only the resolved media`, async (t) => {
+    const downloads = [];
+    const h = harness(t, {
+      fetcher: async (source) => {
+        downloads.push(String(source));
+        return createMockFetcher()(source);
+      },
+    });
+    const response = await h.call({ url });
+    assert.deepEqual(h.socialCalls, [{ platform, capability, url }]);
+    assert.equal(response.status, 200);
+    assert.deepEqual(downloads, ['https://cdn.example.com/video_123.mp4']);
+    assert.equal(readFileSync(response.body.videoPath, 'utf8'), 'fake mp4 video content');
+  });
+}
+
+for (const [code, status] of [
+  ['capability-disabled', 403],
+  ['needs-omnimux', 401],
+  ['omnimux-unconfigured', 503],
+  ['quota-exceeded', 402],
+]) {
+  test(`videoExtraction: ${code} blocks public fallback and downloads`, async (t) => {
+    const requests = [];
+    const h = harness(t, {
+      fetchSocial: async () => { throw Object.assign(new Error('denied'), { code }); },
+      fetcher: async (url) => { requests.push(url); return new Response(null, { status: 404 }); },
+    });
+    const response = await h.call({ url: 'https://www.tiktok.com/@creator/video/71234567890' });
+    assert.equal(response.status, status);
+    assert.equal(response.body.error, code);
+    assert.deepEqual(requests, []);
+  });
+}

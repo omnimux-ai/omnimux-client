@@ -12,8 +12,8 @@ import {
   statSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { isCanvasClipBinding, type CanvasClipBinding } from '../../canvas/bridge/clipEvents.ts';
-import { VIDEO_COMPOSITION_NODE_WIDTH, clipExportMediaUrl, planClipExportDownstream } from '../../canvas/nodes/definitions/videoCompositionDownstream.ts';
+import { isCanvasClipBinding, type CanvasClipBinding } from '../../shared/clip/clipEvents.ts';
+import { VIDEO_COMPOSITION_NODE_WIDTH, clipExportMediaUrl, planClipExportDownstream } from '../../shared/clip/videoCompositionDownstream.ts';
 import type { CanvasWorkspaceSnapshot, SerializedCanvasNode } from '../../shared/canvasTypes.ts';
 import { planCanvasInputMutation } from '../../shared/graph/canvasInputMutationGateway.ts';
 import { looksAbsolutePath, materialTypeFromFilename, projectFileMediaUrl } from '../../shared/localMedia.ts';

@@ -33,7 +33,6 @@ import {
 
 export interface VideoDeconstructServiceDeps {
   store: WorkspaceStore;
-  getTool?: (name: string) => unknown;
   getSeam?: (name: string) => unknown;
   mediaDir?: string;
   resolveProjectFile?: (workspaceId: string, rel: string) => string;

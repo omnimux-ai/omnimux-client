@@ -152,11 +152,6 @@ function harness(t, opts = {}) {
     libraryRoot: join(root, 'library'),
     executionManager: {},
     gateway: { capabilities: async () => ({}) },
-    getTool: (name) => {
-      if (opts.disableTools) return undefined;
-      if (name === 'video_process') return videoProcessTool;
-      return undefined;
-    },
     getSeam: (name) => {
       if (opts.disableTools) return undefined;
       if (name === 'modelCatalog') return opts.modelCatalog ?? visionCatalog;

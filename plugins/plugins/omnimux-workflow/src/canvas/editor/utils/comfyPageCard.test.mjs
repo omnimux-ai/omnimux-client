@@ -19,7 +19,7 @@ import {
   resolveComfyCardSize,
   shouldMountComfyFrame,
   wantsComfyFrame,
-} from './comfyPageCard.ts';
+} from '../../../shared/comfyui/comfyPageCard.ts';
 
 const viewport = { x: 0, y: 0, zoom: 1, width: 1728, height: 883 };
 

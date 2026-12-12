@@ -5,7 +5,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { WORKFLOW_ROUTE_PREFIX } from '../../shared/api.ts';
 import { sniffMimeType } from '../../shared/localMedia.ts';
-import { extractSocialVideoUrl } from '../../canvas/editor/utils/socialMediaVideoUrl.ts';
+import { extractSocialVideoUrl } from '../../shared/socialMediaVideoUrl.ts';
 import type { WorkspaceStore } from '../workspace/WorkspaceStore.ts';
 import type { ExtractedAudioItem, ExtractedImageItem, ExtractVideoRequest, ExtractVideoResult } from './schema.ts';
 import { VideoExtractionError } from './errors.ts';
@@ -31,7 +31,6 @@ export interface VideoExtractionServiceDeps {
   store: Pick<WorkspaceStore, 'get'>;
   mediaDir: string;
   getSeam?: (name: string) => unknown;
-  getTool?: (name: string) => unknown;
   fetcher?: typeof fetch;
   /** Optional Node http(s).request implementation for pinned socket testing. */
   requestImpl?: PinnedVideoRequestFn;
@@ -815,15 +814,16 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
     let coverUrl: string | undefined;
     let duration: number | undefined;
 
-    // 2. 适配执行中枢能力：优先消费官方 omnimux_social_data 工具或 socialData 接缝
-    const socialTool = (deps.getTool?.('omnimux_social_data') ?? deps.getSeam?.('socialData')) as {
-      execute?: (args: Record<string, unknown>) => Promise<any>;
+    // 2. 社媒服务与工具共享 Hub 的能力门禁，媒体直链不需要解析。
+    const directVideo = /\.(mp4|webm|mov|m4v)$/i.test(parsedTarget.pathname);
+    const socialData = (directVideo && !detected ? undefined : deps.getSeam?.('socialData')) as {
+      fetch?: (args: { platform: string; capability: string; url: string }) => Promise<{ data?: unknown }>;
     } | undefined;
 
-    if (socialTool && typeof socialTool.execute === 'function') {
+    if (typeof socialData?.fetch === 'function') {
       try {
         const capability = platform === 'x' ? 'tweet' : platform === 'instagram' ? 'post' : 'video';
-        const res = await socialTool.execute({
+        const res = await socialData.fetch({
           platform,
           capability,
           url: targetUrl,
@@ -864,8 +864,14 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
             audioDuration = audioMeta.audioDuration;
           }
         }
-      } catch {
-        // 工具调用抛错时（如限流或解析失败），继续尝试备用直连提取
+      } catch (error) {
+        // 仅临时解析失败允许走已有的 TikTok 备用路径，不能绕过明确拒绝。
+        const code = asObject(error).code;
+        if (code === 'capability-disabled' || code === 'needs-omnimux'
+          || code === 'omnimux-unconfigured' || code === 'quota-exceeded') throw error;
+        if (!isTikTokHostname(parsedTarget.hostname)) {
+          throw new VideoExtractionError('extract-failed', '社媒视频提取失败，请稍后重试', 502);
+        }
       }
     }
 
@@ -920,7 +926,7 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
     }
 
     // 4. 若传入链接本身即为直链视频（如 .mp4 / .webm）
-    if (!extractedVideoUrl && extractedImageUrls.length === 0 && /\.(mp4|webm|mov|m4v)(\?.*)?$/i.test(targetUrl)) {
+    if (!extractedVideoUrl && extractedImageUrls.length === 0 && directVideo) {
       extractedVideoUrl = targetUrl;
     }
 

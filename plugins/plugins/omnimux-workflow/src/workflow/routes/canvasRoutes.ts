@@ -213,28 +213,24 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
     store,
     mediaDir,
     getSeam: deps.getSeam,
-    getTool: deps.getTool,
     fetcher: deps.fetcher,
   });
   const videoDeconstructRoutes = createVideoDeconstructRoutes({
     store,
     mediaDir,
     getSeam: deps.getSeam,
-    getTool: deps.getTool,
     resolveProjectFile: (workspaceId, relativePath) => assetsStore.resolveProjectFile(workspaceId, relativePath),
   });
   const videoStoryboardRoutes = createVideoStoryboardRoutes({
     store,
     mediaDir,
     getSeam: deps.getSeam,
-    getTool: deps.getTool,
     resolveProjectFile: (workspaceId, relativePath) => assetsStore.resolveProjectFile(workspaceId, relativePath),
   });
   const audioExtractRoutes = createAudioExtractRoutes({
     store,
     mediaDir,
     getSeam: deps.getSeam,
-    getTool: deps.getTool,
     resolveProjectFile: (workspaceId, relativePath) => assetsStore.resolveProjectFile(workspaceId, relativePath),
   });
   const comfyBackendRoutes = deps.comfyBackend
@@ -244,14 +240,12 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
     store,
     mediaDir,
     getSeam: deps.getSeam,
-    getTool: deps.getTool,
     resolveVideoPath: (workspaceId, videoPath) =>
       resolveVideoAbsolutePath(
         {
           store,
           mediaDir,
           getSeam: deps.getSeam,
-          getTool: deps.getTool,
           resolveProjectFile: (id, rel) => assetsStore.resolveProjectFile(id, rel),
         },
         workspaceId,

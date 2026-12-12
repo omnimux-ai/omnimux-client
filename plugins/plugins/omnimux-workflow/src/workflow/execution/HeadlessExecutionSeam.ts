@@ -30,7 +30,7 @@ import { buildInitialOutputs } from './executionInputs.ts';
 import type { ResolveExecutionProjectFile } from './executionMediaSource.ts';
 import type { CapabilityCatalog } from '../../shared/api.ts';
 import { createWorkflowLogger } from './logger.ts';
-import type { PublishPlan } from '../../canvas/editor/components/publish/publishTypes.ts';
+import type { PublishPlan } from '../../shared/publish/publishTypes.ts';
 import { DEFAULT_MAX_PARALLEL } from '../../shared/canvasTypes.ts';
 
 const logger = createWorkflowLogger('HeadlessExecutionSeam');

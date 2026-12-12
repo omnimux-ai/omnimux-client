@@ -479,8 +479,8 @@ test('videoExtraction security: carousel rejects spoofed HTML/SVG/HEIC image pay
       const extract = createVideoExtractionService({
         store: makeStore(),
         mediaDir,
-        getTool: () => ({
-          execute: async () => ({
+        getSeam: () => ({
+          fetch: async () => ({
             data: { images: ['https://p19-common-sign.tiktokcdn-us.com/slide.jpg'] },
           }),
         }),
@@ -510,8 +510,8 @@ test('videoExtraction security: carousel rejects spoofed HTML/SVG/HEIC image pay
         const extract = createVideoExtractionService({
           store: makeStore(),
           mediaDir: audioMediaDir,
-          getTool: () => ({
-            execute: async () => ({
+          getSeam: () => ({
+            fetch: async () => ({
               data: {
                 images: ['https://p19-common-sign.tiktokcdn-us.com/slide.jpg'],
                 music: 'https://v16-ies-music.tiktokcdn-us.com/bgm.mp4',

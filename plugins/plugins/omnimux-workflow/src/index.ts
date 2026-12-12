@@ -7,9 +7,8 @@
  * M4: real generation — the gateway is assembled from the execution hub
  * seams (ctx.get('videoGenerate'|'imageGenerate'|'textComplete')) when the
  * hub is reachable, falling back to the mock gateway otherwise.
- * M5: agent seats — three ctx.tools tools (workflow_list / workflow_run /
- * workflow_snapshot) plus the workflow:ops systemPrompt section, letting an
- * Agent inspect and execute the user's canvas in-process.
+ * Agent tools read and edit the canvas, run workflows and control executions.
+ * The workflow:ops system prompt describes how to target the active canvas.
  */
 import { mountWorkflowHost } from './workflow/index';
 

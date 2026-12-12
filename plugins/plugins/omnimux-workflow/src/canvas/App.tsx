@@ -26,9 +26,9 @@ import { useTablePersistence } from './bridge/useTablePersistence';
 import { prepareDirectorClose } from './bridge/directorLifecycle';
 import { DirectorPanel } from './components/director-panel/DirectorPanel.tsx';
 import type { CanvasWorkspaceSnapshot } from '../shared/canvasTypes';
-import type { CanvasClipBinding } from './bridge/clipEvents';
+import type { CanvasClipBinding } from '../shared/clip/clipEvents';
 import { captureCanvasMediaReturn, installCanvasClipEvents, openCanvasClipNode, type CanvasClipMediaReturn } from './bridge/canvasClipActions';
-import { collectStudioReturnOutputs, sameClipMediaOutput, type CanvasMediaReturnBaseline, type ClipMediaOutput } from './bridge/clipMediaOutputs';
+import { collectStudioReturnOutputs, sameClipMediaOutput, type CanvasMediaReturnBaseline, type ClipMediaOutput } from '../shared/clip/clipMediaOutputs';
 import { CanvasClipLauncher, updateClipNodeData } from './bridge/clipLauncher';
 
 export interface CanvasMediaReturnAdapter {

@@ -1,4 +1,4 @@
-import { isCanvasClipBinding, sameClipBinding } from '../../canvas/bridge/clipEvents.ts'
+import { isCanvasClipBinding, sameClipBinding } from '../../shared/clip/clipEvents.ts'
 import { collectTabs } from './projectCanvas.js'
 
 export function visibleClipBinding(host) {

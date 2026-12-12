@@ -14,12 +14,12 @@ import type {
   CatalogModelDto,
   ModelParameterSchema,
   OperationContractDto,
-} from '../../../../../../shared/api.ts';
+} from '../api.ts';
 import {
   narrowModelByLineConstraints,
   type LineConstraints,
-} from '../../../../../../shared/validation/lineConstraints.ts';
-import { directoryChannelGroups, resolveLineConstraints } from '../channelGroups.ts';
+} from './lineConstraints.ts';
+import { directoryChannelGroups, resolveLineConstraints } from './channelGroups.ts';
 
 export interface NormalizedVideoParamsBlocked {
   field: string;

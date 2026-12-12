@@ -11,7 +11,7 @@
  */
 
 import { create } from 'zustand';
-import { planComfyFrameSlots, releaseComfyFrameSlot } from '../editor/utils/comfyPageCard.ts';
+import { planComfyFrameSlots, releaseComfyFrameSlot } from '../../shared/comfyui/comfyPageCard.ts';
 
 export interface ComfyFrameSlotState {
   slots: string[];

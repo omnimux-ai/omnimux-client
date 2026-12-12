@@ -1,7 +1,7 @@
-import { WORKFLOW_API_ROUTES } from '../../shared/api.ts';
-import type { SerializedCanvasNode } from '../../shared/canvasTypes.ts';
-import { resolveNodeKind, resolveNodeOutputType } from '../../shared/graph/materialNode.ts';
-import { projectFileRevisionDigest } from '../../shared/localMedia.ts';
+import { WORKFLOW_API_ROUTES } from '../api.ts';
+import type { SerializedCanvasNode } from '../canvasTypes.ts';
+import { resolveNodeKind, resolveNodeOutputType } from '../graph/materialNode.ts';
+import { projectFileRevisionDigest } from '../localMedia.ts';
 import type { ClipMediaReturnRow, ClipMediaUpstreamInputs } from './clipEvents.ts';
 
 const localOrigin = 'https://workflow.invalid';

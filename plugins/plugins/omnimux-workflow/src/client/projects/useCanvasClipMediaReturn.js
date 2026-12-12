@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { sameClipBinding } from '../../canvas/bridge/clipEvents.ts'
+import { sameClipBinding } from '../../shared/clip/clipEvents.ts'
 import { visibleClipBinding } from './canvasClipNavigation.js'
 import { readClipMediaReturn } from './clipMediaReturn.js'
 

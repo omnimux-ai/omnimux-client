@@ -6,23 +6,23 @@
 > 构建、隔离验收和合入后的 Dev 物化入口见[插件开发与交付](../../README.md#本地开发与交付)。
 
 
-DeepSeek Harness（dsh）的工作流无限画布插件：拖拽节点、连线成 DAG、编排多模态生成任务，并允许 dsh 会话里的 **Agent 通过工具查询与执行画布**。画布自身零模型 API 调用——所有生成经 OmniMux 执行中枢的 seam 提交（M4 已接通）；数据 100% 本地文件（`$DSH_HOME/omnimux/workflow/`）。
+DeepSeek Harness（DSH）的工作流无限画布插件支持节点连线、多模态任务编排，以及通过 Agent 工具查询、编辑和执行画布。模型任务经 OmniMux 执行中枢的服务接缝提交。
 
 ## 产品能力总览（M1–M5）
 
 | 里程碑 | 能力 |
 |---|---|
-| M1 脚手架 | 四区目录（client/canvas/host/shared）+ 三 bundle 构建；React 19 island 桥（宿主 React 18 与 island 双 React 共存）；侧边栏「工作流」入口 + product-stage 全屏页；`--wb-*` 主题变量层 + 暗色跟随 |
+| M1 脚手架 | Host、React 18 客户端、React 19 画布和导演台四个构建产物。侧栏「项目」打开项目库页签，画布使用独立的 React 19 根节点。 |
 | M2 编辑器 | React Flow 画布 + MaterialNode（prompt/模型/参数配置面板）；连接校验链（类型矩阵/环检测/mutation gateway）；撤销重做/剪贴板/右键菜单；1s 防抖自动保存 + 乐观锁（409 冲突保护） |
 | M3 执行引擎 | Kahn 拓扑分层调度 + maxParallel 节流并行；暂停/恢复/取消/单步/断点；11 事件 SSE 协议（带回放缓冲）；执行记录持久化 + 重启断点恢复；节点执行徽标 + 下游边流动动画 |
 | M4 真实生成 | OmniMuxSeamClient 经 cordis seam 消费执行中枢（不 import hub、零三方依赖、不落 key）；三模式装配（omnimux/mock/auto）+ 晚绑定单向升级；按模态隔离的 seam 并发池（提交 6 / 生图 6 / 视频 4 / 音频 4 / 文本 6）与 429 有界退避；能力目录真数据；组/子集执行（上游闭包） |
-| M5 产品化 | **Agent 工具**（含 workflow_create / workflow_list / workflow_run / workflow_snapshot 等）+ workflow:ops 系统提示词；性能基线（200 节点 DAG 实测，见下）；渲染优化（节点 memo 修复 + 视口裁剪） |
+| M5 产品化 | 13 个 Agent 工具和 `workflow:ops` 系统提示词。画布使用节点 memo 和视口裁剪。 |
 
 ## Agent 工具（M5）
 
 H3 的「对口型」可先选方式，再分别添加角色图和驱动音频。官方目录要求一张图和一段音频，两项可用后即可生成。提示词可继续编辑，切回「文生视频」时保留最新草稿。画布、Agent 和无界面运行按同一份操作声明选择要提交的输入。
 
-dsh 会话里的 Agent 可通过宿主侧工具指挥画布（注册在 cordis `tools` 座位，直连进程内 store / executionManager，无额外 HTTP 调用）。
+DSH 会话中的 Agent 工具与 HTTP 路由共用 Host 的 Store 和执行管理器。完整的 13 个工具及其职责见[工具清单](../../docs/contracts/plugin-agent-tools-inventory.md#36-omnimux-workflow工作流无限画布)。
 
 | 工具 | 参数 | 行为 |
 |---|---|---|
@@ -77,10 +77,15 @@ npm run build      # 显式重建：dist/index.js、lib/client.js、lib/canvas.j
 
 ## 打开画布
 
-1. dsh web 侧边栏「新会话」下方出现「工作流」条目（32/14/14 规格行）
-2. 点击条目 → 全屏 claim product-stage（`omnimux-workflow`）→ 首次打开时懒加载画布 island（`GET /omnimux-workflow/canvas.js`，内容 hash 缓存戳）
+1. 从 DSH Web 侧栏打开「项目」，进入项目库页签。
+2. 打开或新建本地项目，从项目会话进入「画布」页签。首次打开时，`CanvasBridge` 按构建哈希加载 `/omnimux-workflow/canvas.js`。
 3. 画布内：左侧工具栏添加素材节点（文本/图片/视频/音频）→ 选中节点展开配置面板（prompt + 模型）→ 悬停节点出现锚点拖线（类型校验 + 环检测）→ 更改自动保存（1s 防抖 + 乐观锁）
 4. 画布顶部执行控制条：**▶ 执行全部**（拓扑分层 + maxParallel 节流并行）/ **⏸ 暂停 / ▶ 恢复 / ✕ 取消**，进度 `completed/total` 实时更新；节点卡片显示执行徽标（运行中转圈 + 下游边流动动画 / 完成绿 / 失败红 + 错误信息），节点面板内可**单节点执行**（subset 子图：该节点 + 上游闭包）
+
+## 本地存储
+
+- `$DSH_HOME/omnimux/workflow/` 保存未绑定画布（`free/<canvasId>/canvas.json`）、执行记录、全局媒体与模板。
+- 绑定画布以项目目录内的 `.omnimux/canvases/<canvasId>.json` 为准。项目和资产索引位于 `.omnimux/`，文件保存在项目的 `assets/` 和 `artifacts/`。默认项目库为系统视频目录下的 `OmniMux/Projects/`，也支持登记外部项目目录。默认库的 `.external-projects.json` 记录外部目录。
 
 ## 执行引擎（M3）
 
@@ -96,6 +101,8 @@ npm run build      # 显式重建：dist/index.js、lib/client.js、lib/canvas.j
 ## 真实网关（M4：OmniMux 执行中枢接缝）
 
 生成的默认通道是 **OmniMuxSeamClient**（`src/workflow/seam/omnimuxGateway.ts`）：画布插件通过 cordis 依赖注入 `ctx.get('videoGenerate' | 'imageGenerate' | 'textComplete')` 消费执行中枢（hub）能力——**不 import hub 包、不自带 HTTP client、不落任何 provider key**（见[中枢边界](../omnimux/AGENTS.md#hard-bounds)）。
+
+视频本地处理通过 `videoProcess.execute`，社媒素材解析通过 `socialData.fetch`，后台分析通过 `headlessSkill.run`。工作流向其他插件提供 `omnimux-workflow` 无界面执行接缝和 `workflowClip` 画布剪辑接缝。完整接缝列表见 [dsh.manifest.json](dsh.manifest.json)。
 
 ### 装配与降级
 
@@ -171,9 +178,9 @@ hub 错误（`OmnimuxError`，带 `code`）映射为节点执行错误，格式 
 
 ```
 ┌ dsh web（宿主 React 18）────────────────────────┐
-│ sidebar-entry ── shell.overlay slot             │
-│      └ WorkflowStage（React 18 chrome）          │
-│           └ CanvasBridge ── DOM 容器 + plain props│
+│ 「项目」入口 → betterSidebar 项目库页签          │
+│ 项目会话 → CanvasTab / AppTab                   │
+│ CanvasTab → CanvasBridge → DOM 容器 + 普通数据   │
 ├ ────────────────── React 边界（硬规则）──────────┤
 ┌ canvas island（自带 React 19.2.8，懒加载）──────┐
 │ React Flow 画布 + MaterialNode(memo) + canvasStore│
@@ -182,7 +189,7 @@ hub 错误（`OmnimuxError`，带 `code`）映射为节点执行错误，格式 
 ├ HTTP /omnimux-workflow/*（同源 fetch + SSE）────┤
 ┌ host（Node，dist/index.js，零运行时三方依赖）───┐
 │ ┌ Agent 工具层（M5）──────────────────────────┐ │
-│ │ ctx.tools: workflow_list / _run / _snapshot │ │
+│ │ ctx.tools: 13 个画布、表格与导演工具          │ │
 │ │ ctx.systemPrompt: workflow:ops section      │ │
 │ └──────┬ 直连（无 HTTP 调用）────────────────┘ │
 │ WorkspaceStore（快照 + 乐观锁 + 原子写）          │
@@ -190,19 +197,19 @@ hub 错误（`OmnimuxError`，带 `code`）映射为节点执行错误，格式 
 │ 扩展点：执行器注册表 / GenerationGateway          │
 │   ├ mockGateway（开发/离线回退）                  │
 │   └ OmniMuxSeamClient ── ctx.get seam ──→ hub    │
-└ 磁盘 $DSH_HOME/omnimux/workflow/ ──────────────┘
+└ 磁盘 $DSH_HOME/omnimux/workflow/ + 项目目录 ─────┘
 ```
 
-详见 `docs/ARCHITECTURE.md` 与 `docs/contracts/`。
+Host 与 React 18 客户端共用 `src/shared/` 的纯模块。画布和导演台各自按需加载。
 
 ## 命令
 
 | 命令 | 作用 |
 |---|---|
-| `npm run build` | 三 bundle 构建（host/client/canvas） |
-| `npm run typecheck` | tsc（canvas + host 双 project，strict） |
+| `npm run build` | 构建 Host、客户端、画布和导演台 |
+| `npm run typecheck` | 检查画布、Host 和导演台的 TypeScript 项目 |
 | `npm run dev` | esbuild watch，改码 1-2s 重建，刷新 dsh web 生效 |
-| `npm test` | host 冒烟 + 执行引擎/路由 + seam 客户端 + agent 工具测试（node --test，51 个） |
+| `npm test` | 运行 Host、客户端、画布、执行引擎、路由和 Agent 工具测试 |
 | `npm run verify:m5` | M5 自验：工具注册 + 三工具往返 + 性能基线（mock 网关，零真实请求） |
 | `npm run perf:baseline` | 200 节点 DAG 性能基线（零延迟网关，输出上表数字） |
 | `node scripts/m3-self-verify.mjs` | M3 执行链路端到端自验（SSE/暂停恢复取消/断点恢复） |

@@ -170,7 +170,7 @@ describe('Canvas ConfigPanel ChannelGroups', () => {
 
   it('carries no local line set or price list of its own', () => {
     // 本模块只允许格式化与运行期自备渠道；线路集合与价格数字必须整段不存在。
-    const source = readFileSync(fileURLToPath(new URL('./channelGroups.ts', import.meta.url)), 'utf8');
+    const source = readFileSync(fileURLToPath(new URL('../../../../../shared/validation/channelGroups.ts', import.meta.url)), 'utf8');
     assert.doesNotMatch(source, /MODEL_CHANNEL_GROUPS/);
     assert.doesNotMatch(source, /pointsEstimate\s*:\s*-?\d/);
     assert.doesNotMatch(source, /groupRatio\s*:\s*-?\d/);

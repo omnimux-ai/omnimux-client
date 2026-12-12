@@ -11,12 +11,12 @@ import {
   type CanvasClipBinding,
   type OpenClipEditorPayload,
   type VideoCompositionNodeData,
-} from './clipEvents.ts';
+} from '../../shared/clip/clipEvents.ts';
 import type { SerializedCanvasEdge, SerializedCanvasNode } from '../../shared/canvasTypes';
 import { captionSlicesFromText } from '../editor/utils/srtParser.ts';
-import { VIDEO_COMPOSITION_NODE_WIDTH, clipExportMediaUrl, planClipExportDownstream } from '../nodes/definitions/videoCompositionDownstream.ts';
+import { VIDEO_COMPOSITION_NODE_WIDTH, clipExportMediaUrl, planClipExportDownstream } from '../../shared/clip/videoCompositionDownstream.ts';
 import type { CanvasInputMutation } from '../../shared/graph/canvasInputMutationGateway.ts';
-import { changedConnectedInputs, collectConnectedReturnOutputs, connectedClipMediaVersion, type CanvasMediaReturnBaseline } from './clipMediaOutputs.ts';
+import { changedConnectedInputs, collectConnectedReturnOutputs, connectedClipMediaVersion, type CanvasMediaReturnBaseline } from '../../shared/clip/clipMediaOutputs.ts';
 
 interface CanvasClipGraph {
   nodes: SerializedCanvasNode[];

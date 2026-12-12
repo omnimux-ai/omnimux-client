@@ -33,7 +33,7 @@ import type {
   FormPropertySchema,
   PublishOutput,
   PublishVerification,
-} from './publishTypes.ts';
+} from '../../../../shared/publish/publishTypes.ts';
 import type { FlowEdgeLike, FlowNodeLike } from './topologyAnalyzer.ts';
 import type { GroupPublishVerification } from '../../../../shared/canvasTypes.ts';
 import { resolveProjectIdForWorkspace } from './publishProjectBinding.ts';

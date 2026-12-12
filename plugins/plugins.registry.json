@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-11T13:53:57.333Z",
+  "updatedAt": "2026-12-12T02:27:16.187Z",
   "topology": {
     "tiers": [
       {
@@ -24,8 +24,8 @@
     ],
     "summary": {
       "totalPlugins": 15,
-      "totalTools": 172,
-      "totalSeams": 15
+      "totalTools": 174,
+      "totalSeams": 17
     }
   },
   "plugins": [
@@ -1973,7 +1973,7 @@
     {
       "id": "omnimux-workflow",
       "name": "omnimux-workflow",
-      "version": "1.0.0-rc.3",
+      "version": "1.0.0-rc.4",
       "tier": "tier-1-app",
       "entrypoint": "dist/index.js",
       "status": "active",
@@ -2064,13 +2064,55 @@
             "category": "canvas",
             "isWriteOperation": true,
             "requiresAuth": false
+          },
+          {
+            "name": "canvas_write_table_node",
+            "summary": "创建表格节点或全量覆写已有表格的内容",
+            "category": "canvas",
+            "isWriteOperation": true,
+            "requiresAuth": false
+          },
+          {
+            "name": "canvas_get_table_node",
+            "summary": "读取画布表格节点的结构与内容",
+            "category": "canvas",
+            "isWriteOperation": false,
+            "requiresAuth": false
           }
         ],
-        "seamsProvided": [],
+        "seamsProvided": [
+          {
+            "name": "omnimux-workflow",
+            "interfaceDoc": "src/workflow/execution/HeadlessExecutionSeam.ts"
+          },
+          {
+            "name": "workflowClip",
+            "interfaceDoc": "src/workflow/clip/workflowClip.ts"
+          }
+        ],
         "seamsConsumed": [
-          "mediaSeam",
+          "agents",
+          "assetLibrary",
+          "audioGenerate",
+          "betterSidebar",
+          "connection",
+          "headlessSkill",
+          "identity",
+          "imageGenerate",
+          "mediaInspect",
+          "mediaResolver",
+          "modelCatalog",
+          "nativeFilePicker",
+          "sessions",
+          "sidebarRight",
+          "skills",
+          "socialData",
+          "speechToText",
+          "textComplete",
+          "uiWorkspace",
+          "videoGenerate",
           "videoProcess",
-          "headlessSkill"
+          "workbenchMailbox"
         ],
         "slots": [
           {
@@ -2078,12 +2120,24 @@
             "componentPath": "src/client/sidebar-entry.js"
           },
           {
-            "target": "shell.overlay",
-            "componentPath": "src/client/WorkflowStage.jsx"
+            "target": "betterSidebar.registerTab",
+            "id": "omnimux-workflow:library",
+            "componentPath": "src/client/projects/ProjectLibraryPage.jsx"
+          },
+          {
+            "target": "betterSidebar.registerTab",
+            "id": "omnimux-workflow:canvas",
+            "componentPath": "src/client/projects/CanvasTab.jsx"
+          },
+          {
+            "target": "betterSidebar.registerTab",
+            "id": "omnimux-workflow:app",
+            "componentPath": "src/client/projects/AppTab.jsx"
           }
         ],
         "storageDomains": [
-          "$DSH_HOME/omnimux/workflow/"
+          "$DSH_HOME/omnimux/workflow/",
+          "<projectRoot>/"
         ]
       },
       "skills": [

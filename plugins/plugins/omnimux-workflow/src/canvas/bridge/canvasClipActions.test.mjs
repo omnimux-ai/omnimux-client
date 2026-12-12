@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { captureCanvasMediaReturn, installCanvasClipEvents, openCanvasClipNode } from './canvasClipActions.ts';
-import { OMNIMUX_CLIP_CLOSE, OMNIMUX_CLIP_OPEN, OMNIMUX_CLIP_PROGRESS, OMNIMUX_CLIP_SAVE } from './clipEvents.ts';
+import { OMNIMUX_CLIP_CLOSE, OMNIMUX_CLIP_OPEN, OMNIMUX_CLIP_PROGRESS, OMNIMUX_CLIP_SAVE } from '../../shared/clip/clipEvents.ts';
 import { planCanvasInputMutation } from '../../shared/graph/canvasInputMutationGateway.ts';
 
 const binding = { workspaceId: 'ws_a', nodeId: 'clip-a', projectId: 'clip_node_a' };

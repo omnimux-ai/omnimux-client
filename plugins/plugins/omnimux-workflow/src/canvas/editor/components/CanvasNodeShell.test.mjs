@@ -15,9 +15,9 @@ const headerSrc = readFileSync(join(here, 'MaterialNode/NodeHeader.tsx'), 'utf8'
 const launcherStateSrc = readFileSync(join(here, 'NodeEmptyState/NodeLauncherState.tsx'), 'utf8');
 const videoNodeSrc = readFileSync(join(here, '../../nodes/definitions/videoComposition.tsx'), 'utf8');
 const clipActionsSrc = readFileSync(join(here, '../../bridge/canvasClipActions.ts'), 'utf8');
-const clipPlannerSrc = readFileSync(join(here, '../../nodes/definitions/videoCompositionDownstream.ts'), 'utf8');
+const clipPlannerSrc = readFileSync(join(here, '../../../shared/clip/videoCompositionDownstream.ts'), 'utf8');
 const resultSrc = readFileSync(join(here, '../../nodes/definitions/videoCompositionResult.tsx'), 'utf8');
-const statusModuleSrc = readFileSync(join(here, '../../nodes/definitions/videoCompositionStatus.ts'), 'utf8');
+const statusModuleSrc = readFileSync(join(here, '../../../shared/clip/videoCompositionStatus.ts'), 'utf8');
 const cssSrc = readFileSync(join(here, '../../theme/components.css'), 'utf8');
 
 test('CanvasNodeShell 契约：统一包裹类名、反缩放、四角标与连接桩插槽', () => {

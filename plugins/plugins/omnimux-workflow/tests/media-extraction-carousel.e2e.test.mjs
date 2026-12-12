@@ -66,7 +66,6 @@ test('E2E: TikTok 图文轮播链接经路由提取 6 图 + 独立音频并落�
     libraryRoot: join(root, 'library'),
     executionManager: {},
     gateway: { capabilities: async () => ({}) },
-    getTool: () => undefined,
     lookup: async () => [{ address: '198.18.52.121', family: 4 }],
     fetcher: async (url) => {
       const href = String(url);

@@ -15,18 +15,18 @@
  *   so re-exporting refreshes the same node instead of adding a duplicate.
  */
 
-import { WORKFLOW_ROUTE_PREFIX } from '../../../shared/api.ts';
-import { looksAbsolutePath, localFileMediaUrl, localFilePathFromUrl } from '../../../shared/localMedia.ts';
-import { CANVAS_ZOOM_CONFIG } from '../../../shared/graph/nodeSizeConfig.ts';
-import type { VideoCompositionStatus } from '../../bridge/clipEvents.ts';
-import { resolveComfyCardSize } from '../../editor/utils/comfyPageCard.ts';
+import { WORKFLOW_ROUTE_PREFIX } from '../api.ts';
+import { looksAbsolutePath, localFileMediaUrl, localFilePathFromUrl } from '../localMedia.ts';
+import { CANVAS_ZOOM_CONFIG } from '../graph/nodeSizeConfig.ts';
+import type { VideoCompositionStatus } from './clipEvents.ts';
+import { resolveComfyCardSize } from '../comfyui/comfyPageCard.ts';
 import {
   GROUP_CHROME_INSET,
   GROUP_HEADER_HEIGHT,
   projectGroupDimensions,
   resolveNodeDimensions,
   toAbsoluteCoordinates,
-} from '../../editor/utils/nodeVisualMath.ts';
+} from '../graph/nodeGeometry.ts';
 import { mapVideoCompositionToBadge } from './videoCompositionStatus.ts';
 
 export const VIDEO_COMPOSITION_NODE_WIDTH = 350;

@@ -391,7 +391,6 @@ export function createExecutionManager(deps: ExecutionManagerDeps) {
     registerExecutor(createVideoExtractionExecutor({
       store: deps.workspaceStore,
       getSeam: deps.getSeam,
-      getTool: deps.getTool,
       fetcher: deps.fetcher,
     }));
   }
