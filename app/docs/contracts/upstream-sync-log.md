@@ -8,6 +8,7 @@ This log records upstream synchronization decisions between OmniMux (`app/`) and
 
 - Pin the official tag at `741a7ae1a55f760398cf93ae3fd9dbd97cb07e90` and use all 446 artifacts from its official DSH build. Before packing, normalize the Inspector’s generated CSS region comments to upstream-relative module names, leaving executable code unchanged. Preserve per-file historical references for Desktop sources that differ from the new checkout.
 - Adapt the existing shell to React 19.3.1, SessionData, SessionStore and the native tool registry. Keep the OmniMux release tiers, identity and updater. Review local deltas against the packed bytes, including skill discovery and layout.
+- For the native More and account menus, return keyboard focus to the active OmniMux rail trigger. This keeps portaled menus attached when the original DSH sidebar is an inert drawer. Read the product login state from the verified response body. Test both drawer states and the transition from a wide editor to a narrow window.
 - Build Better Sidebar 0.34.0-alpha.4 with the local patch, pin dshmarket 1.88.0 and stage the AA bridge from `c331148fa022776c21f89ee3368240889a2a8d87`. Preserve local channel policy and profile recovery. See the [acceptance matrix](../../../specs/dsh-030-alpha1.spec.md).
 
 ## 2026-11-29 — Issue #478 Kernel Upgrade to DSH 0.2.3-alpha.2 + dsh-desktop master (52519017a0)

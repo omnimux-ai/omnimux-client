@@ -2691,12 +2691,12 @@ __metadata:
 
 "@deepseek-ai/dsh-client-ui-settings-account@patch:@deepseek-ai/dsh-client-ui-settings-account@file%3Avendor/dsh-runtime/0.3.0-alpha.1/deepseek-ai-dsh-client-ui-settings-account-0.3.0-alpha.1.tgz#./patches/dsh-client-ui-settings-account@0.3.0-alpha.1.patch::locator=deepseek-harness-desktop%40workspace%3A.":
   version: 0.3.0-alpha.1
-  resolution: "@deepseek-ai/dsh-client-ui-settings-account@patch:@deepseek-ai/dsh-client-ui-settings-account@file%3Avendor/dsh-runtime/0.3.0-alpha.1/deepseek-ai-dsh-client-ui-settings-account-0.3.0-alpha.1.tgz%23vendor/dsh-runtime/0.3.0-alpha.1/deepseek-ai-dsh-client-ui-settings-account-0.3.0-alpha.1.tgz%3A%3Ahash=440310&locator=deepseek-harness-desktop%2540workspace%253A.#./patches/dsh-client-ui-settings-account@0.3.0-alpha.1.patch::version=0.3.0-alpha.1&hash=979047&locator=deepseek-harness-desktop%40workspace%3A."
+  resolution: "@deepseek-ai/dsh-client-ui-settings-account@patch:@deepseek-ai/dsh-client-ui-settings-account@file%3Avendor/dsh-runtime/0.3.0-alpha.1/deepseek-ai-dsh-client-ui-settings-account-0.3.0-alpha.1.tgz%23vendor/dsh-runtime/0.3.0-alpha.1/deepseek-ai-dsh-client-ui-settings-account-0.3.0-alpha.1.tgz%3A%3Ahash=440310&locator=deepseek-harness-desktop%2540workspace%253A.#./patches/dsh-client-ui-settings-account@0.3.0-alpha.1.patch::version=0.3.0-alpha.1&hash=55a864&locator=deepseek-harness-desktop%40workspace%3A."
   dependencies:
     "@deepseek-ai/schemastery": "npm:~3.20.0-alpha.4"
   peerDependencies:
     "@deepseek-ai/cordis": ~4.2.0-alpha.4
-  checksum: 10c0/d0dc3ee7956f4b6977985f2ab2b3d743486266b63297c7dd18468c280aa7660dc5c14d2e998c6a06c55172a87d78fc59170cd3886a3a150de1da8d523c300c3f
+  checksum: 10c0/3a4d276db83639c9a00637f53e1d9eb35719aaa444d30d7e2b22dc0c250bbcb00946b459dd039ef23f2e49a77130c9982ecd7f32bf1bb73878eb0e34dbe387c4
   languageName: node
   linkType: hard
 
@@ -2854,10 +2854,10 @@ __metadata:
 
 "@deepseek-ai/dsh-client-ui-sidebar@patch:@deepseek-ai/dsh-client-ui-sidebar@file%3Avendor/dsh-runtime/0.3.0-alpha.1/deepseek-ai-dsh-client-ui-sidebar-0.3.0-alpha.1.tgz#./patches/dsh-client-ui-sidebar@0.3.0-alpha.1.patch::locator=deepseek-harness-desktop%40workspace%3A.":
   version: 0.3.0-alpha.1
-  resolution: "@deepseek-ai/dsh-client-ui-sidebar@patch:@deepseek-ai/dsh-client-ui-sidebar@file%3Avendor/dsh-runtime/0.3.0-alpha.1/deepseek-ai-dsh-client-ui-sidebar-0.3.0-alpha.1.tgz%23vendor/dsh-runtime/0.3.0-alpha.1/deepseek-ai-dsh-client-ui-sidebar-0.3.0-alpha.1.tgz%3A%3Ahash=2a3f58&locator=deepseek-harness-desktop%2540workspace%253A.#./patches/dsh-client-ui-sidebar@0.3.0-alpha.1.patch::version=0.3.0-alpha.1&hash=75d315&locator=deepseek-harness-desktop%40workspace%3A."
+  resolution: "@deepseek-ai/dsh-client-ui-sidebar@patch:@deepseek-ai/dsh-client-ui-sidebar@file%3Avendor/dsh-runtime/0.3.0-alpha.1/deepseek-ai-dsh-client-ui-sidebar-0.3.0-alpha.1.tgz%23vendor/dsh-runtime/0.3.0-alpha.1/deepseek-ai-dsh-client-ui-sidebar-0.3.0-alpha.1.tgz%3A%3Ahash=2a3f58&locator=deepseek-harness-desktop%2540workspace%253A.#./patches/dsh-client-ui-sidebar@0.3.0-alpha.1.patch::version=0.3.0-alpha.1&hash=9447c6&locator=deepseek-harness-desktop%40workspace%3A."
   peerDependencies:
     "@deepseek-ai/cordis": ~4.2.0-alpha.4
-  checksum: 10c0/63f50495b69e0c836f28fd19111a895f3b67a201ce13a13c3d8a44f4f91c7b400a0242ea4acc4e9708d6cd6a7723860d8844f5ba2316c185ecc4dcb00289b9a8
+  checksum: 10c0/83231cc5cca9d4f16af85fceca1e44e8411b16b6db2185ddcbc99a4522d14f376bacde11d4a6401260455e50ec64116a9082cbff8a603528842cda3de2d67a56
   languageName: node
   linkType: hard
 

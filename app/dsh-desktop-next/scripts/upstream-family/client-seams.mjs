@@ -105,8 +105,8 @@ function omnimuxAccountControls() {
     const api = omnimuxAuthGlobal()
     if (typeof api?.getStatus === 'function') {
       try {
-        const result = await api.getStatus(verify ? { verify: true } : undefined)
-        if (result && typeof result === 'object') return result
+        const result = await api.getStatus(verify)
+        if (result?.ok === true && typeof result.body?.logged_in === 'boolean') return result.body
       } catch (_error) { /* The local Host is also the authority for account metadata. */ }
     }
     try {
@@ -295,10 +295,22 @@ function patchPackage(name, edit, entry = () => 'lib/client.js') {
   } finally { rmSync(temp, { recursive: true, force: true }) }
 }
 
+// The native anchors are inside an inert drawer on narrow screens. Menu checks
+// returnFocus for both portal liveness and keyboard focus restoration. Resolve
+// the button each time so detaching the rail leaves the native anchor in charge.
+function patchRailMenu(once, item, anchor) {
+  const marker = `className:${anchor},listClassName:`
+  once(marker, `returnFocus:desktopRailTrigger,${marker}`)
+  return `function desktopRailTrigger() {
+    return document.querySelector('html[data-omnimux-nav-rail-active="1"] #omnimux-nav-rail [data-omnimux-rail-item="${item}"]')
+  }`
+}
+
 patchPackage('dsh-client-ui-settings-account', ({ once, replaceFunction, append }) => {
   const body = onboarding.toString().slice(onboarding.toString().indexOf('{') + 1, -1)
   const accountBody = omnimuxAccountControls.toString().slice(omnimuxAccountControls.toString().indexOf('{') + 1, -1)
-  once('function AccountMenu(', `${accountBody}\nfunction AccountMenu(`)
+  const trigger = patchRailMenu(once, 'settings', 'AccountMenu_module_css_default.anchor')
+  once('function AccountMenu(', `${trigger}\n${accountBody}\nfunction AccountMenu(`)
   once('const account=useAccount(state=>state);const colorScheme=', `const account=useAccount(state=>state);
     const omnimux=useOmnimuxAccount();
     react.useEffect(() => {
@@ -440,7 +452,8 @@ patchPackage('dsh-client-ui-plugin-manager', ({ once, append }) => {
 
 // Pinning or unpinning a sidebar entry survives a restart of the application.
 patchPackage('dsh-client-ui-sidebar', ({ once }) => {
-  once('function createPanelPins(){', `${desktopPanelPinsPersistence}\nfunction createPanelPins(){`)
+  const trigger = patchRailMenu(once, 'more', 'SidebarRoot_module_css_default.moreAnchor')
+  once('function createPanelPins(){', `${trigger}\n${desktopPanelPinsPersistence}\nfunction createPanelPins(){`)
   once('createSnapshotStore)({unpinned:NO_PANELS})', 'createSnapshotStore)({unpinned:NO_PANELS},desktopPanelPinsPersistence())')
 })
 

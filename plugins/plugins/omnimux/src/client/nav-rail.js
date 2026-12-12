@@ -970,19 +970,23 @@ export function activateHomeView(doc = resolveDoc()) {
   }
 }
 
+function isSettingsTrigger(button) {
+  // Narrow layouts render the same sidebar settings slots inside a navigation dialog.
+  return button && !button.closest('[role="dialog"]:not([data-shortcut-modal="sidebar"])')
+}
+
 function findDirectSettingsTrigger(doc) {
-  const insideTrigger = doc.querySelector('[data-slot="settings.trigger"]')
-  const btn = insideTrigger?.closest?.('button')
-  if (btn && !btn.closest?.('[role="dialog"]')) return btn
-  const slotBtn = Array.from(doc.querySelectorAll?.('[data-slot="sidebar.settings"] button') || [])
-    .find((el) => !el.closest?.('[role="dialog"]') && !el.closest?.('[data-slot="settings.launcher"]'))
-  return slotBtn || null
+  for (const slot of doc.querySelectorAll('[data-slot="settings.trigger"]')) {
+    const button = slot.closest('button')
+    if (isSettingsTrigger(button)) return button
+  }
+  return Array.from(doc.querySelectorAll('[data-slot="sidebar.settings"] button'))
+    .find((button) => isSettingsTrigger(button) && !button.closest('[data-slot="settings.launcher"]')) ?? null
 }
 
 function findSettingsLauncherTrigger(doc) {
-  const launcherBtn = doc.querySelector('[data-slot="settings.launcher"] button')
-  if (launcherBtn && !launcherBtn.closest?.('[role="dialog"]')) return launcherBtn
-  return null
+  return Array.from(doc.querySelectorAll('[data-slot="settings.launcher"] button'))
+    .find(isSettingsTrigger) ?? null
 }
 
 function findSettingsTrigger(doc) {
