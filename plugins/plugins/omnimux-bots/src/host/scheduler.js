@@ -1306,10 +1306,12 @@ export function createScheduler(ctx, {
     if (isStopped()) return false
     const current = coordDb.getWork(work.workId)
     if (!current) return false
-    // Local submission can publish its first turn before returning an error.
+    // The same keyed input can acquire its first turn during send, timeout or
+    // the one deferred evidence read. A different existing turn never matches.
+    const rechecking = work.pauseReason === 'delivery_probe_timeout'
     const sameTurn = current.activeTurn === work.activeTurn
-      || (allowTurnStart && work.activeTurn == null && Number.isInteger(current.activeTurn))
-    return current.status === work.status && current.sessionId === work.sessionId
+      || ((allowTurnStart || rechecking) && work.activeDeliveryKey && work.activeTurn == null && Number.isInteger(current.activeTurn))
+    return current.status === work.status && current.pauseReason === work.pauseReason && current.sessionId === work.sessionId
       && current.activeDeliveryKey === work.activeDeliveryKey && sameTurn
       && current.claimToken === work.claimToken && current.revision === work.revision
       && current.deliveryAttempt === work.deliveryAttempt && current.lastDeliveredSeq === work.lastDeliveredSeq
@@ -1419,7 +1421,7 @@ export function createScheduler(ctx, {
       void kickScheduler()
       return { resumed: true, resumedWorkIds: [workId], queuedWorkIds: result.action === 'requeue' ? [workId] : [], work: result.work }
     }
-    const resumed = coordDb.resumeWork(workId, { resumeChain: false, reclaimDeliveryKey: key })
+    const resumed = coordDb.resumeWork(workId, { resumeChain: false, reclaimDeliveryKey: key, wakeQueuedInput: true })
     if (!resumed.resumed) throw unavailable()
     bindActiveDelivery(resumed.work, sessionId)
     const woken = await wakeSingleQueuedInput(ctx, sessionId, key, proof.messageId).catch(() => false)

@@ -789,7 +789,7 @@ export function openCoordinationDb({
     listReadyBot: db.prepare('SELECT * FROM ready WHERE bot_id = ? ORDER BY priority_rank ASC, enqueued_at ASC, work_id ASC LIMIT ?'),
     listReadyAllUnbounded: db.prepare('SELECT * FROM ready ORDER BY priority_rank ASC, enqueued_at ASC, work_id ASC'),
     listReadyBotUnbounded: db.prepare('SELECT * FROM ready WHERE bot_id = ? ORDER BY priority_rank ASC, enqueued_at ASC, work_id ASC'),
-    sessionHolds: db.prepare("SELECT pause_reason FROM works WHERE status = 'needs_verification' AND session_id = ?"),
+    sessionHolds: db.prepare("SELECT work_id, pause_reason FROM works WHERE status = 'needs_verification' AND session_id = ?"),
     hasWorkspaceWriteConflict: db.prepare(`
       SELECT work_id FROM works
       WHERE (status = 'running' OR (${holdsWorkspace}))
@@ -1727,6 +1727,16 @@ export function openCoordinationDb({
     return rows.map(mapReady)
   }
 
+  function hasDispatchConflict(work, respectWorkspaceLock) {
+    // A new send can wake the head of the native queue instead of its own item.
+    // Keep the session fenced even when a probe or a manual wake also failed.
+    if (work.session_id && stmt.sessionHolds.all(work.session_id)
+      .some(row => row.work_id !== work.work_id && requiresDeliveryProof(row.pause_reason))) return true
+    // Foreground chat is never blocked by background writable tasks on the same folder.
+    return Boolean(respectWorkspaceLock && work.kind !== 'foreground' && work.workspace_mode === 'write'
+      && work.workspace_dir && stmt.hasWorkspaceWriteConflict.get(work.workspace_dir, work.work_id))
+  }
+
   function claimReady({
     botId,
     workId,
@@ -1756,17 +1766,9 @@ export function openCoordinationDb({
           }
           continue
         }
-        // A new send can wake the head of the native queue instead of its own item.
-        // Keep the session fenced even when a probe or a manual wake also failed.
-        if (pendingBind(work)) continue
-        if (work.session_id && stmt.sessionHolds.all(work.session_id).some(row => requiresDeliveryProof(row.pause_reason))) continue
+        if (pendingBind(work) || hasDispatchConflict(work, respectWorkspaceLock)) continue
         if (recoveringSessions?.has(work.session_id)) continue
         if (excludedSessions && work.kind !== 'foreground' && work.session_id && excludedSessions.has(work.session_id)) continue
-        // Foreground chat is never blocked by background writable tasks on the same folder.
-        if (respectWorkspaceLock && work.kind !== 'foreground' && work.workspace_mode === 'write' && work.workspace_dir) {
-          const conflict = stmt.hasWorkspaceWriteConflict.get(work.workspace_dir, work.work_id)
-          if (conflict) continue
-        }
 
         const ts = now()
         const claimToken = `clm_${idGenerator()}`
@@ -2736,7 +2738,7 @@ export function openCoordinationDb({
     })
   }
 
-  function resumeWork(workId, { resumeChain = true, resetProgress = true, reason = 'resume', reclaimDeliveryKey, reclaimTurn } = {}) {
+  function resumeWork(workId, { resumeChain = true, resetProgress = true, reason = 'resume', reclaimDeliveryKey, reclaimTurn, wakeQueuedInput = false } = {}) {
     nonEmptyString(workId, 'workId')
     return transaction(() => {
       const work = stmt.getWork.get(workId)
@@ -2744,7 +2746,8 @@ export function openCoordinationDb({
       // The original input is still in DSH. Only the scheduler may reconnect
       // to that delivery. Never let a chain resume create another ready item.
       if (requiresDeliveryProof(work.pause_reason)) {
-        const resumed = work.status === 'needs_verification' && (work.active_delivery_key
+        // Reclaiming a parked message starts work. Recording a proven result does not.
+        const resumed = work.status === 'needs_verification' && !(wakeQueuedInput && hasDispatchConflict(work, true)) && (work.active_delivery_key
           ? work.active_delivery_key === reclaimDeliveryKey
           : work.pause_reason !== 'native_claim_returned' && Number.isInteger(reclaimTurn) && work.active_turn === reclaimTurn)
         if (resumed) {
