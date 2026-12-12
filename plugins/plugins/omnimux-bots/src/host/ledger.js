@@ -2,22 +2,55 @@ import { createHash, randomUUID } from 'node:crypto'
 import {
   chmodSync,
   closeSync,
+  constants,
   fstatSync,
+  ftruncateSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
   readSync,
+  realpathSync,
   renameSync,
-  statSync,
-  truncateSync,
   writeFileSync,
 } from 'node:fs'
-import { appendFile, mkdir, rename, rm, unlink, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { appendFile, lstat, mkdir, open as openFile, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 
 export const LEDGER_MAX_BOOKS = 32
 export const LEDGER_MAX_BYTES = 32 * 1024 * 1024
 const SEARCH_MAX = 20
+export const ROOM_LOG_CACHE_MAX = 200
+
+function roomRowsInOrder(book, records) {
+  if (String(book).startsWith('group-') && records.some((row, i) => i > 0 && row.seq < records[i - 1].seq)) {
+    records.sort((a, b) => a.seq - b.seq)
+  }
+  return records
+}
+
+const ledgerError = (code, message, cause) => Object.assign(new Error(message, { cause }), { code })
+
+async function lstatOrMissing(path) {
+  try {
+    return await lstat(path)
+  } catch (error) {
+    if (error?.code === 'ENOENT') return undefined
+    throw error
+  }
+}
+
+async function syncDirectory(path) {
+  // Node cannot open directory handles for fsync on Windows.
+  if (process.platform === 'win32') return
+  const handle = await openFile(path, constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | (constants.O_NOFOLLOW ?? 0))
+  try {
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+}
 
 export function bookFile(book) {
   const safe = /^[\w-]{1,160}$/.test(String(book ?? ''))
@@ -109,10 +142,12 @@ export function createLedgerService({
   warn = () => {},
 } = {}) {
   const dir = ledgerDir ?? join(dshHome, 'omnimux', 'bots', 'ledger')
+  const managedRoot = resolve(ledgerDir ? dirname(dir) : dshHome)
+  const managedDirs = relative(managedRoot, resolve(dir)).split(sep).filter(Boolean)
   const pathOf = book => join(dir, bookFile(book))
   const writes = () => !isReadOnly?.()
 
-  /** @type {Map<string, { records: object[], bySeq: Map<number, object>, size: number, bytes: number, ino: number, dev: number, readOnly: boolean, torn: boolean, view?: object }>} */
+  /** @type {Map<string, { records: object[], bySeq: Map<number, object>, size: number, bytes: number, ino: number, dev: number, readOnly: boolean, torn: boolean, durable?: boolean, directorySynced?: boolean, view?: object }>} */
   const books = new Map()
   let totalBytes = 0
   const writing = new Map()
@@ -120,7 +155,22 @@ export function createLedgerService({
   const dropGen = new Map()
   const activeMerges = new Map()
   const importers = new Map()
+  const uncertainBooks = new Set()
   let closed = false
+
+  function enqueueWrite(book, write, onFailure, preserveBook = false) {
+    const run = (writing.get(book) ?? Promise.resolve()).then(write)
+    const current = run.catch(onFailure).finally(() => {
+      if (writing.get(book) === current) {
+        writing.delete(book)
+        evict(preserveBook ? book : undefined)
+      }
+      if (lastWrite.get(book) === run) lastWrite.delete(book)
+    })
+    lastWrite.set(book, run)
+    writing.set(book, current)
+    return run
+  }
 
   const evict = (keepBook) => {
     if (books.size <= maxBooks && totalBytes <= maxBytes) return
@@ -160,6 +210,9 @@ export function createLedgerService({
       view.first = Math.min(view.first, record.seq)
       view.last = Math.max(view.last, record.seq)
     }
+    if (typeof record.postKey === 'string' && !view.posts.has(record.postKey)) {
+      view.posts.set(record.postKey, record)
+    }
     if (record.event === 'anchor') {
       if (!view.anchors.has(record.id)) view.anchors.set(record.id, { at, index: view.anchorEntries.length })
       view.anchorEntries.push({ at, id: record.id, from: record.from })
@@ -168,16 +221,33 @@ export function createLedgerService({
 
   const viewOf = (entry) => {
     if (entry.view !== undefined) return entry.view
-    const view = { ascending: true, first: Infinity, last: -Infinity, anchors: new Map(), anchorEntries: [] }
+    const view = { ascending: true, first: Infinity, last: -Infinity, anchors: new Map(), anchorEntries: [], posts: new Map() }
     entry.records.forEach((record, at) => note(view, record, at))
     entry.view = view
     return view
   }
 
+  function locateBook(book) {
+    if (!lstatSync(managedRoot).isDirectory()) throw ledgerError('unavailable', 'Invalid ledger root.')
+    let folder = realpathSync(managedRoot)
+    for (const segment of managedDirs) {
+      folder = join(folder, segment)
+      if (!lstatSync(folder).isDirectory()) throw ledgerError('unavailable', 'Invalid ledger directory.')
+    }
+    if (realpathSync(folder) !== folder) throw ledgerError('unavailable', 'The ledger directory moved.')
+    const path = join(folder, bookFile(book))
+    const stat = lstatSync(path)
+    if (!stat.isFile() || stat.nlink !== 1) throw ledgerError('unavailable', 'Invalid ledger file.')
+    return { path, stat }
+  }
+
+  const noFollowFlags = (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
+  const matchesFile = (expected, actual) => actual.isFile() && actual.nlink === 1
+    && actual.ino === expected.ino && actual.dev === expected.dev
+
   const statOf = (book) => {
     try {
-      const stat = statSync(pathOf(book))
-      return { size: stat.size, ino: stat.ino, dev: stat.dev }
+      return locateBook(book).stat
     } catch {
       return undefined
     }
@@ -204,9 +274,9 @@ export function createLedgerService({
         let fd
         let validTail = false
         try {
-          fd = openSync(pathOf(book), 'r')
+          fd = openSync(locateBook(book).path, constants.O_RDONLY | noFollowFlags)
           const fdStat = fstatSync(fd)
-          if (fdStat.ino !== 0 && fdStat.ino === known.ino && fdStat.dev === known.dev && fdStat.size >= known.size) {
+          if (fdStat.ino !== 0 && matchesFile(known, fdStat) && fdStat.size >= known.size) {
             const length = fdStat.size - known.size
             if (length === 0) {
               validTail = true
@@ -220,10 +290,19 @@ export function createLedgerService({
               }
               const chunk = tailBuf.subarray(0, offset)
               const parsedTail = parseBookWithTail(chunk)
+              let lastSeq = known.records.at(-1)?.seq
+              let reorder = false
               for (const record of parsedTail.records) {
+                if (record.seq < lastSeq) reorder = true
+                lastSeq = record.seq
                 known.records.push(record)
                 if (Number.isInteger(record.seq)) known.bySeq.set(record.seq, record)
                 if (known.view !== undefined) note(known.view, record, known.records.length - 1)
+              }
+              if (reorder && String(book).startsWith('group-')) {
+                roomRowsInOrder(book, known.records)
+                known.bySeq = index(known.records)
+                known.view = undefined
               }
               known.size += offset
               known.bytes += offset
@@ -250,15 +329,21 @@ export function createLedgerService({
     let ino = 0
     let dev = 0
     let fd
+    let readError
     try {
-      fd = openSync(pathOf(book), 'r')
+      const located = locateBook(book)
+      fd = openSync(located.path, constants.O_RDONLY | noFollowFlags)
       const fileStat = fstatSync(fd)
+      if (!matchesFile(located.stat, fileStat)) throw ledgerError('unavailable', 'The ledger file moved before reading.')
       ino = fileStat.ino
       dev = fileStat.dev
       buf = readFileSync(fd)
       size = buf.length
     } catch (error) {
-      if (error?.code !== 'ENOENT') warn('omnimux-bots: ledger read failed', error)
+      if (error?.code !== 'ENOENT') {
+        readError = error
+        warn('omnimux-bots: ledger read failed', error)
+      }
     } finally {
       if (fd !== undefined) try { closeSync(fd) } catch {}
     }
@@ -267,20 +352,31 @@ export function createLedgerService({
     let torn = false
     if (buf !== undefined) {
       const parsed = parseBookWithTail(buf)
-      records = parsed.records
+      records = roomRowsInOrder(book, parsed.records)
       torn = parsed.hasTornTail
       if (parsed.hasTornTail && parsed.validEndOffset < buf.length) {
         if (canWrite) {
+          let writeFd
           try {
-            truncateSync(pathOf(book), parsed.validEndOffset)
+            const located = locateBook(book)
+            writeFd = openSync(located.path, constants.O_RDWR | noFollowFlags)
+            const current = fstatSync(writeFd)
+            if (!matchesFile({ ino, dev }, current) || current.size !== buf.length || !writes()) {
+              throw ledgerError('unavailable', 'The ledger file moved before repair.')
+            }
+            ftruncateSync(writeFd, parsed.validEndOffset)
             size = parsed.validEndOffset
             torn = false
           } catch (error) {
             warn('omnimux-bots: ledger tail-truncation self-heal failed', error)
+          } finally {
+            if (writeFd !== undefined) {
+              try { closeSync(writeFd) } catch (error) { warn('omnimux-bots: ledger close failed', error) }
+            }
           }
         }
       }
-    } else {
+    } else if (readError === undefined) {
       const prefix = String(book).slice(0, String(book).indexOf('-') + 1)
       const imported = importers.get(prefix)?.(book)
       if (imported !== undefined && imported.length > 0) {
@@ -312,6 +408,7 @@ export function createLedgerService({
       dev,
       readOnly: !canWrite,
       torn,
+      durable: canWrite && buf !== undefined && !torn,
     }
     setBook(book, entry)
     return entry
@@ -320,6 +417,7 @@ export function createLedgerService({
   function append(book, record) {
     if (closed) return record
     const entry = open(book)
+    entry.durable = false
     const entryRecord = { ...record }
     if (!Number.isInteger(entryRecord.seq) && entryRecord.event === undefined) {
       const last = viewOf(entry).last
@@ -335,7 +433,7 @@ export function createLedgerService({
     if (!writes()) return entryRecord
 
     let addedBytes = 0
-    const run = (writing.get(book) ?? Promise.resolve()).then(async () => {
+    enqueueWrite(book, async () => {
       const line = `${entry.torn ? '\n' : ''}${JSON.stringify(entryRecord)}\n`
       entry.torn = false
       addedBytes = Buffer.byteLength(line)
@@ -345,8 +443,7 @@ export function createLedgerService({
       await mkdir(dir, { recursive: true, mode: 0o700 })
       await appendFile(pathOf(book), line, { encoding: 'utf8', mode: 0o600 })
       try { chmodSync(pathOf(book), 0o600) } catch {}
-    })
-    const current = run.catch((error) => {
+    }, (error) => {
       warn('omnimux-bots: ledger append failed', error)
       if (books.get(book) !== entry) return
       entry.records = entry.records.filter(item => item !== entryRecord)
@@ -359,17 +456,188 @@ export function createLedgerService({
       const nextBytes = Math.max(0, entry.bytes - addedBytes)
       totalBytes += nextBytes - entry.bytes
       entry.bytes = nextBytes
-    }).finally(() => {
-      if (writing.get(book) === current) {
-        writing.delete(book)
-        evict()
-      }
-      if (lastWrite.get(book) === run) lastWrite.delete(book)
     })
-    lastWrite.set(book, run)
-    writing.set(book, current)
     evict(book)
     return entryRecord
+  }
+
+  async function ensureLedgerDirectory() {
+    await mkdir(managedRoot, { recursive: true, mode: 0o700 })
+    if (!(await lstat(managedRoot)).isDirectory()) {
+      throw ledgerError('unavailable', 'The managed ledger root is not a directory.')
+    }
+    const root = await realpath(managedRoot)
+    let parent = root
+    for (const segment of managedDirs) {
+      const path = join(parent, segment)
+      let folder = await lstatOrMissing(path)
+      if (folder === undefined) {
+        await mkdir(path, { mode: 0o700 }).catch(error => {
+          if (error?.code !== 'EEXIST') throw error
+        })
+        folder = await lstat(path)
+        if (folder.isDirectory()) await syncDirectory(parent)
+      }
+      if (!folder.isDirectory() || await realpath(path) !== path) {
+        throw ledgerError('unavailable', 'The ledger directory is outside its managed location.')
+      }
+      parent = path
+    }
+    return parent
+  }
+
+  function withDurableBook(book, action) {
+    const generation = dropGen.get(book) ?? 0
+    const checkWritable = () => {
+      if (!writes()) throw ledgerError('readonly', 'The ledger is read-only.')
+      if ((dropGen.get(book) ?? 0) !== generation) throw ledgerError('stale', 'The ledger was removed.')
+      if (uncertainBooks.has(book)) throw ledgerError('unknown-delivery', 'The last ledger write could not be verified.')
+    }
+    if (closed) return Promise.reject(ledgerError('closed', 'The ledger is closed.'))
+
+    return enqueueWrite(book, async () => {
+      checkWritable()
+      const folder = await ensureLedgerDirectory()
+      const path = join(folder, basename(pathOf(book)))
+      const beforeOpen = await lstatOrMissing(path)
+      if (beforeOpen !== undefined && (!beforeOpen.isFile() || beforeOpen.nlink !== 1)) {
+        throw ledgerError('unavailable', 'The ledger path is not a managed regular file.')
+      }
+      const file = await openFile(path, constants.O_RDWR | constants.O_CREAT | constants.O_APPEND | noFollowFlags, 0o600)
+      try {
+        const stat = await file.stat()
+        const current = await lstat(path)
+        if (!matchesFile(current, stat) || !current.isFile()
+            || (beforeOpen !== undefined && !matchesFile(beforeOpen, stat)) || await realpath(path) !== path) {
+          throw ledgerError('unavailable', 'The ledger file moved before writing.')
+        }
+
+        let entry = books.get(book)
+        if (entry?.durable !== true || entry.size !== stat.size || entry.ino !== stat.ino || entry.dev !== stat.dev) {
+          const bytes = stat.size > 0 ? await file.readFile() : Buffer.alloc(0)
+          const { records, hasTornTail, validEndOffset } = parseBookWithTail(bytes)
+          const size = hasTornTail ? validEndOffset : bytes.length
+          checkWritable()
+          if (size !== bytes.length) {
+            await file.truncate(size)
+            await file.sync()
+            checkWritable()
+          }
+          roomRowsInOrder(book, records)
+          entry = {
+            records, bySeq: index(records), size, bytes: size, ino: stat.ino, dev: stat.dev, readOnly: false,
+            torn: size > 0 && bytes[size - 1] !== 0x0a, durable: true,
+          }
+          setBook(book, entry)
+        }
+
+        async function persist(rows) {
+          if (rows.length === 0) return
+          const line = `${entry.torn ? '\n' : ''}${rows.map(row => JSON.stringify(row)).join('\n')}\n`
+          // Keep the offset until fsync succeeds. Retry only when the previous
+          // contents are restored, with no optimistic record in the read cache.
+          const previousSize = entry.size
+          checkWritable()
+          try {
+            await file.writeFile(line, 'utf8')
+            await file.sync()
+            if (!entry.directorySynced) {
+              await syncDirectory(folder)
+              entry.directorySynced = true
+            }
+            checkWritable()
+          } catch (error) {
+            try {
+              if (!writes()) throw error
+              await file.truncate(previousSize)
+              await file.sync()
+            } catch (rollbackError) {
+              uncertainBooks.add(book)
+              throw ledgerError('unknown-delivery', 'Could not restore the ledger after a failed write.', rollbackError)
+            }
+            throw error
+          }
+          const addedBytes = Buffer.byteLength(line)
+          entry.size += addedBytes
+          entry.bytes += addedBytes
+          totalBytes += addedBytes
+          entry.torn = false
+          const firstNew = entry.records.length
+          const needsOrder = firstNew > 0 && rows[0].seq < entry.records[firstNew - 1].seq
+          for (const row of rows) {
+            entry.records.push(row)
+            entry.bySeq.set(row.seq, row)
+            if (entry.view !== undefined) note(entry.view, row, entry.records.length - 1)
+          }
+          if (needsOrder) {
+            roomRowsInOrder(book, entry.records)
+            entry.view = undefined
+          }
+          touch(book, entry)
+        }
+
+        return await action(entry, persist)
+      } finally {
+        await file.close().catch(error => warn('omnimux-bots: ledger close failed', error))
+      }
+    }, error => warn('omnimux-bots: durable ledger write failed', error), true)
+  }
+
+  const toJsonRecord = row => JSON.parse(JSON.stringify(row))
+
+  async function appendDurable(book, row) {
+    if (!Number.isSafeInteger(row?.seq) || row.seq < 0) {
+      throw ledgerError('invalid', 'A durable ledger record needs a valid sequence.')
+    }
+    const record = toJsonRecord(row)
+    return withDurableBook(book, async (entry, persist) => {
+      const indexed = entry.bySeq.get(record.seq)
+      const samePost = record.postKey === undefined ? undefined : viewOf(entry).posts.get(record.postKey)
+      if ((indexed !== undefined && !isDeepStrictEqual(indexed, record))
+          || (samePost !== undefined && !isDeepStrictEqual(samePost, record))) {
+        throw ledgerError('conflict', 'This ledger sequence or post key is already in use.')
+      }
+      if (indexed !== undefined) return indexed
+      await persist([record])
+      return record
+    })
+  }
+
+  function reconcileRoom(book, room) {
+    return withDurableBook(book, async (entry, persist) => {
+      const missing = new Map()
+      const missingPosts = new Map()
+      const existingPosts = viewOf(entry).posts
+      for (const row of (room?.log ?? []).slice(-ROOM_LOG_CACHE_MAX)) {
+        if (!Number.isSafeInteger(row?.seq) || row.seq < 0) continue
+        const record = toJsonRecord(row)
+        const existing = entry.bySeq.get(row.seq) ?? missing.get(row.seq)
+        const samePost = record.postKey === undefined
+          ? undefined
+          : (existingPosts.get(record.postKey) ?? missingPosts.get(record.postKey))
+        if ((existing !== undefined && !isDeepStrictEqual(existing, record))
+            || (samePost !== undefined && !isDeepStrictEqual(samePost, record))) {
+          throw ledgerError('conflict', 'The room cache and ledger disagree on a sequence or post key.')
+        }
+        if (existing === undefined) {
+          missing.set(row.seq, record)
+          if (record.postKey !== undefined) missingPosts.set(record.postKey, record)
+        }
+      }
+      if (missing.size !== 0) {
+        await persist([...missing.values()].sort((a, b) => a.seq - b.seq))
+      }
+      const log = []
+      const seen = new Set()
+      for (let i = entry.records.length - 1; i >= 0 && log.length < ROOM_LOG_CACHE_MAX; i -= 1) {
+        const row = entry.records[i]
+        if (!Number.isSafeInteger(row.seq) || seen.has(row.seq)) continue
+        log.push(row)
+        seen.add(row.seq)
+      }
+      const seq = Math.max(Number.isSafeInteger(room?.seq) ? room.seq : 0, viewOf(entry).last)
+      return { seq, log: log.reverse() }
+    })
   }
 
   const flush = async (book) => {
@@ -668,6 +936,12 @@ export function createLedgerService({
     open,
     hasBook: book => books.has(book) || statOf(book) !== undefined,
     append,
+    appendDurable,
+    reconcileRoom,
+    findByPostKey: (book, postKey) => {
+      if (uncertainBooks.has(book)) throw ledgerError('unknown-delivery', 'The last ledger write could not be verified.')
+      return viewOf(open(book)).posts.get(postKey)
+    },
     prepend,
     mergeRecords,
     flush,

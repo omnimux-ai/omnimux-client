@@ -19,12 +19,14 @@ import { searchGroupBook } from './group-search.js'
 import { canonicalDir } from './scheduler.js'
 import { provisionSession, observe } from './sessions.js'
 import { BotError } from './state.js'
+import { ROOM_LOG_CACHE_MAX } from './ledger.js'
+import { digest, invitationId, postReceipt, registerInvitations, roomPostKey } from './room-posts.js'
 
 export const MIN_GROUP_MEMBERS = 2
 export const MAX_GROUP_MEMBERS = 12
 export const MAX_NOTICE_CHARS = 2000
 export const MAX_ROOM_NAME_CHARS = 80
-export const ROOM_LOG_CACHE_MAX = 200
+export { ROOM_LOG_CACHE_MAX }
 export const ROOM_WORK_GRACE_MS = 15_000
 const MAX_ROOM_FILES = 24
 const DEFAULT_READ_LIMIT = 40
@@ -412,23 +414,46 @@ export function createGroupsService(ctx, {
     return undefined
   }
 
-  function appendRoomRow(room, entry) {
-    room.seq = (Number.isInteger(room.seq) ? room.seq : 0) + 1
-    const row = {
-      seq: room.seq,
-      ts: entry.ts ?? Date.now(),
-      roomId: room.id,
-      ...entry,
+  async function reconcileLedger(room) {
+    if (!ledger) return
+    const book = groupBook(room.id)
+    const previous = room.seq ?? 0
+    const restored = await ledger.reconcileRoom(book, room)
+    if (restored.seq > previous && writableCoordDb()) {
+      // Only the uncommitted tail can contain intents without recipient records.
+      for (const row of ledger.after(book, previous)) {
+        registerInvitations(coordDb(), room, row, roomReports())
+      }
     }
-    if (!Array.isArray(room.log)) room.log = []
-    room.log.push(row)
-    if (room.log.length > ROOM_LOG_CACHE_MAX) {
-      room.log.splice(0, room.log.length - ROOM_LOG_CACHE_MAX)
+    Object.assign(room, restored)
+  }
+
+  async function appendRoomRow(room, entry) {
+    const book = groupBook(room.id)
+    try {
+      if (ledger && ledger.lastSeq(book) !== (room.seq ?? 0)) await reconcileLedger(room)
+      const record = { ...entry, roomId: room.id, seq: (room.seq ?? 0) + 1, ts: entry.ts ?? Date.now() }
+      const row = ledger ? await ledger.appendDurable(book, record) : record
+      room.seq = row.seq
+      room.log = [...(room.log ?? []).slice(1 - ROOM_LOG_CACHE_MAX), row]
+      if (!row.openingPost) publishRow(row)
+      return row
+    } catch (cause) {
+      if (cause instanceof BotError) throw cause
+      throw new BotError(['conflict', 'unknown-delivery'].includes(cause?.code) ? cause.code : 'unavailable', 'The group history could not be saved.')
     }
-    ledger?.append?.(groupBook(room.id), row)
-    onRoomRowsChanged(room.id, row)
-    emitRoomEvent({ type: 'room-row', roomId: room.id, row })
-    return row
+  }
+
+  function publishRow(row) {
+    onRoomRowsChanged(row.roomId, row)
+    emitRoomEvent({ type: 'room-row', roomId: row.roomId, row })
+  }
+
+  function readRelayReceipt({ roomId, expectedRelaySessionId, requestId }) {
+    const room = getState().rooms?.[roomId]
+    if (!room || !expectedRelaySessionId || room.sessionId !== expectedRelaySessionId) return
+    const row = ledger?.findByPostKey(groupBook(roomId), roomPostKey(roomId, { requestId, expectedRelaySessionId }))
+    if (row && row.seq <= room.seq) return postReceipt(row, true)
   }
 
   async function logRoomRow(roomId, entry) {
@@ -1231,13 +1256,14 @@ export function createGroupsService(ctx, {
     return next
   }
 
-  async function wakeInvitedSpeakers({ room, inviteRoute, triggerText, senderLabel, ordered = false, files, contentParts, extraContextTexts }) {
+  async function wakeInvitedSpeakers({ room, inviteRoute, postKey, triggerText, senderLabel, ordered = false, files, contentParts, extraContextTexts }) {
     const stateObj = getState()
     const memberBots = (room.members ?? []).map(id => stateObj.bots?.[id]).filter(Boolean)
     const recipients = addressedMembers(inviteRoute, memberBots, null)
     if (recipients.length === 0) return []
 
     const runOne = (bot) => runMemberTurn({
+      workId: invitationId(postKey, bot.id),
       roomId: room.id,
       botId: bot.id,
       triggerText,
@@ -1546,6 +1572,7 @@ export function createGroupsService(ctx, {
   }
 
   async function postUserMessage({
+    requestId, expectedRelaySessionId, relayMessageIds,
     roomId,
     text,
     files,
@@ -1574,94 +1601,75 @@ export function createGroupsService(ctx, {
       throw new BotError('invalid', 'Message text or attachments are required.')
     }
 
-    const memberBots = (room.members ?? []).map(id => stateObj.bots?.[id]).filter(Boolean)
-    const explicitTo = Array.isArray(to) ? to.map(ref => resolveMemberBot(stateObj, ref)).filter(b => b && room.members.includes(b.id)) : []
-    const mentions = parseMentions(cleanText, memberBots)
-
-    let route
-    if (intent === 'notice') {
-      route = roomVisible()
-    } else if (explicitTo.length > 0) {
-      route = resolveUserInvite({
-        members: memberBots,
-        adminId: room.admin,
-        mode: room.mode ?? 'admin',
-        mentions: { all: false, found: explicitTo },
+    const postKey = roomPostKey(room.id, { requestId, expectedRelaySessionId, fromBotId, fromSessionId })
+    const postDigest = digest([cleanText, cleanFiles, cleanParts, cleanExtras, intent, to, report_back, via])
+    const receipt = await mutateRoom(room.id, async (target, draft) => {
+      if (expectedRelaySessionId && expectedRelaySessionId !== target.sessionId) {
+        throw new BotError('stale', 'This group has moved to a different session.')
+      }
+      if (fromBotId) {
+        const owner = ownerOf?.(fromSessionId)
+        if (!owner || owner.blocked || owner.bot?.id !== fromBotId || draft.bots[fromBotId]?.private ||
+            (!isMain?.(fromBotId) && !target.members.includes(fromBotId))) {
+          throw new BotError('forbidden', 'This Bot can no longer post to the group.')
+        }
+      }
+      if (!writableCoordDb()) throw new BotError('unavailable', 'Group delivery storage is unavailable.')
+      const stored = ledger.findByPostKey(groupBook(target.id), postKey)
+      if (stored) {
+        if (stored.postDigest !== postDigest) throw new BotError('conflict', 'Group request ID already used for different content.')
+        if (stored.seq <= (target.seq ?? 0)) return { __skipSave: true, value: postReceipt(stored, true) }
+        await reconcileLedger(target)
+        return postReceipt(stored)
+      }
+      const members = target.members.map(id => draft.bots[id]).filter(Boolean)
+      const explicit = Array.isArray(to) ? to.map(ref => resolveMemberBot(draft, ref)).filter(b => b && target.members.includes(b.id)) : []
+      const route = intent === 'notice' ? roomVisible() : resolveUserInvite({
+        members, adminId: target.admin, mode: target.mode ?? 'admin',
+        mentions: explicit.length ? { all: false, found: explicit } : parseMentions(cleanText, members),
       })
-    } else {
-      route = resolveUserInvite({
-        members: memberBots,
-        adminId: room.admin,
-        mode: room.mode ?? 'admin',
-        mentions,
-      })
-    }
-
-    let reportHandle = null
-    if (intent === 'request' && report_back === true) {
-      if (!fromBotId) throw new BotError('invalid', 'report_back requires a calling Bot session.')
-      const callerOwner = fromSessionId ? ownerOf?.(fromSessionId) : undefined
-      reportHandle = roomReports()?.openRoomReportCall?.(room, {
-        botId: fromBotId,
-        name: authorName,
-        status: 'tracking',
-        fromSeq: (room.seq ?? 0) + 1,
-        ...(explicitTo.length > 0 ? { ids: addressedMembers(route, memberBots, fromBotId).map(b => b.id) } : {}),
-        parentWorkId: callerWorkId,
-        ...(callerOwner?.task?.id ? { fromTaskId: callerOwner.task.id } : {}),
-        ...(callerOwner?.room?.id ? { fromRoomId: callerOwner.room.id } : {}),
-      })
-    }
-
-    const row = await mutateRoom(room.id, (target) => {
+      const reportId = intent === 'request' && report_back === true ? randomUUID() : undefined
+      if (reportId && !fromBotId) throw new BotError('invalid', 'report_back requires a calling Bot session.')
       delete target.stoppedAt
       delete target.idlePaused
-      return appendRoomRow(target, {
-        from: fromBotId ?? 'user',
-        fromName: authorName,
-        text: cleanText,
-        openingPost: true,
+      const caller = fromSessionId ? ownerOf?.(fromSessionId) : undefined
+      const reportOrigin = reportId ? {
+        parentWorkId: callerWorkId, fromTaskId: caller?.task?.id, fromRoomId: caller?.room?.id,
+      } : undefined
+      const row = await appendRoomRow(target, {
+        from: fromBotId ?? 'user', fromName: authorName, text: cleanText,
+        openingPost: true, postKey, postDigest, route, intent,
         ...(via !== undefined ? { via } : {}),
-        ...(cleanFiles.length > 0 ? { files: cleanFiles } : {}),
-        route,
-        intent,
-        ...(reportHandle?.id ? { reportId: reportHandle.id, reportWorkId: reportHandle.workId } : {}),
+        ...(cleanFiles.length ? { files: cleanFiles } : {}),
+        ...(cleanExtras.length || cleanParts.length ? { contextDigest: digest([cleanParts, cleanExtras]) } : {}),
+        ...(expectedRelaySessionId && relayMessageIds?.length ? { relayMessageIds, relaySessionId: expectedRelaySessionId } : {}),
+        ...(reportId ? { reportId, reportOrigin, reportWorkId: 'room-report:' + reportId, scopedReport: explicit.length > 0 } : {}),
       })
+      registerInvitations(coordDb(), target, row, roomReports())
+      return postReceipt(row)
     })
-    if (reportHandle?.id && row?.seq !== undefined) {
-      roomReports()?.patchReport?.(reportHandle.id, { fromSeq: row.seq + 1 })
-    }
-
-    await groupGoals()?.goalUserMessage?.(room.id)?.catch?.(() => {})
-
+    if (!receipt) throw new BotError('not-found', 'This group no longer exists.')
+    if (receipt.reportBack) receipt.reportBack = roomReports()?.getReportById(receipt.reportBack.id) ?? receipt.reportBack
+    if (receipt.replay) return receipt
+    const { row, route } = receipt
+    publishRow(row)
+    await groupGoals()?.goalUserMessage?.(room.id)?.catch?.(err => warn('Group goal update failed', err))
     if (intent !== 'notice') {
       const latestRoom = findRoom(getState(), room.id)
+      if (!latestRoom) throw new BotError('stale', 'Group was deleted during delivery.')
       roomReports()?.enterLate?.(room.id)
       void wakeInvitedSpeakers({
-        room: latestRoom,
-        inviteRoute: route,
-        triggerText: cleanText,
-        senderLabel: authorName,
-        ordered: Boolean(route?.ordered),
-        files: cleanFiles,
-        contentParts: cleanParts,
-        extraContextTexts: cleanExtras,
-      }).finally(() => {
+        room: latestRoom, inviteRoute: route, postKey,
+        triggerText: cleanText, senderLabel: authorName, ordered: Boolean(route?.ordered),
+        files: cleanFiles, contentParts: cleanParts, extraContextTexts: cleanExtras,
+      }).catch(err => warn('Group delivery failed', err)).finally(() => {
         roomReports()?.leaveLate?.(room.id)
-        void roomReports()?.settleRoomReports?.(room.id)
+        void roomReports()?.settleRoomReports?.(room.id)?.catch(err => warn('Group report failed', err))
       })
     } else {
       await roomReports()?.settleRoomReports?.(room.id)
     }
-
-    return {
-      ok: true,
-      roomId: room.id,
-      seq: row?.seq ?? 0,
-      row,
-      route,
-      ...(reportHandle ? { reportBack: reportHandle } : {}),
-    }
+    return receipt
   }
 
   async function callInGroup({
@@ -1872,10 +1880,10 @@ export function createGroupsService(ctx, {
       }
     }
 
-    await mutateRoom(room.id, (target) => {
+    await mutateRoom(room.id, async (target) => {
       target.stoppedAt = now
       if (!quiet) {
-        appendRoomRow(target, {
+        await appendRoomRow(target, {
           from: 'system',
           fromName: 'System',
           text: `Group work stopped (${reason}).`,
@@ -2214,6 +2222,7 @@ export function createGroupsService(ctx, {
       to: { type: 'array', items: { type: 'string' }, description: 'Optional target member names or IDs to invite.' },
       intent: { type: 'string', enum: ['request', 'notice', 'chat'], description: 'Delivery intent.' },
       report_back: { type: 'boolean', description: 'Await room settlement report when intent is request.' },
+      request_id: { type: 'string', description: 'Reuse this ID (up to 200 characters) only to retry the same post.' },
     },
     output: {
       schema: { type: 'string' },
@@ -2244,6 +2253,7 @@ export function createGroupsService(ctx, {
         text: args?.text,
         authorName: bot.name,
         fromBotId: bot.id,
+        requestId: args.request_id,
         intent,
         to: args?.to,
         report_back: Boolean(args?.report_back),
@@ -2339,6 +2349,7 @@ export function createGroupsService(ctx, {
     updateGroup,
     deleteGroup,
     postUserMessage,
+    readRelayReceipt,
     readRoomHistory,
     ensureMemberSession,
     ensureRoomSession,

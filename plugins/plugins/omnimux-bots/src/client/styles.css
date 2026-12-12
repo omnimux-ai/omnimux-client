@@ -1312,6 +1312,70 @@ body[data-ds-dark-theme] .omx-bot-swatch[data-color='graphite'] {
   overflow-wrap: anywhere;
 }
 
+.omx-room-composer-shell {
+  position: relative;
+  flex: none;
+  width: 100%;
+  min-width: 0;
+}
+
+.omx-room-relay-recoveries {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.omx-room-send-recovery {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--dsw-alias-bg-base);
+}
+
+.omx-room-composer-shell > .omx-room-send-recovery {
+  position: absolute;
+  z-index: 1;
+  inset: auto var(--dsh-composer-side-clearance, 16px) calc(100% + 8px);
+  max-width: var(--dsh-composer-card-max-width, 912px);
+  margin-inline: auto;
+  box-shadow: var(--dsw-shadow-lv3, var(--dsw-elevation-prominent));
+}
+
+.omx-room-send-recovery-copy {
+  min-width: 0;
+}
+
+.omx-room-send-recovery-copy p {
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.omx-room-send-recovery-copy .omx-task-error {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.omx-room-send-recovery-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.omx-room-send-recovery-actions > button:first-child:not(:last-child) {
+  margin-inline-end: auto;
+}
+
 .omx-room-composer {
   box-sizing: border-box;
   display: grid;

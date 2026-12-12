@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>群聊发送恢复演示</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root { color-scheme: light; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; --base:#fff; --layer:#f6f7f9; --text:#1d2027; --secondary:#626873; --border:#dfe2e7; --brand:#405bdf; --on-brand:#fff; --bubble:#eeeffe; --error:#a9262f; --shadow:0 6px 20px #15172018 }
+    :root[data-theme=dark] { color-scheme: dark; --base:#17181c; --layer:#212329; --text:#f1f2f5; --secondary:#a1a5b0; --border:#353844; --brand:#8795ff; --on-brand:#141522; --bubble:#282943; --error:#ff9ba2; --shadow:0 6px 20px #0007 }
+    * { box-sizing:border-box }
+    body { margin:0; background:var(--layer); color:var(--text) }
+    .demo { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 14px; font-size:12px }
+    button { font:inherit; cursor:pointer; border:1px solid var(--border); background:var(--base); color:var(--text); border-radius:8px; padding:5px 10px; min-height:30px }
+    button:disabled { opacity:.5; cursor:default }
+    button:focus-visible, textarea:focus-visible { outline:2px solid var(--brand); outline-offset:2px }
+    button[aria-pressed=true] { color:var(--brand); border-color:var(--brand) }
+    .app { display:grid; grid-template-columns:168px minmax(0,1fr); height:calc(100dvh - 52px); border-top:1px solid var(--border); overflow:hidden }
+    nav { border-right:1px solid var(--border); padding:14px 8px; display:flex; flex-direction:column; gap:4px }
+    nav span { color:var(--secondary); font-size:12px; padding:2px 8px }
+    nav button { text-align:start; border:0; background:transparent }
+    nav button[aria-current=page] { color:var(--text); background:var(--bubble); font-weight:600 }
+    main { min-width:0; display:flex; flex-direction:column; background:var(--base) }
+    header { display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-height:52px; padding:12px 16px; border-bottom:1px solid var(--border) }
+    h1 { margin:0; font-size:16px; font-weight:600 }
+    small { border-radius:5px; padding:1px 5px; background:var(--layer); color:var(--secondary); font-size:11px }
+    #messages { list-style:none; padding:16px; margin:0 auto; flex:1 1 0; min-height:0; width:min(100%,944px); overflow:auto }
+    .row { padding:10px 0; overflow-wrap:anywhere }
+    .author { font-size:12px; font-weight:600; margin-bottom:3px }
+    .bubble { width:fit-content; max-width:100%; padding:8px 10px; background:var(--layer); border-radius:10px }
+    .user .bubble { margin-left:auto; background:var(--bubble) }
+    .composer { width:min(calc(100% - 32px),912px); position:relative; margin:0 auto 12px; border:1px solid var(--border); border-radius:16px; padding:6px 10px; background:var(--base); box-shadow:var(--shadow) }
+    textarea { display:block; width:100%; min-height:40px; padding:6px 4px; border:0; border-radius:8px; resize:vertical; background:transparent; color:inherit; font:inherit }
+    .toolbar,.controls { display:flex; align-items:center; justify-content:space-between; gap:6px }
+    .primary { color:var(--on-brand); background:var(--brand); border-color:var(--brand) }
+    .failure { position:absolute; bottom:calc(100% + 8px); inset-inline:0 0; min-width:0; border:1px solid var(--border); padding:9px 12px; border-radius:12px; background:var(--base); box-shadow:var(--shadow) }
+    .failure p { margin:0; min-width:0 }
+    .failure p:first-child { color:var(--error); font-size:12px }
+    .failure [data-preview] { white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+    .failure [role=alert] { margin-bottom:6px; min-width:0; overflow:hidden }
+    .failure button { white-space:nowrap }
+    .failure[hidden], #old-error[hidden] { display:none }
+    #old-error { width:min(calc(100% - 32px),912px); margin:6px auto 0; color:var(--error); font-size:12px }
+    @media(max-width:650px) { .app { grid-template-columns:1fr; grid-template-rows:auto minmax(0,1fr); height:calc(100dvh - 92px) } nav { flex-direction:row; align-items:center; border-right:0; border-bottom:1px solid var(--border); padding:4px 8px } nav span { display:none } }
+  </style>
+</head>
+<body>
+  <div class="demo" aria-label="演示控制">
+    <button id="before" aria-pressed="false">修改前</button><button id="after" aria-pressed="true">修改后</button>
+    <button id="theme">切换主题</button>
+    <label><input type="checkbox" id="lose" checked>丢失下次回执</label>
+  </div>
+  <div class="app">
+    <nav aria-label="群聊">
+      <span>群聊</span>
+      <button data-room="launch" aria-current="page">宣发讨论群</button>
+      <button data-room="script">脚本评审群</button>
+    </nav>
+    <main>
+      <header><h1 id="room-name">宣发讨论群</h1><small>2 位成员</small><small>管理员回复</small></header>
+      <p id="old-error" role="alert" hidden>无法确认消息是否送达。</p>
+      <ol id="messages" aria-label="消息"></ol>
+      <div class="composer">
+        <div id="failure" class="failure" hidden>
+          <div role="alert"><p>无法确认消息是否送达。</p><p data-preview></p></div>
+          <div class="controls"><button id="dismiss">放弃重试</button><button id="retry">重试发送</button></div>
+        </div>
+        <textarea id="draft" aria-label="群消息" placeholder="输入群消息" rows="1"></textarea>
+        <div class="toolbar"><button id="mention" aria-label="选择成员">@</button><button id="send" class="primary">发送</button></div>
+      </div>
+    </main>
+  </div>
+  <script>
+    const find = id => document.getElementById(id)
+    const roomModel = () => ({ draft:'', pending:null, failed:[], ledger:[], seen:new Set() })
+    let rooms = { launch:roomModel(), script:roomModel() }, active = 'launch', after = true
+    const names = { launch:'宣发讨论群', script:'脚本评审群' }
+    const draft = find('draft'), send = find('send'), retry = find('retry'), messages = find('messages'), failure = find('failure')
+    const lose = find('lose'), afterButton = find('after'), beforeButton = find('before')
+    const seed = { launch:'封面方案已经准备好，等你确认。', script:'第二版脚本可以开始评审。' }
+
+    function appendMessage(text, isUser) {
+      const li = document.createElement('li')
+      li.className = 'row' + (isUser ? ' user' : '')
+      if (!isUser) {
+        const name = document.createElement('div')
+        name.className = 'author'
+        name.textContent = '主编'
+        li.append(name)
+      }
+      const bubble = document.createElement('div')
+      bubble.className = 'bubble'
+      bubble.textContent = text
+      li.append(bubble)
+      messages.append(li)
+    }
+
+    function render() {
+      const room = rooms[active]
+      find('room-name').textContent = names[active]
+      document.querySelectorAll('button[data-room]').forEach(button => {
+        if (button.dataset.room === active) button.setAttribute('aria-current','page')
+        else button.removeAttribute('aria-current')
+      })
+      if (draft.value !== room.draft) draft.value = room.draft
+      send.disabled = Boolean(room.pending || !room.draft.trim())
+      retry.disabled = Boolean(room.pending)
+      failure.hidden = !after || room.failed.length === 0
+      failure.querySelector('[data-preview]').textContent = room.failed[0]?.text ?? ''
+      find('old-error').hidden = after || room.failed.length === 0
+      messages.replaceChildren()
+      appendMessage(seed[active], false)
+      for (const operation of room.ledger) appendMessage(operation.text, true)
+    }
+
+    function begin(operation) {
+      const room = rooms[active], lost = lose.checked, currentMode = after
+      if (room.pending || !operation?.text.trim()) return
+      lose.checked = false
+      room.pending = operation
+      render()
+      setTimeout(() => {
+        if (!room.seen.has(operation.id)) {
+          room.seen.add(operation.id)
+          room.ledger.push(operation)
+        }
+        room.pending = null
+        if (lost) {
+          if (!room.failed.some(item => item.id === operation.id)) room.failed.push(operation)
+          if (!currentMode) room.draft = operation.text
+        } else room.failed = room.failed.filter(item => item.id !== operation.id)
+        render()
+      }, 1100)
+    }
+
+    function submit() {
+      const room = rooms[active]
+      if (room.pending || !room.draft.trim()) return
+      const text = room.draft.trim()
+      room.draft = ''
+      begin({ id:crypto.randomUUID(), text })
+    }
+
+    function chooseMode(value) {
+      after = value
+      rooms = { launch:roomModel(), script:roomModel() }
+      active = 'launch'
+      lose.checked = true
+      afterButton.setAttribute('aria-pressed', String(after))
+      beforeButton.setAttribute('aria-pressed', String(!after))
+      render()
+    }
+
+    afterButton.onclick = () => chooseMode(true)
+    beforeButton.onclick = () => chooseMode(false)
+    find('theme').onclick = () => { document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark' }
+    document.querySelectorAll('button[data-room]').forEach(button => { button.onclick = () => { active = button.dataset.room; render() } })
+    draft.oninput = () => { rooms[active].draft = draft.value; send.disabled = Boolean(rooms[active].pending || !draft.value.trim()) }
+    draft.onkeydown = event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); submit() } }
+    find('mention').onclick = () => { draft.value += '@'; draft.dispatchEvent(new Event('input')); draft.focus() }
+    send.onclick = submit
+    retry.onclick = () => begin(rooms[active].failed[0])
+    find('dismiss').onclick = () => { rooms[active].failed.shift(); render() }
+    render()
+  </script>
+</body>
+</html>

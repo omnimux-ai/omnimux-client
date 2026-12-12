@@ -1892,3 +1892,73 @@ test('postUserMessage supports attachment-only posts, rotates poisoned member se
   assert.ok(finalHistory.rows.some(r => r.from === knownTextBot.botId && r.text === 'Known text pre-check succeeded'))
   assert.ok(finalHistory.rows.some(r => r.from === unlistedTextBot.botId && r.text === 'Rotated unlisted text fallback succeeded'))
 })
+
+async function deliveryRoom(t) {
+  const h = makeHarness(t)
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+  const member = name => runtime.run({ requestId: 'new-' + name, action: 'createBot', name, workspaceId: 'ws-1', role: 'Member', instructions: 'Team' })
+  const lead = await member('Lead')
+  const peer = await member('Peer')
+  const room = await runtime.groups.createGroup({ name: 'Delivery', members: [lead.botId, peer.botId], admin: peer.botId, reply_mode: 'admin' })
+  const post = body => runtime.handleHttpRequest({ method: 'POST', subpath: 'groups/' + room.id + '/post', body })
+  return { h, runtime, room, lead, peer, post, db: runtime.scheduler.coordDb, book: 'group-' + room.id }
+}
+
+test('group receipt binds one submission across concurrency, response loss and restart', async t => {
+  const { h, runtime, room, post, book } = await deliveryRoom(t)
+  const req = { requestId: 'send-1', text: 'same' }
+  const [a, b] = await Promise.all([post(req), post(req)])
+  assert.equal(a.seq, b.seq)
+  await waitForGroup(() => runtime.ledger.records(book).length === 2)
+  assert.equal(h.promptsDelivered.length, 1)
+  await assert.rejects(post({ ...req, text: 'different' }), { code: 'conflict' })
+  const second = await post({ ...req, requestId: 'send-2' })
+  assert.notEqual(second.seq, a.seq)
+  await waitForGroup(() => runtime.ledger.records(book).length === 4)
+  await runtime.close()
+  const restarted = await createBotRuntime(h.ctx)
+  t.after(() => restarted.close())
+  const replay = await restarted.groups.postUserMessage({roomId: room.id, ...req})
+  assert.equal(replay.seq, a.seq)
+  assert.equal(replay.replay, true)
+  assert.equal(h.promptsDelivered.length, 2)
+})
+
+async function waitForGroup(predicate) {
+  for (let i = 0; i < 200 && !predicate(); i++) await new Promise(resolve => setTimeout(resolve, 5))
+  assert.ok(predicate(), 'expected room state was never observed')
+}
+
+test('group receipt rejects failed writes before broadcast or wake, keeps original relay and advances past ledger tail', async t => {
+  const { runtime, h, room, post, book } = await deliveryRoom(t)
+  const notices = []
+  runtime.subscribe(evt => { if (evt.payload?.type === 'room-row') notices.push(evt) })
+  const append = runtime.ledger.appendDurable
+  runtime.ledger.appendDurable = async () => { throw Object.assign(new Error('Test write failed'), { code: 'EIO' }) }
+  await assert.rejects(post({ requestId: 'persist-retry', text: 'send' }), { code: 'unavailable' })
+  assert.equal(notices.length, 0)
+  assert.equal(h.promptsDelivered.length, 0)
+  runtime.ledger.appendDurable = append
+  await assert.rejects(runtime.groups.postUserMessage({ roomId: room.id, text: 'rotated', expectedRelaySessionId: 'old' }), { code: 'stale' })
+  runtime.ledger.append(book, { seq: 12, roomId: room.id, from: 'user', text: 'already durable' })
+  await runtime.ledger.flush(book)
+  const posted = await post({ requestId: 'persist-retry', text: 'send' })
+  assert.equal(posted.seq, 13)
+  assert.equal(runtime.ledger.record(book, 12).text, 'already durable')
+  await waitForGroup(() => h.promptsDelivered.length === 1)
+})
+
+test('group receipt coalesces report creation and preserves distinct caller scope', async t => {
+  const { h, lead, room, runtime, post } = await deliveryRoom(t)
+  const tool = h.tools.get('omnimux_bot_group_post').def
+  const args = { group: room.id, text: 'status', request_id: 'retry', report_back: true }
+  const invoke = () => tool.execute(args, { agent: h.agents.get(lead.sessionId), callId: 'tool-call' }).then(JSON.parse)
+  const [r1,r2] = await Promise.all([invoke(),invoke()])
+  assert.equal(r2.seq, r1.seq)
+  assert.equal(r2.reportBack.workId, r1.reportBack.workId)
+  const user = await post({text:'status',requestId:'retry',intent:'notice'})
+  assert.notEqual(user.seq, r1.seq)
+  await waitForGroup(() => runtime.roomReports.listActiveReports(room.id).length === 0)
+  assert.equal(h.promptsDelivered.filter(p=>p.source?.roomId === room.id && p.source?.role !== 'report').length, 1)
+})

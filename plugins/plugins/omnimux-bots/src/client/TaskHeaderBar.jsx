@@ -53,6 +53,7 @@ export function pauseReasonLabelKey(reason) {
   if (reason === 'ask_back_limit') return 'pauseReasonAskBackLimit'
   if (reason === 'rework_limit') return 'pauseReasonReworkLimit'
   if (reason === 'interrupted_tools') return 'pauseReasonInterruptedTools'
+  if (reason === 'room_delivery_unknown') return 'roomDeliveryUnconfirmed'
   return 'pauseReasonPaused'
 }
 

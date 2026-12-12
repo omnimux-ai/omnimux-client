@@ -13,6 +13,7 @@ import { GroupDrawer } from './GroupDrawer.jsx'
 import { MentionInput } from './MentionInput.jsx'
 import {
   activeSpeakersForRoom,
+  EMPTY_ROOM_COMPOSER,
   approvalsForRoom,
   pausedWorksForRoom,
   resolveApprovalReason,
@@ -45,6 +46,30 @@ export function RoomConversationHost({ renderFactorySlot, openWorkspace }) {
   }), [openWorkspace])
   if (typeof renderFactorySlot !== 'function') return null
   return renderFactorySlot('conversation.content', hostProps, ROOM_CONVERSATION_FACTORY_OPTIONS)
+}
+
+function RoomSendRecovery({ failure, t, readOnly, busy, onRetry, onDismiss }) {
+  const code = failure.code
+  let messageKey
+  if (code === 'network' || code === 'unknown-delivery' || code === 'timeout') {
+    messageKey = 'roomSendUnconfirmed'
+  } else if (code === 'unavailable' || code === 'internal') {
+    messageKey = 'roomSendIncomplete'
+  } else {
+    messageKey = errorKey(code)
+  }
+  return <div className="omx-room-send-recovery">
+    <div role="alert" className="omx-room-send-recovery-copy">
+      <p className="omx-task-error">{t(messageKey)}</p>
+      {failure.text && <p title={failure.text}>{failure.text}</p>}
+    </div>
+    <div className="omx-room-send-recovery-actions">
+      {onDismiss && <Button size="xs" variant="ghost" onClick={onDismiss} disabled={busy}>{t('roomSendDismiss')}</Button>}
+      <Button size="xs" variant="outline" onClick={onRetry} disabled={readOnly || busy} loading={busy}>
+        {t('roomSendRetry')}
+      </Button>
+    </div>
+  </div>
 }
 
 function RoomCopyButton({ text, t }) {
@@ -382,8 +407,10 @@ export function GroupChatView({
   const [hasMore, setHasMore] = useState(false)
   const [loadingRows, setLoadingRows] = useState(false)
   const [loadingEarlier, setLoadingEarlier] = useState(false)
-  const [draft, setDraft] = useState('')
-  const [sending, setSending] = useState(false)
+  const { draft, sending, failures, activeRequestId } = useSyncExternalStore(
+    botsClient?.subscribeRoomComposer ?? EMPTY_SUB,
+    () => botsClient?.getRoomComposer?.(room?.id) ?? EMPTY_ROOM_COMPOSER,
+  )
   const [busyKey, setBusyKey] = useState()
   const [actionError, setActionError] = useState()
   const [drawerOpen, setDrawerOpen] = useState(() => !(
@@ -392,7 +419,7 @@ export function GroupChatView({
   const [drawerTab, setDrawerTab] = useState('settings')
   const [noticeExpanded, setNoticeExpanded] = useState(false)
   const [ensuredSession, setEnsuredSession] = useState(null)
-  const [roomSessionRef, setRoomSessionRef] = useState(null)
+  const [roomSessionLease, setRoomSessionLease] = useState(null)
 
   const scrollRef = useRef(null)
   const conversationHostRef = useRef(null)
@@ -400,8 +427,6 @@ export function GroupChatView({
   const roomIdRef = useRef(room?.id)
   const ensuredInflightRef = useRef(null)
   const inFlightRef = useRef(null)
-  const sendingRef = useRef(false)
-  const sendTokenRef = useRef(0)
   const loadEarlierTokenRef = useRef(0)
 
   useEffect(() => {
@@ -412,10 +437,7 @@ export function GroupChatView({
   useEffect(() => {
     const targetRoomId = room?.id
     roomIdRef.current = targetRoomId
-    sendTokenRef.current += 1
     loadEarlierTokenRef.current += 1
-    sendingRef.current = false
-    setSending(false)
     setLoadingEarlier(false)
     setActionError(undefined)
     setBusyKey(undefined)
@@ -466,6 +488,15 @@ export function GroupChatView({
   }, [room?.id, botsClient])
 
   const relaySessionId = room?.sessionId || (room?.id && ensuredSession?.roomId === room.id ? ensuredSession.sessionId : undefined)
+  // Detach the provider in the commit that changes its target. Cleanup can
+  // then release the old lease without a mounted provider using its binding.
+  const roomSessionRef = useNativeHost
+    && roomSessionLease
+    && roomSessionLease.sessionId === relaySessionId
+    && roomSessionLease.sessions === sessions
+    && !roomSessionLease.signal.aborted
+    ? roomSessionLease.ref
+    : null
 
   useEffect(() => {
     const targetRoomId = room?.id
@@ -497,25 +528,26 @@ export function GroupChatView({
 
   useEffect(() => {
     if (!useNativeHost || !relaySessionId) {
-      setRoomSessionRef(null)
+      setRoomSessionLease(null)
       return undefined
     }
     const ac = new AbortController()
-    let ref = null
+    let lease
     try {
-      ref = sessions.retain(relaySessionId, {
+      const ref = sessions.retain(relaySessionId, {
         source: 'omnimuxBotsRoom',
         facets: { conversation: true },
         signal: ac.signal,
       })
-      setRoomSessionRef(ref)
+      lease = { ref, sessionId: relaySessionId, sessions, signal: ac.signal }
+      setRoomSessionLease(lease)
     } catch {
-      setRoomSessionRef(null)
+      setRoomSessionLease(null)
     }
     return () => {
       ac.abort()
-      try { ref?.release?.() } catch {}
-      setRoomSessionRef(prev => (prev === ref ? null : prev))
+      try { lease?.ref?.release?.() } catch {}
+      setRoomSessionLease(prev => (prev === lease ? null : prev))
     }
   }, [useNativeHost, sessions, relaySessionId])
 
@@ -569,6 +601,8 @@ export function GroupChatView({
   const activeSpeakerIds = new Set(activeSpeakers.map(s => s.botId))
   const roomApprovals = approvalsForRoom(snapshot, room.id)
   const roomPaused = pausedWorksForRoom(snapshot, room.id)
+  const relayFailures = snapshot?.relayFailures?.filter(entry => entry.roomId === room.id) ?? []
+  const sendFailure = failures[0]
   const activeLang = typeof document !== 'undefined' ? document.documentElement?.lang : ''
   const goal = room.goal
 
@@ -620,33 +654,12 @@ export function GroupChatView({
     }
   }
 
-  async function handleSend() {
-    if (readOnly || sending || sendingRef.current || !botsClient?.postGroupMessage) return
-    const text = draft.trim()
-    if (!text) return
+  async function handleSend(retryId) {
+    if (readOnly || !botsClient?.sendRoomDraft) return
     const targetRoomId = room.id
-    const token = ++sendTokenRef.current
-    sendingRef.current = true
-    setSending(true)
-    setActionError(undefined)
-    setDraft('')
-    try {
-      const res = await botsClient.postGroupMessage(targetRoomId, { text, intent: 'chat' })
-      if (mountedRef.current && roomIdRef.current === targetRoomId && sendTokenRef.current === token && res?.row) {
-        setRows(prev => mergeRows(prev, [res.row]))
-      }
-    } catch (cause) {
-      if (mountedRef.current && roomIdRef.current === targetRoomId && sendTokenRef.current === token) {
-        setDraft(text)
-        setActionError(cause?.code ?? 'internal')
-      }
-    } finally {
-      if (sendTokenRef.current === token) {
-        sendingRef.current = false
-        if (mountedRef.current && roomIdRef.current === targetRoomId) {
-          setSending(false)
-        }
-      }
+    const res = await botsClient.sendRoomDraft(targetRoomId, retryId)
+    if (mountedRef.current && roomIdRef.current === targetRoomId && res?.row) {
+      setRows(prev => mergeRows(prev, [res.row]))
     }
   }
 
@@ -744,8 +757,18 @@ export function GroupChatView({
         </div>
       </header>
 
-      {(roomApprovals.length > 0 || roomPaused.length > 0 || actionError) && <div className="omx-room-alerts">
+      {(roomApprovals.length > 0 || roomPaused.length > 0 || relayFailures.length > 0 || actionError) && <div className="omx-room-alerts">
         {actionError && <p className="omx-task-error" role="alert">{t(errorKey(actionError))}</p>}
+        {relayFailures.length > 0 && <div className="omx-room-relay-recoveries">
+          {relayFailures.map(failure => <RoomSendRecovery
+            key={failure.id}
+            failure={failure}
+            t={t}
+            busy={busyKey === `relay:${failure.id}`}
+            readOnly={readOnly || busyKey !== undefined || typeof botsClient?.retryGroupRelay !== 'function'}
+            onRetry={() => void runGuarded(`relay:${failure.id}`, () => botsClient.retryGroupRelay(room.id, failure.id))}
+          />)}
+        </div>}
 
         {roomApprovals.map(entry => (
           <div key={entry.id} className="omx-approval-card">
@@ -794,9 +817,9 @@ export function GroupChatView({
                 variant="primary"
                 disabled={readOnly || busyKey !== undefined}
                 loading={busyKey === `resume:${work.id}`}
-                onClick={() => void runGuarded(`resume:${work.id}`, () => botsClient.resumeWork(work.id, { resumeChain: true }))}
+                onClick={() => void runGuarded(`resume:${work.id}`, () => botsClient.resumeWork(work.id, { resumeChain: work.reason !== 'room_delivery_unknown' }))}
               >
-                {t('resumeWork')}
+                {t(work.reason === 'room_delivery_unknown' ? 'roomDeliveryReview' : 'resumeWork')}
               </Button>
               <Button
                 size="xs"
@@ -988,21 +1011,32 @@ export function GroupChatView({
             {scrollContent}
           </div>
 
-          <MentionInput
-            value={draft}
-            onChange={setDraft}
-            onSend={handleSend}
-            onStop={() => void runGuarded('stop:all', () => botsClient.stopGroup(room.id, {}))}
-            members={memberBots}
-            disabled={readOnly}
-            sending={sending}
-            stopping={busyKey === 'stop:all'}
-            stopDisabled={busyKey !== undefined}
-            running={activeSpeakers.length > 0}
-            readOnly={readOnly}
-            placeholder={t('groupInputPlaceholder')}
-            t={t}
-          />
+          <div className="omx-room-composer-shell">
+            {sendFailure && <RoomSendRecovery
+              key={sendFailure.requestId}
+              failure={sendFailure}
+              t={t}
+              busy={activeRequestId === sendFailure.requestId}
+              readOnly={readOnly || sending}
+              onRetry={() => void handleSend(sendFailure.requestId)}
+              onDismiss={() => botsClient.dismissRoomSendFailure(room.id, sendFailure.requestId)}
+            />}
+            <MentionInput
+              value={draft}
+              onChange={value => botsClient?.setRoomDraft?.(room.id, value)}
+              onSend={() => void handleSend()}
+              onStop={() => void runGuarded('stop:all', () => botsClient.stopGroup(room.id, {}))}
+              members={memberBots}
+              disabled={readOnly}
+              sending={sending}
+              stopping={busyKey === 'stop:all'}
+              stopDisabled={busyKey !== undefined}
+              running={activeSpeakers.length > 0}
+              readOnly={readOnly}
+              placeholder={t('groupInputPlaceholder')}
+              t={t}
+            />
+          </div>
         </>
       })()}
     </div>
