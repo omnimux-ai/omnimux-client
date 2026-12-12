@@ -76,17 +76,17 @@ export const DEFAULT_PROFILE_PAYLOADS = Object.freeze({
   audioGenerate: Object.freeze({
     logicalFields: Object.freeze([
       'prompt', 'input', 'model', 'voice', 'style', 'instrumental', 'speed', 'speech',
-      'audio', 'references', 'audioTrack', 'duration', 'format', 'response_format', 'title', 'tags',
+      'audio', 'references', 'reference_audio', 'audioTrack', 'duration', 'format', 'response_format', 'title', 'tags',
     ]),
     vendorFields: Object.freeze([
       'model', 'prompt', 'input', 'voice', 'speed', 'response_format', 'format',
-      'duration', 'image', 'images', 'references', 'audioTrack', 'metadata',
+      'duration', 'image', 'images', 'references', 'reference_audio', 'audioTrack', 'metadata',
       'title', 'tags', 'style', 'instrumental',
     ]),
     unknownFieldPolicy: 'reject',
     operationVendorShapes: Object.freeze({
       text_to_speech: Object.freeze({
-        allow: Object.freeze(['model', 'input', 'voice', 'speed', 'response_format', 'format']),
+        allow: Object.freeze(['model', 'input', 'voice', 'speed', 'response_format', 'format', 'references', 'reference_audio']),
         require: Object.freeze(['input']),
       }),
       text_to_music: Object.freeze({

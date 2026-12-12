@@ -449,8 +449,12 @@ export function mapOmnimuxInput(capability, request) {
       ?? (request.audioTrack && typeof request.audioTrack.pathOrUrl === 'string' && request.audioTrack.pathOrUrl ? request.audioTrack : undefined)
     const audioUrl = audioRef?.pathOrUrl ?? (typeof request.audio === 'string' && request.audio ? request.audio : undefined)
     if (audioUrl) {
-      speech.references = [{ audio_url: audioUrl }]
-      speech.audio_url = audioUrl
+      if (request.model === 'indextts-2') {
+        speech.reference_audio = audioUrl
+      } else {
+        speech.references = [{ audio_url: audioUrl }]
+        speech.audio_url = audioUrl
+      }
     }
     return speech
   }

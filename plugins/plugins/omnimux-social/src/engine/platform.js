@@ -249,7 +249,7 @@ export function getPlatformInfo({ platform = process.platform, arch = process.ar
       : null,
     unsupportedGuidance: prebuiltSupported
       ? null
-      : `当前系统架构 (${targetKey}) 暂不提供 PiBrowse ${PINNED_UPSTREAM.releaseTag} 官方预编译包（仅 ${PINNED_UPSTREAM.prebuiltTarget}）；可在「运行环境 → 路径设置」指定本地构建的 fury-agent 与 Chromium Core，仍可正常管理账号矩阵与静态防关联预检。`,
+      : `当前系统架构 (${targetKey}) 暂不提供 PiBrowse ${PINNED_UPSTREAM.releaseTag} 官方预编译包（仅 ${PINNED_UPSTREAM.prebuiltTarget}）；可在「运行环境 → 路径设置」指定本地构建的 fury-agent 与 Chromium Core，仍可正常管理账号环境与静态防关联预检。`,
   }
 }
 

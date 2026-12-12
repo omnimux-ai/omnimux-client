@@ -565,34 +565,53 @@ export async function executeOmnimuxMedia(capability, input) {
   if (managedVideo) assertEffectiveVideoRouteCurrent(route, plannedCatalog, enrichFailure)
 
   const wait = input.wait !== false
+  const shouldHost = (input.uploadLocalAssets ?? !input.runtime) && isRemoteGateway(route.baseUrl) && Boolean(auth.apiKey)
+  const useReferenceStorage = ['image', 'video', 'audio'].includes(capability) && input.runtimeSettings?.referenceStorage?.enabled === true
+  const hostH3Metadata = !isByok && guardPlan.modelId === H3_AUTODL_MODEL
+  const resolveHostedPayload = (payload) => (
+    useReferenceStorage
+      ? prepareReferencePayload(payload, {
+        config: input.runtimeSettings.referenceStorage,
+        expectedAssets: assets,
+        credentials: input.credentials,
+        signal: input.signal,
+        hostH3Metadata,
+      })
+      : shouldHost
+        ? hostLocalAssetsIfNeeded(payload, {
+          baseUrl: route.baseUrl,
+          apiKey: auth.apiKey,
+          fetcher: input.fetcher,
+          signal: input.signal,
+          hostH3Metadata,
+        })
+        : payload
+  )
 
   if (capability === 'audio' && guardPlan.operationId === 'text_to_speech') {
+    const hasSpeechRef = typeof mappedInput.reference_audio === 'string'
+      || (Array.isArray(mappedInput.references) && mappedInput.references.length > 0)
+    const speechPayload = hasSpeechRef ? await resolveHostedPayload(mappedInput) : mappedInput
+    if (
+      !isByok
+      && guardPlan.modelId === 'indextts-2'
+      && typeof speechPayload.reference_audio === 'string'
+      && isLocalMediaSource(speechPayload.reference_audio)
+      && !/^data:/i.test(speechPayload.reference_audio.trim())
+    ) {
+      throw new OmnimuxError(
+        'omnimux-invalid-request',
+        'indextts-2 text_to_speech requires reference_audio to be a hosted HTTP(S) URL or data URI; local paths cannot be sent unhosted to /v1/audio/speech',
+        { details: { model: guardPlan.modelId, operation: guardPlan.operationId, field: 'reference_audio' } },
+      )
+    }
     return generateSpeech({
-      route, guardPlan, payload: mappedInput, apiKey: auth.apiKey,
+      route, guardPlan, payload: speechPayload, apiKey: auth.apiKey,
       dest: input.dest, fetcher: input.fetcher, signal: input.signal,
     })
   }
 
-  const shouldHost = (input.uploadLocalAssets ?? !input.runtime) && isRemoteGateway(route.baseUrl) && Boolean(auth.apiKey)
-  const useReferenceStorage = ['image', 'video', 'audio'].includes(capability) && input.runtimeSettings?.referenceStorage?.enabled === true
-  const hostH3Metadata = !isByok && guardPlan.modelId === H3_AUTODL_MODEL
-  const finalInput = useReferenceStorage
-    ? await prepareReferencePayload(mappedInput, {
-      config: input.runtimeSettings.referenceStorage,
-      expectedAssets: assets,
-      credentials: input.credentials,
-      signal: input.signal,
-      hostH3Metadata,
-    })
-    : shouldHost
-      ? await hostLocalAssetsIfNeeded(mappedInput, {
-        baseUrl: route.baseUrl,
-        apiKey: auth.apiKey,
-        fetcher: input.fetcher,
-        signal: input.signal,
-        hostH3Metadata,
-      })
-      : mappedInput
+  const finalInput = await resolveHostedPayload(mappedInput)
 
   if (
     !isByok
