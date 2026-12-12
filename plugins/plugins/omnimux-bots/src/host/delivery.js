@@ -303,6 +303,9 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
     if (event.type === 'turn/end') {
       if (targetTurn !== undefined && currentTurn === targetTurn) {
         finalizeBoundTurn(event.data?.reason, event.seq)
+        // Turn numbers can repeat across driver lifetimes. A later turn
+        // must present the same delivery key to replace this receipt.
+        if (wantedKey !== undefined) targetTurn = undefined
       }
       currentTurn = undefined
     }

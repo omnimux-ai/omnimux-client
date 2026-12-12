@@ -1,0 +1,76 @@
+import { inspectDeliveryStatusFromEvents } from './delivery.js'
+import { digest, invitationId } from './room-posts.js'
+import { readRelayContext } from './room-relay.js'
+import { assertSession, observe } from './sessions.js'
+
+// A cold observation can include synthetic end events. Only the persisted
+// prefix of the original session can prove consumption or completion.
+export async function roomTurnEvidence(ctx, sessionId, idempotencyKey) {
+  if (!sessionId || !idempotencyKey) return
+  const agent = ctx.agents?.get?.(sessionId)
+  let observed
+  try {
+    const session = agent?.session
+    if (!session) observed = await observe(ctx, sessionId)
+    const source = session ?? observed
+    assertSession(source?.header, sessionId, { allowSeeded: true })
+    const events = source.snapshotEvents?.() ?? source.events
+    const inherited = source.inheritedEventCount ?? 0
+    const end = session || observed.source === 'live' ? events?.length : observed.persistedEventCount
+    if (!Array.isArray(events) || !Number.isSafeInteger(end) || end > events.length ||
+        !Number.isSafeInteger(inherited) || inherited < 0 || end < inherited) return
+    const result = inspectDeliveryStatusFromEvents(events.slice(inherited, end), { idempotencyKey }, {
+      liveStatus: agent?.status, liveInbox: agent?.inbox,
+    })
+    if (result.interruptedTools?.length) return
+    if (result.status === 'completed' && result.consumed && result.turnEndKind === 'completed') {
+      return { status: 'done', text: result.assistantText ?? '' }
+    }
+    if (result.status === 'running' && result.consumed) return { status: 'running' }
+    if (result.status === 'queued') {
+      if (!agent) {
+        const resolved = await ctx.sessionController?.resolveAgent?.(sessionId)
+        if (!resolved?.agent || ctx.agents?.get?.(sessionId) !== resolved.agent) return
+        return roomTurnEvidence(ctx, sessionId, idempotencyKey)
+      }
+      return { status: 'queued' }
+    }
+  } finally {
+    observed?.[Symbol.dispose]?.()
+  }
+}
+
+// A durable invitation without an attempt is the only replayable input.
+// Never infer a route from the current room settings or from message text.
+export async function recoverInvitation(ctx, room, work, row) {
+  if (!row?.openingPost || !row.postKey || !row.route?.to?.includes(work.botId) ||
+      row.roomId !== room.id || row.intent === 'notice' || row.seq !== work.meta?.postSeq ||
+      invitationId(row.postKey, work.botId) !== work.workId ||
+      (work.meta.relay && work.meta.relay !== room.sessionId)) return
+  let media
+  if (row.contextDigest) {
+    if (!row.relaySessionId || row.relaySessionId !== room.sessionId) return
+    media = await readRelayContext(ctx, row.relaySessionId, row.relayMessageIds)
+    if (!media || digest([media.contentParts, media.extraContextTexts]) !== row.contextDigest) return
+  }
+  return {
+    roomId: room.id, botId: work.botId, workId: work.workId, routeKind: 'invite',
+    senderLabel: row.fromName, triggerText: row.text, files: row.files, ...media,
+  }
+}
+
+// resolveAgent attaches an idle driver without waking its restored inbox.
+// Re-arm only that exact queued item, with its original identity and key.
+export async function wakeParkedRoomTurn(ctx, sessionId, key) {
+  const agent = ctx.agents?.get?.(sessionId)
+  if (agent?.status === 'running') return true
+  if (agent?.status !== 'idle' || agent.session?.header?.id !== sessionId) return false
+  const { inbox } = agent
+  const matches = m => m?.source?.idempotencyKey === key || m?.source?.rpcId === key
+  const step = inbox?.nextStep?.find(matches)
+  const item = step ?? inbox?.nextTurn?.find(matches)
+  const send = step ? agent.steer : agent.followup
+  if (!item?.id || typeof send !== 'function' || !inbox.remove?.(item.id)) return false
+  send.call(agent, item)
+  return await ctx.sessions?.flush?.(agent.session) !== false
+}

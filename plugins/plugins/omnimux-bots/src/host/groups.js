@@ -20,6 +20,7 @@ import { canonicalDir } from './scheduler.js'
 import { provisionSession, observe } from './sessions.js'
 import { BotError } from './state.js'
 import { ROOM_LOG_CACHE_MAX } from './ledger.js'
+import { recoverInvitation, roomTurnEvidence, wakeParkedRoomTurn } from './room-recovery.js'
 import { digest, invitationId, postReceipt, registerInvitations, roomPostKey } from './room-posts.js'
 
 export const MIN_GROUP_MEMBERS = 2
@@ -166,6 +167,8 @@ export function createGroupsService(ctx, {
   const wakingParents = new Set()
   let localLock = Promise.resolve()
   let disposed = false
+  let adopting = true
+  const startupWakes = new Set()
 
   const runLocked = typeof withStateLock === 'function'
     ? withStateLock
@@ -414,7 +417,7 @@ export function createGroupsService(ctx, {
     return undefined
   }
 
-  async function reconcileLedger(room) {
+  async function reconcileLedger(room, postingKey) {
     if (!ledger) return
     const book = groupBook(room.id)
     const previous = room.seq ?? 0
@@ -423,6 +426,14 @@ export function createGroupsService(ctx, {
       // Only the uncommitted tail can contain intents without recipient records.
       for (const row of ledger.after(book, previous)) {
         registerInvitations(coordDb(), room, row, roomReports())
+        if (!adopting && row.openingPost && row.postKey && row.postKey !== postingKey && row.intent !== 'notice') {
+          // Wait for the enclosing checkpoint, including callers outside this service.
+          void runLocked(() => {
+            const current = findRoom(getState(), room.id)
+            if (!current || current.seq < row.seq || !writableCoordDb()) return
+            restoreOpeningPost(current, row)
+          }).catch(error => warn('Could not recover earlier invitations', error))
+        }
       }
     }
     Object.assign(room, restored)
@@ -662,13 +673,14 @@ export function createGroupsService(ctx, {
     }
   }
 
-  function buildMemberPrompt(room, bot, { triggerText, senderLabel, routeKind, callId, callerName, files, extraContextTexts } = {}) {
+  function buildMemberPrompt(room, bot, { triggerText, senderLabel, routeKind, callId, callerName, files, extraContextTexts, throughSeq } = {}) {
     const stateObj = getState()
     const lastSeen = Number.isInteger(room.seen?.[bot.id]) ? room.seen[bot.id] : 0
     const allRows = ledger?.records?.(groupBook(room.id))
-    const rows = (Array.isArray(allRows) && allRows.length > 0 ? allRows : (room.log ?? []))
-      .filter(r => (r.seq ?? 0) > lastSeen)
-      .slice(-30)
+    const history = Array.isArray(allRows) && allRows.length > 0 ? allRows : (room.log ?? [])
+    // Ordered speakers may read earlier replies, never the next invitation.
+    const nextPost = throughSeq === undefined ? undefined : history.find(r => r.seq > throughSeq && r.openingPost)
+    const rows = history.filter(r => (r.seq ?? 0) > lastSeen && (!nextPost || r.seq < nextPost.seq)).slice(-30)
 
     const blocks = []
     if (room.notice) {
@@ -728,7 +740,7 @@ export function createGroupsService(ctx, {
 
     return {
       text: blocks.join('\n\n'),
-      latestSeq: rows.length > 0 ? rows.at(-1).seq : (room.seq ?? lastSeen),
+      latestSeq: rows.length > 0 ? rows.at(-1).seq : (throughSeq ?? room.seq ?? lastSeen),
     }
   }
 
@@ -744,6 +756,21 @@ export function createGroupsService(ctx, {
         const waiter = sessionWaiters.get(sid)
         if (!waiter) return
         const kind = event.type ?? event.kind
+        if (waiter.recheck) {
+          if (kind === 'turn/end' || kind === 'turn/error' || kind === 'turn/cancelled') await waiter.recheck()
+          return
+        }
+        if (kind === 'turn/start') {
+          waiter.bound = false
+          return
+        }
+        if (kind === 'user/message') {
+          const src = event.data?.source
+          if (src?.idempotencyKey === waiter.key || src?.rpcId === waiter.key) waiter.bound = true
+          else waiter.bound ??= false
+          return
+        }
+        if (waiter.bound === false) return
         if (kind === 'assistant/message' || kind === 'text') {
           const rawContent = event.data?.message?.content ?? event.data?.message ?? event.text ?? event.content
           const chunk = typeof rawContent === 'string' ? rawContent : textOf(rawContent)
@@ -768,7 +795,22 @@ export function createGroupsService(ctx, {
 
   const offTurnEvents = registerTurnListener()
 
-  async function runMemberTurn({
+  // A caller may get a progress response before the turn ends. Keep the
+  // member's slot until the actual waiter settles, including calls and goals.
+  function runMemberTurn(input) {
+    const key = input.roomId + ':' + input.botId
+    const queueKey = 'turn:' + key
+    const ready = roomQueues.get(queueKey) ?? Promise.resolve()
+    const started = ready.then(() => startMemberTurn(input))
+    const finished = started.then(() => activeSpeakers.get(key)?.completion, () => undefined)
+    roomQueues.set(queueKey, finished)
+    void finished.then(() => {
+      if (roomQueues.get(queueKey) === finished) roomQueues.delete(queueKey)
+    })
+    return started
+  }
+
+  async function startMemberTurn({
     roomId,
     botId,
     triggerText,
@@ -779,6 +821,7 @@ export function createGroupsService(ctx, {
     askedBy,
     callerName,
     workId: providedWorkId,
+    recovery, resultSeqs, claimedInvitation,
     waitGraceMs = graceMs,
     files,
     contentParts,
@@ -793,7 +836,18 @@ export function createGroupsService(ctx, {
     }
 
     const activeKey = `${roomId}:${botId}`
-    let activeMemberSessionId = await ensureMemberSession(room, bot)
+    if (routeKind === 'invite' && providedWorkId && !recovery) {
+      const work = coordDb().getWork(providedWorkId)
+      if (work?.status !== (claimedInvitation ? 'running' : 'idle') || work.activeDeliveryKey || work.apiMeta?.attempted) {
+        return { status: 'stopped', text: '' }
+      }
+      if (!canDispatch(work, room)) {
+        coordDb().stopWork(providedWorkId, { reason: 'Group or recipient changed' })
+        return { status: 'stopped', text: '' }
+      }
+    }
+    let activeMemberSessionId = recovery?.sessionId ?? await ensureMemberSession(room, bot)
+    if (disposed) return { status: 'stopped', text: '' }
 
     let workId = providedWorkId
     if (!workId && writableCoordDb()) {
@@ -814,9 +868,9 @@ export function createGroupsService(ctx, {
     }
 
     const abortController = new AbortController()
-    const deliveryKey = `room-turn-${roomId}-${botId}-${randomUUID()}`
+    let deliveryKey = recovery?.activeDeliveryKey ?? `room-turn-${roomId}-${botId}-${randomUUID()}`
     const latestRoomSnap = findRoom(getState(), roomId) ?? room
-    const { text: promptText, latestSeq } = buildMemberPrompt(latestRoomSnap, bot, {
+    const { text: promptText, latestSeq } = recovery ? {} : buildMemberPrompt(latestRoomSnap, bot, {
       triggerText,
       senderLabel,
       routeKind,
@@ -824,12 +878,28 @@ export function createGroupsService(ctx, {
       callerName,
       files,
       extraContextTexts,
+      throughSeq: routeKind === 'invite' && workId ? coordDb().getWork(workId)?.meta?.postSeq : undefined,
     })
 
-    await mutateRoom(roomId, (target) => {
+    if (!recovery) await mutateRoom(roomId, (target) => {
       if (!target.seen || typeof target.seen !== 'object') target.seen = {}
       target.seen[botId] = Math.max(target.seen[botId] ?? 0, latestSeq ?? 0)
     })
+
+    if (disposed || getState().rooms?.[roomId]?.sessions?.[botId] !== activeMemberSessionId ||
+        (workId && !canDispatch(coordDb().getWork(workId), getState().rooms?.[roomId]))) {
+      return { status: 'stopped', text: '' }
+    }
+    if (workId && !recovery) {
+      const db = coordDb()
+      db.transaction(() => {
+        db.recordDirectDeliveryAttempt({ workId, idempotencyKey: deliveryKey, sessionId: activeMemberSessionId })
+        db.updateApiMeta(workId, {
+          attempted: true,
+          ...(resultSeqs ? { synthesis: { deliveryKey, resultSeqs } } : {}),
+        })
+      })
+    }
 
     const turnState = {
       roomId,
@@ -846,20 +916,8 @@ export function createGroupsService(ctx, {
     }
     activeSpeakers.set(activeKey, turnState)
     emitRoomEvent({ type: 'room-speaker', roomId, botId, status: 'working', callId, workId })
-    await groupGoals()?.goalTaskWorking?.(roomId, botId)?.catch?.(() => {})
-
-    if (workId && writableCoordDb()) {
-      try {
-        coordDb().recordDirectDeliveryAttempt({
-          workId,
-          idempotencyKey: deliveryKey,
-          sessionId: activeMemberSessionId,
-          setRunning: true,
-        })
-      } catch (err) {
-        warn(`recordDirectDeliveryAttempt failed for ${workId}: ${err?.message ?? String(err)}`)
-      }
-    }
+    if (!recovery) await groupGoals()?.goalTaskWorking?.(roomId, botId)?.catch?.(() => {})
+    if (disposed || abortController.signal.aborted) return { status: 'stopped', text: '' }
 
     const mediaParts = Array.isArray(contentParts) ? contentParts.filter(p => p && typeof p === 'object') : []
     const nonImageParts = mediaParts.filter(p => p.type !== 'image')
@@ -879,11 +937,13 @@ export function createGroupsService(ctx, {
       }
     }
 
+    if (disposed || abortController.signal.aborted) return { status: 'stopped', text: '' }
     let settleTurnPromise
     const settledPromise = new Promise((resolve) => {
       settleTurnPromise = resolve
     })
 
+    turnState.completion = settledPromise
     let dispatchMemberPrompt
 
     const retryTextOnlyFallback = async () => {
@@ -895,23 +955,20 @@ export function createGroupsService(ctx, {
       if (disposed || turnState.settled || abortController.signal.aborted) return
       activeMemberSessionId = nextSid
       turnState.sessionId = nextSid
-      if (workId && writableCoordDb()) {
-        try {
-          coordDb().recordDirectDeliveryAttempt({
-            workId,
-            idempotencyKey: `${deliveryKey}-fallback`,
-            sessionId: nextSid,
-            setRunning: true,
-          })
-        } catch (err) {
-          warn(`recordDirectDeliveryAttempt fallback failed for ${workId}: ${err?.message ?? String(err)}`)
-        }
-      }
-      dispatchMemberPrompt({ mediaMode: 'none', targetSessionId: nextSid, reqKey: `${deliveryKey}-fallback` })
+      deliveryKey += '-fallback'
+      if (workId) coordDb().recordDirectDeliveryAttempt({ workId, idempotencyKey: deliveryKey, sessionId: nextSid })
+      dispatchMemberPrompt({ mediaMode: 'none', targetSessionId: nextSid, reqKey: deliveryKey })
     }
 
-    const finalizeTurn = async ({ status = 'done', text = '', error } = {}) => {
-      if (turnState.settled) return
+    const replyKey = () => digest(['room-reply', workId, deliveryKey])
+    const logReply = entry => mutateRoom(roomId, target => {
+      const postKey = replyKey()
+      const existing = ledger?.findByPostKey(groupBook(roomId), postKey)
+      return existing ?? appendRoomRow(target, { ...entry, postKey })
+    })
+
+    const commitTurn = async ({ status = 'done', text = '', error } = {}) => {
+      if (turnState.settled || disposed) return
       if (status === 'failed' && mediaParts.length > 0 && !turnState.mediaFallbackTried && isUnsupportedMediaError(error)) {
         await retryTextOnlyFallback()
         return
@@ -924,6 +981,12 @@ export function createGroupsService(ctx, {
       const currentRoom = findRoom(getState(), roomId)
       let loggedRow = null
 
+      const synthesis = workId && writableCoordDb() ? coordDb().getWork(workId)?.apiMeta?.synthesis : null
+      if (status === 'done' && synthesis?.deliveryKey === deliveryKey) {
+        coordDb().transaction(() => {
+          for (const seq of synthesis.resultSeqs) coordDb().ackInboxSeq(workId, seq)
+        })
+      }
       const openWaitsBefore = workId && writableCoordDb()
         ? coordDb().listWaits({ workId, status: 'open' }).filter(w => w.required)
         : []
@@ -941,7 +1004,7 @@ export function createGroupsService(ctx, {
               askedBy,
             })
         const mentions = parseMentions(parsed.text, (currentRoom.members ?? []).map(id => botOf?.(id)).filter(Boolean))
-        loggedRow = await mutateRoom(roomId, (target) => appendRoomRow(target, {
+        loggedRow = await logReply({
           from: bot.id,
           fromName: bot.name,
           text: parsed.text,
@@ -949,12 +1012,12 @@ export function createGroupsService(ctx, {
           ...(callId ? { callId } : {}),
           ...(mentions.found.length ? { mentions: mentions.found.map(m => m.id) } : {}),
           ...(turnState.yielded ? { lateReply: true } : {}),
-        }))
+        })
         if (!willParkOrSynthesize) {
           await groupGoals()?.goalTaskReported?.(roomId, botId)?.catch?.(() => {})
         }
       } else if (status === 'done' && parsed.passed && currentRoom && !willParkOrSynthesize) {
-        loggedRow = await mutateRoom(roomId, (target) => appendRoomRow(target, {
+        loggedRow = await logReply({
           from: bot.id,
           fromName: bot.name,
           text: '[PASS]',
@@ -962,10 +1025,10 @@ export function createGroupsService(ctx, {
           kind: 'passed',
           route: roomVisible(),
           ...(callId ? { callId } : {}),
-        }))
+        })
       } else if (status === 'failed' && currentRoom) {
         const errText = errorTextOf(error, 'Turn failed')
-        loggedRow = await mutateRoom(roomId, (target) => appendRoomRow(target, {
+        loggedRow = await logReply({
           from: bot.id,
           fromName: bot.name,
           text: `[Error: ${errText}]`,
@@ -973,17 +1036,17 @@ export function createGroupsService(ctx, {
           kind: 'failed',
           route: roomVisible(),
           ...(callId ? { callId } : {}),
-        }))
+        })
         await groupGoals()?.goalTaskReset?.(roomId, botId, errText)?.catch?.(() => {})
       } else if (status === 'stopped' && currentRoom && !currentRoom.stoppedAt) {
-        loggedRow = await mutateRoom(roomId, (target) => appendRoomRow(target, {
+        loggedRow = await logReply({
           from: bot.id,
           fromName: bot.name,
           text: '[Stopped]',
           kind: 'stopped',
           route: roomVisible(),
           ...(callId ? { callId } : {}),
-        }))
+        })
       }
 
       const wokenGroupParents = []
@@ -1036,7 +1099,7 @@ export function createGroupsService(ctx, {
             }
           }
         } catch (err) {
-          warn(`settleWork error for ${workId}: ${err?.message ?? String(err)}`)
+          throw new BotError('unknown-delivery', 'Group settlement failed.', { cause: err })
         }
       }
 
@@ -1088,12 +1151,30 @@ export function createGroupsService(ctx, {
       }
     }
 
+    const holdTurn = () => {
+      turnState.settled = true
+      if (activeSpeakers.get(activeKey) === turnState) activeSpeakers.delete(activeKey)
+      if (sessionWaiters.get(activeMemberSessionId)?.workId === workId) sessionWaiters.delete(activeMemberSessionId)
+      settleTurnPromise({ status: 'needs_verification', workId, callId })
+      if (workId && !disposed) suspendDelivery(workId)
+    }
+
+    const finalizeTurn = async result => {
+      try {
+        await commitTurn(result)
+      } catch (error) {
+        holdTurn()
+        warn('The group reply requires verification', error)
+      }
+    }
+
     const registerWaiter = (targetSessionId) => {
       sessionWaiters.set(targetSessionId, {
         roomId,
         botId,
         workId,
         callId,
+        key: deliveryKey,
         chunks: [],
         settle: finalizeTurn,
       })
@@ -1101,7 +1182,7 @@ export function createGroupsService(ctx, {
 
     dispatchMemberPrompt = ({ mediaMode, targetSessionId = activeMemberSessionId, reqKey }) => {
       const effectiveParts = mediaMode === 'all' ? mediaParts : (mediaMode === 'non-image' ? nonImageParts : [])
-      const messageText = mediaMode === 'all' ? promptText : fallbackText
+      const messageText = mediaMode === 'all' || !mediaParts.length ? promptText : fallbackText
       registerWaiter(targetSessionId)
       Promise.resolve()
         .then(() => deliverPrompt(ctx, {
@@ -1134,8 +1215,8 @@ export function createGroupsService(ctx, {
         })
         .catch(async (err) => {
           if (turnState.settled) return
-          if (mediaMode !== 'none' && mediaParts.length > 0 && !turnState.mediaFallbackTried && isUnsupportedMediaError(err)) {
-            await retryTextOnlyFallback()
+          if (err?.delivered) {
+            holdTurn()
             return
           }
           const isAbort = err?.name === 'AbortError' || abortController.signal.aborted
@@ -1147,6 +1228,24 @@ export function createGroupsService(ctx, {
         })
     }
 
+    if (recovery) {
+      // Install before the final read so completion during startup is not missed.
+      const recheck = async () => {
+        if (turnState.settled || disposed) return
+        const proof = await roomTurnEvidence(ctx, activeMemberSessionId, deliveryKey).catch(() => undefined)
+        if (turnState.settled || disposed) return
+        if (proof?.status === 'done') await finalizeTurn(proof)
+        else if (!proof) holdTurn()
+        else if (proof.status === 'queued' && !turnState.rearmed) {
+          turnState.rearmed = true
+          if (!await wakeParkedRoomTurn(ctx, activeMemberSessionId, deliveryKey).catch(() => false) && !turnState.settled) holdTurn()
+        }
+      }
+      registerWaiter(activeMemberSessionId)
+      sessionWaiters.get(activeMemberSessionId).recheck = recheck
+      await recheck()
+      return { status: turnState.settled ? coordDb().getWork(workId).status : 'running' }
+    }
     dispatchMemberPrompt({ mediaMode: initialMediaMode, targetSessionId: activeMemberSessionId, reqKey: deliveryKey })
 
     if (waitGraceMs <= 0) {
@@ -1186,10 +1285,14 @@ export function createGroupsService(ctx, {
   }
 
   async function scheduleGroupParentWake(parentWorkId) {
+    if (adopting && parentWorkId) {
+      startupWakes.add(parentWorkId)
+      return
+    }
     if (disposed || !parentWorkId || wakingParents.has(parentWorkId) || !writableCoordDb()) return
     const db = coordDb()
     const parentWork = db.getWork(parentWorkId)
-    if (!parentWork || TERMINAL_STATUSES.has(parentWork.status)) return
+    if (!parentWork || !['running', 'idle', 'queued', 'waiting'].includes(parentWork.status)) return
     if (parentWork.kind !== 'room_work' || parentWork.originKind !== 'group') return
     const openWaits = db.listWaits({ workId: parentWorkId, status: 'open' }).filter(w => w.required)
     if (openWaits.length > 0) {
@@ -1215,8 +1318,6 @@ export function createGroupsService(ctx, {
       if (latest?.status === 'queued') {
         db.claimReady({ workId: parentWorkId, owner: 'groups:round' })
       }
-      const maxSeq = Math.max(...unreadResults.map(m => m.seq))
-      db.ackInbox(parentWorkId, maxSeq)
       const lines = unreadResults.map((msg) => {
         const peerName = botOf?.(msg.senderBotId)?.name ?? 'Teammate'
         const outcome = msg.payload?.outcome ?? 'done'
@@ -1235,12 +1336,16 @@ export function createGroupsService(ctx, {
         triggerText,
         senderLabel: 'Delegation Results',
         routeKind: 'result',
+        resultSeqs: unreadResults.map(m => m.seq),
         callId: parentWork.meta?.callId,
         parentWorkId: parentWork.parentWorkId,
         askedBy: parentWork.meta?.askedBy ?? parentWork.meta?.callerBotId,
         workId: parentWorkId,
         waitGraceMs: 0,
       })
+    } catch (error) {
+      suspendDelivery(parentWorkId)
+      warn('Group result delivery requires verification', error)
     } finally {
       wakingParents.delete(parentWorkId)
     }
@@ -1250,9 +1355,10 @@ export function createGroupsService(ctx, {
     const prev = roomQueues.get(roomId) ?? Promise.resolve()
     const next = prev.then(fn, fn)
     roomQueues.set(roomId, next)
-    next.finally(() => {
+    const cleanup = () => {
       if (roomQueues.get(roomId) === next) roomQueues.delete(roomId)
-    })
+    }
+    next.then(cleanup, cleanup)
     return next
   }
 
@@ -1262,7 +1368,7 @@ export function createGroupsService(ctx, {
     const recipients = addressedMembers(inviteRoute, memberBots, null)
     if (recipients.length === 0) return []
 
-    const runOne = (bot) => runMemberTurn({
+    const runOne = (bot) => queueInvitation({
       workId: invitationId(postKey, bot.id),
       roomId: room.id,
       botId: bot.id,
@@ -1619,7 +1725,7 @@ export function createGroupsService(ctx, {
       if (stored) {
         if (stored.postDigest !== postDigest) throw new BotError('conflict', 'Group request ID already used for different content.')
         if (stored.seq <= (target.seq ?? 0)) return { __skipSave: true, value: postReceipt(stored, true) }
-        await reconcileLedger(target)
+        await reconcileLedger(target, postKey)
         return postReceipt(stored)
       }
       const members = target.members.map(id => draft.bots[id]).filter(Boolean)
@@ -1720,7 +1826,7 @@ export function createGroupsService(ctx, {
         sessionId: targetSessionId,
         workspaceDir: room.workDir || undefined,
         title: `${room.name}: ${callerBot.name} -> ${targetBot.name}`,
-        meta: { callerBotId: callerBot.id, routeKind: 'call', follows },
+        meta: { callId, callerBotId: callerBot.id, routeKind: 'call', follows },
       })
       childWorkId = createdWork.work.workId
       if (parentWorkId) {
@@ -1972,42 +2078,168 @@ export function createGroupsService(ctx, {
     }
   }
 
+  function canDispatch(work, room) {
+    return work && ['idle', 'running', 'queued', 'waiting'].includes(work.status) &&
+      room?.members?.includes(work.botId) && !room.stoppedAt && !botOf(work.botId)?.private &&
+      (!work.meta?.relay || work.meta.relay === room.sessionId)
+  }
+
+  function suspendDelivery(id) {
+    if (!writableCoordDb()) return
+    coordDb().pauseWork(id, { status: 'needs_verification', reason: 'room_delivery_unknown' })
+    onStateChanged()
+  }
+
+  async function queueInvitation(input, claimedInvitation = false) {
+    try {
+      return await runMemberTurn({ ...input, claimedInvitation, waitGraceMs: 0 })
+    } catch (error) {
+      suspendDelivery(input.workId)
+      warn('Group invitation requires verification', error)
+    }
+  }
+
+  function restoreOpeningPost(room, row) {
+    for (const id of row.route.to) {
+      const work = coordDb().getWork(invitationId(row.postKey, id))
+      if (work?.status === 'idle') restoreInvitation(room, work, row)
+    }
+  }
+
+  function restoreInvitation(room, work, row) {
+    const run = async () => {
+      const input = await recoverInvitation(ctx, room, work, row)
+      if (!input) return suspendDelivery(work.workId)
+      await queueInvitation(input)
+    }
+    const pending = row.route.ordered ? enqueueRoomWork(room.id, run) : run()
+    void pending.catch(error => {
+      suspendDelivery(work.workId)
+      warn('Group invitation could not be restored', error)
+    })
+  }
+
+  async function recoverWork(work, manual = false) {
+    const db = coordDb()
+    const { workId, roomId, botId, activeDeliveryKey, sessionId } = work
+    const room = findRoom(getState(), roomId)
+    if (!room || !room.members.includes(botId) || !botOf(botId) || botOf(botId).private || room.stoppedAt ||
+        (work.meta?.relay && work.meta.relay !== room.sessionId) ||
+        (sessionId && room.sessions?.[botId] !== sessionId)) {
+      db.stopWork(workId, { reason: 'Original group or recipient is no longer available' })
+      return
+    }
+    const required = db.listWaits({ workId, status: 'open' }).some(w => w.required)
+    if (!activeDeliveryKey) {
+      if (required) {
+        db.parkWaiting(workId)
+        return
+      }
+      if (db.listInbox(workId, { unreadOnly: true, includeNotes: false }).some(m => ['answer', 'result'].includes(m.kind))) {
+        return 'synthesize'
+      }
+      if (work.meta?.postKey && !work.apiMeta?.attempted) {
+        const row = ledger.findByPostKey(groupBook(roomId), work.meta.postKey)
+        if (!manual && work.status === 'idle' && row?.openingPost && row.route?.to?.includes(botId)) return row
+        if (manual && row?.seq <= room.seq) {
+          const input = await recoverInvitation(ctx, room, work, row)
+          if (!input || disposed || db.getWork(workId)?.status !== work.status) return
+          db.transaction(() => {
+            db.resumeWork(workId, { resumeChain: false, resetProgress: false })
+            if (!db.claimReady({ workId, owner: 'groups:verify' })) throw new BotError('conflict', 'Invitation is no longer pending.')
+          })
+          void queueInvitation(input, true)
+          return
+        }
+      }
+      return suspendDelivery(workId)
+    }
+    const proof = await roomTurnEvidence(ctx, sessionId, activeDeliveryKey)
+    if (disposed || db.getWork(workId)?.status !== work.status) return
+    if (!proof || isSpeakingInRoom(botId, roomId)) {
+      if (required && !manual && !proof) db.parkWaiting(workId)
+      else suspendDelivery(workId)
+      return
+    }
+    if (manual) {
+      const resumed = db.resumeWork(workId, { resumeChain: false, resetProgress: false })
+      if (resumed.work.status === 'queued') db.claimReady({ workId, owner: 'groups:verify' })
+    }
+    await runMemberTurn({
+      roomId, botId, workId, recovery: work, callId: work.meta?.callId,
+      askedBy: work.meta?.askedBy ?? work.meta?.callerBotId, routeKind: work.meta?.routeKind,
+    })
+  }
+
+  async function recheckRoomWork(work) {
+    assertWritable(scheduler?.isReadOnly)
+    if (work?.originKind !== 'group' || work.pauseReason !== 'room_delivery_unknown') {
+      throw new BotError('conflict', 'This group delivery is no longer pending verification.')
+    }
+    try {
+      await recoverWork(work, true)
+    } catch (error) {
+      warn('Group delivery evidence unavailable', error)
+      suspendDelivery(work.workId)
+    }
+    const current = coordDb().getWork(work.workId)
+    if (current.status === 'needs_verification') {
+      throw new BotError('unknown-delivery', 'The original group delivery still cannot be verified.')
+    }
+    onStateChanged()
+    return { resumed: current.status !== 'stopped', work: current, resumedWorkIds: [work.workId], queuedWorkIds: [] }
+  }
+
   async function adoptRoomWorks() {
     if (!writableCoordDb()) return
     const db = coordDb()
-    const interrupted = db.listInterruptedWorks()
-    const touchedRooms = new Set()
-    for (const work of interrupted) {
-      if (work.kind !== 'room_work') continue
-      if (work.originKind === 'group') {
-        if (work.roomId) touchedRooms.add(work.roomId)
-        try {
-          db.settleWork({
-            workId: work.workId,
-            outcome: 'failed',
-            force: true,
-            error: { code: 'coordination/restarted', message: 'Host restarted during active group turn' },
-          })
-        } catch { /* ignore */ }
+    const blocked = new Set()
+    for (const room of Object.values(getState().rooms ?? {})) {
+      try {
+        await mutateRoom(room.id, async target => {
+          const before = target.seq
+          const previous = target.log
+          await reconcileLedger(target)
+          if (target.seq === before && JSON.stringify(previous) === JSON.stringify(target.log)) return { __skipSave: true }
+        })
+      } catch (error) {
+        blocked.add(room.id)
+        warn('Group history could not be reconciled', error)
       }
     }
-    for (const work of db.listWorks({ kind: 'room_work', activeOnly: true, limit: 500 })) {
-      if (work.originKind !== 'group') continue
-      if (!['running', 'queued', 'waiting'].includes(work.status)) continue
-      if (work.roomId) touchedRooms.add(work.roomId)
+    const works = db.listWorks({ kind: 'room_work', activeOnly: true, limit: -1 })
+      .filter(w => w.originKind === 'group' && (['running', 'queued', 'waiting', 'idle'].includes(w.status) ||
+        (w.pauseReason === 'room_delivery_unknown' && w.activeDeliveryKey)))
+      .sort((a, b) => (a.meta?.postSeq ?? 0) - (b.meta?.postSeq ?? 0))
+    const invitations = new Map()
+    for (const candidate of works) {
+      const work = db.getWork(candidate.workId)
+      if (!work || TERMINAL_STATUSES.has(work.status)) continue
       try {
-        db.settleWork({
-          workId: work.workId,
-          outcome: 'failed',
-          force: true,
-          error: { code: 'coordination/restarted', message: 'Host restarted during active group turn' },
-        })
-      } catch { /* ignore */ }
+        if (blocked.has(work.roomId)) {
+          suspendDelivery(work.workId)
+          continue
+        }
+        const recovered = await recoverWork(work, work.pauseReason === 'room_delivery_unknown')
+        if (recovered?.openingPost) invitations.set(recovered.postKey, recovered)
+        if (recovered === 'synthesize') startupWakes.add(work.workId)
+      } catch (error) {
+        warn('Interrupted group work requires verification', error)
+        suspendDelivery(work.workId)
+      }
     }
-    for (const roomId of touchedRooms) {
-      await groupGoals()?.markGoalIdleOnStartup?.(roomId)?.catch?.(() => {})
-      await groupTasks()?.blockTasks?.(roomId, undefined, { cause: 'restarted' })?.catch?.(() => {})
-      await roomReports()?.settleRoomReports?.(roomId, { startup: true })
+    adopting = false
+    for (const id of startupWakes) void scheduleGroupParentWake(id)
+    startupWakes.clear()
+    for (const row of invitations.values()) {
+      restoreOpeningPost(findRoom(getState(), row.roomId), row)
+    }
+    for (const roomId of new Set(works.map(w => w.roomId))) {
+      if (hasActiveRoomCalls(roomId) || hasActiveRoomTurns(roomId)) continue
+      if (db.listWorks({ roomId, status: 'needs_verification', kind: 'room_work' }).length) {
+        await groupGoals()?.markGoalIdleOnStartup?.(roomId)
+        await groupTasks()?.blockTasks?.(roomId, undefined, { cause: 'restarted' })
+      }
     }
   }
 
@@ -2369,6 +2601,7 @@ export function createGroupsService(ctx, {
     activeInRoom,
     onBotDeleted,
     adoptRoomWorks,
+    recheckRoomWork,
     tools,
     close() {
       disposed = true

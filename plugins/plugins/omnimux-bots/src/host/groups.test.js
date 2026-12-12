@@ -358,7 +358,7 @@ test('M3 3-way zero-echo protocol, delegation barrier, cycle detection, >15s yie
 
   // 1. User posts message -> invites ONLY admin (Alpha). Alpha's reply mentions "@Beta", which must NOT wake Beta!
   await runtime.groups.postUserMessage({ roomId: room.id, text: 'Status check please' })
-  await new Promise(r => setTimeout(r, 30))
+  await waitForGroup(() => runtime.ledger.records('group-' + room.id).some(row => row.from === alpha.botId))
 
   const latestRoom = runtime.snapshot().rooms.find(r => r.id === room.id)
   const alphaSid = latestRoom.sessions[alpha.botId]
@@ -1961,4 +1961,284 @@ test('group receipt coalesces report creation and preserves distinct caller scop
   assert.notEqual(user.seq, r1.seq)
   await waitForGroup(() => runtime.roomReports.listActiveReports(room.id).length === 0)
   assert.equal(h.promptsDelivered.filter(p=>p.source?.roomId === room.id && p.source?.role !== 'report').length, 1)
+})
+
+async function coldGroup(t) {
+  const setup = await deliveryRoom(t)
+  const { runtime, h, db, post } = setup
+  h.setResponder(async () => ({ deferred: true }))
+  const receipt = await post({ text: 'pending message', requestId: 'pending' })
+  await waitForGroup(() => h.promptsDelivered.length === 1)
+  const prompt = h.promptsDelivered[0]
+  const agent = h.agents.get(prompt.sessionId)
+  const workId = prompt.source.coordWorkId
+  assert.ok(db.getWork(workId).activeDeliveryKey)
+  const reopen = async () => {
+    await runtime.close()
+    const next = await createBotRuntime(h.ctx)
+    t.after(() => next.close())
+    return next
+  }
+  return { ...setup, receipt, agent, workId, reopen, prompt }
+}
+
+function completedEvidence(prompt, text = 'recovered result') {
+  return [
+    { type: 'turn/start', data: { turn: 7 } },
+    { type: 'user/message', data: { source: prompt.source } },
+    { type: 'assistant/message', data: { message: { content: [{ type: 'text', text }] } } },
+    { type: 'turn/end', data: { reason: { kind: 'completed' } } },
+  ]
+}
+
+test('cold group recovers a completed turn exactly once, even if the reply was durable before settlement', async t => {
+  for (const logged of [false, true]) {
+    const { agent, h, prompt, db, runtime, book, reopen, workId } = await coldGroup(t)
+    agent.session.events.push(...completedEvidence(prompt))
+    if (logged) {
+      const settle = db.settleWork
+      db.settleWork = () => { throw new Error('crash before settlement') }
+      for (const ev of agent.session.events) h.emit('session/event', agent.session, ev)
+      await waitForGroup(() => runtime.ledger.records(book).length === 2)
+      await new Promise(resolve => setImmediate(resolve))
+      db.settleWork = settle
+    }
+    const next = await reopen()
+    assert.equal(next.scheduler.coordDb.getWork(workId).status, 'done')
+    assert.equal(next.ledger.records(book).filter(r => r.text === 'recovered result').length, 1)
+    assert.equal(h.promptsDelivered.length, 1)
+  }
+})
+
+test('cold group preserves a required child wait and synthesizes its answer without acknowledging notes', async t => {
+  const { db, h, workId, lead, peer, reopen } = await coldGroup(t)
+  const child = db.createWork({ botId: lead.botId, parentWorkId: workId }).work
+  db.createCall({ parentWorkId: workId, childWorkId: child.workId, callerBotId: peer.botId, calleeBotId: lead.botId })
+  db.parkWaiting(workId)
+  const next = await reopen()
+  const store = next.scheduler.coordDb
+  assert.equal(store.getWork(workId).status, 'waiting')
+  assert.equal(store.listWaits({ workId, status: 'open' }).length, 1)
+  store.receiveMessage({ workId, kind: 'note', bodyPreview: 'keep this note', wake: false })
+  store.settleWork({ workId: child.workId, outcome: 'done', summary: 'child result', force: true })
+  h.setResponder(async () => 'synthesis')
+  await next.groups.wakeGroupParent(workId)
+  await waitForGroup(() => store.getWork(workId).status === 'done')
+  assert.equal(h.promptsDelivered.length, 2)
+  assert.deepEqual(store.listInbox(workId, { unreadOnly: true, includeNotes: true }).map(m => m.kind), ['note'])
+})
+
+test('cold group keeps unverified delivery paused until a matching turn can be read', async t => {
+  const { agent, h, workId, prompt, reopen, book } = await coldGroup(t)
+  agent.session.events.push(...completedEvidence({ source: { idempotencyKey: 'other' } }, 'unrelated'))
+  const next = await reopen()
+  const verify = () => next.handleHttpRequest({ method: 'POST', subpath: 'works/' + workId + '/resume', body: { resumeChain: false } })
+  const work = () => next.scheduler.coordDb.getWork(workId)
+  assert.equal(work().status, 'needs_verification')
+  assert.equal(work().pauseReason, 'room_delivery_unknown')
+  await assert.rejects(verify(), { code: 'unknown-delivery' })
+  assert.equal(work().status, 'needs_verification')
+  agent.session.events.push(...completedEvidence(prompt))
+  await verify()
+  assert.equal(work().status, 'done')
+  assert.equal(next.ledger.records(book).at(-1).text, 'recovered result')
+  assert.equal(h.promptsDelivered.length, 1)
+})
+
+test('cold group reattaches a queued member without consuming other turns or dispatching again', async t => {
+  const { agent, h, workId, prompt, reopen, book } = await coldGroup(t)
+  agent.inbox.nextTurn.push(prompt)
+  const wakes = []
+  agent.inbox.remove = id => {
+    const index = agent.inbox.nextTurn.findIndex(m => m.id === id)
+    if (index < 0) return false
+    agent.inbox.nextTurn.splice(index, 1)
+    return true
+  }
+  agent.followup = message => {
+    wakes.push(message)
+    agent.inbox.nextTurn.push(message)
+    agent.status = 'running'
+  }
+  const next = await reopen()
+  assert.deepEqual(wakes, [prompt])
+  assert.equal(agent.inbox.nextTurn.length, 1)
+  const work = () => next.scheduler.coordDb.getWork(workId)
+  assert.equal(work().status, 'running')
+  for (const ev of completedEvidence({ source: { idempotencyKey: 'other' } }, 'unrelated')) {
+    agent.session.events.push(ev)
+    h.emit('session/event', agent.session, ev)
+  }
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(work().status, 'running')
+  agent.inbox.nextTurn.length = 0
+  for (const ev of completedEvidence(prompt)) {
+    agent.session.events.push(ev)
+    h.emit('session/event', agent.session, ev)
+  }
+  await waitForGroup(() => work().status === 'done')
+  assert.deepEqual(next.ledger.records(book).map(r => r.text), ['pending message', 'recovered result'])
+  assert.equal(h.promptsDelivered.length, 1)
+})
+
+test('cold group repairs only a committed invitation, never a legacy opening or missing media', async t => {
+  const { db, h, runtime, room, peer, book } = await deliveryRoom(t)
+  const add = (n, extra) => runtime.ledger.appendDurable(book, {
+    roomId: room.id, seq: n, from: 'user', fromName: 'User', text: 'row ' + n,
+    route: { kind: 'invite', to: [peer.botId] }, intent: 'chat', ...extra,
+  })
+  await add(1, {})
+  await add(2, { openingPost: true, postKey: 'text' })
+  await add(3, { openingPost: true, postKey: 'media', contextDigest: 'missing' })
+  assert.equal(db.listWorks({ kind: 'room_work' }).length, 0)
+  await runtime.close()
+  const next = await createBotRuntime(h.ctx)
+  t.after(() => next.close())
+  const works = () => next.scheduler.coordDb.listWorks({ kind: 'room_work' })
+  await waitForGroup(() => works().some(w => w.status === 'done'))
+  assert.equal(works().length, 2)
+  assert.equal(works().find(w => w.meta.postKey === 'media').status, 'needs_verification')
+  assert.equal(h.promptsDelivered.length, 1)
+  assert.match(h.promptsDelivered[0].content[0].text, /row 2/)
+})
+
+test('group redelivery drains a durable post skipped by a failed registration before a later post', async t => {
+  const { h, db, post, runtime, book } = await deliveryRoom(t)
+  const original = db.createWork
+  db.createWork = opts => {
+    if (opts?.originKind === 'group') throw new Error('Recipient registration unavailable')
+    return original(opts)
+  }
+  const first = { requestId: 'A', text: 'lost acknowledgement' }
+  await assert.rejects(post(first))
+  assert.equal(h.promptsDelivered.length, 0)
+  db.createWork = original
+  await post({ requestId: 'B', text: 'independent submission' })
+  const replay = await post(first)
+  assert.equal(replay.replay, true)
+  await waitForGroup(() => runtime.ledger.records(book).length === 4)
+  assert.equal(h.promptsDelivered.length, 2)
+  assert.match(h.promptsDelivered[0].content[0].text, /invited you to respond:\nlost acknowledgement/)
+  assert.doesNotMatch(h.promptsDelivered[0].content[0].text, /independent submission/)
+  assert.match(h.promptsDelivered[1].content[0].text, /invited you to respond:\nindependent submission/)
+})
+
+test('group redelivery releases the member queue on a failed reply write and retains verifiable work', async t => {
+  const { runtime, book, post, h, db, peer } = await deliveryRoom(t)
+  const original = runtime.ledger.appendDurable
+  runtime.ledger.appendDurable = async (name, record) => {
+    if (record.from === peer.botId) {
+      runtime.ledger.appendDurable = original
+      throw new Error('reply storage unavailable')
+    }
+    return original(name, record)
+  }
+  await post({ requestId: 'A', text: 'first' })
+  await post({ requestId: 'B', text: 'second' })
+  await waitForGroup(() => runtime.ledger.records(book).length === 3)
+  assert.equal(h.promptsDelivered.length, 2)
+  assert.equal(db.getWork(h.promptsDelivered[0].source.coordWorkId).status, 'needs_verification')
+  await waitForGroup(() => db.getWork(h.promptsDelivered[1].source.coordWorkId).status === 'done')
+})
+
+test('group redelivery keeps a late reply after a flush error out of the next invitation', async t => {
+  const { h, room, post, runtime, db, book, peer } = await deliveryRoom(t)
+  const sid = await runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === peer.botId))
+  const agent = h.agents.get(sid)
+  h.setResponder(async () => ({ deferred: true }))
+  const flush = h.ctx.sessions.flush
+  h.ctx.sessions.flush = async session => {
+    if (session === agent.session && h.promptsDelivered.length === 1) throw new Error('Post-enqueue failure')
+    return flush(session)
+  }
+  await post({ requestId: 'first', text: 'first' })
+  await waitForGroup(() => h.promptsDelivered.length === 1)
+  const firstId = h.promptsDelivered[0].source.coordWorkId
+  await waitForGroup(() => db.getWork(firstId).status === 'needs_verification')
+  await post({ requestId: 'second', text: 'second' })
+  await waitForGroup(() => h.promptsDelivered.length === 2)
+  const complete = (prompt, text) => {
+    for (const ev of completedEvidence(prompt, text)) {
+      agent.session.events.push(ev)
+      h.emit('session/event', agent.session, ev)
+    }
+  }
+  complete(h.promptsDelivered[0], 'late first')
+  await new Promise(resolve => setImmediate(resolve))
+  const secondId = h.promptsDelivered[1].source.coordWorkId
+  assert.equal(db.getWork(secondId).status, 'running')
+  complete(h.promptsDelivered[1], 'second answer')
+  await waitForGroup(() => db.getWork(secondId).status === 'done')
+  await runtime.handleHttpRequest({ method: 'POST', subpath: 'works/' + firstId + '/resume', body: {} })
+  assert.equal(db.getWork(firstId).status, 'done')
+  assert.deepEqual(runtime.ledger.records(book).slice(2).map(row => row.text), ['second answer', 'late first'])
+  assert.equal(h.promptsDelivered.length, 2)
+})
+
+test('cold group keeps ordered recipients, restores verified native media and never routes by derived text', async t => {
+  const { runtime, h, book, room, lead, peer } = await deliveryRoom(t)
+  const { digest } = await import('./room-posts.js')
+  const relay = await runtime.groups.ensureRoomSession(room.id)
+  const sid = relay.sessionId
+  const media = { type: 'image', name: 'demo.png', attachment: { id: 'image-1' } }
+  const content = [{ type: 'text', text: 'attachment test' }, media]
+  const source = { id: 'native-1', role: 'user', source: { kind: 'user' }, content }
+  const session = h.ctx.sessions.get(sid)
+  session.events.push({ type: 'user/message', data: source })
+  const observe = h.ctx.sessionQuery.observeSession
+  h.ctx.sessionQuery.observeSession = async id => ({ ...await observe(id), source: 'live' })
+  const obs = await h.ctx.sessionQuery.observeSession(sid)
+  assert.ok(obs.events.some(e => e.data?.id === 'native-1'))
+  const { readRelayContext } = await import('./room-relay.js')
+  assert.deepEqual(await readRelayContext(h.ctx, sid, ['native-1']), { contentParts: [media], extraContextTexts: [] })
+  const to = [peer.botId, lead.botId].sort().reverse()
+  await runtime.ledger.appendDurable(book, {
+    roomId: room.id, seq: 1, from: 'user', fromName: 'User', text: 'attachment test',
+    route: { kind: 'invite', to, ordered: true }, intent: 'chat', openingPost: true, postKey: 'image',
+    relaySessionId: sid, relayMessageIds: ['native-1'], contextDigest: digest([[media], []]),
+  })
+  await runtime.close()
+  const next = await createBotRuntime(h.ctx)
+  t.after(() => next.close())
+  await waitForGroup(() => next.scheduler.coordDb.listWorks({kind:'room_work',activeOnly:true}).length === 0 || next.scheduler.coordDb.listWorks({status:'needs_verification'}).length > 0)
+  assert.deepEqual(next.scheduler.coordDb.listWorks({kind:'room_work'}).map(w=> w.status), ['done', 'done'])
+  assert.equal(next.ledger.records(book).length, 3)
+  assert.deepEqual(h.promptsDelivered.map(p => p.source.botId), to)
+  for (const prompt of h.promptsDelivered) assert.deepEqual(prompt.content.at(-1), media)
+})
+
+test('cold group drains a parent woken by a child completed later in startup order', async t => {
+  const { runtime, h, db, room, peer, lead } = await deliveryRoom(t)
+  const create = async (botId, workId) => {
+    const sessionId = await runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === botId))
+    return db.createWork({ workId, kind: 'room_work', originKind: 'group', roomId: room.id, botId, sessionId }).work
+  }
+  const child = await create(peer.botId, 'z-child')
+  const parent = await create(lead.botId, 'a-parent')
+  db.createCall({ parentWorkId: parent.workId, childWorkId: child.workId, callerBotId: lead.botId, calleeBotId: peer.botId })
+  db.recordDirectDeliveryAttempt({ workId: child.workId, sessionId: child.sessionId, idempotencyKey: 'child-turn' })
+  db.parkWaiting(parent.workId)
+  h.agents.get(child.sessionId).session.events.push(...completedEvidence({ source: { idempotencyKey: 'child-turn' } }, 'child answer'))
+  await runtime.close()
+  const next = await createBotRuntime(h.ctx)
+  t.after(() => next.close())
+  await waitForGroup(() => next.scheduler.coordDb.getWork(parent.workId).status === 'done')
+  assert.equal(h.promptsDelivered.length, 1)
+  assert.match(h.promptsDelivered[0].content[0].text, /child answer/)
+})
+
+test('group redelivery can retry a proven pre-attempt failure exactly once after verification', async t => {
+  const { h, db, post, runtime, book } = await deliveryRoom(t)
+  const original = db.recordDirectDeliveryAttempt
+  db.recordDirectDeliveryAttempt = () => { throw new Error('before dispatch') }
+  await post({ requestId: 'safe', text: 'retry' })
+  const pending = () => db.listWorks({ status: 'needs_verification', kind: 'room_work' })[0]
+  await waitForGroup(pending)
+  assert.equal(h.promptsDelivered.length, 0)
+  db.recordDirectDeliveryAttempt = original
+  const work = pending()
+  const verify = () => runtime.handleHttpRequest({ method: 'POST', subpath: 'works/' + work.workId + '/resume', body: {} })
+  await Promise.all([verify(), verify()])
+  await waitForGroup(() => runtime.ledger.records(book).length === 2)
+  assert.equal(h.promptsDelivered.length, 1)
 })

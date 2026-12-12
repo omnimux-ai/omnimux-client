@@ -1668,7 +1668,10 @@ async function mountRuntime(ctx, domain, options = {}) {
     }
     const workResumeMatch = /^works\/([^/]+)\/resume$/.exec(cleanSubpath)
     if (workResumeMatch && method === 'POST') {
-      return handoffs.resumePausedWork(decodePathParam(workResumeMatch[1]), body)
+      const ref = decodePathParam(workResumeMatch[1])
+      const work = handoffs.findDbWork(ref)
+      if (work?.pauseReason === 'room_delivery_unknown') return groups.recheckRoomWork(work)
+      return handoffs.resumePausedWork(ref, body)
     }
     const workCancelMatch = /^works\/([^/]+)\/cancel$/.exec(cleanSubpath)
     if (workCancelMatch && method === 'POST') {
