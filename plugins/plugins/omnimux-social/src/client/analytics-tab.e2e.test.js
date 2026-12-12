@@ -176,7 +176,7 @@ describe('Analytics HTTP routes, social_analytics tool & 5-tab <SocialStage /> i
     assert.deepEqual(snapsRes.body.snapshots, [])
   })
 
-  it('renders 5 workspaces with Data Analytics tab, unwraps { ok, dashboard }, and emits zero middot (·)', async () => {
+  it('renders 5 workspaces with Data Analytics tab, unwraps { ok, dashboard }, and emits zero middot (·)', async (t) => {
     const sampleDashboard = {
       meta: { timeRange: '30d', platform: 'all', accountId: 'all', boundAccountCount: 1, supportedPlatforms: ['tiktok'], filterAccounts: [] },
       syncStatus: { lastSyncedAt: new Date().toISOString(), source: 'local_browser', accountsSynced: 1, lastError: null, accountStates: {} },
@@ -291,15 +291,20 @@ describe('Analytics HTTP routes, social_analytics tool & 5-tab <SocialStage /> i
       assert.deepEqual(platformNames(), ['YouTube', 'TikTok'])
       assert.equal(views.getAttribute('aria-sort'), 'descending')
       assert.deepEqual(titles(), ['Local Capture Demo', '=SUM(A1)', 'Missing'])
-      React.act(() => {
-        views.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-      })
+      const sortByKeyboard = (header, key) => {
+        assert.equal(header.tabIndex, 0)
+        header.focus()
+        const focused = dom.window.document.activeElement
+        assert.equal(focused, header)
+        React.act(() => {
+          focused.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key, bubbles: true }))
+        })
+      }
+      sortByKeyboard(views, 'Enter')
       assert.equal(views.getAttribute('aria-sort'), 'ascending')
       assert.deepEqual(titles(), ['=SUM(A1)', 'Local Capture Demo', 'Missing'])
 
-      React.act(() => {
-        platformViews.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: ' ', bubbles: true }))
-      })
+      sortByKeyboard(platformViews, ' ')
       assert.equal(platformViews.getAttribute('aria-sort'), 'descending')
       assert.deepEqual(platformNames(), ['TikTok', 'YouTube'])
       assert.equal(views.getAttribute('aria-sort'), 'ascending')
@@ -311,13 +316,33 @@ describe('Analytics HTTP routes, social_analytics tool & 5-tab <SocialStage /> i
       dom.window.URL.createObjectURL = (blob) => { file = blob; return 'blob:export' }
       dom.window.URL.revokeObjectURL = () => {}
       dom.window.HTMLAnchorElement.prototype.click = function () { filename = this.download }
-      const download = [...mount.querySelectorAll('button')].find((btn) => btn.textContent.includes(dictZh.anaExportCsv))
-      React.act(() => { download.click() })
+      const download = () => {
+        const button = [...mount.querySelectorAll('button')].find((btn) => btn.textContent.includes(dictZh.anaExportCsv))
+        React.act(() => button.click())
+      }
+      download()
       assert.equal(filename, 'omnimux-social-analytics-30d.csv')
       const [header, ...rows] = (await file.text()).trimEnd().split('\n')
       assert.equal(header, 'Title,Platform,Account,Views,Likes,Comments,Shares,Collects,ER,Published')
       assert.deepEqual(rows.map((row) => row.split(',')[0]), ["'=SUM(A1)", ...titles().slice(1)])
       assert.deepEqual(rows.map((row) => row.split(',')[3]), ['0', '8900', ''])
+
+      // When there are no posts, the export switches to the visible platform rows.
+      sampleDashboard.topPosts = []
+      React.act(() => { tabs[0].click() })
+      React.act(() => { analyticsTabBtn.click() })
+      await t.waitFor(() => assert.ok(mount.querySelector('.omnimux-social-analytics-table-scroll table')))
+      const fallbackTable = mount.querySelector('.omnimux-social-analytics-table-scroll table')
+      const fallbackViews = [...fallbackTable.querySelectorAll('th')].find((th) => th.textContent.includes(dictZh.anaColViews))
+      React.act(() => fallbackViews.click())
+      assert.equal(fallbackViews.getAttribute('aria-sort'), 'ascending')
+      const names = [...fallbackTable.querySelectorAll('tbody tr')].map((row) => row.cells[0].textContent)
+      assert.deepEqual(names, ['YouTube', 'TikTok'])
+      download()
+      const [platformHeader, ...platformRows] = (await file.text()).trimEnd().split('\n')
+      assert.equal(platformHeader, 'Platform,Accounts,Followers,Posts,Views,Likes,Comments,Shares,Collects,ER')
+      assert.deepEqual(platformRows.map((row) => row.split(',')[0]), names)
+      assert.deepEqual(platformRows.map((row) => row.split(',')[4]), ['0', '12400'])
 
       React.act(() => { root.unmount() })
     } finally {

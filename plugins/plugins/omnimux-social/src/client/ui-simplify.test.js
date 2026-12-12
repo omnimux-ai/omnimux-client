@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { buildSync } from 'esbuild'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
+import { buildAnalyticsDashboard } from '../analytics/aggregator.js'
 import { en, zh } from './locales.js'
 import { STYLES } from './styles.js'
 
@@ -938,6 +939,110 @@ describe('social analytics dashboard lifecycle', () => {
     assert.equal(pending[3].url, pending[0].url)
     await act(async () => pending[3].resolve(Response.json({ dashboard: { emptyState: { code: 'no_data' } } })))
     assert.ok(host.textContent.includes(zh.anaEmptyNoDataTitle))
+  })
+
+  async function verifyPendingFilter(t, field, value, expectedParam) {
+    const accounts = [{ id: 'yt', platform: 'youtube' }, { id: 'tt', platform: 'tiktok' }]
+    const snapshots = [{ accountId: 'yt', platform: 'youtube', date: '2026-12-01', followerCount: 31 }]
+    const dashboard = buildAnalyticsDashboard({ accounts, snapshots, now: () => Date.UTC(2026, 11, 2) })
+    const next = Promise.withResolvers()
+    t.mock.method(globalThis, 'fetch', async (url) =>
+      url.includes(expectedParam) ? next.promise : Response.json({ dashboard }))
+    const host = mountDashboard(t, { accounts })
+    await flushUi()
+    const exportButton = () => [...host.querySelectorAll('button')].find((btn) => btn.textContent.trim() === zh.anaExportCsv)
+    assert.ok(exportButton())
+    await act(async () => host.querySelector(`[aria-label="${field}"]`).click())
+    const option = [...host.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent.trim() === value)
+    await act(async () => option.click())
+    assert.equal(Boolean(exportButton()), false)
+    await act(async () => next.resolve(Response.json({ message: 'unavailable' }, { status: 503 })))
+    assert.ok(host.querySelector('[role="alert"]'))
+    assert.equal(Boolean(exportButton()), false)
+  }
+
+  it('withholds a previous one-day dashboard while a platform change is pending or failed', (t) =>
+    verifyPendingFilter(t, zh.anaColPlatform, 'TikTok', 'platform=tiktok'))
+  it('withholds a previous one-day dashboard while a date change is pending or failed', (t) =>
+    verifyPendingFilter(t, zh.anaRange30d, zh.anaRange7d, 'timeRange=7d'))
+
+  async function checkFilteredSnapshot(t, followerCount, otherAccount) {
+    const accounts = [{ id: 'one', platform: 'youtube', status: 'active' }]
+    const snapshots = [{ accountId: 'one', platform: 'youtube', date: '2026-12-01', followerCount }]
+    if (otherAccount) {
+      accounts[0].followerCount = otherAccount.cached
+      accounts.push({ id: 'two', platform: 'youtube', status: otherAccount.status, followerCount: 42 })
+      snapshots.push({ accountId: 'two', platform: 'youtube', date: otherAccount.date, followerCount: 42 })
+    }
+    t.mock.method(globalThis, 'fetch', async (url) => {
+      const query = Object.fromEntries(new URL(url, window.location.href).searchParams)
+      const dashboard = buildAnalyticsDashboard({ accounts, snapshots, query, now: () => Date.UTC(2026, 11, 2) })
+      return Response.json({ dashboard })
+    })
+    // The account list may predate an archive performed through the Agent tool.
+    const visible = otherAccount?.stale ? accounts.map((acc) => ({ ...acc, status: 'active' })) : accounts
+    const host = mountDashboard(t, { accounts: visible })
+    await flushUi()
+    const button = (label) => [...host.querySelectorAll('button')].find((btn) => btn.textContent.trim() === label)
+    if (followerCount !== null) {
+      assert.ok(button(zh.anaExportCsv))
+      assert.equal(host.querySelector('tbody tr').cells[2].textContent, String(followerCount))
+    }
+    await act(async () => host.querySelector(`[aria-label="${zh.anaColPlatform}"]`).click())
+    await act(async () => button('YouTube').click())
+    if (followerCount === null) {
+      assert.ok(host.textContent.includes(zh.filteredEmptyTitle))
+      assert.equal(Boolean(button(zh.anaExportCsv)), false)
+    } else {
+      t.mock.timers.enable({ apis: ['setTimeout'] })
+      await act(async () => setInputVal(host.querySelector('input'), 'missing work'))
+      await act(async () => t.mock.timers.tick(300))
+      assert.ok(host.textContent.includes(zh.filteredEmptyTitle))
+      assert.equal(button(zh.anaExportCsv), undefined)
+    }
+  }
+
+  it('filters one day of snapshots with 31 followers and no works', (t) => checkFilteredSnapshot(t, 31))
+  it('filters one day of snapshots with 0 followers and no works', (t) => checkFilteredSnapshot(t, 0))
+  it('filters one day of snapshots with null followers and no works', (t) => checkFilteredSnapshot(t, null))
+  it('filters one day of snapshots without substituting cached counts', (t) =>
+    checkFilteredSnapshot(t, null, { status: 'active', date: '2026-09-01' }))
+  it('filters one day of snapshots without exposing an empty row for archived data', (t) =>
+    checkFilteredSnapshot(t, null, { status: 'archived', date: '2026-12-01' }))
+
+  it('filters one day of snapshots when archived samples and active cached counts coexist', (t) =>
+    checkFilteredSnapshot(t, null, { status: 'archived', date: '2026-12-01', cached: 31 }))
+
+  it('filters one day of snapshots after another client archives the account that supplied the sample', (t) =>
+    checkFilteredSnapshot(t, null, { status: 'archived', date: '2026-12-01', cached: 31, stale: true }))
+
+  it('refreshes the currently selected platform when an earlier sync completes', async (t) => {
+    const sync = Promise.withResolvers()
+    const reads = []
+    const syncTargets = []
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+      if (url.endsWith('/analytics/sync')) {
+        const body = JSON.parse(init.body)
+        syncTargets.push([init.method, body.platform, body.accountId, body.autoClose])
+        return sync.promise
+      }
+      const platform = new URL(url, window.location.href).searchParams.get('platform') || 'all'
+      reads.push(platform)
+      const topPosts = [{ id: '1', title: platform + ' result ' + reads.length, views: 8 }]
+      return Response.json({ dashboard: { topPosts } })
+    })
+    const host = mountDashboard(t, { accounts: [{ id: 'one', platform: 'youtube', status: 'active' }] })
+    await flushUi()
+    const button = (text) => [...host.querySelectorAll('button')].find((btn) => btn.textContent.trim() === text)
+    await act(async () => button(zh.anaSyncNow).click())
+    await act(async () => host.querySelector(`[aria-label="${zh.anaColPlatform}"]`).click())
+    await act(async () => button('YouTube').click())
+    const title = () => host.querySelector('.omnimux-social-analytics-title-cell').textContent
+    assert.equal(title(), 'youtube result 2')
+    await act(async () => sync.resolve(Response.json({ syncedCount: 1, failedCount: 0 })))
+    assert.equal(title(), 'youtube result 3')
+    assert.deepEqual(syncTargets, [['POST', 'all', undefined, 'pool']])
+    assert.deepEqual(reads, ['all', 'youtube', 'youtube'])
   })
 
   it('offers account setup for no accounts and lets sync recover from failure without exporting empty data', async (t) => {
