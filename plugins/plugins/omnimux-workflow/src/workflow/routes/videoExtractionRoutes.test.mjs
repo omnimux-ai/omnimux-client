@@ -237,6 +237,28 @@ test('videoExtraction: named denials block public fallback and downloads', async
   }
 });
 
+test('videoExtraction: opaque responses, unclassified errors and cancellation never enable public fallback', async (t) => {
+  const requests = [];
+  let result;
+  const h = harness(t, {
+    fetchSocial: async () => {
+      if (result instanceof Error) throw result;
+      return result;
+    },
+    fetcher: async (source) => { requests.push(String(source)); return new Response(null, { status: 404 }); },
+  });
+  const url = 'https://www.tiktok.com/@creator/video/71234567890';
+  for (result of [
+    undefined, null, {}, { data: null }, { data: {} }, { data: 'forbidden' },
+    { data: { text: 'Forbidden' } }, { data: { title: 'No media' } },
+    new Error('Forbidden'), new TypeError('fetch failed'), new DOMException('Cancelled', 'AbortError'),
+  ]) {
+    const response = await h.request({ url });
+    assert.deepEqual(requests, []);
+    assert.equal(response.status, result instanceof Error ? 502 : 422);
+  }
+});
+
 test('videoExtraction: a rejected social payload blocks both fallback and stale media', async (t) => {
   const requests = [];
   let data;

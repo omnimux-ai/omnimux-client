@@ -117,7 +117,9 @@ test('carouselExtraction: TikTok /photo/ 走 tikwm 兜底提取 6 张轮播图�
   const bgmUrl = 'https://v16-ies-music.tiktokcdn-us.com/bgm.mp4?mime_type=audio_mp4';
   const h = createCarouselHarness(t, {
     fetchSocial: async () => {
-      throw new Error('upstream unavailable');
+      throw new TypeError('fetch failed', {
+        cause: Object.assign(new Error('connection reset'), { code: 'ECONNRESET' }),
+      });
     },
     fetcher: async (url) => {
       const href = String(url);

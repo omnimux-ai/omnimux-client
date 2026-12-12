@@ -794,6 +794,12 @@ function extractVideoMetaFromLayers(layers: Array<Record<string, unknown>>): {
   return { videoUrl, title, coverUrl, duration };
 }
 
+// Node fetch 的网络故障由 TypeError.cause 携带。普通异常（包括取消）不能授权转发。
+const RETRYABLE_TRANSPORT_CODES = new Set([
+  'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH',
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_SOCKET',
+]);
+
 function noMediaFound() {
   return new VideoExtractionError(
     'no-video-found',
@@ -829,6 +835,7 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
     const isTikTokPhotoUrl = isTikTokHostname(parsedTarget.hostname) && /\/photo\/\d+/i.test(parsedTarget.pathname);
 
     let extractedVideoUrl = directVideo ? targetUrl : '';
+    let useTikTokFallback = false;
     let extractedImageUrls: string[] = [];
     let extractedAudioUrl = '';
     let audioTitle: string | undefined;
@@ -868,8 +875,11 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
             || parsedTarget.pathname.startsWith('/t/'));
         if (invalidLink && !shortLink) throw noMediaFound();
         const channelUnavailable = code === 'CHANNEL_UNAVAILABLE' && retryable === true;
-        const transportFailure = error instanceof Error && code === undefined && status === undefined;
-        if (!isTikTokHostname(parsedTarget.hostname) || !(shortLink || channelUnavailable || transportFailure)) {
+        const causeCode = error instanceof TypeError ? asObject(error.cause).code : undefined;
+        const transportFailure = code === undefined && status === undefined
+          && typeof causeCode === 'string' && RETRYABLE_TRANSPORT_CODES.has(causeCode);
+        useTikTokFallback = isTikTokHostname(parsedTarget.hostname) && (shortLink || channelUnavailable || transportFailure);
+        if (!useTikTokFallback) {
           if (!channelUnavailable && (status === 401 || status === 402 || status === 403)) {
             throw new VideoExtractionError('extract-failed', '社媒服务拒绝了请求，请检查账号权限或额度', status);
           }
@@ -916,8 +926,8 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
       }
     }
 
-    // 3. 弹性备用降级：仅针对真实 TikTok 域名的公开解析网关兜底
-    if (!extractedVideoUrl && extractedImageUrls.length === 0 && isTikTokHostname(parsedTarget.hostname)) {
+    // 3. 仅在上面的明确失败分支启用备用解析。空响应或纯文本也可能表示拒绝。
+    if (useTikTokFallback) {
       try {
         const { response: fallbackResp } = await fetchWithSafeRedirects(
           `https://www.tikwm.com/api/?url=${encodeURIComponent(targetUrl)}`,
