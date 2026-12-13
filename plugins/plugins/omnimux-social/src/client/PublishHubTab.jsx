@@ -15,7 +15,7 @@ import {
 } from 'dsh-ui-kit'
 import { api } from './api.js'
 import { CoverCropModal } from './CoverCropModal.jsx'
-import { resolvePlatformInfo, SOCIAL_PLATFORMS } from './platforms.js'
+import { buildPlatformSelectOptions, resolvePlatformInfo } from './platforms.js'
 import { PublishAssetLibraryModal } from './PublishAssetLibraryModal.jsx'
 import { stagePickedLibraryItems } from './publish-asset-library.js'
 import { filterMediaForMode, getPlatformPublishCapability, isMediaCompatibleWithMode, resolvePlatformCapabilitiesForMode } from './publish-capabilities.js'
@@ -757,10 +757,7 @@ export function PublishHubTab({
     })
   }, [publishRecords, platformFilter, statusFilter, search])
 
-  const platformOptions = [
-    { value: 'all', label: t('filterAll') },
-    ...SOCIAL_PLATFORMS.map((p) => ({ value: p.id, label: p.label })),
-  ]
+  const platformOptions = useMemo(() => buildPlatformSelectOptions(t('filterAll')), [t])
   const statusOptions = [
     { value: 'all', label: t('filterAll') },
     { value: 'draft', label: t('pubStageDraft') },

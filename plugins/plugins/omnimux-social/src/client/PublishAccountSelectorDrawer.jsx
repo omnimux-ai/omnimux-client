@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Drawer, EmptyState, IconCheckOutline16, SearchField } from 'dsh-ui-kit'
-import { PlatformGlyph, resolvePlatformInfo, SOCIAL_PLATFORMS } from './platforms.js'
+import { PlatformGlyph, resolvePlatformBadgeGlyphSize, resolvePlatformBadgeStyle, SOCIAL_PLATFORMS } from './platforms.js'
 import { PublishAccountPicker, resolveAccountDisplayName } from './PublishAccountPicker.jsx'
 
 function AllPlatformsGlyph({ size = 13 }) {
@@ -204,11 +204,10 @@ export function PublishAccountSelectorDrawer({
               />
             ) : (
               visiblePlatforms.map((plat) => {
-                const info = resolvePlatformInfo(plat.id)
                 const count = platformCounts.get(plat.id) || 0
                 const activePlat = activePlatform === plat.id
-                const hasBrandHex = typeof info.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(info.color)
-                const iconStyle = hasBrandHex ? { '--stage-social-plat-bg': info.color } : undefined
+                const { badgeId, surface, spec, style: iconStyle } = resolvePlatformBadgeStyle(plat.id)
+                const glyphSize = resolvePlatformBadgeGlyphSize(spec, 24, 'circle')
                 return (
                   <Button
                     key={plat.id}
@@ -223,11 +222,12 @@ export function PublishAccountSelectorDrawer({
                     <span className="omnimux-social-acc-drawer-plat-main">
                       <span
                         className="omnimux-social-acc-drawer-plat-icon"
-                        data-platform-badge={hasBrandHex ? plat.id : 'unknown'}
+                        data-platform-badge={badgeId}
+                        data-platform-surface={surface}
                         style={iconStyle}
                         aria-hidden="true"
                       >
-                        <PlatformGlyph platform={plat.id} size={13} />
+                        <PlatformGlyph platform={badgeId} size={glyphSize} variant="badge" />
                       </span>
                       <span className="omnimux-social-acc-drawer-plat-label">{plat.label}</span>
                     </span>

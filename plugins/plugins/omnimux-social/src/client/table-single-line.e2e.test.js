@@ -381,7 +381,9 @@ test('omnimux-social 表格单行字段真机渲染：超长中英文标题、�
         const accRows = [...accountTable.querySelectorAll('tbody tr')].map((tr) => {
           const nameButton = tr.cells[0].querySelector('button')
           const buttonSpans = nameButton
-            ? [...nameButton.querySelectorAll('span')].filter((el) => getComputedStyle(el).display !== 'contents')
+            ? [...nameButton.querySelectorAll('span')].filter(
+              (el) => el.getAttribute('aria-hidden') !== 'true' && getComputedStyle(el).display !== 'contents',
+            )
             : []
           const primarySpan = buttonSpans[0] || tr.cells[0]
           const handleSpan = buttonSpans[1] || null
