@@ -1287,7 +1287,7 @@ export function PublishHubTab({
       <div className="omnimux-social-pub-subbar">
         <Tabs
           variant="pill"
-          size="sm"
+          size="default"
           aria-label={t('tabPublish')}
           items={[
             { id: 'compose', label: t('pubSubTabCompose') },
