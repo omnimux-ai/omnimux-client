@@ -9,7 +9,7 @@ function noticeJob(message) {
 
 // Use the same ownership and completion rules for the live event stream and
 // for a replay of the member's own journal. Do not read/consume job output.
-export function createRoomJobTracker(owner, key) {
+export function createRoomJobTracker(owner, key, { jobTimeoutMs, jobNoticeMs }) {
   const jobs = new Map()
   const calls = new Set()
   const replies = []
@@ -17,12 +17,23 @@ export function createRoomJobTracker(owner, key) {
   let original = false
   let following = false
   let unrelated = false
-  let waiting = false
+  let deadline
+  let noticeDeadline
+  const stopped = { status: 'stopped', stoppedByJob: true }
+  const expires = () => Math.min(deadline, noticeDeadline ?? Infinity)
   let terminal
   let chunks = []
 
   function observe(event) {
-    if (terminal || !event?.type && !event?.kind) return
+    if (terminal || !event) return
+    // DSH records event.time as Unix milliseconds. Replaying an old session
+    // must not renew a wait or reject an on-time answer saved before restart.
+    const at = Number.isFinite(event.time) ? event.time : Date.now()
+    const waiting = deadline !== undefined
+    if (waiting && at >= expires()) {
+      terminal = stopped
+      return
+    }
     const { data } = event
     const type = event.type ?? event.kind
     if (following) tools.observe(event)
@@ -41,9 +52,10 @@ export function createRoomJobTracker(owner, key) {
         jobs.delete(id)
         if (waiting && !following) {
           following = true
+          noticeDeadline = undefined
           tools = createTurnToolTracker()
         }
-      } else if (waiting && src?.kind !== 'runtime-context') {
+      } else if (src?.kind === 'tool-jobs' || (waiting && src?.kind !== 'runtime-context')) {
         unrelated = true
       }
     } else if (type === 'tool/call' && (original || following) && data?.callId) {
@@ -53,6 +65,7 @@ export function createRoomJobTracker(owner, key) {
       jobs.set(data.jobId, {})
     } else if (type === 'job/settled' && data?.owner === owner && jobs.has(data.jobId)) {
       jobs.get(data.jobId).settled = true
+      if (waiting && !following && [...jobs.values()].every(job => job.settled)) noticeDeadline ??= at + jobNoticeMs
     } else if (type === 'agent/inbox/spliced' && jobs.size) {
       for (const msg of data?.inserted ?? []) {
         const job = jobs.get(noticeJob(msg))
@@ -69,26 +82,30 @@ export function createRoomJobTracker(owner, key) {
         if (job.settled && !job.queued && !job.pending) jobs.delete(id)
         else job.pending = true
       }
-      if (following) {
-        if (!ok || unrelated || tools.interrupted().length) terminal = { status: 'stopped', stoppedByJob: true }
+      if (unrelated && (following || ok)) {
+        // A late notice may also be injected into a *new* invitation's
+        // first turn. Neither its text nor tools are safe to attribute.
+        terminal = stopped
+      } else if (following) {
+        const text = chunks.join('').trim() || (typeof event.text === 'string' ? event.text.trim() : '')
+        if (!ok || tools.interrupted().length || (!jobs.size && !text)) terminal = stopped
         else {
-          const text = chunks.join('').trim() || (typeof event.text === 'string' ? event.text.trim() : '')
           if (text) replies.push(text)
-          if (!jobs.size) terminal = text ? { status: 'done', text: replies.join('\n\n') } : { status: 'stopped', stoppedByJob: true }
+          if (!jobs.size) terminal = { status: 'done', text: replies.join('\n\n') }
         }
       } else if (!ok || !jobs.size) {
         // The normal turn listener owns the original response.
         terminal = { normal: true }
-      } else waiting = true
+      } else deadline = at + jobTimeoutMs
+      if (!terminal && [...jobs.values()].every(job => job.settled)) noticeDeadline = at + jobNoticeMs
       original = following = false
     }
   }
 
   function result() {
-    if (!waiting) return
-    if (terminal) return terminal
-    if (following) return { status: 'running', phase: 'answer' }
-    return { status: 'running', phase: [...jobs.values()].every(job => job.settled) ? 'notice' : 'job' }
+    if (terminal) return terminal.normal ? undefined : terminal
+    if (deadline === undefined) return
+    return { status: 'running', deadline: expires(), following }
   }
 
   return { observe, result, jobIds: () => [...jobs.keys()] }

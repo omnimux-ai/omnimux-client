@@ -269,9 +269,9 @@ export function createGroupsService(ctx, {
     }
   }
 
-  function readTurn(key, sessionId, deliveryKey, isCurrent, trackJobs) {
+  function readTurn(key, sessionId, deliveryKey, isCurrent, jobLimits) {
     return awaitRecovery(key, signal => roomTurnEvidence(ctx, sessionId, deliveryKey,
-      () => !signal.aborted && isCurrent(), signal, trackJobs), true)
+      () => !signal.aborted && isCurrent(), signal, jobLimits), true)
   }
 
   async function withStoppingMembers(roomId, botIds, stop, { all = false } = {}) {
@@ -934,7 +934,7 @@ export function createGroupsService(ctx, {
           waiter.jobs.observe(event)
           const result = waiter.jobs.result()
           if (result) {
-            if (result.status === 'running') return waiter.waitForJob(result.phase)
+            if (result.status === 'running') return waiter.waitForJob(result.deadline)
             return await waiter.settle(result)
           }
         }
@@ -1113,8 +1113,9 @@ export function createGroupsService(ctx, {
     const postKey = providedWorkId && coordDb()?.getWork(providedWorkId)?.meta?.postKey
     const opening = postKey && ledger?.findByPostKey(groupBook(roomId), postKey)
     const report = opening?.reportId && roomReports()?.getReportById(opening.reportId)
-    const trackJobs = report?.status === 'tracking' && report.roomId === roomId &&
+    const forReport = report?.status === 'tracking' && report.roomId === roomId &&
       opening.route?.to?.includes(botId) && (!report.ids || report.ids.includes(botId))
+    const jobLimits = forReport ? { jobNoticeMs, jobTimeoutMs } : undefined
     const abortController = new AbortController()
     let activeMemberSessionId = recovery?.sessionId
     if (!activeMemberSessionId) {
@@ -1182,6 +1183,7 @@ export function createGroupsService(ctx, {
     progress.sessionId = activeMemberSessionId
     const turnState = {
       roomId,
+      reportId: opening?.reportId,
       botId,
       sessionId: activeMemberSessionId,
       workId,
@@ -1254,29 +1256,22 @@ export function createGroupsService(ctx, {
     // Bound both a silent producer and the gap between job/settled and
     // delivery of its notice. A slow answer is subject only to the total cap.
     let jobTimer
-    let noticeTimer
-    const clearJobTimers = () => {
-      clearTimeout(jobTimer)
-      clearTimeout(noticeTimer)
-    }
-    const waitForJob = phase => {
+    let jobDeadline
+    const clearJobTimer = () => clearTimeout(jobTimer)
+    if (jobLimits) abortController.signal.addEventListener('abort', clearJobTimer, { once: true })
+    const waitForJob = deadline => {
+      if (jobDeadline === deadline) return
+      clearJobTimer()
+      jobDeadline = deadline
       const expire = () => {
         if (!disposed && !turnState.settled && sessionWaiters.get(activeMemberSessionId)?.key === deliveryKey) {
-          void finalizeTurn({ status: 'stopped', stoppedByJob: true, error: 'Background job reply timed out' })
+          return finalizeTurn({ status: 'stopped', stoppedByJob: true, error: 'Background job reply timed out' })
         }
       }
-      if (!jobTimer) {
-        jobTimer = setTimeout(expire, jobTimeoutMs)
-        jobTimer.unref?.()
-        abortController.signal.addEventListener('abort', clearJobTimers, { once: true })
-      }
-      if (phase === 'notice' && !noticeTimer) {
-        noticeTimer = setTimeout(expire, jobNoticeMs)
-        noticeTimer.unref?.()
-      } else if (phase !== 'notice' && noticeTimer) {
-        clearTimeout(noticeTimer)
-        noticeTimer = undefined
-      }
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) return expire()
+      jobTimer = setTimeout(expire, remaining)
+      jobTimer.unref?.()
     }
 
     const replyKey = () => digest(['room-reply', workId, deliveryKey])
@@ -1286,7 +1281,7 @@ export function createGroupsService(ctx, {
       const existing = ledger?.findByPostKey(groupBook(roomId), postKey)
       if (existing && existing.seq > (target.seq ?? 0)) await reconcileLedger(target)
       return existing ?? appendRoomRow(target, {
-        ...entry, postKey, ...(trackJobs ? { replyForReportId: report.id } : {}),
+        ...entry, postKey, ...(forReport ? { replyForReportId: report.id } : {}),
       })
     })
 
@@ -1300,7 +1295,7 @@ export function createGroupsService(ctx, {
         await retryTextOnlyFallback()
         return
       }
-      clearJobTimers()
+      clearJobTimer()
       turnState.settled = true
       if (activeSpeakers.get(activeKey) === turnState) activeSpeakers.delete(activeKey)
       if (sessionWaiters.get(activeMemberSessionId)?.key === deliveryKey) sessionWaiters.delete(activeMemberSessionId)
@@ -1452,7 +1447,7 @@ export function createGroupsService(ctx, {
       if (refreshed) {
         const worked = status === 'done' && !parsed.passed && Boolean(parsed.text)
         roomReports()?.recordRoundOnReports?.(refreshed, {
-          replyForReportId: trackJobs ? report.id : undefined,
+          replyForReportId: forReport ? report.id : undefined,
           worked,
           slots: [{ id: bot.id, worked }],
           passed: status === 'done' && parsed.passed ? [bot.name] : [],
@@ -1486,7 +1481,7 @@ export function createGroupsService(ctx, {
     }
 
     const holdTurn = () => {
-      clearJobTimers()
+      clearJobTimer()
       turnState.settled = true
       if (activeSpeakers.get(activeKey) === turnState) activeSpeakers.delete(activeKey)
       if (sessionWaiters.get(activeMemberSessionId)?.workId === workId) sessionWaiters.delete(activeMemberSessionId)
@@ -1551,7 +1546,7 @@ export function createGroupsService(ctx, {
         workId,
         callId,
         key: deliveryKey,
-        jobs: trackJobs ? createRoomJobTracker(targetSessionId, deliveryKey) : undefined,
+        jobs: jobLimits ? createRoomJobTracker(targetSessionId, deliveryKey, jobLimits) : undefined,
         waitForJob,
         bound: false,
         chunks: [],
@@ -1619,11 +1614,11 @@ export function createGroupsService(ctx, {
       const recheck = async () => {
         const isCurrentTurn = () => isCurrent() && !turnState.settled
         if (!isCurrentTurn()) return
-        const proof = await readTurn(activeKey, activeMemberSessionId, deliveryKey, isCurrentTurn, trackJobs).catch(() => undefined)
+        const proof = await readTurn(activeKey, activeMemberSessionId, deliveryKey, isCurrentTurn, jobLimits).catch(() => undefined)
         if (!isCurrentTurn()) return
         if (!proof) return holdTurn()
         if (proof.status === 'queued') return wake()
-        if (proof.phase) return waitForJob(proof.phase)
+        if (proof.deadline !== undefined) return waitForJob(proof.deadline)
         if (!TERMINAL_STATUSES.has(proof.status)) return
         // A previously issued wake can still be running during adoption.
         // Confirm its writer at the final read, including later turn events.
@@ -2176,13 +2171,13 @@ export function createGroupsService(ctx, {
     if (intent !== 'notice') {
       const latestRoom = findRoom(getState(), room.id)
       if (!latestRoom) throw new BotError('stale', 'Group was deleted during delivery.')
-      roomReports()?.enterLate?.(room.id)
+      roomReports()?.enterLate?.(row.reportId ?? room.id)
       void wakeInvitedSpeakers({
         room: latestRoom, inviteRoute: route, postKey,
         triggerText: cleanText, senderLabel: authorName, ordered: Boolean(route?.ordered),
         files: cleanFiles, contentParts: cleanParts, extraContextTexts: cleanExtras,
       }).catch(err => warn('Group delivery failed', err)).finally(() => {
-        roomReports()?.leaveLate?.(room.id)
+        roomReports()?.leaveLate?.(row.reportId ?? room.id)
         void roomReports()?.settleRoomReports?.(room.id)?.catch(err => warn('Group report failed', err))
       })
     } else {
@@ -2718,11 +2713,14 @@ export function createGroupsService(ctx, {
     }
   }
 
-  function hasActiveRoomTurns(roomId) {
-    return listActiveRoomSpeakers(roomId).length > 0
+  function hasActiveRoomTurns(roomId, reportId) {
+    for (const turn of activeSpeakers.values()) {
+      if (turn.roomId === roomId && (!reportId || !turn.reportId || turn.reportId === reportId)) return true
+    }
+    return false
   }
 
-  function hasActiveRoomCalls(roomId, { memberIds, ignoreTaskId, ignoreBotId } = {}) {
+  function hasActiveRoomCalls(roomId, { memberIds, ignoreTaskId, ignoreBotId, reportId } = {}) {
     if (!hasCoordDb()) return false
     const works = coordDb().listWorks({ kind: 'room_work', roomId, activeOnly: true })
     const ignoredBotIdle = ignoreTaskId !== undefined && ignoreBotId !== undefined && !isSpeakingInRoom(ignoreBotId, roomId)
@@ -2731,6 +2729,10 @@ export function createGroupsService(ctx, {
       if (w.status === 'paused' || w.status === 'needs_verification' || w.status === 'stopping') return false
       if (Array.isArray(memberIds) && !memberIds.includes(w.botId)) return false
       if (ignoredBotIdle && w.botId === ignoreBotId) return false
+      if (reportId && w.meta?.postKey) {
+        const opening = ledger.findByPostKey(groupBook(roomId), w.meta.postKey)
+        if (opening?.reportId && opening.reportId !== reportId) return false
+      }
       return true
     })
   }

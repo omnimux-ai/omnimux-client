@@ -3823,6 +3823,8 @@ test('group job never mixes overlapping report requests to the same member', asy
   const second = () => db.getWork(other.reportBack.workId)
   for (const event of [settled('one'), ...answer('one', 'first build')]) emit(event)
   await waitForGroup(() => h.promptsDelivered.filter(p => p.sessionId === session.header.id).length === 2)
+  await waitForGroup(() => report().status === 'done')
+  assert.notEqual(second().status, 'done')
   const next = h.promptsDelivered.findLast(p => p.sessionId === session.header.id)
   for (const event of completedEvidence(next, 'different build')) emit(event)
   await waitForGroup(() => report().status === 'done' && second().status === 'done')
@@ -3873,4 +3875,72 @@ test('group job rejects mixed inputs, cancelled follow-ups and missing tool resu
     assert.match(JSON.stringify(notices()), /stopped/i)
     assert.doesNotMatch(JSON.stringify(notices()), /unverified text|initial update/)
   }
+})
+
+test('group job rejects a stale native notice injected into the next invitation before a tool call', async t => {
+  for (const restart of [false, true]) {
+    const { h, session, runtime, post, launch, emit, settled, answer, notices } = await groupJob(t)
+    const old = launch('stale')
+    for (const event of old) emit(event)
+    const { workId, start, input, progress, end } = await post()
+    const staleNotice = answer('stale', 'old')[1]
+    const mixed = [settled('stale'), staleNotice, ...launch('new'), progress, end,
+      settled('new'), ...answer('new', 'old answer in a new turn')]
+    let active = runtime
+    if (restart) {
+      for (const event of [...old, start, input, ...mixed]) session.events.push(event)
+      await runtime.close()
+      active = await createBotRuntime(h.ctx)
+      t.after(() => active.close())
+    } else {
+      for (const event of mixed) emit(event)
+    }
+    await waitForGroup(() => notices().length === 1)
+    assert.equal(active.scheduler.coordDb.getWork(workId).status, 'stopped')
+    assert.match(JSON.stringify(notices()), /stopped/i)
+    assert.doesNotMatch(JSON.stringify(notices()), /old answer|initial update/)
+  }
+})
+
+test('group job reload preserves the original overall and notification deadlines', async t => {
+  for (const awaitingNotice of [false, true]) {
+    const { h, session, runtime, post, launch, settled, notices } = await groupJob(t)
+    const { workId, start, input, progress, end } = await post()
+    const time = Date.now() - (awaitingNotice ? 20_000 : 610_000)
+    for (const event of [start, input, ...launch('one'), progress, end]) session.events.push({ ...event, time })
+    if (awaitingNotice) session.events.push({ ...settled('one'), time })
+    await runtime.close()
+    const prior = h.ctx.get
+    h.ctx.get = key => key === 'jobs' ? {
+      list: () => [{ id: 'one', owner: session.header.id, status: awaitingNotice ? 'completed' : 'running' }],
+    } : prior(key)
+    const next = await createBotRuntime(h.ctx)
+    t.after(() => next.close())
+    await waitForGroup(() => notices().length === 1)
+    assert.equal(next.scheduler.coordDb.getWork(workId).status, 'stopped')
+    assert.match(JSON.stringify(notices()), /stopped/i)
+    assert.doesNotMatch(JSON.stringify(notices()), /initial update/)
+  }
+})
+
+test('group job delivers a ready report while another invited member still has a running job', async t => {
+  const { h, room, peer, launch, emit, settled, post, answer, db, runtime } = await groupJob(t)
+  const { report, progress, end } = await post()
+  for (const event of [...launch('one'), progress, end]) emit(event)
+  const other = JSON.parse(await h.tools.get('omnimux_bot_group_post').def.execute({
+    group: room.name, text: '@Lead check a different build', intent: 'request', report_back: true,
+  }, { agent: h.agents.get(peer.sessionId), callId: 'peer-asks-lead' }))
+  await waitForGroup(() => h.promptsDelivered.length === 2)
+  const second = h.promptsDelivered[1]
+  const session = h.agents.get(second.sessionId).session
+  const publish = event => h.emit('session/event', session, event)
+  for (const event of [...launch('two', { owner: second.sessionId }), progress, end]) publish(event)
+  for (const event of [settled('one'), ...answer('one', 'ready answer')]) emit(event)
+  await waitForGroup(() => report().status === 'done')
+  assert.match(report().resultSummary, /ready answer/)
+  assert.equal(db.getWork(second.source.coordWorkId).status, 'running')
+  assert.notEqual(db.getWork(other.reportBack.workId).status, 'done')
+  await runtime.groups.stopRoomMember(room.id, second.source.botId)
+  await waitForGroup(() => db.getWork(other.reportBack.workId).status === 'done')
+  assert.doesNotMatch(db.getWork(other.reportBack.workId).resultSummary, /ready answer/)
 })

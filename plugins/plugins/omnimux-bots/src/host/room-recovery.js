@@ -10,7 +10,7 @@ export function isExplicitRoomStop(cause) {
 
 // A cold observation can include synthetic end events. Only the persisted
 // prefix of the original session can prove consumption or completion.
-export async function roomTurnEvidence(ctx, sessionId, idempotencyKey, isCurrent, signal, trackJobs) {
+export async function roomTurnEvidence(ctx, sessionId, idempotencyKey, isCurrent, signal, jobLimits) {
   if (!sessionId || !idempotencyKey || !isCurrent()) return
   const agent = ctx.agents?.get?.(sessionId)
   let observed
@@ -34,8 +34,8 @@ export async function roomTurnEvidence(ctx, sessionId, idempotencyKey, isCurrent
     if (result.interruptedTools?.length || result.claimReturned) return
     const liveHeader = session || observed.source === 'live' ? source.header : undefined
     if (result.status === 'completed' && result.consumed && ['completed', 'max-tokens'].includes(result.turnEndKind)) {
-      if (trackJobs) {
-        const jobs = createRoomJobTracker(sessionId, idempotencyKey)
+      if (jobLimits) {
+        const jobs = createRoomJobTracker(sessionId, idempotencyKey, jobLimits)
         for (const event of own) jobs.observe(event)
         const reply = jobs.result()
         if (reply) {
@@ -43,7 +43,7 @@ export async function roomTurnEvidence(ctx, sessionId, idempotencyKey, isCurrent
           // the owner, but after a cold start never relaunch the original.
           if (reply.status === 'running') {
             const current = agent && ctx.get?.('jobs')?.list?.(sessionId)
-            const attached = reply.phase === 'answer' ? agent?.status === 'running'
+            const attached = reply.following ? agent?.status === 'running'
               : jobs.jobIds().every(id => current?.some(job => job.owner === sessionId && job.id === id))
             if (!attached) return { status: 'stopped', stoppedByJob: true, liveHeader, error: 'Background job reply interrupted' }
           }
@@ -74,7 +74,7 @@ export async function roomTurnEvidence(ctx, sessionId, idempotencyKey, isCurrent
       observed = undefined
       const resolved = await resolveSessionAgent(ctx, sessionId, isCurrent)
       if (!resolved?.agent || ctx.agents?.get?.(sessionId) !== resolved.agent) return
-      return roomTurnEvidence(ctx, sessionId, idempotencyKey, isCurrent, signal, trackJobs)
+      return roomTurnEvidence(ctx, sessionId, idempotencyKey, isCurrent, signal, jobLimits)
     }
     if (result.status === 'queued') return { status: 'queued' }
   } finally {
