@@ -1128,7 +1128,20 @@ export function createGroupsService(ctx, {
 
     let initialMediaMode = mediaParts.length > 0 ? 'all' : 'none'
     if (hasImageMedia) {
-      const supportsImages = await runtimeConfig?.sessionSupportsImages?.(activeMemberSessionId, bot.model).catch?.(() => undefined)
+      // An ordered post also holds the room queue until this preparation
+      // returns. A model catalog lookup may outlive a successful stop.
+      const { signal } = abortController
+      const interrupted = Promise.withResolvers()
+      signal.addEventListener('abort', interrupted.resolve, { once: true })
+      let supportsImages
+      try {
+        supportsImages = await Promise.race([
+          runtimeConfig?.sessionSupportsImages?.(activeMemberSessionId, bot.model).catch?.(() => undefined),
+          interrupted.promise,
+        ])
+      } finally {
+        signal.removeEventListener('abort', interrupted.resolve)
+      }
       if (supportsImages === false) {
         initialMediaMode = nonImageParts.length > 0 ? 'non-image' : 'none'
         turnState.mediaFallbackTried = nonImageParts.length === 0

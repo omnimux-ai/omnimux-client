@@ -915,6 +915,28 @@ export function createBotTasksService(ctx, {
     })
   }
 
+  function pendingNativeStop(task) {
+    return task.status === 'stopped' && stopPendingSessions.has(task.sessionId)
+  }
+
+  async function cancelTaskSession(sessionId) {
+    try {
+      const agent = ctx.agents?.get?.(sessionId)
+        ?? (await ctx.sessionController?.resolveAgent?.(sessionId).catch(() => undefined))?.agent
+      if (typeof agent?.cancel === 'function') {
+        if (agent.status === 'running' || agent.inbox?.nextTurn?.length || agent.inbox?.nextStep?.length) {
+          await agent.cancel({ kind: 'hook', reason: 'omnimux-bots/task-stopped' }, { keepInbox: false })
+        }
+      } else {
+        await cancelNativeSession(ctx, sessionId)
+      }
+    } catch (cause) {
+      stopPendingSessions.add(sessionId)
+      onStateChanged?.()
+      throw new BotError('unavailable', 'The task was marked stopped, but session cancellation failed. Retry stopping this task.', { cause })
+    }
+  }
+
   async function stopTask(botOrId, taskOrId, reason = 'Stopped by request', {
     notifyForeground = false, stateLockHeld = false, cascadeChildren = false, actorId, wholeBot = false,
   } = {}) {
@@ -945,20 +967,25 @@ export function createBotTasksService(ctx, {
           try { jobsSvc.kill(job.id, sessionId, reason) } catch {}
         }
       }
-      const agent = ctx.agents?.get?.(sessionId)
-        ?? (typeof ctx.sessionController?.resolveAgent === 'function'
-          ? (await ctx.sessionController.resolveAgent(sessionId).catch(() => undefined))?.agent
-          : undefined)
+      await cancelTaskSession(sessionId)
+    }
+
+    // The terminal state won the first stop. Only repeat the unconfirmed
+    // native cancellation, never settlement, child cleanup or reporting.
+    if (pendingNativeStop(task)) {
+      const owner = taskBySession(sessionId)
+      if (disposed || isUnavailable() || owner?.bot.id !== bot.id || owner.task.id !== task.id || !pendingNativeStop(owner.task)) {
+        throw new BotError('stale', 'The stopped task no longer owns this session.')
+      }
+      if (settling.has(task.id)) throw new BotError('busy', 'Task cancellation is in progress.')
+      settling.add(task.id)
       try {
-        if (typeof agent?.cancel === 'function') {
-          if (agent.status === 'running' || agent.inbox?.nextTurn?.length || agent.inbox?.nextStep?.length) {
-            await agent.cancel({ kind: 'hook', reason: 'omnimux-bots/task-stopped' }, { keepInbox: false })
-          }
-        } else {
-          await cancelNativeSession(ctx, sessionId)
-        }
-      } catch (cause) {
-        throw new BotError('unavailable', 'The task was marked stopped, but cancellation of its session could not be confirmed.', { cause })
+        await cancelTaskSession(sessionId)
+        stopPendingSessions.delete(sessionId)
+        onStateChanged?.()
+        return { stopped: true, taskId: task.id, sessionId }
+      } finally {
+        settling.delete(task.id)
       }
     }
     const stopped = await settleTask(bot, task, 'stopped', {
@@ -2110,7 +2137,7 @@ export function createBotTasksService(ctx, {
       if (!scope) throw new BotError('stale', 'Only active Bot chats can stop background tasks.')
       const task = findTaskScoped(scope.bot, args?.task, scope.roomId)
       if (!task) throw new BotError('not-found', 'Task not found in this chat. Check omnimux_bot_task_list.')
-      if (!ACTIVE_TASK_STATUSES.has(task.status)) {
+      if (!ACTIVE_TASK_STATUSES.has(task.status) && !pendingNativeStop(task)) {
         return `Task "${task.title}" (${task.id}) is already ${task.status}.`
       }
       const result = await stopTask(scope.bot, task, 'Stopped by the Bot', { notifyForeground: false })

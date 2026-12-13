@@ -2420,6 +2420,38 @@ test('concurrent old references use a recovered marker writer while the state wr
   }
 })
 
+async function checkRetryTaskStop(t, viaTool) {
+  const { state, ctx, runtime } = await makeRuntime(t)
+  const bot = await runtime.run(newBot)
+  const task = await runtime.run(newTask(bot.botId))
+  const agent = ctx.agents.get(task.sessionId)
+  const tool = state.rootTools.get('omnimux_bot_task_stop').definition
+  const attempt = () => viaTool
+    ? tool.execute({ task: task.taskId }, { agent: ctx.agents.get(bot.sessionId), callId: 'task-stop' })
+    : stop(runtime, task)
+  const calls = []
+  agent.status = 'running'
+  agent.cancel = () => {
+    calls.push(task.sessionId)
+    if (calls.length === 1) throw new Error('Temporary cancellation failure')
+  }
+  await assert.rejects(attempt(), { code: 'unavailable' })
+  const terminal = persistedTask(state.saved, bot.botId, task.taskId)
+  assert.equal(terminal.status, 'stopped')
+  const retry = await attempt()
+  assert.deepEqual(calls, [task.sessionId, task.sessionId])
+  if (viaTool) assert.match(retry, /^Stopped task/)
+  else assert.deepEqual(retry, { stopped: true, taskId: task.taskId, sessionId: task.sessionId })
+  const duplicate = await attempt()
+  if (viaTool) assert.match(duplicate, /is already stopped/)
+  else assert.equal(duplicate.stopped, false)
+  assert.equal(calls.length, 2)
+  assert.deepEqual(persistedTask(state.saved, bot.botId, task.taskId), terminal)
+}
+
+test('task stop verifies native retry for the original stopped session through HTTP', t => checkRetryTaskStop(t, false))
+test('task stop verifies native retry for the original stopped session through the tool', t => checkRetryTaskStop(t, true))
+
 async function checkTaskCancellation(t, mode) {
   const { state, ctx, runtime, evict } = await makeRuntime(t)
   const bot = await runtime.run(newBot)

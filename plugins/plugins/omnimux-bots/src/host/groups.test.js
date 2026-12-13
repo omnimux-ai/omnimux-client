@@ -2056,6 +2056,41 @@ test('group stop settles every member and surfaces a real native cancel failure'
   assert.equal(peerCancelled, 1)
 })
 
+test('group stop frees the ordered group while image capability lookup is pending', async t => {
+  const { h, runtime, room, peer, lead, post, db } = await deliveryRoom(t)
+  await runtime.groups.updateGroup(room.id, { reply_mode: 'everyone' })
+  for (const botId of room.members) {
+    await runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(bot => bot.id === botId))
+  }
+  const get = h.ctx.get
+  const release = Promise.withResolvers()
+  let waiting = false
+  h.ctx.get = name => name === 'omnimuxBotLlmBridge' ? {
+    listSelectableModels() { waiting = true; return release.promise },
+  } : get(name)
+  try {
+    const sent = await runtime.groups.postUserMessage({
+      roomId: room.id, text: 'old image', requestId: 'image-query',
+      files: [{ kind: 'image', name: 'image.png', mimeType: 'image/png', size: 32, attachmentId: 'picture' }],
+      contentParts: [{ type: 'image', attachment: { id: 'picture', name: 'image.png', mediaType: 'image/png', size: 32 } }],
+    })
+    assert.equal(sent.row.route.ordered, true)
+    await waitForGroup(() => waiting)
+    assert.equal((await runtime.groups.stopRoomWork(room.id)).stopped, true)
+    const old = db.listWorks({ roomId: room.id, kind: 'room_work', limit: -1 })
+    assert.equal(old.length, 2)
+    assert.ok(old.every(work => work.status === 'stopped'))
+    await post({ text: 'fresh text', requestId: 'text-after-image' })
+    await waitForGroup(() => h.promptsDelivered.length === 2)
+  } finally {
+    h.ctx.get = get
+    release.resolve([])
+  }
+  await waitForGroup(() => !runtime.groups.listActiveRoomSpeakers(room.id).length)
+  assert.deepEqual(h.promptsDelivered.map(msg => msg.source.botId), [peer.botId, lead.botId])
+  for (const msg of h.promptsDelivered) assert.match(msg.content[0].text, /fresh text/)
+})
+
 test('group stop cancels a live member even if its work cannot be marked stopped', async t => {
   const { runtime, room, agent, db, workId } = await coldGroup(t)
   const stopWork = db.stopWork
