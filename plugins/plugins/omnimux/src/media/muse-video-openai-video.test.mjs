@@ -27,15 +27,19 @@ const FIRST_FRAME_PNG = Buffer.from(
   'base64',
 )
 const SORA_SIZE_ENUM = ['720x1280', '1280x720', '1792x1024', '1024x1792']
+const FIRST_FRAME_HOST = 'cdn.example.test'
+const FIRST_FRAME_URL = `https://${FIRST_FRAME_HOST}/first.png`
+let mockPort = 0
 
 /** A fetch implementation that reaches the loopback mock over real HTTP. */
 function nodeFetch(url, init = {}) {
   return new Promise((resolve, reject) => {
     const target = new URL(url)
+    const isMappedFirstFrame = target.hostname === FIRST_FRAME_HOST
     const headers = init.headers ? Object.fromEntries(new Headers(init.headers)) : {}
     const request = httpRequest({
-      hostname: target.hostname,
-      port: target.port,
+      hostname: isMappedFirstFrame ? '127.0.0.1' : target.hostname,
+      port: isMappedFirstFrame ? mockPort : target.port,
       path: `${target.pathname}${target.search}`,
       method: init.method ?? 'GET',
       headers,
@@ -132,6 +136,7 @@ function startMockUpstream() {
         requests,
         servedImage: () => servedImage,
         reset: () => { requests.length = 0; taskSeq = 0; servedImage = null },
+        port: address.port,
         baseUrl: `http://127.0.0.1:${address.port}`,
       })
     })
@@ -145,6 +150,7 @@ describe('muse-video openai_video submit contract', () => {
 
   before(async () => {
     mock = await startMockUpstream()
+    mockPort = mock.port
     baseUrl = mock.baseUrl
     requests = mock.requests
   })
@@ -163,7 +169,7 @@ describe('muse-video openai_video submit contract', () => {
       dest: join(tmpdir(), `muse-video-${Date.now()}.mp4`),
       model: 'muse-video',
       operation: 'first_frame',
-      references: [{ type: 'image', role: 'first_frame', pathOrUrl: `${baseUrl}/first.png` }],
+      references: [{ type: 'image', role: 'first_frame', pathOrUrl: FIRST_FRAME_URL }],
       duration: 10,
       aspectRatio: 'adaptive',
       wait: false,
@@ -217,7 +223,7 @@ describe('muse-video openai_video submit contract', () => {
     assert.deepEqual(post.body, {
       prompt: 'a cat on a wall',
       operation: 'first_frame',
-      image: `${baseUrl}/first.png`,
+      image: FIRST_FRAME_URL,
       duration: 10,
       aspect_ratio: 'adaptive',
       output_format: 'mp4',
@@ -230,7 +236,7 @@ describe('muse-video openai_video submit contract', () => {
     assert.equal(imageGets.length, 1)
     assert.ok(mock.servedImage())
     assert.equal(Buffer.compare(mock.servedImage(), FIRST_FRAME_PNG), 0)
-    assert.equal(post.body.image, `${baseUrl}/first.png`)
+    assert.equal(post.body.image, FIRST_FRAME_URL)
   })
 
   it('submits text_to_video with aspect_ratio and no size', async () => {
@@ -317,7 +323,7 @@ describe('muse-video openai_video submit contract', () => {
       dest: join(tmpdir(), `muse-video-entry-${Date.now()}.mp4`),
       model: 'muse-video',
       operation: 'first_frame',
-      references: [{ type: 'image', role: 'first_frame', pathOrUrl: `${baseUrl}/first.png` }],
+      references: [{ type: 'image', role: 'first_frame', pathOrUrl: FIRST_FRAME_URL }],
       duration: 10,
       aspectRatio: 'adaptive',
       wait: false,
@@ -342,7 +348,7 @@ describe('muse-video openai_video submit contract', () => {
     assert.deepEqual(post.body, {
       prompt: 'a cat on a wall',
       operation: 'first_frame',
-      image: `${baseUrl}/first.png`,
+      image: FIRST_FRAME_URL,
       duration: 10,
       aspect_ratio: 'adaptive',
       output_format: 'mp4',
