@@ -399,5 +399,54 @@ describe('Wave 1 Orchestrator recovery, cancel, scoped clear, preflight block & 
     assert.equal(coldSubmitCalls, 0)
     assert.equal(blockedConfirm.tasks[0].status, 'failed')
     assert.equal(blockedConfirm.tasks[0].reasonCode, 'account_paused')
+
+    // Even when queued behind another job via confirmPublish({ async: true }), pausing the account mid-queue must still block execution
+    await coldFx.accountsStore.update(coldAcc.id, { status: 'active' })
+    let releaseQueueHold
+    const queueHoldStarted = new Promise((resolve) => {
+      coldAdapter.savePlatformDraft = async () => {
+        resolve()
+        await new Promise((r) => { releaseQueueHold = r })
+        return { ok: true, status: 'saved_to_platform_draft', studioUrl: coldAdapter.studioUrl }
+      }
+    })
+    const holderRec = await coldFx.orchestrator.createDraft({
+      platform: 'douyin',
+      caption: 'Hold account queue',
+      publishAction: 'platform_draft',
+      accountIds: [coldAcc.id],
+    }, { caller: 'ui' })
+    const queuedRec = await coldFx.orchestrator.createDraft({
+      platform: 'douyin',
+      caption: 'Paused while queued for async confirm',
+      accountIds: [coldAcc.id],
+    }, { caller: 'ui' })
+    await coldFx.recordsStore.updateTask(queuedRec.id, queuedRec.tasks[0].id, { status: 'awaiting_confirm' })
+
+    const holderRun = coldFx.orchestrator.publishNow({
+      recordId: holderRec.id,
+      confirm: true,
+      async: true,
+      caller: 'ui',
+    })
+    await queueHoldStarted
+    await coldFx.orchestrator.confirmPublish({
+      recordId: queuedRec.id,
+      confirm: true,
+      async: true,
+      caller: 'ui',
+    })
+    await coldFx.accountsStore.update(coldAcc.id, { status: 'paused' })
+    releaseQueueHold?.()
+    await holderRun
+    const waitDeadline = Date.now() + 2000
+    let queuedDone = await coldFx.orchestrator.getRecord(queuedRec.id)
+    while (queuedDone.status === 'queued' && Date.now() < waitDeadline) {
+      await new Promise((r) => setTimeout(r, 15))
+      queuedDone = await coldFx.orchestrator.getRecord(queuedRec.id)
+    }
+    assert.equal(coldSubmitCalls, 0)
+    assert.equal(queuedDone.tasks[0].status, 'failed')
+    assert.equal(queuedDone.tasks[0].reasonCode, 'account_paused')
   })
 })

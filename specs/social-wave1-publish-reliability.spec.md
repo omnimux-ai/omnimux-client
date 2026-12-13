@@ -29,3 +29,21 @@ Wave 1 为 TikTok 适配器新增了自定义视频封面上传支持，因此�
 
 - `plugins/plugins/omnimux-social/src/client/publish-media-cover.test.js` :: `tracks coverMode, autoCover/customCover overrides, reconciliation, dirty state, and submission payloads`
 - `plugins/plugins/omnimux-social/src/client/publish-media-cover.test.js` :: `renders 添加素材 dropdown menu, keeps primary media input first, and toggles 封面 section by mode`
+
+## 回归验证
+
+### 提交阶段取消转 uncertain 并发竞态
+
+- 输入范围：处于 `inject`（未提交）或 `submitting`（已入提交流程）状态的单账号发布任务，在异步适配器响应期间触发 `cancel_task`（含提交适配器在 abort 后仍返回 `cancelled` 或确认返回 `published` 两类时序）。
+- 性质：`inject` 阶段取消收敛为 `cancelled`；一旦进入 `submitting` 后收到取消，必须原子持久化为 `uncertain`（`cancelled_during_submit`）且不被延迟到达的适配器 `cancelled` 回调覆写；已确认的 `published` 结果不受晚到 abort 信号覆写。
+- 属性用例：`plugins/plugins/omnimux-social/src/publish/orchestrator-recovery-cancel.test.js`
+- 撤回后失败：运行 `node --test src/publish/orchestrator-recovery-cancel.test.js`，当 `cancelTask` 先触发 `controller.abort()` 再持久化 `uncertain` 时，用例第 201 行失败：`actual: 'cancelled', expected: 'uncertain'`，退出码为 1。
+- 恢复后通过：同一命令与固定用例 3/3 全部通过（退出码为 0），并在兄弟路径 `executeSingleConfirmTask` 同步采用统一 `resolveCancelledSubmitOutcome` 守卫。
+
+### UI 异步确认队列执行前账号失效拦截
+
+- 输入范围：通过 `confirmPublish({ async: true, caller: 'ui' })` 排入账号串行队列、但在前序任务执行期间被切换为 `paused` 或确认登录失效的待发布任务（对照 `caller: 'agent'` 兄弟路径）。
+- 性质：确认执行阶段出队前统一按 `accountId` 实时重载最新账号状态，`paused` / confirmed `needs_login` 账号必须立即阻断且不触发 `submitDraft`，仅保留 `assertAccountAgentUsable` 按 `caller === 'agent'` 区分。
+- 属性用例：`plugins/plugins/omnimux-social/src/publish/orchestrator-recovery-cancel.test.js`
+- 撤回后失败：运行 `node --test src/publish/orchestrator-recovery-cancel.test.js`，`caller: 'ui'` 跳过重查沿用入队快照，第 448 行 `coldSubmitCalls` 断言失败：`1 !== 0`（实际调用了 1 次提交），退出码为 1。
+- 恢复后通过：同一命令与固定用例 3/3 全部通过（退出码为 0）。

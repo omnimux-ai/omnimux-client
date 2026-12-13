@@ -648,16 +648,16 @@ export function createPublishOrchestrator(deps) {
       return currentRec || null
     }
     let effectiveAccount = account
+    try {
+      effectiveAccount = await accountsStore.getById(task.accountId)
+    } catch (err) {
+      if (!(err instanceof SocialError && err.code === 'not-found')) throw err
+      effectiveAccount = null
+    }
+    if (!effectiveAccount) {
+      throw new SocialError('not-found', `Account "${task.accountId}" not found`)
+    }
     if (caller === 'agent') {
-      try {
-        effectiveAccount = await accountsStore.getById(task.accountId)
-      } catch (err) {
-        if (!(err instanceof SocialError && err.code === 'not-found')) throw err
-        effectiveAccount = null
-      }
-      if (!effectiveAccount) {
-        throw new SocialError('not-found', `Account "${task.accountId}" not found`)
-      }
       assertAccountAgentUsable(effectiveAccount, caller)
     }
     if (effectiveAccount.status === 'paused') {
