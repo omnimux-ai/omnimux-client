@@ -174,6 +174,7 @@ export function createRoomRelayService(ctx, {
         if (!existingFailure) return inFlight
         record = existingFailure.record
         batch = existingFailure.batch
+        for (const id of contextIds(record)) references.add(id)
       }
       let subsumedByPending = priorFailed
       let retryRecord = record
@@ -231,7 +232,15 @@ export function createRoomRelayService(ctx, {
               await setPending(retryRecord, true, earlier)
             }
             if (priorFailed) {
-              await holdReferences()
+              try {
+                await holdReferences()
+              } catch (error) {
+                // The marker writer may have recovered before the state writer.
+                // Protect the entire unresolved set, including the first replay.
+                assertOriginal()
+                await getGroups().discardRelayContexts({ ...target, messageIds: discarded })
+                throw error
+              }
               recordFailure(retryRecord, existingFailure.code, batch)
               return inFlight
             }

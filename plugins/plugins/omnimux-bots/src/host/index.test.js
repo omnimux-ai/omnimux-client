@@ -2391,3 +2391,31 @@ test('later references from concurrent replays stay with an already posted messa
     })
   }
 })
+
+test('concurrent old references use a recovered marker writer while the state writer is still unavailable', async t => {
+  for (const recoverAt of [2, 3]) {
+    await t.test(`marker recovers on attempt ${recoverAt}`, async t => {
+      const { runtime, ctx, state, native, submit, userRows, restart } = await relayRestartFixture(t)
+      ctx.logger.warn = () => {}
+      const a = native('a', 'First')
+      const x = native('x', 'First reference', 'session-reference')
+      const y = native('y', 'Second reference', 'session-reference')
+      const z = native('z', 'Third reference', 'session-reference')
+      assert.equal((await submit(a)).kind, 'enter')
+      const discard = runtime.groups.discardRelayContexts
+      let attempts = 0
+      runtime.groups.discardRelayContexts = input => {
+        if (++attempts < recoverAt) throw new Error('marker unavailable')
+        return discard(input)
+      }
+      state.beforeSave = () => { throw new Error('state still unavailable') }
+      const steps = await Promise.all([submit(a, x), submit(a, y), submit(a, z)])
+      assert.deepEqual(steps.map(step => step.kind), ['reject', 'reject', 'reject'])
+      state.beforeSave = undefined
+      const host = await restart()
+      assert.equal((await submit(native('b', 'Next'), x, y, z)).kind, 'enter')
+      assert.deepEqual(userRows(host).map(row => row.relayMessageIds), [['a'], ['b']])
+      assert.deepEqual(host.snapshot().relayFailures, [])
+    })
+  }
+})
