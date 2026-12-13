@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
@@ -138,6 +139,12 @@ describe('@omnimux/host-kit chrome locator & args', () => {
     )
     assert.equal(asyncStrictMissing, null)
 
+    const asyncStrictFound = await locateChromeBrowserAsync(
+      { OMNIMUX_CHROME_PATH: customFile },
+      { platform: 'linux', homeDir: home, strictOverride: true },
+    )
+    assert.equal(asyncStrictFound, customFile)
+
     const pwExec = join(
       home,
       '.cache',
@@ -152,7 +159,14 @@ describe('@omnimux/host-kit chrome locator & args', () => {
 
     const foundAsync = await locateChromeBrowserAsync(
       { PATH: '' },
-      { platform: 'linux', homeDir: home },
+      {
+        platform: 'linux',
+        homeDir: home,
+        isFile: async (candidate) => {
+          if (!candidate.startsWith(home)) return false
+          return (await stat(candidate).catch(() => null))?.isFile() === true
+        },
+      },
     )
     assert.equal(foundAsync, pwExec)
 
