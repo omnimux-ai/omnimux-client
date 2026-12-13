@@ -471,6 +471,16 @@ export function createTargetDataCollector({
           message: `账号 ${acc.handle || acc.id} 已归档，无法用于采集。`,
         }
       }
+      if (acc.status === 'paused') {
+        return {
+          ok: false,
+          status: 'failed',
+          reasonCode: 'account_paused',
+          channel: 'omnimux_social',
+          platform,
+          message: `账号 ${acc.handle || acc.id} 已暂停，无法用于采集。`,
+        }
+      }
       if (!acc.profileId) {
         return {
           ok: false,
@@ -506,7 +516,7 @@ export function createTargetDataCollector({
           reasonCode: 'needs_human_auth',
           channel: 'omnimux_social',
           platform,
-          message: '该平台需要登录后采集，请在「社媒运营」中登录对应平台账号或完成验证后重试。',
+          message: '该账号登录态已失效或待验证，请在「社媒运营」中重新登录后重试。',
         }
       }
       const boundProfile = ctxData.profileById.get(acc.profileId) || { id: acc.profileId }
@@ -529,7 +539,13 @@ export function createTargetDataCollector({
       ? platformAccounts.filter((acc) => acc && acc.agent_usable === true)
       : platformAccounts
     const candidates = agentPermittedAccounts.filter((acc) => (
-      acc && acc.status !== 'archived' && acc.profileId && acc.loginState !== 'suspended'
+      acc &&
+      acc.status !== 'archived' &&
+      acc.status !== 'paused' &&
+      acc.profileId &&
+      acc.loginState !== 'needs_login' &&
+      acc.loginState !== 'expired' &&
+      acc.loginState !== 'suspended'
     ))
     const riskMap = await checkAccountRisk(candidates)
     const unblocked = candidates.filter((acc) => {

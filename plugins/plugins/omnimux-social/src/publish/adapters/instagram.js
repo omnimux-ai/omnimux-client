@@ -5,12 +5,12 @@ import {
   createPlatformPublishAdapter,
   dismissOptionalModals,
   fillEditableField,
-  findVisibleElementInFrames,
   readCdpPageSnapshot,
   sleep,
   uploadStagedMedia,
   waitUntil,
 } from './common.js'
+import { waitForUploadAndSubmitReady } from './upload-wait.js'
 
 export function createInstagramAdapter() {
   return createPlatformPublishAdapter({
@@ -59,22 +59,28 @@ export function createInstagramAdapter() {
       return { message: 'Instagram post media staged and caption filled.' }
     },
 
-    async submitCdp({ cdp, record, tracker }) {
+    async submitCdp({ cdp, record, tracker, signal, uploadTimeoutMs, onProgress }) {
       const visibility = record.visibility || 'public'
       if (visibility !== 'public') {
         return { ok: false, status: 'failed', reasonCode: 'visibility_unsupported', message: `Instagram Web only supports public visibility (requested "${visibility}").` }
       }
-      const shareBtn = await waitUntil(
-        () => findVisibleElementInFrames(cdp, {
-          selectors: ['[role="dialog"] button', '[role="dialog"] [role="button"]'],
-          patternSource: '^(share|分享|发布)$',
-          requireEnabled: true,
-        }),
-        { timeoutMs: 15_000, intervalMs: 500 },
-      )
-      if (!shareBtn) {
-        return { ok: false, status: 'failed', reasonCode: 'share_button_unavailable', message: 'Instagram Share button not found or disabled.' }
+      const waitRes = await waitForUploadAndSubmitReady(cdp, {
+        selectors: ['[role="dialog"] button', '[role="dialog"] [role="button"]'],
+        patternSource: '^(share|分享|发布)$',
+        maxTotalMs: uploadTimeoutMs,
+        signal,
+        dismissOverlays: dismissOptionalModals,
+        onProgress,
+      })
+      if (!waitRes.ok) {
+        return {
+          ok: false,
+          status: waitRes.status || 'failed',
+          reasonCode: waitRes.reasonCode === 'submit_button_missing' ? 'share_button_unavailable' : waitRes.reasonCode,
+          message: waitRes.message || 'Instagram Share button not found or disabled.',
+        }
       }
+      const shareBtn = waitRes.button
       tracker.clickDispatched = true
       await cdp.clickPoint(shareBtn.x, shareBtn.y)
 

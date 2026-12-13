@@ -490,7 +490,7 @@ describe('publish-draft-state cover & unsupported platform logic', () => {
     assert.equal(empty.customCover, null)
 
     const dyAcc = { id: 'a1', platform: 'douyin' }
-    const ttAcc = { id: 'a2', platform: 'tiktok' }
+    const xAcc = { id: 'a2', platform: 'x' }
     const eff = draftState.resolveAccountEffectiveDraft(dyAcc, {
       ...empty,
       autoCover: { sha256: 'a'.repeat(64), kind: 'image' },
@@ -500,12 +500,12 @@ describe('publish-draft-state cover & unsupported platform logic', () => {
     assert.equal(eff.customCover.sha256, 'c'.repeat(64))
 
     assert.equal(draftState.isPublishDraftDirty({ batchDraft: { ...empty, coverMode: 'custom' } }), true)
-    assert.deepEqual(draftState.resolveUnsupportedCoverPlatforms([dyAcc, ttAcc], null, 'video', 'custom'), ['tiktok'])
-    assert.deepEqual(draftState.resolveUnsupportedCoverPlatforms([dyAcc], null, 'video', 'custom'), [])
-    assert.deepEqual(draftState.resolveUnsupportedCoverPlatforms([dyAcc, ttAcc], null, 'video', 'default'), [])
+    assert.deepEqual(draftState.resolveUnsupportedCoverPlatforms([dyAcc, xAcc], null, 'video', 'custom'), ['x'])
+    assert.deepEqual(draftState.resolveUnsupportedCoverPlatforms([dyAcc, { id: 'a3', platform: 'tiktok' }], null, 'video', 'custom'), [])
+    assert.deepEqual(draftState.resolveUnsupportedCoverPlatforms([dyAcc, xAcc], null, 'video', 'default'), [])
 
     const groups = draftState.buildSubmissionGroups(
-      [dyAcc, ttAcc],
+      [dyAcc, { id: 'a2', platform: 'tiktok' }],
       {
         mode: 'video',
         title: 'Clip Title',
@@ -759,7 +759,16 @@ describe('PublishComposer & PublishHubTab media menu + video cover integration',
       assert.deepEqual(assetClicks[2], ['cover', 'image', 'batch', 'local'])
       assert.equal(host.querySelector('[data-cover-action="crop"]')?.disabled, true)
       assert.equal(host.querySelector('[data-cover-action="frame"]')?.disabled, true)
-      assert.ok(host.querySelector('[data-cover-unsupported-hint="true"]')?.textContent.includes('TikTok'))
+      // TikTok now supports custom cover uploads in Wave 1; unsupported hint should only appear for Facebook/X/etc.
+      assert.equal(host.querySelector('[data-cover-unsupported-hint="true"]'), null)
+      await act(async () => {
+        root.render(h(PublishComposer, {
+          ...props,
+          selectedAccounts: [{ id: 'a2', platform: 'facebook', handle: '@fb', status: 'active', loginState: 'logged_in' }],
+          batchDraft: { ...props.batchDraft, mode: 'video', coverMode: 'custom' },
+        }))
+      })
+      assert.ok(host.querySelector('[data-cover-unsupported-hint="true"]')?.textContent.includes('Facebook'))
     } finally {
       await act(async () => { root.unmount() })
       host.remove()

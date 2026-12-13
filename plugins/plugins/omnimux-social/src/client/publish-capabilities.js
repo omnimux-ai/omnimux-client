@@ -12,7 +12,8 @@ export const PUBLISH_PLATFORM_CAPABILITIES = Object.freeze({
     visibilities: Object.freeze(['public', 'friends', 'private']),
     titleMax: null,
     supportsMultipleImages: true,
-    supportsCustomCover: false,
+    supportsCustomCover: true,
+    supportsPlatformDraft: true,
   }),
   x: Object.freeze({
     id: 'x',
@@ -22,6 +23,7 @@ export const PUBLISH_PLATFORM_CAPABILITIES = Object.freeze({
     titleMax: null,
     supportsMultipleImages: true,
     supportsCustomCover: false,
+    supportsPlatformDraft: false,
   }),
   youtube: Object.freeze({
     id: 'youtube',
@@ -31,6 +33,7 @@ export const PUBLISH_PLATFORM_CAPABILITIES = Object.freeze({
     titleMax: 100,
     supportsMultipleImages: false,
     supportsCustomCover: true,
+    supportsPlatformDraft: false,
   }),
   instagram: Object.freeze({
     id: 'instagram',
@@ -40,6 +43,7 @@ export const PUBLISH_PLATFORM_CAPABILITIES = Object.freeze({
     titleMax: null,
     supportsMultipleImages: true,
     supportsCustomCover: false,
+    supportsPlatformDraft: false,
   }),
   facebook: Object.freeze({
     id: 'facebook',
@@ -49,6 +53,7 @@ export const PUBLISH_PLATFORM_CAPABILITIES = Object.freeze({
     titleMax: null,
     supportsMultipleImages: true,
     supportsCustomCover: false,
+    supportsPlatformDraft: false,
   }),
   douyin: Object.freeze({
     id: 'douyin',
@@ -58,6 +63,7 @@ export const PUBLISH_PLATFORM_CAPABILITIES = Object.freeze({
     titleMax: 30,
     supportsMultipleImages: true,
     supportsCustomCover: true,
+    supportsPlatformDraft: true,
   }),
   xhs: Object.freeze({
     id: 'xhs',
@@ -67,6 +73,7 @@ export const PUBLISH_PLATFORM_CAPABILITIES = Object.freeze({
     titleMax: 20,
     supportsMultipleImages: true,
     supportsCustomCover: true,
+    supportsPlatformDraft: true,
   }),
   kuaishou: Object.freeze({
     id: 'kuaishou',
@@ -76,6 +83,7 @@ export const PUBLISH_PLATFORM_CAPABILITIES = Object.freeze({
     titleMax: null,
     supportsMultipleImages: true,
     supportsCustomCover: true,
+    supportsPlatformDraft: true,
   }),
   'wechat-channels': Object.freeze({
     id: 'wechat-channels',
@@ -85,6 +93,7 @@ export const PUBLISH_PLATFORM_CAPABILITIES = Object.freeze({
     titleMax: 16,
     supportsMultipleImages: true,
     supportsCustomCover: true,
+    supportsPlatformDraft: true,
   }),
   bilibili: Object.freeze({
     id: 'bilibili',
@@ -94,6 +103,7 @@ export const PUBLISH_PLATFORM_CAPABILITIES = Object.freeze({
     titleMax: 80,
     supportsMultipleImages: true,
     supportsCustomCover: true,
+    supportsPlatformDraft: true,
     modeOverrides: Object.freeze({
       image: Object.freeze({ visibilities: Object.freeze(['public']), titleMax: null }),
       text: Object.freeze({ visibilities: Object.freeze(['public']), titleMax: null }),

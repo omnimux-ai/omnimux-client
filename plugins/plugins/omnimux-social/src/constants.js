@@ -81,6 +81,15 @@ export const STEPPED_BACKOFF_MS = Object.freeze([60_000, 300_000, 900_000, 3_600
 
 export const RECOVERY_PROBE_TARGET = 3
 
+export const PUBLISH_ACTIONS = Object.freeze(['publish', 'platform_draft'])
+export const PLATFORM_DRAFT_SUPPORTED = Object.freeze([
+  'douyin',
+  'xhs',
+  'tiktok',
+  'wechat-channels',
+  'bilibili',
+  'kuaishou',
+])
 export const PUBLISH_STATUSES = Object.freeze([
   'draft',
   'queued',
@@ -89,6 +98,7 @@ export const PUBLISH_STATUSES = Object.freeze([
   'awaiting_confirm',
   'submitting',
   'published',
+  'saved_to_platform_draft',
   'needs_human_auth',
   'failed',
   'uncertain',

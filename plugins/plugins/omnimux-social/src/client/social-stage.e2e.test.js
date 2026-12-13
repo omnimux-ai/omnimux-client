@@ -1013,4 +1013,269 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
       host.remove()
     }
   })
+
+  it('Wave 1 UI: platform draft toggle + unsupported hint, active task progress + cancel, scoped clear modal, and paused/expired drawer guards', async () => {
+    const prevFetch = globalThis.fetch
+    const calls = { create: [], cancel: [], clear: [], resume: [] }
+    const recordsState = [
+      {
+        id: 'pub_active_1',
+        platform: 'douyin',
+        mode: 'video',
+        title: 'Uploading Clip',
+        visibility: 'public',
+        publishAction: 'publish',
+        status: 'submitting',
+        updatedAt: '2026-12-13T10:00:00.000Z',
+        tasks: [{
+          id: 'pt_active_1',
+          accountId: 'acc_dy_ok',
+          handle: '@dy_ok',
+          platform: 'douyin',
+          status: 'submitting',
+          progress: { phase: 'uploading', percent: 62, detail: '12MB/20MB' },
+        }],
+      },
+      {
+        id: 'pub_draft_saved',
+        platform: 'tiktok',
+        mode: 'video',
+        title: 'TikTok Creator Draft',
+        visibility: 'public',
+        publishAction: 'platform_draft',
+        status: 'saved_to_platform_draft',
+        updatedAt: '2026-12-13T09:50:00.000Z',
+        tasks: [{ id: 'pt_draft_saved', accountId: 'acc_tt_ok', handle: '@tt_ok', platform: 'tiktok', status: 'saved_to_platform_draft' }],
+      },
+      {
+        id: 'pub_uncertain_keep',
+        platform: 'xhs',
+        mode: 'image',
+        title: 'Uncertain Item',
+        visibility: 'public',
+        status: 'uncertain',
+        updatedAt: '2026-12-13T09:40:00.000Z',
+        tasks: [{ id: 'pt_unc_1', accountId: 'acc_dy_ok', handle: '@dy_ok', platform: 'xhs', status: 'uncertain' }],
+      },
+    ]
+
+    const setInput = (el, val) => {
+      delete el.value
+      el.value = val
+      el.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+    }
+
+    globalThis.fetch = async (rawUrl, init = {}) => {
+      const url = String(rawUrl)
+      const method = String(init.method || 'GET').toUpperCase()
+      const body = typeof init.body === 'string' && init.body.trim().startsWith('{') ? JSON.parse(init.body) : {}
+      if (url.endsWith('/overview')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            driver: 'pibrowse',
+            platform: { targetKey: 'darwin-arm64', prebuiltSupported: true },
+            agent: { installed: true },
+            core: { installed: true },
+            sidecar: { running: true, state: 'running' },
+            mcp: { registered: true, liveToolsCount: 19, expectedToolsCount: 19 },
+            team: { signedIn: false },
+            accountStats: { accountsTotal: 3, loggedInAccounts: 1, agentUsableAccounts: 3 },
+          }),
+        }
+      }
+      if (url.includes('/accounts/acc_dy_paused') && method === 'PATCH') {
+        calls.resume.push(body)
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) }
+      }
+      if (url.includes('/accounts')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            groups: [],
+            accounts: [
+              { id: 'acc_dy_ok', platform: 'douyin', handle: '@dy_ok', displayName: 'DY Active', status: 'active', loginState: 'logged_in', profileId: 'p1', agent_usable: true },
+              { id: 'acc_fb_ok', platform: 'facebook', handle: '@fb_ok', displayName: 'FB Active', status: 'active', loginState: 'logged_in', profileId: 'p2', agent_usable: true },
+              { id: 'acc_dy_paused', platform: 'douyin', handle: '@dy_paused', displayName: 'DY Paused', status: 'paused', loginState: 'logged_in', profileId: 'p3', agent_usable: true },
+            ],
+          }),
+        }
+      }
+      if (url.endsWith('/publish/records/clear-stats')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            stats: { total: 3, finished: 1, failed: 0, all_removable: 1, protectedActive: 1, protectedUncertain: 1 },
+          }),
+        }
+      }
+      if (url.endsWith('/publish/records/clear') && method === 'POST') {
+        calls.clear.push(body)
+        recordsState.splice(1, 1)
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, removedCount: 1, remainingCount: recordsState.length }) }
+      }
+      if (url.includes('/publish/records/') && url.endsWith('/cancel') && method === 'POST') {
+        calls.cancel.push(body)
+        recordsState[0].status = 'cancelled'
+        recordsState[0].tasks[0].status = 'cancelled'
+        recordsState[0].tasks[0].progress = null
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, record: recordsState[0] }) }
+      }
+      if (url.includes('/omnimux/assets/library/preview')) {
+        return {
+          ok: true,
+          status: 200,
+          blob: async () => new dom.window.Blob(['mp4'], { type: 'video/mp4' }),
+        }
+      }
+      if (url.includes('/omnimux/assets/library')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            assets: [
+              { id: 'w1_vid_ast', name: 'Wave1 Video', type: 'scene', tags: [], files: [{ id: 'f_w1_vid', original_name: 'w1.mp4', real_path: '', kind: 'file', size: 2048, visible: true }] },
+            ],
+          }),
+        }
+      }
+      if (url.includes('/publish/media/upload')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            media: { sha256: '7'.repeat(64), kind: 'video', mimeType: 'video/mp4', bytes: 2048, fileName: 'w1.mp4' },
+          }),
+        }
+      }
+      if (url.endsWith('/publish/records') && method === 'POST') {
+        calls.create.push(body)
+        const created = {
+          id: `pub_created_${calls.create.length}`,
+          platform: body.platform,
+          mode: body.mode,
+          title: body.title,
+          visibility: body.visibility,
+          publishAction: body.publishAction || 'publish',
+          status: 'draft',
+          tasks: (body.accountIds || []).map((id) => ({ id: `pt_${id}`, accountId: id, handle: `@${id}`, platform: body.platform, status: 'draft' })),
+        }
+        recordsState.unshift(created)
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, record: created }) }
+      }
+      if (url.includes('/publish/records')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, records: recordsState }) }
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) }
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
+      await flushUi()
+
+      const pubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes('内容发布'))
+      await act(async () => { pubTab.click() })
+      await flushUi()
+
+      // 1. Saved-to-platform-draft badge and progress bar rendered on records subtab
+      assert.ok(host.textContent.includes(zh.pubStagePlatformDraft))
+      const progNode = host.querySelector('[data-task-progress="pt_active_1"]')
+      assert.ok(progNode)
+      assert.ok(progNode.textContent.includes('62%'))
+
+      // 2. Click Stop/Cancel on active uploading task
+      const cancelBtn = host.querySelector('[data-cancel-task="pt_active_1"]')
+      assert.ok(cancelBtn)
+      assert.equal(cancelBtn.disabled, false)
+      await act(async () => { cancelBtn.click() })
+      await flushUi()
+      assert.equal(calls.cancel.length, 1)
+      assert.equal(calls.cancel[0].taskId, 'pt_active_1')
+
+      // 3. Open Scoped Clear History modal and clear finished records
+      await act(async () => { host.querySelector('[data-pub-clear-open="true"]').click() })
+      await flushUi()
+      assert.ok(host.querySelector('[data-pub-clear-modal="true"]'))
+      assert.ok(host.textContent.includes('存疑锁定 1 条'))
+      await act(async () => { host.querySelector('[data-pub-clear-confirm="true"]').click() })
+      await flushUi()
+      assert.equal(calls.clear.length, 1)
+      assert.equal(calls.clear[0].scope, 'finished')
+      assert.equal(calls.clear[0].confirm, true)
+
+      // 4. Switch to Compose subtab -> Account Drawer (portaled onto document) -> check paused account is disabled & has quick Resume
+      const composeSub = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.pubSubTabCompose))
+      await act(async () => { composeSub.click() })
+      await flushUi()
+      const drawer = document.querySelector('[data-account-drawer="true"]')
+      assert.ok(drawer)
+      const pausedRow = drawer.querySelector('[data-account-id="acc_dy_paused"]')
+      assert.ok(pausedRow)
+      assert.equal(pausedRow.getAttribute('data-disabled'), 'true')
+      const resumeBtn = pausedRow.querySelector('[data-account-quick-action="resume"]')
+      assert.ok(resumeBtn)
+
+      // Select Douyin (draft supported) + Facebook (unsupported for creator draft), confirm
+      await act(async () => {
+        drawer.querySelector('[data-account-id="acc_dy_ok"] input').click()
+        drawer.querySelector('[data-account-id="acc_fb_ok"] input').click()
+      })
+      await flushUi()
+      await act(async () => { document.querySelector('[data-drawer-confirm-accounts="true"]').click() })
+      await flushUi()
+
+      // Switch Composer to save-to-platform-draft mode -> strictly blocks submit while Facebook is incompatible, then allows submit after per-account switch to direct publish
+      await act(async () => { host.querySelector('[data-publish-action-option="platform_draft"]').click() })
+      await flushUi()
+
+      await act(async () => { host.querySelector('[data-add-media-trigger="true"]').click() })
+      const localLibMenu = [...host.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent.trim() === '本地资产库')
+      await act(async () => { localLibMenu.click() })
+      await flushUi()
+      const vidCard = [...host.querySelectorAll('[role="checkbox"]')].find((el) => el.textContent.includes('Wave1 Video'))
+      assert.ok(vidCard)
+      await act(async () => { vidCard.click() })
+      const confirmAddBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.includes('确认添加'))
+      await act(async () => { confirmAddBtn.click() })
+      await flushUi()
+
+      await act(async () => { setInput(host.querySelector('#omx-pub-title'), 'Wave1 Draft E2E') })
+      const saveDraftBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.pubSubmitCreate)
+      assert.equal(saveDraftBtn.disabled, true)
+
+      const fbRailItem = host.querySelector('[data-rail-account-id="acc_fb_ok"]')
+      assert.ok(fbRailItem?.textContent.includes(zh.pubIssueDraftUnsupported))
+      await act(async () => { fbRailItem.querySelector('.omnimux-social-pub-rail-select').click() })
+      await flushUi()
+
+      const incompatibleNotice = host.querySelector('[data-draft-incompatible-notice="true"]')
+      assert.ok(incompatibleNotice?.textContent.includes('Facebook'))
+      await act(async () => { host.querySelector('[data-switch-account-action="publish"]').click() })
+      await flushUi()
+
+      const unlockedSubmitBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.pubSubmitCreate)
+      assert.equal(unlockedSubmitBtn.disabled, false)
+      await act(async () => { unlockedSubmitBtn.click() })
+      await flushUi()
+
+      const dyCall = calls.create.find((c) => c.platform === 'douyin')
+      const fbCall = calls.create.find((c) => c.platform === 'facebook')
+      assert.equal(dyCall?.publishAction, 'platform_draft')
+      assert.equal(fbCall?.publishAction, 'publish')
+    } finally {
+      globalThis.fetch = prevFetch
+      act(() => { root.unmount() })
+      host.remove()
+    }
+  })
 })

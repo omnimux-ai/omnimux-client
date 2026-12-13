@@ -9,6 +9,7 @@ const DEFAULT_CONFIG = Object.freeze({
   residentSessions: true,
   sessionIdleSeconds: 1800,
   maxLiveProfiles: 4,
+  publishUploadTimeoutSeconds: 600,
   backgroundWindowStrategy: 'auto',
   collectionTransportModes: {},
   agentPath: null,
@@ -30,6 +31,10 @@ function normalizeConfigDoc(raw = {}) {
   const maxLiveProfiles = Number.isFinite(rawMax)
     ? Math.max(1, Math.min(6, Math.trunc(rawMax)))
     : DEFAULT_CONFIG.maxLiveProfiles
+  const rawUploadSec = Number(src.publishUploadTimeoutSeconds)
+  const publishUploadTimeoutSeconds = Number.isFinite(rawUploadSec)
+    ? Math.max(120, Math.min(1800, Math.trunc(rawUploadSec)))
+    : DEFAULT_CONFIG.publishUploadTimeoutSeconds
   const rawStrategy = typeof src.backgroundWindowStrategy === 'string'
     ? src.backgroundWindowStrategy.trim().toLowerCase()
     : DEFAULT_CONFIG.backgroundWindowStrategy
@@ -51,6 +56,7 @@ function normalizeConfigDoc(raw = {}) {
     residentSessions: src.residentSessions !== false,
     sessionIdleSeconds,
     maxLiveProfiles,
+    publishUploadTimeoutSeconds,
     backgroundWindowStrategy,
     collectionTransportModes,
     orkGenerations:

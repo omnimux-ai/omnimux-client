@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { IconCheckOutline16 } from 'dsh-ui-kit'
+import { Button, IconCheckOutline16 } from 'dsh-ui-kit'
 import { PlatformGlyph, resolvePlatformBadgeGlyphSize, resolvePlatformBadgeStyle, resolvePlatformInfo } from './platforms.js'
 
 function isValidAvatarSrc(raw) {
@@ -42,6 +42,32 @@ export function resolveAccountLoginStatus(loginState, t) {
     default:
       return { tone: 'neutral', label: t('loginUnknown') }
   }
+}
+
+export function resolveAccountHealth(account, t) {
+  if (!account) return { disabled: false, tone: 'neutral', label: t('loginUnknown'), quickAction: null }
+  if (account.status === 'archived') {
+    return { disabled: true, tone: 'neutral', label: t('statusArchived'), quickAction: null }
+  }
+  if (account.status === 'paused') {
+    return { disabled: true, tone: 'neutral', label: t('statusPaused'), quickAction: 'resume' }
+  }
+  if (account.loginState === 'expired') {
+    return { disabled: false, tone: 'error', label: t('loginExpired'), quickAction: 'login' }
+  }
+  if (account.loginState === 'suspended') {
+    return { disabled: false, tone: 'error', label: t('loginSuspended'), quickAction: 'login' }
+  }
+  if (account.loginState === 'needs_login') {
+    return {
+      disabled: false,
+      tone: 'warn',
+      label: t('loginNeedsLogin'),
+      quickAction: 'login',
+    }
+  }
+  const base = resolveAccountLoginStatus(account.loginState, t)
+  return { ...base, disabled: false, quickAction: null }
 }
 
 function UserSilhouetteGlyph() {
@@ -125,44 +151,65 @@ export function PublishAccountAvatar({ account, label }) {
  * Streamlined selectable account grid for the publish composer:
  * checkbox, avatar + platform badge, display name, and login status.
  */
-export function PublishAccountPicker({ accounts = [], selectedAccountIds = [], onToggleAccount, t }) {
+export function PublishAccountPicker({ accounts = [], selectedAccountIds = [], onToggleAccount, onQuickAction, t }) {
   return (
     <div className="omnimux-social-pub-account-grid">
       {accounts.map((acc) => {
         const checked = selectedAccountIds.includes(acc.id)
         const displayLabel = resolveAccountDisplayName(acc, t)
-        const statusMeta = resolveAccountLoginStatus(acc.loginState, t)
+        const statusMeta = resolveAccountHealth(acc, t)
         return (
-          <label
+          <div
             key={acc.id}
             className="omnimux-social-account-check"
             data-selected={checked ? 'true' : 'false'}
+            data-disabled={statusMeta.disabled ? 'true' : undefined}
             data-account-id={acc.id}
           >
-            <input
-              type="checkbox"
-              className="omnimux-social-account-input"
-              checked={checked}
-              aria-label={displayLabel}
-              onChange={() => onToggleAccount?.(acc.id)}
-            />
-            <span className="omnimux-social-account-check-box" aria-hidden="true">
-              {checked ? <IconCheckOutline16 size={11} /> : null}
-            </span>
-            <PublishAccountAvatar account={acc} label={displayLabel} />
-            <span className="omnimux-social-account-info">
-              <span className="omnimux-social-account-name" title={displayLabel}>
-                {displayLabel}
+            <label className="omnimux-social-account-check-main">
+              <input
+                type="checkbox"
+                className="omnimux-social-account-input"
+                checked={checked}
+                disabled={statusMeta.disabled}
+                aria-label={displayLabel}
+                onChange={() => {
+                  if (!statusMeta.disabled) onToggleAccount?.(acc.id)
+                }}
+              />
+              <span className="omnimux-social-account-check-box" aria-hidden="true">
+                {checked ? <IconCheckOutline16 size={11} /> : null}
               </span>
-              <span
-                className="omnimux-social-status-dot omnimux-social-account-status"
-                data-tone={statusMeta.tone}
+              <PublishAccountAvatar account={acc} label={displayLabel} />
+              <span className="omnimux-social-account-info">
+                <span className="omnimux-social-account-name" title={displayLabel}>
+                  {displayLabel}
+                </span>
+                <span
+                  className="omnimux-social-status-dot omnimux-social-account-status"
+                  data-tone={statusMeta.tone}
+                >
+                  <span className="omnimux-social-dot" aria-hidden="true" />
+                  <span>{statusMeta.label}</span>
+                </span>
+              </span>
+            </label>
+            {statusMeta.quickAction && typeof onQuickAction === 'function' && (
+              <Button
+                variant="outline"
+                size="xs"
+                staticScale
+                className="omnimux-social-account-quick-btn"
+                data-account-quick-action={statusMeta.quickAction}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onQuickAction(acc, statusMeta.quickAction)
+                }}
               >
-                <span className="omnimux-social-dot" aria-hidden="true" />
-                <span>{statusMeta.label}</span>
-              </span>
-            </span>
-          </label>
+                {t(statusMeta.quickAction === 'resume' ? 'pubAccountActionResume' : 'pubAccountActionLogin')}
+              </Button>
+            )}
+          </div>
         )
       })}
     </div>

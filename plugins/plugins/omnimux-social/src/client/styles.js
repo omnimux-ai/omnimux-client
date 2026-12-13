@@ -2901,6 +2901,84 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   background: var(--dsw-alias-border-l2);
   flex-shrink: 0;
 }
+.omnimux-social-pub-progress-wrap {
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.omnimux-social-pub-progress-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-2);
+  overflow: hidden;
+}
+.omnimux-social-pub-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--dsw-alias-brand-primary);
+  transition: width 220ms ease;
+}
+.omnimux-social-pub-progress-fill[data-indeterminate="true"] {
+  width: 42%;
+}
+.omnimux-social-pub-progress-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+.omnimux-social-clear-scope-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+.omnimux-social-clear-scope-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--dsw-radius-md);
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-1);
+  cursor: pointer;
+}
+.omnimux-social-clear-scope-item[data-active="true"] {
+  border-color: var(--dsw-alias-brand-primary);
+  background: var(--dsw-alias-interactive-bg-active);
+}
+.omnimux-social-clear-scope-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--dsw-alias-label-primary);
+}
+.omnimux-social-clear-protected-note {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+.omnimux-social-account-check-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+  cursor: inherit;
+}
+.omnimux-social-account-check[data-disabled="true"] {
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+.omnimux-social-account-quick-btn {
+  margin-left: auto;
+  flex-shrink: 0;
+}
 @media (max-width: 720px) {
   .omnimux-social-cover-actions {
     width: 100%;
