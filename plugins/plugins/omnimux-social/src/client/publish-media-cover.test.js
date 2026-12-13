@@ -539,6 +539,127 @@ describe('PublishComposer & PublishHubTab media menu + video cover integration',
     }
   })
 
+  it('aligns media slot tray state, count header, non-clickable empty tray, flicker-free drag/drop, and conditional requirement hint', async () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    let fileInputClicks = 0
+    const droppedCalls = []
+    const sampleVideo = { sha256: 'a'.repeat(64), kind: 'video', fileName: 'clip.mp4', bytes: 1024 }
+    const sampleImgs = [
+      { sha256: 'b'.repeat(64), kind: 'image', fileName: 'p1.png', bytes: 512 },
+      { sha256: 'c'.repeat(64), kind: 'image', fileName: 'p2.png', bytes: 512 },
+    ]
+
+    const baseProps = {
+      selectedAccounts: [],
+      activeEditorTarget: 'batch',
+      onSelectEditorTarget: () => {},
+      onOpenAccountDrawer: () => {},
+      batchDraft: { ...draftState.createEmptyBatchDraft('douyin'), mode: 'video' },
+      accountOverrides: {},
+      onUpdateActiveDraft: () => {},
+      onUploadWebFiles: (files, scope, mode) => { droppedCalls.push({ count: files.length, scope, mode }) },
+      t: tZh,
+    }
+
+    const fireDrag = (el, type, dataTransfer) => {
+      const ev = new dom.window.Event(type, { bubbles: true, cancelable: true })
+      if (dataTransfer) ev.dataTransfer = dataTransfer
+      el.dispatchEvent(ev)
+    }
+
+    try {
+      // 0 accounts: calm empty state without premature requirement warning
+      await act(async () => { root.render(h(PublishComposer, baseProps)) })
+      const mediaSlot = host.querySelector('.omnimux-social-dropzone')
+      assert.ok(mediaSlot)
+      assert.equal(mediaSlot.getAttribute('role'), null)
+      assert.equal(mediaSlot.getAttribute('tabindex'), null)
+      assert.equal(mediaSlot.getAttribute('data-filled'), 'false')
+      assert.equal(host.querySelector('[data-media-count="true"]')?.textContent.trim(), '已添加 0 个视频')
+      assert.equal(host.querySelector('[data-media-requirement="true"]'), null)
+      assert.ok(mediaSlot.textContent.includes(zh.pubDropTitle))
+
+      const rawInput = host.querySelector('input[data-media-file-input="true"]')
+      assert.ok(rawInput)
+      rawInput.click = () => { fileInputClicks += 1 }
+      await act(async () => { mediaSlot.click() })
+      assert.equal(fileInputClicks, 0, 'clicking empty media slot must not bypass Add Media menu')
+
+      // Nested dragenter / dragleave must not flicker data-dragging until depth returns to 0
+      const childNode = mediaSlot.querySelector('.omnimux-social-dropzone-empty')
+      await act(async () => {
+        fireDrag(mediaSlot, 'dragenter', { types: ['Files'] })
+        fireDrag(childNode, 'dragenter', { types: ['Files'] })
+      })
+      assert.equal(mediaSlot.getAttribute('data-dragging'), 'true')
+      assert.ok(mediaSlot.textContent.includes(zh.pubDropActiveAddVideo))
+      await act(async () => {
+        fireDrag(childNode, 'dragleave', { types: ['Files'] })
+      })
+      assert.equal(mediaSlot.getAttribute('data-dragging'), 'true')
+      await act(async () => {
+        fireDrag(mediaSlot, 'dragleave', { types: ['Files'] })
+      })
+      assert.equal(mediaSlot.getAttribute('data-dragging'), 'false')
+
+      // With account selected & no media -> requirement hint shown
+      const withAccount = {
+        ...baseProps,
+        selectedAccounts: [{ id: 'a1', platform: 'douyin', handle: '@dy', status: 'active', loginState: 'logged_in' }],
+      }
+      await act(async () => { root.render(h(PublishComposer, withAccount)) })
+      assert.ok(host.querySelector('[data-media-requirement="true"]')?.textContent.includes(zh.pubMediaRequiredVideo))
+
+      // Video filled state: thumbnails inside slot, empty title hidden, drag overlay says 松开以替换视频
+      await act(async () => {
+        root.render(h(PublishComposer, {
+          ...withAccount,
+          batchDraft: { ...withAccount.batchDraft, mediaItems: [sampleVideo] },
+        }))
+      })
+      assert.equal(mediaSlot.getAttribute('data-filled'), 'true')
+      assert.equal(host.querySelector('[data-media-count="true"]')?.textContent.trim(), '已添加 1 个视频')
+      assert.equal(mediaSlot.textContent.includes(zh.pubDropTitle), false)
+      assert.ok(mediaSlot.querySelector('.omnimux-social-media-strip .omnimux-social-media-thumb'))
+      assert.equal(host.querySelector('[data-media-requirement="true"]'), null)
+
+      await act(async () => {
+        fireDrag(mediaSlot, 'dragenter', { types: ['Files'] })
+      })
+      assert.ok(mediaSlot.querySelector('[data-media-drag-overlay="true"]')?.textContent.includes(zh.pubDropActiveReplaceVideo))
+
+      // Drop triggers upload and clears dragging state
+      await act(async () => {
+        fireDrag(mediaSlot, 'drop', {
+          types: ['Files'],
+          files: [new dom.window.File(['mp4'], 'next.mp4', { type: 'video/mp4' })],
+        })
+      })
+      assert.equal(mediaSlot.getAttribute('data-dragging'), 'false')
+      assert.deepEqual(droppedCalls[0], { count: 1, scope: 'batch', mode: 'video' })
+
+      // Image mode filled state with 2 images -> count & add-image drag overlay
+      await act(async () => {
+        root.render(h(PublishComposer, {
+          ...withAccount,
+          selectedAccounts: [{ id: 'a2', platform: 'xhs', handle: '@xhs', status: 'active', loginState: 'logged_in' }],
+          batchDraft: { ...withAccount.batchDraft, mode: 'image', mediaItems: sampleImgs },
+        }))
+      })
+      assert.equal(host.querySelector('[data-media-count="true"]')?.textContent.trim(), '已添加 2 张图片')
+      assert.equal(mediaSlot.querySelectorAll('.omnimux-social-media-thumb').length, 2)
+      await act(async () => {
+        fireDrag(mediaSlot, 'dragenter', { types: ['Files'] })
+      })
+      assert.ok(mediaSlot.querySelector('[data-media-drag-overlay="true"]')?.textContent.includes(zh.pubDropActiveAddImage))
+    } finally {
+      await act(async () => { root.unmount() })
+      host.remove()
+    }
+  })
+
   it('auto-extracts first frame, aborts stale extraction on media removal, retries on failure, and rejects non-image cover', async () => {
     const origFetch = globalThis.fetch
     let uploadCounter = 0
