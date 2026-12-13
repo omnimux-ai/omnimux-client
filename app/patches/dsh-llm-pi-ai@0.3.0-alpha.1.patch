@@ -2,7 +2,7 @@ diff --git a/lib/index.js b/lib/index.js
 index 8844701..2aaf5d0 100644
 --- a/lib/index.js
 +++ b/lib/index.js
-@@ -2611,6 +2611,88 @@ function capacity(...candidates) {
+@@ -2611,6 +2611,99 @@ function capacity(...candidates) {
  function label(...candidates) {
  	for (const candidate of candidates) if (typeof candidate === "string" && candidate.length > 0) return candidate;
  }
@@ -42,6 +42,14 @@ index 8844701..2aaf5d0 100644
 +	const rawSource = candidates.find((candidate) => Array.isArray(candidate) ? candidate.length > 0 : Boolean(candidate && typeof candidate === "object" && !Array.isArray(candidate) && Object.keys(candidate).length > 0));
 +	if (!rawSource) return;
 +	const geminiOnly = api === "google-generative-ai";
++	const rawDefault = [
++		entry.default_reasoning_level,
++		entry.default_reasoning_effort,
++		entry.defaultReasoningLevel,
++		entry.defaultReasoningEffort
++	].find((value) => typeof value === "string" && value.trim().length > 0);
++	const defaultLevel = rawDefault ? rawDefault.trim().toLowerCase() : "";
++	const allowsOffDefault = defaultLevel === "none" || defaultLevel === "off";
 +	const collected = new Map();
 +	if (Array.isArray(rawSource)) {
 +		for (const item of rawSource) {
@@ -54,12 +62,14 @@ index 8844701..2aaf5d0 100644
 +				continue;
 +			}
 +			if (level === "none") {
-+				collected.set("off", "none");
++				if (allowsOffDefault) collected.set("off", "none");
 +				continue;
 +			}
 +			if (level === "off") {
-+				const wire = item && typeof item === "object" && typeof item.wire === "string" ? item.wire.trim() : "";
-+				if (!collected.has("off") || wire) collected.set("off", wire || null);
++				if (allowsOffDefault) {
++					const wire = item && typeof item === "object" && typeof item.wire === "string" ? item.wire.trim() : "";
++					if (!collected.has("off") || wire) collected.set("off", wire || null);
++				}
 +				continue;
 +			}
 +			if (DISCOVERY_THINKING_SET.has(level)) collected.set(level, level);
@@ -67,6 +77,7 @@ index 8844701..2aaf5d0 100644
 +	} else {
 +		for (const level of DISCOVERY_THINKING_LEVELS) {
 +			if (!Object.prototype.hasOwnProperty.call(rawSource, level)) continue;
++			if (level === "off" && !allowsOffDefault) continue;
 +			const rawWire = rawSource[level];
 +			if (geminiOnly) {
 +				if (DISCOVERY_GEMINI_LEVELS.has(level) && typeof rawWire === "string" && rawWire.trim() === level) collected.set(level, level);
@@ -91,7 +102,7 @@ index 8844701..2aaf5d0 100644
  /**
  * Join the endpoint base with the protocol's listing path. The base is
  * treated as a prefix rather than a URL to resolve against, so a deployment
-@@ -2681,7 +2763,7 @@ async function readBounded(response, url) {
+@@ -2681,7 +2774,7 @@ async function readBounded(response, url) {
  * a working endpoint's catalog. Missing names fall back to the adopted id so
  * the Web form receives a complete human-readable row.
  */
@@ -100,7 +111,7 @@ index 8844701..2aaf5d0 100644
  	const listing = body;
  	const data = listing?.data;
  	let listed;
-@@ -2702,11 +2784,15 @@ function readListing(body) {
+@@ -2702,11 +2795,15 @@ function readListing(body) {
  		const name = label(entry?.name, entry?.display_name, entry?.displayName) ?? id;
  		const contextWindow = capacity(entry?.contextWindow, entry?.context_window, entry?.context_length, entry?.max_input_tokens, entry?.limit?.context);
  		const maxTokens = capacity(entry?.maxOutputTokens, entry?.max_output_tokens, entry?.maxTokens, entry?.max_tokens, entry?.limit?.output, entry?.top_provider?.max_completion_tokens);
@@ -117,7 +128,7 @@ index 8844701..2aaf5d0 100644
  		});
  	}
  	return models;
-@@ -2730,11 +2816,15 @@ function readGeminiListing(body) {
+@@ -2730,11 +2827,15 @@ function readGeminiListing(body) {
  		if (id === void 0 || id.length === 0) continue;
  		const contextWindow = capacity(entry?.inputTokenLimit);
  		const maxTokens = capacity(entry?.outputTokenLimit);
@@ -134,7 +145,7 @@ index 8844701..2aaf5d0 100644
  		});
  	}
  	return models;
-@@ -2814,7 +2904,7 @@ async function discoverModels(request, storedProfile) {
+@@ -2814,7 +2915,7 @@ async function discoverModels(request, storedProfile) {
  	} catch (error) {
  		throw new LlmError(`${url} did not answer with JSON`, "DISCOVERY_FAILED", { cause: error });
  	}
