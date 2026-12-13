@@ -159,6 +159,7 @@ window.__viewerReady = true;
     format: 'iife',
     outfile: bundleOut,
     alias: {
+      'dsh-ui-kit/model-brands': join(pluginsRoot, 'packages/dsh-ui-kit/src/model-brands.js'),
       'dsh-ui-kit': join(pluginsRoot, 'packages/dsh-ui-kit/lib/index.js'),
     },
     nodePaths: [join(repoRoot, 'node_modules'), join(pluginsRoot, 'node_modules')],

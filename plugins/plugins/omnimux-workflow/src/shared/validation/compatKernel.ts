@@ -23,12 +23,24 @@
  * GenerationMode strings are translated at read time via LEGACY_OPERATION_MAP.
  */
 
+import {
+  BYTES_PER_MB,
+  canonicalMime,
+  isWithinDurationLimit,
+  isWithinSizeLimit,
+} from '../../../lib/generation-core.js';
+import {
+  LEGACY_OPERATION_MAP,
+  mapLegacyOperation,
+} from '../../../lib/model-contracts.js';
 import type {
   CapabilityCatalog,
   CatalogModelDto,
   InputSlotDto,
   OperationContractDto,
 } from '../api.ts';
+
+export { LEGACY_OPERATION_MAP, mapLegacyOperation };
 
 // ============================================================================
 // Reason codes (PRD §6.9 — stable, telemetry-safe)
@@ -106,39 +118,6 @@ export function readExplicitTargetSlot(
 }
 
 // ============================================================================
-// Legacy operation mapping (read-time only; mirrors the hub legacy map
-// semantically WITHOUT importing plugins/omnimux)
-// ============================================================================
-
-export const LEGACY_OPERATION_MAP: Readonly<Record<string, string>> = Object.freeze({
-  reference: 'video_multi_ref',
-  first_last_frame: 'first_last_frame',
-  first_frame: 'first_frame',
-  end_frame: 'end_frame',
-  endframe: 'end_frame',
-  'end-frame': 'end_frame',
-  text_to_video: 'text_to_video',
-  i2v: 'first_frame',
-  t2v: 'text_to_video',
-  flf: 'first_last_frame',
-  avatar: 'digital_human',
-  digital_human: 'digital_human',
-  tts: 'text_to_speech',
-  asr: 'speech_to_text',
-  stt: 'speech_to_text',
-  music: 'text_to_music',
-  t2i: 'text_to_image',
-  i2i: 'image_to_image',
-});
-
-/** Map a historical GenerationMode / wire operation string to the canonical id. */
-export function mapLegacyOperation(raw: string | undefined | null): string {
-  const key = String(raw ?? '').trim();
-  if (!key) return '';
-  return LEGACY_OPERATION_MAP[key] ?? key;
-}
-
-// ============================================================================
 // Media type helpers
 // ============================================================================
 
@@ -148,8 +127,6 @@ export type MediaInputType = (typeof MEDIA_INPUT_TYPES)[number];
 export function isMediaInputType(type: string | undefined | null): type is MediaInputType {
   return type === 'image' || type === 'video' || type === 'audio' || type === 'document';
 }
-
-const BYTES_PER_MB = 1024 * 1024;
 
 // ============================================================================
 // Upstream fingerprint
@@ -547,7 +524,7 @@ export function matchOperationInputs(
         && slot.allowedMimes.length > 0
         && typeof asset.mimeType === 'string'
         && asset.mimeType
-        && !slot.allowedMimes.includes(asset.mimeType)
+        && !slot.allowedMimes.some((m) => canonicalMime(m) === canonicalMime(asset.mimeType as string))
       ) {
         attempts.push(rejection('mime_unsupported', `素材 MIME ${asset.mimeType} 不在槽位 ${slot.slot} 允许列表`, {
           operationId: op.id,
@@ -557,11 +534,15 @@ export function matchOperationInputs(
         continue;
       }
       if (
-        Number.isFinite(slot.maxSizeMb)
+        typeof slot.maxSizeMb === 'number'
+        && Number.isFinite(slot.maxSizeMb)
+        && typeof asset.sizeBytes === 'number'
         && Number.isFinite(asset.sizeBytes)
-        && (slot.maxSizeExclusive === true
-          ? (asset.sizeBytes as number) >= (slot.maxSizeMb as number) * BYTES_PER_MB
-          : (asset.sizeBytes as number) > (slot.maxSizeMb as number) * BYTES_PER_MB)
+        && (slot.maxSizeMb < 0 || asset.sizeBytes < 0
+          ? (slot.maxSizeExclusive === true
+            ? asset.sizeBytes >= slot.maxSizeMb * BYTES_PER_MB
+            : asset.sizeBytes > slot.maxSizeMb * BYTES_PER_MB)
+          : !isWithinSizeLimit(asset.sizeBytes, slot.maxSizeMb, slot.maxSizeExclusive === true))
       ) {
         attempts.push(rejection('size_exceeded', `素材体积超过槽位 ${slot.slot} 上限（${slot.maxSizeMb}MB）`, {
           operationId: op.id,
@@ -571,9 +552,13 @@ export function matchOperationInputs(
         continue;
       }
       if (
-        Number.isFinite(slot.maxDurationSec)
+        typeof slot.maxDurationSec === 'number'
+        && Number.isFinite(slot.maxDurationSec)
+        && typeof asset.durationSec === 'number'
         && Number.isFinite(asset.durationSec)
-        && (asset.durationSec as number) > (slot.maxDurationSec as number)
+        && (slot.maxDurationSec < 0 || asset.durationSec < 0
+          ? asset.durationSec > slot.maxDurationSec
+          : !isWithinDurationLimit(asset.durationSec, slot.maxDurationSec))
       ) {
         attempts.push(rejection('duration_exceeded', `素材时长超过槽位 ${slot.slot} 上限（${slot.maxDurationSec}s）`, {
           operationId: op.id,

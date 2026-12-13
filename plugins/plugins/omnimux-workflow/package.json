@@ -19,6 +19,8 @@
     "lib/client.js",
     "lib/canvas.js",
     "lib/director.js",
+    "lib/generation-core.js",
+    "lib/model-contracts.js",
     "skills",
     "assets/director",
     "THIRD-PARTY-NOTICES-director.md",

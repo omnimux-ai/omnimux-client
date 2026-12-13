@@ -66,8 +66,8 @@ function unionParameterSpec(ops, rowParams, keyAliases) {
     for (const val of pickValues(spec)) {
       if (!out.includes(val)) out.push(val)
     }
-    const lo = spec.min ?? spec.minimum
-    const hi = spec.max ?? spec.maximum
+    const lo = spec.range?.min ?? spec.min ?? spec.minimum
+    const hi = spec.range?.max ?? spec.max ?? spec.maximum
     if (typeof lo === 'number') rangeMin = rangeMin === undefined ? lo : Math.min(rangeMin, lo)
     if (typeof hi === 'number') rangeMax = rangeMax === undefined ? hi : Math.max(rangeMax, hi)
   }
@@ -174,8 +174,8 @@ export function resolveModelConstraints(row, groupId = '', role = '') {
     aspectRatios: groupFixedAr.length ? groupFixedAr : arSpec.values,
     resolutions: groupFixedRes.length ? groupFixedRes : resSpec.values,
     durations: groupFixedDur.length ? groupFixedDur : durSpec.values.map((d) => Number(d)).filter(Number.isFinite),
-    durationMin: groupParams.duration?.min ?? durSpec.min ?? null,
-    durationMax: groupParams.duration?.max ?? durSpec.max ?? null,
+    durationMin: groupParams.duration?.range?.min ?? groupParams.duration?.min ?? durSpec.min ?? null,
+    durationMax: groupParams.duration?.range?.max ?? groupParams.duration?.max ?? durSpec.max ?? null,
     supportsSound,
     groups: enabledGroups.map((g) => ({
       id: g.id,

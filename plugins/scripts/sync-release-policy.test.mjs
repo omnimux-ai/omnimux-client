@@ -232,6 +232,7 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
     writeFileSync(join(cleanRunner, 'packages/dsh-ui-kit/package.json'), '{"name":"dsh-ui-kit","version":"0.1.0"}\n')
     writeFileSync(join(cleanRunner, 'packages/dsh-ui-kit/lib/index.js'), 'export {}\n')
     cpSync(join(root, 'packages/host-kit'), join(cleanRunner, 'packages/host-kit'), { recursive: true })
+    cpSync(join(root, 'packages/generation-capabilities'), join(cleanRunner, 'packages/generation-capabilities'), { recursive: true })
     const managedKitDir = join(cleanHome, '.omnimux-dev/profiles/omnimux/.materialize-snapshots/plugins/dsh-ui-kit/lib')
     mkdirSync(managedKitDir, { recursive: true })
     writeFileSync(join(cleanHome, '.omnimux-dev/profiles/omnimux/.materialize-snapshots/plugins/dsh-ui-kit/package.json'), '{"name":"dsh-ui-kit","version":"0.1.0"}\n')

@@ -226,6 +226,11 @@
       "types": "./types/presets/media-resolver.d.ts",
       "import": "./src/presets/media-resolver.js",
       "default": "./src/presets/media-resolver.js"
+    },
+    "./model-contracts": {
+      "types": "./types/model-contracts.d.ts",
+      "import": "./src/model-contracts.js",
+      "default": "./src/model-contracts.js"
     }
   },
   "files": [
