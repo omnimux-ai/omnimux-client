@@ -1670,16 +1670,43 @@ export function createBotTasksService(ctx, {
     }
   }
 
-  function enqueueReconcile(event = {}) {
+  async function reconcileHeldWork({ work } = {}) {
+    if (!work?.sessionId) return
+    await runWithStateLock(async () => {
+      if (disposed || isUnavailable() || !hasCoordDb()) return
+      const held = coordDb().getWork(work.workId)
+      if (held?.status !== 'needs_verification' || held.sessionId !== work.sessionId || held.botId !== work.botId) return
+
+      const state = getState()
+      const bot = state.bots?.[held.botId]
+      const task = bot?.tasks?.find(item => item.sessionId === held.sessionId && taskWorkIdOf(item) === held.workId)
+      if (!task || !ACTIVE_TASK_STATUSES.has(task.status) || task.status === 'waiting_work'
+        || ownerOf?.(task.sessionId)?.pendingFinish) return
+
+      await commitState({
+        ...state,
+        bots: {
+          ...state.bots,
+          [bot.id]: {
+            ...bot,
+            tasks: bot.tasks.map(item => (item.id === task.id ? { ...item, status: 'waiting_work', updatedAt: Date.now() } : item)),
+          },
+        },
+      })
+    })
+  }
+
+  function enqueueReconcile(event = {}, reconcile = reconcileSettledWork) {
     if (disposed) return
     const p = Promise.resolve()
-      .then(() => reconcileSettledWork(event))
-      .catch(err => warn('omnimux-bots: reconcileSettledWork failed', err))
+      .then(() => reconcile(event))
+      .catch(err => warn('omnimux-bots: coordinated task update failed', err))
       .finally(() => { pendingReconciles.delete(p) })
     pendingReconciles.add(p)
   }
 
   const offWorkSettled = scheduler?.addWorkSettledListener?.(enqueueReconcile)
+  const offWorkHeld = scheduler?.addWorkHeldListener?.(event => enqueueReconcile(event, reconcileHeldWork))
 
   async function flushSettled() {
     while (pendingReconciles.size > 0 || activeTurnEndPromises.size > 0) {
@@ -1708,17 +1735,16 @@ export function createBotTasksService(ctx, {
     const isPeerWork = currentTask.origin === 'bot-handoff'
       || (currentTask.origin === 'fg-handoff' && Boolean(currentTask.workId || fallbackPeerWork) && dbWork?.originKind !== 'task')
 
-    if (reason?.kind === 'aborted') {
+    const abortedTurn = reason?.kind === 'aborted'
+    if (abortedTurn && !isPeerWork) {
       await settleTask(currentBot, currentTask, 'stopped', {
         error: String(reason.reason?.reason ?? reason.reason?.kind ?? 'cancelled'),
-        notifyForeground: !isPeerWork,
-        settleWork: !isPeerWork,
       })
       return
     }
 
-    const evidence = await readSessionEvidence(ctx, currentTask.sessionId)
-    const said = evidence.status === 'ok' ? extractLastReply(evidence.events) : ''
+    const evidence = abortedTurn ? undefined : await readSessionEvidence(ctx, currentTask.sessionId)
+    const said = evidence?.status === 'ok' ? extractLastReply(evidence.events) : ''
 
     const failedTurn = reason?.kind === 'error' || reason?.kind === 'blocked'
     if (failedTurn && !isPeerWork) {
@@ -1729,6 +1755,7 @@ export function createBotTasksService(ctx, {
       })
       return
     }
+    const interruptedPeerTurn = isPeerWork && (failedTurn || abortedTurn)
 
     const setTaskStatus = async (pickStatus) => {
       let settledTerminalWork
@@ -1740,7 +1767,7 @@ export function createBotTasksService(ctx, {
           || ownerOf?.(latestTask.sessionId)?.pendingFinish) return
         const checkWorkId = latestTask.workId ?? effectiveWorkId
         const latestWork = checkWorkId && hasCoordDb() ? coordDb().getWork(checkWorkId) : undefined
-        if (failedTurn && isPeerWork && latestWork?.sessionId !== latestTask.sessionId) return
+        if (interruptedPeerTurn && latestWork?.sessionId !== latestTask.sessionId) return
         if (latestWork && TERMINAL_TASK_STATUSES.has(latestWork.status)) {
           settledTerminalWork = latestWork
           return
@@ -1771,8 +1798,8 @@ export function createBotTasksService(ctx, {
       }
     }
 
-    if (failedTurn) {
-      // A late native failure can follow a scheduler hold or a newer accepted revision.
+    if (interruptedPeerTurn) {
+      // The scheduler decides whether the input was returned, resumed or ended.
       await setTaskStatus(work => {
         if (['waiting', 'paused', 'needs_verification'].includes(work?.status)) return 'waiting_work'
         if (work?.status === 'queued' || work?.status === 'running') return 'running'
@@ -2114,6 +2141,7 @@ export function createBotTasksService(ctx, {
     if (disposed) return
     disposed = true
     offWorkSettled?.()
+    offWorkHeld?.()
     offInboxInserted()
     offInboxClaimed()
     offAutoHandoffPreStep()

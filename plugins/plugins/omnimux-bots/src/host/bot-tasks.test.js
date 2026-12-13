@@ -9,7 +9,7 @@ import { createHandoffsService } from './handoffs.js'
 import { createScheduler } from './scheduler.js'
 import { indexSessions } from './state.js'
 
-function createTasksFixture(root, { contextRatio = 0.25, forkErrorCode, beforeModel, beforeCommit } = {}) {
+function createTasksFixture(root, { contextRatio = 0.25, forkErrorCode, beforeModel, beforeCommit, withStateLock } = {}) {
   const dshHome = join(root, 'dsh')
   const teamDir = join(root, 'team')
   const altDir = join(root, 'worktree-alt')
@@ -161,6 +161,7 @@ function createTasksFixture(root, { contextRatio = 0.25, forkErrorCode, beforeMo
   const newBotTasksService = () => createBotTasksService(ctx, {
     dshHome,
     getState: () => state,
+    withStateLock,
     async commitState(next) {
       await beforeCommit?.(next)
       state = next
@@ -2582,6 +2583,107 @@ test('background delegation keeps the task open when an old failure follows a ho
       if (coordinated === 'queued') {
         assert.equal(run.db.listInbox(work.workId, { unreadOnly: true }).find(row => row.kind === 'revise').bodyPreview, 'Use the latest draft')
       }
+    })
+  }
+})
+
+async function persistBackgroundToolFailure(t, h) {
+  const run = startBackgroundDelegation(t, h, 'Review the original draft')
+  await run.submission
+  const work = run.work()
+  const { sessionId, workId } = work
+  const task = h.getState().bots['bot-1'].tasks.find(item => item.workId === workId)
+  assert.equal(task.status, 'running')
+  assert.equal(work.status, 'running')
+
+  h.emitSessionEvent(sessionId, { type: 'turn/start', data: { turn: 1 } })
+  h.emitSessionEvent(sessionId, {
+    type: 'user/message',
+    data: { source: { coordWorkId: workId, idempotencyKey: work.activeDeliveryKey } },
+  })
+  h.emitSessionEvent(sessionId, { type: 'tool/call', data: { callId: 'save', name: 'save' } })
+  const events = h.sessions.get(sessionId).events
+  events.push({
+    seq: events.length,
+    type: 'turn/end',
+    data: { turn: 1, reason: { kind: 'error', error: { code: 'TIMEOUT', message: 'Tool effects unknown' } } },
+  })
+  return { run, sessionId, workId, task }
+}
+
+test('background delegation with a missed tool failure projects the saved verification hold into the task list', async t => {
+  const h = createBindingFixture(t)
+  const { run, sessionId, workId, task } = await persistBackgroundToolFailure(t, h)
+  await h.scheduler.kickScheduler({ workId })
+  await new Promise(resolve => setImmediate(resolve))
+  await h.botTasks.flushSettled()
+
+  assert.equal(run.work().status, 'needs_verification')
+  assert.equal(h.botTasks.tasksView().find(item => item.id === task.id).status, 'waiting_work')
+  const saved = h.getState().bots['bot-1'].tasks.find(item => item.id === task.id)
+  assert.equal(saved.status, 'waiting_work')
+  assert.equal(saved.endedAt, undefined)
+  assert.equal(run.db.listCalls({ childWorkId: workId })[0].status, 'open')
+  assert.equal(h.prompts.filter(prompt => prompt.sessionId === sessionId).length, 1)
+})
+
+test('a verification hold waiting for the task state lock cannot hide work that has resumed', async t => {
+  const release = Promise.withResolvers()
+  let blockLock = false
+  let lockWaiters = 0
+  const h = createBindingFixture(t, {
+    async withStateLock(fn) {
+      if (blockLock) {
+        lockWaiters++
+        await release.promise
+      }
+      return fn()
+    },
+  })
+  const { run, workId, task } = await persistBackgroundToolFailure(t, h)
+  blockLock = true
+  try {
+    await h.scheduler.kickScheduler({ workId })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(lockWaiters, 1)
+    assert.equal(run.work().status, 'needs_verification')
+    assert.equal(run.db.resumeWork(workId, { resumeChain: false }).resumed, true)
+  } finally {
+    release.resolve()
+  }
+  await h.botTasks.flushSettled()
+  assert.equal(h.botTasks.tasksView().find(item => item.id === task.id).status, 'running')
+})
+
+test('a native abort leaves returned delegation input waiting and a settled cancellation stopped', async t => {
+  for (const returned of [true, false]) {
+    await t.test(returned ? 'returned input' : 'settled cancellation', async t => {
+      const h = createBindingFixture(t)
+      const run = startBackgroundDelegation(t, h, 'Review the original draft')
+      await run.submission
+      const { sessionId, workId, activeDeliveryKey } = run.work()
+      h.emitSessionEvent(sessionId, { type: 'turn/start', data: { turn: 1 } })
+      if (returned) {
+        const original = { id: activeDeliveryKey, source: { coordWorkId: workId, idempotencyKey: activeDeliveryKey } }
+        h.agents.get(sessionId).inbox.nextTurn.push(original)
+        h.emitSessionEvent(sessionId, {
+          type: 'agent/inbox/spliced',
+          data: { target: 'next-turn', start: 0, inserted: [original] },
+        })
+      }
+      h.emitSessionEvent(sessionId, {
+        type: 'turn/end',
+        data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } },
+      })
+      await h.botTasks.flushSettled()
+
+      assert.equal(run.work().status, returned ? 'needs_verification' : 'stopped')
+      const task = h.botTasks.tasksView().find(item => item.sessionId === sessionId)
+      assert.equal(task.status, returned ? 'waiting_work' : 'stopped')
+      assert.equal(Boolean(task.endedAt), !returned)
+      const [call] = run.db.listCalls({ childWorkId: workId })
+      assert.equal(call.status === 'open', returned)
+      assert.equal(h.prompts.filter(prompt => prompt.sessionId === sessionId).length, 1)
     })
   }
 })

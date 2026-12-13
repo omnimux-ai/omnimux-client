@@ -471,19 +471,26 @@ export async function queryDeliveryStatus(ctx, sessionId, query, { dshHome, home
 
   const liveAgent = ctx.agents?.get?.(sessionId) ?? ctx.get?.('agents')?.get?.(sessionId)
   const effectiveLiveStatus = liveStatus ?? (liveAgent ? liveAgent.status : 'idle')
-  if (liveAgent && typeof liveAgent.session?.snapshotEvents === 'function') {
-    return inspectDeliveryStatusFromEvents(liveAgent.session.snapshotEvents(), query, {
-      inheritedEventCount: liveAgent.session.inheritedEventCount ?? 0,
-      liveStatus: effectiveLiveStatus,
-      liveInbox: liveAgent.inbox,
+  const liveSession = liveAgent?.session ?? ctx.sessions?.get?.(sessionId)
+  const inspect = async (events, inheritedEventCount, live) => {
+    const receipt = inspectDeliveryStatusFromEvents(events, query, {
+      inheritedEventCount, liveStatus: effectiveLiveStatus, liveInbox: liveAgent?.inbox,
     })
+    // The live cut can include turn/end before the JSONL writer drains it.
+    // Flush the exact session after taking the cut, never a replacement.
+    if (live && receipt.consumed && ['completed', 'failed'].includes(receipt.status)) {
+      if (!liveSession || await ctx.sessions?.flush?.(liveSession) !== true) {
+        throw Object.assign(new Error('Could not confirm persistence of the original turn.'), { code: 'session/flush_unconfirmed' })
+      }
+      signal?.throwIfAborted?.()
+    }
+    return receipt
   }
-  if (liveAgent?.session && Array.isArray(liveAgent.session.events)) {
-    return inspectDeliveryStatusFromEvents(liveAgent.session.events, query, {
-      inheritedEventCount: liveAgent.session.inheritedEventCount ?? 0,
-      liveStatus: effectiveLiveStatus,
-      liveInbox: liveAgent.inbox,
-    })
+  if (typeof liveAgent?.session?.snapshotEvents === 'function') {
+    return inspect(liveSession.snapshotEvents(), liveSession.inheritedEventCount ?? 0, true)
+  }
+  if (Array.isArray(liveAgent?.session?.events)) {
+    return inspect(liveSession.events, liveSession.inheritedEventCount ?? 0, true)
   }
 
   const sessionQuery = ctx.sessionQuery ?? ctx.get?.('sessionQuery')
@@ -495,11 +502,7 @@ export async function queryDeliveryStatus(ctx, sessionId, query, { dshHome, home
       const events = Array.isArray(obs?.events)
         ? obs.events
         : (Array.isArray(obs?.records) ? obs.records.map(r => r.event) : [])
-      return inspectDeliveryStatusFromEvents(events, query, {
-        inheritedEventCount: obs?.inheritedEventCount ?? 0,
-        liveStatus: effectiveLiveStatus,
-        liveInbox: liveAgent?.inbox,
-      })
+      return inspect(events, obs?.inheritedEventCount ?? 0, obs?.source === 'live')
     } catch (error) {
       if (isCorruptSessionError(error)) failUnreadable(error)
       if (isNotFoundSessionError(error)) return handleNotFound(error)
@@ -532,7 +535,7 @@ export async function queryDeliveryStatus(ctx, sessionId, query, { dshHome, home
       if (isNotFoundSessionError(error)) return handleNotFound(error)
       throw error
     }
-    return inspectDeliveryStatusFromEvents(pages.reverse().flat(), query, { liveStatus: effectiveLiveStatus })
+    return inspect(pages.reverse().flat(), 0, Boolean(liveSession))
   }
 
   return handleNotFound(new Error('No sessionQuery available'))

@@ -1593,6 +1593,53 @@ test('receipt checks require a consumed terminal turn for this key and an idle o
   assert.deepEqual(h.settled, [h.workId])
 })
 
+test('a missed terminal receipt from live memory needs a confirmed session flush before settlement', async t => {
+  for (const source of ['events', 'snapshot', 'observation']) {
+    const h = await missedReceipt(t, { live: true, kind: source === 'observation' ? 'error' : 'completed' })
+    const session = h.sessions.get(h.sessionId)
+    if (source === 'snapshot') session.snapshotEvents = () => h.events
+    if (source === 'observation') h.agents.delete(h.sessionId)
+    let durable = false
+    let checks = 0
+    h.ctx.sessions.flush = async current => {
+      if (current !== session) return true
+      ++checks
+      if (!durable && source === 'snapshot') throw new Error('Could not persist the terminal event')
+      return durable
+    }
+    await h.scheduler.kickScheduler()
+    await drain()
+    assert.equal(h.db.getWork(h.workId).status, 'running')
+    assert.deepEqual(h.settled, [])
+    assert.equal(h.prompts.length, 1)
+    assert.equal(checks, 1)
+    durable = true
+    await h.scheduler.kickScheduler()
+    await drain()
+    assert.deepEqual(h.settled, [h.workId])
+    assert.deepEqual(h.prompts.map(p => p.sessionId), [h.sessionId, h.parent.sessionId])
+  }
+})
+
+test('an idle replacement during a slow missed receipt read gets one fresh check without unrelated input', async t => {
+  const gate = Promise.withResolvers()
+  const h = await missedReceipt(t, { beforeObserve: () => gate.promise, text: 'Stale report' })
+  t.after(() => gate.resolve())
+  await h.scheduler.kickScheduler()
+  await drain()
+  const { agent } = await h.ctx.sessionController.resolveAgent(h.sessionId)
+  agent.session.events[2].data.message.content = 'Current report'
+  for (const handler of h.handlers.get('agent/status')) handler({ agent, status: 'idle' })
+  await drain()
+  assert.deepEqual(h.settled, [])
+  gate.resolve()
+  await drain()
+  assert.deepEqual(h.settled, [h.workId])
+  assert.deepEqual(h.prompts.map(p => p.sessionId), [h.parent.sessionId])
+  assert.match(h.prompts[0].content[0].text, /Current report/)
+  assert.doesNotMatch(h.prompts[0].content[0].text, /Stale report/)
+})
+
 test('a slow missed-end read does not block independent dispatch or overwrite cancellation', async t => {
   const gate = Promise.withResolvers()
   let reads = 0
