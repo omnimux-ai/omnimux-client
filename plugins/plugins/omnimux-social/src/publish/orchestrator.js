@@ -181,6 +181,19 @@ export function createPublishOrchestrator(deps) {
       mediaPaths: input.mediaPaths,
     })
 
+    const hasCoverInput = Boolean(input.coverHash || input.coverPath)
+    let cover = null
+    if (hasCoverInput) {
+      const resolvedCoverList = await mediaStore.resolveMediaItems({
+        mediaHashes: input.coverHash ? [input.coverHash] : [],
+        mediaPaths: input.coverPath ? [input.coverPath] : [],
+      })
+      cover = resolvedCoverList[0] || null
+      if (cover && cover.kind !== 'image') {
+        throw new SocialError('media-invalid', 'Video cover must be an image file (JPG, PNG, or WebP)')
+      }
+    }
+
     return recordsStore.create({
       platform,
       title: input.title,
@@ -191,6 +204,8 @@ export function createPublishOrchestrator(deps) {
       autoClose: input.autoClose,
       mode: input.mode,
       media,
+      coverMode: input.coverMode,
+      cover,
       accounts: selectedAccounts,
     })
   }
