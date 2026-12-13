@@ -4,7 +4,7 @@
  */
 import { currentSessionId } from '../workbench/host-adapter.js';
 import { submittedAttachmentStore } from './submittedAttachmentStore.ts';
-import { resolveProductPreview } from '../components/product-picker/product-attachment-sync.js';
+import { resolveProductPreview } from '@omnimux/client-shared/product-attachment-sync';
 import {
   hasExplicitVideoExtension,
   isVideoAttachment,

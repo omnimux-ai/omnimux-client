@@ -6,15 +6,15 @@ import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 
-const modalPath = new URL('../../../omnimux/src/client/presets/CreativePresetsModal.jsx', import.meta.url).pathname
+const modalPath = new URL('../../../../packages/client-shared/src/presets/CreativePresetsModal.jsx', import.meta.url).pathname
 const output = await build({
   entryPoints: [modalPath],
   bundle: true,
   write: false,
   format: 'cjs',
   platform: 'node',
-  absWorkingDir: new URL('../../../omnimux/src/client/presets', import.meta.url).pathname,
-  external: ['react', 'react-dom', '@omnimux/client-shared/split-modal-dialog']
+  absWorkingDir: new URL('../../../../packages/client-shared/src/presets', import.meta.url).pathname,
+  external: ['react', 'react-dom', '../split-modal-dialog.jsx']
 })
 
 const module = { exports: {} }

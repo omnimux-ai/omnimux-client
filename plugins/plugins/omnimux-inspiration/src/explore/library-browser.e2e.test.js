@@ -4,14 +4,14 @@ import { readFileSync } from 'node:fs'
 import { JSDOM } from 'jsdom'
 import { createAttachmentStore } from '@omnimux/client-shared/attachments-store'
 import { createComposerAddController } from '../../../omnimux/src/client/composer-add/controller.js'
-import { LIBRARY_STAGE_EVENT, LIBRARY_TABS } from '../../../omnimux/src/client/composer-add/library-stage-model.js'
+import { LIBRARY_STAGE_EVENT, LIBRARY_TABS } from '@omnimux/client-shared/library-stage-model'
 import { LIBRARY_STAGE_PROMPT_EVENT, mergeLibraryPrompt, promptForCard } from '@omnimux/client-shared/library-prompt'
 import { zh } from '../../../omnimux/src/client/locales.js'
 
 const zhLookup = new Map(Object.entries(zh))
 
 const guideSource = readFileSync(new URL('./SessionGuide.jsx', import.meta.url), 'utf8')
-const styleSource = readFileSync(new URL('../../../omnimux/src/client/session-guide/styles.js', import.meta.url), 'utf8')
+const styleSource = readFileSync(new URL('../../../../packages/client-shared/src/session-guide/styles.js', import.meta.url), 'utf8')
 const assetHubSource = readFileSync(new URL('../../../omnimux-assets/src/asset-hub/AssetHubPanel.jsx', import.meta.url), 'utf8')
 const geometrySource = readFileSync(new URL('../../../omnimux/src/client/workbench/geometry.js', import.meta.url), 'utf8')
 

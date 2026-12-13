@@ -8,7 +8,7 @@ import { getGlobalAttachmentStore } from '@omnimux/client-shared/attachments-sto
 import { submittedAttachmentStore } from '../../src/client/attachments/submittedAttachmentStore.ts';
 import { scanAndEnhanceUserAttachments } from '../../src/client/attachments/userMessageAttachmentsEnhancer.ts';
 import { buildAttachedContextBlock } from '../../src/client/attachments/prompt-assembly.ts';
-import { syncProductAttachment, removeProductAttachment } from '../../src/client/components/product-picker/product-attachment-sync.js';
+import { syncProductAttachment, removeProductAttachment } from '@omnimux/client-shared/product-attachment-sync';
 
 describe('E2E: Product Selection, Message Thumbnail and Context Attachment (Issue #2505)', () => {
   it('handles product attachment lifecycle: selection, context injection, and message thumbnail rendering', () => {

@@ -1,9 +1,9 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { focusEditorElement } from '@omnimux/client-shared/focus-editor'
 import { detectOffset } from '../attachments/linkReference.ts'
-import { getCreativePresetsStore } from '../presets/presets-store.js'
+import { getCreativePresetsStore } from '@omnimux/client-shared/presets/store'
 import { getComposerModeStore } from '../composer-mode/composer-mode-store.js'
-import { compileCreativePrompt } from '../presets/compiler.js'
+import { compileCreativePrompt } from '@omnimux/client-shared/presets/compiler'
 import { getGlobalShadowContextStore } from '../reference/shadow-context.ts'
 import { submittedAttachmentStore } from '../attachments/submittedAttachmentStore.ts'
 import {

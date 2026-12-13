@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { runStyleDomProbe } from '../../../../scripts/test-fixtures/style-dom-probe.mjs';
+import { GUIDE_CSS as omnimuxCss } from '../../../../packages/client-shared/src/session-guide/styles.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const marketRoot = join(here, '../..');
@@ -21,7 +22,7 @@ const cardEnd = marketCss.indexOf('/* 插件专栏', cardStart);
 assert.ok(cardStart !== -1 && cardEnd > cardStart, '市场 CSS 必须包含完整方案 A 卡片样式块');
 const cardBlock = marketCss.slice(cardStart, cardEnd);
 
-const omnimuxStylesSrc = readFileSync(join(pluginsRoot, 'omnimux/src/client/session-guide/styles.js'), 'utf8');
+const omnimuxStylesSrc = readFileSync(join(pluginsRoot, '../packages/client-shared/src/session-guide/styles.js'), 'utf8');
 const featuredSrc = readFileSync(join(marketRoot, 'src/client/plaza/FeaturedCard.jsx'), 'utf8');
 
 const built = await build({
@@ -137,7 +138,6 @@ test('regression(Issue #410): 工作台卡片静息态即左对齐展示标题�
   assert.equal(opened, 1);
 
   // 真实浏览器探测双向样式表加载顺序均零冲突、左对齐几何、无双边框与 28px 紧凑折叠
-  const { GUIDE_CSS: omnimuxCss } = await import(join(pluginsRoot, 'omnimux/src/client/session-guide/styles.js'));
   assert.ok(omnimuxCss && omnimuxCss.length > 1000, '必须完整加载 GUIDE_CSS（不得为空）');
 
   const shelfTitles = [
@@ -256,7 +256,7 @@ test('regression(Issue #410): 工作台卡片静息态即左对齐展示标题�
 
         const tplWrap = document.querySelector('.omnimux-tpl-card.is-skill-card');
         const shelfSummaries = Array.from(document.querySelectorAll('#shelf-1205-probe .omnimux-skill-card-summary'));
-        const minSummaryClientH = Math.min(...shelfSummaries.map((el) => el.clientHeight));
+        const minSummaryClientH = shelfSummaries.reduce((m, el) => Math.min(m, el.clientHeight), Infinity);
 
         return {
           textAlign: getComputedStyle(title).textAlign,

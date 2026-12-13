@@ -1,9 +1,8 @@
 export const GUIDE_STYLE_ID = 'omnimux-session-guide-style'
 export const GUIDE_CSS = `
-/* 浮层底色必须不透明：本 Host 主题没有定义 --dsw-alias-bg-elevated，
-   裸用 var() 会把这个属性算成 transparent，浮层与弹窗会整片透出底层内容。 */
+/* 浮层底色必须不透明：统一使用上游已定义的实体层 Token 与中性色兜底。 */
 [data-omnimux-starter-host] {
-  --omnimux-surface-dialog:var(--dsw-alias-bg-elevated, var(--dsw-alias-bg-layer-2, var(--dsw-static-neutral-800)));
+  --omnimux-surface-dialog:var(--dsw-alias-bg-layer-2, var(--dsw-static-neutral-800));
 }
 /* 分栏弹窗右侧的雾面毛玻璃面板：24px 高斯雾化 + 82% 微透。
    默认值由宿主浮层底色派生，浅色主题得到浅色玻璃、暗色主题得到深色玻璃，
@@ -1226,7 +1225,7 @@ html[data-omnimux-rightbar-open="true"]:not([data-omnimux-rightbar-fullscreen="t
 /* Popular Card Cover Illustrations */
 .cover-bg-mesh { fill: var(--dsw-alias-bg-layer-2); }
 .cover-bg-alt { fill: var(--dsw-alias-bg-layer-2); }
-.cover-screen { fill: var(--dsw-alias-bg-elevated); stroke: var(--dsw-alias-border-l3); }
+.cover-screen { fill: var(--dsw-alias-bg-layer-2); stroke: var(--dsw-alias-border-l3); }
 .cover-display { fill: var(--dsw-alias-bg-base); }
 .cover-brand-badge { fill: var(--dsw-alias-interactive-bg-active); stroke: var(--dsw-alias-brand-primary); }
 .cover-text-white { fill: var(--dsw-alias-label-primary); font-family: inherit; }
@@ -1238,11 +1237,11 @@ html[data-omnimux-rightbar-open="true"]:not([data-omnimux-rightbar-fullscreen="t
 .cover-stand { fill: var(--dsw-alias-border-l3); }
 .cover-stand-base { fill: var(--dsw-alias-border-l2); }
 .cover-circle-halo { fill: var(--dsw-alias-interactive-bg-hover); }
-.cover-url-bar { fill: var(--dsw-alias-bg-elevated); stroke: var(--dsw-alias-brand-primary); }
+.cover-url-bar { fill: var(--dsw-alias-bg-layer-2); stroke: var(--dsw-alias-brand-primary); }
 .cover-url-icon { stroke: var(--dsw-alias-label-secondary); fill: none; }
 .cover-circle-btn { fill: var(--dsw-alias-button-primary-fill); }
 .cover-play-triangle { fill: var(--dsw-alias-brand-primary); }
-.cover-grid-card { fill: var(--dsw-alias-bg-elevated); stroke: var(--dsw-alias-border-l2); }
+.cover-grid-card { fill: var(--dsw-alias-bg-layer-2); stroke: var(--dsw-alias-border-l2); }
 
 /* ==================== 复刻爆款视频（重现病毒式广告）模态框 ==================== */
 .omnimux-recreate-left-container {
@@ -1763,7 +1762,7 @@ html[data-omnimux-rightbar-open="true"]:not([data-omnimux-rightbar-fullscreen="t
 }
 .omnimux-recreate-submit-btn {
   background: var(--dsw-alias-brand-primary) !important;
-  color: var(--dsw-alias-button-primary-text) !important;
+  color: var(--dsw-alias-label-on-color) !important;
   box-shadow: 0 4px 16px var(--dsw-alias-interactive-bg-active) !important;
 }
 .omnimux-recreate-submit-btn:hover {
@@ -2230,7 +2229,7 @@ html[data-omnimux-rightbar-open="true"]:not([data-omnimux-rightbar-fullscreen="t
   height: 40px;
   border-radius: 10px;
   background: var(--dsw-alias-brand-primary) !important;
-  color: var(--dsw-alias-button-primary-text) !important;
+  color: var(--dsw-alias-label-on-color) !important;
   font-size: 15px;
   font-weight: 600;
   border: 0;
@@ -2327,14 +2326,13 @@ html[data-omnimux-rightbar-open="true"]:not([data-omnimux-rightbar-fullscreen="t
   --omnimux-trending-card-scrim-strong:color-mix(in srgb, var(--dsw-static-neutral-1000) 92%, transparent);
   --omnimux-trending-region-bg:color-mix(in srgb, var(--dsw-static-neutral-1000) 45%, transparent);
   --omnimux-trending-metric-muted:color-mix(in srgb, var(--dsw-static-neutral-00) 45%, transparent);
-  /* 浮层底色必须不透明：--dsw-alias-bg-elevated 在本 Host 主题未定义，
-     裸用 var() 会让整个下拉菜单的计算值退化成 transparent。 */
-  --omnimux-trending-menu-bg:var(--dsw-alias-bg-elevated, var(--dsw-alias-bg-layer-3, var(--dsw-static-neutral-800)));
+  /* 浮层底色必须不透明：统一使用上游已定义的 bg-layer-3 实体层 Token。 */
+  --omnimux-trending-menu-bg:var(--dsw-alias-bg-layer-3, var(--dsw-static-neutral-800));
   --omnimux-trending-menu-ring:var(--dsw-alias-border-l2);
   --omnimux-trending-menu-shadow:color-mix(in srgb, var(--dsw-static-neutral-1000) 55%, transparent);
   /* 示例数据标注：底色同样必须不透明；描边用标签色混合，浅色主题下也可见。
      封面用的 cover-line 是「白 16%」，只适用于深色封面之上，不能拿来当页面底上的描边。 */
-  --omnimux-trending-chip-bg:var(--dsw-alias-bg-elevated, var(--dsw-alias-bg-layer-3, var(--dsw-static-neutral-800)));
+  --omnimux-trending-chip-bg:var(--dsw-alias-bg-layer-3, var(--dsw-static-neutral-800));
   --omnimux-trending-chip-line:color-mix(in srgb, var(--dsw-alias-label-tertiary) 42%, transparent);
   /* 吸顶栏遮罩：底色取自 design.md 的页面主背景 Token（深色 #111113 / 浅色 #fff），
      并以近乎不透明的权重混合——卡片从下方穿行时必须被彻底挡住，
@@ -3181,16 +3179,16 @@ body[data-ds-dark-theme] .omnimux-skill-card .omx-skill-card-category {
 .omnimux-trending-overlay-btn.is-secondary {
   flex:1 1 0; min-width:0; width:100%; white-space:nowrap;
   height:28px; padding:0 6px; border-radius:9999px;
-  background:var(--dsw-alias-bg-elevated, var(--dsw-alias-bg-layer-2));
+  background:var(--dsw-alias-bg-layer-2);
   color:var(--dsw-alias-label-primary);
   border:1px solid var(--dsw-alias-border-l3);
 }
 .omnimux-trending-overlay-btn.is-secondary:hover:not(:disabled) {
-  background:color-mix(in srgb, var(--dsw-alias-bg-elevated, var(--dsw-alias-bg-layer-2)) 92%, var(--dsw-alias-label-primary) 8%);
+  background:color-mix(in srgb, var(--dsw-alias-bg-layer-2) 92%, var(--dsw-alias-label-primary) 8%);
   border-color:var(--dsw-alias-border-l4);
 }
 .omnimux-trending-overlay-btn.is-secondary:active:not(:disabled) {
-  background:color-mix(in srgb, var(--dsw-alias-bg-elevated, var(--dsw-alias-bg-layer-2)) 86%, var(--dsw-alias-label-primary) 14%);
+  background:color-mix(in srgb, var(--dsw-alias-bg-layer-2) 86%, var(--dsw-alias-label-primary) 14%);
   border-color:var(--dsw-alias-border-l4);
 }
 .omnimux-trending-overlay-btn.is-primary {
@@ -3245,7 +3243,7 @@ body[data-ds-dark-theme] .omnimux-skill-card .omx-skill-card-category {
   position:relative; width:100%; max-width:760px; max-height:88vh;
   display:flex; flex-direction:column;
   background:var(--omnimux-surface-dialog);
-  border:1px solid var(--dsw-alias-border);
+  border:1px solid var(--dsw-alias-border-l2);
   border-radius:16px;
   box-shadow:0 12px 36px color-mix(in srgb, var(--dsw-static-neutral-1000) 35%, transparent);
   overflow:hidden;
@@ -3382,7 +3380,7 @@ body[data-ds-dark-theme] .omnimux-skill-card .omx-skill-card-category {
   transition:background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), opacity var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
 }
 .omnimux-trending-modal-btn.is-secondary {
-  background:transparent; border-color:var(--dsw-alias-border);
+  background:transparent; border-color:var(--dsw-alias-border-l2);
   color:var(--dsw-alias-label-primary);
 }
 .omnimux-trending-modal-btn.is-secondary:hover {
@@ -3551,7 +3549,7 @@ html[data-omnimux-rightbar-open="true"]:not([data-omnimux-rightbar-fullscreen="t
   white-space:nowrap; transition:background 0.15s ease, color 0.15s ease; user-select:none;
 }
 .omnimux-explore-primary-tab svg { width:15px; height:15px; stroke-width:1.9; flex-shrink:0; opacity:0.85; }
-.omnimux-explore-primary-tab:hover { background:var(--dsw-alias-interactive-bg-subtle, rgba(255,255,255,0.06)); color:var(--dsw-alias-label-primary); }
+.omnimux-explore-primary-tab:hover { background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-label-primary); }
 .omnimux-explore-primary-tab:hover svg { opacity:1; }
 .omnimux-explore-primary-tab.active { background:var(--dsw-alias-interactive-bg-hover, rgba(255,255,255,0.12)); color:var(--dsw-alias-label-primary); font-weight:600; }
 .omnimux-explore-primary-tab.active svg { opacity:1; stroke-width:2.1; }

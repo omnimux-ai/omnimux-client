@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const controllerSource = readFileSync(join(here, '../../src/client/composer-add/controller.js'), 'utf8');
-const stylesSource = readFileSync(join(here, '../../src/client/session-guide/styles.js'), 'utf8');
+const stylesSource = readFileSync(join(here, '../../../../packages/client-shared/src/session-guide/styles.js'), 'utf8');
 const exploreSectionSource = readFileSync(join(here, '../../src/client/session-guide/templates/ExploreTemplatesSection.jsx'), 'utf8');
 const dockingHookSource = readFileSync(join(here, '../../src/client/session-guide/useComposerDocking.js'), 'utf8');
 

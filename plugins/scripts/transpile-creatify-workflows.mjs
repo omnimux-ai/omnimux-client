@@ -412,7 +412,7 @@ function main() {
   // 写入首页精选卡片数据
   const homeCardsPath = path.resolve(
     process.cwd(),
-    'plugins/omnimux/src/client/session-guide/templates/featured-apps-data.js'
+    'packages/client-shared/src/templates/featured-apps-data.js'
   );
   const homeCardsContent = `/**
  * 7 大王牌精选 AI 应用首页卡片数据源

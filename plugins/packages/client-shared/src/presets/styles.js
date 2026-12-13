@@ -350,7 +350,7 @@ export const PRESETS_CSS = `
 
 .omnimux-preset-card:hover .omnimux-preset-media-box {
   border-color: var(--dsw-alias-border-l3);
-  box-shadow: var(--dsw-alias-shadow-md, none);
+  box-shadow: var(--dsw-shadow-lv2, none);
 }
 
 .omnimux-preset-card.is-selected .omnimux-preset-media-box {
@@ -508,7 +508,7 @@ export const PRESETS_CSS = `
   font-weight: 600;
   cursor: pointer;
   transition: opacity 150ms ease, transform 120ms ease;
-  box-shadow: var(--dsw-alias-shadow-md, none);
+  box-shadow: var(--dsw-shadow-lv2, none);
 }
 .omnimux-presets-submit-btn:hover {
   opacity: 0.92;
@@ -550,7 +550,7 @@ export const PRESETS_CSS = `
   background: var(--dsw-alias-bg-layer-1);
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 20px;
-  box-shadow: var(--dsw-alias-shadow-lg, none);
+  box-shadow: var(--dsw-shadow-lv3, none);
   overflow: hidden;
   position: relative;
   animation: omnimux-dimension-card-in var(--omnimux-motion-dur-base, 200ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards;

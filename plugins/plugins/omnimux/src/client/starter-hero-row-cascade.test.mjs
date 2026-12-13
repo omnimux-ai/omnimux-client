@@ -14,7 +14,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { JSDOM } from 'jsdom'
 import { COMPOSER_COMPACT_CSS } from './composer-compact.js'
-import { GUIDE_CSS } from './session-guide/styles.js'
+import { GUIDE_CSS } from '@omnimux/client-shared/session-guide-styles'
 
 /** 把 CSS 文本拆成顶层 `{ selector, body }`；at-rule 块整块跳过（本文件对比的规则都在顶层）。 */
 function parseRules(css) {

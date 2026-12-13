@@ -141,6 +141,91 @@
       "types": "./types/skills/skill-card.d.ts",
       "import": "./src/skills/SkillCard.jsx",
       "default": "./src/skills/SkillCard.jsx"
+    },
+    "./inspiration-row": {
+      "types": "./types/inspiration-row.d.ts",
+      "import": "./src/inspiration-row.js",
+      "default": "./src/inspiration-row.js"
+    },
+    "./product-attachment-sync": {
+      "types": "./types/product-attachment-sync.d.ts",
+      "import": "./src/product-attachment-sync.js",
+      "default": "./src/product-attachment-sync.js"
+    },
+    "./featured-apps-data": {
+      "types": "./types/templates/featured-apps-data.d.ts",
+      "import": "./src/templates/featured-apps-data.js",
+      "default": "./src/templates/featured-apps-data.js"
+    },
+    "./templates/locale": {
+      "types": "./types/templates/template-locale.d.ts",
+      "import": "./src/templates/template-locale.js",
+      "default": "./src/templates/template-locale.js"
+    },
+    "./templates/client": {
+      "types": "./types/templates/creative-templates-client.d.ts",
+      "import": "./src/templates/creative-templates-client.js",
+      "default": "./src/templates/creative-templates-client.js"
+    },
+    "./templates/data": {
+      "types": "./types/templates/templates-data.d.ts",
+      "import": "./src/templates/templates-data.js",
+      "default": "./src/templates/templates-data.js"
+    },
+    "./asset-hub-data": {
+      "types": "./types/asset-hub-data.d.ts",
+      "import": "./src/asset-hub-data.js",
+      "default": "./src/asset-hub-data.js"
+    },
+    "./library-stage-model": {
+      "types": "./types/library-stage-model.d.ts",
+      "import": "./src/library-stage-model.js",
+      "default": "./src/library-stage-model.js"
+    },
+    "./session-guide-styles": {
+      "types": "./types/session-guide/styles.d.ts",
+      "import": "./src/session-guide/styles.js",
+      "default": "./src/session-guide/styles.js"
+    },
+    "./library-flow": {
+      "types": "./types/library-flow/unified-library-grid.d.ts",
+      "import": "./src/library-flow/UnifiedLibraryGrid.jsx",
+      "default": "./src/library-flow/UnifiedLibraryGrid.jsx"
+    },
+    "./library-flow/card": {
+      "types": "./types/library-flow/universal-library-card.d.ts",
+      "import": "./src/library-flow/UniversalLibraryCard.jsx",
+      "default": "./src/library-flow/UniversalLibraryCard.jsx"
+    },
+    "./library-flow/columns": {
+      "types": "./types/library-flow/use-flow-columns.d.ts",
+      "import": "./src/library-flow/useFlowColumns.js",
+      "default": "./src/library-flow/useFlowColumns.js"
+    },
+    "./presets": {
+      "types": "./types/presets/creative-presets-modal.d.ts",
+      "import": "./src/presets/CreativePresetsModal.jsx",
+      "default": "./src/presets/CreativePresetsModal.jsx"
+    },
+    "./presets/catalog": {
+      "types": "./types/presets/catalog.d.ts",
+      "import": "./src/presets/catalog.js",
+      "default": "./src/presets/catalog.js"
+    },
+    "./presets/compiler": {
+      "types": "./types/presets/compiler.d.ts",
+      "import": "./src/presets/compiler.js",
+      "default": "./src/presets/compiler.js"
+    },
+    "./presets/store": {
+      "types": "./types/presets/presets-store.d.ts",
+      "import": "./src/presets/presets-store.js",
+      "default": "./src/presets/presets-store.js"
+    },
+    "./presets/media-resolver": {
+      "types": "./types/presets/media-resolver.d.ts",
+      "import": "./src/presets/media-resolver.js",
+      "default": "./src/presets/media-resolver.js"
     }
   },
   "files": [

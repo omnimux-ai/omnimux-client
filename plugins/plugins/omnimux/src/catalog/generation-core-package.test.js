@@ -440,6 +440,7 @@ test('actual build-client entry rebuilds changed source deterministically and re
     }
     cpSync(core, fixtureCore, { recursive: true })
     cpSync(join(root, 'packages/host-kit'), join(dir, 'packages/host-kit'), { recursive: true })
+    cpSync(join(root, 'packages/client-shared/src'), join(dir, 'packages/client-shared/src'), { recursive: true })
     cpSync(join(hub, 'package.json'), join(fixtureHub, 'package.json'))
     // Resolution through this task's allowed parent dependency links is build-only.
     run(process.execPath, ['scripts/build-client.mjs'], fixtureHub)

@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url'
 import { PNG } from 'pngjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const STYLE_PATH = 'plugins/omnimux/src/client/session-guide/styles.js'
+const STYLE_PATH = 'packages/client-shared/src/session-guide/styles.js'
 
 function findChromePath() {
   if (process.env.CHROME_PATH && existsSync(process.env.CHROME_PATH)) return process.env.CHROME_PATH

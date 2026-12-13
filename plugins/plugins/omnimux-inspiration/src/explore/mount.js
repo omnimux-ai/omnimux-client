@@ -4,8 +4,8 @@
 import { SessionGuide } from './SessionGuide.jsx'
 import { createGuideStore } from '@omnimux/client-shared/session-guide-state'
 import { guideZh, guideEn } from './catalog.js'
-import { installGuideStyles } from '../../../omnimux/src/client/session-guide/styles.js'
-import { resetCreativeTemplates } from '../../../omnimux/src/client/session-guide/templates/creative-templates-client.js'
+import { installGuideStyles } from '@omnimux/client-shared/session-guide-styles'
+import { resetCreativeTemplates } from '@omnimux/client-shared/templates/client'
 
 /**
  * @param {{ slots?: { inject?: Function }, locale?: { register?: Function }, inject?: Function, effect?: Function }} ctx

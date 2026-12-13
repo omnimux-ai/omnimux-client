@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { GUIDE_CSS } from '../../src/client/session-guide/styles.js'
+import { GUIDE_CSS } from '@omnimux/client-shared/session-guide-styles'
 
 test('e2e: default session top layout convergence and safe area breathing space', () => {
   // 1. [data-composer-seat] 在全屏模式拥有 [data-omnimux-starter-host] 时采用 flex-start 向上对齐，消除垂直居中向上负溢出

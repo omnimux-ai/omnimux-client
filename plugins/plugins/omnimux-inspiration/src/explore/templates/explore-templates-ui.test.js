@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 import { createRequire } from 'node:module';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { SHELVES_CONFIG } from '../../../../omnimux/src/client/session-guide/templates/templates-data.js';
+import { SHELVES_CONFIG } from '@omnimux/client-shared/templates/data';
 
 // 使用 esbuild 即时编译 ExploreTemplatesSection.jsx
 const output = await build({

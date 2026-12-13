@@ -32,7 +32,7 @@ test('E2E-1 样式规则核验：技能市场 CSS 中标题中心区悬停上移
 });
 
 test('E2E-2 跨模块对齐核验：首页推荐卡片样式中标题悬停上移与平滑过渡完全一致', () => {
-  const styles = readFileSync(join(root, 'plugins/omnimux/src/client/session-guide/styles.js'), 'utf8');
+  const styles = readFileSync(join(root, 'packages/client-shared/src/session-guide/styles.js'), 'utf8');
   assert.ok(
     styles.includes('.omnimux-skill-card .omx-skill-card-header') && styles.includes('.omnimux-skill-card .omnimux-skill-card-summary'),
     '会话引导样式必须同步定义左对齐标题行与常驻摘要规则',

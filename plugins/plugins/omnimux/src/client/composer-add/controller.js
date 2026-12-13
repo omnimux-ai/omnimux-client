@@ -1,7 +1,7 @@
 import { inferKindFromName, MAX_ATTACHMENTS } from './kind.js'
-import { resolveProductPreview } from '../components/product-picker/product-attachment-sync.js'
-import { promptForCard, tabForKind } from './library-stage-model.js'
-import { adaptCardToAttachmentPayload } from '../workbench/asset-hub-data.js'
+import { resolveProductPreview } from '@omnimux/client-shared/product-attachment-sync'
+import { promptForCard, tabForKind } from '@omnimux/client-shared/library-stage-model'
+import { adaptCardToAttachmentPayload } from '@omnimux/client-shared/asset-hub-data'
 import { getGlobalAssetHubNavStore, ASSET_HUB_TAB_ID } from '@omnimux/client-shared/asset-hub-store'
 
 /**

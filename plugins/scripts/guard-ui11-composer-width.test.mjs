@@ -9,7 +9,7 @@ import { handle } from './guard-ui-design.mjs'
 
 describe('PreToolUse UI11 Composer Width Guard', () => {
   it('UI11: 拦截试图将输入框写为 780px、952px 或 100% 的篡改操作', () => {
-    const targetStyles = 'plugins/omnimux/src/client/session-guide/styles.js'
+    const targetStyles = 'plugins/packages/client-shared/src/session-guide/styles.js'
     const payload = JSON.stringify({
       hook_event_name: 'PreToolUse',
       tool_name: 'edit',
@@ -46,7 +46,7 @@ describe('PreToolUse UI11 Composer Width Guard', () => {
   })
 
   it('UI11: 合规的 680px 声明放行', () => {
-    const targetStyles = 'plugins/omnimux/src/client/session-guide/styles.js'
+    const targetStyles = 'plugins/packages/client-shared/src/session-guide/styles.js'
     const payload = JSON.stringify({
       hook_event_name: 'PreToolUse',
       tool_name: 'edit',

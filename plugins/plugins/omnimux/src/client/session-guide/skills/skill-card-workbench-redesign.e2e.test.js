@@ -14,7 +14,7 @@ import { createRoot } from 'react-dom/client';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const omnimuxRoot = join(here, '../../../..');
-const stylesSrc = readFileSync(join(omnimuxRoot, 'src/client/session-guide/styles.js'), 'utf8');
+const stylesSrc = readFileSync(join(omnimuxRoot, '../../packages/client-shared/src/session-guide/styles.js'), 'utf8');
 const cardSrc = readFileSync(join(omnimuxRoot, '../../packages/client-shared/src/skills/SkillCard.jsx'), 'utf8');
 const catalogSrc = readFileSync(join(omnimuxRoot, '../omnimux-inspiration/src/explore/catalog.js'), 'utf8');
 

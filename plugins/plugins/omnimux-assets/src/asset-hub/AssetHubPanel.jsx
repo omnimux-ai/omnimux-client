@@ -5,7 +5,7 @@ import { AssetHubHeader } from './AssetHubHeader.jsx'
 import { AssetHubToolbar } from './AssetHubToolbar.jsx'
 import { AssetHubGrid } from './AssetHubGrid.jsx'
 import { getGlobalAssetHubNavStore } from '@omnimux/client-shared/asset-hub-store'
-import { loadAssetHubData, filterAssetHubItems, adaptCardToAttachmentPayload } from '../../../omnimux/src/client/workbench/asset-hub-data.js'
+import { loadAssetHubData, filterAssetHubItems, adaptCardToAttachmentPayload } from '@omnimux/client-shared/asset-hub-data'
 import { getGlobalAttachmentStore } from '@omnimux/client-shared/attachments-store'
 import {
   COMPOSER_DRAFT_CHANGED_EVENT,
@@ -25,7 +25,7 @@ import { installAssetHubStyles } from './styles/asset-hub-styles.js'
 import { ensureAssetCardStyles } from '@omnimux/client-shared/picker-cards/asset-card'
 import { ensureProductCardStyles } from '@omnimux/client-shared/picker-cards/product-card'
 import { ensureInspirationCardStyles } from '@omnimux/client-shared/picker-cards/inspiration-card'
-import { ensureLibraryFlowStyles } from '../../../omnimux/src/client/components/library-flow/UnifiedLibraryGrid.jsx'
+import { ensureLibraryFlowStyles } from '@omnimux/client-shared/library-flow'
 
 function getAssetHubCardPrompt(item) {
   const title = String(item?.title || item?.name || '').trim()

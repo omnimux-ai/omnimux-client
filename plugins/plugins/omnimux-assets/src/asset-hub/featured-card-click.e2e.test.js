@@ -7,7 +7,7 @@ import { build } from 'esbuild'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { FEATURED_APPS_LIST } from '../../../omnimux/src/templates/featured-apps-data.js'
+import { FEATURED_APPS_LIST } from '@omnimux/client-shared/featured-apps-data'
 
 const CREATIVE_TEMPLATES = JSON.parse(
   readFileSync(new URL('../../../omnimux/src/templates/creative-templates.json', import.meta.url), 'utf8'),
@@ -49,7 +49,7 @@ async function loadClientBundles() {
   // 模拟真实运行时的独立插件 bundle（omnimux-assets / omnimux / omnimux-inspiration）
   assetHubBundle = await bundleEntry(
     `export { AssetHubPanel } from './AssetHubPanel.jsx'
-     export { resetCreativeTemplates } from '../../../omnimux/src/client/session-guide/templates/creative-templates-client.js'
+     export { resetCreativeTemplates } from '@omnimux/client-shared/templates/client'
      export { getGlobalAssetHubNavStore } from '@omnimux/client-shared/asset-hub-store'
      export { getGlobalAttachmentStore, MAX_ATTACHMENTS_PER_SESSION } from '@omnimux/client-shared/attachments-store'
      export { buildAttachedContextBlock } from '../../../omnimux/src/client/attachments/prompt-assembly.ts'`,

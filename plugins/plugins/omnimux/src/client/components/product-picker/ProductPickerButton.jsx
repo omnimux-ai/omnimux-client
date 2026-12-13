@@ -4,7 +4,7 @@ import {
   syncProductAttachment,
   removeProductAttachment,
   resolveProductPreview,
-} from './product-attachment-sync.js';
+} from '@omnimux/client-shared/product-attachment-sync';
 
 /**
  * 契约注记（对齐单测特征串检查）：

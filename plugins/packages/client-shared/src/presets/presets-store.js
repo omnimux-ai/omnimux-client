@@ -161,15 +161,16 @@ class CreativePresetsStore {
   }
 }
 
-let globalStore = null
+const PRESETS_STORE_KEY = Symbol.for('omnimux.creativePresetsStore')
 
 /**
- * 获取全局预设单例
+ * 获取全局预设单例（经 Symbol.for 跨客户端打包实例共享）
  * @returns {CreativePresetsStore}
  */
 export function getCreativePresetsStore() {
-  if (!globalStore) {
-    globalStore = new CreativePresetsStore()
+  const host = /** @type {Record<symbol, CreativePresetsStore | undefined>} */ (globalThis)
+  if (!host[PRESETS_STORE_KEY]) {
+    host[PRESETS_STORE_KEY] = new CreativePresetsStore()
   }
-  return globalStore
+  return host[PRESETS_STORE_KEY]
 }

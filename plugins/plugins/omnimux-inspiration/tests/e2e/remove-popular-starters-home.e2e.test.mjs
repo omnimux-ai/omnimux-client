@@ -10,7 +10,7 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createGuideStore } from '@omnimux/client-shared/session-guide-state'
 import { guideZh } from '../../src/explore/catalog.js'
-import { installGuideStyles } from '../../../omnimux/src/client/session-guide/styles.js'
+import { installGuideStyles } from '@omnimux/client-shared/session-guide-styles'
 
 const guideZhMap = new Map(Object.entries(guideZh))
 
