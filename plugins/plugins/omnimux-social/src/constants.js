@@ -61,12 +61,42 @@ export const LOGIN_STATES = Object.freeze(['logged_in', 'expired', 'needs_login'
 export const CONSISTENCY_LEVELS = Object.freeze(['pass', 'warn', 'high'])
 export const PUBLISH_VISIBILITIES = Object.freeze(['public', 'friends', 'private', 'unlisted'])
 
+export const RUNTIME_KINDS = Object.freeze(['browser', 'device'])
+export const DEVICE_PROVIDERS = Object.freeze(['local', 'cloud'])
+export const DEVICE_OS_LIST = Object.freeze(['ios'])
+export const DEVICE_TRANSPORTS = Object.freeze(['usb', 'wifi'])
+export const DEVICE_STATUSES = Object.freeze([
+  'ready',
+  'connected_no_wda',
+  'locked',
+  'busy',
+  'offline',
+  'needs_trust',
+  'needs_developer_mode',
+  'needs_signing',
+  'error',
+])
+
+export const IOS_PLATFORM_BUNDLE_IDS = Object.freeze({
+  tiktok: 'com.zhiliaoapp.musically',
+  x: 'com.atebits.Tweetie2',
+  youtube: 'com.google.ios.youtube',
+  instagram: 'com.burbn.instagram',
+  facebook: 'com.facebook.Facebook',
+  douyin: 'com.ss.iphone.ugc.Aweme',
+  xhs: 'com.xingin.discover',
+  kuaishou: 'com.jiangjia.gif',
+  'wechat-channels': 'com.tencent.xin',
+  bilibili: 'tv.danmaku.bilianime',
+})
+
 export const SOCIAL_TOOL_NAMES = Object.freeze([
   'social_accounts_list',
   'social_accounts_manage',
   'social_consistency_check',
   'social_runtime_status',
   'social_runtime_manage',
+  'social_devices_manage',
   'social_team_sync',
   'social_publish_manage',
   'social_risk_manage',

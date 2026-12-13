@@ -324,6 +324,8 @@ export function extractIdentityFromSnapshot({ platform, url = '', cookies = [], 
  */
 export function createLoginFlowManager({
   driver,
+  deviceDriver = null,
+  devicesStore = null,
   accountsStore,
   logger,
   pollIntervalMs = 500,
@@ -346,9 +348,12 @@ export function createLoginFlowManager({
       : null
     return {
       id: session.id,
+      runtimeKind: session.runtimeKind || 'browser',
       platform: session.platform,
       accountId: session.accountId,
-      profileId: session.profileId,
+      profileId: session.profileId || null,
+      deviceId: session.deviceId || null,
+      wdaReady: session.wdaReady ?? null,
       forceReauth: session.forceReauth,
       autoClose: session.autoClose,
       status: session.status,
@@ -708,6 +713,143 @@ export function createLoginFlowManager({
     }
   }
 
+  async function startDeviceLogin(params = {}, { account = null, platform, caller = 'ui' }) {
+    if (!deviceDriver || !devicesStore) {
+      throw new SocialError('runtime-unavailable', 'Local iOS device driver is not configured')
+    }
+    const deviceId = account?.deviceId || params.deviceId
+    if (!deviceId) {
+      throw new SocialError('invalid-input', 'Please select or connect a local iOS device first')
+    }
+    await devicesStore.getById(deviceId)
+    const sessionId = `login_${randomUUID().slice(0, 10)}`
+    const leaseHolderId = account?.id || `login:${sessionId}`
+    deviceDriver.acquireLease({
+      deviceId,
+      accountId: leaseHolderId,
+      purpose: 'login',
+      forceSwitch: params.forceSwitch === true,
+    })
+
+    let wdaReady = false
+    let launchWarning = null
+    try {
+      const health = await deviceDriver.connect(deviceId)
+      wdaReady = Boolean(health?.wdaReady)
+      const launchRes = await deviceDriver.launchPlatformApp(deviceId, platform)
+      wdaReady = launchRes?.wdaReady !== false && wdaReady
+      if (launchRes?.warning) launchWarning = launchRes.warning
+    } catch (err) {
+      deviceDriver.releaseLease({ deviceId, accountId: leaseHolderId })
+      throw err
+    }
+
+    const ts = now()
+    const session = {
+      id: sessionId,
+      runtimeKind: 'device',
+      platform,
+      accountId: account?.id || null,
+      profileId: null,
+      deviceId,
+      leaseHolderId,
+      wdaReady,
+      group: account?.group || params.group || 'default',
+      notes: params.notes || account?.notes || '',
+      handleHint: account?.handle || params.handle || null,
+      displayNameHint: account?.displayName || params.displayName || null,
+      caller,
+      forceReauth: params.forceReauth === true,
+      autoClose: params.autoClose !== false,
+      status: 'waiting_device_login',
+      reason: launchWarning || '已在 iOS 设备打开目标平台应用，请完成登录后填写账号并确认',
+      detected: null,
+      account,
+      createdAt: ts,
+      updatedAt: ts,
+      finishedAt: null,
+    }
+    sessions.set(session.id, session)
+    return { ok: true, session: toPublicSession(session) }
+  }
+
+  async function confirmDeviceLogin({ sessionId, handle, displayName, notes, caller = 'ui' } = {}) {
+    const session = sessions.get(sessionId)
+    if (!session) throw new SocialError('not-found', `Login session "${sessionId}" not found`)
+    if (session.runtimeKind !== 'device') {
+      throw new SocialError('invalid-input', 'confirmDeviceLogin only applies to device login sessions')
+    }
+    if (session.status !== 'waiting_device_login') {
+      throw new SocialError('conflict', `Device login session "${sessionId}" is "${session.status}", not waiting_device_login`)
+    }
+    const rawHandle = String(handle || session.handleHint || '').trim()
+    if (!rawHandle) {
+      throw new SocialError('invalid-input', 'Account handle is required to complete device login')
+    }
+    const normalizedHandle = rawHandle.startsWith('@') ? rawHandle : `@${rawHandle}`
+    const cleanDisplayName = String(displayName || session.displayNameHint || '').trim() || normalizedHandle
+    const probedAt = now()
+
+    let savedAccount
+    if (session.accountId) {
+      savedAccount = await accountsStore.update(
+        session.accountId,
+        {
+          runtimeKind: 'device',
+          deviceId: session.deviceId,
+          deviceProvider: 'local',
+          deviceOs: 'ios',
+          handle: normalizedHandle,
+          displayName: cleanDisplayName,
+          ...(notes !== undefined ? { notes: String(notes) } : {}),
+          loginState: 'logged_in',
+          lastProbedAt: probedAt,
+        },
+        { caller },
+      )
+    } else {
+      const existing = (await accountsStore.list({ platform: session.platform, runtimeKind: 'device', deviceId: session.deviceId }))
+        .find((a) => a.status !== 'archived' && a.handle.toLowerCase() === normalizedHandle.toLowerCase())
+      if (existing) {
+        savedAccount = await accountsStore.update(
+          existing.id,
+          {
+            displayName: cleanDisplayName,
+            loginState: 'logged_in',
+            lastProbedAt: probedAt,
+          },
+          { caller },
+        )
+      } else {
+        savedAccount = await accountsStore.create(
+          {
+            platform: session.platform,
+            handle: normalizedHandle,
+            displayName: cleanDisplayName,
+            group: session.group || 'default',
+            runtimeKind: 'device',
+            deviceId: session.deviceId,
+            deviceProvider: 'local',
+            deviceOs: 'ios',
+            loginState: 'logged_in',
+            lastProbedAt: probedAt,
+            notes: notes ?? session.notes ?? '',
+          },
+          { caller },
+        )
+      }
+    }
+
+    deviceDriver?.releaseLease?.({ deviceId: session.deviceId, accountId: session.leaseHolderId })
+    session.account = savedAccount
+    session.accountId = savedAccount.id
+    session.status = 'completed'
+    session.reason = 'iOS 设备登录已确认并保存账号'
+    session.updatedAt = now()
+    session.finishedAt = now()
+    return { ok: true, session: toPublicSession(session), account: savedAccount }
+  }
+
   async function startLogin(params = {}, { caller = 'ui' } = {}) {
     let account = null
     if (params.accountId) {
@@ -717,6 +859,9 @@ export function createLoginFlowManager({
     const platform = normalizePlatformId(rawPlatform)
     if (!SUPPORTED_SET.has(platform)) {
       throw new SocialError('invalid-input', `Unsupported platform "${rawPlatform}". Allowed: ${SUPPORTED_PLATFORMS.join(', ')}`)
+    }
+    if (account?.runtimeKind === 'device' || params.runtimeKind === 'device' || params.deviceId) {
+      return startDeviceLogin(params, { account, platform, caller })
     }
     const loginUrl = PLATFORM_LOGIN_URLS[platform]
     const forceReauth = params.forceReauth === true
@@ -864,7 +1009,10 @@ export function createLoginFlowManager({
     if (ac && !ac.signal.aborted) {
       ac.abort()
     }
-    if (session.status === 'waiting' || session.status === 'blocked' || session.status === 'settling') {
+    if (session.runtimeKind === 'device' && session.deviceId) {
+      deviceDriver?.releaseLease?.({ deviceId: session.deviceId, accountId: session.leaseHolderId })
+    }
+    if (session.status === 'waiting' || session.status === 'waiting_device_login' || session.status === 'blocked' || session.status === 'settling') {
       session.status = 'cancelled'
       session.reason = '已取消登录监听'
       session.updatedAt = now()
@@ -878,11 +1026,17 @@ export function createLoginFlowManager({
       if (!ac.signal.aborted) ac.abort()
     }
     abortControllers.clear()
+    for (const session of sessions.values()) {
+      if (session.runtimeKind === 'device' && session.deviceId && session.status === 'waiting_device_login') {
+        deviceDriver?.releaseLease?.({ deviceId: session.deviceId, accountId: session.leaseHolderId })
+      }
+    }
     await Promise.allSettled([...activeLoops])
   }
 
   return {
     startLogin,
+    confirmDeviceLogin,
     getSession,
     listSessions,
     cancelSession,

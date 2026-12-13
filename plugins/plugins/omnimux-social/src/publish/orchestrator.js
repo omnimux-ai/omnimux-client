@@ -3,6 +3,7 @@ import { SocialError } from '../errors.js'
 import { evaluateAccountConsistency } from '../engine/consistency.js'
 import { resolveExitKey } from '../risk/controller.js'
 import { createAdapterRegistry } from './adapters/registry.js'
+import { confirmDevicePublish, preflightDeviceTask, prepareDevicePublish } from './device-runner.js'
 
 /**
  * Guard against blind duplicate retries.
@@ -35,14 +36,14 @@ const ACTIVE_PUBLISH_STATUSES = new Set(['queued', 'inject', 'submitting'])
  * }} deps
  */
 export function createPublishOrchestrator(deps) {
-  const { accountsStore, driver, mediaStore, recordsStore, riskController, onPublishedAccount, logger } = deps
+  const { accountsStore, devicesStore = null, driver, deviceDriver = null, mediaStore, recordsStore, riskController, onPublishedAccount, logger } = deps
   const adapters = deps.adapters || createAdapterRegistry()
   const accountJobTails = new Map()
   const activeJobs = new Set()
   let disposed = false
 
-  function enqueueAccountJob(accountId, runner) {
-    const key = String(accountId || '__default__')
+  function enqueueExecutionJob(queueKey, runner) {
+    const key = String(queueKey || '__default__')
     const prev = accountJobTails.get(key) || Promise.resolve()
     const jobPromise = prev
       .catch(() => {})
@@ -98,6 +99,7 @@ export function createPublishOrchestrator(deps) {
     const accounts = await accountsStore.list()
     let profiles = []
     let proxies = []
+    let devices = []
     try {
       const profRes = await driver.listProfiles({})
       profiles = Array.isArray(profRes?.profiles) ? profRes.profiles : []
@@ -110,13 +112,22 @@ export function createPublishOrchestrator(deps) {
     } catch (err) {
       logger?.warn?.('omnimux-social: listProxies unavailable during publish context', { error: err?.message })
     }
+    if (devicesStore) {
+      try {
+        devices = await devicesStore.list()
+      } catch (err) {
+        logger?.warn?.('omnimux-social: devices list unavailable during publish context', { error: err?.message })
+      }
+    }
     return {
       accounts,
       accountsById: new Map(accounts.map((a) => [a.id, a])),
       profilesById: new Map(profiles.map((p) => [p.id, p])),
       proxiesById: new Map(proxies.map((p) => [p.id, p])),
+      devicesById: new Map(devices.map((d) => [d.id, d])),
       profiles,
       proxies,
+      devices,
     }
   }
 
@@ -139,10 +150,25 @@ export function createPublishOrchestrator(deps) {
   }
 
   function resolveProxyForAccount(account, ctxData) {
-    const profile = account?.profileId ? ctxData.profilesById.get(account.profileId) || null : null
+    const device = account?.runtimeKind === 'device' && account?.deviceId
+      ? ctxData.devicesById?.get(account.deviceId) || null
+      : null
+    const profile = account?.runtimeKind !== 'device' && account?.profileId
+      ? ctxData.profilesById.get(account.profileId) || null
+      : null
     const effectiveProxyId = account?.proxyId || profile?.proxy_id || profile?.proxy?.id || null
     const proxy = effectiveProxyId ? ctxData.proxiesById.get(effectiveProxyId) || profile?.proxy || null : profile?.proxy || null
-    return { profile, proxy, exitKey: resolveExitKey({ account, proxy, profile }) }
+    return { profile, proxy, device, exitKey: resolveExitKey({ account, proxy, profile, device }) }
+  }
+
+  function queueKeyForAccount(account, task) {
+    if (account?.runtimeKind === 'device' && (account?.deviceId || task?.deviceId)) {
+      return `device:${account.deviceId || task.deviceId}`
+    }
+    if (task?.runtimeKind === 'device' && task?.deviceId) {
+      return `device:${task.deviceId}`
+    }
+    return `account:${task?.accountId || account?.id || '__default__'}`
   }
 
   async function stageMedia(input = {}) {
@@ -215,7 +241,38 @@ export function createPublishOrchestrator(deps) {
     }
     assertAccountAgentUsable(account, caller)
 
-    const { profile: resolvedProfile, proxy, exitKey } = resolveProxyForAccount(account, ctxData)
+    const { profile: resolvedProfile, proxy, device, exitKey } = resolveProxyForAccount(account, ctxData)
+    if (account.runtimeKind === 'device') {
+      let devRes
+      try {
+        devRes = await preflightDeviceTask({
+          account,
+          device,
+          allAccounts: ctxData.accounts,
+          allDevices: ctxData.devices || [],
+          deviceDriver,
+          riskController,
+          exitKey,
+          adapter,
+        })
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        const code = err instanceof SocialError ? err.code : 'device-offline'
+        devRes = { ok: false, status: 'failed', reasonCode: code, studioUrl: adapter.studioUrl, message: msg }
+      }
+      const rawStatus = devRes.status || (devRes.ok ? 'preflight' : 'failed')
+      const status = rawStatus === 'preflight' ? passStatus : rawStatus
+      const res = await recordsStore.updateTask(recordId, task.id, {
+        status,
+        reasonCode: devRes.reasonCode || null,
+        exitKey,
+        studioUrl: devRes.studioUrl || adapter.studioUrl,
+        message: devRes.message || 'Device preflight passed',
+        ...(status === 'queued' && rawStatus === 'preflight' ? { historyDetail: 'publish_now_preflight_passed' } : {}),
+      })
+      return { passed: rawStatus === 'preflight', status, record: res.record, account, profile: null, device, exitKey }
+    }
+
     const profile = resolvedProfile || (account.profileId ? { id: account.profileId } : null)
 
     if (!profile) {
@@ -225,7 +282,7 @@ export function createPublishOrchestrator(deps) {
         exitKey,
         message: 'Bind an isolated fingerprint browser profile before publishing.',
       })
-      return { passed: false, record: res.record, account, profile: null, exitKey }
+      return { passed: false, record: res.record, account, profile: null, device: null, exitKey }
     }
 
     const consistency = evaluateAccountConsistency({
@@ -361,14 +418,18 @@ export function createPublishOrchestrator(deps) {
       const account = ctxData.accountsById.get(task.accountId)
       if (!account) throw new SocialError('not-found', `Account "${task.accountId}" not found`)
       assertAccountAgentUsable(account, caller)
-      const { profile: resolvedProfile } = resolveProxyForAccount(account, ctxData)
-      const profile = resolvedProfile || (account.profileId ? { id: account.profileId } : null)
-      if (!profile) throw new SocialError('invalid-input', `Account "${account.handle}" has no bound browser profile`)
+      const { profile: resolvedProfile, device } = resolveProxyForAccount(account, ctxData)
+      const isDevice = account.runtimeKind === 'device'
+      const profile = !isDevice ? (resolvedProfile || (account.profileId ? { id: account.profileId } : null)) : null
+      if (!isDevice && !profile) throw new SocialError('invalid-input', `Account "${account.handle}" has no bound browser profile`)
+      if (isDevice && !device) throw new SocialError('invalid-input', `Account "${account.handle}" has no bound local iOS device`)
 
       await recordsStore.updateTask(recordId, task.id, { status: 'inject', historyDetail: 'inject_started' })
       let outcome
       try {
-        outcome = await adapter.injectDraft({ driver, account, profile, record, task })
+        outcome = isDevice
+          ? await prepareDevicePublish({ account, device, record, mediaStore, deviceDriver, adapter, logger })
+          : await adapter.injectDraft({ driver, account, profile, record, task })
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
         const code = err instanceof SocialError ? err.code : 'runtime-unavailable'
@@ -380,7 +441,7 @@ export function createPublishOrchestrator(deps) {
         studioUrl: outcome.studioUrl || adapter.studioUrl,
         message: outcome.message || 'Draft prepared in Creator Studio; awaiting single-click confirmation.',
       })
-      if (res.task?.status === 'needs_human_auth') {
+      if (!isDevice && res.task?.status === 'needs_human_auth') {
         await surfaceBrowserForHumanAuth(profile)
       }
       latestRecord = res.record
@@ -401,9 +462,10 @@ export function createPublishOrchestrator(deps) {
     }
   }
 
-  async function executeSingleConfirmTask({ recordId, task, account, profile, exitKey, adapter, effectiveRecord, shouldAutoClose }) {
+  async function executeSingleConfirmTask({ recordId, task, account, profile, device, exitKey, adapter, effectiveRecord, shouldAutoClose, publishedUrl }) {
     let outcome = null
     let submitAttempted = false
+    const isDevice = account?.runtimeKind === 'device'
     const currentRec = await recordsStore.getById(recordId).catch(() => null)
     const freshTask = currentRec?.tasks?.find((t) => t.id === task.id) || task
     if (freshTask.status === 'uncertain' || freshTask.ambiguousAfterSubmit) {
@@ -420,7 +482,9 @@ export function createPublishOrchestrator(deps) {
         finalStatus = 'uncertain'
         await recordsStore.updateTask(recordId, task.id, { status: 'submitting', historyDetail: 'single_click_submit' })
         try {
-          outcome = await adapter.submitDraft({ driver, account, profile, record: effectiveRecord, task })
+          outcome = isDevice
+            ? await confirmDevicePublish({ account, device, deviceDriver, adapter, publishedUrl })
+            : await adapter.submitDraft({ driver, account, profile, record: effectiveRecord, task })
         } catch (err) {
           const clicked = Boolean(
             err && typeof err === 'object' && ('clickDispatched' in err ? err.clickDispatched : 'ambiguousAfterSubmit' in err ? err.ambiguousAfterSubmit : false),
@@ -458,13 +522,14 @@ export function createPublishOrchestrator(deps) {
         outcome,
       })
       finalStatus = finalized.nextStatus
-      if (finalStatus === 'needs_human_auth') {
+      if (!isDevice && finalStatus === 'needs_human_auth') {
         await surfaceBrowserForHumanAuth(profile)
       }
       return finalized.record
     } finally {
       if (submitAttempted) {
         if (
+          !isDevice &&
           shouldAutoClose &&
           finalStatus !== 'needs_human_auth' &&
           outcome?.reasonCode !== 'manual_studio_confirmation_required' &&
@@ -500,7 +565,7 @@ export function createPublishOrchestrator(deps) {
     })
   }
 
-  async function confirmPublish({ recordId, taskId, confirm, autoClose, headless, async = false, caller = 'agent' } = {}) {
+  async function confirmPublish({ recordId, taskId, confirm, autoClose, headless, async = false, publishedUrl, caller = 'agent' } = {}) {
     if (confirm !== true) {
       throw new SocialError('confirmation-required', 'Final single-click publish requires explicit confirm: true')
     }
@@ -524,10 +589,10 @@ export function createPublishOrchestrator(deps) {
       const account = ctxData.accountsById.get(task.accountId)
       if (!account) throw new SocialError('not-found', `Account "${task.accountId}" not found`)
       assertAccountAgentUsable(account, caller)
-      const { profile: resolvedProfile, exitKey: resolvedExitKey } = resolveProxyForAccount(account, ctxData)
-      const profile = resolvedProfile || (account.profileId ? { id: account.profileId } : null)
+      const { profile: resolvedProfile, device, exitKey: resolvedExitKey } = resolveProxyForAccount(account, ctxData)
+      const profile = account.runtimeKind !== 'device' ? (resolvedProfile || (account.profileId ? { id: account.profileId } : null)) : null
       const exitKey = resolvedExitKey !== 'direct:local' ? resolvedExitKey : (task.exitKey || resolvedExitKey)
-      prepared.push({ task, account, profile, exitKey })
+      prepared.push({ task, account, profile, device, exitKey })
     }
 
     if (prepared.length === 0) return record
@@ -569,7 +634,7 @@ export function createPublishOrchestrator(deps) {
     if (async === true) {
       for (const entry of claimed) {
         const item = entry.item
-        enqueueAccountJob(item.task.accountId, () =>
+        enqueueExecutionJob(queueKeyForAccount(item.account, item.task), () =>
           runQueuedTaskWithFailureGuard({
             recordId,
             taskId: item.task.id,
@@ -581,10 +646,12 @@ export function createPublishOrchestrator(deps) {
                 task: item.task,
                 account: item.account,
                 profile: item.profile,
+                device: item.device,
                 exitKey: item.exitKey,
                 adapter,
                 effectiveRecord,
                 shouldAutoClose,
+                publishedUrl,
               }),
           }),
         )
@@ -600,10 +667,12 @@ export function createPublishOrchestrator(deps) {
           task: item.task,
           account: item.account,
           profile: item.profile,
+          device: item.device,
           exitKey: item.exitKey,
           adapter,
           effectiveRecord,
           shouldAutoClose,
+          publishedUrl,
         })
         entry.done = true
       }
@@ -616,6 +685,8 @@ export function createPublishOrchestrator(deps) {
 
   async function executeSinglePublishNowTask({ baseRecord, task, effectiveRecord, adapter, ctxData, caller }) {
     let profile = null
+    let device = null
+    let isDevice = false
     let cdpSession = null
     let lastStatus = task.status
     let handoffMode = null
@@ -635,10 +706,12 @@ export function createPublishOrchestrator(deps) {
       })
       let latestRecord = pre.record
       profile = pre.profile
+      device = pre.device || null
+      isDevice = pre.account?.runtimeKind === 'device'
       lastStatus = pre.status || 'failed'
       if (!pre.passed) return latestRecord
 
-      if (typeof driver?.openCdpPage === 'function' && profile?.id) {
+      if (!isDevice && typeof driver?.openCdpPage === 'function' && profile?.id) {
         cdpSession = await driver.openCdpPage({
           profileId: profile.id,
           background: effectiveRecord.headless !== false,
@@ -652,17 +725,28 @@ export function createPublishOrchestrator(deps) {
       await recordsStore.updateTask(baseRecord.id, task.id, { status: 'inject', historyDetail: 'publish_now_inject' })
       let injectOutcome
       try {
-        injectOutcome = await adapter.injectDraft({
-          driver,
-          account: pre.account,
-          profile,
-          record: effectiveRecord,
-          task,
-          cdpSession,
-        })
+        injectOutcome = isDevice
+          ? await prepareDevicePublish({
+              account: pre.account,
+              device,
+              record: effectiveRecord,
+              mediaStore,
+              deviceDriver,
+              adapter,
+              logger,
+            })
+          : await adapter.injectDraft({
+              driver,
+              account: pre.account,
+              profile,
+              record: effectiveRecord,
+              task,
+              cdpSession,
+            })
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
-        injectOutcome = { ok: false, status: 'failed', reasonCode: 'inject-failed', studioUrl: adapter.studioUrl, message: msg }
+        const code = err instanceof SocialError ? err.code : 'inject-failed'
+        injectOutcome = { ok: false, status: 'failed', reasonCode: code, studioUrl: adapter.studioUrl, message: msg }
       }
       handoffMode = injectOutcome?.handoffMode || null
       const injectNextStatus = injectOutcome.status || (injectOutcome.ok ? 'awaiting_confirm' : 'failed')
@@ -676,7 +760,7 @@ export function createPublishOrchestrator(deps) {
       lastStatus = injectNextStatus
       reasonCode = injectOutcome.reasonCode || null
       if (injectNextStatus !== 'awaiting_confirm') return latestRecord
-      if (injectOutcome?.injected === false || handoffMode === 'browser_assisted') return latestRecord
+      if (injectOutcome?.injected === false || handoffMode === 'browser_assisted' || handoffMode === 'device_assisted') return latestRecord
 
       const exitKey = pre.exitKey !== 'direct:local' ? pre.exitKey : (task.exitKey || pre.exitKey)
       const slot = await riskController.acquireWriteSlot({ account: pre.account, taskId: task.id, exitKey })
@@ -718,11 +802,12 @@ export function createPublishOrchestrator(deps) {
       lastStatus = finalized.nextStatus
       return latestRecord
     } finally {
-      if (lastStatus === 'needs_human_auth') {
+      if (!isDevice && lastStatus === 'needs_human_auth') {
         await surfaceBrowserForHumanAuth(profile, cdpSession)
       }
       await cdpSession?.dispose?.().catch(() => {})
       if (
+        !isDevice &&
         effectiveRecord.autoClose !== false &&
         lastStatus !== 'needs_human_auth' &&
         handoffMode !== 'browser_assisted' &&
@@ -821,7 +906,8 @@ export function createPublishOrchestrator(deps) {
 
     if (async === true) {
       for (const entry of claimed) {
-        enqueueAccountJob(entry.task.accountId, () =>
+        const queuedAcc = accountsById.get(entry.task.accountId)
+        enqueueExecutionJob(queueKeyForAccount(queuedAcc, entry.task), () =>
           runQueuedTaskWithFailureGuard({
             recordId: baseRecord.id,
             taskId: entry.task.id,

@@ -1,0 +1,496 @@
+import { execFile as nodeExecFile, spawn as nodeSpawn } from 'node:child_process'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import { IOS_PLATFORM_BUNDLE_IDS } from '../constants.js'
+import { SocialError } from '../errors.js'
+import { checkIosHostToolchain, discoverLocalIosDevices } from './ios-discovery.js'
+import { createWdaClient } from './ios-wda-client.js'
+
+const execFileAsync = promisify(nodeExecFile)
+
+function waitMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/**
+ * Local iOS device driver supervising USB iproxy port forwards, WDA REST/MJPEG clients,
+ * CoreDevice fallbacks, and per-device exclusive leases.
+ */
+export function createIosDeviceDriver({
+  devicesStore,
+  platform = process.platform,
+  execFileImpl = execFileAsync,
+  spawnImpl = nodeSpawn,
+  fetchImpl = fetch,
+  lookupImpl,
+  wdaClientFactory = createWdaClient,
+  logger,
+} = {}) {
+  const usbTunnels = new Map()
+  const clients = new Map()
+  const leases = new Map()
+  let disposed = false
+
+  function getLease(deviceId) {
+    return leases.get(deviceId) || null
+  }
+
+  function getAllLeases() {
+    return Object.fromEntries([...leases.entries()])
+  }
+
+  function acquireLease({ deviceId, accountId, purpose = 'interactive', forceSwitch = false, allowDowngrade = false } = {}) {
+    if (!deviceId) throw new SocialError('invalid-input', 'deviceId is required for device lease')
+    if (!accountId) throw new SocialError('invalid-input', 'accountId is required for device lease')
+    const cur = leases.get(deviceId)
+    if (cur && cur.accountId !== accountId) {
+      if (cur.purpose === 'publish') {
+        throw new SocialError(
+          'device-busy',
+          `设备正在执行账号 ${cur.accountId} 的发布任务，当前不可切换占用`,
+          { deviceId, currentAccountId: cur.accountId, purpose: cur.purpose, canForceSwitch: false },
+        )
+      }
+      if (!forceSwitch) {
+        throw new SocialError(
+          'device-busy',
+          `设备正被账号 ${cur.accountId} 占用，请确认是否切换接管该设备`,
+          { deviceId, currentAccountId: cur.accountId, purpose: cur.purpose, canForceSwitch: true },
+        )
+      }
+    }
+    const nextPurpose =
+      cur && cur.accountId === accountId && cur.purpose === 'publish' && !allowDowngrade
+        ? 'publish'
+        : purpose
+    const next = {
+      deviceId,
+      accountId,
+      purpose: nextPurpose,
+      acquiredAt: cur && cur.accountId === accountId ? cur.acquiredAt : new Date().toISOString(),
+    }
+    leases.set(deviceId, next)
+    return next
+  }
+
+  function releaseLease({ deviceId, accountId } = {}) {
+    if (!deviceId) return { released: false }
+    const cur = leases.get(deviceId)
+    if (!cur) return { released: false }
+    if (accountId && cur.accountId !== accountId) {
+      return { released: false, reason: 'held_by_other_account', holder: cur.accountId }
+    }
+    leases.delete(deviceId)
+    return { released: true, previous: cur }
+  }
+
+  function releaseLeasesForAccount(accountId) {
+    if (!accountId) return 0
+    let count = 0
+    for (const [deviceId, cur] of leases.entries()) {
+      if (cur.accountId === accountId) {
+        leases.delete(deviceId)
+        count += 1
+      }
+    }
+    return count
+  }
+
+  function clientFor(device) {
+    const key = `${device.id}:${device.host}:${device.wdaPort}:${device.mjpegPort}`
+    if (!clients.has(key)) {
+      clients.set(
+        key,
+        wdaClientFactory({
+          host: device.host || '127.0.0.1',
+          wdaPort: device.wdaPort || 8100,
+          mjpegPort: device.mjpegPort || 9100,
+          fetchImpl,
+          lookupImpl,
+          logger,
+        }),
+      )
+    }
+    return clients.get(key)
+  }
+
+  async function stopUsbTunnels(deviceId) {
+    const entry = usbTunnels.get(deviceId)
+    if (!entry) return false
+    usbTunnels.delete(deviceId)
+    for (const child of [entry.wdaChild, entry.mjpegChild]) {
+      if (!child || child.killed) continue
+      try {
+        child.kill('SIGTERM')
+      } catch (err) {
+        logger?.warn?.('omnimux-social: iproxy SIGTERM warning', { deviceId, error: err?.message })
+      }
+    }
+    await waitMs(80)
+    for (const child of [entry.wdaChild, entry.mjpegChild]) {
+      if (!child || child.exitCode !== null || child.signalCode !== null) continue
+      try {
+        child.kill('SIGKILL')
+      } catch (err) {
+        logger?.warn?.('omnimux-social: iproxy SIGKILL warning', { deviceId, error: err?.message })
+      }
+    }
+    return true
+  }
+
+  function spawnIproxy(localPort, devicePort, udid, deviceId) {
+    const child = spawnImpl('iproxy', [`${localPort}:${devicePort}`, '-u', udid], {
+      stdio: ['ignore', 'ignore', 'pipe'],
+      windowsHide: true,
+    })
+    child.on?.('error', (err) => {
+      logger?.warn?.('omnimux-social: iproxy process error', { deviceId, localPort, devicePort, error: err?.message })
+    })
+    return child
+  }
+
+  async function ensureUsbTunnels(device) {
+    if (device.transport !== 'usb' || !device.udid) return { started: false, skipped: true }
+    const existing = usbTunnels.get(device.id)
+    if (
+      existing &&
+      existing.udid === device.udid &&
+      existing.wdaPort === device.wdaPort &&
+      existing.mjpegPort === device.mjpegPort &&
+      existing.wdaChild?.exitCode === null
+    ) {
+      return { started: true, reused: true }
+    }
+    await stopUsbTunnels(device.id)
+    const toolchain = await checkIosHostToolchain({ platform, execFileImpl })
+    if (!toolchain.supported || !toolchain.tools.iproxy.available) {
+      return {
+        started: false,
+        reason: toolchain.supported ? 'iproxy-missing' : 'unsupported-host',
+      }
+    }
+    const wdaChild = spawnIproxy(device.wdaPort, 8100, device.udid, device.id)
+    const mjpegChild = spawnIproxy(device.mjpegPort, 9100, device.udid, device.id)
+    usbTunnels.set(device.id, {
+      udid: device.udid,
+      wdaPort: device.wdaPort,
+      mjpegPort: device.mjpegPort,
+      wdaChild,
+      mjpegChild,
+    })
+    await waitMs(150)
+    return { started: true, reused: false }
+  }
+
+  async function getHostStatus() {
+    return checkIosHostToolchain({ platform, execFileImpl })
+  }
+
+  async function discover() {
+    return discoverLocalIosDevices({ platform, execFileImpl, logger })
+  }
+
+  async function getHealth(deviceId) {
+    const device = await devicesStore.getById(deviceId)
+    const toolchain = await checkIosHostToolchain({ platform, execFileImpl })
+    const checkedAt = new Date().toISOString()
+
+    let discoveredMatch = null
+    if (toolchain.supported && device.udid) {
+      const disc = await discoverLocalIosDevices({ platform, execFileImpl, timeoutSeconds: 5, logger }).catch(() => ({
+        devices: [],
+      }))
+      discoveredMatch = (disc.devices || []).find(
+        (d) =>
+          (d.udid && d.udid.toLowerCase() === String(device.udid).toLowerCase()) ||
+          (device.coreDeviceId && d.coreDeviceId === device.coreDeviceId),
+      ) || null
+    }
+
+    if (device.transport === 'usb' && toolchain.supported) {
+      await ensureUsbTunnels(device).catch((err) => {
+        logger?.warn?.('omnimux-social: ensureUsbTunnels warning during health check', {
+          deviceId: device.id,
+          error: err?.message,
+        })
+      })
+    }
+
+    const client = clientFor(device)
+    let wdaStatus = null
+    let locked = null
+    let screenInfo = null
+    let activeApp = null
+    let wdaError = null
+
+    try {
+      wdaStatus = await client.getStatus()
+      locked = await client.isLocked().catch(() => null)
+      screenInfo = await client.getScreenInfo().catch(() => null)
+      activeApp = await client.getActiveApp().catch(() => null)
+    } catch (err) {
+      wdaError = err instanceof Error ? err.message : String(err)
+    }
+
+    const wdaReady = Boolean(wdaStatus)
+    let status = 'offline'
+    let problem = null
+
+    if (!toolchain.supported && device.transport === 'usb') {
+      status = 'offline'
+      problem = toolchain.reason
+    } else if (wdaReady) {
+      status = locked ? 'locked' : 'ready'
+    } else if (discoveredMatch) {
+      if (discoveredMatch.pairingState && discoveredMatch.pairingState !== 'paired') {
+        status = 'needs_trust'
+        problem = '请在 iPhone 上解锁并点击「信任此电脑」完成配对'
+      } else if (discoveredMatch.developerModeEnabled === false) {
+        status = 'needs_developer_mode'
+        problem = '请在 iPhone 设置 > 隐私与安全性 > 开发者模式 中开启开发者模式'
+      } else if (discoveredMatch.reachable || discoveredMatch.connectionState === 'connected') {
+        status = 'connected_no_wda'
+        problem = '设备已连接，但 WebDriverAgent 未就绪（请先通过 Xcode 启动 WDA Runner）'
+      } else {
+        status = 'offline'
+        problem = `设备处于 ${discoveredMatch.connectionState || 'disconnected'} 状态`
+      }
+    } else {
+      status = device.transport === 'wifi' ? 'offline' : 'offline'
+      problem = wdaError || '未检测到物理设备或 WDA 端口不可达'
+    }
+
+    const updated = await devicesStore.update(device.id, {
+      status,
+      wdaReady,
+      lastCheckedAt: checkedAt,
+      lastError: problem,
+      ...(discoveredMatch?.osVersion ? { osVersion: discoveredMatch.osVersion } : {}),
+      ...(discoveredMatch?.model ? { model: discoveredMatch.model } : {}),
+      ...(discoveredMatch?.coreDeviceId ? { coreDeviceId: discoveredMatch.coreDeviceId } : {}),
+    })
+
+    return {
+      ok: true,
+      device: updated,
+      toolchain,
+      discovered: discoveredMatch,
+      wdaReady,
+      locked,
+      screenInfo,
+      activeApp,
+      lease: getLease(device.id),
+      problem,
+    }
+  }
+
+  async function connect(deviceId) {
+    const device = await devicesStore.getById(deviceId)
+    if (device.transport === 'usb') {
+      await ensureUsbTunnels(device)
+    }
+    return getHealth(deviceId)
+  }
+
+  async function disconnect(deviceId) {
+    const device = await devicesStore.getById(deviceId)
+    await stopUsbTunnels(device.id)
+    releaseLease({ deviceId: device.id })
+    const updated = await devicesStore.update(device.id, { status: 'offline', wdaReady: false })
+    return { ok: true, device: updated }
+  }
+
+  async function captureWithDevicectl(device) {
+    const target = device.coreDeviceId || device.udid
+    if (platform !== 'darwin' || !target) return null
+    const tmpDir = await mkdtemp(join(tmpdir(), 'omx-ios-cap-'))
+    const pngPath = join(tmpDir, 'screen.png')
+    try {
+      await execFileImpl('xcrun', ['devicectl', 'device', 'capture', 'screenshot', '--device', target, pngPath], {
+        timeout: 8000,
+      })
+      return await readFile(pngPath)
+    } catch (err) {
+      logger?.warn?.('omnimux-social: devicectl capture fallback failed', {
+        deviceId: device.id,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      return null
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true }).catch((rmErr) => {
+        logger?.warn?.('omnimux-social: devicectl capture cleanup warning', { error: rmErr?.message })
+      })
+    }
+  }
+
+  async function getScreenshot(deviceId) {
+    const device = await devicesStore.getById(deviceId)
+    if (device.transport === 'usb') {
+      await ensureUsbTunnels(device).catch((err) => {
+        logger?.warn?.('omnimux-social: usb tunnel ensure warning on screenshot', { error: err?.message })
+      })
+    }
+    const client = clientFor(device)
+    try {
+      const buffer = await client.getScreenshot()
+      return { buffer, mimeType: 'image/png', via: 'wda' }
+    } catch (wdaErr) {
+      const fallbackBuf = await captureWithDevicectl(device)
+      if (fallbackBuf) {
+        return { buffer: fallbackBuf, mimeType: 'image/png', via: 'devicectl' }
+      }
+      throw wdaErr
+    }
+  }
+
+  async function openMjpegStream(deviceId, signal) {
+    const device = await devicesStore.getById(deviceId)
+    if (device.transport === 'usb') {
+      await ensureUsbTunnels(device).catch((err) => {
+        logger?.warn?.('omnimux-social: usb tunnel ensure warning on stream', { error: err?.message })
+      })
+    }
+    return clientFor(device).openMjpegStream(signal)
+  }
+
+  async function performAction(deviceId, action = {}) {
+    const device = await devicesStore.getById(deviceId)
+    if (device.transport === 'usb') {
+      await ensureUsbTunnels(device).catch((err) => {
+        logger?.warn?.('omnimux-social: usb tunnel ensure warning on action', { error: err?.message })
+      })
+    }
+    const client = clientFor(device)
+    const kind = String(action.action || action.type || '').trim()
+
+    switch (kind) {
+      case 'tap':
+        return client.tap({ x: action.x, y: action.y })
+      case 'swipe':
+        return client.swipe({
+          startX: action.startX,
+          startY: action.startY,
+          endX: action.endX,
+          endY: action.endY,
+          durationMs: action.durationMs,
+        })
+      case 'type':
+        return client.typeText({ text: action.text ?? action.value })
+      case 'pasteboard':
+        try {
+          return await client.setPasteboard({ content: action.text ?? action.content ?? '' })
+        } catch (wdaErr) {
+          const target = device.coreDeviceId || device.udid
+          if (platform === 'darwin' && target) {
+            try {
+              await execFileImpl('xcrun', [
+                'devicectl', 'device', 'pasteboard', 'set', '--device', target, '--text', String(action.text ?? action.content ?? ''),
+              ], { timeout: 6000 })
+              return { ok: true, via: 'devicectl', wdaReady: false }
+            } catch (devErr) {
+              logger?.warn?.('omnimux-social: devicectl pasteboard fallback failed', { error: devErr?.message })
+            }
+          }
+          throw wdaErr
+        }
+      case 'home':
+        return client.pressHome()
+      case 'wake':
+        return client.wake()
+      case 'unlock':
+        return client.unlock()
+      case 'active_app':
+        return { ok: true, activeApp: await client.getActiveApp() }
+      case 'source':
+        return { ok: true, source: await client.getPageSource() }
+      case 'screen_info':
+        return { ok: true, screenInfo: await client.getScreenInfo() }
+      default:
+        throw new SocialError('invalid-input', `Unsupported iOS device action "${kind}"`)
+    }
+  }
+
+  async function launchPlatformApp(deviceId, targetPlatform, customBundleId) {
+    const device = await devicesStore.getById(deviceId)
+    const bundleId = customBundleId || IOS_PLATFORM_BUNDLE_IDS[targetPlatform]
+    if (!bundleId) {
+      throw new SocialError('platform-unsupported', `No iOS App bundle ID configured for platform "${targetPlatform}"`)
+    }
+    if (device.transport === 'usb') {
+      await ensureUsbTunnels(device).catch((err) => {
+        logger?.warn?.('omnimux-social: usb tunnel ensure warning on launchApp', { error: err?.message })
+      })
+    }
+    const client = clientFor(device)
+    try {
+      await client.launchApp({ bundleId })
+      return { ok: true, bundleId, via: 'wda', wdaReady: true }
+    } catch (wdaErr) {
+      const target = device.coreDeviceId || device.udid
+      if (platform === 'darwin' && target) {
+        try {
+          await execFileImpl('xcrun', ['devicectl', 'device', 'process', 'launch', '--device', target, bundleId], {
+            timeout: 8000,
+          })
+          return {
+            ok: true,
+            bundleId,
+            via: 'devicectl',
+            wdaReady: false,
+            warning: '已通过 CoreDevice 拉起应用，但 WDA 未连接（实时点击/自动导相册受限）',
+          }
+        } catch (devErr) {
+          logger?.warn?.('omnimux-social: devicectl launch fallback failed', { error: devErr?.message })
+        }
+      }
+      throw wdaErr
+    }
+  }
+
+  async function importStagedMedia(deviceId, mediaItem) {
+    if (!mediaItem || !mediaItem.absolutePath) {
+      throw new SocialError('media-invalid', 'Staged media item with absolutePath is required')
+    }
+    const device = await devicesStore.getById(deviceId)
+    if (device.transport === 'usb') {
+      await ensureUsbTunnels(device).catch((err) => {
+        logger?.warn?.('omnimux-social: usb tunnel ensure warning on importMedia', { error: err?.message })
+      })
+    }
+    return clientFor(device).importMedia({
+      filePath: mediaItem.absolutePath,
+      fileName: mediaItem.fileName,
+      mimeType: mediaItem.mimeType,
+    })
+  }
+
+  async function dispose() {
+    if (disposed) return
+    disposed = true
+    leases.clear()
+    const ids = [...usbTunnels.keys()]
+    await Promise.allSettled(ids.map((id) => stopUsbTunnels(id)))
+    clients.clear()
+  }
+
+  return {
+    getHostStatus,
+    discover,
+    connect,
+    disconnect,
+    getHealth,
+    getScreenshot,
+    openMjpegStream,
+    performAction,
+    launchPlatformApp,
+    importStagedMedia,
+    acquireLease,
+    releaseLease,
+    releaseLeasesForAccount,
+    getLease,
+    getAllLeases,
+    dispose,
+  }
+}

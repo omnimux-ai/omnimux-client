@@ -48,7 +48,7 @@ superseded_by: null
 |---|---|---|
 | **体检插件总数** | 13 个 | 当时纳入体检的插件 |
 | **已注册 Agent 工具总数** | 101 个 | 历史源码快照。各插件的工具状态以对应条目和实际注册为准。 |
-| **双面齐备标杆插件 (A+)** | 4 个 | `omnimux-workflow` (13 tools), `omnimux-social` (10 tools), `omnimux-market` (15 tools), `omnimux-avatar` (9 tools) |
+| **双面齐备标杆插件 (A+)** | 4 个 | `omnimux-workflow` (13 tools), `omnimux-social` (11 tools), `omnimux-market` (15 tools), `omnimux-avatar` (9 tools) |
 | **需补齐写操作工具插件 (B)** | 3 个 | `omnimux-assets`, `omnimux-products`, `omnimux-inspiration` |
 | **纯后端/纯中枢/纯视图插件** | 5 个 | `omnimux` (中枢 29 tools), `omnimux-video` (4 tools), `omnimux-video-preview` (2 tools), `omnimux-analytics` (2 tools), `omnimux-clip` (9 个注册工具，见下文剪辑限制) |
 
@@ -462,19 +462,20 @@ superseded_by: null
 
 ### 3.20 `omnimux-social`（社媒运营工作台）
 
-- **功能域**：10 平台社媒账号矩阵（TikTok / X / YouTube / Instagram / Facebook / 抖音 / 小红书 / 快手 / 微信视频号 / B 站）、交互式浏览器登录自动导入与自动关窗、静态防关联一致性预检（`ConsistencyGuard`）、动态跨号风控与出口 IP 熔断（`RiskController`）、内容寻址暂存与四阶段/后台一键 CDP 安全发布（`PublishOrchestrator`）、10 平台浏览器账号内无外部 API 本地数据采集与趋势分析（`AnalyticsService`）、去壳 Sidecar 与 stdio MCP 隔离指纹浏览器运行态、代理/规则/扩展与 Team Server E2EE 协同。
+- **功能域**：10 平台社媒账号矩阵（TikTok / X / YouTube / Instagram / Facebook / 抖音 / 小红书 / 快手 / 微信视频号 / B 站，支持 `browser` 指纹浏览器与 `device` 本地 iOS USB/Wi-Fi 真机双通道；云端设备池预留禁用占位）、交互式登录导入与手机端授权确认、静态防关联一致性预检（`ConsistencyGuard`）、动态跨号风控与出口 IP 熔断（`RiskController`）、内容寻址暂存与四阶段/后台一键 CDP 及手机真机辅助发布（`PublishOrchestrator`）、10 平台浏览器账号内无外部 API 本地数据采集与趋势分析（`AnalyticsService`）、去壳 Sidecar 与 stdio MCP 隔离指纹浏览器运行态、代理/规则/扩展与 Team Server E2EE 协同。
 - **存储**：`$DSH_HOME/omnimux/social/`（Stage 1/2 独立隔离于 legacy 插件存储）。
-- **状态**：已实装 10 个受控运营工具（与 `/omnimux/social/*` 共享 `SocialDispatcher`）+ `omnimuxSocial` Cordis Seam + 动态托管 19 个 `mcp__omnimux-social-browser__fury_*` MCP 工具。
+- **状态**：已实装 11 个受控运营工具（与 `/omnimux/social/*` 共享 `SocialDispatcher`）+ `omnimuxSocial` Cordis Seam + 动态托管 19 个 `mcp__omnimux-social-browser__fury_*` MCP 工具。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
-| 查询 10 平台社媒账号实体、绑定浏览器环境、代理出口与一致性评级 | 账号矩阵列表 / `GET /omnimux/social/accounts` | `social_accounts_list` | L2 | `Implemented` | 否 |
-| 新建（运行态就绪时自动分配 1:1 浏览器环境）/更新（同步代理到专属环境）10 平台账号、初始化环境、交互登录自动导入/强制重登并自动关窗（`start_login`/`login_status`/`cancel_login`）、启停浏览窗（`launch_browser` 默认打开账号主页并支持可选 `url`）、单/批量代理测活（`check_network`）及多账号批量操作（`batch`）或归档删除（同步永久清理未被他号共享的专属浏览器环境） | 账号弹窗、详情抽屉、多选悬浮批量栏 / `{GET,POST,PATCH,DELETE} /omnimux/social/accounts*`、`POST /omnimux/social/accounts/batch` | `social_accounts_manage` | L1 | `Implemented` | 条件 (`action=delete` 或 `batchAction=delete` 需 `confirm: true`) |
+| 查询 10 平台社媒账号实体、绑定浏览器环境或手机设备、代理出口与一致性评级 | 账号矩阵列表 / `GET /omnimux/social/accounts` | `social_accounts_list` | L2 | `Implemented` | 否 |
+| 新建（浏览器环境 1:1 分配或绑定本地 iOS 设备）/更新（同步代理或切换绑定设备）10 平台账号、初始化环境、浏览器自动导入与手机真机辅助登录（`start_login`/`login_status`/`confirm_device_login`/`cancel_login`）、启停浏览窗或打开手机投屏（`launch_browser` 支持 `forceSwitch` 抢占设备租约）、单/批量代理测活（`check_network`）及多账号批量操作（`batch`）或归档删除（同步永久清理未被他号共享的专属浏览器环境） | 账号弹窗、手机投屏弹窗、详情抽屉、多选悬浮批量栏 / `{GET,POST,PATCH,DELETE} /omnimux/social/accounts*`、`POST /omnimux/social/accounts/batch` | `social_accounts_manage` | L1 | `Implemented` | 条件 (`action=delete` 或 `batchAction=delete` 需 `confirm: true`) |
+| 发现本机已信任 USB/Wi-Fi iOS 设备、登记与更新本地手机、建立 WDA/MJPEG 连通与释放独占租约、向真机发送点击/滑动/键入/剪贴板/唤醒/回主屏指令、打开目标平台 App 及推入暂存媒体到手机相册（不支持或未开放 `cloud` 云设备且拦截非私网 SSRF IP） | 运行环境「本地 iOS 设备」卡片、连接设备弹窗、手机投屏弹窗 / `{GET,POST,PATCH,DELETE} /omnimux/social/devices*` | `social_devices_manage` | L1 | `Implemented` | 条件 (`action=delete` 需 `confirm: true`) |
 | 静态校验账号与代理出口的时区、语言一致性和同平台共享出口密度 | 矩阵预检与详情抽屉 / `POST /omnimux/social/accounts/consistency` | `social_consistency_check` | L2 | `Implemented` | 否 |
 | 查询浏览器驱动兼容态、Sidecar、Chromium Core、Widevine、MCP 与账号/团队总览 | 运行环境总览 / `GET /omnimux/social/overview` | `social_runtime_status` | L2 | `Implemented` | 否 |
 | 启停/自动就绪（`ensure_ready`）Sidecar、按需安装组件、管理指纹容器、代理测活/换 IP、手动释放常驻后台会话（`release_sessions`）、规则与扩展镜像 | 运行环境管理卡片 / `POST /omnimux/social/{runtime,profiles,proxies,blocklists,extensions}`、`GET /runtime/sessions`、`POST /runtime/sessions/release` | `social_runtime_manage` | L1 | `Implemented` | 条件 (`clear_cache`/`purge`/`delete_proxy`/`delete_blocklist`/`remove_extension` 需 `confirm: true`) |
 | 查询 Team Server 项目成员与审计日志、分布式锁启停、本地上传与断开 | 团队同步面板 / `POST /omnimux/social/team/sync` | `social_team_sync` | L1 | `Implemented` | 条件 (`action=disconnect` 需 `confirm: true`) |
-| 创建 10 平台发布草稿（含 `visibility` / `headless` / `autoClose` / 可选 `async` 后台队列）、按 SHA-256 暂存媒体、执行四阶段或后台一键 `publish_now`、重试与存疑态人工核验 | 内容发布工作区 / `{GET,POST,DELETE} /omnimux/social/publish/*`（UI 提交默认异步返回 `202 Accepted`） | `social_publish_manage` | L1 | `Implemented` | 条件 (`confirm_publish`/`publish_now`/`resolve_uncertain`/`delete` 需 `confirm: true`) |
+| 创建 10 平台发布草稿（含 `visibility` / `headless` / `autoClose` / 可选 `async` 后台队列）、按 SHA-256 暂存媒体、执行浏览器四阶段/一键 `publish_now` 或手机设备端推图写剪贴板后进入 `awaiting_confirm` 人工确认发布、重试与存疑态人工核验 | 内容发布工作区、手机投屏发布确认条 / `{GET,POST,DELETE} /omnimux/social/publish/*`（UI 提交默认异步返回 `202 Accepted`） | `social_publish_manage` | L1 | `Implemented` | 条件 (`confirm_publish`/`publish_now`/`resolve_uncertain`/`delete` 需 `confirm: true`) |
 | 查询跨号风控配额与 900s 出口熔断器、设置非受限非冷却阶段、触发 0/3→3/3 只读恢复探针或释放写锁 | 风控守卫工作区 / `GET /omnimux/social/risk/overview`、`POST /omnimux/social/risk/{stage,probe,clear-lock}` | `social_risk_manage` | L1 | `Implemented` | 条件 (`action=clear_lock` 需 `confirm: true`) |
 | 查询 10 平台本地采集分析看板/作品明细/每日粉丝快照，或触发无头隔离浏览器账号内采集同步（无外部 API，遵循熔断器） | 数据分析工作区 / `{GET,POST} /omnimux/social/analytics/*` | `social_analytics` | L1 | `Implemented` | 否 |
 | 探查目标采集支持平台、传输能力矩阵与脱敏隔离概况（`transport_matrix`），或零浏览器直连（YouTube）/30 分钟常驻池浏览器只读采集外部博主主页与单帖详情 | 跨插件 `omnimuxSocial` Seam / `{GET,POST} /omnimux/social/data/*` | `social_data_collect` | L1 | `Implemented` | 否 |

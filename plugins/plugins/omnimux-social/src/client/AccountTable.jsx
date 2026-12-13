@@ -8,6 +8,7 @@ import {
   resolveAccountNetStatus,
   SelectionCheckbox,
 } from './AccountCard.jsx'
+import { PhoneDeviceIcon } from './icons.jsx'
 import { formatGroupLabel, PlatformGlyph, resolvePlatformInfo } from './platforms.js'
 
 export function AccountTable({
@@ -76,12 +77,29 @@ export function AccountTable({
     {
       id: 'profile',
       header: t('colProfile'),
-      cell: ({ row }) => <span>{row.profileName || row.profileId || t('unassigned')}</span>,
+      cell: ({ row }) => (
+        row.runtimeKind === 'device' ? (
+          <span className="omnimux-social-row">
+            <PhoneDeviceIcon size={13} />
+            <span>{row.deviceName || row.deviceId || t('deviceUnboundLabel')}</span>
+            {row.deviceTransport && (
+              <span className="omnimux-social-muted-tag">
+                {row.deviceTransport === 'wifi' ? t('deviceTransportWifi') : t('deviceTransportUsb')}
+              </span>
+            )}
+          </span>
+        ) : (
+          <span>{row.profileName || row.profileId || t('unassigned')}</span>
+        )
+      ),
     },
     {
       id: 'proxy',
       header: t('colProxy'),
       cell: ({ row }) => {
+        if (row.runtimeKind === 'device') {
+          return <span>{row.deviceNetworkNote || row.deviceExitTag || '—'}</span>
+        }
         const currentProxyId = row.resolvedProxyId || row.proxyId || null
         const netStatus = resolveAccountNetStatus(row, networkResults[row.id] || null)
         const netLabel = formatNetStatusLabel(netStatus, t)
@@ -169,10 +187,10 @@ export function AccountTable({
           <Button
             variant="secondary"
             size="xs"
-            disabled={isRowBusy(row.id) || !row.profileId}
+            disabled={isRowBusy(row.id) || (row.runtimeKind === 'device' ? !row.deviceId : !row.profileId)}
             onClick={() => onLaunchBrowser(row)}
           >
-            {t('openBrowser')}
+            {row.runtimeKind === 'device' ? t('deviceOpenScreenBtn') : t('openBrowser')}
           </Button>
         </div>
       ),

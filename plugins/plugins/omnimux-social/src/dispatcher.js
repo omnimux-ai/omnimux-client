@@ -1,3 +1,4 @@
+import { IOS_PLATFORM_BUNDLE_IDS } from './constants.js'
 import { evaluateAccountConsistency, evaluateMatrixConsistency } from './engine/consistency.js'
 import { probeAccountLogin } from './accounts/login-probe.js'
 import { resolveAccountProfileUrl, validateNavigationUrl } from './accounts/profile-url.js'
@@ -76,7 +77,22 @@ function isProfileNotFoundError(err) {
  * and `ctx.tools` (`social_*` tools).
  */
 export function createSocialDispatcher(deps) {
-  const { driver, accountsStore, loginFlow, teamClient, configStore, riskController, publishOrchestrator, analyticsService, targetCollector, sessionPool, directRegistry, logger } = deps
+  const {
+    driver,
+    devicesStore = null,
+    deviceDriver = null,
+    accountsStore,
+    loginFlow,
+    teamClient,
+    configStore,
+    riskController,
+    publishOrchestrator,
+    analyticsService,
+    targetCollector,
+    sessionPool,
+    directRegistry,
+    logger,
+  } = deps
 
   async function isDriverSidecarRunning() {
     if (typeof driver.isSidecarRunning === 'function') {
@@ -221,7 +237,7 @@ export function createSocialDispatcher(deps) {
   }
 
   async function safeLoadDriverContext() {
-    const [{ profiles }, { proxies }] = await Promise.all([
+    const [{ profiles }, { proxies }, devices] = await Promise.all([
       driver.listProfiles().catch((err) => {
         logger?.warn?.('omnimux-social: listProfiles fallback in consistency/overview', { error: err?.message })
         return { profiles: [], trash: [], groups: [] }
@@ -230,30 +246,61 @@ export function createSocialDispatcher(deps) {
         logger?.warn?.('omnimux-social: listProxies fallback in consistency/overview', { error: err?.message })
         return { proxies: [] }
       }),
+      devicesStore
+        ? devicesStore.list().catch((err) => {
+            logger?.warn?.('omnimux-social: devicesStore.list fallback in consistency/overview', { error: err?.message })
+            return []
+          })
+        : Promise.resolve([]),
     ])
-    return { profiles, proxies }
+    return { profiles, proxies, devices }
   }
 
   async function enrichAccounts(accountsList) {
-    const [{ profiles, proxies }, allAccounts] = await Promise.all([
+    const [{ profiles, proxies, devices }, allAccounts] = await Promise.all([
       safeLoadDriverContext(),
       accountsStore.list(),
     ])
+    const leases = deviceDriver?.getAllLeases?.() || {}
+    const boundCounts = new Map()
+    for (const item of allAccounts) {
+      if (item && item.status !== 'archived' && item.runtimeKind === 'device' && item.deviceId) {
+        boundCounts.set(item.deviceId, (boundCounts.get(item.deviceId) || 0) + 1)
+      }
+    }
     return accountsList.map((acc) => {
-      const profile = acc.profileId ? profiles.find((p) => p.id === acc.profileId) || null : null
-      const proxyId = acc.proxyId || profile?.proxy_id || profile?.proxy?.id || null
-      const proxy = proxyId ? proxies.find((px) => px.id === proxyId) || profile?.proxy || null : profile?.proxy || null
+      const isDevice = acc.runtimeKind === 'device'
+      const device = isDevice && acc.deviceId ? devices.find((d) => d.id === acc.deviceId) || null : null
+      const lease = device ? leases[device.id] || null : null
+      const profile = !isDevice && acc.profileId ? profiles.find((p) => p.id === acc.profileId) || null : null
+      const proxyId = !isDevice ? (acc.proxyId || profile?.proxy_id || profile?.proxy?.id || null) : null
+      const proxy = proxyId ? proxies.find((px) => px.id === proxyId) || profile?.proxy || null : (!isDevice ? profile?.proxy || null : null)
       const consistency = evaluateAccountConsistency({
         account: acc,
         accounts: allAccounts,
         profiles,
         proxies,
+        devices,
       })
       return {
         ...acc,
+        runtimeKind: isDevice ? 'device' : 'browser',
         profileName: profile?.name || null,
         profilePersona: profile?.persona_id || profile?.persona || null,
         profileRunning: Boolean(profile && (profile.running === true || profile.status === 'running')),
+        deviceName: device?.name || null,
+        deviceModel: device?.model || null,
+        deviceOsVersion: device?.osVersion || null,
+        deviceTransport: device?.transport || null,
+        deviceHost: device?.host || null,
+        deviceWdaPort: device?.wdaPort || null,
+        deviceStatus: device?.status || null,
+        deviceWdaReady: Boolean(device?.wdaReady),
+        deviceNetworkNote: device?.networkNote || null,
+        deviceExitTag: device?.exitTag || null,
+        deviceLeaseAccountId: lease?.accountId || null,
+        deviceLeasePurpose: lease?.purpose || null,
+        deviceBoundCount: device ? (boundCounts.get(device.id) || 0) : 0,
         resolvedProxyId: proxyId,
         proxyLabel: proxy ? `${proxy.name || proxy.host}${proxy.last_country ? ` (${proxy.last_country})` : ''}` : null,
         proxyKind: proxy?.kind || proxy?.scheme || proxy?.protocol || null,
@@ -290,14 +337,16 @@ export function createSocialDispatcher(deps) {
   }
 
   async function getOverview() {
-    const [runtime, accounts, team, driverCtx, records] = await Promise.all([
+    const [runtime, accounts, team, driverCtx, records, deviceHostStatus] = await Promise.all([
       driver.getRuntimeStatus(),
       listAccounts(),
       teamClient.getStatus(),
-      riskController ? safeLoadDriverContext() : Promise.resolve({ profiles: [], proxies: [] }),
+      riskController ? safeLoadDriverContext() : Promise.resolve({ profiles: [], proxies: [], devices: [] }),
       publishOrchestrator ? publishOrchestrator.listRecords() : Promise.resolve([]),
+      deviceDriver?.getHostStatus?.().catch(() => null) ?? Promise.resolve(null),
     ])
     const rows = accounts.accounts || []
+    const devices = driverCtx.devices || []
     const summary = {
       accountsTotal: rows.length,
       activeAccounts: rows.filter((a) => a.status === 'active').length,
@@ -305,9 +354,10 @@ export function createSocialDispatcher(deps) {
       agentUsableAccounts: rows.filter((a) => a.agent_usable === true).length,
       highRiskAccounts: rows.filter((a) => a.consistency?.level === 'high').length,
       warnAccounts: rows.filter((a) => a.consistency?.level === 'warn').length,
+      deviceAccounts: rows.filter((a) => a.runtimeKind === 'device').length,
     }
     const riskOverview = riskController
-      ? await riskController.getOverview({ accounts: rows, proxies: driverCtx.proxies, profiles: driverCtx.profiles })
+      ? await riskController.getOverview({ accounts: rows, proxies: driverCtx.proxies, profiles: driverCtx.profiles, devices })
       : null
     const publishSummary = publishOrchestrator
       ? publishOrchestrator.getSummaryFromRecords(records)
@@ -317,6 +367,12 @@ export function createSocialDispatcher(deps) {
       team,
       residentSessions: getResidentSessions(),
       accountStats: summary,
+      devicesSummary: {
+        supported: deviceHostStatus?.supported ?? process.platform === 'darwin',
+        total: devices.length,
+        ready: devices.filter((d) => d.status === 'ready').length,
+        toolchain: deviceHostStatus,
+      },
       ...(riskOverview ? { riskSummary: riskOverview.summary } : {}),
       ...(publishSummary ? { publishSummary } : {}),
     }
@@ -352,8 +408,21 @@ export function createSocialDispatcher(deps) {
 
     switch (action) {
       case 'create': {
+        const wantsDevice = params.runtimeKind === 'device' || Boolean(params.deviceId)
+        if (wantsDevice) {
+          if (params.deviceProvider === 'cloud') {
+            throw new SocialError('provider-unavailable', '云设备暂未开放，请选择本地设备')
+          }
+          if (!params.deviceId && params.allowUnbound !== true) {
+            throw new SocialError('invalid-input', '创建手机设备账号时请先选择或连接本地 iOS 设备')
+          }
+          if (params.deviceId && devicesStore) {
+            await devicesStore.getById(params.deviceId)
+          }
+        }
         let created = await accountsStore.create(params, { caller })
         if (
+          created.runtimeKind !== 'device' &&
           !created.profileId &&
           params.autoCreateProfile !== false &&
           typeof driver.upsertProfile === 'function' &&
@@ -381,8 +450,12 @@ export function createSocialDispatcher(deps) {
         return { ok: true, account: enriched }
       }
       case 'update': {
+        if (params.deviceId && devicesStore) {
+          await devicesStore.getById(params.deviceId)
+        }
         const updated = await accountsStore.update(params.accountId || params.id, params, { caller })
         if (
+          updated.runtimeKind !== 'device' &&
           params.proxyId !== undefined &&
           updated.profileId &&
           typeof driver.upsertProfile === 'function' &&
@@ -422,8 +495,56 @@ export function createSocialDispatcher(deps) {
         const [enriched] = await enrichAccounts([updated])
         return { ok: true, account: enriched }
       }
+      case 'launch_environment':
       case 'launch_browser': {
         const acc = await accountsStore.getById(params.accountId || params.id)
+        if (acc.runtimeKind === 'device') {
+          if (!acc.deviceId) {
+            throw new SocialError('invalid-input', '该手机账号尚未绑定本地 iOS 设备，请先在详情中绑定设备')
+          }
+          if (!deviceDriver) {
+            throw new SocialError('runtime-unavailable', '本地 iOS 设备驱动未初始化')
+          }
+          deviceDriver.acquireLease({
+            deviceId: acc.deviceId,
+            accountId: acc.id,
+            purpose: 'interactive',
+            forceSwitch: params.forceSwitch === true,
+          })
+          let health
+          let launchRes = null
+          let warning = null
+          try {
+            health = await deviceDriver.connect(acc.deviceId)
+            try {
+              launchRes = await deviceDriver.launchPlatformApp(acc.deviceId, acc.platform, params.bundleId)
+              if (launchRes?.warning) warning = launchRes.warning
+            } catch (launchErr) {
+              warning = launchErr instanceof Error ? launchErr.message : String(launchErr)
+            }
+          } catch (connErr) {
+            deviceDriver.releaseLease({ deviceId: acc.deviceId, accountId: acc.id })
+            throw connErr
+          }
+          await accountsStore.update(acc.id, { lastUsedAt: new Date().toISOString() }, { caller: 'ui' }).catch((err) => {
+            logger?.warn?.('omnimux-social: lastUsedAt update warning', { error: err?.message })
+          })
+          const [enriched] = await enrichAccounts([acc])
+          return {
+            ok: true,
+            runtimeKind: 'device',
+            accountId: acc.id,
+            deviceId: acc.deviceId,
+            bundleId: launchRes?.bundleId || IOS_PLATFORM_BUNDLE_IDS[acc.platform] || null,
+            wdaReady: Boolean(health?.wdaReady),
+            screenInfo: health?.screenInfo || null,
+            device: health?.device || null,
+            streamUrl: `/omnimux/social/devices/${encodeURIComponent(acc.deviceId)}/stream`,
+            screenshotUrl: `/omnimux/social/devices/${encodeURIComponent(acc.deviceId)}/screenshot`,
+            ...(warning || health?.problem ? { warning: warning || health?.problem } : {}),
+            account: enriched,
+          }
+        }
         if (!acc.profileId) {
           throw new SocialError('invalid-input', '该账号尚未初始化独立浏览器环境，请先初始化后再启动')
         }
@@ -439,6 +560,7 @@ export function createSocialDispatcher(deps) {
         })
         return {
           ok: true,
+          runtimeKind: 'browser',
           accountId: acc.id,
           profileId: acc.profileId,
           url: targetUrl,
@@ -446,17 +568,50 @@ export function createSocialDispatcher(deps) {
           launch: launchRes?.launch,
         }
       }
+      case 'stop_environment':
       case 'stop_browser': {
         const acc = await accountsStore.getById(params.accountId || params.id)
+        if (acc.runtimeKind === 'device') {
+          const released = acc.deviceId
+            ? deviceDriver?.releaseLease?.({ deviceId: acc.deviceId, accountId: acc.id }) || { released: false }
+            : { released: false }
+          return { ok: true, runtimeKind: 'device', accountId: acc.id, deviceId: acc.deviceId, stopped: Boolean(released.released) }
+        }
         if (!acc.profileId) {
           throw new SocialError('invalid-input', '该账号尚未初始化独立浏览器环境')
         }
         sessionPool?.dropProfile?.(acc.profileId)
         const stopRes = await driver.stopProfile({ id: acc.profileId })
-        return { ok: true, accountId: acc.id, profileId: acc.profileId, stopped: stopRes.stopped }
+        return { ok: true, runtimeKind: 'browser', accountId: acc.id, profileId: acc.profileId, stopped: stopRes.stopped }
       }
       case 'probe_login': {
         const acc = await accountsStore.getById(params.accountId || params.id)
+        if (acc.runtimeKind === 'device') {
+          if (!acc.deviceId || !deviceDriver) {
+            const [enriched] = await enrichAccounts([acc])
+            return {
+              ok: true,
+              runtimeKind: 'device',
+              probe: { loginState: acc.loginState, deviceStatus: 'offline', wdaReady: false, message: '未绑定设备或驱动不可用' },
+              account: enriched,
+            }
+          }
+          const health = await deviceDriver.getHealth(acc.deviceId)
+          const [enriched] = await enrichAccounts([acc])
+          return {
+            ok: true,
+            runtimeKind: 'device',
+            probe: {
+              loginState: acc.loginState,
+              deviceStatus: health.device?.status || 'offline',
+              wdaReady: Boolean(health.wdaReady),
+              activeBundleId: health.activeApp?.bundleId || null,
+              probedAt: new Date().toISOString(),
+              message: health.problem || (health.wdaReady ? '设备在线，请在投屏内核对当前登录账号' : '设备未就绪'),
+            },
+            account: enriched,
+          }
+        }
         const probe = await probeAccountLogin({ account: acc, driver, logger })
         const updated = await accountsStore.update(
           acc.id,
@@ -469,6 +624,17 @@ export function createSocialDispatcher(deps) {
       case 'start_login': {
         if (!loginFlow) throw new SocialError('runtime-unavailable', 'Interactive login flow manager is not configured')
         return loginFlow.startLogin(params, { caller })
+      }
+      case 'confirm_device_login': {
+        if (!loginFlow || typeof loginFlow.confirmDeviceLogin !== 'function') {
+          throw new SocialError('runtime-unavailable', 'Interactive login flow manager does not support device login confirmation')
+        }
+        const res = await loginFlow.confirmDeviceLogin(params, { caller })
+        if (res.account) {
+          const [enriched] = await enrichAccounts([res.account])
+          return { ...res, account: enriched, session: res.session ? { ...res.session, account: enriched } : res.session }
+        }
+        return res
       }
       case 'login_status': {
         if (!loginFlow) throw new SocialError('runtime-unavailable', 'Interactive login flow manager is not configured')
@@ -515,6 +681,14 @@ export function createSocialDispatcher(deps) {
             error: err instanceof Error ? err.message : String(err),
           })
         })
+        if (removed.runtimeKind === 'device') {
+          deviceDriver?.releaseLeasesForAccount?.(targetId)
+          return {
+            ok: true,
+            deleted: removed,
+            profileCleanup: { profileId: null, status: 'skipped', reason: 'device_account_preserves_device' },
+          }
+        }
         const profileCleanup = await cleanupAccountProfile(removed, {
           deleteProfile: params.deleteProfile !== false,
         })
@@ -522,6 +696,25 @@ export function createSocialDispatcher(deps) {
       }
       case 'check_network': {
         const acc = await accountsStore.getById(params.accountId || params.id)
+        if (acc.runtimeKind === 'device') {
+          const device = acc.deviceId && devicesStore ? await devicesStore.getById(acc.deviceId).catch(() => null) : null
+          return {
+            ok: true,
+            accountId: acc.id,
+            handle: acc.handle,
+            runtimeKind: 'device',
+            deviceId: acc.deviceId || null,
+            proxyId: null,
+            status: 'skipped',
+            reason: 'local_device_network',
+            networkNote: device?.networkNote || null,
+            exitTag: device?.exitTag || null,
+            exitIp: null,
+            exitCountry: null,
+            latencyMs: null,
+            error: null,
+          }
+        }
         let proxyId = acc.proxyId || null
         if (!proxyId && acc.profileId) {
           const { profiles } = await safeLoadDriverContext()
@@ -614,6 +807,9 @@ export function createSocialDispatcher(deps) {
             if (entry.error || !entry.acc) {
               return { accountId: entry.accountId, handle: null, proxyId: null, status: 'failed', ok: false, error: entry.error || 'Account not found' }
             }
+            if (entry.acc.runtimeKind === 'device') {
+              return { accountId: entry.accountId, handle: entry.acc.handle, proxyId: null, status: 'skipped', ok: true, reason: 'local_device_network' }
+            }
             if (!entry.proxyId) {
               return { accountId: entry.accountId, handle: entry.acc.handle, proxyId: null, status: 'skipped', ok: true, reason: 'direct_connection' }
             }
@@ -634,18 +830,24 @@ export function createSocialDispatcher(deps) {
             try {
               acc = await accountsStore.getById(accountId)
               if (batchAction === 'launch_browser' || batchAction === 'probe_login') {
-                if (!acc.profileId) {
-                  results.push({ accountId, handle: acc.handle, status: 'skipped', ok: true, reason: 'unassigned_profile' })
+                const isDevice = acc.runtimeKind === 'device'
+                if ((!isDevice && !acc.profileId) || (isDevice && !acc.deviceId)) {
+                  results.push({ accountId, handle: acc.handle, status: 'skipped', ok: true, reason: isDevice ? 'unassigned_device' : 'unassigned_profile' })
                   continue
                 }
                 const res = await manageAccount(
                   batchAction === 'launch_browser'
-                    ? { action: 'launch_browser', accountId, url: params.url, cdp: params.cdp }
+                    ? { action: 'launch_browser', accountId, url: params.url, cdp: params.cdp, forceSwitch: params.forceSwitch }
                     : { action: 'probe_login', accountId },
                   { caller },
                 )
                 results.push({ accountId, handle: acc.handle, status: 'ok', ok: true, ...res })
               } else if (batchAction === 'stop_browser') {
+                if (acc.runtimeKind === 'device') {
+                  const res = await manageAccount({ action: 'stop_browser', accountId }, { caller })
+                  results.push({ accountId, handle: acc.handle, status: 'ok', ok: true, ...res })
+                  continue
+                }
                 const profile = acc.profileId ? profilesCtx.profiles.find((p) => p && p.id === acc.profileId) || null : null
                 const isRunning = Boolean(profile && (profile.running === true || profile.status === 'running'))
                 if (!acc.profileId || !isRunning) {
@@ -709,7 +911,7 @@ export function createSocialDispatcher(deps) {
   }
 
   async function checkConsistency({ accountId } = {}) {
-    const [allAccounts, { profiles, proxies }] = await Promise.all([
+    const [allAccounts, { profiles, proxies, devices }] = await Promise.all([
       accountsStore.list(),
       safeLoadDriverContext(),
     ])
@@ -718,13 +920,160 @@ export function createSocialDispatcher(deps) {
       if (!target) throw new SocialError('not-found', `Account "${accountId}" not found`)
       return {
         ok: true,
-        result: evaluateAccountConsistency({ account: target, accounts: allAccounts, profiles, proxies }),
+        result: evaluateAccountConsistency({ account: target, accounts: allAccounts, profiles, proxies, devices }),
       }
     }
     return {
       ok: true,
-      ...evaluateMatrixConsistency({ accounts: allAccounts, profiles, proxies }),
+      ...evaluateMatrixConsistency({ accounts: allAccounts, profiles, proxies, devices }),
     }
+  }
+
+  async function manageDevices(params = {}, opts = {}) {
+    if (!devicesStore || !deviceDriver) {
+      throw new SocialError('runtime-unavailable', 'Local iOS device subsystem is not configured')
+    }
+    const caller = opts.caller === 'ui' ? 'ui' : 'agent'
+    const action = String(params.action || 'list').trim()
+
+    switch (action) {
+      case 'list': {
+        const [devices, hostStatus, accounts] = await Promise.all([
+          devicesStore.list(params),
+          deviceDriver.getHostStatus().catch(() => null),
+          accountsStore.list().catch(() => []),
+        ])
+        const leases = deviceDriver.getAllLeases()
+        const enriched = devices.map((d) => ({
+          ...d,
+          lease: leases[d.id] || null,
+          boundAccountCount: accounts.filter((a) => a && a.status !== 'archived' && a.runtimeKind === 'device' && a.deviceId === d.id).length,
+        }))
+        return {
+          ok: true,
+          supported: hostStatus?.supported ?? process.platform === 'darwin',
+          toolchain: hostStatus,
+          devices: enriched,
+          leases,
+        }
+      }
+      case 'get': {
+        const deviceId = params.deviceId || params.id
+        const device = await devicesStore.getById(deviceId)
+        const lease = deviceDriver.getLease(device.id)
+        const accounts = await accountsStore.list({ runtimeKind: 'device', deviceId: device.id }).catch(() => [])
+        return {
+          ok: true,
+          device: {
+            ...device,
+            lease,
+            boundAccountCount: accounts.filter((a) => a.status !== 'archived').length,
+          },
+        }
+      }
+      case 'discover':
+        return deviceDriver.discover()
+      case 'register':
+      case 'upsert': {
+        const saved = await devicesStore.upsert(params.device || params)
+        if (params.autoConnect !== false) {
+          try {
+            const health = await deviceDriver.connect(saved.id)
+            return { ok: true, device: health.device, health }
+          } catch (err) {
+            const current = await devicesStore.getById(saved.id).catch(() => saved)
+            return {
+              ok: true,
+              device: current,
+              warning: err instanceof Error ? err.message : String(err),
+            }
+          }
+        }
+        return { ok: true, device: saved }
+      }
+      case 'update': {
+        const deviceId = params.deviceId || params.id
+        const updated = await devicesStore.update(deviceId, params)
+        return { ok: true, device: updated }
+      }
+      case 'connect':
+        return deviceDriver.connect(params.deviceId || params.id)
+      case 'disconnect':
+        return deviceDriver.disconnect(params.deviceId || params.id)
+      case 'health':
+        return deviceDriver.getHealth(params.deviceId || params.id)
+      case 'release_lease': {
+        const deviceId = params.deviceId || params.id
+        await devicesStore.getById(deviceId)
+        const res = deviceDriver.releaseLease({ deviceId, accountId: params.accountId })
+        return { ok: true, deviceId, ...res }
+      }
+      case 'launch_app': {
+        const deviceId = params.deviceId || params.id
+        return deviceDriver.launchPlatformApp(deviceId, params.platform, params.bundleId)
+      }
+      case 'remote_action': {
+        const deviceId = params.deviceId || params.id
+        const remoteKind = String(params.remoteAction || params.operation || '').trim()
+        if (!remoteKind) {
+          throw new SocialError('invalid-input', 'remoteAction is required (tap, swipe, type, pasteboard, home, wake, unlock, active_app, screen_info)')
+        }
+        return deviceDriver.performAction(deviceId, { ...params, action: remoteKind })
+      }
+      case 'import_media': {
+        const deviceId = params.deviceId || params.id
+        const mediaHash = String(params.mediaHash || '').trim().toLowerCase()
+        if (!mediaHash || !/^[a-f0-9]{64}$/.test(mediaHash)) {
+          throw new SocialError('invalid-input', 'Valid 64-hex mediaHash from staged media is required')
+        }
+        if (!publishOrchestrator) {
+          throw new SocialError('runtime-unavailable', 'Publish media store is not configured')
+        }
+        const preview = await publishOrchestrator.openMediaPreview(mediaHash)
+        const res = await deviceDriver.importStagedMedia(deviceId, preview)
+        return { ok: true, deviceId, mediaHash, ...res }
+      }
+      case 'remove': {
+        const guard = requireConfirm(params.confirm, 'remove_device')
+        if (guard) return guard
+        const deviceId = params.deviceId || params.id
+        await devicesStore.getById(deviceId)
+        const boundAccounts = (await accountsStore.list()).filter(
+          (acc) => acc && acc.status !== 'archived' && acc.runtimeKind === 'device' && acc.deviceId === deviceId,
+        )
+        if (boundAccounts.length > 0 && params.detachAccounts !== true) {
+          throw new SocialError(
+            'conflict',
+            `设备仍绑定了 ${boundAccounts.length} 个账号，请先改绑或确认解绑后再移除设备`,
+            { deviceId, boundAccounts: boundAccounts.map((a) => ({ id: a.id, handle: a.handle, platform: a.platform })) },
+          )
+        }
+        for (const acc of boundAccounts) {
+          await accountsStore.update(acc.id, { deviceId: null }, { caller })
+        }
+        await deviceDriver.disconnect(deviceId).catch((err) => {
+          logger?.warn?.('omnimux-social: device disconnect during remove warning', { deviceId, error: err?.message })
+        })
+        const removed = await devicesStore.remove(deviceId)
+        return { ok: true, deleted: removed, detachedCount: boundAccounts.length }
+      }
+      default:
+        throw new SocialError('invalid-input', `Unknown device action "${action}"`)
+    }
+  }
+
+  async function getDeviceScreenshot(deviceId) {
+    if (!deviceDriver) {
+      throw new SocialError('runtime-unavailable', 'Local iOS device driver is not configured')
+    }
+    return deviceDriver.getScreenshot(deviceId)
+  }
+
+  async function openDeviceMjpegStream(deviceId, signal) {
+    if (!deviceDriver) {
+      throw new SocialError('runtime-unavailable', 'Local iOS device driver is not configured')
+    }
+    return deviceDriver.openMjpegStream(deviceId, signal)
   }
 
   async function manageRuntime(params = {}, opts = {}) {
@@ -1071,6 +1420,7 @@ export function createSocialDispatcher(deps) {
           confirm: params.confirm,
           autoClose: params.autoClose,
           headless: params.headless,
+          publishedUrl: params.publishedUrl,
           async: params.async === true,
           caller,
         })
@@ -1132,6 +1482,7 @@ export function createSocialDispatcher(deps) {
       accounts,
       proxies: driverCtx.proxies,
       profiles: driverCtx.profiles,
+      devices: driverCtx.devices,
     })
     return { ok: true, ...data }
   }
@@ -1160,6 +1511,20 @@ export function createSocialDispatcher(deps) {
           accountId: acc.id,
           caller,
           probeFn: async () => {
+            if (acc.runtimeKind === 'device') {
+              if (!acc.deviceId || !deviceDriver) {
+                return { ok: false, healthy: false, loginState: acc.loginState, reason: '未绑定可用本地 iOS 设备' }
+              }
+              const health = await deviceDriver.getHealth(acc.deviceId)
+              const healthy = Boolean(health.wdaReady && health.device?.status === 'ready')
+              return {
+                ok: healthy,
+                healthy,
+                loginState: acc.loginState,
+                reason: health.problem || (healthy ? 'iOS 设备健康探针通过' : '设备未就绪'),
+                probe: health,
+              }
+            }
             const probe = await probeAccountLogin({ account: acc, driver, logger })
             await accountsStore.update(
               acc.id,
@@ -1186,9 +1551,10 @@ export function createSocialDispatcher(deps) {
         const acc = await accountsStore.getById(params.accountId)
         const driverCtx = await safeLoadDriverContext()
         const profile = acc.profileId ? driverCtx.profiles.find((p) => p.id === acc.profileId) || null : null
+        const device = acc.deviceId ? (driverCtx.devices || []).find((d) => d.id === acc.deviceId) || null : null
         const effectiveProxyId = acc.proxyId || profile?.proxy_id || profile?.proxy?.id || null
         const proxy = effectiveProxyId ? driverCtx.proxies.find((p) => p.id === effectiveProxyId) || profile?.proxy || null : profile?.proxy || null
-        const resolvedExitKey = params.exitKey || resolveExitKey({ account: acc, proxy, profile })
+        const resolvedExitKey = params.exitKey || resolveExitKey({ account: acc, proxy, profile, device })
         const risk = await riskController.manualOverride(
           {
             accountId: acc.id,
@@ -1297,6 +1663,9 @@ export function createSocialDispatcher(deps) {
     listAccounts,
     getAccount,
     manageAccount,
+    manageDevices,
+    getDeviceScreenshot,
+    openDeviceMjpegStream,
     checkConsistency,
     manageRuntime,
     manageTeamSync,

@@ -291,6 +291,7 @@ export function resolveSocialPaths(opts = {}) {
     managedAgentPath,
     configFile: join(rootDir, 'config.json'),
     accountsFile: join(rootDir, 'accounts.json'),
+    devicesFile: join(rootDir, 'devices.json'),
     publishRecordsFile: join(rootDir, 'publish-records.json'),
     analyticsWorksFile: join(rootDir, 'analytics-works.json'),
     analyticsSnapshotsFile: join(rootDir, 'analytics-snapshots.json'),

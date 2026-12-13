@@ -2,13 +2,48 @@ import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import { ACCOUNT_STATUSES, LOGIN_STATES, SUPPORTED_PLATFORMS } from '../constants.js'
+import { ACCOUNT_STATUSES, DEVICE_OS_LIST, DEVICE_PROVIDERS, LOGIN_STATES, RUNTIME_KINDS, SUPPORTED_PLATFORMS } from '../constants.js'
 import { SocialError } from '../errors.js'
 import { sanitizeSafeHttpUrl } from '../redact.js'
 
 const PLATFORM_SET = new Set(SUPPORTED_PLATFORMS)
 const STATUS_SET = new Set(ACCOUNT_STATUSES)
 const LOGIN_SET = new Set(LOGIN_STATES)
+const RUNTIME_KIND_SET = new Set(RUNTIME_KINDS)
+const DEVICE_PROVIDER_SET = new Set(DEVICE_PROVIDERS)
+const DEVICE_OS_SET = new Set(DEVICE_OS_LIST)
+
+function cleanRuntimeKind(raw, fallbackDeviceId = null) {
+  if (raw === undefined || raw === null || raw === '') {
+    return fallbackDeviceId ? 'device' : 'browser'
+  }
+  const val = String(raw).trim().toLowerCase()
+  if (!RUNTIME_KIND_SET.has(val)) {
+    throw new SocialError('invalid-input', `Unsupported runtimeKind "${raw}". Allowed: ${RUNTIME_KINDS.join(', ')}`)
+  }
+  return val
+}
+
+function cleanDeviceProvider(raw) {
+  if (raw === undefined || raw === null || raw === '') return 'local'
+  const val = String(raw).trim().toLowerCase()
+  if (!DEVICE_PROVIDER_SET.has(val)) {
+    throw new SocialError('invalid-input', `Unsupported deviceProvider "${raw}"`)
+  }
+  if (val === 'cloud') {
+    throw new SocialError('provider-unavailable', '云设备暂未开放，请选择本地设备')
+  }
+  return val
+}
+
+function cleanDeviceOs(raw) {
+  if (raw === undefined || raw === null || raw === '') return 'ios'
+  const val = String(raw).trim().toLowerCase()
+  if (!DEVICE_OS_SET.has(val)) {
+    throw new SocialError('invalid-input', `Unsupported deviceOs "${raw}". Only iOS is supported`)
+  }
+  return val
+}
 
 function cleanPlatform(raw) {
   const mapped = normalizePlatformId(raw)
@@ -58,7 +93,14 @@ export function createAccountsStore({ accountsFile, now = () => new Date().toISO
     if (!items) throw new SocialError('runtime-unavailable', 'Invalid accounts ledger format')
     return items.map((acc) => (
       acc && typeof acc === 'object'
-        ? { ...acc, avatarUrl: cleanOptionalAvatarUrl(acc.avatarUrl) }
+        ? {
+            ...acc,
+            runtimeKind: acc.runtimeKind === 'device' ? 'device' : 'browser',
+            deviceId: typeof acc.deviceId === 'string' && acc.deviceId.trim() ? acc.deviceId.trim() : null,
+            deviceProvider: acc.runtimeKind === 'device' ? (acc.deviceProvider || 'local') : (acc.deviceProvider ?? null),
+            deviceOs: acc.runtimeKind === 'device' ? (acc.deviceOs || 'ios') : (acc.deviceOs ?? null),
+            avatarUrl: cleanOptionalAvatarUrl(acc.avatarUrl),
+          }
         : acc
     ))
   }
@@ -83,6 +125,8 @@ export function createAccountsStore({ accountsFile, now = () => new Date().toISO
       if (filter.platform && filter.platform !== 'all' && acc.platform !== cleanPlatform(filter.platform)) return false
       if (filter.group && filter.group !== 'all' && acc.group !== filter.group) return false
       if (filter.status && filter.status !== 'all' && acc.status !== filter.status) return false
+      if (filter.runtimeKind && filter.runtimeKind !== 'all' && (acc.runtimeKind || 'browser') !== filter.runtimeKind) return false
+      if (filter.deviceId && acc.deviceId !== filter.deviceId) return false
       if (typeof filter.agentUsable === 'boolean' && Boolean(acc.agent_usable) !== filter.agentUsable) return false
       if (filter.loginState && filter.loginState !== 'all' && acc.loginState !== filter.loginState) return false
       if (filter.search) {
@@ -121,14 +165,22 @@ export function createAccountsStore({ accountsFile, now = () => new Date().toISO
     const ts = now()
     const loginState = LOGIN_SET.has(input.loginState) ? input.loginState : 'needs_login'
     const status = STATUS_SET.has(input.status) ? input.status : 'active'
+    const deviceId = typeof input.deviceId === 'string' && input.deviceId.trim() ? input.deviceId.trim() : null
+    const runtimeKind = cleanRuntimeKind(input.runtimeKind, deviceId)
+    const deviceProvider = runtimeKind === 'device' ? cleanDeviceProvider(input.deviceProvider) : null
+    const deviceOs = runtimeKind === 'device' ? cleanDeviceOs(input.deviceOs) : null
     const record = {
       id: input.id || `acc_${randomUUID().slice(0, 8)}`,
       platform,
       handle,
       displayName: typeof input.displayName === 'string' && input.displayName.trim() ? input.displayName.trim() : handle,
       group: typeof input.group === 'string' && input.group.trim() ? input.group.trim() : 'default',
-      profileId: typeof input.profileId === 'string' && input.profileId.trim() ? input.profileId.trim() : null,
-      proxyId: typeof input.proxyId === 'string' && input.proxyId.trim() ? input.proxyId.trim() : null,
+      runtimeKind,
+      profileId: runtimeKind === 'browser' && typeof input.profileId === 'string' && input.profileId.trim() ? input.profileId.trim() : null,
+      proxyId: runtimeKind === 'browser' && typeof input.proxyId === 'string' && input.proxyId.trim() ? input.proxyId.trim() : null,
+      deviceId: runtimeKind === 'device' ? deviceId : null,
+      deviceProvider,
+      deviceOs,
       platformUid: typeof input.platformUid === 'string' && input.platformUid.trim() ? input.platformUid.trim() : null,
       avatarUrl: cleanOptionalAvatarUrl(input.avatarUrl),
       status,
@@ -171,8 +223,26 @@ export function createAccountsStore({ accountsFile, now = () => new Date().toISO
     if (patch.handle !== undefined) next.handle = normalizeHandle(patch.handle)
     if (patch.displayName !== undefined) next.displayName = String(patch.displayName || '').trim() || next.handle
     if (patch.group !== undefined) next.group = String(patch.group || '').trim() || 'default'
-    if (patch.profileId !== undefined) next.profileId = patch.profileId ? String(patch.profileId).trim() : null
-    if (patch.proxyId !== undefined) next.proxyId = patch.proxyId ? String(patch.proxyId).trim() : null
+    if (patch.runtimeKind !== undefined) next.runtimeKind = cleanRuntimeKind(patch.runtimeKind, patch.deviceId ?? next.deviceId)
+    if (patch.deviceId !== undefined) next.deviceId = patch.deviceId ? String(patch.deviceId).trim() : null
+    if (patch.deviceProvider !== undefined) {
+      next.deviceProvider = patch.deviceProvider ? cleanDeviceProvider(patch.deviceProvider) : null
+    }
+    if (patch.deviceOs !== undefined) {
+      next.deviceOs = patch.deviceOs ? cleanDeviceOs(patch.deviceOs) : null
+    }
+    if ((next.runtimeKind || 'browser') === 'device') {
+      next.deviceProvider = next.deviceProvider || 'local'
+      next.deviceOs = next.deviceOs || 'ios'
+      next.profileId = null
+      next.proxyId = null
+    }
+    if (patch.profileId !== undefined && (next.runtimeKind || 'browser') !== 'device') {
+      next.profileId = patch.profileId ? String(patch.profileId).trim() : null
+    }
+    if (patch.proxyId !== undefined && (next.runtimeKind || 'browser') !== 'device') {
+      next.proxyId = patch.proxyId ? String(patch.proxyId).trim() : null
+    }
     if (patch.platformUid !== undefined) next.platformUid = patch.platformUid ? String(patch.platformUid).trim() : null
     if (patch.avatarUrl !== undefined) next.avatarUrl = cleanOptionalAvatarUrl(patch.avatarUrl)
     if (patch.notes !== undefined) next.notes = String(patch.notes || '')

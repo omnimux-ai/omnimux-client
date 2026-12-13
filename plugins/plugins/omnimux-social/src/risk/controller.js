@@ -47,7 +47,12 @@ function defaultAccountRisk(stage = 'active', nowMs = Date.now()) {
  * @param {{ account?: object, proxy?: object | null, profile?: object | null, exitIp?: string | null }} input
  * @returns {string}
  */
-export function resolveExitKey({ account, proxy, profile, exitIp } = {}) {
+export function resolveExitKey({ account, proxy, profile, device, exitIp } = {}) {
+  if (account?.runtimeKind === 'device') {
+    const cleanTag = typeof device?.exitTag === 'string' && device.exitTag.trim() ? device.exitTag.trim() : null
+    if (cleanTag) return `exit:${cleanTag}`
+    if (device?.id || account?.deviceId) return `device:${device?.id || account.deviceId}`
+  }
   const effectiveProxy = proxy || (profile?.proxy && typeof profile.proxy === 'object' ? profile.proxy : null)
   const cleanIp =
     (typeof exitIp === 'string' && exitIp.trim()) ||
@@ -559,18 +564,20 @@ export function createRiskController(opts) {
     return { ok: true, exitKey, released: existed }
   }
 
-  async function getOverview({ accounts = [], proxies = [], profiles = [] } = {}) {
+  async function getOverview({ accounts = [], proxies = [], profiles = [], devices = [] } = {}) {
     const state = await loadState()
     const nowMs = now()
     pruneExpiredState(state, nowMs)
     const proxyById = new Map(proxies.map((p) => [p.id, p]))
     const profileById = new Map(profiles.map((pr) => [pr.id, pr]))
+    const deviceById = new Map(devices.map((d) => [d.id, d]))
 
     const accountRisks = accounts.map((acc) => {
       const profile = acc.profileId ? profileById.get(acc.profileId) || null : null
+      const device = acc.deviceId ? deviceById.get(acc.deviceId) || null : null
       const effectiveProxyId = acc.proxyId || profile?.proxy_id || profile?.proxy?.id || null
       const proxy = effectiveProxyId ? proxyById.get(effectiveProxyId) || profile?.proxy || null : profile?.proxy || null
-      const exitKey = resolveExitKey({ account: acc, proxy, profile })
+      const exitKey = resolveExitKey({ account: acc, proxy, profile, device })
       const entry = state.accounts[acc.id] || defaultAccountRisk(acc.riskStage || 'active', nowMs)
       const quota = RISK_STAGE_QUOTAS[entry.stage] || RISK_STAGE_QUOTAS.active
       const writesLastHour = entry.writesTimestamps.filter((ts) => nowMs - ts < HOUR_MS).length

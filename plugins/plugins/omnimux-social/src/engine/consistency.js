@@ -61,10 +61,110 @@ function matchesLanguage(country, language) {
 }
 
 /**
- * Pure static ConsistencyGuard checking account <-> profile <-> proxy coherence
- * and same-platform shared exit IP/proxy collisions.
+ * Pure static ConsistencyGuard checking account <-> profile/device <-> proxy/exit coherence
+ * and same-platform shared exit IP or device collisions.
  */
-export function evaluateAccountConsistency({ account, accounts = [], profiles = [], proxies = [] }) {
+export function evaluateAccountConsistency({ account, accounts = [], profiles = [], proxies = [], devices = [] }) {
+  if (account?.runtimeKind === 'device') {
+    const device = account.deviceId
+      ? devices.find((d) => d?.id === account.deviceId) || null
+      : null
+    const checks = []
+    const remediation = []
+    let score = 100
+
+    if (!device) {
+      checks.push({
+        id: 'device_bound',
+        level: 'warn',
+        message: '未绑定本地 iOS 设备',
+      })
+      remediation.push('在账号详情或添加弹窗中绑定已连接的本地 iPhone')
+      score -= 30
+    } else {
+      checks.push({
+        id: 'device_bound',
+        level: 'pass',
+        message: `已绑定本地设备 ${device.name || device.model || device.id}`,
+      })
+
+      if (device.exitTag || device.networkNote) {
+        checks.push({
+          id: 'device_network_note',
+          level: 'pass',
+          message: `已记录设备出口备注 ${device.exitTag || device.networkNote}`,
+        })
+      } else {
+        checks.push({
+          id: 'device_network_note',
+          level: 'warn',
+          message: '未填写手机网络出口备注（请在手机端或旁路由独立配网）',
+        })
+        remediation.push('在运行环境的设备卡片中登记手机网络出口备注，避免同局域网串号')
+        score -= 15
+      }
+
+      const sameDeviceSamePlatform = accounts.filter((other) => (
+        other &&
+        other.id !== account.id &&
+        other.status !== 'archived' &&
+        other.runtimeKind === 'device' &&
+        other.deviceId === device.id &&
+        other.platform === account.platform
+      ))
+      if (sameDeviceSamePlatform.length > 0) {
+        checks.push({
+          id: 'same_platform_device_sharing',
+          level: 'warn',
+          message: `同设备同平台共绑 ${sameDeviceSamePlatform.length + 1} 个账号，切换发布需人工核对当前登录号`,
+        })
+        remediation.push('发布前确认手机 App 内已切换至目标账号')
+        score -= 15
+      } else {
+        checks.push({
+          id: 'same_platform_device_sharing',
+          level: 'pass',
+          message: '当前设备该平台仅绑定本账号',
+        })
+      }
+
+      if (device.exitTag) {
+        const collisionPeers = accounts.filter((other) => {
+          if (!other || other.id === account.id || other.status === 'archived') return false
+          if (other.platform !== account.platform || other.runtimeKind !== 'device') return false
+          if (!other.deviceId || other.deviceId === device.id) return false
+          const otherDev = devices.find((d) => d?.id === other.deviceId)
+          return Boolean(otherDev?.exitTag && otherDev.exitTag === device.exitTag)
+        })
+        if (collisionPeers.length > 0) {
+          checks.push({
+            id: 'same_platform_exit_collision',
+            level: 'high',
+            message: `不同设备同平台共用出口标识 ${device.exitTag}（${collisionPeers.map((p) => p.handle).join(', ')}）`,
+          })
+          remediation.push('为不同设备的同平台账号配置独立移动或家宽出口')
+          score -= 40
+        }
+      }
+    }
+
+    const hasHigh = checks.some((c) => c.level === 'high')
+    const hasWarn = checks.some((c) => c.level === 'warn')
+    return {
+      accountId: account.id,
+      handle: account.handle,
+      platform: account.platform,
+      runtimeKind: 'device',
+      level: hasHigh ? 'high' : hasWarn ? 'warn' : 'pass',
+      score: Math.max(0, Math.min(100, score)),
+      deviceId: device?.id || null,
+      profileId: null,
+      proxyId: null,
+      checks,
+      remediation,
+    }
+  }
+
   const profile = account?.profileId
     ? profiles.find((p) => p?.id === account.profileId) || null
     : null
@@ -192,9 +292,9 @@ export function evaluateAccountConsistency({ account, accounts = [], profiles = 
   }
 }
 
-export function evaluateMatrixConsistency({ accounts = [], profiles = [], proxies = [] }) {
+export function evaluateMatrixConsistency({ accounts = [], profiles = [], proxies = [], devices = [] }) {
   const results = accounts.map((account) =>
-    evaluateAccountConsistency({ account, accounts, profiles, proxies }),
+    evaluateAccountConsistency({ account, accounts, profiles, proxies, devices }),
   )
   const summary = {
     total: results.length,
