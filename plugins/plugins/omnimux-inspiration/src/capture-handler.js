@@ -33,7 +33,7 @@ import {
   IMPORT_STATUS_READY,
   importStatusOf,
 } from './import-status.js'
-import { activeJobs } from './http-handlers.js'
+import { activeJobs } from './import-handlers.js'
 import { detectPlatformFromUrl } from './url-normalizer.js'
 import { isPublicHttpUrl, isReviewedSocialMediaCdnHost } from './url-policy.js'
 
