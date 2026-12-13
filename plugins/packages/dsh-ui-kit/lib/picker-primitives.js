@@ -584,6 +584,13 @@ ${PICKER_MEDIA_ROOT_CLASS} *::after {
   justify-content: center;
   padding: 16px 0 8px;
 }
+.omx-picker-load-error {
+  padding: 12px 4px 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--dsw-alias-state-error-primary);
+  text-align: center;
+}
 @media (max-width: 1280px) {
   .omx-picker-header {
     padding-right: 60px;
@@ -1169,7 +1176,7 @@ function FallbackPickerDialog({ open, title, className, footer, children }) {
 /**
 * OmniMux 统一媒体/参考素材选择弹窗底座（支持注入宿主 DialogComponent 与 ButtonComponent，保持零 primitives 依赖）
 */
-function MediaPickerDialogBase({ open, onClose, title, tabs, defaultTab = "all", tabsAriaLabel, items, multiple = false, maxSelect, occupied = 0, alreadyIds, toolbarHint, pills, pillsAriaLabel, searchPlaceholder, searchAriaLabel, emptyText, emptySearchText, loading = false, loadingText, showUploadCard = true, uploadLabel, uploadDesc, accept, alreadyLabel, missingLabel, closeLabel, cancelLabel, confirmLabel, selectionMetaFormatter, onConfirm, closeOnConfirm = true, quickConfirmOnDoubleClick, onUploadClick, onUploadFiles, headerLeading, headerExtra, activeTab: controlledActiveTab, onTabChange, activePill: controlledActivePill, onPillChange, searchQuery: controlledSearchQuery, onSearchQueryChange, filterItemsLocally = true, hasMore = false, loadingMore = false, loadMoreLabel, loadingMoreLabel, onLoadMore, className = "", DialogComponent = FallbackPickerDialog, ButtonComponent }) {
+function MediaPickerDialogBase({ open, onClose, title, tabs, defaultTab = "all", tabsAriaLabel, items, multiple = false, maxSelect, occupied = 0, alreadyIds, toolbarHint, pills, pillsAriaLabel, searchPlaceholder, searchAriaLabel, emptyText, emptySearchText, loadError, loading = false, loadingText, showUploadCard = true, uploadLabel, uploadDesc, accept, alreadyLabel, missingLabel, closeLabel, cancelLabel, confirmLabel, selectionMetaFormatter, onConfirm, closeOnConfirm = true, quickConfirmOnDoubleClick, onUploadClick, onUploadFiles, headerLeading, headerExtra, activeTab: controlledActiveTab, onTabChange, activePill: controlledActivePill, onPillChange, searchQuery: controlledSearchQuery, onSearchQueryChange, filterItemsLocally = true, hasMore = false, loadingMore = false, loadMoreLabel, loadingMoreLabel, onLoadMore, className = "", DialogComponent = FallbackPickerDialog, ButtonComponent }) {
 	const isEn = resolveKitLocale() === "en";
 	const [internalActiveTab, setInternalActiveTab] = useState(defaultTab);
 	const [internalActivePill, setInternalActivePill] = useState("all");
@@ -1296,12 +1303,21 @@ function MediaPickerDialogBase({ open, onClose, title, tabs, defaultTab = "all",
 			});
 			return;
 		}
+		const byKey = /* @__PURE__ */ new Map();
+		for (const entry of items) {
+			const entryKey = getSelectionKey(entry);
+			if (!byKey.has(entryKey)) byKey.set(entryKey, entry);
+		}
 		setSelectedKeys((prev) => {
 			if (prev.includes(key)) {
 				selectedItemMapRef.current.delete(key);
 				return prev.filter((k) => k !== key);
 			}
-			if ((Number.isFinite(effectiveMax) ? Math.max(0, effectiveMax - effectiveOccupied - prev.length) : Infinity) <= 0) return prev;
+			const activeCount = prev.reduce((sum, k) => {
+				const cached = byKey.get(k) || selectedItemMapRef.current.get(k);
+				return sum + (cached && !isItemAlready(cached) ? 1 : 0);
+			}, 0);
+			if ((Number.isFinite(effectiveMax) ? Math.max(0, effectiveMax - effectiveOccupied - activeCount) : Infinity) <= 0) return prev;
 			selectedItemMapRef.current.set(key, item);
 			return [...prev, key];
 		});
@@ -1415,49 +1431,57 @@ function MediaPickerDialogBase({ open, onClose, title, tabs, defaultTab = "all",
 				}),
 				/* @__PURE__ */ jsxs("div", {
 					className: "omx-media-pick__scroll",
-					children: [loading ? /* @__PURE__ */ jsx(PickerEmptyBase, {
-						loading: true,
-						loadingText: loadingText || (isEn ? "Loading references…" : "正在加载素材…"),
-						...buttonInject
-					}) : hasSearch && filteredItems.length === 0 || !showUploadInGrid && filteredItems.length === 0 ? /* @__PURE__ */ jsx(PickerEmptyBase, {
-						emptyText: hasSearch ? emptySearchText || (isEn ? "No matching references. Try another keyword or tab." : "未找到匹配的素材，请尝试更换关键词或分类。") : emptyText || (isEn ? "No references yet." : "暂无可选素材。"),
-						...buttonInject
-					}) : /* @__PURE__ */ jsxs("div", {
-						className: "omx-media-pick__grid",
-						children: [showUploadInGrid ? /* @__PURE__ */ jsx(PickerAddCard, {
-							label: resolvedUploadLabel,
-							desc: resolvedUploadDesc,
-							onClick: () => {
-								if (onUploadClick) onUploadClick(triggerFileInput);
-								else triggerFileInput();
-							},
-							...onUploadFiles ? { onDropFiles: onUploadFiles } : {}
-						}) : null, filteredItems.map((item) => {
-							const isAlready = isItemAlready(item);
-							const isSelected = selectedKeySet.has(getSelectionKey(item));
-							return /* @__PURE__ */ jsx(PickerCard, {
-								item,
-								selected: isSelected,
-								alreadyAdded: isAlready,
-								disabled: !isSelected && !isAlready && multiple && Number.isFinite(remaining) && remaining <= 0,
-								alreadyLabel: resolvedAlreadyLabel,
-								missingLabel: resolvedMissingLabel,
-								onToggle: toggleItem,
-								...allowDoubleClick ? { onDoubleClick: (pickedItem) => {
-									if (!isItemAlready(pickedItem)) commitItems([pickedItem]);
-								} } : {}
-							}, item.id);
-						})]
-					}), hasMore && !loading && filteredItems.length > 0 ? /* @__PURE__ */ jsx("div", {
-						className: "omx-picker-load-more",
-						children: /* @__PURE__ */ jsx(LoadMoreButton, {
-							variant: "outline",
-							size: "sm",
-							disabled: Boolean(loadingMore),
-							onClick: () => onLoadMore?.(),
-							children: loadingMore ? loadingMoreLabel || (isEn ? "Loading…" : "正在加载…") : loadMoreLabel || (isEn ? "Load more" : "加载更多")
-						})
-					}) : null]
+					children: [
+						loading ? /* @__PURE__ */ jsx(PickerEmptyBase, {
+							loading: true,
+							loadingText: loadingText || (isEn ? "Loading references…" : "正在加载素材…"),
+							...buttonInject
+						}) : hasSearch && filteredItems.length === 0 || !showUploadInGrid && filteredItems.length === 0 ? /* @__PURE__ */ jsx(PickerEmptyBase, {
+							emptyText: hasSearch ? emptySearchText || (isEn ? "No matching references. Try another keyword or tab." : "未找到匹配的素材，请尝试更换关键词或分类。") : emptyText || (isEn ? "No references yet." : "暂无可选素材。"),
+							...buttonInject
+						}) : /* @__PURE__ */ jsxs("div", {
+							className: "omx-media-pick__grid",
+							children: [showUploadInGrid ? /* @__PURE__ */ jsx(PickerAddCard, {
+								label: resolvedUploadLabel,
+								desc: resolvedUploadDesc,
+								onClick: () => {
+									if (onUploadClick) onUploadClick(triggerFileInput);
+									else triggerFileInput();
+								},
+								...onUploadFiles ? { onDropFiles: onUploadFiles } : {}
+							}) : null, filteredItems.map((item) => {
+								const isAlready = isItemAlready(item);
+								const isSelected = selectedKeySet.has(getSelectionKey(item));
+								return /* @__PURE__ */ jsx(PickerCard, {
+									item,
+									selected: isSelected,
+									alreadyAdded: isAlready,
+									disabled: !isSelected && !isAlready && multiple && Number.isFinite(remaining) && remaining <= 0,
+									alreadyLabel: resolvedAlreadyLabel,
+									missingLabel: resolvedMissingLabel,
+									onToggle: toggleItem,
+									...allowDoubleClick ? { onDoubleClick: (pickedItem) => {
+										if (!isItemAlready(pickedItem)) commitItems([pickedItem]);
+									} } : {}
+								}, item.id);
+							})]
+						}),
+						loadError && !loading && filteredItems.length > 0 ? /* @__PURE__ */ jsx("div", {
+							className: "omx-picker-load-error",
+							role: "status",
+							children: loadError
+						}) : null,
+						hasMore && !loading && filteredItems.length > 0 ? /* @__PURE__ */ jsx("div", {
+							className: "omx-picker-load-more",
+							children: /* @__PURE__ */ jsx(LoadMoreButton, {
+								variant: "outline",
+								size: "sm",
+								disabled: Boolean(loadingMore),
+								onClick: () => onLoadMore?.(),
+								children: loadingMore ? loadingMoreLabel || (isEn ? "Loading…" : "正在加载…") : loadMoreLabel || (isEn ? "Load more" : "加载更多")
+							})
+						}) : null
+					]
 				})
 			]
 		})

@@ -400,7 +400,13 @@ export function createCloudCatalog(deps = {}) {
     if (row.meta?.preview?.purpose === 'official-voice-preview') {
       throw new AssetsError('voice-preview-only', 'official voice previews are listen-only and cannot be saved')
     }
-    const resolved = resolveRowMedia(row.id, which === 'cover' ? 'cover' : 'media')
+    let resolved
+    if (which === 'cover') {
+      resolved = resolveRowMedia(row.id, 'cover')
+    } else {
+      const primaryMedia = resolveMedia(row.media_url) ?? resolveMedia(row.meta?.source_media_url)
+      resolved = primaryMedia ?? (row.media_type === 'video' || row.media_type === 'image' ? null : resolveRowMedia(row.id, 'media'))
+    }
     if (!resolved) throw new AssetsError('cloud-media-unavailable', 'cloud asset media is not available')
     return {
       id: row.id,

@@ -610,6 +610,13 @@ ${PICKER_MEDIA_ROOT_CLASS} *::after {
   justify-content: center;
   padding: 16px 0 8px;
 }
+.omx-picker-load-error {
+  padding: 12px 4px 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--dsw-alias-state-error-primary);
+  text-align: center;
+}
 @media (max-width: 1280px) {
   .omx-picker-header {
     padding-right: 60px;

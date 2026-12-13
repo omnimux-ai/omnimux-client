@@ -79,7 +79,10 @@ export function PublishAssetLibraryModal({
       setActivePill('all')
       setSearchQuery('')
       setDebouncedSearchQuery('')
+      setCloudRows([])
+      setCloudTotal(0)
       setLoadError('')
+      setLoading(true)
       setLoadingMore(false)
     }
   }
@@ -208,7 +211,10 @@ export function PublishAssetLibraryModal({
     setActivePill('all')
     setSearchQuery('')
     setDebouncedSearchQuery('')
+    setCloudRows([])
+    setCloudTotal(0)
     setLoadError('')
+    setLoading(true)
     setLoadingMore(false)
   }, [libraryScope])
 
@@ -335,7 +341,7 @@ export function PublishAssetLibraryModal({
         aria-label={t('pubAssetScopeAria')}
         data-library-scope-switch="true"
       >
-        <button
+        <button /* exempt-ui01: 资产来源分段切换按钮 */
           type="button"
           className="omnimux-social-asset-scope-btn"
           data-library-scope="local"
@@ -345,7 +351,7 @@ export function PublishAssetLibraryModal({
         >
           {t('pubAssetScopeLocal')}
         </button>
-        <button
+        <button /* exempt-ui01: 资产来源分段切换按钮 */
           type="button"
           className="omnimux-social-asset-scope-btn"
           data-library-scope="cloud"
@@ -388,6 +394,7 @@ export function PublishAssetLibraryModal({
       loadingText={t('pubAssetLoading')}
       emptyText={loadError || emptyFallback}
       emptySearchText={loadError || t('pubAssetEmptySearch')}
+      loadError={loadError}
       hasMore={libraryScope === 'cloud' && cloudRows.length < cloudTotal}
       loadingMore={loadingMore}
       loadMoreLabel={t('pubAssetLoadMore')}

@@ -278,7 +278,7 @@ describe('publish-asset-library helpers & modal', () => {
       },
       {
         id: 'cld_img_1',
-        name: 'Cafe Backdrop',
+        name: '城市街景 · 实景素材 033',
         category: 'scene',
         sub_categories: ['indoor'],
         media_type: 'image',
@@ -303,6 +303,8 @@ describe('publish-asset-library helpers & modal', () => {
     assert.equal(projected[0].subtitle, '女主播 / 室内口播')
     assert.equal(projected[0].subtitle.includes('·'), false)
     assert.equal(projected[0].subtitle.includes('云端分类：'), false)
+    assert.equal(projected[1].title, '城市街景 / 实景素材 033')
+    assert.equal(projected[1].title.includes('·'), false)
     assert.equal(projected[1].alreadyAdded, true)
 
     const stageCalls = []
@@ -339,7 +341,7 @@ describe('publish-asset-library helpers & modal', () => {
     assert.equal(mixedStaged[1].cloudAssetId, 'cld_img_1')
     assert.deepEqual(stageCalls, [
       { type: 'local', sourcePath: '/tmp/local.jpg', kind: 'image', fileName: 'local.jpg' },
-      { type: 'cloud', cloudAssetId: 'cld_img_1', kind: 'image', fileName: 'Cafe Backdrop.png' },
+      { type: 'cloud', cloudAssetId: 'cld_img_1', kind: 'image', fileName: '城市街景 - 实景素材 033.png' },
     ])
 
     // Modal scope switching, dynamic facets, search debounce, load more, error visibility, and cross-scope selection
@@ -413,7 +415,7 @@ describe('publish-asset-library helpers & modal', () => {
 
       assert.equal(localCalls, 0, 'opening directly in cloud scope must not fetch local library')
       assert.equal(host.querySelector('[data-library-scope="cloud"]')?.getAttribute('data-active'), 'true')
-      assert.ok(host.textContent.includes('Cafe Backdrop'))
+      assert.ok(host.textContent.includes('城市街景 / 实景素材 033'))
 
       // Click 加载更多 -> appends Sunset Bridge
       const loadMoreBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === '加载更多')
@@ -432,6 +434,15 @@ describe('publish-asset-library helpers & modal', () => {
       await act(async () => { sceneTab.click() })
       await flushUi()
       assert.ok(host.textContent.includes('室内空间'))
+
+      // Verify loadMore failure renders visibly even with pills.length > 0 && filteredItems.length > 0
+      failNextCloud = true
+      const sceneLoadMoreBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === '加载更多')
+      assert.ok(sceneLoadMoreBtn)
+      await act(async () => { sceneLoadMoreBtn.click() })
+      await flushUi()
+      assert.ok(host.querySelector('.omx-picker-load-error')?.textContent?.includes('cloud backend offline'))
+      failNextCloud = false
 
       // Switch to 本地资产 -> Local Product Shot appears, pick it too, confirm returns both!
       const localBtn = host.querySelector('[data-library-scope="local"]')

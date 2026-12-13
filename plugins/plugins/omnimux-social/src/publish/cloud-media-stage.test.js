@@ -273,5 +273,37 @@ describe('omnimux-social cloud media staging & security boundaries', () => {
       () => dispatcher.managePublish({ action: 'stage_media', cloudAssetId: 'vid-demo', sourcePath: '/tmp/a.mp4' }, { caller: 'agent' }),
       (e) => httpStatusForError(e) === 400 && e.code === 'invalid-input',
     )
+
+    // Public IP literals must omit TLS servername (preventing ERR_INVALID_ARG_VALUE)
+    const { requestImpl: ipReq, calls: ipCalls } = makeMockRequestImpl({ statusCode: 200, body: MP4_BYTES })
+    const ipOut = await downloadPublicMediaBytes('https://93.184.216.34/clip.mp4', {
+      resolveHostImpl: publicResolveHost,
+      requestImpl: ipReq,
+    })
+    assert.equal(ipOut.bytes.equals(MP4_BYTES), true)
+    assert.equal(Object.hasOwn(ipCalls[0].options, 'servername'), false)
+
+    // Sniff kind mismatch must fail BEFORE writing anything to mediaStore
+    let storeWriteCount = 0
+    const spyStore = {
+      stageMediaBytes: async (...args) => {
+        storeWriteCount += 1
+        return mediaStore.stageMediaBytes(...args)
+      },
+    }
+    const { requestImpl: jpegReq } = makeMockRequestImpl({ statusCode: 200, body: JPEG_BYTES })
+    const spyStager = createCloudMediaStager({
+      mediaStore: spyStore,
+      getAssetLibraryService: () => ({
+        resolveCloudMedia: (id) => ({ id, name: 'Spoofed', url: 'https://assets.omnimux.ai/x.mp4', ext: '.mp4' }),
+      }),
+      resolveHostImpl: publicResolveHost,
+      requestImpl: jpegReq,
+    })
+    await assert.rejects(
+      () => spyStager.stageCloudMedia({ cloudAssetId: 'spoof', kind: 'video' }),
+      (e) => httpStatusForError(e) === 400 && e.code === 'media-invalid',
+    )
+    assert.equal(storeWriteCount, 0)
   })
 })

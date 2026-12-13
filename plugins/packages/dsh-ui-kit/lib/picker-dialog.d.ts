@@ -238,6 +238,7 @@ interface MediaPickerDialogBaseProps {
   searchAriaLabel?: string;
   emptyText?: string;
   emptySearchText?: string;
+  loadError?: string;
   loading?: boolean;
   loadingText?: string;
   showUploadCard?: boolean;
@@ -280,7 +281,7 @@ interface MediaPickerDialogBaseProps {
 /**
  * OmniMux 统一媒体/参考素材选择弹窗底座（支持注入宿主 DialogComponent 与 ButtonComponent，保持零 primitives 依赖）
  */
-declare function MediaPickerDialogBase({ open, onClose, title, tabs, defaultTab, tabsAriaLabel, items, multiple, maxSelect, occupied, alreadyIds, toolbarHint, pills, pillsAriaLabel, searchPlaceholder, searchAriaLabel, emptyText, emptySearchText, loading, loadingText, showUploadCard, uploadLabel, uploadDesc, accept, alreadyLabel, missingLabel, closeLabel, cancelLabel, confirmLabel, selectionMetaFormatter, onConfirm, closeOnConfirm, quickConfirmOnDoubleClick, onUploadClick, onUploadFiles, headerLeading, headerExtra, activeTab: controlledActiveTab, onTabChange, activePill: controlledActivePill, onPillChange, searchQuery: controlledSearchQuery, onSearchQueryChange, filterItemsLocally, hasMore, loadingMore, loadMoreLabel, loadingMoreLabel, onLoadMore, className, DialogComponent, ButtonComponent }: MediaPickerDialogBaseProps): import("react").JSX.Element;
+declare function MediaPickerDialogBase({ open, onClose, title, tabs, defaultTab, tabsAriaLabel, items, multiple, maxSelect, occupied, alreadyIds, toolbarHint, pills, pillsAriaLabel, searchPlaceholder, searchAriaLabel, emptyText, emptySearchText, loadError, loading, loadingText, showUploadCard, uploadLabel, uploadDesc, accept, alreadyLabel, missingLabel, closeLabel, cancelLabel, confirmLabel, selectionMetaFormatter, onConfirm, closeOnConfirm, quickConfirmOnDoubleClick, onUploadClick, onUploadFiles, headerLeading, headerExtra, activeTab: controlledActiveTab, onTabChange, activePill: controlledActivePill, onPillChange, searchQuery: controlledSearchQuery, onSearchQueryChange, filterItemsLocally, hasMore, loadingMore, loadMoreLabel, loadingMoreLabel, onLoadMore, className, DialogComponent, ButtonComponent }: MediaPickerDialogBaseProps): import("react").JSX.Element;
 type MediaPickerDialogProps = Omit<MediaPickerDialogBaseProps, 'DialogComponent' | 'ButtonComponent'>;
 /**
  * OmniMux 统一媒体/参考素材选择弹窗（默认绑定 dsh-ui-kit ModalDialog 与 Button）

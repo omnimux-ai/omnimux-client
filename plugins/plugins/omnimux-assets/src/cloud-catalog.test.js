@@ -596,6 +596,29 @@ describe('createCloudCatalog: search', () => {
           tags: [],
         },
         {
+          id: 'vid-fallback-src',
+          category: 'character',
+          sub_category: 'female',
+          name: 'SourceFallback',
+          description: '',
+          media_type: 'video',
+          media_url: '',
+          cover_url: 'https://cdn.example.com/poster-only.jpg',
+          tags: [],
+          meta: { source_media_url: 'https://cdn.example.com/real-video.mp4' },
+        },
+        {
+          id: 'vid-cover-only',
+          category: 'character',
+          sub_category: 'female',
+          name: 'NoVideo',
+          description: '',
+          media_type: 'video',
+          media_url: '',
+          cover_url: 'https://cdn.example.com/poster-only.jpg',
+          tags: [],
+        },
+        {
           id: 'voice-preview-1',
           category: 'audio',
           sub_category: 'voiceover',
@@ -620,6 +643,8 @@ describe('createCloudCatalog: search', () => {
       coverUrl: 'https://cdn.example.com/mariam.jpg',
       ext: '.mp4',
     })
+    assert.equal(cloud.resolveCloudMedia('vid-fallback-src').url, 'https://cdn.example.com/real-video.mp4')
+    assert.throws(() => cloud.resolveCloudMedia('vid-cover-only'), { code: 'cloud-media-unavailable' })
     assert.throws(() => cloud.resolveCloudMedia('missing-id'), { code: 'catalog-not-found' })
     assert.throws(() => cloud.resolveCloudMedia('voice-preview-1'), { code: 'voice-preview-only' })
   })

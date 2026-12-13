@@ -24,7 +24,7 @@ const VIDEO_EXT_RE = /\.(?:mp4|mov|webm|m4v)$/i
 const IMAGE_EXT_RE = /\.(?:jpe?g|png|webp)$/i
 const MEDIA_EXT_PATH_RE = /\.(mp4|mov|webm|m4v|jpe?g|png|webp)$/i
 
-function cleanCloudSubtitle(raw) {
+function cleanCloudText(raw) {
   const lines = String(raw || '')
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -247,12 +247,12 @@ export function projectCloudMediaItems(rows = [], {
     const id = `cloud:${cloudAssetId}`
     const source = String(row.category || '').trim() || 'material'
     const badgeLabel = categoryLabels[source] || categoryLabels.material || source
-    const title = String(row.name || '').trim() || cloudAssetId
-    const subtitle = cleanCloudSubtitle(row.description)
+    const title = cleanCloudText(row.name) || cloudAssetId
+    const subtitle = cleanCloudText(row.description)
     const mediaUrl = String(row.media_url || row.meta?.source_media_url || '').trim() || buildCloudMediaFallbackUrl(cloudAssetId, 'media')
     const thumbUrl = String(row.thumb_url || row.cover_url || row.meta?.source_cover_url || '').trim() || buildCloudMediaFallbackUrl(cloudAssetId, 'cover')
     const tags = Array.isArray(row.tags) ? row.tags.map((tag) => String(tag || '').trim()).filter(Boolean) : []
-    const fileName = buildCloudFileName(row.name, cloudAssetId, row.media_url || row.meta?.source_media_url || '', mediaKind)
+    const fileName = buildCloudFileName(title, cloudAssetId, row.media_url || row.meta?.source_media_url || '', mediaKind)
 
     out.push({
       id,

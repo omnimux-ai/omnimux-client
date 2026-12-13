@@ -1,7 +1,8 @@
 import { request as httpsRequest } from 'node:https'
+import { isIP } from 'node:net'
 import { createPinnedLookup, REDIRECT_STATUSES, resolvePublicHost } from '../../lib/host-kit.js'
 import { SocialError } from '../errors.js'
-import { MAX_UPLOAD_BYTES } from './media-store.js'
+import { MAX_UPLOAD_BYTES, sniffSafeMedia } from './media-store.js'
 
 const MAX_REDIRECTS = 5
 const DEFAULT_DOWNLOAD_TIMEOUT_MS = 60_000
@@ -111,7 +112,7 @@ function fetchSingleHttpsPinned({ resolved, requestImpl, maxBytes, timeoutMs }) 
           method: 'GET',
           agent: false,
           lookup,
-          servername: resolved.host,
+          ...(isIP(resolved.host) === 0 ? { servername: resolved.host } : {}),
           headers: {
             Accept: '*/*',
           },
@@ -346,6 +347,14 @@ export function createCloudMediaStager(opts) {
       maxBytes,
       timeoutMs,
     })
+
+    const sniffed = sniffSafeMedia(downloaded.bytes)
+    if (!sniffed) {
+      throw new SocialError('media-unsupported', 'Unsupported or unsafe cloud media file format')
+    }
+    if (expectedKind && sniffed.kind !== expectedKind) {
+      throw new SocialError('media-invalid', `Staged cloud asset "${id}" sniffed as "${sniffed.kind}", expected "${expectedKind}"`)
+    }
 
     const fileName = buildCloudFileName(resolved, downloaded.finalUrl)
     const staged = await mediaStore.stageMediaBytes({

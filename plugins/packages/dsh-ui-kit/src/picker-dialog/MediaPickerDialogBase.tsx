@@ -56,6 +56,7 @@ export interface MediaPickerDialogBaseProps {
   searchAriaLabel?: string
   emptyText?: string
   emptySearchText?: string
+  loadError?: string
   loading?: boolean
   loadingText?: string
   showUploadCard?: boolean
@@ -132,6 +133,7 @@ export function MediaPickerDialogBase({
   searchAriaLabel,
   emptyText,
   emptySearchText,
+  loadError,
   loading = false,
   loadingText,
   showUploadCard = true,
@@ -303,13 +305,22 @@ export function MediaPickerDialogBase({
       })
       return
     }
+    const byKey = new Map<string, MediaPickerDialogItem>()
+    for (const entry of items) {
+      const entryKey = getSelectionKey(entry)
+      if (!byKey.has(entryKey)) byKey.set(entryKey, entry)
+    }
     setSelectedKeys((prev) => {
       if (prev.includes(key)) {
         selectedItemMapRef.current.delete(key)
         return prev.filter((k) => k !== key)
       }
+      const activeCount = prev.reduce((sum, k) => {
+        const cached = byKey.get(k) || selectedItemMapRef.current.get(k)
+        return sum + (cached && !isItemAlready(cached) ? 1 : 0)
+      }, 0)
       const left = Number.isFinite(effectiveMax)
-        ? Math.max(0, effectiveMax - effectiveOccupied - prev.length)
+        ? Math.max(0, effectiveMax - effectiveOccupied - activeCount)
         : Infinity
       if (left <= 0) return prev
       selectedItemMapRef.current.set(key, item)
@@ -500,6 +511,12 @@ export function MediaPickerDialogBase({
               })}
             </div>
           )}
+
+          {loadError && !loading && filteredItems.length > 0 ? (
+            <div className="omx-picker-load-error" role="status">
+              {loadError}
+            </div>
+          ) : null}
 
           {hasMore && !loading && filteredItems.length > 0 ? (
             <div className="omx-picker-load-more">
