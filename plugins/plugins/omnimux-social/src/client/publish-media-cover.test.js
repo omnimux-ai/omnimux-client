@@ -467,10 +467,9 @@ describe('publish-asset-library helpers & modal', () => {
       const searchInput = host.querySelector('input.omx-picker-search-input')
       assert.ok(searchInput)
       await act(async () => {
-        const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set
-        setter.call(searchInput, 'needle')
+        delete searchInput.value
+        searchInput.value = 'needle'
         searchInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
-        searchInput.dispatchEvent(new dom.window.Event('change', { bubbles: true }))
       })
       await act(async () => { await new Promise((r) => setTimeout(r, 260)) })
       await flushUi()
