@@ -7,6 +7,7 @@ import { PickerAddCard } from './PickerAddCard.tsx'
 import { PickerCard } from './PickerCard.tsx'
 import type { PickerMediaCardItem } from './PickerCard.tsx'
 import { PickerEmptyBase } from './PickerEmpty.tsx'
+import { PickerFallbackButton } from './PickerFallbackButton.tsx'
 import type { PickerHostButtonComponent } from './PickerFallbackButton.tsx'
 import { PickerFilterPills } from './PickerFilterPills.tsx'
 import type { PickerFilterPillItem } from './PickerFilterPills.tsx'
@@ -72,6 +73,20 @@ export interface MediaPickerDialogBaseProps {
   quickConfirmOnDoubleClick?: boolean
   onUploadClick?: (triggerFileInput: () => void) => void
   onUploadFiles?: (files: File[]) => void
+  headerLeading?: ReactNode
+  headerExtra?: ReactNode
+  activeTab?: string
+  onTabChange?: (id: string) => void
+  activePill?: string
+  onPillChange?: (id: string) => void
+  searchQuery?: string
+  onSearchQueryChange?: (query: string) => void
+  filterItemsLocally?: boolean
+  hasMore?: boolean
+  loadingMore?: boolean
+  loadMoreLabel?: string
+  loadingMoreLabel?: string
+  onLoadMore?: () => void
   className?: string
   DialogComponent?: PickerHostDialogComponent
   ButtonComponent?: PickerHostButtonComponent
@@ -134,20 +149,54 @@ export function MediaPickerDialogBase({
   quickConfirmOnDoubleClick,
   onUploadClick,
   onUploadFiles,
+  headerLeading,
+  headerExtra,
+  activeTab: controlledActiveTab,
+  onTabChange,
+  activePill: controlledActivePill,
+  onPillChange,
+  searchQuery: controlledSearchQuery,
+  onSearchQueryChange,
+  filterItemsLocally = true,
+  hasMore = false,
+  loadingMore = false,
+  loadMoreLabel,
+  loadingMoreLabel,
+  onLoadMore,
   className = '',
   DialogComponent = FallbackPickerDialog,
   ButtonComponent,
 }: MediaPickerDialogBaseProps) {
   const isEn = resolveKitLocale() === 'en'
-  const [activeTab, setActiveTab] = useState(defaultTab)
-  const [activePill, setActivePill] = useState('all')
-  const [searchQuery, setSearchQuery] = useState('')
+  const [internalActiveTab, setInternalActiveTab] = useState(defaultTab)
+  const [internalActivePill, setInternalActivePill] = useState('all')
+  const [internalSearchQuery, setInternalSearchQuery] = useState('')
   const [selectedKeys, setSelectedKeys] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const wasOpenRef = useRef(false)
   const tabsRef = useRef(tabs)
   tabsRef.current = tabs
+  const selectedItemMapRef = useRef<Map<string, MediaPickerDialogItem>>(new Map())
+
+  const activeTab = controlledActiveTab !== undefined ? controlledActiveTab : internalActiveTab
+  const activePill = controlledActivePill !== undefined ? controlledActivePill : internalActivePill
+  const searchQuery = controlledSearchQuery !== undefined ? controlledSearchQuery : internalSearchQuery
+
+  const setActiveTab = (next: string) => {
+    if (controlledActiveTab === undefined) setInternalActiveTab(next)
+    onTabChange?.(next)
+  }
+
+  const setActivePill = (next: string) => {
+    if (controlledActivePill === undefined) setInternalActivePill(next)
+    onPillChange?.(next)
+  }
+
+  const setSearchQuery = (next: string) => {
+    if (controlledSearchQuery === undefined) setInternalSearchQuery(next)
+    onSearchQueryChange?.(next)
+  }
 
   useEffect(() => {
     ensureMediaPickerStyles()
@@ -156,6 +205,7 @@ export function MediaPickerDialogBase({
   useEffect(() => {
     if (!open) {
       wasOpenRef.current = false
+      selectedItemMapRef.current.clear()
       setBusy(false)
       return
     }
@@ -163,22 +213,23 @@ export function MediaPickerDialogBase({
       wasOpenRef.current = true
       const currentTabs = tabsRef.current
       const validTab = currentTabs.some((tab) => tab.id === defaultTab) ? defaultTab : (currentTabs[0]?.id ?? 'all')
-      setActiveTab(validTab)
-      setActivePill('all')
-      setSearchQuery('')
+      if (controlledActiveTab === undefined) setInternalActiveTab(validTab)
+      if (controlledActivePill === undefined) setInternalActivePill('all')
+      if (controlledSearchQuery === undefined) setInternalSearchQuery('')
+      selectedItemMapRef.current.clear()
       setSelectedKeys([])
       setBusy(false)
     }
-  }, [open, defaultTab])
+  }, [open, defaultTab, controlledActiveTab, controlledActivePill, controlledSearchQuery])
 
   useEffect(() => {
-    if (!open) return
-    setActiveTab((cur) => (
+    if (!open || controlledActiveTab !== undefined) return
+    setInternalActiveTab((cur) => (
       tabs.some((tab) => tab.id === cur)
         ? cur
         : (tabs.some((tab) => tab.id === defaultTab) ? defaultTab : (tabs[0]?.id ?? 'all'))
     ))
-  }, [open, tabs, defaultTab])
+  }, [open, tabs, defaultTab, controlledActiveTab])
 
   const alreadySet = useMemo(() => {
     if (!alreadyIds) return new Set<string>()
@@ -196,6 +247,7 @@ export function MediaPickerDialogBase({
   )
 
   const filteredItems = useMemo(() => {
+    if (!filterItemsLocally) return [...items]
     const query = searchQuery.trim().toLowerCase()
     return items.filter((item) => {
       if (activeTab !== 'all' && item.source !== activeTab) return false
@@ -209,21 +261,28 @@ export function MediaPickerDialogBase({
         || includesCaseInsensitive(item.id, query)
       )
     })
-  }, [items, activeTab, activePill, searchQuery])
+  }, [items, activeTab, activePill, searchQuery, filterItemsLocally])
 
   const selectedKeySet = useMemo(() => new Set(selectedKeys), [selectedKeys])
 
   const selectedItems = useMemo(() => {
-    const seen = new Set<string>()
-    const result: MediaPickerDialogItem[] = []
+    const itemsByKey = new Map<string, MediaPickerDialogItem>()
     for (const item of items) {
       const key = getSelectionKey(item)
-      if (!selectedKeySet.has(key) || seen.has(key) || isItemAlready(item)) continue
+      if (!itemsByKey.has(key)) itemsByKey.set(key, item)
+      if (selectedKeySet.has(key)) selectedItemMapRef.current.set(key, item)
+    }
+    const seen = new Set<string>()
+    const result: MediaPickerDialogItem[] = []
+    for (const key of selectedKeys) {
+      if (seen.has(key)) continue
+      const item = itemsByKey.get(key) || selectedItemMapRef.current.get(key)
+      if (!item || isItemAlready(item)) continue
       seen.add(key)
       result.push(item)
     }
     return result
-  }, [items, selectedKeySet, alreadySet])
+  }, [items, selectedKeys, selectedKeySet, alreadySet])
 
   const remaining = Number.isFinite(effectiveMax)
     ? Math.max(0, effectiveMax - effectiveOccupied - selectedItems.length)
@@ -233,15 +292,27 @@ export function MediaPickerDialogBase({
     if (isItemAlready(item)) return
     const key = getSelectionKey(item)
     if (!multiple) {
-      setSelectedKeys((prev) => (prev.length === 1 && prev[0] === key ? [] : [key]))
+      setSelectedKeys((prev) => {
+        if (prev.length === 1 && prev[0] === key) {
+          selectedItemMapRef.current.delete(key)
+          return []
+        }
+        selectedItemMapRef.current.clear()
+        selectedItemMapRef.current.set(key, item)
+        return [key]
+      })
       return
     }
     setSelectedKeys((prev) => {
-      if (prev.includes(key)) return prev.filter((k) => k !== key)
+      if (prev.includes(key)) {
+        selectedItemMapRef.current.delete(key)
+        return prev.filter((k) => k !== key)
+      }
       const left = Number.isFinite(effectiveMax)
         ? Math.max(0, effectiveMax - effectiveOccupied - prev.length)
         : Infinity
       if (left <= 0) return prev
+      selectedItemMapRef.current.set(key, item)
       return [...prev, key]
     })
   }
@@ -306,6 +377,7 @@ export function MediaPickerDialogBase({
   const showUploadInGrid = showUploadCard && !hasSearch
   const HostDialog = DialogComponent
   const buttonInject = ButtonComponent ? { ButtonComponent } : {}
+  const LoadMoreButton = ButtonComponent || PickerFallbackButton
 
   return (
     <HostDialog
@@ -335,6 +407,8 @@ export function MediaPickerDialogBase({
           tabs={tabs}
           activeTab={activeTab}
           onTabChange={setActiveTab}
+          leading={headerLeading}
+          extra={headerExtra}
           {...(tabsAriaLabel ? { ariaLabel: tabsAriaLabel } : {})}
         />
 
@@ -426,6 +500,21 @@ export function MediaPickerDialogBase({
               })}
             </div>
           )}
+
+          {hasMore && !loading && filteredItems.length > 0 ? (
+            <div className="omx-picker-load-more">
+              <LoadMoreButton
+                variant="outline"
+                size="sm"
+                disabled={Boolean(loadingMore)}
+                onClick={() => onLoadMore?.()}
+              >
+                {loadingMore
+                  ? (loadingMoreLabel || (isEn ? 'Loading…' : '正在加载…'))
+                  : (loadMoreLabel || (isEn ? 'Load more' : '加载更多'))}
+              </LoadMoreButton>
+            </div>
+          ) : null}
         </div>
       </div>
     </HostDialog>

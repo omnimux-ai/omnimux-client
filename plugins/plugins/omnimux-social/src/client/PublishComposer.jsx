@@ -130,6 +130,24 @@ function FolderLibraryGlyph() {
   )
 }
 
+function CloudLibraryGlyph() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M4.6 12.5h7.2a2.5 2.5 0 0 0 .4-4.97 3.7 3.7 0 0 0-7.18-.94A2.9 2.9 0 0 0 4.6 12.5Z" />
+    </svg>
+  )
+}
+
 function CropGlyph() {
   return (
     <svg
@@ -490,8 +508,9 @@ export function PublishComposer({
 
   const mediaSourceMenuItems = useMemo(
     () => [
-      { id: 'local', label: t('pubSourceLocal'), icon: <UploadCloudGlyph /> },
-      { id: 'library', label: t('pubSourceLibrary'), icon: <FolderLibraryGlyph /> },
+      { id: 'local', label: t('pubSourceLocalFile'), icon: <UploadCloudGlyph /> },
+      { id: 'library_local', label: t('pubSourceLocalLibrary'), icon: <FolderLibraryGlyph /> },
+      { id: 'library_cloud', label: t('pubSourceCloudLibrary'), icon: <CloudLibraryGlyph /> },
     ],
     [t],
   )
@@ -502,11 +521,13 @@ export function PublishComposer({
       void triggerMediaPicker()
       return
     }
-    if (sourceId === 'library') {
+    if (sourceId === 'library_local' || sourceId === 'library_cloud') {
       if (isActiveAccountModeIncompatible) {
         onUpdateActiveDraft({ mode: effectiveEditorMode }, targetScope)
       }
-      onOpenAssetLibrary?.('media', effectiveEditorMode === 'video' ? 'video' : 'image', targetScope)
+      const mediaKind = effectiveEditorMode === 'video' ? 'video' : 'image'
+      const libraryScope = sourceId === 'library_cloud' ? 'cloud' : 'local'
+      onOpenAssetLibrary?.('media', mediaKind, targetScope, libraryScope)
     }
   }
 
@@ -1197,7 +1218,7 @@ export function PublishComposer({
                         data-cover-action="library"
                         disabled={uploadingCover}
                         leadingIcon={<FolderLibraryGlyph />}
-                        onClick={() => onOpenAssetLibrary?.('cover', 'image', targetScope)}
+                        onClick={() => onOpenAssetLibrary?.('cover', 'image', targetScope, 'local')}
                       >
                         {t('pubSourceLibrary')}
                       </Button>

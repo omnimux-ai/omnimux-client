@@ -707,6 +707,8 @@ export function createAssetsDispatcher(deps) {
             q: url.searchParams.get('q') || '',
             category: url.searchParams.get('category') || '',
             subCategory: url.searchParams.get('sub_category') || '',
+            mediaType: url.searchParams.get('media_type') || '',
+            includeFacets: url.searchParams.get('include_facets') === '1' || url.searchParams.get('include_facets') === 'true',
             dims: url.searchParams.getAll('dims'),
             limit: url.searchParams.get('limit'),
             offset: url.searchParams.get('offset'),

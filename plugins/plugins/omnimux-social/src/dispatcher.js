@@ -1174,7 +1174,21 @@ export function createSocialDispatcher(deps) {
         })
       case 'get':
         return { ok: true, record: await publishOrchestrator.getRecord(params.recordId) }
-      case 'stage_media':
+      case 'stage_media': {
+        const hasSourcePath = typeof params.sourcePath === 'string' && params.sourcePath.trim() !== ''
+        const hasCloudId = typeof params.cloudAssetId === 'string' && params.cloudAssetId.trim() !== ''
+        if (hasSourcePath && hasCloudId) {
+          throw new SocialError('invalid-input', 'Provide either sourcePath or cloudAssetId, not both')
+        }
+        if (hasCloudId) {
+          return {
+            ok: true,
+            media: await publishOrchestrator.stageCloudMedia({
+              cloudAssetId: params.cloudAssetId,
+              kind: params.kind,
+            }),
+          }
+        }
         return {
           ok: true,
           media: await publishOrchestrator.stageMedia({
@@ -1183,6 +1197,7 @@ export function createSocialDispatcher(deps) {
             kind: params.kind,
           }),
         }
+      }
       case 'create_draft': {
         const record = await publishOrchestrator.createDraft(params, { caller })
         return { ok: true, record }

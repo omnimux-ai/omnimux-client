@@ -60,12 +60,13 @@ interface PickerHeaderTabsProps {
   className?: string;
   tabClassName?: string;
   headerClassName?: string;
+  leading?: ReactNode;
   extra?: ReactNode;
 }
 /**
  * 单层顶栏 Tab 组件（Tab-as-Header 架构）
  */
-declare function PickerHeaderTabs({ tabs, activeTab, onTabChange, ariaLabel, className, tabClassName, headerClassName, extra }: PickerHeaderTabsProps): import("react").JSX.Element;
+declare function PickerHeaderTabs({ tabs, activeTab, onTabChange, ariaLabel, className, tabClassName, headerClassName, leading, extra }: PickerHeaderTabsProps): import("react").JSX.Element;
 interface PickerToolbarProps {
   children?: ReactNode;
   className?: string;
@@ -179,6 +180,7 @@ interface PickerMediaCardItem {
   subtitle?: string;
   badgeLabel?: string;
   url: string;
+  thumbUrl?: string;
   mediaKind?: 'image' | 'video';
   missing?: boolean;
   alreadyAdded?: boolean;
@@ -257,6 +259,20 @@ interface MediaPickerDialogBaseProps {
   quickConfirmOnDoubleClick?: boolean;
   onUploadClick?: (triggerFileInput: () => void) => void;
   onUploadFiles?: (files: File[]) => void;
+  headerLeading?: ReactNode;
+  headerExtra?: ReactNode;
+  activeTab?: string;
+  onTabChange?: (id: string) => void;
+  activePill?: string;
+  onPillChange?: (id: string) => void;
+  searchQuery?: string;
+  onSearchQueryChange?: (query: string) => void;
+  filterItemsLocally?: boolean;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  loadMoreLabel?: string;
+  loadingMoreLabel?: string;
+  onLoadMore?: () => void;
   className?: string;
   DialogComponent?: PickerHostDialogComponent;
   ButtonComponent?: PickerHostButtonComponent;
@@ -264,7 +280,7 @@ interface MediaPickerDialogBaseProps {
 /**
  * OmniMux 统一媒体/参考素材选择弹窗底座（支持注入宿主 DialogComponent 与 ButtonComponent，保持零 primitives 依赖）
  */
-declare function MediaPickerDialogBase({ open, onClose, title, tabs, defaultTab, tabsAriaLabel, items, multiple, maxSelect, occupied, alreadyIds, toolbarHint, pills, pillsAriaLabel, searchPlaceholder, searchAriaLabel, emptyText, emptySearchText, loading, loadingText, showUploadCard, uploadLabel, uploadDesc, accept, alreadyLabel, missingLabel, closeLabel, cancelLabel, confirmLabel, selectionMetaFormatter, onConfirm, closeOnConfirm, quickConfirmOnDoubleClick, onUploadClick, onUploadFiles, className, DialogComponent, ButtonComponent }: MediaPickerDialogBaseProps): import("react").JSX.Element;
+declare function MediaPickerDialogBase({ open, onClose, title, tabs, defaultTab, tabsAriaLabel, items, multiple, maxSelect, occupied, alreadyIds, toolbarHint, pills, pillsAriaLabel, searchPlaceholder, searchAriaLabel, emptyText, emptySearchText, loading, loadingText, showUploadCard, uploadLabel, uploadDesc, accept, alreadyLabel, missingLabel, closeLabel, cancelLabel, confirmLabel, selectionMetaFormatter, onConfirm, closeOnConfirm, quickConfirmOnDoubleClick, onUploadClick, onUploadFiles, headerLeading, headerExtra, activeTab: controlledActiveTab, onTabChange, activePill: controlledActivePill, onPillChange, searchQuery: controlledSearchQuery, onSearchQueryChange, filterItemsLocally, hasMore, loadingMore, loadMoreLabel, loadingMoreLabel, onLoadMore, className, DialogComponent, ButtonComponent }: MediaPickerDialogBaseProps): import("react").JSX.Element;
 type MediaPickerDialogProps = Omit<MediaPickerDialogBaseProps, 'DialogComponent' | 'ButtonComponent'>;
 /**
  * OmniMux 统一媒体/参考素材选择弹窗（默认绑定 dsh-ui-kit ModalDialog 与 Button）

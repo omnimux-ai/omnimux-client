@@ -1083,6 +1083,63 @@ describe('Cloud dimension filter route', () => {
     assert.equal(response.body.total, 2)
   })
 
+  it('filters by media_type and returns facets when include_facets=1 on /omnimux/assets/cloud/search', async () => {
+    const catalogDir = join(root, 'facet-catalog')
+    mkdirSync(catalogDir, { recursive: true })
+    const rows = [
+      {
+        id: 'scene-img-1',
+        category: 'scene',
+        sub_category: 'city',
+        name: 'City Skyline',
+        description: '',
+        media_type: 'image',
+        media_url: 'https://cdn.example.com/city.jpg',
+        cover_url: 'https://cdn.example.com/city.jpg',
+        tags: [],
+      },
+      {
+        id: 'scene-vid-1',
+        category: 'scene',
+        sub_category: 'nature',
+        name: 'Ocean Wave',
+        description: '',
+        media_type: 'video',
+        media_url: 'https://cdn.example.com/ocean.mp4',
+        cover_url: 'https://cdn.example.com/ocean.jpg',
+        tags: [],
+      },
+    ]
+    writeFileSync(join(catalogDir, 'manifest.json'), JSON.stringify({
+      version: 1,
+      pageSize: 24,
+      totalAssets: rows.length,
+      categories: [{ id: 'scene', zh: '场景', en: 'Scenes', total: 2, pages: 1, sub_categories: [] }],
+    }))
+    writeFileSync(join(catalogDir, 'index.json'), JSON.stringify(rows))
+    const paths = { dir: root, cacheDir: join(root, 'cache'), artifactsDir: join(root, 'artifacts') }
+    const library = createLibraryStore({ paths })
+    const cloud = createCloudCatalog({ catalogDir, library })
+    const dispatcher = createAssetsDispatcher({
+      mappings: createMappingStore({ paths }),
+      artifacts: createArtifactStore({ paths }),
+      library,
+      cloud,
+    })
+
+    const res = await dispatcher.dispatch({
+      method: 'GET',
+      url: '/omnimux/assets/cloud/search?media_type=image&category=scene&include_facets=1',
+    })
+    assert.equal(res.status, 200)
+    assert.equal(res.body.total, 1)
+    assert.deepEqual(res.body.items.map((r) => r.id), ['scene-img-1'])
+    assert.deepEqual(res.body.facets, {
+      categories: [{ id: 'scene', count: 1 }],
+      subCategories: [{ id: 'city', count: 1 }],
+    })
+  })
+
   it('pages by offset', async () => {
     const dispatcher = makeFilterDispatcher()
 

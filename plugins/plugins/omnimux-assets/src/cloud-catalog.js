@@ -302,16 +302,29 @@ export function createCloudCatalog(deps = {}) {
     const needle = String(query.q ?? '').trim().toLowerCase()
     const category = String(query.category ?? '')
     const subCategory = String(query.subCategory ?? '')
+    const mediaType = String(query.mediaType ?? '').trim().toLowerCase()
+    const includeFacets = query.includeFacets === true
     const wants = asTokenList(query.dims)
     const limit = Math.min(200, Math.max(1, Number(query.limit) || 24))
     const offset = Math.max(0, Number(query.offset) || 0)
 
-    const rows = [.../** @type {Map<string, CatalogIndexRow>} */ (index).values()].filter((row) => {
+    const allRows = [.../** @type {Map<string, CatalogIndexRow>} */ (index).values()]
+    const scopedByMedia = allRows.filter((row) => {
+      if (mediaType !== '') {
+        if (row.media_type !== mediaType) return false
+        if ((mediaType === 'video' || mediaType === 'image') && resolveResource(row.media_url, row.meta?.source_media_url) === null) {
+          return false
+        }
+      }
+      if (!matchesDimensionTokens(row, wants)) return false
+      return true
+    })
+
+    const rows = scopedByMedia.filter((row) => {
       // 全部 is a scope, not a category: it matches every row, so the search box
       // keeps working while the tab sits on the whole-catalog view.
       if (category !== '' && category !== ALL_CATEGORY && row.category !== category) return false
       if (subCategory !== '' && !catalogShelves(row).includes(subCategory)) return false
-      if (!matchesDimensionTokens(row, wants)) return false
       if (needle === '') return true
       return (
         row.name.toLowerCase().includes(needle)
@@ -323,11 +336,80 @@ export function createCloudCatalog(deps = {}) {
       )
     })
 
+    let facets
+    if (includeFacets) {
+      const catCounts = new Map()
+      for (const row of scopedByMedia) {
+        if (!row.category) continue
+        catCounts.set(row.category, (catCounts.get(row.category) || 0) + 1)
+      }
+      const manifestOrder = Array.isArray(manifest?.categories)
+        ? manifest.categories.map((c) => c?.id).filter((id) => typeof id === 'string')
+        : []
+      const categories = []
+      const seenCats = new Set()
+      for (const id of manifestOrder) {
+        const count = catCounts.get(id) || 0
+        if (count > 0) {
+          categories.push({ id, count })
+          seenCats.add(id)
+        }
+      }
+      for (const id of [...catCounts.keys()].sort((a, b) => a.localeCompare(b))) {
+        if (!seenCats.has(id)) categories.push({ id, count: catCounts.get(id) })
+      }
+
+      const subCounts = new Map()
+      if (category !== '' && category !== ALL_CATEGORY) {
+        for (const row of scopedByMedia) {
+          if (row.category !== category) continue
+          for (const shelf of catalogShelves(row)) {
+            if (!shelf) continue
+            subCounts.set(shelf, (subCounts.get(shelf) || 0) + 1)
+          }
+        }
+      }
+      const subCategories = [...subCounts.entries()]
+        .map(([id, count]) => ({ id, count }))
+        .sort((a, b) => (b.count - a.count) || a.id.localeCompare(b.id))
+
+      facets = { categories, subCategories }
+    }
+
     return {
       total: rows.length,
       offset,
       limit,
       items: rows.slice(offset, offset + limit),
+      ...(facets ? { facets } : {}),
+    }
+  }
+
+  /**
+   * Read-only locator resolution for cross-plugin staging without importing catalog internals
+   * or writing into the user's local asset library.
+   * @param {string} id
+   * @param {'media' | 'cover'} [which]
+   */
+  function resolveCloudMedia(id, which = 'media') {
+    if (!ready()) {
+      throw new AssetsError('catalog-unavailable', 'cloud assets catalog is not built; run the build:cloud-catalog script')
+    }
+    const row = getRow(String(id ?? '').trim())
+    if (!row) throw new AssetsError('catalog-not-found', 'cloud asset not found')
+    if (row.meta?.preview?.purpose === 'official-voice-preview') {
+      throw new AssetsError('voice-preview-only', 'official voice previews are listen-only and cannot be saved')
+    }
+    const resolved = resolveRowMedia(row.id, which === 'cover' ? 'cover' : 'media')
+    if (!resolved) throw new AssetsError('cloud-media-unavailable', 'cloud asset media is not available')
+    return {
+      id: row.id,
+      name: row.name,
+      category: row.category,
+      mediaType: row.media_type,
+      url: resolved.url,
+      coverUrl: row.cover_url || row.meta?.source_cover_url || '',
+      ext: extensionFor(resolved.url, ''),
     }
   }
 
@@ -626,6 +708,7 @@ export function createCloudCatalog(deps = {}) {
     filter,
     resolveMedia,
     resolveRowMedia,
+    resolveCloudMedia,
     saveToLocal,
     clearStaging,
     catalogDir,

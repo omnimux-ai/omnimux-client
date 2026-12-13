@@ -489,6 +489,140 @@ describe('createCloudCatalog: search', () => {
     assert.equal(cloud.search({ q: 'a', dims: [] }).total, 2)
     assert.equal(cloud.search({ q: 'a' }).total, 2)
   })
+
+  it('filters by mediaType, skips legacy file: locators, and computes non-empty facets in manifest order', () => {
+    writeCatalog({
+      rows: [
+        {
+          id: 'vid-char-1',
+          category: 'character',
+          sub_category: 'female',
+          sub_categories: ['female', 'lifestyle'],
+          name: 'Mariam outside',
+          description: '',
+          media_type: 'video',
+          media_url: 'https://cdn.example.com/mariam.mp4',
+          cover_url: 'https://cdn.example.com/mariam.jpg',
+          tags: [],
+        },
+        {
+          id: 'vid-scene-1',
+          category: 'scene',
+          sub_category: 'nature',
+          name: 'Beach Sunset',
+          description: '',
+          media_type: 'video',
+          media_url: 'https://cdn.example.com/beach.mp4',
+          cover_url: '',
+          tags: [],
+        },
+        {
+          id: 'vid-scene-legacy',
+          category: 'scene',
+          sub_category: 'nature',
+          name: 'Legacy Clip',
+          description: '',
+          media_type: 'video',
+          media_url: 'file:legacy.mp4',
+          cover_url: '',
+          tags: [],
+        },
+        {
+          id: 'img-scene-1',
+          category: 'scene',
+          sub_category: 'city',
+          name: 'City Street',
+          description: '',
+          media_type: 'image',
+          media_url: 'https://cdn.example.com/city.jpg',
+          cover_url: 'https://cdn.example.com/city.jpg',
+          tags: [],
+        },
+        {
+          id: 'other-style-1',
+          category: 'style',
+          sub_category: 'anime',
+          name: 'Preset Style',
+          description: '',
+          media_type: 'other',
+          media_url: '',
+          cover_url: 'https://cdn.example.com/style.webp',
+          tags: [],
+        },
+      ],
+      categories: [
+        { id: 'character', zh: '角色', en: 'Characters', total: 1, pages: 1, sub_categories: [] },
+        { id: 'scene', zh: '场景', en: 'Scenes', total: 3, pages: 1, sub_categories: [] },
+        { id: 'style', zh: '风格', en: 'Styles', total: 1, pages: 1, sub_categories: [] },
+      ],
+    })
+    const cloud = makeCatalog()
+
+    const videoAll = cloud.search({ q: '', mediaType: 'video', includeFacets: true })
+    assert.equal(videoAll.total, 2)
+    assert.deepEqual(videoAll.items.map((r) => r.id), ['vid-char-1', 'vid-scene-1'])
+    assert.deepEqual(videoAll.facets, {
+      categories: [
+        { id: 'character', count: 1 },
+        { id: 'scene', count: 1 },
+      ],
+      subCategories: [],
+    })
+
+    const videoChar = cloud.search({ q: '', category: 'character', mediaType: 'video', includeFacets: true })
+    assert.equal(videoChar.total, 1)
+    assert.deepEqual(videoChar.facets.subCategories, [
+      { id: 'female', count: 1 },
+      { id: 'lifestyle', count: 1 },
+    ])
+
+    const imgAll = cloud.search({ q: '', mediaType: 'image', includeFacets: true })
+    assert.equal(imgAll.total, 1)
+    assert.deepEqual(imgAll.facets.categories, [{ id: 'scene', count: 1 }])
+  })
+
+  it('resolveCloudMedia resolves remote media read-only and rejects missing or voice-preview-only rows', () => {
+    writeCatalog({
+      rows: [
+        {
+          id: 'vid-1',
+          category: 'character',
+          sub_category: 'female',
+          name: 'Mariam',
+          description: '',
+          media_type: 'video',
+          media_url: 'https://cdn.example.com/mariam.mp4',
+          cover_url: 'https://cdn.example.com/mariam.jpg',
+          tags: [],
+        },
+        {
+          id: 'voice-preview-1',
+          category: 'audio',
+          sub_category: 'voiceover',
+          name: 'Official Voice',
+          description: '',
+          media_type: 'audio',
+          media_url: 'https://cdn.example.com/voice.mp3',
+          cover_url: '',
+          tags: [],
+          meta: { preview: { purpose: 'official-voice-preview' } },
+        },
+      ],
+    })
+    const cloud = makeCatalog()
+    const resolved = cloud.resolveCloudMedia('vid-1')
+    assert.deepEqual(resolved, {
+      id: 'vid-1',
+      name: 'Mariam',
+      category: 'character',
+      mediaType: 'video',
+      url: 'https://cdn.example.com/mariam.mp4',
+      coverUrl: 'https://cdn.example.com/mariam.jpg',
+      ext: '.mp4',
+    })
+    assert.throws(() => cloud.resolveCloudMedia('missing-id'), { code: 'catalog-not-found' })
+    assert.throws(() => cloud.resolveCloudMedia('voice-preview-1'), { code: 'voice-preview-only' })
+  })
 })
 
 describe('createCloudCatalog: save to local', () => {

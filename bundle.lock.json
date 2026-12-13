@@ -24,7 +24,7 @@
       "version": "0.2.3",
       "path": "plugins/plugins/omnimux-assets",
       "spec": "link:../../plugins/plugins/omnimux-assets",
-      "contentHash": "sha256:b0d9065e78102013b53431fc24c8bb070cbd0dc9049d36aeafa1e8c943bf569d"
+      "contentHash": "sha256:9b47466836896b4b861c681d6a044fc1e5d9b61f3773316ed71407f3ea5bc0dc"
     },
     {
       "name": "omnimux-browser",

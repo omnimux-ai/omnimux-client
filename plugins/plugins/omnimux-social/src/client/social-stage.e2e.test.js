@@ -672,7 +672,7 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
       const addTrigger = host.querySelector('[data-add-media-trigger="true"]')
       assert.strictEqual(addTrigger?.textContent?.trim(), '添加素材')
       await act(async () => { addTrigger.click() })
-      const libMenu = [...host.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent.includes('资产库'))
+      const libMenu = [...host.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent.trim() === '本地资产库')
       await act(async () => { libMenu.click() })
       await flushUi()
 
@@ -801,6 +801,208 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
       assert.strictEqual(host.querySelector('.omnimux-social-pub-rail-count'), null)
       assert.strictEqual(host.querySelectorAll('[data-open-account-drawer="true"]').length, 1)
       assert.ok(host.querySelector('.omnimux-social-pub-rail-empty-title'))
+    } finally {
+      globalThis.fetch = prevFetch
+      act(() => { root.unmount() })
+      host.remove()
+    }
+  })
+
+  it('stages official cloud video and cloud cover into publish composer without saving to local asset library', async () => {
+    const prevFetch = globalThis.fetch
+    const cloudVideoSha = '9'.repeat(64)
+    const cloudCoverSha = '8'.repeat(64)
+    const stagedMap = new Map([
+      [cloudVideoSha, { sha256: cloudVideoSha, kind: 'video', mimeType: 'video/mp4', bytes: 4096, fileName: 'Cloud Host Clip.mp4' }],
+      [cloudCoverSha, { sha256: cloudCoverSha, kind: 'image', mimeType: 'image/jpeg', bytes: 2048, fileName: 'Cloud Cover Shot.jpg' }],
+    ])
+    const savedRecords = []
+    const stageRequests = []
+    let cloudSaveCalls = 0
+    const setInput = (el, val) => {
+      delete el.value
+      el.value = val
+      el.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+    }
+
+    globalThis.fetch = async (rawUrl, init = {}) => {
+      const url = String(rawUrl)
+      if (url.includes('/omnimux/assets/cloud/save')) {
+        cloudSaveCalls += 1
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) }
+      }
+      if (url.endsWith('/overview')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            driver: 'pibrowse',
+            platform: { targetKey: 'darwin-arm64', prebuiltSupported: true },
+            agent: { installed: true },
+            core: { installed: true },
+            sidecar: { running: true, state: 'running' },
+            mcp: { registered: true, liveToolsCount: 19, expectedToolsCount: 19 },
+            team: { signedIn: false },
+            accountStats: { accountsTotal: 1, loggedInAccounts: 1, agentUsableAccounts: 1 },
+          }),
+        }
+      }
+      if (url.includes('/accounts')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            groups: [],
+            accounts: [{ id: 'acc_dy_cloud', platform: 'douyin', handle: '@dy_cloud', status: 'active', loginState: 'logged_in', agent_usable: true, consistency: { level: 'pass', score: 100, checks: [] } }],
+          }),
+        }
+      }
+      if (url.includes('/omnimux/assets/library')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, assets: [] }) }
+      }
+      if (url.includes('/omnimux/assets/cloud/search')) {
+        const parsed = new URL(url, 'http://127.0.0.1')
+        const mediaType = parsed.searchParams.get('media_type')
+        if (mediaType === 'video') {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({
+              ok: true,
+              total: 1,
+              offset: 0,
+              limit: 48,
+              facets: { categories: [{ id: 'character', count: 1 }], subCategories: [{ id: 'female', count: 1 }] },
+              items: [
+                {
+                  id: 'cloud_vid_1',
+                  name: 'Cloud Host Clip',
+                  category: 'character',
+                  sub_categories: ['female'],
+                  media_type: 'video',
+                  description: 'Digital Host Video',
+                  media_url: 'https://assets.omnimux.ai/v/host.mp4',
+                  thumb_url: 'https://assets.omnimux.ai/t/host.webp',
+                },
+              ],
+            }),
+          }
+        }
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            total: 1,
+            offset: 0,
+            limit: 48,
+            facets: { categories: [{ id: 'scene', count: 1 }], subCategories: [{ id: 'nature', count: 1 }] },
+            items: [
+              {
+                id: 'cloud_img_1',
+                name: 'Cloud Cover Shot',
+                category: 'scene',
+                sub_categories: ['nature'],
+                media_type: 'image',
+                description: 'Scenic Poster',
+                media_url: 'https://assets.omnimux.ai/i/cover.jpg',
+                thumb_url: 'https://assets.omnimux.ai/t/cover.webp',
+              },
+            ],
+          }),
+        }
+      }
+      if (url.includes('/publish/media/stage')) {
+        const body = JSON.parse(init.body || '{}')
+        stageRequests.push(body)
+        const media = body.cloudAssetId === 'cloud_vid_1'
+          ? stagedMap.get(cloudVideoSha)
+          : stagedMap.get(cloudCoverSha)
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, media }) }
+      }
+      if (url.includes('/publish/records') && String(init.method || 'GET').toUpperCase() === 'POST') {
+        const body = JSON.parse(init.body)
+        const rec = {
+          id: 'pub_cloud_e2e',
+          platform: body.platform,
+          mode: body.mode,
+          title: body.title,
+          visibility: body.visibility,
+          media: (body.mediaHashes || []).map((sha) => stagedMap.get(sha)).filter(Boolean),
+          coverMode: body.coverMode,
+          cover: body.coverHash ? stagedMap.get(body.coverHash) : null,
+          status: 'draft',
+          tasks: [{ id: 'pt_cloud_e2e', accountId: 'acc_dy_cloud', handle: '@dy_cloud', platform: 'douyin', status: 'draft' }],
+        }
+        savedRecords.unshift(rec)
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, record: rec }) }
+      }
+      if (url.includes('/publish/records')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, records: savedRecords }) }
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) }
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
+      await flushUi()
+
+      const pubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes('内容发布'))
+      await act(async () => { pubTab.click() })
+      await flushUi()
+
+      // Open 添加素材 -> 云端资产库 (verify cloud scope activates immediately)
+      const addTrigger = host.querySelector('[data-add-media-trigger="true"]')
+      await act(async () => { addTrigger.click() })
+      const cloudMenu = [...host.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent.trim() === '云端资产库')
+      assert.ok(cloudMenu)
+      await act(async () => { cloudMenu.click() })
+      await flushUi()
+
+      assert.strictEqual(host.querySelector('[data-library-scope="cloud"]')?.getAttribute('data-active'), 'true')
+      const cloudVidCard = [...host.querySelectorAll('[role="checkbox"]')].find((el) => el.textContent.includes('Cloud Host Clip'))
+      assert.ok(cloudVidCard)
+      await act(async () => { cloudVidCard.click() })
+      const confirmVidBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.includes('确认添加'))
+      await act(async () => { confirmVidBtn.click() })
+      await flushUi()
+
+      assert.deepStrictEqual(stageRequests[0], { cloudAssetId: 'cloud_vid_1', kind: 'video' })
+
+      // Cover: 自定义封面 -> 资产库 (defaults to local) -> switch to 云端资产 -> confirm cloud cover
+      await act(async () => { host.querySelector('[data-cover-mode-option="custom"]').click() })
+      await act(async () => { host.querySelector('[data-cover-action="library"]').click() })
+      await flushUi()
+      assert.strictEqual(host.querySelector('[data-library-scope="local"]')?.getAttribute('data-active'), 'true')
+
+      await act(async () => { host.querySelector('[data-library-scope="cloud"]').click() })
+      await flushUi()
+      assert.strictEqual(host.querySelector('[data-library-scope="cloud"]')?.getAttribute('data-active'), 'true')
+
+      const cloudImgCard = [...host.querySelectorAll('[role="checkbox"]')].find((el) => el.textContent.includes('Cloud Cover Shot'))
+      assert.ok(cloudImgCard)
+      await act(async () => { cloudImgCard.click() })
+      const confirmCovBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.includes('确认添加'))
+      await act(async () => { confirmCovBtn.click() })
+      await flushUi()
+
+      assert.deepStrictEqual(stageRequests[1], { cloudAssetId: 'cloud_img_1', kind: 'image' })
+      assert.strictEqual(host.querySelector('[data-cover-custom-preview="true"]')?.getAttribute('data-filled'), 'true')
+
+      const titleInput = host.querySelector('#omx-pub-title')
+      await act(async () => { setInput(titleInput, 'Cloud E2E Draft') })
+      const saveBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.pubSubmitCreate)
+      await act(async () => { saveBtn.click() })
+      await flushUi()
+
+      assert.strictEqual(cloudSaveCalls, 0, 'staging cloud assets must never write to local asset library')
+      assert.strictEqual(savedRecords.length, 1)
+      assert.strictEqual(savedRecords[0].cover?.sha256, cloudCoverSha)
+      assert.strictEqual(savedRecords[0].media?.[0]?.sha256, cloudVideoSha)
     } finally {
       globalThis.fetch = prevFetch
       act(() => { root.unmount() })
