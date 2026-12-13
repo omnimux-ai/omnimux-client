@@ -8,7 +8,7 @@ import {
   resolveAccountNetStatus,
   SelectionCheckbox,
 } from './AccountCard.jsx'
-import { formatGroupLabel, PlatformGlyph, resolvePlatformInfo } from './platforms.js'
+import { formatGroupLabel, PlatformBadge, resolvePlatformInfo } from './platforms.js'
 
 export function AccountTable({
   accounts,
@@ -59,7 +59,7 @@ export function AccountTable({
               />
             )}
             <Button variant="ghost" size="sm" onClick={() => onSelect(row)}>
-              <PlatformGlyph platform={row.platform} size={14} />
+              <PlatformBadge platform={row.platform} size={18} shape="rounded" />
               <span className="omnimux-social-table-ellipsis omnimux-social-table-cell-md" title={primaryName}>
                 {primaryName}
               </span>

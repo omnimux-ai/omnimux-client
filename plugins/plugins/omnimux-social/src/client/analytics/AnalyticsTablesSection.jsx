@@ -9,10 +9,10 @@ import {
   TableRow,
 } from 'dsh-ui-kit'
 import { getPlatformMeta } from 'dsh-ui-kit/social-platforms'
+import { PlatformBadge } from '../platforms.js'
 import { buildAnalyticsCsv, downloadCsv } from './csv.js'
 import { formatCompactNumber, formatDateTime, formatPercent } from './format.js'
 import { nextSortState, sortRows } from './sort.js'
-import { resolveChartPlatformColor } from './SvgChart.jsx'
 
 const METRIC_COLS = [
   ['views', 'anaColViews', 'right'],
@@ -108,9 +108,7 @@ export function AnalyticsTablesSection({
                   <TableRow key={row.platform}>
                     <TableCell className="omnimux-social-table-nowrap">
                       <span className="omnimux-social-table-inline-row">
-                        <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
-                          <circle cx="4" cy="4" r="4" fill={resolveChartPlatformColor(row.platform)} />
-                        </svg>
+                        <PlatformBadge platform={row.platform} size={16} shape="rounded" />
                         <span>{row.label || meta.label}</span>
                       </span>
                     </TableCell>

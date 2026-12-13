@@ -7,7 +7,7 @@ import {
   SearchField,
 } from 'dsh-ui-kit'
 import { api } from '../api.js'
-import { SOCIAL_PLATFORMS } from '../platforms.js'
+import { buildPlatformSelectOptions } from '../platforms.js'
 import { AnalyticsChartsSection } from './AnalyticsChartsSection.jsx'
 import { AnalyticsKpiGrid } from './AnalyticsKpiGrid.jsx'
 import { AnalyticsTablesSection } from './AnalyticsTablesSection.jsx'
@@ -96,10 +96,7 @@ export function AnalyticsTab({
     { value: '90d', label: t('anaRange90d') },
   ]), [t])
 
-  const platformOptions = useMemo(() => ([
-    { value: 'all', label: t('filterAll') },
-    ...SOCIAL_PLATFORMS.map((p) => ({ value: p.id, label: p.label })),
-  ]), [t])
+  const platformOptions = useMemo(() => buildPlatformSelectOptions(t('filterAll')), [t])
 
   const accountOptions = useMemo(() => {
     const list = (accounts || []).filter((acc) => (
