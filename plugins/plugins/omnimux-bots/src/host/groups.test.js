@@ -3944,3 +3944,26 @@ test('group job delivers a ready report while another invited member still has a
   await waitForGroup(() => db.getWork(other.reportBack.workId).status === 'done')
   assert.doesNotMatch(db.getWork(other.reportBack.workId).resultSummary, /ready answer/)
 })
+
+test('group job bounds missing notices while another answer is in progress without timing out a consumed notice', async t => {
+  for (const delay of [1_000, 20_000]) {
+    const { h, runtime, post, session, launch, settled, answer, notices } = await groupJob(t)
+    const { workId, start, input, progress, end } = await post()
+    const time = Date.now() - 900_000
+    const [next, first] = answer('one', 'first reply')
+    const [, second, result, done] = answer('two', 'both replies')
+    for (const event of [start, input, ...launch('one'), ...launch('two'), progress, end, settled('one'), next, first, settled('two')]) {
+      session.events.push({ ...event, time })
+    }
+    session.events.push({ ...second, time: time + delay })
+    for (const event of [result, done]) session.events.push({ ...event, time: time + 60_000 })
+    await runtime.close()
+    const nextRuntime = await createBotRuntime(h.ctx)
+    t.after(() => nextRuntime.close())
+    await waitForGroup(() => notices().length === 1)
+    const accepted = delay < 15_000
+    assert.equal(nextRuntime.scheduler.coordDb.getWork(workId).status, accepted ? 'done' : 'stopped')
+    assert.match(JSON.stringify(notices()), accepted ? /both replies/ : /stopped/i)
+    if (!accepted) assert.doesNotMatch(JSON.stringify(notices()), /both replies/)
+  }
+})

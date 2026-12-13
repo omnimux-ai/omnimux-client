@@ -50,9 +50,9 @@ export function createRoomJobTracker(owner, key, { jobTimeoutMs, jobNoticeMs }) 
       const id = noticeJob(data)
       if (jobs.get(id)?.settled) {
         jobs.delete(id)
+        if (![...jobs.values()].some(job => job.pending && job.settled)) noticeDeadline = undefined
         if (waiting && !following) {
           following = true
-          noticeDeadline = undefined
           tools = createTurnToolTracker()
         }
       } else if (src?.kind === 'tool-jobs' || (waiting && src?.kind !== 'runtime-context')) {
@@ -64,8 +64,13 @@ export function createRoomJobTracker(owner, key, { jobTimeoutMs, jobNoticeMs }) 
         data.jobId && calls.has(data.toolCall?.rootCallId ?? data.toolCall?.callId)) {
       jobs.set(data.jobId, {})
     } else if (type === 'job/settled' && data?.owner === owner && jobs.has(data.jobId)) {
-      jobs.get(data.jobId).settled = true
-      if (waiting && !following && [...jobs.values()].every(job => job.settled)) noticeDeadline ??= at + jobNoticeMs
+      const job = jobs.get(data.jobId)
+      job.settled = true
+      // Another job can finish while the previous notice is being answered.
+      // Count its wait now, but exclude this turn's foreground tools.
+      if (job.pending && [...jobs.values()].every(other => !other.pending || other.settled)) {
+        noticeDeadline ??= at + jobNoticeMs
+      }
     } else if (type === 'agent/inbox/spliced' && jobs.size) {
       for (const msg of data?.inserted ?? []) {
         const job = jobs.get(noticeJob(msg))
@@ -97,7 +102,7 @@ export function createRoomJobTracker(owner, key, { jobTimeoutMs, jobNoticeMs }) 
         // The normal turn listener owns the original response.
         terminal = { normal: true }
       } else deadline = at + jobTimeoutMs
-      if (!terminal && [...jobs.values()].every(job => job.settled)) noticeDeadline = at + jobNoticeMs
+      if (!terminal && [...jobs.values()].every(job => job.settled)) noticeDeadline ??= at + jobNoticeMs
       original = following = false
     }
   }
