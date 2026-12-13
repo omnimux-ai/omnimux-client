@@ -10,7 +10,7 @@ export const INSPIRATION_CSS = `
   position: sticky;
   top: 0;
   z-index: 20;
-  background: var(--dsw-alias-bg-base, var(--dsw-bg, #111215));
+  background: var(--dsw-alias-bg-base, #111215);
 }
 .omx-stage-scroll {
   flex: 1 1 auto;
@@ -24,7 +24,7 @@ export const INSPIRATION_CSS = `
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: var(--dsw-alias-bg-base, var(--dsw-bg));
+  background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary, inherit);
   overflow: hidden;
   box-sizing: border-box;
@@ -205,7 +205,7 @@ export const INSPIRATION_CSS = `
               background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
 }
 .omnimux-inspiration-search:focus {
-  border-color: var(--dsw-alias-border-hover, rgba(255, 255, 255, 0.4));
+  border-color: var(--dsw-alias-border-l3, rgba(255, 255, 255, 0.4));
   background: var(--dsw-alias-bg-layer-1, #1a1a1a);
 }
 
@@ -235,7 +235,7 @@ export const INSPIRATION_CSS = `
   background: var(--dsw-alias-bg-layer-1, #1a1a1a);
 }
 .omnimux-inspiration-select:focus {
-  border-color: var(--dsw-alias-border-hover, rgba(255, 255, 255, 0.4));
+  border-color: var(--dsw-alias-border-l3, rgba(255, 255, 255, 0.4));
 }
 
 /* 紧凑型筛选器下拉按钮 (缩短宽度) */
@@ -284,7 +284,7 @@ export const INSPIRATION_CSS = `
 
 .omnimux-inspiration-subfilter-select .dshUk-DropdownSelect-trigger:hover,
 .omnimux-inspiration-subfilter-select > button:hover {
-  border-color: var(--dsw-alias-border-hover, rgba(255, 255, 255, 0.4));
+  border-color: var(--dsw-alias-border-l3, rgba(255, 255, 255, 0.4));
   background: var(--dsw-alias-bg-layer-1, #1a1a1a);
 }
 
@@ -337,7 +337,7 @@ export const INSPIRATION_CSS = `
   content: '';
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, transparent 0%, var(--dsw-alias-bg-secondary, rgba(255, 255, 255, 0.04)) 50%, transparent 100%);
+  background: linear-gradient(90deg, transparent 0%, var(--dsw-alias-bg-layer-1, rgba(255, 255, 255, 0.04)) 50%, transparent 100%);
   animation: omni-shimmer 1.4s infinite;
 }
 
@@ -389,7 +389,7 @@ export const INSPIRATION_CSS = `
 }
 .omnimux-inspiration-btn-ghost:hover {
   color: var(--dsw-alias-label-primary, #ffffff);
-  background: var(--dsw-alias-bg-secondary, rgba(255, 255, 255, 0.06));
+  background: var(--dsw-alias-bg-layer-1, rgba(255, 255, 255, 0.06));
 }
 .omnimux-inspiration-btn-danger {
   border: none;
@@ -450,7 +450,7 @@ export const INSPIRATION_CSS = `
   height: 22px;
   min-height: 22px;
   border-radius: 6px;
-  border: 1.5px solid var(--dsw-alias-border-hover, rgba(255, 255, 255, 0.4));
+  border: 1.5px solid var(--dsw-alias-border-l3, rgba(255, 255, 255, 0.4));
   background: var(--dsw-alias-bg-mask-1, rgba(0, 0, 0, 0.5));
   backdrop-filter: blur(4px);
   display: flex;
@@ -500,7 +500,7 @@ export const INSPIRATION_CSS = `
   content: '';
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, transparent 0%, var(--dsw-alias-bg-secondary, rgba(255, 255, 255, 0.05)) 50%, transparent 100%);
+  background: linear-gradient(90deg, transparent 0%, var(--dsw-alias-bg-layer-1, rgba(255, 255, 255, 0.05)) 50%, transparent 100%);
   animation: omni-shimmer 1.4s infinite;
 }
 .omnimux-inspiration-card-shimmer.is-hidden {
@@ -730,7 +730,7 @@ export const INSPIRATION_CSS = `
   z-index: 3;
   padding: 5px 8px;
   border-radius: 6px;
-  background: var(--dsw-alias-bg-secondary, rgba(0, 0, 0, 0.62));
+  background: var(--dsw-alias-bg-layer-1, rgba(0, 0, 0, 0.62));
   color: var(--dsw-alias-label-secondary, #d4d4d4);
   font-size: 11px;
   line-height: 15px;
@@ -825,7 +825,7 @@ export const INSPIRATION_CSS = `
   width: 48px;
   height: 48px;
   border-radius: 50%;
-  background: var(--dsw-alias-bg-secondary, rgba(255, 255, 255, 0.05));
+  background: var(--dsw-alias-bg-layer-1, rgba(255, 255, 255, 0.05));
   border: 1px solid var(--dsw-alias-border-l2, #242424);
   display: flex;
   align-items: center;
@@ -1222,7 +1222,7 @@ export const INSPIRATION_CSS = `
   padding: 10px 16px;
   border: 1px solid var(--dsw-alias-border-l3);
   border-radius: 10px;
-  background: var(--dsw-alias-bg-elevated);
+  background: var(--dsw-alias-bg-layer-2);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   box-shadow: 0 12px 32px var(--dsw-alias-bg-mask-1), 0 2px 8px var(--dsw-alias-bg-mask-1);
@@ -1361,7 +1361,7 @@ export const INSPIRATION_CSS = `
   padding: 8px 12px;
   border-radius: 8px;
   border: 1px solid var(--dsw-alias-border-l2, #242424);
-  background: var(--dsw-alias-bg-secondary, rgba(255, 255, 255, 0.06));
+  background: var(--dsw-alias-bg-layer-1, rgba(255, 255, 255, 0.06));
   color: var(--dsw-alias-label-secondary, #b4b4b4);
   font-size: 13px;
   line-height: 18px;
@@ -1380,7 +1380,7 @@ export const INSPIRATION_CSS = `
   margin: 0;
   padding: 8px 10px;
   border-radius: 8px;
-  background: var(--dsw-alias-bg-secondary, rgba(0, 0, 0, 0.6));
+  background: var(--dsw-alias-bg-layer-1, rgba(0, 0, 0, 0.6));
   color: var(--dsw-alias-label-secondary, #d4d4d4);
   font-size: 12px;
   line-height: 17px;
@@ -1551,7 +1551,7 @@ export const INSPIRATION_CSS = `
 .omnimux-inspiration-spinner {
   width: 14px;
   height: 14px;
-  border: 2px solid var(--dsw-alias-border, rgba(255,255,255,0.15));
+  border: 2px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.15));
   border-top-color: var(--dsw-alias-label-primary, #ffffff);
   border-radius: 50%;
   animation: omni-spin 0.6s linear infinite;
@@ -1563,7 +1563,7 @@ export const INSPIRATION_CSS = `
 /* Original post and scoped analysis share one reading surface. */
 .omnimux-inspiration-modal-backdrop { position: fixed; inset: 0; z-index: 200; display: flex; align-items: center; justify-content: center; padding: 24px; background: var(--dsw-alias-bg-mask-1); overscroll-behavior: contain; animation: omnimux-backdrop-fade var(--omnimux-motion-dur-base, 200ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards; }
 .omnimux-inspiration-modal-wrapper { position: relative; width: min(1200px, 100%); height: min(88vh, 900px); display: flex; }
-.omnimux-inspiration-modal-container { position: relative; display: flex; flex-direction: column; width: 100%; min-height: 0; border-radius: 16px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-elevated, var(--dsw-alias-bg-base)); color: var(--dsw-alias-label-primary); overflow: hidden; isolation: isolate; animation: omnimux-dialog-enter var(--omnimux-motion-dur-base, 200ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards; }
+.omnimux-inspiration-modal-container { position: relative; display: flex; flex-direction: column; width: 100%; min-height: 0; border-radius: 16px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base)); color: var(--dsw-alias-label-primary); overflow: hidden; isolation: isolate; animation: omnimux-dialog-enter var(--omnimux-motion-dur-base, 200ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards; }
 .omnimux-inspiration-modal-close { position: absolute; top: 14px; right: 16px; z-index: 5; width: 32px; height: 32px; padding: 0; }
 .omnimux-inspiration-modal-header { display: flex; flex: 0 0 auto; align-items: center; gap: 16px; padding: 20px 60px 20px 28px; min-height: 72px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
 .omnimux-inspiration-modal-heading { display: flex; align-items: center; min-width: 0; flex: 1; gap: 8px; }
@@ -1701,7 +1701,7 @@ dialog.omnimux-inspiration-preview-layer::backdrop { background: transparent; ba
   font-weight: 500;
   border-radius: 8px;
   border: 1px solid var(--dsw-alias-border-l2, #242424);
-  background: var(--dsw-alias-bg-secondary, rgba(255, 255, 255, 0.05));
+  background: var(--dsw-alias-bg-layer-1, rgba(255, 255, 255, 0.05));
   color: var(--dsw-alias-label-primary, #ffffff);
   cursor: pointer;
   transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
@@ -1816,10 +1816,10 @@ dialog.omnimux-inspiration-preview-layer::backdrop { background: transparent; ba
 }
 .omnimux-inspiration-share-tip {
   font-size: 11px;
-  color: var(--dsw-alias-state-warning-primary, #f59e0b);
+  color: var(--dsw-alias-state-warn-primary, #f59e0b);
   margin-bottom: 10px;
   padding: 4px 8px;
-  background: var(--dsw-alias-state-warning-tertiary, rgba(245, 158, 11, 0.12));
+  background: var(--dsw-alias-state-warn-tertiary, rgba(245, 158, 11, 0.12));
   border-radius: 6px;
   line-height: 1.3;
 }

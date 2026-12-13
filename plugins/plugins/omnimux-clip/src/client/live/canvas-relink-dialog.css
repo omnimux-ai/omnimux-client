@@ -48,7 +48,7 @@
   padding: 8px 16px;
   flex: none;
   border-bottom: 1px solid var(--dsw-alias-border-l1);
-  background: var(--dsw-alias-bg-layer1, var(--dsw-alias-bg-base));
+  background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base));
 }
 
 .clip-relink-pills {
@@ -79,14 +79,14 @@
 }
 
 .clip-relink-pill[data-tone="warn"] {
-  border-color: var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-warning-primary, var(--dsw-alias-brand-primary)));
-  color: var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-warning-primary, var(--dsw-alias-brand-primary)));
+  border-color: var(--dsw-alias-state-warn-primary, var(--dsw-alias-brand-primary));
+  color: var(--dsw-alias-state-warn-primary, var(--dsw-alias-brand-primary));
 }
 
 .clip-relink-pill[data-tone="info"] {
   border-color: var(--dsw-alias-brand-primary);
   color: var(--dsw-alias-brand-primary);
-  background: var(--dsw-alias-interactive-bg-selected);
+  background: var(--dsw-alias-interactive-bg-active);
 }
 
 .clip-relink-body {
@@ -126,7 +126,7 @@
   padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-layer1, var(--dsw-alias-bg-base));
+  background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base));
   transition: border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
               background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
 }
@@ -212,7 +212,7 @@
 
 .clip-relink-candidate[data-selected="true"] {
   border-color: var(--dsw-alias-brand-primary);
-  background: var(--dsw-alias-interactive-bg-selected);
+  background: var(--dsw-alias-interactive-bg-active);
 }
 
 .clip-relink-candidate-label {

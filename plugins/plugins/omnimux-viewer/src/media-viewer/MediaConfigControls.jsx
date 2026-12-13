@@ -242,7 +242,7 @@ const ChevronIcon = () => (
   </svg>
 );
 
-const CheckIcon = ({ size = 14, stroke = 'var(--dsw-alias-state-success, #10b981)' }) => (
+const CheckIcon = ({ size = 14, stroke = 'var(--dsw-alias-state-success-primary, #10b981)' }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="2.5">
     <polyline points="20 6 9 17 4 12" />
   </svg>

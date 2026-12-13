@@ -6,7 +6,7 @@ export const ASSETS_CSS = `
   position: sticky;
   top: 0;
   z-index: 20;
-  background: var(--dsw-alias-bg-base, var(--dsw-bg, #111215));
+  background: var(--dsw-alias-bg-base, #111215);
 }
 .omx-stage-scroll {
   flex: 1 1 auto;
@@ -20,7 +20,7 @@ export const ASSETS_CSS = `
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: var(--dsw-alias-bg-base, var(--dsw-bg));
+  background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary, inherit);
   overflow: hidden;
   pointer-events: auto;
@@ -651,7 +651,7 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
   border-radius: 12px;
   overflow: hidden;
   cursor: pointer;
-  background: var(--dsw-alias-bg-base, var(--dsw-bg));
+  background: var(--dsw-alias-bg-base);
   display: flex;
   flex-direction: column;
 }
@@ -1061,7 +1061,7 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
   transform: none;
   transition: opacity 0.15s ease, border-color 0.15s ease;
   border: 1px solid var(--dsw-alias-border-l4);
-  background: var(--dsw-alias-bg-base, var(--dsw-bg));
+  background: var(--dsw-alias-bg-base);
   color: inherit;
 }
 .omnimux-assets-stage .omnimux-assets-card-thumb .omnimux-assets-check:hover {
@@ -1129,7 +1129,7 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
   width: 320px;
   overflow: auto;
   border-left: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-base, var(--dsw-bg));
+  background: var(--dsw-alias-bg-base);
   display: flex;
   flex-direction: column;
 }
@@ -1366,7 +1366,7 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
   max-height: 85vh;
   border-radius: 16px;
   overflow: hidden;
-  background: var(--dsw-alias-bg-base, var(--dsw-bg));
+  background: var(--dsw-alias-bg-base);
   border: 1px solid var(--dsw-alias-border-l2);
   box-shadow: 0 16px 48px var(--dsw-alias-bg-mask-1);
   animation: omnimux-assets-zoom-in 140ms ease;
@@ -1749,8 +1749,8 @@ body[data-ds-dark-theme] .omnimux-assets-modal-audio {
   padding: 4px;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 8px;
-  background: var(--dsw-alias-bg-elevated, var(--dsw-alias-bg-layer-2));
-  box-shadow: 0 12px 28px var(--dsw-alias-shadow-strong);
+  background: var(--dsw-alias-bg-layer-2);
+  box-shadow: var(--dsw-shadow-lv2);
   animation: omnimux-assets-menu-enter var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards;
 }
 /* 面板里的选项是同一套胶囊文字的列表行：左标签右计数，选中反白。 */
@@ -1824,7 +1824,7 @@ body[data-ds-dark-theme] .omnimux-assets-modal-audio {
   aspect-ratio: 9 / 16;
   height: auto;
   border-radius: 10px;
-  background-color: var(--dsw-alias-bg-elevated, var(--dsw-alias-bg-layer-2));
+  background-color: var(--dsw-alias-bg-layer-2);
   animation: omnimux-assets-skeleton-breathe 1.6s ease-in-out infinite;
 }
 .omnimux-assets-cloud-skeleton-line {
@@ -1832,7 +1832,7 @@ body[data-ds-dark-theme] .omnimux-assets-modal-audio {
   margin-top: 10px;
   width: 60%;
   border-radius: 6px;
-  background-color: var(--dsw-alias-bg-elevated, var(--dsw-alias-bg-layer-2));
+  background-color: var(--dsw-alias-bg-layer-2);
   animation: omnimux-assets-skeleton-breathe 1.6s ease-in-out infinite;
 }
 @keyframes omnimux-assets-skeleton-breathe {
@@ -1855,7 +1855,7 @@ body[data-ds-dark-theme] .omnimux-assets-modal-audio {
    这里是媒体展示面（等同缩略图底），不是界面控件色，故按 design.md 的特化场景豁免。 */
 .omnimux-assets-cloud-card--audio .omnimux-assets-cloud-thumb {
   height: 112px;
-  background-color: var(--dsw-alias-bg-elevated, var(--dsw-alias-bg-layer-2));
+  background-color: var(--dsw-alias-bg-layer-2);
   background-image: linear-gradient(135deg, rgba(18, 22, 30, 0.94), rgba(10, 12, 17, 0.98)); /* exempt-ui03 音效卡片暗调底：媒体展示面，非控件色 */
 }
 .omnimux-assets-cloud-card--audio[data-theme="indigo"] .omnimux-assets-cloud-thumb {
@@ -1947,7 +1947,7 @@ body[data-ds-dark-theme] .omnimux-assets-modal-audio {
 }
 .omnimux-assets-cloud-card .omnimux-assets-cloud-action {
   border-radius: 8px;
-  background: var(--dsw-alias-bg-elevated, var(--dsw-alias-bg-layer-2));
+  background: var(--dsw-alias-bg-layer-2);
   border-color: var(--dsw-alias-border-l2);
   color: var(--dsw-alias-label-primary);
   opacity: 0;
@@ -2160,7 +2160,7 @@ body[data-ds-dark-theme] .omnimux-assets-modal-audio {
   height: 30px !important;
   padding: 0 14px !important;
   color: var(--dsw-alias-label-secondary) !important;
-  border: 1px solid var(--dsw-alias-border) !important;
+  border: 1px solid var(--dsw-alias-border-l2) !important;
   background: var(--dsw-alias-bg-layer-1) !important;
   flex-shrink: 0;
   transition: color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
@@ -2176,7 +2176,7 @@ body[data-ds-dark-theme] .omnimux-assets-modal-audio {
 .omnimux-assets-cloud-row-view-all:hover:not(:disabled):not([aria-disabled="true"]) {
   color: var(--dsw-alias-label-primary) !important;
   background: var(--dsw-alias-bg-layer-2) !important;
-  border-color: var(--dsw-alias-border-hover) !important;
+  border-color: var(--dsw-alias-border-l3) !important;
   transform: translateX(2px);
 }
 
@@ -2405,7 +2405,7 @@ body[data-ds-dark-theme] .omnimux-assets-modal-audio {
   width: 36px !important;
   height: 36px !important;
   border-radius: 50% !important;
-  background: var(--dsw-alias-bg-elevated, var(--dsw-alias-bg-layer-2)) !important;
+  background: var(--dsw-alias-bg-layer-2) !important;
   border: 1px solid var(--dsw-alias-border-l2) !important;
   color: var(--dsw-alias-label-primary) !important;
   z-index: 5;
@@ -2420,7 +2420,7 @@ body[data-ds-dark-theme] .omnimux-assets-modal-audio {
 
 .omnimux-assets-cloud-row-arrow:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--dsw-alias-bg-layer-3) !important;
-  border-color: var(--dsw-alias-border-hover) !important;
+  border-color: var(--dsw-alias-border-l3) !important;
   transform: translateY(-50%) scale(1.08);
 }
 

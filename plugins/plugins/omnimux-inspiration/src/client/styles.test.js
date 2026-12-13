@@ -278,7 +278,7 @@ describe('导入成功的气泡提示', () => {
     assert.equal(decl(css, 'transform'), 'translateX(-50%)')
     assert.equal(decl(css, 'z-index'), '99999')
     assert.equal(decl(css, 'pointer-events'), 'none', 'a receipt must not swallow clicks on what it covers')
-    assert.match(css, /var\(--dsw-alias-bg-elevated\)/, 'the pill reuses the frosted overlay surface')
+    assert.match(css, /var\(--dsw-alias-bg-layer-2\)/, 'the pill reuses the elevated layer-2 surface')
     assert.match(css, /backdrop-filter:\s*blur\(16px\)/)
 
     const iconCss = ruleBody(INSPIRATION_CSS, '.omnimux-inspiration-toast-icon')

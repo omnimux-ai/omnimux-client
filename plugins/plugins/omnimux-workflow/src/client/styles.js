@@ -33,7 +33,7 @@ export const WORKFLOW_CSS = `
   position: sticky;
   top: 0;
   z-index: 20;
-  background: var(--dsw-alias-bg-base, var(--dsw-bg, #111215));
+  background: var(--dsw-alias-bg-base, #111215);
 }
 .omnimux-workflow-stage,
 .omnimux-workflow-library-page {

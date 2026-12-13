@@ -417,7 +417,7 @@ body[data-ds-dark-theme] [data-composer-card] [class*="trailing"] button[class*=
   max-height: calc(100vh - var(--stage-top) - var(--omnimux-apps-stage-bottom-gap, 0px));
   display: flex;
   flex-direction: column;
-  background: var(--dsw-alias-bg-primary, var(--dsw-bg, #111));
+  background: var(--dsw-alias-bg-base, #111);
   color: var(--dsw-alias-label-primary, inherit);
   overflow: hidden;
   pointer-events: auto;
@@ -495,7 +495,7 @@ body:not([data-ds-dark-theme]) .omnimux-login-gate-dialog {
   grid-template-columns: 1fr 1fr;
   overflow: hidden;
   border-radius: 16px;
-  background: var(--dsw-alias-surface-raised, var(--dsw-alias-bg-elevated, #161618));
+  background: var(--dsw-alias-bg-layer-2, #161618);
   border: 1px solid var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.1));
   box-shadow:
     0 24px 64px -12px var(--dsw-alias-bg-mask-1, rgba(0, 0, 0, 0.75)),
@@ -587,7 +587,7 @@ body:not([data-ds-dark-theme]) .omnimux-login-gate-dialog {
   padding: 8px 12px;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 12px;
-  background: var(--dsw-alias-bg-elevated);
+  background: var(--dsw-alias-bg-layer-2);
   box-shadow: 0 8px 24px var(--dsw-alias-bg-mask-1);
 }
 .omnimux-settings-savebar__label {
@@ -643,8 +643,8 @@ body:not([data-ds-dark-theme]) .omnimux-login-gate-dialog {
   border: 1px solid var(--dsw-alias-border-l1);
 }
 .omx-cloud-banner.logged {
-  background: color-mix(in srgb, var(--dsw-alias-success, #22c55e) 15%, var(--dsw-alias-bg-layer-2));
-  border-color: color-mix(in srgb, var(--dsw-alias-success, #22c55e) 30%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary, #22c55e) 15%, var(--dsw-alias-bg-layer-2));
+  border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary, #22c55e) 30%, transparent);
 }
 .omx-banner-content strong {
   display: block;
@@ -658,7 +658,7 @@ body:not([data-ds-dark-theme]) .omnimux-login-gate-dialog {
   font-size: 13px;
 }
 .omx-banner-btn {
-  background: var(--dsw-alias-surface-raised);
+  background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);
   padding: 0 16px;
   height: 32px;
@@ -857,7 +857,7 @@ body:not([data-ds-dark-theme]) .omnimux-login-gate-dialog {
   color: var(--dsw-alias-label-tertiary);
 }
 .omx-status-pass {
-  color: var(--dsw-alias-success);
+  color: var(--dsw-alias-state-success-primary);
 }
 .omx-cli-tools-row {
   display: flex;
@@ -1294,7 +1294,7 @@ body:not([data-ds-dark-theme]) .omnimux-login-gate-dialog {
   margin: 0;
   width: 100%;
   font-size: 12px;
-  color: var(--dsw-alias-label-error, var(--dsw-alias-state-error-primary, inherit));
+  color: var(--dsw-alias-state-error-primary, inherit);
   line-height: 1.5;
 }
 .omnimux-login-gate-actions {
@@ -1354,7 +1354,7 @@ body:not([data-ds-dark-theme]) .omnimux-login-gate-dialog {
 
 .omnimux-profile {
   padding: 20px;
-  color: var(--dsw-alias-label-primary, var(--dsw-text-primary, inherit));
+  color: var(--dsw-alias-label-primary, inherit);
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -1366,8 +1366,8 @@ body:not([data-ds-dark-theme]) .omnimux-login-gate-dialog {
   font-weight: 600;
 }
 .omnimux-profile-card {
-  background: var(--dsw-alias-bg-primary, rgba(127,127,127,.08));
-  border: 1px solid var(--dsw-alias-border-l2, var(--dsw-border, rgba(127,127,127,.35)));
+  background: var(--dsw-alias-bg-base, rgba(127,127,127,.08));
+  border: 1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.35));
   border-radius: 10px;
   padding: 14px 16px;
 }
@@ -1400,7 +1400,7 @@ body:not([data-ds-dark-theme]) .omnimux-login-gate-dialog {
 }
 .omnimux-profile-username {
   font-size: 13px;
-  color: var(--dsw-alias-label-secondary, var(--dsw-text-secondary, rgba(127,127,127,.9)));
+  color: var(--dsw-alias-label-secondary, rgba(127,127,127,.9));
 }
 .omnimux-profile-status {
   margin-left: auto;
@@ -1409,18 +1409,18 @@ body:not([data-ds-dark-theme]) .omnimux-login-gate-dialog {
   align-items: center;
   gap: 6px;
   font-size: 12px;
-  color: var(--dsw-alias-label-secondary, var(--dsw-text-secondary, rgba(127,127,127,.9)));
+  color: var(--dsw-alias-label-secondary, rgba(127,127,127,.9));
 }
 .omnimux-profile-status-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--dsw-alias-label-accent, #3fb950);
+  background: var(--dsw-alias-state-success-primary, #3fb950);
 }
 .omnimux-profile-error {
   margin: 0;
   font-size: 12px;
-  color: var(--dsw-alias-label-error, #e5534b);
+  color: var(--dsw-alias-state-error-primary, #e5534b);
   line-height: 1.5;
 }
 .omnimux-profile-quota {
@@ -1432,11 +1432,11 @@ body:not([data-ds-dark-theme]) .omnimux-login-gate-dialog {
 }
 .omnimux-profile-label {
   font-size: 13px;
-  color: var(--dsw-alias-label-secondary, var(--dsw-text-secondary, rgba(127,127,127,.9)));
+  color: var(--dsw-alias-label-secondary, rgba(127,127,127,.9));
 }
 .omnimux-profile-value {
   font-size: 13px;
-  color: var(--dsw-alias-label-primary, var(--dsw-text-primary, inherit));
+  color: var(--dsw-alias-label-primary, inherit);
   word-break: break-all;
   text-align: right;
 }
@@ -1447,12 +1447,12 @@ body:not([data-ds-dark-theme]) .omnimux-login-gate-dialog {
 }
 .omnimux-profile-quota-used {
   font-size: 12px;
-  color: var(--dsw-alias-label-secondary, var(--dsw-text-secondary, rgba(127,127,127,.9)));
+  color: var(--dsw-alias-label-secondary, rgba(127,127,127,.9));
 }
 .omnimux-profile-quota-track {
   height: 4px;
   border-radius: 2px;
-  background: var(--dsw-alias-border-l2, var(--dsw-border, rgba(127,127,127,.35)));
+  background: var(--dsw-alias-border-l2, rgba(127,127,127,.35));
   overflow: hidden;
   margin-top: 2px;
 }
@@ -1468,13 +1468,13 @@ body:not([data-ds-dark-theme]) .omnimux-login-gate-dialog {
   align-items: baseline;
   gap: 16px;
   padding: 9px 0;
-  border-bottom: 1px solid var(--dsw-alias-border-l2, var(--dsw-border, rgba(127,127,127,.35)));
+  border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.35));
 }
 .omnimux-profile-row[data-last="true"] { border-bottom: none; }
 .omnimux-profile-message {
   margin: 0;
   font-size: 13px;
-  color: var(--dsw-alias-label-secondary, var(--dsw-text-secondary, rgba(127,127,127,.9)));
+  color: var(--dsw-alias-label-secondary, rgba(127,127,127,.9));
   line-height: 1.5;
 }
 .omnimux-profile-logout { align-self: flex-start; }
@@ -1526,7 +1526,7 @@ body:not([data-ds-dark-theme]) .omnimux-login-gate-dialog {
 }
 .omnimux-profile-hues-label {
   font-size: 12px;
-  color: var(--dsw-alias-label-secondary, var(--dsw-text-secondary, rgba(127,127,127,.9)));
+  color: var(--dsw-alias-label-secondary, rgba(127,127,127,.9));
 }
 .omnimux-profile-hue-swatch {
   display: block;
@@ -1547,12 +1547,12 @@ body:not([data-ds-dark-theme]) .omnimux-login-gate-dialog {
 .omnimux-profile-hint {
   margin: 0;
   font-size: 11px;
-  color: var(--dsw-alias-label-secondary, var(--dsw-text-secondary, rgba(127,127,127,.9)));
+  color: var(--dsw-alias-label-secondary, rgba(127,127,127,.9));
 }
 
 .omnimux-plugins {
   padding: 0 20px 24px;
-  color: var(--dsw-alias-label-primary, var(--dsw-text-primary, inherit));
+  color: var(--dsw-alias-label-primary, inherit);
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -1578,8 +1578,8 @@ body:not([data-ds-dark-theme]) .omnimux-login-gate-dialog {
   min-height: 176px;
   border-radius: 12px;
   padding: 16px;
-  background: var(--dsw-alias-bg-secondary, rgba(255,255,255,0.04));
-  border: 1px solid var(--dsw-alias-border, rgba(255,255,255,0.08));
+  background: var(--dsw-alias-bg-layer-1, rgba(255,255,255,0.04));
+  border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.08));
 }
 .omnimux-plugins-card-body {
   display: flex;
@@ -1684,8 +1684,8 @@ body:not([data-ds-dark-theme]) .omnimux-login-gate-dialog {
   gap: 2px;
   padding: 6px;
   border-radius: 10px;
-  background: var(--dsw-alias-bg-primary, var(--dsw-bg, #16181d));
-  border: 1px solid var(--dsw-alias-border, rgba(255,255,255,0.16));
+  background: var(--dsw-alias-bg-base, #16181d);
+  border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.16));
   box-shadow: 0 8px 24px var(--dsw-alias-bg-mask-1, rgba(0,0,0,0.35));
   animation: omnimux-popover-in var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards;
 }
@@ -1719,8 +1719,8 @@ body:not([data-ds-dark-theme]) .omnimux-login-gate-dialog {
   gap: 10px;
   padding: 16px;
   border-radius: 12px;
-  background: var(--dsw-alias-bg-secondary, rgba(255,255,255,0.04));
-  border: 1px solid var(--dsw-alias-border, rgba(255,255,255,0.08));
+  background: var(--dsw-alias-bg-layer-1, rgba(255,255,255,0.04));
+  border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.08));
 }
 .omnimux-plugins-gate-code {
   margin: 0;
@@ -1899,7 +1899,7 @@ body:not([data-ds-dark-theme]) .omnimux-login-gate-dialog {
 .omnimux-models-card__error {
   margin: 0;
   font-size: 12px;
-  color: var(--dsw-alias-label-error);
+  color: var(--dsw-alias-state-error-primary);
 }
 /* Canvas visibility groups: vertical stack of SelectableTile rows inside the shared group card. */
 .omnimux-models-card__tile-stack {
@@ -1932,7 +1932,7 @@ body:not([data-ds-dark-theme]) .omnimux-login-gate-dialog {
               background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
 }
 .omnimux-chat-toggle-btn:hover {
-  background: var(--dsw-alias-bg-control-hover, rgba(255, 255, 255, 0.08));
+  background: var(--dsw-alias-interactive-bg-hover, rgba(255, 255, 255, 0.08));
   color: var(--dsw-alias-label-primary, inherit);
 }
 .omnimux-chat-toggle-btn[data-active="true"] {
@@ -1963,7 +1963,7 @@ body:not([data-ds-dark-theme]) .omnimux-login-gate-dialog {
   padding: 24px;
   border: 1px solid var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.1));
   border-radius: 16px;
-  background: var(--dsw-alias-surface-raised, var(--dsw-alias-bg-elevated, #161618));
+  background: var(--dsw-alias-bg-layer-2, #161618);
   color: var(--dsw-alias-label-primary, inherit);
   box-shadow: 0 16px 48px var(--dsw-alias-bg-mask-1, rgba(0, 0, 0, 0.75));
   animation: omnimux-dialog-in var(--omnimux-motion-dur-base, 200ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards;
@@ -1971,7 +1971,7 @@ body:not([data-ds-dark-theme]) .omnimux-login-gate-dialog {
 .omnimux-quota-gate-dialog h2 { margin: 0 0 8px; font-size: 20px; }
 .omnimux-quota-gate-dialog p { margin: 0 0 16px; color: var(--dsw-alias-label-secondary); line-height: 1.5; }
 .omnimux-quota-gate-close { position: absolute; top: 12px; right: 12px; width: 32px; height: 32px; }
-.omnimux-quota-gate-icon { display: grid; place-items: center; width: 32px; height: 32px; margin-bottom: 16px; border-radius: 50%; background: var(--dsw-alias-label-warning); color: var(--dsw-alias-bg-elevated); font-weight: 700; }
+.omnimux-quota-gate-icon { display: grid; place-items: center; width: 32px; height: 32px; margin-bottom: 16px; border-radius: 50%; background: var(--dsw-alias-state-warn-primary); color: var(--dsw-alias-label-on-color, #ffffff); font-weight: 700; }
 .omnimux-quota-gate-actions { display: flex; gap: 8px; justify-content: flex-end; }
 
 /* ── Defensive hiding of official StatsLine in composer dock ──

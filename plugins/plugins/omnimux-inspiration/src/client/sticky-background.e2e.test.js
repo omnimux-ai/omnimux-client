@@ -14,16 +14,16 @@ test('sticky navigation keeps an opaque default and honors both theme layers', (
       const fallback = getComputedStyle(bar).backgroundColor
       scroll.scrollTop = 120
       const pinned = Math.abs(bar.getBoundingClientRect().top - scroll.getBoundingClientRect().top) < 1
-      document.documentElement.style.setProperty('--dsw-bg', 'rgb(48,52,59)')
-      const legacy = getComputedStyle(bar).backgroundColor
+      document.documentElement.style.setProperty('--dsw-alias-bg-base', 'rgb(48,52,59)')
+      const darkBase = getComputedStyle(bar).backgroundColor
       document.documentElement.style.setProperty('--dsw-alias-bg-base', 'rgb(244,243,241)')
-      const alias = getComputedStyle(bar).backgroundColor
-      return { fallback, legacy, alias, pinned, position: getComputedStyle(bar).position, zIndex: getComputedStyle(bar).zIndex }
+      const lightBase = getComputedStyle(bar).backgroundColor
+      return { fallback, darkBase, lightBase, pinned, position: getComputedStyle(bar).position, zIndex: getComputedStyle(bar).zIndex }
     },
   })
   assert.equal(result.fallback, 'rgb(17, 18, 21)')
-  assert.equal(result.legacy, 'rgb(48, 52, 59)')
-  assert.equal(result.alias, 'rgb(244, 243, 241)')
+  assert.equal(result.darkBase, 'rgb(48, 52, 59)')
+  assert.equal(result.lightBase, 'rgb(244, 243, 241)')
   assert.equal(result.pinned, true)
   assert.equal(result.position, 'sticky')
   assert.equal(result.zIndex, '20')

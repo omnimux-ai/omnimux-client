@@ -96,8 +96,8 @@ describe('Cloud category row layout and refresh shuffle cache contract', () => {
     assert.match(ASSETS_CSS, /\.omnimux-assets-cloud-rows-scroll/)
     assert.match(ASSETS_CSS, /\.omnimux-assets-cloud-row-cards/)
     assert.match(ASSETS_CSS, /\.omnimux-assets-cloud-row-arrow/)
-    assert.match(ASSETS_CSS, /var\(--dsw-alias-bg-elevated, /)
-    assert.match(ASSETS_CSS, /var\(--dsw-alias-border\)/)
+    assert.match(ASSETS_CSS, /var\(--dsw-alias-bg-layer-2\)/)
+    assert.match(ASSETS_CSS, /var\(--dsw-alias-border-l2\)/)
   })
 
   /**
