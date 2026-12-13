@@ -34,6 +34,7 @@ export const WORKFLOW_CSS = `
   top: 0;
   z-index: 20;
   background: var(--dsw-alias-bg-base, #111215);
+  flex-shrink: 0;
 }
 .omnimux-workflow-stage,
 .omnimux-workflow-library-page {

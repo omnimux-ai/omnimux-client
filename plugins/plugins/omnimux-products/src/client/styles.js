@@ -7,6 +7,7 @@ export const PRODUCTS_CSS = `
   top: 0;
   z-index: 20;
   background: var(--dsw-alias-bg-base, #111215);
+  flex-shrink: 0;
 }
 .omx-stage-scroll {
   flex: 1 1 auto;

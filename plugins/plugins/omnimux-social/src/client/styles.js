@@ -6,6 +6,7 @@ export const STYLES = `
   top: 0;
   z-index: 20;
   background: var(--dsw-alias-bg-base, #111215);
+  flex-shrink: 0;
 }
 .omx-stage-scroll {
   flex: 1 1 auto;
@@ -41,11 +42,12 @@ export const STYLES = `
   flex-direction: column;
 }
 .omnimux-social-tabs-wrap {
-  padding: 6px 20px;
+  padding: 6px 20px 0;
   min-height: 44px;
   border-bottom: 1px solid var(--dsw-alias-border-l1);
   max-width: 100%;
   overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: none;
 }
 .omnimux-social-tabs-wrap::-webkit-scrollbar {
@@ -495,7 +497,7 @@ export const STYLES = `
     grid-template-columns: minmax(0, 1fr);
   }
   .omnimux-social-tabs-wrap {
-    padding: 6px 12px;
+    padding: 6px 12px 0;
   }
   .omnimux-social-content {
     padding: 12px 12px 24px;
@@ -732,7 +734,7 @@ export const STYLES = `
 }
 .omnimux-social-pub-accounts-rail {
   position: sticky;
-  top: 56px;
+  top: 65px;
   align-self: start;
   gap: 10px;
   padding: 14px;
