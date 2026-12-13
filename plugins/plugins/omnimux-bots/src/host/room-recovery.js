@@ -30,8 +30,9 @@ export async function roomTurnEvidence(ctx, sessionId, idempotencyKey, isCurrent
     // A returned pre-step input can still execute. Do not override an
     // intentional keepInbox stop or start a retry loop on a failing hook.
     if (result.interruptedTools?.length || result.claimReturned) return
+    const liveHeader = session || observed.source === 'live' ? source.header : undefined
     if (result.status === 'completed' && result.consumed && ['completed', 'max-tokens'].includes(result.turnEndKind)) {
-      return { status: 'done', text: result.assistantText ?? '' }
+      return { status: 'done', liveHeader, text: result.assistantText ?? '' }
     }
     // Match live settlement for explicit endings. A synthetic interruption,
     // disposal or unrecognized extension cannot establish a user decision.
@@ -39,10 +40,10 @@ export async function roomTurnEvidence(ctx, sessionId, idempotencyKey, isCurrent
     // ending and original message ID, but no user/message event.
     const identified = result.consumed || (result.messageId && Number.isSafeInteger(result.turn))
     if (result.status === 'failed' && identified) {
-      return { status: 'failed', text: '', error: result.turnEndKind === 'blocked' ? 'Turn blocked' : result.error ?? 'Turn failed' }
+      return { status: 'failed', liveHeader, text: '', error: result.turnEndKind === 'blocked' ? 'Turn blocked' : result.error ?? 'Turn failed' }
     }
     if (result.turnEndKind === 'aborted' && identified && isExplicitRoomStop(result.cancelCause)) {
-      return { status: 'stopped', text: '' }
+      return { status: 'stopped', liveHeader, text: '' }
     }
     if (result.status === 'running' && identified) return { status: 'running' }
     const interruptedClaim = !result.consumed && identified &&

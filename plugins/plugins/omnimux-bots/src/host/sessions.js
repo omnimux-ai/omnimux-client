@@ -210,17 +210,40 @@ async function findAdmission(ctx, sessionId, requestId, text, signal, { allowSee
   return true
 }
 
-// The controller checks cancellation on entry, before asynchronous attachment.
-// Fence just the first insert from this call, not a later return of a claim.
-// Async scope avoids retaining an entry in a global map for a stalled prompt.
+// The controller checks cancellation before asynchronous attachment. Check
+// again at the first native insert, without blocking later claim returns.
 const admission = new AsyncLocalStorage()
+const admissionGuards = new WeakMap()
 
-export function checkAdmission(sessionId, inserted) {
+function checkAdmission(mode, name, args) {
+  if (mode !== 'emit' || name !== 'session/event') return
   const current = admission.getStore()
-  if (!current?.signal || current.sessionId !== sessionId ||
-      !inserted.some(message => message.source?.rpcId === current.requestId)) return
+  if (!current?.signal) return
+  const [session, event] = args
+  if (current.sessionId !== session.id || event.type !== 'agent/inbox/spliced' ||
+      !event.data.inserted.some(message => message.source?.rpcId === current.requestId)) return
   current.signal.throwIfAborted()
   current.signal = undefined
+}
+
+// Native calls can outlive the plugin fiber. Share one listener on the
+// owning Host until those calls settle, even after our caller timed out.
+async function admitNative(ctx, current, run) {
+  const host = ctx[Symbol.for('cordis.root')] ?? ctx
+  let guard = admissionGuards.get(host)
+  if (!guard) {
+    guard = { pending: 0, off: host.on('internal/dispatch', checkAdmission, { global: true }) }
+    admissionGuards.set(host, guard)
+  }
+  guard.pending++
+  try {
+    return await admission.run(current, run)
+  } finally {
+    if (--guard.pending === 0) {
+      admissionGuards.delete(host)
+      guard.off()
+    }
+  }
 }
 
 /** Native acceptance and durable acknowledgement are separate operations. */
@@ -239,7 +262,7 @@ export async function deliver(ctx, {
   try {
     if (!recover) {
       try {
-        await waitForSignal(signal, () => admission.run({ sessionId, requestId, signal }, () => {
+        await waitForSignal(signal, () => admitNative(ctx, { sessionId, requestId, signal }, () => {
           if (admit) return admit(signal)
           return ctx.sessionController.prompt({
             sessionId, requestId, mode: 'queue', content: [{ type: 'text', text }],

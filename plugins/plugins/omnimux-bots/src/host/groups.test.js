@@ -2686,6 +2686,77 @@ test('group startup leaves the inbox intact if the wake cannot be registered', a
   assert.equal(db.getWork(workId).apiMeta.issuedQueueWakeKey, prompt.source.idempotencyKey)
 })
 
+async function checkEarlyWakeResult(t, confirm) {
+  const { runtime, h, agent, prompt, workId, book } = await coldGroup(t)
+  await runtime.close()
+  const release = Promise.withResolvers()
+  const entered = Promise.withResolvers()
+  const originalFlush = h.ctx.sessions.flush
+  h.ctx.sessions.flush = session => {
+    if (session !== agent.session) return originalFlush(session)
+    entered.resolve()
+    return release.promise
+  }
+  agent.inbox.nextTurn.push(prompt)
+  agent.inbox.remove = id => id === prompt.id && Boolean(agent.inbox.nextTurn.shift())
+  let wakes = 0
+  agent.followup = () => {
+    wakes++
+    for (const event of completedEvidence(prompt, 'early result')) {
+      agent.session.events.push(event)
+      h.emit('session/event', agent.session, event)
+    }
+  }
+  const pending = restartWithSlowRoom(t, h, release, { groupRecoveryTimeoutMs: 150 })
+  await entered.promise
+  if (confirm) release.resolve(true)
+  const next = await pending
+  const state = () => next.scheduler.coordDb.getWork(workId).status
+  const replies = () => next.ledger.records(book).filter(row => row.text === 'early result')
+  if (!confirm) {
+    assert.equal(state(), 'needs_verification')
+    assert.equal(replies().length, 0)
+    const check = () => next.handleHttpRequest({ method: 'POST', subpath: 'works/' + workId + '/resume', body: {} })
+    await assert.rejects(check(), { code: 'unknown-delivery' })
+    release.resolve(true)
+    await new Promise(setImmediate)
+    assert.equal(state(), 'needs_verification')
+    await check()
+  }
+  await waitForGroup(() => state() === 'done')
+  assert.equal(replies().length, 1)
+  assert.equal(wakes, 1)
+}
+
+test('group startup defers a live completion until the wake is confirmed', t => checkEarlyWakeResult(t, false))
+test('group startup keeps an early live completion on successful wake', t => checkEarlyWakeResult(t, true))
+
+test('group startup rechecks a prior wake when a running turn ends after restart', async t => {
+  const { runtime, h, agent, prompt, workId, book, db } = await coldGroup(t)
+  db.updateApiMeta(workId, { issuedQueueWakeKey: db.getWork(workId).activeDeliveryKey })
+  await runtime.close()
+  const events = completedEvidence(prompt)
+  for (const event of events.slice(0, 2)) agent.session.events.push(event)
+  agent.status = 'running'
+  const release = Promise.withResolvers()
+  const originalFlush = h.ctx.sessions.flush
+  h.ctx.sessions.flush = session => session === agent.session ? release.promise : originalFlush(session)
+  const next = await restartWithSlowRoom(t, h, release)
+  const state = () => next.scheduler.coordDb.getWork(workId).status
+  assert.equal(state(), 'running')
+  for (const event of events.slice(2)) {
+    agent.session.events.push(event)
+    h.emit('session/event', agent.session, event)
+  }
+  await waitForGroup(() => state() !== 'running')
+  assert.equal(state(), 'needs_verification')
+  assert.equal(next.ledger.records(book).length, 1)
+  release.resolve(true)
+  await next.handleHttpRequest({ method: 'POST', subpath: 'works/' + workId + '/resume', body: {} })
+  assert.equal(state(), 'done')
+  assert.equal(next.ledger.records(book).length, 2)
+})
+
 test('group startup does not rearm again after a stalled wake flush and another restart', async t => {
   const { runtime, h, agent, prompt, workId, db } = await coldGroup(t)
   const originalKey = db.getWork(workId).activeDeliveryKey

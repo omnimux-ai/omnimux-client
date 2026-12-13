@@ -27,7 +27,7 @@ import { createRoomReportsService } from './room-reports.js'
 import { createRosterService } from './roster.js'
 import { createRuntimeConfig } from './runtime-config.js'
 import { createScheduler } from './scheduler.js'
-import { checkAdmission, deliver, flushNativeSession, hasPendingNativeInput, provisionSession, resolveWorkspace } from './sessions.js'
+import { deliver, flushNativeSession, hasPendingNativeInput, provisionSession, resolveWorkspace } from './sessions.js'
 import { BotError, botDomain, findBot, hash, indexSessions, migrateStateV1ToV2, parseInput } from './state.js'
 import { mountBotTeamTools } from './tools.js'
 
@@ -350,9 +350,8 @@ async function mountRuntime(ctx, domain, options = {}) {
   const offInput = ctx.on('internal/dispatch', (mode, name, args) => {
     if (mode !== 'emit' || name !== 'session/event') return
     const [session, event] = args
-    if (event.type !== 'agent/inbox/spliced' || !event.data.inserted.length) return
-    checkAdmission(session.id, event.data.inserted)
-    if (inputBlocked(session.id) && ctx.sessions.get(session.id) === session) {
+    if (event.type === 'agent/inbox/spliced' && event.data.inserted.length > 0
+      && inputBlocked(session.id) && ctx.sessions.get(session.id) === session) {
       throw new BotError('stale', 'This Bot conversation has closed or moved to a different session.')
     }
   }, { global: true })

@@ -1441,7 +1441,15 @@ export function createGroupsService(ctx, {
       if (workId && isCurrent()) suspendDelivery(workId)
     }
 
+    // The driver may finish synchronously while the wake's flush is still
+    // pending. A live result cannot replace that durability confirmation.
+    let wakePending = false
+    let earlyResult
     const finalizeTurn = async result => {
+      if (wakePending && !result.stoppedByRequest) {
+        earlyResult ??= result
+        return
+      }
       try {
         await commitTurn(result)
       } catch (error) {
@@ -1455,6 +1463,7 @@ export function createGroupsService(ctx, {
       if (!isCurrent() || turnState.settled || turnState.rearmed) return
       if (ctx.agents?.get?.(activeMemberSessionId)?.status === 'running') return
       turnState.rearmed = true
+      wakePending = true
       let woken = false
       try {
         discardStoppedMemberInput(roomId, botId, activeMemberSessionId)
@@ -1474,8 +1483,12 @@ export function createGroupsService(ctx, {
           () => wakeSingleQueuedInput(ctx, activeMemberSessionId, deliveryKey, undefined, claimWake))
       } catch (error) {
         warn('Could not resume the native group inbox', error)
+      } finally {
+        wakePending = false
       }
-      if (!woken && !turnState.settled && isCurrent()) holdTurn()
+      if (turnState.settled || !isCurrent()) return
+      if (!woken) holdTurn()
+      else if (earlyResult) await finalizeTurn(earlyResult)
     }
 
     const registerWaiter = (targetSessionId) => {
@@ -1553,9 +1566,22 @@ export function createGroupsService(ctx, {
         if (!isCurrentTurn()) return
         const proof = await readTurn(activeKey, activeMemberSessionId, deliveryKey, isCurrentTurn).catch(() => undefined)
         if (!isCurrentTurn()) return
-        if (TERMINAL_STATUSES.has(proof?.status)) await finalizeTurn(proof)
-        else if (!proof) holdTurn()
-        else if (proof.status === 'queued') await wake()
+        if (!proof) return holdTurn()
+        if (proof.status === 'queued') return wake()
+        if (!TERMINAL_STATUSES.has(proof.status)) return
+        // A previously issued wake can still be running during adoption.
+        // Confirm its writer at the final read, including later turn events.
+        if (recovery.apiMeta?.issuedQueueWakeKey === deliveryKey && proof.liveHeader) {
+          const live = ctx.sessions?.get?.(activeMemberSessionId)
+          if (live?.header !== proof.liveHeader) return holdTurn()
+          const saved = await awaitRecovery(activeKey, () => ctx.sessions.flush(live)).catch(error => {
+            warn('Could not verify the previous group wake', error)
+            return false
+          })
+          if (!isCurrentTurn()) return
+          if (saved !== true || ctx.sessions.get(activeMemberSessionId) !== live) return holdTurn()
+        }
+        await finalizeTurn(proof)
       }
       registerWaiter(activeMemberSessionId)
       sessionWaiters.get(activeMemberSessionId).recheck = recheck

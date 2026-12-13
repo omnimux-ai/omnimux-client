@@ -8,6 +8,7 @@ import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted
 import SessionStore from '@deepseek-ai/dsh-session-store'
 import fc from 'fast-check'
 import { createBotRuntime } from './index.js'
+import { deliver } from './sessions.js'
 import { hash, parseInput } from './state.js'
 import { apply } from '../index.js'
 
@@ -1041,6 +1042,58 @@ test('explicit delivery deadline releases a held writer for foreground', { timeo
 test('explicit delivery deadline releases a held writer for task', { timeout: 6000 }, t => checkHeldWriter(t, 'task'))
 test('explicit delivery deadline releases a held writer for panel', { timeout: 6000 }, t => checkHeldWriter(t, 'panel'))
 
+async function checkTaskBrief(t, accepted) {
+  const model = fixture()
+  const options = { deliveryTimeoutMs: EXPLICIT_SEND_TIMEOUT_MS }
+  const { state, runtime } = await makeRuntime(t, model, options)
+  const bot = await runtime.run(newBot)
+  const request = newTask(bot.botId, { brief: 'Review the draft.' })
+  const release = Promise.withResolvers()
+  const entered = Promise.withResolvers()
+  const hold = () => {
+    entered.resolve()
+    return release.promise
+  }
+  if (accepted) {
+    state.beforeFlush = session => {
+      if (session.events.some(event => event.type === 'agent/inbox/spliced')) return hold()
+    }
+  } else {
+    state.beforePrompt = hold
+  }
+  const sending = runtime.run(request).catch(error => error)
+  try {
+    await withSendTestDeadline(entered.promise)
+    assert.equal((await withSendTestDeadline(sending)).code, 'unknown-delivery')
+    assert.equal(runtime.snapshot().bots[0].tasks.length, 1)
+  } finally {
+    state.beforeFlush = undefined
+    state.beforePrompt = undefined
+    release.resolve()
+    await sending
+  }
+  await new Promise(setImmediate)
+  const task = runtime.snapshot().bots[0].tasks[0]
+  const events = state.live.get(task.sessionId).events
+  assert.equal(events.filter(event => event.type === 'agent/inbox/spliced').length, accepted ? 1 : 0)
+  const calls = state.calls.filter(([kind]) => kind === 'prompt').length
+  await runtime.close()
+  model.evict()
+  const { runtime: restarted } = await makeRuntime(t, model, options)
+  for (const attempt of [1, 2]) {
+    if (accepted) {
+      assert.deepEqual(await restarted.run(request), { botId: bot.botId, taskId: task.id, sessionId: task.sessionId })
+    } else {
+      await assert.rejects(restarted.run(request), { code: 'unknown-delivery' })
+    }
+    assert.equal(restarted.snapshot().bots[0].tasks.length, 1, 'single task on attempt ' + attempt)
+    assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, calls)
+  }
+}
+
+test('explicit delivery verifies the original task brief after restart', { timeout: 5000 }, t => checkTaskBrief(t, true))
+test('explicit delivery never resends an unconfirmed task brief after restart', { timeout: 5000 }, t => checkTaskBrief(t, false))
+
 async function checkLateResult(t, phase) {
   const { state, runtime } = await makeRuntime(t, fixture(), { deliveryTimeoutMs: EXPLICIT_SEND_TIMEOUT_MS })
   const bot = await runtime.run(newBot)
@@ -1117,6 +1170,77 @@ test('explicit delivery cannot start a late foreground prompt after stopping the
   await assert.rejects(runtime.run(request), { code: 'unknown-delivery' })
   await runtime.run({ ...request, requestId: 'new-foreground' })
   assert.equal(inserts().length, 1)
+})
+
+test('explicit delivery still blocks late foreground inserts after runtime close', { timeout: 5000 }, async t => {
+  const { runtime, state } = await makeRuntime(t, fixture(), { deliveryTimeoutMs: EXPLICIT_SEND_TIMEOUT_MS })
+  const bot = await runtime.run(newBot)
+  const session = state.live.get(bot.sessionId)
+  const release = Promise.withResolvers()
+  const entered = Promise.withResolvers()
+  state.beforePrompt = () => {
+    entered.resolve()
+    return release.promise
+  }
+  const sending = runtime.run({
+    action: 'send', requestId: 'closing-foreground', botId: bot.botId, text: 'Check status.',
+    logicalAddress: 'foreground:' + bot.botId, expectedSessionId: bot.sessionId,
+  }).catch(error => error)
+  try {
+    await withSendTestDeadline(entered.promise)
+    assert.equal((await withSendTestDeadline(sending)).code, 'unknown-delivery')
+    await withSendTestDeadline(runtime.close())
+  } finally {
+    release.resolve()
+    await sending
+  }
+  await new Promise(setImmediate)
+  assert.equal(session.events.filter(event => event.type === 'agent/inbox/spliced').length, 0)
+  assert.equal(state.handlers.get('internal/dispatch').size, 0)
+})
+
+test('explicit delivery fences outstanding prompts across Cordis plugin disposal', { timeout: 5000 }, async t => {
+  const host = new Context()
+  t.after(() => host.fiber.dispose())
+  const first = Promise.withResolvers()
+  const second = Promise.withResolvers()
+  const attempted = []
+  const inserted = []
+  const service = host.plugin({
+    name: 'controller',
+    apply(ctx) {
+      ctx.provide('sessionController', {
+        async prompt({ sessionId, requestId }) {
+          attempted.push(requestId)
+          await (requestId === 'first' ? first.promise : second.promise)
+          const message = { source: { kind: 'user', rpcId: requestId } }
+          host.emit('session/event', { id: sessionId }, { type: 'agent/inbox/spliced', data: { inserted: [message] } })
+          inserted.push(requestId)
+        },
+      })
+    },
+  })
+  await service
+  let send
+  const fiber = host.plugin({
+    name: 'sender',
+    inject: ['sessionController'],
+    apply(ctx) {
+      send = requestId => deliver(ctx, { sessionId: 'original', requestId, text: 'Status', timeoutMs: EXPLICIT_SEND_TIMEOUT_MS })
+    },
+  })
+  await fiber
+  try {
+    await withSendTestDeadline(Promise.all(['first', 'second'].map(id => assert.rejects(send(id), { code: 'unknown-delivery' }))))
+    assert.deepEqual(attempted, ['first', 'second'])
+    await fiber.dispose()
+  } finally {
+    first.resolve()
+    await new Promise(setImmediate)
+    second.resolve()
+    await new Promise(setImmediate)
+  }
+  assert.deepEqual(inserted, [])
 })
 
 test('explicit delivery deadline fences a task panel admission after a late attach', { timeout: 5_000 }, async t => {
