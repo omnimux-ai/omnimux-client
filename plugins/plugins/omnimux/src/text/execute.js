@@ -24,7 +24,7 @@ import {
   pickSubscriptionModel,
 } from '../agents/llm-route-sync.js'
 import { buildModelCatalog } from '../catalog/list.js'
-import { findDescriptor, PI_AI_NAMESPACE, readPiAiProviderProfile } from '../settings/pi-ai-store.js'
+import { readPiAiProviderProfile } from '../settings/pi-ai-store.js'
 import { getGatewayTextRows, getRuntimeContractIndex } from '../catalog/runtime-index.js'
 
 /** 识别已知思考通道引导词/纯思考断言的前缀特征 */
