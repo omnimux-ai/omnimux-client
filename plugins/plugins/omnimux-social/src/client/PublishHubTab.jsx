@@ -32,6 +32,7 @@ import {
   resolveBatchCapabilities,
   validateAccountDraft,
 } from './publish-draft-state.js'
+import { PaginationBar } from './PaginationBar.jsx'
 import { isRecordDeleteLocked, PublishRecordDrawer, PublishRecordList } from './PublishRecordList.jsx'
 import { extractFirstFrameFromVideoUrl } from './video-frame-capture.js'
 import { VideoFrameCaptureModal } from './VideoFrameCaptureModal.jsx'
@@ -83,6 +84,8 @@ export function PublishHubTab({
   const [search, setSearch] = useState('')
   const [platformFilter, setPlatformFilter] = useState('all')
   const [statusFilter, setStatusFilter] = useState('all')
+  const [recordPage, setRecordPage] = useState(1)
+  const [recordPageSize, setRecordPageSize] = useState(20)
 
   const [selectedAccountIds, setSelectedAccountIds] = useState([])
   const [activeEditorTarget, setActiveEditorTarget] = useState('batch')
@@ -784,10 +787,22 @@ export function PublishHubTab({
 
   const hasActiveFilters = Boolean(search.trim() || platformFilter !== 'all' || statusFilter !== 'all')
 
+  useEffect(() => {
+    setRecordPage(1)
+  }, [search, platformFilter, statusFilter])
+
+  const totalRecordPages = Math.max(1, Math.ceil(filteredRecords.length / Math.max(1, recordPageSize)))
+  const safeRecordPage = Math.max(1, Math.min(totalRecordPages, recordPage))
+  const pagedRecords = useMemo(() => {
+    const start = (safeRecordPage - 1) * recordPageSize
+    return filteredRecords.slice(start, start + recordPageSize)
+  }, [filteredRecords, safeRecordPage, recordPageSize])
+
   const clearRecordFilters = () => {
     setSearch('')
     setPlatformFilter('all')
     setStatusFilter('all')
+    setRecordPage(1)
   }
 
   const isBatchDeleting = busyKey === 'batch-delete-records' || inflightKeys.has('batch-delete-records')
@@ -1570,33 +1585,47 @@ export function PublishHubTab({
               />
             )
           ) : (
-            <PublishRecordList
-              records={filteredRecords}
-              inflightKeys={inflightKeys}
-              busyKey={busyKey}
-              busyRecordIds={busyRecordIds}
-              busyTaskIds={busyTaskIds}
-              batchMode={batchMode}
-              batchBusy={isBatchDeleting}
-              selectedIds={batchSelectedIds}
-              onToggleSelect={handleToggleRecordSelect}
-              t={t}
-              onInspect={(rec) => setSelectedRecordId(rec.id)}
-              onEditRecord={(rec) => requestGuardedAction({ type: 'edit', record: rec })}
-              onReuseRecord={(rec) => requestGuardedAction({ type: 'reuse', record: rec })}
-              onPreflight={(recId, body, opKey) => runOp(opKey, () => api.preflightPublish(recId, body), { recordId: recId, taskId: body?.taskId })}
-              onInject={(recId, body, opKey) => runOp(opKey, () => api.injectPublish(recId, body), { recordId: recId, taskId: body?.taskId })}
-              onConfirmPublish={(recordId, task) => setConfirmPublishTarget({ recordId, task })}
-              onPublishNow={(rec, task) => setConfirmNowTarget({ mode: 'record', recordId: rec.id, record: rec, task })}
-              onCancelTask={(recId, task) => runOp(`cancel:${recId}:${task.id}`, () => api.cancelPublishTask(recId, { taskId: task.id }))}
-              onOpenWindow={(accountId, opKey, recId, taskId) => runOp(opKey, () => api.launchAccountBrowser(accountId), { recordId: recId, taskId })}
-              onRetry={(recId, body, opKey) => runOp(opKey, () => api.retryPublishTask(recId, body), { recordId: recId, taskId: body?.taskId })}
-              onVerifyUncertain={(recordId, task) => {
-                setVerifyReason('')
-                setVerifyTarget({ recordId, task })
-              }}
-              onDelete={(recId) => setDeleteTargetId(recId)}
-            />
+            <>
+              <PublishRecordList
+                records={pagedRecords}
+                inflightKeys={inflightKeys}
+                busyKey={busyKey}
+                busyRecordIds={busyRecordIds}
+                busyTaskIds={busyTaskIds}
+                batchMode={batchMode}
+                batchBusy={isBatchDeleting}
+                selectedIds={batchSelectedIds}
+                onToggleSelect={handleToggleRecordSelect}
+                t={t}
+                onInspect={(rec) => setSelectedRecordId(rec.id)}
+                onEditRecord={(rec) => requestGuardedAction({ type: 'edit', record: rec })}
+                onReuseRecord={(rec) => requestGuardedAction({ type: 'reuse', record: rec })}
+                onPreflight={(recId, body, opKey) => runOp(opKey, () => api.preflightPublish(recId, body), { recordId: recId, taskId: body?.taskId })}
+                onInject={(recId, body, opKey) => runOp(opKey, () => api.injectPublish(recId, body), { recordId: recId, taskId: body?.taskId })}
+                onConfirmPublish={(recordId, task) => setConfirmPublishTarget({ recordId, task })}
+                onPublishNow={(rec, task) => setConfirmNowTarget({ mode: 'record', recordId: rec.id, record: rec, task })}
+                onCancelTask={(recId, task) => runOp(`cancel:${recId}:${task.id}`, () => api.cancelPublishTask(recId, { taskId: task.id }))}
+                onOpenWindow={(accountId, opKey, recId, taskId) => runOp(opKey, () => api.launchAccountBrowser(accountId), { recordId: recId, taskId })}
+                onRetry={(recId, body, opKey) => runOp(opKey, () => api.retryPublishTask(recId, body), { recordId: recId, taskId: body?.taskId })}
+                onVerifyUncertain={(recordId, task) => {
+                  setVerifyReason('')
+                  setVerifyTarget({ recordId, task })
+                }}
+                onDelete={(recId) => setDeleteTargetId(recId)}
+              />
+              <PaginationBar
+                total={filteredRecords.length}
+                page={safeRecordPage}
+                pageSize={recordPageSize}
+                onPageChange={setRecordPage}
+                onPageSizeChange={(nextSize) => {
+                  setRecordPageSize(nextSize)
+                  setRecordPage(1)
+                }}
+                t={t}
+                dataScope="publish-records"
+              />
+            </>
           )}
         </>
       )}

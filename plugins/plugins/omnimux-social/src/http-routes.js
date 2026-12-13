@@ -288,7 +288,7 @@ export function createHttpHandler(dispatcher, logger) {
         return {
           status: 200,
           body: await dispatcher.manageAccount(
-            { action: 'probe_login', accountId: decodeURIComponent(accProbeMatch[1]) },
+            { action: 'probe_login', accountId: decodeURIComponent(accProbeMatch[1]), ...body },
             { caller: 'ui' },
           ),
         }
@@ -557,6 +557,16 @@ export function createHttpHandler(dispatcher, logger) {
       }
       if (method === 'GET' && pathname === '/analytics/works') {
         return { status: 200, body: await dispatcher.listAnalyticsWorks(query) }
+      }
+      const workHistoryMatch = /^\/analytics\/works\/([^/]+)\/history$/.exec(pathname)
+      if (method === 'GET' && workHistoryMatch) {
+        return {
+          status: 200,
+          body: await dispatcher.getAnalyticsWorkHistory({ workId: decodeURIComponent(workHistoryMatch[1]) }),
+        }
+      }
+      if (method === 'POST' && pathname === '/analytics/compare') {
+        return { status: 200, body: await dispatcher.compareAnalyticsWorks({ workIds: body.workIds }) }
       }
       if (method === 'GET' && pathname === '/analytics/snapshots') {
         return { status: 200, body: await dispatcher.listAnalyticsSnapshots(query) }

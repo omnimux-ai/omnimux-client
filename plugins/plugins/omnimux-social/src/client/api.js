@@ -139,5 +139,7 @@ export const api = {
   getAnalyticsDashboard: (query) => request(`/analytics/dashboard${buildQuery(query)}`),
   syncAnalytics: (body = {}) => request('/analytics/sync', { method: 'POST', body }),
   listAnalyticsWorks: (query) => request(`/analytics/works${buildQuery(query)}`),
+  getAnalyticsWorkHistory: (workId) => request(`/analytics/works/${encodeURIComponent(String(workId || ''))}/history`),
+  compareAnalyticsWorks: (workIds) => request('/analytics/compare', { method: 'POST', body: { workIds } }),
   listAnalyticsSnapshots: (query) => request(`/analytics/snapshots${buildQuery(query)}`),
 }

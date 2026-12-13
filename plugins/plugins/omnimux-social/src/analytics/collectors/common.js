@@ -21,18 +21,18 @@ export function parseHumanCount(raw) {
   }
   const s = String(raw ?? '').replace(/,/g, '').trim()
   if (!s || /^[-—–]+$/.test(s)) return null
-  const m = s.match(/^([+-]?\d+(?:\.\d+)?)\s*(k|m|b|w|万|亿)?(?![a-z])/i) || s.match(/([+-]?\d+(?:\.\d+)?)\s*(k|m|b|w|万|亿)?(?![a-z])/i)
+  const m = s.match(/^([+-]?\d+(?:\.\d+)?)\s*(k|m|b|w|万|萬|亿|億)?(?![a-z])/i) || s.match(/([+-]?\d+(?:\.\d+)?)\s*(k|m|b|w|万|萬|亿|億)?(?![a-z])/i)
   if (!m) return null
   const base = Number(m[1])
   if (!Number.isFinite(base) || base < 0) return null
   const unit = (m[2] || '').toLowerCase()
   const mult = unit === 'k'
     ? 1_000
-    : unit === 'w' || unit === '万'
+    : unit === 'w' || unit === '万' || unit === '萬'
       ? 10_000
       : unit === 'm'
         ? 1_000_000
-        : unit === '亿'
+        : unit === '亿' || unit === '億'
           ? 100_000_000
           : unit === 'b'
             ? 1_000_000_000
@@ -336,6 +336,33 @@ async function readPageTextSnapshot(cdp, driver, profileId, targetUrl, logger) {
  *    and invokes platform-specific clean-room parsers.
  * 5. Always closes network capture, temp tab (if opened), CDP socket, and cold-started background browser in `finally`.
  */
+function jitterBetween([minVal, maxVal]) {
+  const lo = Number(minVal)
+  const hi = Number(maxVal)
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return 720
+  if (hi <= lo) return Math.round(lo)
+  return Math.round(lo + Math.random() * (hi - lo))
+}
+
+async function readObservableScrollHeight(cdp) {
+  if (!cdp || typeof cdp.evalMain !== 'function') return null
+  const val = await cdp.evalMain('Number(document.body && document.body.scrollHeight || document.documentElement && document.documentElement.scrollHeight || 0)').catch(() => null)
+  return typeof val === 'number' && Number.isFinite(val) && val > 0 ? val : null
+}
+
+async function readCapturedCount(capture) {
+  if (!capture) return null
+  if (typeof capture.count === 'function') {
+    const n = capture.count()
+    return Number.isFinite(n) ? n : null
+  }
+  if (typeof capture.getCaptured === 'function') {
+    const rows = await capture.getCaptured({ settleMs: 0 }).catch(() => null)
+    return Array.isArray(rows) ? rows.length : null
+  }
+  return null
+}
+
 export function createPlatformAnalyticsCollector({
   platform,
   urlPatterns = [],
@@ -358,6 +385,8 @@ export function createPlatformAnalyticsCollector({
       headless = true,
       autoClose = 'pool',
       maxScrolls = scrollSteps,
+      scrollDelayRangeMs = [550, 900],
+      scrollDeltaRange = [620, 860],
       cdpSession = undefined,
       sessionPool = null,
       proxySignature = '',
@@ -457,7 +486,31 @@ export function createPlatformAnalyticsCollector({
 
           const steps = Math.max(0, Math.min(8, Number(maxScrolls ?? scrollSteps)))
           if (steps > 0 && typeof cdp.scrollWindow === 'function') {
-            await cdp.scrollWindow({ steps, deltaY: 720, delayMs: 650 })
+            let prevHeight = await readObservableScrollHeight(cdp)
+            let prevCapCount = await readCapturedCount(capture)
+            let zeroGrowthStreak = 0
+            for (let i = 0; i < steps; i += 1) {
+              const deltaY = jitterBetween(scrollDeltaRange)
+              const delayMs = jitterBetween(scrollDelayRangeMs)
+              await cdp.scrollWindow({ steps: 1, deltaY, delayMs: 0 })
+              if (delayMs > 0) await sleep(delayMs)
+              const nextHeight = await readObservableScrollHeight(cdp)
+              const nextCapCount = await readCapturedCount(capture)
+              const heightObservable = prevHeight !== null && nextHeight !== null
+              const capObservable = prevCapCount !== null && nextCapCount !== null
+              if (heightObservable || capObservable) {
+                const heightGrew = heightObservable && nextHeight > prevHeight
+                const netGrew = capObservable && nextCapCount > prevCapCount
+                if (!heightGrew && !netGrew) {
+                  zeroGrowthStreak += 1
+                  if (zeroGrowthStreak >= 2) break
+                } else {
+                  zeroGrowthStreak = 0
+                }
+              }
+              if (nextHeight !== null) prevHeight = nextHeight
+              if (nextCapCount !== null) prevCapCount = nextCapCount
+            }
           } else if (steps > 0) {
             await sleep(500)
           }

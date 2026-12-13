@@ -462,6 +462,8 @@ export function apply(ctx, config = {}) {
       url: { type: 'string', description: 'Optional initial http(s) URL when action=launch_browser (defaults to the account homepage)' },
       cdp: { type: 'boolean', description: 'Enable CDP debugging when launching browser (default true)' },
       forceReauth: { type: 'boolean', description: 'Clear existing browser cookies before interactive login' },
+      silentProbe: { type: 'boolean', description: 'Run read-only silent probe via sessionPool when profile is not running' },
+      force: { type: 'boolean', description: 'Bypass exponential failure backoff during probe_login' },
       autoClose: { type: 'boolean', description: 'Automatically stop isolated browser environment after login settles (default true)' },
       timeoutSeconds: { type: 'number', description: 'Login wait timeout in seconds (default 300)' },
       autoCreateProfile: { type: 'boolean', description: 'Automatically provision an isolated 1:1 browser environment on account create when runtime is ready (default true)' },
@@ -651,13 +653,22 @@ export function apply(ctx, config = {}) {
 
   ctx.tools.register({
     name: 'social_analytics',
-    description: 'Query local 10-platform analytics dashboard/works/daily snapshots or trigger in-browser authenticated CDP collection (no external APIs; honors RiskController circuit breakers and agent_usable).',
+    description: 'Query local 10-platform analytics dashboard, per-work growth history, 2-5 work comparisons, or daily snapshots, or trigger in-browser authenticated CDP collection (no external APIs; honors RiskController circuit breakers and agent_usable).',
     parameters: objectParams({
       action: {
         type: 'string',
         required: true,
-        enum: ['dashboard', 'sync', 'works', 'snapshots'],
+        enum: ['dashboard', 'sync', 'works', 'work_history', 'compare_works', 'snapshots'],
         description: 'Local browser analytics action',
+      },
+      workId: {
+        type: 'string',
+        description: 'Work record ID (<accountId>::<itemId>) for action=work_history',
+      },
+      workIds: {
+        type: 'array',
+        items: { type: 'string' },
+        description: '2 to 5 work IDs for action=compare_works',
       },
       timeRange: {
         type: 'string',

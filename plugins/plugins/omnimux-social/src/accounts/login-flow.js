@@ -148,7 +148,7 @@ export const PLATFORM_LOGIN_SPECS = Object.freeze({
     hosts: ['kuaishou.com', 'cp.kuaishou.com'],
     loginUrlRe: /passport\.kuaishou\.com|\/login\b/i,
     blockedUrlRe: /\/(?:verify|captcha)\b/i,
-    authCookies: ['kuaishou.server.web_st', 'passToken'],
+    authCookies: ['kuaishou.server.web_st', 'kuaishou.server.webday7_st', 'passToken'],
   },
   'wechat-channels': {
     hosts: ['channels.weixin.qq.com'],

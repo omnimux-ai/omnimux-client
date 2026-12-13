@@ -44,9 +44,9 @@ function parsePageHeaderStats(metadataRows = []) {
       for (const seg of label.split(/[,•|·]+/)) {
         const chunk = seg.trim()
         if (!chunk) continue
-        if (followerCount == null && /(subscriber|订阅|粉丝)/i.test(chunk)) {
+        if (followerCount == null && /(subscriber|订阅|訂閱|粉丝|粉絲)/i.test(chunk)) {
           followerCount = parseYtCount(chunk)
-        } else if (worksCount == null && /(video|videos|个视频|视频)/i.test(chunk)) {
+        } else if (worksCount == null && /(video|videos|个视频|個影片|部影片|视频|影片)/i.test(chunk)) {
           worksCount = parseYtCount(chunk)
         }
       }
@@ -73,7 +73,7 @@ function extractLockupViewCount(lockup) {
     for (const part of Array.isArray(row?.metadataParts) ? row.metadataParts : []) {
       const label = String(part?.accessibilityLabel || '').trim()
       const text = String(readYtText(part?.text) || '').trim()
-      if (/(view|观看|次播放)/i.test(label) || /(view|观看|次播放)/i.test(text)) {
+      if (/(view|观看|觀看|觀看次數|次觀看|次播放)/i.test(label) || /(view|观看|觀看|觀看次數|次觀看|次播放)/i.test(text)) {
         const parsed = parseYtCount(label || text)
         if (parsed != null) return parsed
       }

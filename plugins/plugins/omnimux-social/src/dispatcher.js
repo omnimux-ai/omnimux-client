@@ -501,7 +501,14 @@ export function createSocialDispatcher(deps) {
       case 'probe_login': {
         const acc = await accountsStore.getById(params.accountId || params.id)
         assertAccountAgentUsable(acc, caller)
-        const probe = await probeAccountLogin({ account: acc, driver, logger })
+        const probe = await probeAccountLogin({
+          account: acc,
+          driver,
+          sessionPool,
+          silentProbe: params.silentProbe === true,
+          force: params.force === true,
+          logger,
+        })
         const updated = await accountsStore.update(
           acc.id,
           { loginState: probe.loginState, lastProbedAt: probe.probedAt },
@@ -723,7 +730,7 @@ export function createSocialDispatcher(deps) {
                 const res = await manageAccount(
                   batchAction === 'launch_browser'
                     ? { action: 'launch_browser', accountId, url: params.url, cdp: params.cdp }
-                    : { action: 'probe_login', accountId },
+                    : { action: 'probe_login', accountId, silentProbe: params.silentProbe === true, force: params.force === true },
                   { caller },
                 )
                 results.push({ accountId, handle: acc.handle, status: 'ok', ok: true, ...res })
@@ -1341,7 +1348,7 @@ export function createSocialDispatcher(deps) {
           accountId: acc.id,
           caller,
           probeFn: async () => {
-            const probe = await probeAccountLogin({ account: acc, driver, logger })
+            const probe = await probeAccountLogin({ account: acc, driver, sessionPool, logger })
             await accountsStore.update(
               acc.id,
               { loginState: probe.loginState, lastProbedAt: probe.probedAt },
@@ -1412,6 +1419,22 @@ export function createSocialDispatcher(deps) {
     return { ok: true, works }
   }
 
+  async function getAnalyticsWorkHistory({ workId } = {}) {
+    if (!analyticsService) {
+      throw new SocialError('runtime-unavailable', 'AnalyticsService is not configured')
+    }
+    const data = await analyticsService.getWorkHistory(workId)
+    return { ok: true, ...data }
+  }
+
+  async function compareAnalyticsWorks({ workIds } = {}) {
+    if (!analyticsService) {
+      throw new SocialError('runtime-unavailable', 'AnalyticsService is not configured')
+    }
+    const comparison = await analyticsService.compareWorks(workIds)
+    return { ok: true, ...comparison }
+  }
+
   async function listAnalyticsSnapshots(query = {}) {
     if (!analyticsService) {
       throw new SocialError('runtime-unavailable', 'AnalyticsService is not configured')
@@ -1429,6 +1452,10 @@ export function createSocialDispatcher(deps) {
         return syncAnalytics(params, opts)
       case 'works':
         return listAnalyticsWorks(params)
+      case 'work_history':
+        return getAnalyticsWorkHistory({ workId: params.workId })
+      case 'compare_works':
+        return compareAnalyticsWorks({ workIds: params.workIds })
       case 'snapshots':
         return listAnalyticsSnapshots(params)
       default:
@@ -1493,6 +1520,8 @@ export function createSocialDispatcher(deps) {
     getAnalyticsDashboard,
     syncAnalytics,
     listAnalyticsWorks,
+    getAnalyticsWorkHistory,
+    compareAnalyticsWorks,
     listAnalyticsSnapshots,
     manageAnalytics,
     getDataCollectionCapabilities,

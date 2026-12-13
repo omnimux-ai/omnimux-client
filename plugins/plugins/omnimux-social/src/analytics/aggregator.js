@@ -1,5 +1,6 @@
 import { getPlatformMeta, normalizePlatformId } from 'dsh-ui-kit/social-platforms'
 import { SUPPORTED_PLATFORMS } from '../constants.js'
+import { SocialError } from '../errors.js'
 
 const RANGE_DAYS = Object.freeze({ '7d': 7, '30d': 30, '90d': 90 })
 
@@ -25,6 +26,107 @@ function calcWorkEngagement(work) {
 function calcWorkEr(work) {
   if (!work.viewCount || work.viewCount <= 0) return null
   return calcWorkEngagement(work) / work.viewCount
+}
+
+function metricDelta(latest, baseline) {
+  if (latest == null || baseline == null) return null
+  return Number(latest) - Number(baseline)
+}
+
+export function computeWorkGrowth(work) {
+  const history = Array.isArray(work?.history) ? work.history : []
+  if (history.length < 2) {
+    return {
+      viewsDelta: null,
+      likesDelta: null,
+      commentsDelta: null,
+      sharesDelta: null,
+      collectsDelta: null,
+      viewsRate: null,
+      windowHours: null,
+      pointsCount: history.length,
+    }
+  }
+  const latest = history[history.length - 1]
+  const latestMs = Date.parse(latest.at)
+  const cutoff24hMs = Number.isFinite(latestMs) ? latestMs - 86_400_000 : null
+  let baseline = history[history.length - 2]
+  if (cutoff24hMs != null) {
+    const within24h = history.slice(0, -1).find((pt) => {
+      const ptMs = Date.parse(pt.at)
+      return Number.isFinite(ptMs) && ptMs >= cutoff24hMs
+    })
+    if (within24h) baseline = within24h
+  }
+  const baseMs = Date.parse(baseline.at)
+  const windowHours = Number.isFinite(latestMs) && Number.isFinite(baseMs) && latestMs >= baseMs
+    ? Number(((latestMs - baseMs) / 3_600_000).toFixed(2))
+    : null
+  const viewsDelta = metricDelta(latest.views, baseline.views)
+  const viewsRate = baseline.views != null && baseline.views > 0 && viewsDelta != null
+    ? Number((viewsDelta / baseline.views).toFixed(4))
+    : null
+  return {
+    viewsDelta,
+    likesDelta: metricDelta(latest.likes, baseline.likes),
+    commentsDelta: metricDelta(latest.comments, baseline.comments),
+    sharesDelta: metricDelta(latest.shares, baseline.shares),
+    collectsDelta: metricDelta(latest.collects, baseline.collects),
+    viewsRate,
+    windowHours,
+    pointsCount: history.length,
+  }
+}
+
+export function classifyWorkHealth(work, growth = computeWorkGrowth(work)) {
+  if (work?.viewCount === 0) return 'zero_views'
+  if (
+    growth.pointsCount >= 2 &&
+    growth.viewsDelta != null &&
+    growth.viewsDelta >= 500 &&
+    ((growth.viewsRate != null && growth.viewsRate >= 0.3) || growth.viewsDelta >= 2000)
+  ) {
+    return 'surging'
+  }
+  if (
+    growth.pointsCount >= 2 &&
+    work?.viewCount != null &&
+    work.viewCount > 0 &&
+    growth.viewsDelta === 0 &&
+    growth.windowHours != null &&
+    growth.windowHours >= 24
+  ) {
+    return 'stalled'
+  }
+  if (work?.viewCount != null && work.viewCount > 0) return 'healthy'
+  return null
+}
+
+function summarizeWorkDiagRow(w, acc) {
+  const growth = computeWorkGrowth(w)
+  const health = classifyWorkHealth(w, growth)
+  return {
+    id: w.id,
+    itemId: w.itemId,
+    accountId: w.accountId,
+    handle: acc?.handle || w.accountId,
+    platform: w.platform,
+    platformLabel: getPlatformMeta(w.platform).label || w.platform,
+    title: w.title || w.itemId,
+    mediaType: w.mediaType,
+    url: w.url,
+    publishedAt: w.publishedAt,
+    publishedAtMs: w.publishedAtMs,
+    views: w.viewCount,
+    likes: w.likeCount,
+    comments: w.commentCount,
+    shares: w.shareCount,
+    collects: w.collectCount,
+    er: calcWorkEr(w),
+    growth,
+    health,
+    historyCount: Array.isArray(w.history) ? w.history.length : 0,
+  }
 }
 
 function formatYmd(ms) {
@@ -161,22 +263,22 @@ export function buildAnalyticsDashboard({
     : null
 
   let followerDiff = null
+  let comparedAccountCount = 0
   if (dates.length >= 2) {
-    const sumOnDate = (day) => {
-      let sum = 0
-      let hasAny = false
-      for (const acc of filteredAccounts) {
-        const hit = filteredSnapshots.find((s) => s.accountId === acc.id && s.date === day && s.followerCount != null)
-        if (hit) {
-          sum += Number(hit.followerCount)
-          hasAny = true
-        }
+    const firstDay = dates[0]
+    const lastDay = dates[dates.length - 1]
+    let firstTotal = 0
+    let lastTotal = 0
+    for (const acc of filteredAccounts) {
+      const firstSnap = filteredSnapshots.find((s) => s.accountId === acc.id && s.date === firstDay && s.followerCount != null)
+      const lastSnap = filteredSnapshots.find((s) => s.accountId === acc.id && s.date === lastDay && s.followerCount != null)
+      if (firstSnap && lastSnap) {
+        firstTotal += Number(firstSnap.followerCount)
+        lastTotal += Number(lastSnap.followerCount)
+        comparedAccountCount += 1
       }
-      return hasAny ? sum : null
     }
-    const firstTotal = sumOnDate(dates[0])
-    const lastTotal = sumOnDate(dates[dates.length - 1])
-    if (firstTotal != null && lastTotal != null) {
+    if (comparedAccountCount > 0) {
       followerDiff = lastTotal - firstTotal
     }
   }
@@ -317,29 +419,17 @@ export function buildAnalyticsDashboard({
     })
     .filter(Boolean)
 
-  // Top posts list
-  const topPosts = filteredWorks.slice(0, 100).map((w) => {
-    const acc = accountById.get(w.accountId)
-    return {
-      id: w.id,
-      itemId: w.itemId,
-      accountId: w.accountId,
-      handle: acc?.handle || w.accountId,
-      platform: w.platform,
-      platformLabel: getPlatformMeta(w.platform).label || w.platform,
-      title: w.title || w.itemId,
-      mediaType: w.mediaType,
-      url: w.url,
-      publishedAt: w.publishedAt,
-      publishedAtMs: w.publishedAtMs,
-      views: w.viewCount,
-      likes: w.likeCount,
-      comments: w.commentCount,
-      shares: w.shareCount,
-      collects: w.collectCount,
-      er: calcWorkEr(w),
-    }
+  // Top posts list & health diagnostics (using all filtered works)
+  const diagnostics = { zeroViewsCount: 0, stalledCount: 0, surgingCount: 0, healthyCount: 0 }
+  const enrichedWorks = filteredWorks.map((w) => {
+    const row = summarizeWorkDiagRow(w, accountById.get(w.accountId))
+    if (row.health === 'zero_views') diagnostics.zeroViewsCount += 1
+    else if (row.health === 'stalled') diagnostics.stalledCount += 1
+    else if (row.health === 'surging') diagnostics.surgingCount += 1
+    else if (row.health === 'healthy') diagnostics.healthyCount += 1
+    return row
   })
+  const topPosts = enrichedWorks.slice(0, 500)
 
   // Strategy: cadence vs ER and age decay
   const cadenceBuckets = {
@@ -408,7 +498,7 @@ export function buildAnalyticsDashboard({
       totalViews: { value: totalViews },
       totalLikes: { value: totalLikes },
       totalFollowers: { value: totalFollowers },
-      followerDiff: { value: followerDiff, snapshotDays: dates.length },
+      followerDiff: { value: followerDiff, snapshotDays: dates.length, comparedAccountCount },
       postsCount: { value: filteredWorks.length },
       bestPost,
     },
@@ -441,10 +531,48 @@ export function buildAnalyticsDashboard({
       series: followerSeries,
     },
     platformBreakdown,
+    diagnostics,
     topPosts,
     strategy: {
       cadence,
       decay,
+    },
+  }
+}
+
+export function compareWorks({ works = [], accounts = [], workIds = [] } = {}) {
+  const uniqueIds = [...new Set((Array.isArray(workIds) ? workIds : []).map((id) => String(id || '').trim()).filter(Boolean))]
+  if (uniqueIds.length < 2 || uniqueIds.length > 5) {
+    throw new SocialError('invalid-input', 'Work comparison requires between 2 and 5 distinct workIds')
+  }
+  const workById = new Map((works || []).filter((w) => w?.id).map((w) => [w.id, w]))
+  const accountById = new Map((accounts || []).filter((a) => a?.id).map((a) => [a.id, a]))
+  const rows = uniqueIds.map((id) => {
+    const raw = workById.get(id)
+    if (!raw) throw new SocialError('not-found', `Analytics work "${id}" not found`)
+    return {
+      ...summarizeWorkDiagRow(raw, accountById.get(raw.accountId)),
+      history: Array.isArray(raw.history) ? raw.history : [],
+    }
+  })
+  const pickLeader = (fn) => {
+    let bestId = null
+    let bestVal = -Infinity
+    for (const r of rows) {
+      const val = fn(r)
+      if (val != null && Number.isFinite(Number(val)) && Number(val) > bestVal) {
+        bestVal = Number(val)
+        bestId = r.id
+      }
+    }
+    return bestId
+  }
+  return {
+    works: rows,
+    leaders: {
+      topViewsId: pickLeader((r) => r.views),
+      topErId: pickLeader((r) => r.er),
+      topGrowthId: pickLeader((r) => r.growth?.viewsDelta),
     },
   }
 }
