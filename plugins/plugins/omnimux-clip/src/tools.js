@@ -1,663 +1,65 @@
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { basename } from 'node:path'
-import { ClipDomainError, clipErrorValue, isClipRevision, isClipToken, safeClipLabel } from './errors.js'
-import { readCanvasBinding, resolveWorkflowBinding, sameBinding } from './live/command-broker.js'
+import { ClipDomainError, clipErrorValue, safeClipLabel } from './errors.js'
+import { resolveWorkflowBinding, sameBinding } from './live/command-broker.js'
 import { createHeadlessEditRunner } from './live/headlessEdit.js'
 import { MAX_SNAPSHOT_FRAMES, persistSnapshot } from './live/snapshot.js'
 import { authorizeClipEditOperations } from './media/authorizeToolMedia.js'
-import { generateMediaContactSheet } from './media/contactSheet.js'
 import { ASPECT_SHAPES, validateExportRangeRequest, validateExportReframeOptions } from './media/exportPostProcess.js'
 import { validateLoudnessOptions } from './media/loudness.js'
-import { createMediaIndexStore, indexMediaFile, indexProjectMedia, searchProjectMedia, validateMediaIndexOptions } from './media/mediaIndex.js'
-import { compactNoteProjection, createMediaNotesStore } from './media/mediaNotes.js'
-import { resolveAuthorizedMediaDigest, resolveAuthorizedMediaFile } from './media/resolveToolMedia.js'
+import { createMediaIndexStore } from './media/mediaIndex.js'
+import { createMediaNotesStore } from './media/mediaNotes.js'
 import { reconcileProjectMedia } from './media/reconcile.js'
 import { resolveFfmpegBinAsync } from './motion/ffmpegPipe.js'
-import { assertProjectId, assertSha256 } from './paths.js'
+import { assertProjectId } from './paths.js'
 import { createNativeProject } from './store/nativeProject.js'
-import { AUDIO_TYPES, CAPTION_ANIMATION_STYLES, EASING_TYPES, TEXT_ANIMATION_PRESETS } from '../lib/openreel-templates.js'
 import { listClipTemplates } from './templates/catalog.js'
 import { builtinTemplateIds, createDefaultRecipeStore, runRecipeRead, runRecipeSave } from './recipes/store.js'
 import { runRecipeExportFromProject } from './recipes/extract.js'
 import { BATCH_MAX_PRODUCTS, createRecipeBatchService, runRecipeBatch } from './recipes/batch.js'
 import { createMotionClipService, runMotionClipAction } from './motion/service.js'
-import { analyzeProjectTranscript } from './timeline/analyzeTranscript.js'
-import { IMPROVE_FOCUS_AREAS, PLAN_STYLES, buildRoughCutPlan, buildTimelineImprovements } from './timeline/autoPlanner.js'
-import { projectEditResult, readFields } from './timeline/editProjection.js'
-import { TRACK_TYPES, isRecord, isReferenceId, safeText, sourceProjection } from './timeline/nativeProjectFields.js'
+import { IMPROVE_FOCUS_AREAS, PLAN_STYLES } from './timeline/autoPlanner.js'
 import { diagnoseNativeProject, enrichDiagnosticsWithReconcile, nativeProjectView } from './timeline/nativeProjectView.js'
-import {
-  SHADOW_DRAFT_ACTIONS,
-  isValidDraftId,
-  sanitizeDraftSummary,
-  validateDraftOption,
-} from './timeline/shadowDraft.js'
+import { isValidDraftId, validateDraftOption } from './timeline/shadowDraft.js'
 import { JSON_TOOL_OUTPUT as jsonOut, objectParams } from '../lib/host-kit.js'
+import {
+  DIMENSIONS,
+  arrayOf,
+  bindingArgs,
+  boolean,
+  choices,
+  clipMediaSelectorFields,
+  draftArgs,
+  editUnion,
+  integer,
+  mediaShotEntry,
+  mediaSourceFields,
+  positive,
+  projectIdArg,
+  required,
+  revisionArgs,
+  seconds,
+  string,
+  targetArgs,
+  toHarnessParameters,
+  validateValue,
+  viewArgs,
+} from './tools-schema.js'
+import {
+  exportResult,
+  sessionOf,
+  targetFor,
+  validateEdit,
+  validateRead,
+  validateView,
+} from './tools-receipts.js'
+import {
+  LOOK_MEDIA_OUTPUT,
+  createMediaAnalyzeHandlers,
+} from './tools-media-analyze.js'
 
 export { objectParams }
-
-const DIMENSIONS = { landscape: [1920, 1080, '16:9'], portrait: [1080, 1920, '9:16'], square: [1080, 1080, '1:1'] }
-
-const string = (maxLength = 160) => ({ type: 'string', minLength: 1, maxLength })
-const boolean = { type: 'boolean' }
-const seconds = { type: 'number', minimum: 0 }
-const positive = { type: 'number', exclusiveMinimum: 0 }
-const integer = { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER }
-const oneOf = (...choices) => ({ oneOf: choices })
-const arrayOf = (items, maxItems, minItems = 0) => ({ type: 'array', items, maxItems, minItems })
-const required = (schema) => ({ ...schema, required: true })
-const choices = (...values) => ({ type: 'string', enum: values })
-const projectIdArg = { ...string(128), description: 'Clip project ID. Omit to use the only visible editor in this conversation.' }
-const targetArgs = {
-  projectId: projectIdArg,
-  windowInstanceId: { ...string(), description: 'Authenticated window ID from AMBIGUOUS_TARGET when several windows match.' },
-  requestId: { ...string(128), description: 'Reuse this ID with the same arguments to recover the original result after a timeout.' },
-}
-const bindingArgs = {
-  workspaceId: { ...string(131), description: 'Canvas workspace ID. Supply both workspaceId and nodeId for an uninitialized canvas project.' },
-  nodeId: string(256),
-}
-const viewArgs = { view: choices('summary', 'tracks', 'clips', 'full'), trackId: string(256), clipId: string(256),
-  fromSec: seconds, toSec: seconds,
-  draftId: { ...string(128), description: 'Read uncommitted timeline state from an open clip_edit shadow draft.' } }
-const draftArgs = objectParams({
-  action: required(choices(...SHADOW_DRAFT_ACTIONS)),
-  draftId: string(128),
-})
-const revisionArgs = {
-  baseRevision: { ...integer, description: 'Expected revision from clip_get. Defaults to the active editor lease revision.' },
-  baseRevisionEpoch: { ...integer, description: 'Expected revisionEpoch from a live clip_get for this project and window. For a new epoch, pass it explicitly or read the target editor again.' },
-}
-const range = { fromSec: required(seconds), toSec: required(seconds) }
-const clipId = required(string(256))
-const trackId = required(string(256))
-const timing = { startSec: seconds, durationSec: positive, sourceInSec: seconds, sourceOutSec: seconds }
-const point = objectParams({ x: required({ type: 'number' }), y: required({ type: 'number' }) })
-const textStyleFields = {
-  fontSize: positive, fontFamily: string(96), fontWeight: oneOf(string(16), positive),
-  color: string(80), backgroundColor: string(80), strokeColor: string(80), strokeWidth: seconds,
-  textAlign: choices('left', 'center', 'right', 'justify'), position: oneOf(string(64), point), presetId: string(80),
-}
-const captionExtendedStyleFields = {
-  highlightColor: string(80),
-  upcomingColor: string(80),
-  shadowColor: string(80),
-  shadowBlur: { type: 'number', minimum: 0, maximum: 64 },
-  boxPaddingX: { type: 'number', minimum: 0, maximum: 120 },
-  boxPaddingY: { type: 'number', minimum: 0, maximum: 120 },
-  boxRadius: { type: 'number', minimum: 0, maximum: 120 },
-  safeMargin: { type: 'number', minimum: 0, maximum: 0.25 },
-  animationStyle: choices(...CAPTION_ANIMATION_STYLES),
-}
-const captionStyleFields = {
-  fontSize: positive, fontFamily: string(96), color: string(80), backgroundColor: string(80),
-  position: oneOf(string(64), point), presetId: string(80),
-  strokeColor: string(80), strokeWidth: { type: 'number', minimum: 0, maximum: 64 },
-  ...captionExtendedStyleFields,
-}
-const subtitleWordEntry = objectParams({
-  text: required(string(80)),
-  startSec: required(seconds),
-  endSec: required(seconds),
-})
-const subtitleCueEntry = objectParams({
-  id: string(256),
-  text: required(string(4096)),
-  startSec: required(seconds),
-  endSec: required(positive),
-  speaker: string(80),
-  language: string(32),
-  words: arrayOf(subtitleWordEntry, 500),
-})
-const textFields = {
-  ...textStyleFields, textStyle: objectParams(textStyleFields), content: { type: 'string', maxLength: 8192 },
-  startSec: seconds, endSec: seconds, durationSec: positive,
-}
-const mediaSourceFields = {
-  path: string(4096),
-  sourceUrl: string(4096),
-  libraryAssetId: string(256),
-  fileId: string(256),
-  canvasNodeId: string(256),
-  outputIndex: integer,
-  projectAssetId: string(256),
-  workspaceId: string(131),
-  motionClipId: string(128),
-}
-const mediaShotEntry = objectParams({
-  fromSec: required(seconds),
-  toSec: required(seconds),
-  label: required(string(240)),
-  quality: choices('good', 'ok', 'avoid'),
-})
-const clipMediaSelectorFields = {
-  projectId: string(128),
-  mediaId: string(256),
-  ...mediaSourceFields,
-}
-const transformFields = { opacity: { ...seconds, maximum: 1 }, position: point, scale: oneOf(positive, point), rotation: { type: 'number' } }
-const paramEntry = objectParams({
-  id: required(string(80)),
-  value: required(oneOf({ type: 'string', maxLength: 4000 }, { type: 'number' }, boolean, point)),
-})
-const controlEntry = objectParams({
-  id: required(string(80)),
-  value: required(oneOf({ type: 'string', maxLength: 4000 }, { type: 'number' }, boolean)),
-})
-const KEYFRAME_PROPS = ['position.x', 'position.y', 'scale.x', 'scale.y', 'rotation', 'opacity']
-const KEYFRAME_EASINGS = EASING_TYPES.filter((easing) => easing !== 'bezier')
-const SPEED_RAMP_EASINGS = KEYFRAME_EASINGS.filter((easing) => !easing.includes('Back') && !easing.includes('Elastic'))
-const TEXT_ANIM_PRESETS = TEXT_ANIMATION_PRESETS.map((preset) => preset.id)
-const EDIT_FIELDS = {
-  add_track: { trackType: required(choices(...TRACK_TYPES)), name: string(256), trackId: string(256), position: integer },
-  remove_track: { trackId },
-  set_track_state: { trackId, muted: boolean, solo: boolean, locked: boolean, hidden: boolean, visible: boolean, gainDb: { type: 'number', minimum: -60, maximum: 12 }, name: string(256) },
-  import_media: { ...mediaSourceFields, mediaId: string(256), name: string(256),
-    mediaType: choices('video', 'audio', 'image'), trackId: string(256), placeOnTimeline: boolean, append: boolean, ...timing },
-  relink_media: { mediaId: required(string(256)), source: required(objectParams(mediaSourceFields)), allowVersionUpdate: boolean },
-  add_clip: { trackId, mediaId: required(string(256)), clipId: string(256), append: boolean, ...timing },
-  trim_clip: { clipId, ...timing },
-  split_clip: { clipId, atSec: required(seconds) },
-  move_clip: { clipId, trackId: string(256), startSec: required(seconds) },
-  remove_clip: { clipId, ripple: boolean },
-  remove_range: { ...range, trackId: string(256), ripple: boolean },
-  cut_silences: { trackId: string(256), minSilenceSec: seconds, silences: arrayOf(objectParams(range), 250) },
-  set_volume: { clipId, volume: { ...seconds, maximum: 2 }, muted: boolean, fadeInSec: seconds, fadeOutSec: seconds, voiceIsolation: boolean },
-  set_speed: { clipId, speed: required(positive) },
-  set_speed_ramp: {
-    clipId,
-    clear: boolean,
-    pitchCorrection: boolean,
-    keyframes: arrayOf(objectParams({
-      timeSec: required(seconds),
-      speed: required({ type: 'number', minimum: 0.1, maximum: 20 }),
-      easing: choices(...SPEED_RAMP_EASINGS),
-    }), 20, 0),
-  },
-  set_grade: {
-    clipId,
-    reset: boolean,
-    lookId: string(128),
-    presetId: string(128),
-    intensity: { ...seconds, maximum: 100 },
-    strength: { ...seconds, maximum: 1 },
-    exposure: { type: 'number', minimum: -1, maximum: 1 },
-    contrast: { type: 'number', minimum: -1, maximum: 1 },
-    highlights: { type: 'number', minimum: -1, maximum: 1 },
-    shadows: { type: 'number', minimum: -1, maximum: 1 },
-    whites: { type: 'number', minimum: -1, maximum: 1 },
-    blacks: { type: 'number', minimum: -1, maximum: 1 },
-    temperature: { type: 'number', minimum: -100, maximum: 100 },
-    tint: { type: 'number', minimum: -100, maximum: 100 },
-    saturation: { type: 'number', minimum: -1, maximum: 1 },
-    vignette: { type: 'number', minimum: -1, maximum: 1 },
-  },
-  freeze_frame: { clipId, atSec: seconds, timelineSec: seconds, durationSec: { type: 'number', minimum: 0.05, maximum: 60 }, clear: boolean },
-  reverse_clip: { clipId, reversed: boolean },
-  detach_audio: { clipId, targetTrackId: string(256), audioClipId: string(256) },
-  duplicate_clip: { clipId, targetTrackId: string(256), startSec: seconds, newClipId: string(256) },
-  add_solid: { color: string(80), startSec: seconds, durationSec: positive, endSec: positive, opacity: { ...seconds, maximum: 1 }, trackId: string(256), clipId: string(256), name: string(120) },
-  set_sequence: {
-    aspectPreset: choices('16:9', '9:16', '1:1', '4:5', '21:9'),
-    width: { type: 'integer', minimum: 16, maximum: 7680 },
-    height: { type: 'integer', minimum: 16, maximum: 7680 },
-    fps: { type: 'number', minimum: 1, maximum: 120 },
-    backgroundFillMode: choices('color', 'blur'),
-    backgroundColor: string(80),
-  },
-  set_in_out: { inSec: seconds, outSec: positive, clear: boolean },
-  add_text: { clipId: string(256), trackId: string(256), kind: choices('subtitle', 'title'), ...textFields, content: required(textFields.content) },
-  set_text: { clipId, ...textFields },
-  set_subtitle_style: { clipId, ...textFields, ...captionExtendedStyleFields, style: objectParams(captionStyleFields) },
-  add_transition: { clipId, clipBId: string(256), transitionId: string(256), transition: string(80), edge: choices('in', 'out'), durationSec: positive },
-  remove_transition: { transitionId: string(256), clipId: string(256), edge: choices('in', 'out') },
-  set_clip_effect: { clipId, ...transformFields, transform: objectParams(transformFields), filterId: string(100), strength: { ...seconds, maximum: 1 },
-    filterIntensity: { ...seconds, maximum: 100 } },
-  set_transform: {
-    clipId,
-    x: { type: 'number' },
-    y: { type: 'number' },
-    position: point,
-    scale: oneOf(positive, point),
-    scaleX: positive,
-    scaleY: positive,
-    anchor: point,
-    anchorX: { type: 'number', minimum: 0, maximum: 1 },
-    anchorY: { type: 'number', minimum: 0, maximum: 1 },
-    rotation: { type: 'number' },
-    opacity: { ...seconds, maximum: 1 },
-    fitMode: choices('contain', 'cover', 'stretch', 'none'),
-    crop: objectParams({
-      x: required({ type: 'number', minimum: 0, maximum: 1 }),
-      y: required({ type: 'number', minimum: 0, maximum: 1 }),
-      width: required({ type: 'number', exclusiveMinimum: 0, maximum: 1 }),
-      height: required({ type: 'number', exclusiveMinimum: 0, maximum: 1 }),
-    }),
-    clearCrop: boolean,
-    reset: boolean,
-    keyframeMode: choices('merge', 'replace'),
-    keyframes: arrayOf(objectParams({
-      timeSec: required(seconds),
-      x: { type: 'number' },
-      y: { type: 'number' },
-      scale: positive,
-      scaleX: positive,
-      scaleY: positive,
-      rotation: { type: 'number' },
-      opacity: { ...seconds, maximum: 1 },
-      easing: choices(...KEYFRAME_EASINGS),
-    }), 32, 1),
-  },
-  add_graphic_instance: {
-    templateId: string(128), libraryAssetId: string(256), fileId: string(256),
-    instanceId: string(128), name: string(120), trackId: string(256),
-    startSec: required(seconds), durationSec: positive,
-    params: arrayOf(paramEntry, 64),
-  },
-  update_graphic_params: {
-    instanceId: required(string(128)),
-    params: arrayOf(paramEntry, 64),
-    startSec: seconds, durationSec: positive, trackId: string(256),
-  },
-  remove_graphic_instance: { instanceId: required(string(128)), ungroup: boolean },
-  apply_editing_template: {
-    clipId: required(string(256)),
-    templateId: required(string(128)),
-    controls: arrayOf(controlEntry, 32),
-  },
-  set_keyframes: {
-    clipId: required(string(256)),
-    mode: choices('merge', 'replace'),
-    keyframes: required(arrayOf(objectParams({
-      property: required(choices(...KEYFRAME_PROPS)),
-      timeSec: required(seconds),
-      value: required({ type: 'number' }),
-      easing: choices(...KEYFRAME_EASINGS),
-    }), 64, 1)),
-  },
-  set_text_animation: {
-    clipId: required(string(256)),
-    preset: required(choices(...TEXT_ANIM_PRESETS)),
-    inDurationSec: positive,
-    outDurationSec: seconds,
-    unit: choices('character', 'word', 'line'),
-    staggerSec: seconds,
-    outPreset: choices(...TEXT_ANIM_PRESETS),
-  },
-  import_subtitles: {
-    srt: string(512_000),
-    transcriptJson: string(512_000),
-    cues: arrayOf(subtitleCueEntry, 2000, 1),
-    mode: choices('append', 'replace'),
-    captionTrackId: string(256),
-    language: string(32),
-    timeOffsetSec: { type: 'number', minimum: -86400, maximum: 86400 },
-    ...captionStyleFields,
-    style: objectParams(captionStyleFields),
-  },
-  set_caption_style: {
-    clipId: string(256),
-    clipIds: arrayOf(string(256), 500, 1),
-    captionTrackId: string(256),
-    ...captionStyleFields,
-    style: objectParams(captionStyleFields),
-  },
-  cut_transcript_ranges: {
-    mode: choices('ranges', 'pauses', 'fillers'),
-    ranges: arrayOf(objectParams(range), 250, 1),
-    captionTrackId: string(256),
-    minPauseSec: { type: 'number', minimum: 0.05, maximum: 60 },
-    keepPauseSec: seconds,
-    fillerPhrases: arrayOf(string(64), 64, 1),
-    paddingSec: { type: 'number', minimum: 0, maximum: 0.3 },
-    maxCuts: { type: 'integer', minimum: 1, maximum: 250 },
-  },
-  set_marker: {
-    markerId: string(256),
-    timeSec: seconds,
-    durationSec: seconds,
-    label: string(120),
-    color: string(80),
-    comment: string(1000),
-    kind: choices('comment', 'chapter', 'segmentation', 'web'),
-  },
-  remove_marker: {
-    markerId: required(string(256)),
-  },
-  set_audio_ducking: {
-    clipId,
-    audioType: choices(...AUDIO_TYPES, 'none'),
-    enabled: boolean,
-    amountDb: { type: 'number', minimum: 1, maximum: 40 },
-    attackMs: { type: 'number', minimum: 10, maximum: 3000 },
-    releaseMs: { type: 'number', minimum: 10, maximum: 3000 },
-    holdMs: { type: 'number', minimum: 0, maximum: 3000 },
-  },
-  sync_clips_to_beats: {
-    clipIds: required(arrayOf(string(256), 100, 1)),
-    beats: arrayOf(seconds, 1000, 2),
-    audioClipId: string(256),
-    audioStartSec: seconds,
-    syncMode: choices('cut-to-beats', 'smart', 'one-per-beat', 'preserve-duration'),
-    beatsPerClip: { type: 'integer', minimum: 1, maximum: 8 },
-    subdivision: { type: 'integer', minimum: 1, maximum: 4 },
-    offsetSec: { type: 'number', minimum: -10, maximum: 10 },
-    snapToDownbeats: boolean,
-  },
-}
-const editUnion = oneOf(...Object.entries(EDIT_FIELDS).map(([type, fields]) => objectParams({ type: required(choices(type)), ...fields })))
-
-const domainSchemaKeywords = ['minimum', 'maximum', 'exclusiveMinimum', 'minLength', 'maxLength', 'minItems', 'maxItems']
-
-// Project input schemas to the Harness vocabulary. validateValue enforces the domain bounds.
-function toHarnessParameters(schema) {
-  const parameters = { ...schema }
-  for (const keyword of domainSchemaKeywords) delete parameters[keyword]
-  if (schema.properties) {
-    parameters.properties = Object.fromEntries(
-      Object.entries(schema.properties).map(([key, child]) => [key, toHarnessParameters(child)]),
-    )
-  }
-  if (schema.items) parameters.items = toHarnessParameters(schema.items)
-  if (schema.oneOf) parameters.oneOf = schema.oneOf.map(toHarnessParameters)
-  return parameters
-}
-
-function validateValue(value, schema, field) {
-  if (schema.oneOf) {
-    const operationSchemas = schema.oneOf.filter((option) => option.properties?.type?.enum)
-    if (operationSchemas.length) {
-      const match = operationSchemas.find((option) => option.properties.type.enum.includes(value?.type))
-      if (match) return validateValue(value, match, field)
-      throw ClipDomainError.invalidJson(`${field}.type is not a supported edit operation.`)
-    }
-    const matches = schema.oneOf.filter((option) => {
-      try { validateValue(value, option, field); return true } catch { return false }
-    })
-    if (matches.length === 1) return
-  } else if (schema.type === 'object') {
-    if (value && typeof value === 'object' && !Array.isArray(value)) {
-      if (schema.additionalProperties === true && !schema.properties) {
-        return
-      }
-      for (const key of schema.required ?? []) {
-        if (!Object.hasOwn(value, key) || value[key] === undefined) throw ClipDomainError.invalidJson(`${field}.${key} is required.`)
-      }
-      for (const [key, child] of Object.entries(value)) {
-        if (!Object.hasOwn(schema.properties, key)) {
-          if (/^(?:approved|trusted|expressions?|sourcecode|script|code|shader|motioncompositions|motioninstances)$/i.test(key.replace(/[_-]/g, ''))) {
-            throw new ClipDomainError('motion-expression-denied', 'Motion code and approval fields are unavailable in Clip tools.')
-          }
-          throw ClipDomainError.invalidJson(`${field} contains an unsupported field.`)
-        }
-        if (child !== undefined) validateValue(child, schema.properties[key], `${field}.${key}`)
-      }
-      return
-    }
-  } else if (schema.type === 'array') {
-    if (Array.isArray(value) && value.length >= schema.minItems && value.length <= schema.maxItems) {
-      value.forEach((item, index) => validateValue(item, schema.items, `${field}[${index}]`))
-      return
-    }
-  } else if (schema.type === 'string') {
-    if (typeof value === 'string' && value.length >= (schema.minLength ?? 0) && value.length <= (schema.maxLength ?? Infinity)
-      && (!schema.enum || schema.enum.includes(value))) return
-  } else if (schema.type === 'boolean') {
-    if (typeof value === 'boolean') return
-  } else if (Number.isFinite(value) && (schema.type !== 'integer' || Number.isSafeInteger(value))
-    && value >= (schema.minimum ?? -Infinity) && value <= (schema.maximum ?? Infinity) && value > (schema.exclusiveMinimum ?? -Infinity)) return
-  throw ClipDomainError.invalidJson(`${field} has an invalid value.`)
-}
-
-function targetFor({ projectId, windowInstanceId, workspaceId, nodeId }) {
-  if (windowInstanceId !== undefined && !isClipToken(windowInstanceId)) throw ClipDomainError.invalidJson('Invalid windowInstanceId.')
-  if (projectId !== undefined) assertProjectId(projectId)
-  const binding = workspaceId !== undefined || nodeId !== undefined
-    ? readCanvasBinding(projectId, { workspaceId, nodeId, projectId }) : undefined
-  return { projectId, windowInstanceId, binding }
-}
-
-function sessionOf(exec) {
-  return exec?.agent?.session?.id != null ? exec.agent.session : exec?.session
-}
-
-const TRACK_FIELDS = 'id index name type locked syncLock hidden muted solo soloSafe gainDb clipCount'
-const CLIP_FIELDS = 'id name trackId trackIndex trackType kind startSec endSec durationSec mediaId mediaType sourceInSec sourceOutSec speed reversed freezeFrameCount speedKeyframeCount pitchCorrection volume voiceIsolation lookPresetId solidColor audioType text graphicInstanceId keyframeCount textAnimationPreset hasEffects hasColorGrading'
-const STYLE_FIELDS = 'fontFamily fontSize fontWeight color backgroundColor strokeColor strokeWidth textAlign position highlightColor upcomingColor shadowColor shadowBlur boxPaddingX boxPaddingY boxRadius safeMargin'
-
-function readTransformProjection(raw) {
-  if (!isRecord(raw)) return undefined
-  const out = {}
-  if (isRecord(raw.position) && Number.isFinite(raw.position.x) && Number.isFinite(raw.position.y)) {
-    out.position = { x: raw.position.x, y: raw.position.y }
-  }
-  if (isRecord(raw.scale) && Number.isFinite(raw.scale.x) && Number.isFinite(raw.scale.y)) {
-    out.scale = { x: raw.scale.x, y: raw.scale.y }
-  }
-  if (Number.isFinite(raw.rotation)) out.rotation = raw.rotation
-  if (Number.isFinite(raw.opacity)) out.opacity = raw.opacity
-  if (['contain', 'cover', 'stretch', 'none'].includes(raw.fitMode)) out.fitMode = raw.fitMode
-  if (isRecord(raw.crop)
-    && Number.isFinite(raw.crop.x)
-    && Number.isFinite(raw.crop.y)
-    && Number.isFinite(raw.crop.width)
-    && Number.isFinite(raw.crop.height)) {
-    out.crop = { x: raw.crop.x, y: raw.crop.y, width: raw.crop.width, height: raw.crop.height }
-  }
-  return out
-}
-
-function readItems(rows, keys, withStyle = false) {
-  if (!Array.isArray(rows) || !rows.every(isRecord)) {
-    throw new ClipDomainError('INVALID_RECEIPT', 'The native snapshot is missing its requested projection.')
-  }
-  return rows.map((row) => ({
-    ...readFields(row, keys),
-    ...(withStyle && isRecord(row.fade) ? { fade: readFields(row.fade, 'fadeInSec fadeOutSec') } : {}),
-    ...(withStyle && isRecord(row.colorGrading)
-      ? { colorGrading: readFields(row.colorGrading, 'exposure contrast highlights shadows whites blacks temperature tint saturation vignette') }
-      : {}),
-    ...(withStyle && isRecord(row.transform) ? { transform: readTransformProjection(row.transform) } : {}),
-    ...(withStyle && row.style ? { style: readFields(row.style, STYLE_FIELDS) } : {}),
-    ...(withStyle && isRecord(row.liveDucking) && typeof row.liveDucking.enabled === 'boolean'
-      ? { liveDucking: readFields(row.liveDucking, 'enabled amountDb attackMs releaseMs holdMs') }
-      : {}),
-    ...(withStyle && Array.isArray(row.words)
-      ? { words: row.words.slice(0, 200).filter(isRecord).map((word) => readFields(word, 'text startSec endSec')) }
-      : {}),
-  }))
-}
-
-function validateAnalyze(result, command) {
-  const { mode } = command.args
-  if (!isRecord(result) || result.projectId !== command.projectId || result.mode !== mode) {
-    throw new ClipDomainError('INVALID_RECEIPT', 'The editor did not return the requested Clip analysis.')
-  }
-  if (mode === 'transcript') {
-    if (!Number.isFinite(result.subtitleCount) || !Number.isFinite(result.wordCount)
-      || !Number.isFinite(result.sentenceCount) || !Array.isArray(result.sentences)
-      || !Array.isArray(result.pauses) || !Array.isArray(result.fillers)) {
-      throw new ClipDomainError('INVALID_RECEIPT', 'The editor did not return a valid transcript analysis.')
-    }
-    return {
-      ...readFields(result, 'projectId revision revisionEpoch mode durationSec subtitleCount wordCount sentenceCount estimatedWordCount'),
-      speakers: Array.isArray(result.speakers) ? result.speakers.slice(0, 100).map((speaker) => safeText(speaker, 80)).filter(Boolean) : [],
-      sentences: result.sentences.slice(0, 500).filter(isRecord).map((row) => readFields(row, 'index startSec endSec text speaker wordStart wordEnd')),
-      pauses: result.pauses.slice(0, 250).filter(isRecord).map((row) => readFields(row, 'startSec endSec gapSec cutFromSec cutToSec')),
-      fillers: result.fillers.slice(0, 250).filter(isRecord).map((row) => readFields(row, 'startSec endSec text phrase wordStart wordEnd')),
-      ...(Array.isArray(result.matches)
-        ? { matches: result.matches.slice(0, 100).filter(isRecord).map((row) => readFields(row, 'startSec endSec text wordStart wordEnd')) }
-        : {}),
-    }
-  }
-  if (mode === 'beats') {
-    if (!Number.isFinite(result.bpm) || !Number.isFinite(result.beatCount) || !Array.isArray(result.beats)) {
-      throw new ClipDomainError('INVALID_RECEIPT', 'The editor did not return a valid beat analysis.')
-    }
-    return {
-      ...readFields(result, 'projectId mode clipId mediaId bpm confidence audioDurationSec beatCount downbeatCount truncated'),
-      beats: result.beats.slice(0, 500).filter(isRecord).map((row) => readFields(row, 'timeSec sourceTimeSec strength index isDownbeat isSubdivision')),
-      downbeats: Array.isArray(result.downbeats) ? result.downbeats.slice(0, 500).filter(Number.isFinite) : [],
-    }
-  }
-  if (!Number.isFinite(result.highlightCount) || !Array.isArray(result.highlights)) {
-    throw new ClipDomainError('INVALID_RECEIPT', 'The editor did not return a valid highlight analysis.')
-  }
-  return {
-    ...readFields(result, 'projectId mode clipId mediaId audioDurationSec highlightCount'),
-    highlights: result.highlights.slice(0, 20).filter(isRecord).map((row) => readFields(row, 'startSec endSec durationSec score title reason')),
-  }
-}
-
-function validateRead(result, command) {
-  const { revision, revisionEpoch = 0, view } = result
-  if (result.projectId !== command.projectId || view !== command.args.view || !isClipRevision(revision)
-    || revisionEpoch !== (command.revisionEpoch ?? 0) || !Number.isFinite(result.durationSec) || !Number.isFinite(result.playheadSec)) {
-    throw new ClipDomainError('INVALID_RECEIPT', 'The editor did not return the requested native Clip projection.')
-  }
-  if (command.args?.draftId !== undefined) {
-    if (!isRecord(result.draft) || result.draft.draftId !== command.args.draftId
-      || !isClipRevision(result.draft.baseRevision)
-      || !Number.isInteger(result.draft.stagedBatchCount) || result.draft.stagedBatchCount < 0
-      || !Number.isInteger(result.draft.stagedOperationCount) || result.draft.stagedOperationCount < 0
-      || typeof result.draft.isNoop !== 'boolean') {
-      throw new ClipDomainError('INVALID_RECEIPT', 'The editor did not return the requested shadow draft projection.')
-    }
-  }
-  const snapshot = { ...readFields(result, 'title durationSec fps width height aspectRatio backgroundFillMode backgroundColor playheadSec isPlaying trackCount clipCount mediaCount missingMediaCount subtitleCount markerCount graphicInstanceCount'),
-    view, revision, revisionEpoch, mode: command.mode, selectedClips: readItems(result.selectedClips, 'id name trackId startSec endSec').slice(0, 3) }
-  if (isRecord(result.inOut) && Number.isFinite(result.inOut.inSec) && Number.isFinite(result.inOut.outSec) && result.inOut.outSec > result.inOut.inSec) {
-    snapshot.inOut = { inSec: result.inOut.inSec, outSec: result.inOut.outSec }
-  }
-  if (Number.isFinite(result.updatedAt)) snapshot.updatedAt = result.updatedAt
-  if (command.binding) Object.assign(snapshot, { workspaceId: command.binding.workspaceId, nodeId: command.binding.nodeId })
-  if (command.args?.draftId !== undefined && isRecord(result.draft)) {
-    snapshot.draft = {
-      draftId: result.draft.draftId,
-      baseRevision: result.draft.baseRevision,
-      stagedBatchCount: result.draft.stagedBatchCount,
-      stagedOperationCount: result.draft.stagedOperationCount,
-      isNoop: result.draft.isNoop,
-    }
-  }
-  if (view === 'summary') return snapshot
-  if (view === 'tracks') return { ...snapshot, tracks: readItems(result.tracks, TRACK_FIELDS) }
-  const clips = readItems(result.clips, CLIP_FIELDS, true)
-  if (view === 'clips') return { ...snapshot, clips }
-  const tracks = readItems(result.tracks, TRACK_FIELDS).map((track, index) => ({
-    ...track, clips: readItems(result.tracks[index].clips, CLIP_FIELDS, true),
-    transitions: readItems(result.tracks[index].transitions ?? [], 'id clipAId clipBId edge type durationSec'),
-  }))
-  const media = readItems(result.media, 'id mediaId name type missing durationSec width height').map((item, index) => {
-    const source = sourceProjection(result.media[index].omnimuxSource)
-    return source ? { ...item, omnimuxSource: source } : item
-  })
-  const graphicInstances = Array.isArray(result.graphicInstances)
-    ? readItems(result.graphicInstances, 'id name templateId category trackId startSec durationSec').map((row, index) => {
-        const rawValues = result.graphicInstances[index]?.values
-        const values = {}
-        if (isRecord(rawValues)) {
-          for (const [k, v] of Object.entries(rawValues)) {
-            if (!isReferenceId(k)) continue
-            if (typeof v === 'string') values[k] = safeText(v, 4000) ?? ''
-            else if (typeof v === 'boolean' || Number.isFinite(v)) values[k] = v
-            else if (isRecord(v) && Number.isFinite(v.x) && Number.isFinite(v.y)) values[k] = { x: v.x, y: v.y }
-          }
-        }
-        return { ...row, values }
-      })
-    : undefined
-  return {
-    ...snapshot,
-    tracks,
-    clips,
-    media,
-    ...(graphicInstances ? { graphicInstances } : {}),
-    ...(Array.isArray(result.markers) ? { markers: readItems(result.markers, 'id timeSec durationSec label color comment kind') } : {}),
-    subtitles: readItems(result.subtitles, 'id trackId text startSec endSec hidden animationStyle speaker language wordCount', true),
-  }
-}
-
-function validateView(result, command) {
-  const { action, durationSec, playheadSec, isPlaying, selectedClipIds, revision } = result
-  if (result.projectId !== command.projectId || action !== command.args.action || !isClipRevision(revision)
-    || !Number.isFinite(durationSec) || durationSec < 0 || !Number.isFinite(playheadSec) || playheadSec < 0
-    || typeof isPlaying !== 'boolean' || !Array.isArray(selectedClipIds) || !selectedClipIds.every(isReferenceId)) {
-    throw new ClipDomainError('INVALID_RECEIPT', 'The editor did not return the requested native playback state.')
-  }
-  return { action, durationSec, playheadSec, isPlaying, selectedClipIds, revision }
-}
-
-function validateEdit(result, command) {
-  const { operations, validateOnly, draft } = command.args
-  const expectedOps = Array.isArray(operations) ? operations : []
-  const draftAction = draft?.action
-  const expectsNoCommit = validateOnly === true
-    || (Boolean(draftAction) && (draftAction !== 'commit' || result.compactedNoop === true))
-  const validCommitState = expectsNoCommit
-    ? result.revision === command.baseRevision && result.undoStep === false && !result.persisted
-    : result.revision > command.baseRevision && result.undoStep === true
-  if (result.projectId !== command.projectId || !isClipRevision(result.revision)
-    || !Array.isArray(result.results) || result.results.length !== expectedOps.length
-    || !result.results.every((row, index) => isRecord(row) && row.type === expectedOps[index].type)
-    || typeof result.persisted !== 'boolean' || (result.synchronized === true && !result.persisted)
-    || !validCommitState) {
-    throw new ClipDomainError('INVALID_RECEIPT', 'The editor did not report the expected revision and batch result.')
-  }
-  const projected = {
-    ...readFields(result, 'description durationSec revision undoStep persisted synchronized conflict actionId'),
-    validateOnly: validateOnly === true,
-    results: result.results.map(projectEditResult),
-  }
-  if (draftAction) {
-    if (!isRecord(result.draft) || result.draft.action !== draftAction) {
-      throw new ClipDomainError('INVALID_RECEIPT', 'The editor did not report the expected shadow draft receipt.')
-    }
-    const expectedStatus = validateOnly && (draftAction === 'stage' || draftAction === 'commit')
-      ? 'preview'
-      : draftAction === 'stage' || draftAction === 'inspect'
-        ? 'open'
-        : draftAction === 'discard'
-          ? 'discarded'
-          : (result.compactedNoop === true ? 'committed_noop' : 'committed')
-    const draftIdOptional = Boolean(validateOnly && draftAction === 'stage' && !draft.draftId)
-    const validDraftId = draftIdOptional
-      ? (result.draft.draftId === null || isValidDraftId(result.draft.draftId))
-      : isValidDraftId(result.draft.draftId) && (!draft.draftId || result.draft.draftId === draft.draftId)
-    if (
-      result.draft.status !== expectedStatus
-      || !validDraftId
-      || !isClipRevision(result.draft.baseRevision)
-      || !Number.isInteger(result.draft.stagedBatchCount) || result.draft.stagedBatchCount < 0
-      || !Number.isInteger(result.draft.stagedOperationCount) || result.draft.stagedOperationCount < 0
-      || !isRecord(result.draft.netDiff) || typeof result.draft.netDiff.isNoop !== 'boolean'
-    ) {
-      throw new ClipDomainError('INVALID_RECEIPT', 'The editor returned an invalid shadow draft receipt.')
-    }
-    if (draftAction === 'commit') {
-      if (typeof result.compactedNoop !== 'boolean' || typeof result.compactedIntoSingleUndo !== 'boolean'
-        || result.compactedIntoSingleUndo === result.compactedNoop) {
-        throw new ClipDomainError('INVALID_RECEIPT', 'The editor returned inconsistent commit compaction flags.')
-      }
-      projected.compactedNoop = result.compactedNoop
-      projected.compactedIntoSingleUndo = result.compactedIntoSingleUndo
-    }
-    projected.draft = sanitizeDraftSummary(result.draft)
-  }
-  return projected
-}
-
-function exportResult(jobs, id) {
-  const job = jobs.get(id)
-  if (job.status === 'awaiting-upload' || (job.binding && job.status === 'file-saved')) return null
-  if (!job.fileSaved) {
-    throw new ClipDomainError(job.error?.code ?? 'export-upload-failed', job.error?.message ?? 'The Clip export has no verified MP4.',
-      { requestId: job.requestId, exportJobId: job.exportJobId })
-  }
-  const { output: { durationMs, ...output }, ...result } = job
-  return { ...result, output: { ...output, durationSec: durationMs / 1000 } }
-}
 
 export function createClipTools({
   store,
@@ -716,29 +118,6 @@ export function createClipTools({
       snapshotsWithAttachments.set(value, attached)
     }
     return snapshotsWithAttachments.get(value)
-  }
-
-  const sheetAttachments = new WeakMap()
-  function withContactSheetAttachment(value) {
-    if (!sheetAttachments.has(value)) {
-      const attachments = getAttachments?.()
-      if (!attachments?.saveImage || !value?.contactSheet?.path) return value
-      const attached = (async () => {
-        try {
-          const attachment = await attachments.saveImage({
-            data: await readFile(value.contactSheet.path),
-            mediaType: 'image/jpeg',
-            name: basename(value.contactSheet.path),
-          })
-          return attachment ? { ...value, attachment } : value
-        } catch (error) {
-          console.warn('[omnimux-clip] Contact sheet attachment skipped:', error?.message ?? error)
-          return value
-        }
-      })()
-      sheetAttachments.set(value, attached)
-    }
-    return sheetAttachments.get(value)
   }
 
   function live(operation, timeoutMs, args, exec, options = {}) {
@@ -823,6 +202,20 @@ export function createClipTools({
     }
   }
 
+  const mediaAnalyze = createMediaAnalyzeHandlers({
+    store,
+    notesStore,
+    indexStore,
+    getMediaResolver,
+    getWorkflowClip,
+    getAssetLibrary,
+    getMotionService,
+    mediaFfmpeg,
+    getAttachments,
+    loadAuthorizedProject,
+    live,
+  })
+
   function tool(name, description, timeoutMs, fields, run, output = jsonOut) {
     const validationSchema = objectParams(fields)
     return { name, description, timeoutMs, parameters: toHarnessParameters(validationSchema), output, async execute(args, exec) {
@@ -891,66 +284,7 @@ export function createClipTools({
         columns: { type: 'integer', minimum: 1, maximum: 4 },
         tileWidth: { type: 'integer', minimum: 160, maximum: 640 },
         timestamps: boolean,
-      }, async (args, exec) => {
-        if (args.fromSec !== undefined && args.toSec !== undefined && args.toSec <= args.fromSec) {
-          throw ClipDomainError.invalidJson('toSec must be greater than fromSec.')
-        }
-        const session = sessionOf(exec)
-        const sessionId = session?.id
-        const cwd = session?.header?.cwd
-        const resolved = await resolveAuthorizedMediaFile(args, {
-          store,
-          paths: store.paths,
-          sessionId,
-          cwd,
-          getMediaResolver,
-          getWorkflowClip,
-          getAssetLibrary,
-          getMotionService,
-          signal: exec?.signal,
-        })
-        try {
-          const sheet = await generateMediaContactSheet({
-            paths: store.paths,
-            filePath: resolved.filePath,
-            sha256: resolved.sha256,
-            mimeType: resolved.mimeType,
-            displayName: resolved.displayName,
-            fromSec: args.fromSec,
-            toSec: args.toSec,
-            count: args.count,
-            columns: args.columns,
-            tileWidth: args.tileWidth,
-            timestamps: args.timestamps !== false,
-            signal: exec?.signal,
-            bin: mediaFfmpeg?.bin,
-            runChild: mediaFfmpeg?.runChild,
-          })
-          const note = await notesStore.get(resolved.sha256)
-          const visualNote = compactNoteProjection(note)
-          return withContactSheetAttachment({
-            ...sheet,
-            ...(resolved.projectId ? { projectId: resolved.projectId } : {}),
-            ...(resolved.mediaId ? { mediaId: resolved.mediaId } : {}),
-            ...(visualNote ? { visualNote } : {}),
-          })
-        } finally {
-          await resolved.cleanup()
-        }
-      }, {
-        schema: jsonOut.schema,
-        render: (_args, value) => {
-          const sheet = value.contactSheet ?? {}
-          const head = `${value.displayName || 'media'} | ${value.mediaKind} | ${sheet.width ?? 0}x${sheet.height ?? 0} JPEG (${sheet.frameCount ?? 0} frames, ${sheet.columns ?? 1}x${sheet.rows ?? 1})`
-          const framesLine = Array.isArray(value.frames) && value.frames.length
-            ? value.frames.map((frame) => `#${frame.index} ${frame.timeSec}s`).join(', ')
-            : ''
-          const noteLine = value.visualNote?.summary ? `Visual note: ${value.visualNote.summary}` : ''
-          const linkLine = sheet.path ? `[Contact sheet JPEG](<${sheet.path}>)` : ''
-          const summary = [head, framesLine, noteLine, linkLine].filter(Boolean).join('\n')
-          return [{ type: 'text', text: summary }, ...(value.attachment ? [{ type: 'image', attachment: value.attachment }] : [])]
-        },
-      }),
+      }, mediaAnalyze.executeLookMedia, LOOK_MEDIA_OUTPUT),
     tool('clip_note_media', 'Store, retrieve, list, or delete concise Agent visual notes for media keyed strictly by SHA-256 content digest.', 30_000,
       {
         action: choices('set', 'get', 'list', 'delete'),
@@ -963,55 +297,7 @@ export function createClipTools({
         query: string(160),
         tag: string(40),
         limit: { type: 'integer', minimum: 1, maximum: 200 },
-      }, async (args, exec) => {
-        const hasSelector = ['projectId', 'mediaId', 'path', 'sourceUrl', 'libraryAssetId', 'fileId', 'canvasNodeId', 'outputIndex', 'projectAssetId', 'workspaceId', 'motionClipId']
-          .some((key) => args[key] !== undefined)
-        const action = args.action ?? (args.summary !== undefined ? 'set'
-          : (args.query !== undefined || args.tag !== undefined || (args.limit !== undefined && !args.sha256 && !hasSelector)) ? 'list' : 'get')
-        if (action === 'list') {
-          if (args.sha256 !== undefined || hasSelector || args.summary !== undefined || args.tags !== undefined || args.shots !== undefined) {
-            throw ClipDomainError.invalidJson('list action only supports query, tag, and limit.')
-          }
-          return notesStore.list({ query: args.query, tag: args.tag, limit: args.limit })
-        }
-        if (args.query !== undefined || args.tag !== undefined || args.limit !== undefined) {
-          throw ClipDomainError.invalidJson('query, tag, and limit are only supported in list action.')
-        }
-        if (args.sha256 !== undefined && hasSelector) {
-          throw ClipDomainError.invalidJson('Specify either sha256 or a media selector, not both.')
-        }
-        let sha256 = args.sha256 !== undefined ? assertSha256(args.sha256) : undefined
-        let displayName = args.displayName
-        if (!sha256) {
-          const session = sessionOf(exec)
-          const resolved = await resolveAuthorizedMediaDigest(args, {
-            store,
-            sessionId: session?.id,
-            cwd: session?.header?.cwd,
-            getMediaResolver,
-            getWorkflowClip,
-            getAssetLibrary,
-            getMotionService,
-            signal: exec?.signal,
-          })
-          sha256 = resolved.sha256
-          displayName = displayName ?? resolved.displayName
-        }
-        if (action === 'delete') return notesStore.delete(sha256)
-        if (action === 'get') {
-          const note = await notesStore.get(sha256)
-          return note ? { found: true, note } : { found: false, sha256 }
-        }
-        return {
-          saved: true,
-          note: await notesStore.set(sha256, {
-            summary: args.summary,
-            tags: args.tags,
-            shots: args.shots,
-            ...(displayName !== undefined ? { displayName } : {}),
-          }),
-        }
-      }),
+      }, mediaAnalyze.executeNoteMedia),
     tool('clip_motion_clip', 'Render, list, inspect, or delete a versioned L2 sandboxed HTML/GSAP/Three.js code-motion clip saved in clip-vault for import_media or relink_media via motionClipId.', 150_000,
       {
         action: choices('render', 'list', 'get', 'delete'),
@@ -1068,206 +354,7 @@ export function createClipTools({
         targetLufs: { type: 'number', minimum: -36, maximum: -5 },
         maxStaticShotSec: { type: 'number', minimum: 2, maximum: 60 },
         focus: arrayOf(choices(...IMPROVE_FOCUS_AREAS), 6, 1),
-      }, async (args, exec) => {
-        const mediaIndexOnlyKeys = ['path', 'sourceUrl', 'libraryAssetId', 'fileId', 'canvasNodeId', 'outputIndex', 'projectAssetId', 'workspaceId', 'motionClipId', 'sceneThreshold', 'maxSceneCuts', 'force']
-        const singleMediaIndexKeys = ['mediaId', 'path', 'sourceUrl', 'libraryAssetId', 'fileId', 'canvasNodeId', 'outputIndex', 'projectAssetId', 'workspaceId', 'motionClipId']
-        const plannerOnlyKeys = ['style', 'targetDurationSec', 'aspectRatio', 'beats', 'maxClips', 'targetLufs', 'maxStaticShotSec', 'focus']
-
-        if (args.mode === 'media_index') {
-          for (const key of ['captionTrackId', 'minPauseSec', 'keepPauseSec', 'fillerPhrases', 'query', 'clipId', 'minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec', 'windowInstanceId', 'nodeId', ...plannerOnlyKeys]) {
-            if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in media_index analysis mode.`)
-          }
-          validateMediaIndexOptions({
-            sceneThreshold: args.sceneThreshold,
-            maxSceneCuts: args.maxSceneCuts,
-            force: args.force,
-          })
-          const session = sessionOf(exec)
-          const hasSingleSelector = singleMediaIndexKeys.some((key) => args[key] !== undefined)
-          if (!hasSingleSelector && args.projectId !== undefined) {
-            if (args.limit !== undefined && (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > 25)) {
-              throw ClipDomainError.invalidJson('limit must be an integer between 1 and 25 in project media_index mode.')
-            }
-            const loaded = loadAuthorizedProject(args.projectId, exec)
-            const indexed = await indexProjectMedia({
-              project: loaded.project,
-              paths: store.paths,
-              indexStore,
-              sceneThreshold: args.sceneThreshold,
-              maxSceneCuts: args.maxSceneCuts,
-              force: args.force,
-              ...(args.limit !== undefined ? { limit: args.limit } : {}),
-              signal: exec?.signal,
-              bin: mediaFfmpeg?.bin,
-              runChild: mediaFfmpeg?.runChild,
-              resolveMedia: (media) => resolveAuthorizedMediaFile(
-                { projectId: loaded.projectId, mediaId: media.id },
-                {
-                  store,
-                  paths: store.paths,
-                  sessionId: session?.id,
-                  cwd: session?.header?.cwd,
-                  getMediaResolver,
-                  getWorkflowClip,
-                  getAssetLibrary,
-                  getMotionService,
-                  signal: exec?.signal,
-                },
-              ),
-            })
-            return {
-              mode: 'media_index',
-              scope: 'project',
-              ...indexed,
-            }
-          }
-          if (args.limit !== undefined) {
-            throw ClipDomainError.invalidJson('limit is only supported when indexing a whole project in media_index mode.')
-          }
-          const resolved = await resolveAuthorizedMediaFile(args, {
-            store,
-            paths: store.paths,
-            sessionId: session?.id,
-            cwd: session?.header?.cwd,
-            getMediaResolver,
-            getWorkflowClip,
-            getAssetLibrary,
-            getMotionService,
-            signal: exec?.signal,
-          })
-          try {
-            const indexed = await indexMediaFile({
-              paths: store.paths,
-              indexStore,
-              filePath: resolved.filePath,
-              sha256: resolved.sha256,
-              mimeType: resolved.mimeType,
-              displayName: resolved.displayName,
-              sceneThreshold: args.sceneThreshold,
-              maxSceneCuts: args.maxSceneCuts,
-              force: args.force,
-              signal: exec?.signal,
-              bin: mediaFfmpeg?.bin,
-              runChild: mediaFfmpeg?.runChild,
-            })
-            const note = await notesStore.get(resolved.sha256)
-            const visualNote = compactNoteProjection(note)
-            return {
-              mode: 'media_index',
-              ...indexed,
-              ...(resolved.projectId ? { projectId: resolved.projectId } : {}),
-              ...(resolved.mediaId ? { mediaId: resolved.mediaId } : {}),
-              ...(visualNote ? { visualNote } : {}),
-            }
-          } finally {
-            await resolved.cleanup()
-          }
-        }
-        for (const key of mediaIndexOnlyKeys) {
-          if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is only supported in media_index analysis mode.`)
-        }
-        if (args.mode === 'plan') {
-          for (const key of ['captionTrackId', 'minPauseSec', 'keepPauseSec', 'fillerPhrases', 'query', 'clipId', 'mediaId', 'minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'limit', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec', 'windowInstanceId', 'nodeId', 'maxStaticShotSec', 'focus']) {
-            if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in plan analysis mode.`)
-          }
-          if (!args.projectId) throw ClipDomainError.invalidJson('projectId is required in plan analysis mode.')
-          const loaded = loadAuthorizedProject(args.projectId, exec)
-          return buildRoughCutPlan({
-            project: loaded.project,
-            style: args.style,
-            targetDurationSec: args.targetDurationSec,
-            aspectRatio: args.aspectRatio,
-            beats: args.beats,
-            maxClips: args.maxClips,
-            targetLufs: args.targetLufs,
-            notesStore,
-            indexStore,
-          })
-        }
-        if (args.mode === 'improve') {
-          for (const key of ['captionTrackId', 'fillerPhrases', 'query', 'clipId', 'mediaId', 'minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'limit', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec', 'windowInstanceId', 'nodeId', 'style', 'targetDurationSec', 'aspectRatio', 'beats', 'maxClips']) {
-            if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in improve analysis mode.`)
-          }
-          if (!args.projectId) throw ClipDomainError.invalidJson('projectId is required in improve analysis mode.')
-          const loaded = loadAuthorizedProject(args.projectId, exec)
-          return buildTimelineImprovements({
-            project: loaded.project,
-            revision: loaded.revision,
-            targetLufs: args.targetLufs,
-            maxStaticShotSec: args.maxStaticShotSec,
-            minPauseSec: args.minPauseSec,
-            keepPauseSec: args.keepPauseSec,
-            focus: args.focus,
-            notesStore,
-            indexStore,
-          })
-        }
-        for (const key of plannerOnlyKeys) {
-          if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is only supported in plan/improve analysis modes.`)
-        }
-        if (args.mode === 'search') {
-          for (const key of ['captionTrackId', 'minPauseSec', 'keepPauseSec', 'fillerPhrases', 'clipId', 'mediaId', 'minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec', 'windowInstanceId', 'nodeId']) {
-            if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in search analysis mode.`)
-          }
-          if (!args.projectId) throw ClipDomainError.invalidJson('projectId is required in search analysis mode.')
-          if (args.query === undefined || !String(args.query).trim()) {
-            throw ClipDomainError.invalidJson('query is required in search analysis mode.')
-          }
-          if (args.limit !== undefined && (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > 100)) {
-            throw ClipDomainError.invalidJson('limit must be an integer between 1 and 100 in search mode.')
-          }
-          const loaded = loadAuthorizedProject(args.projectId, exec)
-          return {
-            mode: 'search',
-            ...await searchProjectMedia({
-              project: loaded.project,
-              query: args.query,
-              limit: args.limit,
-              notesStore,
-              indexStore,
-            }),
-          }
-        }
-        if (args.mode === 'transcript') {
-          for (const key of ['clipId', 'mediaId', 'minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'limit', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec']) {
-            if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in transcript analysis mode.`)
-          }
-          targetFor(args)
-          const result = await live('clip_analyze', 15_000, args, exec, { savedFallback: true, validateResult: validateAnalyze })
-          if (result !== null) return result
-          const loaded = store.load(assertProjectId(args.projectId))
-          return {
-            projectId: loaded.projectId,
-            revision: loaded.revision,
-            revisionEpoch: 0,
-            mode: 'transcript',
-            durationSec: loaded.project.timeline.duration,
-            ...analyzeProjectTranscript(loaded.project, args),
-          }
-        }
-        for (const key of ['minPauseSec', 'keepPauseSec', 'fillerPhrases', 'query']) {
-          if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is only supported in transcript analysis mode.`)
-        }
-        if (args.mode === 'beats') {
-          for (const key of ['captionTrackId', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec']) {
-            if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in beats analysis mode.`)
-          }
-          if (args.minBpm !== undefined && args.maxBpm !== undefined && args.maxBpm < args.minBpm) {
-            throw ClipDomainError.invalidJson('maxBpm must be at least minBpm.')
-          }
-          if (args.subdivision !== undefined && args.subdivision !== 1 && args.subdivision !== 2 && args.subdivision !== 4) {
-            throw ClipDomainError.invalidJson('subdivision must be 1, 2, or 4.')
-          }
-        } else {
-          for (const key of ['minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'limit']) {
-            if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in highlights analysis mode.`)
-          }
-          if (args.minClipDurationSec !== undefined && args.maxClipDurationSec !== undefined && args.maxClipDurationSec < args.minClipDurationSec) {
-            throw ClipDomainError.invalidJson('maxClipDurationSec must be at least minClipDurationSec.')
-          }
-        }
-        return live('clip_analyze', 55_000, args, exec, { savedFallback: false, validateResult: validateAnalyze })
-      }),
+      }, mediaAnalyze.executeClipAnalyze),
     tool('clip_create', 'Create a saved, empty standalone OpenReel project. Use clip_open to show it when the user asks.', 15_000,
       { name: required(string(80)), resolution: choices('landscape', 'portrait', 'square'), fps: positive }, ({ name, resolution = 'landscape', fps = 30 }) => {
         name = name.trim()
