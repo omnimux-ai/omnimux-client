@@ -437,7 +437,7 @@ function directorKeyframeTargetId(target: DirectorKeyframeDeleteTarget) {
 }
 
 function TrackBar({ duration, color, label, start = 0, clipDuration }: { duration: number; color: string; label: string; start?: number; clipDuration?: number }) {
-    return <div className="director-sequencer-track-content"><span className="director-sequencer-clip" style={{ left: `${(start / duration) * 100}%`, width: `${((clipDuration ?? duration) / duration) * 100}%`, background: 'var(--dsw-alias-bg-layer-2)', borderColor: 'var(--dsw-alias-border)', color }}><span className="truncate">{label}</span></span></div>;
+    return <div className="director-sequencer-track-content"><span className="director-sequencer-clip" style={{ left: `${(start / duration) * 100}%`, width: `${((clipDuration ?? duration) / duration) * 100}%`, background: 'var(--dsw-alias-bg-layer-2)', borderColor: 'var(--dsw-alias-border-l2)', color }}><span className="truncate">{label}</span></span></div>;
 }
 
 function formatTime(time: number) {

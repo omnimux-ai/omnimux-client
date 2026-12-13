@@ -1375,7 +1375,7 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
               padding: '4px 10px',
               borderRadius: 6,
               background: 'var(--dsw-alias-interactive-bg-hover)',
-              color: 'var(--dsw-alias-text-primary)',
+              color: 'var(--dsw-alias-label-primary)',
               border: '1px solid var(--dsw-alias-border-l2)',
               cursor: 'pointer',
               whiteSpace: 'nowrap',
@@ -1931,7 +1931,7 @@ export class ConfigPanelErrorBoundary extends React.Component<
             alignItems: 'center',
             justifyContent: 'space-between',
             fontSize: '12px',
-            color: 'var(--dsw-alias-state-danger)',
+            color: 'var(--dsw-alias-state-error-primary)',
           }}
         >
           <span>配置面板局部加载异常</span>

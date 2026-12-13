@@ -166,7 +166,7 @@ export function promptNewProjectName(t, opts = {}) {
     picked.append(pickedIcon, pickedName, pickedActions)
 
     const errorEl = document.createElement('p')
-    css(errorEl, { margin: '0', fontSize: '12px', color: 'var(--dsw-alias-state-error-primary, var(--dsw-alias-label-error))', display: 'none' })
+    css(errorEl, { margin: '0', fontSize: '12px', color: 'var(--dsw-alias-state-error-primary)', display: 'none' })
     body.append(nameRow, sourceHead, drop, picked, errorEl)
 
     const footer = document.createElement('div')
