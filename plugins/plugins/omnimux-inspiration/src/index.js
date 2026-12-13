@@ -16,7 +16,7 @@ import {
   sendJson,
   sendNoContent,
 } from './http-routes.js'
-import { capabilityOf, parseSocialMeta } from './http-handlers.js'
+import { capabilityOf, parseSocialMeta } from './social-meta-parser.js'
 import { fallbackResolveSocial } from './scraper-fallback.js'
 import { zh } from './client/locales.js'
 import { resolveRivalPaths } from './rival/rival-paths.js'
