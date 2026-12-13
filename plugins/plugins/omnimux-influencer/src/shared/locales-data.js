@@ -360,7 +360,7 @@ export const zh = {
   "Hub signed in": "执行中枢已登录",
   "Huge": "超大眼",
   "Hypercar Showroom Swap": "超跑展厅替换",
-  "I have completed the payment": "我已完成支付",
+  "I have completed the payment": "已完成支付",
   "Ice blue": "冰蓝色",
   "Image": "图片设计",
   "Image file": "图片",
@@ -832,10 +832,6 @@ export const zh = {
   "media.error.videoTooShort": "视频时长 {{durationSec}} 秒低于当前模型下限 {{minSec}} 秒",
   "media.error.videoUnsupported": "当前所选模型不支持参考视频，请移除视频或更换支持视频参考的模型",
   "media.listSeparator": "，",
-  "meta": {
-    "title": "角色工作台",
-    "description": "设计虚拟角色、多视图定妆及生成动作迁移与同款复刻视频。"
-  },
   "nav": "角色工作台",
   "param.adaptive": "自适应",
   "param.autoDuration": "自动时长",
@@ -1700,10 +1696,6 @@ export const en = {
   "media.error.videoTooShort": "Video duration {{durationSec}}s is shorter than model minimum {{minSec}}s.",
   "media.error.videoUnsupported": "Selected model does not support reference videos. Remove the video or switch models.",
   "media.listSeparator": ", ",
-  "meta": {
-    "title": "Character Studio",
-    "description": "Design virtual characters, generate multi-view turnarounds, and render motion videos via OmniMux Hub."
-  },
   "nav": "Character Studio",
   "param.adaptive": "Adaptive",
   "param.autoDuration": "Auto",

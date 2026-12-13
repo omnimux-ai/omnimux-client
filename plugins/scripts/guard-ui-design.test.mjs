@@ -7,7 +7,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { handle } from './guard-ui-design.mjs'
-import { isTargetUIFile, inspectUICode, stripCssVarFallbacks, findUi12Violations } from './guard-ui-rules.mjs'
+import { isTargetUIFile, isExemptUIPath, inspectUICode, stripCssVarFallbacks, findUi12Violations } from './guard-ui-rules.mjs'
 import { formatDenyReason } from './guard-ui-formatter.mjs'
 
 describe('PreToolUse UI Design Guard (guard-ui-design.mjs)', () => {
@@ -524,6 +524,51 @@ export function SafeComponent() {
       const missingKitImport = '<Button><div>orphan</div></Button>'
       assert.equal(findUi12Violations(missingKitImport, { requireDshUiKitImport: true }).length, 0)
       assert.equal(findUi12Violations(missingKitImport, { requireDshUiKitImport: false }).length, 1)
+    })
+  })
+
+  describe('7) 单一引擎合一规则 (UI05/UI07 阻断 & UI08/UI09 静态扫描告警)', () => {
+    it('UI05: 拦截 sidebar-coordinator.js 中使用 backdrop-filter', () => {
+      const payload = JSON.stringify({
+        hook_event_name: 'PreToolUse',
+        tool_name: 'write',
+        tool_input: {
+          file_path: 'plugins/omnimux/src/client/sidebar-coordinator.js',
+          content: 'const css = `.menu { backdrop-filter: blur(8px); }`',
+        },
+      })
+      const out = handle(payload).hookSpecificOutput
+      assert.equal(out.permissionDecision, 'deny')
+      assert.ok(out.permissionReason.includes('UI05'))
+    })
+
+    it('UI07: 拦截 sidebar-entry 中调用 stage.toggle()', () => {
+      const payload = JSON.stringify({
+        hook_event_name: 'PreToolUse',
+        tool_name: 'write',
+        tool_input: {
+          file_path: 'plugins/omnimux-demo/src/client/sidebar-entry.js',
+          content: 'export function onClick(stage) { stage.toggle("demo") }',
+        },
+      })
+      const out = handle(payload).hookSpecificOutput
+      assert.equal(out.permissionDecision, 'deny')
+      assert.ok(out.permissionReason.includes('UI07'))
+    })
+
+    it('UI08 / UI09: 仅在 includeWarnings=true 时作为 warn 报告，默认 Hook 模式不阻断', () => {
+      const stagePath = 'plugins/omnimux-demo/src/client/DemoStage.tsx'
+      const stageCode = 'const css = `.demo-stage-title { font-size: 16px; }`;\nexport function DemoStage() { return <h1>Demo</h1> }'
+
+      assert.deepEqual(inspectUICode(stageCode, stagePath), [])
+
+      const withWarns = inspectUICode(stageCode, stagePath, 0, { includeWarnings: true })
+      assert.deepEqual(
+        withWarns.map((v) => `${v.ruleCode}:${v.severity}`),
+        ['UI08:warn', 'UI09:warn'],
+      )
+      assert.equal(isExemptUIPath('plugins/omnimux-demo/src/client/DemoStage.tsx'), false)
+      assert.equal(isExemptUIPath('plugins/omnimux-demo/src/client/DemoStage.test.tsx'), true)
     })
   })
 })

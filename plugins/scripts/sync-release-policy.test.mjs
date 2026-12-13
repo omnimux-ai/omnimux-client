@@ -248,6 +248,9 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
       mkdirSync(join(targetDir, 'src'), { recursive: true })
       copyFileSync(join(sourceDir, 'scripts/build-client.mjs'), join(targetDir, 'scripts/build-client.mjs'))
       cpSync(join(sourceDir, 'src/client'), join(targetDir, 'src/client'), { recursive: true })
+      if (existsSync(join(sourceDir, 'src/shared'))) {
+        cpSync(join(sourceDir, 'src/shared'), join(targetDir, 'src/shared'), { recursive: true })
+      }
       if (existsSync(join(sourceDir, 'locale'))) {
         cpSync(join(sourceDir, 'locale'), join(targetDir, 'locale'), { recursive: true })
       }

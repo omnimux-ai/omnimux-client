@@ -19,23 +19,13 @@ import {
 } from './domain/media-contract.js'
 import { randomizeSelection } from './domain/randomize.js'
 import { planMotionPrompt, planRecreatePipeline } from './planners.js'
+import { zh as defaultLocaleLabels } from './shared/locales-data.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const packageRoot = join(here, '..')
 
 function loadJsonData(filename) {
   return JSON.parse(readFileSync(join(packageRoot, 'data', filename), 'utf8'))
-}
-
-function loadOptionalLocaleJson(filename, logger = null) {
-  const targetPath = join(packageRoot, 'locale', filename)
-  if (!existsSync(targetPath)) return {}
-  try {
-    return JSON.parse(readFileSync(targetPath, 'utf8'))
-  } catch (err) {
-    logger?.warn?.('omnimux-influencer: failed reading locale file', { filename, error: err?.message })
-    return {}
-  }
 }
 
 function resolveCatalogEntryUrl(rawUrl, siteOrigin) {
@@ -55,7 +45,7 @@ export function createInfluencerService(options = {}) {
   const rawPresets = loadJsonData('presets.json')
   const rawMotionExplore = loadJsonData('motion-explore.json')
   const rawVisualStyles = loadJsonData('motion-visual-styles.json')
-  const localeLabels = loadOptionalLocaleJson('zh.json', logger)
+  const localeLabels = defaultLocaleLabels
 
   const uploads = createUploadManager({
     dirs: configStore.dirs,

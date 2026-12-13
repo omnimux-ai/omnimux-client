@@ -277,9 +277,6 @@ importers:
       '@deepseek-ai/dsh-client-ui-primitives':
         specifier: 0.3.0-alpha.1
         version: 0.3.0-alpha.1(@deepseek-ai/cordis@4.2.0-alpha.4)
-      dsh-ui-kit:
-        specifier: ^0.1.1
-        version: link:../../packages/dsh-ui-kit
     devDependencies:
       esbuild:
         specifier: ^0.25.0

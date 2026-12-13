@@ -1,4 +1,5 @@
     import { React, h } from "./boot.js";
+    import { marketRuntime } from "./runtime-state.js";
 
     const ZH = {
       locale: "zh",
@@ -1243,8 +1244,9 @@
     }
 
     function browserLang() {
-      if (typeof window !== "undefined" && window.__omnimuxLocale) {
-        const act = window.__omnimuxLocale.active || (typeof window.__omnimuxLocale.getLocale === "function" ? window.__omnimuxLocale.getLocale()?.active : undefined);
+      const loc = marketRuntime.locale || (typeof window !== "undefined" ? window.__omnimuxLocale : null);
+      if (loc) {
+        const act = loc.active || (typeof loc.getLocale === "function" ? loc.getLocale()?.active : undefined);
         if (typeof act === "string" && act.toLowerCase().startsWith("en")) return "en";
       }
       const lang = (typeof document !== "undefined" && document.documentElement.lang)

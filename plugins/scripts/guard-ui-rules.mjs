@@ -81,6 +81,18 @@ export function splitStyleProps(body) {
   return out.filter(Boolean)
 }
 
+export function isExemptUIPath(relPath) {
+  const normalized = String(relPath || '').replace(/\\/g, '/')
+  const relLower = normalized.toLowerCase()
+  for (const ex of EXEMPT_PATHS) {
+    if (relLower.includes(ex.toLowerCase())) return true
+  }
+  if (/\.test[-.]|\.spec[-.]/i.test(normalized) || normalized.includes('test-mocks')) {
+    return true
+  }
+  return false
+}
+
 // 判定目标路径是否属于 UI 客户端需要管制的代码范围
 // 范围要求：plugins/<name>/src/client/** 或 packages/client-shared/src/** 下的 .tsx, .jsx, .ts, .js
 // 豁免排除：node_modules, dist, dist-harness, tests, fixtures, .test., .spec., openreel, src/canvas/ 等
@@ -100,14 +112,8 @@ export function isTargetUIFile(filePath, repoRoot = process.cwd()) {
     return false
   }
 
-  // 3. 豁免路径排查
-  const relLower = rel.toLowerCase()
-  for (const ex of EXEMPT_PATHS) {
-    if (relLower.includes(ex.toLowerCase())) return false
-  }
-
-  // 4. 测试与固件正则排除
-  if (/\.test[-.]|\.spec[-.]/i.test(rel) || rel.includes('test-mocks')) {
+  // 3. 豁免与测试路径排查
+  if (isExemptUIPath(rel)) {
     return false
   }
 
@@ -115,18 +121,28 @@ export function isTargetUIFile(filePath, repoRoot = process.cwd()) {
 }
 
 /**
- * 核心规则审查引擎：检查代码文本行，产出违规项列表
+ * 核心规则审查引擎：检查代码文本行，产出违规项列表（PreToolUse Hook 与静态扫描门禁唯一真源）
  * @param {string} codeContent 待检查的代码字符串（write 的 content 或 edit 的 new_string）
  * @param {string} filePath 目标文件路径
  * @param {number} [lineOffset=0] 起始物理行号偏移量
+ * @param {{ includeWarnings?: boolean, includeUi11?: boolean, requireDshUiKitImport?: boolean }} [options]
  * @returns {Array<Object>} violations
  */
-export function inspectUICode(codeContent, filePath = '', lineOffset = 0) {
+export function inspectUICode(codeContent, filePath = '', lineOffset = 0, options = {}) {
   const violations = []
   if (!codeContent || typeof codeContent !== 'string') return violations
 
+  const {
+    includeWarnings = false,
+    includeUi11 = true,
+    requireDshUiKitImport = false,
+  } = options
+
   const lines = codeContent.split('\n')
   const isSvgFile = filePath.endsWith('.svg')
+  const isStageOrPageFile = /Stage\.jsx$|Stage\.tsx$|Page\.jsx$|Page\.tsx$/.test(filePath)
+  const consumesKitHeader = isStageOrPageFile
+    && /import\s+[^;]*\b(?:PageHeader|StageHeader)\b[^;]*from\s+['"]dsh-ui-kit['"]/.test(codeContent)
 
   lines.forEach((lineText, idx) => {
     const lineNum = idx + 1 + lineOffset
@@ -139,10 +155,11 @@ export function inspectUICode(codeContent, filePath = '', lineOffset = 0) {
     // UI01: 原生控件禁止 (<button, <select)
     // ─────────────────────────────────────────────────────────────
     if (/<button\b/.test(lineText)) {
-      if (!lineText.includes('exempt-ui01') && !lineText.includes('/* exempt-ui01 */')) {
+      if (!lineText.includes('exempt-ui01')) {
         violations.push({
           ruleCode: 'UI01',
           ruleName: '严禁裸用原生控件',
+          severity: 'error',
           lineNum,
           lineText,
           message: '使用了原生 <button> 控件，必须使用 dsh-ui-kit (Button/IconButton) 替代',
@@ -152,10 +169,11 @@ export function inspectUICode(codeContent, filePath = '', lineOffset = 0) {
       }
     }
     if (/<select\b/.test(lineText)) {
-      if (!lineText.includes('exempt-ui01') && !lineText.includes('/* exempt-ui01 */')) {
+      if (!lineText.includes('exempt-ui01')) {
         violations.push({
           ruleCode: 'UI01',
           ruleName: '严禁裸用原生控件',
+          severity: 'error',
           lineNum,
           lineText,
           message: '使用了原生 <select> 控件，必须使用 dsh-ui-kit (DropdownSelect) 替代',
@@ -181,6 +199,7 @@ export function inspectUICode(codeContent, filePath = '', lineOffset = 0) {
           violations.push({
             ruleCode: 'UI02',
             ruleName: '禁止内联业务样式',
+            severity: 'error',
             lineNum,
             lineText,
             message: `禁止在 JSX 中使用内联业务样式属性 [${p}]，仅允许 CSS 变量 (--stage-*) 与关页保活 display:none`,
@@ -213,6 +232,7 @@ export function inspectUICode(codeContent, filePath = '', lineOffset = 0) {
           violations.push({
             ruleCode: 'UI03',
             ruleName: '禁止硬编码裸色',
+            severity: 'error',
             lineNum,
             lineText,
             message: `存在未经 CSS 变量封装的裸色硬编码 [${detected.join(', ')}]，必须使用官方 --dsw-alias-* Token`,
@@ -236,11 +256,83 @@ export function inspectUICode(codeContent, filePath = '', lineOffset = 0) {
         violations.push({
           ruleCode: 'UI04',
           ruleName: '严禁使用 Emoji / 字符充当图标',
+          severity: 'error',
           lineNum,
           lineText,
           message: `检测到使用 Emoji 表情或 Unicode 字符 [${detected}] 充当图标/状态，必须统一使用矢量 SVG 图标`,
           fix: "改用 `@deepseek-ai/dsh-client-ui-primitives` 原生图标（如 `IconCloseOutline16`）或 `lucide-react` 矢量 SVG 组件",
           designSection: '[design.md](design.md) §2.5 (严禁使用字符与 Emoji 充当图标) & [docs/contracts/icon-design-standards.md](docs/contracts/icon-design-standards.md)',
+        })
+      }
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // UI05: 侧边栏协调器浮层禁止 backdrop-filter 伪毛玻璃
+    // ─────────────────────────────────────────────────────────────
+    if (filePath.includes('sidebar-coordinator.js') && /backdrop-filter/i.test(lineText)) {
+      violations.push({
+        ruleCode: 'UI05',
+        ruleName: '浮层禁止透明或模糊穿透',
+        severity: 'error',
+        lineNum,
+        lineText,
+        message: '侧边栏协调器浮层严禁使用 backdrop-filter 伪毛玻璃滤镜，避免透出底层内容',
+        fix: '使用不透明 --dsw-alias-bg-elevated Token，移除 backdrop-filter',
+        designSection: '[design.md](design.md) §1.1 & §3 (浮层防透光规范)',
+      })
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // UI07: 侧边栏导航条目禁止非幂等 stage.toggle()
+    // ─────────────────────────────────────────────────────────────
+    if (filePath.includes('sidebar-entry') && /stage\.toggle\s*\(/i.test(lineText)) {
+      violations.push({
+        ruleCode: 'UI07',
+        ruleName: '侧边栏导航必须幂等激活',
+        severity: 'error',
+        lineNum,
+        lineText,
+        message: '侧边栏条目严禁使用 stage.toggle() 非幂等反选，必须使用 stageStore.open() 保证幂等激活',
+        fix: '改用 stageStore.open() 或 createWorkbenchSidebarEntry',
+        designSection: '[design.md](design.md) §2 (侧边栏导航幂等规范)',
+      })
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // UI08: 禁止私建 Stage 页头样式类 (WARN in static scanner)
+    // ─────────────────────────────────────────────────────────────
+    if (includeWarnings) {
+      const stageHeaderClassMatch = lineText.match(
+        /\.[A-Za-z][A-Za-z0-9_-]*-(?:stage|page)-(?:title|header|heading|subtitle)\b/,
+      )
+      if (stageHeaderClassMatch && !lineText.includes('exempt-ui08')) {
+        violations.push({
+          ruleCode: 'UI08',
+          ruleName: '禁止私建 Stage 页头样式类',
+          severity: 'warn',
+          lineNum,
+          lineText,
+          message: `禁止私建 Stage 页头样式类 [${stageHeaderClassMatch[0]}]，必须消费 dsh-ui-kit 的 PageHeader/StageHeader 统一排版`,
+          fix: "移除私有页头样式类，改用 `dsh-ui-kit` 的 `<PageHeader>` 或 `<StageHeader>`",
+          designSection: '[design.md](design.md) §4 (PageHeader 单一真源)',
+        })
+      }
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // UI09: 一级 Stage 页面必须消费 dsh-ui-kit 共享页头 (WARN in static scanner)
+    // ─────────────────────────────────────────────────────────────
+    if (includeWarnings && isStageOrPageFile && !consumesKitHeader) {
+      if (/<h1\b/.test(lineText) && !lineText.includes('exempt-ui09')) {
+        violations.push({
+          ruleCode: 'UI09',
+          ruleName: '一级 Stage 必须消费共享页头',
+          severity: 'warn',
+          lineNum,
+          lineText,
+          message: `一级 Stage 页面禁止直接手写 <h1> 页头，必须从 'dsh-ui-kit' 导入 PageHeader/StageHeader`,
+          fix: "从 'dsh-ui-kit' 导入 `<PageHeader>` 或 `<StageHeader>` 替代裸 `<h1>`",
+          designSection: '[design.md](design.md) §4 (PageHeader 单一真源)',
         })
       }
     }
@@ -257,6 +349,7 @@ export function inspectUICode(codeContent, filePath = '', lineOffset = 0) {
         violations.push({
           ruleCode: 'UI10',
           ruleName: '遵循合规字阶白名单',
+          severity: 'error',
           lineNum,
           lineText,
           message: `非标字号 [${matchedSize}px]，合规字阶白名单为 [${FONT_SIZE_WHITELIST.join(', ')}]px`,
@@ -270,8 +363,10 @@ export function inspectUICode(codeContent, filePath = '', lineOffset = 0) {
     // UI11: 新会话输入框全链路锁定 680px 紧凑黄金宽度 (防擅自改宽)
     // ─────────────────────────────────────────────────────────────
     if (
-      filePath.includes('session-guide/styles.js') ||
-      filePath.includes('session-guide/useComposerDocking.js')
+      includeUi11 && (
+        filePath.includes('session-guide/styles.js')
+        || filePath.includes('session-guide/useComposerDocking.js')
+      )
     ) {
       // 拦截试图将卡片最大宽度写成 780px、952px、none 或 100% 的行为
       const bannedWidthMatch = lineText.match(/max-width\s*:\s*(?:[^;]*(?:780px|952px|none|100%)[^;]*)/i)
@@ -283,17 +378,20 @@ export function inspectUICode(codeContent, filePath = '', lineOffset = 0) {
         violations.push({
           ruleCode: 'UI11',
           ruleName: '新会话输入框 680px 宽度铁律',
+          severity: 'error',
           lineNum,
           lineText,
           message: `检测到试图破坏输入框 680px 紧凑黄金宽度的非法声明 [${detected}]`,
           fix: '新会话顶部未吸底态与滚动吸底态输入框必须严格锁定为 680px（max-width: min(680px, calc(100% - 24px))!important），严禁擅自拉宽至 780px、952px 或 100%',
-          designSection: '~/.dsh/memory/MEMORY.md (新会话欢迎页输入框宽度铁律) & Issue #2830',
+          designSection: '[design.md](design.md) (新会话欢迎页输入框 680px 宽度铁律) & Issue #2830',
         })
       }
     }
   })
 
-  violations.push(...findUi12Violations(codeContent, { lineOffset }))
+  for (const v of findUi12Violations(codeContent, { lineOffset, requireDshUiKitImport })) {
+    violations.push({ severity: 'error', ...v })
+  }
 
   return violations
 }
