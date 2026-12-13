@@ -341,6 +341,10 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
       // Both account cards render initially
       assert.equal(host.querySelectorAll('[data-account-id]').length, 2)
 
+      // Page header aligns with other workspace stages and omits top-right refresh/close buttons
+      assert.equal(host.querySelector(`header button[aria-label="${zh.refresh}"]`), null)
+      assert.equal(host.querySelector(`header button[aria-label="${zh.close}"]`), null)
+
       // Filter dropdown triggers show dimension prefix + canonical "全部" (never 全部平台/全部分组/全部状态)
       const toolbarButtons = [...host.querySelectorAll('[role="toolbar"] button')].map((b) => (b.textContent || '').trim())
       assert.ok(toolbarButtons.some((txt) => txt.includes('全部')))

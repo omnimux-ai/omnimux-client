@@ -273,8 +273,8 @@ describe('SocialStage runtime auto-start, one-click bootstrap progress & Runtime
     const host = document.createElement('div')
     document.body.append(host)
     const root = createRoot(host)
-    const render = async (t) => {
-      await act(async () => { root.render(h(SocialStage, { t, visible: true })) })
+    const render = async (t, visible = true) => {
+      await act(async () => { root.render(h(SocialStage, { t, visible })) })
       await flushUi()
     }
     const readMcp = (summary, locale) => {
@@ -298,8 +298,10 @@ describe('SocialStage runtime auto-start, one-click bootstrap progress & Runtime
       assert.deepEqual(readMcp(summary, en), [`MCP ${en.statusError}`, en.statusError])
 
       mcpState = 'registered'
-      await act(async () => { host.querySelector(`button[aria-label="${en.refresh}"]`).click() })
-      await flushUi()
+      assert.equal(host.querySelector(`header button[aria-label="${en.refresh}"]`), null)
+      assert.equal(host.querySelector(`header button[aria-label="${en.close}"]`), null)
+      await render(tEn, false)
+      await render(tEn, true)
       assert.deepEqual(readMcp(summary, en), ['MCP 0 / 19', '0 / 19'])
     } finally {
       globalThis.fetch = prevFetch

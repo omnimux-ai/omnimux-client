@@ -564,9 +564,11 @@ describe('Account matrix multi-select, batch environment actions & network check
 
       // Proxy reassignment invalidates stale cached network latency pill
       accountsState = accountsState.map((a) => (a.id === 'acc_1' ? { ...a, resolvedProxyId: 'px_new', proxyId: 'px_new' } : a))
-      const refreshBtn = [...host.querySelectorAll('button')].find((b) => b.getAttribute('aria-label')?.includes(zh.refresh) || b.getAttribute('title')?.includes(zh.refresh))
-      assert.ok(refreshBtn, 'header refresh button must exist')
-      await act(async () => { refreshBtn.click() })
+      assert.equal(host.querySelector(`header button[aria-label="${zh.refresh}"]`), null, 'header refresh button must be removed')
+      assert.equal(host.querySelector(`header button[aria-label="${zh.close}"]`), null, 'header close button must be removed')
+      await act(async () => { root.render(h(SocialStage, { t: tZh, visible: false })) })
+      await flushUi()
+      await act(async () => { root.render(h(SocialStage, { t: tZh, visible: true })) })
       await flushUi()
       assert.equal(host.querySelector('[data-account-net="acc_1"]'), null, 'stale net pill cleared after proxy change')
 
