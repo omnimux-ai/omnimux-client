@@ -48,3 +48,10 @@
 ## 证伪方式
 - 在单测中构造 `media_type=other`、`official-voice-preview`、私网重定向与 `text/html` 响应：若 `cloud.search` 误返不可用行或 `stageCloudMedia` 未按预期拒绝，即证伪过滤与安全边界假设。
 - 在真实 Chromium 中打开构建产物并切换本地/云端与桌面/窄屏布局：若存在横向溢出、双层弹窗头、裸色退化或视频卡片缺封面占位，即证伪布局与组件复用假设。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux-social/src/client/publish-media-cover.test.js` :: `renders 添加素材 dropdown menu, keeps primary media input first, and toggles 封面 section by mode`
+  - 原断言：校验菜单项为 `['本地选择', '资产库']`，点击后 `onOpenAssetLibrary` 参数为 `['media', 'video', 'batch']`。
+  - 变更原因：Issue #924 按产品方案将「添加素材」下拉拆分为「本地文件 / 本地资产库 / 云端资产库」3 项入口，并向 `onOpenAssetLibrary` 传入第 4 个 `libraryScope` 参数（`'local'` / `'cloud'`）。
+  - 新期望证据：断言菜单文案为 `['本地文件', '本地资产库', '云端资产库']`，分别验证点击「本地资产库」与「云端资产库」传出 `'local'` / `'cloud'`，且视频自定义封面区「资产库」按钮继续默认传入 `'local'`。
