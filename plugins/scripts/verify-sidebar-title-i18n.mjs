@@ -6,20 +6,21 @@
  *   用内置 zh 词条驱动 locale 服务，断言注册到宿主 Tab 系统的标题文本
  *   为「素材工作台」「图像生成」，并渲染成真实 DOM 截图留证。
  *
- * 证据输出：<worktree>/docs/evidence/sidebar-title-i18n/
+ * 证据输出：默认写入 os.tmpdir() 并在退出后清理；设置 OMNIMUX_EVIDENCE_DIR 时写入指定目录。
  */
 
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(__dirname, '..')
-const EVIDENCE_DIR = join(ROOT, 'docs/evidence/sidebar-title-i18n')
+const CUSTOM_EVIDENCE_DIR = process.env.OMNIMUX_EVIDENCE_DIR ? resolve(process.env.OMNIMUX_EVIDENCE_DIR) : null
 
 function findChromePath() {
   if (process.env.CHROME_PATH && existsSync(process.env.CHROME_PATH)) return process.env.CHROME_PATH
@@ -34,15 +35,65 @@ function findChromePath() {
 async function bundle(entryPath, globalName) {
   const hubRequire = createRequire(join(ROOT, 'plugins/omnimux/package.json'))
   const { build } = hubRequire('esbuild')
+  const primitivesStubPlugin = {
+    name: 'dsh-primitives-and-local-subpaths',
+    setup(pluginBuild) {
+      const iconNames = [
+        'IconCheckOutline16', 'IconCheckOutlineRegular',
+        'IconChevronDownOutline14', 'IconChevronDownOutlineRegular',
+        'IconChevronUpOutline14', 'IconChevronUpOutlineRegular',
+        'IconChevronLeftOutline14', 'IconChevronLeftOutlineRegular',
+        'IconCloseFill14', 'IconCloseFillRegular',
+        'IconCloseOutline16', 'IconCloseOutlineRegular',
+        'IconCopyOutline16', 'IconCopyOutlineRegular',
+        'IconDownloadOutline16', 'IconDownloadOutlineRegular',
+        'IconEditOutline16', 'IconEditOutlineRegular',
+        'IconEllipsisOutline16', 'IconEllipsisOutlineRegular',
+        'IconLoadingOutline16', 'IconLoadingOutlineRegular',
+        'IconPaperclipOutline16', 'IconPaperclipOutlineRegular',
+        'IconPlayOutline16', 'IconPlayOutlineRegular',
+        'IconPlusOutline16', 'IconPlusOutlineRegular',
+        'IconRefreshOutline14', 'IconRefreshOutline16', 'IconRefreshOutlineRegular',
+        'IconRightUpOutline14', 'IconRightUpOutlineRegular',
+        'IconSearchOutline16', 'IconSearchOutlineRegular',
+        'IconSendOutline16', 'IconSendOutlineRegular',
+        'IconStopFill16', 'IconStopFillRegular',
+        'IconTrashOutline16', 'IconTrashOutlineRegular',
+      ]
+      const uiNames = [
+        'Modal', 'Tooltip', 'Menu', 'Toast', 'Switch', 'MarkdownText',
+        'UserMessageBubble', 'DropdownMenu', 'Dropdown', 'Select', 'Button', 'Input', 'Badge',
+      ]
+      const stubModuleSource = [
+        'const noop = () => null;',
+        ...uiNames.map((n) => `export const ${n} = noop;`),
+        ...iconNames.map((n) => `export const ${n} = noop;`),
+        "export const ICON_SYMBOLS = {};",
+        "export const useToast = () => ({ toast() {}, show() {} });",
+        `export default { ${[...uiNames, ...iconNames, 'ICON_SYMBOLS', 'useToast'].join(', ')} };`,
+      ].join('\n')
+      pluginBuild.onResolve({ filter: /^@deepseek-ai\/dsh-client-ui-primitives(?:\/.*)?$/ }, (args) => ({
+        path: args.path,
+        namespace: 'host-primitives-stub',
+      }))
+      pluginBuild.onLoad({ filter: /.*/, namespace: 'host-primitives-stub' }, () => ({
+        contents: stubModuleSource,
+        loader: 'js',
+      }))
+    },
+  }
   const result = await build({
     absWorkingDir: ROOT,
     entryPoints: [entryPath],
     bundle: true,
+    platform: 'browser',
+    jsx: 'automatic',
     format: 'iife',
     globalName,
     write: false,
     outdir: 'dist',
     logLevel: 'silent',
+    plugins: [primitivesStubPlugin],
     loader: { '.woff': 'empty', '.woff2': 'empty', '.ttf': 'empty', '.css': 'empty', '.svg': 'text', '.png': 'empty' },
   })
   assert.ok(result.outputFiles?.length > 0, `bundle 产物为空: ${entryPath}`)
@@ -104,40 +155,44 @@ window.__mountedTitles = () => {
 </body></html>`
 
 async function main() {
-  mkdirSync(EVIDENCE_DIR, { recursive: true })
+  const runTmpDir = mkdtempSync(join(tmpdir(), 'omnimux-sidebar-title-i18n-'))
+  const evidenceDir = CUSTOM_EVIDENCE_DIR || join(runTmpDir, 'evidence')
+  const profileDir = join(runTmpDir, 'profile')
 
-  // 资产词条（纯数据，Node 侧直接 import 供页面驱动用）
-  const { zh: zhAssets } = await import(join(ROOT, 'plugins/omnimux-assets/src/client/locales.js'))
-  const viewerLocalesSrc = (await import('node:fs')).readFileSync(join(ROOT, 'plugins/omnimux-viewer/src/client/locales.ts'), 'utf8')
-  const zhViewerTitle = /'mediaViewer\.tabTitle':\s*'([^']+)'/.exec(viewerLocalesSrc)?.[1]
-
-  const assetsJs = await bundle(join(ROOT, 'plugins/omnimux-assets/src/client/index.js'), '__qa_assets')
-  const viewerJs = await bundle(join(ROOT, 'plugins/omnimux-viewer/src/client/index.ts'), '__qa_viewer')
-
-  const html = PAGE_HTML(assetsJs, viewerJs)
-  const server = http.createServer((req, res) => {
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-    res.end(html)
-  })
-  await new Promise((r) => server.listen(0, '127.0.0.1', r))
-  const port = server.address().port
-
-  const profileDir = join(ROOT, 'tmp', `sidebar-title-qa-${process.pid}`)
-  const chrome = spawn(findChromePath(), [
-    '--headless=new', '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
-    '--disable-gpu', '--window-size=1280,800', `--user-data-dir=${profileDir}`, 'about:blank',
-  ])
-  const cdpPort = await new Promise((resolveP, reject) => {
-    const to = setTimeout(() => reject(new Error('Chrome 启动超时')), 8000)
-    chrome.stderr.on('data', (c) => {
-      const m = String(c).match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)
-      if (m) { clearTimeout(to); resolveP(Number(m[1])) }
-    })
-    chrome.on('error', reject)
-  })
-
+  let server
+  let chrome
   let ws
   try {
+    mkdirSync(evidenceDir, { recursive: true })
+
+    // 资产词条（纯数据，Node 侧直接 import 供页面驱动用）
+    const { zh: zhAssets } = await import(join(ROOT, 'plugins/omnimux-assets/src/client/locales.js'))
+    const viewerLocalesSrc = readFileSync(join(ROOT, 'plugins/omnimux-viewer/src/client/locales.ts'), 'utf8')
+    const zhViewerTitle = /'mediaViewer\.tabTitle':\s*'([^']+)'/.exec(viewerLocalesSrc)?.[1]
+
+    const assetsJs = await bundle(join(ROOT, 'plugins/omnimux-assets/src/client/index.js'), '__qa_assets')
+    const viewerJs = await bundle(join(ROOT, 'plugins/omnimux-viewer/src/client/index.ts'), '__qa_viewer')
+
+    const html = PAGE_HTML(assetsJs, viewerJs)
+    server = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+      res.end(html)
+    })
+    await new Promise((r) => server.listen(0, '127.0.0.1', r))
+    const port = server.address().port
+    chrome = spawn(findChromePath(), [
+      '--headless=new', '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
+      '--disable-gpu', '--window-size=1280,800', `--user-data-dir=${profileDir}`, 'about:blank',
+    ])
+    const cdpPort = await new Promise((resolveP, reject) => {
+      const to = setTimeout(() => reject(new Error('Chrome 启动超时')), 8000)
+      chrome.stderr.on('data', (c) => {
+        const m = String(c).match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)
+        if (m) { clearTimeout(to); resolveP(Number(m[1])) }
+      })
+      chrome.on('error', reject)
+    })
+
     const targets = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json()
     const page = targets.find((t) => t.type === 'page')
     assert.ok(page?.webSocketDebuggerUrl, '无页面调试目标')
@@ -196,16 +251,29 @@ async function main() {
       titles,
       pass: titles.some((t) => t.title === '素材工作台') && titles.some((t) => t.title === '图像生成'),
     }
-    writeFileSync(join(EVIDENCE_DIR, 'sidebar-title-i18n-report.json'), JSON.stringify(report, null, 2))
-    writeFileSync(join(EVIDENCE_DIR, 'sidebar-title-i18n.png'), png)
+    writeFileSync(join(evidenceDir, 'sidebar-title-i18n-report.json'), JSON.stringify(report, null, 2))
+    writeFileSync(join(evidenceDir, 'sidebar-title-i18n.png'), png)
     console.log('TITLES:', JSON.stringify(titles))
     assert.ok(report.pass, `标题断言失败: ${JSON.stringify(titles)}`)
     console.log('✅ PASS 侧边栏条目名称：素材工作台 + 图像生成')
   } finally {
     try { ws?.close() } catch {}
-    try { chrome.kill('SIGTERM') } catch {}
-    try { server.close() } catch {}
-    try { rmSync(profileDir, { recursive: true, force: true }) } catch {}
+    if (chrome) {
+      await new Promise((resolveExit) => {
+        if (chrome.exitCode !== null || chrome.signalCode !== null) {
+          resolveExit()
+          return
+        }
+        const timer = setTimeout(() => {
+          try { chrome.kill('SIGKILL') } catch {}
+          resolveExit()
+        }, 1000)
+        chrome.once('exit', () => { clearTimeout(timer); resolveExit() })
+        try { chrome.kill('SIGTERM') } catch { clearTimeout(timer); resolveExit() }
+      })
+    }
+    try { server?.close() } catch {}
+    try { rmSync(runTmpDir, { recursive: true, force: true }) } catch {}
   }
 }
 
