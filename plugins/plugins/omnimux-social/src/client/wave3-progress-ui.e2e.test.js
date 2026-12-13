@@ -363,4 +363,100 @@ describe('Wave 3 UI E2E: SSE ActivityCenterPopover, polling fallback, RuntimeEnv
       dom.window.close()
     }
   })
+
+  it('refreshes /publish/records when a coalesced terminal task first appears in a recovery snapshot without looping', async (t) => {
+    const dom = createTestDom()
+    const instances = []
+    class MockEventSource {
+      constructor(url, opts) {
+        this.url = url
+        this.opts = opts
+        this.listeners = new Map()
+        this.closed = false
+        instances.push(this)
+      }
+      addEventListener(type, fn) {
+        const list = this.listeners.get(type) || []
+        list.push(fn)
+        this.listeners.set(type, list)
+      }
+      removeEventListener(type, fn) {
+        const list = this.listeners.get(type) || []
+        this.listeners.set(type, list.filter((item) => item !== fn))
+      }
+      emit(type, data) {
+        const event = data !== undefined ? { data: JSON.stringify(data) } : {}
+        for (const fn of this.listeners.get(type) || []) fn(event)
+      }
+      close() {
+        this.closed = true
+      }
+    }
+    dom.window.EventSource = MockEventSource
+
+    try {
+      let publishRecordsFetchCount = 0
+      dom.window.fetch = async (url) => {
+        const target = String(url)
+        let payload = { ok: true }
+        if (target.includes('/risk/overview')) {
+          payload = { ok: true, activePreset: 'balanced', presets: [], accounts: [], activeBreakers: [], activeLocks: [], auditLog: [], summary: {} }
+        } else if (target.includes('/overview')) {
+          payload = { driver: 'pibrowse', sidecar: { running: false }, platform: { prebuiltSupported: true }, agent: { installed: true }, core: { installed: true } }
+        } else if (target.includes('/accounts')) {
+          payload = { ok: true, accounts: [], groups: [] }
+        } else if (target.includes('/publish/records')) {
+          publishRecordsFetchCount += 1
+          payload = { ok: true, records: [] }
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify(payload) }
+      }
+
+      const scriptEl = dom.window.document.createElement('script')
+      scriptEl.textContent = STAGE_BUNDLE
+      dom.window.document.body.appendChild(scriptEl)
+      const { React, ReactDOMClient, SocialStage, zh: dictZh } = dom.window.__OMX_SOCIAL_W3_TEST
+      const mount = dom.window.document.getElementById('mount')
+      const root = ReactDOMClient.createRoot(mount)
+
+      await React.act(async () => {
+        root.render(React.createElement(SocialStage, { t: (k) => dictZh[k] || k, visible: true }))
+      })
+      await t.waitFor(() => assert.ok(publishRecordsFetchCount >= 1))
+
+      await React.act(async () => {
+        instances[0].emit('snapshot', { tasks: [] })
+      })
+
+      const beforeCoalescedFetches = publishRecordsFetchCount
+      const coalescedSnapshot = {
+        tasks: [
+          {
+            id: 'pub_coalesced',
+            kind: 'publish',
+            label: '@demo - Coalesced Complete',
+            status: 'completed',
+            percent: 100,
+            updatedAt: '2026-12-13T14:25:00.000Z',
+          },
+        ],
+      }
+
+      await React.act(async () => {
+        instances[0].emit('snapshot', coalescedSnapshot)
+      })
+      await t.waitFor(() => assert.ok(publishRecordsFetchCount > beforeCoalescedFetches))
+
+      const afterRecovery = publishRecordsFetchCount
+      await React.act(async () => {
+        instances[0].emit('snapshot', coalescedSnapshot)
+      })
+      await new Promise((resolve) => setTimeout(resolve, 180))
+      assert.equal(publishRecordsFetchCount, afterRecovery)
+
+      React.act(() => { root.unmount() })
+    } finally {
+      dom.window.close()
+    }
+  })
 })

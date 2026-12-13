@@ -53,6 +53,32 @@ describe('Wave 3 Redacted Diagnostics', () => {
     const scrubbedCookieHeader = sanitizeDiagnosticText(sampleQuotedCookieHeader)
     assert.equal(scrubbedCookieHeader.includes('quoted_cookie_tail'), false)
     assert.equal(containsLeakedSecret(scrubbedCookieHeader), false)
+
+    const braceCookie = ['Cookie:', 'sid="a}1";', 'SESSDATA=brace_cookie_tail'].join(' ')
+    const scrubbedBraceCookie = sanitizeDiagnosticText(braceCookie)
+    assert.equal(scrubbedBraceCookie.includes('brace_cookie_tail'), false)
+    assert.equal(containsLeakedSecret(scrubbedBraceCookie), false)
+
+    const jsonCookie = ['Cookie:', 'prefs={"theme":"dark"};', 'SESSDATA=json_cookie_tail'].join(' ')
+    const scrubbedJsonCookie = sanitizeDiagnosticText(jsonCookie)
+    assert.equal(scrubbedJsonCookie.includes('json_cookie_tail'), false)
+    assert.equal(containsLeakedSecret(scrubbedJsonCookie), false)
+
+    const quotedFirstCookie = ['Cookie:', '"a=1";', 'SESSDATA=quoted_first_tail'].join(' ')
+    const scrubbedQuotedFirstCookie = sanitizeDiagnosticText(quotedFirstCookie)
+    assert.equal(scrubbedQuotedFirstCookie.includes('quoted_first_tail'), false)
+    assert.equal(containsLeakedSecret(scrubbedQuotedFirstCookie), false)
+
+    const objCookieSafe = '{ cookie: "sid=1", safe: "keep_me" }'
+    const scrubbedObjCookieSafe = sanitizeDiagnosticText(objCookieSafe)
+    assert.equal(scrubbedObjCookieSafe.includes('sid=1'), false)
+    assert.equal(scrubbedObjCookieSafe.includes('keep_me'), true)
+
+    const multiLineSetCookie = 'Set-Cookie: a="x}y"; Path=/; HttpOnly\nX-Safe: keep_line2'
+    const scrubbedMultiLine = sanitizeDiagnosticText(multiLineSetCookie)
+    assert.equal(scrubbedMultiLine.includes('x}y'), false)
+    assert.equal(scrubbedMultiLine.includes('keep_line2'), true)
+
     const scrubbedQuotedPwd = sanitizeDiagnosticText(sampleQuotedPwdSpaces)
     assert.equal(scrubbedQuotedPwd.includes('hello'), false)
     assert.equal(scrubbedQuotedPwd.includes('secret_spaces_val'), false)

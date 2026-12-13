@@ -134,9 +134,7 @@ export function createProgressHub({
       if (!subscribers.has(sub) || sub.res.writableEnded || sub.res.destroyed) return
       if (sub.needsSnapshot) {
         sub.needsSnapshot = false
-        writeToSubscriber(sub, `event: snapshot\ndata: ${JSON.stringify({ tasks: list() })}\n\n`, {
-          markSnapshotOnBackpressure: true,
-        })
+        writeToSubscriber(sub, `event: snapshot\ndata: ${JSON.stringify({ tasks: list() })}\n\n`)
       }
     }
     sub.res.once('drain', onDrain)
@@ -160,7 +158,6 @@ export function createProgressHub({
       const ok = sub.res.write(chunk)
       if (ok === false) {
         sub.draining = true
-        if (markSnapshotOnBackpressure) sub.needsSnapshot = true
         armDrainListener(sub)
       }
       return true
@@ -298,11 +295,9 @@ export function createProgressHub({
         Connection: 'keep-alive',
         'X-Accel-Buffering': 'no',
       })
-      const wroteRetry = writeToSubscriber(sub, 'retry: 3000\n\n', { markSnapshotOnBackpressure: true })
+      const wroteRetry = writeToSubscriber(sub, 'retry: 3000\n\n')
       if (wroteRetry && !sub.draining) {
-        writeToSubscriber(sub, `event: snapshot\ndata: ${JSON.stringify({ tasks: list() })}\n\n`, {
-          markSnapshotOnBackpressure: true,
-        })
+        writeToSubscriber(sub, `event: snapshot\ndata: ${JSON.stringify({ tasks: list() })}\n\n`)
       } else if (subscribers.has(sub)) {
         sub.needsSnapshot = true
       }

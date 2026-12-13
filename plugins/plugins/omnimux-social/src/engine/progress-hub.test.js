@@ -143,6 +143,53 @@ describe('Wave 3 ProgressHub, SSE stream cap, producer wiring & routes', () => {
     hbHub.dispose()
   })
 
+  it('does not re-emit identical large snapshots across drain events when write() hits socket high-water mark', () => {
+    const bigHub = createProgressHub({ maxTasks: 50, heartbeatMs: 0 })
+    const bigDetail = 'd'.repeat(2400)
+    for (let i = 0; i < 35; i += 1) {
+      bigHub.upsert({ id: `big_${i}`, kind: 'publish', label: `Large ${i}`, status: 'running', percent: 50, detail: bigDetail })
+    }
+
+    const slowRes = createMockSseRes()
+    slowRes.write = (chunk) => {
+      const text = String(chunk)
+      slowRes.chunks.push(text)
+      // Simulate a 64 KB socket buffer highWaterMark while still buffering accepted writes
+      return text.length < 65_536
+    }
+
+    bigHub.subscribe(slowRes, { clientId: 'big_hwm' })
+    assert.equal(slowRes.chunks.filter((c) => c.startsWith('event: snapshot')).length, 1)
+
+    for (let d = 0; d < 4; d += 1) {
+      slowRes.emit('drain')
+    }
+    assert.equal(
+      slowRes.chunks.filter((c) => c.startsWith('event: snapshot')).length,
+      1,
+      'must not resend the already-buffered snapshot on repeated drains without skipped updates',
+    )
+
+    // Enter backpressure with a large task_update, then drop a subsequent update while draining
+    bigHub.upsert({ id: 'hwm_trigger', kind: 'publish', label: 'p'.repeat(66_000), status: 'running', percent: 20 })
+    bigHub.upsert({ id: 'hwm_skipped', kind: 'publish', label: 'Skipped While Draining', status: 'running', percent: 60 })
+
+    slowRes.emit('drain')
+    const afterFirstDrain = slowRes.chunks.filter((c) => c.startsWith('event: snapshot'))
+    assert.equal(afterFirstDrain.length, 2)
+    assert.ok(afterFirstDrain[1].includes('hwm_skipped'))
+
+    for (let d = 0; d < 3; d += 1) {
+      slowRes.emit('drain')
+    }
+    assert.equal(
+      slowRes.chunks.filter((c) => c.startsWith('event: snapshot')).length,
+      2,
+      'must not loop identical recovery snapshot on subsequent drains',
+    )
+    bigHub.dispose()
+  })
+
   it('caps SSE streams per client (<=2), writes snapshots/updates/heartbeats, and cleans up on dispose', async () => {
     const hub = createProgressHub({ maxTasks: 50, maxStreamsPerClient: 2, heartbeatMs: 25 })
     hub.upsert({ id: 'pub_1', kind: 'publish', label: 'Task 1', status: 'running', percent: 30 })

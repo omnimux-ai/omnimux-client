@@ -7,7 +7,8 @@ const SK_TOKEN_RE = /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}/g
 const INLINE_URL_USERINFO_RE = /(\b(?:https?|socks5h?|socks4a?):\/\/)[^/\s@"'`<>]+@/gi
 const SENSITIVE_FIELD_NAME_RE =
   /^(?:cookie|set-cookie|apikey|api_key|token|secret|password|passwd|pass|authorization|proxy_pass|session_id|sessionid|dek|ork|private_key|profile_key|cookie_key|org_key|org_root_key|credentials)$/i
-const COOKIE_HEADER_RE = /\b(cookie|set-cookie)\s*[:=]\s*(?!\[REDACTED\])[^\r\n}]+/gi
+const COOKIE_HEADER_RE =
+  /\b(cookie|set-cookie)[ \t]*[:=](?![ \t]*(?:["']\[REDACTED\]["'](?:[ \t]*[,}\]]|[ \t]*$)|\[REDACTED\](?:[ \t]*[,}\]]|[ \t]*$)))[^\r\n]+/gi
 const AUTH_HEADER_RE =
   /\b(authorization)\s*[:=]\s*["']?(?!\[REDACTED\])(?:(?:bearer|basic|token|digest|hmac)\s+)?[A-Za-z0-9._~+/=-]{6,}["']?/gi
 const QUOTED_SECRET_KV_RE =

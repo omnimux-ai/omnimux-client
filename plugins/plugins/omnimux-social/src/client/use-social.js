@@ -49,6 +49,7 @@ export function useSocialData({ visible, t }) {
   const timerRef = useRef(null)
   const sseReloadTimerRef = useRef(null)
   const progressTasksRef = useRef([])
+  const seenTerminalTasksRef = useRef(new Map())
   const progressClientIdRef = useRef(`ui_${Math.random().toString(36).slice(2, 10)}`)
 
   const replaceProgressTasks = useCallback((nextOrUpdater) => {
@@ -59,6 +60,42 @@ export function useSocialData({ visible, t }) {
     setProgressTasks(nextList)
     return nextList
   }, [])
+
+  const syncProgressTasksAndDetectTerminal = useCallback((nextList) => {
+    const safeNext = Array.isArray(nextList) ? nextList : []
+    const prevList = progressTasksRef.current
+    const prevSeen = seenTerminalTasksRef.current
+    const nextById = new Map()
+    const nextSeen = new Map()
+    let becameTerminal = false
+
+    for (const item of safeNext) {
+      if (!item?.id) continue
+      nextById.set(item.id, item)
+      if (TERMINAL_PROGRESS_STATUSES.has(item.status)) {
+        const sig = `${item.status}|${item.updatedAt || ''}`
+        nextSeen.set(item.id, sig)
+        if (prevSeen.get(item.id) !== sig) {
+          becameTerminal = true
+        }
+      }
+    }
+
+    if (!becameTerminal) {
+      for (const prevItem of prevList) {
+        if (!prevItem?.id || TERMINAL_PROGRESS_STATUSES.has(prevItem.status)) continue
+        const updated = nextById.get(prevItem.id)
+        if (!updated || TERMINAL_PROGRESS_STATUSES.has(updated.status)) {
+          becameTerminal = true
+          break
+        }
+      }
+    }
+
+    seenTerminalTasksRef.current = nextSeen
+    replaceProgressTasks(safeNext)
+    return becameTerminal
+  }, [replaceProgressTasks])
   const inFlightRef = useRef(false)
   const pendingReloadRef = useRef(false)
   const pendingReloadSilentRef = useRef(true)
@@ -270,12 +307,14 @@ export function useSocialData({ visible, t }) {
     try {
       const res = await api.listProgressTasks()
       if (!unmountedRef.current && Array.isArray(res?.tasks)) {
-        replaceProgressTasks(res.tasks)
+        if (syncProgressTasksAndDetectTerminal(res.tasks)) {
+          void reloadAll({ silent: true })
+        }
       }
     } catch (err) {
       console.warn('omnimux-social: progress fallback fetch failed', err instanceof Error ? err.message : String(err))
     }
-  }, [replaceProgressTasks])
+  }, [reloadAll, syncProgressTasksAndDetectTerminal])
 
   useEffect(() => {
     if (!visible) {
@@ -294,7 +333,7 @@ export function useSocialData({ visible, t }) {
       sseReloadTimerRef.current = setTimeout(() => {
         sseReloadTimerRef.current = null
         if (!closed && !unmountedRef.current) {
-          void reloadAll({ silent: true, fromPoll: true })
+          void reloadAll({ silent: true })
         }
       }, 120)
     }
@@ -312,20 +351,7 @@ export function useSocialData({ visible, t }) {
           try {
             const payload = JSON.parse(event.data)
             if (Array.isArray(payload?.tasks)) {
-              const prevList = progressTasksRef.current
-              const incoming = payload.tasks
-              const nextById = new Map(incoming.filter((t) => t && t.id).map((t) => [t.id, t]))
-              let becameTerminal = false
-              for (const item of prevList) {
-                if (!item?.id || TERMINAL_PROGRESS_STATUSES.has(item.status)) continue
-                const updated = nextById.get(item.id)
-                if (!updated || TERMINAL_PROGRESS_STATUSES.has(updated.status)) {
-                  becameTerminal = true
-                  break
-                }
-              }
-              replaceProgressTasks(incoming)
-              if (becameTerminal) {
+              if (syncProgressTasksAndDetectTerminal(payload.tasks)) {
                 scheduleTerminalRefresh()
               }
             }
@@ -340,6 +366,11 @@ export function useSocialData({ visible, t }) {
             const payload = JSON.parse(event.data)
             const nextTask = payload?.task
             if (nextTask && nextTask.id) {
+              if (TERMINAL_PROGRESS_STATUSES.has(nextTask.status)) {
+                seenTerminalTasksRef.current.set(nextTask.id, `${nextTask.status}|${nextTask.updatedAt || ''}`)
+              } else {
+                seenTerminalTasksRef.current.delete(nextTask.id)
+              }
               replaceProgressTasks((prev) => mergeProgressTask(prev, nextTask))
               if (TERMINAL_PROGRESS_STATUSES.has(nextTask.status)) {
                 scheduleTerminalRefresh()
@@ -380,7 +411,7 @@ export function useSocialData({ visible, t }) {
         es.close?.()
       }
     }
-  }, [visible, reloadAll, replaceProgressTasks])
+  }, [visible, reloadAll, replaceProgressTasks, syncProgressTasksAndDetectTerminal])
 
   const hasActiveProgressTasks = progressTasks.some((item) => !TERMINAL_PROGRESS_STATUSES.has(item.status))
   const fallbackPollMs = isPublishActive || hasActiveProgressTasks ? 2500 : 8000
@@ -410,14 +441,14 @@ export function useSocialData({ visible, t }) {
     try {
       const res = await api.clearProgressTasks()
       if (!unmountedRef.current && Array.isArray(res?.tasks)) {
-        replaceProgressTasks(res.tasks)
+        syncProgressTasksAndDetectTerminal(res.tasks)
       }
       return res
     } catch (err) {
       notify(err instanceof Error ? err.message : t('errorOperation'), true)
       return null
     }
-  }, [notify, replaceProgressTasks, t])
+  }, [notify, syncProgressTasksAndDetectTerminal, t])
 
   const triggerAutoSetup = useCallback(async () => {
     setBootstrapping(true)
