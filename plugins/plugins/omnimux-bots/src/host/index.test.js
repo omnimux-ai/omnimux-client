@@ -2419,3 +2419,72 @@ test('concurrent old references use a recovered marker writer while the state wr
     })
   }
 })
+
+async function checkRetryTaskStop(t, viaTool) {
+  const { state, ctx, runtime } = await makeRuntime(t)
+  const bot = await runtime.run(newBot)
+  const task = await runtime.run(newTask(bot.botId))
+  const agent = ctx.agents.get(task.sessionId)
+  const tool = state.rootTools.get('omnimux_bot_task_stop').definition
+  const attempt = () => viaTool
+    ? tool.execute({ task: task.taskId }, { agent: ctx.agents.get(bot.sessionId), callId: 'task-stop' })
+    : stop(runtime, task)
+  const calls = []
+  agent.status = 'running'
+  agent.cancel = () => {
+    calls.push(task.sessionId)
+    if (calls.length === 1) throw new Error('Temporary cancellation failure')
+  }
+  await assert.rejects(attempt(), { code: 'unavailable' })
+  const terminal = persistedTask(state.saved, bot.botId, task.taskId)
+  assert.equal(terminal.status, 'stopped')
+  const retry = await attempt()
+  assert.deepEqual(calls, [task.sessionId, task.sessionId])
+  if (viaTool) assert.match(retry, /^Stopped task/)
+  else assert.deepEqual(retry, { stopped: true, taskId: task.taskId, sessionId: task.sessionId })
+  const duplicate = await attempt()
+  if (viaTool) assert.match(duplicate, /is already stopped/)
+  else assert.equal(duplicate.stopped, false)
+  assert.equal(calls.length, 2)
+  assert.deepEqual(persistedTask(state.saved, bot.botId, task.taskId), terminal)
+}
+
+test('task stop verifies native retry for the original stopped session through HTTP', t => checkRetryTaskStop(t, false))
+test('task stop verifies native retry for the original stopped session through the tool', t => checkRetryTaskStop(t, true))
+
+async function checkTaskCancellation(t, mode) {
+  const { state, ctx, runtime, evict } = await makeRuntime(t)
+  const bot = await runtime.run(newBot)
+  const task = await runtime.run(newTask(bot.botId))
+  const calls = []
+  const cancel = ({ sessionId }) => {
+    calls.push(sessionId)
+    if (mode === 'accepted') return { accepted: true }
+    const missing = Object.assign(new Error('Not attached'), { code: 'session/not-found' })
+    if (mode === 'cold') throw missing
+    if (mode === 'rejected') return Promise.reject(missing)
+    throw new Error('Driver failed to cancel')
+  }
+  if (mode === 'live failure') {
+    const agent = ctx.agents.get(task.sessionId)
+    agent.status = 'running'
+    agent.cancel = () => cancel({ sessionId: task.sessionId })
+  } else {
+    evict()
+    ctx.sessionController.resolveAgent = async () => ({ error: new Error('Unable to attach') })
+    ctx.sessionController.cancel = cancel
+  }
+  if (mode === 'failed' || mode === 'live failure') {
+    await assert.rejects(stop(runtime, task), { code: 'unavailable' })
+  } else {
+    assert.deepEqual(await stop(runtime, task), { stopped: true, taskId: task.taskId, sessionId: task.sessionId })
+  }
+  assert.deepEqual(calls, [task.sessionId])
+  assert.equal(persistedTask(state.saved, bot.botId, task.taskId).status, 'stopped')
+}
+
+test('task stop verifies native cancellation: cold', t => checkTaskCancellation(t, 'cold'))
+test('task stop verifies native cancellation: rejected', t => checkTaskCancellation(t, 'rejected'))
+test('task stop verifies native cancellation: accepted', t => checkTaskCancellation(t, 'accepted'))
+test('task stop verifies native cancellation: failed', t => checkTaskCancellation(t, 'failed'))
+test('task stop verifies native cancellation: live failure', t => checkTaskCancellation(t, 'live failure'))

@@ -653,5 +653,5 @@ export async function wakeSingleQueuedInput(ctx, sessionId, key, expectedId) {
   const send = step ? agent.steer : agent.followup
   if (!item?.id || (expectedId && item.id !== expectedId) || typeof send !== 'function' || !inbox.remove?.(item.id)) return false
   send.call(agent, item)
-  return await ctx.sessions?.flush?.(agent.session) !== false
+  return await ctx.sessions?.flush?.(agent.session) === true
 }
