@@ -1300,6 +1300,7 @@ export function PublishHubTab({
 
       {subTab === 'compose' ? (
         <PublishComposer
+          active={effectiveActive}
           selectedAccounts={selectedAccounts}
           activeEditorTarget={activeEditorTarget}
           onSelectEditorTarget={handleSelectEditorTarget}

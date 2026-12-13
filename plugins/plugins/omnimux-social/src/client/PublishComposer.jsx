@@ -196,6 +196,7 @@ function ImageEmptyGlyph() {
  * - Right: conditional login-health alert banner, batch/account-scoped publish fields, and sticky submission footer.
  */
 export function PublishComposer({
+  active = true,
   selectedAccounts = [],
   activeEditorTarget = 'batch',
   onSelectEditorTarget,
@@ -378,6 +379,12 @@ export function PublishComposer({
     : 'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp'
 
   useEffect(() => {
+    if (active) return
+    setPreviewVideo(null)
+    setMediaMenuOpen(false)
+  }, [active])
+
+  useEffect(() => {
     dragDepthRef.current = 0
     setDragging(false)
   }, [effectiveEditorMode, targetScope])
@@ -386,6 +393,7 @@ export function PublishComposer({
     setPreviewVideo((prev) => {
       if (!prev) return null
       if (effectiveEditorMode !== 'video') return null
+      if (prev.scope !== targetScope) return null
       const stillPresent = displayedMediaList.some((item) => {
         const u = item.previewUrl || (item.sha256 ? api.publishMediaUrl(item.sha256) : '')
         return item.kind === 'video' && u === prev.url
@@ -939,7 +947,7 @@ export function PublishComposer({
                                   className="omnimux-social-media-play-btn"
                                   data-video-preview-trigger="true"
                                   aria-label={t('pubPreviewVideo')}
-                                  onClick={() => setPreviewVideo({ url: thumbUrl, fileName: displayFileName, bytes: item.bytes })}
+                                  onClick={() => setPreviewVideo({ url: thumbUrl, fileName: displayFileName, bytes: item.bytes, scope: targetScope })}
                                 >
                                   <IconPlayOutline16 size={18} />
                                 </Button>
@@ -1403,9 +1411,10 @@ export function PublishComposer({
       </div>
 
       <ModalDialog
-        open={Boolean(previewVideo)}
+        open={Boolean(active && previewVideo)}
         onClose={() => setPreviewVideo(null)}
         title={previewVideo?.fileName || t('pubPreviewVideo')}
+        closeLabel={t('close')}
         size="md"
         footer={(
           <Button variant="outline" size="sm" onClick={() => setPreviewVideo(null)}>

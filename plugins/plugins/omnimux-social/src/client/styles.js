@@ -1329,7 +1329,7 @@ export const STYLES = `
 }
 .omnimux-social-video-preview-player {
   width: 100%;
-  max-height: 62vh;
+  max-height: min(46vh, 360px);
   display: block;
   object-fit: contain;
 }
