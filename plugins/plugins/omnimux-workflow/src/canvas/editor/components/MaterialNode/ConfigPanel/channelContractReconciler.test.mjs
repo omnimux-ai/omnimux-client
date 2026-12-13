@@ -28,6 +28,7 @@ buildSync({
 });
 const {
   buildChannelContract,
+  deriveChannelBaseConstraints,
   reconcileParamsWithContract,
   resolveFallbackRouting,
   ALLOWED_CONSTRAINT_KEYS,
@@ -467,7 +468,9 @@ describe('Channel Contract and Adaptive Reconciler', () => {
       assert.equal(contract.groupId, officialGroup.id);
       assert.equal(contract.channelCategory, 'official');
       assert.equal(contract.endpoint.provider, 'omnimux-gateway');
-      assert.ok(contract.constraints.supportedAspectRatios.length > 0);
+      assert.deepEqual(contract.constraints.supportedAspectRatios, []);
+      assert.equal(contract.constraints.defaultAspectRatio, '');
+      assert.equal(contract.billing.currency, undefined);
     });
 
     it('writes fixed line parameters and removes declared unsupported fields while keeping the draft', () => {
@@ -513,8 +516,15 @@ describe('Channel Contract and Adaptive Reconciler', () => {
       });
       // 数值防御为 0
       assert.equal(contract.constraints.maxReferenceImages, 0);
-      // null 不冲掉缺省值
-      assert.equal(contract.constraints.defaultDuration, 5);
+      // 未声明时长约束时不伪造默认时长 5
+      assert.equal(contract.constraints.defaultDuration, undefined);
+      // null 不冲掉分组显式声明的 duration.fixed
+      const declaredContract = buildChannelContract(
+        'seedance-2-0',
+        { ...officialGroup, constraints: { parameters: { duration: { fixed: 5 } } } },
+        { defaultDuration: null },
+      );
+      assert.equal(declaredContract.constraints.defaultDuration, 5);
     });
 
     it('defends against non-finite or negative defaultDuration and maxPromptLength in baseConstraints', () => {
@@ -523,9 +533,16 @@ describe('Channel Contract and Adaptive Reconciler', () => {
         defaultDuration: -10,
         maxPromptLength: NaN,
       });
-      // 负数与非有限数被过滤，保留安全默认值
-      assert.equal(contract.constraints.defaultDuration, 5);
+      // 负数与非有限数被过滤，未声明时长保持 undefined，Prompt 保留安全默认值
+      assert.equal(contract.constraints.defaultDuration, undefined);
       assert.equal(contract.constraints.maxPromptLength, 2000);
+
+      const declaredContract = buildChannelContract(
+        'seedance-2-0',
+        { ...officialGroup, constraints: { parameters: { duration: { fixed: 5 } } } },
+        { defaultDuration: -10 },
+      );
+      assert.equal(declaredContract.constraints.defaultDuration, 5);
 
       const contractValid = buildChannelContract('seedance-2-0', officialGroup, {
         defaultDuration: 10,
@@ -581,9 +598,20 @@ describe('Channel Contract and Adaptive Reconciler', () => {
         supportedDurations: { not: 'array' },
         supportedResolutions: 12345,
       });
-      assert.ok(Array.isArray(contract.constraints.supportedAspectRatios));
-      assert.ok(Array.isArray(contract.constraints.supportedDurations));
-      assert.ok(Array.isArray(contract.constraints.supportedResolutions));
+      assert.deepEqual(contract.constraints.supportedAspectRatios, []);
+      assert.equal(contract.constraints.supportedDurations, undefined);
+      assert.deepEqual(contract.constraints.supportedResolutions, []);
+
+      const fixedDurationGroup = {
+        id: 'fixed-duration-group',
+        label: '固定时长分组',
+        category: 'official',
+        constraints: { parameters: { duration: { fixed: 5 } } },
+      };
+      const declared = buildChannelContract('seedance-2-0', fixedDurationGroup, {
+        supportedDurations: { not: 'array' },
+      });
+      assert.deepEqual(declared.constraints.supportedDurations, [5]);
     });
 
     it('strictly guards and filters invalid element types in aspectRatio/duration/resolution constraints and falls back on empty', () => {
@@ -604,7 +632,7 @@ describe('Channel Contract and Adaptive Reconciler', () => {
       assert.deepEqual(contract.constraints.supportedDurations, [10]);
       assert.deepEqual(contract.constraints.supportedResolutions, ['720p']);
 
-      // 测试完全无效/全空数组时安全回退到默认值
+      // 测试完全无效/全空数组时保持未约束空值，不编造默认集合
       const emptyGroup = {
         id: 'empty-constraints-group',
         name: '空约束测试组',
@@ -618,9 +646,9 @@ describe('Channel Contract and Adaptive Reconciler', () => {
         },
       };
       const contractFallback = buildChannelContract('seedance-2-0', emptyGroup);
-      assert.deepEqual(contractFallback.constraints.supportedAspectRatios, ['16:9', '9:16', '1:1']);
-      assert.deepEqual(contractFallback.constraints.supportedDurations, [5, 10]);
-      assert.deepEqual(contractFallback.constraints.supportedResolutions, ['720p', '1080p']);
+      assert.deepEqual(contractFallback.constraints.supportedAspectRatios, []);
+      assert.equal(contractFallback.constraints.supportedDurations, undefined);
+      assert.deepEqual(contractFallback.constraints.supportedResolutions, []);
     });
 
     it('safely guards against NaN or negative maxReferenceImages in constraints', () => {
@@ -658,6 +686,110 @@ describe('Channel Contract and Adaptive Reconciler', () => {
       assert.equal(result.healingNotes.length, 0);
     });
 
+    it('preserves high-resolution image params (4K, 21:9) when channel omits fabricated constraints', () => {
+      const unconstrainedImageGroup = { id: 'economy', label: '经济版', enabled: true };
+      const contract = buildChannelContract('seedream-5-5', unconstrainedImageGroup);
+      assert.deepEqual(contract.constraints.supportedResolutions, []);
+      assert.deepEqual(contract.constraints.supportedAspectRatios, []);
+      const result = reconcileParamsWithContract({ resolution: '4K', aspectRatio: '21:9' }, contract);
+      assert.equal(result.nextParams.resolution, '4K');
+      assert.equal(result.nextParams.aspectRatio, '21:9');
+      assert.deepEqual(result.healingNotes, []);
+    });
+
+    it('deriveChannelBaseConstraints extracts real contract limits and preserves lineParameters', () => {
+      const catalogModel = {
+        id: 'gpt-image-2.5',
+        label: 'GPT Image 2.5',
+        parameters: {
+          aspectRatio: { options: [{ value: '1:1', label: '1:1' }, { value: '16:9', label: '16:9' }], defaultValue: '16:9' },
+          resolution: { options: [{ value: '1K', label: '1K' }, { value: '4K', label: '4K' }], defaultValue: '4K' },
+        },
+        operations: [
+          {
+            id: 'multi_reference',
+            output: { type: 'image' },
+            inputs: [{ slot: 'reference_images', type: 'image', role: 'reference', min: 0, max: 4 }],
+          },
+        ],
+      };
+      const base = deriveChannelBaseConstraints(catalogModel, 'multi_reference');
+      assert.deepEqual(base.supportedAspectRatios, ['1:1', '16:9']);
+      assert.equal(base.defaultAspectRatio, '16:9');
+      assert.deepEqual(base.supportedResolutions, ['1K', '4K']);
+      assert.equal(base.defaultResolution, '4K');
+      assert.equal(base.maxReferenceImages, 4);
+
+      const group = {
+        id: 'standard',
+        label: '标准版',
+        constraints: {
+          inputs: { image: { max: 1 } },
+          parameters: { resolution: { fixed: '1K' }, quality: { supported: false } },
+        },
+      };
+      const contract = buildChannelContract('gpt-image-2.5', group, undefined, base);
+      assert.deepEqual(contract.constraints.supportedResolutions, ['1K']);
+      assert.equal(contract.constraints.defaultResolution, '1K');
+      assert.equal(contract.constraints.maxReferenceImages, 1);
+      assert.deepEqual(contract.constraints.supportedAspectRatios, ['1:1', '16:9']);
+      assert.equal(contract.constraints.defaultAspectRatio, '16:9');
+      assert.ok(contract.lineParameters, 'lineParameters must stay attached with modelConstraints');
+
+      const reconciled = reconcileParamsWithContract({
+        resolution: '4K',
+        quality: 'hd',
+        aspectRatio: '21:9',
+        referenceImages: ['a.png', 'b.png'],
+      }, contract);
+      assert.equal(reconciled.nextParams.resolution, '1K');
+      assert.equal(reconciled.nextParams.quality, undefined);
+      assert.equal(reconciled.nextParams.aspectRatio, '16:9');
+      assert.deepEqual(reconciled.nextParams.referenceImages, ['a.png']);
+
+      const disabledResolutionGroup = {
+        id: 'no-res',
+        label: '固定无分辨率',
+        constraints: { parameters: { resolution: { supported: false } } },
+      };
+      const disabledContract = buildChannelContract(
+        'gpt-image-2.5',
+        disabledResolutionGroup,
+        undefined,
+        { supportedResolutions: ['720p', '1080p'], defaultResolution: '1080p' },
+      );
+      assert.deepEqual(disabledContract.constraints.supportedResolutions, []);
+      assert.equal(disabledContract.constraints.defaultResolution, '');
+
+      const multiOpModel = {
+        id: 'seedance-2-5',
+        parameters: { duration: { defaultValue: '' } },
+        operations: [
+          { id: 'text_to_video', inputs: [{ slot: 'first_frame', type: 'image', max: 1 }] },
+          { id: 'multi_reference', inputs: [{ slot: 'ref', type: 'image', max: 4 }] },
+        ],
+      };
+      const unspecifiedOpBase = deriveChannelBaseConstraints(multiOpModel);
+      assert.equal(unspecifiedOpBase.defaultDuration, undefined);
+      assert.equal(unspecifiedOpBase.maxReferenceImages, undefined);
+      assert.equal(unspecifiedOpBase.supportsAudioGeneration, undefined);
+
+      const silentOpVideo = {
+        id: 'seedance-2-5',
+        parameters: { sound: { type: 'boolean', defaultValue: true } },
+        operations: [
+          { id: 'silent_lip_sync', parameters: { sound: false, generateSound: { supported: false } } },
+        ],
+      };
+      const silentBase = deriveChannelBaseConstraints(silentOpVideo, 'silent_lip_sync');
+      assert.equal(silentBase.supportsAudioGeneration, false);
+      const silentContract = buildChannelContract('seedance-2-5', { id: 'standard', label: '标准版' }, undefined, silentBase);
+      assert.equal(silentContract.constraints.supportsAudioGeneration, false);
+      const silentReconciled = reconcileParamsWithContract({ sound: true }, silentContract);
+      assert.equal(silentReconciled.nextParams.sound, false);
+      assert.ok(silentReconciled.healingNotes.some((n) => n.field === 'sound'));
+    });
+
     it('locks supportsAudioGeneration = false when group defines sound fixed false, even if baseConstraints sets true', () => {
       const groupWithNoSound = {
         id: 'no-sound-group',
@@ -672,6 +804,22 @@ describe('Channel Contract and Adaptive Reconciler', () => {
         supportsAudioGeneration: true,
       });
       assert.equal(contract.constraints.supportsAudioGeneration, false);
+    });
+
+    it('locks supportsAudioGeneration = false when group defines sound supported false, even if baseConstraints sets true', () => {
+      const groupWithUnsupportedSound = {
+        id: 'unsupported-sound-group',
+        label: '不支持音频通道',
+        constraints: {
+          parameters: {
+            sound: { supported: false },
+          },
+        },
+      };
+      const contractUnsupported = buildChannelContract('seedance-2-0', groupWithUnsupportedSound, {
+        supportsAudioGeneration: true,
+      });
+      assert.equal(contractUnsupported.constraints.supportsAudioGeneration, false);
     });
 
     it('returns empty aspect ratios and resolutions for audio models (TTS/sound) and skips non-audio parameter healing', () => {

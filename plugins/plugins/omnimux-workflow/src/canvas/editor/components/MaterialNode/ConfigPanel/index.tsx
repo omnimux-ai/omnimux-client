@@ -42,6 +42,7 @@ import {
 } from './channelGroups';
 import {
   buildChannelContract,
+  deriveChannelBaseConstraints,
   reconcileParamsWithContract,
   resolveFallbackRouting,
   type ChannelFallbackState,
@@ -822,7 +823,15 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
       else if (nextRouting === null) delete nextParams.routing;
 
       if (matchedGroup && materialType !== 'video') {
-        const contract = buildChannelContract(newModelId, matchedGroup);
+        const targetCatalogModel = activeCatalog?.models?.find(
+          (row) => row.id === newModelId || row.aliases?.includes(newModelId),
+        ) ?? newModelItem;
+        const contract = buildChannelContract(
+          newModelId,
+          matchedGroup,
+          undefined,
+          deriveChannelBaseConstraints(targetCatalogModel, nextOperation),
+        );
         nextParams = reconcileParamsWithContract(nextParams, contract).nextParams;
       }
 

@@ -161,6 +161,24 @@ export const MODEL_CHANNEL_GROUPS = Object.freeze({
       "wireGroup": "default",
       "enabled": true
     }
+  ],
+  "muse-image": [
+    {
+      "id": "pool",
+      "label": "标准版",
+      "badge": "畅享出图专线",
+      "wireGroup": "pool",
+      "enabled": true
+    }
+  ],
+  "muse-video": [
+    {
+      "id": "pool",
+      "label": "标准版",
+      "badge": "畅享视频专线",
+      "wireGroup": "pool",
+      "enabled": true
+    }
   ]
 })
 

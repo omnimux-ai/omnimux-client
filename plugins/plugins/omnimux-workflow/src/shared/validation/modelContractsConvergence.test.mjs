@@ -91,6 +91,8 @@ test('compatKernel normalizes legacy MIME aliases (image/jpg -> image/jpeg) and 
 
 test('integerIsValid handles large 53-bit seed ranges without step-lattice overflow', () => {
   assert.equal(integerIsValid(Number.MAX_SAFE_INTEGER, { range: { min: 0, max: Number.MAX_SAFE_INTEGER } }), true);
+  assert.equal(integerIsValid(Number.MAX_SAFE_INTEGER, { range: { min: 0, max: Number.MAX_SAFE_INTEGER, step: 1 } }), true);
+  assert.equal(integerIsValid(Number.MAX_SAFE_INTEGER + 1, { range: { min: 0 } }), false);
   assert.equal(integerIsValid(10, { range: { min: 0, max: 100, step: 5 } }), true);
   assert.equal(integerIsValid(12, { range: { min: 0, max: 100, step: 5 } }), false);
 });

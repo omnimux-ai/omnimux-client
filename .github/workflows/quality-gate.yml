@@ -149,6 +149,13 @@ jobs:
           node --test scripts/verify-host-kit-bundles.test.mjs
           node scripts/verify-model-contract-bundles.mjs
           node --test scripts/verify-model-contract-bundles.test.mjs
+          node scripts/verify-channel-group-naming.mjs
+          node --test scripts/verify-channel-group-naming.test.mjs
+          node scripts/verify-channel-group-pricing.mjs
+          node --test scripts/verify-channel-group-pricing.test.mjs
+          node scripts/verify-multimodal-contract-completeness.mjs
+          node --test scripts/verify-multimodal-contract-completeness.test.mjs
+          node --test scripts/lib/model-brand-display.test.mjs
           node --test scripts/verify-plugin-agent-tools.test.mjs scripts/agent-tools-suite/security-guard.test.mjs
           node scripts/i18n-lint.mjs
           node --test scripts/i18n-lint.test.mjs scripts/scan-ui-gates.test.mjs
