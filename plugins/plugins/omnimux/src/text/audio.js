@@ -1,7 +1,7 @@
 import { readBoundedBody } from '../media/read-bounded-body.js'
 import { readFile } from 'node:fs/promises'
 import { basename, isAbsolute } from 'node:path'
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 
 const MIME_MEDIA = Object.freeze({
   'audio/mp3': 'audio/mp3',

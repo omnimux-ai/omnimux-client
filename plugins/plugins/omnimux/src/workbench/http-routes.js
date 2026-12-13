@@ -4,33 +4,10 @@
  * - POST /omnimux/workbench/rpc/ack (RPC acknowledgement)
  */
 
-import { requestRejection } from '../host/request-authorization.js'
-import { readJsonBody, sendJson } from '../auth/http-routes.js'
+import { isLocalRequest, readJsonBody, requestRejection, sendJson } from '../http/server.js'
 import { WINDOW_PROOF_HEADER } from '../events/windows.js'
 
-export function isLocalRequest(req) {
-  const origin = req.headers?.origin || ''
-  const referer = req.headers?.referer || ''
-  const secFetchSite = req.headers?.['sec-fetch-site'] || ''
-
-  if (secFetchSite === 'cross-site') return false
-
-  const hostCandidate = origin || referer
-  if (!hostCandidate) return true // local non-browser tool/curl
-
-  try {
-    const parsed = new URL(hostCandidate)
-    const hostname = parsed.hostname.toLowerCase()
-    return (
-      hostname === '127.0.0.1' ||
-      hostname === 'localhost' ||
-      hostname === '::1' ||
-      hostname === '[::1]'
-    )
-  } catch {
-    return false
-  }
-}
+export { isLocalRequest }
 
 export function registerWorkbenchHttpRoutes(webServer, deps) {
   if (!webServer || typeof webServer.register !== 'function') return () => {}

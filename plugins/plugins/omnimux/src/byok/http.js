@@ -1,10 +1,14 @@
 import { isDeepStrictEqual } from 'node:util'
-import { sendJson, readJsonBody } from '../auth/http-routes.js'
-import { assertLocalWrite, readOriginHeaders } from '../apps/origin.js'
+import {
+  assertLocalWrite,
+  readJsonBody,
+  readOriginHeaders,
+  requestRejection,
+  sendJson,
+} from '../http/server.js'
 import { findDescriptor } from '../catalog/composer-sync.js'
 import { RUNTIME_MODES, BYOK_PROVIDERS, hasAnyChannelChoice, readScenarioSettings, resolveScenarioBindings, resolveScenarioChoice } from '../settings/runtime-mode.js'
 import { parseSettingsSection } from '../settings/schema.js'
-import { requestRejection } from '../host/request-authorization.js'
 import { syncByokTextRoute, removeByokTextRoute } from '../agents/llm-route-sync.js'
 
 /** Legacy reference is read-only here; new provider saves never write it. */

@@ -1,4 +1,4 @@
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 import { classifyQuotaFailure } from '../errors/quota-classifier.js'
 import {
   SOCIAL_SEAT_CONFLICT_CODES,

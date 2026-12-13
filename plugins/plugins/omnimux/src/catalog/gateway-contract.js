@@ -1103,33 +1103,3 @@ export function gatewayContractModels(snapshot, localIndex, profiles = localInde
   }
   return { models, adapterUnsupported: [...new Set(adapterUnsupported)].sort(), missingContract: [...new Set(missingContract)].sort() }
 }
-
-/**
- * Text-directory rows derived from gateway-backed models.
- *
- * @param {object | undefined} snapshot
- * @param {object} localIndex
- * @param {object} [profiles]
- * @returns {Array<{ id: string, brand: string, role: string, input: string[], inputCapability?: object }>}
- */
-export function gatewayTextRows(snapshot, localIndex, profiles = localIndex?.profiles) {
-  const { models } = gatewayContractModels(snapshot, localIndex, profiles)
-  const rows = []
-  for (const model of models.values()) {
-    if (model.managementGroup !== 'text') continue
-    const textOps = (model.operations ?? []).filter((operation) =>
-      operation.listed === true && operation.output?.type === 'text')
-    if (textOps.length === 0) continue
-    const inputCapability = model.inputCapability ?? { modalities: ['text'] }
-    rows.push({
-      id: model.id,
-      brand: model.family || 'unknown',
-      role: model.role === 'classic' ? 'classic' : 'flagship',
-      input: Array.isArray(inputCapability.modalities) ? [...inputCapability.modalities] : ['text'],
-      inputCapability,
-      ...(model.executionProfile ? { executionProfile: structuredClone(model.executionProfile) } : {}),
-      executionStatus: model.executionStatus,
-    })
-  }
-  return rows.sort((left, right) => left.id.localeCompare(right.id))
-}

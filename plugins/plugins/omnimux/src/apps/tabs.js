@@ -8,8 +8,9 @@
  * group (key `toppedAt ?? lastOpenedAt`, descending).
  */
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { atomicWriteJsonSync } from '../../lib/host-kit.js'
 
 export const TABS_SCHEMA = 1
 export const MAX_TABS = 64
@@ -135,8 +136,7 @@ export function createTabsStore(deps) {
    * @param {Array<{ id: string, pinned: boolean, pinnedAt: string | null, toppedAt: string | null, lastOpenedAt: string }>} tabs
    */
   function write(tabs) {
-    mkdirSync(dir, { recursive: true, mode: 0o700 })
-    writeFileSync(path, `${JSON.stringify({ schema: TABS_SCHEMA, tabs: sorted(tabs) }, undefined, 2)}\n`, { mode: 0o600 })
+    atomicWriteJsonSync(path, { schema: TABS_SCHEMA, tabs: sorted(tabs) }, { mode: 0o600, dirMode: 0o700 })
   }
 
   /**

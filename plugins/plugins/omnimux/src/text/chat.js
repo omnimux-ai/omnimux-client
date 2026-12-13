@@ -1,4 +1,4 @@
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 import { hasChannelEvidence, hasGroupFailoverEvidence } from '../errors/channel-classifier.js'
 
 const DEFAULT_CHAT_BASE = 'https://api.omnimux.ai/v1'

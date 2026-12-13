@@ -1,16 +1,9 @@
-import { requestRejection } from '../host/request-authorization.js'
+import { readJsonBody, requestRejection, sendJson } from '../http/server.js'
 import { completeTextViaChat } from './chat.js'
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 
 const HTTP_DEFAULT_MAX_TOKENS = 1000
-
-function sendJsonResponse(res, status, body) {
-  const text = JSON.stringify(body)
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-  })
-  res.end(text)
-}
+const MAX_TEXT_HTTP_BODY_BYTES = 65536
 
 /**
  * Register local text complete HTTP routes on the webServer.
@@ -33,27 +26,26 @@ export function registerTextCompleteRoutes(webServer, deps = {}) {
     auth: 'required',
     async handler(req, res, peer) {
       const rejection = requestRejection(req, deps.getConnection, peer)
-      if (rejection !== undefined) return sendJsonResponse(res, rejection, { ok: false, error: 'request-denied' })
+      if (rejection !== undefined) return sendJson(res, rejection, { ok: false, error: 'request-denied' })
       if (req.method === 'OPTIONS') { res.writeHead(204); return res.end() }
 
       if (req.method !== 'POST') {
-        return sendJsonResponse(res, 405, { ok: false, error: 'method-not-allowed' })
+        return sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
       }
 
       try {
-        const chunks = []
-        let length = 0
-        const limit = 65536
-        for await (const chunk of req) {
-          length += chunk.length
-          if (length > limit) {
-            return sendJsonResponse(res, 413, { ok: false, error: 'payload-too-large' })
+        let body
+        try {
+          body = await readJsonBody(req, MAX_TEXT_HTTP_BODY_BYTES)
+        } catch (err) {
+          if (err?.code === 'request_too_large') {
+            return sendJson(res, 413, { ok: false, error: 'payload-too-large' })
           }
-          chunks.push(chunk)
+          throw err
         }
-
-        const raw = Buffer.concat(chunks).toString('utf8')
-        const body = raw ? JSON.parse(raw) : {}
+        if (body === null || typeof body !== 'object') {
+          return sendJson(res, 400, { ok: false, error: 'invalid-json' })
+        }
         const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : (typeof body.userMessage === 'string' ? body.userMessage.trim() : '')
         const system = typeof body.system === 'string' ? body.system.trim() : (typeof body.systemPrompt === 'string' ? body.systemPrompt.trim() : '')
         const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim() : undefined
@@ -61,7 +53,7 @@ export function registerTextCompleteRoutes(webServer, deps = {}) {
         const maxTokens = typeof body.maxTokens === 'number' && body.maxTokens > 0 ? body.maxTokens : undefined
 
         if (!prompt && !system) {
-          return sendJsonResponse(res, 400, { ok: false, error: 'prompt is required' })
+          return sendJson(res, 400, { ok: false, error: 'prompt is required' })
         }
 
         // The registered seam owns the chosen service. Its failure must never
@@ -77,7 +69,7 @@ export function registerTextCompleteRoutes(webServer, deps = {}) {
           })
           const text = typeof result === 'string' ? result : (result?.text || result?.content || '')
           if (!text.trim()) throw new OmnimuxError('omnimux-invalid-response', 'model returned empty text')
-          return sendJsonResponse(res, 200, { ok: true, text: text.trim() })
+          return sendJson(res, 200, { ok: true, text: text.trim() })
         }
 
         // 2. 回退通道：通过 completeTextViaChat 直接连接已配置的模型供应商
@@ -94,12 +86,12 @@ export function registerTextCompleteRoutes(webServer, deps = {}) {
 
         const text = typeof chatResult === 'string' ? chatResult : (chatResult?.text || chatResult?.content || '')
         if (!text.trim()) {
-          return sendJsonResponse(res, 502, { ok: false, error: 'model returned empty text' })
+          return sendJson(res, 502, { ok: false, error: 'model returned empty text' })
         }
 
-        return sendJsonResponse(res, 200, { ok: true, text: text.trim() })
+        return sendJson(res, 200, { ok: true, text: text.trim() })
       } catch (err) {
-        return sendJsonResponse(res, err?.status || 500, { ok: false, error: err?.message || String(err),
+        return sendJson(res, err?.status || 500, { ok: false, error: err?.message || String(err),
           ...(typeof err?.code === 'string' ? { code: err.code } : {}) })
       }
     },

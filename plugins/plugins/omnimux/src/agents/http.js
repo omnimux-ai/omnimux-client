@@ -1,8 +1,12 @@
 import { isDeepStrictEqual } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
-import { sendJson, readJsonBody } from '../auth/http-routes.js'
-import { assertLocalWrite, readOriginHeaders } from '../apps/origin.js'
-import { requestRejection } from '../host/request-authorization.js'
+import {
+  assertLocalWrite,
+  readJsonBody,
+  readOriginHeaders,
+  requestRejection,
+  sendJson,
+} from '../http/server.js'
 import { findDescriptor } from '../catalog/composer-sync.js'
 import { resolveScenarioBindings } from '../settings/runtime-mode.js'
 import { getAgentCliCatalog, isSafeAgentModel, scanLocalAgents, probeLocalAgent, resolveBinPath } from './local.js'

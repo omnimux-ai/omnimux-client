@@ -1,5 +1,5 @@
 import { classifyQuotaFailure } from '../errors/quota-classifier.js'
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 
 export const READER_MODEL = 'jina-reader-v1'
 export const READER_GROUP = 'data-reader'

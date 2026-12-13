@@ -1,5 +1,5 @@
 import { readFileSync, statSync } from 'node:fs'
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 import { fetchSelf, publicStatus, resolveSiteBaseUrl } from './omnimux-auth.js'
 
 /**

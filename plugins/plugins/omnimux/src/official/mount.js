@@ -1,5 +1,5 @@
 import { assertCapabilityEnabled, isToolEnabled } from '../gate/guard.js'
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 import { connectAccount, disconnectAccount, getSeats, listAccounts } from './accounts.js'
 import {
   getDailyMetrics,

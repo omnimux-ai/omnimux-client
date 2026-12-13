@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 import {
   DEFAULT_GATEWAY_ORIGIN,
   FORBIDDEN_SCRAPE_FIELDS,

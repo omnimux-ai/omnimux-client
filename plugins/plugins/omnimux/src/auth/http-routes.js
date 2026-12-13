@@ -1,6 +1,6 @@
-import { requestRejection } from '../host/request-authorization.js'
+import { readJsonBody, requestRejection, SECRET_PATTERN, sendJson } from '../http/server.js'
 import { createIdentity } from './identity.js'
-import { OmnimuxError } from '../media/errors.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
 import {
   CLIENT_NAME,
   fetchSelf,
@@ -10,54 +10,7 @@ import {
   startDeviceLogin,
 } from './omnimux-auth.js'
 
-/** Minimal prompt-privacy guard: refuse obvious API tokens without falsely matching task/model names. */
-export const SECRET_PATTERN = /(?:^|[^A-Za-z0-9])sk-(?:proj-)?[A-Za-z0-9]{8,}|access_token/
-
-/**
- * @param {import('node:http').ServerResponse} res
- * @param {number} status
- * @param {unknown} body
- * @param {string} [corsOrigin] Only public read-only endpoints may pass an explicit origin.
- */
-export function sendJson(res, status, body, corsOrigin = '') {
-  const text = JSON.stringify(body)
-  if (SECRET_PATTERN.test(text)) {
-    res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' })
-    res.end(JSON.stringify({ error: 'refused to emit a secret' }))
-    return
-  }
-  /** @type {Record<string, string>} */
-  const headers = { 'Content-Type': 'application/json; charset=utf-8' }
-  if (corsOrigin !== '') {
-    headers['Access-Control-Allow-Origin'] = corsOrigin
-    headers['Access-Control-Allow-Headers'] = '*'
-    headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, PATCH, DELETE, OPTIONS'
-    headers['Access-Control-Allow-Private-Network'] = 'true'
-  }
-  res.writeHead(status, headers)
-  res.end(text)
-}
-
-/**
- * @param {import('node:http').IncomingMessage} req
- * @param {number} [maxBytes] Optional UTF-8 byte bound; legacy calls remain unbounded.
- */
-export async function readJsonBody(req, maxBytes = Infinity) {
-  const chunks = []
-  let bytes = 0
-  for await (const chunk of req) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-    bytes += buffer.length
-    if (bytes > maxBytes) throw Object.assign(new Error('request too large'), { code: 'request_too_large' })
-    chunks.push(buffer)
-  }
-  if (chunks.length === 0) return {}
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
-  } catch {
-    return null
-  }
-}
+export { readJsonBody, SECRET_PATTERN, sendJson }
 
 /**
  * Pure request handler used by tests and the webServer adapter.
@@ -127,24 +80,6 @@ export function createAuthDispatcher(deps) {
           official: false,
           ...deps.capabilities,
         },
-      }
-    }
-
-    if (method === 'GET' && (path === '/omnimux/api/brands' || path === '/omnimux/brands')) {
-      const { getAllBrands } = await import('../brand/model-brands.js')
-      return {
-        status: 200,
-        body: {
-          brands: getAllBrands(),
-        },
-      }
-    }
-
-    if (method === 'GET' && (path === '/omnimux/api/inspiration/cards' || path === '/omnimux/api/minimax/showcase')) {
-      const cards = await import('../../assets/minimax-showcase/creation-cards.json', { with: { type: 'json' } })
-      return {
-        status: 200,
-        body: cards.default || cards,
       }
     }
 

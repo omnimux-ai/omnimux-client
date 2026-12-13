@@ -2,7 +2,7 @@
  * Cloud API orchestration, degradation handling, and sync pipelines.
  */
 
-import { OmnimuxError } from '../../media/errors.js'
+import { OmnimuxError } from '../../errors/omnimux-error.js'
 import { listAccounts } from '../accounts.js'
 import {
   ANALYTICS_VALIDATION_ERROR_CODES,

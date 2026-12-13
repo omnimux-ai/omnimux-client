@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, lstatSync, realpathSync } from 'node:fs'
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
+import { atomicWriteFile } from '../../lib/host-kit.js'
 import {
   ComposerAttachmentError, ensureImportedDirectory, forbiddenSourcePathCode,
   IMPORTED_REL, isInsideDir, materializePaths, resolveSessionCwd,
@@ -147,14 +148,7 @@ export function createProducedAttachmentService({ getSessionQuery, receiptRoot }
       }
       async function save() {
         if (!receiptPath) return
-        const temp = `${receiptPath}.${randomUUID()}.tmp`
-        try {
-          await writeFile(temp, JSON.stringify(receipt), { mode: 0o600, flag: 'wx' })
-          await rename(temp, receiptPath)
-        } catch (error) {
-          try { await unlink(temp) } catch (cleanupError) { if (cleanupError.code !== 'ENOENT') throw cleanupError }
-          throw error
-        }
+        await atomicWriteFile(receiptPath, JSON.stringify(receipt), { mode: 0o600, dirMode: 0o700 })
       }
       const results = []
       for (const [index, file] of files.entries()) {
