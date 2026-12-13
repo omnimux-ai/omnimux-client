@@ -16,7 +16,7 @@
 
 ## 回归验证
 
-保持测试和输入一致，用 Node 模块加载钩子只将七个 Bot Host 文件和 Hub 的 apply.js 换回同步 #921 后的 `f7984e44` 实现。执行 `node --test --test-name-pattern='^(Bot creation does not drop|group startup |explicit delivery |late Bot registration)' plugins/plugins/omnimux-bots/src/host/{groups,index}.test.js plugins/plugins/omnimux/src/host/bot-llm-bridge.test.js`。基线 26 项失败，正常唤醒和新建 Bot 欢迎说明两项对照通过。中间版本 `e03c1662` 剩两项失败，最终实现 28 项均通过。
+保持测试和输入一致，用 Node 模块加载钩子只将七个 Bot Host 文件和 Hub 的 apply.js 换回同步 #921 后的 `f7984e44` 实现。执行 `node --test --test-name-pattern='^(Bot creation does not drop|group startup |explicit delivery |late Bot registration)' plugins/plugins/omnimux-bots/src/host/{groups,index}.test.js plugins/plugins/omnimux/src/host/bot-llm-bridge.test.js`。基线 26 项失败，正常唤醒、新建 Bot 欢迎说明和同群回帖顺序三项对照通过。中间版本 `b5af4a45` 仍有同群回帖顺序一项失败，最终实现 29 项均通过。
 
 ### 独立群恢复与同群保序
 
@@ -105,6 +105,14 @@
 - 属性用例：`plugins/plugins/omnimux-bots/src/host/index.test.js`
 - 撤回后失败：在 e03c1662 上，Bot 已创建但超时后欢迎说明未入队，预期一条。
 - 恢复后通过：放行后仅入队一次，无失败日志，同请求返回原 Bot。
+
+### 同群较早的回合在唤醒期间结束
+
+- 输入范围：同一群先后投递给不同成员。重启唤醒较早的回合时原生立即发出终态，保存成功，后一帖已有完成证据。
+- 性质：当前核验中到达的终态仍在这一帖的队列位置处理，新结果不得排在后续帖子之后。
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/groups.test.js`
+- 撤回后失败：在 b5af4a45 上两条回帖都写入，却先写入了后一帖的回复。
+- 恢复后通过：同群按原帖顺序记录两条回复，跨群核验上限和写盘确认用例也通过。
 
 ## 覆盖边界
 

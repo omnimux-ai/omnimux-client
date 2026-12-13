@@ -2731,6 +2731,32 @@ async function checkEarlyWakeResult(t, confirm) {
 test('group startup defers a live completion until the wake is confirmed', t => checkEarlyWakeResult(t, false))
 test('group startup keeps an early live completion on successful wake', t => checkEarlyWakeResult(t, true))
 
+test('group startup commits a reply completed during wake before the following post', async t => {
+  const { runtime, h, peer, lead, post, book } = await deliveryRoom(t)
+  h.setResponder(async () => ({ deferred: true }))
+  await post({ requestId: 'earlier', text: 'earlier question', to: [peer.botId] })
+  await waitForGroup(() => h.promptsDelivered.length === 1)
+  await post({ requestId: 'later', text: 'later question', to: [lead.botId] })
+  await waitForGroup(() => h.promptsDelivered.length === 2)
+  await runtime.close()
+  const [first, second] = h.promptsDelivered
+  const agent = h.agents.get(first.sessionId)
+  agent.inbox.nextTurn.push(first)
+  agent.inbox.remove = id => id === first.id && Boolean(agent.inbox.nextTurn.shift())
+  agent.followup = () => {
+    for (const event of completedEvidence(first, 'earlier reply')) {
+      agent.session.events.push(event)
+      h.emit('session/event', agent.session, event)
+    }
+  }
+  for (const event of completedEvidence(second, 'later reply')) h.agents.get(second.sessionId).session.events.push(event)
+  const next = await createBotRuntime(h.ctx)
+  t.after(() => next.close())
+  const replies = () => next.ledger.records(book).filter(row => row.text.endsWith(' reply')).map(row => row.text)
+  await waitForGroup(() => replies().length === 2)
+  assert.deepEqual(replies(), ['earlier reply', 'later reply'])
+})
+
 test('group startup shares the probe limit with a recovered live turn ending', async t => {
   const { runtime, h, db, agent, prompt, workId, room, peer } = await coldGroup(t)
   const events = completedEvidence(prompt)

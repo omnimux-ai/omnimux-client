@@ -1586,9 +1586,30 @@ export function createGroupsService(ctx, {
         }
         await finalizeTurn(proof)
       }
+      // A terminal event can arrive inside wake(). Re-read it in this
+      // room's current slot before allowing the next post to overtake it.
+      let probing = false
+      let pending = false
+      const checkTurn = async () => {
+        probing = true
+        try {
+          do {
+            pending = false
+            await recheck()
+          } while (pending && !turnState.settled)
+        } finally {
+          probing = false
+        }
+      }
       registerWaiter(activeMemberSessionId)
-      sessionWaiters.get(activeMemberSessionId).recheck = () => roomProbes(roomId, recheck)
-      await recheck()
+      sessionWaiters.get(activeMemberSessionId).recheck = () => {
+        if (probing) {
+          pending = true
+          return
+        }
+        return roomProbes(roomId, checkTurn)
+      }
+      await checkTurn()
       return { status: turnState.settled ? coordDb().getWork(workId).status : 'running' }
     }
     dispatchMemberPrompt({ mediaMode: initialMediaMode, targetSessionId: activeMemberSessionId, reqKey: deliveryKey })
