@@ -13,7 +13,10 @@
       { "name": "assets_get", "summary": "获取指定资产的详细信息与媒体引用路径", "category": "library", "isWriteOperation": false, "requiresAuth": false },
       { "name": "assets_search", "summary": "按分类/关键词检索资产库", "category": "library", "isWriteOperation": false, "requiresAuth": false },
       { "name": "assets_cloud_save", "summary": "将公共/云端素材下载到本地并存入本地资产库", "category": "library", "isWriteOperation": true, "requiresAuth": false },
-      { "name": "assets_upload", "summary": "导入或注册新的资产至资产库", "category": "library", "isWriteOperation": true, "requiresAuth": false }
+      { "name": "assets_upload", "summary": "导入或注册新的资产至资产库", "category": "library", "isWriteOperation": true, "requiresAuth": false },
+      { "name": "assets_create", "summary": "创建新资产实体或由生成产物幂等升格为资产", "category": "library", "isWriteOperation": true, "requiresAuth": false },
+      { "name": "assets_update", "summary": "更新已有资产的名称、分类、描述、标签或托管文件", "category": "library", "isWriteOperation": true, "requiresAuth": false },
+      { "name": "assets_delete", "summary": "删除指定资产并清理其托管文件副本", "category": "library", "isWriteOperation": true, "requiresAuth": false }
     ],
     "seamsProvided": [],
     "seamsConsumed": ["identity"],

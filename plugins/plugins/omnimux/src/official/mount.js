@@ -12,7 +12,7 @@ import {
   getInboxAnalytics,
 } from './analytics.js'
 import { createOfficialClient } from './client.js'
-import { formatSocialSeatToolError } from './provider.js'
+import { formatSocialSeatToolError, requireSocialProvider } from './provider.js'
 import {
   createInspiration,
   createInspirationCatalogApi,
@@ -604,9 +604,24 @@ export function mountOfficial(ctx, deps) {
   )
   tool(
     'omnimux_accounts_disconnect',
-    'Disconnect a social account by id. Requires OmniMux sign-in.',
-    { id: { type: 'string', required: true }, provider: { type: 'string', enum: ['tiktok_direct', 'zernio'], required: true } },
-    (args) => disconnectAccount(client, args),
+    'Disconnect a social account by id. Requires OmniMux sign-in and confirm: true.',
+    {
+      id: { type: 'string', required: true },
+      provider: { type: 'string', enum: ['tiktok_direct', 'zernio'], required: true },
+      confirm: { type: 'boolean', required: true, description: 'Must be true to confirm disconnecting the social account' },
+    },
+    (args) => {
+      // Validate provider before confirm so callers missing provider receive invalid-provider first.
+      requireSocialProvider(args?.provider)
+      if (args?.confirm !== true) {
+        throw new OmnimuxError(
+          'confirmation-required',
+          'omnimux_accounts_disconnect is destructive; confirm must be explicitly true',
+          { status: 400 },
+        )
+      }
+      return disconnectAccount(client, args)
+    },
   )
   tool(
     'omnimux_publish_presign',
@@ -714,9 +729,19 @@ export function mountOfficial(ctx, deps) {
   )
   tool(
     'omnimux_inspiration_delete',
-    'Soft-delete an inspiration item by id. Requires OmniMux admin sign-in.',
-    { id: { type: 'string', required: true } },
+    'Soft-delete an inspiration item by id. Requires OmniMux admin sign-in and confirm: true.',
+    {
+      id: { type: 'string', required: true },
+      confirm: { type: 'boolean', required: true, description: 'Must be true to confirm deleting the inspiration item' },
+    },
     async (args) => {
+      if (args?.confirm !== true) {
+        throw new OmnimuxError(
+          'confirmation-required',
+          'omnimux_inspiration_delete is destructive; confirm must be explicitly true',
+          { status: 400 },
+        )
+      }
       await assertInspirationAdmin()
       return deleteInspiration(client, args)
     },

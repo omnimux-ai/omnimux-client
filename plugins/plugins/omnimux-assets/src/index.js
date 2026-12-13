@@ -520,6 +520,7 @@ export function apply(ctx, config) {
       const existing = library.get(id)
       if (!existing) throw new AssetsError('asset-not-found', `no asset ${id}`)
       library.remove(existing.id)
+      promoter.notifyAssetDeleted(existing.id)
       const hubEvents = ctx.get?.('hubEvents')
       hubEvents?.emit({
         type: 'omnimux:assets:changed',

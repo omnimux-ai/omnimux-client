@@ -11,8 +11,11 @@
  * - Layer 5: 上下文预算与缓存站位（只拦相对基线新增）(Context Budget Ratchet)
  */
 
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadAllPluginSurfaces, loadBudgetSurfaces } from './agent-tools-suite/loader.mjs';
+
+const WORKSPACE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 import { validateToolContract } from './agent-tools-suite/schema-lint.mjs';
 import { testToolExecution } from './agent-tools-suite/execution-guard.mjs';
 import { testToolSecurity } from './agent-tools-suite/security-guard.mjs';
@@ -61,13 +64,15 @@ async function main() {
   console.log(`${colors.bold}${colors.cyan}   🛡️  DSH Agent 插件工具全量自动化测试套件 (Test Suite)       ${colors.reset}`);
   console.log(`${colors.bold}${colors.cyan}══════════════════════════════════════════════════════════════${colors.reset}\n`);
 
-  const rootDir = process.cwd();
+  const rootDir = WORKSPACE_ROOT;
   console.log(`${colors.cyan}ℹ${colors.reset} 正在自动装载工作区插件并发现可用工具...`);
   const surfaces = await loadAllPluginSurfaces(rootDir);
   const allToolsMap = surfaces.tools;
   console.log(`${colors.green}✔${colors.reset} 成功扫描装配 ${colors.bold}${allToolsMap.size}${colors.reset} 个插件工具\n`);
 
   let totalFailures = 0;
+
+  try {
 
   // ───────────────────────────────────────────
   // Layer 1: 静态契约与 Schema 校验
@@ -148,17 +153,26 @@ async function main() {
   // ───────────────────────────────────────────
   if (runSecurity) {
     console.log(`${colors.bold}${colors.magenta}=== Layer 4: 权限边界与安全防护门禁 ===${colors.reset}`);
+    let secErrors = 0;
     let secNoted = 0;
 
     for (const [name, tool] of allToolsMap.entries()) {
       const res = await testToolSecurity(tool);
-      if (res.isDestructive) {
+      if (!res.ok) {
+        secErrors++;
+        console.log(`  ${colors.red}✖ [${name}] 安全门禁失败: ${res.error}${colors.reset}`);
+      } else if (res.isDestructive) {
         secNoted++;
         console.log(`  ${colors.yellow}🛡️  [${name}]${colors.reset} (破坏性操作): ${res.note}`);
       }
     }
 
-    console.log(`  ${colors.green}✔ 安全审计完成: 共检测 ${secNoted} 个敏感变更工具，防护策略就绪${colors.reset}\n`);
+    if (secErrors === 0) {
+      console.log(`  ${colors.green}✔ 安全审计完成: 共检测 ${secNoted} 个敏感变更工具，全部通过确认守卫校验${colors.reset}\n`);
+    } else {
+      console.log(`  ${colors.red}✖ 安全门禁失败: ${secErrors} 个敏感工具缺失或未触发确认守卫${colors.reset}\n`);
+      totalFailures += secErrors;
+    }
   }
 
   // ───────────────────────────────────────────
@@ -223,6 +237,9 @@ async function main() {
   } else {
     console.log(`${colors.bold}${colors.red}🚨 测试套件存在 ${totalFailures} 个未通过用例，请修复对应工具。${colors.reset}\n`);
     process.exit(1);
+  }
+  } finally {
+    surfaces.cleanup();
   }
 }
 

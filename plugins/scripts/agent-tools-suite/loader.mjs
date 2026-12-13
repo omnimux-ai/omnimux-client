@@ -5,9 +5,12 @@
 
 import { readdirSync, existsSync, readFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createMockToolContext } from './mock-context.mjs';
+
+const DEFAULT_PLUGINS_WORKSPACE = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const ISOLATED_ENV_DELETE = ['OMNIMUX_API_KEY', 'OMNIMUX_TOKEN', 'OMNIMUX_ACCESS_TOKEN'];
 
 const CLIP_PLUGIN = 'omnimux-clip';
 const CLIP_TOOL_NAMES = [
@@ -117,82 +120,142 @@ function extractStaticTools(pluginDir) {
 
 /**
  * 动态装配并加载工作区内全部插件导出的工具列表
- * @param {string} rootDir 仓库根目录
+ * @param {string} rootDir plugins 工作区根目录
  * @returns {Promise<Map<string, object>>} toolName -> ToolObject
  */
-export async function loadAllPluginTools(rootDir = process.cwd()) {
+export async function loadAllPluginTools(rootDir = DEFAULT_PLUGINS_WORKSPACE) {
   const { tools } = await loadAllPluginSurfaces(rootDir);
   return tools;
 }
 
 /**
- * 一次装配同时收集工具与系统提示词贡献（第 5 层上下文预算使用）
- * @param {string} rootDir 仓库根目录
- * @returns {Promise<{ tools: Map<string, object>, prompts: Array<object>, plugins: Array<{ name: string, dynamic: boolean }> }>}
+ * 一次装配同时收集工具与系统提示词贡献（第 1–5 层共用）
+ * @param {string} rootDir plugins 工作区根目录
+ * @returns {Promise<{ tools: Map<string, object>, prompts: Array<object>, plugins: Array<{ name: string, dynamic: boolean, loadError?: string }>, cleanup: () => void }>}
  */
-export async function loadAllPluginSurfaces(rootDir = process.cwd()) {
+export async function loadAllPluginSurfaces(rootDir = DEFAULT_PLUGINS_WORKSPACE) {
   const pluginsDir = join(rootDir, 'plugins');
   const allTools = new Map();
   const prompts = [];
   const plugins = [];
+  const activeContexts = [];
+  const isolatedHome = mkdtempSync(join(tmpdir(), 'dsh-tools-suite-home-'));
+  let cleanedUp = false;
 
-  if (!existsSync(pluginsDir)) return { tools: allTools, prompts, plugins };
+  const cleanup = () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    for (const ctx of activeContexts.splice(0).reverse()) {
+      ctx.cleanup();
+    }
+    try {
+      rmSync(isolatedHome, { recursive: true, force: true });
+    } catch {
+      // ignore
+    }
+  };
+  process.once('exit', cleanup);
+
+  if (!existsSync(pluginsDir)) return { tools: allTools, prompts, plugins, cleanup };
 
   const pluginFolders = readdirSync(pluginsDir, { withFileTypes: true })
     .filter((d) => d.isDirectory() && !d.name.startsWith('.'))
-    .map((d) => d.name);
+    .map((d) => d.name)
+    .sort();
 
-  for (const pluginName of pluginFolders) {
-    const pluginDir = join(pluginsDir, pluginName);
-    const mockCtx = createMockToolContext();
+  const savedEnv = {
+    HOME: process.env.HOME,
+    DSH_HOME: process.env.DSH_HOME,
+    OMNIMUX_INSPIRATION_SOCIAL_FALLBACK: process.env.OMNIMUX_INSPIRATION_SOCIAL_FALLBACK,
+    ...Object.fromEntries(ISOLATED_ENV_DELETE.map((k) => [k, process.env[k]])),
+  };
 
-    const isClip = pluginName === CLIP_PLUGIN;
-    let dynamicSuccess = false;
-    if (isClip) {
-      await mountClipFixture(pluginDir, mockCtx);
-      dynamicSuccess = true;
-    } else {
-      for (const rel of ['src/index.js', 'src/tools.js']) {
-        const entryFile = join(pluginDir, rel);
-        if (!existsSync(entryFile)) continue;
-        try {
-          const mod = await import(pathToFileURL(entryFile).href);
-          if (typeof mod.apply === 'function') {
-            await mod.apply(mockCtx);
-            dynamicSuccess = true;
+  process.env.HOME = isolatedHome;
+  process.env.DSH_HOME = join(isolatedHome, '.dsh');
+  process.env.OMNIMUX_INSPIRATION_SOCIAL_FALLBACK = 'off';
+  for (const key of ISOLATED_ENV_DELETE) delete process.env[key];
+
+  try {
+    for (const pluginName of pluginFolders) {
+      const pluginDir = join(pluginsDir, pluginName);
+      const mockCtx = createMockToolContext();
+      const isClip = pluginName === CLIP_PLUGIN;
+      let dynamicSuccess = false;
+      let loadError;
+
+      if (isClip) {
+        await mountClipFixture(pluginDir, mockCtx);
+        dynamicSuccess = true;
+      } else {
+        const pkgEntry = packageEntry(pluginDir);
+        const candidates = [...new Set([
+          pkgEntry,
+          join(pluginDir, 'src/index.js'),
+          join(pluginDir, 'src/tools.js'),
+        ].filter(Boolean))];
+
+        if (candidates.length === 0) {
+          loadError = 'package.json 未声明入口';
+        } else if (pkgEntry && !existsSync(pkgEntry) && candidates.every((entry) => !existsSync(entry))) {
+          loadError = `入口产物不存在: ${pkgEntry}`;
+        }
+
+        for (const entryFile of candidates) {
+          if (!existsSync(entryFile)) continue;
+          try {
+            const mod = await import(pathToFileURL(entryFile).href);
+            if (typeof mod.apply === 'function') {
+              await mod.apply(mockCtx, { catalog: { remote: false }, apps: { remote: false }, tool: true });
+              dynamicSuccess = true;
+              loadError = undefined;
+              break;
+            }
+          } catch (err) {
+            loadError = String(err?.message || err).split('\n')[0].slice(0, 160);
           }
-        } catch (err) {
-          // 动态加载报错时转入静态扫描兜底
+        }
+        if (!dynamicSuccess && !loadError) {
+          loadError = '入口未导出 apply';
         }
       }
-    }
 
-    // 收集动态注册的工具
-    for (const tool of mockCtx.tools.list()) {
-      tool._plugin = pluginName;
-      tool._source = 'dynamic';
-      allTools.set(tool.name, tool);
-    }
-
-    // Clip 必须通过真实 Host 入口注册，其他插件沿用既有静态补齐。
-    if (!isClip) {
-      for (const st of extractStaticTools(pluginDir)) {
-        if (!allTools.has(st.name)) {
-          st._plugin = pluginName;
-          allTools.set(st.name, st);
+      if (dynamicSuccess) {
+        for (const tool of mockCtx.tools.list()) {
+          tool._plugin = pluginName;
+          tool._source = 'dynamic';
+          allTools.set(tool.name, tool);
         }
+        for (const contribution of mockCtx.promptContributions) {
+          prompts.push({ ...contribution, plugin: pluginName });
+        }
+        activeContexts.push(mockCtx);
+      } else {
+        // 动态加载失败时仅对非 Clip 插件转入静态扫描兜底，不伪造动态工具
+        if (!isClip) {
+          for (const st of extractStaticTools(pluginDir)) {
+            if (!allTools.has(st.name)) {
+              st._plugin = pluginName;
+              allTools.set(st.name, st);
+            }
+          }
+        }
+        mockCtx.cleanup();
       }
-    }
 
-    for (const contribution of mockCtx.promptContributions) {
-      prompts.push({ ...contribution, plugin: pluginName });
+      plugins.push({
+        name: pluginName,
+        dynamic: dynamicSuccess,
+        ...(loadError ? { loadError } : {}),
+      });
     }
-    plugins.push({ name: pluginName, dynamic: dynamicSuccess });
-
-    if (!isClip) mockCtx.cleanup();
+  } finally {
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   }
 
-  return { tools: allTools, prompts, plugins };
+  return { tools: allTools, prompts, plugins, cleanup };
 }
 
 function packageEntry(pluginDir) {
@@ -205,86 +268,15 @@ function packageEntry(pluginDir) {
 }
 
 /**
- * 第 5 层专用装配：在 loadAllPluginSurfaces 基础上，对动态装载失败的插件再按 package 入口、
- * 以最小宿主桩（provide / inject / effect / on / get）补装一次，只用于体积度量。
- * 不影响第 1–4 层的覆盖面；补装仍失败的插件如实记录原因，不伪造度量。
- * @param {string} rootDir 仓库根目录
+ * 第 5 层专用装配：直接复用 loadAllPluginSurfaces 的真实动态装配结果。
+ * @param {string} rootDir plugins 工作区根目录
  * @param {Awaited<ReturnType<typeof loadAllPluginSurfaces>>} [loaded] 已装配结果，传入可避免重复装载
  */
-export async function loadBudgetSurfaces(rootDir = process.cwd(), loaded) {
+export async function loadBudgetSurfaces(rootDir = DEFAULT_PLUGINS_WORKSPACE, loaded) {
   const base = loaded ?? (await loadAllPluginSurfaces(rootDir));
-  const tools = new Map(base.tools);
-  const prompts = [...base.prompts];
-  const plugins = [];
-
-  // 补装会执行插件 apply；把 HOME / DSH_HOME 指向一次性目录，避免在开发机真实主目录留下文件
-  const isolatedHome = mkdtempSync(join(tmpdir(), 'dsh-budget-home-'));
-  const savedEnv = { HOME: process.env.HOME, DSH_HOME: process.env.DSH_HOME };
-  process.env.HOME = isolatedHome;
-  process.env.DSH_HOME = join(isolatedHome, '.dsh');
-  try {
-    for (const plugin of base.plugins) {
-      plugins.push(await probePlugin(rootDir, plugin, tools, prompts));
-    }
-  } finally {
-    for (const [key, value] of Object.entries(savedEnv)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-    rmSync(isolatedHome, { recursive: true, force: true });
-  }
-
-  return { tools, prompts, plugins };
-}
-
-async function probePlugin(rootDir, plugin, tools, prompts) {
-  {
-    if (plugin.dynamic) return plugin;
-    const pluginDir = join(rootDir, 'plugins', plugin.name);
-    const entry = packageEntry(pluginDir);
-    if (!entry || !existsSync(entry)) {
-      return { ...plugin, loadError: entry ? `入口产物不存在: ${entry}` : 'package.json 未声明入口' };
-    }
-    const ctx = createMockToolContext();
-    Object.assign(ctx, {
-      provide() {},
-      // 只把 systemPrompt / tools 交给回调（插件常在 inject 回调里注册提示词段）；其余服务视为不可用
-      inject(deps, callback) {
-        const wanted = Array.isArray(deps) ? deps : [];
-        if (typeof callback === 'function' && wanted.every((name) => name === 'systemPrompt' || name === 'tools')) {
-          callback(ctx);
-        }
-        return () => {};
-      },
-      effect(fn) {
-        const dispose = fn();
-        return typeof dispose === 'function' ? dispose : () => {};
-      },
-      on() {
-        return () => {};
-      },
-      get() {
-        return undefined;
-      },
-    });
-    try {
-      const mod = await import(pathToFileURL(entry).href);
-      if (typeof mod.apply !== 'function') throw new Error('入口未导出 apply');
-      // 规格 §5「不联网」：catalog/apps 的 remote 默认 true，会在补装时取远端价目，
-      // 显式关掉使预算探针保持离线。
-      await mod.apply(ctx, { catalog: { remote: false }, apps: { remote: false } });
-      for (const [name, tool] of tools) {
-        if (tool._plugin === plugin.name && tool._source === 'static') tools.delete(name);
-      }
-      for (const tool of ctx.tools.list()) {
-        tools.set(tool.name, { ...tool, _plugin: plugin.name, _source: 'budget-probe' });
-      }
-      for (const contribution of ctx.promptContributions) prompts.push({ ...contribution, plugin: plugin.name });
-      return { ...plugin, dynamic: true, probe: true };
-    } catch (err) {
-      return { ...plugin, loadError: String(err?.message || err).split('\n')[0].slice(0, 160) };
-    } finally {
-      ctx.cleanup();
-    }
-  }
+  return {
+    tools: new Map(base.tools),
+    prompts: [...base.prompts],
+    plugins: [...base.plugins],
+  };
 }
