@@ -4,6 +4,7 @@ import { SocialError } from '../errors.js'
 import { evaluateAccountConsistency } from '../engine/consistency.js'
 import { resolveExitKey } from '../risk/controller.js'
 import { createAdapterRegistry } from './adapters/registry.js'
+import { createCloudMediaStager } from './cloud-media-stage.js'
 
 /**
  * Guard against blind duplicate retries.
@@ -31,13 +32,19 @@ const ACTIVE_PUBLISH_STATUSES = new Set(['queued', 'inject', 'submitting'])
  *   recordsStore: object,
  *   riskController: object,
  *   adapters?: ReturnType<typeof createAdapterRegistry>,
+ *   getAssetLibraryService?: () => object | null,
+ *   cloudMediaStager?: { stageCloudMedia: (input: { cloudAssetId: string, kind?: string }) => Promise<object> },
  *   onPublishedAccount?: (info: { accountId: string, platform: string, recordId: string, taskId: string }) => unknown,
  *   logger?: object,
  * }} deps
  */
 export function createPublishOrchestrator(deps) {
-  const { accountsStore, driver, mediaStore, recordsStore, riskController, onPublishedAccount, logger } = deps
+  const { accountsStore, driver, mediaStore, recordsStore, riskController, getAssetLibraryService, onPublishedAccount, logger } = deps
   const adapters = deps.adapters || createAdapterRegistry()
+  const cloudMediaStager = deps.cloudMediaStager || createCloudMediaStager({
+    mediaStore,
+    getAssetLibraryService,
+  })
   const accountJobTails = new Map()
   const activeJobs = new Set()
   let disposed = false
@@ -139,6 +146,10 @@ export function createPublishOrchestrator(deps) {
 
   async function stageMedia(input = {}) {
     return mediaStore.stageMedia(input)
+  }
+
+  async function stageCloudMedia(input = {}) {
+    return cloudMediaStager.stageCloudMedia(input)
   }
 
   async function stageMediaBytes(input = {}) {
@@ -1020,6 +1031,7 @@ export function createPublishOrchestrator(deps) {
   return {
     adapters,
     stageMedia,
+    stageCloudMedia,
     stageMediaBytes,
     openMediaPreview,
     listRecords,

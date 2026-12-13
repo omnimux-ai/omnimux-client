@@ -262,6 +262,224 @@ describe('publish-asset-library helpers & modal', () => {
       host.remove()
     }
   })
+
+  it('projects cloud items cleanly, stages cloud via stageCloudAsset, and supports scope switching + facets + load more + cross-scope multi-select', async () => {
+    const cloudRows = [
+      {
+        id: 'cld_vid_1',
+        name: 'Anchor Greeting',
+        category: 'character',
+        sub_categories: ['female'],
+        media_type: 'video',
+        description: '女主播 · 室内口播\n云端分类：角色\n云端来源：官方库',
+        tags: ['Greeting'],
+        media_url: 'https://assets.omnimux.ai/video/anchor.mp4',
+        thumb_url: 'https://assets.omnimux.ai/thumb/anchor.webp',
+      },
+      {
+        id: 'cld_img_1',
+        name: '城市街景 · 实景素材 033',
+        category: 'scene',
+        sub_categories: ['indoor'],
+        media_type: 'image',
+        description: '咖啡馆 · 暖光',
+        tags: ['Cafe'],
+        media_url: 'https://assets.omnimux.ai/img/cafe.png',
+        thumb_url: 'https://assets.omnimux.ai/thumb/cafe.webp',
+      },
+    ]
+
+    const projected = assetLib.projectCloudMediaItems(cloudRows, {
+      mediaKind: 'video',
+      categoryLabels: { character: '角色', scene: '场景' },
+      alreadyKeys: ['cloud:cld_img_1'],
+    })
+    assert.equal(projected.length, 2)
+    assert.equal(projected[0].id, 'cloud:cld_vid_1')
+    assert.equal(projected[0].raw.libraryScope, 'cloud')
+    assert.equal(projected[0].raw.cloudAssetId, 'cld_vid_1')
+    assert.equal(projected[0].raw.fileName, 'Anchor Greeting.mp4')
+    assert.equal(projected[0].thumbUrl, 'https://assets.omnimux.ai/thumb/anchor.webp')
+    assert.equal(projected[0].subtitle, '女主播 / 室内口播')
+    assert.equal(projected[0].subtitle.includes('·'), false)
+    assert.equal(projected[0].subtitle.includes('云端分类：'), false)
+    assert.equal(projected[1].title, '城市街景 / 实景素材 033')
+    assert.equal(projected[1].title.includes('·'), false)
+    assert.equal(projected[1].alreadyAdded, true)
+
+    const stageCalls = []
+    let uploadCalls = 0
+    const localItems = assetLib.projectLibraryMediaItems([
+      {
+        id: 'loc_1',
+        name: 'Local Photo',
+        type: 'scene',
+        tags: [],
+        files: [{ id: 'f_loc', original_name: 'local.jpg', real_path: '/tmp/local.jpg', kind: 'file', size: 1200, visible: true }],
+      },
+    ], { mediaKind: 'image', categoryLabels: { scene: '场景' } })
+
+    const mixedStaged = await assetLib.stagePickedLibraryItems([
+      localItems[0],
+      assetLib.projectCloudMediaItems([cloudRows[1]], { mediaKind: 'image' })[0],
+    ], {
+      stageLocalPath: async (sourcePath, kind, fileName) => {
+        stageCalls.push({ type: 'local', sourcePath, kind, fileName })
+        return { sha256: '3'.repeat(64), kind, fileName, bytes: 1200 }
+      },
+      stageCloudAsset: async (cloudAssetId, kind, fileName) => {
+        stageCalls.push({ type: 'cloud', cloudAssetId, kind, fileName })
+        return { sha256: '4'.repeat(64), kind, fileName, bytes: 2400 }
+      },
+      uploadWebFile: async () => {
+        uploadCalls += 1
+        return null
+      },
+    })
+    assert.equal(uploadCalls, 0)
+    assert.equal(mixedStaged.length, 2)
+    assert.equal(mixedStaged[1].cloudAssetId, 'cld_img_1')
+    assert.deepEqual(stageCalls, [
+      { type: 'local', sourcePath: '/tmp/local.jpg', kind: 'image', fileName: 'local.jpg' },
+      { type: 'cloud', cloudAssetId: 'cld_img_1', kind: 'image', fileName: '城市街景 - 实景素材 033.png' },
+    ])
+
+    // Modal scope switching, dynamic facets, search debounce, load more, error visibility, and cross-scope selection
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    const confirmed = []
+    const cloudCalls = []
+    let localCalls = 0
+    let failNextCloud = false
+
+    const fetchAssets = async () => {
+      localCalls += 1
+      return [
+        {
+          id: 'loc_img_1',
+          name: 'Local Product Shot',
+          type: 'prop',
+          tags: ['Product'],
+          files: [{ id: 'f_loc_1', original_name: 'product.jpg', real_path: '/tmp/product.jpg', kind: 'file', size: 1000, visible: true }],
+        },
+      ]
+    }
+    const fetchCloudAssets = async (params) => {
+      cloudCalls.push(params)
+      if (failNextCloud) {
+        throw new Error('cloud backend offline')
+      }
+      if (params.offset > 0) {
+        return {
+          items: [{ id: 'cld_page2', name: 'Sunset Bridge', category: 'scene', media_type: 'image', media_url: 'https://assets.omnimux.ai/img/bridge.jpg', thumb_url: 'https://assets.omnimux.ai/thumb/bridge.webp' }],
+          total: 2,
+          offset: 1,
+          limit: 48,
+          facets: { categories: [{ id: 'scene', count: 2 }], subCategories: [{ id: 'nature', count: 2 }] },
+        }
+      }
+      if (params.category === 'scene' && !params.q) {
+        return {
+          items: [cloudRows[1]],
+          total: 2,
+          offset: 0,
+          limit: 48,
+          facets: { categories: [{ id: 'scene', count: 2 }], subCategories: [{ id: 'indoor', count: 1 }, { id: 'nature', count: 1 }] },
+        }
+      }
+      return {
+        items: params.q ? [] : [cloudRows[1]],
+        total: params.q ? 0 : 2,
+        offset: 0,
+        limit: 48,
+        facets: { categories: [{ id: 'scene', count: 2 }, { id: 'prop', count: 1 }], subCategories: [] },
+      }
+    }
+
+    try {
+      await act(async () => {
+        root.render(h(PublishAssetLibraryModal, {
+          open: true,
+          mediaKind: 'image',
+          purpose: 'media',
+          initialLibraryScope: 'cloud',
+          onClose: () => {},
+          onConfirmItems: (picked) => confirmed.push(picked),
+          fetchAssets,
+          fetchCloudAssets,
+          t: tZh,
+        }))
+      })
+      await flushUi()
+
+      assert.equal(localCalls, 0, 'opening directly in cloud scope must not fetch local library')
+      assert.equal(host.querySelector('[data-library-scope="cloud"]')?.getAttribute('data-active'), 'true')
+      assert.ok(host.textContent.includes('城市街景 / 实景素材 033'))
+
+      // Click 加载更多 -> appends Sunset Bridge
+      const loadMoreBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === '加载更多')
+      assert.ok(loadMoreBtn)
+      await act(async () => { loadMoreBtn.click() })
+      await flushUi()
+      assert.ok(host.textContent.includes('Sunset Bridge'))
+
+      // Select Sunset Bridge, then switch category to scene -> shows subCategory pill 室内空间
+      const cloudCard = [...host.querySelectorAll('[role="checkbox"]')].find((el) => el.textContent.includes('Sunset Bridge'))
+      assert.ok(cloudCard)
+      await act(async () => { cloudCard.click() })
+
+      const sceneTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.trim() === '场景')
+      assert.ok(sceneTab)
+      await act(async () => { sceneTab.click() })
+      await flushUi()
+      assert.ok(host.textContent.includes('室内空间'))
+
+      // Verify loadMore failure renders visibly even with pills.length > 0 && filteredItems.length > 0
+      failNextCloud = true
+      const sceneLoadMoreBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === '加载更多')
+      assert.ok(sceneLoadMoreBtn)
+      await act(async () => { sceneLoadMoreBtn.click() })
+      await flushUi()
+      assert.ok(host.querySelector('.omx-picker-load-error')?.textContent?.includes('cloud backend offline'))
+      failNextCloud = false
+
+      // Switch to 本地资产 -> Local Product Shot appears, pick it too, confirm returns both!
+      const localBtn = host.querySelector('[data-library-scope="local"]')
+      await act(async () => { localBtn.click() })
+      await flushUi()
+      assert.equal(localCalls, 1)
+      assert.ok(host.textContent.includes('Local Product Shot'))
+
+      const localCard = [...host.querySelectorAll('[role="checkbox"]')].find((el) => el.textContent.includes('Local Product Shot'))
+      await act(async () => { localCard.click() })
+
+      const confirmBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.includes('确认添加'))
+      assert.ok(confirmBtn && !confirmBtn.disabled)
+      await act(async () => { confirmBtn.click() })
+      assert.equal(confirmed.length, 1)
+      assert.deepEqual(confirmed[0].map((item) => item.raw.libraryScope).sort(), ['cloud', 'local'])
+
+      // Verify loadError remains visible while search query is active
+      failNextCloud = true
+      await act(async () => { host.querySelector('[data-library-scope="cloud"]').click() })
+      await flushUi()
+      const searchInput = host.querySelector('input.omx-picker-search-input')
+      assert.ok(searchInput)
+      await act(async () => {
+        delete searchInput.value
+        searchInput.value = 'needle'
+        searchInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+      })
+      await act(async () => { await new Promise((r) => setTimeout(r, 260)) })
+      await flushUi()
+      assert.ok(cloudCalls.some((c) => c.q === 'needle'))
+      assert.ok(host.textContent.includes('cloud backend offline'))
+    } finally {
+      await act(async () => { root.unmount() })
+      host.remove()
+    }
+  })
 })
 
 describe('publish-draft-state cover & unsupported platform logic', () => {
@@ -509,9 +727,14 @@ describe('PublishComposer & PublishHubTab media menu + video cover integration',
       await act(async () => { addTrigger.click() })
 
       const menuItems = [...host.querySelectorAll('[role="menuitem"]')]
-      assert.deepEqual(menuItems.map((m) => m.textContent.trim()), ['本地选择', '资产库'])
+      assert.deepEqual(menuItems.map((m) => m.textContent.trim()), ['本地文件', '本地资产库', '云端资产库'])
       await act(async () => { menuItems[1].click() })
-      assert.deepEqual(assetClicks[0], ['media', 'video', 'batch'])
+      assert.deepEqual(assetClicks[0], ['media', 'video', 'batch', 'local'])
+
+      await act(async () => { addTrigger.click() })
+      const menuItems2 = [...host.querySelectorAll('[role="menuitem"]')]
+      await act(async () => { menuItems2[2].click() })
+      assert.deepEqual(assetClicks[1], ['media', 'video', 'batch', 'cloud'])
 
       assert.ok(host.querySelector('[data-cover-section="true"]'))
       assert.ok(host.querySelector('[data-cover-auto-empty="true"]'))
@@ -530,6 +753,10 @@ describe('PublishComposer & PublishHubTab media menu + video cover integration',
           batchDraft: { ...props.batchDraft, mode: 'video', coverMode: 'custom' },
         }))
       })
+      const covLibBtn = host.querySelector('[data-cover-action="library"]')
+      assert.ok(covLibBtn)
+      await act(async () => { covLibBtn.click() })
+      assert.deepEqual(assetClicks[2], ['cover', 'image', 'batch', 'local'])
       assert.equal(host.querySelector('[data-cover-action="crop"]')?.disabled, true)
       assert.equal(host.querySelector('[data-cover-action="frame"]')?.disabled, true)
       assert.ok(host.querySelector('[data-cover-unsupported-hint="true"]')?.textContent.includes('TikTok'))

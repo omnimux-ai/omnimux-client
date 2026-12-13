@@ -1,6 +1,9 @@
 import { withVideoThumbnailTimeHint } from './publish-capabilities.js'
 
 export const ASSET_LIBRARY_ROUTE = '/omnimux/assets/library'
+export const CLOUD_ASSET_SEARCH_ROUTE = '/omnimux/assets/cloud/search'
+export const CLOUD_ASSET_MEDIA_ROUTE = '/omnimux/assets/cloud/media'
+export const CLOUD_ASSET_PAGE_SIZE = 48
 export const ASSET_LIBRARY_CATEGORIES = Object.freeze([
   'character',
   'scene',
@@ -9,9 +12,55 @@ export const ASSET_LIBRARY_CATEGORIES = Object.freeze([
   'knowledge',
   'custom',
 ])
+export const CLOUD_ASSET_CATEGORIES = Object.freeze([
+  'character',
+  'scene',
+  'prop',
+  'material',
+  'style',
+])
 
 const VIDEO_EXT_RE = /\.(?:mp4|mov|webm|m4v)$/i
 const IMAGE_EXT_RE = /\.(?:jpe?g|png|webp)$/i
+const MEDIA_EXT_PATH_RE = /\.(mp4|mov|webm|m4v|jpe?g|png|webp)$/i
+
+function cleanCloudText(raw) {
+  const lines = String(raw || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith('云端分类：') && !line.startsWith('云端来源：'))
+    .map((line) => line.replace(/\s*·\s*/g, ' / '))
+  return lines.join(' ').trim()
+}
+
+function buildCloudMediaFallbackUrl(id, which) {
+  return `${CLOUD_ASSET_MEDIA_ROUTE}?id=${encodeURIComponent(id)}&which=${encodeURIComponent(which)}`
+}
+
+function resolveCloudFileExtension(mediaUrl, mediaKind) {
+  const defaultExt = mediaKind === 'video' ? 'mp4' : 'jpg'
+  if (!mediaUrl) return defaultExt
+  try {
+    const pathname = new URL(mediaUrl, 'https://assets.omnimux.ai').pathname
+    const match = MEDIA_EXT_PATH_RE.exec(pathname)
+    return match ? match[1].toLowerCase() : defaultExt
+  } catch {
+    const clean = String(mediaUrl).split(/[?#]/)[0] || ''
+    const match = MEDIA_EXT_PATH_RE.exec(clean)
+    return match ? match[1].toLowerCase() : defaultExt
+  }
+}
+
+function buildCloudFileName(title, id, mediaUrl, mediaKind) {
+  const ext = resolveCloudFileExtension(mediaUrl, mediaKind)
+  const sanitized = String(title || id || 'cloud-asset')
+    .trim()
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-')
+    .replace(/^\.+/, '')
+    .trim()
+  const base = sanitized || String(id || 'cloud-asset')
+  return MEDIA_EXT_PATH_RE.test(base) ? base : `${base}.${ext}`
+}
 
 function buildLibraryPreviewUrl(assetId, fileId) {
   return `${ASSET_LIBRARY_ROUTE}/preview?id=${encodeURIComponent(assetId)}&file=${encodeURIComponent(fileId)}`
@@ -65,6 +114,60 @@ export async function fetchAssetLibrary(fetchImpl = fetch) {
 }
 
 /**
+ * Search official Cloud Assets filtered strictly by compatible media type and optional category/subCategory/query.
+ */
+export async function fetchCloudAssetLibrary({
+  mediaKind = 'image',
+  category = '',
+  subCategory = '',
+  q = '',
+  limit = CLOUD_ASSET_PAGE_SIZE,
+  offset = 0,
+  signal,
+} = {}, fetchImpl = fetch) {
+  const sp = new URLSearchParams()
+  sp.set('media_type', mediaKind === 'video' ? 'video' : 'image')
+  sp.set('include_facets', '1')
+  sp.set('limit', String(Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.min(200, Math.floor(Number(limit))) : CLOUD_ASSET_PAGE_SIZE))
+  sp.set('offset', String(Number.isFinite(Number(offset)) && Number(offset) >= 0 ? Math.floor(Number(offset)) : 0))
+  const cleanCat = String(category || '').trim()
+  if (cleanCat && cleanCat !== 'all') sp.set('category', cleanCat)
+  const cleanSub = String(subCategory || '').trim()
+  if (cleanSub && cleanSub !== 'all') sp.set('sub_category', cleanSub)
+  const cleanQ = String(q || '').trim()
+  if (cleanQ) sp.set('q', cleanQ)
+
+  const res = await fetchImpl(`${CLOUD_ASSET_SEARCH_ROUTE}?${sp.toString()}`, {
+    method: 'GET',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    ...(signal ? { signal } : {}),
+  })
+  const text = await res.text()
+  let data = null
+  if (text) {
+    try {
+      data = JSON.parse(text)
+    } catch (err) {
+      throw new Error(`Invalid cloud asset search JSON (${res.status}): ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+  if (!res.ok || data?.ok === false) {
+    throw new Error(data?.message || data?.error || `HTTP ${res.status}`)
+  }
+  return {
+    items: Array.isArray(data?.items) ? data.items : [],
+    total: Number.isFinite(Number(data?.total)) ? Number(data.total) : 0,
+    offset: Number.isFinite(Number(data?.offset)) ? Number(data.offset) : 0,
+    limit: Number.isFinite(Number(data?.limit)) ? Number(data.limit) : CLOUD_ASSET_PAGE_SIZE,
+    facets: {
+      categories: Array.isArray(data?.facets?.categories) ? data.facets.categories : [],
+      subCategories: Array.isArray(data?.facets?.subCategories) ? data.facets.subCategories : [],
+    },
+  }
+}
+
+/**
  * Project asset library entries into `MediaPickerDialogBase` card items filtered strictly by supported extensions.
  */
 export function projectLibraryMediaItems(assets = [], {
@@ -109,6 +212,7 @@ export function projectLibraryMediaItems(assets = [], {
         alreadyAdded: alreadySet.has(id) || alreadySet.has(dedupeKey) || alreadySet.has(fileName),
         sizeBytes: typeof file.size === 'number' && Number.isFinite(file.size) ? file.size : undefined,
         raw: {
+          libraryScope: 'local',
           assetId: asset.id,
           fileId: file.id,
           realPath: typeof file.real_path === 'string' ? file.real_path.trim() : '',
@@ -119,6 +223,56 @@ export function projectLibraryMediaItems(assets = [], {
         },
       })
     }
+  }
+
+  return out
+}
+
+/**
+ * Project official Cloud Asset catalog rows into `MediaPickerDialogBase` card items.
+ */
+export function projectCloudMediaItems(rows = [], {
+  mediaKind = 'image',
+  categoryLabels = {},
+  alreadyKeys = [],
+} = {}) {
+  const alreadySet = alreadyKeys instanceof Set ? alreadyKeys : new Set(Array.isArray(alreadyKeys) ? alreadyKeys : [])
+  const out = []
+
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (!row || typeof row !== 'object' || !row.id) continue
+    const cloudAssetId = String(row.id).trim()
+    if (!cloudAssetId) continue
+
+    const id = `cloud:${cloudAssetId}`
+    const source = String(row.category || '').trim() || 'material'
+    const badgeLabel = categoryLabels[source] || categoryLabels.material || source
+    const title = cleanCloudText(row.name) || cloudAssetId
+    const subtitle = cleanCloudText(row.description)
+    const mediaUrl = String(row.media_url || row.meta?.source_media_url || '').trim() || buildCloudMediaFallbackUrl(cloudAssetId, 'media')
+    const thumbUrl = String(row.thumb_url || row.cover_url || row.meta?.source_cover_url || '').trim() || buildCloudMediaFallbackUrl(cloudAssetId, 'cover')
+    const tags = Array.isArray(row.tags) ? row.tags.map((tag) => String(tag || '').trim()).filter(Boolean) : []
+    const fileName = buildCloudFileName(title, cloudAssetId, row.media_url || row.meta?.source_media_url || '', mediaKind)
+
+    out.push({
+      id,
+      dedupeKey: id,
+      title,
+      ...(subtitle ? { subtitle } : {}),
+      badgeLabel,
+      source,
+      mediaKind,
+      url: mediaKind === 'video' ? withVideoThumbnailTimeHint(mediaUrl) : mediaUrl,
+      thumbUrl,
+      searchText: [title, subtitle, ...tags, badgeLabel].filter(Boolean).join(' '),
+      alreadyAdded: alreadySet.has(id) || alreadySet.has(cloudAssetId),
+      raw: {
+        libraryScope: 'cloud',
+        cloudAssetId,
+        fileName,
+        kind: mediaKind,
+      },
+    })
   }
 
   return out
@@ -150,11 +304,11 @@ export function collectLibraryTagPills(assets = [], { mediaKind = 'image', allLa
 }
 
 /**
- * Stage selected library items into `omnimux-social` media-store, falling back to same-origin preview upload
- * when `real_path` is unavailable or blocked.
+ * Stage selected local/cloud library items into `omnimux-social` media-store without mutating the local library.
  */
 export async function stagePickedLibraryItems(selectedItems = [], {
   stageLocalPath,
+  stageCloudAsset,
   uploadWebFile,
   fetchImpl = fetch,
 } = {}) {
@@ -163,6 +317,21 @@ export async function stagePickedLibraryItems(selectedItems = [], {
     const raw = item?.raw || {}
     const fileName = raw.fileName || item?.title || 'media'
     let mediaItem = null
+
+    if (raw.libraryScope === 'cloud' && raw.cloudAssetId) {
+      if (typeof stageCloudAsset !== 'function') {
+        throw new Error('Cloud asset staging handler is unavailable')
+      }
+      mediaItem = await stageCloudAsset(raw.cloudAssetId, raw.kind, fileName)
+      if (mediaItem) {
+        staged.push({
+          ...mediaItem,
+          fileName: raw.fileName || mediaItem.fileName,
+          cloudAssetId: raw.cloudAssetId,
+        })
+      }
+      continue
+    }
 
     if (isAbsoluteFilePath(raw.realPath) && typeof stageLocalPath === 'function') {
       try {

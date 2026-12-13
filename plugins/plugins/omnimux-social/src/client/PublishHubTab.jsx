@@ -606,6 +606,12 @@ export function PublishHubTab({
           const res = await api.stagePublishMedia({ sourcePath })
           return res?.media ? { ...res.media, previewUrl: api.publishMediaUrl(res.media.sha256) } : null
         },
+        stageCloudAsset: async (cloudAssetId, kind) => {
+          const res = await api.stagePublishMedia({ cloudAssetId, kind })
+          return res?.media
+            ? { ...res.media, cloudAssetId, previewUrl: api.publishMediaUrl(res.media.sha256) }
+            : null
+        },
         uploadWebFile: async (file) => {
           const res = await api.uploadPublishMedia(file)
           return res?.media
@@ -1319,8 +1325,13 @@ export function PublishHubTab({
           }}
           onStageLocalPaths={handleStageLocalPaths}
           onUploadWebFiles={handleUploadWebFiles}
-          onOpenAssetLibrary={(purpose, mediaKind, targetScope) => {
-            setAssetPickerRequest({ purpose, mediaKind, targetScope })
+          onOpenAssetLibrary={(purpose, mediaKind, targetScope, libraryScope = 'local') => {
+            setAssetPickerRequest({
+              purpose,
+              mediaKind,
+              targetScope,
+              libraryScope: libraryScope === 'cloud' ? 'cloud' : 'local',
+            })
           }}
           onStageCoverLocalPath={handleStageCoverLocalPath}
           onUploadCoverFile={handleUploadCoverFile}
@@ -1558,6 +1569,7 @@ export function PublishHubTab({
         open={Boolean(assetPickerRequest)}
         mediaKind={assetPickerRequest?.mediaKind || 'image'}
         purpose={assetPickerRequest?.purpose || 'media'}
+        initialLibraryScope={assetPickerRequest?.libraryScope || 'local'}
         alreadyKeys={(() => {
           if (!assetPickerRequest) return []
           const acc = assetPickerRequest.targetScope !== 'batch'
@@ -1565,9 +1577,17 @@ export function PublishHubTab({
             : null
           const eff = acc ? resolveAccountEffectiveDraft(acc, batchDraft, accountOverrides) : batchDraft
           if (assetPickerRequest.purpose === 'cover') {
-            return eff.customCover?.fileName ? [eff.customCover.fileName] : []
+            return [
+              eff.customCover?.fileName,
+              eff.customCover?.cloudAssetId ? `cloud:${eff.customCover.cloudAssetId}` : null,
+            ].filter(Boolean)
           }
-          return (eff.mediaItems || []).map((m) => m.fileName).filter(Boolean)
+          const keys = []
+          for (const m of eff.mediaItems || []) {
+            if (m?.fileName) keys.push(m.fileName)
+            if (m?.cloudAssetId) keys.push(`cloud:${m.cloudAssetId}`)
+          }
+          return keys
         })()}
         onClose={() => setAssetPickerRequest(null)}
         onConfirmItems={handleConfirmAssetLibraryItems}

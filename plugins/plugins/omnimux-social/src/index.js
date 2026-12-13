@@ -184,6 +184,7 @@ export function apply(ctx, config = {}) {
     mediaStore,
     recordsStore: publishRecordsStore,
     riskController,
+    getAssetLibraryService: () => ctx.get?.('assetLibrary') ?? null,
     onPublishedAccount: ({ accountId }) => analyticsService.schedulePostPublishRefresh({ accountId }),
     logger: ctx.logger,
   })
@@ -601,7 +602,8 @@ export function apply(ctx, config = {}) {
       async: { type: 'boolean', description: 'Queue confirm_publish or publish_now in background per-account queue and return queued state immediately (default false for Agent tool calls, true for HTTP UI routes)' },
       accountId: { type: 'string', description: 'Single account ID filter for list action' },
       accountIds: { type: 'array', items: { type: 'string' }, description: 'Target agent_usable account IDs for create_draft or publish_now' },
-      sourcePath: { type: 'string', description: 'Local file path for stage_media' },
+      sourcePath: { type: 'string', description: 'Local file path for stage_media (mutually exclusive with cloudAssetId)' },
+      cloudAssetId: { type: 'string', description: 'Cloud catalog asset ID for stage_media into publish media store without adding to local library (mutually exclusive with sourcePath)' },
       mimeType: { type: 'string', description: 'Optional MIME type for stage_media' },
       kind: { type: 'string', enum: ['video', 'image'], description: 'Media kind for stage_media' },
       mediaPaths: { type: 'array', items: { type: 'string' }, description: 'Local media file paths to stage during create_draft or publish_now' },
