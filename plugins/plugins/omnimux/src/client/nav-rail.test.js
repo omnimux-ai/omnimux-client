@@ -2101,4 +2101,180 @@ describe('nav-rail 固定左侧导航轨', () => {
       }
     }), { seed: 784, numRuns: 10 })
   })
+
+  it('属性测试（全穷举）：远程控制按钮在触发器位置、导航可用性与弹窗/舞台状态全部 96 种有限组合下始终路由正确且绝不误开账号设置', () => {
+    const triggerModes = ['absent', 'data-plugin-intl', 'sidebar-drawer', 'unrelated-nested-dialog']
+    const navModes = ['openBundle', 'openBundle-throws-selectPanel', 'selectPanel-only', 'selectPanel-throws-official-row', 'official-row-only', 'none']
+    const stageModes = ['none', 'active-stage']
+    const settingsModes = ['launcher-only', 'direct-trigger']
+    const combinations = []
+    for (const triggerMode of triggerModes) {
+      for (const navMode of navModes) {
+        for (const stageMode of stageModes) {
+          for (const settingsMode of settingsModes) {
+            combinations.push({ triggerMode, navMode, stageMode, settingsMode })
+          }
+        }
+      }
+    }
+
+    for (const { triggerMode, navMode, stageMode, settingsMode } of combinations) {
+      const { win, doc } = setupDom()
+      const footerSlot = doc.querySelector('[data-slot="sidebar.footer.action"]')
+      footerSlot.innerHTML = ''
+      doc.querySelector('[data-slot="sidebar.settings"]')?.remove()
+
+      const footArea = doc.querySelector('.SidebarRoot_footArea__qa')
+      let launcherClicks = 0
+      let directSettingsClicks = 0
+      if (settingsMode === 'launcher-only') {
+        const launcherSlot = doc.createElement('div')
+        launcherSlot.setAttribute('data-slot', 'settings.launcher')
+        const launcherBtn = doc.createElement('button')
+        launcherBtn.type = 'button'
+        launcherBtn.setAttribute('aria-haspopup', 'menu')
+        launcherBtn.setAttribute('aria-expanded', 'false')
+        launcherBtn.addEventListener('click', () => { launcherClicks += 1 })
+        launcherSlot.append(launcherBtn)
+        footArea.append(launcherSlot)
+      } else {
+        const settingsSlot = doc.createElement('div')
+        settingsSlot.setAttribute('data-slot', 'sidebar.settings')
+        const directBtn = doc.createElement('button')
+        directBtn.type = 'button'
+        directBtn.addEventListener('click', () => { directSettingsClicks += 1 })
+        const triggerSpan = doc.createElement('span')
+        triggerSpan.setAttribute('data-slot', 'settings.trigger')
+        triggerSpan.textContent = '设置'
+        directBtn.append(triggerSpan)
+        settingsSlot.append(directBtn)
+        footArea.append(settingsSlot)
+      }
+
+      let remoteTriggerClicks = 0
+      let remoteTriggerEl = null
+      if (triggerMode === 'data-plugin-intl') {
+        const item = doc.createElement('div')
+        item.setAttribute('data-slot-item', '')
+        item.setAttribute('data-plugin', '@agents-anywhere/dsh-bridge-next')
+        remoteTriggerEl = doc.createElement('button')
+        remoteTriggerEl.type = 'button'
+        remoteTriggerEl.setAttribute('aria-haspopup', 'dialog')
+        remoteTriggerEl.setAttribute('aria-label', 'Contrôle à distance')
+        remoteTriggerEl.setAttribute('aria-expanded', 'false')
+        item.append(remoteTriggerEl)
+        footerSlot.append(item)
+      } else if (triggerMode === 'sidebar-drawer') {
+        const sidebar = doc.querySelector('.SidebarRoot_root__qa')
+        sidebar.setAttribute('role', 'dialog')
+        sidebar.setAttribute('data-shortcut-modal', 'sidebar')
+        remoteTriggerEl = doc.createElement('button')
+        remoteTriggerEl.type = 'button'
+        remoteTriggerEl.setAttribute('aria-haspopup', 'dialog')
+        remoteTriggerEl.setAttribute('aria-label', '远程控制')
+        remoteTriggerEl.setAttribute('aria-expanded', 'false')
+        footerSlot.append(remoteTriggerEl)
+      } else if (triggerMode === 'unrelated-nested-dialog') {
+        const nested = doc.createElement('div')
+        nested.setAttribute('role', 'dialog')
+        nested.setAttribute('data-shortcut-modal', 'settings')
+        remoteTriggerEl = doc.createElement('button')
+        remoteTriggerEl.type = 'button'
+        remoteTriggerEl.setAttribute('aria-haspopup', 'dialog')
+        remoteTriggerEl.setAttribute('aria-label', '远程控制')
+        remoteTriggerEl.setAttribute('aria-expanded', 'false')
+        nested.append(remoteTriggerEl)
+        footerSlot.append(nested)
+      }
+      remoteTriggerEl?.addEventListener('click', () => {
+        remoteTriggerClicks += 1
+        remoteTriggerEl.setAttribute('aria-expanded', 'true')
+      })
+
+      const officialPluginsRow = doc.querySelector('[data-entry="plugins"] button')
+      let officialPluginsClicks = 0
+      officialPluginsRow.addEventListener('click', () => { officialPluginsClicks += 1 })
+      if (navMode === 'none') {
+        officialPluginsRow.closest('[data-entry="plugins"]')?.remove()
+      }
+
+      const openBundleCalls = []
+      const selectPanelCalls = []
+      bindWorkbenchDeps({
+        getPluginNavigation: navMode === 'openBundle' || navMode === 'openBundle-throws-selectPanel'
+          ? () => ({
+              openBundle: (name) => {
+                if (navMode === 'openBundle-throws-selectPanel') throw new Error('boom')
+                openBundleCalls.push(name)
+              },
+            })
+          : null,
+        layout: navMode === 'openBundle' || navMode === 'openBundle-throws-selectPanel' || navMode === 'selectPanel-only' || navMode === 'selectPanel-throws-official-row'
+          ? {
+              selectPanel: (id) => {
+                if (navMode === 'selectPanel-throws-official-row') throw new Error('plugins not registered')
+                selectPanelCalls.push(id)
+              },
+            }
+          : null,
+      })
+
+      const releasedStages = []
+      win.__omnimuxStage = {
+        release: (id) => { releasedStages.push(id) },
+      }
+      if (stageMode === 'active-stage') {
+        doc.documentElement.dataset.dshProductStage = 'omnimux-inspiration'
+      }
+
+      const disposeRail = installNavRail(doc)
+      try {
+        const railBtn = doc.querySelector('[data-omnimux-rail-item="remote-control"]')
+        railBtn.click()
+
+        assert.equal(launcherClicks, 0, `${triggerMode}/${navMode}/${settingsMode}: 禁止回退点击账号菜单 launcher`)
+        assert.equal(directSettingsClicks, 0, `${triggerMode}/${navMode}/${settingsMode}: 禁止回退点击设置触发器`)
+
+        const expectDirectTrigger = triggerMode === 'data-plugin-intl' || triggerMode === 'sidebar-drawer'
+        if (expectDirectTrigger) {
+          assert.equal(remoteTriggerClicks, 1)
+          assert.equal(railBtn.getAttribute('aria-expanded'), 'true')
+          assert.deepEqual(openBundleCalls, [])
+          assert.deepEqual(selectPanelCalls, [])
+          assert.equal(officialPluginsClicks, 0)
+        } else {
+          assert.equal(remoteTriggerClicks, 0)
+          assert.equal(railBtn.getAttribute('aria-expanded'), 'false')
+
+          if (navMode === 'openBundle') {
+            assert.deepEqual(openBundleCalls, ['@agents-anywhere/dsh-bridge-next'])
+            assert.deepEqual(selectPanelCalls, [])
+            assert.equal(officialPluginsClicks, 0)
+          } else if (navMode === 'openBundle-throws-selectPanel' || navMode === 'selectPanel-only') {
+            assert.deepEqual(openBundleCalls, [])
+            assert.deepEqual(selectPanelCalls, ['plugins'])
+            assert.equal(officialPluginsClicks, 0)
+          } else if (navMode === 'selectPanel-throws-official-row' || navMode === 'official-row-only') {
+            assert.deepEqual(openBundleCalls, [])
+            assert.deepEqual(selectPanelCalls, [])
+            assert.equal(officialPluginsClicks, 1)
+          } else {
+            assert.deepEqual(openBundleCalls, [])
+            assert.deepEqual(selectPanelCalls, [])
+            assert.equal(officialPluginsClicks, 0)
+          }
+
+          if (stageMode === 'active-stage') {
+            const shouldRelease = navMode !== 'none'
+            assert.deepEqual(releasedStages, shouldRelease ? ['omnimux-inspiration'] : [])
+            assert.equal(doc.documentElement.dataset.dshProductStage, shouldRelease ? undefined : 'omnimux-inspiration')
+          }
+        }
+      } finally {
+        delete win.__omnimuxStage
+        disposeRail()
+        resetNavFixture()
+      }
+    }
+  })
 })

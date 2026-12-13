@@ -14,6 +14,7 @@
  *   workspaces?: object | null,
  *   uiWorkspace?: object | null,
  *   getSessionNavigation?: (() => object | null | undefined) | null,
+ *   getPluginNavigation?: (() => object | null | undefined) | null,
  * }} */
 const deps = {
   betterSidebar: null,
@@ -23,6 +24,7 @@ const deps = {
   workspaces: null,
   uiWorkspace: null,
   getSessionNavigation: null,
+  getPluginNavigation: null,
 }
 
 /** @type {string | undefined} 最近一次在屏的非空会话 id（内存级缓存，供非会话页切回上下文）。 */
@@ -70,6 +72,9 @@ export function bindWorkbenchDeps(next = {}) {
   if (next.getSessionNavigation !== undefined) {
     deps.getSessionNavigation = typeof next.getSessionNavigation === 'function' ? next.getSessionNavigation : null
   }
+  if (next.getPluginNavigation !== undefined) {
+    deps.getPluginNavigation = typeof next.getPluginNavigation === 'function' ? next.getPluginNavigation : null
+  }
 }
 
 export function getWorkbenchService() {
@@ -94,6 +99,10 @@ export function getWorkbenchUiWorkspace() {
 
 export function getWorkbenchSessionNavigation() {
   return deps.getSessionNavigation || null
+}
+
+export function getWorkbenchPluginNavigation() {
+  return deps.getPluginNavigation || null
 }
 
 /**
@@ -147,6 +156,7 @@ export function resetWorkbenchHostAdapter() {
   deps.workspaces = null
   deps.uiWorkspace = null
   deps.getSessionNavigation = null
+  deps.getPluginNavigation = null
   lastMountedSessionId = undefined
   activeEmbeddedSessionId = undefined
   attachedStore = null

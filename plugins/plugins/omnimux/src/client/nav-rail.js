@@ -52,6 +52,7 @@ import { subscribeWorkbench } from './workbench/event-bus.js'
 import {
   currentSessionId,
   getWorkbenchLayout,
+  getWorkbenchPluginNavigation,
   hostDocument,
   hostWindow,
 } from './workbench/host-adapter.js'
@@ -77,7 +78,9 @@ export const NAV_RAIL_PIN_CONTEXT_MENU_ID = 'omnimux-nav-rail-pin-context-menu'
 
 const OFFICIAL_PANEL_IDS = Object.freeze(['plugins', 'schedules'])
 const DESKTOP_SETTINGS_TAB_RE = /^(桌面设置|Desktop settings)$/u
+const REMOTE_CONTROL_BUNDLE_NAME = '@agents-anywhere/dsh-bridge-next'
 const REMOTE_CONTROL_BUTTON_SELECTOR = [
+  `[data-slot="sidebar.footer.action"] [data-plugin="${REMOTE_CONTROL_BUNDLE_NAME}"] button[aria-haspopup="dialog"]`,
   '[data-slot="sidebar.footer.action"] button[aria-haspopup="dialog"][aria-label="远程控制"]',
   '[data-slot="sidebar.footer.action"] button[aria-haspopup="dialog"][aria-label="Remote Control"]',
   '[data-slot="sidebar.footer.action"] button[aria-haspopup="dialog"][aria-label="Mobile connection"]',
@@ -989,10 +992,6 @@ function findSettingsLauncherTrigger(doc) {
     .find(isSettingsTrigger) ?? null
 }
 
-function findSettingsTrigger(doc) {
-  return findDirectSettingsTrigger(doc) || findSettingsLauncherTrigger(doc)
-}
-
 function findAccountMenuElement(doc) {
   const menus = doc?.querySelectorAll?.('[role="menu"]') || []
   for (const menu of menus) {
@@ -1005,11 +1004,20 @@ function findAccountMenuElement(doc) {
 }
 
 function findRemoteControlTrigger(doc) {
-  return doc.querySelector(REMOTE_CONTROL_BUTTON_SELECTOR)
-    || Array.from(doc.querySelectorAll?.('[data-slot="sidebar.footer.action"] button') || [])
-      .find((btn) => /远程控制|Remote Control|Mobile connection|手机连接|Agents Anywhere/i.test(
-        `${btn.getAttribute?.('aria-label') || ''} ${btn.textContent || ''}`,
-      ))
+  const candidates = doc?.querySelectorAll?.(REMOTE_CONTROL_BUTTON_SELECTOR) || []
+  for (const btn of candidates) {
+    if (isSettingsTrigger(btn)) return btn
+  }
+  const byPlugin = doc?.querySelectorAll?.(
+    `[data-slot="sidebar.footer.action"] [data-plugin="${REMOTE_CONTROL_BUNDLE_NAME}"] button`,
+  ) || []
+  for (const btn of byPlugin) {
+    if (isSettingsTrigger(btn)) return btn
+  }
+  return Array.from(doc?.querySelectorAll?.('[data-slot="sidebar.footer.action"] button') || [])
+    .find((btn) => isSettingsTrigger(btn) && /远程控制|Remote Control|Mobile connection|手机连接|Agents Anywhere/i.test(
+      `${btn.getAttribute?.('aria-label') || ''} ${btn.textContent || ''}`,
+    ))
     || null
 }
 
@@ -1629,6 +1637,39 @@ export function installNavRail(doc = resolveDoc()) {
     }
   }
 
+  const openRemoteControlPluginsEntry = () => {
+    try {
+      const pluginNav = getWorkbenchPluginNavigation()?.()
+      if (typeof pluginNav?.openBundle === 'function') {
+        pluginNav.openBundle(REMOTE_CONTROL_BUNDLE_NAME)
+        clearHomeExitTransition(doc)
+        releaseCurrentProductStage()
+        return true
+      }
+    } catch (error) {
+      console.debug('[omnimux-nav-rail] pluginNavigation.openBundle failed for remote control', error)
+    }
+    const layout = getWorkbenchLayout()
+    if (typeof layout?.selectPanel === 'function') {
+      try {
+        layout.selectPanel('plugins')
+        clearHomeExitTransition(doc)
+        releaseCurrentProductStage()
+        return true
+      } catch (error) {
+        console.debug('[omnimux-nav-rail] layout.selectPanel("plugins") failed for remote control', error)
+      }
+    }
+    const pluginsRow = findOfficialPanelTrigger(doc, 'plugins')
+    if (pluginsRow) {
+      clearHomeExitTransition(doc)
+      releaseCurrentProductStage()
+      triggerClick(pluginsRow)
+      return true
+    }
+    return false
+  }
+
   const handleRemoteControlClick = () => {
     const remoteBtn = findRemoteControlTrigger(doc)
     if (remoteBtn) {
@@ -1636,8 +1677,10 @@ export function installNavRail(doc = resolveDoc()) {
       syncAll()
       return
     }
-    const settingsBtn = findSettingsTrigger(doc)
-    if (settingsBtn) triggerClick(settingsBtn)
+    if (openRemoteControlPluginsEntry()) {
+      requestRailActivationSync()
+      syncAll()
+    }
   }
 
   const stampAccountSettingsMenuAnchor = () => {
