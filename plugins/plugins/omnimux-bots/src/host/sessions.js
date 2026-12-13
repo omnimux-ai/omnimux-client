@@ -56,6 +56,32 @@ export async function flushNativeSession(ctx, session) {
   }
 }
 
+// DSH shares a cold resume by session ID. Aborting our wait does not abort
+// that resume. Keep its guard until the native promise settles so the next
+// invitation can pause just this member instead of blocking the whole room.
+const pendingAttachments = new WeakMap()
+
+export async function resolveSessionAgent(ctx, sessionId, isCurrent) {
+  const controller = ctx.sessionController
+  if (ctx.agents?.get?.(sessionId)) return controller.resolveAgent(sessionId)
+  let pending = pendingAttachments.get(ctx)
+  const previous = pending?.get(sessionId)
+  if (previous && !previous()) {
+    throw new BotError('unavailable', 'The stopped session is still attaching.')
+  }
+  if (!isCurrent || previous) return controller.resolveAgent(sessionId)
+  if (!pending) {
+    pending = new Map()
+    pendingAttachments.set(ctx, pending)
+  }
+  pending.set(sessionId, isCurrent)
+  try {
+    return await controller.resolveAgent(sessionId)
+  } finally {
+    pending.delete(sessionId)
+  }
+}
+
 // Only reads and attachment are interruptible. Never release a native create
 // to another caller that might provision the same reservation a second time.
 async function readForProvision(signal, read, disposeLate) {
@@ -107,7 +133,9 @@ export async function provisionSession(ctx, { sessionId, workspaceId, cwd: expli
     } finally {
       existing[Symbol.dispose]()
     }
-    const resolution = await readForProvision(signal, () => ctx.sessionController.resolveAgent(sessionId))
+    const resolution = await readForProvision(signal,
+      () => resolveSessionAgent(ctx, sessionId, signal ? () => !signal.aborted : undefined),
+    )
     signal?.throwIfAborted()
     if (resolution.error) throw resolution.error
     if (resolution.agent?.id !== sessionId) {

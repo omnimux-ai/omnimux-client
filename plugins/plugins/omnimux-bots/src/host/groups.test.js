@@ -2099,6 +2099,78 @@ async function checkStoppedMemberPreparation(t, stage) {
 test('group stop releases ordered posts during a stalled member session read', t => checkStoppedMemberPreparation(t, 'read'))
 test('group stop releases ordered posts during a stalled member attachment', t => checkStoppedMemberPreparation(t, 'attach'))
 
+async function checkSharedAttachmentAfterStop(t, recovering) {
+  const setup = recovering ? await coldGroup(t) : await deliveryRoom(t)
+  const { h, room, peer, lead } = setup
+  const runtime = recovering ? await setup.reopen() : setup.runtime
+  const db = runtime.scheduler.coordDb
+  const post = body => runtime.handleHttpRequest({ method: 'POST', subpath: 'groups/' + room.id + '/post', body })
+  await runtime.groups.updateGroup(room.id, { reply_mode: 'everyone' })
+  const sid = setup.prompt?.sessionId ?? await runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(bot => bot.id === peer.botId))
+  const agent = h.agents.get(sid)
+  h.agents.delete(sid)
+  h.setResponder(async () => 'Ready')
+  const before = h.promptsDelivered.length
+  const observe = h.ctx.sessionQuery.observeSession
+  const resolve = h.ctx.sessionController.resolveAgent
+  const release = Promise.withResolvers()
+  let shared
+  let retry
+  h.ctx.sessionQuery.observeSession = async (id, options) => {
+    const observation = await observe(id, options)
+    if (id === sid && !h.agents.has(sid)) {
+      observation.source = 'cold'
+      if (recovering) observation.events = [
+        { type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: [setup.prompt] } },
+      ]
+      observation.persistedEventCount = observation.events.length
+    }
+    return observation
+  }
+  // The pinned controller joins the same unpublished resume for every waiter.
+  h.ctx.sessionController.resolveAgent = id => {
+    if (id !== sid || h.agents.has(id)) return resolve(id)
+    return shared ??= release.promise.then(() => {
+      h.agents.set(id, agent)
+      return { agent }
+    })
+  }
+  let held
+  try {
+    if (recovering) {
+      retry = runtime.handleHttpRequest({ method: 'POST', subpath: 'works/' + setup.workId + '/resume', body: {} })
+    } else {
+      await post({ text: 'old post', requestId: 'before-shared' })
+    }
+    await waitForGroup(() => shared)
+    assert.equal((await runtime.groups.stopRoomWork(room.id)).stopped, true)
+    await post({ text: 'new post', requestId: 'after-shared' })
+    await waitForGroup(() => h.promptsDelivered.length === before + 1)
+    assert.equal(h.promptsDelivered.at(-1).source.botId, lead.botId)
+    const works = db.listWorks({ roomId: room.id, botId: peer.botId, kind: 'room_work' })
+    assert.equal(works.filter(work => work.status === 'stopped').length, 1)
+    held = works.find(work => work.status === 'needs_verification')
+    assert.equal(held?.pauseReason, 'room_delivery_unknown')
+    assert.ok(!held.activeDeliveryKey)
+  } finally {
+    release.resolve()
+    await shared
+    h.ctx.sessionQuery.observeSession = observe
+    h.ctx.sessionController.resolveAgent = resolve
+    if (retry) assert.equal((await retry).resumed, false)
+  }
+  await runtime.handleHttpRequest({ method: 'POST', subpath: 'works/' + held.workId + '/resume', body: {} })
+  await waitForGroup(() => db.getWork(held.workId).status === 'done')
+  const delivered = h.promptsDelivered.slice(before)
+  assert.deepEqual(delivered.map(msg => msg.source.botId), [lead.botId, peer.botId])
+  assert.equal(delivered[1].sessionId, sid)
+  assert.equal(delivered[1].source.coordWorkId, held.workId)
+  for (const msg of delivered) assert.match(msg.content[0].text, /new post/)
+}
+
+test('group stop isolates an unpublished shared attachment during an ordered post', t => checkSharedAttachmentAfterStop(t, false))
+test('group stop isolates an unpublished shared attachment during inbox recovery', t => checkSharedAttachmentAfterStop(t, true))
+
 test('group stop frees the ordered group while image capability lookup is pending', async t => {
   const { h, runtime, room, peer, lead, post, db } = await deliveryRoom(t)
   await runtime.groups.updateGroup(room.id, { reply_mode: 'everyone' })

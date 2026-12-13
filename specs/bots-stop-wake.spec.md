@@ -8,7 +8,7 @@
 
 ## 回归验证
 
-固定同一批测试与输入，通过 Node 模块加载钩子只把七份 Host 实现切回 `54777427`，保留候选测试。运行 `node --test --test-name-pattern='^(group stop |task stop verifies native|cold parked delegation)' plugins/plugins/omnimux-bots/src/host/{groups,index,scheduler}.test.js`。基线共 46 项失败、6 项对照通过。候选 52 项全部通过，无跳过。
+固定同一批测试与输入，通过 Node 模块加载钩子只把七份 Host 实现切回 `54777427`，保留候选测试。运行 `node --test --test-name-pattern='^(group stop |task stop verifies native|cold parked delegation)' plugins/plugins/omnimux-bots/src/host/{groups,index,scheduler}.test.js`。基线共 48 项失败、6 项对照通过。候选 54 项全部通过，无跳过。
 
 ### 群聊取消与目标停止回执
 
@@ -56,7 +56,15 @@
 - 性质：新帖子不等待已停止的会话读或挂载。迟到的读取结果应释放，旧帖不能投递。实际创建和写入仍按原顺序串行。
 - 属性用例：`plugins/plugins/omnimux-bots/src/host/groups.test.js`
 - 撤回后失败：54777427 和 7687c27e 两项均等待新帖投递超时，旧读取或挂载仍然占用队列。
-- 恢复后通过：旧操作尚未返回时，新帖按序到达两名成员。随后旧观察结果只释放一次，没有旧投递。
+- 恢复后通过：当宿主已有可用 Agent 时，旧操作尚未返回，新帖按序到达两名成员。随后旧观察结果只释放一次，没有旧投递。
+
+### 未挂载成员仍在共用原生恢复请求
+
+- 输入范围：首位成员尚未发布 Agent，宿主按会话标识共用挂载请求。分别在有序群帖准备和重启后的收件箱核验期间全部停止，再发新帖。
+- 性质：新帖不能继续等待已停止的共用请求。保留该成员的待核验邀请，允许其他成员回复。宿主完成挂载后可在原会话显式继续该邀请，不重发旧帖。
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/groups.test.js`
+- 撤回后失败：54777427 和 f171da7e 上两种输入均在等待下一成员收到新帖时超时。对应锁定宿主的 `ApiSessionAgentController.resolve` 按会话共用未完成的恢复请求。
+- 恢复后通过：两例均在挂载完成前送达下一成员一次。首位成员的旧工单停止，新邀请待核验，显式继续后沿用原会话和新工单各执行一次。
 
 ### 停止期间的成员范围
 

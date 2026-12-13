@@ -1,7 +1,7 @@
 import { inspectDeliveryStatusFromEvents } from './delivery.js'
 import { digest, invitationId } from './room-posts.js'
 import { readRelayContext } from './room-relay.js'
-import { assertSession, observe } from './sessions.js'
+import { assertSession, observe, resolveSessionAgent } from './sessions.js'
 
 export function isExplicitRoomStop(cause) {
   return ['user', 'parent', 'hook'].includes(cause)
@@ -50,7 +50,7 @@ export async function roomTurnEvidence(ctx, sessionId, idempotencyKey, isCurrent
     if (!agent && (interruptedClaim || result.status === 'queued')) {
       // Attachment lets the native driver restore unstarted claims. Only
       // a subsequent observation of the original item can authorize a wake.
-      const resolved = await ctx.sessionController?.resolveAgent?.(sessionId)
+      const resolved = await resolveSessionAgent(ctx, sessionId, isCurrent)
       if (!resolved?.agent || ctx.agents?.get?.(sessionId) !== resolved.agent) return
       return roomTurnEvidence(ctx, sessionId, idempotencyKey, isCurrent)
     }
