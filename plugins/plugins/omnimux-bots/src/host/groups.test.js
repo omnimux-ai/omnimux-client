@@ -2731,6 +2731,61 @@ async function checkEarlyWakeResult(t, confirm) {
 test('group startup defers a live completion until the wake is confirmed', t => checkEarlyWakeResult(t, false))
 test('group startup keeps an early live completion on successful wake', t => checkEarlyWakeResult(t, true))
 
+test('group startup shares the probe limit with a recovered live turn ending', async t => {
+  const { runtime, h, db, agent, prompt, workId, room, peer } = await coldGroup(t)
+  const events = completedEvidence(prompt)
+  for (const event of events.slice(0, 2)) agent.session.events.push(event)
+  agent.status = 'running'
+  const cold = new Set()
+  for (let i = 1; i <= 3; i++) {
+    const created = await runtime.groups.createGroup({
+      name: 'Probe ' + i, members: room.members, admin: peer.botId, reply_mode: 'admin',
+    })
+    await runtime.groups.postUserMessage({ roomId: created.id, text: 'probe ' + i, requestId: 'probe-' + i })
+    await waitForGroup(() => h.promptsDelivered.length === i + 1)
+    const pending = h.promptsDelivered.at(-1)
+    for (const event of completedEvidence(pending)) h.agents.get(pending.sessionId).session.events.push(event)
+    cold.add(pending.sessionId)
+    h.agents.delete(pending.sessionId)
+  }
+  // listWorks orders equal post positions by most recent update first.
+  const latest = db.listWorks({ kind: 'room_work', activeOnly: true })[0]
+  await waitForGroup(() => Date.now() > latest.updatedAt)
+  db.updateApiMeta(workId, { issuedQueueWakeKey: db.getWork(workId).activeDeliveryKey })
+  assert.equal(db.listWorks({ kind: 'room_work', activeOnly: true })[0].workId, workId)
+  await runtime.close()
+  const release = Promise.withResolvers()
+  let waiting = 0
+  let flushes = 0
+  const original = h.ctx.sessionQuery.observeSession
+  h.ctx.sessionQuery.observeSession = async (id, options) => {
+    if (cold.has(id)) {
+      waiting++
+      await release.promise
+      waiting--
+    }
+    return original(id, options)
+  }
+  const flush = h.ctx.sessions.flush
+  h.ctx.sessions.flush = session => {
+    if (session === agent.session) flushes++
+    return flush(session)
+  }
+  const pending = createBotRuntime(h.ctx, { groupRecoveryTimeoutMs: 750 })
+  t.after(async () => { release.resolve(); await (await pending).close() })
+  await waitForGroup(() => waiting === 3)
+  for (const event of events.slice(2)) {
+    agent.session.events.push(event)
+    h.emit('session/event', agent.session, event)
+  }
+  await new Promise(setImmediate)
+  assert.equal(flushes, 0, 'a fourth room cannot verify while three cold rooms hold slots')
+  release.resolve()
+  const next = await pending
+  await waitForGroup(() => next.scheduler.coordDb.getWork(workId).status === 'done')
+  assert.equal(flushes, 1)
+})
+
 test('group startup rechecks a prior wake when a running turn ends after restart', async t => {
   const { runtime, h, agent, prompt, workId, book, db } = await coldGroup(t)
   db.updateApiMeta(workId, { issuedQueueWakeKey: db.getWork(workId).activeDeliveryKey })

@@ -176,6 +176,9 @@ export function createGroupsService(ctx, {
   let disposed = false
   let adopting = true
   let startupDeadline
+  // An adopted turn can finish while other rooms are still being restored.
+  // Its event-driven checks share slots with the initial reads.
+  const roomProbes = sessionQueue(3)
   const startupWakes = new Set()
 
   const runLocked = typeof withStateLock === 'function'
@@ -1500,7 +1503,7 @@ export function createGroupsService(ctx, {
         key: deliveryKey,
         bound: false,
         chunks: [],
-        wake,
+        wake: recovery ? () => roomProbes(roomId, wake) : wake,
         hold: holdTurn,
         settle: finalizeTurn,
       })
@@ -1571,7 +1574,7 @@ export function createGroupsService(ctx, {
         if (!TERMINAL_STATUSES.has(proof.status)) return
         // A previously issued wake can still be running during adoption.
         // Confirm its writer at the final read, including later turn events.
-        if (recovery.apiMeta?.issuedQueueWakeKey === deliveryKey && proof.liveHeader) {
+        if (proof.liveHeader && (turnState.rearmed || recovery.apiMeta?.issuedQueueWakeKey === deliveryKey)) {
           const live = ctx.sessions?.get?.(activeMemberSessionId)
           if (live?.header !== proof.liveHeader) return holdTurn()
           const saved = await awaitRecovery(activeKey, () => ctx.sessions.flush(live)).catch(error => {
@@ -1584,7 +1587,7 @@ export function createGroupsService(ctx, {
         await finalizeTurn(proof)
       }
       registerWaiter(activeMemberSessionId)
-      sessionWaiters.get(activeMemberSessionId).recheck = recheck
+      sessionWaiters.get(activeMemberSessionId).recheck = () => roomProbes(roomId, recheck)
       await recheck()
       return { status: turnState.settled ? coordDb().getWork(workId).status : 'running' }
     }
@@ -2608,9 +2611,8 @@ export function createGroupsService(ctx, {
     const invitations = new Map()
     // Ledger repair stays serialized. After it commits, independent room
     // probes share one startup budget and each room keeps its post order.
-    const probe = sessionQueue(3)
     startupDeadline = performance.now() + 3 * recoveryTimeoutMs
-    await Promise.all(works.map(candidate => probe(candidate.roomId, async () => {
+    await Promise.all(works.map(candidate => roomProbes(candidate.roomId, async () => {
       const work = db.getWork(candidate.workId)
       if (!work || TERMINAL_STATUSES.has(work.status)) return
       try {

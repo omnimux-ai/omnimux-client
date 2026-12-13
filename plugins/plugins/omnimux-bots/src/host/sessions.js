@@ -255,19 +255,21 @@ export async function deliver(ctx, {
   // waiting stages together, leaving a timed-out request for receipt recovery.
   const controller = new AbortController()
   const { signal } = controller
-  const timeout = setTimeout(() => controller.abort(
+  const timeout = timeoutMs === null ? undefined : setTimeout(() => controller.abort(
     new DOMException('The native Bot delivery was not confirmed before the deadline.', 'TimeoutError'),
   ), timeoutMs)
   const evidence = { allowSeeded, sourceKinds }
   try {
     if (!recover) {
       try {
-        await waitForSignal(signal, () => admitNative(ctx, { sessionId, requestId, signal }, () => {
+        const submit = () => {
           if (admit) return admit(signal)
           return ctx.sessionController.prompt({
             sessionId, requestId, mode: 'queue', content: [{ type: 'text', text }],
           }, signal)
-        }))
+        }
+        if (timeoutMs === null) await submit()
+        else await waitForSignal(signal, () => admitNative(ctx, { sessionId, requestId, signal }, submit))
       } catch (cause) {
         // Native admission can throw after accepting the prompt.
         if (await findAdmission(ctx, sessionId, requestId, text, signal, evidence)) return

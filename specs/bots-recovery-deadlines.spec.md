@@ -16,7 +16,7 @@
 
 ## 回归验证
 
-保持测试和输入一致，用 Node 模块加载钩子只将七个 Bot Host 文件和 Hub 的 apply.js 分别换回 `e5cf1a3b` 和同步 #921 后的 `f7984e44` 实现。执行 `node --test --test-name-pattern='^(group startup |explicit delivery |late Bot registration)' plugins/plugins/omnimux-bots/src/host/{groups,index}.test.js plugins/plugins/omnimux/src/host/bot-llm-bridge.test.js`。两次基线均为 25 项失败，正常唤醒对照 1 项通过。同步 #921 前换回首版修复 `127a17c3` 后仍有 4 项失败，最终实现 26 项均通过。
+保持测试和输入一致，用 Node 模块加载钩子只将七个 Bot Host 文件和 Hub 的 apply.js 换回同步 #921 后的 `f7984e44` 实现。执行 `node --test --test-name-pattern='^(Bot creation does not drop|group startup |explicit delivery |late Bot registration)' plugins/plugins/omnimux-bots/src/host/{groups,index}.test.js plugins/plugins/omnimux/src/host/bot-llm-bridge.test.js`。基线 26 项失败，正常唤醒和新建 Bot 欢迎说明两项对照通过。中间版本 `e03c1662` 剩两项失败，最终实现 28 项均通过。
 
 ### 独立群恢复与同群保序
 
@@ -89,6 +89,22 @@
 - 属性用例：`plugins/plugins/omnimux-bots/src/host/index.test.js`
 - 撤回后失败：基线在两个场景中均未能在测试时限内返回未知回执。
 - 恢复后通过：各场景都只有一个任务。入队前超时的消息未送出，已经接收的仅出现一次，重启后两次核对均未重发。
+
+### 启动期间收到其他群的终态事件
+
+- 输入范围：一个已登记原生唤醒的群恢复到运行中，另三个群同时等冷会话。此时第一个群结束回合。
+- 性质：事件触发的复查和空闲唤醒应与启动核验共用队列，仍按群保序。
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/groups.test.js`
+- 撤回后失败：在 e03c1662 上，三个名额已满时，第四群已发起一次写盘核验，预期为零。
+- 恢复后通过：名额释放前未发起写盘，释放后核验一次并完成。
+
+### 保留创建 Bot 时可选欢迎说明的投递行为
+
+- 输入范围：创建 Bot 时附加欢迎说明，原生控制器通过入口检查后延迟 15 秒以上，再放行并以同一请求核对。
+- 性质：Bot 创建回执早于可选欢迎说明提交，没有独立的发送回执。保留已有等待行为，不能套用显式发送时限后静默丢弃说明。
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/index.test.js`
+- 撤回后失败：在 e03c1662 上，Bot 已创建但超时后欢迎说明未入队，预期一条。
+- 恢复后通过：放行后仅入队一次，无失败日志，同请求返回原 Bot。
 
 ## 覆盖边界
 

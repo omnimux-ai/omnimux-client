@@ -557,7 +557,11 @@ async function mountRuntime(ctx, domain, options = {}) {
     getTeamDir,
     getDataRoots,
     provisionSession,
-    deliverMessage: ({ sessionId, requestId, text }) => deliver(ctx, { sessionId, requestId, text, recover: false }),
+    // The roster commits creation before sending its optional welcome brief.
+    // It has no dispatching receipt to reconcile a timeout against.
+    deliverMessage: ({ sessionId, requestId, text }) => deliver(ctx, {
+      sessionId, requestId, text, recover: false, timeoutMs: null,
+    }),
     stopTask: (botId, taskId, reason, opts) => botTasks.stopTask(botId, taskId, reason, {
       ...opts, stateLockHeld: true, cascadeChildren: true,
     }),

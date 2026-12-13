@@ -1275,6 +1275,36 @@ test('explicit delivery deadline fences a task panel admission after a late atta
   assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, 0)
 })
 
+test('Bot creation does not drop an untracked welcome brief at the explicit delivery deadline', { timeout: 5000 }, async t => {
+  const { state, runtime, ctx } = await makeRuntime(t, fixture())
+  state.allowDirectProvision = true
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const warnings = []
+  ctx.logger.warn = message => warnings.push(message)
+  state.beforePrompt = () => {
+    entered.resolve()
+    return release.promise
+  }
+  const request = { ...newBot, brief: 'Review the draft.' }
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const creating = runtime.run(request)
+  try {
+    await Promise.race([entered.promise, creating.then(() => assert.fail('missing initial brief'))])
+    t.mock.timers.tick(15_001)
+    await new Promise(setImmediate)
+  } finally {
+    release.resolve()
+  }
+  const bot = await creating
+  await new Promise(setImmediate)
+  const events = state.live.get(bot.sessionId).events
+  assert.equal(events.filter(event => event.type === 'agent/inbox/spliced').length, 1)
+  assert.deepEqual(warnings, [])
+  assert.deepEqual(await runtime.run(request), bot)
+  assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, 1)
+})
+
 test('explicit delivery uses one deadline across prompt, observation and flush', { timeout: 3_000 }, async t => {
   const { state, runtime } = await makeRuntime(t, fixture(), { deliveryTimeoutMs: 100 })
   const bot = await runtime.run(newBot)
